@@ -40,6 +40,17 @@ export function Inspector({ activeSessionId }: { activeSessionId: string }) {
     return find(forest);
   }, [roster, entry?.agentId]);
   useEffect(() => retainRoster(), []);
+  const [heartbeatCount, setHeartbeatCount] = useState<number | null>(null);
+  const ownSessionId = useChat((s) => s.data.state.sessionId);
+  useEffect(() => {
+    const load = () =>
+      wire.call<{ heartbeats?: { job: { sessionId?: string } }[] }>({ type: "heartbeats_list" }).then(
+        (data) => setHeartbeatCount((data?.heartbeats ?? []).filter((row) => row.job.sessionId === ownSessionId).length),
+        () => setHeartbeatCount(null),
+      );
+    void load();
+    return wire.onFrame((frame) => { if (frame.type === "heartbeats_changed") void load(); });
+  }, [ownSessionId]);
   const [movingCwd, setMovingCwd] = useState(false);
   const [reply, setReply] = useState("");
   const [busy, setBusy] = useState(false);
@@ -126,6 +137,10 @@ export function Inspector({ activeSessionId }: { activeSessionId: string }) {
         {s.progressNote ? <p className="mt-1.5 rounded bg-panel px-2 py-1 text-muted">{String(s.progressNote)}</p> : null}
       </Section>
 
+      <Section title="Heartbeats" right={<button className="bh-ghost" title="This session's heartbeats" onClick={() => openPanel("heartbeats", { args: "session", activeSessionId })}>Manage</button>}>
+        <div className="text-dim">{heartbeatCount === null ? "…" : heartbeatCount === 0 ? "None" : `${heartbeatCount} active or paused`}</div>
+      </Section>
+
       <Section title="Context" right={<button className="bh-ghost" title="Edit the raw model-visible context (/edit_context)" onClick={() => openPanel("edit_context", { activeSessionId })}>Edit</button>}>
         <div className="h-1.5 overflow-hidden rounded-full bg-panel" role="meter" aria-valuenow={pct ?? 0} aria-valuemin={0} aria-valuemax={100} aria-label="Context used">
           <div className={`h-full ${pct !== null && pct > 85 ? "bg-error" : pct !== null && pct > 65 ? "bg-warning" : "bg-primary"}`} style={{ width: `${Math.min(100, pct ?? 0)}%` }} />
@@ -191,7 +206,6 @@ export function Inspector({ activeSessionId }: { activeSessionId: string }) {
 
       <div className="flex flex-wrap gap-1.5 px-3 py-2.5">
         <button className="bh-btn" onClick={() => openPanel("workflows", { activeSessionId })}>Workflows</button>
-        <button className="bh-btn" onClick={() => openPanel("heartbeats", { activeSessionId })}>Heartbeats</button>
         {entry && destructive && destructiveKind(entry) ? <ConfirmButton className="ml-auto" label={destructive} confirmLabel={`${destructive}?`} onConfirm={() => void runDestructive(entry as RosterEntry)} /> : null}
       </div>
       {s.firstMessage ? <p className="px-3 pb-3 text-[11px] text-dim">First message: {String(s.firstMessage).slice(0, 240)}</p> : null}

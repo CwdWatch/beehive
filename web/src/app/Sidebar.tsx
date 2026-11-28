@@ -13,7 +13,7 @@ import { useSavedSessions } from "../panels/savedSessions";
 import { toast, errorText } from "../panels/toasts";
 import { relativeTime, shortPath } from "../panels/ui/format";
 import { setLayout } from "./layout";
-import { IconBranch, IconChevronsLeft, IconClock, IconHeartbeat, IconPlus, IconSettings, IconTarget, IconTextSearch } from "./icons";
+import { IconBranch, IconChevronsLeft, IconClock, IconPlus, IconSettings, IconTarget, IconTextSearch } from "./icons";
 import { StatusGlyph } from "./StatusGlyph";
 
 type RowProps = {
@@ -237,7 +237,7 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
         </button>
         {showShells ? <div className="max-h-56 overflow-y-auto px-2 pb-2"><PersistentShells /></div> : null}
         <div className="flex items-center gap-1 border-t border-line px-2 py-1.5">
-          <button className="bh-btn !border-transparent !bg-transparent text-muted" onClick={() => openPanel("heartbeats")}><IconHeartbeat /> Heartbeats</button>
+          
           <button className="bh-btn !border-transparent !bg-transparent text-muted" aria-label="Settings" onClick={() => openPanel("settings")}><IconSettings /> Settings</button>
           <button className="bh-btn ml-auto !border-transparent !bg-transparent text-muted" title="Collapse sidebar (Ctrl+B)" aria-label="Collapse sidebar" onClick={() => setLayout({ sidebarOpen: false })}><IconChevronsLeft /></button>
         </div>

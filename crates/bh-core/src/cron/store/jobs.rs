@@ -79,7 +79,10 @@ impl AgentCronJobStore {
             .read_jobs()
             .into_iter()
             .map(|job| {
+                // The session id matches too: a moved session file (an old data directory) must not
+                // leave its jobs bound to a dead worker id.
                 if job.active_session_id != input.active_session_id
+                    && job.session_id != input.session_id
                     && resolve_path(&job.session_file) != target_session_file
                 {
                     return job;

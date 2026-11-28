@@ -5,6 +5,7 @@ import { Badge, ConfirmButton, Empty, ErrorLine, Spinner } from "./ui/bits";
 import { oneLine, relativeTime } from "./ui/format";
 import { useAsync } from "./useAsync";
 import { toast, errorText } from "./toasts";
+import { useChat } from "../chat/store";
 
 type Job = {
   id: string; status: string; source?: string; deliveryMode?: string; activeSessionId?: string; sessionId?: string; label?: string;
@@ -13,7 +14,9 @@ type Job = {
 type Row = { job: Job; sessionName?: string; firstMessage?: string };
 
 /** `/heartbeats` and `/heartbeat`: every recurring job, with pause/resume/stop/edit and a creator. */
-export function HeartbeatsPanel({ activeSessionId, onClose }: { activeSessionId?: string; onClose: () => void }) {
+export function HeartbeatsPanel({ activeSessionId, onlyThisSession, onClose }: { activeSessionId?: string; onlyThisSession?: boolean; onClose: () => void }) {
+  const chatSessionId = useChat((s) => s.data.state.sessionId);
+  const sessionId = onlyThisSession ? String(chatSessionId ?? "") : "";
   const list = useAsync(() => wire.call<{ heartbeats?: Row[] }>({ type: "heartbeats_list" }), []);
   const [editing, setEditing] = useState<string | null>(null);
   const [error, setError] = useState("");
@@ -30,9 +33,10 @@ export function HeartbeatsPanel({ activeSessionId, onClose }: { activeSessionId?
     }
   };
 
-  const rows = list.data?.heartbeats ?? [];
+  // With `sessionId`, only that session's heartbeats (the session's own view); otherwise all.
+  const rows = (list.data?.heartbeats ?? []).filter((row) => !sessionId || row.job.sessionId === sessionId);
   return (
-    <Modal title="Heartbeats" subtitle="Recurring prompts that wake sessions." size="lg" onClose={onClose}>
+    <Modal title="Heartbeats" subtitle={sessionId ? "Recurring prompts that wake this session." : "Recurring prompts that wake sessions."} size="lg" onClose={onClose}>
       <div className="flex flex-col gap-3">
         {activeSessionId && <Creator activeSessionId={activeSessionId} onDone={list.reload} />}
         <ErrorLine>{list.error || error}</ErrorLine>

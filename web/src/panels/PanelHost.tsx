@@ -145,7 +145,7 @@ function ActivePanel({ name, args, activeSessionId, onClose }: { name: PanelName
     case "edit_context": return <ContextEditPanel activeSessionId={activeSessionId!} onClose={onClose} />;
     case "import": return <ImportPanel onClose={onClose} />;
     case "share": return <SharePanel activeSessionId={activeSessionId!} onClose={onClose} />;
-    case "heartbeats": return <HeartbeatsPanel activeSessionId={activeSessionId} onClose={onClose} />;
+    case "heartbeats": return <HeartbeatsPanel activeSessionId={activeSessionId} onlyThisSession={args === "session"} onClose={onClose} />;
     case "workflows": return <WorkflowsPanel activeSessionId={activeSessionId!} initial={args} onClose={onClose} />;
     case "rename": return <RenameDialog activeSessionId={activeSessionId!} onClose={onClose} />;
     case "onboarding": return <AuthPanel onboarding onClose={() => { void markOnboardingDone(); onClose(); }} />;
