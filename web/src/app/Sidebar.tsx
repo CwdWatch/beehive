@@ -12,7 +12,6 @@ import { openPanel } from "../panels/store";
 import { useSavedSessions } from "../panels/savedSessions";
 import { toast, errorText } from "../panels/toasts";
 import { relativeTime, shortPath } from "../panels/ui/format";
-import { setLayout } from "./layout";
 import { IconBranch, IconClock, IconPlus, IconSettings, IconTarget, IconTextSearch } from "./icons";
 import { StatusGlyph } from "./StatusGlyph";
 
