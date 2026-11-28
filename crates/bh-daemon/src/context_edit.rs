@@ -24,6 +24,13 @@ fn with_defaults(raw: &Value, model: Option<&Value>, now: u64) -> Value {
         return message;
     };
     fields.entry("timestamp").or_insert(json!(now));
+    // There is no mid-conversation system role (Anthropic rejects one), so a `system` message is
+    // stored as a custom message of type `system`, which the model receives as a user-role turn.
+    if fields.get("role").and_then(Value::as_str) == Some("system") {
+        fields.insert("role".into(), json!("custom"));
+        fields.entry("customType").or_insert(json!("system"));
+        fields.entry("display").or_insert(json!(true));
+    }
     match fields.get("role").and_then(Value::as_str) {
         Some("assistant") => {
             if let Some(text) = fields.get("content").and_then(Value::as_str) {
