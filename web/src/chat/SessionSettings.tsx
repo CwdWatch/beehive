@@ -5,6 +5,7 @@ import { Badge, ErrorLine, Spinner } from "../panels/ui/bits";
 import { useAsync } from "../panels/useAsync";
 import { toast, errorText } from "../panels/toasts";
 import { modelLabel } from "./model";
+import { setThinkingShown, useThinkingShown } from "./thinkingVisibility";
 import { setServiceTier, setSessionOption, setThinking, useChat } from "./store";
 
 const LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
@@ -53,6 +54,8 @@ export function SessionSettings({ onClose, onPickModel }: { onClose: () => void;
   const activeSessionId = useChat((s) => s.activeSessionId) ?? "";
   const state = useChat((s) => s.data.state);
   const [segments, setSegments] = useState(false);
+  const sessionKey = String(state.sessionId ?? "");
+  const thinkingShown = useThinkingShown(sessionKey);
   const levels: string[] = Array.isArray(state.availableThinkingLevels) && state.availableThinkingLevels.length ? state.availableThinkingLevels : LEVELS;
   const option = (command: Parameters<typeof setSessionOption>[0], payload: Record<string, unknown>) => void setSessionOption(command, payload);
 
@@ -60,6 +63,7 @@ export function SessionSettings({ onClose, onPickModel }: { onClose: () => void;
     <Modal title="Session settings" subtitle="These apply to this session only. Global settings are under Settings at the bottom of the sidebar." size="lg" onClose={onClose}>
       <Group title="Model">
         <Row label="Model"><button className="bh-btn font-mono" onClick={() => { onClose(); onPickModel(); }}>{modelLabel(state)}</button></Row>
+        <Row label="Show thinking" hint="Thinking blocks in this session's transcript (this browser)"><input type="checkbox" aria-label="Show thinking" checked={thinkingShown} onChange={(e) => setThinkingShown(sessionKey, e.target.checked)} /></Row>
         <Row label="Thinking level"><Select label="Thinking level" value={state.thinkingLevel ?? "off"} options={levels.map((l) => [l, l])} onChange={(level) => void setThinking(level)} /></Row>
         <Row label="Service tier" hint="Priority is the fast tier, when the model supports it"><Select label="Service tier" value={state.serviceTier ?? "default"} options={TIERS} onChange={(tier) => void setServiceTier(tier === "default" ? null : tier)} /></Row>
         <Row label="Transport"><Select label="Transport" value={state.transport ?? "auto"} options={[["auto", "Auto"], ["sse", "SSE"], ["websocket", "WebSocket"], ["websocket-cached", "WebSocket (cached)"]]} onChange={(transport) => option("set_transport", { transport })} /></Row>
