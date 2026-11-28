@@ -56,6 +56,7 @@ pub enum KnownProvider {
     Groq,
     Cerebras,
     Openrouter,
+    Orcarouter,
     #[serde(rename = "vercel-ai-gateway")]
     VercelAiGateway,
     Zai,

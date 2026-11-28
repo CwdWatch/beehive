@@ -12,6 +12,7 @@ pub fn default_model_per_provider(provider: &str) -> Option<&'static str> {
         "deepseek" => "deepseek-v4-pro",
         "google" | "google-vertex" => "gemini-3.1-pro-preview",
         "openrouter" => "moonshotai/kimi-k2.6",
+        "orcarouter" => "anthropic/claude-sonnet-4.6",
         "vercel-ai-gateway" => "zai/glm-5.1",
         "xai" => "grok-4.20-0309-reasoning",
         "groq" => "openai/gpt-oss-120b",
