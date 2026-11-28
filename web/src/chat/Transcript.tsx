@@ -1,5 +1,4 @@
 import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { useThinkingShown } from "./thinkingVisibility";
 import { Markdown } from "./markdown";
 import { AgentMail } from "./AgentMail";
 import { Images, ToolCard, resultView } from "./tools";
@@ -56,7 +55,6 @@ function UserRow({ message }: { message: Msg }) {
 
 function AssistantBody({ message, results, data, detail, streaming }: { message: Msg; results: Map<string, Msg>; data: SessionData; detail: DetailLevel; streaming: boolean }) {
   const level = String(data.state.thinkingLevel ?? "medium");
-  const thinkingShown = useThinkingShown(String(data.state.sessionId ?? ""));
   const blocks: Block[] = Array.isArray(message.content) ? message.content : [];
   const error = message.stopReason === "error" ? message.errorMessage : message.stopReason === "aborted" ? "Interrupted" : null;
   const block = providerBlock(message);
@@ -66,7 +64,7 @@ function AssistantBody({ message, results, data, detail, streaming }: { message:
       {blocks.map((block, i) => {
         if (block.type === "text") return block.text ? <div key={i}><Markdown text={block.text} /></div> : null;
         if (block.type === "thinking")
-          return block.thinking && thinkingShown ? (
+          return block.thinking ? (
             <Collapsible key={i} title={<span className={THINKING_COLOR[level] ?? "text-muted"}>thinking</span>} open={detail >= 1 || (streaming && i === blocks.length - 1)}>
               <div className="whitespace-pre-wrap text-[12px] italic text-[#8b8b94]">{block.thinking}</div>
             </Collapsible>

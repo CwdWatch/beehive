@@ -5,7 +5,6 @@ import { Badge, ErrorLine, Spinner } from "../panels/ui/bits";
 import { useAsync } from "../panels/useAsync";
 import { toast, errorText } from "../panels/toasts";
 import { modelLabel } from "./model";
-import { setThinkingShown, useThinkingShown } from "./thinkingVisibility";
 import { setServiceTier, setSessionOption, setThinking, useChat } from "./store";
 
 const LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
@@ -54,8 +53,20 @@ export function SessionSettings({ onClose, onPickModel }: { onClose: () => void;
   const activeSessionId = useChat((s) => s.activeSessionId) ?? "";
   const state = useChat((s) => s.data.state);
   const [segments, setSegments] = useState(false);
-  const sessionKey = String(state.sessionId ?? "");
-  const thinkingShown = useThinkingShown(sessionKey);
+  const thinkingOn = (state.thinkingLevel ?? "off") !== "off";
+  // Turning thinking back on restores the level it had before, else medium (or the highest offered).
+  const lastLevelKey = `bh.lastThinking.${String(state.sessionId ?? "")}`;
+  const setThinkingOn = (on: boolean) => {
+    if (!on) {
+      if (state.thinkingLevel && state.thinkingLevel !== "off") localStorage.setItem(lastLevelKey, state.thinkingLevel);
+      void setThinking("off");
+      return;
+    }
+    const remembered = localStorage.getItem(lastLevelKey);
+    const fallback = levels.includes("medium") ? "medium" : levels.filter((l) => l !== "off").pop();
+    const level = remembered && levels.includes(remembered) ? remembered : fallback;
+    if (level) void setThinking(level);
+  };
   const levels: string[] = Array.isArray(state.availableThinkingLevels) && state.availableThinkingLevels.length ? state.availableThinkingLevels : LEVELS;
   const option = (command: Parameters<typeof setSessionOption>[0], payload: Record<string, unknown>) => void setSessionOption(command, payload);
 
@@ -63,7 +74,9 @@ export function SessionSettings({ onClose, onPickModel }: { onClose: () => void;
     <Modal title="Session settings" subtitle="These apply to this session only. Global settings are under Settings at the bottom of the sidebar." size="lg" onClose={onClose}>
       <Group title="Model">
         <Row label="Model"><button className="bh-btn font-mono" onClick={() => { onClose(); onPickModel(); }}>{modelLabel(state)}</button></Row>
-        <Row label="Show thinking" hint="Thinking blocks in this session's transcript (this browser)"><input type="checkbox" aria-label="Show thinking" checked={thinkingShown} onChange={(e) => setThinkingShown(sessionKey, e.target.checked)} /></Row>
+        {levels.some((l) => l !== "off") ? (
+          <Row label="Thinking" hint="Turn the model's reasoning on or off for this session"><input type="checkbox" aria-label="Thinking" checked={thinkingOn} onChange={(e) => setThinkingOn(e.target.checked)} /></Row>
+        ) : null}
         <Row label="Thinking level"><Select label="Thinking level" value={state.thinkingLevel ?? "off"} options={levels.map((l) => [l, l])} onChange={(level) => void setThinking(level)} /></Row>
         <Row label="Service tier" hint="Priority is the fast tier, when the model supports it"><Select label="Service tier" value={state.serviceTier ?? "default"} options={TIERS} onChange={(tier) => void setServiceTier(tier === "default" ? null : tier)} /></Row>
         <Row label="Transport"><Select label="Transport" value={state.transport ?? "auto"} options={[["auto", "Auto"], ["sse", "SSE"], ["websocket", "WebSocket"], ["websocket-cached", "WebSocket (cached)"]]} onChange={(transport) => option("set_transport", { transport })} /></Row>
