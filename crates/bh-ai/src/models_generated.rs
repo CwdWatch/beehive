@@ -824,7 +824,30 @@ compat: Some(RawCompat {
         featured: None,
         headers: &[],
         compat: None,
+    },    RawModel {
+        provider: "orcarouter",
+        id: "anthropic/claude-sonnet-4.6",
+        name: "Anthropic: Claude Sonnet 4.6",
+        api: "openai-completions",
+        base_url: "https://api.orcarouter.ai/v1",
+        reasoning: true,
+        thinking_levels: &[
+                (crate::types::ModelThinkingLevel::Minimal, None),
+                (crate::types::ModelThinkingLevel::Low, Some("low")),
+                (crate::types::ModelThinkingLevel::Medium, Some("medium")),
+                (crate::types::ModelThinkingLevel::High, Some("high")),
+                (crate::types::ModelThinkingLevel::Xhigh, None),
+                (crate::types::ModelThinkingLevel::Max, Some("max")),
+        ],
+        input: &[crate::types::ModelInput::Text, crate::types::ModelInput::Image],
+        cost: (3.0, 15.0, 0.3, 0.0),
+        context_window: 1_000_000,
+        max_tokens: 64_000,
+        featured: None,
+        headers: &[],
+        compat: None,
     },
+
     RawModel {
         provider: "vercel-ai-gateway",
         id: "alibaba/qwen-3-14b",
@@ -1056,12 +1079,12 @@ mod tests {
     #[test]
     fn catalog_loads_at_the_ts_fallback_scale() {
         let providers = get_providers();
-        assert_eq!(providers.len(), 31, "the compiled fallback provider list");
+        assert_eq!(providers.len(), 32, "the compiled fallback provider list");
         let total: usize = providers
             .iter()
             .map(|provider| get_models(provider).len())
             .sum();
-        assert_eq!(total, 45, "the compiled fallback model list");
+        assert_eq!(total, 46, "the compiled fallback model list");
         // The compiled transport table: one-plus template per tuple.
         // The models are collected first: the tuples borrow from them, so
         // the values must outlive the loop.
@@ -1077,7 +1100,7 @@ mod tests {
                 tuples.push(tuple);
             }
         }
-        assert_eq!(tuples.len(), 42, "the public transport tuples");
+        assert_eq!(tuples.len(), 43, "the public transport tuples");
     }
 
     #[test]

@@ -55,4 +55,24 @@ mod tests {
             .iter()
             .any(|model| model.provider == "anthropic"));
     }
+
+    /// A provider whose transport is not compiled in is dropped from the catalog: every catalog
+    /// provider needs one compiled template.
+    #[test]
+    fn every_catalog_provider_survives_pinning() {
+        let raw: serde_json::Value = serde_json::from_str(MODEL_CATALOG).expect("catalog parses");
+        let mut listed: Vec<&str> = raw["models"]
+            .as_array()
+            .expect("models")
+            .iter()
+            .filter_map(|model| model["provider"].as_str())
+            .collect();
+        listed.sort_unstable();
+        listed.dedup();
+        let catalog = ModelCatalog::default();
+        let mut loaded: Vec<&str> = catalog.models().iter().map(|model| model.provider.as_str()).collect();
+        loaded.sort_unstable();
+        loaded.dedup();
+        assert_eq!(loaded, listed);
+    }
 }
