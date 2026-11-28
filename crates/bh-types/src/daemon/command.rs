@@ -1267,6 +1267,16 @@ pub enum DaemonCommand {
         #[serde(flatten)]
         rest: JsonMap,
     },
+    /// Move the session to another working directory: persisted (a `cwd_change` entry) and
+    /// applied live (the runtime rebinds onto the directory). Rust-native extension.
+    SetSessionCwd {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
+        active_session_id: String,
+        cwd: String,
+        #[serde(flatten)]
+        rest: JsonMap,
+    },
     GetSessionTree {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         id: Option<String>,

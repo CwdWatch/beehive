@@ -147,6 +147,7 @@ pub const KNOWN_COMMAND_TYPES: &[&str] = &[
     "delete_saved_session",
     "get_session_context",
     "set_session_context",
+    "set_session_cwd",
     "get_session_tree",
     "get_user_messages_for_forking",
     "get_last_assistant_text",
@@ -875,6 +876,9 @@ pub fn command_active_session_id(command: &DaemonCommand) -> Option<&str> {
         | DaemonCommand::SetSessionContext {
             active_session_id, ..
         }
+        | DaemonCommand::SetSessionCwd {
+            active_session_id, ..
+        }
         | DaemonCommand::GetSessionTree {
             active_session_id, ..
         }
@@ -1073,6 +1077,7 @@ pub fn command_type_name(command: &DaemonCommand) -> &'static str {
         DaemonCommand::DeleteSavedSession { .. } => "delete_saved_session",
         DaemonCommand::GetSessionContext { .. } => "get_session_context",
         DaemonCommand::SetSessionContext { .. } => "set_session_context",
+        DaemonCommand::SetSessionCwd { .. } => "set_session_cwd",
         DaemonCommand::GetSessionTree { .. } => "get_session_tree",
         DaemonCommand::GetUserMessagesForForking { .. } => "get_user_messages_for_forking",
         DaemonCommand::GetLastAssistantText { .. } => "get_last_assistant_text",

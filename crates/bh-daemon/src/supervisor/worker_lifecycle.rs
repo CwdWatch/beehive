@@ -166,8 +166,8 @@ impl Supervisor {
             session_path
                 .as_deref()
                 .filter(|path| Path::new(path).is_file())
-                .and_then(|path| bh_core::session::manager::read_session_header(Path::new(path)))
-                .map(|header| header.cwd)
+                .and_then(|path| crate::session_store::read_session_info(Path::new(path)))
+                .map(|info| info.cwd)
                 .filter(|cwd| !cwd.is_empty())
         } else {
             None

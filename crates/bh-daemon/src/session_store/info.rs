@@ -337,6 +337,8 @@ pub(super) struct SessionInfoEntry<'a> {
     #[serde(default, borrow)]
     pub(super) thinking_level: Option<&'a serde_json::value::RawValue>,
     #[serde(default, borrow)]
+    pub(super) cwd: Option<&'a serde_json::value::RawValue>,
+    #[serde(default, borrow)]
     pub(super) message: Option<SessionInfoMessage<'a>>,
     /// `child_usage_attributed`: the parent entry the aggregate folds into.
     #[serde(borrow, default)]
@@ -584,6 +586,12 @@ pub(super) fn fold_scan_entry(acc: &mut SessionScanAccumulator, raw: &str) -> Op
         "session" => {
             let parsed: SessionHeader = serde_json::from_str(trimmed).ok()?;
             acc.header = Some(parsed);
+        }
+        // A moved session: the newest `cwd_change` overrides the header's directory.
+        "cwd_change" => {
+            if let (Some(header), Some(cwd)) = (acc.header.as_mut(), raw_string(entry.cwd)) {
+                header.cwd = cwd.into_owned();
+            }
         }
         "session_info" => {
             acc.name = raw_string(entry.name)

@@ -366,6 +366,46 @@ impl Worker {
     }
 
     /// `switch_session`.
+    /// Move the session to another working directory: a `cwd_change` entry records it (the
+    /// session listing and revive read the newest one), then the session reopens on itself with
+    /// the new cwd, so the kernel, shells, and project context all restart there.
+    pub(crate) async fn handle_set_session_cwd(&self, payload: &Value) -> DaemonResponse {
+        const COMMAND: &str = "set_session_cwd";
+        if let Err(response) = self.require_created(COMMAND) {
+            return response;
+        }
+        let requested = payload["cwd"].as_str().unwrap_or_default();
+        let cwd = match crate::paths::expand_tilde(requested).and_then(|path| Ok(std::fs::canonicalize(path)?)) {
+            Ok(path) if path.is_dir() => path.to_string_lossy().into_owned(),
+            _ => return response_failure(None, COMMAND, &format!("Not a directory: {requested}"), None),
+        };
+        let session_path = {
+            let mut core = self.core.lock().unwrap();
+            if core.busy || core.compacting {
+                return response_failure(
+                    None,
+                    COMMAND,
+                    "Cannot change the working directory while a turn or compaction is running",
+                    None,
+                );
+            }
+            let Some(store) = core.store.as_mut() else {
+                return response_failure(None, COMMAND, "Session is still initializing", None);
+            };
+            if let Err(error) = store.persist_entry("cwd_change", json!({ "cwd": cwd })) {
+                return response_failure(None, COMMAND, &format!("{error:#}"), None);
+            }
+            store.path.to_string_lossy().into_owned()
+        };
+        let reopen = json!({ "sessionPath": session_path, "cwdOverride": cwd });
+        let response = self.handle_switch_session(&reopen).await;
+        if response.success {
+            response_success(None, COMMAND, Some(json!({ "cwd": cwd })))
+        } else {
+            response_failure(None, COMMAND, response.error.as_deref().unwrap_or("reopen failed"), None)
+        }
+    }
+
     pub(crate) async fn handle_switch_session(&self, payload: &Value) -> DaemonResponse {
         if let Err(response) = self.require_created("switch_session") {
             return response;

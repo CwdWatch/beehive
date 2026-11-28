@@ -11,6 +11,7 @@ import { retainRoster, useRoster } from "./rosterStore";
 import { activityLabel, buildForest, flatten, modelLabel, sessionTitle, type AgentNode, type RosterEntry } from "./roster";
 import { destructiveKind, destructiveLabel, openEntry, runDestructive } from "./useAgentActions";
 import { KernelBash } from "./Shells";
+import { FolderPicker } from "../panels/FolderPicker";
 import { StatusGlyph } from "../app/StatusGlyph";
 
 const Section = ({ title, children, right }: { title: string; children: ReactNode; right?: ReactNode }) => (
@@ -39,6 +40,7 @@ export function Inspector({ activeSessionId }: { activeSessionId: string }) {
     return find(forest);
   }, [roster, entry?.agentId]);
   useEffect(() => retainRoster(), []);
+  const [movingCwd, setMovingCwd] = useState(false);
   const [reply, setReply] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -87,7 +89,25 @@ export function Inspector({ activeSessionId }: { activeSessionId: string }) {
     <div className="flex h-full min-h-0 flex-col overflow-y-auto bg-surface text-[12px]" aria-label="Inspector">
       <Section title="Session">
         <div className="truncate text-[13px] font-medium">{entry ? sessionTitle(entry) : state.sessionName ?? "Session"}</div>
-        <div className="mb-1.5 truncate font-mono text-[11px] text-dim" title={s.cwd}>{s.cwd}</div>
+        <div className="mb-1.5 flex items-center gap-1">
+          <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-dim" title={s.cwd}>{s.cwd}</span>
+          <button className="bh-ghost shrink-0" title="Change the working directory" disabled={!!state.isStreaming} onClick={() => setMovingCwd(!movingCwd)}>Change</button>
+        </div>
+        {movingCwd ? (
+          <div className="mb-2">
+            <FolderPicker
+              start={String(s.cwd ?? "/")}
+              onCancel={() => setMovingCwd(false)}
+              onPick={(dir) => {
+                setMovingCwd(false);
+                wire.call({ type: "set_session_cwd", activeSessionId, cwd: dir }, 120_000).then(
+                  () => toast.success(`Working directory: ${dir}`),
+                  (reason) => toast.error(errorText(reason)),
+                );
+              }}
+            />
+          </div>
+        ) : null}
         <dl className="grid grid-cols-[5.5rem_1fr] gap-y-0.5">
           {([
             ["Status", entry ? <span className={STATUS_COLOR[entry.status]}>{activityLabel(entry)}</span> : state.isStreaming ? "working" : "idle"],
