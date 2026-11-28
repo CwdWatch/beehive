@@ -902,6 +902,7 @@ impl AgentSessionEngine {
                 async move {
                     let data = &request.data;
                     let target = data["session"].as_str().unwrap_or(&own_session);
+                    let target = target.to_string();
                     let command = match data["op"].as_str() {
                         Some("get") => serde_json::json!({
                             "type": "get_session_context",
@@ -912,9 +913,19 @@ impl AgentSessionEngine {
                             "activeSessionId": target,
                             "messages": data["messages"],
                         }),
+                        // Compaction aborts the target's running turn first, so an agent never
+                        // compacts itself this way (`compact.run()` does that at a turn boundary).
+                        Some("compact") if target == own_session => {
+                            anyhow::bail!("use compact.run() to compact this session")
+                        }
+                        Some("compact") => serde_json::json!({
+                            "type": "compact",
+                            "activeSessionId": target,
+                            "customInstructions": data["instructions"],
+                        }),
                         other => anyhow::bail!("unknown context op {other:?}"),
                     };
-                    link.request_success(command, std::time::Duration::from_secs(60)).await
+                    link.request_success(command, std::time::Duration::from_secs(600)).await
                 }
             }),
         );

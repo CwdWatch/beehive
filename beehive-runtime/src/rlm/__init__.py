@@ -1096,6 +1096,23 @@ class _RLMSessionNamespace:
         return bool(reply.get("changed"))
 
 
+    async def compact(
+        self,
+        session: str | RLMSpawnHandle | RLMSubagent | RLMCreateSessionHandle,
+        instructions: str | None = None,
+    ) -> dict[str, Any]:
+        """Compact another session's context with the normal summarizer (like its ``/compact``).
+
+        ``instructions`` focus the summary. Any turn the target is running is aborted first.
+        To compact this session, use ``compact.run()``.
+        """
+        if session is None:
+            raise ValueError("session is required; use compact.run() for this session")
+        payload = {"op": "compact", **(await _context_target(session))}
+        if instructions is not None:
+            payload["instructions"] = instructions
+        return await host_request("rlm.session.context", payload)
+
 async def _context_target(session: Any) -> dict[str, str]:
     """A session id string, a create_session handle, a subagent row, or a spawn handle."""
     if session is None:
