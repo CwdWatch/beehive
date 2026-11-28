@@ -447,7 +447,7 @@ fn http_error_records_sdk_name() {
     );
 }
 #[test]
-fn safety_failure_text_is_replaced_before_persistence() {
+fn safety_failure_text_reaches_the_diagnostic_but_not_the_content() {
     let rejected = "This content was flagged for possible cybersecurity risk.";
     let error = ProviderError::Http(ProviderHttpError {
         message: rejected.to_string(),
@@ -491,18 +491,15 @@ fn safety_failure_text_is_replaced_before_persistence() {
         })]
     );
     let diagnostic = &output.diagnostics.as_ref().expect("diagnostic")[0];
-    assert!(diagnostic.error.is_none());
-    assert_eq!(
-        diagnostic
-            .details
-            .as_ref()
-            .and_then(|details| details.get("kind"))
-            .and_then(serde_json::Value::as_str),
-        Some("safety")
-    );
-    let persisted = serde_json::to_string(&output).expect("assistant message serializes");
-    assert!(!persisted.contains(rejected));
+    let details = diagnostic.details.as_ref().expect("details");
+    assert_eq!(details.get("kind"), Some(&serde_json::json!("safety")));
+    assert!(details["message"].as_str().is_some_and(|message| message.contains(rejected)));
+    assert!(diagnostic.error.as_ref().is_some_and(|error| error.message.contains(rejected)));
+    let model_visible = serde_json::to_string(&output.content).expect("content serializes");
+    assert!(!model_visible.contains(rejected));
 }
+
+
 
 /// The stream-drop class: the failure names the class (the telemetry
 /// classifier's `stream_drop` token rides the message) and the detail

@@ -412,6 +412,7 @@ impl AgentObserveController for LinkAgentObserveController {
         let mut data = self
             .request_session_messages(&agent, start, limit, roles)
             .await?;
+        crate::provider_block_redaction::redact_provider_block_details(&mut data);
         data["agent"] = json!(agent
             .session_name
             .or(agent.active_session_id)
