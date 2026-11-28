@@ -61,22 +61,27 @@ fn is_provider_block_recovery_user(user: &bh_agent::types::UserMessage) -> bool 
     )
 }
 
+/// Which provider-block rows reach the user's clients. The blocked reply shows (as the web
+/// details card) unless the user silenced blocks; the recovery prompt shows only in `show` mode.
+/// Clients only: the agent's context is the same in every mode.
 fn should_publish_provider_block_row(
     message: &bh_agent::types::AgentMessage,
-    show_provider_block_messages: bool,
+    delivery: bh_core::settings::ProviderBlockDelivery,
 ) -> bool {
-    show_provider_block_messages
-        || !matches!(
-            message,
-            bh_agent::types::AgentMessage::Standard(
-                bh_agent::types::Message::Assistant(assistant)
-            ) if is_provider_block_message(assistant)
-        )
-        && !matches!(
-            message,
-            bh_agent::types::AgentMessage::Standard(bh_agent::types::Message::User(user))
-                if is_provider_block_recovery_user(user)
-        )
+    use bh_core::settings::ProviderBlockDelivery;
+    match message {
+        bh_agent::types::AgentMessage::Standard(bh_agent::types::Message::Assistant(assistant))
+            if is_provider_block_message(assistant) =>
+        {
+            delivery != ProviderBlockDelivery::Silence
+        }
+        bh_agent::types::AgentMessage::Standard(bh_agent::types::Message::User(user))
+            if is_provider_block_recovery_user(user) =>
+        {
+            delivery == ProviderBlockDelivery::Show
+        }
+        _ => true,
+    }
 }
 
 impl AgentSessionEngine {
@@ -176,8 +181,6 @@ impl AgentSessionEngine {
         let provider_block_target = settings
             .get_provider_block_target_session()
             .map(str::to_owned);
-        let show_provider_block_messages =
-            provider_block_delivery == bh_core::settings::ProviderBlockDelivery::Show;
         let subscription = {
             let tx = tx.clone();
             let pending_model_changes = pending_model_changes.clone();
@@ -334,7 +337,7 @@ impl AgentSessionEngine {
                                         bh_agent::types::Message::Assistant(_),
                                     ) if !should_publish_provider_block_row(
                                         agent_message,
-                                        show_provider_block_messages,
+                                        provider_block_delivery,
                                     ) => {}
                                     bh_agent::types::AgentMessage::Standard(
                                         bh_agent::types::Message::Assistant(_)
@@ -370,7 +373,7 @@ impl AgentSessionEngine {
                                         .load(std::sync::atomic::Ordering::SeqCst)
                                         && should_publish_provider_block_row(
                                             agent_message,
-                                            show_provider_block_messages,
+                                            provider_block_delivery,
                                         ) =>
                                     {
                                         if let Some(value) = session_wire_value(agent_message) {
@@ -924,10 +927,14 @@ mod provider_block_recovery_tests {
         );
         let recovery =
             bh_agent::types::AgentMessage::Standard(bh_agent::types::Message::User(recovery));
-        assert!(should_publish_provider_block_row(&blocked, true));
-        assert!(should_publish_provider_block_row(&recovery, true));
-        assert!(!should_publish_provider_block_row(&blocked, false));
-        assert!(!should_publish_provider_block_row(&recovery, false));
+        use bh_core::settings::ProviderBlockDelivery::{Route, Show, Silence};
+        assert!(should_publish_provider_block_row(&blocked, Show));
+        assert!(should_publish_provider_block_row(&recovery, Show));
+        // Route still shows the user the blocked reply (its details card), not the recovery prompt.
+        assert!(should_publish_provider_block_row(&blocked, Route));
+        assert!(!should_publish_provider_block_row(&recovery, Route));
+        assert!(!should_publish_provider_block_row(&blocked, Silence));
+        assert!(!should_publish_provider_block_row(&recovery, Silence));
     }
 
     #[test]
