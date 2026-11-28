@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { wire } from "../wire";
 import { navigate } from "../app/router";
-import { Badge, ConfirmButton, ErrorLine, Spinner } from "../panels/ui/bits";
+import { Badge, ConfirmButton, Spinner } from "../panels/ui/bits";
 import { fmtCost, fmtDuration, relativeTime } from "../panels/ui/format";
 import { openPanel } from "../panels/store";
 import { toast, errorText } from "../panels/toasts";
@@ -52,9 +52,6 @@ export function Inspector({ activeSessionId }: { activeSessionId: string }) {
     return wire.onFrame((frame) => { if (frame.type === "heartbeats_changed") void load(); });
   }, [ownSessionId]);
   const [movingCwd, setMovingCwd] = useState(false);
-  const [reply, setReply] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
   const [messaging, setMessaging] = useState<{ paused?: boolean } | null>(null);
 
   useEffect(() => {
@@ -69,22 +66,6 @@ export function Inspector({ activeSessionId }: { activeSessionId: string }) {
       else setMessaging(data);
     } catch (reason) {
       toast.error(errorText(reason));
-    }
-  };
-
-  const sendReply = async (kind: "prompt" | "message") => {
-    if (!reply.trim()) return;
-    setBusy(true);
-    setError("");
-    try {
-      if (kind === "message") await wire.call({ type: "send_message", targetActiveSessionId: activeSessionId, message: reply });
-      else await wire.call({ type: "prompt", activeSessionId, message: reply, input: { streamingBehavior: state.isStreaming ? "steer" : undefined } });
-      toast.success("Reply sent");
-      setReply("");
-    } catch (reason) {
-      setError(errorText(reason));
-    } finally {
-      setBusy(false);
     }
   };
 
@@ -194,15 +175,6 @@ export function Inspector({ activeSessionId }: { activeSessionId: string }) {
       </Section>
 
       <Section title="Kernel bash"><KernelBash activeSessionId={activeSessionId} /></Section>
-
-      <Section title="Reply">
-        <textarea className="bh-input min-h-16" value={reply} onChange={(e) => setReply(e.target.value)} placeholder="Send a prompt to this agent…" aria-label="Reply" />
-        <ErrorLine>{error}</ErrorLine>
-        <div className="mt-1.5 flex flex-wrap gap-1.5">
-          <button className="bh-btn bh-btn-primary" disabled={busy || !reply.trim()} onClick={() => void sendReply("prompt")}>{busy ? "Sending…" : state.isStreaming ? "Steer" : "Send"}</button>
-          <button className="bh-btn" disabled={busy || !reply.trim()} onClick={() => void sendReply("message")} title="Delivers as an agent-to-agent message">As agent message</button>
-        </div>
-      </Section>
 
       <div className="flex flex-wrap gap-1.5 px-3 py-2.5">
         <button className="bh-btn" onClick={() => openPanel("workflows", { activeSessionId })}>Workflows</button>
