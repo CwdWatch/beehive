@@ -582,6 +582,20 @@ async fn run_stream(
                                         if mapped == StopReason::Error {
                                             output.stop_reason_raw = Some(stop_reason.to_string());
                                         }
+                                        // A refusal's other delta fields (its type, category, and
+                                        // explanation) ride to the failure diagnostic, for the user.
+                                        if stop_reason == "refusal" {
+                                            let details: Map<String, Value> = delta
+                                                .as_object()
+                                                .into_iter()
+                                                .flatten()
+                                                .filter(|(key, _)| !matches!(key.as_str(), "stop_reason" | "stop_sequence"))
+                                                .map(|(key, value)| (key.clone(), value.clone()))
+                                                .collect();
+                                            if !details.is_empty() {
+                                                output.rest.insert(crate::types::REFUSAL_DETAILS_KEY.into(), Value::Object(details));
+                                            }
+                                        }
                                     }
                                     Err(message) => return Err(StopReasonError(message)),
                                 }

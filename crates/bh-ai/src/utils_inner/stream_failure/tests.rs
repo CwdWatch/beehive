@@ -541,3 +541,32 @@ fn stream_drop_failures_disclose_the_class_and_block() {
         "Provider dropped the response stream (stream_drop): the stream ended before any response content or stop signal"
     );
 }
+
+/// A refusal's details (type, category, explanation) move from the message into the diagnostic.
+#[test]
+fn refusal_details_move_into_the_diagnostic() {
+    let error = ProviderError::Message("Model refused to respond (refusal)".to_string());
+    let mut output = AssistantMessage {
+        content: Vec::new(),
+        api: "anthropic-messages".to_string(),
+        provider: "anthropic".to_string(),
+        model: "claude".to_string(),
+        response_model: None,
+        response_id: None,
+        diagnostics: None,
+        usage: Default::default(),
+        stop_reason: crate::types::StopReason::Error,
+        stop_reason_raw: Some("refusal".to_string()),
+        error_message: Some("Model refused to respond (refusal)".to_string()),
+        timestamp: 1,
+        rest: Default::default(),
+    };
+    let refusal = serde_json::json!({ "stop_details": { "type": "refusal", "category": "cyber", "explanation": "x" } });
+    output.rest.insert(crate::types::REFUSAL_DETAILS_KEY.into(), refusal.clone());
+
+    record_stream_failure(("anthropic", "claude", "anthropic-messages"), &mut output, &error);
+
+    assert!(!output.rest.contains_key(crate::types::REFUSAL_DETAILS_KEY));
+    let details = output.diagnostics.as_ref().expect("diagnostic")[0].details.clone().expect("details");
+    assert_eq!(details.get("refusal"), Some(&refusal));
+}

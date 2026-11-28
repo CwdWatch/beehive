@@ -880,7 +880,12 @@ pub fn record_stream_failure(
         output.stop_reason_raw = None;
         output.error_message = None;
     }
-    let info_json = serde_json::to_value(&info).unwrap_or(serde_json::Value::Null);
+    let refusal = output.rest.remove(crate::types::REFUSAL_DETAILS_KEY);
+    let mut info_json = serde_json::to_value(&info).unwrap_or(serde_json::Value::Null);
+    // A refusal's type, category, and explanation, for the user (agent transcript reads drop it).
+    if let (Some(refusal), Some(details)) = (refusal, info_json.as_object_mut()) {
+        details.insert("refusal".into(), refusal);
+    }
     append_assistant_message_diagnostic(
         output,
         create_assistant_message_diagnostic(

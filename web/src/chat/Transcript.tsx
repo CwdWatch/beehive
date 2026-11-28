@@ -1,4 +1,4 @@
-import { memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Markdown } from "./markdown";
 import { AgentMail } from "./AgentMail";
 import { Images, ToolCard, resultView } from "./tools";
@@ -57,6 +57,8 @@ function AssistantBody({ message, results, data, detail, streaming }: { message:
   const level = String(data.state.thinkingLevel ?? "medium");
   const blocks: Block[] = Array.isArray(message.content) ? message.content : [];
   const error = message.stopReason === "error" ? message.errorMessage : message.stopReason === "aborted" ? "Interrupted" : null;
+  const block = providerBlock(message);
+  if (block) return <ProviderBlockCard message={message} block={block} />;
   return (
     <div className="relative my-1.5 flex flex-col gap-1.5 pl-[1.15rem]">
       {blocks.map((block, i) => {
@@ -75,6 +77,67 @@ function AssistantBody({ message, results, data, detail, streaming }: { message:
       })}
       {error ? <div className={`rounded border px-2 py-1 text-[12px] ${message.stopReason === "error" ? "border-error/40 bg-tool-error text-error" : "border-warning/30 text-warning"}`}>{error}</div> : null}
       {!streaming && message.role === "assistant" && assistantText(message) ? <CopyButton text={assistantText(message)} /> : null}
+    </div>
+  );
+}
+
+type BlockDiagnostic = { error?: { name?: string; message?: string }; details?: Record<string, unknown> };
+
+/** The provider-block diagnostic of an assistant message (a refusal or safety rejection), if any. */
+function providerBlock(message: Msg): BlockDiagnostic | null {
+  const diagnostics = (message as { diagnostics?: (BlockDiagnostic & { type?: string })[] }).diagnostics ?? [];
+  return diagnostics.find((d) => d.type === "provider_stream_failure" && (d.details?.kind === "refusal" || d.details?.kind === "safety")) ?? null;
+}
+
+/** A blocked reply: what the provider said, shown to the user only. The agent saw just the placeholder. */
+function ProviderBlockCard({ message, block }: { message: Msg; block: BlockDiagnostic }) {
+  const d = block.details ?? {};
+  // Anthropic sends the refusal's details next to its stop reason (e.g. under `stop_details`).
+  const refusalRaw = (d.refusal ?? {}) as Record<string, any>;
+  const refusal: Record<string, any> = typeof refusalRaw.stop_details === "object" && refusalRaw.stop_details ? refusalRaw.stop_details : refusalRaw;
+  const rows: [string, unknown][] = [
+    ["Refusal type", refusal.type],
+    ["Category", refusal.category],
+    ["Explanation", refusal.explanation],
+    ["Kind", d.kind],
+    ["Provider error type", d.providerErrorType],
+    ["HTTP status", d.status],
+    ["Stop reason", d.stopReasonRaw],
+    ["Request id", d.requestId],
+    ["Response id", (message as { responseId?: string }).responseId],
+    ["Model", `${message.provider ?? "?"}/${message.model ?? "?"}`],
+    ["Error", block.error?.name],
+  ];
+  const message_ = String(d.message ?? block.error?.message ?? "");
+  return (
+    <div className="my-1.5 pl-[1.15rem]">
+      <div className="rounded border border-warning/40 bg-panel text-[12px]">
+        <div className="flex items-center gap-2 border-b border-line px-2 py-1 text-warning">
+          <span className="font-semibold">Provider blocked this request</span>
+          <span className="ml-auto text-dim" title="The agent only sees that the provider declined">hidden from the agent</span>
+        </div>
+        <div className="space-y-1.5 px-2 py-1.5">
+          {message_ ? <div className="whitespace-pre-wrap text-fg">{message_}</div> : null}
+          <dl className="grid grid-cols-[max-content_1fr] gap-x-3 gap-y-0.5 font-mono text-[11px]">
+            {rows.filter(([, v]) => v !== undefined && v !== null && v !== "").map(([k, v]) => (
+              <Fragment key={k}><dt className="text-dim">{k}</dt><dd className="break-all text-muted">{String(v)}</dd></Fragment>
+            ))}
+          </dl>
+          {d.refusal && !refusal.type && !refusal.category && !refusal.explanation ? (
+            <pre className="bh-pre whitespace-pre-wrap text-[11px] text-muted">{JSON.stringify(d.refusal, null, 2)}</pre>
+          ) : null}
+          {d.blockedText ? (
+            <Collapsible title={<span className="text-muted">what the model had written</span>} open={false}>
+              <div className="whitespace-pre-wrap text-muted">{String(d.blockedText)}</div>
+            </Collapsible>
+          ) : null}
+          {d.raw ? (
+            <Collapsible title={<span className="text-muted">raw provider response</span>} open={false}>
+              <pre className="bh-pre max-h-72 overflow-auto whitespace-pre-wrap text-[11px] text-muted">{String(d.raw)}</pre>
+            </Collapsible>
+          ) : null}
+        </div>
+      </div>
     </div>
   );
 }

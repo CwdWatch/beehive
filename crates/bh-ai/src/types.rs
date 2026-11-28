@@ -43,6 +43,10 @@ pub enum UserBlockPayload<'a> {
 }
 
 /// Model-facing text standing in for a video block on providers without video input.
+/// Message field carrying a provider refusal's details (type, category, explanation) until the
+/// failure diagnostic takes them.
+pub const REFUSAL_DETAILS_KEY: &str = "refusalDetails";
+
 pub const UNSUPPORTED_VIDEO_PLACEHOLDER: &str =
     "(video omitted: this provider does not support video input)";
 
