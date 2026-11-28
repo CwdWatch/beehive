@@ -889,6 +889,35 @@ impl AgentSessionEngine {
                 }
             }),
         );
+        // Another session's model-visible context, read or replaced (`rlm.session.context` /
+        // `rlm.session.set_context`): the same daemon commands `/edit_context` uses, routed to the
+        // target's worker. Any resident session may be targeted, like goal control.
+        let context_link = Arc::clone(&self.link);
+        let context_session = config.active_session_id.clone();
+        handlers.register(
+            "rlm.session.context",
+            bh_core::kernel::shared::host_handler(move |request| {
+                let link = Arc::clone(&context_link);
+                let own_session = context_session.clone();
+                async move {
+                    let data = &request.data;
+                    let target = data["session"].as_str().unwrap_or(&own_session);
+                    let command = match data["op"].as_str() {
+                        Some("get") => serde_json::json!({
+                            "type": "get_session_context",
+                            "activeSessionId": target,
+                        }),
+                        Some("set") => serde_json::json!({
+                            "type": "set_session_context",
+                            "activeSessionId": target,
+                            "messages": data["messages"],
+                        }),
+                        other => anyhow::bail!("unknown context op {other:?}"),
+                    };
+                    link.request_success(command, std::time::Duration::from_secs(60)).await
+                }
+            }),
+        );
         if let Some(host) = &self.children {
             use bh_core::kernel::shared::host_handler;
             let host = Arc::clone(host);

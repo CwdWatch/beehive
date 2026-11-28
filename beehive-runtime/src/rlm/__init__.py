@@ -1063,6 +1063,53 @@ class _RLMSessionNamespace:
         reply = await _read_transcript(0, 0, _roles(role), agent)
         return reply["total"]
 
+    async def context(
+        self, session: str | RLMSpawnHandle | RLMSubagent | RLMCreateSessionHandle | None = None
+    ) -> list[dict[str, Any]]:
+        """The model-visible message list of a session (default: this one), as raw dicts.
+
+        ``session`` is any resident session's active id, a spawn handle, a
+        ``list_subagents()`` row, or a ``create_session`` handle. This is what the model receives next turn: compacted
+        history appears as its ``compactionSummary`` message.
+        """
+        reply = await host_request("rlm.session.context", {"op": "get", **(await _context_target(session))})
+        return reply["context"]["messages"]
+
+    async def set_context(
+        self,
+        messages: list[dict[str, Any]],
+        session: str | RLMSpawnHandle | RLMSubagent | RLMCreateSessionHandle | None = None,
+    ) -> bool:
+        """Replace a session's model-visible context; its next turn sees exactly ``messages``.
+
+        New messages need only ``role`` and ``content`` (timestamps and assistant
+        bookkeeping are filled in). History stays append-only: the edit is recorded
+        as a new compaction plus the messages. Refused while the target is running a
+        turn or compacting, so it does not work on this session's own running turn.
+        Returns False when ``messages`` equals the current context (nothing written).
+        """
+        if not isinstance(messages, list):
+            raise TypeError(f"messages must be a list, got {type(messages).__name__}")
+        reply = await host_request(
+            "rlm.session.context", {"op": "set", "messages": messages, **(await _context_target(session))}
+        )
+        return bool(reply.get("changed"))
+
+
+async def _context_target(session: Any) -> dict[str, str]:
+    """A session id string, a create_session handle, a subagent row, or a spawn handle."""
+    if session is None:
+        return {}
+    if isinstance(session, str):
+        return {"session": session}
+    if isinstance(session, RLMSpawnHandle):
+        rows = [row for row in await list_subagents() if row.rlm_child_id == session.rlm_child_id]
+        session = rows[0] if rows else None
+    active = getattr(session, "active_session_id", None)
+    if not active:
+        raise ValueError("that subagent has no live session to target")
+    return {"session": active}
+
 
 async def _read_transcript(
     start: int, limit: int, roles: list[str], agent: str | RLMSpawnHandle | RLMSubagent | None

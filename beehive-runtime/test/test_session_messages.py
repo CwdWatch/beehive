@@ -114,3 +114,22 @@ class SessionMessagesTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SessionContextTest(unittest.TestCase):
+    def test_context_reads_and_sets_another_sessions_context(self) -> None:
+        message = {"role": "user", "content": "hi"}
+        host = FakeHost({"context": {"messages": [message]}, "changed": True})
+
+        messages, _ = run(host, lambda session: session.context("abc123"))
+        changed, _ = run(host, lambda session: session.set_context([message], session="abc123"))
+
+        self.assertEqual(messages, [message])
+        self.assertTrue(changed)
+        self.assertEqual(
+            host.requests,
+            [
+                ("rlm.session.context", {"op": "get", "session": "abc123"}),
+                ("rlm.session.context", {"op": "set", "messages": [message], "session": "abc123"}),
+            ],
+        )
