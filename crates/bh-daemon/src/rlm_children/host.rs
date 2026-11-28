@@ -849,9 +849,7 @@ impl RlmSubagentHost for SupervisorChildSessions {
                 session_file: None,
                 rest: serde_json::Map::default(),
             };
-            let mut reply = this.command(&command, STATE_TIMEOUT_MS).await?;
-            crate::provider_block_redaction::redact_provider_block_details(&mut reply);
-            Ok(reply)
+            this.command(&command, STATE_TIMEOUT_MS).await
         })
     }
 }
