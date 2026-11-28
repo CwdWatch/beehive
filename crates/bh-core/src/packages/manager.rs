@@ -731,6 +731,14 @@ mod tests {
         assert!(enabled(WebSearchProvider::Eco, None));
         assert!(!enabled(WebSearchProvider::Serper, None));
         assert!(!enabled(WebSearchProvider::ChatGpt, None));
+        // DeepSeek search reuses the DeepSeek model provider's key.
+        std::fs::write(
+            agent_dir.join("auth.json"),
+            r#"{ "deepseek": { "type": "api_key", "key": "stored" } }"#,
+        )
+        .unwrap();
+        assert!(enabled(WebSearchProvider::DeepSeek, None));
+        assert!(!enabled(WebSearchProvider::Serper, None));
         std::fs::write(
             agent_dir.join("auth.json"),
             r#"{ "anthropic": { "type": "oauth", "access": "token", "expires": 123 } }"#,
@@ -749,6 +757,7 @@ mod tests {
             WebSearchProvider::Claude,
             WebSearchProvider::Serper,
             WebSearchProvider::Eco,
+            WebSearchProvider::DeepSeek,
         ] {
             assert!(enabled(provider, None));
         }

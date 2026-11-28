@@ -42,6 +42,7 @@ def _agent_dir() -> Path:
 _PROVIDERS = {
     "serper": ("SERPER_API_KEY", "Serper", "https://serper.dev"),
     "eco": ("YOU_API_KEY", "You.com Eco", "https://you.com/platform"),
+    "deepseek": ("DEEPSEEK_API_KEY", "DeepSeek", "https://platform.deepseek.com"),
 }
 
 
@@ -177,6 +178,42 @@ async def _fetch_eco(query: str, api_key: str, timeout: int = 45, num_results: i
     return _format_eco_results(data, query, num_results=num_results)
 
 
+def _format_deepseek_results(data: dict, query: str, num_results: int = 5) -> str:
+    """Format a DeepSeek Search API response like Serper's organic results.
+
+    DeepSeek's `summary` (600-800 chars, written for models) is used over the short `snippet`.
+    """
+    organic = [
+        {
+            "title": item.get("title"),
+            "link": item.get("url"),
+            "snippet": item.get("summary") or item.get("snippet"),
+        }
+        for item in data.get("results") or []
+    ]
+    return _format_serper_results({"organic": organic}, query, num_results=num_results)
+
+
+async def _fetch_deepseek(query: str, api_key: str, timeout: int = 45, num_results: int = 5) -> str:
+    """Execute a single DeepSeek web search (POST /v1/tools/search; query is 1-128 chars)."""
+    import httpx
+
+    try:
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            resp = await client.post(
+                "https://api.deepseek.com/v1/tools/search",
+                json={"query": query[:128], "count": max(1, min(num_results, 50))},
+                headers={"Authorization": f"Bearer {api_key}"},
+            )
+            resp.raise_for_status()
+            data = resp.json()
+    except httpx.HTTPStatusError as e:
+        body = e.response.text if e.response is not None else ""
+        raise RuntimeError(f"DeepSeek search error ({e.response.status_code}): {body}") from e
+
+    return _format_deepseek_results(data, query, num_results=num_results)
+
+
 async def _fetch_host_search(
     provider: str, query: str, *, timeout: int, num_results: int
 ) -> str:
@@ -201,6 +238,14 @@ async def _fetch_host_search(
 
 def _missing_key(provider: str) -> str:
     _, name, signup_url = _PROVIDERS[provider]
+    if provider == "deepseek":
+        return (
+            "Web search is not set up yet: no DeepSeek API key is configured.\n"
+            "Tell the user how to enable it:\n"
+            f"  1. Get an API key at {signup_url}.\n"
+            "  2. In Beehive, add it for the DeepSeek provider (Providers on the web home page, or /login in the TUI).\n"
+            "Do not ask the user to set environment variables. Once the key is saved, web search works automatically."
+        )
     return (
         f"Web search is not set up yet: no {name} API key is configured.\n"
         "Tell the user how to enable it:\n"
@@ -219,7 +264,7 @@ async def _fetch_keyed(
     num_results: int,
     reserve_fallback: bool,
 ) -> str:
-    fetch = _fetch_eco if provider == "eco" else _fetch_serper
+    fetch = {"eco": _fetch_eco, "deepseek": _fetch_deepseek}.get(provider, _fetch_serper)
     if not reserve_fallback:
         return await fetch(query, api_key, timeout=timeout, num_results=num_results)
     # The normal cell deadline is 60s. Leave time for the host search even

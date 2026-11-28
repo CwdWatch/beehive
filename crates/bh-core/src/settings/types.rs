@@ -244,6 +244,8 @@ pub enum WebSearchProvider {
     ChatGpt,
     /// Anthropic-hosted search using the user's Claude login.
     Claude,
+    /// DeepSeek's Search API, using the DeepSeek model provider's API key.
+    DeepSeek,
 }
 
 impl WebSearchProvider {
@@ -255,6 +257,7 @@ impl WebSearchProvider {
             WebSearchProvider::Eco => crate::auth::ECO_CREDENTIAL_ID,
             WebSearchProvider::ChatGpt => "chatgpt",
             WebSearchProvider::Claude => "claude",
+            WebSearchProvider::DeepSeek => "deepseek",
         }
     }
 
@@ -264,6 +267,7 @@ impl WebSearchProvider {
         match self {
             WebSearchProvider::Serper => Some("SERPER_API_KEY"),
             WebSearchProvider::Eco => Some("YOU_API_KEY"),
+            WebSearchProvider::DeepSeek => Some("DEEPSEEK_API_KEY"),
             WebSearchProvider::ChatGpt | WebSearchProvider::Claude => None,
         }
     }

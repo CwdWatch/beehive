@@ -77,7 +77,7 @@ export const SETTINGS_TABS: SettingsTab[] = [
       { id: "idle-eviction", label: "Idle worker eviction (minutes)", description: "Stop fully idle agent trees after this many minutes; “off” disables", path: "idleEvictionMinutes", fallback: "90", kind: "enum", values: ["off", "30", "60", "90", "180", "360"] },
       { id: "tree-filter-mode", label: "Tree filter mode", description: "Default filter when opening /tree", path: "treeFilterMode", fallback: "user-only", kind: "enum", values: ["default", "no-tools", "user-only", "labeled-only", "all"] },
       { id: "harness-refinements", label: "Harness refinements", description: "Create and load harness refinements", path: "harnessRefinements", fallback: true, ...BOOL },
-      { id: "web-search-provider", label: "Web search provider", description: "Search provider for new sessions", path: "webSearchProvider", fallback: "serper", kind: "enum", values: ["serper", "eco", "chatgpt", "claude"] },
+      { id: "web-search-provider", label: "Web search provider", description: "Search provider for new sessions", path: "webSearchProvider", fallback: "serper", kind: "enum", values: ["serper", "eco", "chatgpt", "claude", "deepseek"] },
       { id: "factory", label: "Factory", description: "Enable factory orchestration for agents", path: "factory.enabled", fallback: false, ...BOOL },
     ],
   },

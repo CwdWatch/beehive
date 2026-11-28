@@ -228,3 +228,26 @@ class WebSearchTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(asyncio.CancelledError):
             await task
         self.host.assert_not_awaited()
+
+
+class DeepSeekSearchTests(unittest.IsolatedAsyncioTestCase):
+    async def test_deepseek_posts_the_search_api_and_formats_summaries(self):
+        seen = {}
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen["url"] = str(request.url)
+            seen["auth"] = request.headers.get("authorization")
+            seen["body"] = request.read().decode()
+            return httpx.Response(200, json={"results": [
+                {"title": "Release notes", "url": "https://example.org/releases", "snippet": "short", "summary": "long summary"},
+            ]})
+
+        transport = httpx.MockTransport(handler)
+        real_client = httpx.AsyncClient
+        with patch.object(httpx, "AsyncClient", lambda **kw: real_client(transport=transport, **kw)):
+            result = await websearch._fetch_deepseek(QUERY, "sk-test", num_results=3)
+
+        self.assertEqual(seen["url"], "https://api.deepseek.com/v1/tools/search")
+        self.assertEqual(seen["auth"], "Bearer sk-test")
+        self.assertEqual(seen["body"], '{"query":"Beehive release","count":3}')
+        self.assertEqual(result, "Result 0: Release notes\nURL: https://example.org/releases\nlong summary")

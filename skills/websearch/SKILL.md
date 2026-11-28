@@ -1,17 +1,18 @@
 ---
 name: websearch
-description: Search the web with the provider chosen in /settings (Serper, You.com Eco, ChatGPT, or Claude). Returns source-linked results and uses ChatGPT as a fallback when available.
+description: Search the web with the provider chosen in /settings (Serper, You.com Eco, ChatGPT, Claude, or DeepSeek). Returns source-linked results and uses ChatGPT as a fallback when available.
 ---
 
 # Web Search
 
 Search the web with the provider chosen in `/settings` → **Agents** → **Web search provider**:
-Serper (Google results, the default), You.com Eco Search, ChatGPT, or Claude.
+Serper (Google results, the default), You.com Eco Search, ChatGPT, Claude, or DeepSeek.
 
 ## Setup
 
 For Claude, sign in to Anthropic with OAuth through `/login` in Beehive. An Anthropic API key is not used.
 For ChatGPT, sign in to ChatGPT through `/login` in Beehive. No API key is needed.
+For DeepSeek, add a DeepSeek API key for the DeepSeek provider (`/login` in the TUI, or Providers on the web home page); search uses the same key.
 If Claude is unavailable or its search fails, or Serper or You.com Eco has no
 configured key or its search fails, the skill tries ChatGPT once using that
 login. If the fallback cannot run or fails, the skill reports the original
