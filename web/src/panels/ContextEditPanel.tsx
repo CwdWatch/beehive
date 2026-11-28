@@ -35,7 +35,7 @@ export function ContextEditPanel({ activeSessionId, onClose }: { activeSessionId
   };
 
   return (
-    <Modal title="Edit context" subtitle="The messages the model sees, as JSON. Wait for the current response to finish first." size="lg" onClose={onClose} footer={<button className="bh-btn bh-btn-primary" disabled={loaded.loading} onClick={() => void save()}>Save</button>}>
+    <Modal title="Edit context" subtitle={'The messages the model sees, as JSON. New messages need only role and content, e.g. {"role": "assistant", "content": "..."}. Wait for the current response to finish first.'} size="lg" onClose={onClose} footer={<button className="bh-btn bh-btn-primary" disabled={loaded.loading} onClick={() => void save()}>Save</button>}>
       {loaded.loading ? <Spinner label="Loading context" /> : (
         <textarea className="h-[60vh] w-full rounded border border-grid/60 bg-transparent p-2 font-mono text-xs" spellCheck={false} value={text} onChange={(e) => setDraft(e.target.value)} />
       )}

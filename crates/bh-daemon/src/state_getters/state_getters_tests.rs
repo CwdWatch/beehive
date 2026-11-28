@@ -667,6 +667,22 @@ async fn set_session_context_replaces_the_model_visible_context() {
     assert_eq!(context(&worker), edited);
 }
 
+/// A hand-written message needs only its role and content: the edit fills timestamps and the
+/// assistant bookkeeping (api, provider, model, usage, stop reason) from the session.
+#[tokio::test]
+async fn set_session_context_accepts_minimal_hand_written_messages() {
+    let worker = created_worker().await;
+    let payload = json!({ "activeSessionId": "getter-session", "messages": [
+        { "role": "user", "content": "hi" },
+        { "role": "assistant", "content": "hello" },
+    ] });
+    let response = worker.dispatch("set_session_context", &payload).await;
+    assert_eq!(response.data, Some(json!({ "changed": true })), "{response:?}");
+    let context = worker.handle_get_session_context().data.expect("data")["context"]["messages"].clone();
+    assert_eq!(context[1]["content"], json!([{ "type": "text", "text": "hello" }]));
+    assert_eq!(context[1]["stopReason"], json!("stop"));
+}
+
 /// No prompt (empty string, the TS key present) and no tools (the `toolDefinition`
 /// key omitted, like the TS `undefined` field).
 #[tokio::test]

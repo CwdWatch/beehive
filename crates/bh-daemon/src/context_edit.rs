@@ -13,6 +13,51 @@ use crate::worker::Worker;
 
 const COMMAND: &str = "set_session_context";
 
+/// Fill the bookkeeping fields a hand-written message leaves out, so `{"role": "assistant",
+/// "content": "..."}` is enough: `timestamp` (now), and for an assistant message the session's
+/// current `api`/`provider`/`model`, zero `usage`, and a `stopReason` that follows its tool calls.
+/// A string `content` on an assistant message becomes one text block. Fields that are present stay
+/// untouched, so a pasted-back message round-trips exactly.
+fn with_defaults(raw: &Value, model: Option<&Value>, now: u64) -> Value {
+    let mut message = raw.clone();
+    let Some(fields) = message.as_object_mut() else {
+        return message;
+    };
+    fields.entry("timestamp").or_insert(json!(now));
+    match fields.get("role").and_then(Value::as_str) {
+        Some("assistant") => {
+            if let Some(text) = fields.get("content").and_then(Value::as_str) {
+                let block = json!([{ "type": "text", "text": text }]);
+                fields.insert("content".into(), block);
+            }
+            // Without a resolved model the fields stay empty, which providers treat as a message
+            // from another model (no provider-specific replay).
+            for (field, key) in [("api", "api"), ("provider", "provider"), ("model", "id")] {
+                let value = model.and_then(|model| model.get(key)).cloned().unwrap_or(json!(""));
+                fields.entry(field).or_insert(value);
+            }
+            fields.entry("usage").or_insert_with(|| {
+                json!({
+                    "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "totalTokens": 0,
+                    "cost": { "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "total": 0 },
+                })
+            });
+            let calls_tools = fields
+                .get("content")
+                .and_then(Value::as_array)
+                .is_some_and(|blocks| blocks.iter().any(|block| block["type"] == "toolCall"));
+            fields
+                .entry("stopReason")
+                .or_insert(json!(if calls_tools { "toolUse" } else { "stop" }));
+        }
+        Some("toolResult") => {
+            fields.entry("isError").or_insert(json!(false));
+        }
+        _ => {}
+    }
+    message
+}
+
 impl Worker {
     /// Apply an edited context. Refused while a turn or compaction runs; a list equal to the
     /// current context is a no-op (`changed: false`).
@@ -23,9 +68,11 @@ impl Worker {
         let Some(raw_messages) = payload["messages"].as_array() else {
             return response_failure(None, COMMAND, "messages must be a JSON array of messages", None);
         };
+        let model = self.engine.model_metadata();
+        let now = crate::util::now_ms();
         let mut messages = Vec::new();
         for (index, raw) in raw_messages.iter().enumerate() {
-            match serde_json::from_value::<AgentMessage>(raw.clone()) {
+            match serde_json::from_value::<AgentMessage>(with_defaults(raw, model.as_ref(), now)) {
                 Ok(message) => messages.push(message),
                 Err(error) => {
                     let position = index + 1;
