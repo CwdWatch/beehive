@@ -1123,6 +1123,29 @@ class _RLMSessionNamespace:
         """
         return await host_request("rlm.session.context", {"op": "resume", **(await _context_target(session))})
 
+    async def prompt(
+        self,
+        session: str | RLMSpawnHandle | RLMSubagent | RLMCreateSessionHandle,
+        message: str,
+        *,
+        mode: str = "followUp",
+    ) -> dict[str, Any]:
+        """Send ``message`` to another session as a user message, as if its user typed it.
+
+        It starts a turn when the target is idle. While the target works, ``mode="followUp"``
+        (default) queues it until the turn ends and ``mode="steer"`` delivers it mid-turn.
+        It also lifts a suspended queue. Unlike ``agent_message.send``, the target sees a plain
+        user turn, not an inbox notice.
+        """
+        if not isinstance(message, str) or not message.strip():
+            raise ValueError("message must be a non-empty string")
+        if mode not in ("followUp", "steer"):
+            raise ValueError('mode must be "followUp" or "steer"')
+        target = await _context_target(session)
+        if not target:
+            raise ValueError("session is required")
+        return await host_request("rlm.session.context", {"op": "prompt", "message": message, "mode": mode, **target})
+
 async def _context_target(session: Any) -> dict[str, str]:
     """A session id string, a create_session handle, a subagent row, or a spawn handle."""
     if session is None:

@@ -917,6 +917,15 @@ impl AgentSessionEngine {
                         // compacts itself this way (`compact.run()` does that at a turn boundary).
                         // Lift a session's queued-input suspension (left by an abort or a
                         // compaction) so its queued messages and new agent messages run again.
+                        // A user-role message into another session, exactly as if its user typed
+                        // it: it starts a turn when the target is idle, otherwise it is queued
+                        // (`steer` lands mid-turn, `followUp` after the turn).
+                        Some("prompt") => serde_json::json!({
+                            "type": "prompt",
+                            "activeSessionId": target,
+                            "message": data["message"],
+                            "streamingBehavior": data["mode"].as_str().unwrap_or("followUp"),
+                        }),
                         Some("resume") => serde_json::json!({
                             "type": "resume_queue",
                             "activeSessionId": target,
