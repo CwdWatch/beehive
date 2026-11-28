@@ -1113,6 +1113,16 @@ class _RLMSessionNamespace:
             payload["instructions"] = instructions
         return await host_request("rlm.session.context", payload)
 
+    async def resume(
+        self, session: str | RLMSpawnHandle | RLMSubagent | RLMCreateSessionHandle | None = None
+    ) -> dict[str, Any]:
+        """Resume a session whose queued input is suspended (after an abort or compaction).
+
+        Fixes "Cannot admit a session action while queued session input is suspended":
+        its queued messages run and it accepts agent messages again. Default: this session.
+        """
+        return await host_request("rlm.session.context", {"op": "resume", **(await _context_target(session))})
+
 async def _context_target(session: Any) -> dict[str, str]:
     """A session id string, a create_session handle, a subagent row, or a spawn handle."""
     if session is None:

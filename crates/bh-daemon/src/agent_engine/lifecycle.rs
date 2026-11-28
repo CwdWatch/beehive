@@ -915,6 +915,12 @@ impl AgentSessionEngine {
                         }),
                         // Compaction aborts the target's running turn first, so an agent never
                         // compacts itself this way (`compact.run()` does that at a turn boundary).
+                        // Lift a session's queued-input suspension (left by an abort or a
+                        // compaction) so its queued messages and new agent messages run again.
+                        Some("resume") => serde_json::json!({
+                            "type": "resume_queue",
+                            "activeSessionId": target,
+                        }),
                         Some("compact") if target == own_session => {
                             anyhow::bail!("use compact.run() to compact this session")
                         }
