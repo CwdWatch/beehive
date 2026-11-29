@@ -16,6 +16,9 @@ const DEFAULT_LOST_EXIT_MS: u64 = 5 * 60_000;
 /// 1.5s after boot, then every 5s.
 const FIRST_CHECK: Duration = Duration::from_millis(1_500);
 const CHECK_INTERVAL: Duration = Duration::from_secs(5);
+/// Overrides both the first check delay and [`CHECK_INTERVAL`] when set to a positive
+/// number of milliseconds (the orphan-exit e2e tests use this seam).
+const CHECK_INTERVAL_ENV: &str = "BEEHIVE_WORKER_SUPERVISOR_CHECK_INTERVAL_MS";
 /// Bounded probe: a supervisor socket that answers slower than this counts
 /// as unreachable for the window bookkeeping.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(1);
@@ -58,10 +61,16 @@ pub(crate) fn start(worker: Arc<Worker>) {
 async fn monitor(worker: Arc<Worker>) {
     let window = Duration::from_millis(lost_exit_ms());
     let mut absent_since: Option<tokio::time::Instant> = None;
-    let mut delay = FIRST_CHECK;
+    let interval_override = std::env::var(CHECK_INTERVAL_ENV)
+        .ok()
+        .and_then(|raw| raw.trim().parse::<u64>().ok())
+        .filter(|ms| *ms > 0)
+        .map(Duration::from_millis);
+    let interval = interval_override.unwrap_or(CHECK_INTERVAL);
+    let mut delay = interval_override.unwrap_or(FIRST_CHECK);
     loop {
         tokio::time::sleep(delay).await;
-        delay = CHECK_INTERVAL;
+        delay = interval;
         if worker.core.lock().unwrap().shutdown_requested
             || worker.supervisor_claims.load(Ordering::SeqCst) > 0
         {
