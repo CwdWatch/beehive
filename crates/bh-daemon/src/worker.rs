@@ -336,6 +336,7 @@ impl Worker {
             retry_abort_requested: false,
             queued_input_suspended: false,
             ignored_background_wakes: 0,
+            tool_uses_at_pickup: 0,
             inbox_read_since_pickup: false,
             pending_next_turn: Vec::new(),
             active_action: None,
