@@ -289,7 +289,7 @@ mod tests {
             {"type":"output_text","text":"Uncited result.","annotations":[]}
         ]});
         assert!(render(std::slice::from_ref(&message), 2).is_err());
-        let terminal = json!({"type":"response.completed","response":{"status":"completed","output":[search.clone(),message.clone()]}});
+        let terminal = json!({"type":"response.completed","response":{"status":"completed","output":[search,message.clone()]}});
         let mut decoder = SseDecoder::new();
         let wire = format!("data: {terminal}\n\n");
         let (head, tail) = wire.split_at(42);
