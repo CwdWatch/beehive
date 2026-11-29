@@ -1,10 +1,10 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import { formatCount, contextPercent, formatCost, formatTokens, modelLabel, usageTotals } from "./model";
 import { IconMore } from "../app/icons";
 import { ModelPicker } from "./panels";
 import { abortCompaction, cycleDetail, setServiceTier, setThinking, useChat } from "./store";
 import { runSlash } from "./slash";
-import { SessionSettings } from "./SessionSettings";
+const SessionSettings = lazy(() => import("./SessionSettings").then((m) => ({ default: m.SessionSettings })));
 
 const LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 const TIERS: { value: string | null; label: string }[] = [
@@ -109,7 +109,7 @@ export function StatusBar() {
         </div>
       </div>
       {picker ? <ModelPicker onClose={() => setPicker(false)} /> : null}
-      {options ? <SessionSettings onClose={() => setOptions(false)} onPickModel={() => setPicker(true)} /> : null}
+      {options ? <Suspense fallback={null}><SessionSettings onClose={() => setOptions(false)} onPickModel={() => setPicker(true)} /></Suspense> : null}
     </>
   );
 }
