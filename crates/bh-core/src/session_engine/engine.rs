@@ -1115,17 +1115,6 @@ impl SessionEngine {
         self.provisioner.dispose(None).await;
     }
 
-    /// Release the kernel with a final namespace snapshot, revivable: the next
-    /// kernel use boots a fresh kernel and revives the flushed snapshot.
-    pub async fn stop_kernel_snapshot(&self) {
-        self.provisioner
-            .stop_kernel(Some(crate::kernel::shared::KernelShutdownOptions {
-                snapshot: true,
-                drain_host_requests: true,
-            }))
-            .await;
-    }
-
     /// One factory activity over this session's live kernel: the `/factory`
     /// view's bridge lane (graph/status/watch/run/stop/resume). A `run`
     /// prefights the spec's declared models first (allowlist pin, request

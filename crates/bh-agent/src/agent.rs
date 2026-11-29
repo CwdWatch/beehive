@@ -1394,16 +1394,6 @@ impl Agent {
         self.inner.run_continuation().await
     }
 
-    /// The loop's event sink for external embedding: forwards events through
-    /// this agent's listener processing (the TS class keeps this private).
-    #[must_use]
-    pub fn event_sink(self: &Arc<Self>) -> AgentEventSink {
-        let inner = Arc::clone(&self.inner);
-        Arc::new(move |event| {
-            let inner = Arc::clone(&inner);
-            Box::pin(async move { inner.process_events(event).await })
-        })
-    }
 }
 
 impl Clone for Agent {

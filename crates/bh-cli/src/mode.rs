@@ -47,13 +47,6 @@ impl AppMode {
         }
     }
 
-    #[must_use]
-    pub fn print_output_mode(&self) -> Mode {
-        match self {
-            AppMode::Json => Mode::Json,
-            _ => Mode::Text,
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -229,12 +229,6 @@ pub fn zero_model_cost() -> ModelCost {
     }
 }
 
-/// Zeroed usage.
-#[must_use]
-pub fn zeroed_usage() -> Usage {
-    Usage::default()
-}
-
 /// Total billed tokens including cache traffic (`totalTokens`).
 #[must_use]
 pub fn usage_total_tokens(usage: &Usage) -> u64 {

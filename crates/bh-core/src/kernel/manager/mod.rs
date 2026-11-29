@@ -962,13 +962,4 @@ impl ReplKernelManager {
         self.inner.cleanup_resources(Signal::Kill);
     }
 
-    /// Synchronous best-effort cleanup. Safe to call from drop paths.
-    pub fn dispose_sync(&self) {
-        self.supersede_protocol_repair();
-        lock(&self.inner.guarded)
-            .lifecycle
-            .transition(Lifecycle::Defunct);
-        live_kernels::remove_inner(&self.inner);
-        self.inner.cleanup_resources(Signal::Term);
-    }
 }

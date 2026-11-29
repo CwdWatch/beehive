@@ -195,14 +195,6 @@ impl SettingsManager {
     /// # Errors
     ///
     /// Returns an error when the global settings file cannot be written.
-    pub fn set_default_model(&mut self, model: String) -> Result<()> {
-        self.global.default_model = Some(model);
-        self.save_global(&["defaultModel"])
-    }
-
-    /// # Errors
-    ///
-    /// Returns an error when the global settings file cannot be written.
     pub fn set_default_model_and_provider(&mut self, provider: &str, model: &str) -> Result<()> {
         self.global.default_provider = Some(provider.to_string());
         self.global.default_model = Some(model.to_string());
@@ -374,14 +366,6 @@ impl SettingsManager {
         self.save_global(&["onboardingShown"])
     }
 
-    /// # Errors
-    ///
-    /// Returns an error when the global settings file cannot be written.
-    pub fn set_onboarding_completed(&mut self, completed: bool) -> Result<()> {
-        self.global.onboarding_completed = Some(completed);
-        self.save_global(&["onboardingCompleted"])
-    }
-
     /// The shown flag with the legacy completed flag as fallback.
     #[must_use]
     pub fn get_onboarding_shown(&self) -> bool {
@@ -519,16 +503,6 @@ impl SettingsManager {
     #[must_use]
     pub fn get_default_model(&self) -> Option<&str> {
         self.merged.default_model.as_deref()
-    }
-
-    /// Model for `rlm.spawn` without a pinned model; unset inherits parent.
-    #[must_use]
-    pub fn get_subagent_default_model(&self) -> Option<String> {
-        self.merged
-            .subagent_default_model
-            .as_ref()
-            .map(|m| m.trim().to_string())
-            .filter(|m| !m.is_empty())
     }
 
     #[must_use]

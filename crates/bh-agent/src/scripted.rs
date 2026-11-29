@@ -98,10 +98,6 @@ impl ScriptedProvider {
         self.push_turn(ScriptedTurn::Stalled { prelude });
     }
 
-    pub fn push_fail_start_turn(&self, message: &str) {
-        self.push_turn(ScriptedTurn::FailStart(message.to_string()));
-    }
-
     /// # Panics
     ///
     /// Panics if the `calls` mutex is poisoned.

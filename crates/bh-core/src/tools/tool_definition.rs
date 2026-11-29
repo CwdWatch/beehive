@@ -5,7 +5,6 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
-use bh_types::ai::Tool;
 
 /// How the runtime may schedule calls of this tool.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
@@ -113,13 +112,4 @@ pub struct ToolDefinition {
 }
 
 impl ToolDefinition {
-    /// The wire `Tool` sent to providers (name, description, parameters).
-    #[must_use]
-    pub fn to_tool(&self) -> Tool {
-        Tool {
-            name: self.name.clone(),
-            description: self.description.clone(),
-            parameters: self.parameters.clone(),
-        }
-    }
 }

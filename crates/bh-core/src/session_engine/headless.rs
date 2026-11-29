@@ -2,7 +2,7 @@
 //! terminal result from a headless run and turn it into
 //! stdout/stderr/exit-code.
 
-use bh_types::session::{AgentMessage, FileEntry};
+use bh_types::session::AgentMessage;
 
 use super::messages::SESSION_SLASH_COMMAND_RESULT_CUSTOM_TYPE;
 
@@ -195,19 +195,6 @@ fn has_visible_text(assistant: &bh_types::ai::AssistantMessage) -> bool {
         bh_types::ai::AssistantContentBlock::Text(text) => !text.text.trim().is_empty(),
         _ => false,
     })
-}
-
-/// Terminal-selection over session entries (rebuilds the message list).
-#[must_use]
-pub fn select_from_entries(entries: &[FileEntry]) -> HeadlessTerminalResult {
-    let messages: Vec<AgentMessage> = entries
-        .iter()
-        .filter_map(|entry| match entry {
-            FileEntry::Message { message, .. } => Some(message.clone()),
-            _ => None,
-        })
-        .collect();
-    select_headless_terminal_result(&messages)
 }
 
 #[cfg(test)]

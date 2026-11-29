@@ -168,17 +168,6 @@ impl ScriptedEngine {
         })
     }
 
-    /// Build the scripted engine from a JSON file on disk.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the file cannot be read or its JSON cannot
-    /// be parsed.
-    pub fn from_file(path: &std::path::Path) -> Result<Self> {
-        let content = std::fs::read_to_string(path)?;
-        Self::from_value(&serde_json::from_str(&content)?)
-    }
-
     fn response_text(response: &Value) -> String {
         match response {
             Value::String(text) => text.clone(),

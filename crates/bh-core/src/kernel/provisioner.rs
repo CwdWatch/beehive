@@ -4,7 +4,7 @@
 //! kernel outlives its provisioner; `dispose()` flushes the snapshot first.
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use anyhow::anyhow;
@@ -736,18 +736,10 @@ async fn start_kernel_impl(
     Ok(manager)
 }
 
-/// Same as [`IpythonKernelProvisioner::new`] for a `Path`-shaped cwd.
-#[must_use]
-pub fn provisioner_for_path(
-    cwd: &Path,
-    options: IpythonKernelProvisionerOptions,
-) -> IpythonKernelProvisioner {
-    IpythonKernelProvisioner::new(cwd.to_path_buf(), options)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
 
     /// A shell file the resolver accepts: existing, and executable on unix.
     fn executable_shell(dir: &Path, name: &str) -> PathBuf {
