@@ -196,7 +196,7 @@ function CustomRow({ m, detail }: { m: Msg; detail: DetailLevel }) {
     const who = child ?? counterpartName(d.from);
     return <AgentMail direction="received" who={who} message={type === "agent_message" ? String(d.message ?? text) : text} />;
   }
-  if (type === "inbox_notice") return <StatusRow kind="info">{typeof d.sender === "string" ? `${d.sender} (${d.class ?? "inbox"}): ` : ""}{text}</StatusRow>;
+  if (type === "inbox_notice") return <div className="my-1 truncate pl-[1.15rem] font-mono text-[11px] text-dim" title={text}>◂ {text.replace(/^\[inbox ([^\]]*)\]\s*/, "inbox $1 · ").replace(/\s*rlm\.inbox\.read\(\)\s*$/, "")}</div>;
   if (type === "async_bash_completion")
     return (
       <Collapsible title={<>background shell finished{d.exitCode != null ? ` (exit ${d.exitCode})` : ""}</>} open={detail >= 2}>

@@ -40,7 +40,7 @@ function Row({ node, searching, active, focused, collapsed, renaming, group, onT
   return (
     <li role="treeitem" aria-selected={active} data-agent-id={entry.agentId} aria-expanded={node.children.length ? !collapsed : undefined}>
       <div
-        className={`group relative flex cursor-pointer items-start gap-1 border-l-2 py-1.5 pr-1.5 ${focused ? "outline outline-1 -outline-offset-1 outline-primary/50" : ""} ${active ? "border-primary bg-selected" : "border-transparent hover:bg-selected/60"} ${dim && !active ? "opacity-60 hover:opacity-100" : ""}`}
+        className={`group relative flex cursor-pointer items-start gap-1 border-l-2 py-1 pr-1.5 ${focused ? "outline outline-1 -outline-offset-1 outline-primary/50" : ""} ${active ? "border-primary bg-selected" : "border-transparent hover:bg-selected/60"} ${dim && !active ? "opacity-60 hover:opacity-100" : ""}`}
         style={{ paddingLeft: searching ? 6 : 4 + node.depth * 12 }}
         onClick={onOpen}
       >
