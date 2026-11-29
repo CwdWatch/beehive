@@ -18,6 +18,18 @@ pub(super) enum WakeRoute {
 
 pub(crate) const ROUTE_TIMEOUT_MS: u64 = 30_000;
 pub(crate) const SUMMARY_TIMEOUT_MS: u64 = 5_000;
+/// Overrides [`ROUTE_TIMEOUT_MS`] for control routes when set to a positive number of
+/// milliseconds (tests of the stop escalation use this seam).
+const ROUTE_TIMEOUT_ENV: &str = "BEEHIVE_DAEMON_ROUTE_TIMEOUT_MS";
+
+/// The budget of a short control route: [`ROUTE_TIMEOUT_MS`] unless the env seam overrides it.
+pub(crate) fn route_timeout_ms() -> u64 {
+    std::env::var(ROUTE_TIMEOUT_ENV)
+        .ok()
+        .and_then(|raw| raw.trim().parse::<u64>().ok())
+        .filter(|ms| *ms > 0)
+        .unwrap_or(ROUTE_TIMEOUT_MS)
+}
 /// The route failure for a worker whose command channel is gone: the request did not
 /// leave the supervisor, so the route may retry it without risking a duplicate landing.
 pub(crate) const WORKER_NOT_CONNECTED: &str = "Session worker is not connected";
@@ -55,7 +67,7 @@ pub(crate) fn client_route_timeout(command: &DaemonCommand) -> u64 {
     ) {
         WORKER_REQUEST_TIMEOUT_MS
     } else {
-        ROUTE_TIMEOUT_MS
+        route_timeout_ms()
     }
 }
 

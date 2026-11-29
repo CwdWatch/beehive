@@ -5,12 +5,12 @@ use super::launch_budget::WORKER_CONNECT_BACKOFF_MS;
 use super::launch_budget::{
     DEFAULT_WORKER_CONNECT_TIMEOUT_MS, WORKER_CONNECT_PROBE_MS, WORKER_CONNECT_TIMEOUT_ENV,
 };
-use super::routing::WORKER_REQUEST_TIMEOUT_MS;
+use super::routing::{route_timeout_ms, WORKER_REQUEST_TIMEOUT_MS};
 use super::{
     anyhow, create_command_payload, json, persist_worker, socket, util, Arc, Context,
     DaemonCommand, DaemonWorkerDescriptor, DaemonWorkerLifecycle, DurableDaemonCreateCommand,
     Duration, EngineModelSelection, Map, Ordering, Path, ResidentWorker, Result, RouteAdmission,
-    Supervisor, TempSync, TypedCreateRejection, Value, WorkerTransition, ROUTE_TIMEOUT_MS,
+    Supervisor, TempSync, TypedCreateRejection, Value, WorkerTransition,
 };
 use crate::protocol::{response_failure, response_success, DaemonResponse};
 
@@ -757,7 +757,7 @@ impl Supervisor {
                 resident,
                 "shutdown",
                 json!({}),
-                ROUTE_TIMEOUT_MS,
+                route_timeout_ms(),
                 RouteAdmission::SupervisorInternal,
             )
             .await
