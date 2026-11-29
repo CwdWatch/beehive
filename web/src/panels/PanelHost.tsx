@@ -1,26 +1,33 @@
-import { useEffect } from "react";
+import { lazy, Suspense, useEffect } from "react";
 import { wire } from "../wire";
 import { navigate, parseRoute } from "../app/router";
 import { usePanel, openPanel, type PanelName } from "./store";
 import { useToasts, toast, errorText } from "./toasts";
 import { SLASH_COMMANDS, resolveSlash } from "./slashCommands";
-import { NewSessionDialog } from "./NewSessionDialog";
-import { TreePanel, ForkPanel, cloneSession } from "./SessionTree";
-import { SettingsPanel } from "./SettingsPanel";
-import { McpPanel } from "./McpPanel";
-import { HarnessPanel } from "./HarnessPanel";
-import { AuthPanel } from "./AuthPanel";
-import { HotkeysPanel, ChangelogPanel, LogsPanel } from "./InfoPanels";
-import { ExportPanel, ImportPanel, SharePanel, exportToPath, importFromPath } from "./SharePanels";
 import { resetKeybindings } from "../app/keybindings";
-import { ContextEditPanel } from "./ContextEditPanel";
-import { HeartbeatsPanel } from "./HeartbeatsPanel";
-import { WorkflowsPanel } from "./WorkflowsPanel";
 import { InlineRename } from "./InlineRename";
 import { Modal } from "./ui/Modal";
 import { createSession, renameLive } from "./sessionActions";
 import { rest } from "./api";
 import { useAsync } from "./useAsync";
+
+// Panels load on first use so the chat view's bundle stays small.
+const NewSessionDialog = lazy(() => import("./NewSessionDialog").then((m) => ({ default: m.NewSessionDialog })));
+const TreePanel = lazy(() => import("./SessionTree").then((m) => ({ default: m.TreePanel })));
+const ForkPanel = lazy(() => import("./SessionTree").then((m) => ({ default: m.ForkPanel })));
+const SettingsPanel = lazy(() => import("./SettingsPanel").then((m) => ({ default: m.SettingsPanel })));
+const McpPanel = lazy(() => import("./McpPanel").then((m) => ({ default: m.McpPanel })));
+const HarnessPanel = lazy(() => import("./HarnessPanel").then((m) => ({ default: m.HarnessPanel })));
+const AuthPanel = lazy(() => import("./AuthPanel").then((m) => ({ default: m.AuthPanel })));
+const HotkeysPanel = lazy(() => import("./InfoPanels").then((m) => ({ default: m.HotkeysPanel })));
+const ChangelogPanel = lazy(() => import("./InfoPanels").then((m) => ({ default: m.ChangelogPanel })));
+const LogsPanel = lazy(() => import("./InfoPanels").then((m) => ({ default: m.LogsPanel })));
+const ExportPanel = lazy(() => import("./SharePanels").then((m) => ({ default: m.ExportPanel })));
+const ImportPanel = lazy(() => import("./SharePanels").then((m) => ({ default: m.ImportPanel })));
+const SharePanel = lazy(() => import("./SharePanels").then((m) => ({ default: m.SharePanel })));
+const ContextEditPanel = lazy(() => import("./ContextEditPanel").then((m) => ({ default: m.ContextEditPanel })));
+const HeartbeatsPanel = lazy(() => import("./HeartbeatsPanel").then((m) => ({ default: m.HeartbeatsPanel })));
+const WorkflowsPanel = lazy(() => import("./WorkflowsPanel").then((m) => ({ default: m.WorkflowsPanel })));
 
 const NEEDS_SESSION = new Set<PanelName>(["tree", "fork", "edit_context", "export", "share", "workflows", "rename"]);
 const currentSession = (): string | undefined => {
@@ -34,7 +41,7 @@ function runPanelSlash(name: string, args: string, activeSessionId?: string): vo
   switch (name) {
     case "clone":
       if (!session) return void toast.info("Open a session first");
-      void cloneSession(session);
+      void import("./SessionTree").then((m) => m.cloneSession(session));
       return;
     case "resume":
       if (!args.trim()) return navigate({ name: "sessions" });
@@ -43,11 +50,11 @@ function runPanelSlash(name: string, args: string, activeSessionId?: string): vo
     case "export":
       if (!session) return void toast.info("Open a session first");
       if (!args.trim()) return openPanel("export", { args, activeSessionId: session });
-      void exportToPath(session, args.trim()).catch((e) => toast.error(errorText(e)));
+      void import("./SharePanels").then((m) => m.exportToPath(session, args.trim())).catch((e) => toast.error(errorText(e)));
       return;
     case "import":
       if (!args.trim()) return openPanel("import", { args });
-      void importFromPath(args.trim()).catch((e) => toast.error(errorText(e)));
+      void import("./SharePanels").then((m) => m.importFromPath(args.trim())).catch((e) => toast.error(errorText(e)));
       return;
     case "reload":
       if (!session) return void toast.info("Open a session first");
@@ -108,7 +115,7 @@ export function PanelHost() {
 
   return (
     <>
-      {request && <ActivePanel name={request.name} args={request.args} activeSessionId={request.activeSessionId} onClose={close} />}
+      {request && <Suspense fallback={null}><ActivePanel name={request.name} args={request.args} activeSessionId={request.activeSessionId} onClose={close} /></Suspense>}
       <Onboarding />
       <Toaster />
     </>
