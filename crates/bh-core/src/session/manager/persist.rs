@@ -75,6 +75,15 @@ impl SessionManager {
         if let Some(parent) = session_file.parent() {
             std::fs::create_dir_all(parent)?;
         }
+        if let Ok(existing) = std::fs::read(session_file) {
+            let existing_lines = String::from_utf8_lossy(&existing)
+                .lines()
+                .filter(|line| !line.trim().is_empty())
+                .count();
+            if existing_lines > self.file_entries.len() {
+                backup_session_file(session_file)?;
+            }
+        }
         atomic_write(session_file, &content)?;
         self.notify_persist_listeners();
         Ok(())
@@ -166,4 +175,15 @@ pub(super) fn atomic_write(path: &Path, content: &str) -> std::io::Result<()> {
         file.sync_all()?;
     }
     crate::platform::rename_onto(&temp, path)
+}
+
+/// Keep a copy of a session file before a rewrite drops lines from it, so
+/// unparseable or superseded history stays recoverable.
+pub(super) fn backup_session_file(path: &Path) -> std::io::Result<()> {
+    let millis = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_millis());
+    let mut backup = path.as_os_str().to_owned();
+    backup.push(format!(".pre-rewrite-{millis}"));
+    std::fs::copy(path, backup).map(drop)
 }

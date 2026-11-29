@@ -107,6 +107,7 @@ pub fn repair_jsonl_damage(file_path: &Path) {
         let mut output = options.open(&temp)?;
         let mut line = Vec::new();
         let mut dirty = false;
+        let mut dropped_content = false;
         while reader.read_until(b'\n', &mut line)? != 0 {
             let terminated = line.last() == Some(&b'\n');
             let end = line.len() - usize::from(terminated);
@@ -130,6 +131,8 @@ pub fn repair_jsonl_damage(file_path: &Path) {
             if keep {
                 output.write_all(String::from_utf8_lossy(content).as_bytes())?;
                 output.write_all(b"\n")?;
+            } else if !content.is_empty() {
+                dropped_content = true;
             }
             line.clear();
         }
@@ -139,6 +142,9 @@ pub fn repair_jsonl_damage(file_path: &Path) {
         output.sync_all()?;
         drop(output);
         drop(reader);
+        if dropped_content {
+            super::persist::backup_session_file(file_path)?;
+        }
         // TS repairs crash damage through `writeFileAtomicSync`: the repaired
         // file lands by rename, never as a torn in-place write.
         crate::platform::rename_onto(&temp, file_path)
