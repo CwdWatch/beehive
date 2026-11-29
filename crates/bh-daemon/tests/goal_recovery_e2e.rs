@@ -303,7 +303,7 @@ impl Harness {
         );
         let done = self.client.request(id);
         assert_eq!(done["success"], true, "prompt {id} failed: {done}");
-        self.client.drain_events(Duration::from_secs(1));
+        self.client.drain_events(Duration::from_millis(400));
     }
 
     /// The f18-battery prompt form: send and wait without the quiet drain — the goal-continuation
@@ -377,7 +377,7 @@ fn killed_mid_goal_worker_rehydrates_the_goal_with_counts() {
     harness.prompt_racing_the_loop("g1", &format!("/goal {OBJECTIVE}"));
     // Pause immediately (the f18 battery pattern): the purge withdraws the queued continuation.
     harness.prompt_racing_the_loop("g2", "/goal pause");
-    harness.client.drain_events(Duration::from_secs(1));
+    harness.client.drain_events(Duration::from_millis(400));
     let goal = harness.latest_goal_row();
     assert_eq!(goal["status"], "paused", "durable goal row: {goal}");
     assert_eq!(goal["objective"], OBJECTIVE);
@@ -401,7 +401,7 @@ fn killed_mid_goal_worker_rehydrates_the_goal_with_counts() {
     // its continuation turn and the pause keeps the queue quiet.
     harness.prompt_racing_the_loop("r0", "/goal resume");
     harness.prompt_racing_the_loop("r0p", "/goal pause");
-    harness.client.drain_events(Duration::from_secs(1));
+    harness.client.drain_events(Duration::from_millis(400));
     let goal = harness.latest_goal_row();
     assert_eq!(goal["status"], "paused", "durable goal row: {goal}");
     let pre_compact_count = goal["continuationsUsed"].as_u64().unwrap();
@@ -420,14 +420,14 @@ fn killed_mid_goal_worker_rehydrates_the_goal_with_counts() {
     let compact = harness.client.request("c2");
     assert_eq!(compact["success"], true, "compact failed: {compact}");
     harness.prompt_racing_the_loop("p3", "/goal pause");
-    harness.client.drain_events(Duration::from_secs(1));
+    harness.client.drain_events(Duration::from_millis(400));
     harness.client.send_command(
         "w2",
         &json!({ "type": "wait_for_idle", "activeSessionId": harness.session_id }),
     );
     let idle = harness.client.request("w2");
     assert_eq!(idle["success"], true, "never went idle: {idle}");
-    harness.client.drain_events(Duration::from_secs(1));
+    harness.client.drain_events(Duration::from_millis(400));
     assert!(
         harness
             .announced_continuations()
@@ -457,7 +457,7 @@ fn killed_mid_goal_worker_rehydrates_the_goal_with_counts() {
     let _ = std::process::Command::new("kill")
         .args(["-9", &worker_pid.to_string()])
         .status();
-    std::thread::sleep(Duration::from_secs(3));
+    std::thread::sleep(Duration::from_millis(500));
 
     // The recovered prompt retries until the new worker serves it (attempts race the
     // respawn backoff).
@@ -482,7 +482,7 @@ fn killed_mid_goal_worker_rehydrates_the_goal_with_counts() {
         recovered["success"], true,
         "recovery prompt failed: {recovered}"
     );
-    harness.client.drain_events(Duration::from_secs(1));
+    harness.client.drain_events(Duration::from_millis(400));
 
     // The rebuilt worker answers with the rehydrated goal, never a fresh engine's empty state.
     harness.client.send_command(
@@ -540,7 +540,7 @@ fn killed_mid_goal_worker_rehydrates_the_goal_with_counts() {
     // A resumed turn's accounting continues from the rehydrated base.
     harness.prompt_racing_the_loop("rr", "/goal resume");
     harness.prompt_racing_the_loop("rrp", "/goal pause");
-    harness.client.drain_events(Duration::from_secs(1));
+    harness.client.drain_events(Duration::from_millis(400));
     assert!(
         harness.goal_state_rows().len() > pre_kill_rows,
         "the recovery wrote no new durable goal rows"
@@ -579,7 +579,7 @@ fn killed_mid_goal_worker_rehydrates_the_goal_with_counts() {
     );
     let idle = harness.client.request("w3");
     assert_eq!(idle["success"], true, "never went idle: {idle}");
-    harness.client.drain_events(Duration::from_secs(1));
+    harness.client.drain_events(Duration::from_millis(400));
 
     let compaction_rows = std::fs::read_to_string(harness.session_file())
         .expect("session file readable")
@@ -627,5 +627,5 @@ fn repeat_last_script_stays_answerable_once_the_goal_churn_empties_it() {
     harness.prompt_racing_the_loop("x1", "keep working past the scripted depth");
     // A quiet teardown: the pause withdraws the minted continuation before the harness drops.
     harness.prompt_racing_the_loop("x2", "/goal pause");
-    harness.client.drain_events(Duration::from_secs(1));
+    harness.client.drain_events(Duration::from_millis(400));
 }
