@@ -46,7 +46,8 @@ fn spawn_daemon(socket: &Path, agent_dir: &Path) -> Daemon {
         .env(
             bh_daemon::worker::WORKER_SUPERVISOR_LOST_EXIT_MS_ENV,
             "15000",
-        );
+        )
+        .env("BEEHIVE_DAEMON_ROUTE_TIMEOUT_MS", "3000");
     let child = command.spawn().expect("spawn bh-daemon supervisor");
     let deadline = Instant::now() + Duration::from_secs(10);
     while Instant::now() < deadline {

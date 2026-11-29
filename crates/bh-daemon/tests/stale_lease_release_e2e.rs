@@ -43,7 +43,8 @@ fn spawn_supervisor(socket: &Path, agent_dir: &Path) -> Daemon {
         .env(
             bh_daemon::worker::WORKER_SUPERVISOR_LOST_EXIT_MS_ENV,
             "600000",
-        );
+        )
+        .env("BEEHIVE_DAEMON_RESTART_BACKOFF_BASE_MS", "25");
     let child = command.spawn().expect("spawn bh-daemon supervisor");
     let deadline = Instant::now() + Duration::from_secs(15);
     loop {
@@ -416,7 +417,7 @@ fn a_worker_that_fails_to_death_releases_the_session_hold() {
     // relaunch on the create route's 600s budget instead of the backoff ladder.
     let worker_socket = worker_socket_of(&agent_dir, &socket, &session_id);
     let give_up = format!("session worker {session_id} failed after 6 consecutive failures");
-    let replay_grace = Duration::from_secs(4);
+    let replay_grace = Duration::from_secs(2);
     let mut serving_since: Option<Instant> = None;
     let deadline = Instant::now() + Duration::from_mins(3);
     while !log_contains(&socket, &agent_dir, &give_up) {
@@ -533,7 +534,7 @@ fn the_give_up_sweep_reaps_a_live_leftover_of_the_abandoned_id() {
     let worker_socket = worker_socket_of(&agent_dir, &socket, &session_id);
     kill_hard(worker_pid);
     let give_up = format!("session worker {session_id} failed after 6 consecutive failures");
-    let replay_grace = Duration::from_secs(4);
+    let replay_grace = Duration::from_secs(2);
     let mut serving_since: Option<Instant> = None;
     let deadline = Instant::now() + Duration::from_mins(3);
     while !log_contains(&socket, &agent_dir, &give_up) {
