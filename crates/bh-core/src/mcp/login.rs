@@ -528,7 +528,7 @@ mod tests {
         })
         .await
         .unwrap();
-        assert!(enabled.contains(&"slack".to_string()));
+        assert!(enabled.iter().any(|i: &String| i == "slack"));
     }
 
     /// Google Workspace MCP (live metadata captured 2026-10-19: a trailing-slash PRM issuer, no
@@ -688,7 +688,7 @@ mod tests {
         })
         .await
         .unwrap();
-        assert!(!before.contains(&"fixture".to_string()));
+        assert!(!before.iter().any(|i: &String| i == "fixture"));
 
         // The UI paste surface and the wire: the host wires the login.
         let ui = Arc::new(PasteUi {

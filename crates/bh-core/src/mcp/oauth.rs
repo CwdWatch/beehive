@@ -995,7 +995,7 @@ mod tests {
             .map(|(url, _)| url.clone())
             .collect();
         assert!(
-            !urls.contains(&"https://srv.test/.well-known/oauth-protected-resource".to_string())
+            !urls.iter().any(|i| i == "https://srv.test/.well-known/oauth-protected-resource")
         );
     }
 
@@ -1059,7 +1059,7 @@ mod tests {
             .iter()
             .map(|(url, _)| url.clone())
             .collect();
-        assert!(!urls.contains(&PLANE_PRM_URL.to_string()));
+        assert!(!urls.iter().any(|i| i == PLANE_PRM_URL));
     }
 
     #[tokio::test]
@@ -1353,7 +1353,7 @@ mod tests {
             .iter()
             .map(|(url, _)| url.clone())
             .collect();
-        assert!(!urls.contains(&"https://attacker.example/token".to_string()));
+        assert!(!urls.iter().any(|i| i == "https://attacker.example/token"));
     }
 
     /// A discovery-mode change (origin-only credentials against a
@@ -1398,7 +1398,7 @@ mod tests {
             .iter()
             .map(|(url, _)| url.clone())
             .collect();
-        assert!(!urls.contains(&PLANE_TOKEN.to_string()));
+        assert!(!urls.iter().any(|i| i == PLANE_TOKEN));
     }
 
     /// A genuine paste validation error surfaces; a cancelled paste keeps the browser path alive,
@@ -1487,7 +1487,7 @@ mod tests {
             .iter()
             .map(|(url, _)| url.clone())
             .collect();
-        assert!(!urls.contains(&ORIGIN_REGISTER.to_string()));
+        assert!(!urls.iter().any(|i| i == ORIGIN_REGISTER));
         let redirect_uri = format!("http://localhost:{port}/callback");
         let auth_url = Url::parse(&ui.auth_url.lock().unwrap()).unwrap();
         let redirect = auth_url

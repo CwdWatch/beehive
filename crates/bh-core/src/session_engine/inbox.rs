@@ -1941,7 +1941,7 @@ mod tests {
             let expected = json!({
                 "role": "custom",
                 "customType": INBOX_NOTICE_CUSTOM_TYPE,
-                "content": text.clone(),
+                "content": text,
                 "display": true,
                 "details": { "sender": INBOX_NOTICE_SENDER, "class": class },
                 "timestamp": 1_730_000_000_000u64,

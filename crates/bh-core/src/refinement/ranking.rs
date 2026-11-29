@@ -536,12 +536,12 @@ mod tests {
     #[test]
     fn query_terms_words_and_cjk_bigrams() {
         let terms = harness_query_terms("fix the worktree? then 修复登录问题");
-        assert!(terms.contains(&"worktree".to_string()));
-        assert!(terms.contains(&"then".to_string()));
+        assert!(terms.iter().any(|i| i == "worktree"));
+        assert!(terms.iter().any(|i| i == "then"));
         // CJK bigrams overlap so 登录 matches entries mentioning 登录故障.
-        assert!(terms.contains(&"修复".to_string()));
-        assert!(terms.contains(&"登录".to_string()));
-        assert!(!terms.contains(&"fix".to_string())); // short runs drop
+        assert!(terms.iter().any(|i| i == "修复"));
+        assert!(terms.iter().any(|i| i == "登录"));
+        assert!(!terms.iter().any(|i| i == "fix")); // short runs drop
         let dupes = harness_query_terms("alpha alpha alpha");
         assert_eq!(dupes.iter().filter(|t| *t == "alpha").count(), 1);
     }

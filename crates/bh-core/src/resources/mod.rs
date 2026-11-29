@@ -534,9 +534,9 @@ mod tests {
                 .into_iter()
                 .map(|skill| skill.import_name)
                 .collect::<Vec<_>>();
-        assert!(imports.contains(&"user_code".to_string()));
+        assert!(imports.iter().any(|i: &String| i == "user_code"));
         for name in ["project_code", "configured_code", "ancestor_code"] {
-            assert!(!imports.contains(&name.to_string()));
+            assert!(!imports.iter().any(|i: &String| i == name));
         }
     }
 

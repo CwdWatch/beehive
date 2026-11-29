@@ -1722,7 +1722,7 @@ Reviewer instructions: record it"
         let mut parent: Option<String> = None;
         for i in 0..5 {
             let id = format!("u{i}");
-            rows.push(serde_json::json!({"type":"message","id":id.clone(),"parentId":parent,"message":{"role":"user","content":format!("hello {i}"),"timestamp":0}}));
+            rows.push(serde_json::json!({"type":"message","id":id,"parentId":parent,"message":{"role":"user","content":format!("hello {i}"),"timestamp":0}}));
             parent = Some(id);
         }
         rows.push(serde_json::json!({"type":"custom","id":"audit","parentId":parent,"customType":"beehive.refinement","data":{"id":"refine_0","summary":"seed","rationale":"seeded rationale","expectedOutcome":"seeded outcome","appliedEdits":[],"harnessStatePath":""}}));

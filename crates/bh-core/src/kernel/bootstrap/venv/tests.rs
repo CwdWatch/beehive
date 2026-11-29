@@ -870,10 +870,10 @@ print(json.dumps({"closure": sorted(closure), "violations": violations}))
     // The seed set mirrors the RUNTIME_READY_CHECK's imports; if either
     // changes, this test is the tripwire.
     assert!(
-        report.closure.contains(&"rlm.mcp".to_string())
-            && report.closure.contains(&"rlm.harness".to_string())
-            && report.closure.contains(&"rlm.bash".to_string())
-            && report.closure.contains(&"rlm.repl".to_string()),
+        report.closure.iter().any(|i| i == "rlm.mcp")
+            && report.closure.iter().any(|i| i == "rlm.harness")
+            && report.closure.iter().any(|i| i == "rlm.bash")
+            && report.closure.iter().any(|i| i == "rlm.repl"),
         "the frozen closure seed is wrong: {report:?}"
     );
     assert!(

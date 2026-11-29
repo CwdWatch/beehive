@@ -318,7 +318,7 @@ mod tests {
         let keep = history[..3].to_vec();
         history.push(result(10, "sibling").into());
         history.push(directive.into());
-        let mut expected = keep.clone();
+        let mut expected = keep;
         expected.extend_from_slice(&history[8..]);
         super::super::messages::project_loop_history_tool_output_releases(&mut history);
         assert_eq!(history, expected, "neither a repeated ID across a user turn nor a current sibling belongs to the tail");
