@@ -1,9 +1,12 @@
-import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, memo, useEffect, useMemo, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Markdown } from "./markdown";
 import { AgentMail } from "./AgentMail";
 import { Images, ToolCard, resultView } from "./tools";
 import { formatCount, assistantText, formatDuration, counterpartName, parseSkillBlock, resultsById, textOfContent, type Block, type Msg, type SessionData } from "./model";
 import { abortRetry, loadOlder, useChat, type DetailLevel } from "./store";
+
+// Only the newest messages are rendered at first; scrolling up reveals more, so opening a long session stays fast.
+const WINDOW = 80;
 
 // Stable across store updates that replace message objects, so rows never remount.
 const keyOf = (m: Msg, index: number): string => String(m.key ?? `${index}:${m.role}:${(m as any).timestamp ?? ""}`);
@@ -235,7 +238,18 @@ function SummaryRow({ title, m }: { title: string; m: Msg }) {
   );
 }
 
-const Row = memo(function Row({ m, results, data, detail }: { m: Msg; results: Map<string, Msg>; data: SessionData; detail: DetailLevel }) {
+type RowProps = { m: Msg; results: Map<string, Msg>; data: SessionData; detail: DetailLevel };
+
+const toolIds = (m: Msg): string[] => (Array.isArray(m.content) ? m.content.filter((b: Block) => b.type === "toolCall" && b.id).map((b: Block) => String(b.id)) : []);
+
+/** A row re-renders only when its own message, its tool results/executions, the detail level or the thinking level change, not on every stream delta elsewhere. */
+const sameRow = (a: RowProps, b: RowProps): boolean =>
+  a.m === b.m &&
+  a.detail === b.detail &&
+  a.data.state.thinkingLevel === b.data.state.thinkingLevel &&
+  (a.m.role !== "assistant" || toolIds(a.m).every((id) => a.results.get(id) === b.results.get(id) && a.data.tools[id] === b.data.tools[id]));
+
+const Row = memo(function Row({ m, results, data, detail }: RowProps) {
   switch (m.role) {
     case "user":
       return <UserRow message={m} />;
@@ -256,7 +270,7 @@ const Row = memo(function Row({ m, results, data, detail }: { m: Msg; results: M
     default:
       return null;
   }
-});
+}, sameRow);
 
 function Working({ data }: { data: SessionData }) {
   const [, tick] = useState(0);
@@ -305,7 +319,21 @@ export function Transcript() {
   const ref = useRef<HTMLDivElement>(null);
   const [stick, setStick] = useState(true);
   const stickRef = useRef(true);
-  const results = resultsById(data.messages);
+  const results = useMemo(() => resultsById(data.messages), [data.messages]);
+  // The first rendered message is anchored by identity so new messages and prepended history do not shift the window.
+  const [anchor, setAnchor] = useState<Msg | undefined>(() => data.messages[Math.max(0, data.messages.length - WINDOW)]);
+  const found = anchor ? data.messages.indexOf(anchor) : -1;
+  const hidden = found >= 0 ? found : Math.max(0, data.messages.length - WINDOW);
+  const heightBefore = useRef<number | null>(null);
+  const reveal = () => {
+    heightBefore.current = ref.current?.scrollHeight ?? null;
+    setAnchor(data.messages[Math.max(0, hidden - WINDOW)]);
+  };
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (el && heightBefore.current !== null) el.scrollTop += el.scrollHeight - heightBefore.current;
+    heightBefore.current = null;
+  }, [hidden]);
 
   const toBottom = (smooth = false) => {
     const el = ref.current;
@@ -339,7 +367,9 @@ export function Transcript() {
       stickRef.current = near;
       setStick(near);
     }
-    if (el.scrollTop < 200 && data.historyBeforeEntryId && !loadingOlder) {
+    if (el.scrollTop < 200 && hidden > 0) {
+      reveal();
+    } else if (el.scrollTop < 200 && data.historyBeforeEntryId && !loadingOlder) {
       const before = el.scrollHeight;
       void loadOlder().then(() => requestAnimationFrame(() => { el.scrollTop += el.scrollHeight - before; }));
     }
@@ -350,14 +380,16 @@ export function Transcript() {
     <div className="relative min-h-0 flex-1">
       <div ref={ref} onScroll={onScroll} className="h-full overflow-y-auto overscroll-contain" role="log" aria-label="Conversation">
         <div className="w-full px-3 py-2">
-          {data.historyBeforeEntryId ? (
+          {hidden > 0 ? (
+            <button className="mx-auto mb-3 block text-xs text-dim hover:text-fg" onClick={reveal}>Show {Math.min(hidden, WINDOW)} earlier messages ({hidden} hidden)</button>
+          ) : data.historyBeforeEntryId ? (
             <button className="mx-auto mb-3 block text-xs text-dim hover:text-fg" onClick={() => void loadOlder()} disabled={loadingOlder}>
               {loadingOlder ? "Loading earlier messages…" : "Load earlier messages"}
             </button>
           ) : null}
           {empty ? <div className="py-16 text-center text-dim">Send a message to start.</div> : null}
-          {data.messages.map((m, i) => (
-            <Row key={keyOf(m, i)} m={m} results={results} data={data} detail={detail} />
+          {data.messages.slice(hidden).map((m, i) => (
+            <Row key={keyOf(m, hidden + i)} m={m} results={results} data={data} detail={detail} />
           ))}
           {data.live ? <AssistantBody message={data.live} results={results} data={data} detail={detail} streaming /> : null}
           <Working data={data} />
