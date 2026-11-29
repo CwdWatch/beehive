@@ -106,7 +106,7 @@ function Frame({
           <span className={`transition-transform ${open ? "rotate-90" : ""}`} aria-hidden>›</span>
         </span>
       </button>
-      {open ? <div className="border-t border-line px-2.5 py-2">{children}</div> : null}
+      {open ? <div className="bh-toolbody space-y-2 border-t border-line px-2.5 py-2">{children}</div> : null}
     </div>
   );
 }

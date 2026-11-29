@@ -29,3 +29,4 @@
 
 .bh-queue + .bh-composer { border-top: 0; padding-top: 0; }
 .bh-queue + .bh-composer .bh-composer-box { border-top-left-radius: 0; border-top-right-radius: 0; }
+.bh-toolbody .bh-pre, .bh-toolbody .bh-code pre, .bh-toolbody .bh-code pre code { white-space: pre-wrap; overflow-wrap: anywhere; }
