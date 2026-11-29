@@ -188,13 +188,12 @@ fn message_texts(client: &mut Client, id: &str, session_id: &str) -> Vec<String>
             Some(text) => text.to_string(),
             None => message["content"]
                 .as_array()
-                .map(|blocks| {
+                .map_or_default(|blocks| {
                     blocks
                         .iter()
                         .filter_map(|b| b["text"].as_str())
                         .collect::<String>()
-                })
-                .unwrap_or_default(),
+                }),
         })
         .collect()
 }

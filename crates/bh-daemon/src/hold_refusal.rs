@@ -205,6 +205,7 @@ fn session_footer(hold: &HoldIdentity, session_path: Option<&Path>) -> String {
 /// then the paths out (continue in the holder's instance, or take the
 /// session over on this daemon). Split from [`refusal_message`] so the
 /// exact wording stays testable against a synthetic classification.
+#[must_use]
 pub fn refusal_for_flavor(
     flavor: HolderFlavor,
     hold: &HoldIdentity,

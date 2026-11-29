@@ -9,10 +9,7 @@ use crate::worker::Worker;
 
 impl Worker {
     pub(crate) fn model_selection_policy(&self) -> DaemonAllowlist {
-        self.agent_engine.as_ref().map_or_else(
-            || DaemonAllowlist::Unrestricted,
-            |engine| engine.model_selection_policy(),
-        )
+        self.agent_engine.as_ref().map_or(DaemonAllowlist::Unrestricted, |engine| engine.model_selection_policy())
     }
 
     /// `get_model_catalog`: the picker loads this response off the UI thread.
@@ -68,7 +65,7 @@ fn catalog_payload<'a>(
             providers.push(model.provider.as_str());
         }
     }
-    providers.sort();
+    providers.sort_unstable();
     providers.dedup();
     // Canonical (provider, id) order.
     let mut entries: Vec<&bh_types::ai::Model> = registry
