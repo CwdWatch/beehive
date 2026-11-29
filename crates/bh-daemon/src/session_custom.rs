@@ -529,7 +529,7 @@ mod tests {
         let core = worker.core.lock().unwrap();
         core.store
             .as_ref()
-            .map(|store| {
+            .map_or_default(|store| {
                 store
                     .entries()
                     .iter()
@@ -547,7 +547,6 @@ mod tests {
                     })
                     .collect()
             })
-            .unwrap_or_default()
     }
 
     #[tokio::test]

@@ -50,14 +50,7 @@ async fn spawn_fake_supervisor(
                     let response = match command_type.as_str() {
                         "list_agent_peers"
                             if command["view"].as_str() == Some("context_health") => {
-                            if command["workerToken"].as_str() != Some("tok-a") {
-                                response_failure(
-                                    Some(&id),
-                                    "list_agent_peers",
-                                    "Worker authentication failed",
-                                    None,
-                                )
-                            } else {
+                            if command["workerToken"].as_str() == Some("tok-a") {
                                 response_success(
                                     Some(&id),
                                     "list_agent_peers",
@@ -67,6 +60,13 @@ async fn spawn_fake_supervisor(
                                             .cloned()
                                             .unwrap_or_else(|| json!({ "agents": [] })),
                                     ),
+                                )
+                            } else {
+                                response_failure(
+                                    Some(&id),
+                                    "list_agent_peers",
+                                    "Worker authentication failed",
+                                    None,
                                 )
                             }
                         },
@@ -1050,7 +1050,7 @@ async fn family_joins_a_replaced_child_by_its_durable_ids() {
         .collect();
     assert_eq!(children.len(), 1, "{family:?}");
     assert_eq!(children[0].id, "new999");
-    assert!(children[0].aliases.contains(&"sub-kid1".to_string()));
+    assert!(children[0].aliases.iter().any(|i: &String| i == "sub-kid1"));
 }
 
 #[tokio::test]
