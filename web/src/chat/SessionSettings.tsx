@@ -258,7 +258,7 @@ function PromptSegmentsDialog({ activeSessionId, onClose }: { activeSessionId: s
                 readOnly={removed}
                 value={draft ?? segment.body}
                 onChange={(e) => setDrafts((prev) => ({ ...prev, [segment.name]: e.target.value }))}
-              /> : <button type="button" className="truncate text-left font-mono text-xs text-dim" onClick={() => toggle(segment.name)}>{segment.body.trim().split("\n").find((line) => line.trim()) ?? ""}</button>}
+              /> : <button type="button" className="truncate text-left font-mono text-xs text-dim" onClick={() => toggle(segment.name)}>{(() => { const lines = segment.body.split("\n").filter((line) => line.trim()); return lines.find((line) => !line.startsWith("#")) ?? lines[0] ?? ""; })()}</button>}
               {dirty ? (
                 <div className="flex justify-end gap-2">
                   <button className="bh-btn" onClick={() => setDrafts(({ [segment.name]: _, ...rest }) => rest)}>Discard</button>

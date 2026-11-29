@@ -66,7 +66,7 @@ export function SettingsPanel({ onClose }: { onClose: () => void }) {
             <ul className="flex flex-col">
               {visible.map(({ row, section }, i) => (
                 <li key={row.id}>
-                  {section && section !== visible[i - 1]?.section ? <h3 className="bh-section-title mt-3 mb-1 first:mt-0">{section}</h3> : null}
+                  {section && section !== visible[i - 1]?.section ? <h3 className="bh-section-title mt-5 mb-1 first:mt-0">{section}</h3> : null}
                   <div className="flex flex-wrap items-center gap-3 border-b border-line py-2.5">
                     <div className="min-w-48 flex-1">
                       <div className="flex items-center gap-2 text-sm font-medium">{row.label}{row.local ? <Badge>this browser</Badge> : null}</div>
