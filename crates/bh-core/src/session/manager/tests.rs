@@ -131,6 +131,25 @@ fn open_repairs_and_resumes() {
 }
 
 #[test]
+fn rewrite_keeps_a_backup_when_it_drops_unparseable_lines() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("sessions");
+    let mut manager = SessionManager::persisted(tmp.path(), &dir);
+    manager.append_session_info("named").unwrap();
+    let file = manager.get_session_file().unwrap().to_path_buf();
+    let original = std::fs::read_to_string(&file).unwrap() + "{\"type\":\"future-entry\"\n";
+    std::fs::write(&file, &original).unwrap();
+    manager.rewrite_file();
+    let backups: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.to_string_lossy().contains(".pre-rewrite-"))
+        .collect();
+    assert_eq!(backups.len(), 1);
+    assert_eq!(std::fs::read_to_string(&backups[0]).unwrap(), original);
+}
+
+#[test]
 fn flush_now_durability_without_assistant() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join("sessions");
