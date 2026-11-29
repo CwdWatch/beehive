@@ -154,6 +154,7 @@ impl TurnRunner {
                 {
                     let mut core = self.core.lock().unwrap();
                     core.inbox_read_since_pickup = false;
+                    core.tool_uses_at_pickup = core.tool_use_count;
                     if !background_only {
                         core.ignored_background_wakes = 0;
                     }

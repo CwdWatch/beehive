@@ -3163,6 +3163,20 @@ async fn a_recovered_empty_arrivals_batch_keeps_the_remaining_wake_after_bash_co
 /// Three ignored wake turns pause background wakes: the reminder admits
 /// nothing, an arrival stays queued without waking, and only a high-priority
 /// arrival wakes the paused session.
+/// A wake turn that used tools did work (a subagent checking its own shells after a bash-done
+/// wake without reading the inbox), so it never counts toward the pause.
+#[tokio::test]
+async fn a_wake_turn_that_used_tools_is_not_ignored() {
+    let (worker, _inbox, _arrivals, _notify) = routing_state();
+    let mut core = worker.core.lock().unwrap();
+    for _ in 0..5 {
+        core.tool_uses_at_pickup = core.tool_use_count;
+        core.tool_use_count += 1;
+        assert!(!core.settle_background_wake(1));
+    }
+    assert!(!core.background_wakes_paused());
+}
+
 #[tokio::test]
 async fn three_ignored_wakes_pause_background_wakes() {
     let (worker, inbox, arrivals, notify) = routing_state();

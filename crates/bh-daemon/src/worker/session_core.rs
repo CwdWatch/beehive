@@ -99,6 +99,9 @@ pub(crate) struct SessionCore {
     pub(crate) ignored_background_wakes: u32,
     /// A drained inbox read landed since the running turn was picked up.
     pub(crate) inbox_read_since_pickup: bool,
+    /// `tool_use_count` when the running turn was picked up: a wake turn that used tools
+    /// did work (a subagent polling its own shells), so it never counts as ignored.
+    pub(crate) tool_uses_at_pickup: u64,
     /// Restored next-turn rows (TS `_pendingNextTurnMessages`,
     /// `restore_next_turn`): delivered as prefix rows with the next turn.
     pub(crate) pending_next_turn: Vec<Value>,
@@ -139,7 +142,11 @@ impl SessionCore {
     /// ignored when unread mail remains, the agent read none of it, and the user
     /// did not abort. Returns whether this turn reached the pause limit.
     pub(crate) fn settle_background_wake(&mut self, unread: usize) -> bool {
-        if unread == 0 || self.inbox_read_since_pickup || self.abort_requested {
+        if unread == 0
+            || self.inbox_read_since_pickup
+            || self.abort_requested
+            || self.tool_use_count > self.tool_uses_at_pickup
+        {
             return false;
         }
         self.ignored_background_wakes += 1;
@@ -289,6 +296,7 @@ impl SessionCore {
             queued_input_suspended: false,
             ignored_background_wakes: 0,
             inbox_read_since_pickup: false,
+            tool_uses_at_pickup: 0,
             pending_next_turn: Vec::new(),
             active_action: None,
             compaction_active_ms,
