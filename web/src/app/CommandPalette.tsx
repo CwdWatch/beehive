@@ -26,8 +26,21 @@ export function CommandPalette() {
     if (!open) return;
     setQuery("");
     setIndex(0);
-    return retainRoster();
+    const release = retainRoster();
+    return () => {
+      release();
+      lastOutside.current?.focus?.();
+    };
   }, [open]);
+  const lastOutside = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    const onFocus = (event: FocusEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target && !target.closest("[role=dialog]")) lastOutside.current = target;
+    };
+    document.addEventListener("focusin", onFocus);
+    return () => document.removeEventListener("focusin", onFocus);
+  }, []);
 
   const items = useMemo<Item[]>(() => {
     const close = (fn: () => void) => () => { setOpen(false); fn(); };
