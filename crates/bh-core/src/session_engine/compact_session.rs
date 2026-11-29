@@ -178,6 +178,7 @@ pub(crate) fn prepare_attempt(
     session: &SessionManager,
     options: &CompactOptions<'_>,
 ) -> Result<CompactionAttempt, CompactSkip> {
+    use super::tool_output_release::{effect, entry_release_mask, ReleaseEffect};
     let entries = session.retained_entries().to_vec();
     let prefix_leaf = session.get_leaf_id().map(str::to_string);
     let preparation = prepare_compaction(&entries, options.settings.keep_recent_tokens)?;
@@ -203,14 +204,13 @@ pub(crate) fn prepare_attempt(
     } else {
         cut.first_kept_entry_index
     };
-    use super::tool_output_release::{effect, entry_release_mask, ReleaseEffect};
     let release_mask = entry_release_mask(&entries);
     let projected_messages = |start: usize, end: usize| {
         entries[start..end]
             .iter()
             .enumerate()
             .filter_map(|(offset, entry)| {
-                if effect(&release_mask, start + offset) == ReleaseEffect::Keep {
+                if effect(release_mask.as_deref(), start + offset) == ReleaseEffect::Keep {
                     message_from_entry(entry)
                 } else {
                     None

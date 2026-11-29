@@ -261,7 +261,7 @@ pub struct ContextTokensEstimate {
 pub fn estimate_context_tokens(messages: &[AgentMessage]) -> ContextTokensEstimate {
     let release_mask = session_release_mask(messages);
     let projected_tokens = |index: usize, message: &AgentMessage| {
-        estimate_projected_tokens(message, effect(&release_mask, index))
+        estimate_projected_tokens(message, effect(release_mask.as_deref(), index))
     };
     match messages
         .iter()
@@ -277,9 +277,9 @@ pub fn estimate_context_tokens(messages: &[AgentMessage]) -> ContextTokensEstima
                 // this assistant response. Never subtract those same bytes again.
                 let prior = session_release_mask(&messages[..index]);
                 (0..index)
-                    .filter(|&i| released[i] != effect(&prior, i))
+                    .filter(|&i| released[i] != effect(prior.as_deref(), i))
                     .map(|i| {
-                        estimate_projected_tokens(&messages[i], effect(&prior, i))
+                        estimate_projected_tokens(&messages[i], effect(prior.as_deref(), i))
                             .saturating_sub(estimate_projected_tokens(&messages[i], released[i]))
                     })
                     .sum()
@@ -477,7 +477,7 @@ pub fn find_cut_point(
         };
         accumulated = accumulated.saturating_add(estimate_projected_tokens(
             message,
-            effect(&release_mask, i),
+            effect(release_mask.as_deref(), i),
         ));
         if accumulated >= keep_recent_tokens {
             cut_index = *cut_points.last().unwrap();

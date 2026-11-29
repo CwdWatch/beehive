@@ -13,6 +13,9 @@ impl SessionInbox {
     /// Transfer an overflowing mailbox under the same lock as kernel reads.
     /// The consumer must durably accept the complete batch before we
     /// acknowledge the inbox journal.
+    ///
+    /// # Panics
+    /// Only if a journal record fails to serialize, which unit and id records cannot.
     pub fn deliver_full_mailbox(&self, accept: impl FnOnce(String) -> bool) -> bool {
         use super::{InboxRecord, INBOX_CLASS_AGENT_MESSAGE};
         use crate::session_engine::agent_messaging::DEFAULT_AGENT_MESSAGE_MAX_PENDING_PER_SESSION;
@@ -47,6 +50,9 @@ impl SessionInbox {
     /// Transfer only high-priority messages. Unrelated pending mail remains in
     /// both memory and the durable journal; a rejected queue checkpoint leaves
     /// the entire inbox untouched.
+    ///
+    /// # Panics
+    /// Only if a journal record fails to serialize, which id records cannot.
     pub fn deliver_high_messages(&self, accept: impl FnOnce(String) -> bool) -> bool {
         use super::InboxRecord;
         let mut state = self

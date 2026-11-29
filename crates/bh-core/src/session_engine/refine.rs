@@ -1068,7 +1068,7 @@ impl AgentSession {
 }
 
 /// The default model seam over bh-ai completion.
-#[must_use]
+#[must_use = "the refiner call does nothing until it is invoked"]
 pub fn default_refiner_call(
     api_key: Option<String>,
     headers: Option<std::collections::BTreeMap<String, String>>,

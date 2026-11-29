@@ -68,7 +68,7 @@ impl SettingsManager {
     ///
     /// # Errors
     /// Returns an error when the selector is blank or the global scope cannot be saved.
-    pub fn set_provider_block_target_session(&mut self, target: String) -> Result<()> {
+    pub fn set_provider_block_target_session(&mut self, target: &str) -> Result<()> {
         let target = target.trim();
         if target.is_empty() {
             return Err(anyhow!("provider-block target session cannot be blank"));

@@ -113,7 +113,7 @@ impl PressureState {
             let AgentMessage::Standard(bh_agent::types::Message::ToolResult(result)) = message else {
                 continue;
             };
-            let effect = super::tool_output_release::effect(&release_mask, index);
+            let effect = super::tool_output_release::effect(release_mask.as_deref(), index);
             let released = effect != super::tool_output_release::ReleaseEffect::Keep;
             if effect != super::tool_output_release::ReleaseEffect::Omit {
                 self.record_result(result);
@@ -214,6 +214,8 @@ pub(super) struct ToolOutputAccounting {
     pub(super) stats: std::sync::Arc<std::sync::RwLock<super::ToolOutputStats>>,
 }
 
+// `state` and `stats` are the two halves of one accounting handle.
+#[allow(clippy::similar_names)]
 pub(super) fn accounting() -> ToolOutputAccounting {
     let state = std::sync::Arc::new(std::sync::Mutex::new(PressureState::default()));
     let stats = std::sync::Arc::new(std::sync::RwLock::new(super::ToolOutputStats::default()));

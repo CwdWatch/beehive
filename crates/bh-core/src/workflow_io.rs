@@ -42,6 +42,10 @@ pub enum FieldType {
 }
 
 impl<'a> WorkflowInput<'a> {
+    /// Validate a workflow input object against the workflow's input fields.
+    ///
+    /// # Errors
+    /// Fails when the input is not an object or violates the field schema.
     pub fn parse(workflow: &'a crate::workflows::Workflow, input: Value) -> Result<Self> {
         let Value::Object(data) = input else {
             anyhow::bail!("workflow input must be a JSON object")
@@ -56,6 +60,10 @@ impl<'a> WorkflowInput<'a> {
     }
 }
 
+/// Validate a workflow's final answer against its output fields.
+///
+/// # Errors
+/// Fails when the text is not JSON or violates the field schema.
 pub fn parse_output(fields: &Fields, text: &str) -> Result<Value> {
     let output: Value = serde_json::from_str(text).context("workflow final answer is not JSON")?;
     validate_fields(

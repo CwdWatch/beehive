@@ -155,6 +155,7 @@ fn prepare_branch_entries_with_refinements(
     token_budget: u64,
     enabled: bool,
 ) -> BranchPreparation {
+    use super::tool_output_release::{effect, entry_release_mask, ReleaseEffect};
     let mut file_ops = FileOperations::default();
     // Cumulative tracking from prior branch summaries (never hooked ones).
     for entry in entries {
@@ -169,12 +170,11 @@ fn prepare_branch_entries_with_refinements(
             }
         }
     }
-    use super::tool_output_release::{effect, entry_release_mask, ReleaseEffect};
     let release_mask = entry_release_mask(entries);
     let mut messages: Vec<AgentMessage> = Vec::new();
     let mut total_tokens = 0u64;
     for (entry_index, entry) in entries.iter().enumerate().rev() {
-        if effect(&release_mask, entry_index) != ReleaseEffect::Keep {
+        if effect(release_mask.as_deref(), entry_index) != ReleaseEffect::Keep {
             continue;
         }
         let Some(message) = get_message_from_entry(entry) else {

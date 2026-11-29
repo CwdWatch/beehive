@@ -58,6 +58,10 @@ pub fn set_workflow_policy(log: &Path, policy: &WorkflowRunPolicy) -> Result<()>
     Ok(())
 }
 
+/// Read the policy fixed for a workflow run, if any.
+///
+/// # Errors
+/// Fails when the policy file cannot be read or parsed.
 pub fn workflow_policy(log: &Path) -> Result<Option<WorkflowRunPolicy>> {
     let path = workflow_file(log)?;
     match fs::read(&path) {
@@ -70,10 +74,17 @@ pub fn workflow_policy(log: &Path) -> Result<Option<WorkflowRunPolicy>> {
 impl SessionSubagentPolicy {
     /// Follow RLM child headers to the session that owns the policy. A normal
     /// depth-zero fork is independent even when its header records a parent.
+    ///
+    /// # Errors
+    /// Fails when an ancestor header cannot be read.
     pub fn owner_log(session_log: &Path, depth: u32) -> Result<Cow<'_, Path>> {
         Self::visit_ancestors(session_log, depth, |_, _| Ok(()))
     }
 
+    /// Walk RLM parent headers, calling `visit` with each log and its depth.
+    ///
+    /// # Errors
+    /// Fails when a header cannot be read or `visit` fails.
     pub fn visit_ancestors(session_log: &Path, depth: u32, mut visit: impl FnMut(&Path, u32) -> Result<()>) -> Result<Cow<'_, Path>> {
         let mut log = Cow::Borrowed(session_log);
         for expected in (1..=depth).rev() {
@@ -114,6 +125,9 @@ impl SessionSubagentPolicy {
     }
 
     /// Load the current policy without creating any files. Only absence means inherit.
+    ///
+    /// # Errors
+    /// Fails when the policy file exists but cannot be read or parsed.
     pub fn load(session_log: &Path) -> Result<Self> {
         Self::read(&Self::file(session_log)?)
     }
@@ -158,6 +172,9 @@ impl SessionSubagentPolicy {
     }
 
     /// Change only the model override, using legacy allowlist pattern matching.
+    ///
+    /// # Errors
+    /// Fails when a pattern is invalid or the policy cannot be saved.
     pub fn set_models(session_log: &Path, models: Option<Vec<String>>) -> Result<Self> {
         Self::validate_models(models.as_deref(), /*exact*/ false)?;
         Self::update(session_log, |policy| {
@@ -167,6 +184,9 @@ impl SessionSubagentPolicy {
     }
 
     /// Change only the model override, using exact qualified catalog selectors.
+    ///
+    /// # Errors
+    /// Fails when a selector is invalid or the policy cannot be saved.
     pub fn set_model_selectors(session_log: &Path, models: Option<Vec<String>>) -> Result<Self> {
         Self::validate_models(models.as_deref(), /*exact*/ true)?;
         Self::update(session_log, |policy| {
@@ -176,6 +196,9 @@ impl SessionSubagentPolicy {
     }
 
     /// Change only the effort override; an allowlist set by another client is preserved.
+    ///
+    /// # Errors
+    /// Fails when the policy cannot be saved.
     pub fn set_effort(session_log: &Path, effort: Option<ThinkingLevelSetting>) -> Result<Self> {
         Self::update(session_log, |policy| policy.effort = effort)
     }

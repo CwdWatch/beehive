@@ -333,6 +333,9 @@ pub(crate) fn opt_in_fsync_calls() -> usize {
 /// `writeFileAtomicSync(path, data, options)` shape). TS default durability:
 /// NO fsync (opt-in) — a hard crash leaves either the previous file or the
 /// new file; the audit is per call site, never blanket.
+///
+/// # Errors
+/// Fails when the temp file cannot be written or renamed onto `path`.
 pub fn atomic_write_with(path: &Path, content: &str, options: AtomicWriteOptions) -> Result<()> {
     let temp = PathBuf::from(format!("{}.tmp{}", path.display(), std::process::id()));
     {

@@ -103,7 +103,7 @@ fn tail_targets(prefix: &[live::AgentMessage], current_id: &str, mut batches: u6
             break;
         }
         end = owner;
-        if effect(&prior, owner) == ReleaseEffect::Omit {
+        if effect(prior.as_deref(), owner) == ReleaseEffect::Omit {
             continue; // This exchange was not part of the previous provider input.
         }
         let Ok(assistant_ts) = u64::try_from(assistant.timestamp) else {
@@ -151,8 +151,8 @@ pub(super) enum ReleaseEffect {
     Omit,
 }
 
-pub(super) fn effect(mask: &Option<Vec<ReleaseEffect>>, index: usize) -> ReleaseEffect {
-    mask.as_ref().map_or(ReleaseEffect::Keep, |m| m[index])
+pub(super) fn effect(mask: Option<&[ReleaseEffect]>, index: usize) -> ReleaseEffect {
+    mask.map_or(ReleaseEffect::Keep, |m| m[index])
 }
 
 enum Row<'a> {

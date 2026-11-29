@@ -376,6 +376,9 @@ pub fn read_workflow_memories(
 ///
 /// # Errors
 /// Rejects missing, added, duplicated, stale, or cross-scope records before writing.
+///
+/// # Panics
+/// Only if a record validated moments earlier vanishes from the locked document.
 pub fn apply_workflow_memories(
     harness_state_dir: &Path,
     scope: HarnessScope,

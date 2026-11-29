@@ -430,7 +430,7 @@ pub fn convert_to_llm(messages: &[AgentMessage]) -> Vec<AgentMessage> {
     let release_mask = session_release_mask(messages);
     let mut out = Vec::new();
     for (index, message) in messages.iter().enumerate() {
-        let action = effect(&release_mask, index);
+        let action = effect(release_mask.as_deref(), index);
         if action == ReleaseEffect::Omit {
             continue;
         }
@@ -796,6 +796,7 @@ state
 
     #[test]
     fn released_context_note_is_projected_separately_until_replaced_or_cleared() {
+        #[allow(clippy::needless_pass_by_value)] // call sites pass `json!` literals by value
         fn cell(id: &str, details: serde_json::Value) -> bh_agent::types::AgentMessage {
             serde_json::from_value(serde_json::json!({
                 "role": "toolResult", "toolCallId": id, "toolName": bh_types::ai::PYTHON_TOOL_NAME,

@@ -147,15 +147,15 @@ impl Directory {
         agent.open_dir(OsStr::new("workflows"), false)
     }
 
-    fn fd(&self) -> Option<libc::c_int> {
-        Some(self.file.as_raw_fd())
+    fn fd(&self) -> libc::c_int {
+        self.file.as_raw_fd()
     }
 
     pub(super) fn open_dir(&self, name: &OsStr, create: bool) -> io::Result<Option<Self>> {
-        let open = || openat(self.fd(), name, DIR_FLAGS, Mode::empty());
+        let open = || openat(Some(self.fd()), name, DIR_FLAGS, Mode::empty());
         let fd = match open() {
             Err(Errno::ENOENT) if create => {
-                match mkdirat(self.fd(), name, Mode::from_bits_truncate(0o755)) {
+                match mkdirat(Some(self.fd()), name, Mode::from_bits_truncate(0o755)) {
                     Err(Errno::EEXIST) | Ok(()) => {}
                     Err(err) => return Err(err.into()),
                 }
@@ -168,7 +168,7 @@ impl Directory {
     }
 
     fn stat(&self, name: &OsStr) -> io::Result<Option<FileStat>> {
-        match fstatat(self.fd(), name, AtFlags::AT_SYMLINK_NOFOLLOW) {
+        match fstatat(Some(self.fd()), name, AtFlags::AT_SYMLINK_NOFOLLOW) {
             Ok(stat) => Ok(Some(stat)),
             Err(Errno::ENOENT) => Ok(None),
             Err(err) => Err(err.into()),
@@ -191,7 +191,7 @@ impl Directory {
         // Inspect the opened file as well, in case a project path was swapped
         // after stat. NONBLOCK ensures racing FIFOs cannot hang the reader.
         let file = open_file(openat(
-            self.fd(),
+            Some(self.fd()),
             name,
             OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC | OFlag::O_NONBLOCK,
             Mode::empty(),
@@ -212,7 +212,7 @@ impl Directory {
         let temporary = format!(".workflow-{}.tmp", uuid::Uuid::new_v4());
         let temporary = OsStr::new(&temporary);
         let mut file = open_file(openat(
-            self.fd(),
+            Some(self.fd()),
             temporary,
             OFlag::O_WRONLY | OFlag::O_CREAT | OFlag::O_EXCL | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC,
             Mode::from_bits_truncate(0o644),
@@ -220,17 +220,17 @@ impl Directory {
         let result = (|| {
             file.write_all(contents)?;
             file.sync_all()?;
-            linkat(self.fd(), temporary, self.fd(), name, AtFlags::empty())?;
+            linkat(Some(self.fd()), temporary, Some(self.fd()), name, AtFlags::empty())?;
             Ok(())
         })();
-        if let Err(err) = unlinkat(self.fd(), temporary, UnlinkatFlags::NoRemoveDir) {
+        if let Err(err) = unlinkat(Some(self.fd()), temporary, UnlinkatFlags::NoRemoveDir) {
             tracing::warn!(%err, "could not remove workflow staging file");
         }
         result
     }
 
     pub(super) fn for_each_file(&self, mut visit: impl FnMut(&OsStr)) -> io::Result<()> {
-        for entry in Dir::openat(self.fd(), ".", DIR_FLAGS, Mode::empty())? {
+        for entry in Dir::openat(Some(self.fd()), ".", DIR_FLAGS, Mode::empty())? {
             let entry = entry?;
             let name = OsStr::from_bytes(entry.file_name().to_bytes());
             if self
