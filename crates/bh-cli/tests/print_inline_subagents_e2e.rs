@@ -148,11 +148,10 @@ impl PrintLane {
                 "the print run persisted its session ({}): {error}; agent dir: {:?}",
                 sessions.display(),
                 std::fs::read_dir(self.home.path())
-                    .map(|entries| entries
+                    .map_or_default(|entries| entries
                         .flatten()
                         .map(|entry| entry.path())
                         .collect::<Vec<_>>())
-                    .unwrap_or_default()
             )
         });
         let mut files: Vec<PathBuf> = listing

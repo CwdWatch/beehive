@@ -593,7 +593,7 @@ mod tests {
         let settings = CliClientSettings::new(dir.path().to_path_buf(), dir.path().to_path_buf());
         let harness_dir = dir.path().join("harness");
         let path = harness_dir.join("harness_state.json");
-        assert!(settings.harness_entries(None).unwrap().is_empty());
+        assert_eq!(settings.harness_entries(None).unwrap(), [] as [serde_json::Value; 0]);
         assert!(!harness_dir.exists());
         std::fs::create_dir(&harness_dir).unwrap();
 

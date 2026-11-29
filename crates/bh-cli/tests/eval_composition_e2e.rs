@@ -98,14 +98,13 @@ fn always_failing_verifier(home: &Path) -> PathBuf {
 fn session_files(home: &Path) -> Vec<PathBuf> {
     let dir = home.join(".beehive/sessions");
     let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
-        .map(|entries| {
+        .map_or_default(|entries| {
             entries
                 .flatten()
                 .map(|entry| entry.path())
                 .filter(|path| path.extension().and_then(|e| e.to_str()) == Some("jsonl"))
                 .collect()
-        })
-        .unwrap_or_default();
+        });
     files.sort();
     files
 }

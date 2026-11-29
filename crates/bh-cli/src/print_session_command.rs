@@ -532,7 +532,7 @@ mod tests {
         );
         // The clear's forced publish announced the empty state.
         assert!(
-            trace(&test.frames)[trace_before_clear..].contains(&"goal_update:idle".to_string()),
+            trace(&test.frames)[trace_before_clear..].iter().any(|i| i == "goal_update:idle"),
             "the clear never published the empty state: {:?}",
             trace(&test.frames)
         );

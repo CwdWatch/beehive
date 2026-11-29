@@ -225,13 +225,12 @@ impl HeadlessAutonomous {
             .filter(|_| status.enabled && !status.gates.commands.is_empty())
         {
             let limit_text = limit
-                .map(|reason| {
+                .map_or_default(|reason| {
                     format!(
                         "; autonomous limit reached: {}",
                         describe_autonomous_limit(&status, reason, now)
                     )
-                })
-                .unwrap_or_default();
+                });
             return Some(format!(
                 "Autonomous quality gate still failing after attempt {}/{}: {}{}",
                 latest_autonomous_gate_attempt(&status),
