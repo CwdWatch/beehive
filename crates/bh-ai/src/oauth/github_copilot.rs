@@ -352,15 +352,15 @@ async fn poll_for_github_access_token(
     ui: &dyn OAuthLoginUi,
 ) -> Result<String, String> {
     let urls = urls_for(domain);
-    let deadline = std::time::Instant::now() + Duration::from_secs(device.expires_in);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(device.expires_in);
     let mut interval_ms = (device.interval * 1000).max(1000);
     let mut interval_multiplier = INITIAL_POLL_INTERVAL_MULTIPLIER;
     let mut slow_down_responses = 0;
-    while std::time::Instant::now() < deadline {
+    while tokio::time::Instant::now() < deadline {
         if ui.is_cancelled() {
             return Err(LOGIN_CANCELLED.to_string());
         }
-        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
         // Backoff math: u64 ms -> f64 scaling -> u64 ms, capped by the u128 deadline remainder.
         #[allow(
             clippy::cast_possible_truncation,
@@ -460,12 +460,12 @@ async fn poll_for_github_access_token(
 
 /// The cooperative cancel flag ends the wait mid-sleep.
 async fn cancel_aware_sleep(ui: &dyn OAuthLoginUi, total: Duration) -> Result<(), String> {
-    let deadline = std::time::Instant::now() + total;
+    let deadline = tokio::time::Instant::now() + total;
     loop {
         if ui.is_cancelled() {
             return Err(LOGIN_CANCELLED.to_string());
         }
-        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
         if remaining.is_zero() {
             return Ok(());
         }
@@ -696,7 +696,7 @@ mod tests {
             .catch_all(ScriptedHttp::entry(200, "{}"))
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn the_device_flow_bodies_match_the_ts_grants() {
         let http = github_http();
         let ui = ScriptedUi::new(ScriptedAnswer::value(""));
@@ -761,7 +761,7 @@ mod tests {
             .any(|message| message == "Enabling models..."));
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn an_enterprise_domain_routes_every_endpoint() {
         let http = ScriptedHttp::new()
             .queue(
@@ -792,7 +792,7 @@ mod tests {
             .is_empty());
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn an_invalid_enterprise_input_fails_the_ts_error() {
         let http = ScriptedHttp::new();
         let ui = ScriptedUi::new(ScriptedAnswer::value("not a domain"));
@@ -801,7 +801,7 @@ mod tests {
         assert!(http.requests.lock().unwrap().is_empty());
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_cancelled_prompt_ends_the_login() {
         let http = github_http();
         let ui = ScriptedUi::new(ScriptedAnswer::ready());
@@ -809,7 +809,7 @@ mod tests {
         assert_eq!(error, LOGIN_CANCELLED);
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_cancelled_surface_ends_the_poll_between_waits() {
         let http = ScriptedHttp::new()
             .queue(
@@ -852,7 +852,7 @@ mod tests {
         assert_eq!(error, LOGIN_CANCELLED);
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_failed_device_flow_surfaces_the_ts_message() {
         let http = ScriptedHttp::new().queue(
             "https://github.com/login/device/code",
@@ -863,7 +863,7 @@ mod tests {
         assert_eq!(error, "500 Internal Server Error: boom");
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_denied_authorization_surfaces_the_ts_message() {
         let http = ScriptedHttp::new()
             .queue(
@@ -885,7 +885,7 @@ mod tests {
         assert_eq!(error, "Device flow failed: access_denied: user denied");
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn an_invalid_copilot_token_response_fails_the_fields() {
         let http = ScriptedHttp::new()
             .queue(
@@ -908,7 +908,7 @@ mod tests {
         assert_eq!(error, "Invalid Copilot token response fields");
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn the_refresh_exchanges_the_stored_github_token() {
         let http = ScriptedHttp::new()
             .fixed(

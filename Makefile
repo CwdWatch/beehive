@@ -2,8 +2,39 @@
 check:
 	cargo fmt --all --check
 	cargo clippy --workspace --all-targets -- -D warnings
-	cargo test --workspace
+	$(MAKE) test
 	cargo build --release --workspace
+
+# The TUI is deprecated: bh-tui and the bh-cli end-to-end binaries that drive
+# it (every bh-cli test target that links bh-tui or opens a pty) are skipped
+# here, since they are ~40% of the workspace test wall time (real-time pty
+# waits). They stay runnable through `make test-tui`. CI still runs everything.
+CLI_ALL_TESTS = $(sort $(patsubst crates/bh-cli/tests/%.rs,%,$(wildcard crates/bh-cli/tests/*.rs)) $(patsubst crates/bh-cli/tests/%/main.rs,%,$(wildcard crates/bh-cli/tests/*/main.rs)))
+CLI_TUI_TESTS = $(foreach t,$(CLI_ALL_TESTS),$(if $(shell grep -l 'bh_tui\|openpty' crates/bh-cli/tests/$(t).rs crates/bh-cli/tests/$(t)/*.rs 2>/dev/null),$(t)))
+CLI_TESTS = $(filter-out $(CLI_TUI_TESTS),$(CLI_ALL_TESTS))
+
+# cargo-nextest runs every test in its own process and all test binaries in
+# parallel (cargo test runs binaries one at a time); fall back to cargo test
+# when it is not installed (cargo install cargo-nextest --locked).
+CLI_TUI_FILTER = $(subst $(space),|,$(foreach t,$(CLI_TUI_TESTS),binary(=$(t))))
+space := $(subst ,, )
+# These binaries wait for every `python -m rlm.repl` on the machine to appear
+# or disappear, so kernels of concurrently running tests break them: run them
+# alone, after the parallel pass.
+MACHINE_WIDE_KERNEL_FILTER = binary(=kernel_dispose_e2e) | binary(=persistent_shells_e2e) | binary(=replacement_kernel_e2e)
+
+test:
+ifneq ($(shell cargo nextest --version 2>/dev/null),)
+	cargo nextest run --workspace --exclude bh-tui --no-fail-fast -E 'not (package(bh-cli) and ($(CLI_TUI_FILTER))) and not ($(MACHINE_WIDE_KERNEL_FILTER))'
+	cargo nextest run -p bh-daemon --no-fail-fast -E '$(MACHINE_WIDE_KERNEL_FILTER)'
+else
+	cargo test --workspace --exclude bh-tui --exclude bh-cli
+	cargo test -p bh-cli --bins $(addprefix --test ,$(CLI_TESTS))
+endif
+
+test-tui:
+	cargo test -p bh-tui
+	cargo test -p bh-cli $(addprefix --test ,$(CLI_TUI_TESTS))
 
 
 # Supply-chain gates — local mirrors of the
@@ -113,6 +144,20 @@ package:
 	$(RELEASE_SPLIT)
 	python3 scripts/release/bundle_catalog.py generate --fixture --out $(CATALOG_ASSETS_DIR)
 	python3 scripts/package_release.py $(RELEASE_PACKAGE_FLAGS) $(CATALOG_ASSETS_FLAG)
+
+# Local install from a fast build: the same package + install-rust.sh --archive
+# path as `make package`, but built with the `fast-release` profile (no LTO,
+# 16 codegen units, incremental), so a one-file change relinks in seconds
+# instead of minutes. Output goes to target/fast-release-package; never use it
+# for a published artifact. Linux/GNU only (it reuses the release split step).
+FAST_DIST = target/fast-release/dist
+FAST_PLATFORM = $(if $(filter aarch64-%,$(TARGET)),linux-arm64,linux-x64)
+install-local:
+	cargo build --profile fast-release --locked -p bh-cli --bin beehive
+	python3 scripts/release/split_debug.py --binary target/fast-release/beehive --shipped $(FAST_DIST)/beehive --out $(FAST_DIST) --version "$(VERSION)" --target "$(TARGET)"
+	python3 scripts/release/bundle_catalog.py generate --fixture --out $(CATALOG_ASSETS_DIR)
+	python3 scripts/package_release.py --binary $(FAST_DIST)/beehive --decoder $(FAST_DIST)/beehive-$(VERSION)-$(FAST_PLATFORM).debug.gz --skip-build --out-dir target/fast-release-package $(CATALOG_ASSETS_FLAG)
+	sh install-rust.sh --archive target/fast-release-package/beehive-$(VERSION)-$(FAST_PLATFORM).tar.gz
 
 # Bundled-catalog gates (scripts/release/test_catalog_assets.py): the
 # offline fixture passes the full packer validation, the packer hard-fails

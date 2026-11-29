@@ -86,7 +86,7 @@ pub async fn login_xai(
     let expires_in = positive_seconds(response.body.get("expires_in"))?;
     // expires_in is positive_seconds' filtered positive second count; u64 is Duration's unit.
     #[allow(clippy::cast_sign_loss)]
-    let deadline = std::time::Instant::now() + Duration::from_secs(expires_in as u64);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(expires_in as u64);
     // The wire's interval is a positive f64 second count; u64 ms is the poll's unit.
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let mut interval_ms = response
@@ -99,13 +99,13 @@ pub async fn login_xai(
         });
     ui.on_auth(&url, Some(&format!("Enter code: {user_code}")));
 
-    while std::time::Instant::now() < deadline {
-        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+    while tokio::time::Instant::now() < deadline {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
         cancel_aware_sleep(ui, remaining.min(Duration::from_millis(interval_ms))).await?;
-        if std::time::Instant::now() >= deadline {
+        if tokio::time::Instant::now() >= deadline {
             break;
         }
-        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
         // The remaining deadline (u128 millis) fits u64 comfortably; u64 ms is the request timeout's unit.
         #[allow(clippy::cast_possible_truncation)]
         let token = post_form(
@@ -337,12 +337,12 @@ fn verification_uri(raw: &str) -> Result<String, String> {
 
 /// The cooperative cancel flag ends the wait mid-sleep.
 async fn cancel_aware_sleep(ui: &dyn OAuthLoginUi, total: Duration) -> Result<(), String> {
-    let deadline = std::time::Instant::now() + total;
+    let deadline = tokio::time::Instant::now() + total;
     loop {
         if ui.is_cancelled() {
             return Err(LOGIN_CANCELLED.to_string());
         }
-        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
         if remaining.is_zero() {
             return Ok(());
         }
@@ -496,7 +496,7 @@ mod tests {
         }
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn the_happy_flow_resolves_the_credentials() {
         let http = ScriptedHttp::new()
             .queue(DEVICE_CODE_URL, vec![device_response("")])
@@ -545,7 +545,7 @@ mod tests {
         assert_eq!(instructions.as_deref(), Some("Enter code: GROK-1234"));
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn the_happy_flow_survives_a_slow_down_bump() {
         let http = ScriptedHttp::new()
             .queue(DEVICE_CODE_URL, vec![device_response("")])
@@ -573,7 +573,7 @@ mod tests {
         assert!(skew < 10_000, "the default lifetime: {skew}");
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_denied_authorization_surfaces_the_ts_message() {
         let http = ScriptedHttp::new()
             .queue(DEVICE_CODE_URL, vec![device_response("")])
@@ -586,7 +586,7 @@ mod tests {
         assert_eq!(error, "xAI device authorization was denied");
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn an_expired_device_code_surfaces_the_ts_message() {
         let http = ScriptedHttp::new()
             .queue(DEVICE_CODE_URL, vec![device_response("")])
@@ -599,7 +599,7 @@ mod tests {
         assert_eq!(error, "xAI device code expired; sign in again");
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn an_invalid_user_code_fails_the_field() {
         let http = ScriptedHttp::new().queue(
             DEVICE_CODE_URL,
@@ -613,7 +613,7 @@ mod tests {
         assert_eq!(error, "Invalid xAI OAuth response field: user_code");
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn an_untrusted_verification_uri_fails_the_flow() {
         let http = ScriptedHttp::new().queue(
             DEVICE_CODE_URL,
@@ -636,7 +636,7 @@ mod tests {
         assert_eq!(error, "Untrusted verification URI in xAI OAuth response");
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn an_invalid_json_body_surfaces_the_status_line() {
         let http = ScriptedHttp::new().queue(
             DEVICE_CODE_URL,
@@ -647,7 +647,7 @@ mod tests {
         assert_eq!(error, "xAI OAuth returned invalid JSON (HTTP 200)");
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_failed_authorization_surfaces_the_status_line() {
         let http = ScriptedHttp::new().queue(
             DEVICE_CODE_URL,
@@ -658,7 +658,7 @@ mod tests {
         assert_eq!(error, "xAI OAuth device authorization failed (HTTP 400)");
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn an_unreachable_endpoint_surfaces_the_ts_transport_error() {
         // Nothing scripted: the transport fails the request.
         let http = ScriptedHttp::new();
@@ -670,7 +670,7 @@ mod tests {
         );
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_cancelled_surface_ends_the_poll_between_waits() {
         let http = ScriptedHttp::new()
             .queue(DEVICE_CODE_URL, vec![device_response("")])
@@ -706,7 +706,7 @@ mod tests {
         assert_eq!(error, LOGIN_CANCELLED);
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn the_device_code_expires_after_the_deadline() {
         let fast_expiry = serde_json::json!({
             "device_code": "dev-1",
@@ -738,7 +738,7 @@ mod tests {
         assert_eq!(error, "xAI device code expired; sign in again");
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn the_refresh_posts_the_grant_and_keeps_the_prior_token() {
         let http = ScriptedHttp::new().queue(
             TOKEN_URL,
@@ -765,7 +765,7 @@ mod tests {
         assert!(body.contains("refresh_token=grok-old"));
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn an_invalid_grant_refresh_names_the_cause() {
         let http = ScriptedHttp::new().queue(
             TOKEN_URL,
@@ -778,7 +778,7 @@ mod tests {
         );
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_missing_field_token_fails_the_field() {
         // The login path carries no prior refresh token (the refresh
         // path keeps the stored one).
@@ -792,7 +792,7 @@ mod tests {
         assert_eq!(error, "Invalid xAI OAuth response field: refresh_token");
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_non_object_json_body_fails_the_fields() {
         let http = ScriptedHttp::new().queue(TOKEN_URL, vec![ScriptedHttp::entry(200, "[1, 2]")]);
         let error = refresh_xai_token(&http, "grok-old").await.unwrap_err();
