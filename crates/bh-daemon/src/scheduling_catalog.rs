@@ -25,7 +25,7 @@ use crate::protocol::{
 use crate::registry::{canonical_session_file_string, ResidentWorker};
 use crate::scheduled_jobs::session_artifact_dir;
 use crate::session_store::read_session_info;
-use crate::supervisor::{client_command_payload, Supervisor};
+use crate::supervisor::{client_command_payload, route_timeout_ms, Supervisor};
 
 const CATALOG_FORWARD_TIMEOUT_MS: u64 = 5000;
 
@@ -351,7 +351,7 @@ impl Supervisor {
                         resident,
                         command_type,
                         payload,
-                        CATALOG_FORWARD_TIMEOUT_MS,
+                        CATALOG_FORWARD_TIMEOUT_MS.min(route_timeout_ms()),
                         RouteAdmission::ClientRequest,
                     )
                     .await

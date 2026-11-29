@@ -61,6 +61,7 @@ fn spawn_supervisor(socket: &Path, agent_dir: &Path) -> Supervisor {
             bh_daemon::worker::WORKER_SUPERVISOR_LOST_EXIT_MS_ENV,
             "15000",
         )
+        .env("BEEHIVE_MIN_RECURRING_INTERVAL_MS", "1000")
         .spawn()
         .expect("spawn bh-daemon supervisor");
     let deadline = Instant::now() + Duration::from_secs(10);
@@ -338,7 +339,7 @@ fn kill_cancels_goal_and_heartbeat_and_no_wake_revives_the_session() {
         &json!({
             "type": "heartbeat_set",
             "activeSessionId": a.active_id,
-            "schedule": "every 10s",
+            "schedule": "every 2s",
             "prompt": "liveness ping",
         }),
     );
@@ -353,7 +354,7 @@ fn kill_cancels_goal_and_heartbeat_and_no_wake_revives_the_session() {
         &json!({
             "type": "heartbeat_set",
             "activeSessionId": b.active_id,
-            "schedule": "every 10s",
+            "schedule": "every 2s",
             "prompt": "liveness ping",
         }),
     );
@@ -466,9 +467,9 @@ fn kill_cancels_goal_and_heartbeat_and_no_wake_revives_the_session() {
         std::thread::sleep(Duration::from_millis(200));
     }
 
-    // THE ACCEPTANCE: an active `every 10s` heartbeat would have woken the
+    // THE ACCEPTANCE: an active `every 2s` heartbeat would have woken the
     // killed session within this window.
-    let window = Instant::now() + Duration::from_secs(12);
+    let window = Instant::now() + Duration::from_secs(5);
     while Instant::now() < window {
         let sessions = client.listed_sessions();
         assert!(

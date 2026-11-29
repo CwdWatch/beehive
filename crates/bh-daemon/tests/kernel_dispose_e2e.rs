@@ -146,6 +146,7 @@ fn spawn_supervisor(
             bh_daemon::worker::WORKER_SUPERVISOR_LOST_EXIT_MS_ENV,
             lost_window_ms,
         )
+        .env("BEEHIVE_WORKER_SUPERVISOR_CHECK_INTERVAL_MS", "500")
         .spawn()
         .expect("spawn bh-daemon supervisor");
     Daemon { child }

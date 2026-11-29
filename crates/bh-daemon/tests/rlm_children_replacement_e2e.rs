@@ -259,7 +259,7 @@ fn spawn_cell(receipt: &Path, error_receipt: &Path) -> String {
 /// recorded verbatim.
 fn roster_cell(receipt: &Path, error_receipt: &Path) -> String {
     format!(
-        "import inspect, traceback\ntry:\n    roster = rlm.list_subagents()\n    if inspect.isawaitable(roster):\n        roster = await roster\n    open({receipt:?}, \"w\").write(repr(roster))\n    print(repr(roster))\nexcept Exception:\n    open({error_receipt:?}, \"w\").write(traceback.format_exc())\n    raise",
+        "import inspect, traceback\ntry:\n    roster = rlm.list_subagents()\n    if inspect.isawaitable(roster):\n        roster = await roster\n    open({receipt:?}, \"w\").write(repr(list(roster)))\n    print(repr(list(roster)))\nexcept Exception:\n    open({error_receipt:?}, \"w\").write(traceback.format_exc())\n    raise",
         receipt = receipt.display().to_string(),
         error_receipt = error_receipt.display().to_string(),
     )
@@ -569,7 +569,7 @@ fn a_daemon_restart_relists_and_wakes_the_parents_child() {
 
 #[test]
 fn a_daemon_restart_marks_a_still_running_child_as_failed() {
-    restart_relists_child(30_000, "running");
+    restart_relists_child(6_000, "running");
 }
 
 fn restart_relists_child(delay_ms: u64, display_status: &str) {

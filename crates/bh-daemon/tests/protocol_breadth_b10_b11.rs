@@ -23,7 +23,6 @@ use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
-use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
@@ -59,6 +58,8 @@ fn spawn_daemon(socket: &std::path::Path, agent_dir: &std::path::Path) -> Daemon
             bh_daemon::worker::WORKER_SUPERVISOR_LOST_EXIT_MS_ENV,
             "15000",
         )
+        // The frozen-worker catalog forwards time out at this budget (default 5s).
+        .env("BEEHIVE_DAEMON_ROUTE_TIMEOUT_MS", "2000")
         .spawn()
         .expect("spawn bh-daemon supervisor");
     let deadline = Instant::now() + Duration::from_secs(10);
@@ -211,17 +212,6 @@ impl Client {
     }
 }
 
-/// The wave tests spawn real supervisor + worker process trees; the box is small, so one
-/// daemon tree runs at a time (tests otherwise race each other's startup windows).
-static SERIAL: Mutex<()> = Mutex::new(());
-
-fn serial_lock() -> std::sync::MutexGuard<'static, ()> {
-    match SERIAL.lock() {
-        Ok(guard) => guard,
-        Err(poisoned) => poisoned.into_inner(),
-    }
-}
-
 /// Create one scripted session; returns (daemon, client, session id, socket path).
 fn scripted_session(
     dir: &std::path::Path,
@@ -261,7 +251,6 @@ fn scripted_session(
 /// the TS wire shapes against a live scripted session.
 #[test]
 fn wave_b10_scheduling_wire_shapes() {
-    let _serial = serial_lock();
     let dir = tempfile::TempDir::new().expect("temp dir");
     let agent_dir = dir.path().join("agent");
     std::fs::create_dir_all(&agent_dir).expect("agent dir");
@@ -428,7 +417,6 @@ fn wave_b10_scheduling_wire_shapes() {
 /// lands in the catalog.
 #[test]
 fn wave_b10_scheduled_prompt_fires() {
-    let _serial = serial_lock();
     let dir = tempfile::TempDir::new().expect("temp dir");
     let agent_dir = dir.path().join("agent");
     std::fs::create_dir_all(&agent_dir).expect("agent dir");
@@ -486,7 +474,6 @@ fn wave_b10_scheduled_prompt_fires() {
 /// Wave b10 selector-less catalog shapes on a fresh supervisor: the empty objects and refusals.
 #[test]
 fn wave_b10_fresh_supervisor_catalog() {
-    let _serial = serial_lock();
     let dir = tempfile::TempDir::new().expect("temp dir");
     let agent_dir = dir.path().join("agent");
     std::fs::create_dir_all(&agent_dir).expect("agent dir");
@@ -539,7 +526,6 @@ fn wave_b10_fresh_supervisor_catalog() {
 /// error paths, the offline rename/delete, and the live rename.
 #[test]
 fn wave_b11_saved_sessions_wire_shapes() {
-    let _serial = serial_lock();
     let dir = tempfile::TempDir::new().expect("temp dir");
     let agent_dir = dir.path().join("agent");
     std::fs::create_dir_all(&agent_dir).expect("agent dir");
@@ -687,7 +673,6 @@ fn wave_b11_saved_sessions_wire_shapes() {
 /// went stale fails the response instead (TS `failed`).
 #[test]
 fn wave_b10_heartbeat_snapshot_fallback() {
-    let _serial = serial_lock();
     let dir = tempfile::TempDir::new().expect("temp dir");
     let agent_dir = dir.path().join("agent");
     std::fs::create_dir_all(&agent_dir).expect("agent dir");
@@ -743,7 +728,6 @@ fn wave_b10_heartbeat_snapshot_fallback() {
 /// responses are byte-identical to the fresh-forward ones.
 #[test]
 fn wave_b10_single_worker_slice_is_byte_identical() {
-    let _serial = serial_lock();
     let dir = tempfile::TempDir::new().expect("temp dir");
     let agent_dir = dir.path().join("agent");
     std::fs::create_dir_all(&agent_dir).expect("agent dir");
@@ -803,7 +787,6 @@ fn wave_b10_single_worker_slice_is_byte_identical() {
 /// again (a frozen worker with no fresh slice fails the response, TS `failed`).
 #[test]
 fn wave_b10_catalog_slices_served_without_reforwarding() {
-    let _serial = serial_lock();
     let dir = tempfile::TempDir::new().expect("temp dir");
     let agent_dir = dir.path().join("agent");
     std::fs::create_dir_all(&agent_dir).expect("agent dir");
