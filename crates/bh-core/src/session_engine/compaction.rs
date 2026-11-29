@@ -257,6 +257,7 @@ pub struct ContextTokensEstimate {
 ///
 /// The `expect` cannot fire: the index comes from an `rposition` over
 /// messages with usage present.
+#[must_use]
 pub fn estimate_context_tokens(messages: &[AgentMessage]) -> ContextTokensEstimate {
     let release_mask = session_release_mask(messages);
     let projected_tokens = |index: usize, message: &AgentMessage| {

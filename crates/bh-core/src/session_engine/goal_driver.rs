@@ -72,8 +72,7 @@ pub struct GoalDriver {
 fn now_millis() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|duration| duration.as_millis() as u64)
-        .unwrap_or_default()
+        .map_or_default(|duration| duration.as_millis() as u64)
 }
 
 mod progress;
@@ -100,6 +99,7 @@ impl GoalDriver {
     /// Rehydrate the newest persisted goal row. A provider failure written
     /// after an active row is retained as diagnostics; it never deactivates
     /// the goal during recovery.
+    #[must_use]
     pub fn load_persisted(session: &SessionManager) -> Self {
         let mut state = Self::latest_persisted_state(session);
         if state.status == GoalStatus::Active {
@@ -371,8 +371,7 @@ impl GoalDriver {
         let persisted = if budget_reached {
             let token_budget = next_goal.token_budget;
             let budget_reason = token_budget
-                .map(|budget| format!("Reached {budget} token goal budget"))
-                .unwrap_or_default();
+                .map_or_default(|budget| format!("Reached {budget} token goal budget"));
             self.set_state(
                 session,
                 GoalState {

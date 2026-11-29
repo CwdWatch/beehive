@@ -152,7 +152,7 @@ async fn kernel_state_persists_across_cells_and_turns() {
     assert_eq!(error.status, ExecuteStatus::Error);
     let kernel_error = error.error.expect("error cell carries the kernel error");
     assert_eq!(kernel_error.ename, "ZeroDivisionError");
-    assert!(!kernel_error.traceback.is_empty());
+    assert_ne!(kernel_error.traceback, [] as [std::string::String; 0]);
     let after = execute(&manager, "x").await;
     assert_eq!(after.result.as_deref(), Some("21"));
 
@@ -271,8 +271,7 @@ async fn host_requests_round_trip_to_registered_handlers() {
     let message = error
         .error
         .as_ref()
-        .map(|kernel_error| kernel_error.evalue.as_str())
-        .unwrap_or_default();
+        .map_or_default(|kernel_error| kernel_error.evalue.as_str());
     assert!(
         message.contains("not available in this session"),
         "expected the TS unavailable-handler error, got stderr {:?} error {:?}",
@@ -319,7 +318,7 @@ async fn kill9_then_restart_revives_snapshot_and_reports_unserializable() {
         .expect("snapshot must settle")
         .expect("snapshot must run while the kernel is up");
     assert!(
-        snapshot.saved.contains(&"answer".to_string()),
+        snapshot.saved.iter().any(|i: &String| i == "answer"),
         "saved: {:?}",
         snapshot.saved
     );
@@ -351,8 +350,8 @@ async fn kill9_then_restart_revives_snapshot_and_reports_unserializable() {
         .expect("restore must settle");
     let restore = restore.expect("restore must run");
     assert!(
-        restore.restored.contains(&"answer".to_string())
-            && restore.restored.contains(&"items".to_string()),
+        restore.restored.iter().any(|i: &String| i == "answer")
+            && restore.restored.iter().any(|i: &String| i == "items"),
         "restored: {:?}",
         restore.restored
     );
@@ -520,7 +519,7 @@ async fn graceful_shutdown_flushes_the_final_snapshot() {
         .await
         .expect("restore after graceful shutdown");
     assert!(
-        restore.restored.contains(&"persisted".to_string()),
+        restore.restored.iter().any(|i: &String| i == "persisted"),
         "graceful shutdown must persist the namespace, got {:?}",
         restore.restored
     );

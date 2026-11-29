@@ -240,11 +240,11 @@ pub enum WebSearchProvider {
     Serper,
     /// You.com Eco Search.
     Eco,
-    /// OpenAI-hosted search using the user's ChatGPT subscription login.
+    /// OpenAI-hosted search using the user's `ChatGPT` subscription login.
     ChatGpt,
     /// Anthropic-hosted search using the user's Claude login.
     Claude,
-    /// DeepSeek's Search API, using the DeepSeek model provider's API key.
+    /// `DeepSeek`'s Search API, using the `DeepSeek` model provider's API key.
     DeepSeek,
 }
 

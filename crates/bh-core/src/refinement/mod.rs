@@ -264,8 +264,8 @@ fn read_harness_document(path: &Path) -> anyhow::Result<Option<Map<String, Value
     let document: Map<String, Value> = serde_json::from_slice(&raw)
         .with_context(|| format!("malformed harness state at {}", path.display()))?;
     anyhow::ensure!(
-        !document.get("schema").is_some_and(|value| !value.is_u64())
-            && !document.get("refinements").is_some_and(|value| !value.is_array()),
+        document.get("schema").is_none_or(|value| value.is_u64())
+            && document.get("refinements").is_none_or(|value| value.is_array()),
         "malformed harness state at {}: invalid schema or refinements",
         path.display()
     );
@@ -858,8 +858,7 @@ pub fn format_refinement_notice_body(result: &RefinementResult) -> String {
             .unwrap_or(HarnessScope::Local);
         let title = entry.map_or(edit.id.as_str(), |entry| entry.title.as_str());
         let content = entry
-            .map(|entry| entry.content.as_str())
-            .unwrap_or_default();
+            .map_or_default(|entry| entry.content.as_str());
         lines.push(format!(
             "- {} {} [{}] {}: {}",
             action_name(edit.action),

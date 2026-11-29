@@ -414,7 +414,7 @@ impl ModelRegistry {
                             self.store_model_headers(
                                 &provider,
                                 &model_id,
-                                model_override.headers.clone(),
+                                model_override.headers,
                             );
                         }
                     }

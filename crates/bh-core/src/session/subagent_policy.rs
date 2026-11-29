@@ -74,7 +74,7 @@ impl SessionSubagentPolicy {
         Self::visit_ancestors(session_log, depth, |_, _| Ok(()))
     }
 
-    pub fn visit_ancestors<'a>(session_log: &'a Path, depth: u32, mut visit: impl FnMut(&Path, u32) -> Result<()>) -> Result<Cow<'a, Path>> {
+    pub fn visit_ancestors(session_log: &Path, depth: u32, mut visit: impl FnMut(&Path, u32) -> Result<()>) -> Result<Cow<'_, Path>> {
         let mut log = Cow::Borrowed(session_log);
         for expected in (1..=depth).rev() {
             visit(&log, expected)?;
