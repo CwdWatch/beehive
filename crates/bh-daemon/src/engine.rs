@@ -439,6 +439,10 @@ pub trait SessionEngine: Send + Sync {
     /// session: the child's terminal no-reply notice can be withheld.
     fn mark_child_reply(&self, _child_active_session_id: &str) {}
 
+    /// The host for named workflows.
+    ///
+    /// # Errors
+    /// Fails unless the session is daemon-backed.
     fn workflow_host(&self) -> Result<Arc<crate::rlm_children::SupervisorChildSessions>> {
         anyhow::bail!("Named workflows require a daemon-backed agent session")
     }

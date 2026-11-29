@@ -287,7 +287,7 @@ impl AgentObserveController for LinkAgentObserveController {
                         .ok_or_else(|| malformed(field)),
                     _ => Err(malformed(field)),
                 };
-                let nullable_f64 = |field: &str| match row.get(field) {
+                let nullable_float = |field: &str| match row.get(field) {
                     Some(Value::Null) => Ok(None),
                     Some(Value::Number(value)) => value
                         .as_f64()
@@ -330,7 +330,7 @@ impl AgentObserveController for LinkAgentObserveController {
                         .ok_or_else(|| malformed("isCompacting"))?,
                     tool_output_tokens: nullable_u64("toolOutputTokens")?,
                     context_window: nullable_u64("contextWindow")?,
-                    tool_output_percent: nullable_f64("toolOutputPercent")?,
+                    tool_output_percent: nullable_float("toolOutputPercent")?,
                     last_release_kind,
                     tool_results_since_release: nullable_u64("toolResultsSinceRelease")?,
                     active_seconds_since_compaction: nullable_u64(

@@ -906,6 +906,7 @@ mod provider_block_recovery_tests {
 
     #[test]
     fn a_provider_block_claims_exactly_one_alternative_approach() {
+        use bh_core::settings::ProviderBlockDelivery::{Route, Show, Silence};
         let claimed = std::sync::atomic::AtomicBool::new(false);
         let message = blocked_message();
         assert!(claim_provider_block_recovery(&message, &claimed));
@@ -927,7 +928,6 @@ mod provider_block_recovery_tests {
         );
         let recovery =
             bh_agent::types::AgentMessage::Standard(bh_agent::types::Message::User(recovery));
-        use bh_core::settings::ProviderBlockDelivery::{Route, Show, Silence};
         assert!(should_publish_provider_block_row(&blocked, Show));
         assert!(should_publish_provider_block_row(&recovery, Show));
         // Route still shows the user the blocked reply (its details card), not the recovery prompt.

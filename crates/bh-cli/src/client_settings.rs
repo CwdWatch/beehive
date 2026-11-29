@@ -161,7 +161,7 @@ impl ClientSettings for CliClientSettings {
 
     fn set_provider_block_target_session(&self, target: &str) -> Result<()> {
         self.manager()
-            .set_provider_block_target_session(target.to_owned())
+            .set_provider_block_target_session(target)
     }
 
     fn harness_entries(&self, session_file: Option<&str>) -> Result<Vec<Value>> {
