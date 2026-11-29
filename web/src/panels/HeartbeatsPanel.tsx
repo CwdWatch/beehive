@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { wire } from "../wire";
 import { Modal } from "./ui/Modal";
 import { Badge, ConfirmButton, Empty, ErrorLine, Spinner } from "./ui/bits";
-import { oneLine, relativeTime } from "./ui/format";
+import { oneLine, untilTime } from "./ui/format";
 import { useAsync } from "./useAsync";
 import { toast, errorText } from "./toasts";
 import { useChat } from "../chat/store";
@@ -52,7 +52,7 @@ export function HeartbeatsPanel({ activeSessionId, onlyThisSession, onClose }: {
                 <span className="font-mono text-xs text-muted">{job.schedule?.expression}</span>
                 <Badge>{job.source === "rlm_heartbeat" ? "agent" : "user"}</Badge>
                 <Badge>{job.deliveryMode ?? "steer"}</Badge>
-                <span className="ml-auto text-xs text-dim">{job.runCount ?? 0} runs{job.nextRunAt ? ` · next ${relativeTime(job.nextRunAt).replace(" ago", "") || job.nextRunAt}` : ""}</span>
+                <span className="ml-auto text-xs text-dim">{job.runCount ?? 0} runs{job.nextRunAt ? ` · next ${untilTime(job.nextRunAt)}` : ""}</span>
               </div>
               <p className="text-sm">{oneLine(job.prompt, 200)}</p>
               <p className="text-xs text-dim">{row.sessionName ?? oneLine(row.firstMessage, 60)}</p>

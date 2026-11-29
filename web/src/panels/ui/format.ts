@@ -1,5 +1,19 @@
 /** Pure formatting and matching helpers shared by the session picker, agents view and palette. */
 
+/** A future time as "in 16m" / "in 2h" ("now" once due). */
+export function untilTime(value: string | number | null | undefined, now = Date.now()): string {
+  if (value === null || value === undefined || value === "") return "";
+  const ms = typeof value === "number" ? value : Date.parse(value);
+  if (Number.isNaN(ms)) return "";
+  const seconds = Math.round((ms - now) / 1000);
+  if (seconds < 45) return "now";
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return `in ${minutes}m`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return `in ${hours}h`;
+  return `in ${Math.round(hours / 24)}d`;
+}
+
 export function relativeTime(value: string | number | null | undefined, now = Date.now()): string {
   if (value === null || value === undefined || value === "") return "";
   const ms = typeof value === "number" ? value : Date.parse(value);
