@@ -912,10 +912,6 @@ impl AgentSessionEngine {
                             "activeSessionId": target,
                             "messages": data["messages"],
                         }),
-                        // Compaction aborts the target's running turn first, so an agent never
-                        // compacts itself this way (`compact.run()` does that at a turn boundary).
-                        // Lift a session's queued-input suspension (left by an abort or a
-                        // compaction) so its queued messages and new agent messages run again.
                         // A user-role message into another session, exactly as if its user typed
                         // it: it starts a turn when the target is idle, otherwise it is queued
                         // (`steer` lands mid-turn, `followUp` after the turn).
@@ -925,10 +921,14 @@ impl AgentSessionEngine {
                             "message": data["message"],
                             "streamingBehavior": data["mode"].as_str().unwrap_or("followUp"),
                         }),
+                        // Lift a session's queued-input suspension (left by an abort or a
+                        // compaction) so its queued messages and new agent messages run again.
                         Some("resume") => serde_json::json!({
                             "type": "resume_queue",
                             "activeSessionId": target,
                         }),
+                        // Compaction aborts the target's running turn first, so an agent never
+                        // compacts itself this way (`compact.run()` does that at a turn boundary).
                         Some("compact") if target == own_session => {
                             anyhow::bail!("use compact.run() to compact this session")
                         }
@@ -939,7 +939,10 @@ impl AgentSessionEngine {
                         }),
                         other => anyhow::bail!("unknown context op {other:?}"),
                     };
-                    link.request_success(command, std::time::Duration::from_secs(600)).await
+                    let mut reply =
+                        link.request_success(command, std::time::Duration::from_secs(600)).await?;
+                    crate::provider_block_redaction::redact_context_provider_block_details(&mut reply);
+                    Ok(reply)
                 }
             }),
         );

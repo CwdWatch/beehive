@@ -2,6 +2,7 @@
 //! daemon is running, binds the loopback listener, prints the token URL, and runs `bh-web` until
 //! interrupted.
 
+use std::os::unix::fs::OpenOptionsExt;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 
@@ -83,8 +84,14 @@ pub(crate) fn web_token(agent_dir: &std::path::Path) -> Result<String> {
     let token = uuid::Uuid::new_v4().simple().to_string();
     std::fs::create_dir_all(agent_dir)?;
     let temp = path.with_extension("tmp");
-    std::fs::write(&temp, &token)?;
-    std::fs::set_permissions(&temp, std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(&temp)?;
+    std::io::Write::write_all(&mut file, token.as_bytes())?;
+    drop(file);
     std::fs::rename(&temp, &path)?;
     Ok(token)
 }

@@ -10,26 +10,43 @@ pub(crate) fn redact_provider_block_details(reply: &mut Value) {
         return;
     };
     for row in rows {
-        let Some(diagnostics) = row
-            .pointer_mut("/message/diagnostics")
-            .and_then(Value::as_array_mut)
-        else {
+        redact_message(row.get_mut("message"));
+    }
+}
+
+/// The same redaction for a `get_session_context` reply, whose `context.messages` are bare messages.
+pub(crate) fn redact_context_provider_block_details(reply: &mut Value) {
+    let Some(messages) = reply
+        .pointer_mut("/context/messages")
+        .and_then(Value::as_array_mut)
+    else {
+        return;
+    };
+    for message in messages {
+        redact_message(Some(message));
+    }
+}
+
+fn redact_message(message: Option<&mut Value>) {
+    let Some(diagnostics) = message
+        .and_then(|message| message.get_mut("diagnostics"))
+        .and_then(Value::as_array_mut)
+    else {
+        return;
+    };
+    for diagnostic in diagnostics {
+        let blocked = matches!(
+            diagnostic.pointer("/details/kind").and_then(Value::as_str),
+            Some("refusal" | "safety")
+        );
+        if !blocked {
             continue;
-        };
-        for diagnostic in diagnostics {
-            let blocked = matches!(
-                diagnostic.pointer("/details/kind").and_then(Value::as_str),
-                Some("refusal" | "safety")
-            );
-            if !blocked {
-                continue;
-            }
-            if let Some(fields) = diagnostic.as_object_mut() {
-                fields.remove("error");
-            }
-            if let Some(details) = diagnostic.get_mut("details").and_then(Value::as_object_mut) {
-                details.retain(|key, _| key == "kind");
-            }
+        }
+        if let Some(fields) = diagnostic.as_object_mut() {
+            fields.remove("error");
+        }
+        if let Some(details) = diagnostic.get_mut("details").and_then(Value::as_object_mut) {
+            details.retain(|key, _| key == "kind");
         }
     }
 }
@@ -52,6 +69,19 @@ mod tests {
                 { "type": "provider_stream_failure", "details": { "kind": "safety" } },
                 { "type": "provider_stream_failure", "error": { "message": "overloaded" }, "details": { "kind": "overloaded", "raw": "x" } },
             ])
+        );
+    }
+
+    #[test]
+    fn a_context_read_drops_provider_block_details_too() {
+        let mut reply = json!({ "context": { "messages": [{ "role": "assistant", "diagnostics": [
+            { "type": "provider_stream_failure", "error": { "message": "flagged" },
+              "details": { "kind": "safety", "raw": "{...}" } },
+        ] }] } });
+        super::redact_context_provider_block_details(&mut reply);
+        assert_eq!(
+            reply["context"]["messages"][0]["diagnostics"],
+            json!([{ "type": "provider_stream_failure", "details": { "kind": "safety" } }])
         );
     }
 }
