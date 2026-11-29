@@ -100,6 +100,7 @@ fn spawn_daemon(mut launcher: Command, socket: &Path, agent_dir: &Path) -> Daemo
             bh_daemon::worker::WORKER_SUPERVISOR_LOST_EXIT_MS_ENV,
             "15000",
         )
+        .env("BEEHIVE_DAEMON_RESTART_BACKOFF_BASE_MS", "25")
         .spawn()
         .expect("spawn bh-daemon supervisor");
     let deadline = Instant::now() + Duration::from_secs(10);
