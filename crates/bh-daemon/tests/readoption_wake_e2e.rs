@@ -85,7 +85,8 @@ fn spawn_daemon(socket: &Path, agent_dir: &Path, kernel_python: Option<&Path>) -
         .env(
             bh_daemon::worker::WORKER_SUPERVISOR_LOST_EXIT_MS_ENV,
             "20000",
-        );
+        )
+        .env("BEEHIVE_MIN_RECURRING_INTERVAL_MS", "1000");
     if let Some(kernel_python) = kernel_python {
         command.env("BEEHIVE_KERNEL_PYTHON", kernel_python);
     }
@@ -173,7 +174,7 @@ fn serve(mut stream: TcpStream, next: &AtomicUsize) -> std::io::Result<()> {
                         "type": "function",
                         "function": {
                             "name": "python_repl",
-                            "arguments": "{\"code\": \"bash(\\\"sleep 12; echo RW_WAKE_DONE\\\")\\nprint('watcher armed')\"}"
+                            "arguments": "{\"code\": \"bash(\\\"sleep 6; echo RW_WAKE_DONE\\\")\\nprint('watcher armed')\"}"
                         }
                     }]
                 }),
@@ -377,7 +378,7 @@ fn a_detached_bash_completion_wakes_the_idle_session_across_a_supervisor_restart
     .expect("write models.json");
 
     // First generation: the session starts the detached watcher and goes idle
-    // (the turn settles while `sleep 12` keeps running).
+    // (the turn settles while `sleep 6` keeps running).
     let mut supervisor = spawn_daemon(&socket, &agent_dir, Some(&kernel_python));
     let mut client = Client::connect(&socket);
     let (active_id, session_id) = create_session(&mut client, "c1", &dir, &agent_dir);
@@ -518,7 +519,7 @@ fn a_heartbeat_keeps_firing_across_a_supervisor_restart() {
         &json!({
             "type": "heartbeat_set",
             "activeSessionId": active_id,
-            "schedule": "every 10s",
+            "schedule": "every 2s",
             "prompt": "liveness ping",
         }),
     );
@@ -646,7 +647,7 @@ fn a_boot_fires_the_adopted_worker_due_job_and_never_resurrects_the_killed_sibli
         &json!({
             "type": "heartbeat_set",
             "activeSessionId": wake_active,
-            "schedule": "every 10s",
+            "schedule": "every 2s",
             "prompt": "liveness ping",
         }),
     );
@@ -682,7 +683,7 @@ fn a_boot_fires_the_adopted_worker_due_job_and_never_resurrects_the_killed_sibli
 
     // THE STORM GATE: the killed lane never resurrects across the boot window,
     // while the adopted worker's due fire keeps landing.
-    let window = Instant::now() + Duration::from_secs(20);
+    let window = Instant::now() + Duration::from_secs(6);
     while Instant::now() < window {
         let roster = client.listed_sessions();
         assert!(

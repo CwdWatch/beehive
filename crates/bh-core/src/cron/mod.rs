@@ -233,6 +233,18 @@ fn split_amount_unit(rest: &str) -> Option<(u64, &str)> {
     Some((amount, unit))
 }
 
+/// Overrides the 10-second recurring-interval floor when set to a positive number of
+/// milliseconds (the e2e tests that watch a heartbeat fire use this seam).
+const MIN_RECURRING_INTERVAL_ENV: &str = "BEEHIVE_MIN_RECURRING_INTERVAL_MS";
+
+fn min_recurring_interval_ms() -> u64 {
+    std::env::var(MIN_RECURRING_INTERVAL_ENV)
+        .ok()
+        .and_then(|raw| raw.trim().parse::<u64>().ok())
+        .filter(|ms| *ms > 0)
+        .unwrap_or(10 * ONE_SECOND_MS)
+}
+
 fn parse_every_delay(rest: &str, now_millis: u64) -> anyhow::Result<Option<u64>> {
     let Some((amount, unit)) = split_amount_unit(rest) else {
         return Ok(None);
@@ -241,7 +253,7 @@ fn parse_every_delay(rest: &str, now_millis: u64) -> anyhow::Result<Option<u64>>
         return Ok(None);
     };
     let interval_ms = amount.saturating_mul(multiplier);
-    if interval_ms < 10 * ONE_SECOND_MS {
+    if interval_ms < min_recurring_interval_ms() {
         anyhow::bail!("Recurring interval must be at least 10 seconds");
     }
     Ok(Some(now_millis + interval_ms))
