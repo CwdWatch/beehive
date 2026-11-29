@@ -292,13 +292,8 @@ def context_note(text: str) -> None:
     request_context_note(text)
 
 
-async def end_turn(*, silence_goal: bool = False) -> dict[str, Any]:
+async def end_turn() -> dict[str, Any]:
     """End the turn: the sanctioned terminal programmatic call.
-
-    ``silence_goal=True`` first pauses this session's active goal, so no goal
-    continuation nudges arrive until it is re-activated (``goal.resume()``, the
-    user's ``/goal resume``, or another agent's ``goal.resume(session=...)``).
-    Use it when the goal is blocked on something that will not happen soon.
 
     The host marks the cell executing when the request arrives (a detached
     task's call attributes to that cell, not the task), the cell's tool
@@ -310,10 +305,6 @@ async def end_turn(*, silence_goal: bool = False) -> dict[str, Any]:
     notices collect the results. Raises where the host does not support
     the call (a foreign harness): it never silently no-ops.
     """
-    if not isinstance(silence_goal, bool):
-        raise TypeError(f"silence_goal must be bool, got {type(silence_goal).__name__}")
-    if silence_goal:
-        await host_request("goal.control", {"op": "pause"})
     return await host_request("rlm.end_turn", {})
 
 
@@ -1231,8 +1222,8 @@ class _RLMNamespace:
     async def collect(self, targets: Any = None, *, timeout_ms: int = 0) -> list[RLMChildResult]:
         return await collect(targets, timeout_ms=timeout_ms)
 
-    async def end_turn(self, *, silence_goal: bool = False) -> dict[str, Any]:
-        return await end_turn(silence_goal=silence_goal)
+    async def end_turn(self) -> dict[str, Any]:
+        return await end_turn()
 
     factory = _RLMFactoryNamespace()
     inbox = _RLMInboxNamespace()
