@@ -264,8 +264,8 @@ fn read_harness_document(path: &Path) -> anyhow::Result<Option<Map<String, Value
     let document: Map<String, Value> = serde_json::from_slice(&raw)
         .with_context(|| format!("malformed harness state at {}", path.display()))?;
     anyhow::ensure!(
-        document.get("schema").is_none_or(|value| value.is_u64())
-            && document.get("refinements").is_none_or(|value| value.is_array()),
+        document.get("schema").is_none_or(serde_json::Value::is_u64)
+            && document.get("refinements").is_none_or(serde_json::Value::is_array),
         "malformed harness state at {}: invalid schema or refinements",
         path.display()
     );
