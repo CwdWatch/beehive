@@ -370,7 +370,7 @@ fn the_revived_worker_stays_supervised_and_the_session_reopens() {
         &socket,
         &agent_dir,
         "failed after 6 consecutive failures",
-        Duration::from_secs(12),
+        Duration::from_secs(6),
     );
     log_settles_without(
         &socket,
