@@ -44,7 +44,7 @@ pub async fn search_claude_web(token: &str, query: &str, num_results: u64) -> Re
         query.len() <= MAX_QUERY_BYTES,
         "Claude web search query was too long"
     );
-    let limit = num_results.min(MAX_RESULTS as u64) as usize;
+    let limit = usize::try_from(num_results).map_or(MAX_RESULTS, |n| n.min(MAX_RESULTS));
     ensure!(
         limit > 0,
         "Claude web search numResults must be a positive integer"
@@ -194,6 +194,7 @@ mod tests {
 
     const TOKEN: &str = "sk-ant-oat01-test-token";
 
+    #[allow(clippy::needless_pass_by_value)] // call sites pass `json!` literals by value
     fn message(content: Value) -> Value {
         json!({"type": "message", "role": "assistant", "stop_reason": "end_turn", "content": content})
     }

@@ -61,8 +61,6 @@ fn set_mtime(path: &Path, tv_sec: i64, tv_nsec: i64) -> io::Result<()> {
 // below is the point.
 #[allow(clippy::similar_names)]
 
-
-
 /// An exclusive cross-process lock on `{path}.lock`, released on drop by
 /// removing the directory.
 #[derive(Debug)]

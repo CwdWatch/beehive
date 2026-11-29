@@ -52,7 +52,7 @@ pub async fn search_chatgpt_web(token: &str, query: &str, num_results: u64) -> R
             (decoder.finish(), true)
         };
         for event in events {
-            if let Some(text) = search.handle(event, num_results)? {
+            if let Some(text) = search.handle(&event, num_results)? {
                 // Do not expose credentials even if unexpectedly reflected in output.
                 return Ok(if text.contains(token) {
                     text.replace(token, "[redacted]")
@@ -122,7 +122,7 @@ struct SearchResponse {
 }
 
 impl SearchResponse {
-    fn handle(&mut self, event: ServerSentEvent, num_results: u64) -> Result<Option<String>> {
+    fn handle(&mut self, event: &ServerSentEvent, num_results: u64) -> Result<Option<String>> {
         let data = event.data.trim();
         if data.is_empty() || data == "[DONE]" {
             return Ok(None);
@@ -295,7 +295,7 @@ mod tests {
         let (head, tail) = wire.split_at(42);
         assert!(decoder.push_text(head).is_empty());
         let result = SearchResponse::default()
-            .handle(decoder.push_text(tail).pop().unwrap(), 2)
+            .handle(&decoder.push_text(tail).pop().unwrap(), 2)
             .unwrap()
             .unwrap();
         assert_eq!(result, "Sourced result.\n\nSources:\n- Example: https://example.org/first\n- https://example.org/second");

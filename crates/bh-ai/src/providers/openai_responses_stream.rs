@@ -979,7 +979,7 @@ mod tests {
         let model: Model = serde_json::from_value(json!({
             "id": "gpt-6.2-sol", "name": "GPT-6.2 Sol", "provider": "openai",
             "api": "openai-responses", "baseUrl": "https://unused.invalid",
-            "reasoning": true, "input": ["text"], "contextWindow": 100000, "maxTokens": 1000,
+            "reasoning": true, "input": ["text"], "contextWindow": 100_000, "maxTokens": 1000,
             "cost": {"input": 2, "output": 10, "cacheRead": 0.1, "cacheWrite": 2.5}
         }))
         .unwrap();

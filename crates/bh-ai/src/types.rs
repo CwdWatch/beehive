@@ -112,6 +112,7 @@ impl std::fmt::Debug for StreamOptions {
             .field("service_tier", &self.service_tier)
             .field("cache_retention", &self.cache_retention)
             .field("session_id", &self.session_id)
+            .field("tail_context", &self.tail_context)
             .field("on_payload", &self.on_payload.is_some())
             .field("on_response", &self.on_response.is_some())
             .field("headers", &self.headers)

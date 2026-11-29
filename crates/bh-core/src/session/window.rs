@@ -32,7 +32,7 @@ struct ReverseLines {
 
 impl ReverseLines {
     fn next(&mut self) -> io::Result<Option<Vec<u8>>> {
-        let mut pieces = Vec::new();
+        let mut pieces.clear();
         loop {
             if let Some(index) = self.pending.iter().rposition(|byte| *byte == b'\n') {
                 let mut line = self.pending.split_off(index + 1);

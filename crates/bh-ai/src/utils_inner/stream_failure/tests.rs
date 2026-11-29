@@ -467,12 +467,12 @@ fn safety_failure_text_is_replaced_before_persistence() {
         response_model: None,
         response_id: None,
         diagnostics: None,
-        usage: Default::default(),
+        usage: crate::types::Usage::default(),
         stop_reason: crate::types::StopReason::Error,
         stop_reason_raw: None,
         error_message: Some(rejected.to_string()),
         timestamp: 1,
-        rest: Default::default(),
+        rest: serde_json::Map::default(),
     };
     let provider = output.provider.clone();
     let model = output.model.clone();
@@ -487,7 +487,7 @@ fn safety_failure_text_is_replaced_before_persistence() {
         vec![AssistantContent::Text(TextContent {
             text: PROVIDER_BLOCKED_MESSAGE.to_string(),
             text_signature: None,
-            rest: Default::default(),
+            rest: serde_json::Map::default(),
         })]
     );
     let diagnostic = &output.diagnostics.as_ref().expect("diagnostic")[0];
@@ -554,12 +554,12 @@ fn refusal_details_move_into_the_diagnostic() {
         response_model: None,
         response_id: None,
         diagnostics: None,
-        usage: Default::default(),
+        usage: crate::types::Usage::default(),
         stop_reason: crate::types::StopReason::Error,
         stop_reason_raw: Some("refusal".to_string()),
         error_message: Some("Model refused to respond (refusal)".to_string()),
         timestamp: 1,
-        rest: Default::default(),
+        rest: serde_json::Map::default(),
     };
     let refusal = serde_json::json!({ "stop_details": { "type": "refusal", "category": "cyber", "explanation": "x" } });
     output.rest.insert(crate::types::REFUSAL_DETAILS_KEY.into(), refusal.clone());

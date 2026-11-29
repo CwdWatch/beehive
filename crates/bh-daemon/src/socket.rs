@@ -190,7 +190,6 @@ async fn unlink_stale_socket(path: &Path, expected: SocketIdentity) -> Result<()
 /// Does not error: there is no path to prepare for a named pipe.
 // The signature stays async for the shared unix callers (the await is
 // the unix arm's own; the pipe arm has no path to prepare).
-
 /// Remove the socket file when it still belongs to this supervisor
 /// incarnation (no-op for named pipes). The remove runs best-effort under
 /// the cleanup lock: contention means another daemon owns the socket path.
