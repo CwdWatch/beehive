@@ -58,6 +58,8 @@ fn spawn_daemon(socket: &std::path::Path, agent_dir: &std::path::Path) -> Daemon
             bh_daemon::worker::WORKER_SUPERVISOR_LOST_EXIT_MS_ENV,
             "15000",
         )
+        // The frozen-worker catalog forwards time out at this budget (default 5s).
+        .env("BEEHIVE_DAEMON_ROUTE_TIMEOUT_MS", "2000")
         .spawn()
         .expect("spawn bh-daemon supervisor");
     let deadline = Instant::now() + Duration::from_secs(10);

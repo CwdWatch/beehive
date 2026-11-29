@@ -17,6 +17,9 @@ use crate::backpressure::RouteAdmission;
 /// How long the supervisor waits for the worker's own `compaction_end` after an abort
 /// before declaring the run terminal (a healthy worker lands in well under a second).
 pub(crate) const ABORT_GRACE_MS: u64 = 10_000;
+/// Overrides [`ABORT_GRACE_MS`] when set to a positive number of milliseconds (the wedged-worker
+/// abort e2e uses this seam).
+const ABORT_GRACE_ENV: &str = "BEEHIVE_DAEMON_COMPACTION_ABORT_GRACE_MS";
 
 /// How long the best-effort abort forward waits (the reply never gates the acknowledgment).
 pub(crate) const ABORT_FORWARD_TIMEOUT_MS: u64 = 5_000;
@@ -304,7 +307,11 @@ impl TerminalCompactionJournal {
 
 /// The grace window as a `Duration` (the watch task's sleep).
 pub(crate) fn abort_grace() -> Duration {
-    Duration::from_millis(ABORT_GRACE_MS)
+    let override_ms = std::env::var(ABORT_GRACE_ENV)
+        .ok()
+        .and_then(|raw| raw.trim().parse::<u64>().ok())
+        .filter(|ms| *ms > 0);
+    Duration::from_millis(override_ms.unwrap_or(ABORT_GRACE_MS))
 }
 
 impl crate::supervisor::Supervisor {

@@ -233,6 +233,7 @@ fn spawn_supervisor(socket: &Path, agent_dir: &Path) -> Supervisor {
         // The create launches a worker inside this same connect budget; parallel
         // load can starve a fresh worker's boot past the 30s default.
         .env("PA_DAEMON_WORKER_CONNECT_TIMEOUT_MS", "90000")
+        .env("BEEHIVE_DAEMON_COMPACTION_ABORT_GRACE_MS", "2000")
         .spawn()
         .expect("spawn bh-daemon supervisor");
     let deadline = Instant::now() + Duration::from_mins(1);
