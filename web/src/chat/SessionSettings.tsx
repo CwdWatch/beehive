@@ -255,15 +255,15 @@ function PromptSegmentsDialog({ activeSessionId, onClose }: { activeSessionId: s
           const isOpen = open.has(segment.name) || dirty;
           return (
             <section key={segment.name} className={`bh-card flex flex-col gap-2 p-3 ${removed ? "opacity-60" : ""}`}>
-              <div className="flex flex-wrap items-center gap-2">
-                <button type="button" className="flex min-w-0 items-center gap-2 text-left" aria-expanded={isOpen} onClick={() => toggle(segment.name)}>
+              <div className="flex items-center gap-2">
+                <button type="button" className="flex min-w-0 flex-1 items-center gap-2 text-left" aria-expanded={isOpen} onClick={() => toggle(segment.name)}>
                   <span className="w-4 text-xs text-dim tabular-nums">{index + 1}</span>
                   <span className="text-dim">{isOpen ? "▾" : "▸"}</span>
-                  <span className="font-mono text-sm">{segment.name}</span>
-                  <span className="text-xs text-dim">{segment.body.length.toLocaleString()} chars</span>
+                  <span className="truncate font-mono text-sm">{segment.name}</span>
+                  <span className="shrink-0 text-xs text-dim max-sm:hidden">{segment.body.length.toLocaleString()} chars</span>
                 </button>
                 {segment.state !== "default" ? <Badge tone={removed ? "error" : "warning"}>{segment.state === "removed" ? "removed from prompt" : segment.state}</Badge> : null}
-                <span className="ml-auto flex gap-1">
+                <span className="ml-auto flex shrink-0 gap-1">
                   {segment.state === "modified" || removed ? <button className="bh-btn px-2! py-1!" onClick={() => void edit({ op: "reset", name: segment.name }).then((ok) => ok && setDrafts(({ [segment.name]: _, ...rest }) => rest))}>{removed ? "Restore" : "Reset to default"}</button> : null}
                   {!removed ? <button className="bh-btn bh-btn-danger px-2! py-1!" onClick={() => void edit({ op: "remove", name: segment.name })}>Remove</button> : null}
                 </span>
