@@ -462,3 +462,18 @@ fn replay_admitted_user_rows_stays_windowed_and_reuses_only_registered_ids() {
         "the worker-owned durable file is untouched by mirrored replay"
     );
 }
+
+#[test]
+fn unreadable_session_file_is_backed_up_before_it_is_replaced() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("sessions");
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("damaged.jsonl");
+    std::fs::write(&file, "{\"type\":\"message\",\"id\":\"a\"}\n").unwrap();
+    let _ = SessionManager::open(tmp.path(), &dir, &file);
+    let backup = dir.join("damaged.jsonl.unreadable");
+    assert_eq!(
+        std::fs::read_to_string(backup).unwrap(),
+        "{\"type\":\"message\",\"id\":\"a\"}\n"
+    );
+}

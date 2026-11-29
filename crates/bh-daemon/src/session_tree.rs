@@ -75,8 +75,7 @@ pub fn flat_tree(store: &SessionFile) -> Vec<Value> {
                     node["labelTimestamp"] = json!(labels
                         .timestamps
                         .get(id)
-                        .map(String::as_str)
-                        .unwrap_or_default());
+                        .map_or_default(String::as_str));
                 }
             }
             node
@@ -108,8 +107,7 @@ fn entry_id_of(store: &SessionFile, message: &Value) -> String {
         .entries()
         .iter()
         .find(|entry| entry.fields.get("message") == Some(message))
-        .map(|entry| entry.id.clone())
-        .unwrap_or_default()
+        .map_or_default(|entry| entry.id.clone())
 }
 
 fn message_role(message: &Value) -> Option<&str> {

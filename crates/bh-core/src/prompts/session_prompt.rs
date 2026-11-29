@@ -80,7 +80,7 @@ impl SessionPrompt {
             .base
             .segments
             .iter()
-            .flat_map(|layer| layer.named_parts())
+            .flat_map(super::system_prompt::PromptSegment::named_parts)
             .map(|(name, initial, _)| {
                 let (body, state) = match self.edits.defaults.get(name) {
                     None => (initial, PromptSegmentState::Default),
@@ -113,7 +113,7 @@ impl SessionPrompt {
             self.base
                 .segments
                 .iter()
-                .flat_map(|layer| layer.named_parts())
+                .flat_map(super::system_prompt::PromptSegment::named_parts)
                 .any(|(other, _, _)| name == other)
         };
         match edit {

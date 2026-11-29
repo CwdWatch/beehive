@@ -35,8 +35,7 @@ pub fn build_base_options(
     api_key: Option<&str>,
 ) -> StreamOptions {
     let base = options
-        .map(|options| options.base.clone())
-        .unwrap_or_default();
+        .map_or_default(|options| options.base.clone());
     StreamOptions {
         temperature: base.temperature,
         max_tokens: match base.max_tokens {
@@ -46,8 +45,7 @@ pub fn build_base_options(
         signal: base.signal,
         api_key: Some(
             api_key
-                .map(std::string::ToString::to_string)
-                .unwrap_or_default(),
+                .map_or_default(std::string::ToString::to_string),
         )
         .filter(|key| !key.is_empty())
         .or(base.api_key),

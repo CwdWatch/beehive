@@ -533,7 +533,7 @@ fn read_result(session_file: &Path, output_fields: &Fields) -> Result<Value> {
                     ),
                 }
             }
-            Some("custom_message") | Some("customMessage")
+            Some("custom_message" | "customMessage")
                 if row["customType"]
                     == bh_core::session_engine::messages::PROVIDER_RETRY_OUTCOME_CUSTOM_TYPE
                     && row["details"]["success"] == false =>

@@ -33,8 +33,7 @@ impl StartupModelProbe {
         let scoped = self
             .models
             .as_deref()
-            .map(|patterns| bh_core::models::resolve_model_scope_from_models(patterns, &available))
-            .unwrap_or_default();
+            .map_or_default(|patterns| bh_core::models::resolve_model_scope_from_models(patterns, &available));
         let startup_model =
             bh_core::models::find_initial_model(&bh_core::models::InitialModelOptions {
                 cli_provider: self.cli_provider.as_deref(),

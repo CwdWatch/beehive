@@ -296,7 +296,7 @@ impl Supervisor {
                 }
                 rows.push(FamilyRow {
                     id: info.id.clone(),
-                    name: info.name.clone(),
+                    name: info.name,
                     depth: 0,
                     parent_session_path: None,
                 });
@@ -843,7 +843,7 @@ impl ContextHealthQuery {
         // every tool result. An unknown measurement cannot qualify on that axis.
         if (self.min_tool_percent.is_some() || self.min_active_seconds.is_some())
             && !self.min_tool_percent.zip(percent).is_some_and(|(min, p)| p >= min)
-            && !self.min_active_seconds.zip(seconds).is_some_and(|(min, s)| s >= min)
+            && self.min_active_seconds.zip(seconds).is_none_or(|(min, s)| s < min)
         {
             return None;
         }

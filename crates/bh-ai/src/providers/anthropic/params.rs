@@ -20,8 +20,7 @@ pub(crate) fn build_params(
     cache_control: Option<&CacheControl>,
 ) -> Value {
     let base = options
-        .map(|options| options.base.clone())
-        .unwrap_or_default();
+        .map_or_default(|options| options.base.clone());
     let mut params = Map::new();
     params.insert("model".into(), json!(model.id));
     params.insert(

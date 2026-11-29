@@ -45,7 +45,7 @@ fn parse_web_args(args: &[String]) -> Result<WebArgs> {
             "--host" => {
                 parsed.host = value("--host")?
                     .parse()
-                    .context("--host expects an IP address")?
+                    .context("--host expects an IP address")?;
             }
             "--daemon-socket" => parsed.daemon_socket = Some(value("--daemon-socket")?),
             "--cwd" => parsed.cwd = Some(value("--cwd")?),

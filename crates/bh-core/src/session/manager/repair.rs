@@ -155,9 +155,10 @@ pub fn load_entries_from_file(file_path: &Path, repair: bool) -> Vec<FileEntry> 
     if repair {
         repair_jsonl_damage(file_path);
     }
-    let Ok(content) = std::fs::read_to_string(file_path) else {
+    let Ok(bytes) = std::fs::read(file_path) else {
         return Vec::new();
     };
+    let content = String::from_utf8_lossy(&bytes);
     finalize_loaded_entries(parse_session_entries(&content))
 }
 

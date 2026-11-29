@@ -543,7 +543,7 @@ impl OutputStream {
         }
         self.spill.write(&text);
         self.chunks.push(text.clone());
-        self.retained_bytes += self.chunks.last().map(String::len).unwrap_or_default();
+        self.retained_bytes += self.chunks.last().map_or_default(String::len);
         // The in-memory window keeps the tail (TS `maxOutputBytes`).
         while self.retained_bytes > STREAM_MAX_BYTES && self.chunks.len() > 1 {
             let removed = self.chunks.remove(0);

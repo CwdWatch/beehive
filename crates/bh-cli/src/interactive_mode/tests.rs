@@ -905,11 +905,11 @@ async fn startup_flush_never_blocks_the_first_frame() {
             );
             let names = sink.delivered_names();
             assert!(
-                names.contains(&"startup".to_string()),
+                names.iter().any(|i: &String| i == "startup"),
                 "the startup event delivered: {names:?}"
             );
             assert!(
-                names.contains(&"agent startup stage".to_string()),
+                names.iter().any(|i: &String| i == "agent startup stage"),
                 "the ui_ready stage delivered: {names:?}"
             );
 

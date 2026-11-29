@@ -310,6 +310,15 @@ impl SessionManager {
 
             if entries.is_empty() {
                 let explicit_path = path;
+                // A non-empty file that yields no entries is unreadable history,
+                // not a blank session: keep it before the fresh header replaces it.
+                if std::fs::metadata(&explicit_path).is_ok_and(|meta| meta.len() > 0) {
+                    let mut backup = explicit_path.clone().into_os_string();
+                    backup.push(".unreadable");
+                    if let Err(error) = std::fs::copy(&explicit_path, &backup) {
+                        tracing::error!(%error, "could not back up unreadable session file");
+                    }
+                }
                 self.new_session(&NewSessionOptions::default());
                 self.session_file = Some(explicit_path);
                 self.rewrite_file();

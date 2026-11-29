@@ -520,8 +520,7 @@ impl SessionScanState {
             .or_else(|| crate::util::iso_to_unix_ms(&header.timestamp))
             .or_else(stats_mtime_ms);
         let modified = modified_ms
-            .map(crate::util::iso_from_unix_ms)
-            .unwrap_or_default();
+            .map_or_default(crate::util::iso_from_unix_ms);
         Some(SessionInfo {
             path: path.to_path_buf(),
             id: header.id.clone(),
@@ -552,12 +551,11 @@ impl SessionScanState {
 /// `None` content and an unparsable span both read as empty text.
 pub(super) fn message_content_text(content: Option<&serde_json::value::RawValue>) -> String {
     content
-        .map(|raw| {
+        .map_or_default(|raw| {
             crate::types::content_to_text(
                 &serde_json::from_str::<Value>(raw.get()).unwrap_or_default(),
             )
         })
-        .unwrap_or_default()
 }
 
 /// Read a borrowed raw span the way the owned-`Value` fold read it: `Some`

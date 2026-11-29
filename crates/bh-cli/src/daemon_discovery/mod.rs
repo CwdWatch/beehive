@@ -421,13 +421,12 @@ fn discover_daemons_with(root: &DaemonStateRoot, named_pipes: bool) -> Vec<Daemo
     let orphan_files: Vec<PathBuf> = root
         .socket_dir
         .as_deref()
-        .map(|dir| {
+        .map_or_default(|dir| {
             scan_socket_dir(Some(dir))
                 .into_iter()
                 .filter(|path| !is_worker_socket_path(path, dir))
                 .collect()
-        })
-        .unwrap_or_default();
+        });
     let mut sockets: BTreeSet<PathBuf> = process_by_socket
         .keys()
         .cloned()

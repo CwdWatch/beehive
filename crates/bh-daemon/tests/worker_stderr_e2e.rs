@@ -223,7 +223,7 @@ fn worker_stderr_lands_in_the_per_worker_log_and_prunes_retention() {
         "the retention cap keeps room for the fresh log without wiping recent history"
     );
     assert!(
-        !remaining.contains(&"worker-old000.stderr.log".to_string()),
+        !remaining.iter().any(|i| i == "worker-old000.stderr.log"),
         "the oldest leftover was pruned: {remaining:?}"
     );
 }

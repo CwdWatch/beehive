@@ -41,7 +41,7 @@ fn print_mode_text_output_matches_the_scripted_response() {
     let (stdout, stderr, code) = run(&["-p", "say something"], &script);
     assert_eq!(code, 0, "stderr: {stderr}");
     assert_eq!(stdout, "first answer\n");
-    assert!(stderr.is_empty());
+    assert_eq!(stderr, "");
 }
 
 #[test]
@@ -95,8 +95,8 @@ fn print_mode_reports_provider_errors_as_exit_one() {
     let script = serde_json::json!({ "responses": [] });
     let (stdout, stderr, code) = run(&["-p", "hi"], &script);
     assert_eq!(code, 1);
-    assert!(stdout.is_empty());
-    assert!(!stderr.is_empty());
+    assert_eq!(stdout, "");
+    assert_ne!(stderr, "");
 }
 
 /// A `/refine` plans in the background, but its failure still fails the run
@@ -170,14 +170,13 @@ fn run_in_home(
 fn session_files(home: &std::path::Path) -> Vec<std::path::PathBuf> {
     let dir = home.join(".beehive/sessions");
     let mut files: Vec<std::path::PathBuf> = std::fs::read_dir(&dir)
-        .map(|entries| {
+        .map_or_default(|entries| {
             entries
                 .flatten()
                 .map(|entry| entry.path())
                 .filter(|path| path.extension().and_then(|e| e.to_str()) == Some("jsonl"))
                 .collect()
-        })
-        .unwrap_or_default();
+        });
     files.sort();
     files
 }
@@ -274,7 +273,7 @@ fn print_mode_no_session_writes_nothing() {
     let (stdout, stderr, code) = run_in_home(home.path(), &["-p", "hi", "--no-session"], &script);
     assert_eq!(code, 0, "stderr: {stderr}");
     assert_eq!(stdout, "gone\n");
-    assert!(session_files(home.path()).is_empty());
+    assert_eq!(session_files(home.path()), [] as [std::path::PathBuf; 0]);
 }
 
 #[test]
@@ -359,7 +358,7 @@ fn print_mode_resume_unknown_selector_fails_with_browse_hint() {
     let (stdout, stderr, code) =
         run_in_home(home.path(), &["--resume", "deadbeef", "-p", "hi"], &script);
     assert_eq!(code, 1);
-    assert!(stdout.is_empty());
+    assert_eq!(stdout, "");
     assert!(
         stderr.contains("No session found matching 'deadbeef'"),
         "stderr: {stderr}"
@@ -680,7 +679,7 @@ fn print_mode_stale_overflow_recovers_before_the_next_prompt_after_a_resume() {
     let probe = format!("overflow probe {}", "x".repeat(48_000));
     let (stdout, stderr, code) = run_in_home(home.path(), &["-p", &seed, &probe], &script);
     assert_eq!(code, 1, "stderr: {stderr}");
-    assert!(stdout.is_empty());
+    assert_eq!(stdout, "");
 
     // Run two: compaction enabled — the pre-turn arm compacts the stale overflow.
     write_compaction_settings(home.path(), &compactable_settings());
@@ -1010,7 +1009,7 @@ fn print_mode_fork_imports_a_global_session_into_this_cwd() {
         &script,
     );
     assert_eq!(code, 1);
-    assert!(stdout.is_empty());
+    assert_eq!(stdout, "");
     assert!(
         stderr.contains(&format!(
             "session {selector} belongs to a different project"
@@ -1070,7 +1069,7 @@ fn print_mode_fork_rejects_empty_sources_and_conflicting_flags() {
         &script,
     );
     assert_eq!(code, 1);
-    assert!(stdout.is_empty());
+    assert_eq!(stdout, "");
     assert!(
         stderr.contains("Cannot fork: source session file is empty or invalid:"),
         "stderr: {stderr}"
@@ -1090,7 +1089,7 @@ fn print_mode_fork_rejects_empty_sources_and_conflicting_flags() {
         &script,
     );
     assert_eq!(code, 1);
-    assert!(stdout.is_empty());
+    assert_eq!(stdout, "");
     assert!(
         stderr.contains("--fork cannot be combined with --resume"),
         "stderr: {stderr}"

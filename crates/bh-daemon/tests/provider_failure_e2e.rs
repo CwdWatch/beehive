@@ -1175,13 +1175,12 @@ fn provider_failure_recovered_by_retry_settles_the_turn() {
     let roles_of = |frame: &Value| -> Vec<String> {
         frame["messages"]
             .as_array()
-            .map(|messages| {
+            .map_or_default(|messages| {
                 messages
                     .iter()
                     .map(|message| message["role"].as_str().unwrap_or_default().to_string())
                     .collect()
             })
-            .unwrap_or_default()
     };
     assert_eq!(
         roles_of(agent_ends[0]),

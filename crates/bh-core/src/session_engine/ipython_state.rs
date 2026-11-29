@@ -109,8 +109,7 @@ impl CompactionKernelProbe for crate::kernel::provisioner::IpythonKernelProvisio
 fn now_millis() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|duration| duration.as_millis() as u64)
-        .unwrap_or_default()
+        .map_or_default(|duration| duration.as_millis() as u64)
 }
 
 /// The most names one notice list spells out. The notice is a reminder that the namespace
@@ -152,7 +151,7 @@ fn capped_name_list(names: &[String]) -> String {
 pub fn notice_content(pruned: Option<&[String]>, names: Option<&[String]>) -> String {
     let detail = match names {
         None => String::new(),
-        Some(names) if names.len() > 16 || names.iter().map(|n| n.len()).sum::<usize>()
+        Some(names) if names.len() > 16 || names.iter().map(std::string::String::len).sum::<usize>()
             + 2 * names.len().saturating_sub(1) > 256 =>
         {
             format!(" {} names remain; use dir() to list them.", names.len())

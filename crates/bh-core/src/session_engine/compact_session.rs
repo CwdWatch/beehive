@@ -210,10 +210,10 @@ pub(crate) fn prepare_attempt(
             .iter()
             .enumerate()
             .filter_map(|(offset, entry)| {
-                if effect(&release_mask, start + offset) != ReleaseEffect::Keep {
-                    None
-                } else {
+                if effect(&release_mask, start + offset) == ReleaseEffect::Keep {
                     message_from_entry(entry)
+                } else {
+                    None
                 }
             })
             .collect::<Vec<_>>()
@@ -539,12 +539,11 @@ pub(crate) async fn summarize_attempt(
     let (harness_digest, harness_state_fingerprint) = options
         .harness_digest
         .as_ref()
-        .map(|inputs| {
+        .map_or_default(|inputs| {
             let render =
                 super::harness_digest::HarnessDigestInputs::render_with_fingerprint(inputs);
             (Some(render.digest), Some(render.state_fingerprint))
-        })
-        .unwrap_or_default();
+        });
     super::compaction_trace::trace(
         "compact.digest_rendered",
         &serde_json::json!({ "digest": harness_digest.is_some() }),

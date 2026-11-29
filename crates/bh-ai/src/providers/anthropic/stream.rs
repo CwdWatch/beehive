@@ -192,8 +192,7 @@ async fn run_stream(
     writer: &AssistantMessageEventWriter,
 ) -> Result<(), ProviderError> {
     let base_options = options
-        .map(|options| options.base.clone())
-        .unwrap_or_default();
+        .map_or_default(|options| options.base.clone());
     let api_key = base_options
         .api_key
         .clone()

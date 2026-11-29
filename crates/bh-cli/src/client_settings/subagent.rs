@@ -40,7 +40,7 @@ impl RootChildPolicy {
                 }
                 DaemonAllowlist::Unreadable(_) => InheritedChildModels::Unreadable,
             },
-            effort: self.policy.effort.map(|level| level.model_level()),
+            effort: self.policy.effort.map(bh_core::settings::ThinkingLevelSetting::model_level),
         }
     }
 

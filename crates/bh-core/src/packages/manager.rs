@@ -191,7 +191,7 @@ impl PackageManager {
             })
     }
 
-    /// ChatGPT can stand in for a missing primary credential. A selected
+    /// `ChatGPT` can stand in for a missing primary credential. A selected
     /// subscription provider requires an OAuth login, not a stored API key.
     fn websearch_enabled_by_credential(
         agent_dir: &std::path::Path,
