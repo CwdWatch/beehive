@@ -323,14 +323,13 @@ fn escape_html(value: &str) -> String {
 /// outcome; the TS flow's wording rides the messages and details.
 fn render_page(title: &str, message: &str, details: Option<&str>) -> String {
     let details_html = details
-        .map(|details| {
+        .map_or_default(|details| {
             format!(
                 r#"    <div class="details">{}</div>
 "#,
                 escape_html(details)
             )
-        })
-        .unwrap_or_default();
+        });
     format!(
         r#"<!doctype html>
 <html lang="en">

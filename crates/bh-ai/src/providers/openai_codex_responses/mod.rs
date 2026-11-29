@@ -102,7 +102,7 @@ fn reasoning_summary_value(summary: Option<ReasoningSummary>) -> &'static str {
     }
 }
 
-/// Only probe the first-party endpoint; never send credentials for a custom backend to ChatGPT.
+/// Only probe the first-party endpoint; never send credentials for a custom backend to `ChatGPT`.
 #[must_use]
 pub fn is_codex_daybreak_target(model: &Model) -> bool {
     model.api == API_OPENAI_CODEX_RESPONSES
@@ -114,7 +114,7 @@ pub fn is_codex_daybreak_target(model: &Model) -> bool {
         )
 }
 
-/// Whether the signed-in ChatGPT account advertises Daybreak Blue for this request target.
+/// Whether the signed-in `ChatGPT` account advertises Daybreak Blue for this request target.
 pub async fn codex_daybreak_blue(model: &Model, token: &str) -> bool {
     if !is_codex_daybreak_target(model) {
         return false;

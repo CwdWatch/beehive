@@ -1,4 +1,4 @@
-//! Isolated live search through the ChatGPT Codex subscription backend.
+//! Isolated live search through the `ChatGPT` Codex subscription backend.
 
 use std::fmt::Write as _;
 
@@ -13,7 +13,7 @@ use crate::utils_inner::sse::{ServerSentEvent, SseDecoder};
 
 const MAX_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
 
-/// Search the live web using a ChatGPT subscription access token. No session
+/// Search the live web using a `ChatGPT` subscription access token. No session
 /// state, caller tools, custom endpoint, or API-key fallback is used. The caller
 /// must impose a deadline covering the catalog lookup and the response stream.
 ///

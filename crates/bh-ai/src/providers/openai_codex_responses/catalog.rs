@@ -1,4 +1,4 @@
-//! Capabilities advertised for the signed-in ChatGPT identity, not the bundled model list.
+//! Capabilities advertised for the signed-in `ChatGPT` identity, not the bundled model list.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
