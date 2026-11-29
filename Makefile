@@ -18,10 +18,15 @@ CLI_TESTS = $(filter-out $(CLI_TUI_TESTS),$(CLI_ALL_TESTS))
 # when it is not installed (cargo install cargo-nextest --locked).
 CLI_TUI_FILTER = $(subst $(space),|,$(foreach t,$(CLI_TUI_TESTS),binary(=$(t))))
 space := $(subst ,, )
+# These binaries wait for every `python -m rlm.repl` on the machine to appear
+# or disappear, so kernels of concurrently running tests break them: run them
+# alone, after the parallel pass.
+MACHINE_WIDE_KERNEL_FILTER = binary(=kernel_dispose_e2e) | binary(=persistent_shells_e2e) | binary(=replacement_kernel_e2e)
 
 test:
 ifneq ($(shell cargo nextest --version 2>/dev/null),)
-	cargo nextest run --workspace --exclude bh-tui --no-fail-fast -E 'not (package(bh-cli) and ($(CLI_TUI_FILTER)))'
+	cargo nextest run --workspace --exclude bh-tui --no-fail-fast -E 'not (package(bh-cli) and ($(CLI_TUI_FILTER))) and not ($(MACHINE_WIDE_KERNEL_FILTER))'
+	cargo nextest run -p bh-daemon --no-fail-fast -E '$(MACHINE_WIDE_KERNEL_FILTER)'
 else
 	cargo test --workspace --exclude bh-tui --exclude bh-cli
 	cargo test -p bh-cli --bins $(addprefix --test ,$(CLI_TESTS))
