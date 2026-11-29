@@ -154,3 +154,12 @@ debug = false
 lto = "thin"
 codegen-units = 4
 debug = "line-tables-only"
+
+# Local installs only (`cargo build --profile fast-release`): same optimization
+# level as release, but no LTO and more codegen units, so it builds much faster.
+# Never used by `make package` or CI; the shipped `release` profile above is unchanged.
+[profile.fast-release]
+inherits = "release"
+lto = false
+codegen-units = 16
+incremental = true
