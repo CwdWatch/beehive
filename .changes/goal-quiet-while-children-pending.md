@@ -1,0 +1,1 @@
+fix: a session with an active goal no longer gets a continuation each time it ends a turn while a subagent it delegated to has not replied; the goal continues once the child replies, is deleted, or errors

@@ -139,7 +139,7 @@ impl AgentSessionEngine {
                 return;
             }
         }
-        if self.has_unsettled_rlm_work().await || self.has_live_background_bash_handles() {
+        if self.has_outstanding_child_work().await || self.has_live_background_bash_handles() {
             return;
         }
         // Queued input or the post-abort suspension owns the boundary.
@@ -227,6 +227,20 @@ impl AgentSessionEngine {
         children.any_running().await
     }
 
+    /// Whether a direct child still owes this session an answer: its run
+    /// is live, or it ended a turn without replying (it may be waiting on
+    /// its own build). The goal stays quiet until the child replies, is
+    /// deleted, errors, or is cancelled; each of those fires the settle
+    /// hook that delivers the owed continuation. A child that finishes
+    /// without replying still holds the goal until its no-reply notice is
+    /// acted on (the parent replies or deletes the child).
+    pub(crate) async fn has_outstanding_child_work(&self) -> bool {
+        let Some(children) = self.children.clone() else {
+            return false;
+        };
+        children.any_awaiting_reply().await
+    }
+
     /// The number of live background `bash()` handles: the live-work term
     /// of the quiescence observation. The probe reads the kernel manager
     /// without the session mutex (the consult can run inside a
@@ -249,7 +263,11 @@ impl AgentSessionEngine {
     /// relaunch-on-fire, so the port BLOCKS while any job is armed. An unwired jobs
     /// probe passes.
     pub(crate) async fn settled_passivation_gates_pass(&self) -> bool {
-        if self.children.as_ref().is_some_and(|host| host.has_active_workflows()) {
+        if self
+            .children
+            .as_ref()
+            .is_some_and(|host| host.has_active_workflows())
+        {
             return false;
         }
         if self.has_unsettled_rlm_work().await || self.has_live_background_bash_handles() {
@@ -305,7 +323,7 @@ impl AgentSessionEngine {
             }
             // The quiescence gate: the continuation waits (not consumed)
             // until the descendants settle or the bash handles finish.
-            if self.has_unsettled_rlm_work().await || self.has_live_background_bash_handles() {
+            if self.has_outstanding_child_work().await || self.has_live_background_bash_handles() {
                 driver.mark_continuation_owed();
                 return GoalBoundary::End;
             }

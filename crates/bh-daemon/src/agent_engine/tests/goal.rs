@@ -750,6 +750,14 @@ fn running_children_owe_the_continuation_and_settle_delivers_it() {
     engine
         .runtime
         .block_on(async { children.settle_test_child("child-session").await });
+    // The child ended its turn without replying (it may be waiting on its
+    // own build): the goal stays quiet.
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert!(goal_work.lock().unwrap().is_empty());
+    // Its reply releases the owed continuation, exactly once.
+    engine
+        .runtime
+        .block_on(async { children.mark_replied("child-session").await });
     for _ in 0..200 {
         if !goal_work.lock().unwrap().is_empty() {
             break;
