@@ -279,6 +279,29 @@ async fn any_unsettled(children: &[Arc<Mutex<ChildRecord>>]) -> bool {
     false
 }
 
+/// Whether any child still owes its parent an answer: its run has not
+/// settled, or it settled `done` without ever messaging the parent. A
+/// child waiting on its own build/test ends turns without replying, so
+/// the goal driver must not read each such turn end as "work finished".
+/// Error/cancelled children are over, factory children report through
+/// collect, and a deleted child leaves the registry.
+async fn any_awaiting_reply(children: &[Arc<Mutex<ChildRecord>>]) -> bool {
+    for record in children {
+        let record = record.lock().await;
+        if !record.run.funnel_fired() {
+            return true;
+        }
+        if record.prompt_admitted
+            && !record.factory
+            && !record.replied_since_task
+            && matches!(record.run.verdict(), Some(RunVerdict::Done))
+        {
+            return true;
+        }
+    }
+    false
+}
+
 /// A deleted child's retained identity (TS `_deletedRlmChildRuns`
 /// tombstone, #2388): the delete receipt promised a collectable cancelled
 /// envelope, and only the fields that envelope reads survive the registry
@@ -555,6 +578,12 @@ impl SupervisorChildSessions {
         self.inner.any_running().await
     }
 
+    /// Whether any child still owes its parent an answer; the goal
+    /// continuation's quiescence term.
+    pub async fn any_awaiting_reply(&self) -> bool {
+        self.inner.any_awaiting_reply().await
+    }
+
     /// The last [`Self::any_running`] verdict, without awaiting the
     /// registry: the session summary counts this session as working
     /// while any of its children still runs.
@@ -688,6 +717,9 @@ impl SupervisorChildSessions {
             let mut record = record.lock().await;
             if record.active_session_id == child_active_session_id {
                 record.replied_since_task = true;
+                drop(record);
+                drop(children);
+                self.inner.run_settle_hook();
                 return;
             }
         }
@@ -876,6 +908,12 @@ impl SupervisorChildSessionsInner {
         }
         self.refresh_running().await;
         self.settle_notify.notify_waiters();
+        self.run_settle_hook();
+        true
+    }
+
+    /// Run the settle hook off-thread (owed continuations retry on it).
+    fn run_settle_hook(&self) {
         let hook = self
             .settle_hook
             .lock()
@@ -884,7 +922,13 @@ impl SupervisorChildSessionsInner {
         if let Some(hook) = hook {
             std::thread::spawn(move || hook());
         }
-        true
+    }
+
+    /// Whether any child still owes its parent an answer (see
+    /// [`any_awaiting_reply`]): the goal continuation's quiescence term.
+    pub(crate) async fn any_awaiting_reply(&self) -> bool {
+        let children = self.children.lock().await;
+        any_awaiting_reply(&children).await
     }
 
     /// Whether any tracked child run's settle funnel has not fired yet.
