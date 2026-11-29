@@ -88,6 +88,9 @@ pub(super) const MAX_CONSECUTIVE_FAILURES: u32 = 5;
 /// the failure count instead of accumulating toward the give-up cap.
 pub(super) const STABLE_LIFETIME_MS: u64 = 30_000;
 const BASE_BACKOFF_MS: u64 = 250;
+/// Overrides [`BASE_BACKOFF_MS`] when set to a positive number of milliseconds (the
+/// crash-loop tests use this seam to climb the ladder quickly).
+const BASE_BACKOFF_ENV: &str = "BEEHIVE_DAEMON_RESTART_BACKOFF_BASE_MS";
 const MAX_BACKOFF_MS: u64 = 30_000;
 
 /// A failed/cancelled authentication must close both pump-owned socket halves.
@@ -308,7 +311,12 @@ impl Supervisor {
                 ));
                 return;
             }
-            let backoff_ms = (BASE_BACKOFF_MS << (failures - 1).min(7)).min(MAX_BACKOFF_MS);
+            let base_ms = std::env::var(BASE_BACKOFF_ENV)
+                .ok()
+                .and_then(|raw| raw.trim().parse::<u64>().ok())
+                .filter(|ms| *ms > 0)
+                .unwrap_or(BASE_BACKOFF_MS);
+            let backoff_ms = (base_ms << (failures - 1).min(7)).min(MAX_BACKOFF_MS);
             self.log_line(&format!(
                 "session worker {} exited unexpectedly; restarting in {backoff_ms}ms (failure {failures}/{MAX_CONSECUTIVE_FAILURES})",
                 resident.worker_id

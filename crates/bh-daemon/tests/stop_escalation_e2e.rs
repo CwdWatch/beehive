@@ -29,6 +29,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
+/// The graceful shutdown route's budget, shortened from the 30s default.
+const ROUTE_WINDOW: Duration = Duration::from_secs(3);
+
 use serde_json::{json, Value};
 
 struct Daemon {
@@ -59,6 +62,7 @@ fn spawn_supervisor(socket: &Path, agent_dir: &Path) -> Daemon {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .env_remove("BEEHIVE_CODING_AGENT_DIR")
+        .env("BEEHIVE_DAEMON_ROUTE_TIMEOUT_MS", ROUTE_WINDOW.as_millis().to_string())
         .spawn()
         .expect("spawn bh-daemon supervisor");
     let deadline = Instant::now() + Duration::from_secs(10);
@@ -328,11 +332,11 @@ fn a_hung_worker_is_killed_within_the_escalation_window_and_its_lease_frees() {
         "the refusal is the route timeout: {killed}"
     );
     assert!(
-        elapsed >= Duration::from_secs(30),
+        elapsed >= ROUTE_WINDOW,
         "the graceful route window must run before the escalation: {elapsed:?}"
     );
     assert!(
-        elapsed <= Duration::from_secs(105),
+        elapsed <= ROUTE_WINDOW * 3 + Duration::from_secs(15),
         "the escalation must stay bounded: {elapsed:?}"
     );
 
@@ -404,7 +408,7 @@ fn a_well_behaved_worker_keeps_the_clean_stop() {
     let elapsed = sent.elapsed();
     assert_eq!(killed["success"], true, "kill failed: {killed}");
     assert!(
-        elapsed <= Duration::from_secs(25),
+        elapsed < ROUTE_WINDOW,
         "the clean stop must not wait out a route budget: {elapsed:?}"
     );
 
