@@ -1289,7 +1289,7 @@ mod tests {
         let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
         loop {
             let states = states_of(&requests);
-            if states.contains(&"idle".to_string()) && states.len() >= 3 {
+            if states.iter().any(|i| i == "idle") && states.len() >= 3 {
                 break;
             }
             assert!(
@@ -1300,7 +1300,7 @@ mod tests {
         }
         let states = states_of(&requests);
         assert!(
-            !states.contains(&"blocked".to_string()),
+            !states.iter().any(|i| i == "blocked"),
             "a retry within the grace never blocks: {states:?}"
         );
         server.abort();

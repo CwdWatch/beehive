@@ -1179,10 +1179,10 @@ mod tests {
         );
         let manager = manager_with(Some(user_servers));
         let generic = manager.get_enabled_persistent_generic_servers();
-        assert!(generic.contains(&"toolchain".to_string()));
+        assert!(generic.iter().any(|i| i == "toolchain"));
         // The env-var server stays disabled until SEARCH_TOKEN is set in the
         // environment (bearer-token auth requires the token at hand).
-        assert!(!generic.contains(&"search".to_string()));
+        assert!(!generic.iter().any(|i| i == "search"));
         // Catalog overrides by users are not enableable.
         let mut override_servers = HashMap::new();
         override_servers.insert(
@@ -1192,7 +1192,7 @@ mod tests {
         let manager = manager_with(Some(override_servers));
         assert!(!manager
             .get_enabled_persistent_generic_servers()
-            .contains(&"linear".to_string()));
+            .iter().any(|i| i == "linear"));
     }
 
     #[test]
@@ -1501,8 +1501,8 @@ mod tests {
         let mut sorted_ids = ids.clone();
         sorted_ids.sort();
         assert_eq!(ids, sorted_ids, "connection rows sort by connectionId");
-        assert!(ids.contains(&"fixture-echo".to_string()));
-        assert!(ids.contains(&"session-tool".to_string()));
+        assert!(ids.iter().any(|i: &String| i == "fixture-echo"));
+        assert!(ids.iter().any(|i: &String| i == "session-tool"));
         let acp_row = connections
             .iter()
             .find(|entry| entry["connectionId"] == json!("session-tool"))

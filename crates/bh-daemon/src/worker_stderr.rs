@@ -316,7 +316,7 @@ mod tests {
         remaining.sort();
         assert_eq!(remaining.len(), RETAINED_FILES + 1);
         assert!(
-            remaining.contains(&"daemon.sock.abcd1234.log".to_string()),
+            remaining.iter().any(|i| i == "daemon.sock.abcd1234.log"),
             "the supervisor's own log is not a prune target"
         );
         let worker_logs: Vec<&String> = remaining
@@ -325,7 +325,7 @@ mod tests {
             .collect();
         assert_eq!(worker_logs.len(), RETAINED_FILES);
         assert!(
-            remaining.contains(&"worker-000.stderr.log".to_string()),
+            remaining.iter().any(|i| i == "worker-000.stderr.log"),
             "the just-opened log survives even when it sorts into the deletion window"
         );
         assert!(

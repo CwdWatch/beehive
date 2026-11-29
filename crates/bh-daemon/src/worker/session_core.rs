@@ -359,7 +359,7 @@ mod tests {
         core.restore_compaction_clock(25, None);
 
         assert_eq!(
-            core.compaction_clock_at(base + std::time::Duration::from_secs(86_400), 86_400_000),
+            core.compaction_clock_at(base + std::time::Duration::from_hours(24), 86_400_000),
             (25, None),
         );
     }

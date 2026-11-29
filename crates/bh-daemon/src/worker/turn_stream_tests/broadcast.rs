@@ -311,13 +311,12 @@ async fn a_retried_turn_broadcasts_one_agent_end_per_run() {
     fn roles_of(frame: &Value) -> Vec<String> {
         frame["messages"]
             .as_array()
-            .map(|messages| {
+            .map_or_default(|messages| {
                 messages
                     .iter()
                     .map(|message| message["role"].as_str().unwrap_or_default().to_string())
                     .collect()
             })
-            .unwrap_or_default()
     }
     let dir = std::env::temp_dir().join(format!(
         "pa-worker-agent-end-retry-{}",

@@ -784,7 +784,7 @@ async fn stop_leaves_the_first_roster_snapshot_clean_behind_hundreds_of_seeded_r
     let roster = before.data.expect("roster snapshot")["roster"].clone();
     let family_rows = roster
         .as_array()
-        .map(|rows| {
+        .map_or_default(|rows| {
             rows.iter()
                 .filter(|entry| {
                     entry["summary"]["rlmChildId"]
@@ -792,8 +792,7 @@ async fn stop_leaves_the_first_roster_snapshot_clean_behind_hundreds_of_seeded_r
                         .is_some_and(|id| id.starts_with("sub-flash-"))
                 })
                 .count()
-        })
-        .unwrap_or_default();
+        });
     assert_eq!(
         family_rows, 300,
         "a resident root's seeded family serves to subscribers (TS parity)"
@@ -809,7 +808,7 @@ async fn stop_leaves_the_first_roster_snapshot_clean_behind_hundreds_of_seeded_r
     let roster = after.data.expect("roster snapshot")["roster"].clone();
     let family_rows = roster
         .as_array()
-        .map(|rows| {
+        .map_or_default(|rows| {
             rows.iter()
                 .filter(|entry| {
                     entry["summary"]["rlmChildId"]
@@ -817,8 +816,7 @@ async fn stop_leaves_the_first_roster_snapshot_clean_behind_hundreds_of_seeded_r
                         .is_some_and(|id| id.starts_with("sub-flash-"))
                 })
                 .count()
-        })
-        .unwrap_or_default();
+        });
     assert_eq!(
         family_rows, 0,
         "the first roster snapshot behind a departed family is clean: {roster:?}"

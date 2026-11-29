@@ -19,13 +19,12 @@ fn assistant_rows(events: &[EngineEvent]) -> Vec<serde_json::Value> {
 fn text_of(message: &serde_json::Value) -> String {
     message["content"]
         .as_array()
-        .map(|blocks| {
+        .map_or_default(|blocks| {
             blocks
                 .iter()
                 .filter_map(|block| block.get("text").and_then(Value::as_str))
                 .collect::<String>()
         })
-        .unwrap_or_default()
 }
 
 /// The `(retry starts, retry end successes)` one run emitted.

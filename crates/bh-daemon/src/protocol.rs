@@ -1121,7 +1121,7 @@ mod tests {
             assert_eq!(command_active_session_id(&parsed.command), Some("session"));
             assert!(bh_types::daemon::is_session_plane_daemon_command(kind));
         }
-        assert!(default_server_capabilities().contains(&"kernel_bash_activity".to_string()));
+        assert!(default_server_capabilities().iter().any(|i| i == "kernel_bash_activity"));
     }
 
     #[test]
@@ -1176,7 +1176,7 @@ mod tests {
                 _ => panic!("expected FactoryActivity"),
             }
         }
-        assert!(default_server_capabilities().contains(&"factory_activity".to_string()));
+        assert!(default_server_capabilities().iter().any(|i| i == "factory_activity"));
     }
 
     #[test]
