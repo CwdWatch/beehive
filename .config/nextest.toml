@@ -3,3 +3,12 @@
 [profile.default]
 # Flag a test as slow after 30s and kill it after 3 minutes.
 slow-timeout = { period = "30s", terminate-after = 6 }
+
+# bh-core's kernel_* binaries boot real Python kernels; with every other
+# binary running beside them, boots exceed their ready deadline. Cap them.
+[test-groups.python-kernels]
+max-threads = 3
+
+[[profile.default.overrides]]
+filter = 'package(bh-core) and kind(test) and binary(/^kernel_/)'
+test-group = 'python-kernels'
