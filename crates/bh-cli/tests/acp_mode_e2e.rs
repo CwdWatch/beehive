@@ -859,6 +859,7 @@ fn acp_mode_daemon_unreachable_exits_1_without_fallback() {
     )
     .unwrap();
     let output = daemon_attached_command(home.path(), &socket, &["--mode", "acp", "--no-session"])
+        .env("BEEHIVE_DAEMON_STARTUP_TIMEOUT_MS", "1500")
         .output()
         .expect("binary present");
     assert_eq!(

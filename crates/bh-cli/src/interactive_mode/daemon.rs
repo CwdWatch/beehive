@@ -6,6 +6,9 @@ use anyhow::Context as _;
 use super::{anyhow, Command, Duration, Instant, Path, Result, Stdio};
 
 const DAEMON_STARTUP_TIMEOUT_MS: u64 = 30_000;
+/// Overrides [`DAEMON_STARTUP_TIMEOUT_MS`] (milliseconds); lets tests of the
+/// unreachable-daemon path finish without waiting out the full budget.
+const DAEMON_STARTUP_TIMEOUT_ENV: &str = "BEEHIVE_DAEMON_STARTUP_TIMEOUT_MS";
 const DAEMON_SHUTDOWN_WAIT_MS: u64 = 5_000;
 /// Pause between daemon-startup probes (TS `ensureDaemonRunning` polls at
 /// 25ms). A cold supervisor binds its socket ~39ms after the spawn, so the
@@ -86,7 +89,11 @@ pub async fn ensure_daemon_running_with(
         DaemonProbe::Absent => {}
     }
     spawn_supervisor_detached(socket_path, spawn_cwd, exe)?;
-    let deadline = Instant::now() + Duration::from_millis(DAEMON_STARTUP_TIMEOUT_MS);
+    let startup_timeout_ms = std::env::var(DAEMON_STARTUP_TIMEOUT_ENV)
+        .ok()
+        .and_then(|raw| raw.parse().ok())
+        .unwrap_or(DAEMON_STARTUP_TIMEOUT_MS);
+    let deadline = Instant::now() + Duration::from_millis(startup_timeout_ms);
     loop {
         match probe_daemon(socket_path).await {
             DaemonProbe::Current => return Ok(()),

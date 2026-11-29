@@ -49,6 +49,8 @@ tokio-tungstenite = { version = "0.30", default-features = false, features = ["c
 http = "1"
 
 [dev-dependencies]
+# Test-only tokio time pause: the xAI device-flow slow_down test.
+tokio = { workspace = true, features = ["test-util"] }
 # Wire tests only: the WS handshake accept key (SHA-1 of key + GUID); the
 # same version the graph resolves for tokio-tungstenite's rustls chain.
 sha1 = "0.11"
