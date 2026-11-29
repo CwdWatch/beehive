@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { formatCount, contextPercent, formatCost, formatTokens, modelLabel, queueOf, usageTotals } from "./model";
+import { formatCount, contextPercent, formatCost, formatTokens, modelLabel, usageTotals } from "./model";
 import { IconMore } from "../app/icons";
 import { ModelPicker } from "./panels";
 import { abortCompaction, cycleDetail, setServiceTier, setThinking, useChat } from "./store";
@@ -47,8 +47,6 @@ export function StatusBar() {
   const [options, setOptions] = useState(false);
   const pct = contextPercent(state);
   const totals = usageTotals(data.messages);
-  const queue = queueOf(state);
-  const queued = queue.steering.length + queue.followUps.length;
   const levels: string[] = Array.isArray(state.availableThinkingLevels) && state.availableThinkingLevels.length ? state.availableThinkingLevels : LEVELS;
   const reasoning = !(levels.length === 1 && levels[0] === "off");
   const pctTone = pct === null ? "text-dim" : pct > 85 ? "text-error" : pct > 65 ? "text-warning" : "text-muted";
@@ -61,8 +59,8 @@ export function StatusBar() {
 
   return (
     <>
-      <div className="relative z-20 flex min-w-0 items-center gap-x-0.5 whitespace-nowrap border-t border-line bg-bg px-1.5 py-0.5 font-mono text-[11px] text-muted">
-        <button type="button" className="min-w-0 max-w-[14rem] truncate rounded px-1.5 py-0.5 font-medium text-fg hover:bg-selected" title="Select model (Ctrl+L)" onClick={() => setPicker(true)}>{modelLabel(state)}</button>
+      <div className="@container relative z-20 flex min-w-0 items-center gap-x-0.5 overflow-hidden whitespace-nowrap border-t border-line bg-bg px-1.5 py-0.5 font-mono text-[11px] text-muted">
+        <button type="button" className="min-w-16 max-w-[14rem] shrink truncate rounded px-1.5 py-0.5 font-medium text-fg hover:bg-selected" title="Select model (Ctrl+L)" onClick={() => setPicker(true)}>{modelLabel(state)}</button>
         {reasoning ? (
           <Menu hideOnMobile label="Thinking level" button={<span>thinking: <b className="font-medium text-fg">{state.thinkingLevel ?? "off"}</b></span>}>
             {(close) => levels.map((level) => <Item key={level} active={level === state.thinkingLevel} onClick={() => { void setThinking(level); close(); }}>{level}</Item>)}
@@ -71,15 +69,13 @@ export function StatusBar() {
         <Menu hideOnMobile label="Service tier" button={<span>tier: {state.serviceTier ?? "default"}</span>}>
           {(close) => TIERS.map((t) => <Item key={t.label} active={(t.value ?? "default") === (state.serviceTier ?? "default") || (t.value === null && state.serviceTier === "auto" && false)} onClick={() => { void setServiceTier(t.value); close(); }}>{t.label}</Item>)}
         </Menu>
-        <button type="button" className="rounded px-1.5 py-0.5 hover:bg-selected max-sm:hidden" title="This session's settings" onClick={() => setOptions(true)}>settings</button>
+        <button type="button" className="rounded px-1.5 py-0.5 hover:bg-selected max-sm:hidden" title="This session's settings" onClick={() => setOptions(true)}>session settings</button>
         <span className="flex-1" />
         {state.isCompacting ? <button className="bh-btn !px-2 !py-0.5" onClick={() => void abortCompaction()}>Stop compaction</button> : null}
-        {state.goal?.status === "active" ? <span className="px-1 text-success max-sm:hidden" title="Goal active">◎ goal</span> : null}
-        {queued ? <span className="px-1 text-warning" title="Queued messages">⏳ {queued}</span> : null}
         <span className={`px-1 ${pctTone}`} title={state.contextUsage ? `${formatCount(state.contextUsage.tokens)} / ${formatCount(state.contextUsage.contextWindow)} tokens` : "Context usage unknown"}>
           ctx {pct === null ? "–" : `${pct.toFixed(0)}%`}
         </span>
-        <span className="whitespace-nowrap px-1 max-sm:hidden" title={`in ${formatCount(totals.input)} · out ${formatCount(totals.output)} · cache r/w ${formatCount(totals.cacheRead)}/${formatCount(totals.cacheWrite)} (loaded transcript)`}>
+        <span className="whitespace-nowrap px-1 max-sm:hidden @max-[44rem]:hidden" title={`in ${formatCount(totals.input)} · out ${formatCount(totals.output)} · cache r/w ${formatCount(totals.cacheRead)}/${formatCount(totals.cacheWrite)} (loaded transcript)`}>
           ↑{formatTokens(totals.input)} ↓{formatTokens(totals.output)} · {formatCost(totals.cost)}
         </span>
         <span className="px-1 sm:hidden" title="Session cost">{formatCost(totals.cost)}</span>

@@ -1,5 +1,4 @@
 import { openPanel } from "../panels/store";
-import { usePalette } from "./shortcuts";
 import { IconPlus, Logo } from "./icons";
 
 const TIPS: [string, string][] = [
@@ -18,7 +17,6 @@ export function Home() {
         <p className="mb-5 text-[13px] text-dim">Running, idle and saved sessions live in the sidebar. Subagents nest under their parent.</p>
         <div className="mb-6 flex justify-center gap-2">
           <button className="bh-btn bh-btn-primary" onClick={() => openPanel("new")}><IconPlus /> New session</button>
-          <button className="bh-btn" onClick={() => usePalette.setState({ open: true })}>Search</button>
           <button className="bh-btn" onClick={() => openPanel("import")}>Import</button>
           <button className="bh-btn" onClick={() => openPanel("providers")}>Providers</button>
         </div>

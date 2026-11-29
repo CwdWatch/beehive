@@ -5,7 +5,7 @@ import { Badge, ConfirmButton, Spinner } from "../panels/ui/bits";
 import { fmtCost, fmtDuration, relativeTime } from "../panels/ui/format";
 import { openPanel } from "../panels/store";
 import { toast, errorText } from "../panels/toasts";
-import { formatCount, contextPercent, formatTokens, queueOf } from "../chat/model";
+import { formatCount, contextPercent, formatTokens } from "../chat/model";
 import { useChat } from "../chat/store";
 import { retainRoster, useRoster } from "./rosterStore";
 import { activityLabel, buildForest, flatten, modelLabel, sessionTitle, type AgentNode, type RosterEntry } from "./roster";
@@ -23,7 +23,7 @@ const Section = ({ title, children, right }: { title: string; children: ReactNod
 
 const STATUS_COLOR = { running: "text-success", idle: "text-success", inactive: "text-dim" } as const;
 
-/** Right-hand inspector for the open session: context, goal, queue, subagents, messaging, shells, reply. */
+/** Right-hand inspector for the open session: context, goal, subagents, messaging, shells, reply. */
 export function Inspector({ activeSessionId }: { activeSessionId: string }) {
   const roster = useRoster((s) => s.roster);
   const state = useChat((s) => s.data.state);
@@ -71,7 +71,6 @@ export function Inspector({ activeSessionId }: { activeSessionId: string }) {
 
   const pct = contextPercent(state);
   const usage = state.contextUsage;
-  const queue = queueOf(state);
   const goal = state.goal;
   const s = entry?.summary ?? {};
   const kids = node ? flatten(node.children, new Set()) : [];
@@ -135,15 +134,6 @@ export function Inspector({ activeSessionId }: { activeSessionId: string }) {
           <div className="mt-1 text-dim">{formatCount(goal.tokensUsed ?? 0)}{goal.tokenBudget ? ` / ${formatCount(goal.tokenBudget)}` : ""} tokens</div>
         </Section>
       ) : null}
-
-      <Section title="Queue" right={<span className="font-normal normal-case tracking-normal">{queue.steering.length + queue.followUps.length}</span>}>
-        {queue.steering.length + queue.followUps.length === 0 ? <p className="text-dim">Nothing queued</p> : (
-          <ul className="space-y-0.5">
-            {queue.steering.map((q, i) => <li key={`s${i}`} className="truncate"><span className="text-warning">steer</span> {q}</li>)}
-            {queue.followUps.map((q, i) => <li key={`f${i}`} className="truncate"><span className="text-info">next</span> {q}</li>)}
-          </ul>
-        )}
-      </Section>
 
       {kids.length ? (
         <Section title="Subagents" right={<span className="font-normal normal-case tracking-normal">{kids.length}</span>}>
