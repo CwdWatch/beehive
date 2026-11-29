@@ -86,7 +86,7 @@ export function SessionSettings({ onClose, onPickModel }: { onClose: () => void;
         <Row label="Follow-up delivery" hint="Messages queued until the agent stops"><Select label="Follow-up delivery" value={state.followUpMode ?? "one-at-a-time"} options={[["one-at-a-time", "One at a time"], ["all", "All at once"]]} onChange={(mode) => option("set_follow_up_mode", { mode })} /></Row>
         <Row label="Auto-compaction"><input type="checkbox" aria-label="Auto-compaction" checked={!!state.autoCompactionEnabled} onChange={(e) => option("set_auto_compaction", { enabled: e.target.checked })} /></Row>
         <Row label="Auto-retry"><input type="checkbox" aria-label="Auto-retry" checked={state.autoRetryEnabled !== false} onChange={(e) => option("set_auto_retry", { enabled: e.target.checked })} /></Row>
-        <Row label="System prompt segments" hint="Named parts of this session's system prompt"><button className="bh-btn" onClick={() => setSegments(true)}>Edit…</button></Row>
+        <Row label="System prompt" hint="View and edit what the model is told, part by part"><button className="bh-btn" onClick={() => setSegments(true)}>Edit…</button></Row>
       </Group>
       <Group title="Subagents">
         <RlmDepth activeSessionId={activeSessionId} />
@@ -202,55 +202,83 @@ function ChildPolicyRows({ sessionFile, levels }: { sessionFile: string; levels:
 
 type Segment = { name: string; body: string; state: "default" | "modified" | "removed" | "added" };
 
+const segmentName = (raw: string) => raw.toLowerCase().replace(/[^a-z0-9_]+/g, "_").replace(/^_+/, "").slice(0, 80);
+
+/** The session's system prompt in reading order: one labeled, editable block per named part. Edits are saved per part and apply to this session only. */
 function PromptSegmentsDialog({ activeSessionId, onClose }: { activeSessionId: string; onClose: () => void }) {
   const [segments, setSegments] = useState<Segment[]>();
   const [error, setError] = useState("");
-  const [editing, setEditing] = useState<Record<string, string>>({});
+  const [addError, setAddError] = useState("");
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [added, setAdded] = useState({ name: "", body: "" });
-  const run = async (edit?: Record<string, unknown>) => {
+  const call = async (edit?: Record<string, unknown>): Promise<string | undefined> => {
     try {
       const data = await wire.call({ type: "session_prompt_segments", activeSessionId, edit });
       setSegments(Array.isArray(data) ? data : data?.segments ?? []);
-      setError("");
+      return undefined;
     } catch (reason) {
-      setError(errorText(reason));
+      return errorText(reason);
     }
   };
-  useEffect(() => void run(), []); // eslint-disable-line react-hooks/exhaustive-deps
+  const edit = async (op: Record<string, unknown>) => {
+    const failure = await call(op);
+    setError(failure ?? "");
+    return !failure;
+  };
+  useEffect(() => void call().then((failure) => setError(failure ?? "")), []); // eslint-disable-line react-hooks/exhaustive-deps
+  const addName = segmentName(added.name);
+  const add = async () => {
+    const failure = await call({ op: "add", name: addName, body: added.body });
+    setAddError(failure ?? "");
+    if (!failure) setAdded({ name: "", body: "" });
+  };
+  const changed = segments?.filter((segment) => segment.state !== "default").length ?? 0;
   return (
-    <Modal title="System prompt segments" subtitle="Edits apply to this session only." size="lg" onClose={onClose}>
+    <Modal title="System prompt" subtitle="Parts in the order the model reads them. Edits apply to this session only." size="lg" onClose={onClose}>
       <div className="flex flex-col gap-3">
         <ErrorLine>{error}</ErrorLine>
         {!segments && !error && <Spinner />}
-        {segments?.map((segment) => (
-          <div key={segment.name} className="bh-card flex flex-col gap-2 p-3">
-            <div className="flex items-center gap-2">
-              <span className="font-mono text-sm">{segment.name}</span>
-              <Badge tone={segment.state === "default" ? "neutral" : segment.state === "removed" ? "error" : "warning"}>{segment.state}</Badge>
-              <span className="ml-auto flex gap-1">
-                <button className="bh-btn px-2! py-1!" onClick={() => void run({ op: "reset", name: segment.name })}>Reset</button>
-                <button className="bh-btn bh-btn-danger px-2! py-1!" onClick={() => void run({ op: "remove", name: segment.name })}>Remove</button>
-              </span>
-            </div>
-            <textarea
-              className="bh-input min-h-24! font-mono text-xs"
-              aria-label={`${segment.name} body`}
-              value={editing[segment.name] ?? segment.body}
-              onChange={(e) => setEditing((prev) => ({ ...prev, [segment.name]: e.target.value }))}
-            />
-            {editing[segment.name] !== undefined && editing[segment.name] !== segment.body && (
-              <button className="bh-btn bh-btn-primary self-end" onClick={() => void run({ op: "replace", name: segment.name, body: editing[segment.name] }).then(() => setEditing(({ [segment.name]: _, ...rest_ }) => rest_))}>
-                Save segment
-              </button>
-            )}
-          </div>
-        ))}
-        <div className="bh-card flex flex-col gap-2 p-3">
-          <span className="text-sm text-muted">Add a segment</span>
-          <input className="bh-input" placeholder="name" value={added.name} onChange={(e) => setAdded({ ...added, name: e.target.value })} />
-          <textarea className="bh-input min-h-16! font-mono text-xs" placeholder="body" value={added.body} onChange={(e) => setAdded({ ...added, body: e.target.value })} />
-          <button className="bh-btn self-end" disabled={!added.name.trim()} onClick={() => void run({ op: "add", name: added.name.trim(), body: added.body }).then(() => setAdded({ name: "", body: "" }))}>Add</button>
-        </div>
+        {segments ? <div className="text-xs text-dim">{segments.length} parts{changed ? `, ${changed} changed from the default` : ""}</div> : null}
+        {segments?.map((segment, index) => {
+          const draft = drafts[segment.name];
+          const dirty = draft !== undefined && draft !== segment.body;
+          const removed = segment.state === "removed";
+          return (
+            <section key={segment.name} className={`bh-card flex flex-col gap-2 p-3 ${removed ? "opacity-60" : ""}`}>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs text-dim tabular-nums">{index + 1}</span>
+                <span className="font-mono text-sm">{segment.name}</span>
+                {segment.state !== "default" ? <Badge tone={removed ? "error" : "warning"}>{segment.state === "removed" ? "removed from prompt" : segment.state}</Badge> : null}
+                <span className="ml-auto flex gap-1">
+                  {segment.state === "modified" || removed ? <button className="bh-btn px-2! py-1!" onClick={() => void edit({ op: "reset", name: segment.name }).then((ok) => ok && setDrafts(({ [segment.name]: _, ...rest }) => rest))}>{removed ? "Restore" : "Reset to default"}</button> : null}
+                  {!removed ? <button className="bh-btn bh-btn-danger px-2! py-1!" onClick={() => void edit({ op: "remove", name: segment.name })}>Remove</button> : null}
+                </span>
+              </div>
+              <textarea
+                className="bh-input min-h-20! font-mono text-xs"
+                rows={Math.min(14, Math.max(3, (draft ?? segment.body).split("\n").length))}
+                aria-label={`${segment.name} body`}
+                readOnly={removed}
+                value={draft ?? segment.body}
+                onChange={(e) => setDrafts((prev) => ({ ...prev, [segment.name]: e.target.value }))}
+              />
+              {dirty ? (
+                <div className="flex justify-end gap-2">
+                  <button className="bh-btn" onClick={() => setDrafts(({ [segment.name]: _, ...rest }) => rest)}>Discard</button>
+                  <button className="bh-btn bh-btn-primary" onClick={() => void edit({ op: "replace", name: segment.name, body: draft }).then((ok) => ok && setDrafts(({ [segment.name]: _, ...rest }) => rest))}>Save</button>
+                </div>
+              ) : null}
+            </section>
+          );
+        })}
+        <section className="bh-card flex flex-col gap-2 p-3">
+          <span className="text-sm">Add a part at the end of the prompt</span>
+          <input className="bh-input font-mono" aria-label="New part name" placeholder="name, e.g. project_rules" value={added.name} onChange={(e) => setAdded({ ...added, name: e.target.value })} />
+          {added.name && addName !== added.name ? <span className="text-xs text-dim">Saved as <span className="font-mono">{addName || "…"}</span> (lowercase letters, digits, underscores)</span> : null}
+          <textarea className="bh-input min-h-16! font-mono text-xs" aria-label="New part body" placeholder="Text the model should read" value={added.body} onChange={(e) => setAdded({ ...added, body: e.target.value })} />
+          <ErrorLine>{addError}</ErrorLine>
+          <button className="bh-btn bh-btn-primary self-end" disabled={!addName || !added.body.trim()} onClick={() => void add()}>Add part</button>
+        </section>
       </div>
     </Modal>
   );
