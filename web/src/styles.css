@@ -110,3 +110,5 @@ button { cursor: pointer; }
 .bh-ghost:hover:not(:disabled) { background: var(--bh-selectedBg); color: var(--bh-fg); }
 .bh-ghost:disabled { opacity: .3; cursor: default; }
 .bh-ghost-danger:hover:not(:disabled) { color: var(--bh-error); }
+
+input[type="checkbox"] { accent-color: var(--bh-primary); }

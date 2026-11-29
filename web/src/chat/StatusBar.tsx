@@ -69,6 +69,7 @@ export function StatusBar() {
         <Menu hideOnMobile label="Service tier" button={<span>tier: {state.serviceTier ?? "default"}</span>}>
           {(close) => TIERS.map((t) => <Item key={t.label} active={(t.value ?? "default") === (state.serviceTier ?? "default") || (t.value === null && state.serviceTier === "auto" && false)} onClick={() => { void setServiceTier(t.value); close(); }}>{t.label}</Item>)}
         </Menu>
+        {reasoning ? <span className="px-1 sm:hidden" title="Thinking level">{state.thinkingLevel ?? "off"}</span> : null}
         <button type="button" className="rounded px-1.5 py-0.5 hover:bg-selected max-sm:hidden" title="This session's settings" onClick={() => setOptions(true)}>session settings</button>
         <span className="flex-1" />
         {state.isCompacting ? <button className="bh-btn !px-2 !py-0.5" onClick={() => void abortCompaction()}>Stop compaction</button> : null}

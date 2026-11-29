@@ -17,6 +17,21 @@ export type SettingRow = {
   step?: number;
 };
 
+export const ROW_GROUPS: Record<string, string> = {
+  autocompact: "Context", "autocompact-threshold": "Context", "tool-output-reminder": "Context",
+  "steering-mode": "Message queue", "follow-up-mode": "Message queue",
+  "quiet-startup": "Notices and privacy", warnings: "Notices and privacy", "provider-block-delivery": "Notices and privacy", telemetry: "Notices and privacy",
+  thinking: "Defaults for new sessions", transport: "Defaults for new sessions", "default-service-tier": "Defaults for new sessions", "default-model": "Defaults for new sessions",
+  "allowed-models": "Access",
+  "show-images": "Images", "auto-resize-images": "Images", "block-images": "Images",
+  "mermaid-rendering": "Rendering", "speed-display": "Rendering",
+  "skill-commands": "Skills", "builtin-skills": "Skills",
+  "idle-eviction": "Runtime", "tree-filter-mode": "Runtime", factory: "Runtime",
+  "harness-refinements": "Learning and tools", "web-search-provider": "Learning and tools",
+  "reserve-tokens": "Compaction", "keep-recent": "Compaction",
+  "auto-retry": "Retry", "max-retries": "Retry", "retry-delay": "Retry", "branch-summary-skip": "Navigation",
+};
+
 export type SettingsTab = { id: string; label: string; rows: SettingRow[] };
 
 const BOOL = { kind: "bool" } as const;

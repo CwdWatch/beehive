@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { wire } from "../wire";
 import { Modal } from "../panels/ui/Modal";
-import { Badge, ErrorLine, Spinner } from "../panels/ui/bits";
+import { Badge, ErrorLine, Spinner, Toggle } from "../panels/ui/bits";
 import { useAsync } from "../panels/useAsync";
 import { toast, errorText } from "../panels/toasts";
 import { modelLabel } from "./model";
@@ -53,20 +53,6 @@ export function SessionSettings({ onClose, onPickModel }: { onClose: () => void;
   const activeSessionId = useChat((s) => s.activeSessionId) ?? "";
   const state = useChat((s) => s.data.state);
   const [segments, setSegments] = useState(false);
-  const thinkingOn = (state.thinkingLevel ?? "off") !== "off";
-  // Turning thinking back on restores the level it had before, else medium (or the highest offered).
-  const lastLevelKey = `bh.lastThinking.${String(state.sessionId ?? "")}`;
-  const setThinkingOn = (on: boolean) => {
-    if (!on) {
-      if (state.thinkingLevel && state.thinkingLevel !== "off") localStorage.setItem(lastLevelKey, state.thinkingLevel);
-      void setThinking("off");
-      return;
-    }
-    const remembered = localStorage.getItem(lastLevelKey);
-    const fallback = levels.includes("medium") ? "medium" : levels.filter((l) => l !== "off").pop();
-    const level = remembered && levels.includes(remembered) ? remembered : fallback;
-    if (level) void setThinking(level);
-  };
   const levels: string[] = Array.isArray(state.availableThinkingLevels) && state.availableThinkingLevels.length ? state.availableThinkingLevels : LEVELS;
   const option = (command: Parameters<typeof setSessionOption>[0], payload: Record<string, unknown>) => void setSessionOption(command, payload);
 
@@ -74,19 +60,18 @@ export function SessionSettings({ onClose, onPickModel }: { onClose: () => void;
     <Modal title="Session settings" subtitle="These apply to this session only. Global settings are under Settings at the bottom of the sidebar." size="lg" onClose={onClose}>
       <Group title="Model">
         <Row label="Model"><button className="bh-btn font-mono" onClick={() => { onClose(); onPickModel(); }}>{modelLabel(state)}</button></Row>
-        {levels.some((l) => l !== "off") ? (
-          <Row label="Thinking" hint="Turn the model's reasoning on or off for this session"><input type="checkbox" aria-label="Thinking" checked={thinkingOn} onChange={(e) => setThinkingOn(e.target.checked)} /></Row>
-        ) : null}
         <Row label="Thinking level"><Select label="Thinking level" value={state.thinkingLevel ?? "off"} options={levels.map((l) => [l, l])} onChange={(level) => void setThinking(level)} /></Row>
         <Row label="Service tier" hint="Priority is the fast tier, when the model supports it"><Select label="Service tier" value={state.serviceTier ?? "default"} options={TIERS} onChange={(tier) => void setServiceTier(tier === "default" ? null : tier)} /></Row>
         <Row label="Transport"><Select label="Transport" value={state.transport ?? "auto"} options={[["auto", "Auto"], ["sse", "SSE"], ["websocket", "WebSocket"], ["websocket-cached", "WebSocket (cached)"]]} onChange={(transport) => option("set_transport", { transport })} /></Row>
       </Group>
+      <Group title="Prompt">
+        <Row label="System prompt" hint="The full text the model is told, part by part; edits stay in this session"><button className="bh-btn" onClick={() => setSegments(true)}>Open editor…</button></Row>
+      </Group>
       <Group title="Messages">
         <Row label="Steering delivery" hint="Messages sent while the agent works"><Select label="Steering delivery" value={state.steeringMode ?? "one-at-a-time"} options={[["one-at-a-time", "One at a time"], ["all", "All at once"]]} onChange={(mode) => option("set_steering_mode", { mode })} /></Row>
         <Row label="Follow-up delivery" hint="Messages queued until the agent stops"><Select label="Follow-up delivery" value={state.followUpMode ?? "one-at-a-time"} options={[["one-at-a-time", "One at a time"], ["all", "All at once"]]} onChange={(mode) => option("set_follow_up_mode", { mode })} /></Row>
-        <Row label="Auto-compaction"><input type="checkbox" aria-label="Auto-compaction" checked={!!state.autoCompactionEnabled} onChange={(e) => option("set_auto_compaction", { enabled: e.target.checked })} /></Row>
-        <Row label="Auto-retry"><input type="checkbox" aria-label="Auto-retry" checked={state.autoRetryEnabled !== false} onChange={(e) => option("set_auto_retry", { enabled: e.target.checked })} /></Row>
-        <Row label="System prompt" hint="View and edit what the model is told, part by part"><button className="bh-btn" onClick={() => setSegments(true)}>Edit…</button></Row>
+        <Row label="Auto-compaction"><Toggle label="Auto-compaction" checked={!!state.autoCompactionEnabled} onChange={(enabled) => option("set_auto_compaction", { enabled })} /></Row>
+        <Row label="Auto-retry"><Toggle label="Auto-retry" checked={state.autoRetryEnabled !== false} onChange={(enabled) => option("set_auto_retry", { enabled })} /></Row>
       </Group>
       <Group title="Subagents">
         <RlmDepth activeSessionId={activeSessionId} />
@@ -210,6 +195,8 @@ function PromptSegmentsDialog({ activeSessionId, onClose }: { activeSessionId: s
   const [error, setError] = useState("");
   const [addError, setAddError] = useState("");
   const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [open, setOpen] = useState<Set<string>>(new Set());
+  const toggle = (name: string) => setOpen((prev) => { const next = new Set(prev); if (!next.delete(name)) next.add(name); return next; });
   const [added, setAdded] = useState({ name: "", body: "" });
   const call = async (edit?: Record<string, unknown>): Promise<string | undefined> => {
     try {
@@ -238,30 +225,40 @@ function PromptSegmentsDialog({ activeSessionId, onClose }: { activeSessionId: s
       <div className="flex flex-col gap-3">
         <ErrorLine>{error}</ErrorLine>
         {!segments && !error && <Spinner />}
-        {segments ? <div className="text-xs text-dim">{segments.length} parts{changed ? `, ${changed} changed from the default` : ""}</div> : null}
+        {segments ? (
+          <div className="flex items-center gap-2 text-xs text-dim">
+            <span>{segments.length} parts · {segments.reduce((n, segment) => n + (segment.state === "removed" ? 0 : segment.body.length), 0).toLocaleString()} characters{changed ? ` · ${changed} changed from the default` : ""}</span>
+            <button className="bh-btn ml-auto px-2! py-1!" onClick={() => setOpen(open.size ? new Set() : new Set(segments.map((segment) => segment.name)))}>{open.size ? "Collapse all" : "Expand all"}</button>
+          </div>
+        ) : null}
         {segments?.map((segment, index) => {
           const draft = drafts[segment.name];
           const dirty = draft !== undefined && draft !== segment.body;
           const removed = segment.state === "removed";
+          const isOpen = open.has(segment.name) || dirty;
           return (
             <section key={segment.name} className={`bh-card flex flex-col gap-2 p-3 ${removed ? "opacity-60" : ""}`}>
               <div className="flex flex-wrap items-center gap-2">
-                <span className="text-xs text-dim tabular-nums">{index + 1}</span>
-                <span className="font-mono text-sm">{segment.name}</span>
+                <button type="button" className="flex min-w-0 items-center gap-2 text-left" aria-expanded={isOpen} onClick={() => toggle(segment.name)}>
+                  <span className="w-4 text-xs text-dim tabular-nums">{index + 1}</span>
+                  <span className="text-dim">{isOpen ? "▾" : "▸"}</span>
+                  <span className="font-mono text-sm">{segment.name}</span>
+                  <span className="text-xs text-dim">{segment.body.length.toLocaleString()} chars</span>
+                </button>
                 {segment.state !== "default" ? <Badge tone={removed ? "error" : "warning"}>{segment.state === "removed" ? "removed from prompt" : segment.state}</Badge> : null}
                 <span className="ml-auto flex gap-1">
                   {segment.state === "modified" || removed ? <button className="bh-btn px-2! py-1!" onClick={() => void edit({ op: "reset", name: segment.name }).then((ok) => ok && setDrafts(({ [segment.name]: _, ...rest }) => rest))}>{removed ? "Restore" : "Reset to default"}</button> : null}
                   {!removed ? <button className="bh-btn bh-btn-danger px-2! py-1!" onClick={() => void edit({ op: "remove", name: segment.name })}>Remove</button> : null}
                 </span>
               </div>
-              <textarea
+              {isOpen ? <textarea
                 className="bh-input min-h-20! font-mono text-xs"
-                rows={Math.min(14, Math.max(3, (draft ?? segment.body).split("\n").length))}
+                rows={Math.min(24, Math.max(3, (draft ?? segment.body).split("\n").length))}
                 aria-label={`${segment.name} body`}
                 readOnly={removed}
                 value={draft ?? segment.body}
                 onChange={(e) => setDrafts((prev) => ({ ...prev, [segment.name]: e.target.value }))}
-              />
+              /> : <button type="button" className="truncate text-left font-mono text-xs text-dim" onClick={() => toggle(segment.name)}>{segment.body.trim().split("\n").find((line) => line.trim()) ?? ""}</button>}
               {dirty ? (
                 <div className="flex justify-end gap-2">
                   <button className="bh-btn" onClick={() => setDrafts(({ [segment.name]: _, ...rest }) => rest)}>Discard</button>

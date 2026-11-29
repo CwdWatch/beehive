@@ -4,7 +4,7 @@ import { Badge, ErrorLine, Spinner, Tabs, Toggle } from "./ui/bits";
 import { BackendUnavailable, rest, type GlobalModels, type Settings } from "./api";
 import { useAsync } from "./useAsync";
 import { toast, errorText } from "./toasts";
-import { SETTINGS_TABS, rowValue, setPath, type SettingRow } from "./settingsSchema";
+import { ROW_GROUPS, SETTINGS_TABS, rowValue, setPath, type SettingRow } from "./settingsSchema";
 
 const localGet = (path: string, fallback: unknown) => {
   const raw = localStorage.getItem(path);
@@ -20,7 +20,12 @@ export function SettingsPanel({ onClose }: { onClose: () => void }) {
     if (settings.data) setDraft(settings.data);
   }, [settings.data]);
 
+  const [query, setQuery] = useState("");
+  const needle = query.trim().toLowerCase();
   const current = SETTINGS_TABS.find((t) => t.id === tab)!;
+  const visible = needle
+    ? SETTINGS_TABS.flatMap((t) => t.rows.filter((r) => `${r.label} ${r.description} ${t.label} ${ROW_GROUPS[r.id] ?? ""}`.toLowerCase().includes(needle)).map((r) => ({ row: r, section: `${t.label}${ROW_GROUPS[r.id] ? ` · ${ROW_GROUPS[r.id]}` : ""}` })))
+    : current.rows.map((r) => ({ row: r, section: ROW_GROUPS[r.id] ?? "" }));
 
   const change = async (row: SettingRow, value: unknown) => {
     setError("");
@@ -39,6 +44,7 @@ export function SettingsPanel({ onClose }: { onClose: () => void }) {
         const key = row.path.split(".")[0];
         await rest.saveSettings({ [key]: next[key] ?? null });
         setDraft(next);
+        toast.success(`${row.label} saved`);
       }
     } catch (reason) {
       setError(errorText(reason));
@@ -46,28 +52,32 @@ export function SettingsPanel({ onClose }: { onClose: () => void }) {
   };
 
   return (
-    <Modal title="Settings" subtitle="Global settings for every session. A session's own settings are under settings in the bar below its chat." size="lg" onClose={onClose}>
+    <Modal title="Settings" subtitle="Global settings; changes save immediately. A session's own settings: “session settings” in the bar below its chat." size="lg" onClose={onClose}>
       <div className="flex flex-col gap-3">
-        <Tabs tabs={SETTINGS_TABS} active={tab} onChange={setTab} />
+        <input className="bh-input" type="search" aria-label="Search settings" placeholder="Search all settings…" value={query} onChange={(e) => setQuery(e.target.value)} />
+        {needle ? null : <Tabs tabs={SETTINGS_TABS} active={tab} onChange={setTab} />}
         {settings.loading && <Spinner label="Loading settings" />}
         {settings.error && (
           <ErrorLine>{settings.error.includes("does not provide") ? `${settings.error}. Settings stay read-only until it does.` : settings.error}</ErrorLine>
         )}
         <ErrorLine>{error}</ErrorLine>
         {!settings.loading && !settings.error && (
-          <ul className="flex flex-col divide-y divide-grid/30">
-            {current.rows.map((row) => (
-              <li key={row.id} className="flex flex-wrap items-center gap-3 py-3">
-                <div className="min-w-48 flex-1">
-                  <div className="flex items-center gap-2 text-sm font-medium">
-                    {row.label}
+          visible.length === 0 ? <p className="py-6 text-center text-sm text-dim">No setting matches “{query}”.</p> : (
+            <ul className="flex flex-col">
+              {visible.map(({ row, section }, i) => (
+                <li key={row.id}>
+                  {section && section !== visible[i - 1]?.section ? <h3 className="bh-section-title mt-3 mb-1 first:mt-0">{section}</h3> : null}
+                  <div className="flex flex-wrap items-center gap-3 border-b border-line py-2.5">
+                    <div className="min-w-48 flex-1">
+                      <div className="flex items-center gap-2 text-sm font-medium">{row.label}{row.local ? <Badge>this browser</Badge> : null}</div>
+                      <p className="text-xs text-muted">{row.description}</p>
+                    </div>
+                    <RowControl row={row} settings={draft} onChange={(value) => void change(row, value)} />
                   </div>
-                  <p className="text-xs text-muted">{row.description}</p>
-                </div>
-                <RowControl row={row} settings={draft} onChange={(value) => void change(row, value)} />
-              </li>
-            ))}
-          </ul>
+                </li>
+              ))}
+            </ul>
+          )
         )}
       </div>
     </Modal>
