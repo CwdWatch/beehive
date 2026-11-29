@@ -1093,7 +1093,7 @@ fn bucket_folds_own_snapshots_post_order_without_double_counting() {
         .iter()
         .position(|line| line.contains("\"childId\":\"c1\"") && line.contains("\"usage\""))
         .expect("the c1 amendment");
-    ledger_lines[amend] = ledger_lines[amend].replace("\"cost\":0.4}", "\"cost\":0.5}");
+    ledger_lines[amend] = ledger_lines[amend].replace("\"cost\":0.4,", "\"cost\":0.5,");
     fs::write(ledger.ledger_path(), ledger_lines.join("\n") + "\n").unwrap();
     let bucket = ledger.deleted_descendant_usage_by_parent().unwrap();
     let over_billed = bucket.get(&parent_key).unwrap().cost;

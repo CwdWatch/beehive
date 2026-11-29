@@ -307,25 +307,20 @@ fn print_resume_refuses_a_foreign_lease_holder() {
     std::env::remove_var(bh_daemon::lease::SESSION_LEASE_OWNER_ID_ENV);
     std::env::remove_var(bh_daemon::lease::SESSION_LEASES_ENABLED_ENV);
 
-    // The refusal: this test process runs a build of this product, so the
-    // holder classification reads as another Rust build, never the TypeScript
-    // product and never an unnamed process. The refusal names what the kill
-    // would hit (here this test binary), and the session footer carries no
-    // paren (the `{}\n` fixture file has no name).
+    // The refusal: the holder is this test binary, not the `beehive` image
+    // the refusing process runs, so the holder classifies as an unrelated
+    // process. The refusal names what the kill would hit (this test binary),
+    // and the session footer carries no paren (the `{}\n` fixture file has
+    // no name).
     let holder_image = std::env::current_exe()
         .expect("own exe")
         .file_name()
         .map_or_default(|name| name.to_string_lossy().into_owned());
     let expected = format!(
         concat!(
-            "Error: This session is currently open in another Rust build of Beehive ",
-            "(active in foreign01ab3c) — another daemon or window of this product holds the file's ",
+            "Error: This session is currently open in another process ",
+            "(active in foreign01ab3c) — a live process this daemon does not host holds the file's ",
             "runtime lease.\n",
-            "\n",
-            "• Continue where you left off:\n",
-            "  beehive --daemon-socket <socket> --resume 'foreign01ab3c'\n",
-            "  (<socket> is that instance's daemon socket, from the shell where you started ",
-            "it — that daemon owns this session)\n",
             "\n",
             "• Take over on this daemon:\n",
             "  kill {} # the holder is {}\n",

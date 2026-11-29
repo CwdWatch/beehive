@@ -36,7 +36,7 @@
   },
   {
     "name": "goals",
-    "body": "## Goal\n\nIn goal mode beehive helps an agent stay on track until a task is fully finished, and handles interruptions and other issues. Goals can be user- or agent-created.\n\n- `goal.create(objective: str, token_budget: int | None = None) -> dict`: create goal and return goal state\n- `goal.get(session=None) -> dict`: get goal status (only one goal can be active at a time)\n- `goal.complete() -> dict`: mark goal as completed and get final goal status\n- `goal.pause/resume/stop(session=None)`, `goal.update(objective=None, token_budget=None, session=None)`: control a goal; `session=` targets any resident session by active id (use only on user request); pausing stops continuation nudges, edits notify an active target",
+    "body": "## Goal\n\nIn goal mode beehive helps an agent stay on track until a task is fully finished, and handles interruptions and other issues. Goals can be user- or agent-created.\n\n- `goal.create(objective: str, token_budget: int | None = None) -> dict`: create goal and return goal state\n- `goal.get(session=None) -> dict`: get goal status (only one goal can be active at a time)\n- `goal.complete() -> dict`: mark goal as completed and get final goal status\n- `goal.pause(session=None)`: pause a goal; pausing stops continuation nudges; `session=` targets any resident session by active id (use only on user request)\n- `goal.resume(session=None)`: resume a paused goal\n- `goal.stop(session=None)`: stop a goal\n- `goal.update(objective=None, token_budget=None, session=None)`: edit a goal; edits notify an active target",
     "after": "\n\n"
   },
   {

@@ -910,14 +910,13 @@ async fn prompt_restore_boundary_is_supplied_only_for_file_backed_stores() {
             .await;
         let expected = if file_backed {
             let path = dir.path().join("backed.jsonl");
-            let persisted = crate::session_store::SessionFile::open(&path).unwrap();
-            assert!(
-                std::fs::read_to_string(&path)
-                    .unwrap()
-                    .contains("prior_context"),
-                "the captured boundary follows the prefix on disk"
-            );
-            vec![persisted.leaf_id().map(str::to_string)]
+            let rows = std::fs::read_to_string(&path).unwrap();
+            let prefix_row: Value = rows
+                .lines()
+                .map(|line| serde_json::from_str::<Value>(line).unwrap())
+                .find(|row| row["customType"] == "prior_context")
+                .expect("the captured boundary follows the prefix on disk");
+            vec![prefix_row["id"].as_str().map(str::to_string)]
         } else {
             assert!(!dir.path().join("backed.jsonl").exists());
             Vec::new()

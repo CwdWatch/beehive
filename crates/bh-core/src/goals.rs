@@ -70,13 +70,14 @@ pub struct GoalContextDetails {
     pub continuations_used: u64,
 }
 
-/// The goal-update dedupe's age-invariant projection: the creation-based timer recomputes
-/// `time_used_seconds` from the wall clock (the operator's ruling), so the age must not participate
-/// in an "unchanged state" comparison.
+/// The goal-update dedupe's projection: the creation-based timer recomputes
+/// `time_used_seconds` from the wall clock (the operator's ruling), and a re-save of an identical
+/// goal only bumps `updated_at`; neither participates in an "unchanged state" comparison.
 #[must_use]
 pub fn goal_update_dedupe_projection(state: &GoalState) -> GoalState {
     let mut projected = state.clone();
     projected.time_used_seconds = 0;
+    projected.updated_at = None;
     projected
 }
 

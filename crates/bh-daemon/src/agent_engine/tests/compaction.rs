@@ -1089,6 +1089,26 @@ fn compact_session_command_emits_the_result_on_success() {
     assert_eq!(rows[0]["customType"], "session_slash_command");
 }
 
+/// Reserve tokens that put the compaction threshold 5k tokens above the
+/// faux engine's baseline prompt (system prompt included): the 80k-character
+/// tool turn crosses it mid-run, the seed turn does not.
+fn reserve_for_mid_run_crossing() -> u64 {
+    let (probe, _probe_dir) = faux_engine_with_settings(
+        &serde_json::json!({ "responses": [{"text": "seed reply"}] }),
+        1,
+    );
+    let mut events: Vec<EngineEvent> = Vec::new();
+    admit(&probe, "seed".to_string(), &mut events);
+    let baseline = events
+        .iter()
+        .find_map(|event| match event {
+            EngineEvent::AssistantMessage(message) => message["usage"]["totalTokens"].as_u64(),
+            _ => None,
+        })
+        .expect("probe turn produced usage");
+    128_000 - FAUX_REQUEST_BUDGET - (baseline + 5_000)
+}
+
 #[test]
 fn threshold_crossing_inside_one_run_compacts_before_the_next_model_turn() {
     let (engine, _dir) = faux_engine_with_settings(
@@ -1101,7 +1121,7 @@ fn threshold_crossing_inside_one_run_compacts_before_the_next_model_turn() {
                 {"text":"task finished"}
             ]
         }),
-        128_000 - FAUX_REQUEST_BUDGET - 20_000,
+        reserve_for_mid_run_crossing(),
     );
     let mut events = Vec::new();
     admit(&engine, "seed".into(), &mut events);
@@ -1141,7 +1161,7 @@ fn failed_mid_run_compaction_resumes_without_retrying_each_tool_round() {
                 {"text":"task finished"}
             ]
         }),
-        128_000 - FAUX_REQUEST_BUDGET - 20_000,
+        reserve_for_mid_run_crossing(),
     );
     let mut events = Vec::new();
     admit(&engine, "seed".into(), &mut events);

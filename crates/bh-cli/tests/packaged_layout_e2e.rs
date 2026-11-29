@@ -318,9 +318,9 @@ fn missing_sidecar_reports_actionable_bootstrap_error() {
     let output = box_
         .command(staged)
         .arg("--beehive-bootstrap")
-        // No uv anywhere the bootstrap looks (PATH and ~/.local/bin under
-        // the sandboxed HOME): the failure is the resolution error.
-        .env("PATH", "/usr/bin:/bin")
+        // No uv anywhere the bootstrap looks (PATH is the empty sandboxed HOME,
+        // so a host uv in /usr/bin cannot leak in; ~/.local/bin is empty too): the failure is the resolution error.
+        .env("PATH", box_.home.path())
         .output()
         .expect("run packaged binary");
     assert_eq!(output.status.code(), Some(1));
@@ -390,7 +390,7 @@ fn hostile_child_assertions(staged: &Path) {
     let output = box_
         .command(staged)
         .arg("--beehive-bootstrap")
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", box_.home.path())
         .output()
         .expect("run packaged binary");
     assert_eq!(output.status.code(), Some(1));

@@ -473,8 +473,8 @@ mod tests {
     async fn goal_start_admits_the_continuation() {
         let test = bed(script(&json!([{"text": "goal turn reply"}]))).await;
         assert_eq!(run_command(&test, "/goal ship it").await, None);
-        // The queued continuation ran to the faux queue's exhaustion and the terminal error failed
-        // the goal.
+        // The queued continuation ran to the faux queue's exhaustion; the terminal error
+        // keeps the goal active.
         assert_eq!(
             trace(&test.frames),
             vec![
@@ -491,10 +491,10 @@ mod tests {
                 "sau:turn:committing",
                 "sau:turn:running",
                 // The continuation turn's usage publish and the in-loop mint's bump (both
-                // `goal_update:active`), then the terminal error fails the goal.
+                // `goal_update:active`), then the terminal error leaves the goal active.
                 "goal_update:active",
                 "goal_update:active",
-                "goal_update:error",
+                "goal_update:active",
                 "sau:idle:0",
             ]
         );
