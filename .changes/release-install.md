@@ -1,0 +1,1 @@
+- The one-command installer now downloads from CwdWatch/beehive releases and starts the daemon as a per-user service at boot or login (opt out with `--no-daemon`).
