@@ -10,14 +10,19 @@
 #
 # Config (env with defaults):
 #   BEEHIVE_DOWNLOAD_BASE_URL  the releases base
-#                              (default: https://github.com/csmoke66/beehive/releases)
+#                              (default: https://github.com/CwdWatch/beehive/releases)
 #   BEEHIVE_VERSION            pin an exact version instead of the latest release
 #   BEEHIVE_RUST_PREFIX        install prefix (default: ~/.local)
 #   BEEHIVE_RUST_VERBOSE       1 = the --verbose output mode
+#   BEEHIVE_NO_DAEMON          1 = do not install the daemon service (--no-daemon)
+#
+# Unless opted out, the installer also registers the daemon as a per-user
+# service that starts at login/boot and restarts on upgrade: a systemd user
+# unit on Linux (plus loginctl enable-linger), a LaunchAgent on macOS.
 
 set -eu
 
-BASE_URL="${BEEHIVE_DOWNLOAD_BASE_URL:-https://github.com/csmoke66/beehive/releases}"
+BASE_URL="${BEEHIVE_DOWNLOAD_BASE_URL:-https://github.com/CwdWatch/beehive/releases}"
 BASE_URL="${BASE_URL%/}"
 PREFIX="${BEEHIVE_RUST_PREFIX:-$HOME/.local}"
 
@@ -35,19 +40,22 @@ Needs curl + sh (+ the network); --archive needs neither the network nor curl.
 
 Options:
   --verbose   the detail also goes to stdout, not just fd 3 (no animation)
+  --no-daemon don't install the daemon service (systemd user unit / LaunchAgent)
   --archive <path>
               install a local beehive-<version>-<platform>.tar.gz release
               archive instead of downloading the latest release
 Environment:
-  BEEHIVE_DOWNLOAD_BASE_URL  releases base (the GitHub Releases of csmoke66/beehive)
+  BEEHIVE_DOWNLOAD_BASE_URL  releases base (the GitHub Releases of CwdWatch/beehive)
   BEEHIVE_VERSION            pin an exact version
   BEEHIVE_RUST_PREFIX        install prefix (~/.local by default)
   BEEHIVE_RUST_VERBOSE       1 = the --verbose output mode
+  BEEHIVE_NO_DAEMON          1 = same as --no-daemon
 USAGE
 }
 
 VERBOSE="${BEEHIVE_RUST_VERBOSE:-0}"
 ARCHIVE=""
+NO_DAEMON="${BEEHIVE_NO_DAEMON:-0}"
 while [ $# -gt 0 ]; do
   case "$1" in
     --archive)
@@ -55,6 +63,7 @@ while [ $# -gt 0 ]; do
       ARCHIVE="$2"
       shift ;;
     --verbose|-v) VERBOSE=1 ;;
+    --no-daemon) NO_DAEMON=1 ;;
     -h|--help) usage; exit 0 ;;
     *) usage >&2; die "unknown argument: $1" ;;
   esac
@@ -590,6 +599,86 @@ chmod 0755 "$launcher_tmp"
 mv -f "$launcher_tmp" "$launcher"
 [ -z "$aside" ] || rm -rf "$aside"
 step_ok "Installed" "$(tilde "$launcher")"
+
+# --- the daemon service ------------------------------------------------------
+# The service runs the launcher (same environment as a user's own beehive)
+# on the socket the launcher gives clients, so clients find it. A transient
+# `systemd-run` beehive-daemon unit is stopped first so the name is free.
+# Failures here warn; they never fail the install.
+daemon_sock="${BEEHIVE_DAEMON_SOCKET:-${TMPDIR:-/tmp}/beehive-$(id -u)/daemon.sock}"
+install_daemon_linux() {
+  if ! command -v systemctl >/dev/null 2>&1 || ! systemctl --user show-environment >/dev/null 2>&1; then
+    note "systemctl --user is unavailable; skipping the daemon service (beehive starts the daemon on demand)."
+    return 0
+  fi
+  unit_dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+  unit="${unit_dir}/beehive-daemon.service"
+  fragment="$(systemctl --user show -p FragmentPath --value beehive-daemon.service 2>/dev/null || true)"
+  case "$fragment" in
+    /run/*) systemctl --user stop beehive-daemon.service >&3 2>&1 || true ;;
+  esac
+  mkdir -p "$unit_dir"
+  cat > "$unit" <<UNIT
+[Unit]
+Description=Beehive daemon
+
+[Service]
+ExecStart="${launcher}" --mode daemon --daemon-socket "${daemon_sock}"
+Restart=on-failure
+
+[Install]
+WantedBy=default.target
+UNIT
+  if systemctl --user daemon-reload >&3 2>&1 \
+     && systemctl --user enable beehive-daemon.service >&3 2>&1 \
+     && systemctl --user restart beehive-daemon.service >&3 2>&1; then
+    step_ok "Daemon service started" "$(tilde "$unit")"
+  else
+    note "could not enable or start the daemon service; see: systemctl --user status beehive-daemon"
+  fi
+  if command -v loginctl >/dev/null 2>&1; then
+    loginctl enable-linger "${USER:-$(id -un)}" >&3 2>&1 \
+      || note "could not enable linger, so the daemon starts at login, not at boot. Run: loginctl enable-linger ${USER:-$(id -un)}"
+  fi
+}
+install_daemon_macos() {
+  label="com.beehive.daemon"
+  plist="$HOME/Library/LaunchAgents/${label}.plist"
+  mkdir -p "$HOME/Library/LaunchAgents"
+  cat > "$plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>${label}</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>${launcher}</string>
+    <string>--mode</string>
+    <string>daemon</string>
+    <string>--daemon-socket</string>
+    <string>${daemon_sock}</string>
+  </array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+</dict>
+</plist>
+PLIST
+  launchctl bootout "gui/$(id -u)/${label}" >&3 2>&1 || true
+  if launchctl bootstrap "gui/$(id -u)" "$plist" >&3 2>&1; then
+    step_ok "Daemon service started" "$(tilde "$plist")"
+  else
+    note "could not load the daemon LaunchAgent; run: launchctl bootstrap gui/$(id -u) ${plist}"
+  fi
+}
+if [ "$NO_DAEMON" != 1 ]; then
+  step_start "Starting the daemon service"
+  case "$OS" in
+    Linux) install_daemon_linux ;;
+    Darwin) install_daemon_macos ;;
+  esac
+  step_clear
+fi
 
 ui_stop
 case ":${PATH}:" in

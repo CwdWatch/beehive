@@ -107,10 +107,10 @@ By default, every model request carries a reminder to release unused tool result
 Install the latest stable version with the one-command installer:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/csmoke66/beehive/main/install-rust.sh | sh
+curl -fsSL https://raw.githubusercontent.com/CwdWatch/beehive/main/install-rust.sh | sh
 ```
 
-The installer downloads the build published on [GitHub Releases](https://github.com/csmoke66/beehive/releases/latest) and verify its SHA-256 checksum. Release builds are produced by pushing a `vX.Y.Z` tag.
+The installer downloads the build published on [GitHub Releases](https://github.com/CwdWatch/beehive/releases/latest) and verify its SHA-256 checksum. It also registers the daemon as a per-user service (systemd user unit on Linux, LaunchAgent on macOS) that starts at boot or login. Pass `--no-daemon` (or set `BEEHIVE_NO_DAEMON=1`) to skip that. Release builds are produced by pushing a `vX.Y.Z` tag.
 
 ## License
 

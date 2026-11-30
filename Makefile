@@ -104,7 +104,7 @@ RELEASE_DECODER = target/release/dist/beehive-$(VERSION)-$(if $(filter aarch64-%
 RELEASE_ASSEMBLE_FLAGS = --binary $(RELEASE_BINARY) --decoder $(RELEASE_DECODER)
 RELEASE_SPLIT = python3 scripts/release/split_debug.py --binary target/release/beehive --shipped $(RELEASE_BINARY) --out target/release/dist --version "$(VERSION)" --target "$(TARGET)"
 RELEASE_VERIFY_DECODER = python3 scripts/release/verify_decoders.py target/release/dist
-RELEASE_PACKAGE_BUILD = cargo build --release --locked --workspace
+RELEASE_PACKAGE_BUILD = cargo build --release --locked -p bh-cli --bin beehive
 RELEASE_PACKAGE_FLAGS = --binary $(RELEASE_BINARY) --decoder $(RELEASE_DECODER) --skip-build
 GLIBC_BINARY = $(RELEASE_BINARY)
 else
