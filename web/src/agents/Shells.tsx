@@ -73,7 +73,15 @@ export function ShellList({ source, empty, clearKey }: { source: Source; empty: 
   const [open, setOpen] = useState<string | null>(null);
   const [output, setOutput] = useState("");
 
-  const refresh = useCallback(() => source.list().then((d) => (setRows(parseActivities(d)), setError("")), (e) => setError(errorText(e))), [source]);
+  const refresh = useCallback(
+    () =>
+      source.list().then(
+        (d) => (setRows(parseActivities(d)), setError("")),
+        // A kernel that has not booted yet (e.g. after a daemon restart) simply has no activity.
+        (e) => (/kernel is not running/i.test(errorText(e)) ? (setRows([]), setError("")) : setError(errorText(e))),
+      ),
+    [source],
+  );
   useEffect(() => {
     void refresh();
     const timer = window.setInterval(() => void refresh(), 3000);
