@@ -603,7 +603,14 @@ impl Supervisor {
             )
         };
 
-        let executable = std::env::current_exe().context("resolve bh-daemon executable")?;
+        // On Linux, /proc/self/exe still execs the daemon's own image after an install
+        // replaces the file on disk (current_exe() then names a "(deleted)" path), so
+        // upgrades never break worker spawns and workers always match the daemon's version.
+        let executable = if cfg!(target_os = "linux") {
+            std::path::PathBuf::from("/proc/self/exe")
+        } else {
+            std::env::current_exe().context("resolve bh-daemon executable")?
+        };
         let stderr_log_path =
             crate::worker_stderr::log_path(&self.options.agent_dir, &resident.worker_id);
         let stderr_log = crate::worker_stderr::open_for_spawn(&stderr_log_path)?;

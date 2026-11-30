@@ -1,5 +1,7 @@
 import { create } from "zustand";
 import { wire, WireError, type Frame } from "../wire";
+import { navigate } from "../app/router";
+import { createSession } from "../panels/sessionActions";
 import {
   applySessionEvent,
   emptySession,
@@ -124,6 +126,8 @@ export async function attachSession(activeSessionId: string): Promise<void> {
     const id = result?.activeSessionId ?? activeSessionId;
     const data = fromSnapshot(snapshot, { generation: result?.lastEventCursor?.generation, lastEventSequence: result?.lastEventSequence });
     set({ activeSessionId: id, attach: "ready", data });
+    const { sessionFile, cwd } = data.state;
+    resumable = sessionFile && cwd ? { activeSessionId: id, sessionFile: String(sessionFile), cwd: String(cwd) } : null;
     const queued = pendingFrames;
     pendingFrames = [];
     for (const frame of queued) handleFrame(frame);
@@ -131,6 +135,24 @@ export async function attachSession(activeSessionId: string): Promise<void> {
   } catch (error) {
     if (token !== generationToken) return;
     set({ attach: "failed", attachError: errorText(error) });
+  }
+}
+
+/** The attached session's durable identity, kept so a restarted daemon can resume it under a fresh active id. */
+let resumable: { activeSessionId: string; sessionFile: string; cwd: string } | null = null;
+
+/** Re-attach after a daemon reconnect; a restarted daemon no longer knows the old active id, so resume the saved session and route to it. */
+export async function reconnectSession(fallbackId: string): Promise<void> {
+  const id = get().activeSessionId ?? fallbackId;
+  const target = resumable;
+  await attachSession(id);
+  if (get().attach !== "failed" || !target || target.activeSessionId !== id) return;
+  if (!/^Unknown active session/.test(get().attachError ?? "")) return;
+  try {
+    const resumedId = await createSession({ cwd: target.cwd, sessionPath: target.sessionFile });
+    navigate({ name: "session", activeSessionId: resumedId });
+  } catch (error) {
+    set({ attachError: errorText(error) });
   }
 }
 
