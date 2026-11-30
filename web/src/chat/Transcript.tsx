@@ -2,7 +2,7 @@ import { Fragment, memo, useEffect, useMemo, useLayoutEffect, useRef, useState, 
 import { Markdown } from "./markdown";
 import { AgentMail } from "./AgentMail";
 import { Images, ToolCard, resultView } from "./tools";
-import { formatCount, assistantText, formatDuration, counterpartName, parseSkillBlock, resultsById, textOfContent, type Block, type Msg, type SessionData } from "./model";
+import { formatCount, inboxReadAfter, assistantText, formatDuration, counterpartName, parseSkillBlock, resultsById, textOfContent, type Block, type Msg, type SessionData } from "./model";
 import { abortRetry, loadOlder, useChat, type DetailLevel } from "./store";
 
 // Only the newest messages are rendered at first; scrolling up reveals more, so opening a long session stays fast.
@@ -199,7 +199,7 @@ function CustomRow({ m, detail }: { m: Msg; detail: DetailLevel }) {
     const who = child ?? counterpartName(d.from);
     return <AgentMail direction="received" who={who} message={type === "agent_message" ? String(d.message ?? text) : text} />;
   }
-  if (type === "inbox_notice") return <div className="my-1 truncate pl-[1.15rem] font-mono text-[11px] text-dim" title={text}>◂ {text.replace(/^\[inbox ([^\]]*)\]\s*/, "inbox $1 · ").replace(/\s*rlm\.inbox\.read\(\)\s*$/, "")}</div>;
+  if (type === "inbox_notice") return <InboxNoticeRow m={m} text={text} />;
   if (type === "async_bash_completion")
     return (
       <Collapsible title={<>background shell finished{d.exitCode != null ? ` (exit ${d.exitCode})` : ""}</>} open={detail >= 2}>
@@ -223,6 +223,23 @@ function CustomRow({ m, detail }: { m: Msg; detail: DetailLevel }) {
     <div className="my-1 ml-[1.15rem] rounded border-l-2 border-line bg-panel px-2 py-1 text-[13px]">
       <div className="mb-1 text-[11px] font-semibold text-muted">[{type}]</div>
       <Markdown text={text} />
+    </div>
+  );
+}
+
+function InboxNoticeRow({ m, text }: { m: Msg; text: string }) {
+  const [open, setOpen] = useState(false);
+  const messages = useChat((s) => s.data.messages);
+  const read = useMemo(() => (open ? inboxReadAfter(messages, m) : null), [open, messages, m]);
+  return (
+    <div className="my-1 pl-[1.15rem] font-mono text-[11px] text-dim">
+      <button type="button" className="flex w-full min-w-0 items-center gap-1.5 text-left hover:text-fg" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <span className={`w-2.5 shrink-0 transition-transform ${open ? "rotate-90" : ""}`} aria-hidden>›</span>
+        <span className="truncate">{text.replace(/^\[inbox ([^\]]*)\]\s*/, "inbox $1 · ").replace(/\s*rlm\.inbox\.read\(\)\s*$/, "")}</span>
+      </button>
+      {open ? (
+        <pre className="bh-pre mt-0.5 max-h-96 overflow-auto whitespace-pre-wrap border-l border-line pl-2.5 text-[12px] text-muted">{read ?? `${text}\n\n(not read yet)`}</pre>
+      ) : null}
     </div>
   );
 }

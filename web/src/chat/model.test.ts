@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { contextPercent, formatCount, spellPathToken, applySessionEvent, emptySession, filterCommands, fromSnapshot, parseBang, parseSkillBlock, pathTokenAt, queueOf, sequenceVerdict, BUILTIN_COMMANDS } from "./model";
+import { contextPercent, inboxReadAfter, formatCount, spellPathToken, applySessionEvent, emptySession, filterCommands, fromSnapshot, parseBang, parseSkillBlock, pathTokenAt, queueOf, sequenceVerdict, BUILTIN_COMMANDS } from "./model";
 
 const assistant = (text: string) => ({ role: "assistant", content: [{ type: "text", text }] });
 
@@ -99,5 +99,15 @@ describe("contextPercent", () => {
   it("is unknown (not 0%) when the tokens are null after a compaction", () => {
     expect(contextPercent({ contextUsage: { tokens: null, contextWindow: 1_000_000 } })).toBeNull();
     expect(contextPercent({ contextUsage: { tokens: 250_000, contextWindow: 1_000_000 } })).toBe(25);
+  });
+});
+
+describe("inboxReadAfter", () => {
+  it("returns the result of the first inbox read after the notice", () => {
+    const notice = { role: "custom", customType: "inbox_notice", content: "[inbox] 1 new" };
+    const call = { role: "assistant", content: [{ type: "toolCall", id: "t1", name: "python_repl", arguments: { code: "await rlm.inbox.read()" } }] };
+    const result = { role: "toolResult", toolCallId: "t1", content: [{ type: "text", text: "child: done" }] };
+    expect(inboxReadAfter([notice, call, result], notice)).toBe("child: done");
+    expect(inboxReadAfter([notice], notice)).toBeNull();
   });
 });

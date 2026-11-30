@@ -120,6 +120,22 @@ export function resultsById(messages: Msg[]): Map<string, Msg> {
   return map;
 }
 
+/** What the agent read for an inbox notice: the result of the first `inbox.read` tool call after it. */
+export function inboxReadAfter(messages: Msg[], notice: Msg): string | null {
+  const start = messages.indexOf(notice);
+  if (start < 0) return null;
+  for (let i = start + 1; i < messages.length; i++) {
+    const m = messages[i];
+    if (m.role === "user") return null;
+    if (m.role !== "assistant" || !Array.isArray(m.content)) continue;
+    const call = m.content.find((b: Block) => b.type === "toolCall" && JSON.stringify(b.arguments ?? "").includes("inbox.read"));
+    if (!call) continue;
+    const result = messages.slice(i + 1).find((r) => r.role === "toolResult" && r.toolCallId === call.id);
+    return result ? textOfContent(result.content) : null;
+  }
+  return null;
+}
+
 export interface SkillBlock {
   name: string;
   location: string;
