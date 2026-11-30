@@ -126,6 +126,7 @@ jobs:
           cargo nextest run --archive-file tests.tar.zst --extract-to . --extract-overwrite --workspace-remap . --no-run
           target/debug/beehive --beehive-bootstrap
       - run: make test-machine-wide ARCHIVE=tests.tar.zst
+      - run: make lifecycle-checks
 
   runtime:
     name: runtime suite (python 3.11)
