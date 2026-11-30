@@ -2,9 +2,9 @@
 //! command-catalog refresh/fold, and the shared connection-state read.
 use super::{
     create_session, info_commands, terminal_columns, AgentView, AuthSelectorKind,
-    CommandCatalogUpdate, DaemonCommand, DockFold, Duration, InfoContent, Map,
-    RebuildKind, Result, SessionUi, SlashCommandExecution, SlashCommandRegistry,
-    StatusKind, SubmitBehavior, Value, UI_REQUEST_TIMEOUT_MS,
+    CommandCatalogUpdate, DaemonCommand, DockFold, Duration, InfoContent, Map, RebuildKind, Result,
+    SessionUi, SlashCommandExecution, SlashCommandRegistry, StatusKind, SubmitBehavior, Value,
+    UI_REQUEST_TIMEOUT_MS,
 };
 
 fn cost_rows(cost: crate::session_cost::Cost) -> Vec<info_commands::ClientLine> {
@@ -76,7 +76,9 @@ fn workflow_target(args: &str) -> std::result::Result<(Option<String>, bool, boo
             }
             let (selector, remaining) = after
                 .split_once(char::is_whitespace)
-                .map_or((after, ""), |(selector, remaining)| (selector, remaining.trim_start()));
+                .map_or((after, ""), |(selector, remaining)| {
+                    (selector, remaining.trim_start())
+                });
             target = Some(selector.to_owned());
             rest = remaining;
             continue;
@@ -96,7 +98,10 @@ mod workflow_target_tests {
     #[test]
     fn parses_targeted_and_local_workflow_arguments() {
         assert_eq!(
-            workflow_target("--interrupt --session target-id --continue review {\"scope\":\"local\"}").unwrap(),
+            workflow_target(
+                "--interrupt --session target-id --continue review {\"scope\":\"local\"}"
+            )
+            .unwrap(),
             (
                 Some("target-id".to_string()),
                 true,
@@ -133,15 +138,21 @@ impl SessionUi {
             interrupt,
             continue_turn,
         };
-        match self.bounded_request(Duration::from_millis(UI_REQUEST_TIMEOUT_MS), command).await {
+        match self
+            .bounded_request(Duration::from_millis(UI_REQUEST_TIMEOUT_MS), command)
+            .await
+        {
             Ok(receipt) => {
                 let suffix = target_session
                     .as_deref()
                     .map_or_else(String::new, |target| format!(" on {target}"));
                 if receipt.get("deduplicated").and_then(Value::as_bool) == Some(true) {
-                    self.note(&format!("Workflow {name} is already queued or running{suffix}."), view)
+                    self.note(
+                        &format!("Workflow {name} is already queued or running{suffix}."),
+                        view,
+                    );
                 } else {
-                    self.note(&format!("Workflow {name} started{suffix}."), view)
+                    self.note(&format!("Workflow {name} started{suffix}."), view);
                 }
             }
             Err(e) => self.error_row(&format!("Cannot start workflow: {e:#}"), view),
@@ -422,7 +433,10 @@ impl SessionUi {
                         }
                         Err(error) => {
                             view.editor.set_text(text);
-                            self.error_row(&format!("Invalid workflow input object: {error}"), view);
+                            self.error_row(
+                                &format!("Invalid workflow input object: {error}"),
+                                view,
+                            );
                         }
                     }
                 } else {

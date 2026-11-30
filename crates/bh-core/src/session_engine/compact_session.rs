@@ -219,8 +219,7 @@ pub(crate) fn prepare_attempt(
             .collect::<Vec<_>>()
     };
     let history = projected_messages(preparation.boundary_start, history_end);
-    let turn_prefix_messages =
-        projected_messages(history_end, cut.first_kept_entry_index);
+    let turn_prefix_messages = projected_messages(history_end, cut.first_kept_entry_index);
     super::compaction_trace::trace(
         "compact.cut_prepared",
         &serde_json::json!({
@@ -536,10 +535,8 @@ pub(crate) async fn summarize_attempt(
     };
     // The digest snapshot and its fingerprint attach at the commit and never flow
     // through the summarizer; the read happens after the summarizer resolved.
-    let (harness_digest, harness_state_fingerprint) = options
-        .harness_digest
-        .as_ref()
-        .map_or_default(|inputs| {
+    let (harness_digest, harness_state_fingerprint) =
+        options.harness_digest.as_ref().map_or_default(|inputs| {
             let render =
                 super::harness_digest::HarnessDigestInputs::render_with_fingerprint(inputs);
             (Some(render.digest), Some(render.state_fingerprint))

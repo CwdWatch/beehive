@@ -138,11 +138,9 @@ pub fn spawn_gist_create(file: &Path) -> std::io::Result<tokio::process::Child> 
         .spawn()
 }
 
-
 fn gh_command() -> tokio::process::Command {
     tokio::process::Command::new("gh")
 }
-
 
 fn gh_probe_command() -> std::process::Command {
     std::process::Command::new("gh")

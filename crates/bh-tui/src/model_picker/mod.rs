@@ -769,7 +769,11 @@ impl ModelPicker {
             .get(&model.provider)
             .is_some_and(|ids| ids.contains(&model.id));
         [
-            MenuSegment::muted(if self.is_current(model) { "current" } else { "" }),
+            MenuSegment::muted(if self.is_current(model) {
+                "current"
+            } else {
+                ""
+            }),
             MenuSegment::muted(if self.is_configured(model) {
                 ""
             } else {

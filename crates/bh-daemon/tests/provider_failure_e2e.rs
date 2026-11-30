@@ -808,7 +808,10 @@ fn goal_outage_arms_one_automatic_wake_and_keeps_the_goal_active() {
     assert_eq!(wakes[0]["status"], "active");
     let next = bh_daemon::util::iso_to_unix_ms(wakes[0]["nextRunAt"].as_str().unwrap()).unwrap();
     let delay = next.saturating_sub(bh_daemon::util::now_ms());
-    assert!((270_000..=300_000).contains(&delay), "wake delay: {delay} ms");
+    assert!(
+        (270_000..=300_000).contains(&delay),
+        "wake delay: {delay} ms"
+    );
 }
 
 /// Billing errors keep the goal active but must not cause an immediate request loop.
@@ -877,9 +880,14 @@ fn goal_402_stays_active_without_an_immediate_retry_loop() {
         &json!({"type": "cron_list", "activeSessionId": session_id}),
     );
     let reply = client.request("jobs");
-    assert!(reply["data"]["jobs"].as_array().unwrap().iter().any(|job| {
-        job["source"] == "goal_backoff_wake" && job["status"] == "active"
-    }), "{reply}");
+    assert!(
+        reply["data"]["jobs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|job| { job["source"] == "goal_backoff_wake" && job["status"] == "active" }),
+        "{reply}"
+    );
 
     let outcome_rows = client
         .events
@@ -1173,14 +1181,12 @@ fn provider_failure_recovered_by_retry_settles_the_turn() {
         .collect();
     assert_eq!(agent_ends.len(), 3, "one agent_end per run: {types:?}");
     let roles_of = |frame: &Value| -> Vec<String> {
-        frame["messages"]
-            .as_array()
-            .map_or_default(|messages| {
-                messages
-                    .iter()
-                    .map(|message| message["role"].as_str().unwrap_or_default().to_string())
-                    .collect()
-            })
+        frame["messages"].as_array().map_or_default(|messages| {
+            messages
+                .iter()
+                .map(|message| message["role"].as_str().unwrap_or_default().to_string())
+                .collect()
+        })
     };
     assert_eq!(
         roles_of(agent_ends[0]),

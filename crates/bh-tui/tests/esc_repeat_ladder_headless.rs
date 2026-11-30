@@ -8,8 +8,8 @@
 mod support;
 
 use anyhow::Result;
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use bh_tui::interactive::{HeadlessPlan, HeadlessStep, InteractiveOptions};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use serde_json::json;
 
 use support::{

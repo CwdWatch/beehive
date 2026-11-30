@@ -63,7 +63,9 @@ impl Worker {
             self.agent_engine
                 .as_ref()
                 .and_then(|engine| engine.inbox())
-                .map_or(0, |inbox| u32::try_from(inbox.count().0).unwrap_or(u32::MAX))
+                .map_or(0, |inbox| {
+                    u32::try_from(inbox.count().0).unwrap_or(u32::MAX)
+                })
         });
         // The roster-delta counter at snapshot time: the pull gate orders the
         // summary against its watermark, so a delta still in flight when the pull
@@ -116,8 +118,7 @@ impl Worker {
             steering_mode: core.steering_mode.clone(),
             follow_up_mode: core.follow_up_mode.clone(),
             session_file: store.map(|s| s.path.to_string_lossy().to_string()),
-            session_id: store
-                .map_or_default(|s| s.session_id().to_string()),
+            session_id: store.map_or_default(|s| s.session_id().to_string()),
             session_name: store.and_then(|s| s.session_name().map(str::to_string)),
             session_dir: store
                 .and_then(|s| s.path.parent())
@@ -526,8 +527,7 @@ pub(crate) fn session_summary(core: &SessionCore, inputs: SummaryInputs) -> Sess
     // The scalars derive from one borrowed walk of the same windowed
     // sequence `SessionFile::messages` folds, so the summary never
     // materializes the retained transcript.
-    let scalars = store
-        .map_or_default(crate::session_store::SessionFile::scan_message_scalars);
+    let scalars = store.map_or_default(crate::session_store::SessionFile::scan_message_scalars);
     let last_activity_at = scalars
         .last_timestamp_ms
         .map(crate::util::iso_from_unix_ms)
@@ -566,8 +566,7 @@ pub(crate) fn session_summary(core: &SessionCore, inputs: SummaryInputs) -> Sess
         last_activity_at,
         rlm_depth: Some(core.rlm_depth),
         active_session_id: Some(core.active_session_id.clone()),
-        session_id: store
-            .map_or_default(|s| s.session_id().to_string()),
+        session_id: store.map_or_default(|s| s.session_id().to_string()),
         session_file: store.map(|s| s.path.to_string_lossy().to_string()),
         session_name: store.and_then(|s| s.session_name().map(str::to_string)),
         cwd: core.cwd.clone(),

@@ -654,7 +654,6 @@ mod tests {
         dir
     }
 
-
     #[test]
     fn kernel_stderr_log_is_owner_only() {
         let root = temp_root("create");

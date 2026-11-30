@@ -63,4 +63,3 @@ async fn recv_opt(stream: Option<&mut Signal>) {
         None => std::future::pending::<()>().await,
     }
 }
-

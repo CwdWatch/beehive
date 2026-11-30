@@ -29,14 +29,12 @@ fn socket_dir_for(tmp: &Path, uid: u32) -> PathBuf {
     dir
 }
 
-
 /// Default supervisor endpoint: `daemon.sock` in the socket dir (Unix) or
 /// the fixed daemon pipe name (Windows).
 #[must_use]
 pub fn default_daemon_socket_path() -> PathBuf {
     socket_dir().join("daemon.sock")
 }
-
 
 /// Worker endpoint next to the supervisor's: hashed supervisor key plus the
 /// worker id prefix (TS `workerSocketPath`).
@@ -48,7 +46,6 @@ pub fn worker_socket_path(supervisor_socket_path: &Path, worker_id: &str) -> Pat
         &worker_id[..12.min(worker_id.len())]
     ))
 }
-
 
 // Socket-filesystem identity is the shared platform contract
 // `bh_types::platform::socket_identity`: the same helper serves stale-file

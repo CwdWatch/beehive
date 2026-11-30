@@ -285,7 +285,9 @@ fn terminal_messages_fail_or_keep_the_goal() {
         .finish_for_terminal_message(&mut session, StopReason::Error, Some("provider exploded"))
         .unwrap();
     assert_eq!(driver.state().status, GoalStatus::Active);
-    let wake = driver.backoff_wake_at().expect("unknown failures schedule a wake");
+    let wake = driver
+        .backoff_wake_at()
+        .expect("unknown failures schedule a wake");
     assert_eq!(
         driver.state().last_error.as_deref(),
         Some("provider exploded")
@@ -1067,7 +1069,9 @@ fn goal_transport_failure_is_resumable_without_restarting_or_resetting_the_goal(
             driver
                 .record_failed_turn(
                     &mut session,
-                    Some("Codex error: Our servers are currently overloaded. Please try again later"),
+                    Some(
+                        "Codex error: Our servers are currently overloaded. Please try again later",
+                    ),
                     Some("overloaded"),
                 )
                 .unwrap();
@@ -1075,14 +1079,20 @@ fn goal_transport_failure_is_resumable_without_restarting_or_resetting_the_goal(
             assert_eq!(driver.state().no_progress_streak, before.no_progress_streak);
             assert_eq!(driver.state().tokens_used, before.tokens_used);
             assert_eq!(driver.state().goal_id, before.goal_id);
-            assert_eq!(GoalDriver::load_persisted(&session).state().status, GoalStatus::Active);
+            assert_eq!(
+                GoalDriver::load_persisted(&session).state().status,
+                GoalStatus::Active
+            );
             assert_eq!(driver.take_backoff_wake_at(), Some(first_wake));
             assert_eq!(driver.take_backoff_wake_at(), None);
             continue;
         }
         let mut restored = GoalDriver::load_persisted(&session);
         assert_eq!(restored.state().status, GoalStatus::Error);
-        assert_eq!(restored.state().last_reason.as_deref(), Some("unknown provider failure"));
+        assert_eq!(
+            restored.state().last_reason.as_deref(),
+            Some("unknown provider failure")
+        );
         assert!(restored
             .next_continuation_message(&mut session, None)
             .unwrap()

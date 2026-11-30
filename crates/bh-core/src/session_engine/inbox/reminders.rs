@@ -67,8 +67,7 @@ impl SessionInbox {
         if count == 0 {
             return false;
         }
-        let mut text =
-            format!("[inbox high] Delivering {count} high-priority messages directly:");
+        let mut text = format!("[inbox high] Delivering {count} high-priority messages directly:");
         for message in state
             .messages
             .iter()

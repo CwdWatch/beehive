@@ -5,8 +5,9 @@ use super::{
     emit_refinement_event_for_session, emit_refinement_row, gather_delivery_batch, json, oneshot,
     persist_custom_row, session_snapshot, take_held_low_notice, AssistantSnapshot, DaemonOutbound,
     EngineEvent, EventPump, Lane, Map, Notify, OutboundFrame, PromptRequest, QueueCheckpoint,
-    QueuePriority, QueuedItem, Result, SessionActionSnapshot, SessionCore, SessionEngine, TurnSettle, Value,
-    WorkerRecoveryJournal, ABORTED_TURN_SETTLE_ERROR, INBOX_LOW_PIGGYBACK_QUEUE_KEY,
+    QueuePriority, QueuedItem, Result, SessionActionSnapshot, SessionCore, SessionEngine,
+    TurnSettle, Value, WorkerRecoveryJournal, ABORTED_TURN_SETTLE_ERROR,
+    INBOX_LOW_PIGGYBACK_QUEUE_KEY,
 };
 
 use std::sync::{Arc, Mutex};
@@ -23,8 +24,7 @@ pub(super) struct TurnRunner {
     pub(super) engine: std::sync::Arc<dyn SessionEngine>,
     /// The concrete engine exposes the current session's inbox slot. Scripted
     /// workers have no inbox and skip low-priority turn-boundary delivery.
-    pub(super) agent_engine:
-        Option<std::sync::Arc<crate::agent_engine::AgentSessionEngine>>,
+    pub(super) agent_engine: Option<std::sync::Arc<crate::agent_engine::AgentSessionEngine>>,
     pub(super) recovery: Arc<Mutex<Option<WorkerRecoveryJournal>>>,
     pub(super) active_session_id: String,
     pub(super) roster_pushes: crate::roster_activity::RosterPushQueue,
@@ -50,11 +50,7 @@ impl TurnRunner {
         let Some(first) = items.first() else {
             return;
         };
-        let Some(inbox) = self
-            .agent_engine
-            .as_ref()
-            .and_then(|engine| engine.inbox())
-        else {
+        let Some(inbox) = self.agent_engine.as_ref().and_then(|engine| engine.inbox()) else {
             return;
         };
         let first_is_custom = first.custom_message.is_some();
@@ -1207,45 +1203,41 @@ impl TurnRunner {
             self.emit_turn_event(frame);
         }
 
-        let more_queued = {
-            let mut core = self.core.lock().unwrap();
-            // A shutdown never loses admitted input: the batch items whose
-            // transcript row never persisted exist nowhere else, so they
-            // return to the front of their lane, in order.
-            if core.shutdown_requested && !core.turn_cancelled {
-                let lane_items = match lane {
-                    Lane::Steering => &mut core.steering,
-                    Lane::FollowUp => &mut core.follow_up,
-                };
-                for item in items
-                    .into_iter()
-                    .skip(accepted_rows)
-                    .rev()
-                    .filter(|item| {
+        let more_queued =
+            {
+                let mut core = self.core.lock().unwrap();
+                // A shutdown never loses admitted input: the batch items whose
+                // transcript row never persisted exist nowhere else, so they
+                // return to the front of their lane, in order.
+                if core.shutdown_requested && !core.turn_cancelled {
+                    let lane_items = match lane {
+                        Lane::Steering => &mut core.steering,
+                        Lane::FollowUp => &mut core.follow_up,
+                    };
+                    for item in items.into_iter().skip(accepted_rows).rev().filter(|item| {
                         item.queue_key.as_deref() != Some(INBOX_LOW_PIGGYBACK_QUEUE_KEY)
-                    })
-                {
-                    lane_items.push_front(item);
+                    }) {
+                        lane_items.push_front(item);
+                    }
                 }
-            }
-            let more_queued = !core.steering.is_empty() || !core.follow_up.is_empty();
-            // Publish the note clear and idle transition atomically to
-            // roster readers, which capture core then the engine note.
-            // An abort-gated run may emit no later event to repair a
-            // roster push that observes idle with its old note.
-            // AgentEnd may have retained the note for work withdrawn before
-            // this settle. Recheck the lanes even when that frame was observed.
-            if !more_queued {
-                settle_engine.clear_progress_note();
-            }
-            if let Err(error) = core.settle_compaction_clock() {
-                eprintln!("bh-daemon: compaction clock checkpoint failed: {error:#}");
-            }
-            core.busy = false;
-            core.active_action = None;
-            core.running_admission_ids.clear();
-            more_queued
-        };
+                let more_queued = !core.steering.is_empty() || !core.follow_up.is_empty();
+                // Publish the note clear and idle transition atomically to
+                // roster readers, which capture core then the engine note.
+                // An abort-gated run may emit no later event to repair a
+                // roster push that observes idle with its old note.
+                // AgentEnd may have retained the note for work withdrawn before
+                // this settle. Recheck the lanes even when that frame was observed.
+                if !more_queued {
+                    settle_engine.clear_progress_note();
+                }
+                if let Err(error) = core.settle_compaction_clock() {
+                    eprintln!("bh-daemon: compaction clock checkpoint failed: {error:#}");
+                }
+                core.busy = false;
+                core.active_action = None;
+                core.running_admission_ids.clear();
+                more_queued
+            };
         self.push_roster_delta();
         // The fallback `agent_end` closes the last `agent_start` on the wire
         // when no engine `agent_end` did: session commands, pre-model

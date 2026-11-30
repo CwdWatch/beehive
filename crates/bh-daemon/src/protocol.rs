@@ -716,10 +716,18 @@ pub fn command_active_session_id(command: &DaemonCommand) -> Option<&str> {
         | DaemonCommand::GetSessionMessages {
             active_session_id, ..
         }
-        | DaemonCommand::RunWorkflow { active_session_id, .. }
-        | DaemonCommand::GoalControl { active_session_id, .. }
-        | DaemonCommand::GetWorkflowRun { active_session_id, .. }
-        | DaemonCommand::ListWorkflows { active_session_id, .. }
+        | DaemonCommand::RunWorkflow {
+            active_session_id, ..
+        }
+        | DaemonCommand::GoalControl {
+            active_session_id, ..
+        }
+        | DaemonCommand::GetWorkflowRun {
+            active_session_id, ..
+        }
+        | DaemonCommand::ListWorkflows {
+            active_session_id, ..
+        }
         | DaemonCommand::GetRlmChildren {
             active_session_id, ..
         }
@@ -1121,7 +1129,9 @@ mod tests {
             assert_eq!(command_active_session_id(&parsed.command), Some("session"));
             assert!(bh_types::daemon::is_session_plane_daemon_command(kind));
         }
-        assert!(default_server_capabilities().iter().any(|i| i == "kernel_bash_activity"));
+        assert!(default_server_capabilities()
+            .iter()
+            .any(|i| i == "kernel_bash_activity"));
     }
 
     #[test]
@@ -1176,7 +1186,9 @@ mod tests {
                 _ => panic!("expected FactoryActivity"),
             }
         }
-        assert!(default_server_capabilities().iter().any(|i| i == "factory_activity"));
+        assert!(default_server_capabilities()
+            .iter()
+            .any(|i| i == "factory_activity"));
     }
 
     #[test]

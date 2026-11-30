@@ -979,19 +979,17 @@ mod tests {
 
     fn bash_rows(worker: &Worker) -> Vec<Value> {
         let core = worker.core.lock().unwrap();
-        core.store
-            .as_ref()
-            .map_or_default(|store| {
-                store
-                    .entries()
-                    .iter()
-                    .filter(|entry| entry.type_ == "message")
-                    .filter_map(|entry| entry.fields.get("message").cloned())
-                    .filter(|message| {
-                        message.get("role").and_then(Value::as_str) == Some("bashExecution")
-                    })
-                    .collect()
-            })
+        core.store.as_ref().map_or_default(|store| {
+            store
+                .entries()
+                .iter()
+                .filter(|entry| entry.type_ == "message")
+                .filter_map(|entry| entry.fields.get("message").cloned())
+                .filter(|message| {
+                    message.get("role").and_then(Value::as_str) == Some("bashExecution")
+                })
+                .collect()
+        })
     }
 
     #[tokio::test]

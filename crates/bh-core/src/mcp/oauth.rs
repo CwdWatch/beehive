@@ -994,9 +994,9 @@ mod tests {
             .iter()
             .map(|(url, _)| url.clone())
             .collect();
-        assert!(
-            !urls.iter().any(|i| i == "https://srv.test/.well-known/oauth-protected-resource")
-        );
+        assert!(!urls
+            .iter()
+            .any(|i| i == "https://srv.test/.well-known/oauth-protected-resource"));
     }
 
     #[tokio::test]

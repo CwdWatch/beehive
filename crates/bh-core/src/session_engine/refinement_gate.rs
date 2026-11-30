@@ -60,7 +60,8 @@ pub(crate) fn convert_to_llm(
                     std::sync::atomic::Ordering::Relaxed,
                 );
                 live.get_harness_refinements()
-            }).await?;
+            })
+            .await?;
             let messages = if enabled {
                 messages
             } else {
@@ -102,10 +103,7 @@ mod tests {
     async fn live_request_gate_filters_saved_rows_and_preserves_quoted_user_content() {
         let tmp = tempfile::tempdir().unwrap();
         let mut settings = SettingsManager::create(tmp.path(), tmp.path().join("agent"));
-        let convert = convert_to_llm(
-            settings.reopen(),
-            std::sync::Arc::default(),
-        );
+        let convert = convert_to_llm(settings.reopen(), std::sync::Arc::default());
         let digest =
             super::super::harness_digest::harness_digest_prompt_row("saved memory", 1, "fp");
         let quote =
@@ -174,7 +172,9 @@ mod tests {
                 .is_none());
             let live = engine.session.agent().state().await.messages;
             assert_eq!(
-                super::super::messages::loop_convert_to_llm(live).messages.len(),
+                super::super::messages::loop_convert_to_llm(live)
+                    .messages
+                    .len(),
                 usize::from(resumed)
             );
             // Re-enable without a reload (the busy-session case): the next admission loads state.

@@ -108,7 +108,6 @@ pub fn restart_output() {
     }
 }
 
-
 /// Verify the process tty and repair a raw state: the force-quit restore
 /// already ran its best-effort `disable_raw_mode`, so a raw read here
 /// means the saved original was poisoned or the restore write failed.
@@ -139,7 +138,6 @@ pub fn ensure_cooked_tty() -> TtyCooked {
     }
     TtyCooked::Repaired
 }
-
 
 #[cfg(test)]
 mod tests {

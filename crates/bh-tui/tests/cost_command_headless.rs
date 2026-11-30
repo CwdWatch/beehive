@@ -5,11 +5,14 @@ mod support;
 
 use std::process::Command;
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use bh_tui::interactive::{HeadlessPlan, HeadlessStep};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use serde_json::{json, Value};
 
-use support::{attach_response, create_response, options, run_headless, serve_connection, write_json, MockSupervisor, Request};
+use support::{
+    attach_response, create_response, options, run_headless, serve_connection, write_json,
+    MockSupervisor, Request,
+};
 
 const CHILD_ENV: &str = "PA_COST_COMMAND_HEADLESS_CHILD";
 

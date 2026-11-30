@@ -29,8 +29,8 @@ mod support;
 use std::os::unix::net::UnixListener;
 
 use anyhow::Result;
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use bh_tui::interactive::{HeadlessPlan, HeadlessStep, InteractiveOptions};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use serde_json::{json, Value};
 
 use support::{
@@ -384,7 +384,10 @@ fn flat_text(frames: &[String]) -> String {
 fn factory_defaults_to_disabled_without_a_factory_group() {
     let (frames, enabled) = run_plan_config(Vec::new(), None, factory_setting().into());
     let all = flat_text(&frames);
-    assert!(all.contains("Enable factory orchestration for agents"), "{all}");
+    assert!(
+        all.contains("Enable factory orchestration for agents"),
+        "{all}"
+    );
     assert!(!enabled, "the factory is opt-in");
     assert!(
         !frames.join("\n").contains('⚙'),
@@ -464,7 +467,10 @@ fn factory_off_proceeds_once_no_runs_are_live() {
     );
     let all = flat_text(&frames);
     assert!(all.contains("The factory is disabled."), "{all}");
-    assert!(!enabled, "terminal history does not block the disable write");
+    assert!(
+        !enabled,
+        "terminal history does not block the disable write"
+    );
 }
 
 /// The same refusal on a client whose hello predates the gate: a client
@@ -499,7 +505,10 @@ fn factory_off_proceeds_when_the_lane_cannot_report() {
     let (frames, enabled) = run_plan_config(Vec::new(), None, factory_round_trip());
     let all = flat_text(&frames);
     assert!(all.contains("The factory is disabled."), "{all}");
-    assert!(!enabled, "the unreadable unadvertised lane never blocked off");
+    assert!(
+        !enabled,
+        "the unreadable unadvertised lane never blocked off"
+    );
 }
 
 /// The advertised lane fails closed on an unreadable count: a timed-out

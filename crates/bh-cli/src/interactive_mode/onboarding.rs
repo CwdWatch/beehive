@@ -30,10 +30,9 @@ impl StartupModelProbe {
         let all: Vec<bh_types::ai::Model> = registry.get_all().to_vec();
         let available: Vec<bh_types::ai::Model> =
             registry.get_available().into_iter().cloned().collect();
-        let scoped = self
-            .models
-            .as_deref()
-            .map_or_default(|patterns| bh_core::models::resolve_model_scope_from_models(patterns, &available));
+        let scoped = self.models.as_deref().map_or_default(|patterns| {
+            bh_core::models::resolve_model_scope_from_models(patterns, &available)
+        });
         let startup_model =
             bh_core::models::find_initial_model(&bh_core::models::InitialModelOptions {
                 cli_provider: self.cli_provider.as_deref(),

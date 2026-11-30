@@ -95,9 +95,14 @@ impl HarnessBrowser {
         let mut nodes = BTreeMap::new();
         let mut identities = BTreeSet::new();
         for (index, entry) in entries.iter().enumerate() {
-            let (scope, kind, id) = (field(entry, "scope"), field(entry, "kind"), field(entry, "id"));
+            let (scope, kind, id) = (
+                field(entry, "scope"),
+                field(entry, "kind"),
+                field(entry, "id"),
+            );
             if !matches!(scope, "local" | "global") || kind.is_empty() || id.is_empty() {
-                return self.show_error("Invalid harness entry: expected scope, kind, and ID".into());
+                return self
+                    .show_error("Invalid harness entry: expected scope, kind, and ID".into());
             }
             if !identities.insert((scope, kind, id)) {
                 return self.show_error("Duplicate harness entry identity".into());
@@ -106,7 +111,10 @@ impl HarnessBrowser {
             add_branch(&mut nodes, &key, scope);
             key.push(Part::Kind(kind.to_owned()));
             add_branch(&mut nodes, &key, kind);
-            for folder in field(entry, "path").split('/').filter(|part| !part.is_empty()) {
+            for folder in field(entry, "path")
+                .split('/')
+                .filter(|part| !part.is_empty())
+            {
                 key.push(Part::Folder(folder.to_owned()));
                 add_branch(&mut nodes, &key, folder);
             }
@@ -126,14 +134,17 @@ impl HarnessBrowser {
             }
         }
         self.expanded.retain(|key| nodes.contains_key(key));
-        let relocated = selected.as_ref().filter(|key| !nodes.contains_key(*key))
-            .and(entry_identity)
-            .and_then(|(scope_and_kind, id)| {
-                nodes.keys().find(|key| {
+        let relocated =
+            selected
+                .as_ref()
+                .filter(|key| !nodes.contains_key(*key))
+                .and(entry_identity)
+                .and_then(|(scope_and_kind, id)| {
+                    nodes.keys().find(|key| {
                     key.starts_with(scope_and_kind)
                         && matches!(key.last(), Some(Part::Entry(candidate)) if candidate == id)
                 }).cloned()
-            });
+                });
         if let Some(key) = &relocated {
             for depth in 1..key.len() {
                 self.expanded.insert(key[..depth].to_vec());
@@ -177,14 +188,21 @@ impl HarnessBrowser {
     }
 
     fn rebuild_visible(&mut self, selected: Option<&[Part]>) {
-        self.visible = self.nodes.keys().filter(|key| {
-            (1..key.len()).all(|depth| self.expanded.contains(&key[..depth]))
-        }).cloned().collect();
-        self.cursor = selected.and_then(|key| {
-            (1..=key.len()).rev().find_map(|depth| {
-                self.visible.binary_search_by(|row| row.as_slice().cmp(&key[..depth])).ok()
+        self.visible = self
+            .nodes
+            .keys()
+            .filter(|key| (1..key.len()).all(|depth| self.expanded.contains(&key[..depth])))
+            .cloned()
+            .collect();
+        self.cursor = selected
+            .and_then(|key| {
+                (1..=key.len()).rev().find_map(|depth| {
+                    self.visible
+                        .binary_search_by(|row| row.as_slice().cmp(&key[..depth]))
+                        .ok()
+                })
             })
-        }).unwrap_or_else(|| self.cursor.min(self.visible.len().saturating_sub(1)));
+            .unwrap_or_else(|| self.cursor.min(self.visible.len().saturating_sub(1)));
     }
 
     fn reset_detail(&mut self) {
@@ -205,7 +223,9 @@ impl HarnessBrowser {
     }
 
     fn expand(&mut self, toggle: bool) {
-        let Some(key) = self.visible.get(self.cursor) else { return };
+        let Some(key) = self.visible.get(self.cursor) else {
+            return;
+        };
         if self.nodes[key].entry.is_some() {
             if toggle {
                 self.detail_only = !self.detail_only;
@@ -223,7 +243,9 @@ impl HarnessBrowser {
     }
 
     fn collapse(&mut self) {
-        let Some(key) = self.visible.get(self.cursor).cloned() else { return };
+        let Some(key) = self.visible.get(self.cursor).cloned() else {
+            return;
+        };
         if self.expanded.remove(&key) {
             self.rebuild_visible(Some(&key));
             self.reset_detail();
@@ -235,7 +257,8 @@ impl HarnessBrowser {
 
     fn scroll_detail(&mut self, down: bool, amount: usize) {
         self.detail_start = if down {
-            self.detail_start.saturating_add(amount)
+            self.detail_start
+                .saturating_add(amount)
                 .min(self.detail_lines.len().saturating_sub(self.detail_page))
         } else {
             self.detail_start.saturating_sub(amount)
@@ -312,7 +335,17 @@ impl HarnessBrowser {
                     append_value(&mut text, "content", content, 0);
                     text.push('\n');
                 }
-                for field in ["title", "scope", "kind", "path", "id", "source", "created_at", "updated_at", "version"] {
+                for field in [
+                    "title",
+                    "scope",
+                    "kind",
+                    "path",
+                    "id",
+                    "source",
+                    "created_at",
+                    "updated_at",
+                    "version",
+                ] {
                     if let Some(value) = entry.get(field) {
                         append_value(&mut text, field, value, 0);
                     }
@@ -341,7 +374,9 @@ impl HarnessBrowser {
         }
         self.update_detail(width);
         let confirmation = self.confirm.is_some();
-        let show_tree = !self.detail_only && !confirmation && !self.visible.is_empty()
+        let show_tree = !self.detail_only
+            && !confirmation
+            && !self.visible.is_empty()
             && (height > 2 || self.error.is_none());
         let footer = usize::from(height > 1);
         let body = height - footer;
@@ -354,13 +389,20 @@ impl HarnessBrowser {
         };
         let detail_rows = body - tree_rows;
         self.detail_page = detail_rows.max(1);
-        self.detail_start = self.detail_start.min(self.detail_lines.len().saturating_sub(self.detail_page));
+        self.detail_start = self
+            .detail_start
+            .min(self.detail_lines.len().saturating_sub(self.detail_page));
         let mut lines = Vec::with_capacity(height);
         if tree_rows > 0 {
-            self.tree_start = self.tree_start.min(self.cursor)
+            self.tree_start = self
+                .tree_start
+                .min(self.cursor)
                 .max((self.cursor + 1).saturating_sub(tree_rows))
                 .min(self.visible.len() - tree_rows);
-            for (offset, key) in self.visible[self.tree_start..][..tree_rows].iter().enumerate() {
+            for (offset, key) in self.visible[self.tree_start..][..tree_rows]
+                .iter()
+                .enumerate()
+            {
                 let node = &self.nodes[key];
                 let selected = self.tree_start + offset == self.cursor;
                 let marker = if node.entry.is_some() {
@@ -371,10 +413,22 @@ impl HarnessBrowser {
                     "▸"
                 };
                 let indent = " ".repeat(((key.len() - 1) * 2).min(width / 3));
-                lines.push(truncate_line(&vec![theme.fg_span(
-                    if selected { ThemeColor::Accent } else { ThemeColor::Muted },
-                    format!("{}{indent}{marker} {}", if selected { "›" } else { " " }, node.label),
-                )], width, ""));
+                lines.push(truncate_line(
+                    &vec![theme.fg_span(
+                        if selected {
+                            ThemeColor::Accent
+                        } else {
+                            ThemeColor::Muted
+                        },
+                        format!(
+                            "{}{indent}{marker} {}",
+                            if selected { "›" } else { " " },
+                            node.label
+                        ),
+                    )],
+                    width,
+                    "",
+                ));
             }
         }
         lines.extend(
@@ -394,7 +448,11 @@ impl HarnessBrowser {
             } else {
                 "Tab: detail · PgUp/Dn: scroll · d: delete · r: refresh · Esc: close"
             };
-            let color = if confirmation { ThemeColor::Warning } else { ThemeColor::Muted };
+            let color = if confirmation {
+                ThemeColor::Warning
+            } else {
+                ThemeColor::Muted
+            };
             lines.push(truncate_line(&vec![theme.fg_span(color, hint)], width, ""));
         }
         lines
@@ -407,7 +465,13 @@ fn field<'a>(entry: &'a Value, key: &str) -> &'a str {
 
 fn add_branch(nodes: &mut BTreeMap<Key, Node>, key: &[Part], label: &str) {
     if !nodes.contains_key(key) {
-        nodes.insert(key.to_vec(), Node { label: single_line(label), entry: None });
+        nodes.insert(
+            key.to_vec(),
+            Node {
+                label: single_line(label),
+                entry: None,
+            },
+        );
     }
 }
 
@@ -493,7 +557,11 @@ mod tests {
         browser
             .render(&Theme::new(ColorMode::TrueColor), width, height)
             .into_iter()
-            .map(|line| line.into_iter().map(|span| span.content.to_string()).collect::<String>())
+            .map(|line| {
+                line.into_iter()
+                    .map(|span| span.content.to_string())
+                    .collect::<String>()
+            })
             .collect::<Vec<_>>()
             .join("\n")
     }
@@ -504,7 +572,12 @@ mod tests {
         let local = entry("local", "prompt", "a/b", "same");
         let mut browser = HarnessBrowser::new(Ok(vec![local.clone(), global]));
         assert_eq!(browser.visible.len(), 4);
-        keys(&mut browser, &["right", "enter", "right", "right", "right", "right", "right"]);
+        keys(
+            &mut browser,
+            &[
+                "right", "enter", "right", "right", "right", "right", "right",
+            ],
+        );
         assert_eq!(browser.selected_entry(), Some(1));
         keys(&mut browser, &["left", "left"]);
         assert!(!browser.visible.iter().any(|key| key.len() == 5));
@@ -516,7 +589,10 @@ mod tests {
         browser.replace_entries(Ok(vec![moved.clone(), local, other_kind]));
         assert_eq!(browser.selected_entry(), Some(0));
         assert!(screen(&mut browser, 60, 12).contains(" c"));
-        assert!(!browser.visible.iter().any(|key| key.contains(&Part::Folder("a".into()))));
+        assert!(!browser
+            .visible
+            .iter()
+            .any(|key| key.contains(&Part::Folder("a".into()))));
     }
 
     #[test]
@@ -524,7 +600,10 @@ mod tests {
         let mut local = entry("local", "prompt", "general", "same");
         let global = entry("global", "prompt", "general", "same");
         let mut browser = HarnessBrowser::new(Ok(vec![global.clone(), local.clone()]));
-        keys(&mut browser, &["down", "down", "right", "right", "right", "right", "right"]);
+        keys(
+            &mut browser,
+            &["down", "down", "right", "right", "right", "right", "right"],
+        );
         assert_eq!(browser.selected_entry(), Some(1));
         keys(&mut browser, &["delete"]);
         assert!(screen(&mut browser, 50, 8).contains("Delete local entry?"));

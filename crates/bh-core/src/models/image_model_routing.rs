@@ -187,7 +187,10 @@ mod tests {
         let inputs = inputs(&session, None, &available, false);
         let error = resolve_image_model_override(&inputs).unwrap_err();
         assert!(error.contains("does not accept image input"), "{error}");
-        assert!(error.contains("/settings > Models > Primary model"), "{error}");
+        assert!(
+            error.contains("/settings > Models > Primary model"),
+            "{error}"
+        );
         assert!(error.contains("Set imageModel in settings.json"), "{error}");
     }
 

@@ -119,7 +119,6 @@ fn set_executable(path: &Path) {
     std::fs::set_permissions(path, permissions).expect("staged binary permissions");
 }
 
-
 /// The kernel Python with beehive-runtime installed (skipped with a
 /// note without a live install).
 fn kernel_python() -> Option<PathBuf> {

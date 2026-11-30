@@ -18,7 +18,6 @@ pub fn socket_identity(path: &Path) -> Option<SocketIdentity> {
     })
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;

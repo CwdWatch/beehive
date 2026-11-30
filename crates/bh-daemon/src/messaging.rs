@@ -84,8 +84,7 @@ impl Supervisor {
                         },
                         None => None,
                     };
-                    let woken_summary =
-                        wake_source.as_ref().map(|(_, summary)| summary.clone());
+                    let woken_summary = wake_source.as_ref().map(|(_, summary)| summary.clone());
                     match self
                         .wake_saved_target(
                             &error,
@@ -685,14 +684,13 @@ mod tests {
     #[tokio::test]
     async fn exact_resident_send_rejects_suffixes_without_waking() {
         let supervisor = supervisor();
-        supervisor.registry.insert(resident("prefix-target-1")).await;
+        supervisor
+            .registry
+            .insert(resident("prefix-target-1"))
+            .await;
 
         let suffix = supervisor
-            .handle_send_message(
-                "m1",
-                "agent",
-                &exact_resident_send_command("target-1"),
-            )
+            .handle_send_message("m1", "agent", &exact_resident_send_command("target-1"))
             .await;
         assert!(!suffix.success, "{suffix:?}");
         assert_eq!(

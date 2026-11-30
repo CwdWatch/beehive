@@ -617,7 +617,6 @@ fn settle_probe(answer: Option<crossterm::terminal::TerminalProbe>) {
     QUERY_IN_FLIGHT.store(false, Ordering::SeqCst);
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;

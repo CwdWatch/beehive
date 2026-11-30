@@ -171,7 +171,13 @@ impl WorkflowForm {
             .map_err(|err| format!("Cannot read workflow list: {err}"))?;
         if !name.is_empty() {
             return if let Some(definition) = definitions.remove(name) {
-                Ok(Self::edit(name.to_owned(), definition, target_session, interrupt, continue_turn))
+                Ok(Self::edit(
+                    name.to_owned(),
+                    definition,
+                    target_session,
+                    interrupt,
+                    continue_turn,
+                ))
             } else if let Some(error) = errors.get(name) {
                 Err(format!("Cannot load workflow {name:?}: {error}"))
             } else if names.iter().any(|listed| listed == name) {
@@ -231,7 +237,9 @@ impl WorkflowForm {
                     .into_iter()
                     .map(|(name, field)| {
                         let mut editor = SearchInput::new();
-                        if let Some(first) = field.choices.as_ref().and_then(|choices| choices.first()) {
+                        if let Some(first) =
+                            field.choices.as_ref().and_then(|choices| choices.first())
+                        {
                             editor.prefill(&choice_text(first));
                         }
                         Input {
@@ -286,7 +294,15 @@ impl WorkflowForm {
 
     fn request(inputs: &[Input]) -> Result<Value, (usize, String)> {
         let mut values = Map::new();
-        for (index, Input { name, field, editor }) in inputs.iter().enumerate() {
+        for (
+            index,
+            Input {
+                name,
+                field,
+                editor,
+            },
+        ) in inputs.iter().enumerate()
+        {
             let text = editor.value();
             let blank = if matches!(field.kind, FieldType::String) {
                 text.is_empty()
@@ -328,13 +344,8 @@ impl WorkflowForm {
                         let target_session = self.target_session.clone();
                         let interrupt = self.interrupt;
                         let continue_turn = self.continue_turn;
-                        *self = Self::edit(
-                            name,
-                            definition,
-                            target_session,
-                            interrupt,
-                            continue_turn,
-                        );
+                        *self =
+                            Self::edit(name, definition, target_session, interrupt, continue_turn);
                     }
                     _ => {}
                 },
@@ -494,8 +505,7 @@ impl WorkflowForm {
 fn choice_text(value: &Value) -> String {
     value
         .as_str()
-        .map(str::to_owned)
-        .unwrap_or_else(|| value.to_string())
+        .map_or_else(|| value.to_string(), str::to_owned)
 }
 
 fn push_description(lines: &mut Vec<Line>, theme: &Theme, width: usize, description: Option<&str>) {
@@ -542,7 +552,17 @@ mod tests {
         )
         .unwrap();
         let kb = KeybindingsManager::new();
-        for text in ["[1,\nfalse]", "false", r#""""#, "9", "null", "1.5", "{}", "", "123"] {
+        for text in [
+            "[1,\nfalse]",
+            "false",
+            r#""""#,
+            "9",
+            "null",
+            "1.5",
+            "{}",
+            "",
+            "123",
+        ] {
             form.paste(text);
             form.handle_key("enter", &kb);
         }

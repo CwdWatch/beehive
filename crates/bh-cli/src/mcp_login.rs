@@ -152,9 +152,7 @@ impl TerminalMcpAuth {
         } else {
             Ok(format!(
                 "Saved the token for {server}; verification pending{}.",
-                outcome
-                    .error
-                    .map_or_default(|error| format!(" ({error})"))
+                outcome.error.map_or_default(|error| format!(" ({error})"))
             ))
         }
     }

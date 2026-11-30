@@ -653,7 +653,11 @@ async fn set_session_context_replaces_the_model_visible_context() {
 
     let payload = json!({ "activeSessionId": "getter-session", "messages": edited });
     let response = worker.dispatch("set_session_context", &payload).await;
-    assert_eq!(response.data, Some(json!({ "changed": true })), "{response:?}");
+    assert_eq!(
+        response.data,
+        Some(json!({ "changed": true })),
+        "{response:?}"
+    );
     assert_eq!(context(&worker), edited);
 
     let response = worker.dispatch("set_session_context", &payload).await;
@@ -677,9 +681,17 @@ async fn set_session_context_accepts_minimal_hand_written_messages() {
         { "role": "assistant", "content": "hello" },
     ] });
     let response = worker.dispatch("set_session_context", &payload).await;
-    assert_eq!(response.data, Some(json!({ "changed": true })), "{response:?}");
-    let context = worker.handle_get_session_context().data.expect("data")["context"]["messages"].clone();
-    assert_eq!(context[1]["content"], json!([{ "type": "text", "text": "hello" }]));
+    assert_eq!(
+        response.data,
+        Some(json!({ "changed": true })),
+        "{response:?}"
+    );
+    let context =
+        worker.handle_get_session_context().data.expect("data")["context"]["messages"].clone();
+    assert_eq!(
+        context[1]["content"],
+        json!([{ "type": "text", "text": "hello" }])
+    );
     assert_eq!(context[1]["stopReason"], json!("stop"));
 }
 

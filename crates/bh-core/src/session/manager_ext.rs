@@ -1,14 +1,11 @@
 //! `SessionManager` part 2: queries, branches, labels, status entries.
 
-use bh_types::session::{
-    AgentMessage, FileEntry, GitContext, GitStateEntry, LabelEntry,
-};
+use bh_types::session::{AgentMessage, FileEntry, GitContext, GitStateEntry, LabelEntry};
 
 use super::manager::SessionManager;
 use super::CONTENT_ENTRY_TYPES;
 
 impl SessionManager {
-
     /// True when the session holds user-meaningful content beyond the default
     /// creation prefix (`model_change`, `thinking_level_change`, `service_tier_change`).
     #[must_use]

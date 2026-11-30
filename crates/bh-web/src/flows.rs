@@ -186,7 +186,10 @@ pub(crate) async fn poll<H: WebHost>(
     let flow = host.flows.get(id)?;
     let read = || {
         let state = flow.lock();
-        (state.events.get(query.since..).unwrap_or_default().to_vec(), state.events.len())
+        (
+            state.events.get(query.since..).unwrap_or_default().to_vec(),
+            state.events.len(),
+        )
     };
     let mut news = std::pin::pin!(flow.changed.notified());
     news.as_mut().enable();
@@ -210,7 +213,10 @@ pub(crate) async fn answer<H: WebHost>(
 ) -> Result<Json<Value>, (StatusCode, String)> {
     let flow = host.flows.get(id)?;
     let reply = flow.lock().answer.take();
-    let reply = reply.ok_or((StatusCode::CONFLICT, "the flow is not waiting for input".to_string()))?;
+    let reply = reply.ok_or((
+        StatusCode::CONFLICT,
+        "the flow is not waiting for input".to_string(),
+    ))?;
     // A dropped receiver means the flow already ended; the answer is moot.
     let _ = reply.send(answer.value);
     Ok(Json(json!({ "ok": true })))

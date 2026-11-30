@@ -1388,7 +1388,10 @@ fn goal_control_pauses_resumes_and_edits_the_goal() {
 
     let paused = engine.control_goal(GoalControlRequest::Pause).unwrap();
     assert_eq!(paused.response["goal"]["status"], "paused");
-    assert_eq!(paused.goal_update.expect("the pause is published")["status"], "paused");
+    assert_eq!(
+        paused.goal_update.expect("the pause is published")["status"],
+        "paused"
+    );
     assert!(engine.mint_post_compaction_goal_continuation().is_none());
 
     engine.control_goal(GoalControlRequest::Resume).unwrap();

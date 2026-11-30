@@ -181,7 +181,9 @@ fn render(message: &Value, token: &str, limit: usize) -> Result<String> {
 fn valid_url(url: &str, token: &str) -> bool {
     url.len() <= MAX_URL_BYTES
         && !url.contains(token)
-        && !url.chars().any(|c| c.is_whitespace() || c.is_control() || c == '\\')
+        && !url
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control() || c == '\\')
         && (url.starts_with("https://") || url.starts_with("http://"))
         && url::Url::parse(url).is_ok_and(|url| {
             url.has_host() && url.username().is_empty() && url.password().is_none()
@@ -211,7 +213,8 @@ mod tests {
         assert_eq!(request.headers()["anthropic-beta"], "oauth-2025-04-20");
         assert_eq!(request.headers()["anthropic-version"], "2023-06-01");
         assert!(!request.headers().contains_key("x-api-key"));
-        let body: Value = serde_json::from_slice(request.body().unwrap().as_bytes().unwrap()).unwrap();
+        let body: Value =
+            serde_json::from_slice(request.body().unwrap().as_bytes().unwrap()).unwrap();
         assert_eq!(body["model"], "claude-haiku-4-5-20251001");
         assert_eq!(
             body["messages"],
@@ -228,7 +231,10 @@ mod tests {
         let error = search_claude_web("sk-ant-api03-test-key", "docs", 1)
             .await
             .unwrap_err();
-        assert_eq!(error.to_string(), "Claude web search requires a Claude login");
+        assert_eq!(
+            error.to_string(),
+            "Claude web search requires a Claude login"
+        );
     }
 
     #[test]
@@ -263,17 +269,27 @@ mod tests {
     #[test]
     fn rejects_http_errors_and_empty_or_failed_searches() {
         assert_eq!(
-            check_status(StatusCode::UNAUTHORIZED).unwrap_err().to_string(),
+            check_status(StatusCode::UNAUTHORIZED)
+                .unwrap_err()
+                .to_string(),
             "Claude web search requires a Claude login"
         );
         assert_eq!(
-            check_status(StatusCode::TOO_MANY_REQUESTS).unwrap_err().to_string(),
+            check_status(StatusCode::TOO_MANY_REQUESTS)
+                .unwrap_err()
+                .to_string(),
             "Claude web search request failed (HTTP 429)"
         );
         assert_eq!(
-            render(&message(json!([{"type": "web_search_tool_result", "content": {
-                "type": "web_search_tool_result_error", "error_code": TOKEN
-            }}])), TOKEN, 2).unwrap_err().to_string(),
+            render(
+                &message(json!([{"type": "web_search_tool_result", "content": {
+                    "type": "web_search_tool_result_error", "error_code": TOKEN
+                }}])),
+                TOKEN,
+                2
+            )
+            .unwrap_err()
+            .to_string(),
             "Claude's hosted web search failed"
         );
         for blocks in [
@@ -288,6 +304,11 @@ mod tests {
         let mut incomplete = message(json!([]));
         incomplete["stop_reason"] = json!("max_tokens");
         assert!(render(&incomplete, TOKEN, 2).is_err());
-        assert!(render(&json!({"type": "error", "error": {"message": TOKEN}}), TOKEN, 2).is_err());
+        assert!(render(
+            &json!({"type": "error", "error": {"message": TOKEN}}),
+            TOKEN,
+            2
+        )
+        .is_err());
     }
 }

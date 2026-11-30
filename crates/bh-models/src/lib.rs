@@ -11,5 +11,5 @@ pub mod transports;
 
 mod chain;
 
-pub use chain::ModelCatalog;
 pub use bh_types::ai::Model;
+pub use chain::ModelCatalog;

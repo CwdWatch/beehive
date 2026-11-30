@@ -334,7 +334,9 @@ pub trait ClientSettings: Send + Sync {
     /// The `/telemetry status` report: on or off and why,
     /// and the installation id.
     fn telemetry_status(&self) -> String;
-    fn telemetry_enabled(&self) -> bool { true }
+    fn telemetry_enabled(&self) -> bool {
+        true
+    }
     /// Persists `telemetry.enabled` (the TS key) and returns the report
     /// after the write (it names an environment variable or project
     /// setting that still decides).

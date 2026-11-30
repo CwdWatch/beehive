@@ -32,7 +32,10 @@ pub(super) fn release_directive<'a>(
             _ => None,
         },
         Value::Array(ids)
-            if !ids.is_empty() && ids.iter().all(|id| id.as_str().is_some_and(|s| !s.is_empty())) =>
+            if !ids.is_empty()
+                && ids
+                    .iter()
+                    .all(|id| id.as_str().is_some_and(|s| !s.is_empty())) =>
         {
             Some(ReleaseToolOutputs::Explicit(ids))
         }
@@ -92,10 +95,14 @@ fn tail_targets(prefix: &[live::AgentMessage], current_id: &str, mut batches: u6
     let mut end = history.len();
     let mut waiting = HashSet::new();
     while batches > 0 {
-        let Some(owner) = history[..end].iter().rposition(|row| tool_result(row).is_none()) else {
+        let Some(owner) = history[..end]
+            .iter()
+            .rposition(|row| tool_result(row).is_none())
+        else {
             break;
         };
-        let live::AgentMessage::Standard(live::Message::Assistant(assistant)) = &history[owner] else {
+        let live::AgentMessage::Standard(live::Message::Assistant(assistant)) = &history[owner]
+        else {
             break;
         };
         let results = &history[owner + 1..end];
@@ -120,9 +127,12 @@ fn tail_targets(prefix: &[live::AgentMessage], current_id: &str, mut batches: u6
         {
             break;
         }
-        targets.extend(results.iter().filter_map(tool_result).map(|r| {
-            json!([r.tool_call_id, assistant_ts, r.timestamp])
-        }));
+        targets.extend(
+            results
+                .iter()
+                .filter_map(tool_result)
+                .map(|r| json!([r.tool_call_id, assistant_ts, r.timestamp])),
+        );
         batches -= 1;
     }
     targets
@@ -135,7 +145,11 @@ pub(super) fn resolve_loop_tail_release(
     if result.is_error || result.tool_name != ai::PYTHON_TOOL_NAME {
         return;
     }
-    let Some(directive) = result.details.as_mut().and_then(|d| d.get_mut("releaseToolOutputs")) else {
+    let Some(directive) = result
+        .details
+        .as_mut()
+        .and_then(|d| d.get_mut("releaseToolOutputs"))
+    else {
         return;
     };
     if let Some(n) = directive.get("tail").and_then(Value::as_u64) {
@@ -191,7 +205,8 @@ fn owns_exchange<'a>(
     ts: u64,
     calls: &HashSet<(&str, u64)>,
 ) -> bool {
-    ids.next().is_some_and(|id| calls.contains(&(id, ts))) && ids.all(|id| calls.contains(&(id, ts)))
+    ids.next().is_some_and(|id| calls.contains(&(id, ts)))
+        && ids.all(|id| calls.contains(&(id, ts)))
 }
 
 fn release_mask<'a>(
@@ -209,15 +224,18 @@ fn release_mask<'a>(
     for (index, row) in rows.rev() {
         let action = match row {
             Row::Result(id, ts, directive) => {
-                let action = if !results.is_empty() && ts.is_some_and(|ts| results.contains(&(id, ts))) {
-                    Omit
-                } else if all || last || matches!(directive, Some(ReleaseToolOutputs::Current))
-                    || ids.contains(id)
-                {
-                    Body
-                } else {
-                    Keep
-                };
+                let action =
+                    if !results.is_empty() && ts.is_some_and(|ts| results.contains(&(id, ts))) {
+                        Omit
+                    } else if all
+                        || last
+                        || matches!(directive, Some(ReleaseToolOutputs::Current))
+                        || ids.contains(id)
+                    {
+                        Body
+                    } else {
+                        Keep
+                    };
                 last = matches!(directive, Some(ReleaseToolOutputs::Last));
                 match directive {
                     Some(ReleaseToolOutputs::All) => all = true,
@@ -239,10 +257,15 @@ fn release_mask<'a>(
                     ai::AssistantContentBlock::ToolCall(call) => Some(call.id.as_str()),
                     _ => None,
                 });
-                if owns_exchange(ids, a.timestamp, &calls) { Omit } else { Keep }
+                if owns_exchange(ids, a.timestamp, &calls) {
+                    Omit
+                } else {
+                    Keep
+                }
             }
             Row::LiveAssistant(a) if !calls.is_empty() => {
-                if u64::try_from(a.timestamp).is_ok_and(|ts| owns_exchange(call_ids(a), ts, &calls)) {
+                if u64::try_from(a.timestamp).is_ok_and(|ts| owns_exchange(call_ids(a), ts, &calls))
+                {
                     Omit
                 } else {
                     Keep
@@ -257,7 +280,9 @@ fn release_mask<'a>(
     mask
 }
 
-pub(super) fn session_release_mask(messages: &[session::AgentMessage]) -> Option<Vec<ReleaseEffect>> {
+pub(super) fn session_release_mask(
+    messages: &[session::AgentMessage],
+) -> Option<Vec<ReleaseEffect>> {
     release_mask(messages.len(), messages.iter().map(session_row).enumerate())
 }
 
@@ -278,13 +303,18 @@ mod tests {
     use super::*;
 
     fn assistant(ts: i64, ids: &[&str]) -> live::AgentMessage {
-        let mut blocks = vec![json!({"type":"thinking","thinking":"reasoning","thinkingSignature":"signed"})];
-        blocks.extend(ids.iter().map(|id| json!({
-            "type":"toolCall", "id":id, "name":"python_repl", "arguments":{"code":"work()"}
-        })));
+        let mut blocks =
+            vec![json!({"type":"thinking","thinking":"reasoning","thinkingSignature":"signed"})];
+        blocks.extend(ids.iter().map(|id| {
+            json!({
+                "type":"toolCall", "id":id, "name":"python_repl", "arguments":{"code":"work()"}
+            })
+        }));
         serde_json::from_value::<live::AssistantMessage>(json!({
             "timestamp":ts, "content":blocks, "usage":{}, "stopReason":"toolUse"
-        })).unwrap().into()
+        }))
+        .unwrap()
+        .into()
     }
 
     fn result(ts: i64, id: &str) -> live::ToolResultMessage {
@@ -304,12 +334,19 @@ mod tests {
     #[test]
     fn tail_trims_complete_signed_batches_and_freezes_exact_targets() {
         let user: live::AgentMessage = live::UserMessage {
-            content: live::UserContent::Text("keep the boundary".into()), timestamp: 3,
-        }.into();
+            content: live::UserContent::Text("keep the boundary".into()),
+            timestamp: 3,
+        }
+        .into();
         let mut history = vec![
-            assistant(1, &["reused"]), result(2, "reused").into(), user,
-            assistant(4, &["reused", "parallel"]), result(5, "parallel").into(),
-            result(6, "reused").into(), assistant(7, &["next"]), result(8, "next").into(),
+            assistant(1, &["reused"]),
+            result(2, "reused").into(),
+            user,
+            assistant(4, &["reused", "parallel"]),
+            result(5, "parallel").into(),
+            result(6, "reused").into(),
+            assistant(7, &["next"]),
+            result(8, "next").into(),
             assistant(9, &["sibling", "release"]),
         ];
         let mut directive = result(11, "release");
@@ -321,7 +358,10 @@ mod tests {
         let mut expected = keep;
         expected.extend_from_slice(&history[8..]);
         super::super::messages::project_loop_history_tool_output_releases(&mut history);
-        assert_eq!(history, expected, "neither a repeated ID across a user turn nor a current sibling belongs to the tail");
+        assert_eq!(
+            history, expected,
+            "neither a repeated ID across a user turn nor a current sibling belongs to the tail"
+        );
         // Reapplying the persisted directive after its original targets have
         // disappeared cannot truncate different rows.
         super::super::messages::project_loop_history_tool_output_releases(&mut history);
@@ -331,8 +371,10 @@ mod tests {
     #[test]
     fn incomplete_parallel_tail_is_not_cut_or_crossed() {
         let history = vec![
-            assistant(1, &["done"]), result(2, "done").into(),
-            assistant(3, &["a", "missing"]), result(4, "a").into(),
+            assistant(1, &["done"]),
+            result(2, "done").into(),
+            assistant(3, &["a", "missing"]),
+            result(4, "a").into(),
             assistant(5, &["release"]),
         ];
         let mut directive = result(6, "release");

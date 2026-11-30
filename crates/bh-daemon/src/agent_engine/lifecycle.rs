@@ -7,10 +7,11 @@ use super::{
     execute_session_command, json_round_trip, map_thinking_level,
     register_agent_message_host_handlers, register_agent_observe_host_handlers,
     switchable_stream_fn_with_live_auth, AgentEngineConfig, AgentSessionEngine, Arc,
-    CoreSessionEngine, EngineModelSelection, HostRequestHandlers, LinkAgentMessageController,
-    FeatureNote, LinkAgentObserveController, Model, OverflowRecovery, ProducerUsageSink,
-    PromptContextBoundary, ProviderTarget, QuotaParkState, SessionCommandExecution, SessionCommandParams,
-    SessionEngineConfig, SupervisorChildSessions, Value,
+    CoreSessionEngine, EngineModelSelection, FeatureNote, HostRequestHandlers,
+    LinkAgentMessageController, LinkAgentObserveController, Model, OverflowRecovery,
+    ProducerUsageSink, PromptContextBoundary, ProviderTarget, QuotaParkState,
+    SessionCommandExecution, SessionCommandParams, SessionEngineConfig, SupervisorChildSessions,
+    Value,
 };
 
 /// The instruction the floor appends to a bare skill invocation: ask what
@@ -323,11 +324,7 @@ impl AgentSessionEngine {
         };
         let mut driver = handles.goal.driver.lock().await;
         let mut session = handles.goal.session.lock().await;
-        let recorded = driver.record_failed_turn(
-            &mut session,
-            pending.last_error.as_deref(),
-            None,
-        );
+        let recorded = driver.record_failed_turn(&mut session, pending.last_error.as_deref(), None);
         let wake_at = driver.backoff_wake_at();
         drop(session);
         drop(driver);
@@ -543,8 +540,7 @@ impl AgentSessionEngine {
                     let mut driver = handles.goal.driver.lock().await;
                     driver.restore_from_persisted(failed_turn.clone());
                     drop(driver);
-                    *handles.published_goal.lock().expect("published goal lock") =
-                        Some(state);
+                    *handles.published_goal.lock().expect("published goal lock") = Some(state);
                 }
                 *self
                     .stale_goal_terminal_pending
@@ -839,7 +835,9 @@ impl AgentSessionEngine {
             let session = Arc::clone(&session);
             tokio::spawn(async move {
                 let guard = session.lock().await;
-                if let Some(telemetry) = guard.as_deref().and_then(|engine| engine.telemetry.as_ref())
+                if let Some(telemetry) = guard
+                    .as_deref()
+                    .and_then(|engine| engine.telemetry.as_ref())
                 {
                     telemetry.note_feature_outcome(feature, outcome, None);
                 }
@@ -882,7 +880,11 @@ impl AgentSessionEngine {
                         .await;
                     feature_note(
                         "goal_control",
-                        if result.is_ok() { "completed" } else { "failed" },
+                        if result.is_ok() {
+                            "completed"
+                        } else {
+                            "failed"
+                        },
                     );
                     result
                 }
@@ -939,9 +941,12 @@ impl AgentSessionEngine {
                         }),
                         other => anyhow::bail!("unknown context op {other:?}"),
                     };
-                    let mut reply =
-                        link.request_success(command, std::time::Duration::from_secs(600)).await?;
-                    crate::provider_block_redaction::redact_context_provider_block_details(&mut reply);
+                    let mut reply = link
+                        .request_success(command, std::time::Duration::from_secs(600))
+                        .await?;
+                    crate::provider_block_redaction::redact_context_provider_block_details(
+                        &mut reply,
+                    );
                     Ok(reply)
                 }
             }),
@@ -972,40 +977,58 @@ impl AgentSessionEngine {
                                 host.run_workflow(name, input).await?
                             }
                             Some(target) => {
-                                let receipt = link.request_success(
-                                    serde_json::json!({
-                                        "type": "run_workflow",
-                                        "activeSessionId": target,
-                                        "name": name,
-                                        "input": input,
-                                        "interrupt": interrupt,
-                                        "continueTurn": continue_turn,
-                                    }),
-                                    std::time::Duration::from_secs(30),
-                                ).await?;
+                                let receipt = link
+                                    .request_success(
+                                        serde_json::json!({
+                                            "type": "run_workflow",
+                                            "activeSessionId": target,
+                                            "name": name,
+                                            "input": input,
+                                            "interrupt": interrupt,
+                                            "continueTurn": continue_turn,
+                                        }),
+                                        std::time::Duration::from_secs(30),
+                                    )
+                                    .await?;
                                 if wait {
-                                    let run_id = receipt.get("runId").and_then(Value::as_str)
-                                        .ok_or_else(|| anyhow::anyhow!("workflow start returned no run id"))?;
+                                    let run_id =
+                                        receipt.get("runId").and_then(Value::as_str).ok_or_else(
+                                            || anyhow::anyhow!("workflow start returned no run id"),
+                                        )?;
                                     loop {
-                                        let status = link.request_success(
-                                            serde_json::json!({
-                                                "type": "get_workflow_run",
-                                                "activeSessionId": target,
-                                                "runId": run_id,
-                                            }),
-                                            std::time::Duration::from_secs(30),
-                                        ).await?;
+                                        let status = link
+                                            .request_success(
+                                                serde_json::json!({
+                                                    "type": "get_workflow_run",
+                                                    "activeSessionId": target,
+                                                    "runId": run_id,
+                                                }),
+                                                std::time::Duration::from_secs(30),
+                                            )
+                                            .await?;
                                         match status.get("state").and_then(Value::as_str) {
-                                            Some("completed") => break status.get("output").cloned()
-                                                .ok_or_else(|| anyhow::anyhow!("completed workflow returned no output"))?,
+                                            Some("completed") => {
+                                                break status.get("output").cloned().ok_or_else(
+                                                    || {
+                                                        anyhow::anyhow!(
+                                                            "completed workflow returned no output"
+                                                        )
+                                                    },
+                                                )?
+                                            }
                                             Some("failed") => anyhow::bail!(
                                                 "{}",
-                                                status.get("error").and_then(Value::as_str)
+                                                status
+                                                    .get("error")
+                                                    .and_then(Value::as_str)
                                                     .unwrap_or("workflow failed")
                                             ),
-                                            _ => tokio::time::sleep(
-                                                std::time::Duration::from_millis(500),
-                                            ).await,
+                                            _ => {
+                                                tokio::time::sleep(
+                                                    std::time::Duration::from_millis(500),
+                                                )
+                                                .await;
+                                            }
                                         }
                                     }
                                 } else {
@@ -1426,7 +1449,9 @@ impl AgentSessionEngine {
                             .filter_map(|message| serde_json::to_value(message).ok())
                             .filter_map(|value| serde_json::from_value(value).ok())
                             .collect::<Vec<_>>();
-                        let due = engine.session.check_auto_compaction(&messages, &model, thinking);
+                        let due = engine
+                            .session
+                            .check_auto_compaction(&messages, &model, thinking);
                         if due {
                             yielded.store(true, Ordering::SeqCst);
                         }

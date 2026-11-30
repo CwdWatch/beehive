@@ -293,7 +293,6 @@ impl SessionUi {
         let _ = view.editor.handle_paste(text);
     }
 
-
     pub(crate) async fn handle_key(
         &mut self,
         key: KeyEvent,
@@ -808,7 +807,11 @@ impl SessionUi {
         if view.editor.keybindings().matches(&id, "tui.input.tab")
             && !view.editor.is_showing_autocomplete()
         {
-            if let Some((_, partial)) = view.editor.picker_argument_context().filter(|(cmd, _)| cmd == "mcp") {
+            if let Some((_, partial)) = view
+                .editor
+                .picker_argument_context()
+                .filter(|(cmd, _)| cmd == "mcp")
+            {
                 // A completion request parked by this same press must not materialize
                 // a dropdown over the menu on the next tick.
                 view.editor.cancel_autocomplete();
@@ -958,7 +961,9 @@ pub(crate) fn opening_echo_key_claimed(
     // The editor-context arms: Tab into the MCP picker and Down into the dock.
     if kb.matches(id, "tui.input.tab")
         && !editor.is_showing_autocomplete()
-        && editor.picker_argument_context().is_some_and(|(cmd, _)| cmd == "mcp")
+        && editor
+            .picker_argument_context()
+            .is_some_and(|(cmd, _)| cmd == "mcp")
     {
         return true;
     }

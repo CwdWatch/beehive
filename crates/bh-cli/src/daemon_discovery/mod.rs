@@ -196,7 +196,6 @@ fn scan_socket_dir(socket_dir: Option<&Path>) -> Vec<PathBuf> {
     sockets
 }
 
-
 fn is_socket_file(path: &Path) -> bool {
     use std::os::unix::fs::FileTypeExt;
     std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_socket())
@@ -418,15 +417,12 @@ fn discover_daemons_with(root: &DaemonStateRoot, named_pipes: bool) -> Vec<Daemo
     // considers only its own socket file, so a dead pinned daemon's stale
     // file is still found and removable.
     let pinned_socket_file = is_socket_file(&root.default_socket_path);
-    let orphan_files: Vec<PathBuf> = root
-        .socket_dir
-        .as_deref()
-        .map_or_default(|dir| {
-            scan_socket_dir(Some(dir))
-                .into_iter()
-                .filter(|path| !is_worker_socket_path(path, dir))
-                .collect()
-        });
+    let orphan_files: Vec<PathBuf> = root.socket_dir.as_deref().map_or_default(|dir| {
+        scan_socket_dir(Some(dir))
+            .into_iter()
+            .filter(|path| !is_worker_socket_path(path, dir))
+            .collect()
+    });
     let mut sockets: BTreeSet<PathBuf> = process_by_socket
         .keys()
         .cloned()

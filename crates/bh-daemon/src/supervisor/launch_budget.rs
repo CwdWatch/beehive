@@ -29,4 +29,3 @@ pub(super) const WORKER_CONNECT_PROBE_MS: u64 = 500;
 /// bench repo. Timing-only: the probe, the connect budget, the auth
 /// floor, and the launch-failure error are unchanged.
 pub(super) const WORKER_CONNECT_BACKOFF_MS: u64 = 1;
-

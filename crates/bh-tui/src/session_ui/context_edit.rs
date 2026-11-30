@@ -39,12 +39,14 @@ impl SessionUi {
                 },
             )
             .await;
-        let dump = data.and_then(|data| {
-            Ok(serde_json::to_string_pretty(&data["context"]["messages"])?)
-        });
+        let dump =
+            data.and_then(|data| Ok(serde_json::to_string_pretty(&data["context"]["messages"])?));
         match dump {
             Ok(dump) => {
-                let text = self.context_edit_draft.take().unwrap_or_else(|| dump.clone());
+                let text = self
+                    .context_edit_draft
+                    .take()
+                    .unwrap_or_else(|| dump.clone());
                 self.context_edit_baseline = dump;
                 self.external_editor_request = Some((command, EditorTarget::Context(text)));
             }
@@ -83,7 +85,9 @@ impl SessionUi {
             return;
         }
         let applied = match serde_json::from_str::<Vec<Value>>(&text) {
-            Err(error) => Err(anyhow::anyhow!("The context is not a JSON array of messages: {error}")),
+            Err(error) => Err(anyhow::anyhow!(
+                "The context is not a JSON array of messages: {error}"
+            )),
             Ok(messages) => {
                 self.bounded_request(
                     Duration::from_millis(UI_REQUEST_TIMEOUT_MS),

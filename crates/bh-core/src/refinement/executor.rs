@@ -7,8 +7,8 @@ use super::planner::{
     REFINEMENT_MAX_OUTPUT_TOKENS, REFINEMENT_SYSTEM_PROMPT,
 };
 use super::{
-    infer_refinement_result_scope, HarnessScope, HarnessState,
-    RefinementKind, RefinementResult, REFINEMENT_KINDS,
+    infer_refinement_result_scope, HarnessScope, HarnessState, RefinementKind, RefinementResult,
+    REFINEMENT_KINDS,
 };
 use bh_types::ai::{AssistantMessage, StopReason};
 use bh_types::session::AgentMessage;

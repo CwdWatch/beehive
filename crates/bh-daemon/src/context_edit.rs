@@ -40,7 +40,10 @@ fn with_defaults(raw: &Value, model: Option<&Value>, now: u64) -> Value {
             // Without a resolved model the fields stay empty, which providers treat as a message
             // from another model (no provider-specific replay).
             for (field, key) in [("api", "api"), ("provider", "provider"), ("model", "id")] {
-                let value = model.and_then(|model| model.get(key)).cloned().unwrap_or(json!(""));
+                let value = model
+                    .and_then(|model| model.get(key))
+                    .cloned()
+                    .unwrap_or(json!(""));
                 fields.entry(field).or_insert(value);
             }
             fields.entry("usage").or_insert_with(|| {
@@ -53,9 +56,11 @@ fn with_defaults(raw: &Value, model: Option<&Value>, now: u64) -> Value {
                 .get("content")
                 .and_then(Value::as_array)
                 .is_some_and(|blocks| blocks.iter().any(|block| block["type"] == "toolCall"));
-            fields
-                .entry("stopReason")
-                .or_insert(json!(if calls_tools { "toolUse" } else { "stop" }));
+            fields.entry("stopReason").or_insert(json!(if calls_tools {
+                "toolUse"
+            } else {
+                "stop"
+            }));
         }
         Some("toolResult") => {
             fields.entry("isError").or_insert(json!(false));
@@ -73,7 +78,12 @@ impl Worker {
             return response;
         }
         let Some(raw_messages) = payload["messages"].as_array() else {
-            return response_failure(None, COMMAND, "messages must be a JSON array of messages", None);
+            return response_failure(
+                None,
+                COMMAND,
+                "messages must be a JSON array of messages",
+                None,
+            );
         };
         let model = self.engine.model_metadata();
         let now = crate::util::now_ms();
@@ -105,8 +115,10 @@ impl Worker {
             let Some(store) = core.store.as_mut() else {
                 return response_failure(None, COMMAND, "Session is still initializing", None);
             };
-            let current =
-                bh_core::session::build_session_context(&store.branch_file_entries(), store.leaf_id());
+            let current = bh_core::session::build_session_context(
+                &store.branch_file_entries(),
+                store.leaf_id(),
+            );
             if current.messages == messages {
                 return response_success(None, COMMAND, Some(json!({ "changed": false })));
             }

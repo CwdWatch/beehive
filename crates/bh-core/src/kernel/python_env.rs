@@ -89,7 +89,6 @@ fn account_home() -> Option<PathBuf> {
         .map(|user| user.dir)
 }
 
-
 fn safe_home_uv_with_home(
     path: &Path,
     project: Option<&Path>,
@@ -154,11 +153,7 @@ pub(crate) fn sanitize_python_env(env: &mut HashMap<OsString, OsString>) {
         // lowercase name is a separate variable that Python ignores.
         let keys: Vec<_> = env
             .keys()
-            .filter(|key| {
-                {
-                    key.as_os_str() == OsStr::new(name)
-                }
-            })
+            .filter(|key| key.as_os_str() == OsStr::new(name))
             .cloned()
             .collect();
         for key in keys {
@@ -190,19 +185,11 @@ pub(crate) fn sanitize_uv_path(env: &mut HashMap<OsString, OsString>, project: O
         "VIRTUAL_ENV",
         "CONDA_PREFIX",
     ] {
-        env.retain(|key, _| {
-            {
-                key.as_os_str() != OsStr::new(name)
-            }
-        });
+        env.retain(|key, _| key.as_os_str() != OsStr::new(name));
     }
     let keys: Vec<_> = env
         .keys()
-        .filter(|key| {
-            {
-                key.as_os_str() == OsStr::new("PATH")
-            }
-        })
+        .filter(|key| key.as_os_str() == OsStr::new("PATH"))
         .cloned()
         .collect();
     let entries: Vec<_> = keys

@@ -9,7 +9,11 @@ use crate::worker::Worker;
 
 impl Worker {
     pub(crate) fn model_selection_policy(&self) -> DaemonAllowlist {
-        self.agent_engine.as_ref().map_or(DaemonAllowlist::Unrestricted, |engine| engine.model_selection_policy())
+        self.agent_engine
+            .as_ref()
+            .map_or(DaemonAllowlist::Unrestricted, |engine| {
+                engine.model_selection_policy()
+            })
     }
 
     /// `get_model_catalog`: the picker loads this response off the UI thread.

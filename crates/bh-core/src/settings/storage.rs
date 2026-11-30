@@ -208,8 +208,6 @@ fn stat_identity(metadata: &fs::Metadata) -> Option<FileIdentity> {
     })
 }
 
-
-
 /// One validated document read held in the process-wide read-through cache.
 struct CachedRead {
     identity: FileIdentity,

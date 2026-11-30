@@ -879,8 +879,14 @@ fn admit_inbox_notice_with_policy(
                     let lanes = queue_lanes(&core_guard);
                     let _ = journal.record_queue_checkpoint(
                         &core_guard.active_session_id,
-                        core_guard.store.as_ref().map_or("", |store| store.session_id()),
-                        core_guard.store.as_ref().and_then(|store| store.path.to_str()),
+                        core_guard
+                            .store
+                            .as_ref()
+                            .map_or("", |store| store.session_id()),
+                        core_guard
+                            .store
+                            .as_ref()
+                            .and_then(|store| store.path.to_str()),
                         true,
                         "queue_mutated",
                         &lanes.steering,
@@ -1062,9 +1068,9 @@ pub(crate) fn refresh_inbox_wake_rows_locked(
     }
     let mut changed = false;
     if batch.is_empty()
-        || batch.iter().all(|message| {
-            message.priority() == bh_core::session_engine::inbox::InboxPriority::Low
-        })
+        || batch
+            .iter()
+            .all(|message| message.priority() == bh_core::session_engine::inbox::InboxPriority::Low)
     {
         let before = core_guard.steering.len() + core_guard.follow_up.len();
         core_guard

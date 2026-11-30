@@ -3,8 +3,8 @@
 
 mod support;
 
-use std::os::unix::net::UnixStream;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use std::os::unix::net::UnixStream;
 
 use bh_tui::interactive::{HeadlessPlan, HeadlessStep};
 use serde_json::{json, Value};
@@ -128,13 +128,15 @@ fn run_plan(steps: Vec<HeadlessStep>) -> Vec<String> {
 
 #[test]
 fn settings_toggle_the_footer_readout() {
-    let speed_setting = || [
-        HeadlessStep::Submit("/settings".into()),
-        HeadlessStep::Key(KeyEvent::new(KeyCode::Char('3'), KeyModifiers::NONE)),
-        HeadlessStep::Paste("speed".into()),
-        HeadlessStep::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
-        HeadlessStep::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)),
-    ];
+    let speed_setting = || {
+        [
+            HeadlessStep::Submit("/settings".into()),
+            HeadlessStep::Key(KeyEvent::new(KeyCode::Char('3'), KeyModifiers::NONE)),
+            HeadlessStep::Paste("speed".into()),
+            HeadlessStep::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+            HeadlessStep::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)),
+        ]
+    };
     let mut steps = Vec::from(speed_setting());
     steps.extend([
         HeadlessStep::Submit("hello".to_string()),
@@ -172,4 +174,3 @@ fn settings_toggle_the_footer_readout() {
         "the readout is gone after disabling output speed:\n{tail}"
     );
 }
-

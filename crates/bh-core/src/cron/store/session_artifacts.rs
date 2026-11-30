@@ -6,10 +6,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use super::state::{
-    merge_fresh_jobs, read_jobs_state, with_state_locks,
-    write_jobs_state,
-};
+use super::state::{merge_fresh_jobs, read_jobs_state, with_state_locks, write_jobs_state};
 use super::{
     AgentCronDispatchRecord, AgentCronJobStore, CronJobsState, SESSION_SCHEDULED_JOBS_FILENAME,
 };

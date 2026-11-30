@@ -249,7 +249,10 @@ fn select_setting(search: &str) -> Vec<HeadlessStep> {
         HeadlessStep::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
     ];
     if search == "usage" {
-        steps.push(HeadlessStep::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)));
+        steps.push(HeadlessStep::Key(KeyEvent::new(
+            KeyCode::Esc,
+            KeyModifiers::NONE,
+        )));
     }
     steps
 }

@@ -82,32 +82,33 @@ impl ScriptedEngine {
             .and_then(Value::as_array)
             .cloned()
             .unwrap_or_default();
-        let side_question = script
-            .get("sideQuestion")
-            .map_or_default(|side_question| SideQuestionScript {
-                responses: side_question
-                    .get("responses")
-                    .and_then(Value::as_array)
-                    .cloned()
-                    .unwrap_or_default(),
-                retry: side_question.get("retry").map(|retry| ProviderRetryPolicy {
-                    enabled: retry
-                        .get("enabled")
-                        .and_then(Value::as_bool)
-                        .unwrap_or(true),
-                    max_retries: retry.get("maxRetries").and_then(Value::as_u64).unwrap_or(0)
-                        as u32,
-                    base_delay_ms: retry
-                        .get("baseDelayMs")
-                        .and_then(Value::as_u64)
-                        .unwrap_or(0),
-                    max_retry_delay_ms: retry
-                        .get("maxRetryDelayMs")
-                        .and_then(Value::as_u64)
-                        .unwrap_or(0),
-                    max_delay_ms: UNBOUNDED_BACKOFF_MS,
-                }),
-            });
+        let side_question =
+            script
+                .get("sideQuestion")
+                .map_or_default(|side_question| SideQuestionScript {
+                    responses: side_question
+                        .get("responses")
+                        .and_then(Value::as_array)
+                        .cloned()
+                        .unwrap_or_default(),
+                    retry: side_question.get("retry").map(|retry| ProviderRetryPolicy {
+                        enabled: retry
+                            .get("enabled")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(true),
+                        max_retries: retry.get("maxRetries").and_then(Value::as_u64).unwrap_or(0)
+                            as u32,
+                        base_delay_ms: retry
+                            .get("baseDelayMs")
+                            .and_then(Value::as_u64)
+                            .unwrap_or(0),
+                        max_retry_delay_ms: retry
+                            .get("maxRetryDelayMs")
+                            .and_then(Value::as_u64)
+                            .unwrap_or(0),
+                        max_delay_ms: UNBOUNDED_BACKOFF_MS,
+                    }),
+                });
         let compaction = script
             .get("compaction")
             .map_or_default(|compaction| CompactionScript {

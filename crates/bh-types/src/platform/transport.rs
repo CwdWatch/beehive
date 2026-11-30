@@ -255,14 +255,6 @@ pub fn unix_listener_definitely_closed(path: &Path) -> bool {
     }
 }
 
-
-
-
-
-
-
-
-
 /// A blocking full-duplex stream, for the CLI's one-shot command client.
 pub trait BlockingTransportStream:
     std::fmt::Debug + std::io::Read + std::io::Write + Send + Sync
@@ -303,7 +295,6 @@ pub fn connect_blocking(path: &Path) -> std::io::Result<Box<dyn BlockingTranspor
     ensure_same_user_peer(std::os::fd::AsFd::as_fd(&stream), path)?;
     Ok(Box::new(stream))
 }
-
 
 #[cfg(test)]
 mod tests {
@@ -419,4 +410,3 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
-

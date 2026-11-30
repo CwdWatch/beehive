@@ -4,8 +4,8 @@ use std::future::Future;
 use std::net::SocketAddr;
 
 use bh_web::{
-    serve, AuthMode, AuthType, FieldUpdate, FlowOutcome, FlowRequest, FlowUi, PromptInput, ProviderRow, ShareLinks,
-    WebHost, WebOptions,
+    serve, AuthMode, AuthType, FieldUpdate, FlowOutcome, FlowRequest, FlowUi, PromptInput,
+    ProviderRow, ShareLinks, WebHost, WebOptions,
 };
 use futures::{SinkExt, StreamExt};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
@@ -40,24 +40,38 @@ impl WebHost for FakeHost {
             return FlowOutcome::Error("unexpected request".into());
         };
         ui.auth_url(&format!("https://login.example/{provider}"), None);
-        let input = PromptInput { masked: true, allow_empty: false };
+        let input = PromptInput {
+            masked: true,
+            allow_empty: false,
+        };
         match ui.prompt("Paste code", input).await {
             Some(code) => FlowOutcome::Status(format!("code {code}")),
             None => FlowOutcome::Cancelled,
         }
     }
 
-    fn harness_entries(&self, session_file: Option<&str>) -> Result<Vec<serde_json::Value>, String> {
-        Ok(vec![serde_json::json!({ "scope": "local", "id": session_file })])
+    fn harness_entries(
+        &self,
+        session_file: Option<&str>,
+    ) -> Result<Vec<serde_json::Value>, String> {
+        Ok(vec![
+            serde_json::json!({ "scope": "local", "id": session_file }),
+        ])
     }
 
-    fn delete_harness_entry(&self, _: Option<&str>, entry: &serde_json::Value) -> Result<(), String> {
+    fn delete_harness_entry(
+        &self,
+        _: Option<&str>,
+        entry: &serde_json::Value,
+    ) -> Result<(), String> {
         self.deleted.lock().unwrap().push(entry.clone());
         Ok(())
     }
 
     fn child_policy(&self, session_file: &str) -> Result<serde_json::Value, String> {
-        Ok(serde_json::json!({ "sessionFile": session_file, "changes": self.child_changes.lock().unwrap().clone() }))
+        Ok(
+            serde_json::json!({ "sessionFile": session_file, "changes": self.child_changes.lock().unwrap().clone() }),
+        )
     }
 
     fn set_child_policy(
@@ -66,7 +80,10 @@ impl WebHost for FakeHost {
         models: FieldUpdate<Vec<String>>,
         effort: FieldUpdate<String>,
     ) -> Result<(), String> {
-        self.child_changes.lock().unwrap().push(serde_json::json!(format!("{models:?} {effort:?}")));
+        self.child_changes
+            .lock()
+            .unwrap()
+            .push(serde_json::json!(format!("{models:?} {effort:?}")));
         Ok(())
     }
 
@@ -78,18 +95,34 @@ impl WebHost for FakeHost {
         Ok(())
     }
 
-    fn share_gist(&self, file: &std::path::Path) -> impl Future<Output = Result<ShareLinks, String>> + Send {
-        std::future::ready(std::fs::read_to_string(file).map_err(|error| error.to_string()).map(|html| ShareLinks {
-            gist_url: format!("gist:{html}"),
-            preview_url: "preview".into(),
-        }))
+    fn share_gist(
+        &self,
+        file: &std::path::Path,
+    ) -> impl Future<Output = Result<ShareLinks, String>> + Send {
+        std::future::ready(
+            std::fs::read_to_string(file)
+                .map_err(|error| error.to_string())
+                .map(|html| ShareLinks {
+                    gist_url: format!("gist:{html}"),
+                    preview_url: "preview".into(),
+                }),
+        )
     }
 }
 
 /// An authenticated request with an optional JSON body; returns the parsed JSON body.
-async fn api(addr: SocketAddr, method: &str, path: &str, body: serde_json::Value) -> serde_json::Value {
+async fn api(
+    addr: SocketAddr,
+    method: &str,
+    path: &str,
+    body: serde_json::Value,
+) -> serde_json::Value {
     let host = format!("127.0.0.1:{}", addr.port());
-    let body = if body.is_null() { String::new() } else { body.to_string() };
+    let body = if body.is_null() {
+        String::new()
+    } else {
+        body.to_string()
+    };
     let request = format!(
         "{method} {path} HTTP/1.1\r\nHost: {host}\r\nCookie: bh_web_token={TOKEN}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
@@ -107,7 +140,13 @@ async fn api(addr: SocketAddr, method: &str, path: &str, body: serde_json::Value
 async fn events_until(addr: SocketAddr, flow: &str, count: usize) -> serde_json::Value {
     let mut seen = Vec::new();
     while seen.len() < count {
-        let batch = api(addr, "GET", &format!("{flow}?since={}", seen.len()), serde_json::Value::Null).await;
+        let batch = api(
+            addr,
+            "GET",
+            &format!("{flow}?since={}", seen.len()),
+            serde_json::Value::Null,
+        )
+        .await;
         seen.extend(batch["events"].as_array().unwrap().clone());
     }
     serde_json::Value::Array(seen)
@@ -230,7 +269,13 @@ async fn the_bridge_forwards_json_lines_both_ways_and_refuses_foreign_origins() 
 async fn a_login_flow_streams_its_url_and_prompt_and_takes_the_answer() {
     let dir = tempfile::tempdir().unwrap();
     let addr = start(dir.path().join("none.sock"), dir.path().to_path_buf()).await;
-    let started = api(addr, "POST", "/api/auth/flows", serde_json::json!({ "kind": "providerLogin", "provider": "anthropic" })).await;
+    let started = api(
+        addr,
+        "POST",
+        "/api/auth/flows",
+        serde_json::json!({ "kind": "providerLogin", "provider": "anthropic" }),
+    )
+    .await;
     let flow = format!("/api/auth/flows/{}", started["flowId"]);
 
     let seen = events_until(addr, &flow, 2).await;
@@ -242,8 +287,20 @@ async fn a_login_flow_streams_its_url_and_prompt_and_takes_the_answer() {
         ])
     );
 
-    api(addr, "POST", &format!("{flow}/answer"), serde_json::json!({ "value": "abc" })).await;
-    let done = api(addr, "GET", &format!("{flow}?since=2"), serde_json::Value::Null).await;
+    api(
+        addr,
+        "POST",
+        &format!("{flow}/answer"),
+        serde_json::json!({ "value": "abc" }),
+    )
+    .await;
+    let done = api(
+        addr,
+        "GET",
+        &format!("{flow}?since=2"),
+        serde_json::Value::Null,
+    )
+    .await;
     assert_eq!(
         done["events"],
         serde_json::json!([{ "type": "done", "outcome": { "kind": "status", "message": "code abc" } }])
@@ -254,19 +311,40 @@ async fn a_login_flow_streams_its_url_and_prompt_and_takes_the_answer() {
 async fn cancelling_a_flow_ends_it_as_cancelled() {
     let dir = tempfile::tempdir().unwrap();
     let addr = start(dir.path().join("none.sock"), dir.path().to_path_buf()).await;
-    let started = api(addr, "POST", "/api/auth/flows", serde_json::json!({ "kind": "providerLogin", "provider": "anthropic" })).await;
+    let started = api(
+        addr,
+        "POST",
+        "/api/auth/flows",
+        serde_json::json!({ "kind": "providerLogin", "provider": "anthropic" }),
+    )
+    .await;
     let flow = format!("/api/auth/flows/{}", started["flowId"]);
     events_until(addr, &flow, 2).await;
     api(addr, "DELETE", &flow, serde_json::Value::Null).await;
-    let done = api(addr, "GET", &format!("{flow}?since=2"), serde_json::Value::Null).await;
-    assert_eq!(done["events"], serde_json::json!([{ "type": "done", "outcome": { "kind": "cancelled" } }]));
+    let done = api(
+        addr,
+        "GET",
+        &format!("{flow}?since=2"),
+        serde_json::Value::Null,
+    )
+    .await;
+    assert_eq!(
+        done["events"],
+        serde_json::json!([{ "type": "done", "outcome": { "kind": "cancelled" } }])
+    );
 }
 
 #[tokio::test]
 async fn provider_rows_follow_the_requested_mode() {
     let dir = tempfile::tempdir().unwrap();
     let addr = start(dir.path().join("none.sock"), dir.path().to_path_buf()).await;
-    let rows = api(addr, "GET", "/api/auth/providers?mode=logout", serde_json::Value::Null).await;
+    let rows = api(
+        addr,
+        "GET",
+        "/api/auth/providers?mode=logout",
+        serde_json::Value::Null,
+    )
+    .await;
     assert_eq!(
         rows,
         serde_json::json!({ "providers": [{ "id": "anthropic", "name": "Logout", "authType": "oauth", "status": null, "configured": false, "available": true }] })
@@ -277,9 +355,24 @@ async fn provider_rows_follow_the_requested_mode() {
 async fn harness_entries_load_and_delete_through_the_host() {
     let dir = tempfile::tempdir().unwrap();
     let addr = start(dir.path().join("none.sock"), dir.path().to_path_buf()).await;
-    let listed = api(addr, "GET", "/api/harness?sessionFile=s.jsonl", serde_json::Value::Null).await;
-    assert_eq!(listed, serde_json::json!({ "entries": [{ "scope": "local", "id": "s.jsonl" }] }));
-    let deleted = api(addr, "DELETE", "/api/harness", serde_json::json!({ "sessionFile": "s.jsonl", "entry": { "id": "m1" } })).await;
+    let listed = api(
+        addr,
+        "GET",
+        "/api/harness?sessionFile=s.jsonl",
+        serde_json::Value::Null,
+    )
+    .await;
+    assert_eq!(
+        listed,
+        serde_json::json!({ "entries": [{ "scope": "local", "id": "s.jsonl" }] })
+    );
+    let deleted = api(
+        addr,
+        "DELETE",
+        "/api/harness",
+        serde_json::json!({ "sessionFile": "s.jsonl", "entry": { "id": "m1" } }),
+    )
+    .await;
     assert_eq!(deleted, serde_json::json!({ "ok": true }));
 }
 
@@ -291,8 +384,17 @@ async fn share_publishes_a_file_from_the_export_dir() {
     let exports = std::path::PathBuf::from(info["exportDir"].as_str().unwrap());
     std::fs::create_dir_all(&exports).unwrap();
     std::fs::write(exports.join("share.html"), "<html>").unwrap();
-    let links = api(addr, "POST", "/api/share", serde_json::json!({ "file": "share.html" })).await;
-    assert_eq!(links, serde_json::json!({ "gistUrl": "gist:<html>", "previewUrl": "preview" }));
+    let links = api(
+        addr,
+        "POST",
+        "/api/share",
+        serde_json::json!({ "file": "share.html" }),
+    )
+    .await;
+    assert_eq!(
+        links,
+        serde_json::json!({ "gistUrl": "gist:<html>", "previewUrl": "preview" })
+    );
 }
 
 #[tokio::test]
@@ -303,11 +405,26 @@ async fn groups_are_shared_with_the_tui_agents_view_directory() {
     std::fs::write(groups.join("s1"), "Work").unwrap();
     let addr = start(dir.path().join("none.sock"), dir.path().to_path_buf()).await;
 
-    assert_eq!(api(addr, "GET", "/api/groups", serde_json::Value::Null).await, serde_json::json!({ "s1": "Work" }));
-    let added = api(addr, "PUT", "/api/groups", serde_json::json!({ "sessionId": "s2", "label": " Ops " })).await;
+    assert_eq!(
+        api(addr, "GET", "/api/groups", serde_json::Value::Null).await,
+        serde_json::json!({ "s1": "Work" })
+    );
+    let added = api(
+        addr,
+        "PUT",
+        "/api/groups",
+        serde_json::json!({ "sessionId": "s2", "label": " Ops " }),
+    )
+    .await;
     assert_eq!(added, serde_json::json!({ "s1": "Work", "s2": "Ops" }));
     assert_eq!(std::fs::read_to_string(groups.join("s2")).unwrap(), "Ops");
-    let cleared = api(addr, "PUT", "/api/groups", serde_json::json!({ "sessionId": "s1", "label": "" })).await;
+    let cleared = api(
+        addr,
+        "PUT",
+        "/api/groups",
+        serde_json::json!({ "sessionId": "s1", "label": "" }),
+    )
+    .await;
     assert_eq!(cleared, serde_json::json!({ "s2": "Ops" }));
 }
 
@@ -315,8 +432,20 @@ async fn groups_are_shared_with_the_tui_agents_view_directory() {
 async fn a_child_policy_update_keeps_absent_fields_and_clears_null_ones() {
     let dir = tempfile::tempdir().unwrap();
     let addr = start(dir.path().join("none.sock"), dir.path().to_path_buf()).await;
-    api(addr, "PUT", "/api/child-policy", serde_json::json!({ "sessionFile": "/s.jsonl", "models": null })).await;
-    let policy = api(addr, "PUT", "/api/child-policy", serde_json::json!({ "sessionFile": "/s.jsonl", "effort": "high" })).await;
+    api(
+        addr,
+        "PUT",
+        "/api/child-policy",
+        serde_json::json!({ "sessionFile": "/s.jsonl", "models": null }),
+    )
+    .await;
+    let policy = api(
+        addr,
+        "PUT",
+        "/api/child-policy",
+        serde_json::json!({ "sessionFile": "/s.jsonl", "effort": "high" }),
+    )
+    .await;
     assert_eq!(
         policy,
         serde_json::json!({ "sessionFile": "/s.jsonl", "changes": ["Clear Keep", "Keep Set(\"high\")"] })

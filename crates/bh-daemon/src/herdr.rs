@@ -793,7 +793,6 @@ async fn pane_socket_acceptable(socket_target: &str) -> FenceVerdict {
     }
 }
 
-
 /// The fence's blocking decision (runs on the blocking pool): lstat the
 /// target, and accept only a socket this process's own uid owns.
 fn pane_socket_acceptable_blocking(socket_target: &str) -> bool {

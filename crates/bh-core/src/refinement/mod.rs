@@ -265,7 +265,9 @@ fn read_harness_document(path: &Path) -> anyhow::Result<Option<Map<String, Value
         .with_context(|| format!("malformed harness state at {}", path.display()))?;
     anyhow::ensure!(
         document.get("schema").is_none_or(serde_json::Value::is_u64)
-            && document.get("refinements").is_none_or(serde_json::Value::is_array),
+            && document
+                .get("refinements")
+                .is_none_or(serde_json::Value::is_array),
         "malformed harness state at {}: invalid schema or refinements",
         path.display()
     );
@@ -461,7 +463,10 @@ pub fn apply_workflow_memories(
         current.insert("title".into(), Value::String(rewrite.title));
         current.insert("content".into(), Value::String(rewrite.content));
         current.insert("path".into(), Value::String(rewrite.path));
-        current.insert("version".into(), Value::from(rewrite.version.saturating_add(1)));
+        current.insert(
+            "version".into(),
+            Value::from(rewrite.version.saturating_add(1)),
+        );
     }
     lock.ensure_owned()?;
     write_harness_state_file(&path, &document)?;
@@ -545,7 +550,9 @@ fn write_harness_state_file(state_path: &Path, state: &impl Serialize) -> anyhow
     )
 }
 
-fn lock_harness_state_file(state_path: &Path) -> std::io::Result<crate::platform::lock_dir::LockDir> {
+fn lock_harness_state_file(
+    state_path: &Path,
+) -> std::io::Result<crate::platform::lock_dir::LockDir> {
     crate::platform::lock_dir::LockDir::acquire_owned_retrying(
         state_path,
         std::time::Duration::from_secs(10),
@@ -860,8 +867,7 @@ pub fn format_refinement_notice_body(result: &RefinementResult) -> String {
             .or(result.scope)
             .unwrap_or(HarnessScope::Local);
         let title = entry.map_or(edit.id.as_str(), |entry| entry.title.as_str());
-        let content = entry
-            .map_or_default(|entry| entry.content.as_str());
+        let content = entry.map_or_default(|entry| entry.content.as_str());
         lines.push(format!(
             "- {} {} [{}] {}: {}",
             action_name(edit.action),
@@ -947,7 +953,12 @@ mod tests {
             .unwrap()
             .insert(
                 "m1".to_string(),
-                entry("m1", RefinementKind::Memory, HarnessScope::Global, "original"),
+                entry(
+                    "m1",
+                    RefinementKind::Memory,
+                    HarnessScope::Global,
+                    "original",
+                ),
             );
         save_harness_state(&harness_dir, &state).unwrap();
         let rows = read_harness_entries(&harness_dir, HarnessScope::Global).unwrap();
@@ -961,11 +972,9 @@ mod tests {
 
         delete_harness_entry_from_store(&harness_dir, &rows[0]).unwrap();
         assert!(std::fs::symlink_metadata(alias).unwrap().is_symlink());
-        assert!(
-            read_harness_entries(&harness_dir, HarnessScope::Global)
-                .unwrap()
-                .is_empty()
-        );
+        assert!(read_harness_entries(&harness_dir, HarnessScope::Global)
+            .unwrap()
+            .is_empty());
     }
 
     #[test]
@@ -987,14 +996,32 @@ mod tests {
     fn workflow_memory_rewrite_is_exact_scoped_and_recoverable() {
         let dir = tempfile::tempdir().unwrap();
         let mut state = empty_harness_state();
-        state.entries.get_mut(&RefinementKind::Memory).unwrap().insert(
-            "m1".into(),
-            entry("m1", RefinementKind::Memory, HarnessScope::Local, "old memory"),
-        );
-        state.entries.get_mut(&RefinementKind::Skill).unwrap().insert(
-            "s1".into(),
-            entry("s1", RefinementKind::Skill, HarnessScope::Local, "untouched skill"),
-        );
+        state
+            .entries
+            .get_mut(&RefinementKind::Memory)
+            .unwrap()
+            .insert(
+                "m1".into(),
+                entry(
+                    "m1",
+                    RefinementKind::Memory,
+                    HarnessScope::Local,
+                    "old memory",
+                ),
+            );
+        state
+            .entries
+            .get_mut(&RefinementKind::Skill)
+            .unwrap()
+            .insert(
+                "s1".into(),
+                entry(
+                    "s1",
+                    RefinementKind::Skill,
+                    HarnessScope::Local,
+                    "untouched skill",
+                ),
+            );
         let path = save_harness_state(dir.path(), &state).unwrap();
         let global_dir = tempfile::tempdir().unwrap();
         let mut global_state = empty_harness_state();

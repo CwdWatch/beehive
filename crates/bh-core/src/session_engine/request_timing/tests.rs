@@ -468,7 +468,10 @@ async fn a_cloned_stream_seam_never_steals_the_parent_correlation() {
             })
         }),
     );
-    let parent_messages = convert(vec![AgentMessage::user("hello")]).await.unwrap().messages;
+    let parent_messages = convert(vec![AgentMessage::user("hello")])
+        .await
+        .unwrap()
+        .messages;
 
     // The side question: its own (never-marked) context through the
     // same wrapped stream seam.

@@ -269,7 +269,6 @@ impl LockDir {
         result
     }
 
-
     /// Decide the fate of an incumbent at `path`. Returns only when the
     /// incumbent was removed (or vanished) and acquisition may be retried;
     /// surfaces `WouldBlock` while a live or not-yet-stale lock holds it.

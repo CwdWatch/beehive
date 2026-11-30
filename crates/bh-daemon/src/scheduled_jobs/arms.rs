@@ -147,12 +147,7 @@ impl Worker {
                 );
             }
             Err(error) => {
-                return response_failure(
-                    None,
-                    "heartbeat_manage",
-                    &error.to_string(),
-                    None,
-                );
+                return response_failure(None, "heartbeat_manage", &error.to_string(), None);
             }
         };
         let action = payload.get("action").and_then(Value::as_str);
@@ -281,7 +276,11 @@ impl Worker {
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             self.bind_store_artifact(&core);
         }
-        let heartbeats: Vec<_> = self.scheduled.store().session_heartbeats(&active_session_id).collect();
+        let heartbeats: Vec<_> = self
+            .scheduled
+            .store()
+            .session_heartbeats(&active_session_id)
+            .collect();
         let heartbeat = heartbeats.iter().max_by_key(|job| &job.updated_at);
         response_success(
             None,
@@ -318,26 +317,26 @@ impl Worker {
                     )
                 }
             };
-                CreateAgentCronJobInput {
-                    active_session_id: core.active_session_id.clone(),
-                    session_id: store.session_id().to_string(),
-                    session_file: store.path.to_string_lossy().to_string(),
-                    cwd: core.cwd.clone(),
-                    runtime_kind: Some(core.runtime_kind.clone()),
-                    delivery_mode,
-                    schedule_text: normalize_heartbeat_schedule(Some(
-                        payload
-                            .get("schedule")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default(),
-                    )),
-                    prompt: payload
-                        .get("prompt")
+            CreateAgentCronJobInput {
+                active_session_id: core.active_session_id.clone(),
+                session_id: store.session_id().to_string(),
+                session_file: store.path.to_string_lossy().to_string(),
+                cwd: core.cwd.clone(),
+                runtime_kind: Some(core.runtime_kind.clone()),
+                delivery_mode,
+                schedule_text: normalize_heartbeat_schedule(Some(
+                    payload
+                        .get("schedule")
                         .and_then(Value::as_str)
-                        .unwrap_or_default()
-                        .to_string(),
-                    ..Default::default()
-                }
+                        .unwrap_or_default(),
+                )),
+                prompt: payload
+                    .get("prompt")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string(),
+                ..Default::default()
+            }
         };
         match self.scheduled.store().create_heartbeat(&input) {
             Ok(job) => {

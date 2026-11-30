@@ -819,9 +819,8 @@ impl RlmSpawnLedger {
                         on_stack.remove(&current);
                         continue;
                     }
-                    let pending: Vec<String> = children_by_parent
-                        .get(&current)
-                        .map_or_default(|children| {
+                    let pending: Vec<String> =
+                        children_by_parent.get(&current).map_or_default(|children| {
                             children
                                 .iter()
                                 .filter(|path| {

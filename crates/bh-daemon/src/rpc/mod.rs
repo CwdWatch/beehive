@@ -110,7 +110,6 @@ fn exit_with(code: i32) -> ! {
     std::process::exit(code);
 }
 
-
 /// The async entry: serve the RPC stdio mode until stdin closes or a
 /// signal exits. Returns the process exit code.
 ///

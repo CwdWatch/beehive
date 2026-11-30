@@ -712,7 +712,10 @@ impl Supervisor {
         let fail = |message: &str| {
             (
                 vec![response_line(&response_failure(
-                    Some(command_id), type_name, message, None,
+                    Some(command_id),
+                    type_name,
+                    message,
+                    None,
                 ))],
                 false,
             )
@@ -842,8 +845,14 @@ impl ContextHealthQuery {
         // Inclusive OR: a long-running session can qualify even after releasing
         // every tool result. An unknown measurement cannot qualify on that axis.
         if (self.min_tool_percent.is_some() || self.min_active_seconds.is_some())
-            && !self.min_tool_percent.zip(percent).is_some_and(|(min, p)| p >= min)
-            && self.min_active_seconds.zip(seconds).is_none_or(|(min, s)| s < min)
+            && !self
+                .min_tool_percent
+                .zip(percent)
+                .is_some_and(|(min, p)| p >= min)
+            && self
+                .min_active_seconds
+                .zip(seconds)
+                .is_none_or(|(min, s)| s < min)
         {
             return None;
         }
@@ -1285,14 +1294,17 @@ mod context_health_tests {
                 "activeMsSinceCompaction": 10_799_500, "accruingAsOfMs": 9_500, "compactionEpoch": "cut"
             }
         });
-        assert_eq!(query.project(&row), Some(json!({
-            "activeSessionId": "target", "sessionId": "durable", "sessionName": "other",
-            "parentActiveSessionId": "another-parent", "relationship": null,
-            "isStreaming": true, "isCompacting": false,
-            "toolOutputTokens": 2_999, "contextWindow": 10_000, "toolOutputPercent": 29.99,
-            "toolResultsSinceRelease": 12, "lastReleaseKind": "all",
-            "activeSecondsSinceCompaction": 10_800, "compactionEpoch": "cut"
-        })));
+        assert_eq!(
+            query.project(&row),
+            Some(json!({
+                "activeSessionId": "target", "sessionId": "durable", "sessionName": "other",
+                "parentActiveSessionId": "another-parent", "relationship": null,
+                "isStreaming": true, "isCompacting": false,
+                "toolOutputTokens": 2_999, "contextWindow": 10_000, "toolOutputPercent": 29.99,
+                "toolResultsSinceRelease": 12, "lastReleaseKind": "all",
+                "activeSecondsSinceCompaction": 10_800, "compactionEpoch": "cut"
+            }))
+        );
         // No ticking when settled; the independent tool threshold still qualifies exactly at 30%.
         row["contextHealth"]["accruingAsOfMs"] = Value::Null;
         assert_eq!(query.project(&row), None);

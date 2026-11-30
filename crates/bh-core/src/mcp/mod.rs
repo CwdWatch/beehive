@@ -1192,7 +1192,8 @@ mod tests {
         let manager = manager_with(Some(override_servers));
         assert!(!manager
             .get_enabled_persistent_generic_servers()
-            .iter().any(|i| i == "linear"));
+            .iter()
+            .any(|i| i == "linear"));
     }
 
     #[test]

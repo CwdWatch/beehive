@@ -14,14 +14,15 @@ use crate::cron::{
 };
 
 impl AgentCronJobStore {
-    pub fn session_heartbeats<'a>(&self, active_session_id: &'a str) -> impl Iterator<Item = AgentCronJob> + 'a {
-        self.read_jobs()
-            .into_iter()
-            .filter(move |job| {
-                job.active_session_id == active_session_id
-                    && job.source.as_deref() == Some("heartbeat")
-                    && matches!(job.status, JobStatus::Active | JobStatus::Paused)
-            })
+    pub fn session_heartbeats<'a>(
+        &self,
+        active_session_id: &'a str,
+    ) -> impl Iterator<Item = AgentCronJob> + 'a {
+        self.read_jobs().into_iter().filter(move |job| {
+            job.active_session_id == active_session_id
+                && job.source.as_deref() == Some("heartbeat")
+                && matches!(job.status, JobStatus::Active | JobStatus::Paused)
+        })
     }
 
     pub fn get_heartbeat(&self, active_session_id: &str) -> Option<AgentCronJob> {
@@ -32,7 +33,10 @@ impl AgentCronJobStore {
     fn single_heartbeat(&self, session: &str) -> anyhow::Result<Option<AgentCronJob>> {
         let mut jobs = self.session_heartbeats(session);
         let first = jobs.next();
-        anyhow::ensure!(jobs.next().is_none(), "Multiple heartbeats: select one in /heartbeats.");
+        anyhow::ensure!(
+            jobs.next().is_none(),
+            "Multiple heartbeats: select one in /heartbeats."
+        );
         Ok(first)
     }
 
@@ -440,7 +444,15 @@ mod tests {
         let first = jobs.iter().find(|job| job.id == heartbeat.id).unwrap();
         assert_eq!(first, &resumed);
         assert!(store.clear_heartbeat("live-1", now + 4).is_err());
-        let cleared = store.manage_heartbeat("live-1", &second.id, HeartbeatManagementAction::Stop, now + 4).unwrap().unwrap();
+        let cleared = store
+            .manage_heartbeat(
+                "live-1",
+                &second.id,
+                HeartbeatManagementAction::Stop,
+                now + 4,
+            )
+            .unwrap()
+            .unwrap();
         assert_eq!(cleared.status, JobStatus::Cancelled);
         assert_eq!(store.get_heartbeat("live-1"), Some(resumed));
         assert!(store

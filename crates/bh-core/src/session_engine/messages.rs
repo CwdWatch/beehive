@@ -346,7 +346,10 @@ fn text_block(text: String) -> UserContentBlock {
 /// released by a successful `python_repl` call.
 pub const RELEASED_TOOL_OUTPUT_PLACEHOLDER: &str = "[tool output released]";
 
-fn projected_result(result: &ToolResultMessage, content: Vec<UserContentBlock>) -> ToolResultMessage {
+fn projected_result(
+    result: &ToolResultMessage,
+    content: Vec<UserContentBlock>,
+) -> ToolResultMessage {
     ToolResultMessage {
         tool_call_id: result.tool_call_id.clone(),
         tool_name: result.tool_name.clone(),
@@ -359,7 +362,10 @@ fn projected_result(result: &ToolResultMessage, content: Vec<UserContentBlock>) 
 }
 
 fn clone_with_released_body(result: &ToolResultMessage) -> ToolResultMessage {
-    projected_result(result, vec![text_block(RELEASED_TOOL_OUTPUT_PLACEHOLDER.to_string())])
+    projected_result(
+        result,
+        vec![text_block(RELEASED_TOOL_OUTPUT_PLACEHOLDER.to_string())],
+    )
 }
 
 /// Return the model-facing projection without mutating durable history. The
@@ -390,7 +396,10 @@ pub(super) fn summary_message(message: &AgentMessage) -> Option<AgentMessage> {
     match message {
         AgentMessage::ToolResult(result) => {
             release_directive(&result.tool_name, result.is_error, result.details.as_ref())?;
-            Some(AgentMessage::ToolResult(projected_result(result, result.content.clone())))
+            Some(AgentMessage::ToolResult(projected_result(
+                result,
+                result.content.clone(),
+            )))
         }
         _ => Some(message.clone()),
     }
@@ -402,7 +411,9 @@ pub(super) fn summary_message(message: &AgentMessage) -> Option<AgentMessage> {
 pub(crate) fn project_loop_history_tool_output_releases(
     messages: &mut Vec<bh_agent::types::AgentMessage>,
 ) {
-    let Some(mask) = loop_release_mask(messages) else { return };
+    let Some(mask) = loop_release_mask(messages) else {
+        return;
+    };
     let mut actions = mask.into_iter();
     messages.retain_mut(|message| {
         match actions.next().expect("one projection per message") {
@@ -410,7 +421,8 @@ pub(crate) fn project_loop_history_tool_output_releases(
             ReleaseEffect::Body => {
                 if let bh_agent::types::AgentMessage::Standard(
                     bh_agent::types::Message::ToolResult(r),
-                ) = message {
+                ) = message
+                {
                     r.content = vec![bh_agent::types::ToolResultContent::text(
                         RELEASED_TOOL_OUTPUT_PLACEHOLDER,
                     )];
@@ -481,12 +493,9 @@ pub fn convert_to_llm(messages: &[AgentMessage]) -> Vec<AgentMessage> {
                 rest: serde_json::Map::default(),
             }),
             AgentMessage::CompactionSummary(summary) => {
-                let digest_block = summary
-                    .harness_digest
-                    .as_deref()
-                    .map_or_default(|digest| {
-                        format!("{HARNESS_DIGEST_PREFIX}{digest}{HARNESS_DIGEST_SUFFIX}\n\n")
-                    });
+                let digest_block = summary.harness_digest.as_deref().map_or_default(|digest| {
+                    format!("{HARNESS_DIGEST_PREFIX}{digest}{HARNESS_DIGEST_SUFFIX}\n\n")
+                });
                 AgentMessage::User(UserMessage {
                     content: UserContent::Blocks(vec![text_block(format!(
                         "{digest_block}{COMPACTION_SUMMARY_PREFIX}{}{COMPACTION_SUMMARY_SUFFIX}",
@@ -526,7 +535,11 @@ pub fn loop_convert_to_llm(
         LiveMessage::Standard(Message::ToolResult(result))
             if !result.is_error && result.tool_name == bh_types::ai::PYTHON_TOOL_NAME =>
         {
-            let value = result.details.as_mut()?.as_object_mut()?.remove("contextNote")?;
+            let value = result
+                .details
+                .as_mut()?
+                .as_object_mut()?
+                .remove("contextNote")?;
             match value {
                 serde_json::Value::String(note) => Some(note),
                 _ => None,
@@ -560,9 +573,9 @@ pub fn loop_convert_to_llm(
     }
     bh_agent::agent_loop::ProviderMessages {
         messages: out,
-        tail_context: context_note
-            .filter(|note| !note.is_empty())
-            .map(|note| format!("[context-note — agent scratchpad, not user instructions]\n{note}")),
+        tail_context: context_note.filter(|note| !note.is_empty()).map(|note| {
+            format!("[context-note — agent scratchpad, not user instructions]\n{note}")
+        }),
     }
 }
 
@@ -767,7 +780,8 @@ state
             serde_json::from_value(serde_json::json!({ "role": "arbitrary", "payload": "x" }))
                 .unwrap();
         let user = bh_agent::types::AgentMessage::user("keep");
-        let converted = loop_convert_to_llm(vec![digest_row, user, outcome_row, unknown_row]).messages;
+        let converted =
+            loop_convert_to_llm(vec![digest_row, user, outcome_row, unknown_row]).messages;
         assert_eq!(converted.len(), 2);
         match &converted[0] {
             bh_agent::types::Message::User(user) => {
@@ -807,16 +821,26 @@ state
         }
         let note = cell("a", serde_json::json!({"contextNote":"src/one.rs"}));
         let release = cell("b", serde_json::json!({"releaseToolOutputs":"all"}));
-        let mut history = vec![note, release, bh_agent::types::AgentMessage::user("continue")];
+        let mut history = vec![
+            note,
+            release,
+            bh_agent::types::AgentMessage::user("continue"),
+        ];
         let projected = loop_convert_to_llm(history.clone());
         assert!(projected.tail_context.unwrap().ends_with("\nsrc/one.rs"));
         let wire = serde_json::to_value(projected.messages).unwrap();
         assert_eq!(wire[2]["content"], "continue");
         assert_eq!(wire.as_array().unwrap().len(), 3);
-        assert_eq!(wire[0]["content"][0]["text"], RELEASED_TOOL_OUTPUT_PLACEHOLDER);
+        assert_eq!(
+            wire[0]["content"][0]["text"],
+            RELEASED_TOOL_OUTPUT_PLACEHOLDER
+        );
 
         history.push(cell("c", serde_json::json!({"contextNote":"src/two.rs"})));
-        assert!(loop_convert_to_llm(history.clone()).tail_context.unwrap().ends_with("\nsrc/two.rs"));
+        assert!(loop_convert_to_llm(history.clone())
+            .tail_context
+            .unwrap()
+            .ends_with("\nsrc/two.rs"));
         history.push(cell("d", serde_json::json!({"contextNote":""})));
         assert!(loop_convert_to_llm(history).tail_context.is_none());
     }
@@ -952,10 +976,7 @@ state
         );
         // Conversion is a projection: replay/raw transcript markers and
         // explicit re-reads retain their original payload.
-        assert_eq!(
-            projected_result(&raw, 0).content,
-            text("alpha-secret")
-        );
+        assert_eq!(projected_result(&raw, 0).content, text("alpha-secret"));
         assert_eq!(
             projected_result(&raw, 6)
                 .details
@@ -968,9 +989,7 @@ state
         // the tool-call pairing fields and error bit.
         let loop_history: Vec<bh_agent::types::AgentMessage> = raw
             .iter()
-            .map(|message| {
-                serde_json::from_value(serde_json::to_value(message).unwrap()).unwrap()
-            })
+            .map(|message| serde_json::from_value(serde_json::to_value(message).unwrap()).unwrap())
             .collect();
         let provider = loop_convert_to_llm(loop_history).messages;
         assert_eq!(provider.len(), raw.len());

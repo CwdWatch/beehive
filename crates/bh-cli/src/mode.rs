@@ -46,7 +46,6 @@ impl AppMode {
             AppMode::Daemon => "daemon",
         }
     }
-
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

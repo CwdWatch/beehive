@@ -528,7 +528,6 @@ fn is_unix_socket_file(path: &Path) -> bool {
     std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_socket())
 }
 
-
 /// The pids the reap must never touch: the live-worker descriptors this
 /// SOCKET identity owns. The descriptor directories are keyed by the RAW
 /// spelling each daemon started with, so every spelling directory is read.

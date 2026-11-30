@@ -723,8 +723,7 @@ fn saved_session_rows_publish_deleted_descendant_usage() {
             }
         })
     );
-    info
-        .deleted_descendant_usage
+    info.deleted_descendant_usage
         .as_mut()
         .expect("the deleted summary")
         .cost_breakdown = None;
@@ -1246,9 +1245,7 @@ async fn adoption_settles_then_seeds_the_roster_once() {
 
     // Adoption adopts nothing (the descriptor dir is empty) and hands
     // back the boot seed task; the seed publishes the anchored family.
-    supervisor
-        .adopt_persisted_workers()
-        .await;
+    supervisor.adopt_persisted_workers().await;
     crate::supervisor_roster_seed::tests::drain_pending_seeds_for_tests(&supervisor).await;
     let row = supervisor
         .roster

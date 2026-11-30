@@ -14,7 +14,6 @@ fn opener(url: &str) -> (&'static str, Vec<String>) {
     ("xdg-open", vec![url.to_string()])
 }
 
-
 /// Open `url` in the user's browser. Fire-and-forget like the TS dialog:
 /// the caller also shows the URL itself, so a failed launch never fails
 /// the login.
@@ -39,5 +38,4 @@ mod tests {
         assert!(!args.is_empty());
         assert!(args.iter().any(|arg| arg.contains("example.com")));
     }
-
 }

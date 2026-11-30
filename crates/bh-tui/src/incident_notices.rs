@@ -395,7 +395,6 @@ fn file_identity(stats: &std::fs::Metadata) -> Option<String> {
     Some(format!("{}:{}", stats.dev(), stats.ino()))
 }
 
-
 /// Keep windowed entries in stable time order across polls: new entries
 /// append, older-than-window drops, only the newest
 /// [`INCIDENT_NOTICE_MAX_WINDOW_ENTRIES`] survive.

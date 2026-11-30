@@ -1045,22 +1045,20 @@ async fn run_interactive_surface(
                                     .stop()
                                 });
                                 let outcome = match stopped {
-                                    Ok(()) => {
-                                        match &target {
-                                            crate::external_editor::EditorTarget::PromptDraft => {
-                                                crate::external_editor::edit(
-                                                    &command,
-                                                    &view.editor.get_expanded_text(),
-                                                    "md",
-                                                )
-                                                .await
-                                            }
-                                            crate::external_editor::EditorTarget::Context(text) => {
-                                                crate::external_editor::edit(&command, text, "json")
-                                                    .await
-                                            }
+                                    Ok(()) => match &target {
+                                        crate::external_editor::EditorTarget::PromptDraft => {
+                                            crate::external_editor::edit(
+                                                &command,
+                                                &view.editor.get_expanded_text(),
+                                                "md",
+                                            )
+                                            .await
                                         }
-                                    }
+                                        crate::external_editor::EditorTarget::Context(text) => {
+                                            crate::external_editor::edit(&command, text, "json")
+                                                .await
+                                        }
+                                    },
                                     Err(error) => Err(error),
                                 };
                                 // SIGINT is back to default before the surface takes over.
@@ -1080,7 +1078,9 @@ async fn run_interactive_surface(
                                         session.apply_external_editor_outcome(outcome, &mut view);
                                     }
                                     crate::external_editor::EditorTarget::Context(_) => {
-                                        session.apply_context_edit_outcome(outcome, &mut view).await;
+                                        session
+                                            .apply_context_edit_outcome(outcome, &mut view)
+                                            .await;
                                     }
                                 }
                             }

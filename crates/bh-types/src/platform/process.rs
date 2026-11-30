@@ -81,8 +81,6 @@ fn ps_process_start_id(pid: u32) -> Option<String> {
     (written > 0).then(|| format!("ps:{lstart}"))
 }
 
-
-
 /// The executable a live pid runs, best-effort (`None` when the platform cannot answer). Names the
 /// lease holder in the session-hold refusal; an unresolvable holder stays anonymous, never a guess.
 #[cfg(target_os = "linux")]
@@ -132,8 +130,6 @@ pub fn process_executable_path(pid: u32) -> Option<std::path::PathBuf> {
 pub fn process_executable_path(_pid: u32) -> Option<std::path::PathBuf> {
     None
 }
-
-
 
 // Suspend-to-background signal control. Lives here because bh-tui depends on bh-types alone.
 
@@ -195,9 +191,6 @@ pub fn restore_default_sigint() -> anyhow::Result<()> {
     }
     Ok(())
 }
-
-
-
 
 /// TS `processIdExists`: `kill(pid, 0)` checks existence only. ESRCH and a
 /// pid beyond `pid_t`'s range (which must not wrap into kill's negative
@@ -269,8 +262,6 @@ pub fn is_process_alive(pid: u32) -> anyhow::Result<bool> {
     Ok(!zombie)
 }
 
-
-
 /// XNU's process record (`struct kinfo_proc`, <sys/sysctl.h>), which the
 /// libc crate does not bind: the leading `kp_proc` (`struct extern_proc`,
 /// <sys/proc.h>) fields the probes read, padded to the full record. 648
@@ -328,8 +319,6 @@ mod darwin {
         Ok((length != 0).then_some(info))
     }
 }
-
-
 
 /// Both probe families are reachable on Linux: a pid without a /proc entry
 /// takes the kill(0) fallback.

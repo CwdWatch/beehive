@@ -22,15 +22,26 @@ impl SessionUi {
         let active_session_id = self.active_session_id.clone();
         let command = match parse_heartbeat_command(text) {
             Ok(Heartbeat::Status) => DaemonCommand::HeartbeatGet {
-                id: None, active_session_id, rest: Map::new(),
+                id: None,
+                active_session_id,
+                rest: Map::new(),
             },
-            Ok(Heartbeat::Set { schedule, instruction, delivery_mode }) => DaemonCommand::HeartbeatSet {
-                id: None, active_session_id, schedule, prompt: instruction,
+            Ok(Heartbeat::Set {
+                schedule,
+                instruction,
+                delivery_mode,
+            }) => DaemonCommand::HeartbeatSet {
+                id: None,
+                active_session_id,
+                schedule,
+                prompt: instruction,
                 delivery_mode: delivery_mode.map(|mode| serde_json::json!(mode)),
-                promote_owned_session: None, rest: Map::new(),
+                promote_owned_session: None,
+                rest: Map::new(),
             },
             Ok(action) => DaemonCommand::HeartbeatUpdate {
-                id: None, active_session_id,
+                id: None,
+                active_session_id,
                 action: Value::from(match action {
                     Heartbeat::Pause => "pause",
                     Heartbeat::Resume => "resume",
@@ -45,17 +56,33 @@ impl SessionUi {
                 return;
             }
         };
-        match self.bounded_request(Duration::from_millis(UI_REQUEST_TIMEOUT_MS), command).await {
+        match self
+            .bounded_request(Duration::from_millis(UI_REQUEST_TIMEOUT_MS), command)
+            .await
+        {
             Ok(data) => {
-                if data["heartbeats"].as_array().is_some_and(|jobs| jobs.len() > 1) {
+                if data["heartbeats"]
+                    .as_array()
+                    .is_some_and(|jobs| jobs.len() > 1)
+                {
                     self.open_heartbeats_view(view);
                     return;
                 }
-                let status = data.get("heartbeat").and_then(crate::heartbeats_picker::parse_heartbeat_job)
-                    .map_or_else(|| "No heartbeat set for this session.".to_owned(), |job| {
-                        format!("Heartbeat {} · {} · {} · {}", job.status, job.schedule_expression,
-                            job.delivery_mode.as_deref().unwrap_or("steer"), job.prompt)
-                    });
+                let status = data
+                    .get("heartbeat")
+                    .and_then(crate::heartbeats_picker::parse_heartbeat_job)
+                    .map_or_else(
+                        || "No heartbeat set for this session.".to_owned(),
+                        |job| {
+                            format!(
+                                "Heartbeat {} · {} · {} · {}",
+                                job.status,
+                                job.schedule_expression,
+                                job.delivery_mode.as_deref().unwrap_or("steer"),
+                                job.prompt
+                            )
+                        },
+                    );
                 self.note(&status, view);
                 self.spawn_heartbeat_refresh();
             }
@@ -113,8 +140,15 @@ impl SessionUi {
         view: &mut AgentView,
     ) {
         if matches!(action, HeartbeatAction::Edit(_))
-            && !self.client.hello().get("serverCapabilities").and_then(Value::as_array)
-                .is_some_and(|caps| caps.iter().any(|cap| cap.as_str() == Some("heartbeat_edit")))
+            && !self
+                .client
+                .hello()
+                .get("serverCapabilities")
+                .and_then(Value::as_array)
+                .is_some_and(|caps| {
+                    caps.iter()
+                        .any(|cap| cap.as_str() == Some("heartbeat_edit"))
+                })
         {
             if let Some(picker) = view.heartbeats_picker.as_mut() {
                 picker.set_action_error(
@@ -126,12 +160,15 @@ impl SessionUi {
         }
         let mut rest = Map::default();
         if let HeartbeatAction::Edit(edit) = &action {
-            rest.insert("edit".into(), serde_json::json!({
-                "schedule": edit.schedule,
-                "prompt": edit.prompt,
-                "label": edit.label,
-                "deliveryMode": edit.delivery_mode,
-            }));
+            rest.insert(
+                "edit".into(),
+                serde_json::json!({
+                    "schedule": edit.schedule,
+                    "prompt": edit.prompt,
+                    "label": edit.label,
+                    "deliveryMode": edit.delivery_mode,
+                }),
+            );
         }
         let stopped = action == HeartbeatAction::Stop;
         let request = DaemonCommand::HeartbeatManage {

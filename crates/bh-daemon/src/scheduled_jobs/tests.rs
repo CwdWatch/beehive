@@ -267,7 +267,10 @@ async fn a_heartbeat_fire_keeps_the_abort_suspension() {
         if core.lock().unwrap().steering.pop_front().is_some() {
             break;
         }
-        assert!(std::time::Instant::now() < park_deadline, "the fire never parked");
+        assert!(
+            std::time::Instant::now() < park_deadline,
+            "the fire never parked"
+        );
         tokio::time::sleep(std::time::Duration::from_millis(5)).await;
     }
     run.await.unwrap().expect("run_job");

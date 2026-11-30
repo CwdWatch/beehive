@@ -63,7 +63,10 @@ pub(crate) async fn delete_harness<H: WebHost>(
     Json(body): Json<DeleteHarness>,
 ) -> ApiResult<Json<Value>> {
     host.host
-        .delete_harness_entry(body.session_file.as_deref().and_then(session_file), &body.entry)
+        .delete_harness_entry(
+            body.session_file.as_deref().and_then(session_file),
+            &body.entry,
+        )
         .map_err(|error| (StatusCode::CONFLICT, error))?;
     Ok(Json(json!({ "ok": true })))
 }
@@ -121,7 +124,9 @@ fn present<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<V
     Value::deserialize(deserializer).map(Some)
 }
 
-fn field<T: serde::de::DeserializeOwned>(value: Option<Value>) -> Result<FieldUpdate<T>, (StatusCode, String)> {
+fn field<T: serde::de::DeserializeOwned>(
+    value: Option<Value>,
+) -> Result<FieldUpdate<T>, (StatusCode, String)> {
     match value {
         None => Ok(FieldUpdate::Keep),
         Some(Value::Null) => Ok(FieldUpdate::Clear),
@@ -136,7 +141,11 @@ pub(crate) async fn set_child_policy<H: WebHost>(
     Json(update): Json<ChildPolicyUpdate>,
 ) -> ApiResult<Json<Value>> {
     host.host
-        .set_child_policy(&update.session_file, field(update.models)?, field(update.effort)?)
+        .set_child_policy(
+            &update.session_file,
+            field(update.models)?,
+            field(update.effort)?,
+        )
         .map_err(|error| (StatusCode::BAD_REQUEST, error))?;
     host.host
         .child_policy(&update.session_file)

@@ -73,7 +73,6 @@ pub struct WorkflowHarnessMemory {
     pub interactive_apply_output_field: String,
 }
 
-
 impl Workflow {
     fn validate(&self) -> Result<()> {
         ensure!(
@@ -97,15 +96,22 @@ impl Workflow {
         }
         if let Some(context) = &self.context {
             ensure!(
-                context.max_characters.is_none_or(|limit| (4_096..=1_000_000).contains(&limit)),
+                context
+                    .max_characters
+                    .is_none_or(|limit| (4_096..=1_000_000).contains(&limit)),
                 "context.maxCharacters must be between 4096 and 1000000"
             );
         }
         for (name, field) in self.input_fields.iter().chain(&self.output_fields) {
             if let Some(choices) = &field.choices {
-                ensure!(!choices.is_empty(), "workflow field {name:?} choices cannot be empty");
                 ensure!(
-                    choices.iter().all(|value| crate::workflow_io::value_matches_type(field.kind, value)),
+                    !choices.is_empty(),
+                    "workflow field {name:?} choices cannot be empty"
+                );
+                ensure!(
+                    choices
+                        .iter()
+                        .all(|value| crate::workflow_io::value_matches_type(field.kind, value)),
                     "workflow field {name:?} has a choice with the wrong type"
                 );
                 ensure!(
@@ -118,12 +124,15 @@ impl Workflow {
             }
         }
         if let Some(memory) = &self.harness_memory {
-            let scope = self.input_fields.get(&memory.scope_input_field).with_context(|| {
-                format!(
-                    "harnessMemory.scopeInputField names unknown input field {:?}",
-                    memory.scope_input_field
-                )
-            })?;
+            let scope = self
+                .input_fields
+                .get(&memory.scope_input_field)
+                .with_context(|| {
+                    format!(
+                        "harnessMemory.scopeInputField names unknown input field {:?}",
+                        memory.scope_input_field
+                    )
+                })?;
             ensure!(
                 scope.required
                     && scope.kind == FieldType::String
@@ -312,7 +321,10 @@ pub fn load_model_override(name: &str) -> Result<Workflow> {
     let dir = Directory::operator_root()?.context("no protected operator workflow registry")?;
     let workflow = read_workflow(&dir, OsStr::new(&filename))?
         .with_context(|| format!("protected workflow {name:?} not found"))?;
-    ensure!(workflow.override_subagent_models, "workflow {name:?} no longer grants a model override");
+    ensure!(
+        workflow.override_subagent_models,
+        "workflow {name:?} no longer grants a model override"
+    );
     Ok(workflow)
 }
 

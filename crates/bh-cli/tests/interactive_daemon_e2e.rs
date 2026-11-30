@@ -301,10 +301,7 @@ async fn run_headless_bounded(
 fn open_model_picker_step() -> bh_tui::interactive::HeadlessStep {
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-    bh_tui::interactive::HeadlessStep::Key(KeyEvent::new(
-        KeyCode::Char('l'),
-        KeyModifiers::CONTROL,
-    ))
+    bh_tui::interactive::HeadlessStep::Key(KeyEvent::new(KeyCode::Char('l'), KeyModifiers::CONTROL))
 }
 
 /// Kill supervisors leaked by earlier runs (a dead binary runs no `Drop`, so

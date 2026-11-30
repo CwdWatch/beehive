@@ -12,9 +12,9 @@ use crate::keybindings::{format_key_text, KeybindingsManager};
 use crate::search_input::SearchInput;
 use crate::theme::{Theme, ThemeColor};
 use crate::width::wrap_text;
-use model_policy::{policy_label, ModelPolicyPicker};
 use bh_types::ai::ModelThinkingLevel;
 use bh_types::daemon::{PromptSegmentEdit, SessionPromptSegment};
+use model_policy::{policy_label, ModelPolicyPicker};
 use prompt_segments::PromptSegmentsMenu;
 
 /// The reasoning-level descriptions the TS thinking submenu lists.
@@ -118,7 +118,10 @@ pub enum SettingsMenuAction {
     SaveGlobalModels(Vec<String>),
     ShowTelemetryStatus,
     /// Apply a depth to this session, optionally also saving the global default.
-    SaveRlmDepth { depth: u64, global: bool },
+    SaveRlmDepth {
+        depth: u64,
+        global: bool,
+    },
     /// Load the authenticated catalog when the child-model row is opened.
     OpenChildModels,
     /// Persist the child model draft. None inherits, an explicit empty list allows all.
@@ -220,9 +223,12 @@ pub fn settings_menu_rows(current: &SettingsCurrentValues) -> Vec<SettingsMenuRo
         reminder_values.sort_unstable();
     }
     let toggle = |id, label, description, value: Option<bool>| SettingsMenuRow {
-        id, label, description,
+        id,
+        label,
+        description,
         current: value.map_or_else(|| "Unavailable".into(), |v| v.to_string()),
-        values: value.map(|_| bool_value()), submenu: None,
+        values: value.map(|_| bool_value()),
+        submenu: None,
     };
     vec![
         toggle("factory", "Factory", "Enable factory orchestration for agents", current.factory_enabled),
@@ -722,7 +728,10 @@ impl SettingsMenu {
             if kb.matches(key, "tui.select.confirm") {
                 let value = input.value().trim().to_owned();
                 self.autonomous_edit = None;
-                return SettingsMenuAction::Change { id: "autonomous", value };
+                return SettingsMenuAction::Change {
+                    id: "autonomous",
+                    value,
+                };
             }
             input.handle_key(key, kb);
             return SettingsMenuAction::None;
@@ -734,7 +743,11 @@ impl SettingsMenu {
             }
             if kb.matches(key, "tui.select.confirm") {
                 let value = edit.input.value();
-                if let Some(depth) = value.parse::<u64>().ok().filter(|_| value.bytes().all(|byte| byte.is_ascii_digit())) {
+                if let Some(depth) = value
+                    .parse::<u64>()
+                    .ok()
+                    .filter(|_| value.bytes().all(|byte| byte.is_ascii_digit()))
+                {
                     let global = edit.global;
                     self.depth_edit = None;
                     return SettingsMenuAction::SaveRlmDepth { depth, global };
@@ -759,8 +772,7 @@ impl SettingsMenu {
             // navigation keeps it open.
             let closed = matches!(
                 action,
-                SettingsMenuAction::Change { .. }
-                    | SettingsMenuAction::SubmenuClosed
+                SettingsMenuAction::Change { .. } | SettingsMenuAction::SubmenuClosed
             );
             if !closed {
                 self.sub = Some(sub);
@@ -906,7 +918,9 @@ impl SettingsMenu {
         };
         let row = &mut self.rows[row_index];
         match row.id {
-            "telemetry-status" if row.current != "Unavailable" => return SettingsMenuAction::ShowTelemetryStatus,
+            "telemetry-status" if row.current != "Unavailable" => {
+                return SettingsMenuAction::ShowTelemetryStatus
+            }
             "autonomous" => {
                 self.autonomous_edit = Some(SearchInput::new());
                 return SettingsMenuAction::None;
@@ -917,7 +931,12 @@ impl SettingsMenu {
             "fast-mode" if row.current != "Unavailable" => {
                 return SettingsMenuAction::Change {
                     id: row.id,
-                    value: if row.current == "on" { "default" } else { "priority" }.into(),
+                    value: if row.current == "on" {
+                        "default"
+                    } else {
+                        "priority"
+                    }
+                    .into(),
                 };
             }
             "rlm-max-depth" | "rlm-max-depth-global" => {
@@ -1051,12 +1070,14 @@ impl SettingsMenu {
                         id: row_id,
                         value: tier.to_string(),
                     }),
-                SettingsSubmenu::SessionServiceTier { tiers } => tiers
-                    .get(sub.selected)
-                    .map(|tier| SettingsMenuAction::Change {
-                        id: row_id,
-                        value: (*tier).to_owned(),
-                    }),
+                SettingsSubmenu::SessionServiceTier { tiers } => {
+                    tiers
+                        .get(sub.selected)
+                        .map(|tier| SettingsMenuAction::Change {
+                            id: row_id,
+                            value: (*tier).to_owned(),
+                        })
+                }
                 SettingsSubmenu::ChildEffort => {
                     let effort = CHILD_EFFORT_CHOICES[sub.selected];
                     if child_effort_label(effort) == self.rows[sub.row].current {
@@ -1149,8 +1170,19 @@ impl SettingsMenu {
             return vec![hint_row(theme, width, status)];
         }
         if let Some(input) = &self.autonomous_edit {
-            let mut lines = vec![hint_row(theme, width, "Autonomous mode · Enter to apply, Esc to cancel")];
-            lines.extend(crate::menu_panel::search_field_lines(theme, width, input.value(), input.cursor(), true, "status, off, or on [options]"));
+            let mut lines = vec![hint_row(
+                theme,
+                width,
+                "Autonomous mode · Enter to apply, Esc to cancel",
+            )];
+            lines.extend(crate::menu_panel::search_field_lines(
+                theme,
+                width,
+                input.value(),
+                input.cursor(),
+                true,
+                "status, off, or on [options]",
+            ));
             for hint in ["--max-continuations, --max-turns, --max-tokens, --timeout-ms: number or unlimited",
                 "--gate <command>, --gate-retries <n>, --gate-timeout-ms <n>, --subagent-keep-alive-ms <n>"] {
                 lines.push(hint_row(theme, width, hint));

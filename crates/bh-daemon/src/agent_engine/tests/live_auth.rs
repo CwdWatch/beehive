@@ -95,7 +95,12 @@ fn live_auth_engine_with_oauth(
 #[test]
 fn daybreak_uses_the_live_target_and_skips_auth_for_custom_endpoints() {
     let dir = tempfile::TempDir::new().unwrap();
-    let engine = live_auth_engine(dir.path(), Some("not-a-codex-token"), "openai-codex", "gpt-5.1");
+    let engine = live_auth_engine(
+        dir.path(),
+        Some("not-a-codex-token"),
+        "openai-codex",
+        "gpt-5.1",
+    );
     let selected = engine
         .resolve_model()
         .expect("the bundled Codex model resolves");

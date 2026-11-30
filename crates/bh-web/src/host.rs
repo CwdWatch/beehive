@@ -46,17 +46,32 @@ pub enum AuthMode {
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum FlowRequest {
     /// Store an API key for a provider.
-    ProviderKey { provider: String, key: String },
+    ProviderKey {
+        provider: String,
+        key: String,
+    },
     /// Run a provider's subscription (OAuth) login.
-    ProviderLogin { provider: String },
-    ProviderLogout { provider: String },
+    ProviderLogin {
+        provider: String,
+    },
+    ProviderLogout {
+        provider: String,
+    },
     /// Run an MCP service's OAuth login.
-    McpLogin { server: String },
+    McpLogin {
+        server: String,
+    },
     /// Store a pasted static token for an MCP service.
-    McpPaste { server: String },
+    McpPaste {
+        server: String,
+    },
     /// Store an API-key credential such as the web-search key.
-    McpKey { credential: String },
-    McpLogout { server: String },
+    McpKey {
+        credential: String,
+    },
+    McpLogout {
+        server: String,
+    },
 }
 
 /// How a flow ended.

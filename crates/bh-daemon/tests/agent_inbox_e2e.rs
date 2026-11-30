@@ -1250,7 +1250,10 @@ fn agent_messages_route_into_the_inbox_and_targeted_reads_pull_them_back() {
     wait_until(Duration::from_secs(120), || {
         let rows = delivered_rows(&client.messages(&active_id));
         let (forced, _) = rows.iter().find(|(text, _)| text.contains(&urgent_body))?;
-        assert!(!forced.contains(low_body), "high priority flushed unrelated mail");
+        assert!(
+            !forced.contains(low_body),
+            "high priority flushed unrelated mail"
+        );
         Some(())
     });
 

@@ -42,7 +42,10 @@ impl Worker {
             "prompt" => self.handle_prompt(payload, false).await,
             "run_workflow" => self.start_workflow(payload),
             "get_workflow_run" => {
-                let id = payload.get("runId").and_then(Value::as_str).unwrap_or_default();
+                let id = payload
+                    .get("runId")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
                 match self.workflow_runs.status(id) {
                     Some(status) => response_success(None, command_type, Some(status)),
                     None => response_failure(None, command_type, "Unknown workflow run", None),
@@ -221,8 +224,11 @@ impl Worker {
             Err(e) => return response_failure(None, COMMAND, &e.to_string(), None),
         };
         let cwd = self.core.lock().unwrap().cwd.clone();
-        let definition =
-            match bh_core::workflows::load(std::path::Path::new(&cwd), &self.config.agent_dir, name) {
+        let definition = match bh_core::workflows::load(
+            std::path::Path::new(&cwd),
+            &self.config.agent_dir,
+            name,
+        ) {
             Ok(definition) => definition,
             Err(error) => {
                 return response_failure(None, COMMAND, &format!("{error:#}"), None);
@@ -233,7 +239,12 @@ impl Worker {
         let memory_apply = match definition.harness_memory {
             Some(memory) => {
                 let Some(data) = input.as_object() else {
-                    return response_failure(None, COMMAND, "Workflow input must be an object", None);
+                    return response_failure(
+                        None,
+                        COMMAND,
+                        "Workflow input must be an object",
+                        None,
+                    );
                 };
                 let scope = match crate::rlm_children::workflow_memory_scope(
                     data,
@@ -250,7 +261,8 @@ impl Worker {
                     }
                     bh_core::refinement::HarnessScope::Local => {
                         let core = self.core.lock().unwrap();
-                        let Some(log) = core.store.as_ref().map(|store| store.path.as_path()) else {
+                        let Some(log) = core.store.as_ref().map(|store| store.path.as_path())
+                        else {
                             return response_failure(
                                 None,
                                 COMMAND,
@@ -300,7 +312,9 @@ impl Worker {
             return response_success(
                 None,
                 COMMAND,
-                Some(json!({"started":false,"queued":queued_for_idle,"deduplicated":true,"runId":run_id})),
+                Some(
+                    json!({"started":false,"queued":queued_for_idle,"deduplicated":true,"runId":run_id}),
+                ),
             );
         }
         if interrupt {
@@ -361,9 +375,7 @@ impl Worker {
                 match applied {
                     Ok(backup) => memory_backup = backup,
                     Err(error) => {
-                        result = Err(anyhow::anyhow!(
-                            "apply workflow memory rewrite: {error:#}"
-                        ));
+                        result = Err(anyhow::anyhow!("apply workflow memory rewrite: {error:#}"));
                     }
                 }
             }
@@ -410,10 +422,7 @@ impl Worker {
                 let branch_entries = summary.as_ref().and_then(|summary| {
                     let store = core.store.as_mut()?;
                     store
-                        .persist_entry(
-                            "compaction",
-                            workflow_context_compaction(summary, &name),
-                        )
+                        .persist_entry("compaction", workflow_context_compaction(summary, &name))
                         .ok()?;
                     Some(store.branch_file_entries())
                 });
@@ -484,7 +493,9 @@ impl Worker {
         response_success(
             None,
             COMMAND,
-            Some(json!({"started":true,"queued":queued_for_idle,"deduplicated":false,"runId":run_id})),
+            Some(
+                json!({"started":true,"queued":queued_for_idle,"deduplicated":false,"runId":run_id}),
+            ),
         )
     }
 
@@ -758,7 +769,9 @@ impl Worker {
             Some("resume") => GoalControlRequest::Resume,
             Some("stop") => GoalControlRequest::Stop,
             Some("update") => GoalControlRequest::Update {
-                objective: field("objective").and_then(Value::as_str).map(str::to_string),
+                objective: field("objective")
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
                 token_budget: field("tokenBudget").and_then(Value::as_u64),
             },
             Some(_) | None => {
@@ -817,10 +830,7 @@ impl Worker {
             });
         let core = self.core.lock().unwrap();
         let Some(page) = page else {
-            let mut messages = core
-                .store
-                .as_ref()
-                .map_or_default(SessionFile::messages);
+            let mut messages = core.store.as_ref().map_or_default(SessionFile::messages);
             if crate::snapshot_stream::wants_image_elision(&capabilities) {
                 crate::snapshot_stream::elide_snapshot_image_payloads(&mut messages);
             }
@@ -1319,15 +1329,12 @@ mod workflow_context_tests {
             "parentId": "u1",
             "timestamp": "2026-11-22T00:00:01.000Z",
         });
-        compaction
-            .as_object_mut()
-            .unwrap()
-            .extend(
-                workflow_context_compaction("clean context", "repair")
-                    .as_object()
-                    .unwrap()
-                    .clone(),
-            );
+        compaction.as_object_mut().unwrap().extend(
+            workflow_context_compaction("clean context", "repair")
+                .as_object()
+                .unwrap()
+                .clone(),
+        );
         let file = format!(
             "{}\n{}\n{compaction}\n",
             serde_json::json!({

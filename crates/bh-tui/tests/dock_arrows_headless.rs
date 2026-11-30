@@ -10,9 +10,9 @@ mod support;
 
 use std::os::unix::net::UnixListener;
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use bh_tui::agents_view::AgentsViewScope;
 use bh_tui::interactive::{HeadlessPlan, HeadlessStep, InteractiveOptions};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use serde_json::{json, Value};
 
 use support::{
@@ -70,80 +70,84 @@ impl MockSupervisor {
         } else {
             &["heartbeat_edit"]
         };
-        serve_connection(stream, capabilities, |writer, Request { id, kind, command }| {
-            match kind {
-                "create" => {
-                    write_json(writer, &create_response(id));
-                }
-                "attach" => {
-                    write_json(writer, &attach_response(id, "dock arrows session"));
-                    if let Some(goal) = &self.goal {
-                        write_session_event(writer, goal);
+        serve_connection(
+            stream,
+            capabilities,
+            |writer, Request { id, kind, command }| {
+                match kind {
+                    "create" => {
+                        write_json(writer, &create_response(id));
                     }
-                }
-                "heartbeats_list" => {
-                    write_json(
-                        writer,
-                        &json!({
-                            "type": "response",
-                            "id": id,
-                            "command": "heartbeats_list",
-                            "success": true,
-                            "data": heartbeats.clone().unwrap_or_else(|| json!({})),
-                        }),
-                    );
-                }
-                "heartbeat_manage" => {
-                    assert_eq!(command["action"], "edit");
-                    assert_eq!(command["jobId"], "hb-1");
-                    let edit = &command["edit"];
-                    assert_eq!(edit["schedule"], "every 30m");
-                    assert_eq!(edit["prompt"], "Inspect the queue");
-                    assert_eq!(edit["label"], "lane canary");
-                    assert_eq!(edit["deliveryMode"], "follow_up");
-                    let job = &mut heartbeats.as_mut().unwrap()["heartbeats"][0]["job"];
-                    job["prompt"] = edit["prompt"].clone();
-                    job["deliveryMode"] = edit["deliveryMode"].clone();
-                    support::respond(writer, id, kind, &json!({"heartbeat": job}));
-                }
-                "factory_activity" => {
-                    write_json(
-                        writer,
-                        &json!({
-                            "type": "response",
-                            "id": id,
-                            "command": "factory_activity",
-                            "success": true,
-                            "data": { "runs": [] },
-                        }),
-                    );
-                }
-                "roster_subscribe" => {
-                    let snapshot = self
-                        .roster
-                        .get(subscribe)
-                        .or_else(|| self.roster.last())
-                        .cloned()
-                        .unwrap_or_else(|| json!({}));
-                    subscribe += 1;
-                    write_json(
-                        writer,
-                        &json!({
-                            "type": "response",
-                            "id": id,
-                            "command": "roster_subscribe",
-                            "success": true,
-                            "data": snapshot,
-                        }),
-                    );
-                    for frame in &self.pushes {
-                        write_json(writer, frame);
+                    "attach" => {
+                        write_json(writer, &attach_response(id, "dock arrows session"));
+                        if let Some(goal) = &self.goal {
+                            write_session_event(writer, goal);
+                        }
                     }
+                    "heartbeats_list" => {
+                        write_json(
+                            writer,
+                            &json!({
+                                "type": "response",
+                                "id": id,
+                                "command": "heartbeats_list",
+                                "success": true,
+                                "data": heartbeats.clone().unwrap_or_else(|| json!({})),
+                            }),
+                        );
+                    }
+                    "heartbeat_manage" => {
+                        assert_eq!(command["action"], "edit");
+                        assert_eq!(command["jobId"], "hb-1");
+                        let edit = &command["edit"];
+                        assert_eq!(edit["schedule"], "every 30m");
+                        assert_eq!(edit["prompt"], "Inspect the queue");
+                        assert_eq!(edit["label"], "lane canary");
+                        assert_eq!(edit["deliveryMode"], "follow_up");
+                        let job = &mut heartbeats.as_mut().unwrap()["heartbeats"][0]["job"];
+                        job["prompt"] = edit["prompt"].clone();
+                        job["deliveryMode"] = edit["deliveryMode"].clone();
+                        support::respond(writer, id, kind, &json!({"heartbeat": job}));
+                    }
+                    "factory_activity" => {
+                        write_json(
+                            writer,
+                            &json!({
+                                "type": "response",
+                                "id": id,
+                                "command": "factory_activity",
+                                "success": true,
+                                "data": { "runs": [] },
+                            }),
+                        );
+                    }
+                    "roster_subscribe" => {
+                        let snapshot = self
+                            .roster
+                            .get(subscribe)
+                            .or_else(|| self.roster.last())
+                            .cloned()
+                            .unwrap_or_else(|| json!({}));
+                        subscribe += 1;
+                        write_json(
+                            writer,
+                            &json!({
+                                "type": "response",
+                                "id": id,
+                                "command": "roster_subscribe",
+                                "success": true,
+                                "data": snapshot,
+                            }),
+                        );
+                        for frame in &self.pushes {
+                            write_json(writer, frame);
+                        }
+                    }
+                    _ => return false,
                 }
-                _ => return false,
-            }
-            true
-        });
+                true
+            },
+        );
     }
 }
 
@@ -209,7 +213,10 @@ fn heartbeat_edit_saves_from_the_open_picker() {
         key(KeyCode::Right),
         key(KeyCode::Tab),
         key(KeyCode::Enter),
-        HeadlessStep::WaitGone { needle: "Save changes".into(), timeout_ms: 5_000 },
+        HeadlessStep::WaitGone {
+            needle: "Save changes".into(),
+            timeout_ms: 5_000,
+        },
         key(KeyCode::Enter),
         wait("Inspect the queue"),
     ];

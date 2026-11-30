@@ -366,7 +366,6 @@ mod tests {
         }
     }
 
-
     #[tokio::test]
     async fn a_failing_or_malformed_process_yields_no_credentials() {
         let dir = tempfile::tempdir().expect("tempdir");
