@@ -5,8 +5,7 @@ use serde_json::{json, Map, Value};
 use crate::providers::anthropic::convert::{convert_messages, convert_tools};
 use crate::providers::anthropic::{
     get_anthropic_compat, is_always_on_adaptive_thinking_model, supports_adaptive_thinking,
-    thinking_off_is_between_tools,
-    AnthropicOptions, AnthropicThinkingDisplay, CacheControl,
+    thinking_off_is_between_tools, AnthropicOptions, AnthropicThinkingDisplay, CacheControl,
 };
 use crate::types::{Context, Model};
 use crate::utils_inner::sanitize_unicode::sanitize_surrogates;
@@ -20,8 +19,7 @@ pub(crate) fn build_params(
     options: Option<&AnthropicOptions>,
     cache_control: Option<&CacheControl>,
 ) -> Value {
-    let base = options
-        .map_or_default(|options| options.base.clone());
+    let base = options.map_or_default(|options| options.base.clone());
     let mut params = Map::new();
     params.insert("model".into(), json!(model.id));
     params.insert(
@@ -130,7 +128,11 @@ pub(crate) fn build_params(
         } else if options.map(|options| options.thinking_enabled) == Some(Some(false))
             && !is_always_on_adaptive_thinking_model(&model.id)
         {
-            let off = if thinking_off_is_between_tools(&model.id) { "between_tools" } else { "disabled" };
+            let off = if thinking_off_is_between_tools(&model.id) {
+                "between_tools"
+            } else {
+                "disabled"
+            };
             params.insert("thinking".into(), json!({ "type": off }));
         }
     }
