@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { applyRosterUpdate, buildForest, flatten, type RosterEntry } from "./roster";
+import { applyRosterUpdate, buildForest, flatten, removedSubagentFiles, type RosterEntry } from "./roster";
+import { inactiveEntries } from "./sidebarModel";
 
 const entry = (agentId: string, summary: Record<string, any> = {}, status: RosterEntry["status"] = "idle"): RosterEntry => ({ agentId, status, summary });
 
@@ -23,5 +24,30 @@ describe("buildForest", () => {
     expect(forest.map((n) => n.entry.agentId)).toEqual(["q", "p"]);
     expect(forest[1].children.map((n) => n.entry.agentId)).toEqual(["p#c1"]);
     expect(flatten(forest, new Set(["p"])).map((n) => n.entry.agentId)).toEqual(["q", "p"]);
+  });
+});
+
+describe("revived and deleted subagents", () => {
+  const child = { runtimeKind: "subagent", rlmChildId: "c1", parentSessionPath: "/s/p.jsonl", sessionFile: "/s/c1.jsonl", sessionId: "c1" };
+
+  it("shows a child once when a top-level worker resumed its file", () => {
+    const roster = [
+      entry("p", { sessionId: "p", sessionFile: "/s/p.jsonl" }),
+      entry("p#c1", child, "inactive"),
+      entry("w1", { runtimeKind: "top-level", sessionFile: "/s/c1.jsonl", sessionId: "c1", parentSessionPath: "/s/p.jsonl" }, "running"),
+    ];
+    const forest = buildForest(roster);
+    expect(forest.map((n) => n.entry.agentId)).toEqual(["p"]);
+    expect(forest[0].children.map((n) => [n.entry.agentId, n.entry.status])).toEqual([["w1", "running"]]);
+  });
+
+  it("hides a deleted subagent's saved row after the daemon removes it", () => {
+    const roster = [entry("p", { sessionFile: "/s/p.jsonl" }), entry("p#c1", child, "inactive")];
+    const update = { removed: ["p#c1"] };
+    const gone = removedSubagentFiles(roster, update);
+    const saved = [{ path: "/s/c1.jsonl", id: "c1", cwd: "/", name: "kid", created: "", modified: "", messageCount: 3, firstMessage: "", parentSessionPath: "/s/p.jsonl" }];
+    const rest = applyRosterUpdate(roster, update);
+    expect(inactiveEntries(rest, saved)).toHaveLength(1);
+    expect(inactiveEntries(rest, saved, gone)).toEqual([]);
   });
 });

@@ -1,0 +1,1 @@
+- Fixed RLM subagents showing twice in the web sidebar after a daemon restart, and deleted subagents lingering as saved children until a page reload.
