@@ -151,13 +151,15 @@ debug = false
 # documented follow-up); byte claims are measured on Linux x86_64 ELF
 # only.
 [profile.release]
-lto = "thin"
-codegen-units = 4
+# No cross-crate LTO and 16 codegen units: release builds (and CI release
+# jobs) compile several times faster; the agent is I/O-bound, so the
+# runtime cost is negligible.
+lto = false
+codegen-units = 16
 debug = "line-tables-only"
 
-# Local installs only (`cargo build --profile fast-release`): same optimization
-# level as release, but no LTO and more codegen units, so it builds much faster.
-# Never used by `make package` or CI; the shipped `release` profile above is unchanged.
+# Local installs only (`cargo build --profile fast-release`): the release
+# profile plus incremental compilation, for quick local rebuilds.
 [profile.fast-release]
 inherits = "release"
 lto = false

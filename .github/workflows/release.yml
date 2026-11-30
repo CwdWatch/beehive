@@ -8,7 +8,10 @@
 name: release
 
 on:
+  # Pushes to main only build (no publish): they keep the build cache warm,
+  # because caches saved on a tag are invisible to the next tag's run.
   push:
+    branches: [main]
     tags:
       - "v[0-9]+.[0-9]+.[0-9]+"
       - "v[0-9]+.[0-9]+.[0-9]+-beta*"
@@ -18,7 +21,7 @@ permissions: {}
 concurrency:
   # Every tag promotes under its own group; a queued promotion is never canceled.
   group: release-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -27,6 +30,7 @@ env:
 
 jobs:
   tag-check:
+    if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -48,6 +52,7 @@ jobs:
 
   build-gnu:
     needs: tag-check
+    if: ${{ !cancelled() && needs.tag-check.result != 'failure' }}
     name: build-${{ matrix.target }}
     runs-on: ${{ matrix.runs-on }}
     # GLIBC 2.35 build baseline: artifacts built on the ubuntu-24.04 runner
@@ -129,7 +134,7 @@ jobs:
         # addresses match the shipped binary exactly. macOS keeps line
         # tables in the executable (dSYM extraction is a documented
         # follow-up); the step is skipped on the darwin matrix.
-        if: matrix.target == 'x86_64-unknown-linux-gnu' || matrix.target == 'aarch64-unknown-linux-gnu'
+        if: github.ref_type == 'tag'
         run: |
           set -euo pipefail
           python3 scripts/release/split_debug.py \
@@ -139,12 +144,14 @@ jobs:
             --version "${RELEASE_VERSION#v}" \
             --target "${{ matrix.target }}"
       - name: "Livecheck gate: --version prints the tag version"
+        if: github.ref_type == 'tag'
         run: |
           set -euo pipefail
           bin="target/${{ matrix.target }}/dist/beehive"
           out="$("${bin}" --version)"
           [[ "${out}" == "${RELEASE_VERSION#v}" ]]             || { echo "binary reports '${out}', expected '${RELEASE_VERSION#v}'"; exit 1; }
       - name: "GLIBC baseline gate: no symbols above GLIBC_2.35 (Ubuntu 22.04)"
+        if: github.ref_type == 'tag'
         run: |
           set -euo pipefail
           bin="target/${{ matrix.target }}/dist/beehive"
@@ -161,12 +168,15 @@ jobs:
             exit 1
           fi
       - name: Generate bundled catalog assets
+        if: github.ref_type == 'tag'
         run: |
           set -euo pipefail
           python3 scripts/release/bundle_catalog.py generate --fixture --out "target/${{ matrix.target }}/catalog-assets"
       - name: Install cargo-about (renders the archive's third-party notices)
+        if: github.ref_type == 'tag'
         uses: ./.github/actions/install-cargo-about
       - name: Assemble tarball + checksums + manifest
+        if: github.ref_type == 'tag'
         # Assemble from the separate SHIPPED image; the Cargo binary stays
         # unstripped. The decoder remains a separate release asset.
         run: |
@@ -181,6 +191,7 @@ jobs:
             --out-dir "target/${{ matrix.target }}/dist"
           cat "target/${{ matrix.target }}/dist/manifest.json"
       - name: Upload artifacts
+        if: github.ref_type == 'tag'
         # The glob carries the decoder alongside the payload files — it is
         # a workflow artifact, never a tarball member: assemble never stages
         # it and hard-fails if one appears.
@@ -195,6 +206,7 @@ jobs:
 
   build-darwin:
     needs: tag-check
+    if: ${{ !cancelled() && needs.tag-check.result != 'failure' }}
     name: build-${{ matrix.target }}
     runs-on: ${{ matrix.runs-on }}
     permissions:
@@ -244,18 +256,22 @@ jobs:
       # Rosetta 2 — the runtime install-rust.sh gives the x64 payload on
       # an Apple-Silicon Mac.
       - name: "Livecheck gate: --version prints the tag version"
+        if: github.ref_type == 'tag'
         run: |
           set -euo pipefail
           bin="target/${{ matrix.target }}/release/beehive"
           out="$("${bin}" --version)"
           [[ "${out}" == "${RELEASE_VERSION#v}" ]]             || { echo "binary reports '${out}', expected '${RELEASE_VERSION#v}'"; exit 1; }
       - name: Generate bundled catalog assets
+        if: github.ref_type == 'tag'
         run: |
           set -euo pipefail
           python3 scripts/release/bundle_catalog.py generate --fixture --out "target/${{ matrix.target }}/catalog-assets"
       - name: Install cargo-about (renders the archive's third-party notices)
+        if: github.ref_type == 'tag'
         uses: ./.github/actions/install-cargo-about
       - name: Assemble tarball + checksums + manifest
+        if: github.ref_type == 'tag'
         run: |
           set -euo pipefail
           python3 scripts/release/assemble_artifacts.py \
@@ -267,6 +283,7 @@ jobs:
             --out-dir "target/${{ matrix.target }}/dist"
           cat "target/${{ matrix.target }}/dist/manifest.json"
       - name: Upload artifacts
+        if: github.ref_type == 'tag'
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
         with:
           name: artifacts-${{ matrix.target }}
@@ -281,6 +298,7 @@ jobs:
   # Each archive ships with its own <archive>.sha256, which the installer checks.
   publish-linux:
     needs: build-gnu
+    if: github.ref_type == 'tag'
     uses: ./.github/workflows/release-publish.yml
     with:
       pattern: artifacts-*-linux-gnu
@@ -289,6 +307,7 @@ jobs:
 
   publish-darwin:
     needs: build-darwin
+    if: github.ref_type == 'tag'
     uses: ./.github/workflows/release-publish.yml
     with:
       pattern: artifacts-*-apple-darwin
@@ -298,7 +317,7 @@ jobs:
   # One gate: collect every target's artifacts, merge the checksums, and
   # attach everything to this repository's GitHub release for the tag.
   promote:
-    if: ${{ !cancelled() && needs.build-gnu.result == 'success' && needs.build-darwin.result == 'success' }}
+    if: ${{ !cancelled() && github.ref_type == 'tag' && needs.build-gnu.result == 'success' && needs.build-darwin.result == 'success' }}
     needs: [build-gnu, build-darwin]
     runs-on: ubuntu-24.04
     permissions:
