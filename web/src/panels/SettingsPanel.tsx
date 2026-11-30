@@ -52,10 +52,12 @@ export function SettingsPanel({ onClose }: { onClose: () => void }) {
   };
 
   return (
-    <Modal title="Settings" subtitle="Global settings; changes save immediately. A session's own settings: “session settings” in the bar below its chat." size="lg" onClose={onClose}>
+    <Modal title="Settings" subtitle="Global settings; changes save immediately. A session's own settings: “session settings” in the bar below its chat." size="lg" fixedHeight onClose={onClose}>
       <div className="flex flex-col gap-3">
+        <div className="sticky -top-3 z-10 -mx-4 flex flex-col gap-3 bg-surface px-4 pt-3 pb-1">
         <input className="bh-input" type="search" aria-label="Search settings" placeholder="Search all settings…" value={query} onChange={(e) => setQuery(e.target.value)} />
         {needle ? null : <Tabs tabs={SETTINGS_TABS} active={tab} onChange={setTab} />}
+        </div>
         {settings.loading && <Spinner label="Loading settings" />}
         {settings.error && (
           <ErrorLine>{settings.error.includes("does not provide") ? `${settings.error}. Settings stay read-only until it does.` : settings.error}</ErrorLine>

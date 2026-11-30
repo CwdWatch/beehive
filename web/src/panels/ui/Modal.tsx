@@ -10,13 +10,15 @@ type Props = {
   variant?: "modal" | "drawer";
   size?: "sm" | "md" | "lg" | "xl";
   actions?: ReactNode;
+  /** Keep the dialog the same height whatever its content (tabbed dialogs stop jumping). */
+  fixedHeight?: boolean;
 };
 
 const SIZES = { sm: "max-w-md", md: "max-w-xl", lg: "max-w-3xl", xl: "max-w-5xl" } as const;
 const FOCUSABLE = 'a[href],button:not([disabled]),textarea,input,select,[tabindex]:not([tabindex="-1"])';
 
 /** Shared dialog primitive: focus trap, Escape / backdrop close, restores focus on close. */
-export function Modal({ title, subtitle, onClose, children, footer, variant = "modal", size = "md", actions }: Props) {
+export function Modal({ title, subtitle, onClose, children, footer, variant = "modal", size = "md", actions, fixedHeight = false }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const titleId = useId();
 
@@ -64,7 +66,7 @@ export function Modal({ title, subtitle, onClose, children, footer, variant = "m
         className={
           drawer
             ? `bh-fade-in flex h-full w-full ${SIZES[size]} flex-col border-l border-line bg-surface shadow-2xl`
-            : `flex max-h-[92vh] w-full ${SIZES[size]} flex-col rounded-t-2xl border border-line bg-surface shadow-2xl sm:rounded-2xl`
+            : `flex ${fixedHeight ? "h-[85vh]" : "max-h-[92vh]"} w-full ${SIZES[size]} flex-col rounded-t-2xl border border-line bg-surface shadow-2xl sm:rounded-2xl`
         }
       >
         <header className="flex items-start gap-3 border-b border-line px-4 py-3">
