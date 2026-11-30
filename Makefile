@@ -28,17 +28,16 @@ PARALLEL_FILTER = not (package(bh-cli) and ($(CLI_TUI_FILTER))) and not ($(MACHI
 # CI: build once (test-archive), then run hash partitions of the archive in
 # parallel jobs (test-partition ARCHIVE=... PART=k/N). The machine-wide
 # binaries run serially in one job through `test-machine-wide`.
-EXTRACT ?= target/nextest-extract
+# Extract over the workspace root: test binaries embed absolute CARGO_BIN_EXE_* paths into target/.
+EXTRACT ?= .
 
 test-archive:
 	cargo nextest archive --workspace --exclude bh-tui --locked --archive-file $(ARCHIVE)
 
 test-partition:
-	mkdir -p $(EXTRACT)
 	cargo nextest run --archive-file $(ARCHIVE) --extract-to $(EXTRACT) --extract-overwrite --workspace-remap . --no-fail-fast --partition hash:$(PART) -E '$(PARALLEL_FILTER)'
 
 test-machine-wide:
-	mkdir -p $(EXTRACT)
 	cargo nextest run --archive-file $(ARCHIVE) --extract-to $(EXTRACT) --extract-overwrite --workspace-remap . --no-fail-fast -E '$(MACHINE_WIDE_KERNEL_FILTER)'
 
 test:

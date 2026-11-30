@@ -96,9 +96,8 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: Extract the archive and bootstrap the kernel venv
         run: |
-          mkdir -p target/nextest-extract
-          cargo nextest run --archive-file tests.tar.zst --extract-to target/nextest-extract --extract-overwrite --workspace-remap . --no-run
-          target/nextest-extract/target/debug/beehive --beehive-bootstrap
+          cargo nextest run --archive-file tests.tar.zst --extract-to . --extract-overwrite --workspace-remap . --no-run
+          target/debug/beehive --beehive-bootstrap
       - name: Run partition ${{ matrix.part }}/4
         run: make test-partition ARCHIVE=tests.tar.zst PART=${{ matrix.part }}/4
 
@@ -124,13 +123,12 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: Extract the archive and bootstrap the kernel venv
         run: |
-          mkdir -p target/nextest-extract
-          cargo nextest run --archive-file tests.tar.zst --extract-to target/nextest-extract --extract-overwrite --workspace-remap . --no-run
-          target/nextest-extract/target/debug/beehive --beehive-bootstrap
+          cargo nextest run --archive-file tests.tar.zst --extract-to . --extract-overwrite --workspace-remap . --no-run
+          target/debug/beehive --beehive-bootstrap
       - run: make test-machine-wide ARCHIVE=tests.tar.zst
       - name: Lifecycle checks (real binary, owned daemons)
         run: |
-          export PA_RUST_BINARY="$PWD/target/nextest-extract/target/debug/beehive"
+          export PA_RUST_BINARY="$PWD/target/debug/beehive"
           export BEEHIVE_KERNEL_PYTHON="$HOME/.beehive/kernel-venv/bin/python"
           export PA_E2E_KERNEL_PYTHON="$BEEHIVE_KERNEL_PYTHON"
           status=0
