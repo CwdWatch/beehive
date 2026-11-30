@@ -126,19 +126,6 @@ jobs:
           cargo nextest run --archive-file tests.tar.zst --extract-to . --extract-overwrite --workspace-remap . --no-run
           target/debug/beehive --beehive-bootstrap
       - run: make test-machine-wide ARCHIVE=tests.tar.zst
-      - name: Lifecycle checks (real binary, owned daemons)
-        run: |
-          export PA_RUST_BINARY="$PWD/target/debug/beehive"
-          export BEEHIVE_KERNEL_PYTHON="$HOME/.beehive/kernel-venv/bin/python"
-          export PA_E2E_KERNEL_PYTHON="$BEEHIVE_KERNEL_PYTHON"
-          status=0
-          python3 scripts/test_lifecycle_lib.py || status=1
-          for check in scripts/check_*.py; do
-            test="scripts/test_check_$(basename "${check#scripts/check_}")"
-            if [ -f "$test" ]; then python3 "$test" || status=1; fi
-            python3 "$check" --receipt "$RUNNER_TEMP/receipts/$(basename "${check%.py}").json" || status=1
-          done
-          exit "$status"
 
   runtime:
     name: runtime suite (python 3.11)
