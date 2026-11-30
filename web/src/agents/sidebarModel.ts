@@ -33,11 +33,11 @@ export function savedEntry(saved: SavedSession): RosterEntry {
 }
 
 /** Saved sessions not already present in the live roster; empty unnamed ones are dropped like the TUI does. */
-export function inactiveEntries(roster: RosterEntry[], saved: SavedSession[]): RosterEntry[] {
-  const known = new Set(roster.flatMap((e) => [e.summary.sessionId, e.summary.sessionFile, e.summary.path].filter(Boolean)));
+export function inactiveEntries(roster: RosterEntry[], saved: SavedSession[], gone: readonly string[] = []): RosterEntry[] {
+  const known = new Set<unknown>(gone);
+  for (const e of roster) for (const key of [e.summary.sessionId, e.summary.sessionFile, e.summary.path]) if (key) known.add(key);
   return saved.filter((s) => !known.has(s.id) && !known.has(s.path) && (s.name || s.messageCount > 0)).map(savedEntry);
 }
-
 export function sidebarSections(forest: AgentNode[], groups: Groups): SidebarSection[] {
   const custom = new Map<string, AgentNode[]>();
   const byStatus = new Map<RosterEntry["status"], AgentNode[]>();

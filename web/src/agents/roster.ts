@@ -27,6 +27,16 @@ export function applyRosterUpdate(roster: RosterEntry[], update: RosterUpdate): 
   return next;
 }
 
+/** Session files of subagent entries a delta removes without re-adding them. */
+export function removedSubagentFiles(roster: RosterEntry[], update: RosterUpdate): string[] {
+  const removed = new Set(update.removed ?? []);
+  const kept = new Set((update.changed ?? []).map((entry) => entry?.agentId));
+  return roster
+    .filter((entry) => removed.has(entry.agentId) && !kept.has(entry.agentId) && isSubagent(entry))
+    .map((entry) => str(entry.summary.sessionFile))
+    .filter(Boolean);
+}
+
 export type AgentNode = { entry: RosterEntry; children: AgentNode[]; depth: number };
 
 const str = (value: unknown): string => (typeof value === "string" ? value : "");
@@ -55,8 +65,35 @@ function oneLineFirst(s: Record<string, any>): string {
   return text.length > 80 ? `${text.slice(0, 79)}…` : text;
 }
 
+/**
+ * One session file is one agent. When the daemon lists a file twice (a passive child row plus a worker that
+ * resumed the file), keep the live row and fill its missing child identity from the passive one.
+ */
+function mergeSameSession(roster: RosterEntry[]): RosterEntry[] {
+  const byFile = new Map<string, RosterEntry>();
+  const out: RosterEntry[] = [];
+  for (const entry of roster) {
+    const file = str(entry.summary.sessionFile);
+    const twin = file ? byFile.get(file) : undefined;
+    if (!twin) {
+      if (file) byFile.set(file, entry);
+      out.push(entry);
+      continue;
+    }
+    const [live, passive] = twin.status === "inactive" ? [entry, twin] : [twin, entry];
+    const merged = { ...live, summary: { ...passive.summary, ...live.summary } };
+    for (const key of ["runtimeKind", "rlmChildId", "parentActiveSessionId", "parentSessionPath"]) {
+      if (!live.summary[key] || (key === "runtimeKind" && live.summary[key] === "top-level")) merged.summary[key] = passive.summary[key] ?? live.summary[key];
+    }
+    byFile.set(file, merged);
+    out[out.indexOf(twin)] = merged;
+  }
+  return out;
+}
+
 /** Build the parent/child forest; running agents first, then most recent activity. */
-export function buildForest(roster: RosterEntry[]): AgentNode[] {
+export function buildForest(entries: RosterEntry[]): AgentNode[] {
+  const roster = mergeSameSession(entries);
   const byKey = new Map<string, RosterEntry>();
   for (const entry of roster) for (const key of identityKeys(entry)) if (!byKey.has(key)) byKey.set(key, entry);
   const nodes = new Map<string, AgentNode>(roster.map((entry) => [entry.agentId, { entry, children: [], depth: 0 }]));

@@ -83,6 +83,7 @@ function Row({ node, searching, active, focused, collapsed, renaming, group, onT
 export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const route = useRoute();
   const roster = useRoster((s) => s.roster);
+  const gone = useRoster((s) => s.gone);
   const ready = useRoster((s) => s.ready);
   const groups = useGroups();
   const saved = useSavedSessions();
@@ -110,7 +111,7 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
     return () => { live = false; window.clearTimeout(timer); };
   }, [query, content]);
 
-  const entries = useMemo(() => [...roster.filter((e) => !isUnnamedEmpty(e)), ...inactiveEntries(roster, saved.state.sessions)], [roster, saved.state.sessions]);
+  const entries = useMemo(() => [...roster.filter((e) => !isUnnamedEmpty(e)), ...inactiveEntries(roster, saved.state.sessions, gone)], [roster, gone, saved.state.sessions]);
   const forest = useMemo(() => buildForest(entries), [entries]);
   const searching = query.trim() !== "";
   const found = useMemo(() => {

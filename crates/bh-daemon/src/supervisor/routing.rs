@@ -972,23 +972,17 @@ impl Supervisor {
         files.sort();
         files.dedup();
         let session_file = files.first()?.clone();
-        // The passive row's durable summary carries the child identity: the depth + agent id
-        // ride the create's rest (without `rest.rlmDepth` the revived child never re-passivates).
-        let (depth, child_id) = {
+        // The passive row's durable summary carries the child identity; a revived child must
+        // re-register as its parent's RLM child (`kind: subagent`), not as a top-level session.
+        let (depth, runtime_metadata) = {
             let roster = self.roster.lock().unwrap();
             roster
                 .by_active_session_id(selector)
-                .map_or((0, String::new()), |row| {
+                .map_or((0, json!({})), |row| {
+                    let depth = row.summary.get("rlmDepth").and_then(Value::as_u64);
                     (
-                        row.summary
-                            .get("rlmDepth")
-                            .and_then(Value::as_u64)
-                            .unwrap_or_default(),
-                        row.summary
-                            .get("agentId")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default()
-                            .to_string(),
+                        depth.unwrap_or_default(),
+                        revived_runtime_metadata(&row.summary),
                     )
                 })
         };
@@ -1004,7 +998,7 @@ impl Supervisor {
             name: None,
             config: Some(json!({ "cwd": cwd, "rlmDepth": depth })),
             telemetry_disabled: None,
-            runtime_metadata: Some(json!({ "rlmChildId": child_id })),
+            runtime_metadata: Some(runtime_metadata),
             lifecycle: None,
             env: None,
             launch_env: None,
@@ -1220,4 +1214,43 @@ pub(crate) fn spliced_client_line(command_id: &str, worker_payload: &[u8]) -> Ve
     }
     line.push(b'\n');
     line
+}
+
+/// The create `runtimeMetadata` that re-registers a revived RLM child under its parent: without
+/// `kind: subagent` the worker comes back as a top-level session and the roster lists it twice.
+fn revived_runtime_metadata(summary: &Value) -> Value {
+    let text = |key: &str| summary.get(key).and_then(Value::as_str);
+    let Some(child_id) = text("rlmChildId").filter(|id| !id.is_empty()) else {
+        return json!({});
+    };
+    let mut metadata = json!({ "kind": "subagent", "rlmChildId": child_id });
+    for key in ["parentSessionId", "parentActiveSessionId"] {
+        if let Some(value) = text(key) {
+            metadata[key] = json!(value);
+        }
+    }
+    metadata
+}
+
+#[cfg(test)]
+mod revived_metadata_tests {
+    use super::*;
+
+    #[test]
+    fn a_passive_child_row_revives_as_that_parents_subagent() {
+        let row = json!({
+            "rlmChildId": "sub-1",
+            "parentSessionId": "p1",
+            "runtimeKind": "subagent",
+            "rlmDepth": 1,
+        });
+        assert_eq!(
+            revived_runtime_metadata(&row),
+            json!({ "kind": "subagent", "rlmChildId": "sub-1", "parentSessionId": "p1" })
+        );
+        assert_eq!(
+            revived_runtime_metadata(&json!({ "rlmDepth": 0 })),
+            json!({})
+        );
+    }
 }
