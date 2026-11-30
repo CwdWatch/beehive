@@ -6,7 +6,7 @@ import { StatusBar } from "./StatusBar";
 import { Transcript } from "./Transcript";
 import { useChatHotkeys } from "./hotkeys";
 import { GoalBar, InfoModal, QueuePanel, SidePane } from "./panels";
-import { attachSession, detachSession, handleFrame, useChat } from "./store";
+import { attachSession, detachSession, handleFrame, reconnectSession, useChat } from "./store";
 
 export { SLASH_EVENT, type SlashDetail } from "./slash";
 
@@ -28,10 +28,10 @@ export function SessionView({ activeSessionId }: { activeSessionId: string }) {
   useChatHotkeys();
 
   useEffect(() => {
-    void attachSession(activeSessionId);
+    void reconnectSession(activeSessionId);
     const offFrame = wire.onFrame(handleFrame);
     const offStatus = wire.onStatus((status) => {
-      if (status === "ready") void attachSession(useChat.getState().activeSessionId ?? activeSessionId);
+      if (status === "ready") void reconnectSession(activeSessionId);
     });
     return () => {
       offFrame();
