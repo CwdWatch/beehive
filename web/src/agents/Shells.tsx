@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { wire } from "../wire";
+import { isSessionGoneMessage } from "../wire/sessionIds";
 import { Badge, ConfirmButton, Empty, ErrorLine, Spinner } from "../panels/ui/bits";
 import { fmtDuration, oneLine } from "../panels/ui/format";
 import { toast, errorText } from "../panels/toasts";
@@ -77,8 +78,8 @@ export function ShellList({ source, empty, clearKey }: { source: Source; empty: 
     () =>
       source.list().then(
         (d) => (setRows(parseActivities(d)), setError("")),
-        // A kernel that has not booted yet (e.g. after a daemon restart) simply has no activity.
-        (e) => (/kernel is not running/i.test(errorText(e)) ? (setRows([]), setError("")) : setError(errorText(e))),
+        // A kernel that is not running yet, or a session mid-restart, simply has no activity.
+        (e) => (isSessionGoneMessage(errorText(e)) ? (setRows([]), setError("")) : setError(errorText(e))),
       ),
     [source],
   );

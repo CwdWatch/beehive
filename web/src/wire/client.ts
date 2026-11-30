@@ -4,6 +4,8 @@
 // `type: "command"` envelopes answered by `type: "response"` frames matched on id, and every other
 // frame (session_event, roster_update, ...) delivered to subscribers.
 
+import { recoverSession, resolveSessionId, unknownSessionId } from "./sessionIds";
+
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 export type Frame = { type: string; [key: string]: any };
 export type DaemonResponse = { type: "response"; id?: string; success: boolean; data?: any; error?: string; [key: string]: any };
@@ -21,6 +23,8 @@ const DEFAULT_TIMEOUT_MS = 30_000;
 /** Commands bounded by the turn itself (TUI `LONG_RUNNING_REQUEST_TIMEOUT_MS`). */
 const LONG_TIMEOUT_MS = 600_000;
 const PROTOCOL_NAME = "beehive.daemon";
+/** Commands that must never bring a forgotten session back to life. */
+const NEVER_RECOVER = new Set(["detach", "kill"]);
 
 type Pending = { resolve: (r: DaemonResponse) => void; reject: (e: Error) => void; timer: number };
 
@@ -62,8 +66,19 @@ export class WireClient {
     return () => this.statusHandlers.delete(handler);
   }
 
-  /** Send a command and resolve with the daemon response (success or refusal). */
-  request(command: CommandBody, timeoutMs?: number): Promise<DaemonResponse> {
+  /** Send a command and resolve with the daemon response (success or refusal). The session id is
+   * resolved to its live id first; if the daemon has forgotten the session (it restarted), the session
+   * is recovered once and the command retried under the new id. */
+  async request(command: CommandBody, timeoutMs?: number): Promise<DaemonResponse> {
+    const live = typeof command.activeSessionId === "string" ? { ...command, activeSessionId: resolveSessionId(command.activeSessionId) } : command;
+    const response = await this.send(live, timeoutMs);
+    const stale = live.activeSessionId;
+    if (response.success || typeof stale !== "string" || NEVER_RECOVER.has(live.type) || unknownSessionId(response.error) !== stale) return response;
+    const fresh = await recoverSession(stale);
+    return fresh ? this.send({ ...live, activeSessionId: fresh }, timeoutMs) : response;
+  }
+
+  private send(command: CommandBody, timeoutMs?: number): Promise<DaemonResponse> {
     const socket = this.socket;
     if (!socket || socket.readyState !== WebSocket.OPEN || !this.hello) {
       return Promise.reject(new WireError("not connected to the Beehive daemon"));

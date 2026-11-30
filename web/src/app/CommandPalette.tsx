@@ -1,3 +1,4 @@
+import { useResolvedSessionId } from "../wire/sessionIds";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { navigate, useRoute } from "./router";
 import { usePalette } from "./shortcuts";
@@ -20,7 +21,7 @@ export function CommandPalette() {
   const [query, setQuery] = useState("");
   const [index, setIndex] = useState(0);
   const list = useRef<HTMLUListElement>(null);
-  const activeSessionId = route.name === "session" ? route.activeSessionId : undefined;
+  const activeSessionId = useResolvedSessionId(route.name === "session" ? route.activeSessionId : undefined);
 
   useEffect(() => {
     if (!open) return;
