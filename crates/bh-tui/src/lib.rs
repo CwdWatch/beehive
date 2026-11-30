@@ -18,6 +18,17 @@
 // The futures are bounded by the surface's lifetime; boxing would add an allocation to the
 // steady-state loop.
 #![allow(clippy::large_futures)]
+// The TUI is deprecated and excluded from CI clippy and tests; these newer pedantic lints
+// are not worth churn in code that is slated for removal.
+#![allow(
+    clippy::items_after_statements,
+    clippy::missing_errors_doc,
+    clippy::unused_self,
+    clippy::format_push_string,
+    clippy::large_enum_variant,
+    clippy::default_trait_access,
+    clippy::single_match_else
+)]
 // The wrappers preserve a uniform Result-returning API surface; unwrap removals would ripple
 // without changing behavior.
 #![allow(clippy::unnecessary_wraps)]
