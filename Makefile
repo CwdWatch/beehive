@@ -206,4 +206,21 @@ perf:
 fold-gates:
 	python3 scripts/release/test_fold_changelog.py
 
-.PHONY: check web web-e2e desktop deny actionlint glibc-gate release-dry-run audit-build package catalog-assets-fixture catalog-assets-gates fold-gates perf test-archive test-partition test-machine-wide
+# Real-binary lifecycle checks: each script starts its own isolated daemon.
+# Needs target/debug/beehive and the kernel venv (`beehive --beehive-bootstrap`).
+LIFECYCLE_RECEIPTS ?= $(or $(RUNNER_TEMP),/tmp)/receipts
+lifecycle-checks:
+	@status=0; \
+	export PA_RUST_BINARY="$(CURDIR)/target/debug/beehive"; \
+	export BEEHIVE_KERNEL_PYTHON="$$HOME/.beehive/kernel-venv/bin/python"; \
+	export PA_E2E_KERNEL_PYTHON="$$BEEHIVE_KERNEL_PYTHON"; \
+	python3 scripts/test_lifecycle_lib.py || status=1; \
+	for check in scripts/check_*.py; do \
+	  name=$$(basename "$${check%.py}"); \
+	  test="scripts/test_$$name.py"; \
+	  if [ -f "$$test" ]; then python3 "$$test" || status=1; fi; \
+	  python3 "$$check" --receipt "$(LIFECYCLE_RECEIPTS)/$$name.json" || status=1; \
+	done; \
+	exit $$status
+
+.PHONY: lifecycle-checks check web web-e2e desktop deny actionlint glibc-gate release-dry-run audit-build package catalog-assets-fixture catalog-assets-gates fold-gates perf test-archive test-partition test-machine-wide
