@@ -5,6 +5,7 @@ use serde_json::{json, Map, Value};
 use crate::providers::anthropic::convert::{convert_messages, convert_tools};
 use crate::providers::anthropic::{
     get_anthropic_compat, is_always_on_adaptive_thinking_model, supports_adaptive_thinking,
+    thinking_off_is_between_tools,
     AnthropicOptions, AnthropicThinkingDisplay, CacheControl,
 };
 use crate::types::{Context, Model};
@@ -129,7 +130,8 @@ pub(crate) fn build_params(
         } else if options.map(|options| options.thinking_enabled) == Some(Some(false))
             && !is_always_on_adaptive_thinking_model(&model.id)
         {
-            params.insert("thinking".into(), json!({ "type": "disabled" }));
+            let off = if thinking_off_is_between_tools(&model.id) { "between_tools" } else { "disabled" };
+            params.insert("thinking".into(), json!({ "type": off }));
         }
     }
 

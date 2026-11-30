@@ -249,6 +249,13 @@ pub(crate) fn is_always_on_adaptive_thinking_model(model_id: &str) -> bool {
         || model_id.contains("opus-5.5")
 }
 
+/// Sonnet 5.5 rejects `thinking: {type: "disabled"}` with a 400 and turns thinking off with
+/// `{type: "between_tools"}` instead (it still writes short updates between tool calls, returned as
+/// thinking blocks).
+pub(crate) fn thinking_off_is_between_tools(model_id: &str) -> bool {
+    model_id.contains("sonnet-5-5") || model_id.contains("sonnet-5.5")
+}
+
 /// Check if a model supports adaptive thinking (Opus 4.6+, Sonnet 4.6+, Haiku 5+). Haiku 5.x
 /// rejects `thinking: {type: "enabled", budget_tokens}` with a 400, like the other 5.x families.
 pub(crate) fn supports_adaptive_thinking(model_id: &str) -> bool {
@@ -591,6 +598,8 @@ mod always_on_adaptive_thinking_tests {
     fn optional_thinking_models_still_accept_disabled() {
         assert!(!is_always_on_adaptive_thinking_model("claude-opus-5"));
         assert!(!is_always_on_adaptive_thinking_model("claude-sonnet-5"));
+        assert!(super::thinking_off_is_between_tools("claude-sonnet-5-5"));
+        assert!(!super::thinking_off_is_between_tools("claude-sonnet-5"));
     }
 }
 
