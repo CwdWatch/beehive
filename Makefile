@@ -63,6 +63,11 @@ test-tui:
 web:
 	cd web && npm ci && npm run build
 
+# Browser end-to-end check of the web UI against a throwaway daemon (not part of `make test`).
+web-e2e:
+	cargo build -p bh-cli
+	cd web && npm ci && npx playwright install chromium && BEEHIVE_BIN=$(abspath $(or $(CARGO_TARGET_DIR),target)/debug/beehive) node e2e/restart.mjs
+
 # Desktop window for the daemon's web UI (Electron), installed for the current user.
 desktop:
 	sh desktop/install.sh
@@ -202,4 +207,4 @@ perf:
 fold-gates:
 	python3 scripts/release/test_fold_changelog.py
 
-.PHONY: check web desktop deny actionlint glibc-gate release-dry-run audit-build package catalog-assets-fixture catalog-assets-gates fold-gates perf test-archive test-partition test-machine-wide
+.PHONY: check web web-e2e desktop deny actionlint glibc-gate release-dry-run audit-build package catalog-assets-fixture catalog-assets-gates fold-gates perf test-archive test-partition test-machine-wide
