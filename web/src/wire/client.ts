@@ -34,6 +34,7 @@ export class WireClient {
   private statusHandlers = new Set<(status: ConnectionStatus) => void>();
   private retryMs = 500;
   private closedByUser = false;
+  private connectedOnce = false;
   private readonly clientId = `web:${Math.random().toString(36).slice(2, 10)}`;
 
   connect(): void {
@@ -103,8 +104,11 @@ export class WireClient {
       return;
     }
     if (frame.type === "daemon_hello") {
+      const reconnected = this.connectedOnce;
+      this.connectedOnce = true;
       this.hello = frame;
       this.retryMs = 500;
+      if (reconnected) void reloadIfBundleChanged();
       this.setStatus("ready");
     } else if (frame.type === "response") {
       const pending = this.pending.get(frame.id);
@@ -136,6 +140,24 @@ export class WireClient {
   private setStatus(status: ConnectionStatus): void {
     this.status = status;
     for (const handler of this.statusHandlers) handler(status);
+  }
+}
+
+/** The page's entry script, e.g. `/assets/index-abc123.js`. */
+function entryScript(doc: Document): string | null {
+  return doc.querySelector<HTMLScriptElement>('script[type="module"][src]')?.getAttribute("src") ?? null;
+}
+
+/** After a reconnect, reload when the server now serves a different frontend build (a daemon update),
+ * so an open page never keeps running stale code against the new daemon. */
+async function reloadIfBundleChanged(): Promise<void> {
+  try {
+    const html = await (await fetch(location.pathname + location.search, { cache: "no-store" })).text();
+    const served = entryScript(new DOMParser().parseFromString(html, "text/html"));
+    const running = entryScript(document);
+    if (served && running && served !== running) location.reload();
+  } catch {
+    /* keep the current page; the next reconnect checks again */
   }
 }
 

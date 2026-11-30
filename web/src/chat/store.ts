@@ -127,7 +127,7 @@ export async function attachSession(activeSessionId: string): Promise<void> {
     const data = fromSnapshot(snapshot, { generation: result?.lastEventCursor?.generation, lastEventSequence: result?.lastEventSequence });
     set({ activeSessionId: id, attach: "ready", data });
     const { sessionFile, cwd } = data.state;
-    resumable = sessionFile && cwd ? { activeSessionId: id, sessionFile: String(sessionFile), cwd: String(cwd) } : null;
+    if (sessionFile && cwd) rememberResumable(id, { sessionFile: String(sessionFile), cwd: String(cwd) });
     const queued = pendingFrames;
     pendingFrames = [];
     for (const frame of queued) handleFrame(frame);
@@ -138,15 +138,30 @@ export async function attachSession(activeSessionId: string): Promise<void> {
   }
 }
 
-/** The attached session's durable identity, kept so a restarted daemon can resume it under a fresh active id. */
-let resumable: { activeSessionId: string; sessionFile: string; cwd: string } | null = null;
+type Resumable = { sessionFile: string; cwd: string };
+const RESUMABLE_KEY = "bh.resumableSessions";
+
+/** Attached sessions' durable identities by active id, kept (across page reloads) so a restarted
+ * daemon's stale active id can be resumed under a fresh one. */
+function resumableMap(): Record<string, Resumable> {
+  try {
+    return JSON.parse(localStorage.getItem(RESUMABLE_KEY) ?? "{}") ?? {};
+  } catch {
+    return {};
+  }
+}
+
+function rememberResumable(id: string, target: Resumable): void {
+  const entries = Object.entries(resumableMap()).filter(([key]) => key !== id).slice(-49);
+  localStorage.setItem(RESUMABLE_KEY, JSON.stringify(Object.fromEntries([...entries, [id, target]])));
+}
 
 /** Re-attach after a daemon reconnect; a restarted daemon no longer knows the old active id, so resume the saved session and route to it. */
 export async function reconnectSession(fallbackId: string): Promise<void> {
   const id = get().activeSessionId ?? fallbackId;
-  const target = resumable;
+  const target = resumableMap()[id];
   await attachSession(id);
-  if (get().attach !== "failed" || !target || target.activeSessionId !== id) return;
+  if (get().attach !== "failed" || !target) return;
   if (!/^Unknown active session/.test(get().attachError ?? "")) return;
   try {
     const resumedId = await createSession({ cwd: target.cwd, sessionPath: target.sessionFile });

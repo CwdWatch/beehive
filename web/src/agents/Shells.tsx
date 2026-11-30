@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { wire } from "../wire";
 import { Badge, ConfirmButton, Empty, ErrorLine, Spinner } from "../panels/ui/bits";
 import { fmtDuration, oneLine } from "../panels/ui/format";
@@ -133,11 +133,11 @@ export function ShellList({ source, empty, clearKey }: { source: Source; empty: 
 }
 
 export function KernelBash({ activeSessionId }: { activeSessionId: string }) {
-  const [source] = useState<Source>(() => ({
+  const source = useMemo<Source>(() => ({
     list: () => wire.call({ type: "list_kernel_bash", activeSessionId }),
     tail: (activityId) => wire.call({ type: "tail_kernel_bash", activeSessionId, activityId, lines: 200 }),
     kill: (activityId) => wire.call({ type: "kill_kernel_bash", activeSessionId, activityId }),
-  }));
+  }), [activeSessionId]);
   return (
     <ShellList source={source} empty="No bash activity" clearKey={`bh.clearedBash.${activeSessionId}`} />
   );

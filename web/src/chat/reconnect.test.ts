@@ -1,5 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+const storage = new Map<string, string>();
+vi.stubGlobal("localStorage", {
+  getItem: (key: string) => storage.get(key) ?? null,
+  setItem: (key: string, value: string) => void storage.set(key, value),
+});
+
 const calls: any[] = [];
 let attachResponses: Array<() => any> = [];
 vi.mock("../wire", () => ({
@@ -41,6 +47,15 @@ describe("reconnectSession", () => {
     expect(calls.filter((c) => c.type === "create")).toEqual([
       { type: "create", sessionPath: "/s/a.jsonl", name: undefined, config: { cwd: "/work", executionMode: "interactive" } },
     ]);
+    expect(navigate).toHaveBeenCalledWith({ name: "session", activeSessionId: "new-id" });
+  });
+
+  it("resumes a stale id remembered before a page reload", async () => {
+    localStorage.setItem("bh.resumableSessions", JSON.stringify({ "stale-id": { sessionFile: "/s/b.jsonl", cwd: "/w2" } }));
+    useChat.setState({ activeSessionId: null });
+    attachResponses = [() => { throw new Error("Unknown active session: stale-id"); }];
+    await reconnectSession("stale-id");
+    expect(calls.filter((c) => c.type === "create").map((c) => c.sessionPath)).toEqual(["/s/b.jsonl"]);
     expect(navigate).toHaveBeenCalledWith({ name: "session", activeSessionId: "new-id" });
   });
 });
