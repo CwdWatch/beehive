@@ -15,10 +15,12 @@ mod support;
 use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use bh_tui::client_settings::{ChildModelChoice, ChildModelChoices, ChildPolicy, InheritedChildModels};
+use bh_tui::client_settings::{
+    ChildModelChoice, ChildModelChoices, ChildPolicy, InheritedChildModels,
+};
 use bh_tui::interactive::{HeadlessPlan, HeadlessStep, InteractiveOptions};
 use bh_types::ai::ModelThinkingLevel;
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use serde_json::json;
 
 use support::{
@@ -85,10 +87,13 @@ impl MockSupervisor {
                     );
                 }
                 "get_rlm_max_depth_status" => {
-                    write_json(writer, &json!({
-                        "type": "response", "id": id, "command": kind, "success": true,
-                        "data": { "maxDepth": depth, "source": depth_source },
-                    }));
+                    write_json(
+                        writer,
+                        &json!({
+                            "type": "response", "id": id, "command": kind, "success": true,
+                            "data": { "maxDepth": depth, "source": depth_source },
+                        }),
+                    );
                 }
                 "set_rlm_max_depth" => {
                     depth = command["maxDepth"].as_u64().expect("submitted depth");
@@ -99,10 +104,13 @@ impl MockSupervisor {
                     if global && depth == 9 {
                         data["globalError"] = json!("settings store unavailable");
                     }
-                    write_json(writer, &json!({
-                        "type": "response", "id": id, "command": kind, "success": true,
-                        "data": data,
-                    }));
+                    write_json(
+                        writer,
+                        &json!({
+                            "type": "response", "id": id, "command": kind, "success": true,
+                            "data": data,
+                        }),
+                    );
                 }
                 "detach" => {
                     write_json(writer, &detach_response(id));
@@ -177,7 +185,11 @@ impl bh_tui::client_settings::ClientSettings for RecordingSettings {
         self.record(&format!("child-models={models:?}"))
     }
 
-    fn set_child_effort(&self, session_file: &str, effort: Option<ModelThinkingLevel>) -> Result<()> {
+    fn set_child_effort(
+        &self,
+        session_file: &str,
+        effort: Option<ModelThinkingLevel>,
+    ) -> Result<()> {
         assert_eq!(session_file, SESSION_FILE);
         self.record(&format!("child-effort={effort:?}"))
     }
@@ -383,7 +395,10 @@ fn depth_editor_applies_session_and_global_changes() {
     steps.extend([
         HeadlessStep::Key(key(KeyCode::Char('5'))),
         HeadlessStep::Paste("rlm".into()),
-        HeadlessStep::WaitRender { needle: "3 (default)".into(), timeout_ms: 5_000 },
+        HeadlessStep::WaitRender {
+            needle: "3 (default)".into(),
+            timeout_ms: 5_000,
+        },
         HeadlessStep::Key(key(KeyCode::Enter)),
         HeadlessStep::Key(key(KeyCode::Enter)),
         HeadlessStep::WaitRender {
@@ -392,23 +407,41 @@ fn depth_editor_applies_session_and_global_changes() {
         },
         HeadlessStep::Key(key(KeyCode::Char('0'))),
         HeadlessStep::Key(key(KeyCode::Enter)),
-        HeadlessStep::WaitRender { needle: "0 (chat)".into(), timeout_ms: 5_000 },
+        HeadlessStep::WaitRender {
+            needle: "0 (chat)".into(),
+            timeout_ms: 5_000,
+        },
         HeadlessStep::Key(key(KeyCode::Down)),
         HeadlessStep::Key(key(KeyCode::Enter)),
         HeadlessStep::Key(key(KeyCode::Char('7'))),
         HeadlessStep::Key(key(KeyCode::Enter)),
-        HeadlessStep::WaitRender { needle: "7 (chat)".into(), timeout_ms: 5_000 },
+        HeadlessStep::WaitRender {
+            needle: "7 (chat)".into(),
+            timeout_ms: 5_000,
+        },
         HeadlessStep::Key(key(KeyCode::Enter)),
         HeadlessStep::Key(key(KeyCode::Char('9'))),
         HeadlessStep::Key(key(KeyCode::Enter)),
-        HeadlessStep::WaitRender { needle: "9 (chat)".into(), timeout_ms: 5_000 },
+        HeadlessStep::WaitRender {
+            needle: "9 (chat)".into(),
+            timeout_ms: 5_000,
+        },
         HeadlessStep::Key(key(KeyCode::Esc)),
-        HeadlessStep::WaitRender { needle: "settings store unavailable".into(), timeout_ms: 5_000 },
+        HeadlessStep::WaitRender {
+            needle: "settings store unavailable".into(),
+            timeout_ms: 5_000,
+        },
     ]);
     let (frames, _) = run_plan(steps);
     let all = frames.join("\n");
-    assert!(all.contains("RLM max depth set: 7 and saved as global default"), "{all}");
-    assert!(all.contains("RLM max depth set for this chat, but the global default was not saved"), "{all}");
+    assert!(
+        all.contains("RLM max depth set: 7 and saved as global default"),
+        "{all}"
+    );
+    assert!(
+        all.contains("RLM max depth set for this chat, but the global default was not saved"),
+        "{all}"
+    );
 }
 
 /// The spacing pass: a blank row above and below the tab strip, four spaces between the tabs,
@@ -701,9 +734,9 @@ fn tool_result_reminder_cycles_through_the_persistence_seam() {
     let (frames, settings) = run_plan(steps);
     assert_eq!(settings.log(), vec!["tool-output-reminder=35"]);
     let rows = frame_with(&frames, "› Tool-result reminder (%)");
-    assert!(rows.iter().any(|row| {
-        row.contains("Tool-result reminder (%)") && row.contains("35")
-    }));
+    assert!(rows
+        .iter()
+        .any(|row| { row.contains("Tool-result reminder (%)") && row.contains("35") }));
     assert!(rows.iter().any(|row| {
         row.contains("model window") && row.contains("advisory only") && row.contains("0 disables")
     }));

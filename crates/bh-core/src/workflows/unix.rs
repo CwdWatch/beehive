@@ -220,7 +220,13 @@ impl Directory {
         let result = (|| {
             file.write_all(contents)?;
             file.sync_all()?;
-            linkat(Some(self.fd()), temporary, Some(self.fd()), name, AtFlags::empty())?;
+            linkat(
+                Some(self.fd()),
+                temporary,
+                Some(self.fd()),
+                name,
+                AtFlags::empty(),
+            )?;
             Ok(())
         })();
         if let Err(err) = unlinkat(Some(self.fd()), temporary, UnlinkatFlags::NoRemoveDir) {

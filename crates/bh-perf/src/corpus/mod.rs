@@ -10,8 +10,8 @@ pub use rows::ORDINAL_PREFIX;
 use std::path::{Path, PathBuf};
 
 use anyhow::Context;
-use clap::ValueEnum;
 use bh_daemon::rlm_ledger::RlmSpawnLedger;
+use clap::ValueEnum;
 use serde::{Deserialize, Serialize};
 
 use crate::rng::Rng;

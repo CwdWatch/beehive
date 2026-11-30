@@ -10,8 +10,8 @@ use std::os::unix::net::UnixListener;
 use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use bh_tui::interactive::{HeadlessPlan, HeadlessStep, InteractiveOptions};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use serde_json::{json, Value};
 
 use support::{options, run_headless, serve_connection, write_json, Request};

@@ -70,7 +70,11 @@ mod tests {
         listed.sort_unstable();
         listed.dedup();
         let catalog = ModelCatalog::default();
-        let mut loaded: Vec<&str> = catalog.models().iter().map(|model| model.provider.as_str()).collect();
+        let mut loaded: Vec<&str> = catalog
+            .models()
+            .iter()
+            .map(|model| model.provider.as_str())
+            .collect();
         loaded.sort_unstable();
         loaded.dedup();
         assert_eq!(loaded, listed);

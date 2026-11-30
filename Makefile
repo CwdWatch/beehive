@@ -8,7 +8,7 @@ check:
 # The TUI is deprecated: bh-tui and the bh-cli end-to-end binaries that drive
 # it (every bh-cli test target that links bh-tui or opens a pty) are skipped
 # here, since they are ~40% of the workspace test wall time (real-time pty
-# waits). They stay runnable through `make test-tui`. CI still runs everything.
+# waits). They stay runnable through `make test-tui`. CI skips them too.
 CLI_ALL_TESTS = $(sort $(patsubst crates/bh-cli/tests/%.rs,%,$(wildcard crates/bh-cli/tests/*.rs)) $(patsubst crates/bh-cli/tests/%/main.rs,%,$(wildcard crates/bh-cli/tests/*/main.rs)))
 CLI_TUI_TESTS = $(foreach t,$(CLI_ALL_TESTS),$(if $(shell grep -l 'bh_tui\|openpty' crates/bh-cli/tests/$(t).rs crates/bh-cli/tests/$(t)/*.rs 2>/dev/null),$(t)))
 CLI_TESTS = $(filter-out $(CLI_TUI_TESTS),$(CLI_ALL_TESTS))
@@ -23,9 +23,27 @@ space := $(subst ,, )
 # alone, after the parallel pass.
 MACHINE_WIDE_KERNEL_FILTER = binary(=kernel_dispose_e2e) | binary(=persistent_shells_e2e) | binary(=replacement_kernel_e2e)
 
+PARALLEL_FILTER = not (package(bh-cli) and ($(CLI_TUI_FILTER))) and not ($(MACHINE_WIDE_KERNEL_FILTER))
+
+# CI: build once (test-archive), then run hash partitions of the archive in
+# parallel jobs (test-partition ARCHIVE=... PART=k/N). The machine-wide
+# binaries run serially in one job through `test-machine-wide`.
+EXTRACT ?= target/nextest-extract
+
+test-archive:
+	cargo nextest archive --workspace --exclude bh-tui --locked --archive-file $(ARCHIVE)
+
+test-partition:
+	mkdir -p $(EXTRACT)
+	cargo nextest run --archive-file $(ARCHIVE) --extract-to $(EXTRACT) --extract-overwrite --workspace-remap . --no-fail-fast --partition hash:$(PART) -E '$(PARALLEL_FILTER)'
+
+test-machine-wide:
+	mkdir -p $(EXTRACT)
+	cargo nextest run --archive-file $(ARCHIVE) --extract-to $(EXTRACT) --extract-overwrite --workspace-remap . --no-fail-fast -E '$(MACHINE_WIDE_KERNEL_FILTER)'
+
 test:
 ifneq ($(shell cargo nextest --version 2>/dev/null),)
-	cargo nextest run --workspace --exclude bh-tui --no-fail-fast -E 'not (package(bh-cli) and ($(CLI_TUI_FILTER))) and not ($(MACHINE_WIDE_KERNEL_FILTER))'
+	cargo nextest run --workspace --exclude bh-tui --no-fail-fast -E '$(PARALLEL_FILTER)'
 	cargo nextest run -p bh-daemon --no-fail-fast -E '$(MACHINE_WIDE_KERNEL_FILTER)'
 else
 	cargo test --workspace --exclude bh-tui --exclude bh-cli
@@ -184,12 +202,4 @@ perf:
 fold-gates:
 	python3 scripts/release/test_fold_changelog.py
 
-# The CI shard tooling's contract battery (ci.yml's PR smoke): the stable
-# crc32 assignment under the narrowed selection, the scope-aware summary
-# audit, the selection resolver the conditional bins build reads, and the
-# fail-safe PR-files mapping the changes job feeds it.
-shard-gates:
-	python3 scripts/test_ci_test_shard.py
-	python3 scripts/test_ci_pr_crates.py
-
-.PHONY: check web desktop deny actionlint glibc-gate release-dry-run audit-build package catalog-assets-fixture catalog-assets-gates fold-gates shard-gates perf
+.PHONY: check web desktop deny actionlint glibc-gate release-dry-run audit-build package catalog-assets-fixture catalog-assets-gates fold-gates perf test-archive test-partition test-machine-wide

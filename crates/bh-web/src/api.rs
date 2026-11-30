@@ -109,7 +109,9 @@ pub(crate) async fn get_groups(State(state): State<Arc<AppState>>) -> ApiResult<
     let mut groups = Map::new();
     let entries = match std::fs::read_dir(groups_dir(&state)) {
         Ok(entries) => entries,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Json(Value::Object(groups))),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(Json(Value::Object(groups)))
+        }
         Err(e) => return Err(internal(e)),
     };
     for entry in entries {
@@ -177,7 +179,11 @@ const SEARCH_SKIPPED_DIRS: [&str; 4] = [".git", ".hg", "node_modules", "target"]
 /// Rank of `path` for the `@` search: 0 name prefix, 1 name contains, 2 path contains, 3 subsequence.
 fn search_rank(path: &str, query: &str) -> Option<u8> {
     let path = path.to_lowercase();
-    let name = path.trim_end_matches('/').rsplit('/').next().unwrap_or(&path);
+    let name = path
+        .trim_end_matches('/')
+        .rsplit('/')
+        .next()
+        .unwrap_or(&path);
     if name.starts_with(query) {
         return Some(0);
     }
@@ -199,7 +205,8 @@ fn search_rank(path: &str, query: &str) -> Option<u8> {
 fn search_tree(root: &Path, query: &str) -> Vec<(bool, String)> {
     let query = query.to_lowercase();
     let show_hidden = query.starts_with('.');
-    let mut pending = std::collections::VecDeque::from([(root.to_path_buf(), String::new(), 0usize)]);
+    let mut pending =
+        std::collections::VecDeque::from([(root.to_path_buf(), String::new(), 0usize)]);
     let mut ranked: Vec<(u8, bool, String)> = Vec::new();
     let mut visited = 0;
     while let Some((dir, relative, depth)) = pending.pop_front() {
@@ -214,7 +221,9 @@ fn search_tree(root: &Path, query: &str) -> Vec<(bool, String)> {
             }
             let name = entry.file_name().to_string_lossy().into_owned();
             let is_dir = entry.path().is_dir();
-            if (!show_hidden && name.starts_with('.')) || (is_dir && SEARCH_SKIPPED_DIRS.contains(&name.as_str())) {
+            if (!show_hidden && name.starts_with('.'))
+                || (is_dir && SEARCH_SKIPPED_DIRS.contains(&name.as_str()))
+            {
                 continue;
             }
             let path = format!("{relative}{name}{}", if is_dir { "/" } else { "" });
@@ -226,8 +235,15 @@ fn search_tree(root: &Path, query: &str) -> Vec<(bool, String)> {
             }
         }
     }
-    ranked.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.2.len().cmp(&b.2.len())).then_with(|| a.2.cmp(&b.2)));
-    ranked.into_iter().map(|(_, is_dir, path)| (is_dir, path)).collect()
+    ranked.sort_by(|a, b| {
+        a.0.cmp(&b.0)
+            .then_with(|| a.2.len().cmp(&b.2.len()))
+            .then_with(|| a.2.cmp(&b.2))
+    });
+    ranked
+        .into_iter()
+        .map(|(_, is_dir, path)| (is_dir, path))
+        .collect()
 }
 
 /// Path completion for `@path` tokens. With `search`, the best matches anywhere under `cwd`;
@@ -273,7 +289,11 @@ pub(crate) async fn list_files(
     let items: Vec<Value> = entries
         .into_iter()
         .map(|(is_dir, name)| {
-            let shown = format!("{}{name}{}", &query.prefix[..query.prefix.len() - name_prefix.len()], if is_dir { "/" } else { "" });
+            let shown = format!(
+                "{}{name}{}",
+                &query.prefix[..query.prefix.len() - name_prefix.len()],
+                if is_dir { "/" } else { "" }
+            );
             json!({ "name": name, "value": shown, "path": dir.join(&name), "isDir": is_dir })
         })
         .collect();
@@ -375,10 +395,19 @@ mod tests {
         for dir in ["src/deep", "target", "node_modules"] {
             std::fs::create_dir_all(root.path().join(dir)).unwrap();
         }
-        for file in ["src/deep/main.rs", "src/domain.rs", "target/main.o", "node_modules/main.js", "main.toml"] {
+        for file in [
+            "src/deep/main.rs",
+            "src/domain.rs",
+            "target/main.o",
+            "node_modules/main.js",
+            "main.toml",
+        ] {
             std::fs::write(root.path().join(file), "").unwrap();
         }
-        let found: Vec<String> = search_tree(root.path(), "main").into_iter().map(|(_, path)| path).collect();
+        let found: Vec<String> = search_tree(root.path(), "main")
+            .into_iter()
+            .map(|(_, path)| path)
+            .collect();
         assert_eq!(found, ["main.toml", "src/deep/main.rs", "src/domain.rs"]);
     }
 }

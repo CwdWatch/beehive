@@ -240,7 +240,10 @@ pub fn stream_once(
     let tools: Vec<bh_types::ai::Tool> = context.tools.iter().filter_map(json_round_trip).collect();
     let mut system_prompt = context.system_prompt;
     let mut tail_context = context.tail_context;
-    if !matches!(model.api.as_str(), "openai-codex-responses" | "openai-responses") {
+    if !matches!(
+        model.api.as_str(),
+        "openai-codex-responses" | "openai-responses"
+    ) {
         // Providers without an in-sequence developer role get system context,
         // never a synthetic user turn or an assistant-prefill message.
         if let Some(note) = tail_context.take() {

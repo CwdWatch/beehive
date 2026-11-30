@@ -8,8 +8,8 @@ mod support;
 
 use std::os::unix::net::UnixListener;
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use bh_tui::interactive::{HeadlessPlan, HeadlessStep};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use serde_json::{json, Value};
 
 use support::{

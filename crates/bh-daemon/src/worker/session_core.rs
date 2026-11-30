@@ -195,11 +195,7 @@ impl SessionCore {
 
     /// Rebind to a store/branch. Resident elapsed time never crosses this
     /// boundary, so an overnight restore cannot be mistaken for active work.
-    pub(crate) fn restore_compaction_clock(
-        &mut self,
-        active_ms: u64,
-        epoch: Option<String>,
-    ) {
+    pub(crate) fn restore_compaction_clock(&mut self, active_ms: u64, epoch: Option<String>) {
         self.compaction_active_ms = active_ms;
         self.compaction_active_since = None;
         self.compaction_epoch = epoch;
@@ -219,11 +215,7 @@ impl SessionCore {
         }
     }
 
-    fn reset_compaction_clock_at(
-        &mut self,
-        epoch: Option<String>,
-        now: std::time::Instant,
-    ) {
+    fn reset_compaction_clock_at(&mut self, epoch: Option<String>, now: std::time::Instant) {
         self.compaction_active_ms = 0;
         if self.compaction_active_since.is_some() {
             self.compaction_active_since = Some(now);
@@ -339,10 +331,7 @@ mod tests {
         );
         assert_eq!(core.compaction_epoch(), Some("new-compaction"));
         assert_eq!(
-            core.compaction_clock_at(
-                resumed + std::time::Duration::from_millis(12),
-                21_000,
-            ),
+            core.compaction_clock_at(resumed + std::time::Duration::from_millis(12), 21_000,),
             (5, Some(21_000)),
         );
         core.stop_compaction_clock_at(resumed + std::time::Duration::from_millis(17));

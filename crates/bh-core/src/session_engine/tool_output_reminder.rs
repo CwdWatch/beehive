@@ -75,11 +75,7 @@ impl PressureState {
         }
     }
 
-    fn prefix_matches(
-        &self,
-        prefix: &[AgentMessage],
-        batch_prefix: &[ToolResultMessage],
-    ) -> bool {
+    fn prefix_matches(&self, prefix: &[AgentMessage], batch_prefix: &[ToolResultMessage]) -> bool {
         let mut expected = self.results.iter();
         for result in prefix
             .iter()
@@ -110,7 +106,8 @@ impl PressureState {
         self.results_since_release = 0;
         self.last_release = None;
         for (index, message) in prefix.iter().enumerate() {
-            let AgentMessage::Standard(bh_agent::types::Message::ToolResult(result)) = message else {
+            let AgentMessage::Standard(bh_agent::types::Message::ToolResult(result)) = message
+            else {
                 continue;
             };
             let effect = super::tool_output_release::effect(release_mask.as_deref(), index);
@@ -160,9 +157,10 @@ impl PressureState {
             }
             Some(super::tool_output_release::ReleaseToolOutputs::Explicit(ids)) => {
                 for index in 0..self.results.len() {
-                    if ids.iter().any(|id| {
-                        id.as_str() == Some(self.results[index].tool_call_id.as_str())
-                    }) {
+                    if ids
+                        .iter()
+                        .any(|id| id.as_str() == Some(self.results[index].tool_call_id.as_str()))
+                    {
                         self.release_index(index);
                     }
                 }
@@ -206,7 +204,6 @@ fn release_kind(result: &ToolResultMessage) -> Option<&'static str> {
         super::tool_output_release::ReleaseToolOutputs::Exchanges(_) => Some("tail"),
     }
 }
-
 
 pub(super) struct ToolOutputAccounting {
     pub(super) landing: ToolResultLandingFn,
@@ -407,7 +404,10 @@ mod tests {
         let request = || {
             stream(
                 model(100),
-                LlmContext { tail_context: Some("scratchpad".into()), ..Default::default() },
+                LlmContext {
+                    tail_context: Some("scratchpad".into()),
+                    ..Default::default()
+                },
                 StreamRequestOptions::default(),
             )
         };
@@ -415,7 +415,11 @@ mod tests {
         land(&accounting.landing, &mut prefix, result("threshold", 4));
         let _ = request().await;
         let _ = request().await; // no new tool call and still at 20%
-        land(&accounting.landing, &mut prefix, release_string("release", "all", 0));
+        land(
+            &accounting.landing,
+            &mut prefix,
+            release_string("release", "all", 0),
+        );
         let _ = request().await;
         assert_eq!(
             *sent.lock().unwrap(),
@@ -443,7 +447,11 @@ mod tests {
                 last_release: None,
             }
         );
-        land(&hook, &mut prefix, release_string("hidden-current", "current", 400));
+        land(
+            &hook,
+            &mut prefix,
+            release_string("hidden-current", "current", 400),
+        );
         assert_eq!(
             stats(&accounting),
             super::super::ToolOutputStats {
@@ -509,18 +517,15 @@ mod tests {
                 last_release: None,
             }
         );
-        let release = AgentMessage::Standard(bh_agent::types::Message::ToolResult(
-            ToolResultMessage {
+        let release =
+            AgentMessage::Standard(bh_agent::types::Message::ToolResult(ToolResultMessage {
                 tool_call_id: "release".to_string(),
                 tool_name: bh_types::ai::PYTHON_TOOL_NAME.to_string(),
                 content: vec![ToolResultContent::text(String::new())],
-                details: Some(
-                    serde_json::json!({ "releaseToolOutputs": { "tail": 1 } }),
-                ),
+                details: Some(serde_json::json!({ "releaseToolOutputs": { "tail": 1 } })),
                 is_error: false,
                 timestamp: 4,
-            },
-        ));
+            }));
 
         land(&hook, &mut prefix, release);
         assert_eq!(

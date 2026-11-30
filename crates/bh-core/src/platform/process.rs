@@ -45,9 +45,6 @@ pub fn set_new_session(command: &mut Command) {
     }
 }
 
-
-
-
 /// Unix: every product console surface owns its own window behavior
 /// (`windowsHide` has no meaning without windows).
 pub fn set_no_window(_command: &mut Command) {}
@@ -97,7 +94,6 @@ pub fn raise_open_file_limit() -> std::io::Result<Option<u64>> {
     Ok(Some(limit.rlim_cur))
 }
 
-
 /// Signal a single pid. Returns true only when the signal was delivered,
 /// proving the pid was alive at signal time.
 #[must_use]
@@ -132,7 +128,6 @@ pub fn process_group_exists(pgid: i32) -> std::io::Result<bool> {
     }
 }
 
-
 /// Signal every member of process group `pgid` (`kill(-pgid, sig)`). Returns
 /// true only when the signal was delivered to at least one member.
 #[must_use]
@@ -146,9 +141,6 @@ pub fn signal_process_group(pgid: i32, signal: Signal) -> bool {
     };
     unsafe { libc::kill(-pgid, sig) == 0 }
 }
-
-
-
 
 /// Kill a process and all its children: the process group first (`bash()`
 /// children run detached in a new group), then the bare pid as fallback.
@@ -165,8 +157,6 @@ pub fn kill_process_group_or_pid(pid: i32) -> bool {
     }
     unsafe { libc::kill(pid, libc::SIGKILL) == 0 }
 }
-
-
 
 /// Cheap `kill(pid, 0)` existence probe; counts zombies as existing.
 #[must_use]
@@ -218,7 +208,6 @@ pub fn open_pidfd(_pid: u32) -> std::io::Result<i32> {
     Err(std::io::ErrorKind::Unsupported.into())
 }
 
-
 /// Signal through the kernel-held handle (`pidfd_send_signal`): the signal
 /// reaches the pinned process; the handle CLOSES on drop by the caller.
 #[cfg(all(
@@ -254,7 +243,6 @@ pub fn pidfd_signal(fd: i32, signal: Signal) -> bool {
 pub fn pidfd_signal(_fd: i32, _signal: Signal) -> bool {
     false
 }
-
 
 pub fn close_pidfd(fd: i32) {
     unsafe {
@@ -418,8 +406,6 @@ pub async fn wait_for_exit(_pid: u32) -> std::io::Result<()> {
     Err(std::io::ErrorKind::Unsupported.into())
 }
 
-
-
 /// The signal number that terminated a child, when it was signaled
 /// (`ExitStatus::signal` on Unix; None elsewhere).
 #[must_use]
@@ -427,7 +413,6 @@ pub fn termination_signal(status: &std::process::ExitStatus) -> Option<i32> {
     use std::os::unix::process::ExitStatusExt;
     status.signal()
 }
-
 
 /// A child's exit code as a shell's `$?` reports it: the status code, or
 /// 128 + the signal number when a signal killed it (TS `normalizedExitCode`).
@@ -438,8 +423,6 @@ pub fn normalized_exit_code(status: &std::process::ExitStatus) -> Option<i32> {
         .code()
         .or_else(|| termination_signal(status).map(|signal| 128 + signal))
 }
-
-
 
 /// The kernel-watch arms' shared exit contract: a pid that names no live
 /// process resolves at once, so a worker that died before its watch

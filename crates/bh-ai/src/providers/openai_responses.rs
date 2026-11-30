@@ -12,8 +12,9 @@ use crate::event_stream::{
 use crate::models::{clamp_thinking_level, supports_thinking};
 use crate::providers::openai_responses_shared::{
     apply_service_tier_pricing, convert_responses_messages, convert_responses_tools,
-    supports_message_cache_breakpoints, ConvertResponsesMessagesOptions, ConvertResponsesToolsOptions,
-    ReasoningSummary, ResponsesStreamHooks, OPENAI_TOOL_CALL_PROVIDERS,
+    supports_message_cache_breakpoints, ConvertResponsesMessagesOptions,
+    ConvertResponsesToolsOptions, ReasoningSummary, ResponsesStreamHooks,
+    OPENAI_TOOL_CALL_PROVIDERS,
 };
 use crate::providers::simple_options::build_base_options;
 use crate::registry::Provider;

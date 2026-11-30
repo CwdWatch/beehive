@@ -2,8 +2,8 @@
 //! daemon is running, binds the loopback listener, prints the token URL, and runs `bh-web` until
 //! interrupted.
 
-use std::os::unix::fs::OpenOptionsExt;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::PathBuf;
 
 use anyhow::{anyhow, bail, Context, Result};
@@ -161,7 +161,9 @@ async fn run(args: WebArgs) -> Result<()> {
             }
             return Ok(());
         }
-        Err(error) => return Err(error).with_context(|| format!("could not listen on port {port}")),
+        Err(error) => {
+            return Err(error).with_context(|| format!("could not listen on port {port}"))
+        }
     };
     let addr = listener.local_addr()?;
     let url = format!("http://{addr}/?token={token}");

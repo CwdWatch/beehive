@@ -218,7 +218,9 @@ impl Inner {
                     .and_then(Value::as_object_mut)
                     .and_then(|fields| fields.remove("contextNote"))
                 {
-                    Some(Value::String(note)) if note.chars().take(2001).count() <= 2000 => Some(note),
+                    Some(Value::String(note)) if note.chars().take(2001).count() <= 2000 => {
+                        Some(note)
+                    }
                     _ => None,
                 }
             } else {

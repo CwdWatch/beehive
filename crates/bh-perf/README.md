@@ -197,13 +197,4 @@ as terminal cell diffs, which the raw byte stream cannot see). The crate
 never ships — the release lanes build `-p bh-cli --bin beehive` only —
 and `make deny` stays clean.
 
-## CI
-
-The bench matrix runs all four profiles at 10 runs each; the xl
-(2500-session) agents-view populate measures ~2.7 s on an 8-core sandbox.
-
-`.github/workflows/perf.yml`: nightly schedule + workflow_dispatch +
-label-gated pull requests (`perf-test` label, [labeled, synchronize] —
-labeling is the explicit opt-in). One release build, a bench matrix over
-the four profiles, and a report job writing the `$GITHUB_STEP_SUMMARY`
-table with the >2x gate.
+CI does not run the benchmark; use `make perf` locally.

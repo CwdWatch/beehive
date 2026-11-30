@@ -12,8 +12,7 @@ use std::collections::HashMap;
 
 use bh_types::session::EntryBase;
 use bh_types::session::{
-    AgentMessage, CompactionSummaryMessage, CustomMessage, CustomMessageEntry,
-    FileEntry,
+    AgentMessage, CompactionSummaryMessage, CustomMessage, CustomMessageEntry, FileEntry,
 };
 use bh_types::JsonMap;
 

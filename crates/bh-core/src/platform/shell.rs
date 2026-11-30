@@ -70,8 +70,6 @@ pub fn get_shell_config(custom_shell_path: Option<&str>) -> anyhow::Result<Shell
     })
 }
 
-
-
 fn find_bash_on_path() -> Option<String> {
     let out = std::process::Command::new("which")
         .arg("bash")
@@ -85,10 +83,6 @@ fn find_bash_on_path() -> Option<String> {
     (!first.is_empty()).then(|| first.to_string())
 }
 
-
-
-
-
 /// Absolute default shell for the kernel's `bash()` when no `shellPath` is
 /// configured: POSIX uses `/bin/bash` else `/bin/sh`. `None` when no shell
 /// resolves (kernel startup must not fail; `bash()` raises its teaching error).
@@ -100,8 +94,6 @@ pub fn default_kernel_bash_shell() -> Option<String> {
         Some("/bin/sh".to_string())
     }
 }
-
-
 
 /// Resolve the absolute shell for the kernel's `bash()` from an explicit
 /// `shellPath`, validated here so a bad setting fails session creation
@@ -124,7 +116,6 @@ pub fn resolve_kernel_bash_shell(custom: Option<&str>) -> anyhow::Result<Option<
     }
     Ok(default_kernel_bash_shell())
 }
-
 
 #[cfg(test)]
 mod tests {

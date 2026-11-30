@@ -52,7 +52,8 @@ pub(crate) use clients::client_command_payload;
 // The routing consts and refusal string keep their crate::supervisor::* paths stable
 // (external callers: supervisor_parent_death, create_reuse, prompt_admission, update_restore).
 pub(crate) use routing::{
-    client_route_timeout, route_timeout_ms, ROUTE_TIMEOUT_MS, SUMMARY_TIMEOUT_MS, WORKER_NOT_CONNECTED,
+    client_route_timeout, route_timeout_ms, ROUTE_TIMEOUT_MS, SUMMARY_TIMEOUT_MS,
+    WORKER_NOT_CONNECTED,
 };
 
 // Called only by the supervision sibling module and in-file tests; lib-target unused.
@@ -66,12 +67,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{anyhow, bail, Context, Result};
-use futures::future::join_all;
 use bh_types::daemon::{
     DaemonCommand, DaemonOutbound, DaemonSessionLifecycle, DaemonWorkerDescriptor,
     DaemonWorkerLifecycle, DurableDaemonCreateCommand, SnapshotPurpose,
 };
 use bh_types::platform::transport::{bind_transport, connect_transport, TransportStream};
+use futures::future::join_all;
 use serde_json::{json, Map, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, Command};

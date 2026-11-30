@@ -89,7 +89,10 @@ fn project_packages_stay_inert_after_a_project_write() {
 
 #[test]
 fn model_switch_preserves_a_document_that_failed_to_load() {
-    for content in ["{\"defaultProvider\":\"light\",}", "\u{feff}{\"defaultProvider\":\"light\"}"] {
+    for content in [
+        "{\"defaultProvider\":\"light\",}",
+        "\u{feff}{\"defaultProvider\":\"light\"}",
+    ] {
         let (storage, mut manager) = fixture(content);
         manager
             .set_default_model_and_provider("openai", "model")
@@ -108,7 +111,8 @@ fn model_switch_preserves_a_document_that_failed_to_load() {
 
 #[test]
 fn chat_detail_save_changes_only_the_requested_setting() {
-    let (storage, mut manager) = fixture(r#"{"defaultProvider":"light","pluginSetting":{"keep":true}}"#);
+    let (storage, mut manager) =
+        fixture(r#"{"defaultProvider":"light","pluginSetting":{"keep":true}}"#);
     manager.set_chat_detail("details").unwrap();
     assert_eq!(
         document(storage.as_ref()),
@@ -120,8 +124,9 @@ fn chat_detail_save_changes_only_the_requested_setting() {
 
 #[test]
 fn stale_managers_preserve_other_writers_and_explicit_same_value_choices() {
-    let (storage, mut first) =
-        fixture(r#"{"defaultProvider":"light","telemetry":{"enabled":false,"futureSetting":"keep"}}"#);
+    let (storage, mut first) = fixture(
+        r#"{"defaultProvider":"light","telemetry":{"enabled":false,"futureSetting":"keep"}}"#,
+    );
     let mut second = SettingsManager::from_storage(storage.clone());
     second.set_default_provider("dark".into()).unwrap();
     first.set_default_provider("light".into()).unwrap();
@@ -184,7 +189,10 @@ fn resource_save_preserves_a_document_corrupted_after_load() {
 fn clearing_a_setting_removes_only_that_key() {
     let (storage, mut manager) = fixture(r#"{"enabledModels":["old"],"defaultProvider":"light"}"#);
     manager.set_enabled_models(None).unwrap();
-    assert_eq!(document(storage.as_ref()), json!({"defaultProvider":"light"}));
+    assert_eq!(
+        document(storage.as_ref()),
+        json!({"defaultProvider":"light"})
+    );
 }
 
 #[test]
@@ -202,8 +210,9 @@ fn resource_save_survives_an_unrelated_later_save() {
 
 #[test]
 fn harness_refinements_persist_without_clobbering_other_settings() {
-    let (storage, mut manager) =
-        fixture(r#"{"defaultProvider":"light","autoRefine":{"turnInterval":3},"future":{"keep":true}}"#);
+    let (storage, mut manager) = fixture(
+        r#"{"defaultProvider":"light","autoRefine":{"turnInterval":3},"future":{"keep":true}}"#,
+    );
     assert!(manager.get_harness_refinements());
     manager.set_harness_refinements(false).unwrap();
     assert!(!manager.reopen().get_harness_refinements());
@@ -390,8 +399,7 @@ fn invalid_tool_output_reminder_values_fall_back_without_mutating_settings() {
         );
     }
 
-    let (storage, mut manager) =
-        fixture(r#"{"compaction":{"toolOutputReminderPercent":80}}"#);
+    let (storage, mut manager) = fixture(r#"{"compaction":{"toolOutputReminderPercent":80}}"#);
     assert!(manager.set_tool_output_reminder_percent(101).is_err());
     assert_eq!(manager.get_tool_output_reminder_percent(), 80);
     assert_eq!(
@@ -402,8 +410,7 @@ fn invalid_tool_output_reminder_values_fall_back_without_mutating_settings() {
 
 #[test]
 fn project_tool_output_reminder_overrides_global_without_redirecting_global_writes() {
-    let (storage, mut manager) =
-        fixture(r#"{"compaction":{"toolOutputReminderPercent":40}}"#);
+    let (storage, mut manager) = fixture(r#"{"compaction":{"toolOutputReminderPercent":40}}"#);
     storage
         .with_lock(SettingsScope::Project, &mut |_| {
             Some(r#"{"compaction":{"toolOutputReminderPercent":70}}"#.into())

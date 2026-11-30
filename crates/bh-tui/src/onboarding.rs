@@ -471,10 +471,9 @@ mod tests {
             .iter()
             .map(|row| row.iter().map(|span| span.content.as_str()).collect())
             .collect();
-        assert!(
-            text.iter()
-                .any(|row| row.contains("> Connect a model provider"))
-        );
+        assert!(text
+            .iter()
+            .any(|row| row.contains("> Connect a model provider")));
         assert!(text.iter().any(|row| row.contains("Esc skip login")));
     }
 

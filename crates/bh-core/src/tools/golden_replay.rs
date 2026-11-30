@@ -128,14 +128,12 @@ fn mock_execution(entry: &serde_json::Value) -> ExecuteResult {
         result.error = Some(KernelErrorInfo {
             ename: error["ename"].as_str().unwrap_or("").to_string(),
             evalue: error["evalue"].as_str().unwrap_or("").to_string(),
-            traceback: error["traceback"]
-                .as_array()
-                .map_or_default(|lines| {
-                    lines
-                        .iter()
-                        .map(|l| l.as_str().unwrap_or("").to_string())
-                        .collect()
-                }),
+            traceback: error["traceback"].as_array().map_or_default(|lines| {
+                lines
+                    .iter()
+                    .map(|l| l.as_str().unwrap_or("").to_string())
+                    .collect()
+            }),
         });
     }
     result.attachments = Vec::<KernelAttachment>::new();

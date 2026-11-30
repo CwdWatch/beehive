@@ -110,10 +110,7 @@ pub struct CompactionSettings {
     pub threshold_percent: Option<f64>,
     /// Percentage of the model window occupied by live tool results before an advisory reminder;
     /// zero disables it and invalid values behave as unset.
-    #[serde(
-        default,
-        deserialize_with = "deserialize_tool_output_reminder_percent"
-    )]
+    #[serde(default, deserialize_with = "deserialize_tool_output_reminder_percent")]
     pub tool_output_reminder_percent: Option<u8>,
     pub reserve_tokens: Option<u64>,
     pub keep_recent_tokens: Option<u64>,

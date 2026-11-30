@@ -148,12 +148,7 @@ async fn execute_tool_calls_sequential(
 
         emit_tool_execution_end(&finalized, emit).await?;
         let mut tool_result_message = create_tool_result_message(&finalized);
-        land_tool_result(
-            &mut tool_result_message,
-            current_context,
-            &messages,
-            config,
-        );
+        land_tool_result(&mut tool_result_message, current_context, &messages, config);
         emit_tool_result_message(&tool_result_message, emit).await?;
         messages.push(tool_result_message);
         finalized_calls.push(finalized);
@@ -269,12 +264,7 @@ async fn execute_tool_calls_parallel(
     let mut messages: Vec<ToolResultMessage> = Vec::new();
     for finalized in &ordered_finalized_calls {
         let mut tool_result_message = create_tool_result_message(finalized);
-        land_tool_result(
-            &mut tool_result_message,
-            current_context,
-            &messages,
-            config,
-        );
+        land_tool_result(&mut tool_result_message, current_context, &messages, config);
         emit_tool_result_message(&tool_result_message, emit).await?;
         messages.push(tool_result_message);
     }

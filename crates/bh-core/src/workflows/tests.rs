@@ -117,7 +117,10 @@ fn validates_create_and_disk_schema() {
         ("effort", json!("invalid")),
         ("subagents", json!({"effort":"invalid"})),
         ("subagents", json!({"allowedModels":["provider/*"]})),
-        ("context", json!({"includeParentSession":true,"maxCharacters":1})),
+        (
+            "context",
+            json!({"includeParentSession":true,"maxCharacters":1}),
+        ),
         ("interactiveApplyContextField", json!("missing")),
     ] {
         let previous = valid.as_object_mut().unwrap().insert(field.into(), value);

@@ -2,7 +2,6 @@
 //! fallback, and observe families.
 
 use super::observe::summaries_from_roster;
-use std::collections::HashMap;
 use super::*;
 use crate::protocol::{response_failure, response_success};
 use crate::rlm_children::RlmChildIdentity;
@@ -10,6 +9,7 @@ use crate::supervisor_link::SupervisorLink;
 use bh_core::session_engine::agent_messaging::{AgentMessageController, AgentObserveController};
 use bh_types::platform::transport::bind_transport;
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
@@ -49,7 +49,8 @@ async fn spawn_fake_supervisor(
                     let command_type = command["type"].as_str().unwrap_or_default().to_string();
                     let response = match command_type.as_str() {
                         "list_agent_peers"
-                            if command["view"].as_str() == Some("context_health") => {
+                            if command["view"].as_str() == Some("context_health") =>
+                        {
                             if command["workerToken"].as_str() == Some("tok-a") {
                                 response_success(
                                     Some(&id),
@@ -69,7 +70,7 @@ async fn spawn_fake_supervisor(
                                     None,
                                 )
                             }
-                        },
+                        }
                         "list_agent_peers" => response_success(
                             Some(&id),
                             "list_agent_peers",
@@ -1172,7 +1173,10 @@ async fn list_agents_with_descendants_reaches_grandchildren() {
             ("fff666".to_string(), Some(3)),
         ]
     );
-    assert_eq!(tree.agents[1].parent_active_session_id.as_deref(), Some("ddd444"));
+    assert_eq!(
+        tree.agents[1].parent_active_session_id.as_deref(),
+        Some("ddd444")
+    );
 }
 
 /// TS `AgentObserveRecentMessagesResult`: the transcript read resolves

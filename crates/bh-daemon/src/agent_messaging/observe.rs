@@ -110,7 +110,7 @@ impl LinkAgentObserveController {
             self.family_summaries(AgentListScope::NuclearFamily).await?,
             target,
         )?
-            .ok_or_else(|| anyhow::anyhow!("agent {target} is not reachable"))
+        .ok_or_else(|| anyhow::anyhow!("agent {target} is not reachable"))
     }
 
     /// One `get_session_messages` read of `agent`'s transcript: its worker answers when one
@@ -343,7 +343,10 @@ impl AgentObserveController for LinkAgentObserveController {
     }
 
     async fn get_agent(&self, target: &str) -> anyhow::Result<Option<AgentObserveSummary>> {
-        find_target(self.family_summaries(AgentListScope::NuclearFamily).await?, target)
+        find_target(
+            self.family_summaries(AgentListScope::NuclearFamily).await?,
+            target,
+        )
     }
 
     async fn recent_messages(
@@ -459,14 +462,14 @@ fn descendant_depths(sessions: &[Value], identity: &FamilyIdentity) -> HashMap<S
         frontier = sessions
             .iter()
             .filter(|row| {
-                row_id(row).is_some_and(|id| {
-                    id != identity.active_session_id && !depths.contains_key(id)
-                }) && frontier.iter().any(|parent| {
-                    row_str(row, "parentActiveSessionId")
-                        .is_some_and(|edge| row_id(parent) == Some(edge))
-                        || row_str(row, "parentSessionId")
-                            .is_some_and(|edge| row_str(parent, "sessionId") == Some(edge))
-                })
+                row_id(row)
+                    .is_some_and(|id| id != identity.active_session_id && !depths.contains_key(id))
+                    && frontier.iter().any(|parent| {
+                        row_str(row, "parentActiveSessionId")
+                            .is_some_and(|edge| row_id(parent) == Some(edge))
+                            || row_str(row, "parentSessionId")
+                                .is_some_and(|edge| row_str(parent, "sessionId") == Some(edge))
+                    })
             })
             .collect();
         depth += 1;

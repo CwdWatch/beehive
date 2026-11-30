@@ -293,13 +293,12 @@ fn codex_usage_limit_message(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss
     )]
-    let when = retry_after_ms
-        .map_or_default(|ms| {
-            format!(
-                " Try again in ~{} min.",
-                (ms as f64 / 60_000.0).round() as u64
-            )
-        });
+    let when = retry_after_ms.map_or_default(|ms| {
+        format!(
+            " Try again in ~{} min.",
+            (ms as f64 / 60_000.0).round() as u64
+        )
+    });
     let friendly = format!("You have hit your ChatGPT usage limit{plan}.{when}")
         .trim()
         .to_string();

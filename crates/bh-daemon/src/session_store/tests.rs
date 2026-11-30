@@ -358,7 +358,10 @@ fn compaction_clock_reopens_and_follows_branch_resets_without_wall_time() {
     // next append makes the reset branch durable for both reopen paths.
     session.branch_to(Some(&pre_compaction_clock)).unwrap();
     session
-        .persist_entry("message", json!({ "message": { "role": "user", "content": "reset" } }))
+        .persist_entry(
+            "message",
+            json!({ "message": { "role": "user", "content": "reset" } }),
+        )
         .unwrap();
     assert_eq!(session.compaction_clock_state(), (12, None));
     assert_eq!(

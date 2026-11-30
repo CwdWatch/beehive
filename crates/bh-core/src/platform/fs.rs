@@ -13,7 +13,6 @@ pub fn sync_directory(path: &Path) -> io::Result<()> {
     File::open(path)?.sync_all()
 }
 
-
 /// Flush one file's written bytes with a plain `fsync(2)`; std's
 /// `sync_data`/`sync_all` take the `F_FULLFSYNC` barrier on Apple.
 ///
@@ -24,4 +23,3 @@ pub fn fsync(file: &File) -> io::Result<()> {
     use std::os::fd::AsRawFd;
     nix::unistd::fsync(file.as_raw_fd()).map_err(io::Error::from)
 }
-

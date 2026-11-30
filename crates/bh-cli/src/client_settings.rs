@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use bh_core::refinement::{self, HarnessScope};
-use bh_core::session_engine::harness_digest::local_harness_dir_for_log;
 use bh_core::session::subagent_policy::SessionSubagentPolicy;
+use bh_core::session_engine::harness_digest::local_harness_dir_for_log;
 use bh_core::settings::ThinkingLevelSetting;
 use bh_tui::client_settings::{ChildModelChoices, ChildPolicy, ClientSettings, GlobalModelChoices};
 use bh_types::ai::ModelThinkingLevel;
@@ -99,13 +99,17 @@ impl ClientSettings for CliClientSettings {
     }
 
     fn child_policy(&self, session_file: &str) -> Result<ChildPolicy> {
-        Ok(subagent::RootChildPolicy::load(Path::new(session_file), &self.cwd, &self.agent_dir)?
-            .summary())
+        Ok(
+            subagent::RootChildPolicy::load(Path::new(session_file), &self.cwd, &self.agent_dir)?
+                .summary(),
+        )
     }
 
     fn child_model_choices(&self, session_file: &str) -> Result<ChildModelChoices> {
-        Ok(subagent::RootChildPolicy::load(Path::new(session_file), &self.cwd, &self.agent_dir)?
-            .model_choices(&self.agent_dir))
+        Ok(
+            subagent::RootChildPolicy::load(Path::new(session_file), &self.cwd, &self.agent_dir)?
+                .model_choices(&self.agent_dir),
+        )
     }
 
     fn set_child_models(&self, session_file: &str, models: Option<Vec<String>>) -> Result<()> {
@@ -115,9 +119,16 @@ impl ClientSettings for CliClientSettings {
         Ok(())
     }
 
-    fn set_child_effort(&self, session_file: &str, effort: Option<ModelThinkingLevel>) -> Result<()> {
+    fn set_child_effort(
+        &self,
+        session_file: &str,
+        effort: Option<ModelThinkingLevel>,
+    ) -> Result<()> {
         let owner = subagent::owner_log(Path::new(session_file))?;
-        SessionSubagentPolicy::set_effort(&owner, effort.map(ThinkingLevelSetting::from_model_level))?;
+        SessionSubagentPolicy::set_effort(
+            &owner,
+            effort.map(ThinkingLevelSetting::from_model_level),
+        )?;
         self.track_child_settings_change("effort");
         Ok(())
     }
@@ -148,8 +159,9 @@ impl ClientSettings for CliClientSettings {
 
     fn set_provider_block_delivery(&self, mode: &str) -> Result<()> {
         let mode: bh_core::settings::ProviderBlockDelivery =
-            serde_json::from_value(Value::String(mode.to_owned()))
-                .map_err(|error| anyhow::anyhow!("Invalid provider-block delivery mode: {error}"))?;
+            serde_json::from_value(Value::String(mode.to_owned())).map_err(|error| {
+                anyhow::anyhow!("Invalid provider-block delivery mode: {error}")
+            })?;
         self.manager().set_provider_block_delivery(mode)
     }
 
@@ -160,8 +172,7 @@ impl ClientSettings for CliClientSettings {
     }
 
     fn set_provider_block_target_session(&self, target: &str) -> Result<()> {
-        self.manager()
-            .set_provider_block_target_session(target)
+        self.manager().set_provider_block_target_session(target)
     }
 
     fn harness_entries(&self, session_file: Option<&str>) -> Result<Vec<Value>> {
@@ -272,7 +283,7 @@ impl ClientSettings for CliClientSettings {
         set_show_images,
         bool
     );
- 
+
     setting!(
         clear_on_shrink,
         set_clear_on_shrink,
@@ -593,7 +604,10 @@ mod tests {
         let settings = CliClientSettings::new(dir.path().to_path_buf(), dir.path().to_path_buf());
         let harness_dir = dir.path().join("harness");
         let path = harness_dir.join("harness_state.json");
-        assert_eq!(settings.harness_entries(None).unwrap(), [] as [serde_json::Value; 0]);
+        assert_eq!(
+            settings.harness_entries(None).unwrap(),
+            [] as [serde_json::Value; 0]
+        );
         assert!(!harness_dir.exists());
         std::fs::create_dir(&harness_dir).unwrap();
 

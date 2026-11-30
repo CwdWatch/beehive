@@ -109,8 +109,7 @@ impl GoalDriver {
                 // consecutive attempts fail.
                 self.counted_no_progress_turn_ms = Some(turn.timestamp);
                 self.no_progress_streak = self.no_progress_streak.saturating_add(1);
-                let multiplier =
-                    2u64.saturating_pow(self.no_progress_streak.saturating_sub(1));
+                let multiplier = 2u64.saturating_pow(self.no_progress_streak.saturating_sub(1));
                 let delay = CONTINUATION_NO_PROGRESS_BACKOFF_BASE_MS
                     .saturating_mul(multiplier)
                     .min(CONTINUATION_NO_PROGRESS_BACKOFF_MAX_MS);

@@ -40,7 +40,10 @@ impl RootChildPolicy {
                 }
                 DaemonAllowlist::Unreadable(_) => InheritedChildModels::Unreadable,
             },
-            effort: self.policy.effort.map(bh_core::settings::ThinkingLevelSetting::model_level),
+            effort: self
+                .policy
+                .effort
+                .map(bh_core::settings::ThinkingLevelSetting::model_level),
         }
     }
 
@@ -244,11 +247,19 @@ mod tests {
                 .unwrap()
                 .models
                 .into_iter()
-                .filter(|model| matches!(model.selector.as_str(), "other/selected/one" | "selected/one"))
+                .filter(|model| {
+                    matches!(
+                        model.selector.as_str(),
+                        "other/selected/one" | "selected/one"
+                    )
+                })
                 .map(|model| (model.selector, model.allowed))
                 .collect::<Vec<_>>()
         };
-        let inherited = vec![("other/selected/one".into(), true), ("selected/one".into(), true)];
+        let inherited = vec![
+            ("other/selected/one".into(), true),
+            ("selected/one".into(), true),
+        ];
         assert_eq!(checks(child), inherited);
         settings
             .set_child_models(child, Some(vec!["selected/one".into()]))
@@ -258,16 +269,25 @@ mod tests {
             .unwrap();
         assert_eq!(
             checks(a),
-            [("other/selected/one".into(), false), ("selected/one".into(), true)]
+            [
+                ("other/selected/one".into(), false),
+                ("selected/one".into(), true)
+            ]
         );
-        assert_eq!(settings.child_policy(child).unwrap().effort, Some(ModelThinkingLevel::High));
+        assert_eq!(
+            settings.child_policy(child).unwrap().effort,
+            Some(ModelThinkingLevel::High)
+        );
         assert_eq!(checks(b), inherited);
         assert_eq!(settings.child_policy(b).unwrap().effort, None);
         settings.set_child_models(a, Some(Vec::new())).unwrap();
         assert_eq!(settings.child_policy(child).unwrap().model_rules, Some(0));
         settings.set_child_models(a, None).unwrap();
         settings.set_child_effort(child, None).unwrap();
-        assert_eq!(settings.child_policy(child).unwrap(), settings.child_policy(b).unwrap());
+        assert_eq!(
+            settings.child_policy(child).unwrap(),
+            settings.child_policy(b).unwrap()
+        );
         assert_eq!(
             std::fs::read_to_string(dir.join("settings.json")).unwrap(),
             global

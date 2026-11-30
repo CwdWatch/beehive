@@ -1147,7 +1147,10 @@ mod tests {
         assert!(owns, "the goal is still active");
         assert_eq!(wake_marker_rows(&bed.engine).await, 4);
         assert_eq!(
-            assistant_texts(&bed.engine).await.last().map(String::as_str),
+            assistant_texts(&bed.engine)
+                .await
+                .last()
+                .map(String::as_str),
             Some("recovered reply")
         );
     }

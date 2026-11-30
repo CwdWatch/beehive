@@ -67,7 +67,10 @@ pub(super) fn register(handlers: &mut HostRequestHandlers, agent_dir: PathBuf) {
 fn load_token(agent_dir: &Path, provider: SearchProvider) -> anyhow::Result<String> {
     let (provider_id, name) = provider.auth();
     let mut auth = AuthStorage::create(agent_dir);
-    anyhow::ensure!(auth.load_error().is_none(), "Unable to read the {name} login");
+    anyhow::ensure!(
+        auth.load_error().is_none(),
+        "Unable to read the {name} login"
+    );
     auth.get_stored_oauth_api_key(provider_id)
         .map_err(|_| anyhow::anyhow!("Unable to refresh the {name} login"))?
         .filter(|token| !token.trim().is_empty())
@@ -100,7 +103,9 @@ mod tests {
         let payload = json!({"type": "chatgpt_web_search", "query": " docs ", "numResults": 2});
         assert_eq!(parse_request(&payload, "ChatGPT").unwrap(), ("docs", 2));
         for count in [json!(0), json!(-1), json!(1.5), json!("2"), Value::Null] {
-            assert!(parse_request(&json!({"query": "docs", "numResults": count}), "Claude").is_err());
+            assert!(
+                parse_request(&json!({"query": "docs", "numResults": count}), "Claude").is_err()
+            );
         }
         assert!(parse_request(&json!({"query": "  ", "numResults": 1}), "Claude").is_err());
     }
@@ -122,12 +127,11 @@ mod tests {
             ("chatgpt_web_search", "ChatGPT"),
             ("claude_web_search", "Claude"),
         ] {
-            let result = handlers.get(request_type).unwrap()(
-                crate::kernel::shared::HostRequestPayload {
+            let result =
+                handlers.get(request_type).unwrap()(crate::kernel::shared::HostRequestPayload {
                     data: json!({"type":request_type, "query":"docs", "numResults":1}),
-                },
-            )
-            .await;
+                })
+                .await;
             assert_eq!(
                 result.unwrap_err().to_string(),
                 format!("{name} web search requires a {name} login"),

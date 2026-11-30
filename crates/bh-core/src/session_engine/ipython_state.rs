@@ -151,8 +151,11 @@ fn capped_name_list(names: &[String]) -> String {
 pub fn notice_content(pruned: Option<&[String]>, names: Option<&[String]>) -> String {
     let detail = match names {
         None => String::new(),
-        Some(names) if names.len() > 16 || names.iter().map(std::string::String::len).sum::<usize>()
-            + 2 * names.len().saturating_sub(1) > 256 =>
+        Some(names)
+            if names.len() > 16
+                || names.iter().map(std::string::String::len).sum::<usize>()
+                    + 2 * names.len().saturating_sub(1)
+                    > 256 =>
         {
             format!(" {} names remain; use dir() to list them.", names.len())
         }
@@ -385,7 +388,10 @@ mod tests {
         assert!(long.iter().all(|name| name.len() == 40));
         let content = notice_content(Some(&long), Some(&long));
         let list = format!("{}, +14203 more", long[..97].join(", "));
-        assert!(content.contains(&list), "removed names must still be disclosed");
+        assert!(
+            content.contains(&list),
+            "removed names must still be disclosed"
+        );
         assert!(content.contains("14300 names remain"));
         assert_eq!(content.matches(&long[0]).count(), 1);
         let huge = ["x".repeat(300)];

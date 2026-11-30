@@ -2,9 +2,7 @@
 //! worker-facing engine contract - model and goal config surfaces, the
 //! turn state machine, and the export/telemetry reads.
 
-use crate::engine::{
-    GoalContinuation, GoalControlOutcome, GoalControlRequest, GoalTurnEndWork,
-};
+use crate::engine::{GoalContinuation, GoalControlOutcome, GoalControlRequest, GoalTurnEndWork};
 use bh_core::goals::GoalStatus;
 
 use super::{
@@ -86,10 +84,7 @@ impl SessionEngine for AgentSessionEngine {
 
     /// A pause or stop withdraws the queued continuations so no nudge runs behind it; a
     /// resume or an edit of an active goal queues one harness message so the session sees it.
-    fn control_goal(
-        &self,
-        request: GoalControlRequest,
-    ) -> anyhow::Result<GoalControlOutcome> {
+    fn control_goal(&self, request: GoalControlRequest) -> anyhow::Result<GoalControlOutcome> {
         let live = self
             .live_handles()
             .ok_or_else(|| anyhow::anyhow!("this session is not running"))?;
@@ -323,7 +318,9 @@ impl SessionEngine for AgentSessionEngine {
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + '_>> {
         Box::pin(async move {
             let session = self.session.lock().await;
-            if let Some(telemetry) = session.as_deref().and_then(|engine| engine.telemetry.as_ref())
+            if let Some(telemetry) = session
+                .as_deref()
+                .and_then(|engine| engine.telemetry.as_ref())
             {
                 telemetry.note_background_wakes_paused();
             }
@@ -1064,7 +1061,9 @@ impl SessionEngine for AgentSessionEngine {
     }
 
     fn workflow_host(&self) -> anyhow::Result<Arc<crate::rlm_children::SupervisorChildSessions>> {
-        self.children.clone().ok_or_else(|| anyhow::anyhow!("Named workflows require a daemon-backed agent session"))
+        self.children
+            .clone()
+            .ok_or_else(|| anyhow::anyhow!("Named workflows require a daemon-backed agent session"))
     }
 
     fn on_turn_start(&self) {

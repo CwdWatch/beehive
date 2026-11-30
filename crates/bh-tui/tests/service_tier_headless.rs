@@ -5,8 +5,8 @@ mod support;
 
 use std::os::unix::net::UnixListener;
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use bh_tui::interactive::{HeadlessPlan, HeadlessStep, InteractiveOptions};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use serde_json::{json, Value};
 
 use support::{
@@ -165,10 +165,19 @@ fn tier_picker_only_offers_supported_tiers_and_applies_the_choice() {
         key(KeyCode::Esc),
         wait_for("openai/gpt-5.5 \u{00b7} flex"),
     ]);
-    let picker = frames.iter().find(|frame| frame.contains("Session Service Tier")).unwrap();
+    let picker = frames
+        .iter()
+        .find(|frame| frame.contains("Session Service Tier"))
+        .unwrap();
     assert!(picker.contains("\u{203a} default"), "{picker}");
-    assert!(picker.contains("flex") && picker.contains("priority"), "{picker}");
-    assert!(!picker.contains("auto") && !picker.contains("scale"), "{picker}");
+    assert!(
+        picker.contains("flex") && picker.contains("priority"),
+        "{picker}"
+    );
+    assert!(
+        !picker.contains("auto") && !picker.contains("scale"),
+        "{picker}"
+    );
     let all = frames.join("\n");
     assert!(all.contains("Service tier: flex"), "{all}");
 }
@@ -187,10 +196,15 @@ fn fast_mode_toggles_priority_and_back_to_default() {
         wait_for("Fast mode: off"),
     ]);
     assert!(frames.iter().any(|frame| {
-        frame.lines().any(|line| line.contains("Fast mode") && line.trim_end().ends_with("on"))
+        frame
+            .lines()
+            .any(|line| line.contains("Fast mode") && line.trim_end().ends_with("on"))
     }));
     let last = frames.last().unwrap();
-    assert!(last.contains("Fast mode: off") && !last.contains("\u{00b7} priority"), "{last}");
+    assert!(
+        last.contains("Fast mode: off") && !last.contains("\u{00b7} priority"),
+        "{last}"
+    );
 }
 
 fn key(code: KeyCode) -> HeadlessStep {
@@ -198,5 +212,8 @@ fn key(code: KeyCode) -> HeadlessStep {
 }
 
 fn wait_for(needle: &str) -> HeadlessStep {
-    HeadlessStep::WaitRender { needle: needle.into(), timeout_ms: 5_000 }
+    HeadlessStep::WaitRender {
+        needle: needle.into(),
+        timeout_ms: 5_000,
+    }
 }

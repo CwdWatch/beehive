@@ -1080,7 +1080,9 @@ mod tests {
             last_response_items: vec![],
             connection_id: 7,
         };
-        context.messages.extend(codex_test_context("second").messages);
+        context
+            .messages
+            .extend(codex_test_context("second").messages);
         let followup = build_request_body(&model, &context, &options);
         let delta = build_cached_websocket_request_body(Some(&continuation), &followup, 7);
         assert_eq!(delta["previous_response_id"], "resp_cache");
@@ -1104,7 +1106,10 @@ mod tests {
         options.base.tail_context = Some("old working note".into());
         let first = build_request_body(&model, &context, &options);
         assert_eq!(first["input"][1]["role"], "user");
-        assert_eq!(first["input"][2], json!({"role":"developer","content":"old working note"}));
+        assert_eq!(
+            first["input"][2],
+            json!({"role":"developer","content":"old working note"})
+        );
 
         let continuation = ContinuationState {
             last_request_body: first,
@@ -1112,11 +1117,16 @@ mod tests {
             last_response_items: vec![],
             connection_id: 7,
         };
-        context.messages.extend(codex_test_context("real next request").messages);
+        context
+            .messages
+            .extend(codex_test_context("real next request").messages);
         options.base.tail_context = Some("replacement working note".into());
         let next = build_request_body(&model, &context, &options);
         assert_eq!(next["input"][2]["role"], "user");
-        assert_eq!(next["input"][3], json!({"role":"developer","content":"replacement working note"}));
+        assert_eq!(
+            next["input"][3],
+            json!({"role":"developer","content":"replacement working note"})
+        );
         // A delta would inherit the stale note from the previous response.
         let replay = build_cached_websocket_request_body(Some(&continuation), &next, 7);
         assert_eq!(replay, next);
@@ -1125,7 +1135,10 @@ mod tests {
         options.base.tail_context = None;
         let cleared = build_request_body(&model, &context, &options);
         assert_eq!(cleared["input"].as_array().unwrap().len(), 3);
-        assert_eq!(build_cached_websocket_request_body(Some(&continuation), &cleared, 7), cleared);
+        assert_eq!(
+            build_cached_websocket_request_body(Some(&continuation), &cleared, 7),
+            cleared
+        );
     }
 
     fn followup_request_input(
@@ -1543,7 +1556,9 @@ mod tests {
     #[tokio::test]
     async fn websocket_recovers_after_sse_fallback_connection_fails() {
         let server = spawn_scripted_codex_server(vec![vec![codex_response_events(
-            "resp_ok", "msg_ok", "Recovered",
+            "resp_ok",
+            "msg_ok",
+            "Recovered",
         )]])
         .await;
         let session = "retry-websocket-after-failed-fallback";
@@ -1560,13 +1575,10 @@ mod tests {
         .result()
         .await;
         assert_eq!(failed.stop_reason, StopReason::Error);
-        let recovered = stream_openai_codex_responses(
-            &codex_test_model(server.port),
-            &context,
-            Some(&options),
-        )
-        .result()
-        .await;
+        let recovered =
+            stream_openai_codex_responses(&codex_test_model(server.port), &context, Some(&options))
+                .result()
+                .await;
         assert_eq!(codex_message_text(&recovered).as_deref(), Some("Recovered"));
         session::close_websocket_sessions(Some(session));
         session::reset_debug_stats(Some(session));

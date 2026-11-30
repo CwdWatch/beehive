@@ -1393,7 +1393,6 @@ impl Agent {
 
         self.inner.run_continuation().await
     }
-
 }
 
 impl Clone for Agent {

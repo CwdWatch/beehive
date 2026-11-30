@@ -642,7 +642,6 @@ impl SessionInbox {
         state.messages.clone()
     }
 
-
     /// The waiting message ids: the wake-row refresh trims its covered
     /// batches against the live set.
     #[must_use]
@@ -907,9 +906,7 @@ pub fn arrival_notice(batch: &[InboxMessage], total_waiting: usize) -> (String, 
     };
     (
         format!("Inbox: {summary}"),
-        format!(
-            "[inbox {window} UTC] {summary}; {total_waiting} unread. rlm.inbox.read()"
-        ),
+        format!("[inbox {window} UTC] {summary}; {total_waiting} unread. rlm.inbox.read()"),
     )
 }
 
@@ -1046,10 +1043,7 @@ mod tests {
         }
         let (priority, preview) = inbox.unread_reminder().expect("medium wakes");
         assert_eq!(priority, InboxPriority::Medium);
-        assert!(
-            preview.contains("child: λ")
-                && preview.contains("1 more medium-priority unread")
-        );
+        assert!(preview.contains("child: λ") && preview.contains("1 more medium-priority unread"));
         assert!(!preview.contains("tail"));
         assert_eq!(inbox.count().0, 6, "a reminder never consumes messages");
 
@@ -1063,7 +1057,10 @@ mod tests {
             ),
             1,
         );
-        assert!(low.unread_reminder().is_none(), "a low-only inbox is silent");
+        assert!(
+            low.unread_reminder().is_none(),
+            "a low-only inbox is silent"
+        );
 
         let machine = SessionInbox::in_memory();
         machine.push(

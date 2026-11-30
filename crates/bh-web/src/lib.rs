@@ -19,7 +19,7 @@ use axum::{Extension, Router};
 use tokio::net::TcpListener;
 
 pub use host::{
-    AuthMode, AuthType, FieldUpdate, FlowOutcome, FlowRequest, FlowUi, ProviderRow, PromptInput,
+    AuthMode, AuthType, FieldUpdate, FlowOutcome, FlowRequest, FlowUi, PromptInput, ProviderRow,
     ShareLinks, WebHost,
 };
 
@@ -74,7 +74,10 @@ pub fn router<H: WebHost>(options: WebOptions, host: H) -> Router {
         .route("/api/logs/{name}", get(api::read_log))
         .route("/api/auth/providers", get(host_api::providers::<H>))
         .route("/api/auth/flows", post(flows::start::<H>))
-        .route("/api/auth/flows/{id}", get(flows::poll::<H>).delete(flows::cancel::<H>))
+        .route(
+            "/api/auth/flows/{id}",
+            get(flows::poll::<H>).delete(flows::cancel::<H>),
+        )
         .route("/api/auth/flows/{id}/answer", post(flows::answer::<H>))
         .route(
             "/api/harness",
@@ -106,11 +109,7 @@ pub fn router<H: WebHost>(options: WebOptions, host: H) -> Router {
 /// # Errors
 ///
 /// Returns an error when the server loop fails.
-pub async fn serve<H: WebHost>(
-    listener: TcpListener,
-    options: WebOptions,
-    host: H,
-) -> Result<()> {
+pub async fn serve<H: WebHost>(listener: TcpListener, options: WebOptions, host: H) -> Result<()> {
     axum::serve(listener, router(options, host)).await?;
     Ok(())
 }

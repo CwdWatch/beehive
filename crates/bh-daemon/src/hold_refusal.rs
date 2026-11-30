@@ -418,8 +418,14 @@ mod tests {
         let own = Path::new("/opt/pa/beehive");
         let class = |exe: &str| classify_from(Some(Path::new(exe)), Some(own));
         assert_eq!(classify_from(Some(own), Some(own)), HolderFlavor::ThisBuild);
-        assert_eq!(class("/Users/k/.local/share/beehive/beehive"), HolderFlavor::ThisBuild);
-        assert_eq!(class("/usr/local/bin/beehive (deleted)"), HolderFlavor::ThisBuild);
+        assert_eq!(
+            class("/Users/k/.local/share/beehive/beehive"),
+            HolderFlavor::ThisBuild
+        );
+        assert_eq!(
+            class("/usr/local/bin/beehive (deleted)"),
+            HolderFlavor::ThisBuild
+        );
         assert_eq!(class("/usr/local/bin/node"), HolderFlavor::AnotherProcess);
         assert_eq!(class("/usr/bin/less"), HolderFlavor::AnotherProcess);
         assert_eq!(class("/opt/other/less"), HolderFlavor::AnotherProcess);

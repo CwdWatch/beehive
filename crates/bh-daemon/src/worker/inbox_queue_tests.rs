@@ -225,7 +225,10 @@ async fn low_waits_silently_until_an_unrelated_wake() {
         "low does not notify the parked runner"
     );
     admit_reminder_while_idle(&worker, &notify, &inbox);
-    assert!(steering_rows(&worker).is_empty(), "low-only reminders stay silent");
+    assert!(
+        steering_rows(&worker).is_empty(),
+        "low-only reminders stay silent"
+    );
 
     let _ = admit_inbox_notice(
         &worker.recovery,
@@ -245,8 +248,7 @@ async fn low_waits_silently_until_an_unrelated_wake() {
     let rows = steering_rows(&worker);
     assert_eq!(rows.len(), 1);
     assert!(
-        rows[0].0.contains("2 new messages")
-            && rows[0].0.contains("1 agent-message, 1 bash-done"),
+        rows[0].0.contains("2 new messages") && rows[0].0.contains("1 agent-message, 1 bash-done"),
         "the unrelated wake covers the held low message: {rows:?}"
     );
     let _ = std::fs::remove_dir_all(worker.config.socket_path.parent().unwrap());
@@ -270,8 +272,8 @@ async fn unrelated_turns_carry_the_held_low_notice_while_it_is_unread() {
         |_, _| None,
         None,
     );
-    let notice =
-        take_held_low_notice(&inbox, TurnPolicy::Queued).expect("the unrelated turn takes low mail");
+    let notice = take_held_low_notice(&inbox, TurnPolicy::Queued)
+        .expect("the unrelated turn takes low mail");
     assert!(notice.message.contains("1 new message (agent-message)"));
     assert_eq!(
         notice.custom_message.as_ref().unwrap()["details"]["class"],
@@ -284,7 +286,6 @@ async fn unrelated_turns_carry_the_held_low_notice_while_it_is_unread() {
     );
     let _ = std::fs::remove_dir_all(worker.config.socket_path.parent().unwrap());
 }
-
 
 /// Mixed priorities render only their own bodies. A durable high handoff
 /// selectively removes high mail and preserves the lower-priority inbox and
@@ -573,8 +574,18 @@ async fn the_reminder_repeats_while_the_inbox_stays_unread() {
         core.steering.clear();
         core.busy = true;
     }
-    admit_inbox_reminder(&worker.recovery, &worker.core, &notify, &inbox, || false, None);
-    assert!(steering_rows(&worker).is_empty(), "a busy session gets no reminder");
+    admit_inbox_reminder(
+        &worker.recovery,
+        &worker.core,
+        &notify,
+        &inbox,
+        || false,
+        None,
+    );
+    assert!(
+        steering_rows(&worker).is_empty(),
+        "a busy session gets no reminder"
+    );
     let _ = std::fs::remove_dir_all(worker.config.socket_path.parent().unwrap());
 }
 
@@ -3185,7 +3196,10 @@ async fn three_ignored_wakes_pause_background_wakes() {
         let mut core = worker.core.lock().unwrap();
         assert!(!core.settle_background_wake(1));
         assert!(!core.settle_background_wake(1));
-        assert!(core.settle_background_wake(1), "the third ignored wake pauses");
+        assert!(
+            core.settle_background_wake(1),
+            "the third ignored wake pauses"
+        );
         assert!(core.background_wakes_paused());
     }
     let _ = admit_inbox_notice(

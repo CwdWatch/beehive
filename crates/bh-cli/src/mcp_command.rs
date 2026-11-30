@@ -326,12 +326,7 @@ fn parse_mcp_add_args(args: &[String]) -> Result<(&str, McpServerConfig, bool)> 
                 if env.contains_key(child.as_str()) {
                     bail!("Duplicate child environment variable: {child}");
                 }
-                env.insert(
-                    child,
-                    EnvRef {
-                        env: source,
-                    },
-                );
+                env.insert(child, EnvRef { env: source });
             }
         }
         index += 2;

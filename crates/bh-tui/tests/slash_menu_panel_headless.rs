@@ -6,8 +6,8 @@
 
 mod support;
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use bh_tui::interactive::{HeadlessPlan, HeadlessStep};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use serde_json::json;
 
 use support::{
@@ -119,7 +119,9 @@ fn tab_after_a_removed_model_command_does_not_open_the_model_picker() {
     let frame = frames.last().expect("a frame after Tab");
     assert!(frame.contains("/model gp"), "{frame}");
     assert!(
-        frames.iter().all(|frame| !frame.contains("effort · Enter select")),
+        frames
+            .iter()
+            .all(|frame| !frame.contains("effort · Enter select")),
         "Tab must not execute removed /model"
     );
 }

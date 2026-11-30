@@ -124,7 +124,6 @@ fn open_state_nonblocking(path: &Path) -> std::io::Result<std::fs::File> {
         .open(path)
 }
 
-
 /// Outcome of trying to publish a candidate state file exclusively.
 enum Publish {
     Won,

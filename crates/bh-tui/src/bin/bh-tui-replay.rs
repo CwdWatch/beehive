@@ -19,11 +19,11 @@
 #![allow(clippy::unnecessary_wraps)]
 
 use anyhow::{Context, Result};
-use clap::Parser;
 use bh_tui::app::{render_frame_text, run_app, AppOptions};
 use bh_tui::session::{JsonlSessionStream, SessionStream, TranscriptItem};
 use bh_tui::theme::{ColorMode, Theme};
 use bh_tui::view::AgentView;
+use clap::Parser;
 
 #[derive(Parser, Debug)]
 #[command(name = "bh-tui-replay", about = "Replay a beehive session in the TUI")]

@@ -9,9 +9,9 @@ mod support;
 use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use bh_tui::interactive::{HeadlessPlan, HeadlessStep, InteractiveOptions};
 use bh_types::ai::Model;
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use serde_json::{json, Value};
 
 use support::{
@@ -182,7 +182,10 @@ fn keyboard_shortcut_opens_the_same_provider_aware_picker() {
 }
 
 fn wait_for(needle: &str) -> HeadlessStep {
-    HeadlessStep::WaitRender { needle: needle.into(), timeout_ms: 5_000 }
+    HeadlessStep::WaitRender {
+        needle: needle.into(),
+        timeout_ms: 5_000,
+    }
 }
 
 fn check_current_provider(frames: &[String]) {

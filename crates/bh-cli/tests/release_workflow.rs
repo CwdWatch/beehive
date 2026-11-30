@@ -47,12 +47,15 @@ fn release_publishes_only_to_github_releases() {
     let text = fs::read_to_string(repo_root().join(".github/workflows/release.yml"))
         .expect("read release.yml");
     let workflow: Workflow = serde_yaml::from_str(&text).expect("release.yml parses as YAML");
-    let promote = workflow.jobs.get("promote").expect("the promote job exists");
+    let promote = workflow
+        .jobs
+        .get("promote")
+        .expect("the promote job exists");
     assert!(
-        promote
-            .steps
-            .iter()
-            .any(|step| step.uses.as_deref().is_some_and(|uses| uses.starts_with("softprops/action-gh-release"))),
+        promote.steps.iter().any(|step| step
+            .uses
+            .as_deref()
+            .is_some_and(|uses| uses.starts_with("softprops/action-gh-release"))),
         "promote attaches the archives to the GitHub release"
     );
     assert!(

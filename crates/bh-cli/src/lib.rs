@@ -27,8 +27,6 @@ pub(crate) mod daemon_discovery;
 pub(crate) mod daemon_mode;
 pub(crate) mod daemon_session_list;
 pub(crate) mod factory_command;
-pub(crate) mod web_command;
-pub(crate) mod web_host;
 pub(crate) mod file_processor;
 pub(crate) mod global_flags;
 pub(crate) mod headless_autonomous;
@@ -47,6 +45,8 @@ pub(crate) mod session_export;
 pub(crate) mod sessions_table_format;
 pub(crate) mod skills_command;
 pub(crate) mod subscription_login;
+pub(crate) mod web_command;
+pub(crate) mod web_host;
 
 /// The runtime boundary: everything a mode-runner crate implements to plug
 /// into the `beehive` binary, plus the entry point that drives it.
@@ -136,7 +136,6 @@ fn main_impl(args: &[String], runtime: &dyn mode::Runtime) -> Result<i32, String
     if app_mode != mode::AppMode::Interactive {
         bh_ai::utils::log::install_stderr_log_sink();
     }
-
 
     if public_command.attach_agent.is_some() && app_mode != mode::AppMode::Interactive {
         return Err("attach requires an interactive terminal".to_string());

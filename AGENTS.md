@@ -123,8 +123,8 @@ launch path must keep that test red-first.
 
 ## Merge gates
 
-- `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
-  `cargo test --workspace` must pass before every merge. Run `make check` — the local mirror of
+- `cargo fmt --all --check`, `cargo clippy --workspace --exclude bh-tui --all-targets -- -D warnings`,
+  `make test` must pass before every merge. Run `make check` — the local mirror of
   the same gates; CI runs `.github/workflows/ci.yml` and `release.yml` on version tags. The PR-only codebase-health check reports growth
   past 2,000 lines as review guidance; it never blocks a merge.
 - PRs that change shipped paths need a `.changes/<branch-slug>.md` fragment (one user-facing

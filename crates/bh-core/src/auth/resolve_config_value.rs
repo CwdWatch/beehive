@@ -76,8 +76,6 @@ fn hidden_spawn(command: &str) -> Result<Option<std::process::Output>> {
     Ok(Some(output))
 }
 
-
-
 #[cfg(test)]
 mod tests {
     use super::*;

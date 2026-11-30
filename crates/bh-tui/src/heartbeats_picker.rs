@@ -7,8 +7,8 @@ use serde_json::Value;
 
 use crate::keybindings::{format_key_text, KeybindingsManager};
 use crate::menu_panel::{fill_row, hug_row, menu_list_layout, plain_cell, status_dot};
-use crate::theme::{Theme, ThemeColor};
 use crate::search_input::SearchInput;
+use crate::theme::{Theme, ThemeColor};
 use crate::width::{str_width, truncate_line, wrap_text};
 use crate::{Line, Span};
 
@@ -208,7 +208,12 @@ impl HeartbeatsPicker {
             Mode::Edit(form) => Some(&form.heartbeat_id),
             Mode::List => None,
         };
-        if heartbeat_id.is_some_and(|id| !self.heartbeats.iter().any(|entry| entry.job.id == id.as_str())) {
+        if heartbeat_id.is_some_and(|id| {
+            !self
+                .heartbeats
+                .iter()
+                .any(|entry| entry.job.id == id.as_str())
+        }) {
             self.mode = Mode::List;
         }
     }
@@ -230,20 +235,38 @@ impl HeartbeatsPicker {
         entry: &HeartbeatEntry,
     ) -> [(&'static str, Option<HeartbeatAction>, &'static str); 3] {
         let toggle = if entry.job.is_active() {
-            ("Pause heartbeat", Some(HeartbeatAction::Pause), "Stop deliveries until resumed")
+            (
+                "Pause heartbeat",
+                Some(HeartbeatAction::Pause),
+                "Stop deliveries until resumed",
+            )
         } else {
-            ("Resume heartbeat", Some(HeartbeatAction::Resume), "Continue scheduled deliveries")
+            (
+                "Resume heartbeat",
+                Some(HeartbeatAction::Resume),
+                "Continue scheduled deliveries",
+            )
         };
         [
             toggle,
-            ("Stop heartbeat", Some(HeartbeatAction::Stop), "Permanently remove this heartbeat"),
-            ("Edit heartbeat", None, "Change schedule, prompt, label, or delivery"),
+            (
+                "Stop heartbeat",
+                Some(HeartbeatAction::Stop),
+                "Permanently remove this heartbeat",
+            ),
+            (
+                "Edit heartbeat",
+                None,
+                "Change schedule, prompt, label, or delivery",
+            ),
         ]
     }
 
     /// Paste into the focused edit control. Prompt pastes preserve line breaks.
     pub fn paste(&mut self, text: &str) {
-        let Mode::Edit(form) = &mut self.mode else { return };
+        let Mode::Edit(form) = &mut self.mode else {
+            return;
+        };
         let focus = form.focus;
         let input = match focus {
             0 => Some(&mut form.schedule),
@@ -277,7 +300,11 @@ impl HeartbeatsPicker {
             return HeartbeatsPickerAction::None;
         }
         if kb.matches(key, "tui.select.up") || kb.matches(key, "tui.select.down") {
-            self.move_selection(if kb.matches(key, "tui.select.up") { -1 } else { 1 });
+            self.move_selection(if kb.matches(key, "tui.select.up") {
+                -1
+            } else {
+                1
+            });
             return HeartbeatsPickerAction::None;
         }
         if matches!(self.mode, Mode::List) && kb.matches(key, "app.modal.open") {
@@ -291,13 +318,18 @@ impl HeartbeatsPicker {
     }
 
     fn handle_edit_key(&mut self, key: &str, kb: &KeybindingsManager) -> HeartbeatsPickerAction {
-        let Mode::Edit(form) = &mut self.mode else { return HeartbeatsPickerAction::None };
+        let Mode::Edit(form) = &mut self.mode else {
+            return HeartbeatsPickerAction::None;
+        };
         if key == "ctrl+c" {
             return HeartbeatsPickerAction::Close;
         }
         if kb.matches(key, "tui.select.cancel") {
             let heartbeat_id = form.heartbeat_id.clone();
-            self.mode = Mode::Detail { heartbeat_id, action_index: 2 };
+            self.mode = Mode::Detail {
+                heartbeat_id,
+                action_index: 2,
+            };
             self.error = None;
             return HeartbeatsPickerAction::None;
         }
@@ -305,13 +337,19 @@ impl HeartbeatsPicker {
             "tab" | "down" | "enter" if form.focus < 4 => form.focus += 1,
             "shift+tab" | "up" => form.focus = (form.focus + 4) % 5,
             "left" | "right" | "space" if form.focus == 3 => {
-                form.delivery_mode = if form.delivery_mode == "steer" { "follow_up" } else { "steer" }.into();
+                form.delivery_mode = if form.delivery_mode == "steer" {
+                    "follow_up"
+                } else {
+                    "steer"
+                }
+                .into();
             }
             "shift+enter" if form.focus == 1 => {
                 form.prompt.paste_multiline("\n");
             }
             "enter" | "space" if form.focus == 4 => {
-                if form.schedule.value().trim().is_empty() || form.prompt.value().trim().is_empty() {
+                if form.schedule.value().trim().is_empty() || form.prompt.value().trim().is_empty()
+                {
                     self.error = Some("Schedule and prompt are required".into());
                     return HeartbeatsPickerAction::None;
                 }
@@ -321,7 +359,8 @@ impl HeartbeatsPicker {
                     action: HeartbeatAction::Edit(HeartbeatEdit {
                         schedule: form.schedule.value().to_string(),
                         prompt: form.prompt.value().to_string(),
-                        label: (!form.label.value().trim().is_empty()).then(|| form.label.value().trim().to_string()),
+                        label: (!form.label.value().trim().is_empty())
+                            .then(|| form.label.value().trim().to_string()),
                         delivery_mode: form.delivery_mode.clone(),
                     }),
                 };
@@ -340,16 +379,26 @@ impl HeartbeatsPicker {
     fn move_selection(&mut self, delta: isize) {
         match self.mode.clone() {
             Mode::List => {
-                if self.heartbeats.is_empty() { return; }
+                if self.heartbeats.is_empty() {
+                    return;
+                }
                 let index = self.selected_index() as isize;
                 let next = (index + delta).clamp(0, self.heartbeats.len() as isize - 1) as usize;
                 self.selected_heartbeat_id = Some(self.heartbeats[next].job.id.clone());
             }
-            Mode::Detail { heartbeat_id, action_index } => {
-                let Some(entry) = self.find_entry(&heartbeat_id) else { return };
+            Mode::Detail {
+                heartbeat_id,
+                action_index,
+            } => {
+                let Some(entry) = self.find_entry(&heartbeat_id) else {
+                    return;
+                };
                 let count = Self::available_actions(entry).len();
                 let next = (action_index as isize + delta).clamp(0, count as isize - 1) as usize;
-                self.mode = Mode::Detail { heartbeat_id, action_index: next };
+                self.mode = Mode::Detail {
+                    heartbeat_id,
+                    action_index: next,
+                };
             }
             Mode::Edit(_) => {}
         }
@@ -361,7 +410,10 @@ impl HeartbeatsPicker {
                 self.open_detail();
                 HeartbeatsPickerAction::None
             }
-            Mode::Detail { heartbeat_id, action_index } => {
+            Mode::Detail {
+                heartbeat_id,
+                action_index,
+            } => {
                 let Some(entry) = self.find_entry(&heartbeat_id) else {
                     self.mode = Mode::List;
                     return HeartbeatsPickerAction::None;
@@ -385,19 +437,30 @@ impl HeartbeatsPicker {
     }
 
     fn open_detail(&mut self) {
-        let Some(id) = self.selected_heartbeat_id.clone() else { return };
+        let Some(id) = self.selected_heartbeat_id.clone() else {
+            return;
+        };
         if self.find_entry(&id).is_some() {
-            self.mode = Mode::Detail { heartbeat_id: id, action_index: 0 };
+            self.mode = Mode::Detail {
+                heartbeat_id: id,
+                action_index: 0,
+            };
         }
     }
 
     fn open_edit(&mut self, heartbeat_id: String) {
-        let Some(entry) = self.find_entry(&heartbeat_id) else { return };
+        let Some(entry) = self.find_entry(&heartbeat_id) else {
+            return;
+        };
         let active_session_id = entry.job.active_session_id.clone();
         let schedule_value = entry.job.schedule_expression.clone();
         let prompt_value = entry.job.prompt.clone();
         let label_value = entry.job.label.clone().unwrap_or_default();
-        let delivery_mode = entry.job.delivery_mode.clone().unwrap_or_else(|| "steer".into());
+        let delivery_mode = entry
+            .job
+            .delivery_mode
+            .clone()
+            .unwrap_or_else(|| "steer".into());
         let mut schedule = SearchInput::new();
         schedule.prefill(&schedule_value);
         let mut prompt = SearchInput::new();
@@ -405,7 +468,13 @@ impl HeartbeatsPicker {
         let mut label = SearchInput::new();
         label.prefill(&label_value);
         self.mode = Mode::Edit(EditForm {
-            heartbeat_id, active_session_id, schedule, prompt, label, delivery_mode, focus: 0,
+            heartbeat_id,
+            active_session_id,
+            schedule,
+            prompt,
+            label,
+            delivery_mode,
+            focus: 0,
         });
         self.error = None;
     }
@@ -439,9 +508,10 @@ impl HeartbeatsPicker {
     pub fn render(&self, theme: &Theme, width: usize, kb: &KeybindingsManager) -> Vec<Line> {
         match &self.mode {
             Mode::List => self.render_list(theme, width, kb),
-            Mode::Detail { heartbeat_id, action_index } => {
-                self.render_detail(theme, width, kb, heartbeat_id, *action_index)
-            }
+            Mode::Detail {
+                heartbeat_id,
+                action_index,
+            } => self.render_detail(theme, width, kb, heartbeat_id, *action_index),
             Mode::Edit(form) => self.render_edit(theme, width, form),
         }
     }
@@ -629,11 +699,17 @@ impl HeartbeatsPicker {
             ("Schedule", &form.schedule),
             ("Prompt", &form.prompt),
             ("Label (optional)", &form.label),
-        ].into_iter().enumerate() {
+        ]
+        .into_iter()
+        .enumerate()
+        {
             let focused = form.focus == index;
             let cursor = if focused { input.cursor() } else { 0 };
             let value = input.value();
-            let at = value.char_indices().nth(cursor).map_or(value.len(), |(at, _)| at);
+            let at = value
+                .char_indices()
+                .nth(cursor)
+                .map_or(value.len(), |(at, _)| at);
             let start = value[..at].rfind('\n').map_or(0, |at| at + 1);
             let line = value[start..].split('\n').next().unwrap_or_default();
             let line_cursor = value[start..at].chars().count();
@@ -642,16 +718,32 @@ impl HeartbeatsPicker {
                 theme.fg_span(ThemeColor::Dim, format!("{label}:")),
             ]);
             lines.push(crate::menu_panel::search_field_plain_row(
-                theme, width, line, line_cursor, focused, " ",
+                theme,
+                width,
+                line,
+                line_cursor,
+                focused,
+                " ",
             ));
         }
-        lines.push(action_row(theme, width, "Delivery", &form.delivery_mode, form.focus == 3));
+        lines.push(action_row(
+            theme,
+            width,
+            "Delivery",
+            &form.delivery_mode,
+            form.focus == 3,
+        ));
         lines.push(Vec::new());
         lines.push(action_row(
-            theme, width, "Save changes", "Apply this heartbeat edit", form.focus == 4,
+            theme,
+            width,
+            "Save changes",
+            "Apply this heartbeat edit",
+            form.focus == 4,
         ));
         let footer = self.pane_footer(
-            theme, width,
+            theme,
+            width,
             "Tab/↑/↓ move · Space toggle/save · Shift+Enter newline · Esc cancel",
         );
         lines.truncate(self.viewport_rows.saturating_sub(footer.len()));

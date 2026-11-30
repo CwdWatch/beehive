@@ -427,13 +427,7 @@ mod tests {
         .unwrap()
     }
 
-    fn cost(
-        input: f64,
-        output: f64,
-        cache_read: f64,
-        cache_write: f64,
-        total: f64,
-    ) -> UsageCost {
+    fn cost(input: f64, output: f64, cache_read: f64, cache_write: f64, total: f64) -> UsageCost {
         UsageCost {
             input: input.into(),
             output: output.into(),

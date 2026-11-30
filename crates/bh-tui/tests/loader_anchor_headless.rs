@@ -8,10 +8,10 @@ mod support;
 
 use std::os::unix::net::UnixListener;
 
-use crossterm::event::KeyCode;
 use bh_tui::interactive::{
     run_interactive, HeadlessPlan, HeadlessStep, InteractiveOptions, UiMode,
 };
+use crossterm::event::KeyCode;
 use serde_json::{json, Value};
 
 use support::{

@@ -84,7 +84,8 @@ impl SessionUi {
     }
 
     pub(crate) fn dismiss_retired_harness_browser(&mut self, view: &mut AgentView) {
-        if matches!(self.harness_work, HarnessWork::Closed) && view.harness_browser.take().is_some() {
+        if matches!(self.harness_work, HarnessWork::Closed) && view.harness_browser.take().is_some()
+        {
             self.dirty = true;
         }
     }

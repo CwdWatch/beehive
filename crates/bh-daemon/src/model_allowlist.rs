@@ -56,11 +56,9 @@ impl DaemonAllowlist {
         match self {
             Self::Unrestricted => true,
             Self::Allowed(_) => self.allows(&format!("{}/{}", model.provider, model.id)),
-            Self::Selected(models) => models
-                .iter()
-                .any(|selector| {
-                    selector.split_once('/') == Some((model.provider.as_str(), model.id.as_str()))
-                }),
+            Self::Selected(models) => models.iter().any(|selector| {
+                selector.split_once('/') == Some((model.provider.as_str(), model.id.as_str()))
+            }),
             Self::Unreadable(_) => false,
         }
     }
@@ -119,9 +117,23 @@ pub(crate) fn child_policy(
 }
 
 pub(crate) fn policy_for(
-    cwd: &Path, agent_dir: &Path, session_file: Option<&Path>, depth: u32, own_model: bool,
-) -> Result<(DaemonAllowlist, Option<bh_core::settings::ThinkingLevelSetting>)> {
-    policy_for_with_grant(cwd, agent_dir, session_file, depth, own_model, bh_core::workflows::load_model_override)
+    cwd: &Path,
+    agent_dir: &Path,
+    session_file: Option<&Path>,
+    depth: u32,
+    own_model: bool,
+) -> Result<(
+    DaemonAllowlist,
+    Option<bh_core::settings::ThinkingLevelSetting>,
+)> {
+    policy_for_with_grant(
+        cwd,
+        agent_dir,
+        session_file,
+        depth,
+        own_model,
+        bh_core::workflows::load_model_override,
+    )
 }
 
 fn policy_for_with_grant(
@@ -303,7 +315,9 @@ mod tests {
 
     #[test]
     fn workflow_runner_and_descendants_obey_different_intersected_model_sets() {
-        use bh_core::session::subagent_policy::{set_workflow_policy, SessionSubagentPolicy, WorkflowRunPolicy};
+        use bh_core::session::subagent_policy::{
+            set_workflow_policy, SessionSubagentPolicy, WorkflowRunPolicy,
+        };
         use bh_core::settings::ThinkingLevelSetting;
         let tmp = tempfile::tempdir().unwrap();
         let sessions = tmp.path().join("sessions");
@@ -314,15 +328,28 @@ mod tests {
         for (file, parent, depth) in [(&workflow, &root, 1), (&nested, &workflow, 2)] {
             std::fs::write(file, serde_json::json!({"type":"session","id":"id","cwd":"/","timestamp":"2026-01-01","rlmDepth":depth,"parentSession":parent}).to_string()).unwrap();
         }
-        SessionSubagentPolicy::set_model_selectors(&root, Some(vec!["p/main".into(),"p/child".into()])).unwrap();
-        set_workflow_policy(&workflow, &WorkflowRunPolicy {
-            runner_model: "p/main".into(),
-            allowed_models: Some(vec!["p/child".into(), "p/blocked".into()]),
-            effort: Some(ThinkingLevelSetting::Low),
-            operator_workflow: None,
-        }).unwrap();
-        let read = |log: &Path, depth, own| policy_for(tmp.path(), tmp.path(), Some(log), depth, own).unwrap();
-        assert_eq!(read(&workflow, 1, true).0, DaemonAllowlist::Selected(vec!["p/main".into()]));
+        SessionSubagentPolicy::set_model_selectors(
+            &root,
+            Some(vec!["p/main".into(), "p/child".into()]),
+        )
+        .unwrap();
+        set_workflow_policy(
+            &workflow,
+            &WorkflowRunPolicy {
+                runner_model: "p/main".into(),
+                allowed_models: Some(vec!["p/child".into(), "p/blocked".into()]),
+                effort: Some(ThinkingLevelSetting::Low),
+                operator_workflow: None,
+            },
+        )
+        .unwrap();
+        let read = |log: &Path, depth, own| {
+            policy_for(tmp.path(), tmp.path(), Some(log), depth, own).unwrap()
+        };
+        assert_eq!(
+            read(&workflow, 1, true).0,
+            DaemonAllowlist::Selected(vec!["p/main".into()])
+        );
         let (children, effort) = read(&nested, 2, true);
         assert_eq!(children, DaemonAllowlist::Selected(vec!["p/child".into()]));
         assert_eq!(effort, Some(ThinkingLevelSetting::Low));

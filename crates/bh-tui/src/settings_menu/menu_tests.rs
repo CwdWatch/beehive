@@ -30,7 +30,12 @@ fn render_text(menu: &SettingsMenu) -> Vec<String> {
 #[test]
 fn tabs_partition_the_settings_rows() {
     let menu = menu();
-    let mut grouped: Vec<_> = menu.tabs.iter().flat_map(|tab| &tab.rows).copied().collect();
+    let mut grouped: Vec<_> = menu
+        .tabs
+        .iter()
+        .flat_map(|tab| &tab.rows)
+        .copied()
+        .collect();
     grouped.sort_unstable();
     assert_eq!(grouped, (0..menu.rows.len()).collect::<Vec<_>>());
 }
@@ -693,7 +698,9 @@ fn tool_result_reminder_is_advisory_and_cycles_zero_with_five_point_steps() {
     let mut menu = SettingsMenu::new(settings_menu_rows(&SettingsCurrentValues::default()));
     menu.paste("tool-result reminder");
     let text = render_text(&menu);
-    assert!(text.iter().any(|row| row.contains("Tool-result reminder (%)")));
+    assert!(text
+        .iter()
+        .any(|row| row.contains("Tool-result reminder (%)")));
     assert!(text.iter().any(|row| {
         row.contains(
             "Remind on every request at or above this percentage of the model window; 0 disables",

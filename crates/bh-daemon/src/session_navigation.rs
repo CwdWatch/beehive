@@ -375,9 +375,18 @@ impl Worker {
             return response;
         }
         let requested = payload["cwd"].as_str().unwrap_or_default();
-        let cwd = match crate::paths::expand_tilde(requested).and_then(|path| Ok(std::fs::canonicalize(path)?)) {
+        let cwd = match crate::paths::expand_tilde(requested)
+            .and_then(|path| Ok(std::fs::canonicalize(path)?))
+        {
             Ok(path) if path.is_dir() => path.to_string_lossy().into_owned(),
-            _ => return response_failure(None, COMMAND, &format!("Not a directory: {requested}"), None),
+            _ => {
+                return response_failure(
+                    None,
+                    COMMAND,
+                    &format!("Not a directory: {requested}"),
+                    None,
+                )
+            }
         };
         let session_path = {
             let mut core = self.core.lock().unwrap();
@@ -402,7 +411,12 @@ impl Worker {
         if response.success {
             response_success(None, COMMAND, Some(json!({ "cwd": cwd })))
         } else {
-            response_failure(None, COMMAND, response.error.as_deref().unwrap_or("reopen failed"), None)
+            response_failure(
+                None,
+                COMMAND,
+                response.error.as_deref().unwrap_or("reopen failed"),
+                None,
+            )
         }
     }
 

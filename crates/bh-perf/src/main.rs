@@ -2,10 +2,10 @@
 
 use std::path::PathBuf;
 
-use clap::{Parser, Subcommand};
 use bh_perf::bench::{BenchOptions, RunOptions, Scenario};
 use bh_perf::corpus::{self, CacheMode, CorpusOptions, Profile};
 use bh_perf::report::{self, Baseline};
+use clap::{Parser, Subcommand};
 
 #[derive(Parser)]
 #[command(name = "bh-perf", about = "beehive performance tooling", version)]

@@ -238,7 +238,6 @@ pub fn cleanup_socket_path_after_close(path: &Path, expected_identity: Option<So
     cleanup_socket_path(path, expected_identity);
 }
 
-
 /// Restrict the bound socket file to its owner (Unix mode 0o600; Windows
 /// named pipes use ACLs on the pipe object instead).
 pub fn restrict_socket_path(path: &Path) {

@@ -961,5 +961,4 @@ impl ReplKernelManager {
         live_kernels::remove_inner(&self.inner);
         self.inner.cleanup_resources(Signal::Kill);
     }
-
 }

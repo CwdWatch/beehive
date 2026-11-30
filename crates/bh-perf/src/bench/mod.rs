@@ -148,8 +148,6 @@ pub fn run_suite(options: &RunOptions) -> anyhow::Result<Vec<BenchResult>> {
     runner::run_suite(options)
 }
 
-
-
 mod pty;
 /// The unix-only harness (pty, daemon lifecycle, scenario runners).
 mod runner;

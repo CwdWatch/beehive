@@ -562,11 +562,20 @@ fn refusal_details_move_into_the_diagnostic() {
         rest: serde_json::Map::default(),
     };
     let refusal = serde_json::json!({ "stop_details": { "type": "refusal", "category": "cyber", "explanation": "x" } });
-    output.rest.insert(crate::types::REFUSAL_DETAILS_KEY.into(), refusal.clone());
+    output
+        .rest
+        .insert(crate::types::REFUSAL_DETAILS_KEY.into(), refusal.clone());
 
-    record_stream_failure(("anthropic", "claude", "anthropic-messages"), &mut output, &error);
+    record_stream_failure(
+        ("anthropic", "claude", "anthropic-messages"),
+        &mut output,
+        &error,
+    );
 
     assert!(!output.rest.contains_key(crate::types::REFUSAL_DETAILS_KEY));
-    let details = output.diagnostics.as_ref().expect("diagnostic")[0].details.clone().expect("details");
+    let details = output.diagnostics.as_ref().expect("diagnostic")[0]
+        .details
+        .clone()
+        .expect("details");
     assert_eq!(details.get("refusal"), Some(&refusal));
 }

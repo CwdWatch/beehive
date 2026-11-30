@@ -15,18 +15,22 @@ fn provider_block_kind(assistant: &bh_agent::types::AssistantMessage) -> Option<
     {
         return None;
     }
-    assistant.diagnostics.as_ref()?.iter().find_map(|diagnostic| {
-        (diagnostic.kind == "provider_stream_failure")
-            .then(|| {
-                diagnostic
-                    .details
-                    .as_ref()
-                    .and_then(|details| details.get("kind"))
-                    .and_then(Value::as_str)
-            })
-            .flatten()
-            .filter(|kind| matches!(*kind, "refusal" | "safety"))
-    })
+    assistant
+        .diagnostics
+        .as_ref()?
+        .iter()
+        .find_map(|diagnostic| {
+            (diagnostic.kind == "provider_stream_failure")
+                .then(|| {
+                    diagnostic
+                        .details
+                        .as_ref()
+                        .and_then(|details| details.get("kind"))
+                        .and_then(Value::as_str)
+                })
+                .flatten()
+                .filter(|kind| matches!(*kind, "refusal" | "safety"))
+        })
 }
 
 fn provider_block_route_event(
@@ -923,9 +927,9 @@ mod provider_block_recovery_tests {
         };
         assert!(is_provider_block_recovery_user(&recovery));
 
-        let blocked = bh_agent::types::AgentMessage::Standard(
-            bh_agent::types::Message::Assistant(blocked_message()),
-        );
+        let blocked = bh_agent::types::AgentMessage::Standard(bh_agent::types::Message::Assistant(
+            blocked_message(),
+        ));
         let recovery =
             bh_agent::types::AgentMessage::Standard(bh_agent::types::Message::User(recovery));
         assert!(should_publish_provider_block_row(&blocked, Show));

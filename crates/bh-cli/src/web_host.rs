@@ -7,12 +7,12 @@ use std::path::{Path, PathBuf};
 use bh_tui::auth_panel::{AuthPanelHandle, AuthPanelRequest, PasteStyle};
 use bh_tui::client_auth::ClientAuthCommands;
 use bh_tui::client_settings::{ClientSettings, InheritedChildModels};
-use bh_types::ai::ModelThinkingLevel;
 use bh_tui::export_share::{gist_outcome, probe_gh_auth, spawn_gist_create, GhAuthStatus};
 use bh_tui::provider_auth::{
     AuthStatusIndicator, AuthType as TuiAuthType, ProviderAuthCommands, ProviderAuthOutcome,
     ProviderRow as TuiProviderRow,
 };
+use bh_types::ai::ModelThinkingLevel;
 use bh_web::{
     AuthMode, AuthType, FieldUpdate, FlowOutcome, FlowRequest, FlowUi, PromptInput, ProviderRow,
     ShareLinks, WebHost,
@@ -158,7 +158,10 @@ fn web_row(row: TuiProviderRow) -> ProviderRow {
 }
 
 /// Forward the panel's requests to the page until the flow drops its handle.
-async fn forward_panel(mut requests: tokio::sync::mpsc::UnboundedReceiver<AuthPanelRequest>, ui: FlowUi) {
+async fn forward_panel(
+    mut requests: tokio::sync::mpsc::UnboundedReceiver<AuthPanelRequest>,
+    ui: FlowUi,
+) {
     while let Some(request) = requests.recv().await {
         match request {
             AuthPanelRequest::Progress { message, .. } => ui.progress(message),
@@ -220,7 +223,11 @@ impl WebHost for CliWebHost {
             .map_err(|error| format!("{error:#}"))
     }
 
-    fn delete_harness_entry(&self, session_file: Option<&str>, entry: &Value) -> Result<(), String> {
+    fn delete_harness_entry(
+        &self,
+        session_file: Option<&str>,
+        entry: &Value,
+    ) -> Result<(), String> {
         self.settings()
             .delete_harness_entry(session_file, entry)
             .map_err(|error| format!("{error:#}"))

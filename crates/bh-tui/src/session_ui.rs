@@ -561,7 +561,6 @@ impl SessionUi {
             })?
     }
 
-
     /// Service tiers the current model supports, in display order.
     fn available_service_tiers(&self, view: &AgentView) -> Vec<&'static str> {
         let Some(model) = self.current_model_entry(view) else {
@@ -584,7 +583,6 @@ impl SessionUi {
         }
         tiers
     }
-
 
     /// The images whose markers are present in `text`, or `None` when there are none: attachments
     /// always reach the session — a text-only session model is routed to `settings.imageModel` at

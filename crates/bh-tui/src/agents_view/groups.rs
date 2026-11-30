@@ -89,7 +89,10 @@ pub(super) fn spawn_save(
 ) -> tokio::task::JoinHandle<()> {
     tokio::task::spawn_blocking(move || {
         let result = group_path().and_then(|dir| save_group(&dir, &change));
-        let _ = tx.send(UiInput::GroupSaved(change, result.map_err(|e| e.to_string())));
+        let _ = tx.send(UiInput::GroupSaved(
+            change,
+            result.map_err(|e| e.to_string()),
+        ));
     })
 }
 
@@ -97,7 +100,10 @@ pub(super) fn session_id(row: &AgentsViewRow) -> Option<&str> {
     if row.depth != 0 || row.kind != RowKind::Agent {
         return None;
     }
-    row.summary.get("sessionId")?.as_str().filter(|id| valid_id(id))
+    row.summary
+        .get("sessionId")?
+        .as_str()
+        .filter(|id| valid_id(id))
 }
 
 /// Sort whole trees, preserving status and ordering within every group.
@@ -110,7 +116,9 @@ pub(super) fn group_rows(rows: &mut Vec<AgentsViewRow>, groups: &Groups) {
     let mut label = None;
     for row in rows.drain(..) {
         if row.depth == 0 {
-            label = session_id(&row).and_then(|id| groups.get(id)).map(String::as_str);
+            label = session_id(&row)
+                .and_then(|id| groups.get(id))
+                .map(String::as_str);
         }
         if let Some(label) = label {
             custom.entry(label).or_default().push(row);

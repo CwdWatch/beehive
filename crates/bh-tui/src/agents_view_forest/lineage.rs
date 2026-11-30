@@ -147,7 +147,12 @@ fn baseline_key(record: &UnifiedRecord) -> &str {
         .aliases
         .iter()
         .find(|key| key.starts_with("file:"))
-        .or_else(|| record.aliases.iter().find(|key| key.starts_with("session:")))
+        .or_else(|| {
+            record
+                .aliases
+                .iter()
+                .find(|key| key.starts_with("session:"))
+        })
         .map_or(record.identity.as_str(), String::as_str)
 }
 
@@ -243,6 +248,7 @@ pub(crate) fn display_cost(records: &[UnifiedRecord], root: usize) -> Option<Cos
 
 /// Roll costs and descendant counts over the whole hierarchy, keyed by record identity so
 /// filters never change a row's totals.
+#[must_use]
 pub fn compute_rollups(records: &[UnifiedRecord]) -> HashMap<String, Rollup> {
     map_rollups(records, fold_rollups(records, &HashMap::new()))
 }

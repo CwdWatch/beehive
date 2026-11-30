@@ -393,11 +393,16 @@ impl SessionUi {
         let mut menu = crate::settings_menu::SettingsMenu::new(rows);
         if let (Some(settings), Some(file)) = (
             &settings,
-            state.get("sessionFile").and_then(Value::as_str).filter(|file| !file.is_empty()),
+            state
+                .get("sessionFile")
+                .and_then(Value::as_str)
+                .filter(|file| !file.is_empty()),
         ) {
             match settings.child_policy(file) {
                 Ok(policy) => menu.bind_child_policy(file.to_owned(), &policy),
-                Err(error) => self.error_row(&format!("Cannot read child settings: {error:#}"), view),
+                Err(error) => {
+                    self.error_row(&format!("Cannot read child settings: {error:#}"), view);
+                }
             }
         }
         view.settings_menu = Some(menu);
@@ -663,7 +668,9 @@ impl SessionUi {
                 }
             }
             "factory" | "telemetry" => {
-                let Some(settings) = self.client_settings.clone() else { return };
+                let Some(settings) = self.client_settings.clone() else {
+                    return;
+                };
                 let enabled = value == "true";
                 let previous = match id {
                     "factory" => settings.factory_enabled().to_string(),
@@ -671,11 +678,15 @@ impl SessionUi {
                 };
                 let result = match id {
                     "factory" => {
-                        let guard = if enabled { Ok(()) } else { match self.live_factory_runs().await {
+                        let guard = if enabled {
+                            Ok(())
+                        } else {
+                            match self.live_factory_runs().await {
                             Some(n) if n > 0 => Err(anyhow::anyhow!("Cannot disable the factory while {n} {} still live — stop the runs first.", if n == 1 { "run is" } else { "runs are" })),
                             None if self.factory_activity_supported() => Err(anyhow::anyhow!("Cannot verify live factory runs; factory remains enabled.")),
                             _ => Ok(()),
-                        }};
+                        }
+                        };
                         guard.and_then(|()| settings.set_factory_enabled(enabled)).map(|()| {
                             if enabled { "The factory is enabled. Restart the client to surface the factory group." }
                             else { "The factory is disabled." }.to_owned()
@@ -686,7 +697,9 @@ impl SessionUi {
                 match result {
                     Ok(message) => self.note(&message, view),
                     Err(error) => {
-                        if let Some(menu) = &mut view.settings_menu { menu.set_row_value(id, &previous); }
+                        if let Some(menu) = &mut view.settings_menu {
+                            menu.set_row_value(id, &previous);
+                        }
                         self.error_row(&format!("{error:#}"), view);
                     }
                 }
@@ -906,7 +919,10 @@ impl SessionUi {
                     }
                 }
                 if let Some(applied) = self.set_session_service_tier(value, view).await {
-                    self.note(&format!("Default service tier: {value} (session: {applied})"), view);
+                    self.note(
+                        &format!("Default service tier: {value} (session: {applied})"),
+                        view,
+                    );
                 }
             }
             "session-service-tier" => {
@@ -991,9 +1007,9 @@ impl SessionUi {
         value: &str,
         view: &mut AgentView,
     ) -> Option<String> {
-        let tier = match serde_json::from_value::<bh_types::ai::ServiceTier>(
-            Value::String(value.to_owned()),
-        ) {
+        let tier = match serde_json::from_value::<bh_types::ai::ServiceTier>(Value::String(
+            value.to_owned(),
+        )) {
             Ok(tier) => tier,
             Err(error) => {
                 self.error_row(&format!("{error:#}"), view);
@@ -1025,7 +1041,10 @@ impl SessionUi {
         if let Some(menu) = view.settings_menu.as_mut() {
             menu.set_row_value("session-service-tier", applied);
             if fast_available {
-                menu.set_row_value("fast-mode", if applied == "priority" { "on" } else { "off" });
+                menu.set_row_value(
+                    "fast-mode",
+                    if applied == "priority" { "on" } else { "off" },
+                );
             }
         }
         Some(applied.to_owned())
@@ -1047,7 +1066,9 @@ impl SessionUi {
             .await
         {
             Ok(data) => {
-                if let (Some(menu), Some(label)) = (view.settings_menu.as_mut(), rlm_depth_label(&data)) {
+                if let (Some(menu), Some(label)) =
+                    (view.settings_menu.as_mut(), rlm_depth_label(&data))
+                {
                     menu.set_row_value("rlm-max-depth", &label);
                 }
                 let saved = data

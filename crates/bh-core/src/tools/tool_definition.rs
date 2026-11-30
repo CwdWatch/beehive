@@ -5,7 +5,6 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
-
 /// How the runtime may schedule calls of this tool.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -111,5 +110,4 @@ pub struct ToolDefinition {
     pub execute: ExecuteFn,
 }
 
-impl ToolDefinition {
-}
+impl ToolDefinition {}

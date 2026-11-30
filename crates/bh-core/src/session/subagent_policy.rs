@@ -41,7 +41,8 @@ pub struct WorkflowRunPolicy {
 }
 
 fn workflow_file(log: &Path) -> Result<PathBuf> {
-    Ok(session_artifact_dir_for_log(log).context("workflow requires a session log")?
+    Ok(session_artifact_dir_for_log(log)
+        .context("workflow requires a session log")?
         .join("workflow-policy.json"))
 }
 
@@ -52,9 +53,18 @@ fn workflow_file(log: &Path) -> Result<PathBuf> {
 pub fn set_workflow_policy(log: &Path, policy: &WorkflowRunPolicy) -> Result<()> {
     let path = workflow_file(log)?;
     fs::create_dir_all(path.parent().context("missing workflow policy directory")?)?;
-    let _lock = LockDir::acquire_owned_retrying(&path, Duration::from_secs(30), 50, Duration::from_millis(10))?;
+    let _lock = LockDir::acquire_owned_retrying(
+        &path,
+        Duration::from_secs(30),
+        50,
+        Duration::from_millis(10),
+    )?;
     anyhow::ensure!(!path.try_exists()?, "workflow policy is already set");
-    atomic_write_with(&path, &serde_json::to_string(policy)?, AtomicWriteOptions { fsync: true })?;
+    atomic_write_with(
+        &path,
+        &serde_json::to_string(policy)?,
+        AtomicWriteOptions { fsync: true },
+    )?;
     Ok(())
 }
 
@@ -65,7 +75,9 @@ pub fn set_workflow_policy(log: &Path, policy: &WorkflowRunPolicy) -> Result<()>
 pub fn workflow_policy(log: &Path) -> Result<Option<WorkflowRunPolicy>> {
     let path = workflow_file(log)?;
     match fs::read(&path) {
-        Ok(bytes) => Ok(Some(serde_json::from_slice(&bytes).with_context(|| format!("invalid workflow policy at {}", path.display()))?)),
+        Ok(bytes) => Ok(Some(serde_json::from_slice(&bytes).with_context(|| {
+            format!("invalid workflow policy at {}", path.display())
+        })?)),
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
         Err(e) => Err(e).with_context(|| format!("read {}", path.display())),
     }
@@ -85,7 +97,11 @@ impl SessionSubagentPolicy {
     ///
     /// # Errors
     /// Fails when a header cannot be read or `visit` fails.
-    pub fn visit_ancestors(session_log: &Path, depth: u32, mut visit: impl FnMut(&Path, u32) -> Result<()>) -> Result<Cow<'_, Path>> {
+    pub fn visit_ancestors(
+        session_log: &Path,
+        depth: u32,
+        mut visit: impl FnMut(&Path, u32) -> Result<()>,
+    ) -> Result<Cow<'_, Path>> {
         let mut log = Cow::Borrowed(session_log);
         for expected in (1..=depth).rev() {
             visit(&log, expected)?;
@@ -116,7 +132,10 @@ impl SessionSubagentPolicy {
             Ok(bytes) => {
                 let policy: Self = serde_json::from_slice(&bytes)
                     .with_context(|| format!("invalid sub-agent policy at {}", path.display()))?;
-                Self::validate_models(policy.allowed_models.as_deref(), policy.exact_model_selectors)?;
+                Self::validate_models(
+                    policy.allowed_models.as_deref(),
+                    policy.exact_model_selectors,
+                )?;
                 Ok(policy)
             }
             Err(error) if error.kind() == ErrorKind::NotFound => Ok(Self::default()),
@@ -244,7 +263,8 @@ mod tests {
         let b = root.path().join("sessions/b.jsonl");
         std::thread::scope(|scope| {
             scope.spawn(|| {
-                SessionSubagentPolicy::set_model_selectors(&a, Some(vec!["p/model".into()])).unwrap()
+                SessionSubagentPolicy::set_model_selectors(&a, Some(vec!["p/model".into()]))
+                    .unwrap()
             });
             scope.spawn(|| {
                 SessionSubagentPolicy::set_effort(&a, Some(ThinkingLevelSetting::High)).unwrap()

@@ -62,7 +62,10 @@ fn spawn_supervisor(socket: &Path, agent_dir: &Path) -> Daemon {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .env_remove("BEEHIVE_CODING_AGENT_DIR")
-        .env("BEEHIVE_DAEMON_ROUTE_TIMEOUT_MS", ROUTE_WINDOW.as_millis().to_string())
+        .env(
+            "BEEHIVE_DAEMON_ROUTE_TIMEOUT_MS",
+            ROUTE_WINDOW.as_millis().to_string(),
+        )
         .spawn()
         .expect("spawn bh-daemon supervisor");
     let deadline = Instant::now() + Duration::from_secs(10);

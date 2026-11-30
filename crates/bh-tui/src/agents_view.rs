@@ -14,8 +14,8 @@ use tokio::sync::mpsc;
 
 use crate::agents_view_forest::{
     ancestor_session_ids, build_rows, has_session_children, resolve_selection, scope_ancestors,
-    scope_root, scope_to_subtree, subtree_contains, ActivityCounts, AgentsViewRow,
-    RowKind, ScopeRoot, SelectionKey, SessionActivity,
+    scope_root, scope_to_subtree, subtree_contains, ActivityCounts, AgentsViewRow, RowKind,
+    ScopeRoot, SelectionKey, SessionActivity,
 };
 use crate::agents_view_state::truncate_text;
 use crate::agents_view_state::{
@@ -1043,7 +1043,9 @@ async fn run_agents_view_surface(
                         mode.groups_ready = true;
                         mode.rebuild_rows();
                     }
-                    Err(error) => mode.set_status(&format!("Could not load session groups: {error}")),
+                    Err(error) => {
+                        mode.set_status(&format!("Could not load session groups: {error}"));
+                    }
                 },
                 UiInput::GroupSaved(change, result) => mode.group_saved(change, result),
                 UiInput::HeadlineResult { key, result } => {

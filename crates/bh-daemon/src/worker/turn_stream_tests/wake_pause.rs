@@ -1,7 +1,11 @@
 //! Paused background wakes at the turn runner's gate.
 use super::*;
 
-fn queued(priority: QueuePriority, queue_key: Option<&str>, done: Option<oneshot::Sender<TurnSettle>>) -> QueuedItem {
+fn queued(
+    priority: QueuePriority,
+    queue_key: Option<&str>,
+    done: Option<oneshot::Sender<TurnSettle>>,
+) -> QueuedItem {
     QueuedItem {
         priority,
         preview: None,
@@ -23,7 +27,11 @@ fn queued(priority: QueuePriority, queue_key: Option<&str>, done: Option<oneshot
 async fn parked_runner(
     runner: TurnRunner,
     rows: Vec<QueuedItem>,
-) -> (Arc<Mutex<SessionCore>>, Arc<Notify>, tokio::task::JoinHandle<()>) {
+) -> (
+    Arc<Mutex<SessionCore>>,
+    Arc<Notify>,
+    tokio::task::JoinHandle<()>,
+) {
     let core = Arc::clone(&runner.core);
     let work_notify = Arc::clone(&runner.work_notify);
     {
@@ -53,7 +61,11 @@ fn scripted() -> Arc<dyn SessionEngine> {
 async fn a_human_row_lifts_the_pause_and_carries_the_held_rows() {
     let (core, work_notify, task) = parked_runner(
         burst_runner(scripted()),
-        vec![queued(QueuePriority::Background, Some(INBOX_ARRIVAL_QUEUE_KEY), None)],
+        vec![queued(
+            QueuePriority::Background,
+            Some(INBOX_ARRIVAL_QUEUE_KEY),
+            None,
+        )],
     )
     .await;
     {
@@ -74,9 +86,11 @@ async fn a_human_row_lifts_the_pause_and_carries_the_held_rows() {
     assert_eq!(settled, TurnSettle::Completed);
     {
         let core = core.lock().unwrap();
-        assert_eq!(core.ignored_background_wakes, 0, "a human turn lifts the pause");
+        assert_eq!(
+            core.ignored_background_wakes, 0,
+            "a human turn lifts the pause"
+        );
         assert!(core.steering.is_empty(), "the held row rode the human turn");
     }
     task.abort();
 }
-

@@ -136,7 +136,6 @@ pub struct ToolOutputStats {
     pub last_release: Option<&'static str>,
 }
 
-
 fn standard_message(message: &bh_agent::types::AgentMessage) -> Option<&bh_agent::types::Message> {
     let bh_agent::types::AgentMessage::Standard(message) = message else {
         return None;

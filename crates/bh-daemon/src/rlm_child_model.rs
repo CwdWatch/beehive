@@ -578,8 +578,9 @@ mod tests {
     fn the_allowlist_refuses_resolved_models_loudly() {
         let dir = tempfile::TempDir::new().unwrap();
         write_catalog(dir.path());
-        let allow =
-            crate::model_allowlist::DaemonAllowlist::Allowed(vec!["unlisted-provider/*".to_string()]);
+        let allow = crate::model_allowlist::DaemonAllowlist::Allowed(vec![
+            "unlisted-provider/*".to_string()
+        ]);
         // An explicit reference outside the allowlist fails with the typed refusal.
         let error = resolve_child_model(
             dir.path(),

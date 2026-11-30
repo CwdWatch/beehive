@@ -370,8 +370,8 @@ impl GoalDriver {
             .is_some_and(|budget| next_goal.tokens_used >= budget);
         let persisted = if budget_reached {
             let token_budget = next_goal.token_budget;
-            let budget_reason = token_budget
-                .map_or_default(|budget| format!("Reached {budget} token goal budget"));
+            let budget_reason =
+                token_budget.map_or_default(|budget| format!("Reached {budget} token goal budget"));
             self.set_state(
                 session,
                 GoalState {
@@ -474,8 +474,16 @@ impl GoalDriver {
                 // stays budget_limited); a live resume clears it.
                 last_reason: exhausted.then(|| "Goal token budget already reached".to_string()),
                 last_error: None,
-                no_progress_streak: if resuming_error { Some(0) } else { self.state.no_progress_streak },
-                no_progress_turn_ms: if resuming_error { None } else { self.state.no_progress_turn_ms },
+                no_progress_streak: if resuming_error {
+                    Some(0)
+                } else {
+                    self.state.no_progress_streak
+                },
+                no_progress_turn_ms: if resuming_error {
+                    None
+                } else {
+                    self.state.no_progress_turn_ms
+                },
                 ..self.state.clone()
             },
         )?;

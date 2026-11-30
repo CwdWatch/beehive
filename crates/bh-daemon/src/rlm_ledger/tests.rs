@@ -1328,7 +1328,7 @@ fn bucket_preserves_known_breakdown_across_legacy_snapshots() {
     let total = bucket.get(&parent_key).expect("the parent usage bucket");
     assert_eq!(total.input_tokens, 2_000);
     assert_eq!(total.output_tokens, 200);
-    assert_eq!(total.cost, 0.55);
+    assert!((total.cost - 0.55).abs() < 1e-9);
     assert_eq!(
         total.cost_breakdown,
         Some(bh_types::ai::UsageCost {

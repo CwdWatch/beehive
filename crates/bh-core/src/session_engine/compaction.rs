@@ -332,8 +332,9 @@ pub fn threshold_compaction_due(
 ) -> bool {
     settings.enabled
         && context_window > 0
-        && live_context_tokens(messages)
-            .is_some_and(|tokens| should_compact(tokens, context_window, max_output_tokens, settings))
+        && live_context_tokens(messages).is_some_and(|tokens| {
+            should_compact(tokens, context_window, max_output_tokens, settings)
+        })
 }
 
 /// Context estimate shared by the compaction trigger and its advance notice.
@@ -709,26 +710,24 @@ mod tests {
 
     #[test]
     fn released_result_bytes_are_removed_from_measured_and_unmeasured_estimates() {
-        let tool_result = |id: &str,
-                           name: &str,
-                           output: &str,
-                           details: Option<serde_json::Value>| {
-            AgentMessage::ToolResult(bh_types::ai::ToolResultMessage {
-                tool_call_id: id.to_string(),
-                tool_name: name.to_string(),
-                content: vec![bh_types::ai::UserContentBlock::Text(
-                    bh_types::ai::TextContent {
-                        text: output.to_string(),
-                        text_signature: None,
-                        rest: serde_json::Map::default(),
-                    },
-                )],
-                details,
-                is_error: false,
-                timestamp: 0,
-                rest: serde_json::Map::default(),
-            })
-        };
+        let tool_result =
+            |id: &str, name: &str, output: &str, details: Option<serde_json::Value>| {
+                AgentMessage::ToolResult(bh_types::ai::ToolResultMessage {
+                    tool_call_id: id.to_string(),
+                    tool_name: name.to_string(),
+                    content: vec![bh_types::ai::UserContentBlock::Text(
+                        bh_types::ai::TextContent {
+                            text: output.to_string(),
+                            text_signature: None,
+                            rest: serde_json::Map::default(),
+                        },
+                    )],
+                    details,
+                    is_error: false,
+                    timestamp: 0,
+                    rest: serde_json::Map::default(),
+                })
+            };
         let released = tool_result("old", "bash", &"x".repeat(400), None);
         let directive = tool_result(
             "directive",
