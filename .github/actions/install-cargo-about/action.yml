@@ -28,7 +28,7 @@ runs:
         esac
         mkdir -p "${install_dir}"
         archive="${install_dir}/cargo-about.tar.gz"
-        curl --fail --show-error --silent --location --retry 3 \
+        curl --fail --show-error --silent --location --retry 5 --retry-all-errors \
           "https://github.com/EmbarkStudios/cargo-about/releases/download/${version}/cargo-about-${version}-${asset}.tar.gz" \
           --output "${archive}"
         echo "${sha256}  ${archive}" | ${hash_check}
