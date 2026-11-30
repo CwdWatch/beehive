@@ -621,6 +621,13 @@ impl Supervisor {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone();
         let mut command = Command::new(&executable);
+        // Keep the product binary path as argv[0]: the boot reap recognizes leftover
+        // workers by it, and "/proc/self/exe" would hide them.
+        #[cfg(target_os = "linux")]
+        if let Ok(path) = std::env::current_exe() {
+            let path = path.to_string_lossy();
+            command.arg0(path.trim_end_matches(" (deleted)"));
+        }
         command.arg("worker");
         apply_worker_env(&mut command, client_launch_env.as_ref(), launch_env);
         command

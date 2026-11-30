@@ -38,12 +38,12 @@ test-partition:
 	cargo nextest run --archive-file $(ARCHIVE) --extract-to $(EXTRACT) --extract-overwrite --workspace-remap . --no-fail-fast --partition hash:$(PART) -E '$(PARALLEL_FILTER)'
 
 test-machine-wide:
-	cargo nextest run --archive-file $(ARCHIVE) --extract-to $(EXTRACT) --extract-overwrite --workspace-remap . --no-fail-fast -E '$(MACHINE_WIDE_KERNEL_FILTER)'
+	cargo nextest run --archive-file $(ARCHIVE) --extract-to $(EXTRACT) --extract-overwrite --workspace-remap . --no-fail-fast --test-threads 1 -E '$(MACHINE_WIDE_KERNEL_FILTER)'
 
 test:
 ifneq ($(shell cargo nextest --version 2>/dev/null),)
 	cargo nextest run --workspace --exclude bh-tui --no-fail-fast -E '$(PARALLEL_FILTER)'
-	cargo nextest run -p bh-daemon --no-fail-fast -E '$(MACHINE_WIDE_KERNEL_FILTER)'
+	cargo nextest run -p bh-daemon --no-fail-fast --test-threads 1 -E '$(MACHINE_WIDE_KERNEL_FILTER)'
 else
 	cargo test --workspace --exclude bh-tui --exclude bh-cli
 	cargo test -p bh-cli --bins $(addprefix --test ,$(CLI_TESTS))
