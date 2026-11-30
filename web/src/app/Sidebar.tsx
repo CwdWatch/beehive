@@ -1,3 +1,4 @@
+import { useResolvedSessionId } from "../wire/sessionIds";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { wire } from "../wire";
 import { navigate, useRoute } from "./router";
@@ -94,7 +95,7 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const [folded, setFolded] = useState<Set<string>>(new Set());
   const [editing, setEditing] = useState<{ id: string; mode: "name" | "group" } | null>(null);
   const [showShells, setShowShells] = useState(false);
-    const activeId = route.name === "session" ? route.activeSessionId : "";
+    const activeId = useResolvedSessionId(route.name === "session" ? route.activeSessionId : "");
 
   useEffect(() => retainRoster(), []);
 

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { wire } from "../wire";
+import { useResolvedSessionId } from "../wire/sessionIds";
 import { navigate } from "../app/router";
 import { Badge, ConfirmButton, Spinner } from "../panels/ui/bits";
 import { fmtCost, fmtDuration, relativeTime } from "../panels/ui/format";
@@ -24,7 +25,8 @@ const Section = ({ title, children, right }: { title: string; children: ReactNod
 const STATUS_COLOR = { running: "text-success", idle: "text-success", inactive: "text-dim" } as const;
 
 /** Right-hand inspector for the open session: context, goal, subagents, messaging, shells, reply. */
-export function Inspector({ activeSessionId }: { activeSessionId: string }) {
+export function Inspector({ activeSessionId: routeSessionId }: { activeSessionId: string }) {
+  const activeSessionId = useResolvedSessionId(routeSessionId);
   const roster = useRoster((s) => s.roster);
   const state = useChat((s) => s.data.state);
   const entry = roster.find((e) => e.summary.activeSessionId === activeSessionId);

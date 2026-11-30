@@ -1,61 +1,83 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+// A scripted daemon behind the real WireClient and chat store.
 const storage = new Map<string, string>();
-vi.stubGlobal("localStorage", {
-  getItem: (key: string) => storage.get(key) ?? null,
-  setItem: (key: string, value: string) => void storage.set(key, value),
-});
+vi.stubGlobal("localStorage", { getItem: (k: string) => storage.get(k) ?? null, setItem: (k: string, v: string) => void storage.set(k, v) });
+vi.stubGlobal("window", globalThis);
+vi.stubGlobal("location", { host: "test", protocol: "http:", hash: "" });
+vi.stubGlobal("history", { replaceState: vi.fn() });
 
-const calls: any[] = [];
-let attachResponses: Array<() => any> = [];
-vi.mock("../wire", () => ({
-  WireError: class extends Error {},
-  wire: {
-    status: "ready",
-    call: vi.fn(async (command: any) => {
-      calls.push(command);
-      if (command.type === "attach") return attachResponses.shift()!();
-      if (command.type === "create") return { activeSessionId: "new-id" };
-      return {};
-    }),
-    request: vi.fn(async () => ({})),
-  },
-}));
-const navigate = vi.fn();
-vi.mock("../app/router", () => ({ navigate: (route: unknown) => navigate(route) }));
+let known = new Set<string>();
+const received: any[] = [];
+class FakeSocket {
+  static OPEN = 1;
+  readyState = 1;
+  onmessage: ((e: { data: string }) => void) | null = null;
+  onclose: (() => void) | null = null;
+  constructor() {
+    queueMicrotask(() => this.reply({ type: "daemon_hello", protocol: { version: 7 } }));
+  }
+  reply(frame: unknown) {
+    this.onmessage?.({ data: JSON.stringify(frame) });
+  }
+  send(text: string) {
+    const { id, command } = JSON.parse(text);
+    received.push(command);
+    const ok = (data: unknown) => this.reply({ type: "response", id, success: true, data });
+    const id_ = command.activeSessionId;
+    if (command.type === "create") {
+      known.add("new-id");
+      return ok({ activeSessionId: "new-id" });
+    }
+    if (id_ && !known.has(id_)) return this.reply({ type: "response", id, success: false, error: `Unknown active session: ${id_}` });
+    if (command.type === "attach") return ok({ snapshot: { state: { sessionFile: "/s/a.jsonl", cwd: "/work" }, messages: [] }, activeSessionId: id_ });
+    return ok({});
+  }
+}
+vi.stubGlobal("WebSocket", FakeSocket);
 
-import { reconnectSession, useChat } from "./store";
+import { wire } from "../wire";
+import { resolveSessionId } from "../wire/sessionIds";
+import { attachSession, useChat } from "./store";
 
-const attached = { state: { sessionFile: "/s/a.jsonl", cwd: "/work" }, messages: [] };
+const creates = () => received.filter((c) => c.type === "create").map((c) => c.sessionPath);
 
-describe("reconnectSession", () => {
+describe("a daemon restart", () => {
   beforeEach(() => {
-    calls.length = 0;
-    navigate.mockClear();
+    received.length = 0;
   });
 
-  it("resumes the saved session under the new active id when the restarted daemon does not know the old one", async () => {
-    attachResponses = [
-      () => ({ snapshot: attached, activeSessionId: "old-id" }),
-      () => {
-        throw new Error("Unknown active session: old-id");
-      },
-    ];
-    await reconnectSession("old-id");
+  it("recovers every call that still names the old active id, once, and routes later calls to the new id", async () => {
+    known = new Set(["old-id"]);
+    wire.connect();
+    await vi.waitFor(() => expect(wire.status).toBe("ready"));
+    await attachSession("old-id");
     expect(useChat.getState().attach).toBe("ready");
-    await reconnectSession("old-id");
-    expect(calls.filter((c) => c.type === "create")).toEqual([
-      { type: "create", sessionPath: "/s/a.jsonl", name: undefined, config: { cwd: "/work", executionMode: "interactive" } },
+
+    known = new Set();
+    received.length = 0;
+    await Promise.all([
+      wire.call({ type: "list_kernel_bash", activeSessionId: "old-id" }),
+      wire.call({ type: "heartbeats_list", activeSessionId: "old-id" }),
     ]);
-    expect(navigate).toHaveBeenCalledWith({ name: "session", activeSessionId: "new-id" });
+    expect(creates()).toEqual(["/s/a.jsonl"]);
+    expect(resolveSessionId("old-id")).toBe("new-id");
+
+    received.length = 0;
+    await wire.call({ type: "list_kernel_bash", activeSessionId: "old-id" });
+    expect(received).toEqual([{ type: "list_kernel_bash", activeSessionId: "new-id" }]);
   });
 
-  it("resumes a stale id remembered before a page reload", async () => {
-    localStorage.setItem("bh.resumableSessions", JSON.stringify({ "stale-id": { sessionFile: "/s/b.jsonl", cwd: "/w2" } }));
+  it("re-attaches under the new id after the restart", async () => {
+    known = new Set();
     useChat.setState({ activeSessionId: null });
-    attachResponses = [() => { throw new Error("Unknown active session: stale-id"); }];
-    await reconnectSession("stale-id");
-    expect(calls.filter((c) => c.type === "create").map((c) => c.sessionPath)).toEqual(["/s/b.jsonl"]);
-    expect(navigate).toHaveBeenCalledWith({ name: "session", activeSessionId: "new-id" });
+    await attachSession("old-id");
+    expect(useChat.getState()).toMatchObject({ attach: "ready", activeSessionId: "new-id" });
+  });
+
+  it("does not resurrect a session just to kill it", async () => {
+    known = new Set();
+    await expect(wire.call({ type: "kill", activeSessionId: "other-id" })).rejects.toThrow(/Unknown active session/);
+    expect(creates()).toEqual([]);
   });
 });

@@ -1,5 +1,7 @@
 import { lazy, Suspense, useEffect } from "react";
 import { wire } from "../wire";
+import { resolveSessionId } from "../wire/sessionIds";
+import { ErrorBoundary } from "../app/ErrorBoundary";
 import { navigate, parseRoute } from "../app/router";
 import { usePanel, openPanel, type PanelName } from "./store";
 import { useToasts, toast, errorText } from "./toasts";
@@ -32,7 +34,7 @@ const WorkflowsPanel = lazy(() => import("./WorkflowsPanel").then((m) => ({ defa
 const NEEDS_SESSION = new Set<PanelName>(["tree", "fork", "edit_context", "export", "share", "workflows", "rename"]);
 const currentSession = (): string | undefined => {
   const route = parseRoute(location.hash);
-  return route.name === "session" ? route.activeSessionId : undefined;
+  return route.name === "session" ? resolveSessionId(route.activeSessionId) : undefined;
 };
 
 /** Run one slash command that belongs to the panels (called for `bh:slash` and by the palette). */
@@ -115,7 +117,7 @@ export function PanelHost() {
 
   return (
     <>
-      {request && <Suspense fallback={null}><ActivePanel name={request.name} args={request.args} activeSessionId={request.activeSessionId} onClose={close} /></Suspense>}
+      {request && <Suspense fallback={null}><ErrorBoundary resetKey={`${request.name}:${request.args}`}><ActivePanel name={request.name} args={request.args} activeSessionId={request.activeSessionId} onClose={close} /></ErrorBoundary></Suspense>}
       <Onboarding />
       <Toaster />
     </>

@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { wire, WireError, type Frame } from "../wire";
-import { navigate } from "../app/router";
+import { hrefFor } from "../app/router";
+import { recordSessionAlias, resolveSessionId, setSessionRecoverer } from "../wire/sessionIds";
 import { createSession } from "../panels/sessionActions";
 import {
   applySessionEvent,
@@ -123,7 +124,8 @@ export async function attachSession(activeSessionId: string): Promise<void> {
     const result = await wire.call({ type: "attach", activeSessionId, capabilities: ATTACH_CAPABILITIES });
     if (token !== generationToken) return;
     const snapshot = result?.snapshot ?? { state: result?.state, messages: result?.messages };
-    const id = result?.activeSessionId ?? activeSessionId;
+    const id = resolveSessionId(result?.activeSessionId ?? activeSessionId);
+    if (id !== activeSessionId) history.replaceState(null, "", hrefFor({ name: "session", activeSessionId: id }));
     const data = fromSnapshot(snapshot, { generation: result?.lastEventCursor?.generation, lastEventSequence: result?.lastEventSequence });
     set({ activeSessionId: id, attach: "ready", data });
     const { sessionFile, cwd } = data.state;
@@ -156,20 +158,21 @@ function rememberResumable(id: string, target: Resumable): void {
   localStorage.setItem(RESUMABLE_KEY, JSON.stringify(Object.fromEntries([...entries, [id, target]])));
 }
 
-/** Re-attach after a daemon reconnect; a restarted daemon no longer knows the old active id, so resume the saved session and route to it. */
+/** Re-attach after a daemon reconnect. A restarted daemon no longer knows the old active id; the wire
+ * client then resumes the saved session (see `recoverStaleSession`) and the attach lands on the new id. */
 export async function reconnectSession(fallbackId: string): Promise<void> {
-  const id = get().activeSessionId ?? fallbackId;
-  const target = resumableMap()[id];
-  await attachSession(id);
-  if (get().attach !== "failed" || !target) return;
-  if (!/^Unknown active session/.test(get().attachError ?? "")) return;
-  try {
-    const resumedId = await createSession({ cwd: target.cwd, sessionPath: target.sessionFile });
-    navigate({ name: "session", activeSessionId: resumedId });
-  } catch (error) {
-    set({ attachError: errorText(error) });
-  }
+  await attachSession(get().activeSessionId ?? fallbackId);
 }
+
+/** Resume the saved session behind an active id the daemon forgot; null when this page never attached it. */
+async function recoverStaleSession(staleId: string): Promise<string | null> {
+  const target = resumableMap()[staleId];
+  if (!target) return null;
+  const id = await createSession({ cwd: target.cwd, sessionPath: target.sessionFile });
+  rememberResumable(id, target);
+  return id;
+}
+setSessionRecoverer(recoverStaleSession);
 
 export function detachSession(): void {
   generationToken++;
@@ -239,12 +242,15 @@ export function handleFrame(frame: Frame): void {
   const { activeSessionId, attach } = get();
   if (!activeSessionId) return;
   const frameSession: string | undefined = frame.activeSessionId;
-  if (frame.type === "session_binding" && frame.previousActiveSessionId === activeSessionId) {
-    set({ activeSessionId: frame.activeSessionId });
-    history.replaceState(null, "", `#/session/${encodeURIComponent(frame.activeSessionId)}`);
+  if (frame.type === "session_binding" && frame.previousActiveSessionId) {
+    recordSessionAlias(frame.previousActiveSessionId, frame.activeSessionId);
+    if (frame.previousActiveSessionId === activeSessionId) {
+      set({ activeSessionId: frame.activeSessionId });
+      history.replaceState(null, "", hrefFor({ name: "session", activeSessionId: frame.activeSessionId }));
+    }
     return;
   }
-  if (frameSession && frameSession !== activeSessionId) return;
+  if (frameSession && frameSession !== resolveSessionId(activeSessionId)) return;
   if (attach === "attaching") {
     if (frame.type === "session_event" || frame.type === "side_question_event") pendingFrames.push(frame);
     return;

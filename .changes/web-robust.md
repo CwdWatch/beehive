@@ -1,0 +1,1 @@
+- The web UI recovers after a daemon restart: open sessions, the inspector, Kernel bash and panels follow the session to its new id instead of showing "Unknown active session", and a panel that fails to render no longer takes the page down.
