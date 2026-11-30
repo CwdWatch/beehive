@@ -43,17 +43,28 @@ fn pattern_matches_selector(pattern: &str, selector: &str) -> bool {
         return false;
     }
     let selector = selector.to_lowercase();
-    let bare_id = selector
-        .split_once('/')
-        .map_or(selector.as_str(), |(_, id)| id);
+    // A pattern that starts with a provider name is a full selector: matching it against bare ids
+    // would let `anthropic/claude-fable-5` also allow `openrouter/anthropic/claude-fable-5`.
+    let bare_id = if names_a_provider(&pattern) {
+        None
+    } else {
+        selector.split_once('/').map(|(_, id)| id)
+    };
     if !pattern.contains(['*', '?', '[']) {
-        return pattern == selector || pattern == bare_id;
+        return pattern == selector || bare_id == Some(pattern.as_str());
     }
     let matcher = match globset::Glob::new(&pattern) {
         Ok(glob) => glob.compile_matcher(),
         Err(_) => return false,
     };
-    matcher.is_match(&selector) || matcher.is_match(bare_id)
+    matcher.is_match(&selector) || bare_id.is_some_and(|id| matcher.is_match(id))
+}
+
+/// Whether the pattern's first `/` segment is a catalog provider.
+fn names_a_provider(pattern: &str) -> bool {
+    pattern
+        .split_once('/')
+        .is_some_and(|(provider, _)| bh_ai::models_generated::get_providers().contains(&provider))
 }
 
 #[cfg(test)]
@@ -101,5 +112,19 @@ mod tests {
         assert!(!model_allowed(SELECTOR, &[]));
         assert!(!model_allowed(SELECTOR, &["  ".to_string()]));
         assert!(!model_allowed(SELECTOR, &allow("[")));
+    }
+
+    #[test]
+    fn a_provider_qualified_pattern_does_not_allow_routers_serving_that_id() {
+        let allow = vec!["anthropic/claude-fable-5".to_string()];
+        assert!(model_allowed("anthropic/claude-fable-5", &allow));
+        assert!(!model_allowed(
+            "openrouter/anthropic/claude-fable-5",
+            &allow
+        ));
+        assert!(!model_allowed(
+            "openrouter/anthropic/claude-fable-5",
+            &["anthropic/*".to_string()]
+        ));
     }
 }
