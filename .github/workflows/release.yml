@@ -276,6 +276,25 @@ jobs:
             target/${{ matrix.target }}/dist/manifest.json
           if-no-files-found: error
 
+  # Publish each platform group as soon as its builds finish (macOS runners
+  # often queue for many minutes; Linux users should not wait for them).
+  # Each archive ships with its own <archive>.sha256, which the installer checks.
+  publish-linux:
+    needs: build-gnu
+    uses: ./.github/workflows/release-publish.yml
+    with:
+      pattern: artifacts-*-linux-gnu
+    permissions:
+      contents: write
+
+  publish-darwin:
+    needs: build-darwin
+    uses: ./.github/workflows/release-publish.yml
+    with:
+      pattern: artifacts-*-apple-darwin
+    permissions:
+      contents: write
+
   # One gate: collect every target's artifacts, merge the checksums, and
   # attach everything to this repository's GitHub release for the tag.
   promote:

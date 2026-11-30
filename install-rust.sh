@@ -4,7 +4,7 @@
 # Installs the launcher at $PREFIX/bin/beehive and the payload at
 # $PREFIX/share/beehive/ (default prefix ~/.local). Releases come from the
 # project's GitHub Releases: <base>/download/v<version>/ holds the
-# beehive-<version>-<platform>.tar.gz archive and its SHA256SUMS.
+# beehive-<version>-<platform>.tar.gz archive and its <archive>.sha256.
 #
 # ~/.beehive (sessions, config) is never touched.
 #
@@ -540,17 +540,14 @@ else
   step_start "Downloading ${asset_name}"
   fetch "${release_url}/${asset_name}" "$asset" 600 bar \
     || die "could not download ${release_url}/${asset_name}${fetch_error:+ ($fetch_error)}"
-  fetch "${release_url}/SHA256SUMS" "$dl/SHA256SUMS" 30 \
-    || die "could not download ${release_url}/SHA256SUMS${fetch_error:+ ($fetch_error)}"
+  fetch "${release_url}/${asset_name}.sha256" "$dl/${asset_name}.sha256" 30 \
+    || die "could not download ${release_url}/${asset_name}.sha256${fetch_error:+ ($fetch_error)}"
   step_ok "Downloaded" "$asset_name"
   step_start "Verifying the checksum"
-  line="$(grep "  ${asset_name}\$" "$dl/SHA256SUMS" || true)"
-  [ -n "$line" ] || die "SHA256SUMS has no line for ${asset_name}"
-  printf '%s\n' "$line" > "$dl/SHA256SUMS.check"
   if command -v sha256sum >/dev/null 2>&1; then
-    (cd "$dl" && sha256sum -c SHA256SUMS.check >&3 2>&1) || die "checksum mismatch for ${asset_name}"
+    (cd "$dl" && sha256sum -c "${asset_name}.sha256" >&3 2>&1) || die "checksum mismatch for ${asset_name}"
   else
-    (cd "$dl" && shasum -a 256 -c SHA256SUMS.check >&3 2>&1) || die "checksum mismatch for ${asset_name}"
+    (cd "$dl" && shasum -a 256 -c "${asset_name}.sha256" >&3 2>&1) || die "checksum mismatch for ${asset_name}"
   fi
   step_ok "Checksum verified"
 fi
@@ -563,6 +560,23 @@ tar -xzf "$asset" -C "$stage" || { rm -rf "$stage"; die "could not extract ${ass
 reported_version="$("${stage}/${BINARY_NAME}" --version 2>/dev/null | head -n 1 | tr -d '\r' || true)"
 [ "$reported_version" = "$VERSION" ] \
   || { rm -rf "$stage"; die "the archive names ${VERSION} but its payload reports '${reported_version}'"; }
+
+# Whether a running process executes a binary under the given directory. A
+# daemon keeps spawning session workers from its own executable path, so the
+# install it runs from must stay on disk until it exits (Linux; elsewhere the
+# service step below restarts the daemon onto the new install).
+in_use() {
+  [ -d /proc/self ] || return 1
+  for exe in /proc/[0-9]*/exe; do
+    target="$(readlink "$exe" 2>/dev/null)" || continue
+    case "$target" in "$1"/*) return 0 ;; esac
+  done
+  return 1
+}
+for old in "${PREFIX}"/share/beehive.old.*; do
+  [ -e "$old" ] || continue
+  in_use "$old" || rm -rf "$old"
+done
 
 aside=""
 if [ -e "$share_dir" ] || [ -L "$share_dir" ]; then
@@ -597,7 +611,7 @@ exec "$(dirname "$0")/../share/beehive/beehive" "$@"
 EOF
 chmod 0755 "$launcher_tmp"
 mv -f "$launcher_tmp" "$launcher"
-[ -z "$aside" ] || rm -rf "$aside"
+[ -z "$aside" ] || in_use "$aside" || rm -rf "$aside"
 step_ok "Installed" "$(tilde "$launcher")"
 
 # --- the daemon service ------------------------------------------------------
