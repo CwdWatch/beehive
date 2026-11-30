@@ -22,7 +22,7 @@ export function visibleActivities(rows: Activity[], cleared: Set<string>, now = 
     if (row.status === "running") return true;
     if (cleared.has(row.id)) return false;
     const ended = endedAt(row);
-    return ended === null || now - ended < FINISHED_ROW_TTL_MS;
+    return ended !== null && now - ended < FINISHED_ROW_TTL_MS;
   });
 }
 
@@ -59,6 +59,7 @@ type Source = { list: () => Promise<any>; tail: (id: string) => Promise<any>; ki
 /** Shared list / tail / kill view for kernel bash activities and machine-wide persistent shells. */
 export function ShellList({ source, empty, clearKey }: { source: Source; empty: string; clearKey: string }) {
   const [rows, setRows] = useState<Activity[]>();
+  const [showFinished, setShowFinished] = useState(false);
   const [cleared, setCleared] = useState<Set<string>>(() => loadCleared(clearKey));
   useEffect(() => setCleared(loadCleared(clearKey)), [clearKey]);
   const clear = (ids: string[]) =>
@@ -101,16 +102,19 @@ export function ShellList({ source, empty, clearKey }: { source: Source; empty: 
   }, [open, source]);
 
   if (!rows && !error) return <Spinner />;
-  const shown = visibleActivities(rows ?? [], cleared);
-  const finished = shown.filter((row) => row.status !== "running");
+  const visible = visibleActivities(rows ?? [], cleared);
+  const finished = visible.filter((row) => row.status !== "running");
+  // Finished commands stay folded away unless asked for: only running ones take space.
+  const shown = showFinished ? visible : visible.filter((row) => row.status === "running");
   return (
     <div className="flex flex-col gap-2">
       <ErrorLine>{error}</ErrorLine>
-      {shown.length === 0 && <Empty title={empty} />}
+      {shown.length === 0 && finished.length === 0 && <Empty title={empty} />}
       {finished.length > 0 && (
-        <button className="bh-ghost self-end" title="Hide finished commands (finished ones also drop off after 15 minutes)" onClick={() => clear(finished.map((row) => row.id))}>
-          Clear {finished.length} finished
-        </button>
+        <div className="flex items-center justify-end gap-3 text-xs text-dim">
+          <button className="hover:text-fg" onClick={() => setShowFinished(!showFinished)}>{showFinished ? "Hide" : "Show"} {finished.length} finished</button>
+          <button className="hover:text-fg" onClick={() => clear(finished.map((row) => row.id))}>Clear</button>
+        </div>
       )}
       {shown.map((row) => (
         <div key={row.id} className="bh-card flex flex-col gap-1 px-2 py-1.5">

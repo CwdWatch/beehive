@@ -42,7 +42,9 @@ export type AgentNode = { entry: RosterEntry; children: AgentNode[]; depth: numb
 const str = (value: unknown): string => (typeof value === "string" ? value : "");
 
 export function isSubagent(entry: RosterEntry): boolean {
-  return entry.summary.runtimeKind === "subagent" || (Boolean(entry.summary.rlmChildId) && Boolean(parentKey(entry)));
+  const s = entry.summary;
+  // A child file reopened as a plain session still names its parent and its depth.
+  return s.runtimeKind === "subagent" || (Boolean(parentKey(entry)) && (Boolean(s.rlmChildId) || Number(s.rlmDepth) >= 1));
 }
 
 function parentKey(entry: RosterEntry): string {

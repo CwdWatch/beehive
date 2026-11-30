@@ -27,6 +27,16 @@ describe("buildForest", () => {
   });
 });
 
+describe("child reopened as a plain session", () => {
+  it("still nests under the parent its file names", () => {
+    const roster = [
+      entry("p", { sessionId: "p", sessionFile: "/s/p.jsonl" }),
+      entry("c", { runtimeKind: "top-level", rlmDepth: 1, parentSessionPath: "/s/p.jsonl" }),
+    ];
+    expect(buildForest(roster)[0].children.map((n) => n.entry.agentId)).toEqual(["c"]);
+  });
+});
+
 describe("revived and deleted subagents", () => {
   const child = { runtimeKind: "subagent", rlmChildId: "c1", parentSessionPath: "/s/p.jsonl", sessionFile: "/s/c1.jsonl", sessionId: "c1" };
 

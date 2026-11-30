@@ -565,6 +565,15 @@ impl Worker {
                 .or_else(|| core.store.as_ref().and_then(SessionFile::rlm_depth))
                 .unwrap_or(0);
             core.rlm_depth = rlm_depth;
+            // A child's own file reopened without runtime metadata (a client resuming it
+            // after a daemon restart) is still that parent's child: its file sits in the
+            // parent's artifact dir under the child id and its header names the parent.
+            let rlm_child_id = rlm_child_id.or_else(|| {
+                let store = core.store.as_ref()?;
+                store.header.parent_session.as_ref()?;
+                let dir = store.path.parent()?.file_name()?.to_str()?;
+                dir.starts_with("sub-").then(|| dir.to_string())
+            });
             core.runtime_kind = if rlm_child_id.is_some() {
                 "subagent".to_string()
             } else {
