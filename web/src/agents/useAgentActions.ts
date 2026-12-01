@@ -29,18 +29,32 @@ export const destructiveLabel = (entry: RosterEntry): string => {
   }
 };
 
+/** Stop a subagent's work: cancel its parent-owned run, and abort its own turn when that run had
+ * already settled (a child woken later by its inbox runs outside the run the parent tracks). */
+async function stopSubagent(s: Record<string, any>): Promise<void> {
+  const result = await wire.call<{ cancelled?: boolean }>({ type: "cancel_rlm_child", activeSessionId: s.parentActiveSessionId, childId: s.rlmChildId });
+  if (!result?.cancelled) await wire.call({ type: "abort", activeSessionId: s.activeSessionId });
+}
+
 export async function runDestructive(entry: RosterEntry): Promise<void> {
   const s = entry.summary;
   try {
     switch (destructiveKind(entry)) {
       case "stop-subagent":
-        await wire.call({ type: "cancel_rlm_child", activeSessionId: s.parentActiveSessionId, childId: s.rlmChildId });
+        await stopSubagent(s);
         toast.success(`Stopped ${sessionTitle(entry)}`);
         break;
-      case "delete-subagent":
-        await wire.call({ type: "delete_rlm_subagent", activeSessionId: s.parentActiveSessionId, childId: s.rlmChildId });
+      case "delete-subagent": {
+        const remove = () => wire.call<{ deleted?: boolean; reason?: string }>({ type: "delete_rlm_subagent", activeSessionId: s.parentActiveSessionId, childId: s.rlmChildId });
+        let result = await remove();
+        if (!result?.deleted && result?.reason === "running") {
+          await stopSubagent(s);
+          result = await remove();
+        }
+        if (!result?.deleted) throw new Error(result?.reason === "running" ? `${sessionTitle(entry)} is still running` : `${sessionTitle(entry)} is no longer a subagent of its parent`);
         toast.success(`Deleted ${sessionTitle(entry)}`);
         break;
+      }
       case "stop-agent":
         await killSession(s.activeSessionId);
         toast.success(`Stopped ${sessionTitle(entry)}`);
