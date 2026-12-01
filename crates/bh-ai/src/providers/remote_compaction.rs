@@ -9,6 +9,7 @@ use crate::providers::openai_responses::API_OPENAI_RESPONSES;
 use crate::providers::openai_responses_compact::{compact_codex, compact_openai};
 use crate::types::{Context, Model, StreamOptions, Usage};
 use crate::utils_inner::http::{send, RequestOptions};
+use crate::utils_inner::sse::SseDecoder;
 use crate::utils_inner::stream_failure::ProviderError;
 
 /// What a provider returned for a compaction request.
@@ -70,6 +71,41 @@ pub(crate) async fn post_json(
     body: Value,
     options: &StreamOptions,
 ) -> Result<(Value, Option<String>), ProviderError> {
+    let (text, request_id) = post(model, url, headers, body, options).await?;
+    let reply = serde_json::from_str(&text).map_err(|error| {
+        ProviderError::Message(format!("Invalid compaction reply JSON: {error}"))
+    })?;
+    Ok((reply, request_id))
+}
+
+/// POST `body` to a server-sent-events endpoint and return every JSON event of the reply with the
+/// provider's request id.
+pub(crate) async fn post_event_stream(
+    model: &Model,
+    url: String,
+    headers: Vec<(String, String)>,
+    body: Value,
+    options: &StreamOptions,
+) -> Result<(Vec<Value>, Option<String>), ProviderError> {
+    let (text, request_id) = post(model, url, headers, body, options).await?;
+    let mut decoder = SseDecoder::new();
+    let mut events = decoder.push_text(&text);
+    events.extend(decoder.finish());
+    let events = events
+        .iter()
+        .filter(|event| !event.data.trim().is_empty() && event.data.trim() != "[DONE]")
+        .filter_map(|event| serde_json::from_str(&event.data).ok())
+        .collect();
+    Ok((events, request_id))
+}
+
+async fn post(
+    model: &Model,
+    url: String,
+    headers: Vec<(String, String)>,
+    body: Value,
+    options: &StreamOptions,
+) -> Result<(String, Option<String>), ProviderError> {
     let body = match &options.on_payload {
         Some(on_payload) => on_payload(body.clone(), model).unwrap_or(body),
         None => body,
@@ -98,8 +134,5 @@ pub(crate) async fn post_json(
             response.headers.clone(),
         ));
     }
-    let reply = serde_json::from_str(&text).map_err(|error| {
-        ProviderError::Message(format!("Invalid compaction reply JSON: {error}"))
-    })?;
-    Ok((reply, request_id))
+    Ok((text, request_id))
 }

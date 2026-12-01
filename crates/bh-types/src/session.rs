@@ -228,7 +228,7 @@ pub struct CompactionEntry {
 }
 
 /// A provider-side compaction result persisted on a compaction row: `payload` is the provider's
-/// own shape (an Anthropic `compaction` block, or the OpenAI compacted item window) and is opaque
+/// own shape (an Anthropic `compaction` block, or the `OpenAI` compaction item) and is opaque
 /// to everything except that provider's request builder.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

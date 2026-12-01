@@ -1,0 +1,1 @@
+- Compaction now uses the provider's own server-side compaction for Anthropic, OpenAI and ChatGPT-subscription Codex models, and falls back to Beehive's summarizer for everything else or on failure; set `compaction.remote` to `false` to always use Beehive's summarizer.

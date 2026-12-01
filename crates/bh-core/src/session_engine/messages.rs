@@ -499,10 +499,9 @@ pub fn convert_to_llm(messages: &[AgentMessage]) -> Vec<AgentMessage> {
                             format!("{HARNESS_DIGEST_PREFIX}{digest}{HARNESS_DIGEST_SUFFIX}")
                         }),
                     };
-                    rest.insert(
-                        bh_types::ai::REMOTE_COMPACTION_KEY.to_string(),
-                        serde_json::to_value(replay).expect("replay serializes"),
-                    );
+                    if let Ok(replay) = serde_json::to_value(replay) {
+                        rest.insert(bh_types::ai::REMOTE_COMPACTION_KEY.to_string(), replay);
+                    }
                 }
                 AgentMessage::User(UserMessage {
                     content: UserContent::Blocks(vec![text_block(format!(

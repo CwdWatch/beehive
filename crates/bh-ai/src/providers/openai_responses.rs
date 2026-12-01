@@ -195,7 +195,11 @@ pub(super) fn build_headers(
     headers
 }
 
-fn build_params(model: &Model, context: &Context, options: &OpenAIResponsesOptions) -> Value {
+pub(super) fn build_params(
+    model: &Model,
+    context: &Context,
+    options: &OpenAIResponsesOptions,
+) -> Value {
     let mut messages = convert_responses_messages(
         model,
         context,
