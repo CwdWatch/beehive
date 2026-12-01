@@ -1,0 +1,1 @@
+- Fixed a `/compact` sent while a requested compaction was finishing: the first compaction was applied in memory but never saved, so the second one built on an unsaved summary and summarized almost nothing.

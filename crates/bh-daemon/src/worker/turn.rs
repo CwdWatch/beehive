@@ -586,9 +586,15 @@ impl TurnRunner {
                     engine.on_turn_done();
                 }
                 // Durable model cleanup is independent of visual abort-row
-                // suppression and emits no client-facing frame.
+                // suppression and emits no client-facing frame. A compaction
+                // is already committed in the engine's in-memory session when
+                // its event arrives: dropping it would leave the durable file
+                // without a row the next compaction builds on.
                 if core.abort_requested
-                    && !matches!(&event, EngineEvent::ModelChange(_))
+                    && !matches!(
+                        &event,
+                        EngineEvent::ModelChange(_) | EngineEvent::Compaction { .. }
+                    )
                     && (core.suppress_aborted_row || !(abort_settle || aborted_row))
                 {
                     return false;

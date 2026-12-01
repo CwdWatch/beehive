@@ -296,6 +296,32 @@ async fn an_aborted_settle_closes_the_run() {
     }
 }
 
+/// A compaction the engine already committed in memory still reaches the worker while a
+/// `/compact` is interrupting the turn: the abort gate dropping it leaves the durable file
+/// without the row the engine's next compaction builds on.
+#[tokio::test]
+async fn a_committed_compaction_passes_the_abort_gate() {
+    let event = crate::compaction::compaction_end_success(
+        "requested",
+        &serde_json::json!({ "summary": "s", "firstKeptEntryId": "k", "tokensBefore": 1 }),
+        false,
+        None,
+    );
+    let events = gate_sighting_events(
+        vec![EngineEvent::Compaction {
+            entry: serde_json::json!({ "summary": "s", "firstKeptEntryId": "k", "tokensBefore": 1 }),
+            event: event.clone(),
+        }],
+        true,
+        true,
+    )
+    .await;
+    assert!(
+        events.contains(&event),
+        "the compaction_end frame survives the gate: {events:?}"
+    );
+}
+
 /// A later run of the same delivery (a retry or continuation) whose end never
 /// reaches the wire still gets the fallback closer, after the earlier run's own end.
 #[tokio::test]
