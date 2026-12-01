@@ -190,6 +190,20 @@ pub fn convert_responses_messages(
     }
 
     for (msg_index, msg) in transformed.iter().enumerate() {
+        if let Message::User(user) = msg {
+            if let Some(replay) = user.remote_compaction_for(&model.provider, &model.id) {
+                if let Some(items) = replay.remote.payload.as_array() {
+                    messages.extend(items.iter().cloned());
+                }
+                if let Some(extra_text) = replay.extra_text {
+                    messages.push(json!({
+                        "role": "user",
+                        "content": [{ "type": "input_text", "text": sanitize_surrogates(&extra_text) }],
+                    }));
+                }
+                continue;
+            }
+        }
         match msg {
             Message::User(user) => match &user.content {
                 UserMessageContent::Text(text) => messages.push(json!({

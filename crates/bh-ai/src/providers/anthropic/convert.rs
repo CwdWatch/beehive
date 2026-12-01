@@ -94,6 +94,18 @@ pub fn convert_messages(
     let mut index = 0usize;
     while index < transformed.len() {
         let msg = &transformed[index];
+        if let Message::User(user) = msg {
+            if let Some(replay) = user.remote_compaction_for(&model.provider, &model.id) {
+                params.push(json!({ "role": "assistant", "content": [replay.remote.payload] }));
+                if let Some(extra_text) = replay.extra_text {
+                    params.push(
+                        json!({ "role": "user", "content": sanitize_surrogates(&extra_text) }),
+                    );
+                }
+                index += 1;
+                continue;
+            }
+        }
         match msg {
             Message::User(user) => match &user.content {
                 UserMessageContent::Text(text) => {
