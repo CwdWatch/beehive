@@ -337,3 +337,60 @@ fn compaction_commands_scripted_session() {
         "idle abort failed: {idle_abort}"
     );
 }
+
+// A Compact click on a running session must not abort its turn: `whenBusy: "boundary"` answers
+// at once and the turn finishes normally.
+#[test]
+fn compact_when_busy_at_boundary_keeps_the_running_turn() {
+    let dir = tempfile::TempDir::new().expect("temp dir");
+    let socket = dir.path().join("daemon.sock");
+    let agent_dir = dir.path().join("agent");
+    std::fs::create_dir_all(&agent_dir).expect("agent dir");
+    let _daemon = spawn_daemon(&socket, &agent_dir);
+    let (mut client, _hello) = Client::connect(&socket);
+    let script_path = dir.path().join("script.json");
+    std::fs::write(
+        &script_path,
+        serde_json::json!({ "responses": [{ "text": "slow turn", "delayMs": 1500 }] }).to_string(),
+    )
+    .expect("write script");
+    client.send_command(
+        "c1",
+        &serde_json::json!({
+            "type": "create",
+            "config": {
+                "cwd": dir.path().to_string_lossy(),
+                "sessionDir": agent_dir.join("sessions").to_string_lossy(),
+                "script": script_path.to_string_lossy(),
+            },
+        }),
+    );
+    let created = client.read_response("c1");
+    let session_id = created["data"]["id"]
+        .as_str()
+        .expect("session id")
+        .to_string();
+    client.send_command(
+        "a1",
+        &serde_json::json!({ "type": "attach", "activeSessionId": session_id }),
+    );
+    assert_eq!(client.read_response("a1")["success"], true);
+    client.send_command(
+        "p1",
+        &serde_json::json!({ "type": "prompt", "activeSessionId": session_id, "message": "hi" }),
+    );
+    let (prompt_ack, _) = client.read_response_and_lines("p1");
+    assert_eq!(prompt_ack["success"], true, "prompt failed");
+
+    client.send_command(
+        "cp",
+        &serde_json::json!({ "type": "compact", "activeSessionId": session_id, "whenBusy": "boundary" }),
+    );
+    let (compacted, mut lines) = client.read_response_and_lines("cp");
+    assert_eq!(compacted["success"], true, "{compacted}");
+    let turn_end = client.take_session_event(&mut lines, "turn_end");
+    assert_ne!(
+        turn_end["event"]["message"]["stopReason"], "aborted",
+        "{turn_end}"
+    );
+}

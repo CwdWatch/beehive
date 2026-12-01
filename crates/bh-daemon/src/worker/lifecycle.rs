@@ -484,6 +484,18 @@ impl Worker {
             .get("customInstructions")
             .and_then(Value::as_str)
             .map(str::to_string);
+        // `whenBusy: "boundary"`: a running turn keeps going and compacts at its next step
+        // instead of being aborted.
+        let busy = self.core.lock().unwrap().busy;
+        if busy && payload.get("whenBusy").and_then(Value::as_str) == Some("boundary") {
+            let engine = std::sync::Arc::clone(&self.engine);
+            let scheduled = tokio::task::spawn_blocking(move || {
+                engine.schedule_boundary_compaction(custom_instructions)
+            })
+            .await
+            .unwrap_or(false);
+            return response_success(None, "compact", Some(json!({ "scheduled": scheduled })));
+        }
         {
             // `compact()` aborts first, which suspends queued-input admission: the
             // suspension outlives skip/failure/abort outcomes and is cleared below

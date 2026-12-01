@@ -380,6 +380,12 @@ export async function sendPrompt(message: string, mode: SendMode, images: ImageA
 export const abort = () => command("abort");
 export const abortAndSendQueued = () => command("abort_and_send_queued");
 export const abortCompaction = () => command("abort_compaction");
+
+/** Compact a running session at its next step instead of aborting the turn. */
+export async function compactAtNextStep(): Promise<void> {
+  const result = await command<{ scheduled?: boolean }>("compact", { whenBusy: "boundary" });
+  if (result?.scheduled) note("Compaction scheduled for the agent's next step", "info");
+}
 export const abortRetry = () => command("abort_retry");
 export const abortBash = () => command("abort_bash");
 export const clearQueue = () => command("clear_queue");

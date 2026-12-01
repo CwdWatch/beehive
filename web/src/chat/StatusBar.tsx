@@ -2,9 +2,14 @@ import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "rea
 import { formatCount, contextPercent, formatCost, formatTokens, modelLabel, usageTotals } from "./model";
 import { IconMore } from "../app/icons";
 import { ModelPicker } from "./panels";
-import { abortCompaction, cycleDetail, setServiceTier, setThinking, useChat } from "./store";
+import { abortCompaction, compactAtNextStep, cycleDetail, setServiceTier, setThinking, useChat } from "./store";
 import { runSlash } from "./slash";
 const SessionSettings = lazy(() => import("./SessionSettings").then((m) => ({ default: m.SessionSettings })));
+
+/** Idle: compact now. Running: the turn keeps going and compacts at its next step. */
+function compactNow(running: boolean): Promise<unknown> {
+  return running ? compactAtNextStep() : runSlash("/compact", "steer");
+}
 
 const LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 const TIERS: { value: string | null; label: string }[] = [
@@ -80,7 +85,7 @@ export function StatusBar() {
           ↑{formatTokens(totals.input)} ↓{formatTokens(totals.output)} · {formatCost(totals.cost)}
         </span>
         <span className="px-1 sm:hidden" title="Session cost">{formatCost(totals.cost)}</span>
-        <button type="button" className="rounded px-1.5 py-0.5 hover:bg-selected max-sm:hidden" title="Compact the context" disabled={!!state.isCompacting || !!state.isStreaming} onClick={() => void runSlash("/compact", "steer")}>compact</button>
+        <button type="button" className="rounded px-1.5 py-0.5 hover:bg-selected max-sm:hidden" title={state.isStreaming ? "Compact at the agent's next step" : "Compact the context"} disabled={!!state.isCompacting} onClick={() => void compactNow(!!state.isStreaming)}>compact</button>
         <button type="button" className="rounded px-1.5 py-0.5 hover:bg-selected max-sm:hidden" title="Conversation detail (Ctrl+O)" onClick={cycleDetail}>detail {["▫", "◪", "▣"][detail]}</button>
         <div className="sm:hidden">
           <Menu label="Session details" button={<IconMore />}>
@@ -99,7 +104,7 @@ export function StatusBar() {
                 <div className="text-dim">{formatCount(totals.input)} in · {formatCount(totals.output)} out · {formatCost(totals.cost)}</div>
                 {state.goal?.status === "active" ? <div className="text-success">◎ goal active</div> : null}
                 <div className="flex flex-wrap gap-1 border-t border-line pt-2">
-                  <button type="button" className="bh-btn" disabled={!!state.isCompacting || !!state.isStreaming} onClick={() => { close(); void runSlash("/compact", "steer"); }}>Compact</button>
+                  <button type="button" className="bh-btn" disabled={!!state.isCompacting} onClick={() => { close(); void compactNow(!!state.isStreaming); }}>Compact</button>
                   <button type="button" className="bh-btn" onClick={cycleDetail}>Detail {["▫", "◪", "▣"][detail]}</button>
                   <button type="button" className="bh-btn" onClick={() => { close(); setOptions(true); }}>Settings</button>
                 </div>

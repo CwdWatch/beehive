@@ -62,6 +62,15 @@ impl SessionEngine for AgentSessionEngine {
         })
     }
 
+    fn schedule_boundary_compaction(&self, instructions: Option<String>) -> bool {
+        let Some(core) = self.session.blocking_lock().clone() else {
+            return false;
+        };
+        self.runtime
+            .block_on(core.turn_boundary.schedule_compaction(instructions));
+        true
+    }
+
     fn goal_state_value(&self) -> Value {
         if let Some(goal) = self.current_goal_state() {
             return serde_json::to_value(&goal).unwrap_or(Value::Null);

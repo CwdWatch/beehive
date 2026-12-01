@@ -38,6 +38,14 @@ pub trait SessionEngine: Send + Sync {
         None
     }
 
+    /// Schedule a compaction for the running turn's next boundary (between model steps), so a
+    /// busy session compacts without aborting its turn. Blocks on the engine runtime, so callers
+    /// run it off the async runtime. Returns whether it was scheduled; engines without turn
+    /// boundaries schedule nothing.
+    fn schedule_boundary_compaction(&self, _instructions: Option<String>) -> bool {
+        false
+    }
+
     /// The session's current goal state as the wire `GoalState` value.
     /// Engines without thread goals report the empty state.
     fn goal_state_value(&self) -> Value {
