@@ -105,7 +105,7 @@ pub fn collect_entries_for_branch_summary(
 /// become their summary message; bookkeeping entries contribute nothing).
 fn get_message_from_entry(entry: &FileEntry) -> Option<AgentMessage> {
     match entry {
-        FileEntry::Message { message, .. } => super::messages::summary_message(message),
+        FileEntry::Message { message, .. } => Some(super::messages::summary_message(message)),
         FileEntry::CustomMessage { payload, .. } => {
             if payload.custom_type == "harness_digest"
                 || payload.custom_type == super::ipython_state::IPYTHON_STATE_CUSTOM_TYPE
@@ -623,7 +623,7 @@ mod tests {
     }
 
     #[test]
-    fn summary_keeps_unreleased_checkpoints_without_replaying_directives_on_a_slice() {
+    fn summary_keeps_unreleased_tool_results_without_replaying_directives_on_a_slice() {
         let tool = |id: &str, text: &str, release: Option<&str>| {
             let raw = serde_json::json!({
                 "role": "toolResult", "toolCallId": id, "toolName": "python_repl",
@@ -646,7 +646,10 @@ mod tests {
         let text = user.content.text();
         assert!(text.contains("first finding") && text.contains("second finding"));
         assert!(!text.contains("obsolete checkpoint"));
-        assert!(!text.contains("raw evidence") && !text.contains("unreleased bulk"));
+        assert!(
+            !text.contains("raw evidence") && text.contains("unreleased bulk"),
+            "{text}"
+        );
     }
 
     #[test]

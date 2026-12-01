@@ -64,7 +64,7 @@ pub struct CompactOptions<'a> {
 /// The model-visible message produced by a session entry (summarizer input).
 fn message_from_entry(entry: &FileEntry) -> Option<AgentMessage> {
     match entry {
-        FileEntry::Message { message, .. } => super::messages::summary_message(message),
+        FileEntry::Message { message, .. } => Some(super::messages::summary_message(message)),
         FileEntry::CustomMessage { payload, .. } => {
             if payload.custom_type == "harness_digest"
                 || payload.custom_type == super::ipython_state::IPYTHON_STATE_CUSTOM_TYPE
@@ -178,7 +178,6 @@ pub(crate) fn prepare_attempt(
     session: &SessionManager,
     options: &CompactOptions<'_>,
 ) -> Result<CompactionAttempt, CompactSkip> {
-    use super::tool_output_release::{effect, entry_release_mask, ReleaseEffect};
     let entries = session.retained_entries().to_vec();
     let prefix_leaf = session.get_leaf_id().map(str::to_string);
     let preparation = prepare_compaction(&entries, options.settings.keep_recent_tokens)?;
@@ -204,18 +203,11 @@ pub(crate) fn prepare_attempt(
     } else {
         cut.first_kept_entry_index
     };
-    let release_mask = entry_release_mask(&entries);
+    // Released tool output only leaves the live context: the summarizer still sees it.
     let projected_messages = |start: usize, end: usize| {
         entries[start..end]
             .iter()
-            .enumerate()
-            .filter_map(|(offset, entry)| {
-                if effect(release_mask.as_deref(), start + offset) == ReleaseEffect::Keep {
-                    message_from_entry(entry)
-                } else {
-                    None
-                }
-            })
+            .filter_map(message_from_entry)
             .collect::<Vec<_>>()
     };
     let history = projected_messages(preparation.boundary_start, history_end);

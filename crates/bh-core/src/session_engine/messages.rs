@@ -2,9 +2,7 @@
 //! presentation constants).
 
 use super::agent_messaging::sanitize_message_header_value;
-use super::tool_output_release::{
-    effect, loop_release_mask, release_directive, session_release_mask, ReleaseEffect,
-};
+use super::tool_output_release::{effect, loop_release_mask, session_release_mask, ReleaseEffect};
 use crate::cron::AgentCronJob;
 use bh_types::ai::{
     AssistantMessage, TextContent, ToolResultMessage, UserContent, UserContentBlock, UserMessage,
@@ -389,19 +387,15 @@ pub(crate) fn project_tool_output_releases(messages: &[AgentMessage]) -> Cow<'_,
     )
 }
 
-/// Historically summaries omit tool results. Only a release cell's own
-/// checkpoint goes to the summarizer, without a directive that might be
-/// interpreted a second time against different neighbors in a summary slice.
-pub(super) fn summary_message(message: &AgentMessage) -> Option<AgentMessage> {
+/// The summarizer sees every tool result (the serializer caps each one's text), without a
+/// release directive that might be interpreted a second time against different neighbors in
+/// a summary slice.
+pub(super) fn summary_message(message: &AgentMessage) -> AgentMessage {
     match message {
         AgentMessage::ToolResult(result) => {
-            release_directive(&result.tool_name, result.is_error, result.details.as_ref())?;
-            Some(AgentMessage::ToolResult(projected_result(
-                result,
-                result.content.clone(),
-            )))
+            AgentMessage::ToolResult(projected_result(result, result.content.clone()))
         }
-        _ => Some(message.clone()),
+        _ => message.clone(),
     }
 }
 
