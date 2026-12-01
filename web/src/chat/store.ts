@@ -140,7 +140,9 @@ export async function attachSession(activeSessionId: string): Promise<void> {
   }
 }
 
-type Resumable = { sessionFile: string; cwd: string };
+/** `daemon`: the supervisor generation the session was live under. Only a session lost to a daemon
+ * restart is resumed; one stopped or deleted while this daemon runs stays gone. */
+type Resumable = { sessionFile: string; cwd: string; daemon?: string };
 const RESUMABLE_KEY = "bh.resumableSessions";
 
 /** Attached sessions' durable identities by active id, kept (across page reloads) so a restarted
@@ -153,7 +155,10 @@ function resumableMap(): Record<string, Resumable> {
   }
 }
 
+const daemonGeneration = (): string | undefined => wire.hello?.supervisorGeneration ?? undefined;
+
 function rememberResumable(id: string, target: Resumable): void {
+  target = { ...target, daemon: daemonGeneration() };
   const entries = Object.entries(resumableMap()).filter(([key]) => key !== id).slice(-49);
   localStorage.setItem(RESUMABLE_KEY, JSON.stringify(Object.fromEntries([...entries, [id, target]])));
 }
@@ -167,7 +172,7 @@ export async function reconnectSession(fallbackId: string): Promise<void> {
 /** Resume the saved session behind an active id the daemon forgot; null when this page never attached it. */
 async function recoverStaleSession(staleId: string): Promise<string | null> {
   const target = resumableMap()[staleId];
-  if (!target) return null;
+  if (!target || !target.daemon || target.daemon === daemonGeneration()) return null;
   const id = await createSession({ cwd: target.cwd, sessionPath: target.sessionFile });
   rememberResumable(id, target);
   return id;

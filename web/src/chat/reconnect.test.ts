@@ -15,7 +15,7 @@ class FakeSocket {
   onmessage: ((e: { data: string }) => void) | null = null;
   onclose: (() => void) | null = null;
   constructor() {
-    queueMicrotask(() => this.reply({ type: "daemon_hello", protocol: { version: 7 } }));
+    queueMicrotask(() => this.reply({ type: "daemon_hello", protocol: { version: 7 }, supervisorGeneration: "sup:1" }));
   }
   reply(frame: unknown) {
     this.onmessage?.({ data: JSON.stringify(frame) });
@@ -54,6 +54,8 @@ describe("a daemon restart", () => {
     await attachSession("old-id");
     expect(useChat.getState().attach).toBe("ready");
 
+    // The daemon restarts: a new supervisor generation that no longer knows the old id.
+    wire.hello!.supervisorGeneration = "sup:2";
     known = new Set();
     received.length = 0;
     await Promise.all([
@@ -69,10 +71,20 @@ describe("a daemon restart", () => {
   });
 
   it("re-attaches under the new id after the restart", async () => {
+    wire.hello!.supervisorGeneration = "sup:3";
     known = new Set();
     useChat.setState({ activeSessionId: null });
     await attachSession("old-id");
     expect(useChat.getState()).toMatchObject({ attach: "ready", activeSessionId: "new-id" });
+  });
+
+  it("does not bring back a session stopped or deleted while the same daemon runs", async () => {
+    known = new Set(["child-id"]);
+    await attachSession("child-id");
+    known = new Set(["new-id"]);
+    received.length = 0;
+    await expect(wire.call({ type: "get_state", activeSessionId: "child-id" })).rejects.toThrow(/Unknown active session/);
+    expect(creates()).toEqual([]);
   });
 
   it("does not resurrect a session just to kill it", async () => {
