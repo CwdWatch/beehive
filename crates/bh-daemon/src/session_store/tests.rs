@@ -952,6 +952,7 @@ fn skips_malformed_lines() {
 #[test]
 fn durable_compaction_row_serializes_in_the_ts_key_order() {
     let entry = bh_types::session::CompactionEntry {
+        remote: None,
         summary: "pre-compaction reply 6".to_string(),
         first_kept_entry_id: "ebd5e444".to_string(),
         tokens_before: 110,

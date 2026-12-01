@@ -106,6 +106,17 @@ impl SettingsManager {
             .unwrap_or(crate::session_engine::compaction::DEFAULT_THRESHOLD_PERCENT)
     }
 
+    /// Whether compaction uses the model provider's own server-side compaction when it has one
+    /// (default on); off always runs Beehive's summarizer.
+    #[must_use]
+    pub fn get_compaction_remote(&self) -> bool {
+        self.settings()
+            .compaction
+            .as_ref()
+            .and_then(|settings| settings.remote)
+            .unwrap_or(true)
+    }
+
     /// Persist the requested percentage without changing reserve or summary budgets.
     ///
     /// # Errors

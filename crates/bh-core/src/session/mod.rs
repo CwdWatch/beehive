@@ -485,6 +485,7 @@ pub fn build_session_context(entries: &[FileEntry], leaf_id: Option<&str>) -> Se
                 custom_instructions: payload.custom_instructions,
                 harness_digest: summary_harness_digest,
                 harness_state_fingerprint: summary_harness_state_fingerprint,
+                remote: payload.remote,
                 timestamp: timestamp_to_millis(entries[compaction_index].timestamp()),
             }));
         }

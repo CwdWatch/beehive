@@ -26,6 +26,9 @@ use summarization::{
 
 mod recent_state_anchor;
 
+mod remote;
+pub use remote::RemoteCompactionInputs;
+
 // The re-exports keep every `compact_session::` path stable.
 mod prepare;
 pub use prepare::{compute_cut, prepare_compaction, CompactSkip, CompactionPreparation};
@@ -59,6 +62,9 @@ pub struct CompactOptions<'a> {
     /// request id, and the compaction's terminal event lands before the
     /// compaction entry persists. `None` records nothing.
     pub semantic_edges: Option<std::sync::Arc<super::semantic_edges::SemanticEdgeRecorder>>,
+    /// Present when the session model's provider may compact on its server: the live conversation's
+    /// system prompt and tools. `None` always runs Beehive's summarizer.
+    pub remote: Option<RemoteCompactionInputs>,
 }
 
 /// The model-visible message produced by a session entry (summarizer input).
@@ -129,6 +135,7 @@ pub(crate) struct CompactionAttempt {
     prefix_leaf: Option<String>,
     cut: CutPointResult,
     previous_summary: Option<String>,
+    previous_compaction: Option<bh_types::session::CompactionEntry>,
     recent_state_anchor: Option<String>,
     pub(crate) history: Vec<AgentMessage>,
     pub(crate) turn_prefix_messages: Vec<AgentMessage>,
@@ -189,6 +196,7 @@ pub(crate) fn prepare_attempt(
         .map(|recorder| recorder.begin_compaction(options.abort));
     let cut = preparation.cut;
     let previous_summary = preparation.previous_summary;
+    let previous_compaction = preparation.previous_compaction;
     let recent_state_anchor = preparation.recent_state_anchor;
     let first_kept_entry = entries
         .get(cut.first_kept_entry_index)
@@ -240,6 +248,7 @@ pub(crate) fn prepare_attempt(
         prefix_leaf,
         cut,
         previous_summary,
+        previous_compaction,
         recent_state_anchor,
         history,
         turn_prefix_messages,
@@ -345,6 +354,22 @@ pub(crate) async fn summarize_attempt(
 ) -> anyhow::Result<PreparedCompaction> {
     // A run aborted before the summarizer request never starts one.
     bh_agent::abort::throw_if_aborted_signal(options.abort)?;
+
+    // The provider's own compaction first; a readable summary from it replaces the local summarizer.
+    let remote = remote::attempt_remote(attempt, options, bill).await;
+    bh_agent::abort::throw_if_aborted_signal(options.abort)?;
+    if let Some(slice) = remote.as_ref().and_then(|remote| remote.summary.clone()) {
+        if let Some(sink) = options.summary_delta.as_ref() {
+            sink(&slice.summary);
+        }
+        return Ok(finish_attempt(
+            attempt,
+            options,
+            slice,
+            None,
+            remote.map(|remote| remote.remote),
+        ));
+    }
 
     // A split-turn cut runs TWO summarizer calls concurrently — the history
     // summary and the turn-prefix summary; a non-split cut makes the single
@@ -505,6 +530,23 @@ pub(crate) async fn summarize_attempt(
             sink(&remainder);
         }
     }
+    Ok(finish_attempt(
+        attempt,
+        options,
+        history_slice,
+        turn_prefix_slice,
+        remote.map(|remote| remote.remote),
+    ))
+}
+
+/// Assemble the committed summary and the compaction row from the resolved slices.
+fn finish_attempt(
+    attempt: &CompactionAttempt,
+    options: &CompactOptions<'_>,
+    history_slice: SummarySlice,
+    turn_prefix_slice: Option<SummarySlice>,
+    remote: Option<bh_types::session::RemoteCompaction>,
+) -> PreparedCompaction {
     // The split join carries the turn-prefix summary behind the history
     // summary; the file-operation block rides the summary on both paths.
     let mut summary = match &turn_prefix_slice {
@@ -544,7 +586,9 @@ pub(crate) async fn summarize_attempt(
         harness_digest,
         harness_state_fingerprint,
     );
-    Ok(PreparedCompaction { result, entry })
+    let mut entry = entry;
+    entry.remote = remote;
+    PreparedCompaction { result, entry }
 }
 
 /// COMMIT under the session lock: an aborted run never commits; the

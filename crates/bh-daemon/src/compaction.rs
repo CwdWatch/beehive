@@ -521,6 +521,7 @@ mod tests {
             usage: Some(bh_types::ai::Usage::default()),
         };
         let entry = bh_types::session::CompactionEntry {
+            remote: None,
             summary: result.summary.clone(),
             first_kept_entry_id: result.first_kept_entry_id.clone(),
             tokens_before: result.tokens_before,
