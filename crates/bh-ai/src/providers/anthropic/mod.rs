@@ -18,11 +18,13 @@ use crate::types::{
 };
 use crate::utils_inner::diagnostics::now_ms;
 
+mod compact;
 mod convert;
 mod params;
 mod stream;
 pub(crate) mod web_search;
 
+pub(crate) use compact::compact_anthropic;
 pub use stream::stream_anthropic;
 
 #[cfg(test)]
@@ -39,6 +41,8 @@ const OAUTH_BETA: &str = "oauth-2025-04-20";
 const CLAUDE_CODE_VERSION: &str = "2.1.332";
 const FINE_GRAINED_TOOL_STREAMING_BETA: &str = "fine-grained-tool-streaming-2025-05-14";
 const INTERLEAVED_THINKING_BETA: &str = "interleaved-thinking-2025-05-14";
+/// Gates the `compaction` request parameter and the `compaction` content block on later requests.
+const COMPACTION_BETA: &str = "compact-2026-09-04";
 
 const CLAUDE_CODE_TOOLS: [&str; 17] = [
     "Read",
@@ -345,12 +349,16 @@ pub(crate) fn build_request_headers(
     api_key: &str,
     interleaved_thinking: bool,
     use_fine_grained_tool_streaming_beta: bool,
+    needs_compaction_beta: bool,
     options_headers: Option<&std::collections::HashMap<String, String>>,
     session_id: Option<&str>,
 ) -> (Vec<(String, String)>, bool) {
     let is_oauth = is_oauth_token(api_key);
     let needs_interleaved_beta = interleaved_thinking && !supports_adaptive_thinking(&model.id);
     let mut beta_features: Vec<&str> = Vec::new();
+    if needs_compaction_beta {
+        beta_features.push(COMPACTION_BETA);
+    }
     if use_fine_grained_tool_streaming_beta {
         beta_features.push(FINE_GRAINED_TOOL_STREAMING_BETA);
     }
@@ -633,8 +641,15 @@ mod subscription_identity_tests {
 
     #[test]
     fn oauth_requests_claim_the_claude_code_identity() {
-        let (headers, is_oauth) =
-            build_request_headers(&test_model(), "sk-ant-oat-test", false, false, None, None);
+        let (headers, is_oauth) = build_request_headers(
+            &test_model(),
+            "sk-ant-oat-test",
+            false,
+            false,
+            false,
+            None,
+            None,
+        );
         assert!(is_oauth);
         let header = |name: &str| {
             headers

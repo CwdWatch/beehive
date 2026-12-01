@@ -160,7 +160,7 @@ pub fn stream_openai_responses(
     reader
 }
 
-fn build_headers(
+pub(super) fn build_headers(
     model: &Model,
     api_key: &str,
     options: &OpenAIResponsesOptions,
@@ -195,7 +195,11 @@ fn build_headers(
     headers
 }
 
-fn build_params(model: &Model, context: &Context, options: &OpenAIResponsesOptions) -> Value {
+pub(super) fn build_params(
+    model: &Model,
+    context: &Context,
+    options: &OpenAIResponsesOptions,
+) -> Value {
     let mut messages = convert_responses_messages(
         model,
         context,

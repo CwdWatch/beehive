@@ -500,6 +500,34 @@ pub struct UserMessage {
     pub rest: JsonMap,
 }
 
+/// The `rest` key under which a compaction-summary user message carries its [`RemoteCompactionReplay`].
+pub const REMOTE_COMPACTION_KEY: &str = "remoteCompaction";
+
+/// What a compaction-summary user message asks a provider to replay in place of its text.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteCompactionReplay {
+    pub remote: crate::session::RemoteCompaction,
+    /// Text that still goes to the model after the replayed payload (the harness digest).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extra_text: Option<String>,
+}
+
+impl UserMessage {
+    /// The remote compaction this message carries when it was produced by `provider`/`model`;
+    /// every other model reads the message's text.
+    #[must_use]
+    pub fn remote_compaction_for(
+        &self,
+        provider: &str,
+        model: &str,
+    ) -> Option<RemoteCompactionReplay> {
+        let replay: RemoteCompactionReplay =
+            serde_json::from_value(self.rest.get(REMOTE_COMPACTION_KEY)?.clone()).ok()?;
+        (replay.remote.provider == provider && replay.remote.model == model).then_some(replay)
+    }
+}
+
 /// One redacted provider/runtime diagnostic attached to an assistant message.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

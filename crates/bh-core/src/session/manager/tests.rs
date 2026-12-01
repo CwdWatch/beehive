@@ -28,6 +28,7 @@ fn append_compaction_serializes_the_full_ts_record() {
     let mut manager = SessionManager::in_memory(tmp.path());
     manager
         .append_compaction(bh_types::session::CompactionEntry {
+            remote: None,
             summary: "the overflow summary".to_string(),
             first_kept_entry_id: "e4".to_string(),
             tokens_before: 214,

@@ -490,13 +490,26 @@ pub fn convert_to_llm(messages: &[AgentMessage]) -> Vec<AgentMessage> {
                 let digest_block = summary.harness_digest.as_deref().map_or_default(|digest| {
                     format!("{HARNESS_DIGEST_PREFIX}{digest}{HARNESS_DIGEST_SUFFIX}\n\n")
                 });
+                // A provider-side compaction rides along; only its own model replays it, in place of the text.
+                let mut rest = serde_json::Map::default();
+                if let Some(remote) = &summary.remote {
+                    let replay = bh_types::ai::RemoteCompactionReplay {
+                        remote: remote.clone(),
+                        extra_text: summary.harness_digest.as_deref().map(|digest| {
+                            format!("{HARNESS_DIGEST_PREFIX}{digest}{HARNESS_DIGEST_SUFFIX}")
+                        }),
+                    };
+                    if let Ok(replay) = serde_json::to_value(replay) {
+                        rest.insert(bh_types::ai::REMOTE_COMPACTION_KEY.to_string(), replay);
+                    }
+                }
                 AgentMessage::User(UserMessage {
                     content: UserContent::Blocks(vec![text_block(format!(
                         "{digest_block}{COMPACTION_SUMMARY_PREFIX}{}{COMPACTION_SUMMARY_SUFFIX}",
                         summary.summary
                     ))]),
                     timestamp: summary.timestamp,
-                    rest: serde_json::Map::default(),
+                    rest,
                 })
             }
             AgentMessage::ToolResult(result) if action == ReleaseEffect::Body => {
@@ -712,6 +725,7 @@ mod tests {
                 timestamp: 0,
             }),
             AgentMessage::CompactionSummary(bh_types::session::CompactionSummaryMessage {
+                remote: None,
                 summary: "the story".to_string(),
                 tokens_before: 1,
                 retained_message_count: None,

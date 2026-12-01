@@ -679,7 +679,7 @@ fn process_sse_chunk(
     Ok(())
 }
 
-fn build_request_body(
+pub(super) fn build_request_body(
     model: &Model,
     context: &Context,
     options: &OpenAICodexResponsesOptions,

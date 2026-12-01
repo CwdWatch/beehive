@@ -343,6 +343,7 @@ pub(crate) fn write_session_file(
             rows.push(
                 "compaction",
                 serde_json::to_value(CompactionEntry {
+                    remote: None,
                     summary: summary.clone(),
                     first_kept_entry_id: format!("{:08x}", rows.counter),
                     tokens_before: 40_000 + rng.below(60_000),

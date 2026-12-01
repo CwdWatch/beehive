@@ -114,6 +114,8 @@ pub struct CompactionSettings {
     pub tool_output_reminder_percent: Option<u8>,
     pub reserve_tokens: Option<u64>,
     pub keep_recent_tokens: Option<u64>,
+    /// Let the model's provider compact on its server when it can (default on).
+    pub remote: Option<bool>,
     pub agent_callable: Option<bool>,
 }
 

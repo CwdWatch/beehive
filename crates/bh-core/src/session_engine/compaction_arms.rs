@@ -200,6 +200,29 @@ impl AgentSession {
             .lock()
             .expect("compaction summary sink lock")
             .clone();
+        let remote_enabled = self.auxiliary_model.as_ref().is_none_or(|context| {
+            crate::settings::SettingsManager::create(&context.cwd, &context.agent_dir)
+                .get_compaction_remote()
+        });
+        let remote = if remote_enabled && bh_ai::supports_remote_compaction(model) {
+            let state = self.agent.state().await;
+            Some(
+                crate::session_engine::compact_session::RemoteCompactionInputs {
+                    system_prompt: state.system_prompt,
+                    tools: state
+                        .tools
+                        .iter()
+                        .map(|tool| bh_types::ai::Tool {
+                            name: tool.name().to_string(),
+                            description: tool.description().to_string(),
+                            parameters: tool.parameters().clone(),
+                        })
+                        .collect(),
+                },
+            )
+        } else {
+            None
+        };
         let options = crate::session_engine::compact_session::CompactOptions {
             model: model.clone(),
             api_key,
@@ -213,6 +236,7 @@ impl AgentSession {
             auxiliary: self.auxiliary_model.as_ref(),
             summary_delta,
             semantic_edges: self.semantic_edges(),
+            remote,
         };
         // The flight spans the attempts, the rebuilt-context replace, and
         // the kernel-state notice: every path here REPLACES the live loop
@@ -303,6 +327,7 @@ impl AgentSession {
                 auxiliary: options.auxiliary,
                 summary_delta: options.summary_delta.clone(),
                 semantic_edges: options.semantic_edges.clone(),
+                remote: options.remote.clone(),
             };
             let summaries = UncommittedSummaries {
                 store: std::sync::Arc::clone(&self.usage_store),

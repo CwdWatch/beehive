@@ -215,6 +215,7 @@ mod tests {
     #[test]
     fn disabled_context_removes_compaction_digest_but_keeps_the_summary() {
         let summary = bh_types::session::CompactionSummaryMessage {
+            remote: None,
             summary: "Earlier decisions still apply".to_string(),
             tokens_before: 10,
             retained_message_count: None,

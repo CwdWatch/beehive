@@ -142,6 +142,9 @@ pub struct CompactionSummaryMessage {
     /// boundaries skip re-delivery (TS #2400).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub harness_state_fingerprint: Option<String>,
+    /// The provider-side compacted context behind `summary`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote: Option<RemoteCompaction>,
     /// Unix timestamp in milliseconds.
     pub timestamp: u64,
 }
@@ -218,6 +221,21 @@ pub struct CompactionEntry {
     /// boundaries skip re-delivery (TS #2400).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub harness_state_fingerprint: Option<String>,
+    /// The provider's own compacted context, replayed only to the model that produced it; `summary`
+    /// stays the readable text every other model sees.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote: Option<RemoteCompaction>,
+}
+
+/// A provider-side compaction result persisted on a compaction row: `payload` is the provider's
+/// own shape (an Anthropic `compaction` block, or the `OpenAI` compaction item) and is opaque
+/// to everything except that provider's request builder.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteCompaction {
+    pub provider: String,
+    pub model: String,
+    pub payload: Value,
 }
 
 /// `type: "branch_summary"`.

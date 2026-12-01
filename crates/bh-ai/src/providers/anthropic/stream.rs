@@ -207,6 +207,7 @@ async fn run_stream(
         &api_key,
         interleaved_thinking,
         use_fine_grained,
+        super::compact::replays_remote_compaction(model, context),
         base_options.headers.as_ref(),
         base_options.session_id.as_deref(),
     );
