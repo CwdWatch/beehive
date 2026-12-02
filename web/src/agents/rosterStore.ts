@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { wire, type Frame } from "../wire";
 import { errorText } from "../panels/toasts";
-import { applyRosterUpdate, removedSubagentFiles, type RosterEntry } from "./roster";
+import { applyRosterUpdate, sanitizeRoster, removedSubagentFiles, type RosterEntry } from "./roster";
 
 type RosterState = {
   roster: RosterEntry[];
@@ -20,7 +20,8 @@ let offStatus: (() => void) | null = null;
 async function subscribe(): Promise<void> {
   try {
     const data = await wire.call<{ roster?: RosterEntry[] }>({ type: "roster_subscribe" });
-    useRoster.setState({ roster: data?.roster ?? [], gone: [], ready: true, error: "" });
+    if (users === 0) return;
+    useRoster.setState({ roster: sanitizeRoster(data?.roster), gone: [], ready: true, error: "" });
   } catch (error) {
     useRoster.setState({ error: errorText(error) });
   }
