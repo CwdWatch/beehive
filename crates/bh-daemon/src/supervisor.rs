@@ -5,6 +5,7 @@
 
 mod accept_loop;
 mod adoption;
+mod client_route;
 mod clients;
 mod launch_budget;
 mod notes;
