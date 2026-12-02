@@ -236,6 +236,62 @@ fn kernel_cron_wiring(
     }
 }
 
+/// The session engine behind a worker. Scripted sessions serve the
+/// integration harness; a `{"engine": "faux", ...}` script drives the real
+/// agent engine over the scripted faux provider (verification only); sessions
+/// without a script run the real agent engine. A failed runtime construction
+/// degrades to the echo engine.
+fn build_engines(
+    config: &WorkerConfig,
+    script: Option<&serde_json::Value>,
+    scheduled: &Arc<crate::scheduled_jobs::ScheduledJobs>,
+    queued_steering_probe: Option<std::sync::Arc<dyn Fn() -> bool + Send + Sync>>,
+) -> (
+    std::sync::Arc<dyn SessionEngine>,
+    Option<std::sync::Arc<AgentSessionEngine>>,
+) {
+    let faux =
+        script.is_some_and(|script| script.get("engine") == Some(&serde_json::json!("faux")));
+    let agent_engine = match script {
+        Some(_) if !faux => None,
+        script => {
+            let (provider, model) = if script.is_some() {
+                (None, None)
+            } else {
+                (
+                    std::env::var("BEEHIVE_MODEL_PROVIDER").ok(),
+                    std::env::var("BEEHIVE_MODEL").ok(),
+                )
+            };
+            AgentSessionEngine::new(AgentEngineConfig {
+                cwd: std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from(".")),
+                agent_dir: config.agent_dir.clone(),
+                provider,
+                model,
+                api_key: None,
+                thinking: None,
+                session_dir: None,
+                session_file: None,
+                faux_script: script.map(ToString::to_string),
+                supervisor_link: Some(supervisor_link_config(config)),
+                telemetry_disabled: config.telemetry_disabled,
+                cron_store: Some(kernel_cron_wiring(scheduled)),
+                queued_steering_probe,
+            })
+            .ok()
+            .map(std::sync::Arc::new)
+        }
+    };
+    let engine: std::sync::Arc<dyn SessionEngine> = match (&agent_engine, script) {
+        (Some(agent_engine), _) => agent_engine.clone(),
+        (None, Some(script)) if !faux => {
+            std::sync::Arc::new(ScriptedEngine::from_value(script).unwrap_or_default())
+        }
+        (None, _) => std::sync::Arc::new(ScriptedEngine::default()),
+    };
+    (engine, agent_engine)
+}
+
 fn supervisor_link_config(config: &WorkerConfig) -> SupervisorLinkConfig {
     SupervisorLinkConfig {
         socket_path: config.supervisor_socket_path.clone(),
@@ -362,71 +418,12 @@ impl Worker {
             Option<std::sync::Arc<crate::agent_engine::AgentSessionEngine>>,
             crate::roster_activity::RosterPushQueue,
         ) = {
-            // Scripted sessions serve the integration harness; sessions
-            // without a script run the real agent engine.
-            let mut agent_engine: Option<std::sync::Arc<crate::agent_engine::AgentSessionEngine>> =
-                None;
-            let engine: std::sync::Arc<dyn SessionEngine> = match &script {
-                // A `{"engine": "faux", ...}` script drives the real agent
-                // engine over the scripted faux provider (verification only).
-                Some(script) if script.get("engine") == Some(&serde_json::json!("faux")) => {
-                    let cwd =
-                        std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
-                    match AgentSessionEngine::new(AgentEngineConfig {
-                        cwd,
-                        agent_dir: config.agent_dir.clone(),
-                        provider: None,
-                        model: None,
-                        api_key: None,
-                        thinking: None,
-                        session_dir: None,
-                        session_file: None,
-                        faux_script: Some(script.to_string()),
-                        supervisor_link: Some(supervisor_link_config(&config)),
-                        telemetry_disabled: config.telemetry_disabled,
-                        cron_store: Some(kernel_cron_wiring(&scheduled)),
-                        queued_steering_probe: queued_steering_probe.clone(),
-                    }) {
-                        Ok(engine) => {
-                            let concrete = std::sync::Arc::new(engine);
-                            agent_engine = Some(std::sync::Arc::clone(&concrete));
-                            concrete
-                        }
-                        // Runtime construction failed: degrade to the echo engine.
-                        Err(_) => std::sync::Arc::new(ScriptedEngine::default()),
-                    }
-                }
-                Some(script) => {
-                    std::sync::Arc::new(ScriptedEngine::from_value(script).unwrap_or_default())
-                }
-                None => {
-                    let cwd =
-                        std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
-                    match AgentSessionEngine::new(AgentEngineConfig {
-                        cwd,
-                        agent_dir: config.agent_dir.clone(),
-                        provider: std::env::var("BEEHIVE_MODEL_PROVIDER").ok(),
-                        model: std::env::var("BEEHIVE_MODEL").ok(),
-                        api_key: None,
-                        thinking: None,
-                        session_dir: None,
-                        session_file: None,
-                        faux_script: None,
-                        supervisor_link: Some(supervisor_link_config(&config)),
-                        telemetry_disabled: config.telemetry_disabled,
-                        cron_store: Some(kernel_cron_wiring(&scheduled)),
-                        queued_steering_probe: queued_steering_probe.clone(),
-                    }) {
-                        Ok(engine) => {
-                            let concrete = std::sync::Arc::new(engine);
-                            agent_engine = Some(std::sync::Arc::clone(&concrete));
-                            concrete
-                        }
-                        // Runtime construction failed: degrade to the echo engine.
-                        Err(_) => std::sync::Arc::new(ScriptedEngine::default()),
-                    }
-                }
-            };
+            let (engine, agent_engine) = build_engines(
+                &config,
+                script.as_ref(),
+                &scheduled,
+                queued_steering_probe.clone(),
+            );
             // The goal continuation seam (TS `getContinuationMessages`):
             // the worker owns the queue and gates, the engine owns the mint.
             if let Some(concrete) = agent_engine.as_ref() {
