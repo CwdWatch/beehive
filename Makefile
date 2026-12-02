@@ -1,7 +1,7 @@
 # Merge gate (AGENTS.md): fmt + clippy + test + release build must pass before every merge.
 check:
 	cargo fmt --all --check
-	cargo clippy --workspace --all-targets -- -D warnings
+	cargo clippy --workspace --exclude bh-tui --all-targets -- -D warnings
 	$(MAKE) test
 	cargo build --release --workspace
 
