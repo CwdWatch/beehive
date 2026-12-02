@@ -500,6 +500,31 @@ def confirm_cleanup(root, observed):
     assert 'shutdown_error' not in observed, observed.get('shutdown_error')
 
 
+class RawSocket:
+    def __init__(self, sock, sent):
+        self.sock, self.sent = sock, sent
+
+    def sendall(self, data):
+        self.sent.append(data.hex())
+        self.sock.sendall(data)
+
+    def close(self):
+        self.sock.close()
+
+
+class RawReader:
+    def __init__(self, reader, received):
+        self.reader, self.received = reader, received
+
+    def readline(self):
+        line = self.reader.readline()
+        self.received.append(line.hex())
+        return line
+
+    def close(self):
+        self.reader.close()
+
+
 def process_identity(pid):
     stat = Path('/proc/%d/stat' % pid).read_text()
     fields = stat[stat.rfind(')') + 2:].split()

@@ -14,7 +14,7 @@ import tempfile
 
 from check_agent_bounce import Client
 from lifecycle_lib import digest, env_for
-from lifecycle_lib import OwnedProcesses, TAG, finish
+from lifecycle_lib import OwnedProcesses, RawReader, RawSocket, TAG, finish
 
 COUNT = 3
 BASE_MS = 1704067200000
@@ -74,31 +74,6 @@ def check_rows(rows, root, expected):
     assert stable_rows(rows, root) == sorted(expected, key=lambda row: row['id']), 'stable catalog fields differ'
     for row in rows:
         assert REMOVED not in row, 'allMessagesText must be OMITTED, not null or empty'
-
-
-class RawReader:
-    def __init__(self, reader, received):
-        self.reader, self.received = reader, received
-
-    def readline(self):
-        line = self.reader.readline()
-        self.received.append(line.hex())
-        return line
-
-    def close(self):
-        self.reader.close()
-
-
-class RawSocket:
-    def __init__(self, sock, sent):
-        self.sock, self.sent = sock, sent
-
-    def sendall(self, data):
-        self.sent.append(data.hex())
-        self.sock.sendall(data)
-
-    def close(self):
-        self.sock.close()
 
 
 class CatalogClient(Client):
