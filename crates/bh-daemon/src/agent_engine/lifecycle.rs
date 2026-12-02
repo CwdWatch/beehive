@@ -862,8 +862,22 @@ impl AgentSessionEngine {
         register_agent_message_host_handlers(sender, &mut handlers);
         register_agent_observe_host_handlers(observer, &mut handlers);
         self.register_kernel_notice_host_handlers(&mut handlers);
+        self.register_goal_host_handlers(&mut handlers, &config.active_session_id, &feature_note);
+        self.register_session_context_host_handlers(&mut handlers, &config.active_session_id);
+        self.register_subagent_host_handlers(&mut handlers, &config.active_session_id);
+        Some(handlers)
+    }
+
+    /// Goal control of any resident session (`rlm.goal.*`), routed through the supervisor link.
+    fn register_goal_host_handlers(
+        &self,
+        handlers: &mut HostRequestHandlers,
+        active_session_id: &str,
+        feature_note: &FeatureNote,
+    ) {
+        let feature_note = Arc::clone(feature_note);
         let goal_link = Arc::clone(&self.link);
-        let goal_session = config.active_session_id.clone();
+        let goal_session = active_session_id.to_string();
         handlers.register(
             "goal.control",
             bh_core::kernel::shared::host_handler(move |request| {
@@ -897,11 +911,16 @@ impl AgentSessionEngine {
                 }
             }),
         );
-        // Another session's model-visible context, read or replaced (`rlm.session.context` /
-        // `rlm.session.set_context`): the same daemon commands `/edit_context` uses, routed to the
-        // target's worker. Any resident session may be targeted, like goal control.
+    }
+
+    /// Another session's model-visible context, read or replaced (`rlm.session.context` / `rlm.session.set_context`): the same daemon commands `/edit_context` uses, routed to the target's worker. Any resident session may be targeted, like goal control.
+    fn register_session_context_host_handlers(
+        &self,
+        handlers: &mut HostRequestHandlers,
+        active_session_id: &str,
+    ) {
         let context_link = Arc::clone(&self.link);
-        let context_session = config.active_session_id.clone();
+        let context_session = active_session_id.to_string();
         handlers.register(
             "rlm.session.context",
             bh_core::kernel::shared::host_handler(move |request| {
@@ -958,11 +977,19 @@ impl AgentSessionEngine {
                 }
             }),
         );
+    }
+
+    /// Workflow and subagent host requests, served only where this engine has an RLM subagent host.
+    fn register_subagent_host_handlers(
+        &self,
+        handlers: &mut HostRequestHandlers,
+        active_session_id: &str,
+    ) {
         if let Some(host) = &self.children {
             use bh_core::kernel::shared::host_handler;
             let host = Arc::clone(host);
             let workflow_link = Arc::clone(&self.link);
-            let workflow_session = config.active_session_id.clone();
+            let workflow_session = active_session_id.to_string();
             handlers.register(
                 "rlm.workflows.run",
                 host_handler(move |mut request| {
@@ -1127,7 +1154,6 @@ impl AgentSessionEngine {
                 }),
             );
         }
-        Some(handlers)
     }
 
     /// The configured kernel cron wiring (the worker's shared store).
