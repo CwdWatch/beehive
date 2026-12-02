@@ -1041,3 +1041,39 @@ async fn a_rollback_recorded_through_a_re_spelled_store_still_applies() {
         "the inverse Delete landed in the session's own store"
     );
 }
+
+/// The whole refinement flow with no running turn: prepare, then commit.
+#[allow(clippy::too_many_arguments)] // mirrors `prepare_refinement`'s inputs
+async fn execute_refinement(
+    session: &tokio::sync::Mutex<SessionManager>,
+    agent: &bh_agent::agent::Agent,
+    transcript: RefinementTranscript<'_>,
+    stores: &RefinementStores,
+    model: &bh_types::ai::Model,
+    options: &RefineOptions,
+    source: RefinementSource,
+    refine_call: crate::refinement::executor::RefinerFn,
+    agent_dir: Option<&Path>,
+) -> anyhow::Result<RefinementResult> {
+    let ready = prepare_refinement(
+        session,
+        agent_dir,
+        transcript,
+        stores,
+        model,
+        options,
+        refine_call,
+    )
+    .await?;
+    Ok(commit_refinement(
+        session,
+        agent,
+        ready,
+        source,
+        agent_dir,
+        /*compaction_flight*/ None,
+        &bh_agent::abort::AbortSignal::never(),
+    )
+    .await?
+    .result)
+}

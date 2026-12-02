@@ -9,7 +9,7 @@ use super::compaction_utils::{
     compute_file_lists, extract_file_ops_from_message, format_file_operations,
     serialize_conversation, FileOperations,
 };
-use super::messages::{convert_to_llm, BRANCH_SUMMARY_PREFIX, BRANCH_SUMMARY_SUFFIX};
+use super::messages::convert_to_llm;
 
 /// Details stored on a branch summary entry.
 #[derive(Debug, Default, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -512,12 +512,6 @@ pub async fn generate_branch_summary(
     result
 }
 
-/// The presentation message users see for a branch summary.
-#[must_use]
-pub fn branch_summary_presentation(summary: &str) -> String {
-    format!("{BRANCH_SUMMARY_PREFIX}{summary}{BRANCH_SUMMARY_SUFFIX}")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -691,7 +685,6 @@ mod tests {
         let summary = result.summary.unwrap();
         assert!(summary.contains("The user explored a different conversation branch"));
         assert!(summary.contains("## Goal"));
-        assert!(branch_summary_presentation("s").contains("[branch-summary]"));
     }
 
     #[test]

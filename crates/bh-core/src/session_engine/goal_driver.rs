@@ -833,13 +833,6 @@ impl GoalDriver {
     pub fn owns_continuation_wakeup(&self) -> bool {
         self.state.status == GoalStatus::Active && self.state.objective.is_some()
     }
-
-    #[must_use]
-    pub fn active_objective(&self) -> Option<String> {
-        (self.state.status == GoalStatus::Active)
-            .then(|| self.state.objective.clone())
-            .flatten()
-    }
 }
 
 impl Default for GoalDriver {

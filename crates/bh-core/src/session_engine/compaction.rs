@@ -54,19 +54,6 @@ fn assistant_usage(message: &AgentMessage) -> Option<bh_types::ai::Usage> {
     }
 }
 
-/// Last positive usage from a successful assistant response in session entries.
-#[must_use]
-pub fn get_last_assistant_usage(entries: &[FileEntry]) -> Option<bh_types::ai::Usage> {
-    for entry in entries.iter().rev() {
-        if let FileEntry::Message { message, .. } = entry {
-            if let Some(usage) = assistant_usage(message) {
-                return Some(usage);
-            }
-        }
-    }
-    None
-}
-
 /// Approximate chars/4 token estimate, with fixed media allowances.
 #[must_use]
 pub fn estimate_tokens(message: &AgentMessage) -> u64 {
@@ -769,41 +756,6 @@ mod tests {
         };
         assert!(update_text.contains("## Outstanding Work"));
         assert!(update_text.contains("PRESERVE the Outstanding Work section"));
-    }
-
-    #[test]
-    fn last_assistant_usage_skips_aborted() {
-        let entries = vec![
-            assistant_entry("a1", "root"),
-            message_entry(
-                "a2",
-                "a1",
-                AgentMessage::Assistant(bh_types::ai::AssistantMessage {
-                    content: vec![],
-                    api: "openai-completions".to_string(),
-                    provider: "p".to_string(),
-                    model: "m".to_string(),
-                    response_model: None,
-                    response_id: None,
-                    diagnostics: None,
-                    usage: bh_types::ai::Usage {
-                        input: 1,
-                        output: 1,
-                        cache_read: 0,
-                        cache_write: 0,
-                        total_tokens: 2,
-                        cost: bh_types::ai::UsageCost::default(),
-                    },
-                    stop_reason: bh_types::ai::StopReason::Aborted,
-                    stop_reason_raw: None,
-                    error_message: None,
-                    timestamp: 0,
-                    rest: serde_json::Map::default(),
-                }),
-            ),
-        ];
-        let usage = get_last_assistant_usage(&entries).unwrap();
-        assert_eq!(usage.total_tokens, 150);
     }
 
     #[test]

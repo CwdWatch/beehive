@@ -1,12 +1,12 @@
 //! The compaction executor: assemble and run the summarization request
 //! (via bh-ai's completion facade).
 
-use super::compaction::{build_summarization_prompt, CutPointResult};
+use super::compaction::build_summarization_prompt;
 use super::compaction_utils::{
     compute_file_lists, extract_file_ops_from_message, format_file_operations, FileOperations,
 };
 use super::messages::convert_to_llm;
-use bh_types::ai::{AssistantMessage, TextContent, UserContent, UserContentBlock, UserMessage};
+use bh_types::ai::{TextContent, UserContent, UserContentBlock, UserMessage};
 use bh_types::session::{AgentMessage, CompactionEntry, FileEntry};
 use std::fmt::Write as _;
 
@@ -26,16 +26,6 @@ pub struct CompactionResult {
     pub tokens_before: u64,
     pub usage: Option<bh_types::ai::Usage>,
 }
-
-/// How the summarizer is invoked (test seam over bh-ai completion).
-pub type SummarizerFn = Box<
-    dyn FnOnce(
-            bh_types::ai::Model,
-            Vec<AgentMessage>,
-        ) -> std::pin::Pin<
-            Box<dyn std::future::Future<Output = anyhow::Result<AssistantMessage>> + Send>,
-        > + Send,
->;
 
 /// The serialized conversation wrapped for a summarizer prompt.
 fn conversation_block(messages: &[AgentMessage]) -> String {
@@ -303,69 +293,6 @@ fn extract_file_operations<'a>(
     ops
 }
 
-/// Inputs to a compaction run.
-pub struct CompactRequest<'a> {
-    pub messages: &'a [AgentMessage],
-    pub cut: &'a CutPointResult,
-    pub first_kept_entry_id: &'a str,
-    pub tokens_before: u64,
-    /// `/compact <instructions>` guidance.
-    pub custom_instructions: Option<&'a str>,
-    /// Previous summary for update-mode summarization.
-    pub previous_summary: Option<&'a str>,
-    /// Newest retained assistant text anchoring the summary to the
-    /// kept-tail state.
-    pub recent_state_anchor: Option<&'a str>,
-    pub model: bh_types::ai::Model,
-}
-
-/// Run compaction over a conversation slice: summarize the dropped prefix,
-/// keeping from `first_kept_entry_id`. `summarize` performs the model call.
-///
-/// # Errors
-///
-/// Returns the `summarize` call's error when the summarization fails.
-pub async fn compact_with(
-    request: CompactRequest<'_>,
-    summarize: SummarizerFn,
-) -> anyhow::Result<CompactionResult> {
-    let CompactRequest {
-        messages,
-        cut,
-        first_kept_entry_id,
-        tokens_before,
-        custom_instructions,
-        previous_summary,
-        recent_state_anchor,
-        model,
-    } = request;
-    let projected = super::messages::project_tool_output_releases(messages);
-    let summarized = &projected[..cut.first_kept_entry_index.min(projected.len())];
-    let request_messages = build_summarization_request(
-        summarized,
-        custom_instructions,
-        previous_summary,
-        recent_state_anchor,
-    );
-    let assistant = summarize(model, request_messages).await?;
-    let usage = (assistant.usage.total_tokens > 0).then_some(assistant.usage);
-    let summary = assistant
-        .content
-        .iter()
-        .filter_map(|block| match block {
-            bh_types::ai::AssistantContentBlock::Text(text) => Some(text.text.clone()),
-            _ => None,
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
-    Ok(CompactionResult {
-        summary,
-        first_kept_entry_id: first_kept_entry_id.to_string(),
-        tokens_before,
-        usage,
-    })
-}
-
 /// The compaction entry to persist for a result. Every Rust compaction
 /// records `fromHook: false` — the TS durable value, never a missing key.
 pub fn compaction_entry_for(
@@ -413,7 +340,6 @@ pub fn file_ops_block(read_files: &[String], modified_files: &[String]) -> Strin
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bh_types::session::EntryBase;
 
     fn user(text: &str) -> AgentMessage {
         AgentMessage::User(UserMessage {
@@ -421,28 +347,6 @@ mod tests {
             timestamp: 0,
             rest: serde_json::Map::default(),
         })
-    }
-
-    fn summary_assistant(text: &str) -> AssistantMessage {
-        AssistantMessage {
-            content: vec![bh_types::ai::AssistantContentBlock::Text(TextContent {
-                text: text.to_string(),
-                text_signature: None,
-                rest: serde_json::Map::default(),
-            })],
-            api: "openai-completions".to_string(),
-            provider: "test".to_string(),
-            model: "m".to_string(),
-            response_model: None,
-            response_id: None,
-            diagnostics: None,
-            usage: bh_types::ai::Usage::default(),
-            stop_reason: bh_types::ai::StopReason::Stop,
-            stop_reason_raw: None,
-            error_message: None,
-            timestamp: 0,
-            rest: serde_json::Map::default(),
-        }
     }
 
     #[test]
@@ -548,73 +452,6 @@ mod tests {
             serde_json::to_string(&details).unwrap(),
             "{\"readFiles\":[\"a.rs\",\"b.rs\"],\"modifiedFiles\":[\"c.rs\"]}"
         );
-    }
-
-    #[tokio::test]
-    async fn compact_summarizes_prefix_and_returns_result() {
-        let messages = vec![user("one"), user("two"), user("three")];
-        let entries: Vec<FileEntry> = messages
-            .iter()
-            .enumerate()
-            .map(|(index, _)| FileEntry::Message {
-                message: user(&format!("m{index}")),
-                base: EntryBase {
-                    id: Some(format!("e{index}")),
-                    parent_id: None,
-                    timestamp: Some("2024-01-01T00:00:00.000Z".to_string()),
-                    rest: serde_json::Map::default(),
-                },
-            })
-            .collect();
-        let cut = CutPointResult {
-            first_kept_entry_index: 1,
-            turn_start_index: None,
-            is_split_turn: false,
-        };
-        let model: bh_types::ai::Model = serde_json::from_value(serde_json::json!({
-            "id": "m", "name": "m", "api": "openai-completions", "provider": "test",
-            "baseUrl": "http://localhost", "reasoning": false, "input": ["text"],
-            "cost": { "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0 },
-            "contextWindow": 1000, "maxTokens": 100
-        }))
-        .unwrap();
-        let summarize: SummarizerFn = Box::new(|_model, request| {
-            Box::pin(async move {
-                // The request only contains the dropped prefix.
-                match &request[0] {
-                    AgentMessage::User(user) => {
-                        let text = user.content.text();
-                        assert!(text.contains("<conversation>"));
-                        assert!(text.contains("one"));
-                        assert!(!text.contains("two"));
-                    }
-                    _ => panic!("expected user request"),
-                }
-                Ok(summary_assistant("## Goal\nship it"))
-            })
-        });
-        let result = compact_with(
-            CompactRequest {
-                messages: &messages,
-                cut: &cut,
-                first_kept_entry_id: "e1",
-                tokens_before: 1_000,
-                custom_instructions: Some("focus"),
-                previous_summary: None,
-                recent_state_anchor: None,
-                model,
-            },
-            summarize,
-        )
-        .await
-        .unwrap();
-        assert!(result.summary.starts_with("## Goal"));
-        assert_eq!(result.first_kept_entry_id, "e1");
-        assert_eq!(result.tokens_before, 1_000);
-        let details = details_for(&messages, &entries, None);
-        let entry = compaction_entry_for(&result, &details, Some("focus"), None, None);
-        assert_eq!(entry.summary, "## Goal\nship it");
-        assert_eq!(entry.custom_instructions.as_deref(), Some("focus"));
     }
 
     /// The turn-prefix request never carries the checkpoint prompt, a

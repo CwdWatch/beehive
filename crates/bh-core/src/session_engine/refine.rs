@@ -251,64 +251,6 @@ pub struct RefinementTranscript<'a> {
     pub refinement_history: &'a [crate::refinement::RefinementResult],
 }
 
-/// Run the full refinement flow: plan (LLM or rollback), re-read the target
-/// store, apply, persist state + history, and append the audit, outcome, and
-/// notice entries to the session. `refine_call` performs the model request.
-///
-/// # Errors
-///
-/// Returns an error when a local refinement is requested on an unpersisted
-/// session, when the refinement plan (LLM or rollback) fails, when applying
-/// or persisting the refined harness state fails, or when appending the
-/// audit, outcome, or notice entries fails.
-///
-/// `agent_dir` is the session's settings root: its settings.json holds
-/// the `factory.enabled` opt-in (default off), re-read immediately before
-/// the plan applies — after the (long) model request, never snapshotted
-/// before it — so the gate decides on the CURRENT setting. While it is
-/// off, factory create/update edits refuse with the one disabled message —
-/// the same gate the kernel-side factory writers raise
-/// (`rlm.factory.require_factory_enabled`), so a refinement cannot
-/// author factories the user has not opted into. `None` (a session
-/// without a wired agent dir) keeps the fail-closed disabled default.
-// One refine funnel: the transcript, the store dirs, the model seam, the
-// options, the source, and the resolved gates ride the same call
-// (same style as the daemon's too_many_arguments seams).
-#[allow(clippy::too_many_arguments)]
-pub async fn execute_refinement(
-    session: &tokio::sync::Mutex<SessionManager>,
-    agent: &bh_agent::agent::Agent,
-    transcript: RefinementTranscript<'_>,
-    stores: &RefinementStores,
-    model: &bh_types::ai::Model,
-    options: &RefineOptions,
-    source: RefinementSource,
-    refine_call: crate::refinement::executor::RefinerFn,
-    agent_dir: Option<&Path>,
-) -> anyhow::Result<RefinementResult> {
-    let ready = prepare_refinement(
-        session,
-        agent_dir,
-        transcript,
-        stores,
-        model,
-        options,
-        refine_call,
-    )
-    .await?;
-    Ok(commit_refinement(
-        session,
-        agent,
-        ready,
-        source,
-        agent_dir,
-        /*compaction_flight*/ None,
-        &bh_agent::abort::AbortSignal::never(),
-    )
-    .await?
-    .result)
-}
-
 /// Counts the refinement runs currently planning or committing — the
 /// counter `refine.status` answers `in_flight` from. The guard spans a
 /// run's whole body, so every source reports its flight at the one
