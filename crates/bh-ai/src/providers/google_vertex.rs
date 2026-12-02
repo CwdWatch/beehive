@@ -2,27 +2,26 @@
 //! authentication, the Vertex `streamGenerateContent` endpoint, and the shared Google stream
 //! processor.
 
-use serde_json::{json, Map, Value};
+use serde_json::Value;
 
+use crate::event_stream::initial_assistant_message;
 use crate::event_stream::{
     create_assistant_message_event_stream, AssistantMessageEvent, AssistantMessageEventStream,
     AssistantMessageEventWriter,
 };
-use crate::providers::google::{resolve_simple_thinking, GoogleOptions};
-use crate::providers::google_shared::{
-    convert_messages, convert_tools, get_disabled_thinking_config, API_GOOGLE_VERTEX,
+use crate::providers::google::{
+    build_generate_content_params, resolve_simple_thinking, GoogleOptions,
 };
+use crate::providers::google_shared::API_GOOGLE_VERTEX;
 use crate::providers::google_stream::GoogleStreamState;
 use crate::providers::simple_options::build_base_options;
 use crate::registry::Provider;
 use crate::types::{
     done_reason, error_reason, AssistantMessage, Context, Model, SimpleStreamOptions, StopReason,
-    StreamOptions, Usage,
+    StreamOptions,
 };
-use crate::utils_inner::diagnostics::now_ms;
 use crate::utils_inner::http::{send, HttpResponse, RequestOptions};
 use crate::utils_inner::json_parse::parse_json_with_repair;
-use crate::utils_inner::sanitize_unicode::sanitize_surrogates;
 use crate::utils_inner::sse::SseDecoder;
 use crate::utils_inner::stream_failure::{
     format_stream_failure_message, record_stream_failure, stream_failure_from_stop_reason,
@@ -149,21 +148,7 @@ pub fn stream_google_vertex(
     let (writer, reader) = create_assistant_message_event_stream();
 
     tokio::spawn(async move {
-        let mut output = AssistantMessage {
-            content: Vec::new(),
-            api: API_GOOGLE_VERTEX.to_string(),
-            provider: model.provider.clone(),
-            model: model.id.clone(),
-            response_model: None,
-            response_id: None,
-            diagnostics: None,
-            usage: Usage::default(),
-            stop_reason: StopReason::Stop,
-            stop_reason_raw: None,
-            error_message: None,
-            timestamp: now_ms(),
-            rest: Map::default(),
-        };
+        let mut output = initial_assistant_message(API_GOOGLE_VERTEX, &model.provider, &model.id);
 
         let result = run_stream(&model, &context, options.as_ref(), &mut output, &writer).await;
         match result {
@@ -199,66 +184,13 @@ pub fn stream_google_vertex(
 }
 
 fn build_params(model: &Model, context: &Context, options: &GoogleVertexOptions) -> Value {
-    let contents = convert_messages(model, context);
-
-    let mut generation_config = Map::new();
-    if let Some(temperature) = options.base.temperature {
-        generation_config.insert("temperature".into(), json!(temperature));
-    }
-    if let Some(max_tokens) = options.base.max_tokens {
-        generation_config.insert("maxOutputTokens".into(), json!(max_tokens));
-    }
-    if let Some(thinking) = &options.thinking {
-        if thinking.enabled && model.reasoning {
-            let mut thinking_config = Map::new();
-            thinking_config.insert("includeThoughts".into(), json!(true));
-            if let Some(level) = thinking.level {
-                thinking_config.insert("thinkingLevel".into(), json!(level.as_str()));
-            } else if let Some(budget) = thinking.budget_tokens {
-                thinking_config.insert("thinkingBudget".into(), json!(budget));
-            }
-            generation_config.insert("thinkingConfig".into(), Value::Object(thinking_config));
-        } else if model.reasoning && !thinking.enabled {
-            generation_config.insert("thinkingConfig".into(), get_disabled_thinking_config(model));
-        }
-    }
-
-    let mut body = Map::new();
-    body.insert("contents".into(), json!(contents));
-    if !generation_config.is_empty() {
-        body.insert("generationConfig".into(), Value::Object(generation_config));
-    }
-    if let Some(system_prompt) = &context.system_prompt {
-        body.insert(
-            "systemInstruction".into(),
-            json!({ "parts": [{ "text": sanitize_surrogates(system_prompt) }] }),
-        );
-    }
-    if let Some(tools) = &context.tools {
-        if !tools.is_empty() {
-            if let Some(converted) = convert_tools(tools, false) {
-                body.insert("tools".into(), json!(converted));
-            }
-        }
-    }
-    if context
-        .tools
-        .as_ref()
-        .is_some_and(|tools| !tools.is_empty())
-    {
-        if let Some(tool_choice) = options.tool_choice {
-            body.insert(
-                "toolConfig".into(),
-                json!({
-                    "functionCallingConfig": {
-                        "mode": crate::providers::google_shared::map_tool_choice(tool_choice.as_str()),
-                    },
-                }),
-            );
-        }
-    }
-
-    Value::Object(body)
+    build_generate_content_params(
+        model,
+        context,
+        &options.base,
+        options.thinking.as_ref(),
+        options.tool_choice,
+    )
 }
 
 // Long by design: mirrors the provider's stream shape.
@@ -465,7 +397,6 @@ impl Provider for GoogleVertexProvider {
 }
 
 // The GoogleOptions type import is kept for callers composing native options.
-#[allow(dead_code)]
 fn _options_marker() -> Option<GoogleOptions> {
     None
 }
@@ -474,6 +405,7 @@ fn _options_marker() -> Option<GoogleOptions> {
 mod tests {
     use super::*;
     use crate::types::ModelThinkingLevel;
+    use serde_json::json;
 
     fn gemma4_model() -> Model {
         serde_json::from_value::<Model>(json!({

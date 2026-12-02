@@ -11,6 +11,7 @@ use url::Url;
 
 use super::provider_http::{ProviderHttp, ProviderHttpMethod, ProviderHttpRequest};
 use super::types::OAuthLoginUi;
+use super::types::{cancel_aware_sleep, now_ms, LOGIN_CANCELLED};
 
 pub const XAI_CLIENT_ID: &str = "b1a00492-073a-47ea-816f-4c329264a828";
 const SCOPE: &str = "openid profile email offline_access grok-cli:access api:access";
@@ -25,8 +26,6 @@ const DEFAULT_POLL_INTERVAL_MS: u64 = 5000;
 /// the request must fit inside that window.
 pub const REFRESH_TIMEOUT_MS: u64 = 8_000;
 /// The cancel error the driving surface maps to the silent cancelled outcome.
-pub const LOGIN_CANCELLED: &str = "Login cancelled";
-const CANCEL_POLL_INTERVAL: Duration = Duration::from_millis(250);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct XaiCredentials {
@@ -333,29 +332,6 @@ fn verification_uri(raw: &str) -> Result<String, String> {
         return Err("Untrusted verification URI in xAI OAuth response".to_string());
     }
     Ok(url.to_string())
-}
-
-/// The cooperative cancel flag ends the wait mid-sleep.
-async fn cancel_aware_sleep(ui: &dyn OAuthLoginUi, total: Duration) -> Result<(), String> {
-    let deadline = tokio::time::Instant::now() + total;
-    loop {
-        if ui.is_cancelled() {
-            return Err(LOGIN_CANCELLED.to_string());
-        }
-        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-        if remaining.is_zero() {
-            return Ok(());
-        }
-        tokio::time::sleep(remaining.min(CANCEL_POLL_INTERVAL)).await;
-    }
-}
-
-// Epoch millis fit i64 for ~292 million years.
-#[allow(clippy::cast_possible_truncation)]
-fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(i64::MAX, |elapsed| elapsed.as_millis() as i64)
 }
 
 #[cfg(test)]

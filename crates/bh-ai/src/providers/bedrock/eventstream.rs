@@ -6,10 +6,7 @@
 
 /// One decoded event-stream message.
 #[derive(Debug, Clone)]
-#[allow(dead_code)] // full decoded header surface; the provider reads event/exception types
 pub struct EventStreamMessage {
-    /// `:message-type` header value when present (`event` for data events).
-    pub message_type: Option<String>,
     /// `:event-type` header value (`messageStart`, `metadata`, ...).
     pub event_type: Option<String>,
     /// `:exception-type` header value for error events.
@@ -174,7 +171,6 @@ impl EventStreamDecoder {
                     .and_then(|(_, value)| value.clone())
             };
             messages.push(EventStreamMessage {
-                message_type: header(":message-type"),
                 event_type: header(":event-type"),
                 exception_type: header(":exception-type"),
                 payload,

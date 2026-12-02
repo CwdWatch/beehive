@@ -163,12 +163,6 @@ pub enum AgentMessage {
     CompactionSummary(CompactionSummaryMessage),
 }
 
-/// `type: "message"`: one conversation message.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct SessionMessageEntry {
-    pub message: AgentMessage,
-}
-
 /// `type: "thinking_level_change"`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -633,14 +627,18 @@ impl<'de> Deserialize<'de> for FileEntry {
     }
 }
 
+/// The three layouts a [`FileEntry`] can have, for the shared accessors.
+enum EntryShape<'a> {
+    Header(&'a SessionHeader),
+    Unknown(&'a JsonMap),
+    Based(&'a EntryBase),
+}
+
 impl FileEntry {
-    #[must_use]
-    pub fn id(&self) -> Option<&str> {
-        let base = match self {
-            FileEntry::Header { header } => return Some(&header.id),
-            FileEntry::Unknown { rest } => {
-                return rest.get("id").and_then(|v| v.as_str());
-            }
+    fn shape(&self) -> EntryShape<'_> {
+        match self {
+            FileEntry::Header { header } => EntryShape::Header(header),
+            FileEntry::Unknown { rest } => EntryShape::Unknown(rest),
             FileEntry::Message { base, .. }
             | FileEntry::ToolStarted { base, .. }
             | FileEntry::ToolProgress { base, .. }
@@ -655,66 +653,40 @@ impl FileEntry {
             | FileEntry::SessionInfo { base, .. }
             | FileEntry::SessionState { base, .. }
             | FileEntry::GitState { base, .. }
-            | FileEntry::CustomMessage { base, .. } => base,
-        };
-        base.id.as_deref()
+            | FileEntry::CustomMessage { base, .. } => EntryShape::Based(base),
+        }
+    }
+
+    #[must_use]
+    pub fn id(&self) -> Option<&str> {
+        match self.shape() {
+            EntryShape::Header(header) => Some(&header.id),
+            EntryShape::Unknown(rest) => rest.get("id").and_then(|v| v.as_str()),
+            EntryShape::Based(base) => base.id.as_deref(),
+        }
     }
 
     /// Parent entry id (None for the header / roots with no parent).
     #[must_use]
     pub fn parent_id(&self) -> Option<&str> {
-        let base = match self {
-            FileEntry::Header { .. } => return None,
-            FileEntry::Unknown { rest } => {
-                return rest.get("parentId").and_then(|v| v.as_str());
-            }
-            FileEntry::Message { base, .. }
-            | FileEntry::ToolStarted { base, .. }
-            | FileEntry::ToolProgress { base, .. }
-            | FileEntry::ThinkingLevelChange { base, .. }
-            | FileEntry::ServiceTierChange { base, .. }
-            | FileEntry::ModelChange { base, .. }
-            | FileEntry::Compaction { base, .. }
-            | FileEntry::BranchSummary { base, .. }
-            | FileEntry::Custom { base, .. }
-            | FileEntry::ChildUsageAttributed { base, .. }
-            | FileEntry::Label { base, .. }
-            | FileEntry::SessionInfo { base, .. }
-            | FileEntry::SessionState { base, .. }
-            | FileEntry::GitState { base, .. }
-            | FileEntry::CustomMessage { base, .. } => Some(base),
-        };
-        base?.parent_id.as_deref()
+        match self.shape() {
+            EntryShape::Header(_) => None,
+            EntryShape::Unknown(rest) => rest.get("parentId").and_then(|v| v.as_str()),
+            EntryShape::Based(base) => base.parent_id.as_deref(),
+        }
     }
 
     /// ISO-8601 entry timestamp; empty string when absent (older v1 lines).
     #[must_use]
     pub fn timestamp(&self) -> &str {
-        let base = match self {
-            FileEntry::Header { header } => return header.timestamp.as_str(),
-            FileEntry::Unknown { rest } => {
-                return rest
-                    .get("timestamp")
-                    .and_then(|value| value.as_str())
-                    .unwrap_or_default();
-            }
-            FileEntry::Message { base, .. }
-            | FileEntry::ToolStarted { base, .. }
-            | FileEntry::ToolProgress { base, .. }
-            | FileEntry::ThinkingLevelChange { base, .. }
-            | FileEntry::ServiceTierChange { base, .. }
-            | FileEntry::ModelChange { base, .. }
-            | FileEntry::Compaction { base, .. }
-            | FileEntry::BranchSummary { base, .. }
-            | FileEntry::Custom { base, .. }
-            | FileEntry::ChildUsageAttributed { base, .. }
-            | FileEntry::Label { base, .. }
-            | FileEntry::SessionInfo { base, .. }
-            | FileEntry::SessionState { base, .. }
-            | FileEntry::GitState { base, .. }
-            | FileEntry::CustomMessage { base, .. } => base,
-        };
-        base.timestamp.as_deref().unwrap_or_default()
+        match self.shape() {
+            EntryShape::Header(header) => header.timestamp.as_str(),
+            EntryShape::Unknown(rest) => rest
+                .get("timestamp")
+                .and_then(|value| value.as_str())
+                .unwrap_or_default(),
+            EntryShape::Based(base) => base.timestamp.as_deref().unwrap_or_default(),
+        }
     }
 }
 

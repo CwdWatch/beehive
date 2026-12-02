@@ -5,15 +5,14 @@
 use serde_json::{json, Map, Value};
 
 use crate::env_api_keys::get_env_api_key;
-use crate::event_stream::{
-    create_assistant_message_event_stream, AssistantMessageEvent, AssistantMessageEventStream,
-};
+use crate::event_stream::missing_api_key_event_stream;
+use crate::event_stream::AssistantMessageEventStream;
 use crate::models::clamp_thinking_level;
 use crate::providers::simple_options::build_base_options;
 use crate::registry::Provider;
 use crate::types::{
-    AssistantContent, AssistantMessage, CacheRetention, Context, Model, ModelExt,
-    ModelThinkingLevel, SimpleStreamOptions, StopReason, StreamOptions, Usage, UsageCost,
+    AssistantContent, CacheRetention, Context, Model, ModelExt, ModelThinkingLevel,
+    SimpleStreamOptions, StreamOptions,
 };
 
 mod convert;
@@ -28,9 +27,9 @@ pub const API_OPENAI_COMPLETIONS: &str = "openai-completions";
 const REASONING_DETAILS_SIGNATURE_TYPE: &str = "openai-completions.reasoning_details.v1";
 pub(crate) const REASONING_FIELDS: [&str; 3] = ["reasoning_content", "reasoning", "reasoning_text"];
 
+#[allow(dead_code)] // option surface: not every variant is set in-tree
 /// Tool selection passed to the API.
 #[derive(Clone, Debug, PartialEq)]
-#[allow(dead_code)] // full TS option surface; variants set by callers
 pub enum ToolChoice {
     Auto,
     None,
@@ -326,29 +325,7 @@ pub fn stream_simple_openai_completions(
         .and_then(|options| options.base.api_key.clone())
         .or_else(|| get_env_api_key(&model.provider));
     let Some(api_key) = api_key else {
-        let (writer, reader) = create_assistant_message_event_stream();
-        let mut message = AssistantMessage {
-            content: Vec::new(),
-            api: model.api.clone(),
-            provider: model.provider.clone(),
-            model: model.id.clone(),
-            response_model: None,
-            response_id: None,
-            diagnostics: None,
-            usage: Usage::default(),
-            stop_reason: StopReason::Error,
-            stop_reason_raw: None,
-            error_message: Some(format!("No API key for provider: {}", model.provider)),
-            timestamp: crate::utils_inner::diagnostics::now_ms(),
-            rest: Map::default(),
-        };
-        message.usage.cost = UsageCost::default();
-        writer.push(AssistantMessageEvent::Error {
-            reason: crate::types::ErrorStopReason::Error,
-            error: message.clone(),
-        });
-        writer.end(Some(message));
-        return reader;
+        return missing_api_key_event_stream(&model.api, model);
     };
 
     let base = build_base_options(model, options, Some(&api_key));

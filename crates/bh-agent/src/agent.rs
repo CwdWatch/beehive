@@ -637,13 +637,7 @@ impl AgentInner {
         };
         let mut run = self.run.lock().unwrap();
         if run.is_some() {
-            // Typed as the busy refusal (the same message): callers that
-            // lost the run slot between their own check and this one
-            // classify the refusal instead of matching text.
-            return Err(anyhow::Error::new(AgentContinueError::new(
-                AgentContinueErrorCode::Busy,
-                "Agent is already processing.",
-            )));
+            return Err(AgentContinueError::busy("Agent is already processing.").into());
         }
         let controller = AbortController::new();
         let signal = controller.signal();
@@ -1268,6 +1262,14 @@ impl Agent {
         self.clear_steering_queue();
     }
 
+    /// Refuse with the typed busy error while a run is active.
+    fn ensure_idle(&self, message: &str) -> anyhow::Result<()> {
+        if self.inner.run.lock().unwrap().is_some() {
+            return Err(AgentContinueError::busy(message).into());
+        }
+        Ok(())
+    }
+
     /// Run the loop with a new prompt.
     ///
     /// # Errors
@@ -1278,15 +1280,7 @@ impl Agent {
     ///
     /// Panics if the `run` mutex is poisoned.
     pub async fn prompt(&self, input: impl Into<AgentPromptInput>) -> anyhow::Result<()> {
-        if self.inner.run.lock().unwrap().is_some() {
-            // The busy refusal is TYPED (the same message text): a caller
-            // that lost the run slot between its own check and this one
-            // classifies it instead of matching text.
-            return Err(anyhow::Error::new(AgentContinueError::new(
-                AgentContinueErrorCode::Busy,
-                "Agent is already processing a prompt. Use steer() or followUp() to queue messages, or wait for completion.",
-            )));
-        }
+        self.ensure_idle("Agent is already processing a prompt. Use steer() or followUp() to queue messages, or wait for completion.")?;
         let messages = AgentInner::normalize_prompt_input(input.into());
         let claim = self.inner.claim_run().await?;
         self.inner.run_prompt_messages(claim, messages, false).await
@@ -1306,15 +1300,7 @@ impl Agent {
         &self,
         input: impl Into<AgentPromptInput>,
     ) -> anyhow::Result<()> {
-        if self.inner.run.lock().unwrap().is_some() {
-            // The busy refusal is TYPED (the same message text): a caller
-            // that lost the run slot between its own check and this one
-            // classifies it instead of matching text.
-            return Err(anyhow::Error::new(AgentContinueError::new(
-                AgentContinueErrorCode::Busy,
-                "Agent is already processing a prompt. Use steer() or followUp() to queue messages, or wait for completion.",
-            )));
-        }
+        self.ensure_idle("Agent is already processing a prompt. Use steer() or followUp() to queue messages, or wait for completion.")?;
         let messages = AgentInner::normalize_prompt_input(input.into());
         let inner = Arc::clone(&self.inner);
         let (started_tx, started_rx) = tokio::sync::oneshot::channel();
@@ -1354,12 +1340,7 @@ impl Agent {
     ///
     /// Panics if the `run` mutex is poisoned.
     pub async fn continue_run(&self) -> anyhow::Result<()> {
-        if self.inner.run.lock().unwrap().is_some() {
-            return Err(anyhow::Error::new(AgentContinueError::new(
-                AgentContinueErrorCode::Busy,
-                "Agent is already processing. Wait for completion before continuing.",
-            )));
-        }
+        self.ensure_idle("Agent is already processing. Wait for completion before continuing.")?;
 
         let last_message = {
             let shared = self.inner.shared.lock().await;

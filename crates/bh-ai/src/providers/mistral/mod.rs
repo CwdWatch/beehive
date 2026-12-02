@@ -3,20 +3,13 @@
 //! thinking text-block accumulation, tool-call argument streaming, the `x-affinity` KV-cache
 //! header, and usage accounting. Conversion lives in [`convert`], the streaming core in [`stream`].
 
-use serde_json::Map;
-
 use crate::env_api_keys::get_env_api_key;
-use crate::event_stream::{
-    create_assistant_message_event_stream, AssistantMessageEvent, AssistantMessageEventStream,
-};
+use crate::event_stream::missing_api_key_event_stream;
+use crate::event_stream::AssistantMessageEventStream;
 use crate::models::clamp_thinking_level;
 use crate::providers::simple_options::build_base_options;
 use crate::registry::Provider;
-use crate::types::{
-    error_reason, AssistantMessage, Context, Model, ModelThinkingLevel, SimpleStreamOptions,
-    StopReason, StreamOptions, Usage,
-};
-use crate::utils_inner::diagnostics::now_ms;
+use crate::types::{Context, Model, ModelThinkingLevel, SimpleStreamOptions, StreamOptions};
 use serde_json::{json, Value};
 
 mod convert;
@@ -58,8 +51,8 @@ impl MistralPromptMode {
     }
 }
 
+#[allow(dead_code)] // option surface: not every variant is set in-tree
 /// Tool selection.
-#[allow(dead_code)] // full TS option surface; variants set by callers
 #[derive(Clone, Debug, PartialEq)]
 pub enum MistralToolChoice {
     Auto,
@@ -164,30 +157,7 @@ pub fn stream_simple_mistral(
         .filter(|key| !key.is_empty())
         .or_else(|| get_env_api_key(&model.provider));
     let Some(api_key) = api_key else {
-        let (writer, reader) = create_assistant_message_event_stream();
-        let mut error = AssistantMessage {
-            content: Vec::new(),
-            api: API_MISTRAL_CONVERSATIONS.to_string(),
-            provider: model.provider.clone(),
-            model: model.id.clone(),
-            response_model: None,
-            response_id: None,
-            diagnostics: None,
-            usage: Usage::default(),
-            stop_reason: StopReason::Error,
-            stop_reason_raw: None,
-            error_message: Some(format!("No API key for provider: {}", model.provider)),
-            timestamp: now_ms(),
-            rest: Map::default(),
-        };
-        let message = error.error_message.clone().unwrap_or_default();
-        writer.push(AssistantMessageEvent::Error {
-            reason: error_reason(StopReason::Error),
-            error: error.clone(),
-        });
-        error.error_message = Some(message);
-        writer.end(Some(error));
-        return reader;
+        return missing_api_key_event_stream(API_MISTRAL_CONVERSATIONS, model);
     };
 
     let base = build_base_options(model, options, Some(&api_key));

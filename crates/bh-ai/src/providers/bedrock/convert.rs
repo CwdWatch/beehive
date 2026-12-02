@@ -409,8 +409,8 @@ pub fn convert_tool_config(
     Some(Value::Object(config))
 }
 
+#[allow(dead_code)] // option surface: not every variant is set in-tree
 /// Tool selection.
-#[allow(dead_code)] // full TS option surface; variants set by callers
 #[derive(Clone, Debug, PartialEq)]
 pub enum BedrockToolChoice {
     Auto,
