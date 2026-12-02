@@ -11,6 +11,12 @@ describe("applyRosterUpdate", () => {
     expect(roster).toEqual([entry("a", { x: 1 }, "running")]);
     expect(applyRosterUpdate(roster, { resync: true, changed: [entry("z")] })).toEqual([entry("z")]);
   });
+
+  it("gives entries the daemon sent without a summary an empty one", () => {
+    const bare = { agentId: "a", status: "idle" } as RosterEntry;
+    expect(applyRosterUpdate([], { changed: [bare] })).toEqual([entry("a")]);
+    expect(buildForest(applyRosterUpdate([], { changed: [bare] }))).toHaveLength(1);
+  });
 });
 
 describe("buildForest", () => {

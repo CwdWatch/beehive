@@ -45,11 +45,6 @@ export function Badge({ tone = "neutral", children, title }: { tone?: Tone; chil
   );
 }
 
-export function StatusDot({ tone }: { tone: Tone }) {
-  const color = { neutral: "bg-dim", success: "bg-success", warning: "bg-warning", error: "bg-error", info: "bg-info", primary: "bg-primary" }[tone];
-  return <span aria-hidden className={`inline-block size-2 shrink-0 rounded-full ${color} ${tone === "success" || tone === "info" ? "bh-pulse" : ""}`} />;
-}
-
 export function SearchInput({ value, onChange, placeholder, autoFocus, label }: { value: string; onChange: (v: string) => void; placeholder: string; autoFocus?: boolean; label?: string }) {
   return (
     <input

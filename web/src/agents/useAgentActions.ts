@@ -5,8 +5,6 @@ import { toast, errorText } from "../panels/toasts";
 
 const str = (v: unknown) => (typeof v === "string" ? v : "");
 
-export type AgentAction = "stop" | "delete" | "rename" | "open";
-
 /** What the destructive button does for an entry: stop live work, delete a subagent, or delete a saved file. */
 export function destructiveKind(entry: RosterEntry): "stop-subagent" | "delete-subagent" | "stop-agent" | "delete-saved" | null {
   const s = entry.summary;

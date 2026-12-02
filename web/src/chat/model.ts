@@ -235,14 +235,6 @@ export function formatCost(total: number): string {
   return `$${total.toFixed(2)}`;
 }
 
-export function formatDuration(ms: number): string {
-  const s = Math.max(0, Math.round(ms / 1000));
-  if (s < 60) return `${s}s`;
-  const m = Math.floor(s / 60);
-  if (m < 60) return `${m}m ${s % 60}s`;
-  return `${Math.floor(m / 60)}h ${m % 60}m`;
-}
-
 /** Cost and token totals over the assistant messages of the loaded transcript. */
 export function usageTotals(messages: Msg[]): { input: number; output: number; cacheRead: number; cacheWrite: number; cost: number } {
   const total = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 };

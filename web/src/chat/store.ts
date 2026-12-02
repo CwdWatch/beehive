@@ -2,7 +2,9 @@ import { create } from "zustand";
 import { wire, WireError, type Frame } from "../wire";
 import { hrefFor } from "../app/router";
 import { recordSessionAlias, resolveSessionId, setSessionRecoverer } from "../wire/sessionIds";
+import type { CatalogModel } from "./modelPicker";
 import { createSession } from "../panels/sessionActions";
+import { errorText, toast as toastPanel } from "../panels/toasts";
 import {
   applySessionEvent,
   emptySession,
@@ -20,6 +22,9 @@ import {
 const ATTACH_CAPABILITIES = ["attach_snapshot", "event_sequence", "slim_attach", "elide_snapshot_images", "windowed_snapshot"];
 const PAGE_LIMIT = 100;
 
+/** A command the daemon lists for a session (`get_commands`); only skills are used by the composer. */
+export type DaemonCommand = { name: string; description?: string; source?: string; sourceInfo?: { scope?: string; source?: string } };
+
 export type AttachStatus = "idle" | "attaching" | "ready" | "failed" | "closed";
 /** Conversation detail, cycled by Ctrl+O: 0 overview, 1 thinking + diffs, 2 everything expanded. */
 export type DetailLevel = 0 | 1 | 2;
@@ -32,12 +37,6 @@ export interface InfoPanel {
   text?: string;
 }
 
-export interface Toast {
-  id: number;
-  text: string;
-  kind: StatusKind;
-}
-
 interface ChatState {
   activeSessionId: string | null;
   attach: AttachStatus;
@@ -45,13 +44,12 @@ interface ChatState {
   data: SessionData;
   detail: DetailLevel;
   loadingOlder: boolean;
-  models: any[] | null;
+  models: CatalogModel[] | null;
   configuredProviders: string[];
-  commands: any[];
+  commands: DaemonCommand[];
   side: SideTurn[];
   sideOpen: boolean;
   info: InfoPanel | null;
-  toasts: Toast[];
   /** Text a queue action wants put back into the composer. */
   composerInsert: { text: string; nonce: number } | null;
 }
@@ -69,7 +67,6 @@ export const useChat = create<ChatState>(() => ({
   side: [],
   sideOpen: false,
   info: null,
-  toasts: [],
   composerInsert: null,
 }));
 
@@ -77,25 +74,19 @@ const set = useChat.setState;
 const get = useChat.getState;
 
 let generationToken = 0;
-let toastId = 0;
 let pendingFrames: Frame[] = [];
 let snapshotBuffer: { id: string; head: any; chunks: Msg[][] } | null = null;
 let stateRefreshTimer: number | null = null;
 
 const patchData = (patch: (data: SessionData) => SessionData) => set((s) => ({ data: patch(s.data) }));
 
-export function toast(text: string, kind: StatusKind = "info"): void {
-  const id = ++toastId;
-  set((s) => ({ toasts: [...s.toasts, { id, text, kind }] }));
-  window.setTimeout(() => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })), kind === "error" ? 6000 : 2800);
-}
+export const toast = (text: string, kind: StatusKind = "info"): void => toastPanel[kind](text);
 
 /** A transcript status row (also used for command errors, like the TUI's `error_row`). */
 export function note(text: string, kind: StatusKind = "info"): void {
   patchData((d) => pushStatus(d, text, kind));
 }
 
-export const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 function sid(): string {
   const id = get().activeSessionId;
@@ -207,32 +198,38 @@ export function refreshState(): void {
 }
 
 export async function refreshCommands(): Promise<void> {
+  const token = generationToken;
+  let commands: DaemonCommand[] = [];
   try {
     const data = await wire.call({ type: "get_commands", activeSessionId: sid() });
-    set({ commands: Array.isArray(data?.commands) ? data.commands : [] });
+    commands = Array.isArray(data?.commands) ? data.commands : [];
   } catch {
-    set({ commands: [] });
+    /* no commands until the next refresh */
   }
+  if (token === generationToken) set({ commands });
 }
 
 export async function loadOlder(): Promise<void> {
   const { data, loadingOlder } = get();
   const before = data.historyBeforeEntryId;
   if (!before || loadingOlder) return;
+  const id = sid();
+  const token = generationToken;
   set({ loadingOlder: true });
   try {
     const page = await wire.call({
       type: "get_messages",
-      activeSessionId: sid(),
+      activeSessionId: id,
       page: { from: "end", before, limit: PAGE_LIMIT },
       capabilities: ATTACH_CAPABILITIES,
     });
+    if (token !== generationToken) return;
     const older: Msg[] = page?.messages ?? [];
     patchData((d) => ({ ...d, messages: [...older, ...d.messages], historyBeforeEntryId: page?.more ? (page.firstEntryId ?? null) : null }));
   } catch (error) {
-    note(errorText(error), "error");
+    if (token === generationToken) note(errorText(error), "error");
   } finally {
-    set({ loadingOlder: false });
+    if (token === generationToken) set({ loadingOlder: false });
   }
 }
 

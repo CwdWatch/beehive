@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Modal } from "./ui/Modal";
 import { Badge, ErrorLine, Spinner, Tabs, Toggle } from "./ui/bits";
-import { BackendUnavailable, rest, type GlobalModels, type Settings } from "./api";
+import { rest, type GlobalModels, type Settings } from "./api";
 import { useAsync } from "./useAsync";
 import { toast, errorText } from "./toasts";
 import { ROW_GROUPS, SETTINGS_TABS, rowValue, setPath, type SettingRow } from "./settingsSchema";
@@ -227,4 +227,3 @@ function AllowedModels() {
   );
 }
 
-export { BackendUnavailable };

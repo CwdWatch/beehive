@@ -1,8 +1,9 @@
 import { Fragment, memo, useEffect, useMemo, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { fmtDuration } from "../panels/ui/format";
 import { Markdown } from "./markdown";
 import { AgentMail } from "./AgentMail";
 import { Images, ToolCard, resultView } from "./tools";
-import { formatCount, inboxReadAfter, assistantText, formatDuration, counterpartName, parseSkillBlock, resultsById, textOfContent, type Block, type Msg, type SessionData } from "./model";
+import { formatCount, inboxReadAfter, assistantText, counterpartName, parseSkillBlock, resultsById, textOfContent, type Block, type Msg, type SessionData } from "./model";
 import { abortRetry, loadOlder, useChat, type DetailLevel } from "./store";
 
 // Only the newest messages are rendered at first; scrolling up reveals more, so opening a long session stays fast.
@@ -315,14 +316,14 @@ function Working({ data }: { data: SessionData }) {
           <span className="bh-pulse">↻</span>
           <span className="min-w-0 flex-1">
             Retry {retry.attempt}/{retry.maxAttempts}
-            {retry.backupModel ? ` on ${retry.backupModel}` : ""} in {formatDuration(Math.max(0, retry.delayMs - (Date.now() - retry.startedAt)))} — {retry.errorMessage}
+            {retry.backupModel ? ` on ${retry.backupModel}` : ""} in {fmtDuration(Math.max(0, retry.delayMs - (Date.now() - retry.startedAt)))} — {retry.errorMessage}
           </span>
           <button className="bh-btn" onClick={() => void abortRetry()}>Cancel retry</button>
         </div>
       ) : null}
       {data.state.isStreaming && !compaction?.active ? (
         <div className="flex items-center gap-2 font-mono text-[11px] text-dim" aria-live="polite">
-          <span className="bh-spin" /> Working{data.turnStartedAt ? ` · ${formatDuration(Date.now() - data.turnStartedAt)}` : ""}
+          <span className="bh-spin" /> Working{data.turnStartedAt ? ` · ${fmtDuration(Date.now() - data.turnStartedAt)}` : ""}
         </div>
       ) : null}
     </div>

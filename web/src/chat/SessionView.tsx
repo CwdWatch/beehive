@@ -10,17 +10,6 @@ import { attachSession, detachSession, handleFrame, reconnectSession, useChat } 
 
 export { SLASH_EVENT, type SlashDetail } from "./slash";
 
-function ToastStack() {
-  const toasts = useChat((s) => s.toasts);
-  return (
-    <div className="pointer-events-none fixed inset-x-0 top-12 z-50 flex flex-col items-center gap-2" aria-live="polite">
-      {toasts.map((t) => (
-        <div key={t.id} className={`bh-fade-in rounded border bg-surface px-2.5 py-1 text-[12px] shadow-lg ${t.kind === "error" ? "border-error/50 text-error" : t.kind === "warning" ? "border-warning/50 text-warning" : "border-line"}`}>{t.text}</div>
-      ))}
-    </div>
-  );
-}
-
 export function SessionView({ activeSessionId }: { activeSessionId: string }) {
   const attach = useChat((s) => s.attach);
   const error = useChat((s) => s.attachError);
@@ -64,7 +53,6 @@ export function SessionView({ activeSessionId }: { activeSessionId: string }) {
       <Composer key={activeSessionId} />
       <StatusBar />
       <InfoModal />
-      <ToastStack />
       {attach === "closed" ? <div className="bg-tool-error px-4 py-1 text-center text-xs text-error">This session is closed.</div> : null}
     </div>
   );
