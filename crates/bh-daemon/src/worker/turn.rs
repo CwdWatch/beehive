@@ -1266,26 +1266,8 @@ impl TurnRunner {
                         // The outcome row and the model-facing notice (when edits
                         // applied) persist like the `/refine` command's rows, fenced on
                         // the serviced session.
-                        let outcome_row =
-                            bh_core::session_engine::refine::create_refinement_outcome_message(
-                                &result,
-                            );
-                        if let Ok(value) = serde_json::to_value(
-                            bh_types::session::AgentMessage::Custom(outcome_row),
-                        ) {
-                            emit_refinement_row(&core, &events, &review_session_id, &value);
-                        }
-                        if result.applied_edits.iter().any(|edit| edit.applied) {
-                            let notice =
-                                bh_core::session_engine::refine::create_refinement_notice_message(
-                                    &result,
-                                    bh_core::session_engine::refine::RefinementSource::Auto,
-                                );
-                            if let Ok(value) = serde_json::to_value(
-                                bh_types::session::AgentMessage::Custom(notice),
-                            ) {
-                                emit_refinement_row(&core, &events, &review_session_id, &value);
-                            }
+                        for row in crate::worker::refinement_result_rows(&result) {
+                            emit_refinement_row(&core, &events, &review_session_id, &row);
                         }
                         emit_refinement_event_for_session(
                             &core,

@@ -620,26 +620,8 @@ impl Worker {
                 };
                 match refined {
                     Ok(Some(result)) => {
-                        let outcome_row =
-                            bh_core::session_engine::refine::create_refinement_outcome_message(
-                                &result,
-                            );
-                        if let Ok(value) = serde_json::to_value(
-                            bh_types::session::AgentMessage::Custom(outcome_row),
-                        ) {
-                            self.emit_custom_row(&value);
-                        }
-                        if result.applied_edits.iter().any(|edit| edit.applied) {
-                            let notice =
-                                bh_core::session_engine::refine::create_refinement_notice_message(
-                                    &result,
-                                    bh_core::session_engine::refine::RefinementSource::Auto,
-                                );
-                            if let Ok(value) = serde_json::to_value(
-                                bh_types::session::AgentMessage::Custom(notice),
-                            ) {
-                                self.emit_custom_row(&value);
-                            }
+                        for row in crate::worker::refinement_result_rows(&result) {
+                            self.emit_custom_row(&row);
                         }
                         crate::user_bash::emit_session_event_frame(
                             &self.core,

@@ -987,6 +987,27 @@ impl Worker {
     }
 }
 
+/// The durable custom rows a finished review leaves: the outcome row, plus the
+/// model-facing notice when any edit applied.
+pub(crate) fn refinement_result_rows(result: &bh_core::refinement::RefinementResult) -> Vec<Value> {
+    use bh_core::session_engine::refine::{
+        create_refinement_notice_message, create_refinement_outcome_message, RefinementSource,
+    };
+    let mut messages = vec![create_refinement_outcome_message(result)];
+    if result.applied_edits.iter().any(|edit| edit.applied) {
+        messages.push(create_refinement_notice_message(
+            result,
+            RefinementSource::Auto,
+        ));
+    }
+    messages
+        .into_iter()
+        .filter_map(|message| {
+            serde_json::to_value(bh_types::session::AgentMessage::Custom(message)).ok()
+        })
+        .collect()
+}
+
 /// The `refine_complete` wire event for one finished review.
 pub(crate) fn refine_complete_event(
     result: &bh_core::refinement::RefinementResult,
