@@ -1,9 +1,9 @@
 //! The model-turn runner: the streaming run over the built session agent,
 //! the retry/failover policy application, and the quota-park mid-run arm.
+use super::failover::FailoverState;
 use super::{
-    aborted_message, drop_trailing_assistant, json_round_trip, map_thinking_level,
-    retry_event_to_engine_event, AgentSessionEngine, EngineEvent, ProviderTarget, StopReason,
-    TurnAdmission, TurnOnce, TurnPrompt, TurnResult,
+    aborted_message, drop_trailing_assistant, retry_event_to_engine_event, AgentSessionEngine,
+    EngineEvent, StopReason, TurnAdmission, TurnOnce, TurnPrompt, TurnResult,
 };
 
 impl AgentSessionEngine {
@@ -18,12 +18,6 @@ impl AgentSessionEngine {
         aborted: &dyn Fn() -> bool,
         emit: &mut dyn FnMut(EngineEvent) -> bool,
     ) -> TurnResult {
-        #[derive(Clone)]
-        struct FailoverPrimary {
-            model: bh_types::ai::Model,
-            thinking_level: bh_agent::types::ThinkingLevel,
-            session_restored: bool,
-        }
         let model = match self.resolve_model() {
             Ok(model) => model,
             Err(error) => {
@@ -119,7 +113,7 @@ impl AgentSessionEngine {
             let guard = self.session.blocking_lock();
             guard.as_ref().cloned()
         };
-        let persistence = core.as_ref().map(|core| core.session.shared_persistence());
+        let failover = FailoverState::new(agent.clone(), core);
         // Retry/failover adoption telemetry (TS `auto_retry_start` counting):
         // retries increment `retry_count`, provider switches `failover_count`.
         // The semantic-edge recorder rides the same snapshot (TS
@@ -135,13 +129,6 @@ impl AgentSessionEngine {
                     .and_then(|engine| engine.session.semantic_edges()),
             )
         };
-        // The failover-captured primary target state (TS `_backupModel`):
-        // Session state restores at successful message_end; request auth
-        // stays on the backup until the active run settles.
-        let primary_state = std::sync::Arc::new(std::sync::Mutex::new(None::<FailoverPrimary>));
-        let pending_model_changes = std::sync::Arc::new(std::sync::Mutex::new(Vec::<
-            bh_types::session::ModelChangeEntry,
-        >::new()));
         // The quota-park seam (TS #2375): the retry chain consults the
         // engine at its give-up; a quota failure whose reset exceeds
         // the wait cap parks the session. The weak self keeps the
@@ -205,167 +192,18 @@ impl AgentSessionEngine {
                 None => assistant,
             }
         };
-        let restore_subscription = self.runtime.block_on(async {
-            // Awaited before tool execution. The agent loop has already
-            // captured its serving model, so restoring session state here
-            // does not redirect the remaining backup provider requests.
-            let primary_state = primary_state.clone();
-            let pending_model_changes = pending_model_changes.clone();
-            let agent_weak = std::sync::Arc::downgrade(&agent);
-            let core = core.clone();
-            let persistence = persistence.clone();
-            agent
-                .subscribe(move |event, _signal| {
-                    let primary_state = primary_state.clone();
-                    let pending_model_changes = pending_model_changes.clone();
-                    let agent_weak = agent_weak.clone();
-                    let core = core.clone();
-                    let persistence = persistence.clone();
-                    Box::pin(async move {
-                        let bh_agent::types::AgentEvent::MessageEnd {
-                            message:
-                                bh_agent::types::AgentMessage::Standard(
-                                    bh_agent::types::Message::Assistant(assistant),
-                                ),
-                        } = event
-                        else {
-                            return Ok(());
-                        };
-                        if matches!(
-                            assistant.stop_reason,
-                            StopReason::Error | StopReason::Aborted
-                        ) {
-                            return Ok(());
-                        }
-                        let primary = primary_state
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner)
-                            .clone();
-                        let Some(primary) = primary.filter(|primary| !primary.session_restored)
-                        else {
-                            return Ok(());
-                        };
-                        let Some(agent) = agent_weak.upgrade() else {
-                            return Ok(());
-                        };
-                        let model = json_round_trip(&primary.model)
-                            .ok_or_else(|| anyhow::anyhow!("model conversion failed"))?;
-                        agent
-                            .set_model_and_thinking_level(model, primary.thinking_level)
-                            .await;
-                        if let Some(core) = core {
-                            core.update_model_facts(&primary.model);
-                        }
-                        if let Some(persistence) = persistence {
-                            persistence
-                                .lock()
-                                .await
-                                .append_model_change(&primary.model.provider, &primary.model.id)?;
-                        }
-                        // The later run_once subscriber forwards this after the
-                        // assistant row and before tool execution, matching TS.
-                        pending_model_changes
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner)
-                            .push(bh_types::session::ModelChangeEntry {
-                                provider: primary.model.provider.clone(),
-                                model_id: primary.model.id.clone(),
-                            });
-                        if let Some(primary) = primary_state
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner)
-                            .as_mut()
-                        {
-                            primary.session_restored = true;
-                        }
-                        Ok(())
-                    })
-                })
-                .await
-        });
-        let restore_primary = || {
-            let emit_cell = &emit_cell;
-            let primary_state = primary_state.clone();
-            let agent = agent.clone();
-            let persistence = persistence.clone();
-            let core = core.clone();
-            let primary = primary_state
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .clone();
-            async move {
-                let Some(FailoverPrimary {
-                    model: primary_model,
-                    thinking_level,
-                    session_restored,
-                }) = primary
-                else {
-                    return Ok(None);
-                };
-                let agent_model = json_round_trip(&primary_model)
-                    .ok_or_else(|| anyhow::anyhow!("model conversion failed"))?;
-                {
-                    // The restore serializes with the other
-                    // slot writers (`set_model`, the failover
-                    // switch, the image-route apply/clear): the
-                    // lock makes the last writer leave the newest
-                    // target standing. The whole turn (this
-                    // closure included) runs on the blocking
-                    // pool — the worker parks the turn there
-                    // (`worker/turn.rs`) — so the slot write
-                    // below never touches an async executor
-                    // worker; only a concurrently reloading
-                    // session waits on this span.
-                    let _reload_serialized = self
-                        .reload_lock
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    // The armed-route install goes through the
-                    // fenced helper (no provider-slot lock held
-                    // across the route read).
-                    if !self.install_armed_route_target() {
-                        // The restored target carries the model and
-                        // the tier: the daemon's stream re-resolves
-                        // request auth per provider call, so the
-                        // slot's auth half is write-only here.
-                        let target = self.restored_primary_target(&primary_model);
-                        *self.provider_target.write().expect("provider target lock") = Some(target);
-                    }
-                }
-                agent.set_model(agent_model).await;
-                agent.set_thinking_level(thinking_level).await;
-                if let Some(core) = &core {
-                    core.update_model_facts(&primary_model);
-                }
-                if let Some(persistence) = persistence.filter(|_| !session_restored) {
-                    persistence
-                        .lock()
-                        .await
-                        .append_model_change(&primary_model.provider, &primary_model.id)?;
-                }
-                if !session_restored
-                    && !(emit_cell.borrow_mut())(EngineEvent::ModelChange(
-                        bh_types::session::ModelChangeEntry {
-                            provider: primary_model.provider.clone(),
-                            model_id: primary_model.id.clone(),
-                        },
-                    ))
-                {
-                    anyhow::bail!("Model restoration persistence was cancelled");
-                }
-                if let Some(primary) = primary_state
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .as_mut()
-                {
-                    primary.session_restored = true;
-                }
-                Ok(Some(format!(
-                    "{}/{}",
-                    primary_model.provider, primary_model.id
-                )))
-            }
+        let attempt_env = AttemptEnv {
+            agent: &agent,
+            prompt,
+            model: &model,
+            boundary_passed,
+            pending_model_changes: &failover.pending_model_changes,
+            aborted,
+            settle: &settle,
         };
+        let restore_subscription = self.runtime.block_on(failover.subscribe_primary_restore());
+        let (failover_ref, emit_ref) = (&failover, &emit_cell);
+        let restore_primary = move || failover_ref.restore_primary(self, emit_ref);
         let result = self.runtime.block_on(
             bh_core::session_engine::provider_failover::run_turn_with_provider_failover(
                 &policy,
@@ -377,105 +215,8 @@ impl AgentSessionEngine {
                     let mut emit = emit_cell.borrow_mut();
                     let first = first_attempt.get();
                     first_attempt.set(false);
-                    let agent = agent.clone();
-                    let prompt = prompt.clone();
-                    let model = model.clone();
-                    let pending_model_changes = pending_model_changes.clone();
-                    async move {
-                        // A retry re-issues the failed turn: the failed
-                        // assistant message leaves the loop context first
-                        // (TS `messages.slice(0, -1)`), then `continue`.
-                        if !first {
-                            drop_trailing_assistant(&agent).await;
-                        }
-                        let mut admit_prompt = first;
-                        loop {
-                            let assistant = match self
-                                .run_turn_once(
-                                    &agent,
-                                    &prompt,
-                                    admit_prompt,
-                                    boundary_passed,
-                                    &pending_model_changes,
-                                    aborted,
-                                    &mut **emit,
-                                )
-                                .await
-                            {
-                                Ok(TurnOnce::Message { assistant }) => *assistant,
-                                Ok(TurnOnce::None) => {
-                                    return Err(anyhow::anyhow!("No response produced."));
-                                }
-                                Ok(TurnOnce::Aborted) => return Ok(aborted_message(&model)),
-                                // The parked delivery was consumed by the
-                                // running turn: no attempt reply exists, and
-                                // the retry driver must pass the acceptance
-                                // through (the sentinel reaches
-                                // `TurnResult::Queued` below).
-                                Ok(TurnOnce::Queued) => {
-                                    return Err(anyhow::Error::new(super::QueuedDeliveryConsumed));
-                                }
-                                Err(error) => return Err(error),
-                            };
-                            if !self
-                                .threshold_yielded
-                                .swap(false, std::sync::atomic::Ordering::SeqCst)
-                            {
-                                return Ok(settle(assistant));
-                            }
-                            // Requested boundaries stay owned by run_turns; consuming one here
-                            // would lose its explicit stop and goal-continuation semantics.
-                            let core = self.session.lock().await.clone();
-                            let pending = match core {
-                                Some(core) => {
-                                    core.turn_boundary.compaction_scheduled().await
-                                        || core.turn_boundary.refine_pending().await
-                                }
-                                None => false,
-                            };
-                            if aborted() {
-                                return Ok(aborted_message(&model));
-                            }
-                            if pending
-                                || self
-                                    .config
-                                    .queued_steering_probe
-                                    .as_ref()
-                                    .is_some_and(|probe| probe())
-                            {
-                                return Ok(settle(assistant));
-                            }
-                            if aborted() {
-                                return Ok(aborted_message(&model));
-                            }
-                            // Keep the retry/failover episode alive across this artificial
-                            // yield. The engine owns a multi-thread runtime; the synchronous
-                            // compaction boundary may re-enter it without holding async locks.
-                            let outcome = tokio::task::block_in_place(|| {
-                                self.run_auto_compaction(&mut **emit)
-                            });
-                            self.threshold_checks_enabled.store(
-                                outcome.continues_threshold_checks(),
-                                std::sync::atomic::Ordering::SeqCst,
-                            );
-                            if outcome == crate::auto_compaction::AutoCompactionRun::Cancelled
-                                || aborted()
-                            {
-                                return Ok(aborted_message(&model));
-                            }
-                            if self
-                                .config
-                                .queued_steering_probe
-                                .as_ref()
-                                .is_some_and(|probe| probe())
-                            {
-                                return Ok(settle(assistant));
-                            }
-                            // Continue the tool run without dropping its successful assistant
-                            // or inserting another copy of the admitted user prompt.
-                            admit_prompt = false;
-                        }
-                    }
+                    let env = &attempt_env;
+                    async move { self.run_attempt(env, first, &mut **emit).await }
                 },
                 |event| {
                     let mut emit = emit_cell.borrow_mut();
@@ -527,88 +268,11 @@ impl AgentSessionEngine {
                     }
                 },
                 |next: &bh_types::ai::Model| {
-                    let emit_cell = &emit_cell;
-                    let agent = agent.clone();
-                    let persistence = persistence.clone();
-                    let core = core.clone();
-                    {
-                        let mut primary = primary_state
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner);
-                        // Capture the primary state once (TS `_backupModel`), restored when the
-                        // successful backup response arrives.
-                        if primary.is_none() {
-                            *primary = Some(FailoverPrimary {
-                                model: model.clone(),
-                                thinking_level: map_thinking_level(self.effective_thinking()),
-                                session_restored: false,
-                            });
-                        } else if let Some(primary) = primary.as_mut() {
-                            primary.session_restored = false;
-                        }
-                    }
+                    failover.capture_primary(self, &model);
                     let next = next.clone();
-                    async move {
-                        let agent_model = json_round_trip(&next)
-                            .ok_or_else(|| anyhow::anyhow!("model conversion failed"))?;
-                        // Clamp the level to the switched-to model (TS
-                        // `clampThinkingLevel`); the primary restores with
-                        // the primary.
-                        let clamped =
-                            bh_ai::models::clamp_thinking_level(&next, self.effective_thinking());
-                        // The stream's provider target follows the switch (the same slot
-                        // `set_model` swaps).
-                        {
-                            // The switch's install serializes with the
-                            // other slot writers (the restore path in
-                            // the sibling callback takes the same lock):
-                            // the turn runs on the blocking pool, so the
-                            // write never touches an async executor
-                            // worker.
-                            let _reload_serialized = self
-                                .reload_lock
-                                .lock()
-                                .unwrap_or_else(std::sync::PoisonError::into_inner);
-                            // A routed episode keeps serving the route's
-                            // target across the failover switch — through
-                            // the fenced install (the route lock covers
-                            // the clone and the slot write together).
-                            if !self.install_armed_route_target() {
-                                let mut target =
-                                    self.provider_target.write().expect("provider target lock");
-                                // The daemon's stream re-resolves
-                                // request auth per provider call: the
-                                // slot's auth half is write-only here.
-                                *target = Some(ProviderTarget {
-                                    service_tier: *self
-                                        .service_tier
-                                        .read()
-                                        .expect("service tier lock"),
-                                    api_key: None,
-                                    model: next.clone(),
-                                    headers: None,
-                                });
-                            }
-                        }
-                        agent.set_model(agent_model).await;
-                        agent.set_thinking_level(map_thinking_level(clamped)).await;
-                        if let Some(core) = &core {
-                            core.update_model_facts(&next);
-                        }
-                        if let Some(persistence) = persistence {
-                            let mut session = persistence.lock().await;
-                            session.append_model_change(&next.provider, &next.id)?;
-                        }
-                        if !(emit_cell.borrow_mut())(EngineEvent::ModelChange(
-                            bh_types::session::ModelChangeEntry {
-                                provider: next.provider.clone(),
-                                model_id: next.id.clone(),
-                            },
-                        )) {
-                            anyhow::bail!("Model switch persistence was cancelled");
-                        }
-                        Ok(())
-                    }
+                    let failover = &failover;
+                    let emit_cell = &emit_cell;
+                    async move { failover.switch_to(self, next, emit_cell).await }
                 },
                 &restore_primary,
                 park,
@@ -660,4 +324,125 @@ impl AgentSessionEngine {
             },
         }
     }
+
+    /// One provider attempt of the retry driver: run the turn once, and keep
+    /// running while a threshold-yielded run asks for compaction between tool
+    /// rounds.
+    async fn run_attempt(
+        &self,
+        env: &AttemptEnv<'_>,
+        first: bool,
+        emit: &mut dyn FnMut(EngineEvent) -> bool,
+    ) -> anyhow::Result<bh_agent::types::AssistantMessage> {
+        let AttemptEnv {
+            agent,
+            prompt,
+            model,
+            boundary_passed,
+            pending_model_changes,
+            aborted,
+            settle,
+        } = env;
+        // A retry re-issues the failed turn: the failed
+        // assistant message leaves the loop context first
+        // (TS `messages.slice(0, -1)`), then `continue`.
+        if !first {
+            drop_trailing_assistant(agent).await;
+        }
+        let mut admit_prompt = first;
+        loop {
+            let assistant = match self
+                .run_turn_once(
+                    agent,
+                    prompt,
+                    admit_prompt,
+                    boundary_passed,
+                    pending_model_changes,
+                    aborted,
+                    &mut *emit,
+                )
+                .await
+            {
+                Ok(TurnOnce::Message { assistant }) => *assistant,
+                Ok(TurnOnce::None) => {
+                    return Err(anyhow::anyhow!("No response produced."));
+                }
+                Ok(TurnOnce::Aborted) => return Ok(aborted_message(model)),
+                // The parked delivery was consumed by the
+                // running turn: no attempt reply exists, and
+                // the retry driver must pass the acceptance
+                // through (the sentinel reaches
+                // `TurnResult::Queued` below).
+                Ok(TurnOnce::Queued) => {
+                    return Err(anyhow::Error::new(super::QueuedDeliveryConsumed));
+                }
+                Err(error) => return Err(error),
+            };
+            if !self
+                .threshold_yielded
+                .swap(false, std::sync::atomic::Ordering::SeqCst)
+            {
+                return Ok(settle(assistant));
+            }
+            // Requested boundaries stay owned by run_turns; consuming one here
+            // would lose its explicit stop and goal-continuation semantics.
+            let core = self.session.lock().await.clone();
+            let pending = match core {
+                Some(core) => {
+                    core.turn_boundary.compaction_scheduled().await
+                        || core.turn_boundary.refine_pending().await
+                }
+                None => false,
+            };
+            if aborted() {
+                return Ok(aborted_message(model));
+            }
+            if pending
+                || self
+                    .config
+                    .queued_steering_probe
+                    .as_ref()
+                    .is_some_and(|probe| probe())
+            {
+                return Ok(settle(assistant));
+            }
+            if aborted() {
+                return Ok(aborted_message(model));
+            }
+            // Keep the retry/failover episode alive across this artificial
+            // yield. The engine owns a multi-thread runtime; the synchronous
+            // compaction boundary may re-enter it without holding async locks.
+            let outcome = tokio::task::block_in_place(|| self.run_auto_compaction(&mut *emit));
+            self.threshold_checks_enabled.store(
+                outcome.continues_threshold_checks(),
+                std::sync::atomic::Ordering::SeqCst,
+            );
+            if outcome == crate::auto_compaction::AutoCompactionRun::Cancelled || aborted() {
+                return Ok(aborted_message(model));
+            }
+            if self
+                .config
+                .queued_steering_probe
+                .as_ref()
+                .is_some_and(|probe| probe())
+            {
+                return Ok(settle(assistant));
+            }
+            // Continue the tool run without dropping its successful assistant
+            // or inserting another copy of the admitted user prompt.
+            admit_prompt = false;
+        }
+    }
+}
+
+/// What one provider attempt reads from its turn.
+struct AttemptEnv<'a> {
+    agent: &'a std::sync::Arc<bh_agent::agent::Agent>,
+    prompt: &'a TurnPrompt,
+    model: &'a bh_types::ai::Model,
+    boundary_passed: &'a std::sync::Arc<std::sync::atomic::AtomicBool>,
+    pending_model_changes:
+        &'a std::sync::Arc<std::sync::Mutex<Vec<bh_types::session::ModelChangeEntry>>>,
+    aborted: &'a dyn Fn() -> bool,
+    settle: &'a dyn Fn(bh_agent::types::AssistantMessage) -> bh_agent::types::AssistantMessage,
 }

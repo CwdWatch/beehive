@@ -11,6 +11,7 @@ use super::{
 };
 
 mod boundary;
+mod failover;
 mod model;
 mod quota;
 mod run_loop;
