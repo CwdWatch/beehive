@@ -39,6 +39,28 @@ impl ProviderHttpResponse {
     }
 }
 
+/// Why a [`ProviderHttp`] request failed before a response was obtained.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProviderHttpError {
+    /// The request exceeded its timeout.
+    Timeout,
+    /// The client could not be built or the request could not be sent.
+    Connect(String),
+    /// The response body could not be read.
+    Decode(String),
+}
+
+impl std::fmt::Display for ProviderHttpError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Timeout => f.write_str("the request timed out"),
+            Self::Connect(message) | Self::Decode(message) => f.write_str(message),
+        }
+    }
+}
+
+impl std::error::Error for ProviderHttpError {}
+
 /// The transport the OAuth flows issue their requests through.
 pub trait ProviderHttp: Send + Sync {
     /// One request; the error string is the transport's failure.
@@ -46,7 +68,7 @@ pub trait ProviderHttp: Send + Sync {
         &self,
         request: ProviderHttpRequest,
         timeout_ms: u64,
-    ) -> Pin<Box<dyn Future<Output = Result<ProviderHttpResponse, String>> + Send + '_>>;
+    ) -> Pin<Box<dyn Future<Output = Result<ProviderHttpResponse, ProviderHttpError>> + Send + '_>>;
 }
 
 /// The production transport: one reqwest client per request.
@@ -70,7 +92,8 @@ impl ProviderHttp for ReqwestProviderHttp {
         &self,
         request: ProviderHttpRequest,
         timeout_ms: u64,
-    ) -> Pin<Box<dyn Future<Output = Result<ProviderHttpResponse, String>> + Send + '_>> {
+    ) -> Pin<Box<dyn Future<Output = Result<ProviderHttpResponse, ProviderHttpError>> + Send + '_>>
+    {
         Box::pin(async move {
             let method = match request.method {
                 ProviderHttpMethod::Get => reqwest::Method::GET,
@@ -88,7 +111,7 @@ impl ProviderHttp for ReqwestProviderHttp {
                     }
                 }))
                 .build()
-                .map_err(|error| error.to_string())?;
+                .map_err(|error| ProviderHttpError::Connect(error.to_string()))?;
             let mut request_builder = client.request(method, &request.url);
             for (name, value) in &request.headers {
                 request_builder = request_builder.header(name, value);
@@ -98,14 +121,47 @@ impl ProviderHttp for ReqwestProviderHttp {
             }
             let response = request_builder.send().await.map_err(|error| {
                 if error.is_timeout() {
-                    "the request timed out".to_string()
+                    ProviderHttpError::Timeout
                 } else {
-                    error.to_string()
+                    ProviderHttpError::Connect(error.to_string())
                 }
             })?;
             let status = response.status().as_u16();
-            let body = response.text().await.map_err(|error| error.to_string())?;
+            let body = response
+                .text()
+                .await
+                .map_err(|error| ProviderHttpError::Decode(error.to_string()))?;
             Ok(ProviderHttpResponse { status, body })
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_silent_server_is_classified_as_a_timeout() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        let accepted = tokio::spawn(async move { listener.accept().await });
+
+        let error = ReqwestProviderHttp::new()
+            .request(
+                ProviderHttpRequest {
+                    method: ProviderHttpMethod::Get,
+                    url,
+                    headers: Vec::new(),
+                    body: None,
+                    follow_redirects: true,
+                },
+                100,
+            )
+            .await
+            .unwrap_err();
+
+        assert_eq!(error, ProviderHttpError::Timeout);
+        assert_eq!(error.to_string(), "the request timed out");
+        accepted.abort();
     }
 }
