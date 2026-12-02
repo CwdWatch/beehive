@@ -292,7 +292,7 @@ pub struct AgentSessionEngine {
     cwd: std::sync::Arc<std::sync::RwLock<std::path::PathBuf>>,
     /// This session's RLM recursion depth (0 for top-level): gates the kernel `refine.*` host
     /// requests.
-    rlm_depth: std::sync::atomic::AtomicU32,
+    pub(crate) rlm_depth: std::sync::atomic::AtomicU32,
     /// Whether this session runs a factory state (its create carried a
     /// factory run tag): selects the child prompt's factory line.
     factory_child: std::sync::atomic::AtomicBool,
@@ -311,6 +311,11 @@ pub struct AgentSessionEngine {
     /// every model-turn attempt so retries keep serving it; cleared when the
     /// episode settles.
     pub(crate) image_route: std::sync::Mutex<Option<ImageRoute>>,
+    /// The router-plugin host process client, started on the first routed turn.
+    pub(crate) plugin_host: std::sync::OnceLock<bh_core::plugins::PluginHost>,
+    /// The model the router last chose: summarization between turns (`/compact`) runs on it,
+    /// since a router model cannot serve a request itself.
+    pub(crate) plugin_last_target: std::sync::Mutex<Option<Model>>,
     /// The provider-slot writers' fence (`set_model`, the build, the
     /// failover switch and restore, the image-route apply/clear): the
     /// last writer leaves the newest target standing.

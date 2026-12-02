@@ -71,6 +71,7 @@ pub(crate) mod peer_client;
 pub(crate) mod peer_tickets;
 pub(crate) mod persistent_shells;
 pub mod platform;
+pub(crate) mod plugin_route;
 pub mod prompt_admission;
 pub mod protocol;
 mod provider_block_redaction;

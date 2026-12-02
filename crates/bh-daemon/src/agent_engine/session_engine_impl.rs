@@ -966,6 +966,7 @@ impl SessionEngine for AgentSessionEngine {
             }
             (*slot).clone_from(&cwd);
         }
+        bh_core::plugins::register_project_dir(&cwd);
         if self
             .autonomous_driver_default
             .load(std::sync::atomic::Ordering::Relaxed)
@@ -1660,7 +1661,18 @@ impl SessionEngine for AgentSessionEngine {
             }
             TurnPrompt::Injected { message, .. } => Self::custom_message_carries_images(message),
         };
-        if let Err(refusal) = self.arm_image_turn_route(carries_images) {
+        let prompt_chars = match &turn_prompt {
+            TurnPrompt::User { text, .. } => text.len(),
+            TurnPrompt::Injected { .. } => 0,
+        };
+        // A router-plugin session model decides its own target (images included); otherwise
+        // image routing applies.
+        let armed = match self.arm_plugin_turn_route(carries_images, prompt_chars) {
+            Ok(true) => Ok(()),
+            Ok(false) => self.arm_image_turn_route(carries_images),
+            Err(error) => Err(error),
+        };
+        if let Err(refusal) = armed {
             emit(EngineEvent::Done(Err(refusal)));
             return;
         }

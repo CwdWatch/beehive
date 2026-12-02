@@ -368,9 +368,27 @@ impl AgentSessionEngine {
             .expect("provider target lock")
             .clone()
         {
-            return Ok(target.model);
+            return self.serving_model(target.model);
         }
-        self.resolve_model()
+        self.serving_model(self.resolve_model()?)
+    }
+
+    /// A router-plugin model never serves a request itself: idle summarization runs on the
+    /// model it last routed to.
+    fn serving_model(&self, model: Model) -> anyhow::Result<Model> {
+        if model.provider != bh_core::plugins::PLUGIN_PROVIDER {
+            return Ok(model);
+        }
+        self.plugin_last_target
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+            .ok_or_else(|| {
+                anyhow::anyhow!(
+                    "router model plugin/{} has not routed a turn yet, so it has no model to run this on",
+                    model.id
+                )
+            })
     }
 
     /// Report the capability of the live provider target using the same

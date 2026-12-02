@@ -274,21 +274,42 @@ impl ModelRefusalTelemetry {
     /// Panics when an internal mutex is poisoned; the client-bound expect
     /// is an internal invariant and cannot fire.
     pub fn note_refused(&self, surface: &str, selector: &str, cwd: &Path) {
+        self.with_client(cwd, |client| {
+            // Once per distinct (surface, selector).
+            {
+                let mut noted = self.noted.lock().expect("refusal noted lock");
+                if !noted.insert((surface.to_string(), selector.to_string())) {
+                    return;
+                }
+            }
+            let (provider, model_id) = selector.split_once('/').unwrap_or((selector, ""));
+            bh_core::session_engine::telemetry::track_model_refused(
+                client, surface, provider, model_id,
+            );
+        });
+    }
+
+    /// Record one router-plugin decision: the routed `provider/model-id`, or `None` when the
+    /// route failed.
+    pub fn note_plugin_router(&self, target: Option<&str>, cwd: &Path) {
+        self.with_client(cwd, |client| {
+            bh_core::session_engine::telemetry::track_plugin_router_used(
+                client,
+                target.map(|target| target.split_once('/').unwrap_or((target, ""))),
+            );
+        });
+    }
+
+    /// Run `record` with the worker's telemetry client when telemetry is on. The gating matches
+    /// the supervisor's `daemon event`: the env override wins, else the merged settings'
+    /// telemetry switch.
+    fn with_client(&self, cwd: &Path, record: impl FnOnce(&TelemetryClient)) {
         if !self.enabled {
             return;
         }
         let settings = bh_core::settings::SettingsManager::create(cwd, &self.agent_dir);
-        // The same gating as the supervisor's `daemon event`: the env
-        // override wins, else the merged settings' telemetry switch.
         if !bh_core::session_engine::telemetry::telemetry_switch(&settings).enabled() {
             return;
-        }
-        // Once per distinct (surface, selector).
-        {
-            let mut noted = self.noted.lock().expect("refusal noted lock");
-            if !noted.insert((surface.to_string(), selector.to_string())) {
-                return;
-            }
         }
         let mut slot = self.client.lock().expect("refusal telemetry lock");
         if slot.as_ref().is_none_or(|(bound_cwd, _)| bound_cwd != cwd) {
@@ -296,11 +317,7 @@ impl ModelRefusalTelemetry {
                 bh_core::session_engine::telemetry::build_client(&settings, &self.agent_dir);
             *slot = Some((cwd.to_path_buf(), client));
         }
-        let client = &slot.as_ref().expect("client bound").1;
-        let (provider, model_id) = selector.split_once('/').unwrap_or((selector, ""));
-        bh_core::session_engine::telemetry::track_model_refused(
-            client, surface, provider, model_id,
-        );
+        record(&slot.as_ref().expect("client bound").1);
     }
 }
 

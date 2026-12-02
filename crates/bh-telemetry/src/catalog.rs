@@ -901,6 +901,27 @@ const MODEL_REFUSED: EventRule = EventRule {
     ],
 };
 
+/// A router-model plugin served a turn (v1): the plugin decided the target. Categories only;
+/// never the plugin name, model ids or paths.
+const PLUGIN_ROUTER_USED: EventRule = EventRule {
+    name: "plugin router used",
+    since: 1,
+    properties: &[
+        (
+            "outcome",
+            required(enum_rule(&["routed", "failed"], "failed")),
+        ),
+        (
+            "provider_category",
+            optional(enum_rule(PROVIDER_CATEGORIES, "custom")),
+        ),
+        (
+            "model_category",
+            optional(enum_rule(MODEL_CATEGORIES, "custom")),
+        ),
+    ],
+};
+
 /// `session archived` (v1): the daemon `kill` path.
 const SESSION_ARCHIVED: EventRule = EventRule {
     name: "session archived",
@@ -1153,6 +1174,7 @@ pub fn catalog() -> Vec<&'static EventRule> {
         &STARTUP,
         &DAEMON_EVENT,
         &MODEL_REFUSED,
+        &PLUGIN_ROUTER_USED,
         &SESSION_ARCHIVED,
         &TUI_EXIT,
         &TUI_IPYTHON_BASH_RENDERED,

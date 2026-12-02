@@ -368,6 +368,11 @@ impl AgentSession {
             .await;
     }
 
+    /// The session's display name, when one was set.
+    pub async fn session_name(&self) -> Option<String> {
+        self.session.lock().await.get_session_name()
+    }
+
     /// Persisted entries (for UI resume and inspection).
     pub async fn entries(&self) -> Vec<FileEntry> {
         self.session

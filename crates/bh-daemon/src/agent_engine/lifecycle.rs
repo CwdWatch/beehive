@@ -63,6 +63,7 @@ impl AgentSessionEngine {
             bh_core::autonomous::ShellAutonomousDriver::new(config.cwd.clone()),
         )
             as std::sync::Arc<dyn bh_core::autonomous::AutonomousDriver>);
+        bh_core::plugins::register_project_dir(&config.cwd);
         let cwd = std::sync::Arc::new(std::sync::RwLock::new(config.cwd.clone()));
         // The ACP MCP store (auth storage construction is blocking, off the hot async paths).
         let agent_dir = config.agent_dir.clone();
@@ -164,6 +165,8 @@ impl AgentSessionEngine {
             request_auth_oauth: std::sync::Arc::new(bh_core::auth::ProviderOAuth::new()),
             request_auth_registry: std::sync::Mutex::new(None),
             image_route: std::sync::Mutex::new(None),
+            plugin_host: std::sync::OnceLock::new(),
+            plugin_last_target: std::sync::Mutex::new(None),
             reload_lock: std::sync::Mutex::new(()),
             own_summary: std::sync::Arc::new(std::sync::Mutex::new(None)),
             create_resources: std::sync::RwLock::default(),

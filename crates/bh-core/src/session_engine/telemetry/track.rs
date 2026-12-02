@@ -59,6 +59,24 @@ pub fn track_model_refused(
     client.track("model refused", properties);
 }
 
+/// Track one router-plugin decision (`plugin router used`, schema v1). `target` is the routed
+/// `provider/model-id` when the route succeeded; only its categories are sent.
+pub fn track_plugin_router_used(client: &TelemetryClient, target: Option<(&str, &str)>) {
+    let mut properties = base_properties("daemon");
+    properties.set(
+        "outcome",
+        Value::from(if target.is_some() { "routed" } else { "failed" }),
+    );
+    if let Some((provider, model_id)) = target {
+        properties.set(
+            "provider_category",
+            Value::from(provider_category(Some(provider))),
+        );
+        properties.set("model_category", Value::from(model_category(model_id)));
+    }
+    client.track("plugin router used", properties);
+}
+
 /// Track the boot descriptor-adoption pass's `daemon event` (schema v1, kind
 /// `worker_adoption`): the boot kind and per-outcome counts, never session payload.
 /// `skipped_idle` counts the dead descriptors the busy-evidence filter parked.

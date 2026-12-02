@@ -77,12 +77,10 @@ impl PluginHost {
         )
     }
 
+    /// A host with an explicit interpreter and extra environment (tests and embedders whose
+    /// Python is not the kernel venv's).
     #[must_use]
-    pub(crate) fn with_python(
-        python: PathBuf,
-        dirs: Vec<PathBuf>,
-        env: Vec<(String, String)>,
-    ) -> Self {
+    pub fn with_python(python: PathBuf, dirs: Vec<PathBuf>, env: Vec<(String, String)>) -> Self {
         Self {
             python,
             dirs,
