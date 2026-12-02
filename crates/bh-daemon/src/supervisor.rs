@@ -18,6 +18,7 @@ pub(crate) mod subscribers;
 mod wire_salvage;
 mod worker_launch;
 mod worker_lifecycle;
+mod worker_pumps;
 
 use launch_budget::WORKER_AUTH_FLOOR_MS;
 // Called only by the clients sibling module (its `use super::*` glob); unused on the lib target.
