@@ -80,10 +80,7 @@ impl AgentSession {
     /// What the plugins decide for this session now (the defaults without a policy source).
     #[must_use]
     pub fn plugin_policies(&self) -> std::sync::Arc<crate::plugins::SessionPolicies> {
-        self.policy
-            .get()
-            .map(|policy| policy.current())
-            .unwrap_or_default()
+        self.policy.get().map_or_default(|policy| policy.current())
     }
 
     /// The session switched models: the plugin policies see the new one.
