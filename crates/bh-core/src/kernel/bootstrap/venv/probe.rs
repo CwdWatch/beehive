@@ -92,7 +92,7 @@ pub(super) fn installed_runtime_identity(python: &Path, venv: &Path) -> String {
         }
         Err(error) => hasher.update(format!("py-error:{}:{error}", python.display()).as_bytes()),
     }
-    for package in ["rlm", "dill"] {
+    for package in ["rlm", "beehive_plugin", "dill"] {
         match installed_package_dir(venv, package) {
             Some(dir) => match hash_python_tree(&dir) {
                 Ok(hash) => hasher.update(format!("{package}:{hash}").as_bytes()),

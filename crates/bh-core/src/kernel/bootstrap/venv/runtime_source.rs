@@ -65,6 +65,10 @@ pub(in crate::kernel::bootstrap) fn hash_runtime_source(
     let rlm_dir = source_dir.join("src").join("rlm");
     let mut files = vec![source_dir.join("pyproject.toml")];
     collect_python_files(&rlm_dir, &mut files)?;
+    let plugin_dir = source_dir.join("src").join("beehive_plugin");
+    if plugin_dir.is_dir() {
+        collect_python_files(&plugin_dir, &mut files)?;
+    }
     collect_package_data_files(&rlm_dir.join("machines"), &mut files)?;
     files.sort();
     let mut hasher = sha2::Sha256::new();

@@ -225,7 +225,8 @@ impl ModelRegistry {
     }
 
     pub fn has_configured_auth(&self, model: &Model) -> bool {
-        self.auth.has_auth(&model.provider)
+        model.provider == crate::plugins::PLUGIN_PROVIDER
+            || self.auth.has_auth(&model.provider)
             || self.has_configured_provider_request_auth(&model.provider)
     }
 
@@ -313,6 +314,15 @@ impl ModelRegistry {
         }
         let built_in = self.load_built_in_models(&result);
         self.models = Self::merge_custom_models(built_in, result.models);
+        let plugins = crate::plugins::router_models();
+        if !plugins.errors.is_empty() {
+            let errors = plugins.errors.join("\n");
+            self.load_error = Some(match self.load_error.take() {
+                Some(existing) => format!("{existing}\n{errors}"),
+                None => errors,
+            });
+        }
+        self.models.extend(plugins.models.iter().cloned());
         self.apply_subscription_model_adaptations();
     }
 
