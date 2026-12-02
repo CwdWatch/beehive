@@ -1,4 +1,3 @@
-import { useEffect } from "react";
 import { create } from "zustand";
 import { wire, type Frame } from "../wire";
 import { applyRosterUpdate, removedSubagentFiles, type RosterEntry } from "./roster";
@@ -54,10 +53,4 @@ export function retainRoster(): () => void {
     if (wire.status === "ready") void wire.request({ type: "roster_unsubscribe" }).catch(() => undefined);
     useRoster.setState({ roster: [], gone: [], ready: false });
   };
-}
-
-/** Hook form: subscribes while the calling component is mounted. */
-export function useRosterSubscription(): RosterState {
-  useEffect(() => retainRoster(), []);
-  return useRoster();
 }
