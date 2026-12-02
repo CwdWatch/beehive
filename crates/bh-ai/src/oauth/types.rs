@@ -4,6 +4,7 @@
 
 use std::future::Future;
 use std::pin::Pin;
+use std::time::Duration;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OAuthPrompt {
@@ -32,5 +33,29 @@ pub trait OAuthLoginUi: Send + Sync {
     /// checks it between poll steps and before network steps.
     fn is_cancelled(&self) -> bool {
         false
+    }
+}
+
+/// The error every flow returns when the user cancels the login.
+pub const LOGIN_CANCELLED: &str = "Login cancelled";
+
+/// How often a waiting flow re-checks [`OAuthLoginUi::is_cancelled`].
+pub(super) const CANCEL_POLL_INTERVAL: Duration = Duration::from_millis(250);
+
+/// The cooperative cancel flag ends the wait mid-sleep.
+pub(super) async fn cancel_aware_sleep(
+    ui: &dyn OAuthLoginUi,
+    total: Duration,
+) -> Result<(), String> {
+    let deadline = tokio::time::Instant::now() + total;
+    loop {
+        if ui.is_cancelled() {
+            return Err(LOGIN_CANCELLED.to_string());
+        }
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() {
+            return Ok(());
+        }
+        tokio::time::sleep(remaining.min(CANCEL_POLL_INTERVAL)).await;
     }
 }
