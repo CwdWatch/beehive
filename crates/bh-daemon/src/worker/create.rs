@@ -309,17 +309,7 @@ impl Worker {
                     rlm_depth.unwrap_or(0),
                 );
                 created.set_path(path.clone());
-                let acquired = {
-                    let path = path.clone();
-                    let agent_dir = self.config.agent_dir.clone();
-                    tokio::task::spawn_blocking(move || {
-                        crate::lease::acquire_runtime_session_lease(&path, &agent_dir)
-                    })
-                    .await
-                    .map_err(anyhow::Error::from)
-                    .and_then(|lease| lease)
-                };
-                match acquired {
+                match acquire_session_lease(path.clone(), self.config.agent_dir.clone()).await {
                     Ok(lease) => created.lease = Some(Arc::new(lease)),
                     Err(error) => return crate::hold_refusal::create_failure_response(&error),
                 }
@@ -347,17 +337,7 @@ impl Worker {
                 );
                 let path = session_dir.join(session_file_name(created.session_id()));
                 created.set_path(path.clone());
-                let acquired = {
-                    let path = path.clone();
-                    let agent_dir = self.config.agent_dir.clone();
-                    tokio::task::spawn_blocking(move || {
-                        crate::lease::acquire_runtime_session_lease(&path, &agent_dir)
-                    })
-                    .await
-                    .map_err(anyhow::Error::from)
-                    .and_then(|lease| lease)
-                };
-                match acquired {
+                match acquire_session_lease(path.clone(), self.config.agent_dir.clone()).await {
                     Ok(lease) => created.lease = Some(Arc::new(lease)),
                     Err(error) => return crate::hold_refusal::create_failure_response(&error),
                 }
@@ -847,3 +827,15 @@ fn append_creation_prefix(
 #[cfg(test)]
 #[path = "create_collapse_tests.rs"]
 mod create_collapse_tests;
+
+/// Take the runtime lease for a session file off the async runtime (the
+/// acquisition touches the filesystem).
+async fn acquire_session_lease(
+    path: std::path::PathBuf,
+    agent_dir: std::path::PathBuf,
+) -> anyhow::Result<crate::lease::SessionLease> {
+    tokio::task::spawn_blocking(move || {
+        crate::lease::acquire_runtime_session_lease(&path, &agent_dir)
+    })
+    .await?
+}
