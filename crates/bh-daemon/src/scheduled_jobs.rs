@@ -514,6 +514,15 @@ impl Worker {
         }
     }
 
+    /// [`Self::bind_store_artifact`] for the live session core.
+    pub(super) fn bind_current_store_artifact(&self) {
+        let core = self
+            .core
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        self.bind_store_artifact(&core);
+    }
+
     /// The killed close's cancel: the session's whole job set cancels by any of
     /// its three identities — durably, so the session's own heartbeats can
     /// never revive it.

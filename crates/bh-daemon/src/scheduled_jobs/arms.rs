@@ -20,13 +20,7 @@ impl Worker {
             .and_then(Value::as_bool)
             .unwrap_or(false);
         let selector = payload.get("activeSessionId").and_then(Value::as_str);
-        {
-            let core = self
-                .core
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            self.bind_store_artifact(&core);
-        }
+        self.bind_current_store_artifact();
         let jobs: Vec<Value> = self
             .scheduled
             .store()
@@ -95,13 +89,7 @@ impl Worker {
         }
         let active_session_id = crate::protocol::string_or_empty(payload.get("activeSessionId"));
         let job_id = crate::protocol::string_or_empty(payload.get("jobId"));
-        {
-            let core = self
-                .core
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            self.bind_store_artifact(&core);
-        }
+        self.bind_current_store_artifact();
         let is_edit = payload.get("action").and_then(Value::as_str) == Some("edit");
         let managed = if is_edit {
             crate::scheduling_catalog::parse_heartbeat_edit(payload.get("edit"))
@@ -207,13 +195,7 @@ impl Worker {
             return response;
         }
         let job_id = crate::protocol::string_or_empty(payload.get("jobId"));
-        {
-            let core = self
-                .core
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            self.bind_store_artifact(&core);
-        }
+        self.bind_current_store_artifact();
         match self
             .scheduled
             .store()
@@ -245,13 +227,7 @@ impl Worker {
             return response;
         }
         let active_session_id = crate::protocol::string_or_empty(payload.get("activeSessionId"));
-        {
-            let core = self
-                .core
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            self.bind_store_artifact(&core);
-        }
+        self.bind_current_store_artifact();
         let heartbeats: Vec<_> = self
             .scheduled
             .store()
@@ -332,13 +308,7 @@ impl Worker {
         let active_session_id = crate::protocol::string_or_empty(payload.get("activeSessionId"));
         let resume = payload.get("action").and_then(Value::as_str) == Some("resume");
         let now = crate::util::now_ms();
-        {
-            let core = self
-                .core
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            self.bind_store_artifact(&core);
-        }
+        self.bind_current_store_artifact();
         let outcome = match payload.get("action").and_then(Value::as_str) {
             Some("pause") => self
                 .scheduled
