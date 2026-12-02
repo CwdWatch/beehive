@@ -1,6 +1,7 @@
 //! Command specs and help formatting.
 
 use crate::config::APP_NAME;
+use crate::terminal_text::pad_end;
 
 #[derive(Debug, Clone)]
 pub struct CommandSpec {
@@ -499,15 +500,6 @@ pub fn is_help_command_request(path: &[&str]) -> bool {
 /// heuristic in `bh_types::slash_commands`).
 pub fn find_command_suggestion<'a>(input: &str, candidates: &[&'a str]) -> Option<&'a str> {
     bh_types::slash_commands::find_slash_command_suggestion(input, candidates)
-}
-
-fn pad_end(value: &str, width: usize) -> String {
-    let len = value.chars().count();
-    if len >= width {
-        value.to_string()
-    } else {
-        format!("{value}{}", " ".repeat(width - len))
-    }
 }
 
 /// The full `--help` output.

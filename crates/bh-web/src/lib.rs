@@ -41,6 +41,8 @@ pub struct WebOptions {
 pub(crate) struct AppState {
     pub(crate) options: WebOptions,
     pub(crate) scratch: PathBuf,
+    /// Serializes the read-modify-write REST handlers that share fixed temp files.
+    pub(crate) file_writes: tokio::sync::Mutex<()>,
 }
 
 /// The host plus the flows it is running, shared by the host-backed handlers.
@@ -53,7 +55,11 @@ pub(crate) struct HostState<H> {
 /// embedded assets.
 pub fn router<H: WebHost>(options: WebOptions, host: H) -> Router {
     let scratch = std::env::temp_dir().join(format!("beehive-web-{}", std::process::id()));
-    let state = Arc::new(AppState { options, scratch });
+    let state = Arc::new(AppState {
+        options,
+        scratch,
+        file_writes: tokio::sync::Mutex::default(),
+    });
     Router::new()
         .route("/ws", get(bridge::upgrade))
         .route("/api/info", get(api::info))

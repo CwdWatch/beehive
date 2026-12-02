@@ -1,11 +1,11 @@
 //! The incident timeline report.
 
+use crate::terminal_text::{dim, paint};
 use bh_types::incident::{
     collect_incident_events, collect_worker_pid_map, compute_incident_anomalies,
     format_incident_duration, IncidentCategory, IncidentEvent, IncidentLogEntry, IncidentSeverity,
 };
 use std::collections::HashMap;
-use std::io::IsTerminal as _;
 
 use super::time::format_incident_time;
 
@@ -32,25 +32,6 @@ fn colorize_severity(severity: IncidentSeverity, label: &str) -> String {
         IncidentSeverity::Warn => paint("33", label),
         IncidentSeverity::Info => paint("2", label),
     }
-}
-
-fn dim(text: &str) -> String {
-    paint("2", text)
-}
-
-/// The ANSI wrapper honoring chalk's enable rule (TTY + no `NO_COLOR`),
-/// with chalk's reset codes (bold/dim close with 22, colors with 39).
-fn paint(code: &str, text: &str) -> String {
-    if use_color() {
-        let reset = if code == "2" { "22" } else { "39" };
-        format!("\x1b[{code}m{text}\x1b[{reset}m")
-    } else {
-        text.to_string()
-    }
-}
-
-fn use_color() -> bool {
-    std::env::var_os("NO_COLOR").is_none() && std::io::stdout().is_terminal()
 }
 
 /// One aggregated timeline row: identical events collapse to a count

@@ -12,7 +12,8 @@ use bh_daemon::rlm_ledger::{RlmSpawnInput, RlmSpawnLedger};
 use serde_json::json;
 
 use crate::corpus::rows::SessionSpec;
-use crate::rng::{iso_from_millis, Rng};
+use crate::rng::Rng;
+use bh_daemon::util::iso_from_unix_ms;
 
 /// The subagent tree shape: fanout per level, total depth, and the row count
 /// of each child session file, plus whether to populate artifact partitions.
@@ -73,7 +74,7 @@ pub(crate) fn write_artifact_dir(
                 )
             })
             .collect::<Vec<_>>();
-        let at = iso_from_millis(1_700_000_000_000 + rng.below(10_000_000));
+        let at = iso_from_unix_ms(1_700_000_000_000 + rng.below(10_000_000));
         let state = HarnessState {
             schema: 1,
             entries: [(
@@ -140,8 +141,8 @@ pub(crate) fn write_artifact_dir(
                     "label": WORKER_NAMES[rng.below(WORKER_NAMES.len() as u64) as usize],
                     "prompt": "retired corpus heartbeat",
                     "schedule": { "kind": "interval", "expression": "every 30m", "intervalMs": 1_800_000 },
-                    "createdAt": iso_from_millis(1_700_000_000_000),
-                    "updatedAt": iso_from_millis(1_700_010_000_000),
+                    "createdAt": iso_from_unix_ms(1_700_000_000_000),
+                    "updatedAt": iso_from_unix_ms(1_700_010_000_000),
                     "runCount": 0,
                 }]
             })
