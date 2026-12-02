@@ -139,19 +139,18 @@ pub fn read_active_orphan_processes(
             continue;
         };
         let valid = record["version"] == 1
-            && record["pid"].as_i64().is_some_and(|p| p > 0)
             && record["ownerPid"].as_i64() == Some(owner_pid)
             && record["active"].is_boolean()
             && record["recordedAt"].is_string();
-        if valid {
-            latest.insert(record["pid"].as_i64().unwrap(), record);
+        if let Some(pid) = record["pid"].as_i64().filter(|&pid| valid && pid > 0) {
+            latest.insert(pid, record);
         }
     }
     let mut out: Vec<ActiveOrphanProcess> = latest
-        .into_values()
-        .filter(|record| record["active"].as_bool() == Some(true))
-        .map(|record| ActiveOrphanProcess {
-            pid: record["pid"].as_i64().unwrap() as i32,
+        .into_iter()
+        .filter(|(_, record)| record["active"].as_bool() == Some(true))
+        .map(|(pid, record)| ActiveOrphanProcess {
+            pid: pid as i32,
             kernel_pid: record["kernelPid"].as_i64().map(|p| p as i32),
             process_start_id: record["processStartId"].as_str().map(str::to_string),
         })
