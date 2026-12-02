@@ -15,6 +15,7 @@ mod sessions;
 mod signals_shutdown;
 pub(crate) mod subscribers;
 mod wire_salvage;
+mod worker_launch;
 mod worker_lifecycle;
 
 use launch_budget::WORKER_AUTH_FLOOR_MS;
