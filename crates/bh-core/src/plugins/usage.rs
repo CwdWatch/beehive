@@ -2,7 +2,7 @@
 //!
 //! - `anthropic`: Claude OAuth, `GET https://api.anthropic.com/api/oauth/usage` (the endpoint
 //!   Claude Code's `/usage` reads): `five_hour` and `seven_day` windows with `utilization`.
-//! - `openai-codex`: ChatGPT OAuth, `GET https://chatgpt.com/backend-api/wham/usage` (the
+//! - `openai-codex`: `ChatGPT` OAuth, `GET https://chatgpt.com/backend-api/wham/usage` (the
 //!   endpoint Codex CLI reads): `rate_limit` windows with `used_percent` and
 //!   `limit_window_seconds`.
 //!
@@ -35,7 +35,8 @@ pub struct PlanUsage {
 }
 
 type CacheKey = (PathBuf, String);
-static CACHE: Mutex<Option<HashMap<CacheKey, (Instant, Option<PlanUsage>)>>> = Mutex::new(None);
+type UsageCache = HashMap<CacheKey, (Instant, Option<PlanUsage>)>;
+static CACHE: Mutex<Option<UsageCache>> = Mutex::new(None);
 
 /// Fetches plan usage with the credentials stored in one agent directory.
 #[derive(Debug, Clone)]
@@ -90,15 +91,14 @@ impl PlanUsageSource {
     }
 }
 
-/// The refreshed OAuth access token (and the ChatGPT account id) of a stored login.
+/// The refreshed OAuth access token (and the `ChatGPT` account id) of a stored login.
 fn stored_login(
     agent_dir: &std::path::Path,
     provider: &str,
 ) -> Result<Option<(String, Option<String>)>, String> {
     let mut auth = AuthStorage::create(agent_dir);
-    let account_id = match auth.get_all().credential(provider) {
-        Some(AuthCredential::Oauth { account_id, .. }) => account_id,
-        _ => return Ok(None),
+    let Some(AuthCredential::Oauth { account_id, .. }) = auth.get_all().credential(provider) else {
+        return Ok(None);
     };
     let token = auth
         .get_stored_oauth_api_key(provider)

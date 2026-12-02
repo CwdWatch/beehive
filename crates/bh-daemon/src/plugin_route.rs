@@ -5,7 +5,8 @@
 //! included.
 
 use bh_core::plugins::{
-    resolve_route, PlanUsageSource, PluginHost, RouteSession, RouteTurn, PLUGIN_PROVIDER,
+    resolve_route, PlanUsageSource, PluginHost, RouteSession, RouteTurn, RouteTurnFacts,
+    PLUGIN_PROVIDER,
 };
 
 use crate::agent_engine::AgentSessionEngine;
@@ -70,13 +71,15 @@ impl AgentSessionEngine {
             &usage,
             router,
             &available,
-            self.route_session(),
-            RouteTurn {
-                estimated_input_tokens: self.context_tokens() + (prompt_chars as u64) / 4,
-                has_images: carries_images,
+            RouteTurnFacts {
+                session: self.route_session(),
+                turn: RouteTurn {
+                    estimated_input_tokens: self.context_tokens() + (prompt_chars as u64) / 4,
+                    has_images: carries_images,
+                },
+                thinking_level: self.effective_thinking(),
+                service_tier: *self.service_tier.read().expect("service tier lock"),
             },
-            self.effective_thinking(),
-            *self.service_tier.read().expect("service tier lock"),
         ))
     }
 

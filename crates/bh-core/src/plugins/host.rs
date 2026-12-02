@@ -123,6 +123,10 @@ impl PluginHost {
     ///
     /// The plugin raised, returned something that is not `provider/model-id`, timed out after
     /// [`ROUTE_TIMEOUT`], or the host process died.
+    ///
+    /// # Panics
+    ///
+    /// Never: the process slot is filled just before it is read.
     #[tracing::instrument(skip_all, fields(router = %request.model))]
     pub async fn route(
         &self,

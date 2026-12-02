@@ -46,8 +46,8 @@ struct ListedModel {
 type Fingerprint = Vec<(PathBuf, SystemTime, u64)>;
 
 static PROJECT_DIRS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
-static LISTINGS: Mutex<Option<HashMap<Vec<PathBuf>, (Fingerprint, Arc<PluginListing>)>>> =
-    Mutex::new(None);
+type ListingCache = HashMap<Vec<PathBuf>, (Fingerprint, Arc<PluginListing>)>;
+static LISTINGS: Mutex<Option<ListingCache>> = Mutex::new(None);
 
 /// Make a session's project plugins visible to every registry in this process.
 pub fn register_project_dir(cwd: &Path) {

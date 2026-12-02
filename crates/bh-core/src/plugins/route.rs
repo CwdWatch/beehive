@@ -9,6 +9,14 @@ use bh_types::ai::{
 use super::{PlanUsageSource, PluginHost, RouteRequest, RouteSession, RouteTurn};
 use crate::models::ResolvedImageModel;
 
+/// What the session knows about the turn being routed.
+pub struct RouteTurnFacts {
+    pub session: RouteSession,
+    pub turn: RouteTurn,
+    pub thinking_level: ModelThinkingLevel,
+    pub service_tier: Option<ServiceTier>,
+}
+
 /// The model that serves the turn `router` was asked to route.
 ///
 /// `available` are the selectable non-router models. The target's context window and max tokens
@@ -23,11 +31,14 @@ pub async fn resolve_route(
     usage: &PlanUsageSource,
     router: &Model,
     available: &[&Model],
-    session: RouteSession,
-    turn: RouteTurn,
-    thinking_level: ModelThinkingLevel,
-    service_tier: Option<ServiceTier>,
+    turn: RouteTurnFacts,
 ) -> Result<ResolvedImageModel, String> {
+    let RouteTurnFacts {
+        session,
+        turn,
+        thinking_level,
+        service_tier,
+    } = turn;
     let request = RouteRequest {
         model: router.id.clone(),
         session,

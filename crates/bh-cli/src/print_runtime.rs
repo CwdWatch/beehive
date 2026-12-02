@@ -1120,10 +1120,12 @@ fn route_with_plugin(
                     &usage,
                     router,
                     &available,
-                    session,
-                    turn,
-                    thinking_level,
-                    None,
+                    bh_core::plugins::RouteTurnFacts {
+                        session,
+                        turn,
+                        thinking_level,
+                        service_tier: None,
+                    },
                 ))
             })
             .join()
