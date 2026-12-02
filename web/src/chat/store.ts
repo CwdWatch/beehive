@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { wire, WireError, type Frame } from "../wire";
 import { hrefFor } from "../app/router";
 import { recordSessionAlias, resolveSessionId, setSessionRecoverer } from "../wire/sessionIds";
+import type { CatalogModel } from "./modelPicker";
 import { createSession } from "../panels/sessionActions";
 import { errorText, toast as toastPanel } from "../panels/toasts";
 import {
@@ -20,6 +21,9 @@ import {
 /** Capabilities the TUI sends on attach: slim payload, no image bytes, a windowed tail. */
 const ATTACH_CAPABILITIES = ["attach_snapshot", "event_sequence", "slim_attach", "elide_snapshot_images", "windowed_snapshot"];
 const PAGE_LIMIT = 100;
+
+/** A command the daemon lists for a session (`get_commands`); only skills are used by the composer. */
+export type DaemonCommand = { name: string; description?: string; source?: string; sourceInfo?: { scope?: string; source?: string } };
 
 export type AttachStatus = "idle" | "attaching" | "ready" | "failed" | "closed";
 /** Conversation detail, cycled by Ctrl+O: 0 overview, 1 thinking + diffs, 2 everything expanded. */
@@ -40,9 +44,9 @@ interface ChatState {
   data: SessionData;
   detail: DetailLevel;
   loadingOlder: boolean;
-  models: any[] | null;
+  models: CatalogModel[] | null;
   configuredProviders: string[];
-  commands: any[];
+  commands: DaemonCommand[];
   side: SideTurn[];
   sideOpen: boolean;
   info: InfoPanel | null;
@@ -195,7 +199,7 @@ export function refreshState(): void {
 
 export async function refreshCommands(): Promise<void> {
   const token = generationToken;
-  let commands: any[] = [];
+  let commands: DaemonCommand[] = [];
   try {
     const data = await wire.call({ type: "get_commands", activeSessionId: sid() });
     commands = Array.isArray(data?.commands) ? data.commands : [];
