@@ -1137,6 +1137,48 @@ impl AgentSessionEngine {
         self.config.cron_store.clone()
     }
 
+    /// Arm a durable one-shot cron job at `at_ms` whose prompt is `marker`, then
+    /// re-arm the scheduler so it gets a live timer (`drop_queued: false` keeps
+    /// the queued-fire withdrawal a no-op). `None` outside a daemon worker.
+    pub(super) async fn arm_one_shot_wake_job(
+        &self,
+        at_ms: u64,
+        source: &str,
+        label: &str,
+        marker: &str,
+    ) -> Option<String> {
+        let wiring = self.cron_wiring()?;
+        let binding = self.kernel_cron_binding()?;
+        let job = wiring
+            .store
+            .create(&bh_core::cron::store::CreateAgentCronJobInput {
+                active_session_id: binding.active_session_id.clone(),
+                session_id: binding.session_id.clone(),
+                session_file: binding.session_file.clone(),
+                cwd: binding.cwd.clone(),
+                source: Some(source.to_string()),
+                label: Some(label.to_string()),
+                prompt: marker.to_string(),
+                schedule_text: format!(
+                    "at {}",
+                    bh_core::session::manager::format_iso(at_ms as i64)
+                ),
+                now: Some(crate::util::now_ms()),
+                ..Default::default()
+            })
+            .ok()?;
+        if let Some(hook) = &wiring.mutation_hook {
+            hook(
+                bh_core::session_engine::host_requests::RlmHeartbeatMutation {
+                    job: job.clone(),
+                    drop_queued: false,
+                },
+            )
+            .await;
+        }
+        Some(job.id)
+    }
+
     /// The kernel cron binding: the live active session id plus the
     /// durable id + file from the header. `None` outside a daemon worker.
     pub(super) fn kernel_cron_binding(
