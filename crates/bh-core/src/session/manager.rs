@@ -42,9 +42,6 @@ mod repair;
 use repair::serialize_entry;
 pub use repair::{load_entries_from_file, repair_jsonl_damage};
 
-/// A persist observer; must not break session writes (panics are contained).
-pub type SessionPersistListener = Box<dyn Fn(&Path) + Send + Sync>;
-
 #[derive(Default)]
 pub struct NewSessionOptions {
     pub id: Option<String>,
@@ -72,7 +69,6 @@ pub struct SessionManager {
     leaf_id: Option<String>,
     /// Exact worker-owned rows replayed by the current prompt admission.
     admitted_user_rows: std::collections::VecDeque<String>,
-    persist_listeners: Vec<SessionPersistListener>,
     /// Told about each appended row that bills a model call.
     billed_row_sink: Option<super::billed_row::BilledRowSink>,
 }

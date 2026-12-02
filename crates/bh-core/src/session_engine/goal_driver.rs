@@ -2,6 +2,7 @@
 //! and continuation context, with persistence via `thread_goal_state`
 //! custom entries and the branch-seed/reload rules.
 
+use super::now_millis;
 use bh_types::session::CustomMessage;
 
 use crate::goals::{
@@ -67,12 +68,6 @@ pub struct GoalDriver {
     /// accounting ([`Self::billed_row_recorder`]); the next accounted turn
     /// charges them. In-memory only.
     billed_tokens: std::sync::Arc<std::sync::atomic::AtomicU64>,
-}
-
-fn now_millis() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or_default(|duration| duration.as_millis() as u64)
 }
 
 mod progress;
@@ -832,13 +827,6 @@ impl GoalDriver {
     #[must_use]
     pub fn owns_continuation_wakeup(&self) -> bool {
         self.state.status == GoalStatus::Active && self.state.objective.is_some()
-    }
-
-    #[must_use]
-    pub fn active_objective(&self) -> Option<String> {
-        (self.state.status == GoalStatus::Active)
-            .then(|| self.state.objective.clone())
-            .flatten()
     }
 }
 

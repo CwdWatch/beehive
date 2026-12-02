@@ -5,8 +5,6 @@ use serde::{Deserialize, Serialize};
 
 pub const GOAL_STATE_CUSTOM_TYPE: &str = "thread_goal_state";
 pub const GOAL_CONTEXT_CUSTOM_TYPE: &str = "goal_context";
-pub const GOAL_CONTEXT_PREVIEW_LABEL: &str = "Goal context";
-pub const GOAL_SKILL_NAME: &str = "goal";
 pub const MAX_THREAD_GOAL_OBJECTIVE_CHARS: usize = 4000;
 
 // The wire vocabulary lives in bh-types (shared with the attached surfaces).

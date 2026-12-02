@@ -3,6 +3,7 @@
 use super::*;
 use crate::session::manager::SessionManager;
 use bh_agent::types::UserMessage;
+use bh_types::session::FileEntry;
 use serde_json::Value;
 
 #[test]
@@ -62,13 +63,6 @@ fn persisted_digest_round_trips() {
             .and_then(serde_json::Value::as_str),
         Some("fingerprint-1")
     );
-    let message = digest_session_message(&entries[1]).expect("digest entry");
-    let SessionAgentMessage::Custom(custom) = &message else {
-        panic!("expected custom message");
-    };
-    assert_eq!(custom.custom_type, "harness_digest");
-    assert!(!custom.display);
-    assert!(matches!(custom.content, bh_types::ai::UserContent::Text(_)));
     let loop_row = harness_digest_prompt_row("digest body", 0, "fingerprint-1");
     let AgentMessage::Custom(custom) = &loop_row else {
         panic!("expected custom row");
@@ -125,11 +119,6 @@ fn persisted_digest_round_trips() {
         ))
     );
     assert_eq!(latest_context_digest_details(&[]), None);
-    let typed = latest_typed_digest_details(&[message]);
-    assert_eq!(
-        typed.map(|details| (details.digest, details.state_fingerprint)),
-        Some(("digest body".to_string(), Some("fingerprint-1".to_string())))
-    );
 }
 
 #[test]

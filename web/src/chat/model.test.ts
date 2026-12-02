@@ -42,6 +42,12 @@ describe("applySessionEvent", () => {
   });
 });
 
+describe("fromSnapshot", () => {
+  it("keeps only entries that are messages", () => {
+    expect(fromSnapshot({ messages: [null, { role: "user", content: "hi" }, 3, {}] }).messages).toEqual([{ role: "user", content: "hi" }]);
+  });
+});
+
 describe("sequenceVerdict", () => {
   it("drops replays and accepts skipped numbers without re-attaching", () => {
     expect(sequenceVerdict(5, 5)).toBe("replay");

@@ -972,7 +972,6 @@ fn restore_persisted_adopts_the_state_without_rewriting_it() {
     assert_eq!(driver.state().continuations_used, 2);
     assert_eq!(driver.no_progress_streak(), 2);
     assert!(driver.owns_continuation_wakeup());
-    assert_eq!(driver.active_objective().as_deref(), Some("ship the port"));
     let limited = GoalDriver::restore_persisted(GoalState {
         active: false,
         status: GoalStatus::BudgetLimited,
@@ -983,7 +982,6 @@ fn restore_persisted_adopts_the_state_without_rewriting_it() {
         ..empty_goal_state()
     });
     assert!(!limited.owns_continuation_wakeup());
-    assert!(limited.active_objective().is_none());
     let mut session = persisted_session();
     let mut driver = GoalDriver::restore_persisted(GoalState {
         active: true,

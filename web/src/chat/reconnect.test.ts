@@ -8,6 +8,7 @@ vi.stubGlobal("location", { host: "test", protocol: "http:", hash: "" });
 vi.stubGlobal("history", { replaceState: vi.fn() });
 
 let known = new Set<string>();
+let releaseOlder: (() => void) | null = null;
 const received: any[] = [];
 class FakeSocket {
   static OPEN = 1;
@@ -30,7 +31,14 @@ class FakeSocket {
       return ok({ activeSessionId: "new-id" });
     }
     if (id_ && !known.has(id_)) return this.reply({ type: "response", id, success: false, error: `Unknown active session: ${id_}` });
-    if (command.type === "attach") return ok({ snapshot: { state: { sessionFile: "/s/a.jsonl", cwd: "/work" }, messages: [] }, activeSessionId: id_ });
+    if (command.type === "attach") {
+      const history = id_ === "paged-id" ? { historyBeforeEntryId: "e1", messages: [{ role: "user", content: "new" }] } : { messages: [] };
+      return ok({ snapshot: { state: { sessionFile: "/s/a.jsonl", cwd: "/work" }, ...history }, activeSessionId: id_ });
+    }
+    if (command.type === "get_messages") {
+      releaseOlder = () => ok({ messages: [{ role: "user", content: "old" }], more: false });
+      return;
+    }
     return ok({});
   }
 }
@@ -38,7 +46,7 @@ vi.stubGlobal("WebSocket", FakeSocket);
 
 import { wire } from "../wire";
 import { resolveSessionId } from "../wire/sessionIds";
-import { attachSession, useChat } from "./store";
+import { attachSession, loadOlder, reconnectSession, useChat } from "./store";
 
 const creates = () => received.filter((c) => c.type === "create").map((c) => c.sessionPath);
 
@@ -91,5 +99,39 @@ describe("a daemon restart", () => {
     known = new Set();
     await expect(wire.call({ type: "kill", activeSessionId: "other-id" })).rejects.toThrow(/Unknown active session/);
     expect(creates()).toEqual([]);
+  });
+});
+
+describe("the wire and chat store under races", () => {
+  it("keeps delivering frames to every subscriber when one throws", () => {
+    const seen: string[] = [];
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const offs = [wire.onFrame(() => { throw new Error("boom"); }), wire.onFrame((f) => seen.push(f.type))];
+    (wire as any).socket.reply({ type: "heartbeats_changed" });
+    offs.forEach((off) => off());
+    expect(seen).toEqual(["heartbeats_changed"]);
+  });
+
+  it("keeps the transcript on screen while it re-attaches after a reconnect", async () => {
+    known = new Set(["paged-id"]);
+    await attachSession("paged-id");
+    const before = useChat.getState().data.messages;
+    const pending = reconnectSession("paged-id");
+    expect(useChat.getState()).toMatchObject({ attach: "ready" });
+    expect(useChat.getState().data.messages).toBe(before);
+    await pending;
+    expect(useChat.getState()).toMatchObject({ attach: "ready", activeSessionId: "paged-id" });
+  });
+
+  it("drops older messages that arrive after the page switched sessions", async () => {
+    known = new Set(["paged-id", "other-id"]);
+    await attachSession("paged-id");
+    const loading = loadOlder();
+    await vi.waitFor(() => expect(releaseOlder).not.toBeNull());
+    await attachSession("other-id");
+    releaseOlder!();
+    await loading;
+    expect(useChat.getState().data.messages).toEqual([]);
+    expect(useChat.getState().loadingOlder).toBe(false);
   });
 });

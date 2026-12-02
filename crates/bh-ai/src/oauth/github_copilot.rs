@@ -7,6 +7,7 @@ use std::time::Duration;
 use url::Url;
 
 use super::provider_http::{ProviderHttp, ProviderHttpMethod, ProviderHttpRequest};
+use super::types::{cancel_aware_sleep, LOGIN_CANCELLED};
 use super::types::{OAuthLoginUi, OAuthPrompt};
 
 /// TS stores the id base64-encoded; the decoded value is the wire value.
@@ -32,8 +33,6 @@ const EXPIRY_SKEW_MS: i64 = 5 * 60 * 1000;
 const DEVICE_SCOPE: &str = "read:user";
 /// The cancel error the driving surface maps to the silent cancelled
 /// outcome.
-pub const LOGIN_CANCELLED: &str = "Login cancelled";
-const CANCEL_POLL_INTERVAL: Duration = Duration::from_millis(250);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CopilotCredentials {
@@ -456,21 +455,6 @@ async fn poll_for_github_access_token(
         return Err("Device flow timed out after one or more slow_down responses. This is often caused by clock drift in WSL or VM environments. Please sync or restart the VM clock and try again.".to_string());
     }
     Err("Device flow timed out".to_string())
-}
-
-/// The cooperative cancel flag ends the wait mid-sleep.
-async fn cancel_aware_sleep(ui: &dyn OAuthLoginUi, total: Duration) -> Result<(), String> {
-    let deadline = tokio::time::Instant::now() + total;
-    loop {
-        if ui.is_cancelled() {
-            return Err(LOGIN_CANCELLED.to_string());
-        }
-        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-        if remaining.is_zero() {
-            return Ok(());
-        }
-        tokio::time::sleep(remaining.min(CANCEL_POLL_INTERVAL)).await;
-    }
 }
 
 fn status_text(status: u16) -> &'static str {

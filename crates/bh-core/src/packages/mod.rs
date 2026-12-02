@@ -16,8 +16,8 @@ mod update;
 mod tests;
 
 pub use manager::{
-    BundledSkillsDir, ConfiguredPackage, PackageManager, PackageManagerOptions, PackageUpdate,
-    ProgressAction, ProgressEvent, ProgressEventKind, UserOrProject,
+    BundledSkillsDir, ConfiguredPackage, PackageManager, PackageManagerOptions, ProgressAction,
+    ProgressEvent, ProgressEventKind, UserOrProject,
 };
 pub use resolve::{
     DisabledBy, MetadataSource, MissingSourceAction, PathMetadata, ResolvedPaths, ResolvedResource,

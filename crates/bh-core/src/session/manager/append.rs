@@ -43,6 +43,22 @@ impl SessionManager {
         Ok(())
     }
 
+    /// Persist the entry just pushed to `file_entries` and index it as the new leaf. A failed
+    /// disk write keeps the row in the live index; the error is returned for logging.
+    fn index_pushed_entry_retained(&mut self, id: String) -> (String, Option<std::io::Error>) {
+        let index = self.file_entries.len() - 1;
+        let write_error = self.persist_entry(index).err();
+        let entry = self.file_entries[index].clone();
+        if let Some(window) = &mut self.window {
+            window.append_entry(entry.clone());
+        }
+        if let Some(id) = entry.id().map(str::to_string) {
+            self.by_id.insert(id.clone(), index);
+            self.leaf_id = Some(id);
+        }
+        (id, write_error)
+    }
+
     pub(crate) fn next_base(&self) -> EntryBase {
         EntryBase {
             id: Some(if self.window.is_some() {
@@ -120,17 +136,7 @@ impl SessionManager {
         let base = self.next_base();
         let id = base.id.clone().unwrap_or_default();
         self.file_entries.push(FileEntry::Message { message, base });
-        let index = self.file_entries.len() - 1;
-        let write_error = self.persist_entry(index).err();
-        let entry = self.file_entries[index].clone();
-        if let Some(window) = &mut self.window {
-            window.append_entry(entry.clone());
-        }
-        if let Some(id) = entry.id().map(str::to_string) {
-            self.by_id.insert(id.clone(), index);
-            self.leaf_id = Some(id);
-        }
-        (id, write_error)
+        self.index_pushed_entry_retained(id)
     }
 
     /// # Errors
@@ -287,17 +293,7 @@ impl SessionManager {
             },
             base,
         });
-        let index = self.file_entries.len() - 1;
-        let write_error = self.persist_entry(index).err();
-        let entry = self.file_entries[index].clone();
-        if let Some(window) = &mut self.window {
-            window.append_entry(entry.clone());
-        }
-        if let Some(id) = entry.id().map(str::to_string) {
-            self.by_id.insert(id.clone(), index);
-            self.leaf_id = Some(id);
-        }
-        (id, write_error)
+        self.index_pushed_entry_retained(id)
     }
 
     /// Append a custom message entry (compaction/refine notices, prompts).
@@ -350,17 +346,7 @@ impl SessionManager {
             },
             base,
         });
-        let index = self.file_entries.len() - 1;
-        let write_error = self.persist_entry(index).err();
-        let entry = self.file_entries[index].clone();
-        if let Some(window) = &mut self.window {
-            window.append_entry(entry.clone());
-        }
-        if let Some(id) = entry.id().map(str::to_string) {
-            self.by_id.insert(id.clone(), index);
-            self.leaf_id = Some(id);
-        }
-        (id, write_error)
+        self.index_pushed_entry_retained(id)
     }
 
     /// Fold child usage into the target assistant and record the attribution

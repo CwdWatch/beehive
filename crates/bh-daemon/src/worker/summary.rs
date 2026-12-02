@@ -206,8 +206,8 @@ impl Worker {
     }
 
     /// Sequence and broadcast one `session_event` for the queue projection.
-    pub(crate) fn emit_action_update(&self, snapshot: &SessionActionSnapshot) -> Result<()> {
-        emit_action_update_raw(&self.core, &self.events, snapshot)
+    pub(crate) fn emit_action_update(&self, snapshot: &SessionActionSnapshot) {
+        emit_action_update_raw(&self.core, &self.events, snapshot);
     }
 
     pub(crate) fn emit_session_closed(
@@ -244,10 +244,7 @@ impl Worker {
 /// concurrent worker commands) lands inside the caller's own lock scope.
 /// The persist error is display-row policy shared by every caller: the
 /// row is advisory, so the failure is swallowed, never the caller's.
-pub(crate) fn persist_custom_row(
-    core: &mut std::sync::MutexGuard<'_, SessionCore>,
-    message: &Value,
-) {
+pub(crate) fn persist_custom_row(core: &mut SessionCore, message: &Value) {
     if let Some(store) = core.store.as_mut() {
         let _ = store.persist_entry(
             "custom_message",
@@ -288,22 +285,7 @@ pub(crate) fn emit_worker_event_with(
 
 /// Sequence and enqueue an event while its caller still owns the session store lock.
 pub(crate) fn emit_worker_event_locked(core: &mut SessionCore, events: &EventPump, event: Value) {
-    let sequence = core.last_event_sequence + 1;
-    core.last_event_sequence = sequence;
-    let meta = create_daemon_event_meta(
-        &core.active_session_id,
-        sequence,
-        None,
-        Some(&core.generation),
-    );
-    let active_session_id = core.active_session_id.clone();
-    let outbound = DaemonOutbound::SessionEvent {
-        active_session_id,
-        event,
-        meta: Some(meta),
-        rest: Map::default(),
-    };
-    let payload = serde_json::to_vec(&outbound).unwrap_or_default();
+    let payload = core.session_event_payload(event);
     events.send(OutboundFrame::session_event(payload));
 }
 
@@ -698,20 +680,19 @@ pub(crate) fn emit_action_update_raw(
     core: &Arc<std::sync::Mutex<SessionCore>>,
     events: &Arc<EventPump>,
     snapshot: &SessionActionSnapshot,
-) -> Result<()> {
+) {
     let mut core_guard = core.lock().unwrap();
     // TS `_emitQueueUpdate`: an unchanged projection stays silent (an
     // empty queue before and after a turn is not an update).
     if core_guard.last_action_snapshot.as_ref() == Some(snapshot) {
-        return Ok(());
+        return;
     }
     // The send stays under the guard: broadcast ORDER must follow the
     // projection order (a release before the send lets a concurrent
     // emission overtake this one and suppress the corrective update).
-    let payload = build_action_snapshot_payload_locked(&mut core_guard, snapshot)?;
+    let payload = build_action_snapshot_payload_locked(&mut core_guard, snapshot);
     events.send(OutboundFrame::session_event(payload));
     drop(core_guard);
-    Ok(())
 }
 
 /// The queue projection recomputed and broadcast under ONE lock: the
@@ -721,36 +702,21 @@ pub(crate) fn emit_action_update_raw(
 pub(crate) fn emit_action_update_fresh(
     core: &Arc<std::sync::Mutex<SessionCore>>,
     events: &Arc<EventPump>,
-) -> Result<()> {
+) {
     let mut core_guard = core.lock().unwrap();
     let snapshot = Worker::snapshot_locked(&core_guard);
     if core_guard.last_action_snapshot.as_ref() == Some(&snapshot) {
-        return Ok(());
+        return;
     }
-    let payload = build_action_snapshot_payload_locked(&mut core_guard, &snapshot)?;
+    let payload = build_action_snapshot_payload_locked(&mut core_guard, &snapshot);
     events.send(OutboundFrame::session_event(payload));
     drop(core_guard);
-    Ok(())
 }
 
 fn build_action_snapshot_payload_locked(
     core: &mut SessionCore,
     snapshot: &SessionActionSnapshot,
-) -> Result<Vec<u8>> {
+) -> Vec<u8> {
     core.last_action_snapshot = Some(snapshot.clone());
-    let sequence = core.last_event_sequence + 1;
-    core.last_event_sequence = sequence;
-    let meta = create_daemon_event_meta(
-        &core.active_session_id,
-        sequence,
-        None,
-        Some(&core.generation),
-    );
-    let outbound = DaemonOutbound::SessionEvent {
-        active_session_id: core.active_session_id.clone(),
-        event: json!({ "type": "session_action_update", "actions": snapshot }),
-        meta: Some(meta),
-        rest: Map::default(),
-    };
-    Ok(serde_json::to_vec(&outbound)?)
+    core.session_event_payload(json!({ "type": "session_action_update", "actions": snapshot }))
 }

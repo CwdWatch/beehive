@@ -6,6 +6,7 @@
 mod anthropic;
 mod anthropic_callback;
 mod callback;
+mod callback_http;
 mod github_copilot;
 mod openai_codex;
 mod pkce;
@@ -13,27 +14,22 @@ mod provider_http;
 mod types;
 mod xai;
 
-pub use anthropic::{
-    login_anthropic, refresh_anthropic_token, AnthropicCredentials,
-    LOGIN_CANCELLED as ANTHROPIC_LOGIN_CANCELLED,
-};
+pub use anthropic::{login_anthropic, refresh_anthropic_token, AnthropicCredentials};
 pub use callback::CodexCallbackServer;
 pub use github_copilot::{
     get_github_copilot_base_url, login_github_copilot, refresh_github_copilot_token,
-    CopilotCredentials, LOGIN_CANCELLED as COPILOT_LOGIN_CANCELLED,
+    CopilotCredentials,
 };
 pub use openai_codex::{
     login_openai_codex, refresh_openai_codex_token, CodexLoginUi, OAuthCredentials,
-    DEFAULT_ORIGINATOR, LOGIN_CANCELLED,
+    DEFAULT_ORIGINATOR,
 };
 pub use provider_http::{
     ProviderHttp, ProviderHttpMethod, ProviderHttpRequest, ProviderHttpResponse,
     ReqwestProviderHttp,
 };
-pub use types::{OAuthLoginUi, OAuthPrompt};
-pub use xai::{
-    login_xai, refresh_xai_token, XaiCredentials, LOGIN_CANCELLED as XAI_LOGIN_CANCELLED,
-};
+pub use types::{OAuthLoginUi, OAuthPrompt, LOGIN_CANCELLED};
+pub use xai::{login_xai, refresh_xai_token, XaiCredentials};
 
 use std::future::Future;
 use std::time::Duration;

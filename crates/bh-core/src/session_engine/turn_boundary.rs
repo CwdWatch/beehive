@@ -221,6 +221,35 @@ impl TurnBoundaryRequests {
         );
     }
 
+    /// Register a handler that serves while the requests object is alive: it
+    /// holds only a weak reference, so a finished session answers an error.
+    fn register_live<F, Fut>(
+        self: &Arc<Self>,
+        handlers: &mut HostRequestHandlers,
+        name: &str,
+        handler: F,
+    ) where
+        F: Fn(Arc<Self>, crate::kernel::shared::HostRequestPayload) -> Fut + Send + Sync + 'static,
+        Fut: std::future::Future<Output = anyhow::Result<Value>> + Send + 'static,
+    {
+        let requests = Arc::downgrade(self);
+        handlers.register(
+            name,
+            host_handler(move |payload| {
+                let requests = requests.upgrade();
+                let serve = requests.map(|requests| handler(requests, payload));
+                async move {
+                    match serve {
+                        Some(serve) => serve.await,
+                        None => Err(anyhow::anyhow!(
+                            "the session ended before the request could be served"
+                        )),
+                    }
+                }
+            }),
+        );
+    }
+
     /// Register `compact.status`/`compact.run`, gated by the compaction `agentCallable`
     /// setting; `create_session` passes the resolved keep-recent budget.
     pub fn register_compact_handlers(
@@ -228,51 +257,35 @@ impl TurnBoundaryRequests {
         handlers: &mut HostRequestHandlers,
         keep_recent_tokens: u64,
     ) {
-        let requests = Arc::downgrade(self);
-        handlers.register(
+        self.register_live(
+            handlers,
             "compact.status",
-            host_handler(move |_payload| {
-                let requests = requests.clone();
-                Box::pin(async move {
-                    let Some(requests) = requests.upgrade() else {
-                        return Err(anyhow::anyhow!(
-                            "the session ended before the request could be served"
-                        ));
-                    };
-                    let usage = match requests.bound() {
-                        Some(runtime) => {
-                            let entries = runtime.session.lock().await.retained_entries().to_vec();
-                            context_usage(&entries, runtime.context_window)
-                        }
-                        None => None,
-                    };
-                    let scheduled = requests.compaction_scheduled().await;
-                    let (tokens, window, percent) = match usage {
-                        Some(usage) => (
-                            usage.tokens.map_or(Value::Null, Value::from),
-                            Value::from(usage.context_window),
-                            usage.percent.map_or(Value::Null, Value::from),
-                        ),
-                        None => (Value::Null, Value::Null, Value::Null),
-                    };
-                    Ok(json!({
-                        "tokens": tokens,
-                        "context_window": window,
-                        "percent": percent,
-                        "scheduled": scheduled,
-                    }))
-                })
-            }),
+            move |requests, _payload| async move {
+                let usage = match requests.bound() {
+                    Some(runtime) => {
+                        let entries = runtime.session.lock().await.retained_entries().to_vec();
+                        context_usage(&entries, runtime.context_window)
+                    }
+                    None => None,
+                };
+                let scheduled = requests.compaction_scheduled().await;
+                let (tokens, window, percent) = match usage {
+                    Some(usage) => (
+                        usage.tokens.map_or(Value::Null, Value::from),
+                        Value::from(usage.context_window),
+                        usage.percent.map_or(Value::Null, Value::from),
+                    ),
+                    None => (Value::Null, Value::Null, Value::Null),
+                };
+                Ok(json!({
+                    "tokens": tokens,
+                    "context_window": window,
+                    "percent": percent,
+                    "scheduled": scheduled,
+                }))
+            },
         );
-        let requests = Arc::downgrade(self);
-        handlers.register(
-            "compact.run",
-            host_handler(move |payload| {
-                let requests = requests.clone();
-                Box::pin(async move {
-                    let Some(requests) = requests.upgrade() else {
-                        return Err(anyhow::anyhow!("the session ended before the request could be served"));
-                    };
+        self.register_live(handlers, "compact.run", move |requests, payload| async move {
                     let instructions = string_field(
                         &payload.data,
                         "instructions",
@@ -302,45 +315,27 @@ impl TurnBoundaryRequests {
                         "scheduled": true,
                         "note": "Compaction runs when the current turn ends; you resume automatically afterwards. Continue working normally.",
                     }))
-                })
-            }),
-        );
+        });
     }
 
     /// Register `refine.status`/`refine.run`, gated by the depth-0-with-
     /// local-harness-dir equivalent; `create_session` decides.
     pub fn register_refine_handlers(self: &Arc<Self>, handlers: &mut HostRequestHandlers) {
-        let requests = Arc::downgrade(self);
-        handlers.register(
+        self.register_live(
+            handlers,
             "refine.status",
-            host_handler(move |_payload| {
-                let requests = requests.clone();
-                Box::pin(async move {
-                    let Some(requests) = requests.upgrade() else {
-                        return Err(anyhow::anyhow!(
-                            "the session ended before the request could be served"
-                        ));
-                    };
-                    let pending = requests.refine_pending().await;
-                    let in_flight = requests
-                        .refinements_in_flight
-                        .get()
-                        .is_some_and(|in_flight| {
-                            in_flight.load(std::sync::atomic::Ordering::Acquire) > 0
-                        });
-                    Ok(json!({ "pending": pending, "in_flight": in_flight }))
-                })
-            }),
+            move |requests, _payload| async move {
+                let pending = requests.refine_pending().await;
+                let in_flight = requests
+                    .refinements_in_flight
+                    .get()
+                    .is_some_and(|in_flight| {
+                        in_flight.load(std::sync::atomic::Ordering::Acquire) > 0
+                    });
+                Ok(json!({ "pending": pending, "in_flight": in_flight }))
+            },
         );
-        let requests = Arc::downgrade(self);
-        handlers.register(
-            "refine.run",
-            host_handler(move |payload| {
-                let requests = requests.clone();
-                Box::pin(async move {
-                    let Some(requests) = requests.upgrade() else {
-                        return Err(anyhow::anyhow!("the session ended before the request could be served"));
-                    };
+        self.register_live(handlers, "refine.run", move |requests, payload| async move {
                     let instructions = string_field(
                         &payload.data,
                         "instructions",
@@ -387,9 +382,7 @@ impl TurnBoundaryRequests {
                         "scheduled": true,
                         "note": "Refinement runs when the current turn ends; applied edits are appended to your context as a refinement notice and you resume automatically. Continue working normally.",
                     }))
-                })
-            }),
-        );
+        });
     }
 }
 

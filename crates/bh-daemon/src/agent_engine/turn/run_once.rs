@@ -176,460 +176,57 @@ impl AgentSessionEngine {
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let _seat = TurnSeatGuard(std::sync::Arc::clone(&self.turn_seats));
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<EngineEvent>();
-        // Goal usage accounting at the message_end hook: each settled non-error
-        // assistant message records its token delta, from the engine mirror.
-        let goal_runtime = self.live_handles().map(|live| live.goal.clone());
-        let goal_budget_crossed = std::sync::Arc::clone(&self.goal_budget_crossed);
-        // The run-opening boundary frames are the worker's own for the
-        // item's first run; this subscription forwards them only once a
-        // boundary frame already passed.
-        let boundary_passed = std::sync::Arc::clone(boundary_passed);
-        // The parked gate: while the delivery waits on another run's
-        // lane, that run's events belong to its own seat — this
-        // subscription forwards and accounts nothing until the drain
-        // actually starts the parked rows (the gate re-opens then).
         let parked = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let subscription_parked = std::sync::Arc::clone(&parked);
-        // One provider block may steer this agent run toward a different approach. A second block
-        // settles normally instead of recursively generating another request.
-        let provider_block_recovery_queued =
-            std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let provider_block_recovery_agent = std::sync::Arc::downgrade(agent);
         let core = self.session.lock().await.clone();
-        let provider_block_plugins = core.and_then(|core| core.session.plugins().cloned());
-        let provider_block_model = self.session_model().ok();
-        let provider_block_actions =
-            std::sync::Arc::new(std::sync::Mutex::new(ProviderBlockActions::default()));
-        let subscription = {
-            let tx = tx.clone();
-            let pending_model_changes = pending_model_changes.clone();
-            let boundary_passed = std::sync::Arc::clone(&boundary_passed);
-            let autonomous_state = std::sync::Arc::clone(&self.autonomous);
-            let autonomous_driver = std::sync::Arc::clone(
+        let listener = std::sync::Arc::new(SeatListener {
+            tx: tx.clone(),
+            pending_model_changes: pending_model_changes.clone(),
+            // The run-opening boundary frames are the worker's own for the
+            // item's first run; this subscription forwards them only once a
+            // boundary frame already passed.
+            boundary_passed: std::sync::Arc::clone(boundary_passed),
+            autonomous_state: std::sync::Arc::clone(&self.autonomous),
+            autonomous_driver: std::sync::Arc::clone(
                 &*self
                     .autonomous_driver
                     .read()
                     .expect("autonomous driver lock"),
-            );
-            agent
-                .subscribe(move |event, _signal| {
-                    let tx = tx.clone();
-                    let pending_model_changes = pending_model_changes.clone();
-                    let boundary_passed = std::sync::Arc::clone(&boundary_passed);
-                    let autonomous_state = std::sync::Arc::clone(&autonomous_state);
-                    let autonomous_driver = std::sync::Arc::clone(&autonomous_driver);
-                    let goal_runtime = goal_runtime.clone();
-                    let goal_budget_crossed = goal_budget_crossed.clone();
-                    let parked = std::sync::Arc::clone(&subscription_parked);
-                    let provider_block_recovery_queued =
-                        std::sync::Arc::clone(&provider_block_recovery_queued);
-                    let provider_block_recovery_agent = provider_block_recovery_agent.clone();
-                    let provider_block_plugins = provider_block_plugins.clone();
-                    let provider_block_model = provider_block_model.clone();
-                    let provider_block_actions = std::sync::Arc::clone(&provider_block_actions);
-                    Box::pin(async move {
-                        use bh_agent::types::AgentEvent;
-                        if parked.load(std::sync::atomic::Ordering::SeqCst) {
-                            // The delivery parked on the running turn's
-                            // lane: its stream belongs to that turn's own
-                            // seat (this seat would duplicate rows and
-                            // double the usage accounting).
-                            return Ok(());
-                        }
-                        if let AgentEvent::MessageEnd {
-                            message:
-                                bh_agent::types::AgentMessage::Standard(
-                                    bh_agent::types::Message::Assistant(assistant),
-                                ),
-                        } = &event
-                        {
-                            if claim_provider_block_recovery(
-                                assistant,
-                                &provider_block_recovery_queued,
-                            ) {
-                                let actions = match (
-                                    &provider_block_plugins,
-                                    &provider_block_model,
-                                    provider_block_kind(assistant),
-                                ) {
-                                    (Some(plugins), Some(model), Some(kind)) => {
-                                        let facts = bh_core::plugins::ModelFacts {
-                                            provider: &model.provider,
-                                            id: &model.id,
-                                            context_window: model.context_window,
-                                            max_tokens: model.max_tokens,
-                                        };
-                                        ask_provider_block_actions(plugins, facts, kind).await
-                                    }
-                                    _ => ProviderBlockActions::default(),
-                                };
-                                *provider_block_actions
-                                    .lock()
-                                    .unwrap_or_else(std::sync::PoisonError::into_inner) =
-                                    actions.clone();
-                                if let Some(event) =
-                                    provider_block_route_event(actions.report_to, assistant)
-                                {
-                                    let _ = tx.send(event);
-                                }
-                                if let (Some(prompt), Some(agent)) =
-                                    (actions.prompt, provider_block_recovery_agent.upgrade())
-                                {
-                                    agent.follow_up(bh_agent::types::AgentMessage::Standard(
-                                        bh_agent::types::Message::User(
-                                            bh_agent::types::UserMessage {
-                                                content: bh_agent::types::UserContent::Text(prompt),
-                                                timestamp: bh_agent::now_ms(),
-                                            },
-                                        ),
-                                    ));
-                                }
-                            }
-                            if let Some(message) =
-                                json_round_trip::<_, bh_types::ai::AssistantMessage>(assistant)
-                            {
-                                let mut state = autonomous_state.lock().await;
-                                autonomous_driver.account_message(&mut state, &message);
-                                // Goal accounting: only turns neither errors
-                                // nor aborted spend the budget, only while
-                                // active.
-                                if let Some(handles) = goal_runtime.as_ref() {
-                                    if !matches!(
-                                        message.stop_reason,
-                                        bh_types::ai::StopReason::Error
-                                            | bh_types::ai::StopReason::Aborted
-                                    ) {
-                                        let mut driver = handles.driver.lock().await;
-                                        let mut session = handles.session.lock().await;
-                                // The timestamp is the double-counting guard identity (no
-                                // in-process ids).
-                                        let message_id = format!("a-{}", message.timestamp);
-                                        // A budget crossing moves the goal to
-                                        // `budget_limited` (the wrapper publishes
-                                        // the `goal_update`; the boundary mints
-                                        // the wrap-up steer); a failed persist
-                                        // only warns.
-                                        match driver
-                                            .record_assistant_usage(&mut session, &message_id, &message.usage)
-                                        {
-                                            Ok(
-                                                bh_core::session_engine::goal_driver::UsageOutcome::BudgetReached,
-                                            ) => {
-                                                goal_budget_crossed
-                                                    .store(true, std::sync::atomic::Ordering::SeqCst);
-                                            }
-                                            Ok(_) => {}
-                                            Err(error) => {
-                                                eprintln!(
-                                                    "bh-daemon: goal usage accounting persist failed: {error:#}"
-                                                );
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        match &event {
-                            AgentEvent::MessageStart {
-                                message: agent_message,
-                            } => {
-                                if matches!(
-                                    agent_message,
-                                    bh_agent::types::AgentMessage::Standard(
-                                        bh_agent::types::Message::Assistant(_)
-                                    )
-                                ) {
-                                    if let Some(value) = session_wire_value(agent_message) {
-                                        let _ = tx.send(EngineEvent::AssistantUpdate {
-                                            message: AssistantSnapshot::Wire(value),
-                                            stream_event: Some(json!({ "type": "start" })),
-                                        });
-                                    }
-                                }
-                            }
-                            AgentEvent::MessageUpdate {
-                                message: agent_message,
-                                assistant_message_event: stream_event,
-                            } => {
-                                if matches!(
-                                    agent_message.as_ref(),
-                                    bh_agent::types::AgentMessage::Standard(
-                                        bh_agent::types::Message::Assistant(_)
-                                    )
-                                ) {
-                                    let _ = tx.send(EngineEvent::AssistantUpdate {
-                                        message: AssistantSnapshot::Loop(std::sync::Arc::clone(
-                                            agent_message,
-                                        )),
-                                        stream_event: stream_event_value(stream_event),
-                                    });
-                                }
-                            }
-                            AgentEvent::MessageEnd {
-                                message: agent_message,
-                            } => {
-                                // Settled messages persist as entries and reach
-                                // clients: every assistant and tool-result
-                                // message.
-                                match agent_message {
-                                    bh_agent::types::AgentMessage::Standard(
-                                        bh_agent::types::Message::Assistant(_),
-                                    ) if !should_publish_provider_block_row(
-                                        agent_message,
-                                        &provider_block_actions
-                                            .lock()
-                                            .unwrap_or_else(std::sync::PoisonError::into_inner),
-                                    ) => {}
-                                    bh_agent::types::AgentMessage::Standard(
-                                        bh_agent::types::Message::Assistant(_)
-                                            | bh_agent::types::Message::ToolResult(_),
-                                    ) => {
-                                        if let Some(value) = session_wire_value(agent_message) {
-                                            let event = if matches!(
-                                                agent_message,
-                                                bh_agent::types::AgentMessage::Standard(
-                                                    bh_agent::types::Message::ToolResult(_)
-                                                )
-                                            ) {
-                                                EngineEvent::ToolResultMessage(value)
-                                            } else {
-                                                EngineEvent::AssistantMessage(value)
-                                            };
-                                            let _ = tx.send(event);
-                                            for change in pending_model_changes.lock()
-                                                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                                                .drain(..)
-                                            {
-                                                let _ = tx.send(EngineEvent::ModelChange(change));
-                                            }
-                                        }
-                                    }
-                                    // An in-run continuation's user row: the
-                                    // `boundary_passed` gate separates it from
-                                    // the admitted prompt's row, which the loop
-                                    // already emitted.
-                                    bh_agent::types::AgentMessage::Standard(
-                                        bh_agent::types::Message::User(_),
-                                    ) if boundary_passed
-                                        .load(std::sync::atomic::Ordering::SeqCst)
-                                        && should_publish_provider_block_row(
-                                            agent_message,
-                                            &provider_block_actions
-                                                .lock()
-                                                .unwrap_or_else(std::sync::PoisonError::into_inner),
-                                        ) =>
-                                    {
-                                        if let Some(value) = session_wire_value(agent_message) {
-                                            let _ = tx.send(EngineEvent::UserMessage(value));
-                                        }
-                                    }
-                                    _ => {}
-                                }
-                            }
-                            // The loop-boundary frames: the run-opening frames stay with the
-                            // worker's first run (the `boundary_passed` gate); `turn_end` carries
-                            // the terminal message plus tool results, `agent_end` the whole set.
-                            AgentEvent::TurnStart => {
-                                if boundary_passed.load(std::sync::atomic::Ordering::SeqCst) {
-                                    let _ = tx.send(EngineEvent::TurnStart);
-                                }
-                            }
-                            AgentEvent::AgentStart => {
-                                if boundary_passed.load(std::sync::atomic::Ordering::SeqCst) {
-                                    let _ = tx.send(EngineEvent::AgentStart);
-                                }
-                            }
-                            AgentEvent::AgentEnd { messages, aborted } => {
-                                let messages = messages
-                                    .iter()
-                                    .filter_map(session_wire_value)
-                                    .collect::<Vec<Value>>();
-                                boundary_passed.store(true, std::sync::atomic::Ordering::SeqCst);
-                                let _ = tx.send(EngineEvent::AgentEnd {
-                                    messages,
-                                    aborted: *aborted,
-                                });
-                            }
-                            AgentEvent::TurnEnd {
-                                message,
-                                tool_results,
-                            } => {
-                                if let Some(message) = session_wire_value(message) {
-                                    let tool_results = tool_results
-                                        .iter()
-                                        .filter_map(|result| {
-                                            session_wire_value(&bh_agent::types::AgentMessage::from(
-                                                result.clone(),
-                                            ))
-                                        })
-                                        .collect::<Vec<Value>>();
-                                    boundary_passed
-                                        .store(true, std::sync::atomic::Ordering::SeqCst);
-                                    let _ = tx.send(EngineEvent::TurnEnd {
-                                        message,
-                                        tool_results,
-                                    });
-                                }
-                            }
-                            AgentEvent::ToolExecutionStart {
-                                tool_call_id,
-                                tool_name,
-                                args,
-                            } => {
-                                let _ = tx.send(EngineEvent::ToolExecutionStart {
-                                    tool_call_id: tool_call_id.clone(),
-                                    tool_name: tool_name.clone(),
-                                    args: args.clone(),
-                                });
-                            }
-                            AgentEvent::ToolExecutionProgress { .. } => {}
-                            AgentEvent::ToolExecutionUpdate {
-                                tool_call_id,
-                                partial_result,
-                                ..
-                            } => {
-                                let _ = tx.send(EngineEvent::ToolExecutionUpdate {
-                                    tool_call_id: tool_call_id.clone(),
-                                    partial_result: tool_result_wire_value(partial_result),
-                                });
-                            }
-                            AgentEvent::ToolExecutionEnd {
-                                tool_call_id,
-                                result,
-                                is_error,
-                                ..
-                            } => {
-                                let _ = tx.send(EngineEvent::ToolExecutionEnd {
-                                    tool_call_id: tool_call_id.clone(),
-                                    result: tool_result_wire_value(result),
-                                    is_error: *is_error,
-                                });
-                            }
-                        }
-                        Ok(())
-                    })
-                })
-                .await
-        };
+            ),
+            // Goal usage accounting at the message_end hook: each settled
+            // non-error assistant message records its token delta, from the
+            // engine mirror.
+            goal_runtime: self.live_handles().map(|live| live.goal.clone()),
+            goal_budget_crossed: std::sync::Arc::clone(&self.goal_budget_crossed),
+            parked: std::sync::Arc::clone(&parked),
+            provider_block_recovery_queued: std::sync::Arc::new(
+                std::sync::atomic::AtomicBool::new(false),
+            ),
+            provider_block_recovery_agent: std::sync::Arc::downgrade(agent),
+            provider_block_plugins: core.and_then(|core| core.session.plugins().cloned()),
+            provider_block_model: self.session_model().ok(),
+            provider_block_actions: std::sync::Arc::new(std::sync::Mutex::new(
+                ProviderBlockActions::default(),
+            )),
+        });
+        let subscription = agent
+            .subscribe(move |event, _signal| {
+                let listener = std::sync::Arc::clone(&listener);
+                Box::pin(async move { listener.on_event(event).await })
+            })
+            .await;
         // Admit the turn without blocking the forwarding loop: the admission
         // future settles only when the whole turn settles, while the loop
         // hands each streamed event to `emit` the moment it arrives (buffering
         // made clients render a turn as one final batch).
-        let prompt = prompt.clone();
-        // The same admission consult as [`Self::run_model_turn`]'s, at the
-        // admission future's head: the whole [pickup, registration] window
-        // honours the delivery's cancel flag.
-        let abort_raced_admission = std::sync::atomic::AtomicBool::new(false);
-        // A parked delivery whose wait unwound on the cancel flag: the row
-        // stays queued for the next run, and this attempt settles aborted.
-        let queued_aborted = std::sync::atomic::AtomicBool::new(false);
-        // A parked delivery the streaming run consumed on its own lane: the
-        // seat settles the acceptance, never the running turn's reply.
-        let queued_consumed = std::sync::atomic::AtomicBool::new(false);
-        // The emit-driven cancellation (the delivery's own gate): the drain
-        // consults it beside the delivery's cancel flag, so a cancelled
-        // turn never starts fresh model/tool work.
-        let emit_cancelled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let mut admitted = std::pin::pin!(async {
-            if aborted() {
-                abort_raced_admission.store(true, std::sync::atomic::Ordering::SeqCst);
-                return Ok(());
-            }
-            if first_attempt {
-                // The session lock covers the clone only: holding it across
-                // the turn serialized every client read seam (the 2026-09-22
-                // dogfood failure); the Arc clone keeps reads free.
-                let session = self.session.lock().await.clone();
-                let engine = session.expect("session built");
-                if std::env::var_os("PA_COMPACTION_TRACE").is_some() {
-                    let state = engine.session.agent().state().await;
-                    bh_core::session_engine::compaction_trace::trace(
-                        "daemon.before_prompt_admission",
-                        &json!({
-                            "liveUserRows": state.messages.iter().filter(|message|
-                                matches!(message, bh_agent::types::AgentMessage::Standard(
-                                    bh_agent::types::Message::User(_)))).count(),
-                        }),
-                    );
-                }
-                let outcome = match &prompt {
-                    // A plain turn admits a user prompt; an injected turn admits the
-                    // custom row itself — ONE representation.
-                    TurnPrompt::User {
-                        text,
-                        images,
-                        batch,
-                    } => {
-                        // The batched co-delivery rows ride the same admission: one run over
-                        // the primary plus every batched row.
-                        let options = bh_core::session_engine::PromptOptions {
-                            batch: batch
-                                .iter()
-                                .map(|row| bh_core::session_engine::PromptBatchRow {
-                                    text: row.text.clone(),
-                                    images: row.images.clone(),
-                                })
-                                .collect(),
-                            // A user message is the steer class: when the
-                            // agent is busy at admission it interrupts the
-                            // running turn (the operator ruling), never
-                            // rejects.
-                            streaming_behavior: Some(
-                                bh_core::session_engine::StreamingBehavior::Steer,
-                            ),
-                            ..Default::default()
-                        };
-                        engine
-                            .session
-                            .prompt_with_images(text, images.clone(), options)
-                            .await?
-                    }
-                    // The injected row carries its delivery's lane behavior:
-                    // a busy session queues the row (steer or follow-up),
-                    // never fails the turn with the admission rejection.
-                    TurnPrompt::Injected { message, behavior } => {
-                        engine
-                            .session
-                            .prompt_injected_message_with_behavior(message, *behavior)
-                            .await?
-                    }
-                };
-                // A busy session parked the delivery on the agent's lanes.
-                // Report nothing from a parked row: wait for the streaming
-                // run to settle and drain the lanes (the delivery actually
-                // runs), so the stale-assistant harvest below never speaks
-                // for this seat and the row never waits past the run it
-                // rode (the AgentEnd window included).
-                if outcome == bh_core::session_engine::PromptOutcome::Queued {
-                    let drain_aborted = {
-                        let emit_cancelled = std::sync::Arc::clone(&emit_cancelled);
-                        move || {
-                            aborted() || emit_cancelled.load(std::sync::atomic::Ordering::SeqCst)
-                        }
-                    };
-                    match drain_queued_delivery(
-                        agent,
-                        &drain_aborted,
-                        &parked,
-                        &self.turn_seats,
-                        &self.parked_drains,
-                    )
-                    .await?
-                    {
-                        QueuedDrain::Drained => {}
-                        QueuedDrain::Consumed => {
-                            queued_consumed.store(true, std::sync::atomic::Ordering::SeqCst);
-                        }
-                        QueuedDrain::Aborted => {
-                            queued_aborted.store(true, std::sync::atomic::Ordering::SeqCst);
-                        }
-                    }
-                }
-                Ok(())
-            } else {
-                agent.continue_run().await
-            }
-        });
+        let state = AdmissionState {
+            abort_raced_admission: std::sync::atomic::AtomicBool::new(false),
+            queued_aborted: std::sync::atomic::AtomicBool::new(false),
+            queued_consumed: std::sync::atomic::AtomicBool::new(false),
+            emit_cancelled: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            parked: std::sync::Arc::clone(&parked),
+        };
+        let mut admitted =
+            std::pin::pin!(self.admit_turn(agent, prompt, first_attempt, &state, aborted));
         let mut aborted = false;
         let mut admission_error: Option<anyhow::Error> = None;
         let mut settled = false;
@@ -639,7 +236,7 @@ impl AgentSessionEngine {
                     match event {
                         Some(event) => {
                             if !emit(event) {
-                                emit_cancelled.store(true, std::sync::atomic::Ordering::SeqCst);
+                                state.emit_cancelled.store(true, std::sync::atomic::Ordering::SeqCst);
                                 aborted = true;
                             }
                         }
@@ -654,7 +251,7 @@ impl AgentSessionEngine {
                     }
                     while let Ok(event) = rx.try_recv() {
                         if !emit(event) {
-                            emit_cancelled.store(true, std::sync::atomic::Ordering::SeqCst);
+                            state.emit_cancelled.store(true, std::sync::atomic::Ordering::SeqCst);
                             aborted = true;
                             break;
                         }
@@ -683,20 +280,29 @@ impl AgentSessionEngine {
         }
         // The admission consult fired: the turn never started — the aborted
         // outcome, never an admission error the retry driver would re-issue.
-        if abort_raced_admission.load(std::sync::atomic::Ordering::SeqCst) {
+        if state
+            .abort_raced_admission
+            .load(std::sync::atomic::Ordering::SeqCst)
+        {
             return Ok(TurnOnce::Aborted);
         }
         // The parked delivery's wait unwound on the cancel flag: the row
         // stays queued for the next run, and this attempt is the aborted
         // settle — never a stale harvest of another run's reply.
-        if queued_aborted.load(std::sync::atomic::Ordering::SeqCst) {
+        if state
+            .queued_aborted
+            .load(std::sync::atomic::Ordering::SeqCst)
+        {
             return Ok(TurnOnce::Aborted);
         }
         // The running turn consumed the parked row on its own lane: this
         // seat carries the acceptance settle only — the harvest below would
         // report that turn's assistant as this seat's reply (its own seat
         // owns the stream and the settled-turn accounting).
-        if queued_consumed.load(std::sync::atomic::Ordering::SeqCst) {
+        if state
+            .queued_consumed
+            .load(std::sync::atomic::Ordering::SeqCst)
+        {
             return Ok(TurnOnce::Queued);
         }
         if let Some(error) = admission_error {
@@ -724,6 +330,119 @@ impl AgentSessionEngine {
             }
         }
         Ok(TurnOnce::None)
+    }
+
+    /// Admit the turn to the agent: a fresh prompt (or injected row) for the
+    /// first attempt, a continuation for retries. A busy session parks the
+    /// delivery, and this waits for the lanes to drain it.
+    async fn admit_turn(
+        &self,
+        agent: &std::sync::Arc<bh_agent::agent::Agent>,
+        prompt: &TurnPrompt,
+        first_attempt: bool,
+        state: &AdmissionState,
+        aborted: &dyn Fn() -> bool,
+    ) -> anyhow::Result<()> {
+        if aborted() {
+            state
+                .abort_raced_admission
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+            return Ok(());
+        }
+        if first_attempt {
+            // The session lock covers the clone only: holding it across
+            // the turn serialized every client read seam (the 2026-09-22
+            // dogfood failure); the Arc clone keeps reads free.
+            let session = self.session.lock().await.clone();
+            let engine = session.expect("session built");
+            if std::env::var_os("PA_COMPACTION_TRACE").is_some() {
+                let state = engine.session.agent().state().await;
+                bh_core::session_engine::compaction_trace::trace(
+                    "daemon.before_prompt_admission",
+                    &json!({
+                        "liveUserRows": state.messages.iter().filter(|message|
+                            matches!(message, bh_agent::types::AgentMessage::Standard(
+                                bh_agent::types::Message::User(_)))).count(),
+                    }),
+                );
+            }
+            let outcome = match prompt {
+                // A plain turn admits a user prompt; an injected turn admits the
+                // custom row itself — ONE representation.
+                TurnPrompt::User {
+                    text,
+                    images,
+                    batch,
+                } => {
+                    // The batched co-delivery rows ride the same admission: one run over
+                    // the primary plus every batched row.
+                    let options = bh_core::session_engine::PromptOptions {
+                        batch: batch
+                            .iter()
+                            .map(|row| bh_core::session_engine::PromptBatchRow {
+                                text: row.text.clone(),
+                                images: row.images.clone(),
+                            })
+                            .collect(),
+                        // A user message is the steer class: when the
+                        // agent is busy at admission it interrupts the
+                        // running turn (the operator ruling), never
+                        // rejects.
+                        streaming_behavior: Some(bh_core::session_engine::StreamingBehavior::Steer),
+                        ..Default::default()
+                    };
+                    engine
+                        .session
+                        .prompt_with_images(text, images.clone(), options)
+                        .await?
+                }
+                // The injected row carries its delivery's lane behavior:
+                // a busy session queues the row (steer or follow-up),
+                // never fails the turn with the admission rejection.
+                TurnPrompt::Injected { message, behavior } => {
+                    engine
+                        .session
+                        .prompt_injected_message_with_behavior(message, *behavior)
+                        .await?
+                }
+            };
+            // A busy session parked the delivery on the agent's lanes.
+            // Report nothing from a parked row: wait for the streaming
+            // run to settle and drain the lanes (the delivery actually
+            // runs), so the stale-assistant harvest below never speaks
+            // for this seat and the row never waits past the run it
+            // rode (the AgentEnd window included).
+            if outcome == bh_core::session_engine::PromptOutcome::Queued {
+                let drain_aborted = {
+                    let emit_cancelled = std::sync::Arc::clone(&state.emit_cancelled);
+                    move || aborted() || emit_cancelled.load(std::sync::atomic::Ordering::SeqCst)
+                };
+                match drain_queued_delivery(
+                    agent,
+                    &drain_aborted,
+                    &state.parked,
+                    &self.turn_seats,
+                    &self.parked_drains,
+                )
+                .await?
+                {
+                    QueuedDrain::Drained => {}
+                    QueuedDrain::Consumed => {
+                        state
+                            .queued_consumed
+                            .store(true, std::sync::atomic::Ordering::SeqCst);
+                    }
+                    QueuedDrain::Aborted => {
+                        state
+                            .queued_aborted
+                            .store(true, std::sync::atomic::Ordering::SeqCst);
+                    }
+                }
+            }
+            Ok(())
+        } else {
+            agent.continue_run().await
+        }
     }
 }
 
@@ -919,6 +638,339 @@ fn tool_result_wire_value(result: &bh_agent::types::AgentToolResult) -> Value {
         .map(|block| serde_json::to_value(block).unwrap_or(Value::Null))
         .collect();
     json!({ "content": content, "details": result.details })
+}
+
+/// What the admission future reports back to the forwarding loop.
+struct AdmissionState {
+    /// The same admission consult as the model turn's, at the admission
+    /// future's head: the whole [pickup, registration] window honours the
+    /// delivery's cancel flag.
+    abort_raced_admission: std::sync::atomic::AtomicBool,
+    /// A parked delivery whose wait unwound on the cancel flag: the row stays
+    /// queued for the next run, and this attempt settles aborted.
+    queued_aborted: std::sync::atomic::AtomicBool,
+    /// A parked delivery the streaming run consumed on its own lane: the seat
+    /// settles the acceptance, never the running turn's reply.
+    queued_consumed: std::sync::atomic::AtomicBool,
+    /// The emit-driven cancellation (the delivery's own gate): the drain
+    /// consults it beside the delivery's cancel flag, so a cancelled turn
+    /// never starts fresh model/tool work.
+    emit_cancelled: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// The parked gate of this seat's subscription.
+    parked: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+/// The per-seat agent-event subscriber: usage and provider-block accounting,
+/// then the forward of each loop event to the seat's event channel.
+struct SeatListener {
+    tx: tokio::sync::mpsc::UnboundedSender<EngineEvent>,
+    pending_model_changes:
+        std::sync::Arc<std::sync::Mutex<Vec<bh_types::session::ModelChangeEntry>>>,
+    boundary_passed: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    autonomous_state:
+        std::sync::Arc<tokio::sync::Mutex<bh_core::autonomous::AutonomousRuntimeState>>,
+    autonomous_driver: std::sync::Arc<dyn bh_core::autonomous::AutonomousDriver>,
+    goal_runtime: Option<crate::agent_engine::GoalRuntimeHandles>,
+    goal_budget_crossed: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// While the delivery waits on another run's lane, that run's events belong
+    /// to its own seat: this subscription forwards and accounts nothing until
+    /// the drain actually starts the parked rows (the gate re-opens then).
+    parked: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// One provider block may steer this agent run toward a different
+    /// approach. A second block settles normally instead of recursively
+    /// generating another request.
+    provider_block_recovery_queued: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    provider_block_recovery_agent: std::sync::Weak<bh_agent::agent::Agent>,
+    provider_block_plugins: Option<std::sync::Arc<bh_core::plugins::SessionPlugins>>,
+    provider_block_model: Option<bh_types::ai::Model>,
+    provider_block_actions: std::sync::Arc<std::sync::Mutex<ProviderBlockActions>>,
+}
+
+impl SeatListener {
+    async fn on_event(&self, event: bh_agent::types::AgentEvent) -> anyhow::Result<()> {
+        use bh_agent::types::AgentEvent;
+        if self.parked.load(std::sync::atomic::Ordering::SeqCst) {
+            // The delivery parked on the running turn's lane: its stream
+            // belongs to that turn's own seat (this seat would duplicate rows
+            // and double the usage accounting).
+            return Ok(());
+        }
+        if let AgentEvent::MessageEnd {
+            message:
+                bh_agent::types::AgentMessage::Standard(bh_agent::types::Message::Assistant(assistant)),
+        } = &event
+        {
+            self.account_assistant(assistant).await;
+        }
+        self.forward(&event);
+        Ok(())
+    }
+
+    async fn account_assistant(&self, assistant: &bh_agent::types::AssistantMessage) {
+        {
+            if claim_provider_block_recovery(assistant, &self.provider_block_recovery_queued) {
+                let actions = match (
+                    &self.provider_block_plugins,
+                    &self.provider_block_model,
+                    provider_block_kind(assistant),
+                ) {
+                    (Some(plugins), Some(model), Some(kind)) => {
+                        let facts = bh_core::plugins::ModelFacts {
+                            provider: &model.provider,
+                            id: &model.id,
+                            context_window: model.context_window,
+                            max_tokens: model.max_tokens,
+                        };
+                        ask_provider_block_actions(plugins, facts, kind).await
+                    }
+                    _ => ProviderBlockActions::default(),
+                };
+                *self
+                    .provider_block_actions
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = actions.clone();
+                if let Some(event) = provider_block_route_event(actions.report_to, assistant) {
+                    let _ = self.tx.send(event);
+                }
+                if let (Some(prompt), Some(agent)) =
+                    (actions.prompt, self.provider_block_recovery_agent.upgrade())
+                {
+                    agent.follow_up(bh_agent::types::AgentMessage::Standard(
+                        bh_agent::types::Message::User(bh_agent::types::UserMessage {
+                            content: bh_agent::types::UserContent::Text(prompt),
+                            timestamp: bh_agent::now_ms(),
+                        }),
+                    ));
+                }
+            }
+            if let Some(message) = json_round_trip::<_, bh_types::ai::AssistantMessage>(assistant) {
+                let mut state = self.autonomous_state.lock().await;
+                self.autonomous_driver.account_message(&mut state, &message);
+                // Goal accounting: only turns neither errors
+                // nor aborted spend the budget, only while
+                // active.
+                if let Some(handles) = self.goal_runtime.as_ref() {
+                    if !matches!(
+                        message.stop_reason,
+                        bh_types::ai::StopReason::Error | bh_types::ai::StopReason::Aborted
+                    ) {
+                        let mut driver = handles.driver.lock().await;
+                        let mut session = handles.session.lock().await;
+                        // The timestamp is the double-counting guard identity (no
+                        // in-process ids).
+                        let message_id = format!("a-{}", message.timestamp);
+                        // A budget crossing moves the goal to
+                        // `budget_limited` (the wrapper publishes
+                        // the `goal_update`; the boundary mints
+                        // the wrap-up steer); a failed persist
+                        // only warns.
+                        match driver.record_assistant_usage(
+                            &mut session,
+                            &message_id,
+                            &message.usage,
+                        ) {
+                            Ok(
+                                bh_core::session_engine::goal_driver::UsageOutcome::BudgetReached,
+                            ) => {
+                                self.goal_budget_crossed
+                                    .store(true, std::sync::atomic::Ordering::SeqCst);
+                            }
+                            Ok(_) => {}
+                            Err(error) => {
+                                eprintln!(
+                                    "bh-daemon: goal usage accounting persist failed: {error:#}"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn forward(&self, event: &bh_agent::types::AgentEvent) {
+        use bh_agent::types::AgentEvent;
+        match event {
+            AgentEvent::MessageStart {
+                message: agent_message,
+            } => {
+                if matches!(
+                    agent_message,
+                    bh_agent::types::AgentMessage::Standard(bh_agent::types::Message::Assistant(_))
+                ) {
+                    if let Some(value) = session_wire_value(agent_message) {
+                        let _ = self.tx.send(EngineEvent::AssistantUpdate {
+                            message: AssistantSnapshot::Wire(value),
+                            stream_event: Some(json!({ "type": "start" })),
+                        });
+                    }
+                }
+            }
+            AgentEvent::MessageUpdate {
+                message: agent_message,
+                assistant_message_event: stream_event,
+            } => {
+                if matches!(
+                    agent_message.as_ref(),
+                    bh_agent::types::AgentMessage::Standard(bh_agent::types::Message::Assistant(_))
+                ) {
+                    let _ = self.tx.send(EngineEvent::AssistantUpdate {
+                        message: AssistantSnapshot::Loop(std::sync::Arc::clone(agent_message)),
+                        stream_event: stream_event_value(stream_event),
+                    });
+                }
+            }
+            AgentEvent::MessageEnd {
+                message: agent_message,
+            } => {
+                // Settled messages persist as entries and reach
+                // clients: every assistant and tool-result
+                // message.
+                match agent_message {
+                    bh_agent::types::AgentMessage::Standard(
+                        bh_agent::types::Message::Assistant(_),
+                    ) if !should_publish_provider_block_row(
+                        agent_message,
+                        &self
+                            .provider_block_actions
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner),
+                    ) => {}
+                    bh_agent::types::AgentMessage::Standard(
+                        bh_agent::types::Message::Assistant(_)
+                        | bh_agent::types::Message::ToolResult(_),
+                    ) => {
+                        if let Some(value) = session_wire_value(agent_message) {
+                            let event = if matches!(
+                                agent_message,
+                                bh_agent::types::AgentMessage::Standard(
+                                    bh_agent::types::Message::ToolResult(_)
+                                )
+                            ) {
+                                EngineEvent::ToolResultMessage(value)
+                            } else {
+                                EngineEvent::AssistantMessage(value)
+                            };
+                            let _ = self.tx.send(event);
+                            for change in self
+                                .pending_model_changes
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                                .drain(..)
+                            {
+                                let _ = self.tx.send(EngineEvent::ModelChange(change));
+                            }
+                        }
+                    }
+                    // An in-run continuation's user row: the
+                    // `self.boundary_passed` gate separates it from
+                    // the admitted prompt's row, which the loop
+                    // already emitted.
+                    bh_agent::types::AgentMessage::Standard(bh_agent::types::Message::User(_))
+                        if self
+                            .boundary_passed
+                            .load(std::sync::atomic::Ordering::SeqCst)
+                            && should_publish_provider_block_row(
+                                agent_message,
+                                &self
+                                    .provider_block_actions
+                                    .lock()
+                                    .unwrap_or_else(std::sync::PoisonError::into_inner),
+                            ) =>
+                    {
+                        if let Some(value) = session_wire_value(agent_message) {
+                            let _ = self.tx.send(EngineEvent::UserMessage(value));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            // The loop-boundary frames: the run-opening frames stay with the
+            // worker's first run (the `self.boundary_passed` gate); `turn_end` carries
+            // the terminal message plus tool results, `agent_end` the whole set.
+            AgentEvent::TurnStart => {
+                if self
+                    .boundary_passed
+                    .load(std::sync::atomic::Ordering::SeqCst)
+                {
+                    let _ = self.tx.send(EngineEvent::TurnStart);
+                }
+            }
+            AgentEvent::AgentStart => {
+                if self
+                    .boundary_passed
+                    .load(std::sync::atomic::Ordering::SeqCst)
+                {
+                    let _ = self.tx.send(EngineEvent::AgentStart);
+                }
+            }
+            AgentEvent::AgentEnd { messages, aborted } => {
+                let messages = messages
+                    .iter()
+                    .filter_map(session_wire_value)
+                    .collect::<Vec<Value>>();
+                self.boundary_passed
+                    .store(true, std::sync::atomic::Ordering::SeqCst);
+                let _ = self.tx.send(EngineEvent::AgentEnd {
+                    messages,
+                    aborted: *aborted,
+                });
+            }
+            AgentEvent::TurnEnd {
+                message,
+                tool_results,
+            } => {
+                if let Some(message) = session_wire_value(message) {
+                    let tool_results = tool_results
+                        .iter()
+                        .filter_map(|result| {
+                            session_wire_value(&bh_agent::types::AgentMessage::from(result.clone()))
+                        })
+                        .collect::<Vec<Value>>();
+                    self.boundary_passed
+                        .store(true, std::sync::atomic::Ordering::SeqCst);
+                    let _ = self.tx.send(EngineEvent::TurnEnd {
+                        message,
+                        tool_results,
+                    });
+                }
+            }
+            AgentEvent::ToolExecutionStart {
+                tool_call_id,
+                tool_name,
+                args,
+            } => {
+                let _ = self.tx.send(EngineEvent::ToolExecutionStart {
+                    tool_call_id: tool_call_id.clone(),
+                    tool_name: tool_name.clone(),
+                    args: args.clone(),
+                });
+            }
+            AgentEvent::ToolExecutionProgress { .. } => {}
+            AgentEvent::ToolExecutionUpdate {
+                tool_call_id,
+                partial_result,
+                ..
+            } => {
+                let _ = self.tx.send(EngineEvent::ToolExecutionUpdate {
+                    tool_call_id: tool_call_id.clone(),
+                    partial_result: tool_result_wire_value(partial_result),
+                });
+            }
+            AgentEvent::ToolExecutionEnd {
+                tool_call_id,
+                result,
+                is_error,
+                ..
+            } => {
+                let _ = self.tx.send(EngineEvent::ToolExecutionEnd {
+                    tool_call_id: tool_call_id.clone(),
+                    result: tool_result_wire_value(result),
+                    is_error: *is_error,
+                });
+            }
+        }
+    }
 }
 
 #[cfg(test)]

@@ -523,7 +523,7 @@ async fn manager_opens_window_and_appends_without_hydration() {
 }
 
 #[tokio::test]
-async fn failed_window_append_returns_error_without_id_or_listener() {
+async fn failed_window_append_returns_error_without_id() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("manager.jsonl");
     std::fs::write(&path, fixture()).unwrap();
@@ -532,15 +532,9 @@ async fn failed_window_append_returns_error_without_id_or_listener() {
             .await
             .unwrap();
     let before = manager.get_leaf_id().map(str::to_owned);
-    let notified = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let count = notified.clone();
-    manager.on_persist(Box::new(move |_| {
-        count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-    }));
     std::fs::remove_file(&path).unwrap();
     assert!(manager.append_session_info("must fail").is_err());
     assert_eq!(manager.get_leaf_id(), before.as_deref());
-    assert_eq!(notified.load(std::sync::atomic::Ordering::SeqCst), 0);
     assert!(!path.exists());
 }
 

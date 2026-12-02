@@ -91,27 +91,29 @@ pub struct ProviderTarget {
     pub headers: Option<std::collections::BTreeMap<String, String>>,
 }
 
+/// The slot's current target; a call made before the host set one fails the call.
+fn current_target(
+    slot: &std::sync::RwLock<Option<ProviderTarget>>,
+) -> anyhow::Result<ProviderTarget> {
+    slot.read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone()
+        .ok_or_else(|| anyhow::anyhow!("provider target not set before the first stream"))
+}
+
 /// A real bh-ai stream adapter reading its target from a shared slot the host can swap live
 /// (`set_model`, failover); `None` only before the host sets the build-time target.
-///
-/// # Panics
-///
-/// Panics at stream time if the provider target lock is poisoned, or if the
-/// target slot was never set before the first stream.
 pub fn switchable_stream_fn(target: Arc<std::sync::RwLock<Option<ProviderTarget>>>) -> StreamFn {
     Arc::new(
         move |_requested: AgentModel, context: LlmContext, options: StreamRequestOptions| {
-            let ProviderTarget {
-                api_key,
-                model,
-                service_tier,
-                headers,
-            } = target
-                .read()
-                .expect("provider target lock")
-                .clone()
-                .expect("provider target set before the first stream");
+            let target = Arc::clone(&target);
             Box::pin(async move {
+                let ProviderTarget {
+                    api_key,
+                    model,
+                    service_tier,
+                    headers,
+                } = current_target(&target)?;
                 stream_once(&model, api_key, service_tier, headers, context, options)
             })
         },
@@ -147,11 +149,6 @@ pub type LiveAuthResolver = Arc<dyn Fn(&Model) -> crate::models::ResolvedRequest
 /// executor or the abort race: a turn abort settles the stream immediately —
 /// never after the refresh — and the provider request is never admitted
 /// after the abort.
-///
-/// # Panics
-///
-/// Panics at stream time if the provider target lock is poisoned or the
-/// target slot was never set before the first stream.
 pub fn switchable_stream_fn_with_live_auth(
     target: Arc<std::sync::RwLock<Option<ProviderTarget>>>,
     live_auth: LiveAuthResolver,
@@ -161,11 +158,7 @@ pub fn switchable_stream_fn_with_live_auth(
             let target = Arc::clone(&target);
             let live_auth = Arc::clone(&live_auth);
             Box::pin(async move {
-                let mut target_value = target
-                    .read()
-                    .expect("provider target lock")
-                    .clone()
-                    .expect("provider target set before the first stream");
+                let mut target_value = current_target(&target)?;
                 // The resolution is blocking I/O (an auth-file read, a
                 // `!command` spawn, an OAuth refresh): run it off the
                 // executor and race it with the turn's abort signal, so a
@@ -1511,5 +1504,22 @@ mod tests {
         assert_eq!(usage.output, 0);
         assert_eq!(usage.cost.total, 0.0);
         registration.unregister();
+    }
+
+    #[tokio::test]
+    async fn a_stream_before_the_target_is_set_fails_the_call_instead_of_panicking() {
+        let stream_fn = switchable_stream_fn(Arc::new(std::sync::RwLock::new(None)));
+        let error = stream_fn(
+            bh_agent::types::Model::unknown(),
+            LlmContext::default(),
+            StreamRequestOptions::default(),
+        )
+        .await
+        .err()
+        .expect("an unset target fails the call");
+        assert_eq!(
+            error.to_string(),
+            "provider target not set before the first stream"
+        );
     }
 }

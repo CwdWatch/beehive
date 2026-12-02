@@ -265,10 +265,18 @@ impl AuthStorage {
         storage: Arc<dyn AuthStorageBackend>,
         oauth: Arc<dyn OAuthIntegration>,
     ) -> Self {
+        Self::with_env_source(storage, oauth, Arc::new(ProcessEnvCredentials))
+    }
+
+    fn with_env_source(
+        storage: Arc<dyn AuthStorageBackend>,
+        oauth: Arc<dyn OAuthIntegration>,
+        env_credentials: Arc<dyn EnvCredentialSource>,
+    ) -> Self {
         let mut auth = Self {
             storage,
             oauth,
-            env_credentials: Arc::new(ProcessEnvCredentials),
+            env_credentials,
             data: AuthStorageData::default(),
             runtime_overrides: HashMap::new(),
             stale_auth_sources: HashMap::new(),
@@ -337,20 +345,7 @@ impl AuthStorage {
                 Ok(((), Some(content.clone())))
             })
             .ok();
-        let mut auth = Self {
-            storage: backend,
-            oauth,
-            env_credentials,
-            data: AuthStorageData::default(),
-            runtime_overrides: HashMap::new(),
-            stale_auth_sources: HashMap::new(),
-            fallback_resolver: None,
-            load_error: None,
-            errors: Vec::new(),
-            candidate_memos: std::sync::Mutex::new(HashMap::new()),
-        };
-        auth.reload();
-        auth
+        Self::with_env_source(backend, oauth, env_credentials)
     }
 
     pub fn load_error(&self) -> Option<&str> {

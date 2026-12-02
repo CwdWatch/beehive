@@ -54,7 +54,6 @@ pub fn estimate_summary_request_tokens(
             custom_instructions,
             previous_summary,
             recent_state_anchor,
-            reserve_tokens,
         );
         required = required.max(
             system_prompt_tokens

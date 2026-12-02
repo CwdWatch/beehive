@@ -149,53 +149,6 @@ impl SessionManager {
         );
         self.set_leaf_id(Some(branch_from_id));
     }
-
-    /// Branch with a summary message describing what the abandoned branch held.
-    ///
-    /// # Errors
-    ///
-    /// I/O error when the summary append fails; the leaf is restored.
-    ///
-    /// # Panics
-    ///
-    /// Asserts that the given branch target entry exists.
-    pub fn branch_with_summary(
-        &mut self,
-        branch_from_id: Option<&str>,
-        summary: &str,
-        details: Option<serde_json::Value>,
-        from_hook: Option<bool>,
-        usage: Option<bh_types::ai::Usage>,
-    ) -> std::io::Result<String> {
-        let previous_leaf = self.get_leaf_id().map(str::to_string);
-        if let Some(branch_from_id) = branch_from_id {
-            assert!(
-                self.get_entry_by_id(branch_from_id).is_some(),
-                "Entry {branch_from_id} not found"
-            );
-            self.set_leaf_id(Some(branch_from_id));
-        } else {
-            self.set_leaf_id(None);
-        }
-        let base = self.next_base();
-        let id = base.id.clone().unwrap_or_default();
-        let appended = self.append_entry(FileEntry::BranchSummary {
-            payload: bh_types::session::BranchSummaryEntry {
-                from_id: branch_from_id.map_or_else(|| "root".to_string(), str::to_string),
-                summary: summary.to_string(),
-                details,
-                from_hook,
-                usage,
-            },
-            base,
-        });
-        if let Err(error) = appended {
-            // The move must not outlive the failed append.
-            self.set_leaf_id(previous_leaf.as_deref());
-            return Err(error);
-        }
-        Ok(id)
-    }
 }
 
 pub(crate) fn entry_type(entry: &FileEntry) -> &'static str {
@@ -261,10 +214,6 @@ mod tests {
         assert_eq!(manager.get_branch(None).len(), 2);
         manager.branch(&a);
         assert_eq!(manager.get_branch(None).len(), 1);
-        let summary_id = manager
-            .branch_with_summary(Some(&a), "went back", None, None, None)
-            .unwrap();
-        assert!(manager.get_entry_by_id(&summary_id).is_some());
         assert!(manager.get_entry_by_id(&b).is_some());
     }
 

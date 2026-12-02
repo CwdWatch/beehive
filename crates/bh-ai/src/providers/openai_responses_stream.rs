@@ -15,13 +15,17 @@ pub use crate::providers::openai_responses_hooks::{
 };
 use crate::providers::openai_responses_shared::encode_text_signature_v1;
 use crate::types::{
-    AssistantContent, AssistantMessage, Model, StopReason, TextContent, TextSignaturePhase,
-    ThinkingContent, ToolCall, Usage, UsageCost,
+    AssistantContent, AssistantMessage, Model, StopReason, StreamOptions, TextContent,
+    TextSignaturePhase, ThinkingContent, ToolCall, Usage, UsageCost,
 };
-use crate::utils_inner::json_parse::{parse_streaming_json, StreamingJsonAccumulator};
+use crate::utils_inner::http::{send, HttpResponse, RequestOptions};
+use crate::utils_inner::json_parse::{
+    parse_json_with_repair, parse_streaming_json, StreamingJsonAccumulator,
+};
+use crate::utils_inner::sse::SseDecoder;
 use crate::utils_inner::stream_failure::{
-    classify_stream_failure, ProviderError, StreamFailureError, StreamFailureInfo,
-    StreamFailureKind,
+    classify_stream_failure, stream_failure_from_stop_reason, ProviderError, StreamFailureError,
+    StreamFailureInfo, StreamFailureKind,
 };
 
 /// Streaming slot state for one output item.
@@ -963,6 +967,133 @@ fn map_responses_stop_reason(status: Option<&str>) -> StopReason {
         Some("incomplete") => StopReason::Length,
         Some(_) => StopReason::Error,
     }
+}
+
+/// One prepared Responses-API request: where it goes, what it carries, and the stream hooks.
+pub(crate) struct ResponsesRequest {
+    pub(crate) url: String,
+    pub(crate) headers: Vec<(String, String)>,
+    pub(crate) params: Value,
+    pub(crate) hooks: ResponsesStreamHooks,
+}
+/// Send one Responses-API request and feed its SSE stream through a [`ResponsesStreamProcessor`]
+/// into `output`/`writer`. Shared by the `OpenAI` and Azure providers, which differ only in how
+/// they build the URL, headers and body.
+pub(crate) async fn stream_responses_request(
+    model: &Model,
+    base: &StreamOptions,
+    request: ResponsesRequest,
+    output: &mut AssistantMessage,
+    writer: &AssistantMessageEventWriter,
+) -> Result<(), ProviderError> {
+    let ResponsesRequest {
+        url,
+        headers,
+        mut params,
+        hooks,
+    } = request;
+    if let Some(on_payload) = &base.on_payload {
+        if let Some(next) = on_payload(params.clone(), model) {
+            params = next;
+        }
+    }
+    let mut response: HttpResponse = send(RequestOptions {
+        method: reqwest::Method::POST,
+        url,
+        headers,
+        body: Some(params.to_string()),
+        signal: base.signal.clone(),
+        timeout_ms: base.timeout_ms,
+        connection: crate::utils_inner::stream_failure::ConnectionErrorProfile::Sdk,
+        transport: crate::utils_inner::http::Transport::Http1,
+    })
+    .await?;
+
+    if let Some(on_response) = &base.on_response {
+        on_response(
+            crate::types::ProviderResponse {
+                status: response.status,
+                headers: response.headers.clone().into_iter().collect(),
+            },
+            model,
+        );
+    }
+    let request_id = response.headers.get("x-request-id").cloned();
+
+    if response.status >= 400 {
+        let body = response.read_all_text().await.unwrap_or_default();
+        return Err(ProviderError::from_http_status_body(
+            response.status,
+            &body,
+            response.headers.clone(),
+        ));
+    }
+
+    writer.push(AssistantMessageEvent::Start {
+        partial: output.clone(),
+    });
+
+    let stream_result: Result<(), ProviderError>;
+    {
+        let mut processor =
+            crate::providers::openai_responses_shared::ResponsesStreamProcessor::new(
+                model, output, writer, hooks,
+            );
+        // The TS try/catch encloses the streaming section and the abort and stop-reason checks; the
+        // catch settles partial tool calls before the error event carries the message.
+        stream_result = async {
+            let mut decoder = SseDecoder::new();
+            loop {
+                let Some(chunk) = response.next_text().await? else {
+                    break;
+                };
+                for sse in decoder.push_text(&chunk) {
+                    handle_sse_data(&mut processor, &sse.data)?;
+                }
+            }
+            for sse in decoder.finish() {
+                handle_sse_data(&mut processor, &sse.data)?;
+            }
+            processor.finish()?;
+            if base
+                .signal
+                .as_ref()
+                .is_some_and(tokio_util::sync::CancellationToken::is_cancelled)
+            {
+                return Err(ProviderError::Aborted);
+            }
+            if matches!(
+                processor.stop_reason(),
+                StopReason::Aborted | StopReason::Error
+            ) {
+                return Err(ProviderError::StreamFailure(
+                    stream_failure_from_stop_reason(
+                        processor.stop_reason_raw(),
+                        request_id.as_deref(),
+                    ),
+                ));
+            }
+            Ok(())
+        }
+        .await;
+        if stream_result.is_err() {
+            processor.settle_partial_tool_calls();
+        }
+    }
+    stream_result?;
+
+    Ok(())
+}
+
+fn handle_sse_data(
+    processor: &mut ResponsesStreamProcessor<'_>,
+    data: &str,
+) -> Result<(), ProviderError> {
+    if data.trim().is_empty() {
+        return Ok(());
+    }
+    let event = parse_json_with_repair(data).unwrap_or_else(|_| parse_streaming_json(Some(data)));
+    processor.handle_event(&event)
 }
 
 #[cfg(test)]

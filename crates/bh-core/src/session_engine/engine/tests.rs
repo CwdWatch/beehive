@@ -195,6 +195,60 @@ async fn engine_runs_tool_loop_and_persists() {
     let _ = ToolDefinitionBridge::new;
 }
 
+/// The queued-steering probe also gates the START of a turn: it answers
+/// false after turn one, true before turn two, and the second provider call
+/// never happens.
+#[tokio::test]
+async fn the_steering_probe_stops_the_run_before_the_next_turn() {
+    let model = bh_agent::types::Model {
+        id: "m".into(),
+        name: "m".into(),
+        api: "test".into(),
+        provider: "test".into(),
+        base_url: "http://localhost".into(),
+        reasoning: false,
+        cost: bh_agent::types::UsageCost::default(),
+        context_window: 1_000,
+        max_tokens: 100,
+        max_tokens_explicit: false,
+    };
+    let provider = Arc::new(ScriptedProvider::new(model.clone()));
+    provider.push_tool_call_turn(
+        None,
+        vec![("call-1", "echo", serde_json::json!({ "text": "hi" }))],
+    );
+    provider.push_text_turn("never requested");
+    let provider_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let inner_stream = provider.stream_fn();
+    let counted_calls = Arc::clone(&provider_calls);
+    let stream: bh_agent::stream::StreamFn = Arc::new(move |model, context, options| {
+        counted_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        inner_stream(model, context, options)
+    });
+    let probes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let probe_count = Arc::clone(&probes);
+    let tmp = tempfile::tempdir().unwrap();
+    let engine = create_session(SessionEngineConfig {
+        cwd: tmp.path().to_path_buf(),
+        agent_dir: tmp.path().join("agent"),
+        model: Some(model),
+        stream_fn: Some(stream),
+        tools: vec![bridge_tool(echo_definition())],
+        queued_steering_probe: Some(Arc::new(move || {
+            probe_count.fetch_add(1, std::sync::atomic::Ordering::SeqCst) >= 1
+        })),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    engine
+        .prompt("run the echo tool", PromptOptions::default())
+        .await
+        .unwrap();
+    engine.session.agent().wait_for_idle().await;
+    assert_eq!(provider_calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+}
+
 /// A spawned child's prompt stamps its recursion depth: `create_session`
 /// at depth N reads "depth: N (not root)", never the root identity.
 #[tokio::test]

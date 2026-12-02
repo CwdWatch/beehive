@@ -13,13 +13,17 @@ export type RosterEntry = {
 
 export type RosterUpdate = { changed?: RosterEntry[]; removed?: string[]; resync?: boolean };
 
+/** Wire entries with an id, each guaranteed a `summary` so renderers never dereference undefined. */
+export function sanitizeRoster(entries: readonly RosterEntry[] | undefined): RosterEntry[] {
+  return (entries ?? []).filter((entry) => entry?.agentId).map((entry) => (entry.summary ? entry : { ...entry, summary: {} }));
+}
+
 export function applyRosterUpdate(roster: RosterEntry[], update: RosterUpdate): RosterEntry[] {
-  const changed = update.changed ?? [];
-  if (update.resync) return changed.filter((entry) => entry?.agentId);
+  const changed = sanitizeRoster(update.changed);
+  if (update.resync) return changed;
   const removed = new Set(update.removed ?? []);
   const next = roster.filter((entry) => !removed.has(entry.agentId));
   for (const entry of changed) {
-    if (!entry?.agentId) continue;
     const index = next.findIndex((existing) => existing.agentId === entry.agentId);
     if (index >= 0) next[index] = entry;
     else next.push(entry);
@@ -30,7 +34,7 @@ export function applyRosterUpdate(roster: RosterEntry[], update: RosterUpdate): 
 /** Session files of subagent entries a delta removes without re-adding them. */
 export function removedSubagentFiles(roster: RosterEntry[], update: RosterUpdate): string[] {
   const removed = new Set(update.removed ?? []);
-  const kept = new Set((update.changed ?? []).map((entry) => entry?.agentId));
+  const kept = new Set(sanitizeRoster(update.changed).map((entry) => entry.agentId));
   return roster
     .filter((entry) => removed.has(entry.agentId) && !kept.has(entry.agentId) && isSubagent(entry))
     .map((entry) => str(entry.summary.sessionFile))

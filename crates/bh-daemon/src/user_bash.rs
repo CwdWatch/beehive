@@ -8,7 +8,7 @@ use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
@@ -285,7 +285,7 @@ impl Worker {
                 event["errorMessage"] = json!(error);
             }
             let event = merge_identity(event, &identity);
-            emit_session_event_frame(&core, &events, event);
+            crate::worker::emit_worker_event_with(&core, &events, event);
             // The queue drains after the slot is released (TS
             // `_drainQueuedMessagesAfterBash`).
             work_notify.notify_one();
@@ -550,7 +550,7 @@ impl OutputStream {
             self.retained_bytes -= removed.len();
         }
         if let Some((core, events)) = &self.on_chunk {
-            emit_session_event_frame(
+            crate::worker::emit_worker_event_with(
                 core,
                 events,
                 json!({ "type": "bash_output", "chunk": text }),
@@ -912,37 +912,6 @@ fn truncate_string_to_bytes_from_end(text: &str, max_bytes: usize) -> String {
         end -= 1;
     }
     text[text.len() - end..].to_string()
-}
-
-/// Sequence and broadcast one `session_event` frame (the free-standing
-/// form of the worker's emitter the spawned bash task uses).
-pub(crate) fn emit_session_event_frame(
-    core: &Arc<std::sync::Mutex<crate::worker::SessionCore>>,
-    events: &Arc<crate::worker::EventPump>,
-    event: Value,
-) {
-    use crate::protocol::create_daemon_event_meta;
-    use crate::protocol::DaemonOutbound;
-    use crate::worker::OutboundFrame;
-    let mut core = core.lock().unwrap();
-    let sequence = core.last_event_sequence + 1;
-    core.last_event_sequence = sequence;
-    let meta = create_daemon_event_meta(
-        &core.active_session_id,
-        sequence,
-        None,
-        Some(&core.generation),
-    );
-    let active_session_id = core.active_session_id.clone();
-    let outbound = DaemonOutbound::SessionEvent {
-        active_session_id,
-        event,
-        meta: Some(meta),
-        rest: Map::default(),
-    };
-    let payload = serde_json::to_vec(&outbound).unwrap_or_default();
-    drop(core);
-    events.send(OutboundFrame::session_event(payload));
 }
 
 #[cfg(test)]

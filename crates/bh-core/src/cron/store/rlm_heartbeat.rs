@@ -2,8 +2,7 @@
 //! managed through the rlm-heartbeat kernel skill (list/create/update/delete
 //! plus session-teardown cancellation).
 
-use uuid::Uuid;
-
+use super::jobs::NewJob;
 use super::state::{compare_optional_iso, normalize_optional_label};
 use super::{
     iso_from_millis, now_millis, AgentCronJobStore, CreateAgentCronJobInput,
@@ -50,45 +49,19 @@ impl AgentCronJobStore {
         &self,
         input: &CreateAgentCronJobInput,
     ) -> anyhow::Result<AgentCronJob> {
-        let now = input.now.unwrap_or_else(now_millis);
-        let parsed = parse_agent_cron_schedule(&input.schedule_text, now)?;
-        if parsed.0.kind == ScheduleKind::Once {
-            anyhow::bail!("RLM heartbeat schedule must be recurring");
-        }
-        let prompt = input.prompt.trim();
-        if prompt.is_empty() {
-            anyhow::bail!("RLM heartbeat instruction cannot be empty");
-        }
-        let now_iso = iso_from_millis(now);
-        let job = AgentCronJob {
-            id: Uuid::new_v4().to_string(),
-            status: JobStatus::Active,
-            source: Some("rlm_heartbeat".to_string()),
-            runtime_kind: input.runtime_kind.clone(),
-            delivery_mode: Some(
-                input
-                    .delivery_mode
-                    .unwrap_or(DEFAULT_HEARTBEAT_DELIVERY_MODE),
-            ),
-            active_session_id: input.active_session_id.clone(),
-            session_id: input.session_id.clone(),
-            session_file: input.session_file.clone(),
-            cwd: input.cwd.clone(),
-            label: normalize_optional_label(input.label.as_deref()),
-            prompt: prompt.to_string(),
-            schedule: parsed.0,
-            created_at: now_iso.clone(),
-            updated_at: now_iso,
-            next_run_at: Some(iso_from_millis(parsed.1)),
-            last_run_at: None,
-            last_skipped_at: None,
-            last_error: None,
-            run_count: 0,
-        };
-        let mut jobs = self.read_jobs();
-        jobs.push(job.clone());
-        self.write_jobs(&jobs)?;
-        Ok(job)
+        self.insert_job(
+            input,
+            &NewJob {
+                source: "rlm_heartbeat".to_string(),
+                delivery_mode: Some(
+                    input
+                        .delivery_mode
+                        .unwrap_or(DEFAULT_HEARTBEAT_DELIVERY_MODE),
+                ),
+                empty_prompt_error: "RLM heartbeat instruction cannot be empty",
+                not_recurring_error: Some("RLM heartbeat schedule must be recurring"),
+            },
+        )
     }
 
     /// Applyupdates to an RLM heartbeat job. `Ok(None)` when no matching job exists.

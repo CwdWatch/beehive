@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { wire } from "../wire";
+import { jsonBody, send } from "../wire/http";
 import { Modal } from "../panels/ui/Modal";
 import { Badge, ErrorLine, Spinner, Toggle } from "../panels/ui/bits";
 import { useAsync } from "../panels/useAsync";
@@ -14,15 +15,9 @@ type ChildModel = { selector: string; name: string; allowed: boolean; inherited:
 type ChildPolicy = { modelRules: number | null; inherited: "all" | "unreadable" | number; effort: string | null; models: ChildModel[] };
 
 async function childPolicyCall(method: "GET" | "PUT", sessionFile: string, body?: Record<string, unknown>): Promise<ChildPolicy> {
-  const response = await fetch(method === "GET" ? `/api/child-policy?sessionFile=${encodeURIComponent(sessionFile)}` : "/api/child-policy", {
-    method,
-    credentials: "same-origin",
-    headers: { "content-type": "application/json" },
-    body: method === "PUT" ? JSON.stringify({ sessionFile, ...body }) : undefined,
-  });
-  const text = await response.text();
-  if (!response.ok) throw new Error(text || response.statusText);
-  return JSON.parse(text);
+  return method === "GET"
+    ? send<ChildPolicy>(`/child-policy?sessionFile=${encodeURIComponent(sessionFile)}`)
+    : send<ChildPolicy>("/child-policy", jsonBody("PUT", { sessionFile, ...body }));
 }
 
 const Group = ({ title, children }: { title: string; children: ReactNode }) => (

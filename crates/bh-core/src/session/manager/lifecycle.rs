@@ -126,7 +126,6 @@ impl SessionManager {
             label_timestamps_by_id: HashMap::new(),
             leaf_id: None,
             admitted_user_rows: std::collections::VecDeque::new(),
-            persist_listeners: Vec::new(),
             billed_row_sink: None,
         };
         match session_file {
@@ -212,7 +211,7 @@ impl SessionManager {
                 )
             })?;
         migrate_to_current_version(&mut entries);
-        let rlm_depth = resolve_session_rlm_depth(&source_header, source_path);
+        let rlm_depth = resolve_session_rlm_depth(&source_header);
 
         let mut forked = Self::persisted(target_cwd, session_dir);
         // A fresh unique id + header: the fork's git context comes from the
@@ -334,7 +333,7 @@ impl SessionManager {
             let mut should_rewrite = migrate_to_current_version(&mut entries);
             if let Some(FileEntry::Header { header }) = entries.first_mut() {
                 if header.parent_session.is_some() && !is_valid_rlm_depth(header.rlm_depth) {
-                    let depth = resolve_session_rlm_depth(header, &path);
+                    let depth = resolve_session_rlm_depth(header);
                     header.rlm_depth = Some(depth);
                     should_rewrite = true;
                 }

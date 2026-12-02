@@ -3,17 +3,12 @@
 //! failed imports through the marker line and the provisioner's `on_unavailable_skills` seam
 //! hands them here — the model is told BEFORE it spends turns reading the skill's SKILL.md.
 
+use super::now_millis;
 use bh_types::session::CustomMessage;
 
 use crate::kernel::bootstrap::UnavailablePythonSkills;
 
 pub const PYTHON_SKILLS_UNAVAILABLE_CUSTOM_TYPE: &str = "python_skills_unavailable";
-
-fn now_millis() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |duration| duration.as_millis() as u64)
-}
 
 /// The notice text: the `[python-skills-unavailable]` header, the
 /// per-skill import errors, and the fix hint.

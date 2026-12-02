@@ -172,7 +172,7 @@ pub const FACTORY_SETTINGS_FILE_NAME: &str = "settings.json";
 
 /// The one refusal every gated factory surface raises while the opt-in is
 /// off. Byte-identical to the kernel's `FACTORY_DISABLED_MESSAGE`
-/// (`beehive-runtime/src/rlm/factory.py`), so one exact message pins
+/// (`beehive-runtime/src/rlm/factory_engine/`), so one exact message pins
 /// both sides of the gate.
 pub const FACTORY_DISABLED_MESSAGE: &str = "the factory is disabled; enable it in /settings";
 

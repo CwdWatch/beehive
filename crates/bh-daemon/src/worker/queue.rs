@@ -475,15 +475,7 @@ pub(crate) fn admit_goal_follow_up(
     if let Some(goal) = &follow_up.goal_update {
         {
             let mut guard = core.lock().unwrap();
-            if let Some(store) = guard.store.as_mut() {
-                let _ = store.persist_entry(
-                    "custom",
-                    json!({
-                        "customType": bh_core::goals::GOAL_STATE_CUSTOM_TYPE,
-                        "data": goal,
-                    }),
-                );
-            }
+            guard.persist_goal_state(goal);
         }
         emit_worker_event_with(core, events, json!({ "type": "goal_update", "goal": goal }));
     }
@@ -503,10 +495,7 @@ pub(crate) fn admit_goal_follow_up(
             policy: TurnPolicy::Injected,
             forced_batch: false,
         };
-        match lane {
-            Lane::Steering => enqueue_priority(&mut core.steering, item),
-            Lane::FollowUp => enqueue_priority(&mut core.follow_up, item),
-        }
+        core.enqueue(lane, item);
     }
     // The admission checkpoint: same idle-admission gap as the
     // autonomous continuation above.

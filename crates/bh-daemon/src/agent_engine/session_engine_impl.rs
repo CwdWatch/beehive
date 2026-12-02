@@ -1594,22 +1594,7 @@ impl SessionEngine for AgentSessionEngine {
         let accepted = if let Some(parsed) = &injected {
             EngineEvent::CustomMessage(crate::session_commands::custom_message_value(parsed))
         } else {
-            let mut content = vec![json!({ "type": "text", "text": request.message })];
-            for image in &request.images {
-                let mut block = match serde_json::to_value(image) {
-                    Ok(Value::Object(block)) => Value::Object(block),
-                    _ => continue,
-                };
-                if let Some(object) = block.as_object_mut() {
-                    object.insert("type".to_string(), json!("image"));
-                }
-                content.push(block);
-            }
-            EngineEvent::UserMessage(json!({
-                "role": "user",
-                "content": content,
-                "timestamp": now_millis(),
-            }))
+            user_message_event(&request.message, &request.images)
         };
         if !emit(accepted) {
             return;
@@ -1617,23 +1602,7 @@ impl SessionEngine for AgentSessionEngine {
         // The batched co-delivery rows: one accepted user row per batched
         // message, in delivery order, already expanded above.
         for row in &request.batch {
-            let text = row.text.clone();
-            let mut content = vec![json!({ "type": "text", "text": text })];
-            for image in &row.images {
-                let mut block = match serde_json::to_value(image) {
-                    Ok(Value::Object(block)) => Value::Object(block),
-                    _ => continue,
-                };
-                if let Some(object) = block.as_object_mut() {
-                    object.insert("type".to_string(), json!("image"));
-                }
-                content.push(block);
-            }
-            if !emit(EngineEvent::UserMessage(json!({
-                "role": "user",
-                "content": content,
-                "timestamp": now_millis(),
-            }))) {
+            if !emit(user_message_event(&row.text, &row.images)) {
                 return;
             }
         }
@@ -1747,4 +1716,21 @@ pub(crate) fn injected_custom_parse_failed_log_line(
          agent_message_id={agent_message_id:?} session_file={session_file:?} \
          customType={custom_type:?} keys={keys:?} bytes={bytes}"
     )
+}
+
+/// The accepted user row for one delivered message: its text, then each image block.
+fn user_message_event(text: &str, images: &[impl serde::Serialize]) -> EngineEvent {
+    let mut content = vec![json!({ "type": "text", "text": text })];
+    content.extend(images.iter().filter_map(|image| {
+        let mut block = serde_json::to_value(image).ok()?;
+        block
+            .as_object_mut()?
+            .insert("type".to_string(), json!("image"));
+        Some(block)
+    }));
+    EngineEvent::UserMessage(json!({
+        "role": "user",
+        "content": content,
+        "timestamp": now_millis(),
+    }))
 }

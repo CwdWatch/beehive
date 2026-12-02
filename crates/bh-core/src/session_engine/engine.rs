@@ -16,11 +16,7 @@ use crate::skills::PromptTemplate;
 
 use super::{AgentSession, PromptOptions, PromptOutcome};
 
-/// The background MCP settle's per-server open bound (the kernel's
-/// `mcp_status` listing opens each not-yet-connected server bounded per
-/// server; the settle is off every user-visible path, so the bound only
-/// keeps the background task from outliving a wedged server forever).
-const MCP_SETTLE_PER_SERVER_TIMEOUT_MS: u64 = 10_000;
+mod boot;
 
 /// Everything needed to assemble a session.
 #[derive(Default)]
@@ -297,18 +293,7 @@ pub async fn create_session(mut config: SessionEngineConfig) -> anyhow::Result<S
         .stream_fn
         .ok_or_else(|| anyhow::anyhow!("a provider stream_fn is required"))?;
     // `model.info` facts, captured before the model moves into the loop.
-    let model_info = match config.model_info.clone() {
-        Some(full) => super::turn_boundary::ModelInfo {
-            id: full.id,
-            provider: full.provider,
-            input: full.input,
-        },
-        None => super::turn_boundary::ModelInfo {
-            id: model.id.clone(),
-            provider: model.provider.clone(),
-            input: Vec::new(),
-        },
-    };
+    let model_info = boot::resolve_model_info(config.model_info.clone(), &model);
     let model_context_window = model.context_window;
 
     let session_id = wiring.session.lock().await.get_session_id().to_string();
@@ -420,35 +405,8 @@ pub async fn create_session(mut config: SessionEngineConfig) -> anyhow::Result<S
     let boot_notice_rows = std::sync::Arc::new(std::sync::Mutex::new(Vec::<
         bh_types::session::CustomMessage,
     >::new()));
-    let on_restore = {
-        let boot_notice_rows = std::sync::Arc::clone(&boot_notice_rows);
-        Some(std::sync::Arc::new(
-            move |result: &crate::kernel::state_snapshot::RestoreResult| {
-                // Only a genuine revive fires the notice (the provisioner
-                // suppresses the callback when no snapshot existed).
-                let row = super::state_restore_notice::notice_message(result);
-                boot_notice_rows
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .push(row);
-            },
-        ) as crate::kernel::provisioner::RestoreCallback)
-    };
-    let on_unavailable_skills = {
-        let boot_notice_rows = std::sync::Arc::clone(&boot_notice_rows);
-        Some(std::sync::Arc::new(
-            move |errors: &crate::kernel::bootstrap::UnavailablePythonSkills| {
-                // The broken skills and their import errors ride the next
-                // admitted turn, so the model learns before its first call.
-                let row = super::skills_unavailable_notice::notice_message(errors);
-                boot_notice_rows
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .push(row);
-            },
-        )
-            as crate::kernel::provisioner::UnavailableSkillsCallback)
-    };
+    let on_restore = Some(boot::restore_notice_callback(&boot_notice_rows));
+    let on_unavailable_skills = Some(boot::unavailable_skills_notice_callback(&boot_notice_rows));
     // The daemonless bash-completion lane (TS registers the handlers in
     // every mode): the in-process sinks steer the notice row onto this
     // session's agent and fire the embedding's wake once the agent
@@ -474,19 +432,12 @@ pub async fn create_session(mut config: SessionEngineConfig) -> anyhow::Result<S
     // literals and env-var names, not commands). The selected provider's
     // credential is read under the auth lock, then resolved off the async
     // runtime (a `!command` key can block).
-    let websearch_env = {
-        let credential = {
-            let auth = mcp_manager.lock().unwrap().auth_storage_handle();
-            let guard = auth.lock().await;
-            guard.get_all().credential(web_search_provider.id())
-        };
-        let skills = resources.skills.clone();
-        tokio::task::spawn_blocking(move || {
-            super::runtime_wiring::websearch_env(&skills, web_search_provider, credential)
-        })
-        .await
-        .map_err(|join| anyhow::anyhow!("websearch key resolve join failed: {join}"))?
-    };
+    let websearch_env = super::runtime_wiring::resolve_websearch_env(
+        &mcp_manager,
+        &resources.skills,
+        web_search_provider,
+    )
+    .await?;
     // The cell time limit: daemon-backed sessions arm the settings default
     // (60s, `0` disables); daemonless sessions keep `await bash()`
     // unbounded by design (#3523), so their cells are never interrupted.
@@ -534,27 +485,7 @@ pub async fn create_session(mut config: SessionEngineConfig) -> anyhow::Result<S
             .any(|name| name == PYTHON_TOOL_NAME)
     {
         provisioner.prewarm();
-        // The MCP settle rides the same background posture (the
-        // parallel-startup rule: nothing user-visible waits on the MCP
-        // spawn/settle; the join point is first use): once the kernel is
-        // up, the configured generic servers open in the background via
-        // the bounded `mcp_status` listing the connections view uses, so
-        // tool discovery is warm by the first turn. A tool call or
-        // listing that arrives first is never raced to an error — the
-        // runtime's registry serializes per-server opens on its lock and
-        // then reuses the open connection, so the earliest user of a
-        // server joins the settle's in-flight open and succeeds.
-        let settle_servers = generic_mcp_servers.clone();
-        let settle_provisioner = provisioner.clone();
-        tokio::spawn(async move {
-            if settle_provisioner.ensure(None, None).await.is_ok() {
-                if let Some(manager) = settle_provisioner.manager() {
-                    let _ = manager
-                        .mcp_tool_listing(&settle_servers, MCP_SETTLE_PER_SERVER_TIMEOUT_MS)
-                        .await;
-                }
-            }
-        });
+        boot::spawn_mcp_settle(&provisioner, generic_mcp_servers.clone());
     }
 
     let prompt_model_selector = format!("{}/{}", model_info.provider, model_info.id);
@@ -564,12 +495,10 @@ pub async fn create_session(mut config: SessionEngineConfig) -> anyhow::Result<S
         &config.agent_dir,
     );
     if !model_prompts.errors.is_empty() {
-        boot_notice_rows
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .push(crate::prompts::model_prompts::model_prompt_error_message(
-                &model_prompts.errors,
-            ));
+        boot::push_boot_notice(
+            &boot_notice_rows,
+            crate::prompts::model_prompts::model_prompt_error_message(&model_prompts.errors),
+        );
     }
     let prompt_breakdown = crate::prompts::system_prompt::system_prompt_breakdown(
         &crate::prompts::system_prompt::BuildSystemPromptOptions {
@@ -659,26 +588,23 @@ pub async fn create_session(mut config: SessionEngineConfig) -> anyhow::Result<S
                 problem.describe()
             );
         }
-        boot_notice_rows
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .push(super::skill_problems_notice::notice_message(
-                &skill_problems,
-            ));
+        boot::push_boot_notice(
+            &boot_notice_rows,
+            super::skill_problems_notice::notice_message(&skill_problems),
+        );
     }
     let thinking_level = config.thinking_level.unwrap_or(ThinkingLevel::Off);
-    {
-        let mut session = wiring.session.lock().await;
-        if existing_messages.is_empty() {
-            session.append_model_change(&model.provider, &model.id)?;
-            session.append_thinking_level_change(&format!("{thinking_level:?}").to_lowercase())?;
-        } else if !has_thinking_entry {
-            session.append_thinking_level_change(&format!("{thinking_level:?}").to_lowercase())?;
-        }
-        if existing_messages.is_empty() || !has_service_tier_entry {
-            session.append_service_tier_change(Some(service_tier_preference))?;
-        }
-    }
+    boot::record_session_start_entries(
+        &mut *wiring.session.lock().await,
+        boot::SessionStart {
+            resumed: !existing_messages.is_empty(),
+            has_thinking_entry,
+            has_service_tier_entry,
+        },
+        &model,
+        thinking_level,
+        service_tier_preference,
+    )?;
     // Session entries cross through the shared wire shape (same conversion
     // the compaction rebuild uses).
     let initial_messages = if existing_messages.is_empty() {
@@ -762,23 +688,10 @@ pub async fn create_session(mut config: SessionEngineConfig) -> anyhow::Result<S
             std::sync::Arc::clone(&request_timing_wiring),
             super::request_timing::pass_through_transform(),
         )),
-        should_stop_after_turn: {
-            let steering = config.queued_steering_probe.take();
-            let boundary = config.should_stop_after_turn.take();
-            Some(std::sync::Arc::new(move |context| {
-                let steering = steering.clone();
-                let boundary = boundary.clone();
-                Box::pin(async move {
-                    if steering.as_ref().is_some_and(|probe| probe()) {
-                        return Ok(true);
-                    }
-                    match boundary {
-                        Some(hook) => hook(context).await,
-                        None => Ok(false),
-                    }
-                })
-            }))
-        },
+        should_stop_after_turn: Some(boot::stop_after_turn_hook(
+            config.queued_steering_probe.clone(),
+            config.should_stop_after_turn.take(),
+        )),
         should_stop_before_turn: config.queued_steering_probe.clone(),
         steering_mode: config.steering_mode,
         follow_up_mode: config.follow_up_mode,
@@ -885,26 +798,7 @@ pub async fn create_session(mut config: SessionEngineConfig) -> anyhow::Result<S
     // it already holds, and the next admission's own settle re-reads
     // fresh state either way.
     if let Some(router) = config.image_model_router.clone() {
-        // A weak agent reference: the listener lives ON the agent, so a
-        // strong edge would cycle and pin a dropped session's agent.
-        let agent_at_end = std::sync::Arc::downgrade(&agent);
-        agent
-            .subscribe(move |event, _signal| {
-                let router = router.clone();
-                let agent_at_end = agent_at_end.clone();
-                Box::pin(async move {
-                    if matches!(event, bh_agent::types::AgentEvent::AgentEnd { .. }) {
-                        (router.swap_target)(None);
-                        // A leftover override would leak into a later
-                        // `continue_run`'s loop config.
-                        if let Some(agent) = agent_at_end.upgrade() {
-                            agent.set_model_override(None);
-                        }
-                    }
-                    Ok(())
-                })
-            })
-            .await;
+        boot::reset_image_route_at_agent_end(&agent, router).await;
     }
     // Rows parked by a boot that settled mid-build merge in; later boots
     // push straight into the live session's queue.
@@ -951,20 +845,7 @@ pub async fn create_session(mut config: SessionEngineConfig) -> anyhow::Result<S
     let goal_driver = wiring.runtime.goal_driver().clone();
     // Each row the session's durable store appends that bills a model call
     // outside the agent loop charges the running goal and telemetry run.
-    let charge_goal = goal_driver.lock().await.billed_row_recorder();
-    let charge_run = telemetry.clone();
-    wiring
-        .rlm_usage
-        .store()
-        .observe_billed_rows(std::sync::Arc::new(
-            move |row: &crate::session::billed_row::BilledRow| {
-                charge_goal(&row.usage);
-                if let Some(telemetry) = &charge_run {
-                    telemetry.note_billed_call(&row.usage);
-                }
-            },
-        ))
-        .await;
+    boot::charge_billed_rows_to(&wiring.rlm_usage.store(), &goal_driver, telemetry.clone()).await;
     // The factory host bridge: registered from `create_session` (the #3184
     // pattern), so the daemon/TUI factory surface resolves against this
     // session's harness dirs, model registry, and the allowlist pin. The

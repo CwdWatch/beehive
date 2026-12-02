@@ -148,7 +148,7 @@ fn validate_consumed(data: &Value) -> anyhow::Result<BashConsumedNotice> {
 }
 
 /// The kernel factory executor's milestone payload (`FactoryExecutor._milestone`
-/// in `rlm/factory.py`): non-empty `run_id`, `kind`, and `detail` strings, and
+/// in `rlm/factory_engine/`): non-empty `run_id`, `kind`, and `detail` strings, and
 /// an optional non-empty `node` string.
 fn validate_factory_progress(data: &Value) -> anyhow::Result<KernelNotice> {
     let text = |key: &str| {

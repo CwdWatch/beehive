@@ -5,11 +5,10 @@
 
 use std::sync::{Arc, Mutex};
 
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 
 use crate::engine::{CompactionOutcome, CompactionRequest, SessionEngine};
-use crate::protocol::DaemonOutbound;
-use crate::worker::{EventPump, OutboundFrame, SessionCore};
+use crate::worker::{EventPump, SessionCore};
 use bh_agent::abort::AbortController;
 use bh_core::session_engine::messages::{CompactionOutcomeKind, CompactionOutcomeReason};
 
@@ -19,7 +18,6 @@ pub(crate) struct CompactionManager {
     engine: Arc<dyn SessionEngine>,
     events: Arc<EventPump>,
     core: Arc<Mutex<SessionCore>>,
-    active_session_id: String,
     agent_dir: std::path::PathBuf,
     abort: Mutex<Option<Arc<AbortController>>>,
 }
@@ -29,14 +27,12 @@ impl CompactionManager {
         engine: Arc<dyn SessionEngine>,
         events: Arc<EventPump>,
         core: Arc<Mutex<SessionCore>>,
-        active_session_id: String,
         agent_dir: std::path::PathBuf,
     ) -> Self {
         CompactionManager {
             engine,
             events,
             core,
-            active_session_id,
             agent_dir,
             abort: Mutex::new(None),
         }
@@ -74,7 +70,7 @@ impl CompactionManager {
             core.compacting = true;
         }
         let start = compaction_start_event("manual", custom_instructions.as_deref());
-        let _ = self.emit_session_event(start);
+        self.emit_session_event(start);
         bh_core::session_engine::compaction_trace::trace(
             "manual.start_emitted",
             &serde_json::Value::Null,
@@ -114,7 +110,7 @@ impl CompactionManager {
             }
         }
         let end = compaction_end_event(&outcome, custom_instructions.as_deref());
-        let _ = self.emit_session_event(end);
+        self.emit_session_event(end);
         bh_core::session_engine::compaction_trace::trace(
             "manual.end_emitted",
             &serde_json::Value::Null,
@@ -266,26 +262,8 @@ impl CompactionManager {
     }
 
     /// Sequence and broadcast one compaction `session_event` frame.
-    fn emit_session_event(&self, event: Value) -> serde_json::Result<()> {
-        let mut core = self.core.lock().unwrap();
-        let sequence = core.last_event_sequence + 1;
-        core.last_event_sequence = sequence;
-        let meta = crate::protocol::create_daemon_event_meta(
-            &self.active_session_id,
-            sequence,
-            None,
-            Some(&core.generation),
-        );
-        let outbound = DaemonOutbound::SessionEvent {
-            active_session_id: self.active_session_id.clone(),
-            event,
-            meta: Some(meta),
-            rest: Map::default(),
-        };
-        let payload = serde_json::to_vec(&outbound)?;
-        self.events.send(OutboundFrame::session_event(payload));
-        drop(core);
-        Ok(())
+    fn emit_session_event(&self, event: Value) {
+        crate::worker::emit_worker_event_with(&self.core, &self.events, event);
     }
 }
 
@@ -483,8 +461,7 @@ mod tests {
         let result = json!({ "summary": "collapsed history", "tokensBefore": 1234 });
         worker
             .compaction
-            .emit_session_event(compaction_end_success("manual", &result, false, None))
-            .unwrap();
+            .emit_session_event(compaction_end_success("manual", &result, false, None));
         worker.emit_custom_row(&after);
         let frames: Vec<Value> = (0..5)
             .map(|_| serde_json::from_slice(&subscription.try_recv().unwrap().payload).unwrap())

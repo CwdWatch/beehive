@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useReducer, useRef } from "react";
+import { useEffect, useMemo, useReducer, useRef } from "react";
 import { wire, type Frame } from "../wire";
 import { errorText } from "./toasts";
 
@@ -73,12 +73,53 @@ export function savedReducer(state: SavedState, action: SavedAction): SavedState
 
 const PAGE = 400;
 
+type SavedPage = { sessions?: SavedSession[]; nextCursor?: string | null; remaining?: number };
+
+/**
+ * Serialises page loads. A fresh load requested while another runs is not dropped: it runs right
+ * after, so a reconnect or a manual refresh never leaves the list stale. "More" requests during a load
+ * are redundant and ignored.
+ */
+export function createSavedLoader(dispatch: (action: SavedAction) => void, fetchPage: (cursor: string | undefined) => Promise<SavedPage>, cursor: () => string | null) {
+  let running = false;
+  let freshQueued = false;
+  const load = async (more: boolean): Promise<void> => {
+    if (running) {
+      if (!more) freshQueued = true;
+      return;
+    }
+    running = true;
+    dispatch({ type: "start", reset: !more });
+    try {
+      const data = await fetchPage(more ? cursor() ?? undefined : undefined);
+      dispatch({ type: "done", sessions: data?.sessions ?? [], cursor: data?.nextCursor ?? null, remaining: data?.remaining ?? 0 });
+    } catch (error) {
+      dispatch({ type: "fail", error: errorText(error) });
+    } finally {
+      running = false;
+    }
+    if (freshQueued) {
+      freshQueued = false;
+      await load(false);
+    }
+  };
+  return load;
+}
+
 /** Saved-session catalog, streamed row by row while `list_saved_sessions` scans the store. */
-export function useSavedSessions(cwd?: string) {
+export function useSavedSessions() {
   const [state, dispatch] = useReducer(savedReducer, initialSaved);
-  const running = useRef(false);
   const cursor = useRef<string | null>(null);
   cursor.current = state.cursor;
+  const load = useMemo(
+    () =>
+      createSavedLoader(
+        dispatch,
+        (next) => wire.call<SavedPage>({ type: "list_saved_sessions", cwd: "/", scope: null, limit: PAGE, cursor: next }, 600_000),
+        () => cursor.current,
+      ),
+    [],
+  );
 
   useEffect(
     () =>
@@ -88,26 +129,6 @@ export function useSavedSessions(cwd?: string) {
         else if (frame.type === "session_list_progress") dispatch({ type: "progress", loaded: frame.loaded ?? 0, total: frame.total ?? 0 });
       }),
     [],
-  );
-
-  const load = useCallback(
-    async (more: boolean) => {
-      if (running.current) return;
-      running.current = true;
-      dispatch({ type: "start", reset: !more });
-      try {
-        const data = await wire.call(
-          { type: "list_saved_sessions", cwd: cwd || "/", scope: null, limit: PAGE, cursor: more ? cursor.current ?? undefined : undefined },
-          600_000,
-        );
-        dispatch({ type: "done", sessions: data?.sessions ?? [], cursor: data?.nextCursor ?? null, remaining: data?.remaining ?? 0 });
-      } catch (error) {
-        dispatch({ type: "fail", error: errorText(error) });
-      } finally {
-        running.current = false;
-      }
-    },
-    [cwd],
   );
 
   useEffect(() => {

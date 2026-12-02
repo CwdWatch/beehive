@@ -15,10 +15,11 @@ use super::auto_retry::{
 };
 use super::provider_park::{is_quota_block_failure, ParkDecisionCallback};
 use super::provider_retry::{
-    has_provider_stream_failure, is_agent_lifecycle_failure, is_context_overflow_failure,
-    is_permanent_provider_failure_kind, is_unsupported_tool_failure, jittered_delay_ms,
-    provider_retry_delay, provider_stream_failure_kind, provider_stream_failure_retry_after_ms,
-    provider_stream_failure_status, retry_jitter_rand01, ProviderRetryDelay, ProviderRetryPolicy,
+    final_error_of, has_provider_stream_failure, is_agent_lifecycle_failure,
+    is_context_overflow_failure, is_permanent_provider_failure_kind, is_unsupported_tool_failure,
+    jittered_delay_ms, provider_retry_delay, provider_stream_failure_kind,
+    provider_stream_failure_retry_after_ms, provider_stream_failure_status, retry_jitter_rand01,
+    with_stop_reason_aborted, ProviderRetryDelay, ProviderRetryPolicy,
 };
 
 /// Per-provider retry budget and backoff schedule (settings
@@ -349,20 +350,6 @@ where
 }
 
 /// The user-visible error text of a failed turn.
-fn final_error_of(message: &AssistantMessage) -> String {
-    message
-        .error_message
-        .as_deref()
-        .filter(|error| !error.is_empty())
-        .unwrap_or("Unknown error")
-        .to_string()
-}
-
-fn with_stop_reason_aborted(mut message: AssistantMessage) -> AssistantMessage {
-    message.stop_reason = StopReason::Aborted;
-    message
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -9,8 +9,7 @@ use std::pin::Pin;
 
 use bh_ai::oauth::{
     login_anthropic, login_github_copilot, login_xai, AnthropicCredentials, OAuthLoginUi,
-    OAuthPrompt, ProviderHttp, ANTHROPIC_LOGIN_CANCELLED, COPILOT_LOGIN_CANCELLED,
-    XAI_LOGIN_CANCELLED,
+    OAuthPrompt, ProviderHttp, LOGIN_CANCELLED,
 };
 use bh_core::auth::{
     AuthCredential, AuthStorage, ANTHROPIC_PROVIDER_ID, GITHUB_COPILOT_PROVIDER_ID, XAI_PROVIDER_ID,
@@ -114,7 +113,7 @@ pub(crate) async fn run_anthropic_login(
 ) -> ProviderAuthOutcome {
     let credentials = match login_anthropic(http, ui).await {
         Ok(credentials) => credentials,
-        Err(message) if message == ANTHROPIC_LOGIN_CANCELLED => {
+        Err(message) if message == LOGIN_CANCELLED => {
             return ProviderAuthOutcome::Cancelled;
         }
         Err(message) => {
@@ -172,7 +171,7 @@ pub(crate) async fn run_github_copilot_login(
 ) -> ProviderAuthOutcome {
     let credentials = match login_github_copilot(http, ui).await {
         Ok(credentials) => credentials,
-        Err(message) if message == COPILOT_LOGIN_CANCELLED => {
+        Err(message) if message == LOGIN_CANCELLED => {
             return ProviderAuthOutcome::Cancelled;
         }
         Err(message) => {
@@ -217,7 +216,7 @@ pub(crate) async fn run_xai_login(
 ) -> ProviderAuthOutcome {
     let credentials = match login_xai(http, ui).await {
         Ok(credentials) => credentials,
-        Err(message) if message == XAI_LOGIN_CANCELLED => {
+        Err(message) if message == LOGIN_CANCELLED => {
             return ProviderAuthOutcome::Cancelled;
         }
         Err(message) => {

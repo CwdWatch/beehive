@@ -5,6 +5,7 @@
 use serde_json::{json, Map, Value};
 
 use crate::env_api_keys::get_env_api_key;
+use crate::event_stream::initial_assistant_message;
 use crate::event_stream::{
     create_assistant_message_event_stream, AssistantMessageEvent, AssistantMessageEventStream,
     AssistantMessageEventWriter,
@@ -19,9 +20,8 @@ use crate::providers::simple_options::build_base_options;
 use crate::registry::Provider;
 use crate::types::{
     done_reason, error_reason, AssistantMessage, Context, Model, ModelThinkingLevel,
-    SimpleStreamOptions, StopReason, StreamOptions, Usage,
+    SimpleStreamOptions, StopReason, StreamOptions,
 };
-use crate::utils_inner::diagnostics::now_ms;
 use crate::utils_inner::http::{send, HttpResponse, RequestOptions};
 use crate::utils_inner::json_parse::parse_json_with_repair;
 use crate::utils_inner::sanitize_unicode::sanitize_surrogates;
@@ -40,9 +40,9 @@ pub struct GoogleThinking {
     pub level: Option<crate::providers::google_shared::GoogleThinkingLevel>,
 }
 
+#[allow(dead_code)] // option surface: not every variant is set in-tree
 /// Tool selection passed to the API.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[allow(dead_code)] // full TS option surface; variants set by callers
 pub enum GoogleToolChoice {
     Auto,
     None,
@@ -88,21 +88,8 @@ pub fn stream_google(
     let (writer, reader) = create_assistant_message_event_stream();
 
     tokio::spawn(async move {
-        let mut output = AssistantMessage {
-            content: Vec::new(),
-            api: API_GOOGLE_GENERATIVE_AI.to_string(),
-            provider: model.provider.clone(),
-            model: model.id.clone(),
-            response_model: None,
-            response_id: None,
-            diagnostics: None,
-            usage: Usage::default(),
-            stop_reason: StopReason::Stop,
-            stop_reason_raw: None,
-            error_message: None,
-            timestamp: now_ms(),
-            rest: Map::default(),
-        };
+        let mut output =
+            initial_assistant_message(API_GOOGLE_GENERATIVE_AI, &model.provider, &model.id);
 
         let result = run_stream(&model, &context, options.as_ref(), &mut output, &writer).await;
         match result {
@@ -137,18 +124,25 @@ pub fn stream_google(
     reader
 }
 
-fn build_params(model: &Model, context: &Context, options: &GoogleOptions) -> Value {
+/// The `generateContent` request body shared by the Generative AI and Vertex AI endpoints.
+pub(crate) fn build_generate_content_params(
+    model: &Model,
+    context: &Context,
+    base: &StreamOptions,
+    thinking: Option<&GoogleThinking>,
+    tool_choice: Option<GoogleToolChoice>,
+) -> Value {
     let contents = convert_messages(model, context);
 
     let mut generation_config = Map::new();
-    if let Some(temperature) = options.base.temperature {
+    if let Some(temperature) = base.temperature {
         generation_config.insert("temperature".into(), json!(temperature));
     }
-    if let Some(max_tokens) = options.base.max_tokens {
+    if let Some(max_tokens) = base.max_tokens {
         generation_config.insert("maxOutputTokens".into(), json!(max_tokens));
     }
 
-    if let Some(thinking) = &options.thinking {
+    if let Some(thinking) = thinking {
         if thinking.enabled && model.reasoning {
             let mut thinking_config = Map::new();
             thinking_config.insert("includeThoughts".into(), json!(true));
@@ -186,7 +180,7 @@ fn build_params(model: &Model, context: &Context, options: &GoogleOptions) -> Va
         .as_ref()
         .is_some_and(|tools| !tools.is_empty())
     {
-        if let Some(tool_choice) = options.tool_choice {
+        if let Some(tool_choice) = tool_choice {
             body.insert(
                 "toolConfig".into(),
                 json!({
@@ -199,6 +193,16 @@ fn build_params(model: &Model, context: &Context, options: &GoogleOptions) -> Va
     }
 
     Value::Object(body)
+}
+
+fn build_params(model: &Model, context: &Context, options: &GoogleOptions) -> Value {
+    build_generate_content_params(
+        model,
+        context,
+        &options.base,
+        options.thinking.as_ref(),
+        options.tool_choice,
+    )
 }
 
 // Long by design: mirrors the provider's stream shape.

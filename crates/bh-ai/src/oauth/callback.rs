@@ -5,7 +5,9 @@
 
 use std::sync::Arc;
 
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use super::callback_http::{
+    error_page, query_param, read_request_head, success_page, write_response, SettleOnce,
+};
 use tokio::net::TcpListener;
 
 pub(crate) const CALLBACK_HOST_ENV: &str = "BEEHIVE_OAUTH_CALLBACK_HOST";
@@ -20,36 +22,13 @@ pub struct CallbackCode {
     pub code: String,
 }
 
-/// Settled once per login; the first settle wins.
-// Two states: outer None = unsettled, inner None = settled-empty (cancelled).
-#[allow(clippy::option_option)]
-#[derive(Default)]
-struct CallbackShared {
-    result: tokio::sync::Mutex<Option<Option<CallbackCode>>>,
-    notify: tokio::sync::Notify,
-}
-
-impl CallbackShared {
-    async fn settle(&self, result: Option<CallbackCode>) {
-        let mut slot = self.result.lock().await;
-        if slot.is_none() {
-            *slot = Some(result);
-            drop(slot);
-            // `notify_one` stores a permit when no waiter is registered yet, so a wait that checked
-            // the empty slot just before the settle still wakes on its first poll —
-            // `notify_waiters` would miss that window and hang the wait forever.
-            self.notify.notify_one();
-        }
-    }
-}
-
 /// A running callback server; the `None` slot is the never-bound
 /// server, whose wait settles empty immediately.
 ///
 /// Dropping aborts the accept loop, releasing the port — a settled
 /// or cancelled login never wedges the registered port.
 pub struct CodexCallbackServer {
-    shared: Option<Arc<CallbackShared>>,
+    shared: Option<Arc<SettleOnce<CallbackCode>>>,
     port: Option<u16>,
     task: Option<tokio::task::JoinHandle<()>>,
 }
@@ -82,7 +61,7 @@ impl CodexCallbackServer {
             .await
             .map_err(|error| format!("port {port}: {error}"))?;
         let bound_port = listener.local_addr().map_or(port, |addr| addr.port());
-        let shared = Arc::new(CallbackShared::default());
+        let shared = Arc::new(SettleOnce::<CallbackCode>::default());
         let task_shared = Arc::clone(&shared);
         let state = state.to_string();
         let task = tokio::spawn(async move {
@@ -123,13 +102,7 @@ impl CodexCallbackServer {
 
     /// The code, or `None` when the wait was cancelled.
     pub async fn wait_for_code(&self) -> Option<CallbackCode> {
-        let shared = self.shared.as_ref()?;
-        loop {
-            if let Some(result) = shared.result.lock().await.take() {
-                return result;
-            }
-            shared.notify.notified().await;
-        }
+        self.shared.as_ref()?.wait().await
     }
 
     /// Settle the waiter with `None`.
@@ -142,12 +115,16 @@ impl CodexCallbackServer {
 
 /// One browser request: read it, answer it, settle the login only on
 /// a matching redirect.
-async fn serve_callback(mut stream: tokio::net::TcpStream, shared: &CallbackShared, state: &str) {
+async fn serve_callback(
+    mut stream: tokio::net::TcpStream,
+    shared: &SettleOnce<CallbackCode>,
+    state: &str,
+) {
     let Some(request) = read_request_head(&mut stream).await else {
         let _ = write_response(
             &mut stream,
             "400 Bad Request",
-            error_page("Callback route not found."),
+            error_page("Callback route not found.", None),
         )
         .await;
         return;
@@ -164,7 +141,7 @@ async fn serve_callback(mut stream: tokio::net::TcpStream, shared: &CallbackShar
         let _ = write_response(
             &mut stream,
             "404 Not Found",
-            error_page("Callback route not found."),
+            error_page("Callback route not found.", None),
         )
         .await;
         return;
@@ -175,7 +152,7 @@ async fn serve_callback(mut stream: tokio::net::TcpStream, shared: &CallbackShar
         let _ = write_response(
             &mut stream,
             "400 Bad Request",
-            error_page("State mismatch."),
+            error_page("State mismatch.", None),
         )
         .await;
         return;
@@ -194,143 +171,18 @@ async fn serve_callback(mut stream: tokio::net::TcpStream, shared: &CallbackShar
             let _ = write_response(
                 &mut stream,
                 "400 Bad Request",
-                error_page("Missing authorization code."),
+                error_page("Missing authorization code.", None),
             )
             .await;
         }
     }
 }
 
-/// Read one request head, accumulating until the closing blank line
-/// (a request split across reads stays complete).
-async fn read_request_head(stream: &mut tokio::net::TcpStream) -> Option<String> {
-    let mut head = Vec::with_capacity(1024);
-    let mut buffer = [0u8; 8192];
-    loop {
-        if head.windows(4).any(|window| window == b"\r\n\r\n") {
-            return Some(String::from_utf8_lossy(&head).to_string());
-        }
-        if head.len() >= buffer.len() {
-            // An oversized head: parse what arrived; the route checks
-            // reject it.
-            return Some(String::from_utf8_lossy(&head).to_string());
-        }
-        let read = stream.read(&mut buffer).await.ok()?;
-        if read == 0 {
-            return None;
-        }
-        head.extend_from_slice(&buffer[..read]);
-    }
-}
-
-async fn write_response(
-    stream: &mut tokio::net::TcpStream,
-    status: &str,
-    body: String,
-) -> std::io::Result<()> {
-    let head = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-        body.len()
-    );
-    stream.write_all(head.as_bytes()).await?;
-    stream.write_all(body.as_bytes()).await?;
-    stream.flush().await
-}
-
-/// One decoded query parameter (`+` as space, percent-decoded).
-fn query_param(query: &str, name: &str) -> Option<String> {
-    for pair in query.split('&') {
-        if pair.is_empty() {
-            continue;
-        }
-        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
-        if percent_decode(&key.replace('+', " ")) == name {
-            return Some(percent_decode(&value.replace('+', " ")));
-        }
-    }
-    None
-}
-
-fn percent_decode(value: &str) -> String {
-    let bytes = value.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut index = 0;
-    while index < bytes.len() {
-        if bytes[index] == b'%' && index + 2 < bytes.len() {
-            // The two bytes after `%` are decoded as bytes — a string slice there could split a
-            // multi-byte character, so malformed escapes fall through to the literal byte.
-            if let Ok(hex) = std::str::from_utf8(&bytes[index + 1..index + 3]) {
-                if let Ok(byte) = u8::from_str_radix(hex, 16) {
-                    out.push(byte);
-                    index += 3;
-                    continue;
-                }
-            }
-        }
-        out.push(bytes[index]);
-        index += 1;
-    }
-    String::from_utf8_lossy(&out).to_string()
-}
-
-fn escape_html(value: &str) -> String {
-    let mut out = String::with_capacity(value.len());
-    for character in value.chars() {
-        match character {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&#39;"),
-            other => out.push(other),
-        }
-    }
-    out
-}
-
-/// The callback pages: a dark minimal page carrying the login's
-/// outcome; the TS flow's wording rides the messages.
-fn render_page(title: &str, message: &str) -> String {
-    format!(
-        r#"<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>{}</title>
-  <style>
-    body {{ margin: 0; min-height: 100vh; display: flex; align-items: center;
-           justify-content: center; padding: 24px; background: #000; color: #fff;
-           font-family: ui-sans-serif, system-ui, sans-serif; text-align: center; }}
-    main {{ width: 100%; max-width: 560px; }}
-    h1 {{ margin: 0 0 10px; font-size: 28px; line-height: 1.15; font-weight: 650; }}
-    p {{ margin: 0; line-height: 1.7; color: #a1a1aa; font-size: 15px; }}
-  </style>
-</head>
-<body>
-  <main>
-    <h1>Authentication</h1>
-    <p>{}</p>
-  </main>
-</body>
-</html>"#,
-        escape_html(title),
-        escape_html(message)
-    )
-}
-
-fn success_page(message: &str) -> String {
-    render_page("Beehive authentication completed", message)
-}
-
-fn error_page(message: &str) -> String {
-    render_page("Beehive authentication failed", message)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::time::Duration;
+    use tokio::io::AsyncWriteExt as _;
 
     async fn live(state: &str) -> (CodexCallbackServer, u16) {
         let server = CodexCallbackServer::bind("127.0.0.1", 0, state)
@@ -362,33 +214,6 @@ mod tests {
             }
         }
         response
-    }
-
-    /// The missed-notification regression: a settle landing between the wait's empty-slot check and
-    /// its `notified` registration still wakes (the `notify_one` permit). A `notify_waiters` settle
-    /// would hang here.
-    #[tokio::test]
-    async fn a_settle_in_the_registration_window_still_wakes() {
-        let server = CodexCallbackServer::bind("127.0.0.1", 0, "the-state")
-            .await
-            .expect("a free loopback port binds");
-        let shared = server
-            .shared
-            .as_ref()
-            .expect("a bound server carries its shared slot");
-        // The race window staged exactly: the slot check ran (empty), the `notified` future exists
-        // but has not registered, and the settle lands in that window.
-        let notified = shared.notify.notified();
-        assert!(
-            shared.result.lock().await.is_none(),
-            "the slot starts empty"
-        );
-        shared.settle(None).await;
-        tokio::time::timeout(Duration::from_secs(2), notified)
-            .await
-            .expect("the wait wakes on the stored permit");
-        let settled = shared.result.lock().await.take();
-        assert_eq!(settled, Some(None));
     }
 
     /// The fragmentation regression: a request split across reads
@@ -487,32 +312,5 @@ mod tests {
         assert!(CodexCallbackServer::bind("127.0.0.1", port, "s")
             .await
             .is_err());
-    }
-
-    #[test]
-    fn query_and_percent_decoding() {
-        assert_eq!(percent_decode("a%20b"), "a b");
-        assert_eq!(percent_decode("bad%2"), "bad%2");
-        // A `%` escape that would split a multi-byte character decodes
-        // as the literal bytes.
-        assert_eq!(percent_decode("%9\u{e9}"), "%9\u{e9}");
-        assert_eq!(
-            query_param("code=1&state=2", "state"),
-            Some("2".to_string())
-        );
-        assert_eq!(query_param("code=a+b", "code"), Some("a b".to_string()));
-        assert_eq!(query_param("code", "state"), None);
-    }
-
-    #[test]
-    fn the_pages_escape_their_text() {
-        let page = error_page("<script>&\"'</script>");
-        // The payload renders fully entity-encoded, never as raw
-        // markup.
-        assert!(
-            page.contains("&lt;script&gt;&amp;&quot;&#39;&lt;/script&gt;"),
-            "{page}"
-        );
-        assert!(!page.contains("<script>"), "{page}");
     }
 }

@@ -14,8 +14,17 @@ use super::{
 };
 use crate::cron::{
     is_due_job, next_run_at_for_schedule, parse_agent_cron_schedule, parse_iso_millis,
-    AgentCronJob, JobStatus, ScheduleKind,
+    AgentCronJob, DeliveryMode, JobStatus, ScheduleKind,
 };
+
+/// What distinguishes one kind of job from another at creation.
+pub(super) struct NewJob {
+    pub source: String,
+    pub delivery_mode: Option<DeliveryMode>,
+    pub empty_prompt_error: &'static str,
+    /// Set for heartbeats: the error for a one-shot schedule.
+    pub not_recurring_error: Option<&'static str>,
+}
 
 impl AgentCronJobStore {
     pub fn list(&self) -> Vec<AgentCronJob> {
@@ -32,19 +41,41 @@ impl AgentCronJobStore {
     ///
     /// Returns an error when the prompt is empty or the schedule text cannot be parsed.
     pub fn create(&self, input: &CreateAgentCronJobInput) -> anyhow::Result<AgentCronJob> {
+        self.insert_job(
+            input,
+            &NewJob {
+                source: input.source.clone().unwrap_or_else(|| "cron".to_string()),
+                delivery_mode: None,
+                empty_prompt_error: "Cron job prompt cannot be empty",
+                not_recurring_error: None,
+            },
+        )
+    }
+
+    /// Validate `input` against `new`, then persist an active job built from it.
+    pub(super) fn insert_job(
+        &self,
+        input: &CreateAgentCronJobInput,
+        new: &NewJob,
+    ) -> anyhow::Result<AgentCronJob> {
         let prompt = input.prompt.trim();
         if prompt.is_empty() {
-            anyhow::bail!("Cron job prompt cannot be empty");
+            anyhow::bail!("{}", new.empty_prompt_error);
         }
         let now = input.now.unwrap_or_else(now_millis);
         let parsed = parse_agent_cron_schedule(&input.schedule_text, now)?;
+        if let Some(error) = new.not_recurring_error {
+            if parsed.0.kind == ScheduleKind::Once {
+                anyhow::bail!("{error}");
+            }
+        }
         let now_iso = iso_from_millis(now);
         let job = AgentCronJob {
             id: Uuid::new_v4().to_string(),
             status: JobStatus::Active,
-            source: Some(input.source.clone().unwrap_or_else(|| "cron".to_string())),
+            source: Some(new.source.clone()),
             runtime_kind: input.runtime_kind.clone(),
-            delivery_mode: None,
+            delivery_mode: new.delivery_mode,
             active_session_id: input.active_session_id.clone(),
             session_id: input.session_id.clone(),
             session_file: input.session_file.clone(),
@@ -227,41 +258,6 @@ impl AgentCronJobStore {
                 job.last_run_at = Some(now_iso.clone());
                 job.last_error.clone_from(&result.error);
                 job.run_count += 1;
-                job.updated_at.clone_from(&now_iso);
-                updated = Some(job.clone());
-                job
-            })
-            .collect();
-        if updated.is_some() {
-            self.write_jobs(&jobs)?;
-        }
-        Ok(updated)
-    }
-
-    /// Record a skipped run: roll `nextRunAt`, stamp `lastSkippedAt`.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the state lock or write fails.
-    pub fn record_skip_result(&self, id: &str, now: u64) -> anyhow::Result<Option<AgentCronJob>> {
-        let now_iso = iso_from_millis(now);
-        let mut updated = None;
-        let jobs: Vec<AgentCronJob> = self
-            .read_jobs()
-            .into_iter()
-            .map(|mut job| {
-                if job.id != id {
-                    return job;
-                }
-                if job.status != JobStatus::Active {
-                    updated = Some(job.clone());
-                    return job;
-                }
-                job.next_run_at = next_run_at_for_schedule(&job.schedule, now)
-                    .ok()
-                    .flatten()
-                    .map(iso_from_millis);
-                job.last_skipped_at = Some(now_iso.clone());
                 job.updated_at.clone_from(&now_iso);
                 updated = Some(job.clone());
                 job
@@ -552,8 +548,6 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(once_done.status, JobStatus::Completed);
-        store.record_skip_result(&job.id, now + 60_000).unwrap();
-        assert!(store.list().iter().any(|job| job.last_skipped_at.is_some()));
     }
 
     #[test]

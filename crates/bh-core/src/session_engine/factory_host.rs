@@ -2,7 +2,7 @@
 //! factory surface (`factory.graph/status/watch/run/stop/resume`) to the
 //! daemon and TUI, the `/factory` view's lane.
 //!
-//! The factory itself lives in the kernel (`rlm/factory.py`, the Rust port's
+//! The factory itself lives in the kernel (`rlm/factory_engine/`, the Rust port's
 //! Python kernel architecture — the executor owns the run registry in kernel
 //! memory), so this bridge is host->kernel: the session engine validates the
 //! request, prefights a `run` before any child spawns, and rides the

@@ -1,5 +1,5 @@
 //! The live session's state block.
-use super::{QueuePriority, QueuedItem};
+use super::{enqueue_priority, Lane, QueuePriority, QueuedItem};
 
 use std::collections::VecDeque;
 
@@ -122,6 +122,57 @@ pub(crate) struct SessionCore {
 pub(crate) const IGNORED_WAKE_LIMIT: u32 = 3;
 
 impl SessionCore {
+    /// Queue an item on `lane`, ahead of any lower-priority suffix.
+    pub(crate) fn enqueue(&mut self, lane: Lane, item: QueuedItem) {
+        match lane {
+            Lane::Steering => enqueue_priority(&mut self.steering, item),
+            Lane::FollowUp => enqueue_priority(&mut self.follow_up, item),
+        }
+    }
+
+    /// Append the new goal state as a durable `custom` row. The row mirrors the
+    /// live goal, so a failed write is logged, never fatal.
+    pub(crate) fn persist_goal_state(&mut self, goal: &impl serde::Serialize) {
+        let Some(store) = self.store.as_mut() else {
+            return;
+        };
+        if let Err(error) = store.persist_entry(
+            "custom",
+            serde_json::json!({
+                "customType": bh_core::goals::GOAL_STATE_CUSTOM_TYPE,
+                "data": goal,
+            }),
+        ) {
+            eprintln!("bh-daemon: goal-state persistence failed: {error:#}");
+        }
+    }
+
+    /// Reserve the next event sequence number.
+    pub(crate) fn next_event_sequence(&mut self) -> u64 {
+        self.last_event_sequence += 1;
+        self.last_event_sequence
+    }
+
+    /// Consume the next event sequence and serialize `event` as this
+    /// session's `session_event` frame; callers send it while still holding
+    /// the core lock so broadcast order follows sequence order.
+    pub(crate) fn session_event_payload(&mut self, event: Value) -> Vec<u8> {
+        let sequence = self.next_event_sequence();
+        let meta = crate::protocol::create_daemon_event_meta(
+            &self.active_session_id,
+            sequence,
+            None,
+            Some(&self.generation),
+        );
+        serde_json::to_vec(&crate::protocol::DaemonOutbound::SessionEvent {
+            active_session_id: self.active_session_id.clone(),
+            event,
+            meta: Some(meta),
+            rest: serde_json::Map::default(),
+        })
+        .expect("a session_event frame of JSON values always serializes")
+    }
+
     /// Whether background-origin items are held instead of starting a turn.
     pub(crate) fn background_wakes_paused(&self) -> bool {
         self.ignored_background_wakes >= IGNORED_WAKE_LIMIT
@@ -239,26 +290,18 @@ impl SessionCore {
         }
     }
 
-    /// A created session core for command modules' unit tests (the private
-    /// bookkeeping fields stay owned here).
-    #[cfg(test)]
-    pub(crate) fn test_core(store: Option<SessionFile>, cwd: String) -> Self {
-        let (compaction_active_ms, compaction_epoch) = store
-            .as_ref()
-            .map_or((0, None), SessionFile::compaction_clock_state);
+    /// A fresh, not yet created session core.
+    pub(crate) fn new(active_session_id: String) -> Self {
         SessionCore {
-            active_session_id: store.as_ref().map_or_else(
-                || "test-session".to_string(),
-                |store| store.session_id().to_string(),
-            ),
-            generation: String::new(),
+            active_session_id,
+            generation: crate::util::new_display_id(),
             last_event_sequence: 0,
-            store,
-            cwd,
+            store: None,
+            cwd: String::new(),
             steering: VecDeque::new(),
             follow_up: VecDeque::new(),
             busy: false,
-            created: true,
+            created: false,
             attached_client_ids: Vec::new(),
             abort_requested: false,
             turn_cancelled: false,
@@ -267,10 +310,9 @@ impl SessionCore {
             shutdown_requested: false,
             last_activity_ms: 0,
             compacting: false,
-            running_tool_calls: std::collections::HashSet::new(),
-            running_admission_ids: std::collections::HashSet::new(),
-            tool_use_count: 0,
             auto_compaction_enabled: true,
+            // TS seeds `_lastSessionActionSnapshot` with the empty projection:
+            // the first empty snapshot is not an update.
             last_action_snapshot: Some(SessionActionSnapshot::default()),
             rlm_depth: 0,
             runtime_kind: "top-level".to_string(),
@@ -287,13 +329,38 @@ impl SessionCore {
             retry_abort_requested: false,
             queued_input_suspended: false,
             ignored_background_wakes: 0,
-            inbox_read_since_pickup: false,
             tool_uses_at_pickup: 0,
+            inbox_read_since_pickup: false,
             pending_next_turn: Vec::new(),
             active_action: None,
-            compaction_active_ms,
+            running_tool_calls: std::collections::HashSet::new(),
+            running_admission_ids: std::collections::HashSet::new(),
+            tool_use_count: 0,
+            compaction_active_ms: 0,
             compaction_active_since: None,
+            compaction_epoch: None,
+        }
+    }
+
+    /// A created session core for command modules' unit tests (the private
+    /// bookkeeping fields stay owned here).
+    #[cfg(test)]
+    pub(crate) fn test_core(store: Option<SessionFile>, cwd: String) -> Self {
+        let (compaction_active_ms, compaction_epoch) = store
+            .as_ref()
+            .map_or((0, None), SessionFile::compaction_clock_state);
+        let active_session_id = store.as_ref().map_or_else(
+            || "test-session".to_string(),
+            |store| store.session_id().to_string(),
+        );
+        SessionCore {
+            generation: String::new(),
+            store,
+            cwd,
+            created: true,
+            compaction_active_ms,
             compaction_epoch,
+            ..Self::new(active_session_id)
         }
     }
 }

@@ -1,6 +1,6 @@
 import { create } from "zustand";
 
-export type ToastTone = "info" | "success" | "error";
+export type ToastTone = "info" | "success" | "warning" | "error";
 export type Toast = { id: number; tone: ToastTone; text: string };
 
 type ToastState = { toasts: Toast[]; push: (tone: ToastTone, text: string) => void; dismiss: (id: number) => void };
@@ -19,6 +19,7 @@ export const useToasts = create<ToastState>((set) => ({
 export const toast = {
   info: (text: string) => useToasts.getState().push("info", text),
   success: (text: string) => useToasts.getState().push("success", text),
+  warning: (text: string) => useToasts.getState().push("warning", text),
   error: (text: string) => useToasts.getState().push("error", text),
 };
 

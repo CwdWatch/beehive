@@ -1,8 +1,15 @@
 // Pure session-view logic: wire message shapes, the live-event reducer, and small parsers.
 // Nothing here touches React or the socket, so the reducer is unit-testable.
 
-export type Msg = { role: string; [key: string]: any };
-export type Block = { type: string; [key: string]: any };
+/** A content block of a wire message; other fields depend on `type` and are read where rendered. */
+export type Block = { type: string; text?: string; id?: string; name?: string; arguments?: any; [key: string]: any };
+/** A transcript message as the daemon sends it; other fields depend on `role` and are read where rendered. */
+export type Msg = { role: string; content?: string | Block[]; toolCallId?: string; timestamp?: number; usage?: any; [key: string]: any };
+
+/** Wire messages with a role; anything else the daemon sends in a message list is dropped. */
+export function parseMessages(list: unknown): Msg[] {
+  return Array.isArray(list) ? list.filter((m): m is Msg => typeof m?.role === "string") : [];
+}
 
 export interface ToolExec {
   id: string;
@@ -235,14 +242,6 @@ export function formatCost(total: number): string {
   return `$${total.toFixed(2)}`;
 }
 
-export function formatDuration(ms: number): string {
-  const s = Math.max(0, Math.round(ms / 1000));
-  if (s < 60) return `${s}s`;
-  const m = Math.floor(s / 60);
-  if (m < 60) return `${m}m ${s % 60}s`;
-  return `${Math.floor(m / 60)}h ${m % 60}m`;
-}
-
 /** Cost and token totals over the assistant messages of the loaded transcript. */
 export function usageTotals(messages: Msg[]): { input: number; output: number; cacheRead: number; cacheWrite: number; cost: number } {
   const total = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 };
@@ -265,7 +264,7 @@ export function fromSnapshot(snapshot: any, extra?: { generation?: string; lastE
   const base = emptySession();
   return {
     ...base,
-    messages: Array.isArray(snapshot?.messages) ? snapshot.messages : [],
+    messages: parseMessages(snapshot?.messages),
     state,
     lastSequence: snapshot?.lastEventSequence ?? extra?.lastEventSequence ?? 0,
     generation: snapshot?.lastEventCursor?.generation ?? extra?.generation ?? "",

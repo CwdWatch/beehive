@@ -21,9 +21,7 @@ verdict approves), joins, or one child per list item.
 **For the full authoring reference and API guide — states, ports, guards,
 joins, foreach, residents, budgets and policies, and the `rlm.factory`
 run/status/stop/resume/graph/watch calls with worked examples — call
-`rlm.factory.help()` in the kernel.** The guide lands with the factory-core
-PR; on builds without it, the module docstring in
-`beehive-runtime/src/rlm/factory.py` is the source of truth.
+`rlm.factory.help()` in the kernel.**
 
 ## The opt-in gate
 

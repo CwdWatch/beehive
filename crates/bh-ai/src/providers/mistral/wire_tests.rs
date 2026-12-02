@@ -1,4 +1,5 @@
 use super::*;
+use crate::types::{AssistantMessage, StopReason};
 use std::fmt::Write as _;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 

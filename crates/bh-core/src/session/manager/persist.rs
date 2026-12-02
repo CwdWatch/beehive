@@ -1,11 +1,8 @@
-//! The persist concern: the entry index, the rewrite/flush/notify plumbing,
+//! The persist concern: the entry index, the rewrite/flush plumbing,
 //! the durable append arm, and the atomic session-file write
 //! (TS `writeFileAtomicSync`).
 
-use super::{
-    serialize_entry, AgentMessage, FileEntry, Path, PathBuf, SessionManager,
-    SessionPersistListener, Write,
-};
+use super::{serialize_entry, AgentMessage, FileEntry, Path, PathBuf, SessionManager, Write};
 
 impl SessionManager {
     pub(super) fn refresh_has_assistant_entry(&mut self, entries: &[FileEntry]) {
@@ -85,20 +82,7 @@ impl SessionManager {
             }
         }
         atomic_write(session_file, &content)?;
-        self.notify_persist_listeners();
         Ok(())
-    }
-
-    fn notify_persist_listeners(&self) {
-        let Some(session_file) = &self.session_file else {
-            return;
-        };
-        for listener in &self.persist_listeners {
-            listener(session_file);
-        }
-    }
-    pub fn on_persist(&mut self, listener: SessionPersistListener) {
-        self.persist_listeners.push(listener);
     }
 
     /// Report each appended row that bills a model call (see
@@ -153,7 +137,6 @@ impl SessionManager {
                 line.push(b'\n');
                 super::window::append_cached(session_file, &line, self.append_ownership)?;
             }
-            self.notify_persist_listeners();
         }
         Ok(())
     }

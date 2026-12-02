@@ -23,10 +23,12 @@ from collections.abc import Iterator
 from dataclasses import asdict, dataclass, field, fields
 from datetime import datetime, timezone
 from pathlib import Path
-from uuid import uuid4
 from typing import Any, Literal
+from uuid import uuid4
 
 from .factory import require_factory_enabled, validate_factory_spec
+from .paths import agent_dir as _agent_dir
+from .paths import env_dir as _env_dir
 
 if sys.platform == "darwin":
     import fcntl
@@ -124,15 +126,6 @@ def _harness_query_terms(query: str) -> list[str]:
     return terms
 
 
-def _agent_dir() -> Path:
-    raw = (
-        os.environ.get("BEEHIVE_CODING_AGENT_DIR")
-        or os.environ.get("BEEHIVE_CODING_AGENT_DIR")
-        or str(Path.home() / ".beehive")
-    )
-    return Path(raw).expanduser().resolve()
-
-
 def _require_refinements_enabled() -> None:
     """Read the host's global-only master switch, without caching it."""
     try:
@@ -166,13 +159,6 @@ def _strip_scope_prefix(id: str | None, global_: bool) -> tuple[str | None, bool
         if sep and rest and scope in ("local", "global"):
             return rest, global_ or scope == "global"
     return id, global_
-
-
-def _env_dir(name: str) -> str | None:
-    # Set-but-empty env values must behave as unset; a bare "" would skip the
-    # session-dir fallback and land local writes in the global agent-dir default.
-    value = (os.environ.get(name) or "").strip()
-    return value or None
 
 
 def _state_file(state_dir: str | Path | None = None, *, global_: bool = False) -> Path:

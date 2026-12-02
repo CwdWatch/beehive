@@ -15,7 +15,7 @@ import tempfile
 
 from check_agent_bounce import Client
 from lifecycle_lib import digest, env_for
-from lifecycle_lib import OwnedProcesses, TAG, finish
+from lifecycle_lib import OwnedProcesses, RawReader, RawSocket, TAG, finish
 
 COUNT = 205
 PAGE = 200
@@ -83,31 +83,6 @@ def normalize(rows, root):
 def same_rows(actual, expected):
     assert sorted(actual, key=lambda row: row['id']) == sorted(
         expected, key=lambda row: row['id']), 'catalog stable fields differ'
-
-
-class RawReader:
-    def __init__(self, reader, received):
-        self.reader, self.received = reader, received
-
-    def readline(self):
-        line = self.reader.readline()
-        self.received.append(line.hex())
-        return line
-
-    def close(self):
-        self.reader.close()
-
-
-class RawSocket:
-    def __init__(self, sock, sent):
-        self.sock, self.sent = sock, sent
-
-    def sendall(self, data):
-        self.sent.append(data.hex())
-        self.sock.sendall(data)
-
-    def close(self):
-        self.sock.close()
 
 
 class CatalogClient(Client):

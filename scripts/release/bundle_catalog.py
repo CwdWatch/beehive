@@ -30,11 +30,9 @@ from __future__ import annotations
 import argparse
 import json
 import math
-import os
 import re
 import shutil
 import sys
-import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
@@ -559,7 +557,7 @@ def fixture_special_services() -> list:
             "server": server,
             "label": label,
             "url": f"https://mcp-{server}.example.com/mcp",
-            "description": f"Synthetic fixture MCP service for offline builds.",
+            "description": "Synthetic fixture MCP service for offline builds.",
             "setup": setup,
         })
         service["transport"] = {"type": "http", "url": service["url"]}
