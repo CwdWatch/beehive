@@ -12,6 +12,9 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
+#[path = "support/default_plugin.rs"]
+mod default_plugin;
+
 struct Supervisor {
     child: Child,
     #[allow(dead_code)]
@@ -215,7 +218,9 @@ fn kernel_python() -> Option<PathBuf> {
 #[allow(clippy::zombie_processes)]
 fn spawn_supervisor(socket: &Path, agent_dir: &Path, kernel_python: Option<&Path>) -> Supervisor {
     std::fs::create_dir_all(agent_dir).expect("agent dir");
+    default_plugin::install(agent_dir.parent().expect("project dir"), "auto_compaction");
     let child = Command::new(env!("CARGO_BIN_EXE_bh-daemon"))
+        .envs(default_plugin::python_env())
         .arg("supervisor")
         .arg("--socket")
         .arg(socket)

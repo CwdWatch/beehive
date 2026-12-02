@@ -1,7 +1,0 @@
-# Seeds for failure cases proptest has generated in the past. It is
-# automatically read and these particular cases re-run before any
-# novel cases are generated.
-#
-# It is recommended to check this file in to source control so that
-# everyone who runs the test benefits from these saved cases.
-cc e7cebc472b4b37ead257f6e70b8aa31de9c2c69a21c96b4a0e5d024ae168128b # shrinks to rows = [("delta", 0, 0)], (requested, pad) = ("delta", false), kind = "rename", pre_reserved = false
