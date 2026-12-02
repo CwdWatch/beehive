@@ -186,7 +186,7 @@ impl AgentSessionEngine {
                 .await?
                 .provider_rejection
                 .clone(),
-            None => Default::default(),
+            None => bh_core::plugins::ProviderRejectionPolicy::default(),
         };
         let provider_block_delivery = rejection.delivery;
         let provider_block_target = rejection.target_session;
