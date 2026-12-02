@@ -20,6 +20,7 @@ runtime (BEEHIVE_PACKAGE_DIR override, else the directory of the executable):
   mcp-services.bundled.json staged beside the executable
   beehive-runtime/   the kernel runtime sidecar (dev caches excluded)
   skills/                built-in skills
+  workflows/ plugins/    default workflows and plugins install-rust.sh seeds into ~/.beehive
   docs/                  user-facing docs
 
 Run it as the packaging dry-run: it builds (or takes) the binary, stages,
@@ -98,10 +99,10 @@ REQUIRED_FILES = (
     "beehive-runtime/pyproject.toml",
     "beehive-runtime/src/rlm/repl.py",
 )
-REQUIRED_DIRS = ("beehive-runtime/src/rlm", "skills")
+REQUIRED_DIRS = ("beehive-runtime/src/rlm", "skills", "workflows", "plugins")
 
 # Tree assets copied with the exclusion filter; everything else is a single file.
-TREE_ASSETS = ("beehive-runtime", "skills")
+TREE_ASSETS = ("beehive-runtime", "skills", "workflows", "plugins")
 
 
 def parse_args(argv):

@@ -36,7 +36,7 @@ class DecoderManifest(unittest.TestCase):
             root = Path(tmp)
             repo = root / "repo"
             repo.mkdir()
-            for directory in ("beehive-runtime", "skills"):
+            for directory in ("beehive-runtime", "skills", "workflows", "plugins"):
                 (repo / directory).mkdir()
             (repo / "beehive-runtime/pyproject.toml").write_text("[project]\nname = 'fixture'\nversion = '0.1.0'\n")
             (repo / "LICENSE").write_text("fixture\n")

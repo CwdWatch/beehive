@@ -45,6 +45,8 @@ EXPECTED_TOP_LEVEL = {
     "beehive",
     "beehive-runtime",
     "skills",
+    "workflows",
+    "plugins",
     "LICENSE",
     "THIRD-PARTY-NOTICES.txt",
     "README.md",

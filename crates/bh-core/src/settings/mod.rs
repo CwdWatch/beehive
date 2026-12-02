@@ -17,6 +17,6 @@ pub use storage::{
     SettingsScope, SettingsStorage, CONFIG_DIR_NAME,
 };
 pub use types::{
-    AutoRefineSettings, AutonomousSettings, CompactionSettings, ProviderBlockDelivery,
-    QueueModeSetting, Settings, ThinkingLevelSetting, TransportSetting, WebSearchProvider,
+    AutoRefineSettings, AutonomousSettings, CompactionSettings, QueueModeSetting, Settings,
+    ThinkingLevelSetting, TransportSetting, WebSearchProvider,
 };

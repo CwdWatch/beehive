@@ -33,8 +33,9 @@ usage() {
 install-rust.sh — install Beehive.
 
 The launcher lands at $BEEHIVE_RUST_PREFIX/bin/beehive and the payload at
-$BEEHIVE_RUST_PREFIX/share/beehive/ (default prefix ~/.local). ~/.beehive is
-never touched. A running beehive daemon keeps the old build until it restarts.
+$BEEHIVE_RUST_PREFIX/share/beehive/ (default prefix ~/.local). ~/.beehive is only
+seeded with the default workflows/ and plugins/ (files you edited are never
+touched). A running beehive daemon keeps the old build until it restarts.
 
 Needs curl + sh (+ the network); --archive needs neither the network nor curl.
 
@@ -589,6 +590,64 @@ if ! mv "$stage" "$share_dir"; then
   die "could not publish the new payload"
 fi
 stage=""
+
+# --- the default workflows and plugins ---------------------------------------
+# The payload's workflows/ and plugins/ seed ~/.beehive/workflows and ~/.beehive/plugins.
+# A manifest in each directory records the hash of every file as installed: a file is
+# created when missing and updated only while it still matches that record. A file the user
+# edited (or created under the same name) is never touched.
+file_hash() {
+  if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1
+  else shasum -a 256 "$1" | cut -d' ' -f1
+  fi
+}
+seed_user_dir() {
+  seed_src="${share_dir}/$1"
+  seed_dest="${HOME}/.beehive/$1"
+  seed_manifest="${seed_dest}/.installed.sha256"
+  [ -d "$seed_src" ] || return 0
+  mkdir -p "$seed_dest" || { note "could not create ${seed_dest}; skipping the default $1."; return 0; }
+  seed_next="$(mktemp "${seed_dest}/.installed.XXXXXX")" || return 0
+  for seed_file in "$seed_src"/*; do
+    [ -f "$seed_file" ] || continue
+    seed_name="$(basename "$seed_file")"
+    seed_target="${seed_dest}/${seed_name}"
+    seed_new="$(file_hash "$seed_file")"
+    seed_old=""
+    if [ -f "$seed_manifest" ]; then
+      seed_old="$(awk -v n="$seed_name" '$2 == n { print $1 }' "$seed_manifest")"
+    fi
+    seed_keep="$seed_new"
+    if [ -e "$seed_target" ]; then
+      seed_cur="$(file_hash "$seed_target")"
+      if [ "$seed_cur" = "$seed_new" ]; then
+        :
+      elif [ -n "$seed_old" ] && [ "$seed_cur" = "$seed_old" ]; then
+        cp "$seed_file" "$seed_target"
+      else
+        seed_keep="$seed_old"
+      fi
+    else
+      cp "$seed_file" "$seed_target"
+    fi
+    [ -z "$seed_keep" ] || printf '%s  %s\n' "$seed_keep" "$seed_name" >> "$seed_next"
+  done
+  mv -f "$seed_next" "$seed_manifest"
+}
+step_start "Installing the default workflows and plugins"
+seed_user_dir workflows
+seed_user_dir plugins
+step_ok "Default workflows and plugins installed"
+
+# The kernel venv installs beehive_plugin (and every other runtime change) at its first
+# bootstrap after an upgrade; doing it now makes plugins work before the next session starts.
+# Failures warn: the venv is then refreshed when the first session starts a kernel.
+step_start "Preparing the kernel runtime"
+if "${share_dir}/${BINARY_NAME}" --beehive-bootstrap >&3 2>&1; then
+  step_ok "Kernel runtime ready"
+else
+  note "could not prepare the kernel runtime now; it is prepared when the first session starts."
+fi
 
 # --- the launcher ------------------------------------------------------------
 # Written literally (quoted heredoc): nothing expands at install time; the

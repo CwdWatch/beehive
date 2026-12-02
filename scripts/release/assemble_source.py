@@ -98,6 +98,8 @@ REQUIRED_TREE_ENTRIES = (
     "vendor",
     "beehive-runtime",
     "skills",
+    "workflows",
+    "plugins",
     "LICENSE",
     "README.md",
 )

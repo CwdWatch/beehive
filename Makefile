@@ -48,6 +48,7 @@ else
 	cargo test --workspace --exclude bh-tui --exclude bh-cli
 	cargo test -p bh-cli --bins $(addprefix --test ,$(CLI_TESTS))
 endif
+	python3 scripts/release/test_install_seed.py
 
 test-tui:
 	cargo test -p bh-tui

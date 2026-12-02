@@ -5,7 +5,7 @@
 use anyhow::{anyhow, Result};
 
 use super::manager::SettingsManager;
-use super::types::{ProviderBlockDelivery, WebSearchProvider};
+use super::types::WebSearchProvider;
 use super::SettingsScope;
 
 impl SettingsManager {
@@ -24,59 +24,6 @@ impl SettingsManager {
         self.global_mut().harness_refinements = Some(enabled);
         self.save_global_scope(&["harnessRefinements"])
     }
-    /// Delivery policy for sanitized provider-rejection notices.
-    #[must_use]
-    pub fn get_provider_block_delivery(&self) -> ProviderBlockDelivery {
-        self.global_settings()
-            .provider_block_delivery
-            .or_else(|| {
-                self.global_settings()
-                    .extra
-                    .get("showProviderBlockMessages")
-                    .and_then(serde_json::Value::as_bool)
-                    .map(|show| {
-                        if show {
-                            ProviderBlockDelivery::Show
-                        } else {
-                            ProviderBlockDelivery::Silence
-                        }
-                    })
-            })
-            .unwrap_or_default()
-    }
-
-    /// Persist provider-rejection delivery and remove the retired boolean key.
-    ///
-    /// # Errors
-    /// Returns an error when the global scope cannot be saved.
-    pub fn set_provider_block_delivery(&mut self, mode: ProviderBlockDelivery) -> Result<()> {
-        self.global_mut().provider_block_delivery = Some(mode);
-        self.global_mut().extra.remove("showProviderBlockMessages");
-        self.save_global_scope(&["providerBlockDelivery", "showProviderBlockMessages"])
-    }
-
-    #[must_use]
-    pub fn get_provider_block_target_session(&self) -> Option<&str> {
-        self.global_settings()
-            .provider_block_target_session
-            .as_deref()
-            .map(str::trim)
-            .filter(|target| !target.is_empty())
-    }
-
-    /// Persist the durable selector of the independent session receiving reports.
-    ///
-    /// # Errors
-    /// Returns an error when the selector is blank or the global scope cannot be saved.
-    pub fn set_provider_block_target_session(&mut self, target: &str) -> Result<()> {
-        let target = target.trim();
-        if target.is_empty() {
-            return Err(anyhow!("provider-block target session cannot be blank"));
-        }
-        self.global_mut().provider_block_target_session = Some(target.to_owned());
-        self.save_global_scope(&["providerBlockTargetSession"])
-    }
-
     /// The service the bundled websearch skill queries (default Serper). Global only, like the
     /// stored keys it selects between: project settings cannot switch it.
     #[must_use]

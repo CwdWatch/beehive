@@ -36,7 +36,7 @@ class Beehive < Formula
     # binary plus the kernel runtime, skills, and the bundled catalog
     # assets it resolves beside its executable.
     libexec.install "target/release/beehive"
-    libexec.install "beehive-runtime", "skills"
+    libexec.install "beehive-runtime", "skills", "workflows", "plugins"
     libexec.install "models.bundled.json", "mcp-services.bundled.json"
     libexec.install "LICENSE", "README.md"
     bin.install_symlink libexec/"beehive"

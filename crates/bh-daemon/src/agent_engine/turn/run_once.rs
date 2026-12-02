@@ -34,11 +34,11 @@ fn provider_block_kind(assistant: &bh_agent::types::AssistantMessage) -> Option<
 }
 
 fn provider_block_route_event(
-    delivery: bh_core::settings::ProviderBlockDelivery,
+    delivery: bh_core::plugins::ProviderBlockDelivery,
     target: Option<String>,
     assistant: &bh_agent::types::AssistantMessage,
 ) -> Option<EngineEvent> {
-    if delivery != bh_core::settings::ProviderBlockDelivery::Route {
+    if delivery != bh_core::plugins::ProviderBlockDelivery::Route {
         return None;
     }
     Some(EngineEvent::ProviderBlockRoute {
@@ -70,9 +70,9 @@ fn is_provider_block_recovery_user(user: &bh_agent::types::UserMessage) -> bool 
 /// Clients only: the agent's context is the same in every mode.
 fn should_publish_provider_block_row(
     message: &bh_agent::types::AgentMessage,
-    delivery: bh_core::settings::ProviderBlockDelivery,
+    delivery: bh_core::plugins::ProviderBlockDelivery,
 ) -> bool {
-    use bh_core::settings::ProviderBlockDelivery;
+    use bh_core::plugins::ProviderBlockDelivery;
     match message {
         bh_agent::types::AgentMessage::Standard(bh_agent::types::Message::Assistant(assistant))
             if is_provider_block_message(assistant) =>
@@ -179,12 +179,17 @@ impl AgentSessionEngine {
         let provider_block_recovery_queued =
             std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let provider_block_recovery_agent = std::sync::Arc::downgrade(agent);
-        let settings =
-            bh_core::settings::SettingsManager::create(self.cwd(), &self.config.agent_dir);
-        let provider_block_delivery = settings.get_provider_block_delivery();
-        let provider_block_target = settings
-            .get_provider_block_target_session()
-            .map(str::to_owned);
+        let core = self.session.lock().await.clone();
+        // A plugin change re-evaluates the policies in a Python process: off the async worker.
+        let rejection = match core {
+            Some(core) => tokio::task::spawn_blocking(move || core.session.plugin_policies())
+                .await?
+                .provider_rejection
+                .clone(),
+            None => Default::default(),
+        };
+        let provider_block_delivery = rejection.delivery;
+        let provider_block_target = rejection.target_session;
         let subscription = {
             let tx = tx.clone();
             let pending_model_changes = pending_model_changes.clone();
@@ -910,7 +915,7 @@ mod provider_block_recovery_tests {
 
     #[test]
     fn a_provider_block_claims_exactly_one_alternative_approach() {
-        use bh_core::settings::ProviderBlockDelivery::{Route, Show, Silence};
+        use bh_core::plugins::ProviderBlockDelivery::{Route, Show, Silence};
         let claimed = std::sync::atomic::AtomicBool::new(false);
         let message = blocked_message();
         assert!(claim_provider_block_recovery(&message, &claimed));
@@ -943,7 +948,7 @@ mod provider_block_recovery_tests {
 
     #[test]
     fn route_mode_emits_a_sanitized_event_only_when_selected() {
-        use bh_core::settings::ProviderBlockDelivery;
+        use bh_core::plugins::ProviderBlockDelivery;
 
         let message = blocked_message();
         assert!(provider_block_route_event(ProviderBlockDelivery::Show, None, &message).is_none());

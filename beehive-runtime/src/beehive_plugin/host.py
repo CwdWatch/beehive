@@ -82,8 +82,17 @@ class Plugins:
         """Evaluate the compaction policy and tool-output reminder for one session/model."""
         self.reload_if_changed()
         ctx = PolicyContext(session=SessionInfo(**params["session"]), model=ModelInfo(**params["model"]))
-        result: dict = {"compaction": None, "toolOutputReminderPercent": None, "errors": list(self.errors)}
-        for kind, key in (("compaction", "compaction"), ("tool_output_reminder", "toolOutputReminderPercent")):
+        result: dict = {
+            "compaction": None,
+            "toolOutputReminderPercent": None,
+            "providerRejection": None,
+            "errors": list(self.errors),
+        }
+        for kind, key in (
+            ("compaction", "compaction"),
+            ("tool_output_reminder", "toolOutputReminderPercent"),
+            ("provider_rejection", "providerRejection"),
+        ):
             entry = self.policies.get(kind)
             if entry is None:
                 continue
@@ -96,6 +105,8 @@ class Plugins:
                         "thresholdPercent": float(value.threshold_percent),
                         "thresholdTokens": None if value.threshold_tokens is None else int(value.threshold_tokens),
                     }
+                elif kind == "provider_rejection":
+                    value = {"delivery": str(value.delivery), "targetSession": value.target_session}
                 else:
                     value = 0 if value is None else int(value)
                 result[key] = value

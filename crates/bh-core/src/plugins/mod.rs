@@ -16,7 +16,9 @@ pub use catalog::{plugin_dirs, register_project_dir, router_models, PluginListin
 pub use host::{
     PluginHost, PluginRouteError, RouteRequest, RouteSession, RouteTurn, ROUTE_TIMEOUT,
 };
-pub use policy::{CompactionPolicy, PolicySource, SessionPolicies};
+pub use policy::{
+    CompactionPolicy, PolicySource, ProviderBlockDelivery, ProviderRejectionPolicy, SessionPolicies,
+};
 pub use route::{resolve_route, RouteTurnFacts};
 pub use usage::{PlanUsage, PlanUsageSource};
 

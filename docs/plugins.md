@@ -60,6 +60,15 @@ for 60 seconds per provider.
   no fallback; handle the cases you care about inside `route`.
 - Output printed by a plugin goes to the worker's stderr, not to the conversation.
 
+## Default plugins
+
+The release ships `plugins/auto_compaction.py`, `plugins/tool_output_reminder.py` and
+`plugins/provider_rejection.py`, with Beehive's defaults as constants at the top of each file.
+`install-rust.sh` copies them (and `workflows/`) into `~/.beehive/plugins` and `~/.beehive/workflows`.
+Edit the constants there. A later install updates a file only while you have not edited it; an edited
+file is never touched. The installer also refreshes the kernel venv, so `beehive_plugin` is importable
+right after an upgrade; if that step fails it happens when the first session starts a kernel.
+
 ## Compaction policy and tool-result reminder
 
 Two more hooks replace the settings `compaction.enabled`, `compaction.thresholdPercent`,
@@ -90,6 +99,20 @@ declared limits).
   `threshold_tokens`.
 - Without a plugin the defaults apply: enabled, 95%, no token limit, reminder at 20%.
 - `compaction.reserveTokens`, `compaction.keepRecentTokens` and `compaction.remote` stay settings.
+
+### Provider rejection
+
+```python
+from beehive_plugin import provider_rejection, ProviderRejection
+
+@provider_rejection
+def policy(ctx):
+    return ProviderRejection(delivery="route", target_session="<session id>")
+```
+
+`delivery` is `"show"` (default: the blocked reply and recovery prompt show in chat), `"silence"` (no row
+in chat) or `"route"` (a sanitized report goes to `target_session`, an existing session). This replaces
+the settings `providerBlockDelivery` and `providerBlockTargetSession`.
 - The policies are evaluated in a short Python process when a plugin file, the session or the
   model changes, and cached. They never run on the UI path. A policy that raises or returns an
   invalid value is reported on the worker's stderr, and the default applies to that policy.

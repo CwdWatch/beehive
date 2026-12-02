@@ -49,6 +49,9 @@ def reminder(ctx):                     # percent of the window; None or 0 = off
     return 40
 ```
 
+Provider refusals: `@provider_rejection def policy(ctx): return ProviderRejection(delivery="show" | "silence" | "route", target_session=None)`.
+The release installs default plugins with constants at the top (`~/.beehive/plugins/auto_compaction.py`, `tool_output_reminder.py`, `provider_rejection.py`): edit those constants instead of writing a new hook.
+
 Automatic compaction runs at the lower of `threshold_percent` of the window and `threshold_tokens`.
 Without a plugin: enabled, 95%, no token limit, reminder 20%.
 

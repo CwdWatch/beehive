@@ -76,6 +76,9 @@ STAGED_ENTRIES = [
     BINARY_PLACEHOLDER,
     "beehive-runtime",
     "skills",
+    # Seeded into ~/.beehive/{workflows,plugins} by install-rust.sh (never over edited files).
+    "workflows",
+    "plugins",
     "LICENSE",
     THIRD_PARTY_NOTICES,
     "README.md",
@@ -329,6 +332,8 @@ def stage_tree(staging: Path, args: argparse.Namespace, stamped_version: str | N
         binary_name: binary,
         "beehive-runtime": runtime_dir,
         "skills": args.repo_root / "skills",
+        "workflows": args.repo_root / "workflows",
+        "plugins": args.repo_root / "plugins",
         "LICENSE": args.repo_root / "LICENSE",
         "README.md": args.repo_root / "README.md",
     }
@@ -345,7 +350,7 @@ def stage_tree(staging: Path, args: argparse.Namespace, stamped_version: str | N
         if source.is_dir():
             if name == "beehive-runtime":
                 copy_runtime_tree(source, target_path)
-            elif name == "skills":
+            elif name in ("skills", "plugins"):
                 shutil.copytree(source, target_path, ignore=lambda _directory, names: {
                     entry for entry in names
                     if entry in RUNTIME_EXCLUDED_NAMES

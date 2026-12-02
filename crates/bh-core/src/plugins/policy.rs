@@ -38,12 +38,32 @@ impl Default for CompactionPolicy {
     }
 }
 
+/// Where a provider refusal or safety rejection notice goes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ProviderBlockDelivery {
+    /// The blocked reply and the recovery prompt show in chat.
+    #[default]
+    Show,
+    /// No row in chat.
+    Silence,
+    /// A sanitized report goes to another session.
+    Route,
+}
+
+/// The provider-rejection policy: the delivery mode and, for `Route`, the receiving session.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ProviderRejectionPolicy {
+    pub delivery: ProviderBlockDelivery,
+    pub target_session: Option<String>,
+}
+
 /// Everything the plugins decide for one session and model.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SessionPolicies {
     pub compaction: CompactionPolicy,
     /// Share of the context window at which requests get a tool-output reminder; 0 is off.
     pub tool_output_reminder_percent: u8,
+    pub provider_rejection: ProviderRejectionPolicy,
 }
 
 impl Default for SessionPolicies {
@@ -51,6 +71,7 @@ impl Default for SessionPolicies {
         Self {
             compaction: CompactionPolicy::default(),
             tool_output_reminder_percent: DEFAULT_TOOL_OUTPUT_REMINDER_PERCENT,
+            provider_rejection: ProviderRejectionPolicy::default(),
         }
     }
 }
@@ -60,7 +81,16 @@ struct Answer {
     compaction: Option<AnswerCompaction>,
     #[serde(rename = "toolOutputReminderPercent")]
     tool_output_reminder_percent: Option<i64>,
+    #[serde(rename = "providerRejection")]
+    provider_rejection: Option<AnswerRejection>,
     errors: Vec<AnswerError>,
+}
+
+#[derive(Deserialize)]
+struct AnswerRejection {
+    delivery: String,
+    #[serde(rename = "targetSession")]
+    target_session: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -203,6 +233,28 @@ fn evaluate(
             None => eprintln!("plugin tool_output_reminder ignored: it must return 0-100 or None"),
         }
     }
+    if let Some(rejection) = answer.provider_rejection {
+        let delivery = match rejection.delivery.as_str() {
+            "show" => Some(ProviderBlockDelivery::Show),
+            "silence" => Some(ProviderBlockDelivery::Silence),
+            "route" => Some(ProviderBlockDelivery::Route),
+            _ => None,
+        };
+        match delivery {
+            Some(delivery) => {
+                policies.provider_rejection = ProviderRejectionPolicy {
+                    delivery,
+                    target_session: rejection
+                        .target_session
+                        .map(|target| target.trim().to_owned())
+                        .filter(|target| !target.is_empty()),
+                };
+            }
+            None => eprintln!(
+                "plugin provider_rejection ignored: delivery must be \"show\", \"silence\" or \"route\""
+            ),
+        }
+    }
     policies
 }
 
@@ -266,7 +318,7 @@ mod tests {
         );
         std::fs::write(
             dir.path().join("p.py"),
-            "from beehive_plugin import *\n@compaction_policy\ndef c(ctx):\n    return CompactionPolicy(enabled=False, threshold_percent=80, threshold_tokens=ctx.model.context_window // 2)\n@tool_output_reminder\ndef r(ctx):\n    return None\n",
+            "from beehive_plugin import *\n@compaction_policy\ndef c(ctx):\n    return CompactionPolicy(enabled=False, threshold_percent=80, threshold_tokens=ctx.model.context_window // 2)\n@tool_output_reminder\ndef r(ctx):\n    return None\n@provider_rejection\ndef x(ctx):\n    return ProviderRejection(delivery='route', target_session=' hr ')\n",
         )
         .unwrap();
         assert_eq!(
@@ -278,6 +330,10 @@ mod tests {
                     threshold_tokens: Some(500),
                 },
                 tool_output_reminder_percent: 0,
+                provider_rejection: ProviderRejectionPolicy {
+                    delivery: ProviderBlockDelivery::Route,
+                    target_session: Some("hr".into()),
+                },
             }
         );
     }

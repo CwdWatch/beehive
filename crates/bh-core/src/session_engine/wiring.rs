@@ -77,6 +77,15 @@ impl AgentSession {
         let _ = self.policy.set(policy);
     }
 
+    /// What the plugins decide for this session now (the defaults without a policy source).
+    #[must_use]
+    pub fn plugin_policies(&self) -> std::sync::Arc<crate::plugins::SessionPolicies> {
+        self.policy
+            .get()
+            .map(|policy| policy.current())
+            .unwrap_or_default()
+    }
+
     /// The session switched models: the plugin policies see the new one.
     pub fn set_policy_model(&self, model: &bh_types::ai::Model) {
         if let Some(policy) = self.policy.get() {

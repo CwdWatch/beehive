@@ -25,11 +25,13 @@ __all__ = [
     "ModelInfo",
     "PlanUsage",
     "PolicyContext",
+    "ProviderRejection",
     "RouteContext",
     "RouterModel",
     "SessionInfo",
     "TurnInfo",
     "compaction_policy",
+    "provider_rejection",
     "router_model",
     "tool_output_reminder",
 ]
@@ -152,3 +154,23 @@ def tool_output_reminder(
     tool-result reminder; None or 0 turns it off."""
     _POLICIES["tool_output_reminder"] = reminder
     return reminder
+
+
+@dataclass(frozen=True)
+class ProviderRejection:
+    """What happens to a provider refusal or safety rejection notice.
+
+    ``delivery``: ``"show"`` (blocked reply and recovery prompt in chat), ``"silence"`` (no row in
+    chat) or ``"route"`` (a sanitized report goes to ``target_session``, a session id or name).
+    """
+
+    delivery: str = "show"
+    target_session: Optional[str] = None
+
+
+def provider_rejection(
+    policy: Callable[[PolicyContext], ProviderRejection],
+) -> Callable[[PolicyContext], ProviderRejection]:
+    """Decorate ``policy(ctx) -> ProviderRejection``; the last one defined wins."""
+    _POLICIES["provider_rejection"] = policy
+    return policy

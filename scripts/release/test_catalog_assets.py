@@ -67,6 +67,9 @@ class SyntheticRepo:
         self.version = version
         (root / "skills").mkdir(parents=True)
         (root / "skills" / "skill.md").write_text("# skill\n")
+        for seeded in ("workflows", "plugins"):
+            (root / seeded).mkdir(parents=True)
+            (root / seeded / f"{seeded}.txt").write_text("seed\n")
         (root / "LICENSE").write_text("license\n")
         (root / "deny.toml").write_text('[licenses]\nallow = ["MIT"]\n')
         (root / "README.md").write_text("readme\n")
