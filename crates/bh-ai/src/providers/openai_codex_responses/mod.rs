@@ -74,9 +74,9 @@ impl OpenAICodexResponsesOptions {
     }
 }
 
+#[allow(dead_code)] // option surface: not every variant is set in-tree
 /// `textVerbosity` request option.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[allow(dead_code)] // full TS option surface; variants set by callers
 pub enum CodexTextVerbosity {
     Low,
     Medium,
@@ -623,7 +623,6 @@ async fn run_sse_stream(
             let event = parse_json_with_repair(&sse.data).map_err(|error| {
                 CodexStreamError::Protocol(CodexProtocolError {
                     message: format!("Invalid Codex SSE JSON: {error}"),
-                    payload: Some(Value::String(sse.data.clone())),
                 })
                 .into_provider_error()
             })?;
@@ -653,7 +652,6 @@ fn process_sse_chunk(
         let event = parse_json_with_repair(&sse.data).map_err(|error| {
             CodexStreamError::Protocol(CodexProtocolError {
                 message: format!("Invalid Codex SSE JSON: {error}"),
-                payload: Some(Value::String(sse.data.clone())),
             })
             .into_provider_error()
         })?;

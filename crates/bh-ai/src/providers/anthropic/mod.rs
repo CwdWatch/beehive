@@ -103,9 +103,9 @@ impl AnthropicEffort {
     }
 }
 
+#[allow(dead_code)] // option surface: not every variant is set in-tree
 /// Thinking display mode.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[allow(dead_code)] // full TS option surface; variants set by callers
 pub enum AnthropicThinkingDisplay {
     Summarized,
     Omitted,
@@ -120,9 +120,9 @@ impl AnthropicThinkingDisplay {
     }
 }
 
+#[allow(dead_code)] // option surface: not every variant is set in-tree
 /// Tool selection passed to the API.
 #[derive(Clone, Debug, PartialEq)]
-#[allow(dead_code)] // full TS option surface; variants set by callers
 pub enum AnthropicToolChoice {
     Auto,
     Any,

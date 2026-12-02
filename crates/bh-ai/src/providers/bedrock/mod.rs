@@ -46,8 +46,8 @@ use crate::utils_inner::stream_failure::{
 
 pub const API_BEDROCK_CONVERSE_STREAM: &str = "bedrock-converse-stream";
 
+#[allow(dead_code)] // option surface: not every variant is set in-tree
 /// How Claude's thinking content is returned (`thinkingDisplay` in the TS).
-#[allow(dead_code)] // full TS option surface; variants set by callers
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BedrockThinkingDisplay {
     Summarized,

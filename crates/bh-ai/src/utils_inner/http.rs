@@ -337,33 +337,6 @@ pub async fn send(request: RequestOptions) -> Result<HttpResponse, ProviderError
     })
 }
 
-/// JSON POST helper used by non-streaming calls (OAuth token refresh, catalogs).
-#[allow(dead_code)] // token refresh/catalog fetches for upcoming providers
-pub async fn post_json(
-    url: &str,
-    headers: Vec<(String, String)>,
-    body: serde_json::Value,
-    signal: Option<CancellationToken>,
-) -> Result<(u16, serde_json::Value), ProviderError> {
-    let mut response = send(RequestOptions {
-        headers,
-        body: Some(body.to_string()),
-        signal,
-        timeout_ms: Some(30_000),
-        ..RequestOptions::new(reqwest::Method::POST, url.to_string())
-    })
-    .await?;
-    let status = response.status;
-    let text = response.read_all_text().await?;
-    let parsed = if text.trim().is_empty() {
-        serde_json::Value::Null
-    } else {
-        serde_json::from_str(&text)
-            .map_err(|error| ProviderError::Message(format!("Invalid JSON response: {error}")))?
-    };
-    Ok((status, parsed))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

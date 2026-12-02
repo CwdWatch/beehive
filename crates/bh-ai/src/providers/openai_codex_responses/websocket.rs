@@ -326,7 +326,6 @@ async fn read_request_events(
                     Err(error) => {
                         return Err(CodexStreamError::Protocol(CodexProtocolError {
                             message: format!("Invalid Codex WebSocket JSON: {error}"),
-                            payload: Some(Value::String(text)),
                         }));
                     }
                 }
@@ -345,7 +344,6 @@ async fn read_request_events(
                     Err(error) => {
                         return Err(CodexStreamError::Protocol(CodexProtocolError {
                             message: format!("Invalid Codex WebSocket JSON: {error}"),
-                            payload: Some(Value::String(text)),
                         }));
                     }
                 }

@@ -14,9 +14,9 @@ pub use crate::providers::google_stream::GoogleStreamState;
 pub const API_GOOGLE_GENERATIVE_AI: &str = "google-generative-ai";
 pub const API_GOOGLE_VERTEX: &str = "google-vertex";
 
+#[allow(dead_code)] // option surface: not every variant is set in-tree
 /// Thinking level values accepted by Gemini 3 models (`GoogleThinkingLevel`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[allow(dead_code)] // full TS option surface; the UNSPECIFIED variant is accepted wire input
 pub enum GoogleThinkingLevel {
     ThinkingLevelUnspecified,
     Minimal,

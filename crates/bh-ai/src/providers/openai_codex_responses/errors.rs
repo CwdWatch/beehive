@@ -12,27 +12,14 @@ use crate::utils_inner::stream_failure::ProviderError;
 
 /// Codex API error.
 #[derive(Debug, Clone)]
-#[allow(dead_code)] // full TS error surface; fields are read by future retry plumbing
 pub struct CodexApiError {
     pub message: String,
     pub code: Option<String>,
     pub status: Option<u16>,
     pub retry_after_ms: Option<u64>,
-    pub payload: Option<Value>,
 }
 
 impl CodexApiError {
-    #[allow(dead_code)] // parity helper; the transport loops build the struct literally
-    pub fn new(message: impl Into<String>) -> Self {
-        Self {
-            message: message.into(),
-            code: None,
-            status: None,
-            retry_after_ms: None,
-            payload: None,
-        }
-    }
-
     /// The Codex provider surfaces ordinary `CodexApiError.message` values verbatim. Safety
     /// language overrides a generic wire code so the retry driver treats the rejection as
     /// terminal instead of reissuing the same blocked request.
@@ -70,9 +57,6 @@ impl std::fmt::Display for CodexApiError {
 #[derive(Debug, Clone)]
 pub struct CodexProtocolError {
     pub message: String,
-    /// The invalid frame the TS error keeps for debugging; user-facing text never embeds it.
-    #[allow(dead_code)] // full TS error surface; parity helper for debugging
-    pub payload: Option<Value>,
 }
 
 impl CodexProtocolError {
@@ -192,7 +176,6 @@ impl From<ProviderError> for CodexStreamError {
                 code: None,
                 status: None,
                 retry_after_ms: None,
-                payload: None,
             }),
         }
     }
@@ -355,7 +338,6 @@ pub async fn parse_error_response(response: &mut HttpResponse) -> CodexApiError 
         code,
         status: Some(status),
         retry_after_ms,
-        payload: serde_json::from_str(&raw).ok(),
     }
 }
 
@@ -422,7 +404,6 @@ pub fn map_codex_event(event: Value) -> Result<MappedCodexEvent, CodexStreamErro
             code,
             status,
             retry_after_ms: usage_limit.and_then(|(_, retry)| retry),
-            payload: Some(event),
         }));
     }
 
@@ -442,7 +423,6 @@ pub fn map_codex_event(event: Value) -> Result<MappedCodexEvent, CodexStreamErro
             code,
             status: None,
             retry_after_ms: None,
-            payload: Some(event),
         }));
     }
 
@@ -665,7 +645,6 @@ mod tests {
             code: Some("Previous_Response_Not_Found".into()),
             status: None,
             retry_after_ms: None,
-            payload: None,
         });
         assert!(is_stale_codex_continuation_error(&error));
         assert!(error.is_non_transport_error());
@@ -794,7 +773,6 @@ mod tests {
             code: Some("usage_limit_reached".to_string()),
             status: Some(429),
             retry_after_ms: Some(60_000),
-            payload: None,
         };
         let error = api_error.into_provider_error();
         assert_eq!(
@@ -825,7 +803,6 @@ mod tests {
             code: Some("not_found_error".to_string()),
             status: Some(400),
             retry_after_ms: None,
-            payload: None,
         };
         let error = api_error.into_provider_error();
         assert_eq!(error.to_string(), "The requested model does not exist");
@@ -844,7 +821,6 @@ mod tests {
             code: Some("invalid_request_error".to_string()),
             status: Some(400),
             retry_after_ms: None,
-            payload: None,
         }
         .into_provider_error();
         let info = crate::utils_inner::stream_failure::extract_stream_failure_info(&error);
@@ -881,7 +857,6 @@ mod tests {
     fn protocol_error_message_and_name() {
         let error = CodexStreamError::Protocol(CodexProtocolError {
             message: "Invalid Codex SSE JSON: unexpected token".to_string(),
-            payload: Some(Value::String("{oops".to_string())),
         })
         .into_provider_error();
         assert_eq!(

@@ -27,9 +27,9 @@ pub const API_OPENAI_COMPLETIONS: &str = "openai-completions";
 const REASONING_DETAILS_SIGNATURE_TYPE: &str = "openai-completions.reasoning_details.v1";
 pub(crate) const REASONING_FIELDS: [&str; 3] = ["reasoning_content", "reasoning", "reasoning_text"];
 
+#[allow(dead_code)] // option surface: not every variant is set in-tree
 /// Tool selection passed to the API.
 #[derive(Clone, Debug, PartialEq)]
-#[allow(dead_code)] // full TS option surface; variants set by callers
 pub enum ToolChoice {
     Auto,
     None,

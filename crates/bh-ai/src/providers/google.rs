@@ -40,9 +40,9 @@ pub struct GoogleThinking {
     pub level: Option<crate::providers::google_shared::GoogleThinkingLevel>,
 }
 
+#[allow(dead_code)] // option surface: not every variant is set in-tree
 /// Tool selection passed to the API.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[allow(dead_code)] // full TS option surface; variants set by callers
 pub enum GoogleToolChoice {
     Auto,
     None,

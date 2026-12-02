@@ -599,7 +599,6 @@ mod tests {
         );
         for (event_type, body) in frames {
             let message = crate::providers::bedrock::eventstream::EventStreamMessage {
-                message_type: Some("event".into()),
                 event_type: Some((*event_type).to_string()),
                 exception_type: None,
                 payload: body.to_string().into_bytes(),
