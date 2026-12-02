@@ -310,7 +310,7 @@ pub fn model_prompt_error_message(errors: &[String]) -> CustomMessage {
         )),
         display: true,
         details: None,
-        timestamp: crate::session_engine::refine::now_millis(),
+        timestamp: crate::session_engine::now_millis(),
         rest: serde_json::Map::default(),
     }
 }

@@ -351,13 +351,7 @@ pub fn rlm_child_session_dir(
 /// unreadable.
 pub fn persisted_rlm_max_depth(path: Option<&str>) -> Option<u64> {
     let path = std::path::Path::new(path?);
-    let mut bytes = Vec::new();
-    std::io::Read::read_to_end(
-        &mut std::io::BufReader::new(std::fs::File::open(path).ok()?),
-        &mut bytes,
-    )
-    .ok()?;
-    let content = std::str::from_utf8(&bytes).ok()?;
+    let content = std::fs::read_to_string(path).ok()?;
     content
         .lines()
         .rev()
@@ -681,16 +675,7 @@ fn spawn_request_from_payload(prompt: &str, data: &Value) -> anyhow::Result<RlmS
         OPERATION,
         &["name", "model", "thinking", "cwd", "factory"],
     )?;
-    let name = optional_string_kwarg(&kwargs, "name", OPERATION)?;
-    let name = normalize_requested_rlm_subagent_session_name(name, OPERATION)?;
-    if let Some(name) = &name {
-        assert_direct_agent_message_target(name)?;
-    }
-    let model = optional_string_kwarg(&kwargs, "model", OPERATION)?;
-    let model = normalize_requested_rlm_subagent_model(model, OPERATION)?;
-    let thinking = optional_string_kwarg(&kwargs, "thinking", OPERATION)?;
-    let thinking =
-        normalize_requested_rlm_subagent_thinking_level(thinking, OPERATION)?.map(String::from);
+    let (name, model, thinking) = subagent_identity_kwargs(&kwargs, OPERATION)?;
     let cwd = cwd_kwarg(&kwargs, OPERATION)?;
     let factory = match kwargs.get("factory") {
         None | Some(Value::Null) => None,
@@ -709,6 +694,25 @@ fn spawn_request_from_payload(prompt: &str, data: &Value) -> anyhow::Result<RlmS
         spawned_by_request_id: None,
         factory,
     })
+}
+
+/// The validated `name`, `model`, and `thinking` kwargs `rlm.spawn` and
+/// `rlm.create_session` share.
+fn subagent_identity_kwargs(
+    kwargs: &serde_json::Map<String, Value>,
+    operation: &str,
+) -> anyhow::Result<(Option<String>, Option<String>, Option<String>)> {
+    let name = optional_string_kwarg(kwargs, "name", operation)?;
+    let name = normalize_requested_rlm_subagent_session_name(name, operation)?;
+    if let Some(name) = &name {
+        assert_direct_agent_message_target(name)?;
+    }
+    let model = optional_string_kwarg(kwargs, "model", operation)?;
+    let model = normalize_requested_rlm_subagent_model(model, operation)?;
+    let thinking = optional_string_kwarg(kwargs, "thinking", operation)?;
+    let thinking =
+        normalize_requested_rlm_subagent_thinking_level(thinking, operation)?.map(String::from);
+    Ok((name, model, thinking))
 }
 
 fn register_create_session(handlers: &mut HostRequestHandlers, bridge: &Arc<RlmHostBridge>) {
@@ -732,17 +736,7 @@ fn register_create_session(handlers: &mut HostRequestHandlers, bridge: &Arc<RlmH
                     OPERATION,
                     &["name", "model", "thinking", "cwd"],
                 )?;
-                let name = optional_string_kwarg(&kwargs, "name", OPERATION)?;
-                let name = normalize_requested_rlm_subagent_session_name(name, OPERATION)?;
-                if let Some(name) = &name {
-                    assert_direct_agent_message_target(name)?;
-                }
-                let model = optional_string_kwarg(&kwargs, "model", OPERATION)?;
-                let model = normalize_requested_rlm_subagent_model(model, OPERATION)?;
-                let thinking = optional_string_kwarg(&kwargs, "thinking", OPERATION)?;
-                let thinking =
-                    normalize_requested_rlm_subagent_thinking_level(thinking, OPERATION)?
-                        .map(String::from);
+                let (name, model, thinking) = subagent_identity_kwargs(&kwargs, OPERATION)?;
                 let cwd = cwd_kwarg(&kwargs, OPERATION)?;
                 let handle = host
                     .create_session(RlmCreateSessionRequest {

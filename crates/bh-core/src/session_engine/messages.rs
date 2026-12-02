@@ -2,11 +2,10 @@
 //! presentation constants).
 
 use super::agent_messaging::sanitize_message_header_value;
+use super::now_millis;
 use super::tool_output_release::{effect, loop_release_mask, session_release_mask, ReleaseEffect};
 use crate::cron::AgentCronJob;
-use bh_types::ai::{
-    AssistantMessage, TextContent, ToolResultMessage, UserContent, UserContentBlock, UserMessage,
-};
+use bh_types::ai::{TextContent, ToolResultMessage, UserContent, UserContentBlock, UserMessage};
 use bh_types::session::AgentMessage;
 use std::borrow::Cow;
 use std::fmt::Write as _;
@@ -95,12 +94,6 @@ impl CompactionOutcomeKind {
             Self::Failed => "failed",
         }
     }
-}
-
-fn now_millis() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |duration| duration.as_millis() as u64)
 }
 
 /// The ONE line a recovered episode leaves in the chat, replacing the
@@ -523,10 +516,6 @@ pub fn convert_to_llm(messages: &[AgentMessage]) -> Vec<AgentMessage> {
     }
     out
 }
-
-/// Convenience alias types used by the summarizer call.
-pub type LlmAssistantMessage = AssistantMessage;
-pub type LlmToolResultMessage = ToolResultMessage;
 
 /// The loop-boundary LLM conversion wired into the agent's seam: standard rows pass
 /// through; custom rows cross through the session wire shape so the session conversion

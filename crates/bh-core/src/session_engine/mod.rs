@@ -582,7 +582,8 @@ pub(crate) fn rebuilt_loop_messages(rebuilt: Vec<SessionAgentMessage>) -> Vec<Ag
         .collect()
 }
 
-fn now_millis() -> u64 {
+/// Wall-clock milliseconds since the Unix epoch (0 before it).
+pub(crate) fn now_millis() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |duration| duration.as_millis() as u64)

@@ -292,48 +292,18 @@ impl AgentSession {
         // normalizes each submission at queue time; this engine
         // normalizes every row at the shared admission).
         prompt_messages.extend(self.normalized_batch_rows(&options.batch, expand));
-        if options.return_after_accepted {
-            // `returnAfterAccepted`: this prompt never started, so its
-            // route must not survive (the failure path unwinds it like
-            // the plain prompt branch below).
-            if let Err(error) = self
-                .agent
-                .prompt_until_accepted(bh_agent::agent::AgentPromptInput::Messages(prompt_messages))
-                .await
-            {
-                // The idle admission can still lose the run slot to a
-                // starting turn: a caller that opted into a streaming
-                // behavior gets the queue, never the rejection. A failure
-                // of a prompt that DID start surfaces unchanged.
-                if is_busy_slot_refusal(&error) {
-                    if let Some(behavior) = options.streaming_behavior {
-                        let mut batch = aux_rows.clone();
-                        batch.push(user_prompt_message(&normalized, &images));
-                        batch.extend(self.normalized_batch_rows(&options.batch, expand));
-                        match behavior {
-                            StreamingBehavior::Steer => self.agent.steer(batch),
-                            StreamingBehavior::FollowUp => self.agent.follow_up(batch),
-                        }
-                        return Ok(PromptOutcome::Queued);
-                    }
-                }
-                if !self.agent.state().await.is_streaming {
-                    if let Some(router) = self.image_model_router.as_ref() {
-                        (router.swap_target)(None);
-                        self.agent.set_model_override(None);
-                    }
-                }
-                return Err(error);
-            }
-        } else if let Err(error) = self
-            .agent
-            .prompt(bh_agent::agent::AgentPromptInput::Messages(prompt_messages))
-            .await
-        {
-            // A concurrent admission won the agent's run slot: a caller
-            // that opted into a streaming behavior gets the queue (the row
-            // is preserved, never rejected); a prompt that DID start and
-            // failed surfaces unchanged.
+        let input = bh_agent::agent::AgentPromptInput::Messages(prompt_messages);
+        // `returnAfterAccepted`: the call returns once the turn is accepted.
+        let admitted = if options.return_after_accepted {
+            self.agent.prompt_until_accepted(input).await.map(drop)
+        } else {
+            self.agent.prompt(input).await.map(drop)
+        };
+        if let Err(error) = admitted {
+            // The idle admission can still lose the run slot to a starting
+            // turn: a caller that opted into a streaming behavior gets the
+            // queue, never the rejection. A failure of a prompt that DID
+            // start surfaces unchanged.
             if is_busy_slot_refusal(&error) {
                 if let Some(behavior) = options.streaming_behavior {
                     let mut batch = aux_rows.clone();
@@ -346,10 +316,9 @@ impl AgentSession {
                     return Ok(PromptOutcome::Queued);
                 }
             }
-            // …while a plain prompt never started, so its route must not
-            // survive. The unwind only happens while NO run streams (the
-            // winner keeps its target); TS's single-threaded commit cannot
-            // see this race.
+            // A prompt that never started must not keep its image route.
+            // The unwind only happens while NO run streams (the winner keeps
+            // its target); TS's single-threaded commit cannot see this race.
             if !self.agent.state().await.is_streaming {
                 if let Some(router) = self.image_model_router.as_ref() {
                     (router.swap_target)(None);

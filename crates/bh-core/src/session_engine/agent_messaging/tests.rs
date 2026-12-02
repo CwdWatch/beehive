@@ -114,8 +114,6 @@ fn message_prompts_and_id_parsing() {
     );
     let parsed = parse_agent_session_message_prompt_id(&header).unwrap();
     assert!(parsed.starts_with("agentmsg_"));
-    assert!(is_agent_session_message_prompt(&header));
-    assert!(!is_agent_session_message_prompt("plain text"));
 }
 
 #[test]

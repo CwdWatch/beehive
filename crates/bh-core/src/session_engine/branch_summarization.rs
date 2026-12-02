@@ -9,7 +9,7 @@ use super::compaction_utils::{
     compute_file_lists, extract_file_ops_from_message, format_file_operations,
     serialize_conversation, FileOperations,
 };
-use super::messages::{convert_to_llm, BRANCH_SUMMARY_PREFIX, BRANCH_SUMMARY_SUFFIX};
+use super::messages::convert_to_llm;
 
 /// Details stored on a branch summary entry.
 #[derive(Debug, Default, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -146,12 +146,7 @@ fn get_message_from_entry(entry: &FileEntry) -> Option<AgentMessage> {
 
 /// Prepare entries under a token budget: newest-to-oldest until the budget
 /// is hit. File ops are collected from ALL entries (cumulative tracking).
-#[must_use]
-pub fn prepare_branch_entries(entries: &[FileEntry], token_budget: u64) -> BranchPreparation {
-    prepare_branch_entries_with_refinements(entries, token_budget, /*enabled*/ true)
-}
-
-fn prepare_branch_entries_with_refinements(
+fn prepare_branch_entries(
     entries: &[FileEntry],
     token_budget: u64,
     enabled: bool,
@@ -244,7 +239,7 @@ fn build_branch_summary_request_with_refinements(
     replace_instructions: bool,
     enabled: bool,
 ) -> (Vec<AgentMessage>, BranchPreparation) {
-    let preparation = prepare_branch_entries_with_refinements(entries, token_budget, enabled);
+    let preparation = prepare_branch_entries(entries, token_budget, enabled);
     let messages = if preparation.messages.is_empty() {
         Vec::new()
     } else {
@@ -512,12 +507,6 @@ pub async fn generate_branch_summary(
     result
 }
 
-/// The presentation message users see for a branch summary.
-#[must_use]
-pub fn branch_summary_presentation(summary: &str) -> String {
-    format!("{BRANCH_SUMMARY_PREFIX}{summary}{BRANCH_SUMMARY_SUFFIX}")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -665,11 +654,11 @@ mod tests {
         }
         // Each message estimates to ~6 tokens; a 6-token budget keeps
         // only the newest one.
-        let preparation = prepare_branch_entries(&entries, 6);
+        let preparation = prepare_branch_entries(&entries, 6, /*enabled*/ true);
         assert_eq!(preparation.messages.len(), 1);
-        let tight = prepare_branch_entries(&entries, 1);
+        let tight = prepare_branch_entries(&entries, 1, /*enabled*/ true);
         assert_eq!(tight.messages.len(), 0);
-        let unlimited = prepare_branch_entries(&entries, 0);
+        let unlimited = prepare_branch_entries(&entries, 0, /*enabled*/ true);
         assert_eq!(unlimited.messages.len(), 10);
     }
 
@@ -691,7 +680,6 @@ mod tests {
         let summary = result.summary.unwrap();
         assert!(summary.contains("The user explored a different conversation branch"));
         assert!(summary.contains("## Goal"));
-        assert!(branch_summary_presentation("s").contains("[branch-summary]"));
     }
 
     #[test]

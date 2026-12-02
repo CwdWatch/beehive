@@ -6,7 +6,7 @@
 use std::path::PathBuf;
 
 use bh_agent::types::{AgentMessage, Message, UserContent, UserPart};
-use bh_types::session::{AgentMessage as SessionAgentMessage, FileEntry};
+use bh_types::session::AgentMessage as SessionAgentMessage;
 
 use crate::refinement::ranking::{
     format_harness_state_for_prompt, harness_digest_fingerprint, harness_query_terms,
@@ -358,27 +358,6 @@ pub fn session_artifact_dir_for_log(log: &std::path::Path) -> Option<PathBuf> {
 #[must_use]
 pub fn local_harness_dir_for_log(log: &std::path::Path) -> Option<PathBuf> {
     session_artifact_dir_for_log(log).map(|dir| dir.join(crate::refinement::HARNESS_STATE_DIR_NAME))
-}
-
-/// Session message view of the digest entries (resume context rebuild).
-#[must_use]
-pub fn digest_session_message(entry: &FileEntry) -> Option<SessionAgentMessage> {
-    let FileEntry::CustomMessage { payload, .. } = entry else {
-        return None;
-    };
-    if payload.custom_type != super::headless::HARNESS_DIGEST_CUSTOM_TYPE {
-        return None;
-    }
-    Some(SessionAgentMessage::Custom(
-        bh_types::session::CustomMessage {
-            custom_type: payload.custom_type.clone(),
-            content: payload.content.clone(),
-            display: payload.display,
-            details: payload.details.clone(),
-            timestamp: crate::session::timestamp_to_millis(entry.timestamp()),
-            rest: serde_json::Map::default(),
-        },
-    ))
 }
 
 // Delivery mechanics: the `AgentSession` methods that drive the

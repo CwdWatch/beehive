@@ -54,40 +54,12 @@ fn assistant_usage(message: &AgentMessage) -> Option<bh_types::ai::Usage> {
     }
 }
 
-/// Last positive usage from a successful assistant response in session entries.
-#[must_use]
-pub fn get_last_assistant_usage(entries: &[FileEntry]) -> Option<bh_types::ai::Usage> {
-    for entry in entries.iter().rev() {
-        if let FileEntry::Message { message, .. } = entry {
-            if let Some(usage) = assistant_usage(message) {
-                return Some(usage);
-            }
-        }
-    }
-    None
-}
-
 /// Approximate chars/4 token estimate, with fixed media allowances.
 #[must_use]
 pub fn estimate_tokens(message: &AgentMessage) -> u64 {
     let chars = |text: &str| text.chars().count() as u64;
     match message {
-        AgentMessage::User(user) => match &user.content {
-            bh_types::ai::UserContent::Text(text) => div4(chars(text)),
-            bh_types::ai::UserContent::Blocks(blocks) => div4(
-                blocks
-                    .iter()
-                    .map(|block| match block {
-                        bh_types::ai::UserContentBlock::Text(text) => chars(&text.text),
-                        bh_types::ai::UserContentBlock::Image(_) => 4_800,
-                        bh_types::ai::UserContentBlock::Video(_) => {
-                            bh_types::ai::VIDEO_ESTIMATED_TOKENS * 4
-                        }
-                        bh_types::ai::UserContentBlock::Raw(_) => 0,
-                    })
-                    .sum(),
-            ),
-        },
+        AgentMessage::User(user) => div4(user_content_chars(&user.content)),
         AgentMessage::Assistant(assistant) => {
             let mut total = 0u64;
             for block in &assistant.content {
@@ -105,43 +77,34 @@ pub fn estimate_tokens(message: &AgentMessage) -> u64 {
             }
             div4(total)
         }
-        AgentMessage::Custom(custom) => match &custom.content {
-            bh_types::ai::UserContent::Text(text) => div4(chars(text)),
-            bh_types::ai::UserContent::Blocks(blocks) => div4(
-                blocks
-                    .iter()
-                    .map(|block| match block {
-                        bh_types::ai::UserContentBlock::Text(text) => chars(&text.text),
-                        bh_types::ai::UserContentBlock::Image(_) => 4_800, // ~1200 tokens
-                        bh_types::ai::UserContentBlock::Video(_) => {
-                            bh_types::ai::VIDEO_ESTIMATED_TOKENS * 4
-                        }
-                        // Un-modeled blocks have no modeled size; TS sizes
-                        // only typed blocks, so estimate zero.
-                        bh_types::ai::UserContentBlock::Raw(_) => 0,
-                    })
-                    .sum(),
-            ),
-        },
-        AgentMessage::ToolResult(result) => div4(
-            result
-                .content
-                .iter()
-                .map(|block| match block {
-                    bh_types::ai::UserContentBlock::Text(text) => chars(&text.text),
-                    bh_types::ai::UserContentBlock::Image(_) => 4_800,
-                    bh_types::ai::UserContentBlock::Video(_) => {
-                        bh_types::ai::VIDEO_ESTIMATED_TOKENS * 4
-                    }
-                    bh_types::ai::UserContentBlock::Raw(_) => 0,
-                })
-                .sum(),
-        ),
+        AgentMessage::Custom(custom) => div4(user_content_chars(&custom.content)),
+        AgentMessage::ToolResult(result) => div4(blocks_chars(&result.content)),
         AgentMessage::BashExecution(bash) => div4(chars(&bash.command) + chars(&bash.output)),
         AgentMessage::BranchSummary(summary) => div4(chars(&summary.summary)),
         AgentMessage::CompactionSummary(summary) => div4(chars(&summary.summary)),
     }
-    .saturating_add(0) // keep type u64
+}
+
+fn user_content_chars(content: &bh_types::ai::UserContent) -> u64 {
+    match content {
+        bh_types::ai::UserContent::Text(text) => text.chars().count() as u64,
+        bh_types::ai::UserContent::Blocks(blocks) => blocks_chars(blocks),
+    }
+}
+
+/// Character-equivalents of user-side blocks: text by length, media at the
+/// fixed allowances. Un-modeled blocks have no modeled size (TS sizes only
+/// typed blocks), so they count zero.
+fn blocks_chars(blocks: &[bh_types::ai::UserContentBlock]) -> u64 {
+    blocks
+        .iter()
+        .map(|block| match block {
+            bh_types::ai::UserContentBlock::Text(text) => text.text.chars().count() as u64,
+            bh_types::ai::UserContentBlock::Image(_) => 4_800,
+            bh_types::ai::UserContentBlock::Video(_) => bh_types::ai::VIDEO_ESTIMATED_TOKENS * 4,
+            bh_types::ai::UserContentBlock::Raw(_) => 0,
+        })
+        .sum()
 }
 
 fn div4(chars: u64) -> u64 {
@@ -770,7 +733,7 @@ mod tests {
     fn summarization_request_carries_outstanding_work() {
         let messages = vec![user_message("explore the widget", 0)];
         let request = crate::session_engine::compaction_exec::build_summarization_request(
-            &messages, None, None, None, 0,
+            &messages, None, None, None,
         );
         let text = match &request[0] {
             AgentMessage::User(user) => user.content.text(),
@@ -786,7 +749,6 @@ mod tests {
             None,
             Some("previous summary"),
             None,
-            0,
         );
         let update_text = match &update[0] {
             AgentMessage::User(user) => user.content.text(),
@@ -794,41 +756,6 @@ mod tests {
         };
         assert!(update_text.contains("## Outstanding Work"));
         assert!(update_text.contains("PRESERVE the Outstanding Work section"));
-    }
-
-    #[test]
-    fn last_assistant_usage_skips_aborted() {
-        let entries = vec![
-            assistant_entry("a1", "root"),
-            message_entry(
-                "a2",
-                "a1",
-                AgentMessage::Assistant(bh_types::ai::AssistantMessage {
-                    content: vec![],
-                    api: "openai-completions".to_string(),
-                    provider: "p".to_string(),
-                    model: "m".to_string(),
-                    response_model: None,
-                    response_id: None,
-                    diagnostics: None,
-                    usage: bh_types::ai::Usage {
-                        input: 1,
-                        output: 1,
-                        cache_read: 0,
-                        cache_write: 0,
-                        total_tokens: 2,
-                        cost: bh_types::ai::UsageCost::default(),
-                    },
-                    stop_reason: bh_types::ai::StopReason::Aborted,
-                    stop_reason_raw: None,
-                    error_message: None,
-                    timestamp: 0,
-                    rest: serde_json::Map::default(),
-                }),
-            ),
-        ];
-        let usage = get_last_assistant_usage(&entries).unwrap();
-        assert_eq!(usage.total_tokens, 150);
     }
 
     #[test]

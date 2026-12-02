@@ -451,7 +451,6 @@ pub(crate) async fn summarize_attempt(
             options.custom_instructions,
             attempt.previous_summary.as_deref(),
             attempt.recent_state_anchor.as_deref(),
-            options.settings.reserve_tokens,
         );
         summary_call_with_retry(
             bill,

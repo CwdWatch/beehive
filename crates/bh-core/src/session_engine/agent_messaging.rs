@@ -47,7 +47,6 @@ impl AgentContextReminderReason {
 }
 
 pub const AGENT_OBSERVE_PREVIEW_MAX_CHARS: usize = 240;
-pub const AGENT_OBSERVE_IMPORT_NAME: &str = "agent_observe";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AgentFamilyRelationship {
@@ -372,11 +371,6 @@ pub fn parse_agent_session_message_prompt_id(text: &str) -> Option<String> {
     let id_line = lines.get(to_line_index + 1)?;
     let id = id_line.strip_prefix("Message id: ")?;
     (!id.is_empty() && id.starts_with(AGENT_MESSAGE_ID_PREFIX)).then(|| id.to_string())
-}
-
-#[must_use]
-pub fn is_agent_session_message_prompt(text: &str) -> bool {
-    parse_agent_session_message_prompt_id(text).is_some()
 }
 
 /// The TS `AgentSessionMessageEndpoint` the receipt carries as `target`.

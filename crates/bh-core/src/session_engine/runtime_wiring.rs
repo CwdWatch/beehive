@@ -354,6 +354,25 @@ pub(crate) fn websearch_env(
     env
 }
 
+/// [`websearch_env`] for the selected provider: its credential is read under
+/// the auth lock, then resolved off the async runtime (a `!command` key can
+/// block).
+pub(crate) async fn resolve_websearch_env(
+    mcp_manager: &std::sync::Mutex<crate::mcp::McpManager>,
+    skills: &[Skill],
+    provider: crate::settings::WebSearchProvider,
+) -> anyhow::Result<Vec<(String, String)>> {
+    let credential = {
+        let auth = mcp_manager.lock().unwrap().auth_storage_handle();
+        let guard = auth.lock().await;
+        guard.get_all().credential(provider.id())
+    };
+    let skills = skills.to_vec();
+    tokio::task::spawn_blocking(move || websearch_env(&skills, provider, credential))
+        .await
+        .map_err(|join| anyhow::anyhow!("websearch key resolve join failed: {join}"))
+}
+
 impl IpythonKernelProvisioner for KernelProvisioner {
     fn ensure(
         &self,

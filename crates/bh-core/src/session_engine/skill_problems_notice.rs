@@ -24,7 +24,7 @@ pub fn notice_message(problems: &[SkillStatus]) -> CustomMessage {
         content: bh_types::ai::UserContent::Text(lines.join("\n")),
         display: true,
         details: None,
-        timestamp: crate::session_engine::refine::now_millis(),
+        timestamp: crate::session_engine::now_millis(),
         rest: serde_json::Map::default(),
     }
 }
