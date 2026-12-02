@@ -373,11 +373,6 @@ pub fn parse_agent_session_message_prompt_id(text: &str) -> Option<String> {
     (!id.is_empty() && id.starts_with(AGENT_MESSAGE_ID_PREFIX)).then(|| id.to_string())
 }
 
-#[must_use]
-pub fn is_agent_session_message_prompt(text: &str) -> bool {
-    parse_agent_session_message_prompt_id(text).is_some()
-}
-
 /// The TS `AgentSessionMessageEndpoint` the receipt carries as `target`.
 fn receipt_target_value(receipt: &AgentMessageReceipt) -> Value {
     let mut target = json!({

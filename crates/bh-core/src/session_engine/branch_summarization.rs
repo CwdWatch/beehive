@@ -146,12 +146,7 @@ fn get_message_from_entry(entry: &FileEntry) -> Option<AgentMessage> {
 
 /// Prepare entries under a token budget: newest-to-oldest until the budget
 /// is hit. File ops are collected from ALL entries (cumulative tracking).
-#[must_use]
-pub fn prepare_branch_entries(entries: &[FileEntry], token_budget: u64) -> BranchPreparation {
-    prepare_branch_entries_with_refinements(entries, token_budget, /*enabled*/ true)
-}
-
-fn prepare_branch_entries_with_refinements(
+fn prepare_branch_entries(
     entries: &[FileEntry],
     token_budget: u64,
     enabled: bool,
@@ -244,7 +239,7 @@ fn build_branch_summary_request_with_refinements(
     replace_instructions: bool,
     enabled: bool,
 ) -> (Vec<AgentMessage>, BranchPreparation) {
-    let preparation = prepare_branch_entries_with_refinements(entries, token_budget, enabled);
+    let preparation = prepare_branch_entries(entries, token_budget, enabled);
     let messages = if preparation.messages.is_empty() {
         Vec::new()
     } else {
@@ -659,11 +654,11 @@ mod tests {
         }
         // Each message estimates to ~6 tokens; a 6-token budget keeps
         // only the newest one.
-        let preparation = prepare_branch_entries(&entries, 6);
+        let preparation = prepare_branch_entries(&entries, 6, /*enabled*/ true);
         assert_eq!(preparation.messages.len(), 1);
-        let tight = prepare_branch_entries(&entries, 1);
+        let tight = prepare_branch_entries(&entries, 1, /*enabled*/ true);
         assert_eq!(tight.messages.len(), 0);
-        let unlimited = prepare_branch_entries(&entries, 0);
+        let unlimited = prepare_branch_entries(&entries, 0, /*enabled*/ true);
         assert_eq!(unlimited.messages.len(), 10);
     }
 
