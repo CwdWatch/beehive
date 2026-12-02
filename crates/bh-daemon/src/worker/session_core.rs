@@ -122,6 +122,25 @@ pub(crate) struct SessionCore {
 pub(crate) const IGNORED_WAKE_LIMIT: u32 = 3;
 
 impl SessionCore {
+    /// Consume the next event sequence and serialize `event` as this
+    /// session's `session_event` frame; callers send it while still holding
+    /// the core lock so broadcast order follows sequence order.
+    pub(crate) fn session_event_payload(&mut self, event: Value) -> serde_json::Result<Vec<u8>> {
+        self.last_event_sequence += 1;
+        let meta = crate::protocol::create_daemon_event_meta(
+            &self.active_session_id,
+            self.last_event_sequence,
+            None,
+            Some(&self.generation),
+        );
+        serde_json::to_vec(&crate::protocol::DaemonOutbound::SessionEvent {
+            active_session_id: self.active_session_id.clone(),
+            event,
+            meta: Some(meta),
+            rest: serde_json::Map::default(),
+        })
+    }
+
     /// Whether background-origin items are held instead of starting a turn.
     pub(crate) fn background_wakes_paused(&self) -> bool {
         self.ignored_background_wakes >= IGNORED_WAKE_LIMIT

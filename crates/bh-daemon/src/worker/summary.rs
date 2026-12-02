@@ -288,22 +288,7 @@ pub(crate) fn emit_worker_event_with(
 
 /// Sequence and enqueue an event while its caller still owns the session store lock.
 pub(crate) fn emit_worker_event_locked(core: &mut SessionCore, events: &EventPump, event: Value) {
-    let sequence = core.last_event_sequence + 1;
-    core.last_event_sequence = sequence;
-    let meta = create_daemon_event_meta(
-        &core.active_session_id,
-        sequence,
-        None,
-        Some(&core.generation),
-    );
-    let active_session_id = core.active_session_id.clone();
-    let outbound = DaemonOutbound::SessionEvent {
-        active_session_id,
-        event,
-        meta: Some(meta),
-        rest: Map::default(),
-    };
-    let payload = serde_json::to_vec(&outbound).unwrap_or_default();
+    let payload = core.session_event_payload(event).unwrap_or_default();
     events.send(OutboundFrame::session_event(payload));
 }
 
@@ -738,19 +723,6 @@ fn build_action_snapshot_payload_locked(
     snapshot: &SessionActionSnapshot,
 ) -> Result<Vec<u8>> {
     core.last_action_snapshot = Some(snapshot.clone());
-    let sequence = core.last_event_sequence + 1;
-    core.last_event_sequence = sequence;
-    let meta = create_daemon_event_meta(
-        &core.active_session_id,
-        sequence,
-        None,
-        Some(&core.generation),
-    );
-    let outbound = DaemonOutbound::SessionEvent {
-        active_session_id: core.active_session_id.clone(),
-        event: json!({ "type": "session_action_update", "actions": snapshot }),
-        meta: Some(meta),
-        rest: Map::default(),
-    };
-    Ok(serde_json::to_vec(&outbound)?)
+    Ok(core
+        .session_event_payload(json!({ "type": "session_action_update", "actions": snapshot }))?)
 }

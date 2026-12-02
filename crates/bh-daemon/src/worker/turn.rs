@@ -1,13 +1,13 @@
 //! One agent turn: the runner that admits queued input, drives the
 //! engine, and settles the result.
+use super::summary::emit_action_update_raw;
 use super::{
-    checkpoint_queue_recovery, compact_action_label, create_daemon_event_meta,
-    emit_refinement_event_for_session, emit_refinement_row, gather_delivery_batch, json, oneshot,
-    persist_custom_row, session_snapshot, take_held_low_notice, AssistantSnapshot, DaemonOutbound,
-    EngineEvent, EventPump, Lane, Map, Notify, OutboundFrame, PromptRequest, QueueCheckpoint,
-    QueuePriority, QueuedItem, Result, SessionActionSnapshot, SessionCore, SessionEngine,
-    TurnSettle, Value, WorkerRecoveryJournal, ABORTED_TURN_SETTLE_ERROR,
-    INBOX_LOW_PIGGYBACK_QUEUE_KEY,
+    checkpoint_queue_recovery, compact_action_label, emit_refinement_event_for_session,
+    emit_refinement_row, emit_worker_event_with, gather_delivery_batch, json, oneshot,
+    persist_custom_row, session_snapshot, take_held_low_notice, AssistantSnapshot, EngineEvent,
+    EventPump, Lane, Notify, PromptRequest, QueueCheckpoint, QueuePriority, QueuedItem,
+    SessionActionSnapshot, SessionCore, SessionEngine, TurnSettle, Value, WorkerRecoveryJournal,
+    ABORTED_TURN_SETTLE_ERROR, INBOX_LOW_PIGGYBACK_QUEUE_KEY,
 };
 
 use std::sync::{Arc, Mutex};
@@ -165,7 +165,7 @@ impl TurnRunner {
                     }
                     let snapshot = Self::snapshot_from(&core);
                     drop(core);
-                    let _ = self.emit_action_update(&snapshot);
+                    let _ = emit_action_update_raw(&self.core, &self.events, &snapshot);
                 }
                 self.push_roster_delta();
                 self.run_turn(engine, lane, items).await;
@@ -1128,22 +1128,8 @@ impl TurnRunner {
                 }
                 let mut direct_payloads: Vec<Vec<u8>> = Vec::new();
                 for event_json in frames {
-                    let sequence = core.last_event_sequence + 1;
-                    core.last_event_sequence = sequence;
-                    let meta = create_daemon_event_meta(
-                        &core.active_session_id,
-                        sequence,
-                        None,
-                        Some(&core.generation),
-                    );
-                    let outbound = DaemonOutbound::SessionEvent {
-                        active_session_id: core.active_session_id.clone(),
-                        event: event_json,
-                        meta: Some(meta),
-                        rest: Map::default(),
-                    };
-                    let payload = serde_json::to_vec(&outbound).unwrap_or_default();
-                    direct_payloads.push(payload);
+                    direct_payloads
+                        .push(core.session_event_payload(event_json).unwrap_or_default());
                 }
                 // Direct frames go out while their sequence still owns the
                 // store lock, so another row cannot overtake them.
@@ -1302,7 +1288,7 @@ impl TurnRunner {
             let _ =
                 tokio::task::spawn_blocking(move || std::fs::File::open(&path)?.sync_all()).await;
         }
-        let _ = self.emit_action_update(&snapshot);
+        let _ = emit_action_update_raw(&self.core, &self.events, &snapshot);
         self.idle_notify.notify_waiters();
         for admission_id in settled_admissions {
             self.prompt_admissions.clear(&admission_id);
@@ -1391,57 +1377,12 @@ impl TurnRunner {
         }
     }
 
-    /// The post-turn queue projection: an unchanged snapshot stays
-    /// silent.
-    fn emit_action_update(&self, snapshot: &SessionActionSnapshot) -> Result<()> {
-        let mut core = self.core.lock().unwrap();
-        if core.last_action_snapshot.as_ref() == Some(snapshot) {
-            return Ok(());
-        }
-        core.last_action_snapshot = Some(snapshot.clone());
-        let sequence = core.last_event_sequence + 1;
-        core.last_event_sequence = sequence;
-        let meta = create_daemon_event_meta(
-            &core.active_session_id,
-            sequence,
-            None,
-            Some(&core.generation),
-        );
-        let outbound = DaemonOutbound::SessionEvent {
-            active_session_id: core.active_session_id.clone(),
-            event: json!({ "type": "session_action_update", "actions": snapshot }),
-            meta: Some(meta),
-            rest: Map::default(),
-        };
-        let payload = serde_json::to_vec(&outbound)?;
-        drop(core);
-        self.events.send(OutboundFrame::session_event(payload));
-        Ok(())
-    }
-
     fn snapshot_from(core: &SessionCore) -> SessionActionSnapshot {
         session_snapshot(core)
     }
 
     fn emit_turn_event(&self, event: Value) {
-        let mut core = self.core.lock().unwrap();
-        let sequence = core.last_event_sequence + 1;
-        core.last_event_sequence = sequence;
-        let meta = create_daemon_event_meta(
-            &core.active_session_id,
-            sequence,
-            None,
-            Some(&core.generation),
-        );
-        let outbound = DaemonOutbound::SessionEvent {
-            active_session_id: self.active_session_id.clone(),
-            event,
-            meta: Some(meta),
-            rest: Map::default(),
-        };
-        let payload = serde_json::to_vec(&outbound).unwrap_or_default();
-        drop(core);
-        self.events.send(OutboundFrame::session_event(payload));
+        emit_worker_event_with(&self.core, &self.events, event);
     }
 }
 
