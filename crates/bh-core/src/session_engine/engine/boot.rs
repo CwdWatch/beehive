@@ -5,6 +5,7 @@
 use std::sync::{Arc, Mutex, Weak};
 
 use bh_agent::agent::Agent;
+use bh_agent::agent_loop::ShouldStopAfterTurnFn;
 use bh_agent::types::{AgentEvent, ThinkingLevel};
 use bh_types::session::CustomMessage;
 
@@ -17,6 +18,7 @@ use crate::session_engine::goal_driver::GoalDriver;
 use crate::session_engine::image_model_routing::ImageModelRouter;
 use crate::session_engine::rlm_usage::RlmChildUsageStore;
 use crate::session_engine::telemetry::SessionTelemetry;
+use crate::session_engine::turn_boundary::ModelInfo;
 use crate::session_engine::{skills_unavailable_notice, state_restore_notice};
 
 /// The mailbox of notice rows a boot settled before the `AgentSession`
@@ -147,4 +149,44 @@ pub(super) async fn charge_billed_rows_to(
             }
         }))
         .await;
+}
+
+/// The after-turn stop hook: a queued steering message stops the run, else
+/// the host's boundary hook decides.
+pub(super) fn stop_after_turn_hook(
+    steering: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
+    boundary: Option<ShouldStopAfterTurnFn>,
+) -> ShouldStopAfterTurnFn {
+    Arc::new(move |context| {
+        let steering = steering.clone();
+        let boundary = boundary.clone();
+        Box::pin(async move {
+            if steering.as_ref().is_some_and(|probe| probe()) {
+                return Ok(true);
+            }
+            match boundary {
+                Some(hook) => hook(context).await,
+                None => Ok(false),
+            }
+        })
+    })
+}
+
+/// The `model.info` facts, captured before the model moves into the loop.
+pub(super) fn resolve_model_info(
+    full: Option<bh_types::ai::Model>,
+    model: &bh_agent::types::Model,
+) -> ModelInfo {
+    match full {
+        Some(full) => ModelInfo {
+            id: full.id,
+            provider: full.provider,
+            input: full.input,
+        },
+        None => ModelInfo {
+            id: model.id.clone(),
+            provider: model.provider.clone(),
+            input: Vec::new(),
+        },
+    }
 }

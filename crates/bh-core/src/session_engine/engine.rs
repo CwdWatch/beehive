@@ -293,18 +293,7 @@ pub async fn create_session(mut config: SessionEngineConfig) -> anyhow::Result<S
         .stream_fn
         .ok_or_else(|| anyhow::anyhow!("a provider stream_fn is required"))?;
     // `model.info` facts, captured before the model moves into the loop.
-    let model_info = match config.model_info.clone() {
-        Some(full) => super::turn_boundary::ModelInfo {
-            id: full.id,
-            provider: full.provider,
-            input: full.input,
-        },
-        None => super::turn_boundary::ModelInfo {
-            id: model.id.clone(),
-            provider: model.provider.clone(),
-            input: Vec::new(),
-        },
-    };
+    let model_info = boot::resolve_model_info(config.model_info.clone(), &model);
     let model_context_window = model.context_window;
 
     let session_id = wiring.session.lock().await.get_session_id().to_string();
@@ -699,23 +688,10 @@ pub async fn create_session(mut config: SessionEngineConfig) -> anyhow::Result<S
             std::sync::Arc::clone(&request_timing_wiring),
             super::request_timing::pass_through_transform(),
         )),
-        should_stop_after_turn: {
-            let steering = config.queued_steering_probe.take();
-            let boundary = config.should_stop_after_turn.take();
-            Some(std::sync::Arc::new(move |context| {
-                let steering = steering.clone();
-                let boundary = boundary.clone();
-                Box::pin(async move {
-                    if steering.as_ref().is_some_and(|probe| probe()) {
-                        return Ok(true);
-                    }
-                    match boundary {
-                        Some(hook) => hook(context).await,
-                        None => Ok(false),
-                    }
-                })
-            }))
-        },
+        should_stop_after_turn: Some(boot::stop_after_turn_hook(
+            config.queued_steering_probe.clone(),
+            config.should_stop_after_turn.take(),
+        )),
         should_stop_before_turn: config.queued_steering_probe.clone(),
         steering_mode: config.steering_mode,
         follow_up_mode: config.follow_up_mode,
