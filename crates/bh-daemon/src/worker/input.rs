@@ -324,8 +324,72 @@ impl Worker {
     /// it on the requested lane with the `agent_message` custom row (the turn renders
     /// the collapsed card). Answers `queued` when running, else `delivered`.
     pub(crate) fn handle_worker_deliver_message(&self, payload: &Value) -> DaemonResponse {
+        let delivery = match self.parse_agent_delivery(payload) {
+            Ok(delivery) => delivery,
+            Err(response) => return *response,
+        };
+        // The agent-inbox route (default on): the delivered prompt lands
+        // in the session's durable inbox, and ONE short coalesced notice
+        // wakes on the delivery's lane instead of steering the full
+        // `[agent-message from ...]` row. `agentInbox.enabled: false`
+        // restores the direct row.
+        let inbox_on = self.agent_engine.as_ref().is_some_and(|engine| {
+            crate::agent_inbox::inbox_enabled(&engine.cwd(), &self.config.agent_dir)
+        });
+        if delivery.inbox_only && !inbox_on {
+            return response_failure(
+                None,
+                "worker_deliver_message",
+                "Target session inbox is disabled",
+                None,
+            );
+        }
+        let inbox_route = self.agent_engine.as_ref().and_then(|engine| {
+            if !inbox_on {
+                return None;
+            }
+            engine
+                .inbox()
+                .map(|inbox| (std::sync::Arc::clone(engine), inbox))
+        });
+        if let Some((engine, inbox)) = inbox_route {
+            return self.deliver_to_inbox(delivery, &engine, &inbox);
+        }
+        if delivery.inbox_only {
+            return response_failure(
+                None,
+                "worker_deliver_message",
+                "Target session inbox is unavailable",
+                None,
+            );
+        }
+        // A retiring session with the inbox on but no store left takes
+        // no lane row either: refuse instead of injecting the raw row
+        // the kernel-notice sink would drop.
+        if inbox_on
+            && self
+                .agent_engine
+                .as_ref()
+                .is_some_and(|engine| engine.session_is_closed())
+        {
+            return response_failure(
+                None,
+                "worker_deliver_message",
+                "Target session is closed",
+                None,
+            );
+        }
+        self.deliver_as_lane_row(delivery)
+    }
+
+    /// Validate a worker delivery and render its prompt: the checks and the
+    /// sender identity, in the order the wire contract refuses them.
+    fn parse_agent_delivery<'a>(
+        &self,
+        payload: &'a Value,
+    ) -> Result<AgentDelivery<'a>, Box<DaemonResponse>> {
         if let Err(response) = self.require_created("worker_deliver_message") {
-            return response;
+            return Err(Box::new(response));
         }
         let message = payload
             .get("message")
@@ -334,12 +398,17 @@ impl Worker {
         if let Err(error) =
             bh_core::session_engine::agent_messaging::normalize_agent_session_message(message)
         {
-            return response_failure(None, "worker_deliver_message", &error.to_string(), None);
+            return Err(Box::new(response_failure(
+                None,
+                "worker_deliver_message",
+                &error.to_string(),
+                None,
+            )));
         }
         // The paused gate (TS `sendAgentSessionMessage` refuses with the
         // same error while `agent_messages_pause` holds the flag).
         if let Err(response) = self.refuse_delivery_if_paused() {
-            return response;
+            return Err(Box::new(response));
         }
         // On a suspended idle session the delivery is rejected with the same
         // admission error as a plain prompt; only the busy carve-out queues it
@@ -348,12 +417,12 @@ impl Worker {
             let core = self.core.lock().unwrap();
             if core.queued_input_suspended && !core.busy && !core.compacting {
                 drop(core);
-                return response_failure(
+                return Err(Box::new(response_failure(
                     None,
                     "worker_deliver_message",
                     QUEUED_INPUT_SUSPENDED,
                     None,
-                );
+                )));
             }
         }
         let priority = match payload.get("priority") {
@@ -365,22 +434,22 @@ impl Worker {
                 value.as_str()
             }
             _ => {
-                return response_failure(
+                return Err(Box::new(response_failure(
                     None,
                     "worker_deliver_message",
                     "priority must be \"low\", \"default\", \"medium\", or \"high\"",
                     None,
-                );
+                )));
             }
         };
         let inbox_only = payload.get("inboxOnly").and_then(Value::as_bool) == Some(true);
         if inbox_only && priority != "low" {
-            return response_failure(
+            return Err(Box::new(response_failure(
                 None,
                 "worker_deliver_message",
                 "Inbox-only agent messages must use low priority",
                 None,
-            );
+            )));
         }
         let sender = payload.get("sender").cloned().unwrap_or(Value::Null);
         // A delivery from one of this session's RLM children counts as the
@@ -421,197 +490,37 @@ impl Worker {
         } else {
             Lane::Steering
         };
-        // The agent-inbox route (default on): the delivered prompt lands
-        // in the session's durable inbox, and ONE short coalesced notice
-        // wakes on the delivery's lane instead of steering the full
-        // `[agent-message from ...]` row. `agentInbox.enabled: false`
-        // restores the direct row below.
-        let inbox_on = self.agent_engine.as_ref().is_some_and(|engine| {
-            crate::agent_inbox::inbox_enabled(&engine.cwd(), &self.config.agent_dir)
-        });
-        if inbox_only && !inbox_on {
-            return response_failure(
-                None,
-                "worker_deliver_message",
-                "Target session inbox is disabled",
-                None,
-            );
-        }
-        let inbox_route = self.agent_engine.as_ref().and_then(|engine| {
-            if !inbox_on {
-                return None;
-            }
-            engine
-                .inbox()
-                .map(|inbox| (std::sync::Arc::clone(engine), inbox))
-        });
-        if let Some((engine, inbox)) = inbox_route {
-            if inbox_only && engine.session_is_closed() {
-                return response_failure(
-                    None,
-                    "worker_deliver_message",
-                    "Target session is closed",
-                    None,
-                );
-            }
-            let (id, queued, target) = {
-                let (core, inputs) = self.summary_inputs();
-                let id =
-                    bh_core::session_engine::agent_messaging::create_agent_session_message_id();
-                // The closed-branch receipt's sample; the live path's
-                // receipt follows the admission's own under-lock sample.
-                let queued = core.busy;
-                let summary = self.summary_locked(&core, inputs);
-                // The receiving session's endpoint for the receipt's `target`.
-                let mut target = json!({
-                    "activeSessionId": summary.active_session_id.clone().unwrap_or_default(),
-                    "sessionId": summary.session_id,
-                    "runtimeKind": summary
-                        .runtime_kind
-                        .clone()
-                        .unwrap_or_else(|| "top-level".to_string()),
-                });
-                if let Some(name) = summary.session_name.filter(|name| !name.is_empty()) {
-                    target["sessionName"] = json!(name);
-                }
-                (id, queued, target)
-            };
-            // The provenance the targeted reads filter on: the sender
-            // name, the message id, and the family relationship.
-            let mut meta = json!({ "id": &id, "from": &sender, "priority": priority });
-            if let Some(relationship) = from_relationship {
-                meta["relationship"] = json!(relationship.as_str());
-            }
-            let notice = bh_core::session_engine::inbox::InboxNotice {
-                class: bh_core::session_engine::inbox::INBOX_CLASS_AGENT_MESSAGE,
-                sender: Some(sender_name),
-                text: prompt,
-                meta,
-            };
-            if engine.session_is_closed() {
-                // A closed session takes no lane row and no wake (the
-                // notice sink drops the same way): the message stays
-                // durable in the inbox, so a reopened session reads it.
-                // The same capacity bound holds (counted under the core
-                // lock, the store push riding the documented order).
-                {
-                    let core = self.core.lock().unwrap();
-                    let pending = pending_agent_messages(&inbox, &core.steering, &core.follow_up);
-                    if let Err(error) =
-                        bh_core::session_engine::agent_messaging::assert_agent_message_queue_capacity(
-                            pending,
-                            DEFAULT_AGENT_MESSAGE_MAX_PENDING_PER_SESSION,
-                        )
-                    {
-                        return response_failure(
-                            None,
-                            "worker_deliver_message",
-                            &error.to_string(),
-                            None,
-                        );
-                    }
-                    // The append is atomic with the retire: the slot's own
-                    // mutex covers the identity re-check and the journal
-                    // append, so a `clear_inbox` racing this delivery either
-                    // waits for the append (the replacement's build opens
-                    // the journal only after the clear, with the record
-                    // already on disk) or lands first and refuses here —
-                    // two stores never race the same journal across the
-                    // swap.
-                    if engine
-                        .push_to_live_inbox(&inbox, notice, bh_core::autonomous::now_millis())
-                        .is_none()
-                    {
-                        drop(core);
-                        return response_failure(
-                            None,
-                            "worker_deliver_message",
-                            "Target session is closed",
-                            None,
-                        );
-                    }
-                }
-                let receipt = agent_message_receipt(&id, &target, message, lane, queued, &sender);
-                return response_success(None, "worker_deliver_message", Some(receipt));
-            }
-            // The capacity bound counts waiting inbox messages too, and
-            // it is re-checked inside the admission's critical section
-            // (the lane lengths read from the locked core): concurrent
-            // deliveries can never pass one stale sample together.
-            let capacity_error = {
-                let inbox = std::sync::Arc::clone(&inbox);
-                move |steering: &std::collections::VecDeque<QueuedItem>,
-                      follow_up: &std::collections::VecDeque<QueuedItem>| {
-                    bh_core::session_engine::agent_messaging::assert_agent_message_queue_capacity(
-                        pending_agent_messages(&inbox, steering, follow_up),
-                        DEFAULT_AGENT_MESSAGE_MAX_PENDING_PER_SESSION,
-                    )
-                    .err()
-                    .map(|error| error.to_string())
-                }
-            };
-            let closed_engine = std::sync::Arc::clone(&engine);
-            let session_is_closed = move || closed_engine.session_is_closed();
-            // Inbox-only context advisories use the same durable admission and
-            // capacity bound but may neither create a lane row nor turn a full
-            // inbox into a wake.
-            let admission = if inbox_only {
-                admit_inbox_notice_without_wake(
-                    &self.recovery,
-                    &self.core,
-                    &self.work_notify,
-                    &inbox,
-                    &self.inbox_arrivals,
-                    notice,
-                    lane,
-                    &session_is_closed,
-                    &capacity_error,
-                    Some(engine.as_ref()),
-                )
-            } else {
-                admit_inbox_notice(
-                    &self.recovery,
-                    &self.core,
-                    &self.work_notify,
-                    &inbox,
-                    &self.inbox_arrivals,
-                    notice,
-                    lane,
-                    &session_is_closed,
-                    &capacity_error,
-                    Some(engine.as_ref()),
-                )
-            };
-            let queued = match admission {
-                Ok(queued) => queued,
-                Err(error) => {
-                    return response_failure(None, "worker_deliver_message", &error, None);
-                }
-            };
-            // Refresh the client projection after the durable inbox change.
-            // Inbox-only delivery has no lane row and does not notify the
-            // runner; ordinary delivery may have refreshed or queued one.
-            crate::worker::emit_action_update_fresh(&self.core, &self.events);
-            let receipt = agent_message_receipt(&id, &target, message, lane, queued, &sender);
-            return response_success(None, "worker_deliver_message", Some(receipt));
-        }
-        if inbox_only {
-            return response_failure(
-                None,
-                "worker_deliver_message",
-                "Target session inbox is unavailable",
-                None,
-            );
-        }
-        // A retiring session with the inbox on but no store left takes
-        // no lane row either: refuse instead of injecting the raw row
-        // the kernel-notice sink would drop.
-        if inbox_on
-            && self
-                .agent_engine
-                .as_ref()
-                .is_some_and(|engine| engine.session_is_closed())
-        {
+        Ok(AgentDelivery {
+            message,
+            priority,
+            inbox_only,
+            sender,
+            sender_name,
+            from_relationship,
+            prompt,
+            lane,
+        })
+    }
+
+    /// The inbox route: the message waits in the durable inbox and one
+    /// coalesced notice wakes the session (none for a closed session).
+    fn deliver_to_inbox(
+        &self,
+        delivery: AgentDelivery<'_>,
+        engine: &std::sync::Arc<crate::agent_engine::AgentSessionEngine>,
+        inbox: &std::sync::Arc<bh_core::session_engine::inbox::SessionInbox>,
+    ) -> DaemonResponse {
+        let AgentDelivery {
+            message,
+            priority,
+            inbox_only,
+            sender,
+            sender_name,
+            from_relationship,
+            prompt,
+            lane,
+        } = delivery;
+        if inbox_only && engine.session_is_closed() {
             return response_failure(
                 None,
                 "worker_deliver_message",
@@ -619,6 +528,147 @@ impl Worker {
                 None,
             );
         }
+        let (id, queued, target) = {
+            let (core, inputs) = self.summary_inputs();
+            let id = bh_core::session_engine::agent_messaging::create_agent_session_message_id();
+            // The closed-branch receipt's sample; the live path's
+            // receipt follows the admission's own under-lock sample.
+            let queued = core.busy;
+            let summary = self.summary_locked(&core, inputs);
+            let target = receiving_target(summary);
+            (id, queued, target)
+        };
+        // The provenance the targeted reads filter on: the sender
+        // name, the message id, and the family relationship.
+        let mut meta = json!({ "id": &id, "from": &sender, "priority": priority });
+        if let Some(relationship) = from_relationship {
+            meta["relationship"] = json!(relationship.as_str());
+        }
+        let notice = bh_core::session_engine::inbox::InboxNotice {
+            class: bh_core::session_engine::inbox::INBOX_CLASS_AGENT_MESSAGE,
+            sender: Some(sender_name),
+            text: prompt,
+            meta,
+        };
+        if engine.session_is_closed() {
+            // A closed session takes no lane row and no wake (the
+            // notice sink drops the same way): the message stays
+            // durable in the inbox, so a reopened session reads it.
+            // The same capacity bound holds (counted under the core
+            // lock, the store push riding the documented order).
+            {
+                let core = self.core.lock().unwrap();
+                let pending = pending_agent_messages(inbox, &core.steering, &core.follow_up);
+                if let Err(error) =
+                    bh_core::session_engine::agent_messaging::assert_agent_message_queue_capacity(
+                        pending,
+                        DEFAULT_AGENT_MESSAGE_MAX_PENDING_PER_SESSION,
+                    )
+                {
+                    return response_failure(
+                        None,
+                        "worker_deliver_message",
+                        &error.to_string(),
+                        None,
+                    );
+                }
+                // The append is atomic with the retire: the slot's own
+                // mutex covers the identity re-check and the journal
+                // append, so a `clear_inbox` racing this delivery either
+                // waits for the append (the replacement's build opens
+                // the journal only after the clear, with the record
+                // already on disk) or lands first and refuses here —
+                // two stores never race the same journal across the
+                // swap.
+                if engine
+                    .push_to_live_inbox(inbox, notice, bh_core::autonomous::now_millis())
+                    .is_none()
+                {
+                    drop(core);
+                    return response_failure(
+                        None,
+                        "worker_deliver_message",
+                        "Target session is closed",
+                        None,
+                    );
+                }
+            }
+            let receipt = agent_message_receipt(&id, &target, message, lane, queued, &sender);
+            return response_success(None, "worker_deliver_message", Some(receipt));
+        }
+        // The capacity bound counts waiting inbox messages too, and
+        // it is re-checked inside the admission's critical section
+        // (the lane lengths read from the locked core): concurrent
+        // deliveries can never pass one stale sample together.
+        let capacity_error = {
+            let inbox = std::sync::Arc::clone(inbox);
+            move |steering: &std::collections::VecDeque<QueuedItem>,
+                  follow_up: &std::collections::VecDeque<QueuedItem>| {
+                bh_core::session_engine::agent_messaging::assert_agent_message_queue_capacity(
+                    pending_agent_messages(&inbox, steering, follow_up),
+                    DEFAULT_AGENT_MESSAGE_MAX_PENDING_PER_SESSION,
+                )
+                .err()
+                .map(|error| error.to_string())
+            }
+        };
+        let closed_engine = std::sync::Arc::clone(engine);
+        let session_is_closed = move || closed_engine.session_is_closed();
+        // Inbox-only context advisories use the same durable admission and
+        // capacity bound but may neither create a lane row nor turn a full
+        // inbox into a wake.
+        let admission = if inbox_only {
+            admit_inbox_notice_without_wake(
+                &self.recovery,
+                &self.core,
+                &self.work_notify,
+                inbox,
+                &self.inbox_arrivals,
+                notice,
+                lane,
+                &session_is_closed,
+                &capacity_error,
+                Some(engine.as_ref()),
+            )
+        } else {
+            admit_inbox_notice(
+                &self.recovery,
+                &self.core,
+                &self.work_notify,
+                inbox,
+                &self.inbox_arrivals,
+                notice,
+                lane,
+                &session_is_closed,
+                &capacity_error,
+                Some(engine.as_ref()),
+            )
+        };
+        let queued = match admission {
+            Ok(queued) => queued,
+            Err(error) => {
+                return response_failure(None, "worker_deliver_message", &error, None);
+            }
+        };
+        // Refresh the client projection after the durable inbox change.
+        // Inbox-only delivery has no lane row and does not notify the
+        // runner; ordinary delivery may have refreshed or queued one.
+        crate::worker::emit_action_update_fresh(&self.core, &self.events);
+        let receipt = agent_message_receipt(&id, &target, message, lane, queued, &sender);
+        response_success(None, "worker_deliver_message", Some(receipt))
+    }
+
+    /// The direct route (inbox disabled): queue the rendered
+    /// `[agent-message from ...]` prompt on the lane with its `agent_message` row.
+    fn deliver_as_lane_row(&self, delivery: AgentDelivery<'_>) -> DaemonResponse {
+        let AgentDelivery {
+            message,
+            sender,
+            from_relationship,
+            prompt,
+            lane,
+            ..
+        } = delivery;
         let (id, queued, snapshot, target) = {
             let (mut core, inputs) = self.summary_inputs();
             let pending = core.steering.len() + core.follow_up.len();
@@ -634,20 +684,9 @@ impl Worker {
             let id = bh_core::session_engine::agent_messaging::create_agent_session_message_id();
             let queued = core.busy;
             let summary = self.summary_locked(&core, inputs);
-            // The receiving session's endpoint: the receipt's `target`
-            // and the delivered row's `details.target` share the one
-            // shape.
-            let mut target = json!({
-                "activeSessionId": summary.active_session_id.clone().unwrap_or_default(),
-                "sessionId": summary.session_id,
-                "runtimeKind": summary
-                    .runtime_kind
-                    .clone()
-                    .unwrap_or_else(|| "top-level".to_string()),
-            });
-            if let Some(name) = summary.session_name.filter(|name| !name.is_empty()) {
-                target["sessionName"] = json!(name);
-            }
+            // The receipt's `target` and the delivered row's `details.target`
+            // share the one shape.
+            let target = receiving_target(summary);
             // The queued turn carries the `agent_message` row so the transcript renders
             // the collapsed card, while the row's `content` IS the rendered prompt —
             // the model context stays byte-identical to the plain-prompt delivery.
@@ -701,6 +740,34 @@ impl Worker {
         let receipt = agent_message_receipt(&id, &target, message, lane, queued, &sender);
         response_success(None, "worker_deliver_message", Some(receipt))
     }
+}
+
+/// One validated agent-to-agent delivery.
+struct AgentDelivery<'a> {
+    message: &'a str,
+    priority: &'a str,
+    inbox_only: bool,
+    sender: Value,
+    sender_name: String,
+    from_relationship: Option<AgentFamilyRelationship>,
+    prompt: String,
+    lane: Lane,
+}
+
+/// The receiving session's endpoint: the receipt's `target`.
+fn receiving_target(summary: crate::types::SessionSummary) -> Value {
+    let mut target = json!({
+        "activeSessionId": summary.active_session_id.clone().unwrap_or_default(),
+        "sessionId": summary.session_id,
+        "runtimeKind": summary
+            .runtime_kind
+            .clone()
+            .unwrap_or_else(|| "top-level".to_string()),
+    });
+    if let Some(name) = summary.session_name.filter(|name| !name.is_empty()) {
+        target["sessionName"] = json!(name);
+    }
+    target
 }
 
 /// The a2a pending count: waiting inbox agent messages plus queued
