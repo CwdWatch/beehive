@@ -14,7 +14,7 @@ use url::Url;
 
 use super::callback::CodexCallbackServer;
 use super::callback_http::parse_authorization_input;
-use super::types::{CANCEL_POLL_INTERVAL, LOGIN_CANCELLED};
+use super::types::{now_ms, CANCEL_POLL_INTERVAL, LOGIN_CANCELLED};
 use super::CodexHttp;
 
 pub const OPENAI_CODEX_CLIENT_ID: &str = "app_EMoamEEZ73f0CkXaXp7hrann";
@@ -316,11 +316,7 @@ async fn token_post_bounded(
             "OpenAI Codex token {label} response missing field: expires_in"
         ));
     }
-    // Epoch millis fit i64 for ~292 million years.
-    #[allow(clippy::cast_possible_truncation)]
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(i64::MAX, |elapsed| elapsed.as_millis() as i64);
+    let now = now_ms();
     // Saturating: an oversized `expires_in` cannot overflow the sum.
     // The wire's expires_in is a second count read through JSON f64; i64 ms is the credentials' convention.
     #[allow(clippy::cast_possible_truncation)]

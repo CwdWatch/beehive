@@ -11,7 +11,7 @@ use url::Url;
 
 use super::provider_http::{ProviderHttp, ProviderHttpMethod, ProviderHttpRequest};
 use super::types::OAuthLoginUi;
-use super::types::{cancel_aware_sleep, LOGIN_CANCELLED};
+use super::types::{cancel_aware_sleep, now_ms, LOGIN_CANCELLED};
 
 pub const XAI_CLIENT_ID: &str = "b1a00492-073a-47ea-816f-4c329264a828";
 const SCOPE: &str = "openid profile email offline_access grok-cli:access api:access";
@@ -332,14 +332,6 @@ fn verification_uri(raw: &str) -> Result<String, String> {
         return Err("Untrusted verification URI in xAI OAuth response".to_string());
     }
     Ok(url.to_string())
-}
-
-// Epoch millis fit i64 for ~292 million years.
-#[allow(clippy::cast_possible_truncation)]
-fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(i64::MAX, |elapsed| elapsed.as_millis() as i64)
 }
 
 #[cfg(test)]

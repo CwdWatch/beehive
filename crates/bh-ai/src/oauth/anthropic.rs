@@ -10,7 +10,7 @@ use super::anthropic_callback::{AnthropicCallbackServer, CallbackCode, REDIRECT_
 use super::callback_http::parse_authorization_input;
 use super::pkce::generate_pkce;
 use super::provider_http::{ProviderHttp, ProviderHttpMethod, ProviderHttpRequest};
-use super::types::{OAuthLoginUi, OAuthPrompt};
+use super::types::{now_ms, OAuthLoginUi, OAuthPrompt};
 use super::types::{CANCEL_POLL_INTERVAL, LOGIN_CANCELLED};
 
 /// TS stores the id base64-encoded; the decoded value is the wire
@@ -215,14 +215,6 @@ fn credentials_from(token: TokenResponse) -> AnthropicCredentials {
             .saturating_add(token.expires_in.saturating_mul(1000))
             .saturating_sub(EXPIRY_SKEW_MS),
     }
-}
-
-// Epoch millis fit i64 for ~292 million years.
-#[allow(clippy::cast_possible_truncation)]
-fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(i64::MAX, |elapsed| elapsed.as_millis() as i64)
 }
 
 async fn exchange_authorization_code(

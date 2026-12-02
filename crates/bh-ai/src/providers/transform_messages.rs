@@ -282,11 +282,7 @@ pub fn transform_messages_with_normalizer(
     let mut result: Vec<Message> = Vec::new();
     let mut pending_tool_calls: Vec<ToolCall> = Vec::new();
     let mut existing_tool_result_ids: HashSet<String> = HashSet::new();
-    // Epoch millis fit u64 for ~584 million years; the u128 duration's millis are the timestamp's convention.
-    #[allow(clippy::cast_possible_truncation)]
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as u64);
+    let now = crate::utils_inner::diagnostics::now_ms();
 
     let insert_synthetic_tool_results =
         |result: &mut Vec<Message>, pending: &mut Vec<ToolCall>, existing: &mut HashSet<String>| {

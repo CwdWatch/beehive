@@ -36,6 +36,11 @@ pub trait OAuthLoginUi: Send + Sync {
     }
 }
 
+/// Wall-clock epoch milliseconds in the credentials' `i64` convention.
+pub(super) fn now_ms() -> i64 {
+    i64::try_from(crate::utils_inner::diagnostics::now_ms()).unwrap_or(i64::MAX)
+}
+
 /// The error every flow returns when the user cancels the login.
 pub const LOGIN_CANCELLED: &str = "Login cancelled";
 
