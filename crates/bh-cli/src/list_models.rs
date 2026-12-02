@@ -2,6 +2,7 @@
 //! refresh, fuzzy search, and the columns rendered.
 
 use crate::mode::RunOptions;
+use crate::terminal_text::pad_end;
 
 /// Build the registry against the agent dir, refresh the catalog, and print
 /// the catalog table; exits 0 after listing.
@@ -153,15 +154,6 @@ fn print_table(models: &[bh_types::ai::Model]) {
     println!("{}", line(HEADERS));
     for row in &rows {
         println!("{}", line(row.cells()));
-    }
-}
-
-fn pad_end(value: &str, width: usize) -> String {
-    let len = value.chars().count();
-    if len >= width {
-        value.to_string()
-    } else {
-        format!("{value}{}", " ".repeat(width - len))
     }
 }
 

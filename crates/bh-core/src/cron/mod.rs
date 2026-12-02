@@ -737,26 +737,9 @@ fn civil_time(timestamp_ms: u64) -> (u32, u32, u32, u32, u32) {
     let seconds_of_day = (timestamp_ms % (24 * 60 * ONE_MINUTE_MS)) / ONE_SECOND_MS;
     let minute = (seconds_of_day / 60) % 60;
     let hour = seconds_of_day / 3600;
-    // Civil date from days-since-epoch (Howard Hinnant's algorithm).
-    let z = days as i64 + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = if month <= 2 { y + 1 } else { y };
+    let (_, month, day) = bh_types::civil_time::civil_from_days(days as i64);
     let weekday = ((days + 4) % 7) as u32; // 1970-01-01 was a Thursday.
-    let _ = year;
-    (
-        minute as u32,
-        hour as u32,
-        day as u32,
-        month as u32,
-        weekday,
-    )
+    (minute as u32, hour as u32, day, month, weekday)
 }
 
 fn normalize_cron_alias(text: &str) -> String {
@@ -796,13 +779,7 @@ pub(crate) fn parse_iso_millis(text: &str) -> Option<u64> {
         return None;
     }
     // Days since epoch via civil-date inverse.
-    let y = if month <= 2 { year - 1 } else { year };
-    let era = y.div_euclid(400);
-    let yoe = y.rem_euclid(400);
-    let mp = i64::from(if month > 2 { month - 3 } else { month + 9 });
-    let doy = (153 * mp + 2) / 5 + i64::from(day) - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    let days = era * 146_097 + doe - 719_468;
+    let days = bh_types::civil_time::days_from_civil(year, month, day)?;
     let (time, offset_ms) = parse_time_with_offset(time)?;
     let millis = days * 24 * 60 * 60 * 1000 + time - offset_ms;
     Some(millis as u64)

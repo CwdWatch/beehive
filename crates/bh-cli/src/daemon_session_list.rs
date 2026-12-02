@@ -2,7 +2,6 @@
 //! display ids, and the fixed-column table.
 
 use serde_json::Value;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 const DISPLAY_ID_LENGTH: usize = 12;
 
@@ -174,7 +173,7 @@ const LIST_HEADERS: [&str; 7] = [
 
 /// The fixed-column table; color-free like TS piped output.
 pub(crate) fn format_session_list_table(sessions: &[SessionSummary]) -> String {
-    let now = now_ms();
+    let now = crate::util_time::now_ms();
     let mut sorted: Vec<&SessionSummary> = sessions.iter().collect();
     sorted.sort_by_key(|session| session.list_status_order());
     let rows: Vec<[String; 7]> = sorted
@@ -279,7 +278,7 @@ pub(crate) fn parse_iso_ms(text: &str) -> Option<u64> {
     };
     let (year, month, day) = parse_date_parts(date)?;
     let (hour, minute, second, millis) = parse_time_parts(time)?;
-    let days = days_from_civil(year, month, day);
+    let days = bh_types::civil_time::days_from_civil(year, month, day)?;
     let ms = days * 86_400_000
         + i64::from(hour) * 3_600_000
         + i64::from(minute) * 60_000
@@ -345,27 +344,6 @@ fn parse_offset(offset: &str) -> Option<i64> {
     let hours: i64 = parts.next()?.parse().ok()?;
     let minutes: i64 = parts.next().unwrap_or("0").parse().ok()?;
     Some(sign * (hours * 3_600_000 + minutes * 60_000))
-}
-
-/// Days since the epoch from a civil date (Howard Hinnant's algorithm).
-fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
-    let y = if month <= 2 { year - 1 } else { year };
-    let era = y.div_euclid(400);
-    let yoe = y.rem_euclid(400);
-    let mp = if month > 2 {
-        i64::from(month) - 3
-    } else {
-        i64::from(month) + 9
-    };
-    let doy = (153 * mp + 2) / 5 + i64::from(day) - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe - 719_468
-}
-
-pub(crate) fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |duration| duration.as_millis() as u64)
 }
 
 #[cfg(test)]

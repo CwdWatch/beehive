@@ -83,31 +83,9 @@ fn iso8601_now() -> String {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default();
-    let secs = now.as_secs() as i64;
-    let (year, month, day, hh, mm, ss) = civil_from_unix(secs);
+    let (year, month, day, hh, mm, ss) =
+        bh_types::civil_time::civil_from_unix_secs(now.as_secs() as i64);
     format!("{year:04}-{month:02}-{day:02}T{hh:02}:{mm:02}:{ss:02}Z")
-}
-
-fn civil_from_unix(secs: i64) -> (i64, u32, u32, u32, u32, u32) {
-    // Howard Hinnant's civil_from_days algorithm.
-    let days = secs.div_euclid(86_400);
-    let rem = secs.rem_euclid(86_400);
-    let (hh, mm, ss) = (
-        (rem / 3600) as u32,
-        ((rem % 3600) / 60) as u32,
-        (rem % 60) as u32,
-    );
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
-    let year = if m <= 2 { y + 1 } else { y };
-    (year, m, d, hh, mm, ss)
 }
 
 /// Read the still-active orphan processes a journal recorded for one owner
@@ -250,12 +228,6 @@ mod tests {
         let id = get_process_start_id(std::process::id() as i32);
         let id = id.expect("own pid must be readable");
         assert!(id.starts_with("proc:") || id.starts_with("ps:"));
-    }
-
-    #[test]
-    fn civil_conversion_known_dates() {
-        assert_eq!(civil_from_unix(0), (1970, 1, 1, 0, 0, 0));
-        assert_eq!(civil_from_unix(1_700_000_000), (2023, 11, 14, 22, 13, 20));
     }
 
     /// The worker reap's journal-clearing rule for the records a live-reap

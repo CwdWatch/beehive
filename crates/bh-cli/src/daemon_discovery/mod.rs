@@ -19,6 +19,7 @@ pub(crate) mod scan;
 pub(crate) mod stop;
 
 pub(crate) use format::format_daemon_list_table;
+pub(crate) use scan::normalize_socket_path;
 pub(crate) use stop::{run_ps, run_reap, run_shutdown_all};
 
 #[derive(Debug, Clone)]

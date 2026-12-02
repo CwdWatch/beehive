@@ -45,6 +45,7 @@ pub(crate) mod session_export;
 pub(crate) mod sessions_table_format;
 pub(crate) mod skills_command;
 pub(crate) mod subscription_login;
+pub(crate) mod terminal_text;
 pub(crate) mod web_command;
 pub(crate) mod web_host;
 

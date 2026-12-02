@@ -62,7 +62,14 @@ fn timeparse(timestamp: &str) -> Option<u64> {
     let (year, month, day) = (num(0, 4)?, num(5, 7)?, num(8, 10)?);
     let (hour, minute, second) = (num(11, 13)?, num(14, 16)?, num(17, 19)?);
     // days from civil epoch
-    let days = civil_days(year, month, day)?;
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return None;
+    }
+    let days = bh_types::civil_time::days_from_civil(
+        year,
+        u32::try_from(month).ok()?,
+        u32::try_from(day).ok()?,
+    )?;
     let mut millis = ((days * 86_400) + hour * 3_600 + minute * 60 + second) * 1_000;
     let mut rest = &timestamp[19..];
     if rest.starts_with('.') {
@@ -97,19 +104,6 @@ fn parse_offset(offset: &str) -> Option<(i64, i64)> {
     }
     let (h, m) = offset.split_once(':').unwrap_or((offset, "0"));
     Some((h.parse().ok()?, m.parse().ok()?))
-}
-
-fn civil_days(year: i64, month: i64, day: i64) -> Option<i64> {
-    if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
-        return None;
-    }
-    let y = if month <= 2 { year - 1 } else { year };
-    let era = if y >= 0 { y } else { y - 399 } / 400;
-    let yoe = y - era * 400;
-    let mp = if month > 2 { month - 3 } else { month + 9 };
-    let doy = (153 * mp + 2) / 5 + day - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    Some(era * 146_097 + doe - 719_468)
 }
 
 /// Parse a session file body into entries; malformed lines are skipped.

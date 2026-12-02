@@ -451,3 +451,23 @@ async fn a_child_policy_update_keeps_absent_fields_and_clears_null_ones() {
         serde_json::json!({ "sessionFile": "/s.jsonl", "changes": ["Clear Keep", "Keep Set(\"high\")"] })
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn concurrent_settings_updates_all_land() {
+    let dir = tempfile::tempdir().unwrap();
+    let addr = start(dir.path().join("none.sock"), dir.path().to_path_buf()).await;
+    let puts = (0..24).map(|index| {
+        api(
+            addr,
+            "PUT",
+            "/api/settings",
+            serde_json::json!({ format!("key{index}"): index }),
+        )
+    });
+    futures::future::join_all(puts).await;
+    let stored = api(addr, "GET", "/api/settings", serde_json::Value::Null).await;
+    let expected: serde_json::Map<String, serde_json::Value> = (0..24)
+        .map(|index| (format!("key{index}"), serde_json::json!(index)))
+        .collect();
+    assert_eq!(stored, serde_json::Value::Object(expected));
+}

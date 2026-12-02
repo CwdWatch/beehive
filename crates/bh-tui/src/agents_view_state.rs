@@ -568,13 +568,11 @@ pub(crate) fn iso_to_unix_ms(iso: &str) -> Option<i64> {
             millis = (fraction * 1000.0) as i64;
         }
     }
-    // Days from civil (Howard Hinnant's algorithm, as in bh-daemon's util).
-    let years = if month <= 2 { year - 1 } else { year };
-    let era = years.div_euclid(400);
-    let year_of_era = years.rem_euclid(400);
-    let day_of_year = (153 * (if month > 2 { month - 3 } else { month + 9 }) + 2) / 5 + day - 1;
-    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
-    let days = era * 146_097 + day_of_era - 719_468;
+    let days = bh_types::civil_time::days_from_civil(
+        year,
+        u32::try_from(month).ok()?,
+        u32::try_from(day).ok()?,
+    )?;
     Some(((days * 86_400 + hour * 3_600 + minute * 60 + second) * 1000) + millis)
 }
 
@@ -1027,7 +1025,7 @@ mod tests {
             let total = base as i64 + seconds + minutes * 60;
             let days = total.div_euclid(86_400);
             let secs_of_day = total.rem_euclid(86_400);
-            let (year, month, day) = civil_test(days);
+            let (year, month, day) = bh_types::civil_time::civil_from_days(days);
             format!(
                 "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}.000Z",
                 secs_of_day / 3600,
@@ -1041,21 +1039,6 @@ mod tests {
         assert_eq!(relative_age(Some(&iso(0, -3 * 60)), now), "3h");
         assert_eq!(relative_age(Some(&iso(0, -30 * 60 * 24)), now), "30d");
         assert_eq!(relative_age(None, now), "");
-    }
-
-    /// Civil date from days since epoch (test-side oracle: the same Hinnant
-    /// algorithm the parser uses, so a round-trip pins the bucketing).
-    fn civil_test(days: i64) -> (i64, u32, u32) {
-        let z = days + 719_468;
-        let era = z.div_euclid(146_097);
-        let doe = z.rem_euclid(146_097);
-        let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-        let y = yoe + era * 400;
-        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-        let mp = (5 * doy + 2) / 153;
-        let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
-        let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
-        (if m <= 2 { y + 1 } else { y }, m, d)
     }
 
     #[test]
@@ -1096,7 +1079,7 @@ mod tests {
             let total = ms.div_euclid(1000);
             let days = total.div_euclid(86_400);
             let secs_of_day = total.rem_euclid(86_400);
-            let (year, month, day) = civil_test(days);
+            let (year, month, day) = bh_types::civil_time::civil_from_days(days);
             format!(
                 "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}.000Z",
                 secs_of_day / 3600,

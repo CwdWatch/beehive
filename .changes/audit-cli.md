@@ -1,0 +1,1 @@
+- Fixed `beehive web` losing or failing settings and group updates when several were saved at once.

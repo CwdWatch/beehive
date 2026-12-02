@@ -72,13 +72,12 @@ pub fn register_project_dir(cwd: &Path) {
     }
 }
 
-/// Plugin directories in precedence order (later wins on a duplicate model id): global, then
-/// project.
+/// Plugin directories in precedence order (later wins on a duplicate model id): the agent
+/// directory's `plugins/`, then the project's.
 #[must_use]
 pub fn plugin_dirs(project_cwd: Option<&Path>) -> Vec<PathBuf> {
-    let mut dirs = vec![bh_types::platform::home_dir()
+    let mut dirs = vec![bh_types::platform::agent_dir()
         .unwrap_or_else(|| PathBuf::from("/"))
-        .join(".beehive")
         .join("plugins")];
     if let Some(cwd) = project_cwd {
         dirs.push(cwd.join(".beehive").join("plugins"));

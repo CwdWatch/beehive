@@ -16,7 +16,8 @@ use bh_types::session::{
     SessionState, SessionStateEntry, SessionStateStatus, ThinkingLevelChangeEntry,
 };
 
-use crate::rng::{iso_from_millis, Rng};
+use crate::rng::Rng;
+use bh_daemon::util::iso_from_unix_ms;
 
 /// The top-level tools the product exposes to the model.
 const TOOLS: [&str; 5] = ["bash", "edit", "python_repl", "websearch", "attach_image"];
@@ -242,7 +243,7 @@ impl Rows {
             type_: type_.to_string(),
             id: self.next_id(),
             parent_id: self.parent.clone(),
-            timestamp: iso_from_millis(self.millis),
+            timestamp: iso_from_unix_ms(self.millis),
             fields,
         };
         let mut line = serde_json::to_string(&entry).expect("the entry serializes");
@@ -272,7 +273,7 @@ pub(crate) fn write_session_file(
     let header = SessionHeader {
         version: Some(3),
         id: spec.id.clone(),
-        timestamp: iso_from_millis(spec.start_ms),
+        timestamp: iso_from_unix_ms(spec.start_ms),
         cwd: spec.cwd.clone(),
         parent_session: spec.parent_session.clone(),
         rlm_depth: spec.rlm_depth,

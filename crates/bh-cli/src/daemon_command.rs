@@ -3,7 +3,7 @@
 //! request shaping, and output rendering. `schedule` maps to the internal
 //! `cron` command and `stop` to `kill`.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use anyhow::{anyhow, bail, Result};
 use bh_types::daemon::DaemonCommand;
@@ -80,7 +80,7 @@ fn parse_daemon_command(command: &str, args: &[String]) -> Result<ParsedDaemonCo
                 .get(index)
                 .ok_or_else(|| anyhow!("{arg} requires a value"))?;
             index += 1;
-            socket_path = normalize_socket_path(value);
+            socket_path = crate::daemon_discovery::normalize_socket_path(value);
             continue;
         }
         if arg == "--json" {
@@ -99,18 +99,6 @@ fn parse_daemon_command(command: &str, args: &[String]) -> Result<ParsedDaemonCo
 
 fn default_socket_path() -> PathBuf {
     crate::config::resolve_daemon_socket_path(None)
-}
-
-/// Lexically resolve against the current directory.
-fn normalize_socket_path(value: &str) -> PathBuf {
-    let path = Path::new(value);
-    if path.is_absolute() {
-        path.to_path_buf()
-    } else {
-        std::env::current_dir()
-            .unwrap_or_else(|_| PathBuf::from("."))
-            .join(path)
-    }
 }
 
 /// Surface the daemon's error text.
@@ -213,10 +201,7 @@ fn run_sessions(client: &mut DaemonClient, args: &[String], json: bool) -> Resul
     }
     println!(
         "{}",
-        crate::sessions_table_format::format_sessions_table(
-            &sessions,
-            crate::daemon_session_list::now_ms()
-        )
+        crate::sessions_table_format::format_sessions_table(&sessions, crate::util_time::now_ms())
     );
     Ok(())
 }
@@ -626,22 +611,8 @@ fn cron_datetime(value: Option<&Value>) -> String {
         other => (other, if hour24 < 12 { "AM" } else { "PM" }),
     };
     let days = (ms / 1000) / 86_400;
-    let (year, month, day) = civil_from_days(days);
+    let (year, month, day) = bh_types::civil_time::civil_from_days(days as i64);
     format!("{month}/{day}/{year}, {hour12}:{minute:02}:{second:02} {meridiem}")
-}
-
-/// Civil date from days since the epoch (Howard Hinnant's algorithm).
-fn civil_from_days(days: u64) -> (i64, u32, u32) {
-    let z = days as i64 + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = (doy - (153 * mp + 2) / 5 + 1) as u32;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
-    (if month <= 2 { y + 1 } else { y }, month, day)
 }
 
 #[cfg(test)]

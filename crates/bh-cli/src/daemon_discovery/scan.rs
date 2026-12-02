@@ -19,7 +19,7 @@ fn process_name_matches(name: &str, app_name: &str) -> bool {
 
 /// Lexical socket identity: the absolute path, without requiring the
 /// socket to exist.
-fn normalize_socket_path(path: &str) -> PathBuf {
+pub(crate) fn normalize_socket_path(path: &str) -> PathBuf {
     let absolute = Path::new(path);
     if absolute.is_absolute() {
         absolute.to_path_buf()
