@@ -8,12 +8,14 @@
 
 mod catalog;
 mod host;
+mod route;
 mod usage;
 
 pub use catalog::{plugin_dirs, register_project_dir, router_models, PluginListing};
 pub use host::{
     PluginHost, PluginRouteError, RouteRequest, RouteSession, RouteTurn, ROUTE_TIMEOUT,
 };
+pub use route::resolve_route;
 pub use usage::{PlanUsage, PlanUsageSource};
 
 /// Provider id of every plugin-declared model; the selector is `plugin/<id>`.

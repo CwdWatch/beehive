@@ -4,7 +4,9 @@
 //! identifying the session while the target serves every model call of the turn, compaction
 //! included.
 
-use bh_core::plugins::{PluginHost, RouteRequest, RouteSession, RouteTurn, PLUGIN_PROVIDER};
+use bh_core::plugins::{
+    resolve_route, PlanUsageSource, PluginHost, RouteSession, RouteTurn, PLUGIN_PROVIDER,
+};
 
 use crate::agent_engine::AgentSessionEngine;
 
@@ -59,52 +61,23 @@ impl AgentSessionEngine {
             .into_iter()
             .filter(|model| model.provider != PLUGIN_PROVIDER && policy.allows_model(model))
             .collect();
-        let request = RouteRequest {
-            model: router.id.clone(),
-            session: self.route_session(),
-            turn: RouteTurn {
-                estimated_input_tokens: self.context_tokens() + (prompt_chars as u64) / 4,
-                has_images: carries_images,
-            },
-            available: available
-                .iter()
-                .map(|model| format!("{}/{}", model.provider, model.id))
-                .collect(),
-        };
         let host = self
             .plugin_host
             .get_or_init(|| PluginHost::new(Some(&self.cwd())));
-        let usage = bh_core::plugins::PlanUsageSource::new(self.config.agent_dir.clone());
-        let chosen = self
-            .runtime
-            .block_on(host.route(&request, &usage))
-            .map_err(|error| error.to_string())?;
-        let target = available
-            .iter()
-            .find(|model| format!("{}/{}", model.provider, model.id) == chosen)
-            .ok_or_else(|| {
-                format!(
-                    "router model plugin/{} chose \"{chosen}\", which is not an available model",
-                    router.id
-                )
-            })?;
-        let mut model = (*target).clone();
-        // The router's declared limits bound what the target is asked for.
-        model.context_window = model.context_window.min(router.context_window);
-        model.max_tokens = model.max_tokens.min(router.max_tokens);
-        let tier = *self.service_tier.read().expect("service tier lock");
-        Ok(bh_core::models::ResolvedImageModel {
-            thinking_level: bh_types::ai::clamp_thinking_level(&model, self.effective_thinking()),
-            service_tier: match tier {
-                Some(bh_types::ai::ServiceTier::Priority)
-                    if !bh_types::ai::supports_fast_mode(&model) =>
-                {
-                    Some(bh_types::ai::ServiceTier::Default)
-                }
-                other => other,
+        let usage = PlanUsageSource::new(self.config.agent_dir.clone());
+        self.runtime.block_on(resolve_route(
+            host,
+            &usage,
+            router,
+            &available,
+            self.route_session(),
+            RouteTurn {
+                estimated_input_tokens: self.context_tokens() + (prompt_chars as u64) / 4,
+                has_images: carries_images,
             },
-            model,
-        })
+            self.effective_thinking(),
+            *self.service_tier.read().expect("service tier lock"),
+        ))
     }
 
     fn route_session(&self) -> RouteSession {

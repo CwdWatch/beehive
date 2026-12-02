@@ -934,15 +934,13 @@ fn headless_image_model_router(
     // that still holds the route from one a mid-run `/model` switch rewrote.
     let armed_to = armed_target;
     let decide_agent_dir = agent_dir.clone();
+    let plugin_host = bh_core::plugins::PluginHost::new(Some(&cwd));
     let decide_provider_target = std::sync::Arc::clone(provider_target);
     let decide_armed_from = std::sync::Arc::clone(&armed_from);
     let decide = std::sync::Arc::new(
         move |carries_images: bool,
               thinking_level: bh_types::ai::ModelThinkingLevel|
               -> Result<Option<bh_core::models::ResolvedImageModel>, String> {
-            if !carries_images {
-                return Ok(None);
-            }
             // The routing decision needs the SESSION model: during an armed episode
             // the live slot holds the ROUTED target; un-armed, it is the live slot.
             let armed_capture = decide_armed_from
@@ -963,6 +961,20 @@ fn headless_image_model_router(
                         .map(|target| target.model.clone())
                 })
                 .unwrap_or_else(|| session_model.clone());
+            if session_model.provider == bh_core::plugins::PLUGIN_PROVIDER {
+                return route_with_plugin(
+                    &plugin_host,
+                    &cwd,
+                    &decide_agent_dir,
+                    &session_model,
+                    carries_images,
+                    thinking_level,
+                )
+                .map(Some);
+            }
+            if !carries_images {
+                return Ok(None);
+            }
             let settings = bh_core::settings::SettingsManager::create(&cwd, &decide_agent_dir);
             let image_model_reference = settings.get_image_model();
             let block_images = settings.get_block_images();
@@ -1054,6 +1066,69 @@ fn headless_image_model_router(
         decide,
         swap_target,
     }
+}
+
+/// The router-plugin decision for one dispatched batch of the headless engine. The decision
+/// seam is synchronous and runs inside the engine's async admission, so the plugin call runs on
+/// its own thread and a process-wide runtime that also owns the host process's pipes.
+/// `estimated_input_tokens` is 0 here: this engine does not estimate the context before dispatch.
+fn route_with_plugin(
+    host: &bh_core::plugins::PluginHost,
+    cwd: &std::path::Path,
+    agent_dir: &std::path::Path,
+    router: &Model,
+    carries_images: bool,
+    thinking_level: bh_types::ai::ModelThinkingLevel,
+) -> Result<bh_core::models::ResolvedImageModel, String> {
+    static PLUGIN_RUNTIME: std::sync::OnceLock<tokio::runtime::Runtime> =
+        std::sync::OnceLock::new();
+    let runtime = PLUGIN_RUNTIME.get_or_init(|| {
+        tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .expect("plugin runtime")
+    });
+    let auth = bh_core::auth::AuthStorage::create(agent_dir);
+    let registry = bh_core::models::ModelRegistry::create(auth, agent_dir.join("models.json"));
+    let policy = bh_daemon::model_allowlist::load(cwd, agent_dir);
+    let available: Vec<&Model> = registry
+        .get_available()
+        .into_iter()
+        .filter(|model| {
+            model.provider != bh_core::plugins::PLUGIN_PROVIDER && policy.allows_model(model)
+        })
+        .collect();
+    let usage = bh_core::plugins::PlanUsageSource::new(agent_dir.to_path_buf());
+    let session = bh_core::plugins::RouteSession {
+        active_id: String::new(),
+        session_id: String::new(),
+        cwd: cwd.display().to_string(),
+        name: None,
+        depth: 0,
+        is_subagent: false,
+    };
+    let turn = bh_core::plugins::RouteTurn {
+        estimated_input_tokens: 0,
+        has_images: carries_images,
+    };
+    std::thread::scope(|scope| {
+        scope
+            .spawn(|| {
+                runtime.block_on(bh_core::plugins::resolve_route(
+                    host,
+                    &usage,
+                    router,
+                    &available,
+                    session,
+                    turn,
+                    thinking_level,
+                    None,
+                ))
+            })
+            .join()
+            .expect("plugin route thread")
+    })
 }
 
 /// The session header line: the session file's `type: "session"` entry in the
