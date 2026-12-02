@@ -29,6 +29,9 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
+#[path = "support/default_plugin.rs"]
+mod default_plugin;
+
 /// The compaction summarizer request marker (the fixed summarization prompt rides the first
 /// message).
 const SUMMARIZER_MARKER: &str = "context summarization assistant";
@@ -228,7 +231,9 @@ fn serve(mut stream: TcpStream, requests: &Arc<Mutex<Vec<Value>>>) -> std::io::R
 #[allow(clippy::zombie_processes)]
 fn spawn_supervisor(socket: &Path, agent_dir: &Path) -> Supervisor {
     std::fs::create_dir_all(agent_dir).expect("agent dir");
+    default_plugin::install(agent_dir.parent().expect("project dir"), "auto_compaction");
     let child = Command::new(env!("CARGO_BIN_EXE_bh-daemon"))
+        .envs(default_plugin::python_env())
         .arg("supervisor")
         .arg("--socket")
         .arg(socket)
