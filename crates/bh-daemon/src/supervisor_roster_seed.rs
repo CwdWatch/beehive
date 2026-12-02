@@ -733,6 +733,19 @@ pub(crate) mod tests {
         })
     }
 
+    /// A top-level session's live summary: [`live_child_summary`] without the
+    /// subagent identity and parent link.
+    pub(crate) fn top_level_summary(session_id: &str, session_file: &Path) -> Value {
+        let mut summary = live_child_summary(session_file, session_file);
+        summary["runtimeKind"] = json!("top-level");
+        summary["sessionId"] = json!(session_id);
+        summary["id"] = json!(session_id);
+        let fields = summary.as_object_mut().unwrap();
+        fields.remove("rlmChildId");
+        fields.remove("parentSessionPath");
+        summary
+    }
+
     /// Drain the pushed roster frames; other channel events are skipped.
     pub(crate) fn drain_roster_pushes(
         events: &mut tokio::sync::broadcast::Receiver<(ClientRouting, std::sync::Arc<Value>)>,
@@ -1129,34 +1142,13 @@ pub(crate) mod tests {
             )
             .expect("append delete");
         let mut events = supervisor.events.subscribe();
-        let mut root_summary = live_child_summary(&root_file, &child_file);
-        root_summary["runtimeKind"] = json!("top-level");
-        root_summary["sessionId"] = json!("root-persisted");
-        root_summary["id"] = json!("root-persisted");
-        root_summary["sessionFile"] = json!(root_file.to_string_lossy());
-        root_summary.as_object_mut().unwrap().remove("rlmChildId");
-        root_summary
-            .as_object_mut()
-            .unwrap()
-            .remove("parentSessionPath");
+        let root_summary = top_level_summary("root-persisted", &root_file);
         supervisor.write_roster_summary(&root_summary, Some("w-root"));
         let _ = drain_roster_pushes(&mut events);
         let childless_file = sessions_dir.join("childless.jsonl");
         write_display_file(&childless_file, "/the/childless/cwd");
         register_root_worker(&supervisor, "w-childless", &childless_file).await;
-        let mut childless_summary = live_child_summary(&root_file, &child_file);
-        childless_summary["runtimeKind"] = json!("top-level");
-        childless_summary["sessionId"] = json!("childless-persisted");
-        childless_summary["id"] = json!("childless-persisted");
-        childless_summary["sessionFile"] = json!(childless_file.to_string_lossy());
-        childless_summary
-            .as_object_mut()
-            .unwrap()
-            .remove("rlmChildId");
-        childless_summary
-            .as_object_mut()
-            .unwrap()
-            .remove("parentSessionPath");
+        let childless_summary = top_level_summary("childless-persisted", &childless_file);
         supervisor.write_roster_summary(&childless_summary, Some("w-childless"));
         let _ = drain_roster_pushes(&mut events);
         supervisor.spawn_roster_boot_seed();

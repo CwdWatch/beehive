@@ -5,7 +5,7 @@
 use super::*;
 use crate::supervisor_roster_seed::tests::{
     append_family_edge, drain_pending_seeds_for_tests, live_child_summary, register_root_worker,
-    roster_fixture, roster_row_for_child, write_display_file,
+    roster_fixture, roster_row_for_child, top_level_summary, write_display_file,
 };
 use bh_types::daemon::agent_roster::AgentRosterStatus;
 
@@ -27,16 +27,7 @@ async fn subscribe_is_a_pure_in_memory_snapshot() {
     );
     let mut events = supervisor.events.subscribe();
     // The root's live row is the only roster row.
-    let mut root_summary = live_child_summary(&root_file, &child_file);
-    root_summary["runtimeKind"] = json!("top-level");
-    root_summary["sessionId"] = json!("root-persisted");
-    root_summary["id"] = json!("root-persisted");
-    root_summary["sessionFile"] = json!(root_file.to_string_lossy());
-    root_summary.as_object_mut().unwrap().remove("rlmChildId");
-    root_summary
-        .as_object_mut()
-        .unwrap()
-        .remove("parentSessionPath");
+    let root_summary = top_level_summary("root-persisted", &root_file);
     supervisor.write_roster_summary(&root_summary, Some("w-root"));
     let _ = drain_roster_pushes(&mut events);
 
@@ -68,16 +59,10 @@ async fn subscribe_is_a_pure_in_memory_snapshot() {
 /// unchanged row.
 #[tokio::test]
 async fn an_identical_rewrite_does_not_broadcast() {
-    let (dir, supervisor, root_file, child_file) = roster_fixture().await;
+    let (dir, supervisor, root_file, _) = roster_fixture().await;
     register_root_worker(&supervisor, "w-root", &root_file).await;
     let mut events = supervisor.events.subscribe();
-    let mut summary = live_child_summary(&root_file, &child_file);
-    summary["runtimeKind"] = json!("top-level");
-    summary["sessionId"] = json!("root-persisted");
-    summary["id"] = json!("root-persisted");
-    summary["sessionFile"] = json!(root_file.to_string_lossy());
-    summary.as_object_mut().unwrap().remove("rlmChildId");
-    summary.as_object_mut().unwrap().remove("parentSessionPath");
+    let summary = top_level_summary("root-persisted", &root_file);
     supervisor.write_roster_summary(&summary, Some("w-root"));
     let first = drain_roster_pushes(&mut events);
     assert_eq!(first.len(), 1, "the first write publishes: {first:?}");
@@ -97,16 +82,10 @@ async fn an_identical_rewrite_does_not_broadcast() {
 /// compares against the last published form, not the first).
 #[tokio::test]
 async fn a_changed_rewrite_broadcasts_and_resets_the_diff_baseline() {
-    let (dir, supervisor, root_file, child_file) = roster_fixture().await;
+    let (dir, supervisor, root_file, _) = roster_fixture().await;
     register_root_worker(&supervisor, "w-root", &root_file).await;
     let mut events = supervisor.events.subscribe();
-    let mut summary = live_child_summary(&root_file, &child_file);
-    summary["runtimeKind"] = json!("top-level");
-    summary["sessionId"] = json!("root-persisted");
-    summary["id"] = json!("root-persisted");
-    summary["sessionFile"] = json!(root_file.to_string_lossy());
-    summary.as_object_mut().unwrap().remove("rlmChildId");
-    summary.as_object_mut().unwrap().remove("parentSessionPath");
+    let mut summary = top_level_summary("root-persisted", &root_file);
     supervisor.write_roster_summary(&summary, Some("w-root"));
     let _ = drain_roster_pushes(&mut events);
 
@@ -217,21 +196,12 @@ async fn passivation_normalizes_the_live_model_descriptor_to_the_durable_pair() 
 /// on the parent's row - not through a row anywhere.
 #[tokio::test]
 async fn stop_carries_the_deleted_childs_spend_to_its_parent() {
-    let (dir, supervisor, root_file, child_file) = roster_fixture().await;
+    let (dir, supervisor, root_file, _) = roster_fixture().await;
     let agent_dir = dir.join("agent");
     let sessions_dir = agent_dir.join("sessions");
     register_root_worker(&supervisor, "w-root", &root_file).await;
     // The parent's top-level row: the bucket's target.
-    let mut parent_summary = live_child_summary(&root_file, &child_file);
-    parent_summary["runtimeKind"] = json!("top-level");
-    parent_summary["sessionId"] = json!("root-persisted");
-    parent_summary["id"] = json!("root-persisted");
-    parent_summary["sessionFile"] = json!(root_file.to_string_lossy());
-    parent_summary.as_object_mut().unwrap().remove("rlmChildId");
-    parent_summary
-        .as_object_mut()
-        .unwrap()
-        .remove("parentSessionPath");
+    let parent_summary = top_level_summary("root-persisted", &root_file);
     supervisor.write_roster_summary(&parent_summary, Some("w-root"));
     // The deleted child's real transcript location: under the agent
     // dir's session-artifacts tree (the file exists - the shape the
@@ -356,22 +326,13 @@ async fn stop_carries_the_deleted_childs_spend_to_its_parent() {
 /// captured spend in the delete's own push.
 #[tokio::test]
 async fn a_saved_delete_without_a_roster_row_bills_the_parent() {
-    let (dir, supervisor, root_file, child_file) = roster_fixture().await;
+    let (dir, supervisor, root_file, _) = roster_fixture().await;
     let agent_dir = dir.join("agent");
     let sessions_dir = agent_dir.join("sessions");
     register_root_worker(&supervisor, "w-root", &root_file).await;
     // The parent's top-level row: the ONLY roster row (the child has
     // none).
-    let mut parent_summary = live_child_summary(&root_file, &child_file);
-    parent_summary["runtimeKind"] = json!("top-level");
-    parent_summary["sessionId"] = json!("root-persisted");
-    parent_summary["id"] = json!("root-persisted");
-    parent_summary["sessionFile"] = json!(root_file.to_string_lossy());
-    parent_summary.as_object_mut().unwrap().remove("rlmChildId");
-    parent_summary
-        .as_object_mut()
-        .unwrap()
-        .remove("parentSessionPath");
+    let parent_summary = top_level_summary("root-persisted", &root_file);
     supervisor.write_roster_summary(&parent_summary, Some("w-root"));
     // The child: a transcript under the session-artifacts tree whose
     // header links it to the parent (the capture's child shape), with
@@ -692,16 +653,7 @@ async fn stop_prunes_seeded_rows_of_a_family_that_lost_its_root() {
     register_root_worker(&supervisor, "w-root", &root_file).await;
     // The stopping root owns its own top-level row, like the
     // production stop does (the worker's summary push).
-    let mut root_summary = live_child_summary(&root_file, &child_file);
-    root_summary["runtimeKind"] = json!("top-level");
-    root_summary["sessionId"] = json!("root-persisted");
-    root_summary["id"] = json!("root-persisted");
-    root_summary["sessionFile"] = json!(root_file.to_string_lossy());
-    root_summary.as_object_mut().unwrap().remove("rlmChildId");
-    root_summary
-        .as_object_mut()
-        .unwrap()
-        .remove("parentSessionPath");
+    let root_summary = top_level_summary("root-persisted", &root_file);
     supervisor.write_roster_summary(&root_summary, Some("w-root"));
     // The boot seed publishes both families' seeded rows.
     supervisor.spawn_roster_boot_seed();
