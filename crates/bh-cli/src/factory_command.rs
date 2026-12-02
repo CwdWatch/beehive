@@ -9,6 +9,7 @@
 //! sentences reach this command's output verbatim). The CLI never
 //! re-implements resolution or parsing, so the two sides cannot drift.
 
+use crate::terminal_text::pad_end;
 use std::io::Write as _;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -226,16 +227,6 @@ fn render_list(result: &Value, json: bool) -> i32 {
         println!("{}", listing_row(machine, name_width));
     }
     0
-}
-
-fn pad_end(text: &str, width: usize) -> String {
-    let length = text.chars().count();
-    if length >= width {
-        return text.to_string();
-    }
-    let mut padded = String::from(text);
-    padded.extend(std::iter::repeat_n(' ', width - length));
-    padded
 }
 
 /// Format one listing row (exposed for the unit tests).

@@ -4,6 +4,7 @@
 //! output (the differential corpus) is plain.
 
 use super::{DaemonInfo, DaemonStatus};
+use crate::terminal_text::{dim, pad_end, paint};
 
 fn status_name(status: DaemonStatus) -> String {
     match status {
@@ -14,41 +15,12 @@ fn status_name(status: DaemonStatus) -> String {
     }
 }
 
-/// ANSI wrapper honoring chalk's enable rule (TTY + no `NO_COLOR`).
-fn paint(code: &str, text: &str) -> String {
-    if use_color() {
-        format!(
-            "\x1b[{code}m{text}\x1b[{reset}m",
-            reset = reset_code(code),
-            code = code
-        )
-    } else {
-        text.to_string()
-    }
-}
-
-fn use_color() -> bool {
-    std::env::var_os("NO_COLOR").is_none() && std::io::IsTerminal::is_terminal(&std::io::stdout())
-}
-
-/// Chalk's reset code per open code (bold/dim close with 22, colors with 39).
-fn reset_code(code: &str) -> &'static str {
-    match code {
-        "2" => "22",
-        _ => "39",
-    }
-}
-
 fn green(text: &str) -> String {
     paint("32", text)
 }
 
 fn red(text: &str) -> String {
     paint("31", text)
-}
-
-fn dim(text: &str) -> String {
-    paint("2", text)
 }
 
 /// The discovered-daemon table: socket, pid, version, status,
@@ -141,16 +113,6 @@ pub(crate) fn format_uptime(uptime_seconds: Option<u64>) -> String {
         return format!("{days}d");
     }
     format!("{}w", days / 7)
-}
-
-/// Pad to a display width (TS `padEnd`).
-fn pad_end(text: &str, width: usize) -> String {
-    let length = text.chars().count();
-    if length >= width {
-        text.to_string()
-    } else {
-        format!("{text}{}", " ".repeat(width - length))
-    }
 }
 
 /// The reap report: green `reaped` lines then dim `kept` lines.
