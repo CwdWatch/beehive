@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { wire } from "../wire";
 import { isSessionGoneMessage } from "../wire/sessionIds";
 import { Badge, ConfirmButton, Empty, ErrorLine, Spinner } from "../panels/ui/bits";
 import { fmtDuration, oneLine } from "../panels/ui/format";
 import { toast, errorText } from "../panels/toasts";
+import { usePoll } from "../panels/usePoll";
 
 export type Activity = { id: string; command: string; pid?: number; status: string; exitCode?: number; durationMs?: number; startedAt?: string; persistent?: boolean; sessionId?: string };
 
@@ -75,31 +76,25 @@ export function ShellList({ source, empty, clearKey }: { source: Source; empty: 
   const [open, setOpen] = useState<string | null>(null);
   const [output, setOutput] = useState("");
 
-  const refresh = useCallback(
-    () =>
+  const refresh = usePoll(
+    (live) =>
       source.list().then(
-        (d) => (setRows(parseActivities(d)), setError("")),
+        (d) => live() && (setRows(parseActivities(d)), setError("")),
         // A kernel that is not running yet, or a session mid-restart, simply has no activity.
-        (e) => (isSessionGoneMessage(errorText(e)) ? (setRows([]), setError("")) : setError(errorText(e))),
+        (e) => live() && (isSessionGoneMessage(errorText(e)) ? (setRows([]), setError("")) : setError(errorText(e))),
       ),
+    3000,
     [source],
   );
-  useEffect(() => {
-    void refresh();
-    const timer = window.setInterval(() => void refresh(), 3000);
-    return () => window.clearInterval(timer);
-  }, [refresh]);
-  useEffect(() => {
-    if (!open) return;
-    let live = true;
-    const load = () => source.tail(open).then((d) => live && setOutput(String(d?.tail ?? d?.output ?? "")), (e) => live && setOutput(errorText(e)));
-    void load();
-    const timer = window.setInterval(() => void load(), 2000);
-    return () => {
-      live = false;
-      window.clearInterval(timer);
-    };
-  }, [open, source]);
+  usePoll(
+    async (live) => {
+      if (!open) return;
+      const text = await source.tail(open).then((d) => String(d?.tail ?? d?.output ?? ""), errorText);
+      if (live()) setOutput(text);
+    },
+    2000,
+    [open, source],
+  );
 
   if (!rows && !error) return <Spinner />;
   const visible = visibleActivities(rows ?? [], cleared);

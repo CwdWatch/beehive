@@ -1,9 +1,10 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { wire } from "../wire";
 import { Modal } from "./ui/Modal";
 import { Badge, ConfirmButton, Empty, ErrorLine, Spinner, Tabs, type Tone } from "./ui/bits";
 import { fmtDuration } from "./ui/format";
 import { useAsync } from "./useAsync";
+import { usePoll } from "./usePoll";
 import { toast, errorText } from "./toasts";
 import { buildInput, type FieldDef } from "./workflowInput";
 import { isLive, parseFactoryRuns, type FactoryRun } from "./factory";
@@ -92,26 +93,21 @@ function FactoryTab({ activeSessionId }: { activeSessionId: string }) {
   const [error, setError] = useState("");
   const [open, setOpen] = useState<string | null>(null);
 
-  useEffect(() => {
-    let live = true;
-    const tick = async () => {
+  usePoll(
+    async (live) => {
       try {
         const data = await wire.call({ type: "factory_activity", activeSessionId, action: "graph" });
-        if (live) {
+        if (live()) {
           setRuns(parseFactoryRuns(data));
           setError("");
         }
       } catch (reason) {
-        if (live) setError(errorText(reason));
+        if (live()) setError(errorText(reason));
       }
-    };
-    void tick();
-    const timer = window.setInterval(() => void tick(), 2000);
-    return () => {
-      live = false;
-      window.clearInterval(timer);
-    };
-  }, [activeSessionId]);
+    },
+    2000,
+    [activeSessionId],
+  );
 
   const control = async (run: FactoryRun, action: "stop" | "resume") => {
     try {
