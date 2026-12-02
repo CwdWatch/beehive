@@ -859,27 +859,17 @@ impl TurnRunner {
                         if !starts_message && !settles_run {
                             // Streaming updates park in the coalescer; `park_update` only
                             // returns false after the turn joined, which cannot race this closure.
-                            if let Ok(path) = std::env::var("PA_DAEMON_EVENT_LOG") {
-                                use std::io::Write;
-                                if let Some(value) = message.clone().into_wire() {
-                                    if let Ok(mut file) = std::fs::OpenOptions::new()
-                                        .create(true)
-                                        .append(true)
-                                        .open(&path)
-                                    {
-                                        let mut event = json!({
-                                            "type": "message_update",
-                                            "message": value,
-                                        });
-                                        if let Some(stream_event) = &stream_event {
-                                            event["assistantMessageEvent"] = stream_event.clone();
-                                        }
-                                        let _ = writeln!(file, "{event}");
-                                    }
+                            if let Some(value) = message.clone().into_wire() {
+                                let mut event = json!({
+                                    "type": "message_update",
+                                    "message": value,
+                                });
+                                if let Some(stream_event) = &stream_event {
+                                    event["assistantMessageEvent"] = stream_event.clone();
                                 }
+                                append_event_log(&[event]);
                             }
-                            let sequence = core.last_event_sequence + 1;
-                            core.last_event_sequence = sequence;
+                            let sequence = core.next_event_sequence();
                             let delta = stream_event
                                 .as_ref()
                                 .and_then(|event| event.get("delta"))
@@ -1112,20 +1102,7 @@ impl TurnRunner {
                         .position(|frame| frame["type"] == "agent_end")
                         .map(|index| frames.remove(index));
                 }
-                // Verification seam: dump the emitted session events for
-                // harness debugging (PA_DAEMON_EVENT_LOG=<path>).
-                if let Ok(path) = std::env::var("PA_DAEMON_EVENT_LOG") {
-                    use std::io::Write;
-                    if let Ok(mut file) = std::fs::OpenOptions::new()
-                        .create(true)
-                        .append(true)
-                        .open(&path)
-                    {
-                        for frame in &frames {
-                            let _ = writeln!(file, "{frame}");
-                        }
-                    }
-                }
+                append_event_log(&frames);
                 let mut direct_payloads: Vec<Vec<u8>> = Vec::new();
                 for event_json in frames {
                     direct_payloads
@@ -1383,6 +1360,24 @@ impl TurnRunner {
 
     fn emit_turn_event(&self, event: Value) {
         emit_worker_event_with(&self.core, &self.events, event);
+    }
+}
+
+/// Verification seam: append the emitted session events to the file named by
+/// `PA_DAEMON_EVENT_LOG`, for harness debugging.
+fn append_event_log(frames: &[Value]) {
+    use std::io::Write;
+    let Some(path) = std::env::var_os("PA_DAEMON_EVENT_LOG") else {
+        return;
+    };
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
+        for frame in frames {
+            let _ = writeln!(file, "{frame}");
+        }
     }
 }
 

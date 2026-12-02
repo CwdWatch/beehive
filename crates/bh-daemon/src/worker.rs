@@ -990,12 +990,7 @@ impl Worker {
     }
 }
 
-/// The turn runner: drains the queue one turn at a time, running the session
-/// engine and emitting the agent-loop event lifecycle.
-/// Sequence and broadcast one `session_event` frame at the worker
-/// level: sequence + meta under the core lock, then one broadcast (the
-/// free-standing form of `Worker::emit_worker_event`, shared with the
-/// goal admission sink).
+/// The `refine_complete` wire event for one finished review.
 pub(crate) fn refine_complete_event(
     result: &bh_core::refinement::RefinementResult,
 ) -> serde_json::Value {
@@ -1037,22 +1032,7 @@ pub(crate) fn emit_refinement_event_for_generation(
     if core.store.as_ref().map(SessionFile::session_id) != Some(review_session_id) {
         return false;
     }
-    let sequence = core.last_event_sequence + 1;
-    core.last_event_sequence = sequence;
-    let meta = crate::protocol::create_daemon_event_meta(
-        &core.active_session_id,
-        sequence,
-        None,
-        Some(&core.generation),
-    );
-    let outbound = crate::protocol::DaemonOutbound::SessionEvent {
-        active_session_id: core.active_session_id.clone(),
-        event,
-        meta: Some(meta),
-        rest: Map::default(),
-    };
-    let payload = serde_json::to_vec(&outbound).unwrap_or_default();
-    events.send(OutboundFrame::session_event(payload));
+    emit_worker_event_locked(&mut core, events, event);
     true
 }
 

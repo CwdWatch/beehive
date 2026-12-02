@@ -122,14 +122,20 @@ pub(crate) struct SessionCore {
 pub(crate) const IGNORED_WAKE_LIMIT: u32 = 3;
 
 impl SessionCore {
+    /// Reserve the next event sequence number.
+    pub(crate) fn next_event_sequence(&mut self) -> u64 {
+        self.last_event_sequence += 1;
+        self.last_event_sequence
+    }
+
     /// Consume the next event sequence and serialize `event` as this
     /// session's `session_event` frame; callers send it while still holding
     /// the core lock so broadcast order follows sequence order.
     pub(crate) fn session_event_payload(&mut self, event: Value) -> serde_json::Result<Vec<u8>> {
-        self.last_event_sequence += 1;
+        let sequence = self.next_event_sequence();
         let meta = crate::protocol::create_daemon_event_meta(
             &self.active_session_id,
-            self.last_event_sequence,
+            sequence,
             None,
             Some(&self.generation),
         );
