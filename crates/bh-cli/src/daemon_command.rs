@@ -213,10 +213,7 @@ fn run_sessions(client: &mut DaemonClient, args: &[String], json: bool) -> Resul
     }
     println!(
         "{}",
-        crate::sessions_table_format::format_sessions_table(
-            &sessions,
-            crate::daemon_session_list::now_ms()
-        )
+        crate::sessions_table_format::format_sessions_table(&sessions, crate::util_time::now_ms())
     );
     Ok(())
 }
@@ -626,22 +623,8 @@ fn cron_datetime(value: Option<&Value>) -> String {
         other => (other, if hour24 < 12 { "AM" } else { "PM" }),
     };
     let days = (ms / 1000) / 86_400;
-    let (year, month, day) = civil_from_days(days);
+    let (year, month, day) = crate::civil_date::civil_from_days(days as i64);
     format!("{month}/{day}/{year}, {hour12}:{minute:02}:{second:02} {meridiem}")
-}
-
-/// Civil date from days since the epoch (Howard Hinnant's algorithm).
-fn civil_from_days(days: u64) -> (i64, u32, u32) {
-    let z = days as i64 + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = (doy - (153 * mp + 2) / 5 + 1) as u32;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
-    (if month <= 2 { y + 1 } else { y }, month, day)
 }
 
 #[cfg(test)]

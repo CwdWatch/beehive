@@ -16,6 +16,7 @@
 // Internal ported modules are crate-private: the only public API is the
 // runtime boundary below (see crates/bh-cli/README.md).
 pub(crate) mod args;
+pub(crate) mod civil_date;
 pub(crate) mod client_settings;
 pub(crate) mod codex_subscription_login;
 pub(crate) mod command_registry;
