@@ -13,31 +13,422 @@ use crate::agent_engine::CreateSessionResources;
 use crate::protocol::DaemonResponse;
 
 impl Worker {
-    pub(super) async fn handle_create(&self, payload: &Value) -> DaemonResponse {
-        // One create in flight at a time: a concurrent create joins this open and
-        // answers with the created summary instead of racing a second init.
-        let _create_gate = self.create_gate.lock().await;
-        let existing_summary = {
-            let (core, inputs) = self.summary_inputs();
-            core.created.then(|| self.summary_locked(&core, inputs))
-        };
-        if let Some(summary) = existing_summary {
-            // Idempotent re-create after a supervisor restart or respawn.
-            // A respawned worker's re-create re-binds the pane reporter
-            // (the session may carry a fresh client env on the payload)
-            // and re-reports: a supervisor restart must not leave the
-            // pane holding a stale pre-restart state.
-            self.rebind_herdr_reporter(payload);
-            return response_success(
+    /// Everything a created session starts after its summary exists: the pane
+    /// reporter, background warm-ups, schedule binding and the registration
+    /// notice.
+    async fn start_created_session(
+        &self,
+        payload: &Value,
+        summary: &crate::types::SessionSummary,
+    ) -> Result<(), Box<DaemonResponse>> {
+        // The built-in Herdr connector binds here, per session: the pane
+        // identity comes from the create payload's client env (the client
+        // that owns the pane sent it), never from this process's ambient
+        // environment — so sessions created in other panes report their
+        // own panes regardless of where the supervisor booted (the TS
+        // boot-context bug class, not reproduced). A live RLM child never
+        // reports: it shares the parent's pane, and a child's turn or quit
+        // must not flip or release it. The bind sits PAST the create's
+        // last fallible step, so a create that fails never publishes an
+        // idle claim for a session the supervisor then tears down (the
+        // failed create would otherwise leave the pane ghost-claimed —
+        // the force-kill path releases nothing).
+        self.rebind_herdr_reporter(payload);
+        // The engine renders this summary into the sender identity block
+        // of worker-to-worker agent messages.
+        if let Ok(summary_value) = serde_json::to_value(summary) {
+            self.engine.set_session_summary(summary_value);
+        }
+        // Deliberate divergence from TS's eager create build: the response stays
+        // model-independent; a build failure surfaces on the first demand seam.
+        if let Some(agent_engine) = &self.agent_engine {
+            let engine = std::sync::Arc::clone(agent_engine);
+            tokio::spawn(async move {
+                let Ok(model) = engine.resolve_model() else {
+                    return;
+                };
+                let _ = engine.ensure_core_session_async(&model).await;
+            });
+        }
+        // Bind the schedule catalog onto the session (artifact partition,
+        // job rebind, scheduler start) — TS `rebindCronJobsToState`.
+        if let Err(error) = self.bind_scheduled_jobs().await {
+            return Err(Box::new(response_failure(
                 None,
                 "create",
-                Some(serde_json::to_value(&summary).unwrap_or(Value::Null)),
-            );
+                &error.to_string(),
+                None,
+            )));
         }
+        // Recovery journal writes must not happen while holding the core
+        // lock: record_recovery locks the core to read the store.
+        let _ = self.record_recovery(true, "create");
+        let session_id = summary.session_id.clone();
+        if let Some(registration) = &self.registration {
+            registration.notify_session_created(session_id);
+        }
+        // Fire the same background `refreshAvailableModels` as TS session boot: the
+        // effect is the on-disk cache file; failures fall back to the cached or
+        // bundled catalog without touching the session.
+        let agent_dir = self.config.agent_dir.clone();
+        tokio::spawn(async move {
+            let auth = bh_core::auth::AuthStorage::create(&agent_dir);
+            let mut registry =
+                bh_core::models::ModelRegistry::create(auth, agent_dir.join("models.json"));
+            let _ = registry.refresh_available_models();
+        });
+        self.work_notify.notify_one();
+        // Warm the context-tree cache at session open, so an early `/context`
+        // answers from it instead of walking the artifact tree inline.
+        self.poke_context_tree_refresh();
+
+        self.wire_child_notifiers();
+        Ok(())
+    }
+
+    /// Route RLM child deletions and updates into the context-tree cache and
+    /// the session's event stream.
+    fn wire_child_notifiers(&self) {
+        // The delete boundary invalidates the cache's rows for the deleted child
+        // immediately (the background refresh would otherwise keep its last row).
+        if let Some(agent_engine) = &self.agent_engine {
+            if let Some(children) = &agent_engine.children {
+                let cache = std::sync::Arc::clone(&self.context_tree);
+                children.set_delete_notifier(std::sync::Arc::new(move |child_id| {
+                    cache.invalidate_child(child_id);
+                }));
+                let core = std::sync::Arc::clone(&self.core);
+                let events = self.events.clone();
+                children.set_child_update_sink(std::sync::Arc::new(move |mut child| {
+                    if let Some(parent_id) = core.lock().unwrap().rlm_child_id.clone() {
+                        child["parentId"] = json!(parent_id);
+                    }
+                    crate::worker::emit_worker_event_with(
+                        &core,
+                        &events,
+                        json!({ "type": "rlm_child_update", "child": child }),
+                    );
+                }));
+            }
+        }
+    }
+
+    /// Resolve the startup model scope and run the fresh arms' deferred
+    /// creation prefix against it; returns the scoped models in wire shape.
+    fn apply_startup_scope(
+        &self,
+        payload: &Value,
+        settings: &bh_core::settings::SettingsManager,
+        request: &CreateRequest<'_>,
+        store: &mut SessionFile,
+        opened_existing_session: bool,
+        fresh_prefix: FreshPrefixPlan,
+    ) -> Result<Vec<Value>, Box<DaemonResponse>> {
+        let is_continuing = opened_existing_session;
+        let mut name_persisted_by_fresh_arm = false;
+        // The `models` patterns (else settings `enabledModels`) resolve once into
+        // the scoped list, AFTER the store open.
+        let model_patterns = match payload.get("models").and_then(Value::as_array) {
+            Some(patterns) => patterns
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect::<Vec<String>>(),
+            None => settings.get_enabled_models().unwrap_or_default(),
+        };
+        let scoped_models = if model_patterns.is_empty() {
+            Vec::new()
+        } else {
+            let registry = crate::state_getters::worker_model_registry(&self.config.agent_dir);
+            let available: Vec<bh_types::ai::Model> =
+                registry.get_available().into_iter().cloned().collect();
+            bh_core::models::resolve_model_scope_from_models(&model_patterns, &available)
+        };
+        self.engine
+            .configure_startup_scope(scoped_models.clone(), model_patterns, is_continuing);
+        // The fresh arms' deferred creation prefix runs here, against the
+        // registered scope; the continuing arm wrote its own prefix above, so
+        // the scope never changes a continuing file's pinned model and thinking.
+        match fresh_prefix {
+            FreshPrefixPlan::None => {}
+            FreshPrefixPlan::InMemory => {
+                append_creation_prefix(
+                    store,
+                    self.engine.as_ref(),
+                    &self.config.agent_dir,
+                    &request.cwd,
+                    true,
+                );
+            }
+            FreshPrefixPlan::PathBacked { fold_name } => {
+                append_creation_prefix(
+                    store,
+                    self.engine.as_ref(),
+                    &self.config.agent_dir,
+                    &request.cwd,
+                    true,
+                );
+                let _ = store.append_session_state("active");
+                if fold_name {
+                    if let Some(name) = request.name.filter(|n| !n.trim().is_empty()) {
+                        store.append_session_info(name);
+                        name_persisted_by_fresh_arm = true;
+                    }
+                }
+                if let Err(error) = store.rewrite() {
+                    return Err(Box::new(response_failure(
+                        None,
+                        "create",
+                        &error.to_string(),
+                        None,
+                    )));
+                }
+            }
+        }
+        // The wire shape `set_scoped_models` stores (the connection state
+        // surface and the cycler's input): `{ model, thinkingLevel? }`.
+        let scoped_entries: Vec<Value> = scoped_models
+            .iter()
+            .map(|scoped| {
+                let mut entry = json!({ "model": scoped.model });
+                // The pattern's `:thinking` suffix; the wire name is the level the
+                // cycler and the state readers parse back.
+                if let Some(level) = scoped.thinking_level {
+                    entry["thinkingLevel"] = json!(level);
+                }
+                entry
+            })
+            .collect();
+
+        if !name_persisted_by_fresh_arm {
+            if let Some(name) = request.name.filter(|n| !n.trim().is_empty()) {
+                if let Err(error) =
+                    store.persist_entry("session_info", json!({ "name": name.trim() }))
+                {
+                    return Err(Box::new(response_failure(
+                        None,
+                        "create",
+                        &error.to_string(),
+                        None,
+                    )));
+                }
+            }
+        }
+
+        Ok(scoped_entries)
+    }
+
+    /// Open the session file (reopen, fresh path-backed, in-memory or fresh
+    /// under the session directory) and take its lease.
+    async fn open_session_store(
+        &self,
+        request: &CreateRequest<'_>,
+    ) -> Result<OpenedStore, Box<DaemonResponse>> {
+        // Set by the continuing arm when it OPENED an existing session file:
+        // `is_continuing` reads this arm fact, never an existence check.
+        let mut opened_existing_session = false;
+        let mut restored_tier: Option<Option<bh_types::ai::ServiceTier>> = None;
+        // The fresh arms defer their creation prefix to after the startup scope
+        // registers, so a fresh `--models` session persists the scoped startup pick.
+        let mut fresh_prefix = FreshPrefixPlan::None;
+        let store = match (&request.session_path, request.no_session) {
+            (Some(path), false) if path.exists() => {
+                let loaded = {
+                    let path = path.clone();
+                    let agent_dir = self.config.agent_dir.clone();
+                    tokio::task::spawn_blocking(move || {
+                        let lease = crate::lease::acquire_runtime_session_lease(&path, &agent_dir)?;
+                        bh_core::session::manager::repair_jsonl_damage(&path);
+                        let mut store = SessionFile::open_windowed(&path)?;
+                        store.lease = Some(Arc::new(lease));
+                        Ok(store)
+                    })
+                    .await
+                    .map_err(anyhow::Error::from)
+                    .and_then(|result| result)
+                };
+                match loaded {
+                    Ok(mut opened) => {
+                        opened_existing_session = true;
+                        if opened.skipped_lines > 0 {
+                            // The rows stay on disk (the append-only
+                            // reopen): the skip count is the damage
+                            // report the torn-tail repair can act on — a
+                            // silent skip is how a torn session degraded
+                            // unnoticed (the operator's 2026-10-08
+                            // report).
+                            eprintln!(
+                                "bh-daemon: session {} skipped {} unparsable row(s) on open; they stay on disk",
+                                path.display(),
+                                opened.skipped_lines
+                            );
+                        }
+                        // The session-model restore records its decision only for a path
+                        // this worker opened — a failed open never leaks the binding into a
+                        // later create.
+                        self.engine.set_session_file(path.clone());
+                        // One fold serves all consumers: the model restore takes its saved
+                        // context off the store this create just opened.
+                        let restored = opened.restored_settings();
+                        restored_tier = opened.has_service_tier().then_some(restored.service_tier);
+                        let has_thinking_level = opened.has_thinking_level();
+                        let saved = crate::agent_engine::saved_session_context_from_parts(
+                            &restored,
+                            has_thinking_level,
+                        );
+                        if !request.flagged_model {
+                            self.engine
+                                .restore_session_model(path, Some(saved.clone()))
+                                .await;
+                        }
+                        // The saved thinking level restores here when the create carries no
+                        // explicit flag; the saved MODEL restores through the engine's
+                        // session-model restore.
+                        self.engine.configure_model(EngineModelSelection {
+                            provider: None,
+                            model: None,
+                            api_key: None,
+                            thinking: request.requested_thinking.or(saved.thinking),
+                        });
+                        let append_start = opened.entries.len();
+                        append_creation_prefix(
+                            &mut opened,
+                            self.engine.as_ref(),
+                            &self.config.agent_dir,
+                            &request.cwd,
+                            false,
+                        );
+                        let _ = opened.append_session_state("active");
+                        // A reopen is APPEND-ONLY (the operator's 2026-10-08
+                        // report: a reopened session showed none of the old
+                        // messages): the full reader skips malformed rows in
+                        // memory, and the legacy full-file rewrite this
+                        // arm carried DELETED them from disk — a gap early
+                        // in the parent chain took the whole transcript
+                        // with it. Only the rows this open appended
+                        // persist; the file keeps every original byte for
+                        // the torn-tail repair to see.
+                        let persisted = opened.persist_appended(append_start);
+                        if let Err(error) = persisted {
+                            return Err(Box::new(response_failure(
+                                None,
+                                "create",
+                                &error.to_string(),
+                                None,
+                            )));
+                        }
+                        // Prime the usage fold on the file's final identity,
+                        // off the runtime and before the core lock:
+                        // summaries under the lock fold only the appended
+                        // tail.
+                        let primed = path.clone();
+                        let _ = tokio::task::spawn_blocking(move || {
+                            crate::session_store::read_session_info(&primed)
+                        })
+                        .await;
+                        opened
+                    }
+                    Err(error) => {
+                        return Err(Box::new(crate::hold_refusal::create_failure_response(
+                            &error,
+                        )))
+                    }
+                }
+            }
+            (Some(path), false) => {
+                let mut created = SessionFile::create(
+                    &request.cwd,
+                    request.parent_session_path.as_deref(),
+                    request.rlm_depth.unwrap_or(0),
+                );
+                created.set_path(path.clone());
+                match acquire_session_lease(path.clone(), self.config.agent_dir.clone()).await {
+                    Ok(lease) => created.lease = Some(Arc::new(lease)),
+                    Err(error) => {
+                        return Err(Box::new(crate::hold_refusal::create_failure_response(
+                            &error,
+                        )))
+                    }
+                }
+                if let Err(error) = created.rewrite() {
+                    return Err(Box::new(response_failure(
+                        None,
+                        "create",
+                        &error.to_string(),
+                        None,
+                    )));
+                }
+                fresh_prefix = FreshPrefixPlan::PathBacked { fold_name: false };
+                created
+            }
+            // In-memory session: no file, like the TS `noSession` create.
+            (None, true) => {
+                let created = SessionFile::create(
+                    &request.cwd,
+                    request.parent_session_path.as_deref(),
+                    request.rlm_depth.unwrap_or(0),
+                );
+                fresh_prefix = FreshPrefixPlan::InMemory;
+                created
+            }
+            (None, false) => {
+                let mut created = SessionFile::create(
+                    &request.cwd,
+                    request.parent_session_path.as_deref(),
+                    request.rlm_depth.unwrap_or(0),
+                );
+                let path = request
+                    .session_dir
+                    .join(session_file_name(created.session_id()));
+                created.set_path(path.clone());
+                match acquire_session_lease(path.clone(), self.config.agent_dir.clone()).await {
+                    Ok(lease) => created.lease = Some(Arc::new(lease)),
+                    Err(error) => {
+                        return Err(Box::new(crate::hold_refusal::create_failure_response(
+                            &error,
+                        )))
+                    }
+                }
+                // One durable write instead of three: the prefix, the `active` state,
+                // and the session name land in a single rewrite; the create stays
+                // pathless until it succeeds, so no reader reads the file mid-create.
+                fresh_prefix = FreshPrefixPlan::PathBacked { fold_name: true };
+                created
+            }
+            (Some(_), true) => {
+                return Err(Box::new(response_failure(
+                    None,
+                    "create",
+                    "Session cannot be both no-session and session-pathed",
+                    None,
+                )));
+            }
+        };
+        Ok(OpenedStore {
+            store,
+            opened_existing_session,
+            restored_tier,
+            fresh_prefix,
+        })
+    }
+
+    /// Validate the create payload and apply its engine-level configuration
+    /// (model selection, session resources) in payload order.
+    async fn prepare_create_request<'a>(
+        &self,
+        payload: &'a Value,
+    ) -> Result<CreateRequest<'a>, Box<DaemonResponse>> {
         let session_path = match payload.get("sessionPath").and_then(Value::as_str) {
             Some(path) => match paths::expand_tilde(path) {
                 Ok(expanded) => Some(expanded),
-                Err(error) => return response_failure(None, "create", &error.to_string(), None),
+                Err(error) => {
+                    return Err(Box::new(response_failure(
+                        None,
+                        "create",
+                        &error.to_string(),
+                        None,
+                    )))
+                }
             },
             None => None,
         };
@@ -58,24 +449,24 @@ impl Worker {
                     // The wire contract takes validated levels only: reject
                     // the create loudly instead of silently dropping it.
                     None => {
-                        return response_failure(
+                        return Err(Box::new(response_failure(
                             None,
                             "create",
                             &format!(
                                 "Invalid thinking level \"{level}\". Valid values: off, minimal, low, medium, high, xhigh, max"
                             ),
                             None,
-                        );
+                        )));
                     }
                 }
             }
             Some(_) => {
-                return response_failure(
+                return Err(Box::new(response_failure(
                     None,
                     "create",
                     "Invalid thinking level: expected a string",
                     None,
-                );
+                )));
             }
         };
         self.engine.configure_create_model(EngineModelSelection {
@@ -98,12 +489,12 @@ impl Worker {
         let resources = match CreateSessionResources::deserialize(payload) {
             Ok(resources) => resources,
             Err(error) => {
-                return response_failure(
+                return Err(Box::new(response_failure(
                     None,
                     "create",
                     &format!("Invalid create config: {error}"),
                     None,
-                );
+                )));
             }
         };
         if let Some(agent_engine) = &self.agent_engine {
@@ -124,18 +515,32 @@ impl Worker {
         let session_dir = match payload.get("sessionDir").and_then(Value::as_str) {
             Some(dir) => match paths::expand_tilde(dir) {
                 Ok(expanded) => expanded,
-                Err(error) => return response_failure(None, "create", &error.to_string(), None),
+                Err(error) => {
+                    return Err(Box::new(response_failure(
+                        None,
+                        "create",
+                        &error.to_string(),
+                        None,
+                    )))
+                }
             },
             None => match paths::sessions_dir(&self.config.agent_dir) {
                 Ok(dir) => dir,
-                Err(error) => return response_failure(None, "create", &error.to_string(), None),
+                Err(error) => {
+                    return Err(Box::new(response_failure(
+                        None,
+                        "create",
+                        &error.to_string(),
+                        None,
+                    )))
+                }
             },
         };
         // RLM recursion identity (children of an RLM parent run at depth+1):
         // the durable create replays these so a respawned child keeps them.
         let (rlm_depth, rlm_max_depth) = match create_payload_rlm_depth(payload) {
             Ok(identity) => identity,
-            Err(error) => return response_failure(None, "create", &error, None),
+            Err(error) => return Err(Box::new(response_failure(None, "create", &error, None))),
         };
         let parent_session_path = payload
             .get("parentSessionPath")
@@ -192,258 +597,95 @@ impl Worker {
             .get("childScript")
             .and_then(Value::as_str)
             .map(str::to_string);
+        Ok(CreateRequest {
+            session_path,
+            no_session,
+            name,
+            flagged_model,
+            requested_thinking,
+            cwd,
+            session_dir,
+            rlm_depth,
+            rlm_max_depth,
+            parent_session_path,
+            rlm_child_id,
+            parent_active_session_id,
+            parent_session_id,
+            semantic_spawn,
+            factory_child,
+            thinking,
+            child_script,
+        })
+    }
 
-        // Set by the fresh-path arm when the name landed in its single rewrite:
-        // the shared name persist must not append a second `session_info` line.
-        let mut name_persisted_by_fresh_arm = false;
-        // Set by the continuing arm when it OPENED an existing session file:
-        // `is_continuing` reads this arm fact, never an existence check.
-        let mut opened_existing_session = false;
-        let mut restored_tier: Option<Option<bh_types::ai::ServiceTier>> = None;
-        // The fresh arms defer their creation prefix to after the startup scope
-        // registers, so a fresh `--models` session persists the scoped startup pick.
-        let mut fresh_prefix = FreshPrefixPlan::None;
-        let settings = bh_core::settings::SettingsManager::create(
-            std::path::Path::new(&cwd),
-            &self.config.agent_dir,
-        );
-        let mut store = match (&session_path, no_session) {
-            (Some(path), false) if path.exists() => {
-                let loaded = {
-                    let path = path.clone();
-                    let agent_dir = self.config.agent_dir.clone();
-                    tokio::task::spawn_blocking(move || {
-                        let lease = crate::lease::acquire_runtime_session_lease(&path, &agent_dir)?;
-                        bh_core::session::manager::repair_jsonl_damage(&path);
-                        let mut store = SessionFile::open_windowed(&path)?;
-                        store.lease = Some(Arc::new(lease));
-                        Ok(store)
-                    })
-                    .await
-                    .map_err(anyhow::Error::from)
-                    .and_then(|result| result)
-                };
-                match loaded {
-                    Ok(mut opened) => {
-                        opened_existing_session = true;
-                        if opened.skipped_lines > 0 {
-                            // The rows stay on disk (the append-only
-                            // reopen): the skip count is the damage
-                            // report the torn-tail repair can act on — a
-                            // silent skip is how a torn session degraded
-                            // unnoticed (the operator's 2026-10-08
-                            // report).
-                            eprintln!(
-                                "bh-daemon: session {} skipped {} unparsable row(s) on open; they stay on disk",
-                                path.display(),
-                                opened.skipped_lines
-                            );
-                        }
-                        // The session-model restore records its decision only for a path
-                        // this worker opened — a failed open never leaks the binding into a
-                        // later create.
-                        self.engine.set_session_file(path.clone());
-                        // One fold serves all consumers: the model restore takes its saved
-                        // context off the store this create just opened.
-                        let restored = opened.restored_settings();
-                        restored_tier = opened.has_service_tier().then_some(restored.service_tier);
-                        let has_thinking_level = opened.has_thinking_level();
-                        let saved = crate::agent_engine::saved_session_context_from_parts(
-                            &restored,
-                            has_thinking_level,
-                        );
-                        if !flagged_model {
-                            self.engine
-                                .restore_session_model(path, Some(saved.clone()))
-                                .await;
-                        }
-                        // The saved thinking level restores here when the create carries no
-                        // explicit flag; the saved MODEL restores through the engine's
-                        // session-model restore.
-                        self.engine.configure_model(EngineModelSelection {
-                            provider: None,
-                            model: None,
-                            api_key: None,
-                            thinking: requested_thinking.or(saved.thinking),
-                        });
-                        let append_start = opened.entries.len();
-                        append_creation_prefix(
-                            &mut opened,
-                            self.engine.as_ref(),
-                            &self.config.agent_dir,
-                            &cwd,
-                            false,
-                        );
-                        let _ = opened.append_session_state("active");
-                        // A reopen is APPEND-ONLY (the operator's 2026-10-08
-                        // report: a reopened session showed none of the old
-                        // messages): the full reader skips malformed rows in
-                        // memory, and the legacy full-file rewrite this
-                        // arm carried DELETED them from disk — a gap early
-                        // in the parent chain took the whole transcript
-                        // with it. Only the rows this open appended
-                        // persist; the file keeps every original byte for
-                        // the torn-tail repair to see.
-                        let persisted = opened.persist_appended(append_start);
-                        if let Err(error) = persisted {
-                            return response_failure(None, "create", &error.to_string(), None);
-                        }
-                        // Prime the usage fold on the file's final identity,
-                        // off the runtime and before the core lock:
-                        // summaries under the lock fold only the appended
-                        // tail.
-                        let primed = path.clone();
-                        let _ = tokio::task::spawn_blocking(move || {
-                            crate::session_store::read_session_info(&primed)
-                        })
-                        .await;
-                        opened
-                    }
-                    Err(error) => return crate::hold_refusal::create_failure_response(&error),
-                }
-            }
-            (Some(path), false) => {
-                let mut created = SessionFile::create(
-                    &cwd,
-                    parent_session_path.as_deref(),
-                    rlm_depth.unwrap_or(0),
-                );
-                created.set_path(path.clone());
-                match acquire_session_lease(path.clone(), self.config.agent_dir.clone()).await {
-                    Ok(lease) => created.lease = Some(Arc::new(lease)),
-                    Err(error) => return crate::hold_refusal::create_failure_response(&error),
-                }
-                if let Err(error) = created.rewrite() {
-                    return response_failure(None, "create", &error.to_string(), None);
-                }
-                fresh_prefix = FreshPrefixPlan::PathBacked { fold_name: false };
-                created
-            }
-            // In-memory session: no file, like the TS `noSession` create.
-            (None, true) => {
-                let created = SessionFile::create(
-                    &cwd,
-                    parent_session_path.as_deref(),
-                    rlm_depth.unwrap_or(0),
-                );
-                fresh_prefix = FreshPrefixPlan::InMemory;
-                created
-            }
-            (None, false) => {
-                let mut created = SessionFile::create(
-                    &cwd,
-                    parent_session_path.as_deref(),
-                    rlm_depth.unwrap_or(0),
-                );
-                let path = session_dir.join(session_file_name(created.session_id()));
-                created.set_path(path.clone());
-                match acquire_session_lease(path.clone(), self.config.agent_dir.clone()).await {
-                    Ok(lease) => created.lease = Some(Arc::new(lease)),
-                    Err(error) => return crate::hold_refusal::create_failure_response(&error),
-                }
-                // One durable write instead of three: the prefix, the `active` state,
-                // and the session name land in a single rewrite; the create stays
-                // pathless until it succeeds, so no reader reads the file mid-create.
-                fresh_prefix = FreshPrefixPlan::PathBacked { fold_name: true };
-                created
-            }
-            (Some(_), true) => {
-                return response_failure(
-                    None,
-                    "create",
-                    "Session cannot be both no-session and session-pathed",
-                    None,
-                );
-            }
+    pub(super) async fn handle_create(&self, payload: &Value) -> DaemonResponse {
+        // One create in flight at a time: a concurrent create joins this open and
+        // answers with the created summary instead of racing a second init.
+        let _create_gate = self.create_gate.lock().await;
+        let existing_summary = {
+            let (core, inputs) = self.summary_inputs();
+            core.created.then(|| self.summary_locked(&core, inputs))
+        };
+        if let Some(summary) = existing_summary {
+            // Idempotent re-create after a supervisor restart or respawn.
+            // A respawned worker's re-create re-binds the pane reporter
+            // (the session may carry a fresh client env on the payload)
+            // and re-reports: a supervisor restart must not leave the
+            // pane holding a stale pre-restart state.
+            self.rebind_herdr_reporter(payload);
+            return response_success(
+                None,
+                "create",
+                Some(serde_json::to_value(&summary).unwrap_or(Value::Null)),
+            );
+        }
+        let request = match self.prepare_create_request(payload).await {
+            Ok(request) => request,
+            Err(response) => return *response,
+        };
+        let OpenedStore {
+            mut store,
+            opened_existing_session,
+            restored_tier,
+            fresh_prefix,
+        } = match self.open_session_store(&request).await {
+            Ok(opened) => opened,
+            Err(response) => return *response,
         };
         // The worker owns the session file; the engine reads it for the
         // system prompt's conversation-log path and the local harness dir.
         if !store.path.as_os_str().is_empty() {
             self.engine.set_session_file(store.path.clone());
         }
-
-        // The `models` patterns (else settings `enabledModels`) resolve once into
-        // the scoped list, AFTER the store open.
-        let model_patterns = match payload.get("models").and_then(Value::as_array) {
-            Some(patterns) => patterns
-                .iter()
-                .filter_map(Value::as_str)
-                .map(str::to_string)
-                .collect::<Vec<String>>(),
-            None => settings.get_enabled_models().unwrap_or_default(),
-        };
-        let is_continuing = opened_existing_session;
-        let scoped_models = if model_patterns.is_empty() {
-            Vec::new()
-        } else {
-            let registry = crate::state_getters::worker_model_registry(&self.config.agent_dir);
-            let available: Vec<bh_types::ai::Model> =
-                registry.get_available().into_iter().cloned().collect();
-            bh_core::models::resolve_model_scope_from_models(&model_patterns, &available)
-        };
-        self.engine.configure_startup_scope(
-            scoped_models.clone(),
-            model_patterns.clone(),
-            is_continuing,
+        let settings = bh_core::settings::SettingsManager::create(
+            std::path::Path::new(&request.cwd),
+            &self.config.agent_dir,
         );
-        // The fresh arms' deferred creation prefix runs here, against the
-        // registered scope; the continuing arm wrote its own prefix above, so
-        // the scope never changes a continuing file's pinned model and thinking.
-        match fresh_prefix {
-            FreshPrefixPlan::None => {}
-            FreshPrefixPlan::InMemory => {
-                append_creation_prefix(
-                    &mut store,
-                    self.engine.as_ref(),
-                    &self.config.agent_dir,
-                    &cwd,
-                    true,
-                );
-            }
-            FreshPrefixPlan::PathBacked { fold_name } => {
-                append_creation_prefix(
-                    &mut store,
-                    self.engine.as_ref(),
-                    &self.config.agent_dir,
-                    &cwd,
-                    true,
-                );
-                let _ = store.append_session_state("active");
-                if fold_name {
-                    if let Some(name) = name.filter(|n| !n.trim().is_empty()) {
-                        store.append_session_info(name);
-                        name_persisted_by_fresh_arm = true;
-                    }
-                }
-                if let Err(error) = store.rewrite() {
-                    return response_failure(None, "create", &error.to_string(), None);
-                }
-            }
-        }
-        // The wire shape `set_scoped_models` stores (the connection state
-        // surface and the cycler's input): `{ model, thinkingLevel? }`.
-        let scoped_entries: Vec<Value> = scoped_models
-            .iter()
-            .map(|scoped| {
-                let mut entry = json!({ "model": scoped.model });
-                // The pattern's `:thinking` suffix; the wire name is the level the
-                // cycler and the state readers parse back.
-                if let Some(level) = scoped.thinking_level {
-                    entry["thinkingLevel"] = json!(level);
-                }
-                entry
-            })
-            .collect();
+        let scoped_entries = match self.apply_startup_scope(
+            payload,
+            &settings,
+            &request,
+            &mut store,
+            opened_existing_session,
+            fresh_prefix,
+        ) {
+            Ok(entries) => entries,
+            Err(response) => return *response,
+        };
+        let CreateRequest {
+            cwd,
+            rlm_depth,
+            rlm_max_depth,
+            rlm_child_id,
+            parent_active_session_id,
+            parent_session_id,
+            semantic_spawn,
+            factory_child,
+            thinking,
+            child_script,
+            ..
+        } = request;
 
-        if !name_persisted_by_fresh_arm {
-            if let Some(name) = name.filter(|n| !n.trim().is_empty()) {
-                if let Err(error) =
-                    store.persist_entry("session_info", json!({ "name": name.trim() }))
-                {
-                    return response_failure(None, "create", &error.to_string(), None);
-                }
-            }
-        }
         // Restore the persisted queue snapshot (crash/respawn recovery) from
         // the worker recovery journal.
         let (steering, follow_up, restored_suspended) = {
@@ -455,7 +697,7 @@ impl Worker {
         };
         // The session's settings-seeded switches: a restarted session re-seeds
         // its auto-compaction flag from the persisted `compaction.enabled`.
-        let (service_tier, steering_mode, follow_up_mode, auto_compaction_enabled) = {
+        let (service_tier, steering_mode, follow_up_mode) = {
             let queue_mode = |mode: bh_core::settings::QueueModeSetting| -> String {
                 match mode {
                     bh_core::settings::QueueModeSetting::All => "all".to_string(),
@@ -466,8 +708,6 @@ impl Worker {
                 settings.get_default_service_tier(),
                 queue_mode(settings.get_steering_mode()),
                 queue_mode(settings.get_follow_up_mode()),
-                // Automatic compaction starts on; a compaction policy plugin can still disable it.
-                true,
             )
         };
         // The ACTIVE tier clamps to the model's support; the stored preference
@@ -501,22 +741,10 @@ impl Worker {
             core.tool_use_count = store.tool_call_count();
             core.restore_compaction_clock(compaction_active_ms, compaction_epoch);
             core.store = Some(store);
-            if let Some(disclosure) = &interrupted_compaction {
-                if let Some(store) = core.store.as_mut() {
-                    let already_disclosed = store.entries().iter().any(|entry| {
-                        entry.type_ == "custom_message" && entry.fields == disclosure.row
-                    });
-                    if !already_disclosed
-                        && store
-                            .persist_entry_at(
-                                "custom_message",
-                                disclosure.row.clone(),
-                                &disclosure.declared_at,
-                            )
-                            .is_err()
-                    {
-                        interrupted_compaction_persisted = false;
-                    }
+            if let Some(store) = core.store.as_mut() {
+                if let Some(disclosure) = &interrupted_compaction {
+                    interrupted_compaction_persisted &=
+                        disclose_interrupted_compaction(store, disclosure);
                 }
             }
             core.created = true;
@@ -528,7 +756,8 @@ impl Worker {
             if let Some(agent_engine) = &self.agent_engine {
                 agent_engine.clear_session_closed();
             }
-            core.auto_compaction_enabled = auto_compaction_enabled;
+            // Automatic compaction starts on; a compaction policy plugin can still disable it.
+            core.auto_compaction_enabled = true;
             core.service_tier = configured_tier;
             core.active_service_tier = clamped_tier;
             core.steering_mode.clone_from(&steering_mode);
@@ -588,82 +817,8 @@ impl Worker {
         if opened_existing_session {
             self.reseed_rlm_children().await;
         }
-        // The built-in Herdr connector binds here, per session: the pane
-        // identity comes from the create payload's client env (the client
-        // that owns the pane sent it), never from this process's ambient
-        // environment — so sessions created in other panes report their
-        // own panes regardless of where the supervisor booted (the TS
-        // boot-context bug class, not reproduced). A live RLM child never
-        // reports: it shares the parent's pane, and a child's turn or quit
-        // must not flip or release it. The bind sits PAST the create's
-        // last fallible step, so a create that fails never publishes an
-        // idle claim for a session the supervisor then tears down (the
-        // failed create would otherwise leave the pane ghost-claimed —
-        // the force-kill path releases nothing).
-        self.rebind_herdr_reporter(payload);
-        // The engine renders this summary into the sender identity block
-        // of worker-to-worker agent messages.
-        if let Ok(summary_value) = serde_json::to_value(&summary) {
-            self.engine.set_session_summary(summary_value);
-        }
-        // Deliberate divergence from TS's eager create build: the response stays
-        // model-independent; a build failure surfaces on the first demand seam.
-        if let Some(agent_engine) = &self.agent_engine {
-            let engine = std::sync::Arc::clone(agent_engine);
-            tokio::spawn(async move {
-                let Ok(model) = engine.resolve_model() else {
-                    return;
-                };
-                let _ = engine.ensure_core_session_async(&model).await;
-            });
-        }
-        // Bind the schedule catalog onto the session (artifact partition,
-        // job rebind, scheduler start) — TS `rebindCronJobsToState`.
-        if let Err(error) = self.bind_scheduled_jobs().await {
-            return response_failure(None, "create", &error.to_string(), None);
-        }
-        // Recovery journal writes must not happen while holding the core
-        // lock: record_recovery locks the core to read the store.
-        let _ = self.record_recovery(true, "create");
-        let session_id = summary.session_id.clone();
-        if let Some(registration) = &self.registration {
-            registration.notify_session_created(session_id);
-        }
-        // Fire the same background `refreshAvailableModels` as TS session boot: the
-        // effect is the on-disk cache file; failures fall back to the cached or
-        // bundled catalog without touching the session.
-        let agent_dir = self.config.agent_dir.clone();
-        tokio::spawn(async move {
-            let auth = bh_core::auth::AuthStorage::create(&agent_dir);
-            let mut registry =
-                bh_core::models::ModelRegistry::create(auth, agent_dir.join("models.json"));
-            let _ = registry.refresh_available_models();
-        });
-        self.work_notify.notify_one();
-        // Warm the context-tree cache at session open, so an early `/context`
-        // answers from it instead of walking the artifact tree inline.
-        self.poke_context_tree_refresh();
-        // The delete boundary invalidates the cache's rows for the deleted child
-        // immediately (the background refresh would otherwise keep its last row).
-        if let Some(agent_engine) = &self.agent_engine {
-            if let Some(children) = &agent_engine.children {
-                let cache = std::sync::Arc::clone(&self.context_tree);
-                children.set_delete_notifier(std::sync::Arc::new(move |child_id| {
-                    cache.invalidate_child(child_id);
-                }));
-                let core = std::sync::Arc::clone(&self.core);
-                let events = self.events.clone();
-                children.set_child_update_sink(std::sync::Arc::new(move |mut child| {
-                    if let Some(parent_id) = core.lock().unwrap().rlm_child_id.clone() {
-                        child["parentId"] = json!(parent_id);
-                    }
-                    crate::worker::emit_worker_event_with(
-                        &core,
-                        &events,
-                        json!({ "type": "rlm_child_update", "child": child }),
-                    );
-                }));
-            }
+        if let Err(response) = self.start_created_session(payload, &summary).await {
+            return *response;
         }
         let mut data = serde_json::to_value(&summary).unwrap_or(Value::Null);
         if interrupted_compaction_requested {
@@ -779,9 +934,41 @@ fn create_payload_rlm_depth(payload: &Value) -> Result<(Option<u32>, Option<u32>
     Ok((depth, max_depth))
 }
 
+/// The create payload, validated, with the engine's model and resources already configured.
+struct CreateRequest<'a> {
+    session_path: Option<std::path::PathBuf>,
+    no_session: bool,
+    name: Option<&'a str>,
+    flagged_model: bool,
+    requested_thinking: Option<bh_types::ai::ModelThinkingLevel>,
+    cwd: String,
+    session_dir: std::path::PathBuf,
+    rlm_depth: Option<u32>,
+    rlm_max_depth: Option<u32>,
+    parent_session_path: Option<String>,
+    rlm_child_id: Option<String>,
+    parent_active_session_id: Option<String>,
+    parent_session_id: Option<String>,
+    semantic_spawn: Option<crate::engine::SemanticSpawnOrigin>,
+    factory_child: bool,
+    thinking: Option<String>,
+    child_script: Option<String>,
+}
+
+/// A session file opened for a create, with the facts the create's later phases key on.
+struct OpenedStore {
+    store: SessionFile,
+    opened_existing_session: bool,
+    /// `None`: the file stores no tier preference; `Some(None)`: it stores "no tier".
+    #[allow(clippy::option_option)]
+    restored_tier: Option<Option<bh_types::ai::ServiceTier>>,
+    fresh_prefix: FreshPrefixPlan,
+}
+
 /// Creation prefix for a daemon-hosted session file: fresh files record all three changes;
 /// a reopened session records them only when no earlier entry did. Which fresh create
 /// arm still owes its creation prefix (the prefix runs after the startup scope registers).
+#[derive(Clone, Copy)]
 enum FreshPrefixPlan {
     /// Nothing pending: the continuing arm wrote its own prefix before
     /// the scope.
@@ -838,4 +1025,24 @@ async fn acquire_session_lease(
         crate::lease::acquire_runtime_session_lease(&path, &agent_dir)
     })
     .await?
+}
+
+/// Persist the abort supervision's disclosure row unless the transcript already
+/// carries it; `false` when the write failed.
+fn disclose_interrupted_compaction(
+    store: &mut SessionFile,
+    disclosure: &crate::compaction::InterruptedCompactionDisclosure,
+) -> bool {
+    let already_disclosed = store
+        .entries()
+        .iter()
+        .any(|entry| entry.type_ == "custom_message" && entry.fields == disclosure.row);
+    already_disclosed
+        || store
+            .persist_entry_at(
+                "custom_message",
+                disclosure.row.clone(),
+                &disclosure.declared_at,
+            )
+            .is_ok()
 }
