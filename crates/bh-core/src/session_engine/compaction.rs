@@ -72,22 +72,7 @@ pub fn get_last_assistant_usage(entries: &[FileEntry]) -> Option<bh_types::ai::U
 pub fn estimate_tokens(message: &AgentMessage) -> u64 {
     let chars = |text: &str| text.chars().count() as u64;
     match message {
-        AgentMessage::User(user) => match &user.content {
-            bh_types::ai::UserContent::Text(text) => div4(chars(text)),
-            bh_types::ai::UserContent::Blocks(blocks) => div4(
-                blocks
-                    .iter()
-                    .map(|block| match block {
-                        bh_types::ai::UserContentBlock::Text(text) => chars(&text.text),
-                        bh_types::ai::UserContentBlock::Image(_) => 4_800,
-                        bh_types::ai::UserContentBlock::Video(_) => {
-                            bh_types::ai::VIDEO_ESTIMATED_TOKENS * 4
-                        }
-                        bh_types::ai::UserContentBlock::Raw(_) => 0,
-                    })
-                    .sum(),
-            ),
-        },
+        AgentMessage::User(user) => div4(user_content_chars(&user.content)),
         AgentMessage::Assistant(assistant) => {
             let mut total = 0u64;
             for block in &assistant.content {
@@ -105,43 +90,34 @@ pub fn estimate_tokens(message: &AgentMessage) -> u64 {
             }
             div4(total)
         }
-        AgentMessage::Custom(custom) => match &custom.content {
-            bh_types::ai::UserContent::Text(text) => div4(chars(text)),
-            bh_types::ai::UserContent::Blocks(blocks) => div4(
-                blocks
-                    .iter()
-                    .map(|block| match block {
-                        bh_types::ai::UserContentBlock::Text(text) => chars(&text.text),
-                        bh_types::ai::UserContentBlock::Image(_) => 4_800, // ~1200 tokens
-                        bh_types::ai::UserContentBlock::Video(_) => {
-                            bh_types::ai::VIDEO_ESTIMATED_TOKENS * 4
-                        }
-                        // Un-modeled blocks have no modeled size; TS sizes
-                        // only typed blocks, so estimate zero.
-                        bh_types::ai::UserContentBlock::Raw(_) => 0,
-                    })
-                    .sum(),
-            ),
-        },
-        AgentMessage::ToolResult(result) => div4(
-            result
-                .content
-                .iter()
-                .map(|block| match block {
-                    bh_types::ai::UserContentBlock::Text(text) => chars(&text.text),
-                    bh_types::ai::UserContentBlock::Image(_) => 4_800,
-                    bh_types::ai::UserContentBlock::Video(_) => {
-                        bh_types::ai::VIDEO_ESTIMATED_TOKENS * 4
-                    }
-                    bh_types::ai::UserContentBlock::Raw(_) => 0,
-                })
-                .sum(),
-        ),
+        AgentMessage::Custom(custom) => div4(user_content_chars(&custom.content)),
+        AgentMessage::ToolResult(result) => div4(blocks_chars(&result.content)),
         AgentMessage::BashExecution(bash) => div4(chars(&bash.command) + chars(&bash.output)),
         AgentMessage::BranchSummary(summary) => div4(chars(&summary.summary)),
         AgentMessage::CompactionSummary(summary) => div4(chars(&summary.summary)),
     }
-    .saturating_add(0) // keep type u64
+}
+
+fn user_content_chars(content: &bh_types::ai::UserContent) -> u64 {
+    match content {
+        bh_types::ai::UserContent::Text(text) => text.chars().count() as u64,
+        bh_types::ai::UserContent::Blocks(blocks) => blocks_chars(blocks),
+    }
+}
+
+/// Character-equivalents of user-side blocks: text by length, media at the
+/// fixed allowances. Un-modeled blocks have no modeled size (TS sizes only
+/// typed blocks), so they count zero.
+fn blocks_chars(blocks: &[bh_types::ai::UserContentBlock]) -> u64 {
+    blocks
+        .iter()
+        .map(|block| match block {
+            bh_types::ai::UserContentBlock::Text(text) => text.text.chars().count() as u64,
+            bh_types::ai::UserContentBlock::Image(_) => 4_800,
+            bh_types::ai::UserContentBlock::Video(_) => bh_types::ai::VIDEO_ESTIMATED_TOKENS * 4,
+            bh_types::ai::UserContentBlock::Raw(_) => 0,
+        })
+        .sum()
 }
 
 fn div4(chars: u64) -> u64 {
