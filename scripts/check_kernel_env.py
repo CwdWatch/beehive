@@ -19,7 +19,7 @@ import tempfile
 import threading
 
 from check_restore_notice import texts, Server
-from lifecycle_lib import digest, stop
+from lifecycle_lib import digest, process_identity, stop
 from check_agent_bounce import Client as BounceClient
 
 MARKER = 'KERNEL_ENV_PARITY='
@@ -106,12 +106,6 @@ def owned_kernel(pid, owner, fixture, identity=None):
         return current
     except (OSError, ValueError, UnicodeError):
         return None
-
-
-def process_identity(pid):
-    stat = Path('/proc/%d/stat' % pid).read_text()
-    fields = stat[stat.rfind(')') + 2:].split()
-    return 'proc:' + fields[19], fields[0]
 
 
 def worker_descriptor(agent, active, socket_path, deadline=None, previous=None):

@@ -459,6 +459,47 @@ class Terminal:
 TAG = 'PA_GOAL_FIXTURE_ID'
 
 
+def owned_processes(root):
+    expected = {('BEEHIVE_CODING_AGENT_DIR=' + str(root / 'agent')).encode()}
+    found = {}
+    for path in Path('/proc').iterdir():
+        if not path.name.isdigit():
+            continue
+        try:
+            environment = set((path / 'environ').read_bytes().split(b'\0'))
+            if expected.isdisjoint(environment):
+                continue
+            start = (path / 'stat').read_text().rsplit(')', 1)[1].split()[19]
+            found[int(path.name)] = start
+        except (OSError, IndexError):
+            continue
+    return found
+
+
+def confirm_cleanup(root, observed):
+    deadline = time.monotonic() + 10
+    remaining = owned_processes(root)
+    while remaining and time.monotonic() < deadline:
+        threading.Event().wait(0.025)
+        remaining = owned_processes(root)
+    observed['remaining_owned_processes'] = remaining
+    # Failure stays red, even when fixture-owned fallback cleanup succeeds.
+    if remaining:
+        for sig in (signal.SIGTERM, signal.SIGKILL):
+            for pid, start in remaining.items():
+                if owned_processes(root).get(pid) == start:
+                    try:
+                        os.kill(pid, sig)
+                    except ProcessLookupError:
+                        pass
+            deadline = time.monotonic() + 5
+            while owned_processes(root) and time.monotonic() < deadline:
+                threading.Event().wait(0.025)
+        observed['remaining_after_fallback'] = owned_processes(root)
+    assert not remaining, 'owned detached processes survived normal shutdown'
+    assert 'shutdown_error' not in observed, observed.get('shutdown_error')
+
+
 def process_identity(pid):
     stat = Path('/proc/%d/stat' % pid).read_text()
     fields = stat[stat.rfind(')') + 2:].split()
