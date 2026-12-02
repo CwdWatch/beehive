@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { IconDown, IconEdit, IconRestore, IconTarget, IconUp, IconX } from "../app/icons";
+import { IconDown, IconRestore, IconTarget, IconUp, IconX } from "../app/icons";
 import { Markdown } from "./markdown";
 import { formatCount, queueOf, type SideTurn } from "./model";
 import { matches } from "../app/keybindings";
@@ -139,7 +139,6 @@ export function ModelPicker({ onClose }: { onClose: () => void }) {
 export function QueuePanel() {
   const state = useChat((s) => s.data.state);
   const queue = queueOf(state);
-  const [editing, setEditing] = useState<{ lane: "steering" | "followUp"; index: number; text: string } | null>(null);
   const count = queue.steering.length + queue.followUps.length;
   if (!count && !queue.starting) return null;
   const lanes: { lane: "steering" | "followUp"; label: string; hint: string; items: string[] }[] = [
@@ -158,32 +157,13 @@ export function QueuePanel() {
         </div>
         {lanes.map(({ lane, label, hint, items }) =>
           items.map((text, index) => {
-            const isEditing = editing?.lane === lane && editing.index === index;
             return (
               <div key={`${lane}-${index}-${text}`} className="group flex items-center gap-2 rounded px-1.5 hover:bg-selected focus-within:bg-selected">
                 <span title={hint} className={`w-10 shrink-0 font-mono text-[10px] uppercase ${lane === "steering" ? "text-warning" : "text-info"}`}>{label}</span>
-                {isEditing ? (
-                  <input
-                    autoFocus
-                    className="bh-input !py-0.5"
-                    value={editing.text}
-                    onChange={(e) => setEditing({ ...editing, text: e.target.value })}
-                    onKeyDown={(e) => {
-                      if (e.key === "Escape") setEditing(null);
-                      if (e.key === "Enter") {
-                        const trimmed = editing.text.trim();
-                        void mutateQueued(lane, index, text, trimmed ? { type: "replace", text: trimmed, lane } : { type: "delete" });
-                        setEditing(null);
-                      }
-                    }}
-                  />
-                ) : (
-                  <span className="min-w-0 flex-1 truncate" title={text}>{text}</span>
-                )}
+                <span className="min-w-0 flex-1 truncate" title={text}>{text}</span>
                 <span className="flex shrink-0 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100 max-sm:opacity-100">
                   <IconBtn label="Move earlier" disabled={index === 0} onClick={() => void mutateQueued(lane, index, text, { type: "move", direction: -1 })}><IconUp /></IconBtn>
                   <IconBtn label="Move later" disabled={index === items.length - 1} onClick={() => void mutateQueued(lane, index, text, { type: "move", direction: 1 })}><IconDown /></IconBtn>
-                  <IconBtn label="Edit" onClick={() => setEditing({ lane, index, text })}><IconEdit /></IconBtn>
                   <IconBtn label="Move back into the composer" onClick={async () => { if ((await mutateQueued(lane, index, text, { type: "delete" })) === "applied") insertIntoComposer(text); }}><IconRestore /></IconBtn>
                   <IconBtn label="Delete" danger onClick={() => void mutateQueued(lane, index, text, { type: "delete" })}><IconX /></IconBtn>
                 </span>

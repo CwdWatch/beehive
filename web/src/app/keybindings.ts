@@ -14,10 +14,6 @@ const DEFAULTS = {
   "app.subagents.focus": ["alt+a"],
   "app.prompt.stash": ["ctrl+s", "super+s"],
   "app.message.followUp": ["alt+enter", "ctrl+enter", "super+enter"],
-  "app.message.navigateOlder": ["alt+up"],
-  "app.message.navigateNewer": ["alt+down"],
-  "app.message.moveEarlier": ["ctrl+alt+up"],
-  "app.message.moveLater": ["ctrl+alt+down"],
   "app.clipboard.pasteImage": ["ctrl+v"],
   "app.input.clear": ["escape"],
 } as const;
@@ -29,7 +25,6 @@ const LEGACY_NAMES: Record<string, string> = {
   expandTools: "app.tools.expand",
   focusSubagents: "app.subagents.focus",
   followUp: "app.message.followUp",
-  dequeue: "app.message.navigateOlder",
   pasteImage: "app.clipboard.pasteImage",
   clearInput: "app.input.clear",
 };

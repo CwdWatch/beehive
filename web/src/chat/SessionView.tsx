@@ -61,7 +61,7 @@ export function SessionView({ activeSessionId }: { activeSessionId: string }) {
       {attach === "attaching" ? <div className="grid flex-1 place-items-center text-muted"><span className="bh-pulse">Loading session…</span></div> : <Transcript />}
       <SidePane />
       <QueuePanel />
-      <Composer />
+      <Composer key={activeSessionId} />
       <StatusBar />
       <InfoModal />
       <ToastStack />
