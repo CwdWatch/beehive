@@ -6,7 +6,9 @@
 use std::net::ToSocketAddrs;
 use std::sync::Arc;
 
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use super::callback_http::{
+    error_page, query_param, read_request_head, success_page, write_response, SettleOnce,
+};
 
 pub(crate) const CALLBACK_HOST_ENV: &str = "BEEHIVE_OAUTH_CALLBACK_HOST";
 
@@ -23,36 +25,13 @@ pub struct CallbackCode {
     pub state: String,
 }
 
-/// Settled once per login; the first settle wins.
-// Two states: outer None = unsettled, inner None = settled-empty (cancelled).
-#[allow(clippy::option_option)]
-#[derive(Default, Debug)]
-struct CallbackShared {
-    result: tokio::sync::Mutex<Option<Option<CallbackCode>>>,
-    notify: tokio::sync::Notify,
-}
-
-impl CallbackShared {
-    async fn settle(&self, result: Option<CallbackCode>) {
-        let mut slot = self.result.lock().await;
-        if slot.is_none() {
-            *slot = Some(result);
-            drop(slot);
-            // `notify_one` stores a permit when no waiter is registered yet, so a wait that checked
-            // the empty slot just before the settle still wakes on its first poll —
-            // `notify_waiters` would miss that window and hang the wait forever.
-            self.notify.notify_one();
-        }
-    }
-}
-
 /// A running callback server.
 ///
 /// Dropping aborts the accept loop, releasing the port — a settled or cancelled
 /// login never wedges the registered port.
 #[derive(Debug)]
 pub struct AnthropicCallbackServer {
-    shared: Arc<CallbackShared>,
+    shared: Arc<SettleOnce<CallbackCode>>,
     #[cfg(test)]
     port: u16,
     task: Option<tokio::task::JoinHandle<()>>,
@@ -111,7 +90,7 @@ impl AnthropicCallbackServer {
             .map_err(|error| format!("port {port}: {error}"))?;
         #[cfg(test)]
         let bound_port = listener.local_addr().map_or(port, |addr| addr.port());
-        let shared = Arc::new(CallbackShared::default());
+        let shared = Arc::new(SettleOnce::<CallbackCode>::default());
         let task_shared = Arc::clone(&shared);
         let state = state.to_string();
         let task = tokio::spawn(async move {
@@ -148,18 +127,17 @@ impl AnthropicCallbackServer {
 
     /// The code and state, or `None` when the wait was cancelled.
     pub async fn wait_for_code(&self) -> Option<CallbackCode> {
-        loop {
-            if let Some(result) = self.shared.result.lock().await.take() {
-                return result;
-            }
-            self.shared.notify.notified().await;
-        }
+        self.shared.wait().await
     }
 }
 
 /// One browser request: read it, answer it, settle the login only on
 /// a matching redirect.
-async fn serve_callback(mut stream: tokio::net::TcpStream, shared: &CallbackShared, state: &str) {
+async fn serve_callback(
+    mut stream: tokio::net::TcpStream,
+    shared: &SettleOnce<CallbackCode>,
+    state: &str,
+) {
     let Some(request) = read_request_head(&mut stream).await else {
         let _ = write_response(
             &mut stream,
@@ -236,143 +214,10 @@ async fn serve_callback(mut stream: tokio::net::TcpStream, shared: &CallbackShar
     .await;
 }
 
-/// Read one request head, accumulating until the blank line (a
-/// fragmented browser request parses the same as a whole one).
-async fn read_request_head(stream: &mut tokio::net::TcpStream) -> Option<String> {
-    let mut head = Vec::with_capacity(1024);
-    let mut buffer = [0u8; 8192];
-    loop {
-        if head.windows(4).any(|window| window == b"\r\n\r\n") {
-            return Some(String::from_utf8_lossy(&head).to_string());
-        }
-        if head.len() >= buffer.len() {
-            // An oversized head: parse what arrived; the route checks
-            // reject it.
-            return Some(String::from_utf8_lossy(&head).to_string());
-        }
-        let read = stream.read(&mut buffer).await.ok()?;
-        if read == 0 {
-            return None;
-        }
-        head.extend_from_slice(&buffer[..read]);
-    }
-}
-
-async fn write_response(
-    stream: &mut tokio::net::TcpStream,
-    status: &str,
-    body: String,
-) -> std::io::Result<()> {
-    let head = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-        body.len()
-    );
-    stream.write_all(head.as_bytes()).await?;
-    stream.write_all(body.as_bytes()).await?;
-    stream.flush().await
-}
-
-/// One decoded query parameter (`+` as space, percent-decoded).
-fn query_param(query: &str, name: &str) -> Option<String> {
-    for pair in query.split('&') {
-        if pair.is_empty() {
-            continue;
-        }
-        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
-        if percent_decode(&key.replace('+', " ")) == name {
-            return Some(percent_decode(&value.replace('+', " ")));
-        }
-    }
-    None
-}
-
-fn percent_decode(value: &str) -> String {
-    let bytes = value.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut index = 0;
-    while index < bytes.len() {
-        if bytes[index] == b'%' && index + 2 < bytes.len() {
-            if let Ok(byte) = u8::from_str_radix(&value[index + 1..index + 3], 16) {
-                out.push(byte);
-                index += 3;
-                continue;
-            }
-        }
-        out.push(bytes[index]);
-        index += 1;
-    }
-    String::from_utf8_lossy(&out).to_string()
-}
-
-fn escape_html(value: &str) -> String {
-    let mut out = String::with_capacity(value.len());
-    for character in value.chars() {
-        match character {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&#39;"),
-            other => out.push(other),
-        }
-    }
-    out
-}
-
-/// The callback pages: a dark minimal page carrying the login's
-/// outcome; the TS flow's wording rides the messages and details.
-fn render_page(title: &str, message: &str, details: Option<&str>) -> String {
-    let details_html = details.map_or_default(|details| {
-        format!(
-            r#"    <div class="details">{}</div>
-"#,
-            escape_html(details)
-        )
-    });
-    format!(
-        r#"<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>{}</title>
-  <style>
-    body {{ margin: 0; min-height: 100vh; display: flex; align-items: center;
-           justify-content: center; padding: 24px; background: #000; color: #fff;
-           font-family: ui-sans-serif, system-ui, sans-serif; text-align: center; }}
-    main {{ width: 100%; max-width: 560px; }}
-    h1 {{ margin: 0 0 10px; font-size: 28px; line-height: 1.15; font-weight: 650; }}
-    p {{ margin: 0; line-height: 1.7; color: #a1a1aa; font-size: 15px; }}
-    .details {{ margin-top: 16px; font-family: ui-monospace, monospace; font-size: 13px;
-                color: #a1a1aa; white-space: pre-wrap; word-break: break-word; }}
-  </style>
-</head>
-<body>
-  <main>
-    <h1>Authentication</h1>
-    <p>{}</p>
-{}
-  </main>
-</body>
-</html>"#,
-        escape_html(title),
-        escape_html(message),
-        details_html
-    )
-}
-
-fn success_page(message: &str) -> String {
-    render_page("Beehive authentication completed", message, None)
-}
-
-fn error_page(message: &str, details: Option<&str>) -> String {
-    render_page("Beehive authentication failed", message, details)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
+    use tokio::io::AsyncWriteExt as _;
 
     fn live(state: &str) -> (AnthropicCallbackServer, u16) {
         let server = AnthropicCallbackServer::bind("127.0.0.1", 0, state)
@@ -464,39 +309,5 @@ mod tests {
         // WSAEADDRINUSE on Windows).
         assert!(error.contains("Address already in use"), "{error}");
         drop(blocker);
-    }
-
-    /// The missed-notification regression: a settle landing between the wait's empty-slot check and
-    /// its `notified` registration still wakes (the `notify_one` permit). A `notify_waiters` settle
-    /// would hang here.
-    #[tokio::test]
-    async fn a_settle_in_the_registration_window_still_wakes() {
-        let server = AnthropicCallbackServer::bind("127.0.0.1", 0, "the-state")
-            .expect("a free loopback port binds");
-        let shared = &server.shared;
-        // The settle lands before the wait registers.
-        shared
-            .settle(Some(CallbackCode {
-                code: "the-code".to_string(),
-                state: "the-state".to_string(),
-            }))
-            .await;
-        let result = tokio::time::timeout(Duration::from_secs(2), server.wait_for_code())
-            .await
-            .expect("the stored permit wakes the first poll")
-            .expect("the settle settled a code");
-        assert_eq!(result.code, "the-code");
-    }
-
-    #[test]
-    fn query_and_percent_decoding() {
-        assert_eq!(percent_decode("a%20b"), "a b");
-        assert_eq!(
-            query_param("code=a+b&state=2", "code"),
-            Some("a b".to_string())
-        );
-        // TS `URLSearchParams` keeps the bare key with an empty value
-        // (`""` is falsy in the flow's missing-params check).
-        assert_eq!(query_param("code&state=2", "code"), Some(String::new()));
     }
 }

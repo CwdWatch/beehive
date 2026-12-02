@@ -6,6 +6,7 @@
 mod anthropic;
 mod anthropic_callback;
 mod callback;
+mod callback_http;
 mod github_copilot;
 mod openai_codex;
 mod pkce;
