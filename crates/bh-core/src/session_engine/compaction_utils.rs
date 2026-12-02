@@ -179,7 +179,8 @@ fn truncate_for_summary(text: &str, max_chars: usize) -> String {
     format!("{head}\n\n[... {elided} characters truncated; first {head_chars} and last {TOOL_RESULT_TAIL_CHARS} kept ...]\n\n{tail}")
 }
 
-fn user_text(content: &bh_types::ai::UserContent) -> String {
+/// Concatenated text blocks of user-side content, no separator.
+pub(crate) fn user_text(content: &bh_types::ai::UserContent) -> String {
     match content {
         bh_types::ai::UserContent::Text(text) => text.clone(),
         bh_types::ai::UserContent::Blocks(blocks) => blocks

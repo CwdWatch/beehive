@@ -372,23 +372,12 @@ pub fn create_agent_observe_message_preview(
     }
 }
 
-fn user_content_text(content: &bh_types::ai::UserContent) -> String {
-    match content {
-        bh_types::ai::UserContent::Text(text) => text.clone(),
-        bh_types::ai::UserContent::Blocks(blocks) => blocks
-            .iter()
-            .filter_map(|block| match block {
-                bh_types::ai::UserContentBlock::Text(text) => Some(text.text.clone()),
-                _ => None,
-            })
-            .collect::<String>(),
-    }
-}
-
 fn observe_message_text(message: &bh_types::session::AgentMessage) -> String {
     use bh_types::session::AgentMessage;
     match message {
-        AgentMessage::User(message) => user_content_text(&message.content),
+        AgentMessage::User(message) => {
+            crate::session_engine::compaction_utils::user_text(&message.content)
+        }
         AgentMessage::Assistant(message) => message
             .content
             .iter()
@@ -400,15 +389,17 @@ fn observe_message_text(message: &bh_types::session::AgentMessage) -> String {
                 bh_types::ai::AssistantContentBlock::ToolCall(_) => None,
             })
             .collect::<String>(),
-        AgentMessage::ToolResult(message) => {
-            user_content_text(&bh_types::ai::UserContent::Blocks(message.content.clone()))
-        }
+        AgentMessage::ToolResult(message) => crate::session_engine::compaction_utils::user_text(
+            &bh_types::ai::UserContent::Blocks(message.content.clone()),
+        ),
         AgentMessage::BashExecution(message) => [message.command.clone(), message.output.clone()]
             .into_iter()
             .filter(|text| !text.is_empty())
             .collect::<Vec<_>>()
             .join("\n"),
-        AgentMessage::Custom(message) => user_content_text(&message.content),
+        AgentMessage::Custom(message) => {
+            crate::session_engine::compaction_utils::user_text(&message.content)
+        }
         AgentMessage::BranchSummary(message) => message.summary.clone(),
         AgentMessage::CompactionSummary(message) => message.summary.clone(),
     }

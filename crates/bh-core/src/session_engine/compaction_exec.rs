@@ -37,6 +37,25 @@ pub type SummarizerFn = Box<
         > + Send,
 >;
 
+/// The serialized conversation wrapped for a summarizer prompt.
+fn conversation_block(messages: &[AgentMessage]) -> String {
+    let conversation_text =
+        super::compaction_utils::serialize_conversation(&convert_to_llm(messages));
+    format!("<conversation>\n{conversation_text}\n</conversation>\n\n")
+}
+
+fn summarizer_user_request(prompt_text: String) -> Vec<AgentMessage> {
+    vec![AgentMessage::User(UserMessage {
+        content: UserContent::Blocks(vec![UserContentBlock::Text(TextContent {
+            text: prompt_text,
+            text_signature: None,
+            rest: serde_json::Map::default(),
+        })]),
+        timestamp: 0,
+        rest: serde_json::Map::default(),
+    })]
+}
+
 /// Assemble the summarization messages for the conversation slice.
 /// `recent_state_anchor` is the newest retained assistant text: it rides after
 /// the previous summary, so the update summary cannot lag behind the kept tail.
@@ -47,9 +66,7 @@ pub fn build_summarization_request(
     previous_summary: Option<&str>,
     recent_state_anchor: Option<&str>,
 ) -> Vec<AgentMessage> {
-    let llm_messages = convert_to_llm(messages);
-    let conversation_text = super::compaction_utils::serialize_conversation(&llm_messages);
-    let mut prompt_text = format!("<conversation>\n{conversation_text}\n</conversation>\n\n");
+    let mut prompt_text = conversation_block(messages);
     if let Some(previous_summary) = previous_summary {
         let _ = write!(
             prompt_text,
@@ -66,15 +83,7 @@ pub fn build_summarization_request(
         custom_instructions,
         previous_summary,
     ));
-    vec![AgentMessage::User(UserMessage {
-        content: UserContent::Blocks(vec![UserContentBlock::Text(TextContent {
-            text: prompt_text,
-            text_signature: None,
-            rest: serde_json::Map::default(),
-        })]),
-        timestamp: 0,
-        rest: serde_json::Map::default(),
-    })]
+    summarizer_user_request(prompt_text)
 }
 
 /// One resolved summarizer wire call: the summary text, what it billed, and
@@ -103,21 +112,9 @@ pub fn split_summary(history: &str, turn_prefix: &str) -> String {
 /// no custom instructions, no previous summary, no kernel note.
 #[must_use]
 pub fn build_turn_prefix_request(messages: &[AgentMessage]) -> Vec<AgentMessage> {
-    let llm_messages = convert_to_llm(messages);
-    let conversation_text = super::compaction_utils::serialize_conversation(&llm_messages);
-    let prompt_text = format!(
-        "<conversation>\n{conversation_text}\n</conversation>\n\n{}",
-        super::compaction::TURN_PREFIX_SUMMARIZATION_PROMPT
-    );
-    vec![AgentMessage::User(UserMessage {
-        content: UserContent::Blocks(vec![UserContentBlock::Text(TextContent {
-            text: prompt_text,
-            text_signature: None,
-            rest: serde_json::Map::default(),
-        })]),
-        timestamp: 0,
-        rest: serde_json::Map::default(),
-    })]
+    let mut prompt_text = conversation_block(messages);
+    prompt_text.push_str(super::compaction::TURN_PREFIX_SUMMARIZATION_PROMPT);
+    summarizer_user_request(prompt_text)
 }
 
 /// The live summary-delta sink: called with every text delta the summarizer
