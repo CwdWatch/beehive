@@ -27,6 +27,118 @@ impl Drop for CreateNameReservation {
     }
 }
 
+/// The `session_list_item` frame streamed for one saved-session row.
+fn session_list_item(command_id: &str, row: &Value, active_session_id: Option<&str>) -> Value {
+    let mut item = json!({
+        "id": command_id,
+        "type": "session_list_item",
+        "command": "list_saved_sessions",
+        "session": row,
+    });
+    if let Some(active_session_id) = active_session_id {
+        item["activeSessionId"] = json!(active_session_id);
+    }
+    item
+}
+
+/// The `session_list_progress` frame: `loaded` of `total` directory entries walked.
+fn session_list_progress(
+    command_id: &str,
+    loaded: usize,
+    total: usize,
+    active_session_id: Option<&str>,
+) -> Value {
+    let mut progress = json!({
+        "id": command_id,
+        "type": "session_list_progress",
+        "command": "list_saved_sessions",
+        "loaded": loaded,
+        "total": total,
+    });
+    if let Some(active_session_id) = active_session_id {
+        progress["activeSessionId"] = json!(active_session_id);
+    }
+    progress
+}
+
+/// The blocking saved-session walk of one `list_saved_sessions`, streaming a
+/// row and a progress frame per valid file as it goes.
+struct SavedListScan {
+    dir: PathBuf,
+    cursor: Option<String>,
+    limit: Option<usize>,
+    /// Set for the `current` scope: only rows of this cwd stream.
+    scope_cwd: Option<String>,
+    command_id: String,
+    active_session_id: Option<String>,
+    agent_dir: PathBuf,
+    stream: mpsc::Sender<(Vec<Outbound>, bool)>,
+}
+
+type SavedListScanned = (
+    crate::session_scan::SessionPage,
+    usize,
+    std::collections::HashMap<String, Vec<Value>>,
+    std::collections::HashMap<String, usize>,
+    bool,
+);
+
+impl SavedListScan {
+    fn run(self) -> SavedListScanned {
+        let persistent_shells =
+            crate::persistent_shells::live_shell_rows_by_session(&self.agent_dir);
+        // The factory is opt-in: while it stays off, no row counts stored specs.
+        let factory_lane = crate::factory_activity::factory_lane_enabled(&self.agent_dir);
+        let mut factory_specs = std::collections::HashMap::new();
+        let mut file_total = 0usize;
+        let active_session_id = self.active_session_id.as_deref();
+        let page = list_sessions_with(
+            &self.dir,
+            self.cursor.as_deref(),
+            self.limit,
+            |index, total, info| {
+                file_total = total;
+                if self.scope_cwd.as_ref().is_some_and(|cwd| info.cwd != *cwd) {
+                    // The row is out of scope, but the scan itself goes on.
+                    return true;
+                }
+                if factory_lane {
+                    count_factory_specs(info, &mut factory_specs);
+                }
+                let row = saved_session_row(info, &persistent_shells, &factory_specs);
+                let item = session_list_item(&self.command_id, &row, active_session_id);
+                let progress =
+                    session_list_progress(&self.command_id, index + 1, total, active_session_id);
+                // A failed send is the connection loop's death notice: the callback stops the
+                // scan. The blocking-pool scan never waits on client I/O: a FULL queue skips
+                // the PROGRESS frame first, a still-full queue skips the row too.
+                let mut bundle = (vec![Outbound::Line(item), Outbound::Line(progress)], false);
+                loop {
+                    match self.stream.try_send(bundle) {
+                        Ok(()) => break true,
+                        Err(mpsc::error::TrySendError::Full((mut unsent, stopped))) => {
+                            if unsent.len() > 1 {
+                                unsent.pop();
+                                bundle = (unsent, stopped);
+                                continue;
+                            }
+                            break true;
+                        }
+                        Err(mpsc::error::TrySendError::Closed(_)) => break false,
+                    }
+                }
+            },
+        );
+        (
+            page,
+            file_total,
+            persistent_shells,
+            factory_specs,
+            factory_lane,
+        )
+    }
+}
+
 impl Supervisor {
     /// Record one session binding (the stale-id rebind table). A supersede notifies the
     /// attached clients through the `session_binding` event, so they re-attach.
@@ -147,48 +259,24 @@ impl Supervisor {
         else {
             return Vec::new();
         };
-        // Session-addressed form: use the live worker's cwd and session dir.
-        let (cwd, session_dir) = if let Some(active_session_id) = active_session_id {
-            let resident = self.registry.get(active_session_id).await;
-            match resident {
-                Some(resident) => {
-                    let descriptor = resident.descriptor.lock().await;
-                    let cwd = descriptor
-                        .create_command
-                        .rest
-                        .get("cwd")
-                        .and_then(Value::as_str)
-                        .unwrap_or("/")
-                        .to_string();
-                    let session_dir = descriptor
-                        .create_command
-                        .rest
-                        .get("sessionDir")
-                        .and_then(Value::as_str)
-                        .map(str::to_string);
-                    (cwd, session_dir)
-                }
-                None => {
-                    return vec![response_line(&response_failure(
-                        Some(command_id),
-                        "list_saved_sessions",
-                        &format!("Unknown active session: {active_session_id}"),
-                        None,
-                    ))];
-                }
-            }
-        } else {
-            let Some(cwd) = cwd else {
-                // The TS supervisor runs Node's path.resolve on the
-                // missing cwd; reproduce the observable error string.
-                return vec![response_line(&response_failure(
-                    Some(command_id),
-                    "list_saved_sessions",
-                    "The \"paths[0]\" property must be of type string, got undefined",
-                    None,
-                ))];
-            };
-            (cwd.clone(), session_dir.clone())
+        let fail = |message: &str| {
+            vec![response_line(&response_failure(
+                Some(command_id),
+                "list_saved_sessions",
+                message,
+                None,
+            ))]
+        };
+        let (cwd, session_dir) = match self
+            .saved_list_scope(
+                cwd.as_ref(),
+                session_dir.as_ref(),
+                active_session_id.as_deref(),
+            )
+            .await
+        {
+            Ok(scope) => scope,
+            Err(message) => return fail(&message),
         };
         let dir = match session_dir.as_deref() {
             Some(dir) => crate::paths::expand_tilde(dir),
@@ -196,100 +284,26 @@ impl Supervisor {
         };
         let dir = match dir {
             Ok(dir) => dir,
-            Err(error) => {
-                return vec![response_line(&response_failure(
-                    Some(command_id),
-                    "list_saved_sessions",
-                    &error.to_string(),
-                    None,
-                ))];
-            }
+            Err(error) => return fail(&error.to_string()),
         };
         let scope_current = scope.as_str() == Some("current");
         // The catalog streams WHILE the scan runs: the frames ride the SAME channel the final
         // response travels, so the stream stays ordered; the fold runs on the blocking pool,
         // so a grown store never head-of-lines a runtime worker.
-        let stream_rows = stream.clone();
-        let scan_command_id = command_id.to_string();
-        let scan_active_session_id = active_session_id.clone();
-        let scan_cwd = cwd.clone();
-        let agent_dir = self.options.agent_dir.clone();
-        let cursor = cursor.clone();
-        let limit = limit.map(|limit| limit as usize);
-        let scan = tokio::task::spawn_blocking(move || {
-            let persistent_shells =
-                crate::persistent_shells::live_shell_rows_by_session(&agent_dir);
-            // The factory is opt-in: while it stays off, no row counts stored specs.
-            let factory_lane = crate::factory_activity::factory_lane_enabled(&agent_dir);
-            let mut factory_specs = std::collections::HashMap::new();
-            let mut file_total = 0usize;
-            let page = list_sessions_with(&dir, cursor.as_deref(), limit, |index, total, info| {
-                file_total = total;
-                if scope_current && info.cwd != scan_cwd {
-                    // The row is out of scope, but the scan itself goes on.
-                    return true;
-                }
-                if factory_lane {
-                    count_factory_specs(info, &mut factory_specs);
-                }
-                let row = saved_session_row(info, &persistent_shells, &factory_specs);
-                let mut item = json!({
-                    "id": scan_command_id,
-                    "type": "session_list_item",
-                    "command": "list_saved_sessions",
-                    "session": row,
-                });
-                if let Some(active_session_id) = scan_active_session_id.as_deref() {
-                    item["activeSessionId"] = json!(active_session_id);
-                }
-                let mut progress = json!({
-                    "id": scan_command_id,
-                    "type": "session_list_progress",
-                    "command": "list_saved_sessions",
-                    "loaded": index + 1,
-                    "total": total,
-                });
-                if let Some(active_session_id) = scan_active_session_id.as_deref() {
-                    progress["activeSessionId"] = json!(active_session_id);
-                }
-                // A failed send is the connection loop's death notice: the callback stops the
-                // scan. The blocking-pool scan never waits on client I/O: a FULL queue skips
-                // the PROGRESS frame first, a still-full queue skips the row too.
-                let mut bundle = (vec![Outbound::Line(item), Outbound::Line(progress)], false);
-                loop {
-                    match stream_rows.try_send(bundle) {
-                        Ok(()) => break true,
-                        Err(mpsc::error::TrySendError::Full((mut unsent, stopped))) => {
-                            if unsent.len() > 1 {
-                                unsent.pop();
-                                bundle = (unsent, stopped);
-                                continue;
-                            }
-                            break true;
-                        }
-                        Err(mpsc::error::TrySendError::Closed(_)) => break false,
-                    }
-                }
-            });
-            (
-                page,
-                file_total,
-                persistent_shells,
-                factory_specs,
-                factory_lane,
-            )
-        });
+        let scan = SavedListScan {
+            dir,
+            cursor: cursor.clone(),
+            limit: limit.map(|limit| limit as usize),
+            scope_cwd: scope_current.then(|| cwd.clone()),
+            command_id: command_id.to_string(),
+            active_session_id: active_session_id.clone(),
+            agent_dir: self.options.agent_dir.clone(),
+            stream: stream.clone(),
+        };
         let (page, file_total, persistent_shells, mut factory_specs, factory_lane) =
-            match scan.await {
+            match tokio::task::spawn_blocking(move || scan.run()).await {
                 Ok(scanned) => scanned,
-                Err(error) => {
-                    return vec![response_line(&response_failure(
-                        Some(command_id),
-                        "list_saved_sessions",
-                        &format!("the saved-session scan failed: {error}"),
-                        None,
-                    ))];
-                }
+                Err(error) => return fail(&format!("the saved-session scan failed: {error}")),
             };
         // The scan's parse trees folded and freed inside the blocking task; return their
         // arena high-water to the OS at the phase boundary (live cache untouched).
@@ -325,14 +339,7 @@ impl Supervisor {
         }
         let ledger = match self.rlm_spawn_ledger_for(session_dir.as_deref()).await {
             Ok(ledger) => ledger,
-            Err(error) => {
-                return vec![response_line(&response_failure(
-                    Some(command_id),
-                    "list_saved_sessions",
-                    &error.to_string(),
-                    None,
-                ))];
-            }
+            Err(error) => return fail(&error.to_string()),
         };
         let passive = match crate::rlm_roster::walk_passive_rlm_children(&ledger, &roots) {
             Ok(children) => children,
@@ -353,27 +360,13 @@ impl Supervisor {
         if factory_lane {
             match stored_factory_specs(merged.clone()).await {
                 Ok(specs) => factory_specs.extend(specs),
-                Err(error) => {
-                    return vec![response_line(&response_failure(
-                        Some(command_id),
-                        "list_saved_sessions",
-                        &format!("{error:#}"),
-                        None,
-                    ))]
-                }
+                Err(error) => return fail(&format!("{error:#}")),
             }
         }
+        let active_session_id = active_session_id.as_deref();
         for info in &merged {
             let row = saved_session_row(info, &persistent_shells, &factory_specs);
-            let mut item = json!({
-                "id": command_id,
-                "type": "session_list_item",
-                "command": "list_saved_sessions",
-                "session": row,
-            });
-            if let Some(active_session_id) = active_session_id {
-                item["activeSessionId"] = json!(active_session_id);
-            }
+            let item = session_list_item(command_id, &row, active_session_id);
             let _ = stream.send((vec![Outbound::Line(item)], false)).await;
         }
         infos.append(&mut merged);
@@ -398,21 +391,12 @@ impl Supervisor {
         // only stream for valid files, so the last progress can land short of the total; a
         // consumer waiting for `loaded == total` observes completion on the final frame.
         if file_total > 0 {
-            let mut completion = json!({
-                "id": command_id,
-                "type": "session_list_progress",
-                "command": "list_saved_sessions",
-                "loaded": file_total,
-                "total": file_total,
-            });
-            if let Some(active_session_id) = active_session_id {
-                completion["activeSessionId"] = json!(active_session_id);
-            }
+            let completion =
+                session_list_progress(command_id, file_total, file_total, active_session_id);
             let _ = stream.send((vec![Outbound::Line(completion)], false)).await;
         }
         // The streamed rows already reached the client; the terminal response is
         // the authoritative array (the scan never re-orders after streaming).
-        let mut lines = Vec::new();
         let sessions: Vec<Value> = infos
             .iter()
             .map(|info| saved_session_row(info, &persistent_shells, &factory_specs))
@@ -421,16 +405,50 @@ impl Supervisor {
         if let Some(next_cursor) = next_cursor {
             data["nextCursor"] = json!(next_cursor);
         }
-        lines.push(response_line(&response_success(
-            Some(command_id),
-            "list_saved_sessions",
-            Some(data),
-        )));
         // Telemetry: how many served rows carry a usage summary (a count only,
         // never session payload).
         let rows_with_usage = infos.iter().filter(|info| info.usage.is_some()).count();
         self.note_saved_sessions_listed(rows_with_usage);
-        lines
+        vec![response_line(&response_success(
+            Some(command_id),
+            "list_saved_sessions",
+            Some(data),
+        ))]
+    }
+
+    /// The working directory and session dir a saved-session listing walks:
+    /// the live worker's for the session-addressed form, else the request's.
+    /// An `Err` is the failure message.
+    async fn saved_list_scope(
+        &self,
+        cwd: Option<&String>,
+        session_dir: Option<&String>,
+        active_session_id: Option<&str>,
+    ) -> Result<(String, Option<String>), String> {
+        let Some(active_session_id) = active_session_id else {
+            let Some(cwd) = cwd else {
+                // The TS supervisor runs Node's path.resolve on the
+                // missing cwd; reproduce the observable error string.
+                return Err(
+                    "The \"paths[0]\" property must be of type string, got undefined".to_string(),
+                );
+            };
+            return Ok((cwd.clone(), session_dir.cloned()));
+        };
+        let Some(resident) = self.registry.get(active_session_id).await else {
+            return Err(format!("Unknown active session: {active_session_id}"));
+        };
+        let descriptor = resident.descriptor.lock().await;
+        let rest = &descriptor.create_command.rest;
+        Ok((
+            rest.get("cwd")
+                .and_then(Value::as_str)
+                .unwrap_or("/")
+                .to_string(),
+            rest.get("sessionDir")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+        ))
     }
 
     pub(super) async fn handle_list(
