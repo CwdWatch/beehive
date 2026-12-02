@@ -11,16 +11,14 @@ import argparse
 import http.server
 import json
 import os
-import signal
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import threading
-import time
 
 from check_agent_bounce import Client, LIMIT
-from lifecycle_lib import digest, env_for, stop
+from lifecycle_lib import confirm_cleanup, owned_processes, digest, env_for, stop
 from check_restore_notice import texts
 
 PARENT = 'Create the ledger liveness fixture child.'
@@ -42,48 +40,6 @@ def admitted_probe(body):
               if line.startswith(MARKER)]
     assert len(probes) == 1 and probes[0].get('child_id'), 'expected one nonempty admission probe'
     return probes[0]
-
-
-def owned_processes(root):
-    expected = {('BEEHIVE_CODING_AGENT_DIR=' + str(root / 'agent')).encode(),
-                ('BEEHIVE_CODING_AGENT_DIR=' + str(root / 'agent')).encode()}
-    found = {}
-    for path in Path('/proc').iterdir():
-        if not path.name.isdigit():
-            continue
-        try:
-            environment = set((path / 'environ').read_bytes().split(b'\0'))
-            if expected.isdisjoint(environment):
-                continue
-            start = (path / 'stat').read_text().rsplit(')', 1)[1].split()[19]
-            found[int(path.name)] = start
-        except (OSError, IndexError):
-            continue
-    return found
-
-
-def confirm_cleanup(root, observed):
-    deadline = time.monotonic() + 10
-    remaining = owned_processes(root)
-    while remaining and time.monotonic() < deadline:
-        threading.Event().wait(0.025)
-        remaining = owned_processes(root)
-    observed['remaining_owned_processes'] = remaining
-    # Failure stays red, even when fixture-owned fallback cleanup succeeds.
-    if remaining:
-        for sig in (signal.SIGTERM, signal.SIGKILL):
-            for pid, start in remaining.items():
-                if owned_processes(root).get(pid) == start:
-                    try:
-                        os.kill(pid, sig)
-                    except ProcessLookupError:
-                        pass
-            deadline = time.monotonic() + 5
-            while owned_processes(root) and time.monotonic() < deadline:
-                threading.Event().wait(0.025)
-        observed['remaining_after_fallback'] = owned_processes(root)
-    assert not remaining, 'owned detached processes survived normal shutdown'
-    assert 'shutdown_error' not in observed, observed.get('shutdown_error')
 
 
 class Provider(http.server.ThreadingHTTPServer):

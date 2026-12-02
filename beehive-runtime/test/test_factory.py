@@ -69,8 +69,6 @@ from rlm.factory import (
     ANSWER_CAPTURE_CAP,
     BACKOFF_MAX_ATTEMPTS,
     EVENT_WINDOW,
-    MACHINE_FILE_NAME,
-    MACHINE_SPEC_FENCE,
     POLL_TIMEOUT_MS,
     RUN_MAX_CHILDREN_DEFAULT,
     RUN_MAX_PARALLEL_DEFAULT,
@@ -1055,7 +1053,7 @@ class ValidateFactoryMachineTest(unittest.TestCase):
         over_cap["states"][0]["entry"] = True
         self.assertEqual(
             validate_factory_machine(over_cap),
-            [f"factory machine must declare between 1 and 1024 states, got 1025"],
+            ["factory machine must declare between 1 and 1024 states, got 1025"],
         )
         empty = {"states": [], "transitions": []}
         self.assertEqual(
@@ -3526,7 +3524,7 @@ class FactoryExecutorTest(_ExecutorTestCase):
             [
                 p["kwargs"]["name"]
                 for p in self.host.calls_of("rlm.run")
-                if f"-expander" in p["kwargs"]["name"]
+                if "-expander" in p["kwargs"]["name"]
             ],
             [f"{fan_prefix}-expander", f"{fan_prefix}-expander-i1"],
         )
