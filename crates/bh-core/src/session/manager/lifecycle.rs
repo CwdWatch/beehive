@@ -126,7 +126,6 @@ impl SessionManager {
             label_timestamps_by_id: HashMap::new(),
             leaf_id: None,
             admitted_user_rows: std::collections::VecDeque::new(),
-            persist_listeners: Vec::new(),
             billed_row_sink: None,
         };
         match session_file {
