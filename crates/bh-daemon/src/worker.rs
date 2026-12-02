@@ -866,10 +866,7 @@ impl Worker {
                         // The projection recomputes under the emission
                         // lock, so a concurrent admission's strip state
                         // is never overwritten by a stale copy.
-                        let _ = crate::worker::summary::emit_action_update_fresh(
-                            &hook_core,
-                            &hook_events,
-                        );
+                        crate::worker::summary::emit_action_update_fresh(&hook_core, &hook_events);
                     }
                 },
             ));
@@ -990,12 +987,28 @@ impl Worker {
     }
 }
 
-/// The turn runner: drains the queue one turn at a time, running the session
-/// engine and emitting the agent-loop event lifecycle.
-/// Sequence and broadcast one `session_event` frame at the worker
-/// level: sequence + meta under the core lock, then one broadcast (the
-/// free-standing form of `Worker::emit_worker_event`, shared with the
-/// goal admission sink).
+/// The durable custom rows a finished review leaves: the outcome row, plus the
+/// model-facing notice when any edit applied.
+pub(crate) fn refinement_result_rows(result: &bh_core::refinement::RefinementResult) -> Vec<Value> {
+    use bh_core::session_engine::refine::{
+        create_refinement_notice_message, create_refinement_outcome_message, RefinementSource,
+    };
+    let mut messages = vec![create_refinement_outcome_message(result)];
+    if result.applied_edits.iter().any(|edit| edit.applied) {
+        messages.push(create_refinement_notice_message(
+            result,
+            RefinementSource::Auto,
+        ));
+    }
+    messages
+        .into_iter()
+        .filter_map(|message| {
+            serde_json::to_value(bh_types::session::AgentMessage::Custom(message)).ok()
+        })
+        .collect()
+}
+
+/// The `refine_complete` wire event for one finished review.
 pub(crate) fn refine_complete_event(
     result: &bh_core::refinement::RefinementResult,
 ) -> serde_json::Value {
@@ -1037,22 +1050,7 @@ pub(crate) fn emit_refinement_event_for_generation(
     if core.store.as_ref().map(SessionFile::session_id) != Some(review_session_id) {
         return false;
     }
-    let sequence = core.last_event_sequence + 1;
-    core.last_event_sequence = sequence;
-    let meta = crate::protocol::create_daemon_event_meta(
-        &core.active_session_id,
-        sequence,
-        None,
-        Some(&core.generation),
-    );
-    let outbound = crate::protocol::DaemonOutbound::SessionEvent {
-        active_session_id: core.active_session_id.clone(),
-        event,
-        meta: Some(meta),
-        rest: Map::default(),
-    };
-    let payload = serde_json::to_vec(&outbound).unwrap_or_default();
-    events.send(OutboundFrame::session_event(payload));
+    emit_worker_event_locked(&mut core, events, event);
     true
 }
 

@@ -1,5 +1,5 @@
 //! The live session's state block.
-use super::{QueuePriority, QueuedItem};
+use super::{enqueue_priority, Lane, QueuePriority, QueuedItem};
 
 use std::collections::VecDeque;
 
@@ -122,6 +122,57 @@ pub(crate) struct SessionCore {
 pub(crate) const IGNORED_WAKE_LIMIT: u32 = 3;
 
 impl SessionCore {
+    /// Queue an item on `lane`, ahead of any lower-priority suffix.
+    pub(crate) fn enqueue(&mut self, lane: Lane, item: QueuedItem) {
+        match lane {
+            Lane::Steering => enqueue_priority(&mut self.steering, item),
+            Lane::FollowUp => enqueue_priority(&mut self.follow_up, item),
+        }
+    }
+
+    /// Append the new goal state as a durable `custom` row. The row mirrors the
+    /// live goal, so a failed write is logged, never fatal.
+    pub(crate) fn persist_goal_state(&mut self, goal: &impl serde::Serialize) {
+        let Some(store) = self.store.as_mut() else {
+            return;
+        };
+        if let Err(error) = store.persist_entry(
+            "custom",
+            serde_json::json!({
+                "customType": bh_core::goals::GOAL_STATE_CUSTOM_TYPE,
+                "data": goal,
+            }),
+        ) {
+            eprintln!("bh-daemon: goal-state persistence failed: {error:#}");
+        }
+    }
+
+    /// Reserve the next event sequence number.
+    pub(crate) fn next_event_sequence(&mut self) -> u64 {
+        self.last_event_sequence += 1;
+        self.last_event_sequence
+    }
+
+    /// Consume the next event sequence and serialize `event` as this
+    /// session's `session_event` frame; callers send it while still holding
+    /// the core lock so broadcast order follows sequence order.
+    pub(crate) fn session_event_payload(&mut self, event: Value) -> Vec<u8> {
+        let sequence = self.next_event_sequence();
+        let meta = crate::protocol::create_daemon_event_meta(
+            &self.active_session_id,
+            sequence,
+            None,
+            Some(&self.generation),
+        );
+        serde_json::to_vec(&crate::protocol::DaemonOutbound::SessionEvent {
+            active_session_id: self.active_session_id.clone(),
+            event,
+            meta: Some(meta),
+            rest: serde_json::Map::default(),
+        })
+        .expect("a session_event frame of JSON values always serializes")
+    }
+
     /// Whether background-origin items are held instead of starting a turn.
     pub(crate) fn background_wakes_paused(&self) -> bool {
         self.ignored_background_wakes >= IGNORED_WAKE_LIMIT

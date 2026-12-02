@@ -469,11 +469,14 @@ impl Worker {
                             policy: if busy { super::TurnPolicy::Queued } else { super::TurnPolicy::Direct },
                             forced_batch: false,
                         };
-                        if busy {
-                            super::enqueue_priority(&mut core.follow_up, item);
-                        } else {
-                            super::enqueue_priority(&mut core.steering, item);
-                        }
+                        core.enqueue(
+                            if busy {
+                                super::Lane::FollowUp
+                            } else {
+                                super::Lane::Steering
+                            },
+                            item,
+                        );
                         true
                     }
                 };
@@ -992,7 +995,7 @@ impl Worker {
         self.checkpoint_queue(QueueCheckpoint::Settle {
             operation: "queue_cleared",
         });
-        let _ = self.emit_action_update(&snapshot);
+        self.emit_action_update(&snapshot);
         for row in &dropped_agent_rows {
             self.bounce_cleared_agent_message(row);
         }

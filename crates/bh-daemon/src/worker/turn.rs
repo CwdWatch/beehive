@@ -1,13 +1,13 @@
 //! One agent turn: the runner that admits queued input, drives the
 //! engine, and settles the result.
+use super::summary::emit_action_update_raw;
 use super::{
-    checkpoint_queue_recovery, compact_action_label, create_daemon_event_meta,
-    emit_refinement_event_for_session, emit_refinement_row, gather_delivery_batch, json, oneshot,
-    persist_custom_row, session_snapshot, take_held_low_notice, AssistantSnapshot, DaemonOutbound,
-    EngineEvent, EventPump, Lane, Map, Notify, OutboundFrame, PromptRequest, QueueCheckpoint,
-    QueuePriority, QueuedItem, Result, SessionActionSnapshot, SessionCore, SessionEngine,
-    TurnSettle, Value, WorkerRecoveryJournal, ABORTED_TURN_SETTLE_ERROR,
-    INBOX_LOW_PIGGYBACK_QUEUE_KEY,
+    checkpoint_queue_recovery, compact_action_label, emit_refinement_event_for_session,
+    emit_refinement_row, emit_worker_event_with, gather_delivery_batch, json, oneshot,
+    persist_custom_row, session_snapshot, take_held_low_notice, AssistantSnapshot, EngineEvent,
+    EventPump, Lane, Notify, PromptRequest, QueueCheckpoint, QueuePriority, QueuedItem,
+    SessionActionSnapshot, SessionCore, SessionEngine, TurnSettle, Value, WorkerRecoveryJournal,
+    ABORTED_TURN_SETTLE_ERROR, INBOX_LOW_PIGGYBACK_QUEUE_KEY,
 };
 
 use std::sync::{Arc, Mutex};
@@ -165,7 +165,7 @@ impl TurnRunner {
                     }
                     let snapshot = Self::snapshot_from(&core);
                     drop(core);
-                    let _ = self.emit_action_update(&snapshot);
+                    emit_action_update_raw(&self.core, &self.events, &snapshot);
                 }
                 self.push_roster_delta();
                 self.run_turn(engine, lane, items).await;
@@ -718,17 +718,7 @@ impl TurnRunner {
                         core.running_tool_calls.remove(tool_call_id);
                     }
                     EngineEvent::CustomMessage(message) => {
-                        if let Some(store) = core.store.as_mut() {
-                            let _ = store.persist_entry(
-                                "custom_message",
-                                json!({
-                                    "customType": message.get("customType").cloned().unwrap_or(Value::Null),
-                                    "content": message.get("content").cloned().unwrap_or(Value::Null),
-                                    "display": message.get("display").cloned().unwrap_or(Value::Bool(true)),
-                                    "details": message.get("details").cloned().unwrap_or(Value::Null),
-                                }),
-                            );
-                        }
+                        persist_custom_row(&mut core, message);
                     }
                     EngineEvent::Compaction { entry, .. } => {
                         // A skipped compaction carries a null entry: publish
@@ -760,15 +750,7 @@ impl TurnRunner {
                     }
                     // The durable mirror of a goal-state change: each row is the new state.
                     EngineEvent::GoalUpdate { goal } => {
-                        if let Some(store) = core.store.as_mut() {
-                            let _ = store.persist_entry(
-                                "custom",
-                                json!({
-                                    "customType": bh_core::goals::GOAL_STATE_CUSTOM_TYPE,
-                                    "data": goal,
-                                }),
-                            );
-                        }
+                        core.persist_goal_state(&goal);
                     }
                     _ => {}
                 }
@@ -859,27 +841,17 @@ impl TurnRunner {
                         if !starts_message && !settles_run {
                             // Streaming updates park in the coalescer; `park_update` only
                             // returns false after the turn joined, which cannot race this closure.
-                            if let Ok(path) = std::env::var("PA_DAEMON_EVENT_LOG") {
-                                use std::io::Write;
-                                if let Some(value) = message.clone().into_wire() {
-                                    if let Ok(mut file) = std::fs::OpenOptions::new()
-                                        .create(true)
-                                        .append(true)
-                                        .open(&path)
-                                    {
-                                        let mut event = json!({
-                                            "type": "message_update",
-                                            "message": value,
-                                        });
-                                        if let Some(stream_event) = &stream_event {
-                                            event["assistantMessageEvent"] = stream_event.clone();
-                                        }
-                                        let _ = writeln!(file, "{event}");
-                                    }
+                            if let Some(value) = message.clone().into_wire() {
+                                let mut event = json!({
+                                    "type": "message_update",
+                                    "message": value,
+                                });
+                                if let Some(stream_event) = &stream_event {
+                                    event["assistantMessageEvent"] = stream_event.clone();
                                 }
+                                append_event_log(&[event]);
                             }
-                            let sequence = core.last_event_sequence + 1;
-                            core.last_event_sequence = sequence;
+                            let sequence = core.next_event_sequence();
                             let delta = stream_event
                                 .as_ref()
                                 .and_then(|event| event.get("delta"))
@@ -1023,22 +995,13 @@ impl TurnRunner {
                         reason,
                     } => {
                         last_retry_error = Some(error_message.clone());
-                        let mut event = json!({
-                            "type": "auto_retry_start",
-                            "attempt": attempt,
-                            "maxAttempts": max_attempts,
-                            "delayMs": delay_ms,
-                            "errorMessage": error_message,
-                        });
-                        match reason {
-                            bh_core::session_engine::auto_retry::RetryStartReason::Quick => {}
-                            bh_core::session_engine::auto_retry::RetryStartReason::Backup {
-                                backup_model,
-                            } => {
-                                event["reason"] = json!("backup");
-                                event["backupModel"] = json!(backup_model);
-                            }
-                        }
+                        let event = auto_retry_start_event(
+                            attempt,
+                            max_attempts,
+                            delay_ms,
+                            &error_message,
+                            reason,
+                        );
                         vec![event]
                     }
                     EngineEvent::AutoRetryEnd {
@@ -1048,20 +1011,13 @@ impl TurnRunner {
                         final_error,
                         restored_model,
                     } => {
-                        let mut event = json!({
-                            "type": "auto_retry_end",
-                            "success": success,
-                            "attempt": attempt,
-                        });
-                        if aborted {
-                            event["aborted"] = json!(true);
-                        }
-                        if let Some(final_error) = &final_error {
-                            event["finalError"] = json!(final_error);
-                        }
-                        if let Some(restored_model) = restored_model {
-                            event["restoredModel"] = json!(restored_model);
-                        }
+                        let event = auto_retry_end_event(
+                            aborted,
+                            success,
+                            attempt,
+                            final_error.as_deref(),
+                            restored_model,
+                        );
                         // The episode's ONE durable outcome row (operator ruling
                         // 2026-09-23), instead of one error row per failed attempt.
                         let error = final_error
@@ -1072,17 +1028,7 @@ impl TurnRunner {
                             create_provider_retry_outcome_message(success, attempt, &error);
                         let outcome = crate::session_commands::custom_message_value(&outcome);
                         if outcome.is_object() {
-                            if let Some(store) = core.store.as_mut() {
-                                let _ = store.persist_entry(
-                                    "custom_message",
-                                    json!({
-                                        "customType": outcome.get("customType").cloned().unwrap_or(Value::Null),
-                                        "content": outcome.get("content").cloned().unwrap_or(Value::Null),
-                                        "display": outcome.get("display").cloned().unwrap_or(Value::Bool(true)),
-                                        "details": outcome.get("details").cloned().unwrap_or(Value::Null),
-                                    }),
-                                );
-                            }
+                            persist_custom_row(&mut core, &outcome);
                         }
                         vec![
                             event,
@@ -1112,38 +1058,10 @@ impl TurnRunner {
                         .position(|frame| frame["type"] == "agent_end")
                         .map(|index| frames.remove(index));
                 }
-                // Verification seam: dump the emitted session events for
-                // harness debugging (PA_DAEMON_EVENT_LOG=<path>).
-                if let Ok(path) = std::env::var("PA_DAEMON_EVENT_LOG") {
-                    use std::io::Write;
-                    if let Ok(mut file) = std::fs::OpenOptions::new()
-                        .create(true)
-                        .append(true)
-                        .open(&path)
-                    {
-                        for frame in &frames {
-                            let _ = writeln!(file, "{frame}");
-                        }
-                    }
-                }
+                append_event_log(&frames);
                 let mut direct_payloads: Vec<Vec<u8>> = Vec::new();
                 for event_json in frames {
-                    let sequence = core.last_event_sequence + 1;
-                    core.last_event_sequence = sequence;
-                    let meta = create_daemon_event_meta(
-                        &core.active_session_id,
-                        sequence,
-                        None,
-                        Some(&core.generation),
-                    );
-                    let outbound = DaemonOutbound::SessionEvent {
-                        active_session_id: core.active_session_id.clone(),
-                        event: event_json,
-                        meta: Some(meta),
-                        rest: Map::default(),
-                    };
-                    let payload = serde_json::to_vec(&outbound).unwrap_or_default();
-                    direct_payloads.push(payload);
+                    direct_payloads.push(core.session_event_payload(event_json));
                 }
                 // Direct frames go out while their sequence still owns the
                 // store lock, so another row cannot overtake them.
@@ -1302,7 +1220,7 @@ impl TurnRunner {
             let _ =
                 tokio::task::spawn_blocking(move || std::fs::File::open(&path)?.sync_all()).await;
         }
-        let _ = self.emit_action_update(&snapshot);
+        emit_action_update_raw(&self.core, &self.events, &snapshot);
         self.idle_notify.notify_waiters();
         for admission_id in settled_admissions {
             self.prompt_admissions.clear(&admission_id);
@@ -1348,26 +1266,8 @@ impl TurnRunner {
                         // The outcome row and the model-facing notice (when edits
                         // applied) persist like the `/refine` command's rows, fenced on
                         // the serviced session.
-                        let outcome_row =
-                            bh_core::session_engine::refine::create_refinement_outcome_message(
-                                &result,
-                            );
-                        if let Ok(value) = serde_json::to_value(
-                            bh_types::session::AgentMessage::Custom(outcome_row),
-                        ) {
-                            emit_refinement_row(&core, &events, &review_session_id, &value);
-                        }
-                        if result.applied_edits.iter().any(|edit| edit.applied) {
-                            let notice =
-                                bh_core::session_engine::refine::create_refinement_notice_message(
-                                    &result,
-                                    bh_core::session_engine::refine::RefinementSource::Auto,
-                                );
-                            if let Ok(value) = serde_json::to_value(
-                                bh_types::session::AgentMessage::Custom(notice),
-                            ) {
-                                emit_refinement_row(&core, &events, &review_session_id, &value);
-                            }
+                        for row in crate::worker::refinement_result_rows(&result) {
+                            emit_refinement_row(&core, &events, &review_session_id, &row);
                         }
                         emit_refinement_event_for_session(
                             &core,
@@ -1391,57 +1291,80 @@ impl TurnRunner {
         }
     }
 
-    /// The post-turn queue projection: an unchanged snapshot stays
-    /// silent.
-    fn emit_action_update(&self, snapshot: &SessionActionSnapshot) -> Result<()> {
-        let mut core = self.core.lock().unwrap();
-        if core.last_action_snapshot.as_ref() == Some(snapshot) {
-            return Ok(());
-        }
-        core.last_action_snapshot = Some(snapshot.clone());
-        let sequence = core.last_event_sequence + 1;
-        core.last_event_sequence = sequence;
-        let meta = create_daemon_event_meta(
-            &core.active_session_id,
-            sequence,
-            None,
-            Some(&core.generation),
-        );
-        let outbound = DaemonOutbound::SessionEvent {
-            active_session_id: core.active_session_id.clone(),
-            event: json!({ "type": "session_action_update", "actions": snapshot }),
-            meta: Some(meta),
-            rest: Map::default(),
-        };
-        let payload = serde_json::to_vec(&outbound)?;
-        drop(core);
-        self.events.send(OutboundFrame::session_event(payload));
-        Ok(())
-    }
-
     fn snapshot_from(core: &SessionCore) -> SessionActionSnapshot {
         session_snapshot(core)
     }
 
     fn emit_turn_event(&self, event: Value) {
-        let mut core = self.core.lock().unwrap();
-        let sequence = core.last_event_sequence + 1;
-        core.last_event_sequence = sequence;
-        let meta = create_daemon_event_meta(
-            &core.active_session_id,
-            sequence,
-            None,
-            Some(&core.generation),
-        );
-        let outbound = DaemonOutbound::SessionEvent {
-            active_session_id: self.active_session_id.clone(),
-            event,
-            meta: Some(meta),
-            rest: Map::default(),
-        };
-        let payload = serde_json::to_vec(&outbound).unwrap_or_default();
-        drop(core);
-        self.events.send(OutboundFrame::session_event(payload));
+        emit_worker_event_with(&self.core, &self.events, event);
+    }
+}
+
+/// The `auto_retry_start` wire frame; a failover retry names its backup model.
+fn auto_retry_start_event(
+    attempt: u32,
+    max_attempts: u32,
+    delay_ms: u64,
+    error_message: &str,
+    reason: bh_core::session_engine::auto_retry::RetryStartReason,
+) -> Value {
+    let mut event = json!({
+        "type": "auto_retry_start",
+        "attempt": attempt,
+        "maxAttempts": max_attempts,
+        "delayMs": delay_ms,
+        "errorMessage": error_message,
+    });
+    match reason {
+        bh_core::session_engine::auto_retry::RetryStartReason::Quick => {}
+        bh_core::session_engine::auto_retry::RetryStartReason::Backup { backup_model } => {
+            event["reason"] = json!("backup");
+            event["backupModel"] = json!(backup_model);
+        }
+    }
+    event
+}
+
+/// The `auto_retry_end` wire frame; optional fields appear only when set.
+fn auto_retry_end_event(
+    aborted: bool,
+    success: bool,
+    attempt: u32,
+    final_error: Option<&str>,
+    restored_model: Option<String>,
+) -> Value {
+    let mut event = json!({
+        "type": "auto_retry_end",
+        "success": success,
+        "attempt": attempt,
+    });
+    if aborted {
+        event["aborted"] = json!(true);
+    }
+    if let Some(final_error) = final_error {
+        event["finalError"] = json!(final_error);
+    }
+    if let Some(restored_model) = restored_model {
+        event["restoredModel"] = json!(restored_model);
+    }
+    event
+}
+
+/// Verification seam: append the emitted session events to the file named by
+/// `PA_DAEMON_EVENT_LOG`, for harness debugging.
+fn append_event_log(frames: &[Value]) {
+    use std::io::Write;
+    let Some(path) = std::env::var_os("PA_DAEMON_EVENT_LOG") else {
+        return;
+    };
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
+        for frame in frames {
+            let _ = writeln!(file, "{frame}");
+        }
     }
 }
 

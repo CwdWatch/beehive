@@ -28,40 +28,13 @@ impl AgentSessionEngine {
         &self,
         resume_at_ms: u64,
     ) -> Option<String> {
-        let wiring = self.cron_wiring()?;
-        let binding = self.kernel_cron_binding()?;
-        let schedule_text = format!(
-            "at {}",
-            bh_core::session::manager::format_iso(resume_at_ms as i64)
-        );
-        let job = wiring
-            .store
-            .create(&bh_core::cron::store::CreateAgentCronJobInput {
-                active_session_id: binding.active_session_id.clone(),
-                session_id: binding.session_id.clone(),
-                session_file: binding.session_file.clone(),
-                cwd: binding.cwd.clone(),
-                source: Some("quota_resume".to_string()),
-                label: Some(
-                    bh_core::session_engine::provider_park::QUOTA_RESUME_CRON_LABEL.to_string(),
-                ),
-                prompt: bh_core::session_engine::provider_park::QUOTA_RESUME_MARKER_TEXT
-                    .to_string(),
-                schedule_text,
-                now: Some(crate::util::now_ms()),
-                ..Default::default()
-            })
-            .ok()?;
-        // Re-arm the scheduler so the armed job gets a live timer
-        // (`drop_queued: false` keeps the queued-fire withdrawal a no-op).
-        if let Some(hook) = &wiring.mutation_hook {
-            let mutation = bh_core::session_engine::host_requests::RlmHeartbeatMutation {
-                job: job.clone(),
-                drop_queued: false,
-            };
-            hook(mutation).await;
-        }
-        Some(job.id)
+        self.arm_one_shot_wake_job(
+            resume_at_ms,
+            "quota_resume",
+            bh_core::session_engine::provider_park::QUOTA_RESUME_CRON_LABEL,
+            bh_core::session_engine::provider_park::QUOTA_RESUME_MARKER_TEXT,
+        )
+        .await
     }
 
     /// Cancel a park's pending wake job; a completed (fired) job stays.

@@ -69,44 +69,19 @@ impl AgentSessionEngine {
         // replacement arms — repeated boundaries must never stack marker
         // turns.
         self.cancel_goal_backoff_wake();
-        let wiring = self.cron_wiring()?;
-        let binding = self.kernel_cron_binding()?;
-        let schedule_text = format!(
-            "at {}",
-            bh_core::session::manager::format_iso(wake_at_ms as i64)
-        );
-        let job = wiring
-            .store
-            .create(&bh_core::cron::store::CreateAgentCronJobInput {
-                active_session_id: binding.active_session_id.clone(),
-                session_id: binding.session_id.clone(),
-                session_file: binding.session_file.clone(),
-                cwd: binding.cwd.clone(),
-                source: Some("goal_backoff_wake".to_string()),
-                label: Some(
-                    bh_core::session_engine::goal_driver::GOAL_BACKOFF_WAKE_CRON_LABEL.to_string(),
-                ),
-                prompt: bh_core::session_engine::goal_driver::GOAL_BACKOFF_WAKE_MARKER_TEXT
-                    .to_string(),
-                schedule_text,
-                now: Some(crate::util::now_ms()),
-                ..Default::default()
-            })
-            .ok()?;
-        // Re-arm the scheduler so the armed job gets a live timer
-        // (`drop_queued: false` keeps the queued-fire withdrawal a no-op).
-        if let Some(hook) = &wiring.mutation_hook {
-            let mutation = bh_core::session_engine::host_requests::RlmHeartbeatMutation {
-                job: job.clone(),
-                drop_queued: false,
-            };
-            hook(mutation).await;
-        }
+        let job_id = self
+            .arm_one_shot_wake_job(
+                wake_at_ms,
+                "goal_backoff_wake",
+                bh_core::session_engine::goal_driver::GOAL_BACKOFF_WAKE_CRON_LABEL,
+                bh_core::session_engine::goal_driver::GOAL_BACKOFF_WAKE_MARKER_TEXT,
+            )
+            .await?;
         *self
             .goal_backoff_wake_job_id
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(job.id.clone());
-        Some(job.id)
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(job_id.clone());
+        Some(job_id)
     }
 
     /// Cancel the pending backoff wake: the successful mint and the goal's

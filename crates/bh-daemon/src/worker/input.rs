@@ -1,11 +1,11 @@
 //! The input handlers behind dispatch: prompt delivery, queue
 //! operations, and agent-message delivery.
 use super::{
-    admit_inbox_notice, admit_inbox_notice_without_wake, enqueue_priority, json, oneshot,
-    parse_custom_message, parse_prompt_images, response_success, sender_is_child_of,
-    AgentFamilyRelationship, AgentMessagePromptPayload, Lane, QueueCheckpoint, QueuePriority,
-    QueuedItem, TurnPolicy, Worker, AGENT_MESSAGE_SOURCE,
-    DEFAULT_AGENT_MESSAGE_MAX_PENDING_PER_SESSION, QUEUED_INPUT_SUSPENDED,
+    admit_inbox_notice, admit_inbox_notice_without_wake, json, oneshot, parse_custom_message,
+    parse_prompt_images, response_success, sender_is_child_of, AgentFamilyRelationship,
+    AgentMessagePromptPayload, Lane, QueueCheckpoint, QueuePriority, QueuedItem, TurnPolicy,
+    Worker, AGENT_MESSAGE_SOURCE, DEFAULT_AGENT_MESSAGE_MAX_PENDING_PER_SESSION,
+    QUEUED_INPUT_SUSPENDED,
 };
 
 use serde_json::Value;
@@ -144,10 +144,7 @@ impl Worker {
                 },
                 forced_batch: false,
             };
-            match lane {
-                Lane::Steering => enqueue_priority(&mut core.steering, item),
-                Lane::FollowUp => enqueue_priority(&mut core.follow_up, item),
-            }
+            core.enqueue(lane, item);
             let snapshot = Self::snapshot_locked(&core);
             (snapshot, queued_behind_work)
         };
@@ -157,7 +154,7 @@ impl Worker {
             operation: "prompt_accepted",
         });
         if queued_behind_work {
-            let _ = self.emit_action_update(&snapshot);
+            self.emit_action_update(&snapshot);
         }
         self.work_notify.notify_one();
         if !wait {
@@ -251,10 +248,7 @@ impl Worker {
             policy: TurnPolicy::Queued,
             forced_batch: false,
         };
-        match lane {
-            Lane::Steering => enqueue_priority(&mut core.steering, item),
-            Lane::FollowUp => enqueue_priority(&mut core.follow_up, item),
-        }
+        core.enqueue(lane, item);
         let snapshot = Self::snapshot_locked(&core);
         drop(core);
         // The queue-write checkpoint: an undelivered lane is live work. The
@@ -267,7 +261,7 @@ impl Worker {
         self.checkpoint_queue(QueueCheckpoint::Admitted {
             operation: queued_operation,
         });
-        let _ = self.emit_action_update(&snapshot);
+        self.emit_action_update(&snapshot);
         self.work_notify.notify_one();
         let command = if lane == Lane::Steering {
             "steer"
@@ -319,7 +313,7 @@ impl Worker {
                 // refreshed strip must reach the clients (the projection
                 // recomputes under the emission lock so a concurrent read
                 // hook's newer copy is never overwritten).
-                let _ = crate::worker::emit_action_update_fresh(&self.core, &self.events);
+                crate::worker::emit_action_update_fresh(&self.core, &self.events);
                 true
             }
             Err(_) => false,
@@ -597,7 +591,7 @@ impl Worker {
             // Refresh the client projection after the durable inbox change.
             // Inbox-only delivery has no lane row and does not notify the
             // runner; ordinary delivery may have refreshed or queued one.
-            let _ = crate::worker::emit_action_update_fresh(&self.core, &self.events);
+            crate::worker::emit_action_update_fresh(&self.core, &self.events);
             let receipt = agent_message_receipt(&id, &target, message, lane, queued, &sender);
             return response_success(None, "worker_deliver_message", Some(receipt));
         }
@@ -690,10 +684,7 @@ impl Worker {
                 policy: TurnPolicy::Injected,
                 forced_batch: false,
             };
-            match lane {
-                Lane::Steering => enqueue_priority(&mut core.steering, item),
-                Lane::FollowUp => enqueue_priority(&mut core.follow_up, item),
-            }
+            core.enqueue(lane, item);
             let snapshot = Self::snapshot_locked(&core);
             (id, queued, snapshot, target)
         };
@@ -705,7 +696,7 @@ impl Worker {
                 Lane::FollowUp => "follow_up_queued",
             },
         });
-        let _ = self.emit_action_update(&snapshot);
+        self.emit_action_update(&snapshot);
         self.work_notify.notify_one();
         let receipt = agent_message_receipt(&id, &target, message, lane, queued, &sender);
         response_success(None, "worker_deliver_message", Some(receipt))
