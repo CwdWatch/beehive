@@ -1013,22 +1013,13 @@ impl TurnRunner {
                         reason,
                     } => {
                         last_retry_error = Some(error_message.clone());
-                        let mut event = json!({
-                            "type": "auto_retry_start",
-                            "attempt": attempt,
-                            "maxAttempts": max_attempts,
-                            "delayMs": delay_ms,
-                            "errorMessage": error_message,
-                        });
-                        match reason {
-                            bh_core::session_engine::auto_retry::RetryStartReason::Quick => {}
-                            bh_core::session_engine::auto_retry::RetryStartReason::Backup {
-                                backup_model,
-                            } => {
-                                event["reason"] = json!("backup");
-                                event["backupModel"] = json!(backup_model);
-                            }
-                        }
+                        let event = auto_retry_start_event(
+                            attempt,
+                            max_attempts,
+                            delay_ms,
+                            &error_message,
+                            reason,
+                        );
                         vec![event]
                     }
                     EngineEvent::AutoRetryEnd {
@@ -1038,20 +1029,13 @@ impl TurnRunner {
                         final_error,
                         restored_model,
                     } => {
-                        let mut event = json!({
-                            "type": "auto_retry_end",
-                            "success": success,
-                            "attempt": attempt,
-                        });
-                        if aborted {
-                            event["aborted"] = json!(true);
-                        }
-                        if let Some(final_error) = &final_error {
-                            event["finalError"] = json!(final_error);
-                        }
-                        if let Some(restored_model) = restored_model {
-                            event["restoredModel"] = json!(restored_model);
-                        }
+                        let event = auto_retry_end_event(
+                            aborted,
+                            success,
+                            attempt,
+                            final_error.as_deref(),
+                            restored_model,
+                        );
                         // The episode's ONE durable outcome row (operator ruling
                         // 2026-09-23), instead of one error row per failed attempt.
                         let error = final_error
@@ -1062,17 +1046,7 @@ impl TurnRunner {
                             create_provider_retry_outcome_message(success, attempt, &error);
                         let outcome = crate::session_commands::custom_message_value(&outcome);
                         if outcome.is_object() {
-                            if let Some(store) = core.store.as_mut() {
-                                let _ = store.persist_entry(
-                                    "custom_message",
-                                    json!({
-                                        "customType": outcome.get("customType").cloned().unwrap_or(Value::Null),
-                                        "content": outcome.get("content").cloned().unwrap_or(Value::Null),
-                                        "display": outcome.get("display").cloned().unwrap_or(Value::Bool(true)),
-                                        "details": outcome.get("details").cloned().unwrap_or(Value::Null),
-                                    }),
-                                );
-                            }
+                            persist_custom_row(&mut core, &outcome);
                         }
                         vec![
                             event,
@@ -1361,6 +1335,56 @@ impl TurnRunner {
     fn emit_turn_event(&self, event: Value) {
         emit_worker_event_with(&self.core, &self.events, event);
     }
+}
+
+/// The `auto_retry_start` wire frame; a failover retry names its backup model.
+fn auto_retry_start_event(
+    attempt: u32,
+    max_attempts: u32,
+    delay_ms: u64,
+    error_message: &str,
+    reason: bh_core::session_engine::auto_retry::RetryStartReason,
+) -> Value {
+    let mut event = json!({
+        "type": "auto_retry_start",
+        "attempt": attempt,
+        "maxAttempts": max_attempts,
+        "delayMs": delay_ms,
+        "errorMessage": error_message,
+    });
+    match reason {
+        bh_core::session_engine::auto_retry::RetryStartReason::Quick => {}
+        bh_core::session_engine::auto_retry::RetryStartReason::Backup { backup_model } => {
+            event["reason"] = json!("backup");
+            event["backupModel"] = json!(backup_model);
+        }
+    }
+    event
+}
+
+/// The `auto_retry_end` wire frame; optional fields appear only when set.
+fn auto_retry_end_event(
+    aborted: bool,
+    success: bool,
+    attempt: u32,
+    final_error: Option<&str>,
+    restored_model: Option<String>,
+) -> Value {
+    let mut event = json!({
+        "type": "auto_retry_end",
+        "success": success,
+        "attempt": attempt,
+    });
+    if aborted {
+        event["aborted"] = json!(true);
+    }
+    if let Some(final_error) = final_error {
+        event["finalError"] = json!(final_error);
+    }
+    if let Some(restored_model) = restored_model {
+        event["restoredModel"] = json!(restored_model);
+    }
+    event
 }
 
 /// Verification seam: append the emitted session events to the file named by
