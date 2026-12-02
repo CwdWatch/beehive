@@ -125,6 +125,20 @@ impl Supervisor {
     /// the tombstone's [`recorded_process_alive`]): the process is
     /// provably gone, or the pid provably names a different process now.
     /// An unobservable pid proves nothing and answers `false`.
+    /// A registrant's journal path is unknown: reserve an unused generation
+    /// instead of `None`, which boot backfill could bind to the predecessor's
+    /// legacy journal. This does not claim the registrant writes this file.
+    fn reserve_unused_orphan_journal(&self, descriptor: &mut crate::descriptor::WorkerDescriptor) {
+        descriptor.orphan_process_journal_path = Some(
+            crate::journal::orphan_journal_path(
+                &self.descriptor_dir,
+                &format!("{}-{}", descriptor.worker_id, uuid::Uuid::new_v4()),
+            )
+            .to_string_lossy()
+            .into_owned(),
+        );
+    }
+
     async fn recorded_worker_is_gone(&self, resident: &Arc<ResidentWorker>) -> bool {
         let (pid, expected) = {
             let descriptor = resident.descriptor.lock().await;
@@ -413,14 +427,7 @@ impl Supervisor {
                 // The registrant's path is unknown: reserve an unused generation
                 // path so boot backfill cannot restore the predecessor's legacy
                 // path. This does not claim the live registrant writes this file.
-                descriptor.orphan_process_journal_path = Some(
-                    crate::journal::orphan_journal_path(
-                        &self.descriptor_dir,
-                        &format!("{}-{}", descriptor.worker_id, uuid::Uuid::new_v4()),
-                    )
-                    .to_string_lossy()
-                    .into_owned(),
-                );
+                self.reserve_unused_orphan_journal(&mut descriptor);
             }
             descriptor.pid = *pid;
             // Refresh the identity from the live registrant: a recycled pid must not keep
@@ -572,14 +579,7 @@ impl Supervisor {
                     // A tombstoned registrant also has an unknown journal path.
                     // Reserve an unused generation instead of None, which boot
                     // backfill could bind to the predecessor's legacy journal.
-                    descriptor.orphan_process_journal_path = Some(
-                        crate::journal::orphan_journal_path(
-                            &self.descriptor_dir,
-                            &format!("{}-{}", descriptor.worker_id, uuid::Uuid::new_v4()),
-                        )
-                        .to_string_lossy()
-                        .into_owned(),
-                    );
+                    self.reserve_unused_orphan_journal(&mut descriptor);
                     descriptor.pid = registration.pid;
                 }
                 if let Some(start_id) = crate::lease::get_process_start_id(registration.pid as u32)
