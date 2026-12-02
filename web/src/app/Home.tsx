@@ -1,4 +1,5 @@
 import { openPanel } from "../panels/store";
+import { ProviderPanel } from "../panels/ProviderPanel";
 import { IconPlus, Logo } from "./icons";
 
 const TIPS: [string, string][] = [
@@ -10,7 +11,8 @@ const TIPS: [string, string][] = [
 
 export function Home() {
   return (
-    <div className="grid h-full place-items-center p-6">
+    <div className="grid h-full grid-cols-2">
+      <div className="grid place-items-center border-r border-line p-6">
       <div className="w-full max-w-sm text-center">
         <div className="mx-auto mb-4 grid h-12 w-12 place-items-center rounded-xl border border-line bg-surface"><Logo size={24} /></div>
         <h1 className="mb-1 text-base font-semibold tracking-tight text-fg">Select an agent to get started</h1>
@@ -26,6 +28,8 @@ export function Home() {
           ))}
         </ul>
       </div>
+      </div>
+      <ProviderPanel />
     </div>
   );
 }

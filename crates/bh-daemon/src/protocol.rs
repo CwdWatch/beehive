@@ -169,6 +169,7 @@ pub const KNOWN_COMMAND_TYPES: &[&str] = &[
     "remove_mcp_connection",
     "mark_anthropic_warning_shown",
     "list_persistent_shells",
+    "get_provider_status",
     "tail_persistent_shell",
     "kill_persistent_shell",
     "get_session_messages",
@@ -347,6 +348,7 @@ pub fn default_server_capabilities() -> Vec<DaemonServerCapability> {
                 "kernel_bash_activity",
                 "persistent_shells",
                 "session_content_search",
+                "provider_status",
                 "factory_activity",
                 "session_input_admission",
                 "prompt_admission_cancellation",
@@ -959,6 +961,7 @@ pub fn command_active_session_id(command: &DaemonCommand) -> Option<&str> {
         | DaemonCommand::SendMessage { .. }
         | DaemonCommand::AckResult { .. }
         | DaemonCommand::ListPersistentShells { .. }
+        | DaemonCommand::GetProviderStatus { .. }
         | DaemonCommand::SearchSessionContent { .. }
         | DaemonCommand::TailPersistentShell { .. }
         | DaemonCommand::KillPersistentShell { .. }
@@ -1011,6 +1014,7 @@ pub fn command_type_name(command: &DaemonCommand) -> &'static str {
         DaemonCommand::TailKernelBash { .. } => "tail_kernel_bash",
         DaemonCommand::KillKernelBash { .. } => "kill_kernel_bash",
         DaemonCommand::ListPersistentShells { .. } => "list_persistent_shells",
+        DaemonCommand::GetProviderStatus { .. } => "get_provider_status",
         DaemonCommand::SearchSessionContent { .. } => "search_session_content",
         DaemonCommand::TailPersistentShell { .. } => "tail_persistent_shell",
         DaemonCommand::KillPersistentShell { .. } => "kill_persistent_shell",

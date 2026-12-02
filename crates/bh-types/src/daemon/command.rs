@@ -601,6 +601,17 @@ pub enum DaemonCommand {
         #[serde(flatten)]
         rest: JsonMap,
     },
+    /// What the supervisor knows about each signed-in provider: login kind, account, plan, usage
+    /// windows, balance. `refresh` skips the 60 s cache. Rust-native extension, advertised by the
+    /// `provider_status` capability.
+    GetProviderStatus {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
+        #[serde(default)]
+        refresh: bool,
+        #[serde(flatten)]
+        rest: JsonMap,
+    },
     /// The saved sessions whose user or assistant message text contains `query`
     /// (case-insensitive). Rust-native extension, advertised by the `session_content_search`
     /// capability.

@@ -768,6 +768,23 @@ impl Supervisor {
                 .await;
                 (vec![line], false)
             }
+            DaemonCommand::GetProviderStatus { refresh, .. } => {
+                let policy = if *refresh {
+                    bh_core::provider_status::CachePolicy::Refetch
+                } else {
+                    bh_core::provider_status::CachePolicy::UseCache
+                };
+                let providers =
+                    bh_core::provider_status::provider_statuses(&self.options.agent_dir, policy)
+                        .await;
+                self.note_provider_status_viewed(&providers, policy);
+                let response = response_success(
+                    Some(&command_id),
+                    &type_name,
+                    Some(json!({ "providers": providers })),
+                );
+                (vec![response_line(&response)], false)
+            }
             DaemonCommand::SearchSessionContent {
                 session_dir, query, ..
             } => {

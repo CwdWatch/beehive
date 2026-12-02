@@ -399,6 +399,10 @@ const WIRE_FIXTURES: &[(&str, &str)] = &[
         r#"{"type": "list_persistent_shells"}"#,
     ),
     (
+        "get_provider_status",
+        r#"{"type": "get_provider_status", "refresh": true}"#,
+    ),
+    (
         "tail_persistent_shell",
         r#"{"type": "tail_persistent_shell", "shellId": "s", "lines": 50}"#,
     ),

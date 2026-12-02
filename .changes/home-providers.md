@@ -1,0 +1,1 @@
+- The web home page shows each signed-in provider with its account, plan, usage windows, balance and Daybreak Blue models.

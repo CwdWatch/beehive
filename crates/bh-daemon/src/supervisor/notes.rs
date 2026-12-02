@@ -62,6 +62,22 @@ impl Supervisor {
         }
     }
 
+    /// Emit the provider panel's `provider status viewed` event: counts only.
+    pub(crate) fn note_provider_status_viewed(
+        &self,
+        providers: &[bh_core::provider_status::ProviderStatus],
+        policy: bh_core::provider_status::CachePolicy,
+    ) {
+        if !self.telemetry_recording_on() {
+            return;
+        }
+        if let Some(client) = &*self.telemetry.lock().unwrap() {
+            bh_core::session_engine::telemetry::track_provider_status_viewed(
+                client, providers, policy,
+            );
+        }
+    }
+
     /// Emit the deleted-child usage capture's `daemon event` (kind
     /// `deleted_child_usage_captured`): source + count, primitives only.
     pub(crate) fn note_deleted_child_usage_captured(&self, source: &str, count: usize) {

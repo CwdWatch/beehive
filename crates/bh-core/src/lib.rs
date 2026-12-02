@@ -54,6 +54,7 @@ pub mod packages;
 pub mod platform;
 pub mod plugins;
 pub mod prompts;
+pub mod provider_status;
 pub mod refinement;
 pub mod resources;
 pub mod session;

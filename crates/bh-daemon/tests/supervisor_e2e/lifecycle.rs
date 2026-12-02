@@ -54,6 +54,7 @@ fn supervisor_end_to_end_scripted_session_lifecycle() {
             "kernel_bash_activity",
             "persistent_shells",
             "session_content_search",
+            "provider_status",
             "session_input_admission",
             "prompt_admission_cancellation",
             "owned_prompt_cancellation",

@@ -77,6 +77,31 @@ pub fn track_plugin_router_used(client: &TelemetryClient, target: Option<(&str, 
     client.track("plugin router used", properties);
 }
 
+/// Track one served provider panel (`provider status viewed`, schema v1): how many providers
+/// are signed in, how many of them failed, and whether the viewer asked for a refresh. Counts
+/// only, never provider names, accounts or balances.
+pub fn track_provider_status_viewed(
+    client: &TelemetryClient,
+    providers: &[crate::provider_status::ProviderStatus],
+    policy: crate::provider_status::CachePolicy,
+) {
+    use crate::provider_status::{CachePolicy, ProviderState};
+    let failed = providers
+        .iter()
+        .filter(|provider| {
+            matches!(
+                provider.state,
+                ProviderState::Expired | ProviderState::Error
+            )
+        })
+        .count();
+    let mut properties = base_properties("daemon");
+    properties.set("provider_count", Value::from(providers.len()));
+    properties.set("error_count", Value::from(failed));
+    properties.set("refresh", Value::from(policy == CachePolicy::Refetch));
+    client.track("provider status viewed", properties);
+}
+
 /// Track the boot descriptor-adoption pass's `daemon event` (schema v1, kind
 /// `worker_adoption`): the boot kind and per-outcome counts, never session payload.
 /// `skipped_idle` counts the dead descriptors the busy-evidence filter parked.

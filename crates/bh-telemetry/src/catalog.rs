@@ -922,6 +922,18 @@ const PLUGIN_ROUTER_USED: EventRule = EventRule {
     ],
 };
 
+/// The web home page's provider panel was served (v1): counts and the refresh flag only; never
+/// provider names, accounts or balances.
+const PROVIDER_STATUS_VIEWED: EventRule = EventRule {
+    name: "provider status viewed",
+    since: 1,
+    properties: &[
+        ("provider_count", required(count())),
+        ("error_count", required(count())),
+        ("refresh", required(boolean())),
+    ],
+};
+
 /// `session archived` (v1): the daemon `kill` path.
 const SESSION_ARCHIVED: EventRule = EventRule {
     name: "session archived",
@@ -1175,6 +1187,7 @@ pub fn catalog() -> Vec<&'static EventRule> {
         &DAEMON_EVENT,
         &MODEL_REFUSED,
         &PLUGIN_ROUTER_USED,
+        &PROVIDER_STATUS_VIEWED,
         &SESSION_ARCHIVED,
         &TUI_EXIT,
         &TUI_IPYTHON_BASH_RENDERED,
