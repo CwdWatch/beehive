@@ -188,6 +188,10 @@ install-local:
 catalog-assets-gates:
 	python3 scripts/release/test_catalog_assets.py
 
+# Same-out-dir multi-target decoder metadata and promotion identity.
+decoder-manifest-gates:
+	python3 scripts/release/test_decoder_manifest.py
+
 # Local one-command perf run (crates/bh-perf/README.md documents the
 # scenario set): build the release binaries, generate the small corpus,
 # bench every scenario 10x, print the table. Run it on a quiet machine —
@@ -224,4 +228,4 @@ lifecycle-checks:
 	done; \
 	exit $$status
 
-.PHONY: lifecycle-checks check web web-e2e desktop deny actionlint glibc-gate release-dry-run audit-build package catalog-assets-fixture catalog-assets-gates fold-gates perf test-archive test-partition test-machine-wide
+.PHONY: lifecycle-checks check web web-e2e desktop deny actionlint glibc-gate release-dry-run audit-build package catalog-assets-fixture catalog-assets-gates decoder-manifest-gates fold-gates perf test-archive test-partition test-machine-wide
