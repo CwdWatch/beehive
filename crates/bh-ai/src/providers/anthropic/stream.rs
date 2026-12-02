@@ -8,6 +8,7 @@ use crate::cache_pricing::{
     AnthropicCacheCreationUsage,
 };
 use crate::env_api_keys::get_env_api_key;
+use crate::event_stream::initial_assistant_message;
 use crate::event_stream::AssistantMessageEventStream;
 use crate::event_stream::{
     create_assistant_message_event_stream, AssistantMessageEvent, AssistantMessageEventWriter,
@@ -21,9 +22,8 @@ use crate::providers::anthropic::{
 };
 use crate::types::{
     done_reason, error_reason, AssistantContent, AssistantMessage, Context, Model, StopReason,
-    TextContent, ThinkingContent, ToolCall, Usage,
+    TextContent, ThinkingContent, ToolCall,
 };
-use crate::utils_inner::diagnostics::now_ms;
 use crate::utils_inner::http::{send, HttpResponse, RequestOptions};
 use crate::utils_inner::json_parse::{
     parse_json_with_repair, parse_streaming_json, StreamingJsonAccumulator,
@@ -133,21 +133,7 @@ pub fn stream_anthropic(
     let (writer, reader) = create_assistant_message_event_stream();
 
     tokio::spawn(async move {
-        let mut output = AssistantMessage {
-            content: Vec::new(),
-            api: model.api.clone(),
-            provider: model.provider.clone(),
-            model: model.id.clone(),
-            response_model: None,
-            response_id: None,
-            diagnostics: None,
-            usage: Usage::default(),
-            stop_reason: StopReason::Stop,
-            stop_reason_raw: None,
-            error_message: None,
-            timestamp: now_ms(),
-            rest: Map::default(),
-        };
+        let mut output = initial_assistant_message(&model.api, &model.provider, &model.id);
 
         let result = run_stream(&model, &context, options.as_ref(), &mut output, &writer).await;
         match result {

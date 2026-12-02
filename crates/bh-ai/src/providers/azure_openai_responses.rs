@@ -11,6 +11,7 @@ use crate::event_stream::{
     create_assistant_message_event_stream, AssistantMessageEvent, AssistantMessageEventStream,
     AssistantMessageEventWriter,
 };
+use crate::event_stream::{initial_assistant_message, missing_api_key_event_stream};
 use crate::models::{clamp_thinking_level, supports_thinking};
 use crate::providers::openai_responses_shared::{
     convert_responses_messages, convert_responses_tools, ConvertResponsesMessagesOptions,
@@ -20,9 +21,8 @@ use crate::providers::simple_options::build_base_options;
 use crate::registry::Provider;
 use crate::types::{
     done_reason, error_reason, AssistantMessage, CacheRetention, Context, Model, ModelExt,
-    ModelThinkingLevel, SimpleStreamOptions, StopReason, StreamOptions, Usage,
+    ModelThinkingLevel, SimpleStreamOptions, StopReason, StreamOptions,
 };
-use crate::utils_inner::diagnostics::now_ms;
 use crate::utils_inner::http::{send, HttpResponse, RequestOptions};
 use crate::utils_inner::json_parse::{parse_json_with_repair, parse_streaming_json};
 use crate::utils_inner::sse::SseDecoder;
@@ -262,21 +262,8 @@ pub fn stream_azure_openai_responses(
     let (writer, reader) = create_assistant_message_event_stream();
 
     tokio::spawn(async move {
-        let mut output = AssistantMessage {
-            content: Vec::new(),
-            api: API_AZURE_OPENAI_RESPONSES.to_string(),
-            provider: model.provider.clone(),
-            model: model.id.clone(),
-            response_model: None,
-            response_id: None,
-            diagnostics: None,
-            usage: Usage::default(),
-            stop_reason: StopReason::Stop,
-            stop_reason_raw: None,
-            error_message: None,
-            timestamp: now_ms(),
-            rest: Map::default(),
-        };
+        let mut output =
+            initial_assistant_message(API_AZURE_OPENAI_RESPONSES, &model.provider, &model.id);
 
         let result = run_stream(&model, &context, options.as_ref(), &mut output, &writer).await;
         match result {
@@ -463,28 +450,7 @@ pub fn stream_simple_azure_openai_responses(
         .and_then(|options| options.base.api_key.clone())
         .or_else(|| get_env_api_key(&model.provider));
     let Some(api_key) = api_key else {
-        let (writer, reader) = create_assistant_message_event_stream();
-        let message = AssistantMessage {
-            content: Vec::new(),
-            api: API_AZURE_OPENAI_RESPONSES.to_string(),
-            provider: model.provider.clone(),
-            model: model.id.clone(),
-            response_model: None,
-            response_id: None,
-            diagnostics: None,
-            usage: Usage::default(),
-            stop_reason: StopReason::Error,
-            stop_reason_raw: None,
-            error_message: Some(format!("No API key for provider: {}", model.provider)),
-            timestamp: now_ms(),
-            rest: Map::default(),
-        };
-        writer.push(AssistantMessageEvent::Error {
-            reason: crate::types::ErrorStopReason::Error,
-            error: message.clone(),
-        });
-        writer.end(Some(message));
-        return reader;
+        return missing_api_key_event_stream(API_AZURE_OPENAI_RESPONSES, model);
     };
     let base = build_base_options(model, options, Some(&api_key));
     let clamped_reasoning = options

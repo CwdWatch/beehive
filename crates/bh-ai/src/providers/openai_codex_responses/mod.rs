@@ -9,6 +9,7 @@ use crate::event_stream::{
     create_assistant_message_event_stream, AssistantMessageEvent, AssistantMessageEventStream,
     AssistantMessageEventWriter,
 };
+use crate::event_stream::{initial_assistant_message, missing_api_key_event_stream};
 use crate::models::clamp_thinking_level;
 use crate::providers::openai_codex_responses::errors::{
     append_transport_failure_diagnostic, apply_codex_service_tier_pricing,
@@ -35,9 +36,8 @@ use crate::providers::simple_options::build_base_options;
 use crate::registry::Provider;
 use crate::types::{
     done_reason, error_reason, AssistantMessage, Context, Model, ModelThinkingLevel, ServiceTier,
-    SimpleStreamOptions, StopReason, StreamOptions, Transport, Usage,
+    SimpleStreamOptions, StopReason, StreamOptions, Transport,
 };
-use crate::utils_inner::diagnostics::now_ms;
 use crate::utils_inner::http::{send, HttpResponse, RequestOptions};
 use crate::utils_inner::json_parse::parse_json_with_repair;
 use crate::utils_inner::sse::SseDecoder;
@@ -159,21 +159,8 @@ pub fn stream_openai_codex_responses(
     let (writer, reader) = create_assistant_message_event_stream();
 
     tokio::spawn(async move {
-        let mut output = AssistantMessage {
-            content: Vec::new(),
-            api: API_OPENAI_CODEX_RESPONSES.to_string(),
-            provider: model.provider.clone(),
-            model: model.id.clone(),
-            response_model: None,
-            response_id: None,
-            diagnostics: None,
-            usage: Usage::default(),
-            stop_reason: StopReason::Stop,
-            stop_reason_raw: None,
-            error_message: None,
-            timestamp: now_ms(),
-            rest: Map::default(),
-        };
+        let mut output =
+            initial_assistant_message(API_OPENAI_CODEX_RESPONSES, &model.provider, &model.id);
 
         let result = run_stream(&model, &context, options.as_ref(), &mut output, &writer).await;
         match result {
@@ -816,28 +803,7 @@ pub fn stream_simple_openai_codex_responses(
         .filter(|key| !key.is_empty())
         .or_else(|| get_env_api_key(&model.provider));
     let Some(api_key) = api_key else {
-        let (writer, reader) = create_assistant_message_event_stream();
-        let message = AssistantMessage {
-            content: Vec::new(),
-            api: model.api.clone(),
-            provider: model.provider.clone(),
-            model: model.id.clone(),
-            response_model: None,
-            response_id: None,
-            diagnostics: None,
-            usage: Usage::default(),
-            stop_reason: StopReason::Error,
-            stop_reason_raw: None,
-            error_message: Some(format!("No API key for provider: {}", model.provider)),
-            timestamp: now_ms(),
-            rest: Map::default(),
-        };
-        writer.push(AssistantMessageEvent::Error {
-            reason: crate::types::ErrorStopReason::Error,
-            error: message.clone(),
-        });
-        writer.end(Some(message));
-        return reader;
+        return missing_api_key_event_stream(&model.api, model);
     };
 
     let base = build_base_options(model, options, Some(&api_key));
@@ -885,6 +851,7 @@ impl Provider for OpenAICodexResponsesProvider {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::types::Usage;
     use std::collections::HashMap;
 
     /// The user-facing text for a failed codex stream is the verbatim error message; the

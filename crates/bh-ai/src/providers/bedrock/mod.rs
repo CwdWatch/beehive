@@ -21,6 +21,7 @@ use crate::event_stream::{
     create_assistant_message_event_stream, AssistantMessageEvent, AssistantMessageEventStream,
     AssistantMessageEventWriter,
 };
+use crate::event_stream::{failed_assistant_message_event_stream, initial_assistant_message};
 use crate::providers::bedrock::auth::{resolve_credentials, resolve_endpoint, sigv4_headers};
 use crate::providers::bedrock::convert::{
     convert_messages, convert_tool_config, get_model_match_candidates, map_stop_reason,
@@ -35,9 +36,8 @@ use crate::providers::simple_options::{build_base_options, clamp_reasoning};
 use crate::registry::Provider;
 use crate::types::{
     done_reason, error_reason, AssistantMessage, CacheRetention, Context, Model,
-    ModelThinkingLevel, SimpleStreamOptions, StopReason, StreamOptions, ThinkingBudgets, Usage,
+    ModelThinkingLevel, SimpleStreamOptions, StopReason, StreamOptions, ThinkingBudgets,
 };
-use crate::utils_inner::diagnostics::now_ms;
 use crate::utils_inner::http::{send, HttpResponse, RequestOptions};
 use crate::utils_inner::stream_failure::{
     record_stream_failure, stream_failure_from_stop_reason, ConnectionErrorProfile, ProviderError,
@@ -248,21 +248,8 @@ pub fn stream_bedrock(
     let (writer, reader) = create_assistant_message_event_stream();
 
     tokio::spawn(async move {
-        let mut output = AssistantMessage {
-            content: Vec::new(),
-            api: API_BEDROCK_CONVERSE_STREAM.to_string(),
-            provider: model.provider.clone(),
-            model: model.id.clone(),
-            response_model: None,
-            response_id: None,
-            diagnostics: None,
-            usage: Usage::default(),
-            stop_reason: StopReason::Stop,
-            stop_reason_raw: None,
-            error_message: None,
-            timestamp: now_ms(),
-            rest: Map::default(),
-        };
+        let mut output =
+            initial_assistant_message(API_BEDROCK_CONVERSE_STREAM, &model.provider, &model.id);
 
         let result = run_stream(&model, &context, options.as_ref(), &mut output, &writer).await;
         match result {
@@ -820,28 +807,7 @@ pub fn stream_simple_bedrock(
         ) {
             Ok(adjusted) => adjusted,
             Err(message) => {
-                let (writer, reader) = create_assistant_message_event_stream();
-                let message = AssistantMessage {
-                    content: Vec::new(),
-                    api: model.api.clone(),
-                    provider: model.provider.clone(),
-                    model: model.id.clone(),
-                    response_model: None,
-                    response_id: None,
-                    diagnostics: None,
-                    usage: Usage::default(),
-                    stop_reason: StopReason::Error,
-                    stop_reason_raw: None,
-                    error_message: Some(message),
-                    timestamp: now_ms(),
-                    rest: Map::default(),
-                };
-                writer.push(AssistantMessageEvent::Error {
-                    reason: error_reason(StopReason::Error),
-                    error: message.clone(),
-                });
-                writer.end(Some(message));
-                return reader;
+                return failed_assistant_message_event_stream(&model.api, model, message);
             }
         };
 
