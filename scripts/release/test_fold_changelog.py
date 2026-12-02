@@ -14,7 +14,6 @@ Run: python3 scripts/release/test_fold_changelog.py  (or: make fold-gates)
 
 from __future__ import annotations
 
-import os
 import shutil
 import subprocess
 import sys

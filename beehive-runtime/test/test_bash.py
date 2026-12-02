@@ -7,7 +7,6 @@ import os
 import resource
 import shlex
 import signal
-import socket
 import subprocess
 import sys
 import tempfile
@@ -16,7 +15,6 @@ import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
-from types import FunctionType, SimpleNamespace
 from unittest import mock
 
 from rlm import bash

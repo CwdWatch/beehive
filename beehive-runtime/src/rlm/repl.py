@@ -11,7 +11,6 @@ import ast
 import asyncio
 import codecs
 import contextvars
-import ctypes
 import functools
 import inspect
 import io
@@ -467,7 +466,6 @@ def _request_interrupt(target: str | None) -> None:
     """
     global _sigint_target
     with _interrupt_lock:
-        task = _active["task"]
         rid = _active["rid"]
         if rid is not None and (target is None or target == rid):
             # Active, or in the done-task handoff before _run_guarded's finally:
