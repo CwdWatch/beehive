@@ -4,9 +4,7 @@
 use super::agent_messaging::sanitize_message_header_value;
 use super::tool_output_release::{effect, loop_release_mask, session_release_mask, ReleaseEffect};
 use crate::cron::AgentCronJob;
-use bh_types::ai::{
-    AssistantMessage, TextContent, ToolResultMessage, UserContent, UserContentBlock, UserMessage,
-};
+use bh_types::ai::{TextContent, ToolResultMessage, UserContent, UserContentBlock, UserMessage};
 use bh_types::session::AgentMessage;
 use std::borrow::Cow;
 use std::fmt::Write as _;
