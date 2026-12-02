@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyRosterUpdate, buildForest, flatten, removedSubagentFiles, type RosterEntry } from "./roster";
+import { applyRosterUpdate, buildForest, flatten, isUnnamedEmpty, removedSubagentFiles, type RosterEntry } from "./roster";
 import { inactiveEntries } from "./sidebarModel";
 
 const entry = (agentId: string, summary: Record<string, any> = {}, status: RosterEntry["status"] = "idle"): RosterEntry => ({ agentId, status, summary });
@@ -65,5 +65,13 @@ describe("revived and deleted subagents", () => {
     const rest = applyRosterUpdate(roster, update);
     expect(inactiveEntries(rest, saved)).toHaveLength(1);
     expect(inactiveEntries(rest, saved, gone)).toEqual([]);
+  });
+});
+
+describe("isUnnamedEmpty", () => {
+  it("hides saved empty drafts but keeps a just-created resident session", () => {
+    const draft = { lifecycle: "draft", messageCount: 0 };
+    expect(isUnnamedEmpty(entry("saved", draft, "inactive"))).toBe(true);
+    expect(isUnnamedEmpty(entry("fresh", draft, "idle"))).toBe(false);
   });
 });

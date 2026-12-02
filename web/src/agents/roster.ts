@@ -158,10 +158,10 @@ export function activityLabel(entry: RosterEntry): string {
   return entry.status === "inactive" ? "saved" : "needs input";
 }
 
-/** Draft sessions that never got a name or a message (the TUI hides these too). */
+/** Saved draft sessions that never got a name or a message. A resident draft (just created, not yet prompted) stays visible. */
 export function isUnnamedEmpty(entry: RosterEntry): boolean {
   const s = entry.summary;
-  return s.lifecycle === "draft" && !s.sessionName && !s.name && !s.messageCount && entry.status !== "running";
+  return s.lifecycle === "draft" && !s.sessionName && !s.name && !s.messageCount && entry.status === "inactive";
 }
 
 /** Model of a summary: a plain id string or a `{provider, id|modelId}` object. */
