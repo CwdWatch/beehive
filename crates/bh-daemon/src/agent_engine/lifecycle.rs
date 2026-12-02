@@ -1204,33 +1204,30 @@ impl AgentSessionEngine {
         })
     }
 
-    async fn build_session(&self, model: &Model) -> anyhow::Result<CoreSessionEngine> {
-        let agent_model =
-            json_round_trip(model).ok_or_else(|| anyhow::anyhow!("model conversion failed"))?;
-        // The live queue-delivery modes: read under a scoped lock (a std
-        // guard must never ride the awaits below).
-        let (steering_mode, follow_up_mode) = {
-            let delivery_modes = self.queue_modes.lock().expect("queue modes");
-            (
-                delivery_modes.0.as_deref().and_then(Self::queue_mode),
-                delivery_modes.1.as_deref().and_then(Self::queue_mode),
-            )
-        };
-        let create_resources = self
-            .create_resources
-            .read()
-            .expect("create resources lock")
-            .clone();
+    /// The live queue-delivery modes: read under a scoped lock (a std guard
+    /// must never ride an await).
+    fn live_queue_modes(
+        &self,
+    ) -> (
+        Option<bh_agent::agent::QueueMode>,
+        Option<bh_agent::agent::QueueMode>,
+    ) {
+        let delivery_modes = self.queue_modes.lock().expect("queue modes");
+        (
+            delivery_modes.0.as_deref().and_then(Self::queue_mode),
+            delivery_modes.1.as_deref().and_then(Self::queue_mode),
+        )
+    }
 
-        // The session's stream reads its target from the live slot:
-        // `set_model` swaps it so the built session follows without a
-        // rebuild, and the live-auth resolver overlays fresh request auth
-        // from the credential store on every provider call (the TS
-        // streamFn's per-call `getApiKeyAndHeaders`): a `/login` from
-        // another process or an OAuth refresh at expiry serves the next
-        // request without a restart. A resolution for a dead engine (the
-        // session torn down) fails the call with the resolution error —
-        // no stale captured pair ever streams.
+    /// The session's stream reads its target from the live slot: `set_model`
+    /// swaps it so the built session follows without a rebuild, and the
+    /// live-auth resolver overlays fresh request auth from the credential
+    /// store on every provider call (the TS streamFn's per-call
+    /// `getApiKeyAndHeaders`): a `/login` from another process or an OAuth
+    /// refresh at expiry serves the next request without a restart. A
+    /// resolution for a dead engine (the session torn down) fails the call
+    /// with the resolution error: no stale captured pair ever streams.
+    fn live_auth_stream_fn(&self) -> bh_agent::stream::StreamFn {
         self.rebuild_request_auth_registry();
         let live_auth = {
             let weak = self
@@ -1245,10 +1242,11 @@ impl AgentSessionEngine {
                 engine.resolve_request_auth(model)
             })
         };
-        let stream_fn = switchable_stream_fn_with_live_auth(
-            std::sync::Arc::clone(&self.provider_target),
-            live_auth,
-        );
+        switchable_stream_fn_with_live_auth(std::sync::Arc::clone(&self.provider_target), live_auth)
+    }
+
+    /// Install the build's serving target in the live slot.
+    async fn install_serving_target(&self, model: &Model) {
         {
             // The build's slot install serializes with the other slot
             // writers' fence (`set_model`, the failover switch and
@@ -1283,22 +1281,20 @@ impl AgentSessionEngine {
                 headers: None,
             });
         }
-        if let Some(session_dir) = &self.config.session_dir {
-            std::fs::create_dir_all(session_dir)?;
-        }
-        let cwd = self.cwd();
-        let session_file = self
-            .session_file
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone();
+    }
+
+    /// Open (or reuse a failed build's) agent inbox over the session's own
+    /// artifact dir, so a restart replays.
+    fn open_session_inbox(
+        &self,
+        session_file: Option<&std::path::Path>,
+    ) -> std::sync::Arc<bh_core::session_engine::inbox::SessionInbox> {
         // The session's agent inbox (the worker's notice sink routes
         // `bash.completed`/`factory.progress` into it; the kernel reads
         // it through `rlm.inbox.*`): the journal lives in the session's
         // own artifact dir — the same per-session dir the kernel state
         // and the harness state use — so a restart replays.
         let inbox_dir = session_file
-            .as_deref()
             .and_then(bh_core::session_engine::harness_digest::session_artifact_dir_for_log);
         // A failed build leaves its published store behind: the next
         // attempt over the same journal reuses it instead of racing a
@@ -1311,43 +1307,52 @@ impl AgentSessionEngine {
             inbox.set_read_hook(hook);
         }
         self.set_inbox(std::sync::Arc::clone(&inbox));
-        // The engine session stays non-persisted (the worker owns the
-        // durable file); the configured session dir leads, the file's
-        // parent is the fallback.
+        inbox
+    }
+
+    /// The engine session stays non-persisted (the worker owns the durable
+    /// file); the configured session dir leads, the file's parent is the
+    /// fallback.
+    fn in_memory_session_manager(
+        &self,
+        cwd: &std::path::Path,
+        session_file: Option<&std::path::Path>,
+    ) -> bh_core::session::manager::SessionManager {
         let mut session_manager = match self
             .config
             .session_dir
             .as_deref()
-            .or_else(|| session_file.as_deref().and_then(std::path::Path::parent))
+            .or_else(|| session_file.and_then(std::path::Path::parent))
         {
             Some(session_dir) => {
                 bh_core::session::manager::SessionManager::in_memory_in_session_dir(
-                    &cwd,
+                    cwd,
                     session_dir,
                 )
             }
-            None => bh_core::session::manager::SessionManager::in_memory(&cwd),
+            None => bh_core::session::manager::SessionManager::in_memory(cwd),
         };
         // The in-memory manager takes the durable file's header id, as TS's engine opened the
         // durable file: provider requests key prompt caching, Codex socket reuse, and session
         // headers on it, so it must survive a resume in a new worker, a replacement build, and
         // a daemon restart. A pathless session keeps the manager's own id.
-        if let Some(header) = session_file
-            .as_deref()
-            .and_then(bh_core::session::manager::read_session_header)
+        if let Some(header) = session_file.and_then(bh_core::session::manager::read_session_header)
         {
             session_manager.new_session(&bh_core::session::manager::NewSessionOptions {
                 id: Some(header.id),
                 ..Default::default()
             });
         }
-        if let Some(children) = &self.children {
-            children.set_model(format!("{}/{}", model.provider, model.id));
-        }
-        // Session telemetry: the composition root is this worker; the
-        // create's opt-out rides the engine config. Sinks resolve in
-        // `build_client`.
-        let telemetry = (self.config.telemetry_disabled != Some(true)).then(|| {
+        session_manager
+    }
+
+    /// Session telemetry: the composition root is this worker; the create's
+    /// opt-out rides the engine config. Sinks resolve in `build_client`.
+    fn session_telemetry_wiring(
+        &self,
+        create_resources: &crate::agent_engine::CreateSessionResources,
+    ) -> Option<bh_core::session_engine::telemetry::TelemetryWiring> {
+        (self.config.telemetry_disabled != Some(true)).then(|| {
             let settings =
                 bh_core::settings::SettingsManager::create(self.cwd(), &self.config.agent_dir);
             bh_core::session_engine::telemetry::TelemetryWiring {
@@ -1364,7 +1369,102 @@ impl AgentSessionEngine {
                     ),
                 ),
             }
-        });
+        })
+    }
+
+    /// The stop-after-turn hook: after a tool round, yield the turn to
+    /// auto-compaction when the threshold is crossed.
+    fn threshold_stop_hook(&self) -> bh_agent::agent_loop::ShouldStopAfterTurnFn {
+        let session = Arc::downgrade(&self.session);
+        let target = Arc::clone(&self.provider_target);
+        let yielded = Arc::clone(&self.threshold_yielded);
+        let enabled = Arc::clone(&self.threshold_checks_enabled);
+        Arc::new(move |context| {
+            let session = session.clone();
+            let target = Arc::clone(&target);
+            let yielded = Arc::clone(&yielded);
+            let enabled = Arc::clone(&enabled);
+            Box::pin(async move {
+                if context.tool_results.is_empty() || !enabled.load(Ordering::SeqCst) {
+                    return Ok(false);
+                }
+                let Some(session) = session.upgrade() else {
+                    return Ok(false);
+                };
+                let engine = session.lock().await.clone();
+                let Some(engine) = engine else {
+                    return Ok(false);
+                };
+                // Capture the actual serving model before AgentEnd clears a routed override.
+                let model = target
+                    .read()
+                    .expect("provider target lock")
+                    .as_ref()
+                    .map(|target| target.model.clone());
+                let Some(model) = model else { return Ok(false) };
+                let agent = engine.session.agent();
+                let thinking = match agent.model_override() {
+                    Some(route) => route.thinking_level,
+                    None => agent.state().await.thinking_level,
+                };
+                let messages = context
+                    .context
+                    .messages
+                    .iter()
+                    .filter_map(|message| serde_json::to_value(message).ok())
+                    .filter_map(|value| serde_json::from_value(value).ok())
+                    .collect::<Vec<_>>();
+                let due = engine
+                    .session
+                    .check_auto_compaction(&messages, &model, thinking)
+                    .await;
+                if due {
+                    yielded.store(true, Ordering::SeqCst);
+                }
+                Ok(due)
+            })
+        })
+    }
+
+    async fn build_session(&self, model: &Model) -> anyhow::Result<CoreSessionEngine> {
+        let agent_model =
+            json_round_trip(model).ok_or_else(|| anyhow::anyhow!("model conversion failed"))?;
+        // The live queue-delivery modes: read under a scoped lock (a std
+        // guard must never ride the awaits below).
+        let (steering_mode, follow_up_mode) = self.live_queue_modes();
+        let create_resources = self
+            .create_resources
+            .read()
+            .expect("create resources lock")
+            .clone();
+
+        // The session's stream reads its target from the live slot:
+        // `set_model` swaps it so the built session follows without a
+        // rebuild, and the live-auth resolver overlays fresh request auth
+        // from the credential store on every provider call (the TS
+        // streamFn's per-call `getApiKeyAndHeaders`): a `/login` from
+        // another process or an OAuth refresh at expiry serves the next
+        // request without a restart. A resolution for a dead engine (the
+        // session torn down) fails the call with the resolution error —
+        // no stale captured pair ever streams.
+        self.rebuild_request_auth_registry();
+        let stream_fn = self.live_auth_stream_fn();
+        self.install_serving_target(model).await;
+        if let Some(session_dir) = &self.config.session_dir {
+            std::fs::create_dir_all(session_dir)?;
+        }
+        let cwd = self.cwd();
+        let session_file = self
+            .session_file
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        let inbox = self.open_session_inbox(session_file.as_deref());
+        let session_manager = self.in_memory_session_manager(&cwd, session_file.as_deref());
+        if let Some(children) = &self.children {
+            children.set_model(format!("{}/{}", model.provider, model.id));
+        }
+        let telemetry = self.session_telemetry_wiring(&create_resources);
         // Bound before the awaited build: the purge-clone must not hold the lock guard across the
         // await.
         let queued_goal_context_purge = self
@@ -1458,57 +1558,7 @@ impl AgentSessionEngine {
             queued_goal_context_purge,
             // The steering lane owns the stop hooks (a queued steer cuts the next turn).
             queued_steering_probe: self.config.queued_steering_probe.clone(),
-            should_stop_after_turn: Some({
-                let session = Arc::downgrade(&self.session);
-                let target = Arc::clone(&self.provider_target);
-                let yielded = Arc::clone(&self.threshold_yielded);
-                let enabled = Arc::clone(&self.threshold_checks_enabled);
-                Arc::new(move |context| {
-                    let session = session.clone();
-                    let target = Arc::clone(&target);
-                    let yielded = Arc::clone(&yielded);
-                    let enabled = Arc::clone(&enabled);
-                    Box::pin(async move {
-                        if context.tool_results.is_empty() || !enabled.load(Ordering::SeqCst) {
-                            return Ok(false);
-                        }
-                        let Some(session) = session.upgrade() else {
-                            return Ok(false);
-                        };
-                        let engine = session.lock().await.clone();
-                        let Some(engine) = engine else {
-                            return Ok(false);
-                        };
-                        // Capture the actual serving model before AgentEnd clears a routed override.
-                        let model = target
-                            .read()
-                            .expect("provider target lock")
-                            .as_ref()
-                            .map(|target| target.model.clone());
-                        let Some(model) = model else { return Ok(false) };
-                        let agent = engine.session.agent();
-                        let thinking = match agent.model_override() {
-                            Some(route) => route.thinking_level,
-                            None => agent.state().await.thinking_level,
-                        };
-                        let messages = context
-                            .context
-                            .messages
-                            .iter()
-                            .filter_map(|message| serde_json::to_value(message).ok())
-                            .filter_map(|value| serde_json::from_value(value).ok())
-                            .collect::<Vec<_>>();
-                        let due = engine
-                            .session
-                            .check_auto_compaction(&messages, &model, thinking)
-                            .await;
-                        if due {
-                            yielded.store(true, Ordering::SeqCst);
-                        }
-                        Ok(due)
-                    })
-                })
-            }),
+            should_stop_after_turn: Some(self.threshold_stop_hook()),
             // Seeded from settings at create; the live switch updates the slot ahead of any later
             // build.
             steering_mode,
@@ -1524,13 +1574,7 @@ impl AgentSessionEngine {
         .inspect(|engine| {
             // A queue-mode switch that landed mid-build wrote only the live slot: re-apply the
             // modes so the first build never serves a stale one.
-            let (steering_mode, follow_up_mode) = {
-                let delivery_modes = self.queue_modes.lock().expect("queue modes");
-                (
-                    delivery_modes.0.as_deref().and_then(Self::queue_mode),
-                    delivery_modes.1.as_deref().and_then(Self::queue_mode),
-                )
-            };
+            let (steering_mode, follow_up_mode) = self.live_queue_modes();
             if let Some(mode) = steering_mode {
                 engine.session.agent().set_steering_mode(mode);
             }
