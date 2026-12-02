@@ -1,7 +1,11 @@
 //! Headless session selection: fork/resume/continue/create, the single-writer lease, and the
 //! stored-cwd check.
 
-use super::*;
+use bh_core::session::discovery::{
+    find_most_recent_session_for_cwd, resolve_session_path, ResolvedSession, SessionSelectorError,
+};
+
+use super::{replacement_session_dir, RunOptions};
 
 /// The headless session selection, in the flag order of TS
 /// `createSessionManager` (noSession -> fork -> resume -> continue ->

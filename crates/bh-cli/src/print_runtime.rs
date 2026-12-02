@@ -4,9 +4,6 @@
 use std::sync::Arc;
 
 use bh_agent::types::Model as AgentModel;
-use bh_core::session::discovery::{
-    find_most_recent_session_for_cwd, resolve_session_path, ResolvedSession, SessionSelectorError,
-};
 use bh_types::ai::Model;
 use tokio::sync::Notify;
 
