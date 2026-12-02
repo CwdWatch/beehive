@@ -27,46 +27,11 @@ impl AgentSessionEngine {
                 };
             }
         };
-        // The preflight validates the model SERVING the run: a model whose
-        // provider has no configured credential fails the run before the
-        // provider request, with the login-guidance message — a routed
-        // image-model episode authenticates its own image model.
-        let preflight_model = self
-            .armed_image_route()
-            .map_or_else(|| model.clone(), |route| route.target.model);
-        if self.config.faux_script.is_none() && self.current_selection().api_key.is_none() {
-            let auth = bh_core::auth::AuthStorage::create(&self.config.agent_dir);
-            let registry = bh_core::models::ModelRegistry::create(
-                auth,
-                self.config.agent_dir.join("models.json"),
-            );
-            if !registry.has_configured_auth(&preflight_model) {
-                let uses_oauth = registry
-                    .auth
-                    .get_all()
-                    .credential(&preflight_model.provider)
-                    .is_some_and(|credential| {
-                        matches!(credential, bh_core::auth::AuthCredential::Oauth { .. })
-                    });
-                let message = if uses_oauth {
-                    format!(
-                        "Authentication failed for \"{}\". Credentials may have expired or network is unavailable.\n\nRun /login to update credentials.",
-                        preflight_model.provider
-                    )
-                } else {
-                    let docs = bh_core::packages::docs_path();
-                    format!(
-                        "No API key found for {}.\n\nUse /login to log into a provider via OAuth or API key. See:\n  {}\n  {}",
-                        preflight_model.provider,
-                        docs.join("providers.md").display(),
-                        docs.join("models.md").display()
-                    )
-                };
-                return TurnResult::Error {
-                    error: message,
-                    assistant: None,
-                };
-            }
+        if let Some(error) = self.missing_credential_message(&model) {
+            return TurnResult::Error {
+                error,
+                assistant: None,
+            };
         }
         let agent = match self.session_agent(&model) {
             Ok(agent) => agent,
@@ -223,50 +188,15 @@ impl AgentSessionEngine {
                     let telemetry = telemetry.clone();
                     let semantic_edges = semantic_edges.clone();
                     async move {
-                        // TS parks the id at `auto_retry_start` and clears
-                        // it at the settle (`_resolveRetry`), so a
-                        // body-identical retry reuses the failed
-                        // attempt's id; the parked id lives until the
-                        // next turn mints over it otherwise.
-                        if let Some(recorder) = &semantic_edges {
-                            match &event {
-                                bh_core::session_engine::auto_retry::AutoRetryEvent::Start {
-                                    ..
-                                } => recorder.prepare_turn_retry(),
-                                bh_core::session_engine::auto_retry::AutoRetryEvent::End {
-                                    ..
-                                } => {
-                                    recorder.clear_turn_retry();
-                                }
-                            }
-                        }
-                        if let Some(telemetry) = &telemetry {
-                            // One retry event in, one telemetry seam out.
-                            telemetry.note_auto_retry_event(&event);
-                        }
-                        let engine_event = retry_event_to_engine_event(event);
-                        if !emit(engine_event) {
-                            anyhow::bail!("emit cancelled");
-                        }
-                        Ok(())
+                        note_retry_event(
+                            telemetry.as_ref(),
+                            semantic_edges.as_ref(),
+                            event,
+                            &mut **emit,
+                        )
                     }
                 },
-                |delay| {
-                    async move {
-                        // Abort-aware wait: the cancel flag stops the retry sleep early (TS
-                        // `_retryAbortController`).
-                        let deadline = tokio::time::Instant::now() + delay;
-                        loop {
-                            if aborted() {
-                                return false;
-                            }
-                            if tokio::time::Instant::now() >= deadline {
-                                return true;
-                            }
-                            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-                        }
-                    }
-                },
+                |delay| wait_for_retry(delay, aborted),
                 |next: &bh_types::ai::Model| {
                     failover.capture_primary(self, &model);
                     let next = next.clone();
@@ -302,27 +232,49 @@ impl AgentSessionEngine {
                 return TurnResult::Queued;
             }
         }
-        match result {
-            Ok(message) => match message.stop_reason {
-                // The failure already reached the transcript as the final
-                // assistant message; the turn error still travels to
-                // headless callers through the turn result.
-                StopReason::Error => TurnResult::Error {
-                    error: message
-                        .error_message
-                        .clone()
-                        .filter(|error| !error.is_empty())
-                        .unwrap_or_else(|| "Assistant response failed".to_string()),
-                    assistant: Some(Box::new(message)),
-                },
-                StopReason::Aborted => TurnResult::Aborted,
-                _ => TurnResult::Message(Box::new(message)),
-            },
-            Err(error) => TurnResult::Error {
-                error: error.to_string(),
-                assistant: None,
-            },
+        turn_result_of(result)
+    }
+
+    /// The preflight validates the model SERVING the run: a model whose
+    /// provider has no configured credential fails the run before the
+    /// provider request, with the login-guidance message. A routed
+    /// image-model episode authenticates its own image model.
+    fn missing_credential_message(&self, model: &bh_types::ai::Model) -> Option<String> {
+        let preflight_model = self
+            .armed_image_route()
+            .map_or_else(|| model.clone(), |route| route.target.model);
+        if self.config.faux_script.is_none() && self.current_selection().api_key.is_none() {
+            let auth = bh_core::auth::AuthStorage::create(&self.config.agent_dir);
+            let registry = bh_core::models::ModelRegistry::create(
+                auth,
+                self.config.agent_dir.join("models.json"),
+            );
+            if !registry.has_configured_auth(&preflight_model) {
+                let uses_oauth = registry
+                    .auth
+                    .get_all()
+                    .credential(&preflight_model.provider)
+                    .is_some_and(|credential| {
+                        matches!(credential, bh_core::auth::AuthCredential::Oauth { .. })
+                    });
+                let message = if uses_oauth {
+                    format!(
+                        "Authentication failed for \"{}\". Credentials may have expired or network is unavailable.\n\nRun /login to update credentials.",
+                        preflight_model.provider
+                    )
+                } else {
+                    let docs = bh_core::packages::docs_path();
+                    format!(
+                        "No API key found for {}.\n\nUse /login to log into a provider via OAuth or API key. See:\n  {}\n  {}",
+                        preflight_model.provider,
+                        docs.join("providers.md").display(),
+                        docs.join("models.md").display()
+                    )
+                };
+                return Some(message);
+            }
         }
+        None
     }
 
     /// One provider attempt of the retry driver: run the turn once, and keep
@@ -445,4 +397,77 @@ struct AttemptEnv<'a> {
         &'a std::sync::Arc<std::sync::Mutex<Vec<bh_types::session::ModelChangeEntry>>>,
     aborted: &'a dyn Fn() -> bool,
     settle: &'a dyn Fn(bh_agent::types::AssistantMessage) -> bh_agent::types::AssistantMessage,
+}
+
+/// Classify the retry driver's outcome for the turn caller.
+fn turn_result_of(result: anyhow::Result<bh_agent::types::AssistantMessage>) -> TurnResult {
+    match result {
+        Ok(message) => match message.stop_reason {
+            // The failure already reached the transcript as the final
+            // assistant message; the turn error still travels to
+            // headless callers through the turn result.
+            StopReason::Error => TurnResult::Error {
+                error: message
+                    .error_message
+                    .clone()
+                    .filter(|error| !error.is_empty())
+                    .unwrap_or_else(|| "Assistant response failed".to_string()),
+                assistant: Some(Box::new(message)),
+            },
+            StopReason::Aborted => TurnResult::Aborted,
+            _ => TurnResult::Message(Box::new(message)),
+        },
+        Err(error) => TurnResult::Error {
+            error: error.to_string(),
+            assistant: None,
+        },
+    }
+}
+
+/// Record one retry event for telemetry and the semantic-edge recorder, then
+/// forward it to the client.
+///
+/// TS parks the id at `auto_retry_start` and clears it at the settle
+/// (`_resolveRetry`), so a body-identical retry reuses the failed attempt's
+/// id; the parked id lives until the next turn mints over it otherwise.
+fn note_retry_event(
+    telemetry: Option<&std::sync::Arc<bh_core::session_engine::telemetry::SessionTelemetry>>,
+    semantic_edges: Option<
+        &std::sync::Arc<bh_core::session_engine::semantic_edges::SemanticEdgeRecorder>,
+    >,
+    event: bh_core::session_engine::auto_retry::AutoRetryEvent,
+    emit: &mut dyn FnMut(EngineEvent) -> bool,
+) -> anyhow::Result<()> {
+    if let Some(recorder) = semantic_edges {
+        match &event {
+            bh_core::session_engine::auto_retry::AutoRetryEvent::Start { .. } => {
+                recorder.prepare_turn_retry();
+            }
+            bh_core::session_engine::auto_retry::AutoRetryEvent::End { .. } => {
+                recorder.clear_turn_retry();
+            }
+        }
+    }
+    if let Some(telemetry) = telemetry {
+        telemetry.note_auto_retry_event(&event);
+    }
+    if !emit(retry_event_to_engine_event(event)) {
+        anyhow::bail!("emit cancelled");
+    }
+    Ok(())
+}
+
+/// Abort-aware retry wait: the cancel flag stops the sleep early (TS
+/// `_retryAbortController`). `true` when the delay elapsed.
+async fn wait_for_retry(delay: std::time::Duration, aborted: &dyn Fn() -> bool) -> bool {
+    let deadline = tokio::time::Instant::now() + delay;
+    loop {
+        if aborted() {
+            return false;
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return true;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
 }
