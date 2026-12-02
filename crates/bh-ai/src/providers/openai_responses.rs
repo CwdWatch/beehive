@@ -17,18 +17,15 @@ use crate::providers::openai_responses_shared::{
     ConvertResponsesToolsOptions, ReasoningSummary, ResponsesStreamHooks,
     OPENAI_TOOL_CALL_PROVIDERS,
 };
+use crate::providers::openai_responses_stream::{stream_responses_request, ResponsesRequest};
 use crate::providers::simple_options::build_base_options;
 use crate::registry::Provider;
 use crate::types::{
     done_reason, error_reason, AssistantMessage, CacheRetention, Context, Model, ModelExt,
     ModelThinkingLevel, ServiceTier, SimpleStreamOptions, StopReason, StreamOptions,
 };
-use crate::utils_inner::http::{send, HttpResponse, RequestOptions};
-use crate::utils_inner::json_parse::{parse_json_with_repair, parse_streaming_json};
-use crate::utils_inner::sse::SseDecoder;
 use crate::utils_inner::stream_failure::{
-    format_stream_failure_message, record_stream_failure, stream_failure_from_stop_reason,
-    ProviderError,
+    format_stream_failure_message, record_stream_failure, ProviderError,
 };
 
 pub const API_OPENAI_RESPONSES: &str = "openai-responses";
@@ -309,51 +306,9 @@ async fn run_stream(
         options.base.session_id.clone()
     };
 
-    let mut params = build_params(model, context, &options);
-    if let Some(on_payload) = &options.base.on_payload {
-        if let Some(next) = on_payload(params.clone(), model) {
-            params = next;
-        }
-    }
-
+    let params = build_params(model, context, &options);
     let url = format!("{}/responses", model.base_url.trim_end_matches('/'));
     let headers = build_headers(model, &api_key, &options, cache_session_id.as_deref());
-    let mut response: HttpResponse = send(RequestOptions {
-        method: reqwest::Method::POST,
-        url,
-        headers,
-        body: Some(params.to_string()),
-        signal: options.base.signal.clone(),
-        timeout_ms: options.base.timeout_ms,
-        connection: crate::utils_inner::stream_failure::ConnectionErrorProfile::Sdk,
-        transport: crate::utils_inner::http::Transport::Http1,
-    })
-    .await?;
-
-    if let Some(on_response) = &options.base.on_response {
-        on_response(
-            crate::types::ProviderResponse {
-                status: response.status,
-                headers: response.headers.clone().into_iter().collect(),
-            },
-            model,
-        );
-    }
-    let request_id = response.headers.get("x-request-id").cloned();
-
-    if response.status >= 400 {
-        let body = response.read_all_text().await.unwrap_or_default();
-        return Err(ProviderError::from_http_status_body(
-            response.status,
-            &body,
-            response.headers.clone(),
-        ));
-    }
-
-    writer.push(AssistantMessageEvent::Start {
-        partial: output.clone(),
-    });
-
     let model_id = model.id.clone();
     let hooks = ResponsesStreamHooks {
         request_service_tier: options.service_tier,
@@ -362,72 +317,13 @@ async fn run_stream(
             apply_service_tier_pricing(usage, service_tier.as_deref(), &model_id);
         })),
     };
-
-    let stream_result: Result<(), ProviderError>;
-    {
-        let mut processor =
-            crate::providers::openai_responses_shared::ResponsesStreamProcessor::new(
-                model, output, writer, hooks,
-            );
-        // The TS try/catch encloses the streaming section and the abort and stop-reason checks; the
-        // catch settles partial tool calls before the error event carries the message.
-        stream_result = async {
-            let mut decoder = SseDecoder::new();
-            loop {
-                let Some(chunk) = response.next_text().await? else {
-                    break;
-                };
-                for sse in decoder.push_text(&chunk) {
-                    if sse.data.trim().is_empty() {
-                        continue;
-                    }
-                    let event = match parse_json_with_repair(&sse.data) {
-                        Ok(event) => event,
-                        Err(_) => parse_streaming_json(Some(&sse.data)),
-                    };
-                    processor.handle_event(&event)?;
-                }
-            }
-            for sse in decoder.finish() {
-                if sse.data.trim().is_empty() {
-                    continue;
-                }
-                let event = match parse_json_with_repair(&sse.data) {
-                    Ok(event) => event,
-                    Err(_) => parse_streaming_json(Some(&sse.data)),
-                };
-                processor.handle_event(&event)?;
-            }
-            processor.finish()?;
-            if options
-                .base
-                .signal
-                .as_ref()
-                .is_some_and(tokio_util::sync::CancellationToken::is_cancelled)
-            {
-                return Err(ProviderError::Aborted);
-            }
-            if matches!(
-                processor.stop_reason(),
-                StopReason::Aborted | StopReason::Error
-            ) {
-                return Err(ProviderError::StreamFailure(
-                    stream_failure_from_stop_reason(
-                        processor.stop_reason_raw(),
-                        request_id.as_deref(),
-                    ),
-                ));
-            }
-            Ok(())
-        }
-        .await;
-        if stream_result.is_err() {
-            processor.settle_partial_tool_calls();
-        }
-    }
-    stream_result?;
-
-    Ok(())
+    let request = ResponsesRequest {
+        url,
+        headers,
+        params,
+        hooks,
+    };
+    stream_responses_request(model, &options.base, request, output, writer).await
 }
 
 pub fn stream_simple_openai_responses(
