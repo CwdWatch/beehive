@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 
+from ..paths import agent_dir
 
 # ---------------------------------------------------------------------------
 # The opt-in gate: `factory.enabled` in the agent-dir settings file.
@@ -30,11 +31,7 @@ def factory_enabled() -> bool:
     means disabled -- the opt-in default is fail-closed, so an unreadable
     settings file refuses the factory instead of silently enabling it.
     """
-    # One home for the agent-dir resolution (harness.py owns it); imported
-    # lazily because harness imports this module at its own top.
-    from ..harness import _agent_dir
-
-    path = _agent_dir() / _SETTINGS_FILE_NAME
+    path = agent_dir() / _SETTINGS_FILE_NAME
     try:
         with open(path, encoding="utf-8") as handle:
             document = json.load(handle)

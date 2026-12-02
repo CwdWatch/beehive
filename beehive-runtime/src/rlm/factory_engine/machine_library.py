@@ -4,16 +4,15 @@ from __future__ import annotations
 
 import copy
 import json
-import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from ..paths import agent_dir, env_dir
 from .spec import (
     validate_factory_spec,
 )
-
 
 # ---------------------------------------------------------------------------
 # Machine library: MACHINE.md files (import, export, share).
@@ -396,12 +395,6 @@ def render_machine_file(machine: MachineFile) -> str:
     return "\n".join(sections) + "\n"
 
 
-def _machine_env_dir(name: str) -> str | None:
-    # Set-but-empty env values behave as unset (mirrors harness._env_dir).
-    value = (os.environ.get(name) or "").strip()
-    return value or None
-
-
 def repo_machines_dir() -> Path:
     """The bundled machine library shipped inside the runtime package.
 
@@ -413,7 +406,7 @@ def repo_machines_dir() -> Path:
     seeds a checkout does, with no source-tree walk-up that could pick up
     a stray directory above an installed venv.
     """
-    override = _machine_env_dir("BEEHIVE_MACHINES_DIR")
+    override = env_dir("BEEHIVE_MACHINES_DIR")
     if override:
         return Path(override).expanduser().resolve()
     return Path(__file__).resolve().parent.parent / MACHINES_DIR_NAME
@@ -421,12 +414,7 @@ def repo_machines_dir() -> Path:
 
 def user_machines_dir() -> Path:
     """The personal machines directory (``<agent dir>/machines``)."""
-    raw = (
-        _machine_env_dir("BEEHIVE_CODING_AGENT_DIR")
-        or _machine_env_dir("BEEHIVE_CODING_AGENT_DIR")
-        or str(Path.home() / ".beehive")
-    )
-    return Path(raw).expanduser().resolve() / MACHINES_DIR_NAME
+    return agent_dir() / MACHINES_DIR_NAME
 
 
 def machine_library_dirs(
