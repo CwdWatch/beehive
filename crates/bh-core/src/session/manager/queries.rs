@@ -509,18 +509,4 @@ impl SessionManager {
         );
         self.labels_by_id.get(target_id).cloned()
     }
-
-    /// The timestamp of the label entry that set the target's active label.
-    ///
-    /// # Panics
-    ///
-    /// Asserts that the manager holds no windowed store: hydrate the full session history first.
-    #[must_use]
-    pub fn get_label_timestamp(&self, target_id: &str) -> Option<String> {
-        assert!(
-            self.window.is_none(),
-            "hydrate full session history before this operation"
-        );
-        self.label_timestamps_by_id.get(target_id).cloned()
-    }
 }
