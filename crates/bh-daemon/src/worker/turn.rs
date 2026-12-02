@@ -394,27 +394,7 @@ impl TurnRunner {
                 .map_or(0, crate::session_store::SessionFile::message_count)
                 / 2
         };
-        let request = PromptRequest {
-            batch: batched
-                .iter()
-                .map(|item| crate::engine::PromptBatchRow {
-                    text: item.message.clone(),
-                    images: item.images.clone(),
-                })
-                .collect(),
-            message: first.message.clone(),
-            images: first.images.clone(),
-            source: "user".to_string(),
-            agent_message_id: None,
-            custom_message: first.custom_message.clone(),
-            // The lane the item rode is the sender's intent: a steering
-            // item interrupts a busy agent, a follow-up item queues at
-            // its boundary — the admission queues (never rejects) either.
-            streaming_behavior: Some(match lane {
-                Lane::Steering => bh_core::session_engine::StreamingBehavior::Steer,
-                Lane::FollowUp => bh_core::session_engine::StreamingBehavior::FollowUp,
-            }),
-        };
+        let request = Self::prompt_request(first, batched, lane);
         // `message_update` frames park in a single slot; other frames go
         // out direct, flushing the parked update first (wire order matches
         // event-sequence order).
@@ -541,42 +521,122 @@ impl TurnRunner {
             self.emit_turn_event(frame);
         }
 
-        let more_queued =
-            {
-                let mut core = self.core.lock().unwrap();
-                // A shutdown never loses admitted input: the batch items whose
-                // transcript row never persisted exist nowhere else, so they
-                // return to the front of their lane, in order.
-                if core.shutdown_requested && !core.turn_cancelled {
-                    let lane_items = match lane {
-                        Lane::Steering => &mut core.steering,
-                        Lane::FollowUp => &mut core.follow_up,
-                    };
-                    for item in items.into_iter().skip(accepted_rows).rev().filter(|item| {
-                        item.queue_key.as_deref() != Some(INBOX_LOW_PIGGYBACK_QUEUE_KEY)
-                    }) {
-                        lane_items.push_front(item);
-                    }
-                }
-                let more_queued = !core.steering.is_empty() || !core.follow_up.is_empty();
-                // Publish the note clear and idle transition atomically to
-                // roster readers, which capture core then the engine note.
-                // An abort-gated run may emit no later event to repair a
-                // roster push that observes idle with its old note.
-                // AgentEnd may have retained the note for work withdrawn before
-                // this settle. Recheck the lanes even when that frame was observed.
-                if !more_queued {
-                    settle_engine.clear_progress_note();
-                }
-                if let Err(error) = core.settle_compaction_clock() {
-                    eprintln!("bh-daemon: compaction clock checkpoint failed: {error:#}");
-                }
-                core.busy = false;
-                core.active_action = None;
-                core.running_admission_ids.clear();
-                more_queued
-            };
+        let more_queued = self.settle_idle(settle_engine.as_ref(), lane, items, accepted_rows);
         self.push_roster_delta();
+        self.close_run_boundary(&shared, more_queued);
+        let snapshot = {
+            let core = self.core.lock().unwrap();
+            Self::snapshot_from(&core)
+        };
+        // The settle checkpoint: the idle flip precedes it, so an unclean
+        // kill from here on must NOT read as interrupted work; undelivered
+        // lanes stay busy (admitted work a revive must redeliver).
+        checkpoint_queue_recovery(
+            &self.recovery,
+            &self.core,
+            QueueCheckpoint::Settle {
+                operation: "turn_end",
+            },
+        );
+        let session_path = {
+            let core = self.core.lock().unwrap();
+            core.store.as_ref().map(|store| store.path.clone())
+        };
+        if let Some(path) = session_path {
+            let _ =
+                tokio::task::spawn_blocking(move || std::fs::File::open(&path)?.sync_all()).await;
+        }
+        emit_action_update_raw(&self.core, &self.events, &snapshot);
+        self.idle_notify.notify_waiters();
+        for admission_id in settled_admissions {
+            self.prompt_admissions.clear(&admission_id);
+        }
+        // The turn is fully unwound: the waiting prompt now resolves, so
+        // a client's next request always observes the idle session.
+        let settled_outcome = shared.turn_outcome.lock().unwrap().take();
+        if let Some(result) = settled_outcome {
+            for done in items_done {
+                let _ = done.send(result.clone());
+            }
+        }
+        self.spawn_compact_auto_refine(review_engine, review_session_id);
+    }
+
+    /// The prompt for one delivery: the first item, the rest of the batch as
+    /// co-delivered rows.
+    fn prompt_request(first: &QueuedItem, batched: &[QueuedItem], lane: Lane) -> PromptRequest {
+        PromptRequest {
+            batch: batched
+                .iter()
+                .map(|item| crate::engine::PromptBatchRow {
+                    text: item.message.clone(),
+                    images: item.images.clone(),
+                })
+                .collect(),
+            message: first.message.clone(),
+            images: first.images.clone(),
+            source: "user".to_string(),
+            agent_message_id: None,
+            custom_message: first.custom_message.clone(),
+            // The lane the item rode is the sender's intent: a steering
+            // item interrupts a busy agent, a follow-up item queues at
+            // its boundary — the admission queues (never rejects) either.
+            streaming_behavior: Some(match lane {
+                Lane::Steering => bh_core::session_engine::StreamingBehavior::Steer,
+                Lane::FollowUp => bh_core::session_engine::StreamingBehavior::FollowUp,
+            }),
+        }
+    }
+
+    /// Flip the session idle once the turn joined; returns whether work is
+    /// queued behind it.
+    fn settle_idle(
+        &self,
+        engine: &dyn SessionEngine,
+        lane: Lane,
+        items: Vec<QueuedItem>,
+        accepted_rows: usize,
+    ) -> bool {
+        let mut core = self.core.lock().unwrap();
+        // A shutdown never loses admitted input: the batch items whose
+        // transcript row never persisted exist nowhere else, so they
+        // return to the front of their lane, in order.
+        if core.shutdown_requested && !core.turn_cancelled {
+            let lane_items = match lane {
+                Lane::Steering => &mut core.steering,
+                Lane::FollowUp => &mut core.follow_up,
+            };
+            for item in items
+                .into_iter()
+                .skip(accepted_rows)
+                .rev()
+                .filter(|item| item.queue_key.as_deref() != Some(INBOX_LOW_PIGGYBACK_QUEUE_KEY))
+            {
+                lane_items.push_front(item);
+            }
+        }
+        let more_queued = !core.steering.is_empty() || !core.follow_up.is_empty();
+        // Publish the note clear and idle transition atomically to
+        // roster readers, which capture core then the engine note.
+        // An abort-gated run may emit no later event to repair a
+        // roster push that observes idle with its old note.
+        // AgentEnd may have retained the note for work withdrawn before
+        // this settle. Recheck the lanes even when that frame was observed.
+        if !more_queued {
+            engine.clear_progress_note();
+        }
+        if let Err(error) = core.settle_compaction_clock() {
+            eprintln!("bh-daemon: compaction clock checkpoint failed: {error:#}");
+        }
+        core.busy = false;
+        core.active_action = None;
+        core.running_admission_ids.clear();
+        more_queued
+    }
+
+    /// Close the wire's last `agent_start` and report the run's end to the
+    /// pane reporter when the engine's own `agent_end` did not.
+    fn close_run_boundary(&self, shared: &TurnSettleState, more_queued: bool) {
         // The fallback `agent_end` closes the last `agent_start` on the wire
         // when no engine `agent_end` did: session commands, pre-model
         // failures, the admission consult's pre-run abort (no run
@@ -615,97 +675,58 @@ impl TurnRunner {
                     .run_ended(error_hold, more_queued);
             }
         }
-        let snapshot = {
-            let core = self.core.lock().unwrap();
-            Self::snapshot_from(&core)
-        };
-        // The settle checkpoint: the idle flip precedes it, so an unclean
-        // kill from here on must NOT read as interrupted work; undelivered
-        // lanes stay busy (admitted work a revive must redeliver).
-        checkpoint_queue_recovery(
-            &self.recovery,
-            &self.core,
-            QueueCheckpoint::Settle {
-                operation: "turn_end",
-            },
-        );
-        let session_path = {
-            let core = self.core.lock().unwrap();
-            core.store.as_ref().map(|store| store.path.clone())
-        };
-        if let Some(path) = session_path {
-            let _ =
-                tokio::task::spawn_blocking(move || std::fs::File::open(&path)?.sync_all()).await;
-        }
-        emit_action_update_raw(&self.core, &self.events, &snapshot);
-        self.idle_notify.notify_waiters();
-        for admission_id in settled_admissions {
-            self.prompt_admissions.clear(&admission_id);
-        }
-        // The turn is fully unwound: the waiting prompt now resolves, so
-        // a client's next request always observes the idle session.
-        let settled_outcome = shared.turn_outcome.lock().unwrap().take();
-        if let Some(result) = settled_outcome {
-            for done in items_done {
-                let _ = done.send(result.clone());
-            }
-        }
-        // The compact-trigger review services off the settle as a
-        // background round: the queued next prompt's admission never
-        // waits on it.
-        {
-            let engine = review_engine;
-            let core = Arc::clone(&self.core);
-            let events = self.events.clone();
-            let review_session_id = review_session_id.clone();
-            tokio::spawn(async move {
-                // The round takes the engine's session mutex on the blocking
-                // pool, never on this async task: a `blocking_lock` from the
-                // runtime thread deadlocks.
-                let refined = tokio::task::spawn_blocking(move || {
-                    bh_core::session_engine::compaction_trace::trace(
-                        "autorefine.review_started",
-                        &serde_json::Value::Null,
-                    );
-                    let outcome = engine.consume_compact_auto_refine();
-                    bh_core::session_engine::compaction_trace::trace(
-                        "autorefine.review_done",
-                        &serde_json::json!({ "ran": outcome.is_ok() }),
-                    );
-                    outcome
-                })
-                .await
-                .unwrap_or_else(|error| {
-                    Err(anyhow::anyhow!("auto-refinement task failed: {error}"))
-                });
-                match refined {
-                    Ok(Some(result)) => {
-                        // The outcome row and the model-facing notice (when edits
-                        // applied) persist like the `/refine` command's rows, fenced on
-                        // the serviced session.
-                        for row in crate::worker::refinement_result_rows(&result) {
-                            emit_refinement_row(&core, &events, &review_session_id, &row);
-                        }
-                        emit_refinement_event_for_session(
-                            &core,
-                            &events,
-                            &review_session_id,
-                            crate::worker::refine_complete_event(&result),
-                        );
+    }
+
+    /// The compact-trigger review services off the settle as a background
+    /// round: the queued next prompt's admission never waits on it.
+    fn spawn_compact_auto_refine(&self, engine: Arc<dyn SessionEngine>, review_session_id: String) {
+        let core = Arc::clone(&self.core);
+        let events = self.events.clone();
+        tokio::spawn(async move {
+            // The round takes the engine's session mutex on the blocking
+            // pool, never on this async task: a `blocking_lock` from the
+            // runtime thread deadlocks.
+            let refined = tokio::task::spawn_blocking(move || {
+                bh_core::session_engine::compaction_trace::trace(
+                    "autorefine.review_started",
+                    &serde_json::Value::Null,
+                );
+                let outcome = engine.consume_compact_auto_refine();
+                bh_core::session_engine::compaction_trace::trace(
+                    "autorefine.review_done",
+                    &serde_json::json!({ "ran": outcome.is_ok() }),
+                );
+                outcome
+            })
+            .await
+            .unwrap_or_else(|error| Err(anyhow::anyhow!("auto-refinement task failed: {error}")));
+            match refined {
+                Ok(Some(result)) => {
+                    // The outcome row and the model-facing notice (when edits
+                    // applied) persist like the `/refine` command's rows, fenced on
+                    // the serviced session.
+                    for row in crate::worker::refinement_result_rows(&result) {
+                        emit_refinement_row(&core, &events, &review_session_id, &row);
                     }
-                    Ok(None) => {}
-                    Err(error) => {
-                        eprintln!("bh-daemon: auto-refinement after compaction failed: {error:#}");
-                        emit_refinement_event_for_session(
-                            &core,
-                            &events,
-                            &review_session_id,
-                            json!({ "type": "refine_failed", "error": format!("{error:#}") }),
-                        );
-                    }
+                    emit_refinement_event_for_session(
+                        &core,
+                        &events,
+                        &review_session_id,
+                        crate::worker::refine_complete_event(&result),
+                    );
                 }
-            });
-        }
+                Ok(None) => {}
+                Err(error) => {
+                    eprintln!("bh-daemon: auto-refinement after compaction failed: {error:#}");
+                    emit_refinement_event_for_session(
+                        &core,
+                        &events,
+                        &review_session_id,
+                        json!({ "type": "refine_failed", "error": format!("{error:#}") }),
+                    );
+                }
+            }
+        });
     }
 
     fn snapshot_from(core: &SessionCore) -> SessionActionSnapshot {
