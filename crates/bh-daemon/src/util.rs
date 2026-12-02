@@ -10,6 +10,16 @@ pub fn new_display_id() -> String {
     normalized[(normalized.len() - 12)..].to_string()
 }
 
+/// The string at `key`, or empty when absent or not a string.
+#[must_use]
+pub fn string_field(value: &serde_json::Value, key: &str) -> String {
+    value
+        .get(key)
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default()
+        .to_string()
+}
+
 /// Milliseconds since the Unix epoch.
 #[must_use]
 pub fn now_ms() -> u64 {

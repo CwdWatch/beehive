@@ -125,16 +125,8 @@ pub fn wire_updates(event: &Value, state: &mut WireMappingState) -> Vec<AcpSessi
             Vec::new()
         }
         "tool_execution_start" => {
-            let tool_call_id = event
-                .get("toolCallId")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string();
-            let tool_name = event
-                .get("toolName")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string();
+            let tool_call_id = crate::util::string_field(event, "toolCallId");
+            let tool_name = crate::util::string_field(event, "toolName");
             let args = event.get("args").cloned().unwrap_or(Value::Null);
             let cell = if bh_types::ai::is_python_tool_name(&tool_name) {
                 args.get("code").and_then(Value::as_str).map(str::to_string)
@@ -158,11 +150,7 @@ pub fn wire_updates(event: &Value, state: &mut WireMappingState) -> Vec<AcpSessi
             }]
         }
         "tool_execution_end" => {
-            let tool_call_id = event
-                .get("toolCallId")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string();
+            let tool_call_id = crate::util::string_field(event, "toolCallId");
             let is_error = event
                 .get("isError")
                 .and_then(Value::as_bool)
@@ -189,11 +177,7 @@ pub fn wire_updates(event: &Value, state: &mut WireMappingState) -> Vec<AcpSessi
         // User-level bash runs outside the tool-call lifecycle: a synthetic
         // tool call keyed by run id keeps the streamed chunks addressable.
         "bash_start" => {
-            let command = event
-                .get("command")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string();
+            let command = crate::util::string_field(event, "command");
             let run_id = event
                 .get("runId")
                 .and_then(Value::as_str)
@@ -208,11 +192,7 @@ pub fn wire_updates(event: &Value, state: &mut WireMappingState) -> Vec<AcpSessi
             }]
         }
         "bash_output" => {
-            let chunk = event
-                .get("chunk")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string();
+            let chunk = crate::util::string_field(event, "chunk");
             vec![AcpSessionUpdate::ToolCallUpdate {
                 tool_call_id: bash_tool_call_id(state.active_bash_run_id.clone()),
                 status: Some(AcpToolStatus::InProgress),
@@ -375,11 +355,7 @@ pub fn wire_updates(event: &Value, state: &mut WireMappingState) -> Vec<AcpSessi
             vec![AcpSessionUpdate::SessionInfoUpdate {
                 meta: beehive_meta(&BeehiveSessionMeta {
                     agent_message: Some(super::meta::BeehiveAgentMessageMeta {
-                        tool_call_id: event
-                            .get("toolCallId")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default()
-                            .to_string(),
+                        tool_call_id: crate::util::string_field(event, "toolCallId"),
                         target: message
                             .and_then(|message| message.get("target"))
                             .and_then(|target| {

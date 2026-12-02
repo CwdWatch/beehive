@@ -373,11 +373,7 @@ impl AgentObserveController for LinkAgentObserveController {
                 let full_text = message_preview_text(&message);
                 AgentObserveMessagePreview {
                     index,
-                    role: message
-                        .get("role")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default()
-                        .to_string(),
+                    role: crate::util::string_field(&message, "role"),
                     timestamp: message.get("timestamp").and_then(|value| {
                         value
                             .as_u64()
@@ -579,11 +575,7 @@ pub(super) fn summaries_from_roster(
             let depth = descendant_depths.get(&active_session_id).copied();
             Some(AgentObserveSummary {
                 active_session_id: Some(active_session_id),
-                session_id: session
-                    .get("sessionId")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_string(),
+                session_id: crate::util::string_field(&session, "sessionId"),
                 session_name: session
                     .get("sessionName")
                     .and_then(Value::as_str)
@@ -627,11 +619,7 @@ fn message_preview_text(message: &Value) -> String {
             .collect::<Vec<_>>()
             .join(""),
         // A `compactionSummary` row keeps its text in `summary`.
-        _ => message
-            .get("summary")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string(),
+        _ => crate::util::string_field(message, "summary"),
     }
 }
 

@@ -68,11 +68,7 @@ impl PickerModel {
     pub fn from_connection_state(value: &Value) -> Option<PickerModel> {
         Some(PickerModel {
             id: value.get("id")?.as_str()?.to_string(),
-            name: value
-                .get("name")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string(),
+            name: crate::util::string_field(value, "name"),
             provider: value.get("provider")?.as_str()?.to_string(),
             reasoning: value
                 .get("reasoning")

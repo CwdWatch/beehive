@@ -62,11 +62,7 @@ impl Worker {
         if let Err(response) = self.require_created("factory_activity") {
             return response;
         }
-        let action = payload
-            .get("action")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string();
+        let action = crate::util::string_field(payload, "action");
         if action.is_empty() {
             return response_failure(None, "factory_activity", "action is required", None);
         }

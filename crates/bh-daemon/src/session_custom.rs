@@ -242,11 +242,7 @@ impl Worker {
                         .and_then(Value::as_str)
                         .filter(|preview| !preview.is_empty())
                         .map(str::to_string),
-                    message: payload
-                        .get("text")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default()
-                        .to_string(),
+                    message: crate::util::string_field(payload, "text"),
                     custom_message: payload
                         .get("customMessage")
                         .filter(|message| !message.is_null())

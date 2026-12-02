@@ -58,11 +58,7 @@ pub(crate) struct NameScope {
 /// rename scopes read (a saved row by file, a live row by active id).
 fn name_scope_from_summary(summary: &Value, name: String) -> NameScope {
     NameScope {
-        id: summary
-            .get("sessionId")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string(),
+        id: crate::util::string_field(summary, "sessionId"),
         name,
         depth: summary.get("rlmDepth").and_then(Value::as_u64).unwrap_or(0) as u32,
         parent_session_id: summary
@@ -270,11 +266,7 @@ impl Supervisor {
             for entry in roster.entries() {
                 let summary = &entry.summary;
                 rows.push(FamilyRow {
-                    id: summary
-                        .get("sessionId")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default()
-                        .to_string(),
+                    id: crate::util::string_field(summary, "sessionId"),
                     name: summary
                         .get("sessionName")
                         .and_then(Value::as_str)

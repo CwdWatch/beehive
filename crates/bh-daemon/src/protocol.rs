@@ -259,11 +259,7 @@ fn parse_daemon_command_value(
             })?;
             (id, protocol, client_id, command_value)
         } else {
-            let id = value
-                .get("id")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string();
+            let id = crate::util::string_field(&value, "id");
             (id, current_protocol_info(), None, value)
         };
     let type_name = command_value

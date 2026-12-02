@@ -684,11 +684,7 @@ async fn frame_order_prefix(incoming: &Incoming, state: &Arc<Mutex<DaemonAcpStat
             }
         }
         Incoming::Request { id, method, params } if method == "session/close" => {
-            let session_id = params
-                .get("sessionId")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string();
+            let session_id = crate::util::string_field(params, "sessionId");
             let (done_tx, done_rx) = tokio::sync::watch::channel(false);
             let mut guard = state.lock().await;
             if guard
@@ -907,11 +903,7 @@ async fn cancel_outstanding_rlm_children(
     let children = fetch_rlm_children(link, daemon_session_id).await?;
     let mut failure = None;
     for child in children {
-        let child_id = child
-            .get("id")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string();
+        let child_id = crate::util::string_field(&child, "id");
         if let Err(error) = link
             .request_ok(DaemonCommand::CancelRlmChild {
                 id: None,
@@ -1958,11 +1950,7 @@ async fn handle_session_close(
     close_done: tokio::sync::watch::Sender<bool>,
     owner_id: String,
 ) {
-    let session_id = params
-        .get("sessionId")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_string();
+    let session_id = crate::util::string_field(&params, "sessionId");
     let cancel_task = {
         let guard = state.lock().await;
         guard

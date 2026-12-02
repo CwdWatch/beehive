@@ -93,16 +93,8 @@ impl Worker {
         if let Err(response) = self.require_created("heartbeat_manage") {
             return response;
         }
-        let active_session_id = payload
-            .get("activeSessionId")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string();
-        let job_id = payload
-            .get("jobId")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string();
+        let active_session_id = crate::util::string_field(payload, "activeSessionId");
+        let job_id = crate::util::string_field(payload, "jobId");
         {
             let core = self
                 .core
@@ -190,16 +182,8 @@ impl Worker {
                 session_file: store.path.to_string_lossy().to_string(),
                 cwd: core.cwd.clone(),
                 runtime_kind: Some(core.runtime_kind.clone()),
-                prompt: payload
-                    .get("prompt")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_string(),
-                schedule_text: payload
-                    .get("schedule")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_string(),
+                prompt: crate::util::string_field(payload, "prompt"),
+                schedule_text: crate::util::string_field(payload, "schedule"),
                 ..Default::default()
             }
         };
@@ -222,11 +206,7 @@ impl Worker {
         if let Err(response) = self.require_created("cron_cancel") {
             return response;
         }
-        let job_id = payload
-            .get("jobId")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string();
+        let job_id = crate::util::string_field(payload, "jobId");
         {
             let core = self
                 .core
@@ -264,11 +244,7 @@ impl Worker {
         if let Err(response) = self.require_created("heartbeat_get") {
             return response;
         }
-        let active_session_id = payload
-            .get("activeSessionId")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string();
+        let active_session_id = crate::util::string_field(payload, "activeSessionId");
         {
             let core = self
                 .core
@@ -330,11 +306,7 @@ impl Worker {
                         .and_then(Value::as_str)
                         .unwrap_or_default(),
                 )),
-                prompt: payload
-                    .get("prompt")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_string(),
+                prompt: crate::util::string_field(payload, "prompt"),
                 ..Default::default()
             }
         };
@@ -357,11 +329,7 @@ impl Worker {
         if let Err(response) = self.require_created("heartbeat_update") {
             return response;
         }
-        let active_session_id = payload
-            .get("activeSessionId")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string();
+        let active_session_id = crate::util::string_field(payload, "activeSessionId");
         let resume = payload.get("action").and_then(Value::as_str) == Some("resume");
         let now = crate::util::now_ms();
         {

@@ -387,11 +387,7 @@ fn walk_children(
         node["id"] = child.get("id").cloned().unwrap_or(Value::Null);
         node["label"] = child.get("label").cloned().unwrap_or(Value::Null);
         node["status"] = child.get("status").cloned().unwrap_or(Value::Null);
-        let id = node
-            .get("id")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string();
+        let id = crate::util::string_field(&node, "id");
         live_nodes.insert(id, node);
     }
     let mut persisted = crate::context_tree_children::load_context_tree_children(

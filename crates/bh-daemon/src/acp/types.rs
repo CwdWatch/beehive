@@ -349,11 +349,7 @@ pub struct PromptParams {
 impl PromptParams {
     pub fn parse(params: &Value) -> PromptParams {
         PromptParams {
-            session_id: params
-                .get("sessionId")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string(),
+            session_id: crate::util::string_field(params, "sessionId"),
             prompt: params
                 .get("prompt")
                 .and_then(Value::as_array)
@@ -377,16 +373,8 @@ impl SetConfigOptionParams {
     /// handler's `typeof value === "string"` gate).
     pub fn parse(params: &Value) -> SetConfigOptionParams {
         SetConfigOptionParams {
-            session_id: params
-                .get("sessionId")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string(),
-            config_id: params
-                .get("configId")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string(),
+            session_id: crate::util::string_field(params, "sessionId"),
+            config_id: crate::util::string_field(params, "configId"),
             value: params.get("value").cloned().unwrap_or(Value::Null),
         }
     }
