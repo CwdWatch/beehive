@@ -37,6 +37,7 @@ export class WireClient {
   private frameHandlers = new Set<(frame: Frame) => void>();
   private statusHandlers = new Set<(status: ConnectionStatus) => void>();
   private retryMs = 500;
+  private retryTimer: number | null = null;
   private closedByUser = false;
   private connectedOnce = false;
   private readonly clientId = `web:${Math.random().toString(36).slice(2, 10)}`;
@@ -47,12 +48,16 @@ export class WireClient {
     const scheme = location.protocol === "https:" ? "wss" : "ws";
     const socket = new WebSocket(`${scheme}://${location.host}/ws`);
     this.socket = socket;
-    socket.onmessage = (event) => this.onMessage(String(event.data));
+    socket.onmessage = (event) => {
+      if (this.socket === socket) this.onMessage(String(event.data));
+    };
     socket.onclose = () => this.onClose(socket);
   }
 
   close(): void {
     this.closedByUser = true;
+    if (this.retryTimer !== null) window.clearTimeout(this.retryTimer);
+    this.retryTimer = null;
     this.socket?.close();
   }
 
@@ -134,7 +139,16 @@ export class WireClient {
         return;
       }
     }
-    for (const handler of this.frameHandlers) handler(frame);
+    for (const handler of this.frameHandlers) this.guarded(() => handler(frame));
+  }
+
+  /** One failing subscriber must not starve the others or abort the socket message loop. */
+  private guarded(run: () => void): void {
+    try {
+      run();
+    } catch (error) {
+      console.error("wire handler failed", error);
+    }
   }
 
   private onClose(socket: WebSocket): void {
@@ -149,12 +163,15 @@ export class WireClient {
     if (this.closedByUser) return;
     const delay = this.retryMs;
     this.retryMs = Math.min(this.retryMs * 2, 8000);
-    window.setTimeout(() => this.connect(), delay);
+    this.retryTimer = window.setTimeout(() => {
+      this.retryTimer = null;
+      this.connect();
+    }, delay);
   }
 
   private setStatus(status: ConnectionStatus): void {
     this.status = status;
-    for (const handler of this.statusHandlers) handler(status);
+    for (const handler of this.statusHandlers) this.guarded(() => handler(status));
   }
 }
 

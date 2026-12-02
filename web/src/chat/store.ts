@@ -194,32 +194,38 @@ export function refreshState(): void {
 }
 
 export async function refreshCommands(): Promise<void> {
+  const token = generationToken;
+  let commands: any[] = [];
   try {
     const data = await wire.call({ type: "get_commands", activeSessionId: sid() });
-    set({ commands: Array.isArray(data?.commands) ? data.commands : [] });
+    commands = Array.isArray(data?.commands) ? data.commands : [];
   } catch {
-    set({ commands: [] });
+    /* no commands until the next refresh */
   }
+  if (token === generationToken) set({ commands });
 }
 
 export async function loadOlder(): Promise<void> {
   const { data, loadingOlder } = get();
   const before = data.historyBeforeEntryId;
   if (!before || loadingOlder) return;
+  const id = sid();
+  const token = generationToken;
   set({ loadingOlder: true });
   try {
     const page = await wire.call({
       type: "get_messages",
-      activeSessionId: sid(),
+      activeSessionId: id,
       page: { from: "end", before, limit: PAGE_LIMIT },
       capabilities: ATTACH_CAPABILITIES,
     });
+    if (token !== generationToken) return;
     const older: Msg[] = page?.messages ?? [];
     patchData((d) => ({ ...d, messages: [...older, ...d.messages], historyBeforeEntryId: page?.more ? (page.firstEntryId ?? null) : null }));
   } catch (error) {
-    note(errorText(error), "error");
+    if (token === generationToken) note(errorText(error), "error");
   } finally {
-    set({ loadingOlder: false });
+    if (token === generationToken) set({ loadingOlder: false });
   }
 }
 
