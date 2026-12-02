@@ -198,15 +198,10 @@ impl Drop for KernelEnvOverride {
     }
 }
 
-/// The process's `HOME` before [`use_plugin_python`] swaps in an empty one.
-#[cfg(test)]
-static REAL_HOME: std::sync::LazyLock<Option<std::ffi::OsString>> =
-    std::sync::LazyLock::new(|| std::env::var_os("HOME"));
-
 /// The kernel python for the live-kernel tests (skipped without one).
 #[cfg(test)]
 pub(crate) fn live_kernel_python() -> Option<std::path::PathBuf> {
-    let candidate = std::path::PathBuf::from(REAL_HOME.as_ref().map_or_else(
+    let candidate = std::path::PathBuf::from(std::env::var_os("HOME").map_or_else(
         || "/home/ubuntu/.beehive/kernel-venv/bin/python".to_string(),
         |home| format!("{}/.beehive/kernel-venv/bin/python", home.to_string_lossy()),
     ));
@@ -231,14 +226,14 @@ pub(crate) fn install_default_plugin(cwd: &std::path::Path, name: &str) {
 }
 
 /// Point plugin Python at the dev checkout: `beehive_plugin` on `PYTHONPATH`, system `python3`
-/// as the interpreter. `HOME` becomes an empty directory, so the developer's own
-/// `~/.beehive/plugins` never joins the project plugins under test.
+/// as the interpreter. The agent directory becomes a path that does not exist, so the
+/// developer's own `~/.beehive/plugins` never joins the project plugins under test.
 #[cfg(test)]
 pub(crate) fn use_plugin_python() {
-    static EMPTY_HOME: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
-    std::sync::LazyLock::force(&REAL_HOME);
-    let home = EMPTY_HOME.get_or_init(|| tempfile::TempDir::new().expect("empty home"));
-    std::env::set_var("HOME", home.path());
+    std::env::set_var(
+        "BEEHIVE_CODING_AGENT_DIR",
+        "/nonexistent/beehive-test-agent-dir",
+    );
     let sources = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../beehive-runtime/src")
         .canonicalize()
