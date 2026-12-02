@@ -245,6 +245,10 @@ pub async fn create_session(mut config: SessionEngineConfig) -> anyhow::Result<S
     // compaction budget and the auto-refine gates.
     let compaction_settings = settings.settings().compaction.clone().unwrap_or_default();
     let compaction_threshold_percent = settings.get_compaction_threshold_percent();
+    let compaction_threshold_tokens = settings.get_compaction_threshold_tokens();
+    let reminder_window_cap = Arc::new(std::sync::atomic::AtomicU64::new(
+        compaction_threshold_tokens.unwrap_or(0),
+    ));
     let auto_refine_gates =
         super::refine::AutoRefineGates::from_settings(settings.settings().auto_refine.as_ref());
     // Request timing: the settings half of the flag is read once here
@@ -724,6 +728,7 @@ pub async fn create_session(mut config: SessionEngineConfig) -> anyhow::Result<S
     let agent_stream_fn = super::tool_output_reminder::remind_on_request(
         agent_stream_fn,
         Arc::clone(&reminder_percent),
+        Arc::clone(&reminder_window_cap),
         Arc::clone(&tool_output_stats),
     );
     let agent = Agent::new(AgentOptions {
@@ -746,7 +751,11 @@ pub async fn create_session(mut config: SessionEngineConfig) -> anyhow::Result<S
         // else (the harness digest included) becomes a user turn.
         convert_to_llm: Some(super::request_timing::instrument_convert_to_llm(
             std::sync::Arc::clone(&request_timing_wiring),
-            super::refinement_gate::convert_to_llm(refinement_settings.reopen(), reminder_percent),
+            super::refinement_gate::convert_to_llm(
+                refinement_settings.reopen(),
+                reminder_percent,
+                reminder_window_cap,
+            ),
         )),
         // The Rust engine wires no transform, so the instrumented seam
         // wraps a pass-through that marks the turn's dispatch moment.
@@ -835,6 +844,7 @@ pub async fn create_session(mut config: SessionEngineConfig) -> anyhow::Result<S
     // `compact.*` turn-boundary tool's `keepRecentTokens`/`reserveTokens`.
     session.set_compaction_settings(crate::session_engine::compaction::CompactionSettings {
         threshold_percent: compaction_threshold_percent,
+        threshold_tokens: compaction_threshold_tokens,
         enabled: compaction_settings.enabled.unwrap_or(true),
         reserve_tokens: compaction_settings
             .reserve_tokens

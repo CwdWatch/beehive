@@ -1,7 +1,10 @@
 //! Account for unreleased tool results and advise at the model-request
 //! boundary, without adding reminders to durable history.
 
-use std::sync::{atomic::AtomicU8, Arc, RwLock};
+use std::sync::{
+    atomic::{AtomicU64, AtomicU8},
+    Arc, RwLock,
+};
 
 use bh_agent::agent_loop::ToolResultLandingFn;
 use bh_agent::stream::StreamFn;
@@ -248,18 +251,27 @@ pub(super) fn accounting() -> ToolOutputAccounting {
     }
 }
 
+/// `window_cap` (0 = none) is the compaction token ceiling: the reminder measures against the
+/// lower of it and the model window, so it still fires before a token-capped compaction.
 pub(super) fn remind_on_request(
     stream: StreamFn,
     percent: Arc<AtomicU8>,
+    window_cap: Arc<AtomicU64>,
     stats: Arc<RwLock<super::ToolOutputStats>>,
 ) -> StreamFn {
     Arc::new(move |model, mut context, options| {
         let threshold = percent.load(std::sync::atomic::Ordering::Relaxed);
+        let cap = window_cap.load(std::sync::atomic::Ordering::Relaxed);
+        let window = if cap == 0 {
+            model.context_window
+        } else {
+            model.context_window.min(cap)
+        };
         let tokens = stats
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .tokens;
-        if at_or_above_pressure(tokens, model.context_window, threshold) {
+        if at_or_above_pressure(tokens, window, threshold) {
             match &mut context.tail_context {
                 Some(note) => {
                     note.push_str("\n\n");
@@ -398,7 +410,12 @@ mod tests {
                 Box::pin(async { anyhow::bail!("captured request") })
             })
         };
-        let stream = remind_on_request(stream, threshold, Arc::clone(&accounting.stats));
+        let stream = remind_on_request(
+            stream,
+            threshold,
+            Arc::new(AtomicU64::new(0)),
+            Arc::clone(&accounting.stats),
+        );
         let mut prefix = vec![result("below", 76)]; // 19 tokens of 100
         (accounting.history_changed)(&prefix);
         let request = || {

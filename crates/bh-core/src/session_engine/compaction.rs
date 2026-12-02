@@ -27,6 +27,8 @@ pub struct CompactionSettings {
     pub enabled: bool,
     /// Requested percentage ceiling; output and reserve headroom can trigger earlier.
     pub threshold_percent: f64,
+    /// Requested token ceiling; the lower of it and the percentage applies.
+    pub threshold_tokens: Option<u64>,
     /// Headroom under the combined input+output ceiling (a floor of
     /// [`COMBINED_LIMIT_HEADROOM_FLOOR`]): combined-limit providers reject
     /// `input + requested output > contextWindow`.
@@ -39,6 +41,7 @@ impl Default for CompactionSettings {
         Self {
             enabled: true,
             threshold_percent: DEFAULT_THRESHOLD_PERCENT,
+            threshold_tokens: None,
             reserve_tokens: DEFAULT_RESERVE_TOKENS,
             keep_recent_tokens: DEFAULT_KEEP_RECENT_TOKENS,
         }
@@ -172,9 +175,10 @@ fn estimate_projected_tokens(message: &AgentMessage, action: ReleaseEffect) -> u
     }
 }
 
-/// The effective compaction threshold: a retention-floored percentage capped by model safety.
+/// The effective compaction threshold: the lower of the percentage and the token ceiling,
+/// retention-floored and capped by model safety.
 /// PERCENTAGE: `context_window * threshold_percent / 100` (estimate drift on
-/// large windows). COMBINED-LIMIT: `context_window - max_output_tokens -
+/// large windows); TOKENS: the configured `thresholdTokens`, when set. COMBINED-LIMIT: `context_window - max_output_tokens -
 /// max(reserve_tokens, COMBINED_LIMIT_HEADROOM_FLOOR)`: the output budget
 /// must still fit. TS checks only `contextWindow - reserveTokens`; reserving
 /// the output budget is a deliberate Rust-side fix. A non-positive threshold
@@ -190,7 +194,10 @@ pub fn compaction_threshold(
     } else {
         DEFAULT_THRESHOLD_PERCENT
     };
-    let requested = (context_window as f64 * (percent / 100.0)) as u64;
+    let by_percent = (context_window as f64 * (percent / 100.0)) as u64;
+    let requested = settings
+        .threshold_tokens
+        .map_or(by_percent, |tokens| by_percent.min(tokens));
     // Retained history and both summary passes must fit below the trigger,
     // otherwise a low percentage re-summarizes the same retained context on
     // every tool turn. Two reserves cover both summary completion budgets.
@@ -763,6 +770,7 @@ mod tests {
         // a 500-token combined ceiling — the crossing fires.
         let settings = CompactionSettings {
             threshold_percent: 95.0,
+            threshold_tokens: None,
             enabled: true,
             reserve_tokens: 127_500,
             keep_recent_tokens: 10,
@@ -781,6 +789,7 @@ mod tests {
         assert!(!threshold_compaction_due(&messages, 128_000, 0, &settings));
         let disabled = CompactionSettings {
             threshold_percent: 95.0,
+            threshold_tokens: None,
             enabled: false,
             reserve_tokens: 127_500,
             keep_recent_tokens: 10,
@@ -825,6 +834,29 @@ mod tests {
     }
 
     #[test]
+    fn the_lower_of_percent_and_token_ceiling_triggers() {
+        let settings = |threshold_tokens| CompactionSettings {
+            threshold_percent: 90.0,
+            threshold_tokens,
+            reserve_tokens: 1_000,
+            keep_recent_tokens: 1_000,
+            enabled: true,
+        };
+        assert_eq!(
+            compaction_threshold(1_000_000, 10_000, &settings(None)),
+            900_000
+        );
+        assert_eq!(
+            compaction_threshold(1_000_000, 10_000, &settings(Some(200_000))),
+            200_000
+        );
+        assert_eq!(
+            compaction_threshold(100_000, 10_000, &settings(Some(200_000))),
+            85_904
+        );
+    }
+
+    #[test]
     fn threshold_percentage_ceiling_guards_large_windows() {
         // Past 95% of a large window the percentage ceiling fires before
         // the combined ceiling (1_048_576 * 0.95 = 996_147).
@@ -849,6 +881,7 @@ mod tests {
         // 131_072 - 32_768 - 4_096 = 94_208 < the 95% ceiling.
         let settings = CompactionSettings {
             threshold_percent: 95.0,
+            threshold_tokens: None,
             enabled: true,
             reserve_tokens: 1,
             keep_recent_tokens: 10,
@@ -872,6 +905,7 @@ mod tests {
     fn stale_pre_compaction_usage_never_retriggers() {
         let settings = CompactionSettings {
             threshold_percent: 95.0,
+            threshold_tokens: None,
             enabled: true,
             reserve_tokens: 127_500,
             keep_recent_tokens: 10,
@@ -936,6 +970,7 @@ mod tests {
             &CompactionSettings {
                 enabled: true,
                 threshold_percent: 1.0,
+                threshold_tokens: None,
                 reserve_tokens: 0,
                 keep_recent_tokens: 0,
             },

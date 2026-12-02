@@ -205,9 +205,9 @@ impl AgentSession {
         // Like auxiliary-model routing, another client's settings save applies
         // to an already-running session without changing manual summary budgets.
         if let Some(context) = &self.auxiliary_model {
-            resolved.threshold_percent =
-                crate::settings::SettingsManager::create(&context.cwd, &context.agent_dir)
-                    .get_compaction_threshold_percent();
+            let live = crate::settings::SettingsManager::create(&context.cwd, &context.agent_dir);
+            resolved.threshold_percent = live.get_compaction_threshold_percent();
+            resolved.threshold_tokens = live.get_compaction_threshold_tokens();
         }
         resolved
     }

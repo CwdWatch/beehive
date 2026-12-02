@@ -108,6 +108,9 @@ pub struct CompactionSettings {
     /// Percentage ceiling for automatic compaction; invalid values behave as unset.
     #[serde(default, deserialize_with = "deserialize_threshold_percent")]
     pub threshold_percent: Option<f64>,
+    /// Token ceiling for automatic compaction; the lower of this and the percentage of the
+    /// model window applies. It also caps the window the tool-output reminder measures against.
+    pub threshold_tokens: Option<u64>,
     /// Percentage of the model window occupied by live tool results before an advisory reminder;
     /// zero disables it and invalid values behave as unset.
     #[serde(default, deserialize_with = "deserialize_tool_output_reminder_percent")]

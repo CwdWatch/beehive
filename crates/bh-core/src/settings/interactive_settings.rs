@@ -106,6 +106,16 @@ impl SettingsManager {
             .unwrap_or(crate::session_engine::compaction::DEFAULT_THRESHOLD_PERCENT)
     }
 
+    /// The token ceiling for automatic compaction, when set (zero counts as unset).
+    #[must_use]
+    pub fn get_compaction_threshold_tokens(&self) -> Option<u64> {
+        self.settings()
+            .compaction
+            .as_ref()
+            .and_then(|settings| settings.threshold_tokens)
+            .filter(|tokens| *tokens > 0)
+    }
+
     /// Whether compaction uses the model provider's own server-side compaction when it has one
     /// (default on); off always runs Beehive's summarizer.
     #[must_use]

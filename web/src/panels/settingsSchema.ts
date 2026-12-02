@@ -18,7 +18,7 @@ export type SettingRow = {
 };
 
 export const ROW_GROUPS: Record<string, string> = {
-  autocompact: "Context", "autocompact-threshold": "Context", "tool-output-reminder": "Context",
+  autocompact: "Context", "autocompact-threshold": "Context", "autocompact-tokens": "Context", "tool-output-reminder": "Context",
   "steering-mode": "Message queue", "follow-up-mode": "Message queue",
   "quiet-startup": "Notices and privacy", warnings: "Notices and privacy", "provider-block-delivery": "Notices and privacy", telemetry: "Notices and privacy",
   thinking: "Defaults for new sessions", transport: "Defaults for new sessions", "default-service-tier": "Defaults for new sessions", "default-model": "Defaults for new sessions",
@@ -42,7 +42,8 @@ export const SETTINGS_TABS: SettingsTab[] = [
     label: "General",
     rows: [
       { id: "autocompact", label: "Auto-compact", description: "Automatically compact context when it gets too large", path: "compaction.enabled", fallback: true, ...BOOL },
-      { id: "autocompact-threshold", label: "Auto-compact threshold (%)", description: "Context percentage (1–100) that triggers compaction", path: "compaction.thresholdPercent", fallback: 95, kind: "number", min: 1, max: 100, step: 5 },
+      { id: "autocompact-threshold", label: "Auto-compact threshold (%)", description: "Percentage (1–100) of the selected model's context window that triggers compaction", path: "compaction.thresholdPercent", fallback: 95, kind: "number", min: 1, max: 100, step: 5 },
+      { id: "autocompact-tokens", label: "Auto-compact token limit", description: "Compact at this many tokens if that comes before the percentage; also caps the window the tool-result reminder measures. Empty = no limit", path: "compaction.thresholdTokens", kind: "number", min: 0, step: 10000 },
       { id: "tool-output-reminder", label: "Tool-result reminder (%)", description: "Remind on every request at or above this share of the model window; 0 disables", path: "compaction.toolOutputReminderPercent", fallback: 0, kind: "number", min: 0, max: 100, step: 5 },
       { id: "steering-mode", label: "Steering mode", description: "How queued steering messages are delivered while streaming", path: "steeringMode", fallback: "one-at-a-time", kind: "enum", values: ["one-at-a-time", "all"] },
       { id: "follow-up-mode", label: "Follow-up mode", description: "How queued follow-up messages are delivered when the agent stops", path: "followUpMode", fallback: "one-at-a-time", kind: "enum", values: ["one-at-a-time", "all"] },
