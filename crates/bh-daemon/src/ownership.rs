@@ -38,7 +38,7 @@ impl Supervisor {
         }
         match self.registry.resolve(selector).await {
             Ok(resident) => Ok(resident),
-            Err(_) => Err(format!("Unknown active session: {selector}")),
+            Err(_) => Err(crate::protocol::unknown_active_session(selector)),
         }
     }
 
@@ -187,7 +187,7 @@ impl Supervisor {
                     return Self::owned_failure(
                         command_id,
                         type_name,
-                        &format!("Unknown active session: {active_session_id}"),
+                        &crate::protocol::unknown_active_session(active_session_id),
                     );
                 }
             }

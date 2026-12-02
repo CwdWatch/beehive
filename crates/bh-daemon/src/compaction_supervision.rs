@@ -363,7 +363,7 @@ impl crate::supervisor::Supervisor {
                     self.rebind_connection(&selector, &resident, attached).await;
                     resident
                 } else {
-                    let message = format!("Unknown active session: {selector}");
+                    let message = crate::protocol::unknown_active_session(&selector);
                     return (
                         vec![crate::protocol::response_line(
                             &crate::protocol::response_failure(

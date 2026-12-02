@@ -1,9 +1,9 @@
 //! Command routing between clients and workers: the route tables, the
 //! per-request deadlines, and the worker-not-connected refusal.
 use super::{
-    anyhow, bail, json, mpsc, oneshot, response_failure, Arc, DaemonCommand, DaemonResponse,
-    Duration, ResidentWorker, Result, RosterFamilySeedOwner, RouteAdmission, Supervisor, Value,
-    WorkerReply, WorkerRequest,
+    anyhow, json, mpsc, oneshot, response_failure, Arc, DaemonCommand, DaemonResponse, Duration,
+    ResidentWorker, Result, RosterFamilySeedOwner, RouteAdmission, Supervisor, Value, WorkerReply,
+    WorkerRequest,
 };
 use anyhow::Context as _;
 
@@ -31,8 +31,36 @@ pub(crate) fn route_timeout_ms() -> u64 {
 /// The route failure for a worker whose command channel is gone: the request did not
 /// leave the supervisor, so the route may retry it without risking a duplicate landing.
 pub(crate) const WORKER_NOT_CONNECTED: &str = "Session worker is not connected";
-/// TS daemon-worker-client.ts:98 reports this when the worker socket closes.
-pub(crate) const WORKER_SOCKET_CLOSED: &str = "Daemon worker socket closed";
+
+/// How a route to a worker failed. The `Display` text is what clients see, so
+/// callers branch on the variant (via [`Self::of`]), never on the text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WorkerRouteError {
+    /// [`WORKER_NOT_CONNECTED`]: the request never left the supervisor.
+    NotConnected,
+    TimedOut,
+    /// TS daemon-worker-client.ts:98 reports this when the worker socket closes.
+    SocketClosed,
+}
+
+impl WorkerRouteError {
+    /// The route failure an error carries anywhere in its context chain.
+    pub(crate) fn of(error: &anyhow::Error) -> Option<Self> {
+        error.downcast_ref::<Self>().copied()
+    }
+}
+
+impl std::fmt::Display for WorkerRouteError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::NotConnected => WORKER_NOT_CONNECTED,
+            Self::TimedOut => "Session worker timed out",
+            Self::SocketClosed => "Daemon worker socket closed",
+        })
+    }
+}
+
+impl std::error::Error for WorkerRouteError {}
 
 /// Resolve a pending request whose frame provably never reached the worker with the
 /// retryable not-connected failure, never an ambiguous timeout.
@@ -80,7 +108,9 @@ impl Supervisor {
     ) -> Result<WorkerReply> {
         let cmd_tx = {
             let guard = resident.cmd_tx.lock().await;
-            guard.clone().ok_or_else(|| anyhow!(WORKER_NOT_CONNECTED))?
+            guard
+                .clone()
+                .ok_or_else(|| anyhow::Error::new(WorkerRouteError::NotConnected))?
         };
         self.route_command_on(
             resident,
@@ -125,7 +155,9 @@ impl Supervisor {
                     Ok(Ok(permit)) => permit,
                     // Both remaining shapes are budget exhaustion: the wait elapsed, or the
                     // semaphore closed with its resident.
-                    Ok(Err(_)) | Err(_) => return Err(anyhow!("Session worker timed out")),
+                    Ok(Err(_)) | Err(_) => {
+                        return Err(anyhow::Error::new(WorkerRouteError::TimedOut))
+                    }
                 }
             }
         };
@@ -134,7 +166,7 @@ impl Supervisor {
         // check runs after admission, so a route that passed readiness
         // before the retire cannot enqueue behind it.
         if matches!(admission, RouteAdmission::ClientRequest) && resident.route_state().retired() {
-            return Err(anyhow!(WORKER_NOT_CONNECTED));
+            return Err(anyhow::Error::new(WorkerRouteError::NotConnected));
         }
         let (reply_tx, reply_rx) = oneshot::channel();
         let request_id = uuid::Uuid::new_v4().to_string();
@@ -155,7 +187,7 @@ impl Supervisor {
             Err(mpsc::error::TrySendError::Full(unsent)) => Some(unsent),
             Err(mpsc::error::TrySendError::Closed(_)) => {
                 resident.pending.lock().await.remove(&request_id);
-                return Err(anyhow!(WORKER_NOT_CONNECTED));
+                return Err(anyhow::Error::new(WorkerRouteError::NotConnected));
             }
         };
         if let Some(unsent) = unsent {
@@ -172,11 +204,11 @@ impl Supervisor {
                         Ok(Ok(())) => {}
                         Ok(Err(_channel_closed)) => {
                             resident.pending.lock().await.remove(&request_id);
-                            return Err(anyhow!(WORKER_NOT_CONNECTED));
+                            return Err(anyhow::Error::new(WorkerRouteError::NotConnected));
                         }
                         Err(_budget_elapsed) => {
                             resident.pending.lock().await.remove(&request_id);
-                            return Err(anyhow!("Session worker timed out"));
+                            return Err(anyhow::Error::new(WorkerRouteError::TimedOut));
                         }
                     }
                 }
@@ -188,15 +220,15 @@ impl Supervisor {
             Ok(Ok(WorkerReply::Typed(response)))
                 if !response.success && response.error.as_deref() == Some(WORKER_NOT_CONNECTED) =>
             {
-                Err(anyhow!(WORKER_NOT_CONNECTED))
+                Err(anyhow::Error::new(WorkerRouteError::NotConnected))
             }
             Ok(Ok(reply)) => Ok(reply),
-            Ok(Err(_)) => Err(anyhow!(WORKER_SOCKET_CLOSED)),
+            Ok(Err(_)) => Err(anyhow::Error::new(WorkerRouteError::SocketClosed)),
             Err(_) => {
                 // A timed-out request's reply slot must not sit in the pending map forever
                 // (a wedged worker never answers).
                 resident.pending.lock().await.remove(&request_id);
-                Err(anyhow!("Session worker timed out"))
+                Err(anyhow::Error::new(WorkerRouteError::TimedOut))
             }
         }
     }
@@ -229,7 +261,9 @@ impl Supervisor {
             {
                 // The socket died before the send: the command never reached a worker, so
                 // waiting for the replacement and sending again cannot duplicate it.
-                Err(error) if error.to_string() == WORKER_NOT_CONNECTED => {
+                Err(error)
+                    if WorkerRouteError::of(&error) == Some(WorkerRouteError::NotConnected) =>
+                {
                     if tokio::time::Instant::now() >= deadline
                         || resident.route_state().retired()
                         || self.is_stopping(resident)
@@ -307,18 +341,18 @@ impl Supervisor {
                 return Ok(());
             }
             if current.retired() || self.is_stopping(resident) {
-                bail!(WORKER_NOT_CONNECTED);
+                return Err(anyhow::Error::new(WorkerRouteError::NotConnected));
             }
             let now = tokio::time::Instant::now();
             if now >= deadline {
-                bail!("Session worker timed out");
+                return Err(anyhow::Error::new(WorkerRouteError::TimedOut));
             }
             // Sleep until the route state moves or the deadline passes.
             match tokio::time::timeout_at(deadline, state.changed()).await {
                 Ok(Ok(())) => {}
                 // The resident (and its watch sender) was dropped entirely.
-                Ok(Err(_)) => bail!(WORKER_NOT_CONNECTED),
-                Err(_) => bail!("Session worker timed out"),
+                Ok(Err(_)) => return Err(anyhow::Error::new(WorkerRouteError::NotConnected)),
+                Err(_) => return Err(anyhow::Error::new(WorkerRouteError::TimedOut)),
             }
         }
     }
@@ -326,7 +360,7 @@ impl Supervisor {
     /// The saved-session wake for a passivated session (TS's tier-2 relaunch); a selector
     /// that resolves to no saved session falls through to the unknown-session error.
     pub(super) async fn wake_saved_session(self: &Arc<Self>, selector: &str) -> WakeRoute {
-        let resolve_error = anyhow!("Unknown active session: {selector}");
+        let resolve_error = anyhow!(crate::protocol::unknown_active_session(selector));
         match self.wake_saved_target(&resolve_error, selector, None).await {
             crate::messaging::WakeOutcome::Woken(resident) => WakeRoute::Woken(resident),
             crate::messaging::WakeOutcome::Unknown => {
@@ -340,7 +374,7 @@ impl Supervisor {
                         WakeRoute::Fallthrough(message)
                     }
                     Some(crate::messaging::WakeOutcome::Unknown) | None => {
-                        WakeRoute::Fallthrough(format!("Unknown active session: {selector}"))
+                        WakeRoute::Fallthrough(crate::protocol::unknown_active_session(selector))
                     }
                 }
             }

@@ -46,7 +46,7 @@ impl Supervisor {
         let source = match from_active_session_id {
             Some(source) => match self.registry.resolve(source).await {
                 Ok(resident) => Some(resident),
-                Err(_) => return fail(format!("Unknown active session: {source}")),
+                Err(_) => return fail(crate::protocol::unknown_active_session(source)),
             },
             None => None,
         };
@@ -100,8 +100,8 @@ impl Supervisor {
                             resident
                         }
                         WakeOutcome::Unknown => {
-                            return fail(format!(
-                                "Unknown active session: {target_active_session_id}"
+                            return fail(crate::protocol::unknown_active_session(
+                                target_active_session_id,
                             ))
                         }
                         WakeOutcome::Failed(error) => return fail(error),
@@ -207,7 +207,7 @@ impl Supervisor {
         source: Option<(&Arc<ResidentWorker>, &Value)>,
     ) -> WakeOutcome {
         let rendered = resolve_error.to_string();
-        if !rendered.starts_with("Unknown active session:") {
+        if !crate::protocol::is_unknown_active_session(&rendered) {
             return WakeOutcome::Failed(rendered);
         }
         // The catalog scope: the source session's cwd and session dir when

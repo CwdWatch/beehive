@@ -1,6 +1,6 @@
 //! Worker supervision: the watch loop, the restart backoff, and
 //! the spawn/connect plumbing.
-use super::routing::{WORKER_REQUEST_TIMEOUT_MS, WORKER_SOCKET_CLOSED};
+use super::routing::{WorkerRouteError, WORKER_REQUEST_TIMEOUT_MS};
 use super::{
     anyhow, connect_transport, create_command_payload, json, mpsc, persist_worker,
     persist_worker_at, probe_worker_socket, util, Arc, Child, Command, Context,
@@ -758,7 +758,7 @@ impl Supervisor {
         } else {
             tokio::time::timeout_at(connect_deadline, connect_transport(&socket_path))
                 .await
-                .map_err(|_| anyhow!("Session worker timed out"))?
+                .map_err(|_| anyhow::Error::new(WorkerRouteError::TimedOut))?
         }
         .with_context(|| format!("connect worker socket {}", socket_path.display()))?;
         let (reader, writer) = stream.split();
@@ -796,7 +796,7 @@ impl Supervisor {
             remaining_ms.max(WORKER_AUTH_FLOOR_MS)
         } else {
             if remaining_ms == 0 {
-                return Err(anyhow!("Session worker timed out"));
+                return Err(anyhow::Error::new(WorkerRouteError::TimedOut));
             }
             remaining_ms
         };
@@ -820,15 +820,15 @@ impl Supervisor {
             .map_err(|error| {
                 // A handshake that never finishes is a launch failure, not a
                 // route timeout: report it with the worker's stderr tail.
-                let message = match error.to_string().as_str() {
-                    "Session worker timed out" => {
+                let message = match WorkerRouteError::of(&error) {
+                    Some(WorkerRouteError::TimedOut) => {
                         format!("session worker {} did not come up in time", resident.worker_id)
                     }
-                    WORKER_SOCKET_CLOSED => format!(
+                    Some(WorkerRouteError::SocketClosed) => format!(
                         "session worker {} exited before its handshake finished",
                         resident.worker_id
                     ),
-                    _ => return error,
+                    Some(WorkerRouteError::NotConnected) | None => return error,
                 };
                 crate::worker_stderr::not_ready_with_tail(
                     anyhow!(message),

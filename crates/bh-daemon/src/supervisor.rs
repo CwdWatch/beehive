@@ -54,9 +54,10 @@ pub(crate) use clients::client_command_payload;
 
 // The routing consts and refusal string keep their crate::supervisor::* paths stable
 // (external callers: supervisor_parent_death, create_reuse, prompt_admission, update_restore).
+#[cfg(test)]
+pub(crate) use routing::WORKER_NOT_CONNECTED;
 pub(crate) use routing::{
-    client_route_timeout, route_timeout_ms, ROUTE_TIMEOUT_MS, SUMMARY_TIMEOUT_MS,
-    WORKER_NOT_CONNECTED,
+    client_route_timeout, route_timeout_ms, WorkerRouteError, ROUTE_TIMEOUT_MS, SUMMARY_TIMEOUT_MS,
 };
 
 // Called only by the supervision sibling module and in-file tests; lib-target unused.

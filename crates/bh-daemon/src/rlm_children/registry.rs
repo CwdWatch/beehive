@@ -17,10 +17,7 @@ use bh_core::session_engine::semantic_edges::ChildCancelledReason;
 /// child that died earlier must not fail (a missing child session is a completed no-op).
 fn unknown_session(error: &anyhow::Error) -> Option<()> {
     error.chain().find_map(|cause| {
-        cause
-            .to_string()
-            .starts_with("Unknown active session:")
-            .then_some(())
+        crate::protocol::is_unknown_active_session(&cause.to_string()).then_some(())
     })
 }
 

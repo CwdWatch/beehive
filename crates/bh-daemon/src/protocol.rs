@@ -379,6 +379,20 @@ pub fn parse_supervisor_command_line(
     parse_daemon_command_value(value)
 }
 
+const UNKNOWN_ACTIVE_SESSION_PREFIX: &str = "Unknown active session:";
+
+/// The wire refusal for a selector that names no live session (TS text).
+#[must_use]
+pub fn unknown_active_session(selector: &str) -> String {
+    format!("{UNKNOWN_ACTIVE_SESSION_PREFIX} {selector}")
+}
+
+/// Whether an error text is [`unknown_active_session`]'s refusal.
+#[must_use]
+pub fn is_unknown_active_session(text: &str) -> bool {
+    text.starts_with(UNKNOWN_ACTIVE_SESSION_PREFIX)
+}
+
 /// A JSON string field read as owned text; empty when the field is absent or
 /// not a string. Takes the result of `.get(key)` so it serves both `Value`
 /// and `Map` payloads.

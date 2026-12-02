@@ -194,11 +194,7 @@ impl ActiveRun {
             (Err(error), Ok(())) => Err(error),
             (Err(error), Err(cleanup)) => {
                 // A crashed worker can vanish before the stop. Preserve the original failure.
-                if !cleanup
-                    .root_cause()
-                    .to_string()
-                    .starts_with("Unknown active session:")
-                {
+                if !crate::protocol::is_unknown_active_session(&cleanup.root_cause().to_string()) {
                     eprintln!("bh-daemon: failed to stop workflow worker {active_id}: {cleanup:#}");
                 }
                 Err(error)

@@ -249,7 +249,7 @@ impl Supervisor {
                     rebound_to = Some(current);
                     resident
                 } else {
-                    let message = format!("Unknown active session: {active_session_id}");
+                    let message = crate::protocol::unknown_active_session(active_session_id);
                     return Self::admission_failure(&command_id, &type_name, &message);
                 }
             }

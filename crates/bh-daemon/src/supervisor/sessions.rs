@@ -436,7 +436,7 @@ impl Supervisor {
             return Ok((cwd.clone(), session_dir.cloned()));
         };
         let Some(resident) = self.registry.get(active_session_id).await else {
-            return Err(format!("Unknown active session: {active_session_id}"));
+            return Err(crate::protocol::unknown_active_session(active_session_id));
         };
         let descriptor = resident.descriptor.lock().await;
         let rest = &descriptor.create_command.rest;

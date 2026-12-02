@@ -134,7 +134,7 @@ impl Supervisor {
             );
         }
         let Ok(resident) = self.registry.resolve(active_session_id).await else {
-            let message = format!("Unknown active session: {active_session_id}");
+            let message = crate::protocol::unknown_active_session(active_session_id);
             return Self::pause_failure(command_id, type_name, &message);
         };
         let resolved = resident.worker_id.clone();

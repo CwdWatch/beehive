@@ -66,7 +66,7 @@ pub async fn handle(
                 .get("activeSessionId")
                 .and_then(Value::as_str)
                 .unwrap_or_default();
-            Err(format!("Unknown active session: {id}"))
+            Err(crate::protocol::unknown_active_session(id))
         }
         // A no-op success: this connection never observed, and no bash
         // slot exists to abort.

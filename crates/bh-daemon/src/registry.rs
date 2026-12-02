@@ -667,7 +667,7 @@ impl SessionRegistry {
                 "Ambiguous active session \"{selector}\": matches {rendered}"
             ));
         }
-        Err(anyhow!("Unknown active session: {selector}"))
+        Err(anyhow!(crate::protocol::unknown_active_session(selector)))
     }
 
     /// Per-worker gate serializing launch-adoption against

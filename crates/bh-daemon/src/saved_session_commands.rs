@@ -516,7 +516,7 @@ impl Supervisor {
                 .by_active_session_id(active_session_id)
                 .map(|entry| name_scope_from_summary(&entry.summary, name))
         };
-        scope.ok_or_else(|| format!("Unknown active session: {active_session_id}"))
+        scope.ok_or_else(|| crate::protocol::unknown_active_session(active_session_id))
     }
 
     fn rewrite_roster_session_name(&self, session_path: &str, name: &str) {
@@ -602,7 +602,7 @@ impl Supervisor {
                     vec![response_line(&response_failure(
                         Some(command_id),
                         type_name,
-                        &format!("Unknown active session: {session_path}"),
+                        &crate::protocol::unknown_active_session(session_path),
                         None,
                     ))],
                     false,

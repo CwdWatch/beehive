@@ -258,7 +258,7 @@ impl SupervisorChildSessionsInner {
             Ok(_) => Ok(()),
             Err(error) => {
                 let rendered = format!("{error:#}");
-                if !rendered.starts_with("Unknown active session:") {
+                if !crate::protocol::is_unknown_active_session(&rendered) {
                     return Err(error).with_context(|| subject.to_string());
                 }
                 let durable = self.durable_child_selector_for(active_session_id).await;

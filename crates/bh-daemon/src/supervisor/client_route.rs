@@ -262,7 +262,7 @@ impl Supervisor {
         }
         // No delete marker: a kill of a stopped session stays the plain
         // unknown-session error — nothing to kill.
-        Err(route.failure(&format!("Unknown active session: {selector}")))
+        Err(route.failure(&crate::protocol::unknown_active_session(selector)))
     }
 
     /// A kill's durable steps before the worker is told. Returns whether it

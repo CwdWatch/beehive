@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 
 use crate::backpressure::RouteAdmission;
 use crate::registry::ResidentWorker;
-use crate::supervisor::{Supervisor, ROUTE_TIMEOUT_MS, WORKER_NOT_CONNECTED};
+use crate::supervisor::{Supervisor, WorkerRouteError, ROUTE_TIMEOUT_MS};
 
 /// How many settled teardown waits one open re-checks before it answers the typed
 /// `worker is {state}` error (a holder that never dies must not ping-pong the open).
@@ -277,7 +277,9 @@ impl Supervisor {
             }
             // The worker retired with no successor in flight: its registry row may be gone while
             // its process still holds the lease, so the caller waits for the confirmed death.
-            Err(error) if error.to_string() == WORKER_NOT_CONNECTED => Ok(ReuseAnswer::HolderGone),
+            Err(error) if WorkerRouteError::of(&error) == Some(WorkerRouteError::NotConnected) => {
+                Ok(ReuseAnswer::HolderGone)
+            }
             Err(_) => {
                 let state = self.effective_reuse_state(resident).await;
                 let detail = {

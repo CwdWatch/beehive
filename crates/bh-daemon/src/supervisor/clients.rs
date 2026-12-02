@@ -936,7 +936,7 @@ impl Supervisor {
                         && line
                             .get("error")
                             .and_then(Value::as_str)
-                            .is_some_and(|error| error.starts_with("Unknown active session:"))
+                            .is_some_and(crate::protocol::is_unknown_active_session)
                 }) {
                     return (
                         vec![response_line(&response_success(
