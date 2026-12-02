@@ -70,8 +70,12 @@ export function Composer() {
     });
   }, []);
 
+  // Take the pending insert once and clear it: left in the store, every later mount of the
+  // composer (any agent) would put the old text back into the box.
   useEffect(() => {
-    if (insert) setDraft(text ? `${text}\n${insert.text}` : insert.text);
+    if (!insert) return;
+    useChat.setState({ composerInsert: null });
+    setDraft(text ? `${text}\n${insert.text}` : insert.text);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [insert?.nonce]);
 
