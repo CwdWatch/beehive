@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { wire } from "../wire";
+import { useConnectionStatus } from "../wire/useWire";
 import "./chat.css";
 import { Composer } from "./Composer";
 import { StatusBar } from "./StatusBar";
@@ -14,6 +15,7 @@ export function SessionView({ activeSessionId }: { activeSessionId: string }) {
   const attach = useChat((s) => s.attach);
   const error = useChat((s) => s.attachError);
   const name = useChat((s) => s.data.state.sessionName);
+  const connection = useConnectionStatus();
   useChatHotkeys();
 
   useEffect(() => {
@@ -46,6 +48,7 @@ export function SessionView({ activeSessionId }: { activeSessionId: string }) {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
+      {connection !== "ready" ? <div className="bg-tool-error px-4 py-1 text-center text-xs text-warning">Reconnecting to the Beehive daemon…</div> : null}
       <GoalBar />
       {attach === "attaching" ? <div className="grid flex-1 place-items-center text-muted"><span className="bh-pulse">Loading session…</span></div> : <Transcript />}
       <SidePane />

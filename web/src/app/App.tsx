@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { wire } from "../wire";
 import { useConnectionStatus } from "../wire/useWire";
 import { useRoute, navigate } from "./router";
@@ -29,6 +29,8 @@ const useNarrow = () => {
 
 export function App() {
   const status = useConnectionStatus();
+  const everReady = useRef(false);
+  if (status === "ready") everReady.current = true;
   const route = useRoute();
   const layout = useLayout();
   const narrow = useNarrow();
@@ -90,7 +92,7 @@ export function App() {
         ) : null}
         <main className="min-w-0 flex-1">
           <ErrorBoundary resetKey={route.name === "session" ? route.activeSessionId : route.name}>
-          {status !== "ready" ? (
+          {status !== "ready" && (!everReady.current || route.name !== "session") ? (
             <div className="grid h-full place-items-center text-muted">Connecting to the Beehive daemon&hellip;</div>
           ) : route.name === "session" ? (
             <SessionView activeSessionId={route.activeSessionId} />
