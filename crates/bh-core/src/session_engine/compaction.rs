@@ -770,7 +770,7 @@ mod tests {
     fn summarization_request_carries_outstanding_work() {
         let messages = vec![user_message("explore the widget", 0)];
         let request = crate::session_engine::compaction_exec::build_summarization_request(
-            &messages, None, None, None, 0,
+            &messages, None, None, None,
         );
         let text = match &request[0] {
             AgentMessage::User(user) => user.content.text(),
@@ -786,7 +786,6 @@ mod tests {
             None,
             Some("previous summary"),
             None,
-            0,
         );
         let update_text = match &update[0] {
             AgentMessage::User(user) => user.content.text(),

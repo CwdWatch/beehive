@@ -47,7 +47,6 @@ impl AgentContextReminderReason {
 }
 
 pub const AGENT_OBSERVE_PREVIEW_MAX_CHARS: usize = 240;
-pub const AGENT_OBSERVE_IMPORT_NAME: &str = "agent_observe";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AgentFamilyRelationship {

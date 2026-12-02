@@ -46,7 +46,6 @@ pub fn build_summarization_request(
     custom_instructions: Option<&str>,
     previous_summary: Option<&str>,
     recent_state_anchor: Option<&str>,
-    #[allow(unused_variables)] reserve_tokens: u64,
 ) -> Vec<AgentMessage> {
     let llm_messages = convert_to_llm(messages);
     let conversation_text = super::compaction_utils::serialize_conversation(&llm_messages);
@@ -320,7 +319,6 @@ pub struct CompactRequest<'a> {
     /// Newest retained assistant text anchoring the summary to the
     /// kept-tail state.
     pub recent_state_anchor: Option<&'a str>,
-    pub reserve_tokens: u64,
     pub model: bh_types::ai::Model,
 }
 
@@ -342,7 +340,6 @@ pub async fn compact_with(
         custom_instructions,
         previous_summary,
         recent_state_anchor,
-        reserve_tokens,
         model,
     } = request;
     let projected = super::messages::project_tool_output_releases(messages);
@@ -352,7 +349,6 @@ pub async fn compact_with(
         custom_instructions,
         previous_summary,
         recent_state_anchor,
-        reserve_tokens,
     );
     let assistant = summarize(model, request_messages).await?;
     let usage = (assistant.usage.total_tokens > 0).then_some(assistant.usage);
@@ -519,7 +515,6 @@ mod tests {
             None,
             Some("the previous summary"),
             Some("the newest kept-tail text"),
-            1_000,
         );
         let AgentMessage::User(prompt) = &request[0] else {
             panic!("the summarization request is a single user message");
@@ -537,7 +532,6 @@ mod tests {
             None,
             Some("the previous summary"),
             None,
-            1_000,
         );
         let AgentMessage::User(prompt) = &request[0] else {
             panic!("the summarization request is a single user message");
@@ -611,7 +605,6 @@ mod tests {
                 custom_instructions: Some("focus"),
                 previous_summary: None,
                 recent_state_anchor: None,
-                reserve_tokens: 1_000,
                 model,
             },
             summarize,
@@ -705,7 +698,6 @@ mod tests {
             Some("be brief"),
             None,
             /*recent_state_anchor*/ None,
-            1_000,
         );
         match &request[0] {
             AgentMessage::User(user) => {

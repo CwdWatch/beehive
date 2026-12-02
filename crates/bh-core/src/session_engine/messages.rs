@@ -524,10 +524,6 @@ pub fn convert_to_llm(messages: &[AgentMessage]) -> Vec<AgentMessage> {
     out
 }
 
-/// Convenience alias types used by the summarizer call.
-pub type LlmAssistantMessage = AssistantMessage;
-pub type LlmToolResultMessage = ToolResultMessage;
-
 /// The loop-boundary LLM conversion wired into the agent's seam: standard rows pass
 /// through; custom rows cross through the session wire shape so the session conversion
 /// rules apply (what lets the harness-digest row ride the loop to the provider).
