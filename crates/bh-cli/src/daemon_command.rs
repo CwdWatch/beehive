@@ -3,7 +3,7 @@
 //! request shaping, and output rendering. `schedule` maps to the internal
 //! `cron` command and `stop` to `kill`.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use anyhow::{anyhow, bail, Result};
 use bh_types::daemon::DaemonCommand;
@@ -80,7 +80,7 @@ fn parse_daemon_command(command: &str, args: &[String]) -> Result<ParsedDaemonCo
                 .get(index)
                 .ok_or_else(|| anyhow!("{arg} requires a value"))?;
             index += 1;
-            socket_path = normalize_socket_path(value);
+            socket_path = crate::daemon_discovery::normalize_socket_path(value);
             continue;
         }
         if arg == "--json" {
@@ -99,18 +99,6 @@ fn parse_daemon_command(command: &str, args: &[String]) -> Result<ParsedDaemonCo
 
 fn default_socket_path() -> PathBuf {
     crate::config::resolve_daemon_socket_path(None)
-}
-
-/// Lexically resolve against the current directory.
-fn normalize_socket_path(value: &str) -> PathBuf {
-    let path = Path::new(value);
-    if path.is_absolute() {
-        path.to_path_buf()
-    } else {
-        std::env::current_dir()
-            .unwrap_or_else(|_| PathBuf::from("."))
-            .join(path)
-    }
 }
 
 /// Surface the daemon's error text.

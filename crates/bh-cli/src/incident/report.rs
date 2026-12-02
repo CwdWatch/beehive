@@ -6,7 +6,6 @@ use bh_types::incident::{
     format_incident_duration, IncidentCategory, IncidentEvent, IncidentLogEntry, IncidentSeverity,
 };
 use std::collections::HashMap;
-use std::io::IsTerminal as _;
 
 use super::time::format_incident_time;
 
