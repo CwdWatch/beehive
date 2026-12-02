@@ -1,8 +1,15 @@
 // Pure session-view logic: wire message shapes, the live-event reducer, and small parsers.
 // Nothing here touches React or the socket, so the reducer is unit-testable.
 
-export type Msg = { role: string; [key: string]: any };
-export type Block = { type: string; [key: string]: any };
+/** A content block of a wire message; other fields depend on `type` and are read where rendered. */
+export type Block = { type: string; text?: string; id?: string; name?: string; arguments?: any; [key: string]: any };
+/** A transcript message as the daemon sends it; other fields depend on `role` and are read where rendered. */
+export type Msg = { role: string; content?: string | Block[]; toolCallId?: string; timestamp?: number; usage?: any; [key: string]: any };
+
+/** Wire messages with a role; anything else the daemon sends in a message list is dropped. */
+export function parseMessages(list: unknown): Msg[] {
+  return Array.isArray(list) ? list.filter((m): m is Msg => typeof m?.role === "string") : [];
+}
 
 export interface ToolExec {
   id: string;
@@ -257,7 +264,7 @@ export function fromSnapshot(snapshot: any, extra?: { generation?: string; lastE
   const base = emptySession();
   return {
     ...base,
-    messages: Array.isArray(snapshot?.messages) ? snapshot.messages : [],
+    messages: parseMessages(snapshot?.messages),
     state,
     lastSequence: snapshot?.lastEventSequence ?? extra?.lastEventSequence ?? 0,
     generation: snapshot?.lastEventCursor?.generation ?? extra?.generation ?? "",

@@ -9,8 +9,8 @@ export const HOTKEYS: HotkeyGroup[] = [
     keys: [
       { keys: "Ctrl/⌘+K", action: "Command palette" },
       { keys: "g h", action: "Go home (no session open)" },
-      { keys: "Ctrl+B", action: "Toggle the sessions sidebar" },
-      { keys: "Ctrl+I", action: "Toggle the inspector" },
+      { keys: "Ctrl+B", action: "Toggle the sessions sidebar", id: "web.sidebar.toggle" },
+      { keys: "Ctrl+I", action: "Toggle the inspector", id: "web.inspector.toggle" },
       { keys: "?", action: "Show this keyboard reference" },
       { keys: "Esc", action: "Close dialog / interrupt response / clear prompt" },
     ],

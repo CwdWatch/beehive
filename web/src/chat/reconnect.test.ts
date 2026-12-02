@@ -46,7 +46,7 @@ vi.stubGlobal("WebSocket", FakeSocket);
 
 import { wire } from "../wire";
 import { resolveSessionId } from "../wire/sessionIds";
-import { attachSession, loadOlder, useChat } from "./store";
+import { attachSession, loadOlder, reconnectSession, useChat } from "./store";
 
 const creates = () => received.filter((c) => c.type === "create").map((c) => c.sessionPath);
 
@@ -110,6 +110,17 @@ describe("the wire and chat store under races", () => {
     (wire as any).socket.reply({ type: "heartbeats_changed" });
     offs.forEach((off) => off());
     expect(seen).toEqual(["heartbeats_changed"]);
+  });
+
+  it("keeps the transcript on screen while it re-attaches after a reconnect", async () => {
+    known = new Set(["paged-id"]);
+    await attachSession("paged-id");
+    const before = useChat.getState().data.messages;
+    const pending = reconnectSession("paged-id");
+    expect(useChat.getState()).toMatchObject({ attach: "ready" });
+    expect(useChat.getState().data.messages).toBe(before);
+    await pending;
+    expect(useChat.getState()).toMatchObject({ attach: "ready", activeSessionId: "paged-id" });
   });
 
   it("drops older messages that arrive after the page switched sessions", async () => {

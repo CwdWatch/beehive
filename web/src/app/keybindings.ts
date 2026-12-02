@@ -16,6 +16,8 @@ const DEFAULTS = {
   "app.message.followUp": ["alt+enter", "ctrl+enter", "super+enter"],
   "app.clipboard.pasteImage": ["ctrl+v"],
   "app.input.clear": ["escape"],
+  "web.sidebar.toggle": ["ctrl+b", "super+b"],
+  "web.inspector.toggle": ["ctrl+i", "super+i"],
 } as const;
 
 export type KeyAction = keyof typeof DEFAULTS;

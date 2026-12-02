@@ -74,8 +74,9 @@ function AssistantBody({ message, results, data, detail, streaming }: { message:
             </Collapsible>
           ) : null;
         if (block.type === "toolCall") {
-          const result = results.get(block.id);
-          return <ToolCard key={block.id ?? i} call={block as unknown as { id: string; name: string; arguments?: any }} exec={data.tools[block.id]} result={result ? resultView(result) : null} detail={detail} />;
+          const id = block.id ?? "";
+          const result = results.get(id);
+          return <ToolCard key={block.id ?? i} call={block as unknown as { id: string; name: string; arguments?: any }} exec={data.tools[id]} result={result ? resultView(result) : null} detail={detail} />;
         }
         return null;
       })}

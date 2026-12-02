@@ -7,6 +7,7 @@ import { createSession } from "../panels/sessionActions";
 import { errorText, toast as toastPanel } from "../panels/toasts";
 import {
   applySessionEvent,
+  parseMessages,
   emptySession,
   fromSnapshot,
   pushStatus,
@@ -106,11 +107,17 @@ export async function command<T = any>(type: string, fields: Record<string, any>
 
 // ---------- attach ----------
 
-export async function attachSession(activeSessionId: string): Promise<void> {
+/** True while a re-attach of an already shown session is in flight: its events are buffered but the view stays. */
+let resyncing = false;
+
+export async function attachSession(activeSessionId: string, mode: "fresh" | "resync" = "fresh"): Promise<void> {
   const token = ++generationToken;
   pendingFrames = [];
   snapshotBuffer = null;
-  set({ activeSessionId, attach: "attaching", attachError: null, data: emptySession(), loadingOlder: false, side: [], sideOpen: false, info: null });
+  resyncing = mode === "resync";
+  if (mode === "fresh") {
+    set({ activeSessionId, attach: "attaching", attachError: null, data: emptySession(), loadingOlder: false, side: [], sideOpen: false, info: null });
+  }
   try {
     const result = await wire.call({ type: "attach", activeSessionId, capabilities: ATTACH_CAPABILITIES });
     if (token !== generationToken) return;
@@ -118,7 +125,8 @@ export async function attachSession(activeSessionId: string): Promise<void> {
     const id = resolveSessionId(result?.activeSessionId ?? activeSessionId);
     if (id !== activeSessionId) history.replaceState(null, "", hrefFor({ name: "session", activeSessionId: id }));
     const data = fromSnapshot(snapshot, { generation: result?.lastEventCursor?.generation, lastEventSequence: result?.lastEventSequence });
-    set({ activeSessionId: id, attach: "ready", data });
+    resyncing = false;
+    set({ activeSessionId: id, attach: "ready", attachError: null, data, loadingOlder: false });
     const { sessionFile, cwd } = data.state;
     if (sessionFile && cwd) rememberResumable(id, { sessionFile: String(sessionFile), cwd: String(cwd) });
     const queued = pendingFrames;
@@ -127,6 +135,7 @@ export async function attachSession(activeSessionId: string): Promise<void> {
     void refreshCommands();
   } catch (error) {
     if (token !== generationToken) return;
+    resyncing = false;
     set({ attach: "failed", attachError: errorText(error) });
   }
 }
@@ -157,7 +166,8 @@ function rememberResumable(id: string, target: Resumable): void {
 /** Re-attach after a daemon reconnect. A restarted daemon no longer knows the old active id; the wire
  * client then resumes the saved session (see `recoverStaleSession`) and the attach lands on the new id. */
 export async function reconnectSession(fallbackId: string): Promise<void> {
-  await attachSession(get().activeSessionId ?? fallbackId);
+  const { activeSessionId, attach } = get();
+  await attachSession(activeSessionId ?? fallbackId, activeSessionId && attach === "ready" ? "resync" : "fresh");
 }
 
 /** Resume the saved session behind an active id the daemon forgot; null when this page never attached it. */
@@ -172,6 +182,7 @@ setSessionRecoverer(recoverStaleSession);
 
 export function detachSession(): void {
   generationToken++;
+  resyncing = false;
   const id = get().activeSessionId;
   set({ attach: "idle", activeSessionId: null });
   if (id && wire.status === "ready") void wire.request({ type: "detach", activeSessionId: id }).catch(() => undefined);
@@ -224,7 +235,7 @@ export async function loadOlder(): Promise<void> {
       capabilities: ATTACH_CAPABILITIES,
     });
     if (token !== generationToken) return;
-    const older: Msg[] = page?.messages ?? [];
+    const older = parseMessages(page?.messages);
     patchData((d) => ({ ...d, messages: [...older, ...d.messages], historyBeforeEntryId: page?.more ? (page.firstEntryId ?? null) : null }));
   } catch (error) {
     if (token === generationToken) note(errorText(error), "error");
@@ -253,7 +264,7 @@ export function handleFrame(frame: Frame): void {
     return;
   }
   if (frameSession && frameSession !== resolveSessionId(activeSessionId)) return;
-  if (attach === "attaching") {
+  if (attach === "attaching" || resyncing) {
     if (frame.type === "session_event" || frame.type === "side_question_event") pendingFrames.push(frame);
     return;
   }

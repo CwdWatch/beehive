@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import { wire } from "../wire";
 import { jsonBody, send } from "../wire/http";
 import { errorText, toast } from "../panels/toasts";
@@ -32,16 +32,13 @@ export async function setGroup(sessionId: string, label: string): Promise<void> 
   }
 }
 
-let started = false;
-
 export function useGroups(): Groups {
-  if (!started) {
-    started = true;
+  useEffect(() => {
     void load();
-    wire.onStatus((status) => {
+    return wire.onStatus((status) => {
       if (status === "ready") void load();
     });
-  }
+  }, []);
   return useSyncExternalStore(
     (cb) => (listeners.add(cb), () => listeners.delete(cb)),
     () => cache,
