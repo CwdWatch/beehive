@@ -74,6 +74,7 @@ pub(crate) async fn put_settings(
     State(state): State<Arc<AppState>>,
     Json(patch): Json<Map<String, Value>>,
 ) -> ApiResult<Json<Value>> {
+    let _writing = state.file_writes.lock().await;
     let file = state.options.agent_dir.join("settings.json");
     let mut settings = read_json_object(&file)?;
     for (key, value) in patch {
@@ -143,6 +144,7 @@ pub(crate) async fn put_group(
     if !valid_session_id(&change.session_id) {
         return Err(bad_request("invalid session id"));
     }
+    let writing = state.file_writes.lock().await;
     let dir = groups_dir(&state);
     let target = dir.join(&change.session_id);
     let label = change.label.trim();
@@ -157,6 +159,7 @@ pub(crate) async fn put_group(
         std::fs::write(&temp, label).map_err(internal)?;
         std::fs::rename(&temp, &target).map_err(internal)?;
     }
+    drop(writing);
     get_groups(State(state)).await
 }
 
