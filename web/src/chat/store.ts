@@ -3,6 +3,7 @@ import { wire, WireError, type Frame } from "../wire";
 import { hrefFor } from "../app/router";
 import { recordSessionAlias, resolveSessionId, setSessionRecoverer } from "../wire/sessionIds";
 import { createSession } from "../panels/sessionActions";
+import { errorText, toast as toastPanel } from "../panels/toasts";
 import {
   applySessionEvent,
   emptySession,
@@ -32,12 +33,6 @@ export interface InfoPanel {
   text?: string;
 }
 
-export interface Toast {
-  id: number;
-  text: string;
-  kind: StatusKind;
-}
-
 interface ChatState {
   activeSessionId: string | null;
   attach: AttachStatus;
@@ -51,7 +46,6 @@ interface ChatState {
   side: SideTurn[];
   sideOpen: boolean;
   info: InfoPanel | null;
-  toasts: Toast[];
   /** Text a queue action wants put back into the composer. */
   composerInsert: { text: string; nonce: number } | null;
 }
@@ -69,7 +63,6 @@ export const useChat = create<ChatState>(() => ({
   side: [],
   sideOpen: false,
   info: null,
-  toasts: [],
   composerInsert: null,
 }));
 
@@ -77,25 +70,19 @@ const set = useChat.setState;
 const get = useChat.getState;
 
 let generationToken = 0;
-let toastId = 0;
 let pendingFrames: Frame[] = [];
 let snapshotBuffer: { id: string; head: any; chunks: Msg[][] } | null = null;
 let stateRefreshTimer: number | null = null;
 
 const patchData = (patch: (data: SessionData) => SessionData) => set((s) => ({ data: patch(s.data) }));
 
-export function toast(text: string, kind: StatusKind = "info"): void {
-  const id = ++toastId;
-  set((s) => ({ toasts: [...s.toasts, { id, text, kind }] }));
-  window.setTimeout(() => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })), kind === "error" ? 6000 : 2800);
-}
+export const toast = (text: string, kind: StatusKind = "info"): void => toastPanel[kind](text);
 
 /** A transcript status row (also used for command errors, like the TUI's `error_row`). */
 export function note(text: string, kind: StatusKind = "info"): void {
   patchData((d) => pushStatus(d, text, kind));
 }
 
-export const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 function sid(): string {
   const id = get().activeSessionId;

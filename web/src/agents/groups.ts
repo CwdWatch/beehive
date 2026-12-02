@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { wire } from "../wire";
+import { jsonBody, send } from "../wire/http";
 import { errorText, toast } from "../panels/toasts";
 
 // Presentation groups keyed by durable session id, shared with the TUI agents view through
@@ -17,8 +18,7 @@ function publish(next: Groups): void {
 
 async function load(): Promise<void> {
   try {
-    const response = await fetch("/api/groups", { credentials: "same-origin" });
-    if (response.ok) publish(await response.json());
+    publish(await send<Groups>("/groups"));
   } catch {
     /* offline: keep the last groups */
   }
@@ -26,14 +26,7 @@ async function load(): Promise<void> {
 
 export async function setGroup(sessionId: string, label: string): Promise<void> {
   try {
-    const response = await fetch("/api/groups", {
-      method: "PUT",
-      credentials: "same-origin",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ sessionId, label: label.trim() }),
-    });
-    if (!response.ok) throw new Error(await response.text());
-    publish(await response.json());
+    publish(await send<Groups>("/groups", jsonBody("PUT", { sessionId, label: label.trim() })));
   } catch (error) {
     toast.error(`Could not save the group: ${errorText(error)}`);
   }

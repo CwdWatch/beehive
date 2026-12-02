@@ -1,5 +1,6 @@
 import { formatCost, formatTokens, parseSlash, resolveCommand, type SlashCommand } from "./model";
-import { command, errorText, note, openInfo, sendPrompt, startSideQuestion, toast, useChat, type SendMode } from "./store";
+import { errorText } from "../panels/toasts";
+import { command, note, openInfo, sendPrompt, startSideQuestion, toast, useChat, type SendMode } from "./store";
 
 /** Event the panels owner listens for: client slash commands that open a panel or leave the chat. */
 export const SLASH_EVENT = "bh:slash";
