@@ -495,10 +495,7 @@ pub(crate) fn admit_goal_follow_up(
             policy: TurnPolicy::Injected,
             forced_batch: false,
         };
-        match lane {
-            Lane::Steering => enqueue_priority(&mut core.steering, item),
-            Lane::FollowUp => enqueue_priority(&mut core.follow_up, item),
-        }
+        core.enqueue(lane, item);
     }
     // The admission checkpoint: same idle-admission gap as the
     // autonomous continuation above.

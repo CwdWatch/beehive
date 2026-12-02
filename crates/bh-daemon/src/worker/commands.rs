@@ -469,11 +469,14 @@ impl Worker {
                             policy: if busy { super::TurnPolicy::Queued } else { super::TurnPolicy::Direct },
                             forced_batch: false,
                         };
-                        if busy {
-                            super::enqueue_priority(&mut core.follow_up, item);
-                        } else {
-                            super::enqueue_priority(&mut core.steering, item);
-                        }
+                        core.enqueue(
+                            if busy {
+                                super::Lane::FollowUp
+                            } else {
+                                super::Lane::Steering
+                            },
+                            item,
+                        );
                         true
                     }
                 };

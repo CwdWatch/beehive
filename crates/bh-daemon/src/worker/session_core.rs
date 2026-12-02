@@ -1,5 +1,5 @@
 //! The live session's state block.
-use super::{QueuePriority, QueuedItem};
+use super::{enqueue_priority, Lane, QueuePriority, QueuedItem};
 
 use std::collections::VecDeque;
 
@@ -122,6 +122,14 @@ pub(crate) struct SessionCore {
 pub(crate) const IGNORED_WAKE_LIMIT: u32 = 3;
 
 impl SessionCore {
+    /// Queue an item on `lane`, ahead of any lower-priority suffix.
+    pub(crate) fn enqueue(&mut self, lane: Lane, item: QueuedItem) {
+        match lane {
+            Lane::Steering => enqueue_priority(&mut self.steering, item),
+            Lane::FollowUp => enqueue_priority(&mut self.follow_up, item),
+        }
+    }
+
     /// Append the new goal state as a durable `custom` row. The row mirrors the
     /// live goal, so a failed write is logged, never fatal.
     pub(crate) fn persist_goal_state(&mut self, goal: &impl serde::Serialize) {

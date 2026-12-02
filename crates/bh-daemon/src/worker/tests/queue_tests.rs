@@ -26,10 +26,7 @@ fn queue_priority_interleaves_lanes_fifo_and_preserves_explicit_order() {
     let add = |core: &mut SessionCore, lane: Lane, text: &str, priority| {
         let mut item = priority_test_item(text, TurnPolicy::Queued);
         item.priority = priority;
-        match lane {
-            Lane::Steering => enqueue_priority(&mut core.steering, item),
-            Lane::FollowUp => enqueue_priority(&mut core.follow_up, item),
-        }
+        core.enqueue(lane, item);
     };
     add(
         &mut core,
@@ -132,10 +129,7 @@ fn queue_priority_drains_four_tiers_and_pinned_front() {
     ] {
         let mut item = priority_test_item(text, TurnPolicy::Queued);
         item.priority = priority;
-        match lane {
-            Lane::Steering => enqueue_priority(&mut core.steering, item),
-            Lane::FollowUp => enqueue_priority(&mut core.follow_up, item),
-        }
+        core.enqueue(lane, item);
     }
     let mut delivered = Vec::new();
     while !core.steering.is_empty() || !core.follow_up.is_empty() {

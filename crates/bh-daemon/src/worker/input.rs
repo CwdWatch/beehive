@@ -1,11 +1,11 @@
 //! The input handlers behind dispatch: prompt delivery, queue
 //! operations, and agent-message delivery.
 use super::{
-    admit_inbox_notice, admit_inbox_notice_without_wake, enqueue_priority, json, oneshot,
-    parse_custom_message, parse_prompt_images, response_success, sender_is_child_of,
-    AgentFamilyRelationship, AgentMessagePromptPayload, Lane, QueueCheckpoint, QueuePriority,
-    QueuedItem, TurnPolicy, Worker, AGENT_MESSAGE_SOURCE,
-    DEFAULT_AGENT_MESSAGE_MAX_PENDING_PER_SESSION, QUEUED_INPUT_SUSPENDED,
+    admit_inbox_notice, admit_inbox_notice_without_wake, json, oneshot, parse_custom_message,
+    parse_prompt_images, response_success, sender_is_child_of, AgentFamilyRelationship,
+    AgentMessagePromptPayload, Lane, QueueCheckpoint, QueuePriority, QueuedItem, TurnPolicy,
+    Worker, AGENT_MESSAGE_SOURCE, DEFAULT_AGENT_MESSAGE_MAX_PENDING_PER_SESSION,
+    QUEUED_INPUT_SUSPENDED,
 };
 
 use serde_json::Value;
@@ -144,10 +144,7 @@ impl Worker {
                 },
                 forced_batch: false,
             };
-            match lane {
-                Lane::Steering => enqueue_priority(&mut core.steering, item),
-                Lane::FollowUp => enqueue_priority(&mut core.follow_up, item),
-            }
+            core.enqueue(lane, item);
             let snapshot = Self::snapshot_locked(&core);
             (snapshot, queued_behind_work)
         };
@@ -251,10 +248,7 @@ impl Worker {
             policy: TurnPolicy::Queued,
             forced_batch: false,
         };
-        match lane {
-            Lane::Steering => enqueue_priority(&mut core.steering, item),
-            Lane::FollowUp => enqueue_priority(&mut core.follow_up, item),
-        }
+        core.enqueue(lane, item);
         let snapshot = Self::snapshot_locked(&core);
         drop(core);
         // The queue-write checkpoint: an undelivered lane is live work. The
@@ -690,10 +684,7 @@ impl Worker {
                 policy: TurnPolicy::Injected,
                 forced_batch: false,
             };
-            match lane {
-                Lane::Steering => enqueue_priority(&mut core.steering, item),
-                Lane::FollowUp => enqueue_priority(&mut core.follow_up, item),
-            }
+            core.enqueue(lane, item);
             let snapshot = Self::snapshot_locked(&core);
             (id, queued, snapshot, target)
         };
