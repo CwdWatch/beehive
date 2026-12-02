@@ -131,7 +131,7 @@ impl SessionCore {
     /// Consume the next event sequence and serialize `event` as this
     /// session's `session_event` frame; callers send it while still holding
     /// the core lock so broadcast order follows sequence order.
-    pub(crate) fn session_event_payload(&mut self, event: Value) -> serde_json::Result<Vec<u8>> {
+    pub(crate) fn session_event_payload(&mut self, event: Value) -> Vec<u8> {
         let sequence = self.next_event_sequence();
         let meta = crate::protocol::create_daemon_event_meta(
             &self.active_session_id,
@@ -145,6 +145,7 @@ impl SessionCore {
             meta: Some(meta),
             rest: serde_json::Map::default(),
         })
+        .expect("a session_event frame of JSON values always serializes")
     }
 
     /// Whether background-origin items are held instead of starting a turn.

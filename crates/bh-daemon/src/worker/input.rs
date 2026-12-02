@@ -157,7 +157,7 @@ impl Worker {
             operation: "prompt_accepted",
         });
         if queued_behind_work {
-            let _ = self.emit_action_update(&snapshot);
+            self.emit_action_update(&snapshot);
         }
         self.work_notify.notify_one();
         if !wait {
@@ -267,7 +267,7 @@ impl Worker {
         self.checkpoint_queue(QueueCheckpoint::Admitted {
             operation: queued_operation,
         });
-        let _ = self.emit_action_update(&snapshot);
+        self.emit_action_update(&snapshot);
         self.work_notify.notify_one();
         let command = if lane == Lane::Steering {
             "steer"
@@ -319,7 +319,7 @@ impl Worker {
                 // refreshed strip must reach the clients (the projection
                 // recomputes under the emission lock so a concurrent read
                 // hook's newer copy is never overwritten).
-                let _ = crate::worker::emit_action_update_fresh(&self.core, &self.events);
+                crate::worker::emit_action_update_fresh(&self.core, &self.events);
                 true
             }
             Err(_) => false,
@@ -597,7 +597,7 @@ impl Worker {
             // Refresh the client projection after the durable inbox change.
             // Inbox-only delivery has no lane row and does not notify the
             // runner; ordinary delivery may have refreshed or queued one.
-            let _ = crate::worker::emit_action_update_fresh(&self.core, &self.events);
+            crate::worker::emit_action_update_fresh(&self.core, &self.events);
             let receipt = agent_message_receipt(&id, &target, message, lane, queued, &sender);
             return response_success(None, "worker_deliver_message", Some(receipt));
         }
@@ -705,7 +705,7 @@ impl Worker {
                 Lane::FollowUp => "follow_up_queued",
             },
         });
-        let _ = self.emit_action_update(&snapshot);
+        self.emit_action_update(&snapshot);
         self.work_notify.notify_one();
         let receipt = agent_message_receipt(&id, &target, message, lane, queued, &sender);
         response_success(None, "worker_deliver_message", Some(receipt))

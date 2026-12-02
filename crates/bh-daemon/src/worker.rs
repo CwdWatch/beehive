@@ -866,10 +866,7 @@ impl Worker {
                         // The projection recomputes under the emission
                         // lock, so a concurrent admission's strip state
                         // is never overwritten by a stale copy.
-                        let _ = crate::worker::summary::emit_action_update_fresh(
-                            &hook_core,
-                            &hook_events,
-                        );
+                        crate::worker::summary::emit_action_update_fresh(&hook_core, &hook_events);
                     }
                 },
             ));

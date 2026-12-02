@@ -165,7 +165,7 @@ impl TurnRunner {
                     }
                     let snapshot = Self::snapshot_from(&core);
                     drop(core);
-                    let _ = emit_action_update_raw(&self.core, &self.events, &snapshot);
+                    emit_action_update_raw(&self.core, &self.events, &snapshot);
                 }
                 self.push_roster_delta();
                 self.run_turn(engine, lane, items).await;
@@ -1079,8 +1079,7 @@ impl TurnRunner {
                 append_event_log(&frames);
                 let mut direct_payloads: Vec<Vec<u8>> = Vec::new();
                 for event_json in frames {
-                    direct_payloads
-                        .push(core.session_event_payload(event_json).unwrap_or_default());
+                    direct_payloads.push(core.session_event_payload(event_json));
                 }
                 // Direct frames go out while their sequence still owns the
                 // store lock, so another row cannot overtake them.
@@ -1239,7 +1238,7 @@ impl TurnRunner {
             let _ =
                 tokio::task::spawn_blocking(move || std::fs::File::open(&path)?.sync_all()).await;
         }
-        let _ = emit_action_update_raw(&self.core, &self.events, &snapshot);
+        emit_action_update_raw(&self.core, &self.events, &snapshot);
         self.idle_notify.notify_waiters();
         for admission_id in settled_admissions {
             self.prompt_admissions.clear(&admission_id);

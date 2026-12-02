@@ -191,7 +191,7 @@ impl Worker {
         // The projection recomputes under the emission lock, so a
         // concurrent read hook's newer strip is never overwritten by a
         // stale copy.
-        let _ = crate::worker::emit_action_update_fresh(&self.core, &self.events);
+        crate::worker::emit_action_update_fresh(&self.core, &self.events);
         json!({ "steering": steering, "followUp": follow_up })
     }
 }

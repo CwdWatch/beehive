@@ -992,7 +992,7 @@ impl Worker {
         self.checkpoint_queue(QueueCheckpoint::Settle {
             operation: "queue_cleared",
         });
-        let _ = self.emit_action_update(&snapshot);
+        self.emit_action_update(&snapshot);
         for row in &dropped_agent_rows {
             self.bounce_cleared_agent_message(row);
         }

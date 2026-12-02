@@ -928,7 +928,7 @@ async fn the_read_hook_refreshes_the_wake_rows_and_their_action_events() {
     // A late strip refresh over the drained state recomputes under the
     // emission lock and stays silent: the drained notice is never
     // republished from a stale copy.
-    crate::worker::emit_action_update_fresh(&worker.core, &worker.events).unwrap();
+    crate::worker::emit_action_update_fresh(&worker.core, &worker.events);
     assert!(
         subscription.try_recv().is_err(),
         "a refresh over the already-published strip stays silent"
