@@ -21,12 +21,17 @@ from dataclasses import dataclass, field
 from typing import Callable, Optional, Sequence
 
 __all__ = [
+    "CompactionPolicy",
+    "ModelInfo",
     "PlanUsage",
+    "PolicyContext",
     "RouteContext",
     "RouterModel",
     "SessionInfo",
     "TurnInfo",
+    "compaction_policy",
     "router_model",
+    "tool_output_reminder",
 ]
 
 
@@ -101,3 +106,49 @@ def router_model(
         return route
 
     return register
+
+
+@dataclass(frozen=True)
+class ModelInfo:
+    provider: str
+    id: str
+    context_window: int
+    max_tokens: int
+
+
+@dataclass(frozen=True)
+class PolicyContext:
+    session: SessionInfo
+    #: The session's selected model (a router model reports its declared limits).
+    model: ModelInfo
+
+
+@dataclass(frozen=True)
+class CompactionPolicy:
+    """Automatic compaction: runs at the lower of ``threshold_percent`` of the model's context
+    window and ``threshold_tokens`` (None: no token limit)."""
+
+    enabled: bool = True
+    threshold_percent: float = 95.0
+    threshold_tokens: Optional[int] = None
+
+
+_POLICIES: dict[str, Callable] = {}
+
+
+def compaction_policy(
+    policy: Callable[[PolicyContext], CompactionPolicy],
+) -> Callable[[PolicyContext], CompactionPolicy]:
+    """Decorate ``policy(ctx) -> CompactionPolicy``; the last one defined wins."""
+    _POLICIES["compaction"] = policy
+    return policy
+
+
+def tool_output_reminder(
+    reminder: Callable[[PolicyContext], Optional[int]],
+) -> Callable[[PolicyContext], Optional[int]]:
+    """Decorate ``reminder(ctx) -> percent | None``: the share of the context window (measured
+    against the lower of the window and the compaction token limit) at which each request gets a
+    tool-result reminder; None or 0 turns it off."""
+    _POLICIES["tool_output_reminder"] = reminder
+    return reminder

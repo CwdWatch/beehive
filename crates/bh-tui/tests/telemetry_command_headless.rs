@@ -84,13 +84,6 @@ impl StubSettings {
 }
 
 impl bh_tui::client_settings::ClientSettings for StubSettings {
-    fn compaction_threshold_percent(&self) -> f64 {
-        95.0
-    }
-    fn set_compaction_threshold_percent(&self, _percent: f64) -> Result<()> {
-        Ok(())
-    }
-
     fn show_images(&self) -> bool {
         true
     }

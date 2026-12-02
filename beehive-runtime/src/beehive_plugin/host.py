@@ -15,7 +15,17 @@ import traceback
 import types
 from pathlib import Path
 
-from . import _REGISTRY, PlanUsage, RouteContext, RouterModel, SessionInfo, TurnInfo
+from . import (
+    _POLICIES,
+    _REGISTRY,
+    ModelInfo,
+    PlanUsage,
+    PolicyContext,
+    RouteContext,
+    RouterModel,
+    SessionInfo,
+    TurnInfo,
+)
 
 
 class PluginError(Exception):
@@ -34,6 +44,7 @@ class Plugins:
         self.dirs = dirs
         self.fingerprint: tuple | None = None
         self.models: dict[str, tuple[str, RouterModel]] = {}
+        self.policies: dict[str, tuple[str, object]] = {}
         self.errors: list[dict] = []
 
     def files(self) -> list[Path]:
@@ -49,9 +60,10 @@ class Plugins:
         if fingerprint == self.fingerprint:
             return
         self.fingerprint = fingerprint
-        self.models, self.errors = {}, []
+        self.models, self.policies, self.errors = {}, {}, []
         for path in files:
             _REGISTRY.clear()
+            _POLICIES.clear()
             try:
                 # Compiled from source each time: a cached .pyc keyed by whole-second mtime
                 # would serve a stale plugin after a same-size edit.
@@ -63,6 +75,33 @@ class Plugins:
                 continue
             for model in _REGISTRY:
                 self.models[model.id] = (str(path), model)
+            for kind, function in _POLICIES.items():
+                self.policies[kind] = (str(path), function)
+
+    def policy(self, params: dict) -> dict:
+        """Evaluate the compaction policy and tool-output reminder for one session/model."""
+        self.reload_if_changed()
+        ctx = PolicyContext(session=SessionInfo(**params["session"]), model=ModelInfo(**params["model"]))
+        result: dict = {"compaction": None, "toolOutputReminderPercent": None, "errors": list(self.errors)}
+        for kind, key in (("compaction", "compaction"), ("tool_output_reminder", "toolOutputReminderPercent")):
+            entry = self.policies.get(kind)
+            if entry is None:
+                continue
+            plugin, function = entry
+            try:
+                value = function(ctx)
+                if kind == "compaction":
+                    value = {
+                        "enabled": bool(value.enabled),
+                        "thresholdPercent": float(value.threshold_percent),
+                        "thresholdTokens": None if value.threshold_tokens is None else int(value.threshold_tokens),
+                    }
+                else:
+                    value = 0 if value is None else int(value)
+                result[key] = value
+            except BaseException as exc:
+                result["errors"].append({"plugin": plugin, "message": f"{function.__name__}: {last_line(exc)}"})
+        return result
 
     def list_models(self) -> dict:
         self.reload_if_changed()
@@ -158,12 +197,15 @@ def serve(plugins: Plugins) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(prog="beehive_plugin.host")
-    parser.add_argument("command", choices=["list", "serve"])
+    parser.add_argument("command", choices=["list", "serve", "policy"])
+    parser.add_argument("--request", help="JSON request for `policy`")
     parser.add_argument("--dir", action="append", default=[], help="plugin directory (repeatable; later wins)")
     args = parser.parse_args()
     plugins = Plugins([Path(d) for d in args.dir])
     if args.command == "list":
         send(plugins.list_models())
+    elif args.command == "policy":
+        send(plugins.policy(json.loads(args.request)))
     else:
         serve(plugins)
 

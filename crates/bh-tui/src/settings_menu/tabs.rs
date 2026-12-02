@@ -25,8 +25,6 @@ const TAB_LAYOUT: &[TabLayout] = &[
             "warnings",
             "provider-block-delivery",
             "provider-block-target",
-            "autocompact-threshold",
-            "tool-output-reminder",
             "telemetry",
             "telemetry-status",
             "autonomous",

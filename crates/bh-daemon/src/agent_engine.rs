@@ -313,6 +313,9 @@ pub struct AgentSessionEngine {
     pub(crate) image_route: std::sync::Mutex<Option<ImageRoute>>,
     /// The router-plugin host process client, started on the first routed turn.
     pub(crate) plugin_host: std::sync::OnceLock<bh_core::plugins::PluginHost>,
+    /// The session's automatic-compaction toggle: applied to every built session, so a toggle
+    /// that lands before the first build (or survives a rebuild) still holds.
+    pub(crate) auto_compaction_toggle: std::sync::atomic::AtomicBool,
     /// The model the router last chose: summarization between turns (`/compact`) runs on it,
     /// since a router model cannot serve a request itself.
     pub(crate) plugin_last_target: std::sync::Mutex<Option<Model>>,

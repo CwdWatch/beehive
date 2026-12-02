@@ -72,8 +72,21 @@ impl AgentSession {
             .unwrap_or_else(std::sync::PoisonError::into_inner) = settings;
     }
 
+    /// Bind the plugin policy source (the engine build's handoff).
+    pub fn set_policy_source(&self, policy: std::sync::Arc<crate::plugins::PolicySource>) {
+        let _ = self.policy.set(policy);
+    }
+
+    /// The session switched models: the plugin policies see the new one.
+    pub fn set_policy_model(&self, model: &bh_types::ai::Model) {
+        if let Some(policy) = self.policy.get() {
+            policy.set_model(model);
+        }
+    }
+
     /// Toggle automatic compaction for this session: the live settings
-    /// the auto-compaction arms and `/compact` read.
+    /// the auto-compaction arms and `/compact` read. A compaction policy plugin can still
+    /// disable it.
     pub fn set_auto_compaction_enabled(&self, enabled: bool) {
         let mut settings = self
             .compaction
@@ -188,10 +201,7 @@ impl AgentSession {
     /// Whether automatic compaction is enabled for this session: the
     /// gate the automatic arms check before any trigger.
     pub fn auto_compaction_enabled(&self) -> bool {
-        self.compaction
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .enabled
+        self.compaction_settings().enabled
     }
 
     /// The resolved compaction settings: the in-run continuation consult reads the threshold
@@ -201,13 +211,13 @@ impl AgentSession {
             .compaction
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        // Read only the percentage at decision boundaries, off the paint path.
-        // Like auxiliary-model routing, another client's settings save applies
-        // to an already-running session without changing manual summary budgets.
-        if let Some(context) = &self.auxiliary_model {
-            let live = crate::settings::SettingsManager::create(&context.cwd, &context.agent_dir);
-            resolved.threshold_percent = live.get_compaction_threshold_percent();
-            resolved.threshold_tokens = live.get_compaction_threshold_tokens();
+        // The trigger comes from the plugin policy (cached; re-evaluated when a plugin file
+        // changes), read at decision boundaries, off the paint path.
+        if let Some(policy) = self.policy.get() {
+            let policies = policy.current();
+            resolved.threshold_percent = policies.compaction.threshold_percent;
+            resolved.threshold_tokens = policies.compaction.threshold_tokens;
+            resolved.enabled &= policies.compaction.enabled;
         }
         resolved
     }

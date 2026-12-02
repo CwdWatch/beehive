@@ -8,6 +8,7 @@
 
 mod catalog;
 mod host;
+mod policy;
 mod route;
 mod usage;
 
@@ -15,6 +16,7 @@ pub use catalog::{plugin_dirs, register_project_dir, router_models, PluginListin
 pub use host::{
     PluginHost, PluginRouteError, RouteRequest, RouteSession, RouteTurn, ROUTE_TIMEOUT,
 };
+pub use policy::{CompactionPolicy, PolicySource, SessionPolicies};
 pub use route::{resolve_route, RouteTurnFacts};
 pub use usage::{PlanUsage, PlanUsageSource};
 
@@ -51,4 +53,10 @@ pub(crate) fn test_python() -> (std::path::PathBuf, Vec<(String, String)>) {
             sources.to_string_lossy().into_owned(),
         )],
     )
+}
+
+/// A small model for tests that need a model but not a provider.
+#[cfg(test)]
+pub(crate) fn test_model() -> bh_types::ai::Model {
+    catalog::model_of(catalog::ListedModel::for_test("m", 1000))
 }

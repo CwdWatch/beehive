@@ -531,13 +531,6 @@ async fn set_auto_compaction(
         .get("enabled")
         .and_then(Value::as_bool)
         .ok_or_else(|| "set_auto_compaction requires enabled".to_string())?;
-    // Persist the settings default first: a settings failure must leave
-    // the live toggle untouched.
-    let mut settings =
-        bh_core::settings::SettingsManager::create(&state.settings_cwd().await, &state.agent_dir);
-    settings
-        .set_compaction_enabled(enabled)
-        .map_err(|error| error.to_string())?;
     let handle = state.session.handle().await;
     handle.engine.session.set_auto_compaction_enabled(enabled);
     Ok(ResponseData::Absent)

@@ -202,26 +202,6 @@ pub fn settings_menu_rows(current: &SettingsCurrentValues) -> Vec<SettingsMenuRo
             idle_values[1..].sort_by_key(|value| value.parse::<u32>().unwrap_or(0));
         }
     }
-    let percent =
-        if bh_types::compaction::is_valid_threshold_percent(current.compaction_threshold_percent) {
-            current.compaction_threshold_percent
-        } else {
-            95.0
-        };
-    let mut thresholds: Vec<f64> = (5..=100).step_by(5).map(f64::from).collect();
-    if !thresholds.contains(&percent) {
-        thresholds.push(percent);
-        thresholds.sort_by(f64::total_cmp);
-    }
-    let reminder = current
-        .tool_output_reminder_percent
-        .filter(|percent| *percent <= 100)
-        .unwrap_or(bh_types::compaction::DEFAULT_TOOL_OUTPUT_REMINDER_PERCENT);
-    let mut reminder_values: Vec<u8> = (0..=100).step_by(5).collect();
-    if !reminder_values.contains(&reminder) {
-        reminder_values.push(reminder);
-        reminder_values.sort_unstable();
-    }
     let toggle = |id, label, description, value: Option<bool>| SettingsMenuRow {
         id,
         label,
@@ -268,22 +248,6 @@ pub fn settings_menu_rows(current: &SettingsCurrentValues) -> Vec<SettingsMenuRo
         SettingsMenuRow {
             id: "autonomous", label: "Autonomous mode", description: "Inspect or configure continuous work, budgets and verification gates",
             current: "Configure".into(), values: None, submenu: None,
-        },
-        SettingsMenuRow {
-            id: "autocompact-threshold",
-            label: "Auto-compact threshold (%)",
-            description: "Context percentage (1–100); retained history and model output budgets bound the trigger",
-            current: percent.to_string(),
-            values: Some(thresholds.into_iter().map(|value| value.to_string()).collect()),
-            submenu: None,
-        },
-        SettingsMenuRow {
-            id: "tool-output-reminder",
-            label: "Tool-result reminder (%)",
-            description: "Remind on every request at or above this percentage of the model window; 0 disables",
-            current: reminder.to_string(),
-            values: Some(reminder_values.into_iter().map(|value| value.to_string()).collect()),
-            submenu: None,
         },
         SettingsMenuRow {
             id: "autocompact",
@@ -561,8 +525,6 @@ pub struct SettingsCurrentValues {
     pub speed_display: bool,
     pub telemetry_enabled: Option<bool>,
     pub autocompact: bool,
-    pub compaction_threshold_percent: f64,
-    pub tool_output_reminder_percent: Option<u8>,
     pub show_images: bool,
     pub auto_resize_images: bool,
     pub block_images: bool,

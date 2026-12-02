@@ -319,20 +319,6 @@ impl SettingsManager {
         self.save_global(&["retry.enabled"])
     }
 
-    /// The auto-compaction toggle (`compaction.enabled`): a daemon restart re-seeds
-    /// the connection state's flag from the persisted setting.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the global settings file cannot be written.
-    pub fn set_compaction_enabled(&mut self, enabled: bool) -> Result<()> {
-        self.global
-            .compaction
-            .get_or_insert_with(Default::default)
-            .enabled = Some(enabled);
-        self.save_global(&["compaction.enabled"])
-    }
-
     /// # Errors
     ///
     /// Returns an error when the global settings file cannot be written.
@@ -373,16 +359,6 @@ impl SettingsManager {
             .onboarding_shown
             .or(self.merged.onboarding_completed)
             .unwrap_or(false)
-    }
-
-    /// The auto-compaction toggle, on until the user opts out.
-    #[must_use]
-    pub fn get_compaction_enabled(&self) -> bool {
-        self.merged
-            .compaction
-            .as_ref()
-            .and_then(|compaction| compaction.enabled)
-            .unwrap_or(true)
     }
 
     pub fn set_packages(&mut self, packages: Vec<serde_json::Value>) {
@@ -1230,16 +1206,6 @@ mod tests {
         );
         manager.global.idle_eviction_minutes = Some(serde_json::json!(45));
         assert_eq!(manager.get_idle_eviction(), IdleEviction::Minutes(45));
-    }
-
-    #[test]
-    fn compaction_toggle_defaults_on_and_persists() {
-        let mut manager = SettingsManager::in_memory(&Settings::default());
-        assert!(manager.get_compaction_enabled());
-        manager.set_compaction_enabled(false).unwrap();
-        assert!(!manager.get_compaction_enabled());
-        manager.reload().unwrap();
-        assert!(!manager.get_compaction_enabled());
     }
 
     #[test]

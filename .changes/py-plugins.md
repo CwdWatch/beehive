@@ -1,1 +1,2 @@
 - Added Python plugins: a file in `~/.beehive/plugins/` or `<project>/.beehive/plugins/` can declare a router model (`plugin/<id>`) that picks the serving model per turn, for example by remaining plan usage; see `docs/plugins.md`.
+- Moved the auto-compaction trigger (`compaction.enabled`, `thresholdPercent`, `thresholdTokens`) and the tool-result reminder (`toolOutputReminderPercent`) from settings to plugin hooks (`@compaction_policy`, `@tool_output_reminder`); the Settings rows are gone and the defaults stay (enabled, 95%, reminder 20%).

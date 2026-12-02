@@ -34,7 +34,7 @@ struct ListedError {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct ListedModel {
+pub(super) struct ListedModel {
     id: String,
     name: String,
     context_window: u64,
@@ -43,7 +43,21 @@ struct ListedModel {
     input: Vec<String>,
 }
 
-type Fingerprint = Vec<(PathBuf, SystemTime, u64)>;
+#[cfg(test)]
+impl ListedModel {
+    pub(super) fn for_test(id: &str, context_window: u64) -> Self {
+        Self {
+            id: id.to_string(),
+            name: id.to_string(),
+            context_window,
+            max_tokens: 100,
+            reasoning: false,
+            input: vec!["text".to_string()],
+        }
+    }
+}
+
+pub(super) type Fingerprint = Vec<(PathBuf, SystemTime, u64)>;
 
 static PROJECT_DIRS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 type ListingCache = HashMap<Vec<PathBuf>, (Fingerprint, Arc<PluginListing>)>;
@@ -72,7 +86,7 @@ pub fn plugin_dirs(project_cwd: Option<&Path>) -> Vec<PathBuf> {
     dirs
 }
 
-fn fingerprint(dirs: &[PathBuf]) -> Fingerprint {
+pub(super) fn fingerprint(dirs: &[PathBuf]) -> Fingerprint {
     let mut files = Vec::new();
     for dir in dirs {
         let Ok(entries) = std::fs::read_dir(dir) else {
@@ -107,30 +121,48 @@ fn run_listing(
     for dir in dirs {
         command.arg("--dir").arg(dir);
     }
+    let out = run_with_timeout(command, LIST_TIMEOUT)?;
+    serde_json::from_str(&out).map_err(|error| format!("unreadable plugin listing: {error}"))
+}
+
+/// Run a short-lived plugin-host command and return its stdout; a hung plugin is killed after
+/// `timeout`.
+pub(super) fn run_with_timeout(mut command: Command, timeout: Duration) -> Result<String, String> {
     let mut child = command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()
-        .map_err(|error| format!("cannot start {}: {error}", python.display()))?;
+        .map_err(|error| {
+            format!(
+                "cannot start {}: {error}",
+                command.get_program().to_string_lossy()
+            )
+        })?;
     let stdout = child.stdout.take().expect("piped stdout");
+    let stderr = child.stderr.take().expect("piped stderr");
     let reader = std::thread::spawn(move || {
         let mut out = String::new();
         std::io::Read::read_to_string(&mut { stdout }, &mut out).map(|_| out)
+    });
+    let error_reader = std::thread::spawn(move || {
+        let mut err = String::new();
+        let _ = std::io::Read::read_to_string(&mut { stderr }, &mut err);
+        err
     });
     let started = Instant::now();
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
-            Ok(None) if started.elapsed() < LIST_TIMEOUT => {
+            Ok(None) if started.elapsed() < timeout => {
                 std::thread::sleep(Duration::from_millis(10));
             }
             Ok(None) => {
                 let _ = child.kill();
                 let _ = child.wait();
                 return Err(format!(
-                    "listing took longer than {}s",
-                    LIST_TIMEOUT.as_secs()
+                    "plugin host took longer than {}s",
+                    timeout.as_secs()
                 ));
             }
             Err(error) => return Err(error.to_string()),
@@ -138,17 +170,19 @@ fn run_listing(
     };
     let out = reader
         .join()
-        .map_err(|_| "listing reader panicked".to_string())?
+        .map_err(|_| "plugin host reader panicked".to_string())?
         .map_err(|error| error.to_string())?;
     if !status.success() {
+        let stderr = error_reader.join().unwrap_or_default();
+        let last = stderr.lines().last().unwrap_or("no error output");
         return Err(format!(
-            "`python -m beehive_plugin.host` failed ({status}); the kernel venv needs a current beehive-runtime"
+            "`python -m beehive_plugin.host` failed ({status}): {last}; the kernel venv needs a current beehive-runtime"
         ));
     }
-    serde_json::from_str(&out).map_err(|error| format!("unreadable plugin listing: {error}"))
+    Ok(out)
 }
 
-fn model_of(listed: ListedModel) -> Model {
+pub(super) fn model_of(listed: ListedModel) -> Model {
     let zero = ModelCost {
         input: 0.0.into(),
         output: 0.0.into(),

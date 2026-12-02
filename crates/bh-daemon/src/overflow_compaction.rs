@@ -904,10 +904,11 @@ mod tests {
                     {"text": "the summary"},
                 ]
             }),
-            &json!({ "compaction": { "enabled": false, "reserveTokens": 1, "keepRecentTokens": 10 } }),
+            &json!({ "compaction": { "reserveTokens": 1, "keepRecentTokens": 10 } }),
         );
         let mut events: Vec<EngineEvent> = Vec::new();
         admit(&engine, "seed turn".to_string(), &mut events);
+        engine.set_auto_compaction_enabled(false);
         let mut probe_events: Vec<EngineEvent> = Vec::new();
         admit(
             &engine,

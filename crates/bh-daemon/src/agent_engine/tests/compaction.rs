@@ -1239,10 +1239,18 @@ fn low_custom_percentage_compacts_real_history_once_and_then_makes_progress() {
     std::fs::write(
         dir.path().join("agent/settings.json"),
         serde_json::json!({"compaction": {
-            "enabled": true, "thresholdPercent": 5,
             "reserveTokens": 16_384, "keepRecentTokens": 9_000
         }})
         .to_string(),
+    )
+    .unwrap();
+    // The 5% trigger comes from a project plugin.
+    crate::test_support::use_plugin_python();
+    let plugins = dir.path().join(".beehive").join("plugins");
+    std::fs::create_dir_all(&plugins).unwrap();
+    std::fs::write(
+        plugins.join("policy.py"),
+        "from beehive_plugin import *\n@compaction_policy\ndef policy(ctx):\n    return CompactionPolicy(enabled=True, threshold_percent=5)\n",
     )
     .unwrap();
     let engine = std::sync::Arc::new(engine);
@@ -1268,7 +1276,7 @@ fn low_custom_percentage_compacts_real_history_once_and_then_makes_progress() {
             break;
         }
     }
-    assert!(compacted, "the 5% setting ran an actual compaction");
+    assert!(compacted, "the 5% plugin policy ran an actual compaction");
     let usage = events
         .iter()
         .filter_map(|event| match event {
@@ -1303,15 +1311,12 @@ fn low_custom_percentage_compacts_real_history_once_and_then_makes_progress() {
     );
 
     // The autonomous mirror shares the same live getter rather than a copied refresh.
-    let mut settings =
-        bh_core::settings::SettingsManager::create(dir.path(), dir.path().join("agent"));
-    settings.set_compaction_threshold_percent(75.0).unwrap();
     let mirror = engine.live_handles().unwrap().autonomous_boundary.clone();
     let session = mirror.session.upgrade().unwrap();
     assert_eq!(
         session.session.compaction_settings(),
         bh_core::session_engine::compaction::CompactionSettings {
-            threshold_percent: 75.0,
+            threshold_percent: 5.0,
             reserve_tokens: 16_384,
             keep_recent_tokens: 9_000,
             ..Default::default()

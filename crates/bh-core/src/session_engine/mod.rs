@@ -158,6 +158,8 @@ pub struct AgentSession {
     /// Compaction settings; defaults until the engine wiring resolves
     /// them.
     compaction: std::sync::RwLock<compaction::CompactionSettings>,
+    /// What the plugins decide for this session (compaction trigger, tool-output reminder).
+    policy: std::sync::OnceLock<Arc<crate::plugins::PolicySource>>,
     /// Auxiliary-model routing for compaction summaries; `None` keeps
     /// every summarizer on the session model.
     auxiliary_model: Option<auxiliary_model::AuxiliaryModelContext>,
@@ -275,6 +277,7 @@ impl AgentSession {
             harness_digest,
             digest_pending: std::sync::atomic::AtomicBool::new(false),
             compaction: std::sync::RwLock::new(compaction::CompactionSettings::default()),
+            policy: std::sync::OnceLock::new(),
             auxiliary_model: None,
             auto_refine_allowed: false,
             refinement_settings: None,

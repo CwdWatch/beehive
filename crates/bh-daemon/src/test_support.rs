@@ -211,3 +211,15 @@ pub(crate) fn live_kernel_python() -> Option<std::path::PathBuf> {
     eprintln!("kernel python {candidate:?} not found; skipping live kernel test");
     None
 }
+
+/// Point plugin Python at the dev checkout: `beehive_plugin` on `PYTHONPATH`, system `python3`
+/// as the interpreter.
+#[cfg(test)]
+pub(crate) fn use_plugin_python() {
+    let sources = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../beehive-runtime/src")
+        .canonicalize()
+        .expect("dev checkout beehive-runtime sources");
+    std::env::set_var("PYTHONPATH", sources);
+    std::env::set_var("BEEHIVE_KERNEL_PYTHON", "/usr/bin/python3");
+}

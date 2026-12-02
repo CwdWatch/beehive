@@ -33,6 +33,25 @@ The model shows as `plugin/smart-opus`. The user selects it like any model.
 - `context_window` and `max_tokens` are the limits Beehive reports and compacts against; requests
   use the smaller of these and the target's.
 
+## Compaction policy and tool-result reminder
+
+Replace the old settings `compaction.enabled/thresholdPercent/thresholdTokens/toolOutputReminderPercent`:
+
+```python
+from beehive_plugin import compaction_policy, tool_output_reminder, CompactionPolicy
+
+@compaction_policy
+def policy(ctx):                       # ctx.session, ctx.model (provider, id, context_window, max_tokens)
+    return CompactionPolicy(enabled=True, threshold_percent=95, threshold_tokens=None)
+
+@tool_output_reminder
+def reminder(ctx):                     # percent of the window; None or 0 = off
+    return 40
+```
+
+Automatic compaction runs at the lower of `threshold_percent` of the window and `threshold_tokens`.
+Without a plugin: enabled, 95%, no token limit, reminder 20%.
+
 ## Steps
 
 1. Ask which models and which rule the user wants if they did not say. Check ids with `ctx.available`

@@ -166,6 +166,7 @@ impl AgentSessionEngine {
             request_auth_registry: std::sync::Mutex::new(None),
             image_route: std::sync::Mutex::new(None),
             plugin_host: std::sync::OnceLock::new(),
+            auto_compaction_toggle: std::sync::atomic::AtomicBool::new(true),
             plugin_last_target: std::sync::Mutex::new(None),
             reload_lock: std::sync::Mutex::new(()),
             own_summary: std::sync::Arc::new(std::sync::Mutex::new(None)),
@@ -352,6 +353,9 @@ impl AgentSessionEngine {
         {
             built.session.set_compaction_summary_sink(sink);
         }
+        built
+            .session
+            .set_auto_compaction_enabled(self.auto_compaction_toggle.load(Ordering::Relaxed));
         // The in-run autonomous continuation hook (the goal seam keeps its own boundary mint).
         self.install_autonomous_continuation_hook_on(built.session.agent());
         // Live children outlive the rebuild and registered their spawns on the old producer:

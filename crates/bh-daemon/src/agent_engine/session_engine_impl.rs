@@ -722,6 +722,8 @@ impl SessionEngine for AgentSessionEngine {
     }
 
     fn set_auto_compaction_enabled(&self, enabled: bool) {
+        self.auto_compaction_toggle
+            .store(enabled, std::sync::atomic::Ordering::Relaxed);
         if let Some(core) = self.session.blocking_lock().as_deref() {
             core.session.set_auto_compaction_enabled(enabled);
         }

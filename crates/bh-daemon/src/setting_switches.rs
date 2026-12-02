@@ -521,9 +521,9 @@ impl Worker {
         response_success(None, "set_auto_retry", None)
     }
 
-    /// `set_auto_compaction { enabled }`: the connection-state flag, the built session's
-    /// live toggle, and the settings value change together; a failed save fails the
-    /// command without flipping the flag.
+    /// `set_auto_compaction { enabled }`: the connection-state flag and the built session's
+    /// live toggle change together. The toggle lasts for the session; the compaction policy
+    /// plugin can still disable automatic compaction.
     pub(crate) async fn handle_set_auto_compaction(&self, payload: &Value) -> DaemonResponse {
         if let Err(response) = self.require_created("set_auto_compaction") {
             return response;
@@ -532,11 +532,6 @@ impl Worker {
             .get("enabled")
             .and_then(Value::as_bool)
             .unwrap_or(false);
-        let cwd = self.core.lock().unwrap().cwd.clone();
-        let mut settings = bh_core::settings::SettingsManager::create(&cwd, &self.config.agent_dir);
-        if let Err(error) = settings.set_compaction_enabled(enabled) {
-            return response_failure(None, "set_auto_compaction", &error.to_string(), None);
-        }
         self.compaction.set_auto_compaction(enabled).await;
         response_success(None, "set_auto_compaction", None)
     }
@@ -1085,24 +1080,6 @@ mod tests {
             state.data.expect("data")["autoCompactionEnabled"],
             json!(false)
         );
-        let settings = bh_core::settings::SettingsManager::create(&dir, dir.join("agent"));
-        assert!(!settings.get_compaction_enabled());
-        // A restarted session re-seeds the flag from the persisted setting.
-        let worker = Arc::new(Worker::new(worker_config(&dir), None));
-        let created = worker
-            .dispatch("create", &json!({ "noSession": true, "cwd": dir }))
-            .await;
-        assert!(created.success);
-        let state = worker
-            .dispatch(
-                "get_connection_state",
-                &json!({ "activeSessionId": "switch-session" }),
-            )
-            .await;
-        assert_eq!(
-            state.data.expect("data")["autoCompactionEnabled"],
-            json!(false)
-        );
     }
 
     /// The threshold `compaction_start` events since the last drain.
@@ -1138,7 +1115,7 @@ mod tests {
         std::fs::create_dir_all(dir.path().join("agent")).unwrap();
         std::fs::write(
             dir.path().join("agent").join("settings.json"),
-            json!({ "compaction": { "enabled": false, "reserveTokens": 110_000, "keepRecentTokens": 10 } })
+            json!({ "compaction": { "reserveTokens": 110_000, "keepRecentTokens": 10 } })
                 .to_string(),
         )
         .unwrap();
@@ -1154,7 +1131,7 @@ mod tests {
         assert!(created.success, "create failed: {created:?}");
         let mut subscription = worker.events.subscribe();
         for (enabled, message, compacts) in [
-            (None, "first", false),
+            (Some(false), "first", false),
             (Some(true), "second", true),
             (Some(false), "third", false),
         ] {
@@ -1180,36 +1157,6 @@ mod tests {
                 "the {message} turn's threshold compaction (toggle {enabled:?})"
             );
         }
-    }
-
-    #[tokio::test]
-    async fn set_auto_compaction_fails_without_flipping_on_a_failed_save() {
-        let dir = std::env::temp_dir().join(format!("pa-worker-acf-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
-        // A file where the agent dir would be: the settings save cannot create agent/settings.json.
-        std::fs::write(dir.join("agent"), b"not a directory").unwrap();
-        let worker = Arc::new(Worker::new(worker_config(&dir), None));
-        let created = worker
-            .dispatch("create", &json!({ "noSession": true, "cwd": dir }))
-            .await;
-        assert!(created.success);
-        let response = worker
-            .dispatch(
-                "set_auto_compaction",
-                &json!({ "activeSessionId": "switch-session", "enabled": false }),
-            )
-            .await;
-        assert!(!response.success, "must fail: {response:?}");
-        let state = worker
-            .dispatch(
-                "get_connection_state",
-                &json!({ "activeSessionId": "switch-session" }),
-            )
-            .await;
-        assert_eq!(
-            state.data.expect("data")["autoCompactionEnabled"],
-            json!(true)
-        );
     }
 
     #[tokio::test]

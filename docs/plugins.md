@@ -60,6 +60,40 @@ for 60 seconds per provider.
   no fallback; handle the cases you care about inside `route`.
 - Output printed by a plugin goes to the worker's stderr, not to the conversation.
 
+## Compaction policy and tool-result reminder
+
+Two more hooks replace the settings `compaction.enabled`, `compaction.thresholdPercent`,
+`compaction.thresholdTokens` and `compaction.toolOutputReminderPercent`. They are configured by
+constants in the plugin file; there is no UI.
+
+```python
+from beehive_plugin import compaction_policy, tool_output_reminder, CompactionPolicy, PolicyContext
+
+@compaction_policy
+def policy(ctx: PolicyContext) -> CompactionPolicy:
+    return CompactionPolicy(enabled=True, threshold_percent=95, threshold_tokens=None)
+
+@tool_output_reminder
+def reminder(ctx: PolicyContext) -> int | None:
+    return 40            # percent; None or 0 turns the reminder off
+```
+
+`ctx.session` is the same `SessionInfo` as in `RouteContext`. `ctx.model` has `provider`, `id`,
+`context_window` and `max_tokens` of the session's selected model (a router model reports its
+declared limits).
+
+- Automatic compaction runs at the lower of `threshold_percent` of the model's context window and
+  `threshold_tokens` (`None`: no token limit). The retention floor and the combined-limit safety
+  are unchanged. `enabled=False` turns automatic compaction off. The per-session auto-compaction
+  toggle still works and does not persist.
+- The tool-result reminder percent is measured against the lower of the model window and
+  `threshold_tokens`.
+- Without a plugin the defaults apply: enabled, 95%, no token limit, reminder at 20%.
+- `compaction.reserveTokens`, `compaction.keepRecentTokens` and `compaction.remote` stay settings.
+- The policies are evaluated in a short Python process when a plugin file, the session or the
+  model changes, and cached. They never run on the UI path. A policy that raises or returns an
+  invalid value is reported on the worker's stderr, and the default applies to that policy.
+
 ### Notes
 
 - Project plugins of every project opened in the same worker or daemon process appear in that

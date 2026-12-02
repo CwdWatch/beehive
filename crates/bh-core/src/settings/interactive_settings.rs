@@ -95,27 +95,6 @@ impl SettingsManager {
         self.save_global_scope(&["webSearchProvider"])
     }
 
-    /// The percentage ceiling for automatic compaction (default 95%).
-    #[must_use]
-    pub fn get_compaction_threshold_percent(&self) -> f64 {
-        self.settings()
-            .compaction
-            .as_ref()
-            .and_then(|settings| settings.threshold_percent)
-            .filter(|percent| bh_types::compaction::is_valid_threshold_percent(*percent))
-            .unwrap_or(crate::session_engine::compaction::DEFAULT_THRESHOLD_PERCENT)
-    }
-
-    /// The token ceiling for automatic compaction, when set (zero counts as unset).
-    #[must_use]
-    pub fn get_compaction_threshold_tokens(&self) -> Option<u64> {
-        self.settings()
-            .compaction
-            .as_ref()
-            .and_then(|settings| settings.threshold_tokens)
-            .filter(|tokens| *tokens > 0)
-    }
-
     /// Whether compaction uses the model provider's own server-side compaction when it has one
     /// (default on); off always runs Beehive's summarizer.
     #[must_use]
@@ -125,52 +104,6 @@ impl SettingsManager {
             .as_ref()
             .and_then(|settings| settings.remote)
             .unwrap_or(true)
-    }
-
-    /// Persist the requested percentage without changing reserve or summary budgets.
-    ///
-    /// # Errors
-    /// Returns an error for values outside 1–100%, non-finite values, or a failed save.
-    pub fn set_compaction_threshold_percent(&mut self, percent: f64) -> Result<()> {
-        if !bh_types::compaction::is_valid_threshold_percent(percent) {
-            return Err(anyhow!(
-                "Auto-compact threshold must be a number from 1 to 100 percent"
-            ));
-        }
-        self.global_mut()
-            .compaction
-            .get_or_insert_with(Default::default)
-            .threshold_percent = Some(percent);
-        self.save_global_scope(&["compaction.thresholdPercent"])
-    }
-
-    /// Percentage of the model window at which each request gets a tool-output reminder
-    /// (default 20%; zero disables it).
-    #[must_use]
-    pub fn get_tool_output_reminder_percent(&self) -> u8 {
-        self.settings()
-            .compaction
-            .as_ref()
-            .and_then(|settings| settings.tool_output_reminder_percent)
-            .filter(|percent| *percent <= 100)
-            .unwrap_or(bh_types::compaction::DEFAULT_TOOL_OUTPUT_REMINDER_PERCENT)
-    }
-
-    /// Persist the advisory tool-result reminder percentage without changing compaction settings.
-    ///
-    /// # Errors
-    /// Returns an error for values above 100% or a failed save.
-    pub fn set_tool_output_reminder_percent(&mut self, percent: u8) -> Result<()> {
-        if percent > 100 {
-            return Err(anyhow!(
-                "Tool-result reminder must be a whole number from 0 to 100 percent"
-            ));
-        }
-        self.global_mut()
-            .compaction
-            .get_or_insert_with(Default::default)
-            .tool_output_reminder_percent = Some(percent);
-        self.save_global_scope(&["compaction.toolOutputReminderPercent"])
     }
 
     /// # Errors

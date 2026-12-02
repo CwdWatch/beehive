@@ -486,7 +486,8 @@ impl Worker {
                 settings.get_default_service_tier(),
                 queue_mode(settings.get_steering_mode()),
                 queue_mode(settings.get_follow_up_mode()),
-                settings.get_compaction_enabled(),
+                // Automatic compaction starts on; a compaction policy plugin can still disable it.
+                true,
             )
         };
         // The ACTIVE tier clamps to the model's support; the stored preference

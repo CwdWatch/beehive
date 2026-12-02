@@ -132,12 +132,7 @@ mod tests {
         api: &str,
         plugin_source: &str,
     ) -> std::sync::Arc<AgentSessionEngine> {
-        let runtime_sources = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../beehive-runtime/src")
-            .canonicalize()
-            .expect("dev checkout beehive-runtime sources");
-        std::env::set_var("PYTHONPATH", runtime_sources);
-        std::env::set_var("BEEHIVE_KERNEL_PYTHON", "/usr/bin/python3");
+        crate::test_support::use_plugin_python();
         let agent_dir = dir.join("agent");
         std::fs::create_dir_all(&agent_dir).unwrap();
         std::fs::write(

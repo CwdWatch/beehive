@@ -143,25 +143,6 @@ pub trait ClientSettings: Send + Sync {
         anyhow::bail!("Web search settings are unavailable")
     }
 
-    /// Automatic compaction percentage ceiling; output headroom may trigger earlier.
-    fn compaction_threshold_percent(&self) -> f64;
-    /// Persist the percentage globally.
-    ///
-    /// # Errors
-    /// Returns an error for invalid percentages or failed persistence.
-    fn set_compaction_threshold_percent(&self, percent: f64) -> Result<()>;
-    /// Advisory reminder threshold for live tool results as a percentage of the model window;
-    /// zero disables it.
-    fn tool_output_reminder_percent(&self) -> u8 {
-        bh_types::compaction::DEFAULT_TOOL_OUTPUT_REMINDER_PERCENT
-    }
-    /// Persist the advisory tool-result reminder percentage globally.
-    ///
-    /// # Errors
-    /// Returns an error for invalid percentages or failed persistence.
-    fn set_tool_output_reminder_percent(&self, _percent: u8) -> Result<()> {
-        anyhow::bail!("Tool-result reminder settings are unavailable")
-    }
     /// `terminal.showImages` (TS default true).
     fn show_images(&self) -> bool;
     /// Persists `terminal.showImages` to the global scope.

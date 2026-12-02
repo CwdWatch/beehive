@@ -200,38 +200,6 @@ impl ClientSettings for CliClientSettings {
         refinement::delete_harness_entry_from_store(&dir, entry)
     }
 
-    fn compaction_threshold_percent(&self) -> f64 {
-        self.manager().get_compaction_threshold_percent()
-    }
-
-    fn set_compaction_threshold_percent(&self, percent: f64) -> Result<()> {
-        self.manager().set_compaction_threshold_percent(percent)?;
-        let settings = self.clone();
-        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
-            runtime.spawn(async move {
-                let manager = settings.manager();
-                if crate::mode::telemetry_disabled(&manager) {
-                    return;
-                }
-                let client =
-                    bh_core::session_engine::telemetry::build_client(&manager, &settings.agent_dir);
-                let mut properties = bh_telemetry::base_properties("interactive");
-                properties.set("threshold_percent", serde_json::json!(percent));
-                client.track("autocompact threshold changed", properties);
-                let _ = client.shutdown().await;
-            });
-        }
-        Ok(())
-    }
-
-    fn tool_output_reminder_percent(&self) -> u8 {
-        self.manager().get_tool_output_reminder_percent()
-    }
-
-    fn set_tool_output_reminder_percent(&self, percent: u8) -> Result<()> {
-        self.manager().set_tool_output_reminder_percent(percent)
-    }
-
     fn web_search_provider(&self) -> String {
         self.manager().get_web_search_provider().id().to_string()
     }
@@ -647,7 +615,6 @@ mod tests {
         assert_eq!(settings.mermaid_rendering_mode(), "streaming");
         assert_eq!(settings.tree_filter_mode(), "user-only");
         assert!(settings.warnings_anthropic_extra_usage());
-        assert_eq!(settings.tool_output_reminder_percent(), 20);
 
         settings.set_idle_eviction_minutes("off").expect("idle");
         settings.set_tree_filter_mode("all").expect("tree filter");
@@ -658,9 +625,6 @@ mod tests {
         settings
             .set_provider_block_delivery("route")
             .expect("provider block delivery");
-        settings
-            .set_tool_output_reminder_percent(35)
-            .expect("tool-output reminder");
 
         assert_eq!(settings.idle_eviction_minutes(), "off");
         assert_eq!(settings.tree_filter_mode(), "all");
@@ -670,7 +634,6 @@ mod tests {
             settings.provider_block_target_session().as_deref(),
             Some("hr-session")
         );
-        assert_eq!(settings.tool_output_reminder_percent(), 35);
 
         let content =
             std::fs::read_to_string(agent_dir.join("settings.json")).expect("settings file");
@@ -679,7 +642,6 @@ mod tests {
         assert_eq!(value["treeFilterMode"], "all");
         assert_eq!(value["providerBlockDelivery"], "route");
         assert_eq!(value["providerBlockTargetSession"], "hr-session");
-        assert_eq!(value["compaction"]["toolOutputReminderPercent"], 35);
 
         // The web search provider defaults to Serper and persists the choice.
         assert_eq!(settings.web_search_provider(), "serper");

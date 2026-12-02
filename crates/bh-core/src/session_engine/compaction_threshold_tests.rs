@@ -70,14 +70,22 @@ fn invalid_runtime_percentages_fall_back_without_losing_headroom() {
     assert_eq!(compaction_threshold(4_000, 32_000, &settings), 0);
 }
 
+/// The compaction trigger comes from the session's plugin policy; the manual-summary budgets stay
+/// the session's, and the session toggle still switches automatic compaction off.
 #[tokio::test]
-async fn saved_percentage_applies_to_existing_sessions_without_changing_manual_budgets() {
+async fn plugin_policy_sets_the_trigger_without_changing_manual_budgets() {
     let dir = tempfile::tempdir().unwrap();
-    let agent_dir = dir.path().join("agent");
+    let plugins = dir.path().join(".beehive").join("plugins");
+    std::fs::create_dir_all(&plugins).unwrap();
+    std::fs::write(
+        plugins.join("policy.py"),
+        "from beehive_plugin import *\n@compaction_policy\ndef policy(ctx):\n    return CompactionPolicy(enabled=True, threshold_percent=80.5, threshold_tokens=90_000)\n",
+    )
+    .unwrap();
     let agent = std::sync::Arc::new(bh_agent::agent::Agent::new(
         bh_agent::agent::AgentOptions::default(),
     ));
-    let mut session = super::super::AgentSession::new(
+    let session = super::super::AgentSession::new(
         agent,
         crate::session::manager::SessionManager::in_memory(dir.path()),
         Vec::new(),
@@ -89,17 +97,28 @@ async fn saved_percentage_applies_to_existing_sessions_without_changing_manual_b
         keep_recent_tokens: 567,
         ..Default::default()
     });
-    session.set_auxiliary_model_context(super::super::auxiliary_model::AuxiliaryModelContext {
-        cwd: dir.path().to_path_buf(),
-        agent_dir: agent_dir.clone(),
-    });
-    let mut settings = crate::settings::SettingsManager::create(dir.path(), &agent_dir);
-    assert_eq!(session.compaction_settings().threshold_percent, 95.0);
-    settings.set_compaction_threshold_percent(80.5).unwrap();
+    let (python, env) = crate::plugins::test_python();
+    session.set_policy_source(std::sync::Arc::new(
+        crate::plugins::PolicySource::with_python(
+            python,
+            env,
+            dir.path().to_path_buf(),
+            crate::plugins::RouteSession {
+                active_id: String::new(),
+                session_id: "s".into(),
+                cwd: dir.path().display().to_string(),
+                name: None,
+                depth: 0,
+                is_subagent: false,
+            },
+            Some(crate::plugins::test_model()),
+        ),
+    ));
     assert_eq!(
         session.compaction_settings(),
         CompactionSettings {
             threshold_percent: 80.5,
+            threshold_tokens: Some(90_000),
             reserve_tokens: 12_345,
             keep_recent_tokens: 567,
             ..Default::default()

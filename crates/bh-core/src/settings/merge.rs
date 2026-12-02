@@ -113,7 +113,7 @@ mod tests {
     #[test]
     fn merge_prefers_overrides_and_merges_nested() {
         let base: Settings = serde_json::from_value(json!({
-            "defaultProvider": "openai", "compaction": { "enabled": true, "reserveTokens": 1024 }
+            "defaultProvider": "openai", "compaction": { "remote": false, "reserveTokens": 1024 }
         }))
         .unwrap();
         let overrides: Settings = serde_json::from_value(json!({
@@ -122,7 +122,7 @@ mod tests {
         .unwrap();
         let merged = deep_merge(&base, &overrides);
         assert_eq!(merged.default_provider.as_deref(), Some("openai"));
-        assert_eq!(merged.compaction.as_ref().unwrap().enabled, Some(true));
+        assert_eq!(merged.compaction.as_ref().unwrap().remote, Some(false));
         assert_eq!(
             merged.compaction.as_ref().unwrap().reserve_tokens,
             Some(2048)
