@@ -187,7 +187,8 @@ pub async fn refresh_github_copilot_token(
             },
             REFRESH_TIMEOUT_MS,
         )
-        .await?;
+        .await
+        .map_err(|error| error.to_string())?;
     if !response.ok() {
         return Err(format!(
             "{} {}: {}",
@@ -288,7 +289,8 @@ async fn start_device_flow(http: &dyn ProviderHttp, domain: &str) -> Result<Devi
             },
             DEFAULT_TOKEN_TIMEOUT_MS,
         )
-        .await?;
+        .await
+        .map_err(|error| error.to_string())?;
     if !response.ok() {
         // TS `fetchJson` throws the `status statusText: text` form.
         return Err(format!(
@@ -398,7 +400,8 @@ async fn poll_for_github_access_token(
                 },
                 DEFAULT_TOKEN_TIMEOUT_MS,
             )
-            .await?;
+            .await
+            .map_err(|error| error.to_string())?;
         if !response.ok() {
             return Err(format!(
                 "{} {}: {}",
@@ -543,8 +546,13 @@ mod tests {
             &self,
             request: ProviderHttpRequest,
             _timeout_ms: u64,
-        ) -> Pin<Box<dyn Future<Output = Result<ProviderHttpResponse, String>> + Send + '_>>
-        {
+        ) -> Pin<
+            Box<
+                dyn Future<Output = Result<ProviderHttpResponse, crate::oauth::ProviderHttpError>>
+                    + Send
+                    + '_,
+            >,
+        > {
             self.requests.lock().unwrap().push(request.clone());
             let response = self
                 .queued
@@ -554,9 +562,14 @@ mod tests {
                 .and_then(std::collections::VecDeque::pop_front)
                 .or_else(|| self.fixed.get(&request.url).cloned())
                 .or_else(|| self.catch_all.clone());
-            Box::pin(
-                async move { response.ok_or_else(|| format!("{} was not scripted", request.url)) },
-            )
+            Box::pin(async move {
+                response.ok_or_else(|| {
+                    crate::oauth::ProviderHttpError::Connect(format!(
+                        "{} was not scripted",
+                        request.url
+                    ))
+                })
+            })
         }
     }
 

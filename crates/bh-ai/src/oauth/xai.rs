@@ -9,7 +9,9 @@ use std::time::Duration;
 
 use url::Url;
 
-use super::provider_http::{ProviderHttp, ProviderHttpMethod, ProviderHttpRequest};
+use super::provider_http::{
+    ProviderHttp, ProviderHttpError, ProviderHttpMethod, ProviderHttpRequest,
+};
 use super::types::OAuthLoginUi;
 use super::types::{cancel_aware_sleep, now_ms, LOGIN_CANCELLED};
 
@@ -228,10 +230,11 @@ async fn post_form(
             timeout_ms.min(REQUEST_TIMEOUT_MS),
         )
         .await
-        .map_err(|message| {
-            if message.contains("timed out") {
+        .map_err(|error| match error {
+            ProviderHttpError::Timeout => {
                 "xAI OAuth request timed out. Try signing in again.".to_string()
-            } else {
+            }
+            ProviderHttpError::Connect(_) | ProviderHttpError::Decode(_) => {
                 "xAI OAuth request failed. Check your connection and try again.".to_string()
             }
         })?;
@@ -388,7 +391,8 @@ mod tests {
             &self,
             request: ProviderHttpRequest,
             _timeout_ms: u64,
-        ) -> Pin<Box<dyn Future<Output = Result<ScriptedResponse, String>> + Send + '_>> {
+        ) -> Pin<Box<dyn Future<Output = Result<ScriptedResponse, ProviderHttpError>> + Send + '_>>
+        {
             self.requests.lock().unwrap().push(request.clone());
             let response = self
                 .queued
@@ -396,9 +400,11 @@ mod tests {
                 .unwrap()
                 .get_mut(&request.url)
                 .and_then(std::collections::VecDeque::pop_front);
-            Box::pin(
-                async move { response.ok_or_else(|| format!("{} was not scripted", request.url)) },
-            )
+            Box::pin(async move {
+                response.ok_or_else(|| {
+                    ProviderHttpError::Connect(format!("{} was not scripted", request.url))
+                })
+            })
         }
     }
 

@@ -316,6 +316,7 @@ async fn post_json(
         timeout_ms,
     )
     .await
+    .map_err(|error| error.to_string())
 }
 
 #[cfg(test)]
@@ -375,7 +376,10 @@ mod tests {
         ) -> Pin<
             Box<
                 dyn Future<
-                        Output = Result<super::super::provider_http::ProviderHttpResponse, String>,
+                        Output = Result<
+                            super::super::provider_http::ProviderHttpResponse,
+                            super::super::provider_http::ProviderHttpError,
+                        >,
                     > + Send
                     + '_,
             >,
@@ -385,9 +389,14 @@ mod tests {
                 request.body.clone().unwrap_or_default(),
             ));
             let response = self.responses.get(&request.url).cloned();
-            Box::pin(
-                async move { response.ok_or_else(|| format!("{} was not scripted", request.url)) },
-            )
+            Box::pin(async move {
+                response.ok_or_else(|| {
+                    crate::oauth::ProviderHttpError::Connect(format!(
+                        "{} was not scripted",
+                        request.url
+                    ))
+                })
+            })
         }
     }
 

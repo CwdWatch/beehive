@@ -25,7 +25,7 @@ pub use openai_codex::{
     DEFAULT_ORIGINATOR,
 };
 pub use provider_http::{
-    ProviderHttp, ProviderHttpMethod, ProviderHttpRequest, ProviderHttpResponse,
+    ProviderHttp, ProviderHttpError, ProviderHttpMethod, ProviderHttpRequest, ProviderHttpResponse,
     ReqwestProviderHttp,
 };
 pub use types::{OAuthLoginUi, OAuthPrompt, LOGIN_CANCELLED};

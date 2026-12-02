@@ -918,7 +918,10 @@ mod tests {
             ) -> std::pin::Pin<
                 Box<
                     dyn std::future::Future<
-                            Output = Result<bh_ai::oauth::ProviderHttpResponse, String>,
+                            Output = Result<
+                                bh_ai::oauth::ProviderHttpResponse,
+                                bh_ai::oauth::ProviderHttpError,
+                            >,
                         > + Send
                         + '_,
                 >,
@@ -1178,7 +1181,10 @@ mod tests {
             ) -> std::pin::Pin<
                 Box<
                     dyn std::future::Future<
-                            Output = Result<bh_ai::oauth::ProviderHttpResponse, String>,
+                            Output = Result<
+                                bh_ai::oauth::ProviderHttpResponse,
+                                bh_ai::oauth::ProviderHttpError,
+                            >,
                         > + Send
                         + '_,
                 >,

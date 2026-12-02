@@ -237,12 +237,22 @@ mod tests {
             request: ProviderHttpRequest,
             _timeout_ms: u64,
         ) -> std::pin::Pin<
-            Box<dyn std::future::Future<Output = Result<ProviderHttpResponse, String>> + Send + '_>,
+            Box<
+                dyn std::future::Future<
+                        Output = Result<ProviderHttpResponse, bh_ai::oauth::ProviderHttpError>,
+                    > + Send
+                    + '_,
+            >,
         > {
             let response = self.0.get(&request.url).cloned();
-            Box::pin(
-                async move { response.ok_or_else(|| format!("{} was not scripted", request.url)) },
-            )
+            Box::pin(async move {
+                response.ok_or_else(|| {
+                    bh_ai::oauth::ProviderHttpError::Connect(format!(
+                        "{} was not scripted",
+                        request.url
+                    ))
+                })
+            })
         }
     }
 

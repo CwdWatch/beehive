@@ -304,17 +304,27 @@ mod tests {
             &self,
             request: bh_ai::oauth::ProviderHttpRequest,
             _timeout_ms: u64,
-        ) -> Pin<Box<dyn Future<Output = Result<ProviderHttpResponse, String>> + Send + '_>>
-        {
+        ) -> Pin<
+            Box<
+                dyn Future<Output = Result<ProviderHttpResponse, bh_ai::oauth::ProviderHttpError>>
+                    + Send
+                    + '_,
+            >,
+        > {
             let response = self
                 .queued
                 .lock()
                 .unwrap()
                 .get_mut(&request.url)
                 .and_then(std::collections::VecDeque::pop_front);
-            Box::pin(
-                async move { response.ok_or_else(|| format!("{} was not scripted", request.url)) },
-            )
+            Box::pin(async move {
+                response.ok_or_else(|| {
+                    bh_ai::oauth::ProviderHttpError::Connect(format!(
+                        "{} was not scripted",
+                        request.url
+                    ))
+                })
+            })
         }
     }
 
