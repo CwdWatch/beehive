@@ -92,9 +92,6 @@ pub(crate) struct SessionCore {
     /// by the resume sites: `steer`/`follow_up`, `streamingBehavior`, `resume_queue`,
     /// a queued-message mutation, a cron/heartbeat fire, a compact with an active goal.
     pub(crate) queued_input_suspended: bool,
-    /// The user deleted a queued goal continuation: no new one is queued until the user
-    /// sends their next message (the goal stays active).
-    pub(crate) goal_continuation_withdrawn: bool,
     /// Consecutive wake turns started only by background-origin items that ended with
     /// unread inbox mail the agent never read. At [`IGNORED_WAKE_LIMIT`] the session
     /// holds background wakes (see [`Self::background_wakes_paused`]). Cleared by a
@@ -289,7 +286,6 @@ impl SessionCore {
             scoped_models: Vec::new(),
             retry_abort_requested: false,
             queued_input_suspended: false,
-            goal_continuation_withdrawn: false,
             ignored_background_wakes: 0,
             inbox_read_since_pickup: false,
             tool_uses_at_pickup: 0,

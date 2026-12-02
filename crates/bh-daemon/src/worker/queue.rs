@@ -489,9 +489,6 @@ pub(crate) fn admit_goal_follow_up(
     }
     {
         let mut core = core.lock().unwrap();
-        if lane == Lane::FollowUp && core.goal_continuation_withdrawn {
-            return;
-        }
         let item = QueuedItem {
             priority: QueuePriority::Background,
             preview: None,

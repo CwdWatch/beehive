@@ -107,10 +107,6 @@ impl Worker {
             // work hand-off, not a queue, so the projection did not change
             // (TS prompt admission with queueIfBusy=false never queues).
             let queued_behind_work = core.busy;
-            // The user's own message lets the goal queue continuations again.
-            if custom_message.is_none() {
-                core.goal_continuation_withdrawn = false;
-            }
             let lane = match streaming_behavior {
                 Some("steer") => Lane::Steering,
                 // An idle session's prompt IS the next run, so it takes the steering

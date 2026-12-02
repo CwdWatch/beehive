@@ -334,7 +334,6 @@ impl Worker {
             scoped_models: Vec::new(),
             retry_abort_requested: false,
             queued_input_suspended: false,
-            goal_continuation_withdrawn: false,
             ignored_background_wakes: 0,
             tool_uses_at_pickup: 0,
             inbox_read_since_pickup: false,
@@ -1239,7 +1238,7 @@ impl bh_core::session_engine::rlm_usage::RlmChildUsageStore for CoreUsageStore {
 
 /// Whether one queued item is a minted goal-context turn (TS's
 /// `_clearQueuedGoalContexts` predicate on the injected custom row).
-pub(crate) fn is_goal_context_item(item: &QueuedItem) -> bool {
+fn is_goal_context_item(item: &QueuedItem) -> bool {
     item.custom_message.as_ref().is_some_and(|row| {
         row.get("customType").and_then(Value::as_str)
             == Some(bh_core::goals::GOAL_CONTEXT_CUSTOM_TYPE)
