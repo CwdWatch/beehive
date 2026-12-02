@@ -1,6 +1,7 @@
 //! Session-level /refine: message builders, history merge, and the
 //! plan -> re-read -> apply -> persist flow.
 
+use super::now_millis;
 use std::path::{Path, PathBuf};
 
 use bh_types::ai::{UserContent, UserMessage};
@@ -109,12 +110,6 @@ impl RefinementSource {
 pub struct CommittedRefinement {
     pub result: RefinementResult,
     pub rows: Vec<CustomMessage>,
-}
-
-pub(crate) fn now_millis() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or_default(|duration| duration.as_millis() as u64)
 }
 
 #[must_use]

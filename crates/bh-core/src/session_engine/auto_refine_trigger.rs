@@ -7,7 +7,8 @@ use bh_types::ai::Model;
 use crate::refinement::executor::AutoRefineReview;
 use crate::refinement::RefinementResult;
 
-use super::refine::{now_millis, AutoRefineRound};
+use super::now_millis;
+use super::refine::AutoRefineRound;
 use super::AgentSession;
 
 /// The boundary a pending trigger is serviced at.

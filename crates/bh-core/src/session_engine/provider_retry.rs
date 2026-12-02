@@ -318,7 +318,16 @@ where
     }
 }
 
-fn with_stop_reason_aborted(mut message: AssistantMessage) -> AssistantMessage {
+pub(super) fn final_error_of(message: &AssistantMessage) -> String {
+    message
+        .error_message
+        .as_deref()
+        .filter(|error| !error.is_empty())
+        .unwrap_or("Unknown error")
+        .to_string()
+}
+
+pub(super) fn with_stop_reason_aborted(mut message: AssistantMessage) -> AssistantMessage {
     message.stop_reason = StopReason::Aborted;
     message
 }

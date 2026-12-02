@@ -3,6 +3,7 @@
 //! persistence of what this returns; errors carry the exact TS message and
 //! the host renders the `Command failed: ...` result row.
 
+use super::now_millis;
 use std::sync::Arc;
 
 use bh_types::session::CustomMessage;
@@ -75,12 +76,6 @@ impl SessionCommandExecution {
     fn push_message(&mut self, message: CustomMessage) {
         self.messages.push(message);
     }
-}
-
-fn now_millis() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or_default(|duration| duration.as_millis() as u64)
 }
 
 /// The durable command echo row. Public for the host transports that

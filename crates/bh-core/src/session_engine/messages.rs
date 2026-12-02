@@ -2,6 +2,7 @@
 //! presentation constants).
 
 use super::agent_messaging::sanitize_message_header_value;
+use super::now_millis;
 use super::tool_output_release::{effect, loop_release_mask, session_release_mask, ReleaseEffect};
 use crate::cron::AgentCronJob;
 use bh_types::ai::{TextContent, ToolResultMessage, UserContent, UserContentBlock, UserMessage};
@@ -93,12 +94,6 @@ impl CompactionOutcomeKind {
             Self::Failed => "failed",
         }
     }
-}
-
-fn now_millis() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |duration| duration.as_millis() as u64)
 }
 
 /// The ONE line a recovered episode leaves in the chat, replacing the

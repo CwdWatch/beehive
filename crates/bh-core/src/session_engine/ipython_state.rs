@@ -3,6 +3,7 @@
 //! runs the session appends a hidden `ipython_state` row telling the model which names are
 //! still defined and what pruning removed.
 
+use super::now_millis;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -104,12 +105,6 @@ impl CompactionKernelProbe for crate::kernel::provisioner::IpythonKernelProvisio
     ) -> Pin<Box<dyn Future<Output = Option<Vec<String>>> + Send + '_>> {
         Box::pin(async move { IpythonKernelProvisioner::list_namespace_names(self, signal).await })
     }
-}
-
-fn now_millis() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or_default(|duration| duration.as_millis() as u64)
 }
 
 /// The most names one notice list spells out. The notice is a reminder that the namespace
