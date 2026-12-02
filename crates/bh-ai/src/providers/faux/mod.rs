@@ -13,9 +13,9 @@ use crate::event_stream::{
 use crate::registry::{register_api_provider, unregister_api_providers, Provider};
 use crate::types::{
     done_reason, error_reason, zero_model_cost, AssistantContent, AssistantMessage,
-    AssistantMessageEvent, Context, ErrorStopReason, ImageContent, Message, MessageExt, Model,
-    ModelCost, ModelInput, SimpleStreamOptions, StopReason, StreamOptions, TextContent,
-    ThinkingContent, ToolCall, ToolResultMessage, Usage, UsageCost, UserMessageContent,
+    AssistantMessageEvent, Context, ErrorStopReason, Message, MessageExt, Model, ModelCost,
+    ModelInput, SimpleStreamOptions, StopReason, StreamOptions, TextContent, ThinkingContent,
+    ToolCall, ToolResultMessage, Usage, UsageCost, UserMessageContent,
 };
 use crate::utils_inner::diagnostics::now_ms;
 use crate::utils_inner::stream_failure::{
@@ -967,16 +967,6 @@ impl PopFront for Vec<FauxResponseStep> {
         } else {
             Some(self.remove(0))
         }
-    }
-}
-
-/// Helper: build an image content block.
-#[must_use]
-pub fn faux_image(data: &str, mime_type: &str) -> ImageContent {
-    ImageContent {
-        data: data.to_string(),
-        mime_type: mime_type.to_string(),
-        rest: Map::default(),
     }
 }
 

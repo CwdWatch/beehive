@@ -173,10 +173,12 @@ mod tests {
     fn parses_the_documented_compaction_reply() {
         let output = parse_compaction_reply(&model(), &documented_reply(), Some("req_1".into()))
             .expect("documented reply parses");
-        let mut usage = Usage::default();
-        usage.input = 144;
-        usage.output = 276;
-        usage.total_tokens = 420;
+        let usage = Usage {
+            input: 144,
+            output: 276,
+            total_tokens: 420,
+            ..Usage::default()
+        };
         assert_eq!(
             output,
             RemoteCompactionOutput {

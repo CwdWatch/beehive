@@ -21,10 +21,6 @@ pub use bh_types::ai::{
     UserMessage, VideoContent,
 };
 
-/// JSON tool parameter schema. In the TS reference this is a `TypeBox` schema;
-/// here it is stored as the raw JSON value.
-pub type JsonSchema = serde_json::Value;
-
 /// Provider payload view of one user/tool-result content block.
 ///
 /// Most provider conversions map a block to either a text part or an image part; only the `OpenAI`
