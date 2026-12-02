@@ -94,7 +94,7 @@ fn spawn_rename_delete_replay_in_order() {
         })
         .unwrap();
     ledger
-        .append_rename("sub-1", &child.to_string_lossy(), "renamed")
+        .append_rename_by_child_path(&child.to_string_lossy(), "renamed")
         .unwrap();
     let edges = ledger.edges(false).unwrap();
     assert_eq!(edges.len(), 1);

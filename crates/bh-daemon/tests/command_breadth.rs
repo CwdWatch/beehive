@@ -462,5 +462,4 @@ fn unknown_type_keeps_the_ts_error_string() {
         error.to_string(),
         "Invalid daemon command: malformed kill command"
     );
-    assert!(!error.is_unknown_command());
 }

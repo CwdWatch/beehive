@@ -18,27 +18,6 @@ pub const SUPERVISOR_CONFIG_FILE_NAME: &str = "supervisor-config";
 pub type WorkerLifecycle = DaemonWorkerLifecycle;
 pub type WorkerDescriptor = DaemonWorkerDescriptor;
 
-/// Extract the durable create fields from a create command payload.
-pub fn durable_create_command(payload: &Value) -> DurableDaemonCreateCommand {
-    let mut rest = serde_json::Map::new();
-    if let Some(object) = payload.as_object() {
-        for (key, value) in object {
-            if key == "type" || key == "sessionPath" || key == "noSession" {
-                continue;
-            }
-            rest.insert(key.clone(), value.clone());
-        }
-    }
-    DurableDaemonCreateCommand {
-        session_path: payload
-            .get("sessionPath")
-            .and_then(Value::as_str)
-            .map(str::to_string),
-        no_session: payload.get("noSession").and_then(Value::as_bool),
-        rest,
-    }
-}
-
 /// The environment the supervisor spawns a worker with (spec §8's roster `launch_env`). One
 /// definition shared by the spawn path and the update roster, so the snapshot cannot drift.
 /// The session-lease owner id is stamped per worker: the lease must name its own session.
@@ -561,25 +540,6 @@ mod tests {
             ),
             "the loaded config matches the unsynced write and belongs to its socket"
         );
-    }
-
-    #[test]
-    fn durable_create_round_trips() {
-        let payload = json!({
-            "type": "create",
-            "sessionPath": "/a.jsonl",
-            "cwd": "/tmp",
-            "name": "faux",
-            "script": "/script.json",
-        });
-        let durable = durable_create_command(&payload);
-        assert_eq!(durable.session_path.as_deref(), Some("/a.jsonl"));
-        let rebuilt = create_command_payload(&durable);
-        assert_eq!(rebuilt["type"], "create");
-        assert_eq!(rebuilt["sessionPath"], "/a.jsonl");
-        assert_eq!(rebuilt["cwd"], "/tmp");
-        assert_eq!(rebuilt["name"], "faux");
-        assert_eq!(rebuilt["script"], "/script.json");
     }
 
     #[test]

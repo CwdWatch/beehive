@@ -420,23 +420,6 @@ impl RlmSpawnLedger {
         self.append_record(&record)
     }
 
-    /// Record a rename for a known child edge.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the rename record cannot be appended.
-    pub fn append_rename(&self, child_id: &str, child: &str, name: &str) -> Result<()> {
-        let child_path = canonical_session_path(Path::new(child));
-        self.append_record(&json!({
-            "v": 1,
-            "op": "rename",
-            "at": now_iso(),
-            "childId": child_id,
-            "child": child_path.to_string_lossy(),
-            "name": name,
-        }))
-    }
-
     /// Rename by child session path alone (an offline rename knows no
     /// childId): one rename record for every live edge at that path.
     ///

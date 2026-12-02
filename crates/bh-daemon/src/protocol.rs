@@ -196,13 +196,6 @@ pub enum EnvelopeParseError {
     Invalid(String),
 }
 
-impl EnvelopeParseError {
-    #[must_use]
-    pub fn is_unknown_command(&self) -> bool {
-        matches!(self, EnvelopeParseError::UnknownCommand(_))
-    }
-}
-
 /// Parse one JSONL command line into an envelope. Non-envelope lines are
 /// treated as bare commands (TS backward compat). Unknown command types are
 /// preserved as an error so callers can reply with the exact TS wire error.

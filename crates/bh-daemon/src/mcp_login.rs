@@ -28,14 +28,6 @@ impl WorkerMcpLoginUi {
             auth_url_file: std::env::var_os(AUTH_URL_FILE_ENV).map(PathBuf::from),
         }
     }
-
-    /// An explicit URL record path (tests).
-    #[must_use]
-    pub fn with_auth_url_file(path: Option<PathBuf>) -> Self {
-        WorkerMcpLoginUi {
-            auth_url_file: path,
-        }
-    }
 }
 
 impl McpLoginUi for WorkerMcpLoginUi {
@@ -424,7 +416,9 @@ mod tests {
     /// fallback prompt refuses (the callback is the only completion path).
     #[tokio::test]
     async fn worker_ui_has_no_paste_surface() {
-        let ui = WorkerMcpLoginUi::with_auth_url_file(None);
+        let ui = WorkerMcpLoginUi {
+            auth_url_file: None,
+        };
         assert!(ui.on_manual_code_input().is_none());
         let error = ui
             .on_prompt("Paste the code:", "http://localhost")
