@@ -141,36 +141,12 @@ fn hmac_sha256(key: &[u8], data: &[u8]) -> Vec<u8> {
 /// UTC timestamp in `SigV4` formats: `x-amz-date` (20250101T000000Z) and date stamp (20250101).
 /// Uses std time to avoid a chrono dependency.
 fn utc_parts(seconds: u64) -> (String, String) {
-    let (year, month, day, hour, minute, second) = civil_from_unix(seconds);
+    let (year, month, day, hour, minute, second) = bh_types::civil_time::civil_from_unix_secs(
+        i64::try_from(seconds).expect("Unix seconds fit i64"),
+    );
     (
         format!("{year:04}{month:02}{day:02}T{hour:02}{minute:02}{second:02}Z"),
         format!("{year:04}{month:02}{day:02}"),
-    )
-}
-
-/// Convert a Unix timestamp to civil UTC date-time (Howard Hinnant's algorithm).
-fn civil_from_unix(secs: u64) -> (i64, u32, u32, u32, u32, u32) {
-    // u64::MAX / 86_400 is ~2.1e14; the day count always fits i64.
-    let days = i64::try_from(secs / 86_400).expect("days since the epoch fit i64");
-    let secs_of_day = secs % 86_400;
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    // Howard Hinnant's algorithm: day 1..=31, month 1..=12 for any input day count.
-    let d = u32::try_from(doy - (153 * mp + 2) / 5 + 1).expect("day of month is 1..=31");
-    let m = u32::try_from(if mp < 10 { mp + 3 } else { mp - 9 }).expect("month is 1..=12");
-    let year = if m <= 2 { y + 1 } else { y };
-    (
-        year,
-        m,
-        d,
-        (secs_of_day / 3600) as u32,
-        ((secs_of_day % 3600) / 60) as u32,
-        (secs_of_day % 60) as u32,
     )
 }
 

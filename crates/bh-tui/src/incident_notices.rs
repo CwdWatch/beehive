@@ -102,26 +102,11 @@ pub fn format_incident_notice_time(time_ms: i64, now_ms: i64) -> String {
 fn notice_parts(ms: i64) -> (String, (i64, u32, u32)) {
     let days = ms.div_euclid(86_400_000);
     let secs_of_day = ms.rem_euclid(86_400_000) / 1_000;
-    let (year, month, day) = civil_from_days(days);
+    let (year, month, day) = bh_types::civil_time::civil_from_days(days);
     (
         format!("{:02}:{:02}", secs_of_day / 3_600, secs_of_day / 60 % 60),
         (year, month, day),
     )
-}
-
-/// `(year, month, day)` for days since 1970-01-01 (Howard Hinnant's `civil_from_days`).
-fn civil_from_days(days: i64) -> (i64, u32, u32) {
-    let z = days + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = if month <= 2 { y + 1 } else { y };
-    (year, month as u32, day as u32)
 }
 
 fn create_notice(

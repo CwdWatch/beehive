@@ -51,6 +51,8 @@ Platform contracts (`platform`): the cross-crate transport, process-identity, so
 No provider logic, no session logic, no UI. Beyond pure data helpers and the platform contracts, no behavior: a domain type that wants a method belongs in the owning crate.
 
 ## Public API
+`civil_time` holds the shared proleptic-Gregorian helpers (`days_from_civil`, `civil_from_days`, `civil_from_unix_secs`, `iso_from_unix_ms`).
+
 Everything in this crate is deliberately `pub` - it is the cross-crate contract. Unknown fields survive round-trips via catch-all maps so schema revisions stay compatible.
 
 ## Depends on

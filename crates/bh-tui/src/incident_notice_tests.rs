@@ -20,7 +20,7 @@ fn iso_ms(ms: i64) -> String {
     let days = ms.div_euclid(86_400_000);
     let secs_of_day = ms.rem_euclid(86_400_000) / 1_000;
     let millis = ms.rem_euclid(1_000);
-    let (year, month, day) = civil_from_days(days);
+    let (year, month, day) = bh_types::civil_time::civil_from_days(days);
     format!(
         "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}.{millis:03}Z",
         secs_of_day / 3_600,

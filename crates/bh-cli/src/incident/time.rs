@@ -1,7 +1,7 @@
 //! `--since`/`--until` time parsing and the timeline's UTC stamp.
 
 use super::IncidentUsageError;
-use crate::civil_date::{civil_from_days, days_from_civil};
+use bh_types::civil_time::{civil_from_days, days_from_civil};
 
 /// Milliseconds since the Unix epoch.
 pub(crate) type EpochMs = i64;
