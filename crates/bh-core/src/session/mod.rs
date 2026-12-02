@@ -4,7 +4,6 @@ pub mod discovery;
 pub mod manager;
 pub mod manager_ext;
 pub mod subagent_policy;
-pub mod tree;
 pub mod window;
 mod window_cache;
 

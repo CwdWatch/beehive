@@ -50,16 +50,6 @@ pub struct ConfiguredPackage {
     pub installed_path: Option<PathBuf>,
 }
 
-/// A package with an available update (startup notices).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PackageUpdate {
-    pub source: String,
-    pub display_name: String,
-    /// "npm" | "git"
-    pub kind: &'static str,
-    pub scope: UserOrProject,
-}
-
 /// Progress sink for install/remove/update operations.
 type ProgressCallback = Box<dyn Fn(&ProgressEvent) + Send>;
 

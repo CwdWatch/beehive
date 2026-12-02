@@ -269,41 +269,6 @@ impl AgentCronJobStore {
         Ok(updated)
     }
 
-    /// Record a skipped run: roll `nextRunAt`, stamp `lastSkippedAt`.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the state lock or write fails.
-    pub fn record_skip_result(&self, id: &str, now: u64) -> anyhow::Result<Option<AgentCronJob>> {
-        let now_iso = iso_from_millis(now);
-        let mut updated = None;
-        let jobs: Vec<AgentCronJob> = self
-            .read_jobs()
-            .into_iter()
-            .map(|mut job| {
-                if job.id != id {
-                    return job;
-                }
-                if job.status != JobStatus::Active {
-                    updated = Some(job.clone());
-                    return job;
-                }
-                job.next_run_at = next_run_at_for_schedule(&job.schedule, now)
-                    .ok()
-                    .flatten()
-                    .map(iso_from_millis);
-                job.last_skipped_at = Some(now_iso.clone());
-                job.updated_at.clone_from(&now_iso);
-                updated = Some(job.clone());
-                job
-            })
-            .collect();
-        if updated.is_some() {
-            self.write_jobs(&jobs)?;
-        }
-        Ok(updated)
-    }
-
     /// Push a job's next run later, never earlier (the scheduler's consecutive-failure backoff); an
     /// already-later `nextRunAt` wins.
     ///
@@ -583,8 +548,6 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(once_done.status, JobStatus::Completed);
-        store.record_skip_result(&job.id, now + 60_000).unwrap();
-        assert!(store.list().iter().any(|job| job.last_skipped_at.is_some()));
     }
 
     #[test]
