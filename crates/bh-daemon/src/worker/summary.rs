@@ -244,10 +244,7 @@ impl Worker {
 /// concurrent worker commands) lands inside the caller's own lock scope.
 /// The persist error is display-row policy shared by every caller: the
 /// row is advisory, so the failure is swallowed, never the caller's.
-pub(crate) fn persist_custom_row(
-    core: &mut std::sync::MutexGuard<'_, SessionCore>,
-    message: &Value,
-) {
+pub(crate) fn persist_custom_row(core: &mut SessionCore, message: &Value) {
     if let Some(store) = core.store.as_mut() {
         let _ = store.persist_entry(
             "custom_message",

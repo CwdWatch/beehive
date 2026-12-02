@@ -41,6 +41,7 @@ pub(crate) use queue::{
 
 mod create;
 mod turn;
+mod turn_events;
 
 use create::{active_session_id_of, worker_server_capabilities};
 // session_summary/SummaryInputs serve the in-crate test modules only, so allow the unused import.

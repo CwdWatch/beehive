@@ -1,13 +1,14 @@
 //! One agent turn: the runner that admits queued input, drives the
 //! engine, and settles the result.
 use super::summary::emit_action_update_raw;
+use super::turn_events::{ProviderRoute, TurnEventSink, TurnSettleState};
 use super::{
     checkpoint_queue_recovery, compact_action_label, emit_refinement_event_for_session,
     emit_refinement_row, emit_worker_event_with, gather_delivery_batch, json, oneshot,
-    persist_custom_row, session_snapshot, take_held_low_notice, AssistantSnapshot, EngineEvent,
-    EventPump, Lane, Notify, PromptRequest, QueueCheckpoint, QueuePriority, QueuedItem,
-    SessionActionSnapshot, SessionCore, SessionEngine, TurnSettle, Value, WorkerRecoveryJournal,
-    ABORTED_TURN_SETTLE_ERROR, INBOX_LOW_PIGGYBACK_QUEUE_KEY,
+    persist_custom_row, session_snapshot, take_held_low_notice, EngineEvent, EventPump, Lane,
+    Notify, PromptRequest, QueueCheckpoint, QueuePriority, QueuedItem, SessionActionSnapshot,
+    SessionCore, SessionEngine, TurnSettle, Value, WorkerRecoveryJournal,
+    INBOX_LOW_PIGGYBACK_QUEUE_KEY,
 };
 
 use std::sync::{Arc, Mutex};
@@ -439,9 +440,6 @@ impl TurnRunner {
         let engine = engine.clone();
         let core = Arc::clone(&self.core);
         let events = self.events.clone();
-        let turn_coalescer = Arc::clone(&coalescer);
-        let herdr = std::sync::Arc::clone(&self.herdr);
-        let agent_dir = crate::paths::agent_dir().unwrap_or_default();
         // Own engine clone, fenced on the session identity it serviced:
         // a branch move or replacement swaps the store mid-review.
         let review_engine = std::sync::Arc::clone(&engine);
@@ -465,618 +463,30 @@ impl TurnRunner {
             .iter_mut()
             .filter_map(|item| item.done.take())
             .collect();
-        let turn_outcome = Arc::new(std::sync::Mutex::new(None::<TurnSettle>));
-        let turn_outcome_slot = Arc::clone(&turn_outcome);
-        // Whether the last `agent_start` on the wire is still unclosed: the
-        // delivery's own opens it, an engine `agent_start` that passes the
-        // abort gate re-opens it, an engine `agent_end` that passes closes it.
-        let run_open = Arc::new(std::sync::atomic::AtomicBool::new(true));
-        let run_open_seen = Arc::clone(&run_open);
-        // The pane reporter's settle hold: a run that FAILED without the
-        // engine's `agent_end` (a provider error before any terminal
-        // assistant row) still parks its error here, so the settle's
-        // fallback report can block the pane with the message instead
-        // of a false idle.
-        let herdr_settle_error = Arc::new(std::sync::Mutex::new(None::<String>));
-        let herdr_settle_error_seen = Arc::clone(&herdr_settle_error);
-        // Whether the PANE REPORTER already received this run's end —
-        // set only where `run_ended` is actually called (a later run of the
-        // same turn re-opens it, so it is not the wire flag above).
-        let herdr_run_end = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let herdr_run_end_seen = Arc::clone(&herdr_run_end);
+        let shared = Arc::new(TurnSettleState::new());
         let batch_len = items.len();
-        // The accepted prefix must survive an engine panic after persistence.
-        let accepted_prefix = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let accepted_prefix_seen = Arc::clone(&accepted_prefix);
-        let provider_route_runtime = tokio::runtime::Handle::current();
-        let provider_route_link = std::sync::Arc::clone(&self.passivation.link);
-        let provider_route_core = Arc::clone(&core);
-        let provider_route_events = Arc::clone(&events);
-        let provider_route_source = self.active_session_id.clone();
+        let mut sink = TurnEventSink {
+            core: Arc::clone(&core),
+            events: Arc::clone(&events),
+            engine: Arc::clone(&engine),
+            herdr: Arc::clone(&self.herdr),
+            coalescer: Arc::clone(&coalescer),
+            shared: Arc::clone(&shared),
+            route: ProviderRoute {
+                runtime: tokio::runtime::Handle::current(),
+                link: Arc::clone(&self.passivation.link),
+                source: self.active_session_id.clone(),
+            },
+            agent_dir: crate::paths::agent_dir().unwrap_or_default(),
+            batch_len,
+            emitting_prefix_rows: false,
+            engine_turn_ended: false,
+            accepted_rows: 0,
+            active_running: false,
+            last_retry_error: None,
+            held_run_end: None,
+        };
         let turn = tokio::task::spawn_blocking(move || {
-            // The engine's own terminal `turn_end` frame keeps the
-            // trailing `Done` fallback silent.
-            let mut engine_turn_ended = false;
-            // The picked batch's accepted rows (primary, then one per
-            // batched item) that passed the abort gate and persisted.
-            let mut accepted_rows = 0usize;
-            let mut active_running = false;
-            // Restored next-turn rows are PREFIX rows: the "Starting" row
-            // drops at the accepted row. The flip closure reads the flag
-            // while the prefix loop writes it, hence the Cell.
-            let emitting_prefix_rows = std::cell::Cell::new(false);
-            // The outcome row names the last `auto_retry_start` error on
-            // success too: one row replaces TS's per-attempt error rows
-            // (operator ruling 2026-09-23).
-            let mut last_retry_error: Option<String> = None;
-            // A failed run's `agent_end` frame, held for the frame after it.
-            let mut held_run_end: Option<Value> = None;
-            let mut emit = |mut event: EngineEvent| -> bool {
-                if let EngineEvent::ProviderBlockRoute { target, diagnostic } = &event {
-                    let link = std::sync::Arc::clone(&provider_route_link);
-                    let core = Arc::clone(&provider_route_core);
-                    let events = Arc::clone(&provider_route_events);
-                    let source = provider_route_source.clone();
-                    let target = target.clone();
-                    let diagnostic = diagnostic.clone();
-                    provider_route_runtime.spawn(async move {
-                        route_provider_block(link, core, events, source, target, diagnostic).await;
-                    });
-                    return true;
-                }
-                // A cancelled turn stops consuming its own events, except the frames
-                // TS still broadcasts for an interrupted turn: aborted row/tool settle
-                // frames and the trailing `Done` (a dropped Done hung `prompt_and_wait`
-                // forever).
-                if matches!(event, EngineEvent::TurnEnd { .. }) {
-                    engine_turn_ended = true;
-                }
-                let aborted_row = matches!(
-                    &event,
-                    EngineEvent::AssistantMessage(message)
-                        | EngineEvent::AssistantUpdate { message: AssistantSnapshot::Wire(message), .. }
-                        | EngineEvent::TurnEnd { message, .. }
-                        if message.get("stopReason").and_then(Value::as_str) == Some("aborted")
-                ) || matches!(
-                    &event,
-                    EngineEvent::AssistantUpdate { message: AssistantSnapshot::Loop(message), .. }
-                        if matches!(
-                            &**message,
-                            bh_agent::types::AgentMessage::Standard(bh_agent::types::Message::Assistant(
-                                assistant,
-                            )) if assistant.stop_reason == bh_agent::types::StopReason::Aborted
-                        )
-                ) || matches!(
-                    &event,
-                    EngineEvent::AgentEnd { messages, .. }
-                        if messages.iter().any(|message| {
-                            message.get("stopReason").and_then(Value::as_str) == Some("aborted")
-                        })
-                ) || matches!(
-                    &event,
-                    EngineEvent::AutoRetryEnd { aborted: true, .. }
-                );
-                let abort_settle = matches!(
-                    &event,
-                    EngineEvent::ModelChange(_)
-                        | EngineEvent::ToolExecutionEnd { .. }
-                        | EngineEvent::ToolResultMessage(_)
-                        | EngineEvent::TurnEnd { .. }
-                        | EngineEvent::AgentEnd { .. }
-                        | EngineEvent::Done(_)
-                        | EngineEvent::DoneAborted
-                );
-                let mut core = core.lock().unwrap();
-                // The run's TRUE end — an `agent_end` with no queued work
-                // taking the next turn — keys both the note clear here and
-                // the pane's idle debounce below. An internal boundary that
-                // hands the next turn to queued work (the async bash
-                // completion that cut this run) keeps the note for the work
-                // continuing in the next delivery. Clear before the frame:
-                // its roster flush must not publish the stale note.
-                let agent_end = matches!(event, EngineEvent::AgentEnd { .. });
-                let more_queued =
-                    agent_end && (!core.steering.is_empty() || !core.follow_up.is_empty());
-                if agent_end && !more_queued {
-                    engine.clear_progress_note();
-                }
-                // The turn boundary releases RLM child prompt tasks waiting on
-                // it, also when the abort gate below swallows the frame.
-                if matches!(event, EngineEvent::Done(_) | EngineEvent::DoneAborted) {
-                    engine.on_turn_done();
-                }
-                // Durable model cleanup is independent of visual abort-row
-                // suppression and emits no client-facing frame. A compaction
-                // is already committed in the engine's in-memory session when
-                // its event arrives: dropping it would leave the durable file
-                // without a row the next compaction builds on.
-                if core.abort_requested
-                    && !matches!(
-                        &event,
-                        EngineEvent::ModelChange(_) | EngineEvent::Compaction { .. }
-                    )
-                    && (core.suppress_aborted_row || !(abort_settle || aborted_row))
-                {
-                    return false;
-                }
-                match &event {
-                    EngineEvent::AgentStart => {
-                        run_open_seen.store(true, std::sync::atomic::Ordering::SeqCst);
-                    }
-                    EngineEvent::AgentEnd { .. } => {
-                        run_open_seen.store(false, std::sync::atomic::Ordering::SeqCst);
-                    }
-                    _ => {}
-                }
-                // The pane reporter's engine boundaries (the TS
-                // `agent_start` / `agent_end` hooks and the auto-retry
-                // hold): a run start or a retry keeps the pane working,
-                // and the run's end settles it — an error end holds
-                // working through the retry grace first, a queued-work
-                // end debounces the idle. A run whose `agent_end` the
-                // abort gate swallowed above never reaches here, so the
-                // pane keeps its last state exactly like the TS detached
-                // run.
-                match &event {
-                    EngineEvent::AgentStart => {
-                        herdr.lock().unwrap().run_started();
-                        // A later run in the same turn (the retry, the
-                        // continuation) re-opens its own end: the settle
-                        // fallback keys on the flag, so a run start must
-                        // clear it or an end-swallowed abort of the
-                        // LATER run would skip the settle and strand the
-                        // pane working.
-                        herdr_run_end_seen.store(false, std::sync::atomic::Ordering::SeqCst);
-                    }
-                    EngineEvent::AgentEnd { messages, .. } => {
-                        herdr
-                            .lock()
-                            .unwrap()
-                            .run_ended(crate::herdr::error_hold_message(messages), more_queued);
-                        herdr_run_end_seen.store(true, std::sync::atomic::Ordering::SeqCst);
-                    }
-                    EngineEvent::AutoRetryStart { .. } => {
-                        herdr.lock().unwrap().retry_started();
-                        // The retry re-runs the turn body: its end (when
-                        // the abort gate lets it through) re-sets the
-                        // flag; clearing here lets a swallowed retry end
-                        // still settle at the turn's close.
-                        herdr_run_end_seen.store(false, std::sync::atomic::Ordering::SeqCst);
-                    }
-                    _ => {}
-                }
-                // The engine cuts its in-memory entries; its
-                // `firstKeptEntryId` never matches this store's file ids,
-                // so a verbatim copy retains nothing on the durable read.
-                // Re-pin the boundary to the durable cut (TS: one store,
-                // ids match by construction) before persist + broadcast.
-                if let EngineEvent::Compaction {
-                    ref mut entry,
-                    event: ref mut payload,
-                } = event
-                {
-                    if !entry.is_null() {
-                        let repin_started = std::time::Instant::now();
-                        let durable_entries = core
-                            .store
-                            .as_ref()
-                            .and_then(|store| store.branch().len().checked_sub(1))
-                            .unwrap_or(0);
-                        if let Some(id) = core.store.as_ref().and_then(|store| {
-                            store.durable_first_kept_entry_id(keep_recent_tokens(
-                                &core.cwd, &agent_dir,
-                            ))
-                        }) {
-                            entry["firstKeptEntryId"] = json!(id);
-                            if let Some(result) =
-                                payload.get_mut("result").and_then(Value::as_object_mut)
-                            {
-                                result.insert("firstKeptEntryId".to_string(), json!(id));
-                            }
-                        }
-                        bh_core::session_engine::compaction_trace::trace(
-                            "emit.compaction_repin",
-                            &serde_json::json!({
-                                "durableEntries": durable_entries,
-                                "micros": repin_started.elapsed().as_micros(),
-                            }),
-                        );
-                    }
-                }
-                match &event {
-                    EngineEvent::ModelChange(change) => {
-                        if let Some(Err(error)) = core.store.as_mut().map(|store| {
-                            store.persist_entry(
-                                "model_change",
-                                json!({
-                                    "provider": change.provider, "modelId": change.model_id,
-                                }),
-                            )
-                        }) {
-                            eprintln!("bh-daemon: model-change persistence failed: {error:#}");
-                            return false;
-                        }
-                    }
-                    // A `message` entry per row (TS's appendMessage path).
-                    EngineEvent::UserMessage(message)
-                    | EngineEvent::AssistantMessage(message)
-                    | EngineEvent::ToolResultMessage(message) => {
-                        if let Some(store) = core.store.as_mut() {
-                            let _ = store.persist_entry("message", json!({ "message": message }));
-                        }
-                    }
-                    // The in-flight tool-call set, updated under the same core lock
-                    // the frames sequence under: the roster feed never reads a
-                    // half-applied transition. The session's tool counter bumps
-                    // with the same set, so the summary a roster push composes
-                    // from this event already carries it.
-                    EngineEvent::ToolExecutionStart { tool_call_id, .. } => {
-                        core.running_tool_calls.insert(tool_call_id.clone());
-                        core.tool_use_count += 1;
-                    }
-                    EngineEvent::ToolExecutionEnd { tool_call_id, .. } => {
-                        core.running_tool_calls.remove(tool_call_id);
-                    }
-                    EngineEvent::CustomMessage(message) => {
-                        persist_custom_row(&mut core, message);
-                    }
-                    EngineEvent::Compaction { entry, .. } => {
-                        // A skipped compaction carries a null entry: publish
-                        // it without resetting the working-runtime epoch.
-                        if !entry.is_null() {
-                            let epoch = if let Some(store) = core.store.as_mut() {
-                                let persist_started = std::time::Instant::now();
-                                let persisted = store.persist_entry("compaction", entry.clone());
-                                bh_core::session_engine::compaction_trace::trace(
-                                    "emit.compaction_persist",
-                                    &serde_json::json!({
-                                        "micros": persist_started.elapsed().as_micros(),
-                                    }),
-                                );
-                                match persisted {
-                                    Ok(id) => Some(id),
-                                    Err(error) => {
-                                        eprintln!(
-                                            "bh-daemon: automatic compaction persistence failed: {error:#}"
-                                        );
-                                        None
-                                    }
-                                }
-                            } else {
-                                None
-                            };
-                            core.reset_compaction_clock(epoch);
-                        }
-                    }
-                    // The durable mirror of a goal-state change: each row is the new state.
-                    EngineEvent::GoalUpdate { goal } => {
-                        core.persist_goal_state(&goal);
-                    }
-                    _ => {}
-                }
-                // The `committing`/`running` transitions ride the events that mark the moments.
-                let mut action_frame: Option<SessionActionSnapshot> = None;
-                if !emitting_prefix_rows.get()
-                    && accepted_rows < batch_len
-                    && matches!(
-                        event,
-                        EngineEvent::UserMessage(_) | EngineEvent::CustomMessage(_)
-                    )
-                {
-                    accepted_rows += 1;
-                    accepted_prefix_seen.store(accepted_rows, std::sync::atomic::Ordering::SeqCst);
-                    if accepted_rows == 1 {
-                        if let Some(active) = core.active_action.as_mut() {
-                            active.phase = "committing".to_string();
-                        }
-                        action_frame = Some(session_snapshot(&core));
-                    }
-                } else if !active_running
-                    && matches!(
-                        event,
-                        EngineEvent::AssistantUpdate { .. } | EngineEvent::AssistantMessage(_)
-                    )
-                {
-                    active_running = true;
-                    if let Some(active) = core.active_action.as_mut() {
-                        active.phase = "running".to_string();
-                    }
-                    action_frame = Some(session_snapshot(&core));
-                }
-                let done_result = match &event {
-                    EngineEvent::Done(result) => {
-                        if result.is_ok() {
-                            core.turn_completed = true;
-                        }
-                        bh_core::session_engine::compaction_trace::trace(
-                            "turn.done_emitted",
-                            &serde_json::json!({
-                                "ok": matches!(result, Ok(())),
-                            }),
-                        );
-                        Some(match result {
-                            Ok(()) => TurnSettle::Completed,
-                            Err(error) => TurnSettle::Failed(error.clone()),
-                        })
-                    }
-                    // The aborted settle carries its classification
-                    // structurally, not through the error text.
-                    EngineEvent::DoneAborted => Some(TurnSettle::Aborted),
-                    _ => None,
-                };
-                // The retry loop decides only after a failed run ended, so
-                // that run's `agent_end` goes out after the next event's
-                // frames (or at the join): a client sees the pending retry
-                // (`auto_retry_start`) before the end of the attempt it
-                // retries.
-                let failed_run_end = matches!(
-                    &event,
-                    EngineEvent::AgentEnd { messages, aborted: false }
-                        if crate::herdr::error_hold_message(messages).is_some()
-                );
-                // One event may map to several wire frames (a custom row
-                // is a message_start + message_end pair).
-                let mut frames: Vec<Value> = match event {
-                    EngineEvent::UserMessage(message) => {
-                        vec![
-                            json!({ "type": "message_start", "message": message }),
-                            json!({ "type": "message_end", "message": message }),
-                        ]
-                    }
-                    EngineEvent::AssistantUpdate {
-                        message,
-                        stream_event,
-                    } => {
-                        let stream_kind = stream_event
-                            .as_ref()
-                            .and_then(|event| event.get("type"))
-                            .and_then(Value::as_str);
-                        let starts_message = stream_kind == Some("start");
-                        // A block-end event settles the parked delta run, so it travels
-                        // direct (flushing the parked update first, in order).
-                        let settles_run = matches!(
-                            stream_kind,
-                            Some("text_end" | "thinking_end" | "toolcall_end")
-                        );
-                        if !starts_message && !settles_run {
-                            // Streaming updates park in the coalescer; `park_update` only
-                            // returns false after the turn joined, which cannot race this closure.
-                            if let Some(value) = message.clone().into_wire() {
-                                let mut event = json!({
-                                    "type": "message_update",
-                                    "message": value,
-                                });
-                                if let Some(stream_event) = &stream_event {
-                                    event["assistantMessageEvent"] = stream_event.clone();
-                                }
-                                append_event_log(&[event]);
-                            }
-                            let sequence = core.next_event_sequence();
-                            let delta = stream_event
-                                .as_ref()
-                                .and_then(|event| event.get("delta"))
-                                .and_then(Value::as_str)
-                                .unwrap_or_default();
-                            if !turn_coalescer.park_update(
-                                message,
-                                stream_kind.unwrap_or_default(),
-                                delta,
-                                sequence,
-                            ) {
-                                return false;
-                            }
-                            Vec::new()
-                        } else {
-                            match message.into_wire() {
-                                Some(value) => {
-                                    let mut event = json!({
-                                        "type": if starts_message { "message_start" } else { "message_update" },
-                                        "message": value,
-                                    });
-                                    if let Some(stream_event) = stream_event {
-                                        event["assistantMessageEvent"] = stream_event;
-                                    }
-                                    vec![event]
-                                }
-                                // Unreachable for streamed partials; a
-                                // failed conversion frames nothing.
-                                None => Vec::new(),
-                            }
-                        }
-                    }
-                    EngineEvent::AssistantMessage(message) => {
-                        vec![json!({ "type": "message_end", "message": message })]
-                    }
-                    EngineEvent::ToolExecutionStart {
-                        tool_call_id,
-                        tool_name,
-                        args,
-                    } => vec![json!({
-                        "type": "tool_execution_start",
-                        "toolCallId": tool_call_id,
-                        "toolName": tool_name,
-                        "args": args,
-                    })],
-                    EngineEvent::ToolExecutionUpdate {
-                        tool_call_id,
-                        partial_result,
-                    } => vec![json!({
-                        "type": "tool_execution_update",
-                        "toolCallId": tool_call_id,
-                        "partialResult": partial_result,
-                    })],
-                    EngineEvent::ToolExecutionEnd {
-                        tool_call_id,
-                        result,
-                        is_error,
-                    } => vec![json!({
-                        "type": "tool_execution_end",
-                        "toolCallId": tool_call_id,
-                        "result": result,
-                        "isError": is_error,
-                    })],
-                    EngineEvent::ToolResultMessage(message)
-                    | EngineEvent::CustomMessage(message) => vec![
-                        json!({ "type": "message_start", "message": message }),
-                        json!({ "type": "message_end", "message": message }),
-                    ],
-                    EngineEvent::CompactionStart { event }
-                    | EngineEvent::Compaction { event, .. } => vec![event],
-                    EngineEvent::GoalUpdate { goal } => vec![json!({
-                        "type": "goal_update",
-                        "goal": goal,
-                    })],
-                    EngineEvent::RefineComplete { result } => vec![json!({
-                        "type": "refine_complete",
-                        "result": result,
-                    })],
-                    EngineEvent::RefineFailed { error } => vec![json!({
-                        "type": "refine_failed",
-                        "error": error,
-                    })],
-                    // The loop's run-boundary frames (TS `agent_start`/
-                    // `agent_end`): the run's whole message set rides
-                    // `agent_end` (one frame per agent run — retried and
-                    // continued runs included); the rows themselves
-                    // already went out through their own events, so no
-                    // persist here. A run ending under an abort carries the
-                    // marker: between steps and tools the abort keeps the
-                    // original `toolUse` turn_end, so the marker is the one
-                    // wire fact that separates the aborted settle from a
-                    // normal one.
-                    EngineEvent::AgentStart => vec![json!({ "type": "agent_start" })],
-                    EngineEvent::AgentEnd { messages, aborted } => {
-                        let mut frame = json!({
-                            "type": "agent_end",
-                            "messages": messages,
-                        });
-                        if aborted {
-                            frame["aborted"] = json!(true);
-                        }
-                        vec![frame]
-                    }
-                    // Turn-boundary frames: the terminal message and tool
-                    // results ride `turn_end`; no persist here.
-                    EngineEvent::TurnStart => vec![json!({ "type": "turn_start" })],
-                    EngineEvent::TurnEnd {
-                        message,
-                        tool_results,
-                    } => vec![json!({
-                        "type": "turn_end",
-                        "message": message,
-                        "toolResults": tool_results,
-                    })],
-                    // The fallback terminal frame, silent once the
-                    // engine's own frame covered the run.
-                    EngineEvent::Done(Ok(())) if !engine_turn_ended => {
-                        vec![json!({ "type": "turn_end" })]
-                    }
-                    EngineEvent::Done(Err(error)) if !engine_turn_ended => {
-                        herdr_settle_error_seen
-                            .lock()
-                            .unwrap()
-                            .replace(error.clone());
-                        vec![json!({ "type": "turn_end", "error": error })]
-                    }
-                    EngineEvent::DoneAborted if !engine_turn_ended => vec![json!({
-                        "type": "turn_end",
-                        "error": ABORTED_TURN_SETTLE_ERROR,
-                        "aborted": true,
-                    })],
-                    EngineEvent::ModelChange(_)
-                    | EngineEvent::ProviderBlockRoute { .. }
-                    | EngineEvent::Done(Ok(()) | Err(_))
-                    | EngineEvent::DoneAborted => Vec::new(),
-                    EngineEvent::AutoRetryStart {
-                        attempt,
-                        max_attempts,
-                        delay_ms,
-                        error_message,
-                        reason,
-                    } => {
-                        last_retry_error = Some(error_message.clone());
-                        let event = auto_retry_start_event(
-                            attempt,
-                            max_attempts,
-                            delay_ms,
-                            &error_message,
-                            reason,
-                        );
-                        vec![event]
-                    }
-                    EngineEvent::AutoRetryEnd {
-                        aborted,
-                        success,
-                        attempt,
-                        final_error,
-                        restored_model,
-                    } => {
-                        let event = auto_retry_end_event(
-                            aborted,
-                            success,
-                            attempt,
-                            final_error.as_deref(),
-                            restored_model,
-                        );
-                        // The episode's ONE durable outcome row (operator ruling
-                        // 2026-09-23), instead of one error row per failed attempt.
-                        let error = final_error
-                            .or_else(|| last_retry_error.take())
-                            .unwrap_or_else(|| "Unknown error".to_string());
-                        last_retry_error = None;
-                        let outcome = bh_core::session_engine::messages::
-                            create_provider_retry_outcome_message(success, attempt, &error);
-                        let outcome = crate::session_commands::custom_message_value(&outcome);
-                        if outcome.is_object() {
-                            persist_custom_row(&mut core, &outcome);
-                        }
-                        vec![
-                            event,
-                            json!({ "type": "message_start", "message": outcome }),
-                            json!({ "type": "message_end", "message": outcome }),
-                        ]
-                    }
-                };
-                // The phase flip's queue-update frame rides the same batch,
-                // after the row frames it follows; an unchanged projection
-                // stays silent.
-                if let Some(snapshot) = action_frame {
-                    if core.last_action_snapshot.as_ref() != Some(&snapshot) {
-                        core.last_action_snapshot = Some(snapshot.clone());
-                        frames.push(json!({
-                            "type": "session_action_update",
-                            "actions": snapshot,
-                        }));
-                    }
-                }
-                if !frames.is_empty() {
-                    frames.extend(held_run_end.take());
-                }
-                if failed_run_end {
-                    held_run_end = frames
-                        .iter()
-                        .position(|frame| frame["type"] == "agent_end")
-                        .map(|index| frames.remove(index));
-                }
-                append_event_log(&frames);
-                let mut direct_payloads: Vec<Vec<u8>> = Vec::new();
-                for event_json in frames {
-                    direct_payloads.push(core.session_event_payload(event_json));
-                }
-                // Direct frames go out while their sequence still owns the
-                // store lock, so another row cannot overtake them.
-                // Flush the parked update first; pure updates stay parked.
-                if !direct_payloads.is_empty() {
-                    turn_coalescer.send_direct(&direct_payloads, &events);
-                }
-                drop(core);
-                // The waiting response must observe the frames'
-                // sequences and resolves only after the idle flip.
-                if let Some(result) = done_result {
-                    *turn_outcome_slot.lock().unwrap() = Some(result);
-                }
-                true
-            };
             let aborted_probe = {
                 let core = Arc::clone(&core);
                 // `abort_retry` stops an in-flight retry without
@@ -1090,13 +500,13 @@ impl TurnRunner {
                 let mut core = core.lock().unwrap();
                 std::mem::take(&mut core.pending_next_turn)
             };
-            emitting_prefix_rows.set(!parked.is_empty());
+            sink.emitting_prefix_rows = !parked.is_empty();
             for row in parked {
-                if !emit(EngineEvent::CustomMessage(row)) {
+                if !sink.emit(EngineEvent::CustomMessage(row)) {
                     break;
                 }
             }
-            emitting_prefix_rows.set(false);
+            sink.emitting_prefix_rows = false;
             // Sample the worker-owned leaf in memory before accepted rows
             // persist. The engine stays lazy and the accepted event stays first.
             let (file_backed, prompt_context_leaf) = {
@@ -1114,11 +524,15 @@ impl TurnRunner {
             if file_backed {
                 engine.set_prompt_context_boundary(prompt_context_leaf);
             }
-            engine.run_prompt(prompt_index, request, &aborted_probe, &mut emit);
-            held_run_end
+            engine.run_prompt(prompt_index, request, &aborted_probe, &mut |event| {
+                sink.emit(event)
+            });
+            sink.held_run_end
         });
         let held_run_end = turn.await.ok().flatten();
-        let accepted_rows = accepted_prefix.load(std::sync::atomic::Ordering::SeqCst);
+        let accepted_rows = shared
+            .accepted_prefix
+            .load(std::sync::atomic::Ordering::SeqCst);
         // The emit path is joined: a stale parked partial must not
         // surface after the settle events.
         coalescer.close();
@@ -1171,7 +585,7 @@ impl TurnRunner {
         // run of the same delivery. The engine's per-run frames (one per
         // agent run — the TS `agent_end` `messages` payload) are the real
         // frames.
-        if run_open.load(std::sync::atomic::Ordering::SeqCst) {
+        if shared.run_open.load(std::sync::atomic::Ordering::SeqCst) {
             self.emit_turn_event(json!({ "type": "agent_end" }));
         }
         {
@@ -1190,8 +604,11 @@ impl TurnRunner {
             // `core.busy` flipped to false above; queued lanes still
             // holding items keep the settle debounced so the next pickup
             // cancels the idle flip.
-            let error_hold = herdr_settle_error.lock().unwrap().take();
-            if !herdr_run_end.load(std::sync::atomic::Ordering::SeqCst) {
+            let error_hold = shared.herdr_settle_error.lock().unwrap().take();
+            if !shared
+                .herdr_run_end
+                .load(std::sync::atomic::Ordering::SeqCst)
+            {
                 self.herdr
                     .lock()
                     .unwrap()
@@ -1227,7 +644,7 @@ impl TurnRunner {
         }
         // The turn is fully unwound: the waiting prompt now resolves, so
         // a client's next request always observes the idle session.
-        let settled_outcome = turn_outcome.lock().unwrap().take();
+        let settled_outcome = shared.turn_outcome.lock().unwrap().take();
         if let Some(result) = settled_outcome {
             for done in items_done {
                 let _ = done.send(result.clone());
@@ -1300,87 +717,7 @@ impl TurnRunner {
     }
 }
 
-/// The `auto_retry_start` wire frame; a failover retry names its backup model.
-fn auto_retry_start_event(
-    attempt: u32,
-    max_attempts: u32,
-    delay_ms: u64,
-    error_message: &str,
-    reason: bh_core::session_engine::auto_retry::RetryStartReason,
-) -> Value {
-    let mut event = json!({
-        "type": "auto_retry_start",
-        "attempt": attempt,
-        "maxAttempts": max_attempts,
-        "delayMs": delay_ms,
-        "errorMessage": error_message,
-    });
-    match reason {
-        bh_core::session_engine::auto_retry::RetryStartReason::Quick => {}
-        bh_core::session_engine::auto_retry::RetryStartReason::Backup { backup_model } => {
-            event["reason"] = json!("backup");
-            event["backupModel"] = json!(backup_model);
-        }
-    }
-    event
-}
-
-/// The `auto_retry_end` wire frame; optional fields appear only when set.
-fn auto_retry_end_event(
-    aborted: bool,
-    success: bool,
-    attempt: u32,
-    final_error: Option<&str>,
-    restored_model: Option<String>,
-) -> Value {
-    let mut event = json!({
-        "type": "auto_retry_end",
-        "success": success,
-        "attempt": attempt,
-    });
-    if aborted {
-        event["aborted"] = json!(true);
-    }
-    if let Some(final_error) = final_error {
-        event["finalError"] = json!(final_error);
-    }
-    if let Some(restored_model) = restored_model {
-        event["restoredModel"] = json!(restored_model);
-    }
-    event
-}
-
-/// Verification seam: append the emitted session events to the file named by
-/// `PA_DAEMON_EVENT_LOG`, for harness debugging.
-fn append_event_log(frames: &[Value]) {
-    use std::io::Write;
-    let Some(path) = std::env::var_os("PA_DAEMON_EVENT_LOG") else {
-        return;
-    };
-    if let Ok(mut file) = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)
-    {
-        for frame in frames {
-            let _ = writeln!(file, "{frame}");
-        }
-    }
-}
-
-/// The compaction cut budget the engine ran with: the durable boundary
-/// re-cut in the turn callback must pin the same cut.
-fn keep_recent_tokens(cwd: &str, agent_dir: &std::path::Path) -> u64 {
-    bh_core::settings::SettingsManager::create(cwd, agent_dir)
-        .settings()
-        .compaction
-        .clone()
-        .unwrap_or_default()
-        .keep_recent_tokens
-        .unwrap_or(bh_core::session_engine::compaction::DEFAULT_KEEP_RECENT_TOKENS)
-}
-
-async fn route_provider_block(
+pub(super) async fn route_provider_block(
     link: std::sync::Arc<crate::supervisor_link::SupervisorLink>,
     core: Arc<Mutex<SessionCore>>,
     events: Arc<EventPump>,
