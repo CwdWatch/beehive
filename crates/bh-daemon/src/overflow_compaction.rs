@@ -132,21 +132,21 @@ impl AgentSessionEngine {
         engine.session.drop_failed_goal_continuation().await;
     }
 
-    /// The shared Case-1 body. Guard order is the TS one: the message may
-    /// not predate the latest compaction, compaction must be enabled (or a
-    /// pending model request covers it), the message must come from the
-    /// session's current model, and it must be a context overflow.
-    fn overflow_recovery_attempt(
+    /// The overflow arm's guards and its one-attempt state machine. `Ok` is
+    /// the session model to compact with; `Err` is the arm's answer when the
+    /// message is not a recoverable overflow (or the attempt was already
+    /// spent).
+    fn overflow_guards(
         &self,
         assistant: &bh_agent::types::AssistantMessage,
         emit: &mut dyn FnMut(EngineEvent) -> bool,
-    ) -> OverflowAttempt {
+    ) -> Result<bh_types::ai::Model, OverflowAttempt> {
         // TS runs the check and the summarizer on `this.model` — the
         // session's live model. The Rust equivalent is the provider target
         // the turn stream reads; a fresh startup-chain resolution can land
         // the summarizer on a provider the session never used (R8).
         let Ok(model) = self.session_model() else {
-            return OverflowAttempt::None;
+            return Err(OverflowAttempt::None);
         };
         // TS's overflow check reads `_runModel()` — the routed image model
         // while a routed turn is armed — so the routed turn's overflow
@@ -158,10 +158,10 @@ impl AgentSessionEngine {
         // switch must not compact for the old model's overflow (TS
         // `sameModel`).
         if assistant.provider != run_model.provider || assistant.model != run_model.id {
-            return OverflowAttempt::None;
+            return Err(OverflowAttempt::None);
         }
         let Some(wire) = json_round_trip::<_, bh_types::ai::AssistantMessage>(assistant) else {
-            return OverflowAttempt::None;
+            return Err(OverflowAttempt::None);
         };
         // Skip the check when the message predates the latest compaction
         // boundary (TS `assistantIsFromBeforeCompaction`): a stale
@@ -176,7 +176,7 @@ impl AgentSessionEngine {
                     .is_some_and(|timestamp| wire.timestamp <= timestamp)
             })
         {
-            return OverflowAttempt::None;
+            return Err(OverflowAttempt::None);
         }
         // Enablement: the compaction settings gate, or a pending model
         // request (the run below consumes it and honors its instructions).
@@ -194,10 +194,10 @@ impl AgentSessionEngine {
             .as_deref()
             .is_some_and(|engine| engine.session.auto_compaction_enabled());
         if !enabled && !pending_scheduled {
-            return OverflowAttempt::None;
+            return Err(OverflowAttempt::None);
         }
         if !bh_ai::is_context_overflow(&wire, Some(run_model.context_window)) {
-            return OverflowAttempt::None;
+            return Err(OverflowAttempt::None);
         }
         // One recovery attempt per overflow.
         {
@@ -220,13 +220,95 @@ impl AgentSessionEngine {
                         None,
                         emit,
                     ) {
-                        return OverflowAttempt::Cancelled;
+                        return Err(OverflowAttempt::Cancelled);
                     }
-                    return OverflowAttempt::Finished;
+                    return Err(OverflowAttempt::Finished);
                 }
-                OverflowRecovery::Reported => return OverflowAttempt::None,
+                OverflowRecovery::Reported => return Err(OverflowAttempt::None),
             }
         }
+        Ok(model)
+    }
+
+    /// The compaction ran: telemetry, the kernel notice and the settled end,
+    /// then the retry re-issues the turn on the compacted context.
+    fn finish_overflow_compaction(
+        &self,
+        run: &bh_core::session_engine::compact_session::CompactRun,
+        custom_instructions: Option<&str>,
+        emit: &mut dyn FnMut(EngineEvent) -> bool,
+    ) -> OverflowAttempt {
+        // Adoption telemetry: every completed compaction counts into
+        // the active run.
+        {
+            let guard = self.session.blocking_lock();
+            if let Some(telemetry) = guard
+                .as_deref()
+                .and_then(|engine| engine.telemetry.as_ref())
+            {
+                telemetry.note_compaction(Some(run.duration_ms));
+            }
+        }
+        // The post-compaction kernel notice goes out before the
+        // settled end: its `message_start`/`message_end` pair
+        // precedes `compaction_end`.
+        if let Some(message) = &run.ipython_state {
+            if !emit(EngineEvent::CustomMessage(
+                crate::session_commands::custom_message_value(message),
+            )) {
+                return OverflowAttempt::Cancelled;
+            }
+        }
+        // The compaction arms the compact-trigger review; the
+        // retried turn's settled boundary services it.
+        self.mark_compact_auto_refine_pending();
+        // The wire result is the `CompactionResult` shape; the
+        // end event carries `willRetry: true` (the turn re-issues).
+        let result = crate::compaction::compaction_result_value(&run.result, &run.entry);
+        let entry = serde_json::to_value(&run.entry).unwrap_or(Value::Null);
+        let event = crate::compaction::compaction_end_success(
+            "overflow",
+            &result,
+            true,
+            custom_instructions,
+        );
+        if !emit(EngineEvent::Compaction { entry, event }) {
+            return OverflowAttempt::Cancelled;
+        }
+        bh_core::session_engine::compaction_trace::trace(
+            "auto.overflow_end_emitted",
+            &serde_json::Value::Null,
+        );
+        // The compaction rebuild re-adds the error turn from the
+        // kept tail: drop it again so the retried request is free
+        // of it (TS will-retry branch).
+        {
+            let guard = self.session.blocking_lock();
+            if let Some(engine) = guard.as_deref() {
+                self.runtime.block_on(async {
+                    engine
+                        .session
+                        .drop_trailing_assistant(TrailingAssistantFilter::ErrorOnly)
+                        .await;
+                });
+            }
+        }
+        OverflowAttempt::Retry
+    }
+
+    /// The shared Case-1 body. Guard order is the TS one: the message may
+    /// not predate the latest compaction, compaction must be enabled (or a
+    /// pending model request covers it), the message must come from the
+    /// session's current model, and it must be a context overflow.
+    fn overflow_recovery_attempt(
+        &self,
+        assistant: &bh_agent::types::AssistantMessage,
+        emit: &mut dyn FnMut(EngineEvent) -> bool,
+    ) -> OverflowAttempt {
+        let model = match self.overflow_guards(assistant, emit) {
+            Ok(model) => model,
+            Err(attempt) => return attempt,
+        };
         // Remove the error turn from the loop context first (TS: it stays in
         // the session history, but the retry must not re-send it).
         {
@@ -300,62 +382,7 @@ impl AgentSessionEngine {
         };
         match outcome {
             Ok(Ok(CompactOutcome::Ran(run))) => {
-                // Adoption telemetry: every completed compaction counts into
-                // the active run.
-                {
-                    let guard = self.session.blocking_lock();
-                    if let Some(telemetry) = guard
-                        .as_deref()
-                        .and_then(|engine| engine.telemetry.as_ref())
-                    {
-                        telemetry.note_compaction(Some(run.duration_ms));
-                    }
-                }
-                // The post-compaction kernel notice goes out before the
-                // settled end: its `message_start`/`message_end` pair
-                // precedes `compaction_end`.
-                if let Some(message) = &run.ipython_state {
-                    if !emit(EngineEvent::CustomMessage(
-                        crate::session_commands::custom_message_value(message),
-                    )) {
-                        return OverflowAttempt::Cancelled;
-                    }
-                }
-                // The compaction arms the compact-trigger review; the
-                // retried turn's settled boundary services it.
-                self.mark_compact_auto_refine_pending();
-                // The wire result is the `CompactionResult` shape; the
-                // end event carries `willRetry: true` (the turn re-issues).
-                let result = crate::compaction::compaction_result_value(&run.result, &run.entry);
-                let entry = serde_json::to_value(&run.entry).unwrap_or(Value::Null);
-                let event = crate::compaction::compaction_end_success(
-                    "overflow",
-                    &result,
-                    true,
-                    custom_instructions.as_deref(),
-                );
-                if !emit(EngineEvent::Compaction { entry, event }) {
-                    return OverflowAttempt::Cancelled;
-                }
-                bh_core::session_engine::compaction_trace::trace(
-                    "auto.overflow_end_emitted",
-                    &serde_json::Value::Null,
-                );
-                // The compaction rebuild re-adds the error turn from the
-                // kept tail: drop it again so the retried request is free
-                // of it (TS will-retry branch).
-                {
-                    let guard = self.session.blocking_lock();
-                    if let Some(engine) = guard.as_deref() {
-                        self.runtime.block_on(async {
-                            engine
-                                .session
-                                .drop_trailing_assistant(TrailingAssistantFilter::ErrorOnly)
-                                .await;
-                        });
-                    }
-                }
-                OverflowAttempt::Retry
+                self.finish_overflow_compaction(&run, custom_instructions.as_deref(), emit)
             }
             // A skipped overflow recovery does not re-issue (TS excludes
             // overflow from `resumeAfterFailure`).
