@@ -786,6 +786,8 @@ mod tests {
         let agent_dir = dir.path().join("agent");
         std::fs::create_dir_all(&agent_dir).unwrap();
         std::fs::write(agent_dir.join("settings.json"), settings.to_string()).unwrap();
+        crate::test_support::install_default_plugin(dir.path(), "auto_compaction");
+        crate::test_support::install_default_plugin(dir.path(), "auto_compaction");
         let parsed = bh_ai::faux::script::parse_faux_script(&script).unwrap();
         let registration =
             bh_ai::faux::register_faux_provider(bh_ai::faux::RegisterFauxProviderOptions {
@@ -1348,6 +1350,8 @@ mod tests {
         let agent_dir = dir.path().join("agent");
         std::fs::create_dir_all(&agent_dir).unwrap();
         std::fs::write(agent_dir.join("settings.json"), settings.to_string()).unwrap();
+        crate::test_support::install_default_plugin(dir.path(), "auto_compaction");
+        crate::test_support::install_default_plugin(dir.path(), "auto_compaction");
         let parsed = bh_ai::faux::script::parse_faux_script(&script).unwrap();
         let registration =
             bh_ai::faux::register_faux_provider(bh_ai::faux::RegisterFauxProviderOptions {

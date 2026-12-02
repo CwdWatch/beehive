@@ -58,6 +58,8 @@ pub(crate) mod print_goal;
 pub(crate) mod print_rlm;
 pub mod print_runtime;
 pub(crate) mod print_session_command;
+#[cfg(test)]
+pub(crate) mod test_support;
 pub mod util_time;
 pub use print_runtime::PrintRuntime;
 

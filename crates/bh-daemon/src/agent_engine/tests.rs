@@ -46,6 +46,7 @@ fn bare_engine(dir: &std::path::Path) -> AgentSessionEngine {
 
 /// A settings.json with an explicit compaction reserve (the f14 battery shape).
 pub(crate) fn write_compaction_settings(dir: &std::path::Path, reserve_tokens: u64) {
+    crate::test_support::install_default_plugin(dir, "auto_compaction");
     std::fs::create_dir_all(dir.join("agent")).unwrap();
     std::fs::write(
         dir.join("agent").join("settings.json"),

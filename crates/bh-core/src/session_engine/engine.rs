@@ -237,14 +237,10 @@ pub async fn create_session(mut config: SessionEngineConfig) -> anyhow::Result<S
     );
 
     let refinement_settings = settings.reopen();
-    let reminder_percent = Arc::new(std::sync::atomic::AtomicU8::new(
-        bh_types::compaction::DEFAULT_TOOL_OUTPUT_REMINDER_PERCENT,
-    ));
     let service_tier_preference = settings.get_default_service_tier();
     // Captured before `settings` moves into the resource loader: the
     // compaction budget and the auto-refine gates.
     let compaction_settings = settings.settings().compaction.clone().unwrap_or_default();
-    let reminder_window_cap = Arc::new(std::sync::atomic::AtomicU64::new(0));
     let auto_refine_gates =
         super::refine::AutoRefineGates::from_settings(settings.settings().auto_refine.as_ref());
     // Request timing: the settings half of the flag is read once here
@@ -316,20 +312,17 @@ pub async fn create_session(mut config: SessionEngineConfig) -> anyhow::Result<S
     let model_context_window = model.context_window;
 
     let session_id = wiring.session.lock().await.get_session_id().to_string();
-    let policy = Arc::new(crate::plugins::PolicySource::new(
-        config.cwd.clone(),
-        crate::plugins::RouteSession {
-            active_id: String::new(),
-            session_id: session_id.clone(),
-            cwd: config.cwd.display().to_string(),
-            name: None,
-            depth: config.rlm_depth.unwrap_or(0),
-            is_subagent: config.rlm_depth.unwrap_or(0) > 0,
-        },
-        config
-            .model_info
-            .clone()
-            .or_else(|| super::provider_adapter::json_round_trip(&model)),
+    let plugin_session = crate::plugins::RouteSession {
+        active_id: String::new(),
+        session_id: session_id.clone(),
+        cwd: config.cwd.display().to_string(),
+        name: None,
+        depth: config.rlm_depth.unwrap_or(0),
+        is_subagent: config.rlm_depth.unwrap_or(0) > 0,
+    };
+    let plugins = Arc::new(crate::plugins::SessionPlugins::new(
+        crate::plugins::PluginHost::new(Some(&config.cwd)),
+        plugin_session,
     ));
     let mut handlers = wiring.handlers.clone();
     if let Some(extra) = config.extra_host_handlers.clone() {
@@ -734,12 +727,11 @@ pub async fn create_session(mut config: SessionEngineConfig) -> anyhow::Result<S
         }
         None => timing_stream_fn,
     };
-    let tool_output_accounting = super::tool_output_reminder::accounting();
+    let tool_output_accounting = super::tool_output_accounting::accounting();
     let tool_output_stats = Arc::clone(&tool_output_accounting.stats);
-    let agent_stream_fn = super::tool_output_reminder::remind_on_request(
+    let agent_stream_fn = super::model_request_hook::plugin_notes_on_request(
         agent_stream_fn,
-        Arc::clone(&reminder_percent),
-        Arc::clone(&reminder_window_cap),
+        Arc::clone(&plugins),
         Arc::clone(&tool_output_stats),
     );
     let agent = Agent::new(AgentOptions {
@@ -762,12 +754,7 @@ pub async fn create_session(mut config: SessionEngineConfig) -> anyhow::Result<S
         // else (the harness digest included) becomes a user turn.
         convert_to_llm: Some(super::request_timing::instrument_convert_to_llm(
             std::sync::Arc::clone(&request_timing_wiring),
-            super::refinement_gate::convert_to_llm(
-                refinement_settings.reopen(),
-                Arc::clone(&policy),
-                reminder_percent,
-                reminder_window_cap,
-            ),
+            super::refinement_gate::convert_to_llm(refinement_settings.reopen()),
         )),
         // The Rust engine wires no transform, so the instrumented seam
         // wraps a pass-through that marks the turn's dispatch moment.
@@ -855,8 +842,6 @@ pub async fn create_session(mut config: SessionEngineConfig) -> anyhow::Result<S
     // settings (TS `getCompactionSettings`): `/compact` matches the
     // `compact.*` turn-boundary tool's `keepRecentTokens`/`reserveTokens`.
     session.set_compaction_settings(crate::session_engine::compaction::CompactionSettings {
-        threshold_percent: crate::session_engine::compaction::DEFAULT_THRESHOLD_PERCENT,
-        threshold_tokens: None,
         enabled: true,
         reserve_tokens: compaction_settings
             .reserve_tokens
@@ -867,7 +852,7 @@ pub async fn create_session(mut config: SessionEngineConfig) -> anyhow::Result<S
     });
     // Summarizer passes resolve their model through the `auxiliaryModel` setting
     // with the session model as fallback, so one-off prompts stay off the prompt-cache prefix.
-    session.set_policy_source(policy);
+    session.set_plugins(plugins);
     session.set_auxiliary_model_context(
         crate::session_engine::auxiliary_model::AuxiliaryModelContext {
             cwd,
@@ -1030,7 +1015,6 @@ impl SessionEngine {
     /// After a model switch, the `model.info` handler and the usage
     /// estimate's context window follow the model the session now runs.
     pub fn update_model_facts(&self, model: &bh_types::ai::Model) {
-        self.session.set_policy_model(model);
         super::turn_boundary::TurnBoundaryRequests::rebind_model_facts(
             &self.turn_boundary,
             super::turn_boundary::ModelInfo {

@@ -45,32 +45,14 @@ pub(crate) fn without_refinements(messages: Vec<AgentMessage>) -> Vec<AgentMessa
 /// I/O runs off the async worker. Filtering precedes conversion while provenance is typed.
 pub(crate) fn convert_to_llm(
     settings: crate::settings::SettingsManager,
-    policy: std::sync::Arc<crate::plugins::PolicySource>,
-    reminder_percent: std::sync::Arc<std::sync::atomic::AtomicU8>,
-    reminder_window_cap: std::sync::Arc<std::sync::atomic::AtomicU64>,
 ) -> bh_agent::agent_loop::ConvertToLlmFn {
     let settings = std::sync::Arc::new(settings);
     std::sync::Arc::new(move |messages| {
         let settings = std::sync::Arc::clone(&settings);
-        let policy = std::sync::Arc::clone(&policy);
-        let reminder_percent = std::sync::Arc::clone(&reminder_percent);
-        let reminder_window_cap = std::sync::Arc::clone(&reminder_window_cap);
         Box::pin(async move {
-            // Read both policies from the same live settings snapshot.
-            let enabled = tokio::task::spawn_blocking(move || {
-                let live = settings.reopen();
-                let policies = policy.current();
-                reminder_percent.store(
-                    policies.tool_output_reminder_percent,
-                    std::sync::atomic::Ordering::Relaxed,
-                );
-                reminder_window_cap.store(
-                    policies.compaction.threshold_tokens.unwrap_or(0),
-                    std::sync::atomic::Ordering::Relaxed,
-                );
-                live.get_harness_refinements()
-            })
-            .await?;
+            let enabled =
+                tokio::task::spawn_blocking(move || settings.reopen().get_harness_refinements())
+                    .await?;
             let messages = if enabled {
                 messages
             } else {
@@ -112,23 +94,7 @@ mod tests {
     async fn live_request_gate_filters_saved_rows_and_preserves_quoted_user_content() {
         let tmp = tempfile::tempdir().unwrap();
         let mut settings = SettingsManager::create(tmp.path(), tmp.path().join("agent"));
-        let convert = convert_to_llm(
-            settings.reopen(),
-            std::sync::Arc::new(crate::plugins::PolicySource::new(
-                tmp.path().to_path_buf(),
-                crate::plugins::RouteSession {
-                    active_id: String::new(),
-                    session_id: String::new(),
-                    cwd: String::new(),
-                    name: None,
-                    depth: 0,
-                    is_subagent: false,
-                },
-                None,
-            )),
-            std::sync::Arc::default(),
-            std::sync::Arc::default(),
-        );
+        let convert = convert_to_llm(settings.reopen());
         let digest =
             super::super::harness_digest::harness_digest_prompt_row("saved memory", 1, "fp");
         let quote =

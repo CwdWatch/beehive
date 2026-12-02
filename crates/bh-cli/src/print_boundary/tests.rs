@@ -79,6 +79,11 @@ async fn faux_engine_with_telemetry(
     let agent_dir = dir.path().join("agent");
     std::fs::create_dir_all(&agent_dir).unwrap();
     std::fs::write(agent_dir.join("settings.json"), settings.to_string()).unwrap();
+    // Tests that switch compaction off ask for it in the settings they pass.
+    let compaction_off = settings["compaction"]["enabled"] == json!(false);
+    if !compaction_off {
+        crate::test_support::install_default_plugin(dir.path(), "auto_compaction");
+    }
     let parsed = bh_ai::faux::script::parse_faux_script(&script).unwrap();
     let registration =
         bh_ai::faux::register_faux_provider(bh_ai::faux::RegisterFauxProviderOptions {
@@ -143,6 +148,9 @@ async fn faux_engine_with_telemetry(
     })
     .await
     .expect("the faux session assembles");
+    if compaction_off {
+        engine.session.set_auto_compaction_enabled(false);
+    }
     (engine, dir, model)
 }
 

@@ -121,6 +121,7 @@ fn threshold_crossing_auto_compacts_with_the_event_pair() {
 #[test]
 fn threshold_compaction_stays_on_the_session_provider_after_a_resolution_drift() {
     let dir = tempfile::TempDir::new().unwrap();
+    crate::test_support::install_default_plugin(dir.path(), "auto_compaction");
     let agent_dir = dir.path().join("agent");
     std::fs::create_dir_all(&agent_dir).unwrap();
     let script = json!({
@@ -1250,7 +1251,7 @@ fn low_custom_percentage_compacts_real_history_once_and_then_makes_progress() {
     std::fs::create_dir_all(&plugins).unwrap();
     std::fs::write(
         plugins.join("policy.py"),
-        "from beehive_plugin import *\n@compaction_policy\ndef policy(ctx):\n    return CompactionPolicy(enabled=True, threshold_percent=5)\n",
+        "from beehive_plugin import *\n@on_auto_compaction\ndef compact(ctx):\n    floor = ctx.keep_recent_tokens + ctx.reserve_tokens * 2 + 1\n    return Compact() if ctx.context_tokens > max(ctx.context_window // 20, floor) else None\n",
     )
     .unwrap();
     let engine = std::sync::Arc::new(engine);
@@ -1316,10 +1317,38 @@ fn low_custom_percentage_compacts_real_history_once_and_then_makes_progress() {
     assert_eq!(
         session.session.compaction_settings(),
         bh_core::session_engine::compaction::CompactionSettings {
-            threshold_percent: 5.0,
             reserve_tokens: 16_384,
             keep_recent_tokens: 9_000,
             ..Default::default()
         }
     );
+}
+
+/// The master switch gates the plugin hook: off, the hook is never asked; on, it compacts;
+/// without the plugin file nothing compacts.
+/// The reserve leaves a threshold of 1616 tokens on the faux model (128k window, 16k output
+/// budget), below any real turn.
+#[test]
+fn the_auto_compaction_switch_gates_the_plugin_hook() {
+    let (engine, dir) =
+        faux_engine_with_settings(&json!({ "responses": vec!["reply"; 8] }), 110_000);
+    let mut events = Vec::new();
+    let starts = |events: &[EngineEvent]| {
+        events
+            .iter()
+            .filter(|event| matches!(event, EngineEvent::CompactionStart { .. }))
+            .count()
+    };
+    engine.set_auto_compaction_enabled(false);
+    admit(&engine, "first".into(), &mut events);
+    admit(&engine, "second".into(), &mut events);
+    assert_eq!(starts(&events), 0);
+    engine.set_auto_compaction_enabled(true);
+    admit(&engine, "third".into(), &mut events);
+    let compactions = starts(&events);
+    assert!(compactions > 0);
+    // Without the plugin there is no proactive compaction.
+    std::fs::remove_file(dir.path().join(".beehive/plugins/auto_compaction.py")).unwrap();
+    admit(&engine, "fourth".into(), &mut events);
+    assert_eq!(starts(&events), compactions);
 }

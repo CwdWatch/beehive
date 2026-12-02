@@ -194,17 +194,10 @@ impl AgentSessionEngine {
         let Some(session) = mirror.session.upgrade() else {
             return false;
         };
-        bh_core::session_engine::compaction::threshold_compaction_due(
-            &messages,
-            model.context_window,
-            bh_core::session_engine::compaction::request_output_budget(
-                &model,
-                bh_core::session_engine::provider_adapter::model_thinking_level(
-                    state.thinking_level,
-                ),
-            ),
-            &session.session.compaction_settings(),
-        )
+        session
+            .session
+            .check_auto_compaction(&messages, &model, state.thinking_level)
+            .await
     }
 
     /// The RLM settle site: deliver the continuation the in-run hook held

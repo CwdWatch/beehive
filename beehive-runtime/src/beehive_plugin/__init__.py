@@ -21,16 +21,21 @@ from dataclasses import dataclass, field
 from typing import Callable, Optional, Sequence
 
 __all__ = [
-    "CompactionPolicy",
+    "AutoCompactionContext",
+    "Compact",
     "ModelInfo",
     "PlanUsage",
-    "PolicyContext",
-    "ProviderRejection",
+    "ProviderRejectionActions",
+    "ProviderRejectionContext",
+    "RequestContext",
     "RouteContext",
     "RouterModel",
     "SessionInfo",
     "TurnInfo",
     "compaction_policy",
+    "on_auto_compaction",
+    "on_model_request",
+    "on_provider_rejection",
     "provider_rejection",
     "router_model",
     "tool_output_reminder",
@@ -119,58 +124,122 @@ class ModelInfo:
 
 
 @dataclass(frozen=True)
-class PolicyContext:
+class RequestContext:
+    """What a model-request hook sees, before every request to the model."""
+
     session: SessionInfo
-    #: The session's selected model (a router model reports its declared limits).
     model: ModelInfo
+    #: Estimated tokens of the context this request sends.
+    context_tokens: int
+    #: Estimated tokens of tool results that are still live (not released).
+    tool_output_tokens: int
+
+
+#: Hooks registered by the plugin file being loaded, by hook name, in definition order.
+_HOOKS: dict[str, list[Callable]] = {}
+
+
+def on_model_request(
+    hook: Callable[[RequestContext], Optional[str]],
+) -> Callable[[RequestContext], Optional[str]]:
+    """Decorate ``hook(ctx) -> str | None``: the returned text is appended to the request's tail
+    context (not saved to the transcript). Runs on every model request, so keep it fast;
+    a hook that raises or takes over 2 seconds adds nothing. Several hooks may exist: their
+    texts are joined in plugin-file order."""
+    _HOOKS.setdefault("model_request", []).append(hook)
+    return hook
 
 
 @dataclass(frozen=True)
-class CompactionPolicy:
-    """Automatic compaction: runs at the lower of ``threshold_percent`` of the model's context
-    window and ``threshold_tokens`` (None: no token limit)."""
+class AutoCompactionContext:
+    """What an auto-compaction hook sees at each turn boundary and before each prompt."""
 
-    enabled: bool = True
-    threshold_percent: float = 95.0
-    threshold_tokens: Optional[int] = None
-
-
-_POLICIES: dict[str, Callable] = {}
-
-
-def compaction_policy(
-    policy: Callable[[PolicyContext], CompactionPolicy],
-) -> Callable[[PolicyContext], CompactionPolicy]:
-    """Decorate ``policy(ctx) -> CompactionPolicy``; the last one defined wins."""
-    _POLICIES["compaction"] = policy
-    return policy
-
-
-def tool_output_reminder(
-    reminder: Callable[[PolicyContext], Optional[int]],
-) -> Callable[[PolicyContext], Optional[int]]:
-    """Decorate ``reminder(ctx) -> percent | None``: the share of the context window (measured
-    against the lower of the window and the compaction token limit) at which each request gets a
-    tool-result reminder; None or 0 turns it off."""
-    _POLICIES["tool_output_reminder"] = reminder
-    return reminder
+    session: SessionInfo
+    model: ModelInfo
+    #: Estimated tokens of the live context.
+    context_tokens: int
+    context_window: int
+    #: Output budget (tokens) of the session's next model request.
+    max_output_tokens: int
+    #: The session's compaction settings: headroom for the summarizer, and recent tokens kept.
+    reserve_tokens: int
+    keep_recent_tokens: int
 
 
 @dataclass(frozen=True)
-class ProviderRejection:
-    """What happens to a provider refusal or safety rejection notice.
+class Compact:
+    """Returned by an auto-compaction hook: compact the session's context now."""
 
-    ``delivery``: ``"show"`` (blocked reply and recovery prompt in chat), ``"silence"`` (no row in
-    chat) or ``"route"`` (a sanitized report goes to ``target_session``, a session id or name).
+
+def on_auto_compaction(
+    hook: Callable[[AutoCompactionContext], Optional[Compact]],
+) -> Callable[[AutoCompactionContext], Optional[Compact]]:
+    """Decorate ``hook(ctx) -> Compact | None``: the proactive compaction trigger. Without such a
+    hook Beehive never compacts proactively (manual ``/compact`` and recovery after a
+    context-overflow error still work). A hook that raises or takes over 2 seconds compacts
+    nothing."""
+    _HOOKS.setdefault("auto_compaction", []).append(hook)
+    return hook
+
+
+@dataclass(frozen=True)
+class ProviderRejectionContext:
+    """What a provider-rejection hook sees when a provider refused or blocked a reply."""
+
+    session: SessionInfo
+    model: ModelInfo
+    #: ``"refusal"`` or ``"safety"``.
+    kind: str
+
+
+@dataclass(frozen=True)
+class ProviderRejectionActions:
+    """What to do about a rejection; every field is optional.
+
+    ``hide_reply``: do not show the blocked reply in clients.
+    ``prompt``: queue this prompt to the session (the agent still continues from the same
+    context); ``hide_prompt`` keeps that prompt out of clients.
+    ``report_to``: send a sanitized report (the rejection kind only) to this session id or name.
     """
 
-    delivery: str = "show"
-    target_session: Optional[str] = None
+    hide_reply: bool = False
+    prompt: Optional[str] = None
+    hide_prompt: bool = False
+    report_to: Optional[str] = None
 
 
-def provider_rejection(
-    policy: Callable[[PolicyContext], ProviderRejection],
-) -> Callable[[PolicyContext], ProviderRejection]:
-    """Decorate ``policy(ctx) -> ProviderRejection``; the last one defined wins."""
-    _POLICIES["provider_rejection"] = policy
-    return policy
+def on_provider_rejection(
+    hook: Callable[[ProviderRejectionContext], Optional[ProviderRejectionActions]],
+) -> Callable[[ProviderRejectionContext], Optional[ProviderRejectionActions]]:
+    """Decorate ``hook(ctx) -> ProviderRejectionActions | None``. Runs once per agent run, on its
+    first rejected reply. Without such a hook the blocked reply shows in chat and nothing else
+    happens."""
+    _HOOKS.setdefault("provider_rejection", []).append(hook)
+    return hook
+
+
+def _removed(name: str, replacement: str) -> Callable:
+    def decorator(function: Callable) -> Callable:
+        raise RuntimeError(
+            f"{function.__code__.co_filename}: @{name} was removed; {replacement}"
+        )
+
+    decorator.__name__ = name
+    return decorator
+
+
+tool_output_reminder = _removed(
+    "tool_output_reminder",
+    "write an @on_model_request hook that returns the reminder text "
+    "(see plugins/tool_output_reminder.py in the Beehive release)",
+)
+compaction_policy = _removed(
+    "compaction_policy",
+    "write an @on_auto_compaction hook that returns Compact() "
+    "(see plugins/auto_compaction.py in the Beehive release)",
+)
+provider_rejection = _removed(
+    "provider_rejection",
+    "write an @on_provider_rejection hook that returns the actions to take "
+    "(see plugins/provider_rejection.py in the Beehive release)",
+)

@@ -212,6 +212,19 @@ pub(crate) fn live_kernel_python() -> Option<std::path::PathBuf> {
     None
 }
 
+/// Install a release default plugin (`plugins/<name>.py`) as a project plugin of `cwd`, with
+/// plugin Python pointed at the dev checkout.
+#[cfg(test)]
+pub(crate) fn install_default_plugin(cwd: &std::path::Path, name: &str) {
+    use_plugin_python();
+    let plugins = cwd.join(".beehive").join("plugins");
+    std::fs::create_dir_all(&plugins).unwrap();
+    let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../plugins")
+        .join(format!("{name}.py"));
+    std::fs::copy(source, plugins.join(format!("{name}.py"))).unwrap();
+}
+
 /// Point plugin Python at the dev checkout: `beehive_plugin` on `PYTHONPATH`, system `python3`
 /// as the interpreter.
 #[cfg(test)]
@@ -221,5 +234,5 @@ pub(crate) fn use_plugin_python() {
         .canonicalize()
         .expect("dev checkout beehive-runtime sources");
     std::env::set_var("PYTHONPATH", sources);
-    std::env::set_var("BEEHIVE_KERNEL_PYTHON", "/usr/bin/python3");
+    std::env::set_var("BEEHIVE_PLUGIN_PYTHON", "/usr/bin/python3");
 }

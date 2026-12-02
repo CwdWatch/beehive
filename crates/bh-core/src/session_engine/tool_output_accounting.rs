@@ -1,18 +1,11 @@
-//! Account for unreleased tool results and advise at the model-request
-//! boundary, without adding reminders to durable history.
-
-use std::sync::{
-    atomic::{AtomicU64, AtomicU8},
-    Arc, RwLock,
-};
+//! Account for unreleased tool results: the live tool-output token count and the release
+//! receipts, exposed to plugins as request context facts.
 
 use bh_agent::agent_loop::ToolResultLandingFn;
-use bh_agent::stream::StreamFn;
 use bh_agent::types::{AgentMessage, ToolResultContent, ToolResultMessage};
 
-const NOTICE: &str =
-    "[tool-output-pressure] Tool results are taking up a significant part of the context window. Use rlm.release() for results you no longer need.";
-
+/// Sessions saved by older builds can hold the reminder text this notice marked inside tool
+/// results; it is not tool output, so it is neither counted nor sent to the model.
 pub(super) fn is_legacy_notice(text: &str) -> bool {
     text.starts_with("[tool-output-pressure] Tool results use about ")
         && text.ends_with("for transcript-only output.")
@@ -251,39 +244,6 @@ pub(super) fn accounting() -> ToolOutputAccounting {
     }
 }
 
-/// `window_cap` (0 = none) is the compaction token ceiling: the reminder measures against the
-/// lower of it and the model window, so it still fires before a token-capped compaction.
-pub(super) fn remind_on_request(
-    stream: StreamFn,
-    percent: Arc<AtomicU8>,
-    window_cap: Arc<AtomicU64>,
-    stats: Arc<RwLock<super::ToolOutputStats>>,
-) -> StreamFn {
-    Arc::new(move |model, mut context, options| {
-        let threshold = percent.load(std::sync::atomic::Ordering::Relaxed);
-        let cap = window_cap.load(std::sync::atomic::Ordering::Relaxed);
-        let window = if cap == 0 {
-            model.context_window
-        } else {
-            model.context_window.min(cap)
-        };
-        let tokens = stats
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .tokens;
-        if at_or_above_pressure(tokens, window, threshold) {
-            match &mut context.tail_context {
-                Some(note) => {
-                    note.push_str("\n\n");
-                    note.push_str(NOTICE);
-                }
-                None => context.tail_context = Some(NOTICE.into()),
-            }
-        }
-        stream(model, context, options)
-    })
-}
-
 fn result_tokens(result: &ToolResultMessage) -> u64 {
     let chars: u64 = result
         .content
@@ -300,12 +260,6 @@ fn result_tokens(result: &ToolResultMessage) -> u64 {
 
 fn result_timestamp(result: &ToolResultMessage) -> Option<u64> {
     u64::try_from(result.timestamp).ok()
-}
-
-fn at_or_above_pressure(tokens: u64, context_window: u64, threshold_percent: u8) -> bool {
-    context_window != 0
-        && threshold_percent != 0
-        && u128::from(tokens) * 100 >= u128::from(context_window) * u128::from(threshold_percent)
 }
 
 #[cfg(test)]
@@ -392,61 +346,6 @@ mod tests {
             .stats
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-    }
-
-    #[tokio::test]
-    async fn reminds_on_every_request_at_threshold_until_results_are_released() {
-        use bh_agent::stream::{LlmContext, StreamRequestOptions};
-
-        let threshold = Arc::new(AtomicU8::new(
-            bh_types::compaction::DEFAULT_TOOL_OUTPUT_REMINDER_PERCENT,
-        ));
-        let accounting = accounting();
-        let sent = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let stream: StreamFn = {
-            let sent = Arc::clone(&sent);
-            Arc::new(move |_, context, _| {
-                sent.lock().unwrap().push(context.tail_context);
-                Box::pin(async { anyhow::bail!("captured request") })
-            })
-        };
-        let stream = remind_on_request(
-            stream,
-            threshold,
-            Arc::new(AtomicU64::new(0)),
-            Arc::clone(&accounting.stats),
-        );
-        let mut prefix = vec![result("below", 76)]; // 19 tokens of 100
-        (accounting.history_changed)(&prefix);
-        let request = || {
-            stream(
-                model(100),
-                LlmContext {
-                    tail_context: Some("scratchpad".into()),
-                    ..Default::default()
-                },
-                StreamRequestOptions::default(),
-            )
-        };
-        let _ = request().await;
-        land(&accounting.landing, &mut prefix, result("threshold", 4));
-        let _ = request().await;
-        let _ = request().await; // no new tool call and still at 20%
-        land(
-            &accounting.landing,
-            &mut prefix,
-            release_string("release", "all", 0),
-        );
-        let _ = request().await;
-        assert_eq!(
-            *sent.lock().unwrap(),
-            [
-                Some("scratchpad".into()),
-                Some(format!("scratchpad\n\n{NOTICE}")),
-                Some(format!("scratchpad\n\n{NOTICE}")),
-                Some("scratchpad".into()),
-            ]
-        );
     }
 
     #[test]

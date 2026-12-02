@@ -143,12 +143,10 @@ async fn rebuilt_live_context_prevents_repeat_auto_compaction_until_new_usage() 
         keep_recent_tokens: 20,
         ..Default::default()
     };
-    assert!(super::super::compaction::threshold_compaction_due(
-        &session.active_context().messages,
-        128_000,
-        0,
-        &settings
-    ));
+    assert!(
+        super::super::compaction::live_context_tokens(&session.active_context().messages)
+            .is_some_and(|tokens| tokens >= 126_010)
+    );
     let outcome = execute_compaction(
         &mut session,
         CompactOptions {
@@ -208,14 +206,13 @@ async fn rebuilt_live_context_prevents_repeat_auto_compaction_until_new_usage() 
             rest: Map::default(),
         }));
     }
-    assert!(!super::super::compaction::threshold_compaction_due(
-        &live, 128_000, 0, &settings
-    ));
+    assert!(
+        super::super::compaction::live_context_tokens(&live).is_none_or(|tokens| tokens < 126_010)
+    );
     assistant.timestamp = summary_timestamp + 2;
     live.push(AgentMessage::Assistant(assistant));
-    assert!(super::super::compaction::threshold_compaction_due(
-        &live, 128_000, 0, &settings
-    ));
+    assert!(super::super::compaction::live_context_tokens(&live)
+        .is_some_and(|tokens| tokens >= 126_010));
     registration.unregister();
 }
 

@@ -72,27 +72,19 @@ impl AgentSession {
             .unwrap_or_else(std::sync::PoisonError::into_inner) = settings;
     }
 
-    /// Bind the plugin policy source (the engine build's handoff).
-    pub fn set_policy_source(&self, policy: std::sync::Arc<crate::plugins::PolicySource>) {
-        let _ = self.policy.set(policy);
+    /// Bind the session's plugin hooks (the engine build's handoff).
+    pub fn set_plugins(&self, plugins: std::sync::Arc<crate::plugins::SessionPlugins>) {
+        let _ = self.plugins.set(plugins);
     }
 
-    /// What the plugins decide for this session now (the defaults without a policy source).
+    /// The session's plugin hooks; `None` for a session built without them.
     #[must_use]
-    pub fn plugin_policies(&self) -> std::sync::Arc<crate::plugins::SessionPolicies> {
-        self.policy.get().map_or_default(|policy| policy.current())
+    pub fn plugins(&self) -> Option<&std::sync::Arc<crate::plugins::SessionPlugins>> {
+        self.plugins.get()
     }
 
-    /// The session switched models: the plugin policies see the new one.
-    pub fn set_policy_model(&self, model: &bh_types::ai::Model) {
-        if let Some(policy) = self.policy.get() {
-            policy.set_model(model);
-        }
-    }
-
-    /// Toggle automatic compaction for this session: the live settings
-    /// the auto-compaction arms and `/compact` read. A compaction policy plugin can still
-    /// disable it.
+    /// Toggle automatic compaction for this session: the master switch the auto-compaction
+    /// arms read before asking the `on_auto_compaction` plugin hook.
     pub fn set_auto_compaction_enabled(&self, enabled: bool) {
         let mut settings = self
             .compaction
@@ -213,19 +205,10 @@ impl AgentSession {
     /// The resolved compaction settings: the in-run continuation consult reads the threshold
     /// headroom without owning the session (a compaction in flight owns it across its model turn).
     pub fn compaction_settings(&self) -> compaction::CompactionSettings {
-        let mut resolved = *self
+        *self
             .compaction
             .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        // The trigger comes from the plugin policy (cached; re-evaluated when a plugin file
-        // changes), read at decision boundaries, off the paint path.
-        if let Some(policy) = self.policy.get() {
-            let policies = policy.current();
-            resolved.threshold_percent = policies.compaction.threshold_percent;
-            resolved.threshold_tokens = policies.compaction.threshold_tokens;
-            resolved.enabled &= policies.compaction.enabled;
-        }
-        resolved
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// Install the session's semantic-edge recorder (the engine build's

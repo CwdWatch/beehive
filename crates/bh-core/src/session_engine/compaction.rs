@@ -6,29 +6,12 @@ use super::tool_output_release::{effect, entry_release_mask, session_release_mas
 use bh_types::session::{AgentMessage, FileEntry};
 use std::fmt::Write as _;
 
-#[cfg(test)]
-#[path = "compaction_threshold_tests.rs"]
-mod threshold_tests;
-
 pub const DEFAULT_RESERVE_TOKENS: u64 = 16_384;
 pub const DEFAULT_KEEP_RECENT_TOKENS: u64 = 20_000;
-
-/// The percentage of the context window past which a threshold compaction
-/// always fires (guards estimate drift on large windows).
-pub const COMPACT_THRESHOLD_RATIO: f64 = 0.95;
-pub const DEFAULT_THRESHOLD_PERCENT: f64 = COMPACT_THRESHOLD_RATIO * 100.0;
-
-/// The smallest headroom kept under the combined input+output ceiling (the
-/// chars/4 estimate error); `reserve_tokens` raises it when larger.
-pub const COMBINED_LIMIT_HEADROOM_FLOOR: u64 = 4_096;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CompactionSettings {
     pub enabled: bool,
-    /// Requested percentage ceiling; output and reserve headroom can trigger earlier.
-    pub threshold_percent: f64,
-    /// Requested token ceiling; the lower of it and the percentage applies.
-    pub threshold_tokens: Option<u64>,
     /// Headroom under the combined input+output ceiling (a floor of
     /// [`COMBINED_LIMIT_HEADROOM_FLOOR`]): combined-limit providers reject
     /// `input + requested output > contextWindow`.
@@ -40,8 +23,6 @@ impl Default for CompactionSettings {
     fn default() -> Self {
         Self {
             enabled: true,
-            threshold_percent: DEFAULT_THRESHOLD_PERCENT,
-            threshold_tokens: None,
             reserve_tokens: DEFAULT_RESERVE_TOKENS,
             keep_recent_tokens: DEFAULT_KEEP_RECENT_TOKENS,
         }
@@ -175,61 +156,6 @@ fn estimate_projected_tokens(message: &AgentMessage, action: ReleaseEffect) -> u
     }
 }
 
-/// The effective compaction threshold: the lower of the percentage and the token ceiling,
-/// retention-floored and capped by model safety.
-/// PERCENTAGE: `context_window * threshold_percent / 100` (estimate drift on
-/// large windows); TOKENS: the configured `thresholdTokens`, when set. COMBINED-LIMIT: `context_window - max_output_tokens -
-/// max(reserve_tokens, COMBINED_LIMIT_HEADROOM_FLOOR)`: the output budget
-/// must still fit. TS checks only `contextWindow - reserveTokens`; reserving
-/// the output budget is a deliberate Rust-side fix. A non-positive threshold
-/// disables the trigger.
-#[must_use]
-pub fn compaction_threshold(
-    context_window: u64,
-    max_output_tokens: u64,
-    settings: &CompactionSettings,
-) -> u64 {
-    let percent = if bh_types::compaction::is_valid_threshold_percent(settings.threshold_percent) {
-        settings.threshold_percent
-    } else {
-        DEFAULT_THRESHOLD_PERCENT
-    };
-    let by_percent = (context_window as f64 * (percent / 100.0)) as u64;
-    let requested = settings
-        .threshold_tokens
-        .map_or(by_percent, |tokens| by_percent.min(tokens));
-    // Retained history and both summary passes must fit below the trigger,
-    // otherwise a low percentage re-summarizes the same retained context on
-    // every tool turn. Two reserves cover both summary completion budgets.
-    let retention_floor = settings
-        .keep_recent_tokens
-        .saturating_add(settings.reserve_tokens.saturating_mul(2))
-        .saturating_add(1);
-    let percentage = requested.max(retention_floor);
-    let headroom = settings.reserve_tokens.max(COMBINED_LIMIT_HEADROOM_FLOOR);
-    let combined = context_window
-        .saturating_sub(max_output_tokens)
-        .saturating_sub(headroom);
-    percentage.min(combined)
-}
-
-#[must_use]
-pub fn should_compact(
-    context_tokens: u64,
-    context_window: u64,
-    max_output_tokens: u64,
-    settings: &CompactionSettings,
-) -> bool {
-    if !settings.enabled {
-        return false;
-    }
-    if context_window == 0 {
-        return false;
-    }
-    let threshold = compaction_threshold(context_window, max_output_tokens, settings);
-    threshold > 0 && context_tokens > threshold
-}
-
 /// The effective requested output budget of the session's next model call:
 /// the per-request default output budget (an explicitly configured
 /// `maxTokens` unchanged; a catalog value `min(model.maxTokens, 32000)`),
@@ -327,24 +253,8 @@ fn message_timestamp(message: &AgentMessage) -> u64 {
     }
 }
 
-/// Whether the live context crossed the effective threshold
-/// ([`compaction_threshold`]) and an automatic compaction should run. Usage
-/// from before the newest `CompactionSummary` never re-triggers.
-#[must_use]
-pub fn threshold_compaction_due(
-    messages: &[AgentMessage],
-    context_window: u64,
-    max_output_tokens: u64,
-    settings: &CompactionSettings,
-) -> bool {
-    settings.enabled
-        && context_window > 0
-        && live_context_tokens(messages).is_some_and(|tokens| {
-            should_compact(tokens, context_window, max_output_tokens, settings)
-        })
-}
-
-/// Context estimate shared by the compaction trigger and its advance notice.
+/// The live context estimate offered to plugins; usage from before the newest
+/// `CompactionSummary` never counts.
 pub(super) fn live_context_tokens(messages: &[AgentMessage]) -> Option<u64> {
     let compaction_timestamp = messages.iter().rev().find_map(|message| match message {
         AgentMessage::CompactionSummary(summary) => Some(summary.timestamp),
@@ -681,26 +591,6 @@ mod tests {
     }
 
     #[test]
-    fn a_video_triggers_compaction_before_the_measured_clip_can_overflow() {
-        for role in ["user", "custom", "toolResult"] {
-            let video: AgentMessage = serde_json::from_value(serde_json::json!({
-                "role": role, "customType": "video", "display": false,
-                "toolCallId": "c", "toolName": "python_repl", "isError": false,
-                "content": [{"type": "video", "data": "AAAA", "mimeType": "video/mp4"}],
-                "timestamp": 1,
-            }))
-            .expect("video message");
-            let messages = vec![assistant_message(90_000, 0), video];
-            // 4,800 tokens delayed compaction past this point; the conservative fixed budget
-            // triggers before replaying the measured 12.3K clip plus the output/reserve budgets.
-            assert!(
-                threshold_compaction_due(&messages, 128_000, 8_192, &CompactionSettings::default()),
-                "{role}"
-            );
-        }
-    }
-
-    #[test]
     fn estimate_context_tokens_anchors_on_the_last_valid_usage() {
         let messages = vec![
             user_message("turn one", 1),
@@ -765,166 +655,6 @@ mod tests {
     }
 
     #[test]
-    fn threshold_crosses_the_reserve_headroom() {
-        // 126_010 tokens on a 128k window with a 127_500 reserve leaves
-        // a 500-token combined ceiling — the crossing fires.
-        let settings = CompactionSettings {
-            threshold_percent: 95.0,
-            threshold_tokens: None,
-            enabled: true,
-            reserve_tokens: 127_500,
-            keep_recent_tokens: 10,
-        };
-        let messages = vec![
-            user_message("f14 auto seed turn", 1),
-            assistant_message(110, 2),
-            user_message("f14 threshold crossing turn", 3),
-            assistant_message(126_010, 4),
-        ];
-        assert!(threshold_compaction_due(&messages, 128_000, 0, &settings));
-        let messages = vec![
-            user_message("f14 auto seed turn", 1),
-            assistant_message(110, 2),
-        ];
-        assert!(!threshold_compaction_due(&messages, 128_000, 0, &settings));
-        let disabled = CompactionSettings {
-            threshold_percent: 95.0,
-            threshold_tokens: None,
-            enabled: false,
-            reserve_tokens: 127_500,
-            keep_recent_tokens: 10,
-        };
-        assert!(!threshold_compaction_due(&messages, 128_000, 0, &disabled));
-        assert!(!threshold_compaction_due(&messages, 0, 0, &settings));
-    }
-
-    #[test]
-    fn threshold_fires_before_a_combined_limit_overflow() {
-        // The live 400 shape: 1_017_457 input tokens under the old trigger
-        // (window - reserve = 1_032_192) but over the combined ceiling once the
-        // 32_000 requested output no longer fits — the new trigger fires first.
-        let settings = CompactionSettings::default();
-        let messages = vec![
-            user_message("live session turn", 1),
-            assistant_message(1_017_457, 2),
-        ];
-        assert!(threshold_compaction_due(
-            &messages, 1_048_576, 32_000, &settings
-        ));
-        let messages = vec![
-            user_message("live session turn", 1),
-            assistant_message(990_000, 2),
-        ];
-        assert!(!threshold_compaction_due(
-            &messages, 1_048_576, 32_000, &settings
-        ));
-        // A 64k output budget pushes the combined ceiling below the percentage
-        // one (1_048_576 - 65_536 - 16_384 = 966_656): 970_000 fires on the
-        // combined ceiling alone — under the old reserve line AND 95% of the window.
-        let messages = vec![
-            user_message("live session turn", 1),
-            assistant_message(970_000, 2),
-        ];
-        assert!(threshold_compaction_due(
-            &messages, 1_048_576, 65_536, &settings
-        ));
-        assert!(!threshold_compaction_due(
-            &messages, 1_048_576, 0, &settings
-        ));
-    }
-
-    #[test]
-    fn the_lower_of_percent_and_token_ceiling_triggers() {
-        let settings = |threshold_tokens| CompactionSettings {
-            threshold_percent: 90.0,
-            threshold_tokens,
-            reserve_tokens: 1_000,
-            keep_recent_tokens: 1_000,
-            enabled: true,
-        };
-        assert_eq!(
-            compaction_threshold(1_000_000, 10_000, &settings(None)),
-            900_000
-        );
-        assert_eq!(
-            compaction_threshold(1_000_000, 10_000, &settings(Some(200_000))),
-            200_000
-        );
-        assert_eq!(
-            compaction_threshold(100_000, 10_000, &settings(Some(200_000))),
-            85_904
-        );
-    }
-
-    #[test]
-    fn threshold_percentage_ceiling_guards_large_windows() {
-        // Past 95% of a large window the percentage ceiling fires before
-        // the combined ceiling (1_048_576 * 0.95 = 996_147).
-        let settings = CompactionSettings::default();
-        assert!(should_compact(996_148, 1_048_576, 32_000, &settings));
-        assert!(!should_compact(996_000, 1_048_576, 32_000, &settings));
-    }
-
-    #[test]
-    fn threshold_combined_ceiling_guards_small_windows() {
-        // A 128k window with a 32k output budget: pure 95% (124_518) would under-reserve
-        // — the combined ceiling (131_072 - 32_768 - 16_384 = 81_920) comes first.
-        let settings = CompactionSettings::default();
-        assert_eq!(compaction_threshold(131_072, 32_768, &settings), 81_920);
-        assert!(should_compact(82_000, 131_072, 32_768, &settings));
-        assert!(!should_compact(81_000, 131_072, 32_768, &settings));
-    }
-
-    #[test]
-    fn threshold_headroom_floor_covers_estimate_error() {
-        // A tiny reserve still keeps the 4_096 estimate-error floor:
-        // 131_072 - 32_768 - 4_096 = 94_208 < the 95% ceiling.
-        let settings = CompactionSettings {
-            threshold_percent: 95.0,
-            threshold_tokens: None,
-            enabled: true,
-            reserve_tokens: 1,
-            keep_recent_tokens: 10,
-        };
-        assert_eq!(compaction_threshold(131_072, 32_768, &settings), 94_208);
-        // An output budget that cannot fit any context disables the
-        // trigger.
-        assert_eq!(
-            compaction_threshold(128_000, 124_000, &CompactionSettings::default()),
-            0
-        );
-        assert!(!should_compact(
-            126_000,
-            128_000,
-            124_000,
-            &CompactionSettings::default()
-        ));
-    }
-
-    #[test]
-    fn stale_pre_compaction_usage_never_retriggers() {
-        let settings = CompactionSettings {
-            threshold_percent: 95.0,
-            threshold_tokens: None,
-            enabled: true,
-            reserve_tokens: 127_500,
-            keep_recent_tokens: 10,
-        };
-        let messages = vec![
-            compaction_summary(10),
-            user_message("kept turn", 5),
-            assistant_message(126_010, 6),
-        ];
-        assert!(!threshold_compaction_due(&messages, 128_000, 0, &settings));
-        let messages = vec![
-            compaction_summary(10),
-            user_message("new turn", 11),
-            assistant_message(126_010, 12),
-        ];
-        assert!(threshold_compaction_due(&messages, 128_000, 0, &settings));
-    }
-
-    #[test]
     fn multimedia_estimates_agree_for_user_custom_and_tool_messages() {
         for role in ["user", "custom", "toolResult"] {
             let raw = serde_json::json!({
@@ -949,49 +679,6 @@ mod tests {
     }
 
     #[test]
-    fn missing_usage_preserves_the_prior_anchor_or_uses_message_estimates() {
-        let messages = vec![
-            user_message("turn one", 1),
-            assistant_message(1_000, 2),
-            user_message("12345678", 3),
-            assistant_message(0, 4),
-        ];
-        assert_eq!(
-            estimate_context_tokens(&messages),
-            ContextTokensEstimate {
-                tokens: 1_003,
-                last_usage_index: Some(1),
-            }
-        );
-        assert!(threshold_compaction_due(
-            &messages,
-            100_000,
-            0,
-            &CompactionSettings {
-                enabled: true,
-                threshold_percent: 1.0,
-                threshold_tokens: None,
-                reserve_tokens: 0,
-                keep_recent_tokens: 0,
-            },
-        ));
-        let unmeasured = &messages[2..];
-        assert_eq!(
-            estimate_context_tokens(unmeasured),
-            ContextTokensEstimate {
-                tokens: 3,
-                last_usage_index: None,
-            }
-        );
-        assert_eq!(live_context_tokens(unmeasured), Some(3));
-        let mut aborted = unmeasured.to_vec();
-        if let AgentMessage::Assistant(assistant) = &mut aborted[1] {
-            assistant.stop_reason = bh_types::ai::StopReason::Aborted;
-        }
-        assert_eq!(live_context_tokens(&aborted), None);
-    }
-
-    #[test]
     fn token_estimation() {
         let user = AgentMessage::User(bh_types::ai::UserMessage {
             content: bh_types::ai::UserContent::Text("12345678".to_string()), // 8 chars -> 2 tokens
@@ -1008,19 +695,6 @@ mod tests {
             cost: bh_types::ai::UsageCost::default(),
         };
         assert_eq!(calculate_context_tokens(&usage), 100);
-    }
-
-    #[test]
-    fn should_compact_threshold() {
-        let settings = CompactionSettings::default();
-        assert!(should_compact(120_000, 128_000, 0, &settings)); // > 128k - 16k
-        assert!(!should_compact(100_000, 128_000, 0, &settings));
-        let disabled = CompactionSettings {
-            enabled: false,
-            ..settings
-        };
-        assert!(!should_compact(200_000, 128_000, 0, &disabled));
-        assert!(!should_compact(1, 0, 0, &settings));
     }
 
     #[test]
@@ -1155,5 +829,63 @@ mod tests {
         ];
         let usage = get_last_assistant_usage(&entries).unwrap();
         assert_eq!(usage.total_tokens, 150);
+    }
+
+    #[test]
+    fn video_context_counts_a_conservative_fixed_budget() {
+        for role in ["user", "custom", "toolResult"] {
+            let video: AgentMessage = serde_json::from_value(serde_json::json!({
+                "role": role, "customType": "video", "display": false,
+                "toolCallId": "c", "toolName": "python_repl", "isError": false,
+                "content": [{"type": "video", "data": "AAAA", "mimeType": "video/mp4"}],
+                "timestamp": 1,
+            }))
+            .expect("video message");
+            let messages = vec![assistant_message(90_000, 0), video];
+            assert!(
+                live_context_tokens(&messages).unwrap() > 90_000 + 4_800,
+                "{role}"
+            );
+        }
+    }
+
+    #[test]
+    fn missing_usage_preserves_the_prior_anchor_or_uses_message_estimates() {
+        let messages = vec![
+            user_message("turn one", 1),
+            assistant_message(1_000, 2),
+            user_message("12345678", 3),
+            assistant_message(0, 4),
+        ];
+        assert_eq!(
+            estimate_context_tokens(&messages),
+            ContextTokensEstimate {
+                tokens: 1_003,
+                last_usage_index: Some(1),
+            }
+        );
+        let unmeasured = &messages[2..];
+        assert_eq!(live_context_tokens(unmeasured), Some(3));
+        let mut aborted = unmeasured.to_vec();
+        if let AgentMessage::Assistant(assistant) = &mut aborted[1] {
+            assistant.stop_reason = bh_types::ai::StopReason::Aborted;
+        }
+        assert_eq!(live_context_tokens(&aborted), None);
+    }
+
+    #[test]
+    fn stale_pre_compaction_usage_is_not_live_context() {
+        let stale = vec![
+            compaction_summary(10),
+            user_message("kept turn", 5),
+            assistant_message(126_010, 6),
+        ];
+        assert_eq!(live_context_tokens(&stale), None);
+        let fresh = vec![
+            compaction_summary(10),
+            user_message("new turn", 11),
+            assistant_message(126_010, 12),
+        ];
+        assert_eq!(live_context_tokens(&fresh), Some(126_010));
     }
 }

@@ -1458,7 +1458,8 @@ impl AgentSessionEngine {
                             .collect::<Vec<_>>();
                         let due = engine
                             .session
-                            .check_auto_compaction(&messages, &model, thinking);
+                            .check_auto_compaction(&messages, &model, thinking)
+                            .await;
                         if due {
                             yielded.store(true, Ordering::SeqCst);
                         }

@@ -33,27 +33,33 @@ The model shows as `plugin/smart-opus`. The user selects it like any model.
 - `context_window` and `max_tokens` are the limits Beehive reports and compacts against; requests
   use the smaller of these and the target's.
 
-## Compaction policy and tool-result reminder
+## Hooks
 
-Replace the old settings `compaction.enabled/thresholdPercent/thresholdTokens/toolOutputReminderPercent`:
+Hooks let a plugin own a feature. Each is a decorator on a function of one context; the context has
+`ctx.session` and `ctx.model` (provider, id, context_window, max_tokens). A hook must answer in 2 s,
+and a hook that fails does nothing (logged once). Without a plugin the feature does not happen.
 
 ```python
-from beehive_plugin import compaction_policy, tool_output_reminder, CompactionPolicy
+from beehive_plugin import (on_model_request, on_auto_compaction, on_provider_rejection,
+                            Compact, ProviderRejectionActions)
 
-@compaction_policy
-def policy(ctx):                       # ctx.session, ctx.model (provider, id, context_window, max_tokens)
-    return CompactionPolicy(enabled=True, threshold_percent=95, threshold_tokens=None)
+@on_model_request              # ctx.context_tokens, ctx.tool_output_tokens -> text for the request tail, or None
+def note(ctx): ...
 
-@tool_output_reminder
-def reminder(ctx):                     # percent of the window; None or 0 = off
-    return 40
+@on_auto_compaction            # ctx.context_tokens, context_window, max_output_tokens, reserve_tokens, keep_recent_tokens
+def compact(ctx):              # -> Compact() to compact now, or None
+    return Compact() if ctx.context_tokens > 100_000 else None
+
+@on_provider_rejection         # ctx.kind: "refusal" | "safety"
+def rejected(ctx):             # -> ProviderRejectionActions(hide_reply, prompt, hide_prompt, report_to) or None
+    return ProviderRejectionActions(prompt="Try another approach.")
 ```
 
-Provider refusals: `@provider_rejection def policy(ctx): return ProviderRejection(delivery="show" | "silence" | "route", target_session=None)`.
-The release installs default plugins with constants at the top (`~/.beehive/plugins/auto_compaction.py`, `tool_output_reminder.py`, `provider_rejection.py`): edit those constants instead of writing a new hook.
-
-Automatic compaction runs at the lower of `threshold_percent` of the window and `threshold_tokens`.
-Without a plugin: enabled, 95%, no token limit, reminder 20%.
+The release installs default plugins with constants at the top (`~/.beehive/plugins/auto_compaction.py`,
+`tool_output_reminder.py`, `provider_rejection.py`): edit those constants instead of writing a new hook.
+Deleting a default plugin switches its feature off. The old decorators `@compaction_policy`,
+`@tool_output_reminder` and `@provider_rejection` are removed; a file that uses one fails to load with a
+message that names the file and the replacement.
 
 ## Steps
 

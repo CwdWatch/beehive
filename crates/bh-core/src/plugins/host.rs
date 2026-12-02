@@ -14,6 +14,9 @@ use super::PlanUsageSource;
 /// A route call that takes longer fails the turn.
 pub const ROUTE_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// A hook call that takes longer is dropped (the hook adds nothing for that request).
+pub const HOOK_TIMEOUT: Duration = Duration::from_secs(2);
+
 #[derive(Debug, Clone, Serialize)]
 pub struct RouteSession {
     pub active_id: String,
@@ -133,6 +136,59 @@ impl PluginHost {
         request: &RouteRequest,
         usage: &PlanUsageSource,
     ) -> Result<String, PluginRouteError> {
+        let result = self
+            .call(
+                "route",
+                json!(request),
+                "router plugin",
+                ROUTE_TIMEOUT,
+                Some(usage),
+            )
+            .await?;
+        result["model"]
+            .as_str()
+            .map(str::to_string)
+            .ok_or_else(|| PluginRouteError("plugin host reply has no model".to_string()))
+    }
+
+    /// Run the plugins' `hook` handlers (`model_request`, ...) with `context`. Every plugin file
+    /// that registered the hook runs, in plugin-file order. Without plugin files the host
+    /// never starts and the answer is empty.
+    ///
+    /// # Errors
+    ///
+    /// The host process failed or did not answer within [`HOOK_TIMEOUT`]. A handler that raised
+    /// is not an error: it is listed in [`HookAnswer::errors`].
+    #[tracing::instrument(skip(self, context))]
+    pub async fn run_hook(
+        &self,
+        hook: &str,
+        context: Value,
+    ) -> Result<HookAnswer, PluginRouteError> {
+        if super::catalog::fingerprint(&self.dirs).is_empty() {
+            return Ok(HookAnswer::default());
+        }
+        let result = self
+            .call(
+                "hook",
+                json!({"hook": hook, "context": context}),
+                &format!("{hook} hook plugin"),
+                HOOK_TIMEOUT,
+                None,
+            )
+            .await?;
+        serde_json::from_value(result)
+            .map_err(|error| PluginRouteError(format!("unreadable {hook} hook answer: {error}")))
+    }
+
+    async fn call(
+        &self,
+        method: &str,
+        params: Value,
+        label: &str,
+        timeout: Duration,
+        usage: Option<&PlanUsageSource>,
+    ) -> Result<Value, PluginRouteError> {
         let mut slot = self.running.lock().await;
         if slot.is_none() {
             *slot = Some(self.spawn()?);
@@ -140,17 +196,19 @@ impl PluginHost {
         let running = slot.as_mut().expect("spawned above");
         running.next_id += 1;
         let id = running.next_id;
-        let outcome = tokio::time::timeout(ROUTE_TIMEOUT, exchange(running, id, request, usage))
-            .await
-            .unwrap_or_else(|_| {
-                Err(Failure::Host(format!(
-                    "router plugin for {} timed out after {}s",
-                    request.model,
-                    ROUTE_TIMEOUT.as_secs()
-                )))
-            });
+        let outcome = tokio::time::timeout(
+            timeout,
+            exchange(running, id, method, &params, label, usage),
+        )
+        .await
+        .unwrap_or_else(|_| {
+            Err(Failure::Host(format!(
+                "{label} timed out after {}s",
+                timeout.as_secs_f64()
+            )))
+        });
         match outcome {
-            Ok(model) => Ok(model),
+            Ok(result) => Ok(result),
             Err(Failure::Plugin(message)) => Err(PluginRouteError(message)),
             Err(Failure::Host(message)) => {
                 // The process is in an unknown state: the next call starts a fresh one.
@@ -163,6 +221,14 @@ impl PluginHost {
     }
 }
 
+/// What the plugins answered to one hook: one value per handler that returned something, and
+/// one message per handler that raised.
+#[derive(Debug, Default, Clone, PartialEq, serde::Deserialize)]
+pub struct HookAnswer {
+    pub results: Vec<Value>,
+    pub errors: Vec<String>,
+}
+
 enum Failure {
     /// The plugin reported an error; the host process is fine.
     Plugin(String),
@@ -173,14 +239,16 @@ enum Failure {
 async fn exchange(
     running: &mut Running,
     id: u64,
-    request: &RouteRequest,
-    usage: &PlanUsageSource,
-) -> Result<String, Failure> {
+    method: &str,
+    params: &Value,
+    label: &str,
+    usage: Option<&PlanUsageSource>,
+) -> Result<Value, Failure> {
     let host_failure =
         |error: std::io::Error| Failure::Host(format!("plugin host failed: {error}"));
     write_line(
         &mut running.stdin,
-        &json!({"id": id, "method": "route", "params": request}),
+        &json!({"id": id, "method": method, "params": params}),
     )
     .await
     .map_err(host_failure)?;
@@ -194,7 +262,8 @@ async fn exchange(
         let message: Value = serde_json::from_str(&line).map_err(|error| {
             Failure::Host(format!("plugin host sent unreadable output: {error}"))
         })?;
-        if message.get("method").and_then(Value::as_str) == Some("usage") {
+        if let (Some("usage"), Some(usage)) = (message.get("method").and_then(Value::as_str), usage)
+        {
             let provider = message["params"]["provider"].as_str().unwrap_or_default();
             let reply = match usage.usage(provider).await {
                 Ok(usage) => json!({"id": message["id"], "result": usage}),
@@ -212,15 +281,12 @@ async fn exchange(
             let text = error["message"].as_str().unwrap_or("unknown plugin error");
             return Err(Failure::Plugin(match error["plugin"].as_str() {
                 Some(plugin) if !plugin.is_empty() => {
-                    format!("router plugin {plugin} failed: {text}")
+                    format!("{label} {plugin} failed: {text}")
                 }
-                _ => format!("router plugin failed: {text}"),
+                _ => format!("{label} failed: {text}"),
             }));
         }
-        return message["result"]["model"]
-            .as_str()
-            .map(str::to_string)
-            .ok_or_else(|| Failure::Host("plugin host reply has no model".to_string()));
+        return Ok(message["result"].clone());
     }
 }
 

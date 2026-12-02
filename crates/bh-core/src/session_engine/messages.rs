@@ -561,7 +561,7 @@ pub fn loop_convert_to_llm(
             LiveMessage::Standard(Message::ToolResult(mut result)) => {
                 result.content.retain(|part| {
                     !matches!(part, bh_agent::types::ToolResultContent::Text(text)
-                        if super::tool_output_reminder::is_legacy_notice(&text.text))
+                        if super::tool_output_accounting::is_legacy_notice(&text.text))
                 });
                 out.push(Message::ToolResult(result));
             }

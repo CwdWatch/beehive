@@ -27,13 +27,11 @@ impl AgentSession {
             .max()
     }
 
-    /// Whether an automatic threshold compaction is due at a turn boundary:
-    /// the live loop context over the model's context window against the
-    /// effective threshold; usage before the latest compaction never re-triggers.
+    /// Whether an automatic compaction is due at a turn boundary: the master switch is on and an
+    /// `on_auto_compaction` plugin hook asks for one. The live loop context is the agent's
+    /// message list (the same JSON round-trip `compact` uses).
     pub async fn auto_compaction_due(&self, model: &bh_types::ai::Model) -> bool {
         let state = self.agent.state().await;
-        // The live loop context is the agent's message list (the same
-        // JSON round-trip `compact` uses).
         let messages: Vec<SessionAgentMessage> = state
             .messages
             .iter()
@@ -41,33 +39,46 @@ impl AgentSession {
             .filter_map(|value| serde_json::from_value(value).ok())
             .collect();
         self.check_auto_compaction(&messages, model, state.thinking_level)
+            .await
     }
 
-    /// Check one live boundary, arming an optional tool-release suggestion
-    /// for the next request when the context is nearing the effective limit.
-    pub fn check_auto_compaction(
+    /// Check one live boundary. Usage from before the newest compaction never counts, and
+    /// without a plugin hook there is no proactive compaction. A hook that fails (it is logged
+    /// once) or times out asks for nothing.
+    pub async fn check_auto_compaction(
         &self,
         messages: &[SessionAgentMessage],
         model: &bh_types::ai::Model,
         thinking: bh_agent::types::ThinkingLevel,
     ) -> bool {
         let settings = self.compaction_settings();
-        let threshold = if settings.enabled {
-            compaction::compaction_threshold(
-                model.context_window,
-                compaction::request_output_budget(
-                    model,
-                    provider_adapter::model_thinking_level(thinking),
-                ),
-                &settings,
-            )
-        } else {
-            0
+        let (true, Some(plugins), Some(context_tokens)) = (
+            settings.enabled && model.context_window > 0,
+            self.plugins(),
+            compaction::live_context_tokens(messages),
+        ) else {
+            return false;
         };
-        let tokens = (threshold != 0)
-            .then(|| compaction::live_context_tokens(messages))
-            .flatten();
-        tokens.is_some_and(|tokens| tokens > threshold)
+        let facts = serde_json::json!({
+            "context_tokens": context_tokens,
+            "context_window": model.context_window,
+            "max_output_tokens": compaction::request_output_budget(
+                model,
+                provider_adapter::model_thinking_level(thinking),
+            ),
+            "reserve_tokens": settings.reserve_tokens,
+            "keep_recent_tokens": settings.keep_recent_tokens,
+        });
+        let model_facts = crate::plugins::ModelFacts {
+            provider: &model.provider,
+            id: &model.id,
+            context_window: model.context_window,
+            max_tokens: model.max_tokens,
+        };
+        !plugins
+            .run("auto_compaction", model_facts, facts)
+            .await
+            .is_empty()
     }
 
     /// Remove the trailing assistant message from the loop context, so a

@@ -65,61 +65,86 @@ for 60 seconds per provider.
 The release ships `plugins/auto_compaction.py`, `plugins/tool_output_reminder.py` and
 `plugins/provider_rejection.py`, with Beehive's defaults as constants at the top of each file.
 `install-rust.sh` copies them (and `workflows/`) into `~/.beehive/plugins` and `~/.beehive/workflows`.
+Each one implements its whole feature with the hooks below; the constants at the top are the settings.
+Delete a file to switch its feature off: auto-compaction, the reminder and the rejection recovery
+prompt then do not happen. `tool_output_reminder.py` sets `PERCENT` (default 20) and `TOKEN_LIMIT`
+(default `None`; set it to the token limit of your compaction plugin so the reminder fires before a
+token-capped compaction). `auto_compaction.py` has `ENABLED`, `THRESHOLD_PERCENT` (95) and
+`THRESHOLD_TOKENS` (`None`). `provider_rejection.py` has `DELIVERY` and `TARGET_SESSION`.
 Edit the constants there. A later install updates a file only while you have not edited it; an edited
 file is never touched. The installer also refreshes the kernel venv, so `beehive_plugin` is importable
 right after an upgrade; if that step fails it happens when the first session starts a kernel.
 
-## Compaction policy and tool-result reminder
+## Hooks
 
-Two more hooks replace the settings `compaction.enabled`, `compaction.thresholdPercent`,
-`compaction.thresholdTokens` and `compaction.toolOutputReminderPercent`. They are configured by
-constants in the plugin file; there is no UI.
+Hooks let a plugin own a feature that runs inside a session. A hook file declares handlers with a
+decorator. Several plugin files may declare the same hook; they run in plugin-file order.
+The session keeps one plugin host process; every hook call goes to it, so the cost is one
+JSON line each way, not a Python start. A hook call must answer within 2 seconds. A handler that raises,
+returns the wrong type, or times out does nothing for that call; the error is printed once per hook on
+the worker's stderr. A hook never fails a turn. Without a plugin for a hook, Beehive does nothing for it.
 
-```python
-from beehive_plugin import compaction_policy, tool_output_reminder, CompactionPolicy, PolicyContext
+All contexts have `ctx.session` (`SessionInfo`, as in `RouteContext`) and `ctx.model` (`ModelInfo`:
+`provider`, `id`, `context_window`, `max_tokens` of the model the call is about).
 
-@compaction_policy
-def policy(ctx: PolicyContext) -> CompactionPolicy:
-    return CompactionPolicy(enabled=True, threshold_percent=95, threshold_tokens=None)
-
-@tool_output_reminder
-def reminder(ctx: PolicyContext) -> int | None:
-    return 40            # percent; None or 0 turns the reminder off
-```
-
-`ctx.session` is the same `SessionInfo` as in `RouteContext`. `ctx.model` has `provider`, `id`,
-`context_window` and `max_tokens` of the session's selected model (a router model reports its
-declared limits).
-
-- Automatic compaction runs at the lower of `threshold_percent` of the model's context window and
-  `threshold_tokens` (`None`: no token limit). The retention floor and the combined-limit safety
-  are unchanged. `enabled=False` turns automatic compaction off. The per-session auto-compaction
-  toggle still works and does not persist.
-- The tool-result reminder percent is measured against the lower of the model window and
-  `threshold_tokens`.
-- Without a plugin the defaults apply: enabled, 95%, no token limit, reminder at 20%.
-- `compaction.reserveTokens`, `compaction.keepRecentTokens` and `compaction.remote` stay settings.
-
-### Provider rejection
+### `@on_model_request`: text for the request tail
 
 ```python
-from beehive_plugin import provider_rejection, ProviderRejection
+from beehive_plugin import on_model_request, RequestContext
 
-@provider_rejection
-def policy(ctx):
-    return ProviderRejection(delivery="route", target_session="<session id>")
+@on_model_request
+def note(ctx: RequestContext) -> str | None:   # appended to the request's tail context
+    ...
 ```
 
-`delivery` is `"show"` (default: the blocked reply and recovery prompt show in chat), `"silence"` (no row
-in chat) or `"route"` (a sanitized report goes to `target_session`, an existing session). This replaces
-the settings `providerBlockDelivery` and `providerBlockTargetSession`.
-- The policies are evaluated in a short Python process when a plugin file, the session or the
-  model changes, and cached. They never run on the UI path. A policy that raises or returns an
-  invalid value is reported on the worker's stderr, and the default applies to that policy.
+Runs before every model request. The returned text is added to the request's tail context after
+Beehive's own tail text. It is not saved to the transcript. `ctx.context_tokens` is an estimate of the
+tokens the request sends. `ctx.tool_output_tokens` is the estimate of live (not released) tool results.
+Keep the handler cheap.
+
+### `@on_auto_compaction`: the proactive compaction trigger
+
+```python
+from beehive_plugin import on_auto_compaction, AutoCompactionContext, Compact
+
+@on_auto_compaction
+def compact(ctx: AutoCompactionContext) -> Compact | None:
+    return Compact() if ctx.context_tokens > 100_000 else None
+```
+
+Runs at each turn boundary and before each prompt. Returning `Compact()` compacts the session's
+context now. Facts: `context_tokens` (live context, usage from before the newest compaction does not
+count), `context_window`, `max_output_tokens` (the next request's output budget), `reserve_tokens`
+and `keep_recent_tokens` (the compaction settings, which stay settings). Without such a hook there is no
+proactive compaction. Manual `/compact`, the remote/summary machinery and the recovery after a
+context-overflow error are in Beehive and still work. The per-session auto-compaction toggle gates
+this hook and does not persist.
+
+### `@on_provider_rejection`: refused or blocked replies
+
+```python
+from beehive_plugin import on_provider_rejection, ProviderRejectionContext, ProviderRejectionActions
+
+@on_provider_rejection
+def rejected(ctx: ProviderRejectionContext) -> ProviderRejectionActions | None:
+    return ProviderRejectionActions(prompt="Try another approach.", hide_prompt=True, report_to="<session id>")
+```
+
+Runs on the first rejected reply of an agent run. `ctx.kind` is `"refusal"` or `"safety"`. Actions
+(all optional): `hide_reply` (keep the blocked reply out of clients), `prompt` (queue this prompt to
+the session), `hide_prompt` (keep that prompt out of clients), `report_to` (a session id or name that
+gets a sanitized report with the kind only). The agent's own context is the same whatever is hidden.
+Without a hook the blocked reply shows in chat and nothing else happens.
+
+### Removed decorators
+
+`@tool_output_reminder`, `@compaction_policy` and `@provider_rejection` no longer exist. A plugin file
+that uses one fails to load, with an error that names the file and the replacement. Port your edited
+copy of the default plugin (or copy the new default and re-apply your constants).
 
 ### Notes
 
 - Project plugins of every project opened in the same worker or daemon process appear in that
   process's model list. Only the plugin directories of the session's own project run for it.
-- The first routed turn starts the plugin host process (one per session); it restarts after a
-  timeout or crash.
+- The first routed turn or hook call starts the plugin host process (one per session); it restarts after a
+  timeout or crash. `BEEHIVE_PLUGIN_PYTHON` overrides the interpreter that runs plugins.
