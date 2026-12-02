@@ -167,10 +167,12 @@ impl Worker {
             let cwd = {
                 let mut core = core.lock().unwrap();
                 if let Some(store) = core.store.as_mut() {
-                    let _ = store.persist_entry(
+                    if let Err(error) = store.persist_entry(
                         "model_change",
                         json!({ "provider": provider, "modelId": model_id }),
-                    );
+                    ) {
+                        eprintln!("bh-daemon: failed to persist the model change: {error:#}");
+                    }
                 }
                 core.cwd.clone()
             };

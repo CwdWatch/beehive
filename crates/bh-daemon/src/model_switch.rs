@@ -106,10 +106,12 @@ impl Worker {
                 if let Some(store) = core.store.as_mut() {
                     // TS `appendModelChange` records every switch, even to
                     // the current model.
-                    let _ = store.persist_entry(
+                    if let Err(error) = store.persist_entry(
                         "model_change",
                         serde_json::json!({ "provider": provider, "modelId": model_id }),
-                    );
+                    ) {
+                        eprintln!("bh-daemon: failed to persist the model change: {error:#}");
+                    }
                 }
                 core.cwd.clone()
             };
@@ -196,10 +198,14 @@ impl Worker {
             let cwd = {
                 let mut core = core.lock().unwrap();
                 if let Some(store) = core.store.as_mut() {
-                    let _ = store.persist_entry(
+                    if let Err(error) = store.persist_entry(
                         "thinking_level_change",
                         serde_json::json!({ "thinkingLevel": effective }),
-                    );
+                    ) {
+                        eprintln!(
+                            "bh-daemon: failed to persist the thinking level change: {error:#}"
+                        );
+                    }
                 }
                 core.cwd.clone()
             };
