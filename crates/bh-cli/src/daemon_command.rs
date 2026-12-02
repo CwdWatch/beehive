@@ -611,7 +611,7 @@ fn cron_datetime(value: Option<&Value>) -> String {
         other => (other, if hour24 < 12 { "AM" } else { "PM" }),
     };
     let days = (ms / 1000) / 86_400;
-    let (year, month, day) = crate::civil_date::civil_from_days(days as i64);
+    let (year, month, day) = bh_types::civil_time::civil_from_days(days as i64);
     format!("{month}/{day}/{year}, {hour12}:{minute:02}:{second:02} {meridiem}")
 }
 

@@ -278,7 +278,7 @@ pub(crate) fn parse_iso_ms(text: &str) -> Option<u64> {
     };
     let (year, month, day) = parse_date_parts(date)?;
     let (hour, minute, second, millis) = parse_time_parts(time)?;
-    let days = crate::civil_date::days_from_civil(year, month, day)?;
+    let days = bh_types::civil_time::days_from_civil(year, month, day)?;
     let ms = days * 86_400_000
         + i64::from(hour) * 3_600_000
         + i64::from(minute) * 60_000
