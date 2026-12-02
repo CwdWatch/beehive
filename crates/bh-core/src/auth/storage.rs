@@ -128,23 +128,18 @@ impl FileAuthStorageBackend {
     /// TS `acquireLockSyncWithRetry`: 10 attempts, 20ms apart, retrying only
     /// contention (ELOCKED); other errors fail fast.
     fn acquire_lock(&self) -> Result<LockGuard> {
-        let mut last_error: Option<std::io::Error> = None;
-        for _ in 1..=10 {
-            match LockGuard::acquire(&self.auth_path, STALE_AFTER) {
-                Ok(guard) => return Ok(guard),
-                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                    if last_error.is_none() {
-                        last_error = Some(error);
-                    }
-                }
-                Err(error) => return Err(error.into()),
+        LockGuard::acquire_retrying(
+            &self.auth_path,
+            STALE_AFTER,
+            10,
+            std::time::Duration::from_millis(20),
+        )
+        .map_err(|error| match error.kind() {
+            std::io::ErrorKind::WouldBlock => {
+                anyhow::anyhow!("Failed to acquire auth storage lock: {error}")
             }
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        }
-        Err(anyhow::anyhow!(
-            "Failed to acquire auth storage lock: {}",
-            last_error.map_or_else(|| "busy".into(), |e| e.to_string())
-        ))
+            _ => error.into(),
+        })
     }
 }
 

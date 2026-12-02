@@ -97,25 +97,13 @@ impl FileSettingsStorage {
     }
 
     fn acquire_lock(path: &Path) -> Result<LockGuard> {
-        let max_attempts = 10;
-        let mut last_error: Option<std::io::Error> = None;
-        for _ in 1..=max_attempts {
-            match LockGuard::acquire(path, STALE_AFTER) {
-                Ok(guard) => return Ok(guard),
-                // Only lock contention retries; open failures fail fast.
-                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                    if last_error.is_none() {
-                        last_error = Some(error);
-                    }
+        LockGuard::acquire_retrying(path, STALE_AFTER, 10, std::time::Duration::from_millis(20))
+            .map_err(|error| match error.kind() {
+                std::io::ErrorKind::WouldBlock => {
+                    anyhow!("Failed to acquire settings lock: {error}")
                 }
-                Err(error) => return Err(error.into()),
-            }
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        }
-        Err(anyhow!(
-            "Failed to acquire settings lock: {}",
-            last_error.map_or_else(|| "busy".into(), |e| e.to_string())
-        ))
+                _ => error.into(),
+            })
     }
 }
 
