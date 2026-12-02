@@ -78,6 +78,246 @@ pub(super) fn prompt_block_error(id: &Value, error: &types::PromptBlockError) ->
     )
 }
 
+/// One admitted prompt turn: the ids its reply frames echo and the handles
+/// its phases publish through.
+struct Turn<'a> {
+    id: &'a Value,
+    admission_id: &'a str,
+    link: &'a Arc<DaemonLink>,
+    state: &'a Arc<Mutex<DaemonAcpState>>,
+    producer: Arc<UpdateProducer>,
+    turn_id: u64,
+    daemon_session_id: String,
+}
+
+impl Turn<'_> {
+    /// TS `abort.signal.aborted`.
+    async fn check_cancelled(&self) -> Result<(), Value> {
+        if turn_cancelled(&*self.state.lock().await, self.admission_id) {
+            self.producer.finish_prompt(self.turn_id).await;
+            return Err(cancelled_response(self.id));
+        }
+        Ok(())
+    }
+
+    /// The typed failure reply, after sealing the turn.
+    async fn failure(&self, failure: &str, message: &str) -> Value {
+        self.producer.finish_prompt(self.turn_id).await;
+        super::super::turn_failure_error(self.id, failure, message)
+    }
+
+    /// [`Self::failure`] behind the error boundary: the turn failed before its
+    /// completion frames.
+    async fn failure_at_boundary(&self, failure: &str, message: &str) -> Value {
+        publish_error_boundary(&self.producer, self.turn_id).await;
+        self.failure(failure, message).await
+    }
+
+    /// Send the prompt and wait for the worker to answer it. The lost
+    /// supervisor link (route timeout, worker loss) is classified like every
+    /// other failed-prompt arm: typed data, never retryable at the boundary —
+    /// the turn's outcome is unknown, so a host retry may re-run
+    /// side-effecting tools.
+    async fn run_prompt(&self, admitted: types::AdmittedPrompt) -> Result<(), Value> {
+        let prompt = DaemonCommand::PromptAndWait {
+            id: None,
+            active_session_id: self.daemon_session_id.clone(),
+            message: admitted.text,
+            input: bh_types::daemon::PromptInput {
+                content: None,
+                // The image blocks ride the wire form `parse_prompt_images`
+                // reads (`{type, data, mimeType}`); TS forwards `images`
+                // only when the prompt carries any.
+                images: (!admitted.images.is_empty()).then(|| {
+                    json!(admitted
+                        .images
+                        .into_iter()
+                        .map(|image| json!({ "type": "image", "data": image.data, "mimeType": image.mime_type }))
+                        .collect::<Vec<_>>())
+                }),
+                // TS sends `followUp` + `queueIfBusy: true` on every ACP
+                // prompt (acp-mode.ts): a prompt carrying a streaming
+                // behavior is the worker's resume site for the post-abort
+                // queued-input suspension, so a prompt after a Stop runs.
+                streaming_behavior: Some(bh_types::daemon::StreamingBehavior::FollowUp),
+                queue_if_busy: Some(true),
+                expand_prompt_templates: None,
+                source: None,
+                agent_message_id: None,
+                custom_message: None,
+                queue_key: None,
+                prefix_messages: None,
+                admission_id: Some(self.admission_id.to_string()),
+                rlm_notice_nonce: None,
+            },
+            rest: Map::default(),
+        };
+        let response = match self.link.request_until_close(prompt).await {
+            Ok(response) => response,
+            Err(error) => {
+                let text = error.to_string();
+                return Err(self.failure_at_boundary(&text, &text).await);
+            }
+        };
+        // TS `abort.signal.aborted` after `promptAndWait`: every turn frame
+        // is published by now - the worker flushes its session events before
+        // the response leaves its socket, and the supervisor's per-client
+        // writer writes a queued event ahead of a queued response - so the
+        // settle reads the stream directly, with no marker wait.
+        self.check_cancelled().await?;
+        // TS settle catch: one error boundary, no terminal-quiescence update.
+        if !response.success {
+            let failure = response
+                .error
+                .unwrap_or_else(|| "unknown error".to_string());
+            // The failure text rides the internal_error reply, where a test
+            // asserting only the stop reason loses it: echo it to stderr so
+            // every harness's child-stderr dump shows WHY the turn failed.
+            eprintln!("bh-daemon: acp turn failed: {failure}");
+            // The worker's failure text classifies into the #200 host
+            // contract (the raw text still never rides past `details`), so
+            // the reply data is machine-readable at the transport boundary.
+            return Err(self
+                .failure_at_boundary(&failure, &format!("beehive turn failed: {failure}"))
+                .await);
+        }
+        Ok(())
+    }
+
+    /// Publish the response boundary and the completion envelope, whose
+    /// live outstanding-subagent count the settle loop then waits down to
+    /// zero. Returns whether both frames were published.
+    async fn publish_completion(&self) -> Result<bool, Value> {
+        // The autonomous accounting for the completion envelope: the daemon's
+        // headless-completion status (TS `waitForHeadlessCompletion`), fetched
+        // after the turn settled (the response is the run's end). A failed
+        // fetch degrades to no autonomous meta (the envelope still settles
+        // without a run, quiescence zeroed).
+        let (autonomous_status, outstanding_background_jobs) =
+            fetch_autonomous_status(self.link, &self.daemon_session_id, false)
+                .await
+                .map_or((None, 0), |(status, jobs)| (Some(status), jobs));
+        // TS `abort.signal.aborted` after `waitForHeadlessCompletion`: queued
+        // continuations (goal, post-compaction autonomous) run inside that wait.
+        self.check_cancelled().await?;
+        // The completion observation's roster read (TS `getRlmChildSnapshots`
+        // throws): a failed read errors the prompt before the boundary, never
+        // publishes a wrong count — with the same typed data as every other
+        // failed-prompt arm.
+        let children = match fetch_rlm_children(self.link, &self.daemon_session_id).await {
+            Ok(children) => children,
+            Err(error) => {
+                let text = error.to_string();
+                return Err(self.failure_at_boundary(&text, &text).await);
+            }
+        };
+        self.check_cancelled().await?;
+        let autonomous_meta = autonomous_status
+            .as_ref()
+            .filter(|status| status.enabled)
+            .map(meta::autonomous_meta);
+        // The boundary, completion, and terminal quiescence frames match the
+        // TS captures.
+        let boundary = types::AcpSessionUpdate::SessionInfoUpdate {
+            meta: meta::beehive_meta(&BeehiveSessionMeta {
+                terminal_quiescence_expected: Some(true),
+                ..Default::default()
+            }),
+        };
+        let published = self
+            .producer
+            .publish(
+                &boundary,
+                self.turn_id,
+                BeehiveEventPhase::ResponseBoundary,
+                Some(BeehiveOutcome::Result),
+            )
+            .await;
+        let quiescence = types::AcpSessionUpdate::SessionInfoUpdate {
+            meta: meta::beehive_meta(&BeehiveSessionMeta {
+                autonomous: autonomous_meta,
+                quiescence: Some(quiescence_meta(
+                    autonomous_status.as_ref(),
+                    &children,
+                    outstanding_background_jobs,
+                )),
+                ..Default::default()
+            }),
+        };
+        let completion_published = self
+            .producer
+            .publish(&quiescence, self.turn_id, BeehiveEventPhase::Event, None)
+            .await;
+        Ok(published && completion_published)
+    }
+
+    /// The settlement loop (TS `finalizePendingTerminal`): the barrier is
+    /// the event, no timer, and the roster re-read is the response-cut
+    /// telemetry (a child can publish a terminal status before its result
+    /// reaches the parent). A failed barrier or read errors the prompt; a
+    /// degraded status would spin the loop. Returns the settled status.
+    async fn settle_terminal(
+        &self,
+        completion_published: bool,
+    ) -> Result<bh_core::autonomous::AgentAutonomousStatus, Value> {
+        loop {
+            let (status, outstanding_background_jobs) =
+                match fetch_autonomous_status(self.link, &self.daemon_session_id, true).await {
+                    Ok(status) => status,
+                    Err(error) => return Err(self.reconciliation_failure(&error).await),
+                };
+            self.check_cancelled().await?;
+            let children = match fetch_rlm_children(self.link, &self.daemon_session_id).await {
+                Ok(children) => children,
+                Err(error) => return Err(self.reconciliation_failure(&error).await),
+            };
+            self.check_cancelled().await?;
+            let terminal_quiescence =
+                quiescence_meta(Some(&status), &children, outstanding_background_jobs);
+            if terminal_quiescence.outstanding_subagents != 0 {
+                continue;
+            }
+            // TS `sealTerminal`: the terminal frame is the last update stamped
+            // with this turn; later events resume turn 0.
+            self.producer.finish_prompt(self.turn_id).await;
+            let terminal = types::AcpSessionUpdate::SessionInfoUpdate {
+                meta: meta::beehive_meta(&BeehiveSessionMeta {
+                    autonomous: status.enabled.then(|| meta::autonomous_meta(&status)),
+                    quiescence: Some(terminal_quiescence),
+                    ..Default::default()
+                }),
+            };
+            let terminal_published = self
+                .producer
+                .publish(
+                    &terminal,
+                    self.turn_id,
+                    BeehiveEventPhase::TerminalQuiescence,
+                    Some(BeehiveOutcome::Result),
+                )
+                .await;
+            if !completion_published || !terminal_published {
+                // The typed shape even for a publish failure: a host can tell
+                // "classified, not retryable" from an untyped error here too.
+                return Err(super::super::turn_failure_error(
+                    self.id,
+                    "Failed to publish ACP completion",
+                    "Failed to publish ACP completion",
+                ));
+            }
+            return Ok(status);
+        }
+    }
+
+    async fn reconciliation_failure(&self, error: &anyhow::Error) -> Value {
+        self.failure(
+            &error.to_string(),
+            &format!("ACP lifecycle reconciliation failed: {error}"),
+        )
+        .await
+    }
+}
+
 /// Run one admitted prompt turn and return its reply frame.
 pub(super) async fn prompt_turn(
     id: Value,
@@ -91,7 +331,7 @@ pub(super) async fn prompt_turn(
         Ok(admitted) => admitted,
         Err(error) => return prompt_block_error(&id, &error),
     };
-    let (producer, hosted_daemon_session_id) = {
+    let (producer, daemon_session_id) = {
         let guard = state.lock().await;
         match guard.session.as_ref() {
             Some(hosted) if hosted.acp_session_id == params.session_id => (
@@ -102,229 +342,29 @@ pub(super) async fn prompt_turn(
             _ => return cancelled_response(&id),
         }
     };
-    let turn_id = producer.begin_prompt().await;
+    let turn = Turn {
+        id: &id,
+        admission_id,
+        link,
+        state,
+        turn_id: producer.begin_prompt().await,
+        producer,
+        daemon_session_id,
+    };
     // TS `abort.signal.aborted` before `promptAndWait`.
-    let cancelled = turn_cancelled(&*state.lock().await, admission_id);
-    if cancelled {
-        producer.finish_prompt(turn_id).await;
-        return cancelled_response(&id);
+    if let Err(reply) = turn.check_cancelled().await {
+        return reply;
     }
-    let prompt = DaemonCommand::PromptAndWait {
-        id: None,
-        active_session_id: hosted_daemon_session_id.clone(),
-        message: admitted.text,
-        input: bh_types::daemon::PromptInput {
-            content: None,
-            // The image blocks ride the wire form `parse_prompt_images`
-            // reads (`{type, data, mimeType}`); TS forwards `images`
-            // only when the prompt carries any.
-            images: (!admitted.images.is_empty()).then(|| {
-                json!(admitted
-                    .images
-                    .into_iter()
-                    .map(|image| json!({ "type": "image", "data": image.data, "mimeType": image.mime_type }))
-                    .collect::<Vec<_>>())
-            }),
-            // TS sends `followUp` + `queueIfBusy: true` on every ACP
-            // prompt (acp-mode.ts): a prompt carrying a streaming
-            // behavior is the worker's resume site for the post-abort
-            // queued-input suspension, so a prompt after a Stop runs.
-            streaming_behavior: Some(bh_types::daemon::StreamingBehavior::FollowUp),
-            queue_if_busy: Some(true),
-            expand_prompt_templates: None,
-            source: None,
-            agent_message_id: None,
-            custom_message: None,
-            queue_key: None,
-            prefix_messages: None,
-            admission_id: Some(admission_id.to_string()),
-            rlm_notice_nonce: None,
-        },
-        rest: Map::default(),
-    };
-    let response = match link.request_until_close(prompt).await {
-        Ok(response) => response,
-        Err(error) => {
-            publish_error_boundary(&producer, turn_id).await;
-            producer.finish_prompt(turn_id).await;
-            // The lost supervisor link (route timeout, worker loss) is
-            // classified like every other failed-prompt arm: typed data,
-            // never retryable at the boundary — the turn's outcome is
-            // unknown, so a host retry may re-run side-effecting tools.
-            return super::super::turn_failure_error(&id, &error.to_string(), &error.to_string());
-        }
-    };
-    // TS `abort.signal.aborted` after `promptAndWait`: every turn frame
-    // is published by now - the worker flushes its session events before
-    // the response leaves its socket, and the supervisor's per-client
-    // writer writes a queued event ahead of a queued response - so the
-    // settle reads the stream directly, with no marker wait.
-    let cancelled = {
-        let guard = state.lock().await;
-        turn_cancelled(&guard, admission_id)
-    };
-    if cancelled {
-        producer.finish_prompt(turn_id).await;
-        return cancelled_response(&id);
+    if let Err(reply) = turn.run_prompt(admitted).await {
+        return reply;
     }
-    // TS settle catch: one error boundary, no terminal-quiescence update.
-    if !response.success {
-        let failure = response
-            .error
-            .unwrap_or_else(|| "unknown error".to_string());
-        // The failure text rides the internal_error reply, where a test
-        // asserting only the stop reason loses it: echo it to stderr so
-        // every harness's child-stderr dump shows WHY the turn failed.
-        eprintln!("bh-daemon: acp turn failed: {failure}");
-        publish_error_boundary(&producer, turn_id).await;
-        producer.finish_prompt(turn_id).await;
-        // The worker's failure text classifies into the #200 host
-        // contract (the raw text still never rides past `details`), so
-        // the reply data is machine-readable at the transport boundary.
-        return super::super::turn_failure_error(
-            &id,
-            &failure,
-            &format!("beehive turn failed: {failure}"),
-        );
-    }
-    // The autonomous accounting for the completion envelope: the daemon's
-    // headless-completion status (TS `waitForHeadlessCompletion`), fetched
-    // after the turn settled (the response is the run's end). A failed
-    // fetch degrades to no autonomous meta (the envelope still settles
-    // without a run, quiescence zeroed).
-    let (autonomous_status, outstanding_background_jobs) =
-        fetch_autonomous_status(link, &hosted_daemon_session_id, false)
-            .await
-            .map_or((None, 0), |(status, jobs)| (Some(status), jobs));
-    // TS `abort.signal.aborted` after `waitForHeadlessCompletion`: queued
-    // continuations (goal, post-compaction autonomous) run inside that wait.
-    if turn_cancelled(&*state.lock().await, admission_id) {
-        producer.finish_prompt(turn_id).await;
-        return cancelled_response(&id);
-    }
-    // The completion observation's roster read (TS `getRlmChildSnapshots`
-    // throws): a failed read errors the prompt before the boundary, never
-    // publishes a wrong count — with the same typed data as every other
-    // failed-prompt arm.
-    let children = match fetch_rlm_children(link, &hosted_daemon_session_id).await {
-        Ok(children) => children,
-        Err(error) => {
-            publish_error_boundary(&producer, turn_id).await;
-            producer.finish_prompt(turn_id).await;
-            return super::super::turn_failure_error(&id, &error.to_string(), &error.to_string());
-        }
+    let completion_published = match turn.publish_completion().await {
+        Ok(published) => published,
+        Err(reply) => return reply,
     };
-    if turn_cancelled(&*state.lock().await, admission_id) {
-        producer.finish_prompt(turn_id).await;
-        return cancelled_response(&id);
-    }
-    let autonomous_meta = autonomous_status
-        .as_ref()
-        .filter(|status| status.enabled)
-        .map(meta::autonomous_meta);
-    // The boundary, completion, and terminal quiescence frames match the
-    // TS captures.
-    let boundary = types::AcpSessionUpdate::SessionInfoUpdate {
-        meta: meta::beehive_meta(&BeehiveSessionMeta {
-            terminal_quiescence_expected: Some(true),
-            ..Default::default()
-        }),
-    };
-    let published = producer
-        .publish(
-            &boundary,
-            turn_id,
-            BeehiveEventPhase::ResponseBoundary,
-            Some(BeehiveOutcome::Result),
-        )
-        .await;
-    // The completion envelope: the turn's own observation, with the
-    // live outstanding-subagent count the settle loop then waits down to
-    // zero.
-    let quiescence = types::AcpSessionUpdate::SessionInfoUpdate {
-        meta: meta::beehive_meta(&BeehiveSessionMeta {
-            autonomous: autonomous_meta,
-            quiescence: Some(quiescence_meta(
-                autonomous_status.as_ref(),
-                &children,
-                outstanding_background_jobs,
-            )),
-            ..Default::default()
-        }),
-    };
-    let completion_published = producer
-        .publish(&quiescence, turn_id, BeehiveEventPhase::Event, None)
-        .await;
-    // The settlement loop (TS `finalizePendingTerminal`): the barrier is
-    // the event, no timer, and the roster re-read is the response-cut
-    // telemetry (a child can publish a terminal status before its result
-    // reaches the parent). A failed barrier or read errors the prompt; a
-    // degraded status would spin the loop.
-    let settled_status = loop {
-        let (status, outstanding_background_jobs) =
-            match fetch_autonomous_status(link, &hosted_daemon_session_id, true).await {
-                Ok(status) => status,
-                Err(error) => {
-                    producer.finish_prompt(turn_id).await;
-                    return super::super::turn_failure_error(
-                        &id,
-                        &error.to_string(),
-                        &format!("ACP lifecycle reconciliation failed: {error}"),
-                    );
-                }
-            };
-        if turn_cancelled(&*state.lock().await, admission_id) {
-            producer.finish_prompt(turn_id).await;
-            return cancelled_response(&id);
-        }
-        let children = match fetch_rlm_children(link, &hosted_daemon_session_id).await {
-            Ok(children) => children,
-            Err(error) => {
-                producer.finish_prompt(turn_id).await;
-                return super::super::turn_failure_error(
-                    &id,
-                    &error.to_string(),
-                    &format!("ACP lifecycle reconciliation failed: {error}"),
-                );
-            }
-        };
-        if turn_cancelled(&*state.lock().await, admission_id) {
-            producer.finish_prompt(turn_id).await;
-            return cancelled_response(&id);
-        }
-        let terminal_quiescence =
-            quiescence_meta(Some(&status), &children, outstanding_background_jobs);
-        if terminal_quiescence.outstanding_subagents != 0 {
-            continue;
-        }
-        // TS `sealTerminal`: the terminal frame is the last update stamped
-        // with this turn; later events resume turn 0.
-        producer.finish_prompt(turn_id).await;
-        let terminal = types::AcpSessionUpdate::SessionInfoUpdate {
-            meta: meta::beehive_meta(&BeehiveSessionMeta {
-                autonomous: status.enabled.then(|| meta::autonomous_meta(&status)),
-                quiescence: Some(terminal_quiescence),
-                ..Default::default()
-            }),
-        };
-        let terminal_published = producer
-            .publish(
-                &terminal,
-                turn_id,
-                BeehiveEventPhase::TerminalQuiescence,
-                Some(BeehiveOutcome::Result),
-            )
-            .await;
-        if !published || !completion_published || !terminal_published {
-            // The typed shape even for a publish failure: a host can tell
-            // "classified, not retryable" from an untyped error here too.
-            return super::super::turn_failure_error(
-                &id,
-                "Failed to publish ACP completion",
-                "Failed to publish ACP completion",
-            );
-        }
-        break status;
+    let settled_status = match turn.settle_terminal(completion_published).await {
+        Ok(status) => status,
+        Err(reply) => return reply,
     };
     // The stop reason follows the TS mapping (acp-stop-reason.ts) plus the
     // turn's final assistant stop reason (#3363): the abort flag read after
