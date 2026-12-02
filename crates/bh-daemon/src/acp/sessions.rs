@@ -11,8 +11,8 @@ use tokio::sync::Mutex;
 
 use super::daemon::{
     admit_session, attach_daemon_session, create_daemon_session, detach_daemon_session,
-    reserve_session_slot, resolve_session_mcp_servers, summary_str, DaemonAcpOptions,
-    DaemonAcpState, DaemonBinding, DaemonLink,
+    reserve_session_slot, resolve_session_mcp_servers, DaemonAcpOptions, DaemonAcpState,
+    DaemonBinding, DaemonLink,
 };
 use super::jsonrpc;
 use super::producer::FrameSink;
@@ -191,7 +191,7 @@ async fn open_saved_session(
     let summary = create_daemon_session(link, create)
         .await
         .map_err(internal)?;
-    let active_session_id = summary_str(&summary, "activeSessionId");
+    let active_session_id = crate::protocol::string_or_empty(summary.get("activeSessionId"));
     // Loading the session this connection already hosts keeps the binding.
     if active_session_id == bound.active_session_id {
         let history = fetch_history(link, &active_session_id)
@@ -201,8 +201,8 @@ async fn open_saved_session(
     }
     let loaded = DaemonBinding {
         active_session_id,
-        session_id: summary_str(&summary, "sessionId"),
-        cwd: PathBuf::from(summary_str(&summary, "cwd")),
+        session_id: crate::protocol::string_or_empty(summary.get("sessionId")),
+        cwd: PathBuf::from(crate::protocol::string_or_empty(summary.get("cwd"))),
         client_owned: false,
         mcp_owner_id: bound.mcp_owner_id.clone(),
     };
