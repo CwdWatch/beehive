@@ -7,6 +7,7 @@ import { createSession } from "../panels/sessionActions";
 import { errorText, toast as toastPanel } from "../panels/toasts";
 import {
   applySessionEvent,
+  parseMessages,
   emptySession,
   fromSnapshot,
   pushStatus,
@@ -234,7 +235,7 @@ export async function loadOlder(): Promise<void> {
       capabilities: ATTACH_CAPABILITIES,
     });
     if (token !== generationToken) return;
-    const older: Msg[] = page?.messages ?? [];
+    const older = parseMessages(page?.messages);
     patchData((d) => ({ ...d, messages: [...older, ...d.messages], historyBeforeEntryId: page?.more ? (page.firstEntryId ?? null) : null }));
   } catch (error) {
     if (token === generationToken) note(errorText(error), "error");
