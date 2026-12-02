@@ -14,7 +14,7 @@ import { clampWidth, setLayout, useLayout } from "./layout";
 import { usePalette, useGlobalShortcuts } from "./shortcuts";
 import { IconInspector, IconSearch, IconSidebar, Logo } from "./icons";
 import { useChat } from "../chat/store";
-import { loadKeybindings, matches } from "./keybindings";
+import { keyLabel, loadKeybindings, matches } from "./keybindings";
 
 const useNarrow = () => {
   const [narrow, setNarrow] = useState(() => window.matchMedia("(max-width: 767px)").matches);
@@ -51,9 +51,8 @@ export function App() {
         window.setTimeout(() => document.querySelector<HTMLElement>("[data-activity-focus] button")?.focus(), 80);
         return;
       }
-      if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey) return;
-      if (e.key.toLowerCase() === "b") { e.preventDefault(); narrow ? setDrawer((d) => (d === "sidebar" ? null : "sidebar")) : setLayout({ sidebarOpen: !useLayout.getState().sidebarOpen }); }
-      if (e.key.toLowerCase() === "i" && route.name === "session") { e.preventDefault(); narrow ? setDrawer((d) => (d === "inspector" ? null : "inspector")) : setLayout({ inspectorOpen: !useLayout.getState().inspectorOpen }); }
+      if (matches(e, "web.sidebar.toggle")) { e.preventDefault(); narrow ? setDrawer((d) => (d === "sidebar" ? null : "sidebar")) : setLayout({ sidebarOpen: !useLayout.getState().sidebarOpen }); }
+      if (matches(e, "web.inspector.toggle") && route.name === "session") { e.preventDefault(); narrow ? setDrawer((d) => (d === "inspector" ? null : "inspector")) : setLayout({ inspectorOpen: !useLayout.getState().inspectorOpen }); }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -68,7 +67,7 @@ export function App() {
   return (
     <div className="flex h-full flex-col">
       <header className="flex h-11 shrink-0 items-center gap-1 border-b border-line bg-bg px-2">
-        <button className={iconBtn} aria-label="Toggle sidebar" title="Toggle sidebar (Ctrl+B)" aria-pressed={showSidebar} onClick={() => (narrow ? setDrawer(showSidebar ? null : "sidebar") : setLayout({ sidebarOpen: !layout.sidebarOpen }))}><IconSidebar /></button>
+        <button className={iconBtn} aria-label="Toggle sidebar" title={`Toggle sidebar (${keyLabel("web.sidebar.toggle")})`} aria-pressed={showSidebar} onClick={() => (narrow ? setDrawer(showSidebar ? null : "sidebar") : setLayout({ sidebarOpen: !layout.sidebarOpen }))}><IconSidebar /></button>
         <button className="flex items-center gap-2 rounded px-1.5 py-1 text-[13px] font-semibold tracking-tight hover:bg-selected" title="Home (g h)" onClick={() => navigate({ name: "sessions" })}>
           <Logo size={16} /> Beehive
         </button>
@@ -80,7 +79,7 @@ export function App() {
           <span className={`h-1.5 w-1.5 rounded-full ${status === "ready" ? "bg-success" : "bg-primary bh-pulse"}`} /> <span className="hidden sm:inline">{status}</span>
         </span>
         {inSession ? (
-          <button className={iconBtn} aria-label="Toggle inspector" title="Toggle inspector (Ctrl+I)" aria-pressed={showInspector} onClick={() => (narrow ? setDrawer(showInspector ? null : "inspector") : setLayout({ inspectorOpen: !layout.inspectorOpen }))}><IconInspector /></button>
+          <button className={iconBtn} aria-label="Toggle inspector" title={`Toggle inspector (${keyLabel("web.inspector.toggle")})`} aria-pressed={showInspector} onClick={() => (narrow ? setDrawer(showInspector ? null : "inspector") : setLayout({ inspectorOpen: !layout.inspectorOpen }))}><IconInspector /></button>
         ) : null}
       </header>
       <div className="relative flex min-h-0 flex-1">
