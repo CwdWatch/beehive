@@ -1,7 +1,7 @@
 //! Worker session-end kernel disposal e2e (TS `closeSession` parity): every session-end path
 //! (`kill`, daemon `shutdown`, supervisor SIGKILL) must call `AgentSessionEngine::dispose_kernel`
 //! explicitly — a process exit runs no destructors, so a surviving kernel is orphaned forever.
-//! The process-table scans diff against a baseline (ambient kernels never interfere).
+//! The process-table scans are scoped to the test daemon's own agent dir (ambient kernels never interfere).
 // The kernel census scans /proc: Linux only.
 #![cfg(target_os = "linux")]
 
@@ -49,8 +49,11 @@ fn kernel_python() -> Option<PathBuf> {
     None
 }
 
-/// Every live `python -m rlm.repl` pid on the box (ambient kernels are part of the baseline).
-fn kernel_pids() -> Vec<u32> {
+/// Every live `python -m rlm.repl` pid started under `agent_dir`: the kernel inherits the
+/// supervisor's `BEEHIVE_CODING_AGENT_DIR`, which scopes the scan to this test's own daemon
+/// (kernels of concurrent tests and of the developer's own sessions never match).
+fn kernel_pids(agent_dir: &Path) -> Vec<u32> {
+    let marker = format!("BEEHIVE_CODING_AGENT_DIR={}", agent_dir.display());
     let mut found = Vec::new();
     let entries = std::fs::read_dir("/proc").unwrap_or_else(|e| panic!("read /proc: {e}"));
     for entry in entries.flatten() {
@@ -63,7 +66,16 @@ fn kernel_pids() -> Vec<u32> {
         // The kernel is spawned as `python -m rlm.repl` (NUL-separated argv): the adjacent
         // pair avoids matching an unrelated process that merely mentions the module.
         let args: Vec<&str> = cmdline.split('\0').collect();
-        if args.windows(2).any(|window| window == ["-m", "rlm.repl"]) {
+        if !args.windows(2).any(|window| window == ["-m", "rlm.repl"]) {
+            continue;
+        }
+        let Ok(environ) = std::fs::read(format!("/proc/{pid}/environ")) else {
+            continue;
+        };
+        if environ
+            .split(|byte| *byte == 0)
+            .any(|var| var == marker.as_bytes())
+        {
             found.push(pid);
         }
     }
@@ -71,34 +83,28 @@ fn kernel_pids() -> Vec<u32> {
     found
 }
 
-/// Poll until at least one kernel pid exists outside `baseline`.
-fn await_new_kernel(baseline: &[u32], budget: Duration) -> Vec<u32> {
+/// Poll until at least one kernel pid exists under `agent_dir`.
+fn await_new_kernel(agent_dir: &Path, budget: Duration) -> Vec<u32> {
     let deadline = Instant::now() + budget;
     loop {
-        let fresh: Vec<u32> = kernel_pids()
-            .into_iter()
-            .filter(|pid| !baseline.contains(pid))
-            .collect();
+        let fresh = kernel_pids(agent_dir);
         if !fresh.is_empty() {
             return fresh;
         }
         assert!(
             Instant::now() < deadline,
-            "no kernel process appeared within the budget (baseline {baseline:?})"
+            "no kernel process appeared within the budget"
         );
         std::thread::sleep(Duration::from_millis(100));
     }
 }
 
-/// Poll until no kernel pid exists outside `baseline` — the session-end dispose under test;
+/// Poll until no kernel pid exists under `agent_dir` — the session-end dispose under test;
 /// a survivor past the budget is the leak this test exists to catch.
-fn await_kernels_gone(baseline: &[u32], budget: Duration) {
+fn await_kernels_gone(agent_dir: &Path, budget: Duration) {
     let deadline = Instant::now() + budget;
     loop {
-        let fresh: Vec<u32> = kernel_pids()
-            .into_iter()
-            .filter(|pid| !baseline.contains(pid))
-            .collect();
+        let fresh = kernel_pids(agent_dir);
         if fresh.is_empty() {
             return;
         }
@@ -328,7 +334,6 @@ fn kill_disposes_the_session_kernel() {
     let agent_dir = dir.path().join("agent");
     let socket = dir.path().join("supervisor.sock");
     let script = write_faux_script(dir.path());
-    let baseline = kernel_pids();
 
     let _daemon = spawn_supervisor(&socket, &agent_dir, &kernel_python, "15000");
     wait_socket_ready(&socket);
@@ -337,7 +342,7 @@ fn kill_disposes_the_session_kernel() {
     let session_id = create_session_with_kernel(&mut client, dir.path(), &script, "c1");
 
     // The session's kernel booted and executed the cell.
-    let kernels = await_new_kernel(&baseline, Duration::from_mins(2));
+    let kernels = await_new_kernel(&agent_dir, Duration::from_mins(2));
     await_receipt(dir.path());
 
     // User delete: the routed `kill` closes the session (the worker stops right after).
@@ -351,7 +356,7 @@ fn kill_disposes_the_session_kernel() {
 
     // The kernel died with the session: process exit never runs the
     // engine-drop teardown, so only the explicit dispose clears this.
-    await_kernels_gone(&baseline, Duration::from_secs(90));
+    await_kernels_gone(&agent_dir, Duration::from_secs(90));
 }
 
 /// Daemon `shutdown` routes a `shutdown` to every worker: each disposes its kernel
@@ -366,14 +371,13 @@ fn shutdown_disposes_session_kernels_before_the_worker_exits() {
     let agent_dir = dir.path().join("agent");
     let socket = dir.path().join("supervisor.sock");
     let script = write_faux_script(dir.path());
-    let baseline = kernel_pids();
 
     let _daemon = spawn_supervisor(&socket, &agent_dir, &kernel_python, "15000");
     wait_socket_ready(&socket);
     let (mut client, hello) = Client::connect(&socket);
     assert_eq!(hello["type"], "daemon_hello");
     let _session_id = create_session_with_kernel(&mut client, dir.path(), &script, "c1");
-    await_new_kernel(&baseline, Duration::from_mins(2));
+    await_new_kernel(&agent_dir, Duration::from_mins(2));
     await_receipt(dir.path());
 
     // Daemon stop: the supervisor routes `shutdown` to the workers and exits.
@@ -381,7 +385,7 @@ fn shutdown_disposes_session_kernels_before_the_worker_exits() {
     let shutdown = client.read_response("sd");
     assert_eq!(shutdown["success"], true, "shutdown failed: {shutdown}");
 
-    await_kernels_gone(&baseline, Duration::from_secs(90));
+    await_kernels_gone(&agent_dir, Duration::from_secs(90));
 }
 
 #[test]
@@ -394,7 +398,6 @@ fn orphan_exit_disposes_the_kernel_before_the_worker_exits() {
     let agent_dir = dir.path().join("agent");
     let socket = dir.path().join("supervisor.sock");
     let script = write_faux_script(dir.path());
-    let baseline = kernel_pids();
 
     // A short supervisor-lost window: the orphan exits quickly once the supervisor is gone.
     let mut daemon = spawn_supervisor(&socket, &agent_dir, &kernel_python, "5000");
@@ -402,7 +405,7 @@ fn orphan_exit_disposes_the_kernel_before_the_worker_exits() {
     let (mut client, hello) = Client::connect(&socket);
     assert_eq!(hello["type"], "daemon_hello");
     let _session_id = create_session_with_kernel(&mut client, dir.path(), &script, "c1");
-    await_new_kernel(&baseline, Duration::from_mins(2));
+    await_new_kernel(&agent_dir, Duration::from_mins(2));
     await_receipt(dir.path());
 
     // Hard-kill the supervisor: no graceful stop runs, so the worker's
@@ -412,5 +415,5 @@ fn orphan_exit_disposes_the_kernel_before_the_worker_exits() {
 
     // The orphaned worker exits on the lost window and disposes its kernel; the first check
     // lands 1.5s after boot and the window is 5s, so 90s covers slow boxes.
-    await_kernels_gone(&baseline, Duration::from_secs(90));
+    await_kernels_gone(&agent_dir, Duration::from_secs(90));
 }
