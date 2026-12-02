@@ -19,6 +19,22 @@ pub(crate) enum RosterFamilySeedOwner {
 }
 
 impl Supervisor {
+    /// Persist a resident's descriptor on a path that proceeds either way: a
+    /// failed write is logged, since the in-memory state stays authoritative
+    /// until the next persist.
+    pub(crate) fn persist_descriptor_logged(
+        &self,
+        resident: &ResidentWorker,
+        descriptor: &crate::descriptor::WorkerDescriptor,
+    ) {
+        if let Err(error) = persist_worker(&resident.descriptor_path, descriptor) {
+            self.log_line(&format!(
+                "failed to persist the descriptor of worker {}: {error:#}",
+                resident.worker_id
+            ));
+        }
+    }
+
     /// Complete a tombstoned stop for a worker encountered at adoption: adoption
     /// finishes the stop, never adopts the worker as healthy. The `archive_on_stop`
     /// variant rides it: the kill stop is irreversible; the per-session stop keeps
@@ -423,7 +439,7 @@ impl Supervisor {
                     let mut descriptor = resident.descriptor.lock().await;
                     descriptor.stop_requested_at = None;
                     descriptor.archive_on_stop = None;
-                    let _ = persist_worker(&resident.descriptor_path, &descriptor);
+                    self.persist_descriptor_logged(resident, &descriptor);
                     return false;
                 }
                 // Metadata retirement historically treats failed liveness probes

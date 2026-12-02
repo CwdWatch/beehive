@@ -586,7 +586,7 @@ impl Supervisor {
                 {
                     descriptor.process_start_id = Some(start_id);
                 }
-                let _ = crate::descriptor::persist_worker(&resident.descriptor_path, &descriptor);
+                self.persist_descriptor_logged(&resident, &descriptor);
             }
             self.finish_tombstoned_stop(&resident, true).await;
             return Err(anyhow!(

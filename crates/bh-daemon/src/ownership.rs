@@ -210,7 +210,7 @@ impl Supervisor {
             descriptor.archive_on_stop = None;
             descriptor.lifecycle = DaemonWorkerLifecycle::Recovering;
             let last_error = descriptor.last_error.clone();
-            let _ = persist_worker(&resident.descriptor_path, &descriptor);
+            self.persist_descriptor_logged(&resident, &descriptor);
             last_error
         };
         let connected = resident.route_state().connected;
@@ -220,7 +220,7 @@ impl Supervisor {
             // reports a ready, connected worker as ready).
             let mut descriptor = resident.descriptor.lock().await;
             descriptor.lifecycle = DaemonWorkerLifecycle::Ready;
-            let _ = persist_worker(&resident.descriptor_path, &descriptor);
+            self.persist_descriptor_logged(&resident, &descriptor);
         } else {
             // Retire the crash watch before anything awaits: past its backoff it would
             // relaunch a second worker beside this one.

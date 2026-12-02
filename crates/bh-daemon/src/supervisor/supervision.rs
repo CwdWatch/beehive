@@ -2,11 +2,11 @@
 //! the spawn/connect plumbing.
 use super::routing::{WorkerRouteError, WORKER_REQUEST_TIMEOUT_MS};
 use super::{
-    anyhow, connect_transport, create_command_payload, json, mpsc, persist_worker,
-    persist_worker_at, probe_worker_socket, util, Arc, Child, Command, Context,
-    DaemonWorkerLifecycle, Duration, Ordering, PathBuf, ResidentWorker, Result, RouteAdmission,
-    Supervisor, TempSync, TypedCreateRejection, Value, WorkerRequest, WorkerTransition,
-    ROUTE_TIMEOUT_MS, WORKER_AUTH_FLOOR_MS,
+    anyhow, connect_transport, create_command_payload, json, mpsc, persist_worker_at,
+    probe_worker_socket, util, Arc, Child, Command, Context, DaemonWorkerLifecycle, Duration,
+    Ordering, PathBuf, ResidentWorker, Result, RouteAdmission, Supervisor, TempSync,
+    TypedCreateRejection, Value, WorkerRequest, WorkerTransition, ROUTE_TIMEOUT_MS,
+    WORKER_AUTH_FLOOR_MS,
 };
 use crate::lease::is_process_alive;
 
@@ -260,7 +260,7 @@ impl Supervisor {
                 let journal_path = descriptor.recovery_journal_path.clone();
                 let owner_pid = descriptor.pid as u32;
                 let owner_start_id = descriptor.process_start_id.clone();
-                let _ = persist_worker(&resident.descriptor_path, &descriptor);
+                self.persist_descriptor_logged(&resident, &descriptor);
                 drop(descriptor);
                 // The give-up settles its own revival evidence: the journal's busy records
                 // are what a later boot reads as "interrupted live work" — the give-up
@@ -544,7 +544,7 @@ impl Supervisor {
         descriptor.lifecycle = DaemonWorkerLifecycle::Ready;
         // The persisted failure count stays: the give-up cap and any
         // adoption decision read the real history, not a relaunch-blanked one.
-        let _ = persist_worker(&resident.descriptor_path, &descriptor);
+        self.persist_descriptor_logged(resident, &descriptor);
         drop(descriptor);
         // The replayed create restored the session: routed client commands
         // may run against this worker again.
