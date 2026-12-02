@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { contextPercent, inboxReadAfter, formatCount, spellPathToken, applySessionEvent, emptySession, filterCommands, fromSnapshot, parseBang, parseSkillBlock, pathTokenAt, queueOf, sequenceVerdict, BUILTIN_COMMANDS } from "./model";
+import { contextPercent, inboxReadAfter, formatCount, spellPathToken, applySessionEvent, emptySession, filterCommands, fromSnapshot, modelLabel, parseBang, parseSkillBlock, pathTokenAt, queueOf, sequenceVerdict, BUILTIN_COMMANDS } from "./model";
 
 const assistant = (text: string) => ({ role: "assistant", content: [{ type: "text", text }] });
 
@@ -109,5 +109,19 @@ describe("inboxReadAfter", () => {
     const result = { role: "toolResult", toolCallId: "t1", content: [{ type: "text", text: "child: done" }] };
     expect(inboxReadAfter([notice, call, result], notice)).toBe("child: done");
     expect(inboxReadAfter([notice], notice)).toBeNull();
+  });
+});
+
+describe("modelLabel", () => {
+  const router = { model: { provider: "plugin", id: "smart-opus", name: "Smart Opus" } };
+  it("shows the model that served a router model's latest reply", () => {
+    const messages = [
+      { role: "assistant", provider: "openai-codex", model: "gpt-5.6-sol" },
+      { role: "user" },
+      { role: "assistant", provider: "anthropic", model: "claude-opus-5-5" },
+    ];
+    expect(modelLabel(router, messages)).toBe("Smart Opus → claude-opus-5-5");
+    expect(modelLabel(router, [])).toBe("Smart Opus");
+    expect(modelLabel({ model: { provider: "anthropic", id: "x", name: "X" } }, messages)).toBe("X");
   });
 });

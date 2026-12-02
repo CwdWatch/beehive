@@ -65,7 +65,7 @@ export function StatusBar() {
   return (
     <>
       <div className="@container relative z-20 flex min-w-0 items-center gap-x-0.5 whitespace-nowrap border-t border-line bg-bg px-1.5 py-0.5 font-mono text-[11px] text-muted">
-        <button type="button" className="min-w-16 max-w-[14rem] shrink truncate rounded px-1.5 py-0.5 font-medium text-fg hover:bg-selected" title="Select model (Ctrl+L)" onClick={() => setPicker(true)}>{modelLabel(state)}</button>
+        <button type="button" className="min-w-16 max-w-[14rem] shrink truncate rounded px-1.5 py-0.5 font-medium text-fg hover:bg-selected" title="Select model (Ctrl+L)" onClick={() => setPicker(true)}>{modelLabel(state, data.messages)}</button>
         {reasoning ? (
           <Menu hideOnMobile label="Thinking level" button={<span>thinking: <b className="font-medium text-fg">{state.thinkingLevel ?? "off"}</b></span>}>
             {(close) => levels.map((level) => <Item key={level} active={level === state.thinkingLevel} onClick={() => { void setThinking(level); close(); }}>{level}</Item>)}

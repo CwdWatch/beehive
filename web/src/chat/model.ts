@@ -192,10 +192,21 @@ export function queueOf(state: Record<string, any>): QueueView {
   return { steering: strings(actions.steering), followUps: strings(actions.followUps), starting };
 }
 
-export function modelLabel(state: Record<string, any>): string {
+/**
+ * The selected model's name. A router-plugin model (provider `plugin`) also shows the model its
+ * latest reply came from: `Smart Opus → claude-opus-5-5`.
+ */
+export function modelLabel(state: Record<string, any>, messages: Msg[] = []): string {
   const model = state.model;
   if (!model) return "no model";
-  return typeof model === "string" ? model : (model.name ?? model.id ?? "model");
+  if (typeof model === "string") return model;
+  const name = model.name ?? model.id ?? "model";
+  if (model.provider !== "plugin") return name;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i];
+    if (m.role === "assistant" && m.provider && m.provider !== "plugin" && m.model) return `${name} → ${m.model}`;
+  }
+  return name;
 }
 
 export function contextPercent(state: Record<string, any>): number | null {

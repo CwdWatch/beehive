@@ -1,0 +1,1 @@
+- Added Python plugins: a file in `~/.beehive/plugins/` or `<project>/.beehive/plugins/` can declare a router model (`plugin/<id>`) that picks the serving model per turn, for example by remaining plan usage; see `docs/plugins.md`.
