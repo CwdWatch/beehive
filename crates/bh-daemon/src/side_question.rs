@@ -50,7 +50,7 @@ impl SideQuestionManager {
     /// `start_side_question`: one run per client per session; the response
     /// acknowledges before the run answers, results stream as `side_question_event` frames.
     pub(crate) fn start(&self, payload: &Value) -> DaemonResponse {
-        let side_question_id = crate::util::string_field(payload, "sideQuestionId");
+        let side_question_id = crate::protocol::string_or_empty(payload.get("sideQuestionId"));
         if side_question_id.is_empty() {
             return response_failure(
                 None,
@@ -59,7 +59,7 @@ impl SideQuestionManager {
                 None,
             );
         }
-        let question = crate::util::string_field(payload, "question");
+        let question = crate::protocol::string_or_empty(payload.get("question"));
         if question.is_empty() {
             return response_failure(
                 None,
@@ -127,7 +127,7 @@ impl SideQuestionManager {
 
     /// `abort_side_question` (TS handler): only the owner client can abort.
     pub(crate) fn abort(&self, payload: &Value) -> DaemonResponse {
-        let side_question_id = crate::util::string_field(payload, "sideQuestionId");
+        let side_question_id = crate::protocol::string_or_empty(payload.get("sideQuestionId"));
         let client_id = payload
             .get("clientId")
             .and_then(Value::as_str)

@@ -403,18 +403,8 @@ fn status_from_branch(branch: &[&crate::session_store::SessionEntry]) -> &'stati
 fn branch_model(branch: &[&crate::session_store::SessionEntry]) -> Option<(String, String)> {
     branch.iter().rev().find_map(|entry| {
         (entry.type_ == "model_change").then(|| {
-            let provider = entry
-                .fields
-                .get("provider")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string();
-            let model_id = entry
-                .fields
-                .get("modelId")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string();
+            let provider = crate::protocol::string_or_empty(entry.fields.get("provider"));
+            let model_id = crate::protocol::string_or_empty(entry.fields.get("modelId"));
             (provider, model_id)
         })
     })

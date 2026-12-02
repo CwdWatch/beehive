@@ -259,7 +259,7 @@ fn parse_daemon_command_value(
             })?;
             (id, protocol, client_id, command_value)
         } else {
-            let id = crate::util::string_field(&value, "id");
+            let id = crate::protocol::string_or_empty(value.get("id"));
             (id, current_protocol_info(), None, value)
         };
     let type_name = command_value
@@ -377,6 +377,17 @@ pub fn parse_supervisor_command_line(
         ));
     }
     parse_daemon_command_value(value)
+}
+
+/// A JSON string field read as owned text; empty when the field is absent or
+/// not a string. Takes the result of `.get(key)` so it serves both `Value`
+/// and `Map` payloads.
+#[must_use]
+pub fn string_or_empty(field: Option<&Value>) -> String {
+    field
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string()
 }
 
 /// `proc:<start_time>` identity of a process (shared platform contract).

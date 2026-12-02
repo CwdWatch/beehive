@@ -522,18 +522,8 @@ async fn direct_ticket_delivers_to_the_target_worker_socket() {
             let Some(frame) = reader.read_frame().await.unwrap() else {
                 return;
             };
-            let command_type = frame
-                .header
-                .get("commandType")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string();
-            let request_id = frame
-                .header
-                .get("requestId")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string();
+            let command_type = crate::protocol::string_or_empty(frame.header.get("commandType"));
+            let request_id = crate::protocol::string_or_empty(frame.header.get("requestId"));
             let payload: Value = serde_json::from_slice(&frame.payload).unwrap();
             recorded
                 .lock()

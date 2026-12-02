@@ -834,18 +834,10 @@ impl Supervisor {
                             frame.header.get("outboundType")
                         );
                     }
-                    let outbound_type = frame
-                        .header
-                        .get("outboundType")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default()
-                        .to_string();
-                    let request_id = frame
-                        .header
-                        .get("requestId")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default()
-                        .to_string();
+                    let outbound_type =
+                        crate::protocol::string_or_empty(frame.header.get("outboundType"));
+                    let request_id =
+                        crate::protocol::string_or_empty(frame.header.get("requestId"));
                     if outbound_type == "response" {
                         // The response rides as bytes: the route splices the client's command
                         // id in front of the worker's own line; the bookkeeping scalars travel

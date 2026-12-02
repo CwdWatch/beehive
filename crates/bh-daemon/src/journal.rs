@@ -596,7 +596,7 @@ fn parse_queue_snapshot_records(path: &Path) -> Result<HashMap<String, WorkerQue
                 .get("suspended")
                 .and_then(Value::as_bool)
                 .unwrap_or(false),
-            recorded_at: crate::util::string_field(&record, "recorded_at"),
+            recorded_at: crate::protocol::string_or_empty(record.get("recorded_at")),
         };
         latest.insert(active_session_id.to_string(), entry);
     }

@@ -186,7 +186,7 @@ impl Worker {
                 None,
             );
         };
-        let owner_client_id = crate::util::string_field(payload, "clientId");
+        let owner_client_id = crate::protocol::string_or_empty(payload.get("clientId"));
         let pause_id = self
             .input_pauses
             .acquire(&active_session_id, &owner_client_id, lease_key);
@@ -213,7 +213,7 @@ impl Worker {
             .and_then(Value::as_str)
             .unwrap_or(&self.config.active_session_id)
             .to_string();
-        let owner_client_id = crate::util::string_field(payload, "clientId");
+        let owner_client_id = crate::protocol::string_or_empty(payload.get("clientId"));
         match self.release_session_pause(pause_id, &owner_client_id, &active_session_id) {
             ReleaseOutcome::Released | ReleaseOutcome::Unknown => {
                 response_success(None, "release_session_input_pause", None)

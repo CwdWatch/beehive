@@ -242,7 +242,7 @@ impl Worker {
                         .and_then(Value::as_str)
                         .filter(|preview| !preview.is_empty())
                         .map(str::to_string),
-                    message: crate::util::string_field(payload, "text"),
+                    message: crate::protocol::string_or_empty(payload.get("text")),
                     custom_message: payload
                         .get("customMessage")
                         .filter(|message| !message.is_null())
@@ -530,12 +530,7 @@ mod tests {
                 .filter(|entry| entry.type_ == "custom_message")
                 .map(|entry| {
                     (
-                        entry
-                            .fields
-                            .get("customType")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default()
-                            .to_string(),
+                        crate::protocol::string_or_empty(entry.fields.get("customType")),
                         entry.fields.get("content").cloned().unwrap_or(Value::Null),
                     )
                 })

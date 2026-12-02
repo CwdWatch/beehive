@@ -399,13 +399,7 @@ impl ResidentWorker {
         let file_stem = std::path::Path::new(session_file)
             .file_stem()
             .map_or_default(|stem| stem.to_string_lossy().to_string());
-        let name = descriptor
-            .create_command
-            .rest
-            .get("name")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string();
+        let name = crate::protocol::string_or_empty(descriptor.create_command.rest.get("name"));
         (descriptor.root_active_session_id.clone(), file_stem, name)
     }
 

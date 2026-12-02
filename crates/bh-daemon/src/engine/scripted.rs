@@ -172,7 +172,7 @@ impl ScriptedEngine {
     fn response_text(response: &Value) -> String {
         match response {
             Value::String(text) => text.clone(),
-            Value::Object(_) => crate::util::string_field(response, "text"),
+            Value::Object(_) => crate::protocol::string_or_empty(response.get("text")),
             _ => String::new(),
         }
     }
@@ -654,7 +654,7 @@ impl SessionEngine for ScriptedEngine {
         }
         BranchSummaryOutcome::Complete {
             run: BranchSummaryRun {
-                summary: crate::util::string_field(entry, "summary"),
+                summary: crate::protocol::string_or_empty(entry.get("summary")),
                 usage: entry.get("usage").cloned().filter(|usage| !usage.is_null()),
                 details: entry.get("details").cloned().filter(|d| !d.is_null()),
                 model: (|| {

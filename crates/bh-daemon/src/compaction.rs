@@ -219,11 +219,7 @@ impl CompactionManager {
         };
         // The engine's id references its in-memory entry list: re-pin the boundary to the
         // durable cut.
-        let first_kept_entry_id = fields
-            .get("firstKeptEntryId")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string();
+        let first_kept_entry_id = crate::protocol::string_or_empty(fields.get("firstKeptEntryId"));
         let first_kept_entry_id = if first_kept_entry_id.is_empty() {
             store
                 .branch()
