@@ -623,7 +623,7 @@ impl Worker {
                         for row in crate::worker::refinement_result_rows(&result) {
                             self.emit_custom_row(&row);
                         }
-                        crate::user_bash::emit_session_event_frame(
+                        crate::worker::emit_worker_event_with(
                             &self.core,
                             &self.events,
                             crate::worker::refine_complete_event(&result),

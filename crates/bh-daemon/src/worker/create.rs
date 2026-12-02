@@ -657,7 +657,7 @@ impl Worker {
                     if let Some(parent_id) = core.lock().unwrap().rlm_child_id.clone() {
                         child["parentId"] = json!(parent_id);
                     }
-                    crate::user_bash::emit_session_event_frame(
+                    crate::worker::emit_worker_event_with(
                         &core,
                         &events,
                         json!({ "type": "rlm_child_update", "child": child }),

@@ -588,7 +588,7 @@ impl Worker {
                 concrete.set_late_agent_message_sink(std::sync::Arc::new(
                     move |tool_call_id, message| {
                         let wire = bh_core::sent_agent_message_json(&message);
-                        crate::user_bash::emit_session_event_frame(
+                        emit_worker_event_with(
                             &late_core,
                             &late_events,
                             serde_json::json!({
@@ -804,7 +804,6 @@ impl Worker {
             std::sync::Arc::clone(&engine),
             events.clone(),
             Arc::clone(&core),
-            config.active_session_id.clone(),
             config.agent_dir.clone(),
         );
         let tree_navigation = crate::branch_navigation::TreeNavigation::new(
