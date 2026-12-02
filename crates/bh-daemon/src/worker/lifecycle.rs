@@ -559,15 +559,7 @@ impl Worker {
                         if let Some(goal) = continuation.goal_update {
                             {
                                 let mut core = self.core.lock().unwrap();
-                                if let Some(store) = core.store.as_mut() {
-                                    let _ = store.persist_entry(
-                                        "custom",
-                                        json!({
-                                            "customType": bh_core::goals::GOAL_STATE_CUSTOM_TYPE,
-                                            "data": goal,
-                                        }),
-                                    );
-                                }
+                                core.persist_goal_state(&goal);
                             }
                             self.emit_worker_event(json!({
                                 "type": "goal_update",

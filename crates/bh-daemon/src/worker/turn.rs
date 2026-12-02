@@ -718,17 +718,7 @@ impl TurnRunner {
                         core.running_tool_calls.remove(tool_call_id);
                     }
                     EngineEvent::CustomMessage(message) => {
-                        if let Some(store) = core.store.as_mut() {
-                            let _ = store.persist_entry(
-                                "custom_message",
-                                json!({
-                                    "customType": message.get("customType").cloned().unwrap_or(Value::Null),
-                                    "content": message.get("content").cloned().unwrap_or(Value::Null),
-                                    "display": message.get("display").cloned().unwrap_or(Value::Bool(true)),
-                                    "details": message.get("details").cloned().unwrap_or(Value::Null),
-                                }),
-                            );
-                        }
+                        persist_custom_row(&mut core, message);
                     }
                     EngineEvent::Compaction { entry, .. } => {
                         // A skipped compaction carries a null entry: publish
@@ -760,15 +750,7 @@ impl TurnRunner {
                     }
                     // The durable mirror of a goal-state change: each row is the new state.
                     EngineEvent::GoalUpdate { goal } => {
-                        if let Some(store) = core.store.as_mut() {
-                            let _ = store.persist_entry(
-                                "custom",
-                                json!({
-                                    "customType": bh_core::goals::GOAL_STATE_CUSTOM_TYPE,
-                                    "data": goal,
-                                }),
-                            );
-                        }
+                        core.persist_goal_state(&goal);
                     }
                     _ => {}
                 }

@@ -122,6 +122,23 @@ pub(crate) struct SessionCore {
 pub(crate) const IGNORED_WAKE_LIMIT: u32 = 3;
 
 impl SessionCore {
+    /// Append the new goal state as a durable `custom` row. The row mirrors the
+    /// live goal, so a failed write is logged, never fatal.
+    pub(crate) fn persist_goal_state(&mut self, goal: &impl serde::Serialize) {
+        let Some(store) = self.store.as_mut() else {
+            return;
+        };
+        if let Err(error) = store.persist_entry(
+            "custom",
+            serde_json::json!({
+                "customType": bh_core::goals::GOAL_STATE_CUSTOM_TYPE,
+                "data": goal,
+            }),
+        ) {
+            eprintln!("bh-daemon: goal-state persistence failed: {error:#}");
+        }
+    }
+
     /// Reserve the next event sequence number.
     pub(crate) fn next_event_sequence(&mut self) -> u64 {
         self.last_event_sequence += 1;
