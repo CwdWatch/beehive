@@ -137,6 +137,10 @@ pub(crate) async fn bootstrap_venv(
         "--python".to_string(),
         python_str,
         source_dir.to_string_lossy().to_string(),
+        // The local runtime keeps version 0.1.0 across releases: without this, uv serves its
+        // cached wheel of an older checkout (a new package like beehive_plugin never lands).
+        "--reinstall-package".to_string(),
+        "beehive-runtime".to_string(),
     ];
     install_args.push(STATE_SNAPSHOT_REQUIREMENT.to_string());
     for uv_arg in default_rlm_extra_uv_args() {
