@@ -290,26 +290,18 @@ impl SessionCore {
         }
     }
 
-    /// A created session core for command modules' unit tests (the private
-    /// bookkeeping fields stay owned here).
-    #[cfg(test)]
-    pub(crate) fn test_core(store: Option<SessionFile>, cwd: String) -> Self {
-        let (compaction_active_ms, compaction_epoch) = store
-            .as_ref()
-            .map_or((0, None), SessionFile::compaction_clock_state);
+    /// A fresh, not yet created session core.
+    pub(crate) fn new(active_session_id: String) -> Self {
         SessionCore {
-            active_session_id: store.as_ref().map_or_else(
-                || "test-session".to_string(),
-                |store| store.session_id().to_string(),
-            ),
-            generation: String::new(),
+            active_session_id,
+            generation: crate::util::new_display_id(),
             last_event_sequence: 0,
-            store,
-            cwd,
+            store: None,
+            cwd: String::new(),
             steering: VecDeque::new(),
             follow_up: VecDeque::new(),
             busy: false,
-            created: true,
+            created: false,
             attached_client_ids: Vec::new(),
             abort_requested: false,
             turn_cancelled: false,
@@ -318,10 +310,9 @@ impl SessionCore {
             shutdown_requested: false,
             last_activity_ms: 0,
             compacting: false,
-            running_tool_calls: std::collections::HashSet::new(),
-            running_admission_ids: std::collections::HashSet::new(),
-            tool_use_count: 0,
             auto_compaction_enabled: true,
+            // TS seeds `_lastSessionActionSnapshot` with the empty projection:
+            // the first empty snapshot is not an update.
             last_action_snapshot: Some(SessionActionSnapshot::default()),
             rlm_depth: 0,
             runtime_kind: "top-level".to_string(),
@@ -338,13 +329,38 @@ impl SessionCore {
             retry_abort_requested: false,
             queued_input_suspended: false,
             ignored_background_wakes: 0,
-            inbox_read_since_pickup: false,
             tool_uses_at_pickup: 0,
+            inbox_read_since_pickup: false,
             pending_next_turn: Vec::new(),
             active_action: None,
-            compaction_active_ms,
+            running_tool_calls: std::collections::HashSet::new(),
+            running_admission_ids: std::collections::HashSet::new(),
+            tool_use_count: 0,
+            compaction_active_ms: 0,
             compaction_active_since: None,
+            compaction_epoch: None,
+        }
+    }
+
+    /// A created session core for command modules' unit tests (the private
+    /// bookkeeping fields stay owned here).
+    #[cfg(test)]
+    pub(crate) fn test_core(store: Option<SessionFile>, cwd: String) -> Self {
+        let (compaction_active_ms, compaction_epoch) = store
+            .as_ref()
+            .map_or((0, None), SessionFile::compaction_clock_state);
+        let active_session_id = store.as_ref().map_or_else(
+            || "test-session".to_string(),
+            |store| store.session_id().to_string(),
+        );
+        SessionCore {
+            generation: String::new(),
+            store,
+            cwd,
+            created: true,
+            compaction_active_ms,
             compaction_epoch,
+            ..Self::new(active_session_id)
         }
     }
 }
