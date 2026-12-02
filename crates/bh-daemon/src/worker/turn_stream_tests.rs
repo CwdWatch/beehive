@@ -53,6 +53,7 @@ fn burst_runner(engine: Arc<dyn SessionEngine>) -> TurnRunner {
         scoped_models: Vec::new(),
         retry_abort_requested: false,
         queued_input_suspended: false,
+        goal_continuation_withdrawn: false,
         ignored_background_wakes: 0,
         tool_uses_at_pickup: 0,
         inbox_read_since_pickup: false,

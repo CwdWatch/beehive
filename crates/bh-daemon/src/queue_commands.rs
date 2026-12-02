@@ -72,6 +72,12 @@ impl Worker {
         let index = index as usize;
         let (status, queue_changed): (&'static str, bool) = {
             let mut core = self.core.lock().unwrap();
+            let deleting_goal_continuation = mutation_type == "delete"
+                && match lane {
+                    Lane::Steering => core.steering.get(index),
+                    Lane::FollowUp => core.follow_up.get(index),
+                }
+                .is_some_and(crate::worker::is_goal_context_item);
             let status = match lane {
                 Lane::Steering => mutate_lane(
                     &mut core.steering,
@@ -90,6 +96,9 @@ impl Worker {
                     DELETED,
                 ),
             };
+            if status == "applied" && deleting_goal_continuation {
+                core.goal_continuation_withdrawn = true;
+            }
             if status == "applied" {
                 // A replace onto another lane is an arrival there: the item
                 // keeps its priority and enqueues by it. The non-overlapping
