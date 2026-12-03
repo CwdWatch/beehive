@@ -8,6 +8,8 @@ use super::{
 
 use serde_json::Value;
 
+use super::workflow_task::{MemoryApply, WorkflowTask};
+
 use crate::engine::GoalControlRequest;
 use crate::protocol::DaemonResponse;
 use crate::session_store::SessionMessagesQuery;
@@ -211,6 +213,33 @@ impl Worker {
         }
     }
 
+    /// The memory-rewrite target of a workflow that rewrites harness memory.
+    fn workflow_memory_target(
+        &self,
+        memory: bh_core::workflows::WorkflowHarnessMemory,
+        input: &Value,
+    ) -> Result<MemoryApply, String> {
+        let Some(data) = input.as_object() else {
+            return Err("Workflow input must be an object".to_string());
+        };
+        let scope = crate::rlm_children::workflow_memory_scope(data, &memory.scope_input_field)
+            .map_err(|error| error.to_string())?;
+        let dir = match scope {
+            bh_core::refinement::HarnessScope::Global => {
+                bh_core::refinement::get_global_harness_state_dir(&self.config.agent_dir)
+            }
+            bh_core::refinement::HarnessScope::Local => {
+                let core = self.core.lock().unwrap();
+                let Some(log) = core.store.as_ref().map(|store| store.path.as_path()) else {
+                    return Err("A saved session is required to rewrite local memory".to_string());
+                };
+                bh_core::session_engine::harness_digest::local_harness_dir_for_log(log)
+                    .ok_or_else(|| "Cannot resolve the local harness directory".to_string())?
+            }
+        };
+        Ok((memory.interactive_apply_output_field, dir, scope))
+    }
+
     fn start_workflow(&self, payload: &Value) -> DaemonResponse {
         const COMMAND: &str = "run_workflow";
         if let Err(reply) = self.require_created(COMMAND) {
@@ -237,54 +266,10 @@ impl Worker {
         let apply_context_field = definition.interactive_apply_context_field;
         let input = payload["input"].clone();
         let memory_apply = match definition.harness_memory {
-            Some(memory) => {
-                let Some(data) = input.as_object() else {
-                    return response_failure(
-                        None,
-                        COMMAND,
-                        "Workflow input must be an object",
-                        None,
-                    );
-                };
-                let scope = match crate::rlm_children::workflow_memory_scope(
-                    data,
-                    &memory.scope_input_field,
-                ) {
-                    Ok(scope) => scope,
-                    Err(error) => {
-                        return response_failure(None, COMMAND, &error.to_string(), None);
-                    }
-                };
-                let dir = match scope {
-                    bh_core::refinement::HarnessScope::Global => {
-                        bh_core::refinement::get_global_harness_state_dir(&self.config.agent_dir)
-                    }
-                    bh_core::refinement::HarnessScope::Local => {
-                        let core = self.core.lock().unwrap();
-                        let Some(log) = core.store.as_ref().map(|store| store.path.as_path())
-                        else {
-                            return response_failure(
-                                None,
-                                COMMAND,
-                                "A saved session is required to rewrite local memory",
-                                None,
-                            );
-                        };
-                        let Some(dir) =
-                            bh_core::session_engine::harness_digest::local_harness_dir_for_log(log)
-                        else {
-                            return response_failure(
-                                None,
-                                COMMAND,
-                                "Cannot resolve the local harness directory",
-                                None,
-                            );
-                        };
-                        dir
-                    }
-                };
-                Some((memory.interactive_apply_output_field, dir, scope))
-            }
+            Some(memory) => match self.workflow_memory_target(memory, &input) {
+                Ok(target) => Some(target),
+                Err(message) => return response_failure(None, COMMAND, &message, None),
+            },
             None => None,
         };
         let applies_state = apply_context_field.is_some() || memory_apply.is_some();
@@ -320,179 +305,26 @@ impl Worker {
         if interrupt {
             self.request_abort();
         }
-        let name = name.to_owned();
-        let core = self.core.clone();
-        let events = self.events.clone();
-        let engine = std::sync::Arc::clone(&self.engine);
-        let idle_notify = std::sync::Arc::clone(&self.idle_notify);
-        let queued_idle_notify = std::sync::Arc::clone(&idle_notify);
-        let queued_core = self.core.clone();
-        let queued_session = session.clone();
-        let workflow_runs = std::sync::Arc::clone(&self.workflow_runs);
-        let recovery = std::sync::Arc::clone(&self.recovery);
-        let work_notify = std::sync::Arc::clone(&self.work_notify);
-        let task_run_id = run_id.clone();
-        tokio::spawn(async move {
-            if queued_for_idle {
-                loop {
-                    let idle = queued_idle_notify.notified();
-                    tokio::pin!(idle);
-                    idle.as_mut().enable();
-                    let admitted = {
-                        let mut core = queued_core.lock().unwrap();
-                        if core.generation != queued_session || core.shutdown_requested {
-                            workflow_runs.fail(
-                                &task_run_id,
-                                "target session changed before workflow admission",
-                            );
-                            return;
-                        }
-                        if core.busy || core.compacting {
-                            false
-                        } else {
-                            core.compacting = true;
-                            true
-                        }
-                    };
-                    if admitted {
-                        break;
-                    }
-                    idle.await;
-                }
-            }
-            workflow_runs.mark_running(&task_run_id);
-            let mut result = host.run_workflow(&name, input).await;
-            let mut memory_backup = None;
-            if let (Ok(output), Some((field, dir, scope))) = (&result, &memory_apply) {
-                let applied = output
-                    .get(field)
-                    .ok_or_else(|| {
-                        anyhow::anyhow!("workflow memory output field {field:?} is missing")
-                    })
-                    .and_then(|memories| {
-                        bh_core::refinement::apply_workflow_memories(dir, *scope, memories)
-                    });
-                match applied {
-                    Ok(backup) => memory_backup = backup,
-                    Err(error) => {
-                        result = Err(anyhow::anyhow!("apply workflow memory rewrite: {error:#}"));
-                    }
-                }
-            }
-            let (mut text, mut details) = match &result {
-                Ok(output) => (
-                    format!("Workflow {name}\n{output:#}"),
-                    json!({"workflow":name,"severity":"info","output":output}),
-                ),
-                Err(error) => (
-                    format!("Workflow {name} failed: {error:#}"),
-                    json!({"workflow":name,"severity":"error","error":format!("{error:#}")}),
-                ),
-            };
-            if let Some(backup) = memory_backup {
-                details["memoryApplied"] = json!(true);
-                details["memoryBackup"] = json!(backup);
-            }
-            let summary = result.as_ref().ok().and_then(|output| {
-                apply_context_field
-                    .as_deref()
-                    .and_then(|field| output.get(field))
-                    .and_then(Value::as_str)
-                    .filter(|summary| !summary.trim().is_empty())
-                    .map(str::to_owned)
-            });
-            if apply_context_field.is_some() && summary.is_none() && result.is_ok() {
-                text.push_str("\nContext rewrite failed: the configured output field was empty.");
-                details["severity"] = json!("error");
-                details["contextApplied"] = json!(false);
-            }
-            let row = json!({"role":"custom","customType":bh_types::slash_commands::SESSION_SLASH_COMMAND_RESULT_CUSTOM_TYPE,
-                "content":text,"display":true,"timestamp":crate::util::now_ms(),"details":details});
-            let branch_entries = {
-                let mut core = core.lock().unwrap();
-                if core.generation != session {
-                    drop(core);
-                    workflow_runs.fail(
-                        &task_run_id,
-                        "target session changed while workflow was running",
-                    );
-                    return;
-                }
-                persist_custom_row(&mut core, &row);
-                let branch_entries = summary.as_ref().and_then(|summary| {
-                    let store = core.store.as_mut()?;
-                    store
-                        .persist_entry("compaction", workflow_context_compaction(summary, &name))
-                        .ok()?;
-                    Some(store.branch_file_entries())
-                });
-                super::broadcast_custom_row_locked(&mut core, &events, &row);
-                branch_entries
-            };
-            if let Some(branch_entries) = branch_entries {
-                if let Err(error) = crate::branch_navigation::rebuild_engine_context(
-                    &engine,
-                    branch_entries,
-                    bh_core::session_engine::goal_driver::GoalBranchReload::SameTimeline,
-                )
-                .await
-                {
-                    eprintln!("bh-daemon: workflow context rebuild failed: {error}");
-                }
-            }
-            if applies_state {
-                let mut core = core.lock().unwrap();
-                if core.generation == session {
-                    core.compacting = false;
-                }
-                idle_notify.notify_waiters();
-            }
-            if continue_turn && result.is_ok() {
-                let queued = {
-                    let mut core = core.lock().unwrap();
-                    if core.generation != session || core.shutdown_requested {
-                        false
-                    } else {
-                        let busy = core.busy;
-                        core.queued_input_suspended = false;
-                        let item = QueuedItem {
-                            priority: super::QueuePriority::Human,
-                            preview: None,
-                            message: "Continue from the updated session state. Resume the interrupted task without repeating completed work.".to_string(),
-                            custom_message: None,
-                            agent_message: None,
-                            queue_key: Some(format!("workflow-continuation:{task_run_id}")),
-                            admission_id: None,
-                            images: Vec::new(),
-                            done: None,
-                            queue_visible: busy,
-                            policy: if busy { super::TurnPolicy::Queued } else { super::TurnPolicy::Direct },
-                            forced_batch: false,
-                        };
-                        core.enqueue(
-                            if busy {
-                                super::Lane::FollowUp
-                            } else {
-                                super::Lane::Steering
-                            },
-                            item,
-                        );
-                        true
-                    }
-                };
-                if queued {
-                    super::checkpoint_queue_recovery(
-                        &recovery,
-                        &core,
-                        QueueCheckpoint::Admitted {
-                            operation: "workflow_continuation",
-                        },
-                    );
-                    work_notify.notify_one();
-                }
-            }
-            workflow_runs.finish(&task_run_id, &result);
-        });
+        let task = WorkflowTask {
+            core: self.core.clone(),
+            events: self.events.clone(),
+            engine: std::sync::Arc::clone(&self.engine),
+            idle_notify: std::sync::Arc::clone(&self.idle_notify),
+            work_notify: std::sync::Arc::clone(&self.work_notify),
+            workflow_runs: std::sync::Arc::clone(&self.workflow_runs),
+            recovery: std::sync::Arc::clone(&self.recovery),
+            host,
+            session,
+            run_id: run_id.clone(),
+            name: name.to_owned(),
+            input,
+            queued_for_idle,
+            applies_state,
+            continue_turn,
+            apply_context_field,
+            memory_apply,
+        };
+        tokio::spawn(task.run());
         response_success(
             None,
             COMMAND,
@@ -1306,7 +1138,7 @@ fn cleared_agent_message_bounce_text(receiver: &str, message: &str) -> String {
 }
 
 /// Durable compaction fields that make the reviewed summary the next model context.
-fn workflow_context_compaction(summary: &str, name: &str) -> Value {
+pub(super) fn workflow_context_compaction(summary: &str, name: &str) -> Value {
     json!({
         "summary": summary,
         "firstKeptEntryId": "",

@@ -9,6 +9,7 @@ use super::{
     Map, Ordering, Result, TransportStream, Value, Worker, WorkerRecoveryJournal, DAEMON_SCHEMA_ID,
     DAEMON_SCHEMA_REVISION, DEFAULT_PRIVATE_FRAME_LIMITS, PEER_COMMAND_NOT_ALLOWED,
 };
+use crate::peer::PeerSession;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum AuthOutcome {
@@ -310,6 +311,105 @@ impl Worker {
             sinks.retain(|sink| sink.strong_count() > 0);
             sinks.push(Arc::downgrade(&sink));
         }
+        if !self.send_daemon_hello(&sink).await? {
+            return Ok(());
+        }
+
+        // The connection's authenticated role, shared with the event
+        // fan-out task (streaming is gated on it).
+        let role = Arc::new(std::sync::Mutex::new(ConnectionRole::Unauthenticated));
+
+        let _claim_release = SupervisorClaimRelease {
+            role: Arc::clone(&role),
+            claims: Arc::clone(&self.supervisor_claims),
+        };
+
+        // Connection-closed signal. The fan-out must not outlive the
+        // connection: its write half keeps the fd open, and a per-connection
+        // fd leak ends in EMFILE.
+        let (closed_tx, closed_rx) = tokio::sync::watch::channel(false);
+
+        // This connection's subscription. Only authenticated roles stream: the
+        // supervisor always, a session client only while attached.
+        self.spawn_event_fanout(subscription, &sink, &role, closed_rx);
+
+        let connection_token = crate::util::new_display_id();
+        let _attach_release = SessionAttachGuard {
+            worker: Arc::clone(&self),
+            token: connection_token.clone(),
+        };
+        let mut reader =
+            crate::framing::PrivateFrameReader::new(reader, DEFAULT_PRIVATE_FRAME_LIMITS);
+        loop {
+            let frame: Option<crate::framing::PrivateFrame> = reader.read_frame().await?;
+            let Some(frame) = frame else {
+                // Peer closed: wake the fan-out so it drops the write half.
+                let _ = closed_tx.send(true);
+                break;
+            };
+            let command_type = frame
+                .header
+                .get("commandType")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string();
+            let request_id = frame
+                .header
+                .get("requestId")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string();
+            let payload: Value = serde_json::from_slice(&frame.payload)
+                .with_context(|| format!("invalid worker command JSON for {command_type}"))?;
+            if std::env::var("PA_DAEMON_DEBUG").is_ok() {
+                eprintln!("[worker {}] got command {command_type}", std::process::id());
+            }
+
+            let current_role = role.lock().unwrap().clone();
+            match current_role {
+                ConnectionRole::Unauthenticated => {
+                    // The first command authenticates the connection; a
+                    // failed authentication ends it.
+                    let outcome = self
+                        .authenticate_connection(&command_type, &payload, &request_id, &role, &sink)
+                        .await;
+                    if outcome == AuthOutcome::Failed {
+                        let _ = closed_tx.send(true);
+                        break;
+                    }
+                }
+                ConnectionRole::Supervisor { ref generation } => {
+                    self.route_supervisor_command(
+                        &command_type,
+                        payload,
+                        &request_id,
+                        &sink,
+                        generation,
+                    )
+                    .await;
+                }
+                ConnectionRole::SessionClient { ref session } => {
+                    self.route_session_command(
+                        &command_type,
+                        payload,
+                        &request_id,
+                        &sink,
+                        session,
+                        &connection_token,
+                    )
+                    .await;
+                }
+                ConnectionRole::PeerWorker { ref session } => {
+                    self.route_peer_command(&command_type, payload, &request_id, &sink, session)
+                        .await;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Sends `daemon_hello`; `Ok(false)` when the peer went away first.
+    async fn send_daemon_hello(&self, sink: &ConnectionSink) -> Result<bool> {
         // daemon_hello goes out immediately on every connection. The
         // factory lane's advertisement gate reads the settings file
         // (metadata plus a locked read on a cache miss) — off the
@@ -344,7 +444,7 @@ impl Worker {
         // is not an error worth reporting (the peer simply went away first).
         if let Err(error) = self
             .write_frame(
-                &writer,
+                &sink.writer,
                 &json!({ "kind": "outbound", "outboundType": "daemon_hello" }),
                 &hello_bytes,
             )
@@ -356,227 +456,196 @@ impl Worker {
                     std::process::id()
                 );
             }
-            return Ok(());
+            return Ok(false);
         }
+        Ok(true)
+    }
 
-        // The connection's authenticated role, shared with the event
-        // fan-out task (streaming is gated on it).
-        let role = Arc::new(std::sync::Mutex::new(ConnectionRole::Unauthenticated));
-
-        let _claim_release = SupervisorClaimRelease {
-            role: Arc::clone(&role),
-            claims: Arc::clone(&self.supervisor_claims),
-        };
-
-        // Connection-closed signal. The fan-out must not outlive the
-        // connection: its write half keeps the fd open, and a per-connection
-        // fd leak ends in EMFILE.
-        let (closed_tx, closed_rx) = tokio::sync::watch::channel(false);
-
-        // This connection's subscription. Only authenticated roles stream: the
-        // supervisor always, a session client only while attached.
-        {
-            let worker = Arc::clone(&self);
-            let sink = Arc::clone(&sink);
-            let role = Arc::clone(&role);
-            let mut closed = closed_rx;
-            tokio::spawn(async move {
-                let mut events = subscription;
-                loop {
-                    tokio::select! {
-                        // Release the subscription and the write half so
-                        // the socket fd closes.
-                        changed = closed.changed() => {
-                            let _ = changed;
-                            sink.mark_closed();
-                            break;
-                        }
-                        received = events.recv() => {
-                            match received {
-                                Ok(frame) => {
-                                    // A frame this role does not stream still advances the flush
-                                    // position: a gated response must not wait for it.
-                                    if role.lock().unwrap().streams_events() {
-                                        let active_session_id = active_session_id_of(&frame.payload);
-                                        let header = json!({
-                                            "kind": "outbound",
-                                            "outboundType": frame.outbound_type,
-                                            "activeSessionId": active_session_id,
-                                        });
-                                        if worker
-                                            .write_frame(&sink.writer, &header, &frame.payload)
-                                            .await
-                                            .is_err()
-                                        {
-                                            sink.mark_closed();
-                                            break;
-                                        }
-                                    }
-                                    sink.mark_flushed(frame.seq);
-                                }
-                                Err(broadcast::error::RecvError::Lagged(_)) => {}
-                                Err(broadcast::error::RecvError::Closed) => {
-                                    sink.mark_closed();
-                                    break;
-                                }
-                            }
-                        }
-                    }
-                }
-            });
-        }
-
-        let connection_token = crate::util::new_display_id();
-        let _attach_release = SessionAttachGuard {
-            worker: Arc::clone(&self),
-            token: connection_token.clone(),
-        };
-        let mut reader =
-            crate::framing::PrivateFrameReader::new(reader, DEFAULT_PRIVATE_FRAME_LIMITS);
-        loop {
-            let frame: Option<crate::framing::PrivateFrame> = reader.read_frame().await?;
-            let Some(frame) = frame else {
-                // Peer closed: wake the fan-out so it drops the write half.
-                let _ = closed_tx.send(true);
-                break;
-            };
-            let command_type = frame
-                .header
-                .get("commandType")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string();
-            let request_id = frame
-                .header
-                .get("requestId")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string();
-            let mut payload: Value = serde_json::from_slice(&frame.payload)
-                .with_context(|| format!("invalid worker command JSON for {command_type}"))?;
-            if std::env::var("PA_DAEMON_DEBUG").is_ok() {
-                eprintln!("[worker {}] got command {command_type}", std::process::id());
-            }
-
-            let current_role = role.lock().unwrap().clone();
-            match current_role {
-                ConnectionRole::Unauthenticated => {
-                    // The first command authenticates the connection; a
-                    // failed authentication ends it.
-                    let outcome = self
-                        .authenticate_connection(&command_type, &payload, &request_id, &role, &sink)
-                        .await;
-                    if outcome == AuthOutcome::Failed {
-                        let _ = closed_tx.send(true);
+    /// Streams worker events to this connection until it closes. Only
+    /// authenticated roles stream: the supervisor always, a session client
+    /// only while attached.
+    fn spawn_event_fanout(
+        self: &Arc<Self>,
+        subscription: broadcast::Receiver<Arc<OutboundFrame>>,
+        sink: &Arc<ConnectionSink>,
+        role: &Arc<std::sync::Mutex<ConnectionRole>>,
+        closed_rx: tokio::sync::watch::Receiver<bool>,
+    ) {
+        let worker = Arc::clone(self);
+        let sink = Arc::clone(sink);
+        let role = Arc::clone(role);
+        let mut closed = closed_rx;
+        tokio::spawn(async move {
+            let mut events = subscription;
+            loop {
+                tokio::select! {
+                    // Release the subscription and the write half so
+                    // the socket fd closes.
+                    changed = closed.changed() => {
+                        let _ = changed;
+                        sink.mark_closed();
                         break;
                     }
-                }
-                ConnectionRole::Supervisor { ref generation } => {
-                    if command_type == "worker_register_peer_transport" {
-                        let response =
-                            self.handle_worker_register_peer_transport(&payload, generation);
-                        self.write_response_frame(&sink, &request_id, response)
-                            .await;
-                        continue;
-                    }
-                    // Shutdown stays sequential: the reply must precede the exit. Every
-                    // other command runs concurrently: a long-running command must not
-                    // block aborts or state reads.
-                    if command_type == "shutdown" {
-                        let response = self.dispatch(&command_type, &payload).await;
-                        // The reply must precede the exit, so capture the outcome before
-                        // the write consumes the response.
-                        let success = response.success;
-                        self.write_response_frame(&sink, &request_id, response)
-                            .await;
-                        if success {
-                            self.exit_after_close().await;
-                        }
-                        continue;
-                    }
-                    let worker = Arc::clone(&self);
-                    let sink = Arc::clone(&sink);
-                    let request_id = request_id.clone();
-                    let command_type = command_type.clone();
-                    tokio::spawn(async move {
-                        let response = worker.dispatch(&command_type, &payload).await;
-                        worker
-                            .write_response_frame(&sink, &request_id, response)
-                            .await;
-                    });
-                }
-                ConnectionRole::SessionClient { ref session } => {
-                    // The connection token rides the attach/detach payloads; the registry
-                    // keys this connection's retained ids by it.
-                    if matches!(command_type.as_str(), "attach" | "detach") {
-                        if let Some(object) = payload.as_object_mut() {
-                            object.insert("connectionToken".to_string(), json!(connection_token));
-                        }
-                    }
-                    // A direct peer may only run session-plane commands for
-                    // the grant's session (TS `peerClaims` gate).
-                    if !peer_command_allowed(&command_type, &payload, &session.grant) {
-                        let failure = response_failure(
-                            Some(&request_id),
-                            &command_type,
-                            PEER_COMMAND_NOT_ALLOWED,
-                            None,
-                        );
-                        self.write_response_frame(&sink, &request_id, failure).await;
-                        continue;
-                    }
-                    // Session-plane commands run concurrently for the same
-                    // reason as the supervisor arm above.
-                    let worker = Arc::clone(&self);
-                    let sink = Arc::clone(&sink);
-                    let request_id = request_id.clone();
-                    let command_type = command_type.clone();
-                    let session = Arc::clone(session);
-                    tokio::spawn(async move {
-                        let response = worker.dispatch(&command_type, &payload).await;
-                        // The attach/detach bookkeeping reads the outcome
-                        // before the write consumes the response.
-                        let success = response.success;
-                        if success {
-                            match command_type.as_str() {
-                                "attach" => session.mark_attached(),
-                                "detach" => session.mark_detached(),
-                                _ => {}
+                    received = events.recv() => {
+                        match received {
+                            Ok(frame) => {
+                                // A frame this role does not stream still advances the flush
+                                // position: a gated response must not wait for it.
+                                if role.lock().unwrap().streams_events() {
+                                    let active_session_id = active_session_id_of(&frame.payload);
+                                    let header = json!({
+                                        "kind": "outbound",
+                                        "outboundType": frame.outbound_type,
+                                        "activeSessionId": active_session_id,
+                                    });
+                                    if worker
+                                        .write_frame(&sink.writer, &header, &frame.payload)
+                                        .await
+                                        .is_err()
+                                    {
+                                        sink.mark_closed();
+                                        break;
+                                    }
+                                }
+                                sink.mark_flushed(frame.seq);
+                            }
+                            Err(broadcast::error::RecvError::Lagged(_)) => {}
+                            Err(broadcast::error::RecvError::Closed) => {
+                                sink.mark_closed();
+                                break;
                             }
                         }
-                        worker
-                            .write_response_frame(&sink, &request_id, response)
-                            .await;
-                    });
-                }
-                ConnectionRole::PeerWorker { ref session } => {
-                    // A peer worker delivers agent messages only, for the grant's session;
-                    // everything else bounces with the gate string.
-                    if !worker_peer_command_allowed(&command_type, &payload, &session.grant) {
-                        let failure = response_failure(
-                            Some(&request_id),
-                            &command_type,
-                            PEER_COMMAND_NOT_ALLOWED,
-                            None,
-                        );
-                        self.write_response_frame(&sink, &request_id, failure).await;
-                        continue;
                     }
-                    // Delivery runs concurrently, like the other planes.
-                    let worker = Arc::clone(&self);
-                    let sink = Arc::clone(&sink);
-                    let request_id = request_id.clone();
-                    let command_type = command_type.clone();
-                    tokio::spawn(async move {
-                        let response = worker.dispatch(&command_type, &payload).await;
-                        worker
-                            .write_response_frame(&sink, &request_id, response)
-                            .await;
-                    });
                 }
             }
+        });
+    }
+
+    /// Supervisor commands: shutdown stays sequential, the rest run concurrently.
+    async fn route_supervisor_command(
+        self: &Arc<Self>,
+        command_type: &str,
+        payload: Value,
+        request_id: &str,
+        sink: &Arc<ConnectionSink>,
+        generation: &str,
+    ) {
+        if command_type == "worker_register_peer_transport" {
+            let response = self.handle_worker_register_peer_transport(&payload, generation);
+            self.write_response_frame(sink, request_id, response).await;
+            return;
         }
-        Ok(())
+        // Shutdown stays sequential: the reply must precede the exit. Every
+        // other command runs concurrently: a long-running command must not
+        // block aborts or state reads.
+        if command_type == "shutdown" {
+            let response = self.dispatch(command_type, &payload).await;
+            // The reply must precede the exit, so capture the outcome before
+            // the write consumes the response.
+            let success = response.success;
+            self.write_response_frame(sink, request_id, response).await;
+            if success {
+                self.exit_after_close().await;
+            }
+            return;
+        }
+        let worker = Arc::clone(self);
+        let sink = Arc::clone(sink);
+        let request_id = request_id.to_owned();
+        let command_type = command_type.to_owned();
+        tokio::spawn(async move {
+            let response = worker.dispatch(&command_type, &payload).await;
+            worker
+                .write_response_frame(&sink, &request_id, response)
+                .await;
+        });
+    }
+
+    /// Session-client commands, gated by the peer grant, run concurrently.
+    async fn route_session_command(
+        self: &Arc<Self>,
+        command_type: &str,
+        mut payload: Value,
+        request_id: &str,
+        sink: &Arc<ConnectionSink>,
+        session: &Arc<PeerSession>,
+        connection_token: &str,
+    ) {
+        // The connection token rides the attach/detach payloads; the registry
+        // keys this connection's retained ids by it.
+        if matches!(command_type, "attach" | "detach") {
+            if let Some(object) = payload.as_object_mut() {
+                object.insert("connectionToken".to_string(), json!(connection_token));
+            }
+        }
+        // A direct peer may only run session-plane commands for
+        // the grant's session (TS `peerClaims` gate).
+        if !peer_command_allowed(command_type, &payload, &session.grant) {
+            let failure = response_failure(
+                Some(request_id),
+                command_type,
+                PEER_COMMAND_NOT_ALLOWED,
+                None,
+            );
+            self.write_response_frame(sink, request_id, failure).await;
+            return;
+        }
+        // Session-plane commands run concurrently for the same
+        // reason as the supervisor arm above.
+        let worker = Arc::clone(self);
+        let sink = Arc::clone(sink);
+        let request_id = request_id.to_owned();
+        let command_type = command_type.to_owned();
+        let session = Arc::clone(session);
+        tokio::spawn(async move {
+            let response = worker.dispatch(&command_type, &payload).await;
+            // The attach/detach bookkeeping reads the outcome
+            // before the write consumes the response.
+            let success = response.success;
+            if success {
+                match command_type.as_str() {
+                    "attach" => session.mark_attached(),
+                    "detach" => session.mark_detached(),
+                    _ => {}
+                }
+            }
+            worker
+                .write_response_frame(&sink, &request_id, response)
+                .await;
+        });
+    }
+
+    /// Peer-worker commands: agent-message delivery only, run concurrently.
+    async fn route_peer_command(
+        self: &Arc<Self>,
+        command_type: &str,
+        payload: Value,
+        request_id: &str,
+        sink: &Arc<ConnectionSink>,
+        session: &Arc<PeerSession>,
+    ) {
+        // everything else bounces with the gate string.
+        if !worker_peer_command_allowed(command_type, &payload, &session.grant) {
+            let failure = response_failure(
+                Some(request_id),
+                command_type,
+                PEER_COMMAND_NOT_ALLOWED,
+                None,
+            );
+            self.write_response_frame(sink, request_id, failure).await;
+            return;
+        }
+        // Delivery runs concurrently, like the other planes.
+        let worker = Arc::clone(self);
+        let sink = Arc::clone(sink);
+        let request_id = request_id.to_owned();
+        let command_type = command_type.to_owned();
+        tokio::spawn(async move {
+            let response = worker.dispatch(&command_type, &payload).await;
+            worker
+                .write_response_frame(&sink, &request_id, response)
+                .await;
+        });
     }
 
     /// Authenticate the first command: `worker_auth` promotes the

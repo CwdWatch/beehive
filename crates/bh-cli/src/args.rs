@@ -215,6 +215,84 @@ fn parse_positive_u64(value: &str, flag: &str, diagnostics: &mut Vec<Diagnostic>
     }
 }
 
+/// Applies one `--autonomous-*` value flag; the caller has already enabled autonomous mode.
+fn apply_autonomous_flag(result: &mut Args, flag: &str, value: String) {
+    match flag {
+        "--autonomous-gate" => result
+            .autonomous_gates
+            .get_or_insert_with(Vec::new)
+            .push(value),
+        "--autonomous-gate-retries" => {
+            result.autonomous_gate_retries =
+                parse_positive_u32(&value, flag, &mut result.diagnostics);
+        }
+        "--autonomous-gate-timeout-ms" => {
+            result.autonomous_gate_timeout_ms =
+                parse_positive_u64(&value, flag, &mut result.diagnostics);
+        }
+        "--autonomous-max-continuations" => {
+            result.autonomous_max_continuations =
+                parse_positive_u32(&value, flag, &mut result.diagnostics);
+        }
+        "--autonomous-max-turns" => {
+            result.autonomous_max_turns = parse_positive_u32(&value, flag, &mut result.diagnostics);
+        }
+        "--autonomous-max-tokens" => {
+            result.autonomous_max_tokens =
+                parse_positive_u64(&value, flag, &mut result.diagnostics);
+        }
+        "--autonomous-timeout-ms" => {
+            result.autonomous_timeout_ms =
+                parse_positive_u64(&value, flag, &mut result.diagnostics);
+        }
+        _ => {}
+    }
+}
+
+/// Handles `--export` at `args[i]`; returns how many following arguments it consumed.
+fn parse_export(
+    args: &[String],
+    i: usize,
+    internal_runtime_command: bool,
+    result: &mut Args,
+) -> usize {
+    let next = args.get(i + 1);
+    if !internal_runtime_command {
+        result.diagnostics.push(Diagnostic::error(
+            "--export was removed. Use \"beehive session export <file> [output]\".",
+        ));
+        return usize::from(next.is_some_and(|next| !next.starts_with('-')));
+    }
+    if let Some(next) = next {
+        result.export = Some(next.clone());
+        return 1;
+    }
+    result
+        .diagnostics
+        .push(Diagnostic::error("--export requires a value"));
+    0
+}
+
+/// Handles `--list-models` at `args[i]`; returns how many following arguments it consumed.
+fn parse_list_models(
+    args: &[String],
+    i: usize,
+    internal_runtime_command: bool,
+    result: &mut Args,
+) -> usize {
+    let search = args
+        .get(i + 1)
+        .filter(|next| !next.starts_with('-') && !next.starts_with('@'));
+    if !internal_runtime_command {
+        result.diagnostics.push(Diagnostic::error(
+            "--list-models was removed. Use \"beehive model list [search]\".",
+        ));
+        return usize::from(search.is_some());
+    }
+    result.list_models = Some(search.cloned());
+    usize::from(search.is_some())
+}
+
 pub fn parse_args(args: &[String]) -> Args {
     let mut result = Args::default();
     let internal_runtime_command =
@@ -325,25 +403,7 @@ pub fn parse_args(args: &[String]) -> Args {
                     }
                 }
             }
-            "--export" => {
-                if !internal_runtime_command {
-                    result.diagnostics.push(Diagnostic::error(
-                        "--export was removed. Use \"beehive session export <file> [output]\".",
-                    ));
-                    if let Some(next) = args.get(i + 1) {
-                        if !next.starts_with('-') {
-                            i += 1;
-                        }
-                    }
-                } else if let Some(next) = args.get(i + 1) {
-                    result.export = Some(next.clone());
-                    i += 1;
-                } else {
-                    result
-                        .diagnostics
-                        .push(Diagnostic::error("--export requires a value"));
-                }
-            }
+            "--export" => i += parse_export(args, i, internal_runtime_command, &mut result),
             "--skill" => {
                 let value = require_value!(arg);
                 result.skills.push(value);
@@ -356,49 +416,16 @@ pub fn parse_args(args: &[String]) -> Args {
             "--no-prompt-templates" | "-np" => result.no_prompt_templates = true,
             "--no-context-files" | "-nc" => result.no_context_files = true,
             "--autonomous" => result.autonomous = true,
-            "--autonomous-gate" => {
+            "--autonomous-gate"
+            | "--autonomous-gate-retries"
+            | "--autonomous-gate-timeout-ms"
+            | "--autonomous-max-continuations"
+            | "--autonomous-max-turns"
+            | "--autonomous-max-tokens"
+            | "--autonomous-timeout-ms" => {
                 result.autonomous = true;
                 let value = require_value!(arg);
-                result
-                    .autonomous_gates
-                    .get_or_insert_with(Vec::new)
-                    .push(value);
-            }
-            "--autonomous-gate-retries" => {
-                result.autonomous = true;
-                let value = require_value!(arg);
-                result.autonomous_gate_retries =
-                    parse_positive_u32(&value, arg, &mut result.diagnostics);
-            }
-            "--autonomous-gate-timeout-ms" => {
-                result.autonomous = true;
-                let value = require_value!(arg);
-                result.autonomous_gate_timeout_ms =
-                    parse_positive_u64(&value, arg, &mut result.diagnostics);
-            }
-            "--autonomous-max-continuations" => {
-                result.autonomous = true;
-                let value = require_value!(arg);
-                result.autonomous_max_continuations =
-                    parse_positive_u32(&value, arg, &mut result.diagnostics);
-            }
-            "--autonomous-max-turns" => {
-                result.autonomous = true;
-                let value = require_value!(arg);
-                result.autonomous_max_turns =
-                    parse_positive_u32(&value, arg, &mut result.diagnostics);
-            }
-            "--autonomous-max-tokens" => {
-                result.autonomous = true;
-                let value = require_value!(arg);
-                result.autonomous_max_tokens =
-                    parse_positive_u64(&value, arg, &mut result.diagnostics);
-            }
-            "--autonomous-timeout-ms" => {
-                result.autonomous = true;
-                let value = require_value!(arg);
-                result.autonomous_timeout_ms =
-                    parse_positive_u64(&value, arg, &mut result.diagnostics);
+                apply_autonomous_flag(&mut result, arg, value);
             }
             "--goal" => {
                 let value = require_value!(arg);
@@ -415,22 +442,7 @@ pub fn parse_args(args: &[String]) -> Args {
                 result.goal_token_budget = parse_positive_u32(&value, arg, &mut result.diagnostics);
             }
             "--list-models" => {
-                let has_search = args
-                    .get(i + 1)
-                    .is_some_and(|next| !next.starts_with('-') && !next.starts_with('@'));
-                if !internal_runtime_command {
-                    result.diagnostics.push(Diagnostic::error(
-                        "--list-models was removed. Use \"beehive model list [search]\".",
-                    ));
-                    if has_search {
-                        i += 1;
-                    }
-                } else if has_search {
-                    result.list_models = Some(Some(args[i + 1].clone()));
-                    i += 1;
-                } else {
-                    result.list_models = Some(None);
-                }
+                i += parse_list_models(args, i, internal_runtime_command, &mut result);
             }
             "--verbose" => result.verbose = true,
             "--offline" => result.offline = true,

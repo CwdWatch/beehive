@@ -16,6 +16,7 @@ mod lifecycle;
 mod refinement;
 mod summary;
 mod workflow_runs;
+mod workflow_task;
 
 mod connection;
 
