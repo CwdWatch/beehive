@@ -69,313 +69,341 @@ pub fn wire_updates(event: &Value, state: &mut WireMappingState) -> Vec<AcpSessi
         .and_then(Value::as_str)
         .unwrap_or_default();
     match event_type {
-        "message_start" => {
-            if event
-                .get("message")
-                .and_then(|message| message.get("role"))
-                .and_then(Value::as_str)
-                == Some("assistant")
-            {
-                state.start_assistant_message();
-            }
-            Vec::new()
-        }
-        "message_update" => {
-            let message = event.get("message");
-            if message
-                .and_then(|message| message.get("role"))
-                .and_then(Value::as_str)
-                != Some("assistant")
-            {
-                return Vec::new();
-            }
-            let stream = event.get("assistantMessageEvent");
-            let delta = stream
-                .and_then(|stream| stream.get("delta"))
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            if delta.is_empty() {
-                return Vec::new();
-            }
-            let message_id = state.message_started();
-            match stream
-                .and_then(|stream| stream.get("type"))
-                .and_then(Value::as_str)
-            {
-                Some("thinking_delta") => vec![AcpSessionUpdate::AgentThoughtChunk {
-                    message_id,
-                    content: TextBlock::new(delta),
-                }],
-                Some("text_delta") => vec![AcpSessionUpdate::AgentMessageChunk {
-                    message_id,
-                    content: TextBlock::new(delta),
-                }],
-                _ => Vec::new(),
-            }
-        }
-        "message_end" => {
-            if event
-                .get("message")
-                .and_then(|message| message.get("role"))
-                .and_then(Value::as_str)
-                == Some("assistant")
-            {
-                state.active_assistant_message_id = None;
-            }
-            Vec::new()
-        }
-        "tool_execution_start" => {
-            let tool_call_id = crate::protocol::string_or_empty(event.get("toolCallId"));
-            let tool_name = crate::protocol::string_or_empty(event.get("toolName"));
-            let args = event.get("args").cloned().unwrap_or(Value::Null);
-            let cell = if bh_types::ai::is_python_tool_name(&tool_name) {
-                args.get("code").and_then(Value::as_str).map(str::to_string)
-            } else {
-                None
-            };
-            let title = if bh_types::ai::is_python_tool_name(&tool_name) {
-                "Python cell".to_string()
-            } else {
-                tool_name.clone()
-            };
-            vec![AcpSessionUpdate::ToolCall {
-                tool_call_id,
-                title,
-                kind: AcpToolKind::of_tool(&tool_name),
-                status: AcpToolStatus::InProgress,
-                raw_input: match cell {
-                    Some(code) => json!({ "code": code }),
-                    None => args,
-                },
-            }]
-        }
-        "tool_execution_end" => {
-            let tool_call_id = crate::protocol::string_or_empty(event.get("toolCallId"));
-            let is_error = event
-                .get("isError")
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
-            let text = tool_result_text(event.get("result"));
-            let rich = ipython_rich_output(event.get("result"));
-            let update = AcpSessionUpdate::ToolCallUpdate {
-                tool_call_id,
-                status: Some(if is_error {
-                    AcpToolStatus::Failed
-                } else {
-                    AcpToolStatus::Completed
-                }),
-                content: text.map(|text| vec![super::types::ToolCallContent::new(text)]),
-                meta: rich.map(|rich| {
-                    beehive_meta(&BeehiveSessionMeta {
-                        ipython: Some(rich),
-                        ..Default::default()
-                    })
-                }),
-            };
-            vec![update]
-        }
-        // User-level bash runs outside the tool-call lifecycle: a synthetic
-        // tool call keyed by run id keeps the streamed chunks addressable.
-        "bash_start" => {
-            let command = crate::protocol::string_or_empty(event.get("command"));
-            let run_id = event
-                .get("runId")
-                .and_then(Value::as_str)
-                .map(str::to_string);
-            state.active_bash_run_id.clone_from(&run_id);
-            vec![AcpSessionUpdate::ToolCall {
-                tool_call_id: bash_tool_call_id(run_id),
-                title: command.clone(),
-                kind: AcpToolKind::Execute,
-                status: AcpToolStatus::InProgress,
-                raw_input: json!({ "command": command }),
-            }]
-        }
-        "bash_output" => {
-            let chunk = crate::protocol::string_or_empty(event.get("chunk"));
-            vec![AcpSessionUpdate::ToolCallUpdate {
-                tool_call_id: bash_tool_call_id(state.active_bash_run_id.clone()),
-                status: Some(AcpToolStatus::InProgress),
-                content: Some(vec![super::types::ToolCallContent::new(chunk)]),
-                meta: None,
-            }]
-        }
-        "bash_end" => {
-            let run_id = event
-                .get("runId")
-                .and_then(Value::as_str)
-                .map(str::to_string);
-            if state.active_bash_run_id == run_id {
-                state.active_bash_run_id = None;
-            }
-            let completed = event.get("exitCode").and_then(Value::as_i64) == Some(0)
-                && !event
-                    .get("cancelled")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false);
-            vec![AcpSessionUpdate::ToolCallUpdate {
-                tool_call_id: bash_tool_call_id(run_id),
-                status: Some(if completed {
-                    AcpToolStatus::Completed
-                } else {
-                    AcpToolStatus::Failed
-                }),
-                content: None,
-                meta: None,
-            }]
-        }
-        "goal_update" => {
-            let goal = event.get("goal");
-            vec![AcpSessionUpdate::SessionInfoUpdate {
-                meta: beehive_meta(&BeehiveSessionMeta {
-                    goal: Some(super::meta::BeehiveGoalMeta {
-                        status: goal
-                            .and_then(|goal| goal.get("status"))
-                            .and_then(Value::as_str)
-                            .unwrap_or_default()
-                            .to_string(),
-                        objective: goal
-                            .and_then(|goal| goal.get("objective"))
-                            .and_then(Value::as_str)
-                            .map(str::to_string),
-                        token_budget: goal
-                            .and_then(|goal| goal.get("tokenBudget"))
-                            .and_then(Value::as_u64),
-                        tokens_used: goal
-                            .and_then(|goal| goal.get("tokensUsed"))
-                            .and_then(Value::as_u64),
-                    }),
-                    ..Default::default()
-                }),
-            }]
-        }
-        "compaction_end" => {
-            let result = event.get("result");
-            vec![AcpSessionUpdate::SessionInfoUpdate {
-                meta: beehive_meta(&BeehiveSessionMeta {
-                    compaction: Some(BeehiveCompactionMeta {
-                        tokens_before: result
-                            .and_then(|result| result.get("tokensBefore"))
-                            .and_then(Value::as_u64),
-                        summary: result
-                            .and_then(|result| result.get("summary"))
-                            .and_then(Value::as_str)
-                            .map(str::to_string),
-                    }),
-                    ..Default::default()
-                }),
-            }]
-        }
-        "rlm_child_update" => {
-            let child = event.get("child");
-            vec![AcpSessionUpdate::SessionInfoUpdate {
-                meta: beehive_meta(&BeehiveSessionMeta {
-                    subagents: Some(vec![super::meta::BeehiveSubagentMeta {
-                        id: child
-                            .and_then(|child| child.get("id"))
-                            .and_then(Value::as_str)
-                            .unwrap_or_default()
-                            .to_string(),
-                        session_name: child
-                            .and_then(|child| child.get("sessionName"))
-                            .and_then(Value::as_str)
-                            .map(str::to_string),
-                        status: child
-                            .and_then(|child| child.get("status"))
-                            .and_then(Value::as_str)
-                            .unwrap_or_default()
-                            .to_string(),
-                        model: child
-                            .and_then(|child| child.get("model"))
-                            .and_then(Value::as_str)
-                            .map(str::to_string),
-                        depth: None,
-                        token_count: child
-                            .and_then(|child| child.get("tokenCount"))
-                            .and_then(Value::as_u64),
-                        error: child
-                            .and_then(|child| child.get("error"))
-                            .and_then(Value::as_str)
-                            .map(str::to_string),
-                    }]),
-                    ..Default::default()
-                }),
-            }]
-        }
-        "refine_complete" => {
-            let result = event.get("result");
-            let changes = result
-                .and_then(|result| result.get("appliedEdits"))
-                .and_then(Value::as_array)
-                .map(|edits| {
-                    edits
-                        .iter()
-                        .filter(|edit| edit.get("applied") == Some(&json!(true)))
-                        .filter_map(|edit| {
-                            let action = edit.get("action").and_then(Value::as_str)?;
-                            let kind = edit.get("kind").and_then(Value::as_str)?;
-                            let id = edit.get("id").and_then(Value::as_str)?;
-                            Some(format!("{action} {kind}:{id}"))
-                        })
-                        .collect::<Vec<String>>()
-                });
-            vec![AcpSessionUpdate::SessionInfoUpdate {
-                meta: beehive_meta(&BeehiveSessionMeta {
-                    refinement: Some(super::meta::BeehiveRefinementMeta {
-                        status: "complete".to_string(),
-                        summary: result
-                            .and_then(|result| result.get("summary"))
-                            .and_then(Value::as_str)
-                            .map(str::to_string),
-                        changes,
-                        error: None,
-                    }),
-                    ..Default::default()
-                }),
-            }]
-        }
-        "refine_failed" => {
-            vec![AcpSessionUpdate::SessionInfoUpdate {
-                meta: beehive_meta(&BeehiveSessionMeta {
-                    refinement: Some(super::meta::BeehiveRefinementMeta {
-                        status: "failed".to_string(),
-                        summary: None,
-                        changes: None,
-                        error: event
-                            .get("error")
-                            .and_then(Value::as_str)
-                            .map(str::to_string),
-                    }),
-                    ..Default::default()
-                }),
-            }]
-        }
-        "ipython_sent_agent_message" => {
-            let message = event.get("message");
-            vec![AcpSessionUpdate::SessionInfoUpdate {
-                meta: beehive_meta(&BeehiveSessionMeta {
-                    agent_message: Some(super::meta::BeehiveAgentMessageMeta {
-                        tool_call_id: crate::protocol::string_or_empty(event.get("toolCallId")),
-                        target: message
-                            .and_then(|message| message.get("target"))
-                            .and_then(|target| {
-                                target
-                                    .get("sessionName")
-                                    .or_else(|| target.get("sessionId"))
-                            })
-                            .and_then(Value::as_str)
-                            .map(str::to_string),
-                        delivery_status: message
-                            .and_then(|message| message.get("deliveryStatus"))
-                            .and_then(Value::as_str)
-                            .map(str::to_string),
-                    }),
-                    ..Default::default()
-                }),
-            }]
-        }
+        "message_start" => message_start_updates(event, state),
+        "message_update" => message_update_updates(event, state),
+        "message_end" => message_end_updates(event, state),
+        "tool_execution_start" => tool_execution_start_updates(event),
+        "tool_execution_end" => tool_execution_end_updates(event),
+        "bash_start" => bash_start_updates(event, state),
+        "bash_output" => bash_output_updates(event, state),
+        "bash_end" => bash_end_updates(event, state),
+        "goal_update" => goal_update_updates(event),
+        "compaction_end" => compaction_end_updates(event),
+        "rlm_child_update" => rlm_child_update_updates(event),
+        "refine_complete" => refine_complete_updates(event),
+        "refine_failed" => refine_failed_updates(event),
+        "ipython_sent_agent_message" => ipython_sent_agent_message_updates(event),
         _ => Vec::new(),
     }
+}
+
+fn message_start_updates(event: &Value, state: &mut WireMappingState) -> Vec<AcpSessionUpdate> {
+    if event
+        .get("message")
+        .and_then(|message| message.get("role"))
+        .and_then(Value::as_str)
+        == Some("assistant")
+    {
+        state.start_assistant_message();
+    }
+    Vec::new()
+}
+
+fn message_update_updates(event: &Value, state: &mut WireMappingState) -> Vec<AcpSessionUpdate> {
+    let message = event.get("message");
+    if message
+        .and_then(|message| message.get("role"))
+        .and_then(Value::as_str)
+        != Some("assistant")
+    {
+        return Vec::new();
+    }
+    let stream = event.get("assistantMessageEvent");
+    let delta = stream
+        .and_then(|stream| stream.get("delta"))
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    if delta.is_empty() {
+        return Vec::new();
+    }
+    let message_id = state.message_started();
+    match stream
+        .and_then(|stream| stream.get("type"))
+        .and_then(Value::as_str)
+    {
+        Some("thinking_delta") => vec![AcpSessionUpdate::AgentThoughtChunk {
+            message_id,
+            content: TextBlock::new(delta),
+        }],
+        Some("text_delta") => vec![AcpSessionUpdate::AgentMessageChunk {
+            message_id,
+            content: TextBlock::new(delta),
+        }],
+        _ => Vec::new(),
+    }
+}
+
+fn message_end_updates(event: &Value, state: &mut WireMappingState) -> Vec<AcpSessionUpdate> {
+    if event
+        .get("message")
+        .and_then(|message| message.get("role"))
+        .and_then(Value::as_str)
+        == Some("assistant")
+    {
+        state.active_assistant_message_id = None;
+    }
+    Vec::new()
+}
+
+fn tool_execution_start_updates(event: &Value) -> Vec<AcpSessionUpdate> {
+    let tool_call_id = crate::protocol::string_or_empty(event.get("toolCallId"));
+    let tool_name = crate::protocol::string_or_empty(event.get("toolName"));
+    let args = event.get("args").cloned().unwrap_or(Value::Null);
+    let cell = if bh_types::ai::is_python_tool_name(&tool_name) {
+        args.get("code").and_then(Value::as_str).map(str::to_string)
+    } else {
+        None
+    };
+    let title = if bh_types::ai::is_python_tool_name(&tool_name) {
+        "Python cell".to_string()
+    } else {
+        tool_name.clone()
+    };
+    vec![AcpSessionUpdate::ToolCall {
+        tool_call_id,
+        title,
+        kind: AcpToolKind::of_tool(&tool_name),
+        status: AcpToolStatus::InProgress,
+        raw_input: match cell {
+            Some(code) => json!({ "code": code }),
+            None => args,
+        },
+    }]
+}
+
+fn tool_execution_end_updates(event: &Value) -> Vec<AcpSessionUpdate> {
+    let tool_call_id = crate::protocol::string_or_empty(event.get("toolCallId"));
+    let is_error = event
+        .get("isError")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let text = tool_result_text(event.get("result"));
+    let rich = ipython_rich_output(event.get("result"));
+    let update = AcpSessionUpdate::ToolCallUpdate {
+        tool_call_id,
+        status: Some(if is_error {
+            AcpToolStatus::Failed
+        } else {
+            AcpToolStatus::Completed
+        }),
+        content: text.map(|text| vec![super::types::ToolCallContent::new(text)]),
+        meta: rich.map(|rich| {
+            beehive_meta(&BeehiveSessionMeta {
+                ipython: Some(rich),
+                ..Default::default()
+            })
+        }),
+    };
+    vec![update]
+}
+
+fn bash_start_updates(event: &Value, state: &mut WireMappingState) -> Vec<AcpSessionUpdate> {
+    // User-level bash runs outside the tool-call lifecycle: a synthetic
+    // tool call keyed by run id keeps the streamed chunks addressable.
+    let command = crate::protocol::string_or_empty(event.get("command"));
+    let run_id = event
+        .get("runId")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    state.active_bash_run_id.clone_from(&run_id);
+    vec![AcpSessionUpdate::ToolCall {
+        tool_call_id: bash_tool_call_id(run_id),
+        title: command.clone(),
+        kind: AcpToolKind::Execute,
+        status: AcpToolStatus::InProgress,
+        raw_input: json!({ "command": command }),
+    }]
+}
+
+fn bash_output_updates(event: &Value, state: &mut WireMappingState) -> Vec<AcpSessionUpdate> {
+    let chunk = crate::protocol::string_or_empty(event.get("chunk"));
+    vec![AcpSessionUpdate::ToolCallUpdate {
+        tool_call_id: bash_tool_call_id(state.active_bash_run_id.clone()),
+        status: Some(AcpToolStatus::InProgress),
+        content: Some(vec![super::types::ToolCallContent::new(chunk)]),
+        meta: None,
+    }]
+}
+
+fn bash_end_updates(event: &Value, state: &mut WireMappingState) -> Vec<AcpSessionUpdate> {
+    let run_id = event
+        .get("runId")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    if state.active_bash_run_id == run_id {
+        state.active_bash_run_id = None;
+    }
+    let completed = event.get("exitCode").and_then(Value::as_i64) == Some(0)
+        && !event
+            .get("cancelled")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+    vec![AcpSessionUpdate::ToolCallUpdate {
+        tool_call_id: bash_tool_call_id(run_id),
+        status: Some(if completed {
+            AcpToolStatus::Completed
+        } else {
+            AcpToolStatus::Failed
+        }),
+        content: None,
+        meta: None,
+    }]
+}
+
+fn goal_update_updates(event: &Value) -> Vec<AcpSessionUpdate> {
+    let goal = event.get("goal");
+    vec![AcpSessionUpdate::SessionInfoUpdate {
+        meta: beehive_meta(&BeehiveSessionMeta {
+            goal: Some(super::meta::BeehiveGoalMeta {
+                status: goal
+                    .and_then(|goal| goal.get("status"))
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string(),
+                objective: goal
+                    .and_then(|goal| goal.get("objective"))
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
+                token_budget: goal
+                    .and_then(|goal| goal.get("tokenBudget"))
+                    .and_then(Value::as_u64),
+                tokens_used: goal
+                    .and_then(|goal| goal.get("tokensUsed"))
+                    .and_then(Value::as_u64),
+            }),
+            ..Default::default()
+        }),
+    }]
+}
+
+fn compaction_end_updates(event: &Value) -> Vec<AcpSessionUpdate> {
+    let result = event.get("result");
+    vec![AcpSessionUpdate::SessionInfoUpdate {
+        meta: beehive_meta(&BeehiveSessionMeta {
+            compaction: Some(BeehiveCompactionMeta {
+                tokens_before: result
+                    .and_then(|result| result.get("tokensBefore"))
+                    .and_then(Value::as_u64),
+                summary: result
+                    .and_then(|result| result.get("summary"))
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
+            }),
+            ..Default::default()
+        }),
+    }]
+}
+
+fn rlm_child_update_updates(event: &Value) -> Vec<AcpSessionUpdate> {
+    let child = event.get("child");
+    vec![AcpSessionUpdate::SessionInfoUpdate {
+        meta: beehive_meta(&BeehiveSessionMeta {
+            subagents: Some(vec![super::meta::BeehiveSubagentMeta {
+                id: child
+                    .and_then(|child| child.get("id"))
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string(),
+                session_name: child
+                    .and_then(|child| child.get("sessionName"))
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
+                status: child
+                    .and_then(|child| child.get("status"))
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string(),
+                model: child
+                    .and_then(|child| child.get("model"))
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
+                depth: None,
+                token_count: child
+                    .and_then(|child| child.get("tokenCount"))
+                    .and_then(Value::as_u64),
+                error: child
+                    .and_then(|child| child.get("error"))
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
+            }]),
+            ..Default::default()
+        }),
+    }]
+}
+
+fn refine_complete_updates(event: &Value) -> Vec<AcpSessionUpdate> {
+    let result = event.get("result");
+    let changes = result
+        .and_then(|result| result.get("appliedEdits"))
+        .and_then(Value::as_array)
+        .map(|edits| {
+            edits
+                .iter()
+                .filter(|edit| edit.get("applied") == Some(&json!(true)))
+                .filter_map(|edit| {
+                    let action = edit.get("action").and_then(Value::as_str)?;
+                    let kind = edit.get("kind").and_then(Value::as_str)?;
+                    let id = edit.get("id").and_then(Value::as_str)?;
+                    Some(format!("{action} {kind}:{id}"))
+                })
+                .collect::<Vec<String>>()
+        });
+    vec![AcpSessionUpdate::SessionInfoUpdate {
+        meta: beehive_meta(&BeehiveSessionMeta {
+            refinement: Some(super::meta::BeehiveRefinementMeta {
+                status: "complete".to_string(),
+                summary: result
+                    .and_then(|result| result.get("summary"))
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
+                changes,
+                error: None,
+            }),
+            ..Default::default()
+        }),
+    }]
+}
+
+fn refine_failed_updates(event: &Value) -> Vec<AcpSessionUpdate> {
+    vec![AcpSessionUpdate::SessionInfoUpdate {
+        meta: beehive_meta(&BeehiveSessionMeta {
+            refinement: Some(super::meta::BeehiveRefinementMeta {
+                status: "failed".to_string(),
+                summary: None,
+                changes: None,
+                error: event
+                    .get("error")
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
+            }),
+            ..Default::default()
+        }),
+    }]
+}
+
+fn ipython_sent_agent_message_updates(event: &Value) -> Vec<AcpSessionUpdate> {
+    let message = event.get("message");
+    vec![AcpSessionUpdate::SessionInfoUpdate {
+        meta: beehive_meta(&BeehiveSessionMeta {
+            agent_message: Some(super::meta::BeehiveAgentMessageMeta {
+                tool_call_id: crate::protocol::string_or_empty(event.get("toolCallId")),
+                target: message
+                    .and_then(|message| message.get("target"))
+                    .and_then(|target| {
+                        target
+                            .get("sessionName")
+                            .or_else(|| target.get("sessionId"))
+                    })
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
+                delivery_status: message
+                    .and_then(|message| message.get("deliveryStatus"))
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
+            }),
+            ..Default::default()
+        }),
+    }]
 }
 
 /// The synthetic tool-call id of a user-level bash run:
