@@ -1271,6 +1271,7 @@ async fn pre_turn_abort_arm_drops_pending_requests_and_continues() {
     engine
         .turn_boundary
         .schedule_refine(bh_core::session_engine::turn_boundary::PendingRefine {
+            group: false,
             instructions: None,
             global: false,
         })
@@ -1308,6 +1309,7 @@ async fn requested_refinement_failure_emits_the_refine_failed_event() {
     engine
         .turn_boundary
         .schedule_refine(bh_core::session_engine::turn_boundary::PendingRefine {
+            group: false,
             instructions: None,
             global: true,
         })
@@ -1344,6 +1346,7 @@ async fn requested_refinement_streams_rows_and_refine_complete() {
     engine
         .turn_boundary
         .schedule_refine(bh_core::session_engine::turn_boundary::PendingRefine {
+            group: false,
             instructions: None,
             global: true,
         })

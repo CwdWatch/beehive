@@ -42,6 +42,8 @@ pub struct FactoryHostConfig {
     /// The session's local harness state directory, when it has one
     /// (depth-0 daemon sessions; `None` for engines without artifacts).
     pub local_harness_dir: Option<PathBuf>,
+    /// Where the session finds its group's harness store, when it has one.
+    pub group: Option<crate::refinement::group::GroupLookup>,
     /// The session model (the agent-side descriptor `create_session`
     /// requires): the declared-selector preflight's stale-provider gate and
     /// the equality fallback for a selector the catalog does not carry (the
@@ -76,6 +78,15 @@ impl FactoryHost {
         )
     }
 
+    /// The session's group harness state, when it currently has a group.
+    fn group_harness_state(&self) -> Option<crate::refinement::HarnessState> {
+        let group = self.config.group.as_ref()?.resolve()?;
+        Some(crate::refinement::load_harness_state(
+            &group.dir,
+            crate::refinement::HarnessScope::Group,
+        ))
+    }
+
     /// The local harness state, when the session has one (the lookup's
     /// first tier, exactly like the kernel harness's unprefixed `get`).
     fn local_harness_state(&self) -> Option<crate::refinement::HarnessState> {
@@ -88,10 +99,10 @@ impl FactoryHost {
     /// subagent object's `model`, or a referenced harness subagent entry's
     /// `metadata.model`. `None` when the spec is not readable here (the
     /// kernel's `run()` remains the authority and reports unknown specs).
-    /// Ids carry the harness's scope prefixes (`local:`/`global:`) verbatim
+    /// Ids carry the harness's scope prefixes (`local:`/`group:`/`global:`) verbatim
     /// — the kernel's harness `get` routes them to one store, so the
     /// preflight resolves the exact entry the run will execute. An
-    /// unprefixed id resolves local state first, then global — broader
+    /// unprefixed id resolves local state first, then group, then global — broader
     /// than the kernel's own unprefixed lookup, which reads one store
     /// (a spec stored only globally is an unknown spec to the kernel),
     /// so a global fall-through judges a run the kernel would refuse;
@@ -99,9 +110,15 @@ impl FactoryHost {
     fn spec_model_selectors(&self, spec_id: &str) -> Option<Vec<String>> {
         let (spec_scope, spec_id) = split_harness_scope(spec_id);
         let global = self.global_harness_state();
+        let group = self.group_harness_state();
         let local = self.local_harness_state();
         let entry = match spec_scope {
             Scope::Local => local
+                .as_ref()?
+                .entries
+                .get(&crate::refinement::RefinementKind::Factory)
+                .and_then(|entries| entries.get(spec_id)),
+            Scope::Group => group
                 .as_ref()?
                 .entries
                 .get(&crate::refinement::RefinementKind::Factory)
@@ -112,7 +129,9 @@ impl FactoryHost {
                 .and_then(|entries| entries.get(spec_id)),
             Scope::Any => local
                 .as_ref()
-                .and_then(|state| {
+                .into_iter()
+                .chain(group.as_ref())
+                .find_map(|state| {
                     state
                         .entries
                         .get(&crate::refinement::RefinementKind::Factory)
@@ -381,17 +400,23 @@ fn unavailable_error(reference: &str) -> anyhow::Error {
 enum Scope {
     Any,
     Local,
+    Group,
     Global,
 }
 
 /// Split the harness's scope prefix off an id, mirroring the kernel
-/// harness's `_strip_scope_prefix`: `local:x`/`global:x` route to one
+/// harness's `_strip_scope_prefix`: `local:x`/`group:x`/`global:x` route to one
 /// store (`x` must be non-empty, or the prefix stays part of the id),
 /// anything else is unprefixed.
 fn split_harness_scope(id: &str) -> (Scope, &str) {
     if let Some(rest) = id.strip_prefix("local:") {
         if !rest.is_empty() {
             return (Scope::Local, rest);
+        }
+    }
+    if let Some(rest) = id.strip_prefix("group:") {
+        if !rest.is_empty() {
+            return (Scope::Group, rest);
         }
     }
     if let Some(rest) = id.strip_prefix("global:") {

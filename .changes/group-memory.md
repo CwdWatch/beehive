@@ -1,0 +1,1 @@
+- Continual harness entries can now be shared by a session group: `group_=True` on every `rlm.harness` call and on `refine.run` targets the store of the session's group (subagents use their root session's group), group entries appear in the harness digest and in the web `/harness` panel, and the refiner prefers the group over global for project-specific lessons.

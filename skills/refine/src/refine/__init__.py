@@ -25,6 +25,7 @@ async def status() -> dict[str, Any]:
 async def run(
     instructions: str | None = None,
     global_: bool = False,
+    group_: bool = False,
 ) -> dict[str, Any]:
     """Schedule continual harness refinement.
 
@@ -33,8 +34,10 @@ async def run(
     you automatically. Returns `{"scheduled": True}`, or
     `{"scheduled": False, "reason": ...}` when refinement cannot start.
     Optional `instructions` focus the refinement on a specific observation.
-    Set `global_=True` to target the global (cross-session) harness store;
-    omit for local (session-scoped) refinement.
+    Set `global_=True` to target the global (cross-session) harness store, or
+    `group_=True` to target the store shared by every session in this session's
+    group (an error when the session has no group); omit both for local
+    (session-scoped) refinement. The two flags are mutually exclusive.
     """
     if instructions is not None and not isinstance(instructions, str):
         raise TypeError(
@@ -42,9 +45,15 @@ async def run(
         )
     if not isinstance(global_, bool):
         raise TypeError(f"global_ must be bool, got {type(global_).__name__}")
+    if not isinstance(group_, bool):
+        raise TypeError(f"group_ must be bool, got {type(group_).__name__}")
+    if global_ and group_:
+        raise ValueError("global_ and group_ are exclusive: a refinement targets one scope")
     payload: dict[str, Any] = {}
     if instructions is not None:
         payload["instructions"] = instructions
     if global_:
         payload["global"] = True
+    if group_:
+        payload["group"] = True
     return await host_request("refine.run", payload)

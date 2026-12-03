@@ -155,6 +155,7 @@ impl Origin {
                 engine
                     .turn_boundary
                     .schedule_refine(bh_core::session_engine::turn_boundary::PendingRefine {
+                        group: false,
                         instructions: None,
                         global: false,
                     })

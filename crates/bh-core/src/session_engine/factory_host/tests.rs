@@ -139,6 +139,7 @@ fn host(
         agent_dir: dir.to_path_buf(),
         global_harness_dir: crate::refinement::get_global_harness_state_dir(dir),
         local_harness_dir: local.then(|| dir.join("local-harness")),
+        group: None,
         session_model,
         allowed_models,
     })

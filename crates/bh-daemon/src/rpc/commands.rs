@@ -490,6 +490,10 @@ async fn refine(state: &Arc<RpcState>, payload: &Value) -> Result<ResponseData, 
             .get("global")
             .and_then(Value::as_bool)
             .unwrap_or(false),
+        group: payload
+            .get("group")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
         instructions: payload
             .get("instructions")
             .and_then(Value::as_str)

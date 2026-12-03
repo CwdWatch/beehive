@@ -280,6 +280,7 @@ async fn turn_boundary_host_requests_round_trip_through_a_real_kernel() {
     assert_eq!(
         engine.turn_boundary.take_refine().await,
         Some(PendingRefine {
+            group: false,
             instructions: Some("persist the kernel round-trip contract observation".to_string()),
             global: true,
         })

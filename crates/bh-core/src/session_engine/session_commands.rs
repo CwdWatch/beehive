@@ -277,6 +277,7 @@ fn execute_refine(
     let options = parse_refine_command_options(&command.args)?;
     let refine_options = RefineOptions {
         global: options.global,
+        group: false,
         instructions: options.instructions,
         rollback_id: options.rollback_id,
     };

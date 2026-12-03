@@ -150,6 +150,7 @@ async fn disabling_refinements_blocks_planning_and_discards_in_flight_results() 
             refinement_history: &[],
         },
         &RefinementStores {
+            group: None,
             global_dir: global_dir.clone(),
             local_dir: Some(local_dir.clone()),
         },
@@ -171,6 +172,7 @@ async fn disabling_refinements_blocks_planning_and_discards_in_flight_results() 
             refinement_history: &[],
         },
         &RefinementStores {
+            group: None,
             global_dir: global_dir.clone(),
             local_dir: Some(local_dir.clone()),
         },
@@ -210,6 +212,7 @@ async fn a_local_refinement_without_a_local_store_refuses_with_the_ts_message() 
             refinement_history: &[],
         },
         &RefinementStores {
+            group: None,
             global_dir: dir.path().join("harness"),
             local_dir: None,
         },
@@ -368,6 +371,7 @@ async fn factory_edits_in_a_refinement_respect_the_opt_in_gate() {
             refinement_history: &[],
         },
         &RefinementStores {
+            group: None,
             global_dir: global_dir.clone(),
             local_dir: Some(local_dir.clone()),
         },
@@ -403,6 +407,7 @@ async fn factory_edits_in_a_refinement_respect_the_opt_in_gate() {
             refinement_history: &[],
         },
         &RefinementStores {
+            group: None,
             global_dir: global_dir.clone(),
             local_dir: Some(local_dir.clone()),
         },
@@ -449,6 +454,7 @@ async fn factory_gate_decides_on_the_apply_time_setting_not_a_planning_snapshot(
             refinement_history: &[],
         },
         &RefinementStores {
+            group: None,
             global_dir: global_dir.clone(),
             local_dir: Some(local_dir.clone()),
         },
@@ -477,6 +483,7 @@ async fn factory_gate_decides_on_the_apply_time_setting_not_a_planning_snapshot(
             refinement_history: &[],
         },
         &RefinementStores {
+            group: None,
             global_dir: global_dir.clone(),
             local_dir: Some(local_dir.clone()),
         },
@@ -512,6 +519,7 @@ async fn execute_refinement_persists_state_and_entries() {
             refinement_history: &[],
         },
         &RefinementStores {
+            group: None,
             global_dir: global_dir.clone(),
             local_dir: Some(local_dir.clone()),
         },
@@ -577,6 +585,7 @@ async fn audit_write_failure_reports_after_durable_edits() {
             refinement_history: &[],
         },
         &RefinementStores {
+            group: None,
             global_dir: global_dir.clone(),
             local_dir: Some(local_dir.clone()),
         },
@@ -684,6 +693,7 @@ async fn refine_request_is_identical_across_extraction_paths() {
                 refinement_history: &refinement_history,
             },
             &RefinementStores {
+                group: None,
                 global_dir: global_harness_dir.clone(),
                 local_dir: Some(local_harness_dir.clone()),
             },
@@ -780,6 +790,7 @@ async fn global_refinement_appends_history() {
             refinement_history: &[],
         },
         &RefinementStores {
+            group: None,
             global_dir: global_dir.clone(),
             local_dir: Some(local_dir.clone()),
         },
@@ -808,6 +819,7 @@ async fn global_refinement_appends_history() {
             refinement_history: &[],
         },
         &RefinementStores {
+            group: None,
             global_dir: global_dir.clone(),
             local_dir: Some(local_dir.clone()),
         },
@@ -826,6 +838,57 @@ async fn global_refinement_appends_history() {
     assert_eq!(rolled.rollback_of.as_deref(), Some(result.id.as_str()));
     let global_state = load_harness_state(&global_dir, HarnessScope::Global);
     assert!(!global_state.entries[&crate::refinement::RefinementKind::Memory].contains_key("g1"));
+}
+
+#[tokio::test]
+async fn group_refinement_writes_the_group_store_and_needs_a_group() {
+    let dir = TempDir::new().unwrap();
+    let manager = persisted_session(&dir);
+    let local_dir = local_store_for(&manager);
+    let session = tokio::sync::Mutex::new(manager);
+    let agent = Arc::new(Agent::new(AgentOptions::default()));
+    let labels = dir.path().join("agents-view-groups");
+    std::fs::create_dir_all(&labels).unwrap();
+    std::fs::write(labels.join("root-1"), "Effection").unwrap();
+    let group_dir = crate::refinement::group::get_group_harness_state_dir(dir.path(), "Effection");
+    let stores = |root: &str| RefinementStores {
+        group: Some(GroupLookup {
+            agent_dir: dir.path().to_path_buf(),
+            root_session_id: root.to_string(),
+        }),
+        global_dir: dir.path().join("harness"),
+        local_dir: Some(local_dir.clone()),
+    };
+    let reply = r#"{"summary":"project lesson","edits":[{"action":"create","kind":"memory","id":"p1","title":"Lesson","content":"project fact"}]}"#;
+    let run = |root: &'static str| {
+        let (session, agent, stores) = (&session, &agent, stores(root));
+        async move {
+            execute_refinement(
+                session,
+                agent,
+                RefinementTranscript {
+                    messages: &[user_message("x")],
+                    refinement_history: &[],
+                },
+                &stores,
+                &test_model(),
+                &RefineOptions {
+                    group: true,
+                    ..Default::default()
+                },
+                RefinementSource::SelfRefine,
+                seam(reply),
+                None,
+            )
+            .await
+        }
+    };
+    let result = run("root-1").await.unwrap();
+    assert_eq!(result.scope, Some(HarnessScope::Group));
+    let state = load_harness_state(&group_dir, HarnessScope::Group);
+    assert!(state.entries[&crate::refinement::RefinementKind::Memory].contains_key("p1"));
+    assert_eq!(load_global_refinement_history(&group_dir).len(), 1);
+    assert!(run("ungrouped").await.is_err());
 }
 
 /// A rollback whose target recorded a different harness store than the
@@ -883,6 +946,7 @@ async fn a_rollback_recorded_against_another_store_refuses_and_names_both() {
             refinement_history: std::slice::from_ref(&legacy_local),
         },
         &RefinementStores {
+            group: None,
             global_dir: global_dir.clone(),
             local_dir: Some(local_dir.clone()),
         },
@@ -934,6 +998,7 @@ async fn a_rollback_recorded_against_another_store_refuses_and_names_both() {
             refinement_history: std::slice::from_ref(&legacy_global),
         },
         &RefinementStores {
+            group: None,
             global_dir: global_dir.clone(),
             local_dir: Some(local_dir.clone()),
         },
@@ -989,6 +1054,7 @@ async fn a_rollback_recorded_through_a_re_spelled_store_still_applies() {
             refinement_history: &[],
         },
         &RefinementStores {
+            group: None,
             global_dir: global_dir.clone(),
             local_dir: Some(local_dir.clone()),
         },
@@ -1016,6 +1082,7 @@ async fn a_rollback_recorded_through_a_re_spelled_store_still_applies() {
             refinement_history: std::slice::from_ref(&record),
         },
         &RefinementStores {
+            group: None,
             global_dir: global_dir.clone(),
             local_dir: Some(local_dir.clone()),
         },

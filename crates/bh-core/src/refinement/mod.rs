@@ -42,7 +42,20 @@ pub enum RefinementAction {
 #[serde(rename_all = "lowercase")]
 pub enum HarnessScope {
     Local,
+    Group,
     Global,
+}
+
+impl HarnessScope {
+    /// The wire and display spelling of the scope.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Local => "local",
+            Self::Group => "group",
+            Self::Global => "global",
+        }
+    }
 }
 
 /// One editable continual harness entry. The TS schema keeps
@@ -302,10 +315,7 @@ pub fn read_harness_entries(
     let Some(mut document) = read_harness_document(&path)? else {
         return Ok(Vec::new());
     };
-    let scope = match scope {
-        HarnessScope::Local => "local",
-        HarnessScope::Global => "global",
-    };
+    let scope = scope.as_str();
     let entries = harness_entries_object(&mut document, &path)?;
     let mut rows = Vec::new();
     for kind in REFINEMENT_KINDS {
@@ -410,10 +420,7 @@ pub fn apply_workflow_memories(
         rewrites.len() == records.len(),
         "workflow memory output must contain every selected memory exactly once"
     );
-    let expected_scope = match scope {
-        HarnessScope::Local => "local",
-        HarnessScope::Global => "global",
-    };
+    let expected_scope = scope.as_str();
     let mut seen = std::collections::BTreeSet::new();
     for rewrite in &rewrites {
         anyhow::ensure!(
@@ -473,7 +480,9 @@ pub fn apply_workflow_memories(
     Ok(Some(backup))
 }
 
-/// Merge global + local states: local ids conflict-prefixed with their scope.
+/// Merge global + group + local states: a group id that collides with a
+/// global one is `group:`-prefixed, a local id that collides with either is
+/// `local:`-prefixed.
 ///
 /// # Panics
 ///
@@ -481,44 +490,40 @@ pub fn apply_workflow_memories(
 #[must_use]
 pub fn merge_harness_states(
     global_state: &HarnessState,
+    group_state: Option<&HarnessState>,
     local_state: Option<&HarnessState>,
 ) -> HarnessState {
     let mut merged = empty_harness_state();
-    merged.schema = global_state
-        .schema
-        .max(local_state.map_or(1, |state| state.schema));
+    merged.schema = [Some(global_state), group_state, local_state]
+        .into_iter()
+        .flatten()
+        .map(|state| state.schema)
+        .max()
+        .unwrap_or(1);
     for kind in REFINEMENT_KINDS {
         let kind_key = kind_from_name(kind);
-        let global_entries = &global_state.entries[&kind_key];
-        for (id, entry) in global_entries {
-            let mut scoped = entry.clone();
-            scoped.scope = Some(HarnessScope::Global);
-            merged
-                .entries
-                .get_mut(&kind_key)
-                .unwrap()
-                .insert(id.clone(), scoped);
-        }
-        if let Some(local_entries) = local_state.map(|state| &state.entries[&kind_key]) {
-            for (id, entry) in local_entries {
+        let merged_entries = merged.entries.get_mut(&kind_key).unwrap();
+        for (state, scope) in [
+            (Some(global_state), HarnessScope::Global),
+            (group_state, HarnessScope::Group),
+            (local_state, HarnessScope::Local),
+        ] {
+            let Some(state) = state else { continue };
+            for (id, entry) in &state.entries[&kind_key] {
                 let mut scoped = entry.clone();
-                scoped.scope = Some(HarnessScope::Local);
-                let merged_id = if merged.entries[&kind_key].contains_key(id) {
-                    format!("local:{id}")
+                scoped.scope = Some(scope);
+                let merged_id = if merged_entries.contains_key(id) {
+                    scope_prefix(scope, id)
                 } else {
                     id.clone()
                 };
-                merged
-                    .entries
-                    .get_mut(&kind_key)
-                    .unwrap()
-                    .insert(merged_id, scoped);
+                merged_entries.insert(merged_id, scoped);
             }
         }
     }
     merged.refinements.clone_from(&global_state.refinements);
-    if let Some(local_state) = local_state {
-        merged.refinements.extend(local_state.refinements.clone());
+    for state in [group_state, local_state].into_iter().flatten() {
+        merged.refinements.extend(state.refinements.clone());
     }
     merged
 }
@@ -899,16 +904,11 @@ fn kind_name(kind: RefinementKind) -> &'static str {
 }
 
 fn scope_prefix(scope: HarnessScope, id: &str) -> String {
-    format!(
-        "{}:{id}",
-        match scope {
-            HarnessScope::Local => "local",
-            HarnessScope::Global => "global",
-        }
-    )
+    format!("{}:{id}", scope.as_str())
 }
 
 pub mod executor;
+pub mod group;
 pub mod planner;
 pub mod ranking;
 
@@ -1242,7 +1242,7 @@ mod tests {
                     "local only",
                 ),
             );
-        let merged = merge_harness_states(&global, Some(&local));
+        let merged = merge_harness_states(&global, None, Some(&local));
         let memories = &merged.entries[&RefinementKind::Memory];
         assert_eq!(memories.len(), 3);
         assert_eq!(memories["m1"].scope, Some(HarnessScope::Global));

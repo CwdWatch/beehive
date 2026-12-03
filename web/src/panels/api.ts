@@ -15,7 +15,7 @@ export type FlowRequest =
   | { kind: "mcpKey"; credential: string }
   | { kind: "mcpLogout"; server: string };
 export type LogFile = { name: string; size: number };
-export type HarnessEntry = { scope: "local" | "global"; kind: string; id: string; title?: string; content?: string; path?: string; [key: string]: any };
+export type HarnessEntry = { scope: "local" | "group" | "global"; group?: string; kind: string; id: string; title?: string; content?: string; path?: string; [key: string]: any };
 
 import type { FlowEvent } from "./flowModel";
 

@@ -187,6 +187,9 @@ pub struct HarnessStatePromptOptions {
     pub include_shell_examples: bool,
     pub include_refine_examples: Option<bool>,
     pub query_terms: Option<HarnessQueryTerms>,
+    /// The session's group, when it has one: the header then says which group
+    /// the `group` entries belong to.
+    pub group_name: Option<String>,
 }
 
 /// Render the harness state as the model-facing digest block. Strings must
@@ -231,6 +234,12 @@ pub fn format_harness_state_for_prompt(
         },
         String::new(),
     ];
+    if let Some(group) = &options.group_name {
+        lines.insert(
+            3,
+            format!("Group continual harness entries belong to this session's group \"{group}\" and are shared by every session in it. Use group instead of global continual harness refinement for lessons specific to that group's work."),
+        );
+    }
 
     let query_terms = &options.query_terms;
     let mut total_entries = 0usize;
@@ -305,10 +314,7 @@ pub fn format_harness_state_for_prompt(
                 } else {
                     String::new()
                 };
-            let scope = match entry.scope {
-                Some(super::HarnessScope::Local) => "local",
-                _ => "global",
-            };
+            let scope = scope_name(entry);
             lines.push(format!(
                 "- [{}:{}] {} ({}, v{}){}{}: {}",
                 scope,
@@ -384,10 +390,7 @@ pub struct HarnessDigestRenderFlags {
 }
 
 fn scope_name(entry: &HarnessEntry) -> &'static str {
-    match entry.scope {
-        Some(super::HarnessScope::Local) => "local",
-        _ => "global",
-    }
+    entry.scope.unwrap_or(super::HarnessScope::Global).as_str()
 }
 
 fn refinement_kind_name(kind: RefinementKind) -> &'static str {

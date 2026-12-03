@@ -228,6 +228,9 @@ impl Worker {
             bh_core::refinement::HarnessScope::Global => {
                 bh_core::refinement::get_global_harness_state_dir(&self.config.agent_dir)
             }
+            bh_core::refinement::HarnessScope::Group => {
+                return Err("Workflow memory scope must be \"local\" or \"global\"".to_string());
+            }
             bh_core::refinement::HarnessScope::Local => {
                 let core = self.core.lock().unwrap();
                 let Some(log) = core.store.as_ref().map(|store| store.path.as_path()) else {

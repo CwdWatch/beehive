@@ -6,18 +6,23 @@ import { rest, type HarnessEntry } from "./api";
 import { useAsync } from "./useAsync";
 import { toast, errorText } from "./toasts";
 
+const scopeLabel = (e: HarnessEntry) => (e.scope === "group" && e.group ? `group ${e.group}` : e.scope);
+
 /** `/harness`: browse continual-harness entries (scope → kind → path) and delete them. */
 export function HarnessPanel({ sessionFile, onClose }: { sessionFile?: string; onClose: () => void }) {
   const data = useAsync(() => rest.harness(sessionFile), [sessionFile]);
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState<HarnessEntry | null>(null);
   const entries = useMemo(
-    () => fuzzyFilter(data.data?.entries ?? [], search, (e) => `${e.scope} ${e.kind} ${e.path ?? ""} ${e.title ?? ""} ${e.id}`),
+    () => fuzzyFilter(data.data?.entries ?? [], search, (e) => `${scopeLabel(e)} ${e.kind} ${e.path ?? ""} ${e.title ?? ""} ${e.id}`),
     [data.data, search],
   );
   const groups = useMemo(() => {
     const map = new Map<string, HarnessEntry[]>();
-    for (const e of entries) map.set(`${e.scope} · ${e.kind}`, [...(map.get(`${e.scope} · ${e.kind}`) ?? []), e]);
+    for (const e of entries) {
+      const key = `${scopeLabel(e)} · ${e.kind}`;
+      map.set(key, [...(map.get(key) ?? []), e]);
+    }
     return [...map.entries()].sort(([a], [b]) => a.localeCompare(b));
   }, [entries]);
 
@@ -33,7 +38,7 @@ export function HarnessPanel({ sessionFile, onClose }: { sessionFile?: string; o
   };
 
   return (
-    <Modal title="Harness" subtitle="Local and global prompt notes, memories, skills and subagent specs." size="xl" variant="drawer" onClose={onClose}>
+    <Modal title="Harness" subtitle="Local, group and global prompt notes, memories, skills and subagent specs." size="xl" variant="drawer" onClose={onClose}>
       <div className="flex flex-col gap-3">
         <SearchInput value={search} onChange={setSearch} placeholder="Search entries…" autoFocus />
         <ErrorLine>{data.error}</ErrorLine>
@@ -61,7 +66,7 @@ export function HarnessPanel({ sessionFile, onClose }: { sessionFile?: string; o
             <article className="bh-card flex min-w-0 flex-col gap-2 p-3">
               <div className="flex flex-wrap items-center gap-2">
                 <h3 className="min-w-0 flex-1 truncate font-medium">{selected.title || selected.id}</h3>
-                <Badge tone={selected.scope === "global" ? "primary" : "info"}>{selected.scope}</Badge>
+                <Badge tone={selected.scope === "local" ? "info" : "primary"}>{scopeLabel(selected)}</Badge>
                 <Badge>{selected.kind}</Badge>
               </div>
               <pre className="max-h-[50vh] overflow-auto whitespace-pre-wrap break-words rounded-lg bg-panel p-3 text-xs">{selected.content ?? JSON.stringify(selected, null, 2)}</pre>

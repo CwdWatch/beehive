@@ -281,9 +281,13 @@ pub async fn create_session(mut config: SessionEngineConfig) -> anyhow::Result<S
     // Harness digest inputs: global state from the agent dir, local state
     // from the session artifacts (or the daemon-owned conversation log), and
     // the interfaces the digest may reference.
+    let group = host.session_artifact_dir.as_deref().and_then(|dir| {
+        crate::refinement::group::GroupLookup::for_artifact_dir(&config.agent_dir, dir)
+    });
     let digest_context = super::harness_digest::HarnessDigestContext {
         global_dir: crate::refinement::get_global_harness_state_dir(&config.agent_dir),
         local_dir: host.local_harness_dir.clone(),
+        group: group.clone(),
         include_ipython: kernel
             .active_tool_names
             .iter()
@@ -363,6 +367,7 @@ pub async fn create_session(mut config: SessionEngineConfig) -> anyhow::Result<S
             agent_dir: config.agent_dir.clone(),
             global_harness_dir: crate::refinement::get_global_harness_state_dir(&config.agent_dir),
             local_harness_dir: host.local_harness_dir.clone(),
+            group,
             session_model: factory_session_model,
             allowed_models: snap.factory_allowed_models.clone(),
         });

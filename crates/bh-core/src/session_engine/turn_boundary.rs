@@ -29,6 +29,7 @@ pub struct PendingCompaction {
 pub struct PendingRefine {
     pub instructions: Option<String>,
     pub global: bool,
+    pub group: bool,
 }
 
 /// The model facts `model.info` reports (TS answers nulls when the session
@@ -348,6 +349,16 @@ impl TurnBoundaryRequests {
                             "refine.run global must be a boolean when provided"
                         ),
                     };
+                    let group = match payload.data.get("group") {
+                        None | Some(Value::Null) => None,
+                        Some(Value::Bool(value)) => Some(*value),
+                        Some(_) => anyhow::bail!(
+                            "refine.run group must be a boolean when provided"
+                        ),
+                    };
+                    if global == Some(true) && group == Some(true) {
+                        anyhow::bail!("refine.run takes one scope: group_ and global_ are exclusive");
+                    }
                     let Some(runtime) = requests.bound() else {
                         return Ok(no_active_turn(
                             "no active turn; refine can only be requested while a turn is running",
@@ -370,11 +381,13 @@ impl TurnBoundaryRequests {
                         Some(current) => PendingRefine {
                             instructions: instructions
                                 .or_else(|| current.instructions.clone()),
-                            global: global.unwrap_or(current.global),
+                            global: global.unwrap_or(current.global && group != Some(true)),
+                            group: group.unwrap_or(current.group && global != Some(true)),
                         },
                         None => PendingRefine {
                             instructions,
                             global: global.unwrap_or(false),
+                            group: group.unwrap_or(false),
                         },
                     };
                     *slot = Some(merged);
@@ -424,6 +437,7 @@ impl SessionEngine {
         Some(self.session.start_refinement(
             super::refine::RefineOptions {
                 global: pending.global,
+                group: pending.group,
                 instructions: pending.instructions,
                 rollback_id: None,
             },

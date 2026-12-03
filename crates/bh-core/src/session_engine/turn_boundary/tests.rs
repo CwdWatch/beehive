@@ -397,6 +397,7 @@ async fn refine_run_and_status_round_trip_inside_a_tool_call() {
     assert_eq!(
         requests.take_refine().await,
         Some(PendingRefine {
+            group: false,
             instructions: Some("create a memory about the failing gate".to_string()),
             global: true,
         })
@@ -456,6 +457,7 @@ async fn disabled_refine_run_reports_refusal_and_does_not_schedule() {
     assert_eq!(
         requests.take_refine().await,
         Some(PendingRefine {
+            group: false,
             instructions: Some("remember this".to_string()),
             global: false
         })
@@ -525,6 +527,7 @@ async fn refine_run_validates_and_merges_into_a_pending_request() {
     assert_eq!(
         requests.take_refine().await,
         Some(PendingRefine {
+            group: false,
             instructions: Some("first observation".to_string()),
             global: true,
         })

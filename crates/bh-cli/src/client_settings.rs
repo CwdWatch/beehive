@@ -4,9 +4,12 @@ use anyhow::{Context, Result};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use bh_core::refinement::group::{GroupLookup, SessionGroup};
 use bh_core::refinement::{self, HarnessScope};
 use bh_core::session::subagent_policy::SessionSubagentPolicy;
-use bh_core::session_engine::harness_digest::local_harness_dir_for_log;
+use bh_core::session_engine::harness_digest::{
+    local_harness_dir_for_log, session_artifact_dir_for_log,
+};
 use bh_core::settings::ThinkingLevelSetting;
 use bh_tui::client_settings::{ChildModelChoices, ChildPolicy, ClientSettings, GlobalModelChoices};
 use bh_types::ai::ModelThinkingLevel;
@@ -49,6 +52,12 @@ impl CliClientSettings {
 fn local_harness_dir(session_file: &str) -> Result<PathBuf> {
     local_harness_dir_for_log(Path::new(session_file))
         .with_context(|| format!("Cannot locate the harness store for session {session_file}"))
+}
+
+/// The session's current group, when its log implies artifacts under the agent dir.
+fn session_group(agent_dir: &Path, session_file: &str) -> Option<SessionGroup> {
+    let artifacts = session_artifact_dir_for_log(Path::new(session_file))?;
+    GroupLookup::for_artifact_dir(agent_dir, &artifacts)?.resolve()
 }
 
 macro_rules! setting {
@@ -163,6 +172,12 @@ impl ClientSettings for CliClientSettings {
                 &local_harness_dir(session_file)?,
                 HarnessScope::Local,
             )?);
+            if let Some(group) = session_group(&self.agent_dir, session_file) {
+                for mut row in refinement::read_harness_entries(&group.dir, HarnessScope::Group)? {
+                    row["group"] = Value::String(group.name.clone());
+                    rows.push(row);
+                }
+            }
         }
         Ok(rows)
     }
@@ -170,6 +185,15 @@ impl ClientSettings for CliClientSettings {
     fn delete_harness_entry(&self, session_file: Option<&str>, entry: &Value) -> Result<()> {
         let dir = match entry.get("scope").and_then(Value::as_str) {
             Some("global") => refinement::get_global_harness_state_dir(&self.agent_dir),
+            Some("group") => {
+                session_group(
+                    &self.agent_dir,
+                    session_file
+                        .context("A persisted session is required to delete a group entry")?,
+                )
+                .context("This session has no group")?
+                .dir
+            }
             Some("local") => local_harness_dir(
                 session_file.context("A persisted session is required to delete a local entry")?,
             )?,

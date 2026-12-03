@@ -260,6 +260,7 @@ mod tests {
             engine
                 .runtime
                 .block_on(session.turn_boundary.schedule_refine(PendingRefine {
+                    group: false,
                     instructions: Some(instructions.to_string()),
                     global,
                 }));

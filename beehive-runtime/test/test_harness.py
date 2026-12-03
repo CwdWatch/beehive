@@ -1713,5 +1713,47 @@ class HarnessRefinementsSettingTests(unittest.TestCase):
             self.assertEqual(state.file_path.read_bytes(), before)
 
 
+class GroupScopeTests(unittest.TestCase):
+    def _env(self, tmp: str, group: str | None, root: str = "root-1") -> dict[str, str]:
+        agent = Path(tmp) / "agent"
+        (agent / "agents-view-groups").mkdir(parents=True)
+        if group is not None:
+            (agent / "agents-view-groups" / root).write_text(group, encoding="utf-8")
+        # A subagent's artifacts nest under its root session's entry.
+        session = agent / "session-artifacts" / root / "session-artifacts" / "child-1"
+        return {
+            "BEEHIVE_CODING_AGENT_DIR": str(agent),
+            "RLM_SESSION_DIR": str(session),
+            "RLM_HARNESS_STATE_DIR": str(session / "harness"),
+        }
+
+    def test_group_flag_routes_every_call_to_the_roots_group_store(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, self._env(tmp, "Side Projects")):
+            state = get_harness_state()
+            entry = state.create_memory("Fact", "group fact", id="fact", group_=True)
+            group_file = Path(tmp) / "agent" / "harness" / "groups" / "Side-Projects" / "harness_state.json"
+
+            self.assertEqual(entry.scope, "group")
+            self.assertEqual(json.loads(group_file.read_text())["entries"]["memory"]["fact"]["scope"], "group")
+            self.assertIsNone(state.get("memory", "fact"))
+            self.assertEqual(state.get("memory", "group:fact").content, "group fact")
+            self.assertEqual([e.id for e in state.list("memory", group_=True)], ["fact"])
+            self.assertIn("[group:fact]", state.overview(group_=True))
+            self.assertTrue(state.delete_memory("fact", group_=True))
+            self.assertEqual(state.list("memory", group_=True), [])
+
+    def test_group_and_global_are_mutually_exclusive(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, self._env(tmp, "G")):
+            with self.assertRaisesRegex(ValueError, "exclusive"):
+                get_harness_state().create_memory("Fact", "x", global_=True, group_=True)
+            with self.assertRaisesRegex(ValueError, "exclusive"):
+                get_harness_state(global_=True, group_=True)
+
+    def test_a_session_without_a_group_raises_a_clear_error(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, self._env(tmp, None)):
+            with self.assertRaisesRegex(RuntimeError, "in a group"):
+                get_harness_state().create_memory("Fact", "x", group_=True)
+
+
 if __name__ == "__main__":
     unittest.main()

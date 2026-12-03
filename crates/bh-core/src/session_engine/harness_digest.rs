@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use bh_agent::types::{AgentMessage, Message, UserContent, UserPart};
 use bh_types::session::AgentMessage as SessionAgentMessage;
 
+use crate::refinement::group::GroupLookup;
 use crate::refinement::ranking::{
     format_harness_state_for_prompt, harness_digest_fingerprint, harness_query_terms,
     HarnessDigestRenderFlags, HarnessQueryTerms, HarnessStatePromptOptions,
@@ -28,6 +29,9 @@ pub struct HarnessDigestContext {
     /// Session-local harness state directory (session artifact dir), when the
     /// session persists artifacts.
     pub local_dir: Option<PathBuf>,
+    /// Where the session finds its group, when its artifacts lie under the
+    /// agent dir; the group's entries join the digest.
+    pub group: Option<GroupLookup>,
     pub include_ipython: bool,
     pub include_shell_examples: bool,
     pub include_refine: bool,
@@ -87,7 +91,11 @@ fn render_digest_with_fingerprint(
         .local_dir
         .as_ref()
         .map(|dir| load_harness_state(dir, HarnessScope::Local));
-    let merged = merge_harness_states(&global, local.as_ref());
+    let group = context.group.as_ref().and_then(GroupLookup::resolve);
+    let group_state = group
+        .as_ref()
+        .map(|group| load_harness_state(&group.dir, HarnessScope::Group));
+    let merged = merge_harness_states(&global, group_state.as_ref(), local.as_ref());
     let render_flags = HarnessDigestRenderFlags {
         include_ipython_examples: context.include_ipython,
         include_shell_examples: context.include_shell_examples,
@@ -100,6 +108,7 @@ fn render_digest_with_fingerprint(
             include_shell_examples: context.include_shell_examples,
             include_refine_examples: Some(render_flags.include_refine_examples),
             query_terms: Some(query_terms),
+            group_name: group.map(|group| group.name),
             ..Default::default()
         },
     );
