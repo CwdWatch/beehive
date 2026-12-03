@@ -1,0 +1,1 @@
+- The installer's new `--no-restart` (`BEEHIVE_NO_RESTART=1`) installs and enables the daemon service without restarting a running daemon, and the desktop app starts the daemon itself and no longer flickers while it waits.

@@ -15,6 +15,7 @@
 #   BEEHIVE_RUST_PREFIX        install prefix (default: ~/.local)
 #   BEEHIVE_RUST_VERBOSE       1 = the --verbose output mode
 #   BEEHIVE_NO_DAEMON          1 = do not install the daemon service (--no-daemon)
+#   BEEHIVE_NO_RESTART         1 = install and enable the service but leave a running daemon alone (--no-restart)
 #
 # Unless opted out, the installer also registers the daemon as a per-user
 # service that starts at login/boot and restarts on upgrade: a systemd user
@@ -42,6 +43,7 @@ Needs curl + sh (+ the network); --archive needs neither the network nor curl.
 Options:
   --verbose   the detail also goes to stdout, not just fd 3 (no animation)
   --no-daemon don't install the daemon service (systemd user unit / LaunchAgent)
+  --no-restart install and enable the service, but don't restart a running daemon
   --archive <path>
               install a local beehive-<version>-<platform>.tar.gz release
               archive instead of downloading the latest release
@@ -51,12 +53,14 @@ Environment:
   BEEHIVE_RUST_PREFIX        install prefix (~/.local by default)
   BEEHIVE_RUST_VERBOSE       1 = the --verbose output mode
   BEEHIVE_NO_DAEMON          1 = same as --no-daemon
+  BEEHIVE_NO_RESTART         1 = same as --no-restart
 USAGE
 }
 
 VERBOSE="${BEEHIVE_RUST_VERBOSE:-0}"
 ARCHIVE=""
 NO_DAEMON="${BEEHIVE_NO_DAEMON:-0}"
+NO_RESTART="${BEEHIVE_NO_RESTART:-0}"
 while [ $# -gt 0 ]; do
   case "$1" in
     --archive)
@@ -65,6 +69,7 @@ while [ $# -gt 0 ]; do
       shift ;;
     --verbose|-v) VERBOSE=1 ;;
     --no-daemon) NO_DAEMON=1 ;;
+    --no-restart) NO_RESTART=1 ;;
     -h|--help) usage; exit 0 ;;
     *) usage >&2; die "unknown argument: $1" ;;
   esac
@@ -687,8 +692,11 @@ install_daemon_linux() {
   unit_dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
   unit="${unit_dir}/beehive-daemon.service"
   fragment="$(systemctl --user show -p FragmentPath --value beehive-daemon.service 2>/dev/null || true)"
+  # A transient `systemd-run` unit holds the name: it is stopped first, unless the daemon must
+  # keep running, in which case the unit file is enabled by its link and takes over at next boot.
+  transient=0
   case "$fragment" in
-    /run/*) systemctl --user stop beehive-daemon.service >&3 2>&1 || true ;;
+    /run/*) if [ "$NO_RESTART" = 1 ]; then transient=1; else systemctl --user stop beehive-daemon.service >&3 2>&1 || true; fi ;;
   esac
   mkdir -p "$unit_dir"
   cat > "$unit" <<UNIT
@@ -702,7 +710,15 @@ Restart=on-failure
 [Install]
 WantedBy=default.target
 UNIT
-  if systemctl --user daemon-reload >&3 2>&1 \
+  if [ "$transient" = 1 ]; then
+    mkdir -p "$unit_dir/default.target.wants"
+    ln -sf ../beehive-daemon.service "$unit_dir/default.target.wants/beehive-daemon.service"
+    step_ok "Daemon service enabled (starts at next boot)" "$(tilde "$unit")"
+  elif [ "$NO_RESTART" = 1 ] && systemctl --user daemon-reload >&3 2>&1 \
+     && systemctl --user enable beehive-daemon.service >&3 2>&1 \
+     && systemctl --user start beehive-daemon.service >&3 2>&1; then
+    step_ok "Daemon service enabled (running daemon kept)" "$(tilde "$unit")"
+  elif [ "$NO_RESTART" != 1 ] && systemctl --user daemon-reload >&3 2>&1 \
      && systemctl --user enable beehive-daemon.service >&3 2>&1 \
      && systemctl --user restart beehive-daemon.service >&3 2>&1; then
     step_ok "Daemon service started" "$(tilde "$unit")"
@@ -737,6 +753,10 @@ install_daemon_macos() {
 </dict>
 </plist>
 PLIST
+  if [ "$NO_RESTART" = 1 ] && launchctl print "gui/$(id -u)/${label}" >&3 2>&1; then
+    step_ok "Daemon service enabled (running daemon kept)" "$(tilde "$plist")"
+    return 0
+  fi
   launchctl bootout "gui/$(id -u)/${label}" >&3 2>&1 || true
   if launchctl bootstrap "gui/$(id -u)" "$plist" >&3 2>&1; then
     step_ok "Daemon service started" "$(tilde "$plist")"

@@ -2,6 +2,7 @@
 // 127.0.0.1:7878 by default). It reads the login token from <agent-dir>/web-token, so no browser
 // and no token copying is needed.
 const { app, BrowserWindow, shell, Menu } = require("electron");
+const { execFile, spawn } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -29,12 +30,26 @@ function webUrl() {
 
 const boundsFile = path.join(app.getPath("userData"), "window.json");
 
-function waitingPage(origin) {
-  const html = `<body style="margin:0;height:100vh;display:grid;place-items:center;background:#0a0a0a;color:#a1a1aa;font:14px system-ui">
+function waitingPage(origin, problem) {
+  const detail = problem
+    ? `<p style="color:#f87171">${problem}</p>`
+    : `<p style="font-size:12px;color:#71717a">Starting it&hellip;</p>`;
+  const html = `<body style="margin:0;height:100vh;display:grid;place-items:center;background:#0a0a0a;color:#a1a1aa;font:14px system-ui;user-select:text">
     <div style="text-align:center"><div style="color:#f5c518;font-size:28px">&#x2B22;</div>
-    <p>Waiting for the Beehive daemon at ${origin}&hellip;</p>
-    <p style="font-size:12px;color:#71717a">Start it with <code>beehive</code> or <code>systemctl --user start beehive-daemon</code>.</p></div></body>`;
+    <p>Waiting for the Beehive daemon at ${origin}&hellip;</p>${detail}</div></body>`;
   return `data:text/html;charset=utf-8,${encodeURIComponent(html)}`;
+}
+
+// Start the daemon: the installed systemd user unit when there is one, otherwise the beehive
+// launcher in daemon mode (it picks the same socket every client uses).
+function startDaemon(onProblem) {
+  execFile("systemctl", ["--user", "start", "beehive-daemon.service"], (error) => {
+    if (!error) return;
+    const launcher = path.join(os.homedir(), ".local", "bin", "beehive");
+    const child = spawn(launcher, ["--mode", "daemon"], { detached: true, stdio: "ignore" });
+    child.on("error", (spawnError) => onProblem(`Could not start ${launcher}: ${spawnError.message}`));
+    child.unref();
+  });
 }
 
 function createWindow() {
@@ -67,16 +82,24 @@ function createWindow() {
     }
   });
 
-  // Retry until the daemon's web UI answers (the daemon may still be starting).
+  // Show the waiting page once and start the daemon, then poll in the background and switch to
+  // the UI when it answers; reloading the page on every attempt would make it flicker.
   let retry = null;
-  const load = () => {
-    const target = webUrl();
-    win.loadURL(target.url).catch(() => {
-      win.loadURL(waitingPage(target.origin));
-      retry = setTimeout(load, 2000);
-    });
+  const show = () => win.loadURL(webUrl().url);
+  const poll = () => {
+    fetch(webUrl().origin, { redirect: "manual" })
+      .then(() => show())
+      .catch(() => {
+        retry = setTimeout(poll, 1000);
+      });
   };
-  load();
+  fetch(origin, { redirect: "manual" })
+    .then(() => show())
+    .catch(() => {
+      win.loadURL(waitingPage(origin));
+      startDaemon((problem) => win.loadURL(waitingPage(origin, problem)));
+      poll();
+    });
 
   win.on("close", () => {
     clearTimeout(retry);
