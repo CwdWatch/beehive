@@ -10,9 +10,12 @@ use super::{
     TypedCreateRejection, Value, DAEMON_SCHEMA_ID, DAEMON_SCHEMA_REVISION, ROUTE_TIMEOUT_MS,
 };
 
+mod attach_commands;
 mod daemon_commands;
+mod live_session_commands;
+mod saved_session_commands;
 mod schedule_commands;
-mod session_commands;
+mod transport_commands;
 
 /// The inputs of one parsed-command execution, handed from domain to domain.
 struct CommandCtx<'a> {
