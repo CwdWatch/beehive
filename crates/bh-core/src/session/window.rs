@@ -228,6 +228,8 @@ enum Visit {
 }
 
 /// The state of the newest-first walk that finds the retained window.
+// The flags are independent facts the walk learns about the file; they are not a state set.
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Default)]
 struct BackwardWalk {
     retained: Vec<FileEntry>,
@@ -253,6 +255,8 @@ struct BackwardWalk {
     window_done: bool,
     seen: HashSet<String>,
     thinking: Option<String>,
+    // Outer: a tier row was seen; inner: the row's tier (it may clear the tier).
+    #[allow(clippy::option_option)]
     tier: Option<Option<bh_types::ai::ServiceTier>>,
     model: Option<(String, String)>,
     /// The boundary model: the usage fold seeds its timeline with this, not `model` (the
@@ -294,7 +298,7 @@ impl BackwardWalk {
             self.expected.clone_from(&self.leaf_id);
         }
         let on_path = self.expected.as_deref() == Some(id);
-        if on_path && self.record_older_path(&meta, id, text)? == Visit::Reject {
+        if on_path && self.record_older_path(&meta, id, text) == Visit::Reject {
             return Ok(Visit::Reject);
         }
         // Parse only retained bodies and sparse setting records; serde
@@ -398,7 +402,7 @@ impl BackwardWalk {
 
     /// Folds one active-path row older than the retained window into the
     /// older-path stats and picks up the first assistant model.
-    fn record_older_path(&mut self, meta: &Envelope, id: &str, text: &str) -> io::Result<Visit> {
+    fn record_older_path(&mut self, meta: &Envelope, id: &str, text: &str) -> Visit {
         let role = display_role(
             &meta.kind,
             meta.message.as_ref().map(|message| message.role.as_str()),
@@ -452,11 +456,11 @@ impl BackwardWalk {
             .filter(|message| message.role == "assistant" && self.model.is_none())
         {
             let (Some(provider), Some(name)) = (&message.provider, &message.model) else {
-                return Ok(Visit::Reject);
+                return Visit::Reject;
             };
             self.model = Some((provider.clone(), name.clone()));
         }
-        Ok(Visit::Continue)
+        Visit::Continue
     }
 
     /// Captures the goal, warning flag, settings, and compaction boundary from

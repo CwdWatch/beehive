@@ -1,6 +1,8 @@
 //! Host-request handlers for the `mcp.*` surface the kernel's generic `mcp` module calls.
 
-use super::*;
+use super::{
+    get_catalog_entry, host_handler, json, provider_id, Arc, HostRequestHandlers, McpManager, Value,
+};
 
 impl McpManager {
     /// Register the `mcp.*` host-request handlers: `refresh`/`config`/`begin_login` dispatch

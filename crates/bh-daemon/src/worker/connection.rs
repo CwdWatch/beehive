@@ -532,27 +532,25 @@ impl Worker {
     ) {
         if command_type == "worker_register_peer_transport" {
             let response = self.handle_worker_register_peer_transport(&payload, generation);
-            self.write_response_frame(&sink, &request_id, response)
-                .await;
+            self.write_response_frame(sink, request_id, response).await;
             return;
         }
         // Shutdown stays sequential: the reply must precede the exit. Every
         // other command runs concurrently: a long-running command must not
         // block aborts or state reads.
         if command_type == "shutdown" {
-            let response = self.dispatch(&command_type, &payload).await;
+            let response = self.dispatch(command_type, &payload).await;
             // The reply must precede the exit, so capture the outcome before
             // the write consumes the response.
             let success = response.success;
-            self.write_response_frame(&sink, &request_id, response)
-                .await;
+            self.write_response_frame(sink, request_id, response).await;
             if success {
                 self.exit_after_close().await;
             }
             return;
         }
-        let worker = Arc::clone(&self);
-        let sink = Arc::clone(&sink);
+        let worker = Arc::clone(self);
+        let sink = Arc::clone(sink);
         let request_id = request_id.to_owned();
         let command_type = command_type.to_owned();
         tokio::spawn(async move {
@@ -582,20 +580,20 @@ impl Worker {
         }
         // A direct peer may only run session-plane commands for
         // the grant's session (TS `peerClaims` gate).
-        if !peer_command_allowed(&command_type, &payload, &session.grant) {
+        if !peer_command_allowed(command_type, &payload, &session.grant) {
             let failure = response_failure(
-                Some(&request_id),
-                &command_type,
+                Some(request_id),
+                command_type,
                 PEER_COMMAND_NOT_ALLOWED,
                 None,
             );
-            self.write_response_frame(&sink, &request_id, failure).await;
+            self.write_response_frame(sink, request_id, failure).await;
             return;
         }
         // Session-plane commands run concurrently for the same
         // reason as the supervisor arm above.
-        let worker = Arc::clone(&self);
-        let sink = Arc::clone(&sink);
+        let worker = Arc::clone(self);
+        let sink = Arc::clone(sink);
         let request_id = request_id.to_owned();
         let command_type = command_type.to_owned();
         let session = Arc::clone(session);
@@ -627,19 +625,19 @@ impl Worker {
         session: &Arc<PeerSession>,
     ) {
         // everything else bounces with the gate string.
-        if !worker_peer_command_allowed(&command_type, &payload, &session.grant) {
+        if !worker_peer_command_allowed(command_type, &payload, &session.grant) {
             let failure = response_failure(
-                Some(&request_id),
-                &command_type,
+                Some(request_id),
+                command_type,
                 PEER_COMMAND_NOT_ALLOWED,
                 None,
             );
-            self.write_response_frame(&sink, &request_id, failure).await;
+            self.write_response_frame(sink, request_id, failure).await;
             return;
         }
         // Delivery runs concurrently, like the other planes.
-        let worker = Arc::clone(&self);
-        let sink = Arc::clone(&sink);
+        let worker = Arc::clone(self);
+        let sink = Arc::clone(sink);
         let request_id = request_id.to_owned();
         let command_type = command_type.to_owned();
         tokio::spawn(async move {

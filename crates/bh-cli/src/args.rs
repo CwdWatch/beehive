@@ -442,7 +442,7 @@ pub fn parse_args(args: &[String]) -> Args {
                 result.goal_token_budget = parse_positive_u32(&value, arg, &mut result.diagnostics);
             }
             "--list-models" => {
-                i += parse_list_models(args, i, internal_runtime_command, &mut result)
+                i += parse_list_models(args, i, internal_runtime_command, &mut result);
             }
             "--verbose" => result.verbose = true,
             "--offline" => result.offline = true,
