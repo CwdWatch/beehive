@@ -620,349 +620,54 @@ fn write_response_line(buf: &mut Vec<u8>, response: &DaemonResponse) -> serde_js
     Ok(())
 }
 
+/// Or-pattern over the commands that carry `active_session_id` as a field.
+macro_rules! with_session_selector {
+    ($selector:ident; $($variant:ident),+ $(,)?) => {
+        $(DaemonCommand::$variant { $selector, .. })|+
+    };
+}
+
 /// Session selector carried by a command, when it has one.
 #[must_use]
 pub fn command_active_session_id(command: &DaemonCommand) -> Option<&str> {
     match command {
-        DaemonCommand::GetDirectWorkerTransport {
-            active_session_id, ..
-        }
-        | DaemonCommand::Attach {
-            active_session_id, ..
-        }
-        | DaemonCommand::Reattach {
-            active_session_id, ..
-        }
-        | DaemonCommand::CompleteOwnedSession {
-            active_session_id, ..
-        }
-        | DaemonCommand::PromoteOwnedSession {
-            active_session_id, ..
-        }
-        | DaemonCommand::Kill {
-            active_session_id, ..
-        }
-        | DaemonCommand::Rename {
-            active_session_id, ..
-        }
-        | DaemonCommand::Prompt {
-            active_session_id, ..
-        }
-        | DaemonCommand::CancelPromptAdmission {
-            active_session_id, ..
-        }
-        | DaemonCommand::PromptAndWait {
-            active_session_id, ..
-        }
-        | DaemonCommand::Steer {
-            active_session_id, ..
-        }
-        | DaemonCommand::FollowUp {
-            active_session_id, ..
-        }
-        | DaemonCommand::RestoreNextTurn {
-            active_session_id, ..
-        }
-        | DaemonCommand::RestoreActions {
-            active_session_id, ..
-        }
-        | DaemonCommand::AppendCustomMessage {
-            active_session_id, ..
-        }
-        | DaemonCommand::ResumeQueue {
-            active_session_id, ..
-        }
-        | DaemonCommand::AgentMessagesClear {
-            active_session_id, ..
-        }
-        | DaemonCommand::Abort {
-            active_session_id, ..
-        }
-        | DaemonCommand::AbortAndSendQueued {
-            active_session_id, ..
-        }
-        | DaemonCommand::StartSideQuestion {
-            active_session_id, ..
-        }
-        | DaemonCommand::AbortSideQuestion {
-            active_session_id, ..
-        }
-        | DaemonCommand::ExecuteBash {
-            active_session_id, ..
-        }
-        | DaemonCommand::AbortBash {
-            active_session_id, ..
-        }
-        | DaemonCommand::ListKernelBash {
-            active_session_id, ..
-        }
-        | DaemonCommand::TailKernelBash {
-            active_session_id, ..
-        }
-        | DaemonCommand::KillKernelBash {
-            active_session_id, ..
-        }
-        | DaemonCommand::CancelRlmChild {
-            active_session_id, ..
-        }
-        | DaemonCommand::FactoryActivity {
-            active_session_id, ..
-        }
-        | DaemonCommand::DeleteRlmSubagent {
-            active_session_id, ..
-        }
-        | DaemonCommand::WaitForIdle {
-            active_session_id, ..
-        }
-        | DaemonCommand::WaitForHeadlessCompletion {
-            active_session_id, ..
-        }
-        | DaemonCommand::GetSessionHeader {
-            active_session_id, ..
-        }
-        | DaemonCommand::GetState {
-            active_session_id, ..
-        }
-        | DaemonCommand::GetConnectionState {
-            active_session_id, ..
-        }
-        | DaemonCommand::GetMessages {
-            active_session_id, ..
-        }
-        | DaemonCommand::GetSessionMessages {
-            active_session_id, ..
-        }
-        | DaemonCommand::RunWorkflow {
-            active_session_id, ..
-        }
-        | DaemonCommand::GoalControl {
-            active_session_id, ..
-        }
-        | DaemonCommand::GetWorkflowRun {
-            active_session_id, ..
-        }
-        | DaemonCommand::ListWorkflows {
-            active_session_id, ..
-        }
-        | DaemonCommand::GetRlmChildren {
-            active_session_id, ..
-        }
-        | DaemonCommand::GetSessionStats {
-            active_session_id, ..
-        }
-        | DaemonCommand::GetContextTree {
-            active_session_id, ..
-        }
-        | DaemonCommand::GetCommands {
-            active_session_id, ..
-        }
-        | DaemonCommand::GetResourceSnapshot {
-            active_session_id, ..
-        }
-        | DaemonCommand::GetMcpConnections {
-            active_session_id, ..
-        }
-        | DaemonCommand::SetMcpStaticToken {
-            active_session_id, ..
-        }
-        | DaemonCommand::RemoveMcpConnection {
-            active_session_id, ..
-        }
-        | DaemonCommand::ReplaceAcpMcpServers {
-            active_session_id, ..
-        }
-        | DaemonCommand::GetModelCatalog {
-            active_session_id, ..
-        }
-        | DaemonCommand::GetAvailableModels {
-            active_session_id, ..
-        }
-        | DaemonCommand::GetQueue {
-            active_session_id, ..
-        }
-        | DaemonCommand::MutateQueuedMessage {
-            active_session_id, ..
-        }
-        | DaemonCommand::ClearQueue {
-            active_session_id, ..
-        }
-        | DaemonCommand::AbortAndClearQueue {
-            active_session_id, ..
-        }
-        | DaemonCommand::AcquireSessionInputPause {
-            active_session_id, ..
-        }
-        | DaemonCommand::ReleaseSessionInputPause {
-            active_session_id, ..
-        }
-        | DaemonCommand::HeartbeatManage {
-            active_session_id, ..
-        }
-        | DaemonCommand::CronAdd {
-            active_session_id, ..
-        }
-        | DaemonCommand::HeartbeatGet {
-            active_session_id, ..
-        }
-        | DaemonCommand::HeartbeatSet {
-            active_session_id, ..
-        }
-        | DaemonCommand::HeartbeatUpdate {
-            active_session_id, ..
-        }
-        | DaemonCommand::SetModel {
-            active_session_id, ..
-        }
-        | DaemonCommand::CycleModel {
-            active_session_id, ..
-        }
-        | DaemonCommand::SetScopedModels {
-            active_session_id, ..
-        }
-        | DaemonCommand::SetThinkingLevel {
-            active_session_id, ..
-        }
-        | DaemonCommand::SetServiceTier {
-            active_session_id, ..
-        }
-        | DaemonCommand::CycleThinkingLevel {
-            active_session_id, ..
-        }
-        | DaemonCommand::SetTransport {
-            active_session_id, ..
-        }
-        | DaemonCommand::SetSteeringMode {
-            active_session_id, ..
-        }
-        | DaemonCommand::SetFollowUpMode {
-            active_session_id, ..
-        }
-        | DaemonCommand::SetAutoCompaction {
-            active_session_id, ..
-        }
-        | DaemonCommand::SetAutoRetry {
-            active_session_id, ..
-        }
-        | DaemonCommand::Compact {
-            active_session_id, ..
-        }
-        | DaemonCommand::Refine {
-            active_session_id, ..
-        }
-        | DaemonCommand::AbortCompaction {
-            active_session_id, ..
-        }
-        | DaemonCommand::AbortBranchSummary {
-            active_session_id, ..
-        }
-        | DaemonCommand::AbortRetry {
-            active_session_id, ..
-        }
-        | DaemonCommand::ExecuteBashAndWait {
-            active_session_id, ..
-        }
-        | DaemonCommand::Reload {
-            active_session_id, ..
-        }
-        | DaemonCommand::NewSession {
-            active_session_id, ..
-        }
-        | DaemonCommand::SwitchSession {
-            active_session_id, ..
-        }
-        | DaemonCommand::Fork {
-            active_session_id, ..
-        }
-        | DaemonCommand::NavigateTree {
-            active_session_id, ..
-        }
-        | DaemonCommand::ImportJsonl {
-            active_session_id, ..
-        }
-        | DaemonCommand::ExportHtml {
-            active_session_id, ..
-        }
-        | DaemonCommand::ExportJsonl {
-            active_session_id, ..
-        }
-        | DaemonCommand::SetSessionName {
-            active_session_id, ..
-        }
-        | DaemonCommand::GetRlmMaxDepthStatus {
-            active_session_id, ..
-        }
-        | DaemonCommand::SetRlmMaxDepth {
-            active_session_id, ..
-        }
-        | DaemonCommand::GetSessionContext {
-            active_session_id, ..
-        }
-        | DaemonCommand::SetSessionContext {
-            active_session_id, ..
-        }
-        | DaemonCommand::SetSessionCwd {
-            active_session_id, ..
-        }
-        | DaemonCommand::GetSessionTree {
-            active_session_id, ..
-        }
-        | DaemonCommand::GetUserMessagesForForking {
-            active_session_id, ..
-        }
-        | DaemonCommand::GetLastAssistantText {
-            active_session_id, ..
-        }
-        | DaemonCommand::SessionPromptSegments {
-            active_session_id, ..
-        }
-        | DaemonCommand::GetSystemPrompt {
-            active_session_id, ..
-        }
-        | DaemonCommand::GetToolDefinition {
-            active_session_id, ..
-        }
-        | DaemonCommand::SetSessionEntryLabel {
-            active_session_id, ..
-        }
-        | DaemonCommand::MarkAnthropicWarningShown {
-            active_session_id, ..
-        }
-        | DaemonCommand::RetryWorker {
-            active_session_id, ..
-        }
-        | DaemonCommand::WorkerRegister {
-            active_session_id, ..
-        } => Some(active_session_id),
-        DaemonCommand::ListSavedSessions {
-            active_session_id, ..
-        }
-        | DaemonCommand::Detach {
-            active_session_id, ..
-        }
-        | DaemonCommand::AgentMessagesStatus {
-            active_session_id, ..
-        }
-        | DaemonCommand::AgentMessagesPause {
-            active_session_id, ..
-        }
-        | DaemonCommand::AgentMessagesResume {
-            active_session_id, ..
-        }
-        | DaemonCommand::CronList {
-            active_session_id, ..
-        }
-        | DaemonCommand::HeartbeatsList {
-            active_session_id, ..
-        }
-        | DaemonCommand::CronCancel {
-            active_session_id, ..
-        }
-        | DaemonCommand::RenameSavedSession {
-            active_session_id, ..
-        }
-        | DaemonCommand::DeleteSavedSession {
-            active_session_id, ..
-        } => active_session_id.as_deref(),
+        // The selector is required.
+        with_session_selector!(
+            active_session_id;
+            GetDirectWorkerTransport, Attach, Reattach, CompleteOwnedSession,
+            PromoteOwnedSession, Kill, Rename, Prompt,
+            CancelPromptAdmission, PromptAndWait, Steer, FollowUp,
+            RestoreNextTurn, RestoreActions, AppendCustomMessage, ResumeQueue,
+            AgentMessagesClear, Abort, AbortAndSendQueued, StartSideQuestion,
+            AbortSideQuestion, ExecuteBash, AbortBash, ListKernelBash,
+            TailKernelBash, KillKernelBash, CancelRlmChild, FactoryActivity,
+            DeleteRlmSubagent, WaitForIdle, WaitForHeadlessCompletion, GetSessionHeader,
+            GetState, GetConnectionState, GetMessages, GetSessionMessages,
+            RunWorkflow, GoalControl, GetWorkflowRun, ListWorkflows,
+            GetRlmChildren, GetSessionStats, GetContextTree, GetCommands,
+            GetResourceSnapshot, GetMcpConnections, SetMcpStaticToken, RemoveMcpConnection,
+            ReplaceAcpMcpServers, GetModelCatalog, GetAvailableModels, GetQueue,
+            MutateQueuedMessage, ClearQueue, AbortAndClearQueue, AcquireSessionInputPause,
+            ReleaseSessionInputPause, HeartbeatManage, CronAdd, HeartbeatGet,
+            HeartbeatSet, HeartbeatUpdate, SetModel, CycleModel,
+            SetScopedModels, SetThinkingLevel, SetServiceTier, CycleThinkingLevel,
+            SetTransport, SetSteeringMode, SetFollowUpMode, SetAutoCompaction,
+            SetAutoRetry, Compact, Refine, AbortCompaction,
+            AbortBranchSummary, AbortRetry, ExecuteBashAndWait, Reload,
+            NewSession, SwitchSession, Fork, NavigateTree,
+            ImportJsonl, ExportHtml, ExportJsonl, SetSessionName,
+            GetRlmMaxDepthStatus, SetRlmMaxDepth, GetSessionContext, SetSessionContext,
+            SetSessionCwd, GetSessionTree, GetUserMessagesForForking, GetLastAssistantText,
+            SessionPromptSegments, GetSystemPrompt, GetToolDefinition, SetSessionEntryLabel,
+            MarkAnthropicWarningShown, RetryWorker, WorkerRegister,
+        ) => Some(active_session_id),
+        // The selector is optional.
+        with_session_selector!(
+            active_session_id;
+            ListSavedSessions, Detach, AgentMessagesStatus, AgentMessagesPause,
+            AgentMessagesResume, CronList, HeartbeatsList, CronCancel,
+            RenameSavedSession, DeleteSavedSession,
+        ) => active_session_id.as_deref(),
         // Control-plane commands carry no session selector.
         DaemonCommand::List { .. }
         | DaemonCommand::ListAgentPeers { .. }
