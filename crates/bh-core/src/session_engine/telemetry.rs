@@ -323,6 +323,7 @@ struct CounterValues {
     skill_use_count: u64,
     background_wake_pause_count: u64,
     mcp_connector_use_count: u64,
+    group_harness_entry_created_count: u64,
     kernel_bootstrap_count: u64,
     kernel_bootstrap_cold_count: u64,
     kernel_bootstrap_failed_count: u64,
@@ -369,6 +370,12 @@ impl SessionCounters {
         self.with(|values| values.mcp_connector_use_count += 1);
     }
 
+    /// Group-scope continual harness entries created (by the kernel API or a
+    /// refinement); the count only, never an entry's name or content.
+    pub fn note_group_harness_entries_created(&self, count: u64) {
+        self.with(|values| values.group_harness_entry_created_count += count);
+    }
+
     /// One kernel boot: cold or revived, its outcome, its duration.
     pub fn note_kernel_bootstrap(&self, cold: bool, succeeded: bool, duration_ms: u64) {
         self.with(|values| {
@@ -388,6 +395,10 @@ impl SessionCounters {
                     values.background_wake_pause_count,
                 ),
                 ("mcp_connector_use_count", values.mcp_connector_use_count),
+                (
+                    "group_harness_entry_created_count",
+                    values.group_harness_entry_created_count,
+                ),
                 ("kernel_bootstrap_count", values.kernel_bootstrap_count),
                 (
                     "kernel_bootstrap_cold_count",
@@ -503,6 +514,10 @@ pub async fn install_session_telemetry(
 }
 
 impl SessionTelemetry {
+    pub(crate) fn note_group_harness_entries_created(&self, count: u64) {
+        self.counters.note_group_harness_entries_created(count);
+    }
+
     pub(crate) fn note_prompt_segment_edit(&self) {
         self.client.track(
             "session prompt segments changed",

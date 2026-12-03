@@ -16,8 +16,26 @@ use bh_types::session::AgentMessage;
 #[derive(Debug, Default, Clone)]
 pub struct RefineOptions {
     pub global: bool,
+    /// Refine the session's group store (exclusive with `global`).
+    pub group: bool,
+    /// The session's group label, named in the refiner's scope policy.
+    pub group_name: Option<String>,
     pub instructions: Option<String>,
     pub rollback_id: Option<String>,
+}
+
+impl RefineOptions {
+    /// The store the refinement writes: group, global, or the session's own.
+    #[must_use]
+    pub fn requested_scope(&self) -> HarnessScope {
+        if self.group {
+            HarnessScope::Group
+        } else if self.global {
+            HarnessScope::Global
+        } else {
+            HarnessScope::Local
+        }
+    }
 }
 
 /// A planned refinement awaiting application.
@@ -67,10 +85,7 @@ pub fn overview_for_prompt(state: &HarnessState) -> String {
                 } else {
                     String::new()
                 };
-            let scope = match entry.scope {
-                Some(HarnessScope::Local) => "local",
-                _ => "global",
-            };
+            let scope = entry.scope.unwrap_or(HarnessScope::Global).as_str();
             lines.push(format!(
                 "- [{scope}:{}] {} ({}, v{}){}{}: {content}",
                 entry.id, entry.title, entry.path, entry.version, reference_text, arguments_text
@@ -194,11 +209,7 @@ pub async fn plan_refinement(
         let Some(target) = history.iter().find(|item| &item.id == rollback_id) else {
             anyhow::bail!("Refinement {rollback_id} not found");
         };
-        let fallback_scope = if options.global {
-            HarnessScope::Global
-        } else {
-            HarnessScope::Local
-        };
+        let fallback_scope = options.requested_scope();
         return Ok(RefinementPlan {
             proposal: rollback_proposal(target),
             id,
@@ -208,10 +219,17 @@ pub async fn plan_refinement(
     }
 
     let conversation_text = conversation_text(messages, 80_000);
-    let scope_instruction = if options.global {
-        "Requested refinement scope: global. Only propose stable cross-session continual harness edits, durable user preferences, reusable skills/subagents, or explicitly project-qualified facts that should affect future Beehive sessions. Do not persist session-only progress, temporary blockers, or current-run coordination globally."
-    } else {
-        "Requested refinement scope: local. Prefer local continual harness edits for current task progress, temporary blockers, current-run coordination, and project facts that are not clearly reusable across Beehive sessions. Global entries in the overview are read-only context: do not propose update or delete edits for them; create a local entry instead if an override is needed."
+    let group_label = options
+        .group_name
+        .as_deref()
+        .unwrap_or("this session's group");
+    let scope_instruction = match options.requested_scope() {
+        HarnessScope::Global => "Requested refinement scope: global. Only propose stable cross-session continual harness edits, durable user preferences, reusable skills/subagents, or facts about the tools and environment that should affect future Beehive sessions on any project. Do not persist session-only progress, temporary blockers, or current-run coordination globally. Lessons specific to one project belong in the group scope when the session has a group.".to_string(),
+        HarnessScope::Group => format!("Requested refinement scope: group ({group_label}). Group entries are shared by every session in the group. Propose stable lessons, preferences, skills, and subagents specific to that group's project or work. Do not persist session-only progress or temporary blockers, and do not propose update or delete edits for global or local entries; they are read-only context."),
+        HarnessScope::Local => match options.group_name.as_deref() {
+            Some(group) => format!("Requested refinement scope: local. Prefer local continual harness edits for current task progress, temporary blockers, current-run coordination, and facts that are not clearly reusable across sessions. Global and group (\"{group}\") entries in the overview are read-only context: do not propose update or delete edits for them; create a local entry instead if an override is needed."),
+            None => "Requested refinement scope: local. Prefer local continual harness edits for current task progress, temporary blockers, current-run coordination, and project facts that are not clearly reusable across Beehive sessions. Global entries in the overview are read-only context: do not propose update or delete edits for them; create a local entry instead if an override is needed.".to_string(),
+        },
     };
     let build_prompt = |conversation: &str| -> String {
         let mut sections = vec![
@@ -298,11 +316,7 @@ pub fn apply_refinement_plan(
     baseline_state: Option<HarnessState>,
     factory_enabled: bool,
 ) -> RefinementResult {
-    let scope = plan.rollback_scope.unwrap_or(if options.global {
-        HarnessScope::Global
-    } else {
-        HarnessScope::Local
-    });
+    let scope = plan.rollback_scope.unwrap_or(options.requested_scope());
     apply_refinement_proposal(
         state,
         &plan.proposal,

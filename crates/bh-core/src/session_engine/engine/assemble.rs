@@ -190,6 +190,18 @@ pub(super) async fn register_host_handlers(
                 counters.note_mcp_connector_use();
             })));
     }
+    // The kernel's group-scope harness writes report a created entry here
+    // (a count rides `agent session ended`; the entry itself never leaves).
+    {
+        let counters = std::sync::Arc::clone(&session_counters);
+        handlers.register(
+            "harness.group_entry_created",
+            crate::kernel::shared::host_handler(move |_payload| {
+                counters.note_group_harness_entries_created(1);
+                std::future::ready(Ok(serde_json::json!({})))
+            }),
+        );
+    }
     // The registration takes the shared manager: the inventory handlers
     // serve live views per request.
     crate::mcp::McpManager::register_host_handlers(mcp_manager, &mut handlers);

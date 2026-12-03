@@ -647,6 +647,7 @@ const AGENT_SESSION_ENDED: EventRule = EventRule {
         ("skill_use_count", optional(count())),
         ("background_wake_pause_count", optional(count())),
         ("mcp_connector_use_count", optional(count())),
+        ("group_harness_entry_created_count", optional(count())),
         ("kernel_bootstrap_count", optional(count())),
         ("kernel_bootstrap_cold_count", optional(count())),
         ("kernel_bootstrap_failed_count", optional(count())),

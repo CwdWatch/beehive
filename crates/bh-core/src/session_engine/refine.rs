@@ -15,8 +15,9 @@ use crate::refinement::executor::{
     AutoRefineReviewContext, RefineOptions as CoreRefineOptions, RefinementPlan,
 };
 use crate::refinement::{
-    append_global_refinement, format_refinement_notice_body, load_global_refinement_history,
-    load_harness_state, merge_harness_states, HarnessScope, RefinementResult,
+    append_global_refinement, format_refinement_notice_body, group::GroupLookup,
+    load_global_refinement_history, load_harness_state, merge_harness_states, HarnessScope,
+    RefinementResult,
 };
 use crate::session::manager::SessionManager;
 
@@ -212,6 +213,8 @@ pub struct RefinementStores {
     /// The session's own local harness state directory, when the session
     /// persists artifacts.
     pub local_dir: Option<PathBuf>,
+    /// Where the session finds its group's store, when it has a group.
+    pub group: Option<GroupLookup>,
 }
 
 impl From<&super::harness_digest::HarnessDigestContext> for RefinementStores {
@@ -219,17 +222,19 @@ impl From<&super::harness_digest::HarnessDigestContext> for RefinementStores {
         Self {
             global_dir: context.global_dir.clone(),
             local_dir: context.local_dir.clone(),
+            group: context.group.clone(),
         }
     }
 }
 
-/// Strip display-only `local:`/`global:` prefixes from edit ids.
+/// Strip display-only `local:`/`group:`/`global:` prefixes from edit ids.
 fn strip_display_prefixes(plan: RefinementPlan) -> RefinementPlan {
     let mut plan = plan;
     for edit in &mut plan.proposal.edits {
         if let Some(id) = &edit.id {
             if let Some(stripped) = id
                 .strip_prefix("local:")
+                .or_else(|| id.strip_prefix("group:"))
                 .or_else(|| id.strip_prefix("global:"))
             {
                 edit.id = Some(stripped.to_string());
@@ -325,7 +330,6 @@ pub(crate) struct ReadyRefinement {
     baseline_state: crate::refinement::HarnessState,
     target_scope: HarnessScope,
     target_dir: PathBuf,
-    global_harness_dir: PathBuf,
     settings: Option<crate::settings::SettingsManager>,
 }
 
@@ -365,16 +369,23 @@ pub(crate) async fn prepare_refinement(
         ),
         None => None,
     };
+    anyhow::ensure!(
+        !(options.global && options.group),
+        "a refinement targets one scope: group and global are exclusive"
+    );
+    let group = stores.group.as_ref().and_then(GroupLookup::resolve);
+    anyhow::ensure!(
+        !options.group || group.is_some(),
+        "Group harness refinement requires a session group; set one in the agents view, or use local or global refinement."
+    );
     let core_options = CoreRefineOptions {
         global: options.global,
+        group: options.group,
+        group_name: group.as_ref().map(|group| group.name.clone()),
         instructions: options.instructions.clone(),
         rollback_id: options.rollback_id.clone(),
     };
-    let requested_scope = if options.global {
-        HarnessScope::Global
-    } else {
-        HarnessScope::Local
-    };
+    let requested_scope = core_options.requested_scope();
     // A local refinement needs the session's own harness state directory
     // (the digest context's `local_dir`): the per-session artifact store the
     // kernel and the digest read. Sessions without one — a pathless session —
@@ -384,16 +395,24 @@ pub(crate) async fn prepare_refinement(
     }
     // Planning state: global, or merged global+local for local refinements.
     let global_state = load_harness_state(&stores.global_dir, HarnessScope::Global);
+    let group_state = group
+        .as_ref()
+        .map(|group| load_harness_state(&group.dir, HarnessScope::Group));
     let planning_state = if requested_scope == HarnessScope::Global {
         global_state.clone()
+    } else if requested_scope == HarnessScope::Group {
+        merge_harness_states(&global_state, group_state.as_ref(), None)
     } else {
         let local_state = local_harness_dir
             .as_deref()
             .map(|dir| load_harness_state(dir, HarnessScope::Local));
-        merge_harness_states(&global_state, local_state.as_ref())
+        merge_harness_states(&global_state, group_state.as_ref(), local_state.as_ref())
     };
-    let global = load_global_refinement_history(&stores.global_dir);
-    let history = crate::refinement::merge_refinement_history(&global, refinement_history);
+    let mut shared_history = load_global_refinement_history(&stores.global_dir);
+    if let Some(group) = &group {
+        shared_history.extend(load_global_refinement_history(&group.dir));
+    }
+    let history = crate::refinement::merge_refinement_history(&shared_history, refinement_history);
     // Baseline captured before the (slow) LLM pass, so concurrent kernel
     // writes are rejected instead of clobbered.
     let baseline_scope = options
@@ -402,10 +421,21 @@ pub(crate) async fn prepare_refinement(
         .and_then(|id| history.iter().find(|item| &item.id == id))
         .and_then(crate::refinement::infer_refinement_result_scope)
         .unwrap_or(requested_scope);
-    let baseline_dir = match baseline_scope {
-        HarnessScope::Global => stores.global_dir.clone(),
-        HarnessScope::Local => local_store_dir(local_harness_dir.as_deref())?,
+    let store_dir = |scope: HarnessScope| -> anyhow::Result<PathBuf> {
+        match scope {
+            HarnessScope::Global => Ok(stores.global_dir.clone()),
+            HarnessScope::Group => group
+                .as_ref()
+                .map(|group| group.dir.clone())
+                .ok_or_else(|| {
+                    anyhow::anyhow!(
+                        "This session has no group, so there is no group harness store."
+                    )
+                }),
+            HarnessScope::Local => local_store_dir(local_harness_dir.as_deref()),
+        }
     };
+    let baseline_dir = store_dir(baseline_scope)?;
     let baseline_state = load_harness_state(&baseline_dir, baseline_scope);
 
     let projected_messages = super::messages::project_tool_output_releases(messages);
@@ -421,10 +451,7 @@ pub(crate) async fn prepare_refinement(
     plan = strip_display_prefixes(plan);
 
     let target_scope = plan.rollback_scope.unwrap_or(requested_scope);
-    let target_dir = match target_scope {
-        HarnessScope::Global => stores.global_dir.clone(),
-        HarnessScope::Local => local_store_dir(local_harness_dir.as_deref())?,
-    };
+    let target_dir = store_dir(target_scope)?;
     // A rollback must land in the store its target actually wrote, named
     // by the recorded `harness_state_path`. A mismatch means the record
     // predates the store split (the orphan agent-dir file, the shared
@@ -464,7 +491,6 @@ pub(crate) async fn prepare_refinement(
         baseline_state,
         target_scope,
         target_dir,
-        global_harness_dir: stores.global_dir.clone(),
         settings,
     })
 }
@@ -565,7 +591,6 @@ pub(crate) async fn commit_refinement(
         baseline_state,
         target_scope,
         target_dir,
-        global_harness_dir,
         settings,
     } = ready;
     let (_admission, _flight, mut session, lock) = bh_agent::abort::race_with_abort(
@@ -593,6 +618,7 @@ pub(crate) async fn commit_refinement(
         }
         None => false,
     };
+    let history_dir = target_dir.clone();
     let (mut result, state_path) = tokio::task::spawn_blocking(move || {
         // The apply-time recheck: a toggle-off during the (slow) planning
         // request discards the plan here — after the lock, before any load,
@@ -616,10 +642,11 @@ pub(crate) async fn commit_refinement(
     .await
     .map_err(|error| anyhow::anyhow!("refinement harness update task failed: {error}"))??;
     result.harness_state_path = state_path.to_string_lossy().to_string();
-    let history_write = if target_scope == HarnessScope::Global {
-        append_global_refinement(&global_harness_dir, &result).err()
-    } else {
-        None
+    let history_write = match target_scope {
+        HarnessScope::Global | HarnessScope::Group => {
+            append_global_refinement(&history_dir, &result).err()
+        }
+        HarnessScope::Local => None,
     };
     // The audit append is attempted first; a failed write is caught (the row
     // stays live-indexed) and the audit error surfaces only after the outcome
@@ -657,7 +684,7 @@ pub(crate) async fn commit_refinement(
     agent.append_messages(loop_rows).await;
     let failures: Vec<String> = [
         (
-            "global history",
+            "shared history",
             history_write.map(|error| error.to_string()),
         ),
         ("audit", audit_write.map(|error| error.to_string())),
@@ -680,6 +707,8 @@ pub(crate) async fn commit_refinement(
 #[derive(Debug, Default, Clone)]
 pub struct RefineOptions {
     pub global: bool,
+    /// Refine the session's group store (exclusive with `global`).
+    pub group: bool,
     pub instructions: Option<String>,
     pub rollback_id: Option<String>,
 }
@@ -774,10 +803,18 @@ async fn review_compact_refinement(
             .as_deref()
             .map(|dir| load_harness_state(dir, HarnessScope::Local));
         let global_state = load_harness_state(&stores.global_dir, HarnessScope::Global);
+        let group = stores.group.as_ref().and_then(GroupLookup::resolve);
+        let group_state = group
+            .as_ref()
+            .map(|group| load_harness_state(&group.dir, HarnessScope::Group));
+        let mut shared_history = load_global_refinement_history(&stores.global_dir);
+        if let Some(group) = &group {
+            shared_history.extend(load_global_refinement_history(&group.dir));
+        }
         (
             session.refine_transcript_parts(),
-            merge_harness_states(&global_state, local_state.as_ref()),
-            load_global_refinement_history(&stores.global_dir),
+            merge_harness_states(&global_state, group_state.as_ref(), local_state.as_ref()),
+            shared_history,
             session.get_session_id().to_string(),
         )
     };
@@ -931,6 +968,7 @@ impl AgentSession {
             };
             let options = RefineOptions {
                 global: false,
+                group: false,
                 instructions: Some(auto_refine_instructions(
                     AUTO_REFINE_COMPACT_REASON,
                     &review,
@@ -970,6 +1008,7 @@ impl AgentSession {
         let stores = self.refinement_stores()?;
         let options = RefineOptions {
             global: false,
+            group: false,
             instructions: Some(auto_refine_instructions(AUTO_REFINE_COMPACT_REASON, review)),
             rollback_id: None,
         };

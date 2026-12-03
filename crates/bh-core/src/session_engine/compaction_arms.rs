@@ -486,6 +486,7 @@ impl AgentSession {
         let agent_dir = self.agent_dir.clone();
         let auxiliary = self.auxiliary_model.clone();
         let usage_store = self.usage_store.clone();
+        let telemetry = self.skill_telemetry.clone();
         let Ok(stores) = self.refinement_stores() else {
             return tokio::spawn(async { Err(refine::refinement_stores_missing_error()) });
         };
@@ -495,11 +496,26 @@ impl AgentSession {
                 refine::session_refiner_call(auxiliary, &model, api_key, session_id).await?;
             let refiner =
                 refine::recorded_refiner_call(refiner, "refine", session.clone(), usage_store);
-            refine::run_refinement(
+            let committed = refine::run_refinement(
                 session, agent, flight, in_flight, cancel, agent_dir, options, source, model,
                 refiner, stores,
             )
-            .await
+            .await?;
+            let result = &committed.result;
+            if let Some(telemetry) = telemetry.filter(|_| {
+                result.scope == Some(crate::refinement::HarnessScope::Group)
+                    && result.rollback_of.is_none()
+            }) {
+                let created = result
+                    .applied_edits
+                    .iter()
+                    .filter(|edit| {
+                        edit.applied && edit.action == crate::refinement::RefinementAction::Create
+                    })
+                    .count();
+                telemetry.note_group_harness_entries_created(created as u64);
+            }
+            Ok(committed)
         })
     }
 

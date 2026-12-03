@@ -298,6 +298,10 @@ impl Worker {
             return response;
         }
         let options = bh_core::session_engine::refine::RefineOptions {
+            group: payload
+                .get("group")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
             instructions: payload
                 .get("instructions")
                 .and_then(Value::as_str)

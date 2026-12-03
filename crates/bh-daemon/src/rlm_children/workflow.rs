@@ -299,6 +299,9 @@ fn prepare(
             bh_core::refinement::HarnessScope::Global => {
                 bh_core::refinement::get_global_harness_state_dir(&host.agent_dir)
             }
+            bh_core::refinement::HarnessScope::Group => {
+                bail!("workflow memory scope must be \"local\" or \"global\"")
+            }
         };
         input.harness_memory = Some(json!({
             "scope": scope,

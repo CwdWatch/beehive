@@ -10,6 +10,7 @@ use serde_json::Value;
 fn empty_state_digest_renders_placeholder() {
     let tmp = tempfile::tempdir().unwrap();
     let context = HarnessDigestContext {
+        group: None,
         global_dir: tmp.path().join("harness"),
         local_dir: None,
         include_ipython: true,
@@ -316,6 +317,7 @@ async fn placement_rig(
         std::sync::Arc::new(tokio::sync::Mutex::new(session)),
         Vec::new(),
         Some(HarnessDigestContext {
+            group: None,
             global_dir,
             local_dir: Some(local_dir),
             include_ipython: false,
@@ -552,4 +554,50 @@ fn appended_digest_wins_when_refreshes_share_a_timestamp() {
         expected,
         "converted live rows must recover the newest fingerprint even when the rendered text ties"
     );
+}
+
+#[test]
+fn group_entries_reach_only_sessions_in_that_group() {
+    let tmp = tempfile::tempdir().unwrap();
+    let agent = tmp.path();
+    let labels = agent.join("agents-view-groups");
+    std::fs::create_dir_all(&labels).unwrap();
+    std::fs::write(labels.join("session-g"), "Effection").unwrap();
+    std::fs::write(labels.join("session-h"), "Internal").unwrap();
+    let group_dir = crate::refinement::group::get_group_harness_state_dir(agent, "Effection");
+    let mut state = crate::refinement::empty_harness_state();
+    state
+        .entries
+        .get_mut(&crate::refinement::RefinementKind::Memory)
+        .unwrap()
+        .insert(
+            "wombat".to_string(),
+            placement_memory(
+                "wombat",
+                "Wombat tactic",
+                "Replay traces under a wall clock limit",
+                crate::refinement::HarnessScope::Group,
+            ),
+        );
+    crate::refinement::save_harness_state(&group_dir, &state).unwrap();
+    let context_for = |session: &str| HarnessDigestContext {
+        global_dir: agent.join("harness"),
+        local_dir: None,
+        group: GroupLookup::for_artifact_dir(
+            agent,
+            &agent
+                .join("session-artifacts")
+                .join(session)
+                .join("session-artifacts/child"),
+        ),
+        include_ipython: true,
+        include_shell_examples: false,
+        include_refine: true,
+    };
+    let in_g = harness_digest_text(&context_for("session-g"), HarnessQueryTerms::default());
+    assert!(in_g.contains("- [group:wombat] Wombat tactic"));
+    assert!(in_g.contains("belong to this session's group \"Effection\""));
+    let in_h = harness_digest_text(&context_for("session-h"), HarnessQueryTerms::default());
+    assert!(!in_h.contains("wombat"));
+    assert!(!in_h.contains("group \"Effection\""));
 }
