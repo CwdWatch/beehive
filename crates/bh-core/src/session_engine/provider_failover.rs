@@ -79,6 +79,80 @@ pub fn failover_retry_delay(
     )
 }
 
+async fn restore_if_switched<R, RF>(switched: bool, restore: &mut R) -> anyhow::Result<()>
+where
+    R: FnMut() -> RF,
+    RF: Future<Output = anyhow::Result<Option<String>>>,
+{
+    if switched {
+        restore().await?;
+    }
+    Ok(())
+}
+
+async fn emit_end_failed<E, EF>(
+    emit: &mut E,
+    attempt: u32,
+    final_error: String,
+) -> anyhow::Result<()>
+where
+    E: FnMut(AutoRetryEvent) -> EF,
+    EF: Future<Output = anyhow::Result<()>>,
+{
+    emit(AutoRetryEvent::End {
+        aborted: false,
+        success: false,
+        attempt,
+        final_error: Some(final_error),
+        restored_model: None,
+    })
+    .await
+}
+
+async fn emit_end_cancelled<E, EF>(emit: &mut E, attempt: u32) -> anyhow::Result<()>
+where
+    E: FnMut(AutoRetryEvent) -> EF,
+    EF: Future<Output = anyhow::Result<()>>,
+{
+    emit(AutoRetryEvent::End {
+        aborted: true,
+        success: false,
+        attempt,
+        final_error: Some("Retry cancelled".to_string()),
+        restored_model: None,
+    })
+    .await
+}
+
+/// The give-up sentence for a server-requested wait above the cap; a quota
+/// block is offered to the park seam first, whose status replaces the sentence.
+async fn exceeds_cap_final_error(
+    park: Option<&mut ParkDecisionCallback<'_>>,
+    message: &AssistantMessage,
+    retry_after_ms: u64,
+    max_retry_delay_ms: u64,
+) -> String {
+    // The give-up sentence here is the park's abort message (TS `reset-too-far`).
+    let abort = format!(
+        "Provider requested a {}s wait before retrying (above retry.provider.maxRetryDelayMs={}ms)",
+        retry_after_ms.div_ceil(1000),
+        max_retry_delay_ms,
+    );
+    // The park seam is a quota-failure seam: other server-requested waits keep the give-up.
+    let parked = match park {
+        Some(park) if is_quota_block_failure(message) => park(message.clone(), &abort).await,
+        Some(_) | None => None,
+    };
+    match parked {
+        // The parked status replaces the give-up (TS `_finishQuotaParkedTurn`'s `finalError`).
+        Some(outcome) => outcome.status_message,
+        None => format!(
+            "{abort}: {}",
+            message.error_message.as_deref().unwrap_or("unknown error"),
+        ),
+    }
+}
+
 /// Drive one turn through the provider-failover chain. With failover disabled or no candidates this
 /// is exactly [`run_turn_with_auto_retry`] under `quick_policy`; otherwise each provider gets
 /// `failover.max_retries` quick retries, and a spent budget switches to the next candidate
@@ -139,8 +213,8 @@ where
     loop {
         let message = attempt().await?;
         if message.stop_reason != StopReason::Error {
-            if switched {
-                let restored_model = restore().await?;
+            if switched || total_retries > 0 {
+                let restored_model = if switched { restore().await? } else { None };
                 emit(AutoRetryEvent::End {
                     aborted: message.stop_reason == StopReason::Aborted,
                     success: true,
@@ -149,30 +223,12 @@ where
                     restored_model,
                 })
                 .await?;
-            } else if total_retries > 0 {
-                emit(AutoRetryEvent::End {
-                    aborted: message.stop_reason == StopReason::Aborted,
-                    success: true,
-                    attempt: total_retries,
-                    final_error: None,
-                    restored_model: None,
-                })
-                .await?;
             }
             return Ok(message);
         }
         if signal.is_some_and(AbortSignal::is_aborted) {
-            if switched {
-                let _ = restore().await?;
-            }
-            emit(AutoRetryEvent::End {
-                aborted: true,
-                success: false,
-                attempt: total_retries,
-                final_error: Some("Retry cancelled".to_string()),
-                restored_model: None,
-            })
-            .await?;
+            restore_if_switched(switched, &mut restore).await?;
+            emit_end_cancelled(&mut emit, total_retries).await?;
             return Ok(with_stop_reason_aborted(message));
         }
         // Permanent and deterministic failures never walk the chain: a
@@ -188,9 +244,7 @@ where
                 provider_stream_failure_status(&message),
             );
         if non_retryable {
-            if switched {
-                let _ = restore().await?;
-            }
+            restore_if_switched(switched, &mut restore).await?;
             // SANCTIONED DIVERGENCE (the 402 diagnosis, operator ruling):
             // a first-attempt provider failure still discloses at
             // attempt 0; the self-managed arms (overflow recovery,
@@ -211,14 +265,7 @@ where
             return Ok(message);
         }
         if let Some(message) = end_turn_on_auth_rejection(&message, auth_recovery.as_mut()).await {
-            emit(AutoRetryEvent::End {
-                aborted: false,
-                success: false,
-                attempt: total_retries,
-                final_error: Some(final_error_of(&message)),
-                restored_model: None,
-            })
-            .await?;
+            emit_end_failed(&mut emit, total_retries, final_error_of(&message)).await?;
             return Ok(message);
         }
         total_retries += 1;
@@ -226,32 +273,14 @@ where
         // The whole-episode ceiling binds first: a long candidate chain
         // gives up here instead of stacking per-provider budgets.
         if total_retries > MAX_TOTAL_PROVIDER_RETRIES {
-            if switched {
-                let _ = restore().await?;
-            }
-            emit(AutoRetryEvent::End {
-                aborted: false,
-                success: false,
-                attempt: total_retries - 1,
-                final_error: Some(final_error_of(&message)),
-                restored_model: None,
-            })
-            .await?;
+            restore_if_switched(switched, &mut restore).await?;
+            emit_end_failed(&mut emit, total_retries - 1, final_error_of(&message)).await?;
             return Ok(message);
         }
         if retries_on_provider > failover.max_retries {
             let Some(next) = candidates.get(candidate_index) else {
-                if switched {
-                    let _ = restore().await?;
-                }
-                emit(AutoRetryEvent::End {
-                    aborted: false,
-                    success: false,
-                    attempt: total_retries,
-                    final_error: Some(final_error_of(&message)),
-                    restored_model: None,
-                })
-                .await?;
+                restore_if_switched(switched, &mut restore).await?;
+                emit_end_failed(&mut emit, total_retries, final_error_of(&message)).await?;
                 return Ok(message);
             };
             candidate_index += 1;
@@ -284,43 +313,15 @@ where
                 jittered_delay_ms(delay_ms, retry_jitter_rand01())
             }
             ProviderRetryDelay::ExceedsCap { retry_after_ms } => {
-                if switched {
-                    let _ = restore().await?;
-                }
-                // The give-up sentence here is the park's abort message
-                // (TS `reset-too-far`).
-                let abort = format!(
-                    "Provider requested a {}s wait before retrying (above retry.provider.maxRetryDelayMs={}ms)",
-                    retry_after_ms.div_ceil(1000),
+                restore_if_switched(switched, &mut restore).await?;
+                let final_error = exceeds_cap_final_error(
+                    park.as_mut(),
+                    &message,
+                    retry_after_ms,
                     quick_policy.max_retry_delay_ms,
-                );
-                // The park seam is a quota-failure seam: other
-                // server-requested waits keep the give-up.
-                let parked = if is_quota_block_failure(&message) {
-                    match park.as_deref_mut() {
-                        Some(park) => park(message.clone(), &abort).await,
-                        None => None,
-                    }
-                } else {
-                    None
-                };
-                let final_error = match parked {
-                    // The parked status replaces the give-up (TS
-                    // `_finishQuotaParkedTurn`'s `finalError`).
-                    Some(outcome) => outcome.status_message,
-                    None => format!(
-                        "{abort}: {}",
-                        message.error_message.as_deref().unwrap_or("unknown error"),
-                    ),
-                };
-                emit(AutoRetryEvent::End {
-                    aborted: false,
-                    success: false,
-                    attempt: total_retries - 1,
-                    final_error: Some(final_error),
-                    restored_model: None,
-                })
-                .await?;
+                )
+                .await;
+                emit_end_failed(&mut emit, total_retries - 1, final_error).await?;
                 return Ok(message);
             }
         };
@@ -333,17 +334,8 @@ where
         })
         .await?;
         if !wait(std::time::Duration::from_millis(delay_ms)).await {
-            if switched {
-                let _ = restore().await?;
-            }
-            emit(AutoRetryEvent::End {
-                aborted: true,
-                success: false,
-                attempt: total_retries,
-                final_error: Some("Retry cancelled".to_string()),
-                restored_model: None,
-            })
-            .await?;
+            restore_if_switched(switched, &mut restore).await?;
+            emit_end_cancelled(&mut emit, total_retries).await?;
             return Ok(with_stop_reason_aborted(message));
         }
     }
