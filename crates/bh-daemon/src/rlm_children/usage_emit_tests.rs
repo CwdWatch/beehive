@@ -55,6 +55,7 @@ fn record_with_file(child_id: &str, session_file: &Path) -> Arc<Mutex<ChildRecor
         answer_preview: None,
         answer_text: None,
         answer_captured: false,
+        follow_up_running: false,
         replied_since_task: false,
         progress_note: None,
         tool_use_count: None,

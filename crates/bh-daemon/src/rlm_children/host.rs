@@ -240,6 +240,7 @@ impl RlmSubagentHost for SupervisorChildSessions {
                     answer_preview: None,
                     answer_text: None,
                     answer_captured: false,
+                    follow_up_running: false,
                     replied_since_task: false,
                     progress_note: None,
                     tool_use_count: None,
@@ -492,7 +493,19 @@ impl RlmSubagentHost for SupervisorChildSessions {
                                     == Some(active_session_id.as_str())
                             })
                         });
-                    if let Some(live) = live {
+                    let Some(live) = live else {
+                        record.lock().await.follow_up_running = false;
+                        continue;
+                    };
+                    {
+                        let mut record = record.lock().await;
+                        record.follow_up_running = record.follow_up_eligible()
+                            && live
+                                .get("isStreaming")
+                                .and_then(Value::as_bool)
+                                .unwrap_or(false);
+                    }
+                    {
                         this.observe_live_state(
                             record,
                             live,

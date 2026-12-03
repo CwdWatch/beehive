@@ -598,6 +598,7 @@ fn ledger_child_records(
             answer_preview: None,
             answer_text: None,
             answer_captured: false,
+            follow_up_running: false,
             replied_since_task: false,
             progress_note: None,
             tool_use_count: None,

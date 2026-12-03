@@ -1,0 +1,1 @@
+- Fixed `rlm.list_subagents()` and `rlm.collect` reporting a child as completed while it runs a new turn started by an agent message.

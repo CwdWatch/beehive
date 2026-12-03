@@ -169,6 +169,9 @@ struct ChildRecord {
     /// whole fenced JSON, while the roster rows keep the compact preview.
     answer_text: Option<String>,
     answer_captured: bool,
+    /// A settled child is streaming a later turn (a parent agent message
+    /// started it); display-only: the run's settle state is untouched.
+    follow_up_running: bool,
     /// A child agent message arrived since its task was admitted; the
     /// no-reply terminal notice is withheld once set.
     replied_since_task: bool,
@@ -248,12 +251,24 @@ impl ChildRecord {
     /// `cancelled` (TS keeps a cancelled run's status verbatim in the
     /// registry row).
     fn roster_status(&self) -> &'static str {
+        if self.follow_up_running {
+            return "running";
+        }
         match self.run.verdict() {
             None => "running",
             Some(RunVerdict::Done) => "completed",
             Some(RunVerdict::Error(_)) => "error",
             Some(RunVerdict::Cancelled(_)) => "cancelled",
         }
+    }
+
+    /// A settled `done` or `error` run can show a later turn as running.
+    fn follow_up_eligible(&self) -> bool {
+        self.run.funnel_fired()
+            && matches!(
+                self.run.verdict(),
+                Some(RunVerdict::Done | RunVerdict::Error(_))
+            )
     }
 
     fn matches(&self, target: &str) -> bool {
@@ -770,6 +785,7 @@ impl SupervisorChildSessions {
                 answer_preview: None,
                 answer_text: None,
                 answer_captured: false,
+                follow_up_running: false,
                 replied_since_task: false,
                 progress_note: None,
                 tool_use_count: None,
@@ -832,7 +848,7 @@ impl SupervisorChildSessions {
     }
 
     fn entry(record: &ChildRecord) -> RlmSubagentEntry {
-        let running = record.run.is_running();
+        let running = record.run.is_running() || record.follow_up_running;
         RlmSubagentEntry {
             rlm_child_id: record.rlm_child_id.clone(),
             active_session_id: Some(record.active_session_id.clone()),
@@ -862,8 +878,12 @@ impl SupervisorChildSessions {
             rlm_child_id: record.rlm_child_id.clone(),
             session_name: Some(record.session_name.clone()),
             session_dir: Some(record.session_dir.clone()),
-            status: record.run.status(),
-            settled: !record.run.is_running(),
+            status: if record.follow_up_running {
+                "running"
+            } else {
+                record.run.status()
+            },
+            settled: !record.run.is_running() && !record.follow_up_running,
             answer_preview: record.answer_preview.clone(),
             answer_text: record.answer_text.clone(),
             error: record.run.error().map(str::to_string),
@@ -961,16 +981,7 @@ impl SupervisorChildSessionsInner {
         &self,
         records: &[Arc<Mutex<ChildRecord>>],
     ) -> Option<Vec<Value>> {
-        let running = async {
-            for record in records {
-                if record.lock().await.run.is_running() {
-                    return true;
-                }
-            }
-            false
-        }
-        .await;
-        if !running {
+        if records.is_empty() {
             return None;
         }
         let data = self

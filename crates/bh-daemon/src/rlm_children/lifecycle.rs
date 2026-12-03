@@ -472,6 +472,10 @@ impl SupervisorChildSessionsInner {
             state
         };
         let busy = matches!(&state, Ok(state) if child_busy_flags(state));
+        if state.is_ok() {
+            let mut record = record.lock().await;
+            record.follow_up_running = record.follow_up_eligible() && busy;
+        }
         if busy || state.is_err() {
             return busy;
         }

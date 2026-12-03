@@ -599,6 +599,40 @@ async fn a_running_childs_roster_row_carries_its_live_note_and_tool_count() {
     );
 }
 
+/// A parent agent message can start a new turn on a settled child: the row
+/// reads `running` while the roster shows it streaming, `completed` again
+/// once that turn ends.
+#[tokio::test]
+async fn a_settled_child_streaming_a_new_turn_lists_as_running() {
+    let peers = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let (sessions, _kill_rx) = sessions_with_roster_peers(peers.clone(), 0).await;
+    let settled = sessions.settle_notified();
+    let handle = spawn_child(&sessions).await;
+    sessions.notify_turn_done();
+    tokio::time::timeout(Duration::from_secs(10), settled)
+        .await
+        .expect("the first turn settles");
+    let row = |streaming: bool| {
+        json!({
+            "activeSessionId": "child-live",
+            "rlmChildId": handle.rlm_child_id.clone(),
+            "isStreaming": streaming,
+        })
+    };
+    assert_eq!(
+        sessions.list_subagents().await.unwrap()[0].status,
+        "completed"
+    );
+    *peers.lock().unwrap() = vec![row(true)];
+    let running = sessions.list_subagents().await.unwrap();
+    assert_eq!(running[0].status, "running");
+    assert!(running[0].activity.is_some());
+    *peers.lock().unwrap() = vec![row(false)];
+    let done = sessions.list_subagents().await.unwrap();
+    assert_eq!(done[0].status, "completed");
+    assert!(done[0].activity.is_none());
+}
+
 /// #4: `collect` rows carry the same count: the refresh's `get_state`
 /// round trip (already in flight for the busy verdict) observes the child's
 /// live summary onto the record.
@@ -1718,6 +1752,7 @@ fn an_already_settled_child_never_re_scores_as_an_unreachable_error() {
         answer_preview: None,
         answer_text: None,
         answer_captured: false,
+        follow_up_running: false,
         replied_since_task: false,
         progress_note: None,
         tool_use_count: None,
@@ -1790,6 +1825,7 @@ async fn the_unreachable_give_up_skips_the_exit_capture_when_a_capture_stands() 
         answer_preview: Some("the captured say".to_string()),
         answer_text: Some("the captured say".to_string()),
         answer_captured: true,
+        follow_up_running: false,
         replied_since_task: false,
         progress_note: None,
         tool_use_count: None,
