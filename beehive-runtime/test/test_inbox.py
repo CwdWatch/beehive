@@ -56,6 +56,29 @@ class RlmInboxReadTest(unittest.TestCase):
             {"type": "blocks", "blocks": [{"type": "text", "text": "full result"}]},
         )
 
+    def test_agent_messages_lead_a_burst_of_notices(self) -> None:
+        notice = {"class": "bash-done", "sender": "cargo check", "meta": {}}
+        host_request = AsyncMock(
+            return_value={
+                "messages": [
+                    {**notice, "id": "inbox-1", "arrivedAtMs": 1, "text": "[bash-done pid:1 exit:0]"},
+                    {**notice, "id": "inbox-2", "arrivedAtMs": 2, "text": "[bash-done pid:2 exit:0]"},
+                    {
+                        "id": "inbox-3",
+                        "class": "agent-message",
+                        "arrivedAtMs": 3,
+                        "sender": "parent",
+                        "text": "do the next task",
+                        "meta": {},
+                    },
+                ]
+            }
+        )
+        with patch.object(rlm_module, "host_request", host_request):
+            messages = asyncio.run(rlm_module.rlm.inbox.read())
+        self.assertEqual([m.id for m in messages], ["inbox-3", "inbox-1", "inbox-2"])
+        self.assertTrue(str(messages).startswith("[<inbox-3 agent-message from parent: do the next task>"))
+
     def test_rejects_bool_as_timestamp(self) -> None:
         with self.assertRaisesRegex(TypeError, "since_ms must be an int"):
             asyncio.run(rlm_module.inbox.read(since_ms=True))

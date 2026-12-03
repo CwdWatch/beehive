@@ -185,6 +185,13 @@ class RLMInboxMessage:
     text: str
     meta: dict[str, Any]
 
+    def __repr__(self) -> str:
+        # Printing a read must show every message: a bash completion's
+        # command already sits in `text`, so `sender` and `meta` repeat it.
+        if self.inbox_class == "agent-message":
+            return f"<{self.id} agent-message from {self.sender}: {self.text}>"
+        return f"<{self.id} {self.inbox_class}: {self.text[:300]}>"
+
 
 @dataclass(frozen=True)
 class RLMInboxCount:
@@ -676,8 +683,9 @@ async def inbox_read(
 ) -> list[RLMInboxMessage]:
     """Read and drain the session inbox: the waiting machine-generated
     notices (bash completions, factory milestones, agent messages,
-    child lifecycle terminals, heartbeat fires) return in arrival order
-    with their arrival time, and the inbox empties.
+    child lifecycle terminals, heartbeat fires) return with their arrival
+    time, agent messages first and otherwise in arrival order, and the inbox
+    empties.
 
     Every argument narrows the read (ANDed); no argument drains
     everything. ``sender`` matches exactly (a command, a run id, an
@@ -713,7 +721,10 @@ async def inbox_read(
     messages = payload.get("messages")
     if not isinstance(messages, list):
         raise RuntimeError("rlm.inbox.read returned an invalid messages list")
-    return [_inbox_message_from_payload(entry) for entry in messages]
+    read = [_inbox_message_from_payload(entry) for entry in messages]
+    # Agent messages lead (arrival order within each group): a burst of
+    # machine notices must not bury another agent's instructions.
+    return sorted(read, key=lambda message: message.inbox_class != "agent-message")
 
 
 async def inbox_count() -> RLMInboxCount:
