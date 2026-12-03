@@ -1,4 +1,7 @@
-use super::*;
+use super::{
+    daemon_closing_shutdown_event, response_line, response_success, Arc, ClientRouting, CommandCtx,
+    DaemonCommand, Ordering, Supervisor, Value,
+};
 
 impl Supervisor {
     /// Daemon lifecycle and worker-facing commands: shutdown, roster, worker registration.

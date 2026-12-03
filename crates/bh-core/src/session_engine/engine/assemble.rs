@@ -259,7 +259,7 @@ pub(super) async fn start_kernel(
     // Kernel boots (duration, cold/revived, outcome) count into the
     // session counters.
     let on_bootstrap_result = config.telemetry.as_ref().map(|_| {
-        let counters = std::sync::Arc::clone(&session_counters);
+        let counters = std::sync::Arc::clone(session_counters);
         std::sync::Arc::new(
             move |stats: crate::kernel::provisioner::KernelBootstrapStats| {
                 counters.note_kernel_bootstrap(
@@ -488,7 +488,7 @@ pub(super) async fn restore_history(
         }
         super::boot::push_boot_notice(
             boot_notice_rows,
-            crate::session_engine::skill_problems_notice::notice_message(&skill_problems),
+            crate::session_engine::skill_problems_notice::notice_message(skill_problems),
         );
     }
     super::boot::record_session_start_entries(
@@ -694,7 +694,7 @@ pub(super) async fn wire_session(
     let plugins = Arc::clone(&host.plugins);
     let cwd = config.cwd.clone();
     let auto_refine_allowed = host.auto_refine_allowed;
-    let auto_refine_gates = snap.auto_refine_gates.clone();
+    let auto_refine_gates = snap.auto_refine_gates;
     let agent = Arc::new(agent);
     // The in-process bash-notice sinks bind their agent late: their
     // handlers registered before the agent existed.
@@ -755,7 +755,7 @@ pub(super) async fn wire_session(
     // Every compaction path reads the session's resolved compaction
     // settings (TS `getCompactionSettings`): `/compact` matches the
     // `compact.*` turn-boundary tool's `keepRecentTokens`/`reserveTokens`.
-    session.set_compaction_settings(snap.compaction.clone());
+    session.set_compaction_settings(snap.compaction);
     // Summarizer passes resolve their model through the `auxiliaryModel` setting
     // with the session model as fallback, so one-off prompts stay off the prompt-cache prefix.
     session.set_plugins(plugins);
@@ -770,7 +770,7 @@ pub(super) async fn wire_session(
     let kernel_state_probe: std::sync::Arc<
         dyn crate::session_engine::ipython_state::CompactionKernelProbe,
     > = std::sync::Arc::new(crate::session_engine::ipython_state::EngineOwnedProbe::new(
-        std::sync::Arc::downgrade(&provisioner),
+        std::sync::Arc::downgrade(provisioner),
     ));
     session.set_kernel_state_probe(Some(kernel_state_probe));
     // The admission path's `/skill:` expansion reads the FULL loader
