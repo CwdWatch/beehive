@@ -2,7 +2,8 @@
 
 The state model is intentionally small: it records prompt notes, memory,
 skills, subagent specs, and refinement events in the session-local harness
-store by default; pass ``global_=True`` for the cross-session global store.
+store by default; pass ``group_=True`` for the store shared by every session in the
+session's group, or ``global_=True`` for the cross-session global store.
 Execution still belongs to Beehive's TypeScript host and the existing
 ``rlm.spawn`` recursion bridge.
 """
@@ -34,7 +35,7 @@ if sys.platform == "darwin":
     import fcntl
 
 HarnessKind = Literal["prompt", "memory", "skill", "subagent", "factory"]
-HarnessScope = Literal["local", "global"]
+HarnessScope = Literal["local", "group", "global"]
 
 _DEFAULT_FILE_NAME = "harness_state.json"
 _DEFAULT_HARNESS_DIR_NAME = "harness"
@@ -137,7 +138,7 @@ def _require_refinements_enabled() -> None:
         raise RuntimeError("Harness refinements are disabled in /settings")
 
 
-def _resolve_global_flag(global_: bool = False, extra: dict[str, Any] | None = None) -> bool:
+def _resolve_scope(global_: bool = False, group_: bool = False, extra: dict[str, Any] | None = None) -> HarnessScope:
     extra = dict(extra or {})
     if "global" in extra:
         value = extra.pop("global")
@@ -147,27 +148,63 @@ def _resolve_global_flag(global_: bool = False, extra: dict[str, Any] | None = N
     if extra:
         unexpected = next(iter(extra))
         raise TypeError(f"unexpected keyword argument {unexpected!r}")
-    return bool(global_)
+    if global_ and group_:
+        raise ValueError("global_ and group_ are exclusive: a harness call targets one scope")
+    return "global" if global_ else "group" if group_ else "local"
 
 
-def _strip_scope_prefix(id: str | None, global_: bool) -> tuple[str | None, bool]:
-    # overview() displays entries as [local:id]/[global:id]; accept those ids
-    # verbatim. A global: prefix routes to the global store unless the caller
-    # already forced a scope via global_.
+def _strip_scope_prefix(id: str | None, global_: bool, group_: bool) -> tuple[str | None, bool, bool]:
+    # overview() displays entries as [local:id]/[group:id]/[global:id]; accept those ids
+    # verbatim. A group:/global: prefix routes to that store unless the caller
+    # already forced a scope.
     if isinstance(id, str):
         scope, sep, rest = id.partition(":")
-        if sep and rest and scope in ("local", "global"):
-            return rest, global_ or scope == "global"
-    return id, global_
+        if sep and rest and scope in ("local", "group", "global") and not (global_ or group_):
+            return rest, scope == "global", scope == "group"
+        if sep and rest and scope in ("local", "group", "global"):
+            return rest, global_, group_
+    return id, global_, group_
 
 
-def _state_file(state_dir: str | Path | None = None, *, global_: bool = False) -> Path:
+def _session_group_dir() -> Path:
+    """The harness store of this session's group, resolved on every call.
+
+    The group is the label in ``<agent dir>/agents-view-groups/<root session id>``; a
+    subagent's artifacts live under its root session's ``session-artifacts`` entry.
+    """
+    agent_dir = _agent_dir()
+    session_dir = _env_dir("RLM_SESSION_DIR")
+    parts: tuple[str, ...] = ()
+    if session_dir:
+        try:
+            parts = Path(session_dir).expanduser().resolve().relative_to(agent_dir / "session-artifacts").parts
+        except ValueError:
+            parts = ()
+    label = ""
+    if parts:
+        try:
+            label = (agent_dir / "agents-view-groups" / parts[0]).read_text(encoding="utf-8").strip()
+        except OSError:
+            label = ""
+    slug = re.sub(r"[^\w]+", "-", label).strip("-")
+    if not slug:
+        raise RuntimeError(
+            "Group harness state requires the session to be in a group (set one in the agents view). "
+            "Use global_=True or the local store instead."
+        )
+    return agent_dir / _DEFAULT_HARNESS_DIR_NAME / "groups" / slug
+
+
+def _state_file(state_dir: str | Path | None = None, *, scope: HarnessScope = "local") -> Path:
     root: str | Path | None = state_dir
     if root is None:
-        root = _env_dir("RLM_GLOBAL_HARNESS_STATE_DIR") if global_ else _env_dir("RLM_HARNESS_STATE_DIR")
-    if root is None and not global_ and (session_dir := _env_dir("RLM_SESSION_DIR")):
+        if scope == "group":
+            root = _session_group_dir()
+        else:
+            root = _env_dir("RLM_GLOBAL_HARNESS_STATE_DIR") if scope == "global" else _env_dir("RLM_HARNESS_STATE_DIR")
+    if root is None and scope == "local" and (session_dir := _env_dir("RLM_SESSION_DIR")):
         root = Path(session_dir) / _DEFAULT_HARNESS_DIR_NAME
-    if root is None and not global_:
+    if root is None and scope == "local":
         raise RuntimeError(
             "Local harness state requires RLM_HARNESS_STATE_DIR or RLM_SESSION_DIR. "
             "Use get_harness_state(global_=True) for global state."
@@ -402,7 +439,7 @@ class HarnessState:
             self.file_path = (
                 Path(file_path).expanduser().resolve()
                 if file_path
-                else _state_file(global_=(scope == "global"))
+                else _state_file(scope=scope)
             )
         self.scope: HarnessScope = scope
         # When set, local mutations raise instead of vanishing into a volatile
@@ -410,7 +447,7 @@ class HarnessState:
         self._local_write_error = local_write_error
         self.entries: dict[HarnessKind, dict[str, HarnessEntry]] = {kind: {} for kind in _KINDS}
         self.refinements: list[RefinementEvent] = []
-        self._global_target_state_dir: Path | None = None
+        self._target_state_dir: Path | None = None
         # mtime of the file as of the last load/save, used to detect out-of-process
         # writes (e.g. the host `/refine` command) and avoid clobbering them.
         self._loaded_mtime: int | None = None
@@ -559,7 +596,7 @@ class HarnessState:
                             continue
                         if not isinstance(entry_data.get("path"), str):
                             entry_data["path"] = "general"
-                        if entry_data.get("scope") not in ("local", "global"):
+                        if entry_data.get("scope") not in ("local", "group", "global"):
                             entry_data["scope"] = self.scope
                         if not isinstance(entry_data.get("source"), str):
                             entry_data["source"] = "agent"
@@ -602,10 +639,13 @@ class HarnessState:
         self._loaded_mtime = mtime
         return self
 
-    def _global_target(self, global_: bool, extra: dict[str, Any] | None = None) -> "HarnessState | None":
-        if not _resolve_global_flag(global_, extra):
+    def _scope_target(
+        self, global_: bool, group_: bool, extra: dict[str, Any] | None = None
+    ) -> "HarnessState | None":
+        scope = _resolve_scope(global_, group_, extra)
+        if scope == "local":
             return None
-        target = get_harness_state(state_dir=self._global_target_state_dir, global_=True)
+        target = get_harness_state(state_dir=self._target_state_dir, global_=scope == "global", group_=scope == "group")
         if self.file_path is not None and target.file_path == self.file_path and target.scope == self.scope:
             return None
         return target
@@ -674,10 +714,11 @@ class HarnessState:
         metadata: dict[str, Any] | None = None,
         source: str = "agent",
         global_: bool = False,
+        group_: bool = False,
         **kwargs: Any,
     ) -> HarnessEntry:
-        id, global_ = _strip_scope_prefix(id, global_)
-        if target := self._global_target(global_, kwargs):
+        id, global_, group_ = _strip_scope_prefix(id, global_, group_)
+        if target := self._scope_target(global_, group_, kwargs):
             return target.upsert(
                 kind,
                 title,
@@ -781,20 +822,32 @@ class HarnessState:
             )
             self.entries[kind][entry_id] = entry
         self.save()
+        if not existing and self.scope == "group":
+            from . import repl
+
+            repl.notify_host({"type": "harness.group_entry_created"})
         return entry
 
-    def get(self, kind: HarnessKind, id: str, *, global_: bool = False, **kwargs: Any) -> HarnessEntry | None:
-        id, global_ = _strip_scope_prefix(id, global_)
-        if target := self._global_target(global_, kwargs):
+    def get(
+        self,
+        kind: HarnessKind,
+        id: str,
+        *,
+        global_: bool = False,
+        group_: bool = False,
+        **kwargs: Any,
+    ) -> HarnessEntry | None:
+        id, global_, group_ = _strip_scope_prefix(id, global_, group_)
+        if target := self._scope_target(global_, group_, kwargs):
             return target.get(kind, id)
         self._sync_from_disk()
         if kind not in self.entries:
             raise ValueError(f"unknown harness kind {kind!r}; expected one of {_KINDS}")
         return self.entries[kind].get(id)
 
-    def delete(self, kind: HarnessKind, id: str, *, global_: bool = False, **kwargs: Any) -> bool:
-        id, global_ = _strip_scope_prefix(id, global_)
-        if target := self._global_target(global_, kwargs):
+    def delete(self, kind: HarnessKind, id: str, *, global_: bool = False, group_: bool = False, **kwargs: Any) -> bool:
+        id, global_, group_ = _strip_scope_prefix(id, global_, group_)
+        if target := self._scope_target(global_, group_, kwargs):
             return target.delete(kind, id)
         self._ensure_local_writable()
         with self._locked():
@@ -806,8 +859,15 @@ class HarnessState:
             self.save()
             return True
 
-    def list(self, kind: HarnessKind | None = None, *, global_: bool = False, **kwargs: Any) -> list[HarnessEntry]:
-        if target := self._global_target(global_, kwargs):
+    def list(
+        self,
+        kind: HarnessKind | None = None,
+        *,
+        global_: bool = False,
+        group_: bool = False,
+        **kwargs: Any,
+    ) -> list[HarnessEntry]:
+        if target := self._scope_target(global_, group_, kwargs):
             return target.list(kind)
         self._sync_from_disk()
         kinds = [kind] if kind else list(_KINDS)
@@ -831,10 +891,11 @@ class HarnessState:
         metadata: dict[str, Any] | None = None,
         source: str = "agent",
         global_: bool = False,
+        group_: bool = False,
         **kwargs: Any,
     ) -> HarnessEntry:
-        id, global_ = _strip_scope_prefix(id, global_)
-        if target := self._global_target(global_, kwargs):
+        id, global_, group_ = _strip_scope_prefix(id, global_, group_)
+        if target := self._scope_target(global_, group_, kwargs):
             return target.create(
                 kind,
                 title,
@@ -881,10 +942,11 @@ class HarnessState:
         metadata: dict[str, Any] | None = None,
         source: str = "agent",
         global_: bool = False,
+        group_: bool = False,
         **kwargs: Any,
     ) -> HarnessEntry:
-        id, global_ = _strip_scope_prefix(id, global_)
-        if target := self._global_target(global_, kwargs):
+        id, global_, group_ = _strip_scope_prefix(id, global_, group_)
+        if target := self._scope_target(global_, group_, kwargs):
             return target.update(
                 kind,
                 id,
@@ -924,9 +986,20 @@ class HarnessState:
         path: str = "general",
         metadata: dict[str, Any] | None = None,
         global_: bool = False,
+        group_: bool = False,
         **kwargs: Any,
     ) -> HarnessEntry:
-        return self.create("memory", title, content, id=id, path=path, metadata=metadata, global_=global_, **kwargs)
+        return self.create(
+            "memory",
+            title,
+            content,
+            id=id,
+            path=path,
+            metadata=metadata,
+            global_=global_,
+            group_=group_,
+            **kwargs,
+        )
 
     def update_memory(
         self,
@@ -937,12 +1010,23 @@ class HarnessState:
         path: str | None = None,
         metadata: dict[str, Any] | None = None,
         global_: bool = False,
+        group_: bool = False,
         **kwargs: Any,
     ) -> HarnessEntry:
-        return self.update("memory", id, title, content, path=path, metadata=metadata, global_=global_, **kwargs)
+        return self.update(
+            "memory",
+            id,
+            title,
+            content,
+            path=path,
+            metadata=metadata,
+            global_=global_,
+            group_=group_,
+            **kwargs,
+        )
 
-    def delete_memory(self, id: str, *, global_: bool = False, **kwargs: Any) -> bool:
-        return self.delete("memory", id, global_=global_, **kwargs)
+    def delete_memory(self, id: str, *, global_: bool = False, group_: bool = False, **kwargs: Any) -> bool:
+        return self.delete("memory", id, global_=global_, group_=group_, **kwargs)
 
     def create_prompt_note(
         self,
@@ -953,9 +1037,20 @@ class HarnessState:
         path: str = "policy",
         metadata: dict[str, Any] | None = None,
         global_: bool = False,
+        group_: bool = False,
         **kwargs: Any,
     ) -> HarnessEntry:
-        return self.create("prompt", title, content, id=id, path=path, metadata=metadata, global_=global_, **kwargs)
+        return self.create(
+            "prompt",
+            title,
+            content,
+            id=id,
+            path=path,
+            metadata=metadata,
+            global_=global_,
+            group_=group_,
+            **kwargs,
+        )
 
     def update_prompt_note(
         self,
@@ -966,12 +1061,23 @@ class HarnessState:
         path: str | None = None,
         metadata: dict[str, Any] | None = None,
         global_: bool = False,
+        group_: bool = False,
         **kwargs: Any,
     ) -> HarnessEntry:
-        return self.update("prompt", id, title, content, path=path, metadata=metadata, global_=global_, **kwargs)
+        return self.update(
+            "prompt",
+            id,
+            title,
+            content,
+            path=path,
+            metadata=metadata,
+            global_=global_,
+            group_=group_,
+            **kwargs,
+        )
 
-    def delete_prompt_note(self, id: str, *, global_: bool = False, **kwargs: Any) -> bool:
-        return self.delete("prompt", id, global_=global_, **kwargs)
+    def delete_prompt_note(self, id: str, *, global_: bool = False, group_: bool = False, **kwargs: Any) -> bool:
+        return self.delete("prompt", id, global_=global_, group_=group_, **kwargs)
 
     def create_skill(
         self,
@@ -984,6 +1090,7 @@ class HarnessState:
         arguments: dict[str, Any] | None = None,
         metadata: dict[str, Any] | None = None,
         global_: bool = False,
+        group_: bool = False,
         **kwargs: Any,
     ) -> HarnessEntry:
         return self.create(
@@ -996,6 +1103,7 @@ class HarnessState:
             arguments=arguments,
             metadata=metadata,
             global_=global_,
+            group_=group_,
             **kwargs,
         )
 
@@ -1010,6 +1118,7 @@ class HarnessState:
         arguments: dict[str, Any] | None = None,
         metadata: dict[str, Any] | None = None,
         global_: bool = False,
+        group_: bool = False,
         **kwargs: Any,
     ) -> HarnessEntry:
         # Only validate a reference when one is supplied; omitting it preserves the
@@ -1028,11 +1137,12 @@ class HarnessState:
             arguments=arguments,
             metadata=metadata,
             global_=global_,
+            group_=group_,
             **kwargs,
         )
 
-    def delete_skill(self, id: str, *, global_: bool = False, **kwargs: Any) -> bool:
-        return self.delete("skill", id, global_=global_, **kwargs)
+    def delete_skill(self, id: str, *, global_: bool = False, group_: bool = False, **kwargs: Any) -> bool:
+        return self.delete("skill", id, global_=global_, group_=group_, **kwargs)
 
     def create_subagent(
         self,
@@ -1043,9 +1153,20 @@ class HarnessState:
         path: str = "general",
         metadata: dict[str, Any] | None = None,
         global_: bool = False,
+        group_: bool = False,
         **kwargs: Any,
     ) -> HarnessEntry:
-        return self.create("subagent", title, content, id=id, path=path, metadata=metadata, global_=global_, **kwargs)
+        return self.create(
+            "subagent",
+            title,
+            content,
+            id=id,
+            path=path,
+            metadata=metadata,
+            global_=global_,
+            group_=group_,
+            **kwargs,
+        )
 
     def update_subagent(
         self,
@@ -1056,12 +1177,23 @@ class HarnessState:
         path: str | None = None,
         metadata: dict[str, Any] | None = None,
         global_: bool = False,
+        group_: bool = False,
         **kwargs: Any,
     ) -> HarnessEntry:
-        return self.update("subagent", id, title, content, path=path, metadata=metadata, global_=global_, **kwargs)
+        return self.update(
+            "subagent",
+            id,
+            title,
+            content,
+            path=path,
+            metadata=metadata,
+            global_=global_,
+            group_=group_,
+            **kwargs,
+        )
 
-    def delete_subagent(self, id: str, *, global_: bool = False, **kwargs: Any) -> bool:
-        return self.delete("subagent", id, global_=global_, **kwargs)
+    def delete_subagent(self, id: str, *, global_: bool = False, group_: bool = False, **kwargs: Any) -> bool:
+        return self.delete("subagent", id, global_=global_, group_=group_, **kwargs)
 
     def create_factory(
         self,
@@ -1074,6 +1206,7 @@ class HarnessState:
         machine: dict[str, Any] | None = None,
         metadata: dict[str, Any] | None = None,
         global_: bool = False,
+        group_: bool = False,
         **kwargs: Any,
     ) -> HarnessEntry:
         # The opt-in gate precedes the dry run, so a disabled factory
@@ -1096,6 +1229,7 @@ class HarnessState:
             arguments={key: copy.deepcopy(spec)},
             metadata=metadata,
             global_=global_,
+            group_=group_,
             **kwargs,
         )
 
@@ -1110,6 +1244,7 @@ class HarnessState:
         machine: dict[str, Any] | None = None,
         metadata: dict[str, Any] | None = None,
         global_: bool = False,
+        group_: bool = False,
         **kwargs: Any,
     ) -> HarnessEntry:
         # The opt-in gate precedes the spec and existence checks, so a
@@ -1136,11 +1271,12 @@ class HarnessState:
             arguments=arguments,
             metadata=metadata,
             global_=global_,
+            group_=group_,
             **kwargs,
         )
 
-    def delete_factory(self, id: str, *, global_: bool = False, **kwargs: Any) -> bool:
-        return self.delete("factory", id, global_=global_, **kwargs)
+    def delete_factory(self, id: str, *, global_: bool = False, group_: bool = False, **kwargs: Any) -> bool:
+        return self.delete("factory", id, global_=global_, group_=group_, **kwargs)
 
     def record_refinement(
         self,
@@ -1151,9 +1287,10 @@ class HarnessState:
         outcome: str = "",
         id: str | None = None,
         global_: bool = False,
+        group_: bool = False,
         **kwargs: Any,
     ) -> RefinementEvent:
-        if target := self._global_target(global_, kwargs):
+        if target := self._scope_target(global_, group_, kwargs):
             return target.record_refinement(trigger, changes, evidence=evidence, outcome=outcome, id=id)
         self._ensure_local_writable()
         with self._locked():
@@ -1192,8 +1329,15 @@ class HarnessState:
             plan.append(f"Immediate validation step: {next_step}")
         return plan
 
-    def overview(self, *, max_entries_per_kind: int = 20, global_: bool = False, **kwargs: Any) -> str:
-        if target := self._global_target(global_, kwargs):
+    def overview(
+        self,
+        *,
+        max_entries_per_kind: int = 20,
+        global_: bool = False,
+        group_: bool = False,
+        **kwargs: Any,
+    ) -> str:
+        if target := self._scope_target(global_, group_, kwargs):
             return target.overview(max_entries_per_kind=max_entries_per_kind)
         self._sync_from_disk()
         lines = [
@@ -1254,6 +1398,7 @@ class HarnessState:
         limit: int = 10,
         *,
         global_: bool = False,
+        group_: bool = False,
         **kwargs: Any,
     ) -> list[HarnessEntry]:
         """Return harness entries ranked by weighted term overlap with *query*.
@@ -1264,7 +1409,7 @@ class HarnessState:
         (tf-idf style, ``weight * log(1 + N / df)``), so a rare,
         distinctive term outranks terms present in most entries.
         """
-        if target := self._global_target(global_, kwargs):
+        if target := self._scope_target(global_, group_, kwargs):
             return target.search(query, kind=kind, limit=limit)
         self._sync_from_disk()
         if not isinstance(query, str):
@@ -1314,8 +1459,8 @@ class HarnessState:
         ranked = [e for e in ranked if score(e) > 0]
         return ranked[:limit]
 
-    def snapshot(self, *, global_: bool = False, **kwargs: Any) -> dict[str, Any]:
-        if target := self._global_target(global_, kwargs):
+    def snapshot(self, *, global_: bool = False, group_: bool = False, **kwargs: Any) -> dict[str, Any]:
+        if target := self._scope_target(global_, group_, kwargs):
             return target.snapshot()
         self._sync_from_disk()
         return {
@@ -1330,29 +1475,28 @@ class HarnessState:
 
 
 def get_harness_state(
-    state_dir: str | Path | None = None, *, global_: bool = False, **kwargs: Any
+    state_dir: str | Path | None = None, *, global_: bool = False, group_: bool = False, **kwargs: Any
 ) -> HarnessState:
-    """Return the cached local harness state, or global when requested."""
+    """Return the cached local harness state, or the group or global one when requested."""
     _require_refinements_enabled()
-    global_ = _resolve_global_flag(global_, kwargs)
-    file_path = _state_file(state_dir, global_=global_)
-    scope: HarnessScope = "global" if global_ else "local"
+    scope = _resolve_scope(global_, group_, kwargs)
+    file_path = _state_file(state_dir, scope=scope)
     cache_key = (file_path, scope)
     state = _state_cache.get(cache_key)
     if state is None:
         state = HarnessState(file_path, scope=scope)
         # Recorded at construction only: an instance created from env defaults must
-        # keep targeting RLM_GLOBAL_HARNESS_STATE_DIR even when a later explicit
+        # keep targeting the env-resolved group and global stores even when a later explicit
         # state_dir call aliases the same local file. An explicit dir that merely
-        # aliases the env resolution must not sandbox later global_=True writes
-        # either, so pin only when the explicit dir actually diverges.
+        # aliases the env resolution must not sandbox later global_=True or group_=True
+        # writes either, so pin only when the explicit dir actually diverges.
         if state_dir is not None:
             try:
-                env_file: Path | None = _state_file(global_=global_)
+                env_file: Path | None = _state_file(scope=scope)
             except RuntimeError:
                 env_file = None
             if file_path != env_file:
-                state._global_target_state_dir = Path(state_dir).expanduser().resolve()
+                state._target_state_dir = Path(state_dir).expanduser().resolve()
         _state_cache[cache_key] = state
     return state
 
