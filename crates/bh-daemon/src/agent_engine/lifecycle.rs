@@ -358,78 +358,12 @@ impl AgentSessionEngine {
             .set_auto_compaction_enabled(self.auto_compaction_toggle.load(Ordering::Relaxed));
         // The in-run autonomous continuation hook (the goal seam keeps its own boundary mint).
         self.install_autonomous_continuation_hook_on(built.session.agent());
-        // Live children outlive the rebuild and registered their spawns on the old producer:
-        // adopt those registrations before the new sink observes, or the first post-swap
-        // report drops against a producer that never saw the spawn.
-        if let Some(children) = &self.children {
-            let retired = self
-                .usage_producer
-                .lock()
-                .expect("usage producer lock")
-                .take();
-            if let Some(retired) = retired {
-                built.rlm_usage.adopt_registrations(&retired).await;
-            }
-            children.set_usage_sink(std::sync::Arc::new(ProducerUsageSink(
-                std::sync::Arc::clone(&built.rlm_usage),
-            )));
-            *self.usage_producer.lock().expect("usage producer lock") =
-                Some(std::sync::Arc::clone(&built.rlm_usage));
-            // The semantic-edge handoff (the same per-build pattern): the
-            // settle watcher records a returned child's last committed
-            // request into this recorder.
-            children.set_semantic_edges(built.session.semantic_edges());
-        }
+        self.adopt_usage_producer(built).await;
         if let Some(handles) = self.built_handles() {
             let mut manager = handles.goal.session.lock().await;
             self.flush_pending_max_depth(&mut manager);
         }
-        let pending_branch = self
-            .pending_branch
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take();
-        // Rehydrate the goal driver from the durable store (a moved
-        // branch's latest entry wins), seeding the published baseline so
-        // it never announces itself.
-        let seed;
-        let mut shared_window = None;
-        let mut shared_branch = None;
-        {
-            let path = self
-                .session_file
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .clone();
-            if let Some(entries) = &pending_branch {
-                seed = crate::goal_state_persist::goal_state_in_branch(entries);
-            } else {
-                let (goal, window, branch) = tokio::task::spawn_blocking(move || {
-                    // Window present -> snapshot goal + adopt; the full reader's branch entries
-                    // otherwise.
-                    let Some(path) = path else {
-                        return (None, None, None);
-                    };
-                    if let Ok(Some(window)) =
-                        bh_core::session::window::WindowedSessionStore::open(&path)
-                    {
-                        let goal = window.goal_state().cloned();
-                        (goal, Some(window), None)
-                    } else {
-                        let store = crate::session_store::SessionFile::open(&path).ok();
-                        let goal = store
-                            .as_ref()
-                            .and_then(crate::goal_state_persist::goal_state_in_session_file);
-                        let branch = store.map(|store| store.branch_file_entries());
-                        (goal, None, branch)
-                    }
-                })
-                .await?;
-                seed = goal;
-                shared_window = window;
-                shared_branch = branch;
-            }
-        }
+        let mut durable = self.load_durable_session().await?;
         // The worker persisted accepted rows while this lazy session built.
         // Keep its whole durable window, but seed the loop only through the
         // stable pre-admission leaf. Content/timestamps are never deduplicated.
@@ -438,128 +372,27 @@ impl AgentSessionEngine {
             .lock()
             .expect("prompt context boundary lock")
             .clone();
-        let entries = pending_branch
+        let entries = durable
+            .pending_branch
             .as_deref()
             .or_else(|| {
-                shared_window
+                durable
+                    .window
                     .as_ref()
                     .map(bh_core::session::window::WindowedSessionStore::entries)
             })
-            .or(shared_branch.as_deref());
-        let mut admitted_user_ids = Vec::new();
-        if std::env::var_os("PA_COMPACTION_TRACE").is_some() {
-            bh_core::session_engine::compaction_trace::trace(
-                "daemon.lazy_restore_boundary",
-                &serde_json::json!({
-                    "kind": match &prompt_context_boundary {
-                        Some(PromptContextBoundary::Empty) => "empty",
-                        Some(PromptContextBoundary::Leaf(_)) => "leaf",
-                        None => "unset",
-                    },
-                    "retainedUserRows": entries.map_or(0, |entries| entries.iter().filter(|entry|
-                        matches!(entry, bh_types::session::FileEntry::Message {
-                            message: bh_types::session::AgentMessage::User(_), ..
-                        })).count()),
-                }),
-            );
+            .or(durable.branch.as_deref());
+        let (prompt_context, admitted_user_ids) =
+            replay_prompt_context(prompt_context_boundary.as_ref(), entries)?;
+        if let Some(state) = durable.seed.take() {
+            self.restore_goal_seed(state, &durable).await;
         }
-        let prompt_context = match prompt_context_boundary.as_ref() {
-            Some(boundary) => {
-                let mut after_boundary = matches!(boundary, PromptContextBoundary::Empty);
-                if let Some(entries) = entries {
-                    for entry in entries {
-                        if after_boundary {
-                            if let Some(id) = entry.id().filter(|_| {
-                                matches!(
-                                    entry,
-                                    bh_types::session::FileEntry::Message {
-                                        message: bh_types::session::AgentMessage::User(_),
-                                        ..
-                                    }
-                                )
-                            }) {
-                                admitted_user_ids.push(id.to_string());
-                            }
-                        } else if matches!(boundary, PromptContextBoundary::Leaf(leaf)
-                            if entry.id() == Some(leaf.as_str()))
-                        {
-                            after_boundary = true;
-                        }
-                    }
-                }
-                match boundary {
-                    PromptContextBoundary::Leaf(leaf) => {
-                        anyhow::ensure!(
-                            after_boundary,
-                            "prompt context boundary {leaf} is absent from the retained transcript"
-                        );
-                        Some(
-                            bh_core::session::build_session_context(
-                                entries.expect("a found boundary has entries"),
-                                Some(leaf),
-                            )
-                            .messages,
-                        )
-                    }
-                    PromptContextBoundary::Empty => Some(Vec::new()),
-                }
-            }
-            None => None,
-        };
-        if std::env::var_os("PA_COMPACTION_TRACE").is_some() {
-            bh_core::session_engine::compaction_trace::trace(
-                "daemon.lazy_restore_context",
-                &serde_json::json!({
-                    "priorUserRows": prompt_context.as_ref().map(|messages| messages.iter().filter(|message|
-                        matches!(message, bh_types::session::AgentMessage::User(_))).count()),
-                    "replayedUserRows": admitted_user_ids.len(),
-                }),
-            );
-        }
-        if let Some(state) = seed {
-            // Preserve a trailing provider failure as diagnostics on the
-            // active goal and persist it after context adoption.
-            let mut stale_error = None;
-            if state.status == bh_core::goals::GoalStatus::Active {
-                let scan: Option<Vec<bh_types::session::FileEntry>> = pending_branch
-                    .clone()
-                    .or_else(|| shared_branch.clone())
-                    .or_else(|| {
-                        shared_window
-                            .as_ref()
-                            .map(|window| window.entries().to_vec())
-                    });
-                if let Some(entries) = scan {
-                    if let Some(error) = bh_core::goals::stale_active_goal_failure(&entries) {
-                        stale_error = Some(error);
-                    }
-                }
-            }
-            if let Some(error) = stale_error {
-                // Context adoption would replace an immediate write, so stage
-                // the active diagnostic state for the post-adoption flush.
-                let failed_turn = bh_core::goals::normalize_goal_state(bh_core::goals::GoalState {
-                    last_reason: Some(error.clone()),
-                    last_error: Some(error),
-                    ..state.clone()
-                });
-                if let Some(handles) = self.built_handles() {
-                    let mut driver = handles.goal.driver.lock().await;
-                    driver.restore_from_persisted(failed_turn.clone());
-                    drop(driver);
-                    *handles.published_goal.lock().expect("published goal lock") = Some(state);
-                }
-                *self
-                    .stale_goal_terminal_pending
-                    .lock()
-                    .expect("stale terminal pending lock") = Some(failed_turn);
-            } else if let Some(handles) = self.built_handles() {
-                let mut driver = handles.goal.driver.lock().await;
-                driver.restore_from_persisted(state.clone());
-                drop(driver);
-                *handles.published_goal.lock().expect("published goal lock") = Some(state);
-            }
-        }
+        let DurableSession {
+            pending_branch,
+            window: shared_window,
+            branch: mut shared_branch,
+            ..
+        } = durable;
         if let Some(entries) = pending_branch {
             built.session.rebuild_branch_context(entries).await?;
             built
@@ -618,6 +451,139 @@ impl AgentSessionEngine {
         bh_types::memory_release::trim_freed_heap();
         self.finish_prompt_context_adoption(prompt_context_boundary.as_ref());
         Ok(())
+    }
+
+    /// Hands the retired usage producer's registrations to the new build and
+    /// re-points the live children at it.
+    async fn adopt_usage_producer(&self, built: &Arc<CoreSessionEngine>) {
+        // Live children outlive the rebuild and registered their spawns on the old producer:
+        // adopt those registrations before the new sink observes, or the first post-swap
+        // report drops against a producer that never saw the spawn.
+        if let Some(children) = &self.children {
+            let retired = self
+                .usage_producer
+                .lock()
+                .expect("usage producer lock")
+                .take();
+            if let Some(retired) = retired {
+                built.rlm_usage.adopt_registrations(&retired).await;
+            }
+            children.set_usage_sink(std::sync::Arc::new(ProducerUsageSink(
+                std::sync::Arc::clone(&built.rlm_usage),
+            )));
+            *self.usage_producer.lock().expect("usage producer lock") =
+                Some(std::sync::Arc::clone(&built.rlm_usage));
+            // The semantic-edge handoff (the same per-build pattern): the
+            // settle watcher records a returned child's last committed
+            // request into this recorder.
+            children.set_semantic_edges(built.session.semantic_edges());
+        }
+    }
+
+    /// The pending moved branch, the persisted goal seed, and the retained
+    /// window or branch entries, read from the durable store.
+    async fn load_durable_session(&self) -> anyhow::Result<DurableSession> {
+        let pending_branch = self
+            .pending_branch
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        // Rehydrate the goal driver from the durable store (a moved
+        // branch's latest entry wins), seeding the published baseline so
+        // it never announces itself.
+        let seed;
+        let mut shared_window = None;
+        let mut shared_branch = None;
+        {
+            let path = self
+                .session_file
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone();
+            if let Some(entries) = &pending_branch {
+                seed = crate::goal_state_persist::goal_state_in_branch(entries);
+            } else {
+                let (goal, window, branch) = tokio::task::spawn_blocking(move || {
+                    // Window present -> snapshot goal + adopt; the full reader's branch entries
+                    // otherwise.
+                    let Some(path) = path else {
+                        return (None, None, None);
+                    };
+                    if let Ok(Some(window)) =
+                        bh_core::session::window::WindowedSessionStore::open(&path)
+                    {
+                        let goal = window.goal_state().cloned();
+                        (goal, Some(window), None)
+                    } else {
+                        let store = crate::session_store::SessionFile::open(&path).ok();
+                        let goal = store
+                            .as_ref()
+                            .and_then(crate::goal_state_persist::goal_state_in_session_file);
+                        let branch = store.map(|store| store.branch_file_entries());
+                        (goal, None, branch)
+                    }
+                })
+                .await?;
+                seed = goal;
+                shared_window = window;
+                shared_branch = branch;
+            }
+        }
+        Ok(DurableSession {
+            pending_branch,
+            seed,
+            window: shared_window,
+            branch: shared_branch,
+        })
+    }
+
+    /// Rehydrates the goal driver from the persisted goal; a trailing provider
+    /// failure on an active goal is staged for the post-adoption flush.
+    async fn restore_goal_seed(&self, state: bh_core::goals::GoalState, durable: &DurableSession) {
+        // Preserve a trailing provider failure as diagnostics on the
+        // active goal and persist it after context adoption.
+        let mut stale_error = None;
+        if state.status == bh_core::goals::GoalStatus::Active {
+            let scan: Option<Vec<bh_types::session::FileEntry>> = durable
+                .pending_branch
+                .clone()
+                .or_else(|| durable.branch.clone())
+                .or_else(|| {
+                    durable
+                        .window
+                        .as_ref()
+                        .map(|window| window.entries().to_vec())
+                });
+            if let Some(entries) = scan {
+                if let Some(error) = bh_core::goals::stale_active_goal_failure(&entries) {
+                    stale_error = Some(error);
+                }
+            }
+        }
+        if let Some(error) = stale_error {
+            // Context adoption would replace an immediate write, so stage
+            // the active diagnostic state for the post-adoption flush.
+            let failed_turn = bh_core::goals::normalize_goal_state(bh_core::goals::GoalState {
+                last_reason: Some(error.clone()),
+                last_error: Some(error),
+                ..state.clone()
+            });
+            if let Some(handles) = self.built_handles() {
+                let mut driver = handles.goal.driver.lock().await;
+                driver.restore_from_persisted(failed_turn.clone());
+                drop(driver);
+                *handles.published_goal.lock().expect("published goal lock") = Some(state);
+            }
+            *self
+                .stale_goal_terminal_pending
+                .lock()
+                .expect("stale terminal pending lock") = Some(failed_turn);
+        } else if let Some(handles) = self.built_handles() {
+            let mut driver = handles.goal.driver.lock().await;
+            driver.restore_from_persisted(state.clone());
+            drop(driver);
+            *handles.published_goal.lock().expect("published goal lock") = Some(state);
+        }
     }
 
     /// Clear only the boundary this completed adoption observed. A failed
@@ -1609,4 +1575,91 @@ impl AgentSessionEngine {
             }
         })
     }
+}
+
+/// The restored prompt context up to the admission boundary, and the ids of
+/// the user rows admitted after it (replayed into persistence).
+fn replay_prompt_context(
+    prompt_context_boundary: Option<&PromptContextBoundary>,
+    entries: Option<&[bh_types::session::FileEntry]>,
+) -> anyhow::Result<(Option<Vec<bh_types::session::AgentMessage>>, Vec<String>)> {
+    let mut admitted_user_ids = Vec::new();
+    if std::env::var_os("PA_COMPACTION_TRACE").is_some() {
+        bh_core::session_engine::compaction_trace::trace(
+            "daemon.lazy_restore_boundary",
+            &serde_json::json!({
+                "kind": match &prompt_context_boundary {
+                    Some(PromptContextBoundary::Empty) => "empty",
+                    Some(PromptContextBoundary::Leaf(_)) => "leaf",
+                    None => "unset",
+                },
+                "retainedUserRows": entries.map_or(0, |entries| entries.iter().filter(|entry|
+                    matches!(entry, bh_types::session::FileEntry::Message {
+                        message: bh_types::session::AgentMessage::User(_), ..
+                    })).count()),
+            }),
+        );
+    }
+    let prompt_context = match prompt_context_boundary {
+        Some(boundary) => {
+            let mut after_boundary = matches!(boundary, PromptContextBoundary::Empty);
+            if let Some(entries) = entries {
+                for entry in entries {
+                    if after_boundary {
+                        if let Some(id) = entry.id().filter(|_| {
+                            matches!(
+                                entry,
+                                bh_types::session::FileEntry::Message {
+                                    message: bh_types::session::AgentMessage::User(_),
+                                    ..
+                                }
+                            )
+                        }) {
+                            admitted_user_ids.push(id.to_string());
+                        }
+                    } else if matches!(boundary, PromptContextBoundary::Leaf(leaf)
+                        if entry.id() == Some(leaf.as_str()))
+                    {
+                        after_boundary = true;
+                    }
+                }
+            }
+            match boundary {
+                PromptContextBoundary::Leaf(leaf) => {
+                    anyhow::ensure!(
+                        after_boundary,
+                        "prompt context boundary {leaf} is absent from the retained transcript"
+                    );
+                    Some(
+                        bh_core::session::build_session_context(
+                            entries.expect("a found boundary has entries"),
+                            Some(leaf),
+                        )
+                        .messages,
+                    )
+                }
+                PromptContextBoundary::Empty => Some(Vec::new()),
+            }
+        }
+        None => None,
+    };
+    if std::env::var_os("PA_COMPACTION_TRACE").is_some() {
+        bh_core::session_engine::compaction_trace::trace(
+            "daemon.lazy_restore_context",
+            &serde_json::json!({
+                "priorUserRows": prompt_context.as_ref().map(|messages| messages.iter().filter(|message|
+                    matches!(message, bh_types::session::AgentMessage::User(_))).count()),
+                "replayedUserRows": admitted_user_ids.len(),
+            }),
+        );
+    }
+    Ok((prompt_context, admitted_user_ids))
+}
+
+/// What the durable store holds for a lazily built session.
+struct DurableSession {
+    pending_branch: Option<Vec<bh_types::session::FileEntry>>,
+    seed: Option<bh_core::goals::GoalState>,
+    window: Option<bh_core::session::window::WindowedSessionStore>,
+    branch: Option<Vec<bh_types::session::FileEntry>>,
 }
