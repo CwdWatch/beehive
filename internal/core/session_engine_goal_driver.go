@@ -242,3 +242,190 @@ func (d *GoalDriver) OwesContinuation() bool { return d.owedContinuationForRLMWo
 func (d *GoalDriver) OwnsContinuationWakeup() bool {
 	return d.state.Status == types.GoalStatusActive && d.state.Objective != nil
 }
+
+func (d *GoalDriver) Resume(session *SessionManager) (*types.CustomMessage, error) {
+	if d.state.Objective == nil || (d.state.Status != types.GoalStatusPaused && d.state.Status != types.GoalStatusBudgetLimited && d.state.Status != types.GoalStatusError) {
+		return nil, nil
+	}
+	exhausted := d.state.TokenBudget != nil && d.state.TokensUsed >= *d.state.TokenBudget
+	next := d.state
+	next.Active = !exhausted
+	next.Status = types.GoalStatusActive
+	if exhausted {
+		next.Status = types.GoalStatusBudgetLimited
+		next.Active = false
+		reason := "Goal token budget already reached"
+		next.LastReason = &reason
+	} else {
+		next.LastReason = nil
+	}
+	next.LastError = nil
+	resumingError := d.state.Status == types.GoalStatusError
+	if resumingError {
+		z := uint32(0)
+		next.NoProgressStreak = &z
+		next.NoProgressTurnMs = nil
+	}
+	if e := d.SetState(session, next); e != nil {
+		return nil, e
+	}
+	if resumingError {
+		d.noProgressStreak = 0
+		d.countedNoProgressTurnMs = nil
+		d.noProgressBackoffUntilMs = 0
+		d.parkedRefusalUntilMs = 0
+	}
+	if exhausted {
+		return nil, nil
+	}
+	d.billedTokens.Store(0)
+	m := GoalContextMessage(d.state, GoalContextContinuation)
+	return &m, nil
+}
+func (d *GoalDriver) Update(session *SessionManager, objectiveText *string, tokenBudget *uint64) (*types.CustomMessage, error) {
+	if d.state.Objective == nil || d.state.Status == types.GoalStatusIdle || d.state.Status == types.GoalStatusComplete {
+		return nil, fmt.Errorf("cannot update goal because this thread has no open goal")
+	}
+	if objectiveText == nil && tokenBudget == nil {
+		return nil, fmt.Errorf("goal update needs an objective or a token_budget")
+	}
+	objective := d.state.Objective
+	if objectiveText != nil {
+		v, e := ValidateGoalObjective(*objectiveText)
+		if e != nil {
+			return nil, e
+		}
+		objective = &v
+	}
+	budget, e := ValidateGoalBudget(tokenBudget)
+	if e != nil {
+		return nil, e
+	}
+	if budget == nil {
+		budget = d.state.TokenBudget
+	}
+	exhausted := budget != nil && d.state.TokensUsed >= *budget
+	limited := d.state.Status == types.GoalStatusActive && exhausted
+	next := d.state
+	next.Objective = objective
+	next.TokenBudget = budget
+	if limited {
+		next.Active = false
+		next.Status = types.GoalStatusBudgetLimited
+		reason := "Goal token budget already reached"
+		next.LastReason = &reason
+	}
+	if e = d.SetState(session, next); e != nil {
+		return nil, e
+	}
+	m := GoalContextMessage(d.state, GoalContextObjectiveUpdated)
+	return &m, nil
+}
+func (d *GoalDriver) Complete(session *SessionManager) error {
+	if d.state.Objective == nil || d.state.Status == types.GoalStatusIdle {
+		return nil
+	}
+	next := d.state
+	next.Active = false
+	next.Status = types.GoalStatusComplete
+	reason := "Goal achieved"
+	next.LastReason = &reason
+	next.LastError = nil
+	return d.SetState(session, next)
+}
+func (d *GoalDriver) FinishForTerminalMessage(session *SessionManager, stopReason types.StopReason, errorMessage *string) error {
+	if stopReason != types.StopReasonError {
+		return nil
+	}
+	return d.RecordFailedTurn(session, errorMessage, nil)
+}
+func (d *GoalDriver) RecordFailedTurn(session *SessionManager, errorMessage, providerFailureKind *string) error {
+	if d.state.Status != types.GoalStatusActive {
+		return nil
+	}
+	reason := "Assistant response failed"
+	if errorMessage != nil && *errorMessage != "" {
+		reason = *errorMessage
+	}
+	next := d.state
+	next.LastReason = &reason
+	next.LastError = &reason
+	if e := d.SetState(session, next); e != nil {
+		return e
+	}
+	if providerFailureKind != nil && (*providerFailureKind == "refusal" || *providerFailureKind == "safety") {
+		d.noProgressBackoffUntilMs = 0
+	} else {
+		d.noProgressBackoffUntilMs = uint64(time.Now().UnixMilli() + 300000)
+	}
+	return nil
+}
+func GoalContextMessage(s types.GoalState, kind GoalContextKind) types.CustomMessage {
+	b, _ := json.Marshal(GoalContextDetails{Kind: kind, GoalID: s.GoalID, Objective: valueOrEmpty(s.Objective), Status: s.Status, ContinuationsUsed: s.ContinuationsUsed})
+	return types.CustomMessage{CustomType: GoalContextCustomType, Content: types.UserContent{Text: string(b)}, Display: true, Timestamp: uint64(time.Now().UnixMilli())}
+}
+func valueOrEmpty(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return *p
+}
+func (d *GoalDriver) NextContinuationMessage(session *SessionManager, lastTurn *types.AssistantMessage) (*types.CustomMessage, error) {
+	if d.state.Status != types.GoalStatusActive || d.state.Objective == nil {
+		return nil, nil
+	}
+	now := uint64(time.Now().UnixMilli())
+	if now < d.noProgressBackoffUntilMs || now < d.parkedRefusalUntilMs || d.PendingContinuation() {
+		return nil, nil
+	}
+	next := d.state
+	next.ContinuationsUsed++
+	next.LastReason = nil
+	next.LastError = nil
+	if e := d.SetState(session, next); e != nil {
+		return nil, e
+	}
+	m := GoalContextMessage(d.state, GoalContextContinuation)
+	d.pendingContinuation.Store(true)
+	return &m, nil
+}
+func (d *GoalDriver) TakeOwedContinuation(session *SessionManager, lastTurn *types.AssistantMessage) (*types.CustomMessage, error) {
+	if !d.owedContinuationForRLMWork || d.PendingContinuation() {
+		return nil, nil
+	}
+	d.owedContinuationForRLMWork = false
+	m, e := d.NextContinuationMessage(session, lastTurn)
+	if e != nil || m == nil && d.state.Status == types.GoalStatusActive {
+		d.owedContinuationForRLMWork = true
+	}
+	return m, e
+}
+func (d *GoalDriver) PendingContinuationHandle() *atomic.Bool { return &d.pendingContinuation }
+func (d *GoalDriver) RollbackContinuationMint(session *SessionManager) error {
+	if d.state.ContinuationsUsed == 0 {
+		d.ContinuationConsumed()
+		return nil
+	}
+	next := d.state
+	next.ContinuationsUsed--
+	e := d.SetState(session, next)
+	d.ContinuationConsumed()
+	return e
+}
+func (d *GoalDriver) BackoffWakeAt() *uint64 {
+	now := uint64(time.Now().UnixMilli())
+	if d.state.Status != types.GoalStatusActive || d.noProgressBackoffUntilMs <= now {
+		return nil
+	}
+	v := d.noProgressBackoffUntilMs
+	return &v
+}
+func (d *GoalDriver) TakeBackoffWakeAt() *uint64 {
+	if d.state.Status != types.GoalStatusActive || d.noProgressBackoffUntilMs == 0 {
+		return nil
+	}
+	v := d.noProgressBackoffUntilMs
+	d.noProgressBackoffUntilMs = 0
+	return &v
+}
+func (d *GoalDriver) NoProgressStreak() uint32 { return d.noProgressStreak }
