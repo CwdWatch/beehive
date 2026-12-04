@@ -115,6 +115,9 @@ func (s *SessionFile) SessionState() *string {
 			continue
 		}
 		status := rawStringValue(rawObject(branch[i].Fields["state"])["status"])
+		if status == "hidden" || status == "sleep" {
+			status = "archived"
+		}
 		if status != "" {
 			return &status
 		}
@@ -640,4 +643,52 @@ func (s *SessionFile) SortedBranchRoles() []string {
 	}
 	sort.Strings(roles)
 	return roles
+}
+
+// CompactionClockState restores the newest active-time checkpoint on the branch.
+func (s *SessionFile) CompactionClockState() (uint64, *string) {
+	branch := s.Branch()
+	for i := len(branch) - 1; i >= 0; i-- {
+		e := branch[i]
+		if e.Type == "compaction" {
+			id := e.ID
+			return 0, &id
+		}
+		if e.Type == "session_work_clock" {
+			var ms uint64
+			_ = json.Unmarshal(e.Fields["activeMsSinceCompaction"], &ms)
+			epoch := rawStringValue(e.Fields["compactionEpoch"])
+			if epoch == "" {
+				return ms, nil
+			}
+			return ms, &epoch
+		}
+	}
+	return 0, nil
+}
+
+// WindowBoundaryModel is unavailable for a full-history store.
+func (s *SessionFile) WindowBoundaryModel() *[2]string { return nil }
+
+// LastUserPromptTimestamp returns the newest prompt's timestamp in milliseconds.
+func (s *SessionFile) LastUserPromptTimestamp() *uint64 {
+	branch := s.Branch()
+	for i := len(branch) - 1; i >= 0; i-- {
+		raw, ok := entryMessageRaw(branch[i])
+		if !ok || messageRoleValue(raw) != "user" {
+			continue
+		}
+		if ts := messageTimestampValue(raw); ts != nil {
+			return ts
+		}
+		stamp := rawStringValue(rawObject(raw)["timestamp"])
+		if t, err := time.Parse(time.RFC3339Nano, stamp); err == nil {
+			ms := uint64(t.UnixMilli())
+			if ms > 0 {
+				return &ms
+			}
+		}
+		return nil
+	}
+	return nil
 }
