@@ -6,6 +6,37 @@ import (
 )
 
 type usageModelKey struct{ provider, id string }
+
+// MarshalJSON preserves the TypeScript Usage wire casing; the shared Usage
+// struct predates the wire-format migration and has no JSON field tags.
+func (u Usage) MarshalJSON() ([]byte, error) {
+	return json.Marshal(struct {
+		Input       uint64    `json:"input"`
+		Output      uint64    `json:"output"`
+		CacheRead   uint64    `json:"cacheRead"`
+		CacheWrite  uint64    `json:"cacheWrite"`
+		TotalTokens uint64    `json:"totalTokens"`
+		Cost        UsageCost `json:"cost"`
+	}{u.Input, u.Output, u.CacheRead, u.CacheWrite, u.TotalTokens, u.Cost})
+}
+
+// UnmarshalJSON accepts the same explicit wire fields used by Rust/TypeScript.
+func (u *Usage) UnmarshalJSON(data []byte) error {
+	var value struct {
+		Input       uint64    `json:"input"`
+		Output      uint64    `json:"output"`
+		CacheRead   uint64    `json:"cacheRead"`
+		CacheWrite  uint64    `json:"cacheWrite"`
+		TotalTokens uint64    `json:"totalTokens"`
+		Cost        UsageCost `json:"cost"`
+	}
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	u.Input, u.Output, u.CacheRead, u.CacheWrite, u.TotalTokens, u.Cost = value.Input, value.Output, value.CacheRead, value.CacheWrite, value.TotalTokens, value.Cost
+	return nil
+}
+
 type usageModelBucket struct {
 	Provider string `json:"provider"`
 	ID       string `json:"id"`
