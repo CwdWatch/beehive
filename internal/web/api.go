@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -183,6 +184,18 @@ func (s *appState) files(w http.ResponseWriter, r *http.Request) {
 	if base == "" {
 		base = s.options.Cwd
 	}
+	if query := r.URL.Query().Get("search"); query != "" {
+		entries := searchMatches(base, query)
+		if len(entries) > 200 {
+			entries = entries[:200]
+		}
+		out := make([]map[string]any, 0, len(entries))
+		for _, item := range entries {
+			out = append(out, map[string]any{"value": item.path, "path": filepath.Join(base, filepath.FromSlash(item.path)), "isDir": item.dir})
+		}
+		writeJSON(w, map[string]any{"dir": base, "entries": out})
+		return
+	}
 	prefix := r.URL.Query().Get("prefix")
 	dirpart, name := filepath.Split(prefix)
 	dir := base
@@ -234,10 +247,15 @@ func (s *appState) upload(w http.ResponseWriter, r *http.Request) {
 			return 0, e
 		}
 		defer f.Close()
-		return io.Copy(f, r.Body)
+		return io.Copy(f, io.LimitReader(r.Body, (100<<20)+1))
 	}()
 	if e != nil {
 		http.Error(w, e.Error(), 500)
+		return
+	}
+	if n > 100<<20 {
+		_ = os.Remove(path)
+		http.Error(w, "upload too large", http.StatusRequestEntityTooLarge)
 		return
 	}
 	writeJSON(w, map[string]any{"path": path, "size": n})
@@ -294,4 +312,87 @@ func (s *appState) logs(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, map[string]any{"dir": dir, "files": files})
+}
+
+type fileMatch struct {
+	rank int
+	dir  bool
+	path string
+}
+
+func searchMatches(root, query string) []fileMatch {
+	query = strings.ToLower(query)
+	showHidden := strings.HasPrefix(query, ".")
+	type pending struct {
+		dir, rel string
+		depth    int
+	}
+	queue := []pending{{root, "", 0}}
+	matches := []fileMatch{}
+	visited := 0
+	for len(queue) > 0 && visited < 20000 {
+		cur := queue[0]
+		queue = queue[1:]
+		entries, e := os.ReadDir(cur.dir)
+		if e != nil {
+			continue
+		}
+		for _, entry := range entries {
+			visited++
+			if visited > 20000 {
+				break
+			}
+			name := entry.Name()
+			isDir := entry.IsDir()
+			if !showHidden && strings.HasPrefix(name, ".") {
+				continue
+			}
+			if isDir && (name == ".git" || name == ".hg" || name == "node_modules" || name == "target") {
+				continue
+			}
+			rel := cur.rel + name
+			if isDir {
+				rel += "/"
+			}
+			lower := strings.ToLower(rel)
+			base := strings.TrimSuffix(rel, "/")
+			idx := strings.LastIndex(base, "/")
+			short := strings.ToLower(base[idx+1:])
+			rank := -1
+			if strings.HasPrefix(short, query) {
+				rank = 0
+			} else if strings.Contains(short, query) {
+				rank = 1
+			} else if strings.Contains(lower, query) {
+				rank = 2
+			} else {
+				pos := 0
+				for _, r := range lower {
+					if pos < len(query) && byte(r) == query[pos] {
+						pos++
+					}
+				}
+				if pos == len(query) {
+					rank = 3
+				}
+			}
+			if rank >= 0 {
+				matches = append(matches, fileMatch{rank, isDir, rel})
+			}
+			if isDir && cur.depth < 8 {
+				queue = append(queue, pending{filepath.Join(cur.dir, name), rel, cur.depth + 1})
+			}
+		}
+	}
+	sort.Slice(matches, func(i, j int) bool {
+		a, b := matches[i], matches[j]
+		if a.rank != b.rank {
+			return a.rank < b.rank
+		}
+		if len(a.path) != len(b.path) {
+			return len(a.path) < len(b.path)
+		}
+		return a.path < b.path
+	})
+	return matches
 }
