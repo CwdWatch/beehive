@@ -19,7 +19,7 @@ type LabelState struct {
 }
 
 // NewLabelState folds entries in file order; the last label wins and null clears it.
-func NewLabelState(entries []SessionEntry) LabelState {
+func NewLabelState(entries []SessionStoreEntry) LabelState {
 	s := LabelState{Labels: make(map[string]string), Timestamps: make(map[string]string)}
 	for _, e := range entries {
 		s.Record(e)
@@ -28,7 +28,7 @@ func NewLabelState(entries []SessionEntry) LabelState {
 }
 
 // Record folds one label entry into the active label state.
-func (s *LabelState) Record(e SessionEntry) {
+func (s *LabelState) Record(e SessionStoreEntry) {
 	if s.Labels == nil {
 		s.Labels = make(map[string]string)
 	}
@@ -59,7 +59,7 @@ func (s *LabelState) Record(e SessionEntry) {
 	s.Timestamps[target] = e.Timestamp
 }
 
-func entryJSON(e SessionEntry) json.RawMessage { b, _ := json.Marshal(e); return b }
+func entryJSON(e SessionStoreEntry) json.RawMessage { b, _ := json.Marshal(e); return b }
 
 // FlatTree returns every entry in file order, with the active label attached to its target.
 func (s *SessionFile) FlatTree() []json.RawMessage {
@@ -136,7 +136,7 @@ func (s *SessionFile) UserMessagesForForking() []json.RawMessage {
 }
 
 // UserEntryText returns text when entry is a user message, including an empty string for an empty message.
-func UserEntryText(e SessionEntry) (string, bool) {
+func UserEntryText(e SessionStoreEntry) (string, bool) {
 	if e.Type != "message" {
 		return "", false
 	}
@@ -218,8 +218,8 @@ func (s *SessionFile) AppendLabelChange(targetID string, label *string) (string,
 	return s.PersistEntry("label", fields, NowISO())
 }
 
-func (s *SessionFile) branchPath(leafID string) ([]SessionEntry, bool) {
-	var path []SessionEntry
+func (s *SessionFile) branchPath(leafID string) ([]SessionStoreEntry, bool) {
+	var path []SessionStoreEntry
 	seen := map[string]bool{}
 	current, ok := s.Entry(leafID)
 	for ok {
@@ -240,11 +240,13 @@ func (s *SessionFile) branchPath(leafID string) ([]SessionEntry, bool) {
 }
 
 // BranchPath returns the root-to-leaf branch, or false if the leaf is unknown.
-func (s *SessionFile) BranchPath(leafID string) ([]SessionEntry, bool) { return s.branchPath(leafID) }
+func (s *SessionFile) BranchPath(leafID string) ([]SessionStoreEntry, bool) {
+	return s.branchPath(leafID)
+}
 
 // ReplaceWithBranch replaces in-memory rows with a root-to-leaf path and carries active labels.
 func (s *SessionFile) ReplaceWithBranch(leafID *string) error {
-	var path []SessionEntry
+	var path []SessionStoreEntry
 	if leafID != nil {
 		var ok bool
 		path, ok = s.branchPath(*leafID)
@@ -259,7 +261,7 @@ func (s *SessionFile) ReplaceWithBranch(leafID *string) error {
 			kept = append(kept, e)
 		}
 	}
-	s.Entries = append([]SessionEntry(nil), kept...)
+	s.Entries = append([]SessionStoreEntry(nil), kept...)
 	s.rebuildIndex()
 	parent := s.LeafID
 	for _, e := range kept {
@@ -267,7 +269,7 @@ func (s *SessionFile) ReplaceWithBranch(leafID *string) error {
 			fields := map[string]json.RawMessage{}
 			fields["targetId"], _ = json.Marshal(e.ID)
 			fields["label"], _ = json.Marshal(label)
-			id := newSessionEntryID(s.byID)
+			id := newSessionStoreEntryID(s.byID)
 			p := parent
 			var pp *string
 			if p != "" {
@@ -277,7 +279,7 @@ func (s *SessionFile) ReplaceWithBranch(leafID *string) error {
 			if ts == "" {
 				ts = NowISO()
 			}
-			row := SessionEntry{Type: "label", ID: id, ParentID: pp, Timestamp: ts, Fields: fields}
+			row := SessionStoreEntry{Type: "label", ID: id, ParentID: pp, Timestamp: ts, Fields: fields}
 			s.byID[id] = len(s.Entries)
 			s.Entries = append(s.Entries, row)
 			s.LeafID = id
@@ -312,7 +314,7 @@ func (s *SessionFile) BranchFileEntries() []types.FileEntry {
 }
 
 // EntryAsFileEntry converts a session row to its wire type, returning false on an invalid shape.
-func EntryAsFileEntry(entry SessionEntry) (types.FileEntry, bool) {
+func EntryAsFileEntry(entry SessionStoreEntry) (types.FileEntry, bool) {
 	var converted types.FileEntry
 	data, err := json.Marshal(entry)
 	if err != nil {
@@ -325,7 +327,7 @@ func EntryAsFileEntry(entry SessionEntry) (types.FileEntry, bool) {
 }
 
 // EntryJSON exposes the serialized session-entry envelope used by tree and label responses.
-func EntryJSON(entry SessionEntry) json.RawMessage {
+func EntryJSON(entry SessionStoreEntry) json.RawMessage {
 	data, _ := json.Marshal(entry)
 	if len(data) == 0 {
 		return json.RawMessage("null")
@@ -350,8 +352,8 @@ func (s *SessionFile) CreateBranchedFile(leafID, sessionDir string) (*SessionFil
 	if !ok {
 		return nil, fmt.Errorf("Entry %s not found", leafID)
 	}
-	path = append([]SessionEntry(nil), path...)
-	pathWithoutLabels := make([]SessionEntry, 0, len(path))
+	path = append([]SessionStoreEntry(nil), path...)
+	pathWithoutLabels := make([]SessionStoreEntry, 0, len(path))
 	ids := make([]string, 0, len(path))
 	for _, entry := range path {
 		if entry.Type != "label" {
@@ -389,7 +391,7 @@ func (s *SessionFile) CreateBranchedFile(leafID, sessionDir string) (*SessionFil
 		fields := map[string]json.RawMessage{}
 		fields["targetId"], _ = json.Marshal(targetID)
 		fields["label"], _ = json.Marshal(label)
-		id := newSessionEntryID(forked.byID)
+		id := newSessionStoreEntryID(forked.byID)
 		var parentID *string
 		if parent != "" {
 			value := parent
@@ -399,7 +401,7 @@ func (s *SessionFile) CreateBranchedFile(leafID, sessionDir string) (*SessionFil
 		if timestamp == "" {
 			timestamp = NowISO()
 		}
-		entry := SessionEntry{Type: "label", ID: id, ParentID: parentID, Timestamp: timestamp, Fields: fields}
+		entry := SessionStoreEntry{Type: "label", ID: id, ParentID: parentID, Timestamp: timestamp, Fields: fields}
 		forked.byID[id] = len(forked.Entries)
 		forked.Entries = append(forked.Entries, entry)
 		forked.LeafID = id
