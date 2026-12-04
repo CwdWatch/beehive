@@ -62,6 +62,7 @@ func (p *EventPump) SubscribeFrom() (<-chan OutboundFrame, uint64, func()) {
 func (p *EventPump) Send(frame OutboundFrame) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	frame.Payload = append([]byte(nil), frame.Payload...)
 	frame.Seq = p.next.Add(1)
 	for ch := range p.subscribers {
 		select {
