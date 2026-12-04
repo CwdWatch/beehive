@@ -13,7 +13,14 @@ func runBounded(jobs []func(), limit int) {
 	for _, job := range jobs {
 		wg.Add(1)
 		sem <- struct{}{}
-		go func(run func()) { defer wg.Done(); defer func() { <-sem }(); run() }(job)
+		go func(run func()) {
+			defer wg.Done()
+			defer func() {
+				_ = recover()
+				<-sem
+			}()
+			run()
+		}(job)
 	}
 	wg.Wait()
 }
