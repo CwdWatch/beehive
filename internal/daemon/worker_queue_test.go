@@ -38,3 +38,14 @@ func TestGatherDeliveryBatchRespectsClassAndCustomBoundary(t *testing.T) {
 		t.Fatalf("custom item should be solo: %#v", next)
 	}
 }
+
+func TestQueuePriorityWireUsesSnakeCaseAndUnknownBackground(t *testing.T) {
+	var priority QueuePriority
+	if err := json.Unmarshal([]byte(`"future"`), &priority); err != nil || priority != PriorityBackground {
+		t.Fatalf("unknown priority %v %v", priority, err)
+	}
+	encoded, err := json.Marshal(PriorityPinned)
+	if err != nil || string(encoded) != `"pinned"` {
+		t.Fatalf("encoded %s %v", encoded, err)
+	}
+}
