@@ -120,13 +120,16 @@ type AgentSession struct {
 	CompactionSummarySink *SummaryDeltaSink
 	CompactionFlight      *sync.Mutex
 	RefinementsInFlight   atomic.Uint64
-	RefinementCancel      agent.AbortSignal
+	RefinementCancel      *agent.AbortController
 	SemanticEdges         *SemanticEdgeRecorder
 	SideQuestionStreamFn  *agent.StreamFn
 	AgentDir              *string
 	UsageStore            RlmChildUsageStore
+	sessionMu             sync.Mutex
 	promptMu              sync.Mutex
 	compactionMu          sync.RWMutex
+	compactAutoRefineMu   sync.Mutex
+	compactionSummaryMu   sync.Mutex
 	semanticEdgesMu       sync.Mutex
 	sideQuestionStreamMu  sync.Mutex
 }
