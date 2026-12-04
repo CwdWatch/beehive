@@ -76,7 +76,8 @@ func EnsureDir(path string) error {
 	if e := os.MkdirAll(path, 0700); e != nil {
 		return e
 	}
-	return os.Chmod(path, 0700)
+	_ = os.Chmod(path, 0700)
+	return nil
 }
 func MtimeAge(path string) (time.Duration, bool) {
 	st, e := os.Stat(path)
