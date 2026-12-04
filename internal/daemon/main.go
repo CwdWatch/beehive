@@ -14,9 +14,6 @@ func RunMain(ctx context.Context, args []string, workerRun func() error) error {
 	}
 	switch args[0] {
 	case "worker":
-		if len(args) != 1 {
-			return fmt.Errorf("unknown worker option: %s", args[1])
-		}
 		if workerRun == nil {
 			return fmt.Errorf("worker runtime is unavailable")
 		}
@@ -31,17 +28,15 @@ func RunMain(ctx context.Context, args []string, workerRun func() error) error {
 		for i := 1; i < len(args); i++ {
 			switch args[i] {
 			case "--socket":
-				i++
-				if i >= len(args) {
-					return fmt.Errorf("missing value for --socket")
+				if i+1 < len(args) {
+					i++
+					options.SocketPath = args[i]
 				}
-				options.SocketPath = args[i]
 			case "--agent-dir":
-				i++
-				if i >= len(args) {
-					return fmt.Errorf("missing value for --agent-dir")
+				if i+1 < len(args) {
+					i++
+					options.AgentDir = args[i]
 				}
-				options.AgentDir = args[i]
 			default:
 				return fmt.Errorf("unknown supervisor option: %s", args[i])
 			}
