@@ -189,8 +189,13 @@ func ClassifyIncidentEntry(e IncidentLogEntry, pids WorkerPidMap) *IncidentEvent
 			w := x[1]
 			summary := fmt.Sprintf("worker %s %s", w, r.verb)
 			if r.pat == "recovered" {
-				parts := strings.Split(x[2], ",")
-				summary = fmt.Sprintf("worker %s recovered; %d uncertain operations not replayed (%s)", w, len(parts), truncateText(x[2], 80))
+				count, breakdown := recoveryBreakdown(x[2])
+				summary = fmt.Sprintf("worker %s recovered; %d uncertain operation%s not replayed (%s)", w, count, func() string {
+					if count == 1 {
+						return ""
+					}
+					return "s"
+				}(), breakdown)
 			} else if r.pat == "adoptFailed" || r.pat == "recoverFailed" {
 				summary = fmt.Sprintf("%s worker %s: %s", r.verb, w, truncateText(firstLine(x[2]), 100))
 			}
@@ -291,3 +296,47 @@ func CollectIncidentEvents(entries []IncidentLogEntry, pids WorkerPidMap) []Inci
 }
 func incidentSummaryTime(ms int64) string { return time.UnixMilli(ms).Format(time.RFC3339) }
 func parseIncidentStatus(s string) int64  { n, _ := strconv.ParseInt(s, 10, 64); return n }
+
+func recoveryBreakdown(raw string) (int, string) {
+	names := []string{}
+	counts := map[string]int{}
+	for _, s := range strings.Split(raw, ",") {
+		s = strings.TrimSpace(s)
+		if s == "" {
+			continue
+		}
+		if _, ok := counts[s]; !ok {
+			names = append(names, s)
+		}
+		counts[s]++
+	}
+	if len(names) == 0 {
+		return 0, "none listed"
+	}
+	sort.Slice(names, func(i, j int) bool {
+		if counts[names[i]] == counts[names[j]] {
+			return names[i] < names[j]
+		}
+		return counts[names[i]] > counts[names[j]]
+	})
+	limit := min(4, len(names))
+	shown := 0
+	parts := []string{}
+	for _, name := range names[:limit] {
+		shown += counts[name]
+		parts = append(parts, fmt.Sprintf("%s x%d", name, counts[name]))
+	}
+	if len(names) > limit {
+		parts = append(parts, fmt.Sprintf("+%d more", len(rawOps(raw))-shown))
+	}
+	return len(rawOps(raw)), strings.Join(parts, ", ")
+}
+func rawOps(raw string) []string {
+	out := []string{}
+	for _, s := range strings.Split(raw, ",") {
+		if s = strings.TrimSpace(s); s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
+}
