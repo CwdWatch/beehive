@@ -47,6 +47,9 @@ func (f FileEntry) MarshalJSON() ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	if f.Unknown {
+		return b, nil
+	}
 	return canonicalFileEntry(b), nil
 }
 func (f FileEntry) ParentEntryID() *string { return f.ParentID }
@@ -176,9 +179,9 @@ func validAgentMessage(role string, m map[string]json.RawMessage) bool {
 	case "user":
 		return has("content") && isNumber("timestamp")
 	case "assistant":
-		return has("content") && isString("api") && isString("provider") && isString("model") && has("usage") && isString("stopReason") && isNumber("timestamp")
+		return validAssistantBlocks(m["content"]) && isString("api") && isString("provider") && isString("model") && validUsage(m["usage"]) && validStopReason(m["stopReason"]) && isNumber("timestamp")
 	case "toolResult":
-		return isString("toolCallId") && has("content") && isBool("isError") && isNumber("timestamp")
+		return isString("toolCallId") && validUserBlocks(m["content"]) && isBool("isError") && isNumber("timestamp")
 	case "bashExecution":
 		return isString("command") && isString("output") && isBool("cancelled") && isBool("truncated") && isNumber("timestamp")
 	case "custom":
@@ -229,6 +232,73 @@ func validUserContent(raw json.RawMessage) bool {
 				return false
 			}
 		default:
+			return false
+		}
+	}
+	return true
+}
+
+func validStopReason(raw json.RawMessage) bool {
+	var s string
+	if json.Unmarshal(raw, &s) != nil {
+		return false
+	}
+	switch s {
+	case "stop", "length", "toolUse", "tool_calls", "error", "aborted":
+		return true
+	}
+	return false
+}
+func validUsage(raw json.RawMessage) bool {
+	var m map[string]json.RawMessage
+	if json.Unmarshal(raw, &m) != nil || m == nil {
+		return false
+	}
+	for _, k := range []string{"input", "output", "cacheRead", "cacheWrite", "totalTokens"} {
+		var n json.Number
+		d := json.NewDecoder(strings.NewReader(string(m[k])))
+		d.UseNumber()
+		var v any
+		if len(m[k]) == 0 || d.Decode(&v) != nil || nString(v, &n) == false {
+			return false
+		}
+	}
+	var cost map[string]json.RawMessage
+	if json.Unmarshal(m["cost"], &cost) != nil || cost == nil {
+		return false
+	}
+	for _, k := range []string{"input", "output", "cacheRead", "cacheWrite", "total"} {
+		var x float64
+		if json.Unmarshal(cost[k], &x) != nil {
+			return false
+		}
+	}
+	return true
+}
+func validAssistantBlocks(raw json.RawMessage) bool {
+	var blocks []json.RawMessage
+	if json.Unmarshal(raw, &blocks) != nil {
+		return false
+	}
+	for _, b := range blocks {
+		var x AssistantContentBlock
+		if json.Unmarshal(b, &x) != nil {
+			return false
+		}
+	}
+	return true
+}
+func validUserBlocks(raw json.RawMessage) bool {
+	var blocks []json.RawMessage
+	if json.Unmarshal(raw, &blocks) != nil {
+		return false
+	}
+	for _, b := range blocks {
+		var x UserContentBlock
+		if json.Unmarshal(b, &x) != nil {
+			return false
+		}
+		if x.Type == "" && len(x.Raw) == 0 {
 			return false
 		}
 	}
