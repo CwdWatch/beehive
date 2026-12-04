@@ -1,0 +1,82 @@
+package types
+
+import "encoding/json"
+
+var fileEntryOrder = map[string][]string{
+	"session":                {"type", "version", "id", "timestamp", "cwd", "parentSession", "rlmDepth", "git"},
+	"message":                {"type", "message", "id", "parentId", "timestamp"},
+	"tool_started":           {"type", "toolCallId", "toolName", "args", "id", "parentId", "timestamp"},
+	"tool_progress":          {"type", "toolCallId", "toolName", "elapsedMs", "id", "parentId", "timestamp"},
+	"thinking_level_change":  {"type", "thinkingLevel", "id", "parentId", "timestamp"},
+	"service_tier_change":    {"type", "serviceTier", "id", "parentId", "timestamp"},
+	"model_change":           {"type", "provider", "modelId", "id", "parentId", "timestamp"},
+	"compaction":             {"type", "summary", "firstKeptEntryId", "tokensBefore", "details", "fromHook", "customInstructions", "usage", "harnessDigest", "harnessStateFingerprint", "remote", "id", "parentId", "timestamp"},
+	"branch_summary":         {"type", "fromId", "summary", "details", "fromHook", "usage", "id", "parentId", "timestamp"},
+	"custom":                 {"type", "customType", "data", "id", "parentId", "timestamp"},
+	"child_usage_attributed": {"type", "targetId", "childUsage", "aggregateUsage", "origin", "id", "parentId", "timestamp"},
+	"label":                  {"type", "targetId", "label", "id", "parentId", "timestamp"},
+	"session_info":           {"type", "name", "id", "parentId", "timestamp"},
+	"session_state":          {"type", "state", "id", "parentId", "timestamp"},
+	"git_state":              {"type", "git", "id", "parentId", "timestamp"},
+	"custom_message":         {"type", "customType", "content", "details", "display", "id", "parentId", "timestamp"},
+}
+var agentMessageOrder = map[string][]string{
+	"user":              {"role", "content", "timestamp"},
+	"assistant":         {"role", "content", "api", "provider", "model", "responseModel", "responseId", "diagnostics", "usage", "stopReason", "stopReasonRaw", "errorMessage", "timestamp"},
+	"toolResult":        {"role", "toolCallId", "toolName", "content", "details", "isError", "timestamp"},
+	"bashExecution":     {"role", "command", "output", "exitCode", "cancelled", "truncated", "fullOutputPath", "timestamp", "excludeFromContext"},
+	"custom":            {"role", "customType", "content", "details", "display", "timestamp"},
+	"branchSummary":     {"role", "fromId", "summary", "details", "fromHook", "usage", "timestamp"},
+	"compactionSummary": {"role", "summary", "tokensBefore", "retainedMessageCount", "customInstructions", "harnessDigest", "harnessStateFingerprint", "remote", "timestamp"},
+}
+
+func reorderJSON(raw json.RawMessage, order []string) json.RawMessage {
+	var o OrderedObject
+	if json.Unmarshal(raw, &o) != nil {
+		return raw
+	}
+	n := NewOrderedObject()
+	for _, k := range order {
+		if v, ok := o.Values[k]; ok {
+			n.Set(k, v)
+		}
+	}
+	known := map[string]bool{}
+	for _, k := range order {
+		known[k] = true
+	}
+	for _, k := range o.Keys {
+		if !known[k] {
+			n.Set(k, o.Values[k])
+		}
+	}
+	b, e := json.Marshal(n)
+	if e != nil {
+		return raw
+	}
+	return b
+}
+func canonicalFileEntry(raw json.RawMessage) json.RawMessage {
+	var o OrderedObject
+	if json.Unmarshal(raw, &o) != nil {
+		return raw
+	}
+	var typ string
+	_ = json.Unmarshal(o.Values["type"], &typ)
+	order, ok := fileEntryOrder[typ]
+	if !ok {
+		return raw
+	}
+	if typ == "message" {
+		if v, ok := o.Values["message"]; ok {
+			var m map[string]json.RawMessage
+			_ = json.Unmarshal(v, &m)
+			var role string
+			_ = json.Unmarshal(m["role"], &role)
+			if ord, yes := agentMessageOrder[role]; yes {
+				o.Set("message", reorderJSON(v, ord))
+			}
+		}
+	}
+	return reorderJSON(raw, order)
+}
