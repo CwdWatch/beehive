@@ -152,3 +152,44 @@ func (s *Supervisor) ReserveSubagentCreateName(command DaemonCommand) (*SessionN
 	s.pendingSessionNames[key] = struct{}{}
 	return &SessionNameReservation{supervisor: s, key: key}, nil
 }
+
+// SavedSessionListResult is the authoritative terminal response data for a catalog scan.
+type SavedSessionListResult struct {
+	Sessions   []map[string]any `json:"sessions"`
+	Remaining  int              `json:"remaining"`
+	NextCursor *string          `json:"nextCursor,omitempty"`
+}
+
+// ScanSavedSessions scans a stable saved-session page, emitting item/progress frames as rows
+// are read. A false emit result stops the scan when the client stream has closed.
+func ScanSavedSessions(dir string, cursor *string, limit *int, scopeCWD *string, commandID string, activeSessionID *string, emit func(map[string]any) bool) (SavedSessionListResult, error) {
+	var result SavedSessionListResult
+	page := listSessionsWith(dir, cursor, limit, func(index, total int, info SessionInfo) bool {
+		if scopeCWD != nil && info.Cwd != *scopeCWD {
+			return true
+		}
+		row := SavedSessionRow(info, nil, nil)
+		if emit != nil && !emit(SessionListItemFrame(commandID, row, activeSessionID)) {
+			return false
+		}
+		if emit != nil && !emit(SessionListProgressFrame(commandID, index+1, total, activeSessionID)) {
+			return false
+		}
+		return true
+	})
+	result.Remaining = page.Remaining
+	result.NextCursor = page.NextCursor
+	for _, info := range page.Infos {
+		if scopeCWD == nil || info.Cwd == *scopeCWD {
+			result.Sessions = append(result.Sessions, SavedSessionRow(info, nil, nil))
+		}
+	}
+	if result.Sessions == nil {
+		result.Sessions = []map[string]any{}
+	}
+	if emit != nil && len(page.Infos) > 0 {
+		total := len(page.Infos)
+		_ = emit(SessionListProgressFrame(commandID, total, total, activeSessionID))
+	}
+	return result, nil
+}
