@@ -71,10 +71,12 @@ func usageAttributionRows(entries []SessionEntry, target string) []Usage {
 		if e.Type != "child_usage_attributed" {
 			continue
 		}
-		if e.ID != "" && seen[e.ID] {
-			continue
+		if e.ID != "" {
+			if seen[e.ID] {
+				continue
+			}
+			seen[e.ID] = true
 		}
-		seen[e.ID] = true
 		if usageRawString(e.Fields["targetId"]) == target {
 			var u Usage
 			_ = json.Unmarshal(e.Fields["childUsage"], &u)
@@ -206,9 +208,16 @@ func ComputeOwnUsageByModel(branch, allEntries []SessionEntry, own Usage, initia
 	if unresolved {
 		return nil
 	}
+	seenAttributions := map[string]bool{}
 	for _, e := range allEntries {
 		if e.Type != "child_usage_attributed" {
 			continue
+		}
+		if e.ID != "" {
+			if seenAttributions[e.ID] {
+				continue
+			}
+			seenAttributions[e.ID] = true
 		}
 		target := usageRawString(e.Fields["targetId"])
 		i, ok := assistants[target]
