@@ -43,6 +43,7 @@ type RootIdentityState interface {
 	MarkIdentityPersistPending(bool)
 	RecordIdentityBinding(sessionID, sessionFile string)
 	IdentityPersistPending() bool
+	NoteIdentityPersistFailed()
 	LogIdentity(string)
 }
 
@@ -106,6 +107,18 @@ func RetryIdentityReconciliationUntil(ctx context.Context, shuttingDown, quarant
 
 // FollowRootIdentity updates the durable identity, binding, and retry marker as one follow.
 // The caller holds the descriptor lock while invoking this function.
+// RootRosterLookup resolves the live root row by its active-session address.
+type RootRosterLookup interface {
+	RootRosterSummary(activeSessionID string) (map[string]any, bool)
+}
+
+// SyncRootIdentityFromRoster follows the root row for a worker address. Missing rows
+// keep quarantine active; a root row with no durable session identity is nevertheless live.
+func SyncRootIdentityFromRoster(state RootIdentityState, roster RootRosterLookup, activeSessionID, movedAt string) bool {
+	summary, found := roster.RootRosterSummary(activeSessionID)
+	return FollowRootRosterSummary(state, found, summary, movedAt)
+}
+
 // FollowRootRosterSummary applies the roster's root row. Missing durable identity means
 // the root row is valid but has no file to follow; a missing root row is not reconciled.
 func FollowRootRosterSummary(state RootIdentityState, rootRow bool, summary map[string]any, movedAt string) bool {
@@ -146,6 +159,7 @@ func FollowRootIdentity(state RootIdentityState, sessionID, sessionFile, movedAt
 			state.LogIdentity("identity move persisted neither descriptor nor pending record: " + pendingErr.Error())
 		}
 		state.LogIdentity("identity move persist failed; pending side record carries the move: " + err.Error())
+		state.NoteIdentityPersistFailed()
 	}
 	state.RecordIdentityBinding(sessionID, sessionFile)
 	state.LogIdentity("session identity moved: worker now serves its current session")

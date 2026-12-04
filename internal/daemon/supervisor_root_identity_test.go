@@ -31,6 +31,7 @@ func (f *fakeRootIdentity) WriteIdentityPending(id, file, at string) error {
 func (f *fakeRootIdentity) MarkIdentityPersistPending(v bool)     { f.marked = v }
 func (f *fakeRootIdentity) RecordIdentityBinding(id, file string) { f.binding = id + "|" + file }
 func (f *fakeRootIdentity) IdentityPersistPending() bool          { return f.marked }
+func (f *fakeRootIdentity) NoteIdentityPersistFailed()            {}
 func (f *fakeRootIdentity) LogIdentity(v string)                  { f.logs = append(f.logs, v) }
 
 type identityWriteError struct{}
@@ -70,5 +71,27 @@ func TestFollowRootRosterSummaryDistinguishesRootAndChild(t *testing.T) {
 	}
 	if !FollowRootRosterSummary(f, true, map[string]any{"activeSessionId": "w"}, "t") {
 		t.Fatal("identity-free root row is an accepted live word")
+	}
+}
+
+type rootRosterTest struct {
+	id  string
+	row map[string]any
+}
+
+func (r rootRosterTest) RootRosterSummary(id string) (map[string]any, bool) {
+	return r.row, id == r.id && r.row != nil
+}
+func TestSyncRootIdentityRequiresOwnRosterAddress(t *testing.T) {
+	f := &fakeRootIdentity{id: "old", file: "old.jsonl"}
+	row := map[string]any{"sessionId": "new", "sessionFile": "new.jsonl"}
+	if SyncRootIdentityFromRoster(f, rootRosterTest{id: "child", row: row}, "root", "t") {
+		t.Fatal("child row must not resolve root address")
+	}
+	if !SyncRootIdentityFromRoster(f, rootRosterTest{id: "root", row: row}, "root", "t") {
+		t.Fatal("root row should follow")
+	}
+	if f.id != "new" {
+		t.Fatalf("identity did not move: %s", f.id)
 	}
 }
