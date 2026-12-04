@@ -47,3 +47,39 @@ func TestIncidentAnomalyBurstAndDuration(t *testing.T) {
 		t.Fatal("latest timeout map")
 	}
 }
+
+func TestPortedRustClassifierFixtures(t *testing.T) {
+	path := "/tmp/beehive/worker-abcdef123456-5b1d3aeb91ee.sock"
+	pid := int64(100)
+	socket := path
+	start := IncidentLogEntry{TimeMs: 1000, Level: "info", Component: "coding-agent.daemon", Msg: "Beehive daemon listening on /tmp/worker.sock", SocketPath: &socket, Pid: &pid, Fields: NewOrderedObject()}
+	provider := IncidentLogEntry{TimeMs: 2000, Level: "error", Component: "ai.provider", Msg: "provider stream failure", Pid: &pid, Fields: NewOrderedObject()}
+	provider.Fields.Set("kind", []byte(`"rate_limit"`))
+	provider.Fields.Set("status", []byte(`429`))
+	events := CollectIncidentEvents([]IncidentLogEntry{start, provider}, CollectWorkerPidMap([]IncidentLogEntry{start, provider}))
+	var summary string
+	for _, e := range events {
+		if e.EventClass == "provider" {
+			summary = e.Summary
+		}
+	}
+	if summary != "provider stream failure (rate_limit 429) for worker 5b1d3aeb91ee" {
+		t.Fatal(summary)
+	}
+	cases := []struct {
+		msg, class, summary string
+		severity            IncidentSeverity
+	}{{"Supervisor command attach failed: Error: Timed out waiting for daemon worker response to attach", "timeout", "command attach failed: timed out waiting for worker response", IncidentSeverityError}, {"Supervisor command send_message failed: Error: Session worker is starting", "command-failure", "command send_message failed: session worker is starting", IncidentSeverityWarn}, {"Supervisor command send_message failed: Error: the update is preparing an update for install", "command-failure", "command send_message failed: update restart in preparation", IncidentSeverityInfo}, {"Supervisor command send_message failed: Error: Session worker is recovering", "command-failure", "command send_message failed: session worker is recovering", IncidentSeverityWarn}, {"Supervisor command send_message failed: Error: Unknown active session: aabbccddeeff", "command-failure", "command send_message failed: unknown active session aabbccddeeff", IncidentSeverityWarn}}
+	for _, c := range cases {
+		e := IncidentLogEntry{Level: "warn", Component: "coding-agent.daemon-supervisor", Msg: c.msg, Fields: NewOrderedObject()}
+		got := ClassifyIncidentEntry(e, WorkerPidMap{})
+		if got == nil || got.EventClass != c.class || got.Summary != c.summary || got.Severity != c.severity {
+			t.Fatalf("%s => %#v", c.msg, got)
+		}
+	}
+	e := IncidentLogEntry{Component: "coding-agent.daemon-supervisor", Msg: `Session worker 5b1d3aeb91ee stderr: Passivated idle child sessionId=feedface1234 name="" idleMinutes=5`}
+	got := ClassifyIncidentEntry(e, WorkerPidMap{})
+	if got == nil || got.Summary != "passivated idle child session feedface1234 (idle 5m)" || !reflect.DeepEqual(got.Tokens, []string{"5b1d3aeb91ee", "feedface1234"}) {
+		t.Fatalf("%#v", got)
+	}
+}
