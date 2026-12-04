@@ -523,9 +523,14 @@ func (a *Agent) runConfig(skipPoll bool) AgentLoopConfig {
 	cfg.Transport = a.options.Transport
 	cfg.ToolExecution = *a.options.ToolExecution
 	cfg.ToolProgress = *a.options.ToolProgress
+	initialPoll := skipPoll
 	cfg.GetSteeringMessages = func(context.Context) ([]AgentMessage, error) {
 		a.mu.Lock()
 		defer a.mu.Unlock()
+		if initialPoll {
+			initialPoll = false
+			return []AgentMessage{}, nil
+		}
 		return a.steering.drain(), nil
 	}
 	cfg.GetFollowUpMessages = func(context.Context) ([]AgentMessage, error) {
@@ -533,7 +538,6 @@ func (a *Agent) runConfig(skipPoll bool) AgentLoopConfig {
 		defer a.mu.Unlock()
 		return a.followUp.drain(), nil
 	}
-	_ = skipPoll
 	return cfg
 }
 func (a *Agent) start(ctx context.Context, messages []AgentMessage, skipSteering bool, accepted chan<- struct{}) (*agentRun, error) {
