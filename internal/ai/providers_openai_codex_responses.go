@@ -337,7 +337,8 @@ func runCodexSSE(model Model, input Context, options StreamOptions, reasoning *M
 						message.Content = []shared.AssistantContentBlock{{Type: "text", Text: &shared.TextContent{Text: text}}}
 					}
 				}
-				if status, _ := resp["status"].(string); status == "incomplete" {
+				status, _ := resp["status"].(string)
+				if status == "incomplete" {
 					message.StopReason = shared.StopReasonLength
 				}
 				if status == "failed" {
