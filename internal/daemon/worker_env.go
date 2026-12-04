@@ -20,7 +20,7 @@ var inheritedWorkerEnv = []string{
 	WorkerRoleEnv, WorkerTokenEnv, WorkerInstanceIDEnv, WorkerActiveSessionIDEnv,
 	WorkerCwdEnv, WorkerSupervisorSocketEnv, WorkerSocketEnv, WorkerRecoveryJournalEnv,
 	WorkerScriptEnv, WorkerTelemetryDisabledEnv,
-	"BEEHIVE_INTERNAL_SESSION_LEASE_OWNER_ID", "BEEHIVE_INTERNAL_KERNEL_ORPHAN_PROCESS_JOURNAL",
+	"BEEHIVE_INTERNAL_SESSION_LEASE_OWNER_ID", "BEEHIVE_INTERNAL_ORPHAN_PROCESS_JOURNAL",
 }
 
 // StripInheritedWorkerEnv removes worker identity inherited by nested processes.
