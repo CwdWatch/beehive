@@ -337,7 +337,13 @@ func emitAzureTextDelta(writer *AssistantMessageEventWriter, message shared.Assi
 	writer.Push(shared.AssistantMessageEvent{Type: "text_delta", Raw: raw})
 }
 func emitAzureDone(writer *AssistantMessageEventWriter, message shared.AssistantMessage) {
-	raw, _ := json.Marshal(map[string]any{"type": "done", "reason": "stop", "message": message})
+	reason := "stop"
+	if message.StopReason == shared.StopReasonLength {
+		reason = "length"
+	} else if message.StopReason == shared.StopReasonToolUse {
+		reason = "toolUse"
+	}
+	raw, _ := json.Marshal(map[string]any{"type": "done", "reason": reason, "message": message})
 	writer.Push(shared.AssistantMessageEvent{Type: "done", Raw: raw})
 	writer.End(&message)
 }
