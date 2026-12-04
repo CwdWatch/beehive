@@ -182,3 +182,95 @@ type KernelManagerOptions struct {
 	StderrLogPath           *string
 }
 type AttachmentOversized struct{}
+
+func rawObject(raw json.RawMessage) map[string]json.RawMessage {
+	var o map[string]json.RawMessage
+	_ = json.Unmarshal(raw, &o)
+	return o
+}
+func rawString(o map[string]json.RawMessage, key string) (string, bool) {
+	var v string
+	e := json.Unmarshal(o[key], &v)
+	return v, e == nil
+}
+func ParseDiffDisplay(payload json.RawMessage) (*KernelDiffDisplay, bool) {
+	o := rawObject(payload)
+	path, ok := rawString(o, "path")
+	if !ok {
+		return nil, false
+	}
+	old, ok := rawString(o, "old_str")
+	if !ok {
+		return nil, false
+	}
+	newValue, ok := rawString(o, "new_str")
+	if !ok {
+		return nil, false
+	}
+	d := &KernelDiffDisplay{Path: path, OldStr: old, NewStr: newValue}
+	if raw, ok := o["start_line"]; ok {
+		var n uint64
+		if json.Unmarshal(raw, &n) == nil {
+			d.StartLine = &n
+		}
+	}
+	return d, true
+}
+func ParseAttachmentDisplay(payload json.RawMessage) (*KernelAttachment, *AttachmentOversized) {
+	o := rawObject(payload)
+	mime, ok := rawString(o, "mime_type")
+	if !ok {
+		return nil, nil
+	}
+	data, ok := rawString(o, "data")
+	if !ok {
+		return nil, nil
+	}
+	if len(data) > MaxAttachmentDataChars {
+		return nil, &AttachmentOversized{}
+	}
+	a := &KernelAttachment{MimeType: mime, Data: data}
+	if path, ok := rawString(o, "path"); ok {
+		a.Path = &path
+	}
+	return a, nil
+}
+func ParseSentAgentMessage(payload json.RawMessage) (*KernelSentAgentMessage, bool) {
+	o := rawObject(payload)
+	target := rawObject(o["target"])
+	id, ok := rawString(o, "id")
+	if !ok {
+		return nil, false
+	}
+	message, ok := rawString(o, "message")
+	if !ok {
+		return nil, false
+	}
+	status, ok := rawString(o, "deliveryStatus")
+	if !ok {
+		return nil, false
+	}
+	delivery := SentDeliveryStatus(status)
+	if delivery != SentDelivered && delivery != SentQueued {
+		return nil, false
+	}
+	activeID, ok := rawString(target, "activeSessionId")
+	if !ok {
+		return nil, false
+	}
+	sessionID, ok := rawString(target, "sessionId")
+	if !ok {
+		return nil, false
+	}
+	result := &KernelSentAgentMessage{ID: id, Message: message, DeliveryStatus: delivery, Target: SentAgentMessageTarget{ActiveSessionID: activeID, SessionID: sessionID}}
+	if role, ok := rawString(o, "receiverRole"); ok {
+		r := ReceiverRole(role)
+		if r == ReceiverParent || r == ReceiverSibling || r == ReceiverChild {
+			result.ReceiverRole = &r
+		}
+	}
+	if name, ok := rawString(target, "sessionName"); ok {
+		result.Target.SessionName = &name
+	}
+	return result, true
+}
