@@ -13,7 +13,7 @@ func AtomicWrite(path string, data []byte) error {
 		return e
 	}
 	tmp := fmt.Sprintf("%s.tmp%d", path, os.Getpid())
-	f, e := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0600)
+	f, e := os.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if e != nil {
 		return e
 	}
