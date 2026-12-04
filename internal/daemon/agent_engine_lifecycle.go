@@ -143,8 +143,12 @@ func (e *AgentSessionEngine) EnsureCoreSessionAsync(ctx context.Context, model t
 		}
 		if adopt != nil {
 			if err := adopt(built); err != nil {
+				e.RetireHandles()
 				return nil, err
 			}
+		} else if err := e.AdoptBuiltSession(ctx, built); err != nil {
+			e.RetireHandles()
+			return nil, err
 		}
 		return built, nil
 	})
@@ -277,6 +281,55 @@ func (e *AgentSessionEngine) SupervisorLink() *SupervisorLink { return e.link }
 
 // ChildSessions returns the child registry when this worker is linked to a supervisor.
 func (e *AgentSessionEngine) ChildSessions() *SupervisorChildSessions { return e.children }
+
+// CoreSessionLifecycle exposes the hooks adopted when a core session is rebuilt.
+type CoreSessionLifecycle interface {
+	SetCompactionSummarySink(func(string) bool)
+	SetAutoCompactionEnabled(bool)
+}
+
+// AdoptBuiltSession installs worker-level seams before publishing restored state.
+func (e *AgentSessionEngine) AdoptBuiltSession(ctx context.Context, built any) error {
+	e.AdoptHandles(built)
+	if lifecycle, ok := built.(CoreSessionLifecycle); ok {
+		wiring := e.BuildWiring()
+		lifecycle.SetCompactionSummarySink(wiring.CompactionSummarySink)
+		lifecycle.SetAutoCompactionEnabled(e.autoCompactionEnabled.Load())
+	}
+	e.wiringMu.RLock()
+	usageAdopter, durableAdopter := e.usageAdopter, e.durableSessionAdopter
+	e.wiringMu.RUnlock()
+	if usageAdopter != nil {
+		if err := usageAdopter(built); err != nil {
+			return err
+		}
+	}
+	if durableAdopter != nil {
+		if err := durableAdopter(ctx, built); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// SetAutoCompactionEnabled updates the live setting and current built session.
+func (e *AgentSessionEngine) SetAutoCompactionEnabled(enabled bool) {
+	e.autoCompactionEnabled.Store(enabled)
+	e.buildMu.Lock()
+	session := e.session
+	e.buildMu.Unlock()
+	if lifecycle, ok := session.(CoreSessionLifecycle); ok {
+		lifecycle.SetAutoCompactionEnabled(enabled)
+	}
+}
+
+// SetSessionAdoptionHooks installs usage handoff and durable restore callbacks.
+func (e *AgentSessionEngine) SetSessionAdoptionHooks(usage func(any) error, durable func(context.Context, any) error) {
+	e.wiringMu.Lock()
+	e.usageAdopter = usage
+	e.durableSessionAdopter = durable
+	e.wiringMu.Unlock()
+}
 
 // CoreKernelSession provides session-owned terminal and cleanup operations.
 type CoreKernelSession interface {

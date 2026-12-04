@@ -64,6 +64,9 @@ type AgentSessionEngine struct {
 	sessionFile             *string
 	link                    *SupervisorLink
 	children                *SupervisorChildSessions
+	autoCompactionEnabled   atomic.Bool
+	usageAdopter            func(any) error
+	durableSessionAdopter   func(context.Context, any) error
 	promptContextBoundaryMu sync.Mutex
 	promptContextBoundary   *PromptContextBoundary
 }
@@ -80,6 +83,7 @@ func NewAgentSessionEngine(config AgentEngineConfig) (*AgentSessionEngine, error
 	engine := &AgentSessionEngine{operations: &AgentEngineSessionImpl{}, config: config, lifecycle: NewEngineLifecycle(config.CWD), modelSelection: NewModelSelectionState(selection)}
 	engine.autonomousDriver = core.NewShellAutonomousDriver(config.CWD)
 	engine.autonomousDriverDefault.Store(true)
+	engine.autoCompactionEnabled.Store(true)
 	engine.sessionFile = config.SessionFile
 	socketPath := ""
 	if config.SupervisorLink != nil {
