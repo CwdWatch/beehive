@@ -12,10 +12,10 @@ import (
 
 // MessageWindowScalars summarizes the active branch without retaining another transcript copy.
 type TranscriptPageRows struct {
-	Messages     []json.RawMessage
-	FirstEntryID *string
-	LastEntryID  *string
-	More         bool
+	Messages     []json.RawMessage `json:"messages"`
+	FirstEntryID *string           `json:"firstEntryId,omitempty"`
+	LastEntryID  *string           `json:"lastEntryId,omitempty"`
+	More         bool              `json:"more"`
 }
 type TranscriptPage struct {
 	From   string
@@ -404,10 +404,22 @@ func isoTimestampMS(timestamp string) uint64 {
 
 // TranscriptPage returns a bounded display slice with compactions represented in place.
 func (s *SessionFile) displayRows() []transcriptDisplayRow {
+	branch := s.BranchView()
 	rows := []transcriptDisplayRow{}
-	for _, e := range s.BranchView() {
+	for i, e := range branch {
 		if e.Type == "compaction" {
-			rows = append(rows, transcriptDisplayRow{e.ID, compactionSummary(e, 0)})
+			cut := rawStringValue(e.Fields["firstKeptEntryId"])
+			retained := 0
+			counting := cut == ""
+			for j := 0; j < i; j++ {
+				if !counting && branch[j].ID == cut {
+					counting = true
+				}
+				if counting && entryBearsMessage(branch[j]) {
+					retained++
+				}
+			}
+			rows = append(rows, transcriptDisplayRow{e.ID, compactionSummary(e, retained)})
 			continue
 		}
 		if m, ok := wireMessage(e); ok {
@@ -467,7 +479,7 @@ func (s *SessionFile) TranscriptPage(page TranscriptPage) *TranscriptPageRows {
 			if contextStart < 0 {
 				contextStart = 0
 			}
-			sliceEnd := first + 2*limit
+			sliceEnd := first + 2*limit + 1
 			if sliceEnd > until {
 				sliceEnd = until
 			}
@@ -1137,9 +1149,9 @@ func (s *SessionFile) SessionMessagesWindowed(start int64, limit int, keepRole f
 
 // DurableFirstKeptEntry computes a token-budget cut that never begins at a tool result.
 type DurableSessionCut struct {
-	FirstKeptEntryID string
-	TurnStartEntryID *string
-	IsSplitTurn      bool
+	FirstKeptEntryID string  `json:"firstKeptEntryId"`
+	TurnStartEntryID *string `json:"turnStartEntryId,omitempty"`
+	IsSplitTurn      bool    `json:"isSplitTurn"`
 }
 
 func (s *SessionFile) DurableFirstKeptEntry(keepRecentTokens uint64) DurableSessionCut {
