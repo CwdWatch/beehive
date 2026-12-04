@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"syscall"
 	"time"
 )
 
@@ -67,8 +68,10 @@ func (l *LockDir) Close() error {
 	}
 	return os.Remove(l.path)
 }
-func (l *LockDir) Release() error          { return l.Close() }
-func LockExclusive(file *os.File) error    { return file.Lock() }
-func TryLockExclusive(file *os.File) error { return file.TryLock() }
-func UnlockFile(file *os.File) error       { return file.Unlock() }
-func EnsureLockParent(path string) error   { return os.MkdirAll(filepath.Dir(path), 0700) }
+func (l *LockDir) Release() error       { return l.Close() }
+func LockExclusive(file *os.File) error { return syscall.Flock(int(file.Fd()), syscall.LOCK_EX) }
+func TryLockExclusive(file *os.File) error {
+	return syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+}
+func UnlockFile(file *os.File) error     { return syscall.Flock(int(file.Fd()), syscall.LOCK_UN) }
+func EnsureLockParent(path string) error { return os.MkdirAll(filepath.Dir(path), 0700) }
