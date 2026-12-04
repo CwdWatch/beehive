@@ -11,18 +11,15 @@ import (
 func (s *appState) hostAPI(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Path {
 	case "/api/auth/providers":
-		rows, e := s.host.ProviderRows(r.Context(), AuthMode(r.URL.Query().Get("mode")))
-		if e != nil {
-			http.Error(w, e.Error(), 500)
-			return
-		}
-		if r.URL.Query().Get("mode") == "" {
-			rows, e = s.host.ProviderRows(r.Context(), AuthLogin)
-			if e != nil {
-				http.Error(w, e.Error(), 500)
+		mode := AuthLogin
+		if raw := r.URL.Query().Get("mode"); raw != "" {
+			mode = AuthMode(raw)
+			if mode != AuthLogin && mode != AuthLogout {
+				http.Error(w, "invalid auth mode", 400)
 				return
 			}
 		}
+		rows := s.host.ProviderRows(r.Context(), mode)
 		writeJSON(w, map[string]any{"providers": rows})
 	case "/api/harness":
 		if r.Method == http.MethodGet {
