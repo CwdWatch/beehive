@@ -215,7 +215,7 @@ func (n *sessionNavigation) runReplacement(target *preparedReplacement, hooks se
 		hooks.ReplacementFailed()
 		return fmt.Errorf("restore replacement model: %w", err)
 	}
-	if err := hooks.RebuildSessionContext(target.File.Branch()); err != nil {
+	if err := hooks.RebuildSessionContext(runtimeEntries(target.File.Branch())); err != nil {
 		hooks.ReplacementFailed()
 		return fmt.Errorf("rebuild replacement context: %w", err)
 	}

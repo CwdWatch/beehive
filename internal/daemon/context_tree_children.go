@@ -136,9 +136,10 @@ func loadContextTreeChildWithPath(artifactsRoot, childDir string, registry *Mode
 		return "", nil
 	}
 	branch := store.Branch()
-	allEntries := store.Entries
-	own, total := ComputeOwnAndTotalUsage(branch, allEntries)
-	byModel := ComputeOwnUsageByModel(branch, allEntries, own, store.WindowBoundaryModel())
+	allEntries := runtimeEntries(store.Entries)
+	usageBranch := runtimeEntries(branch)
+	own, total := ComputeOwnAndTotalUsage(usageBranch, allEntries)
+	byModel := ComputeOwnUsageByModel(usageBranch, allEntries, own, store.WindowBoundaryModel())
 	label := ""
 	for _, entry := range branch {
 		if value, ok := branchUserLabel(entry); ok && value != "" {
@@ -230,7 +231,7 @@ func newestSessionFiles(dir string) []string {
 	}
 	return out
 }
-func branchUserLabel(entry SessionEntry) (string, bool) {
+func branchUserLabel(entry SessionStoreEntry) (string, bool) {
 	var message map[string]any
 	if json.Unmarshal(entry.Fields["message"], &message) != nil || message["role"] != "user" {
 		return "", false
@@ -262,7 +263,7 @@ func compactLabel(text string) string {
 	}
 	return strings.TrimRight(string(chars[:labelMaxChars-len(ellipsis)]), " \t\n\r") + ellipsis
 }
-func statusFromBranch(branch []SessionEntry) string {
+func statusFromBranch(branch []SessionStoreEntry) string {
 	for i := len(branch) - 1; i >= 0; i-- {
 		var message map[string]any
 		if json.Unmarshal(branch[i].Fields["message"], &message) != nil || message["role"] != "assistant" {
@@ -279,7 +280,7 @@ func statusFromBranch(branch []SessionEntry) string {
 	}
 	return "done"
 }
-func branchModel(branch []SessionEntry) (string, string, bool) {
+func branchModel(branch []SessionStoreEntry) (string, string, bool) {
 	for i := len(branch) - 1; i >= 0; i-- {
 		e := branch[i]
 		if e.Type != "model_change" {
