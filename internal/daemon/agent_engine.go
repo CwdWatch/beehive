@@ -84,6 +84,11 @@ type AgentSessionEngine struct {
 	autonomousContinuation  *AutonomousContinuationGate
 	goalQueuePurge          func()
 	goalStateSnapshot       func() any
+	rebuildSessionContext   func([]types.FileEntry, core.GoalBranchReload) error
+	goalUpdateAfterRebuild  func() any
+	pendingBranch           []types.FileEntry
+	hasPendingBranch        bool
+	reloadedGoalUpdate      any
 	ownSummary              map[string]any
 	goalControl             func(context.Context, GoalControlRequest) (GoalControlOutcome, error)
 	goalContinuationMint    func(context.Context) (*GoalContinuation, error)

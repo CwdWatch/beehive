@@ -402,6 +402,69 @@ func (e *AgentSessionEngine) OnTurnDone() {
 	}
 }
 
+// SetSessionRebuildHooks installs the live branch rebuild and goal announcement callbacks.
+func (e *AgentSessionEngine) SetSessionRebuildHooks(rebuild func([]types.FileEntry, core.GoalBranchReload) error, goalUpdate func() any) {
+	e.wiringMu.Lock()
+	e.rebuildSessionContext = rebuild
+	e.goalUpdateAfterRebuild = goalUpdate
+	e.wiringMu.Unlock()
+}
+
+// RebuildSessionContext adopts a moved branch or parks it for the next lazy build.
+func (e *AgentSessionEngine) RebuildSessionContext(entries []types.FileEntry, reload core.GoalBranchReload) error {
+	e.buildMu.Lock()
+	built := e.session != nil
+	e.buildMu.Unlock()
+	if !built {
+		copyEntries := append([]types.FileEntry(nil), entries...)
+		e.wiringMu.Lock()
+		e.pendingBranch = copyEntries
+		e.hasPendingBranch = true
+		e.wiringMu.Unlock()
+		return nil
+	}
+	e.wiringMu.RLock()
+	rebuild := e.rebuildSessionContext
+	update := e.goalUpdateAfterRebuild
+	e.wiringMu.RUnlock()
+	if rebuild == nil {
+		return errors.New("session branch rebuild is unavailable")
+	}
+	if err := rebuild(entries, reload); err != nil {
+		return err
+	}
+	var announcement any
+	if update != nil {
+		announcement = update()
+	}
+	e.wiringMu.Lock()
+	e.reloadedGoalUpdate = announcement
+	e.wiringMu.Unlock()
+	return nil
+}
+
+// TakePendingBranch transfers a branch parked before the first session build.
+func (e *AgentSessionEngine) TakePendingBranch() ([]types.FileEntry, bool) {
+	e.wiringMu.Lock()
+	defer e.wiringMu.Unlock()
+	if !e.hasPendingBranch {
+		return nil, false
+	}
+	entries := e.pendingBranch
+	e.pendingBranch = nil
+	e.hasPendingBranch = false
+	return entries, true
+}
+
+// GoalUpdateAfterRebuild takes the already-published announcement exactly once.
+func (e *AgentSessionEngine) GoalUpdateAfterRebuild() any {
+	e.wiringMu.Lock()
+	defer e.wiringMu.Unlock()
+	value := e.reloadedGoalUpdate
+	e.reloadedGoalUpdate = nil
+	return value
+}
+
 // ConfigureAutonomousRuntime replaces worker autonomous state from create options.
 func (e *AgentSessionEngine) ConfigureAutonomousRuntime(config *core.AgentAutonomousConfig, defaults *core.AgentAutonomousConfig) {
 	e.autonomousStateMu.Lock()
