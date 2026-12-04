@@ -8,9 +8,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"time"
 	"unicode/utf8"
+
+	core "github.com/csmoke66/beehive/internal/core"
 )
 
 const RecoveryJournalSuffix = ".recovery.jsonl"
@@ -221,30 +224,84 @@ type WorkerRecoveryJournal struct {
 	path           string
 	latest         map[string]WorkerRecoveryRecord
 	queueSnapshots map[string]WorkerQueueSnapshotRecord
+	writeOwner     *JournalWriteOwner
 }
 
 func OpenWorkerRecoveryJournal(path string) (*WorkerRecoveryJournal, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return nil, err
 	}
+	owner, err := openJournalWriteOwner(path)
+	if err != nil {
+		return nil, err
+	}
 	latest, err := parseWorkerRecords(path)
 	if err != nil {
+		_ = owner.Close()
 		return nil, err
 	}
 	queueSnapshots, err := readQueueSnapshots(path)
 	if err != nil {
+		_ = owner.Close()
 		return nil, err
 	}
-	journal := &WorkerRecoveryJournal{path: path, latest: latest, queueSnapshots: queueSnapshots}
+	journal := &WorkerRecoveryJournal{path: path, latest: latest, queueSnapshots: queueSnapshots, writeOwner: owner}
 	if torn, e := tailIsTorn(path); e != nil {
+		_ = journal.Close()
 		return nil, e
 	} else if torn {
 		if err = journal.compact(); err != nil {
+			_ = journal.Close()
 			return nil, err
 		}
 	}
+	runtime.SetFinalizer(journal, (*WorkerRecoveryJournal).Close)
 	return journal, nil
 }
+
+// JournalWriteOwner holds the stable sidecar lock for the lifetime of a writer.
+type JournalWriteOwner struct{ file *os.File }
+
+func openJournalWriteOwner(path string) (*JournalWriteOwner, error) {
+	lockPath := path + ".writer-lock"
+	if err := os.MkdirAll(filepath.Dir(lockPath), 0700); err != nil {
+		return nil, err
+	}
+	file, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return nil, fmt.Errorf("open journal ownership %s: %w", path, err)
+	}
+	if err = core.TryLockExclusive(file); err != nil {
+		_ = file.Close()
+		return nil, fmt.Errorf("acquire journal ownership %s: %w", path, err)
+	}
+	return &JournalWriteOwner{file: file}, nil
+}
+func (o *JournalWriteOwner) Close() error {
+	if o == nil || o.file == nil {
+		return nil
+	}
+	unlockErr := core.UnlockFile(o.file)
+	closeErr := o.file.Close()
+	o.file = nil
+	if unlockErr != nil {
+		return unlockErr
+	}
+	return closeErr
+}
+func (j *WorkerRecoveryJournal) Close() error {
+	if j == nil {
+		return nil
+	}
+	runtime.SetFinalizer(j, nil)
+	if j.writeOwner == nil {
+		return nil
+	}
+	err := j.writeOwner.Close()
+	j.writeOwner = nil
+	return err
+}
+
 func (j *WorkerRecoveryJournal) GetLatest() []WorkerRecoveryRecord {
 	ids := make([]string, 0, len(j.latest))
 	for id := range j.latest {
