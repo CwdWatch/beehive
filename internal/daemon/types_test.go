@@ -11,3 +11,13 @@ func TestMessageTextJoinsTextBlocks(t *testing.T) {
 		t.Fatalf("MessageText()=%q", got)
 	}
 }
+
+func TestSessionActionOmitsEmptyProvenance(t *testing.T) {
+	data, err := json.Marshal(SessionActionSnapshot{Steering: []string{}, FollowUps: []string{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != `{"queuedCount":0,"steering":[],"followUps":[]}` {
+		t.Fatalf("snapshot JSON: %s", data)
+	}
+}
