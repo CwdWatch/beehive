@@ -35,3 +35,21 @@ func TestSessionHeaderBoundedRejectsOverlongFirstLine(t *testing.T) {
 		t.Fatal("accepted overlong header")
 	}
 }
+
+func TestReadSessionInfoScansMessagesAndSessionMetadata(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "info.jsonl")
+	data := "{\"type\":\"session\",\"id\":\"id1\",\"timestamp\":\"2026-01-01T00:00:00.000Z\",\"cwd\":\"/work\"}\n" +
+		"{\"type\":\"session_info\",\"name\":\" title \"}\n" +
+		"{\"type\":\"message\",\"id\":\"m1\",\"timestamp\":\"t\",\"message\":{\"role\":\"user\",\"content\":\"hello\"}}\n" +
+		"{\"type\":\"message\",\"id\":\"m2\",\"timestamp\":\"t\",\"message\":{\"role\":\"assistant\",\"provider\":\"openai\",\"model\":\"gpt-x\",\"timestamp\":1767225600000,\"content\":\"hi\"}}\n"
+	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	info, ok := ReadSessionInfo(path)
+	if !ok {
+		t.Fatal("session info unavailable")
+	}
+	if info.MessageCount != 2 || info.FirstMessage != "hello" || info.Cwd != "/work" || info.Model == nil || (*info.Model)[1] != "gpt-x" {
+		t.Fatalf("unexpected session info: %#v", info)
+	}
+}

@@ -54,9 +54,15 @@ func ReadSessionInfo(path string) (SessionInfo, bool) {
 			State     struct {
 				Status string `json:"status"`
 			} `json:"state"`
-			Message struct {
-				Role    string          `json:"role"`
-				Content json.RawMessage `json:"content"`
+			Provider      string `json:"provider"`
+			ModelID       string `json:"modelId"`
+			ThinkingLevel string `json:"thinkingLevel"`
+			Message       struct {
+				Role      string          `json:"role"`
+				Provider  string          `json:"provider"`
+				Model     string          `json:"model"`
+				Timestamp json.RawMessage `json:"timestamp"`
+				Content   json.RawMessage `json:"content"`
 			} `json:"message"`
 		}
 		if json.Unmarshal(scan.Bytes(), &row) != nil {
@@ -76,12 +82,29 @@ func ReadSessionInfo(path string) (SessionInfo, bool) {
 				v := row.State.Status
 				result.State = &v
 			}
+		case "model_change":
+			if row.Provider != "" && row.ModelID != "" {
+				v := [2]string{row.Provider, row.ModelID}
+				result.Model = &v
+			}
+		case "thinking_level_change":
+			if v := strings.TrimSpace(row.ThinkingLevel); v != "" {
+				result.ThinkingLevel = &v
+			}
 		case "message":
-			if row.Message.Role == "user" {
-				result.MessageCount++
-				if result.FirstMessage == "" {
-					result.FirstMessage = rawMessageText(row.Message.Content)
+			result.MessageCount++
+			if row.Message.Role == "assistant" && row.Message.Provider != "" && row.Message.Model != "" {
+				v := [2]string{row.Message.Provider, row.Message.Model}
+				result.Model = &v
+			}
+			if row.Message.Role == "user" || row.Message.Role == "assistant" {
+				var millis uint64
+				if json.Unmarshal(row.Message.Timestamp, &millis) == nil && millis > 0 {
+					result.Modified = time.UnixMilli(int64(millis)).UTC().Format("2006-01-02T15:04:05.000Z")
 				}
+			}
+			if row.Message.Role == "user" && result.FirstMessage == "" {
+				result.FirstMessage = rawMessageText(row.Message.Content)
 			}
 		}
 	}
@@ -90,6 +113,9 @@ func ReadSessionInfo(path string) (SessionInfo, bool) {
 	}
 	if result.Modified == "" {
 		result.Modified = result.Created
+	}
+	if result.FirstMessage == "" {
+		result.FirstMessage = "(no messages)"
 	}
 	return result, true
 }
