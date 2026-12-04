@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+
+	"github.com/csmoke66/beehive/internal/core"
 )
 
 const openAICodexProviderID = "openai-codex"
@@ -26,6 +28,26 @@ type CodexCredentialStore interface {
 	SetOAuth(provider string, credentials CodexCredentials) error
 }
 type ProviderAuthResult struct{ Kind, Message string }
+
+type FileCodexCredentialStore struct{ storage *core.AuthStorage }
+
+func NewFileCodexCredentialStore(agentDir string) *FileCodexCredentialStore {
+	return &FileCodexCredentialStore{storage: core.NewFileAuthStorage(agentDir, core.NoOAuth{})}
+}
+func (s *FileCodexCredentialStore) SetOAuth(provider string, c CodexCredentials) error {
+	refresh := c.Refresh
+	account := c.AccountID
+	s.storage.Set(provider, core.AuthCredential{Type: "oauth", Access: c.Access, Refresh: &refresh, Expires: func() int64 {
+		if c.Expires == nil {
+			return 0
+		}
+		return *c.Expires
+	}(), AccountID: &account})
+	if errs := s.storage.DrainErrors(); len(errs) > 0 {
+		return fmt.Errorf("%s", errs[0])
+	}
+	return nil
+}
 
 func RunCodexSubscriptionLogin(ctx context.Context, agentDir, providerName string, oauth CodexOAuth, ui CodexLoginUI, store CodexCredentialStore) ProviderAuthResult {
 	creds, err := oauth.Login(ctx, ui, "beehive")
