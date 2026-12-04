@@ -223,6 +223,7 @@ func runAzureResponses(model Model, input Context, options StreamOptions, reason
 	scan.Buffer(make([]byte, 4096), 2*1024*1024)
 	var data strings.Builder
 	message := InitialAssistantMessage(APIAzureOpenAIResponses, model.Provider, model.ID)
+	var accumulated strings.Builder
 	for scan.Scan() {
 		line := scan.Text()
 		if strings.HasPrefix(line, "data:") {
@@ -248,7 +249,7 @@ func runAzureResponses(model Model, input Context, options StreamOptions, reason
 		if kind == "response.output_text.delta" {
 			delta, _ := event["delta"].(string)
 			if delta != "" {
-				var accumulated strings.Builder
+				accumulated.Reset()
 				if len(message.Content) > 0 && message.Content[0].Text != nil {
 					accumulated.WriteString(message.Content[0].Text.Text)
 				}
@@ -275,7 +276,8 @@ func runAzureResponses(model Model, input Context, options StreamOptions, reason
 						message.Content = []shared.AssistantContentBlock{{Type: "text", Text: &shared.TextContent{Text: text}}}
 					}
 				}
-				if status, _ := resp["status"].(string); status == "incomplete" {
+				status, _ := resp["status"].(string)
+				if status == "incomplete" {
 					message.StopReason = shared.StopReasonLength
 				}
 				if status == "failed" {
