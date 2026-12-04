@@ -255,7 +255,7 @@ func OpenWorkerRecoveryJournal(path string) (*WorkerRecoveryJournal, error) {
 			return nil, err
 		}
 	}
-	runtime.SetFinalizer(journal, (*WorkerRecoveryJournal).Close)
+	runtime.SetFinalizer(journal, func(j *WorkerRecoveryJournal) { _ = j.Close() })
 	return journal, nil
 }
 
