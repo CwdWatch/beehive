@@ -99,3 +99,34 @@ const SideQuestionStatusRunning = "running"
 const SideQuestionStatusComplete = "complete"
 const SideQuestionStatusCancelled = "cancelled"
 const SideQuestionStatusError = "error"
+
+// RlmSessionIdentity carries recursion and durable child provenance into a worker.
+type RlmSessionIdentity struct {
+	RLMDepth      uint32               `json:"rlmDepth"`
+	RLMMaxDepth   *uint32              `json:"rlmMaxDepth,omitempty"`
+	CWD           *string              `json:"cwd,omitempty"`
+	SessionID     *string              `json:"sessionId,omitempty"`
+	SessionFile   *string              `json:"sessionFile,omitempty"`
+	Thinking      *string              `json:"thinking,omitempty"`
+	ChildScript   *string              `json:"childScript,omitempty"`
+	SemanticSpawn *SemanticSpawnOrigin `json:"semanticSpawn,omitempty"`
+	FactoryChild  bool                 `json:"factoryChild,omitempty"`
+}
+type SemanticSpawnOrigin struct {
+	ParentSessionID    *string `json:"parentSessionId,omitempty"`
+	SpawnedByRequestID *string `json:"spawnedByRequestId,omitempty"`
+}
+
+// EmptyResourceSnapshot returns the same empty category structure as a built session.
+func EmptyResourceSnapshot() map[string]any {
+	return map[string]any{"contextFiles": []any{}, "skills": []any{}, "prompts": []any{}, "diagnostics": map[string]any{"skills": []any{}, "prompts": []any{}}}
+}
+
+// SideQuestionEventValue serializes a status update and omits absent errors.
+func SideQuestionEventValue(request SideQuestionRequest, answer, status string, errorMessage *string) map[string]any {
+	e := map[string]any{"id": request.ID, "question": request.Question, "answer": answer, "status": status}
+	if errorMessage != nil {
+		e["errorMessage"] = *errorMessage
+	}
+	return e
+}
