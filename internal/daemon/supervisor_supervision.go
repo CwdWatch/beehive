@@ -43,3 +43,17 @@ func RestartBackoffMS(failures uint32, override string) uint64 {
 	}
 	return delay
 }
+
+// SupervisionFailure captures the crash-loop bookkeeping performed after an
+// observed worker exit. GiveUp is true once the consecutive failure cap is crossed.
+type SupervisionFailure struct {
+	Consecutive uint32
+	BackoffMS   uint64
+	GiveUp      bool
+}
+
+// RecordWorkerFailure advances the restart state for one observed crash.
+func RecordWorkerFailure(current uint32, spawnedAtMS, nowMS uint64, override string) SupervisionFailure {
+	next := NextFailureCount(current, spawnedAtMS, nowMS)
+	return SupervisionFailure{Consecutive: next, BackoffMS: RestartBackoffMS(next, override), GiveUp: next > MaxConsecutiveFailures}
+}
