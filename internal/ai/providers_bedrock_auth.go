@@ -1,6 +1,9 @@
 package ai
 
-import "strings"
+import (
+	"path/filepath"
+	"strings"
+)
 
 // AwsCredentials are static AWS credentials from the standard environment or shared file.
 type AwsCredentials struct {
@@ -46,4 +49,23 @@ func parseINICredentials(text, section string) *AwsCredentials {
 		return nil
 	}
 	return &AwsCredentials{*access, *secret, token}
+}
+
+// AwsFilePaths identifies the two standard AWS profile files.
+type AwsFilePaths struct {
+	Credentials string
+	Config      string
+}
+
+func awsFilePaths(lookup func(string) (string, bool), home string) AwsFilePaths {
+	path := func(variable, defaultRel string) string {
+		if value, ok := lookup(variable); ok {
+			return value
+		}
+		if home == "" {
+			return ""
+		}
+		return filepath.Join(home, defaultRel)
+	}
+	return AwsFilePaths{Credentials: path("AWS_SHARED_CREDENTIALS_FILE", ".aws/credentials"), Config: path("AWS_CONFIG_FILE", ".aws/config")}
 }

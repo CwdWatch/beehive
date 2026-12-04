@@ -8,3 +8,15 @@ func TestParseINICredentials(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 }
+
+func TestAwsFilePathsOverridesNeedNoHome(t *testing.T) {
+	p := awsFilePaths(func(k string) (string, bool) {
+		if k == "AWS_CONFIG_FILE" {
+			return "/config", true
+		}
+		return "", false
+	}, "")
+	if p.Config != "/config" || p.Credentials != "" {
+		t.Fatalf("%+v", p)
+	}
+}
