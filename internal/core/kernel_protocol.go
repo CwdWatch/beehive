@@ -61,11 +61,15 @@ func (r Request) MarshalJSON() ([]byte, error) {
 			MaxVariableBytes uint64 `json:"max_variable_bytes"`
 		}{r.Type, r.Path, r.MaxBytes, r.MaxVariableBytes})
 	case "mcp_status":
+		servers := r.Servers
+		if servers == nil {
+			servers = []string{}
+		}
 		return json.Marshal(struct {
 			Type      string   `json:"type"`
 			Servers   []string `json:"servers"`
 			TimeoutMS uint64   `json:"timeout_ms"`
-		}{r.Type, r.Servers, r.TimeoutMS})
+		}{r.Type, servers, r.TimeoutMS})
 	default:
 		return nil, fmt.Errorf("unknown kernel request type: %s", r.Type)
 	}
