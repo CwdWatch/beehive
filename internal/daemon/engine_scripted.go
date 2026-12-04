@@ -46,7 +46,10 @@ func (e *ScriptedEngine) RunPrompt(ctx context.Context, request PromptRequest, e
 		Error   string `json:"error"`
 	}
 	if len(response) > 0 {
-		if err := json.Unmarshal(response, &item); err != nil {
+		var direct string
+		if json.Unmarshal(response, &direct) == nil {
+			item.Text = direct
+		} else if err := json.Unmarshal(response, &item); err != nil {
 			return fmt.Errorf("decode scripted response: %w", err)
 		}
 		if item.DelayMS > 60_000 {
