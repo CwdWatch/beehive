@@ -370,11 +370,6 @@ func codexUsageFromMap(usage map[string]any) shared.Usage {
 			u.CacheRead = uint64(n)
 		}
 	}
-	if details, ok := usage["output_tokens_details"].(map[string]any); ok {
-		if n, ok := details["reasoning_tokens"].(float64); ok && n > 0 {
-			u.Output += uint64(n)
-		}
-	}
 	u.TotalTokens = u.Input + u.Output + u.CacheRead + u.CacheWrite
 	return u
 }
