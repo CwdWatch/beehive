@@ -1,7 +1,9 @@
 package core
 
 import (
+	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -112,16 +114,43 @@ func SearchPluginViews(v []McpPluginView, q string) []McpPluginView {
 	}
 	out := []McpPluginView{}
 	for _, x := range v {
-		if strings.Contains(strings.ToLower(x.Label+" "+x.ServiceID+" "+strings.Join(x.Aliases, " ")), q) {
-			out = append(out, x)
+		fields := []string{x.ServiceID, x.Label, strings.Join(x.Aliases, " ")}
+		for _, f := range []*string{x.Description, x.Category, x.Publisher, x.DocsURL} {
+			if f != nil {
+				fields = append(fields, *f)
+			}
+		}
+		fields = append(fields, x.ConnectionIDs...)
+		for _, f := range fields {
+			if strings.Contains(strings.ToLower(f), q) {
+				out = append(out, x)
+				break
+			}
 		}
 	}
 	return out
 }
-func DecodePluginCursor(c *string) (int, error) { return 0, nil }
+func DecodePluginCursor(c *string) (int, error) {
+	if c == nil || *c == "" {
+		return 0, nil
+	}
+	for _, r := range *c {
+		if r < '0' || r > '9' {
+			return 0, fmt.Errorf("mcp.list_plugins received an invalid cursor")
+		}
+	}
+	i, err := strconv.Atoi(*c)
+	if err != nil {
+		return 0, fmt.Errorf("mcp.list_plugins received an invalid cursor")
+	}
+	return i, nil
+}
 func PagePluginViews(v []McpPluginView, cursor int, limit int) []McpPluginView {
 	if cursor < 0 {
 		cursor = 0
+	}
+	if limit <= 0 {
+		return []McpPluginView{}
 	}
 	if cursor >= len(v) {
 		return []McpPluginView{}
