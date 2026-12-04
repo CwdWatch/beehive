@@ -1,7 +1,6 @@
 package ai
 
 import (
-	"encoding/base64"
 	"encoding/json"
 	"strings"
 )
@@ -101,8 +100,12 @@ func isValidGoogleThoughtSignature(s *string) bool {
 	if s == nil || *s == "" || len(*s)%4 != 0 {
 		return false
 	}
-	_, err := base64.StdEncoding.DecodeString(*s)
-	return err == nil
+	for _, b := range []byte(*s) {
+		if !(b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b == '+' || b == '/' || b == '=') {
+			return false
+		}
+	}
+	return true
 }
 func resolveGoogleThoughtSignature(same bool, s *string) *string {
 	if same && isValidGoogleThoughtSignature(s) {
