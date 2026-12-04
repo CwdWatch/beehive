@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -179,4 +180,51 @@ func SigV4HeadersAt(p SigV4Params, c AwsCredentials, unixSeconds int64) (string,
 
 func SigV4Headers(p SigV4Params, c AwsCredentials) (string, string, *string) {
 	return SigV4HeadersAt(p, c, time.Now().Unix())
+}
+
+func GetConfiguredBedrockRegion(region *string) *string {
+	if region != nil {
+		return region
+	}
+	for _, name := range []string{"AWS_REGION", "AWS_DEFAULT_REGION"} {
+		if v := os.Getenv(name); v != "" {
+			return &v
+		}
+	}
+	return nil
+}
+func HasConfiguredBedrockProfile() bool { return os.Getenv("AWS_PROFILE") != "" }
+func GetStandardBedrockEndpointRegion(baseURL string) *string {
+	u, err := url.Parse(baseURL)
+	if err != nil {
+		return nil
+	}
+	host := strings.ToLower(u.Hostname())
+	rest := strings.TrimPrefix(host, "bedrock-runtime-fips")
+	if rest == host {
+		rest = strings.TrimPrefix(host, "bedrock-runtime")
+	}
+	if rest == host || !strings.HasPrefix(rest, ".") {
+		return nil
+	}
+	rest = strings.TrimPrefix(rest, ".")
+	for _, suffix := range []string{".amazonaws.com", ".amazonaws.com.cn"} {
+		if strings.HasSuffix(rest, suffix) {
+			rest = strings.TrimSuffix(rest, suffix)
+			break
+		}
+	}
+	if rest == "" || strings.Contains(rest, ".") {
+		return nil
+	}
+	for _, r := range rest {
+		if !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-') {
+			return nil
+		}
+	}
+	return &rest
+}
+func ShouldUseExplicitBedrockEndpoint(baseURL string, configuredRegion *string, hasProfile bool) bool {
+	r := GetStandardBedrockEndpointRegion(baseURL)
+	return r == nil || configuredRegion == nil && !hasProfile
 }

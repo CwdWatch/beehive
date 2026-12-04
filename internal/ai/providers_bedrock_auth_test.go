@@ -38,3 +38,16 @@ func TestBedrockSigV4MatchesReference(t *testing.T) {
 		t.Fatalf("%s %s", date, auth)
 	}
 }
+
+func TestStandardBedrockEndpointRegionAndSelection(t *testing.T) {
+	if got := GetStandardBedrockEndpointRegion("https://bedrock-runtime-fips.us-gov-west-1.amazonaws.com"); got == nil || *got != "us-gov-west-1" {
+		t.Fatalf("%v", got)
+	}
+	if ShouldUseExplicitBedrockEndpoint("https://bedrock-runtime.us-west-2.amazonaws.com", nil, false) != true {
+		t.Fatal("endpoint region should supply missing region")
+	}
+	r := "us-east-1"
+	if ShouldUseExplicitBedrockEndpoint("https://bedrock-runtime.us-west-2.amazonaws.com", &r, false) {
+		t.Fatal("configured region selects standard endpoint")
+	}
+}
