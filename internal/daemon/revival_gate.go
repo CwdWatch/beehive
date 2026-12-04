@@ -46,3 +46,33 @@ func RevivalEvidenceFresh(recorded time.Time, now time.Time) bool {
 	age := now.Sub(recorded).Milliseconds()
 	return age <= int64(RevivalBusyEvidenceMaxAgeMS)
 }
+
+// RevivalInput is the boot-time evidence used to decide if a worker descriptor can be relaunched.
+type RevivalInput struct {
+	Lifecycle       string
+	SessionArchived bool
+	LiveLeasePID    uint32
+	BusyRecordedAt  *time.Time
+	Now             time.Time
+}
+
+// CheckRevival applies the durable vetoes in order; missing/stale busy evidence is not proof of interrupted work.
+func CheckRevival(in RevivalInput) *RevivalVeto {
+	if in.Lifecycle == "failed" {
+		return &RevivalVeto{Kind: RevivalGaveUp}
+	}
+	if in.SessionArchived {
+		return &RevivalVeto{Kind: RevivalSessionArchived}
+	}
+	if in.LiveLeasePID != 0 {
+		return &RevivalVeto{Kind: RevivalLiveLeaseHeld, PID: in.LiveLeasePID}
+	}
+	if in.BusyRecordedAt == nil || !RevivalEvidenceFresh(*in.BusyRecordedAt, in.Now) {
+		recorded := "unknown"
+		if in.BusyRecordedAt != nil {
+			recorded = in.BusyRecordedAt.UTC().Format(time.RFC3339Nano)
+		}
+		return &RevivalVeto{Kind: RevivalStaleBusyEvidence, RecordedAt: recorded}
+	}
+	return nil
+}
