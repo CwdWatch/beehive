@@ -278,3 +278,127 @@ func sameString(a, b *string) bool {
 	}
 	return *a == *b
 }
+
+const queueSnapshotRecordType = "worker_queue_snapshot"
+const queueSnapshotVersion = 2
+
+type WorkerQueueItemRecord struct {
+	Message       string            `json:"message"`
+	Priority      json.RawMessage   `json:"priority,omitempty"`
+	Preview       *string           `json:"preview,omitempty"`
+	CustomMessage json.RawMessage   `json:"customMessage,omitempty"`
+	QueueKey      *string           `json:"queueKey,omitempty"`
+	QueueVisible  bool              `json:"queueVisible"`
+	Policy        string            `json:"policy"`
+	ForcedBatch   bool              `json:"forcedBatch"`
+	Images        []json.RawMessage `json:"images"`
+}
+
+type WorkerQueueSnapshotRecord struct {
+	Version         uint32                  `json:"version"`
+	Type            string                  `json:"type"`
+	ActiveSessionID string                  `json:"active_session_id"`
+	Steering        []WorkerQueueItemRecord `json:"steering"`
+	FollowUp        []WorkerQueueItemRecord `json:"follow_up"`
+	Suspended       bool                    `json:"suspended"`
+	RecordedAt      string                  `json:"recorded_at"`
+}
+
+func queuePolicyDefault() string { return "queued" }
+
+func parseSnapshotLane(raw json.RawMessage) []WorkerQueueItemRecord {
+	var entries []json.RawMessage
+	if json.Unmarshal(raw, &entries) != nil {
+		return nil
+	}
+	out := make([]WorkerQueueItemRecord, 0, len(entries))
+	for _, entry := range entries {
+		var message string
+		if json.Unmarshal(entry, &message) == nil {
+			out = append(out, WorkerQueueItemRecord{Message: message, QueueVisible: true, Policy: queuePolicyDefault(), Images: []json.RawMessage{}})
+			continue
+		}
+		var item WorkerQueueItemRecord
+		if json.Unmarshal(entry, &item) == nil && len(entry) > 0 && entry[0] == '{' {
+			if item.Policy == "" {
+				item.Policy = queuePolicyDefault()
+			}
+			if item.Images == nil {
+				item.Images = []json.RawMessage{}
+			}
+			out = append(out, item)
+		}
+	}
+	return out
+}
+
+func readQueueSnapshots(path string) (map[string]WorkerQueueSnapshotRecord, error) {
+	data, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return map[string]WorkerQueueSnapshotRecord{}, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read journal %s: %w", path, err)
+	}
+	lines, err := decodeJournalLines(data)
+	if err != nil {
+		return nil, err
+	}
+	latest := make(map[string]WorkerQueueSnapshotRecord)
+	for _, line := range lines {
+		var raw map[string]json.RawMessage
+		if json.Unmarshal(line, &raw) != nil {
+			continue
+		}
+		var kind string
+		_ = json.Unmarshal(raw["type"], &kind)
+		if kind != queueSnapshotRecordType {
+			continue
+		}
+		var version uint32
+		_ = json.Unmarshal(raw["version"], &version)
+		if version != 1 && version != queueSnapshotVersion {
+			continue
+		}
+		var id string
+		_ = json.Unmarshal(raw["active_session_id"], &id)
+		if id == "" {
+			continue
+		}
+		var suspended bool
+		_ = json.Unmarshal(raw["suspended"], &suspended)
+		var at string
+		_ = json.Unmarshal(raw["recorded_at"], &at)
+		latest[id] = WorkerQueueSnapshotRecord{Version: queueSnapshotVersion, Type: queueSnapshotRecordType, ActiveSessionID: id, Steering: parseSnapshotLane(raw["steering"]), FollowUp: parseSnapshotLane(raw["follow_up"]), Suspended: suspended, RecordedAt: at}
+	}
+	return latest, nil
+}
+
+func (j *WorkerRecoveryJournal) ReadQueueSnapshots() (map[string]WorkerQueueSnapshotRecord, error) {
+	return readQueueSnapshots(j.path)
+}
+func (j *WorkerRecoveryJournal) RecordQueueSnapshot(activeSessionID string, steering, followUp []WorkerQueueItemRecord, suspended bool) error {
+	record := WorkerQueueSnapshotRecord{Version: queueSnapshotVersion, Type: queueSnapshotRecordType, ActiveSessionID: activeSessionID, Steering: steering, FollowUp: followUp, Suspended: suspended, RecordedAt: time.Now().UTC().Format(time.RFC3339Nano)}
+	if record.Steering == nil {
+		record.Steering = []WorkerQueueItemRecord{}
+	}
+	if record.FollowUp == nil {
+		record.FollowUp = []WorkerQueueItemRecord{}
+	}
+	return appendRecord(j.path, record)
+}
+func (j *WorkerRecoveryJournal) RecordQueueCheckpoint(activeSessionID, sessionID string, sessionFile *string, busy bool, operation string, steering, followUp []WorkerQueueItemRecord, suspended bool) error {
+	item := WorkerQueueSnapshotRecord{Version: queueSnapshotVersion, Type: queueSnapshotRecordType, ActiveSessionID: activeSessionID, Steering: steering, FollowUp: followUp, Suspended: suspended, RecordedAt: time.Now().UTC().Format(time.RFC3339Nano)}
+	if item.Steering == nil {
+		item.Steering = []WorkerQueueItemRecord{}
+	}
+	if item.FollowUp == nil {
+		item.FollowUp = []WorkerQueueItemRecord{}
+	}
+	recovery := WorkerRecoveryRecord{ActiveSessionID: activeSessionID, SessionID: sessionID, SessionFile: sessionFile, Busy: busy, Operation: operation, RecordedAt: item.RecordedAt}
+	if err := appendRecords(j.path, []any{item, recovery}); err != nil {
+		return err
+	}
+	j.latest[activeSessionID] = recovery
+	return nil
+}
