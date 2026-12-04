@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"encoding/json"
 	"errors"
 	"path/filepath"
 	"strings"
@@ -30,11 +31,65 @@ type RegistrationRecord struct {
 	RegisteredAt string
 	Epoch        uint64
 }
+type WorkerRouteState struct {
+	Connected, SessionReady bool
+	End                     WorkerEnd
+}
+type WorkerEnd uint8
+
+const (
+	WorkerLive WorkerEnd = iota
+	WorkerStopping
+	WorkerStopped
+	WorkerGaveUp
+)
+
+type WorkerTransition uint8
+
+const (
+	ConnectionInstalled WorkerTransition = iota
+	ConnectionLost
+	SessionCreated
+	SessionReplaying
+	RequestStop
+	RetireStopped
+	GiveUp
+)
+
+type WorkerRequest struct {
+	RequestID, CommandType string
+	Payload                json.RawMessage
+}
+type WorkerRelay struct {
+	Success         *bool
+	ActiveSessionID *string
+	Payload         []byte
+}
+type WorkerReply struct {
+	Typed   json.RawMessage
+	Relayed *WorkerRelay
+}
+type WorkerHeartbeatSnapshot struct {
+	Rows       []json.RawMessage
+	Generation uint64
+}
+type WorkerCronSnapshot struct {
+	Jobs       []json.RawMessage
+	Generation uint64
+}
 type ResidentWorker struct {
-	WorkerID            string
-	Descriptor          WorkerDescriptor
-	DescriptorPath      string
-	IdentityQuarantined bool
+	WorkerID                                    string
+	Descriptor                                  WorkerDescriptor
+	DescriptorPath                              string
+	IdentityQuarantined                         bool
+	mu                                          sync.Mutex
+	route                                       WorkerRouteState
+	connectionEpoch, endedEpoch                 uint64
+	identityPersistPending, identityQuarantined bool
+	heartbeatSnapshot                           *WorkerHeartbeatSnapshot
+	cronSnapshot                                *WorkerCronSnapshot
+	heartbeatSnapshotGeneration                 uint64
+	launchEnv                                   map[string]string
 }
 type SessionRegistry struct {
 	mu            sync.RWMutex
@@ -174,6 +229,139 @@ func (r *SessionRegistry) Resolve(selector string) (*ResidentWorker, error) {
 		return nil, errors.New("ambiguous active session: " + selector)
 	}
 	return nil, errors.New("unknown active session: " + selector)
+}
+
+func NewResidentWorker(id string, descriptor WorkerDescriptor, descriptorPath string) *ResidentWorker {
+	return &ResidentWorker{WorkerID: id, Descriptor: descriptor, DescriptorPath: descriptorPath, route: WorkerRouteState{End: WorkerLive}}
+}
+func (w *ResidentWorker) RouteState() WorkerRouteState {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.route
+}
+func (w *ResidentWorker) Transition(t WorkerTransition) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	switch t {
+	case ConnectionInstalled:
+		w.route.Connected = true
+	case ConnectionLost:
+		w.route.Connected = false
+	case SessionCreated:
+		w.route.SessionReady = true
+	case SessionReplaying:
+		w.route.SessionReady = false
+	case RequestStop:
+		if w.route.End == WorkerLive || w.route.End == WorkerStopping {
+			w.route.End = WorkerStopping
+		} else {
+			w.route.End = WorkerStopped
+		}
+	case RetireStopped:
+		w.route.End = WorkerStopped
+	case GiveUp:
+		if w.route.End == WorkerLive || w.route.End == WorkerGaveUp {
+			w.route.End = WorkerGaveUp
+		} else {
+			w.route.End = WorkerStopped
+		}
+	}
+}
+func (w *ResidentWorker) BeginConnection() uint64 {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.connectionEpoch++
+	return w.connectionEpoch
+}
+func (w *ResidentWorker) ConnectionIsCurrent(epoch uint64) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return epoch == w.connectionEpoch
+}
+func (w *ResidentWorker) InstallCommandChannel(epoch uint64) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if epoch != w.connectionEpoch || w.endedEpoch == epoch {
+		return false
+	}
+	w.route.Connected = true
+	return true
+}
+func (w *ResidentWorker) NoteConnectionLost(epoch uint64) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if epoch != w.connectionEpoch {
+		return
+	}
+	w.endedEpoch = epoch
+	w.route.Connected = false
+}
+func (w *ResidentWorker) IdentityPersistPending() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.identityPersistPending
+}
+func (w *ResidentWorker) MarkIdentityPersistPending() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.identityPersistPending = true
+}
+func (w *ResidentWorker) ClearIdentityPersistPending() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.identityPersistPending = false
+}
+func (w *ResidentWorker) MarkIdentityQuarantined() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.identityQuarantined = true
+	w.IdentityQuarantined = true
+}
+func (w *ResidentWorker) ClearIdentityQuarantine() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.identityQuarantined = false
+	w.IdentityQuarantined = false
+}
+func (w *ResidentWorker) IsIdentityQuarantined() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.identityQuarantined
+}
+func (w *ResidentWorker) SetLaunchEnv(env map[string]string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if env == nil {
+		w.launchEnv = nil
+		return
+	}
+	w.launchEnv = make(map[string]string, len(env))
+	for k, v := range env {
+		w.launchEnv[k] = v
+	}
+}
+func (w *ResidentWorker) ClearLaunchEnv() { w.SetLaunchEnv(nil) }
+func (w *ResidentWorker) Labels() (string, string, string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	stem := strings.TrimSuffix(filepath.Base(w.Descriptor.SessionFile), filepath.Ext(w.Descriptor.SessionFile))
+	return w.Descriptor.RootActiveSessionID, stem, w.Descriptor.SessionName
+}
+func (w *ResidentWorker) StoreHeartbeatSnapshot(rows []json.RawMessage, generation uint64) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.heartbeatSnapshot == nil || generation >= w.heartbeatSnapshot.Generation {
+		cp := append([]json.RawMessage(nil), rows...)
+		w.heartbeatSnapshot = &WorkerHeartbeatSnapshot{Rows: cp, Generation: generation}
+	}
+}
+func (w *ResidentWorker) StoreCronSnapshot(jobs []json.RawMessage, generation uint64) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.cronSnapshot == nil || generation >= w.cronSnapshot.Generation {
+		cp := append([]json.RawMessage(nil), jobs...)
+		w.cronSnapshot = &WorkerCronSnapshot{Jobs: cp, Generation: generation}
+	}
 }
 
 // AdoptionGuard serializes launch adoption and self-registration for one worker.
