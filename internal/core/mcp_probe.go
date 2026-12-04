@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -122,6 +121,5 @@ func ProbeMcpEndpoint(url, token string) (int, error) {
 	}
 	result, _ := v["result"].(map[string]any)
 	tools, _ := result["tools"].([]any)
-	_ = fmt.Sprintf("%d", len(tools))
 	return len(tools), nil
 }
