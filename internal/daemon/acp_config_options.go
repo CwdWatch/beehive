@@ -3,6 +3,10 @@ package daemon
 import (
 	"encoding/json"
 	"fmt"
+	"reflect"
+	"sync"
+
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 type SessionConfigSelectOption struct {
@@ -22,6 +26,10 @@ type PickerModel struct {
 	Name      string
 	Provider  string
 	Reasoning bool
+}
+
+func PickerModelFromModel(model types.Model) PickerModel {
+	return PickerModel{ID: model.ID, Name: model.Name, Provider: model.Provider, Reasoning: model.Reasoning}
 }
 
 func PickerModelFromConnectionState(value map[string]any) *PickerModel {
@@ -81,6 +89,26 @@ func SessionConfigOptions(model *PickerModel, thinkingLevel string, availableLev
 	}
 	return result
 }
+func SessionConfigOptionsFromModels(model *PickerModel, thinkingLevel string, availableLevels []string, models []types.Model) []SessionConfigOption {
+	choices := make([]PickerModelChoice, 0, len(models))
+	for _, candidate := range models {
+		choices = append(choices, PickerModelChoice{ID: candidate.ID, Name: candidate.Name, Provider: candidate.Provider})
+	}
+	return SessionConfigOptions(model, thinkingLevel, availableLevels, choices)
+}
+
 func ConfigOptionsValue(options []SessionConfigOption) map[string]any {
 	return map[string]any{"configOptions": options}
+}
+
+// PublishConfigOptions publishes a changed picker set and atomically records
+// the value as the connection's last published state.
+func PublishConfigOptions(producer *AcpUpdateProducer, published *sync.Mutex, current *[]SessionConfigOption, options []SessionConfigOption) bool {
+	published.Lock()
+	defer published.Unlock()
+	if reflect.DeepEqual(*current, options) {
+		return false
+	}
+	*current = append((*current)[:0], options...)
+	return producer.Publish(map[string]any{"sessionUpdate": "config_option_update", "configOptions": options}, 0, BeehiveEvent, nil)
 }
