@@ -15,7 +15,7 @@ const (
 	ChildUsageDirectUser   ChildUsageOrigin = "direct_user"
 )
 
-type SessionEntry struct {
+type ChildUsageSessionEntry struct {
 	Type   string
 	ID     string
 	Fields map[string]any
@@ -26,10 +26,10 @@ type ChildUsageBatch struct {
 }
 
 func mapValue(v any) map[string]any { m, _ := v.(map[string]any); return m }
-func rowMessageRole(e SessionEntry, role string) bool {
+func rowMessageRole(e ChildUsageSessionEntry, role string) bool {
 	return e.Type == "message" && mapValue(e.Fields["message"])["role"] == role
 }
-func childUsageOrigin(entries []SessionEntry, index int) ChildUsageOrigin {
+func childUsageOrigin(entries []ChildUsageSessionEntry, index int) ChildUsageOrigin {
 	for i := index - 1; i >= 0; i-- {
 		entry := entries[i]
 		if rowMessageRole(entry, "user") {
@@ -51,7 +51,7 @@ func childUsageOrigin(entries []SessionEntry, index int) ChildUsageOrigin {
 	}
 	return ChildUsageDirectUser
 }
-func AssistantUsage(entry SessionEntry) map[string]any {
+func AssistantUsage(entry ChildUsageSessionEntry) map[string]any {
 	if entry.Type != "message" {
 		return nil
 	}
@@ -63,7 +63,7 @@ func AssistantUsage(entry SessionEntry) map[string]any {
 }
 
 // ChildUsageBatches attributes eligible assistant completions by nearest preceding user/agent message.
-func ChildUsageBatches(entries []SessionEntry, from int) ([]ChildUsageBatch, int) {
+func ChildUsageBatches(entries []ChildUsageSessionEntry, from int) ([]ChildUsageBatch, int) {
 	if from < 0 {
 		from = 0
 	}

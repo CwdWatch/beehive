@@ -28,7 +28,7 @@ type ReplayLedgerEdge struct {
 	DeleteReason string
 }
 
-func rawString(m map[string]json.RawMessage, key string) (string, bool) {
+func ledgerRawString(m map[string]json.RawMessage, key string) (string, bool) {
 	var v string
 	err := json.Unmarshal(m[key], &v)
 	return v, err == nil && v != ""
@@ -45,20 +45,20 @@ func ParseLedgerLine(line string, index int) (*LedgerRecord, error) {
 	if version != 1 {
 		return nil, fmt.Errorf("malformed RLM ledger line %d: unsupported record version", index+1)
 	}
-	at, ok := rawString(r, "at")
+	at, ok := ledgerRawString(r, "at")
 	if !ok {
 		return nil, fmt.Errorf("malformed RLM ledger line %d: missing at", index+1)
 	}
-	op, _ := rawString(r, "op")
+	op, _ := ledgerRawString(r, "op")
 	if op != "spawn" && op != "rename" && op != "delete" {
 		return nil, nil
 	}
 	rec := &LedgerRecord{Op: op, At: at, Factory: r["factory"], Usage: r["usage"]}
-	rec.ChildID, _ = rawString(r, "childId")
-	rec.Child, _ = rawString(r, "child")
-	rec.Name, _ = rawString(r, "name")
-	rec.Parent, _ = rawString(r, "parent")
-	rec.Reason, _ = rawString(r, "reason")
+	rec.ChildID, _ = ledgerRawString(r, "childId")
+	rec.Child, _ = ledgerRawString(r, "child")
+	rec.Name, _ = ledgerRawString(r, "name")
+	rec.Parent, _ = ledgerRawString(r, "parent")
+	rec.Reason, _ = ledgerRawString(r, "reason")
 	if op == "spawn" {
 		var depth uint64
 		_ = json.Unmarshal(r["depth"], &depth)

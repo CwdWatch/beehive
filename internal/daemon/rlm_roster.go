@@ -39,7 +39,7 @@ func InactiveLifecycle(state *string, messageCount int) string {
 func PassiveChildSummary(child PassiveRLMChild) map[string]any {
 	info := child.Info
 	id := info["id"]
-	row := map[string]any{"id": id, "lifecycle": InactiveLifecycle(stringPtr(info["state"]), intValue(info["messageCount"])), "activity": "idle", "isSessionActive": false, "activeSessionId": id, "sessionId": id, "sessionFile": info["path"], "sessionName": info["name"], "cwd": info["cwd"], "isStreaming": false, "isCompacting": false, "attachedClients": 0, "messageCount": info["messageCount"], "sessionActions": map[string]any{"queuedCount": 0, "steering": []any{}, "followUps": []any{}}, "created": info["created"], "modified": info["modified"], "lastActivityAt": info["modified"], "firstMessage": info["firstMessage"], "runtimeKind": "subagent", "parentSessionPath": child.Edge.Parent, "rlmDepth": child.Edge.Depth, "rlmChildId": child.Edge.ChildID, "rlmParentNodeId": child.Edge.ChildID}
+	row := map[string]any{"id": id, "lifecycle": InactiveLifecycle(stringPtr(info["state"]), rosterIntValue(info["messageCount"])), "activity": "idle", "isSessionActive": false, "activeSessionId": id, "sessionId": id, "sessionFile": info["path"], "sessionName": info["name"], "cwd": info["cwd"], "isStreaming": false, "isCompacting": false, "attachedClients": 0, "messageCount": info["messageCount"], "sessionActions": map[string]any{"queuedCount": 0, "steering": []any{}, "followUps": []any{}}, "created": info["created"], "modified": info["modified"], "lastActivityAt": info["modified"], "firstMessage": info["firstMessage"], "runtimeKind": "subagent", "parentSessionPath": child.Edge.Parent, "rlmDepth": child.Edge.Depth, "rlmChildId": child.Edge.ChildID, "rlmParentNodeId": child.Edge.ChildID}
 	if child.ParentActiveSessionID != nil {
 		row["parentActiveSessionId"] = *child.ParentActiveSessionID
 	}
@@ -66,7 +66,7 @@ func stringPtr(v any) *string {
 	}
 	return &s
 }
-func intValue(v any) int {
+func rosterIntValue(v any) int {
 	switch n := v.(type) {
 	case int:
 		return n
