@@ -1,0 +1,293 @@
+package types
+
+import (
+	"encoding/json"
+	"fmt"
+	"math"
+)
+
+type JsNumber float64
+
+func (n JsNumber) AsF64() float64 { return float64(n) }
+func (n JsNumber) MarshalJSON() ([]byte, error) {
+	v := float64(n)
+	if math.Trunc(v) == v {
+		return []byte(fmt.Sprintf("%.0f", v)), nil
+	}
+	return json.Marshal(v)
+}
+
+type Api = string
+type Provider = string
+type KnownApi string
+type KnownProvider string
+type ThinkingLevel string
+type ModelThinkingLevel string
+
+const (
+	ThinkingLevelOff     ModelThinkingLevel = "off"
+	ThinkingLevelMinimal ModelThinkingLevel = "minimal"
+	ThinkingLevelLow     ModelThinkingLevel = "low"
+	ThinkingLevelMedium  ModelThinkingLevel = "medium"
+	ThinkingLevelHigh    ModelThinkingLevel = "high"
+	ThinkingLevelXhigh   ModelThinkingLevel = "xhigh"
+	ThinkingLevelMax     ModelThinkingLevel = "max"
+)
+
+func (l ModelThinkingLevel) WireName() string { return string(l) }
+
+type ThinkingLevelMap map[ModelThinkingLevel]*string
+type ThinkingBudgets struct {
+	Minimal *uint64 `json:"minimal,omitempty"`
+	Low     *uint64 `json:"low,omitempty"`
+	Medium  *uint64 `json:"medium,omitempty"`
+	High    *uint64 `json:"high,omitempty"`
+}
+type CacheRetention string
+type Transport string
+type ServiceTier string
+
+const (
+	ServiceTierAuto     ServiceTier = "auto"
+	ServiceTierDefault  ServiceTier = "default"
+	ServiceTierFlex     ServiceTier = "flex"
+	ServiceTierScale    ServiceTier = "scale"
+	ServiceTierPriority ServiceTier = "priority"
+)
+
+type ProviderResponse struct {
+	Status  uint16            `json:"status"`
+	Headers map[string]string `json:"headers"`
+}
+type TextContent struct {
+	Text          string        `json:"text"`
+	TextSignature *string       `json:"textSignature,omitempty"`
+	Rest          OrderedObject `json:"-"`
+}
+type TextSignatureV1 struct {
+	V     uint32              `json:"v"`
+	ID    string              `json:"id"`
+	Phase *TextSignaturePhase `json:"phase,omitempty"`
+}
+type TextSignaturePhase string
+type ThinkingContent struct {
+	Thinking          string        `json:"thinking"`
+	ThinkingSignature *string       `json:"thinkingSignature,omitempty"`
+	Redacted          *bool         `json:"redacted,omitempty"`
+	Rest              OrderedObject `json:"-"`
+}
+type ImageContent struct {
+	Data     string        `json:"data"`
+	MimeType string        `json:"mimeType"`
+	Rest     OrderedObject `json:"-"`
+}
+type VideoContent = ImageContent
+
+const VideoEstimatedTokens uint64 = 32768
+const PythonToolName = "python_repl"
+
+func IsPythonToolName(n string) bool { return n == "python_repl" || n == "python" || n == "ipython" }
+
+type ToolCall struct {
+	ID               string        `json:"id"`
+	Name             string        `json:"name"`
+	Arguments        OrderedObject `json:"arguments"`
+	ThoughtSignature *string       `json:"thoughtSignature,omitempty"`
+	Rest             OrderedObject `json:"-"`
+}
+type UserContentBlock struct {
+	Type     string          `json:"type,omitempty"`
+	Text     string          `json:"text,omitempty"`
+	Data     string          `json:"data,omitempty"`
+	MimeType string          `json:"mimeType,omitempty"`
+	Raw      json.RawMessage `json:"-"`
+}
+type AssistantContentBlock struct {
+	Type     string           `json:"type"`
+	Text     *TextContent     `json:"-"`
+	Thinking *ThinkingContent `json:"-"`
+	ToolCall *ToolCall        `json:"-"`
+}
+type UserContent struct {
+	TextValue *string
+	Blocks    []UserContentBlock
+}
+
+func (c UserContent) Text() string {
+	if c.TextValue != nil {
+		return *c.TextValue
+	}
+	s := ""
+	for i, b := range c.Blocks {
+		if i > 0 {
+			s += " "
+		}
+		if b.Type == "text" {
+			s += b.Text
+		}
+	}
+	return s
+}
+
+type UsageCost struct {
+	Input      JsNumber `json:"input"`
+	Output     JsNumber `json:"output"`
+	CacheRead  JsNumber `json:"cacheRead"`
+	CacheWrite JsNumber `json:"cacheWrite"`
+	Total      JsNumber `json:"total"`
+}
+type Usage struct {
+	Input       uint64    `json:"input"`
+	Output      uint64    `json:"output"`
+	CacheRead   uint64    `json:"cacheRead"`
+	CacheWrite  uint64    `json:"cacheWrite"`
+	TotalTokens uint64    `json:"totalTokens"`
+	Cost        UsageCost `json:"cost"`
+}
+type StopReason string
+type DoneStopReason string
+type ErrorStopReason string
+
+const (
+	StopReasonStop    StopReason = "stop"
+	StopReasonLength  StopReason = "length"
+	StopReasonToolUse StopReason = "toolUse"
+	StopReasonError   StopReason = "error"
+	StopReasonAborted StopReason = "aborted"
+)
+
+type Message struct {
+	Role       string             `json:"role"`
+	User       *UserMessage       `json:"-"`
+	Assistant  *AssistantMessage  `json:"-"`
+	ToolResult *ToolResultMessage `json:"-"`
+}
+type UserMessage struct {
+	Content   UserContent   `json:"content"`
+	Timestamp uint64        `json:"timestamp"`
+	Rest      OrderedObject `json:"-"`
+}
+type RemoteCompactionReplay struct {
+	Remote    json.RawMessage `json:"remote"`
+	ExtraText *string         `json:"extraText,omitempty"`
+}
+
+const RemoteCompactionKey = "remoteCompaction"
+
+type AssistantMessageDiagnostic struct {
+	Type      string               `json:"type"`
+	Timestamp uint64               `json:"timestamp"`
+	Error     *DiagnosticErrorInfo `json:"error,omitempty"`
+	Details   OrderedObject        `json:"details,omitempty"`
+}
+type DiagnosticErrorInfo struct {
+	Name    *string         `json:"name,omitempty"`
+	Message string          `json:"message"`
+	Stack   *string         `json:"stack,omitempty"`
+	Code    json.RawMessage `json:"code,omitempty"`
+	Rest    OrderedObject   `json:"-"`
+}
+type DiagnosticCode interface{}
+type AssistantMessage struct {
+	Content       []AssistantContentBlock      `json:"content"`
+	Api           string                       `json:"api"`
+	Provider      string                       `json:"provider"`
+	Model         string                       `json:"model"`
+	ResponseModel *string                      `json:"responseModel,omitempty"`
+	ResponseID    *string                      `json:"responseId,omitempty"`
+	Diagnostics   []AssistantMessageDiagnostic `json:"diagnostics,omitempty"`
+	Usage         Usage                        `json:"usage"`
+	StopReason    StopReason                   `json:"stopReason"`
+	StopReasonRaw *string                      `json:"stopReasonRaw,omitempty"`
+	ErrorMessage  *string                      `json:"errorMessage,omitempty"`
+	Timestamp     uint64                       `json:"timestamp"`
+	Rest          OrderedObject                `json:"-"`
+}
+type ToolResultMessage struct {
+	ToolCallID string             `json:"toolCallId"`
+	ToolName   string             `json:"toolName,omitempty"`
+	Content    []UserContentBlock `json:"content"`
+	Details    json.RawMessage    `json:"details,omitempty"`
+	IsError    bool               `json:"isError"`
+	Timestamp  uint64             `json:"timestamp"`
+	Rest       OrderedObject      `json:"-"`
+}
+type Tool struct {
+	Name        string          `json:"name"`
+	Description string          `json:"description"`
+	Parameters  json.RawMessage `json:"parameters"`
+}
+type Context struct {
+	SystemPrompt *string   `json:"systemPrompt,omitempty"`
+	Messages     []Message `json:"messages"`
+	Tools        []Tool    `json:"tools,omitempty"`
+}
+type AssistantMessageEvent struct {
+	Type string          `json:"type"`
+	Raw  json.RawMessage `json:"-"`
+}
+type ModelCost struct {
+	Input      JsNumber `json:"input"`
+	Output     JsNumber `json:"output"`
+	CacheRead  JsNumber `json:"cacheRead"`
+	CacheWrite JsNumber `json:"cacheWrite"`
+}
+type ModelInput string
+
+const (
+	ModelInputText  ModelInput = "text"
+	ModelInputImage ModelInput = "image"
+	ModelInputVideo ModelInput = "video"
+)
+
+type Model struct {
+	ID                string                         `json:"id"`
+	Name              string                         `json:"name"`
+	Api               string                         `json:"api"`
+	Provider          string                         `json:"provider"`
+	BaseURL           string                         `json:"baseUrl"`
+	Reasoning         bool                           `json:"reasoning"`
+	ThinkingLevelMap  map[ModelThinkingLevel]*string `json:"thinkingLevelMap,omitempty"`
+	Input             []ModelInput                   `json:"input"`
+	Cost              ModelCost                      `json:"cost"`
+	ContextWindow     uint64                         `json:"contextWindow"`
+	MaxTokens         uint64                         `json:"maxTokens"`
+	MaxTokensExplicit bool                           `json:"maxTokensExplicit,omitempty"`
+	Featured          *bool                          `json:"featured,omitempty"`
+	Headers           map[string]string              `json:"headers,omitempty"`
+	Compat            *ModelCompat                   `json:"compat,omitempty"`
+}
+
+func SupportsServiceTierFields(provider, api, model string, t ServiceTier) bool {
+	if t == ServiceTierDefault {
+		return true
+	}
+	if provider == "openrouter" && api == "openai-completions" {
+		return t == ServiceTierFlex || t == ServiceTierPriority
+	}
+	eligible := model == "gpt-5.4" || model == "gpt-5.5" || model == "gpt-5.6" || model == "gpt-6-astra" || len(model) > 7 && model[:7] == "gpt-5.6"
+	if provider == "openai" && api == "openai-responses" || provider == "openai-codex" && api == "openai-codex-responses" {
+		if t == ServiceTierAuto || t == ServiceTierScale {
+			return true
+		}
+		if t == ServiceTierPriority {
+			return eligible
+		}
+		return t == ServiceTierFlex && eligible && provider == "openai"
+	}
+	return false
+}
+func SupportsServiceTier(m *Model, t ServiceTier) bool {
+	return SupportsServiceTierFields(m.Provider, m.Api, m.ID, t)
+}
+func ClampServiceTier(m *Model, t *ServiceTier) *ServiceTier {
+	if t == nil || *t == ServiceTierDefault {
+		return t
+	}
+	if m != nil && SupportsServiceTier(m, *t) {
+		return t
+	}
+	v := ServiceTierDefault
+	return &v
+}
+func SupportsFastMode(m *Model) bool { return SupportsServiceTier(m, ServiceTierPriority) }
