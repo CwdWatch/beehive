@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -162,4 +163,107 @@ func SplicedClientLine(commandID string, workerPayload []byte) []byte {
 		line = append(line, workerPayload...)
 	}
 	return append(line, '\n')
+}
+
+// WakeRoute carries either the resident recovered for a passive session or the route's
+// user-facing fallthrough error when no saved session can be matched.
+type WakeRoute struct {
+	Woken       *ResidentWorker
+	Fallthrough string
+}
+
+// WakeSavedSession resolves a passive session by active id and delegates the actual
+// replay/create operation to the supervisor's saved-session launcher.
+func (s *Supervisor) WakeSavedSession(ctx context.Context, selector string) WakeRoute {
+	if resident := s.registry.FindBySessionFile(selector); resident != nil {
+		return WakeRoute{Woken: resident}
+	}
+	resident, err := s.wakeSavedTarget(ctx, selector)
+	if err != nil {
+		return WakeRoute{Fallthrough: err.Error()}
+	}
+	if resident == nil {
+		return WakeRoute{Fallthrough: "unknown active session: " + selector}
+	}
+	return WakeRoute{Woken: resident}
+}
+
+// SavedSessionMessages reads and filters a stopped session's messages away from the async
+// runtime, then returns the same reply tree used by a resident worker.
+func SavedSessionMessages(sessionFile string, start int64, limit uint64, roles []string) (any, error) {
+	query, err := NewSessionMessagesQuery(start, limit, roles)
+	if err != nil {
+		return nil, err
+	}
+	result, err := query.ReadFile(sessionFile)
+	if err != nil {
+		return nil, err
+	}
+	return result.IntoReply(), nil
+}
+
+// resolveLedgerChild follows the Rust deletion precedence: matching stem and child id,
+// latest edge with the child id, then stem-only when no id was supplied.
+func ResolveLedgerChild(edges []RlmLedgerEdge, selector string, childID *string) (string, string, bool) {
+	stemMatch := func(edge RlmLedgerEdge) bool {
+		return strings.TrimSuffix(filepath.Base(edge.Child), filepath.Ext(edge.Child)) == selector
+	}
+	if childID != nil {
+		for _, edge := range edges {
+			if stemMatch(edge) && edge.ChildID == *childID {
+				return edge.ChildID, edge.Child, true
+			}
+		}
+		for i := len(edges) - 1; i >= 0; i-- {
+			if edges[i].ChildID == *childID {
+				return edges[i].ChildID, edges[i].Child, true
+			}
+		}
+		return "", "", false
+	}
+	for _, edge := range edges {
+		if stemMatch(edge) {
+			return edge.ChildID, edge.Child, true
+		}
+	}
+	return "", "", false
+}
+
+// RevivedRuntimeMetadata preserves the identity needed to re-register an RLM child beneath
+// its parent rather than exposing it as a top-level session.
+func RevivedRuntimeMetadata(summary map[string]any) map[string]any {
+	childID, ok := summary["rlmChildId"].(string)
+	if !ok || childID == "" {
+		return map[string]any{}
+	}
+	metadata := map[string]any{"kind": "subagent", "rlmChildId": childID}
+	for _, key := range []string{"parentSessionId", "parentActiveSessionId"} {
+		if value, ok := summary[key].(string); ok {
+			metadata[key] = value
+		}
+	}
+	return metadata
+}
+
+// FailUnsentRequest resolves a pending route with the retryable not-connected refusal when
+// the worker writer proves that its frame never reached the socket.
+func FailUnsentRequest(resident *ResidentWorker, requestID string) {
+	if reply, ok := resident.Pending.Remove(requestID); ok {
+		reply <- WorkerReply{NotConnected: true, Error: WorkerNotConnected}
+	}
+}
+
+func (s *Supervisor) routeCommandTyped(ctx context.Context, resident *ResidentWorker, commandType string, payload json.RawMessage, timeout time.Duration, admission RouteAdmission) (DaemonResponse, error) {
+	reply, err := s.routeCommand(ctx, resident, commandType, payload, timeout, admission)
+	if err != nil {
+		return DaemonResponse{}, err
+	}
+	return reply.Typed()
+}
+func (s *Supervisor) routeCommandReadyTyped(ctx context.Context, resident *ResidentWorker, commandType string, payload json.RawMessage, timeout time.Duration, admission RouteAdmission) (DaemonResponse, error) {
+	reply, err := s.RouteCommandReady(ctx, resident, commandType, payload, timeout, admission)
+	if err != nil {
+		return DaemonResponse{}, err
+	}
+	return reply.Typed()
 }

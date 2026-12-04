@@ -3,7 +3,6 @@ package daemon
 import (
 	"context"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -159,5 +158,3 @@ func CleanLogLine(message string) string {
 func sendDaemonEventSummary(client *TelemetryClient, counts DaemonEventCounts) {
 	client.TrackDaemonEventSummary(uint64(time.Since(counts.windowStarted).Milliseconds()), counts.counts, counts.savedSessionsUsageRowsMax)
 }
-
-var _ sync.Locker
