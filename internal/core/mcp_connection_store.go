@@ -125,12 +125,13 @@ func (s *McpConnectionStore) mutate(fn func(map[string]McpConnectionRecord)) err
 		next[k] = v
 	}
 	if s.Path != "" {
+		next = make(map[string]McpConnectionRecord)
 		if b, e := os.ReadFile(s.Path); e == nil {
 			var f struct {
 				Version     uint8                          `json:"version"`
 				Connections map[string]McpConnectionRecord `json:"connections"`
 			}
-			if json.Unmarshal(b, &f) == nil && f.Version == 1 && f.Connections != nil {
+			if json.Unmarshal(b, &f) == nil && f.Version == 1 {
 				next = make(map[string]McpConnectionRecord, len(f.Connections))
 				for id, record := range f.Connections {
 					if id == record.ConnectionID && mcpConnectionRecordValid(record) {
