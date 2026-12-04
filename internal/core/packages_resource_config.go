@@ -1,7 +1,9 @@
 package core
 
 import (
+	"encoding/json"
 	"fmt"
+	"github.com/csmoke66/beehive/internal/types"
 	"path/filepath"
 	"sort"
 )
@@ -161,4 +163,165 @@ func stripResourcePatternMarker(s string) string {
 		return s[1:]
 	}
 	return s
+}
+
+// ToggleResource persists one resource's enabled state in its owning settings scope.
+func ToggleResource(settings *SettingsManager, cwd, agentDir string, item ResourceItem, enabled bool) (string, error) {
+	if item.Metadata.Origin == PackageOrigin {
+		return togglePackageResource(settings, item, enabled)
+	}
+	project := item.Metadata.Scope == ScopeProject
+	pattern := topLevelResourcePattern(cwd, agentDir, item)
+	written := "-" + pattern
+	if enabled {
+		written = "+" + pattern
+	}
+	scope := &settings.global
+	sc := SettingsScopeGlobal
+	if project {
+		scope = &settings.project
+		sc = SettingsScopeProject
+	}
+	values := scope.skills
+	if item.ResourceType == PromptsResource {
+		values = scope.prompts
+	}
+	next := make([]string, 0, len(values)+1)
+	for _, entry := range values {
+		if stripResourcePatternMarker(entry) != pattern {
+			next = append(next, entry)
+		}
+	}
+	next = append(next, written)
+	var raw []byte
+	var e error
+	raw, e = json.Marshal(next)
+	if e != nil {
+		return "", e
+	}
+	key := "skills"
+	if item.ResourceType == PromptsResource {
+		key = "prompts"
+	}
+	if e = writePackageSettingsField(settings, sc, key, raw); e != nil {
+		return "", e
+	}
+	return written, nil
+}
+func topLevelResourcePattern(cwd, agentDir string, item ResourceItem) string {
+	base := agentDir
+	if item.Metadata.Source.Kind == "builtin" && item.Metadata.BaseDir != "" {
+		base = item.Metadata.BaseDir
+	} else if item.Metadata.Scope == ScopeProject {
+		base = filepath.Join(cwd, ConfigDirName)
+	}
+	return relativeResourcePath(base, item.Path)
+}
+func togglePackageResource(settings *SettingsManager, item ResourceItem, enabled bool) (string, error) {
+	project := item.Metadata.Scope == ScopeProject
+	scope := settings.global
+	storeScope := SettingsScopeGlobal
+	if project {
+		scope = settings.project
+		storeScope = SettingsScopeProject
+	}
+	packages := append([]json.RawMessage(nil), scope.packages...)
+	source := item.Metadata.Source.sourceLabel()
+	idx := -1
+	var entry types.OrderedObject
+	wasString := false
+	for i, raw := range packages {
+		var str string
+		if json.Unmarshal(raw, &str) == nil {
+			if str == source {
+				idx = i
+				wasString = true
+				entry = types.NewOrderedObject()
+				break
+			}
+			continue
+		}
+		obj := types.NewOrderedObject()
+		if json.Unmarshal(raw, &obj) != nil {
+			continue
+		}
+		var got string
+		_ = json.Unmarshal(obj.Values["source"], &got)
+		if got == source {
+			idx = i
+			entry = obj
+			break
+		}
+	}
+	if idx < 0 {
+		return "", nil
+	}
+	pattern := relativeResourcePath(item.Metadata.BaseDir, item.Path)
+	if item.Metadata.BaseDir == "" {
+		pattern = filepath.Base(item.Path)
+	}
+	written := "-" + pattern
+	if enabled {
+		written = "+" + pattern
+	}
+	key := "skills"
+	if item.ResourceType == PromptsResource {
+		key = "prompts"
+	}
+	var old []json.RawMessage
+	_ = json.Unmarshal(entry.Values[key], &old)
+	next := make([]json.RawMessage, 0, len(old)+1)
+	for _, raw := range old {
+		var value string
+		if json.Unmarshal(raw, &value) != nil || stripResourcePatternMarker(value) != pattern {
+			next = append(next, raw)
+		}
+	}
+	encoded, _ := json.Marshal(written)
+	next = append(next, encoded)
+	encoded, _ = json.Marshal(next)
+	entry.Set(key, encoded)
+	if wasString {
+		src, _ := json.Marshal(source)
+		entry.Set("source", src)
+	}
+	var out json.RawMessage
+	if wasString {
+		out, _ = json.Marshal(entry)
+	} else {
+		out, _ = json.Marshal(entry)
+	}
+	packages[idx] = out
+	packed, _ := json.Marshal(packages)
+	if err := writePackageSettingsField(settings, storeScope, "packages", packed); err != nil {
+		return "", err
+	}
+	return written, nil
+}
+func writePackageSettingsField(settings *SettingsManager, scope SettingsScope, key string, value json.RawMessage) error {
+	var encodeErr error
+	e := settings.storage.WithLock(scope, func(old *string) *string {
+		doc := types.NewOrderedObject()
+		if old != nil {
+			if err := json.Unmarshal([]byte(*old), &doc); err != nil {
+				encodeErr = err
+				return old
+			}
+		}
+		doc.Set(key, value)
+		b, err := json.MarshalIndent(doc, "", "  ")
+		if err != nil {
+			encodeErr = err
+			return old
+		}
+		s := string(b)
+		return &s
+	})
+	if e != nil {
+		return e
+	}
+	if encodeErr != nil {
+		return encodeErr
+	}
+	return settings.Reload()
 }

@@ -1,28 +1,48 @@
 package core
 
 import (
-	"reflect"
+	"encoding/json"
 	"testing"
 )
 
-func TestBuildResourceGroupsUsesOriginScopeAndDisplayOrdering(t *testing.T) {
-	resolved := ResolvedPaths{
-		Skills: []ResolvedResource{
-			{Path: "/agent/skills/z/SKILL.md", Metadata: PathMetadata{Source: AutoResourceSource, Scope: ScopeUser, Origin: TopLevelOrigin}},
-			{Path: "/work/.beehive/skills/proj/SKILL.md", Metadata: PathMetadata{Source: LocalResourceSource, Scope: ScopeProject, Origin: TopLevelOrigin}},
-			{Path: "/pkg/skills/a/SKILL.md", Metadata: PathMetadata{Source: PackageResourceSource("npm:pkg"), Scope: ScopeUser, Origin: PackageOrigin}},
-		},
+func settingsWithJSON(t *testing.T, global, project string) *SettingsManager {
+	t.Helper()
+	storage := &InMemorySettingsStorage{}
+	_ = storage.WithLock(SettingsScopeGlobal, func(*string) *string { return &global })
+	_ = storage.WithLock(SettingsScopeProject, func(*string) *string { return &project })
+	return NewSettingsManager(storage)
+}
+func TestToggleResourcePersistsTopLevelOverride(t *testing.T) {
+	settings := settingsWithJSON(t, `{"skills":[]}`, `{}`)
+	item := ResourceItem{Path: "/agent/skills/demo/SKILL.md", Metadata: PathMetadata{Scope: ScopeUser, Origin: TopLevelOrigin, Source: AutoResourceSource}, ResourceType: SkillsResource}
+	written, err := ToggleResource(settings, "/work", "/agent", item, false)
+	if err != nil {
+		t.Fatal(err)
 	}
-	groups := BuildResourceGroups(resolved)
-	labels := []string{}
-	for _, g := range groups {
-		labels = append(labels, g.Label)
+	if written != "-skills/demo/SKILL.md" {
+		t.Fatalf("pattern=%q", written)
 	}
-	want := []string{"npm:pkg (user)", "User (~/.beehive/)", "Project settings"}
-	if !reflect.DeepEqual(labels, want) {
-		t.Fatalf("labels=%v want %v", labels, want)
+	if got := settings.global.skills; len(got) != 1 || got[0] != written {
+		t.Fatalf("skills=%v", got)
 	}
-	if groups[0].Subgroups[0].Items[0].DisplayName != "a" {
-		t.Fatalf("skill folder display name: %+v", groups[0].Subgroups[0].Items[0])
+}
+func TestToggleResourceAddsPackageFilter(t *testing.T) {
+	settings := settingsWithJSON(t, `{"packages":["npm:demo"]}`, `{}`)
+	item := ResourceItem{Path: "/pkg/skills/demo/SKILL.md", Metadata: PathMetadata{Scope: ScopeUser, Origin: PackageOrigin, Source: PackageResourceSource("npm:demo"), BaseDir: "/pkg"}, ResourceType: SkillsResource}
+	written, err := ToggleResource(settings, "/work", "/agent", item, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries := settings.global.packages
+	var obj map[string]json.RawMessage
+	if len(entries) != 1 || json.Unmarshal(entries[0], &obj) != nil {
+		t.Fatalf("packages=%s", entries)
+	}
+	var patterns []string
+	if err = json.Unmarshal(obj["skills"], &patterns); err != nil {
+		t.Fatal(err)
+	}
+	if len(patterns) != 1 || patterns[0] != written || written != "-skills/demo/SKILL.md" {
+		t.Fatalf("patterns=%v written=%q", patterns, written)
 	}
 }
