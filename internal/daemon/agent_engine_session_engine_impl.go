@@ -6,6 +6,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/csmoke66/beehive/internal/core"
 	"github.com/csmoke66/beehive/internal/types"
 )
 
@@ -117,6 +118,68 @@ func (e *AgentSessionEngine) SetQueueModes(steering, followUp string) {
 	if e.operations != nil {
 		e.operations.SetQueueModes(steering, followUp)
 	}
+}
+
+// CurrentSelection returns the worker's explicit model-selection state.
+func (e *AgentSessionEngine) CurrentSelection() EngineModelSelection {
+	return e.modelSelection.Current()
+}
+
+// ConfigureModel applies only explicitly supplied fields and invalidates thinking resolution.
+func (e *AgentSessionEngine) ConfigureModel(selection EngineModelSelection) {
+	e.modelSelection.Configure(selection)
+}
+
+// ConfigureCreateModel folds initial flags into both live configuration and restore fallback.
+func (e *AgentSessionEngine) ConfigureCreateModel(selection EngineModelSelection) {
+	e.modelSelection.ConfigureCreate(selection)
+}
+
+// ConfigureServiceTier updates the live service-tier setting.
+func (e *AgentSessionEngine) ConfigureServiceTier(tier *types.ServiceTier) {
+	e.serviceTierMu.Lock()
+	defer e.serviceTierMu.Unlock()
+	if tier == nil {
+		e.serviceTier = nil
+		return
+	}
+	value := *tier
+	e.serviceTier = &value
+}
+
+// ServiceTier returns the current service-tier selection.
+func (e *AgentSessionEngine) ServiceTier() *types.ServiceTier {
+	e.serviceTierMu.RLock()
+	defer e.serviceTierMu.RUnlock()
+	if e.serviceTier == nil {
+		return nil
+	}
+	value := *e.serviceTier
+	return &value
+}
+
+// SetModelRegistry installs available models used to validate live switches.
+func (e *AgentSessionEngine) SetModelRegistry(registry *core.ModelRegistry) {
+	e.modelRegistryMu.Lock()
+	e.modelRegistry = registry
+	e.modelRegistryMu.Unlock()
+}
+
+// SwitchModel accepts only an exact model present in the registry.
+func (e *AgentSessionEngine) SwitchModel(selection EngineModelSelection) bool {
+	if selection.Provider != nil && selection.Model != nil {
+		e.modelRegistryMu.RLock()
+		registry := e.modelRegistry
+		e.modelRegistryMu.RUnlock()
+		if registry == nil {
+			return false
+		}
+		if core.FindExactModelReferenceMatch(*selection.Provider+"/"+*selection.Model, registry.GetAll()) == nil {
+			return false
+		}
+	}
+	e.ConfigureModel(selection)
+	return true
 }
 
 // SetSessionEngineHooks installs live goal and kernel lifecycle observations.

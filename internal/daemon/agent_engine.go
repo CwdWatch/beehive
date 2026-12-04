@@ -48,6 +48,8 @@ type AgentSessionEngine struct {
 	modelSelection          *ModelSelectionState
 	modelRegistryMu         sync.RWMutex
 	modelRegistry           *core.ModelRegistry
+	serviceTierMu           sync.RWMutex
+	serviceTier             *types.ServiceTier
 	autonomousDriverMu      sync.RWMutex
 	autonomousDriver        core.AutonomousDriver
 	autonomousDriverDefault atomic.Bool

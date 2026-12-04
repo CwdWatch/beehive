@@ -20,32 +20,73 @@ type ModelSelectionState struct {
 
 // NewModelSelectionState initializes both current and restore-fallback selection.
 func NewModelSelectionState(selection EngineModelSelection) *ModelSelectionState {
-	return &ModelSelectionState{initial: selection, current: selection}
+	copy := cloneModelSelection(selection)
+	return &ModelSelectionState{initial: copy, current: cloneModelSelection(copy)}
+}
+
+func cloneModelSelection(value EngineModelSelection) EngineModelSelection {
+	clone := func(p *string) *string {
+		if p == nil {
+			return nil
+		}
+		v := *p
+		return &v
+	}
+	return EngineModelSelection{Provider: clone(value.Provider), Model: clone(value.Model), APIKey: clone(value.APIKey), Thinking: clone(value.Thinking)}
 }
 
 // Current returns the active selection snapshot.
 func (s *ModelSelectionState) Current() EngineModelSelection {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return s.current
+	return cloneModelSelection(s.current)
 }
 
 // Configure replaces explicitly supplied fields; omitted values retain current configuration.
 func (s *ModelSelectionState) Configure(update EngineModelSelection) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	mergeModelSelection(&s.current, update)
+	if update.Thinking != nil {
+		s.effectiveThinking = nil
+	}
+}
+
+// ConfigureCreate merges the create-time flags and makes them the new fallback.
+func (s *ModelSelectionState) ConfigureCreate(update EngineModelSelection) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	mergeModelSelection(&s.current, update)
+	s.initial = cloneModelSelection(s.current)
+	s.effectiveThinking = nil
+}
+
+// Initial returns the immutable fallback model selection.
+func (s *ModelSelectionState) Initial() EngineModelSelection {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return cloneModelSelection(s.initial)
+}
+
+func mergeModelSelection(current *EngineModelSelection, update EngineModelSelection) {
+	clone := func(p *string) *string {
+		if p == nil {
+			return nil
+		}
+		v := *p
+		return &v
+	}
 	if update.Provider != nil {
-		s.current.Provider = update.Provider
+		current.Provider = clone(update.Provider)
 	}
 	if update.Model != nil {
-		s.current.Model = update.Model
+		current.Model = clone(update.Model)
 	}
 	if update.APIKey != nil {
-		s.current.APIKey = update.APIKey
+		current.APIKey = clone(update.APIKey)
 	}
 	if update.Thinking != nil {
-		s.current.Thinking = update.Thinking
-		s.effectiveThinking = nil
+		current.Thinking = clone(update.Thinking)
 	}
 }
 
@@ -53,7 +94,7 @@ func (s *ModelSelectionState) Configure(update EngineModelSelection) {
 func (s *ModelSelectionState) Restore() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.current = s.initial
+	s.current = cloneModelSelection(s.initial)
 	s.effectiveThinking = nil
 }
 
