@@ -26,16 +26,32 @@ func stopSessionTree(ledger *RlmSpawnLedger, rootSessionFile string) []stopTreeM
 		return nil
 	}
 	members := []stopTreeMember{{id, root}}
-	family, err := ledger.FamilyEdges([]string{rootSessionFile})
+	edges, _, err := ledger.Read()
 	if err != nil {
 		return members
 	}
-	for _, edge := range family {
-		child := edge.Child
-		info, ok := ReadSessionInfo(child)
-		if ok {
-			members = append(members, stopTreeMember{info.ID, child})
+	rootPath := CanonicalSessionPath(rootSessionFile)
+	parents := map[string]struct{}{rootPath: {}}
+	visited := map[string]struct{}{rootPath: {}}
+	for len(parents) > 0 {
+		next := make(map[string]struct{})
+		for _, edge := range edges {
+			if _, reached := parents[CanonicalSessionPath(edge.Parent)]; !reached {
+				continue
+			}
+			child := edge.Child
+			canonical := CanonicalSessionPath(child)
+			if _, seen := visited[canonical]; seen {
+				continue
+			}
+			visited[canonical] = struct{}{}
+			info, ok := ReadSessionInfo(child)
+			if ok {
+				members = append(members, stopTreeMember{info.ID, child})
+			}
+			next[canonical] = struct{}{}
 		}
+		parents = next
 	}
 	return members
 }
@@ -119,18 +135,135 @@ func appendDeletedChildUsageAmendments(ledger *RlmSpawnLedger, sessionFile, chil
 	return &captured
 }
 
+// StopCleanupCallbacks bind cleanup decisions to a supervisor without making this file
+// depend on the supervisor's registry, descriptor persistence, or logging implementation.
+// Callers provide these operations at the lifecycle boundary, not dummy implementations.
+type StopCleanupCallbacks struct {
+	LiveSessionFiles       func() map[string]struct{}
+	ResolveLedger          func() (*RlmSpawnLedger, error)
+	PersistDescriptor      func(*StopCleanupDescriptor) error
+	TransitionStop         func()
+	CaptureUsage           func(sessionFile, childID, source string)
+	RemoveSessionArtifacts func(sessionFile string)
+	Log                    func(message string)
+}
+
+// StopCleanupDescriptor is the subset of the worker descriptor governing stop adoption.
+type StopCleanupDescriptor struct {
+	SessionFile     string
+	StopRequestedAt *string
+	ArchiveOnStop   *bool
+}
+
+// PersistRootStopIntent durably records archive intent before the worker receives stop.
+func PersistRootStopIntent(descriptor *StopCleanupDescriptor, now string, persist func(*StopCleanupDescriptor) error, transition func()) error {
+	if descriptor.StopRequestedAt == nil {
+		descriptor.StopRequestedAt = &now
+	}
+	archive := true
+	descriptor.ArchiveOnStop = &archive
+	if err := persist(descriptor); err != nil {
+		return err
+	}
+	transition()
+	return nil
+}
+
+// PersistSessionStopIntent leaves the session resumable. A failed rewrite is tolerated only
+// when a prior stop timestamp already proves that durable intent was previously recorded.
+func PersistSessionStopIntent(descriptor *StopCleanupDescriptor, now string, persist func(*StopCleanupDescriptor) error, transition func()) error {
+	oldAt, oldArchive := descriptor.StopRequestedAt, descriptor.ArchiveOnStop
+	if descriptor.StopRequestedAt == nil {
+		descriptor.StopRequestedAt = &now
+	}
+	if descriptor.ArchiveOnStop == nil {
+		archive := false
+		descriptor.ArchiveOnStop = &archive
+	}
+	if err := persist(descriptor); err != nil && oldAt == nil {
+		descriptor.StopRequestedAt, descriptor.ArchiveOnStop = oldAt, oldArchive
+		return err
+	}
+	transition()
+	return nil
+}
+
+// FinalizeWorkerStop applies the post-stop archive/cancel, deleted-child capture, and sweep
+// in order. Capture precedes artifact removal; adoption recovers the child id from a tombstone.
+func FinalizeWorkerStop(callbacks StopCleanupCallbacks, sessionFile string, deletedChild *DeletedChild) bool {
+	if sessionFile == "" {
+		return true
+	}
+	ledger, err := callbacks.ResolveLedger()
+	if err != nil {
+		callbacks.Log(fmt.Sprintf("stop finalize: could not resolve the spawn ledger: %v", err))
+		return false
+	}
+	live := callbacks.LiveSessionFiles()
+	cancelled, archiveErr := finalizeArchivedStop(ledger, sessionFile, live)
+	if cancelled > 0 {
+		callbacks.Log(fmt.Sprintf("stop finalize: cancelled %d scheduled job(s) of %s", cancelled, sessionFile))
+	}
+	settled := archiveErr == nil
+	if archiveErr != nil {
+		callbacks.Log(fmt.Sprintf("stop finalize: could not archive %s: %v", sessionFile, archiveErr))
+	}
+	childID, source := "", ""
+	if deletedChild != nil {
+		childID, source = deletedChild.ChildID, "rlm_delete"
+	} else {
+		edges, _, readErr := ledger.Read()
+		if readErr == nil {
+			canonical := CanonicalSessionPath(sessionFile)
+			for _, edge := range edges {
+				if edge.Deleted && CanonicalSessionPath(edge.Child) == canonical {
+					childID, source = edge.ChildID, "adoption"
+					break
+				}
+			}
+		}
+	}
+	if source != "" {
+		callbacks.CaptureUsage(sessionFile, childID, source)
+		callbacks.RemoveSessionArtifacts(sessionFile)
+	}
+	return settled
+}
+
+// FinalizeOwnedStop cancels a client-owned worker's schedules while preserving stores
+// belonging to any other live worker in its descendant tree.
+func FinalizeOwnedStop(callbacks StopCleanupCallbacks, sessionFile string) {
+	if sessionFile == "" {
+		return
+	}
+	ledger, err := callbacks.ResolveLedger()
+	if err != nil {
+		return
+	}
+	live := callbacks.LiveSessionFiles()
+	delete(live, CanonicalSessionPath(sessionFile))
+	cancelled, err := cancelScheduledJobsForMembers(stopSessionTree(ledger, sessionFile), live)
+	if err != nil {
+		callbacks.Log(fmt.Sprintf("owned stop: cron cancel failed: %v", err))
+		return
+	}
+	if cancelled > 0 {
+		callbacks.Log(fmt.Sprintf("owned stop: cancelled %d scheduled job(s) of %s", cancelled, sessionFile))
+	}
+}
+
 func cancelScheduledJobsForMembers(members []stopTreeMember, liveFiles map[string]struct{}) (int, error) {
 	if stopTreeCovered(members, liveFiles) {
 		return 0, nil
 	}
-	store := core.NewAgentCronJobStoreForSessionArtifacts()
+	store := core.NewSessionArtifactCronJobStore()
 	registered := false
 	for _, member := range members {
 		dir, ok := SessionArtifactDir(member.sessionFile, member.sessionID)
 		if !ok {
 			continue
 		}
-		if _, err := os.Stat(filepath.Join(dir, SessionScheduledJobsFilename)); err != nil {
+		if _, err := os.Stat(filepath.Join(dir, core.SessionScheduledJobsFilename)); err != nil {
 			continue
 		}
 		store.RegisterSessionArtifact(member.sessionID, dir)
