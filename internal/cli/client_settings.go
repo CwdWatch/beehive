@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/csmoke66/beehive/internal/core"
+	"github.com/csmoke66/beehive/internal/daemon"
+	"github.com/csmoke66/beehive/internal/types"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 )
 
@@ -279,4 +282,130 @@ func (s *CliClientSettings) TelemetryStatus() string {
 }
 func (s *CliClientSettings) SetTelemetryEnabledText(enabled bool) (string, error) {
 	return core.SetTelemetryEnabledText(s.manager(), s.AgentDir, enabled)
+}
+
+func (s *CliClientSettings) GlobalModelChoices() (GlobalModelChoices, error) {
+	policy := daemon.LoadModelAllowlist(s.Cwd, s.AgentDir)
+	if policy.Kind == daemon.AllowlistUnreadable {
+		return GlobalModelChoices{}, fmt.Errorf("%s", policy.Reason)
+	}
+	registry, err := core.NewModelRegistryFromAgentDir(s.AgentDir)
+	if err != nil {
+		return GlobalModelChoices{}, err
+	}
+	models := childChoices(registry.GetAll(), policy, nil)
+	if policy.Kind == daemon.AllowlistPatterns {
+		for _, rule := range policy.Values {
+			if !strings.ContainsAny(rule, "*?[") && strings.Contains(rule, "/") {
+				found := false
+				for _, m := range models {
+					if strings.EqualFold(m.Selector, rule) {
+						found = true
+						break
+					}
+				}
+				if !found {
+					models = append(models, ChildModelChoice{Selector: rule, Name: "Not in catalog", Allowed: true, Inherited: true})
+				}
+			}
+		}
+		sort.Slice(models, func(i, j int) bool { return models[i].Selector < models[j].Selector })
+	}
+	return GlobalModelChoices{Unrestricted: policy.Kind == daemon.AllowlistUnrestricted, Models: models}, nil
+}
+func (s *CliClientSettings) SetGlobalModels(models []string) error {
+	return s.manager().SetAllowedModels(models)
+}
+func (s *CliClientSettings) ChildPolicy(sessionFile string) (ChildPolicy, error) {
+	owner, err := subagentOwnerLog(sessionFile)
+	if err != nil {
+		return ChildPolicy{}, err
+	}
+	p, err := core.LoadSessionSubagentPolicy(owner)
+	if err != nil {
+		return ChildPolicy{}, err
+	}
+	global := daemon.LoadModelAllowlist(s.Cwd, s.AgentDir)
+	var count *int
+	if p.AllowedModels != nil {
+		n := len(p.AllowedModels)
+		count = &n
+	}
+	var effort *string
+	if p.Effort != nil {
+		effort = p.Effort
+	}
+	inherited := InheritedChildModels{All: global.Kind == daemon.AllowlistUnrestricted, Unreadable: global.Kind == daemon.AllowlistUnreadable}
+	if global.Kind == daemon.AllowlistPatterns || global.Kind == daemon.AllowlistSelected {
+		n := len(global.Values)
+		inherited.Patterns = &n
+	}
+	return ChildPolicy{ModelRules: count, Inherited: inherited, Effort: effort}, nil
+}
+func (s *CliClientSettings) ChildModelChoices(sessionFile string) (ChildModelChoices, error) {
+	owner, err := subagentOwnerLog(sessionFile)
+	if err != nil {
+		return ChildModelChoices{}, err
+	}
+	p, err := core.LoadSessionSubagentPolicy(owner)
+	if err != nil {
+		return ChildModelChoices{}, err
+	}
+	global := daemon.LoadModelAllowlist(s.Cwd, s.AgentDir)
+	var override *daemon.DaemonAllowlist
+	if p.AllowedModels != nil {
+		v := daemon.SessionModelOverride(p.AllowedModels, p.ExactModelSelectors)
+		override = &v
+	}
+	registry, err := core.NewModelRegistryFromAgentDir(s.AgentDir)
+	if err != nil {
+		return ChildModelChoices{}, err
+	}
+	choices := childChoices(registry.GetAll(), global, override)
+	summary, err := s.ChildPolicy(sessionFile)
+	if err != nil {
+		return ChildModelChoices{}, err
+	}
+	return ChildModelChoices{Policy: summary, Models: choices}, nil
+}
+func (s *CliClientSettings) SetChildModels(sessionFile string, models []string) error {
+	owner, err := subagentOwnerLog(sessionFile)
+	if err != nil {
+		return err
+	}
+	return core.SetSessionSubagentModels(owner, models)
+}
+func (s *CliClientSettings) SetChildEffort(sessionFile string, effort *types.ModelThinkingLevel) error {
+	owner, err := subagentOwnerLog(sessionFile)
+	if err != nil {
+		return err
+	}
+	return core.SetSessionSubagentEffort(owner, effort)
+}
+func childChoices(catalog []types.Model, global daemon.DaemonAllowlist, override *daemon.DaemonAllowlist) []ChildModelChoice {
+	out := make([]ChildModelChoice, 0, len(catalog))
+	for _, m := range catalog {
+		selector := m.Provider + "/" + m.ID
+		inherited := global.Allows(selector)
+		allowed := inherited
+		if override != nil {
+			allowed = override.Allows(selector)
+		}
+		out = append(out, ChildModelChoice{Selector: selector, Name: m.Name, Allowed: allowed, Inherited: inherited})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Selector < out[j].Selector })
+	dedup := out[:0]
+	for _, m := range out {
+		if len(dedup) == 0 || dedup[len(dedup)-1].Selector != m.Selector {
+			dedup = append(dedup, m)
+		}
+	}
+	return dedup
+}
+func subagentOwnerLog(sessionFile string) (string, error) {
+	header, ok := core.ReadSessionHeaderMetadata(sessionFile)
+	if !ok {
+		return "", fmt.Errorf("Cannot read the attached session header")
+	}
+	return core.SessionSubagentPolicyOwnerLog(sessionFile, core.ResolveSessionRLMDepth(header)), nil
 }
