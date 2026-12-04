@@ -133,7 +133,7 @@ func (s *SessionInbox) Push(n InboxNotice, at uint64) InboxMessage {
 	defer s.mu.Unlock()
 	s.state.NextID++
 	m := InboxMessage{ID: fmt.Sprintf("inbox-%d", s.state.NextID), Class: n.Class, ArrivedAtMS: at, Sender: n.Sender, Text: n.Text, Meta: n.Meta}
-	s.append(map[string]any{"kind": "message", "message": m})
+	s.append(inboxMessageRecord(m))
 	s.state.Messages = append(s.state.Messages, m)
 	return m
 }
@@ -241,6 +241,14 @@ func (s *SessionInbox) Count() (int, *uint64, map[string]uint64) {
 	}
 	return len(s.state.Messages), oldest, classes
 }
+func inboxMessageRecord(m InboxMessage) map[string]any {
+	b, _ := json.Marshal(m)
+	var fields map[string]any
+	_ = json.Unmarshal(b, &fields)
+	fields["kind"] = "message"
+	return fields
+}
+
 func (s *SessionInbox) append(v any) {
 	if s.journal == "" {
 		return
@@ -269,19 +277,19 @@ func (s *SessionInbox) replay() {
 	sc := bufio.NewScanner(strings.NewReader(string(b)))
 	for sc.Scan() {
 		var v struct {
-			Kind    string       `json:"kind"`
-			Message InboxMessage `json:"message"`
-			ID      string       `json:"id"`
-			IDs     []string     `json:"ids"`
-			Next    uint64       `json:"nextId"`
+			Kind string `json:"kind"`
+			InboxMessage
+			ID   string   `json:"id"`
+			IDs  []string `json:"ids"`
+			Next uint64   `json:"nextId"`
 		}
 		if json.Unmarshal(sc.Bytes(), &v) != nil {
 			continue
 		}
 		switch v.Kind {
 		case "message":
-			s.state.Messages = append(s.state.Messages, v.Message)
-			fmt.Sscanf(v.Message.ID, "inbox-%d", &s.state.NextID)
+			s.state.Messages = append(s.state.Messages, v.InboxMessage)
+			fmt.Sscanf(v.InboxMessage.ID, "inbox-%d", &s.state.NextID)
 		case "drained":
 			s.state.Messages = nil
 		case "withdrawn":
@@ -322,7 +330,7 @@ func (s *SessionInbox) compact() {
 	enc := json.NewEncoder(f)
 	_ = enc.Encode(map[string]any{"kind": "counter", "nextId": s.state.NextID})
 	for _, m := range s.state.Messages {
-		_ = enc.Encode(map[string]any{"kind": "message", "message": m})
+		_ = enc.Encode(inboxMessageRecord(m))
 	}
 	e = f.Sync()
 	f.Close()
