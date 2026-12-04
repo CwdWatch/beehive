@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"encoding/json"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 )
@@ -163,16 +162,11 @@ func FindMostRecentSessionForCWD(dir, cwd string) (SessionInfo, bool) {
 	return best, found
 }
 
-func listSessions(dir string) []SessionInfo {
-	files, _ := os.ReadDir(dir)
-	var out []SessionInfo
-	for _, f := range files {
-		if f.IsDir() || filepath.Ext(f.Name()) != ".jsonl" {
-			continue
-		}
-		if info, ok := ReadSessionInfo(filepath.Join(dir, f.Name())); ok {
-			out = append(out, info)
-		}
+// readSessionInfo adapts the catalog scan's error-returning interface.
+func readSessionInfo(path string) (SessionInfo, error) {
+	info, ok := ReadSessionInfo(path)
+	if !ok {
+		return SessionInfo{}, os.ErrInvalid
 	}
-	return out
+	return info, nil
 }
