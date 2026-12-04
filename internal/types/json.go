@@ -6,6 +6,8 @@ import (
 	"fmt"
 )
 
+type JsonMap = OrderedObject
+
 // OrderedObject preserves insertion order and unknown JSON fields.
 type OrderedObject struct {
 	Keys   []string
