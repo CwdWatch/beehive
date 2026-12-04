@@ -3,6 +3,7 @@ package core
 import (
 	"encoding/json"
 	"sync"
+	"time"
 )
 
 const DefaultMaxOutputChars = 65536
@@ -324,4 +325,18 @@ func parseAttachmentDisplay(payload json.RawMessage) (*KernelAttachment, *Attach
 }
 func parseSentAgentMessage(payload json.RawMessage) (*KernelSentAgentMessage, bool) {
 	return ParseSentAgentMessage(payload)
+}
+
+type InternalExecuteResult struct {
+	result     ExecuteResult
+	doneFields json.RawMessage
+}
+
+func abortedExecuteResult(started time.Time) InternalExecuteResult {
+	ms := uint64(time.Since(started).Milliseconds())
+	return InternalExecuteResult{result: ExecuteResult{Stdout: "", Stderr: "", Status: ExecuteStatusAborted, DurationMS: &ms}}
+}
+func (r InternalExecuteResult) ResultValue() ExecuteResult { return r.result }
+func (r InternalExecuteResult) DoneFields() json.RawMessage {
+	return append(json.RawMessage(nil), r.doneFields...)
 }
