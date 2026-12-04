@@ -56,6 +56,22 @@ type AcpMcpServerConfig struct {
 
 func (m AcpMcpServerConfig) ServerName() string { return m.Name }
 func (m McpServerConfig) ServerType() string    { return m.Type }
+func (m McpServerConfig) IsEnabled() bool       { return m.Enabled == nil || *m.Enabled }
+func (m *McpServerConfig) UnmarshalJSON(data []byte) error {
+	type plain McpServerConfig
+	var v struct {
+		plain
+		BearerSnake *string `json:"bearer_token_env_var"`
+	}
+	if err := json.Unmarshal(data, &v); err != nil {
+		return err
+	}
+	*m = McpServerConfig(v.plain)
+	if m.BearerTokenEnvVar == nil {
+		m.BearerTokenEnvVar = v.BearerSnake
+	}
+	return nil
+}
 func ParseMcpServerConfig(data []byte) (McpServerConfig, error) {
 	var c McpServerConfig
 	e := json.Unmarshal(data, &c)
