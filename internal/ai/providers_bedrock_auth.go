@@ -228,3 +228,77 @@ func ShouldUseExplicitBedrockEndpoint(baseURL string, configuredRegion *string, 
 	r := GetStandardBedrockEndpointRegion(baseURL)
 	return r == nil || configuredRegion == nil && !hasProfile
 }
+
+func envRegionOrProfile(lookup func(string) (string, bool), home string) *string {
+	for _, key := range []string{"AWS_REGION", "AWS_DEFAULT_REGION"} {
+		if v, ok := lookup(key); ok && v != "" {
+			return &v
+		}
+	}
+	profile, ok := lookup("AWS_PROFILE")
+	if !ok || profile == "" {
+		return nil
+	}
+	paths := awsFilePaths(lookup, home)
+	if paths.Config == "" {
+		return nil
+	}
+	data, err := os.ReadFile(paths.Config)
+	if err != nil {
+		return nil
+	}
+	in := false
+	for _, line := range strings.Split(string(data), "\n") {
+		s := strings.TrimSpace(line)
+		if strings.HasPrefix(s, "[") && strings.HasSuffix(s, "]") {
+			name := strings.TrimSpace(s[1 : len(s)-1])
+			in = name == "profile "+profile || name == profile
+			continue
+		}
+		if !in {
+			continue
+		}
+		k, v, ok := strings.Cut(s, "=")
+		if ok && strings.TrimSpace(k) == "region" {
+			r := strings.TrimSpace(v)
+			return &r
+		}
+	}
+	return nil
+}
+func ResolveBedrockEndpoint(baseURL string, region *string, lookup func(string) (string, bool), home string) (string, string) {
+	configured := region
+	if configured == nil {
+		for _, key := range []string{"AWS_REGION", "AWS_DEFAULT_REGION"} {
+			if v, ok := lookup(key); ok && v != "" {
+				configured = &v
+				break
+			}
+		}
+	}
+	profile, _ := lookup("AWS_PROFILE")
+	explicit := ShouldUseExplicitBedrockEndpoint(baseURL, configured, profile != "")
+	if explicit && baseURL != "" {
+		resolved := configured
+		if resolved == nil {
+			resolved = GetStandardBedrockEndpointRegion(baseURL)
+		}
+		if resolved == nil {
+			resolved = envRegionOrProfile(lookup, home)
+		}
+		if resolved == nil {
+			v := "us-east-1"
+			resolved = &v
+		}
+		return strings.TrimRight(baseURL, "/"), *resolved
+	}
+	resolved := configured
+	if resolved == nil {
+		resolved = envRegionOrProfile(lookup, home)
+	}
+	if resolved == nil {
+		v := "us-east-1"
+		resolved = &v
+	}
+	return "https://bedrock-runtime." + *resolved + ".amazonaws.com", *resolved
+}

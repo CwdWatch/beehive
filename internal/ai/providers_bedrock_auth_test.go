@@ -51,3 +51,15 @@ func TestStandardBedrockEndpointRegionAndSelection(t *testing.T) {
 		t.Fatal("configured region selects standard endpoint")
 	}
 }
+
+func TestResolveBedrockEndpointUsesExplicitRegion(t *testing.T) {
+	endpoint, region := ResolveBedrockEndpoint("", nil, func(k string) (string, bool) {
+		if k == "AWS_REGION" {
+			return "eu-central-1", true
+		}
+		return "", false
+	}, "")
+	if region != "eu-central-1" || endpoint != "https://bedrock-runtime.eu-central-1.amazonaws.com" {
+		t.Fatalf("%s %s", endpoint, region)
+	}
+}
