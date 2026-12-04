@@ -87,11 +87,7 @@ func (i *Inner) waitForHostRequestsToSettle(timeoutMS uint64) {
 	}
 }
 func (i *Inner) waitForKernelExit() {
-	if i.kernelExit == nil {
-		return
-	}
-	select {
-	case <-i.kernelExit:
-	case <-time.After(5 * time.Second):
+	if i.kernelExit != nil {
+		<-i.kernelExit
 	}
 }
