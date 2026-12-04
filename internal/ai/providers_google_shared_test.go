@@ -20,3 +20,14 @@ func TestGoogleModelClassification(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestGoogleThinkingBudgetDefaultsAndOverrides(t *testing.T) {
+	if got := GetGoogleThinkingBudget("gemini-2.5-pro", GoogleBudgetHigh, nil); got != 32768 {
+		t.Fatal(got)
+	}
+	n := uint64(77)
+	custom := &ThinkingBudgets{High: &n}
+	if got := GetGoogleThinkingBudget("other", GoogleBudgetHigh, custom); got != 77 {
+		t.Fatal(got)
+	}
+}
