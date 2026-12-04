@@ -167,3 +167,7 @@ func SigV4HeadersAt(p SigV4Params, c AwsCredentials, unixSeconds int64) (string,
 	authorization := fmt.Sprintf("AWS4-HMAC-SHA256 Credential=%s/%s, SignedHeaders=%s, Signature=%s", c.AccessKeyID, scope, signed, signature)
 	return amzDate, authorization, c.SessionToken
 }
+
+func SigV4Headers(p SigV4Params, c AwsCredentials) (string, string, *string) {
+	return SigV4HeadersAt(p, c, time.Now().Unix())
+}
