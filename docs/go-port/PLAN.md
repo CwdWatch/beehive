@@ -82,8 +82,9 @@ A Rust `mod.rs` becomes `<dir>.go`. Tests sit beside the file as `_test.go`.
   owner's files. Never `git add -A`, `git commit -a`, `git stash`, `git reset`, `git checkout --`.
 - Commit only your paths: `git add <files> && git commit -m "go(<owner>): ..." -- <files>`;
   if `index.lock` exists, wait a second and retry. Never push. Never set a git identity.
+- The repo root has a Rust `vendor/` dir, so plain `go build` fails with a vendor mismatch: always run go commands with `GOFLAGS=-mod=mod`.
 - Build check (one build at a time on this machine):
-  `flock /dev/shm/beehive-go-build.lock nice go build -gcflags=-e ./internal/<pkg>/ 2>&1 | grep -F '<one of your file names>'`
+  `GOFLAGS=-mod=mod flock /dev/shm/beehive-go-build.lock nice go build -gcflags=-e ./internal/<pkg>/ 2>&1 | grep -F '<one of your file names>'`
   Other owners' files in the same package may be unfinished; fix errors in your files only.
   A missing symbol that belongs to another owner: code against the expected name and list it
   in your report.
