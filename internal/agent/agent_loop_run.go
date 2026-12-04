@@ -9,16 +9,16 @@ func runAgentLoopOnce(ctx context.Context, current *AgentContext, config *AgentL
 	if signal != nil && signal.IsAborted() {
 		return nil, AbortedError{}
 	}
-	converted := ProviderMessages{Messages: append([]AgentMessage(nil), current.Messages...)}
 	var err error
-	if config.ConvertToLlm != nil {
-		converted, err = config.ConvertToLlm(ctx, current.Messages)
+	if config.TransformContext != nil {
+		current.Messages, err = config.TransformContext(ctx, current.Messages, signalOrNever(signal))
 		if err != nil {
 			return nil, err
 		}
 	}
-	if config.TransformContext != nil {
-		current.Messages, err = config.TransformContext(ctx, current.Messages, signalOrNever(signal))
+	converted := ProviderMessages{Messages: append([]AgentMessage(nil), current.Messages...)}
+	if config.ConvertToLlm != nil {
+		converted, err = config.ConvertToLlm(ctx, current.Messages)
 		if err != nil {
 			return nil, err
 		}
@@ -27,11 +27,22 @@ func runAgentLoopOnce(ctx context.Context, current *AgentContext, config *AgentL
 	if config.GetSystemPrompt != nil {
 		system = config.GetSystemPrompt()
 	}
-	llm := LlmContext{Messages: converted.Messages, TailContext: converted.TailContext, Tools: []ToolDefinition{}}
-	if system != "" {
-		llm.SystemPrompt = &system
+	llm := LlmContext{Messages: converted.Messages, TailContext: converted.TailContext, Tools: make([]ToolDefinition, 0, len(current.Tools))}
+	llm.SystemPrompt = &system
+	for _, tool := range current.Tools {
+		llm.Tools = append(llm.Tools, ToolDefinition{Name: tool.Name(), Description: tool.Description(), Parameters: tool.Parameters()})
 	}
-	opts := StreamRequestOptions{Reasoning: config.Reasoning, Signal: signalOrNever(signal), APIKey: config.APIKey, SessionID: config.SessionID, Transport: config.Transport, ServiceTier: config.ServiceTier, Temperature: config.Temperature, MaxTokens: config.MaxTokens}
+	apiKey := config.APIKey
+	if config.GetApiKey != nil {
+		apiKey, err = config.GetApiKey(ctx, config.Model.Provider)
+		if err != nil {
+			return nil, err
+		}
+		if apiKey == nil {
+			apiKey = config.APIKey
+		}
+	}
+	opts := StreamRequestOptions{Reasoning: config.Reasoning, Signal: signalOrNever(signal), APIKey: apiKey, SessionID: config.SessionID, Transport: config.Transport, ServiceTier: config.ServiceTier, Temperature: config.Temperature, MaxTokens: config.MaxTokens}
 	stream, err := streamFn(ctx, config.Model, llm, opts)
 	if err != nil {
 		return nil, err
