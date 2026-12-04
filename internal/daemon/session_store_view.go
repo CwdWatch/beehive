@@ -7,6 +7,20 @@ import (
 )
 
 // MessageWindowScalars summarizes the active branch without retaining another transcript copy.
+type TranscriptPageRows struct {
+	Messages     []json.RawMessage
+	FirstEntryID *string
+	LastEntryID  *string
+	More         bool
+}
+type TranscriptPage struct {
+	From   string
+	Before *string
+	After  *string
+	Until  *string
+	Limit  int
+}
+
 type MessageWindowScalars struct {
 	LastTimestampMS *uint64
 	MessageCount    int
@@ -336,4 +350,77 @@ func isoTimestampMS(timestamp string) uint64 {
 		return 0
 	}
 	return uint64(t.UnixMilli())
+}
+
+// TranscriptPage returns a bounded display slice with compactions represented in place.
+func (s *SessionFile) TranscriptPage(page TranscriptPage) *TranscriptPageRows {
+	branch := s.Branch()
+	type row struct {
+		id      string
+		message json.RawMessage
+	}
+	rows := []row{}
+	for _, e := range branch {
+		if e.Type == "compaction" {
+			rows = append(rows, row{e.ID, compactionSummary(e, 0)})
+			continue
+		}
+		if m, ok := wireMessage(e); ok {
+			rows = append(rows, row{e.ID, m})
+		}
+	}
+	limit := page.Limit
+	if limit < 0 {
+		limit = 0
+	}
+	start, end := 0, len(rows)
+	if page.From == "start" {
+		if page.After != nil {
+			for i, r := range rows {
+				if r.id == *page.After {
+					start = i + 1
+					break
+				}
+			}
+		}
+		if page.Until != nil {
+			for i, r := range rows {
+				if r.id == *page.Until {
+					end = i
+					break
+				}
+			}
+		}
+		end = start + limit
+		if end > len(rows) {
+			end = len(rows)
+		}
+	} else {
+		if page.Before != nil {
+			for i, r := range rows {
+				if r.id == *page.Before {
+					end = i
+					break
+				}
+			}
+		}
+		start = end - limit
+		if start < 0 {
+			start = 0
+		}
+	}
+	if start > end {
+		start = end
+	}
+	selected := rows[start:end]
+	out := &TranscriptPageRows{Messages: make([]json.RawMessage, 0, len(selected)), More: start > 0 || end < len(rows)}
+	if len(selected) > 0 {
+		a, b := selected[0].id, selected[len(selected)-1].id
+		out.FirstEntryID = &a
+		out.LastEntryID = &b
+	}
+	for _, r := range selected {
+		out.Messages = append(out.Messages, r.message)
+	}
+	return out
 }
