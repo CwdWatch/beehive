@@ -125,3 +125,14 @@ func (n *MistralToolCallIDNormalizer) Normalize(id string) string {
 		}
 	}
 }
+
+const APIMistralConversations = "mistral-conversations"
+
+type MistralOptions struct {
+	Base            StreamOptions
+	ToolChoice      *MistralToolChoice
+	PromptMode      *MistralPromptMode
+	ReasoningEffort *MistralReasoningEffort
+}
+
+func MistralOptionsFromBase(base StreamOptions) MistralOptions { return MistralOptions{Base: base} }
