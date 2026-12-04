@@ -91,8 +91,6 @@ type KernelBashCommands struct {
 	Lines int    `json:"lines"`
 }
 type KernelError = KernelErrorInfo
-type StreamCallback func(string, StreamName)
-type BackgroundWorkSettledCallback func()
 type LateSentAgentMessageCallback func(KernelSentAgentMessage)
 type ExecuteOptions struct {
 	Signal                 *AbortSignal
