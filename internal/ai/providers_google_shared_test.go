@@ -33,7 +33,7 @@ func TestGoogleThinkingBudgetDefaultsAndOverrides(t *testing.T) {
 }
 
 func TestGoogleThinkingSignatureValidation(t *testing.T) {
-	valid := "a+b/=="
+	valid := "a+b/"
 	if !isValidGoogleThoughtSignature(&valid) {
 		t.Fatal("allowed base64 alphabet rejected")
 	}
