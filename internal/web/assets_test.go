@@ -1,0 +1,35 @@
+package web
+
+import (
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+func TestAssetsSPAAndAPIHandling(t *testing.T) {
+	state := &appState{}
+	for _, tc := range []struct {
+		path, wantType, wantCache string
+		status                    int
+	}{{"/", "text/html; charset=utf-8", "no-cache", 200}, {"/missing/route", "text/html; charset=utf-8", "no-cache", 200}, {"/api/missing", "", "", 404}, {"/assets/index-Bq24tu4B.js", "text/javascript; charset=utf-8", "public, max-age=31536000, immutable", 200}} {
+		req := httptest.NewRequest("GET", tc.path, nil)
+		w := httptest.NewRecorder()
+		state.serveAssets(w, req)
+		if w.Code != tc.status {
+			t.Errorf("%s status=%d", tc.path, w.Code)
+		}
+		if tc.wantType != "" && !strings.HasPrefix(w.Header().Get("Content-Type"), tc.wantType) {
+			t.Errorf("%s content type=%q", tc.path, w.Header().Get("Content-Type"))
+		}
+		if tc.wantCache != "" && w.Header().Get("Cache-Control") != tc.wantCache {
+			t.Errorf("%s cache=%q", tc.path, w.Header().Get("Cache-Control"))
+		}
+	}
+}
+func TestAssetContentTypes(t *testing.T) {
+	for ext, want := range map[string]string{"html": "text/html; charset=utf-8", "mjs": "text/javascript; charset=utf-8", "map": "application/json", "woff": "font/woff", "bin": "application/octet-stream"} {
+		if got := assetContentType("file." + ext); got != want {
+			t.Errorf("%s: got %q want %q", ext, got, want)
+		}
+	}
+}
