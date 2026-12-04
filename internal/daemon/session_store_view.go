@@ -395,32 +395,51 @@ func (s *SessionFile) TranscriptPage(page TranscriptPage) *TranscriptPageRows {
 	start, end := 0, len(rows)
 	if page.From == "start" {
 		if page.After != nil {
+			found := false
 			for i, r := range rows {
 				if r.id == *page.After {
 					start = i + 1
+					found = true
 					break
 				}
+			}
+			if !found {
+				return nil
 			}
 		}
 		if page.Until != nil {
+			found := false
 			for i, r := range rows {
 				if r.id == *page.Until {
 					end = i
+					found = true
 					break
 				}
 			}
+			if !found {
+				return nil
+			}
 		}
-		end = start + limit
-		if end > len(rows) {
-			end = len(rows)
+		pageEnd := start + limit
+		if pageEnd > end {
+			pageEnd = end
 		}
+		if pageEnd > len(rows) {
+			pageEnd = len(rows)
+		}
+		end = pageEnd
 	} else {
 		if page.Before != nil {
+			found := false
 			for i, r := range rows {
 				if r.id == *page.Before {
 					end = i
+					found = true
 					break
 				}
+			}
+			if !found {
+				return nil
 			}
 		}
 		start = end - limit
@@ -564,7 +583,14 @@ func (s *SessionFile) SessionMessages(start int64, limit int, keepRole func(stri
 	}
 	items := []item{}
 	for _, e := range s.Branch() {
-		m, ok := wireMessage(e)
+		var m json.RawMessage
+		var ok bool
+		if e.Type == "compaction" {
+			m = compactionSummary(e, 0)
+			ok = true
+		} else {
+			m, ok = wireMessage(e)
+		}
 		if !ok {
 			continue
 		}
@@ -626,9 +652,16 @@ func CompileRoleFilter(patterns []string) (func(string) bool, error) {
 func (s *SessionFile) BranchRoleCounts() map[string]int {
 	counts := map[string]int{}
 	for _, e := range s.Branch() {
-		if m, ok := wireMessage(e); ok {
-			role := messageRoleValue(m)
-			counts[role]++
+		var m json.RawMessage
+		var ok bool
+		if e.Type == "compaction" {
+			m = compactionSummary(e, 0)
+			ok = true
+		} else {
+			m, ok = wireMessage(e)
+		}
+		if ok {
+			counts[messageRoleValue(m)]++
 		}
 	}
 	return counts
