@@ -98,13 +98,13 @@ type AssistantContentBlock struct {
 	ToolCall *ToolCall        `json:"-"`
 }
 type UserContent struct {
-	TextValue *string
-	Blocks    []UserContentBlock
+	Text   string
+	Blocks []UserContentBlock
 }
 
-func (c UserContent) Text() string {
-	if c.TextValue != nil {
-		return *c.TextValue
+func UserContentText(c UserContent) string {
+	if c.Text != "" {
+		return c.Text
 	}
 	s := ""
 	for i, b := range c.Blocks {
