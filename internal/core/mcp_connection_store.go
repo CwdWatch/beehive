@@ -65,10 +65,13 @@ func (s *McpConnectionStore) Load() {
 	}
 	s.records = map[string]McpConnectionRecord{}
 	for id, r := range f.Connections {
-		if r.ConnectionID != "" && r.ServiceID != "" && r.Endpoint != "" && r.Label != "" && r.CreatedAt > 0 && r.UpdatedAt > 0 {
+		if id == r.ConnectionID && mcpConnectionRecordValid(r) {
 			s.records[id] = r
 		}
 	}
+}
+func mcpConnectionRecordValid(r McpConnectionRecord) bool {
+	return r.ConnectionID != "" && r.ServiceID != "" && r.Endpoint != "" && r.Label != "" && r.CreatedAt > 0 && r.UpdatedAt > 0
 }
 func (s *McpConnectionStore) Records() []McpConnectionRecord {
 	s.mu.Lock()
@@ -117,7 +120,12 @@ func (s *McpConnectionStore) mutate(fn func(map[string]McpConnectionRecord)) err
 				Connections map[string]McpConnectionRecord `json:"connections"`
 			}
 			if json.Unmarshal(b, &f) == nil && f.Version == 1 && f.Connections != nil {
-				next = f.Connections
+				next = make(map[string]McpConnectionRecord, len(f.Connections))
+				for id, record := range f.Connections {
+					if id == record.ConnectionID && mcpConnectionRecordValid(record) {
+						next[id] = record
+					}
+				}
 			}
 		}
 	}
