@@ -20,23 +20,37 @@ impl Worker {
         // Cancellation is deliberately excluded: it must reach the live turn immediately.
         let history_page = command_type == "get_messages"
             && transcript_page(payload).is_some_and(|page| page.reads_history());
-        if history_page
+        let read_only_history = history_page
             || matches!(
                 command_type,
                 "get_session_tree"
                     | "get_context_tree"
                     | "get_user_messages_for_forking"
-                    | "set_session_entry_label"
-                    | "navigate_tree"
-                    | "fork"
                     | "export_html"
                     | "export_jsonl"
+            );
+        let mut hydrated = false;
+        if read_only_history
+            || matches!(
+                command_type,
+                "set_session_entry_label" | "navigate_tree" | "fork"
             )
         {
-            if let Err(error) = self.hydrate_history().await {
-                return response_failure(None, command_type, &error.to_string(), None);
+            match self.hydrate_history().await {
+                Ok(loaded) => hydrated = loaded && read_only_history,
+                Err(error) => {
+                    return response_failure(None, command_type, &error.to_string(), None);
+                }
             }
         }
+        let response = self.dispatch_hydrated(command_type, payload).await;
+        if hydrated {
+            self.release_history().await;
+        }
+        response
+    }
+
+    async fn dispatch_hydrated(&self, command_type: &str, payload: &Value) -> DaemonResponse {
         match command_type {
             "create" => self.handle_create(payload).await,
             "attach" => self.handle_attach(payload),
@@ -739,10 +753,14 @@ impl Worker {
         };
         let mut slice = read();
         if slice.is_none() {
-            if let Err(error) = self.hydrate_history().await {
-                return response_failure(None, NAME, &error.to_string(), None);
-            }
+            let hydrated = match self.hydrate_history().await {
+                Ok(loaded) => loaded,
+                Err(error) => return response_failure(None, NAME, &error.to_string(), None),
+            };
             slice = read();
+            if hydrated {
+                self.release_history().await;
+            }
         }
         let Some(slice) = slice else {
             return response_failure(None, NAME, "Session history is unavailable", None);
@@ -750,8 +768,41 @@ impl Worker {
         response_success(None, NAME, Some(slice.into_reply()))
     }
 
-    /// Load a windowed store's full history in place; a full store stays as it is.
-    async fn hydrate_history(&self) -> Result<()> {
+    /// Drop the history a read-only command hydrated: reopen the window and swap it in.
+    async fn release_history(&self) {
+        let Some(path) = self
+            .core
+            .lock()
+            .unwrap()
+            .store
+            .as_ref()
+            .filter(|store| store.window.is_none() && store.path.is_file())
+            .map(|store| store.path.clone())
+        else {
+            return;
+        };
+        let load_path = path.clone();
+        let Ok(Ok(windowed)) =
+            tokio::task::spawn_blocking(move || SessionFile::open_windowed(&load_path)).await
+        else {
+            return;
+        };
+        if let Some(store) = self
+            .core
+            .lock()
+            .unwrap()
+            .store
+            .as_mut()
+            .filter(|store| store.path == path)
+        {
+            store.rewindow(windowed);
+        }
+        bh_types::memory_release::trim_freed_heap();
+    }
+
+    /// Load a windowed store's full history in place; a full store stays as it is. Returns
+    /// whether this call loaded it.
+    async fn hydrate_history(&self) -> Result<bool> {
         let Some(path) = self
             .core
             .lock()
@@ -761,7 +812,7 @@ impl Worker {
             .filter(|store| store.window.is_some())
             .map(|store| store.path.clone())
         else {
-            return Ok(());
+            return Ok(false);
         };
         let load_path = path.clone();
         let full = tokio::task::spawn_blocking(move || SessionFile::open(&load_path)).await??;
@@ -778,7 +829,7 @@ impl Worker {
         // The hydrated full file was a transient whole-file copy on
         // top of the installed history: release its freed heap.
         bh_types::memory_release::trim_freed_heap();
-        Ok(())
+        Ok(true)
     }
 
     fn handle_get_queue(&self) -> DaemonResponse {

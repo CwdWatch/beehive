@@ -304,6 +304,28 @@ impl SessionFile {
         *self = full;
     }
 
+    /// Swap this fully hydrated store for a freshly opened windowed one of the same file,
+    /// so the history a read-only command loaded does not stay resident. Keeps this store
+    /// (returns `false`) when a row was appended or the leaf moved since `windowed` was read.
+    pub(crate) fn rewindow(&mut self, mut windowed: Self) -> bool {
+        if self.window.is_some()
+            || windowed.window.is_none()
+            || windowed.leaf_id != self.leaf_id
+            || windowed.entries.last().map(|entry| &entry.id)
+                != self.entries.last().map(|entry| &entry.id)
+        {
+            return false;
+        }
+        windowed.lease.clone_from(&self.lease);
+        windowed.billed_row_sink.clone_from(&self.billed_row_sink);
+        windowed
+            .child_usage_recovery
+            .clone_from(&self.child_usage_recovery);
+        windowed.anthropic_warning_shown = self.anthropic_warning_shown;
+        *self = windowed;
+        true
+    }
+
     /// Create a new in-memory session; persisted with the first flush.
     pub fn create(cwd: &str, parent_session: Option<&str>, rlm_depth: u32) -> Self {
         let header = SessionHeader {
