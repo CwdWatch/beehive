@@ -7,35 +7,47 @@ import (
 	"strings"
 )
 
-type ModelCostConfig struct{ Input, Output, CacheRead, CacheWrite *float64 }
+type ModelCostConfig struct {
+	Input      *float64 `json:"input,omitempty"`
+	Output     *float64 `json:"output,omitempty"`
+	CacheRead  *float64 `json:"cacheRead,omitempty"`
+	CacheWrite *float64 `json:"cacheWrite,omitempty"`
+}
 type ModelDefinition struct {
-	ID                       string `json:"id"`
-	Name, API, BaseURL       *string
-	Reasoning                *bool
-	ThinkingLevelMap         map[string]*string `json:"thinkingLevelMap,omitempty"`
-	Input                    []string           `json:"input,omitempty"`
-	Cost                     *ModelCostConfig   `json:"cost,omitempty"`
-	ContextWindow, MaxTokens *uint64
-	Headers                  map[string]string `json:"headers,omitempty"`
-	Compat                   json.RawMessage   `json:"compat,omitempty"`
+	ID               string             `json:"id"`
+	Name             *string            `json:"name,omitempty"`
+	API              *string            `json:"api,omitempty"`
+	BaseURL          *string            `json:"baseUrl,omitempty"`
+	Reasoning        *bool              `json:"reasoning,omitempty"`
+	ThinkingLevelMap map[string]*string `json:"thinkingLevelMap,omitempty"`
+	Input            []string           `json:"input,omitempty"`
+	Cost             *ModelCostConfig   `json:"cost,omitempty"`
+	ContextWindow    *uint64            `json:"contextWindow,omitempty"`
+	MaxTokens        *uint64            `json:"maxTokens,omitempty"`
+	Headers          map[string]string  `json:"headers,omitempty"`
+	Compat           json.RawMessage    `json:"compat,omitempty"`
 }
 type ModelOverride struct {
-	Name                     *string
-	Reasoning                *bool
-	ThinkingLevelMap         map[string]*string `json:"thinkingLevelMap,omitempty"`
-	Input                    []string           `json:"input,omitempty"`
-	Cost                     *ModelCostConfig   `json:"cost,omitempty"`
-	ContextWindow, MaxTokens *uint64
-	Headers                  map[string]string `json:"headers,omitempty"`
-	Compat                   json.RawMessage   `json:"compat,omitempty"`
+	Name             *string            `json:"name,omitempty"`
+	Reasoning        *bool              `json:"reasoning,omitempty"`
+	ThinkingLevelMap map[string]*string `json:"thinkingLevelMap,omitempty"`
+	Input            []string           `json:"input,omitempty"`
+	Cost             *ModelCostConfig   `json:"cost,omitempty"`
+	ContextWindow    *uint64            `json:"contextWindow,omitempty"`
+	MaxTokens        *uint64            `json:"maxTokens,omitempty"`
+	Headers          map[string]string  `json:"headers,omitempty"`
+	Compat           json.RawMessage    `json:"compat,omitempty"`
 }
 type ProviderConfig struct {
-	Name, BaseURL, APIKey, API *string
-	Headers                    map[string]string        `json:"headers,omitempty"`
-	Compat                     json.RawMessage          `json:"compat,omitempty"`
-	AuthHeader                 *bool                    `json:"authHeader,omitempty"`
-	Models                     []ModelDefinition        `json:"models,omitempty"`
-	ModelOverrides             map[string]ModelOverride `json:"modelOverrides,omitempty"`
+	Name           *string                  `json:"name,omitempty"`
+	BaseURL        *string                  `json:"baseUrl,omitempty"`
+	APIKey         *string                  `json:"apiKey,omitempty"`
+	API            *string                  `json:"api,omitempty"`
+	Headers        map[string]string        `json:"headers,omitempty"`
+	Compat         json.RawMessage          `json:"compat,omitempty"`
+	AuthHeader     *bool                    `json:"authHeader,omitempty"`
+	Models         []ModelDefinition        `json:"models,omitempty"`
+	ModelOverrides map[string]ModelOverride `json:"modelOverrides,omitempty"`
 }
 type ModelsConfig struct {
 	Providers map[string]ProviderConfig `json:"providers"`
