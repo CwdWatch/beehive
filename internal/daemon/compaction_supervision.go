@@ -3,6 +3,7 @@ package daemon
 import (
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"sync"
 	"time"
 )
@@ -99,14 +100,18 @@ type TerminalCompactionRecord struct {
 
 // TerminalCompactionJournal stores unresolved terminal declarations as JSONL.
 type TerminalCompactionJournal struct {
-	mu      sync.Mutex
-	path    string
-	records map[string]TerminalCompactionRecord
+	mu        sync.Mutex
+	path      string
+	records   map[string]TerminalCompactionRecord
+	retryable map[string]TerminalCompactionRecord
 }
 
-// OpenTerminalCompactionJournal reads existing complete rows and tolerates an incomplete tail.
+// OpenTerminalCompactionJournal reads complete JSONL records and ignores a torn tail.
 func OpenTerminalCompactionJournal(path string) (*TerminalCompactionJournal, error) {
-	j := &TerminalCompactionJournal{path: path, records: map[string]TerminalCompactionRecord{}}
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return nil, err
+	}
+	j := &TerminalCompactionJournal{path: path, records: map[string]TerminalCompactionRecord{}, retryable: map[string]TerminalCompactionRecord{}}
 	b, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
 		return j, nil
@@ -120,27 +125,31 @@ func OpenTerminalCompactionJournal(path string) (*TerminalCompactionJournal, err
 			continue
 		}
 		var rec TerminalCompactionRecord
-		if err := json.Unmarshal(b[start:i], &rec); err != nil {
-			return nil, err
+		if json.Unmarshal(b[start:i], &rec) == nil && rec.ActiveSessionID != "" {
+			j.records[rec.ActiveSessionID] = rec
 		}
-		j.records[rec.ActiveSessionID] = rec
 		start = i + 1
 	}
 	return j, nil
 }
 
-// Declare persists and indexes one terminal declaration.
+// Declare durably appends one declaration; manual aborts do not displace pending records.
 func (j *TerminalCompactionJournal) Declare(record TerminalCompactionRecord) error {
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	if _, ok := j.records[record.ActiveSessionID]; ok {
-		return nil
+	if record.Reason == "manual" {
+		if _, ok := j.records[record.ActiveSessionID]; ok {
+			return nil
+		}
+		if _, ok := j.retryable[record.ActiveSessionID]; ok {
+			return nil
+		}
 	}
 	if record.Version == 0 {
 		record.Version = 1
 	}
 	if record.Type == "" {
-		record.Type = "interrupted_compaction"
+		record.Type = "terminal_compaction"
 	}
 	if record.DeclaredAt == "" {
 		record.DeclaredAt = time.Now().UTC().Format(time.RFC3339Nano)
@@ -151,37 +160,94 @@ func (j *TerminalCompactionJournal) Declare(record TerminalCompactionRecord) err
 	}
 	f, err := os.OpenFile(j.path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
 	if err != nil {
+		j.retryable[record.ActiveSessionID] = record
 		return err
 	}
-	if _, err = f.Write(append(b, '\n')); err != nil {
-		f.Close()
-		return err
+	if _, err = f.Write(append(b, '\n')); err == nil {
+		err = f.Sync()
 	}
-	if err = f.Close(); err != nil {
+	closeErr := f.Close()
+	if err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		j.retryable[record.ActiveSessionID] = record
 		return err
 	}
 	j.records[record.ActiveSessionID] = record
+	delete(j.retryable, record.ActiveSessionID)
 	return nil
 }
 
-// Pending returns the outstanding declaration for a worker.
+// Pending returns the outstanding declaration, retrying a prior failed append.
 func (j *TerminalCompactionJournal) Pending(activeSessionID string) (TerminalCompactionRecord, bool) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
+	if record, ok := j.retryable[activeSessionID]; ok {
+		b, err := json.Marshal(record)
+		if err == nil {
+			var f *os.File
+			f, err = os.OpenFile(j.path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+			if err == nil {
+				_, err = f.Write(append(b, '\n'))
+				if err == nil {
+					err = f.Sync()
+				}
+				closeErr := f.Close()
+				if err == nil {
+					err = closeErr
+				}
+			}
+		}
+		if err == nil {
+			j.records[activeSessionID] = record
+			delete(j.retryable, activeSessionID)
+		}
+	}
 	r, ok := j.records[activeSessionID]
 	return r, ok
 }
 
-// Consume removes a declaration after successful recovery handling.
+// Consume removes a declaration by atomically rewriting the remaining JSONL records.
 func (j *TerminalCompactionJournal) Consume(activeSessionID string) error {
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	delete(j.records, activeSessionID)
-	data, err := json.Marshal(j.records)
+	delete(j.retryable, activeSessionID)
+	if _, ok := j.records[activeSessionID]; !ok {
+		return nil
+	}
+	var data []byte
+	for id, record := range j.records {
+		if id == activeSessionID {
+			continue
+		}
+		b, err := json.Marshal(record)
+		if err != nil {
+			return err
+		}
+		data = append(data, b...)
+		data = append(data, '\n')
+	}
+	tmp := j.path + ".tmp"
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0600)
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(j.path, data, 0600)
+	if _, err = f.Write(data); err == nil {
+		err = f.Sync()
+	}
+	closeErr := f.Close()
+	if err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return err
+	}
+	if err = os.Rename(tmp, j.path); err != nil {
+		return err
+	}
+	delete(j.records, activeSessionID)
+	return nil
 }
 
 // AbortGrace is the wait before the supervisor declares unresolved cancellation terminal.
