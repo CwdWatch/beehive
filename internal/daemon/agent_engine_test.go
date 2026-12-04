@@ -78,6 +78,27 @@ func TestTerminalCompactionJournalIsJSONLAndConsumable(t *testing.T) {
 	}
 }
 
+func TestSessionEngineTurnHooksForwardLifecycleSignals(t *testing.T) {
+	engine, err := NewAgentSessionEngine(AgentEngineConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	engine.SetTurnLifecycleHooks(func() { got = append(got, "start") }, func() { got = append(got, "done") }, func(id string) { got = append(got, "reply:"+id) })
+	engine.OnTurnStart()
+	engine.MarkChildReply("child-1")
+	engine.OnTurnDone()
+	want := []string{"start", "reply:child-1", "done"}
+	if len(got) != len(want) {
+		t.Fatalf("signals=%v", got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("signals=%v", got)
+		}
+	}
+}
+
 func TestArtifactReferenceUsesRelativeLogicalPath(t *testing.T) {
 	ref := ArtifactReference("session-1", "/work/project", "image", "/work/project/tmp/plot.png")
 	if ref == nil {
