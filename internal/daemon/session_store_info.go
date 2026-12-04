@@ -71,7 +71,8 @@ func ReadSessionInfo(path string) (SessionInfo, bool) {
 		return SessionInfo{}, false
 	}
 	defer f.Close()
-	return readSessionInfoHandle(f, path)
+	info,_:=readSessionInfoHandle(f,path)
+	return info,info.Path!=""
 }
 
 type sessionInfoGeneration struct {
@@ -259,18 +260,15 @@ func readSessionInfoHandle(f *os.File, path string) (SessionInfo, bool) {
 	if !ok {
 		return SessionInfo{}, false
 	}
-	if info, ok := getCachedSessionInfo(path, generation); ok {
-		return info, true
+	if info,ok:=getCachedSessionInfo(path,generation);ok {return info,false}
+	state:=cachedSessionInfoFor(path,generation,f)
+	sidecarBehind:=false
+	if state==nil {
+		loaded:=LoadInfoSidecar(path)
+		if loaded {if info,ok:=getCachedSessionInfo(path,generation);ok {return info,false};state=cachedSessionInfoFor(path,generation,f)}
+		sidecarBehind=true
 	}
-	if LoadInfoSidecar(path) {
-		if info, ok := getCachedSessionInfo(path, generation); ok {
-			return info, true
-		}
-	}
-	state := cachedSessionInfoFor(path, generation, f)
-	if state == nil {
-		state = &cachedSessionInfo{generation: generation, tail: []byte{}, acc: sessionInfoAccumulator{info: SessionInfo{Path: path}, usageIndex: make(map[string]int), attributedIDs: make(map[string]struct{})}}
-	}
+	if state==nil {state=&cachedSessionInfo{generation:generation,tail:[]byte{},acc:sessionInfoAccumulator{info:SessionInfo{Path:path},usageIndex:make(map[string]int),attributedIDs:make(map[string]struct{})}}}
 	if _, err := f.Seek(state.offset, io.SeekStart); err != nil {
 		return SessionInfo{}, false
 	}
