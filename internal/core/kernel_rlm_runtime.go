@@ -1,6 +1,7 @@
 package core
 
 import (
+	"encoding/json"
 	"fmt"
 	"sort"
 	"strings"
@@ -205,4 +206,16 @@ func FormatRlmModelUnavailableError(reference, target string, models []RlmModelI
 		q = append(q, fmt.Sprintf("%q", m.Selector))
 	}
 	return base + "; " + hint + "; close matches: " + strings.Join(q, ", ")
+}
+
+func KwargsFromPayload(payload json.RawMessage) map[string]json.RawMessage {
+	var obj map[string]json.RawMessage
+	if json.Unmarshal(payload, &obj) != nil {
+		return map[string]json.RawMessage{}
+	}
+	var out map[string]json.RawMessage
+	if json.Unmarshal(obj["kwargs"], &out) != nil || out == nil {
+		return map[string]json.RawMessage{}
+	}
+	return out
 }
