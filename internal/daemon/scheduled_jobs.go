@@ -78,6 +78,7 @@ type ScheduledJobHooks interface {
 	PersistedTargetGone(core.AgentCronJob) bool
 	HeartbeatActivity() core.HeartbeatSessionActivity
 	RunScheduledJob(context.Context, core.AgentCronJob) (ScheduledJobOutcome, error)
+	SettleScheduledJob(core.AgentCronJob, ScheduledJobOutcome, error) error
 }
 
 const scheduledJobFireTimeout = 15 * time.Minute
@@ -147,17 +148,13 @@ func (s *AgentCronScheduler) loop(ctx context.Context) {
 					continue
 				}
 				fireCtx, cancel := context.WithTimeout(ctx, scheduledJobFireTimeout)
-				_, fireErr := s.hooks.RunScheduledJob(fireCtx, job)
+				outcome, fireErr := s.hooks.RunScheduledJob(fireCtx, job)
+				timedOut := errors.Is(fireCtx.Err(), context.DeadlineExceeded)
 				cancel()
-				if fireErr != nil && !errors.Is(fireErr, context.Canceled) {
-					if job.NextRunAt != nil {
-						s.fired[job.ID] = *job.NextRunAt
-					}
-					continue
+				if timedOut {
+					outcome = ScheduledJobSkipped
 				}
-				if next, err := core.NextRunAtForSchedule(job.Schedule, core.NowMillis()); err == nil && next != nil {
-					_ = s.store.DeferNextRun(job.ID, *next)
-				} else if job.NextRunAt != nil {
+				if settleErr := s.hooks.SettleScheduledJob(job, outcome, fireErr); settleErr != nil && job.NextRunAt != nil {
 					s.fired[job.ID] = *job.NextRunAt
 				}
 			}
@@ -207,6 +204,7 @@ type ScheduledQueue interface {
 	Activity() core.HeartbeatSessionActivity
 	PersistedTargetGone(core.AgentCronJob) bool
 	QueueScheduledFire(context.Context, core.AgentCronJob) (ScheduledJobOutcome, error)
+	SettleScheduledJob(core.AgentCronJob, ScheduledJobOutcome, error) error
 	RemoveQueuedHeartbeat(core.AgentCronJob)
 }
 
@@ -221,6 +219,9 @@ func (h QueueHooks) HeartbeatActivity() core.HeartbeatSessionActivity {
 }
 func (h QueueHooks) RunScheduledJob(ctx context.Context, job core.AgentCronJob) (ScheduledJobOutcome, error) {
 	return h.Queue.QueueScheduledFire(ctx, job)
+}
+func (h QueueHooks) SettleScheduledJob(job core.AgentCronJob, outcome ScheduledJobOutcome, fireErr error) error {
+	return h.Queue.SettleScheduledJob(job, outcome, fireErr)
 }
 func (h QueueHooks) RemoveQueuedHeartbeat(job core.AgentCronJob) {
 	if core.IsHeartbeatCronJob(job) {
