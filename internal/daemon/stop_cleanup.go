@@ -143,7 +143,8 @@ type StopCleanupCallbacks struct {
 	ResolveLedger          func() (*RlmSpawnLedger, error)
 	PersistDescriptor      func(*StopCleanupDescriptor) error
 	TransitionStop         func()
-	CaptureUsage           func(sessionFile, childID, source string)
+	CaptureUsage           func(ledger *RlmSpawnLedger, sessionFile, childID string) *int
+	NoteUsageCaptured      func(source string, count int)
 	RemoveSessionArtifacts func(sessionFile string)
 	Log                    func(message string)
 }
@@ -153,6 +154,48 @@ type StopCleanupDescriptor struct {
 	SessionFile     string
 	StopRequestedAt *string
 	ArchiveOnStop   *bool
+}
+
+// LiveSessionFiles canonicalizes the registry snapshot used to protect live owners.
+func LiveSessionFiles(sessionFiles []string) map[string]struct{} {
+	live := make(map[string]struct{}, len(sessionFiles))
+	for _, file := range sessionFiles {
+		if file != "" {
+			live[CanonicalSessionPath(file)] = struct{}{}
+		}
+	}
+	return live
+}
+
+// TombstonedChildAt identifies the deleted-child edge needed to resume an interrupted sweep.
+func TombstonedChildAt(ledger *RlmSpawnLedger, sessionFile string) (string, bool) {
+	edges, _, err := ledger.Read()
+	if err != nil {
+		return "", false
+	}
+	canonical := CanonicalSessionPath(sessionFile)
+	for _, edge := range edges {
+		if edge.Deleted && CanonicalSessionPath(edge.Child) == canonical {
+			return edge.ChildID, true
+		}
+	}
+	return "", false
+}
+
+// CaptureDeletedChildUsage resolves the ledger and asks the caller's blocking-work adapter to
+// snapshot the frozen transcript. Capture is best effort; failures leave the lazy ledger fallback.
+func CaptureDeletedChildUsage(callbacks StopCleanupCallbacks, sessionFile, childID, source string) {
+	ledger, err := callbacks.ResolveLedger()
+	if err != nil {
+		callbacks.Log("deleted-child capture: could not resolve the spawn ledger")
+		return
+	}
+	captured := callbacks.CaptureUsage(ledger, sessionFile, childID)
+	count := 0
+	if captured != nil {
+		count = *captured
+	}
+	callbacks.NoteUsageCaptured(source, count)
 }
 
 // PersistRootStopIntent durably records archive intent before the worker receives stop.
@@ -211,20 +254,11 @@ func FinalizeWorkerStop(callbacks StopCleanupCallbacks, sessionFile string, dele
 	childID, source := "", ""
 	if deletedChild != nil {
 		childID, source = deletedChild.ChildID, "rlm_delete"
-	} else {
-		edges, _, readErr := ledger.Read()
-		if readErr == nil {
-			canonical := CanonicalSessionPath(sessionFile)
-			for _, edge := range edges {
-				if edge.Deleted && CanonicalSessionPath(edge.Child) == canonical {
-					childID, source = edge.ChildID, "adoption"
-					break
-				}
-			}
-		}
+	} else if tombstonedID, ok := TombstonedChildAt(ledger, sessionFile); ok {
+		childID, source = tombstonedID, "adoption"
 	}
 	if source != "" {
-		callbacks.CaptureUsage(sessionFile, childID, source)
+		CaptureDeletedChildUsage(callbacks, sessionFile, childID, source)
 		callbacks.RemoveSessionArtifacts(sessionFile)
 	}
 	return settled

@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"errors"
+	"path/filepath"
 	"testing"
 )
 
@@ -48,6 +49,17 @@ func TestPersistStopIntentsRespectDurabilityAndRollback(t *testing.T) {
 			t.Fatal("known durable intent should remain and permit transition")
 		}
 	})
+}
+
+func TestLiveSessionFilesCanonicalizesAndSkipsEmptyEntries(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "session.jsonl")
+	live := LiveSessionFiles([]string{file, ""})
+	if len(live) != 1 {
+		t.Fatalf("expected one canonical live file, got %v", live)
+	}
+	if _, ok := live[CanonicalSessionPath(file)]; !ok {
+		t.Fatalf("canonical session path missing: %v", live)
+	}
 }
 
 func stopCleanupTestBool(value bool) *bool       { return &value }
