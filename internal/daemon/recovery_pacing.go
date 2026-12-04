@@ -1,0 +1,19 @@
+package daemon
+
+import "sync"
+
+const AdoptionConcurrency = 4
+
+func RunBounded(jobs []func(), limit int) {
+	if limit < 1 {
+		limit = 1
+	}
+	sem := make(chan struct{}, limit)
+	var wg sync.WaitGroup
+	for _, job := range jobs {
+		wg.Add(1)
+		sem <- struct{}{}
+		go func(run func()) { defer wg.Done(); defer func() { <-sem }(); run() }(job)
+	}
+	wg.Wait()
+}
