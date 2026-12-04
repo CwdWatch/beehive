@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"sync/atomic"
 
@@ -118,6 +119,75 @@ func (e *AgentSessionEngine) SetQueueModes(steering, followUp string) {
 	if e.operations != nil {
 		e.operations.SetQueueModes(steering, followUp)
 	}
+}
+
+// RestoreSessionModel restores the persisted model/thinking choice unless create flags pin it.
+func (e *AgentSessionEngine) RestoreSessionModel(path string, preRead *RestoredSessionSettings) {
+	if path == "" {
+		return
+	}
+	e.modelSelection.Restore()
+	var saved RestoredSessionSettings
+	if preRead != nil {
+		saved = *preRead
+	} else {
+		session, err := OpenSessionFile(path)
+		if err != nil {
+			return
+		}
+		saved = session.RestoredSettings()
+	}
+	if e.modelSelection.Current().Thinking == nil && saved.ThinkingLevel != "" {
+		level := saved.ThinkingLevel
+		e.modelSelection.Configure(EngineModelSelection{Thinking: &level})
+	}
+	if e.modelSelection.Current().Model != nil || saved.Model == nil {
+		return
+	}
+	provider, modelID := saved.Model[0], saved.Model[1]
+	e.modelRegistryMu.RLock()
+	registry := e.modelRegistry
+	e.modelRegistryMu.RUnlock()
+	var restored *types.Model
+	if registry != nil {
+		restored = core.FindExactModelReferenceMatch(provider+"/"+modelID, registry.GetAll())
+	}
+	decision := RestoredSessionModel{SessionFile: path}
+	if restored != nil {
+		p, m := restored.Provider, restored.ID
+		decision.Provider = &p
+		decision.Model = &m
+		e.modelSelection.Configure(EngineModelSelection{Provider: &p, Model: &m})
+	} else {
+		message := fmt.Sprintf("Could not restore model %s/%s", provider, modelID)
+		if fallback, err := e.ResolveModel(); err == nil {
+			message = fmt.Sprintf("%s. Using %s/%s", message, fallback.Provider, fallback.ID)
+		}
+		decision.FallbackMessage = &message
+	}
+	e.restoredModelMu.Lock()
+	e.restoredModel = &decision
+	e.restoredModelMu.Unlock()
+}
+
+// ModelFallbackMessage returns the restore warning only for the current session file.
+func (e *AgentSessionEngine) ModelFallbackMessage() *string {
+	e.restoredModelMu.RLock()
+	decision := e.restoredModel
+	e.restoredModelMu.RUnlock()
+	if decision == nil || decision.FallbackMessage == nil {
+		return nil
+	}
+	path := e.SessionFile()
+	current := ""
+	if path != nil {
+		current = *path
+	}
+	if decision.SessionFile != current {
+		return nil
+	}
+	message := *decision.FallbackMessage
+	return &message
 }
 
 // CurrentSelection returns the worker's explicit model-selection state.
