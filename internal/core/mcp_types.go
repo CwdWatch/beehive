@@ -40,11 +40,22 @@ type McpServerConfig struct {
 	Env               map[string]EnvRef `json:"env,omitempty"`
 }
 type EnvRef struct {
-	Name  string  `json:"name,omitempty"`
-	Value *string `json:"value,omitempty"`
+	Env *string `json:"env,omitempty"`
 }
 
-func (m McpServerConfig) ServerType() string { return m.Type }
+type AcpMcpServerConfig struct {
+	Type    string            `json:"type"`
+	Name    string            `json:"name"`
+	Command string            `json:"command,omitempty"`
+	Args    []string          `json:"args,omitempty"`
+	Cwd     string            `json:"cwd,omitempty"`
+	Env     map[string]string `json:"env,omitempty"`
+	URL     string            `json:"url,omitempty"`
+	Headers map[string]string `json:"headers,omitempty"`
+}
+
+func (m AcpMcpServerConfig) ServerName() string { return m.Name }
+func (m McpServerConfig) ServerType() string    { return m.Type }
 func ParseMcpServerConfig(data []byte) (McpServerConfig, error) {
 	var c McpServerConfig
 	e := json.Unmarshal(data, &c)
