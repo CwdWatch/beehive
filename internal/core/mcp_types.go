@@ -1,0 +1,52 @@
+package core
+
+import "encoding/json"
+
+type McpCatalogEntry struct {
+	Server string `json:"server"`
+	Label  string `json:"label"`
+	URL    string `json:"url"`
+}
+
+var BuiltinMcpCatalog = [][3]string{{"linear", "Linear", "https://mcp.linear.app/mcp"}, {"notion", "Notion", "https://mcp.notion.com/mcp"}}
+
+func GetCatalogEntry(server string) (McpCatalogEntry, bool) {
+	for _, row := range BuiltinMcpCatalog {
+		if row[0] == server {
+			return McpCatalogEntry{row[0], row[1], row[2]}, true
+		}
+	}
+	return McpCatalogEntry{}, false
+}
+
+type McpServerConfig struct {
+	Type              string            `json:"type"`
+	URL               string            `json:"url,omitempty"`
+	Headers           map[string]string `json:"headers,omitempty"`
+	BearerTokenEnvVar *string           `json:"bearerTokenEnvVar,omitempty"`
+	OAuth             *bool             `json:"oauth,omitempty"`
+	Enabled           *bool             `json:"enabled,omitempty"`
+	EnabledTools      []string          `json:"enabledTools,omitempty"`
+	DisabledTools     []string          `json:"disabledTools,omitempty"`
+	StartupTimeoutMs  *uint64           `json:"startupTimeoutMs,omitempty"`
+	CallTimeoutMs     *uint64           `json:"callTimeoutMs,omitempty"`
+	ClientID          *string           `json:"clientId,omitempty"`
+	CallbackPort      *uint16           `json:"callbackPort,omitempty"`
+	ClientSecret      *string           `json:"clientSecret,omitempty"`
+	Scopes            *string           `json:"scopes,omitempty"`
+	Command           string            `json:"command,omitempty"`
+	Args              []string          `json:"args,omitempty"`
+	Cwd               *string           `json:"cwd,omitempty"`
+	Env               map[string]EnvRef `json:"env,omitempty"`
+}
+type EnvRef struct {
+	Name  string  `json:"name,omitempty"`
+	Value *string `json:"value,omitempty"`
+}
+
+func (m McpServerConfig) ServerType() string { return m.Type }
+func ParseMcpServerConfig(data []byte) (McpServerConfig, error) {
+	var c McpServerConfig
+	e := json.Unmarshal(data, &c)
+	return c, e
+}
