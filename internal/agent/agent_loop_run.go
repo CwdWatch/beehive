@@ -11,14 +11,18 @@ func runAgentLoopOnce(ctx context.Context, current *AgentContext, config *AgentL
 	}
 	var err error
 	if config.TransformContext != nil {
-		current.Messages, err = config.TransformContext(ctx, current.Messages, signalOrNever(signal))
+		current.Messages, err = RaceWithOptionalAbort(ctx, func(opctx context.Context) ([]AgentMessage, error) {
+			return config.TransformContext(opctx, current.Messages, signalOrNever(signal))
+		}, signal)
 		if err != nil {
 			return nil, err
 		}
 	}
 	converted := ProviderMessages{Messages: append([]AgentMessage(nil), current.Messages...)}
 	if config.ConvertToLlm != nil {
-		converted, err = config.ConvertToLlm(ctx, current.Messages)
+		converted, err = RaceWithOptionalAbort(ctx, func(opctx context.Context) (ProviderMessages, error) {
+			return config.ConvertToLlm(opctx, current.Messages)
+		}, signal)
 		if err != nil {
 			return nil, err
 		}
@@ -34,7 +38,7 @@ func runAgentLoopOnce(ctx context.Context, current *AgentContext, config *AgentL
 	}
 	apiKey := config.APIKey
 	if config.GetApiKey != nil {
-		apiKey, err = config.GetApiKey(ctx, config.Model.Provider)
+		apiKey, err = RaceWithOptionalAbort(ctx, func(opctx context.Context) (*string, error) { return config.GetApiKey(opctx, config.Model.Provider) }, signal)
 		if err != nil {
 			return nil, err
 		}
@@ -43,7 +47,7 @@ func runAgentLoopOnce(ctx context.Context, current *AgentContext, config *AgentL
 		}
 	}
 	opts := StreamRequestOptions{Reasoning: config.Reasoning, Signal: signalOrNever(signal), APIKey: apiKey, SessionID: config.SessionID, Transport: config.Transport, ServiceTier: config.ServiceTier, Temperature: config.Temperature, MaxTokens: config.MaxTokens}
-	stream, err := streamFn(ctx, config.Model, llm, opts)
+	stream, err := RaceWithOptionalAbort(ctx, func(opctx context.Context) (ModelStream, error) { return streamFn(opctx, config.Model, llm, opts) }, signal)
 	if err != nil {
 		return nil, err
 	}
@@ -195,7 +199,7 @@ func runAgentLoop(ctx context.Context, current *AgentContext, newMessages *[]Age
 	var pending []AgentMessage
 	var err error
 	if config.GetSteeringMessages != nil {
-		pending, err = config.GetSteeringMessages(ctx)
+		pending, err = RaceWithOptionalAbort(ctx, config.GetSteeringMessages, signal)
 		if err != nil {
 			return err
 		}
