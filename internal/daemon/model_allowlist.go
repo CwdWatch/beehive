@@ -1,6 +1,8 @@
 package daemon
 
 import (
+	"encoding/json"
+	"fmt"
 	"path"
 	"strings"
 )
@@ -87,4 +89,86 @@ func (a DaemonAllowlist) AllowsModel(provider, id string) bool {
 		return false
 	}
 	return a.Allows(provider + "/" + id)
+}
+
+// LoadGlobalModelAllowlist mirrors global-scope settings loading and fails closed on malformed policy data.
+func LoadGlobalModelAllowlist(document []byte, readErr error) DaemonAllowlist {
+	if readErr != nil {
+		return DaemonAllowlist{Kind: AllowlistUnreadable, Reason: readErr.Error()}
+	}
+	var root map[string]json.RawMessage
+	if err := json.Unmarshal(document, &root); err != nil {
+		return DaemonAllowlist{Kind: AllowlistUnreadable, Reason: err.Error()}
+	}
+	if root == nil {
+		return DaemonAllowlist{Kind: AllowlistUnreadable, Reason: "the global settings document is not a JSON object"}
+	}
+	raw, exists := root["allowedModels"]
+	if !exists || string(raw) == "null" {
+		return DaemonAllowlist{Kind: AllowlistUnrestricted}
+	}
+	var values []json.RawMessage
+	if err := json.Unmarshal(raw, &values); err != nil {
+		return DaemonAllowlist{Kind: AllowlistUnreadable, Reason: "allowedModels is present but is not an array of strings"}
+	}
+	models := make([]string, 0, len(values))
+	for _, item := range values {
+		var value string
+		if err := json.Unmarshal(item, &value); err != nil {
+			return DaemonAllowlist{Kind: AllowlistUnreadable, Reason: "allowedModels is present but is not an array of strings"}
+		}
+		value = strings.TrimSpace(value)
+		if value != "" {
+			models = append(models, value)
+		}
+	}
+	if len(models) == 0 {
+		return DaemonAllowlist{Kind: AllowlistUnrestricted}
+	}
+	return DaemonAllowlist{Kind: AllowlistPatterns, Values: models}
+}
+
+// IntersectModelPolicy applies a closer workflow restriction without widening its parent's policy.
+func IntersectModelPolicy(parent DaemonAllowlist, models []string, exact bool) DaemonAllowlist {
+	if parent.Kind == AllowlistUnreadable {
+		return parent
+	}
+	if models == nil {
+		return parent
+	}
+	if len(models) == 0 {
+		return DaemonAllowlist{Kind: AllowlistSelected, Values: []string{}}
+	}
+	selected := make([]string, 0, len(models))
+	for _, model := range models {
+		model = strings.TrimSpace(model)
+		if model == "" {
+			continue
+		}
+		if parent.Allows(model) {
+			selected = append(selected, model)
+			continue
+		}
+		if !exact && parent.Kind == AllowlistPatterns {
+			// Preserve narrower patterns only when their full selector is still admitted.
+			for _, allowed := range parent.Values {
+				if modelPatternMatches(model, allowed) {
+					selected = append(selected, model)
+					break
+				}
+			}
+		}
+	}
+	if !exact && parent.Kind == AllowlistUnrestricted {
+		return DaemonAllowlist{Kind: AllowlistPatterns, Values: models}
+	}
+	return DaemonAllowlist{Kind: AllowlistSelected, Values: selected}
+}
+
+// AssertModelAllowed returns the refusal message with the resolved selector.
+func AssertModelAllowed(allowlist DaemonAllowlist, selector string) error {
+	if allowlist.Allows(selector) {
+		return nil
+	}
+	return fmt.Errorf("Model %q is not allowed by this session's model policy", selector)
 }
