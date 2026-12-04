@@ -96,6 +96,9 @@ func slugifyRlm(s string) string {
 	var b strings.Builder
 	dash := false
 	for _, r := range strings.ToLower(s) {
+		if base, ok := latinRlmBase(r); ok {
+			r = base
+		}
 		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' {
 			if dash && b.Len() > 0 {
 				b.WriteByte('-')
@@ -218,4 +221,30 @@ func KwargsFromPayload(payload json.RawMessage) map[string]json.RawMessage {
 		return map[string]json.RawMessage{}
 	}
 	return out
+}
+
+func latinRlmBase(r rune) (rune, bool) {
+	switch r {
+	case 'à', 'á', 'â', 'ã', 'ä', 'å', 'æ':
+		return 'a', true
+	case 'ç', 'ć', 'ĉ', 'ċ', 'č':
+		return 'c', true
+	case 'è', 'é', 'ê', 'ë', 'ē', 'ė', 'ę':
+		return 'e', true
+	case 'ì', 'í', 'î', 'ï', 'ī', 'ı':
+		return 'i', true
+	case 'ñ', 'ń', 'ň':
+		return 'n', true
+	case 'ò', 'ó', 'ô', 'õ', 'ö', 'ø':
+		return 'o', true
+	case 'ù', 'ú', 'û', 'ü', 'ū':
+		return 'u', true
+	case 'ý', 'ÿ':
+		return 'y', true
+	case 'ß':
+		return 's', true
+	case 'ž', 'ź', 'ż':
+		return 'z', true
+	}
+	return r, false
 }
