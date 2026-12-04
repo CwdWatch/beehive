@@ -298,18 +298,18 @@ func sameString(a, b *string) bool {
 	return *a == *b
 }
 
-const queueSnapshotRecordType = "worker_queue_snapshot"
+const queueSnapshotRecordType = "queue_snapshot"
 const queueSnapshotVersion = 2
 
 type WorkerQueueItemRecord struct {
 	Message       string            `json:"message"`
 	Priority      json.RawMessage   `json:"priority,omitempty"`
 	Preview       *string           `json:"preview,omitempty"`
-	CustomMessage json.RawMessage   `json:"customMessage,omitempty"`
-	QueueKey      *string           `json:"queueKey,omitempty"`
-	QueueVisible  bool              `json:"queueVisible"`
+	CustomMessage json.RawMessage   `json:"custom_message,omitempty"`
+	QueueKey      *string           `json:"queue_key,omitempty"`
+	QueueVisible  bool              `json:"queue_visible"`
 	Policy        string            `json:"policy"`
-	ForcedBatch   bool              `json:"forcedBatch"`
+	ForcedBatch   bool              `json:"forced_batch"`
 	Images        []json.RawMessage `json:"images"`
 }
 
