@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"os"
 	"strings"
 	"time"
 )
@@ -49,6 +50,17 @@ func (c *DaemonEventCounts) Snapshot() (map[string]uint64, uint64) {
 		out[key] = value
 	}
 	return out, c.savedSessionsUsageRowsMax
+}
+
+// telemetryRecordingOn resolves the live environment/settings switch for every event so an
+// opt-out applies immediately and cannot leak into a later summary window.
+func (s *Supervisor) telemetryRecordingOn() bool {
+	cwd, err := os.Getwd()
+	if err != nil {
+		cwd = ""
+	}
+	switchValue := TelemetryEnabledSwitch(cwd, s.options.AgentDir)
+	return switchValue.Enabled()
 }
 
 // noteDaemonEvent aggregates frequent supervision events; opted-out events are discarded so
