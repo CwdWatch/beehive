@@ -69,6 +69,15 @@ func (p *WorkflowRunPolicy) UnmarshalJSON(data []byte) error {
 	if err := decoder.Decode(&value); err != nil {
 		return fmt.Errorf("decode workflow policy: %w", err)
 	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return err
+	}
+	for _, required := range []string{"runnerModel", "allowedModels", "effort"} {
+		if _, ok := fields[required]; !ok {
+			return fmt.Errorf("missing required workflow policy field %q", required)
+		}
+	}
 	*p = WorkflowRunPolicy(value)
 	return nil
 }
