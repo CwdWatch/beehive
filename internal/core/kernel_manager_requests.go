@@ -3,6 +3,7 @@ package core
 import (
 	"fmt"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -109,5 +110,5 @@ func DescribeFailure(result ExecuteResult) string {
 		}
 		return result.Error.Ename + ": " + result.Error.Evalue
 	}
-	return strings.TrimRight(result.Stderr, "\r\n")
+	return strings.TrimRightFunc(result.Stderr, unicode.IsSpace)
 }
