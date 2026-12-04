@@ -3,7 +3,6 @@ package agent
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"sync"
 	"sync/atomic"
@@ -15,11 +14,12 @@ type ExecutedToolCallBatch struct {
 	Terminate bool
 }
 type toolOutcome struct {
-	call    ToolCall
-	result  AgentToolResult
-	isError bool
-	message ToolResultMessage
-	err     error
+	complete bool
+	call     ToolCall
+	result   AgentToolResult
+	isError  bool
+	message  ToolResultMessage
+	err      error
 }
 
 func FindTool(tools []AgentTool, name string) AgentTool {
@@ -69,6 +69,9 @@ func ExecuteToolCalls(ctx context.Context, current AgentContext, assistant Assis
 	}
 	out := ExecutedToolCallBatch{Messages: []ToolResultMessage{}}
 	for _, outcome := range results {
+		if !outcome.complete {
+			continue
+		}
 		if outcome.err != nil {
 			return out, outcome.err
 		}
@@ -99,7 +102,11 @@ func executeOneTool(ctx context.Context, current AgentContext, assistant Assista
 	args := any(map[string]any{})
 	if len(call.Arguments) > 0 {
 		if err := json.Unmarshal(call.Arguments, &args); err != nil {
-			return immediateToolOutcome(call, AgentToolErrorResult(err.Error()), true)
+			if emit != nil {
+				raw := any(string(call.Arguments))
+				_ = emit(AgentEvent{Kind: "toolExecutionStart", ToolCallID: call.ID, ToolName: call.Name, Args: raw})
+			}
+			return finishTool(call, AgentToolErrorResult(err.Error()), true, emit, args)
 		}
 	}
 	if emit != nil {
@@ -181,15 +188,38 @@ func executeOneTool(ctx context.Context, current AgentContext, assistant Assista
 			}
 		}
 	}
-	result, err := tool.Execute(ctx, call.ID, args, signal, onUpdate)
+	type toolExecutionResult struct {
+		result AgentToolResult
+		err    error
+	}
+	executionCtx, executionCancel := context.WithCancel(ctx)
+	executionDone := make(chan toolExecutionResult, 1)
+	go func() {
+		r, e := tool.Execute(executionCtx, call.ID, args, signal, onUpdate)
+		executionDone <- toolExecutionResult{r, e}
+	}()
+	var result AgentToolResult
+	var execErr error
+	select {
+	case completed := <-executionDone:
+		result, execErr = completed.result, completed.err
+	case <-signal.Aborted():
+		executionCancel()
+		execErr = AbortedError{}
+		result = AgentToolErrorResult("Tool execution aborted")
+	case <-ctx.Done():
+		executionCancel()
+		execErr = ctx.Err()
+	}
+	executionCancel()
 	accepting.Store(false)
 	close(heartbeatDone)
 	isError := false
-	if err != nil {
-		if signal.IsAborted() || errors.Is(err, context.Canceled) {
+	if execErr != nil {
+		if signal.IsAborted() || IsAbortError(execErr) {
 			result = AgentToolErrorResult("Tool execution aborted")
 		} else {
-			result = AgentToolErrorResult(err.Error())
+			result = AgentToolErrorResult(execErr.Error())
 		}
 		isError = true
 	}
@@ -222,7 +252,7 @@ func executeOneTool(ctx context.Context, current AgentContext, assistant Assista
 	return finishTool(call, result, isError, emit, args)
 }
 func immediateToolOutcome(call ToolCall, result AgentToolResult, isError bool) toolOutcome {
-	return toolOutcome{call: call, result: result, isError: isError, message: CreateToolResultMessage(call, result, isError)}
+	return toolOutcome{complete: true, call: call, result: result, isError: isError, message: CreateToolResultMessage(call, result, isError)}
 }
 func finishTool(call ToolCall, result AgentToolResult, isError bool, emit AgentEventSink, args any) toolOutcome {
 	if len(result.Content) == 0 {
@@ -235,7 +265,7 @@ func finishTool(call ToolCall, result AgentToolResult, isError bool, emit AgentE
 			return toolOutcome{err: err}
 		}
 	}
-	return toolOutcome{call: call, result: result, isError: isError, message: msg}
+	return toolOutcome{complete: true, call: call, result: result, isError: isError, message: msg}
 }
 func AgentToolErrorResult(message string) AgentToolResult {
 	return AgentToolResult{Content: []ToolResultContent{ToolResultText(message)}, Details: map[string]any{}}
