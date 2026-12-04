@@ -1,6 +1,13 @@
 package daemon
 
-import "testing"
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"reflect"
+	"testing"
+	"time"
+)
 
 func TestRecoveryJournalOwnerDeathRequiresEvidence(t *testing.T) {
 	dead, alive := false, true
@@ -23,5 +30,203 @@ func TestRecoveryJournalOwnerDeathRequiresEvidence(t *testing.T) {
 				t.Fatalf("got %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+type stopOpsFake struct {
+	calls        []string
+	tombstoneErr error
+	owned        bool
+	routeErr     error
+}
+
+func (f *stopOpsFake) PersistStopTombstone(context.Context, *ResidentWorker) error {
+	f.calls = append(f.calls, "tombstone")
+	return f.tombstoneErr
+}
+func (f *stopOpsFake) TransitionWorker(*ResidentWorker, WorkerTransition) {
+	f.calls = append(f.calls, "transition")
+}
+func (f *stopOpsFake) RouteWorkerCommand(context.Context, *ResidentWorker, string, uint64) error {
+	f.calls = append(f.calls, "shutdown")
+	return f.routeErr
+}
+func (f *stopOpsFake) RetireWorkerAfterStop(context.Context, *ResidentWorker, bool) bool {
+	f.calls = append(f.calls, "retire")
+	return false
+}
+func (f *stopOpsFake) WorkerIsClientOwned(*ResidentWorker) bool {
+	f.calls = append(f.calls, "owned?")
+	return f.owned
+}
+func (f *stopOpsFake) FinalizeOwnedWorkerStop(context.Context, *ResidentWorker) {
+	f.calls = append(f.calls, "finalize-owned")
+}
+func (f *stopOpsFake) RemoveWorker(context.Context, *ResidentWorker) {
+	f.calls = append(f.calls, "remove")
+}
+func (f *stopOpsFake) BroadcastHeartbeatsChanged() { f.calls = append(f.calls, "broadcast") }
+func (f *stopOpsFake) PassivateRosterWorker(context.Context, *ResidentWorker, bool) {
+	f.calls = append(f.calls, "passivate")
+}
+func (f *stopOpsFake) LogWorkerStop(string) { f.calls = append(f.calls, "log") }
+
+func TestStopWorkerPersistsFirstAndSettlesAfterRouteFailure(t *testing.T) {
+	f := &stopOpsFake{owned: true, routeErr: errors.New("worker disconnected")}
+	if err := StopWorker(context.Background(), f, &ResidentWorker{}); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"tombstone", "transition", "shutdown", "log", "retire", "owned?", "finalize-owned", "remove", "broadcast", "passivate"}
+	if !reflect.DeepEqual(f.calls, want) {
+		t.Fatalf("calls %v, want %v", f.calls, want)
+	}
+}
+
+func TestStopWorkerTombstoneFailureLeavesWorkerUntouched(t *testing.T) {
+	f := &stopOpsFake{tombstoneErr: errors.New("disk")}
+	if err := StopWorker(context.Background(), f, &ResidentWorker{}); err == nil {
+		t.Fatal("expected persistence failure")
+	}
+	if !reflect.DeepEqual(f.calls, []string{"tombstone"}) {
+		t.Fatalf("calls %v", f.calls)
+	}
+}
+
+type tombstoneOpsFake struct {
+	calls                         []string
+	kill, settled, retired, owned bool
+}
+
+func (f *tombstoneOpsFake) ArchiveOnStop(context.Context, *ResidentWorker) bool {
+	f.calls = append(f.calls, "archive?")
+	return f.kill
+}
+func (f *tombstoneOpsFake) TransitionWorker(*ResidentWorker, WorkerTransition) {
+	f.calls = append(f.calls, "transition")
+}
+func (f *tombstoneOpsFake) ConnectWorkerForStop(context.Context, *ResidentWorker, time.Time) error {
+	f.calls = append(f.calls, "connect")
+	return nil
+}
+func (f *tombstoneOpsFake) RouteWorkerCommand(_ context.Context, _ *ResidentWorker, command string, _ time.Duration) error {
+	f.calls = append(f.calls, command)
+	return nil
+}
+func (f *tombstoneOpsFake) FinalizeArchivedWorkerStop(context.Context, *ResidentWorker) bool {
+	f.calls = append(f.calls, "finalize")
+	return f.settled
+}
+func (f *tombstoneOpsFake) FinalizeOwnedWorkerStop(context.Context, *ResidentWorker) {
+	f.calls = append(f.calls, "finalize-owned")
+}
+func (f *tombstoneOpsFake) RetireWorkerAfterStop(context.Context, *ResidentWorker, bool) bool {
+	f.calls = append(f.calls, "retire")
+	return f.retired
+}
+func (f *tombstoneOpsFake) WorkerIsClientOwned(*ResidentWorker) bool {
+	f.calls = append(f.calls, "owned?")
+	return f.owned
+}
+func (f *tombstoneOpsFake) LogWorkerStop(string) { f.calls = append(f.calls, "log") }
+
+func TestFinishTombstonedStopUsesOriginalIntent(t *testing.T) {
+	f := &tombstoneOpsFake{kill: true, settled: true, retired: true}
+	FinishTombstonedStop(context.Background(), f, &ResidentWorker{}, true)
+	want := []string{"archive?", "transition", "connect", "kill", "finalize", "retire", "log"}
+	if !reflect.DeepEqual(f.calls, want) {
+		t.Fatalf("calls %v want %v", f.calls, want)
+	}
+	resumable := &tombstoneOpsFake{owned: true, retired: true}
+	FinishTombstonedStop(context.Background(), resumable, &ResidentWorker{}, false)
+	want = []string{"archive?", "owned?", "finalize-owned", "retire", "log"}
+	if !reflect.DeepEqual(resumable.calls, want) {
+		t.Fatalf("calls %v want %v", resumable.calls, want)
+	}
+}
+
+type idleOpsFake struct {
+	owned             bool
+	threshold         uint64
+	enabled, acquired bool
+	calls             []string
+}
+
+func (o *idleOpsFake) FindWorkerByToken(context.Context, string) (*ResidentWorker, bool) {
+	o.calls = append(o.calls, "auth")
+	return &ResidentWorker{}, true
+}
+func (o *idleOpsFake) WorkerIsClientOwned(*ResidentWorker) bool {
+	o.calls = append(o.calls, "owner?")
+	return o.owned
+}
+func (o *idleOpsFake) IdleEvictionMinutes(context.Context) (uint64, bool, error) {
+	o.calls = append(o.calls, "setting")
+	return o.threshold, o.enabled, nil
+}
+func (o *idleOpsFake) TryAcquireWorkerEvictionFence(*ResidentWorker) (func(), bool) {
+	o.calls = append(o.calls, "fence")
+	return func() { o.calls = append(o.calls, "release") }, o.acquired
+}
+func (o *idleOpsFake) StopWorkerWithEvictionFence(_ context.Context, _ *ResidentWorker, release func()) error {
+	o.calls = append(o.calls, "stop")
+	release()
+	return nil
+}
+func (o *idleOpsFake) LogWorkerStop(string) { o.calls = append(o.calls, "log") }
+func TestIdlePassivationRechecksThresholdAndDefersWithoutFence(t *testing.T) {
+	reported := uint64(5)
+	ops := &idleOpsFake{threshold: 10, enabled: true, acquired: true}
+	ok, err := HandleWorkerIdlePassivation(context.Background(), ops, "token", &reported)
+	if err != nil || !ok {
+		t.Fatalf("ok=%v err=%v", ok, err)
+	}
+	want := []string{"auth", "owner?", "setting"}
+	if !reflect.DeepEqual(ops.calls, want) {
+		t.Fatalf("stale claim calls %v", ops.calls)
+	}
+	ops = &idleOpsFake{threshold: 10, enabled: true, acquired: false}
+	ok, err = HandleWorkerIdlePassivation(context.Background(), ops, "token", nil)
+	if err != nil || !ok {
+		t.Fatalf("ok=%v err=%v", ok, err)
+	}
+	want = []string{"auth", "owner?", "setting", "fence"}
+	if !reflect.DeepEqual(ops.calls, want) {
+		t.Fatalf("unfenced passivation calls %v", ops.calls)
+	}
+}
+
+type childTombstoneOpsFake struct {
+	sessionFile, sessionDir, descriptorID string
+	calls                                 []string
+	ledgerErr                             error
+}
+
+func (o *childTombstoneOpsFake) RLMChildIdentity(*ResidentWorker) (string, string, string, error) {
+	return o.sessionFile, o.sessionDir, o.descriptorID, nil
+}
+func (o *childTombstoneOpsFake) AppendRLMChildDeletion(_ context.Context, id, file, reason string) error {
+	o.calls = append(o.calls, "ledger:"+id+":"+file+":"+reason)
+	return o.ledgerErr
+}
+func (o *childTombstoneOpsFake) LogWorkerStop(line string) { o.calls = append(o.calls, "log:"+line) }
+func TestTombstoneRLMChildWritesLedgerBeforeDisplayTombstone(t *testing.T) {
+	dir := t.TempDir()
+	sessionFile := filepath.Join(dir, "session.jsonl")
+	parent := "parent"
+	prompt := "spawn"
+	display := RLMSubagentDisplayEntry{Type: "rlm_subagent", ChildID: "child", SessionName: "worker", SessionDir: dir, SessionFile: sessionFile, RLMParentNodeID: &parent, Prompt: &prompt, Status: "running", CreatedAt: 7}
+	if _, err := WriteRLMSubagentDisplay(display); err != nil {
+		t.Fatal(err)
+	}
+	ops := &childTombstoneOpsFake{sessionFile: sessionFile, sessionDir: dir}
+	if err := TombstoneRLMChild(context.Background(), ops, &ResidentWorker{}, "", "deleted"); err != nil {
+		t.Fatal(err)
+	}
+	got := ReadRLMSubagentDisplay(dir)
+	if got == nil || got.Status != "deleted" || got.ChildID != "child" || got.SessionName != "worker" || got.RLMParentNodeID == nil || *got.RLMParentNodeID != "parent" || got.CreatedAt != 7 {
+		t.Fatalf("tombstone %+v", got)
+	}
+	if !reflect.DeepEqual(ops.calls, []string{"ledger:child:" + sessionFile + ":deleted"}) {
+		t.Fatalf("calls %v", ops.calls)
 	}
 }

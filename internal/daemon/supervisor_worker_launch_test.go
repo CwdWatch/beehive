@@ -1,6 +1,14 @@
 package daemon
 
-import "testing"
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+)
 
 func TestWorkerLaunchEnvironmentOverlayAndDepthRemoval(t *testing.T) {
 	got := WorkerLaunchEnvironment(map[string]string{"base": "inherited", "replace": "base", "RLM_DEPTH": "7"}, map[string]string{"client": "yes", "replace": "client"}, map[string]string{"identity": "internal", "replace": "internal"})
@@ -12,5 +20,155 @@ func TestWorkerLaunchEnvironmentOverlayAndDepthRemoval(t *testing.T) {
 		if got[k] != v {
 			t.Errorf("%s = %q, want %q", k, got[k], v)
 		}
+	}
+}
+
+func TestPlanWorkerCreateRejectsConflictingAndUnsupportedFlags(t *testing.T) {
+	noSession := true
+	path := "session.jsonl"
+	if _, err := PlanWorkerCreate(WorkerCreateInput{NoSession: &noSession, SessionPath: &path}); err == nil || !strings.Contains(err.Error(), "both no-session") {
+		t.Fatalf("conflicting create accepted: %v", err)
+	}
+	continueRecent := true
+	if _, err := PlanWorkerCreate(WorkerCreateInput{ContinueRecent: &continueRecent}); err == nil || !strings.Contains(err.Error(), "continueRecent is not supported") {
+		t.Fatalf("continueRecent accepted: %v", err)
+	}
+}
+
+func TestPlanWorkerCreateCarriesRespawnConfiguration(t *testing.T) {
+	input := WorkerCreateInput{Config: map[string]json.RawMessage{"cwd": json.RawMessage(`"/tmp"`), "model": json.RawMessage(`"m"`), "rlmDepth": json.RawMessage(`2`), "unknown": json.RawMessage(`true`)}}
+	plan, err := PlanWorkerCreate(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for key, want := range map[string]string{"cwd": `"/tmp"`, "model": `"m"`, "rlmDepth": "2"} {
+		if got := string(plan.DurableRest[key]); got != want {
+			t.Errorf("%s=%s want %s", key, got, want)
+		}
+	}
+	if _, ok := plan.DurableRest["unknown"]; ok {
+		t.Fatal("unrecognized create config copied into durable command")
+	}
+}
+
+type launchProcessFake struct{ killed bool }
+
+func (p *launchProcessFake) ID() uint32  { return 10 }
+func (p *launchProcessFake) Kill() error { p.killed = true; return nil }
+
+type launchOpsFake struct {
+	calls     []string
+	summary   json.RawMessage
+	noSession bool
+	process   *launchProcessFake
+	fail      string
+}
+
+func (f *launchOpsFake) add(name string) error {
+	f.calls = append(f.calls, name)
+	if f.fail == name {
+		return errors.New(name)
+	}
+	return nil
+}
+func (f *launchOpsFake) ShuttingDown() bool { f.calls = append(f.calls, "shutdown?"); return false }
+func (f *launchOpsFake) NewResident(WorkerCreatePlan, *string) (*ResidentWorker, error) {
+	if e := f.add("resident"); e != nil {
+		return nil, e
+	}
+	return &ResidentWorker{}, nil
+}
+func (f *launchOpsFake) RegisterResident(context.Context, *ResidentWorker) error {
+	return f.add("register")
+}
+func (f *launchOpsFake) ScheduleOwnedWorkerCleanup(context.Context, *ResidentWorker) {
+	f.calls = append(f.calls, "owned-cleanup")
+}
+func (f *launchOpsFake) ConnectDeadline() time.Time {
+	f.calls = append(f.calls, "deadline")
+	return time.Time{}
+}
+func (f *launchOpsFake) SpawnWorkerProcess(context.Context, *ResidentWorker, time.Time) (WorkerProcess, error) {
+	if e := f.add("spawn"); e != nil {
+		return nil, e
+	}
+	return f.process, nil
+}
+func (f *launchOpsFake) ConnectWorker(context.Context, *ResidentWorker, time.Time) error {
+	return f.add("connect")
+}
+func (f *launchOpsFake) CreateOnWorker(context.Context, *ResidentWorker) (json.RawMessage, error) {
+	if e := f.add("create"); e != nil {
+		return nil, e
+	}
+	return f.summary, nil
+}
+func (f *launchOpsFake) NoSession(*ResidentWorker) bool                    { return f.noSession }
+func (f *launchOpsFake) StopWorker(context.Context, *ResidentWorker) error { return f.add("stop") }
+func (f *launchOpsFake) AbandonLaunch(_ context.Context, _ *ResidentWorker, p WorkerProcess) {
+	f.calls = append(f.calls, "abandon")
+	if p != nil {
+		_ = p.Kill()
+	}
+}
+func (f *launchOpsFake) RecordCreatedWorker(context.Context, *ResidentWorker, json.RawMessage) error {
+	return f.add("record")
+}
+func (f *launchOpsFake) MarkSessionReady(*ResidentWorker) { f.calls = append(f.calls, "ready") }
+func (f *launchOpsFake) SpawnMonitor(*ResidentWorker, WorkerProcess) {
+	f.calls = append(f.calls, "monitor")
+}
+
+func TestLaunchWorkerRegistersBeforeSpawnAndTransfersToMonitor(t *testing.T) {
+	f := &launchOpsFake{summary: json.RawMessage(`{"sessionFile":"/tmp/session"}`), process: &launchProcessFake{}}
+	resident, summary, err := LaunchWorker(context.Background(), f, WorkerCreateInput{}, nil)
+	if err != nil || resident == nil || string(summary) != string(f.summary) {
+		t.Fatalf("resident=%v summary=%s err=%v", resident, summary, err)
+	}
+	want := []string{"shutdown?", "resident", "register", "owned-cleanup", "deadline", "spawn", "connect", "create", "record", "ready", "monitor"}
+	if !reflect.DeepEqual(f.calls, want) {
+		t.Fatalf("calls %v want %v", f.calls, want)
+	}
+}
+
+func TestLaunchWorkerCleansUpWhenSessionedCreateHasNoFile(t *testing.T) {
+	process := &launchProcessFake{}
+	f := &launchOpsFake{summary: json.RawMessage(`{"id":"worker"}`), process: process}
+	_, _, err := LaunchWorker(context.Background(), f, WorkerCreateInput{}, nil)
+	if err == nil || !strings.Contains(err.Error(), "no session file") {
+		t.Fatalf("err=%v", err)
+	}
+	want := []string{"shutdown?", "resident", "register", "owned-cleanup", "deadline", "spawn", "connect", "create", "stop", "abandon"}
+	if !reflect.DeepEqual(f.calls, want) || !process.killed {
+		t.Fatalf("calls=%v killed=%v", f.calls, process.killed)
+	}
+}
+
+func TestPlanWorkerCreateFiltersEnvironmentAndCarriesThinkingAndRuntimeIdentity(t *testing.T) {
+	input := WorkerCreateInput{
+		Config:          map[string]json.RawMessage{"cwd": json.RawMessage(`"/tmp"`), "thinking": json.RawMessage(`"high"`)},
+		LaunchEnv:       map[string]string{"RLM_DEPTH": "2", "PUBLIC": "yes", "BEEHIVE_INTERNAL_SECRET": "no"},
+		ClientEnv:       map[string]string{"HERDR_PANE_ID": "pane", "OTHER": "drop"},
+		RuntimeMetadata: json.RawMessage(`{"rlmChildId":"child","other":true}`),
+	}
+	plan, err := PlanWorkerCreate(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.ModelSelection.Thinking == nil || *plan.ModelSelection.Thinking != "high" {
+		t.Fatalf("thinking selection %+v", plan.ModelSelection)
+	}
+	if plan.LaunchEnv["RLM_DEPTH"] != "2" || plan.LaunchEnv["BEEHIVE_INTERNAL_SECRET"] != "" {
+		t.Fatalf("launch env %#v", plan.LaunchEnv)
+	}
+	var client map[string]string
+	if err := json.Unmarshal(plan.DurableRest["env"], &client); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(client, map[string]string{"HERDR_PANE_ID": "pane"}) {
+		t.Fatalf("durable env %#v", client)
+	}
+	if string(plan.DurableRest["rlmChildId"]) != `"child"` || string(plan.DurableRest["runtimeMetadata"]) != string(input.RuntimeMetadata) {
+		t.Fatalf("runtime metadata rest %#v", plan.DurableRest)
 	}
 }

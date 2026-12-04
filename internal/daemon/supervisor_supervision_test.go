@@ -1,6 +1,13 @@
 package daemon
 
-import "testing"
+import (
+	"context"
+	"errors"
+	"fmt"
+	"reflect"
+	"testing"
+	"time"
+)
 
 func TestRecordWorkerFailureResetsStableWorkerAndCapsCrashLoop(t *testing.T) {
 	stable := RecordWorkerFailure(4, 1_000, 31_000, "")
@@ -10,5 +17,78 @@ func TestRecordWorkerFailureResetsStableWorkerAndCapsCrashLoop(t *testing.T) {
 	fast := RecordWorkerFailure(MaxConsecutiveFailures, 40_000, 40_001, "")
 	if fast.Consecutive != MaxConsecutiveFailures+1 || !fast.GiveUp || fast.BackoffMS != MaxRestartBackoffMS {
 		t.Fatalf("crash loop: %+v", fast)
+	}
+}
+
+func TestDecideWorkerExitOrdersStopAndGenerationFencesBeforeRestart(t *testing.T) {
+	if got := DecideWorkerExit(WorkerExitInput{StopRequested: true}, 0, 1, 2, ""); got.Action != WorkerExitIntentional || got.Failure.Consecutive != 0 {
+		t.Fatalf("intentional: %+v", got)
+	}
+	if got := DecideWorkerExit(WorkerExitInput{MonitorSuperseded: true}, 0, 1, 2, ""); got.Action != WorkerExitSuperseded || got.Failure.Consecutive != 0 {
+		t.Fatalf("superseded: %+v", got)
+	}
+	if got := DecideWorkerExit(WorkerExitInput{}, 0, 1, 2, ""); got.Action != WorkerExitRestart || got.Failure.Consecutive != 1 {
+		t.Fatalf("restart: %+v", got)
+	}
+}
+
+type watchOpsFake struct{ calls []string }
+
+func (f *watchOpsFake) NoteWorkerExited(x string) { f.calls = append(f.calls, "exit:"+x) }
+func (f *watchOpsFake) CloseChildrenOfDeadParent(context.Context, *ResidentWorker) {
+	f.calls = append(f.calls, "close-children")
+}
+func (f *watchOpsFake) PersistFailureCount(_ *ResidentWorker, n uint32) {
+	f.calls = append(f.calls, fmt.Sprintf("failures:%d", n))
+}
+func (f *watchOpsFake) GiveUpWorker(context.Context, *ResidentWorker) {
+	f.calls = append(f.calls, "give-up")
+}
+func (f *watchOpsFake) RestartDelay(uint64) time.Duration { return 0 }
+func (f *watchOpsFake) RelaunchWorker(context.Context, *ResidentWorker) (WorkerProcess, error) {
+	f.calls = append(f.calls, "relaunch")
+	return nil, nil
+}
+func (f *watchOpsFake) ArmWorkerMonitor(*ResidentWorker, WorkerProcess) {
+	f.calls = append(f.calls, "monitor")
+}
+func (f *watchOpsFake) LogWorkerFailure(string) { f.calls = append(f.calls, "log") }
+
+func TestHandleWorkerExitFencesAndOrdersCrashRecovery(t *testing.T) {
+	f := &watchOpsFake{}
+	resident := &ResidentWorker{}
+	HandleWorkerExit(context.Background(), f, resident, WorkerExitDecision{Action: WorkerExitSuperseded})
+	if len(f.calls) != 0 {
+		t.Fatalf("superseded monitor had effects: %v", f.calls)
+	}
+	decision := WorkerExitDecision{Action: WorkerExitRestart, Failure: SupervisionFailure{Consecutive: 2, BackoffMS: 500}}
+	HandleWorkerExit(context.Background(), f, resident, decision)
+	want := []string{"exit:crash", "close-children", "failures:2", "relaunch", "monitor"}
+	if !reflect.DeepEqual(f.calls, want) {
+		t.Fatalf("calls %v want %v", f.calls, want)
+	}
+}
+
+type processFake struct {
+	calls   *[]string
+	killErr error
+}
+
+func (p processFake) ID() uint32  { return 14 }
+func (p processFake) Kill() error { *p.calls = append(*p.calls, "kill"); return p.killErr }
+func TestSpawnedWorkerKeepsAndReapsItsProcessGeneration(t *testing.T) {
+	path := "/journal"
+	if OrphanGenerationFromDescriptor(0, &path) != nil || OrphanGenerationFromDescriptor(uint64(^uint32(0))+1, &path) != nil || OrphanGenerationFromDescriptor(1, nil) != nil {
+		t.Fatal("invalid process identity accepted")
+	}
+	generation := OrphanGenerationFromDescriptor(14, &path)
+	calls := []string{}
+	worker := SpawnedWorker{Child: processFake{calls: &calls}, Orphan: generation, Reap: func(gotPath string, pid uint32) { calls = append(calls, fmt.Sprintf("reap:%d:%s", pid, gotPath)) }}
+	if err := worker.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"kill", "reap:14:/journal"}
+	if !reflect.DeepEqual(calls, want) {
+		t.Fatalf("calls %v want %v", calls, want)
 	}
 }
