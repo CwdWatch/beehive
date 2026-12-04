@@ -35,3 +35,14 @@ func GetServiceTierCostMultiplier(modelID string, serviceTier *string) float64 {
 	}
 	return 1
 }
+
+func ApplyServiceTierPricing(cost map[string]float64, modelID string, serviceTier *string) {
+	multiplier := GetServiceTierCostMultiplier(modelID, serviceTier)
+	if multiplier == 1 {
+		return
+	}
+	for _, key := range []string{"input", "output", "cache_read", "cache_write"} {
+		cost[key] *= multiplier
+	}
+	cost["total"] = cost["input"] + cost["output"] + cost["cache_read"] + cost["cache_write"]
+}
