@@ -1,7 +1,9 @@
 package cli
 
 import (
+	"encoding/json"
 	"fmt"
+	"github.com/csmoke66/beehive/internal/types"
 	"path/filepath"
 	"strings"
 )
@@ -21,14 +23,25 @@ type GlobalModelChoices struct {
 	Models       []ChildModelChoice `json:"models"`
 }
 type InheritedChildModels struct {
-	All        bool `json:"all"`
-	Patterns   int  `json:"patterns,omitempty"`
-	Unreadable bool `json:"unreadable,omitempty"`
+	Kind         string
+	PatternCount int
 }
+
+func (v InheritedChildModels) MarshalJSON() ([]byte, error) {
+	switch v.Kind {
+	case "patterns":
+		return json.Marshal(map[string]int{"Patterns": v.PatternCount})
+	case "unreadable":
+		return json.Marshal(map[string]any{"Unreadable": nil})
+	default:
+		return json.Marshal(map[string]any{"All": nil})
+	}
+}
+
 type ChildPolicy struct {
-	ModelRules *int                 `json:"modelRules,omitempty"`
-	Inherited  InheritedChildModels `json:"inherited"`
-	Effort     *string              `json:"effort,omitempty"`
+	ModelRules *int                      `json:"modelRules,omitempty"`
+	Inherited  InheritedChildModels      `json:"inherited"`
+	Effort     *types.ModelThinkingLevel `json:"effort,omitempty"`
 }
 type ModelCatalogItem struct{ Provider, ID, Name string }
 

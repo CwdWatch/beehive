@@ -331,14 +331,15 @@ func (s *CliClientSettings) ChildPolicy(sessionFile string) (ChildPolicy, error)
 		n := len(p.AllowedModels)
 		count = &n
 	}
-	var effort *string
-	if p.Effort != nil {
-		effort = p.Effort
-	}
-	inherited := InheritedChildModels{All: global.Kind == daemon.AllowlistUnrestricted, Unreadable: global.Kind == daemon.AllowlistUnreadable}
+	effort := types.ThinkingLevelFromStr(func() string {
+		if p.Effort == nil {
+			return ""
+		}
+		return *p.Effort
+	}())
+	inherited := InheritedChildModels{Kind: map[daemon.DaemonAllowlistKind]string{daemon.AllowlistUnrestricted: "all", daemon.AllowlistUnreadable: "unreadable", daemon.AllowlistPatterns: "patterns", daemon.AllowlistSelected: "patterns"}[global.Kind]}
 	if global.Kind == daemon.AllowlistPatterns || global.Kind == daemon.AllowlistSelected {
-		n := len(global.Values)
-		inherited.Patterns = &n
+		inherited.PatternCount = len(global.Values)
 	}
 	return ChildPolicy{ModelRules: count, Inherited: inherited, Effort: effort}, nil
 }
