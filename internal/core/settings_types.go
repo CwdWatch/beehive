@@ -29,6 +29,18 @@ const (
 	QueueModeOneAtATime QueueModeSetting = "one-at-a-time"
 )
 
+func (q *QueueModeSetting) UnmarshalJSON(data []byte) error {
+	var s string
+	if err := json.Unmarshal(data, &s); err != nil {
+		return err
+	}
+	if s == "oneAtATime" {
+		s = "one-at-a-time"
+	}
+	*q = QueueModeSetting(s)
+	return nil
+}
+
 type TransportSetting string
 
 const (
