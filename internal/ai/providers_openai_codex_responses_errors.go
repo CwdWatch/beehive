@@ -228,18 +228,15 @@ func CodexUsageLimitMessage(code, plan string, resetsAt *int64, status *uint16, 
 }
 
 func ParseCodexHTTPError(status uint16, body string, retryAfterHeader string, nowMS int64) CodexApiError {
-	message := "Request failed"
+	message := http.StatusText(int(status))
+	if message == "" {
+		message = "Request failed"
+	}
 	if body != "" {
 		message = body
 	}
 	var code *string
-	var retry *uint64
-	if retryAfterHeader != "" {
-		if value, err := strconv.ParseFloat(retryAfterHeader, 64); err == nil && value >= 0 {
-			ms := uint64(value * 1000)
-			retry = &ms
-		}
-	}
+	retry := ParseRetryAfterMilliseconds(retryAfterHeader, nowMS)
 	var root map[string]any
 	if json.Unmarshal([]byte(body), &root) == nil {
 		if nested, ok := root["error"].(map[string]any); ok {
@@ -304,3 +301,28 @@ func AppendCodexTransportFailureDiagnostic(output *AssistantMessage, err WebSock
 	}
 	output.Diagnostics = append(output.Diagnostics, diagnostic)
 }
+
+func ParseRetryAfterMilliseconds(value string, nowMS int64) *uint64 {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return nil
+	}
+	if seconds, err := strconv.ParseFloat(value, 64); err == nil && seconds >= 0 {
+		ms := uint64(seconds * 1000)
+		return &ms
+	}
+	date, err := http.ParseTime(value)
+	if err != nil {
+		return nil
+	}
+	delta := date.UnixMilli() - nowMS
+	if delta < 0 {
+		delta = 0
+	}
+	ms := uint64(delta)
+	return &ms
+}
+func (e CodexAPIError) Error() string                { return e.Message }
+func (e CodexProtocolError) Error() string           { return e.Message }
+func (e CodexProtocolError) IntoMessage() string     { return e.Message }
+func (e WebSocketTransportError) CloseCode() *uint16 { return e.Code }
