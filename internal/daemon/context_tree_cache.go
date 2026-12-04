@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"path/filepath"
 	"sync"
 	"time"
 )
@@ -216,4 +217,55 @@ func emptyUsageValue() map[string]any { return usageValue(0, 0, 0, 0, 0) }
 func contextTreeSnapshotKey(n map[string]any) string {
 	b, _ := json.Marshal([]any{n["id"], n["activeSessionId"], n["sessionDir"]})
 	return string(b)
+}
+
+// walkContextTreeChildren performs the blocking, file-backed portion of a
+// context refresh. Live roster rows provide identity; artifacts provide usage.
+func walkContextTreeChildren(agentDir, sessionID string, snapshots []map[string]any, sessionFile string, registry *ModelRegistry) (*CachedContextTreeWalk, error) {
+	artifactsRoot := SessionArtifactsDir(agentDir)
+	sessionsDir := filepath.Join(agentDir, "sessions")
+	ledger := NewContextLedger(NewRLMChildLedger(agentDir, sessionsDir))
+	skipIDs := map[string]struct{}{}
+	for _, child := range snapshots {
+		if id, ok := child["id"].(string); ok {
+			skipIDs[id] = struct{}{}
+		}
+	}
+	if sessionFile != "" {
+		for id := range ledger.TombstonedIDs(sessionFile) {
+			skipIDs[id] = struct{}{}
+		}
+	}
+	liveNodes := make(map[string]map[string]any, len(snapshots))
+	excluded := map[string]struct{}{}
+	for _, child := range snapshots {
+		dir, _ := child["sessionDir"].(string)
+		path, loaded := loadContextTreeChildWithPath(artifactsRoot, dir, registry, ledger)
+		if path != "" && ledger.IsTombstonedFile(path) {
+			excluded[contextTreeSnapshotKey(child)] = struct{}{}
+			continue
+		}
+		node := loaded
+		if node == nil {
+			node = map[string]any{"ownUsage": emptyUsageValue(), "totalUsage": emptyUsageValue(), "children": []any{}}
+		} else {
+			node = cloneContextNode(node)
+		}
+		for _, key := range []string{"id", "label", "status"} {
+			node[key] = child[key]
+		}
+		id, _ := node["id"].(string)
+		liveNodes[id] = node
+	}
+	persisted := LoadContextTreeChildren(artifactsRoot, sessionID, registry, skipIDs, ledger)
+	if sessionFile != "" {
+		persisted = append(persisted, ledger.DeletedNodes(sessionFile)...)
+	}
+	rows := make([]map[string]any, 0, len(persisted))
+	for _, raw := range persisted {
+		if node, ok := raw.(map[string]any); ok {
+			rows = append(rows, node)
+		}
+	}
+	return &CachedContextTreeWalk{ComputedAt: time.Now(), SessionID: sessionID, LiveNodes: liveNodes, Persisted: rows, ExcludedSnapshots: excluded}, nil
 }
