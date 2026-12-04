@@ -3,7 +3,6 @@ package core
 import (
 	"context"
 	"sync"
-	"time"
 )
 
 type CompactAutoRefineSurface uint8
@@ -36,7 +35,6 @@ type AutoRefineRound struct {
 	Result *RefinementResult
 }
 
-func nowMillis() uint64 { return uint64(time.Now().UnixMilli()) }
 func (s *AgentSession) compactAutoRefineState() *CompactAutoRefineState {
 	return s.CompactAutoRefine.(*CompactAutoRefineState)
 }
@@ -92,7 +90,7 @@ func (s *AgentSession) ConsumeCompactAutoRefine(ctx context.Context, model *Mode
 		state.mu.Unlock()
 		return nil, nil
 	}
-	if state.LastReviewAt != nil && nowMillis()-*state.LastReviewAt < gates.CooldownMS {
+	if state.LastReviewAt != nil && NowMillis()-*state.LastReviewAt < gates.CooldownMS {
 		if surface == CompactAutoRefineDispose {
 			state.Pending = false
 		}
@@ -151,7 +149,7 @@ func (s *AgentSession) ConsumeCompactAutoRefine(ctx context.Context, model *Mode
 		state.PendingReview = outcome.Review
 		return nil, nil
 	}
-	state.LastReviewAt = uint64Pointer(nowMillis())
+	state.LastReviewAt = uint64Pointer(NowMillis())
 	state.SettledTurnsSinceReview = 0
 	if retained != nil && runErr == nil && outcome.Kind == AutoRefineRoundRan {
 		state.PendingReview = nil
