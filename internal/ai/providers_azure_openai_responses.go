@@ -261,11 +261,30 @@ func runAzureResponses(model Model, input Context, options StreamOptions, reason
 			emitAzureFailure(writer, model, responsesFailureMessage(event))
 			return
 		}
-		if kind == "response.completed" || kind == "response.done" {
+		if kind == "response.completed" || kind == "response.done" || kind == "response.incomplete" {
 			if resp, ok := event["response"].(map[string]any); ok {
 				if id, ok := resp["id"].(string); ok {
 					message.ResponseID = &id
 				}
+				if usage, ok := resp["usage"].(map[string]any); ok {
+					message.Usage = codexUsageFromMap(usage)
+				}
+				if accumulated.Len() == 0 {
+					if text := codexResponseText(resp); text != "" {
+						accumulated.WriteString(text)
+						message.Content = []shared.AssistantContentBlock{{Type: "text", Text: &shared.TextContent{Text: text}}}
+					}
+				}
+				if status, _ := resp["status"].(string); status == "incomplete" {
+					message.StopReason = shared.StopReasonLength
+				}
+				if status == "failed" {
+					emitAzureFailure(writer, model, responsesFailureMessage(map[string]any{"response": resp}))
+					return
+				}
+			}
+			if kind == "response.incomplete" {
+				message.StopReason = shared.StopReasonLength
 			}
 			break
 		}
