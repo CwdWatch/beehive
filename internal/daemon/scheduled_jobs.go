@@ -6,8 +6,8 @@ import (
 	"log"
 	"os"
 	"path/filepath"
-	"sort"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/csmoke66/beehive/internal/core"
@@ -29,7 +29,7 @@ func SessionArtifactDir(sessionFile, sessionID string) (string, bool) {
 
 // RegisterSessionJobArtifact connects a persisted session to its isolated job catalog.
 // In-memory sessions have no session file and therefore no durable artifact partition.
-func RegisterSessionJobArtifact(store *core.AgentCronJobStore, sessionFile, sessionID string) bool {
+func RegisterSessionJobArtifact(store ScheduledJobStore, sessionFile, sessionID string) bool {
 	if store == nil || sessionFile == "" || sessionID == "" {
 		return false
 	}
@@ -50,7 +50,7 @@ type SessionJobBinding struct {
 
 // BindSessionJobArtifact registers the artifact partition and returns the identity tuple used
 // by the store's rebind operation. A false result means the session is not persisted.
-func BindSessionJobArtifact(store *core.AgentCronJobStore, binding SessionJobBinding) (core.SessionBinding, bool) {
+func BindSessionJobArtifact(store ScheduledJobStore, binding SessionJobBinding) (core.SessionBinding, bool) {
 	if store == nil || binding.SessionFile == "" || binding.SessionID == "" {
 		return core.SessionBinding{}, false
 	}
@@ -63,9 +63,8 @@ func BindSessionJobArtifact(store *core.AgentCronJobStore, binding SessionJobBin
 	}, true
 }
 
-// ScheduledJobOutcome is the scheduler's typed fire verdict. A skipped fire is
-// deferred without changing the job's durable schedule; errors are returned to
-// the hook's owner for logging/telemetry.
+// ScheduledJobOutcome is the worker's typed fire verdict. A skipped fire is not
+// counted as a run unless the scheduler reports an error alongside the verdict.
 type ScheduledJobOutcome uint8
 
 const (
@@ -73,38 +72,77 @@ const (
 	ScheduledJobSkipped
 )
 
-// ScheduledJobHooks owns session-specific routing and persistence. RunScheduledJob must
-// not return until the queued turn settles or the fire is durably admitted to an inbox.
-// SettleScheduledJob persists run counts, retry/backoff, next-run state, and one-shot
-// completion. PersistedTargetGone prevents reviving closed sessions.
+// ScheduledJobStore is the persistence boundary for the scheduler. Every method must
+// operate on all registered artifact partitions, not a worker-local in-memory list.
+// RebindSessionJobs updates jobs matching any old live/session/file identity. ClaimDue
+// atomically advances due schedules and records dispatch rows. GetClaimedJob returns
+// only active jobs with a live claim. RecordDispatchResult releases the claim, records
+// run/skip metadata, and completes one-shots; RecoverInterruptedDispatches releases
+// orphaned claims. DeferNextRun only moves active jobs later. CancelJobsForSession
+// matches any supplied identity and returns the rows changed; CancelSessionRlmHeartbeats
+// affects only RLM heartbeat source rows. NextActiveRunAt returns the minimum active run.
+type ScheduledJobStore interface {
+	RegisterSessionArtifact(sessionID, dir string) bool
+	SessionArtifacts() map[string]string
+	SetHeartbeatChangeHandler(func())
+	List() ([]core.AgentCronJob, error)
+	RebindSessionJobs(core.SessionBinding) ([]core.AgentCronJob, error)
+	RecoverInterruptedDispatches(now uint64) ([]core.AgentCronJob, error)
+	ClaimDue(dueAt, claimedAt uint64) ([]core.AgentCronDispatch, error)
+	GetClaimedJob(id string) (core.AgentCronJob, bool)
+	RecordDispatchResult(dispatchID string, result core.DispatchResultOptions) (*core.AgentCronJob, error)
+	DeferNextRun(id string, until uint64) (*core.AgentCronJob, error)
+	NextActiveRunAt() (*uint64, error)
+	CancelJobsForSession(core.CancelJobsFilter, uint64) ([]core.AgentCronJob, error)
+	CancelSessionRlmHeartbeats(activeSessionID string, now uint64) ([]core.AgentCronJob, error)
+}
+
+// ScheduledJobHooks owns the session-specific activity, validation, and queue route.
+// QueueScheduledFire must settle a delivered turn before returning; errors represent
+// failed turns, while ScheduledJobSkipped with nil error records an intentional skip.
 type ScheduledJobHooks interface {
 	PersistedTargetGone(core.AgentCronJob) bool
-	RebindSessionJobs(core.SessionBinding) error
 	HeartbeatActivity() core.HeartbeatSessionActivity
-	RunScheduledJob(context.Context, core.AgentCronJob) (ScheduledJobOutcome, error)
-	SettleScheduledJob(core.AgentCronJob, ScheduledJobOutcome, error) error
-	CancelJobsForSession(core.CancelJobsFilter, uint64) ([]core.AgentCronJob, error)
-	CancelSessionRlmHeartbeats(string, uint64) ([]core.AgentCronJob, error)
-	RemoveQueuedHeartbeat(core.AgentCronJob)
+	QueueScheduledFire(context.Context, core.AgentCronJob) (ScheduledJobOutcome, error)
+	BeginDispatch(core.AgentCronDispatch) func()
+	RemoveQueuedHeartbeat(core.AgentCronJob, HeartbeatInboxRoute)
+	OnScheduledJobError(core.AgentCronJob, error)
+	NowMillis() uint64
 	SetHeartbeatInboxRoute(HeartbeatInboxRoute)
 }
 
-const scheduledJobFireTimeout = 15 * time.Minute
+const (
+	scheduledJobFireTimeout        = 15 * time.Minute
+	failureBackoffBaseMS    uint64 = 120_000
+	failureBackoffCapMS     uint64 = 3_600_000
+	maxScheduledTimeoutMS   uint64 = 2_147_483_647
+)
 
-// AgentCronScheduler scans the shared catalog and delegates due jobs to the
-// session queue hooks. Wake re-arms the timer after mutations or new bindings.
-type AgentCronScheduler struct {
-	store   *core.AgentCronJobStore
-	hooks   ScheduledJobHooks
-	wakeCh  chan struct{}
-	mu      sync.Mutex
-	started bool
-	cancel  context.CancelFunc
-	fired   map[string]string
+type scheduledJobLane struct {
+	mu    sync.Mutex
+	users int
 }
 
-func NewAgentCronScheduler(store *core.AgentCronJobStore, hooks ScheduledJobHooks) *AgentCronScheduler {
-	return &AgentCronScheduler{store: store, hooks: hooks, wakeCh: make(chan struct{}, 1), fired: make(map[string]string)}
+// AgentCronScheduler recovers claims, atomically claims due jobs, and serializes
+// dispatches per active session while allowing unrelated sessions to run in parallel.
+type AgentCronScheduler struct {
+	store      ScheduledJobStore
+	hooks      ScheduledJobHooks
+	wakeCh     chan struct{}
+	mu         sync.Mutex
+	started    bool
+	hasStarted bool
+	generation uint64
+	cancel     context.CancelFunc
+	passMu     sync.Mutex
+	lanesMu    sync.Mutex
+	lanes      map[string]*scheduledJobLane
+	failuresMu sync.Mutex
+	failures   map[string]uint32
+}
+
+func NewAgentCronScheduler(store ScheduledJobStore, hooks ScheduledJobHooks) *AgentCronScheduler {
+	return &AgentCronScheduler{store: store, hooks: hooks, wakeCh: make(chan struct{}, 1), lanes: make(map[string]*scheduledJobLane), failures: make(map[string]uint32)}
 }
 
 func (s *AgentCronScheduler) Start(ctx context.Context) {
@@ -115,14 +153,24 @@ func (s *AgentCronScheduler) Start(ctx context.Context) {
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	s.cancel, s.started = cancel, true
+	s.generation++
+	generation := s.generation
+	recoverClaims := !s.hasStarted
+	s.hasStarted = true
 	s.mu.Unlock()
-	go s.loop(ctx)
+	if recoverClaims {
+		if _, err := s.store.RecoverInterruptedDispatches(s.hooks.NowMillis()); err != nil {
+			log.Printf("scheduled job recovery failed at start: %v", err)
+		}
+	}
+	go s.loop(ctx, generation)
 	s.Wake()
 }
 
 func (s *AgentCronScheduler) Stop() {
 	s.mu.Lock()
 	cancel := s.cancel
+	s.generation++
 	s.cancel, s.started = nil, false
 	s.mu.Unlock()
 	if cancel != nil {
@@ -137,74 +185,246 @@ func (s *AgentCronScheduler) Wake() {
 	}
 }
 
-func (s *AgentCronScheduler) loop(ctx context.Context) {
+func (s *AgentCronScheduler) loop(ctx context.Context, generation uint64) {
+	defer func() {
+		s.mu.Lock()
+		if s.generation == generation {
+			s.cancel, s.started = nil, false
+		}
+		s.mu.Unlock()
+	}()
 	for {
-		jobs := dueScheduledArtifactJobs(s.store, core.NowMillis())
-		if len(jobs) != 0 {
-			for _, job := range jobs {
-				if err := ctx.Err(); err != nil {
-					return
-				}
-				if job.NextRunAt != nil && s.fired[job.ID] == *job.NextRunAt {
-					continue
-				}
-				if s.hooks.PersistedTargetGone(job) {
-					cancelled, err := s.hooks.CancelJobsForSession(core.CancelJobsFilter{SessionFile: &job.SessionFile}, core.NowMillis())
-					if err != nil {
-						log.Printf("failed to cancel scheduled jobs for closed session: %v", err)
-					} else {
-						for _, cancelledJob := range cancelled {
-							s.hooks.RemoveQueuedHeartbeat(cancelledJob)
-						}
-					}
-					continue
-				}
-				if core.ShouldDeferHeartbeatCronJob(job, s.hooks.HeartbeatActivity()) {
-					continue
-				}
-				fireCtx, cancel := context.WithTimeout(ctx, scheduledJobFireTimeout)
-				outcome, fireErr := s.hooks.RunScheduledJob(fireCtx, job)
-				timedOut := errors.Is(fireCtx.Err(), context.DeadlineExceeded)
-				cancel()
-				if timedOut {
-					outcome, fireErr = ScheduledJobSkipped, nil
-				}
-				if settleErr := s.hooks.SettleScheduledJob(job, outcome, fireErr); settleErr != nil {
-					log.Printf("failed to settle scheduled job %s: %v", job.ID, settleErr)
-					if job.NextRunAt != nil {
-						s.fired[job.ID] = *job.NextRunAt
-					}
-				}
+		next, err := s.store.NextActiveRunAt()
+		if err != nil {
+			log.Printf("failed to read next scheduled job time: %v", err)
+			if !waitScheduledWake(ctx, s.wakeCh, time.Second) {
+				return
+			}
+			continue
+		}
+		if next == nil {
+			select {
+			case <-ctx.Done():
+				return
+			case <-s.wakeCh:
+				continue
 			}
 		}
-		timer := time.NewTimer(nextScheduledWakeDelay(s.store, core.NowMillis(), s.fired))
-		select {
-		case <-ctx.Done():
-			if !timer.Stop() {
-				<-timer.C
-			}
+		delay := scheduledDelay(*next, s.hooks.NowMillis())
+		if !waitScheduledWake(ctx, s.wakeCh, delay) {
 			return
-		case <-s.wakeCh:
-			if !timer.Stop() {
-				<-timer.C
-			}
-		case <-timer.C:
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		if _, err := s.RunDue(ctx, s.hooks.NowMillis()); err != nil {
+			log.Printf("scheduled job dispatch pass failed: %v", err)
 		}
 	}
+}
+
+func waitScheduledWake(ctx context.Context, wake <-chan struct{}, delay time.Duration) bool {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-wake:
+		return true
+	case <-timer.C:
+		return true
+	}
+}
+
+func scheduledDelay(next, now uint64) time.Duration {
+	if next <= now {
+		return time.Millisecond
+	}
+	delta := next - now
+	if delta > maxScheduledTimeoutMS {
+		delta = maxScheduledTimeoutMS
+	}
+	return time.Duration(delta) * time.Millisecond
+}
+
+// RunDue recovers interrupted claims before atomically claiming this pass's due jobs.
+func (s *AgentCronScheduler) RunDue(ctx context.Context, now uint64) (int, error) {
+	s.mu.Lock()
+	stopped := s.hasStarted && !s.started
+	s.mu.Unlock()
+	if stopped {
+		return 0, nil
+	}
+	if !s.passMu.TryLock() {
+		return 0, nil
+	}
+	defer s.passMu.Unlock()
+	if _, err := s.store.RecoverInterruptedDispatches(now); err != nil {
+		return 0, err
+	}
+	dispatches, err := s.store.ClaimDue(now, s.hooks.NowMillis())
+	if err != nil {
+		return 0, err
+	}
+	var wg sync.WaitGroup
+	var ran atomic.Int64
+	for _, dispatch := range dispatches {
+		dispatch := dispatch
+		end := s.hooks.BeginDispatch(dispatch)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if s.runDispatch(ctx, dispatch, end) != ScheduledJobSkipped {
+				ran.Add(1)
+			}
+		}()
+	}
+	wg.Wait()
+	return int(ran.Load()), nil
+}
+
+func (s *AgentCronScheduler) runDispatch(ctx context.Context, dispatch core.AgentCronDispatch, end func()) ScheduledJobOutcome {
+	lane := s.acquireLane(dispatch.Job.ActiveSessionID)
+	defer s.releaseLane(dispatch.Job.ActiveSessionID, lane)
+	if end != nil {
+		defer end()
+	}
+	job, ok := s.store.GetClaimedJob(dispatch.Job.ID)
+	if !ok {
+		_ = s.recordDispatch(dispatch, ScheduledJobSkipped, nil)
+		return ScheduledJobSkipped
+	}
+	if s.hooks.PersistedTargetGone(job) {
+		cancelled, err := s.store.CancelJobsForSession(core.CancelJobsFilter{SessionFile: &job.SessionFile}, s.hooks.NowMillis())
+		if err != nil {
+			s.hooks.OnScheduledJobError(job, err)
+			errorText := err.Error()
+			_ = s.recordDispatch(dispatch, ScheduledJobRan, &errorText)
+			streak := s.noteFailure(job.ID)
+			if _, deferErr := s.store.DeferNextRun(job.ID, s.hooks.NowMillis()+failureBackoffMS(streak)); deferErr != nil {
+				log.Printf("failed to persist scheduled job backoff: %v", deferErr)
+			}
+			return ScheduledJobRan
+		}
+		for _, cancelledJob := range cancelled {
+			s.hooks.RemoveQueuedHeartbeat(cancelledJob)
+		}
+		_ = s.recordDispatch(dispatch, ScheduledJobSkipped, nil)
+		return ScheduledJobSkipped
+	}
+	if core.ShouldDeferHeartbeatCronJob(job, s.hooks.HeartbeatActivity()) {
+		_ = s.recordDispatch(dispatch, ScheduledJobSkipped, nil)
+		return ScheduledJobSkipped
+	}
+	fireCtx, cancel := context.WithTimeout(ctx, scheduledJobFireTimeout)
+	outcome, runErr := s.hooks.QueueScheduledFire(fireCtx, job)
+	if errors.Is(fireCtx.Err(), context.DeadlineExceeded) {
+		outcome, runErr = ScheduledJobSkipped, nil
+	}
+	cancel()
+	if runErr != nil {
+		s.hooks.OnScheduledJobError(job, runErr)
+	}
+	if outcome == ScheduledJobSkipped && runErr == nil {
+		_ = s.recordDispatch(dispatch, ScheduledJobSkipped, nil)
+		return ScheduledJobSkipped
+	}
+	var errorText *string
+	if runErr != nil {
+		text := runErr.Error()
+		errorText = &text
+	}
+	_ = s.recordDispatch(dispatch, ScheduledJobRan, errorText)
+	if runErr != nil {
+		streak := s.noteFailure(job.ID)
+		if _, err := s.store.DeferNextRun(job.ID, s.hooks.NowMillis()+failureBackoffMS(streak)); err != nil {
+			log.Printf("failed to persist scheduled job backoff: %v", err)
+		}
+	} else if outcome == ScheduledJobRan {
+		s.clearFailure(job.ID)
+	}
+	if runErr != nil {
+		return ScheduledJobRan
+	}
+	return outcome
+}
+
+func (s *AgentCronScheduler) recordDispatch(dispatch core.AgentCronDispatch, outcome ScheduledJobOutcome, errorText *string) error {
+	name := "ran"
+	if outcome == ScheduledJobSkipped && errorText == nil {
+		name = "skipped"
+	}
+	now := s.hooks.NowMillis()
+	_, err := s.store.RecordDispatchResult(dispatch.ID, core.DispatchResultOptions{Now: &now, Outcome: name, Error: errorText})
+	if err != nil {
+		log.Printf("failed to record scheduled dispatch result: %v", err)
+	}
+	return err
+}
+
+func (s *AgentCronScheduler) acquireLane(session string) *scheduledJobLane {
+	s.lanesMu.Lock()
+	lane := s.lanes[session]
+	if lane == nil {
+		lane = &scheduledJobLane{}
+		s.lanes[session] = lane
+	}
+	lane.users++
+	s.lanesMu.Unlock()
+	lane.mu.Lock()
+	return lane
+}
+
+func (s *AgentCronScheduler) releaseLane(session string, lane *scheduledJobLane) {
+	lane.mu.Unlock()
+	s.lanesMu.Lock()
+	lane.users--
+	if lane.users == 0 {
+		delete(s.lanes, session)
+	}
+	s.lanesMu.Unlock()
+}
+
+func (s *AgentCronScheduler) noteFailure(id string) uint32 {
+	s.failuresMu.Lock()
+	defer s.failuresMu.Unlock()
+	if s.failures[id] < ^uint32(0) {
+		s.failures[id]++
+	}
+	return s.failures[id]
+}
+func (s *AgentCronScheduler) clearFailure(id string) {
+	s.failuresMu.Lock()
+	defer s.failuresMu.Unlock()
+	delete(s.failures, id)
+}
+func failureBackoffMS(streak uint32) uint64 {
+	delay := failureBackoffBaseMS
+	for i := uint32(1); i < streak && delay < failureBackoffCapMS; i++ {
+		if delay > failureBackoffCapMS/2 {
+			return failureBackoffCapMS
+		}
+		delay *= 2
+	}
+	if delay > failureBackoffCapMS {
+		return failureBackoffCapMS
+	}
+	return delay
 }
 
 // ScheduledJobs owns the artifact store and starts the shared scheduler when a
 // persisted session binds. The callback receives real catalog jobs, never stubs.
 type ScheduledJobs struct {
-	Store             *core.AgentCronJobStore
+	Store             ScheduledJobStore
 	Scheduler         *AgentCronScheduler
 	eventsMu          sync.RWMutex
 	onHeartbeatChange func()
 }
 
-func NewScheduledJobs(hooks ScheduledJobHooks) *ScheduledJobs {
-	store := core.NewSessionArtifactCronJobStore()
-	return &ScheduledJobs{Store: store, Scheduler: NewAgentCronScheduler(store, hooks)}
+func NewScheduledJobs(store ScheduledJobStore, hooks ScheduledJobHooks) *ScheduledJobs {
+	scheduled := &ScheduledJobs{Store: store, Scheduler: NewAgentCronScheduler(store, hooks)}
+	store.SetHeartbeatChangeHandler(scheduled.notifyHeartbeatChange)
+	return scheduled
 }
 
 func (s *ScheduledJobs) BindSession(ctx context.Context, binding SessionJobBinding) (bool, error) {
@@ -212,7 +432,7 @@ func (s *ScheduledJobs) BindSession(ctx context.Context, binding SessionJobBindi
 	if !ok {
 		return false, nil
 	}
-	if err := s.Scheduler.hooks.RebindSessionJobs(storeBinding); err != nil {
+	if _, err := s.Store.RebindSessionJobs(storeBinding); err != nil {
 		return false, err
 	}
 	s.Scheduler.Start(ctx)
@@ -221,6 +441,8 @@ func (s *ScheduledJobs) BindSession(ctx context.Context, binding SessionJobBindi
 }
 
 func (s *ScheduledJobs) Wake() { s.Scheduler.Wake() }
+
+func (s *ScheduledJobs) List() ([]core.AgentCronJob, error) { return s.Store.List() }
 
 // SetHeartbeatChangeHandler installs the daemon-wide heartbeat catalog notification.
 func (s *ScheduledJobs) SetHeartbeatChangeHandler(handler func()) {
@@ -238,26 +460,24 @@ func (s *ScheduledJobs) notifyHeartbeatChange() {
 	}
 }
 
-// ScheduledQueue supplies the session-local pieces of the Rust QueueHooks without
-// making the catalog depend on worker internals. QueueScheduledFire must enqueue
-// plain cron prompts on follow-up and heartbeat custom-message rows on the configured
-// delivery lane, replacing older queued fires with the same heartbeat queue key. It
-// must checkpoint admission, notify the worker, honor the provided fire deadline,
-// and wait for the settle handshake. RemoveQueuedHeartbeat removes the key from both
-// lanes and checkpoints the purge
-// so recovery cannot replay a withdrawn heartbeat.
+// ScheduledQueue supplies the live worker's session-local state and queue actions.
+// QueueScheduledFire enqueues plain cron prompts on follow-up and heartbeat custom
+// rows on the configured lane, replacing the queued heartbeat key, checkpointing
+// admission, and waiting for its settle handshake. It honors the fire context.
+// RemoveQueuedHeartbeat performs the lane purge and inbox withdrawal under the same
+// queue lock, refreshes remaining wake rows, and checkpoints recovery afterward.
 type ScheduledQueue interface {
 	Activity() core.HeartbeatSessionActivity
 	PersistedTargetGone(core.AgentCronJob) bool
-	RebindSessionJobs(core.SessionBinding) error
 	QueueScheduledFire(context.Context, core.AgentCronJob) (ScheduledJobOutcome, error)
-	SettleScheduledJob(core.AgentCronJob, ScheduledJobOutcome, error) error
-	CancelJobsForSession(core.CancelJobsFilter, uint64) ([]core.AgentCronJob, error)
-	CancelSessionRlmHeartbeats(string, uint64) ([]core.AgentCronJob, error)
-	RemoveQueuedHeartbeat(core.AgentCronJob)
+	BeginDispatch(core.AgentCronDispatch) func()
+	RemoveQueuedHeartbeat(core.AgentCronJob, HeartbeatInboxRoute)
+	OnScheduledJobError(core.AgentCronJob, error)
+	NowMillis() uint64
 }
 
-// QueueHooks applies heartbeat admission rules and routes fires into one live session.
+// QueueHooks routes heartbeat fires through the durable inbox when available,
+// then falls back to the direct worker queue for disabled/unavailable inboxes.
 type QueueHooks struct {
 	Queue   ScheduledQueue
 	inboxMu sync.RWMutex
@@ -265,17 +485,13 @@ type QueueHooks struct {
 }
 
 func NewQueueHooks(queue ScheduledQueue) *QueueHooks { return &QueueHooks{Queue: queue} }
-
 func (h *QueueHooks) PersistedTargetGone(job core.AgentCronJob) bool {
 	return h.Queue.PersistedTargetGone(job)
-}
-func (h *QueueHooks) RebindSessionJobs(binding core.SessionBinding) error {
-	return h.Queue.RebindSessionJobs(binding)
 }
 func (h *QueueHooks) HeartbeatActivity() core.HeartbeatSessionActivity {
 	return h.Queue.Activity()
 }
-func (h *QueueHooks) RunScheduledJob(ctx context.Context, job core.AgentCronJob) (ScheduledJobOutcome, error) {
+func (h *QueueHooks) QueueScheduledFire(ctx context.Context, job core.AgentCronJob) (ScheduledJobOutcome, error) {
 	h.inboxMu.RLock()
 	route := h.inbox
 	h.inboxMu.RUnlock()
@@ -284,15 +500,13 @@ func (h *QueueHooks) RunScheduledJob(ctx context.Context, job core.AgentCronJob)
 	}
 	return h.Queue.QueueScheduledFire(ctx, job)
 }
-func (h *QueueHooks) SettleScheduledJob(job core.AgentCronJob, outcome ScheduledJobOutcome, fireErr error) error {
-	return h.Queue.SettleScheduledJob(job, outcome, fireErr)
+func (h *QueueHooks) BeginDispatch(dispatch core.AgentCronDispatch) func() {
+	return h.Queue.BeginDispatch(dispatch)
 }
-func (h *QueueHooks) CancelJobsForSession(filter core.CancelJobsFilter, now uint64) ([]core.AgentCronJob, error) {
-	return h.Queue.CancelJobsForSession(filter, now)
+func (h *QueueHooks) OnScheduledJobError(job core.AgentCronJob, err error) {
+	h.Queue.OnScheduledJobError(job, err)
 }
-func (h *QueueHooks) CancelSessionRlmHeartbeats(session string, now uint64) ([]core.AgentCronJob, error) {
-	return h.Queue.CancelSessionRlmHeartbeats(session, now)
-}
+func (h *QueueHooks) NowMillis() uint64 { return h.Queue.NowMillis() }
 func (h *QueueHooks) RemoveQueuedHeartbeat(job core.AgentCronJob) {
 	if !core.IsHeartbeatCronJob(job) {
 		return
@@ -300,10 +514,7 @@ func (h *QueueHooks) RemoveQueuedHeartbeat(job core.AgentCronJob) {
 	h.inboxMu.RLock()
 	route := h.inbox
 	h.inboxMu.RUnlock()
-	if route != nil {
-		route.WithdrawHeartbeat(job.ID)
-	}
-	h.Queue.RemoveQueuedHeartbeat(job)
+	h.Queue.RemoveQueuedHeartbeat(job, route)
 }
 func (h *QueueHooks) SetHeartbeatInboxRoute(route HeartbeatInboxRoute) {
 	h.inboxMu.Lock()
@@ -313,11 +524,11 @@ func (h *QueueHooks) SetHeartbeatInboxRoute(route HeartbeatInboxRoute) {
 
 // CancelSessionJobs durably cancels a session's jobs across its three identities.
 func (s *ScheduledJobs) CancelSessionJobs(activeSessionID, sessionID, sessionFile string) error {
-	cancelled, err := s.Scheduler.hooks.CancelJobsForSession(core.CancelJobsFilter{
+	cancelled, err := s.Store.CancelJobsForSession(core.CancelJobsFilter{
 		ActiveSessionID: &activeSessionID,
 		SessionID:       &sessionID,
 		SessionFile:     &sessionFile,
-	}, core.NowMillis())
+	}, s.Scheduler.hooks.NowMillis())
 	if err != nil {
 		return err
 	}
@@ -335,7 +546,7 @@ func (s *ScheduledJobs) CancelSessionRlmHeartbeats(activeSessionID string, isSub
 	if !isSubagent {
 		return nil
 	}
-	cancelled, err := s.Scheduler.hooks.CancelSessionRlmHeartbeats(activeSessionID, core.NowMillis())
+	cancelled, err := s.Store.CancelSessionRlmHeartbeats(activeSessionID, s.Scheduler.hooks.NowMillis())
 	if err != nil {
 		return err
 	}
@@ -366,7 +577,7 @@ func (s *ScheduledJobs) CancelDeletedSessionJobs(sessionFile string) {
 		return
 	}
 	s.Store.RegisterSessionArtifact(sessionID, dir)
-	cancelled, err := s.Scheduler.hooks.CancelJobsForSession(core.CancelJobsFilter{SessionFile: &sessionFile}, core.NowMillis())
+	cancelled, err := s.Store.CancelJobsForSession(core.CancelJobsFilter{SessionFile: &sessionFile}, s.Scheduler.hooks.NowMillis())
 	if err != nil {
 		log.Printf("failed to cancel deleted session jobs: %v", err)
 		return
@@ -379,37 +590,12 @@ func (s *ScheduledJobs) CancelDeletedSessionJobs(sessionFile string) {
 	}
 }
 
-// dueScheduledArtifactJobs reads every registered partition, not the legacy
-// single-file catalog: each persisted session owns its own scheduled-jobs.json.
-func dueScheduledArtifactJobs(store *core.AgentCronJobStore, now uint64) []core.AgentCronJob {
-	artifacts := store.SessionArtifacts()
-	jobs := make([]core.AgentCronJob, 0)
-	for _, path := range artifacts {
-		for _, job := range core.ReadScheduledJobsArtifact(path) {
-			if core.IsDueJob(job, now) {
-				jobs = append(jobs, job)
-			}
-		}
-	}
-	sort.SliceStable(jobs, func(i, j int) bool {
-		if jobs[i].NextRunAt == nil {
-			return false
-		}
-		if jobs[j].NextRunAt == nil {
-			return true
-		}
-		return *jobs[i].NextRunAt < *jobs[j].NextRunAt
-	})
-	return jobs
-}
-
 // HeartbeatMutation is called after a create/update/delete. A mutation that
 // withdraws the fire removes its queued turn before waking the scheduler.
 func (s *ScheduledJobs) HeartbeatMutation(job core.AgentCronJob, dropQueued bool) {
 	if dropQueued {
 		s.Scheduler.hooks.RemoveQueuedHeartbeat(job)
 	}
-	s.notifyHeartbeatChange()
 	s.Wake()
 }
 
@@ -425,31 +611,4 @@ type HeartbeatInboxRoute interface {
 
 func (s *ScheduledJobs) SetHeartbeatInboxRoute(route HeartbeatInboxRoute) {
 	s.Scheduler.hooks.SetHeartbeatInboxRoute(route)
-}
-
-func nextScheduledWakeDelay(store *core.AgentCronJobStore, now uint64, fired map[string]string) time.Duration {
-	var nearest time.Duration
-	for _, path := range store.SessionArtifacts() {
-		for _, job := range core.ReadScheduledJobsArtifact(path) {
-			if job.Status != core.JobStatusActive || job.NextRunAt == nil || fired[job.ID] == *job.NextRunAt {
-				continue
-			}
-			next, err := time.Parse(time.RFC3339Nano, *job.NextRunAt)
-			if err != nil {
-				continue
-			}
-			nextMillis := next.UnixMilli()
-			if nextMillis <= int64(now) {
-				return time.Second
-			}
-			delay := time.Duration(nextMillis-int64(now)) * time.Millisecond
-			if nearest == 0 || delay < nearest {
-				nearest = delay
-			}
-		}
-	}
-	if nearest == 0 {
-		return 24 * time.Hour
-	}
-	return nearest
 }
