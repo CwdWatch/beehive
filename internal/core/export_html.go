@@ -98,6 +98,37 @@ func SessionDataFromFile(path string) (SessionExportData, error) {
 	return SessionExportData{Header: header, Entries: entries, LeafID: leaf}, nil
 }
 
+// ExportFromFile renders a JSONL session using caller-supplied bundled assets.
+func ExportFromFile(inputPath string, outputPath *string, assetsDir, themeJSON string) (string, error) {
+	if _, err := os.Stat(inputPath); err != nil {
+		if os.IsNotExist(err) {
+			return "", fmt.Errorf("File not found: %s", inputPath)
+		}
+		return "", err
+	}
+	data, err := SessionDataFromFile(inputPath)
+	if err != nil {
+		return "", err
+	}
+	theme, err := ResolveExportTheme(themeJSON)
+	if err != nil {
+		return "", err
+	}
+	read := func(name string) (string, error) {
+		bytes, err := os.ReadFile(filepath.Join(assetsDir, name))
+		return string(bytes), err
+	}
+	parts := make([]string, 5)
+	for i, name := range []string{"template.html", "template.css", "template.js", "vendor/marked.min.js", "vendor/highlight.min.js"} {
+		parts[i], err = read(name)
+		if err != nil {
+			return "", err
+		}
+	}
+	rendered := GenerateExportHTML(data, theme, parts[0], parts[1], parts[2], parts[3], parts[4])
+	return WriteSessionExport(rendered, inputPath, outputPath)
+}
+
 // ExportToolInfo is the model-facing tool contract included in an export.
 type ExportToolInfo struct {
 	Name, Description string
