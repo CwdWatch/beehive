@@ -72,22 +72,38 @@ func ParseModelsConfig(content string) (ModelsConfig, error) {
 	return c, nil
 }
 func ValidateModelsConfig(c ModelsConfig, builtin func(string) bool) error {
-	for id, p := range c.Providers {
-		if p.BaseURL == nil || strings.TrimSpace(*p.BaseURL) == "" {
-			return fmt.Errorf("Provider %s is missing baseUrl", id)
+	for providerName, p := range c.Providers {
+		isBuiltin := false
+		if builtin != nil {
+			isBuiltin = builtin(providerName)
 		}
-		if p.API == nil || strings.TrimSpace(*p.API) == "" {
-			return fmt.Errorf("Provider %s is missing api", id)
+		hasOverrides := len(p.ModelOverrides) > 0
+		if len(p.Models) == 0 {
+			if p.BaseURL == nil && p.Headers == nil && len(p.Compat) == 0 && !hasOverrides {
+				return fmt.Errorf("Provider %s: must specify \"baseUrl\", \"headers\", \"compat\", \"modelOverrides\", or \"models\".", providerName)
+			}
+		} else if !isBuiltin {
+			if p.BaseURL == nil {
+				return fmt.Errorf("Provider %s: \"baseUrl\" is required when defining custom models.", providerName)
+			}
+			if p.APIKey == nil {
+				return fmt.Errorf("Provider %s: \"apiKey\" is required when defining custom models.", providerName)
+			}
 		}
 		for _, m := range p.Models {
-			if strings.TrimSpace(m.ID) == "" {
-				return fmt.Errorf("Provider %s contains a model without an id", id)
+			if p.API == nil && m.API == nil && !isBuiltin {
+				return fmt.Errorf("Provider %s, model %s: no \"api\" specified. Set at provider or model level.", providerName, m.ID)
 			}
-			if m.ContextWindow != nil && *m.ContextWindow == 0 || m.MaxTokens != nil && *m.MaxTokens == 0 {
-				return fmt.Errorf("Model %s has a zero token limit", m.ID)
+			if m.ID == "" {
+				return fmt.Errorf("Provider %s: model missing \"id\"", providerName)
+			}
+			if m.ContextWindow != nil && *m.ContextWindow == 0 {
+				return fmt.Errorf("Provider %s, model %s: invalid contextWindow", providerName, m.ID)
+			}
+			if m.MaxTokens != nil && *m.MaxTokens == 0 {
+				return fmt.Errorf("Provider %s, model %s: invalid maxTokens", providerName, m.ID)
 			}
 		}
-		_ = builtin
 	}
 	return nil
 }
