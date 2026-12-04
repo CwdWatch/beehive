@@ -37,6 +37,28 @@ type DeadParentChild interface {
 	LogParentDeath(string)
 }
 
+// ResidentChildDescriptor is the durable metadata used to select workers spawned by one parent.
+type ResidentChildDescriptor struct {
+	WorkerID      string
+	CreateCommand json.RawMessage
+	Child         DeadParentChild
+}
+
+// SelectResidentChildren joins only direct durable parentActiveSessionId links. It excludes
+// the parent's own worker and never joins from a relaunched parent's reused address later.
+func SelectResidentChildren(parentWorkerID, parentActiveSessionID string, residents []ResidentChildDescriptor) []DeadParentChild {
+	children := make([]DeadParentChild, 0)
+	for _, resident := range residents {
+		if resident.WorkerID == parentWorkerID || resident.Child == nil {
+			continue
+		}
+		if ChildNamesParent(resident.CreateCommand, parentActiveSessionID) {
+			children = append(children, resident.Child)
+		}
+	}
+	return children
+}
+
 // DeadParentCloser performs supervisor-side child cleanup and passive-row reseeding.
 type DeadParentCloser interface {
 	ChildrenOf(string) []DeadParentChild

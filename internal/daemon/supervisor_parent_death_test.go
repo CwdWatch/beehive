@@ -58,3 +58,19 @@ func (*refusingChildTest) KillForParentDeath(context.Context) (bool, error) { re
 func (*refusingChildTest) MarkStopRequested()                               {}
 func (*refusingChildTest) PersistStop() error                               { return nil }
 func (*refusingChildTest) LogParentDeath(string)                            {}
+
+func TestSelectResidentChildrenUsesDirectParentLinkAndExcludesParent(t *testing.T) {
+	parent := &deadChildTest{}
+	child := &deadChildTest{}
+	unrelated := &deadChildTest{}
+	rows := []ResidentChildDescriptor{
+		{WorkerID: "parent", CreateCommand: json.RawMessage(`{"runtimeMetadata":{"parentActiveSessionId":"p-1"}}`), Child: parent},
+		{WorkerID: "child", CreateCommand: json.RawMessage(`{"runtimeMetadata":{"parentActiveSessionId":"p-1"}}`), Child: child},
+		{WorkerID: "other", CreateCommand: json.RawMessage(`{"runtimeMetadata":{"parentActiveSessionId":"p-2"}}`), Child: unrelated},
+		{WorkerID: "root", CreateCommand: json.RawMessage(`{"sessionPath":"/tmp/root.jsonl"}`), Child: &deadChildTest{}},
+	}
+	selected := SelectResidentChildren("parent", "p-1", rows)
+	if len(selected) != 1 || selected[0] != child {
+		t.Fatalf("selected direct children: %#v", selected)
+	}
+}

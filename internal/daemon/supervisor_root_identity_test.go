@@ -1,6 +1,9 @@
 package daemon
 
-import "testing"
+import (
+	"context"
+	"testing"
+)
 
 type fakeRootIdentity struct {
 	id, file, updated string
@@ -100,5 +103,23 @@ func TestSyncRootIdentityRequiresOwnRosterAddress(t *testing.T) {
 	}
 	if f.id != "new" {
 		t.Fatalf("identity did not move: %s", f.id)
+	}
+}
+
+func TestRootIdentityRetryBackoffCapsAtFiveSeconds(t *testing.T) {
+	for _, tc := range []struct {
+		attempt uint32
+		ms      uint64
+	}{{0, 250}, {1, 500}, {4, 4000}, {5, 5000}, {100, 5000}} {
+		if got := ReconciliationDelay(tc.attempt); got != tc.ms {
+			t.Errorf("attempt %d delay %d want %d", tc.attempt, got, tc.ms)
+		}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	called := false
+	RetryIdentityReconciliationUntil(ctx, func() bool { called = true; return false }, func() bool { called = true; return true }, func() bool { called = true; return true }, func() bool { called = true; return false })
+	if called {
+		t.Fatal("cancelled retry evaluated supervisor state")
 	}
 }
