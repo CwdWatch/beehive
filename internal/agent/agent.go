@@ -390,16 +390,32 @@ func (a *Agent) FollowUpPreviews() []string {
 }
 func queuePreviews(batches [][]AgentMessage) []string {
 	out := make([]string, 0, len(batches))
-	for _, b := range batches {
-		var text []string
-		for _, m := range b {
-			if m.User != nil {
-				if s, ok := m.User.Content.(string); ok {
-					text = append(text, s)
+	for _, batch := range batches {
+		var batchText []string
+		for _, message := range batch {
+			if message.User == nil {
+				continue
+			}
+			switch content := message.User.Content.(type) {
+			case string:
+				if content != "" {
+					batchText = append(batchText, content)
+				}
+			case []any:
+				var parts []string
+				for _, raw := range content {
+					if part, ok := raw.(map[string]any); ok && part["type"] == "text" {
+						if text, ok := part["text"].(string); ok {
+							parts = append(parts, text)
+						}
+					}
+				}
+				if len(parts) > 0 {
+					batchText = append(batchText, strings.Join(parts, " "))
 				}
 			}
 		}
-		out = append(out, strings.Join(text, " "))
+		out = append(out, strings.Join(batchText, " "))
 	}
 	return out
 }
