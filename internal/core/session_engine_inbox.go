@@ -339,9 +339,40 @@ func (s *SessionInbox) compact() {
 }
 func UtcHHMM(ms uint64) string { return time.UnixMilli(int64(ms)).UTC().Format("15:04") }
 func ReminderNotice(count int) string {
-	return fmt.Sprintf("[inbox reminder] %d unread messages. Use rlm.inbox.read() to read them.", count)
+	noun := "messages"
+	if count == 1 {
+		noun = "message"
+	}
+	return fmt.Sprintf("[inbox reminder] %d %s still waiting — rlm.inbox.read()", count, noun)
 }
 func ArrivalNotice(batch []InboxMessage, total int) (string, string) {
-	preview := fmt.Sprintf("[inbox] %d new message(s); %d waiting", len(batch), total)
-	return preview, preview
+	if len(batch) == 0 {
+		return "", ""
+	}
+	last := batch[len(batch)-1]
+	classes := []string{}
+	counts := map[string]int{}
+	for _, m := range batch {
+		if counts[m.Class] == 0 {
+			classes = append(classes, m.Class)
+		}
+		counts[m.Class]++
+	}
+	var summary string
+	if len(batch) == 1 {
+		summary = fmt.Sprintf("1 new message (%s)", last.Class)
+	} else if len(classes) == 1 {
+		summary = fmt.Sprintf("%d new %s messages", len(batch), classes[0])
+	} else {
+		parts := []string{}
+		for _, c := range classes {
+			parts = append(parts, fmt.Sprintf("%d %s", counts[c], c))
+		}
+		summary = fmt.Sprintf("%d new messages (%s)", len(batch), strings.Join(parts, ", "))
+	}
+	window := UtcHHMM(last.ArrivedAtMS)
+	if len(batch) > 1 {
+		window = UtcHHMM(batch[0].ArrivedAtMS) + "-" + window
+	}
+	return "Inbox: " + summary, fmt.Sprintf("[inbox %s UTC] %s; %d unread. rlm.inbox.read()", window, summary, total)
 }
