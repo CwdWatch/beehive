@@ -3,6 +3,7 @@ package ai
 import (
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -222,4 +223,48 @@ func CodexUsageLimitMessage(code, plan string, resetsAt *int64, status *uint16, 
 		when = fmt.Sprintf(" Try again in ~%d min.", minutes)
 	}
 	return strings.TrimSpace("You have hit your ChatGPT usage limit" + suffix + "." + when), retry, true
+}
+
+func ParseCodexHTTPError(status uint16, body string, retryAfterHeader string, nowMS int64) CodexApiError {
+	message := "Request failed"
+	if body != "" {
+		message = body
+	}
+	var code *string
+	var retry *uint64
+	if retryAfterHeader != "" {
+		if value, err := strconv.ParseFloat(retryAfterHeader, 64); err == nil && value >= 0 {
+			ms := uint64(value * 1000)
+			retry = &ms
+		}
+	}
+	var root map[string]any
+	if json.Unmarshal([]byte(body), &root) == nil {
+		if nested, ok := root["error"].(map[string]any); ok {
+			c, _ := nested["code"].(string)
+			if c == "" {
+				c, _ = nested["type"].(string)
+			}
+			if c != "" {
+				code = &c
+			}
+			m, _ := nested["message"].(string)
+			plan, _ := nested["plan_type"].(string)
+			var resets *int64
+			if n, ok := nested["resets_at"].(float64); ok {
+				v := int64(n)
+				resets = &v
+			}
+			friendly, bodyRetry, usage := CodexUsageLimitMessage(c, plan, resets, &status, nowMS)
+			if usage {
+				message = friendly
+				if bodyRetry != nil && (*retry == nil || *bodyRetry > **retry) {
+					retry = bodyRetry
+				}
+			} else if m != "" {
+				message = m
+			}
+		}
+	}
+	return CodexAPIError{Message: message, Code: code, Status: &status, RetryAfterMS: retry}
 }
