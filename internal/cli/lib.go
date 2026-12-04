@@ -74,11 +74,14 @@ func mainImplWithRuntime(args []string, runtime Runtime) (int, error) {
 			return 0, e
 		}
 	}
+	if IsTruthyEnvFlag(os.Getenv(EnvStartupBenchmark)) && mode != AppModeInteractive {
+		return 0, fmt.Errorf("BEEHIVE_STARTUP_BENCHMARK only supports interactive mode")
+	}
 	agentDir := GetAgentDir()
 	if agentDir == "" {
 		return 0, fmt.Errorf("cannot resolve agent directory")
 	}
-	if parsed.Offline {
+	if parsed.Offline || IsTruthyEnvFlag(os.Getenv(EnvOffline)) {
 		_ = os.Setenv(EnvOffline, "1")
 	}
 	if len(parsed.FileArgs) > 0 && (mode == AppModeRpc || mode == AppModeDaemon || mode == AppModeAcp) {
@@ -111,7 +114,7 @@ func mainImplWithRuntime(args []string, runtime Runtime) (int, error) {
 	} else if v := GetSessionDirEnvOverride(); v != "" {
 		sessionDir = &v
 	}
-	cfg := RuntimeConfigFromArgs(parsed, cwd, agentDir, sessionDir, mode, false)
+	cfg := RuntimeConfigFromArgs(parsed, cwd, agentDir, sessionDir, mode, !StartupTelemetryEnabled(agentDir))
 	opts := RunOptions{AppMode: mode, Config: cfg, Session: SessionOptions{ContinueRecent: parsed.Continue, ResumeBare: parsed.ResumeBare, Resume: parsed.Resume, Fork: parsed.Fork, NoSession: parsed.NoSession, SessionDir: sessionDir, CwdFromFlag: parsed.Cwd != nil}, Messages: messages, FileArgs: append([]string(nil), parsed.FileArgs...), DaemonSocket: parsed.DaemonSocket, ListModels: parsed.ListModels, InitialMessage: first, Verbose: parsed.Verbose, Offline: parsed.Offline, InitialImages: func() []any {
 		v := make([]any, len(images))
 		for i := range images {
