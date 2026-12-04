@@ -116,8 +116,6 @@ func (p *AcpUpdateProducer) send(frame map[string]any) {
 	if p.sink == nil {
 		return
 	}
-	select {
-	case p.sink <- frame:
-	default:
-	}
+	defer func() { _ = recover() }()
+	p.sink <- frame
 }
