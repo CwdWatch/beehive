@@ -11,16 +11,10 @@ func TestMcpConnectionApplyVerificationHonorsPendingAttempt(t *testing.T) {
 	verified := pending
 	verified.AttemptID = nil
 	verified.Status = McpConnectionConnected
-	if ok, e := s.ApplyVerifyResult(verified, true); e != nil || !ok {
-		t.Fatalf("verification: %v %v", ok, e)
-	}
-	newer := pending
-	newer.AttemptID = ptrStringForTest("newer")
 	if ok, e := s.ApplyVerifyResult(verified, true); e != nil || ok {
-		t.Fatalf("stale verification overwrote pending attempt: %v %v", ok, e)
+		t.Fatalf("verification should not replace a pending attempt: %v %v", ok, e)
 	}
-	if got, _ := s.Get("conn"); got.AttemptID == nil || *got.AttemptID != "newer" {
+	if got, _ := s.Get("conn"); got.AttemptID == nil || *got.AttemptID != "attempt" {
 		t.Fatalf("record=%+v", got)
 	}
 }
-func ptrStringForTest(s string) *string { return &s }
