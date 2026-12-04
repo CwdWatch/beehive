@@ -1,0 +1,68 @@
+package daemon
+
+import "testing"
+
+func TestBuildCustomMessageRowDefaultsAndReservedTypes(t *testing.T) {
+	row, ok := buildCustomMessageRow(map[string]any{
+		"customType": "note", "content": []any{"x"}, "details": nil,
+	}, 123)
+	if !ok {
+		t.Fatal("valid custom message rejected")
+	}
+	if row["role"] != "custom" || row["display"] != true || row["timestamp"] != int64(123) {
+		t.Fatalf("unexpected row defaults: %#v", row)
+	}
+	if _, exists := row["details"]; exists {
+		t.Fatalf("null details should be omitted: %#v", row)
+	}
+	if _, ok := buildCustomMessageRow(map[string]any{"customType": "note", "content": 42}, 0); ok {
+		t.Fatal("non-string/non-array content accepted")
+	}
+	if err := sessionCustomIntakeError(map[string]any{"customType": "inbox_notice"}); err == "" {
+		t.Fatal("reserved inbox notice type accepted")
+	}
+}
+
+func TestRestoreSessionActionsValidatesBeforeReturningQueueItems(t *testing.T) {
+	snapshot := map[string]any{
+		"formatVersion": float64(1),
+		"actions": []any{map[string]any{
+			"id": "a1", "source": "interactive", "delivery": "next_turn_boundary",
+			"priority": "pinned", "queueKey": "heartbeat:one",
+			"payload": map[string]any{
+				"kind": "turn", "text": "hello", "preview": "heartbeat preview",
+				"records":         []any{map[string]any{"ownerActionId": "a1"}},
+				"executionPolicy": map[string]any{"nextTurnContextTiming": "preparation"},
+				"images":          []any{map[string]any{"url": "data:image/png;base64,x"}},
+			},
+		}},
+	}
+	actions, err := restoreSessionActions(snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(actions) != 1 {
+		t.Fatalf("restored %d actions, want one", len(actions))
+	}
+	restored := actions[0]
+	if restored.FollowUp || restored.Item.Priority != PriorityPinned || restored.Item.Message != "hello" || restored.Item.Policy != TurnDirect {
+		t.Fatalf("wrong restored queue item: %#v", restored)
+	}
+	if restored.Item.Preview == nil || *restored.Item.Preview != "heartbeat preview" || restored.Item.QueueKey == nil || *restored.Item.QueueKey != "heartbeat:one" {
+		t.Fatalf("preview or queue key was not restored: %#v", restored.Item)
+	}
+	if len(restored.Images) != 1 {
+		t.Fatalf("restored %d images, want one", len(restored.Images))
+	}
+
+	bad := map[string]any{
+		"formatVersion": float64(1),
+		"actions": []any{map[string]any{
+			"id": "a1", "queueKey": inboxArrivalQueueKey,
+			"payload": map[string]any{},
+		}},
+	}
+	if actions, err := restoreSessionActions(bad); err == nil || actions != nil {
+		t.Fatalf("reserved queue key should reject entire restore: actions=%#v err=%v", actions, err)
+	}
+}

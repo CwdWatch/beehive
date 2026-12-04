@@ -4,6 +4,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
+
+	"github.com/csmoke66/beehive/internal/core"
 )
 
 const sessionActionRecoveryFormatVersion = 1
@@ -61,10 +64,138 @@ func sessionCustomIntakeError(row map[string]any) string {
 	return "Invalid customMessage: the inbox_notice custom type is reserved for daemon-authored agent-inbox notices"
 }
 
+// parseAppendCustomMessage validates and builds the durable custom row before any
+// caller appends or broadcasts it.
+func parseAppendCustomMessage(payload map[string]any, nowMS int64) (map[string]any, error) {
+	row, ok := buildCustomMessageRow(payload["message"], nowMS)
+	if !ok {
+		return nil, fmt.Errorf("append_custom_message requires a custom message")
+	}
+	if err := sessionCustomIntakeError(row); err != "" {
+		return nil, fmt.Errorf("%s", err)
+	}
+	return row, nil
+}
+
+// parseRestoreNextTurn validates the complete input before a caller parks any rows.
+func parseRestoreNextTurn(payload map[string]any, nowMS int64) ([]map[string]any, error) {
+	messages, ok := payload["messages"].([]any)
+	if !ok {
+		return nil, fmt.Errorf("restore_next_turn requires a messages array")
+	}
+	rows := make([]map[string]any, 0, len(messages))
+	for _, message := range messages {
+		row, ok := buildCustomMessageRow(message, nowMS)
+		if !ok {
+			return nil, fmt.Errorf("restore_next_turn requires custom messages")
+		}
+		if err := sessionCustomIntakeError(row); err != "" {
+			return nil, fmt.Errorf("%s", err)
+		}
+		rows = append(rows, row)
+	}
+	return rows, nil
+}
+
+// parseRestoreActionsPayload performs the command-level snapshot shape checks.
+func parseRestoreActionsPayload(payload map[string]any) ([]RestoredSessionAction, error) {
+	snapshot, ok := payload["snapshot"].(map[string]any)
+	if !ok {
+		return nil, fmt.Errorf("restore_actions requires a snapshot")
+	}
+	return restoreSessionActions(snapshot)
+}
+
+type sessionRefineOptions struct {
+	Group        bool
+	Instructions *string
+	RollbackID   *string
+	Global       bool
+}
+
+// parseSessionRefineOptions mirrors the optional refine command fields. Group/global
+// are independent scopes, and absent booleans default false.
+func parseSessionRefineOptions(payload map[string]any) sessionRefineOptions {
+	options := sessionRefineOptions{}
+	options.Group, _ = payload["group"].(bool)
+	options.Global, _ = payload["global"].(bool)
+	if value, ok := payload["instructions"].(string); ok {
+		options.Instructions = &value
+	}
+	if value, ok := payload["rollbackId"].(string); ok {
+		options.RollbackID = &value
+	}
+	return options
+}
+
+// HandleAppendCustomMessage validates a caller-supplied custom row before the worker
+// persists and broadcasts it. Worker integration uses the established created-session,
+// row-emission, and RPC response hooks.
+func (w *Worker) HandleAppendCustomMessage(payload map[string]any) map[string]any {
+	const command = "append_custom_message"
+	if err := w.requireCreated(command); err != nil {
+		return failureResponse(command, err.Error())
+	}
+	row, err := parseAppendCustomMessage(payload, currentUnixMillis())
+	if err != nil {
+		return failureResponse(command, err.Error())
+	}
+	w.emitCustomRow(row)
+	return successResponse(command, nil)
+}
+
+// HandleRestoreNextTurn validates the full batch before parking any rows. The pending
+// rows are replayed by the next accepted turn in their submitted order.
+func (w *Worker) HandleRestoreNextTurn(payload map[string]any) map[string]any {
+	const command = "restore_next_turn"
+	if err := w.requireCreated(command); err != nil {
+		return failureResponse(command, err.Error())
+	}
+	rows, err := parseRestoreNextTurn(payload, currentUnixMillis())
+	if err != nil {
+		return failureResponse(command, err.Error())
+	}
+	w.coreMu.Lock()
+	w.core.PendingNextTurn = append(w.core.PendingNextTurn, rows...)
+	w.coreMu.Unlock()
+	return successResponse(command, nil)
+}
+
+// HandleRestoreActions admits a crash-recovery snapshot only after every action has
+// passed validation. Steering and follow-up lanes remain distinct; successful nonempty
+// restores checkpoint and wake the worker exactly once.
+func (w *Worker) HandleRestoreActions(payload map[string]any) map[string]any {
+	const command = "restore_actions"
+	if err := w.requireCreated(command); err != nil {
+		return failureResponse(command, err.Error())
+	}
+	actions, err := parseRestoreActionsPayload(payload)
+	if err != nil {
+		return failureResponse(command, err.Error())
+	}
+	w.coreMu.Lock()
+	for _, action := range actions {
+		item := action.Item
+		item.Images = action.Images
+		if action.FollowUp {
+			w.core.FollowUp = append(w.core.FollowUp, item)
+		} else {
+			w.core.Steering = append(w.core.Steering, item)
+		}
+	}
+	w.coreMu.Unlock()
+	if len(actions) > 0 {
+		w.checkpointQueue("actions_restored")
+		w.notifyWork()
+	}
+	return successResponse(command, map[string]any{"restored": len(actions)})
+}
+
 // RestoredSessionAction is the validated action plus its queue placement. Parsing is
 // deliberately separate from mutation so callers can validate an entire snapshot first.
 type RestoredSessionAction struct {
 	Item     QueuedItem
+	Images   []json.RawMessage
 	FollowUp bool
 }
 
@@ -85,10 +216,7 @@ func restoreSessionActions(snapshot map[string]any) ([]RestoredSessionAction, er
 	seen := make(map[string]struct{}, len(actions))
 	out := make([]RestoredSessionAction, 0, len(actions))
 	for _, raw := range actions {
-		action, ok := raw.(map[string]any)
-		if !ok {
-			return nil, fmt.Errorf("restore_actions requires an action object")
-		}
+		action, _ := raw.(map[string]any)
 		id, ok := action["id"].(string)
 		if !ok {
 			return nil, fmt.Errorf("restore_actions requires an action id")
@@ -158,7 +286,101 @@ func restoredActionToQueueItem(action, payload map[string]any) RestoredSessionAc
 		item.QueueVisible = visible
 	}
 	delivery, _ := action["delivery"].(string)
-	return RestoredSessionAction{Item: item, FollowUp: delivery != "next_turn_boundary"}
+	images := parseQueuedImages(payload["images"])
+	return RestoredSessionAction{Item: item, Images: images, FollowUp: delivery != "next_turn_boundary"}
+}
+
+// HandleRefine executes the user-requested harness refinement, emits durable outcome
+// and model-facing notice rows for the captured session generation, then returns the
+// typed result. RunRefinement and the generation-scoped emitters are the expected worker
+// hooks corresponding to the Rust session engine and event pump.
+func (w *Worker) HandleRefine(payload map[string]any) map[string]any {
+	const command = "refine"
+	if err := w.requireCreated(command); err != nil {
+		return failureResponse(command, err.Error())
+	}
+	parsed := parseSessionRefineOptions(payload)
+	options := core.RefineOptions{
+		Group: parsed.Group, Global: parsed.Global,
+		Instructions: parsed.Instructions, RollbackID: parsed.RollbackID,
+	}
+	origin := w.refinementOrigin()
+	result, err := w.engine.RunRefinement(options)
+	if err != nil {
+		if origin != nil {
+			w.emitRefinementEventForGeneration(origin, map[string]any{
+				"type": "refine_failed", "error": err.Error(),
+			})
+		}
+		return failureResponse(command, err.Error())
+	}
+	if origin != nil {
+		w.emitRefinementRowForGeneration(origin, refinementOutcomeRow(result))
+		for _, edit := range result.AppliedEdits {
+			if edit.Applied {
+				w.emitRefinementRowForGeneration(origin, refinementNoticeRow(result))
+				break
+			}
+		}
+		w.emitRefinementEventForGeneration(origin, map[string]any{
+			"type": "refine_complete", "result": result,
+		})
+	}
+	return successResponse(command, result)
+}
+
+func refinementOutcomeRow(result core.RefinementResult) map[string]any {
+	scope := core.HarnessScopeLocal
+	if result.Scope != nil {
+		scope = *result.Scope
+	}
+	details := map[string]any{
+		"refinementId": result.ID, "summary": result.Summary,
+		"scope": scope, "edits": result.AppliedEdits,
+	}
+	if result.RollbackOf != nil {
+		details["rollbackOf"] = *result.RollbackOf
+	}
+	return map[string]any{
+		"role": "custom", "customType": "refinement_outcome",
+		"content": "Refinement complete: " + result.Summary,
+		"display": true, "details": details, "timestamp": currentUnixMillis(),
+	}
+}
+
+func refinementNoticeRow(result core.RefinementResult) map[string]any {
+	scope := core.HarnessScopeLocal
+	if result.Scope != nil {
+		scope = *result.Scope
+	}
+	details := map[string]any{
+		"refinementId": result.ID, "summary": result.Summary,
+		"scope": scope, "edits": result.AppliedEdits, "source": "user",
+	}
+	if result.RollbackOf != nil {
+		details["rollbackOf"] = *result.RollbackOf
+	}
+	return map[string]any{
+		"role": "custom", "customType": "refinement_notice",
+		"content": "[user-refinement]\n\n" + core.FormatRefinementNoticeBody(result),
+		"display": false, "details": details, "timestamp": currentUnixMillis(),
+	}
+}
+
+// HandleReload refreshes a live session's external inputs when its agent engine
+// exposes the auth/settings reloader. Request credentials and model settings resolve
+// per call and need no cached copy to refresh.
+func (w *Worker) HandleReload() map[string]any {
+	const command = "reload"
+	if err := w.requireCreated(command); err != nil {
+		return failureResponse(command, err.Error())
+	}
+	if w.agentEngine != nil {
+		if err := ReloadLiveInputs(w.agentEngine); err != nil {
+			return failureResponse(command, fmt.Sprintf("session reload failed: %s", err))
+		}
+	}
+	return successResponse(command, nil)
 }
 
 func rawJSON(value any) json.RawMessage {
@@ -168,6 +390,8 @@ func rawJSON(value any) json.RawMessage {
 	}
 	return encoded
 }
+
+func currentUnixMillis() int64 { return time.Now().UnixMilli() }
 
 func integerValue(value any) (int64, bool) {
 	switch number := value.(type) {
