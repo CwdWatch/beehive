@@ -73,6 +73,14 @@ func (f *FlowShared) Cancelled() bool {
 		return false
 	}
 }
+func (f *FlowShared) CancelledWait(ctx context.Context) error {
+	select {
+	case <-f.cancelled:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
 func (f *FlowShared) Cancel() { f.cancelOnce.Do(func() { close(f.cancelled) }) }
 func (f *FlowShared) Answer(v *string) bool {
 	f.mu.Lock()
