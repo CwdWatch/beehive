@@ -31,8 +31,12 @@ func ReconciliationDelay(attempt uint32) uint64 {
 // PendingIdentity contains the durable side-record payload used to repair a move.
 type PendingIdentity struct{ SessionID, SessionFile, MovedAt string }
 
-// RootIdentityState is the narrow adapter contract for applying root identity follows.
-// Implementations serialize descriptor access and persist the descriptor atomically.
+// RootIdentityState is the adapter contract for applying root identity follows.
+// Implementations serialize descriptor access; SetRootIdentity must update the durable
+// descriptor identity, session file and replay create-command path, and clear no-session
+// replay mode. PersistRootIdentity writes the descriptor atomically; RecordIdentityBinding
+// updates the active-session binding table. Side-record operations address the descriptor's
+// sibling identity-pending file.
 type RootIdentityState interface {
 	IdentityDescriptor() (rootID, sessionFile, updatedAt string)
 	SetRootIdentity(rootID, sessionFile string)

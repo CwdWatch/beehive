@@ -4,6 +4,8 @@ import "testing"
 
 type fakeRootIdentity struct {
 	id, file, updated string
+	commandPath       string
+	noSession         bool
 	pending           *PendingIdentity
 	fail              int
 	marked            bool
@@ -14,7 +16,9 @@ type fakeRootIdentity struct {
 func (f *fakeRootIdentity) IdentityDescriptor() (string, string, string) {
 	return f.id, f.file, f.updated
 }
-func (f *fakeRootIdentity) SetRootIdentity(id, file string) { f.id, f.file = id, file }
+func (f *fakeRootIdentity) SetRootIdentity(id, file string) {
+	f.id, f.file, f.commandPath, f.noSession = id, file, file, false
+}
 func (f *fakeRootIdentity) PersistRootIdentity() error {
 	if f.fail > 0 {
 		f.fail--
@@ -47,6 +51,9 @@ func TestFollowRootIdentityRetriesAndWritesPendingAfterDoubleFailure(t *testing.
 	}
 	if f.id != "new" || f.file != "new.jsonl" || !f.marked || f.pending == nil {
 		t.Fatalf("move not held: %+v", f)
+	}
+	if f.commandPath != "new.jsonl" || f.noSession {
+		t.Fatalf("replay create command not followed: %+v", f)
 	}
 	if f.pending.SessionID != "new" || f.binding != "new|new.jsonl" {
 		t.Fatalf("identity not durably routed: %+v", f)
