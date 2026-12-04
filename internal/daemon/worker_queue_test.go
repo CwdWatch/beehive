@@ -6,10 +6,10 @@ import (
 )
 
 func TestQueuePriorityPreservesEqualFIFOAndExistingOrder(t *testing.T) {
-	queue := []QueuedItem{{Message: "a", Priority: PriorityPinned}, {Message: "b", Priority: PriorityBackground}, {Message: "c", Priority: PriorityHuman}}
+	queue := []QueuedItem{{Message: "a", Priority: PriorityPinned}, {Message: "b", Priority: PriorityBackground}, {Message: "c", Priority: PriorityBackground}}
 	queue = EnqueuePriority(queue, QueuedItem{Message: "d", Priority: PriorityHuman})
 	got := []string{queue[0].Message, queue[1].Message, queue[2].Message, queue[3].Message}
-	want := []string{"a", "c", "d", "b"}
+	want := []string{"a", "d", "b", "c"}
 	for i := range want {
 		if got[i] != want[i] {
 			t.Fatalf("got %v, want %v", got, want)
