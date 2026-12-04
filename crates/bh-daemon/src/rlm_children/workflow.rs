@@ -325,12 +325,12 @@ fn prepare(
         Some(Path::new(parent)),
         identity.rlm_depth,
     )?;
-    let allowlist = if override_subagent_models {
-        if matches!(caller_allowlist, DaemonAllowlist::Unreadable(_)) {
-            caller_allowlist
-        } else {
-            model_allowlist::load(cwd, &host.agent_dir)
-        }
+    // Only the protected operator registry can grant `overrideSubagentModels`; its grant names
+    // the runner and descendant models itself, so no session or global list applies to them.
+    let allowlist = if override_subagent_models
+        && !matches!(caller_allowlist, DaemonAllowlist::Unreadable(_))
+    {
+        DaemonAllowlist::Unrestricted
     } else {
         caller_allowlist
     };
@@ -748,7 +748,7 @@ mod tests {
         .unwrap();
         std::fs::write(
             agent_dir.join("settings.json"),
-            r#"{"allowedModels":["workflow-test/root","workflow-test/child"]}"#,
+            r#"{"allowedModels":["workflow-test/ordinary"]}"#,
         )
         .unwrap();
         std::fs::write(
