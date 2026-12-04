@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
 )
 
 const DiskMemoSchema uint64 = 2
@@ -23,12 +22,12 @@ func DiskMemoHit(path, key string) bool {
 	if e != nil || !st.Mode().IsRegular() {
 		return false
 	}
-	raw, e := os.ReadFile(path)
+	b, e := os.ReadFile(path)
 	if e != nil {
 		return false
 	}
 	var m diskMemo
-	if json.Unmarshal(raw, &m) != nil || m.Schema != DiskMemoSchema {
+	if json.Unmarshal(b, &m) != nil || m.Schema != DiskMemoSchema {
 		return false
 	}
 	for _, k := range m.Keys {
@@ -95,4 +94,3 @@ func DiskMemoInvalidate(path string) bool {
 	_ = os.Remove(tmp)
 	return false
 }
-func validDiskMemoKey(key string) bool { return strings.TrimSpace(key) == key }
