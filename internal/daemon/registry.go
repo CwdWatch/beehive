@@ -90,6 +90,14 @@ type ResidentWorker struct {
 	cronSnapshot                                *WorkerCronSnapshot
 	heartbeatSnapshotGeneration                 uint64
 	launchEnv                                   map[string]string
+	routeWatchers                               map[chan WorkerRouteState]struct{}
+	commandChannel                              chan WorkerRequest
+	pending                                     map[string]chan WorkerReply
+	inflight                                    chan struct{}
+	consecutiveFailures                         uint32
+	spawnedAtMillis, monitorEpoch               uint64
+	peerTransportCapable                        bool
+	heartbeatGeneration                         uint64
 }
 type SessionRegistry struct {
 	mu            sync.RWMutex
@@ -232,7 +240,7 @@ func (r *SessionRegistry) Resolve(selector string) (*ResidentWorker, error) {
 }
 
 func NewResidentWorker(id string, descriptor WorkerDescriptor, descriptorPath string) *ResidentWorker {
-	return &ResidentWorker{WorkerID: id, Descriptor: descriptor, DescriptorPath: descriptorPath, route: WorkerRouteState{End: WorkerLive}}
+	return &ResidentWorker{WorkerID: id, Descriptor: descriptor, DescriptorPath: descriptorPath, route: WorkerRouteState{End: WorkerLive}, routeWatchers: make(map[chan WorkerRouteState]struct{}), pending: make(map[string]chan WorkerReply), inflight: make(chan struct{}, WorkerInflightCapacity)}
 }
 func (w *ResidentWorker) RouteState() WorkerRouteState {
 	w.mu.Lock()
@@ -241,7 +249,7 @@ func (w *ResidentWorker) RouteState() WorkerRouteState {
 }
 func (w *ResidentWorker) Transition(t WorkerTransition) {
 	w.mu.Lock()
-	defer w.mu.Unlock()
+	old := w.route
 	switch t {
 	case ConnectionInstalled:
 		w.route.Connected = true
@@ -266,6 +274,20 @@ func (w *ResidentWorker) Transition(t WorkerTransition) {
 			w.route.End = WorkerStopped
 		}
 	}
+	if old != w.route {
+		for ch := range w.routeWatchers {
+			select {
+			case ch <- w.route:
+			default:
+				select {
+				case <-ch:
+				default:
+				}
+				ch <- w.route
+			}
+		}
+	}
+	w.mu.Unlock()
 }
 func (w *ResidentWorker) BeginConnection() uint64 {
 	w.mu.Lock()
@@ -277,24 +299,6 @@ func (w *ResidentWorker) ConnectionIsCurrent(epoch uint64) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return epoch == w.connectionEpoch
-}
-func (w *ResidentWorker) InstallCommandChannel(epoch uint64) bool {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if epoch != w.connectionEpoch || w.endedEpoch == epoch {
-		return false
-	}
-	w.route.Connected = true
-	return true
-}
-func (w *ResidentWorker) NoteConnectionLost(epoch uint64) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if epoch != w.connectionEpoch {
-		return
-	}
-	w.endedEpoch = epoch
-	w.route.Connected = false
 }
 func (w *ResidentWorker) IdentityPersistPending() bool {
 	w.mu.Lock()
@@ -362,6 +366,207 @@ func (w *ResidentWorker) StoreCronSnapshot(jobs []json.RawMessage, generation ui
 		cp := append([]json.RawMessage(nil), jobs...)
 		w.cronSnapshot = &WorkerCronSnapshot{Jobs: cp, Generation: generation}
 	}
+}
+
+func (r WorkerReply) TypedResponse() (json.RawMessage, error) {
+	if r.Relayed == nil {
+		return append(json.RawMessage(nil), r.Typed...), nil
+	}
+	var value map[string]json.RawMessage
+	if err := json.Unmarshal(r.Relayed.Payload, &value); err != nil {
+		return nil, err
+	}
+	return append(json.RawMessage(nil), r.Relayed.Payload...), nil
+}
+func (r WorkerReply) RelayedPayload() []byte {
+	if r.Relayed == nil {
+		return nil
+	}
+	return append([]byte(nil), r.Relayed.Payload...)
+}
+func (r WorkerReply) RelayedSuccess() *bool {
+	if r.Relayed == nil || r.Relayed.Success == nil {
+		return nil
+	}
+	v := *r.Relayed.Success
+	return &v
+}
+func (r WorkerReply) RelayedActiveSessionID() *string {
+	if r.Relayed == nil || r.Relayed.ActiveSessionID == nil {
+		return nil
+	}
+	v := *r.Relayed.ActiveSessionID
+	return &v
+}
+func (w *ResidentWorker) HeartbeatSnapshot() *WorkerHeartbeatSnapshot {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.heartbeatSnapshot == nil {
+		return nil
+	}
+	s := *w.heartbeatSnapshot
+	s.Rows = append([]json.RawMessage(nil), s.Rows...)
+	return &s
+}
+func (w *ResidentWorker) CronSnapshot() *WorkerCronSnapshot {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.cronSnapshot == nil {
+		return nil
+	}
+	s := *w.cronSnapshot
+	s.Jobs = append([]json.RawMessage(nil), s.Jobs...)
+	return &s
+}
+func (w *ResidentWorker) BumpHeartbeatGeneration() uint64 {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.heartbeatGeneration++
+	return w.heartbeatGeneration
+}
+
+// WatchRouteState yields the initial state and coalesced subsequent changes. Call stop to release its subscription.
+func (w *ResidentWorker) WatchRouteState() (<-chan WorkerRouteState, func()) {
+	w.mu.Lock()
+	ch := make(chan WorkerRouteState, 1)
+	ch <- w.route
+	w.routeWatchers[ch] = struct{}{}
+	w.mu.Unlock()
+	var once sync.Once
+	stop := func() { once.Do(func() { w.mu.Lock(); delete(w.routeWatchers, ch); close(ch); w.mu.Unlock() }) }
+	return ch, stop
+}
+func (s WorkerRouteState) Retired() bool { return s.End == WorkerStopped || s.End == WorkerGaveUp }
+func (s WorkerRouteState) StopRequested() bool {
+	return s.End == WorkerStopping || s.End == WorkerStopped
+}
+
+// InstallCommandChannel publishes a new bounded request queue only for the current, still-live epoch.
+func (w *ResidentWorker) InstallCommandChannel(epoch uint64, capacity int) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if epoch != w.connectionEpoch || w.endedEpoch == epoch {
+		return false
+	}
+	if capacity < 1 {
+		capacity = 1
+	}
+	w.commandChannel = make(chan WorkerRequest, capacity)
+	w.route.Connected = true
+	for ch := range w.routeWatchers {
+		select {
+		case ch <- w.route:
+		default:
+			select {
+			case <-ch:
+			default:
+			}
+			ch <- w.route
+		}
+	}
+	return true
+}
+func (w *ResidentWorker) CommandChannel() <-chan WorkerRequest {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.commandChannel
+}
+func (w *ResidentWorker) NoteConnectionLost(epoch uint64) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if epoch != w.connectionEpoch {
+		return
+	}
+	w.endedEpoch = epoch
+	w.commandChannel = nil
+	old := w.route
+	w.route.Connected = false
+	if old != w.route {
+		for ch := range w.routeWatchers {
+			select {
+			case ch <- w.route:
+			default:
+				select {
+				case <-ch:
+				default:
+				}
+				ch <- w.route
+			}
+		}
+	}
+}
+
+// RegisterPending installs a single response channel for a routed request.
+func (w *ResidentWorker) RegisterPending(id string) (<-chan WorkerReply, bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if _, ok := w.pending[id]; ok {
+		return nil, false
+	}
+	ch := make(chan WorkerReply, 1)
+	w.pending[id] = ch
+	return ch, true
+}
+func (w *ResidentWorker) ResolvePending(id string, reply WorkerReply) bool {
+	w.mu.Lock()
+	ch, ok := w.pending[id]
+	if ok {
+		delete(w.pending, id)
+	}
+	w.mu.Unlock()
+	if !ok {
+		return false
+	}
+	ch <- reply
+	close(ch)
+	return true
+}
+func (w *ResidentWorker) CancelPending(id string) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if _, ok := w.pending[id]; !ok {
+		return false
+	}
+	delete(w.pending, id)
+	return true
+}
+
+// AcquireInflight bounds queued plus unresolved requests; release the returned function after reply resolution.
+func (w *ResidentWorker) AcquireInflight() func() {
+	w.inflight <- struct{}{}
+	var once sync.Once
+	return func() { once.Do(func() { <-w.inflight }) }
+}
+func (w *ResidentWorker) InflightCount() int { return len(w.inflight) }
+func (w *ResidentWorker) SetConsecutiveFailures(n uint32) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.consecutiveFailures = n
+}
+func (w *ResidentWorker) ConsecutiveFailures() uint32 {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.consecutiveFailures
+}
+func (w *ResidentWorker) SetMonitorEpoch(epoch uint64) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.monitorEpoch = epoch
+}
+func (w *ResidentWorker) MonitorEpoch() uint64 {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.monitorEpoch
+}
+func (w *ResidentWorker) SetPeerTransportCapable(v bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.peerTransportCapable = v
+}
+func (w *ResidentWorker) PeerTransportCapable() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.peerTransportCapable
 }
 
 // AdoptionGuard serializes launch adoption and self-registration for one worker.
