@@ -1,0 +1,25 @@
+package daemon
+
+import "testing"
+
+func TestResolveAcpMcpServersValidatesUnionAndDuplicates(t *testing.T) {
+	valid := map[string]any{"name": "demo", "type": "stdio", "command": "cat", "args": []any{"-u"}, "env": []any{map[string]any{"name": "A", "value": "1"}}}
+	got, err := ResolveAcpMcpServers([]any{map[string]any{"ignored": true}, valid}, "/tmp/session")
+	if err != nil || len(got) != 1 || got[0].Cwd != "/tmp/session" || got[0].Env["A"] != "1" {
+		t.Fatalf("%+v %v", got, err)
+	}
+	if _, err = ResolveAcpMcpServers([]any{valid, valid}, "/"); err == nil {
+		t.Fatal("duplicate admitted")
+	}
+}
+func TestResolveAcpMcpServersRejectsHTTPCredentialsAndBadHeaders(t *testing.T) {
+	server := map[string]any{"name": "h", "type": "http", "url": "https://user:secret@example.test/mcp", "headers": []any{}}
+	if _, err := ResolveAcpMcpServers([]any{server}, "/"); err == nil {
+		t.Fatal("credentials accepted")
+	}
+	server["url"] = "https://example.test/mcp"
+	server["headers"] = []any{map[string]any{"name": "X\nBad", "value": "v"}}
+	if _, err := ResolveAcpMcpServers([]any{server}, "/"); err == nil {
+		t.Fatal("bad header accepted")
+	}
+}
