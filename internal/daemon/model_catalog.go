@@ -53,11 +53,13 @@ func catalogPayload(models []CatalogModel, available map[string]bool, allowed ma
 	return out
 }
 
-// ModelCatalogSource supplies a consistent registry snapshot and optional account badges.
-// Implementations should return all models with their canonical wire JSON in Raw.
-type ModelCatalogSource interface {
+// ModelCatalogOperations supplies readiness, registry, policy-adjacent, and optional badge operations.
+// Implementations should return model snapshots with canonical wire JSON in Raw.
+type ModelCatalogOperations interface {
+	RequireCreated(command string) error
 	AllModels() []CatalogModel
 	AvailableModels() []CatalogModel
+	DaybreakEnabled() bool
 	DaybreakTarget(model CatalogModel) bool
 	DaybreakLogin(provider string) (token string, ok bool)
 	DaybreakModelIDs(token string) []string
@@ -65,24 +67,23 @@ type ModelCatalogSource interface {
 
 // ModelCatalogHandler owns the worker-facing policy and readiness seams for the picker.
 type ModelCatalogHandler struct {
-	RequireCreated func(command string) error
-	Policy         DaemonAllowlist
-	Source         ModelCatalogSource
+	Policy     DaemonAllowlist
+	Operations ModelCatalogOperations
 }
 
 // HandleGetModelCatalog builds the Rust-compatible picker response from the live registry.
 func (h *ModelCatalogHandler) HandleGetModelCatalog() map[string]any {
 	const command = "get_model_catalog"
-	if h.RequireCreated != nil {
-		if err := h.RequireCreated(command); err != nil {
+	if h.Operations != nil {
+		if err := h.Operations.RequireCreated(command); err != nil {
 			return map[string]any{"success": false, "command": command, "error": err.Error()}
 		}
 	}
-	if h.Source == nil {
+	if h.Operations == nil {
 		return map[string]any{"success": false, "command": command, "error": "model registry is unavailable"}
 	}
 	policy := h.Policy
-	models := h.Source.AllModels()
+	models := h.Operations.AllModels()
 	allowed := map[string]bool(nil)
 	if policy.Kind != AllowlistUnrestricted {
 		allowed = make(map[string]bool)
@@ -92,14 +93,15 @@ func (h *ModelCatalogHandler) HandleGetModelCatalog() map[string]any {
 		}
 	}
 	available := make(map[string]bool)
-	for _, model := range h.Source.AvailableModels() {
+	for _, model := range h.Operations.AvailableModels() {
 		available[model.Provider+"/"+model.ID] = true
 	}
 	var payload map[string]any
 	if err := json.Unmarshal(catalogPayload(models, available, allowed), &payload); err != nil {
 		return map[string]any{"success": false, "command": command, "error": err.Error()}
 	}
-	if badges, present := h.daybreakBadges(available, policy); present {
+	if h.Operations.DaybreakEnabled() {
+		badges, _ := h.daybreakBadges(available, policy)
 		payload["daybreakBlueModels"] = badges
 	}
 	return map[string]any{"success": true, "command": command, "data": payload}
@@ -115,19 +117,19 @@ func (h *ModelCatalogHandler) daybreakBadges(available map[string]bool, policy D
 			continue
 		}
 		model := CatalogModel{Provider: provider, ID: id}
-		if !h.Source.DaybreakTarget(model) {
+		if !h.Operations.DaybreakTarget(model) {
 			continue
 		}
 		targets[key] = true
 		if !seenProvider[provider] {
 			seenProvider[provider] = true
-			if token, ok := h.Source.DaybreakLogin(provider); ok {
-				byProvider[provider] = h.Source.DaybreakModelIDs(token)
+			if token, ok := h.Operations.DaybreakLogin(provider); ok {
+				byProvider[provider] = h.Operations.DaybreakModelIDs(token)
 			}
 		}
 	}
 	if len(seenProvider) == 0 {
-		return nil, false
+		return []string{}, false
 	}
 	var badges []string
 	for provider, ids := range byProvider {
