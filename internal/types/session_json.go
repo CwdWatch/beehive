@@ -43,7 +43,11 @@ func (f FileEntry) MarshalJSON() ([]byte, error) {
 	if f.Fields.Values == nil {
 		return nil, fmt.Errorf("file entry has no raw fields")
 	}
-	return json.Marshal(f.Fields)
+	b, err := json.Marshal(f.Fields)
+	if err != nil {
+		return nil, err
+	}
+	return canonicalFileEntry(b), nil
 }
 func (f FileEntry) ParentEntryID() *string { return f.ParentID }
 func (f FileEntry) EntryID() *string {
@@ -89,6 +93,9 @@ func (a *AgentMessage) UnmarshalJSON(b []byte) error {
 }
 func (a AgentMessage) MarshalJSON() ([]byte, error) {
 	if len(a.Raw) > 0 {
+		if order, ok := agentMessageOrder[a.Role]; ok {
+			return reorderJSON(a.Raw, order), nil
+		}
 		return a.Raw, nil
 	}
 	return nil, fmt.Errorf("agent message has no raw fields")
