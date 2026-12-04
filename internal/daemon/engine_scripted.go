@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"sync"
 	"time"
 )
 
 // ScriptedEngine replays deterministic prompt responses for harnesses.
 type ScriptedEngine struct {
+	mu        sync.Mutex
 	responses []json.RawMessage
 	next      int
 }
@@ -29,33 +31,62 @@ func (e *ScriptedEngine) RunPrompt(ctx context.Context, request PromptRequest, e
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if e.next >= len(e.responses) {
-		return fmt.Errorf("scripted engine has no response for prompt %d", e.next)
-	}
-	response := e.responses[e.next]
+	e.mu.Lock()
+	index := e.next
 	e.next++
+	var response json.RawMessage
+	if index < len(e.responses) {
+		response = e.responses[index]
+	}
+	e.mu.Unlock()
+	text := "echo: " + request.Message
 	var item struct {
 		Text    string `json:"text"`
 		DelayMS uint64 `json:"delayMs"`
 		Error   string `json:"error"`
 	}
-	if err := json.Unmarshal(response, &item); err != nil {
-		return fmt.Errorf("decode scripted response: %w", err)
+	if len(response) > 0 {
+		if err := json.Unmarshal(response, &item); err != nil {
+			return fmt.Errorf("decode scripted response: %w", err)
+		}
+		if item.DelayMS > 60_000 {
+			item.DelayMS = 60_000
+		}
+		if item.DelayMS > 0 {
+			timer := time.NewTimer(time.Duration(item.DelayMS) * time.Millisecond)
+			defer timer.Stop()
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-timer.C:
+			}
+		}
+		if item.Error != "" {
+			return fmt.Errorf("%s", item.Error)
+		}
+		text = item.Text
 	}
-	if item.DelayMS > 0 {
-		timer := time.NewTimer(time.Duration(item.DelayMS) * time.Millisecond)
-		defer timer.Stop()
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-timer.C:
+	accepted := request.CustomMessage
+	kind := "user_message"
+	if len(accepted) == 0 {
+		accepted, _ = json.Marshal(map[string]any{"role": "user", "content": request.Message, "timestamp": time.Now().UnixMilli()})
+	} else {
+		kind = "custom_message"
+	}
+	if !emit(EngineEvent{Type: kind, Payload: accepted}) {
+		return context.Canceled
+	}
+	for _, row := range request.Batch {
+		b, _ := json.Marshal(map[string]any{"role": "user", "content": row.Text, "timestamp": time.Now().UnixMilli()})
+		if !emit(EngineEvent{Type: "user_message", Payload: b}) {
+			return context.Canceled
 		}
 	}
-	if item.Error != "" {
-		return fmt.Errorf("%s", item.Error)
+	if !emit(EngineEvent{Type: "assistant_update", Payload: json.RawMessage(`{"role":"assistant","content":""}`)}) {
+		return context.Canceled
 	}
-	b, _ := json.Marshal(map[string]string{"text": item.Text})
-	if !emit(EngineEvent{Type: "assistant_message", Payload: b}) {
+	assistant, _ := json.Marshal(map[string]any{"role": "assistant", "content": text, "provider": "scripted", "model": "faux-1", "usage": map[string]any{"input": 120, "output": 8, "cacheRead": 0, "cacheWrite": 0, "totalTokens": 128}, "timestamp": time.Now().UnixMilli()})
+	if !emit(EngineEvent{Type: "assistant_message", Payload: assistant}) {
 		return context.Canceled
 	}
 	return nil
