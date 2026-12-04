@@ -52,7 +52,18 @@ func BuildCodexRequestBody(modelID, systemPrompt string, input []any, options ma
 	if systemPrompt == "" {
 		systemPrompt = "You are a helpful assistant."
 	}
-	body := map[string]any{"model": modelID, "store": false, "stream": true, "instructions": systemPrompt, "input": input, "text": map[string]any{"verbosity": "low"}, "include": []string{"reasoning.encrypted_content"}, "tool_choice": "auto", "parallel_tool_calls": true}
+	instructions := systemPrompt
+	if options["cacheable_guidance"] == true {
+		instructions = ""
+	}
+	verbosity := "low"
+	if value, ok := options["text_verbosity"].(string); ok && (value == "low" || value == "medium" || value == "high") {
+		verbosity = value
+	}
+	body := map[string]any{"model": modelID, "store": false, "stream": true, "instructions": instructions, "input": input, "text": map[string]any{"verbosity": verbosity}, "include": []string{"reasoning.encrypted_content"}, "tool_choice": "auto", "parallel_tool_calls": true}
+	if tail, ok := options["tail_context"].(string); ok && tail != "" {
+		body["input"] = append(input, map[string]any{"type": "message", "role": "developer", "content": []any{map[string]any{"type": "input_text", "text": tail}}})
+	}
 	for _, key := range []string{"prompt_cache_key", "temperature", "service_tier", "tools", "reasoning"} {
 		if v, ok := options[key]; ok {
 			body[key] = v
