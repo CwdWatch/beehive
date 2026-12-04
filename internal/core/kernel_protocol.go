@@ -24,6 +24,52 @@ type Request struct {
 
 func (r Request) TypeName() string        { return r.Type }
 func (r Request) ToJSON() ([]byte, error) { return json.Marshal(r) }
+func (r Request) MarshalJSON() ([]byte, error) {
+	switch r.Type {
+	case "execute":
+		return json.Marshal(struct {
+			Type string `json:"type"`
+			Code string `json:"code"`
+		}{r.Type, r.Code})
+	case "interrupt", "list_names", "shutdown":
+		return json.Marshal(struct {
+			Type string `json:"type"`
+		}{r.Type})
+	case "host_reply":
+		d := r.Data
+		if len(d) == 0 {
+			d = json.RawMessage("null")
+		}
+		return json.Marshal(struct {
+			Type string          `json:"type"`
+			Data json.RawMessage `json:"data"`
+		}{r.Type, d})
+	case "snapshot":
+		return json.Marshal(struct {
+			Type             string `json:"type"`
+			Path             string `json:"path"`
+			ManifestPath     string `json:"manifest_path"`
+			MaxBytes         uint64 `json:"max_bytes"`
+			MaxVariableBytes uint64 `json:"max_variable_bytes"`
+			PruneOversized   bool   `json:"prune_oversized"`
+		}{r.Type, r.Path, r.ManifestPath, r.MaxBytes, r.MaxVariableBytes, r.PruneOversized})
+	case "restore":
+		return json.Marshal(struct {
+			Type             string `json:"type"`
+			Path             string `json:"path"`
+			MaxBytes         uint64 `json:"max_bytes"`
+			MaxVariableBytes uint64 `json:"max_variable_bytes"`
+		}{r.Type, r.Path, r.MaxBytes, r.MaxVariableBytes})
+	case "mcp_status":
+		return json.Marshal(struct {
+			Type      string   `json:"type"`
+			Servers   []string `json:"servers"`
+			TimeoutMS uint64   `json:"timeout_ms"`
+		}{r.Type, r.Servers, r.TimeoutMS})
+	default:
+		return nil, fmt.Errorf("unknown kernel request type: %s", r.Type)
+	}
+}
 
 type Event struct {
 	Kind      string
