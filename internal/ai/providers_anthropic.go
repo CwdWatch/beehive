@@ -1,6 +1,10 @@
 package ai
 
-import "strings"
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+)
 
 const (
 	APIAnthropicMessages         = "anthropic-messages"
@@ -74,4 +78,50 @@ func (d AnthropicThinkingDisplay) String() string {
 type AnthropicToolChoice struct {
 	Kind string
 	Name string
+}
+
+func (c AnthropicToolChoice) MarshalJSON() ([]byte, error) {
+	switch c.Kind {
+	case "auto", "any", "none":
+		return json.Marshal(struct {
+			Type string `json:"type"`
+		}{c.Kind})
+	case "tool":
+		return json.Marshal(struct {
+			Type string `json:"type"`
+			Name string `json:"name"`
+		}{"tool", c.Name})
+	default:
+		return nil, fmt.Errorf("unknown Anthropic tool choice %q", c.Kind)
+	}
+}
+
+type AnthropicOptions struct {
+	Base                 StreamOptions
+	ThinkingEnabled      *bool
+	ThinkingBudgetTokens *uint64
+	Effort               *AnthropicEffort
+	ThinkingDisplay      *AnthropicThinkingDisplay
+	InterleavedThinking  *bool
+	ToolChoice           *AnthropicToolChoice
+}
+type ResolvedAnthropicCompat struct {
+	SupportsEagerToolInputStreaming bool
+	SupportsLongCacheRetention      bool
+	RequiresThinkingSignature       bool
+}
+type CacheControl struct{ TTL *string }
+
+func (c CacheControl) MarshalJSON() ([]byte, error) {
+	v := map[string]string{"type": "ephemeral"}
+	if c.TTL != nil {
+		v["ttl"] = *c.TTL
+	}
+	return json.Marshal(v)
+}
+func (c CacheControl) Duration() string {
+	if c.TTL != nil && *c.TTL == "1h" {
+		return "1h"
+	}
+	return "5m"
 }
