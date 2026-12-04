@@ -33,7 +33,7 @@ func TestRestoreSessionActionsValidatesBeforeReturningQueueItems(t *testing.T) {
 				"kind": "turn", "text": "hello", "preview": "heartbeat preview",
 				"records":         []any{map[string]any{"ownerActionId": "a1"}},
 				"executionPolicy": map[string]any{"nextTurnContextTiming": "preparation"},
-				"images":          []any{map[string]any{"url": "data:image/png;base64,x"}},
+				"images":          []any{map[string]any{"type": "image", "data": "x", "mimeType": "image/png"}},
 			},
 		}},
 	}
@@ -53,6 +53,13 @@ func TestRestoreSessionActionsValidatesBeforeReturningQueueItems(t *testing.T) {
 	}
 	if len(restored.Images) != 1 {
 		t.Fatalf("restored %d images, want one", len(restored.Images))
+	}
+	fallback := restoredActionToQueueItem(
+		map[string]any{"id": "a2", "source": "interactive", "priority": float64(7)},
+		map[string]any{},
+	)
+	if fallback.Item.Priority != PriorityHuman {
+		t.Fatalf("non-string priority should use source fallback, got %v", fallback.Item.Priority)
 	}
 
 	bad := map[string]any{

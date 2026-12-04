@@ -15,7 +15,7 @@ const (
 	inboxReminderQueueKey = "inbox:reminder"
 )
 
-// customMessageValue validates the wire CustomMessage shape and creates its durable row.
+// buildCustomMessageRow validates the wire CustomMessage shape and creates its durable row.
 // Missing display defaults to true, while absent or null details are omitted.
 func buildCustomMessageRow(message any, nowMS int64) (map[string]any, bool) {
 	fields, ok := message.(map[string]any)
@@ -195,7 +195,7 @@ func (w *Worker) HandleRestoreActions(payload map[string]any) map[string]any {
 // deliberately separate from mutation so callers can validate an entire snapshot first.
 type RestoredSessionAction struct {
 	Item     QueuedItem
-	Images   []json.RawMessage
+	Images   []PromptImage
 	FollowUp bool
 }
 
@@ -256,20 +256,22 @@ func restoreSessionActions(snapshot map[string]any) ([]RestoredSessionAction, er
 
 func restoredActionToQueueItem(action, payload map[string]any) RestoredSessionAction {
 	priority := PriorityHuman
-	switch action["priority"] {
-	case "pinned":
-		priority = PriorityPinned
-	case "user":
-		priority = PriorityHuman
-	case nil:
+	if priorityName, ok := action["priority"].(string); ok {
+		switch priorityName {
+		case "pinned":
+			priority = PriorityPinned
+		case "user":
+			priority = PriorityHuman
+		default:
+			priority = PriorityBackground
+		}
+	} else {
 		custom := payload["customMessage"] != nil
 		agentID, _ := action["agentMessageId"].(string)
 		source, _ := action["source"].(string)
 		if custom || strings.HasPrefix(agentID, "agentmsg_") || (source != "interactive" && source != "rpc") {
 			priority = PriorityBackground
 		}
-	default:
-		priority = PriorityBackground
 	}
 	message, _ := payload["text"].(string)
 	item := QueuedItem{Priority: priority, Message: message, QueueVisible: true, Policy: restoredTurnPolicy(rawJSON(payload))}
@@ -286,7 +288,7 @@ func restoredActionToQueueItem(action, payload map[string]any) RestoredSessionAc
 		item.QueueVisible = visible
 	}
 	delivery, _ := action["delivery"].(string)
-	images := parseQueuedImages(payload["images"])
+	images := parsePromptImages(rawJSON(payload))
 	return RestoredSessionAction{Item: item, Images: images, FollowUp: delivery != "next_turn_boundary"}
 }
 
