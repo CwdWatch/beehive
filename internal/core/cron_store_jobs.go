@@ -1,6 +1,9 @@
 package core
 
-import "fmt"
+import (
+	"fmt"
+	"time"
+)
 
 // Create inserts a scheduled job using the parsed schedule and persists it atomically.
 func (s *AgentCronJobStore) Create(input CreateAgentCronJobInput) (AgentCronJob, error) {
@@ -46,4 +49,63 @@ func (s *AgentCronJobStore) Cancel(id string, now uint64) (*AgentCronJob, error)
 		}
 	}
 	return nil, nil
+}
+
+func (s *AgentCronJobStore) Due(now uint64) ([]AgentCronJob, error) {
+	jobs, e := s.List()
+	if e != nil {
+		return nil, e
+	}
+	out := []AgentCronJob{}
+	for _, j := range jobs {
+		if j.Status == JobStatusActive && j.NextRunAt != nil {
+			if t, ok := parseISOTime(*j.NextRunAt); ok && uint64(t.UnixMilli()) <= now {
+				out = append(out, j)
+			}
+		}
+	}
+	return out, nil
+}
+func parseISOTime(v string) (time.Time, bool) {
+	t, e := time.Parse(time.RFC3339Nano, v)
+	return t, e == nil
+}
+func (s *AgentCronJobStore) CancelJobsForSession(filter CancelJobsFilter, now uint64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if e := s.load(); e != nil {
+		return e
+	}
+	for i := range s.jobs {
+		j := &s.jobs[i]
+		if filter.ActiveSessionID != nil && j.ActiveSessionID != *filter.ActiveSessionID {
+			continue
+		}
+		if filter.SessionID != nil && j.SessionID != *filter.SessionID {
+			continue
+		}
+		if filter.SessionFile != nil && j.SessionFile != *filter.SessionFile {
+			continue
+		}
+		j.Status = JobStatusCancelled
+		j.UpdatedAt = IsoFromMillis(now)
+	}
+	return s.save()
+}
+func (s *AgentCronJobStore) DeferNextRun(id string, until uint64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if e := s.load(); e != nil {
+		return e
+	}
+	for i := range s.jobs {
+		j := &s.jobs[i]
+		if j.ID == id {
+			v := IsoFromMillis(until)
+			j.NextRunAt = &v
+			j.UpdatedAt = IsoFromMillis(NowMillis())
+			return s.save()
+		}
+	}
+	return nil
 }
