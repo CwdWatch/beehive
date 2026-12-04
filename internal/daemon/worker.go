@@ -1,10 +1,14 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
+	"path/filepath"
+	"sync"
+
 	"github.com/csmoke66/beehive/internal/core"
 	"github.com/csmoke66/beehive/internal/types"
-	"path/filepath"
 )
 
 // senderParentEdgeIs checks durable and active parent identities for a sender.
@@ -56,4 +60,82 @@ func inboxNoticeIntakeError() string {
 
 func isInjectedPromptItem(item QueuedItem) bool {
 	return item.Policy == TurnInjected && !item.QueueVisible && !isInboxNoticeItem(item) && !IsReservedChildStatusJSON(item.CustomMessage)
+}
+
+// Worker is the process-local owner of session state, event delivery, and queued turns.
+type Worker struct {
+	Config WorkerConfig
+	Core   *SessionCore
+	Mu     sync.Mutex
+	Events *EventPump
+	Work   chan struct{}
+	Engine SessionEngine
+	cancel context.CancelFunc
+}
+
+func NewWorker(config WorkerConfig, engine SessionEngine) *Worker {
+	w := &Worker{Config: config, Core: NewSessionCore(config.ActiveSessionID), Events: NewEventPump(), Work: make(chan struct{}, 1), Engine: engine}
+	return w
+}
+
+// Start owns one serial turn loop until ctx is cancelled.
+func (w *Worker) Start(ctx context.Context) error {
+	if w == nil || w.Core == nil {
+		return fmt.Errorf("worker core is unavailable")
+	}
+	runCtx, cancel := context.WithCancel(ctx)
+	w.cancel = cancel
+	runner := &TurnRunner{Core: w.Core, Mu: &w.Mu, Work: w.Work, Execute: func(ctx context.Context, lane Lane, batch []QueuedItem) TurnSettle {
+		if w.Engine == nil {
+			return TurnSettle{Kind: TurnFailed, Text: "session engine is unavailable"}
+		}
+		if len(batch) == 0 {
+			return TurnSettle{Kind: TurnCompleted}
+		}
+		err := w.Engine.RunPrompt(ctx, promptRequest(batch[0], batch, lane), func(event EngineEvent) bool {
+			if payload, marshalErr := json.Marshal(event); marshalErr == nil {
+				w.Events.Send(SessionEventFrame(payload))
+			}
+			return ctx.Err() == nil
+		})
+		if err != nil {
+			return TurnSettle{Kind: TurnFailed, Text: err.Error()}
+		}
+		return TurnSettle{Kind: TurnCompleted}
+	}}
+	go runner.Run(runCtx)
+	return nil
+}
+
+func (w *Worker) Stop() {
+	if w.cancel != nil {
+		w.cancel()
+	}
+}
+
+// Enqueue admits a queued prompt and wakes the serial runner.
+func (w *Worker) Enqueue(lane Lane, item QueuedItem) error {
+	if w == nil || w.Core == nil {
+		return fmt.Errorf("worker core is unavailable")
+	}
+	w.Mu.Lock()
+	w.Core.Enqueue(lane, item)
+	w.Mu.Unlock()
+	select {
+	case w.Work <- struct{}{}:
+	default:
+	}
+	return nil
+}
+
+func (w *Worker) Snapshot() SessionCore {
+	w.Mu.Lock()
+	defer w.Mu.Unlock()
+	if w.Core == nil {
+		return SessionCore{}
+	}
+	copy := *w.Core
+	copy.Steering = append([]QueuedItem(nil), w.Core.Steering...)
+	copy.FollowUp = append([]QueuedItem(nil), w.Core.FollowUp...)
+	return copy
 }

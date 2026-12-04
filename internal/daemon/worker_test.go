@@ -19,3 +19,22 @@ func TestWorkerQueueProvenance(t *testing.T) {
 		t.Fatal("child status must keep its own provenance")
 	}
 }
+
+func TestWorkerStateFacade(t *testing.T) {
+	w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
+	if w.Snapshot().ActiveSessionID != "active" {
+		t.Fatal("worker did not initialize session state")
+	}
+	item := QueuedItem{Message: "hello"}
+	if err := w.Enqueue(LaneSteering, item); err != nil {
+		t.Fatal(err)
+	}
+	snapshot := w.Snapshot()
+	if len(snapshot.Steering) != 1 || snapshot.Steering[0].Message != "hello" {
+		t.Fatalf("unexpected snapshot: %#v", snapshot.Steering)
+	}
+	snapshot.Steering[0].Message = "changed"
+	if w.Snapshot().Steering[0].Message != "hello" {
+		t.Fatal("snapshot shares the live queue backing array")
+	}
+}
