@@ -39,7 +39,7 @@ func Main(args []string) int {
 		fmt.Fprintln(os.Stderr, "print mode is not yet available")
 		return 1
 	}
-	return runWeb(nil)
+	return RunInteractiveMode()
 }
 func usage() {
 	fmt.Println("Usage: beehive [flags] [command]\nCommands: web, shutdown, config, models, sessions, mcp")
