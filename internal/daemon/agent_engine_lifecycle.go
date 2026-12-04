@@ -244,3 +244,32 @@ func (e *AgentSessionEngine) BuildWiring() SessionBuildWiring {
 	defer e.wiringMu.RUnlock()
 	return SessionBuildWiring{CompactionSummarySink: e.compactionSummarySink, RLMUsageStore: e.rlmUsageStore, ProgressNoteEmit: e.progressNoteEmit}
 }
+
+// SessionFile returns the current durable session path snapshot.
+func (e *AgentSessionEngine) SessionFile() *string {
+	e.sessionFileMu.RLock()
+	defer e.sessionFileMu.RUnlock()
+	if e.sessionFile == nil {
+		return nil
+	}
+	p := *e.sessionFile
+	return &p
+}
+
+// SetSessionFile replaces the durable session path used by future lazy restores.
+func (e *AgentSessionEngine) SetSessionFile(path *string) {
+	e.sessionFileMu.Lock()
+	defer e.sessionFileMu.Unlock()
+	if path == nil {
+		e.sessionFile = nil
+		return
+	}
+	copy := *path
+	e.sessionFile = &copy
+}
+
+// SupervisorLink returns the worker's request link.
+func (e *AgentSessionEngine) SupervisorLink() *SupervisorLink { return e.link }
+
+// ChildSessions returns the child registry when this worker is linked to a supervisor.
+func (e *AgentSessionEngine) ChildSessions() *SupervisorChildSessions { return e.children }

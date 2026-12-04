@@ -57,6 +57,10 @@ type AgentSessionEngine struct {
 	compactionSummarySink   func(string) bool
 	rlmUsageStore           any
 	progressNoteEmit        func(string) error
+	sessionFileMu           sync.RWMutex
+	sessionFile             *string
+	link                    *SupervisorLink
+	children                *SupervisorChildSessions
 }
 
 type sessionBuild struct {
@@ -71,6 +75,13 @@ func NewAgentSessionEngine(config AgentEngineConfig) (*AgentSessionEngine, error
 	engine := &AgentSessionEngine{operations: &AgentEngineSessionImpl{}, config: config, lifecycle: NewEngineLifecycle(config.CWD), modelSelection: NewModelSelectionState(selection)}
 	engine.autonomousDriver = core.NewShellAutonomousDriver(config.CWD)
 	engine.autonomousDriverDefault.Store(true)
+	engine.sessionFile = config.SessionFile
+	socketPath := ""
+	if config.SupervisorLink != nil {
+		socketPath = config.SupervisorLink.SocketPath
+		engine.children = NewSupervisorChildSessions()
+	}
+	engine.link = NewSupervisorLink(socketPath)
 	return engine, nil
 }
 
