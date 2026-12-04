@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -252,3 +253,19 @@ func (j *TerminalCompactionJournal) Consume(activeSessionID string) error {
 
 // AbortGrace is the wait before the supervisor declares unresolved cancellation terminal.
 func AbortGrace() time.Duration { return time.Duration(AbortGraceMS) * time.Millisecond }
+
+// WatchUnresolvedAbort waits the grace interval, then declares the same aborted epoch
+// only if no end event or replacement run superseded it.
+func (s *CompactionSupervision) WatchUnresolvedAbort(ctx context.Context, epoch uint64, grace time.Duration) (*TerminalCompaction, error) {
+	if grace < 0 {
+		grace = 0
+	}
+	timer := time.NewTimer(grace)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-timer.C:
+	}
+	return s.DeclareTerminalIfUnresolved(epoch), nil
+}
