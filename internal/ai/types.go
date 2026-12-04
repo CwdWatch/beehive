@@ -40,14 +40,12 @@ type StreamOptions struct {
 type Api = types.Api
 type KnownApi = types.KnownApi
 type KnownProvider = types.KnownProvider
-type ThinkingLevel = types.ThinkingLevel
 type ThinkingLevelMap = types.ThinkingLevelMap
 type CacheRetention = types.CacheRetention
 type Transport = types.Transport
 type ProviderResponse = types.ProviderResponse
 type VideoContent = types.VideoContent
 type TextSignatureV1 = types.TextSignatureV1
-type TextSignaturePhase = types.TextSignaturePhase
 type DoneStopReason = types.DoneStopReason
 type ErrorStopReason = types.ErrorStopReason
 type ToolResultMessage = types.ToolResultMessage
