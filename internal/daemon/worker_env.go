@@ -1,6 +1,9 @@
 package daemon
 
-import "os"
+import (
+	"encoding/json"
+	"os"
+)
 
 const (
 	WorkerRoleEnv                 = "BEEHIVE_INTERNAL_DAEMON_WORKER"
@@ -22,6 +25,40 @@ var inheritedWorkerEnv = []string{
 	WorkerScriptEnv, WorkerTelemetryDisabledEnv,
 	"BEEHIVE_INTERNAL_SESSION_LEASE_OWNER_ID", "BEEHIVE_INTERNAL_ORPHAN_PROCESS_JOURNAL",
 }
+
+type KillCloseReason uint8
+
+const (
+	KillReasonKilled KillCloseReason = iota
+	KillReasonShutdown
+	KillReasonReplaced
+)
+
+func KillCloseReasonFromPayload(payload json.RawMessage) KillCloseReason {
+	var value struct {
+		Reason string `json:"rlmCloseReason"`
+	}
+	_ = json.Unmarshal(payload, &value)
+	switch value.Reason {
+	case "shutdown":
+		return KillReasonShutdown
+	case "replaced":
+		return KillReasonReplaced
+	default:
+		return KillReasonKilled
+	}
+}
+func (r KillCloseReason) SessionClosedReason() string {
+	switch r {
+	case KillReasonShutdown:
+		return "shutdown"
+	case KillReasonReplaced:
+		return "replaced"
+	default:
+		return "killed"
+	}
+}
+func (r KillCloseReason) RecoveryOperation() string { return r.SessionClosedReason() }
 
 // StripInheritedWorkerEnv removes worker identity inherited by nested processes.
 func StripInheritedWorkerEnv() {
