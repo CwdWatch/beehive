@@ -10,10 +10,10 @@ import (
 func TestJournalAppendDecodeAndTornTail(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "worker.recovery.jsonl")
 	records := []any{map[string]any{"activeSessionId": "a", "busy": true}, map[string]any{"activeSessionId": "b", "busy": false}}
-	if err := AppendRecords(path, records); err != nil {
+	if err := appendRecords(path, records); err != nil {
 		t.Fatal(err)
 	}
-	torn, err := TailIsTorn(path)
+	torn, err := tailIsTorn(path)
 	if err != nil || torn {
 		t.Fatalf("complete journal tail: torn=%v err=%v", torn, err)
 	}
@@ -21,7 +21,7 @@ func TestJournalAppendDecodeAndTornTail(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := DecodeJournalLines(b)
+	got, err := decodeJournalLines(b)
 	if err != nil || len(got) != 2 {
 		t.Fatalf("decode: len=%d err=%v", len(got), err)
 	}
@@ -32,7 +32,7 @@ func TestJournalAppendDecodeAndTornTail(t *testing.T) {
 	if err = os.WriteFile(path, []byte("{\"ok\":true}"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	torn, err = TailIsTorn(path)
+	torn, err = tailIsTorn(path)
 	if err != nil || !torn {
 		t.Fatalf("unterminated final record should be torn: %v %v", torn, err)
 	}
