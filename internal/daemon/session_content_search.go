@@ -35,40 +35,49 @@ func matchingSessionID(path, needle string) (string, bool) {
 		return "", false
 	}
 	defer f.Close()
-	scanner := bufio.NewScanner(f)
-	scanner.Buffer(make([]byte, 64*1024), 16*1024*1024)
-	if !scanner.Scan() {
+	reader := bufio.NewReader(f)
+	readNonempty := func() ([]byte, error) {
+		for {
+			line, e := reader.ReadBytes('\n')
+			if strings.TrimSpace(string(line)) != "" {
+				return line, nil
+			}
+			if e != nil {
+				return nil, e
+			}
+		}
+	}
+	headerLine, err := readNonempty()
+	if err != nil {
 		return "", false
 	}
 	var header map[string]any
-	if json.Unmarshal(scanner.Bytes(), &header) != nil || header["type"] != "session" {
+	if json.Unmarshal(headerLine, &header) != nil || header["type"] != "session" {
 		return "", false
 	}
 	id, _ := header["id"].(string)
 	if id == "" {
 		return "", false
 	}
-	for scanner.Scan() {
-		line := scanner.Bytes()
-		var entry map[string]any
-		if json.Unmarshal(line, &entry) != nil || entry["type"] != "message" {
-			continue
+	for {
+		line, e := reader.ReadBytes('\n')
+		if strings.TrimSpace(string(line)) != "" {
+			var entry map[string]any
+			if json.Unmarshal(line, &entry) == nil && entry["type"] == "message" {
+				if msg, ok := entry["message"].(map[string]any); ok {
+					role, _ := msg["role"].(string)
+					if (role == "user" || role == "assistant") && strings.Contains(strings.ToLower(sessionMessageText(msg["content"])), needle) {
+						return id, true
+					}
+				}
+			}
 		}
-		msg, ok := entry["message"].(map[string]any)
-		if !ok {
-			continue
-		}
-		role, _ := msg["role"].(string)
-		if role != "user" && role != "assistant" {
-			continue
-		}
-		text := sessionMessageText(msg["content"])
-		if strings.Contains(strings.ToLower(text), needle) {
-			return id, true
+		if e != nil {
+			return "", false
 		}
 	}
-	return "", false
 }
+
 func sessionMessageText(content any) string {
 	switch v := content.(type) {
 	case string:
