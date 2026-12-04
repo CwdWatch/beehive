@@ -4,7 +4,9 @@ import "testing"
 
 func TestMcpConnectionApplyVerificationHonorsPendingAttempt(t *testing.T) {
 	s := NewInMemoryMcpConnectionStore()
-	pending := NewPendingMcpConnectionRecord("conn", "svc", "https://example.test/mcp", "Example", "attempt")
+	pending := NewPendingMcpConnectionRecord("conn", "svc", "Example", "https://example.test/mcp")
+	attempt := "attempt"
+	pending.AttemptID = &attempt
 	if ok, e := s.ApplyVerifyResult(pending, true); e != nil || !ok {
 		t.Fatalf("initial commit: %v %v", ok, e)
 	}

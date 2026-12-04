@@ -2,6 +2,7 @@ package core
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -109,6 +110,16 @@ func (s *McpConnectionStore) ApplyVerifyResult(record McpConnectionRecord, still
 func (s *McpConnectionStore) mutate(fn func(map[string]McpConnectionRecord)) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.Path != "" {
+		if err := os.MkdirAll(filepath.Dir(s.Path), 0700); err != nil {
+			return err
+		}
+		lock, err := AcquireLockDir(s.Path, 10*time.Second)
+		if err != nil {
+			return fmt.Errorf("connection store lock: %w", err)
+		}
+		defer lock.Close()
+	}
 	next := make(map[string]McpConnectionRecord, len(s.records))
 	for k, v := range s.records {
 		next[k] = v
@@ -134,10 +145,10 @@ func (s *McpConnectionStore) mutate(fn func(map[string]McpConnectionRecord)) err
 		if e := os.MkdirAll(filepath.Dir(s.Path), 0700); e != nil {
 			return e
 		}
-		b, e := json.Marshal(struct {
+		b, e := json.MarshalIndent(struct {
 			Version     uint8                          `json:"version"`
 			Connections map[string]McpConnectionRecord `json:"connections"`
-		}{1, next})
+		}{1, next}, "", "  ")
 		if e != nil {
 			return e
 		}
@@ -163,11 +174,23 @@ func (s *McpConnectionStore) mutate(fn func(map[string]McpConnectionRecord)) err
 		if e = os.Rename(name, s.Path); e != nil {
 			return e
 		}
+		dir, e := os.Open(filepath.Dir(s.Path))
+		if e != nil {
+			return e
+		}
+		e = dir.Sync()
+		closeErr := dir.Close()
+		if e != nil {
+			return e
+		}
+		if closeErr != nil {
+			return closeErr
+		}
 	}
 	s.records = next
 	return nil
 }
-func NewPendingMcpConnectionRecord(connectionID, serviceID, endpoint, label, attemptID string) McpConnectionRecord {
+func NewPendingMcpConnectionRecord(connectionID, serviceID, label, endpoint string) McpConnectionRecord {
 	now := uint64(time.Now().UnixMilli())
-	return McpConnectionRecord{ConnectionID: connectionID, ServiceID: serviceID, Endpoint: endpoint, Label: label, Status: McpConnectionPending, CreatedAt: now, UpdatedAt: now, AttemptID: &attemptID}
+	return McpConnectionRecord{ConnectionID: connectionID, ServiceID: serviceID, Endpoint: endpoint, Label: label, Status: McpConnectionPending, CreatedAt: now, UpdatedAt: now}
 }
