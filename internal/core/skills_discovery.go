@@ -95,31 +95,37 @@ func LoadSkillsFromDir(dir, source string) LoadSkillsFromDirResult {
 		if e != nil {
 			return
 		}
+		// A SKILL.md makes this directory a skill root and suppresses all
+		// direct markdown files and recursive children, even if it is ignored.
+		for _, entry := range entries {
+			if entry.Name() != "SKILL.md" {
+				continue
+			}
+			path := filepath.Join(current, entry.Name())
+			st, err := os.Stat(path)
+			if err == nil && st.Mode().IsRegular() && !ignored(path, dir) {
+				s, d := loadSkillFromFile(path, source)
+				if s != nil {
+					result.Skills = append(result.Skills, *s)
+				}
+				result.Diagnostics = append(result.Diagnostics, d...)
+			}
+			return
+		}
 		for _, entry := range entries {
 			name := entry.Name()
 			if strings.HasPrefix(name, ".") || name == "node_modules" {
 				continue
 			}
 			path := filepath.Join(current, name)
+			if ignored(path, dir) {
+				continue
+			}
 			if entry.IsDir() {
-				skillFile := filepath.Join(path, "SKILL.md")
-				if st, e := os.Stat(skillFile); e == nil && st.Mode().IsRegular() {
-					if !ignored(path, dir) {
-						s, d := loadSkillFromFile(skillFile, source)
-						if s != nil {
-							result.Skills = append(result.Skills, *s)
-						}
-						result.Diagnostics = append(result.Diagnostics, d...)
-					}
-					continue
-				}
 				walk(path, false)
 				continue
 			}
 			if !root || !SkillMarkdownName(name) || !entry.Type().IsRegular() {
-				continue
-			}
-			if ignored(path, dir) {
 				continue
 			}
 			s, d := loadSkillFromFile(path, source)
