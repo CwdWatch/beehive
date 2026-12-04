@@ -329,6 +329,6 @@ func ParseArgs(argv []string) Args {
 	if a.GoalTokenBudget != nil && a.Goal == nil {
 		a.Diagnostics = append(a.Diagnostics, Diagnostic{true, "--goal-token-budget requires --goal"})
 	}
-	_ = math.MaxUint64
+
 	return a
 }
