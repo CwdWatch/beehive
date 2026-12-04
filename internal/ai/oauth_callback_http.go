@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"html"
 	"net"
+	"net/url"
 	"strings"
 	"sync"
 )
