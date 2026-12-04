@@ -163,10 +163,10 @@ func ansiToHTML(text string) string {
 	return out.String()
 }
 
-// AnsiToHTML converts SGR terminal text to inline-styled, escaped HTML.
+// AnsiToHtml converts SGR terminal text to inline-styled, escaped HTML.
 func AnsiToHtml(text string) string { return ansiToHTML(text) }
 
-// AnsiLinesToHTML renders each line in an ansi-line div.
+// AnsiLinesToHtml renders each line in an ansi-line div.
 func AnsiLinesToHtml(lines []string) string {
 	out := make([]string, len(lines))
 	for i, line := range lines {
