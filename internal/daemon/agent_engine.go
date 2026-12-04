@@ -72,6 +72,7 @@ type AgentSessionEngine struct {
 	autonomousContinuation  *AutonomousContinuationGate
 	goalQueuePurge          func()
 	goalStateSnapshot       func() any
+	ownSummary              map[string]any
 	goalControl             func(context.Context, GoalControlRequest) (GoalControlOutcome, error)
 	goalContinuationMint    func(context.Context) (*GoalContinuation, error)
 	goalContinuationClear   func()

@@ -1,6 +1,12 @@
 package daemon
 
-import "sync"
+import (
+	"errors"
+	"sync"
+
+	"github.com/csmoke66/beehive/internal/core"
+	"github.com/csmoke66/beehive/internal/types"
+)
 
 // EngineModelSelection is the provider/model choice established at create time.
 type EngineModelSelection struct {
@@ -113,4 +119,93 @@ func (s *ModelSelectionState) EffectiveThinking() (string, bool) {
 		return "", false
 	}
 	return *s.effectiveThinking, true
+}
+
+// ResolveModel chooses the explicit model, provider default, or preferred registry default.
+func (e *AgentSessionEngine) ResolveModel() (types.Model, error) {
+	e.modelRegistryMu.RLock()
+	registry := e.modelRegistry
+	e.modelRegistryMu.RUnlock()
+	if registry == nil {
+		return types.Model{}, errors.New("model registry is not configured")
+	}
+	available := registry.GetAll()
+	selection := e.modelSelection.Current()
+	var selected *types.Model
+	if selection.Provider != nil && selection.Model != nil {
+		selected = core.FindExactModelReferenceMatch(*selection.Provider+"/"+*selection.Model, available)
+	} else if selection.Model != nil {
+		selected = core.FindExactModelReferenceMatch(*selection.Model, available)
+	} else if selection.Provider != nil {
+		if id := core.DefaultModelPerProvider(*selection.Provider); id != nil {
+			selected = core.FindExactModelReferenceMatch(*selection.Provider+"/"+*id, available)
+		}
+		if selected == nil {
+			fallbackID := ""
+			if id := core.DefaultModelPerProvider(*selection.Provider); id != nil {
+				fallbackID = *id
+			}
+			selected = core.BuildFallbackModel(*selection.Provider, fallbackID, available)
+		}
+	} else {
+		selected = core.FindPreferredDefaultModel(available)
+	}
+	if selected == nil {
+		return types.Model{}, errors.New("no configured model is available")
+	}
+	return *selected, nil
+}
+
+// SupportedThinkingLevels lists model-supported reasoning levels in stable policy order.
+func (e *AgentSessionEngine) SupportedThinkingLevels() []string {
+	model, err := e.ResolveModel()
+	if err != nil || !model.Reasoning {
+		return nil
+	}
+	order := []types.ModelThinkingLevel{types.ThinkingLevelOff, types.ThinkingLevelMinimal, types.ThinkingLevelLow, types.ThinkingLevelMedium, types.ThinkingLevelHigh, types.ThinkingLevelXhigh, types.ThinkingLevelMax}
+	levels := make([]string, 0, len(model.ThinkingLevelMap))
+	for _, level := range order {
+		if _, ok := model.ThinkingLevelMap[level]; ok {
+			levels = append(levels, level.WireName())
+		}
+	}
+	return levels
+}
+
+// EffectiveThinkingLevel clamps the explicit level to model support and caches the result.
+func (e *AgentSessionEngine) EffectiveThinkingLevel() string {
+	if level, ok := e.modelSelection.EffectiveThinking(); ok {
+		return level
+	}
+	selection := e.modelSelection.Current()
+	requested := "off"
+	if selection.Thinking != nil {
+		requested = *selection.Thinking
+	}
+	model, err := e.ResolveModel()
+	if err == nil && model.Reasoning {
+		if _, ok := model.ThinkingLevelMap[types.ModelThinkingLevel(requested)]; ok {
+			e.modelSelection.CacheEffectiveThinking(requested)
+			return requested
+		}
+		for _, level := range []types.ModelThinkingLevel{types.ThinkingLevelMedium, types.ThinkingLevelLow, types.ThinkingLevelOff} {
+			if _, ok := model.ThinkingLevelMap[level]; ok {
+				value := level.WireName()
+				e.modelSelection.CacheEffectiveThinking(value)
+				return value
+			}
+		}
+	}
+	e.modelSelection.CacheEffectiveThinking("off")
+	return "off"
+}
+
+// SwitchThinkingLevel changes the requested level; the next provider turn uses its clamped value.
+func (e *AgentSessionEngine) SwitchThinkingLevel(level string) bool {
+	if level == "" {
+		return false
+	}
+	e.modelSelection.Configure(EngineModelSelection{Thinking: &level})
+	e.EffectiveThinkingLevel()
+	return true
 }

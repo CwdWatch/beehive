@@ -182,6 +182,90 @@ func (e *AgentSessionEngine) SwitchModel(selection EngineModelSelection) bool {
 	return true
 }
 
+// ModelContextWindow returns the resolved model's configured context limit.
+func (e *AgentSessionEngine) ModelContextWindow() *uint64 {
+	model, err := e.ResolveModel()
+	if err != nil {
+		return nil
+	}
+	limit := model.ContextWindow
+	return &limit
+}
+
+// RetainedToolOutput exposes the live session's accounting snapshot.
+func (e *AgentSessionEngine) RetainedToolOutput() *core.ToolOutputStats {
+	e.buildMu.Lock()
+	session := e.session
+	e.buildMu.Unlock()
+	engine, ok := session.(*core.SessionEngine)
+	if !ok || engine.ToolOutputStats == nil {
+		return nil
+	}
+	copy := *engine.ToolOutputStats
+	return &copy
+}
+
+// CreationModel returns the effective initial provider/model pair when available.
+func (e *AgentSessionEngine) CreationModel() (string, string, bool) {
+	selection := e.modelSelection.Initial()
+	if selection.Provider == nil || selection.Model == nil {
+		return "", "", false
+	}
+	return *selection.Provider, *selection.Model, true
+}
+
+// SetSessionSummary updates the live sender identity projection.
+func (e *AgentSessionEngine) SetSessionSummary(summary map[string]any) {
+	e.wiringMu.Lock()
+	defer e.wiringMu.Unlock()
+	copy := make(map[string]any, len(summary))
+	for k, v := range summary {
+		copy[k] = v
+	}
+	e.ownSummary = copy
+}
+
+// SessionSummary returns a defensive copy of the current sender identity projection.
+func (e *AgentSessionEngine) SessionSummary() map[string]any {
+	e.wiringMu.RLock()
+	defer e.wiringMu.RUnlock()
+	if e.ownSummary == nil {
+		return nil
+	}
+	copy := make(map[string]any, len(e.ownSummary))
+	for k, v := range e.ownSummary {
+		copy[k] = v
+	}
+	return copy
+}
+
+// ProgressNote returns the newest accepted note from the built session.
+func (e *AgentSessionEngine) ProgressNote() *string {
+	e.buildMu.Lock()
+	session := e.session
+	e.buildMu.Unlock()
+	engine, ok := session.(*core.SessionEngine)
+	if !ok || engine.RlmProgressNotes == nil {
+		return nil
+	}
+	note := engine.RlmProgressNotes.LatestNote()
+	if note == nil {
+		return nil
+	}
+	text := note.Message
+	return &text
+}
+
+// ClearProgressNote clears the current note while retaining its throttle clock.
+func (e *AgentSessionEngine) ClearProgressNote() {
+	e.buildMu.Lock()
+	session := e.session
+	e.buildMu.Unlock()
+	if engine, ok := session.(*core.SessionEngine); ok && engine.RlmProgressNotes != nil {
+		engine.RlmProgressNotes.Clear()
+	}
+}
+
 // SetSessionEngineHooks installs live goal and kernel lifecycle observations.
 func (e *AgentSessionEngine) SetSessionEngineHooks(purge func(), goalState func() any) {
 	e.wiringMu.Lock()
