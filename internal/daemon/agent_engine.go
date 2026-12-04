@@ -46,6 +46,8 @@ type AgentSessionEngine struct {
 	config                  AgentEngineConfig
 	lifecycle               *EngineLifecycle
 	modelSelection          *ModelSelectionState
+	modelRegistryMu         sync.RWMutex
+	modelRegistry           *core.ModelRegistry
 	autonomousDriverMu      sync.RWMutex
 	autonomousDriver        core.AutonomousDriver
 	autonomousDriverDefault atomic.Bool
@@ -125,6 +127,10 @@ func (e *AgentSessionEngine) EnterTurn() (leave func(), err error) {
 		return nil, errors.New("session engine is closed")
 	}
 	e.seats.Add(1)
+	if e.closed.Load() {
+		e.seats.Add(^uint64(0))
+		return nil, errors.New("session engine is closed")
+	}
 	var once sync.Once
 	return func() { once.Do(func() { e.seats.Add(^uint64(0)) }) }, nil
 }
@@ -157,7 +163,9 @@ func (e *AgentSessionEngine) QuotaPark() *QuotaParkState {
 
 // Close prevents admission of new turn seats.
 func (e *AgentSessionEngine) Close() {
+	e.sessionBuildMu.Lock()
 	e.closed.Store(true)
 	e.MarkSessionClosed()
 	e.AbortInFlightTurn()
+	e.sessionBuildMu.Unlock()
 }
