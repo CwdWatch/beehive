@@ -1,0 +1,347 @@
+package core
+
+import (
+	"bufio"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+)
+
+const (
+	InboxReadRequestType        = "rlm.inbox.read"
+	InboxCountRequestType       = "rlm.inbox.count"
+	InboxJournalFile            = "inbox.jsonl"
+	InboxPersistenceErrorClause = "(inbox persistence failed; messages are memory-only)"
+	InboxClassBashDone          = "bash-done"
+	InboxClassFactoryProgress   = "factory-progress"
+	InboxClassAgentMessage      = "agent-message"
+	InboxClassChildExited       = "child-exited"
+	InboxClassChildFailed       = "child-failed"
+	InboxClassHeartbeat         = "heartbeat"
+)
+
+type InboxMessage struct {
+	ID          string  `json:"id"`
+	Class       string  `json:"class"`
+	ArrivedAtMS uint64  `json:"arrivedAtMs"`
+	Sender      *string `json:"sender,omitempty"`
+	Text        string  `json:"text"`
+	Meta        any     `json:"meta"`
+}
+type InboxNotice struct {
+	Class  string
+	Sender *string
+	Text   string
+	Meta   any
+}
+type InboxPriority uint8
+
+const (
+	InboxPriorityLow InboxPriority = iota
+	InboxPriorityDefault
+	InboxPriorityMedium
+	InboxPriorityHigh
+)
+
+func ParseInboxPriority(s string) (InboxPriority, bool) {
+	switch s {
+	case "low":
+		return InboxPriorityLow, true
+	case "default":
+		return InboxPriorityDefault, true
+	case "medium":
+		return InboxPriorityMedium, true
+	case "high":
+		return InboxPriorityHigh, true
+	}
+	return 0, false
+}
+func inboxPriority(class string, meta any) InboxPriority {
+	if class != InboxClassAgentMessage {
+		return InboxPriorityDefault
+	}
+	m, _ := meta.(map[string]any)
+	if s, ok := m["priority"].(string); ok {
+		if p, ok := ParseInboxPriority(s); ok {
+			return p
+		}
+	}
+	return InboxPriorityDefault
+}
+func (m InboxMessage) Priority() InboxPriority { return inboxPriority(m.Class, m.Meta) }
+func (n InboxNotice) Priority() InboxPriority  { return inboxPriority(n.Class, n.Meta) }
+
+type InboxReadFilter struct {
+	Sender   *string `json:"sender,omitempty"`
+	Class    *string `json:"class,omitempty"`
+	SinceMS  *uint64 `json:"sinceMs,omitempty"`
+	BeforeMS *uint64 `json:"beforeMs,omitempty"`
+}
+
+func (f InboxReadFilter) IsEmpty() bool {
+	return f.Sender == nil && f.Class == nil && f.SinceMS == nil && f.BeforeMS == nil
+}
+func (f InboxReadFilter) matches(m InboxMessage) bool {
+	return (f.Sender == nil || (m.Sender != nil && *f.Sender == *m.Sender)) && (f.Class == nil || m.Class == *f.Class) && (f.SinceMS == nil || m.ArrivedAtMS >= *f.SinceMS) && (f.BeforeMS == nil || m.ArrivedAtMS < *f.BeforeMS)
+}
+
+type inboxState struct {
+	Messages []InboxMessage
+	NextID   uint64
+}
+type SessionInbox struct {
+	journal    string
+	mu         sync.Mutex
+	state      inboxState
+	persistErr string
+}
+
+func OpenSessionInbox(dir string) *SessionInbox {
+	x := &SessionInbox{}
+	if dir != "" {
+		_ = os.MkdirAll(dir, 0700)
+		x.journal = filepath.Join(dir, InboxJournalFile)
+		x.replay()
+		x.compact()
+	}
+	return x
+}
+func NewMemorySessionInbox() *SessionInbox  { return &SessionInbox{} }
+func (s *SessionInbox) JournalPath() string { return s.journal }
+func (s *SessionInbox) PersistenceError() *string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.persistErr == "" {
+		return nil
+	}
+	v := s.persistErr
+	return &v
+}
+func (s *SessionInbox) WithPersistenceErrorClause(text string) string {
+	if s.PersistenceError() != nil {
+		return text + " " + InboxPersistenceErrorClause
+	}
+	return text
+}
+func (s *SessionInbox) Push(n InboxNotice, at uint64) InboxMessage {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.state.NextID++
+	m := InboxMessage{ID: fmt.Sprintf("inbox-%d", s.state.NextID), Class: n.Class, ArrivedAtMS: at, Sender: n.Sender, Text: n.Text, Meta: n.Meta}
+	s.append(map[string]any{"kind": "message", "message": m})
+	s.state.Messages = append(s.state.Messages, m)
+	return m
+}
+func (s *SessionInbox) WithdrawBashCompletion(pid uint32, command string) *InboxMessage {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i, m := range s.state.Messages {
+		meta, _ := m.Meta.(map[string]any)
+		p, _ := meta["pid"].(float64)
+		c, _ := meta["command"].(string)
+		if m.Class == InboxClassBashDone && uint32(p) == pid && c == command {
+			s.append(map[string]any{"kind": "withdrawn", "id": m.ID})
+			s.state.Messages = append(s.state.Messages[:i], s.state.Messages[i+1:]...)
+			return &m
+		}
+	}
+	return nil
+}
+func (s *SessionInbox) Drain() []InboxMessage {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := s.state.Messages
+	s.append(map[string]any{"kind": "drained"})
+	s.state.Messages = nil
+	return out
+}
+func (s *SessionInbox) DrainMatching(f InboxReadFilter) []InboxMessage {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if f.IsEmpty() {
+		out := s.state.Messages
+		s.append(map[string]any{"kind": "drained"})
+		s.state.Messages = nil
+		return out
+	}
+	var out, keep []InboxMessage
+	for _, m := range s.state.Messages {
+		if f.matches(m) {
+			out = append(out, m)
+		} else {
+			keep = append(keep, m)
+		}
+	}
+	if len(out) > 0 {
+		ids := []string{}
+		for _, m := range out {
+			ids = append(ids, m.ID)
+		}
+		s.append(map[string]any{"kind": "read", "ids": ids})
+	}
+	s.state.Messages = keep
+	return out
+}
+func (s *SessionInbox) WithdrawClass(class string) []InboxMessage {
+	return s.withdraw(func(m InboxMessage) bool { return m.Class == class })
+}
+func (s *SessionInbox) WithdrawHeartbeat(job string) []InboxMessage {
+	return s.withdraw(func(m InboxMessage) bool {
+		return m.Class == InboxClassHeartbeat && m.Sender != nil && *m.Sender == job
+	})
+}
+func (s *SessionInbox) withdraw(pred func(InboxMessage) bool) []InboxMessage {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out, keep []InboxMessage
+	for _, m := range s.state.Messages {
+		if pred(m) {
+			out = append(out, m)
+		} else {
+			keep = append(keep, m)
+		}
+	}
+	for _, m := range out {
+		s.append(map[string]any{"kind": "withdrawn", "id": m.ID})
+	}
+	s.state.Messages = keep
+	return out
+}
+func (s *SessionInbox) WaitingMessages() []InboxMessage {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]InboxMessage(nil), s.state.Messages...)
+}
+func (s *SessionInbox) WaitingIDs() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r := []string{}
+	for _, m := range s.state.Messages {
+		r = append(r, m.ID)
+	}
+	sort.Strings(r)
+	return r
+}
+func (s *SessionInbox) Count() (int, *uint64, map[string]uint64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	classes := map[string]uint64{}
+	for _, m := range s.state.Messages {
+		classes[m.Class]++
+	}
+	var oldest *uint64
+	if len(s.state.Messages) > 0 {
+		x := s.state.Messages[0].ArrivedAtMS
+		oldest = &x
+	}
+	return len(s.state.Messages), oldest, classes
+}
+func (s *SessionInbox) append(v any) {
+	if s.journal == "" {
+		return
+	}
+	b, e := json.Marshal(v)
+	if e == nil {
+		f, er := os.OpenFile(s.journal, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+		if er == nil {
+			_, er = f.Write(append(b, '\n'))
+			f.Close()
+		}
+		e = er
+	}
+	if e != nil {
+		s.persistErr = e.Error()
+	}
+}
+func (s *SessionInbox) replay() {
+	b, e := os.ReadFile(s.journal)
+	if e != nil {
+		if !os.IsNotExist(e) {
+			s.persistErr = e.Error()
+		}
+		return
+	}
+	sc := bufio.NewScanner(strings.NewReader(string(b)))
+	for sc.Scan() {
+		var v struct {
+			Kind    string       `json:"kind"`
+			Message InboxMessage `json:"message"`
+			ID      string       `json:"id"`
+			IDs     []string     `json:"ids"`
+			Next    uint64       `json:"nextId"`
+		}
+		if json.Unmarshal(sc.Bytes(), &v) != nil {
+			continue
+		}
+		switch v.Kind {
+		case "message":
+			s.state.Messages = append(s.state.Messages, v.Message)
+			fmt.Sscanf(v.Message.ID, "inbox-%d", &s.state.NextID)
+		case "drained":
+			s.state.Messages = nil
+		case "withdrawn":
+			s.removeIDs(map[string]bool{v.ID: true})
+		case "read":
+			m := map[string]bool{}
+			for _, id := range v.IDs {
+				m[id] = true
+			}
+			s.removeIDs(m)
+		case "counter":
+			if v.Next > s.state.NextID {
+				s.state.NextID = v.Next
+			}
+		}
+	}
+}
+func (s *SessionInbox) removeIDs(ids map[string]bool) {
+	keep := s.state.Messages[:0]
+	for _, m := range s.state.Messages {
+		if !ids[m.ID] {
+			keep = append(keep, m)
+		}
+	}
+	s.state.Messages = keep
+}
+func (s *SessionInbox) compact() {
+	if s.journal == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	f, e := os.CreateTemp(filepath.Dir(s.journal), "inbox-*.tmp")
+	if e != nil {
+		s.persistErr = e.Error()
+		return
+	}
+	enc := json.NewEncoder(f)
+	_ = enc.Encode(map[string]any{"kind": "counter", "nextId": s.state.NextID})
+	for _, m := range s.state.Messages {
+		_ = enc.Encode(map[string]any{"kind": "message", "message": m})
+	}
+	e = f.Sync()
+	f.Close()
+	if e == nil {
+		e = os.Rename(f.Name(), s.journal)
+	} else {
+		_ = os.Remove(f.Name())
+	}
+	if e != nil {
+		s.persistErr = e.Error()
+	} else {
+		s.persistErr = ""
+	}
+}
+func UtcHHMM(ms uint64) string { return time.UnixMilli(int64(ms)).UTC().Format("15:04") }
+func ReminderNotice(count int) string {
+	return fmt.Sprintf("[inbox reminder] %d unread messages. Use rlm.inbox.read() to read them.", count)
+}
+func ArrivalNotice(batch []InboxMessage, total int) (string, string) {
+	preview := fmt.Sprintf("[inbox] %d new message(s); %d waiting", len(batch), total)
+	return preview, preview
+}
