@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"errors"
 	"sync"
 )
@@ -61,7 +62,7 @@ type StreamRequestOptions struct {
 	Headers     map[string]string
 }
 type ModelStream interface {
-	NextEvent() (*AssistantMessageEvent, error)
+	NextEvent(context.Context) (*AssistantMessageEvent, error)
 	Result() (AssistantMessage, error)
 	Close()
 }
@@ -98,7 +99,7 @@ func (s *EventStream) End(message *AssistantMessage, err error) {
 	close(s.events)
 	close(s.done)
 }
-func (s *EventStream) NextEvent() (*AssistantMessageEvent, error) {
+func (s *EventStream) NextEvent(context.Context) (*AssistantMessageEvent, error) {
 	e, ok := <-s.events
 	if !ok {
 		return nil, nil

@@ -48,7 +48,14 @@ func NewAgentLoopConfig(model Model, convert ConvertToLlmFn) AgentLoopConfig {
 }
 func DefaultConvertToLlm() ConvertToLlmFn {
 	return func(_ context.Context, messages []AgentMessage) (ProviderMessages, error) {
-		return ProviderMessages{Messages: append([]AgentMessage(nil), messages...)}, nil
+		standard := make([]AgentMessage, 0, len(messages))
+		for _, message := range messages {
+			switch message.RoleName() {
+			case "user", "assistant", "toolResult":
+				standard = append(standard, message)
+			}
+		}
+		return ProviderMessages{Messages: standard}, nil
 	}
 }
 

@@ -219,9 +219,13 @@ type AgentContext struct {
 	Messages     []AgentMessage
 	Tools        []AgentTool
 }
+type AgentToolUpdateCallback func(AgentToolResult)
 type AgentTool interface {
 	Name() string
 	Description() string
 	Parameters() any
-	Execute(context.Context, string, any, AbortSignal) (AgentToolResult, error)
+	PrepareArguments(any) (any, bool)
+	AcceptsAlias(string) bool
+	ExecutionMode() (ToolExecutionMode, bool)
+	Execute(context.Context, string, any, AbortSignal, AgentToolUpdateCallback) (AgentToolResult, error)
 }

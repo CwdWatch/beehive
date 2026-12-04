@@ -34,11 +34,17 @@ func RunAgentLoop(ctx context.Context, prompts []AgentMessage, agentContext Agen
 	if streamFn == nil {
 		return messages, errors.New("agent loop stream function is nil")
 	}
-	out, err := runAgentLoopOnce(ctx, &current, config, emit, signal, streamFn)
-	if err != nil {
+	if emit != nil {
+		if err := emit(AgentEvent{Kind: "agentStart"}); err != nil {
+			return nil, err
+		}
+		if err := emit(AgentEvent{Kind: "turnStart"}); err != nil {
+			return nil, err
+		}
+	}
+	if err := runAgentLoop(ctx, &current, &messages, config, signal, emit, streamFn); err != nil {
 		return nil, err
 	}
-	messages = append(messages, out...)
 	return messages, nil
 }
 func RunAgentLoopContinue(ctx context.Context, current AgentContext, config *AgentLoopConfig, emit AgentEventSink, signal *AbortSignal, streamFn StreamFn) ([]AgentMessage, error) {
@@ -51,5 +57,17 @@ func RunAgentLoopContinue(ctx context.Context, current AgentContext, config *Age
 	if config == nil || streamFn == nil {
 		return nil, errors.New("agent loop requires config and stream function")
 	}
-	return runAgentLoopOnce(ctx, &current, config, emit, signal, streamFn)
+	newMessages := []AgentMessage{}
+	if emit != nil {
+		if err := emit(AgentEvent{Kind: "agentStart"}); err != nil {
+			return nil, err
+		}
+		if err := emit(AgentEvent{Kind: "turnStart"}); err != nil {
+			return nil, err
+		}
+	}
+	if err := runAgentLoop(ctx, &current, &newMessages, config, signal, emit, streamFn); err != nil {
+		return nil, err
+	}
+	return newMessages, nil
 }
