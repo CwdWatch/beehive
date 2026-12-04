@@ -317,10 +317,26 @@ func (s *SessionInbox) append(v any) {
 	}
 	b, e := json.Marshal(v)
 	if e == nil {
-		f, er := os.OpenFile(s.journal, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+		f, er := os.OpenFile(s.journal, os.O_CREATE|os.O_APPEND|os.O_RDWR, 0600)
 		if er == nil {
-			_, er = f.Write(append(b, '\n'))
-			f.Close()
+			start, _ := f.Seek(0, 2)
+			if start > 0 {
+				var last [1]byte
+				if _, x := f.ReadAt(last[:], start-1); x == nil && last[0] != '\n' {
+					_, er = f.Write([]byte{'\n'})
+				}
+			}
+			if er == nil {
+				line := append(b, '\n')
+				_, er = f.Write(line)
+			}
+			if er != nil && start >= 0 {
+				_ = f.Truncate(start)
+			}
+			closeErr := f.Close()
+			if er == nil {
+				er = closeErr
+			}
 		}
 		e = er
 	}
