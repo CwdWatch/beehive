@@ -206,6 +206,14 @@ func (e *AgentSessionEngine) SwitchThinkingLevel(level string) bool {
 		return false
 	}
 	e.modelSelection.Configure(EngineModelSelection{Thinking: &level})
-	e.EffectiveThinkingLevel()
+	effective := e.EffectiveThinkingLevel()
+	if model, err := e.ResolveModel(); err == nil {
+		e.modelRegistryMu.RLock()
+		apply := e.modelApply
+		e.modelRegistryMu.RUnlock()
+		if apply != nil {
+			_ = apply(model, effective)
+		}
+	}
 	return true
 }

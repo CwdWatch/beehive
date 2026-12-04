@@ -97,25 +97,14 @@ func (e *AgentSessionEngine) BindSessionOperations(prompt func(context.Context, 
 // RunPrompt implements SessionEngine by forwarding to the bound core session.
 func (e *AgentSessionEngine) RunPrompt(ctx context.Context, request PromptRequest, emit func(EngineEvent) bool) error {
 	if strings.HasPrefix(request.Message, "/skill:") {
-		request.Message = e.ExpandSkillSubmission(request.Message)
+		request.Message = e.ExpandSkillSubmission(ctx, request.Message)
 	}
 	for i := range request.Batch {
 		if strings.HasPrefix(request.Batch[i].Text, "/skill:") {
-			request.Batch[i].Text = e.ExpandSkillSubmission(request.Batch[i].Text)
+			request.Batch[i].Text = e.ExpandSkillSubmission(ctx, request.Batch[i].Text)
 		}
 	}
 	return e.operations.RunPrompt(ctx, request, emit)
-}
-
-// ExpandSkillSubmission expands a kernel skill command using the live session registry.
-func (e *AgentSessionEngine) ExpandSkillSubmission(text string) string {
-	e.buildMu.Lock()
-	session := e.session
-	e.buildMu.Unlock()
-	if engine, ok := session.(*core.SessionEngine); ok {
-		return engine.ExpandSkillSubmission(text)
-	}
-	return text
 }
 
 // RunCompaction implements SessionEngine for manual compact requests.
