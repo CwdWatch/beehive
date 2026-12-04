@@ -9,7 +9,7 @@ import (
 
 func TestReadWorkerStderrTailDropsPartialLeadingLine(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "worker.log")
-	contents := strings.Repeat("old-line\n", 600)
+	contents := strings.Repeat("x", 5000) + "\n"
 	if err := os.WriteFile(path, []byte(contents+"last-line\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
