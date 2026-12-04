@@ -340,3 +340,5 @@ func (r InternalExecuteResult) ResultValue() ExecuteResult { return r.result }
 func (r InternalExecuteResult) DoneFields() json.RawMessage {
 	return append(json.RawMessage(nil), r.doneFields...)
 }
+
+const MAX_HANDLED_HOST_REQUEST_IDS = 256
