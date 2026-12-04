@@ -31,3 +31,17 @@ func TestGoogleThinkingBudgetDefaultsAndOverrides(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestGoogleThinkingSignatureValidation(t *testing.T) {
+	valid := "a+b/=="
+	if !isValidGoogleThoughtSignature(&valid) {
+		t.Fatal("allowed base64 alphabet rejected")
+	}
+	bad := "a-bc"
+	if isValidGoogleThoughtSignature(&bad) {
+		t.Fatal("invalid alphabet accepted")
+	}
+	if IsGoogleThinkingPart([]byte(`{"thought":true,"thoughtSignature":"x"}`)) != true {
+		t.Fatal("thought marker ignored")
+	}
+}
