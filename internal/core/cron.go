@@ -242,3 +242,31 @@ func nextCronRun(expression string, after uint64) (uint64, error) {
 	}
 	return 0, fmt.Errorf("Cron schedule has no next run")
 }
+
+func NextRunAtForSchedule(schedule AgentCronSchedule, after uint64) (*uint64, error) {
+	switch schedule.Kind {
+	case ScheduleKindOnce:
+		return nil, nil
+	case ScheduleKindInterval:
+		if schedule.IntervalMs == nil || *schedule.IntervalMs == 0 {
+			return nil, fmt.Errorf("Invalid interval schedule: %s", schedule.Expression)
+		}
+		v := after + *schedule.IntervalMs
+		return &v, nil
+	case ScheduleKindCron:
+		v, e := nextCronRun(schedule.Expression, after)
+		if e != nil {
+			return nil, e
+		}
+		return &v, nil
+	default:
+		return nil, fmt.Errorf("Invalid schedule kind")
+	}
+}
+func IsDueJob(job AgentCronJob, now uint64) bool {
+	if job.Status != JobStatusActive || job.NextRunAt == nil {
+		return false
+	}
+	t, e := time.Parse(time.RFC3339Nano, *job.NextRunAt)
+	return e == nil && uint64(t.UnixMilli()) <= now
+}
