@@ -40,6 +40,11 @@ func transcriptPage(payload json.RawMessage) *TranscriptPage {
 	return &page
 }
 
+// ReadsHistory reports whether the requested page can reach an unloaded history prefix.
+func (page TranscriptPage) ReadsHistory() bool {
+	return page.From != "end" || page.Before != nil
+}
+
 // workflowContextCompaction returns the durable compaction record for a workflow rewrite.
 func workflowContextCompaction(summary, name string) json.RawMessage {
 	value := struct {
