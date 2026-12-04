@@ -198,3 +198,14 @@ func ScheduleSessionWebsocketExpiry(sessionID string) {
 		delete(codexSessionState.Connections, sessionID)
 	}()
 }
+
+func ClearFailedFallback(sessionID string) {
+	codexSessionState.mu.Lock()
+	defer codexSessionState.mu.Unlock()
+	delete(codexSessionState.Fallback, sessionID)
+	if stats, ok := codexSessionState.Stats[sessionID]; ok {
+		v := false
+		stats.WebSocketFallbackActive = &v
+		codexSessionState.Stats[sessionID] = stats
+	}
+}
