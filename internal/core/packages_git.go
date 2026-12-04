@@ -7,8 +7,6 @@ import (
 	"time"
 )
 
-const ConfigDirName = ".beehive"
-
 func GitInstallPath(source GitSource, scope SourceScope, cwd, agentDir string) string {
 	switch scope {
 	case TemporaryScope:
