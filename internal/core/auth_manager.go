@@ -139,7 +139,22 @@ func (s *AuthStorage) Has(provider string) bool {
 	defer s.mu.Unlock()
 	return s.data.Get(provider) != nil
 }
-func (s *AuthStorage) GetAll() AuthStorageData               { s.mu.Lock(); defer s.mu.Unlock(); return s.data }
+func (s *AuthStorage) GetAll() AuthStorageData {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return cloneAuthStorageData(s.data)
+}
+func cloneAuthStorageData(data AuthStorageData) AuthStorageData {
+	b, err := json.Marshal(data)
+	if err != nil {
+		return AuthStorageData{}
+	}
+	var clone AuthStorageData
+	if json.Unmarshal(b, &clone) != nil {
+		return AuthStorageData{}
+	}
+	return clone
+}
 func (s *AuthStorage) Set(provider string, c AuthCredential) { s.persist(provider, &c) }
 func (s *AuthStorage) Remove(provider string)                { s.persist(provider, nil) }
 func (s *AuthStorage) Logout(provider string)                { s.Remove(provider) }
@@ -190,7 +205,7 @@ func (s *AuthStorage) reloadLocked() {
 
 func (s *AuthStorage) RefreshOAuth(provider string) error {
 	s.mu.Lock()
-	data := s.data
+	data := cloneAuthStorageData(s.data)
 	oauth := s.oauth
 	s.mu.Unlock()
 	credential, err := oauth.Refresh(provider, data)
