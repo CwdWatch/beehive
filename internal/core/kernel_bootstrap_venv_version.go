@@ -1,0 +1,88 @@
+package core
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"reflect"
+)
+
+const BootstrapSchema uint64 = 10
+const StateSnapshotRequirement = "dill"
+const bootstrapVersionFile = ".bootstrap-version"
+
+type BootstrapPythonSkill struct {
+	ImportName    string `json:"import_name"`
+	PackagePath   string `json:"package_path"`
+	PyprojectPath string `json:"pyproject_path"`
+	PyprojectHash string `json:"pyproject_hash"`
+}
+type BootstrapVersion struct {
+	Schema       uint64                 `json:"schema"`
+	Runtime      *string                `json:"runtime,omitempty"`
+	Snapshot     *string                `json:"snapshot,omitempty"`
+	ExtraUVArgs  []string               `json:"extra_uv_args,omitempty"`
+	PythonSkills []BootstrapPythonSkill `json:"python_skills,omitempty"`
+}
+
+func ReadBootstrapVersion(venv string) *BootstrapVersion {
+	b, e := os.ReadFile(filepath.Join(venv, bootstrapVersionFile))
+	if e != nil {
+		return nil
+	}
+	var v BootstrapVersion
+	if json.Unmarshal(b, &v) != nil || v.Schema == 0 {
+		return nil
+	}
+	return &v
+}
+func bootstrapSkillKey(s BootstrapPythonSkill) string { return s.ImportName + "\x00" + s.PackagePath }
+func RecordedSkillsCover(recorded, current []BootstrapPythonSkill) bool {
+	if len(current) == 0 {
+		return true
+	}
+	for _, s := range current {
+		found := false
+		for _, r := range recorded {
+			if bootstrapSkillKey(s) == bootstrapSkillKey(r) && s.PyprojectPath == r.PyprojectPath && s.PyprojectHash == r.PyprojectHash {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return false
+		}
+	}
+	return true
+}
+func BootstrapBaseVersionCurrent(v *BootstrapVersion, runtimeIdentity string) bool {
+	if v == nil || v.Schema != BootstrapSchema || v.Runtime == nil || *v.Runtime != runtimeIdentity || v.Snapshot == nil || *v.Snapshot != StateSnapshotRequirement {
+		return false
+	}
+	return reflect.DeepEqual(v.ExtraUVArgs, DefaultRLMExtraUVArgs())
+}
+func BootstrapVersionCurrent(v *BootstrapVersion, runtimeIdentity string, skills []BootstrapPythonSkill) bool {
+	return BootstrapBaseVersionCurrent(v, runtimeIdentity) && RecordedSkillsCover(v.PythonSkills, skills)
+}
+func WriteBootstrapVersion(venv, runtimeIdentity string, skills []BootstrapPythonSkill) error {
+	snap := "dill"
+	runtime := runtimeIdentity
+	v := BootstrapVersion{Schema: BootstrapSchema, Runtime: &runtime, Snapshot: &snap, ExtraUVArgs: DefaultRLMExtraUVArgs(), PythonSkills: skills}
+	b, e := json.Marshal(v)
+	if e != nil {
+		return e
+	}
+	return os.WriteFile(filepath.Join(venv, bootstrapVersionFile), append(b, '\n'), 0600)
+}
+func ReadBootstrapVersionRaw(venv string) (*BootstrapVersion, string) {
+	b, e := os.ReadFile(filepath.Join(venv, bootstrapVersionFile))
+	if e != nil {
+		return nil, ""
+	}
+	raw := string(b)
+	var v BootstrapVersion
+	if json.Unmarshal(b, &v) != nil || v.Schema == 0 {
+		return nil, raw
+	}
+	return &v, raw
+}
