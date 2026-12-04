@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 
 	"github.com/csmoke66/beehive/internal/core"
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 const (
@@ -48,6 +49,8 @@ type AgentSessionEngine struct {
 	autonomousDriverMu      sync.RWMutex
 	autonomousDriver        core.AutonomousDriver
 	autonomousDriverDefault atomic.Bool
+	modelResolver           func() (types.Model, error)
+	coreSessionBuilder      func(context.Context, types.Model) (any, error)
 }
 
 // NewAgentSessionEngine returns an engine ready for its first lazy build.

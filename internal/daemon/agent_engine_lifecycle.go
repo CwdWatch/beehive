@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -101,4 +102,45 @@ func (e *AgentSessionEngine) SetLiveQueueModes(steering, followUp *string) {
 		f = *followUp
 	}
 	e.SetQueueModes(s, f)
+}
+
+// CoreSessionSkillExpander exposes the behavior required by skill submissions.
+type CoreSessionSkillExpander interface{ ExpandSkillSubmission(string) string }
+
+// SetCoreSessionFactory wires model resolution and lazy core-session construction.
+func (e *AgentSessionEngine) SetCoreSessionFactory(resolve func() (types.Model, error), build func(context.Context, types.Model) (any, error)) {
+	e.buildMu.Lock()
+	e.modelResolver = resolve
+	e.coreSessionBuilder = build
+	e.buildMu.Unlock()
+}
+
+// ExpandSkillSubmission resolves and lazily builds the session before expansion.
+// If model resolution or session construction fails, the original text passes through.
+func (e *AgentSessionEngine) ExpandSkillSubmission(ctx context.Context, text string) string {
+	name, args, ok := types.ParseSlashCommand(text)
+	bare := ok && strings.HasPrefix(name, "skill:") && strings.TrimSpace(args) == ""
+	e.buildMu.Lock()
+	resolve, build := e.modelResolver, e.coreSessionBuilder
+	e.buildMu.Unlock()
+	if resolve == nil || build == nil {
+		return text
+	}
+	model, err := resolve()
+	if err != nil {
+		return text
+	}
+	session, err := e.Session(ctx, func(ctx context.Context) (any, error) { return build(ctx, model) })
+	if err != nil {
+		return text
+	}
+	expander, ok := session.(CoreSessionSkillExpander)
+	if !ok {
+		return text
+	}
+	expanded := expander.ExpandSkillSubmission(text)
+	if bare && types.ParseSkillBlock(expanded) != nil {
+		return expanded + "\n\n" + BareSkillInvocationInstruction
+	}
+	return expanded
 }
