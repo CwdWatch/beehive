@@ -59,8 +59,8 @@ func RouteTimeout() uint64 {
 }
 
 // ClientRouteTimeout gives turn-long operations the worker-request budget.
-func ClientRouteTimeout(commandType string) uint64 {
-	switch commandType {
+func ClientRouteTimeout(command DaemonCommand) uint64 {
+	switch command.Type {
 	case "prompt_and_wait", "wait_for_idle", "wait_for_headless_completion", "compact", "navigate_tree":
 		return WorkerRequestTimeoutMS
 	default:
@@ -360,8 +360,12 @@ func (s *Supervisor) tombstoneSavedRLMChild(ctx context.Context, selector string
 		if !ok {
 			return fmt.Errorf("stopped RLM subagent %q is not in the spawn ledger", selector)
 		}
-		if s.deletedChildWorkerRunning(ctx, sessionFile) {
-			return fmt.Errorf("deleted RLM subagent %q worker is still running; delete refused until it exits", selector)
+		canonical := CanonicalSessionPath(sessionFile)
+		for _, descriptor := range LoadDescriptors(s.descriptorDir, s.options.SocketPath) {
+			sameSession := descriptor.SessionFile != "" && CanonicalSessionPath(descriptor.SessionFile) == canonical
+			if sameSession && !WorkerProcessGone(ctx, descriptor.PID, descriptor.ProcessStartID) {
+				return fmt.Errorf("deleted RLM subagent %q: worker %s (pid %d) is still running; delete refused until it exits", selector, descriptor.WorkerID, descriptor.PID)
+			}
 		}
 	}
 	live := s.liveSessionFiles(ctx)
@@ -374,7 +378,14 @@ func (s *Supervisor) tombstoneSavedRLMChild(ctx context.Context, selector string
 	s.captureDeletedChildUsage(ctx, sessionFile, resolvedID, "rlm_delete")
 	RemoveSessionArtifacts(sessionFile)
 	changed := s.refreshDeletedDescendantUsage(ctx)
-	removed := s.roster.DeleteBySessionFile(CanonicalSessionPath(sessionFile))
+	canonical := CanonicalSessionPath(sessionFile)
+	var removed []string
+	s.rosterMu.Lock()
+	if row := s.roster.BySessionFile(canonical); row != nil {
+		removed = append(removed, row.AgentID)
+		s.roster.Delete(row.AgentID)
+	}
+	s.rosterMu.Unlock()
 	s.pushRosterUpdate(changed, removed)
 	return nil
 }
