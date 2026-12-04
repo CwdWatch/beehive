@@ -8,9 +8,7 @@ import (
 )
 
 func SearchBody(model, query string, numResults uint64) map[string]any {
-	_ = model
-	_ = numResults
-	return map[string]any{"store": false, "input": []any{map[string]any{"type": "message", "role": "user", "content": []any{map[string]any{"type": "input_text", "text": query}}}}, "tools": []any{map[string]any{"type": "web_search", "external_web_access": true}}, "tool_choice": "required", "parallel_tool_calls": false, "include": []string{"web_search_call.action.sources"}}
+	return map[string]any{"model": model, "store": false, "input": []any{map[string]any{"type": "message", "role": "user", "content": []any{map[string]any{"type": "input_text", "text": query}}}}, "tools": []any{map[string]any{"type": "web_search", "external_web_access": true}}, "tool_choice": "required", "parallel_tool_calls": false, "include": []string{"web_search_call.action.sources"}}
 }
 func RenderCodexSearch(items []any, numResults uint64) (string, error) {
 	isObj := func(x any) map[string]any { m, _ := x.(map[string]any); return m }
@@ -110,3 +108,41 @@ func RenderCodexSearch(items []any, numResults uint64) (string, error) {
 func MarshalSearchBody(model, query string, numResults uint64) ([]byte, error) {
 	return json.Marshal(SearchBody(model, query, numResults))
 }
+
+type CodexSearchResponse struct{ DoneItems []any }
+
+func (s *CodexSearchResponse) HandleSearchEvent(data string, numResults uint64) (*string, error) {
+	data = strings.TrimSpace(data)
+	if data == "" || data == "[DONE]" {
+		return nil, nil
+	}
+	var event map[string]any
+	if err := json.Unmarshal([]byte(data), &event); err != nil {
+		return nil, fmt.Errorf("ChatGPT web search returned an invalid stream event")
+	}
+	typ, _ := event["type"].(string)
+	switch typ {
+	case "response.output_item.done":
+		if item, ok := event["item"]; ok {
+			s.DoneItems = append(s.DoneItems, item)
+		}
+	case "response.completed", "response.done":
+		response, _ := event["response"].(map[string]any)
+		if status, ok := response["status"].(string); ok && status != "completed" {
+			return nil, fmt.Errorf("ChatGPT web search did not complete")
+		}
+		items := anyArray(response["output"])
+		if len(items) == 0 {
+			items = s.DoneItems
+		}
+		rendered, err := RenderCodexSearch(items, numResults)
+		if err != nil {
+			return nil, err
+		}
+		return &rendered, nil
+	case "error", "response.failed", "response.incomplete", "response.cancelled":
+		return nil, fmt.Errorf("ChatGPT web search did not complete")
+	}
+	return nil, nil
+}
+func anyArray(v any) []any { a, _ := v.([]any); return a }
