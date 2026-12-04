@@ -78,3 +78,42 @@ func (e *AgentEngineSessionImpl) SetQueueModes(steering, followUp string) {
 }
 
 var _ SessionEngine = (*AgentEngineSessionImpl)(nil)
+
+// BindSessionOperations installs the core session's turn and side-runner functions.
+func (e *AgentSessionEngine) BindSessionOperations(prompt func(context.Context, PromptRequest, func(EngineEvent) bool) error, compact func(context.Context, CompactionRequest) (CompactionOutcome, error), side func(context.Context, SideQuestionRequest, func(string) bool) (string, error), abort context.CancelFunc) {
+	if e.operations == nil {
+		e.operations = &AgentEngineSessionImpl{}
+	}
+	e.operations.Bind(prompt, compact, side, abort)
+}
+
+// RunPrompt implements SessionEngine by forwarding to the bound core session.
+func (e *AgentSessionEngine) RunPrompt(ctx context.Context, request PromptRequest, emit func(EngineEvent) bool) error {
+	return e.operations.RunPrompt(ctx, request, emit)
+}
+
+// RunCompaction implements SessionEngine for manual compact requests.
+func (e *AgentSessionEngine) RunCompaction(ctx context.Context, request CompactionRequest) (CompactionOutcome, error) {
+	return e.operations.RunCompaction(ctx, request)
+}
+
+// RunSideQuestion implements SessionEngine for detached question turns.
+func (e *AgentSessionEngine) RunSideQuestion(ctx context.Context, request SideQuestionRequest, emit func(string) bool) (string, error) {
+	return e.operations.RunSideQuestion(ctx, request, emit)
+}
+
+// AbortInFlightTurn implements SessionEngine cancellation.
+func (e *AgentSessionEngine) AbortInFlightTurn() {
+	if e.operations != nil {
+		e.operations.AbortInFlightTurn()
+	}
+}
+
+// SetQueueModes implements SessionEngine's live queue-policy update.
+func (e *AgentSessionEngine) SetQueueModes(steering, followUp string) {
+	if e.operations != nil {
+		e.operations.SetQueueModes(steering, followUp)
+	}
+}
+
+var _ SessionEngine = (*AgentSessionEngine)(nil)

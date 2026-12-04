@@ -29,21 +29,22 @@ type PromptContextBoundary struct {
 // AgentSessionEngine coordinates lazy session construction and turn seats.
 // Session construction is single-flight; callers share its result.
 type AgentSessionEngine struct {
-	buildMu   sync.Mutex
-	session   any
-	buildErr  error
-	built     chan struct{}
-	seats     atomic.Uint64
-	closed    atomic.Bool
-	quotaMu   sync.Mutex
-	quota     *QuotaParkState
-	stateMu   sync.Mutex
-	coreState CoreSessionState
+	buildMu    sync.Mutex
+	session    any
+	buildErr   error
+	built      chan struct{}
+	seats      atomic.Uint64
+	closed     atomic.Bool
+	quotaMu    sync.Mutex
+	quota      *QuotaParkState
+	stateMu    sync.Mutex
+	coreState  CoreSessionState
+	operations *AgentEngineSessionImpl
 }
 
 // NewAgentSessionEngine returns an engine ready for its first lazy build.
 func NewAgentSessionEngine() *AgentSessionEngine {
-	return &AgentSessionEngine{}
+	return &AgentSessionEngine{operations: &AgentEngineSessionImpl{}}
 }
 
 // Session returns the initialized session, invoking build at most once.
