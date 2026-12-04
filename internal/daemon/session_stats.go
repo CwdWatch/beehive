@@ -55,7 +55,7 @@ func SessionStats(store *SessionFile, contextWindow *uint64) map[string]any {
 		}
 	}
 	counts["totalMessages"] = countedMessages
-	_, spend := ComputeOwnAndTotalUsage(branch, store.Entries)
+	_, spend := ComputeOwnAndTotalUsage(runtimeEntries(branch), runtimeEntries(store.Entries))
 	result := map[string]any{"sessionFile": store.Path, "sessionId": store.Header.ID, "userMessages": counts["userMessages"], "assistantMessages": counts["assistantMessages"], "toolCalls": counts["toolCalls"], "toolResults": counts["toolResults"], "totalMessages": counts["totalMessages"], "tokens": map[string]uint64{"input": spend.Input, "output": spend.Output, "cacheRead": spend.CacheRead, "cacheWrite": spend.CacheWrite, "total": spend.Input + spend.Output + spend.CacheRead + spend.CacheWrite}, "cost": spend.Cost.Total}
 	if contextWindow != nil && *contextWindow > 0 {
 		// After compaction, an estimate is unavailable until a valid assistant usage anchors it.
