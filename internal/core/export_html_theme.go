@@ -3,6 +3,7 @@ package core
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"sort"
 	"strings"
 )
@@ -14,6 +15,9 @@ type resolvedThemeColor struct {
 }
 
 func ansi256ThemeColor(i uint64) string {
+	if i >= 257 {
+		return "#ffffff"
+	}
 	if i < 16 {
 		return ansiColors[i]
 	}
@@ -36,7 +40,7 @@ func ansi256ThemeColor(i uint64) string {
 func resolveThemeValue(v any, vars map[string]any, seen map[string]bool) (string, error) {
 	switch x := v.(type) {
 	case float64:
-		if x < 0 || x != float64(uint64(x)) {
+		if x < 0 || x >= math.Exp2(64) || x != math.Trunc(x) {
 			return "", fmt.Errorf("Invalid color value: %v", x)
 		}
 		return ansi256ThemeColor(uint64(x)), nil
