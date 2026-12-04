@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
 	"path/filepath"
 )
@@ -164,4 +165,73 @@ func (s *Supervisor) PushSeededRows(rows []AgentRosterEntry) {
 	}
 	s.rosterMu.Unlock()
 	s.PushRosterUpdateUnguarded(current, nil)
+}
+
+// SeedRosterLedger seeds all live ledger descendants of current resident roots. It writes
+// edge-only entries first, then starts serial transcript hydration outside the roster lock.
+func (s *Supervisor) SeedRosterLedger(ctx context.Context) {
+	roots := s.RosterSeedRoots(ctx)
+	if len(roots) == 0 {
+		return
+	}
+	ledger, err := s.rlmSpawnLedgerFor(ctx)
+	if err != nil {
+		return
+	}
+	all, _, err := ledger.Read()
+	if err != nil {
+		s.logLine("Could not seed the agent roster from the spawn ledger: " + err.Error())
+		return
+	}
+	parentByChild := make(map[string]string, len(all))
+	for _, edge := range all {
+		parentByChild[filepath.Clean(edge.Child)] = filepath.Clean(edge.Parent)
+	}
+	roots = s.RosterSeedRoots(ctx)
+	changed := make([]AgentRosterEntry, 0)
+	retry := make([]AgentRosterEntry, 0)
+	for _, edge := range all {
+		if edge.Deleted || !FamilyDescendsFrom(parentByChild, filepath.Clean(edge.Parent), roots) {
+			continue
+		}
+		agentID, summary, file := SeededRosterSummary(RlmLedgerEdge{ChildID: edge.ChildID, Parent: edge.Parent, Child: edge.Child, Depth: edge.Depth, Name: edge.Name})
+		s.rosterMu.Lock()
+		existing := s.roster.Get(agentID)
+		if existing == nil {
+			existing = s.roster.GetBySessionFile(file)
+		}
+		if existing != nil {
+			if existing.SeededCwd != nil && *existing.SeededCwd {
+				retry = append(retry, *existing)
+			}
+			s.rosterMu.Unlock()
+			continue
+		}
+		row := s.roster.WriteSeeded(summary, true)
+		s.rosterMu.Unlock()
+		changed = append(changed, row)
+	}
+	s.PushSeededRows(changed)
+	if len(retry) > 0 {
+		s.SpawnSeededHydration(ctx, retry)
+	}
+}
+
+// SpawnRosterBootSeed runs the one boot ledger seed after worker adoption has settled.
+func (s *Supervisor) SpawnRosterBootSeed(ctx context.Context) {
+	s.pendingRegistrationSeedsMu.Lock()
+	s.pendingRegistrationSeeds = append(s.pendingRegistrationSeeds, s.spawnTracked(func() { s.SeedRosterLedger(ctx) }))
+	s.pendingRegistrationSeedsMu.Unlock()
+}
+
+// SpawnRosterRegistrationSeed starts the family-only seed for one newly registered root.
+func (s *Supervisor) SpawnRosterRegistrationSeed(ctx context.Context, root string) {
+	s.pendingRegistrationSeedsMu.Lock()
+	s.pendingRegistrationSeeds = append(s.pendingRegistrationSeeds, s.spawnTracked(func() {
+		rows := s.SeedRosterFamilyEdges(ctx, root)
+		if len(rows) > 0 {
+			s.SpawnSeededHydration(ctx, rows)
+		}
+	}))
+	s.pendingRegistrationSeedsMu.Unlock()
 }
