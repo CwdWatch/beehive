@@ -365,7 +365,17 @@ func codexUsageFromMap(usage map[string]any) shared.Usage {
 		return 0
 	}
 	u := shared.Usage{Input: get("input_tokens"), Output: get("output_tokens")}
-	u.TotalTokens = u.Input + u.Output
+	if details, ok := usage["input_tokens_details"].(map[string]any); ok {
+		if n, ok := details["cached_tokens"].(float64); ok && n > 0 {
+			u.CacheRead = uint64(n)
+		}
+	}
+	if details, ok := usage["output_tokens_details"].(map[string]any); ok {
+		if n, ok := details["reasoning_tokens"].(float64); ok && n > 0 {
+			u.Output += uint64(n)
+		}
+	}
+	u.TotalTokens = u.Input + u.Output + u.CacheRead + u.CacheWrite
 	return u
 }
 func emitCodexFailure(writer *AssistantMessageEventWriter, model Model, message string) {
