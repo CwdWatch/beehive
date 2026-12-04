@@ -208,6 +208,8 @@ func RespondPersistentShell(commandID, typeName string, run func() (any, error))
 		var response any
 		if err != nil {
 			response = RPCError(commandID, true, typeName, err.Error())
+		} else if data == nil {
+			response = RPCError(commandID, true, typeName, "Unknown persistent shell")
 		} else {
 			response = RPCSuccess(commandID, true, typeName, RPCResponseData{Present: true, Value: data})
 		}
