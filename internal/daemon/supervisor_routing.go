@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -233,34 +232,97 @@ func (s *Supervisor) wakeRosterSession(ctx context.Context, selector string) (Wa
 	rows := s.roster.ByActiveSessionID(selector)
 	files := make([]string, 0, len(rows))
 	for _, row := range rows {
-		if row.SessionFile != "" {
-			files = append(files, row.SessionFile)
+		if file, ok := row.Summary["sessionFile"].(string); ok && file != "" {
+			files = append(files, file)
 		}
 	}
 	sort.Strings(files)
-	files = slices.Compact(files)
-	if len(files) == 0 {
+	uniqueFiles := files[:0]
+	for _, file := range files {
+		if len(uniqueFiles) == 0 || uniqueFiles[len(uniqueFiles)-1] != file {
+			uniqueFiles = append(uniqueFiles, file)
+		}
+	}
+	if len(uniqueFiles) == 0 {
 		return WakeOutcome{}, false
 	}
-	sessionFile := files[0]
-	row := rows[0]
+	sessionFile := uniqueFiles[0]
+	// Use the matching row, not an arbitrary row sharing the selector, for its durable child
+	// identity. The selector is the active ID; the session path is the actual launch key.
+	var summary map[string]any
+	for _, row := range rows {
+		if row.Summary["sessionFile"] == sessionFile {
+			summary = row.Summary
+			break
+		}
+	}
+	if summary == nil {
+		return WakeOutcome{}, false
+	}
+	depth := uint64(0)
+	switch n := summary["rlmDepth"].(type) {
+	case uint64:
+		depth = n
+	case uint32:
+		depth = uint64(n)
+	case int:
+		if n > 0 {
+			depth = uint64(n)
+		}
+	case float64:
+		if n > 0 {
+			depth = uint64(n)
+		}
+	}
 	cwd := "/"
-	if info, ok := ReadSessionInfo(sessionFile); ok {
+	if info, ok := ReadSessionInfo(sessionFile); ok && info.CWD != "" {
 		cwd = info.CWD
 	}
-	create := DaemonCommand{Type: "create", SessionPath: sessionFile, ContinueRecent: false, Config: map[string]any{"cwd": cwd, "rlmDepth": row.Summary["rlmDepth"]}, RuntimeMetadata: revivedRuntimeMetadata(row.Summary)}
+	payload, err := json.Marshal(map[string]any{
+		"id": nil, "sessionPath": sessionFile, "continueRecent": false, "noSession": nil,
+		"name": nil, "config": map[string]any{"cwd": cwd, "rlmDepth": depth},
+		"telemetryDisabled": nil, "runtimeMetadata": revivedRuntimeMetadata(summary),
+		"lifecycle": nil, "env": nil, "launchEnv": nil,
+	})
+	if err != nil {
+		return WakeOutcome{Kind: WakeOutcomeFailed, Message: err.Error()}, true
+	}
+	create := DaemonCommand{Type: "create", Payload: payload}
 	if resident := s.registry.FindBySessionFile(sessionFile); resident != nil {
 		return WakeOutcome{Kind: WakeOutcomeWoken, Resident: resident}, true
 	}
-	resident, err := s.launchWorkerDetached(ctx, create, RosterFamilySeedRegistration)
-	if err == nil {
-		s.refreshRosterEntry(ctx, resident)
-		return WakeOutcome{Kind: WakeOutcomeWoken, Resident: resident}, true
+	// Launch independently of the caller's route deadline. The route bounds only its wait;
+	// the detached launch can still register and be joined by a subsequent request.
+	type launchResult struct {
+		resident *ResidentWorker
+		summary  any
+		err      error
 	}
-	if resident := s.registry.FindBySessionFile(sessionFile); resident != nil {
-		return WakeOutcome{Kind: WakeOutcomeWoken, Resident: resident}, true
+	launched := make(chan launchResult, 1)
+	go func() {
+		resident, createSummary, launchErr := s.launchWorker(context.WithoutCancel(ctx), &create, nil, RosterFamilySeedRegistration)
+		launched <- launchResult{resident: resident, summary: createSummary, err: launchErr}
+	}()
+	timer := time.NewTimer(time.Duration(RouteTimeoutMS) * time.Millisecond)
+	defer timer.Stop()
+	select {
+	case result := <-launched:
+		if result.err == nil {
+			s.refreshRosterEntry(ctx, result.resident)
+			return WakeOutcome{Kind: WakeOutcomeWoken, Resident: result.resident}, true
+		}
+		if resident := s.registry.FindBySessionFile(sessionFile); resident != nil {
+			return WakeOutcome{Kind: WakeOutcomeWoken, Resident: resident}, true
+		}
+		return WakeOutcome{Kind: WakeOutcomeFailed, Message: result.err.Error()}, true
+	case <-timer.C:
+		if resident := s.registry.FindBySessionFile(sessionFile); resident != nil {
+			return WakeOutcome{Kind: WakeOutcomeWoken, Resident: resident}, true
+		}
+		return WakeOutcome{Kind: WakeOutcomeFailed, Message: "the revival launch exceeded the route budget; retry the command"}, true
+	case <-ctx.Done():
+		return WakeOutcome{Kind: WakeOutcomeFailed, Message: ctx.Err().Error()}, true
 	}
-	return WakeOutcome{Kind: WakeOutcomeFailed, Message: err.Error()}, true
 }
 
 // SavedSessionMessages reads and filters a stopped session's messages away from the async
