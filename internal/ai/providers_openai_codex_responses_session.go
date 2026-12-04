@@ -3,6 +3,7 @@ package ai
 import (
 	"encoding/json"
 	"sync"
+	"time"
 )
 
 type WebSocketDebugStats struct {
@@ -19,9 +20,16 @@ type CodexSessionState struct {
 	Stats         map[string]WebSocketDebugStats
 	Fallback      map[string]bool
 	Continuations map[string]map[uint64]json.RawMessage
+	Connections   map[string]*CachedCodexConnection
+}
+type CachedCodexConnection struct {
+	Close        chan struct{}
+	Busy         bool
+	Generation   uint64
+	ConnectionID uint64
 }
 
-var codexSessionState = CodexSessionState{Stats: map[string]WebSocketDebugStats{}, Fallback: map[string]bool{}, Continuations: map[string]map[uint64]json.RawMessage{}}
+var codexSessionState = CodexSessionState{Stats: map[string]WebSocketDebugStats{}, Fallback: map[string]bool{}, Continuations: map[string]map[uint64]json.RawMessage{}, Connections: map[string]*CachedCodexConnection{}}
 
 func IsWebsocketSSEFallbackActive(sessionID *string) bool {
 	if sessionID == nil {
@@ -129,4 +137,64 @@ func SetContinuation(sessionID string, connectionID uint64, value json.RawMessag
 		codexSessionState.Continuations[sessionID] = map[uint64]json.RawMessage{}
 	}
 	codexSessionState.Continuations[sessionID][connectionID] = append(json.RawMessage(nil), value...)
+}
+
+func RegisterCodexConnection(sessionID string, connectionID uint64) *CachedCodexConnection {
+	codexSessionState.mu.Lock()
+	defer codexSessionState.mu.Unlock()
+	entry := &CachedCodexConnection{Close: make(chan struct{}, 1), ConnectionID: connectionID}
+	codexSessionState.Connections[sessionID] = entry
+	return entry
+}
+func SetCodexConnectionBusy(sessionID string, busy bool) {
+	codexSessionState.mu.Lock()
+	defer codexSessionState.mu.Unlock()
+	if entry := codexSessionState.Connections[sessionID]; entry != nil {
+		entry.Busy = busy
+	}
+}
+func CloseWebsocketSessions(sessionID *string) {
+	codexSessionState.mu.Lock()
+	defer codexSessionState.mu.Unlock()
+	closeEntry := func(key string) {
+		if entry := codexSessionState.Connections[key]; entry != nil {
+			select {
+			case entry.Close <- struct{}{}:
+			default:
+			}
+			delete(codexSessionState.Connections, key)
+		}
+	}
+	if sessionID != nil {
+		closeEntry(*sessionID)
+		return
+	}
+	for key := range codexSessionState.Connections {
+		closeEntry(key)
+	}
+}
+func ScheduleSessionWebsocketExpiry(sessionID string) {
+	codexSessionState.mu.Lock()
+	entry := codexSessionState.Connections[sessionID]
+	if entry == nil {
+		codexSessionState.mu.Unlock()
+		return
+	}
+	entry.Generation++
+	generation := entry.Generation
+	codexSessionState.mu.Unlock()
+	go func() {
+		time.Sleep(time.Duration(SessionWebsocketCacheTTLMS) * time.Millisecond)
+		codexSessionState.mu.Lock()
+		defer codexSessionState.mu.Unlock()
+		entry := codexSessionState.Connections[sessionID]
+		if entry == nil || entry.Generation != generation || entry.Busy {
+			return
+		}
+		select {
+		case entry.Close <- struct{}{}:
+		default:
+		}
+		delete(codexSessionState.Connections, sessionID)
+	}()
 }
