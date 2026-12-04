@@ -334,8 +334,8 @@ func (d *GoalDriver) Complete(session *SessionManager) error {
 	next.LastError = nil
 	return d.SetState(session, next)
 }
-func (d *GoalDriver) FinishForTerminalMessage(session *SessionManager, stopReason types.StopReason, errorMessage *string) error {
-	if stopReason != types.StopReasonError {
+func (d *GoalDriver) FinishForTerminalMessage(session *SessionManager, stopReason agent.StopReason, errorMessage *string) error {
+	if stopReason != agent.StopReasonError {
 		return nil
 	}
 	return d.RecordFailedTurn(session, errorMessage, nil)
@@ -439,3 +439,10 @@ func (d *GoalDriver) TakeBackoffWakeAt() *uint64 {
 	return &v
 }
 func (d *GoalDriver) NoProgressStreak() uint32 { return d.noProgressStreak }
+
+func (d *GoalDriver) setState(session *SessionManager, next types.GoalState) error {
+	return d.SetState(session, next)
+}
+func (d *GoalDriver) recordFailedTurn(session *SessionManager, errorMessage, providerFailureKind *string) error {
+	return d.RecordFailedTurn(session, errorMessage, providerFailureKind)
+}
