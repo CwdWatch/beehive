@@ -1,10 +1,18 @@
 package ai
 
 import (
+	"bufio"
+	"context"
+	"encoding/json"
 	"fmt"
+	"io"
+	"net/http"
 	"net/url"
 	"os"
 	"strings"
+	"time"
+
+	shared "github.com/csmoke66/beehive/internal/types"
 )
 
 const APIAzureOpenAIResponses = "azure-openai-responses"
@@ -94,4 +102,226 @@ func BuildAzureResponsesParams(deployment string, input []any, options map[strin
 		}
 	}
 	return params
+}
+
+// AzureOpenAIResponsesOptions carries provider-specific deployment and Responses settings.
+type AzureOpenAIResponsesOptions struct {
+	Base                                                                  StreamOptions
+	ReasoningEffort                                                       *ModelThinkingLevel
+	ReasoningSummary                                                      *ReasoningSummary
+	AzureAPIVersion, AzureResourceName, AzureBaseURL, AzureDeploymentName *string
+}
+
+func AzureOpenAIResponsesOptionsFromBase(base StreamOptions) AzureOpenAIResponsesOptions {
+	return AzureOpenAIResponsesOptions{Base: base}
+}
+
+type AzureOpenAIResponsesProvider struct{}
+
+func (AzureOpenAIResponsesProvider) API() string { return APIAzureOpenAIResponses }
+func (p AzureOpenAIResponsesProvider) Stream(model Model, input Context, options *StreamOptions) *AssistantMessageEventStream {
+	return p.stream(model, input, options, nil)
+}
+func (p AzureOpenAIResponsesProvider) StreamSimple(model Model, input Context, options *SimpleStreamOptions) *AssistantMessageEventStream {
+	if options == nil {
+		return p.stream(model, input, nil, nil)
+	}
+	return p.stream(model, input, &options.Base, options.Reasoning)
+}
+func (p AzureOpenAIResponsesProvider) stream(model Model, input Context, options *StreamOptions, reasoning *ModelThinkingLevel) *AssistantMessageEventStream {
+	writer, reader := CreateAssistantMessageEventStream()
+	opts := StreamOptions{}
+	if options != nil {
+		opts = *options
+	}
+	go runAzureResponses(model, input, opts, reasoning, writer)
+	return reader
+}
+func runAzureResponses(model Model, input Context, options StreamOptions, reasoning *ModelThinkingLevel, writer *AssistantMessageEventWriter) {
+	ctx := options.Signal
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if options.TimeoutMS != nil {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, time.Duration(*options.TimeoutMS)*time.Millisecond)
+		defer cancel()
+	}
+	apiKey := GetEnvAPIKey(model.Provider)
+	if options.APIKey != nil && *options.APIKey != "" {
+		apiKey = *options.APIKey
+	}
+	if apiKey == "" {
+		emitAzureFailure(writer, model, "No API key for provider: "+model.Provider)
+		return
+	}
+	metadata := map[string]any{}
+	for key, raw := range options.Metadata {
+		var v any
+		if json.Unmarshal(raw, &v) == nil {
+			metadata[key] = v
+		}
+	}
+	readString := func(key string) *string {
+		v, ok := metadata[key].(string)
+		if !ok || v == "" {
+			return nil
+		}
+		return &v
+	}
+	azure := AzureOpenAIResponsesOptions{Base: options, AzureAPIVersion: readString("azureApiVersion"), AzureResourceName: readString("azureResourceName"), AzureBaseURL: readString("azureBaseUrl"), AzureDeploymentName: readString("azureDeploymentName")}
+	effort := reasoning
+	if effort == nil {
+		if v := readString("reasoningEffort"); v != nil {
+			x := ModelThinkingLevel(*v)
+			effort = &x
+		}
+	}
+	deployment := ResolveDeploymentName(model.ID, azure.AzureDeploymentName)
+	url, err := ResolveAzureResponsesURLForModel(model, azure)
+	if err != nil {
+		emitAzureFailure(writer, model, err.Error())
+		return
+	}
+	messages := ConvertResponsesMessages(input, true)
+	params := BuildAzureResponsesParams(deployment, messages, azureParamsOptions(azure, effort))
+	body, err := json.Marshal(params)
+	if err != nil {
+		emitAzureFailure(writer, model, err.Error())
+		return
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, url, strings.NewReader(string(body)))
+	if err != nil {
+		emitAzureFailure(writer, model, err.Error())
+		return
+	}
+	request.Header.Set("Authorization", "Bearer "+apiKey)
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Accept", "text/event-stream")
+	for k, v := range model.Headers {
+		request.Header.Set(k, v)
+	}
+	for k, v := range options.Headers {
+		request.Header.Set(k, v)
+	}
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		emitAzureFailure(writer, model, err.Error())
+		return
+	}
+	defer response.Body.Close()
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		raw, _ := io.ReadAll(io.LimitReader(response.Body, 1<<20))
+		emitAzureFailure(writer, model, fmt.Sprintf("%d %s", response.StatusCode, string(raw)))
+		return
+	}
+	scan := bufio.NewScanner(response.Body)
+	scan.Buffer(make([]byte, 4096), 2*1024*1024)
+	var data strings.Builder
+	message := InitialAssistantMessage(APIAzureOpenAIResponses, model.Provider, model.ID)
+	for scan.Scan() {
+		line := scan.Text()
+		if strings.HasPrefix(line, "data:") {
+			if data.Len() > 0 {
+				data.WriteByte('\n')
+			}
+			data.WriteString(strings.TrimSpace(strings.TrimPrefix(line, "data:")))
+			continue
+		}
+		if line != "" || data.Len() == 0 {
+			continue
+		}
+		raw := data.String()
+		data.Reset()
+		if raw == "[DONE]" {
+			break
+		}
+		var event map[string]any
+		if json.Unmarshal([]byte(raw), &event) != nil {
+			continue
+		}
+		kind, _ := event["type"].(string)
+		if kind == "response.output_text.delta" {
+			delta, _ := event["delta"].(string)
+			if delta != "" {
+				var accumulated strings.Builder
+				if len(message.Content) > 0 && message.Content[0].Text != nil {
+					accumulated.WriteString(message.Content[0].Text.Text)
+				}
+				accumulated.WriteString(delta)
+				message.Content = []shared.AssistantContentBlock{{Type: "text", Text: &shared.TextContent{Text: accumulated.String()}}}
+				emitAzureTextDelta(writer, message, delta)
+			}
+		}
+		if kind == "response.failed" || kind == "error" {
+			emitAzureFailure(writer, model, responsesFailureMessage(event))
+			return
+		}
+		if kind == "response.completed" || kind == "response.done" {
+			if resp, ok := event["response"].(map[string]any); ok {
+				if id, ok := resp["id"].(string); ok {
+					message.ResponseID = &id
+				}
+			}
+			break
+		}
+	}
+	if err := scan.Err(); err != nil {
+		emitAzureFailure(writer, model, err.Error())
+		return
+	}
+	emitAzureDone(writer, message)
+}
+func azureParamsOptions(options AzureOpenAIResponsesOptions, effort *ModelThinkingLevel) map[string]any {
+	out := map[string]any{}
+	if options.Base.SessionID != nil {
+		out["session_id"] = *options.Base.SessionID
+	}
+	if options.Base.CacheRetention != nil {
+		out["cache_retention"] = string(*options.Base.CacheRetention)
+	}
+	if options.Base.MaxTokens != nil {
+		out["max_tokens"] = *options.Base.MaxTokens
+	}
+	if options.Base.Temperature != nil {
+		out["temperature"] = *options.Base.Temperature
+	}
+	if effort != nil {
+		e := string(*effort)
+		if mapped, ok := options.Base.Metadata["thinkingLevelMap"]; ok {
+			var m map[string]string
+			if json.Unmarshal(mapped, &m) == nil && m[e] != "" {
+				e = m[e]
+			}
+		}
+		out["reasoning"] = map[string]any{"effort": e, "summary": "auto"}
+		out["include"] = []string{"reasoning.encrypted_content"}
+	}
+	return out
+}
+func emitAzureFailure(writer *AssistantMessageEventWriter, model Model, message string) {
+	msg := InitialAssistantMessage(APIAzureOpenAIResponses, model.Provider, model.ID)
+	msg.StopReason = shared.StopReasonError
+	msg.ErrorMessage = &message
+	raw, _ := json.Marshal(map[string]any{"type": "error", "reason": "error", "error": msg})
+	writer.Push(shared.AssistantMessageEvent{Type: "error", Raw: raw})
+	writer.End(&msg)
+}
+func emitAzureTextDelta(writer *AssistantMessageEventWriter, message shared.AssistantMessage, delta string) {
+	raw, _ := json.Marshal(map[string]any{"type": "text_delta", "delta": delta, "contentIndex": 0, "partial": message})
+	writer.Push(shared.AssistantMessageEvent{Type: "text_delta", Raw: raw})
+}
+func emitAzureDone(writer *AssistantMessageEventWriter, message shared.AssistantMessage) {
+	raw, _ := json.Marshal(map[string]any{"type": "done", "reason": "stop", "message": message})
+	writer.Push(shared.AssistantMessageEvent{Type: "done", Raw: raw})
+	writer.End(&message)
+}
+func ResolveAzureResponsesURLForModel(model Model, options AzureOpenAIResponsesOptions) (string, error) {
+	return ResolveAzureResponsesURL(model.BaseURL, stringValue(options.AzureBaseURL), stringValue(options.AzureResourceName), stringValue(options.AzureAPIVersion))
+}
+func stringValue(v *string) string {
+	if v == nil {
+		return ""
+	}
+	return *v
 }
