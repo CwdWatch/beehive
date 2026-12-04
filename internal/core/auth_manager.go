@@ -159,7 +159,7 @@ func (s *AuthStorage) persist(provider string, c *AuthCredential) {
 		} else {
 			next.Insert(provider, *c)
 		}
-		b, e := json.Marshal(next)
+		b, e := json.MarshalIndent(next, "", "  ")
 		if e != nil {
 			return nil, e
 		}

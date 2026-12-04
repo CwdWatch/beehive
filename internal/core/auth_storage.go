@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 )
 
 type AuthStorageBackend interface {
@@ -63,6 +64,24 @@ func (b *FileAuthStorageBackend) WithLock(fn func(*string) (*string, error)) err
 	if e := os.MkdirAll(dir, 0700); e != nil {
 		return e
 	}
+	var lock *LockDir
+	var lockErr error
+	for attempt := 0; attempt < 10; attempt++ {
+		lock, lockErr = AcquireLockDir(b.AuthPath, 10*time.Second)
+		if lockErr == nil {
+			break
+		}
+		if !errors.Is(lockErr, os.ErrExist) {
+			return lockErr
+		}
+		if attempt < 9 {
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	if lockErr != nil {
+		return fmt.Errorf("failed to acquire auth storage lock: %w", lockErr)
+	}
+	defer lock.Close()
 	if _, e := os.Stat(b.AuthPath); errors.Is(e, os.ErrNotExist) {
 		f, e := os.OpenFile(b.AuthPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 		if e != nil && !errors.Is(e, os.ErrExist) {
@@ -108,7 +127,19 @@ func (b *FileAuthStorageBackend) WithLock(fn func(*string) (*string, error)) err
 	if e != nil {
 		return e
 	}
-	return os.Rename(name, b.AuthPath)
+	if e = os.Rename(name, b.AuthPath); e != nil {
+		return e
+	}
+	directory, e := os.Open(dir)
+	if e != nil {
+		return e
+	}
+	e = directory.Sync()
+	closeErr := directory.Close()
+	if e != nil {
+		return e
+	}
+	return closeErr
 }
 func ParseStorageData(content *string) (AuthStorageData, error) {
 	out := AuthStorageData{}
