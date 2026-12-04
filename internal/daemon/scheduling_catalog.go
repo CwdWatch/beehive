@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 
 	"github.com/csmoke66/beehive/internal/core"
 )
@@ -200,8 +201,8 @@ func (c SchedulingCatalog) Heartbeats() ([]json.RawMessage, error) {
 // whose policy is independent of transport encoding. Supervisor implementations
 // provide these callbacks using their live registry and durable artifact store.
 type SchedulingCatalogMutations interface {
-	ManagePassiveHeartbeat(activeSessionID, jobID, action string, edit json.RawMessage) (json.RawMessage, bool, error)
-	ManageWorkerHeartbeat(activeSessionID, jobID, action string, edit json.RawMessage) (json.RawMessage, error)
+	ManagePassiveHeartbeat(activeSessionID, jobID, action string, edit *core.HeartbeatEdit) (json.RawMessage, bool, error)
+	ManageWorkerHeartbeat(activeSessionID, jobID, action string, edit *core.HeartbeatEdit) (json.RawMessage, error)
 	CancelWorkerCron(jobID string) (json.RawMessage, bool, error)
 	CancelPassiveCron(jobID string) (json.RawMessage, bool, error)
 	AddScheduledJob(command json.RawMessage) (json.RawMessage, string, bool, error)
@@ -211,11 +212,11 @@ type SchedulingCatalogMutations interface {
 // ManageHeartbeat tries the passive durable store first, then delegates to the
 // resident worker when no passive row was mutated. Edit validation is supplied
 // by the callback because schedule parsing belongs to core's cron module.
-func ManageHeartbeat(ops SchedulingCatalogMutations, activeSessionID, jobID, action string, edit json.RawMessage) (json.RawMessage, error) {
+func ManageHeartbeat(ops SchedulingCatalogMutations, activeSessionID, jobID, action string, edit *core.HeartbeatEdit) (json.RawMessage, error) {
 	if ops == nil {
 		return nil, fmt.Errorf("scheduling mutations are required")
 	}
-	if action == "edit" && len(edit) == 0 {
+	if action == "edit" && edit == nil {
 		return nil, fmt.Errorf("Heartbeat edit payload is required")
 	}
 	row, managed, err := ops.ManagePassiveHeartbeat(activeSessionID, jobID, action, edit)
@@ -268,4 +269,139 @@ func AddScheduledJob(ops SchedulingCatalogMutations, command json.RawMessage, cl
 		return nil, err
 	}
 	return response, nil
+}
+
+// SchedulingCommand is the wire fields consumed by the supervisor scheduling
+// commands. Unknown command fields are ignored, as they are by Rust's rest map.
+type SchedulingCommand struct {
+	ID                  string          `json:"id"`
+	Type                string          `json:"type"`
+	ActiveSessionID     string          `json:"activeSessionId"`
+	JobID               string          `json:"jobId"`
+	Action              string          `json:"action"`
+	IncludeInactive     bool            `json:"includeInactive"`
+	PromoteOwnedSession bool            `json:"promoteOwnedSession"`
+	Edit                json.RawMessage `json:"edit"`
+}
+
+// SchedulingResponse is the standalone response-line wire shape. omitempty
+// matches the daemon protocol's absent data/error fields.
+type SchedulingResponse struct {
+	ID      string          `json:"id,omitempty"`
+	Type    string          `json:"type"`
+	Command string          `json:"command"`
+	Success bool            `json:"success"`
+	Data    json.RawMessage `json:"data,omitempty"`
+	Error   string          `json:"error,omitempty"`
+}
+
+func schedulingSuccess(id, command string, data json.RawMessage) SchedulingResponse {
+	return SchedulingResponse{ID: id, Type: "response", Command: command, Success: true, Data: data}
+}
+func schedulingFailure(id, command string, err error) SchedulingResponse {
+	message := "unknown scheduling error"
+	if err != nil {
+		message = err.Error()
+	}
+	return SchedulingResponse{ID: id, Type: "response", Command: command, Success: false, Error: message}
+}
+
+// ParseHeartbeatEdit ports the TS/Rust payload validation and canonicalizes
+// the delivery mode before handing the durable store an edit.
+func ParseHeartbeatEdit(raw json.RawMessage) (core.HeartbeatEdit, error) {
+	if len(raw) == 0 || string(raw) == "null" {
+		return core.HeartbeatEdit{}, fmt.Errorf("Heartbeat edit payload is required")
+	}
+	var payload map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &payload); err != nil || payload == nil {
+		return core.HeartbeatEdit{}, fmt.Errorf("Heartbeat edit payload is required")
+	}
+	var prompt, schedule, delivery string
+	if json.Unmarshal(payload["prompt"], &prompt) != nil || json.Unmarshal(payload["schedule"], &schedule) != nil || json.Unmarshal(payload["deliveryMode"], &delivery) != nil {
+		return core.HeartbeatEdit{}, fmt.Errorf("Heartbeat edit requires prompt, schedule, and deliveryMode")
+	}
+	var label *string
+	if value, exists := payload["label"]; exists && string(value) != "null" {
+		var s string
+		if json.Unmarshal(value, &s) != nil {
+			return core.HeartbeatEdit{}, fmt.Errorf("Heartbeat edit label must be a string or null")
+		}
+		label = &s
+	}
+	mode, err := core.NormalizeHeartbeatDeliveryMode(&delivery)
+	if err != nil {
+		return core.HeartbeatEdit{}, err
+	}
+	if mode == nil {
+		return core.HeartbeatEdit{}, fmt.Errorf("invalid heartbeat delivery mode")
+	}
+	return core.HeartbeatEdit{Prompt: prompt, ScheduleText: schedule, Label: label, DeliveryMode: *mode}, nil
+}
+
+// SchedulingCatalogPolicy is an optional authorization seam. The supervisor
+// supplies it for mutation commands; read-only catalog commands do not require it.
+type SchedulingCatalogPolicy interface {
+	AuthorizeSchedulingCommand(commandType, clientID string) error
+}
+
+// ExecuteSchedulingCommand maps catalog operations to the daemon's JSON
+// response envelope. Catalog/storage/routing errors become failure responses;
+// they never become successful empty catalogs.
+func ExecuteSchedulingCommand(c SchedulingCatalog, ops SchedulingCatalogMutations, clientID string, raw json.RawMessage) SchedulingResponse {
+	var command SchedulingCommand
+	if err := json.Unmarshal(raw, &command); err != nil {
+		return schedulingFailure("", "", err)
+	}
+	var data json.RawMessage
+	var err error
+	switch command.Type {
+	case "heartbeat_manage", "cron_cancel", "cron_add", "heartbeat_set":
+		if policy, ok := ops.(SchedulingCatalogPolicy); ok {
+			if err = policy.AuthorizeSchedulingCommand(command.Type, clientID); err != nil {
+				return schedulingFailure(command.ID, command.Type, err)
+			}
+		}
+	}
+	switch command.Type {
+	case "cron_list":
+		var jobs []core.AgentCronJob
+		jobs, err = c.CronJobs(command.IncludeInactive)
+		if err == nil {
+			data, err = json.Marshal(struct {
+				Jobs []core.AgentCronJob `json:"jobs"`
+			}{jobs})
+		}
+	case "heartbeats_list":
+		var rows []json.RawMessage
+		rows, err = c.Heartbeats()
+		if err == nil {
+			data, err = json.Marshal(struct {
+				Heartbeats []json.RawMessage `json:"heartbeats"`
+			}{rows})
+		}
+	case "heartbeat_manage":
+		var edit *core.HeartbeatEdit
+		if command.Action == "edit" {
+			var parsed core.HeartbeatEdit
+			parsed, err = ParseHeartbeatEdit(command.Edit)
+			if err == nil {
+				edit = &parsed
+			}
+		} else if command.Action != "pause" && command.Action != "stop" {
+			command.Action = "resume"
+		}
+		if err == nil {
+			data, err = ManageHeartbeat(ops, command.ActiveSessionID, command.JobID, command.Action, edit)
+		}
+	case "cron_cancel":
+		data, err = CancelCron(ops, command.JobID)
+	case "cron_add", "heartbeat_set":
+		data, err = AddScheduledJob(ops, raw, clientID, command.PromoteOwnedSession)
+	default:
+		err = fmt.Errorf("unsupported scheduling command: %s", strings.TrimSpace(command.Type))
+	}
+	if err != nil {
+		return schedulingFailure(command.ID, command.Type, err)
+	}
+	return schedulingSuccess(command.ID, command.Type, data)
 }
