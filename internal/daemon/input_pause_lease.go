@@ -3,6 +3,7 @@ package daemon
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"sync"
 	"sync/atomic"
@@ -217,4 +218,67 @@ func PauseLeaseError(result PauseLeaseReleaseOutcome, pauseID string) string {
 		return ""
 	}
 	return ""
+}
+
+// PauseAcquireResult mirrors the supervisor's worker-route admission outcome.
+type PauseAcquireResult struct {
+	PauseID     string
+	Invalidated bool
+	Reused      bool
+}
+
+// AcquireSessionInputPause resolves and forwards an acquire while fencing detach races.
+func AcquireSessionInputPause(connection *ClientConnectionState, table *SupervisorPauseTable, requested, leaseKey, effectiveClientID string, resolve func(string) (workerID, sessionID string, err error), forward func(workerID, sessionID, rewrittenLease, connectionID string) (string, error)) (PauseAcquireResult, error) {
+	ticket, err := connection.BeginPauseAcquire(requested)
+	if err != nil {
+		return PauseAcquireResult{}, err
+	}
+	worker, active, err := resolve(requested)
+	if err != nil {
+		return PauseAcquireResult{}, err
+	}
+	if connection.IsDetaching(requested) || connection.IsDetaching(active) {
+		return PauseAcquireResult{}, fmt.Errorf("Session is detaching: %s", requested)
+	}
+	for _, entry := range table.Snapshot() {
+		if entry.OwnerConnectionID == ticket.ConnectionID && entry.WorkerID == worker && entry.ActiveSessionID == active && entry.LeaseKey == leaseKey {
+			return PauseAcquireResult{PauseID: entry.PauseID, Reused: true}, nil
+		}
+	}
+	rewritten, _ := json.Marshal([]string{ticket.ConnectionID, effectiveClientID, leaseKey})
+	pauseID, err := forward(worker, active, string(rewritten), ticket.ConnectionID)
+	if err != nil {
+		return PauseAcquireResult{}, err
+	}
+	if pauseID == "" {
+		return PauseAcquireResult{}, fmt.Errorf("Worker returned an invalid session input pause id")
+	}
+	table.Record(pauseID, SupervisorPauseEntry{OwnerConnectionID: ticket.ConnectionID, WorkerID: worker, ActiveSessionID: active, RequestedActiveSessionID: requested, LeaseKey: leaseKey})
+	if connection.PauseAcquireInvalidated(ticket) {
+		return PauseAcquireResult{PauseID: pauseID, Invalidated: true}, fmt.Errorf("Session input pause acquisition was invalidated before completion")
+	}
+	return PauseAcquireResult{PauseID: pauseID}, nil
+}
+
+// ReleaseSessionInputPause applies the unknown/owner/session/released outcome ladder.
+func ReleaseSessionInputPause(connection *ClientConnectionState, table *SupervisorPauseTable, requested, pauseID string, workerLive func(workerID string) bool, forward func(workerID, activeSession, pauseID, connectionID string) error) (PauseLeaseReleaseOutcome, error) {
+	entry, ok := table.Get(pauseID)
+	if !ok {
+		return PauseLeaseUnknown, nil
+	}
+	if entry.OwnerConnectionID != connection.ConnectionID() {
+		return PauseLeaseOwnedByAnotherClient, fmt.Errorf("Session input pause is owned by another client: %s", pauseID)
+	}
+	if requested != entry.ActiveSessionID && requested != entry.RequestedActiveSessionID {
+		return PauseLeaseBelongsToAnotherSession, fmt.Errorf("Session input pause belongs to another session: %s", pauseID)
+	}
+	if workerLive != nil && !workerLive(entry.WorkerID) {
+		table.Remove(pauseID)
+		return PauseLeaseUnknown, nil
+	}
+	if err := forward(entry.WorkerID, entry.ActiveSessionID, pauseID, entry.OwnerConnectionID); err != nil {
+		return PauseLeaseReleased, err
+	}
+	table.Remove(pauseID)
+	return PauseLeaseReleased, nil
 }
