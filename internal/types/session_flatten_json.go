@@ -88,6 +88,8 @@ func (e EntryBase) MarshalJSON() ([]byte, error) {
 	}
 	if e.ID != nil {
 		put("id", e.ID)
+	} else {
+		o.Set("id", json.RawMessage("null"))
 	}
 	if e.ParentID != nil {
 		put("parentId", e.ParentID)
@@ -96,6 +98,8 @@ func (e EntryBase) MarshalJSON() ([]byte, error) {
 	}
 	if e.Timestamp != nil {
 		put("timestamp", e.Timestamp)
+	} else {
+		o.Set("timestamp", json.RawMessage("null"))
 	}
 	for _, k := range e.Rest.Keys {
 		if _, ok := o.Values[k]; !ok {
