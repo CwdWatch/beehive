@@ -22,27 +22,33 @@ pub struct LabelState {
 impl LabelState {
     /// Scan the entries in file order; the last label entry for a target
     /// wins, and a null label clears it.
+    #[must_use]
     pub fn from_entries(entries: &[SessionEntry]) -> Self {
         let mut state = LabelState::default();
         for entry in entries {
-            if entry.type_ == "label" {
-                let target = entry.fields.get("targetId").and_then(Value::as_str);
-                let (Some(target), Some(label)) =
-                    (target, entry.fields.get("label").and_then(Value::as_str))
-                else {
-                    if let Some(target) = target {
-                        state.labels.remove(target);
-                        state.timestamps.remove(target);
-                    }
-                    continue;
-                };
-                state.labels.insert(target.to_string(), label.to_string());
-                state
-                    .timestamps
-                    .insert(target.to_string(), entry.timestamp.clone());
-            }
+            state.record(entry);
         }
         state
+    }
+
+    /// Fold one entry in; call in file order.
+    pub fn record(&mut self, entry: &SessionEntry) {
+        if entry.type_ != "label" {
+            return;
+        }
+        let target = entry.fields.get("targetId").and_then(Value::as_str);
+        let (Some(target), Some(label)) =
+            (target, entry.fields.get("label").and_then(Value::as_str))
+        else {
+            if let Some(target) = target {
+                self.labels.remove(target);
+                self.timestamps.remove(target);
+            }
+            return;
+        };
+        self.labels.insert(target.to_string(), label.to_string());
+        self.timestamps
+            .insert(target.to_string(), entry.timestamp.clone());
     }
 }
 
@@ -66,19 +72,28 @@ pub fn flat_tree(store: &SessionFile) -> Vec<Value> {
     store
         .entries()
         .iter()
-        .map(|entry| {
-            let entry = serde_json::to_value(entry).unwrap_or(Value::Null);
-            let mut node = json!({ "entry": entry });
-            if let Some(id) = entry.get("id").and_then(Value::as_str) {
-                if let Some(label) = labels.labels.get(id) {
-                    node["label"] = json!(label);
-                    node["labelTimestamp"] =
-                        json!(labels.timestamps.get(id).map_or_default(String::as_str));
-                }
-            }
-            node
-        })
+        .map(|entry| labelled_node(serde_json::to_value(entry).unwrap_or(Value::Null), &labels))
         .collect()
+}
+
+/// One flat-tree node: the entry value plus its active label.
+pub(crate) fn labelled_node(entry: Value, labels: &LabelState) -> Value {
+    let label = entry
+        .get("id")
+        .and_then(Value::as_str)
+        .and_then(|id| Some((id, labels.labels.get(id)?)))
+        .map(|(id, label)| {
+            (
+                label.clone(),
+                labels.timestamps.get(id).cloned().unwrap_or_default(),
+            )
+        });
+    let mut node = serde_json::Map::from_iter([("entry".to_string(), entry)]);
+    if let Some((label, timestamp)) = label {
+        node.insert("label".to_string(), json!(label));
+        node.insert("labelTimestamp".to_string(), json!(timestamp));
+    }
+    Value::Object(node)
 }
 
 /// `get_user_messages_for_forking`: user messages with their text, in file order.
@@ -598,5 +613,96 @@ mod tests {
         let entries = file_entries(&store);
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].id().unwrap(), a);
+    }
+
+    /// A windowed store's read-only commands stream the file: each answer equals the one the
+    /// loaded store gives (tree rows reduced to their preview fields).
+    #[test]
+    fn streamed_reads_match_the_loaded_store() {
+        let (dir, mut store) = temp_store();
+        let a = message_entry(&mut store, "user", "first");
+        let b = message_entry(&mut store, "assistant", "answer");
+        store.branch_to(Some(&a)).unwrap();
+        let c = message_entry(&mut store, "user", &"long ".repeat(400));
+        store.append_label_change(&c, Some("keep")).unwrap();
+        let path = store.path.clone();
+
+        assert_eq!(
+            SessionFile::stream_user_messages(&path).unwrap(),
+            user_messages_for_forking(&store)
+        );
+
+        let streamed = SessionFile::stream_flat_tree(&path).unwrap();
+        let loaded = flat_tree(&store);
+        let shape = |nodes: &[Value]| -> Vec<(Value, Value, Value)> {
+            nodes
+                .iter()
+                .map(|node| {
+                    (
+                        node["entry"]["id"].clone(),
+                        node["label"].clone(),
+                        node["entry"]["message"]["role"].clone(),
+                    )
+                })
+                .collect()
+        };
+        assert_eq!(shape(&streamed), shape(&loaded));
+        let long_text = streamed
+            .iter()
+            .find(|node| node["entry"]["id"] == json!(c))
+            .map(|node| {
+                node["entry"]["message"]["content"]
+                    .as_str()
+                    .unwrap()
+                    .chars()
+                    .count()
+            });
+        assert_eq!(long_text, Some(513));
+
+        let out = dir.path().join("export.jsonl");
+        SessionFile::stream_branch_export(
+            &path,
+            store.leaf_id(),
+            &json!({ "type": "session" }),
+            &out,
+        )
+        .unwrap();
+        let rows: Vec<Value> = std::fs::read_to_string(&out)
+            .unwrap()
+            .lines()
+            .skip(1)
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        let exported: Vec<(String, Value)> = rows
+            .iter()
+            .map(|row| {
+                (
+                    row["id"].as_str().unwrap().to_string(),
+                    row["parentId"].clone(),
+                )
+            })
+            .collect();
+        let expected: Vec<(String, Value)> = store
+            .branch()
+            .iter()
+            .enumerate()
+            .map(|(index, entry)| {
+                let parent = if index == 0 {
+                    Value::Null
+                } else {
+                    json!(store.branch()[index - 1].id)
+                };
+                (entry.id.clone(), parent)
+            })
+            .collect();
+        assert_eq!(exported, expected);
+
+        let path_store = store.open_path_to(&b).unwrap().expect("entry on the path");
+        let ids = |s: &SessionFile| s.entries().iter().map(|e| e.id.clone()).collect::<Vec<_>>();
+        assert_eq!(
+            ids(&path_store),
+            vec![a.clone(), b, store.entries()[3].id.clone()]
+        );
+        assert!(store.open_path_to("missing").unwrap().is_none());
     }
 }

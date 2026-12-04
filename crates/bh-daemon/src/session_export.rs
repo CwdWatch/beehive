@@ -11,6 +11,7 @@ use serde_json::{json, Value};
 
 use crate::engine::SessionEngine;
 use crate::protocol::{response_failure, response_success, DaemonResponse};
+use crate::session_store::SessionFile;
 use crate::worker::SessionCore;
 
 /// The `export_*` command set: the engine (system prompt), the session store
@@ -89,18 +90,38 @@ impl ExportCommands {
 
     /// `export_jsonl`: the current branch re-chained linearly into a JSONL
     /// file; the response carries the resolved path (TS `{ path }`).
-    pub(crate) fn export_jsonl(&self, payload: &Value) -> DaemonResponse {
+    pub(crate) async fn export_jsonl(&self, payload: &Value) -> DaemonResponse {
         let output_path = payload
             .get("outputPath")
             .and_then(Value::as_str)
             .map(str::to_string);
-        match self.export_jsonl_impl(output_path.as_deref()) {
+        let written = match self.export_jsonl_impl(output_path.as_deref()) {
+            Ok(JsonlExport::Written(path)) => Ok(path),
+            Ok(JsonlExport::Stream(job)) => {
+                // A windowed store streams the branch from the file, one row at a time.
+                let target = job.target.clone();
+                tokio::task::spawn_blocking(move || {
+                    SessionFile::stream_branch_export(
+                        &job.source,
+                        job.leaf.as_deref(),
+                        &job.header,
+                        &job.target,
+                    )
+                })
+                .await
+                .map_err(anyhow::Error::from)
+                .and_then(|result| result)
+                .map(|()| target.to_string_lossy().into_owned())
+            }
+            Err(error) => Err(error),
+        };
+        match written {
             Ok(path) => response_success(None, "export_jsonl", Some(json!({ "path": path }))),
             Err(error) => response_failure(None, "export_jsonl", &format!("{error:#}"), None),
         }
     }
 
-    fn export_jsonl_impl(&self, output_path: Option<&str>) -> Result<String> {
+    fn export_jsonl_impl(&self, output_path: Option<&str>) -> Result<JsonlExport> {
         let core = self.core.lock().unwrap();
         let store = core
             .store
@@ -138,6 +159,14 @@ impl ExportCommands {
             "timestamp": bh_core::session::manager::format_iso_now(),
             "cwd": core.cwd,
         });
+        if store.window.is_some() {
+            return Ok(JsonlExport::Stream(BranchStream {
+                source: store.path.clone(),
+                leaf: store.leaf_id().map(str::to_string),
+                header,
+                target: file_path,
+            }));
+        }
         let mut lines = vec![serde_json::to_string(&header)?];
         // The branch walks root-to-leaf; parent ids re-chain linearly so
         // the exported file resumes as one straight session.
@@ -156,8 +185,26 @@ impl ExportCommands {
         let body = format!("{}\n", lines.join("\n"));
         std::fs::write(&file_path, body)
             .with_context(|| format!("writing {}", file_path.display()))?;
-        Ok(file_path.to_string_lossy().into_owned())
+        Ok(JsonlExport::Written(
+            file_path.to_string_lossy().into_owned(),
+        ))
     }
+}
+
+/// The result of preparing a JSONL export under the core lock.
+enum JsonlExport {
+    /// The in-memory branch was written; the exported path.
+    Written(String),
+    /// A windowed store's branch is streamed from its file after the lock drops.
+    Stream(BranchStream),
+}
+
+/// A branch export read straight from the session file.
+struct BranchStream {
+    source: PathBuf,
+    leaf: Option<String>,
+    header: Value,
+    target: PathBuf,
 }
 
 /// The export's custom-tool renderer: resolves a tool by name against the
@@ -240,7 +287,7 @@ mod tests {
         let core = Arc::new(Mutex::new(core_with_session(dir.path())));
         let engine: Arc<dyn SessionEngine> = Arc::new(crate::engine::ScriptedEngine::default());
         let exports = ExportCommands::new(engine, core);
-        let response = exports.export_jsonl(&json!({}));
+        let response = exports.export_jsonl(&json!({})).await;
         assert!(response.success, "export failed: {:?}", response.error);
         let path = response
             .data

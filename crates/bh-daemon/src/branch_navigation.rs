@@ -62,7 +62,33 @@ impl TreeNavigation {
 
     /// `get_session_tree`: every entry in file order with its label plus the
     /// current leaf id (TS `getFlatTree` + `getLeafId`).
-    pub(crate) fn get_session_tree(&self) -> DaemonResponse {
+    pub(crate) async fn get_session_tree(&self) -> DaemonResponse {
+        if let Some(path) = self.windowed_path() {
+            let nodes = tokio::task::spawn_blocking(move || SessionFile::stream_flat_tree(&path))
+                .await
+                .map_err(anyhow::Error::from)
+                .and_then(|nodes| nodes);
+            let leaf_id = self
+                .core
+                .lock()
+                .unwrap()
+                .store
+                .as_ref()
+                .and_then(|store| store.leaf_id().map(str::to_string));
+            return match nodes {
+                Ok(nodes) => response_success(
+                    None,
+                    "get_session_tree",
+                    Some(Value::Object(serde_json::Map::from_iter([
+                        ("flatNodes".to_string(), Value::Array(nodes)),
+                        ("leafId".to_string(), json!(leaf_id)),
+                    ]))),
+                ),
+                Err(error) => {
+                    response_failure(None, "get_session_tree", &format!("{error:#}"), None)
+                }
+            };
+        }
         let core = self.core.lock().unwrap();
         match core.store.as_ref() {
             Some(store) => response_success(
@@ -84,7 +110,28 @@ impl TreeNavigation {
 
     /// `get_user_messages_for_forking`: the user messages with text (TS
     /// `getUserMessagesForForking`).
-    pub(crate) fn get_user_messages_for_forking(&self) -> DaemonResponse {
+    pub(crate) async fn get_user_messages_for_forking(&self) -> DaemonResponse {
+        if let Some(path) = self.windowed_path() {
+            return match tokio::task::spawn_blocking(move || {
+                SessionFile::stream_user_messages(&path)
+            })
+            .await
+            .map_err(anyhow::Error::from)
+            .and_then(|messages| messages)
+            {
+                Ok(messages) => response_success(
+                    None,
+                    "get_user_messages_for_forking",
+                    Some(json!({ "messages": messages })),
+                ),
+                Err(error) => response_failure(
+                    None,
+                    "get_user_messages_for_forking",
+                    &format!("{error:#}"),
+                    None,
+                ),
+            };
+        }
         let core = self.core.lock().unwrap();
         match core.store.as_ref() {
             Some(store) => response_success(
@@ -101,6 +148,16 @@ impl TreeNavigation {
                 None,
             ),
         }
+    }
+
+    /// The session file's path when the store is windowed: its history lives on disk and
+    /// read-only commands stream it instead of loading it.
+    fn windowed_path(&self) -> Option<std::path::PathBuf> {
+        let core = self.core.lock().unwrap();
+        core.store
+            .as_ref()
+            .filter(|store| store.window.is_some())
+            .map(|store| store.path.clone())
     }
 
     /// `set_session_entry_label`: persist a label change for an entry (TS
@@ -346,7 +403,7 @@ impl TreeNavigation {
         // A fork interrupts the running turn first, like the TS replacement lease path.
         self.wait_turn_end().await;
 
-        let (target_leaf, selected_text, store, cwd) = {
+        let (source, cwd) = {
             let core = self.core.lock().unwrap();
             let Some(store) = core.store.as_ref() else {
                 return Err(response_failure(
@@ -356,7 +413,42 @@ impl TreeNavigation {
                     None,
                 ));
             };
-            let Some(target) = store.entry(entry_id) else {
+            (store.clone(), core.cwd.clone())
+        };
+        // A windowed store copies only the root-to-entry path (and the labels) from the file
+        // instead of loading the whole history.
+        let store = if source.window.is_some() {
+            let target = entry_id.to_string();
+            match tokio::task::spawn_blocking(move || source.open_path_to(&target)).await {
+                Ok(Ok(Some(path_store))) => path_store,
+                Ok(Ok(None)) => {
+                    return Err(response_failure(
+                        None,
+                        "fork",
+                        "Invalid entry ID for forking",
+                        None,
+                    ))
+                }
+                Ok(Err(error)) => {
+                    return Err(response_failure(None, "fork", &format!("{error:#}"), None))
+                }
+                Err(error) => return Err(response_failure(None, "fork", &error.to_string(), None)),
+            }
+        } else {
+            source
+        };
+        let Some(target) = store.entry(entry_id) else {
+            return Err(response_failure(
+                None,
+                "fork",
+                "Invalid entry ID for forking",
+                None,
+            ));
+        };
+        let (target_leaf, selected_text) = if let Some("at") = position {
+            (Some(entry_id.to_string()), None)
+        } else {
+            let Some(text) = session_tree::user_entry_text(target) else {
                 return Err(response_failure(
                     None,
                     "fork",
@@ -364,20 +456,7 @@ impl TreeNavigation {
                     None,
                 ));
             };
-            let (target_leaf, selected_text) = if let Some("at") = position {
-                (Some(entry_id.to_string()), None)
-            } else {
-                let Some(text) = session_tree::user_entry_text(target) else {
-                    return Err(response_failure(
-                        None,
-                        "fork",
-                        "Invalid entry ID for forking",
-                        None,
-                    ));
-                };
-                (target.parent_id.clone(), Some(text))
-            };
-            (target_leaf, selected_text, store.clone(), core.cwd.clone())
+            (target.parent_id.clone(), Some(text))
         };
 
         let forked = match target_leaf.as_deref() {

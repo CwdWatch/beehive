@@ -20,21 +20,10 @@ impl Worker {
         // Cancellation is deliberately excluded: it must reach the live turn immediately.
         let history_page = command_type == "get_messages"
             && transcript_page(payload).is_some_and(|page| page.reads_history());
-        let read_only_history = history_page
-            || matches!(
-                command_type,
-                "get_session_tree"
-                    | "get_context_tree"
-                    | "get_user_messages_for_forking"
-                    | "export_html"
-                    | "export_jsonl"
-            );
+        let read_only_history =
+            history_page || matches!(command_type, "get_context_tree" | "export_html");
         let mut hydrated = false;
-        if read_only_history
-            || matches!(
-                command_type,
-                "set_session_entry_label" | "navigate_tree" | "fork"
-            )
+        if read_only_history || matches!(command_type, "set_session_entry_label" | "navigate_tree")
         {
             match self.hydrate_history().await {
                 Ok(loaded) => hydrated = loaded && read_only_history,
@@ -169,8 +158,10 @@ impl Worker {
             "set_follow_up_mode" => self.handle_set_queue_mode("set_follow_up_mode", payload),
             "set_auto_retry" => self.handle_set_auto_retry(payload),
             "abort_retry" => self.handle_abort_retry(),
-            "get_session_tree" => self.tree_navigation.get_session_tree(),
-            "get_user_messages_for_forking" => self.tree_navigation.get_user_messages_for_forking(),
+            "get_session_tree" => self.tree_navigation.get_session_tree().await,
+            "get_user_messages_for_forking" => {
+                self.tree_navigation.get_user_messages_for_forking().await
+            }
             "set_session_entry_label" => self.tree_navigation.set_session_entry_label(payload),
             "navigate_tree" => self.handle_navigate_tree(payload).await,
             "fork" => self.handle_fork(payload).await,
@@ -179,7 +170,7 @@ impl Worker {
                 response_success(None, "abort_branch_summary", None)
             }
             "export_html" => self.exports.export_html(payload).await,
-            "export_jsonl" => self.exports.export_jsonl(payload),
+            "export_jsonl" => self.exports.export_jsonl(payload).await,
             "mutate_queued_message" => self.handle_mutate_queued_message(payload),
             "resume_queue" => self.handle_resume_queue(),
             "factory_activity" => self.handle_factory_activity(payload).await,

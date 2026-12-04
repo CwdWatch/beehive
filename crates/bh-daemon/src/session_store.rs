@@ -44,6 +44,7 @@ pub(super) const SESSION_WORK_CLOCK_ENTRY_TYPE: &str = "session_work_clock";
 
 // The read arm lives in session_store::read; the facade re-exports keep the crate paths stable.
 mod read;
+mod stream;
 
 pub use read::{
     is_valid_session_file, parse_session_entries, read_session_header, read_session_header_bounded,

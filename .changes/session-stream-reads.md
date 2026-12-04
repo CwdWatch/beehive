@@ -1,0 +1,1 @@
+- Large sessions no longer load their whole history to show the session tree, list fork points, export the branch, or fork; the worker streams the file instead, and tree rows carry only their preview fields.
