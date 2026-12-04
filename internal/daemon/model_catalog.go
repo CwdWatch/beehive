@@ -12,7 +12,7 @@ type CatalogModel struct {
 }
 
 // CatalogPayload filters the catalog by policy and returns canonical provider/id order.
-func CatalogPayload(models []CatalogModel, available map[string]bool, allowed map[string]bool) json.RawMessage {
+func catalogPayload(models []CatalogModel, available map[string]bool, allowed map[string]bool) json.RawMessage {
 	entries := make([]CatalogModel, 0, len(models))
 	providers := map[string]bool{}
 	for _, m := range models {

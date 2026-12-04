@@ -2,9 +2,9 @@ package daemon
 
 import "sync"
 
-const AdoptionConcurrency = 4
+const adoptionConcurrency = 4
 
-func RunBounded(jobs []func(), limit int) {
+func runBounded(jobs []func(), limit int) {
 	if limit < 1 {
 		limit = 1
 	}
