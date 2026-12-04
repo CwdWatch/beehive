@@ -2,11 +2,9 @@ package agent
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 	"sync"
-	"time"
 )
 
 type QueueMode uint8
@@ -160,6 +158,7 @@ type agentRun struct {
 	controller *AbortController
 	done       chan struct{}
 	model      Model
+	err        error
 }
 type Agent struct {
 	mu                  sync.Mutex
@@ -476,13 +475,13 @@ func (a *Agent) runConfig(skipPoll bool) AgentLoopConfig {
 	_ = skipPoll
 	return cfg
 }
-func (a *Agent) start(ctx context.Context, messages []AgentMessage, skipSteering bool, accepted chan<- struct{}) error {
+func (a *Agent) start(ctx context.Context, messages []AgentMessage, skipSteering bool, accepted chan<- struct{}) (*agentRun, error) {
 	a.admission.Lock()
 	a.mu.Lock()
 	if a.run != nil {
 		a.mu.Unlock()
 		a.admission.Unlock()
-		return BusyContinueError("Agent is already processing.")
+		return nil, BusyContinueError("Agent is already processing.")
 	}
 	model := a.state.Model
 	if a.override != nil {
@@ -514,6 +513,9 @@ func (a *Agent) start(ctx context.Context, messages []AgentMessage, skipSteering
 		a.mu.Unlock()
 		emit := func(e AgentEvent) error { return a.event(e) }
 		_, err := RunAgentLoop(ctx, messages, contextSnapshot, &cfg, emit, ptrSignal(controller.Signal()), a.options.StreamFn)
+		a.mu.Lock()
+		run.err = err
+		a.mu.Unlock()
 		if err != nil {
 			msg := err.Error()
 			a.mu.Lock()
@@ -525,9 +527,29 @@ func (a *Agent) start(ctx context.Context, messages []AgentMessage, skipSteering
 			_ = a.event(AgentEvent{Kind: "agentEnd", Messages: []AgentMessage{fallback}})
 		}
 	}()
-	return nil
+	return run, nil
 }
 func ptrSignal(s AbortSignal) *AbortSignal { return &s }
+
+func NormalizePromptInput(input AgentPromptInput) []AgentMessage {
+	if input.Messages != nil {
+		return append([]AgentMessage(nil), input.Messages...)
+	}
+	if input.Text == nil {
+		return nil
+	}
+	timestamp := NowMs()
+	user := &UserMessage{Content: *input.Text, Timestamp: timestamp}
+	if len(input.Images) > 0 {
+		parts := []any{map[string]any{"type": "text", "text": *input.Text}}
+		for _, image := range input.Images {
+			parts = append(parts, map[string]any{"type": "image", "data": image.Data, "mimeType": image.MimeType})
+		}
+		user.Content = parts
+	}
+	return []AgentMessage{{Role: "user", User: user, Timestamp: timestamp}}
+}
+
 func (a *Agent) Prompt(ctx context.Context, input AgentPromptInput) error {
 	a.mu.Lock()
 	busy := a.run != nil
@@ -535,11 +557,16 @@ func (a *Agent) Prompt(ctx context.Context, input AgentPromptInput) error {
 	if busy {
 		return BusyContinueError("Agent is already processing a prompt. Use steer() or followUp() to queue messages, or wait for completion.")
 	}
-	return a.start(ctx, input.Messages, false, nil)
+	run, err := a.start(ctx, NormalizePromptInput(input), false, nil)
+	if err != nil {
+		return err
+	}
+	return waitAgentRun(ctx, run)
 }
 func (a *Agent) PromptUntilAccepted(ctx context.Context, input AgentPromptInput) error {
 	accepted := make(chan struct{})
-	if err := a.start(ctx, input.Messages, false, accepted); err != nil {
+	_, err := a.start(ctx, NormalizePromptInput(input), false, accepted)
+	if err != nil {
 		return err
 	}
 	<-accepted
@@ -558,20 +585,28 @@ func (a *Agent) ContinueRun(ctx context.Context) error {
 		return BusyContinueError("Agent is already processing. Wait for completion before continuing.")
 	}
 	if last == nil {
-		if a.runQueued(ctx) {
+		if ran, err := a.runQueued(ctx); err != nil {
+			return err
+		} else if ran {
 			return nil
 		}
 		return &AgentContinueError{AgentContinueNothingToContinue, "No messages to continue from"}
 	}
 	if last.RoleName() == "assistant" {
-		if a.runQueued(ctx) {
+		if ran, err := a.runQueued(ctx); err != nil {
+			return err
+		} else if ran {
 			return nil
 		}
 		return &AgentContinueError{AgentContinueNothingToContinue, "Cannot continue from message role: assistant"}
 	}
-	return a.start(ctx, nil, false, nil)
+	run, err := a.start(ctx, nil, false, nil)
+	if err != nil {
+		return err
+	}
+	return waitAgentRun(ctx, run)
 }
-func (a *Agent) runQueued(ctx context.Context) bool {
+func (a *Agent) runQueued(ctx context.Context) (bool, error) {
 	a.mu.Lock()
 	msgs := a.steering.drain()
 	if len(msgs) == 0 {
@@ -579,15 +614,23 @@ func (a *Agent) runQueued(ctx context.Context) bool {
 	}
 	a.mu.Unlock()
 	if len(msgs) == 0 {
-		return false
+		return false, nil
 	}
-	_ = a.start(ctx, msgs, true, nil)
-	return true
+	run, err := a.start(ctx, msgs, true, nil)
+	if err != nil {
+		return false, err
+	}
+	return true, waitAgentRun(ctx, run)
+}
+func waitAgentRun(ctx context.Context, run *agentRun) error {
+	select {
+	case <-run.done:
+		return run.err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 func (a *Agent) WaitForIdleOrTimeout(ctx context.Context) error { return a.WaitForIdle(ctx) }
 func (a *Agent) String() string {
 	return fmt.Sprintf("Agent(model=%s, streaming=%t)", a.State().Model.ID, a.State().IsStreaming)
 }
-
-var _ = errors.Is
-var _ = time.Now
