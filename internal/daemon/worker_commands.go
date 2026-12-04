@@ -6,7 +6,7 @@ import (
 	"strings"
 )
 
-const defaultAgentMessageMaxChars = 4096
+const defaultAgentMessageMaxChars = 16384
 
 // clearedAgentMessageBounceText explains that a queued delivery was removed.
 func clearedAgentMessageBounceText(receiver, message string) string {
@@ -43,13 +43,4 @@ func workflowContextCompaction(summary, name string) json.RawMessage {
 	value.Details.ModifiedFiles = []string{}
 	encoded, _ := json.Marshal(value)
 	return encoded
-}
-
-// truncateAgentMessage is shared by notices that must fit the wire character limit.
-func truncateAgentMessage(value string, limit int) string {
-	runes := []rune(value)
-	if len(runes) > limit {
-		return strings.Clone(string(runes[:limit]))
-	}
-	return value
 }
