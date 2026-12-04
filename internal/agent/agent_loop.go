@@ -42,6 +42,16 @@ type AgentLoopConfig struct {
 	AfterToolCall           AfterToolCallFn
 	ToolResultLanding       ToolResultLandingFn
 }
+
+func NewAgentLoopConfig(model Model, convert ConvertToLlmFn) AgentLoopConfig {
+	return AgentLoopConfig{Model: model, ConvertToLlm: convert, Reasoning: ThinkingOff, ToolExecution: ToolExecutionParallel, ToolProgress: DefaultToolProgressCadence()}
+}
+func DefaultConvertToLlm() ConvertToLlmFn {
+	return func(_ context.Context, messages []AgentMessage) (ProviderMessages, error) {
+		return ProviderMessages{Messages: append([]AgentMessage(nil), messages...)}, nil
+	}
+}
+
 type BeforeToolCallResult struct {
 	Block  bool
 	Reason *string
@@ -67,9 +77,22 @@ type AfterToolCallContext struct {
 	Context          AgentContext
 }
 type AgentEvent struct {
-	Kind        string
-	Message     *AgentMessage
-	Messages    []AgentMessage
-	Aborted     bool
+	Kind          string
+	Message       *AgentMessage
+	Messages      []AgentMessage
+	Aborted       bool
+	ToolResults   []ToolResultMessage
+	ToolCallID    string
+	ToolName      string
+	Args          any
+	Result        *AgentToolResult
+	IsError       bool
+	PartialResult *AgentToolResult
+	ElapsedMS     uint64
+}
+type ShouldStopAfterTurnContext struct {
+	Message     AssistantMessage
 	ToolResults []ToolResultMessage
+	Context     AgentContext
+	NewMessages []AgentMessage
 }
