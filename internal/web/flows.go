@@ -8,22 +8,55 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 )
 
 const pollWait = 20 * time.Second
 
 type FlowEvent struct {
-	Type         string       `json:"type"`
-	Message      string       `json:"message,omitempty"`
-	URL          string       `json:"url,omitempty"`
-	Instructions *string      `json:"instructions,omitempty"`
-	Prompt       string       `json:"prompt,omitempty"`
-	Masked       bool         `json:"masked,omitempty"`
-	AllowEmpty   bool         `json:"allowEmpty,omitempty"`
-	Outcome      *FlowOutcome `json:"outcome,omitempty"`
+	Type         string       `json:"-"`
+	Message      string       `json:"-"`
+	URL          string       `json:"-"`
+	Instructions *string      `json:"-"`
+	Prompt       string       `json:"-"`
+	Masked       bool         `json:"-"`
+	AllowEmpty   bool         `json:"-"`
+	Outcome      *FlowOutcome `json:"-"`
 }
+
+func (e FlowEvent) MarshalJSON() ([]byte, error) {
+	switch e.Type {
+	case "progress", "waiting":
+		return json.Marshal(struct {
+			Type    string `json:"type"`
+			Message string `json:"message"`
+		}{e.Type, e.Message})
+	case "authUrl":
+		return json.Marshal(struct {
+			Type         string  `json:"type"`
+			URL          string  `json:"url"`
+			Instructions *string `json:"instructions"`
+		}{e.Type, e.URL, e.Instructions})
+	case "prompt":
+		return json.Marshal(struct {
+			Type       string `json:"type"`
+			Prompt     string `json:"prompt"`
+			Masked     bool   `json:"masked"`
+			AllowEmpty bool   `json:"allowEmpty"`
+		}{e.Type, e.Prompt, e.Masked, e.AllowEmpty})
+	case "done":
+		if e.Outcome == nil {
+			return nil, fmt.Errorf("done event requires an outcome")
+		}
+		return json.Marshal(struct {
+			Type    string      `json:"type"`
+			Outcome FlowOutcome `json:"outcome"`
+		}{e.Type, *e.Outcome})
+	default:
+		return nil, fmt.Errorf("unknown flow event type %q", e.Type)
+	}
+}
+
 type FlowShared struct {
 	mu         sync.Mutex
 	events     []FlowEvent
@@ -31,6 +64,7 @@ type FlowShared struct {
 	answer     chan *string
 	cancelled  chan struct{}
 	cancelOnce sync.Once
+	done       bool
 }
 
 func NewFlowShared() *FlowShared {
@@ -39,6 +73,9 @@ func NewFlowShared() *FlowShared {
 func (f *FlowShared) push(e FlowEvent) {
 	f.mu.Lock()
 	f.events = append(f.events, e)
+	if e.Type == "done" {
+		f.done = true
+	}
 	close(f.changed)
 	f.changed = make(chan struct{})
 	f.mu.Unlock()
@@ -81,7 +118,8 @@ func (f *FlowShared) CancelledWait(ctx context.Context) error {
 		return ctx.Err()
 	}
 }
-func (f *FlowShared) Cancel() { f.cancelOnce.Do(func() { close(f.cancelled) }) }
+func (f *FlowShared) Cancel()      { f.cancelOnce.Do(func() { close(f.cancelled) }) }
+func (f *FlowShared) IsDone() bool { f.mu.Lock(); defer f.mu.Unlock(); return f.done }
 func (f *FlowShared) Answer(v *string) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -112,9 +150,15 @@ func (f *FlowShared) Poll(ctx context.Context, after int) ([]FlowEvent, int) {
 		select {
 		case <-ch:
 		case <-timer.C:
-			return nil, after
+			f.mu.Lock()
+			next := len(f.events)
+			f.mu.Unlock()
+			return nil, next
 		case <-ctx.Done():
-			return nil, after
+			f.mu.Lock()
+			next := len(f.events)
+			f.mu.Unlock()
+			return nil, next
 		}
 	}
 }
@@ -126,16 +170,22 @@ func (s *appState) flowAPI(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "invalid request", 400)
 			return
 		}
-		id := fmt.Sprintf("%d", flowSeq.Add(1))
+		idNumber := s.nextFlowID.Add(1) - 1
+		id := strconv.FormatUint(idNumber, 10)
 		shared := NewFlowShared()
 		s.mu.Lock()
+		for oldID, flow := range s.flows {
+			if flow.IsDone() {
+				delete(s.flows, oldID)
+			}
+		}
 		s.flows[id] = shared
 		s.mu.Unlock()
 		go func() {
 			out := s.host.RunFlow(context.Background(), req, shared)
 			shared.push(FlowEvent{Type: "done", Outcome: &out})
 		}()
-		writeJSON(w, map[string]string{"id": id})
+		writeJSON(w, map[string]uint64{"flowId": idNumber})
 		return
 	}
 	rest := strings.TrimPrefix(r.URL.Path, "/api/auth/flows/")
@@ -148,29 +198,43 @@ func (s *appState) flowAPI(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	if len(parts) > 1 && parts[1] == "answer" && r.Method == http.MethodPost {
-		var a struct {
-			Value *string `json:"value"`
-		}
-		if json.NewDecoder(r.Body).Decode(&a) != nil || !f.Answer(a.Value) {
-			http.Error(w, "no pending prompt", 409)
+	if len(parts) > 1 {
+		if len(parts) == 2 && parts[1] == "answer" && r.Method == http.MethodPost {
+			var a struct {
+				Value *string `json:"value"`
+			}
+			if json.NewDecoder(r.Body).Decode(&a) != nil {
+				http.Error(w, "invalid answer", 400)
+				return
+			}
+			if !f.Answer(a.Value) {
+				http.Error(w, "the flow is not waiting for input", 409)
+				return
+			}
+			writeJSON(w, map[string]bool{"ok": true})
 			return
 		}
-		w.WriteHeader(204)
+		http.NotFound(w, r)
 		return
 	}
 	if r.Method == http.MethodDelete {
 		f.Cancel()
-		w.WriteHeader(204)
+		writeJSON(w, map[string]bool{"ok": true})
 		return
 	}
 	if r.Method == http.MethodGet {
-		after, _ := strconv.Atoi(r.URL.Query().Get("after"))
-		events, next := f.Poll(r.Context(), after)
+		since := 0
+		if raw := r.URL.Query().Get("since"); raw != "" {
+			var err error
+			since, err = strconv.Atoi(raw)
+			if err != nil || since < 0 {
+				http.Error(w, "invalid since cursor", 400)
+				return
+			}
+		}
+		events, next := f.Poll(r.Context(), since)
 		writeJSON(w, map[string]any{"events": events, "next": next})
 		return
 	}
 	http.Error(w, "method not allowed", 405)
 }
-
-var flowSeq atomic.Uint64
