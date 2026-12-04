@@ -1,6 +1,9 @@
 package daemon
 
-import "encoding/json"
+import (
+	"bytes"
+	"encoding/json"
+)
 
 // ClientLines is a sequence of client wire frames and a close-after-write flag.
 type ClientLines struct {
@@ -53,4 +56,49 @@ func ClientActiveSessionSelector(command json.RawMessage) (string, bool) {
 		return "", false
 	}
 	return selector, true
+}
+
+// ClientResponseSpliceable reports whether a worker response can be relayed as raw
+// bytes without supervisor-side parsing or bookkeeping.
+func ClientResponseSpliceable(command, reply json.RawMessage, rebound bool) bool {
+	kind := ClientCommandType(command)
+	attachFamily := kind == "attach" || kind == "reattach"
+	var commandFields map[string]json.RawMessage
+	if json.Unmarshal(command, &commandFields) == nil {
+		if nested, ok := commandFields["command"]; ok {
+			_ = json.Unmarshal(nested, &commandFields)
+		}
+	}
+	clientWantsChunked := false
+	if attachFamily {
+		var capabilities []string
+		if json.Unmarshal(commandFields["capabilities"], &capabilities) == nil {
+			for _, capability := range normalizeClientCapabilities(capabilities) {
+				if capability == "chunked_snapshot" {
+					clientWantsChunked = true
+					break
+				}
+			}
+		}
+	}
+	typedNeeded := rebound || clientWantsChunked
+	switch kind {
+	case "detach", "kill", "rename", "set_session_name":
+		typedNeeded = true
+	case "cron_add", "heartbeat_set":
+		var promote bool
+		_ = json.Unmarshal(commandFields["promoteOwnedSession"], &promote)
+		typedNeeded = typedNeeded || promote
+	}
+	if typedNeeded || !bytes.HasPrefix(reply, []byte(`{"type":"response"`)) {
+		return false
+	}
+	if !attachFamily {
+		return true
+	}
+	var hints struct {
+		Success         *bool   `json:"success"`
+		ActiveSessionID *string `json:"activeSessionId"`
+	}
+	return json.Unmarshal(reply, &hints) == nil && hints.Success != nil && hints.ActiveSessionID != nil
 }

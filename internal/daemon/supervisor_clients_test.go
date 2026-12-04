@@ -57,3 +57,19 @@ func TestClientCommandDomainAndSelectorPresence(t *testing.T) {
 		}
 	}
 }
+
+func TestClientResponseSpliceableRequiresTypedPathForBookkeeping(t *testing.T) {
+	response := json.RawMessage(`{"type":"response","success":true,"activeSessionId":"a"}`)
+	if !ClientResponseSpliceable(json.RawMessage(`{"type":"prompt"}`), response, false) {
+		t.Fatal("plain worker response should be spliceable")
+	}
+	if ClientResponseSpliceable(json.RawMessage(`{"type":"detach"}`), response, false) {
+		t.Fatal("detach response requires supervisor bookkeeping")
+	}
+	if ClientResponseSpliceable(json.RawMessage(`{"type":"attach","capabilities":["chunked_snapshot"]}`), response, false) {
+		t.Fatal("chunked attach response requires typed handling")
+	}
+	if ClientResponseSpliceable(json.RawMessage(`{"type":"attach"}`), json.RawMessage(`{"type":"response","success":true}`), false) {
+		t.Fatal("attach without active-session hint must not be relayed raw")
+	}
+}
