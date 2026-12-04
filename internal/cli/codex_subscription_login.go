@@ -21,6 +21,37 @@ type CodexLoginUI interface {
 	ManualCode(context.Context) (string, error)
 	Prompt(context.Context, string) (string, error)
 }
+
+// PanelCodexLoginUI adapts the auth panel's browser and paste controls to the OAuth flow.
+type PanelCodexLoginUI struct {
+	Cancelled   func() bool
+	AuthURL     func(url, instructions string)
+	Paste       func(context.Context, string) (string, error)
+	OpenBrowser func(string)
+}
+
+func (p *PanelCodexLoginUI) IsCancelled() bool { return p.Cancelled != nil && p.Cancelled() }
+func (p *PanelCodexLoginUI) OnAuth(url, instructions string) {
+	if p.AuthURL != nil {
+		p.AuthURL(url, instructions)
+	}
+	if p.OpenBrowser != nil {
+		p.OpenBrowser(url)
+	}
+}
+func (p *PanelCodexLoginUI) ManualCode(ctx context.Context) (string, error) {
+	if p.Paste == nil {
+		return "", nil
+	}
+	return p.Paste(ctx, "Paste redirect URL below, or complete login in browser:")
+}
+func (p *PanelCodexLoginUI) Prompt(ctx context.Context, message string) (string, error) {
+	if p.Paste == nil {
+		return "", nil
+	}
+	return p.Paste(ctx, message)
+}
+
 type CodexOAuth interface {
 	Login(context.Context, CodexLoginUI, string) (CodexCredentials, error)
 }
