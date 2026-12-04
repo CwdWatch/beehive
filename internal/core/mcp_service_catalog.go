@@ -59,17 +59,16 @@ func descriptorFromEntry(e McpServiceEntry, local bool) McpServiceDescriptor {
 		brand = nil
 	}
 	t := DescriptorTransport{Kind: "other"}
-	switch x := e.Transport.(type) {
-	case McpServiceTransportHttp:
-		t = DescriptorTransport{Kind: "http", URL: x.URL}
-		if e.URL == "" {
-			t.Kind = "other"
+	switch e.Transport.Type {
+	case "http":
+		if e.URL != "" {
+			t = DescriptorTransport{Kind: "http", URL: e.Transport.URL}
 		}
-	case McpServiceTransportSse:
-		t = DescriptorTransport{Kind: "sse", URL: x.URL}
-	case McpServiceTransportHttpTemplate:
+	case "sse":
+		t = DescriptorTransport{Kind: "sse", URL: e.Transport.URL}
+	case "http-template":
 		t.Kind = "http-template"
-	case McpServiceTransportStdio:
+	case "stdio":
 		t.Kind = "stdio"
 	}
 	scopes := e.Auth.ReviewedScopes
@@ -126,7 +125,6 @@ func ResolveMcpServiceCatalog(sources []LocalCatalogSource, remote []McpServiceE
 		byID[r.ServiceID] = d
 		result.Descriptors = append(result.Descriptors, d)
 	}
-	_ = strings.TrimSpace
 	_ = filepath.Join
 	return result
 }
