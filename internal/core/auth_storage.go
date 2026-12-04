@@ -116,10 +116,10 @@ func ParseStorageData(content *string) (AuthStorageData, error) {
 		return out, nil
 	}
 	if e := json.Unmarshal([]byte(*content), &out); e != nil {
-		return nil, e
+		return AuthStorageData{}, e
 	}
-	if out == nil {
-		return nil, fmt.Errorf("invalid auth storage: expected a JSON object")
+	if out.Values == nil {
+		return AuthStorageData{}, fmt.Errorf("invalid auth storage: expected a JSON object")
 	}
 	return out, nil
 }

@@ -48,9 +48,9 @@ func (a *AuthStorageData) Insert(provider string, credential AuthCredential) {
 }
 func (a *AuthStorageData) Remove(provider string) {
 	delete(a.Values, provider)
-	for i, key := range a.Keys {
+	for i, key := range a.OrderedObject.Keys {
 		if key == provider {
-			a.Keys = append(a.Keys[:i], a.Keys[i+1:]...)
+			a.OrderedObject.Keys = append(a.OrderedObject.Keys[:i], a.OrderedObject.Keys[i+1:]...)
 			break
 		}
 	}
