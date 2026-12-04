@@ -119,7 +119,7 @@ type AgentSession struct {
 	ImageModelRouter      *ImageModelRouter
 	CompactionSummarySink *SummaryDeltaSink
 	CompactionFlight      *sync.Mutex
-	RefinementsInFlight   atomic.Uint64
+	RefinementsInFlight   *atomic.Uint64
 	RefinementCancel      *agent.AbortController
 	SemanticEdges         *SemanticEdgeRecorder
 	SideQuestionStreamFn  *agent.StreamFn
@@ -130,6 +130,7 @@ type AgentSession struct {
 	compactionMu          sync.RWMutex
 	compactAutoRefineMu   sync.Mutex
 	compactionSummaryMu   sync.Mutex
+	refinementCancelMu    sync.Mutex
 	semanticEdgesMu       sync.Mutex
 	sideQuestionStreamMu  sync.Mutex
 }
