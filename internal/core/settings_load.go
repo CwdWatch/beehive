@@ -1,0 +1,39 @@
+package core
+
+import "encoding/json"
+
+var settingsKnownFields = map[string]bool{}
+
+func init() {
+	for _, key := range []string{"onboardingShown", "onboardingCompleted", "defaultProvider", "defaultModel", "subagentDefaultModel", "recentModels", "auxiliaryModel", "defaultThinkingLevel", "defaultServiceTier", "rlmMaxDepth", "idleEvictionMinutes", "transport", "steeringMode", "followUpMode", "compaction", "autoRefine", "harnessRefinements", "factory", "telemetry", "branchSummary", "retry", "providerBackupModel", "imageModel", "autonomous", "shellPath", "quietStartup", "shellCommandPrefix", "npmCommand", "mcpServers", "mcpCatalogSources", "packages", "skills", "prompts", "enableSkillCommands", "bundledSkills", "webSearchProvider", "enableBuiltinSkills", "terminal", "images", "enabledModels", "allowedModels", "treeFilterMode", "chatDetail", "thinkingBudgets", "editorPaddingX", "autocompleteMaxVisible", "showHardwareCursor", "emojiShortcodes", "markdown", "warnings", "sessionDir", "requestTiming", "pythonCellTimeoutMs", "webServer", "agentInbox"} {
+		settingsKnownFields[key] = true
+	}
+}
+
+// FromValueLenient parses valid fields independently and drops malformed known fields.
+func FromValueLenient(raw json.RawMessage) Settings {
+	var obj map[string]json.RawMessage
+	if json.Unmarshal(raw, &obj) != nil || obj == nil {
+		return Settings{}
+	}
+	filtered := make(map[string]json.RawMessage)
+	for key, value := range obj {
+		if !settingsKnownFields[key] {
+			filtered[key] = value
+			continue
+		}
+		var candidate Settings
+		if json.Unmarshal(mustObject(key, value), &candidate) == nil {
+			filtered[key] = value
+		}
+	}
+	data, _ := json.Marshal(filtered)
+	var result Settings
+	_ = json.Unmarshal(data, &result)
+	return result
+}
+
+func mustObject(key string, value json.RawMessage) []byte {
+	b, _ := json.Marshal(map[string]json.RawMessage{key: value})
+	return b
+}
