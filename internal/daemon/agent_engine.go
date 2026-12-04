@@ -90,6 +90,9 @@ type AgentSessionEngine struct {
 	goalContinuationClear   func()
 	goalContinuationHandle  func() *atomic.Bool
 	goalContinuationRelease func(*atomic.Bool)
+	markChildReply          func(string)
+	onTurnStart             func()
+	onTurnDone              func()
 	usageAdopter            func(any) error
 	durableSessionAdopter   func(context.Context, any) error
 	promptContextBoundaryMu sync.Mutex

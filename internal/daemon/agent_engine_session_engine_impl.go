@@ -353,6 +353,55 @@ func (e *AgentSessionEngine) ClearProgressNote() {
 	}
 }
 
+// SetTurnLifecycleHooks installs worker-specific child wake and reply signals.
+func (e *AgentSessionEngine) SetTurnLifecycleHooks(start, done func(), markReply func(string)) {
+	e.wiringMu.Lock()
+	e.onTurnStart = start
+	e.onTurnDone = done
+	e.markChildReply = markReply
+	e.wiringMu.Unlock()
+}
+
+// MarkChildReply forwards a child's first reply to the parent-session notifier.
+func (e *AgentSessionEngine) MarkChildReply(activeSessionID string) {
+	e.wiringMu.RLock()
+	mark := e.markChildReply
+	e.wiringMu.RUnlock()
+	if mark != nil {
+		mark(activeSessionID)
+	}
+}
+
+// WorkflowHost returns the daemon-backed child host used for local workflow execution.
+func (e *AgentSessionEngine) WorkflowHost() (*SupervisorChildSessions, error) {
+	if e.children == nil {
+		return nil, errors.New("Named workflows require a daemon-backed agent session")
+	}
+	return e.children, nil
+}
+
+// OnTurnStart notifies child workers that the parent has started a new turn.
+func (e *AgentSessionEngine) OnTurnStart() {
+	e.wiringMu.RLock()
+	notify := e.onTurnStart
+	e.wiringMu.RUnlock()
+	if notify != nil {
+		notify()
+	}
+}
+
+// OnTurnDone clears admission-bound state and releases children waiting at the boundary.
+func (e *AgentSessionEngine) OnTurnDone() {
+	e.FinishPromptContextAdoption(e.PromptContextBoundary())
+	e.turnBoundary.Clear()
+	e.wiringMu.RLock()
+	notify := e.onTurnDone
+	e.wiringMu.RUnlock()
+	if notify != nil {
+		notify()
+	}
+}
+
 // ConfigureAutonomousRuntime replaces worker autonomous state from create options.
 func (e *AgentSessionEngine) ConfigureAutonomousRuntime(config *core.AgentAutonomousConfig, defaults *core.AgentAutonomousConfig) {
 	e.autonomousStateMu.Lock()
