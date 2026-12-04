@@ -67,7 +67,7 @@ export function ModelPicker({ onClose }: { onClose: () => void }) {
   const [navigated, setNavigated] = useState(false);
   const [edited, setEdited] = useState<Record<string, string>>({});
   const recent = useAsync(async () => (((await rest.settings()).recentModels ?? []) as string[]), []);
-  useEffect(() => { void loadModels(); }, []);
+  useEffect(() => { void loadModels(true); }, []);
   const current = state.model ?? {};
   const scopedKeys = useMemo(() => ((state.scopedModels ?? []) as { model?: { provider?: string; id?: string } }[]).flatMap((e) => (e.model ? [`${e.model.provider}/${e.model.id}`] : [])), [state.scopedModels]);
   const [scoped, setScoped] = useState(scopedKeys.length > 0);

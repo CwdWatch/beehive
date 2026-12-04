@@ -453,8 +453,12 @@ export async function setSessionOption(type: "set_transport" | "set_steering_mod
 
 export async function loadModels(force = false): Promise<void> {
   if (get().models && !force) return;
+  // The catalog is per session (a subagent sees only its family's allowed models), so it is
+  // fetched for the session the picker opens in, never reused from another session.
+  const requested = sid();
   try {
-    const data = await wire.call({ type: "get_model_catalog", activeSessionId: sid() });
+    const data = await wire.call({ type: "get_model_catalog", activeSessionId: requested });
+    if (sid() !== requested) return;
     set({ models: data?.models ?? [], configuredProviders: data?.configuredProviders ?? [] });
   } catch (error) {
     note(errorText(error), "error");
