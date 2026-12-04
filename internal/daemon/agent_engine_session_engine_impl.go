@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/csmoke66/beehive/internal/core"
 	"github.com/csmoke66/beehive/internal/types"
@@ -235,20 +236,36 @@ func (e *AgentSessionEngine) SetModelRegistry(registry *core.ModelRegistry) {
 	e.modelRegistryMu.Unlock()
 }
 
-// SwitchModel accepts only an exact model present in the registry.
+// SetModelApply installs the provider/session swap performed by a live model switch.
+func (e *AgentSessionEngine) SetModelApply(apply func(types.Model, string) error) {
+	e.modelRegistryMu.Lock()
+	e.modelApply = apply
+	e.modelRegistryMu.Unlock()
+}
+
+// SwitchModel validates, installs the provider target, then updates the live session model.
 func (e *AgentSessionEngine) SwitchModel(selection EngineModelSelection) bool {
 	if selection.Provider != nil && selection.Model != nil {
 		e.modelRegistryMu.RLock()
 		registry := e.modelRegistry
 		e.modelRegistryMu.RUnlock()
-		if registry == nil {
-			return false
-		}
-		if core.FindExactModelReferenceMatch(*selection.Provider+"/"+*selection.Model, registry.GetAll()) == nil {
+		if registry == nil || core.FindExactModelReferenceMatch(*selection.Provider+"/"+*selection.Model, registry.GetAll()) == nil {
 			return false
 		}
 	}
 	e.ConfigureModel(selection)
+	model, err := e.ResolveModel()
+	if err != nil {
+		return false
+	}
+	e.modelRegistryMu.RLock()
+	apply := e.modelApply
+	e.modelRegistryMu.RUnlock()
+	if apply != nil {
+		if err := apply(model, e.EffectiveThinkingLevel()); err != nil {
+			return false
+		}
+	}
 	return true
 }
 
@@ -336,6 +353,104 @@ func (e *AgentSessionEngine) ClearProgressNote() {
 	}
 }
 
+// ConfigureAutonomousRuntime replaces worker autonomous state from create options.
+func (e *AgentSessionEngine) ConfigureAutonomousRuntime(config *core.AgentAutonomousConfig, defaults *core.AgentAutonomousConfig) {
+	e.autonomousStateMu.Lock()
+	e.autonomousState = core.CreateAutonomousRuntimeState(config, defaults)
+	e.autonomousStateMu.Unlock()
+}
+
+// AutonomousStatus snapshots the live autonomous limits and counters.
+func (e *AgentSessionEngine) AutonomousStatus() core.AgentAutonomousStatus {
+	e.autonomousStateMu.Lock()
+	defer e.autonomousStateMu.Unlock()
+	return core.AutonomousStatus(&e.autonomousState)
+}
+
+// AccountAutonomousMessage charges successful provider usage to enabled autonomous runs.
+func (e *AgentSessionEngine) AccountAutonomousMessage(inputTokens, outputTokens uint64, errored bool) {
+	e.autonomousStateMu.Lock()
+	defer e.autonomousStateMu.Unlock()
+	e.autonomousDriverMu.RLock()
+	driver := e.autonomousDriver
+	e.autonomousDriverMu.RUnlock()
+	driver.AccountMessage(&e.autonomousState, inputTokens, outputTokens, errored)
+}
+
+// AfterAutonomousTurn applies configured gates and limits to one settled turn.
+func (e *AgentSessionEngine) AfterAutonomousTurn(ctx context.Context, stopReason string) core.AutonomousFollowUp {
+	e.autonomousStateMu.Lock()
+	defer e.autonomousStateMu.Unlock()
+	e.autonomousDriverMu.RLock()
+	driver := e.autonomousDriver
+	e.autonomousDriverMu.RUnlock()
+	return driver.AfterTurn(ctx, &e.autonomousState, stopReason)
+}
+
+// EndTelemetry finalizes the live session's telemetry exactly once.
+func (e *AgentSessionEngine) EndTelemetry() {
+	e.buildMu.Lock()
+	session := e.session
+	e.buildMu.Unlock()
+	if engine, ok := session.(*core.SessionEngine); ok && engine.Telemetry != nil {
+		engine.Telemetry.End()
+	}
+}
+
+// ArchiveSessionTelemetry finalizes telemetry after a worker archive event.
+func (e *AgentSessionEngine) ArchiveSessionTelemetry() { e.EndTelemetry() }
+
+// TeardownForReplacement retires the current runtime so its next use rebuilds cold.
+func (e *AgentSessionEngine) TeardownForReplacement(ctx context.Context) error {
+	return e.RetireSessionRuntime(ctx)
+}
+
+// ACPMCPManager exposes the shared MCP manager adopted by the live session.
+func (e *AgentSessionEngine) ACPMCPManager() *core.MCPManager {
+	e.buildMu.Lock()
+	session := e.session
+	e.buildMu.Unlock()
+	if engine, ok := session.(*core.SessionEngine); ok {
+		return engine.MCPManager
+	}
+	return nil
+}
+
+// SetAutoCompactionAbort installs the current run's cancellation callback.
+func (e *AgentSessionEngine) SetAutoCompactionAbort(abort func()) {
+	e.wiringMu.Lock()
+	e.autoCompactionAbort = abort
+	e.wiringMu.Unlock()
+}
+
+// AbortAutoCompaction cancels only the currently active automatic compaction.
+func (e *AgentSessionEngine) AbortAutoCompaction() {
+	e.wiringMu.RLock()
+	abort := e.autoCompactionAbort
+	e.wiringMu.RUnlock()
+	if abort != nil {
+		abort()
+	}
+}
+
+// IsQuotaParked reports whether a future quota wake currently blocks calls.
+func (e *AgentSessionEngine) IsQuotaParked(now time.Time) bool {
+	return QuotaParked(e.QuotaPark(), now)
+}
+
+// HasRunningSubagents reports whether any registered child is still running.
+func (e *AgentSessionEngine) HasRunningSubagents() bool {
+	if e.children == nil {
+		return false
+	}
+	for _, record := range e.children.List() {
+		if record.State.IsRunning() {
+			return true
+		}
+	}
+	return false
+}
+
 // SetSessionEngineHooks installs live goal and kernel lifecycle observations.
 func (e *AgentSessionEngine) SetSessionEngineHooks(purge func(), goalState func() any) {
 	e.wiringMu.Lock()
@@ -365,7 +480,7 @@ func (e *AgentSessionEngine) CanPassivateWorker() bool {
 
 // ReleaseSettledChildKernel releases the core kernel only after passivation gates settle.
 func (e *AgentSessionEngine) ReleaseSettledChildKernel(ctx context.Context) error {
-	if !e.goalContinuation.SettledPassivationGates() || e.autonomousContinuation.Held() {
+	if e.ActiveTurns() != 0 || !e.goalContinuation.SettledPassivationGates() || e.autonomousContinuation.Held() {
 		return nil
 	}
 	e.buildMu.Lock()

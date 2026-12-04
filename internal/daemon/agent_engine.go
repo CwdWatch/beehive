@@ -48,12 +48,15 @@ type AgentSessionEngine struct {
 	modelSelection          *ModelSelectionState
 	modelRegistryMu         sync.RWMutex
 	modelRegistry           *core.ModelRegistry
+	modelApply              func(types.Model, string) error
 	restoredModelMu         sync.RWMutex
 	restoredModel           *RestoredSessionModel
 	serviceTierMu           sync.RWMutex
 	serviceTier             *types.ServiceTier
 	autonomousDriverMu      sync.RWMutex
 	autonomousDriver        core.AutonomousDriver
+	autonomousStateMu       sync.Mutex
+	autonomousState         core.AutonomousRuntimeState
 	autonomousDriverDefault atomic.Bool
 	modelResolver           func() (types.Model, error)
 	coreSessionBuilder      func(context.Context, types.Model) (any, error)
@@ -69,6 +72,7 @@ type AgentSessionEngine struct {
 	link                    *SupervisorLink
 	children                *SupervisorChildSessions
 	autoCompactionEnabled   atomic.Bool
+	autoCompactionAbort     func()
 	turnBoundary            *TurnBoundary
 	goalContinuation        *GoalContinuationGate
 	autonomousContinuation  *AutonomousContinuationGate
@@ -97,6 +101,7 @@ func NewAgentSessionEngine(config AgentEngineConfig) (*AgentSessionEngine, error
 	selection := EngineModelSelection{Provider: config.Provider, Model: config.Model, APIKey: config.APIKey, Thinking: config.Thinking}
 	engine := &AgentSessionEngine{operations: &AgentEngineSessionImpl{}, config: config, lifecycle: NewEngineLifecycle(config.CWD), modelSelection: NewModelSelectionState(selection), turnBoundary: &TurnBoundary{}, goalContinuation: &GoalContinuationGate{}, autonomousContinuation: &AutonomousContinuationGate{}}
 	engine.autonomousDriver = core.NewShellAutonomousDriver(config.CWD)
+	engine.autonomousState = core.CreateAutonomousRuntimeState(nil, nil)
 	engine.autonomousDriverDefault.Store(true)
 	engine.autoCompactionEnabled.Store(true)
 	engine.sessionFile = config.SessionFile
