@@ -2,6 +2,9 @@ package daemon
 
 import (
 	"encoding/json"
+	"fmt"
+	"path"
+	"sort"
 	"strings"
 	"time"
 )
@@ -489,4 +492,152 @@ func settleTranscriptCut(rows []transcriptDisplayRow, cut int) int {
 		}
 	}
 	return cut
+}
+
+// SessionMessages contains an indexed filtered transcript slice.
+type SessionMessages struct {
+	Rows  []SessionMessageRow `json:"rows"`
+	Total int                 `json:"total"`
+}
+type SessionMessageRow struct {
+	Index   int             `json:"index"`
+	ID      string          `json:"id"`
+	Message json.RawMessage `json:"message"`
+}
+
+// Entries returns all loaded rows in physical order.
+func (s *SessionFile) LoadedEntries() []SessionEntry { return s.Entries }
+
+// LookupEntry returns the row with id.
+func (s *SessionFile) LookupEntry(id string) (SessionEntry, bool) { return s.Entry(id) }
+
+// ActiveLeafID returns the currently selected leaf ID, or nil for an empty session.
+func (s *SessionFile) ActiveLeafID() *string {
+	if s.LeafID == "" {
+		return nil
+	}
+	id := s.LeafID
+	return &id
+}
+
+// SessionID returns the persisted header id.
+func (s *SessionFile) SessionID() string { return s.Header.ID }
+
+// RLMDepth returns the header's depth if it fits the runtime's uint32 range.
+func (s *SessionFile) RLMDepth() *uint32 {
+	if s.Header.RLMDepth == nil || *s.Header.RLMDepth > uint64(^uint32(0)) {
+		return nil
+	}
+	n := uint32(*s.Header.RLMDepth)
+	return &n
+}
+
+// WarningShownRow recognizes the durable once-per-lifecycle warning marker.
+func WarningShownRow(e SessionEntry) bool {
+	if e.Type != "custom" || rawStringValue(e.Fields["customType"]) != "anthropic_subscription_warning_shown" {
+		return false
+	}
+	return string(rawObject(e.Fields["data"])["shown"]) == "true"
+}
+
+// AnthropicWarningShown reports whether the active branch contains the warning marker.
+func (s *SessionFile) AnthropicWarningShown() bool {
+	for _, e := range s.Branch() {
+		if WarningShownRow(e) {
+			return true
+		}
+	}
+	return false
+}
+
+// HydrateAnthropicWarningFlag recomputes warning state from persisted rows.
+func (s *SessionFile) HydrateAnthropicWarningFlag() bool { return s.AnthropicWarningShown() }
+
+// SessionMessages returns the requested offset/limit slice of matching active-branch messages.
+func (s *SessionFile) SessionMessages(start int64, limit int, keepRole func(string) bool) SessionMessages {
+	type item struct {
+		id      string
+		message json.RawMessage
+	}
+	items := []item{}
+	for _, e := range s.Branch() {
+		m, ok := wireMessage(e)
+		if !ok {
+			continue
+		}
+		role := messageRoleValue(m)
+		if keepRole == nil || keepRole(role) {
+			items = append(items, item{e.ID, m})
+		}
+	}
+	total := len(items)
+	offset := int(start)
+	if start < 0 {
+		offset = total + offset
+		if offset < 0 {
+			offset = 0
+		}
+	}
+	if offset > total {
+		offset = total
+	}
+	end := total
+	if limit >= 0 && offset+limit < end {
+		end = offset + limit
+	}
+	rows := make([]SessionMessageRow, 0, end-offset)
+	for i := offset; i < end; i++ {
+		rows = append(rows, SessionMessageRow{Index: i, ID: items[i].id, Message: items[i].message})
+	}
+	return SessionMessages{Rows: rows, Total: total}
+}
+
+// IntoReply encodes the protocol reply and omits image payload data.
+func (m SessionMessages) IntoReply() (json.RawMessage, error) {
+	b, err := json.Marshal(struct {
+		Messages []SessionMessageRow `json:"messages"`
+		Total    int                 `json:"total"`
+	}{m.Rows, m.Total})
+	return b, err
+}
+
+// CompileRoleFilter builds an OR matcher for glob role patterns.
+func CompileRoleFilter(patterns []string) (func(string) bool, error) {
+	for _, pattern := range patterns {
+		if _, err := path.Match(pattern, ""); err != nil {
+			return nil, fmt.Errorf("invalid role glob %q: %w", pattern, err)
+		}
+	}
+	return func(role string) bool {
+		for _, pattern := range patterns {
+			matched, _ := path.Match(pattern, role)
+			if matched {
+				return true
+			}
+		}
+		return len(patterns) == 0
+	}, nil
+}
+
+// BranchRoleCounts returns display message counts keyed by role.
+func (s *SessionFile) BranchRoleCounts() map[string]int {
+	counts := map[string]int{}
+	for _, e := range s.Branch() {
+		if m, ok := wireMessage(e); ok {
+			role := messageRoleValue(m)
+			counts[role]++
+		}
+	}
+	return counts
+}
+
+// SortedBranchRoles provides deterministic role-count inspection.
+func (s *SessionFile) SortedBranchRoles() []string {
+	counts := s.BranchRoleCounts()
+	roles := make([]string, 0, len(counts))
+	for role := range counts {
+		roles = append(roles, role)
+	}
+	sort.Strings(roles)
+	return roles
 }
