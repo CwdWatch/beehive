@@ -5,6 +5,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/csmoke66/beehive/internal/core"
 	"github.com/csmoke66/beehive/internal/types"
 )
 
@@ -57,4 +58,47 @@ func ExpandBareSkillInvocation(input string, expanded string) string {
 		return expanded
 	}
 	return expanded + "\n\n" + BareSkillInvocationInstruction
+}
+
+// SetAutonomousDriver replaces continuation policy with an injected driver.
+func (e *AgentSessionEngine) SetAutonomousDriver(driver core.AutonomousDriver) {
+	e.autonomousDriverMu.Lock()
+	e.autonomousDriver = driver
+	e.autonomousDriverDefault.Store(false)
+	e.autonomousDriverMu.Unlock()
+}
+
+// CWD returns the active session working directory.
+func (e *AgentSessionEngine) CWD() string { return e.lifecycle.CWD() }
+
+// SetCWD rebinds the live session and refreshes the product default autonomous driver.
+func (e *AgentSessionEngine) SetCWD(cwd string) {
+	e.lifecycle.SetCWD(cwd)
+	if e.autonomousDriverDefault.Load() {
+		e.autonomousDriverMu.Lock()
+		if e.autonomousDriverDefault.Load() {
+			e.autonomousDriver = core.NewShellAutonomousDriver(cwd)
+		}
+		e.autonomousDriverMu.Unlock()
+	}
+}
+
+// AutonomousDriver returns the current continuation policy safely.
+func (e *AgentSessionEngine) AutonomousDriver() core.AutonomousDriver {
+	e.autonomousDriverMu.RLock()
+	defer e.autonomousDriverMu.RUnlock()
+	return e.autonomousDriver
+}
+
+// SetLiveQueueModes updates delivery mode at both lifecycle and runner layers.
+func (e *AgentSessionEngine) SetLiveQueueModes(steering, followUp *string) {
+	e.lifecycle.SetQueueModes(steering, followUp)
+	s, f := "", ""
+	if steering != nil {
+		s = *steering
+	}
+	if followUp != nil {
+		f = *followUp
+	}
+	e.SetQueueModes(s, f)
 }

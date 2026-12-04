@@ -5,6 +5,8 @@ import (
 	"errors"
 	"sync"
 	"sync/atomic"
+
+	"github.com/csmoke66/beehive/internal/core"
 )
 
 const (
@@ -29,22 +31,32 @@ type PromptContextBoundary struct {
 // AgentSessionEngine coordinates lazy session construction and turn seats.
 // Session construction is single-flight; callers share its result.
 type AgentSessionEngine struct {
-	buildMu    sync.Mutex
-	session    any
-	buildErr   error
-	built      chan struct{}
-	seats      atomic.Uint64
-	closed     atomic.Bool
-	quotaMu    sync.Mutex
-	quota      *QuotaParkState
-	stateMu    sync.Mutex
-	coreState  CoreSessionState
-	operations *AgentEngineSessionImpl
+	buildMu                 sync.Mutex
+	session                 any
+	buildErr                error
+	built                   chan struct{}
+	seats                   atomic.Uint64
+	closed                  atomic.Bool
+	quotaMu                 sync.Mutex
+	quota                   *QuotaParkState
+	stateMu                 sync.Mutex
+	coreState               CoreSessionState
+	operations              *AgentEngineSessionImpl
+	config                  AgentEngineConfig
+	lifecycle               *EngineLifecycle
+	modelSelection          *ModelSelectionState
+	autonomousDriverMu      sync.RWMutex
+	autonomousDriver        core.AutonomousDriver
+	autonomousDriverDefault atomic.Bool
 }
 
 // NewAgentSessionEngine returns an engine ready for its first lazy build.
-func NewAgentSessionEngine() *AgentSessionEngine {
-	return &AgentSessionEngine{operations: &AgentEngineSessionImpl{}}
+func NewAgentSessionEngine(config AgentEngineConfig) *AgentSessionEngine {
+	selection := EngineModelSelection{Provider: config.Provider, Model: config.Model, APIKey: config.APIKey, Thinking: config.Thinking}
+	engine := &AgentSessionEngine{operations: &AgentEngineSessionImpl{}, config: config, lifecycle: NewEngineLifecycle(config.CWD), modelSelection: NewModelSelectionState(selection)}
+	engine.autonomousDriver = core.NewShellAutonomousDriver(config.CWD)
+	engine.autonomousDriverDefault.Store(true)
+	return engine
 }
 
 // Session returns the initialized session, invoking build at most once.
