@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 
@@ -139,9 +140,180 @@ func branchSummaryMessage(entry types.FileEntry) (types.AgentMessage, bool) {
 	var msg types.AgentMessage
 	switch strings.ToLower(envelope.Type) {
 	case "message":
-		if json.Unmarshal(envelope.Data, &msg) == nil {
-			return msg, true
+		var content map[string]json.RawMessage
+		if json.Unmarshal(envelope.Data, &content) != nil {
+			return msg, false
 		}
+		var role string
+		_ = json.Unmarshal(content["role"], &role)
+		msg.Role = role
+		msg.Raw = append(json.RawMessage(nil), envelope.Data...)
+		return msg, role != ""
 	}
 	return msg, false
 }
+
+const branchSummaryPreamble = "The user explored a different conversation branch before returning here.\nSummary of that exploration:\n\n"
+const branchSummaryPrompt = "Create a structured summary of this conversation branch for context when returning later.\n\nUse this EXACT format:\n\n## Goal\n[What was the user trying to accomplish in this branch?]\n\n## Constraints & Preferences\n- [Any constraints, preferences, or requirements mentioned]\n- [Or \"(none)\" if none were mentioned]\n\n## Progress\n### Done\n- [x] [Completed tasks/changes]\n\n### In Progress\n- [ ] [Work that was started but not finished]\n\n### Blocked\n- [Issues preventing progress, if any]\n\n## Outstanding Work\n- [Running subagents: name / task / status (recovery pointer: rlm.list_subagents())]\n- [Background bash handles: command / status (recovery: the [bash-done] notification; a lost handle cannot be re-awaited)]\n- [Active heartbeats and the goal: schedule / objective (recovery pointers: rlm_heartbeat.list() and goal.get())]\n- [Or \"(none)\" if nothing is in flight]\n\n## Key Decisions\n- **[Decision]**: [Brief rationale]\n\n## Important Context\n- [Critical information needed when returning to this branch]"
+const DefaultBranchReserveTokens uint64 = 16384
+const branchSummaryMaxTokens uint64 = 2048
+
+type GenerateBranchSummaryOptions struct {
+	Model               *types.Model
+	APIKey              *string
+	CustomInstructions  *string
+	ReplaceInstructions bool
+	ReserveTokens       uint64
+	Auxiliary           *AuxiliaryModelContext
+	SessionID           *string
+}
+
+func prepareBranchEntries(entries []types.FileEntry, budget uint64, enabled bool) BranchPreparation {
+	prep := BranchPreparation{FileOps: FileOperations{Read: map[string]struct{}{}, Written: map[string]struct{}{}, Edited: map[string]struct{}{}}}
+	// Preserve cumulative path facts from prior non-hook summaries.
+	for _, entry := range entries {
+		raw := entry.Data
+		if len(raw) == 0 {
+			raw = entry.Raw
+		}
+		meta := branchEntryMeta(entry)
+		if meta.Type != "branchSummary" {
+			continue
+		}
+		var payload struct {
+			FromHook *bool           `json:"fromHook"`
+			Details  json.RawMessage `json:"details"`
+		}
+		_ = json.Unmarshal(raw, &payload)
+		if payload.FromHook != nil && *payload.FromHook {
+			continue
+		}
+		var details BranchSummaryDetails
+		if json.Unmarshal(payload.Details, &details) == nil {
+			for _, path := range details.ReadFiles {
+				prep.FileOps.Read[path] = struct{}{}
+			}
+			for _, path := range details.ModifiedFiles {
+				prep.FileOps.Edited[path] = struct{}{}
+			}
+		}
+	}
+	total := uint64(0)
+	for i := len(entries) - 1; i >= 0; i-- {
+		message, ok := branchSummaryMessage(entries[i])
+		if !ok {
+			continue
+		}
+		ExtractFileOpsFromMessage(message, &prep.FileOps)
+		size := uint64(len(message.Raw)+3) / 4
+		if budget > 0 && total+size > budget {
+			meta := branchEntryMeta(entries[i])
+			if (meta.Type == "compactionSummary" || meta.Type == "branchSummary") && total < budget*9/10 {
+				prep.Messages = append([]types.AgentMessage{message}, prep.Messages...)
+				total += size
+			}
+			break
+		}
+		prep.Messages = append([]types.AgentMessage{message}, prep.Messages...)
+		total += size
+	}
+	prep.TotalTokens = total
+	return prep
+}
+func userAgentMessage(text string) types.AgentMessage {
+	raw, _ := json.Marshal(map[string]any{"role": "user", "content": text, "timestamp": uint64(0)})
+	return types.AgentMessage{Role: "user", Raw: raw}
+}
+func BuildBranchSummaryRequest(entries []types.FileEntry, budget uint64, custom *string, replace bool) ([]types.AgentMessage, BranchPreparation) {
+	return BuildBranchSummaryRequestWithRefinements(entries, budget, custom, replace, true)
+}
+func BuildBranchSummaryRequestWithRefinements(entries []types.FileEntry, budget uint64, custom *string, replace, enabled bool) ([]types.AgentMessage, BranchPreparation) {
+	prep := prepareBranchEntries(entries, budget, enabled)
+	if len(prep.Messages) == 0 {
+		return []types.AgentMessage{}, prep
+	}
+	conversation := SerializeConversation(prep.Messages)
+	instructions := branchSummaryPrompt
+	if custom != nil {
+		if replace {
+			instructions = *custom
+		} else {
+			instructions += "\n\nAdditional focus: " + *custom
+		}
+	}
+	prompt := "<conversation>\n" + conversation + "\n</conversation>\n\n" + instructions
+	return []types.AgentMessage{userAgentMessage(prompt)}, prep
+}
+func FinalizeBranchSummary(response string, prep BranchPreparation) BranchSummaryResult {
+	read, modified := ComputeFileLists(prep.FileOps)
+	summary := branchSummaryPreamble + response
+	summary += FormatFileOperations(read, modified)
+	if summary == "" {
+		summary = "No summary generated"
+	}
+	return BranchSummaryResult{Summary: &summary, ReadFiles: read, ModifiedFiles: modified}
+}
+func EstimateBranchSummaryRequestTokens(entries []types.FileEntry, contextWindow, reserve uint64, custom *string, replace bool) uint64 {
+	window := contextWindow
+	if window == 0 {
+		window = 128000
+	}
+	budget := window
+	if reserve >= budget {
+		budget = 0
+	} else {
+		budget -= reserve
+	}
+	request, _ := BuildBranchSummaryRequest(entries, budget, custom, replace)
+	if len(request) == 0 {
+		return reserve + 1
+	}
+	tokens := uint64(0)
+	for _, message := range request {
+		tokens += (uint64(len(message.Raw)) + 3) / 4
+	}
+	system := (uint64(len([]rune(SummarizationSystemPrompt))) + 3) / 4
+	estimate := system + tokens + branchSummaryMaxTokens
+	if reserve+tokens > estimate {
+		estimate = reserve + tokens
+	}
+	return estimate
+}
+func GenerateBranchSummary(ctx context.Context, entries []types.FileEntry, options GenerateBranchSummaryOptions) BranchSummaryResult {
+	window := uint64(128000)
+	if options.Model != nil && options.Model.ContextWindow > 0 {
+		window = options.Model.ContextWindow
+	}
+	reserve := options.ReserveTokens
+	if reserve == 0 {
+		reserve = DefaultBranchReserveTokens
+	}
+	budget := window
+	if reserve >= budget {
+		budget = 0
+	} else {
+		budget -= reserve
+	}
+	request, prep := BuildBranchSummaryRequest(entries, budget, options.CustomInstructions, options.ReplaceInstructions)
+	if len(request) == 0 {
+		read, modified := ComputeFileLists(prep.FileOps)
+		return BranchSummaryResult{Summary: stringPtr("No content to summarize"), ReadFiles: read, ModifiedFiles: modified}
+	}
+	// The provider adapter owns transport, auxiliary model routing, cancellation,
+	// diagnostics and usage attribution. Keep this request on that seam.
+	response, err := CompleteBranchSummary(ctx, request, options)
+	if err != nil {
+		return BranchSummaryResult{Error: stringPtr(err.Error())}
+	}
+	if response.Aborted {
+		return BranchSummaryResult{Aborted: true}
+	}
+	if response.Error != nil {
+		return BranchSummaryResult{Error: response.Error}
+	}
+	result := FinalizeBranchSummary(response.Text, prep)
+	result.Usage = response.Usage
+	result.Model = response.Model
+	return result
+}
+func stringPtr(value string) *string { return &value }
