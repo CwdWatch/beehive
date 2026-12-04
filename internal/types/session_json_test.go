@@ -55,3 +55,17 @@ func TestAgentMessageTaggedRoundTrip(t *testing.T) {
 		t.Fatalf("%s %v", got, e)
 	}
 }
+
+func TestCustomMessageMissingClockFillsAndSerializes(t *testing.T) {
+	var m AgentMessage
+	if e := json.Unmarshal([]byte(`{"role":"custom","customType":"heartbeat_prompt","content":"nudge","display":true}`), &m); e != nil {
+		t.Fatal(e)
+	}
+	var v map[string]any
+	if e := json.Unmarshal(m.Raw, &v); e != nil {
+		t.Fatal(e)
+	}
+	if ts, ok := v["timestamp"].(float64); !ok || ts <= 0 {
+		t.Fatalf("timestamp missing: %s", m.Raw)
+	}
+}
