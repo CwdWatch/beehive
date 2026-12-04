@@ -109,6 +109,118 @@ func acpContentText(value any) string {
 	}
 	return text
 }
+
+// AcpSavedSessionBackend is the catalog/session portion of the daemon wire API.
+type AcpSavedSessionBackend interface {
+	ListSavedSessions(activeSessionID string, limit uint64, cursor *string) (map[string]any, error)
+	OpenSavedSession(sessionID, cwd string, createCommand any) (AcpDaemonBinding, []map[string]any, error)
+}
+
+// AcpHandleSessionList builds a cursor page and applies ACP cwd filtering.
+func AcpHandleSessionList(id any, params map[string]any, state *AcpDaemonState, backend AcpSavedSessionBackend, sink AcpFrameSink) {
+	state.mu.Lock()
+	active := state.Binding.ActiveSessionID
+	state.mu.Unlock()
+	var cursor *string
+	if v, ok := params["cursor"].(string); ok {
+		cursor = &v
+	}
+	page, err := backend.ListSavedSessions(active, AcpListPageFiles, cursor)
+	if err != nil {
+		sendAcpFrame(sink, AcpInternalError(id, err.Error()))
+		return
+	}
+	var cwd *string
+	if v, ok := params["cwd"].(string); ok {
+		cwd = &v
+	}
+	rows, _ := page["sessions"].([]any)
+	sessions := []map[string]any{}
+	for _, raw := range rows {
+		row, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		if cwd != nil {
+			rowCwd, _ := row["cwd"].(string)
+			if rowCwd == "" || !AcpSameCwd(*cwd, rowCwd) {
+				continue
+			}
+		}
+		if info := AcpSessionInfo(row); info != nil {
+			sessions = append(sessions, info)
+		}
+	}
+	result := map[string]any{"sessions": sessions}
+	if next, ok := page["nextCursor"]; ok {
+		result["nextCursor"] = next
+	}
+	sendAcpFrame(sink, AcpJSONRPCResponse(id, result))
+}
+
+// AcpHandleSessionLoad reserves the slot, opens a catalog row, checks its MCP
+// servers against the saved cwd, and returns the replayable conversation.
+func AcpHandleSessionLoad(id any, params map[string]any, state *AcpDaemonState, backend AcpSavedSessionBackend, sink AcpFrameSink) (AcpDaemonBinding, []map[string]any, bool) {
+	if !state.AcpReserveSessionSlot() {
+		sendAcpFrame(sink, ErrorResponse(id, INTERNAL_ERROR, "Internal error", map[string]any{"details": "beehive ACP mode hosts one session per connection"}))
+		return AcpDaemonBinding{}, nil, false
+	}
+	sessionID, _ := params["sessionId"].(string)
+	catalog, err := backend.ListSavedSessions(state.Binding.ActiveSessionID, 0, nil)
+	if err != nil {
+		state.AcpReleaseSessionReservation()
+		sendAcpFrame(sink, AcpInternalError(id, err.Error()))
+		return AcpDaemonBinding{}, nil, false
+	}
+	rows, _ := catalog["sessions"].([]any)
+	var selected map[string]any
+	for _, raw := range rows {
+		row, ok := raw.(map[string]any)
+		if ok && row["id"] == sessionID {
+			selected = row
+			break
+		}
+	}
+	if selected == nil {
+		state.AcpReleaseSessionReservation()
+		sendAcpFrame(sink, ErrorResponse(id, INVALID_PARAMS, "Invalid params", map[string]any{"reason": "Unknown session: " + sessionID}))
+		return AcpDaemonBinding{}, nil, false
+	}
+	cwd, _ := selected["cwd"].(string)
+	if _, err := ResolveAcpMcpServers(asAnySlice(params["mcpServers"]), cwd); err != nil {
+		state.AcpReleaseSessionReservation()
+		sendAcpFrame(sink, ErrorResponse(id, INVALID_PARAMS, "Invalid params", map[string]any{"reason": err.Error()}))
+		return AcpDaemonBinding{}, nil, false
+	}
+	binding, history, err := backend.OpenSavedSession(sessionID, cwd, nil)
+	if err != nil {
+		state.AcpReleaseSessionReservation()
+		sendAcpFrame(idFrame(sink, id, AcpInternalError(id, err.Error())))
+		return AcpDaemonBinding{}, nil, false
+	}
+	return binding, history, true
+}
+func sendAcpFrame(sink AcpFrameSink, frame map[string]any) {
+	if sink == nil {
+		return
+	}
+	defer func() { _ = recover() }()
+	sink <- frame
+}
+func idFrame(sink AcpFrameSink, frame map[string]any) map[string]any {
+	sendAcpFrame(sink, frame)
+	return frame
+}
+func asAnySlice(v any) []any {
+	if v == nil {
+		return nil
+	}
+	if s, ok := v.([]any); ok {
+		return s
+	}
+	return nil
+}
+
 func AcpSavedSessionInfoJSON(row json.RawMessage) (json.RawMessage, bool) {
 	var value map[string]any
 	if json.Unmarshal(row, &value) != nil {
