@@ -2,7 +2,6 @@ package types
 
 import (
 	"encoding/json"
-	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -45,7 +44,6 @@ func ParseIncidentLogLine(line string) *IncidentLogEntry {
 	}
 	var pid *int64
 	if v := m["pid"]; len(v) > 0 {
-		var n json.Number
 		d := json.NewDecoder(strings.NewReader(string(v)))
 		d.UseNumber()
 		var x any
@@ -96,5 +94,3 @@ func ParseIncidentDaemonLogLine(line string) *IncidentLogEntry {
 	}
 	return &IncidentLogEntry{TimeMs: *ms, Level: "warn", Component: component, Msg: msg, Fields: NewOrderedObject()}
 }
-
-var _ = fmt.Sprintf
