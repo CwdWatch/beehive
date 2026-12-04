@@ -187,6 +187,58 @@ func (e *AgentSessionEngine) ExpandSkillSubmission(ctx context.Context, text str
 	return expanded
 }
 
+// QuotaParkPersistence reads the branch's durable quota pause and updates its wake ID.
+type QuotaParkPersistence interface {
+	LatestQuotaPark(context.Context) (*QuotaParkState, error)
+	UpdateQuotaParkJob(context.Context, uint64, uint32, *string) error
+}
+
+// QuotaWakeScheduler distinguishes active jobs from cancelled stored jobs.
+type QuotaWakeScheduler interface {
+	QuotaWakeActive(string) bool
+	QuotaWakeExists(string) bool
+	CreateQuotaWake(context.Context, uint64) (string, error)
+}
+
+// RestoreQuotaPark re-arms only a future pause whose wake was not user-cancelled.
+func (e *AgentSessionEngine) RestoreQuotaPark(ctx context.Context, persistence QuotaParkPersistence, scheduler QuotaWakeScheduler) error {
+	e.SetQuotaPark(nil)
+	persisted, err := persistence.LatestQuotaPark(ctx)
+	if err != nil {
+		return err
+	}
+	if persisted == nil {
+		return nil
+	}
+	if persisted.ResumeAtMS <= NowMillis() {
+		return nil
+	}
+	var jobID *string
+	if persisted.JobID != nil {
+		if scheduler.QuotaWakeActive(*persisted.JobID) {
+			id := *persisted.JobID
+			jobID = &id
+			e.SetQuotaPark(&QuotaParkState{ParkCount: persisted.ParkCount, ResumeAtMS: persisted.ResumeAtMS, JobID: jobID})
+			return nil
+		}
+		if scheduler.QuotaWakeExists(*persisted.JobID) {
+			return nil
+		}
+	}
+	created, err := scheduler.CreateQuotaWake(ctx, persisted.ResumeAtMS)
+	if err != nil {
+		return err
+	}
+	jobID = &created
+	if persisted.JobID == nil || *persisted.JobID != created {
+		if err := persistence.UpdateQuotaParkJob(ctx, persisted.ResumeAtMS, persisted.ParkCount, jobID); err != nil {
+			return err
+		}
+	}
+	e.SetQuotaPark(&QuotaParkState{ParkCount: persisted.ParkCount, ResumeAtMS: persisted.ResumeAtMS, JobID: jobID})
+	return nil
+}
+
 // StaleGoalTerminalHandler persists a failed turn and schedules its backoff wake.
 type StaleGoalTerminalHandler interface {
 	RecordFailedTurn(context.Context, error) (*time.Time, error)
