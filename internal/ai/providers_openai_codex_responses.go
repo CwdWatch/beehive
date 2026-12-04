@@ -69,6 +69,15 @@ func BuildCodexRequestBody(modelID, systemPrompt string, input []any, options ma
 			body[key] = v
 		}
 	}
+	if _, exists := body["reasoning"]; !exists {
+		if effort, ok := options["reasoning_effort"].(string); ok && effort != "" {
+			summary, _ := options["reasoning_summary"].(string)
+			if summary == "" {
+				summary = "auto"
+			}
+			body["reasoning"] = map[string]any{"effort": effort, "summary": summary}
+		}
+	}
 	return body
 }
 func IsCodexVisibleResponseEvent(eventType string) bool {
