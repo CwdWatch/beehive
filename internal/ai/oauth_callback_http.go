@@ -1,6 +1,7 @@
 package ai
 
 import (
+	"bufio"
 	"html"
 	"net"
 	"net/url"
@@ -26,8 +27,22 @@ func (s *settleOnce[T]) Settle(v *T) {
 	s.value = v
 	close(s.changed)
 }
-func (s *settleOnce[T]) Wait() *T                   { <-s.changed; s.mu.Lock(); defer s.mu.Unlock(); return s.value }
-func ReadRequestHead(conn net.Conn) (string, error) { return "", nil }
+func (s *settleOnce[T]) Wait() *T { <-s.changed; s.mu.Lock(); defer s.mu.Unlock(); return s.value }
+func ReadRequestHead(conn net.Conn) (string, error) {
+	reader := bufio.NewReader(conn)
+	var b strings.Builder
+	for b.Len() < 8192 {
+		line, err := reader.ReadString('\n')
+		b.WriteString(line)
+		if strings.HasSuffix(b.String(), "\r\n\r\n") || strings.HasSuffix(b.String(), "\n\n") {
+			return b.String(), nil
+		}
+		if err != nil {
+			return b.String(), err
+		}
+	}
+	return b.String(), nil
+}
 func QueryParam(query, name string) *string {
 	for _, pair := range strings.Split(query, "&") {
 		if pair == "" {
