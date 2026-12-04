@@ -76,6 +76,7 @@ type QueuedItem struct {
 	Policy        TurnPolicy
 	ForcedBatch   bool
 	Images        []PromptImage
+	Done          chan TurnSettle
 }
 
 // EnqueuePriority inserts ahead of only the lower-priority suffix, preserving FIFO ties.

@@ -52,8 +52,11 @@ func (r *TurnRunner) Run(ctx context.Context) {
 			r.Mu.Lock()
 			core.Busy = false
 			r.Mu.Unlock()
-			for _, item := range batch { /* item-specific completion is owned by its admission caller */
-				_ = item
+			for _, item := range batch {
+				if item.Done != nil {
+					item.Done <- settle
+					close(item.Done)
+				}
 			}
 			if settle.Kind == TurnAborted || settle.Kind == TurnFailed {
 				break
