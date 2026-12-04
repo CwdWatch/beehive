@@ -140,5 +140,9 @@ func AcpRunCancelStop(state *AcpDaemonState, backend AcpStopBackend, sessionID, 
 	if stopErr != nil {
 		return stopErr
 	}
-	return releaseErr
+	if releaseErr != nil {
+		return releaseErr
+	}
+	state.AcpDetachClosedSession(sessionID)
+	return nil
 }
