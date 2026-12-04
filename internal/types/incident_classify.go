@@ -1,6 +1,7 @@
 package types
 
 import (
+	"encoding/json"
 	"fmt"
 	"sort"
 	"strconv"
@@ -80,6 +81,20 @@ func ClassifyIncidentEntry(e IncidentLogEntry, pids WorkerPidMap) *IncidentEvent
 			sub = fmt.Sprintf("pid %d", *e.Pid)
 		}
 		summary := truncateText(m, 120)
+		if m == "provider stream failure" {
+			kind := "unknown"
+			if raw, ok := e.Fields.Values["kind"]; ok {
+				_ = json.Unmarshal(raw, &kind)
+			}
+			status := ""
+			if raw, ok := e.Fields.Values["status"]; ok {
+				var n int64
+				if json.Unmarshal(raw, &n) == nil {
+					status = fmt.Sprintf(" %d", n)
+				}
+			}
+			summary = fmt.Sprintf("provider stream failure (%s%s) for %s", kind, status, sub)
+		}
 		return ptrEvent(incidentEvent(e, IncidentSeverityError, IncidentCategoryAnomaly, "provider", sub, summary, tok...))
 	}
 	if x := incidentPatterns["stderrForward"].FindStringSubmatch(e.Msg); len(x) > 0 {
@@ -101,6 +116,7 @@ func ClassifyIncidentEntry(e IncidentLogEntry, pids WorkerPidMap) *IncidentEvent
 			severity := IncidentSeverityWarn
 			class := "command-failure"
 			msg := firstLine(x[2])
+			tokens := []string{}
 			summary := fmt.Sprintf("command %s failed: %s", x[1], truncateText(msg, 100))
 			if strings.Contains(msg, "Timed out waiting for daemon worker response") {
 				severity = IncidentSeverityError
@@ -110,9 +126,21 @@ func ClassifyIncidentEntry(e IncidentLogEntry, pids WorkerPidMap) *IncidentEvent
 				severity = IncidentSeverityError
 				class = "auth"
 				summary = fmt.Sprintf("command %s failed: worker authentication failed", x[1])
+			} else if strings.Contains(msg, "Session worker is starting") {
+				severity = IncidentSeverityWarn
+				summary = fmt.Sprintf("command %s failed: session worker is starting", x[1])
+			} else if strings.Contains(msg, "preparing an update") {
+				severity = IncidentSeverityInfo
+				summary = fmt.Sprintf("command %s failed: update restart in preparation", x[1])
+			} else if strings.Contains(msg, "Session worker is recovering") {
+				severity = IncidentSeverityWarn
+				summary = fmt.Sprintf("command %s failed: session worker is recovering", x[1])
+			} else if u := incidentPatterns["unknownSession"].FindStringSubmatch(msg); len(u) > 1 {
+				severity = IncidentSeverityWarn
+				summary = fmt.Sprintf("command %s failed: unknown active session %s", x[1], u[1])
+				tokens = append(tokens, u[1])
 			}
 			sub := daemonSubject(e)
-			tokens := []string{}
 			if name == "daemonCommand" {
 				sub = "worker"
 				if wid != nil {
@@ -136,7 +164,19 @@ func ClassifyIncidentEntry(e IncidentLogEntry, pids WorkerPidMap) *IncidentEvent
 			subject = "session " + x[1]
 			tok = append(tok, x[1])
 		}
-		return ptrEvent(incidentEvent(e, sev, IncidentCategorySupervisor, cl, subject, "client catch-up failed: "+truncateText(firstLine(x[2]), 100), tok...))
+		summary := "client catch-up failed"
+		if x[1] != "" {
+			summary += " for session " + x[1]
+		}
+		summary += ": " + truncateText(errorMessage(firstLine(x[2])), 100)
+		return ptrEvent(incidentEvent(e, sev, IncidentCategorySupervisor, cl, subject, summary, tok...))
+	}
+	if x := incidentPatterns["heartbeat"].FindStringSubmatch(m); len(x) > 1 {
+		sev, cl := IncidentSeverityWarn, "command-failure"
+		if strings.Contains(x[1], "Timed out waiting for daemon worker response") {
+			sev, cl = IncidentSeverityError, "timeout"
+		}
+		return ptrEvent(incidentEvent(e, sev, IncidentCategorySupervisor, cl, daemonSubject(e), "worker heartbeat list failed: "+truncateText(errorMessage(firstLine(x[1])), 100)))
 	}
 	recovery := []struct {
 		pat, class string
@@ -156,6 +196,21 @@ func ClassifyIncidentEntry(e IncidentLogEntry, pids WorkerPidMap) *IncidentEvent
 			}
 			return ptrEvent(incidentEvent(e, r.sev, r.cat, r.class, "worker "+w, summary, w))
 		}
+	}
+	if x := incidentPatterns["migrated"].FindStringSubmatch(m); len(x) > 1 {
+		return ptrEvent(incidentEvent(e, IncidentSeverityInfo, IncidentCategoryRecovery, "recovery-action", daemonSubject(e), "migrated "+x[1]+" scheduled jobs into session artifacts"))
+	}
+	if incidentPatterns["replacement"].MatchString(m) {
+		return ptrEvent(incidentEvent(e, IncidentSeverityInfo, IncidentCategoryRecovery, "recovery-action", daemonSubject(e), m))
+	}
+	if incidentPatterns["woke"].MatchString(m) {
+		return ptrEvent(incidentEvent(e, IncidentSeverityInfo, IncidentCategorySupervisor, "supervisor-action", daemonSubject(e), m))
+	}
+	if x := incidentPatterns["evictedIdle"].FindStringSubmatch(m); len(x) > 3 {
+		return ptrEvent(incidentEvent(e, IncidentSeverityInfo, IncidentCategorySupervisor, "worker-stop", "worker "+x[1], fmt.Sprintf("evicted idle worker %s (idle %sm, %s session(s))", x[1], x[2], x[3]), x[1]))
+	}
+	if x := incidentPatterns["evictedEmpty"].FindStringSubmatch(m); len(x) > 1 {
+		return ptrEvent(incidentEvent(e, IncidentSeverityInfo, IncidentCategorySupervisor, "worker-stop", "worker "+x[1], "evicted empty session worker "+x[1]+" on last detach", x[1]))
 	}
 	if e.Component == "coding-agent.daemon" && wid != nil {
 		if ev := workerStderr(e, *wid, m, false); ev != nil {
@@ -213,7 +268,11 @@ func workerStderr(e IncidentLogEntry, id, body string, generic bool) *IncidentEv
 }
 func CollectIncidentEvents(entries []IncidentLogEntry, pids WorkerPidMap) []IncidentEvent {
 	out := []IncidentEvent{}
-	last := map[string]IncidentEvent{}
+	type seenLifecycle struct {
+		event     IncidentEvent
+		component string
+	}
+	last := map[string]seenLifecycle{}
 	for _, e := range entries {
 		v := ClassifyIncidentEntry(e, pids)
 		if v == nil {
@@ -221,10 +280,10 @@ func CollectIncidentEvents(entries []IncidentLogEntry, pids WorkerPidMap) []Inci
 		}
 		if v.EventClass == "worker-start" || v.EventClass == "worker-stop" || v.EventClass == "worker-crash" || v.EventClass == "worker-passivation" {
 			k := v.Category.AsStr() + "|" + v.Summary
-			if prev, ok := last[k]; ok && prev.TimeMs != v.TimeMs && prev.TimeMs-v.TimeMs <= 2000 && prev.TimeMs-v.TimeMs >= -2000 {
+			if prev, ok := last[k]; ok && prev.component != e.Component && prev.event.TimeMs-v.TimeMs <= 2000 && prev.event.TimeMs-v.TimeMs >= -2000 {
 				continue
 			}
-			last[k] = *v
+			last[k] = seenLifecycle{event: *v, component: e.Component}
 		}
 		out = append(out, *v)
 	}
