@@ -2,6 +2,7 @@ package core
 
 import (
 	"encoding/json"
+	"fmt"
 
 	"github.com/csmoke66/beehive/internal/types"
 )
@@ -28,6 +29,80 @@ type AuthCredential struct {
 	Resource      *string `json:"resource,omitempty"`
 	Issuer        *string `json:"issuer,omitempty"`
 	AudienceMode  *string `json:"audienceMode,omitempty"`
+}
+
+func (a AuthCredential) MarshalJSON() ([]byte, error) {
+	switch a.Type {
+	case "api_key":
+		return json.Marshal(struct {
+			Type string `json:"type"`
+			Key  string `json:"key"`
+		}{a.Type, a.Key})
+	case "mcp_static_token":
+		return json.Marshal(struct {
+			Type     string  `json:"type"`
+			Bearer   string  `json:"bearer"`
+			Endpoint *string `json:"endpoint,omitempty"`
+		}{a.Type, a.Bearer, a.Endpoint})
+	case "oauth":
+		return json.Marshal(struct {
+			Type          string  `json:"type"`
+			Access        string  `json:"access"`
+			Refresh       *string `json:"refresh"`
+			Expires       int64   `json:"expires"`
+			AccountID     *string `json:"accountId,omitempty"`
+			EnterpriseURL *string `json:"enterpriseUrl,omitempty"`
+			Endpoint      *string `json:"endpoint,omitempty"`
+			TokenEndpoint *string `json:"tokenEndpoint,omitempty"`
+			ClientID      *string `json:"clientId,omitempty"`
+			Resource      *string `json:"resource,omitempty"`
+			Issuer        *string `json:"issuer,omitempty"`
+			AudienceMode  *string `json:"audienceMode,omitempty"`
+		}{a.Type, a.Access, a.Refresh, a.Expires, a.AccountID, a.EnterpriseURL, a.Endpoint, a.TokenEndpoint, a.ClientID, a.Resource, a.Issuer, a.AudienceMode})
+	default:
+		return nil, fmt.Errorf("unknown auth credential type %q", a.Type)
+	}
+}
+func (a *AuthCredential) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		Type          string  `json:"type"`
+		Key           *string `json:"key"`
+		Bearer        *string `json:"bearer"`
+		Access        *string `json:"access"`
+		Refresh       *string `json:"refresh"`
+		Expires       *int64  `json:"expires"`
+		Endpoint      *string `json:"endpoint"`
+		AccountID     *string `json:"accountId"`
+		EnterpriseURL *string `json:"enterpriseUrl"`
+		TokenEndpoint *string `json:"tokenEndpoint"`
+		ClientID      *string `json:"clientId"`
+		Resource      *string `json:"resource"`
+		Issuer        *string `json:"issuer"`
+		AudienceMode  *string `json:"audienceMode"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	switch raw.Type {
+	case "api_key":
+		if raw.Key == nil {
+			return fmt.Errorf("api_key credential requires key")
+		}
+		*a = AuthCredential{Type: raw.Type, Key: *raw.Key}
+	case "mcp_static_token":
+		if raw.Bearer == nil {
+			return fmt.Errorf("mcp_static_token credential requires bearer")
+		}
+		*a = AuthCredential{Type: raw.Type, Bearer: *raw.Bearer, Endpoint: raw.Endpoint}
+	case "oauth":
+		if raw.Access == nil || raw.Expires == nil {
+			return fmt.Errorf("oauth credential requires access and expires")
+		}
+		*a = AuthCredential{Type: raw.Type, Access: *raw.Access, Refresh: raw.Refresh, Expires: *raw.Expires, Endpoint: raw.Endpoint, AccountID: raw.AccountID, EnterpriseURL: raw.EnterpriseURL, TokenEndpoint: raw.TokenEndpoint, ClientID: raw.ClientID, Resource: raw.Resource, Issuer: raw.Issuer, AudienceMode: raw.AudienceMode}
+	default:
+		return fmt.Errorf("unknown auth credential type %q", raw.Type)
+	}
+	return nil
 }
 
 func (a AuthCredential) CredentialType() string { return a.Type }

@@ -21,3 +21,24 @@ func TestAuthStorageDataPreservesKeyOrder(t *testing.T) {
 		t.Fatalf("keys=%v", got)
 	}
 }
+
+func TestAuthCredentialTaggedFormats(t *testing.T) {
+	cases := []struct{ input, want string }{
+		{`{"type":"api_key","key":"sk"}`, `{"type":"api_key","key":"sk"}`},
+		{`{"type":"mcp_static_token","bearer":"tok"}`, `{"type":"mcp_static_token","bearer":"tok"}`},
+		{`{"type":"oauth","access":"a","refresh":null,"expires":123}`, `{"type":"oauth","access":"a","refresh":null,"expires":123}`},
+	}
+	for _, tc := range cases {
+		var c AuthCredential
+		if err := json.Unmarshal([]byte(tc.input), &c); err != nil {
+			t.Fatal(err)
+		}
+		b, err := json.Marshal(c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(b) != tc.want {
+			t.Errorf("got %s want %s", b, tc.want)
+		}
+	}
+}
