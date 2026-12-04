@@ -3,6 +3,7 @@ package core
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"math"
 	"strings"
 )
@@ -106,11 +107,28 @@ func ValidateFields(side string, fields Fields, obj map[string]any) error {
 	}
 	return nil
 }
+func ParseWorkflowInput(input any, inputFields, outputFields Fields) (WorkflowInput, error) {
+	data, ok := input.(map[string]any)
+	if !ok {
+		return WorkflowInput{}, fmt.Errorf("workflow input must be a JSON object")
+	}
+	if err := ValidateFields("input", inputFields, data); err != nil {
+		return WorkflowInput{}, err
+	}
+	return WorkflowInput{Data: data, OutputFields: outputFields}, nil
+}
+
 func ParseWorkflowOutput(fields Fields, text string) (any, error) {
 	var v any
 	d := json.NewDecoder(strings.NewReader(text))
 	d.UseNumber()
 	if err := d.Decode(&v); err != nil {
+		return nil, fmt.Errorf("workflow final answer is not JSON: %w", err)
+	}
+	var extra any
+	if err := d.Decode(&extra); err == nil {
+		return nil, fmt.Errorf("workflow final answer is not JSON: trailing value")
+	} else if err != io.EOF {
 		return nil, fmt.Errorf("workflow final answer is not JSON: %w", err)
 	}
 	m, ok := v.(map[string]any)
