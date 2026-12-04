@@ -1,6 +1,7 @@
 package core
 
 import (
+	"strings"
 	"time"
 )
 
@@ -105,3 +106,76 @@ func normalizeSubagentKeepAlive(v *uint64) uint64 {
 	return n
 }
 func nowMillis() uint64 { return uint64(time.Now().UnixMilli()) }
+func CreateAutonomousRuntimeState(config, defaults *AgentAutonomousConfig) AutonomousRuntimeState {
+	if defaults == nil {
+		defaults = &AgentAutonomousConfig{}
+	}
+	enabled := config != nil && config.Enabled != nil && *config.Enabled
+	get := func(v, d *uint64, fallback uint64) uint64 {
+		if d != nil {
+			fallback = normalizeAutonomousLimit(d, fallback)
+		}
+		if config != nil {
+			return normalizeAutonomousLimit(v, fallback)
+		}
+		return fallback
+	}
+	s := AutonomousRuntimeState{Enabled: enabled, Limits: AutonomousLimits{get(nil, defaults.MaxContinuations, DefaultMaxContinuations), get(nil, defaults.MaxTurns, DefaultMaxTurns), get(nil, defaults.MaxTokens, DefaultMaxTokens), get(nil, defaults.TimeoutMS, DefaultTimeoutMS)}, ContinuationPrompt: DefaultAutonomousContinuationPrompt, Gates: NormalizedGateConfig{Commands: []string{}, MaxRetries: DefaultGateMaxRetries, TimeoutMS: DefaultGateTimeoutMS}, GateAttempts: map[string]uint64{}, SubagentKeepAliveMS: normalizeSubagentKeepAlive(nil)}
+	if config != nil {
+		s.Limits = AutonomousLimits{get(config.MaxContinuations, defaults.MaxContinuations, DefaultMaxContinuations), get(config.MaxTurns, defaults.MaxTurns, DefaultMaxTurns), get(config.MaxTokens, defaults.MaxTokens, DefaultMaxTokens), get(config.TimeoutMS, defaults.TimeoutMS, DefaultTimeoutMS)}
+		if config.ContinuationPrompt != nil && strings.TrimSpace(*config.ContinuationPrompt) != "" {
+			s.ContinuationPrompt = strings.TrimSpace(*config.ContinuationPrompt)
+		}
+		if config.Gates != nil {
+			s.Gates = NormalizedGateConfig{Commands: config.Gates.Commands, MaxRetries: normalizeAutonomousLimit(config.Gates.MaxRetries, DefaultGateMaxRetries), TimeoutMS: normalizeAutonomousLimit(config.Gates.TimeoutMS, DefaultGateTimeoutMS)}
+		}
+		s.SubagentKeepAliveMS = normalizeSubagentKeepAlive(config.SubagentKeepAliveMS)
+		if enabled {
+			n := nowMillis()
+			s.StartedAt = &n
+		}
+	}
+	return s
+}
+func SetAutonomousEnabled(s *AutonomousRuntimeState, enabled bool) {
+	s.Enabled = enabled
+	s.GateAttempts = map[string]uint64{}
+	s.LastGateFailure = nil
+	s.LastGateFailureSnapshot = nil
+	if enabled {
+		s.ContinuationsUsed = 0
+		s.TurnsUsed = 0
+		s.TokensUsed = 0
+		n := nowMillis()
+		s.StartedAt = &n
+	} else {
+		s.StartedAt = nil
+	}
+}
+func SetAutonomousLimits(s *AutonomousRuntimeState, c AgentAutonomousConfig) {
+	s.Limits.MaxContinuations = normalizeAutonomousLimit(c.MaxContinuations, s.Limits.MaxContinuations)
+	s.Limits.MaxTurns = normalizeAutonomousLimit(c.MaxTurns, s.Limits.MaxTurns)
+	s.Limits.MaxTokens = normalizeAutonomousLimit(c.MaxTokens, s.Limits.MaxTokens)
+	s.Limits.TimeoutMS = normalizeAutonomousLimit(c.TimeoutMS, s.Limits.TimeoutMS)
+	if c.ContinuationPrompt != nil && strings.TrimSpace(*c.ContinuationPrompt) != "" {
+		s.ContinuationPrompt = strings.TrimSpace(*c.ContinuationPrompt)
+	}
+	if c.Gates != nil {
+		if c.Gates.Commands != nil {
+			s.Gates.Commands = c.Gates.Commands
+		}
+		s.Gates.MaxRetries = normalizeAutonomousLimit(c.Gates.MaxRetries, s.Gates.MaxRetries)
+		s.Gates.TimeoutMS = normalizeAutonomousLimit(c.Gates.TimeoutMS, s.Gates.TimeoutMS)
+	}
+	if c.SubagentKeepAliveMS != nil {
+		s.SubagentKeepAliveMS = normalizeSubagentKeepAlive(c.SubagentKeepAliveMS)
+	}
+}
+func AutonomousStatus(s *AutonomousRuntimeState) AgentAutonomousStatus {
+	return AgentAutonomousStatus{Enabled: s.Enabled, ContinuationsUsed: s.ContinuationsUsed, TurnsUsed: s.TurnsUsed, TokensUsed: s.TokensUsed, StartedAt: s.StartedAt, Limits: s.Limits, Gates: s.Gates, GateAttempts: s.GateAttempts, LastGateFailure: s.LastGateFailure, SubagentKeepAliveMS: &s.SubagentKeepAliveMS}
+}
+func AddAutonomousUsage(s *AutonomousRuntimeState, input, output uint64) {
+	if s.Enabled {
+		s.TokensUsed += input + output
+	}
+}
