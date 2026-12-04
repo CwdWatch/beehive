@@ -6,6 +6,7 @@ import (
 	"path"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -53,7 +54,7 @@ func entryMessageRaw(e SessionStoreEntry) (json.RawMessage, bool) {
 
 // BranchContains reports whether an ID is on the active parent chain.
 func (s *SessionFile) BranchContains(id string) bool {
-	for _, e := range s.Branch() {
+	for _, e := range s.BranchView() {
 		if e.ID == id {
 			return true
 		}
@@ -93,23 +94,28 @@ func (s *SessionFile) BranchBridged() []SessionStoreEntry {
 
 // SessionName reads the latest nonblank session_info name on the active branch.
 func (s *SessionFile) SessionName() *string {
-	branch := s.Branch()
+	if w, ok := s.windowView(); ok && w.Name != nil {
+		return w.Name
+	}
+	branch := s.BranchView()
 	for i := len(branch) - 1; i >= 0; i-- {
-		if branch[i].Type != "session_info" {
-			continue
+		if branch[i].Type == "session_info" {
+			name := strings.TrimSpace(rawStringValue(branch[i].Fields["name"]))
+			if name != "" {
+				return &name
+			}
+			return nil
 		}
-		name := strings.TrimSpace(rawStringValue(branch[i].Fields["name"]))
-		if name != "" {
-			return &name
-		}
-		return nil
 	}
 	return nil
 }
 
 // SessionState reads the latest lifecycle status on the active branch.
 func (s *SessionFile) SessionState() *string {
-	branch := s.Branch()
+	if w, ok := s.windowView(); ok && w.State != nil {
+		return w.State
+	}
+	branch := s.BranchView()
 	for i := len(branch) - 1; i >= 0; i-- {
 		if branch[i].Type != "session_state" {
 			continue
@@ -128,7 +134,21 @@ func (s *SessionFile) SessionState() *string {
 // CompactionCount counts compaction markers on the active ancestry.
 func (s *SessionFile) CompactionCount() int {
 	n := 0
-	for _, e := range s.Branch() {
+	w, windowed := s.windowView()
+	if windowed {
+		n = w.CompactionCount
+	}
+	start := 0
+	if windowed {
+		start = w.LoadedEntries
+		if start < 0 {
+			start = 0
+		}
+		if start > len(s.Entries) {
+			start = len(s.Entries)
+		}
+	}
+	for _, e := range s.Entries[start:] {
 		if e.Type == "compaction" {
 			n++
 		}
@@ -138,25 +158,32 @@ func (s *SessionFile) CompactionCount() int {
 
 // ScanMessageScalars counts active-branch messages and returns the last stored timestamp.
 func (s *SessionFile) ScanMessageScalars() MessageWindowScalars {
-	var result MessageWindowScalars
-	for _, e := range s.Branch() {
-		raw, ok := entryMessageRaw(e)
-		if !ok {
-			continue
-		}
+	result := MessageWindowScalars{}
+	for _, row := range s.displayRows() {
 		result.MessageCount++
-		if ts := messageTimestampValue(raw); ts != nil {
+		if ts := messageTimestampValue(row.message); ts != nil {
 			result.LastTimestampMS = ts
+		}
+	}
+	if w, ok := s.windowView(); ok {
+		for _, count := range w.DisplayRows {
+			result.MessageCount += count
+		}
+		if result.LastTimestampMS == nil {
+			result.LastTimestampMS = w.LastTimestampMS
 		}
 	}
 	return result
 }
 
 // MessageCount counts message entries on the active branch.
-func (s *SessionFile) MessageCount() int { return s.ScanMessageScalars().MessageCount }
+func (s *SessionFile) MessageCount() int { return s.WindowedMessageCount() }
 
 // FirstMessage returns the first user message text on the active branch.
 func (s *SessionFile) FirstMessage() *string {
+	if w, ok := s.windowView(); ok {
+		return w.FirstMessage
+	}
 	for _, e := range s.Entries {
 		raw, ok := entryMessageRaw(e)
 		if !ok || messageRoleValue(raw) != "user" {
@@ -219,7 +246,10 @@ func (s *SessionFile) HasUserContent() bool {
 // ToolCallCount counts tool-call blocks in active assistant messages.
 func (s *SessionFile) ToolCallCount() uint64 {
 	var count uint64
-	for _, e := range s.Branch() {
+	if window, ok := s.windowView(); ok {
+		count = window.OlderToolCalls
+	}
+	for _, e := range s.BranchView() {
 		raw, ok := entryMessageRaw(e)
 		if !ok || messageRoleValue(raw) != "assistant" {
 			continue
@@ -240,20 +270,14 @@ func (s *SessionFile) ToolCallCount() uint64 {
 }
 
 // LastUserPromptMS returns the timestamp of the newest user message on the active branch.
-func (s *SessionFile) LastUserPromptMS() *uint64 {
-	branch := s.Branch()
-	for i := len(branch) - 1; i >= 0; i-- {
-		raw, ok := entryMessageRaw(branch[i])
-		if ok && messageRoleValue(raw) == "user" {
-			return messageTimestampValue(raw)
-		}
-	}
-	return nil
-}
+func (s *SessionFile) LastUserPromptMS() *uint64 { return s.LastUserPromptTimestamp() }
 
 // HasThinkingLevel reports whether a thinking-level change appears on the active branch.
 func (s *SessionFile) HasThinkingLevel() bool {
-	for _, e := range s.Branch() {
+	if w, ok := s.windowView(); ok && w.HasThinkingLevel {
+		return true
+	}
+	for _, e := range s.BranchView() {
 		if e.Type == "thinking_level_change" {
 			return true
 		}
@@ -263,7 +287,10 @@ func (s *SessionFile) HasThinkingLevel() bool {
 
 // HasServiceTier reports whether a service-tier change appears on the active branch.
 func (s *SessionFile) HasServiceTier() bool {
-	for _, e := range s.Branch() {
+	if w, ok := s.windowView(); ok && w.HasServiceTier {
+		return true
+	}
+	for _, e := range s.BranchView() {
 		if e.Type == "service_tier_change" {
 			return true
 		}
@@ -273,7 +300,7 @@ func (s *SessionFile) HasServiceTier() bool {
 
 // CompactedMessages returns the context transcript, using the latest compaction cut.
 func (s *SessionFile) CompactedMessages() []json.RawMessage {
-	branch := s.Branch()
+	branch := s.BranchView()
 	latest := -1
 	for i, e := range branch {
 		if e.Type == "compaction" {
@@ -376,10 +403,9 @@ func isoTimestampMS(timestamp string) uint64 {
 }
 
 // TranscriptPage returns a bounded display slice with compactions represented in place.
-func (s *SessionFile) TranscriptPage(page TranscriptPage) *TranscriptPageRows {
-	branch := s.Branch()
+func (s *SessionFile) displayRows() []transcriptDisplayRow {
 	rows := []transcriptDisplayRow{}
-	for _, e := range branch {
+	for _, e := range s.BranchView() {
 		if e.Type == "compaction" {
 			rows = append(rows, transcriptDisplayRow{e.ID, compactionSummary(e, 0)})
 			continue
@@ -388,85 +414,142 @@ func (s *SessionFile) TranscriptPage(page TranscriptPage) *TranscriptPageRows {
 			rows = append(rows, transcriptDisplayRow{e.ID, m})
 		}
 	}
+	return rows
+}
+func indexDisplayRow(rows []transcriptDisplayRow, id string) int {
+	for i, row := range rows {
+		if row.id == id {
+			return i
+		}
+	}
+	return -1
+}
+func continuesTranscriptRun(message json.RawMessage) bool {
+	role := messageRoleValue(message)
+	return role == "toolResult" || role == "custom"
+}
+
+func (s *SessionFile) TranscriptPage(page TranscriptPage) *TranscriptPageRows {
+	rows := s.displayRows()
+	selected := []transcriptDisplayRow{}
+	more := false
 	limit := page.Limit
 	if limit < 0 {
 		limit = 0
 	}
-	start, end := 0, len(rows)
 	if page.From == "start" {
+		after := -1
 		if page.After != nil {
-			found := false
-			for i, r := range rows {
-				if r.id == *page.After {
-					start = i + 1
-					found = true
-					break
-				}
-			}
-			if !found {
+			after = indexDisplayRow(rows, *page.After)
+			if after < 0 {
 				return nil
 			}
 		}
+		until := len(rows)
 		if page.Until != nil {
-			found := false
-			for i, r := range rows {
-				if r.id == *page.Until {
-					end = i
-					found = true
-					break
-				}
-			}
-			if !found {
+			until = indexDisplayRow(rows, *page.Until)
+			if until < 0 {
 				return nil
 			}
 		}
-		pageEnd := start + limit
-		if pageEnd > end {
-			pageEnd = end
+		if after > until {
+			return nil
 		}
-		if pageEnd > len(rows) {
-			pageEnd = len(rows)
+		first := after + 1
+		available := until - first
+		if available < 0 {
+			available = 0
 		}
-		end = pageEnd
+		if available <= limit {
+			selected = append(selected, rows[first:until]...)
+		} else if limit > 0 {
+			contextStart := first - limit
+			if contextStart < 0 {
+				contextStart = 0
+			}
+			sliceEnd := first + 2*limit
+			if sliceEnd > until {
+				sliceEnd = until
+			}
+			slice := append([]transcriptDisplayRow(nil), rows[contextStart:sliceEnd]...)
+			pageStart := first - contextStart
+			cut := settleTranscriptCut(slice, pageStart+limit)
+			if cut > pageStart {
+				selected = append(selected, slice[pageStart:cut]...)
+				more = true
+			} else {
+				selected = append(selected, rows[first:until]...)
+			}
+		} else {
+			more = true
+		}
 	} else {
+		before := len(rows)
+		sentinel := false
 		if page.Before != nil {
-			found := false
-			for i, r := range rows {
-				if r.id == *page.Before {
-					end = i
-					found = true
-					break
-				}
-			}
-			if !found {
+			before = indexDisplayRow(rows, *page.Before)
+			if before < 0 {
 				return nil
 			}
+			sentinel = true
 		}
-		start = end - limit
-		if start < 0 {
-			start = 0
+		slice := []transcriptDisplayRow{}
+		from := before - 1
+		if sentinel {
+			slice = append(slice, rows[before])
+		}
+		take := limit
+		for i := from; i >= 0 && take > 0; i-- {
+			slice = append(slice, rows[i])
+			take--
+		}
+		for len(slice) > 0 && continuesTranscriptRun(slice[len(slice)-1].message) {
+			i := from - len(slice) + 1
+			if i < 0 {
+				break
+			}
+			slice = append(slice, rows[i])
+		}
+		pageRows := len(slice) - boolInt(sentinel)
+		contextRows := 0
+		for i := from - len(slice) + 1; i >= 0 && contextRows < limit; i-- {
+			slice = append(slice, rows[i])
+			contextRows++
+		}
+		olderRemain := from-len(slice)+1 >= 0
+		for i, j := 0, len(slice)-1; i < j; i, j = i+1, j-1 {
+			slice[i], slice[j] = slice[j], slice[i]
+		}
+		cut := settleTranscriptCut(slice, len(slice)-contextRows-pageRows)
+		if cut < 0 {
+			cut = 0
+		}
+		if cut > pageRows+contextRows {
+			cut = pageRows + contextRows
+		}
+		end := len(slice) - boolInt(sentinel)
+		selected = append(selected, slice[cut:end]...)
+		more = cut > 0 || olderRemain
+		if _, ok := s.windowView(); ok {
+			more = true
 		}
 	}
-	if start > end {
-		start = end
-	}
-	if start > 0 && start < len(rows) {
-		start = settleTranscriptCut(rows, start)
-	}
-	if end > 0 && end < len(rows) {
-		end = settleTranscriptCut(rows, end)
-	}
-	selected := rows[start:end]
-	out := &TranscriptPageRows{Messages: make([]json.RawMessage, 0, len(selected)), More: start > 0 || end < len(rows)}
+	out := &TranscriptPageRows{Messages: make([]json.RawMessage, 0, len(selected)), More: more}
 	if len(selected) > 0 {
-		a, b := selected[0].id, selected[len(selected)-1].id
-		out.FirstEntryID = &a
-		out.LastEntryID = &b
+		first, last := selected[0].id, selected[len(selected)-1].id
+		out.FirstEntryID = &first
+		out.LastEntryID = &last
 	}
-	for _, r := range selected {
-		out.Messages = append(out.Messages, r.message)
+	for _, row := range selected {
+		out.Messages = append(out.Messages, row.message)
 	}
 	return out
+}
+func boolInt(value bool) int {
+	if value {
+		return 1
+	}
+	return 0
 }
 
 type transcriptDisplayRow struct {
@@ -564,16 +647,42 @@ func WarningShownRow(e SessionStoreEntry) bool {
 
 // AnthropicWarningShown reports whether the active branch contains the warning marker.
 func (s *SessionFile) AnthropicWarningShown() bool {
-	for _, e := range s.Branch() {
-		if WarningShownRow(e) {
+	if window, ok := s.windowView(); ok && window.AnthropicWarningShown {
+		return true
+	}
+	for _, entry := range s.BranchView() {
+		if WarningShownRow(entry) {
+			anthropicWarningViews.Store(s, true)
 			return true
 		}
 	}
-	return false
+	value, _ := anthropicWarningViews.Load(s)
+	shown, _ := value.(bool)
+	return shown
 }
 
-// HydrateAnthropicWarningFlag recomputes warning state from persisted rows.
-func (s *SessionFile) HydrateAnthropicWarningFlag() bool { return s.AnthropicWarningShown() }
+var anthropicWarningViews sync.Map
+
+// HydrateAnthropicWarningFlag records the active branch's durable warning marker.
+func (s *SessionFile) HydrateAnthropicWarningFlag() bool {
+	shown := false
+	if window, ok := s.windowView(); ok {
+		shown = window.AnthropicWarningShown
+	}
+	if !shown {
+		for _, entry := range s.BranchView() {
+			if WarningShownRow(entry) {
+				shown = true
+				break
+			}
+		}
+	}
+	anthropicWarningViews.Store(s, shown)
+	return shown
+}
+
+// RecordAnthropicWarningShown updates the view after the marker has been durably persisted.
+func (s *SessionFile) RecordAnthropicWarningShown() { anthropicWarningViews.Store(s, true) }
 
 // SessionMessages returns the requested offset/limit slice of matching active-branch messages.
 func (s *SessionFile) SessionMessages(start int64, limit int, keepRole func(string) bool) SessionMessages {
@@ -582,7 +691,7 @@ func (s *SessionFile) SessionMessages(start int64, limit int, keepRole func(stri
 		message json.RawMessage
 	}
 	items := []item{}
-	for _, e := range s.Branch() {
+	for _, e := range s.BranchView() {
 		var m json.RawMessage
 		var ok bool
 		if e.Type == "compaction" {
@@ -651,7 +760,7 @@ func CompileRoleFilter(patterns []string) (func(string) bool, error) {
 // BranchRoleCounts returns display message counts keyed by role.
 func (s *SessionFile) BranchRoleCounts() map[string]int {
 	counts := map[string]int{}
-	for _, e := range s.Branch() {
+	for _, e := range s.BranchView() {
 		var m json.RawMessage
 		var ok bool
 		if e.Type == "compaction" {
@@ -680,7 +789,7 @@ func (s *SessionFile) SortedBranchRoles() []string {
 
 // CompactionClockState restores the newest active-time checkpoint on the branch.
 func (s *SessionFile) CompactionClockState() (uint64, *string) {
-	branch := s.Branch()
+	branch := s.BranchView()
 	for i := len(branch) - 1; i >= 0; i-- {
 		e := branch[i]
 		if e.Type == "compaction" {
@@ -700,12 +809,9 @@ func (s *SessionFile) CompactionClockState() (uint64, *string) {
 	return 0, nil
 }
 
-// WindowBoundaryModel is unavailable for a full-history store.
-func (s *SessionFile) WindowBoundaryModel() *[2]string { return nil }
-
 // LastUserPromptTimestamp returns the newest prompt's timestamp in milliseconds.
 func (s *SessionFile) LastUserPromptTimestamp() *uint64 {
-	branch := s.Branch()
+	branch := s.BranchView()
 	for i := len(branch) - 1; i >= 0; i-- {
 		raw, ok := entryMessageRaw(branch[i])
 		if !ok || messageRoleValue(raw) != "user" {
@@ -723,5 +829,386 @@ func (s *SessionFile) LastUserPromptTimestamp() *uint64 {
 		}
 		return nil
 	}
+	if window, ok := s.windowView(); ok {
+		return window.LastUserPromptMS
+	}
 	return nil
+}
+
+// SessionWindowView contains the discarded-prefix summary needed by a retained session view.
+// The loader installs this metadata after validating its window snapshot.
+type SessionWindowView struct {
+	LoadedEntries         int
+	RetainedIDs           map[string]bool
+	MessageCount          int
+	FirstMessage          *string
+	CompactionCount       int
+	HasThinkingLevel      bool
+	HasServiceTier        bool
+	Model                 *[2]string
+	BoundaryModel         *[2]string
+	ThinkingLevel         string
+	ServiceTier           json.RawMessage
+	DisplayRows           map[string]int
+	LastTimestampMS       *uint64
+	OlderToolCalls        uint64
+	OlderPathStats        json.RawMessage
+	AnthropicWarningShown bool
+	LastUserPromptMS      *uint64
+	Name                  *string
+	State                 *string
+}
+
+var sessionWindowViews sync.Map // map[*SessionFile]SessionWindowView
+
+// SetWindowView installs validated retained-prefix metadata for a store.
+func (s *SessionFile) SetWindowView(window SessionWindowView) { sessionWindowViews.Store(s, window) }
+
+// ClearWindowView removes window metadata after the store is fully hydrated.
+func (s *SessionFile) ClearWindowView() {
+	sessionWindowViews.Delete(s)
+	anthropicWarningViews.Delete(s)
+}
+func (s *SessionFile) windowView() (SessionWindowView, bool) {
+	value, ok := sessionWindowViews.Load(s)
+	if !ok {
+		return SessionWindowView{}, false
+	}
+	window, ok := value.(SessionWindowView)
+	return window, ok
+}
+
+// BranchView returns the active branch restricted to a retained window when one is installed.
+func (s *SessionFile) BranchView() []SessionStoreEntry {
+	window, windowed := s.windowView()
+	current := s.LeafID
+	seen := map[string]bool{}
+	out := []SessionStoreEntry{}
+	for current != "" && !seen[current] {
+		seen[current] = true
+		e, ok := s.Entry(current)
+		if !ok {
+			break
+		}
+		position := s.byID[current]
+		if windowed && position < window.LoadedEntries && len(window.RetainedIDs) > 0 && !window.RetainedIDs[current] {
+			break
+		}
+		out = append(out, e)
+		if e.ParentID == nil {
+			break
+		}
+		current = *e.ParentID
+	}
+	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
+		out[i], out[j] = out[j], out[i]
+	}
+	return out
+}
+
+// RestoredSessionSettings is the session context reconstructed from branch rows.
+type RestoredSessionSettings struct {
+	Messages      []json.RawMessage
+	ThinkingLevel string
+	ServiceTier   json.RawMessage
+	Model         *[2]string
+}
+
+// RestoredSettings folds persisted settings over a window seed or the default empty context.
+func (s *SessionFile) RestoredSettings() RestoredSessionSettings {
+	window, windowed := s.windowView()
+	ctx := RestoredSessionSettings{Messages: []json.RawMessage{}, ThinkingLevel: window.ThinkingLevel, ServiceTier: window.ServiceTier, Model: window.Model}
+	entries := s.BranchView()
+	if windowed {
+		start := window.LoadedEntries
+		if start < 0 {
+			start = 0
+		}
+		if start > len(s.Entries) {
+			start = len(s.Entries)
+		}
+		entries = s.Entries[start:]
+	}
+	for _, e := range entries {
+		switch e.Type {
+		case "model_change":
+			provider, model := rawStringValue(e.Fields["provider"]), rawStringValue(e.Fields["modelId"])
+			if provider != "" && model != "" {
+				pair := [2]string{provider, model}
+				ctx.Model = &pair
+			}
+		case "message":
+			raw, ok := entryMessageRaw(e)
+			if !ok {
+				continue
+			}
+			if messageRoleValue(raw) == "assistant" {
+				m := rawObject(raw)
+				provider, model := rawStringValue(m["provider"]), rawStringValue(m["model"])
+				if provider != "" && model != "" {
+					pair := [2]string{provider, model}
+					ctx.Model = &pair
+				}
+			}
+			if !windowed {
+				ctx.Messages = append(ctx.Messages, raw)
+			}
+		case "thinking_level_change":
+			if level := rawStringValue(e.Fields["thinkingLevel"]); level != "" {
+				ctx.ThinkingLevel = level
+			}
+		case "service_tier_change":
+			ctx.ServiceTier = e.Fields["serviceTier"]
+		}
+	}
+	return ctx
+}
+
+// RestoredSettingsFromIndex folds only rows appended after a retained window boundary.
+func (s *SessionFile) RestoredSettingsFromIndex() RestoredSessionSettings {
+	return s.RestoredSettings()
+}
+
+// RestoredSettingsStart reports the first branch position that follows the retained prefix.
+func (s *SessionFile) RestoredSettingsStart() int {
+	window, ok := s.windowView()
+	if !ok {
+		return 0
+	}
+	return window.LoadedEntries
+}
+
+// WindowedMessageCount includes the discarded prefix summary and loaded tail.
+func (s *SessionFile) WindowedMessageCount() int {
+	window, ok := s.windowView()
+	if !ok {
+		n := 0
+		for _, e := range s.Entries {
+			if e.Type == "message" {
+				n++
+			}
+		}
+		return n
+	}
+	n := window.MessageCount
+	start := window.LoadedEntries
+	if start < 0 {
+		start = 0
+	}
+	if start > len(s.Entries) {
+		start = len(s.Entries)
+	}
+	for _, e := range s.Entries[start:] {
+		if e.Type == "message" {
+			n++
+		}
+	}
+	return n
+}
+
+// WindowBoundaryModel returns the model seeded at the retained boundary.
+func (s *SessionFile) WindowBoundaryModel() *[2]string {
+	window, ok := s.windowView()
+	if ok && window.BoundaryModel != nil {
+		return window.BoundaryModel
+	}
+	branch := s.BranchView()
+	for i := len(branch) - 1; i >= 0; i-- {
+		if branch[i].Type != "compaction" {
+			continue
+		}
+		cut := rawStringValue(branch[i].Fields["firstKeptEntryId"])
+		for j := i - 1; j >= 0; j-- {
+			if cut != "" && branch[j].ID == cut {
+				break
+			}
+			if branch[j].Type == "model_change" {
+				provider := rawStringValue(branch[j].Fields["provider"])
+				model := rawStringValue(branch[j].Fields["modelId"])
+				if provider != "" && model != "" {
+					value := [2]string{provider, model}
+					return &value
+				}
+			}
+		}
+		break
+	}
+	return nil
+}
+
+// SessionMessagesWindowed selects the role-filtered active display transcript without hydrating an unloaded prefix.
+func (s *SessionFile) SessionMessagesWindowed(start int64, limit int, keepRole func(string) bool, runningCalls map[string]struct{}) (*SessionMessages, bool) {
+	rows := s.displayRows()
+	window, windowed := s.windowView()
+	prefix := 0
+	if windowed {
+		for role, count := range window.DisplayRows {
+			if keepRole == nil || keepRole(role) {
+				prefix += count
+			}
+		}
+	}
+	kept := make([]transcriptDisplayRow, 0, len(rows))
+	inFlight := -1
+	if len(runningCalls) > 0 {
+		for i := len(rows) - 1; i >= 0; i-- {
+			row := rows[i]
+			if messageRoleValue(row.message) != "assistant" {
+				continue
+			}
+			var m map[string]json.RawMessage
+			_ = json.Unmarshal(row.message, &m)
+			var blocks []map[string]json.RawMessage
+			_ = json.Unmarshal(m["content"], &blocks)
+			for _, block := range blocks {
+				id := rawStringValue(block["id"])
+				if rawStringValue(block["type"]) == "toolCall" {
+					if _, ok := runningCalls[id]; ok {
+						inFlight = i
+						break
+					}
+				}
+			}
+			if inFlight >= 0 {
+				break
+			}
+		}
+	}
+	for i, row := range rows {
+		role := messageRoleValue(row.message)
+		if keepRole != nil && !keepRole(role) {
+			continue
+		}
+		if i == inFlight {
+			continue
+		}
+		kept = append(kept, row)
+	}
+	total := prefix + len(kept)
+	var begin int
+	if start < 0 {
+		if start == (-1 << 63) {
+			begin = 0
+		} else {
+			back := int(-start)
+			if back > total {
+				begin = 0
+			} else {
+				begin = total - back
+			}
+		}
+	} else {
+		begin = int(start)
+		if begin > total {
+			begin = total
+		}
+	}
+	end := begin + limit
+	if limit < 0 {
+		end = total
+	}
+	if end < begin || end > total {
+		end = total
+	}
+	if begin < end && begin < prefix {
+		return nil, true
+	}
+	local := begin - prefix
+	if local < 0 {
+		local = 0
+	}
+	if local > len(kept) {
+		local = len(kept)
+	}
+	localEnd := end - prefix
+	if localEnd < local {
+		localEnd = local
+	}
+	if localEnd > len(kept) {
+		localEnd = len(kept)
+	}
+	result := &SessionMessages{Rows: make([]SessionMessageRow, 0, localEnd-local), Total: total}
+	for i := local; i < localEnd; i++ {
+		index := prefix + i
+		result.Rows = append(result.Rows, SessionMessageRow{Index: index, ID: kept[i].id, Message: kept[i].message})
+	}
+	return result, false
+}
+
+// DurableFirstKeptEntry computes a token-budget cut that never begins at a tool result.
+type DurableSessionCut struct {
+	FirstKeptEntryID string
+	TurnStartEntryID *string
+	IsSplitTurn      bool
+}
+
+func (s *SessionFile) DurableFirstKeptEntry(keepRecentTokens uint64) DurableSessionCut {
+	entries := s.Entries
+	cuts := []int{}
+	for i, e := range entries {
+		if isSessionCutPoint(e) {
+			cuts = append(cuts, i)
+		}
+	}
+	if len(cuts) == 0 {
+		if len(entries) == 0 {
+			return DurableSessionCut{}
+		}
+		return DurableSessionCut{FirstKeptEntryID: entries[0].ID}
+	}
+	cut := cuts[0]
+	var accumulated uint64
+	for i := len(entries) - 1; i >= 0; i-- {
+		e := entries[i]
+		if e.Type != "message" {
+			continue
+		}
+		raw, ok := entryMessageRaw(e)
+		if !ok {
+			continue
+		}
+		bytes, _ := json.Marshal(raw)
+		accumulated += uint64((len(bytes) + 3) / 4)
+		if accumulated >= keepRecentTokens {
+			cut = cuts[len(cuts)-1]
+			for _, candidate := range cuts {
+				if candidate >= i {
+					cut = candidate
+					break
+				}
+			}
+			break
+		}
+	}
+	for cut > 0 && entries[cut-1].Type != "compaction" && entries[cut-1].Type != "message" {
+		cut--
+	}
+	result := DurableSessionCut{FirstKeptEntryID: entries[cut].ID}
+	isUser := false
+	if entries[cut].Type == "message" {
+		isUser = messageRoleValue(entries[cut].Fields["message"]) == "user"
+	}
+	if !isUser {
+		for i := cut; i >= 0; i-- {
+			e := entries[i]
+			if e.Type == "branch_summary" || e.Type == "custom_message" || e.Type == "message" && (messageRoleValue(e.Fields["message"]) == "user" || messageRoleValue(e.Fields["message"]) == "bashExecution") {
+				id := e.ID
+				result.TurnStartEntryID = &id
+				result.IsSplitTurn = true
+				break
+			}
+		}
+	}
+	return result
+}
+func isSessionCutPoint(e SessionStoreEntry) bool {
+	switch e.Type {
+	case "branch_summary", "custom_message", "compaction":
+		return true
+	case "message":
+		role := messageRoleValue(e.Fields["message"])
+		return role != "toolResult" && role != ""
+	default:
+		return false
+	}
 }
