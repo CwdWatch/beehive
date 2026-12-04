@@ -1,5 +1,10 @@
 package core
 
+import (
+	"encoding/json"
+	"sync"
+)
+
 const DefaultMaxOutputChars = 65536
 const HostRequestShutdownTimeoutMS uint64 = 5000
 const KernelShutdownTimeoutMS uint64 = 5000
@@ -45,3 +50,135 @@ type KernelShutdownOptions struct {
 	Snapshot          bool
 	DrainHostRequests bool
 }
+
+type KernelDiffDisplay struct {
+	Path      string  `json:"path"`
+	OldStr    string  `json:"old_str"`
+	NewStr    string  `json:"new_str"`
+	StartLine *uint64 `json:"start_line,omitempty"`
+}
+type KernelSentAgentMessage struct {
+	ID             string                 `json:"id"`
+	Message        string                 `json:"message"`
+	DeliveryStatus SentDeliveryStatus     `json:"deliveryStatus"`
+	ReceiverRole   *ReceiverRole          `json:"receiverRole,omitempty"`
+	Target         SentAgentMessageTarget `json:"target"`
+}
+type SentDeliveryStatus string
+
+const (
+	SentDelivered SentDeliveryStatus = "delivered"
+	SentQueued    SentDeliveryStatus = "queued"
+)
+
+type ReceiverRole string
+
+const (
+	ReceiverParent  ReceiverRole = "parent"
+	ReceiverSibling ReceiverRole = "sibling"
+	ReceiverChild   ReceiverRole = "child"
+)
+
+type SentAgentMessageTarget struct {
+	ActiveSessionID string  `json:"activeSessionId"`
+	SessionID       string  `json:"sessionId"`
+	SessionName     *string `json:"sessionName,omitempty"`
+}
+type KernelBashCommands struct {
+	First string `json:"first"`
+	Count int    `json:"count"`
+	Lines int    `json:"lines"`
+}
+type KernelError = KernelErrorInfo
+type StreamCallback func(string, StreamName)
+type BackgroundWorkSettledCallback func()
+type LateSentAgentMessageCallback func(KernelSentAgentMessage)
+type ExecuteOptions struct {
+	Signal                 *AbortSignal
+	OnStream               StreamCallback
+	OnLateSentAgentMessage LateSentAgentMessageCallback
+	MaxOutputChars         *int
+	Internal               bool
+	ProtocolRepair         bool
+	CellTimeoutMS          *uint64
+}
+type HostRequestPayload struct {
+	Data json.RawMessage `json:"data"`
+}
+type HostRequestHandler func(HostRequestPayload) (json.RawMessage, error)
+type HostRequestHandlers struct {
+	mu       *sync.RWMutex
+	handlers map[string]HostRequestHandler
+}
+
+func (h *HostRequestHandlers) Register(requestType string, handler HostRequestHandler) {
+	if h.mu == nil {
+		h.mu = &sync.RWMutex{}
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.handlers == nil {
+		h.handlers = map[string]HostRequestHandler{}
+	}
+	h.handlers[requestType] = handler
+}
+func (h *HostRequestHandlers) Merge(other HostRequestHandlers) {
+	if h.mu == nil {
+		h.mu = &sync.RWMutex{}
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.handlers == nil {
+		h.handlers = map[string]HostRequestHandler{}
+	}
+	if other.mu == nil {
+		for k, v := range other.handlers {
+			h.handlers[k] = v
+		}
+		return
+	}
+	other.mu.RLock()
+	defer other.mu.RUnlock()
+	for k, v := range other.handlers {
+		h.handlers[k] = v
+	}
+}
+func (h *HostRequestHandlers) Get(name string) (HostRequestHandler, bool) {
+	if h.mu == nil {
+		return h.handlers[name], h.handlers[name] != nil
+	}
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	v, ok := h.handlers[name]
+	return v, ok
+}
+func (h *HostRequestHandlers) IsEmpty() bool { return h.Len() == 0 }
+func (h *HostRequestHandlers) Len() int {
+	if h.mu == nil {
+		return len(h.handlers)
+	}
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return len(h.handlers)
+}
+
+type KernelSnapshotConfig struct {
+	Path             string
+	ManifestPath     string
+	MaxBytes         *uint64
+	MaxVariableBytes *uint64
+	DebounceMS       *uint64
+}
+type KernelManagerOptions struct {
+	Python                  *string
+	Cwd                     *string
+	Env                     map[string]string
+	SessionID               *string
+	HostHandlers            HostRequestHandlers
+	PythonSkills            []KernelPythonSkill
+	OnBackgroundWorkSettled BackgroundWorkSettledCallback
+	Snapshot                *KernelSnapshotConfig
+	BootstrapCode           *string
+	StderrLogPath           *string
+}
+type AttachmentOversized struct{}
