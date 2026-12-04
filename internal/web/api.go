@@ -3,10 +3,13 @@ package web
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync/atomic"
 )
 
 func (s *appState) info(w http.ResponseWriter, r *http.Request) {
@@ -171,4 +174,124 @@ func validID(id string) bool {
 		}
 	}
 	return true
+}
+
+var uploadSeq atomic.Uint64
+
+func (s *appState) files(w http.ResponseWriter, r *http.Request) {
+	base := r.URL.Query().Get("cwd")
+	if base == "" {
+		base = s.options.Cwd
+	}
+	prefix := r.URL.Query().Get("prefix")
+	dirpart, name := filepath.Split(prefix)
+	dir := base
+	if filepath.IsAbs(prefix) {
+		dir = dirpart
+	} else if strings.HasPrefix(prefix, "~/") {
+		home, _ := os.UserHomeDir()
+		dir = filepath.Join(home, strings.TrimPrefix(dirpart, "~/"))
+	} else {
+		dir = filepath.Join(base, dirpart)
+	}
+	entries, e := os.ReadDir(dir)
+	if e != nil {
+		http.Error(w, e.Error(), 404)
+		return
+	}
+	out := []map[string]any{}
+	for _, x := range entries {
+		n := x.Name()
+		if !strings.HasPrefix(n, name) || (!strings.HasPrefix(name, ".") && strings.HasPrefix(n, ".")) {
+			continue
+		}
+		v := prefix[:len(prefix)-len(name)] + n
+		if x.IsDir() {
+			v += "/"
+		}
+		out = append(out, map[string]any{"name": n, "value": v, "path": filepath.Join(dir, n), "isDir": x.IsDir()})
+		if len(out) >= 200 {
+			break
+		}
+	}
+	writeJSON(w, map[string]any{"dir": dir, "entries": out})
+}
+func (s *appState) upload(w http.ResponseWriter, r *http.Request) {
+	name := r.URL.Query().Get("name")
+	if !plainName(name) {
+		http.Error(w, "invalid file name", 400)
+		return
+	}
+	dir := filepath.Join(os.TempDir(), fmt.Sprintf("beehive-web-%d", os.Getpid()), "uploads")
+	if e := os.MkdirAll(dir, 0700); e != nil {
+		http.Error(w, e.Error(), 500)
+		return
+	}
+	path := filepath.Join(dir, fmt.Sprintf("%d-%s", uploadSeq.Add(1)-1, name))
+	n, e := func() (int64, error) {
+		f, e := os.Create(path)
+		if e != nil {
+			return 0, e
+		}
+		defer f.Close()
+		return io.Copy(f, r.Body)
+	}()
+	if e != nil {
+		http.Error(w, e.Error(), 500)
+		return
+	}
+	writeJSON(w, map[string]any{"path": path, "size": n})
+}
+func plainName(n string) bool {
+	return n != "" && n != "." && n != ".." && !strings.ContainsAny(n, "/\\\x00")
+}
+func (s *appState) download(w http.ResponseWriter, r *http.Request) {
+	n := strings.TrimPrefix(r.URL.Path, "/api/download/")
+	if !plainName(n) {
+		http.Error(w, "invalid file name", 400)
+		return
+	}
+	path := filepath.Join(os.TempDir(), fmt.Sprintf("beehive-web-%d", os.Getpid()), "exports", n)
+	w.Header().Set("Content-Disposition", `attachment; filename="`+strings.ReplaceAll(n, `"`, "")+`"`)
+	http.ServeFile(w, r, path)
+}
+func (s *appState) changelog(w http.ResponseWriter, r *http.Request) {
+	b, e := os.ReadFile("CHANGELOG.md")
+	if e != nil {
+		b = []byte("")
+	}
+	writeJSON(w, map[string]string{"markdown": string(b)})
+}
+func (s *appState) logs(w http.ResponseWriter, r *http.Request) {
+	dir := filepath.Join(s.options.AgentDir, "logs")
+	if strings.HasPrefix(r.URL.Path, "/api/logs/") {
+		n := strings.TrimPrefix(r.URL.Path, "/api/logs/")
+		if !plainName(n) {
+			http.Error(w, "invalid file name", 400)
+			return
+		}
+		b, e := os.ReadFile(filepath.Join(dir, n))
+		if e != nil {
+			http.Error(w, e.Error(), 404)
+			return
+		}
+		lines := strings.Split(string(b), "\n")
+		tail := 200
+		if x, e := strconv.Atoi(r.URL.Query().Get("tail")); e == nil && x >= 0 {
+			tail = x
+		}
+		if tail < len(lines) {
+			lines = lines[len(lines)-tail:]
+		}
+		_, _ = io.WriteString(w, strings.Join(lines, "\n"))
+		return
+	}
+	ents, _ := os.ReadDir(dir)
+	files := []map[string]any{}
+	for _, x := range ents {
+		if i, e := x.Info(); e == nil && i.Mode().IsRegular() {
+			files = append(files, map[string]any{"name": x.Name(), "size": i.Size()})
+		}
+	}
+	writeJSON(w, map[string]any{"dir": dir, "files": files})
 }
