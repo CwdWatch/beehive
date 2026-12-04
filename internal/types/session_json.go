@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 )
 
 var knownEntryTypes = map[string]bool{"message": true, "tool_started": true, "tool_progress": true, "thinking_level_change": true, "service_tier_change": true, "model_change": true, "compaction": true, "branch_summary": true, "custom": true, "child_usage_attributed": true, "label": true, "session_info": true, "session_state": true, "git_state": true, "custom_message": true, "session": true}
@@ -16,6 +17,16 @@ func (f *FileEntry) UnmarshalJSON(b []byte) error {
 	f.Fields = o
 	get := func(k string) string { var s string; _ = json.Unmarshal(o.Values[k], &s); return s }
 	f.Type = get("type")
+	if f.Type == "message" {
+		var msg AgentMessage
+		if raw := o.Values["message"]; len(raw) > 0 && json.Unmarshal(raw, &msg) == nil {
+			encoded, err := json.Marshal(msg)
+			if err == nil {
+				o.Set("message", encoded)
+				f.Fields = o
+			}
+		}
+	}
 	f.ID = get("id")
 	f.Timestamp = get("timestamp")
 	var par string
@@ -55,6 +66,15 @@ func (a *AgentMessage) UnmarshalJSON(b []byte) error {
 	}
 	switch a.Role {
 	case "user", "assistant", "toolResult", "bashExecution", "custom", "branchSummary", "compactionSummary":
+		if a.Role == "custom" && len(m["timestamp"]) == 0 {
+			var o OrderedObject
+			if err := json.Unmarshal(b, &o); err != nil {
+				return err
+			}
+			stamp, _ := json.Marshal(uint64(time.Now().UnixMilli()))
+			o.Set("timestamp", stamp)
+			b, _ = json.Marshal(o)
+		}
 		a.Raw = append(a.Raw[:0], b...)
 		return nil
 	default:
