@@ -2,19 +2,11 @@
 package web
 
 import (
-	"embed"
-	"fmt"
 	"net"
 	"net/http"
-	"path/filepath"
 	"strings"
 	"sync"
 )
-
-//go:embed assets/*
-var bundle embed.FS
-
-const notBuilt = `<!doctype html><title>Beehive</title><body style="font-family:sans-serif;background:#050506;color:#f4f4f5;padding:2rem"><h1>Frontend not built</h1><p>Run <code>make web</code> and rebuild, or use <code>npm run dev</code> in <code>web/</code>.</p>`
 
 // WebOptions configures the browser server.
 type WebOptions struct {
@@ -54,46 +46,8 @@ func Router(options WebOptions, host WebHost) http.Handler {
 	mux.HandleFunc("/api/global-models", s.hostAPI)
 	mux.HandleFunc("/api/child-policy", s.hostAPI)
 	mux.HandleFunc("/ws", s.bridge)
-	mux.HandleFunc("/", s.assets)
+	mux.HandleFunc("/", s.serveAssets)
 	return s.auth(mux)
-}
-
-func (s *appState) assets(w http.ResponseWriter, r *http.Request) {
-	name := strings.TrimPrefix(filepath.Clean("/"+r.URL.Path), "/")
-	if name == "." || name == "" {
-		name = "index.html"
-	}
-	data, err := bundle.ReadFile("assets/" + name)
-	if err != nil {
-		data, err = bundle.ReadFile("assets/index.html")
-	}
-	if err != nil {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		fmt.Fprint(w, notBuilt)
-		return
-	}
-	if typ := mimeType(name); typ != "" {
-		w.Header().Set("Content-Type", typ)
-	}
-	_, _ = w.Write(data)
-}
-
-func mimeType(name string) string {
-	switch filepath.Ext(name) {
-	case ".html":
-		return "text/html; charset=utf-8"
-	case ".js":
-		return "text/javascript; charset=utf-8"
-	case ".css":
-		return "text/css; charset=utf-8"
-	case ".svg":
-		return "image/svg+xml"
-	case ".png":
-		return "image/png"
-	case ".woff2":
-		return "font/woff2"
-	}
-	return ""
 }
 
 func (s *appState) auth(next http.Handler) http.Handler {
