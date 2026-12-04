@@ -26,11 +26,16 @@ func (e *SessionSelectorError) Error() string {
 	}
 	return fmt.Sprintf("No session found matching '%s'", e.Selector)
 }
-func (e *SessionSelectorError) SuggestionText() string {
-	if e.Suggestion == nil {
+
+// Message returns the CLI-facing error body.
+func (e *SessionSelectorError) Message() string { return e.Error() }
+
+// Suggestion returns the CLI suffix for a near-match suggestion.
+func (e *SessionSelectorError) Suggestion() string {
+	if e.SuggestedID == nil {
 		return ""
 	}
-	return fmt.Sprintf(" Did you mean '%s'?", *e.Suggestion)
+	return fmt.Sprintf(" Did you mean '%s'?", *e.SuggestedID)
 }
 func LooksLikeSessionPath(s string) bool {
 	return strings.ContainsAny(s, "/\\") || strings.EqualFold(filepath.Ext(s), ".jsonl")
@@ -141,7 +146,7 @@ func ResolveSessionPath(selector, cwd, dir string) (ResolvedSession, error) {
 		}
 	}
 	suggest := closestID(selector, local, all)
-	return ResolvedSession{}, &SessionSelectorError{Kind: "NotFound", Selector: selector, Suggestion: suggest}
+	return ResolvedSession{}, &SessionSelectorError{Kind: "NotFound", Selector: selector, SuggestedID: suggest}
 }
 func ids(h []SessionHeaderInfo) []string {
 	r := make([]string, len(h))
