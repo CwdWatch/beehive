@@ -7,13 +7,7 @@ import (
 
 const APIOpenAIResponses = "openai-responses"
 
-type CacheRetentionMode string
-
-const (
-	CacheRetentionNone  CacheRetentionMode = "none"
-	CacheRetentionShort CacheRetentionMode = "short"
-	CacheRetentionLong  CacheRetentionMode = "long"
-)
+type CacheRetentionMode = CacheRetention
 
 func ResolveResponsesCacheRetention(retention *CacheRetentionMode) CacheRetentionMode {
 	if retention != nil {
