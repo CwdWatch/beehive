@@ -5,6 +5,8 @@ import (
 	"encoding/hex"
 	"os"
 	"strings"
+
+	"github.com/csmoke66/beehive/internal/ai"
 )
 
 func (s *AuthStorage) HasAuth(provider string) bool {
@@ -60,9 +62,14 @@ func (s *AuthStorage) GetAPIKeyWithSourceToken(provider string, includeFallback 
 			}
 		}
 	}
-	envName := strings.ToUpper(strings.NewReplacer("-", "_", ".", "_").Replace(provider)) + "_API_KEY"
-	if value, ok := os.LookupEnv(envName); ok && value != "" {
-		c := AuthSourceToken{Provider: provider, Source: AuthSourceEnvironment, IdentityFingerprint: fingerprint(envName), ValueFingerprint: fingerprint(value)}
+	envNames := ai.FindEnvKeys(provider)
+	value := ai.GetEnvAPIKey(provider)
+	if value != "" {
+		identity := strings.Join(envNames, ":")
+		if identity == "" {
+			identity = ambientAuthIdentity(provider)
+		}
+		c := AuthSourceToken{Provider: provider, Source: AuthSourceEnvironment, IdentityFingerprint: fingerprint(identity), ValueFingerprint: fingerprint(value)}
 		if !s.isStale(c) {
 			typ := "api_key"
 			return AuthApiKeyResult{APIKey: &value, SourceToken: &c, CredentialType: &typ}
@@ -128,3 +135,35 @@ func (s *AuthStorage) clearStaleSource(provider string, source AuthSource) {
 	}
 }
 func fingerprint(s string) string { v := sha256.Sum256([]byte(s)); return hex.EncodeToString(v[:]) }
+
+func ambientAuthIdentity(provider string) string {
+	env := func(k string) string { return os.Getenv(k) }
+	switch provider {
+	case "amazon-bedrock":
+		if v := env("AWS_PROFILE"); v != "" {
+			return "amazon-bedrock:profile:" + v
+		}
+		if v := env("AWS_ACCESS_KEY_ID"); v != "" {
+			return "amazon-bedrock:access-key:" + v + ":" + env("AWS_SECRET_ACCESS_KEY") + ":" + env("AWS_SESSION_TOKEN")
+		}
+		if v := env("AWS_BEARER_TOKEN_BEDROCK"); v != "" {
+			return "amazon-bedrock:bearer:" + v
+		}
+		for _, entry := range [][2]string{{"AWS_CONTAINER_CREDENTIALS_RELATIVE_URI", "ecs-relative"}, {"AWS_CONTAINER_CREDENTIALS_FULL_URI", "ecs-full"}, {"AWS_WEB_IDENTITY_TOKEN_FILE", "web-identity"}} {
+			if v := env(entry[0]); v != "" {
+				return "amazon-bedrock:" + entry[1] + ":" + v
+			}
+		}
+	case "google-vertex":
+		project := env("GOOGLE_CLOUD_PROJECT")
+		if project == "" {
+			project = env("GCLOUD_PROJECT")
+		}
+		cred := env("GOOGLE_APPLICATION_CREDENTIALS")
+		if cred == "" {
+			cred = "application-default"
+		}
+		return "google-vertex:" + project + ":" + env("GOOGLE_CLOUD_LOCATION") + ":" + cred
+	}
+	return provider
+}
