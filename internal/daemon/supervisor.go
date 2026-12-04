@@ -14,23 +14,34 @@ import (
 // Supervisor is the daemon process coordinator. Its durable state is kept under
 // descriptorDir; workers and clients are supervised for the lifetime of Run.
 type Supervisor struct {
-	options             SupervisorOptions
-	descriptorDir       string
-	mu                  sync.Mutex
-	listener            net.Listener
-	closed              bool
-	registry            *SessionRegistry
-	events              chan json.RawMessage
-	subscribers         *SessionSubscribers
-	clientConnections   map[string]string
-	shuttingDown        atomic.Bool
-	shutdownStarted     atomic.Bool
-	acceptExit          atomic.Bool
-	shutdownNotify      chan struct{}
-	openingFiles        map[string]*sync.Mutex
-	pendingSessionNames map[string]struct{}
-	inputPauses         *SupervisorPauseTable
-	boundSocketIdentity os.FileInfo
+	options               SupervisorOptions
+	descriptorDir         string
+	mu                    sync.Mutex
+	listener              net.Listener
+	closed                bool
+	registry              *SessionRegistry
+	events                chan json.RawMessage
+	subscribers           *SessionSubscribers
+	clientConnections     map[string]string
+	shuttingDown          atomic.Bool
+	shutdownStarted       atomic.Bool
+	acceptExit            atomic.Bool
+	shutdownNotify        chan struct{}
+	openingFiles          map[string]*sync.Mutex
+	pendingSessionNames   map[string]struct{}
+	inputPauses           *SupervisorPauseTable
+	boundSocketIdentity   os.FileInfo
+	sessionBindings       *sessionBindingTable
+	log                   *RotatingLog
+	telemMu               sync.Mutex
+	telem                 *TelemetryClient
+	daemonEventCountsMu   sync.Mutex
+	daemonEventCounts     *DaemonEventCounts
+	rlmLedgerMu           sync.Mutex
+	rlmLedger             *RLMChildLedger
+	lastPublishedRosterMu sync.Mutex
+	lastPublishedRoster   map[string]json.RawMessage
+	compactionJournal     *TerminalCompactionJournal
 }
 
 // NewSupervisor prepares the descriptor and agent directories and persists
@@ -66,12 +77,25 @@ func NewSupervisor(options SupervisorOptions) (*Supervisor, error) {
 		subscribers: NewSessionSubscribers(), clientConnections: make(map[string]string),
 		shutdownNotify: make(chan struct{}), openingFiles: make(map[string]*sync.Mutex),
 		pendingSessionNames: make(map[string]struct{}), inputPauses: &SupervisorPauseTable{},
+		sessionBindings:     newSessionBindingTable(),
+		log:                 NewRotatingLog(DaemonLogPath(options.SocketPath, options.AgentDir)),
+		daemonEventCounts:   NewDaemonEventCounts(),
+		lastPublishedRoster: make(map[string]json.RawMessage),
 	}, nil
 }
 
 // Run binds the client socket, recovers persisted workers, accepts clients, and
 // removes only the socket created by this run after the listener has closed.
 func (s *Supervisor) Run(ctx context.Context) error {
+	if err := s.RaiseOpenFileLimit(); err != nil {
+		s.logLine("open file limit raise failed: " + err.Error())
+	}
+	if err := s.initializeTelemetry(); err != nil {
+		s.logLine("daemon telemetry initialization failed: " + err.Error())
+	}
+	if ledger, err := s.rlmSpawnLedgerFor(nil); err == nil {
+		go func() { _, _, _ = ledger.Read() }()
+	}
 	s.mu.Lock()
 	if s.listener != nil || s.closed {
 		s.mu.Unlock()
@@ -100,11 +124,26 @@ func (s *Supervisor) Run(ctx context.Context) error {
 	identity, _ := os.Stat(s.options.SocketPath)
 	s.boundSocketIdentity = identity
 	s.mu.Unlock()
+	journal, err := OpenTerminalCompactionJournal(filepath.Join(s.descriptorDir, "compaction-supervision.jsonl"))
+	if err != nil {
+		_ = listener.Close()
+		if current, statErr := os.Stat(s.options.SocketPath); statErr == nil && sameFileIdentity(identity, current) {
+			_ = os.Remove(s.options.SocketPath)
+		}
+		s.mu.Lock()
+		s.listener = nil
+		s.closed = true
+		s.mu.Unlock()
+		return fmt.Errorf("open compaction supervision journal: %w", err)
+	}
+	s.compactionJournal = journal
+	s.logLine(fmt.Sprintf("supervisor started pid %d", os.Getpid()))
 	defer func() {
 		_ = listener.Close()
 		if current, err := os.Stat(s.options.SocketPath); err == nil && sameFileIdentity(identity, current) {
 			_ = os.Remove(s.options.SocketPath)
 		}
+		s.flushTelemetryOnExit(context.Background())
 		s.mu.Lock()
 		s.listener = nil
 		s.closed = true
@@ -128,7 +167,7 @@ func (s *Supervisor) Run(ctx context.Context) error {
 		}
 	}()
 	go s.InstallSignalDrain(ctx)
-	go s.ReapPredecessors(ctx)
+	go ReapPredecessorWorkers(ctx, s.options.SocketPath, map[uint32]struct{}{})
 	go func() {
 		<-adopted
 		s.ReportDormantScheduledJobs(ctx)
