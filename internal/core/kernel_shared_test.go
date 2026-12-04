@@ -1,9 +1,6 @@
 package core
 
-import (
-	"errors"
-	"testing"
-)
+import "testing"
 
 func TestHostRequestHandlersCloneAndMerge(t *testing.T) {
 	a := HostRequestHandlers{}
@@ -21,8 +18,8 @@ func TestHostRequestHandlersCloneAndMerge(t *testing.T) {
 		t.Fatal("handler missing")
 	}
 	got, e := h(HostRequestPayload{})
-	if e != nil && !errors.Is(e, errors.Unwrap(e)) {
-		_ = got
+	if e != nil {
+		t.Fatal(e)
 	}
 	if string(got) != "override" {
 		t.Fatalf("merged handler=%s", got)
