@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"path/filepath"
 	"sync"
 
 	"github.com/csmoke66/beehive/internal/core"
@@ -28,12 +27,8 @@ func senderParentEdgeIs(sender json.RawMessage, ownSessionID *string, ownActiveS
 	if parent := read("parentActiveSessionId"); parent != "" && parent == ownActiveSessionID {
 		return true
 	}
-	if parent := read("parentSessionPath"); parent != "" && ownSessionFile != "" {
-		a, errA := filepath.Abs(parent)
-		b, errB := filepath.Abs(ownSessionFile)
-		if errA == nil && errB == nil && filepath.Clean(a) == filepath.Clean(b) {
-			return true
-		}
+	if parent := read("parentSessionPath"); parent != "" && ownSessionFile != "" && SameSessionFile(parent, ownSessionFile) {
+		return true
 	}
 	return false
 }
