@@ -2,6 +2,7 @@ package core
 
 import (
 	"encoding/json"
+	"github.com/csmoke66/beehive/internal/types"
 	"strings"
 )
 
@@ -18,14 +19,14 @@ func ParseUnavailablePythonSkills(stdout string) []UnavailablePythonSkill {
 	if i < 0 {
 		return nil
 	}
-	var m map[string]json.RawMessage
+	var m types.OrderedObject
 	if json.Unmarshal([]byte(strings.TrimSpace(stdout[i+len(PythonSkillImportErrorReportMarker):])), &m) != nil {
 		return nil
 	}
 	var out []UnavailablePythonSkill
-	for k, v := range m {
+	for _, k := range m.Keys {
 		var s string
-		if json.Unmarshal(v, &s) == nil && s != "" {
+		if json.Unmarshal(m.Values[k], &s) == nil && s != "" {
 			out = append(out, UnavailablePythonSkill{k, s})
 		}
 	}
