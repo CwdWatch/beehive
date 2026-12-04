@@ -127,7 +127,10 @@ func ParseEvent(line string) (Event, error) {
 		}
 	case "display", "host_request":
 		if v, ok := obj["data"]; ok && len(v) > 0 {
-			e.Data = append(json.RawMessage(nil), v...)
+			var compact bytes.Buffer
+			if json.Compact(&compact, v) == nil {
+				e.Data = append(json.RawMessage(nil), compact.Bytes()...)
+			}
 		}
 		if kind == "host_request" && e.ID == nil {
 			return Event{}, fmt.Errorf("host_request frame without id: %s", clipProtocol(line))
@@ -135,12 +138,23 @@ func ParseEvent(line string) (Event, error) {
 	case "error":
 		e.Ename = readString("ename", "Error")
 		e.Evalue = readString("evalue", "")
-		_ = json.Unmarshal(obj["traceback"], &e.Traceback)
+		var rawTraceback []json.RawMessage
+		if json.Unmarshal(obj["traceback"], &rawTraceback) == nil {
+			for _, raw := range rawTraceback {
+				var frame string
+				if json.Unmarshal(raw, &frame) == nil {
+					e.Traceback = append(e.Traceback, frame)
+				}
+			}
+		}
 	case "done":
 		if e.ID == nil {
 			return Event{}, fmt.Errorf("done frame without id: %s", clipProtocol(line))
 		}
-		e.Fields = bytes.TrimSpace([]byte(line))
+		var compact bytes.Buffer
+		if json.Compact(&compact, []byte(line)) == nil {
+			e.Fields = compact.Bytes()
+		}
 	}
 	return e, nil
 }
