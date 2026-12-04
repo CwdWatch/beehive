@@ -131,7 +131,9 @@ func executeOneTool(ctx context.Context, current AgentContext, assistant Assista
 	}
 	args = validated
 	if config.BeforeToolCall != nil {
-		before, err := config.BeforeToolCall(ctx, BeforeToolCallContext{AssistantMessage: assistant, ToolCall: call, Args: args, Context: cloneAgentContext(current)}, signal)
+		before, err := RaceWithOptionalAbort(ctx, func(opctx context.Context) (*BeforeToolCallResult, error) {
+			return config.BeforeToolCall(opctx, BeforeToolCallContext{AssistantMessage: assistant, ToolCall: call, Args: args, Context: cloneAgentContext(current)}, signal)
+		}, &signal)
 		if err != nil {
 			return finishTool(call, AgentToolErrorResult(err.Error()), true, emit, args)
 		}
