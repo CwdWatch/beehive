@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sync"
+	"time"
 )
 
 // SavedSessionSummary builds the inactive-session summary exposed by list --all.
@@ -192,4 +193,86 @@ func ScanSavedSessions(dir string, cursor *string, limit *int, scopeCWD *string,
 		_ = emit(SessionListProgressFrame(commandID, total, total, activeSessionID))
 	}
 	return result, nil
+}
+
+// HandleList answers the live-worker list or merges the saved catalog with live residents.
+func (s *Supervisor) HandleList(ctx context.Context, commandID, typeName string, all *bool, cwd, sessionDir *string) DaemonResponse {
+	dir, err := sessionListDirectory(sessionDir, s.options.AgentDir)
+	if err != nil {
+		return sessionListFailure(commandID, typeName, err.Error())
+	}
+	summaries := make([]any, 0)
+	if all == nil || !*all {
+		for _, resident := range s.registry.List() {
+			summaries = append(summaries, s.workerSummary(ctx, resident))
+		}
+	} else {
+		infos := listSessions(dir)
+		for _, info := range infos {
+			if cwd == nil || info.Cwd == *cwd {
+				summaries = append(summaries, SavedSessionSummary(info))
+			}
+		}
+		for _, resident := range s.registry.List() {
+			summaries = append(summaries, s.workerSummary(ctx, resident))
+		}
+	}
+	return DaemonResponse{Type: typeName, ID: &commandID, Success: true, Data: map[string]any{"sessions": summaries}}
+}
+
+// HandleSavedSessionList streams catalog rows and returns the authoritative page.
+func (s *Supervisor) HandleSavedSessionList(commandID string, command DaemonCommand, emit func(map[string]any) bool) DaemonResponse {
+	var input struct {
+		CWD             *string `json:"cwd"`
+		SessionDir      *string `json:"sessionDir"`
+		ActiveSessionID *string `json:"activeSessionId"`
+		Scope           *string `json:"scope"`
+		Limit           *int    `json:"limit"`
+		Cursor          *string `json:"cursor"`
+	}
+	if err := json.Unmarshal(command.Payload, &input); err != nil {
+		return sessionListFailure(commandID, "list_saved_sessions", err.Error())
+	}
+	if input.ActiveSessionID != nil && s.registry.Get(*input.ActiveSessionID) == nil {
+		message := fmt.Sprintf("Unknown active session: %s", *input.ActiveSessionID)
+		return sessionListFailure(commandID, "list_saved_sessions", message)
+	}
+	if input.CWD == nil && input.ActiveSessionID == nil {
+		return sessionListFailure(commandID, "list_saved_sessions", `The "paths[0]" property must be of type string, got undefined`)
+	}
+	cwd := "/"
+	if input.CWD != nil {
+		cwd = *input.CWD
+	}
+	dir, err := sessionListDirectory(input.SessionDir, s.options.AgentDir)
+	if err != nil {
+		return sessionListFailure(commandID, "list_saved_sessions", err.Error())
+	}
+	var scope *string
+	if input.Scope != nil && *input.Scope == "current" {
+		scope = &cwd
+	}
+	result, err := ScanSavedSessions(dir, input.Cursor, input.Limit, scope, commandID, input.ActiveSessionID, emit)
+	if err != nil {
+		return sessionListFailure(commandID, "list_saved_sessions", err.Error())
+	}
+	return DaemonResponse{Type: "list_saved_sessions", ID: &commandID, Success: true, Data: result}
+}
+
+func sessionListDirectory(sessionDir *string, agentDir string) (string, error) {
+	if sessionDir != nil {
+		return ExpandTilde(*sessionDir)
+	}
+	return SessionsDir(agentDir)
+}
+func sessionListFailure(commandID, typeName, message string) DaemonResponse {
+	return DaemonResponse{Type: typeName, ID: &commandID, Success: false, Error: &message}
+}
+
+func (s *Supervisor) workerSummary(ctx context.Context, resident *ResidentWorker) any {
+	response, err := s.routeCommandTyped(ctx, resident, "get_state", json.RawMessage(`{}`), time.Duration(SummaryTimeoutMS)*time.Millisecond, SupervisorInternal)
+	if err == nil && response.Success && response.Data != nil {
+		return response.Data
+	}
+	return OfflineSessionSummary(resident.WorkerID)
 }
