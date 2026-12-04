@@ -3,6 +3,8 @@ package daemon
 import (
 	"encoding/json"
 	"os"
+
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 const (
@@ -48,14 +50,14 @@ func KillCloseReasonFromPayload(payload json.RawMessage) KillCloseReason {
 		return KillReasonKilled
 	}
 }
-func (r KillCloseReason) SessionClosedReason() string {
+func (r KillCloseReason) SessionClosedReason() types.DaemonSessionClosedReason {
 	switch r {
 	case KillReasonShutdown:
-		return "shutdown"
+		return types.DaemonSessionClosedReason("shutdown")
 	case KillReasonReplaced:
-		return "replaced"
+		return types.DaemonSessionClosedReason("replaced")
 	default:
-		return "killed"
+		return types.DaemonSessionClosedReason("killed")
 	}
 }
 func (r KillCloseReason) RecoveryOperation() string { return r.SessionClosedReason() }
