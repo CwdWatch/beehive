@@ -1,6 +1,14 @@
 // Package core contains Beehive session-engine functionality.
 package core
 
+import (
+	"sync"
+	"sync/atomic"
+
+	"github.com/csmoke66/beehive/internal/agent"
+	"github.com/csmoke66/beehive/internal/types"
+)
+
 // StreamingBehavior controls how input submitted during an active turn is scheduled.
 type StreamingBehavior uint8
 
@@ -9,16 +17,22 @@ const (
 	StreamingFollowUp
 )
 
-// PromptOutcome describes how a prompt was admitted.
-type PromptOutcome uint8
+// PromptOutcomeKind describes how a prompt was admitted.
+type PromptOutcomeKind uint8
 
 const (
-	PromptOutcomePrompt PromptOutcome = iota
+	PromptOutcomePrompt PromptOutcomeKind = iota
 	PromptOutcomeSessionCommand
 	PromptOutcomeQueued
 )
 
-// PromptOptions configures prompt admission.
+// PromptOutcome carries the recognized session command when applicable.
+type PromptOutcome struct {
+	Kind           PromptOutcomeKind
+	SessionCommand *SessionSlashCommand
+}
+
+// PromptOptions configures AgentSession.Prompt.
 type PromptOptions struct {
 	StreamingBehavior     *StreamingBehavior
 	ExpandPromptTemplates *bool
@@ -30,13 +44,7 @@ type PromptOptions struct {
 // PromptBatchRow is a user row co-delivered with a batched prompt.
 type PromptBatchRow struct {
 	Text   string
-	Images []ImageContent
-}
-
-// ImageContent is the image payload passed to the agent loop.
-type ImageContent struct {
-	Data     string
-	MimeType string
+	Images []agent.ImageContent
 }
 
 // TrailingAssistantFilter selects assistant messages to remove.
@@ -54,34 +62,46 @@ type ToolOutputStats struct {
 	LastRelease         *string
 }
 
+// pendingNextTurnRows serializes custom rows queued for the next admitted turn.
+type pendingNextTurnRows struct {
+	mu   sync.Mutex
+	rows []types.CustomMessage
+}
+
+// compactionSummarySink is installed after session assembly by the daemon.
+type compactionSummarySink struct {
+	mu   sync.Mutex
+	sink SummaryDeltaSink
+}
+
 // AgentSession binds an agent loop to persistence and session-specific policy.
-// Subsystems are attached by the session-engine constructor and its wiring.
 type AgentSession struct {
-	Agent                 interface{}
-	Session               interface{}
-	PromptTemplates       []interface{}
-	PromptSegments        interface{}
-	SlashCommands         interface{}
-	HarnessDigest         interface{}
-	DigestPending         bool
-	Compaction            interface{}
-	Plugins               interface{}
-	AuxiliaryModel        interface{}
-	AutoRefineAllowed     bool
-	RefinementSettings    interface{}
-	AutoRefine            interface{}
-	CompactAutoRefine     interface{}
-	KernelState           interface{}
-	PendingNextTurnRows   interface{}
-	Skills                []interface{}
-	SkillTelemetry        interface{}
-	ImageModelRouter      interface{}
-	CompactionSummarySink interface{}
-	CompactionFlight      interface{}
-	RefinementsInFlight   uint64
-	RefinementCancel      interface{}
-	SemanticEdges         interface{}
-	SideQuestionStreamFn  interface{}
-	AgentDir              string
-	UsageStore            interface{}
+	agent                 *agent.Agent
+	session               *SessionManager
+	promptTemplates       []PromptTemplate
+	promptSegments        *SessionPrompt
+	slashCommands         SlashCommandRegistry
+	harnessDigest         *HarnessDigestContext
+	digestPending         atomic.Bool
+	compaction            sync.RWMutex
+	compactionSettings    CompactionSettings
+	plugins               *SessionPlugins
+	auxiliaryModel        *AuxiliaryModelContext
+	autoRefineAllowed     bool
+	refinementSettings    *SettingsManager
+	autoRefine            AutoRefineGates
+	compactAutoRefine     *CompactAutoRefineState
+	kernelState           CompactionKernelProbe
+	pendingNextTurnRows   *pendingNextTurnRows
+	skills                []Skill
+	skillTelemetry        *SessionTelemetry
+	imageModelRouter      *ImageModelRouter
+	compactionSummarySink compactionSummarySink
+	compactionFlight      sync.Mutex
+	refinementsInFlight   atomic.Uint64
+	refinementCancel      agent.AbortSignal
+	semanticEdges         *SemanticEdgeRecorder
+	sideQuestionStreamFn  *agent.StreamFn
+	agentDir              *string
+	usageStore            RlmChildUsageStore
 }
