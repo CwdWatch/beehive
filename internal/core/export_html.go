@@ -21,14 +21,14 @@ type SessionExportData struct {
 	RenderedTools any               `json:"renderedTools,omitempty"`
 }
 
-func DefaultHTMLOutputPath(sessionFile string) string {
+func DefaultHtmlOutputPath(sessionFile string) string {
 	name := filepath.Base(sessionFile)
 	name = strings.TrimSuffix(name, ".jsonl")
 	return "beehive-session-" + name + ".html"
 }
 
-// GenerateExportHTML fills the export template and embeds base64-encoded session JSON.
-func GenerateExportHTML(data SessionExportData, theme ExportTheme, templateHTML, templateCSS, templateJS, markedJS, highlightJS string) string {
+// GenerateExportHtml fills the export template and embeds base64-encoded session JSON.
+func GenerateExportHtml(data SessionExportData, theme ExportTheme, templateHTML, templateCSS, templateJS, markedJS, highlightJS string) string {
 	raw, _ := json.Marshal(data)
 	css := strings.Replace(templateCSS, "{{THEME_VARS}}", theme.ThemeVars, 1)
 	css = strings.Replace(css, "{{BODY_BG}}", theme.BodyBg, 1)
@@ -43,7 +43,7 @@ func GenerateExportHTML(data SessionExportData, theme ExportTheme, templateHTML,
 
 // WriteSessionExport writes HTML to the requested output or its default name.
 func WriteSessionExport(html, sessionFile string, output *string) (string, error) {
-	name := DefaultHTMLOutputPath(sessionFile)
+	name := DefaultHtmlOutputPath(sessionFile)
 	if output != nil {
 		name = *output
 	}
@@ -124,7 +124,7 @@ func ExportFromFile(inputPath string, outputPath *string, assetsDir, themeJSON s
 			return "", err
 		}
 	}
-	rendered := GenerateExportHTML(data, theme, parts[0], parts[1], parts[2], parts[3], parts[4])
+	rendered := GenerateExportHtml(data, theme, parts[0], parts[1], parts[2], parts[3], parts[4])
 	return WriteSessionExport(rendered, inputPath, outputPath)
 }
 

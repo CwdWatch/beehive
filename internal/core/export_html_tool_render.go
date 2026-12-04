@@ -23,11 +23,11 @@ type ToolHtmlRenderer interface {
 func isTemplateTool(name string) bool { return name == "bash" || name == "edit" }
 
 // PreRenderCustomTools renders custom tool content, keyed by call id.
-func PreRenderCustomTools(entries []any, r ToolHtmlRenderer) *types.OrderedObject {
+func PreRenderCustomTools(entries []json.RawMessage, r ToolHtmlRenderer) *types.OrderedObject {
 	out := types.NewOrderedObject()
-	for _, v := range entries {
-		entry, ok := v.(map[string]any)
-		if !ok {
+	for _, rawEntry := range entries {
+		var entry map[string]any
+		if err := json.Unmarshal(rawEntry, &entry); err != nil {
 			continue
 		}
 		msg, ok := entry["message"].(map[string]any)
