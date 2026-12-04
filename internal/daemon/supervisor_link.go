@@ -1,0 +1,150 @@
+package daemon
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"time"
+)
+
+type LinkTimeout struct{}
+
+func (LinkTimeout) Error() string { return "supervisor link request timed out" }
+
+type LinkWriteFailed struct{ Err error }
+
+func (e LinkWriteFailed) Error() string {
+	return "supervisor link write failed before the request was sent"
+}
+func (e LinkWriteFailed) Unwrap() error { return e.Err }
+
+type DaemonResponse struct {
+	Type    string  `json:"type"`
+	ID      *string `json:"id,omitempty"`
+	Success bool    `json:"success"`
+	Data    any     `json:"data,omitempty"`
+	Error   *string `json:"error,omitempty"`
+}
+
+type SupervisorLink struct{ socketPath string }
+
+func NewSupervisorLink(socketPath string) *SupervisorLink {
+	return &SupervisorLink{socketPath: socketPath}
+}
+func (s *SupervisorLink) SocketPath() string { return s.socketPath }
+
+type linkClient struct {
+	conn   net.Conn
+	reader *bufio.Reader
+	nextID uint64
+}
+
+func (s *SupervisorLink) connect(ctx context.Context) (*linkClient, error) {
+	conn, err := (&net.Dialer{}).DialContext(ctx, "unix", s.socketPath)
+	if err != nil {
+		return nil, fmt.Errorf("connect supervisor %s: %w", s.socketPath, err)
+	}
+	c := &linkClient{conn: conn, reader: bufio.NewReader(conn)}
+	if deadline, ok := ctx.Deadline(); ok {
+		_ = conn.SetDeadline(deadline)
+	}
+	line, err := c.reader.ReadBytes('\n')
+	if err != nil {
+		conn.Close()
+		return nil, fmt.Errorf("read supervisor hello: %w", err)
+	}
+	var hello map[string]any
+	if err = json.Unmarshal(line, &hello); err != nil {
+		conn.Close()
+		return nil, fmt.Errorf("invalid supervisor hello: %s: %w", line, err)
+	}
+	if hello["type"] != "daemon_hello" {
+		conn.Close()
+		return nil, errors.New("supervisor link handshake failed")
+	}
+	return c, nil
+}
+func (c *linkClient) request(ctx context.Context, command any) (DaemonResponse, error) {
+	c.nextID++
+	id := fmt.Sprintf("link-%d", c.nextID)
+	envelope := map[string]any{"type": "command", "id": id, "protocol": map[string]any{"name": "beehive.daemon", "version": 7}, "command": command}
+	line, err := json.Marshal(envelope)
+	if err != nil {
+		return DaemonResponse{}, fmt.Errorf("serialize link command: %w", err)
+	}
+	line = append(line, '\n')
+	if deadline, ok := ctx.Deadline(); ok {
+		_ = c.conn.SetDeadline(deadline)
+	}
+	if _, err = c.conn.Write(line); err != nil {
+		return DaemonResponse{}, LinkWriteFailed{err}
+	}
+	for {
+		raw, err := c.reader.ReadBytes('\n')
+		if err != nil {
+			if ctx.Err() != nil {
+				return DaemonResponse{}, LinkTimeout{}
+			}
+			return DaemonResponse{}, fmt.Errorf("supervisor link closed: %w", err)
+		}
+		if len(raw) == 1 {
+			continue
+		}
+		var value map[string]json.RawMessage
+		if err = json.Unmarshal(raw, &value); err != nil {
+			return DaemonResponse{}, fmt.Errorf("invalid link response: %s: %w", raw, err)
+		}
+		var got string
+		_ = json.Unmarshal(value["id"], &got)
+		if got != id {
+			continue
+		}
+		var response DaemonResponse
+		if err = json.Unmarshal(raw, &response); err != nil {
+			return DaemonResponse{}, fmt.Errorf("invalid link response: %w", err)
+		}
+		return response, nil
+	}
+}
+func (s *SupervisorLink) Request(command any, timeout time.Duration) (DaemonResponse, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	c, err := s.connect(ctx)
+	if err != nil {
+		if ctx.Err() != nil {
+			return DaemonResponse{}, LinkTimeout{}
+		}
+		return DaemonResponse{}, err
+	}
+	defer c.conn.Close()
+	response, err := c.request(ctx, command)
+	var writeErr LinkWriteFailed
+	if errors.As(err, &writeErr) {
+		c2, e := s.connect(ctx)
+		if e != nil {
+			return DaemonResponse{}, e
+		}
+		defer c2.conn.Close()
+		return c2.request(ctx, command)
+	}
+	return response, err
+}
+func (s *SupervisorLink) RequestSuccess(command any, timeout time.Duration) (any, error) {
+	r, err := s.Request(command, timeout)
+	if err != nil {
+		return nil, err
+	}
+	if !r.Success {
+		if r.Error != nil {
+			return nil, errors.New(*r.Error)
+		}
+		return nil, errors.New("request failed")
+	}
+	if r.Data == nil {
+		return nil, nil
+	}
+	return r.Data, nil
+}
