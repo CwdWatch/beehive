@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
 	"testing"
 )
@@ -19,5 +20,33 @@ func TestCustomMessageValue(t *testing.T) {
 	var row map[string]any
 	if err := json.Unmarshal(b, &row); err != nil || row["role"] != "custom" {
 		t.Fatalf("row=%s err=%v", b, err)
+	}
+}
+
+type commandRunnerStub struct {
+	execution SessionCommandExecution
+	err       error
+	events    []string
+}
+
+func (r *commandRunnerStub) ExecuteSessionCommand(_ context.Context, _ *SessionSlashCommand) (SessionCommandExecution, error) {
+	r.events = append(r.events, "execute")
+	return r.execution, r.err
+}
+func (r *commandRunnerStub) ReportBackgroundRefinement(any) {
+	r.events = append(r.events, "refinement")
+}
+func (r *commandRunnerStub) ClearAutonomousContinuations() { r.events = append(r.events, "clear") }
+func TestRunSessionCommandEmitsEchoBeforeExecutionAndHonorsAbort(t *testing.T) {
+	runner := &commandRunnerStub{execution: SessionCommandExecution{Messages: []map[string]any{{"customType": "echo"}, {"customType": "result"}}}}
+	var events []string
+	exec, ok := RunSessionCommand(context.Background(), runner, &SessionSlashCommand{Name: "goal", Text: "/goal"}, func(e SessionCommandEvent) bool { events = append(events, e["type"].(string)); return true })
+	if !ok || exec == nil || len(events) != 2 || events[0] != "custom_message" || runner.events[0] != "execute" {
+		t.Fatalf("events=%v runner=%v ok=%v", events, runner.events, ok)
+	}
+	runner = &commandRunnerStub{}
+	_, ok = RunSessionCommand(context.Background(), runner, &SessionSlashCommand{Name: "goal", Text: "/goal"}, func(SessionCommandEvent) bool { return false })
+	if ok || len(runner.events) != 0 {
+		t.Fatalf("abort ok=%v executed=%v", ok, runner.events)
 	}
 }
