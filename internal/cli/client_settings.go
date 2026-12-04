@@ -57,3 +57,35 @@ func (s *CliClientSettings) SetImageAutoResize(v bool) error {
 }
 func (s *CliClientSettings) BlockImages() bool           { return s.manager().GetBlockImages() }
 func (s *CliClientSettings) SetBlockImages(v bool) error { return s.manager().SetBlockImages(v) }
+
+func (s *CliClientSettings) ClearOnShrink() bool           { return s.manager().GetClearOnShrink() }
+func (s *CliClientSettings) SetClearOnShrink(v bool) error { return s.manager().SetClearOnShrink(v) }
+func (s *CliClientSettings) IdleEvictionMinutes() string   { return s.manager().GetIdleEvictionMinutes() }
+func (s *CliClientSettings) SetIdleEvictionMinutes(v string) error {
+	return s.manager().SetIdleEvictionMinutes(v)
+}
+func (s *CliClientSettings) MermaidRenderingMode() string {
+	return s.manager().GetMermaidRenderingMode()
+}
+func (s *CliClientSettings) SetMermaidRenderingMode(v string) error {
+	return s.manager().SetMermaidRenderingMode(v)
+}
+func (s *CliClientSettings) TreeFilterMode() string { return s.manager().GetTreeFilterMode() }
+func (s *CliClientSettings) SetTreeFilterMode(v string) error {
+	return s.manager().SetTreeFilterMode(v)
+}
+func (s *CliClientSettings) ChatDetail() string           { return s.manager().GetChatDetail() }
+func (s *CliClientSettings) SetChatDetail(v string) error { return s.manager().SetChatDetail(v) }
+func (s *CliClientSettings) HarnessRefinements() bool     { return s.manager().GetHarnessRefinements() }
+func (s *CliClientSettings) SetHarnessRefinements(v bool) error {
+	return s.manager().SetHarnessRefinements(v)
+}
+func (s *CliClientSettings) FactoryEnabled() bool           { return s.manager().GetFactoryEnabled() }
+func (s *CliClientSettings) SetFactoryEnabled(v bool) error { return s.manager().SetFactoryEnabled(v) }
+func (s *CliClientSettings) WarningsAnthropicExtraUsage() bool {
+	return s.manager().GetWarningsAnthropicExtraUsage()
+}
+func (s *CliClientSettings) SetWarningsAnthropicExtraUsage(v bool) error {
+	return s.manager().SetWarningsAnthropicExtraUsage(v)
+}
+func (s *CliClientSettings) ImageModel() *string { return s.manager().GetImageModel() }
