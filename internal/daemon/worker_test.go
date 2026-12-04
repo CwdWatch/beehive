@@ -50,3 +50,45 @@ func TestWorkerStateFacade(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestWorkerConnectionLifecycleAndRegistration(t *testing.T) {
+	w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
+	w.Core.AttachedClientIDs = []string{"shared", "only-a"}
+	sinkA := NewConnectionSink(1)
+	sinkB := NewConnectionSink(1)
+	if !w.RegisterConnection("a", sinkA) || !w.RegisterConnection("b", sinkB) {
+		t.Fatal("connection registration rejected")
+	}
+	if !w.RetainSessionClients("a", []string{"shared", "only-a"}) || !w.RetainSessionClients("b", []string{"shared"}) {
+		t.Fatal("client attachment registration rejected")
+	}
+	w.ReleaseConnection("a")
+	if len(w.Core.AttachedClientIDs) != 1 || w.Core.AttachedClientIDs[0] != "shared" {
+		t.Fatalf("shared attachment released too early: %v", w.Core.AttachedClientIDs)
+	}
+	sinkA.mu.Lock()
+	closed := sinkA.closed
+	sinkA.mu.Unlock()
+	if !closed {
+		t.Fatal("released connection sink remains open")
+	}
+	if w.RegisterConnection("a", NewConnectionSink(1)) {
+		t.Fatal("released token was reused")
+	}
+	w.ReleaseConnection("b")
+	if len(w.Core.AttachedClientIDs) != 0 {
+		t.Fatalf("attachments remain after final release: %v", w.Core.AttachedClientIDs)
+	}
+	h := &RegistrationHandle{signals: make(chan RegistrationSignal, 1), retired: make(chan struct{})}
+	w.SetRegistration(h)
+	w.SessionCreated("durable")
+	if got := <-h.signals; got.SessionID != "durable" {
+		t.Fatalf("unexpected registration signal: %#v", got)
+	}
+	w.ClaimSupervisor()
+	w.ClaimSupervisor()
+	w.ReleaseSupervisor()
+	if w.SupervisorClaims() != 1 {
+		t.Fatalf("unexpected supervisor claim count: %d", w.SupervisorClaims())
+	}
+}

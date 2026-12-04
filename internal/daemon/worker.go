@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sync"
+	"sync/atomic"
 
 	"github.com/csmoke66/beehive/internal/core"
 	"github.com/csmoke66/beehive/internal/types"
@@ -59,18 +60,23 @@ func isInjectedPromptItem(item QueuedItem) bool {
 
 // Worker is the process-local owner of session state, event delivery, and queued turns.
 type Worker struct {
-	Config       WorkerConfig
-	Core         *SessionCore
-	Mu           sync.Mutex
-	Events       *EventPump
-	Work         chan struct{}
-	Engine       SessionEngine
-	cancel       context.CancelFunc
-	stateChanged chan struct{}
+	Config           WorkerConfig
+	Core             *SessionCore
+	Mu               sync.Mutex
+	Events           *EventPump
+	Work             chan struct{}
+	Engine           SessionEngine
+	cancel           context.CancelFunc
+	stateChanged     chan struct{}
+	registration     *RegistrationHandle
+	supervisorClaims atomic.Int64
+	attachments      map[string][]string
+	releasedTokens   map[string]struct{}
+	connectionSinks  map[string]*ConnectionSink
 }
 
 func NewWorker(config WorkerConfig, engine SessionEngine) *Worker {
-	w := &Worker{Config: config, Core: NewSessionCore(config.ActiveSessionID), Events: NewEventPump(), Work: make(chan struct{}, 1), Engine: engine, stateChanged: make(chan struct{})}
+	w := &Worker{Config: config, Core: NewSessionCore(config.ActiveSessionID), Events: NewEventPump(), Work: make(chan struct{}, 1), Engine: engine, stateChanged: make(chan struct{}), attachments: make(map[string][]string), releasedTokens: make(map[string]struct{}), connectionSinks: make(map[string]*ConnectionSink)}
 	return w
 }
 
@@ -108,6 +114,129 @@ func (w *Worker) Start(ctx context.Context) error {
 func (w *Worker) Stop() {
 	if w.cancel != nil {
 		w.cancel()
+	}
+}
+
+// SetRegistration installs the supervisor registration callback.
+func (w *Worker) SetRegistration(handle *RegistrationHandle) {
+	w.Mu.Lock()
+	w.registration = handle
+	w.Mu.Unlock()
+}
+
+// SessionCreated publishes the durable session id to the supervisor registration loop.
+func (w *Worker) SessionCreated(sessionID string) {
+	w.Mu.Lock()
+	registration := w.registration
+	w.Mu.Unlock()
+	if registration != nil {
+		registration.NotifySessionCreated(sessionID)
+	}
+}
+
+func (w *Worker) EventPump() *EventPump        { return w.Events }
+func (w *Worker) SessionCore() SessionCore     { return w.Snapshot() }
+func (w *Worker) EngineRuntime() SessionEngine { return w.Engine }
+
+// ClaimSupervisor records an authenticated supervisor connection.
+func (w *Worker) ClaimSupervisor() { w.supervisorClaims.Add(1) }
+func (w *Worker) ReleaseSupervisor() {
+	for {
+		count := w.supervisorClaims.Load()
+		if count <= 0 || w.supervisorClaims.CompareAndSwap(count, count-1) {
+			return
+		}
+	}
+}
+func (w *Worker) SupervisorClaims() int64 { return w.supervisorClaims.Load() }
+
+// RegisterConnection records the per-connection sink unless its token was released.
+func (w *Worker) RegisterConnection(token string, sink *ConnectionSink) bool {
+	if token == "" || sink == nil {
+		return false
+	}
+	w.Mu.Lock()
+	defer w.Mu.Unlock()
+	if _, released := w.releasedTokens[token]; released {
+		return false
+	}
+	w.connectionSinks[token] = sink
+	return true
+}
+
+// RetainSessionClients binds attached client IDs to a connection token.
+func (w *Worker) RetainSessionClients(token string, clientIDs []string) bool {
+	if token == "" {
+		return false
+	}
+	w.Mu.Lock()
+	defer w.Mu.Unlock()
+	if _, released := w.releasedTokens[token]; released {
+		return false
+	}
+	w.attachments[token] = append([]string(nil), clientIDs...)
+	return true
+}
+
+// ReleaseConnection retires its sink and removes only client attachments no other connection holds.
+func (w *Worker) ReleaseConnection(token string) {
+	w.Mu.Lock()
+	if _, done := w.releasedTokens[token]; done {
+		w.Mu.Unlock()
+		return
+	}
+	w.releasedTokens[token] = struct{}{}
+	sink := w.connectionSinks[token]
+	delete(w.connectionSinks, token)
+	ids := w.attachments[token]
+	delete(w.attachments, token)
+	retained := make(map[string]struct{})
+	for _, other := range w.attachments {
+		for _, id := range other {
+			retained[id] = struct{}{}
+		}
+	}
+	if w.Core != nil && len(ids) > 0 {
+		attached := w.Core.AttachedClientIDs[:0]
+		for _, id := range w.Core.AttachedClientIDs {
+			if _, held := retained[id]; held {
+				attached = append(attached, id)
+			} else {
+				found := false
+				for _, released := range ids {
+					if released == id {
+						found = true
+						break
+					}
+				}
+				if !found {
+					attached = append(attached, id)
+				}
+			}
+		}
+		w.Core.AttachedClientIDs = attached
+	}
+	w.Mu.Unlock()
+	if sink != nil {
+		sink.MarkClosed()
+	}
+}
+
+// CleanupConnections closes every registered outbound sink before shutdown proceeds.
+func (w *Worker) CleanupConnections() {
+	w.Mu.Lock()
+	sinks := make([]*ConnectionSink, 0, len(w.connectionSinks))
+	tokens := make([]string, 0, len(w.connectionSinks))
+	for token, sink := range w.connectionSinks {
+		tokens = append(tokens, token)
+		sinks = append(sinks, sink)
+	}
+	w.Mu.Unlock()
+	for _, token := range tokens {
+		w.ReleaseConnection(token)
+	}
+	for _, sink := range sinks {
+		sink.MarkClosed()
 	}
 }
 
