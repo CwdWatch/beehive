@@ -309,7 +309,9 @@ func (j *WorkerRecoveryJournal) GetLatest() []WorkerRecoveryRecord {
 	sort.Strings(ids)
 	out := make([]WorkerRecoveryRecord, 0, len(ids))
 	for _, id := range ids {
-		out = append(out, j.latest[id])
+		record := j.latest[id]
+		record.SessionFile = cloneString(record.SessionFile)
+		out = append(out, record)
 	}
 	return out
 }
