@@ -2,7 +2,6 @@ package daemon
 
 import (
 	"encoding/json"
-	"fmt"
 )
 
 // queueWireLane parses the lane spelling used by mutate_queued_message.
@@ -172,5 +171,3 @@ func (w *Worker) ResumeQueue() map[string]any {
 	w.notifyWork()
 	return successResponse("resume_queue", map[string]any{})
 }
-
-var _ = fmt.Sprintf
