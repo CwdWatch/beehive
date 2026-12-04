@@ -33,6 +33,7 @@ type PromptContextBoundary struct {
 // Session construction is single-flight; callers share its result.
 type AgentSessionEngine struct {
 	buildMu                 sync.Mutex
+	sessionBuildMu          sync.Mutex
 	session                 any
 	building                *sessionBuild
 	seats                   atomic.Uint64

@@ -126,6 +126,8 @@ func (e *AgentSessionEngine) SetCoreSessionAdopter(adopt func(any) error) {
 
 // EnsureCoreSessionAsync performs one shared lazy build and publishes only adopted sessions.
 func (e *AgentSessionEngine) EnsureCoreSessionAsync(ctx context.Context, model types.Model) error {
+	e.sessionBuildMu.Lock()
+	defer e.sessionBuildMu.Unlock()
 	e.buildMu.Lock()
 	build, adopt := e.coreSessionBuilder, e.adoptCoreSession
 	e.buildMu.Unlock()
@@ -273,3 +275,63 @@ func (e *AgentSessionEngine) SupervisorLink() *SupervisorLink { return e.link }
 
 // ChildSessions returns the child registry when this worker is linked to a supervisor.
 func (e *AgentSessionEngine) ChildSessions() *SupervisorChildSessions { return e.children }
+
+// CoreKernelSession provides session-owned terminal and cleanup operations.
+type CoreKernelSession interface {
+	DisposeKernel(context.Context) error
+	BashActivity(context.Context, string, *string, uint64) (any, error)
+	FactoryActivity(context.Context, string, *string, *string, *uint64) (any, error)
+	RetireSession(context.Context) error
+}
+
+// RetireSessionRuntime clears adopted per-session state without retiring the worker itself.
+func (e *AgentSessionEngine) RetireSessionRuntime(ctx context.Context) error {
+	e.sessionBuildMu.Lock()
+	defer e.sessionBuildMu.Unlock()
+	e.buildMu.Lock()
+	session := e.session
+	e.session = nil
+	e.buildMu.Unlock()
+	e.RetireHandles()
+	e.SetQuotaPark(nil)
+	if e.operations != nil {
+		e.operations.AbortInFlightTurn()
+	}
+	if engine, ok := session.(CoreKernelSession); ok {
+		return engine.RetireSession(ctx)
+	}
+	return nil
+}
+
+// DisposeKernel tears down the live session's kernel without building a replacement.
+func (e *AgentSessionEngine) DisposeKernel(ctx context.Context) error {
+	e.buildMu.Lock()
+	session := e.session
+	e.buildMu.Unlock()
+	if engine, ok := session.(CoreKernelSession); ok {
+		return engine.DisposeKernel(ctx)
+	}
+	return nil
+}
+
+// BashActivity runs one shell action only against an already-built live session.
+func (e *AgentSessionEngine) BashActivity(ctx context.Context, action string, activityID *string, lines uint64) (any, error) {
+	e.buildMu.Lock()
+	session := e.session
+	e.buildMu.Unlock()
+	if engine, ok := session.(CoreKernelSession); ok {
+		return engine.BashActivity(ctx, action, activityID, lines)
+	}
+	return nil, errors.New("Kernel is not running")
+}
+
+// FactoryActivity runs one factory action without constructing a new kernel.
+func (e *AgentSessionEngine) FactoryActivity(ctx context.Context, action string, runID, specID *string, timeoutMS *uint64) (any, error) {
+	e.buildMu.Lock()
+	session := e.session
+	e.buildMu.Unlock()
+	if engine, ok := session.(CoreKernelSession); ok {
+		return engine.FactoryActivity(ctx, action, runID, specID, timeoutMS)
+	}
+	return nil, errors.New("Kernel is not running")
+}
