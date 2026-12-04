@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -208,6 +209,123 @@ func WaitForReuseHolder(ctx context.Context, alive func() (bool, error), state f
 		case <-deadline.C:
 			return fmt.Errorf("Session %q worker is %s", sessionPath, state())
 		case <-ticker.C:
+		}
+	}
+}
+
+// ReuseOperations supplies the supervisor-owned operations required by reuse. It
+// keeps this state machine independent of transport while preserving the daemon
+// routing, registry, and process-identity boundaries.
+type ReuseOperations struct {
+	Residents           func(sessionPath string) ([]*ResidentWorker, error)
+	Stopping            func(*ResidentWorker) bool
+	RouteSummary        func(context.Context, *ResidentWorker) (json.RawMessage, error)
+	EffectiveState      func(*ResidentWorker) string
+	HolderAlive         func(*ResidentWorker) (bool, error)
+	Waitable            func(*ResidentWorker) bool
+	OwnerClientID       func(*ResidentWorker) string
+	LiveActiveSessionID func(*ResidentWorker) string
+}
+
+var ErrReuseHolderGone = errors.New("reuse holder is no longer connected")
+
+// ReuseLiveWorkerForCreate implements the create-open retry loop. Its bool is
+// true only when a live worker answered; false means the caller should launch.
+func (s *Supervisor) ReuseLiveWorkerForCreate(ctx context.Context, command DaemonCommand, clientID string, ops ReuseOperations) (json.RawMessage, bool, error) {
+	if !strings.EqualFold(command.Type, "create") {
+		return nil, false, nil
+	}
+	path, err := CreateTarget(command)
+	if err != nil || path == "" {
+		return nil, false, err
+	}
+	var fields struct {
+		Lifecycle *string `json:"lifecycle"`
+	}
+	if err = json.Unmarshal(command.Payload, &fields); err != nil {
+		return nil, false, fmt.Errorf("decode create lifecycle: %w", err)
+	}
+	lifecycle := ""
+	if fields.Lifecycle != nil {
+		lifecycle = *fields.Lifecycle
+	}
+	settledWaits := 0
+	for {
+		residents, err := ops.Residents(path)
+		if err != nil {
+			return nil, false, err
+		}
+		candidates := ClassifyReuseCandidates(residents, ops.Stopping)
+		if ops.Waitable != nil {
+			for i := range candidates {
+				if candidates[i].Class == reuseReady && ops.Waitable(candidates[i].Worker) {
+					candidates[i].Class = reuseWaitable
+				}
+			}
+			for i := 1; i < len(candidates); i++ {
+				current := candidates[i]
+				j := i
+				for j > 0 && current.Class < candidates[j-1].Class {
+					candidates[j] = candidates[j-1]
+					j--
+				}
+				candidates[j] = current
+			}
+		}
+		var holder *ResidentWorker
+		waited := false
+		for _, candidate := range candidates {
+			if candidate.Class == reuseStopping {
+				if holder == nil {
+					holder = candidate.Worker
+				}
+				continue
+			}
+			if lifecycle == "clientOwned" {
+				if ops.OwnerClientID == nil || ops.LiveActiveSessionID == nil {
+					return nil, false, fmt.Errorf("reuse ownership operations are incomplete")
+				}
+				if err := ClientOwnedCreateConflict(lifecycle, ops.OwnerClientID(candidate.Worker), clientID, ops.LiveActiveSessionID(candidate.Worker), path); err != nil {
+					return nil, false, err
+				}
+			}
+			summary, routeErr := ops.RouteSummary(ctx, candidate.Worker)
+			if routeErr == nil {
+				var object map[string]json.RawMessage
+				if json.Unmarshal(summary, &object) != nil || object == nil {
+					return nil, false, fmt.Errorf("Session %q worker is unavailable for reuse: assigned root session is missing", path)
+				}
+				return summary, true, nil
+			}
+			if !errors.Is(routeErr, ErrReuseHolderGone) {
+				state := ops.EffectiveState(candidate.Worker)
+				return nil, false, fmt.Errorf("Session %q worker is %s", path, state)
+			}
+			if holder == nil {
+				holder = candidate.Worker
+			}
+			settledWaits++
+			if settledWaits > settledWaitRounds {
+				return nil, false, fmt.Errorf("Session %q worker is %s", path, ops.EffectiveState(candidate.Worker))
+			}
+			if err := WaitForReuseHolder(ctx, func() (bool, error) { return ops.HolderAlive(candidate.Worker) }, func() string { return ops.EffectiveState(candidate.Worker) }, path); err != nil {
+				return nil, false, err
+			}
+			waited = true
+			break
+		}
+		if waited {
+			continue
+		}
+		if holder == nil {
+			return nil, false, nil
+		}
+		settledWaits++
+		if settledWaits > settledWaitRounds {
+			return nil, false, fmt.Errorf("Session %q worker is %s", path, ops.EffectiveState(holder))
+		}
+		if err := WaitForReuseHolder(ctx, func() (bool, error) { return ops.HolderAlive(holder) }, func() string { return ops.EffectiveState(holder) }, path); err != nil {
+			return nil, false, err
 		}
 	}
 }
