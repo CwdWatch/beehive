@@ -52,3 +52,13 @@ func ClearAPIProviders() {
 	defer providers.Unlock()
 	providers.entries = make(map[string]registeredProvider)
 }
+
+var builtinRegistryOnce sync.Once
+
+func RegisterBuiltinAPIProviders() {
+	RegisterAPIProvider(AnthropicMessagesProvider{}, "builtin")
+	RegisterAPIProvider(AzureOpenAIResponsesProvider{}, "builtin")
+	RegisterAPIProvider(OpenAICodexResponsesProvider{}, "builtin")
+}
+func EnsureBuiltins()    { builtinRegistryOnce.Do(RegisterBuiltinAPIProviders) }
+func ResetAPIProviders() { ClearAPIProviders(); RegisterBuiltinAPIProviders() }
