@@ -47,7 +47,7 @@ func ParseGoalCommand(args string) (GoalCommand, error) {
 			obj = strings.TrimSpace(strings.TrimPrefix(s, parts[0]))
 		} else if len(parts) > 1 {
 			value = parts[1]
-			obj = strings.TrimSpace(strings.TrimPrefix(s, parts[0]+parts[1]))
+			obj = strings.TrimSpace(strings.TrimPrefix(s, parts[0]+" "+parts[1]))
 		} else {
 			return GoalCommand{}, fmt.Errorf("Usage: /goal [--budget <tokens>] <objective>")
 		}
