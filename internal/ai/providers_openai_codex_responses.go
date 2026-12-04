@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
-	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -237,7 +236,7 @@ func runCodexSSE(model Model, input Context, options StreamOptions, reasoning *M
 		emitCodexFailure(writer, model, err.Error())
 		return
 	}
-	for _, header := range BuildSSEHeaders(model.Headers, options.Headers, account, token, stringValue(options.SessionID)) {
+	for _, header := range BuildSSEHeaders(model.Headers, options.Headers, account, token, options.SessionID) {
 		request.Header.Set(header[0], header[1])
 	}
 	response, err := http.DefaultClient.Do(request)
