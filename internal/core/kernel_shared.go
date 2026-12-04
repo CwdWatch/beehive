@@ -30,29 +30,6 @@ const BashCommandDisplayMIME = "application/vnd.beehive.bash-command+json"
 const TranscriptReadDisplayMIME = "application/vnd.beehive.transcript-read+json"
 const BashCompletedRequestType = "bash.completed"
 const EndTurnRequestType = "rlm.end_turn"
-const ExecuteStatusOK = "ok"
-const ExecuteStatusError = "error"
-const ExecuteStatusAborted = "aborted"
-
-type ExecuteStatus uint8
-
-const (
-	ExecuteOK ExecuteStatus = iota
-	ExecuteError
-	ExecuteAborted
-)
-
-func (s ExecuteStatus) String() string {
-	switch s {
-	case ExecuteOK:
-		return ExecuteStatusOK
-	case ExecuteError:
-		return ExecuteStatusError
-	case ExecuteAborted:
-		return ExecuteStatusAborted
-	}
-	return ""
-}
 
 type StreamName uint8
 
