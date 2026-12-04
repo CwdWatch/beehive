@@ -40,3 +40,8 @@ const (
 
 type StreamCallback func(string, StreamName)
 type BackgroundWorkSettledCallback func()
+
+type KernelShutdownOptions struct {
+	Snapshot          bool
+	DrainHostRequests bool
+}
