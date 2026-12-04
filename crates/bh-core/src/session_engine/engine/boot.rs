@@ -9,9 +9,7 @@ use bh_agent::agent_loop::ShouldStopAfterTurnFn;
 use bh_agent::types::{AgentEvent, ThinkingLevel};
 use bh_types::session::CustomMessage;
 
-use crate::kernel::provisioner::{
-    IpythonKernelProvisioner as KernelProvisioner, RestoreCallback, UnavailableSkillsCallback,
-};
+use crate::kernel::provisioner::{RestoreCallback, UnavailableSkillsCallback};
 use crate::session::billed_row::BilledRow;
 use crate::session::manager::SessionManager;
 use crate::session_engine::goal_driver::GoalDriver;
@@ -99,38 +97,6 @@ pub(super) async fn reset_image_route_at_agent_end(agent: &Arc<Agent>, router: I
             })
         })
         .await;
-}
-
-/// The background MCP settle's per-server open bound (the kernel's
-/// `mcp_status` listing opens each not-yet-connected server bounded per
-/// server; the settle is off every user-visible path, so the bound only
-/// keeps the background task from outliving a wedged server forever).
-const MCP_SETTLE_PER_SERVER_TIMEOUT_MS: u64 = 10_000;
-
-/// Open the configured generic MCP servers in the background once the
-/// kernel is up.
-///
-/// The MCP settle rides the same background posture (the
-/// parallel-startup rule: nothing user-visible waits on the MCP
-/// spawn/settle; the join point is first use): once the kernel is
-/// up, the configured generic servers open in the background via
-/// the bounded `mcp_status` listing the connections view uses, so
-/// tool discovery is warm by the first turn. A tool call or
-/// listing that arrives first is never raced to an error — the
-/// runtime's registry serializes per-server opens on its lock and
-/// then reuses the open connection, so the earliest user of a
-/// server joins the settle's in-flight open and succeeds.
-pub(super) fn spawn_mcp_settle(provisioner: &Arc<KernelProvisioner>, servers: Vec<String>) {
-    let provisioner = Arc::clone(provisioner);
-    tokio::spawn(async move {
-        if provisioner.ensure(None, None).await.is_ok() {
-            if let Some(manager) = provisioner.manager() {
-                let _ = manager
-                    .mcp_tool_listing(&servers, MCP_SETTLE_PER_SERVER_TIMEOUT_MS)
-                    .await;
-            }
-        }
-    });
 }
 
 /// Each row the session's durable store appends that bills a model call

@@ -382,7 +382,6 @@ pub(super) async fn start_kernel(
             .any(|name| name == PYTHON_TOOL_NAME)
     {
         provisioner.prewarm();
-        super::boot::spawn_mcp_settle(&provisioner, mcp.generic_servers.clone());
     }
     Ok(KernelSetup {
         provisioner,

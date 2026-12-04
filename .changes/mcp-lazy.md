@@ -1,0 +1,1 @@
+- MCP servers now start on the first call that needs them and stop after 10 idle minutes, so idle sessions no longer hold gmail/playwright node processes.

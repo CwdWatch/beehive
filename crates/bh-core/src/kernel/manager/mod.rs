@@ -853,8 +853,8 @@ impl ReplKernelManager {
     /// `per_server_timeout_ms`), so the call can take seconds; callers
     /// bound it with their own deadline.
     ///
-    /// The request rides the dedicated MCP status lane (the eager
-    /// background settle and the connections view are its callers): the
+    /// The request rides the dedicated MCP status lane (the connections
+    /// view is its caller): the
     /// done event settles by request id, so the listing NEVER occupies
     /// the manager's execution queue — a slow or unreachable server
     /// would otherwise park the user's first python cell behind its
