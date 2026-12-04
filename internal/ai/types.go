@@ -37,6 +37,37 @@ type StreamOptions struct {
 	TimeoutMS      *uint64
 	Metadata       map[string]json.RawMessage
 }
+type Api = types.Api
+type KnownApi = types.KnownApi
+type KnownProvider = types.KnownProvider
+type ThinkingLevel = types.ThinkingLevel
+type ThinkingLevelMap = types.ThinkingLevelMap
+type CacheRetention = types.CacheRetention
+type Transport = types.Transport
+type ProviderResponse = types.ProviderResponse
+type VideoContent = types.VideoContent
+type TextSignatureV1 = types.TextSignatureV1
+type TextSignaturePhase = types.TextSignaturePhase
+type DoneStopReason = types.DoneStopReason
+type ErrorStopReason = types.ErrorStopReason
+type ToolResultMessage = types.ToolResultMessage
+type DiagnosticCode = types.DiagnosticCode
+type AssistantMessageDiagnostic = types.AssistantMessageDiagnostic
+type DiagnosticErrorInfo = types.DiagnosticErrorInfo
+type UserMessageContent = types.UserContent
+type UserOrToolContent = types.UserContentBlock
+type AnthropicMessagesCompat = types.AnthropicMessagesCompat
+type OpenAiCompletionsCompat = types.OpenAiCompletionsCompat
+type OpenAiResponsesCompat = types.OpenAiResponsesCompat
+type MaxTokensField = types.MaxTokensField
+type ThinkingFormat = types.ThinkingFormat
+type CacheControlFormat = types.CacheControlFormat
+type CompatKind = types.CompatKind
+type OpenRouterSort = types.OpenRouterSort
+type OpenRouterThreshold = types.OpenRouterThreshold
+type OpenRouterMaxPrice = types.OpenRouterMaxPrice
+type NumOrString = types.NumOrString
+
 type SimpleStreamOptions struct {
 	Base            StreamOptions
 	Reasoning       *types.ModelThinkingLevel
