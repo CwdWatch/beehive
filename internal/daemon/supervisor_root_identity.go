@@ -1,5 +1,15 @@
 package daemon
 
+import (
+	"context"
+	"time"
+)
+
+const (
+	ReconciliationBackoff    = 250 * time.Millisecond
+	ReconciliationBackoffMax = 5 * time.Second
+)
+
 // IdentityPendingApplies reports whether a pending identity move is newer than
 // the durable descriptor timestamp. Equality is obsolete, matching the boot repair gate.
 func IdentityPendingApplies(descriptorUpdatedAt, movedAt string) bool {
@@ -16,4 +26,109 @@ func ReconciliationDelay(attempt uint32) uint64 {
 		return 5000
 	}
 	return delay
+}
+
+// PendingIdentity contains the durable side-record payload used to repair a move.
+type PendingIdentity struct{ SessionID, SessionFile, MovedAt string }
+
+// RootIdentityState is the narrow adapter contract for applying root identity follows.
+// Implementations serialize descriptor access and persist the descriptor atomically.
+type RootIdentityState interface {
+	IdentityDescriptor() (rootID, sessionFile, updatedAt string)
+	SetRootIdentity(rootID, sessionFile string)
+	PersistRootIdentity() error
+	ReadIdentityPending() *PendingIdentity
+	ClearIdentityPending() error
+	WriteIdentityPending(sessionID, sessionFile, movedAt string) error
+	MarkIdentityPersistPending(bool)
+	RecordIdentityBinding(sessionID, sessionFile string)
+	IdentityPersistPending() bool
+	LogIdentity(string)
+}
+
+// ApplyIdentityPending applies a durable pending move before routing/relaunch.
+// Strict timestamp ordering prevents an obsolete side record from rolling back a later move.
+func ApplyIdentityPending(state RootIdentityState) {
+	pending := state.ReadIdentityPending()
+	if pending == nil {
+		return
+	}
+	_, _, updated := state.IdentityDescriptor()
+	if !IdentityPendingApplies(updated, pending.MovedAt) {
+		if err := state.ClearIdentityPending(); err != nil {
+			state.LogIdentity("obsolete identity-pending record did not clear: " + err.Error())
+		}
+		return
+	}
+	state.SetRootIdentity(pending.SessionID, pending.SessionFile)
+	if err := state.PersistRootIdentity(); err != nil {
+		state.MarkIdentityPersistPending(true)
+		state.LogIdentity("boot applied pending identity but descriptor persist failed; repair on roster write: " + err.Error())
+		return
+	}
+	state.MarkIdentityPersistPending(false)
+	if err := state.ClearIdentityPending(); err != nil {
+		state.LogIdentity("identity-pending record did not clear after boot repair: " + err.Error())
+	}
+}
+
+// RetryIdentityReconciliation retries a quarantined resident with capped backoff.
+// The pull callback returns true only when the accepted root roster row lands.
+func RetryIdentityReconciliation(ctx context.Context, quarantined func() bool, registered func() bool, pull func() bool) {
+	delay := ReconciliationBackoff
+	for {
+		timer := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+		if delay < ReconciliationBackoffMax {
+			delay *= 2
+			if delay > ReconciliationBackoffMax {
+				delay = ReconciliationBackoffMax
+			}
+		}
+		if !quarantined() || !registered() {
+			return
+		}
+		if pull() {
+			return
+		}
+	}
+}
+
+// FollowRootIdentity updates the durable identity, binding, and retry marker as one follow.
+// The caller holds the descriptor lock while invoking this function.
+func FollowRootIdentity(state RootIdentityState, sessionID, sessionFile, movedAt string) bool {
+	if sessionID == "" || sessionFile == "" {
+		return false
+	}
+	rootID, file, _ := state.IdentityDescriptor()
+	if rootID == sessionID && file == sessionFile && !state.IdentityPersistPending() {
+		state.RecordIdentityBinding(sessionID, sessionFile)
+		return true
+	}
+	state.SetRootIdentity(sessionID, sessionFile)
+	err := state.PersistRootIdentity()
+	if err != nil {
+		// Retry once before recording the durable side record.
+		err = state.PersistRootIdentity()
+	}
+	if err == nil {
+		state.MarkIdentityPersistPending(false)
+		if clearErr := state.ClearIdentityPending(); clearErr != nil {
+			state.LogIdentity("identity-pending record did not clear: " + clearErr.Error())
+		}
+	} else {
+		state.MarkIdentityPersistPending(true)
+		if pendingErr := state.WriteIdentityPending(sessionID, sessionFile, movedAt); pendingErr != nil {
+			state.LogIdentity("identity move persisted neither descriptor nor pending record: " + pendingErr.Error())
+		}
+		state.LogIdentity("identity move persist failed; pending side record carries the move: " + err.Error())
+	}
+	state.RecordIdentityBinding(sessionID, sessionFile)
+	state.LogIdentity("session identity moved: worker now serves its current session")
+	return true
 }
