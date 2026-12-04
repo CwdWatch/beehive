@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"path/filepath"
 	"sync"
+
+	"github.com/csmoke66/beehive/internal/core"
 )
 
 // ValidateInitialize enforces the ACP initialize protocolVersion number field.
@@ -82,6 +84,128 @@ func NewAcpDaemonState(binding AcpDaemonBinding) *AcpDaemonState {
 }
 
 // AcpReserveSessionSlot reserves the single connection slot before async work.
+
+// AcpSessionAdmissionBackend contains the daemon commands involved in hosting a session.
+type AcpSessionAdmissionBackend interface {
+	ConnectionState(activeSessionID string) (map[string]any, error)
+	AvailableModels(activeSessionID string) ([]PickerModelChoice, error)
+	ReplaceAcpMcpServers(activeSessionID, ownerID string, servers []core.AcpMcpServerConfig) error
+	ClearAcpMcpServers(activeSessionID, ownerID string) error
+	RlmChildren(activeSessionID string) ([]map[string]any, error)
+	ReleaseInputPause(activeSessionID, pauseID string) error
+}
+
+// AcpAdmitSession installs one hosted session after applying its wire MCP list.
+// Existing MCP state is cleared first; failed replacement triggers best-effort cleanup.
+func AcpAdmitSession(id any, params map[string]any, binding AcpDaemonBinding, history []map[string]any, isLoad bool, state *AcpDaemonState, backend AcpSessionAdmissionBackend, sink AcpFrameSink) bool {
+	if !state.AcpReserveSessionSlot() {
+		sendAcpFrame(sink, ErrorResponse(id, INTERNAL_ERROR, "Internal error", map[string]any{"details": "beehive ACP mode hosts one session per connection"}))
+		return false
+	}
+	servers, err := ResolveAcpMcpServers(asAnySlice(params["mcpServers"]), binding.Cwd)
+	if err != nil {
+		state.AcpReleaseSessionReservation()
+		sendAcpFrame(sink, ErrorResponse(id, INVALID_PARAMS, "Invalid params", map[string]any{"reason": err.Error()}))
+		return false
+	}
+	state.mu.Lock()
+	oldNames := append([]string(nil), state.MCPServerNames...)
+	state.mu.Unlock()
+	if len(oldNames) > 0 {
+		if err = backend.ClearAcpMcpServers(binding.ActiveSessionID, binding.MCPOwnerID); err != nil {
+			state.AcpReleaseSessionReservation()
+			sendAcpFrame(sink, AcpInternalError(id, err.Error()))
+			return false
+		}
+	}
+	modelList, err := backend.AvailableModels(binding.ActiveSessionID)
+	if err != nil {
+		modelList = nil
+	}
+	liveState, stateErr := backend.ConnectionState(binding.ActiveSessionID)
+	var options []SessionConfigOption
+	if stateErr == nil {
+		options = AcpPickerOptionsFromState(liveState, modelList)
+	}
+	producer := NewAcpUpdateProducer(binding.SessionID, sink)
+	hosted := &AcpHostedSession{AcpSessionID: binding.SessionID, DaemonActiveSessionID: binding.ActiveSessionID, Producer: producer, Config: &AcpHostedConfig{Models: modelList, Published: options}, ObservedChildren: map[string]bool{}}
+	if len(servers) > 0 {
+		names, e := AcpMcpToolNamesFromConfigs(servers)
+		if e != nil {
+			state.AcpReleaseSessionReservation()
+			sendAcpFrame(sink, ErrorResponse(id, INVALID_PARAMS, "Invalid params", map[string]any{"reason": e.Error()}))
+			return false
+		}
+		_ = names
+		state.mu.Lock()
+		state.MCPServerNames = make([]string, 0, len(servers))
+		for _, server := range servers {
+			state.MCPServerNames = append(state.MCPServerNames, server.Name)
+		}
+		state.mu.Unlock()
+	}
+	if len(servers) > 0 || len(oldNames) > 0 {
+		if err = backend.ReplaceAcpMcpServers(binding.ActiveSessionID, binding.MCPOwnerID, servers); err != nil {
+			_ = backend.ClearAcpMcpServers(binding.ActiveSessionID, binding.MCPOwnerID)
+			state.mu.Lock()
+			state.MCPServerNames = nil
+			state.mu.Unlock()
+			state.AcpReleaseSessionReservation()
+			sendAcpFrame(sink, AcpInternalError(id, err.Error()))
+			return false
+		}
+	}
+	result := map[string]any{"configOptions": options}
+	if !isLoad {
+		result["sessionId"] = binding.SessionID
+	}
+	if requested, ok := params["cwd"].(string); ok && requested != "" && !AcpSameCwd(requested, binding.Cwd) {
+		result["_meta"] = map[string]any{BeehiveMetaNamespace: map[string]any{"cwd": map[string]any{"requested": requested, "actual": binding.Cwd}}}
+	}
+	for _, update := range AcpHistoryUpdates(history) {
+		_ = producer.Publish(update, 0, BeehiveEvent, nil)
+	}
+	if !state.AcpAdmitHostedSession(hosted) {
+		_ = backend.ClearAcpMcpServers(binding.ActiveSessionID, binding.MCPOwnerID)
+		state.AcpReleaseSessionReservation()
+		sendAcpFrame(sink, ErrorResponse(id, INTERNAL_ERROR, "Internal error", map[string]any{"details": "session admission was fenced"}))
+		return false
+	}
+	children, err := backend.RlmChildren(binding.ActiveSessionID)
+	if err != nil {
+		_ = backend.ClearAcpMcpServers(binding.ActiveSessionID, binding.MCPOwnerID)
+		state.mu.Lock()
+		state.Session = nil
+		state.MCPServerNames = nil
+		state.mu.Unlock()
+		sendAcpFrame(sink, AcpInternalError(id, err.Error()))
+		return false
+	}
+	for _, child := range children {
+		childID := strValue(child["id"])
+		if childID == "" || hosted.ObservedChildren[childID] {
+			continue
+		}
+		hosted.ObservedChildren[childID] = true
+		event := map[string]any{"type": "rlm_child_update", "child": child}
+		for _, update := range AcpWireUpdates(event, &hosted.Mapping) {
+			_ = producer.Publish(update, 0, BeehiveEvent, nil)
+		}
+	}
+	if isLoad {
+		producer.CommitSessionNewResponse()
+	}
+	sendAcpFrame(sink, AcpJSONRPCResponse(id, result))
+	if pauseID := state.ClosedInputPauseID; pauseID != "" {
+		if backend.ReleaseInputPause(binding.ActiveSessionID, pauseID) == nil {
+			state.ClosedInputPauseID = ""
+			state.ClosedInputPauseKey = ""
+		}
+	}
+	producer.CommitSessionNewResponse()
+	return true
+}
+
 func (s *AcpDaemonState) AcpReserveSessionSlot() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
