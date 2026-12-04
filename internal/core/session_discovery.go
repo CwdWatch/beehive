@@ -16,7 +16,7 @@ type ResolvedSession struct {
 }
 type SessionSelectorError struct {
 	Kind, Selector string
-	Suggestion     *string
+	SuggestedID    *string
 	Matches        []string
 }
 
