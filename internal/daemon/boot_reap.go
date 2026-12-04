@@ -148,6 +148,9 @@ func processAlive(pid uint32) bool {
 	return err == nil || err == syscall.EPERM
 }
 func sameProcess(target ReapTarget) bool {
+	if target.StartID == "" {
+		return processAlive(target.PID)
+	}
 	id, ok := processStartID(target.PID)
 	return ok && id == target.StartID
 }
