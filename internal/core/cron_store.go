@@ -25,14 +25,18 @@ type CronJobsState struct {
 	Dispatches []AgentCronDispatchRecord `json:"dispatches"`
 }
 type AgentCronJobStore struct {
-	mu         sync.Mutex
-	FilePath   string
-	jobs       []AgentCronJob
-	dispatches []AgentCronDispatchRecord
+	mu                  sync.Mutex
+	FilePath            string
+	sessionArtifactMode bool
+	artifactFiles       map[string]string
+	jobs                []AgentCronJob
+	dispatches          []AgentCronDispatchRecord
 }
 
-func NewAgentCronJobStore(path string) *AgentCronJobStore { return &AgentCronJobStore{FilePath: path} }
-func NowMillis() uint64                                   { return uint64(time.Now().UnixMilli()) }
+func NewAgentCronJobStore(path string) *AgentCronJobStore {
+	return &AgentCronJobStore{FilePath: path, artifactFiles: map[string]string{}}
+}
+func NowMillis() uint64 { return uint64(time.Now().UnixMilli()) }
 func (s *AgentCronJobStore) load() error {
 	b, e := os.ReadFile(s.FilePath)
 	if os.IsNotExist(e) {
