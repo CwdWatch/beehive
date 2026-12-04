@@ -6,22 +6,22 @@ import (
 	"sync"
 )
 
-// SessionBinding is a durable identity and its latest resident active id.
-type SessionBinding struct {
+// sessionBinding is a durable identity and its latest resident active id.
+type sessionBinding struct {
 	ActiveSessionID string
 	SessionID       *string
 	SessionFile     *string
 }
 
-// SessionBindingTable remembers file-backed session bindings across worker replacement.
-type SessionBindingTable struct {
+// sessionBindingTable remembers file-backed session bindings across worker replacement.
+type sessionBindingTable struct {
 	mu            sync.Mutex
-	byActiveID    map[string]*SessionBinding
-	bySessionFile map[string]*SessionBinding
+	byActiveID    map[string]*sessionBinding
+	bySessionFile map[string]*sessionBinding
 }
 
-func NewSessionBindingTable() *SessionBindingTable {
-	return &SessionBindingTable{byActiveID: map[string]*SessionBinding{}, bySessionFile: map[string]*SessionBinding{}}
+func newSessionBindingTable() *sessionBindingTable {
+	return &sessionBindingTable{byActiveID: map[string]*sessionBinding{}, bySessionFile: map[string]*sessionBinding{}}
 }
 func canonicalBindingPath(path string) string {
 	if p, err := filepath.EvalSymlinks(path); err == nil {
@@ -32,7 +32,7 @@ func canonicalBindingPath(path string) string {
 	}
 	return path
 }
-func (t *SessionBindingTable) Record(active string, sessionID, sessionFile *string) ([]string, *SessionBinding, bool) {
+func (t *sessionBindingTable) record(active string, sessionID, sessionFile *string) ([]string, *sessionBinding, bool) {
 	if active == "" || sessionFile == nil || *sessionFile == "" {
 		return nil, nil, false
 	}
@@ -43,12 +43,12 @@ func (t *SessionBindingTable) Record(active string, sessionID, sessionFile *stri
 		sid = &v
 	}
 	f := file
-	b := &SessionBinding{ActiveSessionID: active, SessionID: sid, SessionFile: &f}
+	b := &sessionBinding{ActiveSessionID: active, SessionID: sid, SessionFile: &f}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.byActiveID == nil {
-		t.byActiveID = map[string]*SessionBinding{}
-		t.bySessionFile = map[string]*SessionBinding{}
+		t.byActiveID = map[string]*sessionBinding{}
+		t.bySessionFile = map[string]*sessionBinding{}
 	}
 	t.byActiveID[active] = b
 	ids := []string{}
@@ -64,7 +64,7 @@ func (t *SessionBindingTable) Record(active string, sessionID, sessionFile *stri
 	}
 	return ids, b, len(ids) > 0
 }
-func (t *SessionBindingTable) BindingFor(active string) *SessionBinding {
+func (t *sessionBindingTable) bindingFor(active string) *sessionBinding {
 	if active == "" {
 		return nil
 	}
@@ -72,7 +72,7 @@ func (t *SessionBindingTable) BindingFor(active string) *SessionBinding {
 	defer t.mu.Unlock()
 	return t.byActiveID[active]
 }
-func (t *SessionBindingTable) ForgetFile(file string) {
+func (t *sessionBindingTable) forgetFile(file string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	delete(t.bySessionFile, file)

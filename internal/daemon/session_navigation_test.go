@@ -9,20 +9,20 @@ import (
 func TestSessionNavigationPrepareNewAndSwitch(t *testing.T) {
 	dir := t.TempDir()
 	cwd := t.TempDir()
-	n := SessionNavigation{SessionDir: dir, CurrentCWD: cwd}
-	fresh, err := n.PrepareNewSession(nil)
+	n := sessionNavigation{SessionDir: dir, CurrentCWD: cwd}
+	fresh, err := n.prepareNewSession(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if fresh.File.Header.CWD != cwd || fresh.File.Header.Version == nil || *fresh.File.Header.Version != 3 {
 		t.Fatalf("header: %#v", fresh.File.Header)
 	}
-	switched, err := n.PrepareSwitchSession(fresh.File.Path, nil)
+	switched, err := n.prepareSwitchSession(fresh.File.Path, nil)
 	if err != nil || switched.File.Header.ID != fresh.File.Header.ID {
 		t.Fatalf("switch=%#v err=%v", switched, err)
 	}
 	missing := filepath.Join(dir, "missing")
-	if _, err = n.PrepareSwitchSession(missing, nil); err == nil {
+	if _, err = n.prepareSwitchSession(missing, nil); err == nil {
 		t.Fatal("missing session accepted")
 	}
 }
@@ -30,15 +30,15 @@ func TestSessionNavigationImportCopiesFile(t *testing.T) {
 	dir := t.TempDir()
 	cwd := t.TempDir()
 	input := filepath.Join(t.TempDir(), "import.jsonl")
-	src := SessionNavigation{SessionDir: dir, CurrentCWD: cwd}
-	fresh, err := src.PrepareNewSession(nil)
+	src := sessionNavigation{SessionDir: dir, CurrentCWD: cwd}
+	fresh, err := src.prepareNewSession(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err = os.WriteFile(input, mustSessionBytes(t, fresh.File), 0600); err != nil {
 		t.Fatal(err)
 	}
-	got, err := src.PrepareImportJSONL(input, nil)
+	got, err := src.prepareImportJSONL(input, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,15 +75,15 @@ func (h *replacementHooks) RebuildSessionContext(*SessionFile) error { return h.
 func (h *replacementHooks) RefreshSessionState() error               { return h.step("refresh") }
 func TestRunSessionReplacementOrder(t *testing.T) {
 	dir := t.TempDir()
-	n := SessionNavigation{SessionDir: dir}
-	target, err := n.PrepareNewSession(nil)
+	n := sessionNavigation{SessionDir: dir}
+	target, err := n.prepareNewSession(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	cwd := dir
 	target.CWD = &cwd
 	hooks := &replacementHooks{}
-	if err = n.RunReplacement(target, hooks); err != nil {
+	if err = n.runReplacement(target, hooks); err != nil {
 		t.Fatal(err)
 	}
 	want := []string{"retire", "cwd", "install", "model", "rebuild", "refresh"}
@@ -98,16 +98,16 @@ func TestRunSessionReplacementOrder(t *testing.T) {
 }
 func TestPersistSessionCWD(t *testing.T) {
 	dir := t.TempDir()
-	n := SessionNavigation{SessionDir: dir}
-	fresh, err := n.PrepareNewSession(nil)
+	n := sessionNavigation{SessionDir: dir}
+	fresh, err := n.prepareNewSession(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := PersistSessionCWD(fresh.File, dir, false, false)
+	got, err := persistSessionCWD(fresh.File, dir, false, false)
 	if err != nil || got != dir {
 		t.Fatalf("cwd=%q err=%v", got, err)
 	}
-	if _, err = PersistSessionCWD(fresh.File, dir, true, false); err == nil {
+	if _, err = persistSessionCWD(fresh.File, dir, true, false); err == nil {
 		t.Fatal("busy session accepted cwd change")
 	}
 }

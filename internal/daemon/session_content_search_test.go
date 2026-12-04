@@ -17,11 +17,11 @@ func TestSearchSessionContent(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	got := SearchSessionContent(dir, " BACKOFF ")
+	got := searchSessionContent(dir, " BACKOFF ")
 	if len(got) != 1 || got[0] != "one" {
 		t.Fatalf("hits=%v", got)
 	}
-	if got := SearchSessionContent(dir, " "); len(got) != 0 {
+	if got := searchSessionContent(dir, " "); len(got) != 0 {
 		t.Fatalf("empty hits=%v", got)
 	}
 }

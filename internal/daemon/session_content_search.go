@@ -8,8 +8,8 @@ import (
 	"strings"
 )
 
-// SearchSessionContent returns session ids with matching user or assistant text.
-func SearchSessionContent(sessionDir, query string) []string {
+// searchSessionContent returns session ids with matching user or assistant text.
+func searchSessionContent(sessionDir, query string) []string {
 	needle := strings.ToLower(strings.TrimSpace(query))
 	if needle == "" {
 		return nil

@@ -11,8 +11,8 @@ import (
 // SessionSlashCommand is a parsed daemon-side command that never enters model completion.
 type SessionSlashCommand struct{ Name, Args, Text string }
 
-// ParsePromptSessionCommand parses the session commands handled before turn admission.
-func ParsePromptSessionCommand(text string) *SessionSlashCommand {
+// parsePromptSessionCommand parses the session commands handled before turn admission.
+func parsePromptSessionCommand(text string) *SessionSlashCommand {
 	nameEnd := strings.IndexFunc(text, func(r rune) bool { return r == ' ' || r == '\t' || r == '\n' || r == '\r' })
 	name, rest := text, ""
 	if nameEnd >= 0 {
@@ -29,8 +29,8 @@ func ParsePromptSessionCommand(text string) *SessionSlashCommand {
 	}
 }
 
-// CustomMessageValue returns the role-wrapped custom message row used on the worker wire.
-func CustomMessageValue(message map[string]any) json.RawMessage {
+// customMessageValue returns the role-wrapped custom message row used on the worker wire.
+func customMessageValue(message map[string]any) json.RawMessage {
 	message["role"] = "custom"
 	b, err := json.Marshal(message)
 	if err != nil {
@@ -44,8 +44,8 @@ const (
 	sessionSlashCommandResultType = "session_slash_command_result"
 )
 
-// SessionCommandExecution captures durable command rows and optional compaction effects.
-type SessionCommandExecution struct {
+// sessionCommandExecution captures durable command rows and optional compaction effects.
+type sessionCommandExecution struct {
 	Messages          []map[string]any
 	CompactionEntry   any
 	CompactionResult  any
@@ -55,15 +55,15 @@ type SessionCommandExecution struct {
 	PendingRefinement any
 }
 
-// SessionCommandRunner executes an engine command and applies command-specific state changes.
-type SessionCommandRunner interface {
-	ExecuteSessionCommand(context.Context, *SessionSlashCommand) (SessionCommandExecution, error)
+// sessionCommandRunner executes an engine command and applies command-specific state changes.
+type sessionCommandRunner interface {
+	ExecuteSessionCommand(context.Context, *SessionSlashCommand) (sessionCommandExecution, error)
 	ReportBackgroundRefinement(any)
 	ClearAutonomousContinuations()
 }
 
-// SessionCommandEvent is emitted in-order to the worker's session event stream.
-type SessionCommandEvent map[string]any
+// sessionCommandEvent is emitted in-order to the worker's session event stream.
+type sessionCommandEvent map[string]any
 
 func commandDetails(command *SessionSlashCommand) map[string]any {
 	return map[string]any{"command": map[string]any{"name": command.Name, "args": command.Args, "text": command.Text}}
@@ -80,23 +80,23 @@ func sessionCommandRow(command *SessionSlashCommand, kind, content string, succe
 	return map[string]any{"customType": kind, "content": content, "display": true, "details": details, "timestamp": uint64(time.Now().UnixMilli())}
 }
 
-// RunSessionCommand emits the attempted command first, executes it, and keeps compaction
+// runSessionCommand emits the attempted command first, executes it, and keeps compaction
 // start, kernel notice, settled compaction end, and result rows in wire order.
-func RunSessionCommand(ctx context.Context, runner SessionCommandRunner, command *SessionSlashCommand, emit func(SessionCommandEvent) bool) (*SessionCommandExecution, bool) {
+func runSessionCommand(ctx context.Context, runner sessionCommandRunner, command *SessionSlashCommand, emit func(sessionCommandEvent) bool) (*sessionCommandExecution, bool) {
 	isCompact := command.Name == "compact"
-	if !emit(SessionCommandEvent{"type": "custom_message", "message": CustomMessageValue(sessionCommandRow(command, sessionSlashCommandType, command.Text, false, "", ""))}) {
+	if !emit(sessionCommandEvent{"type": "custom_message", "message": customMessageValue(sessionCommandRow(command, sessionSlashCommandType, command.Text, false, "", ""))}) {
 		return nil, false
 	}
-	if isCompact && !emit(SessionCommandEvent{"type": "compaction_start", "mode": "manual", "customInstructions": nonemptyTrimmed(command.Args)}) {
+	if isCompact && !emit(sessionCommandEvent{"type": "compaction_start", "mode": "manual", "customInstructions": nonemptyTrimmed(command.Args)}) {
 		return nil, false
 	}
 	execution, err := runner.ExecuteSessionCommand(ctx, command)
 	if err != nil {
-		execution = SessionCommandExecution{Messages: []map[string]any{sessionCommandRow(command, sessionSlashCommandType, command.Text, false, "", ""), sessionCommandRow(command, sessionSlashCommandResultType, "Command failed: "+err.Error(), false, "error", err.Error())}, Error: err.Error()}
-		if isCompact && !emit(SessionCommandEvent{"type": "compaction_end", "success": false, "severity": "error", "message": "Compaction failed: " + err.Error()}) {
+		execution = sessionCommandExecution{Messages: []map[string]any{sessionCommandRow(command, sessionSlashCommandType, command.Text, false, "", ""), sessionCommandRow(command, sessionSlashCommandResultType, "Command failed: "+err.Error(), false, "error", err.Error())}, Error: err.Error()}
+		if isCompact && !emit(sessionCommandEvent{"type": "compaction_end", "success": false, "severity": "error", "message": "Compaction failed: " + err.Error()}) {
 			return nil, false
 		}
-		if !emit(SessionCommandEvent{"type": "custom_message", "message": CustomMessageValue(execution.Messages[1])}) {
+		if !emit(sessionCommandEvent{"type": "custom_message", "message": customMessageValue(execution.Messages[1])}) {
 			return nil, false
 		}
 		return &execution, true
@@ -104,11 +104,11 @@ func RunSessionCommand(ctx context.Context, runner SessionCommandRunner, command
 	if execution.PendingRefinement != nil {
 		runner.ReportBackgroundRefinement(execution.PendingRefinement)
 	}
-	if execution.IpythonState != nil && !emit(SessionCommandEvent{"type": "custom_message", "message": CustomMessageValue(execution.IpythonState)}) {
+	if execution.IpythonState != nil && !emit(sessionCommandEvent{"type": "custom_message", "message": customMessageValue(execution.IpythonState)}) {
 		return nil, false
 	}
 	if isCompact {
-		end := SessionCommandEvent{"type": "compaction_end", "entry": execution.CompactionEntry, "result": execution.CompactionResult, "success": execution.CompactionEntry != nil}
+		end := sessionCommandEvent{"type": "compaction_end", "entry": execution.CompactionEntry, "result": execution.CompactionResult, "success": execution.CompactionEntry != nil}
 		if execution.CompactionSkipped != "" {
 			end["success"] = false
 			end["message"] = execution.CompactionSkipped
@@ -127,7 +127,7 @@ func RunSessionCommand(ctx context.Context, runner SessionCommandRunner, command
 		runner.ClearAutonomousContinuations()
 	}
 	for i := 1; i < len(execution.Messages); i++ {
-		if !emit(SessionCommandEvent{"type": "custom_message", "message": CustomMessageValue(execution.Messages[i])}) {
+		if !emit(sessionCommandEvent{"type": "custom_message", "message": customMessageValue(execution.Messages[i])}) {
 			return nil, false
 		}
 	}
@@ -140,8 +140,8 @@ func nonemptyTrimmed(text string) any {
 	return nil
 }
 
-// SessionCommandFailureRow encodes a durable failed-attempt result.
-func SessionCommandFailureRow(command *SessionSlashCommand, err error) map[string]any {
+// sessionCommandFailureRow encodes a durable failed-attempt result.
+func sessionCommandFailureRow(command *SessionSlashCommand, err error) map[string]any {
 	if err == nil {
 		err = fmt.Errorf("unknown session command failure")
 	}

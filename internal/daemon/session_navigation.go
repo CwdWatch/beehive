@@ -11,21 +11,21 @@ import (
 	"time"
 )
 
-// PreparedReplacement is a validated session file and its selected working directory.
-type PreparedReplacement struct {
+// preparedReplacement is a validated session file and its selected working directory.
+type preparedReplacement struct {
 	File *SessionFile
 	CWD  *string
 }
 
-// SessionNavigation prepares session replacements before callers retire their current runtime.
-type SessionNavigation struct {
+// sessionNavigation prepares session replacements before callers retire their current runtime.
+type sessionNavigation struct {
 	SessionDir, CurrentCWD string
 	RLMDepth               uint64
 	replacement            sync.Mutex
 }
 
-// PrepareNewSession creates a fresh durable transcript in the configured session directory.
-func (n SessionNavigation) PrepareNewSession(parentSession *string) (*PreparedReplacement, error) {
+// prepareNewSession creates a fresh durable transcript in the configured session directory.
+func (n sessionNavigation) prepareNewSession(parentSession *string) (*preparedReplacement, error) {
 	if n.SessionDir == "" {
 		return nil, fmt.Errorf("session directory is empty")
 	}
@@ -54,16 +54,16 @@ func (n SessionNavigation) PrepareNewSession(parentSession *string) (*PreparedRe
 	if err != nil {
 		return nil, err
 	}
-	return &PreparedReplacement{File: f}, nil
+	return &preparedReplacement{File: f}, nil
 }
 
-// PrepareSwitchSession opens an existing file and validates the effective cwd.
-func (n SessionNavigation) PrepareSwitchSession(path string, cwdOverride *string) (*PreparedReplacement, error) {
+// prepareSwitchSession opens an existing file and validates the effective cwd.
+func (n sessionNavigation) prepareSwitchSession(path string, cwdOverride *string) (*preparedReplacement, error) {
 	return n.openReplacement(path, cwdOverride)
 }
 
-// PrepareImportJSONL copies the requested transcript into SessionDir before opening it.
-func (n SessionNavigation) PrepareImportJSONL(input string, cwdOverride *string) (*PreparedReplacement, error) {
+// prepareImportJSONL copies the requested transcript into SessionDir before opening it.
+func (n sessionNavigation) prepareImportJSONL(input string, cwdOverride *string) (*preparedReplacement, error) {
 	info, err := os.Stat(input)
 	if err != nil || info.IsDir() {
 		return nil, fmt.Errorf("File not found: %s", input)
@@ -89,7 +89,7 @@ func (n SessionNavigation) PrepareImportJSONL(input string, cwdOverride *string)
 	return n.openReplacement(target, cwdOverride)
 }
 
-func (n SessionNavigation) openReplacement(path string, cwdOverride *string) (*PreparedReplacement, error) {
+func (n sessionNavigation) openReplacement(path string, cwdOverride *string) (*preparedReplacement, error) {
 	f, err := OpenSessionFile(path)
 	if err != nil {
 		return nil, err
@@ -107,12 +107,12 @@ func (n SessionNavigation) openReplacement(path string, cwdOverride *string) (*P
 			return nil, fmt.Errorf("Stored session working directory does not exist: %s\nSession file: %s\nCurrent working directory: %s", *cwd, path, n.CurrentCWD)
 		}
 	}
-	return &PreparedReplacement{File: f, CWD: cwd}, nil
+	return &preparedReplacement{File: f, CWD: cwd}, nil
 }
 
-// SessionReplacementHooks supplies the worker-owned operations around replacing its live session.
+// sessionReplacementHooks supplies the worker-owned operations around replacing its live session.
 // Implementations should make Install atomic and leave the old session untouched until called.
-type SessionReplacementHooks interface {
+type sessionReplacementHooks interface {
 	RetireSession() error
 	RebindCWD(string)
 	InstallSession(*SessionFile) error
@@ -121,9 +121,9 @@ type SessionReplacementHooks interface {
 	RefreshSessionState() error
 }
 
-// RunReplacement serializes teardown, swap and context rebuild after preparation succeeds.
+// runReplacement serializes teardown, swap and context rebuild after preparation succeeds.
 // A preparation failure must be returned before this method is called.
-func (n *SessionNavigation) RunReplacement(target *PreparedReplacement, hooks SessionReplacementHooks) error {
+func (n *sessionNavigation) runReplacement(target *preparedReplacement, hooks sessionReplacementHooks) error {
 	if target == nil || target.File == nil {
 		return fmt.Errorf("prepared replacement is missing its session file")
 	}
@@ -150,8 +150,8 @@ func (n *SessionNavigation) RunReplacement(target *PreparedReplacement, hooks Se
 	return nil
 }
 
-// PersistSessionCWD records a validated directory change before a session is reopened.
-func PersistSessionCWD(file *SessionFile, requested string, busy, compacting bool) (string, error) {
+// persistSessionCWD records a validated directory change before a session is reopened.
+func persistSessionCWD(file *SessionFile, requested string, busy, compacting bool) (string, error) {
 	if busy || compacting {
 		return "", fmt.Errorf("Cannot change the working directory while a turn or compaction is running")
 	}
