@@ -58,6 +58,31 @@ const (
 )
 
 func (p QueuePriority) rank() uint8 { return uint8(p) }
+func (p QueuePriority) MarshalJSON() ([]byte, error) {
+	switch p {
+	case PriorityHuman:
+		return []byte(`"human"`), nil
+	case PriorityPinned:
+		return []byte(`"pinned"`), nil
+	default:
+		return []byte(`"background"`), nil
+	}
+}
+func (p *QueuePriority) UnmarshalJSON(data []byte) error {
+	var value string
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	switch value {
+	case "human":
+		*p = PriorityHuman
+	case "pinned":
+		*p = PriorityPinned
+	default:
+		*p = PriorityBackground
+	}
+	return nil
+}
 
 type PromptImage struct {
 	Data     string `json:"data"`
