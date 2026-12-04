@@ -93,8 +93,18 @@ type ImageSettings struct {
 	AutoResize  *bool `json:"autoResize,omitempty"`
 	BlockImages *bool `json:"blockImages,omitempty"`
 }
-type ThinkingBudgetsSettings struct{ Minimal, Low, Medium, High *uint64 }
-type AutonomousSettings struct{ MaxContinuations, MaxTurns, MaxTokens, TimeoutMs *AutonomousLimitSetting }
+type ThinkingBudgetsSettings struct {
+	Minimal *uint64 `json:"minimal,omitempty"`
+	Low     *uint64 `json:"low,omitempty"`
+	Medium  *uint64 `json:"medium,omitempty"`
+	High    *uint64 `json:"high,omitempty"`
+}
+type AutonomousSettings struct {
+	MaxContinuations *AutonomousLimitSetting `json:"maxContinuations,omitempty"`
+	MaxTurns         *AutonomousLimitSetting `json:"maxTurns,omitempty"`
+	MaxTokens        *AutonomousLimitSetting `json:"maxTokens,omitempty"`
+	TimeoutMs        *AutonomousLimitSetting `json:"timeoutMs,omitempty"`
+}
 type MarkdownSettings struct {
 	CodeBlockIndent *string               `json:"codeBlockIndent,omitempty"`
 	Mermaid         *MermaidRenderingMode `json:"mermaid,omitempty"`
