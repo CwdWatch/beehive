@@ -210,8 +210,9 @@ func LatestBusyRecordedAt(path string) *string {
 }
 
 type WorkerRecoveryJournal struct {
-	path   string
-	latest map[string]WorkerRecoveryRecord
+	path           string
+	latest         map[string]WorkerRecoveryRecord
+	queueSnapshots map[string]WorkerQueueSnapshotRecord
 }
 
 func OpenWorkerRecoveryJournal(path string) (*WorkerRecoveryJournal, error) {
@@ -222,18 +223,19 @@ func OpenWorkerRecoveryJournal(path string) (*WorkerRecoveryJournal, error) {
 	if err != nil {
 		return nil, err
 	}
+	queueSnapshots, err := readQueueSnapshots(path)
+	if err != nil {
+		return nil, err
+	}
+	journal := &WorkerRecoveryJournal{path: path, latest: latest, queueSnapshots: queueSnapshots}
 	if torn, e := tailIsTorn(path); e != nil {
 		return nil, e
 	} else if torn {
-		records := make([]any, 0, len(latest))
-		for _, record := range latest {
-			records = append(records, record)
-		}
-		if err = rewriteRecords(path, records); err != nil {
+		if err = journal.compact(); err != nil {
 			return nil, err
 		}
 	}
-	return &WorkerRecoveryJournal{path: path, latest: latest}, nil
+	return journal, nil
 }
 func (j *WorkerRecoveryJournal) GetLatest() []WorkerRecoveryRecord {
 	ids := make([]string, 0, len(j.latest))
@@ -264,14 +266,31 @@ func (j *WorkerRecoveryJournal) Record(activeSessionID, sessionID string, sessio
 		}
 	}
 	if allIdle {
-		records := make([]any, 0, len(j.latest))
-		for _, entry := range j.latest {
-			records = append(records, entry)
-		}
-		return rewriteRecords(j.path, records)
+		return j.compact()
 	}
 	return nil
 }
+func (j *WorkerRecoveryJournal) compact() error {
+	ids := make([]string, 0, len(j.latest))
+	for id := range j.latest {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	records := make([]any, 0, len(j.latest)+len(j.queueSnapshots))
+	for _, id := range ids {
+		records = append(records, j.latest[id])
+	}
+	ids = ids[:0]
+	for id := range j.queueSnapshots {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		records = append(records, j.queueSnapshots[id])
+	}
+	return rewriteRecords(j.path, records)
+}
+
 func sameString(a, b *string) bool {
 	if a == nil || b == nil {
 		return a == b
@@ -375,7 +394,11 @@ func readQueueSnapshots(path string) (map[string]WorkerQueueSnapshotRecord, erro
 }
 
 func (j *WorkerRecoveryJournal) ReadQueueSnapshots() (map[string]WorkerQueueSnapshotRecord, error) {
-	return readQueueSnapshots(j.path)
+	result := make(map[string]WorkerQueueSnapshotRecord, len(j.queueSnapshots))
+	for id, snapshot := range j.queueSnapshots {
+		result[id] = snapshot
+	}
+	return result, nil
 }
 func (j *WorkerRecoveryJournal) RecordQueueSnapshot(activeSessionID string, steering, followUp []WorkerQueueItemRecord, suspended bool) error {
 	record := WorkerQueueSnapshotRecord{Version: queueSnapshotVersion, Type: queueSnapshotRecordType, ActiveSessionID: activeSessionID, Steering: steering, FollowUp: followUp, Suspended: suspended, RecordedAt: time.Now().UTC().Format(time.RFC3339Nano)}
@@ -385,7 +408,11 @@ func (j *WorkerRecoveryJournal) RecordQueueSnapshot(activeSessionID string, stee
 	if record.FollowUp == nil {
 		record.FollowUp = []WorkerQueueItemRecord{}
 	}
-	return appendRecord(j.path, record)
+	if err := appendRecord(j.path, record); err != nil {
+		return err
+	}
+	j.queueSnapshots[activeSessionID] = record
+	return nil
 }
 func (j *WorkerRecoveryJournal) RecordQueueCheckpoint(activeSessionID, sessionID string, sessionFile *string, busy bool, operation string, steering, followUp []WorkerQueueItemRecord, suspended bool) error {
 	item := WorkerQueueSnapshotRecord{Version: queueSnapshotVersion, Type: queueSnapshotRecordType, ActiveSessionID: activeSessionID, Steering: steering, FollowUp: followUp, Suspended: suspended, RecordedAt: time.Now().UTC().Format(time.RFC3339Nano)}
@@ -400,5 +427,6 @@ func (j *WorkerRecoveryJournal) RecordQueueCheckpoint(activeSessionID, sessionID
 		return err
 	}
 	j.latest[activeSessionID] = recovery
+	j.queueSnapshots[activeSessionID] = item
 	return nil
 }
