@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"github.com/csmoke66/beehive/internal/types"
+	"time"
 )
 
 type contextJSONField struct {
@@ -154,4 +156,101 @@ func ContextEditUnavailableError(busy, compacting bool) error {
 		return fmt.Errorf("Cannot edit the context while a turn or compaction is running")
 	}
 	return nil
+}
+
+// ApplyEditedContext validates, appends a compaction cut and edited messages, then rebuilds the live context.
+func ApplyEditedContext(store *SessionFile, messages []json.RawMessage, current []json.RawMessage, now time.Time, rebuild func([]SessionStoreEntry) error) (bool, error) {
+	if len(messages) == len(current) {
+		same := true
+		for i := range messages {
+			if !jsonEquivalent(messages[i], current[i]) {
+				same = false
+				break
+			}
+		}
+		if same {
+			return false, nil
+		}
+	}
+	parsed := make([]types.AgentMessage, len(messages))
+	for i, raw := range messages {
+		if err := json.Unmarshal(raw, &parsed[i]); err != nil {
+			return false, fmt.Errorf("Invalid message %d: %w", i+1, err)
+		}
+	}
+	summary := ""
+	tokensBefore := uint64(0)
+	var customInstructions, harnessDigest, harnessFingerprint *string
+	stamp := now.UTC().Format("2006-01-02T15:04:05.000Z")
+	rest := messages
+	if len(parsed) > 0 && parsed[0].Role == "compactionSummary" {
+		var v struct {
+			Summary                 string  `json:"summary"`
+			TokensBefore            uint64  `json:"tokensBefore"`
+			Timestamp               uint64  `json:"timestamp"`
+			CustomInstructions      *string `json:"customInstructions"`
+			HarnessDigest           *string `json:"harnessDigest"`
+			HarnessStateFingerprint *string `json:"harnessStateFingerprint"`
+		}
+		if err := json.Unmarshal(messages[0], &v); err != nil {
+			return false, fmt.Errorf("Invalid message 1: %w", err)
+		}
+		summary, tokensBefore = v.Summary, v.TokensBefore
+		customInstructions, harnessDigest, harnessFingerprint = v.CustomInstructions, v.HarnessDigest, v.HarnessStateFingerprint
+		if v.Timestamp > 0 {
+			stamp = time.UnixMilli(int64(v.Timestamp)).UTC().Format("2006-01-02T15:04:05.000Z")
+		}
+		rest = messages[1:]
+	}
+	details, _ := json.Marshal(struct {
+		ReadFiles     []string `json:"readFiles"`
+		ModifiedFiles []string `json:"modifiedFiles"`
+	}{[]string{}, []string{}})
+	fields := map[string]json.RawMessage{}
+	putRaw := func(k string, v any) {
+		b, err := json.Marshal(v)
+		if err == nil {
+			fields[k] = b
+		}
+	}
+	putRaw("summary", summary)
+	putRaw("firstKeptEntryId", "")
+	putRaw("tokensBefore", tokensBefore)
+	fields["details"] = details
+	putRaw("fromHook", false)
+	if customInstructions != nil {
+		putRaw("customInstructions", customInstructions)
+	}
+	if harnessDigest != nil {
+		putRaw("harnessDigest", harnessDigest)
+	}
+	if harnessFingerprint != nil {
+		putRaw("harnessStateFingerprint", harnessFingerprint)
+	}
+	if _, err := store.PersistEntry("compaction", fields, stamp); err != nil {
+		return false, err
+	}
+	for _, message := range rest {
+		v, _ := json.Marshal(message)
+		entry := map[string]json.RawMessage{"message": v}
+		if _, err := store.PersistEntry("message", entry, now.UTC().Format("2006-01-02T15:04:05.000Z")); err != nil {
+			return false, err
+		}
+	}
+	branch := store.Branch()
+	if rebuild != nil {
+		if err := rebuild(branch); err != nil {
+			return true, fmt.Errorf("Context saved, but the live session could not rebuild it: %w", err)
+		}
+	}
+	return true, nil
+}
+func jsonEquivalent(a, b json.RawMessage) bool {
+	var x, y any
+	if json.Unmarshal(a, &x) != nil || json.Unmarshal(b, &y) != nil {
+		return bytes.Equal(a, b)
+	}
+	left, _ := json.Marshal(x)
+	right, _ := json.Marshal(y)
+	return bytes.Equal(left, right)
 }
