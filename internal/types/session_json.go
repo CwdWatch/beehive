@@ -23,7 +23,7 @@ func (f *FileEntry) UnmarshalJSON(b []byte) error {
 		f.ParentID = &par
 	}
 	f.Unknown = !knownEntryTypes[f.Type]
-	if f.Type == "session" && f.ID == "" {
+	if f.Type == "session" && (f.ID == "" || f.ID == "." || f.ID == ".." || strings.ContainsAny(f.ID, "/\\:")) {
 		f.Unknown = true
 	}
 	return nil
