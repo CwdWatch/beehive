@@ -1,7 +1,13 @@
 package cli
 
 import (
+	"bytes"
+	"encoding/json"
+	"fmt"
 	"github.com/csmoke66/beehive/internal/core"
+	"os"
+	"path/filepath"
+	"strings"
 )
 
 // CliClientSettings exposes persisted settings to headless/client surfaces.
@@ -89,3 +95,161 @@ func (s *CliClientSettings) SetWarningsAnthropicExtraUsage(v bool) error {
 	return s.manager().SetWarningsAnthropicExtraUsage(v)
 }
 func (s *CliClientSettings) ImageModel() *string { return s.manager().GetImageModel() }
+
+// HarnessEntries returns global entries and, for a persisted session, its local and group entries.
+func (s *CliClientSettings) HarnessEntries(sessionFile *string) ([]map[string]any, error) {
+	rows, err := readHarnessEntries(core.GetGlobalHarnessStateDir(s.AgentDir), core.HarnessScopeGlobal)
+	if err != nil {
+		return nil, err
+	}
+	if sessionFile == nil {
+		return rows, nil
+	}
+	artifact, err := sessionArtifactDirForLog(s.AgentDir, *sessionFile)
+	if err != nil {
+		return nil, err
+	}
+	local, err := readHarnessEntries(core.GetLocalHarnessStateDir(artifact), core.HarnessScopeLocal)
+	if err != nil {
+		return nil, err
+	}
+	rows = append(rows, local...)
+	if lookup, ok := core.GroupLookupForArtifactDir(s.AgentDir, artifact); ok {
+		if group, ok := lookup.Resolve(); ok {
+			g, err := readHarnessEntries(group.Dir, core.HarnessScopeGroup)
+			if err != nil {
+				return nil, err
+			}
+			for _, row := range g {
+				row["group"] = group.Name
+				rows = append(rows, row)
+			}
+		}
+	}
+	return rows, nil
+}
+func readHarnessEntries(dir string, scope core.HarnessScope) ([]map[string]any, error) {
+	path := core.GetHarnessStatePath(dir)
+	data, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return []map[string]any{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var doc struct {
+		Entries map[string]map[string]json.RawMessage `json:"entries"`
+	}
+	if json.Unmarshal(data, &doc) != nil || doc.Entries == nil {
+		return nil, fmt.Errorf("malformed harness state: %s", path)
+	}
+	rows := []map[string]any{}
+	for _, entries := range doc.Entries {
+		for _, raw := range entries {
+			var row map[string]any
+			if json.Unmarshal(raw, &row) != nil || row["id"] == nil {
+				return nil, fmt.Errorf("malformed harness state: %s", path)
+			}
+			row["scope"] = string(scope)
+			rows = append(rows, row)
+		}
+	}
+	return rows, nil
+}
+func (s *CliClientSettings) DeleteHarnessEntry(sessionFile *string, selected map[string]any) error {
+	scope, _ := selected["scope"].(string)
+	id, _ := selected["id"].(string)
+	kind, _ := selected["kind"].(string)
+	var dir string
+	switch scope {
+	case "global":
+		dir = core.GetGlobalHarnessStateDir(s.AgentDir)
+	case "local":
+		if sessionFile == nil {
+			return fmt.Errorf("A persisted session is required to delete a local entry")
+		}
+		artifact, e := sessionArtifactDirForLog(s.AgentDir, *sessionFile)
+		if e != nil {
+			return e
+		}
+		dir = core.GetLocalHarnessStateDir(artifact)
+	case "group":
+		if sessionFile == nil {
+			return fmt.Errorf("A persisted session is required to delete a group entry")
+		}
+		artifact, e := sessionArtifactDirForLog(s.AgentDir, *sessionFile)
+		if e != nil {
+			return e
+		}
+		lookup, ok := core.GroupLookupForArtifactDir(s.AgentDir, artifact)
+		if !ok {
+			return fmt.Errorf("This session has no group")
+		}
+		group, ok := lookup.Resolve()
+		if !ok {
+			return fmt.Errorf("This session has no group")
+		}
+		dir = group.Dir
+	default:
+		return fmt.Errorf("Invalid scope for the selected harness entry")
+	}
+	path := core.GetHarnessStatePath(dir)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	var doc map[string]json.RawMessage
+	if json.Unmarshal(data, &doc) != nil {
+		return fmt.Errorf("malformed harness state: %s", path)
+	}
+	var entries map[string]map[string]json.RawMessage
+	if json.Unmarshal(doc["entries"], &entries) != nil {
+		return fmt.Errorf("malformed harness state: %s", path)
+	}
+	selectedBytes, _ := json.Marshal(selected)
+	row := entries[kind][id]
+	var current map[string]any
+	if len(row) == 0 || json.Unmarshal(row, &current) != nil {
+		return fmt.Errorf("selected harness entry changed or was removed")
+	}
+	current["scope"] = scope
+	currentBytes, _ := json.Marshal(current)
+	if !bytes.Equal(canonicalJSON(selectedBytes), canonicalJSON(currentBytes)) {
+		return fmt.Errorf("selected harness entry changed or was removed")
+	}
+	delete(entries[kind], id)
+	updatedEntries, _ := json.Marshal(entries)
+	doc["entries"] = updatedEntries
+	output, err := json.Marshal(doc)
+	if err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	if err = os.WriteFile(tmp, output, 0600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+func canonicalJSON(raw []byte) []byte {
+	var v any
+	if json.Unmarshal(raw, &v) != nil {
+		return raw
+	}
+	b, _ := json.Marshal(v)
+	return b
+}
+func sessionArtifactDirForLog(agentDir, sessionFile string) (string, error) {
+	abs, _ := filepath.Abs(sessionFile)
+	agent, _ := filepath.Abs(agentDir)
+	rel, err := filepath.Rel(filepath.Join(agent, "session-artifacts"), abs)
+	if err == nil && rel != ".." && !filepath.IsAbs(rel) && rel != "." && !startsParent(rel) {
+		base := strings.TrimSuffix(filepath.Base(abs), filepath.Ext(abs))
+		parent := filepath.Dir(abs)
+		return filepath.Join(parent, "session-artifacts", base), nil
+	}
+	base := strings.TrimSuffix(filepath.Base(abs), filepath.Ext(abs))
+	return filepath.Join(agent, "session-artifacts", base), nil
+}
+func startsParent(p string) bool {
+	return p == ".." || strings.HasPrefix(p, ".."+string(os.PathSeparator))
+}
