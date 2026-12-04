@@ -127,7 +127,12 @@ func Main(args []string) int {
 		return 0
 	}
 	if parsed.Mode != nil && *parsed.Mode == ModeDaemon {
-		return RunDaemonMode(args)
+		code, err := RunDaemonMode(parsed.DaemonSocket)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "Error:", err)
+			return 1
+		}
+		return code
 	}
 	if parsed.Export != nil {
 		out := ""
