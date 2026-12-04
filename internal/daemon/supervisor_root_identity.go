@@ -101,6 +101,20 @@ func RetryIdentityReconciliation(ctx context.Context, quarantined func() bool, r
 
 // FollowRootIdentity updates the durable identity, binding, and retry marker as one follow.
 // The caller holds the descriptor lock while invoking this function.
+// FollowRootRosterSummary applies the roster's root row. Missing durable identity means
+// the root row is valid but has no file to follow; a missing root row is not reconciled.
+func FollowRootRosterSummary(state RootIdentityState, rootRow bool, summary map[string]any, movedAt string) bool {
+	if !rootRow {
+		return false
+	}
+	sessionID, idOK := summary["sessionId"].(string)
+	sessionFile, fileOK := summary["sessionFile"].(string)
+	if !idOK || !fileOK || sessionID == "" || sessionFile == "" {
+		return true
+	}
+	return FollowRootIdentity(state, sessionID, sessionFile, movedAt)
+}
+
 func FollowRootIdentity(state RootIdentityState, sessionID, sessionFile, movedAt string) bool {
 	if sessionID == "" || sessionFile == "" {
 		return false

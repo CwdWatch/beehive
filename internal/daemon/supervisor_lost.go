@@ -3,7 +3,9 @@ package daemon
 import (
 	"context"
 	"math"
+	"os"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -33,6 +35,38 @@ func LostExitMSFrom(raw *string) uint64 {
 	return LostExitMS(*raw)
 }
 
+// SupervisorCheckCadence applies the positive-milliseconds test seam. A valid override
+// controls both the initial delay and the repeating interval.
+// SupervisorLostExitWindow reads the worker orphan-exit window override.
+func SupervisorLostExitWindow() time.Duration {
+	raw, ok := os.LookupEnv(SupervisorLostExitEnv)
+	if !ok {
+		return time.Duration(DefaultLostExitMS) * time.Millisecond
+	}
+	ms := LostExitMS(raw)
+	return time.Duration(ms) * time.Millisecond
+}
+
+// SupervisorCheckCadenceFromEnv reads the optional monitor cadence override.
+func SupervisorCheckCadenceFromEnv() (first, interval time.Duration) {
+	raw, ok := os.LookupEnv(SupervisorCheckIntervalEnv)
+	if !ok {
+		return SupervisorCheckCadence(nil)
+	}
+	return SupervisorCheckCadence(&raw)
+}
+
+func SupervisorCheckCadence(raw *string) (first, interval time.Duration) {
+	if raw != nil {
+		ms, err := strconv.ParseUint(strings.TrimSpace(*raw), 10, 64)
+		if err == nil && ms > 0 {
+			d := time.Duration(ms) * time.Millisecond
+			return d, d
+		}
+	}
+	return FirstSupervisorCheck, SupervisorCheckInterval
+}
+
 // SupervisorOrphanWorker exposes the worker state inspected by the orphan monitor.
 type SupervisorOrphanWorker interface {
 	SupervisorSocketPath() string
@@ -46,6 +80,12 @@ type SupervisorOrphanWorker interface {
 	CloseListenerThenCleanupSocket(context.Context) error
 	ExitProcess(int)
 	LogOrphanExit(string)
+}
+
+// MonitorSupervisorFromEnv applies both documented environment overrides before arming.
+func MonitorSupervisorFromEnv(ctx context.Context, worker SupervisorOrphanWorker, reachable func(context.Context, string, time.Duration) bool) {
+	first, interval := SupervisorCheckCadenceFromEnv()
+	MonitorSupervisor(ctx, worker, reachable, SupervisorLostExitWindow(), first, interval)
 }
 
 // MonitorSupervisor runs the bounded supervisor availability checks for a worker lifetime.
