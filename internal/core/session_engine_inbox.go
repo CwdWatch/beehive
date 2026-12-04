@@ -99,6 +99,7 @@ type SessionInbox struct {
 	mu         sync.Mutex
 	state      inboxState
 	persistErr string
+	readable   bool
 }
 
 func OpenSessionInbox(dir string) *SessionInbox {
@@ -106,8 +107,13 @@ func OpenSessionInbox(dir string) *SessionInbox {
 	if dir != "" {
 		_ = os.MkdirAll(dir, 0700)
 		x.journal = filepath.Join(dir, InboxJournalFile)
+		x.readable = true
 		x.replay()
-		x.compact()
+		if x.readable {
+			x.compact()
+		} else {
+			x.journal = ""
+		}
 	}
 	return x
 }
@@ -271,6 +277,7 @@ func (s *SessionInbox) replay() {
 	if e != nil {
 		if !os.IsNotExist(e) {
 			s.persistErr = e.Error()
+			s.readable = false
 		}
 		return
 	}
