@@ -187,3 +187,16 @@ func (s *AuthStorage) reloadLocked() {
 	s.data = d
 	s.loadError = ""
 }
+
+func (s *AuthStorage) RefreshOAuth(provider string) error {
+	s.mu.Lock()
+	data := s.data
+	oauth := s.oauth
+	s.mu.Unlock()
+	credential, err := oauth.Refresh(provider, data)
+	if err != nil {
+		return OAuthRefreshFailure{Provider: provider, Reason: err.Error()}
+	}
+	s.Set(provider, credential)
+	return nil
+}
