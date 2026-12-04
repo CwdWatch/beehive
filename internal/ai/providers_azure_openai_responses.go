@@ -313,7 +313,7 @@ func azureParamsOptions(options AzureOpenAIResponsesOptions, effort *ModelThinki
 			if mapped, ok := options.Base.Metadata["thinkingLevelMap"]; ok {
 				var m map[string]*string
 				if json.Unmarshal(mapped, &m) == nil {
-					value, exists := m[string(ThinkingLevelOff)]
+					value, exists := m[string(shared.ThinkingLevelOff)]
 					offNull = exists && value == nil
 				}
 			}
