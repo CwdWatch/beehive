@@ -52,3 +52,28 @@ func TestGoalContinuationWaitsForAllSettledGates(t *testing.T) {
 		t.Fatalf("held item was not admitted: %#v", admitted)
 	}
 }
+
+func TestTerminalCompactionJournalIsJSONLAndConsumable(t *testing.T) {
+	path := t.TempDir() + "/terminal.jsonl"
+	j, err := OpenTerminalCompactionJournal(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := TerminalCompactionRecord{ActiveSessionID: "active-1", Reason: "threshold"}
+	if err := j.Declare(record); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := OpenTerminalCompactionJournal(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := reopened.Pending("active-1"); !ok || got.Reason != "threshold" {
+		t.Fatalf("pending=(%+v,%v)", got, ok)
+	}
+	if err := reopened.Consume("active-1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := reopened.Pending("active-1"); ok {
+		t.Fatal("consumed declaration remained pending")
+	}
+}
