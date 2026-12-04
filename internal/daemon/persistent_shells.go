@@ -1,0 +1,221 @@
+package daemon
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+)
+
+const persistentShellHome = "persistent-shells"
+const persistentShellCommandCap = 512
+const persistentShellTailBytes int64 = 64 * 1024
+
+type persistentShell struct {
+	ID        string `json:"id"`
+	PID       uint32 `json:"pid"`
+	StartID   string `json:"startId"`
+	Command   string `json:"command"`
+	StartedAt string `json:"startedAt"`
+	SessionID string `json:"sessionId"`
+}
+
+func persistentShellFile(agentDir, id, kind string) string {
+	return filepath.Join(agentDir, persistentShellHome, id+"."+kind)
+}
+
+func registeredPersistentShells(agentDir string) []persistentShell {
+	entries, err := os.ReadDir(filepath.Join(agentDir, persistentShellHome))
+	if err != nil {
+		return nil
+	}
+	shells := make([]persistentShell, 0, len(entries))
+	for _, entry := range entries {
+		if entry.IsDir() || filepath.Ext(entry.Name()) != ".json" {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(agentDir, persistentShellHome, entry.Name()))
+		if err != nil {
+			continue
+		}
+		var shell persistentShell
+		if json.Unmarshal(raw, &shell) == nil {
+			shells = append(shells, shell)
+		}
+	}
+	sort.Slice(shells, func(i, j int) bool { return shells[i].StartedAt < shells[j].StartedAt })
+	return shells
+}
+
+func findPersistentShell(agentDir, id string) (persistentShell, bool) {
+	for _, shell := range registeredPersistentShells(agentDir) {
+		if shell.ID == id {
+			return shell, true
+		}
+	}
+	return persistentShell{}, false
+}
+
+func persistentShellRunsAsRegistered(shell persistentShell) bool {
+	startID := leaseProcessStartID(int(shell.PID))
+	return leaseProcessAlive(int(shell.PID)) && startID != nil && *startID == shell.StartID
+}
+
+func persistentShellGroupUnverified(shell persistentShell) bool {
+	return !persistentShellRunsAsRegistered(shell) && processGroupExists(int(shell.PID))
+}
+
+func persistentShellActivityRow(shell persistentShell, status string) map[string]any {
+	command := []rune(shell.Command)
+	if len(command) > persistentShellCommandCap {
+		command = command[:persistentShellCommandCap]
+	}
+	return map[string]any{"id": shell.ID, "command": string(command), "pid": shell.PID, "startedAt": shell.StartedAt, "status": status, "persistent": true}
+}
+
+// LivePersistentShellRowsBySession lists verified live persistent shells for each assigned session.
+func LivePersistentShellRowsBySession(agentDir string) map[string][]any {
+	rows := make(map[string][]any)
+	for _, shell := range registeredPersistentShells(agentDir) {
+		if persistentShellRunsAsRegistered(shell) {
+			rows[shell.SessionID] = append(rows[shell.SessionID], persistentShellActivityRow(shell, "running"))
+		}
+	}
+	return rows
+}
+
+// PersistentShellRows lists registered shells, including finished and unverified records.
+func PersistentShellRows(agentDir string) []any {
+	shells := registeredPersistentShells(agentDir)
+	rows := make([]any, 0, len(shells))
+	for _, shell := range shells {
+		running := persistentShellRunsAsRegistered(shell)
+		status := "finished"
+		if running {
+			status = "running"
+		} else if persistentShellGroupUnverified(shell) {
+			status = "unverified"
+		}
+		row := persistentShellActivityRow(shell, status)
+		row["sessionId"] = shell.SessionID
+		var ended *int64
+		if status == "finished" {
+			rc, _ := os.ReadFile(persistentShellFile(agentDir, shell.ID, "rc"))
+			if code, err := strconv.ParseInt(strings.TrimSpace(string(rc)), 10, 64); err == nil {
+				row["exitCode"] = code
+			} else {
+				row["exitCode"] = nil
+			}
+			if stat, err := os.Stat(persistentShellFile(agentDir, shell.ID, "rc")); err == nil {
+				if ms, ok := stat.ModTime().UnixMilli(), true; ok {
+					ended = &ms
+				}
+			}
+		} else {
+			now := time.Now().UnixMilli()
+			ended = &now
+		}
+		if start, err := time.Parse(time.RFC3339Nano, shell.StartedAt); err == nil && ended != nil {
+			row["durationMs"] = max(int64(0), *ended-start.UnixMilli())
+		} else {
+			row["durationMs"] = nil
+		}
+		rows = append(rows, row)
+	}
+	return rows
+}
+
+// PersistentShellOutputTail returns the newest lines from the shell output, or nil for an unknown id.
+func PersistentShellOutputTail(agentDir, id string, lines int) (*string, error) {
+	shell, ok := findPersistentShell(agentDir, id)
+	if !ok {
+		return nil, nil
+	}
+	f, err := os.Open(persistentShellFile(agentDir, shell.ID, "out"))
+	if err != nil {
+		return nil, fmt.Errorf("could not read persistent shell output: %w", err)
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, fmt.Errorf("could not read persistent shell output: %w", err)
+	}
+	if _, err = f.Seek(max(int64(0), info.Size()-persistentShellTailBytes), io.SeekStart); err != nil {
+		return nil, fmt.Errorf("could not read persistent shell output: %w", err)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, persistentShellTailBytes))
+	if err != nil {
+		return nil, fmt.Errorf("could not read persistent shell output: %w", err)
+	}
+	all := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
+	if len(data) == 0 {
+		all = nil
+	}
+	if lines < 0 {
+		lines = 0
+	}
+	if len(all) > lines {
+		all = all[len(all)-lines:]
+	}
+	result := strings.Join(all, "\n")
+	return &result, nil
+}
+
+// KillPersistentShell terminates only a process group whose recorded leader identity is verified.
+func KillPersistentShell(agentDir, id string) (bool, error) {
+	shell, ok := findPersistentShell(agentDir, id)
+	if !ok {
+		return false, nil
+	}
+	if !persistentShellRunsAsRegistered(shell) {
+		if persistentShellGroupUnverified(shell) {
+			return false, fmt.Errorf("cannot verify persistent shell group ownership; no signal sent")
+		}
+		return true, nil
+	}
+	if !signalProcessGroup(int(shell.PID), false) {
+		return false, fmt.Errorf("could not signal persistent shell group")
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if !processGroupExists(int(shell.PID)) {
+			return true, nil
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if !persistentShellRunsAsRegistered(shell) && leaseProcessAlive(int(shell.PID)) {
+		if persistentShellGroupUnverified(shell) {
+			return false, fmt.Errorf("cannot verify persistent shell group ownership; no further signal sent")
+		}
+		return true, nil
+	}
+	if !signalProcessGroup(int(shell.PID), true) && processGroupExists(int(shell.PID)) {
+		return false, fmt.Errorf("could not signal persistent shell group")
+	}
+	return true, nil
+}
+
+// RespondPersistentShell runs blocking filesystem/process work outside the request loop.
+func RespondPersistentShell(commandID, typeName string, run func() (any, error)) <-chan []byte {
+	result := make(chan []byte, 1)
+	go func() {
+		data, err := run()
+		var response any
+		if err != nil {
+			response = RPCError(commandID, true, typeName, err.Error())
+		} else {
+			response = RPCSuccess(commandID, true, typeName, RPCResponseData{Present: true, Value: data})
+		}
+		line, marshalErr := json.Marshal(response)
+		if marshalErr == nil {
+			result <- append(line, '\n')
+		}
+		close(result)
+	}()
+	return result
+}
