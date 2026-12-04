@@ -194,3 +194,8 @@ func NormalizeClientCapabilities(input []string) []string {
 	return out
 }
 func DefaultClientCapabilities() []string { return []string{"attach_snapshot", "event_sequence"} }
+func DefaultServerCapabilities() []types.DaemonServerCapability {
+	values := append([]types.DaemonServerCapability(nil), SupportedClientCapabilities...)
+	values = append(values, "delete_rlm_subagent", "heartbeat_catalog", "heartbeat_management", "heartbeat_edit", "model_catalog", "side_question_transcript", "transient_bash", "kernel_bash_activity", "persistent_shells", "session_content_search", "provider_status", "factory_activity", "session_input_admission", "prompt_admission_cancellation", "owned_prompt_cancellation", "queue_message_mutation", "authoritative_child_roster", "owned_session_recovery_context", "rlm_quiescence_barrier", "session_input_pause", "acp_mcp_servers", "abort_and_send_queued", "agent_roster", "direct_peer_transport")
+	return values
+}
