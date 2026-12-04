@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"sort"
@@ -230,8 +231,8 @@ func newestSessionFiles(dir string) []string {
 	return out
 }
 func branchUserLabel(entry SessionEntry) (string, bool) {
-	message, ok := entry.Fields["message"].(map[string]any)
-	if !ok || message["role"] != "user" {
+	var message map[string]any
+	if json.Unmarshal(entry.Fields["message"], &message) != nil || message["role"] != "user" {
 		return "", false
 	}
 	var text string
@@ -263,8 +264,8 @@ func compactLabel(text string) string {
 }
 func statusFromBranch(branch []SessionEntry) string {
 	for i := len(branch) - 1; i >= 0; i-- {
-		message, ok := branch[i].Fields["message"].(map[string]any)
-		if !ok || message["role"] != "assistant" {
+		var message map[string]any
+		if json.Unmarshal(branch[i].Fields["message"], &message) != nil || message["role"] != "assistant" {
 			continue
 		}
 		switch message["stopReason"] {
@@ -284,8 +285,9 @@ func branchModel(branch []SessionEntry) (string, string, bool) {
 		if e.Type != "model_change" {
 			continue
 		}
-		provider, _ := e.Fields["provider"].(string)
-		model, _ := e.Fields["modelId"].(string)
+		var provider, model string
+		_ = json.Unmarshal(e.Fields["provider"], &provider)
+		_ = json.Unmarshal(e.Fields["modelId"], &model)
 		return provider, model, true
 	}
 	return "", "", false
