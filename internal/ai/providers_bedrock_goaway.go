@@ -1,6 +1,9 @@
 package ai
 
-import "sync"
+import (
+	"io"
+	"sync"
+)
 
 const h2FrameHeaderLen = 9
 const h2FrameGoAway = 0x7
@@ -75,3 +78,22 @@ func (o *goAwayObserver) lastCode() *uint32 {
 	v := *o.tracker.lastGoAwayCode
 	return &v
 }
+
+type trackedReadWriteCloser struct {
+	inner    io.ReadWriteCloser
+	observer *goAwayObserver
+}
+
+func newTrackedReadWriteCloser(inner io.ReadWriteCloser) (*trackedReadWriteCloser, *goAwayObserver) {
+	o := &goAwayObserver{}
+	return &trackedReadWriteCloser{inner: inner, observer: o}, o
+}
+func (s *trackedReadWriteCloser) Read(p []byte) (int, error) {
+	n, err := s.inner.Read(p)
+	if n > 0 {
+		s.observer.observe(p[:n])
+	}
+	return n, err
+}
+func (s *trackedReadWriteCloser) Write(p []byte) (int, error) { return s.inner.Write(p) }
+func (s *trackedReadWriteCloser) Close() error                { return s.inner.Close() }
