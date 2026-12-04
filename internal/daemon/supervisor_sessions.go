@@ -3,6 +3,7 @@ package daemon
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 )
@@ -218,6 +219,135 @@ func (s *Supervisor) HandleList(ctx context.Context, commandID, typeName string,
 		}
 	}
 	return DaemonResponse{Type: typeName, ID: &commandID, Success: true, Data: map[string]any{"sessions": summaries}}
+}
+
+// HandleCreate runs the serialized create/reuse admission and returns the live session summary.
+func (s *Supervisor) HandleCreate(ctx context.Context, command DaemonCommand, clientID string, reuse ReuseOperations) (json.RawMessage, error) {
+	opening, err := s.OpeningGuardForCreate(ctx, command)
+	if err != nil {
+		return nil, err
+	}
+	if opening != nil {
+		defer opening.Release()
+	}
+	if summary, reused, err := s.ReuseLiveWorkerForCreate(ctx, command, clientID, reuse); err != nil {
+		return nil, err
+	} else if reused {
+		return summary, nil
+	}
+	reservation, err := s.ReserveSubagentCreateName(command)
+	if err != nil {
+		return nil, err
+	}
+	if reservation != nil {
+		defer reservation.Release()
+	}
+	var fields struct {
+		Name      *string `json:"name"`
+		Lifecycle *string `json:"lifecycle"`
+	}
+	if err := json.Unmarshal(command.Payload, &fields); err != nil {
+		return nil, fmt.Errorf("decode create command: %w", err)
+	}
+	if fields.Name != nil {
+		if err := s.AssertSessionNameAvailable(ctx, *fields.Name); err != nil {
+			return nil, err
+		}
+	}
+	ownerClientID := ""
+	if fields.Lifecycle != nil && *fields.Lifecycle == "clientOwned" {
+		ownerClientID = clientID
+	}
+	resident, created, err := s.launchWorkerWithOwner(ctx, command, ownerClientID, RosterFamilySeedCreate)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.recordRlmChildAdmission(ctx, command, created); err != nil {
+		_ = s.stopWorker(ctx, resident)
+		return nil, err
+	}
+	response, err := s.routeCommandTyped(ctx, resident, "get_state", json.RawMessage(`{}`), time.Duration(RouteTimeoutMS)*time.Millisecond, SupervisorInternal)
+	summary := created
+	if err == nil && response.Success && response.Data != nil {
+		if encoded, e := json.Marshal(response.Data); e == nil {
+			summary = encoded
+		}
+	}
+	s.writeRosterSummaryForResident(ctx, resident, summary)
+	return summary, nil
+}
+
+// AssertSessionNameAvailable rejects blank or currently used root-level names.
+func (s *Supervisor) AssertSessionNameAvailable(ctx context.Context, name string) error {
+	if strings.TrimSpace(name) == "" {
+		return fmt.Errorf("Session name cannot be empty")
+	}
+	for _, resident := range s.registry.List() {
+		summary := s.workerSummary(ctx, resident)
+		encoded, err := json.Marshal(summary)
+		if err != nil {
+			continue
+		}
+		var value map[string]any
+		if json.Unmarshal(encoded, &value) != nil {
+			continue
+		}
+		if value["sessionName"] == name {
+			return fmt.Errorf("Agent name %q is unavailable: an agent of that name already exists at depth 0 under this parent", name)
+		}
+	}
+	return nil
+}
+
+var supervisorSessionBindings sync.Map // *Supervisor -> *sessionBindingTable
+func (s *Supervisor) sessionBindingTable() *sessionBindingTable {
+	v, _ := supervisorSessionBindings.LoadOrStore(s, newSessionBindingTable())
+	return v.(*sessionBindingTable)
+}
+
+// RecordSessionBinding stores a durable session identity and publishes supersedes.
+func (s *Supervisor) RecordSessionBinding(active string, sessionID, sessionFile *string) {
+	previous, binding, changed := s.sessionBindingTable().record(active, sessionID, sessionFile)
+	if !changed {
+		return
+	}
+	for _, old := range previous {
+		payload, _ := json.Marshal(map[string]any{"type": "session_binding", "previousActiveSessionId": old, "activeSessionId": binding.ActiveSessionID, "sessionId": binding.SessionID, "sessionFile": binding.SessionFile})
+		s.subscribers.Publish(old, payload)
+	}
+}
+
+// BindingTarget resolves a stale selector only to its matching connected, ready resident.
+func (s *Supervisor) BindingTarget(selector string) *ResidentWorker {
+	binding := s.sessionBindingTable().bindingFor(selector)
+	if binding == nil || binding.SessionID == nil || binding.SessionFile == nil {
+		return nil
+	}
+	resident := s.registry.FindBySessionFile(*binding.SessionFile)
+	if resident == nil {
+		return nil
+	}
+	if resident.Descriptor.RootSessionID != *binding.SessionID {
+		return nil
+	}
+	if resident.RouteState().End != WorkerLive {
+		return nil
+	}
+	if !resident.RouteState().Connected || !resident.RouteState().SessionReady {
+		return nil
+	}
+	return resident
+}
+
+// RebindConnection retargets a stale selector and notifies clients that were attached to it.
+func (s *Supervisor) RebindConnection(selector string, resident *ResidentWorker, attached *ClientSubscriptions) string {
+	current := resident.WorkerID
+	if !attached.Rebind(s.subscribers, selector, current) {
+		return current
+	}
+	payload, _ := json.Marshal(map[string]any{"type": "session_binding", "previousActiveSessionId": selector, "activeSessionId": current, "sessionId": resident.Descriptor.RootActiveSessionID, "sessionFile": resident.Descriptor.SessionFile})
+	s.subscribers.Publish(current, payload)
+	return current
 }
 
 // HandleSavedSessionList streams catalog rows and returns the authoritative page.
