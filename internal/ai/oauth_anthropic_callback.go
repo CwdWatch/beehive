@@ -3,7 +3,7 @@ package ai
 import (
 	"context"
 	"fmt"
-	"html"
+
 	"net"
 	"net/http"
 	"os"
@@ -94,9 +94,9 @@ func (s *AnthropicCallbackServer) Close() error {
 func writeAnthropicCallbackPage(w http.ResponseWriter, status int, message string, details *string) {
 	d := ""
 	if details != nil {
-		d = `<div class="details">` + html.EscapeString(*details) + `</div>`
+		d = `<div class="details">` + escapeHTML(*details) + `</div>`
 	}
-	body := `<!doctype html><html lang="en"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width, initial-scale=1"/><title>Beehive authentication</title><style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;background:#000;color:#fff;font-family:ui-sans-serif,system-ui,sans-serif;text-align:center}main{width:100%;max-width:560px}h1{margin:0 0 10px;font-size:28px;line-height:1.15;font-weight:650}p{margin:0;line-height:1.7;color:#a1a1aa;font-size:15px}.details{margin-top:16px;font-family:ui-monospace,monospace;font-size:13px;color:#a1a1aa;white-space:pre-wrap;word-break:break-word}</style></head><body><main><h1>Authentication</h1><p>` + html.EscapeString(message) + `</p>` + d + `</main></body></html>`
+	body := `<!doctype html><html lang="en"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width, initial-scale=1"/><title>Beehive authentication</title><style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;background:#000;color:#fff;font-family:ui-sans-serif,system-ui,sans-serif;text-align:center}main{width:100%;max-width:560px}h1{margin:0 0 10px;font-size:28px;line-height:1.15;font-weight:650}p{margin:0;line-height:1.7;color:#a1a1aa;font-size:15px}.details{margin-top:16px;font-family:ui-monospace,monospace;font-size:13px;color:#a1a1aa;white-space:pre-wrap;word-break:break-word}</style></head><body><main><h1>Authentication</h1><p>` + escapeHTML(message) + `</p>` + d + `</main></body></html>`
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
 	_, _ = fmt.Fprint(w, body)

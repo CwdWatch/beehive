@@ -2,7 +2,6 @@ package ai
 
 import (
 	"bufio"
-	"html"
 	"net"
 	"net/url"
 	"strings"
@@ -90,17 +89,20 @@ func fromHex(b byte) (byte, bool) {
 		return 0, false
 	}
 }
+func escapeHTML(s string) string {
+	return strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", "\"", "&quot;", "'", "&#39;").Replace(s)
+}
 func RenderOAuthPage(title, message string, details *string) string {
 	d := ""
 	if details != nil {
-		d = `    <div class="details">` + html.EscapeString(*details) + `</div>` + "\n"
+		d = `    <div class="details">` + escapeHTML(*details) + `</div>` + "\n"
 	}
 	return `<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>` + html.EscapeString(title) + `</title>
+  <title>` + escapeHTML(title) + `</title>
   <style>
     body { margin: 0; min-height: 100vh; display: flex; align-items: center;
            justify-content: center; padding: 24px; background: #000; color: #fff;
@@ -115,7 +117,7 @@ func RenderOAuthPage(title, message string, details *string) string {
 <body>
   <main>
     <h1>Authentication</h1>
-    <p>` + html.EscapeString(message) + `</p>
+    <p>` + escapeHTML(message) + `</p>
 ` + d + `  </main>
 </body>
 </html>`
