@@ -1,6 +1,7 @@
 package core
 
 import (
+	"crypto/rand"
 	"fmt"
 	"time"
 )
@@ -23,9 +24,17 @@ func (s *AgentCronJobStore) Create(input CreateAgentCronJobInput) (AgentCronJob,
 	if e != nil {
 		return AgentCronJob{}, e
 	}
-	nextText := fmt.Sprint(next)
+	nextText := IsoFromMillis(next)
+	createdText := IsoFromMillis(now)
+	rawID := make([]byte, 16)
+	if _, idErr := rand.Read(rawID); idErr != nil {
+		return AgentCronJob{}, fmt.Errorf("create cron job id: %w", idErr)
+	}
+	rawID[6] = rawID[6]&0x0f | 0x40
+	rawID[8] = rawID[8]&0x3f | 0x80
+	id := fmt.Sprintf("%08x-%04x-%04x-%04x-%012x", rawID[0:4], rawID[4:6], rawID[6:8], rawID[8:10], rawID[10:16])
 	src := input.Source
-	j := AgentCronJob{ID: fmt.Sprintf("%d", now), Status: JobStatusActive, Source: src, DeliveryMode: input.DeliveryMode, ActiveSessionID: input.ActiveSessionID, SessionID: input.SessionID, SessionFile: input.SessionFile, Cwd: input.Cwd, Label: input.Label, Prompt: input.Prompt, Schedule: sch, CreatedAt: fmt.Sprint(now), UpdatedAt: fmt.Sprint(now), NextRunAt: &nextText}
+	j := AgentCronJob{ID: id, Status: JobStatusActive, Source: src, DeliveryMode: input.DeliveryMode, ActiveSessionID: input.ActiveSessionID, SessionID: input.SessionID, SessionFile: input.SessionFile, Cwd: input.Cwd, Label: input.Label, Prompt: input.Prompt, Schedule: sch, CreatedAt: createdText, UpdatedAt: createdText, NextRunAt: &nextText}
 	s.jobs = append(s.jobs, j)
 	if e = s.save(); e != nil {
 		return AgentCronJob{}, e
