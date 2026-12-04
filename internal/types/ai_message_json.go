@@ -71,7 +71,7 @@ func (b *AssistantContentBlock) UnmarshalJSON(raw []byte) error {
 	if e := json.Unmarshal(raw, &m); e != nil {
 		return e
 	}
-	if e = json.Unmarshal(m["type"], &b.Type); e != nil {
+	if e := json.Unmarshal(m["type"], &b.Type); e != nil {
 		return e
 	}
 	switch b.Type {
