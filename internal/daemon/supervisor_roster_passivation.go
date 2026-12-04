@@ -1,6 +1,9 @@
 package daemon
 
-import "encoding/json"
+import (
+	"context"
+	"encoding/json"
+)
 
 var passivatedTransientFields = []string{
 	"activeSessionId", "directAttachedClients", "hasActiveHeartbeat", "hasRegisteredHeartbeat",
@@ -68,4 +71,80 @@ func normalizeDurableModel(object map[string]json.RawMessage) {
 		return
 	}
 	object["model"], _ = json.Marshal(map[string]string{"provider": provider, "modelId": modelID})
+}
+
+// PassivateRosterWorker settles every row owned by a stopped worker. Ledger and
+// registry reads happen outside the roster lock; the worker rows are revalidated before writes.
+func (s *Supervisor) PassivateRosterWorker(ctx context.Context, workerID string, ephemeral bool) {
+	s.rosterMu.Lock()
+	owned := s.roster.EntriesForWorker(workerID)
+	unownedAtStart := s.roster.UnownedEntries()
+	s.roster.ForgetWorkerSequences(workerID)
+	s.rosterMu.Unlock()
+	roots := s.RosterSeedRoots(ctx)
+	ledger, err := s.rlmSpawnLedgerFor(ctx)
+	var anchored map[string]struct{}
+	if err == nil {
+		anchored, err = ledger.FamilyChildFiles(roots)
+	}
+	bucket, bucketOK := s.DeletedDescendantUsageBucket(ctx)
+	if live := s.registry.Get(workerID); live != nil && !live.RouteState().Retired() {
+		return
+	}
+	s.rosterMu.Lock()
+	changed := make([]AgentRosterEntry, 0)
+	removed := make([]string, 0)
+	if bucketOK {
+		changed = append(changed, s.roster.SetDeletedDescendantUsage(bucket.Ticket, bucket.Values)...)
+	}
+	settle := append([]AgentRosterEntry(nil), owned...)
+	for _, row := range s.roster.EntriesForWorker(workerID) {
+		found := false
+		for _, prior := range settle {
+			if prior.AgentID == row.AgentID {
+				found = true
+				break
+			}
+		}
+		if !found {
+			settle = append(settle, row)
+		}
+	}
+	for _, row := range settle {
+		current := s.roster.Get(row.AgentID)
+		if current == nil || current.WorkerID == nil || *current.WorkerID != workerID {
+			continue
+		}
+		var fields map[string]json.RawMessage
+		_ = json.Unmarshal(row.Summary, &fields)
+		_, subagent := fields["rlmChildId"]
+		file := rawStringValue(fields["sessionFile"])
+		_, isAnchored := anchored[canonicalSessionPath(file)]
+		if !ephemeral && (row.QueuedChild == nil || !*row.QueuedChild) && (!subagent || isAnchored) {
+			summary, _ := PassivatedSummary(row.Summary)
+			changed = append(changed, s.roster.WriteSummary(summary, nil, nil))
+		} else {
+			s.roster.Delete(row.AgentID)
+			removed = append(removed, row.AgentID)
+		}
+	}
+	if err == nil {
+		for _, row := range unownedAtStart {
+			current := s.roster.Get(row.AgentID)
+			if current == nil || current.WorkerID != nil {
+				continue
+			}
+			var fields map[string]json.RawMessage
+			_ = json.Unmarshal(row.Summary, &fields)
+			if _, subagent := fields["rlmChildId"]; !subagent {
+				continue
+			}
+			if _, ok := anchored[canonicalSessionPath(rawStringValue(fields["sessionFile"]))]; !ok {
+				s.roster.Delete(row.AgentID)
+				removed = append(removed, row.AgentID)
+			}
+		}
+	}
+	s.rosterMu.Unlock()
+	s.PushRosterUpdate(changed, removed)
 }

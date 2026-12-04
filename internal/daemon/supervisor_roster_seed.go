@@ -39,7 +39,16 @@ func SeededRosterSummary(edge RlmLedgerEdge) (string, json.RawMessage, string) {
 		"isStreaming": false, "isCompacting": false, "attachedClients": 0,
 		"messageCount": 0, "parentSessionPath": edge.Parent, "rlmChildId": edge.ChildID,
 	})
-	return sessionID, summary, child
+	agentID := sessionID
+	if edge.ChildID != "" {
+		parent := edge.Parent
+		if parent != "" {
+			agentID = filepath.Clean(parent) + "#" + edge.ChildID
+		} else {
+			agentID = edge.ChildID
+		}
+	}
+	return agentID, summary, child
 }
 
 // HydrateSeededRosterSummary fills durable display fields after the edge-only row is visible.
@@ -72,4 +81,87 @@ func HydrateSeededRosterSummary(summary json.RawMessage, file string) (json.RawM
 	}
 	encoded, err := json.Marshal(object)
 	return encoded, err == nil
+}
+
+// SeedRosterFamilyEdges writes passive descendants from ledger edges before any transcript reads.
+func (s *Supervisor) SeedRosterFamilyEdges(ctx context.Context, root string) []AgentRosterEntry {
+	ledger, err := s.rlmSpawnLedgerFor(ctx)
+	if err != nil {
+		return nil
+	}
+	edges, err := ledger.FamilyEdges([]string{root})
+	if err != nil {
+		s.logLine("Could not seed the agent roster from the spawn ledger: " + err.Error())
+		return nil
+	}
+	roots := s.RosterSeedRoots(ctx)
+	if _, ok := roots[canonicalSessionPath(root)]; !ok {
+		return nil
+	}
+	s.rosterMu.Lock()
+	changed := make([]AgentRosterEntry, 0)
+	retry := make([]AgentRosterEntry, 0)
+	for _, edge := range edges {
+		if !ledger.EdgeIsLive(edge.ChildID, edge.Child) {
+			continue
+		}
+		_, summary, file := SeededRosterSummary(edge)
+		existing := s.roster.GetBySessionFile(file)
+		if existing != nil {
+			if existing.SeededCwd != nil && *existing.SeededCwd {
+				retry = append(retry, *existing)
+			}
+			continue
+		}
+		changed = append(changed, s.roster.WriteSeeded(summary, true))
+	}
+	s.rosterMu.Unlock()
+	s.PushSeededRows(changed)
+	return append(changed, retry...)
+}
+
+// SpawnSeededHydration serializes reads to bound disk pressure and publishes a single batch.
+func (s *Supervisor) SpawnSeededHydration(ctx context.Context, rows []AgentRosterEntry) {
+	go func() {
+		changed := make([]AgentRosterEntry, 0)
+		for _, row := range rows {
+			var fields map[string]json.RawMessage
+			_ = json.Unmarshal(row.Summary, &fields)
+			file := rawStringValue(fields["sessionFile"])
+			if file == "" {
+				continue
+			}
+			s.rosterMu.Lock()
+			current := s.roster.Get(row.AgentID)
+			same := current != nil && current.Equal(row)
+			s.rosterMu.Unlock()
+			if !same {
+				continue
+			}
+			summary, ok := HydrateSeededRosterSummary(row.Summary, file)
+			if !ok {
+				continue
+			}
+			s.rosterMu.Lock()
+			current = s.roster.Get(row.AgentID)
+			if current != nil && current.Equal(row) {
+				changed = append(changed, s.roster.WriteSeeded(summary, false))
+			}
+			s.rosterMu.Unlock()
+		}
+		s.PushSeededRows(changed)
+	}()
+}
+
+// PushSeededRows ships rows only while they remain current, using replay semantics.
+func (s *Supervisor) PushSeededRows(rows []AgentRosterEntry) {
+	s.rosterMu.Lock()
+	current := make([]AgentRosterEntry, 0, len(rows))
+	for _, row := range rows {
+		if got := s.roster.Get(row.AgentID); got != nil && got.Equal(row) {
+			current = append(current, row)
+		}
+	}
+	s.rosterMu.Unlock()
+	s.PushRosterUpdateUnguarded(current, nil)
 }
