@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 )
@@ -19,17 +20,20 @@ type UvCommand struct {
 	Project    *string
 }
 
-func runBootstrapCommand(command string, args []string, project *string) error {
-	cmd := exec.Command(command, append([]string{"--no-config"}, args...)...)
+func runBootstrapCommand(command UvCommand, args []string) error {
+	cmd := exec.Command(command.Executable, append([]string{"--no-config"}, args...)...)
 	cmd.Stdin = nil
 	env := InheritedPythonEnv()
-	SanitizeUVPath(env, project)
+	SanitizeUVPath(env, command.Project)
+	if runtime.GOOS == "windows" {
+		env["PYTHONUTF8"] = "1"
+	}
 	cmd.Env = mapToEnv(env)
 	if e := cmd.Run(); e != nil {
 		if x, ok := e.(*exec.ExitError); ok {
-			return fmt.Errorf("%s %s failed with exit code %d", command, strings.Join(args, " "), x.ExitCode())
+			return fmt.Errorf("%s %s failed with exit code %d", command.Executable, strings.Join(args, " "), x.ExitCode())
 		}
-		return fmt.Errorf("failed to spawn %s: %w", command, e)
+		return fmt.Errorf("failed to spawn %s: %w", command.Executable, e)
 	}
 	return nil
 }
@@ -52,13 +56,13 @@ func BootstrapVenv(venv, sourceDir, runtimeIdentity string, skills []BootstrapPy
 	python := KernelVenvPython(venv)
 	install := []string{"pip", "install", "--python", python, sourceDir, "--reinstall-package", "beehive-runtime", StateSnapshotRequirement}
 	install = append(install, DefaultRLMExtraUVArgs()...)
-	if e = runBootstrapCommand(uv, []string{"python", "install", pythonVersion}, &project); e != nil {
+	if e = runBootstrapCommand(uv, []string{"python", "install", pythonVersion}); e != nil {
 		return e
 	}
-	if e = runBootstrapCommand(uv, []string{"venv", venv, "--python", pythonVersion, "--managed-python", "--seed"}, &project); e != nil {
+	if e = runBootstrapCommand(uv, []string{"venv", venv, "--python", pythonVersion, "--managed-python", "--seed"}); e != nil {
 		return e
 	}
-	if e = runBootstrapCommand(uv, install, &project); e != nil {
+	if e = runBootstrapCommand(uv, install); e != nil {
 		return e
 	}
 	return SyncPythonSkills(uv, &project, venv, python, sourceDir, runtimeIdentity, skills, options)
@@ -66,7 +70,7 @@ func BootstrapVenv(venv, sourceDir, runtimeIdentity string, skills []BootstrapPy
 func displacesInstall(existing, skill BootstrapPythonSkill) bool {
 	return existing.PackagePath != skill.PackagePath && (existing.ImportName == skill.ImportName || normalizeProjectName(ReadPythonSkillProjectName(existing)) == normalizeProjectName(ReadPythonSkillProjectName(skill)))
 }
-func SyncPythonSkills(uv string, project *string, venv, python, sourceDir, runtimeIdentity string, skills []BootstrapPythonSkill, options EnsureKernelPythonOptions) error {
+func SyncPythonSkills(uv UvCommand, project *string, venv, python, sourceDir, runtimeIdentity string, skills []BootstrapPythonSkill, options EnsureKernelPythonOptions) error {
 	version := ReadBootstrapVersion(venv)
 	installed := map[string]BootstrapPythonSkill{}
 	if version != nil {
@@ -101,7 +105,7 @@ func SyncPythonSkills(uv string, project *string, venv, python, sourceDir, runti
 		if len(shadowing) > 0 {
 			args := []string{"pip", "uninstall", "--python", python}
 			args = append(args, shadowing...)
-			if e := runBootstrapCommand(uv, args, project); e != nil {
+			if e := runBootstrapCommand(uv, args); e != nil {
 				options.Report(fmt.Sprintf("Warning: failed to uninstall the Python skill distributions this sync replaces (%v): %v", shadowing, e))
 			}
 		}
@@ -109,14 +113,14 @@ func SyncPythonSkills(uv string, project *string, venv, python, sourceDir, runti
 		for _, s := range missing {
 			args = append(args, "--editable", s.PackagePath)
 		}
-		if e := runBootstrapCommand(uv, args, project); e == nil {
+		if e := runBootstrapCommand(uv, args); e == nil {
 			for _, s := range missing {
 				installed[bootstrapSkillKey(s)] = s
 			}
 		} else {
 			for _, s := range missing {
 				retry := []string{"pip", "install", "--python", python, sourceDir, "--editable", s.PackagePath}
-				if retryErr := runBootstrapCommand(uv, retry, project); retryErr == nil {
+				if retryErr := runBootstrapCommand(uv, retry); retryErr == nil {
 					installed[bootstrapSkillKey(s)] = s
 				} else {
 					options.Report(fmt.Sprintf("Warning: Python skill %s failed to install and will be unavailable: %v", s.ImportName, retryErr))
