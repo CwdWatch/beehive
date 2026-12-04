@@ -69,3 +69,33 @@ func TestCustomMessageMissingClockFillsAndSerializes(t *testing.T) {
 		t.Fatalf("timestamp missing: %s", m.Raw)
 	}
 }
+
+func TestSessionEntryTaggedFlattenOrder(t *testing.T) {
+	in := []byte(`{"timestamp":"2026-01-01T00:00:00Z","parentId":null,"id":"e1","message":{"timestamp":7,"content":"hi","role":"user"},"type":"message","future":1}`)
+	var f FileEntry
+	if e := json.Unmarshal(in, &f); e != nil {
+		t.Fatal(e)
+	}
+	got, e := json.Marshal(f)
+	if e != nil {
+		t.Fatal(e)
+	}
+	want := `{"type":"message","message":{"role":"user","content":"hi","timestamp":7},"id":"e1","parentId":null,"timestamp":"2026-01-01T00:00:00Z","future":1}`
+	if string(got) != want {
+		t.Fatalf("got %s want %s", got, want)
+	}
+}
+func TestUnknownSessionEntryPreservesVerbatimOrder(t *testing.T) {
+	in := []byte(`{"future":1,"type":"future_entry","id":"e1"}`)
+	var f FileEntry
+	if e := json.Unmarshal(in, &f); e != nil {
+		t.Fatal(e)
+	}
+	if !f.Unknown {
+		t.Fatal("unknown tag treated as known")
+	}
+	got, e := json.Marshal(f)
+	if e != nil || string(got) != string(in) {
+		t.Fatalf("%s %v", got, e)
+	}
+}
