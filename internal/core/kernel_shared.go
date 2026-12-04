@@ -275,7 +275,8 @@ func ParseSentAgentMessage(payload json.RawMessage) (*KernelSentAgentMessage, bo
 	return result, true
 }
 
-const FACTORY_ACTIVITY_ACTIONS = "graph,status,watch,run,stop,resume"
+var FACTORY_ACTIVITY_ACTIONS = [...]string{"graph", "status", "watch", "run", "stop", "resume"}
+
 const FACTIVITY_WATCH_TIMEOUT_MS_CAP uint64 = 60000
 const FACTIVITY_SETTLE_TIMEOUT_MS uint64 = 5000
 const MAX_KERNEL_STDERR_LOG_BYTES uint64 = 5 * 1024 * 1024
