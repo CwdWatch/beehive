@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
-	"time"
 	"unicode/utf8"
 
 	core "github.com/csmoke66/beehive/internal/core"
@@ -318,7 +317,7 @@ func (j *WorkerRecoveryJournal) Record(activeSessionID, sessionID string, sessio
 	if prev, ok := j.latest[activeSessionID]; ok && prev.Busy == busy && prev.Operation == operation && sameString(prev.SessionFile, sessionFile) {
 		return nil
 	}
-	record := WorkerRecoveryRecord{ActiveSessionID: activeSessionID, SessionID: sessionID, SessionFile: sessionFile, Busy: busy, Operation: operation, RecordedAt: time.Now().UTC().Format(time.RFC3339Nano)}
+	record := WorkerRecoveryRecord{ActiveSessionID: activeSessionID, SessionID: sessionID, SessionFile: sessionFile, Busy: busy, Operation: operation, RecordedAt: NowISO()}
 	if err := appendRecord(j.path, record); err != nil {
 		return err
 	}
@@ -466,7 +465,7 @@ func (j *WorkerRecoveryJournal) ReadQueueSnapshots() (map[string]WorkerQueueSnap
 	return result, nil
 }
 func (j *WorkerRecoveryJournal) RecordQueueSnapshot(activeSessionID string, steering, followUp []WorkerQueueItemRecord, suspended bool) error {
-	record := WorkerQueueSnapshotRecord{Version: queueSnapshotVersion, Type: queueSnapshotRecordType, ActiveSessionID: activeSessionID, Steering: steering, FollowUp: followUp, Suspended: suspended, RecordedAt: time.Now().UTC().Format(time.RFC3339Nano)}
+	record := WorkerQueueSnapshotRecord{Version: queueSnapshotVersion, Type: queueSnapshotRecordType, ActiveSessionID: activeSessionID, Steering: steering, FollowUp: followUp, Suspended: suspended, RecordedAt: NowISO()}
 	if record.Steering == nil {
 		record.Steering = []WorkerQueueItemRecord{}
 	}
@@ -480,7 +479,7 @@ func (j *WorkerRecoveryJournal) RecordQueueSnapshot(activeSessionID string, stee
 	return nil
 }
 func (j *WorkerRecoveryJournal) RecordQueueCheckpoint(activeSessionID, sessionID string, sessionFile *string, busy bool, operation string, steering, followUp []WorkerQueueItemRecord, suspended bool) error {
-	item := WorkerQueueSnapshotRecord{Version: queueSnapshotVersion, Type: queueSnapshotRecordType, ActiveSessionID: activeSessionID, Steering: steering, FollowUp: followUp, Suspended: suspended, RecordedAt: time.Now().UTC().Format(time.RFC3339Nano)}
+	item := WorkerQueueSnapshotRecord{Version: queueSnapshotVersion, Type: queueSnapshotRecordType, ActiveSessionID: activeSessionID, Steering: steering, FollowUp: followUp, Suspended: suspended, RecordedAt: NowISO()}
 	if item.Steering == nil {
 		item.Steering = []WorkerQueueItemRecord{}
 	}
@@ -489,7 +488,7 @@ func (j *WorkerRecoveryJournal) RecordQueueCheckpoint(activeSessionID, sessionID
 	}
 	var verdict *WorkerRecoveryRecord
 	if previous, ok := j.latest[activeSessionID]; !ok || previous.Busy != busy || previous.Operation != operation || !sameString(previous.SessionFile, sessionFile) {
-		verdict = &WorkerRecoveryRecord{ActiveSessionID: activeSessionID, SessionID: sessionID, SessionFile: sessionFile, Busy: busy, Operation: operation, RecordedAt: time.Now().UTC().Format(time.RFC3339Nano)}
+		verdict = &WorkerRecoveryRecord{ActiveSessionID: activeSessionID, SessionID: sessionID, SessionFile: sessionFile, Busy: busy, Operation: operation, RecordedAt: NowISO()}
 	}
 	batch := []any{item}
 	if verdict != nil {
