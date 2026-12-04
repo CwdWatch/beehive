@@ -1,6 +1,8 @@
 package core
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -94,7 +96,7 @@ func ProjectNpmRoot(cwd string) string { return filepath.Join(cwd, ".beehive", "
 func NpmInstallRoot(scope SourceScope, cwd, globalRoot string) string {
 	switch scope {
 	case TemporaryScope:
-		return filepath.Join(os.TempDir(), "beehive", "npm")
+		return temporaryPackageDir("npm", "")
 	case ProjectScope:
 		return ProjectNpmRoot(cwd)
 	default:
@@ -108,7 +110,7 @@ func NpmInstallRoot(scope SourceScope, cwd, globalRoot string) string {
 func NpmInstallPath(source NpmSource, scope SourceScope, cwd, globalRoot string) string {
 	switch scope {
 	case TemporaryScope:
-		return filepath.Join(os.TempDir(), "beehive", "npm", "node_modules", source.Name)
+		return filepath.Join(temporaryPackageDir("npm", ""), "node_modules", source.Name)
 	case ProjectScope:
 		return filepath.Join(ProjectNpmRoot(cwd), "node_modules", source.Name)
 	default:
@@ -137,4 +139,9 @@ func EnsureGitignore(dir string) error {
 		return os.WriteFile(p, []byte("*\n!.gitignore\n"), 0644)
 	}
 	return nil
+}
+
+func temporaryPackageDir(prefix, suffix string) string {
+	digest := sha256.Sum256([]byte(prefix + "-" + suffix))
+	return filepath.Join(os.TempDir(), "beehive-extensions", prefix, hex.EncodeToString(digest[:4]), suffix)
 }
