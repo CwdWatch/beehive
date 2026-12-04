@@ -1,6 +1,7 @@
 package ai
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
@@ -102,6 +103,14 @@ func ResolveBedrockCredentials(profile string, lookup func(string) (string, bool
 		if data, err := os.ReadFile(paths.Credentials); err == nil {
 			if creds := parseINICredentials(string(data), profile); creds != nil {
 				return creds, nil
+			}
+		}
+	}
+	if paths.Config != "" {
+		if data, err := os.ReadFile(paths.Config); err == nil {
+			credentials, processErr := CredentialsFromProcess(context.Background(), profile, string(data))
+			if credentials != nil || processErr != nil {
+				return credentials, processErr
 			}
 		}
 	}
