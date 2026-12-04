@@ -45,7 +45,7 @@ func TestCapturedSessionJSONLRoundTrips(t *testing.T) {
 	}
 }
 func TestAgentMessageTaggedRoundTrip(t *testing.T) {
-	line := []byte(`{"role":"custom","customType":"notice","content":"hello","display":true,"future":{"x":1}}`)
+	line := []byte(`{"role":"custom","customType":"notice","content":"hello","display":true,"timestamp":7,"future":{"x":1}}`)
 	var m AgentMessage
 	if e := json.Unmarshal(line, &m); e != nil {
 		t.Fatal(e)
