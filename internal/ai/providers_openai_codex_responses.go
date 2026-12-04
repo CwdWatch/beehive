@@ -91,7 +91,11 @@ func BuildCodexRequestBody(modelID, systemPrompt string, input []any, options ma
 	return body
 }
 func IsCodexVisibleResponseEvent(eventType string) bool {
-	return strings.HasPrefix(eventType, "response.") || eventType == "error"
+	return eventType == "response.completed" || eventType == "response.done" || eventType == "response.incomplete" || strings.HasPrefix(eventType, "response.output_") || strings.HasPrefix(eventType, "response.reasoning_") || strings.HasPrefix(eventType, "response.content_") || strings.HasPrefix(eventType, "response.refusal.") || strings.HasPrefix(eventType, "response.function_")
+}
+func IsCodexVisibleResponseEventMap(event map[string]any) bool {
+	typ, ok := event["type"].(string)
+	return ok && IsCodexVisibleResponseEvent(typ)
 }
 
 func IsCodexDaybreakTarget(model Model) bool {
