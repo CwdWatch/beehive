@@ -29,11 +29,12 @@ type appState struct {
 	options WebOptions
 	host    WebHost
 	mu      sync.Mutex
+	flows   map[string]*FlowShared
 }
 
 // Router returns the browser HTTP handler. The websocket bridge is wired to the daemon socket.
 func Router(options WebOptions, host WebHost) http.Handler {
-	s := &appState{options: options, host: host}
+	s := &appState{options: options, host: host, flows: make(map[string]*FlowShared)}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/info", s.info)
 	mux.HandleFunc("/api/settings", s.settings)
@@ -46,6 +47,8 @@ func Router(options WebOptions, host WebHost) http.Handler {
 	mux.HandleFunc("/api/logs", s.logs)
 	mux.HandleFunc("/api/logs/", s.logs)
 	mux.HandleFunc("/api/auth/providers", s.hostAPI)
+	mux.HandleFunc("/api/auth/flows", s.flowAPI)
+	mux.HandleFunc("/api/auth/flows/", s.flowAPI)
 	mux.HandleFunc("/api/harness", s.hostAPI)
 	mux.HandleFunc("/api/share", s.hostAPI)
 	mux.HandleFunc("/api/global-models", s.hostAPI)

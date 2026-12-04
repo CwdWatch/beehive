@@ -2,7 +2,13 @@ package web
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"strconv"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -104,3 +110,59 @@ func (f *FlowShared) Poll(ctx context.Context, after int) ([]FlowEvent, int) {
 		}
 	}
 }
+
+func (s *appState) flowAPI(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == "/api/auth/flows" && r.Method == http.MethodPost {
+		var req FlowRequest
+		if json.NewDecoder(r.Body).Decode(&req) != nil {
+			http.Error(w, "invalid request", 400)
+			return
+		}
+		id := fmt.Sprintf("%d", flowSeq.Add(1))
+		shared := NewFlowShared()
+		s.mu.Lock()
+		s.flows[id] = shared
+		s.mu.Unlock()
+		go func() {
+			out := s.host.RunFlow(context.Background(), req, shared)
+			shared.push(FlowEvent{Type: "done", Outcome: &out})
+		}()
+		writeJSON(w, map[string]string{"id": id})
+		return
+	}
+	rest := strings.TrimPrefix(r.URL.Path, "/api/auth/flows/")
+	parts := strings.Split(rest, "/")
+	id := parts[0]
+	s.mu.Lock()
+	f := s.flows[id]
+	s.mu.Unlock()
+	if f == nil {
+		http.NotFound(w, r)
+		return
+	}
+	if len(parts) > 1 && parts[1] == "answer" && r.Method == http.MethodPost {
+		var a struct {
+			Value *string `json:"value"`
+		}
+		if json.NewDecoder(r.Body).Decode(&a) != nil || !f.Answer(a.Value) {
+			http.Error(w, "no pending prompt", 409)
+			return
+		}
+		w.WriteHeader(204)
+		return
+	}
+	if r.Method == http.MethodDelete {
+		f.Cancel()
+		w.WriteHeader(204)
+		return
+	}
+	if r.Method == http.MethodGet {
+		after, _ := strconv.Atoi(r.URL.Query().Get("after"))
+		events, next := f.Poll(r.Context(), after)
+		writeJSON(w, map[string]any{"events": events, "next": next})
+		return
+	}
+	http.Error(w, "method not allowed", 405)
+}
+
+var flowSeq atomic.Uint64
