@@ -23,16 +23,36 @@ func NewAbortSignal() AbortSignal {
 	c, x := context.WithCancel(context.Background())
 	return AbortSignal{c, x}
 }
-func Never() AbortSignal                       { return NewAbortSignal() }
-func (s AbortSignal) IsAborted() bool          { return s.ctx.Err() != nil }
-func (s AbortSignal) Aborted() <-chan struct{} { return s.ctx.Done() }
+func Never() AbortSignal              { return NewAbortSignal() }
+func (s AbortSignal) IsAborted() bool { return s.ctx != nil && s.ctx.Err() != nil }
+func (s AbortSignal) Aborted() <-chan struct{} {
+	if s.ctx == nil {
+		return nil
+	}
+	return s.ctx.Done()
+}
+func (s AbortSignal) Context() context.Context {
+	if s.ctx == nil {
+		return context.Background()
+	}
+	return s.ctx
+}
 
 type AbortController struct{ signal AbortSignal }
 
-func NewAbortController() *AbortController     { return &AbortController{NewAbortSignal()} }
-func (c *AbortController) Signal() AbortSignal { return c.signal }
-func (c *AbortController) Abort()              { c.signal.cancel() }
-func (c *AbortController) IsAborted() bool     { return c.signal.IsAborted() }
+func NewAbortController() *AbortController { return &AbortController{NewAbortSignal()} }
+func (c *AbortController) Signal() AbortSignal {
+	if c == nil {
+		return AbortSignal{}
+	}
+	return c.signal
+}
+func (c *AbortController) Abort() {
+	if c != nil && c.signal.cancel != nil {
+		c.signal.cancel()
+	}
+}
+func (c *AbortController) IsAborted() bool { return c != nil && c.signal.IsAborted() }
 func RaceWithAbort[T any](ctx context.Context, operation func(context.Context) (T, error), signal AbortSignal) (T, error) {
 	var zero T
 	if signal.IsAborted() {
