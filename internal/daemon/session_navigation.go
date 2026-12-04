@@ -140,10 +140,19 @@ func (n *sessionNavigation) openReplacement(path string, cwdOverride *string) (*
 type sessionReplacementHooks interface {
 	RetireSession() error
 	RebindCWD(string)
+	PrimeSessionUsage(*SessionFile)
+	RestoreCompactionClock(*SessionFile)
 	InstallSession(*SessionFile) error
+	SetSessionFile(string)
 	RestoreSessionModel(string) error
-	RebuildSessionContext(*SessionFile) error
+	RebuildSessionContext([]SessionEntry) error
 	RefreshSessionState() error
+	ReseedServiceTierForReplacement()
+	BindScheduledJobs() error
+	PrewarmReplacementSession()
+	PushRosterDelta()
+	SessionStarted()
+	ReplacementFailed()
 }
 
 // runReplacement serializes teardown, swap and context rebuild after preparation succeeds.
@@ -160,18 +169,32 @@ func (n *sessionNavigation) runReplacement(target *preparedReplacement, hooks se
 	if target.CWD != nil {
 		hooks.RebindCWD(*target.CWD)
 	}
+	hooks.PrimeSessionUsage(target.File)
+	hooks.RestoreCompactionClock(target.File)
 	if err := hooks.InstallSession(target.File); err != nil {
+		hooks.ReplacementFailed()
 		return fmt.Errorf("install replacement session: %w", err)
 	}
+	hooks.SetSessionFile(target.File.Path)
 	if err := hooks.RestoreSessionModel(target.File.Path); err != nil {
+		hooks.ReplacementFailed()
 		return fmt.Errorf("restore replacement model: %w", err)
 	}
-	if err := hooks.RebuildSessionContext(target.File); err != nil {
+	if err := hooks.RebuildSessionContext(target.File.Branch()); err != nil {
+		hooks.ReplacementFailed()
 		return fmt.Errorf("rebuild replacement context: %w", err)
 	}
 	if err := hooks.RefreshSessionState(); err != nil {
+		hooks.ReplacementFailed()
 		return fmt.Errorf("refresh replacement state: %w", err)
 	}
+	hooks.ReseedServiceTierForReplacement()
+	if err := hooks.BindScheduledJobs(); err != nil {
+		return fmt.Errorf("bind scheduled jobs: %w", err)
+	}
+	hooks.PrewarmReplacementSession()
+	hooks.PushRosterDelta()
+	hooks.SessionStarted()
 	return nil
 }
 

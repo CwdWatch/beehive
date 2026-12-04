@@ -67,12 +67,15 @@ func (h *replacementHooks) step(name string) error {
 	}
 	return nil
 }
-func (h *replacementHooks) RetireSession() error                     { return h.step("retire") }
-func (h *replacementHooks) RebindCWD(string)                         { h.calls = append(h.calls, "cwd") }
-func (h *replacementHooks) InstallSession(*SessionFile) error        { return h.step("install") }
-func (h *replacementHooks) RestoreSessionModel(string) error         { return h.step("model") }
-func (h *replacementHooks) RebuildSessionContext(*SessionFile) error { return h.step("rebuild") }
-func (h *replacementHooks) RefreshSessionState() error               { return h.step("refresh") }
+func (h *replacementHooks) PrimeSessionUsage(*SessionFile)             { h.calls = append(h.calls, "prime") }
+func (h *replacementHooks) RestoreCompactionClock(*SessionFile)        { h.calls = append(h.calls, "clock") }
+func (h *replacementHooks) SetSessionFile(string)                      { h.calls = append(h.calls, "setfile") }
+func (h *replacementHooks) RetireSession() error                       { return h.step("retire") }
+func (h *replacementHooks) RebindCWD(string)                           { h.calls = append(h.calls, "cwd") }
+func (h *replacementHooks) InstallSession(*SessionFile) error          { return h.step("install") }
+func (h *replacementHooks) RestoreSessionModel(string) error           { return h.step("model") }
+func (h *replacementHooks) RebuildSessionContext([]SessionEntry) error { return h.step("rebuild") }
+func (h *replacementHooks) RefreshSessionState() error                 { return h.step("refresh") }
 func TestRunSessionReplacementOrder(t *testing.T) {
 	dir := t.TempDir()
 	n := sessionNavigation{SessionDir: dir}
@@ -86,7 +89,7 @@ func TestRunSessionReplacementOrder(t *testing.T) {
 	if err = n.runReplacement(target, hooks); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"retire", "cwd", "install", "model", "rebuild", "refresh"}
+	want := []string{"retire", "cwd", "prime", "clock", "install", "setfile", "model", "rebuild", "refresh", "tier", "jobs", "prewarm", "roster", "started"}
 	if len(hooks.calls) != len(want) {
 		t.Fatalf("calls=%v", hooks.calls)
 	}
@@ -111,3 +114,10 @@ func TestPersistSessionCWD(t *testing.T) {
 		t.Fatal("busy session accepted cwd change")
 	}
 }
+
+func (h *replacementHooks) ReseedServiceTierForReplacement() { h.calls = append(h.calls, "tier") }
+func (h *replacementHooks) BindScheduledJobs() error         { return h.step("jobs") }
+func (h *replacementHooks) PrewarmReplacementSession()       { h.calls = append(h.calls, "prewarm") }
+func (h *replacementHooks) PushRosterDelta()                 { h.calls = append(h.calls, "roster") }
+func (h *replacementHooks) SessionStarted()                  { h.calls = append(h.calls, "started") }
+func (h *replacementHooks) ReplacementFailed()               { h.calls = append(h.calls, "failed") }

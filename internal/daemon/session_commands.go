@@ -30,7 +30,7 @@ func parsePromptSessionCommand(text string) *SessionSlashCommand {
 }
 
 // customMessageValue returns the role-wrapped custom message row used on the worker wire.
-func sessionCommandCustomMessageValue(message map[string]any) json.RawMessage {
+func customMessageValue(message map[string]any) json.RawMessage {
 	message["role"] = "custom"
 	b, err := json.Marshal(message)
 	if err != nil {
@@ -84,7 +84,7 @@ func sessionCommandRow(command *SessionSlashCommand, kind, content string, succe
 // start, kernel notice, settled compaction end, and result rows in wire order.
 func runSessionCommand(ctx context.Context, runner sessionCommandRunner, command *SessionSlashCommand, emit func(sessionCommandEvent) bool) (*sessionCommandExecution, bool) {
 	isCompact := command.Name == "compact"
-	if !emit(sessionCommandEvent{"type": "custom_message", "message": sessionCommandCustomMessageValue(sessionCommandRow(command, sessionSlashCommandType, command.Text, false, "", ""))}) {
+	if !emit(sessionCommandEvent{"type": "custom_message", "message": customMessageValue(sessionCommandRow(command, sessionSlashCommandType, command.Text, false, "", ""))}) {
 		return nil, false
 	}
 	if isCompact && !emit(sessionCommandEvent{"type": "compaction_start", "mode": "manual", "customInstructions": nonemptyTrimmed(command.Args)}) {
@@ -96,7 +96,7 @@ func runSessionCommand(ctx context.Context, runner sessionCommandRunner, command
 		if isCompact && !emit(sessionCommandEvent{"type": "compaction_end", "success": false, "severity": "error", "message": "Compaction failed: " + err.Error()}) {
 			return nil, false
 		}
-		if !emit(sessionCommandEvent{"type": "custom_message", "message": sessionCommandCustomMessageValue(execution.Messages[1])}) {
+		if !emit(sessionCommandEvent{"type": "custom_message", "message": customMessageValue(execution.Messages[1])}) {
 			return nil, false
 		}
 		return &execution, true
@@ -104,7 +104,7 @@ func runSessionCommand(ctx context.Context, runner sessionCommandRunner, command
 	if execution.PendingRefinement != nil {
 		runner.ReportBackgroundRefinement(execution.PendingRefinement)
 	}
-	if execution.IpythonState != nil && !emit(sessionCommandEvent{"type": "custom_message", "message": sessionCommandCustomMessageValue(execution.IpythonState)}) {
+	if execution.IpythonState != nil && !emit(sessionCommandEvent{"type": "custom_message", "message": customMessageValue(execution.IpythonState)}) {
 		return nil, false
 	}
 	if isCompact {
@@ -127,7 +127,7 @@ func runSessionCommand(ctx context.Context, runner sessionCommandRunner, command
 		runner.ClearAutonomousContinuations()
 	}
 	for i := 1; i < len(execution.Messages); i++ {
-		if !emit(sessionCommandEvent{"type": "custom_message", "message": sessionCommandCustomMessageValue(execution.Messages[i])}) {
+		if !emit(sessionCommandEvent{"type": "custom_message", "message": customMessageValue(execution.Messages[i])}) {
 			return nil, false
 		}
 	}
