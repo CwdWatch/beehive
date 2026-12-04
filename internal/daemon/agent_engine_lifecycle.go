@@ -285,6 +285,8 @@ type SessionBuildWiring struct {
 	FactoryChild          bool
 	ChildScript           *string
 	SemanticSpawn         *SemanticSpawnOrigin
+	PendingBranch         []types.FileEntry
+	HasPendingBranch      bool
 }
 
 // SetCompactionSummarySink installs the live compaction-delta sink.
@@ -310,8 +312,8 @@ func (e *AgentSessionEngine) SetProgressNoteEmit(emit func(string) error) {
 
 // BuildWiring snapshots worker sinks for adoption by a new core session.
 func (e *AgentSessionEngine) BuildWiring() SessionBuildWiring {
-	e.wiringMu.RLock()
-	defer e.wiringMu.RUnlock()
+	e.wiringMu.Lock()
+	defer e.wiringMu.Unlock()
 	var semantic *SemanticSpawnOrigin
 	if e.semanticIdentity != nil {
 		copy := *e.semanticIdentity
@@ -322,7 +324,11 @@ func (e *AgentSessionEngine) BuildWiring() SessionBuildWiring {
 		v := *e.childScript
 		script = &v
 	}
-	return SessionBuildWiring{CompactionSummarySink: e.compactionSummarySink, RLMUsageStore: e.rlmUsageStore, ProgressNoteEmit: e.progressNoteEmit, RLMDepth: e.rlmDepth.Load(), RLMMaxDepth: e.rlmMaxDepth.Load(), FactoryChild: e.factoryChild.Load(), ChildScript: script, SemanticSpawn: semantic}
+	pending := e.pendingBranch
+	hasPending := e.hasPendingBranch
+	e.pendingBranch = nil
+	e.hasPendingBranch = false
+	return SessionBuildWiring{CompactionSummarySink: e.compactionSummarySink, RLMUsageStore: e.rlmUsageStore, ProgressNoteEmit: e.progressNoteEmit, RLMDepth: e.rlmDepth.Load(), RLMMaxDepth: e.rlmMaxDepth.Load(), FactoryChild: e.factoryChild.Load(), ChildScript: script, SemanticSpawn: semantic, PendingBranch: pending, HasPendingBranch: hasPending}
 }
 
 // SessionFile returns the current durable session path snapshot.
