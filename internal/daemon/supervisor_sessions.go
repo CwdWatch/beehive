@@ -399,6 +399,20 @@ func sessionListFailure(commandID, typeName, message string) DaemonResponse {
 	return DaemonResponse{Type: typeName, ID: &commandID, Success: false, Error: &message}
 }
 
+func (s *Supervisor) workerSummaries(ctx context.Context, residents []*ResidentWorker) []any {
+	summaries := make([]any, len(residents))
+	var wg sync.WaitGroup
+	for i, resident := range residents {
+		wg.Add(1)
+		go func(index int, worker *ResidentWorker) {
+			defer wg.Done()
+			summaries[index] = s.workerSummary(ctx, worker)
+		}(i, resident)
+	}
+	wg.Wait()
+	return summaries
+}
+
 func (s *Supervisor) workerSummary(ctx context.Context, resident *ResidentWorker) any {
 	response, err := s.routeCommandTyped(ctx, resident, "get_state", json.RawMessage(`{}`), time.Duration(SummaryTimeoutMS)*time.Millisecond, SupervisorInternal)
 	if err == nil && response.Success && response.Data != nil {
