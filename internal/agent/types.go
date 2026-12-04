@@ -212,3 +212,21 @@ func ToolResult(s string) AgentToolResult {
 type ToolProgressCadence struct{ AfterMS, EveryMS uint64 }
 
 func DefaultToolProgressCadence() ToolProgressCadence { return ToolProgressCadence{60000, 60000} }
+
+type AgentContext struct {
+	SystemPrompt string
+	Messages     []AgentMessage
+	Tools        []AgentTool
+}
+type AgentTool interface {
+	Name() string
+	Description() string
+	Parameters() any
+	Execute(context.Context, string, any, AbortSignal) (AgentToolResult, error)
+}
+type ShouldStopAfterTurnContext struct {
+	Message     AssistantMessage
+	ToolResults []ToolResultMessage
+	Context     AgentContext
+	NewMessages []AgentMessage
+}
