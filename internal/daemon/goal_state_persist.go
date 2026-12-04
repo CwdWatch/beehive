@@ -1,8 +1,10 @@
 package daemon
 
 import (
+	"bytes"
 	"encoding/json"
-	"strings"
+	"fmt"
+	"os"
 
 	"github.com/csmoke66/beehive/internal/types"
 )
@@ -39,8 +41,70 @@ func validPersistedGoal(data json.RawMessage) bool {
 	}
 	var active bool
 	var status string
-	if json.Unmarshal(m["active"], &active) != nil || json.Unmarshal(m["status"], &status) != nil {
+	if raw, ok := m["active"]; !ok || json.Unmarshal(raw, &active) != nil {
 		return false
 	}
-	return (active && status == "active") || (!active && strings.Contains("|idle|paused|budget_limited|complete|error|", "|"+status+"|"))
+	if raw, ok := m["status"]; !ok || json.Unmarshal(raw, &status) != nil {
+		return false
+	}
+	switch status {
+	case "idle", "active", "paused", "budget_limited", "complete", "error":
+	default:
+		return false
+	}
+	for _, key := range []string{"tokensUsed", "timeUsedSeconds", "continuationsUsed"} {
+		raw, ok := m[key]
+		if !ok || string(raw) == "null" {
+			return false
+		}
+		var number json.Number
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.UseNumber()
+		var value any
+		if dec.Decode(&value) != nil {
+			return false
+		}
+		if _, ok := value.(json.Number); !ok {
+			return false
+		}
+	}
+	_ = active
+	return true
+}
+
+// GoalStateInSessionStore scans the loaded active branch from newest to oldest.
+func GoalStateInSessionStore(store *SessionFile) *types.GoalState {
+	entries := store.Branch()
+	for i := len(entries) - 1; i >= 0; i-- {
+		e := entries[i]
+		if e.Type != "custom" {
+			continue
+		}
+		var custom string
+		_ = json.Unmarshal(e.Fields["customType"], &custom)
+		data := e.Fields["data"]
+		if custom != GoalStateCustomType || !validPersistedGoal(data) {
+			continue
+		}
+		var state types.GoalState
+		if json.Unmarshal(data, &state) == nil {
+			return &state
+		}
+	}
+	return nil
+}
+
+// PersistedGoalState reads the active branch from a session JSONL file.
+func PersistedGoalState(path string) (*types.GoalState, error) {
+	if path == "" {
+		return nil, nil
+	}
+	store, err := OpenSessionFile(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("open session goal state: %w", err)
+	}
+	return GoalStateInSessionStore(store), nil
 }
