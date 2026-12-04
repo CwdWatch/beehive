@@ -1,8 +1,14 @@
 package daemon
 
-import "path/filepath"
+import (
+	"context"
+	"path/filepath"
 
-// AgentEngineConfig contains process defaults and worker-owned session paths.
+	"github.com/csmoke66/beehive/internal/core"
+	"github.com/csmoke66/beehive/internal/types"
+)
+
+// AgentEngineConfig holds process defaults and the worker-owned persistence and supervisor wiring.
 type AgentEngineConfig struct {
 	CWD                 string                `json:"cwd"`
 	AgentDir            string                `json:"agentDir"`
@@ -15,27 +21,40 @@ type AgentEngineConfig struct {
 	FauxScript          *string               `json:"fauxScript,omitempty"`
 	SupervisorLink      *SupervisorLinkConfig `json:"supervisorLink,omitempty"`
 	TelemetryDisabled   *bool                 `json:"telemetryDisabled,omitempty"`
+	CronStore           any                   `json:"-"`
 	QueuedSteeringProbe func() bool           `json:"-"`
 }
 
-// SupervisorLinkConfig identifies and authenticates this worker to its supervisor.
+// SupervisorLinkConfig authenticates this worker to its daemon supervisor.
 type SupervisorLinkConfig struct {
 	SocketPath      string `json:"socketPath"`
 	ActiveSessionID string `json:"activeSessionId"`
 	WorkerToken     string `json:"workerToken"`
 }
 
-// CreateSessionResources captures optional create-command session controls.
+// CreateSessionResources captures per-session settings supplied by the create request.
 type CreateSessionResources struct {
-	SystemPrompt       *string  `json:"systemPrompt,omitempty"`
-	AppendSystemPrompt []string `json:"appendSystemPrompt,omitempty"`
-	Skills             []string `json:"skills,omitempty"`
-	PromptTemplates    []string `json:"promptTemplates,omitempty"`
-	Autonomous         any      `json:"autonomous,omitempty"`
-	ExecutionMode      *string  `json:"executionMode,omitempty"`
+	SystemPrompt       *string                     `json:"systemPrompt,omitempty"`
+	AppendSystemPrompt []string                    `json:"appendSystemPrompt,omitempty"`
+	Skills             []string                    `json:"skills,omitempty"`
+	PromptTemplates    []string                    `json:"promptTemplates,omitempty"`
+	Autonomous         *core.AgentAutonomousConfig `json:"autonomous,omitempty"`
+	ExecutionMode      *string                     `json:"executionMode,omitempty"`
 }
 
-// RestoredSessionModel records the model restored for one session file.
+// StartupScope contains the create-time model filter and continuation flag.
+type ScopedModel struct {
+	Model         types.Model               `json:"model"`
+	ThinkingLevel *types.ModelThinkingLevel `json:"thinkingLevel,omitempty"`
+}
+
+type StartupScope struct {
+	ScopedModels []ScopedModel `json:"scopedModels,omitempty"`
+	Patterns     []string      `json:"patterns,omitempty"`
+	IsContinuing bool          `json:"isContinuing,omitempty"`
+}
+
+// RestoredSessionModel records the model restore decision for one durable session file.
 type RestoredSessionModel struct {
 	SessionFile     string  `json:"sessionFile"`
 	Provider        *string `json:"provider,omitempty"`
@@ -43,17 +62,37 @@ type RestoredSessionModel struct {
 	FallbackMessage *string `json:"fallbackMessage,omitempty"`
 }
 
-// StartupScope is a create-time allowlist used to select the initial model.
-type StartupScope struct {
-	ScopedModels []string `json:"scopedModels,omitempty"`
-	Patterns     []string `json:"patterns,omitempty"`
-	IsContinuing bool     `json:"isContinuing,omitempty"`
+// GoalRuntimeHandles retain the goal driver and its persistence manager after session adoption.
+type GoalRuntimeHandles struct {
+	Driver  *core.GoalDriver
+	Session *core.SessionManager
 }
 
-// SessionPath resolves the configured conversation file, if any.
-func (c AgentEngineConfig) SessionPath() (string, bool) {
-	if c.SessionFile != nil {
-		return filepath.Clean(*c.SessionFile), true
+// ChildUsageAttributionProducer is the worker-side interface implemented by the usage producer.
+type ChildUsageAttributionProducer interface {
+	RecordChildUsage(context.Context, any) bool
+	ForgetChild(string)
+}
+
+// ProducerUsageSink adapts the session's child-usage producer to the daemon-owned sink contract.
+type ProducerUsageSink struct{ Producer ChildUsageAttributionProducer }
+
+// Record forwards one child-usage report to the producer; a missing producer rejects it.
+func (s ProducerUsageSink) Record(ctx context.Context, report any) bool {
+	return s.Producer != nil && s.Producer.RecordChildUsage(ctx, report)
+}
+
+// Forget removes an attribution when its child is removed.
+func (s ProducerUsageSink) Forget(childID string) {
+	if s.Producer != nil {
+		s.Producer.ForgetChild(childID)
 	}
-	return "", false
+}
+
+// SessionPath returns the cleaned conversation path when the worker owns one.
+func (c AgentEngineConfig) SessionPath() (string, bool) {
+	if c.SessionFile == nil {
+		return "", false
+	}
+	return filepath.Clean(*c.SessionFile), true
 }
