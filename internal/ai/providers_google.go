@@ -16,11 +16,11 @@ const (
 func (c GoogleToolChoice) String() string {
 	switch c {
 	case GoogleToolChoiceAuto:
-		return "AUTO"
+		return "auto"
 	case GoogleToolChoiceNone:
-		return "NONE"
+		return "none"
 	case GoogleToolChoiceAny:
-		return "ANY"
+		return "any"
 	}
 	return ""
 }
