@@ -57,6 +57,8 @@ __all__ = [
 
 _DEFAULT_STARTUP_TIMEOUT = 20.0
 _DEFAULT_CALL_TIMEOUT = 60.0
+# A server with no call for this long is stopped; the next call restarts it.
+_IDLE_TIMEOUT = 600.0
 # Must stay strictly below the host's KERNEL_SHUTDOWN_TIMEOUT_MS (5s) kill deadline.
 _SHUTDOWN_TIMEOUT = 2.5
 _T = TypeVar("_T")
@@ -172,6 +174,7 @@ class _Generation:
         self.session: Any = None
         self.tools: dict[str, dict[str, Any]] = {}
         self.closed = False
+        self.last_used = 0.0
         self._call_lock = asyncio.Lock()
         self._stderr: _StderrTail | None = None
         self._stderr_secrets: tuple[str, ...] = ()
@@ -421,6 +424,48 @@ class _Registry:
         self._operations: set[asyncio.Task[Any]] = set()
         self._state = "open"
         self._shutdown_task: asyncio.Task[None] | None = None
+        self._idle_timers: dict[str, asyncio.TimerHandle] = {}
+        self._reapers: set[asyncio.Task[None]] = set()
+
+    def _touch(self, generation: _Generation) -> None:
+        """Record use and make sure an idle check is pending for the server."""
+        loop = asyncio.get_running_loop()
+        generation.last_used = loop.time()
+        if generation.server not in self._idle_timers:
+            self._arm_idle_timer(generation.server, _IDLE_TIMEOUT)
+
+    def _arm_idle_timer(self, server: str, delay: float) -> None:
+        loop = asyncio.get_running_loop()
+        self._idle_timers[server] = loop.call_later(delay, self._idle_check, server)
+
+    def _idle_check(self, server: str) -> None:
+        self._idle_timers.pop(server, None)
+        if self._state != "open":
+            return
+        task = asyncio.get_running_loop().create_task(self._reap_if_idle(server))
+        self._reapers.add(task)
+        task.add_done_callback(self._reapers.discard)
+
+    async def _reap_if_idle(self, server: str) -> None:
+        # Holding the server lock means no open or call is in flight.
+        async with self._locks.setdefault(server, asyncio.Lock()):
+            generation = self._generations.get(server)
+            if generation is None or self._state != "open":
+                return
+            remaining = generation.last_used + _IDLE_TIMEOUT - asyncio.get_running_loop().time()
+            if remaining > 0 and not generation.closed:
+                self._arm_idle_timer(server, remaining)
+                return
+            await generation.close()
+            if self._generations.get(server) is generation:
+                self._generations.pop(server, None)
+
+    def _cancel_idle_work(self) -> None:
+        for handle in self._idle_timers.values():
+            handle.cancel()
+        self._idle_timers.clear()
+        for task in list(self._reapers):
+            task.cancel()
 
     def bind_owner(self) -> asyncio.AbstractEventLoop:
         loop = asyncio.get_running_loop()
@@ -466,6 +511,7 @@ class _Registry:
         config = await _config(server)
         self._accepting_work()
         if current and current.config == config and not current.closed:
+            self._touch(current)
             return current
         if current:
             await current.close()
@@ -480,6 +526,7 @@ class _Registry:
             if self._generations.get(server) is generation:
                 self._generations.pop(server, None)
             raise
+        self._touch(generation)
         return generation
 
     async def tools(self, server: str) -> list[dict[str, Any]]:
@@ -516,7 +563,10 @@ class _Registry:
             lock = self._locks.setdefault(server, asyncio.Lock())
             async with lock:
                 generation = await self._get_locked(server)
-                return await generation.call(tool, arguments)
+                try:
+                    return await generation.call(tool, arguments)
+                finally:
+                    self._touch(generation)
 
         return await self._tracked(operation)
 
@@ -547,6 +597,7 @@ class _Registry:
         task = self._shutdown_task
         if task is None or task.done():
             self._state = "shutting_down"
+            self._cancel_idle_work()
             task = asyncio.create_task(self._shutdown_once())
             self._shutdown_task = task
         await asyncio.shield(task)

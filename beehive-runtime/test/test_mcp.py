@@ -186,6 +186,36 @@ class McpRegistryTest(unittest.TestCase):
         self.assertTrue(first.closed)
         self.assertIs(second, opened[-1])
 
+    def test_servers_start_on_first_use_and_stop_after_idle(self):
+        opened = []
+
+        async def config(_server):
+            return {"type": "http", "url": "a"}
+
+        async def open_generation(generation):
+            opened.append(generation)
+            generation.session = FakeSession([])
+
+        async def scenario():
+            with (
+                mock.patch.object(mcp, "_config", config),
+                mock.patch.object(mcp, "_IDLE_TIMEOUT", 0.05),
+                mock.patch.object(mcp._Generation, "open", open_generation),
+            ):
+                self.assertEqual(opened, [])
+                first = await mcp._registry.get("svc")
+                self.assertIs(await mcp._registry.get("svc"), first)
+                self.assertEqual(opened, [first])
+                while not first.closed:
+                    await asyncio.sleep(0.01)
+                self.assertNotIn("svc", mcp._registry._generations)
+                second = await mcp._registry.get("svc")
+                await mcp._registry.shutdown()
+            return first, second
+
+        first, second = run(scenario())
+        self.assertEqual(opened, [first, second])
+
     def test_config_failure_preserves_cached_generation(self):
         generation = self.generation({"type": "http", "url": "a"}, [])
         mcp._registry._generations["svc"] = generation
