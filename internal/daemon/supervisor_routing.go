@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 const (
@@ -71,52 +73,85 @@ func ClientRouteTimeout(command DaemonCommand) uint64 {
 // the supervisor protocol's admission rules: client saturation is an overload response, while
 // supervisor traffic waits for capacity within its deadline.
 func (s *Supervisor) routeCommand(ctx context.Context, resident *ResidentWorker, commandType string, payload json.RawMessage, timeout time.Duration, admission RouteAdmission) (WorkerReply, error) {
-	return s.routeCommandOn(ctx, resident, resident.CommandChannel, commandType, payload, timeout, admission)
+	resident.mu.Lock()
+	commandChannel := resident.commandChannel
+	resident.mu.Unlock()
+	if commandChannel == nil {
+		return WorkerReply{}, WorkerRouteNotConnected
+	}
+	return s.routeCommandOn(ctx, resident, commandChannel, commandType, payload, timeout, admission)
 }
 
 // routeCommandOn routes over an explicit worker channel, used for the handshake's private
 // channel as well as a resident's installed channel.
 func (s *Supervisor) routeCommandOn(ctx context.Context, resident *ResidentWorker, commandChannel chan WorkerRequest, commandType string, payload json.RawMessage, timeout time.Duration, admission RouteAdmission) (WorkerReply, error) {
 	deadline := time.Now().Add(timeout)
-	// These fields are supplied by the resident/worker transport owner in the complete daemon.
-	permit, err := resident.Inflight.Acquire(ctx, admission == ClientRequest, deadline)
-	if err != nil {
-		if admission == ClientRequest && errors.Is(err, ErrWorkerOverloaded) {
-			s.noteDaemonEvent("worker_overloaded", "")
-			return overloadedResponse(commandType, resident.WorkerID), nil
+	// Admission covers queued plus unresolved requests, independently of the channel depth.
+	acquire := func() bool {
+		timer := time.NewTimer(time.Until(deadline))
+		defer timer.Stop()
+		select {
+		case resident.inflight <- struct{}{}:
+			return true
+		case <-ctx.Done():
+			return false
+		case <-timer.C:
+			return false
 		}
-		return WorkerReply{}, fmt.Errorf("%w", WorkerRouteTimedOut)
 	}
-	defer permit.Release()
-	if admission == ClientRequest && resident.RouteState.Retired() {
+	acquired := false
+	if admission == ClientRequest {
+		select {
+		case resident.inflight <- struct{}{}:
+			acquired = true
+		default:
+		}
+		if !acquired {
+			s.noteDaemonEvent("worker_overloaded", "")
+			return workerOverloadedResponse(commandType, resident.WorkerID), nil
+		}
+	} else if acquire() {
+		acquired = true
+	}
+	if !acquired {
+		return WorkerReply{}, WorkerRouteTimedOut
+	}
+	defer func() { <-resident.inflight }()
+	if admission == ClientRequest && resident.RouteState().Retired() {
 		return WorkerReply{}, WorkerRouteNotConnected
 	}
-	requestID := NewRequestID()
-	reply := resident.Pending.Insert(requestID)
+	requestID := uuid.NewString()
+	reply, registered := resident.RegisterPending(requestID)
+	if !registered {
+		return WorkerReply{}, WorkerRouteTimedOut
+	}
 	request := WorkerRequest{RequestID: requestID, CommandType: commandType, Payload: payload}
+	sent := false
 	select {
 	case commandChannel <- request:
-	case <-ctx.Done():
-		resident.Pending.Remove(requestID)
-		return WorkerReply{}, WorkerRouteTimedOut
+		sent = true
 	default:
+	}
+	if !sent {
 		if admission == ClientRequest {
-			resident.Pending.Remove(requestID)
+			resident.CancelPending(requestID)
 			s.noteDaemonEvent("worker_overloaded", "")
-			return overloadedResponse(commandType, resident.WorkerID), nil
+			return workerOverloadedResponse(commandType, resident.WorkerID), nil
 		}
 		timer := time.NewTimer(time.Until(deadline))
 		defer timer.Stop()
 		select {
 		case commandChannel <- request:
-		case <-timer.C:
-			resident.Pending.Remove(requestID)
-			return WorkerReply{}, WorkerRouteTimedOut
+			sent = true
 		case <-ctx.Done():
-			resident.Pending.Remove(requestID)
+			resident.CancelPending(requestID)
+			return WorkerReply{}, WorkerRouteTimedOut
+		case <-timer.C:
+			resident.CancelPending(requestID)
 			return WorkerReply{}, WorkerRouteTimedOut
 		}
 	}
+	_ = sent
 	timer := time.NewTimer(time.Until(deadline))
 	defer timer.Stop()
 	select {
@@ -124,17 +159,26 @@ func (s *Supervisor) routeCommandOn(ctx context.Context, resident *ResidentWorke
 		if !ok {
 			return WorkerReply{}, WorkerRouteSocketClosed
 		}
-		if result.NotConnected {
-			return WorkerReply{}, WorkerRouteNotConnected
+		if response, err := result.TypedResponse(); err == nil {
+			var typed DaemonResponse
+			if json.Unmarshal(response, &typed) == nil && !typed.Success && typed.Error != nil && *typed.Error == WorkerNotConnected {
+				return WorkerReply{}, WorkerRouteNotConnected
+			}
 		}
 		return result, nil
-	case <-timer.C:
-		resident.Pending.Remove(requestID)
-		return WorkerReply{}, WorkerRouteTimedOut
 	case <-ctx.Done():
-		resident.Pending.Remove(requestID)
+		resident.CancelPending(requestID)
+		return WorkerReply{}, WorkerRouteTimedOut
+	case <-timer.C:
+		resident.CancelPending(requestID)
 		return WorkerReply{}, WorkerRouteTimedOut
 	}
+}
+
+func workerOverloadedResponse(commandType, workerID string) WorkerReply {
+	response := responseFailure(nil, commandType, "Session worker "+workerID+" is overloaded; retry later", map[string]any{"code": "worker_overloaded"})
+	payload, _ := json.Marshal(response)
+	return WorkerReply{Typed: payload}
 }
 
 // RouteCommandReady waits out an in-flight replacement and retries only failures that prove
@@ -150,7 +194,7 @@ func (s *Supervisor) RouteCommandReady(ctx context.Context, resident *ResidentWo
 			return WorkerReply{}, WorkerRouteTimedOut
 		}
 		reply, err := s.routeCommand(ctx, resident, commandType, payload, remaining, admission)
-		if IsWorkerRouteError(err, WorkerRouteNotConnected) && time.Now().Before(deadline) && !resident.RouteState.Retired() && !s.isStopping(resident) {
+		if IsWorkerRouteError(err, WorkerRouteNotConnected) && time.Now().Before(deadline) && !resident.RouteState().Retired() && !resident.RouteState().StopRequested() {
 			continue
 		}
 		return reply, err
@@ -160,22 +204,26 @@ func (s *Supervisor) RouteCommandReady(ctx context.Context, resident *ResidentWo
 // awaitRouteReady blocks for the live-and-created route state and fails immediately when the
 // worker is retired or stopping; deadline expiration is a distinct route timeout.
 func (s *Supervisor) awaitRouteReady(ctx context.Context, resident *ResidentWorker, deadline time.Time) error {
+	updates, stop := resident.WatchRouteState()
+	defer stop()
+	timer := time.NewTimer(time.Until(deadline))
+	defer timer.Stop()
 	for {
-		state := resident.RouteState.Current()
-		if state.Connected && state.SessionReady {
-			return nil
-		}
-		if state.Retired() || s.isStopping(resident) {
-			return WorkerRouteNotConnected
-		}
-		if !time.Now().Before(deadline) {
-			return WorkerRouteTimedOut
-		}
-		if err := resident.RouteState.WaitChange(ctx, deadline); err != nil {
-			if errors.Is(err, context.DeadlineExceeded) {
-				return WorkerRouteTimedOut
+		select {
+		case state, ok := <-updates:
+			if !ok {
+				return WorkerRouteNotConnected
 			}
+			if state.Connected && state.SessionReady {
+				return nil
+			}
+			if state.Retired() || state.StopRequested() {
+				return WorkerRouteNotConnected
+			}
+		case <-ctx.Done():
 			return WorkerRouteNotConnected
+		case <-timer.C:
+			return WorkerRouteTimedOut
 		}
 	}
 }
@@ -385,9 +433,24 @@ func revivedRuntimeMetadata(summary map[string]any) map[string]any {
 // FailUnsentRequest resolves a pending route with the retryable not-connected refusal when
 // the worker writer proves that its frame never reached the socket.
 func FailUnsentRequest(resident *ResidentWorker, requestID string) {
-	if reply, ok := resident.Pending.Remove(requestID); ok {
-		reply <- WorkerReply{NotConnected: true, Error: WorkerNotConnected}
+	id := requestID
+	response := responseFailure(&id, "route", WorkerNotConnected, nil)
+	payload, err := json.Marshal(response)
+	if err == nil {
+		resident.ResolvePending(requestID, WorkerReply{Typed: payload})
 	}
+}
+
+func decodeTypedDaemonResponse(reply WorkerReply) (DaemonResponse, error) {
+	payload, err := reply.TypedResponse()
+	if err != nil {
+		return DaemonResponse{}, err
+	}
+	var response DaemonResponse
+	if err := json.Unmarshal(payload, &response); err != nil {
+		return DaemonResponse{}, err
+	}
+	return response, nil
 }
 
 func (s *Supervisor) routeCommandTyped(ctx context.Context, resident *ResidentWorker, commandType string, payload json.RawMessage, timeout time.Duration, admission RouteAdmission) (DaemonResponse, error) {
@@ -395,14 +458,14 @@ func (s *Supervisor) routeCommandTyped(ctx context.Context, resident *ResidentWo
 	if err != nil {
 		return DaemonResponse{}, err
 	}
-	return reply.Typed()
+	return decodeTypedDaemonResponse(reply)
 }
 func (s *Supervisor) routeCommandReadyTyped(ctx context.Context, resident *ResidentWorker, commandType string, payload json.RawMessage, timeout time.Duration, admission RouteAdmission) (DaemonResponse, error) {
 	reply, err := s.RouteCommandReady(ctx, resident, commandType, payload, timeout, admission)
 	if err != nil {
 		return DaemonResponse{}, err
 	}
-	return reply.Typed()
+	return decodeTypedDaemonResponse(reply)
 }
 
 func (s *Supervisor) routeCommandOnTyped(ctx context.Context, resident *ResidentWorker, commandChannel chan WorkerRequest, commandType string, payload json.RawMessage, timeout time.Duration, admission RouteAdmission) (DaemonResponse, error) {
@@ -410,7 +473,7 @@ func (s *Supervisor) routeCommandOnTyped(ctx context.Context, resident *Resident
 	if err != nil {
 		return DaemonResponse{}, err
 	}
-	return reply.Typed()
+	return decodeTypedDaemonResponse(reply)
 }
 
 // tombstoneSavedRLMChild persists the delete boundary before archive, usage capture and
