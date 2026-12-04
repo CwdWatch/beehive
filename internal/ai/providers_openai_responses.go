@@ -74,3 +74,28 @@ func AddOpenAIResponsesCacheParams(params map[string]any, provider, modelID stri
 func ResponsesAPIBaseURL(baseURL string) string {
 	return strings.TrimRight(baseURL, "/") + "/responses"
 }
+
+func BuildOpenAIResponsesParams(modelID, provider string, input []any, options map[string]any, retention CacheRetentionMode, compat OpenAIResponsesCompatibility) map[string]any {
+	params := map[string]any{"model": modelID, "input": input, "stream": true}
+	AddOpenAIResponsesCacheParams(params, provider, modelID, retention, compat, stringPointerOption(options, "session_id"))
+	if tools, ok := options["tools"]; ok {
+		params["tools"] = tools
+	}
+	if temperature, ok := options["temperature"]; ok {
+		params["temperature"] = temperature
+	}
+	if tier, ok := options["service_tier"]; ok {
+		params["service_tier"] = tier
+	}
+	if reasoning, ok := options["reasoning"].(map[string]any); ok {
+		params["reasoning"] = reasoning
+		params["include"] = []string{"reasoning.encrypted_content"}
+	}
+	return params
+}
+func stringPointerOption(options map[string]any, key string) *string {
+	if s, ok := options[key].(string); ok {
+		return &s
+	}
+	return nil
+}
