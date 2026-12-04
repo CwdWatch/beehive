@@ -67,6 +67,7 @@ type AgentSessionEngine struct {
 	compactionSummarySink   func(string) bool
 	rlmUsageStore           any
 	progressNoteEmit        func(string) error
+	skillSubmissionExpand func(string)string
 	sessionFileMu           sync.RWMutex
 	sessionFile             *string
 	link                    *SupervisorLink
