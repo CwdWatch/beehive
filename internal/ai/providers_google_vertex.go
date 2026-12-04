@@ -71,9 +71,38 @@ func resolveGoogleVertexADCToken() (string, error) {
 	return token, nil
 }
 func resolveGoogleVertexCustomBaseURL(base string) *string {
-	trimmed := strings.TrimRight(strings.TrimSpace(base), "/")
-	if trimmed == "" {
+	trimmed := strings.TrimSpace(base)
+	if trimmed == "" || strings.Contains(trimmed, "{location}") {
 		return nil
 	}
 	return &trimmed
+}
+func baseURLIncludesGoogleAPIVersion(base string) bool {
+	path := base
+	if i := strings.Index(path, "://"); i >= 0 {
+		rest := path[i+3:]
+		if slash := strings.IndexByte(rest, '/'); slash >= 0 {
+			path = rest[slash:]
+		} else {
+			path = ""
+		}
+	}
+	for _, part := range strings.Split(path, "/") {
+		if strings.HasPrefix(part, "v") {
+			digits := strings.TrimPrefix(part, "v")
+			if digits != "" {
+				valid := true
+				for _, r := range digits {
+					if !(r >= '0' && r <= '9' || r == 'b' || r == 'e') {
+						valid = false
+						break
+					}
+				}
+				if valid {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
