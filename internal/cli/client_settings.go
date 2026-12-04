@@ -89,3 +89,25 @@ func (s *CliClientSettings) SetWarningsAnthropicExtraUsage(v bool) error {
 	return s.manager().SetWarningsAnthropicExtraUsage(v)
 }
 func (s *CliClientSettings) ImageModel() *string { return s.manager().GetImageModel() }
+
+func (s *CliClientSettings) SetShowTerminalProgress(v bool) error {
+	return s.manager().SetShowTerminalProgress(v)
+}
+func (s *CliClientSettings) ImageAutoResize() bool { return s.manager().GetImageAutoResize() }
+func (s *CliClientSettings) SetImageAutoResize(v bool) error {
+	return s.manager().SetImageAutoResize(v)
+}
+func (s *CliClientSettings) BlockImages() bool           { return s.manager().GetBlockImages() }
+func (s *CliClientSettings) SetBlockImages(v bool) error { return s.manager().SetBlockImages(v) }
+func (s *CliClientSettings) SetEnableBuiltinSkills(v bool) error {
+	return s.manager().SetEnableBuiltinSkills(v)
+}
+func (s *CliClientSettings) SetShowHardwareCursor(v bool) error {
+	return s.manager().SetShowHardwareCursor(v)
+}
+func (s *CliClientSettings) SetEmojiShortcodes(v bool) error {
+	return s.manager().SetEmojiShortcodes(v)
+}
+func (s *CliClientSettings) SetTelemetryEnabled(v bool) error {
+	return s.manager().SetTelemetryEnabled(v)
+}
