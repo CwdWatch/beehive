@@ -1,6 +1,9 @@
 package daemon
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 func TestBackgroundWakePauseAndPriorityOverride(t *testing.T) {
 	core := NewSessionCore("s")
@@ -21,5 +24,41 @@ func TestBackgroundWakePauseAndPriorityOverride(t *testing.T) {
 	core.InboxReadSincePickup = true
 	if core.SettleBackgroundWake(1) {
 		t.Fatal("read mail counted as ignored wake")
+	}
+}
+
+func TestCompactionClockCountsResidentSegmentOnly(t *testing.T) {
+	base := time.Now()
+	core := NewSessionCore("s")
+	core.RestoreCompactionClock(40, nil)
+	core.StartCompactionClockAt(base)
+	wall := uint64(1000)
+	active, since := core.CompactionClockAt(base.Add(10*time.Millisecond), wall)
+	if active != 50 || since == nil || *since != wall {
+		t.Fatalf("clock = %d, %v", active, since)
+	}
+	core.stopCompactionClockAt(base.Add(15 * time.Millisecond))
+	active, since = core.CompactionClockAt(base.Add(time.Hour), wall)
+	if active != 55 || since != nil {
+		t.Fatalf("settled clock = %d, %v", active, since)
+	}
+	core.StartCompactionClockAt(base.Add(time.Second))
+	epoch := "new"
+	core.ResetCompactionClockAt(&epoch, base.Add(time.Second+7*time.Millisecond))
+	active, _ = core.CompactionClockAt(base.Add(time.Second+12*time.Millisecond), wall)
+	if active != 5 || core.CompactionEpochID() == nil || *core.CompactionEpochID() != epoch {
+		t.Fatalf("reset clock = %d, epoch %v", active, core.CompactionEpochID())
+	}
+}
+
+func TestSessionCoreSequenceAndEnqueue(t *testing.T) {
+	core := NewSessionCore("s")
+	if core.NextEventSequence() != 1 || core.NextEventSequence() != 2 {
+		t.Fatal("event sequence did not increment")
+	}
+	core.Enqueue(LaneSteering, QueuedItem{Message: "background", Priority: PriorityBackground})
+	core.Enqueue(LaneSteering, QueuedItem{Message: "human", Priority: PriorityHuman})
+	if core.Steering[0].Message != "human" {
+		t.Fatal("enqueue did not honor priority")
 	}
 }
