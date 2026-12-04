@@ -77,3 +77,21 @@ func ResolveAzureResponsesURL(modelBaseURL, baseURL, resourceName, apiVersion st
 	}
 	return strings.TrimRight(normalized, "/") + "/responses?api-version=" + url.QueryEscape(apiVersion), nil
 }
+
+func BuildAzureResponsesParams(deployment string, input []any, options map[string]any) map[string]any {
+	params := map[string]any{"model": deployment, "input": input, "stream": true, "store": false}
+	if retention, ok := options["cache_retention"].(string); !ok || retention != "none" {
+		if key, ok := options["session_id"].(string); ok && key != "" {
+			params["prompt_cache_key"] = key
+		}
+	}
+	if value, ok := options["max_tokens"]; ok {
+		params["max_output_tokens"] = value
+	}
+	for _, key := range []string{"temperature", "tools", "reasoning", "service_tier", "include"} {
+		if value, ok := options[key]; ok {
+			params[key] = value
+		}
+	}
+	return params
+}
