@@ -62,10 +62,50 @@ type ToolOutputStats struct {
 	LastRelease         *string
 }
 
-// pendingNextTurnRows serializes custom rows queued for the next admitted turn.
-type pendingNextTurnRows struct {
+// AgentMessage and CustomMessage are the wire-compatible loop and persistence shapes.
+type AgentMessage = agent.AgentMessage
+type CustomMessage = types.CustomMessage
+type FileEntry = types.FileEntry
+type ImageContent = agent.ImageContent
+
+// SlashCommandRegistry is the set of names handled by the session engine.
+type SlashCommandRegistry map[string]bool
+
+func BuiltinSlashCommandRegistry() SlashCommandRegistry {
+	return SlashCommandRegistry{"autonomous": true, "compact": true, "refine": true, "goal": true}
+}
+
+// CustomMessageMailbox serializes custom rows queued ahead of the next prompt.
+type CustomMessageMailbox struct {
 	mu   sync.Mutex
-	rows []types.CustomMessage
+	rows []CustomMessage
+}
+
+func (m *CustomMessageMailbox) Append(row CustomMessage) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	m.rows = append(m.rows, row)
+	m.mu.Unlock()
+}
+func (m *CustomMessageMailbox) AppendMany(rows []CustomMessage) {
+	if m == nil || len(rows) == 0 {
+		return
+	}
+	m.mu.Lock()
+	m.rows = append(m.rows, rows...)
+	m.mu.Unlock()
+}
+func (m *CustomMessageMailbox) Drain() []CustomMessage {
+	if m == nil {
+		return nil
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	rows := m.rows
+	m.rows = nil
+	return rows
 }
 
 // compactionSummarySink is installed after session assembly by the daemon.
@@ -113,7 +153,7 @@ type AgentSession struct {
 	AutoRefine            AutoRefineGates
 	CompactAutoRefine     *CompactAutoRefineState
 	KernelState           CompactionKernelProbe
-	PendingNextTurnRows   *pendingNextTurnRows
+	PendingNextTurnRows   *CustomMessageMailbox
 	Skills                []Skill
 	SkillTelemetry        *SessionTelemetry
 	ImageModelRouter      *ImageModelRouter
