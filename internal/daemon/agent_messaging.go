@@ -153,13 +153,19 @@ func (identity FamilyIdentity) RelationshipTo(row FamilyIdentity) string {
 
 // LinkAgentMessageController implements the core agent-message interface for a worker.
 type LinkAgentMessageController struct {
-	Link            *SupervisorLink
-	ActiveSessionID string
-	WorkerToken     string
-	OwnSummary      *sync.Mutex
-	Summary         *map[string]any
-	Children        *SupervisorChildSessions
-	PeerDialer      func(PeerTransportTicket) (PeerDeliveryTransport, error)
+	Link              *SupervisorLink
+	ActiveSessionID   string
+	WorkerToken       string
+	OwnSummary        *sync.Mutex
+	Summary           *map[string]any
+	Children          *SupervisorChildSessions
+	PeerDialer        func(PeerTransportTicket) (PeerDeliveryTransport, error)
+	ObserveChildUsage func(string)
+}
+
+// NewLinkAgentMessageController binds the worker's identity, roster cache, and child registry.
+func NewLinkAgentMessageController(link *SupervisorLink, activeSessionID, workerToken string, ownSummary *map[string]any, summaryMu *sync.Mutex, children *SupervisorChildSessions) *LinkAgentMessageController {
+	return &LinkAgentMessageController{Link: link, ActiveSessionID: activeSessionID, WorkerToken: workerToken, Summary: ownSummary, OwnSummary: summaryMu, Children: children}
 }
 
 func (c *LinkAgentMessageController) summary() map[string]any {
@@ -289,6 +295,9 @@ func (c *LinkAgentMessageController) Family() ([]core.AgentFamilyMember, error) 
 func (c *LinkAgentMessageController) SendAgentMessage(input core.AgentMessageSendInput) (core.AgentMessageReceipt, error) {
 	if input.Target == c.ActiveSessionID {
 		return core.AgentMessageReceipt{}, fmt.Errorf("Agent messaging cannot target the sending session")
+	}
+	if c.ObserveChildUsage != nil {
+		c.ObserveChildUsage(input.Target)
 	}
 	if receipt, err := c.deliverDirect(input); err == nil && receipt != nil {
 		return *receipt, nil
