@@ -3,11 +3,9 @@ package daemon
 import (
 	"crypto/rand"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 )
 
@@ -35,8 +33,12 @@ func (n SessionNavigation) PrepareNewSession(parentSession *string) (*PreparedRe
 	if _, err := rand.Read(idBytes); err != nil {
 		return nil, fmt.Errorf("create session id: %w", err)
 	}
-	id := hex.EncodeToString(idBytes)
-	h := SessionHeader{ID: id, Timestamp: time.Now().UTC().Format(time.RFC3339Nano), CWD: n.CurrentCWD, ParentSession: parentSession, RLMDepth: &n.RLMDepth}
+	idBytes[6] = (idBytes[6] & 0x0f) | 0x40
+	idBytes[8] = (idBytes[8] & 0x3f) | 0x80
+	encoded := hex.EncodeToString(idBytes)
+	id := encoded[:8] + "-" + encoded[8:12] + "-" + encoded[12:16] + "-" + encoded[16:20] + "-" + encoded[20:]
+	version := uint32(3)
+	h := SessionHeader{Version: &version, ID: id, Timestamp: time.Now().UTC().Format(time.RFC3339Nano), CWD: n.CurrentCWD, ParentSession: parentSession, RLMDepth: &n.RLMDepth}
 	header, err := SessionHeaderLine(h)
 	if err != nil {
 		return nil, err
