@@ -73,3 +73,75 @@ func isAbortedWireRow(event json.RawMessage) bool {
 	_ = json.Unmarshal(value["stopReason"], &stop)
 	return stop == "aborted"
 }
+
+// engineEventProjection is the wire-independent subset needed for abort gating and frame shaping.
+type engineEventProjection struct {
+	Kind     string
+	Message  json.RawMessage
+	Messages []json.RawMessage
+	Aborted  bool
+	Fields   map[string]json.RawMessage
+}
+
+func isAbortedProjectedRow(event engineEventProjection) bool {
+	switch event.Kind {
+	case "assistant_message", "assistant_update", "turn_end":
+		return isAbortedWireRow(event.Message)
+	case "agent_end":
+		for _, message := range event.Messages {
+			if isAbortedWireRow(message) {
+				return true
+			}
+		}
+		return false
+	case "auto_retry_end":
+		return event.Aborted
+	default:
+		return false
+	}
+}
+
+func isAbortSettleProjection(event engineEventProjection) bool {
+	switch event.Kind {
+	case "model_change", "tool_execution_end", "tool_result_message", "turn_end", "agent_end", "done", "done_aborted":
+		return true
+	default:
+		return false
+	}
+}
+
+// eventFrames projects engine event rows to their client-visible frame sequence.
+func eventFrames(event engineEventProjection) []json.RawMessage {
+	frame := func(kind string, fields map[string]json.RawMessage) json.RawMessage {
+		value := make(map[string]json.RawMessage, len(fields)+1)
+		for key, raw := range fields {
+			value[key] = raw
+		}
+		typeRaw, _ := json.Marshal(kind)
+		value["type"] = typeRaw
+		encoded, _ := json.Marshal(value)
+		return encoded
+	}
+	messageFields := map[string]json.RawMessage{"message": event.Message}
+	switch event.Kind {
+	case "user_message", "tool_result_message", "custom_message":
+		return []json.RawMessage{frame("message_start", messageFields), frame("message_end", messageFields)}
+	case "assistant_message":
+		return []json.RawMessage{frame("message_end", messageFields)}
+	case "agent_start", "turn_start":
+		return []json.RawMessage{frame(event.Kind, nil)}
+	case "agent_end":
+		fields := map[string]json.RawMessage{}
+		if event.Messages != nil {
+			fields["messages"], _ = json.Marshal(event.Messages)
+		}
+		if event.Aborted {
+			fields["aborted"] = json.RawMessage("true")
+		}
+		return []json.RawMessage{frame("agent_end", fields)}
+	case "turn_end":
+		return []json.RawMessage{frame("turn_end", event.Fields)}
+	default:
+		return nil
+	}
+}
