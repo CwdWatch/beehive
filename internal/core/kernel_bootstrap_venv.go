@@ -22,6 +22,7 @@ type UvCommand struct {
 
 func runBootstrapCommand(command UvCommand, args []string) error {
 	cmd := exec.Command(command.Executable, append([]string{"--no-config"}, args...)...)
+	hideKernelProcess(cmd)
 	cmd.Stdin = nil
 	env := InheritedPythonEnv()
 	SanitizeUVPath(env, command.Project)
