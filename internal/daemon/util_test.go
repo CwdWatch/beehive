@@ -6,7 +6,7 @@ func TestISOTimeRoundTripAndRejectsInvalidDates(t *testing.T) {
 	for _, tc := range []struct {
 		ms   uint64
 		want string
-	}{{0, "1970-01-01T00:00:00.000Z"}, {1709251199999, "2024-02-29T23:59:59.999Z"}, {1789555200000, "2026-09-16T00:00:00.000Z"}} {
+	}{{0, "1970-01-01T00:00:00.000Z"}, {1709251199999, "2024-02-29T23:59:59.999Z"}, {1789516800000, "2026-09-16T00:00:00.000Z"}} {
 		if got := ISOFromUnixMS(tc.ms); got != tc.want {
 			t.Fatalf("ISOFromUnixMS(%d)=%q, want %q", tc.ms, got, tc.want)
 		}
