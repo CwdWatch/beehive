@@ -179,3 +179,25 @@ func AddAutonomousUsage(s *AutonomousRuntimeState, input, output uint64) {
 		s.TokensUsed += input + output
 	}
 }
+
+type AutonomousGateResult string
+
+const (
+	AutonomousGatePassed         AutonomousGateResult = "passed"
+	AutonomousGateFailed         AutonomousGateResult = "failed"
+	AutonomousGateRetryExhausted AutonomousGateResult = "retry_exhausted"
+)
+
+type AutonomousDecisionReason string
+
+const (
+	AutonomousMissingTerminalEvidence AutonomousDecisionReason = "missing_terminal_evidence"
+	AutonomousDecisionGateFailed      AutonomousDecisionReason = "gate_failed"
+	AutonomousNotNeeded               AutonomousDecisionReason = "not_needed"
+	AutonomousDecisionLimitReached    AutonomousDecisionReason = "limit_reached"
+)
+
+type AutonomousDecision struct {
+	ShouldContinue bool
+	Reason         AutonomousDecisionReason
+}

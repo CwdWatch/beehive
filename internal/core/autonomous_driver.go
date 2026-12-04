@@ -16,13 +16,6 @@ type AutonomousFollowUp struct {
 	Reason string
 	Status *AgentAutonomousStatus
 }
-type AutonomousStopReason string
-
-const (
-	AutonomousGatePassed         AutonomousStopReason = "gate_passed"
-	AutonomousGateRetryExhausted AutonomousStopReason = "gate_retry_exhausted"
-)
-
 type AutonomousDriver interface {
 	AccountMessage(state *AutonomousRuntimeState, inputTokens, outputTokens uint64, errored bool)
 	AfterTurn(ctx context.Context, state *AutonomousRuntimeState, stopReason string) AutonomousFollowUp
@@ -60,7 +53,7 @@ func (d ShellAutonomousDriver) AfterTurn(ctx context.Context, s *AutonomousRunti
 			return AutonomousFollowUp{Kind: AutonomousStop, Reason: string(AutonomousGatePassed), Status: statusFromRuntime(s)}
 		}
 	}
-	if limit := AutonomousLimitReached(s, nowMillis()); limit != "" {
+	if limit := autonomousLimitReached(s, nowMillis()); limit != "" {
 		return AutonomousFollowUp{Kind: AutonomousStop, Reason: string(limit), Status: statusFromRuntime(s)}
 	}
 	s.ContinuationsUsed++
@@ -69,7 +62,7 @@ func (d ShellAutonomousDriver) AfterTurn(ctx context.Context, s *AutonomousRunti
 func statusFromRuntime(s *AutonomousRuntimeState) *AgentAutonomousStatus {
 	return &AgentAutonomousStatus{Enabled: s.Enabled, ContinuationsUsed: s.ContinuationsUsed, TurnsUsed: s.TurnsUsed, TokensUsed: s.TokensUsed, StartedAt: s.StartedAt, Limits: s.Limits, Gates: s.Gates, GateAttempts: s.GateAttempts, LastGateFailure: s.LastGateFailure, SubagentKeepAliveMS: &s.SubagentKeepAliveMS}
 }
-func AutonomousLimitReached(s *AutonomousRuntimeState, now uint64) AutonomousLimitReason {
+func autonomousLimitReached(s *AutonomousRuntimeState, now uint64) AutonomousLimitReason {
 	if s.ContinuationsUsed >= s.Limits.MaxContinuations {
 		return AutonomousMaxContinuations
 	}

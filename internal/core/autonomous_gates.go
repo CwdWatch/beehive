@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"os/exec"
 	"strings"
 	"time"
@@ -81,4 +82,95 @@ func runGit(ctx context.Context, cwd string, args ...string) *string {
 	}
 	s := strings.TrimSpace(string(b))
 	return &s
+}
+
+func ShouldAutonomouslyContinue(ctx context.Context, state *AutonomousRuntimeState, stopReason string, runner ShellGateRunner) AutonomousDecision {
+	if !state.Enabled || stopReason == "error" || stopReason == "aborted" {
+		return AutonomousDecision{false, AutonomousNotNeeded}
+	}
+	gateResult := refreshAutonomousQualityGates(ctx, state, runner)
+	if gateResult != nil && *gateResult == AutonomousGatePassed {
+		return AutonomousDecision{false, AutonomousNotNeeded}
+	}
+	limit := autonomousLimitReached(state, nowMillis()) != ""
+	if gateResult != nil && *gateResult == AutonomousGateRetryExhausted {
+		return AutonomousDecision{false, AutonomousDecisionLimitReached}
+	}
+	if limit {
+		return AutonomousDecision{false, AutonomousDecisionLimitReached}
+	}
+	if gateResult != nil && *gateResult == AutonomousGateFailed {
+		return AutonomousDecision{true, AutonomousDecisionGateFailed}
+	}
+	return AutonomousDecision{true, AutonomousMissingTerminalEvidence}
+}
+func refreshAutonomousQualityGates(ctx context.Context, state *AutonomousRuntimeState, runner ShellGateRunner) *AutonomousGateResult {
+	if !state.Enabled || len(state.Gates.Commands) == 0 {
+		return nil
+	}
+	for _, command := range state.Gates.Commands {
+		current := runner.CaptureSnapshot(ctx)
+		same := state.LastGateFailure != nil && state.LastGateFailure.Command == command && state.LastGateFailureSnapshot != nil && snapshotsEqual(current, state.LastGateFailureSnapshot)
+		if same {
+			attempt := state.GateAttempts[command] + 1
+			state.GateAttempts[command] = attempt
+			failure := *state.LastGateFailure
+			failure.Attempt = attempt
+			failure.ExitText = "not rerun: workspace unchanged since previous failed gate"
+			failure.Output = "The autonomous gate was not rerun because the workspace has not changed since this failure. Edit source files, tests, or a blocker artifact before attempting to finish again."
+			state.LastGateFailure = &failure
+			return gateAttemptResult(attempt, state.Gates.MaxRetries)
+		}
+		result := runner.RunGate(ctx, command, state.Gates.TimeoutMS)
+		if result.Status != nil && *result.Status == 0 && result.Error == "" && !result.TimedOut {
+			state.GateAttempts[command] = 0
+			if state.LastGateFailure != nil && state.LastGateFailure.Command == command {
+				state.LastGateFailure = nil
+				state.LastGateFailureSnapshot = nil
+			}
+			continue
+		}
+		attempt := state.GateAttempts[command] + 1
+		state.GateAttempts[command] = attempt
+		output := strings.TrimSpace(strings.TrimSpace(result.Stdout) + "\n" + strings.TrimSpace(result.Stderr))
+		state.LastGateFailure = &AgentAutonomousGateFailure{Command: command, Attempt: attempt, ExitText: formatGateExit(result), Output: truncateGateOutput(output, result.OutputTruncated)}
+		state.LastGateFailureSnapshot = runner.CaptureSnapshot(ctx)
+		return gateAttemptResult(attempt, state.Gates.MaxRetries)
+	}
+	state.LastGateFailure = nil
+	state.LastGateFailureSnapshot = nil
+	passed := AutonomousGatePassed
+	return &passed
+}
+func snapshotsEqual(a, b *GitWorktreeSnapshot) bool {
+	return a != nil && b != nil && a.Status == b.Status && a.Diff == b.Diff && a.UntrackedHash == b.UntrackedHash
+}
+func gateAttemptResult(attempt, maxRetries uint64) *AutonomousGateResult {
+	r := AutonomousGateFailed
+	if attempt > maxRetries {
+		r = AutonomousGateRetryExhausted
+	}
+	return &r
+}
+func formatGateExit(r ChildProcessResult) string {
+	if r.TimedOut {
+		return "timed out"
+	}
+	if r.Error != "" {
+		return r.Error
+	}
+	if r.Status != nil {
+		return fmt.Sprintf("exited with code %d", *r.Status)
+	}
+	return "killed by signal"
+}
+func truncateGateOutput(s string, truncated bool) string {
+	if len([]rune(s)) <= maxGateOutputChars && !truncated {
+		return s
+	}
+	rs := []rune(s)
+	if len(rs) > maxGateOutputChars {
+		rs = rs[:maxGateOutputChars]
+	}
+	return string(rs) + "\n... [truncated]"
 }
