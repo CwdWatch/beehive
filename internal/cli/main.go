@@ -153,9 +153,7 @@ func Main(args []string) int {
 	fmt.Fprintln(os.Stderr, "print mode requires the agent runtime, which is unavailable in this CLI build")
 	return 1
 }
-func usage() {
-	fmt.Println("Usage: beehive [flags] [command]\nCommands: web, shutdown, config, models, sessions, mcp")
-}
+func usage() { fmt.Print(FormatTopLevelHelp()) }
 func runWeb(args []string) int {
 	fs := flag.NewFlagSet("web", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)

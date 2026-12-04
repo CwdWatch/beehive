@@ -84,12 +84,34 @@ func GetChildCommandSpecs(path []string) []CommandSpec {
 }
 func FormatTopLevelHelp() string {
 	var b strings.Builder
-	fmt.Fprintln(&b, "beehive - AI coding assistant\n\nUsage: beehive [options] [message...]\n\nCommands:")
-	for _, s := range CommandSpecs {
-		if len(s.Path) == 1 {
-			fmt.Fprintf(&b, "  %-12s %s\n", s.Path[0], s.Summary)
+	fmt.Fprintln(&b, "beehive - AI coding assistant with a Python REPL tool\n\nUsage:\n  beehive [options] [@files...] [message...]\n  beehive <command> [args...]\n\nOptions:")
+	groups := [][][2]string{
+		{{"-p, --print", "Print a response and exit"}, {"--mode <text|json|rpc|acp|daemon>", "Select the output mode"}, {"--cwd <dir>", "Use a specific working directory"}, {"--offline", "Disable startup network operations"}, {"--verbose", "Force verbose startup"}, {"--daemon-socket <path>", "Use a specific daemon socket"}},
+		{{"--provider <name>", "Select a model provider"}, {"--model <id>", "Select a model"}, {"--api-key <key>", "Use an API key"}, {"--models <patterns>", "Set comma-separated models"}, {"--thinking <level>", "Set reasoning level"}},
+		{{"-c, --continue", "Continue the previous session"}, {"-r, --resume [path|id]", "Resume a saved session"}, {"--fork <path|id>", "Fork a saved session"}, {"--session-dir <dir>", "Use a custom session directory"}, {"--no-session", "Do not save the session"}, {"--goal <objective>", "Seed a persistent goal"}},
+		{{"--skill <path>", "Load a skill"}, {"-ns, --no-skills", "Disable skill discovery"}, {"--prompt-template <path>", "Load a prompt template"}, {"-np, --no-prompt-templates", "Disable prompt template discovery"}, {"-nc, --no-context-files", "Disable context-file discovery"}},
+		{{"--system-prompt <text>", "Replace the system prompt"}, {"--append-system-prompt <text>", "Append to the system prompt"}, {"--", "Treat remaining arguments as messages"}},
+		{{"-v, --version", "Show version and exit"}, {"-h, --help", "Show this help"}},
+	}
+	for _, g := range groups {
+		width := 0
+		for _, v := range g {
+			if len(v[0]) > width {
+				width = len(v[0])
+			}
+		}
+		for _, v := range g {
+			fmt.Fprintf(&b, "  %-*s  %s\n", width, v[0], v[1])
+		}
+		fmt.Fprintln(&b)
+	}
+	fmt.Fprintln(&b, "Commands:")
+	for _, sp := range CommandSpecs {
+		if len(sp.Path) == 1 {
+			fmt.Fprintf(&b, "  %-12s %s\n", sp.Path[0], sp.Summary)
 		}
 	}
+	fmt.Fprintln(&b, "\nRun \"beehive help <command>\" for command details.")
 	return b.String()
 }
 func FormatCommandHelp(path []string) string {
