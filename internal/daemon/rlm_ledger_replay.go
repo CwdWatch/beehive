@@ -72,7 +72,7 @@ func ParseLedgerLine(line string, index int) (*LedgerRecord, error) {
 	if op == "rename" && rec.Name == "" {
 		return nil, fmt.Errorf("malformed RLM ledger line %d: invalid rename record", index+1)
 	}
-	if op == "delete" && rec.Reason != "deleted" && rec.Reason != "cancelled" && rec.Reason != "completed" {
+	if op == "delete" && rec.Reason != "user" && rec.Reason != "parent-teardown" && rec.Reason != "revoked" && rec.Reason != "gc" {
 		return nil, fmt.Errorf("malformed RLM ledger line %d: invalid delete record", index+1)
 	}
 	return rec, nil
