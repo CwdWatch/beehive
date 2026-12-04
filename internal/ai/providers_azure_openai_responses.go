@@ -75,7 +75,7 @@ func ResolveAzureResponsesURL(modelBaseURL, baseURL, resourceName, apiVersion st
 	if err != nil {
 		return "", err
 	}
-	return strings.TrimRight(normalized, "/") + "/responses?api-version=" + url.QueryEscape(apiVersion), nil
+	return strings.TrimRight(normalized, "/") + "/responses?api-version=" + apiVersion, nil
 }
 
 func BuildAzureResponsesParams(deployment string, input []any, options map[string]any) map[string]any {
