@@ -6,8 +6,6 @@ import (
 	"strings"
 )
 
-const ModelUsageCustomType = "model_usage"
-
 type ScanUsage struct {
 	Input       uint64          `json:"input"`
 	Output      uint64          `json:"output"`
