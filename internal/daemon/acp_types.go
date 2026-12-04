@@ -217,6 +217,15 @@ func AcpAgentMessageChunk(id string, content AcpTextBlock) AcpSessionUpdate {
 func AcpAgentThoughtChunk(id string, content AcpTextBlock) AcpSessionUpdate {
 	return AcpUpdate("agent_thought_chunk", map[string]any{"messageId": id, "content": content})
 }
+func AcpToolCall(id, title string, kind AcpToolKind, status AcpToolStatus, input any) AcpSessionUpdate {
+	return AcpUpdate("tool_call", map[string]any{"toolCallId": id, "title": title, "kind": kind, "status": status, "rawInput": input})
+}
+func AcpSessionInfoUpdate(meta any) AcpSessionUpdate {
+	return AcpUpdate("session_info_update", map[string]any{"_meta": meta})
+}
+func AcpConfigOptionUpdate(options []SessionConfigOption) AcpSessionUpdate {
+	return AcpUpdate("config_option_update", map[string]any{"configOptions": options})
+}
 func AcpToolCallUpdate(id string, status *AcpToolStatus, content []AcpToolCallContent, meta any) AcpSessionUpdate {
 	f := map[string]any{"toolCallId": id}
 	if status != nil {
