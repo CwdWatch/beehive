@@ -13,15 +13,6 @@ import (
 
 const NetworkTimeoutMS int64 = 10000
 
-// SourceScope selects temporary, project, or user package storage.
-type SourceScope string
-
-const (
-	TemporaryScope SourceScope = "temporary"
-	ProjectScope   SourceScope = "project"
-	UserScope      SourceScope = "user"
-)
-
 // NpmSource describes an npm dependency.
 type NpmSource struct {
 	Spec, Name string
@@ -95,9 +86,9 @@ func InstalledNpmVersion(path string) *string {
 func ProjectNpmRoot(cwd string) string { return filepath.Join(cwd, ".beehive", "npm") }
 func NpmInstallRoot(scope SourceScope, cwd, globalRoot string) string {
 	switch scope {
-	case TemporaryScope:
+	case ScopeTemporary:
 		return temporaryPackageDir("npm", "")
-	case ProjectScope:
+	case ScopeProject:
 		return ProjectNpmRoot(cwd)
 	default:
 		p := filepath.Dir(globalRoot)
@@ -109,9 +100,9 @@ func NpmInstallRoot(scope SourceScope, cwd, globalRoot string) string {
 }
 func NpmInstallPath(source NpmSource, scope SourceScope, cwd, globalRoot string) string {
 	switch scope {
-	case TemporaryScope:
+	case ScopeTemporary:
 		return filepath.Join(temporaryPackageDir("npm", ""), "node_modules", source.Name)
-	case ProjectScope:
+	case ScopeProject:
 		return filepath.Join(ProjectNpmRoot(cwd), "node_modules", source.Name)
 	default:
 		return filepath.Join(globalRoot, source.Name)

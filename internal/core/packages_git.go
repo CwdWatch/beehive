@@ -9,9 +9,9 @@ import (
 
 func GitInstallPath(source GitSource, scope SourceScope, cwd, agentDir string) string {
 	switch scope {
-	case TemporaryScope:
+	case ScopeTemporary:
 		return temporaryPackageDir("git-"+source.Host, source.Path)
-	case ProjectScope:
+	case ScopeProject:
 		return filepath.Join(cwd, ConfigDirName, "git", source.Host, source.Path)
 	default:
 		return filepath.Join(agentDir, "git", source.Host, source.Path)
@@ -20,9 +20,9 @@ func GitInstallPath(source GitSource, scope SourceScope, cwd, agentDir string) s
 func GitInstallRoot(scope SourceScope, cwd, agentDir string) *string {
 	var p string
 	switch scope {
-	case TemporaryScope:
+	case ScopeTemporary:
 		return nil
-	case ProjectScope:
+	case ScopeProject:
 		p = filepath.Join(cwd, ConfigDirName, "git")
 	default:
 		p = filepath.Join(agentDir, "git")
