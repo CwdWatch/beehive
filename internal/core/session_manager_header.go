@@ -8,21 +8,21 @@ import (
 	"strconv"
 )
 
-// SessionHeader contains session metadata stored on the first JSONL line.
-type SessionHeader struct {
+// SessionHeaderMetadata contains session metadata stored on the first JSONL line.
+type SessionHeaderMetadata struct {
 	ID       string  `json:"id,omitempty"`
 	CWD      string  `json:"cwd,omitempty"`
 	RLMDepth *uint64 `json:"rlmDepth,omitempty"`
 }
 
-// ReadSessionHeader reads a session header, returning false for invalid or absent files.
-func ReadSessionHeader(path string) (SessionHeader, bool) {
+// ReadSessionHeaderMetadata reads a session header, returning false for invalid or absent files.
+func ReadSessionHeaderMetadata(path string) (SessionHeaderMetadata, bool) {
 	f, e := os.Open(path)
 	if e != nil {
-		return SessionHeader{}, false
+		return SessionHeaderMetadata{}, false
 	}
 	defer f.Close()
-	var h SessionHeader
+	var h SessionHeaderMetadata
 	e = json.NewDecoder(bufio.NewReader(f)).Decode(&h)
 	return h, e == nil
 }
@@ -44,7 +44,7 @@ func RootRLMDepthFromEnv() (uint64, error) {
 }
 
 // ResolveSessionRLMDepth returns a valid persisted depth or the root default.
-func ResolveSessionRLMDepth(header SessionHeader) uint64 {
+func ResolveSessionRLMDepth(header SessionHeaderMetadata) uint64 {
 	if ValidRLMDepth(header.RLMDepth) {
 		return *header.RLMDepth
 	}
