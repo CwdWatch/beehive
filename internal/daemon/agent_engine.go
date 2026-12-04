@@ -64,6 +64,8 @@ type AgentSessionEngine struct {
 	sessionFile             *string
 	link                    *SupervisorLink
 	children                *SupervisorChildSessions
+	promptContextBoundaryMu sync.Mutex
+	promptContextBoundary   *PromptContextBoundary
 }
 
 type sessionBuild struct {

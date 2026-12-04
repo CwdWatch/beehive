@@ -2,7 +2,9 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -334,4 +336,118 @@ func (e *AgentSessionEngine) FactoryActivity(ctx context.Context, action string,
 		return engine.FactoryActivity(ctx, action, runID, specID, timeoutMS)
 	}
 	return nil, errors.New("Kernel is not running")
+}
+
+// ReplayPromptContext restores only messages through the stable boundary and
+// returns later accepted user row IDs for persistence de-duplication.
+func ReplayPromptContext(boundary *PromptContextBoundary, entries []types.FileEntry) ([]json.RawMessage, []string, error) {
+	if boundary == nil {
+		return nil, nil, nil
+	}
+	var prefix []json.RawMessage
+	var admitted []string
+	afterBoundary := boundary.Empty
+	found := boundary.Empty
+	for _, entry := range entries {
+		if !afterBoundary {
+			if boundary.Leaf == entry.ID {
+				afterBoundary = true
+				found = true
+				if entry.Type == "message" {
+					raw, err := sessionEntryJSON(entry)
+					if err != nil {
+						return nil, nil, err
+					}
+					prefix = append(prefix, raw)
+				}
+			}
+			if !afterBoundary && entry.Type == "message" {
+				raw, err := sessionEntryJSON(entry)
+				if err != nil {
+					return nil, nil, err
+				}
+				prefix = append(prefix, raw)
+			}
+			continue
+		}
+		if entry.ID == boundary.Leaf {
+			continue
+		}
+		if entry.Type == "message" {
+			var fields map[string]json.RawMessage
+			encoded, _ := json.Marshal(entry.Fields)
+			_ = json.Unmarshal(encoded, &fields)
+			var role string
+			_ = json.Unmarshal(fields["role"], &role)
+			if role == "user" && entry.ID != "" {
+				admitted = append(admitted, entry.ID)
+			}
+		}
+	}
+	if !found {
+		return nil, nil, fmt.Errorf("prompt context boundary %s is absent from retained transcript", boundary.Leaf)
+	}
+	return prefix, admitted, nil
+}
+
+func sessionEntryJSON(entry types.FileEntry) (json.RawMessage, error) {
+	var fields map[string]json.RawMessage
+	encoded, err := json.Marshal(entry.Fields)
+	if err != nil {
+		return nil, err
+	}
+	if err = json.Unmarshal(encoded, &fields); err != nil {
+		return nil, err
+	}
+	if entry.ID != "" {
+		id, _ := json.Marshal(entry.ID)
+		fields["id"] = id
+	}
+	if entry.Type != "" {
+		typ, _ := json.Marshal(entry.Type)
+		fields["type"] = typ
+	}
+	if entry.ParentID != nil {
+		parent, _ := json.Marshal(*entry.ParentID)
+		fields["parentId"] = parent
+	}
+	if entry.Timestamp != "" {
+		timestamp, _ := json.Marshal(entry.Timestamp)
+		fields["timestamp"] = timestamp
+	}
+	return json.Marshal(fields)
+}
+
+// CapturePromptContextBoundary snapshots the last durable leaf before admission.
+func (e *AgentSessionEngine) CapturePromptContextBoundary(leaf *string) {
+	e.promptContextBoundaryMu.Lock()
+	defer e.promptContextBoundaryMu.Unlock()
+	if leaf == nil {
+		e.promptContextBoundary = &PromptContextBoundary{Empty: true}
+		return
+	}
+	e.promptContextBoundary = &PromptContextBoundary{Leaf: *leaf}
+}
+
+// PromptContextBoundary returns a stable copy for adoption.
+func (e *AgentSessionEngine) PromptContextBoundary() *PromptContextBoundary {
+	e.promptContextBoundaryMu.Lock()
+	defer e.promptContextBoundaryMu.Unlock()
+	if e.promptContextBoundary == nil {
+		return nil
+	}
+	copy := *e.promptContextBoundary
+	return &copy
+}
+
+// FinishPromptContextAdoption clears only the boundary that was actually adopted.
+func (e *AgentSessionEngine) FinishPromptContextAdoption(adopted *PromptContextBoundary) {
+	e.promptContextBoundaryMu.Lock()
+	defer e.promptContextBoundaryMu.Unlock()
+	if adopted == nil || e.promptContextBoundary == nil {
+		return
+	}
+	if e.promptContextBoundary.Empty == adopted.Empty && e.promptContextBoundary.Leaf == adopted.Leaf {
+		e.promptContextBoundary = nil
+	}
 }
