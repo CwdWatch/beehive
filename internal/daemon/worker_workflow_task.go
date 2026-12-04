@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -24,6 +25,10 @@ func describeWorkflowResult(name string, output json.RawMessage, runErr error, c
 	} else {
 		var value any
 		_ = json.Unmarshal(output, &value)
+		var pretty bytes.Buffer
+		if json.Indent(&pretty, output, "", "  ") == nil {
+			output = pretty.Bytes()
+		}
 		formatted := strings.TrimSpace(string(output))
 		text = fmt.Sprintf("Workflow %s\n%s", name, formatted)
 		details["severity"] = "info"
