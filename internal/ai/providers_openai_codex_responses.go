@@ -1,6 +1,9 @@
 package ai
 
-import "strings"
+import (
+	"context"
+	"strings"
+)
 
 const APIOpenAICodexResponses = "openai-codex-responses"
 
@@ -82,4 +85,45 @@ func BuildCodexRequestBody(modelID, systemPrompt string, input []any, options ma
 }
 func IsCodexVisibleResponseEvent(eventType string) bool {
 	return strings.HasPrefix(eventType, "response.") || eventType == "error"
+}
+
+func IsCodexDaybreakTarget(model Model) bool {
+	base := strings.TrimRight(strings.TrimSpace(model.BaseURL), "/")
+	return model.Api == APIOpenAICodexResponses && (base == "" || base == DefaultCodexBaseURL || base == "https://chatgpt.com/backend-api/codex" || base == "https://chatgpt.com/backend-api/codex/responses")
+}
+func CodexDaybreakBlue(ctx context.Context, model Model, token string) bool {
+	if !IsCodexDaybreakTarget(model) {
+		return false
+	}
+	account, err := ExtractAccountID(token)
+	if err != nil {
+		return false
+	}
+	models, err := CodexModels(ctx, account, token)
+	if err != nil {
+		return false
+	}
+	for _, entry := range models {
+		if entry.Slug == model.ID && entry.DaybreakBlue {
+			return true
+		}
+	}
+	return false
+}
+func CodexDaybreakModelIDs(ctx context.Context, token string) []string {
+	account, err := ExtractAccountID(token)
+	if err != nil {
+		return []string{}
+	}
+	models, err := CodexModels(ctx, account, token)
+	if err != nil {
+		return []string{}
+	}
+	out := make([]string, 0)
+	for _, entry := range models {
+		if entry.DaybreakBlue {
+			out = append(out, entry.Slug)
+		}
+	}
+	return out
 }
