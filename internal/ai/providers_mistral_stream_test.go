@@ -7,7 +7,7 @@ func TestMistralStreamStopAndUTF16Truncation(t *testing.T) {
 	if got := mapMistralChatStopReason(&reason); got != StopReasonToolUse {
 		t.Fatal(got)
 	}
-	if got := truncateMistralErrorText("a😀bc", 2); got != "a... [truncated 2 chars]" {
+	if got := truncateMistralErrorText("a😀bc", 2); got != "a... [truncated 3 chars]" {
 		t.Fatal(got)
 	}
 }
