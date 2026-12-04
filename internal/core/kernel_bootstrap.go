@@ -137,37 +137,44 @@ func ensureKernelVenv(options EnsureKernelPythonOptions, skills []BootstrapPytho
 		}
 		return "", err
 	}
-	defer lock.Close()
-	if KernelReady(python, venv, identity, skills) {
-		return python, nil
-	}
-	if KernelBaseReady(python, venv, identity) {
-		uv, e := EnsureUV(project)
-		if e != nil {
-			return "", e
+	var resultPath string
+	resultErr := func() error {
+		if KernelReady(python, venv, identity, skills) {
+			resultPath = python
+			return nil
 		}
-		if e = SyncPythonSkills(uv, project, venv, python, source, identity, skills, options); e != nil {
-			return "", formatBootstrapFailure(e)
+		if KernelBaseReady(python, venv, identity) {
+			uv, e := EnsureUV(project)
+			if e != nil {
+				return e
+			}
+			if e = SyncPythonSkills(uv, &project, venv, python, source, identity, skills, options); e != nil {
+				return e
+			}
+			resultPath = python
+			return nil
 		}
-		options.Report("✓ ready")
-		return python, nil
-	}
-	hadVenv := false
-	if _, e := os.Stat(venv); e == nil {
-		hadVenv = true
-	}
-	options.Report("› setting up python kernel (one-time, ~30s)…")
-	if hadVenv {
-		options.Report("rebuilding kernel venv")
-		if e := os.RemoveAll(venv); e != nil {
-			return "", formatBootstrapFailure(fmt.Errorf("removing %s: %w", venv, e))
+		_, statErr := os.Stat(venv)
+		hadVenv := statErr == nil
+		options.Report("› setting up python kernel (one-time, ~30s)…")
+		if hadVenv {
+			options.Report("rebuilding kernel venv")
+			if e := os.RemoveAll(venv); e != nil {
+				return fmt.Errorf("removing %s: %w", venv, e)
+			}
 		}
-	}
-	if err = BootstrapVenv(venv, source, identity, skills, options, project); err != nil {
-		return "", formatBootstrapFailure(err)
-	}
+		if e := BootstrapVenv(venv, source, identity, skills, options, project); e != nil {
+			return e
+		}
+		resultPath = python
+		return nil
+	}()
+	_ = lock.Close()
 	options.Report("✓ ready")
-	return python, nil
+	if resultErr != nil {
+		return "", formatBootstrapFailure(resultErr)
+	}
+	return resultPath, nil
 }
 func unwritableKernelVenv(options EnsureKernelPythonOptions, python, venv, identity string, lockErr error) (string, error) {
 	if !KernelBaseReady(python, venv, identity) {
