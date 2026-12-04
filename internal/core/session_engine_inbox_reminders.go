@@ -79,3 +79,62 @@ func FullInboxMessageText(messages []InboxMessage) string {
 	}
 	return b.String()
 }
+
+const DefaultAgentMessageMaxPendingPerSession = 20
+
+// DeliverFullMailbox transfers the complete waiting batch only after acceptance.
+func (s *SessionInbox) DeliverFullMailbox(accept func(string) bool) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := 0
+	for _, m := range s.state.Messages {
+		if m.Class == InboxClassAgentMessage {
+			n++
+		}
+	}
+	if n < DefaultAgentMessageMaxPendingPerSession {
+		return false
+	}
+	text := fmt.Sprintf("[inbox full] Delivering all %d waiting messages directly:", len(s.state.Messages)) + FullInboxMessageText(s.state.Messages)
+	if !accept(text) {
+		return false
+	}
+	s.append(map[string]any{"kind": "drained"})
+	s.state.Messages = nil
+	return true
+}
+
+// DeliverHighMessages transfers and selectively acknowledges urgent messages.
+func (s *SessionInbox) DeliverHighMessages(accept func(string) bool) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	high := []InboxMessage{}
+	for _, m := range s.state.Messages {
+		if m.Priority() == InboxPriorityHigh {
+			high = append(high, m)
+		}
+	}
+	if len(high) == 0 {
+		return false
+	}
+	if !accept(fmt.Sprintf("[inbox high] Delivering %d high-priority messages directly:", len(high)) + FullInboxMessageText(high)) {
+		return false
+	}
+	ids := []string{}
+	for _, m := range high {
+		ids = append(ids, m.ID)
+	}
+	s.append(map[string]any{"kind": "read", "ids": ids})
+	set := map[string]bool{}
+	for _, id := range ids {
+		set[id] = true
+	}
+	keep := s.state.Messages[:0]
+	for _, m := range s.state.Messages {
+		if !set[m.ID] {
+			keep = append(keep, m)
+		}
+	}
+	s.state.Messages = keep
+	return true
+}
