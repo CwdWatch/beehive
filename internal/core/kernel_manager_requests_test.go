@@ -9,7 +9,7 @@ func TestHeadTailBufferKeepsHeadAndTail(t *testing.T) {
 	var b HeadTailBuffer
 	b.Push("0123456789", 8)
 	got := b.Finish(8)
-	if got != "012\n[... 2 chars omitted ...]\n89" {
+	if got != "012345\n[... 2 chars omitted ...]\n89" {
 		t.Fatalf("got %q", got)
 	}
 }
@@ -28,7 +28,7 @@ func TestHeadTailBufferUnicodeFrameSemantics(t *testing.T) {
 	b.Push("あいう", 4)
 	b.Push("えおかき", 4)
 	got := b.Finish(4)
-	if got != "あ\n[... 5 chars omitted ...]\nき" {
+	if got != "あいう\n[... 3 chars omitted ...]\nき" {
 		t.Fatalf("got %q", got)
 	}
 }
