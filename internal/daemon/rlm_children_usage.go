@@ -1,0 +1,55 @@
+package daemon
+
+import "sync"
+
+type RLMChildUsageReport struct {
+	ReportID string
+	ChildID  string
+	Batches  []ChildUsageBatch
+}
+type ChildUsageRecord struct {
+	ChildID        string
+	Rows           []SessionEntry
+	AttributedRows int
+	Pending        *RLMChildUsageReport
+	mu             sync.Mutex
+}
+type ChildUsageSink interface {
+	Record(RLMChildUsageReport) bool
+}
+
+// EmitChildUsage persists one immutable usage interval before advancing its cursor.
+func EmitChildUsage(record *ChildUsageRecord, reportID string, sink ChildUsageSink) bool {
+	if sink == nil {
+		return true
+	}
+	record.mu.Lock()
+	defer record.mu.Unlock()
+	report := record.Pending
+	if report == nil {
+		batches, next := ChildUsageBatches(record.Rows, record.AttributedRows)
+		if len(batches) == 0 {
+			record.AttributedRows = next
+			return true
+		}
+		report = &RLMChildUsageReport{ReportID: reportID, ChildID: record.ChildID, Batches: batches}
+		record.Pending = report
+	}
+	if !sink.Record(*report) {
+		return false
+	}
+	record.AttributedRows = len(record.Rows)
+	record.Pending = nil
+	return true
+}
+
+// ReplayRetiredUsage retries pending intervals without advancing failed cursors.
+func ReplayRetiredUsage(records []*ChildUsageRecord, sink ChildUsageSink) int {
+	persisted := 0
+	for _, record := range records {
+		if EmitChildUsage(record, "replay", sink) {
+			persisted++
+		}
+	}
+	return persisted
+}
