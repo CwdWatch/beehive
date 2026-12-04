@@ -4,7 +4,6 @@ package web
 import (
 	"net"
 	"net/http"
-	"strings"
 	"sync"
 )
 
@@ -48,49 +47,6 @@ func Router(options WebOptions, host WebHost) http.Handler {
 	mux.HandleFunc("/ws", s.bridge)
 	mux.HandleFunc("/", s.serveAssets)
 	return s.auth(mux)
-}
-
-func (s *appState) auth(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		host := strings.ToLower(r.Host)
-		allowed := false
-		for _, h := range s.options.AllowedHosts {
-			if host == strings.ToLower(h) {
-				allowed = true
-				break
-			}
-		}
-		if len(s.options.AllowedHosts) == 0 || !allowed {
-			http.Error(w, "unexpected Host header", http.StatusForbidden)
-			return
-		}
-		if origin := r.Header.Get("Origin"); origin != "" {
-			originHost := strings.TrimPrefix(strings.TrimPrefix(origin, "http://"), "https://")
-			if originHost != r.Host {
-				http.Error(w, "cross-origin request refused", http.StatusForbidden)
-				return
-			}
-		}
-		if s.options.Token != "" {
-			if r.URL.Path == "/" && r.URL.Query().Get("token") == s.options.Token {
-				http.SetCookie(w, &http.Cookie{Name: "bh_web_token", Value: s.options.Token, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode})
-				http.Redirect(w, r, "/", http.StatusFound)
-				return
-			}
-			valid := false
-			if c, err := r.Cookie("bh_web_token"); err == nil && constantTimeEqual(c.Value, s.options.Token) {
-				valid = true
-			}
-			if strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") && constantTimeEqual(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "), s.options.Token) {
-				valid = true
-			}
-			if !valid {
-				http.Error(w, "Unauthorized. Open the URL printed by `beehive web` (it carries the access token).", http.StatusUnauthorized)
-				return
-			}
-		}
-		next.ServeHTTP(w, r)
-	})
 }
 
 // Serve starts the web server on the supplied listener.
