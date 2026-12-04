@@ -62,12 +62,12 @@ func (g *ShutdownGates) BeginShutdown(ctx context.Context, controller ShutdownCo
 
 // BeginSignalDrain starts the graceful first-signal drain. Later signals and an already
 // committed shutdown return false so the signal owner can force-exit.
-func (g *ShutdownGates) BeginSignalDrain(ctx context.Context, controller ShutdownController, start func(func())) bool {
+func (g *ShutdownGates) BeginSignalDrain(controller ShutdownController) bool {
 	if g.acceptExit.Load() || !g.shutting.CompareAndSwap(false, true) {
 		return false
 	}
 	controller.LogShutdown("received shutdown signal; entering graceful drain: new client commands refused, running turns settle through routed shutdown")
 	controller.BroadcastShutdown(DaemonClosingShutdownEvent())
-	start(func() { g.EnsureShutdownStarted(ctx, controller) })
+	go g.EnsureShutdownStarted(context.Background(), controller)
 	return true
 }

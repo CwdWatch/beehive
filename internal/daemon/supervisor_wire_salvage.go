@@ -40,6 +40,7 @@ type SnapshotPurpose string
 // StreamedAttachResponse carries an attach response and the event lines emitted
 // while its snapshot is streamed to the client.
 type StreamedAttachResponse struct {
+	Type    string          `json:"type"`
 	ID      *string         `json:"id,omitempty"`
 	Command string          `json:"command"`
 	Data    json.RawMessage `json:"data,omitempty"`
@@ -50,6 +51,9 @@ type StreamedAttachResponse struct {
 // StreamedAttachLines renders the response followed by streamed event records. If
 // identifying the snapshot fails, it returns a single failure response instead.
 func StreamedAttachLines(response StreamedAttachResponse, activeSessionID string, purpose SnapshotPurpose, stream func(json.RawMessage, string, SnapshotPurpose) (json.RawMessage, []json.RawMessage, error)) ([][]byte, bool) {
+	if response.Type == "" {
+		response.Type = "response"
+	}
 	if len(response.Data) == 0 {
 		line, _ := json.Marshal(response)
 		return [][]byte{line}, false

@@ -3,6 +3,7 @@ package daemon
 import (
 	"os"
 	"strconv"
+	"strings"
 )
 
 const (
@@ -15,7 +16,7 @@ const (
 
 // WorkerConnectTimeout returns a positive millisecond override, or the default.
 func WorkerConnectTimeout() uint64 {
-	raw, err := strconv.ParseUint(os.Getenv(WorkerConnectTimeoutEnv), 10, 64)
+	raw, err := strconv.ParseUint(strings.TrimSpace(os.Getenv(WorkerConnectTimeoutEnv)), 10, 64)
 	if err != nil || raw == 0 {
 		return DefaultWorkerConnectTimeoutMS
 	}

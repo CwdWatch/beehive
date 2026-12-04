@@ -75,6 +75,11 @@ func ApplyIdentityPending(state RootIdentityState) {
 // RetryIdentityReconciliation retries a quarantined resident with capped backoff.
 // The pull callback returns true only when the accepted root roster row lands.
 func RetryIdentityReconciliation(ctx context.Context, quarantined func() bool, registered func() bool, pull func() bool) {
+	RetryIdentityReconciliationUntil(ctx, func() bool { return false }, quarantined, registered, pull)
+}
+
+// RetryIdentityReconciliationUntil additionally stops when supervisor shutdown begins.
+func RetryIdentityReconciliationUntil(ctx context.Context, shuttingDown, quarantined func() bool, registered func() bool, pull func() bool) {
 	delay := ReconciliationBackoff
 	for {
 		timer := time.NewTimer(delay)
@@ -90,7 +95,7 @@ func RetryIdentityReconciliation(ctx context.Context, quarantined func() bool, r
 				delay = ReconciliationBackoffMax
 			}
 		}
-		if !quarantined() || !registered() {
+		if shuttingDown() || !quarantined() || !registered() {
 			return
 		}
 		if pull() {
