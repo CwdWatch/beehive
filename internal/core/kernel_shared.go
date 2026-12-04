@@ -106,60 +106,71 @@ type HostRequestPayload struct {
 	Data json.RawMessage `json:"data"`
 }
 type HostRequestHandler func(HostRequestPayload) (json.RawMessage, error)
-type HostRequestHandlers struct {
-	mu       *sync.RWMutex
+type hostHandlerState struct {
+	mu       sync.RWMutex
 	handlers map[string]HostRequestHandler
 }
+type HostRequestHandlers struct{ state *hostHandlerState }
 
-func (h *HostRequestHandlers) Register(requestType string, handler HostRequestHandler) {
-	if h.mu == nil {
-		h.mu = &sync.RWMutex{}
+var hostHandlerInitMu sync.Mutex
+
+func (h *HostRequestHandlers) ensureState() *hostHandlerState {
+	if h.state != nil {
+		return h.state
 	}
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if h.handlers == nil {
-		h.handlers = map[string]HostRequestHandler{}
+	hostHandlerInitMu.Lock()
+	defer hostHandlerInitMu.Unlock()
+	if h.state == nil {
+		h.state = &hostHandlerState{handlers: map[string]HostRequestHandler{}}
 	}
-	h.handlers[requestType] = handler
+	return h.state
+}
+func (h HostRequestHandlers) Clone() HostRequestHandlers { return h }
+func (h *HostRequestHandlers) Register(name string, handler HostRequestHandler) {
+	old := h.ensureState()
+	old.mu.RLock()
+	next := make(map[string]HostRequestHandler, len(old.handlers)+1)
+	for k, v := range old.handlers {
+		next[k] = v
+	}
+	old.mu.RUnlock()
+	next[name] = handler
+	h.state = &hostHandlerState{handlers: next}
 }
 func (h *HostRequestHandlers) Merge(other HostRequestHandlers) {
-	if h.mu == nil {
-		h.mu = &sync.RWMutex{}
+	current := h.ensureState()
+	current.mu.RLock()
+	next := make(map[string]HostRequestHandler, len(current.handlers))
+	for k, v := range current.handlers {
+		next[k] = v
 	}
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if h.handlers == nil {
-		h.handlers = map[string]HostRequestHandler{}
-	}
-	if other.mu == nil {
-		for k, v := range other.handlers {
-			h.handlers[k] = v
+	current.mu.RUnlock()
+	if other.state != nil {
+		other.state.mu.RLock()
+		for k, v := range other.state.handlers {
+			next[k] = v
 		}
-		return
+		other.state.mu.RUnlock()
 	}
-	other.mu.RLock()
-	defer other.mu.RUnlock()
-	for k, v := range other.handlers {
-		h.handlers[k] = v
-	}
+	h.state = &hostHandlerState{handlers: next}
 }
-func (h *HostRequestHandlers) Get(name string) (HostRequestHandler, bool) {
-	if h.mu == nil {
-		return h.handlers[name], h.handlers[name] != nil
+func (h HostRequestHandlers) Get(name string) (HostRequestHandler, bool) {
+	if h.state == nil {
+		return nil, false
 	}
-	h.mu.RLock()
-	defer h.mu.RUnlock()
-	v, ok := h.handlers[name]
+	h.state.mu.RLock()
+	defer h.state.mu.RUnlock()
+	v, ok := h.state.handlers[name]
 	return v, ok
 }
-func (h *HostRequestHandlers) IsEmpty() bool { return h.Len() == 0 }
-func (h *HostRequestHandlers) Len() int {
-	if h.mu == nil {
-		return len(h.handlers)
+func (h HostRequestHandlers) IsEmpty() bool { return h.Len() == 0 }
+func (h HostRequestHandlers) Len() int {
+	if h.state == nil {
+		return 0
 	}
-	h.mu.RLock()
-	defer h.mu.RUnlock()
-	return len(h.handlers)
+	h.state.mu.RLock()
+	defer h.state.mu.RUnlock()
+	return len(h.state.handlers)
 }
 
 type KernelSnapshotConfig struct {
