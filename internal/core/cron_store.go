@@ -124,3 +124,40 @@ type DispatchResultOptions struct {
 	Outcome string
 	Error   *string
 }
+
+func NewSessionArtifactCronJobStore() *AgentCronJobStore {
+	return &AgentCronJobStore{sessionArtifactMode: true, artifactFiles: map[string]string{}}
+}
+func (s *AgentCronJobStore) RegisterSessionArtifact(sessionID, dir string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.sessionArtifactMode {
+		return false
+	}
+	p := filepath.Join(dir, SessionScheduledJobsFilename)
+	if s.artifactFiles[sessionID] == p {
+		return false
+	}
+	s.artifactFiles[sessionID] = p
+	return true
+}
+func ReadScheduledJobsArtifact(path string) []AgentCronJob {
+	b, e := os.ReadFile(path)
+	if e != nil {
+		return nil
+	}
+	var st CronJobsState
+	if json.Unmarshal(b, &st) != nil {
+		return nil
+	}
+	return st.Jobs
+}
+func (s *AgentCronJobStore) SessionArtifacts() map[string]string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := map[string]string{}
+	for k, v := range s.artifactFiles {
+		out[k] = v
+	}
+	return out
+}
