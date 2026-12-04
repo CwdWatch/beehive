@@ -25,8 +25,10 @@ func (b *ToolDefinitionBridge) Label() string { return b.Definition.Label }
 
 // PrepareArguments preserves the Rust adapter's optional argument transform contract.
 func (b *ToolDefinitionBridge) PrepareArguments(args any) (any, bool) {
-	// ToolDefinition's executable prepare callback is supplied by the owning tool factory.
-	return args, false
+	if b.Definition.PrepareArguments == nil {
+		return nil, false
+	}
+	return b.Definition.PrepareArguments(args), true
 }
 func (b *ToolDefinitionBridge) AcceptsAlias(name string) bool {
 	return b.Definition.Name == types.PythonToolName && types.IsPythonToolName(name)
@@ -52,12 +54,35 @@ func convertBridgeContent(blocks []ToolContentBlock) []agent.ToolResultContent {
 	return out
 }
 func (b *ToolDefinitionBridge) Execute(ctx context.Context, id string, params any, signal agent.AbortSignal, update agent.AgentToolUpdateCallback) (agent.AgentToolResult, error) {
-	if err := agent.ThrowIfAborted(signal); err != nil {
+	abort := NewAbortSignal()
+	go func() {
+		select {
+		case <-signal.Aborted():
+			abort.Abort()
+		case <-ctx.Done():
+			abort.Abort()
+		case <-abort.Cancelled():
+		}
+	}()
+	toolUpdate := func(value ToolUpdate) {
+		update(agent.AgentToolResult{
+			Content: convertBridgeContent(value.Content),
+			Details: value.Details,
+		})
+	}
+	result, err := b.Definition.Execute(id, params, abort, toolUpdate)
+	if err != nil {
 		return agent.AgentToolResult{}, err
 	}
-	// Execution is performed by the concrete core tool definition in Rust; Go metadata
-	// definitions do not carry an executable callback. Preserve result conversion API here.
-	return agent.AgentToolResult{}, context.Canceled
+	details := any(nil)
+	if len(result.Details) != 0 {
+		_ = json.Unmarshal(result.Details, &details)
+	}
+	return agent.AgentToolResult{
+		Content:   convertBridgeContent(result.Content),
+		Details:   details,
+		Terminate: result.Terminate,
+	}, nil
 }
 func BridgeTool(definition ToolDefinition) agent.AgentTool {
 	return NewToolDefinitionBridge(definition)
