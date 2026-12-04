@@ -43,7 +43,7 @@ func messageTimestampValue(raw json.RawMessage) *uint64 {
 	}
 	return &n
 }
-func entryMessageRaw(e SessionEntry) (json.RawMessage, bool) {
+func entryMessageRaw(e SessionStoreEntry) (json.RawMessage, bool) {
 	if e.Type != "message" {
 		return nil, false
 	}
@@ -62,10 +62,10 @@ func (s *SessionFile) BranchContains(id string) bool {
 }
 
 // BranchBridged bridges missing parent IDs to the preceding persisted row for accounting.
-func (s *SessionFile) BranchBridged() []SessionEntry {
+func (s *SessionFile) BranchBridged() []SessionStoreEntry {
 	current := s.LeafID
 	seen := map[string]bool{}
-	out := []SessionEntry{}
+	out := []SessionStoreEntry{}
 	for current != "" && !seen[current] {
 		seen[current] = true
 		e, ok := s.Entry(current)
@@ -321,7 +321,7 @@ func (s *SessionFile) CompactedMessages() []json.RawMessage {
 	return out
 }
 
-func wireMessage(e SessionEntry) (json.RawMessage, bool) {
+func wireMessage(e SessionStoreEntry) (json.RawMessage, bool) {
 	if e.Type == "message" {
 		m, ok := e.Fields["message"]
 		return m, ok
@@ -338,14 +338,14 @@ func wireMessage(e SessionEntry) (json.RawMessage, bool) {
 	b, err := json.Marshal(m)
 	return b, err == nil
 }
-func entryBearsMessage(e SessionEntry) bool {
+func entryBearsMessage(e SessionStoreEntry) bool {
 	if e.Type == "message" {
 		_, ok := e.Fields["message"]
 		return ok
 	}
 	return e.Type == "custom_message"
 }
-func compactionSummary(e SessionEntry, retained int) json.RawMessage {
+func compactionSummary(e SessionStoreEntry, retained int) json.RawMessage {
 	var fields map[string]json.RawMessage
 	fields = map[string]json.RawMessage{}
 	fields["role"], _ = json.Marshal("compactionSummary")
@@ -528,10 +528,10 @@ type SessionMessageRow struct {
 }
 
 // Entries returns all loaded rows in physical order.
-func (s *SessionFile) LoadedEntries() []SessionEntry { return s.Entries }
+func (s *SessionFile) LoadedEntries() []SessionStoreEntry { return s.Entries }
 
 // LookupEntry returns the row with id.
-func (s *SessionFile) LookupEntry(id string) (SessionEntry, bool) { return s.Entry(id) }
+func (s *SessionFile) LookupEntry(id string) (SessionStoreEntry, bool) { return s.Entry(id) }
 
 // ActiveLeafID returns the currently selected leaf ID, or nil for an empty session.
 func (s *SessionFile) ActiveLeafID() *string {
@@ -555,7 +555,7 @@ func (s *SessionFile) RLMDepth() *uint32 {
 }
 
 // WarningShownRow recognizes the durable once-per-lifecycle warning marker.
-func WarningShownRow(e SessionEntry) bool {
+func WarningShownRow(e SessionStoreEntry) bool {
 	if e.Type != "custom" || rawStringValue(e.Fields["customType"]) != "anthropic_subscription_warning_shown" {
 		return false
 	}

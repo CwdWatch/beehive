@@ -113,7 +113,7 @@ func leanTreeValue(v any) any {
 func StreamFlatTree(path string) ([]json.RawMessage, error) {
 	entries := []json.RawMessage{}
 	labels := NewLabelState(nil)
-	err := forEachSessionRow[SessionEntry](path, func(e SessionEntry) error {
+	err := forEachSessionRow[SessionStoreEntry](path, func(e SessionStoreEntry) error {
 		labels.Record(e)
 		raw, err := json.Marshal(e)
 		if err != nil {
@@ -153,7 +153,7 @@ func StreamFlatTree(path string) ([]json.RawMessage, error) {
 // StreamUserMessages returns nonempty user text rows from a transcript.
 func StreamUserMessages(path string) ([]json.RawMessage, error) {
 	out := []json.RawMessage{}
-	err := forEachSessionRow[SessionEntry](path, func(e SessionEntry) error {
+	err := forEachSessionRow[SessionStoreEntry](path, func(e SessionStoreEntry) error {
 		text, ok := UserEntryText(e)
 		if ok && text != "" {
 			b, err := json.Marshal(map[string]string{"entryId": e.ID, "text": text})
@@ -203,7 +203,7 @@ func StreamBranchExport(source string, leafID *string, header json.RawMessage, o
 		return err
 	}
 	prev := ""
-	err = forEachSessionRow[SessionEntry](source, func(e SessionEntry) error {
+	err = forEachSessionRow[SessionStoreEntry](source, func(e SessionStoreEntry) error {
 		if !onBranch[e.ID] {
 			return nil
 		}
