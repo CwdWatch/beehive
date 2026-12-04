@@ -59,9 +59,31 @@ func runAgentLoopOnce(ctx context.Context, current *AgentContext, config *AgentL
 		}
 		event, e := nextAssistantEvent(ctx, stream, signal)
 		if e != nil {
-			if signal != nil && signal.IsAborted() {
+			if signal != nil && signal.IsAborted() && IsAbortError(e) {
 				stream.Close()
-				return nil, AbortedError{}
+				var partial *AssistantMessage
+				if len(current.Messages) > 0 {
+					last := current.Messages[len(current.Messages)-1]
+					partial = last.Assistant
+				}
+				aborted := CreateAbortedAssistantMessage(*config, partial)
+				msg := AgentMessage{Role: "assistant", Assistant: &aborted}
+				if partial == nil && emit != nil {
+					if emitErr := emit(AgentEvent{Kind: "messageStart", Message: &msg}); emitErr != nil {
+						return nil, emitErr
+					}
+				}
+				if len(current.Messages) > 0 && current.Messages[len(current.Messages)-1].RoleName() == "assistant" {
+					current.Messages[len(current.Messages)-1] = msg
+				} else {
+					current.Messages = append(current.Messages, msg)
+				}
+				if emit != nil {
+					if emitErr := emit(AgentEvent{Kind: "messageEnd", Message: &msg}); emitErr != nil {
+						return nil, emitErr
+					}
+				}
+				return []AgentMessage{msg}, nil
 			}
 			return nil, e
 		}

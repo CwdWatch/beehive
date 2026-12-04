@@ -8,10 +8,13 @@ import (
 
 type testAgentTool struct{}
 
-func (testAgentTool) Name() string        { return "echo" }
-func (testAgentTool) Description() string { return "echo input" }
-func (testAgentTool) Parameters() any     { return map[string]any{"type": "object"} }
-func (testAgentTool) Execute(_ context.Context, _ string, args any, _ AbortSignal) (AgentToolResult, error) {
+func (testAgentTool) Name() string                             { return "echo" }
+func (testAgentTool) Description() string                      { return "echo input" }
+func (testAgentTool) Parameters() any                          { return map[string]any{"type": "object"} }
+func (testAgentTool) PrepareArguments(v any) (any, bool)       { return nil, false }
+func (testAgentTool) AcceptsAlias(string) bool                 { return false }
+func (testAgentTool) ExecutionMode() (ToolExecutionMode, bool) { return "", false }
+func (testAgentTool) Execute(_ context.Context, _ string, args any, _ AbortSignal, _ AgentToolUpdateCallback) (AgentToolResult, error) {
 	return ToolResult("called"), nil
 }
 func TestRunAgentLoopExecutesToolThenContinues(t *testing.T) {
@@ -32,5 +35,42 @@ func TestRunAgentLoopExecutesToolThenContinues(t *testing.T) {
 	}
 	if messages[2].ToolResult == nil || messages[2].ToolResult.ToolCallID != "call-1" {
 		t.Fatalf("tool result missing: %#v", messages[2])
+	}
+}
+
+func TestRunAgentLoopKeepsPartialMessageWhenAborted(t *testing.T) {
+	controller := NewAbortController()
+	partial := AssistantMessage{Content: []AssistantContent{{Type: "text", Text: &TextContent{Text: "partial"}}}, API: "api", Provider: "provider", Model: "model", Usage: Usage{Input: 3}}
+	stream := NewEventStream()
+	stream.Push(AssistantMessageEvent{Kind: "textDelta", Partial: &partial})
+	updated := make(chan struct{}, 1)
+	model := Model{ID: "model", API: "api", Provider: "provider"}
+	config := NewAgentLoopConfig(model, DefaultConvertToLlm())
+	emit := func(e AgentEvent) error {
+		if e.Kind == "messageUpdate" {
+			updated <- struct{}{}
+		}
+		return nil
+	}
+	result := make(chan error, 1)
+	var messages []AgentMessage
+	go func() {
+		var err error
+		messages, err = RunAgentLoop(context.Background(), []AgentMessage{User("go")}, AgentContext{}, &config, emit, ptrSignal(controller.Signal()), func(context.Context, Model, LlmContext, StreamRequestOptions) (ModelStream, error) {
+			return stream, nil
+		})
+		result <- err
+	}()
+	<-updated
+	controller.Abort()
+	if err := <-result; err != nil {
+		t.Fatal(err)
+	}
+	assistant := messages[len(messages)-1].Assistant
+	if assistant == nil || assistant.StopReason != StopReasonAborted || assistant.ErrorMessage == nil || *assistant.ErrorMessage != ABORT_ERROR_MESSAGE {
+		t.Fatalf("unexpected abort result: %#v", assistant)
+	}
+	if assistant.Usage.Input != 3 || assistant.Content[0].Text.Text != "partial" {
+		t.Fatalf("partial response was not retained: %#v", assistant)
 	}
 }
