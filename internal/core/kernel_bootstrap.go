@@ -186,7 +186,6 @@ func formatBootstrapFailure(err error) error {
 	}
 	return errors.New(message)
 }
-func InvalidateRuntimeProbeCache(venv string)   { DiskMemoInvalidate(DiskMemoPath(venv)) }
 func KernelVenvDirPublic() string               { return KernelVenvDir() }
 func KernelVenvPythonPublic(venv string) string { return KernelVenvPython(venv) }
 func ParseUnavailableSkillReport(stdout string) []UnavailablePythonSkill {
