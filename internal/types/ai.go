@@ -6,16 +6,7 @@ import (
 	"math"
 )
 
-type JsNumber float64
-
-func (n JsNumber) AsF64() float64 { return float64(n) }
-func (n JsNumber) MarshalJSON() ([]byte, error) {
-	v := float64(n)
-	if math.Trunc(v) == v {
-		return []byte(fmt.Sprintf("%.0f", v)), nil
-	}
-	return json.Marshal(v)
-}
+type JsNumber = float64
 
 type Api = string
 type Provider = string
