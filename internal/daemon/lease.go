@@ -47,6 +47,9 @@ type SessionLease struct {
 	SessionPath      string
 	directory, token string
 	once             sync.Once
+	mu               sync.Mutex
+	released         bool
+	appendInFlight   int
 }
 
 func CanonicalSessionPath(path string) string {
@@ -100,7 +103,38 @@ func processAlive(pid uint32) bool {
 	e := syscall.Kill(int(pid), 0)
 	return e == nil || errors.Is(e, syscall.EPERM)
 }
-func ownerAlive(o *leaseOwner) bool { return o != nil && processAlive(o.PID) }
+
+// leaseProcessStartID reads Linux procfs starttime, which distinguishes a reused pid.
+func leaseProcessStartID(pid int) *string {
+	if runtime.GOOS != "linux" {
+		return nil
+	}
+	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+	if err != nil {
+		return nil
+	}
+	// comm is parenthesized and may contain spaces; fields after its final ')' start at field 3.
+	end := strings.LastIndexByte(string(data), ')')
+	if end < 0 {
+		return nil
+	}
+	fields := strings.Fields(string(data[end+1:]))
+	if len(fields) <= 19 {
+		return nil
+	}
+	value := "proc:" + fields[19]
+	return &value
+}
+func ownerAlive(o *leaseOwner) bool {
+	if o == nil || !processAlive(o.PID) {
+		return false
+	}
+	if o.ProcessStartID == nil {
+		return true
+	}
+	current := leaseProcessStartID(int(o.PID))
+	return current == nil || *current == *o.ProcessStartID
+}
 func LiveLeaseOwnerFor(agentDir, sessionPath string) *LiveLeaseOwner {
 	o, e := readLeaseOwner(leaseDir(agentDir, sessionPath))
 	if e != nil || !ownerAlive(o) {
@@ -143,7 +177,7 @@ func AcquireRuntimeSessionLease(sessionPath, agentDir string) (*SessionLease, er
 			return nil, e
 		}
 		pid := uint32(os.Getpid())
-		owner := leaseOwner{Version: 1, Token: token, PID: pid, SessionPath: canonical, CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)}
+		owner := leaseOwner{Version: 1, Token: token, PID: pid, ProcessStartID: leaseProcessStartID(os.Getpid()), SessionPath: canonical, CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)}
 		if id := os.Getenv(SessionLeaseOwnerIDEnv); id != "" {
 			owner.ActiveSessionID = &id
 		}
@@ -193,10 +227,23 @@ func (l *SessionLease) Release() {
 		return
 	}
 	l.once.Do(func() {
+		l.mu.Lock()
+		l.released = true
+		l.mu.Unlock()
+		deadline := time.Now().Add(10 * time.Second)
+		for {
+			l.mu.Lock()
+			active := l.appendInFlight
+			l.mu.Unlock()
+			if active == 0 || time.Now().After(deadline) {
+				break
+			}
+			time.Sleep(time.Millisecond)
+		}
 		guard := l.directory + ".guard"
-		deadline := time.Now().Add(time.Second)
+		lockDeadline := time.Now().Add(time.Second)
 		for os.Mkdir(guard, 0700) != nil {
-			if time.Now().After(deadline) {
+			if time.Now().After(lockDeadline) {
 				return
 			}
 			time.Sleep(10 * time.Millisecond)
@@ -212,6 +259,17 @@ func (l *SessionLease) Append(path string, data []byte) error {
 	if l == nil {
 		return os.ErrPermission
 	}
+	if CanonicalSessionPath(path) != l.SessionPath {
+		return errors.New("session lease does not own append target")
+	}
+	l.mu.Lock()
+	if l.released {
+		l.mu.Unlock()
+		return errors.New("session lease has been released")
+	}
+	l.appendInFlight++
+	l.mu.Unlock()
+	defer func() { l.mu.Lock(); l.appendInFlight--; l.mu.Unlock() }()
 	f, e := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
 	if e != nil {
 		return e
@@ -241,5 +299,4 @@ func ReclaimDeadOwnerLeases(agentDir string) int {
 	return n
 }
 
-func leaseProcessAlive(pid int) bool      { return pid > 0 && processAlive(uint32(pid)) }
-func leaseProcessStartID(pid int) *string { return nil }
+func leaseProcessAlive(pid int) bool { return pid > 0 && processAlive(uint32(pid)) }
