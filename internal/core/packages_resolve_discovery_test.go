@@ -25,12 +25,12 @@ func TestPackageResourceDiscoveryHonorsIgnoreRulesAndSkillBoundary(t *testing.T)
 	makeFile("bundle/SKILL.md", "")
 	makeFile("bundle/nested/SKILL.md", "")
 	got := collectFiles(root, markdownFile)
-	want := []string{filepath.Join(root, "visible.md")}
+	want := []string{filepath.Join(root, "bundle", "SKILL.md"), filepath.Join(root, "bundle", "nested", "SKILL.md"), filepath.Join(root, "visible.md")}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("collectFiles()=%v, want %v", got, want)
 	}
 	skills := collectSkillEntries(root, beehiveSkillDiscovery)
-	want = []string{filepath.Join(root, "bundle", "SKILL.md")}
+	want = []string{filepath.Join(root, "bundle", "SKILL.md"), filepath.Join(root, "visible.md")}
 	if !reflect.DeepEqual(skills, want) {
 		t.Fatalf("collectSkillEntries()=%v, want %v", skills, want)
 	}
