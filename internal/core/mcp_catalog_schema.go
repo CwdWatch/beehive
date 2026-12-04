@@ -51,69 +51,18 @@ type McpServiceEntry struct {
 	Provenance    []McpServiceProvenance `json:"provenance"`
 	OAuth         *McpServiceOauth       `json:"oauth,omitempty"`
 }
-type McpServiceTransport interface{ isMcpServiceTransport() }
-type McpServiceTransportHttp struct {
-	URL string `json:"url"`
-}
-type McpServiceTransportSse struct {
-	URL string `json:"url"`
-}
-type McpServiceTransportHttpTemplate struct {
-	Template  string             `json:"template"`
-	Variables []TemplateVariable `json:"variables"`
-}
-type McpServiceTransportStdio struct {
-	Servers []StdioServerDef `json:"servers"`
+type McpServiceTransport struct {
+	Type      string             `json:"type"`
+	URL       string             `json:"url,omitempty"`
+	Template  string             `json:"template,omitempty"`
+	Variables []TemplateVariable `json:"variables,omitempty"`
+	Servers   []StdioServerDef   `json:"servers,omitempty"`
 }
 
-func (McpServiceTransportHttp) isMcpServiceTransport()         {}
-func (McpServiceTransportSse) isMcpServiceTransport()          {}
-func (McpServiceTransportHttpTemplate) isMcpServiceTransport() {}
-func (McpServiceTransportStdio) isMcpServiceTransport()        {}
-func (e *McpServiceEntry) UnmarshalJSON(data []byte) error {
-	type plain McpServiceEntry
-	var p struct {
-		plain
-		Transport json.RawMessage `json:"transport"`
+func (t McpServiceTransport) Endpoint() *string {
+	if t.Type == "http" || t.Type == "sse" {
+		return &t.URL
 	}
-	if err := json.Unmarshal(data, &p); err != nil {
-		return err
-	}
-	var head struct {
-		Type string `json:"type"`
-	}
-	if err := json.Unmarshal(p.Transport, &head); err != nil {
-		return err
-	}
-	switch head.Type {
-	case "http":
-		var x McpServiceTransportHttp
-		if err := json.Unmarshal(p.Transport, &x); err != nil {
-			return err
-		}
-		p.plain.Transport = x
-	case "sse":
-		var x McpServiceTransportSse
-		if err := json.Unmarshal(p.Transport, &x); err != nil {
-			return err
-		}
-		p.plain.Transport = x
-	case "http-template":
-		var x McpServiceTransportHttpTemplate
-		if err := json.Unmarshal(p.Transport, &x); err != nil {
-			return err
-		}
-		p.plain.Transport = x
-	case "stdio":
-		var x McpServiceTransportStdio
-		if err := json.Unmarshal(p.Transport, &x); err != nil {
-			return err
-		}
-		p.plain.Transport = x
-	default:
-		return fmt.Errorf("unknown transport")
-	}
-	*e = McpServiceEntry(p.plain)
 	return nil
 }
 
@@ -229,33 +178,26 @@ func (e McpServiceEntry) Validate() error {
 	if !serverIDValid(e.Server) {
 		return fmt.Errorf("catalog entry %s: server id must match ^[a-z0-9][a-z0-9-]{0,63}$", at)
 	}
-	switch t := e.Transport.(type) {
-	case McpServiceTransportHttp:
-		if err := validateHTTPS(t.URL); err != nil {
+	switch e.Transport.Type {
+	case "http", "sse":
+		if err := validateHTTPS(e.Transport.URL); err != nil {
 			return fmt.Errorf("catalog entry %s: transport.url must be an absolute HTTPS URL without credentials or a fragment", at)
 		}
-		if e.URL != t.URL {
+		if e.URL != e.Transport.URL {
 			return fmt.Errorf("catalog entry %s: url must equal transport.url", at)
 		}
-	case McpServiceTransportSse:
-		if err := validateHTTPS(t.URL); err != nil {
-			return fmt.Errorf("catalog entry %s: transport.url must be an absolute HTTPS URL without credentials or a fragment", at)
-		}
-		if e.URL != t.URL {
-			return fmt.Errorf("catalog entry %s: url must equal transport.url", at)
-		}
-	case McpServiceTransportHttpTemplate:
-		if err := req("transport.template", t.Template); err != nil {
+	case "http-template":
+		if err := req("transport.template", e.Transport.Template); err != nil {
 			return err
 		}
-		if len(t.Variables) == 0 {
+		if len(e.Transport.Variables) == 0 {
 			return fmt.Errorf("catalog entry %s: http-template transports need at least one variable", at)
 		}
 		if e.URL != "" {
 			return fmt.Errorf("catalog entry %s: url must be empty for http-template transports", at)
 		}
-	case McpServiceTransportStdio:
-		if len(t.Servers) == 0 {
+	case "stdio":
+		if len(e.Transport.Servers) == 0 {
 			return fmt.Errorf("catalog entry %s: stdio transports need at least one server", at)
 		}
 		if e.URL != "" {
