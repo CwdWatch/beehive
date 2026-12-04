@@ -102,3 +102,82 @@ func AcpPublishConfigOptions(published *[]SessionConfigOption, options []Session
 	value := map[string]any{"sessionUpdate": "config_option_update", "configOptions": options}
 	return producer.Publish(value, turn, BeehiveEvent, nil)
 }
+
+// AcpConfigWire abstracts the worker requests used by the config picker.
+// Implementations preserve the daemon protocol's error and success semantics.
+type AcpConfigWire interface {
+	GetConnectionState(activeSessionID string) (map[string]any, error)
+	GetAvailableModels(activeSessionID string) ([]PickerModelChoice, error)
+	SetModel(activeSessionID, provider, modelID string) error
+	SetThinkingLevel(activeSessionID, level string) error
+}
+
+// AcpApplyWireConfig validates and applies a picker selection through worker commands.
+func AcpApplyWireConfig(wire AcpConfigWire, sessionID string, config *AcpHostedConfig, configID string, value any) error {
+	text, ok := value.(string)
+	if !ok {
+		return AcpInvalidConfig(fmt.Sprintf("Invalid configuration option: %s", configID))
+	}
+	switch configID {
+	case "model":
+		state, err := wire.GetConnectionState(sessionID)
+		if err != nil {
+			return AcpInternalConfig("the worker's live state could not be read; try again")
+		}
+		raw, _ := state["model"].(map[string]any)
+		current := PickerModelFromConnectionState(raw)
+		if current != nil && ModelValue(current.Provider, current.ID) == text {
+			return nil
+		}
+		models, err := wire.GetAvailableModels(sessionID)
+		if err != nil {
+			return AcpInvalidConfig("Model discovery is unavailable; try again later")
+		}
+		model, _, err := AcpValidateModelChoice(text, current, models)
+		if err != nil {
+			return err
+		}
+		if err = wire.SetModel(sessionID, model.Provider, model.ID); err != nil {
+			return AcpInternalConfig(err.Error())
+		}
+		config.Models = models
+		return nil
+	case "thought_level":
+		state, err := wire.GetConnectionState(sessionID)
+		if err != nil {
+			return AcpInternalConfig("the worker's live state could not be read; try again")
+		}
+		raw, ok := state["availableThinkingLevels"].([]any)
+		if !ok {
+			return AcpInternalConfig("the worker's state did not answer the supported levels; try again")
+		}
+		levels := make([]string, 0, len(raw))
+		for _, item := range raw {
+			level, ok := item.(string)
+			if !ok {
+				return AcpInternalConfig("the worker's state did not answer the supported levels; try again")
+			}
+			levels = append(levels, level)
+		}
+		if err := AcpValidateThinkingChoice(text, levels); err != nil {
+			return err
+		}
+		if err := wire.SetThinkingLevel(sessionID, text); err != nil {
+			return AcpInternalConfig(err.Error())
+		}
+		return nil
+	default:
+		return AcpInvalidConfig(fmt.Sprintf("Invalid configuration option: %s", configID))
+	}
+}
+
+// AcpRefreshWireConfig recomputes options and publishes only a changed set.
+func AcpRefreshWireConfig(wire AcpConfigWire, sessionID string, config *AcpHostedConfig, producer *AcpUpdateProducer, turn uint64) ([]SessionConfigOption, error) {
+	state, err := wire.GetConnectionState(sessionID)
+	if err != nil {
+		return nil, AcpInternalConfig("the post-apply refresh failed: the worker's live state could not be read")
+	}
+	options := AcpPickerOptionsFromState(state, config.Models)
+	AcpPublishConfigOptions(&config.Published, options, producer, turn)
+	return options, nil
+}
