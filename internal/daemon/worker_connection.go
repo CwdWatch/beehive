@@ -56,5 +56,45 @@ func (p *EventPump) Send(frame OutboundFrame) {
 }
 func (p *EventPump) CurrentSeq() uint64 { return p.next.Load() }
 
+const flushClosed = ^uint64(0)
+
+type ConnectionSink struct {
+	mu       sync.Mutex
+	cond     *sync.Cond
+	entrySeq uint64
+	flushed  uint64
+	closed   bool
+}
+
+func NewConnectionSink(entrySeq uint64) *ConnectionSink {
+	sink := &ConnectionSink{entrySeq: entrySeq}
+	sink.cond = sync.NewCond(&sink.mu)
+	return sink
+}
+func (s *ConnectionSink) MarkFlushed(seq uint64) {
+	s.mu.Lock()
+	if seq > s.flushed {
+		s.flushed = seq
+	}
+	s.cond.Broadcast()
+	s.mu.Unlock()
+}
+func (s *ConnectionSink) MarkClosed() {
+	s.mu.Lock()
+	s.closed = true
+	s.cond.Broadcast()
+	s.mu.Unlock()
+}
+func (s *ConnectionSink) WaitFlushed(gate uint64) {
+	if gate < s.entrySeq {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for !s.closed && s.flushed < gate {
+		s.cond.Wait()
+	}
+}
+
 // MarshalOutboundFrame creates the JSON payload for an outbound event.
 func MarshalOutboundFrame(value any) ([]byte, error) { return json.Marshal(value) }
