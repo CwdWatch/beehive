@@ -50,13 +50,13 @@ type ProviderResponse struct {
 	Headers map[string]string
 }
 type StreamRequestOptions struct {
-	Temperature *float64
-	MaxTokens   *uint64
-	Reasoning   ThinkingLevel
+	APIKey      *string
 	SessionID   *string
 	Transport   *Transport
 	ServiceTier *ServiceTier
-	APIKey      *string
+	Temperature *float64
+	MaxTokens   *uint64
+	Reasoning   ThinkingLevel
 	Signal      AbortSignal
 	Headers     map[string]string
 }
