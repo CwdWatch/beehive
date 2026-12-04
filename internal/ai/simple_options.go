@@ -9,7 +9,7 @@ import (
 const RequestMaxTokensCap uint64 = 32000
 const MinOutputTokens uint64 = 1024
 
-func DefaultRequestMaxTokens(model *Model) *uint64 {
+func DefaultRequestMaxTokens(model Model) *uint64 {
 	if model.MaxTokens == 0 {
 		return nil
 	}
@@ -105,7 +105,7 @@ func adjustMaxTokensForThinking(baseMax *uint64, modelMax uint64, level ModelThi
 func isAnthropicClaudeModel(m *Model) bool { return isAnthropicClaudeForBudget(m) }
 
 func EffectiveRequestMaxTokens(model *Model, level ModelThinkingLevel) uint64 {
-	base := DefaultRequestMaxTokens(model)
+	base := DefaultRequestMaxTokens(*model)
 	if base == nil || *base == 0 || level == ThinkingLevelOff {
 		return 0
 	}
