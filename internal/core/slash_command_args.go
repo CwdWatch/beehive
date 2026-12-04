@@ -87,7 +87,11 @@ func parseBudgetValue(flag, value string, unlimited bool) (uint64, error) {
 	v := strings.NewReplacer(",", "", "_", "").Replace(value)
 	n, e := strconv.ParseUint(v, 10, 64)
 	if e != nil || n == 0 {
-		return 0, fmt.Errorf("--%s must be a positive integer%s. %s", flag, map[bool]string{true: {" or \"unlimited\""}, false: ""}[unlimited], AutonomousBudgetUsage)
+		suffix := ""
+		if unlimited {
+			suffix = ` or "unlimited"`
+		}
+		return 0, fmt.Errorf("--%s must be a positive integer%s. %s", flag, suffix, AutonomousBudgetUsage)
 	}
 	return n, nil
 }
@@ -198,4 +202,49 @@ func ParseAutonomousCommand(args string) (ParsedAutonomousCommand, error) {
 		}
 	}
 	return ParsedAutonomousCommand{Kind: AutonomousOnCommand, Config: cfg}, nil
+}
+
+func formatAutonomousCount(value uint64) string {
+	if value == UnlimitedAutonomousLimit {
+		return "unlimited"
+	}
+	s := strconv.FormatUint(value, 10)
+	for i := len(s) - 3; i > 0; i -= 3 {
+		s = s[:i] + "," + s[i:]
+	}
+	return s
+}
+func FormatAutonomousStatus(status AgentAutonomousStatus) string {
+	state := "off"
+	if status.Enabled {
+		state = "on"
+	}
+	elapsed := uint64(0)
+	if status.StartedAt != nil {
+		now := nowMillis()
+		if now >= *status.StartedAt {
+			elapsed = (now - *status.StartedAt) / 1000
+		}
+	}
+	gates := "none"
+	if len(status.Gates.Commands) > 0 {
+		quoted := make([]string, len(status.Gates.Commands))
+		for i, c := range status.Gates.Commands {
+			quoted[i] = strconv.Quote(c)
+		}
+		gates = strings.Join(quoted, ", ")
+	}
+	budget := "unlimited"
+	if status.Limits.TimeoutMS != UnlimitedAutonomousLimit {
+		budget = formatAutonomousCount(status.Limits.TimeoutMS/1000) + "s"
+	}
+	keep := "off"
+	if status.SubagentKeepAliveMS != nil && *status.SubagentKeepAliveMS > 0 {
+		if *status.SubagentKeepAliveMS >= 60000 {
+			keep = formatAutonomousCount(*status.SubagentKeepAliveMS/60000) + "m"
+		} else {
+			keep = formatAutonomousCount(*status.SubagentKeepAliveMS) + "ms"
+		}
+	}
+	return fmt.Sprintf("[autonomous-status: %s]\n\nContinuations: %s/%s. Turns: %s/%s. Tokens: %s/%s. Time: %ds/%s. Gates: %s. Subagent keep-alive: %s.", state, formatAutonomousCount(status.ContinuationsUsed), formatAutonomousCount(status.Limits.MaxContinuations), formatAutonomousCount(status.TurnsUsed), formatAutonomousCount(status.Limits.MaxTurns), formatAutonomousCount(status.TokensUsed), formatAutonomousCount(status.Limits.MaxTokens), elapsed, budget, gates, keep)
 }
