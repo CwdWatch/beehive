@@ -125,11 +125,12 @@ func ParseAgentCronSchedule(input string, nowMillis uint64) (AgentCronSchedule, 
 		}
 		return AgentCronSchedule{Kind: ScheduleKindOnce, Expression: text}, ms, nil
 	}
-	next, err := nextCronRun(text, nowMillis)
+	expression := normalizeCronAlias(text)
+	next, err := nextCronRun(expression, nowMillis)
 	if err != nil {
 		return AgentCronSchedule{}, 0, err
 	}
-	return AgentCronSchedule{Kind: ScheduleKindCron, Expression: text}, next, nil
+	return AgentCronSchedule{Kind: ScheduleKindCron, Expression: expression}, next, nil
 }
 func NormalizeHeartbeatSchedule(input *string) string {
 	if input == nil || strings.TrimSpace(*input) == "" {
