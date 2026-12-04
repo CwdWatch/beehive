@@ -44,7 +44,7 @@ func ResolveAuxiliaryModel(selector, purpose string, sessionModel types.Model, s
 				auxiliaryFallbackWarning(selector, purpose)
 				return fallback()
 			}
-			return ResolvedAuxiliaryModel{Model: model, APIKey: model.APIKey, Headers: model.Headers}
+			return ResolvedAuxiliaryModel{Model: model, Headers: model.Headers}
 		}
 	}
 	auxiliaryFallbackWarning(selector, purpose)
