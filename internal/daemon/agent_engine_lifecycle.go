@@ -389,6 +389,7 @@ type CoreKernelSession interface {
 	BashActivity(context.Context, string, *string, uint64) (any, error)
 	FactoryActivity(context.Context, string, *string, *string, *uint64) (any, error)
 	RetireSession(context.Context) error
+	ReleaseKernel(context.Context) error
 }
 
 // RetireSessionRuntime clears adopted per-session state without retiring the worker itself.

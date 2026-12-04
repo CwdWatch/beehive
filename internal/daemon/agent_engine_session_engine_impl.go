@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"sync"
+
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 // AgentEngineSessionImpl binds turn and compaction operations for one live session.
@@ -137,7 +139,24 @@ func (e *AgentSessionEngine) PurgeQueuedGoalContexts() {
 
 // CanPassivateWorker is true only when no turn or continuation work can be lost.
 func (e *AgentSessionEngine) CanPassivateWorker() bool {
-	return e.ActiveTurns() == 0 && e.goalContinuation.SettledPassivationGates() && !e.autonomousContinuation.Held()
+	if e.ActiveTurns() != 0 || !e.goalContinuation.SettledPassivationGates() || e.autonomousContinuation.Held() {
+		return false
+	}
+	return e.children == nil || len(e.children.List()) == 0
+}
+
+// ReleaseSettledChildKernel releases the core kernel only after passivation gates settle.
+func (e *AgentSessionEngine) ReleaseSettledChildKernel(ctx context.Context) error {
+	if !e.goalContinuation.SettledPassivationGates() || e.autonomousContinuation.Held() {
+		return nil
+	}
+	e.buildMu.Lock()
+	session := e.session
+	e.buildMu.Unlock()
+	if engine, ok := session.(CoreKernelSession); ok {
+		return engine.ReleaseKernel(ctx)
+	}
+	return nil
 }
 
 // ScheduleBoundaryCompaction arms one compaction for the next settled turn boundary.
@@ -145,15 +164,41 @@ func (e *AgentSessionEngine) ScheduleBoundaryCompaction(instructions *string) bo
 	return e.turnBoundary.ScheduleCompactionIfAbsent(instructions)
 }
 
+// SetGoalControlHandler binds the live goal driver operations.
+func (e *AgentSessionEngine) SetGoalControlHandler(handler func(context.Context, GoalControlRequest) (GoalControlOutcome, error)) {
+	e.wiringMu.Lock()
+	e.goalControl = handler
+	e.wiringMu.Unlock()
+}
+
+// ControlGoal applies a pause/resume/update/stop request through the built goal driver.
+func (e *AgentSessionEngine) ControlGoal(ctx context.Context, request GoalControlRequest) (GoalControlOutcome, error) {
+	e.stateMu.Lock()
+	built := e.coreState.state == coreBuilt
+	e.stateMu.Unlock()
+	if !built {
+		return GoalControlOutcome{}, errors.New("this session is not running")
+	}
+	e.wiringMu.RLock()
+	handler := e.goalControl
+	e.wiringMu.RUnlock()
+	if handler == nil {
+		return GoalControlOutcome{}, errors.New("goal control is not configured")
+	}
+	return handler(ctx, request)
+}
+
 // GoalStateValue returns the current goal projection, if a live session supplied one.
 func (e *AgentSessionEngine) GoalStateValue() any {
 	e.wiringMu.RLock()
 	snapshot := e.goalStateSnapshot
 	e.wiringMu.RUnlock()
-	if snapshot == nil {
-		return nil
+	if snapshot != nil {
+		if state := snapshot(); state != nil {
+			return state
+		}
 	}
-	return snapshot()
+	return types.GoalState{Status: types.GoalStatusIdle}
 }
 
 var _ SessionEngine = (*AgentSessionEngine)(nil)

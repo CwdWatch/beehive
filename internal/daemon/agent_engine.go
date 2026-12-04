@@ -70,6 +70,7 @@ type AgentSessionEngine struct {
 	autonomousContinuation  *AutonomousContinuationGate
 	goalQueuePurge          func()
 	goalStateSnapshot       func() any
+	goalControl             func(context.Context, GoalControlRequest) (GoalControlOutcome, error)
 	usageAdopter            func(any) error
 	durableSessionAdopter   func(context.Context, any) error
 	promptContextBoundaryMu sync.Mutex
