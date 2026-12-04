@@ -72,6 +72,7 @@ type AcpDaemonState struct {
 	Session                                 *AcpHostedSession
 	SessionNewInFlight                      bool
 	SessionCloseDone                        bool
+	ClosingSessionID                        string
 	ClosedInputPauseID, ClosedInputPauseKey string
 	MCPServerNames                          []string
 }
@@ -118,7 +119,19 @@ func (s *AcpDaemonState) AcpCloseHostedSession(sessionID string) bool {
 		return false
 	}
 	s.SessionCloseDone = true
+	s.ClosingSessionID = sessionID
+	return true
+}
+
+// AcpDetachClosedSession removes the binding after stop/close work has settled.
+func (s *AcpDaemonState) AcpDetachClosedSession(sessionID string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.Session == nil || s.Session.AcpSessionID != sessionID || s.ClosingSessionID != sessionID {
+		return false
+	}
 	s.Session = nil
+	s.ClosingSessionID = ""
 	return true
 }
 
