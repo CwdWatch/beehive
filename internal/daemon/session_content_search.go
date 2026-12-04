@@ -41,7 +41,7 @@ func matchingSessionID(path, needle string) (string, bool) {
 		return "", false
 	}
 	var header map[string]any
-	if json.Unmarshal(scanner.Bytes(), &header) != nil {
+	if json.Unmarshal(scanner.Bytes(), &header) != nil || header["type"] != "session" {
 		return "", false
 	}
 	id, _ := header["id"].(string)
@@ -50,11 +50,8 @@ func matchingSessionID(path, needle string) (string, bool) {
 	}
 	for scanner.Scan() {
 		line := scanner.Bytes()
-		if !strings.Contains(string(line), `"type":"message"`) {
-			continue
-		}
 		var entry map[string]any
-		if json.Unmarshal(line, &entry) != nil {
+		if json.Unmarshal(line, &entry) != nil || entry["type"] != "message" {
 			continue
 		}
 		msg, ok := entry["message"].(map[string]any)
