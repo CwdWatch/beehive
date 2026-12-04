@@ -1,0 +1,119 @@
+package types
+
+import (
+	"encoding/binary"
+	"encoding/json"
+	"fmt"
+	"io"
+)
+
+const FramePrefixBytes = 8
+
+type PrivateFrameLimits struct{ MaxHeaderBytes, MaxPayloadBytes int }
+
+var DefaultPrivateFrameLimits = PrivateFrameLimits{1 << 20, 1 << 30}
+
+type PrivateFrame struct {
+	Header  json.RawMessage
+	Payload []byte
+}
+type PrivateFrameDecoder struct {
+	buffer []byte
+	Limits PrivateFrameLimits
+}
+
+func NewPrivateFrameDecoder(l PrivateFrameLimits) *PrivateFrameDecoder {
+	return &PrivateFrameDecoder{Limits: l}
+}
+func (d *PrivateFrameDecoder) BufferedBytes() int { return len(d.buffer) }
+func EncodePrivateFrame(h json.RawMessage, payload []byte, l PrivateFrameLimits) ([]byte, error) {
+	if len(h) == 0 {
+		return nil, fmt.Errorf("Private frame header cannot be empty")
+	}
+	if len(h) > l.MaxHeaderBytes {
+		return nil, fmt.Errorf("Invalid private frame header length: %d", len(h))
+	}
+	if len(payload) > l.MaxPayloadBytes {
+		return nil, fmt.Errorf("Invalid private frame payload length: %d", len(payload))
+	}
+	var obj map[string]json.RawMessage
+	if e := json.Unmarshal(h, &obj); e != nil || obj == nil {
+		return nil, fmt.Errorf("Invalid private frame routing header")
+	}
+	b := make([]byte, 8+len(h)+len(payload))
+	binary.BigEndian.PutUint32(b, uint32(len(h)))
+	binary.BigEndian.PutUint32(b[4:], uint32(len(payload)))
+	copy(b[8:], h)
+	copy(b[8+len(h):], payload)
+	return b, nil
+}
+func (d *PrivateFrameDecoder) Push(chunk []byte) ([]PrivateFrame, error) {
+	d.buffer = append(d.buffer, chunk...)
+	out := []PrivateFrame{}
+	offset := 0
+	for len(d.buffer)-offset >= 8 {
+		h := int(binary.BigEndian.Uint32(d.buffer[offset:]))
+		p := int(binary.BigEndian.Uint32(d.buffer[offset+4:]))
+		if h == 0 {
+			return nil, fmt.Errorf("Private frame header cannot be empty")
+		}
+		if h > d.Limits.MaxHeaderBytes || p > d.Limits.MaxPayloadBytes {
+			return nil, fmt.Errorf("Invalid private frame length")
+		}
+		n := 8 + h + p
+		if len(d.buffer)-offset < n {
+			break
+		}
+		header := append(json.RawMessage(nil), d.buffer[offset+8:offset+8+h]...)
+		var obj map[string]json.RawMessage
+		if e := json.Unmarshal(header, &obj); e != nil || obj == nil {
+			return nil, fmt.Errorf("Invalid private frame routing header")
+		}
+		payload := append([]byte(nil), d.buffer[offset+8+h:offset+n]...)
+		out = append(out, PrivateFrame{header, payload})
+		offset += n
+	}
+	d.buffer = append([]byte(nil), d.buffer[offset:]...)
+	return out, nil
+}
+func (d *PrivateFrameDecoder) Finish() error {
+	if len(d.buffer) > 0 {
+		return fmt.Errorf("Private frame channel ended with %d incomplete bytes", len(d.buffer))
+	}
+	return nil
+}
+
+type PrivateFrameReader struct {
+	Reader  io.Reader
+	Decoder *PrivateFrameDecoder
+	Queue   []PrivateFrame
+}
+
+func NewPrivateFrameReader(r io.Reader, l PrivateFrameLimits) *PrivateFrameReader {
+	return &PrivateFrameReader{Reader: r, Decoder: NewPrivateFrameDecoder(l)}
+}
+func (r *PrivateFrameReader) ReadFrame() (PrivateFrame, bool, error) {
+	for len(r.Queue) == 0 {
+		b := make([]byte, 32*1024)
+		n, e := r.Reader.Read(b)
+		if n > 0 {
+			frames, x := r.Decoder.Push(b[:n])
+			if x != nil {
+				return PrivateFrame{}, false, x
+			}
+			r.Queue = append(r.Queue, frames...)
+		}
+		if e == io.EOF {
+			if x := r.Decoder.Finish(); x != nil {
+				return PrivateFrame{}, false, x
+			}
+			return PrivateFrame{}, false, nil
+		}
+		if e != nil {
+			return PrivateFrame{}, false, e
+		}
+	}
+	f := r.Queue[0]
+	r.Queue = r.Queue[1:]
+	return f, true, nil
+}
