@@ -2,6 +2,7 @@ package ai
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 )
 
@@ -138,4 +139,84 @@ func geminiMajorVersion(modelID string) *uint64 {
 func supportsMultimodalFunctionResponse(modelID string) bool {
 	v := geminiMajorVersion(modelID)
 	return v == nil || *v >= 3
+}
+
+func mapGoogleToolChoice(choice string) string {
+	switch choice {
+	case "none":
+		return "NONE"
+	case "any":
+		return "ANY"
+	default:
+		return "AUTO"
+	}
+}
+func mapGoogleStopReason(reason string) (StopReason, error) {
+	switch reason {
+	case "STOP":
+		return StopReasonStop, nil
+	case "MAX_TOKENS":
+		return StopReasonLength, nil
+	case "BLOCKLIST", "PROHIBITED_CONTENT", "SPII", "SAFETY", "IMAGE_SAFETY", "IMAGE_PROHIBITED_CONTENT", "IMAGE_RECITATION", "IMAGE_OTHER", "RECITATION", "FINISH_REASON_UNSPECIFIED", "OTHER", "LANGUAGE", "MALFORMED_FUNCTION_CALL", "UNEXPECTED_TOOL_CALL", "NO_IMAGE":
+		return StopReasonError, nil
+	default:
+		return "", fmt.Errorf("Unhandled stop reason: %s", reason)
+	}
+}
+
+func isGemma4Model(id string) bool {
+	s := strings.ToLower(id)
+	return strings.Contains(s, "gemma-4") || strings.Contains(s, "gemma4")
+}
+func isGemini3ProModel(id string) bool {
+	s := strings.ToLower(id)
+	i := strings.Index(s, "gemini-3")
+	if i < 0 {
+		return false
+	}
+	rest := s[i+len("gemini-3"):]
+	if strings.HasPrefix(rest, ".") {
+		rest = rest[1:]
+		n := 0
+		for n < len(rest) && rest[n] >= '0' && rest[n] <= '9' {
+			n++
+		}
+		if n == 0 {
+			return false
+		}
+		rest = rest[n:]
+	}
+	return strings.HasPrefix(rest, "-pro")
+}
+func usesGoogleThinkingLevels(modelID string) bool {
+	s := strings.ToLower(modelID)
+	for _, major := range []string{"1", "2"} {
+		needle := "gemini-" + major
+		from := 0
+		for from < len(s) {
+			i := strings.Index(s[from:], needle)
+			if i < 0 {
+				break
+			}
+			i += from
+			rest := s[i+len(needle):]
+			if strings.HasPrefix(rest, ".") {
+				rest = rest[1:]
+				n := 0
+				for n < len(rest) && rest[n] >= '0' && rest[n] <= '9' {
+					n++
+				}
+				if n == 0 {
+					from = i + 1
+					continue
+				}
+				rest = rest[n:]
+			}
+			if rest == "" || strings.HasPrefix(rest, "-") {
+				return false
+			}
+			from = i + 1
+		}
+	}
+	return true
 }
