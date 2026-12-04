@@ -12,7 +12,6 @@ type UnavailablePythonSkill struct {
 	ImportName string
 	Error      string
 }
-type KernelPythonSkill struct{ Name, ImportName, PackagePath, PyprojectPath string }
 
 func ParseUnavailablePythonSkills(stdout string) []UnavailablePythonSkill {
 	i := strings.Index(stdout, PythonSkillImportErrorReportMarker)

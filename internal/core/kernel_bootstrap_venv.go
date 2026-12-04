@@ -141,14 +141,7 @@ func SyncPythonSkills(uv UvCommand, project *string, venv, python, sourceDir, ru
 	})
 	return WriteBootstrapVersion(venv, runtimeIdentity, merged)
 }
-func containsString(xs []string, s string) bool {
-	for _, x := range xs {
-		if x == s {
-			return true
-		}
-	}
-	return false
-}
+
 func KernelBaseReady(python, venv, runtimeIdentity string) bool {
 	version, raw := ReadBootstrapVersionRaw(venv)
 	return BootstrapBaseVersionCurrent(version, runtimeIdentity) && HasBeehiveRuntimeMemoized(python, runtimeIdentity, raw, InstalledRuntimeIdentity(python, venv), venv)

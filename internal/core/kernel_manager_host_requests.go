@@ -50,7 +50,7 @@ func (i *Inner) handleHostRequest(data json.RawMessage) (json.RawMessage, error)
 	if obj == nil {
 		return nil, fmt.Errorf("host request payload must be an object")
 	}
-	requestType, ok := rawString(obj, "type")
+	requestType, ok := kernelRawString(obj, "type")
 	if !ok || requestType == "" {
 		return nil, fmt.Errorf("host request payload must have a string type")
 	}

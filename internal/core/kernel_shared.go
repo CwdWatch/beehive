@@ -198,22 +198,22 @@ func rawObject(raw json.RawMessage) map[string]json.RawMessage {
 	_ = json.Unmarshal(raw, &o)
 	return o
 }
-func rawString(o map[string]json.RawMessage, key string) (string, bool) {
+func kernelRawString(o map[string]json.RawMessage, key string) (string, bool) {
 	var v string
 	e := json.Unmarshal(o[key], &v)
 	return v, e == nil
 }
 func ParseDiffDisplay(payload json.RawMessage) (*KernelDiffDisplay, bool) {
 	o := rawObject(payload)
-	path, ok := rawString(o, "path")
+	path, ok := kernelRawString(o, "path")
 	if !ok {
 		return nil, false
 	}
-	old, ok := rawString(o, "old_str")
+	old, ok := kernelRawString(o, "old_str")
 	if !ok {
 		return nil, false
 	}
-	newValue, ok := rawString(o, "new_str")
+	newValue, ok := kernelRawString(o, "new_str")
 	if !ok {
 		return nil, false
 	}
@@ -228,11 +228,11 @@ func ParseDiffDisplay(payload json.RawMessage) (*KernelDiffDisplay, bool) {
 }
 func ParseAttachmentDisplay(payload json.RawMessage) (*KernelAttachment, *AttachmentOversized) {
 	o := rawObject(payload)
-	mime, ok := rawString(o, "mime_type")
+	mime, ok := kernelRawString(o, "mime_type")
 	if !ok {
 		return nil, nil
 	}
-	data, ok := rawString(o, "data")
+	data, ok := kernelRawString(o, "data")
 	if !ok {
 		return nil, nil
 	}
@@ -240,7 +240,7 @@ func ParseAttachmentDisplay(payload json.RawMessage) (*KernelAttachment, *Attach
 		return nil, &AttachmentOversized{}
 	}
 	a := &KernelAttachment{MimeType: mime, Data: data}
-	if path, ok := rawString(o, "path"); ok {
+	if path, ok := kernelRawString(o, "path"); ok {
 		a.Path = &path
 	}
 	return a, nil
@@ -248,15 +248,15 @@ func ParseAttachmentDisplay(payload json.RawMessage) (*KernelAttachment, *Attach
 func ParseSentAgentMessage(payload json.RawMessage) (*KernelSentAgentMessage, bool) {
 	o := rawObject(payload)
 	target := rawObject(o["target"])
-	id, ok := rawString(o, "id")
+	id, ok := kernelRawString(o, "id")
 	if !ok {
 		return nil, false
 	}
-	message, ok := rawString(o, "message")
+	message, ok := kernelRawString(o, "message")
 	if !ok {
 		return nil, false
 	}
-	status, ok := rawString(o, "deliveryStatus")
+	status, ok := kernelRawString(o, "deliveryStatus")
 	if !ok {
 		return nil, false
 	}
@@ -264,22 +264,22 @@ func ParseSentAgentMessage(payload json.RawMessage) (*KernelSentAgentMessage, bo
 	if delivery != SentDelivered && delivery != SentQueued {
 		return nil, false
 	}
-	activeID, ok := rawString(target, "activeSessionId")
+	activeID, ok := kernelRawString(target, "activeSessionId")
 	if !ok {
 		return nil, false
 	}
-	sessionID, ok := rawString(target, "sessionId")
+	sessionID, ok := kernelRawString(target, "sessionId")
 	if !ok {
 		return nil, false
 	}
 	result := &KernelSentAgentMessage{ID: id, Message: message, DeliveryStatus: delivery, Target: SentAgentMessageTarget{ActiveSessionID: activeID, SessionID: sessionID}}
-	if role, ok := rawString(o, "receiverRole"); ok {
+	if role, ok := kernelRawString(o, "receiverRole"); ok {
 		r := ReceiverRole(role)
 		if r == ReceiverParent || r == ReceiverSibling || r == ReceiverChild {
 			result.ReceiverRole = &r
 		}
 	}
-	if name, ok := rawString(target, "sessionName"); ok {
+	if name, ok := kernelRawString(target, "sessionName"); ok {
 		result.Target.SessionName = &name
 	}
 	return result, true

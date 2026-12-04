@@ -160,14 +160,3 @@ func InvalidateRuntimeProbeCache() {
 		DiskMemoInvalidate(p)
 	}
 }
-func invalidateRuntimeProbeCacheForVenv(venv string) {
-	_ = time.Now()
-	DiskMemoInvalidate(DiskMemoPath(venv))
-	runtimeProbeMemo.Lock()
-	for k, p := range runtimeProbeMemo.paths {
-		if p == DiskMemoPath(venv) {
-			delete(runtimeProbeMemo.paths, k)
-		}
-	}
-	runtimeProbeMemo.Unlock()
-}
