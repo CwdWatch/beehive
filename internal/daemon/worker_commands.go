@@ -25,6 +25,21 @@ func clearedAgentMessageBounceText(receiver, message string) string {
 	return prefix + string(body)
 }
 
+// transcriptPage decodes the optional display-transcript page of a command payload.
+func transcriptPage(payload json.RawMessage) *TranscriptPage {
+	var envelope struct {
+		Page json.RawMessage `json:"page"`
+	}
+	if json.Unmarshal(payload, &envelope) != nil || len(envelope.Page) == 0 {
+		return nil
+	}
+	var page TranscriptPage
+	if json.Unmarshal(envelope.Page, &page) != nil {
+		return nil
+	}
+	return &page
+}
+
 // workflowContextCompaction returns the durable compaction record for a workflow rewrite.
 func workflowContextCompaction(summary, name string) json.RawMessage {
 	value := struct {
