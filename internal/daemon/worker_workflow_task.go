@@ -66,3 +66,50 @@ func workflowContinuation(runID string, busy bool) QueuedItem {
 	key := "workflow-continuation:" + runID
 	return QueuedItem{Message: "Continue from the updated self.session state. Resume the interrupted task without repeating completed work.", Priority: PriorityHuman, QueueKey: &key, QueueVisible: busy, Policy: policy}
 }
+
+// workflowMemoryRewrite applies the configured output field. An apply failure
+// replaces an otherwise successful workflow result with an error, matching the
+// task's fail-closed memory semantics.
+func workflowMemoryRewrite(output json.RawMessage, field string, apply func(json.RawMessage) (string, error)) (string, error) {
+	if field == "" {
+		return "", nil
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(output, &fields); err != nil {
+		return "", fmt.Errorf("workflow memory output must be an object: %w", err)
+	}
+	value, ok := fields[field]
+	if !ok {
+		return "", fmt.Errorf("workflow memory output field %q is missing", field)
+	}
+	backup, err := apply(value)
+	if err != nil {
+		return "", fmt.Errorf("apply workflow memory rewrite: %w", err)
+	}
+	return backup, nil
+}
+
+// enqueueWorkflowContinuation inserts the continuation into the correct lane.
+// Priority insertion preserves FIFO order among equal-priority work.
+func enqueueWorkflowContinuation(core *SessionCore, runID string) {
+	item := workflowContinuation(runID, core.Busy)
+	if core.Busy {
+		core.FollowUp = EnqueuePriority(core.FollowUp, item)
+	} else {
+		core.Steering = EnqueuePriority(core.Steering, item)
+	}
+}
+
+// workflowResultCustomRow creates the persisted slash-command result row.
+func workflowResultCustomRow(name string, description WorkflowDescription, timestamp uint64, customType string) json.RawMessage {
+	row := struct {
+		Role       string          `json:"role"`
+		CustomType string          `json:"customType"`
+		Content    string          `json:"content"`
+		Display    bool            `json:"display"`
+		Timestamp  uint64          `json:"timestamp"`
+		Details    json.RawMessage `json:"details"`
+	}{"custom", customType, description.Text, true, timestamp, description.Details}
+	encoded, _ := json.Marshal(row)
+	return encoded
+}

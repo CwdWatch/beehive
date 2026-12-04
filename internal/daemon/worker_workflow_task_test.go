@@ -1,0 +1,57 @@
+package daemon
+
+import (
+	"encoding/json"
+	"errors"
+	"strings"
+	"testing"
+)
+
+func TestWorkflowMemoryRewriteRequiresAndAppliesOutputField(t *testing.T) {
+	var applied string
+	backup, err := workflowMemoryRewrite(json.RawMessage(`{"memories":[1]}`), "memories", func(value json.RawMessage) (string, error) { applied = string(value); return "/backup", nil })
+	if err != nil || backup != "/backup" || applied != `[1]` {
+		t.Fatalf("backup=%q applied=%s err=%v", backup, applied, err)
+	}
+	if _, err := workflowMemoryRewrite(json.RawMessage(`{}`), "memories", func(json.RawMessage) (string, error) { return "", nil }); err == nil {
+		t.Fatal("missing field accepted")
+	}
+	boom := errors.New("disk full")
+	_, err = workflowMemoryRewrite(json.RawMessage(`{"memories":[]}`), "memories", func(json.RawMessage) (string, error) { return "", boom })
+	if err == nil || !strings.Contains(err.Error(), "apply workflow memory rewrite") {
+		t.Fatalf("err=%v", err)
+	}
+}
+
+func TestEnqueueWorkflowContinuationUsesBusyLane(t *testing.T) {
+	core := NewSessionCore("session")
+	core.Busy = true
+	enqueueWorkflowContinuation(core, "run")
+	if len(core.Steering) != 0 || len(core.FollowUp) != 1 || core.FollowUp[0].Policy != TurnQueued || !core.FollowUp[0].QueueVisible {
+		t.Fatalf("core=%+v", core)
+	}
+	core.Busy = false
+	enqueueWorkflowContinuation(core, "idle")
+	if len(core.Steering) != 1 || core.Steering[0].Policy != TurnDirect || core.Steering[0].QueueVisible {
+		t.Fatalf("core=%+v", core)
+	}
+}
+
+func TestWorkflowResultCustomRowShape(t *testing.T) {
+	description := describeWorkflowResult("review", json.RawMessage(`{"ok":true}`), nil, "", "")
+	row := workflowResultCustomRow("review", description, 123, "slash-command-result")
+	var got map[string]json.RawMessage
+	if err := json.Unmarshal(row, &got); err != nil {
+		t.Fatal(err)
+	}
+	var role, content string
+	var display bool
+	var timestamp uint64
+	_ = json.Unmarshal(got["role"], &role)
+	_ = json.Unmarshal(got["content"], &content)
+	_ = json.Unmarshal(got["display"], &display)
+	_ = json.Unmarshal(got["timestamp"], &timestamp)
+	if role != "custom" || !display || timestamp != 123 || !strings.HasPrefix(content, "Workflow review\n") {
+		t.Fatalf("row=%s", row)
+	}
+}
