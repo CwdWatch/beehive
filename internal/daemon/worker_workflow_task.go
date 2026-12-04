@@ -54,9 +54,9 @@ func describeWorkflowResult(name string, output json.RawMessage, runErr error, c
 
 // workflowContinuation builds the human-priority follow-up after a successful interrupting workflow.
 func workflowContinuation(runID string, busy bool) QueuedItem {
-	policy, lane := TurnDirect, LaneSteering
+	policy := TurnDirect
 	if busy {
-		policy, lane = TurnQueued, LaneFollowUp
+		policy = TurnQueued
 	}
 	key := "workflow-continuation:" + runID
 	return QueuedItem{Message: "Continue from the updated self.session state. Resume the interrupted task without repeating completed work.", Priority: PriorityHuman, QueueKey: &key, QueueVisible: busy, Policy: policy}
