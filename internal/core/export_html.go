@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -50,4 +51,64 @@ func WriteSessionExport(html, sessionFile string, output *string) (string, error
 		return "", fmt.Errorf("write export: %w", e)
 	}
 	return name, nil
+}
+
+// SessionDataFromFile reads the header and ordered entries from session JSONL.
+func SessionDataFromFile(path string) (SessionExportData, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return SessionExportData{}, err
+	}
+	defer file.Close()
+	decoder := json.NewDecoder(file)
+	var lines []json.RawMessage
+	for {
+		var row json.RawMessage
+		err := decoder.Decode(&row)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return SessionExportData{}, fmt.Errorf("decode session JSONL: %w", err)
+		}
+		if len(strings.TrimSpace(string(row))) != 0 {
+			lines = append(lines, row)
+		}
+	}
+	if len(lines) == 0 {
+		return SessionExportData{}, fmt.Errorf("session file has no header")
+	}
+	var header any
+	if err := json.Unmarshal(lines[0], &header); err != nil {
+		return SessionExportData{}, err
+	}
+	entries := make([]any, 0, len(lines)-1)
+	var leaf *string
+	for _, raw := range lines[1:] {
+		var entry map[string]any
+		if err := json.Unmarshal(raw, &entry); err != nil {
+			return SessionExportData{}, err
+		}
+		entries = append(entries, entry)
+		if id, ok := entry["id"].(string); ok {
+			value := id
+			leaf = &value
+		}
+	}
+	return SessionExportData{Header: header, Entries: entries, LeafID: leaf}, nil
+}
+
+// ExportToolInfo is the model-facing tool contract included in an export.
+type ExportToolInfo struct {
+	Name, Description string
+	Parameters        any
+}
+
+// ToolsSection converts registered tools into the export wire shape.
+func ToolsSection(tools []ExportToolInfo) []any {
+	out := make([]any, len(tools))
+	for i, tool := range tools {
+		out[i] = map[string]any{"name": tool.Name, "description": tool.Description, "parameters": tool.Parameters}
+	}
+	return out
 }
