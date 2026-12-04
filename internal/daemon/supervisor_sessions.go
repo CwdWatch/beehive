@@ -233,16 +233,113 @@ func (s *Supervisor) HandleList(ctx context.Context, commandID, typeName string,
 		}
 	} else {
 		infos := listSessions(dir)
+		residents := s.registry.List()
+		live := s.workerSummaries(ctx, residents)
+		used := make([]bool, len(residents))
 		for _, info := range infos {
-			if cwd == nil || info.Cwd == *cwd {
+			if cwd != nil && info.Cwd != *cwd {
+				continue
+			}
+			canonical := CanonicalSessionFileString(info.Path)
+			found := -1
+			for i, resident := range residents {
+				if !used[i] && resident.Descriptor.SessionFile != "" && CanonicalSessionFileString(resident.Descriptor.SessionFile) == canonical {
+					found = i
+					break
+				}
+			}
+			if found >= 0 {
+				used[found] = true
+				summaries = append(summaries, live[found])
+			} else {
 				summaries = append(summaries, SavedSessionSummary(info))
 			}
 		}
-		for _, resident := range s.registry.List() {
-			summaries = append(summaries, s.workerSummary(ctx, resident))
+		ledger, ledgerErr := s.rlmSpawnLedgerFor(sessionDir)
+		if ledgerErr == nil {
+			edges, _, edgeErr := ledger.EdgesWithDeletedChildren()
+			if edgeErr == nil {
+				known := make(map[string]struct{})
+				parentIDs := make(map[string]string)
+				activeFiles := make(map[string]struct{})
+				for _, info := range infos {
+					known[CanonicalSessionFileString(info.Path)] = struct{}{}
+				}
+				for _, resident := range residents {
+					file := resident.Descriptor.SessionFile
+					if file != "" {
+						key := CanonicalSessionFileString(file)
+						known[key] = struct{}{}
+						parentIDs[key] = resident.WorkerID
+						activeFiles[key] = struct{}{}
+					}
+				}
+				emitted := make(map[string]struct{})
+				for pass := 0; pass < len(edges); pass++ {
+					changed := false
+					for _, edge := range edges {
+						parent := CanonicalSessionFileString(edge.Parent)
+						child := CanonicalSessionFileString(edge.Child)
+						if _, ok := known[parent]; !ok {
+							continue
+						}
+						if _, ok := known[child]; ok {
+							continue
+						}
+						known[child] = struct{}{}
+						changed = true
+						if _, active := activeFiles[child]; active {
+							continue
+						}
+						info, ok := ReadSessionInfo(edge.Child)
+						if !ok || (cwd != nil && info.Cwd != *cwd) {
+							continue
+						}
+						if _, dup := emitted[child]; dup {
+							continue
+						}
+						parentID := parentIDs[parent]
+						var activeID *string
+						if parentID != "" {
+							activeID = &parentID
+						}
+						row := PassiveChildSummary(PassiveRLMChild{Edge: RLMChildLedgerEdge{ChildID: edge.ChildID, Parent: edge.Parent, Child: edge.Child, Depth: edge.Depth, Name: edge.Name}, Info: sessionInfoMap(info), ParentActiveSessionID: activeID})
+						summaries = append(summaries, row)
+						emitted[child] = struct{}{}
+					}
+					if !changed {
+						break
+					}
+				}
+			}
+		}
+		for i, summary := range live {
+			if !used[i] {
+				summaries = append(summaries, summary)
+			}
 		}
 	}
 	return DaemonResponse{Type: typeName, ID: &commandID, Success: true, Data: map[string]any{"sessions": summaries}}
+}
+
+func sessionInfoMap(info SessionInfo) map[string]any {
+	row := map[string]any{"path": info.Path, "id": info.ID, "cwd": info.Cwd, "rlmDepth": info.RLMDepth, "created": info.Created, "modified": info.Modified, "messageCount": info.MessageCount, "firstMessage": info.FirstMessage}
+	if info.Name != nil {
+		row["name"] = *info.Name
+	}
+	if info.State != nil {
+		row["state"] = *info.State
+	}
+	if info.ThinkingLevel != nil {
+		row["thinkingLevel"] = *info.ThinkingLevel
+	}
+	if info.Usage != nil {
+		row["usage"] = info.Usage
+	}
+	if info.ParentSessionPath != nil {
+		row["parentSessionPath"] = *info.ParentSessionPath
+	}
+	return row
 }
 
 // HandleCreate runs the serialized create/reuse admission and returns the live session summary.
