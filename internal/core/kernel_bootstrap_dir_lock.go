@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-const bootstrapLockName = ".bootstrap-lock"
+const bootstrapLockName = ".bootstrap.lock"
 const bootstrapLockRetryMS = 100
 const bootstrapLockStaleWithoutPIDMS = 30_000
 const bootstrapLockWait = 120 * time.Second
