@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"html"
 	"net"
-	"net/url"
 	"strings"
 	"sync"
 )
@@ -49,16 +48,46 @@ func QueryParam(query, name string) *string {
 			continue
 		}
 		kv := strings.SplitN(pair, "=", 2)
-		key, _ := url.QueryUnescape(kv[0])
+		key := percentDecode(strings.ReplaceAll(kv[0], "+", " "))
 		if key == name {
-			v := ""
+			value := ""
 			if len(kv) > 1 {
-				v, _ = url.QueryUnescape(kv[1])
+				value = percentDecode(strings.ReplaceAll(kv[1], "+", " "))
 			}
-			return &v
+			return &value
 		}
 	}
 	return nil
+}
+func percentDecode(value string) string {
+	src := []byte(value)
+	out := make([]byte, 0, len(src))
+	for i := 0; i < len(src); {
+		if src[i] == '%' && i+2 < len(src) {
+			if hi, ok := fromHex(src[i+1]); ok {
+				if lo, ok := fromHex(src[i+2]); ok {
+					out = append(out, hi<<4|lo)
+					i += 3
+					continue
+				}
+			}
+		}
+		out = append(out, src[i])
+		i++
+	}
+	return strings.ToValidUTF8(string(out), "�")
+}
+func fromHex(b byte) (byte, bool) {
+	switch {
+	case b >= '0' && b <= '9':
+		return b - '0', true
+	case b >= 'a' && b <= 'f':
+		return b - 'a' + 10, true
+	case b >= 'A' && b <= 'F':
+		return b - 'A' + 10, true
+	default:
+		return 0, false
+	}
 }
 func RenderOAuthPage(title, message string, details *string) string {
 	d := ""
@@ -71,6 +100,16 @@ func RenderOAuthPage(title, message string, details *string) string {
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>` + html.EscapeString(title) + `</title>
+  <style>
+    body { margin: 0; min-height: 100vh; display: flex; align-items: center;
+           justify-content: center; padding: 24px; background: #000; color: #fff;
+           font-family: ui-sans-serif, system-ui, sans-serif; text-align: center; }
+    main { width: 100%; max-width: 560px; }
+    h1 { margin: 0 0 10px; font-size: 28px; line-height: 1.15; font-weight: 650; }
+    p { margin: 0; line-height: 1.7; color: #a1a1aa; font-size: 15px; }
+    .details { margin-top: 16px; font-family: ui-monospace, monospace; font-size: 13px;
+                color: #a1a1aa; white-space: pre-wrap; word-break: break-word; }
+  </style>
 </head>
 <body>
   <main>
