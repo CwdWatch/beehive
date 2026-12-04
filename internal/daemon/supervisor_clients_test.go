@@ -73,3 +73,16 @@ func TestClientResponseSpliceableRequiresTypedPathForBookkeeping(t *testing.T) {
 		t.Fatal("attach without active-session hint must not be relayed raw")
 	}
 }
+
+func TestClientAttachPayloadDefaultsCapabilitiesWhenAbsentOrNull(t *testing.T) {
+	for _, command := range []string{`{"type":"attach"}`, `{"type":"attach","capabilities":null}`} {
+		_, payload, err := ClientCommandPayload(json.RawMessage(command), "client")
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := `{"type":"attach","clientId":"client","capabilities":["attach_snapshot","event_sequence","slim_attach"],"clientCapabilities":["attach_snapshot","event_sequence"]}`
+		if string(payload) != want {
+			t.Errorf("payload for %s = %s, want %s", command, payload, want)
+		}
+	}
+}

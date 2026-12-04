@@ -37,7 +37,7 @@ func ClientCommandPayload(command json.RawMessage, clientID string) (string, jso
 	}
 	if kind == "attach" || kind == "reattach" {
 		var clientCapabilities []string
-		if raw, ok := payload.Values["capabilities"]; ok {
+		if raw, ok := payload.Values["capabilities"]; ok && string(raw) != "null" {
 			_ = json.Unmarshal(raw, &clientCapabilities)
 		} else {
 			clientCapabilities = []string{"attach_snapshot", "event_sequence"}
