@@ -20,3 +20,11 @@ func TestAwsFilePathsOverridesNeedNoHome(t *testing.T) {
 		t.Fatalf("%+v", p)
 	}
 }
+
+func TestBedrockCredentialResolutionPrefersEnv(t *testing.T) {
+	values := map[string]string{"AWS_ACCESS_KEY_ID": "key", "AWS_SECRET_ACCESS_KEY": "secret", "AWS_SESSION_TOKEN": "session"}
+	got, err := ResolveBedrockCredentials("", func(k string) (string, bool) { v, ok := values[k]; return v, ok }, "")
+	if err != nil || got == nil || got.AccessKeyID != "key" || got.SessionToken == nil || *got.SessionToken != "session" {
+		t.Fatalf("%+v %v", got, err)
+	}
+}

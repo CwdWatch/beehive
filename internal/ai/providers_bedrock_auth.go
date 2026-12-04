@@ -1,6 +1,8 @@
 package ai
 
 import (
+	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 )
@@ -68,4 +70,35 @@ func awsFilePaths(lookup func(string) (string, bool), home string) AwsFilePaths 
 		return filepath.Join(home, defaultRel)
 	}
 	return AwsFilePaths{Credentials: path("AWS_SHARED_CREDENTIALS_FILE", ".aws/credentials"), Config: path("AWS_CONFIG_FILE", ".aws/config")}
+}
+
+func ResolveBedrockCredentials(profile string, lookup func(string) (string, bool), home string) (*AwsCredentials, error) {
+	if skip, _ := lookup("AWS_BEDROCK_SKIP_AUTH"); skip == "1" {
+		return &AwsCredentials{AccessKeyID: "dummy-access-key", SecretAccessKey: "dummy-secret-key"}, nil
+	}
+	access, aok := lookup("AWS_ACCESS_KEY_ID")
+	secret, sok := lookup("AWS_SECRET_ACCESS_KEY")
+	if aok && access != "" && sok && secret != "" {
+		var token *string
+		if v, ok := lookup("AWS_SESSION_TOKEN"); ok && v != "" {
+			token = &v
+		}
+		return &AwsCredentials{access, secret, token}, nil
+	}
+	if profile == "" {
+		if v, ok := lookup("AWS_PROFILE"); ok && v != "" {
+			profile = v
+		} else {
+			profile = "default"
+		}
+	}
+	paths := awsFilePaths(lookup, home)
+	if paths.Credentials != "" {
+		if data, err := os.ReadFile(paths.Credentials); err == nil {
+			if creds := parseINICredentials(string(data), profile); creds != nil {
+				return creds, nil
+			}
+		}
+	}
+	return nil, fmt.Errorf("AWS credentials for profile %q not found", profile)
 }
