@@ -71,8 +71,11 @@ func ReadSessionInfo(path string) (SessionInfo, bool) {
 		return SessionInfo{}, false
 	}
 	defer f.Close()
-	info,_:=readSessionInfoHandle(f,path)
-	return info,info.Path!=""
+	info, behind := readSessionInfoHandle(f, path)
+	if info.Path != "" && behind {
+		PersistInfoSidecar(path)
+	}
+	return info, info.Path != ""
 }
 
 type sessionInfoGeneration struct {
@@ -260,15 +263,24 @@ func readSessionInfoHandle(f *os.File, path string) (SessionInfo, bool) {
 	if !ok {
 		return SessionInfo{}, false
 	}
-	if info,ok:=getCachedSessionInfo(path,generation);ok {return info,false}
-	state:=cachedSessionInfoFor(path,generation,f)
-	sidecarBehind:=false
-	if state==nil {
-		loaded:=LoadInfoSidecar(path)
-		if loaded {if info,ok:=getCachedSessionInfo(path,generation);ok {return info,false};state=cachedSessionInfoFor(path,generation,f)}
-		sidecarBehind=true
+	if info, ok := getCachedSessionInfo(path, generation); ok {
+		return info, false
 	}
-	if state==nil {state=&cachedSessionInfo{generation:generation,tail:[]byte{},acc:sessionInfoAccumulator{info:SessionInfo{Path:path},usageIndex:make(map[string]int),attributedIDs:make(map[string]struct{})}}}
+	state := cachedSessionInfoFor(path, generation, f)
+	sidecarBehind := false
+	if state == nil {
+		loaded := LoadInfoSidecar(path)
+		if loaded {
+			if info, ok := getCachedSessionInfo(path, generation); ok {
+				return info, false
+			}
+			state = cachedSessionInfoFor(path, generation, f)
+		}
+		sidecarBehind = true
+	}
+	if state == nil {
+		state = &cachedSessionInfo{generation: generation, tail: []byte{}, acc: sessionInfoAccumulator{info: SessionInfo{Path: path}, usageIndex: make(map[string]int), attributedIDs: make(map[string]struct{})}}
+	}
 	if _, err := f.Seek(state.offset, io.SeekStart); err != nil {
 		return SessionInfo{}, false
 	}
@@ -317,11 +329,7 @@ func readSessionInfoHandle(f *os.File, path string) (SessionInfo, bool) {
 		return SessionInfo{}, false
 	}
 	if state.acc.lastActivity == 0 {
-		if created, err := time.Parse(time.RFC3339Nano, result.Created); err == nil {
-			result.Modified = created.UTC().Format("2006-01-02T15:04:05.000Z")
-		} else if stat, err := f.Stat(); err == nil {
-			result.Modified = stat.ModTime().UTC().Format("2006-01-02T15:04:05.000Z")
-		}
+		if created,ok:=ISOToUnixMS(result.Created);ok {result.Modified=ISOFromUnixMS(created)} else if stat,err:=f.Stat();err==nil {result.Modified=stat.ModTime().UTC().Format("2006-01-02T15:04:05.000Z")}
 	}
 	// Only cache a certified full-prefix state; an open message clock is the signal that this fold is complete.
 	if _, ok := state.acc.infoHeaderValid(); ok && state.acc.lastActivity > 0 {
@@ -332,11 +340,10 @@ func readSessionInfoHandle(f *os.File, path string) (SessionInfo, bool) {
 				copyResult := result
 				state.info = &copyResult
 				storeSessionInfo(path, state)
-				PersistInfoSidecar(path)
 			}
 		}
 	}
-	return result, true
+	return result, sidecarBehind
 }
 func (a sessionInfoAccumulator) infoHeaderValid() (SessionHeader, bool) {
 	if a.info.ID == "" {
@@ -363,6 +370,14 @@ func finishSessionInfo(a sessionInfoAccumulator) SessionInfo {
 	a.info.Usage = SessionUsageSummaryFrom(total)
 	return a.info
 }
+func sessionISOFromUnixMilliseconds(milliseconds uint64) string {
+	const maxInt64 = uint64(^uint64(0) >> 1)
+	if milliseconds > maxInt64 {
+		milliseconds = maxInt64
+	}
+	return time.UnixMilli(int64(milliseconds)).UTC().Format("2006-01-02T15:04:05.000Z")
+}
+
 func rawJSONString(raw json.RawMessage) (string, bool) {
 	var value string
 	if len(raw) == 0 || json.Unmarshal(raw, &value) != nil {
@@ -371,7 +386,14 @@ func rawJSONString(raw json.RawMessage) (string, bool) {
 	return value, true
 }
 
+func validOptionalString(raw json.RawMessage) bool {
+ if len(raw)==0||bytes.Equal(bytes.TrimSpace(raw),[]byte("null")){return true}
+ _,ok:=rawJSONString(raw);return ok
+}
+
 func foldSessionInfoLine(a *sessionInfoAccumulator, line []byte) bool {
+	var envelope struct {Type *string `json:"type"`;ID *string `json:"id"`;Timestamp *string `json:"timestamp"`;ParentID json.RawMessage `json:"parentId"`;TargetID json.RawMessage `json:"targetId"`}
+	if json.Unmarshal(line,&envelope)!=nil||envelope.Type==nil||envelope.ID==nil||envelope.Timestamp==nil||!validOptionalString(envelope.ParentID)||!validOptionalString(envelope.TargetID) {return true}
 	var row struct {
 		Type           string          `json:"type"`
 		ID             string          `json:"id"`
@@ -382,7 +404,7 @@ func foldSessionInfoLine(a *sessionInfoAccumulator, line []byte) bool {
 		Provider       json.RawMessage `json:"provider"`
 		ModelID        json.RawMessage `json:"modelId"`
 		ThinkingLevel  json.RawMessage `json:"thinkingLevel"`
-		TargetID       string          `json:"targetId"`
+		TargetID       json.RawMessage `json:"targetId"`
 		ChildUsage     json.RawMessage `json:"childUsage"`
 		AggregateUsage json.RawMessage `json:"aggregateUsage"`
 		Usage          json.RawMessage `json:"usage"`
@@ -455,13 +477,7 @@ func foldSessionInfoLine(a *sessionInfoAccumulator, line []byte) bool {
 		}
 	case "message":
 		var messageUsage *Usage
-		if len(row.Message.Usage) > 0 {
-			var parsed Usage
-			if json.Unmarshal(row.Message.Usage, &parsed) != nil {
-				return true
-			}
-			messageUsage = &parsed
-		}
+		if len(row.Message.Usage)>0&&!bytes.Equal(bytes.TrimSpace(row.Message.Usage),[]byte("null")) {var parsed Usage;if json.Unmarshal(row.Message.Usage,&parsed)!=nil {return true};messageUsage=&parsed}
 		a.info.MessageCount++
 		role, _ := rawJSONString(row.Message.Role)
 		provider, providerOK := rawJSONString(row.Message.Provider)
@@ -487,12 +503,13 @@ func foldSessionInfoLine(a *sessionInfoAccumulator, line []byte) bool {
 			var ms uint64
 			if json.Unmarshal(row.Message.Timestamp, &ms) == nil && ms > a.lastActivity {
 				a.lastActivity = ms
-				a.info.Modified = time.UnixMilli(int64(ms)).UTC().Format("2006-01-02T15:04:05.000Z")
+				a.info.Modified = sessionISOFromUnixMilliseconds(ms)
 			}
 		}
 	case "child_usage_attributed":
-		i, ok := a.usageIndex[row.TargetID]
-		if !ok || len(row.ChildUsage) == 0 || len(row.AggregateUsage) == 0 || row.ChildUsage[0] != '{' || row.AggregateUsage[0] != '{' {
+		targetID,targetOK:=rawJSONString(row.TargetID)
+		i, ok := a.usageIndex[targetID]
+		if !targetOK || !ok || len(row.ChildUsage) == 0 || len(row.AggregateUsage) == 0 || row.ChildUsage[0] != '{' || row.AggregateUsage[0] != '{' {
 			return true
 		}
 		var child, aggregate Usage
