@@ -1,0 +1,37 @@
+package core
+
+import (
+	"os"
+	"path/filepath"
+	"reflect"
+	"testing"
+)
+
+func TestPackageResourceDiscoveryHonorsIgnoreRulesAndSkillBoundary(t *testing.T) {
+	root := t.TempDir()
+	makeFile := func(name, content string) {
+		t.Helper()
+		p := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Dir(p), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	makeFile(".gitignore", "hidden/\n")
+	makeFile("visible.md", "")
+	makeFile("hidden/no.md", "")
+	makeFile("bundle/SKILL.md", "")
+	makeFile("bundle/nested/SKILL.md", "")
+	got := collectFiles(root, markdownFile)
+	want := []string{filepath.Join(root, "visible.md")}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("collectFiles()=%v, want %v", got, want)
+	}
+	skills := collectSkillEntries(root, beehiveSkillDiscovery)
+	want = []string{filepath.Join(root, "bundle", "SKILL.md")}
+	if !reflect.DeepEqual(skills, want) {
+		t.Fatalf("collectSkillEntries()=%v, want %v", skills, want)
+	}
+}
