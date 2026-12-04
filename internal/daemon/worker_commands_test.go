@@ -7,6 +7,29 @@ import (
 	"unicode/utf8"
 )
 
+func TestWorkerCommandRouting(t *testing.T) {
+	cases := map[string]WorkerCommandHandler{
+		"create":           WorkerHandlerHandleCreate,
+		"prompt":           WorkerHandlerHandlePrompt,
+		"prompt_and_wait":  WorkerHandlerHandlePrompt,
+		"set_session_name": WorkerHandlerHandleRename,
+		"list_kernel_bash": WorkerHandlerHandleKernelBashActivity,
+		"heartbeat_update": WorkerHandlerHandleHeartbeatUpdate,
+	}
+	for command, want := range cases {
+		got, ok := RouteWorkerCommand(command)
+		if !ok || got != want {
+			t.Errorf("RouteWorkerCommand(%q) = (%q, %v), want (%q, true)", command, got, ok, want)
+		}
+	}
+	if got, ok := RouteWorkerCommand("not_a_worker_command"); ok {
+		t.Fatalf("unknown command routed to %q", got)
+	}
+	if len(workerCommandHandlers) != 110 {
+		t.Fatalf("routing table has %d commands, want all 110 worker commands", len(workerCommandHandlers))
+	}
+}
+
 func TestClearedAgentMessageBounceHonorsRuneLimit(t *testing.T) {
 	got := clearedAgentMessageBounceText(strings.Repeat("界", 20000), strings.Repeat("文", 20000))
 	if utf8.RuneCountInString(got) != defaultAgentMessageMaxChars || !strings.HasPrefix(got, "Your agent message was cleared from ") {
