@@ -85,7 +85,7 @@ func TestPortedRustClassifierFixtures(t *testing.T) {
 }
 
 func TestIncidentTimestampDateParseSubset(t *testing.T) {
-	cases := map[string]int64{"2026-09-10": 1788998400000, "2026-09-10T20:00Z": 1789070400000, "2026-09-10T20:00:00.7654+02:00": 1789063200765, "2026-09-10T20:00-0700": 1789081200000}
+	cases := map[string]int64{"2026-09-10": 1788998400000, "2026-09-10T20:00Z": 1789070400000, "2026-09-10T20:00:00.7654+02:00": 1789063200765, "2026-09-10T20:00-0700": 1789095600000}
 	for s, want := range cases {
 		got := TimestampToMs(s)
 		if got == nil || *got != want {
