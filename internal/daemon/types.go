@@ -49,7 +49,7 @@ func MessageTimestampMS(message json.RawMessage) *uint64 {
 		Timestamp *uint64 `json:"timestamp"`
 	}
 	_ = json.Unmarshal(message, &v)
-	return v
+	return v.Timestamp
 }
 
 type ContextHealthSnapshot struct {
