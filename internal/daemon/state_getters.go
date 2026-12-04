@@ -6,13 +6,98 @@ import (
 	"fmt"
 )
 
+// ConnectionStateInputs are captured under one worker-core snapshot and
+// assembled into the wire object here, rather than delegated as finished JSON.
+type ConnectionStateInputs struct {
+	Values                  map[string]json.RawMessage
+	Model                   json.RawMessage
+	ThinkingLevel           string
+	AvailableThinkingLevels []string
+	IsBashRunning           bool
+	Goal                    json.RawMessage
+	ContextUsage            json.RawMessage
+}
+
+func assembleConnectionState(in ConnectionStateInputs) map[string]json.RawMessage {
+	out := make(map[string]json.RawMessage, len(in.Values)+7)
+	for key, value := range in.Values {
+		out[key] = value
+	}
+	put := func(key string, value any) {
+		if raw, err := json.Marshal(value); err == nil {
+			out[key] = raw
+		}
+	}
+	if len(in.Model) > 0 {
+		out["model"] = in.Model
+	}
+	if in.ThinkingLevel != "" {
+		put("thinkingLevel", in.ThinkingLevel)
+	}
+	if in.AvailableThinkingLevels != nil {
+		put("availableThinkingLevels", in.AvailableThinkingLevels)
+	}
+	put("isBashRunning", in.IsBashRunning)
+	if len(in.Goal) > 0 {
+		out["goal"] = in.Goal
+	}
+	if len(in.ContextUsage) > 0 {
+		out["contextUsage"] = in.ContextUsage
+	}
+	out["heartbeat"] = json.RawMessage("null")
+	return out
+}
+
+// ContextTreeInputs carries the inputs needed to compute the root usage and
+// assemble the tree. The cache owns child-walk freshness; its serve callback
+// overlays live child identity/status on cached child bodies.
+type ContextTreeInputs struct {
+	Label          string
+	SessionID      *string
+	ContextUsage   json.RawMessage
+	Branch         []SessionEntry
+	AllEntries     []SessionEntry
+	BoundaryModel  *usageModelKey
+	ModelMetadata  json.RawMessage
+	ChildSnapshots []json.RawMessage
+	ServeChildren  func(*string, []json.RawMessage) []json.RawMessage
+	PokeRefresh    func()
+}
+
+func assembleContextTree(in ContextTreeInputs) (json.RawMessage, error) {
+	own, total := ComputeOwnAndTotalUsage(in.Branch, in.AllEntries)
+	root := map[string]any{"id": "root", "label": in.Label, "status": "active", "ownUsage": own, "totalUsage": total, "children": []json.RawMessage{}}
+	if in.ContextUsage != nil {
+		root["contextUsage"] = in.ContextUsage
+	}
+	if in.ModelMetadata != nil {
+		var model map[string]json.RawMessage
+		if err := json.Unmarshal(in.ModelMetadata, &model); err != nil {
+			return nil, err
+		}
+		if model["provider"] != nil && model["id"] != nil {
+			root["model"] = map[string]json.RawMessage{"provider": model["provider"], "id": model["id"]}
+		}
+	}
+	if buckets := ComputeOwnUsageByModel(in.Branch, in.AllEntries, own, in.BoundaryModel); buckets != nil {
+		root["ownUsageByModel"] = buckets
+	}
+	if in.ServeChildren != nil {
+		root["children"] = in.ServeChildren(in.SessionID, in.ChildSnapshots)
+	}
+	if in.PokeRefresh != nil {
+		in.PokeRefresh()
+	}
+	return json.Marshal(root)
+}
+
 // StateGetterCallbacks supplies worker/engine integrations while keeping the
 // response shaping and getter behavior independent of worker implementation.
 type StateGetterCallbacks struct {
 	RequireCreated    func(command string) error
-	ConnectionState   func() (json.RawMessage, error)
+	ConnectionState   func() (ConnectionStateInputs, error)
+	ContextTreeInputs func(context.Context) (ContextTreeInputs, error)
 	RLMChildren       func(context.Context) ([]json.RawMessage, error)
-	ContextTree       func(context.Context) (json.RawMessage, error)
 	Commands          func(context.Context) (json.RawMessage, error)
 	ResourceSnapshot  func(context.Context) (json.RawMessage, error)
 	SessionContext    func() (json.RawMessage, error)
@@ -55,16 +140,11 @@ func (g StateGetterCallbacks) GetConnectionState() StateGetterResponse {
 	if g.ConnectionState == nil {
 		return getterResponse(c, nil, fmt.Errorf("connection state unavailable"))
 	}
-	raw, e := g.ConnectionState()
+	inputs, e := g.ConnectionState()
 	if e != nil {
 		return getterResponse(c, nil, e)
 	}
-	var obj map[string]json.RawMessage
-	if e = json.Unmarshal(raw, &obj); e != nil {
-		return getterResponse(c, nil, e)
-	}
-	obj["heartbeat"] = json.RawMessage("null")
-	return getterResponse(c, obj, nil)
+	return getterResponse(c, assembleConnectionState(inputs), nil)
 }
 func (g StateGetterCallbacks) GetRLMChildren(ctx context.Context, eventSequence uint64, parentID *string) StateGetterResponse {
 	const c = "get_rlm_children"
@@ -94,10 +174,14 @@ func (g StateGetterCallbacks) GetContextTree(ctx context.Context) StateGetterRes
 	if e := g.ready(c); e != nil {
 		return getterResponse(c, nil, e)
 	}
-	if g.ContextTree == nil {
-		return getterResponse(c, nil, fmt.Errorf("context tree unavailable"))
+	if g.ContextTreeInputs == nil {
+		return getterResponse(c, nil, fmt.Errorf("context tree inputs unavailable"))
 	}
-	raw, e := g.ContextTree(ctx)
+	inputs, e := g.ContextTreeInputs(ctx)
+	if e != nil {
+		return getterResponse(c, nil, e)
+	}
+	raw, e := assembleContextTree(inputs)
 	if e != nil {
 		return getterResponse(c, nil, e)
 	}
