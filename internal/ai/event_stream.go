@@ -47,6 +47,7 @@ func (w *AssistantMessageEventWriter) End(result any) {
 	s.mu.Unlock()
 }
 func (w *AssistantMessageEventWriter) IsDone() bool {
+	s := w.stream
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.closed
