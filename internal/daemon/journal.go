@@ -4,11 +4,13 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
 	"time"
+	"unicode/utf8"
 )
 
 const RecoveryJournalSuffix = ".recovery.jsonl"
@@ -46,27 +48,33 @@ func appendRecords(path string, records []any) error {
 
 // decodeJournalLines validates complete UTF-8 JSONL; an unterminated malformed trailing fragment is ignored.
 func decodeJournalLines(data []byte) ([]json.RawMessage, error) {
-	sc := bufio.NewScanner(bytes.NewReader(data))
-	sc.Buffer(make([]byte, 4096), 16*1024*1024)
-	var out []json.RawMessage
-	for sc.Scan() {
-		line := bytes.TrimSpace(sc.Bytes())
-		if len(line) == 0 {
-			out = append(out, json.RawMessage(`null`))
+	parts := bytes.Split(data, []byte("\n"))
+	terminated := len(data) > 0 && data[len(data)-1] == '\n'
+	out := make([]json.RawMessage, 0, len(parts))
+	for i, line := range parts {
+		final := i == len(parts)-1
+		if final && terminated {
 			continue
 		}
-		if !json.Valid(line) {
-			if !bytes.HasSuffix(data, []byte("\n")) && bytes.HasSuffix(data, line) {
-				break
+		if !utf8.Valid(line) {
+			if final && !terminated && incompleteJSON(line) {
+				continue
 			}
-			return nil, fmt.Errorf("invalid journal JSON record")
+			return nil, fmt.Errorf("invalid UTF-8 in journal record")
+		}
+		if final && !terminated && incompleteJSON(line) {
+			continue
 		}
 		out = append(out, append(json.RawMessage(nil), line...))
 	}
-	if e := sc.Err(); e != nil {
-		return nil, e
-	}
 	return out, nil
+}
+
+func incompleteJSON(line []byte) bool {
+	var value json.RawMessage
+	err := json.Unmarshal(line, &value)
+	var syntax *json.SyntaxError
+	return errors.As(err, &syntax) && syntax.Error() == "unexpected end of JSON input"
 }
 
 // rewriteRecords atomically publishes a compacted journal.
