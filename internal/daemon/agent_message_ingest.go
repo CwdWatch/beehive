@@ -9,67 +9,63 @@ const (
 	DefaultAgentMessageMaxChars             = 16384
 	DefaultAgentMessageMaxPendingPerSession = 20
 	DefaultAgentMessageRateLimitCapacity    = 3
-	DefaultAgentMessageRateLimitRefillMs    = 1000
+	DefaultAgentMessageRateLimitRefillMs    = uint64(1000)
 )
 
-// AgentMessageIngest owns the worker's pause gate for agent-message delivery.
 type AgentMessageIngest struct{ paused atomic.Bool }
 
 func NewAgentMessageIngest() *AgentMessageIngest    { return &AgentMessageIngest{} }
 func (a *AgentMessageIngest) Paused() bool          { return a.paused.Load() }
 func (a *AgentMessageIngest) SetPaused(paused bool) { a.paused.Store(paused) }
-
-// SafetyStatus returns the stable agent_messages_status data fields.
 func (a *AgentMessageIngest) SafetyStatus() map[string]any {
 	return map[string]any{"paused": a.Paused(), "maxMessageChars": DefaultAgentMessageMaxChars, "maxPendingPerSession": DefaultAgentMessageMaxPendingPerSession, "rateLimitCapacity": DefaultAgentMessageRateLimitCapacity, "rateLimitRefillMs": DefaultAgentMessageRateLimitRefillMs}
 }
+func (a *AgentMessageIngest) RefuseDelivery() error {
+	if a.Paused() {
+		return errors.New("Agent messaging is paused")
+	}
+	return nil
+}
 
-// AgentMessageQueueItem is one prompt in a worker lane; client prompts have AgentMessage=false.
-type AgentMessageQueueItem struct {
-	Message      string
-	AgentMessage bool
-	QueueKey     *string
-}
-type AgentMessageQueue struct {
-	Steering []AgentMessageQueueItem
-	FollowUp []AgentMessageQueueItem
-}
 type AgentMessageInbox interface {
 	WithdrawAgentMessages() []string
-	RefreshWakeRows(*AgentMessageQueue)
+	RefreshWakeRows(*SessionCore)
 }
 
-// ClearQueuedAgentMessages removes agent-originated prompts but retains client prompts. Inbox
-// withdrawals are routed to the lane holding the shared wake row, defaulting to steering.
-func ClearQueuedAgentMessages(queue *AgentMessageQueue, inbox AgentMessageInbox, inboxArrivalQueueKey string) map[string][]string {
+// ClearQueuedAgentMessages removes queued agent messages while preserving client prompts.
+// The inbox withdraw and wake-row refresh happen before callers release the core admission lock.
+func ClearQueuedAgentMessages(core *SessionCore, inbox AgentMessageInbox, inboxArrivalQueueKey string) map[string][]string {
 	wakeFollowUp := false
-	for _, item := range queue.FollowUp {
+	for _, item := range core.FollowUp {
 		if item.QueueKey != nil && *item.QueueKey == inboxArrivalQueueKey {
 			wakeFollowUp = true
 			break
 		}
 	}
-	var steering, followUp []string
-	var keepSteering, keepFollowUp []AgentMessageQueueItem
-	for _, item := range queue.Steering {
-		if item.AgentMessage {
+	steering := make([]string, 0)
+	followUp := make([]string, 0)
+	retainedSteering := make([]QueuedItem, 0, len(core.Steering))
+	for _, item := range core.Steering {
+		if item.AgentMessage != nil {
 			steering = append(steering, item.Message)
 		} else {
-			keepSteering = append(keepSteering, item)
+			retainedSteering = append(retainedSteering, item)
 		}
 	}
-	for _, item := range queue.FollowUp {
-		if item.AgentMessage {
+	core.Steering = retainedSteering
+	retainedFollowUp := make([]QueuedItem, 0, len(core.FollowUp))
+	for _, item := range core.FollowUp {
+		if item.AgentMessage != nil {
 			followUp = append(followUp, item.Message)
 		} else {
-			keepFollowUp = append(keepFollowUp, item)
+			retainedFollowUp = append(retainedFollowUp, item)
 		}
 	}
-	queue.Steering, queue.FollowUp = keepSteering, keepFollowUp
+	core.FollowUp = retainedFollowUp
 	if inbox != nil {
 		withdrawn := inbox.WithdrawAgentMessages()
 		if len(withdrawn) > 0 {
-			inbox.RefreshWakeRows(queue)
+			inbox.RefreshWakeRows(core)
 			if wakeFollowUp {
 				followUp = append(followUp, withdrawn...)
 			} else {
@@ -79,18 +75,45 @@ func ClearQueuedAgentMessages(queue *AgentMessageQueue, inbox AgentMessageInbox,
 	}
 	return map[string][]string{"steering": steering, "followUp": followUp}
 }
-
-// Pause switches off delivery before clearing all queued agent prompts.
-func (a *AgentMessageIngest) Pause(queue *AgentMessageQueue, inbox AgentMessageInbox, key string) map[string][]string {
+func (a *AgentMessageIngest) Pause(core *SessionCore, inbox AgentMessageInbox, key string) map[string][]string {
 	a.SetPaused(true)
-	return ClearQueuedAgentMessages(queue, inbox, key)
+	return ClearQueuedAgentMessages(core, inbox, key)
 }
 func (a *AgentMessageIngest) Resume() { a.SetPaused(false) }
-
-// RefuseDelivery returns the stable worker-delivery pause error.
-func (a *AgentMessageIngest) RefuseDelivery() error {
+func (a *AgentMessageIngest) HandleStatus(created bool) DaemonResponse {
+	if !created {
+		return agentMessageIngestFailure("agent_messages_status")
+	}
+	return DaemonResponse{Type: "agent_messages_status", Success: true, Data: a.SafetyStatus()}
+}
+func (a *AgentMessageIngest) HandlePause(created bool, core *SessionCore, inbox AgentMessageInbox, key string) DaemonResponse {
+	if !created {
+		return agentMessageIngestFailure("agent_messages_pause")
+	}
+	a.Pause(core, inbox, key)
+	return DaemonResponse{Type: "agent_messages_pause", Success: true, Data: a.SafetyStatus()}
+}
+func (a *AgentMessageIngest) HandleResume(created bool) DaemonResponse {
+	if !created {
+		return agentMessageIngestFailure("agent_messages_resume")
+	}
+	a.Resume()
+	return DaemonResponse{Type: "agent_messages_resume", Success: true, Data: a.SafetyStatus()}
+}
+func (a *AgentMessageIngest) HandleClear(created bool, core *SessionCore, inbox AgentMessageInbox, key string) DaemonResponse {
+	if !created {
+		return agentMessageIngestFailure("agent_messages_clear")
+	}
+	return DaemonResponse{Type: "agent_messages_clear", Success: true, Data: ClearQueuedAgentMessages(core, inbox, key)}
+}
+func agentMessageIngestFailure(command string) DaemonResponse {
+	message := command + " requires a created session"
+	return DaemonResponse{Type: command, Success: false, Error: &message}
+}
+func (a *AgentMessageIngest) RefuseDeliveryResponse() *DaemonResponse {
 	if a.Paused() {
-		return errors.New("Agent messaging is paused")
+		message := "Agent messaging is paused"
+		return &DaemonResponse{Type: "worker_deliver_message", Success: false, Error: &message}
 	}
 	return nil
 }
