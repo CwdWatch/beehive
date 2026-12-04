@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"sync/atomic"
 
 	"github.com/csmoke66/beehive/internal/types"
 )
@@ -162,6 +163,59 @@ func (e *AgentSessionEngine) ReleaseSettledChildKernel(ctx context.Context) erro
 // ScheduleBoundaryCompaction arms one compaction for the next settled turn boundary.
 func (e *AgentSessionEngine) ScheduleBoundaryCompaction(instructions *string) bool {
 	return e.turnBoundary.ScheduleCompactionIfAbsent(instructions)
+}
+
+// SetGoalContinuationHooks binds the goal driver mint and pending-handle operations.
+func (e *AgentSessionEngine) SetGoalContinuationHooks(mint func(context.Context) (*GoalContinuation, error), clear func(), handle func() *atomic.Bool, release func(*atomic.Bool)) {
+	e.wiringMu.Lock()
+	e.goalContinuationMint = mint
+	e.goalContinuationClear = clear
+	e.goalContinuationHandle = handle
+	e.goalContinuationRelease = release
+	e.wiringMu.Unlock()
+}
+
+// MintPostCompactionGoalContinuation asks the live goal driver for its next durable continuation.
+func (e *AgentSessionEngine) MintPostCompactionGoalContinuation(ctx context.Context) (*GoalContinuation, error) {
+	e.wiringMu.RLock()
+	mint := e.goalContinuationMint
+	e.wiringMu.RUnlock()
+	if mint == nil {
+		return nil, nil
+	}
+	return mint(ctx)
+}
+
+// ClearPendingGoalContinuation withdraws any queued continuation in the driver.
+func (e *AgentSessionEngine) ClearPendingGoalContinuation() {
+	e.wiringMu.RLock()
+	clear := e.goalContinuationClear
+	e.wiringMu.RUnlock()
+	if clear != nil {
+		clear()
+	}
+	e.goalContinuation.Clear()
+}
+
+// GoalPendingHandle returns the guard for the currently pending goal continuation.
+func (e *AgentSessionEngine) GoalPendingHandle() *atomic.Bool {
+	e.wiringMu.RLock()
+	handle := e.goalContinuationHandle
+	e.wiringMu.RUnlock()
+	if handle == nil {
+		return nil
+	}
+	return handle()
+}
+
+// ReleaseGoalContinuationHandle releases exactly the admission guard that minted the row.
+func (e *AgentSessionEngine) ReleaseGoalContinuationHandle(handle *atomic.Bool) {
+	e.wiringMu.RLock()
+	release := e.goalContinuationRelease
+	e.wiringMu.RUnlock()
+	if release != nil {
+		release(handle)
+	}
 }
 
 // SetGoalControlHandler binds the live goal driver operations.

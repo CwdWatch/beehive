@@ -71,6 +71,10 @@ type AgentSessionEngine struct {
 	goalQueuePurge          func()
 	goalStateSnapshot       func() any
 	goalControl             func(context.Context, GoalControlRequest) (GoalControlOutcome, error)
+	goalContinuationMint    func(context.Context) (*GoalContinuation, error)
+	goalContinuationClear   func()
+	goalContinuationHandle  func() *atomic.Bool
+	goalContinuationRelease func(*atomic.Bool)
 	usageAdopter            func(any) error
 	durableSessionAdopter   func(context.Context, any) error
 	promptContextBoundaryMu sync.Mutex

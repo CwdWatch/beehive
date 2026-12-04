@@ -1,6 +1,9 @@
 package daemon
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"sync/atomic"
+)
 
 // PromptRequest is the admitted user input and its queue-lane metadata.
 type PromptRequest struct {
@@ -40,8 +43,9 @@ func EngineEventValue(kind string, payload any) (EngineEvent, error) {
 
 // GoalContinuation is one queued prompt minted from the goal state.
 type GoalContinuation struct {
-	Text          string `json:"text"`
-	PendingHandle *bool  `json:"-"`
+	Request       PromptRequest   `json:"request"`
+	GoalUpdate    json.RawMessage `json:"goalUpdate,omitempty"`
+	PendingHandle *atomic.Bool    `json:"-"`
 }
 
 // GoalControlRequest carries a goal operation from another session.
