@@ -102,3 +102,38 @@ func ClientResponseSpliceable(command, reply json.RawMessage, rebound bool) bool
 	}
 	return json.Unmarshal(reply, &hints) == nil && hints.Success != nil && hints.ActiveSessionID != nil
 }
+
+// ClientRouteResolution is the routing decision before a command is sent to a worker.
+type ClientRouteResolution struct {
+	Worker    *ResidentWorker
+	ReboundTo string
+	Handled   bool
+	Error     string
+}
+
+// ResolveClientRouteTarget applies direct lookup, stale-binding rebind, and passive-session
+// wake routing. A detach to a superseded id is consumed locally so it cannot drop the fresh
+// attachment by reaching the worker.
+func (s *Supervisor) ResolveClientRouteTarget(ctx context.Context, command json.RawMessage, selector string, attached *ClientSubscriptions) ClientRouteResolution {
+	if worker, err := s.registry.Resolve(selector); err == nil {
+		return ClientRouteResolution{Worker: worker}
+	}
+	kind := ClientCommandType(command)
+	if worker := s.BindingTarget(selector); worker != nil {
+		if kind == "detach" {
+			attached.Detach(s.subscribers, selector)
+			return ClientRouteResolution{Handled: true}
+		}
+		return ClientRouteResolution{Worker: worker, ReboundTo: s.RebindConnection(selector, worker, attached)}
+	}
+	if kind == "prompt" || kind == "prompt_and_wait" || kind == "steer" ||
+		kind == "follow_up" || kind == "attach" || kind == "reattach" ||
+		kind == "rename" || kind == "wait_for_idle" {
+		wake := s.WakeSavedSession(ctx, selector)
+		if wake.Woken == nil {
+			return ClientRouteResolution{Error: wake.Fallthrough}
+		}
+		return ClientRouteResolution{Worker: wake.Woken, ReboundTo: s.RebindConnection(selector, wake.Woken, attached)}
+	}
+	return ClientRouteResolution{Error: unknownActiveSession(selector)}
+}
