@@ -107,7 +107,12 @@ func CodexModels(ctx context.Context, account, token string) ([]CatalogModel, er
 	if entry := codexCatalog.entry; entry != nil && entry.identity == identity && now.Before(entry.expires) {
 		return append([]CatalogModel(nil), entry.models...), entry.err
 	}
-	models, err := FetchCodexModels(ctx, account, token)
+	requestCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	models, err := FetchCodexModels(requestCtx, account, token)
+	cancel()
+	if requestCtx.Err() == context.DeadlineExceeded {
+		err = fmt.Errorf("ChatGPT model catalog timed out")
+	}
 	ttl := 5 * time.Minute
 	if err != nil {
 		ttl = 30 * time.Second
