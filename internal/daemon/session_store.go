@@ -173,6 +173,13 @@ type SessionFile struct {
 	childUsageRecovery ChildUsageRecovery
 }
 
+// SessionEntry is the runtime view of a persisted session row used by state and usage folds.
+type SessionEntry struct {
+	Type   string
+	ID     string
+	Fields map[string]any
+}
+
 // runtimeEntries adapts ordered persisted entries to the broader daemon usage APIs.
 func runtimeEntries(entries []SessionStoreEntry) []SessionEntry {
 	out := make([]SessionEntry, len(entries))
