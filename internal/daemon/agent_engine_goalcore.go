@@ -8,9 +8,10 @@ import (
 
 // GoalStateSnapshot is the goal projection used by daemon event deduplication.
 type GoalStateSnapshot struct {
-	GoalID  string          `json:"goalId"`
-	Status  string          `json:"status"`
-	Payload json.RawMessage `json:"-"`
+	GoalID     string          `json:"goalId"`
+	Status     string          `json:"status"`
+	Projection string          `json:"-"`
+	Payload    json.RawMessage `json:"-"`
 }
 
 // GoalEventSink emits a goal-state update. Returning false stops forwarding.
@@ -25,7 +26,7 @@ type GoalUpdatePublisher struct {
 // Publish emits changed active/terminal states; an initial idle state only seeds dedupe.
 func (p *GoalUpdatePublisher) Publish(state GoalStateSnapshot, emit GoalEventSink) bool {
 	p.mu.Lock()
-	if p.last != nil && p.last.GoalID == state.GoalID && p.last.Status == state.Status {
+	if p.last != nil && p.last.GoalID == state.GoalID && p.last.Status == state.Status && p.last.Projection == state.Projection {
 		p.mu.Unlock()
 		return true
 	}
