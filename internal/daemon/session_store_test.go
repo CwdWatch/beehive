@@ -1,8 +1,10 @@
 package daemon
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -23,6 +25,31 @@ func TestSessionHeaderBoundedAndEntryLoad(t *testing.T) {
 	}
 	if len(s.Entries) != 1 || s.LeafID != "row1" {
 		t.Fatalf("entries = %#v, leaf=%q", s.Entries, s.LeafID)
+	}
+}
+
+func TestSessionHeaderAndEntryPreserveUnknownFieldOrder(t *testing.T) {
+	header, err := decodeSessionHeader([]byte(`{"type":"session","id":"x","timestamp":"t","cwd":"/","futureB":2,"futureA":1}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := SessionHeaderLine(header)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Index(string(encoded), `"futureB"`) > strings.Index(string(encoded), `"futureA"`) {
+		t.Fatalf("header order changed: %s", encoded)
+	}
+	var entry SessionStoreEntry
+	if err = json.Unmarshal([]byte(`{"type":"message","id":"m","timestamp":"t","message":{},"z":1,"a":2}`), &entry); err != nil {
+		t.Fatal(err)
+	}
+	encoded, err = json.Marshal(entry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Index(string(encoded), `"z"`) > strings.Index(string(encoded), `"a"`) {
+		t.Fatalf("entry order changed: %s", encoded)
 	}
 }
 
@@ -51,5 +78,160 @@ func TestReadSessionInfoScansMessagesAndSessionMetadata(t *testing.T) {
 	}
 	if info.MessageCount != 2 || info.FirstMessage != "hello" || info.Cwd != "/work" || info.Model == nil || (*info.Model)[1] != "gpt-x" {
 		t.Fatalf("unexpected session info: %#v", info)
+	}
+}
+
+func TestReadSessionInfoUsesAggregateAndSubtractsAttributedChildUsageOnce(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "usage.jsonl")
+	data := `{"type":"session","id":"usage","timestamp":"2026-01-01T00:00:00.000Z","cwd":"/work"}` + "\n" +
+		`{"type":"message","id":"a","timestamp":"t","message":{"role":"assistant","usage":{"input":100,"output":10,"cacheRead":5,"cacheWrite":2,"totalTokens":117,"cost":{"input":1,"output":2,"cacheRead":0.5,"cacheWrite":0.2,"total":3.7}}}}` + "\n" +
+		`{"type":"child_usage_attributed","id":"child-1","timestamp":"t","targetId":"a","childUsage":{"input":20,"output":2,"totalTokens":22,"cost":{"input":0.2,"output":0.4,"total":0.6}},"aggregateUsage":{"input":120,"output":12,"cacheRead":5,"cacheWrite":2,"totalTokens":139,"cost":{"input":1.2,"output":2.4,"cacheRead":0.5,"cacheWrite":0.2,"total":4.3}}}` + "\n" +
+		`{"type":"child_usage_attributed","id":"child-1","timestamp":"t","targetId":"a","childUsage":{"input":20,"output":2,"totalTokens":22,"cost":{"input":0.2,"output":0.4,"total":0.6}},"aggregateUsage":{"input":130,"output":13,"cacheRead":5,"cacheWrite":2,"totalTokens":150,"cost":{"input":1.3,"output":2.6,"cacheRead":0.5,"cacheWrite":0.2,"total":4.6}}}` + "\n"
+	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	info, ok := ReadSessionInfo(path)
+	if !ok {
+		t.Fatal("session info unavailable")
+	}
+	if info.Usage == nil || info.Usage.InputTokens != 117 || info.Usage.OutputTokens != 11 || info.Usage.Cost < 3.999 || info.Usage.Cost > 4.001 {
+		t.Fatalf("usage = %#v", info.Usage)
+	}
+}
+
+func TestReadSessionInfoIncludesBilledSummaryAndModelUsageRows(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "billed.jsonl")
+	data := `{"type":"session","id":"billed","timestamp":"2026-01-01T00:00:00.000Z","cwd":"/work"}` + "\n" +
+		`{"type":"message","id":"a","timestamp":"t","message":{"role":"assistant","usage":{"input":100,"output":10,"totalTokens":110,"cost":{"total":1}}}}` + "\n" +
+		`{"type":"compaction","id":"c","timestamp":"t","usage":{"input":10,"output":2,"totalTokens":12,"cost":{"total":0.2}}}` + "\n" +
+		`{"type":"custom","id":"u","timestamp":"t","customType":"model_usage","data":{"provider":"openai","modelId":"gpt-x","usage":{"input":5,"output":1,"totalTokens":6,"cost":{"total":0.1}}}}` + "\n"
+	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	info, ok := ReadSessionInfo(path)
+	if !ok {
+		t.Fatal("session info unavailable")
+	}
+	if info.Usage == nil || info.Usage.InputTokens != 115 || info.Usage.OutputTokens != 13 || info.Usage.Cost < 1.299 || info.Usage.Cost > 1.301 {
+		t.Fatalf("usage = %#v", info.Usage)
+	}
+}
+
+func TestReadSessionInfoResumesAppendedCompleteLinesAndDoesNotCacheTornTail(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "resume.jsonl")
+	header := `{"type":"session","id":"resume","timestamp":"2026-01-01T00:00:00.000Z","cwd":"/work"}` + "\n"
+	first := `{"type":"message","id":"m1","timestamp":"t","message":{"role":"user","timestamp":1767225600000,"content":"first"}}` + "\n"
+	if err := os.WriteFile(path, []byte(header+first), 0600); err != nil {
+		t.Fatal(err)
+	}
+	info, ok := ReadSessionInfo(path)
+	if !ok || info.MessageCount != 1 {
+		t.Fatalf("initial info %#v %v", info, ok)
+	}
+	oldOffset := sessionInfoCache.states[path].offset
+	torn := `{"type":"message","id":"m2","timestamp":"t","message":{"role":"user","timestamp":1767225601000,"content":"second"}}`
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.WriteString(torn); err != nil {
+		t.Fatal(err)
+	}
+	if err = f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	info, ok = ReadSessionInfo(path)
+	if !ok || info.MessageCount != 2 || info.FirstMessage != "first" {
+		t.Fatalf("torn info %#v %v", info, ok)
+	}
+	if got := sessionInfoCache.states[path].offset; got != oldOffset {
+		t.Fatalf("torn tail advanced durable cursor: %d -> %d", oldOffset, got)
+	}
+	f, err = os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.WriteString("\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err = f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	info, ok = ReadSessionInfo(path)
+	if !ok || info.MessageCount != 2 {
+		t.Fatalf("completed info %#v %v", info, ok)
+	}
+	if sessionInfoCache.states[path].offset <= oldOffset {
+		t.Fatal("appended complete line was not folded into cache")
+	}
+}
+
+func TestReadSessionInfoInvalidatesSameSizeRewrite(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "rewrite.jsonl")
+	header := `{"type":"session","id":"rewrite","timestamp":"2026-01-01T00:00:00.000Z","cwd":"/work"}` + "\n"
+	row := `{"type":"message","id":"m1","timestamp":"t","message":{"role":"user","timestamp":1767225600000,"content":"first"}}` + "\n"
+	if err := os.WriteFile(path, []byte(header+row), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if info, ok := ReadSessionInfo(path); !ok || info.FirstMessage != "first" {
+		t.Fatalf("initial scan %#v %v", info, ok)
+	}
+	rewritten := strings.Replace(row, "first", "other", 1)
+	if len(rewritten) != len(row) {
+		t.Fatal("test rewrite changed byte length")
+	}
+	if err := os.WriteFile(path, []byte(header+rewritten), 0600); err != nil {
+		t.Fatal(err)
+	}
+	info, ok := ReadSessionInfo(path)
+	if !ok || info.FirstMessage != "other" {
+		t.Fatalf("stale cached scan %#v %v", info, ok)
+	}
+}
+
+func TestReadSessionInfoRejectsMissingHeaderAndIncompleteModelChange(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "invalid-info.jsonl")
+	for _, data := range []string{
+		`{"type":"message","id":"m","timestamp":"t","message":{"role":"user","content":"hello"}}` + "\n",
+		`{"type":"session","id":"x","timestamp":"t","cwd":"/"}` + "\n" + `{"type":"model_change","id":"change","timestamp":"t","modelId":"gpt-x"}` + "\n",
+	} {
+		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := ReadSessionInfo(path); ok {
+			t.Fatalf("accepted invalid info transcript: %s", data)
+		}
+	}
+}
+
+func TestInfoSidecarRestoresCertifiedAccumulator(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "sidecar.jsonl")
+	data := `{"type":"session","id":"sidecar","timestamp":"2026-01-01T00:00:00.000Z","cwd":"/work"}` + "\n" +
+		`{"type":"message","id":"m1","timestamp":"t","message":{"role":"user","timestamp":1767225600000,"content":"persisted"}}` + "\n"
+	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	info, ok := ReadSessionInfo(path)
+	if !ok || info.FirstMessage != "persisted" {
+		t.Fatalf("initial info %#v %v", info, ok)
+	}
+	if _, err := os.Stat(sessionInfoSidecarPath(path)); err != nil {
+		t.Fatalf("sidecar was not persisted: %v", err)
+	}
+	sessionInfoCache.Lock()
+	dropSessionInfoLocked(path)
+	sessionInfoCache.Unlock()
+	if !LoadInfoSidecar(path) {
+		t.Fatal("valid sidecar was not restored")
+	}
+	restored, ok := ReadSessionInfo(path)
+	if !ok || restored.FirstMessage != "persisted" {
+		t.Fatalf("restored info %#v %v", restored, ok)
+	}
+	sessionInfoCache.Lock()
+	dropSessionInfoLocked(path)
+	sessionInfoCache.Unlock()
+	if err := os.Remove(sessionInfoSidecarPath(path)); err != nil {
+		t.Fatal(err)
 	}
 }
