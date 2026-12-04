@@ -60,14 +60,16 @@ type GoalControlOutcome struct {
 
 // CompactionRequest specifies custom instructions for a compaction run.
 type CompactionRequest struct {
-	Instructions *string `json:"instructions,omitempty"`
+	CustomInstructions *string `json:"customInstructions,omitempty"`
 }
 
 // CompactionRun is the durable result and metadata of a completed compaction.
 type CompactionRun struct {
-	Entry      json.RawMessage `json:"entry"`
-	Result     json.RawMessage `json:"result"`
-	DurationMS uint64          `json:"durationMs"`
+	Result       json.RawMessage `json:"result"`
+	Usage        json.RawMessage `json:"usage,omitempty"`
+	Entry        json.RawMessage `json:"entry"`
+	IpythonState json.RawMessage `json:"ipythonState,omitempty"`
+	DurationMS   uint64          `json:"durationMs"`
 }
 
 // CompactionOutcome distinguishes successful, skipped, failed, and cancelled runs.
@@ -75,24 +77,35 @@ type CompactionOutcome struct {
 	Kind    string         `json:"kind"`
 	Run     *CompactionRun `json:"run,omitempty"`
 	Message string         `json:"message,omitempty"`
+	Error   string         `json:"error,omitempty"`
 }
 
 // BranchSummaryRequest names the branch and context to summarize.
 type BranchSummaryRequest struct {
-	BranchID     string  `json:"branchId"`
-	Instructions *string `json:"instructions,omitempty"`
+	Entries             []json.RawMessage `json:"entries"`
+	CustomInstructions  *string           `json:"customInstructions,omitempty"`
+	ReplaceInstructions bool              `json:"replaceInstructions,omitempty"`
+	SessionID           string            `json:"sessionId"`
 }
 
 // BranchSummaryRun represents one successful branch summary.
 type BranchSummaryRun struct {
 	Summary string          `json:"summary"`
-	Entry   json.RawMessage `json:"entry"`
+	Usage   json.RawMessage `json:"usage,omitempty"`
+	Details json.RawMessage `json:"details,omitempty"`
+	Model   []string        `json:"model,omitempty"`
+	Entry   json.RawMessage `json:"entry,omitempty"`
 }
 
 // SideQuestionRequest asks a separate model turn without changing session history.
 type SideQuestionRequest struct {
-	Question string            `json:"question"`
-	Context  []json.RawMessage `json:"context,omitempty"`
+	ID            string             `json:"id"`
+	Question      string             `json:"question"`
+	PreviousTurns []SideQuestionTurn `json:"previousTurns,omitempty"`
+}
+type SideQuestionTurn struct {
+	Question string `json:"question"`
+	Answer   string `json:"answer"`
 }
 
 const SideQuestionStatusRunning = "running"
