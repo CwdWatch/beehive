@@ -86,3 +86,74 @@ func (g *GoalContinuationGate) Clear() {
 		purge()
 	}
 }
+
+// GoalBoundaryDecision records whether a boundary continues or waits for queued work.
+type GoalBoundaryDecision uint8
+
+const (
+	GoalBoundaryProceed GoalBoundaryDecision = iota
+	GoalBoundaryWait
+	GoalBoundaryMint
+)
+
+// GoalContinuationMachine implements the settled-boundary admission gates.
+type GoalContinuationMachine struct {
+	mu          sync.Mutex
+	closed      bool
+	ownsWakeup  bool
+	owed        bool
+	pending     bool
+	inputQueued bool
+	childWork   uint64
+	bashHandles uint64
+}
+
+// SetBoundaryState updates the live conditions observed at each settled boundary.
+func (m *GoalContinuationMachine) SetBoundaryState(closed, ownsWakeup, inputQueued bool, childWork, bashHandles uint64) {
+	m.mu.Lock()
+	m.closed = closed
+	m.ownsWakeup = ownsWakeup
+	m.inputQueued = inputQueued
+	m.childWork = childWork
+	m.bashHandles = bashHandles
+	m.mu.Unlock()
+}
+
+// DecideBoundary refuses minting while input or descendant work owns the next turn.
+func (m *GoalContinuationMachine) DecideBoundary() GoalBoundaryDecision {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed || !m.ownsWakeup {
+		m.owed = false
+		return GoalBoundaryProceed
+	}
+	if m.inputQueued {
+		return GoalBoundaryWait
+	}
+	if m.childWork > 0 || m.bashHandles > 0 {
+		m.owed = true
+		return GoalBoundaryWait
+	}
+	if m.pending {
+		return GoalBoundaryWait
+	}
+	return GoalBoundaryMint
+}
+
+// ArmMint marks the just-created continuation as pending; only one may be active.
+func (m *GoalContinuationMachine) ArmMint() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed || m.pending {
+		return false
+	}
+	m.pending = true
+	m.owed = false
+	return true
+}
+
+// ReleaseMint releases the guard belonging to a delivered or withdrawn continuation.
+func (m *GoalContinuationMachine) ReleaseMint() { m.mu.Lock(); m.pending = false; m.mu.Unlock() }
+
+// Owed reports a continuation deferred for child or background-shell work.
+func (m *GoalContinuationMachine) Owed() bool { m.mu.Lock(); defer m.mu.Unlock(); return m.owed }
