@@ -233,7 +233,7 @@ func runAgentLoop(ctx context.Context, current *AgentContext, newMessages *[]Age
 			var results []ToolResultMessage
 			hasMoreToolCalls = false
 			if len(calls) > 0 {
-				batch, err := ExecuteToolCalls(ctx, current.Tools, calls, signalOrNever(signal))
+				batch, err := ExecuteToolCalls(ctx, *current, *assistant, config, calls, signalOrNever(signal), emit)
 				if err != nil {
 					return err
 				}
