@@ -38,22 +38,12 @@ func Router(options WebOptions, host WebHost) http.Handler {
 	s := &appState{options: options}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/info", s.info)
-	mux.HandleFunc("/ws", s.websocket)
+	mux.HandleFunc("/api/settings", s.settings)
+	mux.HandleFunc("/api/keybindings", s.keybindings)
+	mux.HandleFunc("/api/groups", s.groups)
+	mux.HandleFunc("/ws", s.bridge)
 	mux.HandleFunc("/", s.assets)
 	return s.auth(mux)
-}
-
-func (s *appState) info(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	fmt.Fprint(w, `{}`)
-}
-
-func (s *appState) websocket(w http.ResponseWriter, r *http.Request) {
-	http.Error(w, "websocket bridge unavailable", http.StatusNotImplemented)
 }
 
 func (s *appState) assets(w http.ResponseWriter, r *http.Request) {
@@ -104,16 +94,32 @@ func (s *appState) auth(next http.Handler) http.Handler {
 				break
 			}
 		}
-		if len(s.options.AllowedHosts) > 0 && !allowed {
-			http.Error(w, "invalid host", http.StatusForbidden)
+		if len(s.options.AllowedHosts) == 0 || !allowed {
+			http.Error(w, "unexpected Host header", http.StatusForbidden)
 			return
 		}
+		if origin := r.Header.Get("Origin"); origin != "" {
+			originHost := strings.TrimPrefix(strings.TrimPrefix(origin, "http://"), "https://")
+			if originHost != r.Host {
+				http.Error(w, "cross-origin request refused", http.StatusForbidden)
+				return
+			}
+		}
 		if s.options.Token != "" {
-			c, err := r.Cookie("bh_web_token")
-			if err != nil && r.URL.Path == "/" && r.URL.Query().Get("token") == s.options.Token {
+			if r.URL.Path == "/" && r.URL.Query().Get("token") == s.options.Token {
 				http.SetCookie(w, &http.Cookie{Name: "bh_web_token", Value: s.options.Token, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode})
-			} else if err != nil || c.Value != s.options.Token {
-				http.Error(w, "unauthorized", http.StatusUnauthorized)
+				http.Redirect(w, r, "/", http.StatusFound)
+				return
+			}
+			valid := false
+			if c, err := r.Cookie("bh_web_token"); err == nil && constantTimeEqual(c.Value, s.options.Token) {
+				valid = true
+			}
+			if strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") && constantTimeEqual(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "), s.options.Token) {
+				valid = true
+			}
+			if !valid {
+				http.Error(w, "Unauthorized. Open the URL printed by `beehive web` (it carries the access token).", http.StatusUnauthorized)
 				return
 			}
 		}
