@@ -274,3 +274,32 @@ func ParseSentAgentMessage(payload json.RawMessage) (*KernelSentAgentMessage, bo
 	}
 	return result, true
 }
+
+const FACTORY_ACTIVITY_ACTIONS = "graph,status,watch,run,stop,resume"
+const FACTIVITY_WATCH_TIMEOUT_MS_CAP uint64 = 60000
+const FACTIVITY_SETTLE_TIMEOUT_MS uint64 = 5000
+const MAX_KERNEL_STDERR_LOG_BYTES uint64 = 5 * 1024 * 1024
+const KERNEL_STDERR_LOG_BUDGET_MARKER = KernelStderrLogBudgetMarker
+const MAX_ATTACHMENT_DATA_CHARS = MaxAttachmentDataChars
+const DEFAULT_MAX_OUTPUT_CHARS = DefaultMaxOutputChars
+const HOST_REQUEST_SHUTDOWN_TIMEOUT_MS = HostRequestShutdownTimeoutMS
+const KERNEL_SHUTDOWN_TIMEOUT_MS = KernelShutdownTimeoutMS
+const DEFAULT_SNAPSHOT_DEBOUNCE_MS = DefaultSnapshotDebounceMS
+const SNAPSHOT_EXECUTION_TIMEOUT_MS = SnapshotExecutionTimeoutMS
+const RESTORE_EXECUTION_TIMEOUT_MS = RestoreExecutionTimeoutMS
+const BOOTSTRAP_EXECUTION_TIMEOUT_MS = BootstrapExecutionTimeoutMS
+const KERNEL_ABORT_GRACE_MS = KernelAbortGraceMS
+const KERNEL_BUSY_REUSE_WAIT_MS = KernelBusyReuseWaitMS
+const KERNEL_BUSY_INTERRUPT_INTERVAL_MS = KernelBusyInterruptIntervalMS
+const MAX_LATE_SENT_AGENT_MESSAGE_HANDLERS = MaxLateSentAgentMessageHandlers
+const KERNEL_BUSY_AFTER_INTERRUPT_MESSAGE = KernelBusyAfterInterruptMessage
+const MAX_BACKGROUND_OUTPUT_CHARS = MaxBackgroundOutputChars
+const MAX_KERNEL_STDERR_CHARS = MaxKernelStderrChars
+const DIFF_DISPLAY_MIME = DiffDisplayMIME
+const ATTACHMENT_DISPLAY_MIME = AttachmentDisplayMIME
+const AGENT_MESSAGE_DISPLAY_MIME = AgentMessageDisplayMIME
+const BASH_ACTIVITY_DISPLAY_MIME = BashActivityDisplayMIME
+const BASH_COMMAND_DISPLAY_MIME = BashCommandDisplayMIME
+const TRANSCRIPT_READ_DISPLAY_MIME = TranscriptReadDisplayMIME
+const BASH_COMPLETED_REQUEST_TYPE = BashCompletedRequestType
+const END_TURN_REQUEST_TYPE = EndTurnRequestType
