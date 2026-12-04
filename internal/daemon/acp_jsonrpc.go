@@ -37,7 +37,7 @@ func ParseLine(line string) (Incoming, map[string]any) {
 	id, has := obj["id"]
 	return Incoming{Request: has && id != nil, ID: id, Method: method, Params: params}, nil
 }
-func Response(id, result any) map[string]any {
+func AcpJSONRPCResponse(id, result any) map[string]any {
 	return map[string]any{"jsonrpc": "2.0", "id": id, "result": result}
 }
 func ErrorResponse(id any, code int64, message string, data any) map[string]any {
