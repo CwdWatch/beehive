@@ -143,3 +143,45 @@ func ParseCodexErrorEvent(raw json.RawMessage) (MappedCodexEvent, *CodexStreamEr
 	}
 	return MapCodexEvent(event)
 }
+
+// CodexApiError keeps the Rust provider's plain-name spelling for shared callers.
+type CodexApiError = CodexAPIError
+
+func (e CodexStreamError) Error() string {
+	if e.API != nil {
+		return e.API.Message
+	}
+	if e.Protocol != nil {
+		return e.Protocol.Message
+	}
+	if e.Transport != nil {
+		return e.Transport.Message
+	}
+	return "Request was aborted"
+}
+func (e CodexStreamError) IsNonTransportError() bool { return e.API != nil || e.Protocol != nil }
+func CodexUsageLimitMessage(code, plan string, resetsAt *int64, status *uint16, nowMS int64) (string, *uint64, bool) {
+	matched := strings.Contains(code, "usage_limit_reached") || strings.Contains(code, "usage_not_included") || strings.Contains(code, "rate_limit_exceeded") || (status != nil && *status == 429)
+	if !matched {
+		return "", nil, false
+	}
+	var retry *uint64
+	if resetsAt != nil {
+		ms := *resetsAt*1000 - nowMS
+		if ms < 0 {
+			ms = 0
+		}
+		v := uint64(ms)
+		retry = &v
+	}
+	suffix := ""
+	if plan != "" {
+		suffix = " (" + plan + " plan)"
+	}
+	when := ""
+	if retry != nil {
+		minutes := (*retry + 30000) / 60000
+		when = fmt.Sprintf(" Try again in ~%d min.", minutes)
+	}
+	return strings.TrimSpace("You have hit your ChatGPT usage limit" + suffix + "." + when), retry, true
+}
