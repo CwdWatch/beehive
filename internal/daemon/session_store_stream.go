@@ -25,9 +25,14 @@ func forEachSessionRow[T any](path string, visit func(T) error) error {
 	defer f.Close()
 	scan := bufio.NewScanner(f)
 	scan.Buffer(make([]byte, 64*1024), 64*1024*1024)
-	if scan.Scan() { /* header */
-	}
+	headerSkipped := false
 	for scan.Scan() {
+		if !headerSkipped {
+			if strings.TrimSpace(scan.Text()) != "" {
+				headerSkipped = true
+			}
+			continue
+		}
 		line := strings.TrimSpace(scan.Text())
 		if line == "" {
 			continue
