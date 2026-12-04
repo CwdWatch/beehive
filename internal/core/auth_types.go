@@ -1,6 +1,10 @@
 package core
 
-import "encoding/json"
+import (
+	"encoding/json"
+
+	"github.com/csmoke66/beehive/internal/types"
+)
 
 const (
 	SERPER_CREDENTIAL_ID   = "serper"
@@ -28,28 +32,30 @@ type AuthCredential struct {
 
 func (a AuthCredential) CredentialType() string { return a.Type }
 
-type AuthStorageData map[string]json.RawMessage
+type AuthStorageData struct{ types.OrderedObject }
 
-func (a AuthStorageData) Get(provider string) json.RawMessage { return a[provider] }
+func (a AuthStorageData) Get(provider string) json.RawMessage { return a.Values[provider] }
 func (a AuthStorageData) Credential(provider string) (AuthCredential, bool) {
 	var v AuthCredential
-	err := json.Unmarshal(a[provider], &v)
+	err := json.Unmarshal(a.Get(provider), &v)
 	return v, err == nil
 }
-func (a AuthStorageData) Insert(provider string, credential AuthCredential) {
+func (a *AuthStorageData) Insert(provider string, credential AuthCredential) {
 	v, e := json.Marshal(credential)
 	if e == nil {
-		a[provider] = v
+		a.Set(provider, v)
 	}
 }
-func (a AuthStorageData) Remove(provider string) { delete(a, provider) }
-func (a AuthStorageData) Keys() []string {
-	r := make([]string, 0, len(a))
-	for k := range a {
-		r = append(r, k)
+func (a *AuthStorageData) Remove(provider string) {
+	delete(a.Values, provider)
+	for i, key := range a.Keys {
+		if key == provider {
+			a.Keys = append(a.Keys[:i], a.Keys[i+1:]...)
+			break
+		}
 	}
-	return r
 }
+func (a AuthStorageData) Keys() []string { return append([]string(nil), a.OrderedObject.Keys...) }
 
 type AuthSource string
 
