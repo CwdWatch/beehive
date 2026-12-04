@@ -23,30 +23,44 @@ func WriteJobsState(path string, state CronJobsState) error {
 	if e := os.MkdirAll(filepath.Dir(path), 0700); e != nil {
 		return e
 	}
-	b, e := json.Marshal(state)
+	b, e := json.MarshalIndent(state, "", "  ")
 	if e != nil {
 		return e
 	}
+	b = append(b, '\n')
 	tmp := path + ".tmp"
-	if e = os.WriteFile(tmp, b, 0600); e != nil {
+	f, e := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0600)
+	if e != nil {
+		return e
+	}
+	if _, e = f.Write(b); e != nil {
+		f.Close()
+		return e
+	}
+	if e = f.Sync(); e != nil {
+		f.Close()
+		return e
+	}
+	if e = f.Close(); e != nil {
 		return e
 	}
 	return os.Rename(tmp, path)
 }
 func MergeFreshJobs(current, next []AgentCronJob) []AgentCronJob {
-	byID := map[string]AgentCronJob{}
-	for _, j := range current {
-		byID[j.ID] = j
+	out := append([]AgentCronJob(nil), current...)
+	indices := make(map[string]int, len(out))
+	for i, job := range out {
+		indices[job.ID] = i
 	}
-	for _, j := range next {
-		old, ok := byID[j.ID]
-		if !ok || j.UpdatedAt >= old.UpdatedAt {
-			byID[j.ID] = j
+	for _, job := range next {
+		if i, exists := indices[job.ID]; exists {
+			if job.UpdatedAt >= out[i].UpdatedAt {
+				out[i] = job
+			}
+			continue
 		}
-	}
-	out := make([]AgentCronJob, 0, len(byID))
-	for _, j := range byID {
-		out = append(out, j)
+		indices[job.ID] = len(out)
+		out = append(out, job)
 	}
 	return out
 }
