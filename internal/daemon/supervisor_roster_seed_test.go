@@ -3,6 +3,7 @@ package daemon
 import (
 	"encoding/json"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -22,6 +23,9 @@ func TestSeededRosterSummaryIsEdgeOnlyAndHydratesDisplay(t *testing.T) {
 	agentID, raw, file := SeededRosterSummary(edge)
 	if agentID != "/sessions/parent.jsonl#sub-1" || file != "/sessions/child.jsonl" {
 		t.Fatalf("identity/file: %q %q", agentID, file)
+	}
+	if !strings.HasPrefix(string(raw), `{"id":"child","lifecycle":"live","activity":"idle"`) {
+		t.Fatalf("seed field order or fields changed: %s", raw)
 	}
 	var summary map[string]any
 	if err := json.Unmarshal(raw, &summary); err != nil {

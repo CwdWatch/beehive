@@ -3,6 +3,8 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 var passivatedTransientFields = []string{
@@ -13,35 +15,35 @@ var passivatedTransientFields = []string{
 
 // PassivatedSummary strips live worker state while preserving durable display fields.
 func PassivatedSummary(summary json.RawMessage) (json.RawMessage, error) {
-	var object map[string]json.RawMessage
+	var object types.JsonMap
 	if err := json.Unmarshal(summary, &object); err != nil {
 		return summary, err
 	}
-	if object == nil {
+	if object.Values == nil {
 		return summary, nil
 	}
 	var heartbeat, cron bool
-	_ = json.Unmarshal(object["hasRegisteredHeartbeat"], &heartbeat)
-	_ = json.Unmarshal(object["hasRegisteredCronJob"], &cron)
+	_ = json.Unmarshal(object.Values["hasRegisteredHeartbeat"], &heartbeat)
+	_ = json.Unmarshal(object.Values["hasRegisteredCronJob"], &cron)
 	for _, key := range passivatedTransientFields {
-		delete(object, key)
+		delete(object.Values, key)
 	}
-	object["activity"] = json.RawMessage(`"idle"`)
-	object["isSessionActive"] = json.RawMessage(`false`)
-	object["isStreaming"] = json.RawMessage(`false`)
-	object["isCompacting"] = json.RawMessage(`false`)
-	object["attachedClients"] = json.RawMessage(`0`)
+	object.Set("activity", json.RawMessage(`"idle"`))
+	object.Set("isSessionActive", json.RawMessage(`false`))
+	object.Set("isStreaming", json.RawMessage(`false`))
+	object.Set("isCompacting", json.RawMessage(`false`))
+	object.Set("attachedClients", json.RawMessage(`0`))
 	if heartbeat {
-		object["hasRegisteredHeartbeat"] = json.RawMessage(`true`)
+		object.Set("hasRegisteredHeartbeat", json.RawMessage(`true`))
 	}
 	if cron {
-		object["hasRegisteredCronJob"] = json.RawMessage(`true`)
+		object.Set("hasRegisteredCronJob", json.RawMessage(`true`))
 	}
-	if sessionID, ok := rawString(object["sessionId"]); ok {
+	if sessionID, ok := rawString(object.Values["sessionId"]); ok {
 		encoded, _ := json.Marshal(sessionID)
-		object["id"] = encoded
+		object.Set("id", encoded)
 	}
-	normalizeDurableModel(object)
+	normalizeDurableModel(&object)
 	encoded, err := json.Marshal(object)
 	return encoded, err
 }
@@ -54,23 +56,31 @@ func rawString(raw json.RawMessage) (string, bool) {
 	return value, true
 }
 
-func normalizeDurableModel(object map[string]json.RawMessage) {
-	var model map[string]json.RawMessage
-	if json.Unmarshal(object["model"], &model) != nil || model == nil {
+func normalizeDurableModel(object *types.JsonMap) {
+	var model types.JsonMap
+	if json.Unmarshal(object.Values["model"], &model) != nil || model.Values == nil {
 		return
 	}
-	provider, ok := rawString(model["provider"])
+	provider, ok := rawString(model.Values["provider"])
 	if !ok {
 		return
 	}
-	if _, ok := rawString(model["modelId"]); ok {
+	if _, ok := rawString(model.Values["modelId"]); ok {
 		return
 	}
-	modelID, ok := rawString(model["id"])
+	modelID, ok := rawString(model.Values["id"])
 	if !ok {
 		return
 	}
-	object["model"], _ = json.Marshal(map[string]string{"provider": provider, "modelId": modelID})
+	normalized := types.NewOrderedObject()
+	providerRaw, _ := json.Marshal(provider)
+	modelRaw, _ := json.Marshal(modelID)
+	normalized.Set("provider", providerRaw)
+	normalized.Set("modelId", modelRaw)
+	encoded, err := json.Marshal(normalized)
+	if err == nil {
+		object.Set("model", encoded)
+	}
 }
 
 // PassivateRosterWorker settles every row owned by a stopped worker. Ledger and
@@ -82,7 +92,7 @@ func (s *Supervisor) PassivateRosterWorker(ctx context.Context, workerID string,
 	s.roster.ForgetWorkerSequences(workerID)
 	s.rosterMu.Unlock()
 	roots := s.RosterSeedRoots(ctx)
-	ledger, err := s.rlmSpawnLedgerFor(ctx)
+	ledger, err := s.rlmSpawnLedgerFor(nil)
 	anchored := make(map[string]struct{})
 	if err == nil {
 		edges, _, readErr := ledger.Read()
@@ -90,11 +100,13 @@ func (s *Supervisor) PassivateRosterWorker(ctx context.Context, workerID string,
 		if err == nil {
 			parentByChild := make(map[string]string, len(edges))
 			for _, edge := range edges {
-				parentByChild[canonicalSessionPath(edge.Child)] = canonicalSessionPath(edge.Parent)
+				if !edge.Deleted {
+					parentByChild[CanonicalSessionPath(edge.Child)] = CanonicalSessionPath(edge.Parent)
+				}
 			}
 			for _, edge := range edges {
-				if !edge.Deleted && FamilyDescendsFrom(parentByChild, canonicalSessionPath(edge.Parent), roots) {
-					anchored[canonicalSessionPath(edge.Child)] = struct{}{}
+				if !edge.Deleted && FamilyDescendsFrom(parentByChild, CanonicalSessionPath(edge.Parent), roots) {
+					anchored[CanonicalSessionPath(edge.Child)] = struct{}{}
 				}
 			}
 		}
@@ -131,7 +143,7 @@ func (s *Supervisor) PassivateRosterWorker(ctx context.Context, workerID string,
 		_ = json.Unmarshal(row.Summary, &fields)
 		_, subagent := fields["rlmChildId"]
 		file := rawStringValue(fields["sessionFile"])
-		_, isAnchored := anchored[canonicalSessionPath(file)]
+		_, isAnchored := anchored[CanonicalSessionPath(file)]
 		if !ephemeral && (row.QueuedChild == nil || !*row.QueuedChild) && (!subagent || isAnchored) {
 			summary, _ := PassivatedSummary(row.Summary)
 			changed = append(changed, s.roster.WriteSummary(summary, nil, nil))
@@ -151,7 +163,7 @@ func (s *Supervisor) PassivateRosterWorker(ctx context.Context, workerID string,
 			if _, subagent := fields["rlmChildId"]; !subagent {
 				continue
 			}
-			if _, ok := anchored[canonicalSessionPath(rawStringValue(fields["sessionFile"]))]; !ok {
+			if _, ok := anchored[CanonicalSessionPath(rawStringValue(fields["sessionFile"]))]; !ok {
 				s.roster.Delete(row.AgentID)
 				removed = append(removed, row.AgentID)
 			}

@@ -26,7 +26,7 @@ func (p *RosterPublication) Filter(changed map[string]json.RawMessage, removed [
 		if json.Compact(&compact, raw) == nil {
 			raw = append(json.RawMessage(nil), compact.Bytes()...)
 		}
-		if old, ok := p.last[id]; !ok || !bytes.Equal(old, raw) {
+		if old, ok := p.last[id]; !ok || !jsonValuesEqual(old, raw) {
 			out[id] = raw
 			p.last[id] = append(json.RawMessage(nil), raw...)
 		}

@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"reflect"
+	"time"
 )
 
 // WorkerRosterDelta is a worker's ordered roster mutation frame. A missing sequence
@@ -40,13 +42,13 @@ func (s *Supervisor) HandleRosterUnsubscribe(commandID, typeName string) DaemonR
 func (s *Supervisor) RosterSeedRoots(ctx context.Context) map[string]struct{} {
 	roots := make(map[string]struct{})
 	for _, resident := range s.registry.List() {
-		descriptor := resident.Descriptor()
+		descriptor := resident.Descriptor
 		root := descriptor.SessionFile
-		if root == "" {
-			root = descriptor.CreateCommand.SessionPath
+		if root == "" && descriptor.CreateCommand.SessionPath != nil {
+			root = *descriptor.CreateCommand.SessionPath
 		}
 		if root != "" {
-			roots[canonicalSessionPath(root)] = struct{}{}
+			roots[CanonicalSessionPath(root)] = struct{}{}
 		}
 	}
 	return roots
@@ -91,9 +93,22 @@ func (s *Supervisor) HandleWorkerRosterDelta(ctx context.Context, commandID, typ
 	return responseSuccess(&commandID, typeName, nil)
 }
 
+// WriteRosterSummary is a test-support arm for direct in-memory store mutations.
+func (s *Supervisor) WriteRosterSummary(summary json.RawMessage, workerID *string) *AgentRosterEntry {
+	s.rosterMu.Lock()
+	entry := s.roster.WriteSummary(summary, workerID, nil)
+	s.rosterMu.Unlock()
+	s.PushRosterUpdate([]AgentRosterEntry{entry}, nil)
+	return &entry
+}
+
 // WriteRosterSummaryForResident applies an authoritative worker snapshot unless its stamp is stale.
 func (s *Supervisor) WriteRosterSummaryForResident(resident *ResidentWorker, summary json.RawMessage) *AgentRosterEntry {
-	instance := resident.Descriptor().WorkerInstanceID
+	resident.mu.Lock()
+	instance := ""
+	if resident.Descriptor.WorkerInstanceID != nil {
+		instance = *resident.Descriptor.WorkerInstanceID
+	}
 	var fields map[string]json.RawMessage
 	_ = json.Unmarshal(summary, &fields)
 	if stamped, ok := fields["workerInstanceId"]; ok {
@@ -109,11 +124,10 @@ func (s *Supervisor) WriteRosterSummaryForResident(resident *ResidentWorker, sum
 			sequence = &n
 		}
 	}
-	resident.mu.Lock()
-	defer resident.mu.Unlock()
 	s.rosterMu.Lock()
 	if !s.roster.AcceptRosterPull(resident.WorkerID, instance, sequence) {
 		s.rosterMu.Unlock()
+		resident.mu.Unlock()
 		return nil
 	}
 	entry := s.roster.WriteSummary(summary, stringPointer(resident.WorkerID), nil)
@@ -125,17 +139,26 @@ func (s *Supervisor) WriteRosterSummaryForResident(resident *ResidentWorker, sum
 	if s.syncRootIdentityFromRoster(resident) {
 		resident.ClearIdentityQuarantine()
 	}
+	resident.mu.Unlock()
 	s.PushRosterUpdate([]AgentRosterEntry{entry}, swapped)
 	return &entry
 }
 
 // RefreshRosterEntry pulls the live worker summary using the internal route.
 func (s *Supervisor) RefreshRosterEntry(ctx context.Context, resident *ResidentWorker) bool {
-	response, err := s.routeCommandTyped(ctx, resident, "get_state", json.RawMessage(`{}`), RouteTimeout, SupervisorInternal)
-	if err != nil || !response.Success || len(response.Data) == 0 {
+	response, err := s.routeCommandTyped(ctx, resident, "get_state", json.RawMessage(`{}`), time.Duration(RouteTimeout())*time.Millisecond, SupervisorInternal)
+	if err != nil || !response.Success || response.Data == nil {
 		return false
 	}
-	return s.WriteRosterSummaryForResident(resident, response.Data) != nil
+	data, err := json.Marshal(response.Data)
+	if err != nil {
+		return false
+	}
+	return s.WriteRosterSummaryForResident(resident, data) != nil
+}
+
+func (s *Supervisor) writeRosterSummaryForResident(_ context.Context, resident *ResidentWorker, summary json.RawMessage) *AgentRosterEntry {
+	return s.WriteRosterSummaryForResident(resident, summary)
 }
 
 // PushRosterUpdate emits only materially changed rows and removals. The publication lock spans
@@ -151,7 +174,7 @@ func (s *Supervisor) PushRosterUpdate(changed []AgentRosterEntry, removed []stri
 			continue
 		}
 		previous, exists := s.lastPublishedRoster[entry.AgentID]
-		if !exists || !bytes.Equal(previous, data) {
+		if !exists || !jsonValuesEqual(previous, data) {
 			s.lastPublishedRoster[entry.AgentID] = data
 			kept = append(kept, entry)
 		}
@@ -169,7 +192,7 @@ func (s *Supervisor) PushRosterUpdate(changed []AgentRosterEntry, removed []stri
 	}
 	payload, err := json.Marshal(DaemonOutbound{Type: "roster_update", Changed: changed, Removed: gone})
 	if err == nil {
-		s.events.Send(RosterSubscribers, payload)
+		s.publishOutbound(RosterSubscribers, payload)
 	}
 }
 
@@ -190,6 +213,29 @@ func (s *Supervisor) PushRosterUpdateUnguarded(changed []AgentRosterEntry, remov
 	}
 	payload, err := json.Marshal(DaemonOutbound{Type: "roster_update", Changed: changed, Removed: removed})
 	if err == nil {
-		s.events.Send(RosterSubscribers, payload)
+		s.publishOutbound(RosterSubscribers, payload)
 	}
+}
+
+// jsonValuesEqual follows serde_json Value equality: object key order is not semantic.
+func jsonValuesEqual(a, b []byte) bool {
+	var left, right any
+	if json.Unmarshal(a, &left) != nil || json.Unmarshal(b, &right) != nil {
+		return bytes.Equal(a, b)
+	}
+	return reflect.DeepEqual(left, right)
+}
+
+// DaemonOutbound is the roster_update wire envelope.
+type DaemonOutbound struct {
+	Type    string   `json:"type"`
+	Changed any      `json:"changed"`
+	Removed []string `json:"removed,omitempty"`
+}
+
+func responseSuccess(commandID *string, typeName string, data any) DaemonResponse {
+	return DaemonResponse{Type: typeName, ID: commandID, Success: true, Data: data}
+}
+func responseFailure(commandID *string, typeName, message string, data any) DaemonResponse {
+	return DaemonResponse{Type: typeName, ID: commandID, Success: false, Data: data, Error: &message}
 }

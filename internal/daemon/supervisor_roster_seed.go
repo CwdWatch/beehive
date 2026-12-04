@@ -4,6 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"path/filepath"
+	"reflect"
+
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 // FamilyDescendsFrom walks parent links from start to any root, stopping safely on cycles.
@@ -30,26 +33,43 @@ func FamilyDescendsFrom(parentByChild map[string]string, start string, roots map
 // Hydration is deliberately separate so a roster collision never opens the child transcript.
 func SeededRosterSummary(edge RlmLedgerEdge) (string, json.RawMessage, string) {
 	child := filepath.Clean(edge.Child)
-	sessionID := filepath.Base(child)
-	sessionID = sessionID[:len(sessionID)-len(filepath.Ext(sessionID))]
+	base := filepath.Base(child)
+	sessionID := base
+	if ext := filepath.Ext(base); ext != "" && ext != base {
+		sessionID = base[:len(base)-len(ext)]
+	}
 	cwd := filepath.Dir(child)
-	summary, _ := json.Marshal(map[string]any{
-		"id": sessionID, "lifecycle": "live", "activity": "idle", "isSessionActive": false,
-		"runtimeKind": "subagent", "rlmDepth": edge.Depth, "sessionId": sessionID,
-		"sessionFile": edge.Child, "sessionName": edge.Name, "cwd": cwd,
-		"isStreaming": false, "isCompacting": false, "attachedClients": 0,
-		"messageCount": 0, "parentSessionPath": edge.Parent, "rlmChildId": edge.ChildID,
-	})
+	if cwd == "." {
+		cwd = ""
+	}
+	summary := types.NewOrderedObject()
+	put := func(key string, value any) { raw, _ := json.Marshal(value); summary.Set(key, raw) }
+	put("id", sessionID)
+	put("lifecycle", "live")
+	put("activity", "idle")
+	put("isSessionActive", false)
+	put("runtimeKind", "subagent")
+	put("rlmDepth", edge.Depth)
+	put("sessionId", sessionID)
+	put("sessionFile", edge.Child)
+	put("sessionName", edge.Name)
+	put("cwd", cwd)
+	put("isStreaming", false)
+	put("isCompacting", false)
+	put("attachedClients", 0)
+	put("messageCount", 0)
+	put("parentSessionPath", edge.Parent)
+	put("rlmChildId", edge.ChildID)
+	encoded, _ := json.Marshal(summary)
 	agentID := sessionID
 	if edge.ChildID != "" {
-		parent := edge.Parent
-		if parent != "" {
-			agentID = filepath.Clean(parent) + "#" + edge.ChildID
+		if edge.Parent != "" {
+			agentID = edge.Parent + "#" + edge.ChildID
 		} else {
 			agentID = edge.ChildID
 		}
 	}
-	return agentID, summary, child
+	return agentID, encoded, CanonicalSessionPath(edge.Child)
 }
 
 // HydrateSeededRosterSummary fills durable display fields after the edge-only row is visible.
@@ -60,14 +80,14 @@ func HydrateSeededRosterSummary(summary json.RawMessage, file string) (json.RawM
 	if !ok {
 		return summary, false
 	}
-	var object map[string]json.RawMessage
-	if json.Unmarshal(summary, &object) != nil || object == nil {
+	var object types.JsonMap
+	if json.Unmarshal(summary, &object) != nil || object.Values == nil {
 		return summary, false
 	}
 	put := func(key string, value any) {
 		encoded, err := json.Marshal(value)
 		if err == nil {
-			object[key] = encoded
+			object.Set(key, encoded)
 		}
 	}
 	put("cwd", info.Cwd)
@@ -86,7 +106,7 @@ func HydrateSeededRosterSummary(summary json.RawMessage, file string) (json.RawM
 
 // SeedRosterFamilyEdges writes passive descendants from ledger edges before any transcript reads.
 func (s *Supervisor) SeedRosterFamilyEdges(ctx context.Context, root string) []AgentRosterEntry {
-	ledger, err := s.rlmSpawnLedgerFor(ctx)
+	ledger, err := s.rlmSpawnLedgerFor(nil)
 	if err != nil {
 		return nil
 	}
@@ -95,25 +115,30 @@ func (s *Supervisor) SeedRosterFamilyEdges(ctx context.Context, root string) []A
 		s.logLine("Could not seed the agent roster from the spawn ledger: " + err.Error())
 		return nil
 	}
-	root = canonicalSessionPath(root)
+	root = CanonicalSessionPath(root)
 	roots := s.RosterSeedRoots(ctx)
 	if _, ok := roots[root]; !ok {
 		return nil
 	}
 	parentByChild := make(map[string]string, len(edges))
 	for _, edge := range edges {
-		parentByChild[canonicalSessionPath(edge.Child)] = canonicalSessionPath(edge.Parent)
+		if !edge.Deleted {
+			parentByChild[CanonicalSessionPath(edge.Child)] = CanonicalSessionPath(edge.Parent)
+		}
 	}
 	changed := make([]AgentRosterEntry, 0)
 	retry := make([]AgentRosterEntry, 0)
 	for _, edge := range edges {
-		if edge.Deleted || !FamilyDescendsFrom(parentByChild, canonicalSessionPath(edge.Parent), map[string]struct{}{root: {}}) {
+		if edge.Deleted || !ledger.EdgeIsLive(edge.ChildID, edge.Child) || !FamilyDescendsFrom(parentByChild, CanonicalSessionPath(edge.Parent), map[string]struct{}{root: {}}) {
 			continue
 		}
 		candidate := RlmLedgerEdge{ChildID: edge.ChildID, Parent: edge.Parent, Child: edge.Child, Depth: edge.Depth, Name: edge.Name}
-		_, summary, file := SeededRosterSummary(candidate)
+		agentID, summary, file := SeededRosterSummary(candidate)
 		s.rosterMu.Lock()
-		existing := s.roster.GetBySessionFile(file)
+		existing := s.roster.Get(agentID)
+		if existing == nil {
+			existing = s.roster.GetBySessionFile(file)
+		}
 		if existing != nil {
 			if existing.SeededCwd != nil && *existing.SeededCwd {
 				retry = append(retry, *existing)
@@ -146,7 +171,7 @@ func (s *Supervisor) SpawnSeededHydration(ctx context.Context, rows []AgentRoste
 			}
 			s.rosterMu.Lock()
 			current := s.roster.Get(row.AgentID)
-			same := current != nil && current.Equal(row)
+			same := current != nil && reflect.DeepEqual(*current, row)
 			s.rosterMu.Unlock()
 			if !same {
 				continue
@@ -157,7 +182,7 @@ func (s *Supervisor) SpawnSeededHydration(ctx context.Context, rows []AgentRoste
 			}
 			s.rosterMu.Lock()
 			current = s.roster.Get(row.AgentID)
-			if current != nil && current.Equal(row) {
+			if current != nil && reflect.DeepEqual(*current, row) {
 				changed = append(changed, s.roster.WriteSeeded(summary, false))
 			}
 			s.rosterMu.Unlock()
@@ -171,7 +196,7 @@ func (s *Supervisor) PushSeededRows(rows []AgentRosterEntry) {
 	s.rosterMu.Lock()
 	current := make([]AgentRosterEntry, 0, len(rows))
 	for _, row := range rows {
-		if got := s.roster.Get(row.AgentID); got != nil && got.Equal(row) {
+		if got := s.roster.Get(row.AgentID); got != nil && reflect.DeepEqual(*got, row) {
 			current = append(current, row)
 		}
 	}
@@ -179,34 +204,36 @@ func (s *Supervisor) PushSeededRows(rows []AgentRosterEntry) {
 	s.PushRosterUpdateUnguarded(current, nil)
 }
 
-// SeedRosterLedger seeds all live ledger descendants of current resident roots. It writes
-// edge-only entries first, then starts serial transcript hydration outside the roster lock.
+// SeedRosterLedger hydrates live ledger descendants before publishing the boot snapshot rows.
 func (s *Supervisor) SeedRosterLedger(ctx context.Context) {
 	roots := s.RosterSeedRoots(ctx)
 	if len(roots) == 0 {
 		return
 	}
-	ledger, err := s.rlmSpawnLedgerFor(ctx)
+	ledger, err := s.rlmSpawnLedgerFor(nil)
 	if err != nil {
 		return
 	}
-	all, _, err := ledger.Read()
+	edges, _, err := ledger.Read()
 	if err != nil {
 		s.logLine("Could not seed the agent roster from the spawn ledger: " + err.Error())
 		return
 	}
-	parentByChild := make(map[string]string, len(all))
-	for _, edge := range all {
-		parentByChild[filepath.Clean(edge.Child)] = filepath.Clean(edge.Parent)
+	parentByChild := make(map[string]string, len(edges))
+	for _, edge := range edges {
+		if !edge.Deleted {
+			parentByChild[CanonicalSessionPath(edge.Child)] = CanonicalSessionPath(edge.Parent)
+		}
 	}
 	roots = s.RosterSeedRoots(ctx)
 	changed := make([]AgentRosterEntry, 0)
 	retry := make([]AgentRosterEntry, 0)
-	for _, edge := range all {
-		if edge.Deleted || !FamilyDescendsFrom(parentByChild, filepath.Clean(edge.Parent), roots) {
+	for _, edge := range edges {
+		if edge.Deleted || !FamilyDescendsFrom(parentByChild, CanonicalSessionPath(edge.Parent), roots) {
 			continue
 		}
-		agentID, summary, file := SeededRosterSummary(RlmLedgerEdge{ChildID: edge.ChildID, Parent: edge.Parent, Child: edge.Child, Depth: edge.Depth, Name: edge.Name})
+		candidate := RlmLedgerEdge{ChildID: edge.ChildID, Parent: edge.Parent, Child: edge.Child, Depth: edge.Depth, Name: edge.Name}
+		agentID, summary, file := SeededRosterSummary(candidate)
 		s.rosterMu.Lock()
 		existing := s.roster.Get(agentID)
 		if existing == nil {
@@ -219,7 +246,26 @@ func (s *Supervisor) SeedRosterLedger(ctx context.Context) {
 			s.rosterMu.Unlock()
 			continue
 		}
-		row := s.roster.WriteSeeded(summary, true)
+		s.rosterMu.Unlock()
+		hydrated := false
+		if next, ok := HydrateSeededRosterSummary(summary, file); ok {
+			summary = next
+			hydrated = true
+		}
+		rootsNow := s.RosterSeedRoots(ctx)
+		if !ledger.EdgeIsLive(edge.ChildID, edge.Child) || !FamilyDescendsFrom(parentByChild, CanonicalSessionPath(edge.Parent), rootsNow) {
+			continue
+		}
+		s.rosterMu.Lock()
+		existing = s.roster.Get(agentID)
+		if existing == nil {
+			existing = s.roster.GetBySessionFile(file)
+		}
+		if existing != nil {
+			s.rosterMu.Unlock()
+			continue
+		}
+		row := s.roster.WriteSeeded(summary, !hydrated)
 		s.rosterMu.Unlock()
 		changed = append(changed, row)
 	}
@@ -227,6 +273,8 @@ func (s *Supervisor) SeedRosterLedger(ctx context.Context) {
 	if len(retry) > 0 {
 		s.SpawnSeededHydration(ctx, retry)
 	}
+	updates := s.RefreshDeletedDescendantUsage(ctx)
+	s.PushRosterUpdate(updates, nil)
 }
 
 // SpawnRosterBootSeed runs the one boot ledger seed after worker adoption has settled.
@@ -244,6 +292,44 @@ func (s *Supervisor) SpawnRosterRegistrationSeed(ctx context.Context, root strin
 		if len(rows) > 0 {
 			s.SpawnSeededHydration(ctx, rows)
 		}
+		go func() { s.PushRosterUpdate(s.RefreshDeletedDescendantUsage(ctx), nil) }()
 	}))
 	s.pendingRegistrationSeedsMu.Unlock()
 }
+
+type rosterUsageBucket struct {
+	Ticket uint64
+	Values map[string]SessionUsageSummary
+}
+
+// DeletedDescendantUsageBucket gives each independent ledger fold a roster ticket before
+// reading. Late older folds cannot overwrite a newer completed fold.
+func (s *Supervisor) DeletedDescendantUsageBucket(ctx context.Context) (rosterUsageBucket, bool) {
+	s.rosterMu.Lock()
+	ticket := s.roster.BeginBucketFold()
+	s.rosterMu.Unlock()
+	ledger, err := s.rlmSpawnLedgerFor(nil)
+	if err == nil {
+		var values map[string]SessionUsageSummary
+		values, err = ledger.DeletedDescendantUsageByParent()
+		if err == nil {
+			return rosterUsageBucket{Ticket: ticket, Values: values}, true
+		}
+	}
+	s.logLine("Could not refresh deleted-descendant usage: " + err.Error())
+	return rosterUsageBucket{}, false
+}
+
+// RefreshDeletedDescendantUsage applies a successful bucket and returns rows for the caller's push.
+func (s *Supervisor) RefreshDeletedDescendantUsage(ctx context.Context) []AgentRosterEntry {
+	bucket, ok := s.DeletedDescendantUsageBucket(ctx)
+	if !ok {
+		return nil
+	}
+	s.rosterMu.Lock()
+	changed := s.roster.SetDeletedDescendantUsage(bucket.Ticket, bucket.Values)
+	s.rosterMu.Unlock()
+	return changed
+}
+
+// SpawnRosterBootSeed runs the one boot ledger seed after worker adoption has settled.

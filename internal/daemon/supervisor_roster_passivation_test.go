@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -11,11 +12,14 @@ func TestPassivatedSummaryRetainsDurableFieldsAndRegistrationMarks(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
+	if strings.Index(string(result), `"sessionId"`) > strings.Index(string(result), `"id"`) {
+		t.Fatal("existing key order was not preserved")
+	}
 	var got map[string]json.RawMessage
 	if err = json.Unmarshal(result, &got); err != nil {
 		t.Fatal(err)
 	}
-	for key, want := range map[string]string{"sessionId": "s1", "lifecycle": "live", "cwd": "/work", "activity": "idle", "isSessionActive": "false", "isStreaming": "false", "isCompacting": "false", "attachedClients": "0", "hasRegisteredHeartbeat": "true"} {
+	for key, want := range map[string]string{"sessionId": "s1", "id": "s1", "lifecycle": "live", "cwd": "/work", "activity": "idle", "isSessionActive": "false", "isStreaming": "false", "isCompacting": "false", "attachedClients": "0", "hasRegisteredHeartbeat": "true"} {
 		if string(got[key]) != want {
 			t.Errorf("%s=%s, want %s", key, got[key], want)
 		}

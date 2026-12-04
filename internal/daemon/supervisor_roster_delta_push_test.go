@@ -31,3 +31,12 @@ func TestRosterPublicationRebaseDoesNotSuppressReplayCall(t *testing.T) {
 		t.Fatalf("rebase did not update baseline: %v", got)
 	}
 }
+
+func TestRosterPublicationIgnoresJSONObjectKeyOrder(t *testing.T) {
+	p := &RosterPublication{}
+	p.Filter(map[string]json.RawMessage{"a": json.RawMessage(`{"id":"a","state":{"activity":"idle","busy":false}}`)}, nil)
+	changed, _ := p.Filter(map[string]json.RawMessage{"a": json.RawMessage(`{"state":{"busy":false,"activity":"idle"},"id":"a"}`)}, nil)
+	if len(changed) != 0 {
+		t.Fatalf("key-order-only rewrite published: %v", changed)
+	}
+}
