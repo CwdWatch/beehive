@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 // SessionPage is one stable slice of a saved-session directory scan.
@@ -29,43 +32,86 @@ var rosterSnapshots = struct {
 	entries map[string]rosterSnapshot
 }{entries: make(map[string]rosterSnapshot)}
 
+type headerGate uint8
+
+const (
+	headerUnjudged headerGate = iota
+	headerValid
+	headerNotSession
+)
+
+func boundedRosterHeader(file *os.File) headerGate {
+	line, ok := readFirstLineBoundedFrom(file, SessionListHeaderReadMaxBytes)
+	if !ok {
+		return headerUnjudged
+	}
+	text := strings.TrimSpace(string(line))
+	if text == "" {
+		return headerUnjudged
+	}
+	var value any
+	if json.Unmarshal([]byte(text), &value) != nil {
+		return headerUnjudged
+	}
+	if _, ok := parseSessionHeaderLine(text); ok {
+		return headerValid
+	}
+	return headerNotSession
+}
+
+func rosterSessionInfo(path string) (SessionInfo, bool) {
+	file, err := os.Open(path)
+	if err != nil {
+		return SessionInfo{}, false
+	}
+	defer file.Close()
+	if boundedRosterHeader(file) == headerNotSession {
+		return SessionInfo{}, false
+	}
+	info, behind := readSessionInfoHandle(file, path)
+	if behind {
+		persistInfoSidecar(path)
+	}
+	return info, behind || info.Path != ""
+}
+
 func snapshotSessionFiles(dir string, cursor *string) (string, []string, int) {
 	rosterSnapshots.Lock()
 	defer rosterSnapshots.Unlock()
 	now := time.Now()
-	for id, s := range rosterSnapshots.entries {
-		if now.Sub(s.last) >= 5*time.Minute {
+	for id, snapshot := range rosterSnapshots.entries {
+		if now.Sub(snapshot.last) >= 5*time.Minute {
 			delete(rosterSnapshots.entries, id)
 		}
 	}
 	if cursor != nil && strings.HasPrefix(*cursor, "snapshot:") {
 		parts := strings.Split(strings.TrimPrefix(*cursor, "snapshot:"), ":")
 		if len(parts) == 2 {
-			off, e := strconv.Atoi(parts[1])
-			s, ok := rosterSnapshots.entries[parts[0]]
-			if e == nil && ok && s.dir == dir && off >= 0 && off <= len(s.files) {
-				s.last = now
-				rosterSnapshots.entries[parts[0]] = s
-				return parts[0], s.files, off
+			offset, err := strconv.Atoi(parts[1])
+			snapshot, found := rosterSnapshots.entries[parts[0]]
+			if err == nil && found && snapshot.dir == dir && offset >= 0 && offset <= len(snapshot.files) {
+				snapshot.last = now
+				rosterSnapshots.entries[parts[0]] = snapshot
+				return parts[0], snapshot.files, offset
 			}
 		}
 	}
 	entries, err := os.ReadDir(dir)
 	files := make([]string, 0)
 	if err == nil {
-		for _, e := range entries {
-			p := filepath.Join(dir, e.Name())
-			if filepath.Ext(p) == ".jsonl" {
-				if _, err := e.Info(); err == nil {
-					files = append(files, p)
+		for _, entry := range entries {
+			path := filepath.Join(dir, entry.Name())
+			if filepath.Ext(path) == ".jsonl" {
+				if _, err := entry.Info(); err == nil {
+					files = append(files, path)
 				}
 			}
 		}
 	}
 	sort.Slice(files, func(i, j int) bool {
-		a, _ := os.Stat(files[i])
-		b, _ := os.Stat(files[j])
-		if a == nil || b == nil {
+		a, errA := os.Stat(files[i])
+		b, errB := os.Stat(files[j])
+		if errA != nil || errB != nil {
 			return files[i] < files[j]
 		}
 		if a.ModTime().Equal(b.ModTime()) {
@@ -73,8 +119,7 @@ func snapshotSessionFiles(dir string, cursor *string) (string, []string, int) {
 		}
 		return a.ModTime().After(b.ModTime())
 	})
-	id := fmt.Sprintf("%x", now.UnixNano())
-	return id, files, 0
+	return uuid.NewString(), files, 0
 }
 
 // listSessionsWith streams folded rows while preserving the initial mtime order.
@@ -82,18 +127,24 @@ func listSessionsWith(dir string, cursor *string, limit *int, onRow func(index, 
 	id, files, start := snapshotSessionFiles(dir, cursor)
 	remainingFiles := files[start:]
 	walk := len(remainingFiles)
-	if limit != nil && *limit > 0 && *limit < walk {
+	if limit != nil {
 		walk = *limit
+		if walk < 1 {
+			walk = 1
+		}
+		if walk > len(remainingFiles) {
+			walk = len(remainingFiles)
+		}
 	}
 	infos := make([]SessionInfo, 0)
 	walked := 0
-	for i, p := range remainingFiles[:walk] {
-		walked = i + 1
-		info, err := readSessionInfo(p)
-		if err != nil {
+	for index, path := range remainingFiles[:walk] {
+		walked = index + 1
+		info, ok := rosterSessionInfo(path)
+		if !ok {
 			continue
 		}
-		if !onRow(i, walk, info) {
+		if !onRow(index, walk, info) {
 			break
 		}
 		infos = append(infos, info)
@@ -104,20 +155,25 @@ func listSessionsWith(dir string, cursor *string, limit *int, onRow func(index, 
 		token := fmt.Sprintf("snapshot:%s:%d", id, start+walked)
 		next = &token
 		rosterSnapshots.Lock()
-		if len(rosterSnapshots.entries) >= 32 {
-			var oldest string
+		for key, snapshot := range rosterSnapshots.entries {
+			if time.Since(snapshot.last) >= 5*time.Minute {
+				delete(rosterSnapshots.entries, key)
+			}
+		}
+		if _, exists := rosterSnapshots.entries[id]; !exists && len(rosterSnapshots.entries) >= 32 {
+			oldest := ""
 			var at time.Time
-			for k, v := range rosterSnapshots.entries {
-				if oldest == "" || v.last.Before(at) {
-					oldest, at = k, v.last
+			for key, snapshot := range rosterSnapshots.entries {
+				if oldest == "" || snapshot.last.Before(at) {
+					oldest, at = key, snapshot.last
 				}
 			}
 			delete(rosterSnapshots.entries, oldest)
 		}
-		rosterSnapshots.entries[id] = rosterSnapshot{dir, files, time.Now()}
+		rosterSnapshots.entries[id] = rosterSnapshot{dir: dir, files: files, last: time.Now()}
 		rosterSnapshots.Unlock()
 	}
-	return SessionPage{infos, remaining, next}
+	return SessionPage{Infos: infos, Remaining: remaining, NextCursor: next}
 }
 
 func listSessions(dir string) []SessionInfo {
