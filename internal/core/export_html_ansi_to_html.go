@@ -164,10 +164,10 @@ func ansiToHTML(text string) string {
 }
 
 // AnsiToHTML converts SGR terminal text to inline-styled, escaped HTML.
-func AnsiToHTML(text string) string { return ansiToHTML(text) }
+func AnsiToHtml(text string) string { return ansiToHTML(text) }
 
 // AnsiLinesToHTML renders each line in an ansi-line div.
-func AnsiLinesToHTML(lines []string) string {
+func AnsiLinesToHtml(lines []string) string {
 	out := make([]string, len(lines))
 	for i, line := range lines {
 		v := ansiToHTML(line)
