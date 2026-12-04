@@ -28,16 +28,22 @@ const (
 )
 
 type ExecuteResult struct {
-	Status           ExecuteStatus      `json:"status"`
-	Stdout           string             `json:"stdout"`
-	Stderr           string             `json:"stderr"`
-	Result           *string            `json:"result,omitempty"`
-	DurationMS       *uint64            `json:"durationMs,omitempty"`
-	BackgroundOutput *string            `json:"backgroundOutput,omitempty"`
-	Error            *KernelErrorInfo   `json:"error,omitempty"`
-	Attachments      []KernelAttachment `json:"attachments,omitempty"`
-	TimedOutAfterMS  *uint64            `json:"timedOutAfterMs,omitempty"`
-	EndedTurn        bool               `json:"endedTurn,omitempty"`
+	Status             ExecuteStatus            `json:"status"`
+	Stdout             string                   `json:"stdout"`
+	Stderr             string                   `json:"stderr"`
+	Result             *string                  `json:"result,omitempty"`
+	Diffs              []KernelDiffDisplay      `json:"diffs,omitempty"`
+	Attachments        []KernelAttachment       `json:"attachments,omitempty"`
+	SentAgentMessages  []KernelSentAgentMessage `json:"sentAgentMessages,omitempty"`
+	BashCommands       *KernelBashCommands      `json:"bashCommands,omitempty"`
+	TranscriptReads    []json.RawMessage        `json:"transcriptReads,omitempty"`
+	ReleaseToolOutputs json.RawMessage          `json:"releaseToolOutputs,omitempty"`
+	ContextNote        *string                  `json:"contextNote,omitempty"`
+	BackgroundOutput   *string                  `json:"backgroundOutput,omitempty"`
+	EndedTurn          bool                     `json:"endedTurn,omitempty"`
+	Error              *KernelErrorInfo         `json:"error,omitempty"`
+	DurationMS         *uint64                  `json:"durationMs,omitempty"`
+	TimedOutAfterMS    *uint64                  `json:"timedOutAfterMs,omitempty"`
 }
 
 func ImageBlocksFromAttachments(a []KernelAttachment) []ToolContentBlock {
