@@ -331,6 +331,19 @@ func runCodexSSE(model Model, input Context, options StreamOptions, reasoning *M
 				if usage, ok := resp["usage"].(map[string]any); ok {
 					message.Usage = codexUsageFromMap(usage)
 				}
+				if accumulated.Len() == 0 {
+					if text := codexResponseText(resp); text != "" {
+						accumulated.WriteString(text)
+						message.Content = []shared.AssistantContentBlock{{Type: "text", Text: &shared.TextContent{Text: text}}}
+					}
+				}
+				if status, _ := resp["status"].(string); status == "incomplete" {
+					message.StopReason = shared.StopReasonLength
+				}
+				if status == "failed" {
+					emitCodexFailure(writer, model, responsesFailureMessage(map[string]any{"response": resp}))
+					return
+				}
 			}
 			if kind == "response.incomplete" {
 				message.StopReason = shared.StopReasonLength
@@ -371,4 +384,26 @@ func emitCodexDone(writer *AssistantMessageEventWriter, message shared.Assistant
 	raw, _ := json.Marshal(map[string]any{"type": "done", "reason": "stop", "message": message})
 	writer.Push(shared.AssistantMessageEvent{Type: "done", Raw: raw})
 	writer.End(&message)
+}
+
+func codexResponseText(response map[string]any) string {
+	var out strings.Builder
+	items, _ := response["output"].([]any)
+	for _, item := range items {
+		message, ok := item.(map[string]any)
+		if !ok || message["type"] != "message" || message["role"] != "assistant" {
+			continue
+		}
+		parts, _ := message["content"].([]any)
+		for _, part := range parts {
+			block, ok := part.(map[string]any)
+			if !ok || block["type"] != "output_text" {
+				continue
+			}
+			if value, ok := block["text"].(string); ok {
+				out.WriteString(value)
+			}
+		}
+	}
+	return out.String()
 }
