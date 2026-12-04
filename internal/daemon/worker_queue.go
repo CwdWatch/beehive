@@ -59,6 +59,11 @@ const (
 
 func (p QueuePriority) rank() uint8 { return uint8(p) }
 
+type PromptImage struct {
+	Data     string `json:"data"`
+	MIMEType string `json:"mimeType"`
+}
+
 type QueuedItem struct {
 	Message       string
 	Priority      QueuePriority
@@ -70,6 +75,7 @@ type QueuedItem struct {
 	QueueVisible  bool
 	Policy        TurnPolicy
 	ForcedBatch   bool
+	Images        []PromptImage
 }
 
 // EnqueuePriority inserts ahead of only the lower-priority suffix, preserving FIFO ties.
@@ -117,3 +123,80 @@ const (
 	QueuedPromptDeleted         = "Queued prompt was deleted before delivery."
 	QueuedInputSuspended        = "Cannot admit a session action while queued session input is suspended."
 )
+
+func parsePromptImages(payload json.RawMessage) []PromptImage {
+	var input struct {
+		Images []struct {
+			Type     string `json:"type"`
+			Data     string `json:"data"`
+			MIMEType string `json:"mimeType"`
+		} `json:"images"`
+	}
+	if json.Unmarshal(payload, &input) != nil {
+		return nil
+	}
+	images := make([]PromptImage, 0, len(input.Images))
+	for _, image := range input.Images {
+		if image.Type == "image" && image.Data != "" && image.MIMEType != "" {
+			images = append(images, PromptImage{Data: image.Data, MIMEType: image.MIMEType})
+		}
+	}
+	return images
+}
+
+func parseCustomMessage(value json.RawMessage) (json.RawMessage, error) {
+	if len(value) == 0 || string(value) == "null" {
+		return nil, nil
+	}
+	var message struct {
+		Role       string `json:"role"`
+		CustomType string `json:"customType"`
+	}
+	if json.Unmarshal(value, &message) != nil || message.Role != "custom" || message.CustomType == "" {
+		return nil, fmt.Errorf("Invalid customMessage: expected a custom message object with a customType")
+	}
+	return append(json.RawMessage(nil), value...), nil
+}
+
+func gatherDeliveryBatch(core *SessionCore, lane Lane) []QueuedItem {
+	items := &core.Steering
+	mode := core.SteeringMode
+	if lane == LaneFollowUp {
+		items = &core.FollowUp
+		mode = core.FollowUpMode
+	}
+	if len(*items) == 0 {
+		return nil
+	}
+	first := (*items)[0]
+	forced := lane == LaneSteering && core.ForcedAllSteering && first.ForcedBatch
+	core.TurnCancelled = false
+	core.TurnCompleted = false
+	if lane == LaneSteering && core.ForcedAllSteering && !forced {
+		armed := false
+		for _, item := range *items {
+			if item.ForcedBatch {
+				armed = true
+				break
+			}
+		}
+		if !armed {
+			core.ForcedAllSteering = false
+		}
+	}
+	batchable := len(first.CustomMessage) == 0 && first.Policy != TurnDirect
+	batch := []QueuedItem{first}
+	*items = (*items)[1:]
+	if !batchable || (!forced && mode != "all") {
+		return batch
+	}
+	for len(*items) > 0 {
+		next := (*items)[0]
+		if next.Policy != first.Policy || len(next.CustomMessage) > 0 || (forced && !next.ForcedBatch) {
+			break
+		}
+		batch = append(batch, next)
+		*items = (*items)[1:]
+	}
+	return batch
+}

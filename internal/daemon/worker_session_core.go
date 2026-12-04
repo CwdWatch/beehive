@@ -13,6 +13,11 @@ type SessionCore struct {
 	AbortRequested         bool
 	ToolUseCount           uint64
 	ToolUsesAtPickup       uint64
+	SteeringMode           string
+	FollowUpMode           string
+	ForcedAllSteering      bool
+	TurnCancelled          bool
+	TurnCompleted          bool
 }
 
 func NewSessionCore(activeSessionID string) *SessionCore {
