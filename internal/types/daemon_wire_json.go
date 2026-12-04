@@ -9,6 +9,8 @@ var knownDaemonCommandTypes = map[string]bool{"abort": true, "abort_and_clear_qu
 var knownDaemonOutboundTypes = map[string]bool{"daemon_closing": true, "daemon_hello": true, "heartbeats_changed": true, "response": true, "roster_update": true, "session_attached": true, "session_binding": true, "session_closed": true, "session_detached": true, "session_event": true, "session_list_item": true, "session_list_progress": true, "session_replaced": true, "session_resynced": true, "session_snapshot_begin": true, "session_snapshot_chunk": true, "session_snapshot_end": true, "session_snapshot_failed": true, "side_question_event": true}
 var knownDaemonWorkerTypes = map[string]bool{"roster_delta": true, "roster_heartbeat": true}
 
+var knownDaemonWorkerCommandTypes = map[string]bool{"worker_archive_and_shutdown": true, "worker_auth": true, "worker_cancel_update": true, "worker_commit_update": true, "worker_deliver_message": true, "worker_passivate_idle_children": true, "worker_prepare_update": true, "worker_register_peer_transport": true, "worker_subscribe": true, "worker_unsubscribe": true}
+
 func taggedRaw(raw json.RawMessage, tag string, allowed map[string]bool) error {
 	var m map[string]json.RawMessage
 	if e := json.Unmarshal(raw, &m); e != nil {
@@ -131,13 +133,7 @@ func (v *DaemonWorkerCommand) UnmarshalJSON(b []byte) error {
 	}
 	var typ string
 	_ = json.Unmarshal(m["type"], &typ)
-	allowed := map[string]bool{}
-	for k := range knownDaemonWorkerTypes {
-		if k != "roster_delta" && k != "roster_heartbeat" && k != "command" && k != "outbound" {
-			allowed[k] = true
-		}
-	}
-	if !allowed[typ] {
+	if !knownDaemonWorkerCommandTypes[typ] {
 		return fmt.Errorf("unknown worker command type %q", typ)
 	}
 	v.Raw = append(v.Raw[:0], b...)
