@@ -15,10 +15,11 @@ type workflowRun struct {
 	err              *string
 }
 type WorkflowRunRegistry struct {
-	mu       sync.Mutex
-	byKey    map[string]string
-	finished []string
-	runs     map[string]*workflowRun
+	mu         sync.Mutex
+	byKey      map[string]string
+	finished   []string
+	runs       map[string]*workflowRun
+	idSequence uint64
 }
 
 func NewWorkflowRunRegistry() *WorkflowRunRegistry {
@@ -33,10 +34,13 @@ func (r *WorkflowRunRegistry) Begin(generation, name string, input json.RawMessa
 		return id, true
 	}
 	raw := make([]byte, 16)
+	id := ""
 	if _, err := rand.Read(raw); err != nil {
-		panic(fmt.Sprintf("generate workflow run id: %v", err))
+		r.idSequence++
+		id = fmt.Sprintf("fallback-%d", r.idSequence)
+	} else {
+		id = hex.EncodeToString(raw)
 	}
-	id := hex.EncodeToString(raw)
 	r.byKey[key] = id
 	r.runs[id] = &workflowRun{key: key, name: name, state: "queued"}
 	return id, false
