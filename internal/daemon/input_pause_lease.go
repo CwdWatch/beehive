@@ -3,6 +3,7 @@ package daemon
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"fmt"
 	"sync"
 	"sync/atomic"
 )
@@ -164,3 +165,56 @@ const (
 	PauseLeaseOwnedByAnotherClient
 	PauseLeaseBelongsToAnotherSession
 )
+
+// PauseAcquireTicket fences an in-flight worker request against detach/reattach epoch changes.
+type PauseAcquireTicket struct {
+	Epoch              uint64
+	RequestedSessionID string
+	ConnectionID       string
+}
+
+func (c *ClientConnectionState) BeginPauseAcquire(session string) (PauseAcquireTicket, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if session == "" {
+		return PauseAcquireTicket{}, fmt.Errorf("activeSessionId is required")
+	}
+	if _, ok := c.detaching[session]; ok {
+		return PauseAcquireTicket{}, fmt.Errorf("Session is detaching: %s", session)
+	}
+	return PauseAcquireTicket{Epoch: c.pauseEpoch.Load(), RequestedSessionID: session, ConnectionID: c.connectionID}, nil
+}
+func (c *ClientConnectionState) PauseAcquireInvalidated(ticket PauseAcquireTicket) bool {
+	return c.pauseEpoch.Load() != ticket.Epoch
+}
+
+// BeginDetachPauseBookkeeping marks selectors before releasing leases and invalidates in-flight acquisitions.
+func BeginDetachPauseBookkeeping(connection *ClientConnectionState, activeSessionID *string, attached []string) []string {
+	sessions := append([]string(nil), attached...)
+	if activeSessionID != nil {
+		sessions = []string{*activeSessionID}
+	}
+	connection.MarkDetaching(sessions)
+	connection.BumpPauseEpoch()
+	return sessions
+}
+
+// ClearDetachingAfterReattach allows new pause leases after the connection resumes.
+func ClearDetachingAfterReattach(connection *ClientConnectionState, sessions []string) {
+	connection.ClearDetaching(sessions)
+}
+
+// PauseLeaseError returns the worker protocol's stable ownership/detaching errors.
+func PauseLeaseError(result PauseLeaseReleaseOutcome, pauseID string) string {
+	switch result {
+	case PauseLeaseUnknown:
+		return ""
+	case PauseLeaseOwnedByAnotherClient:
+		return fmt.Sprintf("Session input pause is owned by another client: %s", pauseID)
+	case PauseLeaseBelongsToAnotherSession:
+		return fmt.Sprintf("Session input pause belongs to another session: %s", pauseID)
+	case PauseLeaseReleased:
+		return ""
+	}
+	return ""
+}
