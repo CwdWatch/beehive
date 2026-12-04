@@ -119,9 +119,7 @@ func matchesAnyPattern(path string, patterns []string, base string) bool {
 	return false
 }
 func normalizeExactPattern(p string) string {
-	if strings.HasPrefix(p, "./") {
-		p = p[2:]
-	} else if strings.HasPrefix(p, "."+string(filepath.Separator)) {
+	if strings.HasPrefix(p, "./") || strings.HasPrefix(p, `.\`) {
 		p = p[2:]
 	}
 	return toPosix(p)
