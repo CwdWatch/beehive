@@ -8,9 +8,9 @@ type TurnExecutor interface {
 // RunTurn executes an admitted turn through its executor and emits a terminal event.
 func RunTurn(executor TurnExecutor, admission TurnAdmission, request PromptRequest, emit func(EngineEvent) bool) TurnResult {
 	result := executor.ExecuteTurn(admission, request, emit)
-	if result.Kind == TurnAborted {
+	if result.Kind == AgentTurnAborted {
 		emit(EngineEvent{Type: "done_aborted"})
-	} else if result.Kind == TurnFailed {
+	} else if result.Kind == AgentTurnFailed {
 		payload, _ := EngineEventValue("done", map[string]string{"error": result.Err})
 		emit(payload)
 	} else {

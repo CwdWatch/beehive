@@ -30,10 +30,10 @@ type TurnResult struct {
 type TurnResultKind uint8
 
 const (
-	TurnSettled TurnResultKind = iota
-	TurnAborted
-	TurnQueued
-	TurnFailed
+	AgentTurnSettled TurnResultKind = iota
+	AgentTurnAborted
+	AgentTurnQueued
+	AgentTurnFailed
 )
 
 // RetryEvent describes an attempt transition surfaced to a session client.
