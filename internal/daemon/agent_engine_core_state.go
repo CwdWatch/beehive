@@ -1,9 +1,83 @@
 package daemon
 
-// CoreSessionState tracks whether the underlying session is built or retired.
+import (
+	"context"
+	"encoding/json"
+	"reflect"
+	"sync"
+	"sync/atomic"
+
+	"github.com/csmoke66/beehive/internal/agent"
+	"github.com/csmoke66/beehive/internal/core"
+	"github.com/csmoke66/beehive/internal/types"
+)
+
+// AutonomousBoundaryMirror exposes turn-boundary state without taking the session turn lock.
+type AutonomousBoundaryMirror struct {
+	TurnBoundary *core.TurnBoundaryRequests
+	Agent        *agent.Agent
+	Session      *core.SessionEngine
+}
+
+// BuiltHandles snapshots the handles needed while a core session is blocked in a turn.
+type BuiltHandles struct {
+	Goal                    GoalRuntimeHandles
+	PendingGoalContinuation *atomic.Bool
+	TurnAgent               *agent.Agent
+	AutonomousBoundary      AutonomousBoundaryMirror
+	BackgroundBashProbe     func() int
+	KernelRelease           func(context.Context) error
+	Session                 *core.SessionEngine
+	ProgressNotes           *core.RlmProgressNotes
+	PublishedGoalMu         sync.Mutex
+	PublishedGoal           *types.GoalState
+	opaque                  any
+}
+
+// BuiltHandlesOf copies session-owned handles used by callbacks that cannot lock the session.
+func BuiltHandlesOf(built *core.SessionEngine) *BuiltHandles {
+	if built == nil {
+		return nil
+	}
+	var goal GoalRuntimeHandles
+	if built.GoalDriver != nil && built.Session != nil {
+		goal = GoalRuntimeHandles{Driver: built.GoalDriver, Session: built.Session.Session}
+	}
+	handles := &BuiltHandles{Goal: goal, Session: built, ProgressNotes: built.RlmProgressNotes, BackgroundBashProbe: func() int { return 0 }}
+	if built.GoalDriver != nil {
+		handles.PendingGoalContinuation = built.GoalDriver.PendingContinuationHandle()
+	}
+	if built.Session != nil {
+		handles.TurnAgent = built.Session.Agent
+		handles.AutonomousBoundary = AutonomousBoundaryMirror{TurnBoundary: built.TurnBoundary, Agent: built.Session.Agent, Session: built}
+	}
+	return handles
+}
+
+// publishGoal emits only changes under the age-invariant goal projection.
+func (h *BuiltHandles) publishGoal(goal *types.GoalState) json.RawMessage {
+	if h == nil || goal == nil {
+		return nil
+	}
+	h.PublishedGoalMu.Lock()
+	defer h.PublishedGoalMu.Unlock()
+	projection := core.GoalUpdateDedupeProjection(*goal)
+	if h.PublishedGoal != nil && reflect.DeepEqual(core.GoalUpdateDedupeProjection(*h.PublishedGoal), projection) {
+		return nil
+	}
+	copy := *goal
+	h.PublishedGoal = &copy
+	payload, err := json.Marshal(goal)
+	if err != nil {
+		return json.RawMessage("null")
+	}
+	return payload
+}
+
+// CoreSessionState tracks the built/closed state and the callbacks' copied handles.
 type CoreSessionState struct {
 	state   coreSessionState
-	handles any
+	handles *BuiltHandles
 }
 type coreSessionState uint8
 
@@ -13,8 +87,8 @@ const (
 	coreClosed
 )
 
-// LiveHandles returns handles only while a session is open.
-func (e *AgentSessionEngine) LiveHandles() any {
+// LiveHandles returns the callback handles only while the session is open.
+func (e *AgentSessionEngine) LiveHandles() *BuiltHandles {
 	e.stateMu.Lock()
 	defer e.stateMu.Unlock()
 	if e.coreState.state != coreBuilt {
@@ -23,8 +97,8 @@ func (e *AgentSessionEngine) LiveHandles() any {
 	return e.coreState.handles
 }
 
-// BuiltHandles retains handles while a closed session is awaiting retirement.
-func (e *AgentSessionEngine) BuiltHandles() any {
+// BuiltHandles returns retained handles while a closed session awaits retirement.
+func (e *AgentSessionEngine) BuiltHandles() *BuiltHandles {
 	e.stateMu.Lock()
 	defer e.stateMu.Unlock()
 	if e.coreState.state == coreUnbuilt {
@@ -40,8 +114,16 @@ func (e *AgentSessionEngine) SessionIsClosed() bool {
 	return e.coreState.state == coreClosed
 }
 
-// AdoptHandles installs built-session handles without reopening a closed session.
-func (e *AgentSessionEngine) AdoptHandles(handles any) {
+// AdoptHandles installs a core-session snapshot without reopening a closed session.
+func (e *AgentSessionEngine) AdoptHandles(value any) {
+	handles, ok := value.(*BuiltHandles)
+	if !ok {
+		if built, yes := value.(*core.SessionEngine); yes {
+			handles = BuiltHandlesOf(built)
+		} else {
+			handles = &BuiltHandles{opaque: value}
+		}
+	}
 	e.stateMu.Lock()
 	defer e.stateMu.Unlock()
 	e.coreState.handles = handles
@@ -50,7 +132,7 @@ func (e *AgentSessionEngine) AdoptHandles(handles any) {
 	}
 }
 
-// RetireHandles drops handles, preserving closure when already closed.
+// RetireHandles releases all copied session references while preserving closure.
 func (e *AgentSessionEngine) RetireHandles() {
 	e.stateMu.Lock()
 	defer e.stateMu.Unlock()
@@ -60,14 +142,14 @@ func (e *AgentSessionEngine) RetireHandles() {
 	}
 }
 
-// MarkSessionClosed prevents continuation work and keeps existing handles available.
+// MarkSessionClosed prevents continuation work and keeps handles for abort and summary paths.
 func (e *AgentSessionEngine) MarkSessionClosed() {
 	e.stateMu.Lock()
 	defer e.stateMu.Unlock()
 	e.coreState.state = coreClosed
 }
 
-// ClearSessionClosed reopens an existing built session; an unbuilt session remains unbuilt.
+// ClearSessionClosed reopens retained handles, or returns to unbuilt when none remain.
 func (e *AgentSessionEngine) ClearSessionClosed() {
 	e.stateMu.Lock()
 	defer e.stateMu.Unlock()
