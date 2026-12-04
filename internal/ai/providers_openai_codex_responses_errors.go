@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 )
 
 type CodexAPIError struct {
@@ -67,6 +68,19 @@ func MapCodexEvent(event map[string]any) (MappedCodexEvent, *CodexStreamError) {
 	if typ == "error" {
 		code, _ := event["code"].(string)
 		message, _ := event["message"].(string)
+		var nested map[string]any
+		if value, ok := event["error"].(map[string]any); ok {
+			nested = value
+		}
+		if code == "" && nested != nil {
+			code, _ = nested["code"].(string)
+			if code == "" {
+				code, _ = nested["type"].(string)
+			}
+		}
+		if message == "" && nested != nil {
+			message, _ = nested["message"].(string)
+		}
 		var codePtr *string
 		if code != "" {
 			codePtr = &code
@@ -77,10 +91,34 @@ func MapCodexEvent(event map[string]any) (MappedCodexEvent, *CodexStreamError) {
 			v := uint16(statusRaw)
 			status = &v
 		}
+		friendly := "Codex error: " + message
 		if message == "" {
-			message = code
+			if code != "" {
+				friendly = "Codex error: " + code
+			} else {
+				raw, _ := json.Marshal(event)
+				friendly = "Codex error: " + string(raw)
+			}
 		}
-		api := CodexAPIError{Message: "Codex error: " + message, Code: codePtr, Status: status}
+		var retry *uint64
+		if nested != nil {
+			c, _ := nested["code"].(string)
+			if c == "" {
+				c, _ = nested["type"].(string)
+			}
+			plan, _ := nested["plan_type"].(string)
+			var resets *int64
+			if n, ok := nested["resets_at"].(float64); ok {
+				v := int64(n)
+				resets = &v
+			}
+			var usage bool
+			friendly, retry, usage = CodexUsageLimitMessage(c, plan, resets, status, time.Now().UnixMilli())
+			if !usage {
+				friendly = "Codex error: " + message
+			}
+		}
+		api := CodexAPIError{Message: friendly, Code: codePtr, Status: status, RetryAfterMS: retry}
 		return MappedCodexEvent{}, &CodexStreamError{API: &api}
 	}
 	if typ == "response.failed" {
