@@ -39,12 +39,9 @@ func RestrictDirectory(path string) error {
 // OpenBrowser launches the platform URL handler without waiting for it.
 func OpenBrowser(url string) error {
 	var c *exec.Cmd
-	switch runtime.GOOS {
-	case "darwin":
+	if runtime.GOOS == "darwin" {
 		c = exec.Command("open", url)
-	case "windows":
-		c = exec.Command("rundll32", "url.dll,FileProtocolHandler", url)
-	default:
+	} else {
 		c = exec.Command("xdg-open", url)
 	}
 	return c.Start()
