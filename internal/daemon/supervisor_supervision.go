@@ -2,10 +2,18 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"os"
 	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"github.com/csmoke66/beehive/internal/types"
+	"github.com/google/uuid"
 )
 
 const (
@@ -192,3 +200,150 @@ func (w *SpawnedWorker) Kill() error {
 	}
 	return nil
 }
+
+// WorkerConnectSpec is the descriptor snapshot required to authenticate one
+// transport generation. The supervisor process identity is captured per attempt.
+type WorkerConnectSpec struct {
+	SocketPath           string
+	Token                string
+	SupervisorGeneration string
+	SupervisorSocketPath string
+	WorkerInstanceID     *string
+}
+type WorkerConnectOperations interface {
+	WorkerConnectSpec(context.Context, *ResidentWorker) (WorkerConnectSpec, error)
+	BeginWorkerConnection(*ResidentWorker) uint64
+	InstallAuthenticatedWorkerConnection(context.Context, *ResidentWorker, uint64, net.Conn, *types.PrivateFrameReader, bool) error
+	WorkerConnectionFailed(context.Context, *ResidentWorker, uint64)
+}
+
+// ConnectWorker dials the worker private socket, performs the worker_auth frame
+// exchange under the connect/auth deadline, then hands the authenticated stream
+// to its reader/writer pumps. Until install succeeds this function owns the socket.
+func ConnectWorker(ctx context.Context, ops WorkerConnectOperations, resident *ResidentWorker, connectDeadline time.Time, authFloor bool) error {
+	spec, err := ops.WorkerConnectSpec(ctx, resident)
+	if err != nil {
+		return err
+	}
+	var dialCtx context.Context
+	var cancel context.CancelFunc
+	if !authFloor {
+		remaining := time.Until(connectDeadline)
+		if remaining <= 0 {
+			return errors.New("worker connect timed out")
+		}
+		dialCtx, cancel = context.WithTimeout(ctx, remaining)
+	} else {
+		dialCtx, cancel = context.WithCancel(ctx)
+	}
+	defer cancel()
+	conn, err := (&net.Dialer{}).DialContext(dialCtx, "unix", spec.SocketPath)
+	if err != nil {
+		return fmt.Errorf("connect worker socket %s: %w", spec.SocketPath, err)
+	}
+	installed := false
+	defer func() {
+		if !installed {
+			_ = conn.Close()
+		}
+	}()
+	remaining := time.Until(connectDeadline)
+	budget := remaining
+	if authFloor && budget < time.Duration(WorkerAuthFloorMS)*time.Millisecond {
+		budget = time.Duration(WorkerAuthFloorMS) * time.Millisecond
+	}
+	if budget <= 0 {
+		return errors.New("worker connect timed out")
+	}
+	if err := conn.SetDeadline(time.Now().Add(budget)); err != nil {
+		return err
+	}
+	epoch := ops.BeginWorkerConnection(resident)
+	requestID := uuid.NewString()
+	pid := os.Getpid()
+	if spec.SupervisorGeneration == "" {
+		spec.SupervisorGeneration = WorkerSupervisorPID(pid)
+	}
+	startID := GetProcessStartID(uint32(pid))
+	command := map[string]any{"token": spec.Token, "supervisorGeneration": spec.SupervisorGeneration, "supervisorPid": pid, "supervisorProcessStartId": startID, "supervisorSocketPath": spec.SupervisorSocketPath, "workerInstanceId": spec.WorkerInstanceID}
+	payload, err := json.Marshal(command)
+	if err != nil {
+		ops.WorkerConnectionFailed(ctx, resident, epoch)
+		return err
+	}
+	header, _ := json.Marshal(map[string]string{"kind": "command", "requestId": requestID, "commandType": "worker_auth"})
+	frame, err := types.EncodePrivateFrame(header, payload, types.DefaultPrivateFrameLimits)
+	if err != nil {
+		ops.WorkerConnectionFailed(ctx, resident, epoch)
+		return err
+	}
+	if _, err = conn.Write(frame); err != nil {
+		ops.WorkerConnectionFailed(ctx, resident, epoch)
+		return fmt.Errorf("send worker authentication: %w", err)
+	}
+	reader := types.NewPrivateFrameReader(conn, types.DefaultPrivateFrameLimits)
+	stopCancel := context.AfterFunc(ctx, func() { _ = conn.SetDeadline(time.Now()) })
+	defer stopCancel()
+	var auth *WorkerFrameHeader
+	var responsePayload []byte
+	for {
+		received, ok, readErr := reader.ReadFrame()
+		if readErr != nil {
+			ops.WorkerConnectionFailed(ctx, resident, epoch)
+			return fmt.Errorf("read worker authentication: %w", readErr)
+		}
+		if !ok {
+			ops.WorkerConnectionFailed(ctx, resident, epoch)
+			return errors.New("worker socket closed during authentication")
+		}
+		var frameHeader WorkerFrameHeader
+		if json.Unmarshal(received.Header, &frameHeader) != nil {
+			continue
+		}
+		if frameHeader.OutboundType == "response" && frameHeader.RequestID == requestID {
+			auth = &frameHeader
+			responsePayload = received.Payload
+			break
+		}
+	}
+	if auth.OK == nil || !*auth.OK {
+		ops.WorkerConnectionFailed(ctx, resident, epoch)
+		message := "authentication refused"
+		var body struct {
+			Error string `json:"error"`
+		}
+		_ = json.Unmarshal(responsePayload, &body)
+		if body.Error != "" {
+			message = body.Error
+		}
+		return fmt.Errorf("worker authentication failed: %s", message)
+	}
+	var body struct {
+		Data struct {
+			Capabilities []string `json:"capabilities"`
+		} `json:"data"`
+	}
+	_ = json.Unmarshal(responsePayload, &body)
+	capable := false
+	for _, capability := range body.Data.Capabilities {
+		if capability == "direct_peer_transport" {
+			capable = true
+			break
+		}
+	}
+	stopCancel()
+	if err := conn.SetDeadline(time.Time{}); err != nil {
+		ops.WorkerConnectionFailed(ctx, resident, epoch)
+		return err
+	}
+	if err := ops.InstallAuthenticatedWorkerConnection(ctx, resident, epoch, conn, reader, capable); err != nil {
+		ops.WorkerConnectionFailed(ctx, resident, epoch)
+		return err
+	}
+	installed = true
+	return nil
+}
+
+// WorkerSupervisorPID formats the stable supervisor generation token used by
+// the worker's peer-transport authentication fence.
+func WorkerSupervisorPID(pid int) string { return "sup:" + strconv.Itoa(pid) }
