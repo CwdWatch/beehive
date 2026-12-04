@@ -15,9 +15,42 @@ const (
 	RLM_LEDGER_MAX_RECORDS = 100000
 )
 
-type RLMFactoryTag struct {
+type RlmFactoryTag struct {
 	SpecID string `json:"specId"`
 	RunID  string `json:"runId"`
+}
+type RLMFactoryTag = RlmFactoryTag
+type RlmSpawnLedger = RLMChildLedger
+type RlmLedgerDeleteReason string
+type RlmLedgerEdge struct {
+	ChildID string
+	Parent  string
+	Child   string
+	Depth   uint32
+	Name    string
+	Deleted *RlmLedgerDeleteReason
+	Factory *RlmFactoryTag
+}
+type DeletedChildUsage struct {
+	ChildFile string
+	Name      string
+	Usage     DeletedSessionUsage
+	ByModel   []DeletedModelUsage
+	Factory   *RlmFactoryTag
+}
+type DeletedSessionUsage struct {
+	InputTokens  uint64
+	OutputTokens uint64
+	Cost         float64
+}
+type DeletedModelUsage struct {
+	Provider   string
+	ID         string
+	Input      uint64
+	Output     uint64
+	CacheRead  uint64
+	CacheWrite uint64
+	Cost       float64
 }
 type RLMChildLedger struct {
 	mu   sync.Mutex
@@ -90,4 +123,24 @@ func (l *RLMChildLedger) Read() ([]ReplayLedgerEdge, []error, error) {
 	}
 	edges, errs := ReplayLedger(data)
 	return edges, errs, nil
+}
+
+// EdgesWithDeletedChildren returns replayed topology and the deleted usage facts grouped by parent.
+func (l *RLMChildLedger) EdgesWithDeletedChildren() ([]RlmLedgerEdge, map[string][]DeletedChildUsage, error) {
+	edges, _, err := l.Read()
+	if err != nil {
+		return nil, nil, err
+	}
+	out := make([]RlmLedgerEdge, 0, len(edges))
+	deleted := map[string][]DeletedChildUsage{}
+	for _, edge := range edges {
+		row := RlmLedgerEdge{ChildID: edge.ChildID, Parent: edge.Parent, Child: edge.Child, Depth: edge.Depth, Name: edge.Name}
+		if edge.Deleted {
+			reason := RlmLedgerDeleteReason(edge.DeleteReason)
+			row.Deleted = &reason
+			deleted[filepath.Clean(edge.Parent)] = append(deleted[filepath.Clean(edge.Parent)], DeletedChildUsage{ChildFile: edge.Child, Name: edge.Name})
+		}
+		out = append(out, row)
+	}
+	return out, deleted, nil
 }
