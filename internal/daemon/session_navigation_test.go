@@ -67,12 +67,14 @@ func (h *replacementHooks) step(name string) error {
 	}
 	return nil
 }
-func (h *replacementHooks) PrimeSessionUsage(*SessionFile)             { h.calls = append(h.calls, "prime") }
-func (h *replacementHooks) RestoreCompactionClock(*SessionFile)        { h.calls = append(h.calls, "clock") }
-func (h *replacementHooks) SetSessionFile(string)                      { h.calls = append(h.calls, "setfile") }
-func (h *replacementHooks) RetireSession() error                       { return h.step("retire") }
-func (h *replacementHooks) RebindCWD(string)                           { h.calls = append(h.calls, "cwd") }
-func (h *replacementHooks) InstallSession(*SessionFile) error          { return h.step("install") }
+func (h *replacementHooks) PrimeSessionUsage(*SessionFile)      { h.calls = append(h.calls, "prime") }
+func (h *replacementHooks) RestoreCompactionClock(*SessionFile) { h.calls = append(h.calls, "clock") }
+func (h *replacementHooks) SetSessionFile(string)               { h.calls = append(h.calls, "setfile") }
+func (h *replacementHooks) RetireSession() error                { return h.step("retire") }
+func (h *replacementHooks) RebindCWD(string)                    { h.calls = append(h.calls, "cwd") }
+func (h *replacementHooks) InstallSession(*SessionFile, *SessionLease) error {
+	return h.step("install")
+}
 func (h *replacementHooks) RestoreSessionModel(string) error           { return h.step("model") }
 func (h *replacementHooks) RebuildSessionContext([]SessionEntry) error { return h.step("rebuild") }
 func (h *replacementHooks) RefreshSessionState() error                 { return h.step("refresh") }
@@ -121,3 +123,28 @@ func (h *replacementHooks) PrewarmReplacementSession()       { h.calls = append(
 func (h *replacementHooks) PushRosterDelta()                 { h.calls = append(h.calls, "roster") }
 func (h *replacementHooks) SessionStarted()                  { h.calls = append(h.calls, "started") }
 func (h *replacementHooks) ReplacementFailed()               { h.calls = append(h.calls, "failed") }
+
+func TestSessionNavigationSharesLeaseForSameSession(t *testing.T) {
+	t.Setenv(SessionLeasesEnabledEnv, "1")
+	t.Setenv(SessionLeaseOwnerIDEnv, "navigation-test")
+	dir := t.TempDir()
+	agent := t.TempDir()
+	n := sessionNavigation{SessionDir: dir, AgentDir: agent}
+	target, err := n.prepareNewSession(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if target.Lease == nil {
+		t.Fatal("lease not acquired")
+	}
+	n.CurrentLease = target.Lease
+	n.CurrentSessionPath = target.File.Path
+	switched, err := n.prepareSwitchSession(target.File.Path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if switched.Lease != target.Lease {
+		t.Fatal("same-session lease was not shared")
+	}
+	target.Lease.Release()
+}

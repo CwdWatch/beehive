@@ -15,15 +15,30 @@ import (
 
 // preparedReplacement is a validated session file and its selected working directory.
 type preparedReplacement struct {
-	File *SessionFile
-	CWD  *string
+	File  *SessionFile
+	CWD   *string
+	Lease *SessionLease
 }
 
 // sessionNavigation prepares session replacements before callers retire their current runtime.
 type sessionNavigation struct {
-	SessionDir, CurrentCWD string
-	RLMDepth               uint64
-	replacement            sync.Mutex
+	SessionDir, CurrentCWD       string
+	RLMDepth                     uint64
+	AgentDir, CurrentSessionPath string
+	CurrentLease                 *SessionLease
+	replacement                  sync.Mutex
+}
+
+// targetLease reuses a current file lease when the target is the same durable session.
+func (n *sessionNavigation) targetLease(path string) (*SessionLease, bool, error) {
+	if n.CurrentLease != nil && n.CurrentSessionPath != "" && CanonicalSessionPath(path) == CanonicalSessionPath(n.CurrentSessionPath) {
+		return n.CurrentLease, false, nil
+	}
+	if n.AgentDir == "" {
+		return nil, false, nil
+	}
+	lease, err := AcquireSessionLease(path, n.AgentDir)
+	return lease, lease != nil, err
 }
 
 // prepareNewSession creates a fresh durable transcript in the configured session directory.
@@ -49,14 +64,24 @@ func (n *sessionNavigation) prepareNewSession(parentSession *string) (*preparedR
 		return nil, err
 	}
 	path := filepath.Join(n.SessionDir, SessionFileName(id))
+	lease, acquired, err := n.targetLease(path)
+	if err != nil {
+		return nil, fmt.Errorf("acquire session lease: %w", err)
+	}
 	if err := os.WriteFile(path, append(header, '\n'), 0600); err != nil {
+		if acquired {
+			lease.Release()
+		}
 		return nil, fmt.Errorf("create session file: %w", err)
 	}
 	f, err := OpenSessionFile(path)
 	if err != nil {
+		if acquired {
+			lease.Release()
+		}
 		return nil, err
 	}
-	return &preparedReplacement{File: f}, nil
+	return &preparedReplacement{File: f, Lease: lease}, nil
 }
 
 // prepareSwitchSession opens an existing file and validates the effective cwd.
@@ -115,8 +140,15 @@ func (n *sessionNavigation) prepareImportJSONL(input string, cwdOverride *string
 }
 
 func (n *sessionNavigation) openReplacement(path string, cwdOverride *string) (*preparedReplacement, error) {
+	lease, acquired, err := n.targetLease(path)
+	if err != nil {
+		return nil, fmt.Errorf("acquire session lease: %w", err)
+	}
 	f, err := OpenSessionFile(path)
 	if err != nil {
+		if acquired {
+			lease.Release()
+		}
 		return nil, err
 	}
 	var cwd *string
@@ -129,10 +161,13 @@ func (n *sessionNavigation) openReplacement(path string, cwdOverride *string) (*
 	if cwd != nil {
 		st, e := os.Stat(*cwd)
 		if e != nil || !st.IsDir() {
+			if acquired {
+				lease.Release()
+			}
 			return nil, fmt.Errorf("Stored session working directory does not exist: %s\nSession file: %s\nCurrent working directory: %s", *cwd, path, n.CurrentCWD)
 		}
 	}
-	return &preparedReplacement{File: f, CWD: cwd}, nil
+	return &preparedReplacement{File: f, CWD: cwd, Lease: lease}, nil
 }
 
 // sessionReplacementHooks supplies the worker-owned operations around replacing its live session.
@@ -142,7 +177,7 @@ type sessionReplacementHooks interface {
 	RebindCWD(string)
 	PrimeSessionUsage(*SessionFile)
 	RestoreCompactionClock(*SessionFile)
-	InstallSession(*SessionFile) error
+	InstallSession(*SessionFile, *SessionLease) error
 	SetSessionFile(string)
 	RestoreSessionModel(string) error
 	RebuildSessionContext([]SessionEntry) error
@@ -171,7 +206,7 @@ func (n *sessionNavigation) runReplacement(target *preparedReplacement, hooks se
 	}
 	hooks.PrimeSessionUsage(target.File)
 	hooks.RestoreCompactionClock(target.File)
-	if err := hooks.InstallSession(target.File); err != nil {
+	if err := hooks.InstallSession(target.File, target.Lease); err != nil {
 		hooks.ReplacementFailed()
 		return fmt.Errorf("install replacement session: %w", err)
 	}
