@@ -1,0 +1,66 @@
+package daemon
+
+import (
+	"encoding/json"
+	"testing"
+)
+
+func newViewTestEntry(id, kind string, parent *string, fields map[string]json.RawMessage) SessionStoreEntry {
+	return SessionStoreEntry{ID: id, Type: kind, ParentID: parent, Fields: fields}
+}
+func viewTestMessage(role string, content any) json.RawMessage {
+	b, _ := json.Marshal(map[string]any{"role": role, "content": content, "timestamp": uint64(1)})
+	return b
+}
+func TestTranscriptPageKeepsToolCallWithResult(t *testing.T) {
+	p1 := "u"
+	p2 := "a"
+	p3 := "r"
+	entries := []SessionStoreEntry{newViewTestEntry("u", "message", nil, map[string]json.RawMessage{"message": viewTestMessage("user", "hello")}), newViewTestEntry("a", "message", &p1, map[string]json.RawMessage{"message": viewTestMessage("assistant", []any{map[string]any{"type": "toolCall", "id": "c"}})}), newViewTestEntry("r", "message", &p2, map[string]json.RawMessage{"message": viewTestMessage("toolResult", "ok")}), newViewTestEntry("z", "message", &p3, map[string]json.RawMessage{"message": viewTestMessage("assistant", "done")})}
+	s := &SessionFile{Entries: entries, LeafID: "z", byID: map[string]int{"u": 0, "a": 1, "r": 2, "z": 3}}
+	page := s.TranscriptPage(TranscriptPage{From: "start", Limit: 2})
+	if page == nil || len(page.Messages) != 1 || page.FirstEntryID == nil || *page.FirstEntryID != "u" || !page.More {
+		t.Fatalf("unexpected forward page: %#v", page)
+	}
+	page = s.TranscriptPage(TranscriptPage{From: "end", Limit: 2})
+	if page == nil || len(page.Messages) != 3 {
+		t.Fatalf("expected backward page to extend for tool pair: %#v", page)
+	}
+	if messageRoleValue(page.Messages[0]) != "assistant" || messageRoleValue(page.Messages[1]) != "toolResult" {
+		t.Fatalf("split tool pair: %#v", page.Messages)
+	}
+}
+func TestWindowBranchAndSettingsRestore(t *testing.T) {
+	old := newViewTestEntry("old", "model_change", nil, map[string]json.RawMessage{"provider": json.RawMessage(`"old"`), "modelId": json.RawMessage(`"old-model"`)})
+	u := newViewTestEntry("u", "message", viewTestStringPtr("old"), map[string]json.RawMessage{"message": viewTestMessage("user", "hello")})
+	n := newViewTestEntry("new", "model_change", viewTestStringPtr("u"), map[string]json.RawMessage{"provider": json.RawMessage(`"new"`), "modelId": json.RawMessage(`"new-model"`)})
+	s := &SessionFile{Entries: []SessionStoreEntry{old, u, n}, LeafID: "new", byID: map[string]int{"old": 0, "u": 1, "new": 2}}
+	s.SetWindowView(SessionWindowView{LoadedEntries: 2, RetainedIDs: map[string]bool{"u": true}, Model: &[2]string{"seed", "seed-model"}})
+	branch := s.BranchView()
+	if len(branch) != 2 || branch[0].ID != "u" {
+		t.Fatalf("window branch %#v", branch)
+	}
+	settings := s.RestoredSettings()
+	if settings.Model == nil || *settings.Model != [2]string{"new", "new-model"} || len(settings.Messages) != 0 {
+		t.Fatalf("settings %#v", settings)
+	}
+}
+func TestDurableCutAndWarningHydration(t *testing.T) {
+	u := newViewTestEntry("u", "message", nil, map[string]json.RawMessage{"message": viewTestMessage("user", "hi")})
+	a := newViewTestEntry("a", "message", viewTestStringPtr("u"), map[string]json.RawMessage{"message": viewTestMessage("assistant", []any{map[string]any{"type": "toolCall", "id": "x"}})})
+	r := newViewTestEntry("r", "message", viewTestStringPtr("a"), map[string]json.RawMessage{"message": viewTestMessage("toolResult", "ok")})
+	s := &SessionFile{Entries: []SessionStoreEntry{u, a, r}, LeafID: "r", byID: map[string]int{"u": 0, "a": 1, "r": 2}}
+	cut := s.DurableFirstKeptEntry(1)
+	if cut.FirstKeptEntryID == "r" {
+		t.Fatalf("cut starts at tool result: %#v", cut)
+	}
+	data, _ := json.Marshal(map[string]any{"shown": true})
+	warning := newViewTestEntry("w", "custom", viewTestStringPtr("r"), map[string]json.RawMessage{"customType": json.RawMessage(`"anthropic_subscription_warning_shown"`), "data": data})
+	s.Entries = append(s.Entries, warning)
+	s.byID["w"] = 3
+	s.LeafID = "w"
+	if !s.HydrateAnthropicWarningFlag() || !s.AnthropicWarningShown() {
+		t.Fatal("warning flag was not hydrated")
+	}
+}
+func viewTestStringPtr(s string) *string { return &s }

@@ -443,12 +443,12 @@ func continuesTranscriptRun(message json.RawMessage) bool {
 
 func (s *SessionFile) TranscriptPage(page TranscriptPage) *TranscriptPageRows {
 	rows := s.displayRows()
-	selected := []transcriptDisplayRow{}
-	more := false
 	limit := page.Limit
 	if limit < 0 {
 		limit = 0
 	}
+	selected := []transcriptDisplayRow{}
+	more := false
 	if page.From == "start" {
 		after := -1
 		if page.After != nil {
@@ -457,31 +457,30 @@ func (s *SessionFile) TranscriptPage(page TranscriptPage) *TranscriptPageRows {
 				return nil
 			}
 		}
-		until := len(rows)
+		last := len(rows)
 		if page.Until != nil {
-			until = indexDisplayRow(rows, *page.Until)
-			if until < 0 {
+			last = indexDisplayRow(rows, *page.Until)
+			if last < 0 {
 				return nil
 			}
 		}
-		if after > until {
+		first := after + 1
+		if first > last {
 			return nil
 		}
-		first := after + 1
-		available := until - first
-		if available < 0 {
-			available = 0
-		}
+		available := last - first
 		if available <= limit {
-			selected = append(selected, rows[first:until]...)
-		} else if limit > 0 {
+			selected = append(selected, rows[first:last]...)
+		} else if limit == 0 {
+			more = true
+		} else {
 			contextStart := first - limit
 			if contextStart < 0 {
 				contextStart = 0
 			}
 			sliceEnd := first + 2*limit + 1
-			if sliceEnd > until {
-				sliceEnd = until
+			if sliceEnd > last {
+				sliceEnd = last
 			}
 			slice := append([]transcriptDisplayRow(nil), rows[contextStart:sliceEnd]...)
 			pageStart := first - contextStart
@@ -490,58 +489,39 @@ func (s *SessionFile) TranscriptPage(page TranscriptPage) *TranscriptPageRows {
 				selected = append(selected, slice[pageStart:cut]...)
 				more = true
 			} else {
-				selected = append(selected, rows[first:until]...)
+				selected = append(selected, rows[first:last]...)
 			}
-		} else {
-			more = true
 		}
 	} else {
-		before := len(rows)
-		sentinel := false
+		pageEnd := len(rows)
 		if page.Before != nil {
-			before = indexDisplayRow(rows, *page.Before)
-			if before < 0 {
+			pageEnd = indexDisplayRow(rows, *page.Before)
+			if pageEnd < 0 {
 				return nil
 			}
-			sentinel = true
 		}
-		slice := []transcriptDisplayRow{}
-		from := before - 1
-		if sentinel {
-			slice = append(slice, rows[before])
+		pageStart := pageEnd - limit
+		if pageStart < 0 {
+			pageStart = 0
 		}
-		take := limit
-		for i := from; i >= 0 && take > 0; i-- {
-			slice = append(slice, rows[i])
-			take--
+		for pageStart > 0 && pageStart < pageEnd && continuesTranscriptRun(rows[pageStart].message) {
+			pageStart--
 		}
-		for len(slice) > 0 && continuesTranscriptRun(slice[len(slice)-1].message) {
-			i := from - len(slice) + 1
-			if i < 0 {
-				break
-			}
-			slice = append(slice, rows[i])
+		contextStart := pageStart - limit
+		if contextStart < 0 {
+			contextStart = 0
 		}
-		pageRows := len(slice) - boolInt(sentinel)
-		contextRows := 0
-		for i := from - len(slice) + 1; i >= 0 && contextRows < limit; i-- {
-			slice = append(slice, rows[i])
-			contextRows++
-		}
-		olderRemain := from-len(slice)+1 >= 0
-		for i, j := 0, len(slice)-1; i < j; i, j = i+1, j-1 {
-			slice[i], slice[j] = slice[j], slice[i]
-		}
-		cut := settleTranscriptCut(slice, len(slice)-contextRows-pageRows)
+		slice := append([]transcriptDisplayRow(nil), rows[contextStart:pageEnd]...)
+		boundary := pageStart - contextStart
+		cut := settleTranscriptCut(slice, boundary)
 		if cut < 0 {
 			cut = 0
 		}
-		if cut > pageRows+contextRows {
-			cut = pageRows + contextRows
+		if cut > len(slice) {
+			cut = len(slice)
 		}
-		end := len(slice) - boolInt(sentinel)
-		selected = append(selected, slice[cut:end]...)
-		more = cut > 0 || olderRemain
+		selected = append(selected, slice[cut:]...)
+		more = contextStart+cut > 0
 		if _, ok := s.windowView(); ok {
 			more = true
 		}
@@ -556,12 +536,6 @@ func (s *SessionFile) TranscriptPage(page TranscriptPage) *TranscriptPageRows {
 		out.Messages = append(out.Messages, row.message)
 	}
 	return out
-}
-func boolInt(value bool) int {
-	if value {
-		return 1
-	}
-	return 0
 }
 
 type transcriptDisplayRow struct {
