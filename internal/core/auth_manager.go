@@ -51,6 +51,9 @@ type AuthStorage struct {
 }
 
 func NewFileAuthStorage(agentDir string, oauth OAuthIntegration) *AuthStorage {
+	if oauth == nil {
+		oauth = NewProviderOAuth()
+	}
 	return NewAuthStorage(NewFileAuthStorageBackend(filepath.Join(agentDir, "auth.json")), oauth)
 }
 func NewInMemoryAuthStorage(data AuthStorageData, oauth OAuthIntegration) *AuthStorage {
