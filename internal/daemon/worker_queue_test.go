@@ -25,3 +25,16 @@ func TestRestoredTurnPolicyUsesPreparationOnlyForDirect(t *testing.T) {
 		t.Fatal("expected queued default")
 	}
 }
+
+func TestGatherDeliveryBatchRespectsClassAndCustomBoundary(t *testing.T) {
+	core := NewSessionCore("s")
+	core.Steering = []QueuedItem{{Message: "a", Priority: PriorityHuman, Policy: TurnQueued}, {Message: "b", Priority: PriorityHuman, Policy: TurnQueued}, {Message: "custom", Priority: PriorityHuman, Policy: TurnQueued, CustomMessage: []byte(`{"role":"custom","customType":"x"}`)}, {Message: "d", Priority: PriorityHuman, Policy: TurnQueued}}
+	batch := gatherDeliveryBatch(core, LaneSteering)
+	if len(batch) != 2 || batch[0].Message != "a" || batch[1].Message != "b" {
+		t.Fatalf("unexpected batch: %#v", batch)
+	}
+	next := gatherDeliveryBatch(core, LaneSteering)
+	if len(next) != 1 || next[0].Message != "custom" {
+		t.Fatalf("custom item should be solo: %#v", next)
+	}
+}
