@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync"
 )
 
 var thinkingLevels = [...]string{"off", "minimal", "low", "medium", "high", "xhigh", "max"}
@@ -36,4 +37,116 @@ func ParseModelSelectionPayload(payload json.RawMessage) (ModelSelectionPayload,
 		return request, fmt.Errorf("set_model requires a modelId")
 	}
 	return request, nil
+}
+
+// ModelSwitchController supplies the daemon worker's stateful seams while keeping
+// command ordering and wire behavior in this package.
+type ModelSwitchController struct {
+	replacementGate        sync.Mutex
+	RequireCreated         func(command string) error
+	ResolveModel           func(provider, modelID string) (json.RawMessage, string, error) // encoded model, refusal text
+	RefuseModel            func(command, provider, modelID string) (string, bool)
+	SwitchModel            func(provider, modelID string) bool
+	PersistModelChange     func(provider, modelID string) error
+	PersistModelDefaults   func(provider, modelID string) error
+	ClampServiceTier       func()
+	PushRoster             func()
+	SwitchThinking         func(level string) (effective string, supported bool)
+	CurrentThinking        func() string
+	ModelSupportsReasoning func() bool
+	PersistThinkingChange  func(level string) error
+	PersistThinkingDefault func(level string) error
+}
+type ModelSwitchResult struct {
+	Success   bool            `json:"success"`
+	Error     string          `json:"error,omitempty"`
+	ErrorInfo map[string]any  `json:"errorInfo,omitempty"`
+	Data      json.RawMessage `json:"data,omitempty"`
+}
+
+func (c *ModelSwitchController) SetModel(payload json.RawMessage) ModelSwitchResult {
+	if c.RequireCreated != nil {
+		if err := c.RequireCreated("set_model"); err != nil {
+			return ModelSwitchResult{Error: err.Error()}
+		}
+	}
+	c.replacementGate.Lock()
+	defer c.replacementGate.Unlock()
+	req, err := ParseModelSelectionPayload(payload)
+	if err != nil {
+		return ModelSwitchResult{Error: err.Error()}
+	}
+	if c.ResolveModel == nil {
+		return ModelSwitchResult{Error: "model registry is unavailable"}
+	}
+	model, resolveRefusal, err := c.ResolveModel(req.Provider, req.ModelID)
+	if err != nil {
+		result := ModelSwitchResult{Error: err.Error()}
+		if resolveRefusal != "" {
+			result.ErrorInfo = map[string]any{"modelProviderUnauthenticated": map[string]string{"provider": resolveRefusal}}
+		}
+		return result
+	}
+	if c.RefuseModel != nil {
+		if message, refused := c.RefuseModel("set_model", req.Provider, req.ModelID); refused {
+			return ModelSwitchResult{Error: message}
+		}
+	}
+	if c.SwitchModel == nil || !c.SwitchModel(req.Provider, req.ModelID) {
+		return ModelSwitchResult{Error: "This session does not support model switching"}
+	}
+	if c.PersistModelChange != nil {
+		_ = c.PersistModelChange(req.Provider, req.ModelID)
+	}
+	if c.PersistModelDefaults != nil {
+		_ = c.PersistModelDefaults(req.Provider, req.ModelID)
+	}
+	if c.ClampServiceTier != nil {
+		c.ClampServiceTier()
+	}
+	if c.PushRoster != nil {
+		c.PushRoster()
+	}
+	return ModelSwitchResult{Success: true, Data: model}
+}
+func (c *ModelSwitchController) SetThinkingLevel(payload json.RawMessage) ModelSwitchResult {
+	if c.RequireCreated != nil {
+		if err := c.RequireCreated("set_thinking_level"); err != nil {
+			return ModelSwitchResult{Error: err.Error()}
+		}
+	}
+	var request struct {
+		Level *string `json:"level"`
+	}
+	if err := json.Unmarshal(payload, &request); err != nil {
+		return ModelSwitchResult{Error: err.Error()}
+	}
+	if request.Level == nil {
+		return ModelSwitchResult{Error: "Invalid thinking level: expected a string"}
+	}
+	level, err := ParseThinkingLevel(*request.Level)
+	if err != nil {
+		return ModelSwitchResult{Error: err.Error()}
+	}
+	if c.SwitchThinking == nil {
+		return ModelSwitchResult{Error: "This session does not support thinking levels"}
+	}
+	previous := ""
+	if c.CurrentThinking != nil {
+		previous = c.CurrentThinking()
+	}
+	effective, supported := c.SwitchThinking(level)
+	if !supported {
+		return ModelSwitchResult{Error: "This session does not support thinking levels"}
+	}
+	if effective != previous && c.PersistThinkingChange != nil {
+		_ = c.PersistThinkingChange(effective)
+	}
+	if (c.ModelSupportsReasoning == nil || c.ModelSupportsReasoning() || effective != "off") && c.PersistThinkingDefault != nil {
+		_ = c.PersistThinkingDefault(effective)
+	}
+	if effective != previous && c.PushRoster != nil {
+		c.PushRoster()
+	}
+	return ModelSwitchResult{Success: true}
 }

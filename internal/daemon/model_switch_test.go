@@ -5,6 +5,34 @@ import (
 	"testing"
 )
 
+func TestModelSwitchControllerPersistsAndNotifiesAfterSwitch(t *testing.T) {
+	var calls []string
+	controller := ModelSwitchController{
+		RequireCreated: func(command string) error { calls = append(calls, "created:"+command); return nil },
+		ResolveModel: func(provider, model string) (json.RawMessage, string, error) {
+			calls = append(calls, "resolve")
+			return json.RawMessage(`{"provider":"openai","id":"gpt"}`), "", nil
+		},
+		SwitchModel:          func(provider, model string) bool { calls = append(calls, "switch"); return true },
+		PersistModelChange:   func(provider, model string) error { calls = append(calls, "row"); return nil },
+		PersistModelDefaults: func(provider, model string) error { calls = append(calls, "settings"); return nil },
+		ClampServiceTier:     func() { calls = append(calls, "clamp") }, PushRoster: func() { calls = append(calls, "roster") },
+	}
+	response := controller.SetModel(json.RawMessage(`{"provider":"openai","modelId":"gpt"}`))
+	if !response.Success {
+		t.Fatalf("unexpected refusal: %s", response.Error)
+	}
+	want := []string{"created:set_model", "resolve", "switch", "row", "settings", "clamp", "roster"}
+	if len(calls) != len(want) {
+		t.Fatalf("calls=%v", calls)
+	}
+	for i := range want {
+		if calls[i] != want[i] {
+			t.Fatalf("calls=%v", calls)
+		}
+	}
+}
+
 func TestParseThinkingLevelAndModelSelection(t *testing.T) {
 	if got, err := ParseThinkingLevel("xhigh"); err != nil || got != "xhigh" {
 		t.Fatalf("got %q, %v", got, err)

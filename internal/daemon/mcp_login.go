@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+
+	"github.com/csmoke66/beehive/internal/core"
 )
 
 const authURLFileEnv = "PA_MCP_LOGIN_URL_FILE"
@@ -18,7 +20,7 @@ type WorkerMcpLoginUi struct {
 }
 
 func NewWorkerMcpLoginUi() *WorkerMcpLoginUi {
-	return &WorkerMcpLoginUi{authURLFile: os.Getenv(authURLFileEnv)}
+	return &WorkerMcpLoginUi{authURLFile: os.Getenv(authURLFileEnv), OpenBrowser: func(url string) error { core.OpenInBrowser(url); return nil }}
 }
 func (ui *WorkerMcpLoginUi) OnProgress(message string) {
 	fmt.Fprintf(os.Stderr, "bh-daemon: MCP login: %s\n", message)
