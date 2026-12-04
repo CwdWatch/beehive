@@ -1,6 +1,9 @@
 package daemon
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"strings"
+)
 
 type AgentMessage = json.RawMessage
 
@@ -23,16 +26,13 @@ func ContentToText(content json.RawMessage) string {
 	if json.Unmarshal(content, &blocks) != nil {
 		return ""
 	}
-	out := ""
+	var texts []string
 	for _, b := range blocks {
 		if b.Type == "text" {
-			if out != "" {
-				out += " "
-			}
-			out += b.Text
+			texts = append(texts, b.Text)
 		}
 	}
-	return out
+	return strings.Join(texts, " ")
 }
 func MessageRole(message json.RawMessage) string {
 	var v struct {
