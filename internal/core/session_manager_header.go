@@ -9,6 +9,7 @@ import (
 // SessionHeader contains session metadata stored on the first JSONL line.
 type SessionHeader struct {
 	ID       string  `json:"id,omitempty"`
+	CWD      string  `json:"cwd,omitempty"`
 	RLMDepth *uint64 `json:"rlmDepth,omitempty"`
 }
 
