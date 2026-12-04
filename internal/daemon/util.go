@@ -3,14 +3,18 @@ package daemon
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"fmt"
+	"sync/atomic"
 	"time"
 )
+
+var displayIDFallbackCounter atomic.Uint64
 
 // NewDisplayID returns the final twelve hexadecimal characters of a random UUID.
 func NewDisplayID() string {
 	var b [16]byte
 	if _, err := rand.Read(b[:]); err != nil {
-		panic(err)
+		return fmt.Sprintf("%012x", (uint64(time.Now().UnixNano())^displayIDFallbackCounter.Add(1))&0xffffffffffff)
 	}
 	s := hex.EncodeToString(b[:])
 	return s[len(s)-12:]
