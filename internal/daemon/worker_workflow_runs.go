@@ -1,0 +1,107 @@
+package daemon
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"sync"
+)
+
+type workflowRun struct {
+	key, name, state string
+	output           json.RawMessage
+	err              *string
+}
+type WorkflowRunRegistry struct {
+	mu       sync.Mutex
+	byKey    map[string]string
+	finished []string
+	runs     map[string]*workflowRun
+}
+
+func NewWorkflowRunRegistry() *WorkflowRunRegistry {
+	return &WorkflowRunRegistry{byKey: map[string]string{}, runs: map[string]*workflowRun{}}
+}
+func (r *WorkflowRunRegistry) Begin(generation, name string, input json.RawMessage) (string, bool) {
+	canonical := strings.TrimSpace(string(input))
+	key := generation + "\x00" + name + "\x00" + canonical
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if id, ok := r.byKey[key]; ok {
+		return id, true
+	}
+	raw := make([]byte, 16)
+	if _, err := rand.Read(raw); err != nil {
+		panic(fmt.Sprintf("generate workflow run id: %v", err))
+	}
+	id := hex.EncodeToString(raw)
+	r.byKey[key] = id
+	r.runs[id] = &workflowRun{key: key, name: name, state: "queued"}
+	return id, false
+}
+func (r *WorkflowRunRegistry) MarkRunning(id string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if run := r.runs[id]; run != nil {
+		run.state = "running"
+	}
+}
+func (r *WorkflowRunRegistry) Finish(id string, output json.RawMessage, runErr error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	run := r.runs[id]
+	if run == nil {
+		return
+	}
+	if runErr == nil {
+		run.state = "completed"
+		run.output = append(json.RawMessage(nil), output...)
+	} else {
+		run.state = "failed"
+		text := runErr.Error()
+		run.err = &text
+	}
+	r.finishLocked(id, run)
+}
+func (r *WorkflowRunRegistry) Fail(id, message string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	run := r.runs[id]
+	if run == nil {
+		return
+	}
+	run.state = "failed"
+	run.err = &message
+	r.finishLocked(id, run)
+}
+func (r *WorkflowRunRegistry) finishLocked(id string, run *workflowRun) {
+	delete(r.byKey, run.key)
+	r.finished = append(r.finished, id)
+	if len(r.finished) > 128 {
+		old := r.finished[0]
+		r.finished = r.finished[1:]
+		delete(r.runs, old)
+	}
+}
+func (r *WorkflowRunRegistry) Status(id string) (json.RawMessage, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	run := r.runs[id]
+	if run == nil {
+		return nil, false
+	}
+	value := map[string]any{"runId": id, "workflow": run.name, "state": run.state}
+	if run.output != nil {
+		var output any
+		if json.Unmarshal(run.output, &output) == nil {
+			value["output"] = output
+		}
+	}
+	if run.err != nil {
+		value["error"] = *run.err
+	}
+	raw, err := json.Marshal(value)
+	return raw, err == nil
+}
