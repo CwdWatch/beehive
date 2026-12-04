@@ -21,3 +21,10 @@ type ModelCost = shared.ModelCost
 type OpenRouterRouting = shared.OpenRouterRouting
 type VercelGatewayRouting = shared.VercelGatewayRouting
 type ModelCompat = shared.ModelCompat
+
+type ModelThinkingLevel = shared.ModelThinkingLevel
+type ThinkingLevel = shared.ThinkingLevel
+type StopReason = shared.StopReason
+type TextContent = shared.TextContent
+type ThinkingContent = shared.ThinkingContent
+type ImageContent = shared.ImageContent
