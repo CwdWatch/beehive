@@ -209,13 +209,18 @@ func (s *CliClientSettings) DeleteHarnessEntry(sessionFile *string, selected map
 	if json.Unmarshal(doc["entries"], &entries) != nil {
 		return fmt.Errorf("malformed harness state: %s", path)
 	}
-	selectedBytes, _ := json.Marshal(selected)
+	snapshot := make(map[string]any, len(selected))
+	for key, value := range selected {
+		if key != "scope" && key != "group" {
+			snapshot[key] = value
+		}
+	}
+	selectedBytes, _ := json.Marshal(snapshot)
 	row := entries[kind][id]
 	var current map[string]any
 	if len(row) == 0 || json.Unmarshal(row, &current) != nil {
 		return fmt.Errorf("selected harness entry changed or was removed")
 	}
-	current["scope"] = scope
 	currentBytes, _ := json.Marshal(current)
 	if !bytes.Equal(canonicalJSON(selectedBytes), canonicalJSON(currentBytes)) {
 		return fmt.Errorf("selected harness entry changed or was removed")
