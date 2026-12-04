@@ -48,3 +48,34 @@ func TestPendingAgentMessages(t *testing.T) {
 		t.Fatalf("count = %d, want 4", count)
 	}
 }
+
+func TestParseCustomMessageAndPromptImages(t *testing.T) {
+	row, err := parseCustomMessage(json.RawMessage(`{"role":"custom","customType":"notice","unknown":1}`))
+	if err != nil || string(row) != `{"role":"custom","customType":"notice","unknown":1}` {
+		t.Fatalf("row=%s err=%v", row, err)
+	}
+	if _, err := parseCustomMessage(json.RawMessage(`{"role":"custom"}`)); err == nil {
+		t.Fatal("malformed custom row accepted")
+	}
+	images := parsePromptImages(json.RawMessage(`{"images":[{"type":"image","data":"abc","mimeType":"image/png"},{"type":"text","data":"x","mimeType":"x"},{"type":"image","data":"x"}]}`))
+	if len(images) != 1 || images[0].Data != "abc" || images[0].MIMEType != "image/png" {
+		t.Fatalf("images=%+v", images)
+	}
+}
+
+func TestParseAgentDeliveryInputValidationAndSenderPrecedence(t *testing.T) {
+	payload := json.RawMessage(`{"message":"hello","priority":"low","inboxOnly":true,"deliveryMode":"follow_up","sender":{"sessionName":"named","sessionId":"id"}}`)
+	got, err := ParseAgentDeliveryInput(payload, false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Priority != "low" || !got.InboxOnly || got.DeliveryMode != "follow_up" || got.SenderName != "named" {
+		t.Fatalf("got=%+v", got)
+	}
+	if _, err := ParseAgentDeliveryInput(payload, true, false); err == nil {
+		t.Fatal("paused delivery accepted")
+	}
+	if _, err := ParseAgentDeliveryInput(json.RawMessage(`{"message":"x","inboxOnly":true}`), false, false); err == nil {
+		t.Fatal("non-low inbox-only accepted")
+	}
+}
