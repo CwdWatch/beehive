@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 )
 
 const RecoveryJournalSuffix = ".recovery.jsonl"
@@ -102,16 +101,24 @@ func RewriteRecords(path string, records []any) error {
 	return nil
 }
 func TailIsTorn(path string) (bool, error) {
-	b, e := os.ReadFile(path)
+	f, e := os.Open(path)
 	if os.IsNotExist(e) {
 		return false, nil
 	}
 	if e != nil {
 		return false, e
 	}
-	if len(b) == 0 || strings.HasSuffix(string(b), "\n") {
+	defer f.Close()
+	info, e := f.Stat()
+	if e != nil {
+		return false, e
+	}
+	if info.Size() == 0 {
 		return false, nil
 	}
-	lines := bytes.Split(b, []byte("\n"))
-	return !json.Valid(lines[len(lines)-1]), nil
+	var tail [1]byte
+	if _, e = f.ReadAt(tail[:], info.Size()-1); e != nil {
+		return false, e
+	}
+	return tail[0] != '\n', nil
 }
