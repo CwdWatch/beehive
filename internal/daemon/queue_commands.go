@@ -105,7 +105,7 @@ func mutateQueuedLane(queue *[]QueuedItem, index int, expected string, mutation 
 		}
 		*queue = append(lane[:index], lane[index+1:]...)
 	case "move":
-		direction := intValue(mutation["direction"])
+		direction := queueIntValue(mutation["direction"])
 		target := index + direction
 		if direction == 0 || target < 0 || target >= len(lane) {
 			return "rejected"
@@ -131,7 +131,7 @@ func mutateQueuedLane(queue *[]QueuedItem, index int, expected string, mutation 
 	return "applied"
 }
 
-func intValue(value any) int {
+func queueIntValue(value any) int {
 	switch n := value.(type) {
 	case float64:
 		return int(n)
