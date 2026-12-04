@@ -18,6 +18,7 @@ func TestIncidentWorkerClassificationAndDedup(t *testing.T) {
 	}
 	other := e
 	other.Component = "coding-agent.daemon-supervisor"
+	other.Msg = "Session worker def012345678 stderr: Beehive daemon listening on /tmp/x"
 	got := CollectIncidentEvents([]IncidentLogEntry{e, other}, WorkerPidMap{})
 	if len(got) != 1 {
 		t.Fatalf("cross-source duplicates = %d", len(got))
