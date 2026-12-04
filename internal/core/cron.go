@@ -270,3 +270,49 @@ func IsDueJob(job AgentCronJob, now uint64) bool {
 	t, e := time.Parse(time.RFC3339Nano, *job.NextRunAt)
 	return e == nil && uint64(t.UnixMilli()) <= now
 }
+
+func ParseHeartbeatCommand(input string) (ParsedHeartbeatCommand, error) {
+	text := strings.TrimSpace(input)
+	if strings.HasPrefix(text, "/heartbeat") {
+		rest := strings.TrimPrefix(text, "/heartbeat")
+		if rest == "" || len(rest) > 0 && (rest[0] == ' ' || rest[0] == '\t' || rest[0] == '\n') {
+			text = strings.TrimSpace(rest)
+		}
+	}
+	switch text {
+	case "", "status":
+		return ParsedHeartbeatCommand{Action: "status"}, nil
+	case "pause":
+		return ParsedHeartbeatCommand{Action: "pause"}, nil
+	case "resume":
+		return ParsedHeartbeatCommand{Action: "resume"}, nil
+	case "clear", "stop":
+		return ParsedHeartbeatCommand{Action: "clear"}, nil
+	}
+	delivery := (*DeliveryMode)(nil)
+	for _, flag := range []string{"--steer", "--follow-up"} {
+		if strings.HasPrefix(text, flag+" ") {
+			mode := DeliveryModeSteer
+			if flag == "--follow-up" {
+				mode = DeliveryModeFollowUp
+			}
+			delivery = &mode
+			text = strings.TrimSpace(strings.TrimPrefix(text, flag+" "))
+			break
+		}
+	}
+	schedule := DefaultHeartbeatSchedule
+	if strings.HasPrefix(text, "--every ") {
+		rest := strings.TrimPrefix(text, "--every ")
+		fields := strings.Fields(rest)
+		if len(fields) < 2 {
+			return ParsedHeartbeatCommand{}, fmt.Errorf("Usage: /heartbeat [--every <interval>] [--steer|--follow-up] <instruction>")
+		}
+		schedule = NormalizeHeartbeatSchedule(&fields[0])
+		text = strings.TrimSpace(strings.TrimPrefix(rest, fields[0]))
+	}
+	if text == "" {
+		return ParsedHeartbeatCommand{}, fmt.Errorf("Usage: /heartbeat [--every <interval>] [--steer|--follow-up] <instruction>")
+	}
+	return ParsedHeartbeatCommand{Action: "set", Schedule: schedule, Instruction: text, DeliveryMode: delivery}, nil
+}
