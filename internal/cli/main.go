@@ -20,16 +20,38 @@ func Main(args []string) int {
 	if len(args) > 0 {
 		switch args[0] {
 		case "--version", "version":
-			fmt.Println("beehive")
+			fmt.Println(PackagedVersion())
 			return 0
 		case "--help", "help":
 			usage()
 			return 0
 		case "web":
 			return runWeb(args[1:])
-		case "shutdown", "daemon", "config", "models", "sessions", "mcp", "factory", "incident":
-			fmt.Fprintf(os.Stderr, "%s: command unavailable\n", args[0])
-			return 1
+		case "config":
+			return RunConfig()
+		case "models", "model":
+			search := ""
+			if len(args) > 1 {
+				search = args[len(args)-1]
+			}
+			return RunListModels(search)
+		case "list", "sessions", "stop", "rename", "send", "schedule":
+			command := args[0]
+			if command == "stop" {
+				command = "kill"
+			}
+			if command == "schedule" {
+				command = "cron"
+			}
+			return RunDaemonCommandCLI(command, args[1:])
+		case "mcp":
+			return RunMCPManagementCommand(args[1:])
+		case "factory":
+			return RunFactoryCommand(args[1:])
+		case "incident":
+			return RunIncident(args[1:])
+		case "shutdown":
+			return RunShutdown(args[1:])
 		}
 	}
 	fs := flag.NewFlagSet("beehive", flag.ContinueOnError)
