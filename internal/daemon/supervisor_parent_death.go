@@ -29,11 +29,13 @@ func ChildNamesParent(createCommand json.RawMessage, parentID string) bool {
 }
 
 // DeadParentChild is one captured resident child; retries never re-query the registry.
+// StopWorker performs the supervisor-side registry, roster, and ledger cleanup after the
+// routed kill has established intentional exit.
 type DeadParentChild interface {
 	WorkerID() string
 	KillForParentDeath(context.Context) (bool, error)
 	MarkStopRequested()
-	PersistStop() error
+	StopWorker(context.Context) error
 	LogParentDeath(string)
 }
 
@@ -64,7 +66,6 @@ type DeadParentCloser interface {
 	ChildrenOf(string) []DeadParentChild
 	IsShuttingDown() bool
 	NoteChildrenClosed(int)
-	ReseedPassiveRows()
 }
 
 // CloseChildrenOfDeadParent kills captured RLM children before parent recovery. It is
@@ -85,7 +86,6 @@ func CloseChildrenOfDeadParent(ctx context.Context, owner DeadParentCloser, pare
 	}
 	if closed > 0 {
 		owner.NoteChildrenClosed(closed)
-		owner.ReseedPassiveRows()
 	}
 	if len(pending) > 0 {
 		go retryDeadChildren(ctx, owner, pending)
@@ -116,7 +116,6 @@ func retryDeadChildren(ctx context.Context, owner DeadParentCloser, children []D
 		}
 		if closed > 0 {
 			owner.NoteChildrenClosed(closed)
-			owner.ReseedPassiveRows()
 		}
 		pending = next
 		if len(pending) == 0 {
@@ -139,8 +138,8 @@ func closeDeadChild(ctx context.Context, child DeadParentChild) bool {
 		return false
 	}
 	child.MarkStopRequested()
-	if err := child.PersistStop(); err != nil {
-		child.LogParentDeath("parent-death stop of RLM child worker " + child.WorkerID() + " failed; routed kill owns the rest: " + err.Error())
+	if err := child.StopWorker(ctx); err != nil {
+		child.LogParentDeath("parent-death stop of RLM child worker " + child.WorkerID() + " failed: " + err.Error() + "; the routed kill owns the rest")
 	}
 	return true
 }

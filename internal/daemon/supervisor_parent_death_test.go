@@ -21,9 +21,9 @@ func TestChildNamesParentUsesFlattenedRuntimeMetadata(t *testing.T) {
 }
 
 type deadChildTest struct {
-	killed, marked bool
-	persistErr     error
-	log            string
+	killed, marked, stopped bool
+	persistErr              error
+	log                     string
 }
 
 func (c *deadChildTest) WorkerID() string { return "child-1" }
@@ -31,16 +31,16 @@ func (c *deadChildTest) KillForParentDeath(context.Context) (bool, error) {
 	c.killed = true
 	return true, nil
 }
-func (c *deadChildTest) MarkStopRequested()            { c.marked = true }
-func (c *deadChildTest) PersistStop() error            { return c.persistErr }
-func (c *deadChildTest) LogParentDeath(message string) { c.log = message }
+func (c *deadChildTest) MarkStopRequested()               { c.marked = true }
+func (c *deadChildTest) StopWorker(context.Context) error { c.stopped = true; return c.persistErr }
+func (c *deadChildTest) LogParentDeath(message string)    { c.log = message }
 
 func TestCloseDeadChildKillOwnsCleanupWhenStopPersistFails(t *testing.T) {
 	child := &deadChildTest{persistErr: errors.New("disk failure")}
 	if !closeDeadChild(context.Background(), child) {
 		t.Fatal("routed kill should own child exit")
 	}
-	if !child.killed || !child.marked || child.log == "" {
+	if !child.killed || !child.marked || !child.stopped || child.log == "" {
 		t.Fatalf("stop handling incomplete: %+v", child)
 	}
 }
@@ -56,7 +56,7 @@ type refusingChildTest struct{}
 func (*refusingChildTest) WorkerID() string                                 { return "child-2" }
 func (*refusingChildTest) KillForParentDeath(context.Context) (bool, error) { return false, nil }
 func (*refusingChildTest) MarkStopRequested()                               {}
-func (*refusingChildTest) PersistStop() error                               { return nil }
+func (*refusingChildTest) StopWorker(context.Context) error                 { return nil }
 func (*refusingChildTest) LogParentDeath(string)                            {}
 
 func TestSelectResidentChildrenUsesDirectParentLinkAndExcludesParent(t *testing.T) {
