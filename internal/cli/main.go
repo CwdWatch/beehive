@@ -2,8 +2,11 @@
 package cli
 
 import (
+	"context"
 	"flag"
 	"fmt"
+	webapp "github.com/csmoke66/beehive/internal/web"
+	"net"
 	"os"
 	"strings"
 )
@@ -11,6 +14,9 @@ import (
 // Main dispatches the command line. The full command surface is filled by the
 // command-specific implementation; no-argument interactive mode opens the web UI.
 func Main(args []string) int {
+	if len(args) >= 2 && args[0] == "--mode" && args[1] == "daemon" {
+		return RunDaemonMode(args[2:])
+	}
 	if len(args) > 0 {
 		switch args[0] {
 		case "--version", "version":
@@ -47,10 +53,36 @@ func usage() {
 func runWeb(args []string) int {
 	fs := flag.NewFlagSet("web", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
-	addr := fs.String("addr", "", "web address")
-	_ = fs.Parse(args)
-	_ = addr
-	fmt.Fprintln(os.Stderr, "web server is not available")
-	return 1
+	addr := fs.String("host", "127.0.0.1", "listen host")
+	port := fs.Int("port", 7878, "listen port")
+	open := fs.Bool("open", false, "open browser")
+	if e := fs.Parse(args); e != nil {
+		return 2
+	}
+	socket := DefaultDaemonSocketPath()
+	cwd, _ := os.Getwd()
+	if e := EnsureDaemonRunning(context.Background(), socket, cwd); e != nil {
+		fmt.Fprintln(os.Stderr, "Error:", e)
+		return 1
+	}
+	listener, e := net.Listen("tcp", fmt.Sprintf("%s:%d", *addr, *port))
+	if e != nil {
+		listener, e = net.Listen("tcp", fmt.Sprintf("%s:0", *addr))
+		if e != nil {
+			fmt.Fprintln(os.Stderr, e)
+			return 1
+		}
+	}
+	url := fmt.Sprintf("http://%s/", listener.Addr().String())
+	fmt.Println(url)
+	if *open {
+		openBrowser(url)
+	}
+	opts := webapp.WebOptions{SocketPath: socket, AgentDir: GetAgentDir(), Cwd: cwd}
+	if e = webapp.Serve(listener, opts, nil); e != nil {
+		fmt.Fprintln(os.Stderr, e)
+		return 1
+	}
+	return 0
 }
 func splitCommand(s string) []string { return strings.Fields(s) }

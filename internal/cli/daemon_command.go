@@ -1,11 +1,16 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/csmoke66/beehive/internal/daemon"
 	"net"
 	"os"
+	"os/signal"
+	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -96,6 +101,32 @@ func RunDaemonCommand(command string, args []string) error {
 func RunDaemonCommandCLI(command string, args []string) int {
 	if e := RunDaemonCommand(command, args); e != nil {
 		fmt.Fprintln(os.Stderr, "Error:", e)
+		return 1
+	}
+	return 0
+}
+
+func RunDaemonMode(args []string) int {
+	socket := DefaultDaemonSocketPath()
+	for i := 0; i < len(args); i++ {
+		if args[i] == "--daemon-socket" && i+1 < len(args) {
+			i++
+			socket = args[i]
+		}
+	}
+	agent := GetAgentDir()
+	if agent == "" {
+		agent = filepath.Dir(socket)
+	}
+	s, e := daemon.NewSupervisor(daemon.SupervisorOptions{SocketPath: socket, AgentDir: agent})
+	if e != nil {
+		fmt.Fprintln(os.Stderr, e)
+		return 1
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if e = s.Run(ctx); e != nil {
+		fmt.Fprintln(os.Stderr, e)
 		return 1
 	}
 	return 0

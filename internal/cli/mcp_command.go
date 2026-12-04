@@ -149,7 +149,8 @@ func addMCP(args []string, servers map[string]json.RawMessage, m map[string]json
 	encoded, _ := json.Marshal(servers)
 	m["mcpServers"] = encoded
 	out, _ := json.MarshalIndent(m, "", "  ")
-	if e := os.MkdirAll(filepath.Dir(path), 0700); e == nil {
+	e := os.MkdirAll(filepath.Dir(path), 0700)
+	if e == nil {
 		e = os.WriteFile(path, out, 0600)
 	}
 	if e != nil {
