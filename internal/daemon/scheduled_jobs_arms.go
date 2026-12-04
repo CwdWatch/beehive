@@ -3,17 +3,48 @@ package daemon
 import (
 	"encoding/json"
 	"fmt"
+	"strconv"
+	"time"
+
 	"github.com/csmoke66/beehive/internal/core"
 )
 
 // These worker arms implement the scheduled-surface RPC commands. They intentionally
 // delegate persistence and heartbeat semantics to core.AgentCronJobStore.
+func scheduledStringPtr(value string) *string { return &value }
+
+func scheduledUpdatedAtMillis(value string) int64 {
+	if millis, err := strconv.ParseInt(value, 10, 64); err == nil {
+		return millis
+	}
+	if timestamp, err := time.Parse(time.RFC3339Nano, value); err == nil {
+		return timestamp.UnixMilli()
+	}
+	return 0
+}
+
+func scheduledJobSelected(job core.AgentCronJob, includeInactive bool, selector *string) bool {
+	if !includeInactive && job.Status != core.JobStatusActive && job.Status != core.JobStatusPaused {
+		return false
+	}
+	return selector == nil || job.ActiveSessionID == *selector
+}
+
+func scheduledSessionHeartbeat(job core.AgentCronJob, activeSessionID string) bool {
+	return job.ActiveSessionID == activeSessionID && job.Source != nil && *job.Source == "heartbeat" && (job.Status == core.JobStatusActive || job.Status == core.JobStatusPaused)
+}
+
 func (w *Worker) handleCronList(payload map[string]any) map[string]any {
 	if response := w.requireCreated("cron_list"); response != nil {
 		return response
 	}
 	includeInactive, _ := payload["includeInactive"].(bool)
-	selector, _ := payload["activeSessionId"].(string)
+	selectorValue, selectorPresent := payload["activeSessionId"]
+	selector, selectorIsString := selectorValue.(string)
+	var selectorFilter *string
+	if selectorPresent && selectorIsString {
+		selectorFilter = &selector
+	}
 	w.bindCurrentStoreArtifact()
 	jobs, err := w.scheduled.Store().List()
 	if err != nil {
@@ -21,10 +52,7 @@ func (w *Worker) handleCronList(payload map[string]any) map[string]any {
 	}
 	rows := make([]core.AgentCronJob, 0, len(jobs))
 	for _, job := range jobs {
-		if !includeInactive && job.Status != core.JobStatusActive && job.Status != core.JobStatusPaused {
-			continue
-		}
-		if selector != "" && job.ActiveSessionID != selector {
+		if !scheduledJobSelected(job, includeInactive, selectorFilter) {
 			continue
 		}
 		rows = append(rows, job)
@@ -70,10 +98,15 @@ func (w *Worker) handleHeartbeatManage(payload map[string]any) map[string]any {
 	var job *core.AgentCronJob
 	var err error
 	if action == "edit" {
-		var edit core.HeartbeatEdit
-		raw, _ := json.Marshal(payload["edit"])
-		if err = json.Unmarshal(raw, &edit); err == nil {
-			job, err = w.scheduled.Store().EditHeartbeat(active, id, edit, core.NowMillis())
+		raw, marshalErr := json.Marshal(payload["edit"])
+		if marshalErr != nil {
+			err = marshalErr
+		} else {
+			var edit core.HeartbeatEdit
+			edit, err = ParseHeartbeatEdit(raw)
+			if err == nil {
+				job, err = w.scheduled.Store().EditHeartbeat(active, id, edit, core.NowMillis())
+			}
 		}
 	} else {
 		mapped := core.HeartbeatManagementResume
@@ -107,7 +140,7 @@ func (w *Worker) handleCronAdd(payload map[string]any) map[string]any {
 	}
 	prompt, _ := payload["prompt"].(string)
 	schedule, _ := payload["schedule"].(string)
-	input := core.CreateAgentCronJobInput{ActiveSessionID: binding.ActiveSessionID, SessionID: binding.SessionID, SessionFile: binding.SessionFile, Cwd: binding.Cwd, Prompt: prompt, ScheduleText: schedule, RuntimeKind: w.runtimeKind()}
+	input := core.CreateAgentCronJobInput{ActiveSessionID: binding.ActiveSessionID, SessionID: binding.SessionID, SessionFile: binding.SessionFile, Cwd: binding.Cwd, Prompt: prompt, ScheduleText: schedule, RuntimeKind: scheduledStringPtr(w.runtimeKind())}
 	job, err := w.scheduled.Store().Create(input)
 	if err != nil {
 		return RPCError(nil, false, "cron_add", err.Error())
@@ -146,13 +179,13 @@ func (w *Worker) handleHeartbeatGet(payload map[string]any) map[string]any {
 	}
 	matches := make([]core.AgentCronJob, 0)
 	for _, job := range jobs {
-		if job.ActiveSessionID == active {
+		if scheduledSessionHeartbeat(job, active) {
 			matches = append(matches, job)
 		}
 	}
 	var heartbeat *core.AgentCronJob
 	for i := range matches {
-		if heartbeat == nil || matches[i].UpdatedAt > heartbeat.UpdatedAt {
+		if heartbeat == nil || scheduledUpdatedAtMillis(matches[i].UpdatedAt) > scheduledUpdatedAtMillis(heartbeat.UpdatedAt) {
 			heartbeat = &matches[i]
 		}
 	}
@@ -163,8 +196,12 @@ func (w *Worker) handleHeartbeatSet(payload map[string]any) map[string]any {
 	if response := w.requireCreated("heartbeat_set"); response != nil {
 		return response
 	}
-	rawMode, _ := payload["deliveryMode"].(string)
-	mode, err := core.NormalizeHeartbeatDeliveryMode(&rawMode)
+	rawMode, modeIsString := payload["deliveryMode"].(string)
+	var modeInput *string
+	if modeIsString {
+		modeInput = &rawMode
+	}
+	mode, err := core.NormalizeHeartbeatDeliveryMode(modeInput)
 	if err != nil {
 		return RPCError(nil, false, "heartbeat_set", err.Error())
 	}
@@ -175,7 +212,7 @@ func (w *Worker) handleHeartbeatSet(payload map[string]any) map[string]any {
 	prompt, _ := payload["prompt"].(string)
 	schedule, _ := payload["schedule"].(string)
 	normalized := core.NormalizeHeartbeatSchedule(&schedule)
-	job, err := w.scheduled.Store().CreateHeartbeat(core.CreateAgentCronJobInput{ActiveSessionID: binding.ActiveSessionID, SessionID: binding.SessionID, SessionFile: binding.SessionFile, Cwd: binding.Cwd, RuntimeKind: w.runtimeKind(), DeliveryMode: mode, ScheduleText: normalized, Prompt: prompt})
+	job, err := w.scheduled.Store().CreateHeartbeat(core.CreateAgentCronJobInput{ActiveSessionID: binding.ActiveSessionID, SessionID: binding.SessionID, SessionFile: binding.SessionFile, Cwd: binding.Cwd, RuntimeKind: scheduledStringPtr(w.runtimeKind()), DeliveryMode: mode, ScheduleText: normalized, Prompt: prompt})
 	if err != nil {
 		return RPCError(nil, false, "heartbeat_set", err.Error())
 	}
