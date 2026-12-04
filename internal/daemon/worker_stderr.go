@@ -83,6 +83,12 @@ func pruneRetained(logsDir, keep string, matches func(string) bool) int {
 	return deleted
 }
 
+// PruneSocketLogs applies the shared 64-file policy to daemon socket logs.
+func PruneSocketLogs(agentDir, socketPath string) int {
+	keep := DaemonLogPath(socketPath, agentDir)
+	return pruneRetained(filepath.Join(agentDir, "logs"), keep, socketLogName)
+}
+
 // openWorkerStderr truncates the per-worker log and prunes expired old logs.
 func openWorkerStderr(path string) (*os.File, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
