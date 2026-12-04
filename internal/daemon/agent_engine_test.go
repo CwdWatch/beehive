@@ -77,3 +77,16 @@ func TestTerminalCompactionJournalIsJSONLAndConsumable(t *testing.T) {
 		t.Fatal("consumed declaration remained pending")
 	}
 }
+
+func TestArtifactReferenceUsesRelativeLogicalPath(t *testing.T) {
+	ref := ArtifactReference("session-1", "/work/project", "image", "/work/project/tmp/plot.png")
+	if ref == nil {
+		t.Fatal("missing artifact reference")
+	}
+	if ref["logicalPath"] != "tmp/plot.png" || ref["relativePath"] != "tmp/plot.png" {
+		t.Fatalf("reference=%v", ref)
+	}
+	if got := LogicalArtifactPath("/work/project", "<stdout>"); got != "<stdout>" {
+		t.Fatalf("synthetic path=%q", got)
+	}
+}
