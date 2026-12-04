@@ -35,6 +35,9 @@ func (b *UserContentBlock) UnmarshalJSON(raw []byte) error {
 	return nil
 }
 func (b AssistantContentBlock) MarshalJSON() ([]byte, error) {
+	if len(b.Raw) > 0 {
+		return b.Raw, nil
+	}
 	var raw []byte
 	var e error
 	switch b.Type {
@@ -74,6 +77,7 @@ func (b *AssistantContentBlock) UnmarshalJSON(raw []byte) error {
 	if e := json.Unmarshal(m["type"], &b.Type); e != nil {
 		return e
 	}
+	b.Raw = append(b.Raw[:0], raw...)
 	switch b.Type {
 	case "text":
 		b.Text = new(TextContent)
@@ -101,6 +105,9 @@ func (c *UserContent) UnmarshalJSON(raw []byte) error {
 	return json.Unmarshal(raw, &c.Blocks)
 }
 func (m Message) MarshalJSON() ([]byte, error) {
+	if len(m.Raw) > 0 {
+		return m.Raw, nil
+	}
 	switch {
 	case m.User != nil:
 		return taggedRole("user", m.User)
@@ -119,6 +126,7 @@ func (m *Message) UnmarshalJSON(raw []byte) error {
 	if e := json.Unmarshal(raw, &h); e != nil {
 		return e
 	}
+	m.Raw = append(m.Raw[:0], raw...)
 	switch h.Role {
 	case "user":
 		m.User = new(UserMessage)
