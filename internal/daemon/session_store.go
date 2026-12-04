@@ -1,18 +1,9 @@
 package daemon
 
 import (
-	"bufio"
 	"bytes"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
-	"os"
-	"path/filepath"
-	"sort"
-	"strings"
 
 	"github.com/csmoke66/beehive/internal/types"
 )
@@ -189,9 +180,10 @@ func runtimeEntries(entries []SessionStoreEntry) []SessionEntry {
 		fields := make(map[string]any, len(entry.Fields))
 		for key, raw := range entry.Fields {
 			var value any
-			if json.Unmarshal(raw, &value) == nil {
-				fields[key] = value
+			if err := json.Unmarshal(raw, &value); err != nil {
+				value = json.RawMessage(append([]byte(nil), raw...))
 			}
+			fields[key] = value
 		}
 		out[i] = SessionEntry{Type: entry.Type, ID: entry.ID, Fields: fields}
 	}
