@@ -3,6 +3,7 @@ package daemon
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -10,13 +11,32 @@ import (
 
 // WorkerDescriptor is the durable identity needed by supervisor routing.
 // Fields mirror the daemon worker descriptor where Go has no bh-types crate.
+type WorkerCreateCommand struct {
+	SessionPath *string
+	Rest        map[string]json.RawMessage
+}
 type WorkerDescriptor struct {
-	WorkerID            string
-	RootActiveSessionID string
-	SessionFile         string
-	AuthenticationToken string
-	SessionName         string
-	Lifecycle           string
+	Version                         uint32
+	WorkerID                        string
+	PID                             uint64
+	ProcessStartID                  *string
+	SocketPath, RecoveryJournalPath string
+	OrphanProcessJournalPath        *string
+	SupervisorSocketPath            string
+	AuthenticationToken             string
+	WorkerInstanceID                *string
+	RootActiveSessionID             string
+	OwnerClientID, RootSessionID    *string
+	SessionFile, SessionDir         string
+	TelemetryDisabled               *bool
+	CreatedAt, UpdatedAt, Lifecycle string
+	CreateCommand                   WorkerCreateCommand
+	ConsecutiveFailures             uint64
+	StopRequestedAt                 *string
+	ArchiveOnStop                   *bool
+	LastFailureAt, LastError        *string
+	Rest                            map[string]json.RawMessage
+	SessionName                     string
 }
 
 type WorkerRegistration struct {
@@ -98,6 +118,9 @@ type ResidentWorker struct {
 	spawnedAtMillis, monitorEpoch               uint64
 	peerTransportCapable                        bool
 	heartbeatGeneration                         uint64
+	rosterFamilySeedOwnedByCreate               bool
+	spawnedAtMillis                             uint64
+	ownerCleanup                                func()
 }
 type SessionRegistry struct {
 	mu            sync.RWMutex
@@ -161,10 +184,10 @@ func (r *SessionRegistry) ListBySessionFile(file string) []*ResidentWorker {
 	target := CanonicalSessionFileString(file)
 	out := []*ResidentWorker{}
 	for _, w := range r.List() {
-		if w.IdentityQuarantined {
+		if w.IsIdentityQuarantined() {
 			continue
 		}
-		if CanonicalSessionFileString(w.Descriptor.SessionFile) == target {
+		if CanonicalSessionFileString(w.DescriptorSnapshot().SessionFile) == target {
 			out = append(out, w)
 		}
 	}
@@ -173,18 +196,21 @@ func (r *SessionRegistry) ListBySessionFile(file string) []*ResidentWorker {
 func (r *SessionRegistry) SessionFiles() []string {
 	out := []string{}
 	for _, w := range r.List() {
-		if !w.IdentityQuarantined && w.Descriptor.SessionFile != "" {
-			out = append(out, w.Descriptor.SessionFile)
+		if w.IsIdentityQuarantined() {
+			continue
+		}
+		if file := w.DescriptorSnapshot().SessionFile; file != "" {
+			out = append(out, file)
 		}
 	}
 	return out
 }
 func (r *SessionRegistry) OwnsSessionFilePath(file, canonical string) bool {
 	for _, w := range r.List() {
-		if w.IdentityQuarantined {
+		if w.IsIdentityQuarantined() {
 			continue
 		}
-		owned := w.Descriptor.SessionFile
+		owned := w.DescriptorSnapshot().SessionFile
 		if owned == file || owned == canonical {
 			return true
 		}
@@ -193,12 +219,13 @@ func (r *SessionRegistry) OwnsSessionFilePath(file, canonical string) bool {
 }
 func (r *SessionRegistry) FindByToken(token string) *ResidentWorker {
 	for _, w := range r.List() {
-		if w.Descriptor.AuthenticationToken == token {
+		if w.DescriptorSnapshot().AuthenticationToken == token {
 			return w
 		}
 	}
 	return nil
 }
+
 func (r *SessionRegistry) RecordRegistration(reg WorkerRegistration, registeredAt string) RegistrationRecord {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -216,17 +243,16 @@ func selectorMatches(candidate, suffix string) bool {
 	return a != "" && b != "" && strings.HasSuffix(a, b)
 }
 func (r *SessionRegistry) Resolve(selector string) (*ResidentWorker, error) {
-	if w := r.Get(selector); w != nil && !w.IdentityQuarantined {
+	if w := r.Get(selector); w != nil && !w.IsIdentityQuarantined() {
 		return w, nil
 	}
 	matches := []*ResidentWorker{}
 	for _, w := range r.List() {
-		if w.IdentityQuarantined {
+		if w.IsIdentityQuarantined() {
 			continue
 		}
-		d := w.Descriptor
-		stem := strings.TrimSuffix(filepath.Base(d.SessionFile), filepath.Ext(d.SessionFile))
-		if selectorMatches(d.RootActiveSessionID, selector) || selectorMatches(stem, selector) || (d.SessionName != "" && d.SessionName == selector) {
+		root, stem, name := w.Labels()
+		if selectorMatches(root, selector) || selectorMatches(stem, selector) || (name != "" && name == selector) {
 			matches = append(matches, w)
 		}
 	}
@@ -234,9 +260,17 @@ func (r *SessionRegistry) Resolve(selector string) (*ResidentWorker, error) {
 		return matches[0], nil
 	}
 	if len(matches) > 1 {
-		return nil, errors.New("ambiguous active session: " + selector)
+		labels := make([]string, 0, len(matches))
+		for _, w := range matches {
+			root, _, name := w.Labels()
+			if name != "" {
+				root += " (" + name + ")"
+			}
+			labels = append(labels, root)
+		}
+		return nil, fmt.Errorf("Ambiguous active session %q: matches %s", selector, strings.Join(labels, ", "))
 	}
-	return nil, errors.New("unknown active session: " + selector)
+	return nil, fmt.Errorf("Unknown active session: %s", selector)
 }
 
 func NewResidentWorker(id string, descriptor WorkerDescriptor, descriptorPath string) *ResidentWorker {
@@ -330,7 +364,7 @@ func (w *ResidentWorker) ClearIdentityQuarantine() {
 func (w *ResidentWorker) IsIdentityQuarantined() bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	return w.identityQuarantined
+	return w.identityQuarantined || w.IdentityQuarantined
 }
 func (w *ResidentWorker) SetLaunchEnv(env map[string]string) {
 	w.mu.Lock()
@@ -346,10 +380,13 @@ func (w *ResidentWorker) SetLaunchEnv(env map[string]string) {
 }
 func (w *ResidentWorker) ClearLaunchEnv() { w.SetLaunchEnv(nil) }
 func (w *ResidentWorker) Labels() (string, string, string) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	stem := strings.TrimSuffix(filepath.Base(w.Descriptor.SessionFile), filepath.Ext(w.Descriptor.SessionFile))
-	return w.Descriptor.RootActiveSessionID, stem, w.Descriptor.SessionName
+	d := w.DescriptorSnapshot()
+	stem := strings.TrimSuffix(filepath.Base(d.SessionFile), filepath.Ext(d.SessionFile))
+	name := d.SessionName
+	if name == "" {
+		_ = json.Unmarshal(d.CreateCommand.Rest["name"], &name)
+	}
+	return d.RootActiveSessionID, stem, name
 }
 func (w *ResidentWorker) StoreHeartbeatSnapshot(rows []json.RawMessage, generation uint64) {
 	w.mu.Lock()
@@ -567,6 +604,110 @@ func (w *ResidentWorker) PeerTransportCapable() bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return w.peerTransportCapable
+}
+
+func cloneWorkerDescriptor(d WorkerDescriptor) WorkerDescriptor {
+	out := d
+	if d.Rest != nil {
+		out.Rest = make(map[string]json.RawMessage, len(d.Rest))
+		for k, v := range d.Rest {
+			out.Rest[k] = append(json.RawMessage(nil), v...)
+		}
+	}
+	out.CreateCommand.Rest = make(map[string]json.RawMessage, len(d.CreateCommand.Rest))
+	for k, v := range d.CreateCommand.Rest {
+		out.CreateCommand.Rest[k] = append(json.RawMessage(nil), v...)
+	}
+	return out
+}
+func (w *ResidentWorker) DescriptorSnapshot() WorkerDescriptor {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return cloneWorkerDescriptor(w.Descriptor)
+}
+
+// UpdateDescriptor changes the in-memory descriptor, then persists that exact snapshot while holding the identity lock.
+// A failed durable write leaves the new identity visible and marks it for repair before subsequent roster writes.
+func (w *ResidentWorker) UpdateDescriptor(update func(*WorkerDescriptor) error, persist func(string, WorkerDescriptor) error) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	next := cloneWorkerDescriptor(w.Descriptor)
+	if err := update(&next); err != nil {
+		return err
+	}
+	w.Descriptor = next
+	if persist == nil {
+		w.identityPersistPending = true
+		return errors.New("descriptor persistence callback is required")
+	}
+	if err := persist(w.DescriptorPath, cloneWorkerDescriptor(next)); err != nil {
+		w.identityPersistPending = true
+		return err
+	}
+	w.identityPersistPending = false
+	w.identityQuarantined = false
+	w.IdentityQuarantined = false
+	return nil
+}
+
+// PersistPendingDescriptor retries the last identity write before a roster update is accepted.
+func (w *ResidentWorker) PersistPendingDescriptor(persist func(string, WorkerDescriptor) error) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if !w.identityPersistPending {
+		return nil
+	}
+	if persist == nil {
+		return errors.New("descriptor persistence callback is required")
+	}
+	if err := persist(w.DescriptorPath, cloneWorkerDescriptor(w.Descriptor)); err != nil {
+		return err
+	}
+	w.identityPersistPending = false
+	w.identityQuarantined = false
+	w.IdentityQuarantined = false
+	return nil
+}
+func (w *ResidentWorker) SetRootIdentity(rootActiveID, sessionFile string, persist func(string, WorkerDescriptor) error) error {
+	return w.UpdateDescriptor(func(d *WorkerDescriptor) error {
+		d.RootActiveSessionID = rootActiveID
+		d.SessionFile = sessionFile
+		return nil
+	}, persist)
+}
+func (w *ResidentWorker) SetRosterFamilySeedOwnedByCreate(owned bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.rosterFamilySeedOwnedByCreate = owned
+}
+func (w *ResidentWorker) RosterFamilySeedOwnedByCreate() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.rosterFamilySeedOwnedByCreate
+}
+func (w *ResidentWorker) MarkSpawnedAt(unixMillis uint64) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.spawnedAtMillis = unixMillis
+}
+func (w *ResidentWorker) SpawnedAtMillis() uint64 {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.spawnedAtMillis
+}
+func (w *ResidentWorker) SetOwnerCleanup(cancel func()) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.ownerCleanup = cancel
+}
+func (w *ResidentWorker) CancelOwnerCleanup() {
+	w.mu.Lock()
+	cancel := w.ownerCleanup
+	w.ownerCleanup = nil
+	w.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
 }
 
 // AdoptionGuard serializes launch adoption and self-registration for one worker.
