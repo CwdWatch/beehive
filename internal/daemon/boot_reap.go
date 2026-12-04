@@ -347,7 +347,7 @@ func DiscoverSameSocketSupervisors(socketPath string) []ReapTarget {
 				break
 			}
 		}
-		if named == "" || !filepath.IsAbs(named) || !hasMode || normalizeSocketPath(named) != socket {
+		if named == "" || !hasMode || normalizeSocketPath(absProcessPath(pid, named)) != socket {
 			continue
 		}
 		after, ok := processStartID(pid)
