@@ -14,10 +14,16 @@ type KernelNotice struct {
 	PreviewLabel string
 }
 
-// BashCompletionNotice creates the durable row for one completed detached command.
-func BashCompletionNotice(pid uint32, command string, exitCode int64) KernelNotice {
+// CreateAsyncBashCompletionMessage makes the durable notice for a finished detached command.
+func CreateAsyncBashCompletionMessage(pid uint32, command string, exitCode int64, timestamp uint64) types.CustomMessage {
 	encoded, _ := json.Marshal(command)
-	row := types.CustomMessage{CustomType: ASYNC_BASH_COMPLETION_CUSTOM_TYPE, Content: types.UserContent{Text: fmt.Sprintf("[bash-done pid:%d exit:%d]\n\nCommand: %s", pid, exitCode, encoded)}, Display: true, Timestamp: uint64(time.Now().UnixMilli()), Rest: types.NewOrderedObject()}
+	content := fmt.Sprintf("[bash-done pid:%d exit:%d]\n\nCommand: %s", pid, exitCode, encoded)
+	return types.CustomMessage{CustomType: ASYNC_BASH_COMPLETION_CUSTOM_TYPE, Content: types.UserContent{Text: content}, Display: true, Timestamp: timestamp, Rest: types.NewOrderedObject()}
+}
+
+// BashCompletionNotice wraps the durable row for steering admission.
+func BashCompletionNotice(pid uint32, command string, exitCode int64) KernelNotice {
+	row := CreateAsyncBashCompletionMessage(pid, command, exitCode, uint64(time.Now().UnixMilli()))
 	return KernelNotice{Row: row, PreviewLabel: ASYNC_BASH_COMPLETION_PREVIEW_LABEL}
 }
 
