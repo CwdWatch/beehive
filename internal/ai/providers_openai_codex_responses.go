@@ -1,0 +1,65 @@
+package ai
+
+import "strings"
+
+const APIOpenAICodexResponses = "openai-codex-responses"
+
+type CodexTextVerbosity uint8
+
+const (
+	CodexTextVerbosityLow CodexTextVerbosity = iota
+	CodexTextVerbosityMedium
+	CodexTextVerbosityHigh
+)
+
+func (v CodexTextVerbosity) String() string {
+	switch v {
+	case CodexTextVerbosityLow:
+		return "low"
+	case CodexTextVerbosityMedium:
+		return "medium"
+	case CodexTextVerbosityHigh:
+		return "high"
+	default:
+		return "low"
+	}
+}
+
+type CodexTransport uint8
+
+const (
+	CodexTransportSSE CodexTransport = iota
+	CodexTransportWebsocket
+	CodexTransportWebsocketCached
+	CodexTransportAuto
+)
+
+func CodexTransportDebugName(t CodexTransport) string {
+	switch t {
+	case CodexTransportSSE:
+		return "sse"
+	case CodexTransportWebsocket:
+		return "websocket"
+	case CodexTransportWebsocketCached:
+		return "websocket-cached"
+	case CodexTransportAuto:
+		return "auto"
+	default:
+		return "auto"
+	}
+}
+func BuildCodexRequestBody(modelID, systemPrompt string, input []any, options map[string]any) map[string]any {
+	if systemPrompt == "" {
+		systemPrompt = "You are a helpful assistant."
+	}
+	body := map[string]any{"model": modelID, "store": false, "stream": true, "instructions": systemPrompt, "input": input, "text": map[string]any{"verbosity": "low"}, "include": []string{"reasoning.encrypted_content"}, "tool_choice": "auto", "parallel_tool_calls": true}
+	for _, key := range []string{"prompt_cache_key", "temperature", "service_tier", "tools", "reasoning"} {
+		if v, ok := options[key]; ok {
+			body[key] = v
+		}
+	}
+	return body
+}
+func IsCodexVisibleResponseEvent(eventType string) bool {
+	return strings.HasPrefix(eventType, "response.") || eventType == "error"
+}
