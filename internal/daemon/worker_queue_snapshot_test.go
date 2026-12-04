@@ -1,0 +1,33 @@
+package daemon
+
+import (
+	"encoding/json"
+	"testing"
+)
+
+func TestQueueSnapshotRoundTripKeepsOrderAndRecoveryFields(t *testing.T) {
+	preview, key, admission := "label", "cron:1", "transient"
+	core := NewSessionCore("active")
+	core.Steering = []QueuedItem{{Message: "plain", Priority: PriorityHuman, Preview: &preview, QueueKey: &key, AdmissionID: &admission, QueueVisible: true, Policy: TurnDirect, Images: []PromptImage{{Data: "abc", MIMEType: "image/png"}}}}
+	core.FollowUp = []QueuedItem{{Message: "injected", Priority: PriorityBackground, CustomMessage: json.RawMessage(`{"role":"custom","customType":"agent_message","details":{"message":"original"}}`), QueueVisible: false, Policy: TurnInjected}}
+	snapshot := queueLanes(core)
+	if len(snapshot.Steering) != 1 || len(snapshot.FollowUp) != 1 || snapshot.Steering[0].Message != "plain" || snapshot.FollowUp[0].Message != "injected" {
+		t.Fatalf("snapshot lost lane order: %#v", snapshot)
+	}
+	if snapshot.Steering[0].Priority == nil || snapshot.Steering[0].QueueKey == nil {
+		t.Fatal("snapshot must preserve priority and queue key")
+	}
+	journal := &WorkerRecoveryJournal{queueSnapshots: map[string]WorkerQueueSnapshotRecord{
+		"active": {Steering: snapshot.Steering, FollowUp: snapshot.FollowUp, Suspended: true},
+	}}
+	steering, followUp, suspended, err := restoreQueueSnapshot(journal, "active")
+	if err != nil || !suspended {
+		t.Fatalf("restore suspended=%v err=%v", suspended, err)
+	}
+	if len(steering) != 1 || steering[0].Policy != TurnDirect || steering[0].AdmissionID != nil || len(steering[0].Images) != 1 {
+		t.Fatalf("bad steering restore: %#v", steering)
+	}
+	if len(followUp) != 1 || followUp[0].Policy != TurnInjected || followUp[0].Priority != PriorityBackground || followUp[0].AgentMessage == nil || *followUp[0].AgentMessage != "original" {
+		t.Fatalf("bad follow-up restore: %#v", followUp)
+	}
+}

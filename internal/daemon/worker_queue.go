@@ -226,3 +226,103 @@ func gatherDeliveryBatch(core *SessionCore, lane Lane) []QueuedItem {
 	}
 	return batch
 }
+
+// QueueLanes is the durable projection of pending work; completion channels and
+// transient admission IDs are intentionally excluded from recovery records.
+type QueueLanes struct {
+	Steering []WorkerQueueItemRecord
+	FollowUp []WorkerQueueItemRecord
+}
+
+func queueLaneRecords(items []QueuedItem) []WorkerQueueItemRecord {
+	records := make([]WorkerQueueItemRecord, 0, len(items))
+	for _, item := range items {
+		images := make([]json.RawMessage, 0, len(item.Images))
+		for _, image := range item.Images {
+			encoded, err := json.Marshal(image)
+			if err == nil {
+				images = append(images, encoded)
+			}
+		}
+		records = append(records, WorkerQueueItemRecord{
+			Message: item.Message, Priority: mustMarshalPriority(item.Priority),
+			Preview: cloneString(item.Preview), CustomMessage: cloneRaw(item.CustomMessage),
+			QueueKey: cloneString(item.QueueKey), QueueVisible: item.QueueVisible,
+			Policy: item.Policy.JournalValue(), ForcedBatch: item.ForcedBatch, Images: images,
+		})
+	}
+	return records
+}
+
+// QueueLanes snapshots both lanes without changing their admission order.
+func queueLanes(core *SessionCore) QueueLanes {
+	return QueueLanes{Steering: queueLaneRecords(core.Steering), FollowUp: queueLaneRecords(core.FollowUp)}
+}
+
+func mustMarshalPriority(priority QueuePriority) json.RawMessage {
+	data, _ := priority.MarshalJSON()
+	return data
+}
+
+func cloneRaw(data json.RawMessage) json.RawMessage {
+	if data == nil {
+		return nil
+	}
+	return append(json.RawMessage(nil), data...)
+}
+
+func queueItemFromRecord(record WorkerQueueItemRecord) QueuedItem {
+	priority := PriorityHuman
+	if len(record.Priority) != 0 {
+		_ = json.Unmarshal(record.Priority, &priority)
+	}
+	if len(record.CustomMessage) != 0 && string(record.CustomMessage) != "null" && len(record.Priority) == 0 {
+		priority = PriorityBackground
+	}
+	policy := TurnQueued
+	if record.Policy == "injected" {
+		policy = TurnInjected
+	} else if record.Policy == "direct" {
+		policy = TurnDirect
+	}
+	var agentMessage *string
+	if len(record.CustomMessage) != 0 {
+		var marker struct {
+			CustomType string `json:"customType"`
+			Details    struct {
+				Message *string `json:"message"`
+			} `json:"details"`
+		}
+		if json.Unmarshal(record.CustomMessage, &marker) == nil && marker.CustomType == "agent_message" {
+			agentMessage = cloneString(marker.Details.Message)
+		}
+	}
+	images := make([]PromptImage, 0, len(record.Images))
+	for _, raw := range record.Images {
+		var image PromptImage
+		if json.Unmarshal(raw, &image) == nil {
+			images = append(images, image)
+		}
+	}
+	return QueuedItem{Message: record.Message, Priority: priority, Preview: cloneString(record.Preview), CustomMessage: cloneRaw(record.CustomMessage), AgentMessage: agentMessage, QueueKey: cloneString(record.QueueKey), QueueVisible: record.QueueVisible, Policy: policy, ForcedBatch: record.ForcedBatch, Images: images}
+}
+
+// RestoreQueueSnapshot returns parked lanes and their suspension bit for one session.
+func restoreQueueSnapshot(journal *WorkerRecoveryJournal, activeSessionID string) ([]QueuedItem, []QueuedItem, bool, error) {
+	snapshots, err := journal.ReadQueueSnapshots()
+	if err != nil {
+		return nil, nil, false, fmt.Errorf("read queue snapshots: %w", err)
+	}
+	snapshot, ok := snapshots[activeSessionID]
+	if !ok {
+		return []QueuedItem{}, []QueuedItem{}, false, nil
+	}
+	convert := func(records []WorkerQueueItemRecord) []QueuedItem {
+		items := make([]QueuedItem, 0, len(records))
+		for _, record := range records {
+			items = append(items, queueItemFromRecord(record))
+		}
+		return items
+	}
+	return convert(snapshot.Steering), convert(snapshot.FollowUp), snapshot.Suspended, nil
+}
