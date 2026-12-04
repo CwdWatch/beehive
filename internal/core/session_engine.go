@@ -74,34 +74,55 @@ type compactionSummarySink struct {
 	sink SummaryDeltaSink
 }
 
+type promptSegmentsLock struct {
+	mu     sync.Mutex
+	prompt *SessionPrompt
+}
+type compactionSettingsLock struct {
+	mu       sync.RWMutex
+	settings CompactionSettings
+}
+type compactAutoRefineLock struct {
+	mu    sync.Mutex
+	state CompactAutoRefineState
+}
+type semanticEdgesLock struct {
+	mu       sync.Mutex
+	recorder *SemanticEdgeRecorder
+}
+type sideQuestionStreamLock struct {
+	mu     sync.Mutex
+	stream *agent.StreamFn
+}
+
 // AgentSession binds an agent loop to persistence and session-specific policy.
 type AgentSession struct {
 	agent                 *agent.Agent
 	session               *SessionManager
 	promptTemplates       []PromptTemplate
-	promptSegments        *SessionPrompt
+	promptSegments        *promptSegmentsLock
 	slashCommands         SlashCommandRegistry
 	harnessDigest         *HarnessDigestContext
 	digestPending         atomic.Bool
-	compaction            sync.RWMutex
-	compactionSettings    CompactionSettings
+	compaction            compactionSettingsLock
 	plugins               *SessionPlugins
+	pluginsOnce           sync.Once
 	auxiliaryModel        *AuxiliaryModelContext
 	autoRefineAllowed     bool
 	refinementSettings    *SettingsManager
 	autoRefine            AutoRefineGates
-	compactAutoRefine     *CompactAutoRefineState
+	compactAutoRefine     *compactAutoRefineLock
 	kernelState           CompactionKernelProbe
 	pendingNextTurnRows   *pendingNextTurnRows
 	skills                []Skill
 	skillTelemetry        *SessionTelemetry
 	imageModelRouter      *ImageModelRouter
 	compactionSummarySink compactionSummarySink
-	compactionFlight      sync.Mutex
+	compactionFlight      *sync.Mutex
 	refinementsInFlight   atomic.Uint64
 	refinementCancel      agent.AbortSignal
-	semanticEdges         *SemanticEdgeRecorder
-	sideQuestionStreamFn  *agent.StreamFn
+	semanticEdges         *semanticEdgesLock
+	sideQuestionStreamFn  *sideQuestionStreamLock
 	agentDir              *string
 	usageStore            RlmChildUsageStore
 }
