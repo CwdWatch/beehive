@@ -90,33 +90,45 @@ func (s *Supervisor) SeedRosterFamilyEdges(ctx context.Context, root string) []A
 	if err != nil {
 		return nil
 	}
-	edges, err := ledger.FamilyEdges([]string{root})
+	edges, _, err := ledger.Read()
 	if err != nil {
 		s.logLine("Could not seed the agent roster from the spawn ledger: " + err.Error())
 		return nil
 	}
+	root = canonicalSessionPath(root)
 	roots := s.RosterSeedRoots(ctx)
-	if _, ok := roots[canonicalSessionPath(root)]; !ok {
+	if _, ok := roots[root]; !ok {
 		return nil
 	}
-	s.rosterMu.Lock()
+	parentByChild := make(map[string]string, len(edges))
+	for _, edge := range edges {
+		parentByChild[canonicalSessionPath(edge.Child)] = canonicalSessionPath(edge.Parent)
+	}
 	changed := make([]AgentRosterEntry, 0)
 	retry := make([]AgentRosterEntry, 0)
 	for _, edge := range edges {
-		if !ledger.EdgeIsLive(edge.ChildID, edge.Child) {
+		if edge.Deleted || !FamilyDescendsFrom(parentByChild, canonicalSessionPath(edge.Parent), map[string]struct{}{root: {}}) {
 			continue
 		}
-		_, summary, file := SeededRosterSummary(edge)
+		candidate := RlmLedgerEdge{ChildID: edge.ChildID, Parent: edge.Parent, Child: edge.Child, Depth: edge.Depth, Name: edge.Name}
+		_, summary, file := SeededRosterSummary(candidate)
+		s.rosterMu.Lock()
 		existing := s.roster.GetBySessionFile(file)
 		if existing != nil {
 			if existing.SeededCwd != nil && *existing.SeededCwd {
 				retry = append(retry, *existing)
 			}
+			s.rosterMu.Unlock()
 			continue
 		}
 		changed = append(changed, s.roster.WriteSeeded(summary, true))
+		s.rosterMu.Unlock()
 	}
-	s.rosterMu.Unlock()
+	// Residency is checked again after the ledger read; a stopped root must not receive ghost rows.
+	roots = s.RosterSeedRoots(ctx)
+	if _, ok := roots[root]; !ok {
+		return nil
+	}
 	s.PushSeededRows(changed)
 	return append(changed, retry...)
 }

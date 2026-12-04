@@ -83,9 +83,21 @@ func (s *Supervisor) PassivateRosterWorker(ctx context.Context, workerID string,
 	s.rosterMu.Unlock()
 	roots := s.RosterSeedRoots(ctx)
 	ledger, err := s.rlmSpawnLedgerFor(ctx)
-	var anchored map[string]struct{}
+	anchored := make(map[string]struct{})
 	if err == nil {
-		anchored, err = ledger.FamilyChildFiles(roots)
+		edges, _, readErr := ledger.Read()
+		err = readErr
+		if err == nil {
+			parentByChild := make(map[string]string, len(edges))
+			for _, edge := range edges {
+				parentByChild[canonicalSessionPath(edge.Child)] = canonicalSessionPath(edge.Parent)
+			}
+			for _, edge := range edges {
+				if !edge.Deleted && FamilyDescendsFrom(parentByChild, canonicalSessionPath(edge.Parent), roots) {
+					anchored[canonicalSessionPath(edge.Child)] = struct{}{}
+				}
+			}
+		}
 	}
 	bucket, bucketOK := s.DeletedDescendantUsageBucket(ctx)
 	if live := s.registry.Get(workerID); live != nil && !live.RouteState().Retired() {
