@@ -6,6 +6,7 @@ import (
 	agent "github.com/csmoke66/beehive/internal/agent"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"sync/atomic"
@@ -29,7 +30,7 @@ func RequestPayloadCaptureAtRooted(root, dir string, keep int) RequestPayloadCap
 	return RequestPayloadCapture{root: root, dir: dir, keep: keep}
 }
 func (c RequestPayloadCapture) Record(payload any, model agent.Model, sessionID *string, requestSeq uint64) {
-	if os.Getenv("GOOS") == "windows" {
+	if runtime.GOOS == "windows" {
 		return
 	}
 	rel, e := filepath.Rel(c.root, c.dir)
