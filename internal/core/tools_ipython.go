@@ -15,8 +15,9 @@ type KernelErrorInfo struct {
 	Traceback []string `json:"traceback"`
 }
 type KernelAttachment struct {
-	MimeType string `json:"mimeType"`
-	Data     string `json:"data"`
+	MimeType string  `json:"mimeType"`
+	Data     string  `json:"data"`
+	Path     *string `json:"path,omitempty"`
 }
 type ExecuteStatus string
 
