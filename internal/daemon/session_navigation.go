@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -78,13 +79,36 @@ func (n *sessionNavigation) prepareImportJSONL(input string, cwdOverride *string
 	target := filepath.Join(n.SessionDir, filepath.Base(input))
 	a, _ := filepath.Abs(input)
 	b, _ := filepath.Abs(target)
-	if a != b {
-		src, e := os.ReadFile(input)
+	sameFile := false
+	if sourceInfo, e := os.Stat(input); e == nil {
+		if targetInfo, e := os.Stat(target); e == nil {
+			sameFile = os.SameFile(sourceInfo, targetInfo)
+		}
+	}
+	if a != b && !sameFile {
+		in, e := os.Open(input)
 		if e != nil {
 			return nil, e
 		}
-		if e = os.WriteFile(target, src, 0600); e != nil {
+		out, e := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0600)
+		if e != nil {
+			in.Close()
 			return nil, e
+		}
+		_, copyErr := io.Copy(out, in)
+		closeInErr := in.Close()
+		if copyErr == nil {
+			copyErr = closeInErr
+		}
+		if copyErr == nil {
+			copyErr = out.Sync()
+		}
+		closeOutErr := out.Close()
+		if copyErr == nil {
+			copyErr = closeOutErr
+		}
+		if copyErr != nil {
+			return nil, fmt.Errorf("copy imported session: %w", copyErr)
 		}
 	}
 	return n.openReplacement(target, cwdOverride)
@@ -229,4 +253,64 @@ func (n *sessionNavigation) prepareCWDChange(file *SessionFile, requested string
 		return nil, "", err
 	}
 	return target, cwd, nil
+}
+
+// sessionNavigationWorker is the worker boundary needed by navigation requests.
+type sessionNavigationWorker interface {
+	requireCreated(string) error
+	runSessionReplacement(string, *preparedReplacement) error
+	sessionForCWDChange() (*SessionFile, bool, bool, error)
+}
+
+// handleNewSession prepares before the worker tears down its live runtime.
+func (n *sessionNavigation) handleNewSession(worker sessionNavigationWorker, payload map[string]any) error {
+	if err := worker.requireCreated("new_session"); err != nil {
+		return err
+	}
+	target, err := n.prepareNewSessionPayload(payload)
+	if err != nil {
+		return err
+	}
+	return worker.runSessionReplacement("new_session", target)
+}
+
+// handleSwitchSession prepares the target before teardown, preserving the old runtime on errors.
+func (n *sessionNavigation) handleSwitchSession(worker sessionNavigationWorker, payload map[string]any) error {
+	if err := worker.requireCreated("switch_session"); err != nil {
+		return err
+	}
+	target, err := n.prepareSwitchSessionPayload(payload)
+	if err != nil {
+		return err
+	}
+	return worker.runSessionReplacement("switch_session", target)
+}
+
+// handleImportJSONL imports and validates a copy before replacing the live session.
+func (n *sessionNavigation) handleImportJSONL(worker sessionNavigationWorker, payload map[string]any) error {
+	if err := worker.requireCreated("import_jsonl"); err != nil {
+		return err
+	}
+	target, err := n.prepareImportJSONLPayload(payload)
+	if err != nil {
+		return err
+	}
+	return worker.runSessionReplacement("import_jsonl", target)
+}
+
+// handleSetSessionCWD records cwd_change and reopens the same session through replacement.
+func (n *sessionNavigation) handleSetSessionCWD(worker sessionNavigationWorker, requested string) error {
+	const command = "set_session_cwd"
+	if err := worker.requireCreated(command); err != nil {
+		return err
+	}
+	file, busy, compacting, err := worker.sessionForCWDChange()
+	if err != nil {
+		return err
+	}
+	target, _, err := n.prepareCWDChange(file, requested, busy, compacting)
+	if err != nil {
+		return err
+	}
+	return worker.runSessionReplacement(command, target)
 }
