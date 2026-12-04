@@ -48,20 +48,11 @@ type CustomEntry struct {
 	Data       json.RawMessage `json:"data,omitempty"`
 	Rest       OrderedObject   `json:"-"`
 }
-type SessionStateStatus string
-
-type CustomMessage struct {
-	CustomType string        `json:"customType"`
-	Content    UserContent   `json:"content"`
-	Display    bool          `json:"display"`
-	Timestamp  uint64        `json:"timestamp"`
-	Rest       OrderedObject `json:"-"`
-}
 type FileEntry struct {
-	Type      string          `json:"type"`
-	ID        string          `json:"id,omitempty"`
-	ParentID  *string         `json:"parentId,omitempty"`
-	Timestamp string          `json:"timestamp,omitempty"`
-	Data      json.RawMessage `json:"-"`
-	Raw       json.RawMessage `json:"-"`
+	Type      string        `json:"-"`
+	ID        string        `json:"-"`
+	ParentID  *string       `json:"-"`
+	Timestamp string        `json:"-"`
+	Fields    OrderedObject `json:"-"`
+	Unknown   bool          `json:"-"`
 }
