@@ -484,7 +484,7 @@ async fn session_messages_hydrate_only_for_the_unloaded_prefix() {
         head,
         (vec![(0, "p0".to_string()), (1, "p1".to_string())], 11)
     );
-    assert!(!windowed(), "a read into the prefix hydrated the store");
+    assert!(windowed(), "the prefix read released the history again");
 }
 
 #[tokio::test]
