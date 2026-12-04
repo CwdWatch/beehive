@@ -125,7 +125,11 @@ func ParseAgentCronSchedule(input string, nowMillis uint64) (AgentCronSchedule, 
 		}
 		return AgentCronSchedule{Kind: ScheduleKindOnce, Expression: text}, ms, nil
 	}
-	return AgentCronSchedule{Kind: ScheduleKindCron, Expression: text}, 0, fmt.Errorf("cron expression parsing is not implemented")
+	next, err := nextCronRun(text, nowMillis)
+	if err != nil {
+		return AgentCronSchedule{}, 0, err
+	}
+	return AgentCronSchedule{Kind: ScheduleKindCron, Expression: text}, next, nil
 }
 func NormalizeHeartbeatSchedule(input *string) string {
 	if input == nil || strings.TrimSpace(*input) == "" {
@@ -168,4 +172,73 @@ func ShouldDeferHeartbeatCronJob(j AgentCronJob, a HeartbeatSessionActivity) boo
 		return true
 	}
 	return a.IsStreaming && ResolveHeartbeatStreamingBehavior(j.DeliveryMode) == "followUp"
+}
+
+func cronFieldMatch(field string, value, min, max int) bool {
+	if field == "*" {
+		return true
+	}
+	for _, part := range strings.Split(field, ",") {
+		step := 1
+		base := part
+		if i := strings.IndexByte(part, '/'); i >= 0 {
+			base = part[:i]
+			n, e := strconv.Atoi(part[i+1:])
+			if e != nil || n <= 0 {
+				continue
+			}
+			step = n
+		}
+		lo, hi := min, max
+		if base != "*" {
+			if i := strings.IndexByte(base, '-'); i >= 0 {
+				var e error
+				lo, e = strconv.Atoi(base[:i])
+				if e != nil {
+					continue
+				}
+				hi, e = strconv.Atoi(base[i+1:])
+				if e != nil {
+					continue
+				}
+			} else {
+				var e error
+				lo, e = strconv.Atoi(base)
+				if e != nil {
+					continue
+				}
+				hi = lo
+			}
+		}
+		for n := lo; n <= hi; n += step {
+			if n == value {
+				return true
+			}
+		}
+	}
+	return false
+}
+func nextCronRun(expression string, after uint64) (uint64, error) {
+	f := strings.Fields(expression)
+	if len(f) != 5 {
+		return 0, fmt.Errorf("Invalid cron expression: %s", expression)
+	}
+	t := time.UnixMilli(int64(after)).UTC().Truncate(time.Minute).Add(time.Minute)
+	limit := t.AddDate(1, 0, 0)
+	for !t.After(limit) {
+		dow := int(t.Weekday())
+		dom := cronFieldMatch(f[2], t.Day(), 1, 31)
+		weekday := cronFieldMatch(f[4], dow, 0, 7) || dow == 0 && cronFieldMatch(f[4], 7, 0, 7)
+		dayMatch := dom && weekday
+		if f[2] == "*" {
+			dayMatch = weekday
+		} else if f[4] == "*" {
+			dayMatch = dom
+		}
+		if cronFieldMatch(f[0], t.Minute(), 0, 59) && cronFieldMatch(f[1], t.Hour(), 0, 23) && dayMatch && cronFieldMatch(f[3], int(t.Month()), 1, 12) {
+			return uint64(t.UnixMilli()), nil
+		}
+		t = t.Add(time.Minute)
+	}
+	return 0, fmt.Errorf("Cron schedule has no next run")
 }
