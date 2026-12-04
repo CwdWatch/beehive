@@ -62,3 +62,15 @@ func TestSessionCoreSequenceAndEnqueue(t *testing.T) {
 		t.Fatal("enqueue did not honor priority")
 	}
 }
+
+func TestEnqueueOwnsQueuedPayload(t *testing.T) {
+	core := NewSessionCore("s")
+	payload := []byte(`{"role":"custom","customType":"before"}`)
+	preview := "before"
+	core.Enqueue(LaneSteering, QueuedItem{CustomMessage: payload, Preview: &preview})
+	payload[34] = 'x'
+	preview = "after"
+	if string(core.Steering[0].CustomMessage) != `{"role":"custom","customType":"before"}` || *core.Steering[0].Preview != "before" {
+		t.Fatal("queued item aliases caller memory")
+	}
+}

@@ -131,7 +131,6 @@ func cloneQueuedItem(item QueuedItem) QueuedItem {
 }
 
 func (w *Worker) Enqueue(lane Lane, item QueuedItem) error {
-	item = cloneQueuedItem(item)
 	if w == nil || w.Core == nil {
 		return fmt.Errorf("worker core is unavailable")
 	}

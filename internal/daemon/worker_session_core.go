@@ -49,6 +49,7 @@ func NewSessionCore(activeSessionID string) *SessionCore {
 	return &SessionCore{ActiveSessionID: activeSessionID, Generation: NewDisplayID(), RuntimeKind: "top-level", AutoCompactionEnabled: true, SteeringMode: "all", FollowUpMode: "one-at-a-time", LastActionSnapshot: json.RawMessage("{}"), RunningToolCalls: map[string]struct{}{}, RunningAdmissionIDs: map[string]struct{}{}, ScopedModels: []json.RawMessage{}, PendingNextTurn: []json.RawMessage{}}
 }
 func (c *SessionCore) Enqueue(lane Lane, item QueuedItem) {
+	item = cloneQueuedItem(item)
 	if lane == LaneFollowUp {
 		c.FollowUp = EnqueuePriority(c.FollowUp, item)
 	} else {
