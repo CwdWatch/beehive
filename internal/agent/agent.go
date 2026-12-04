@@ -154,6 +154,10 @@ func (q *queuedMessages) remove(pred func(AgentMessage) bool) []AgentMessage {
 }
 func (q *queuedMessages) clear() { q.batches = nil }
 
+type listenerEntry struct {
+	id uint64
+	fn AgentEventListener
+}
 type agentRun struct {
 	controller *AbortController
 	done       chan struct{}
@@ -162,8 +166,9 @@ type agentRun struct {
 }
 type Agent struct {
 	mu                  sync.Mutex
+	eventMu             sync.Mutex
 	state               AgentStateSnapshot
-	listeners           map[uint64]AgentEventListener
+	listeners           []listenerEntry
 	nextListener        uint64
 	steering, followUp  queuedMessages
 	run                 *agentRun
@@ -205,7 +210,7 @@ func NewAgent(options AgentOptions) *Agent {
 		v := DefaultToolProgressCadence()
 		options.ToolProgress = &v
 	}
-	a := &Agent{state: s, listeners: map[uint64]AgentEventListener{}, steering: queuedMessages{mode: sm}, followUp: queuedMessages{mode: fm}, options: options, continuation: options.GetContinuationMessages}
+	a := &Agent{state: s, listeners: []listenerEntry{}, steering: queuedMessages{mode: sm}, followUp: queuedMessages{mode: fm}, options: options, continuation: options.GetContinuationMessages}
 	if options.MessageHistoryChanged != nil {
 		options.MessageHistoryChanged(append([]AgentMessage(nil), s.Messages...))
 	}
@@ -294,11 +299,20 @@ func (a *Agent) Subscribe(fn AgentEventListener) *Subscription {
 	a.mu.Lock()
 	id := a.nextListener
 	a.nextListener++
-	a.listeners[id] = fn
+	a.listeners = append(a.listeners, listenerEntry{id, fn})
 	a.mu.Unlock()
 	return &Subscription{agent: a, id: id}
 }
-func (a *Agent) Unsubscribe(id uint64) { a.mu.Lock(); delete(a.listeners, id); a.mu.Unlock() }
+func (a *Agent) Unsubscribe(id uint64) {
+	a.mu.Lock()
+	for i, entry := range a.listeners {
+		if entry.id == id {
+			a.listeners = append(a.listeners[:i], a.listeners[i+1:]...)
+			break
+		}
+	}
+	a.mu.Unlock()
+}
 func (a *Agent) SetMessageEndTransform(fn MessageEndTransformFn) {
 	a.mu.Lock()
 	a.messageEndTransform = fn
@@ -310,6 +324,8 @@ func (a *Agent) SetContinuationHook(fn GetContinuationMessagesFn) {
 	a.mu.Unlock()
 }
 func (a *Agent) event(event AgentEvent) error {
+	a.eventMu.Lock()
+	defer a.eventMu.Unlock()
 	a.mu.Lock()
 	if event.Kind == "messageEnd" && event.Message != nil && a.messageEndTransform != nil {
 		m := a.messageEndTransform(*event.Message)
@@ -333,10 +349,14 @@ func (a *Agent) event(event AgentEvent) error {
 	case "agentEnd":
 		a.state.StreamingMessage = nil
 	case "turnEnd":
+		if event.Message != nil && event.Message.Assistant != nil && event.Message.Assistant.ErrorMessage != nil {
+			v := *event.Message.Assistant.ErrorMessage
+			a.state.ErrorMessage = &v
+		}
 	}
 	listeners := make([]AgentEventListener, 0, len(a.listeners))
-	for _, fn := range a.listeners {
-		listeners = append(listeners, fn)
+	for _, entry := range a.listeners {
+		listeners = append(listeners, entry.fn)
 	}
 	sig := AbortSignal{}
 	if a.run != nil {
@@ -430,6 +450,31 @@ func (a *Agent) WaitForIdle(ctx context.Context) error {
 		return ctx.Err()
 	}
 }
+
+// ReserveIdle blocks new runs and waits until the active run and its listeners settle.
+// The returned release closure must be called exactly once.
+func (a *Agent) ReserveIdle(ctx context.Context) (func(), error) {
+	for {
+		a.admission.Lock()
+		a.mu.Lock()
+		var done <-chan struct{}
+		if a.run != nil {
+			done = a.run.done
+		}
+		a.mu.Unlock()
+		if done == nil {
+			var once sync.Once
+			return func() { once.Do(a.admission.Unlock) }, nil
+		}
+		a.admission.Unlock()
+		select {
+		case <-done:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+}
+
 func (a *Agent) Reset() {
 	a.mu.Lock()
 	a.state.Messages = nil
@@ -517,14 +562,23 @@ func (a *Agent) start(ctx context.Context, messages []AgentMessage, skipSteering
 		run.err = err
 		a.mu.Unlock()
 		if err != nil {
+			aborted := controller.IsAborted()
 			msg := err.Error()
+			stop := StopReasonError
+			var diagnostics []AssistantMessageDiagnostic
+			if aborted {
+				stop = StopReasonAborted
+				msg = ABORT_ERROR_MESSAGE
+			} else {
+				diagnostics = []AssistantMessageDiagnostic{{Kind: "agent_lifecycle_failure", Timestamp: NowMs(), Error: err.Error(), Details: map[string]any{"source": "run_with_lifecycle"}}}
+			}
 			a.mu.Lock()
 			a.state.ErrorMessage = &msg
 			a.mu.Unlock()
-			fallback := AgentMessage{Role: "assistant", Assistant: &AssistantMessage{API: run.model.API, Provider: run.model.Provider, Model: run.model.ID, Usage: Usage{}, StopReason: StopReasonError, ErrorMessage: &msg, Timestamp: NowMs()}}
+			fallback := AgentMessage{Role: "assistant", Assistant: &AssistantMessage{Content: []AssistantContent{{Type: "text", Text: &TextContent{Text: ""}}}, API: run.model.API, Provider: run.model.Provider, Model: run.model.ID, Diagnostics: diagnostics, Usage: Usage{}, StopReason: stop, ErrorMessage: &msg, Timestamp: NowMs()}}
 			_ = a.event(AgentEvent{Kind: "messageStart", Message: &fallback})
 			_ = a.event(AgentEvent{Kind: "messageEnd", Message: &fallback})
-			_ = a.event(AgentEvent{Kind: "agentEnd", Messages: []AgentMessage{fallback}})
+			_ = a.event(AgentEvent{Kind: "agentEnd", Messages: []AgentMessage{fallback}, Aborted: aborted})
 		}
 	}()
 	return run, nil
