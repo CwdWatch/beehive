@@ -30,6 +30,7 @@ type AnthropicCredentials struct {
 type OAuthPrompt struct {
 	Message     string
 	Placeholder *string
+	AllowEmpty  bool
 }
 type OAuthLoginUi interface {
 	OnAuth(url string, instructions *string)
