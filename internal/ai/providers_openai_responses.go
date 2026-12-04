@@ -9,14 +9,20 @@ const APIOpenAIResponses = "openai-responses"
 
 type CacheRetentionMode = CacheRetention
 
+const (
+	openaiResponsesRetentionNone  CacheRetentionMode = "none"
+	openaiResponsesRetentionShort CacheRetentionMode = "short"
+	openaiResponsesRetentionLong  CacheRetentionMode = "long"
+)
+
 func ResolveResponsesCacheRetention(retention *CacheRetentionMode) CacheRetentionMode {
 	if retention != nil {
 		return *retention
 	}
 	if os.Getenv("BEEHIVE_CACHE_RETENTION") == "long" {
-		return CacheRetentionLong
+		return openaiResponsesRetentionLong
 	}
-	return CacheRetentionShort
+	return openaiResponsesRetentionShort
 }
 
 type OpenAIResponsesCompatibility struct{ SendSessionIDHeader, SupportsLongCacheRetention bool }
@@ -32,7 +38,7 @@ func GetOpenAIResponsesCompatibility(sendSessionIDHeader, supportsLongCacheReten
 	return result
 }
 func GetPromptCacheRetention(compat OpenAIResponsesCompatibility, retention CacheRetentionMode) *string {
-	if retention == CacheRetentionLong && compat.SupportsLongCacheRetention {
+	if retention == openaiResponsesRetentionLong && compat.SupportsLongCacheRetention {
 		s := "24h"
 		return &s
 	}
@@ -56,7 +62,7 @@ func BuildOpenAIResponsesHeaders(provider, apiKey string, modelHeaders, optionHe
 	return h
 }
 func AddOpenAIResponsesCacheParams(params map[string]any, provider, modelID string, retention CacheRetentionMode, compat OpenAIResponsesCompatibility, sessionID *string) {
-	if retention != CacheRetentionNone && sessionID != nil {
+	if retention != openaiResponsesRetentionNone && sessionID != nil {
 		params["prompt_cache_key"] = *sessionID
 	}
 	if provider == "openai" && SupportsMessageCacheBreakpoints(modelID) {
