@@ -26,14 +26,27 @@ type ExecBuffers struct {
 	doneFields                json.RawMessage
 	settled                   bool
 	endedTurn                 bool
+	timedOutAfterMS           *uint64
+}
+type executionOutcome struct {
+	result InternalExecuteResult
+	err    error
 }
 type activeExecution struct {
+	buffersMu         sync.Mutex
+	requestID         string
+	buffers           *ExecBuffers
+	maxChars          int
+	opts              ExecuteOptions
+	started           time.Time
+	done              chan struct{}
+	resultTx          chan executionOutcome
+	namespaceCode     bool
+	restoresNamespace bool
+}
+type lateHandler struct {
 	requestID string
-	buffers   *ExecBuffers
-	maxChars  int
-	opts      ExecuteOptions
-	started   time.Time
-	done      chan struct{}
+	callback  LateSentAgentMessageCallback
 }
 type Guarded struct {
 	lifecycle                        KernelLifecycle
@@ -46,6 +59,11 @@ type Guarded struct {
 	pendingBackgroundOutput          strings.Builder
 	pendingBackgroundOutputTruncated bool
 	pendingBackgroundOutputChars     int
+	completedExecutions              uint64
+	userExecutions                   uint64
+	captureFreshness                 any
+	freshnessEpoch                   uint64
+	lateHandlers                     []lateHandler
 }
 type Inner struct {
 	guardedMu               sync.Mutex
@@ -56,13 +74,15 @@ type Inner struct {
 	hostRequests            sync.WaitGroup
 	writeProtocolFrame      func(json.RawMessage) error
 	kernelExit              chan struct{}
+	idleMu                  sync.Mutex
+	idleNotify              chan struct{}
 	diagnosticsMu           sync.Mutex
 	diagnostics             strings.Builder
 }
 type ReplKernelManager struct{ inner *Inner }
 
 func NewInner(options KernelManagerOptions) *Inner {
-	return &Inner{guarded: Guarded{lifecycle: *NewKernelLifecycle(), backgroundBashHandles: map[string]int32{}, bashActivityWaiters: map[string]chan json.RawMessage{}, factoryActivityWaiters: map[string]chan json.RawMessage{}, mcpStatusWaiters: map[string]chan json.RawMessage{}, pendingDoneWaiters: map[string]chan struct{}{}}, options: options, handledHostRequestIDs: map[string]struct{}{}, kernelExit: make(chan struct{})}
+	return &Inner{guarded: Guarded{lifecycle: *NewKernelLifecycle(), backgroundBashHandles: map[string]int32{}, bashActivityWaiters: map[string]chan json.RawMessage{}, factoryActivityWaiters: map[string]chan json.RawMessage{}, mcpStatusWaiters: map[string]chan json.RawMessage{}, pendingDoneWaiters: map[string]chan struct{}{}}, options: options, handledHostRequestIDs: map[string]struct{}{}, kernelExit: make(chan struct{}), idleNotify: make(chan struct{})}
 }
 func (m *ReplKernelManager) hasBackgroundWork() bool {
 	if m == nil || m.inner == nil {
@@ -248,23 +268,7 @@ func (i *Inner) handleDone(id string, fields json.RawMessage) {
 		close(waiter)
 	}
 }
-func (i *Inner) finishActiveExecution(execution *activeExecution) {
-	execution.buffersMu.Lock()
-	execution.buffers.settled = true
-	execution.buffersMu.Unlock()
-	i.guardedMu.Lock()
-	if i.guarded.activeExecution == execution {
-		i.guarded.activeExecution = nil
-	}
-	i.guardedMu.Unlock()
-	if execution.done != nil {
-		select {
-		case <-execution.done:
-		default:
-			close(execution.done)
-		}
-	}
-}
+
 func (i *Inner) routeStream(id *string, stream StreamName, text string) {
 	i.guardedMu.Lock()
 	execution := i.guarded.activeExecution
@@ -349,25 +353,7 @@ func (i *Inner) activeMatching(id *string) *activeExecution {
 	}
 	return e
 }
-func (i *Inner) dispatchLateSentAgentMessage(id *string, data json.RawMessage) bool {
-	obj := decodeJSONMap(data)
-	raw, ok := obj[AgentMessageDisplayMIME]
-	if !ok {
-		return false
-	}
-	msg, ok := parseSentAgentMessage(raw)
-	if !ok {
-		return false
-	}
-	i.guardedMu.Lock()
-	execution := i.guarded.activeExecution
-	i.guardedMu.Unlock()
-	if execution != nil && execution.opts.OnLateSentAgentMessage != nil {
-		execution.opts.OnLateSentAgentMessage(*msg)
-		return true
-	}
-	return false
-}
+
 func (i *Inner) appendBackgroundOutput(text string) {
 	if text == "" {
 		return
