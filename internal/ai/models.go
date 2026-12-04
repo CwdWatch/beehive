@@ -20,13 +20,8 @@ func CalculateCostValues(model *Model, usage *Usage, overrides *CostOverrides) U
 	return UsageCost{Input: input, Output: output, CacheRead: read, CacheWrite: write, Total: input + output + read + write}
 }
 
-func ClampThinkingLevel(level types.ModelThinkingLevel) types.ModelThinkingLevel {
-	switch level {
-	case types.ThinkingLevelXhigh, types.ThinkingLevelMax:
-		return types.ThinkingLevelHigh
-	default:
-		return level
-	}
+func ClampThinkingLevel(model *types.Model, level types.ModelThinkingLevel) types.ModelThinkingLevel {
+	return types.ClampThinkingLevel(model, level)
 }
 func GetSupportedThinkingLevels(model *types.Model) []types.ModelThinkingLevel {
 	return types.GetSupportedThinkingLevels(model)
@@ -39,7 +34,9 @@ func ThinkingLevelFromStr(value string) *types.ModelThinkingLevel {
 func ThinkingLevelMapFromPairs(pairs []struct {
 	Level types.ModelThinkingLevel
 	Value *string
-}) map[types.ModelThinkingLevel]*string { return types.ThinkingLevelMapFromPairs(pairs) }
+}) map[types.ModelThinkingLevel]*string {
+	return types.ThinkingLevelMapFromPairs(pairs)
+}
 
 var ExtendedThinkingLevels = types.ExtendedThinkingLevels
 var SupportedThinkingLevels = types.SupportedThinkingLevels
