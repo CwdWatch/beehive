@@ -14,3 +14,18 @@ func TestCreatePayloadRLMDepth(t *testing.T) {
 		t.Fatal("overflow depth accepted")
 	}
 }
+
+func TestPrepareCreateRequestValidationAndRuntimeIdentity(t *testing.T) {
+	req, err := PrepareCreateRequest([]byte(`{"cwd":"/work","sessionDir":"/sessions","thinking":"high","rlmDepth":2,"runtimeMetadata":{"kind":"subagent","rlmChildId":"sub-x","parentSessionId":"parent","factory":{}}}`), "/agent")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if req.CWD != "/work" || req.SessionDir != "/sessions" || req.RLMChildID == nil || *req.RLMChildID != "sub-x" || req.ParentSessionID == nil || *req.ParentSessionID != "parent" || !req.FactoryChild || req.RLMDepth == nil || *req.RLMDepth != 2 {
+		t.Fatalf("unexpected request: %+v", req)
+	}
+	for _, payload := range []string{`{"thinking":"bogus"}`, `{"thinking":4}`, `{"noSession":true,"sessionPath":"/tmp/session"}`, `{"rlmDepth":-1}`} {
+		if _, err := PrepareCreateRequest([]byte(payload), "/agent"); err == nil {
+			t.Errorf("accepted invalid payload %s", payload)
+		}
+	}
+}
