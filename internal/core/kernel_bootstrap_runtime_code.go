@@ -1,7 +1,6 @@
 package core
 
 import (
-	"bytes"
 	"encoding/json"
 	"strings"
 )
@@ -123,4 +122,3 @@ if _BEEHIVE_SKILL_IMPORT_ERRORS:
     import json as _beehive_json
     print("` + PythonSkillImportErrorReportMarker + `"+_beehive_json.dumps(_BEEHIVE_SKILL_IMPORT_ERRORS))`
 }
-func string(b []byte) string { return string(bytes.TrimSpace(b)) }
