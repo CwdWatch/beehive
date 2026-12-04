@@ -13,12 +13,12 @@ import (
 const ExportAppName = "beehive"
 
 type SessionExportData struct {
-	Header        any     `json:"header"`
-	Entries       []any   `json:"entries"`
-	LeafID        *string `json:"leafId"`
-	SystemPrompt  *string `json:"systemPrompt,omitempty"`
-	Tools         []any   `json:"tools,omitempty"`
-	RenderedTools any     `json:"renderedTools,omitempty"`
+	Header        json.RawMessage   `json:"header"`
+	Entries       []json.RawMessage `json:"entries"`
+	LeafID        *string           `json:"leafId"`
+	SystemPrompt  *string           `json:"systemPrompt,omitempty"`
+	Tools         []json.RawMessage `json:"tools"`
+	RenderedTools any               `json:"renderedTools,omitempty"`
 }
 
 func DefaultHTMLOutputPath(sessionFile string) string {
@@ -78,20 +78,19 @@ func SessionDataFromFile(path string) (SessionExportData, error) {
 	if len(lines) == 0 {
 		return SessionExportData{}, fmt.Errorf("session file has no header")
 	}
-	var header any
-	if err := json.Unmarshal(lines[0], &header); err != nil {
-		return SessionExportData{}, err
-	}
-	entries := make([]any, 0, len(lines)-1)
+	header := append(json.RawMessage(nil), lines[0]...)
+	entries := make([]json.RawMessage, 0, len(lines)-1)
 	var leaf *string
 	for _, raw := range lines[1:] {
-		var entry map[string]any
+		var entry struct {
+			ID *string `json:"id"`
+		}
 		if err := json.Unmarshal(raw, &entry); err != nil {
 			return SessionExportData{}, err
 		}
-		entries = append(entries, entry)
-		if id, ok := entry["id"].(string); ok {
-			value := id
+		entries = append(entries, append(json.RawMessage(nil), raw...))
+		if entry.ID != nil {
+			value := *entry.ID
 			leaf = &value
 		}
 	}
@@ -136,10 +135,14 @@ type ExportToolInfo struct {
 }
 
 // ToolsSection converts registered tools into the export wire shape.
-func ToolsSection(tools []ExportToolInfo) []any {
-	out := make([]any, len(tools))
+func ToolsSection(tools []ExportToolInfo) []json.RawMessage {
+	out := make([]json.RawMessage, len(tools))
 	for i, tool := range tools {
-		out[i] = map[string]any{"name": tool.Name, "description": tool.Description, "parameters": tool.Parameters}
+		out[i], _ = json.Marshal(struct {
+			Name        string `json:"name"`
+			Description string `json:"description"`
+			Parameters  any    `json:"parameters"`
+		}{tool.Name, tool.Description, tool.Parameters})
 	}
 	return out
 }

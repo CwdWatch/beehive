@@ -1,6 +1,9 @@
 package core
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"github.com/csmoke66/beehive/internal/types"
+)
 
 var TemplateRenderedTools = [...]string{"bash", "edit"}
 
@@ -20,8 +23,8 @@ type ToolHtmlRenderer interface {
 func isTemplateTool(name string) bool { return name == "bash" || name == "edit" }
 
 // PreRenderCustomTools renders custom tool content, keyed by call id.
-func PreRenderCustomTools(entries []any, r ToolHtmlRenderer) map[string]json.RawMessage {
-	out := map[string]json.RawMessage{}
+func PreRenderCustomTools(entries []any, r ToolHtmlRenderer) *types.OrderedObject {
+	out := types.NewOrderedObject()
 	for _, v := range entries {
 		entry, ok := v.(map[string]any)
 		if !ok {
@@ -46,7 +49,7 @@ func PreRenderCustomTools(entries []any, r ToolHtmlRenderer) map[string]json.Raw
 				}
 				if rendered := r.RenderCall(id, name, x["arguments"]); rendered != nil {
 					raw, _ := json.Marshal(RenderedToolHtml{CallHTML: rendered})
-					out[id] = raw
+					out.Set(id, raw)
 				}
 			}
 		}
@@ -56,7 +59,7 @@ func PreRenderCustomTools(entries []any, r ToolHtmlRenderer) map[string]json.Raw
 				continue
 			}
 			name, _ := msg["toolName"].(string)
-			old, exists := out[id]
+			old, exists := out.Values[id]
 			if !exists && isTemplateTool(name) {
 				continue
 			}
@@ -74,11 +77,11 @@ func PreRenderCustomTools(entries []any, r ToolHtmlRenderer) map[string]json.Raw
 			merged.ResultHTMLCollapsed = rr.Collapsed
 			merged.ResultHTMLExpanded = rr.Expanded
 			raw, _ := json.Marshal(merged)
-			out[id] = raw
+			out.Set(id, raw)
 		}
 	}
-	if len(out) == 0 {
+	if len(out.Keys) == 0 {
 		return nil
 	}
-	return out
+	return &out
 }
