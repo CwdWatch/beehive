@@ -38,12 +38,13 @@ func (s *Supervisor) AdoptPersistedWorkers(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	const maxConcurrent = 4
+	const maxConcurrent = adoptionConcurrency
 	semaphore := make(chan struct{}, maxConcurrent)
 	var wg sync.WaitGroup
 	var counts [5]atomic.Uint64
-	for _, entry := range descriptors {
-		entry := entry
+	for _, descriptor := range descriptors {
+		descriptor := descriptor
+		path := filepath.Join(s.descriptorDir, descriptor.WorkerID+".json")
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -54,7 +55,7 @@ func (s *Supervisor) AdoptPersistedWorkers(ctx context.Context) error {
 				return
 			}
 			defer func() { <-semaphore }()
-			outcome := s.adoptPersistedWorker(ctx, entry.Path, entry.Descriptor)
+			outcome := s.adoptPersistedWorker(ctx, path, descriptor)
 			counts[outcome].Add(1)
 		}()
 	}
