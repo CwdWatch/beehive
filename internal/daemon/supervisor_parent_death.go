@@ -3,6 +3,8 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"os"
 	"time"
 )
 
@@ -142,4 +144,119 @@ func closeDeadChild(ctx context.Context, child DeadParentChild) bool {
 		child.LogParentDeath("parent-death stop of RLM child worker " + child.WorkerID() + " failed: " + err.Error() + "; the routed kill owns the rest")
 	}
 	return true
+}
+
+// closeChildrenOfDeadParent snapshots direct children from the resident registry before
+// any retry can observe a relaunched parent sharing the same active-session address.
+func (s *Supervisor) closeChildrenOfDeadParent(ctx context.Context, parent *ResidentWorker) {
+	parentID := parent.Descriptor.RootActiveSessionID
+	children := make([]*ResidentWorker, 0)
+	for _, resident := range s.registry.List() {
+		if resident.WorkerID == parent.WorkerID {
+			continue
+		}
+		command, err := readResidentCreateCommand(resident.DescriptorPath)
+		if err != nil {
+			continue
+		}
+		if ChildNamesParent(command, parentID) {
+			children = append(children, resident)
+		}
+	}
+	if len(children) == 0 {
+		return
+	}
+	s.logLine(fmt.Sprintf("session worker %s died with %d resident RLM child(ren); closing them with the parent", parent.WorkerID, len(children)))
+	pending := make([]*ResidentWorker, 0, len(children))
+	closed := 0
+	for _, child := range children {
+		if s.closeDeadChild(ctx, child) {
+			closed++
+		} else {
+			pending = append(pending, child)
+		}
+	}
+	s.noteChildrenClosed(closed)
+	if len(pending) > 0 {
+		go s.retryCloseChildren(ctx, pending)
+	}
+}
+
+func readResidentCreateCommand(path string) (json.RawMessage, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read resident descriptor: %w", err)
+	}
+	var descriptor map[string]json.RawMessage
+	if err := json.Unmarshal(data, &descriptor); err != nil {
+		return nil, fmt.Errorf("decode resident descriptor: %w", err)
+	}
+	command := descriptor["createCommand"]
+	if len(command) == 0 {
+		return nil, nil
+	}
+	return command, nil
+}
+
+func (s *Supervisor) retryCloseChildren(ctx context.Context, children []*ResidentWorker) {
+	pending := children
+	for attempt := uint32(0); attempt < ChildCloseRetryAttempts; attempt++ {
+		timer := time.NewTimer(time.Duration(ChildCloseRetryDelayMS) * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+		if s.shuttingDown.Load() {
+			return
+		}
+		next := make([]*ResidentWorker, 0, len(pending))
+		closed := 0
+		for _, child := range pending {
+			if s.closeDeadChild(ctx, child) {
+				closed++
+			} else {
+				next = append(next, child)
+			}
+		}
+		s.noteChildrenClosed(closed)
+		pending = next
+		if len(pending) == 0 {
+			return
+		}
+	}
+	for _, child := range pending {
+		s.logLine(fmt.Sprintf("RLM child worker %s outlived its dead parent and could not be closed", child.WorkerID))
+	}
+}
+
+func (s *Supervisor) closeDeadChild(ctx context.Context, child *ResidentWorker) bool {
+	response, err := s.routeCommandTyped(ctx, child, "kill", json.RawMessage(`{"rlmCloseReason":"shutdown"}`), time.Duration(RouteTimeout())*time.Millisecond, SupervisorInternal)
+	if err != nil {
+		s.logLine(fmt.Sprintf("parent-death close of RLM child worker %s failed: %v", child.WorkerID, err))
+		return false
+	}
+	if !response.Success {
+		message := "worker refused the close"
+		if response.Error != nil {
+			message = *response.Error
+		}
+		s.logLine(fmt.Sprintf("parent-death close of RLM child worker %s failed: %s", child.WorkerID, message))
+		return false
+	}
+	child.Transition(RequestStop)
+	if err := s.stopWorker(ctx, child); err != nil {
+		s.logLine(fmt.Sprintf("parent-death stop of RLM child worker %s failed: %v; the routed kill owns the rest", child.WorkerID, err))
+	}
+	return true
+}
+
+// stopWorker applies the normal supervisor-owned durable retirement after a child's routed kill.
+func (s *Supervisor) stopWorker(ctx context.Context, resident *ResidentWorker) error {
+	operations, ok := any(s).(WorkerStopOperations)
+	if !ok {
+		return fmt.Errorf("worker stop operations are not installed")
+	}
+	return StopWorker(ctx, operations, resident)
 }

@@ -2,6 +2,9 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -121,5 +124,59 @@ func TestRootIdentityRetryBackoffCapsAtFiveSeconds(t *testing.T) {
 	RetryIdentityReconciliationUntil(ctx, func() bool { called = true; return false }, func() bool { called = true; return true }, func() bool { called = true; return true }, func() bool { called = true; return false })
 	if called {
 		t.Fatal("cancelled retry evaluated supervisor state")
+	}
+}
+
+func TestSupervisorIdentityStatePersistsOrderedDescriptorAndSideRecord(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "worker.json")
+	original := `{"version":2,"workerId":"w","unknown":{"keep":true},"updatedAt":"1","rootSessionId":"old","sessionFile":"old.jsonl","createCommand":{"noSession":true,"cwd":"/work"}}`
+	if err := os.WriteFile(path, []byte(original), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	supervisor := &Supervisor{sessionBindings: newSessionBindingTable()}
+	resident := NewResidentWorker("w", WorkerDescriptor{SessionFile: "old.jsonl"}, path)
+	state := &supervisorResidentIdentityState{supervisor: supervisor, resident: resident}
+	state.SetRootIdentity("new", "new.jsonl")
+	if err := state.PersistRootIdentity(); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var saved map[string]json.RawMessage
+	if err = json.Unmarshal(data, &saved); err != nil {
+		t.Fatal(err)
+	}
+	var id, file string
+	_ = json.Unmarshal(saved["rootSessionId"], &id)
+	_ = json.Unmarshal(saved["sessionFile"], &file)
+	if id != "new" || file != "new.jsonl" || resident.Descriptor.SessionFile != "new.jsonl" {
+		t.Fatalf("identity not followed: %s", data)
+	}
+	var command map[string]json.RawMessage
+	_ = json.Unmarshal(saved["createCommand"], &command)
+	var sessionPath string
+	_ = json.Unmarshal(command["sessionPath"], &sessionPath)
+	if sessionPath != "new.jsonl" || string(command["noSession"]) != "null" || string(saved["unknown"]) != `{"keep":true}` {
+		t.Fatalf("replay/unknown fields: %s", data)
+	}
+	state.RecordIdentityBinding("new", "new.jsonl")
+	binding := supervisor.sessionBindings.bindingFor("w")
+	if binding == nil || binding.SessionID == nil || *binding.SessionID != "new" {
+		t.Fatalf("binding not recorded: %#v", binding)
+	}
+	if err := state.WriteIdentityPending("next", "next.jsonl", "2"); err != nil {
+		t.Fatal(err)
+	}
+	pending := state.ReadIdentityPending()
+	if pending == nil || pending.SessionID != "next" || pending.SessionFile != "next.jsonl" || pending.MovedAt != "2" {
+		t.Fatalf("pending record: %#v", pending)
+	}
+	if err := state.ClearIdentityPending(); err != nil {
+		t.Fatal(err)
+	}
+	if state.ReadIdentityPending() != nil {
+		t.Fatal("pending record remained after clear")
 	}
 }

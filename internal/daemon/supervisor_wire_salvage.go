@@ -1,6 +1,9 @@
 package daemon
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"errors"
+)
 
 // SalvageID extracts a string request id from a valid JSON command line.
 func SalvageID(line string) *string {
@@ -73,4 +76,20 @@ func StreamedAttachLines(response StreamedAttachResponse, activeSessionID string
 		lines = append(lines, append([]byte(nil), event...))
 	}
 	return lines, false
+}
+
+// supervisorAttachStreamAdapter provides the real attach-snapshot encoding path.
+type supervisorAttachStreamAdapter interface {
+	StreamAttachSnapshot(json.RawMessage, string, SnapshotPurpose) (json.RawMessage, []json.RawMessage, error)
+}
+
+// streamedAttachLines is the supervisor operation used by command response routing.
+func (s *Supervisor) streamedAttachLines(response StreamedAttachResponse, activeSessionID string, purpose SnapshotPurpose) ([][]byte, bool) {
+	adapter, ok := any(s).(supervisorAttachStreamAdapter)
+	if !ok {
+		return StreamedAttachLines(response, activeSessionID, purpose, func(json.RawMessage, string, SnapshotPurpose) (json.RawMessage, []json.RawMessage, error) {
+			return nil, nil, errors.New("attach stream adapter is not installed")
+		})
+	}
+	return StreamedAttachLines(response, activeSessionID, purpose, adapter.StreamAttachSnapshot)
 }

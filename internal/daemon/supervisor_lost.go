@@ -139,13 +139,22 @@ func MonitorSupervisor(ctx context.Context, worker SupervisorOrphanWorker, reach
 		if time.Since(absent) < exitWindow || worker.HasOngoingSessionWork() || worker.UserBashRunning() {
 			continue
 		}
-		elapsed := uint64(time.Since(absent).Seconds())
-		worker.LogOrphanExit("supervisor " + worker.SupervisorSocketPath() + " unreachable for " + strconv.FormatUint(elapsed, 10) + "s; exiting orphaned worker")
-		_ = worker.DisposeKernel(ctx)
-		_ = worker.RecordShutdownRecovery()
-		worker.WriteRecoverySidecars()
-		_ = worker.CloseListenerThenCleanupSocket(ctx)
-		worker.ExitProcess(0)
+		exitOrphanedWorker(ctx, worker, absent)
 		return
 	}
+}
+
+// startSupervisorMonitor follows the worker lifetime with its orphan-exit monitor.
+func startSupervisorMonitor(worker SupervisorOrphanWorker) { StartSupervisorMonitor(worker) }
+
+// exitOrphanedWorker follows the same cleanup order as routed worker shutdown. The lease
+// remains held until process exit so recovery writers cannot race dead-owner reclamation.
+func exitOrphanedWorker(ctx context.Context, worker SupervisorOrphanWorker, absentSince time.Time) {
+	elapsed := uint64(time.Since(absentSince).Seconds())
+	worker.LogOrphanExit("supervisor " + worker.SupervisorSocketPath() + " unreachable for " + strconv.FormatUint(elapsed, 10) + "s; exiting orphaned worker")
+	_ = worker.DisposeKernel(ctx)
+	_ = worker.RecordShutdownRecovery()
+	worker.WriteRecoverySidecars()
+	_ = worker.CloseListenerThenCleanupSocket(ctx)
+	worker.ExitProcess(0)
 }

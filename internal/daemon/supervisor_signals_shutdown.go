@@ -73,3 +73,98 @@ func (g *ShutdownGates) BeginSignalDrain(controller ShutdownController) bool {
 	go g.EnsureShutdownStarted(context.Background(), controller)
 	return true
 }
+
+// supervisorShutdownAdapter exposes resident stop operations to the Supervisor state machine.
+type supervisorShutdownAdapter interface{ ShutdownController() ShutdownController }
+
+func (s *Supervisor) shutdownAdapter() (ShutdownController, bool) {
+	adapter, ok := any(s).(supervisorShutdownAdapter)
+	if !ok {
+		s.logLine("shutdown operations are unavailable: worker stop adapter is not installed")
+		return nil, false
+	}
+	return adapter.ShutdownController(), true
+}
+
+// ensureShutdownStarted is the one-owner terminal stop entry. It does not inherit an
+// initiating connection's cancellation context.
+func (s *Supervisor) ensureShutdownStarted() {
+	if s.shutdownStarted.Swap(true) {
+		return
+	}
+	s.beginShutdown()
+}
+
+func (s *Supervisor) beginShutdown() {
+	s.shuttingDown.Store(true)
+	controller, ok := s.shutdownAdapter()
+	if !ok {
+		return
+	}
+	for _, resident := range controller.ShutdownResidents() {
+		resident.RetireStopped()
+		if err := resident.PersistStopTombstone(context.Background()); err != nil {
+			controller.LogShutdown("session worker stop tombstone could not persist; leaving worker untouched for next boot: " + err.Error())
+			continue
+		}
+		_ = resident.RouteShutdown(context.Background())
+		resident.RetireAfterStop(context.Background(), true)
+	}
+	controller.ClearShutdownRegistry()
+	s.acceptExit.Store(true)
+	controller.PublishAcceptExit()
+	controller.NotifyShutdownDone()
+}
+
+// beginSignalDrain enters graceful shutdown on the first signal; later signals force-exit.
+func (s *Supervisor) beginSignalDrain() bool {
+	if s.acceptExit.Load() || s.shuttingDown.Swap(true) {
+		return false
+	}
+	controller, ok := s.shutdownAdapter()
+	if !ok {
+		return false
+	}
+	controller.LogShutdown("received shutdown signal; entering graceful drain: new client commands refused, running turns settle through routed shutdown")
+	controller.BroadcastShutdown(DaemonClosingShutdownEvent())
+	go s.ensureShutdownStarted()
+	return true
+}
+
+// ShutdownController exposes concrete supervisor residents and broadcast/exit controls.
+func (s *Supervisor) ShutdownController() ShutdownController { return s }
+func (s *Supervisor) ShutdownResidents() []ShutdownResident {
+	residents := s.registry.List()
+	out := make([]ShutdownResident, 0, len(residents))
+	for _, resident := range residents {
+		out = append(out, supervisorShutdownResident{s, resident})
+	}
+	return out
+}
+func (s *Supervisor) LogShutdown(message string)              { s.logLine(message) }
+func (s *Supervisor) BroadcastShutdown(frame json.RawMessage) { s.events.Send(BroadcastClients, frame) }
+func (s *Supervisor) ClearShutdownRegistry()                  { s.registry.Clear() }
+func (s *Supervisor) PublishAcceptExit()                      { s.acceptExit.Store(true) }
+func (s *Supervisor) NotifyShutdownDone() {
+	select {
+	case s.shutdownNotify <- struct{}{}:
+	default:
+	}
+}
+
+type supervisorShutdownResident struct {
+	supervisor *Supervisor
+	resident   *ResidentWorker
+}
+
+func (row supervisorShutdownResident) RetireStopped() { row.resident.Transition(RetireStopped) }
+func (row supervisorShutdownResident) PersistStopTombstone(ctx context.Context) error {
+	return row.supervisor.persistStopTombstoneStop(ctx, row.resident)
+}
+func (row supervisorShutdownResident) RouteShutdown(ctx context.Context) error {
+	_, err := row.supervisor.routeCommandTyped(ctx, row.resident, "shutdown", json.RawMessage(`{"daemonShutdown":true}`), time.Duration(RouteTimeoutMS)*time.Millisecond, SupervisorInternal)
+	return err
+}
+func (row supervisorShutdownResident) RetireAfterStop(ctx context.Context, resumable bool) {
+	row.supervisor.retireWorkerAfterStop(ctx, row.resident, resumable)
+}

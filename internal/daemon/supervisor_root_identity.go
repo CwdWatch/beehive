@@ -2,7 +2,14 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
 	"time"
+
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 const (
@@ -173,4 +180,203 @@ func FollowRootIdentity(state RootIdentityState, sessionID, sessionFile, movedAt
 	state.RecordIdentityBinding(sessionID, sessionFile)
 	state.LogIdentity("session identity moved: worker now serves its current session")
 	return true
+}
+
+// supervisorResidentIdentityState applies identity changes to the resident's durable record.
+// The caller owns resident.mu while this adapter is used.
+type supervisorResidentIdentityState struct {
+	supervisor             *Supervisor
+	resident               *ResidentWorker
+	sessionID, sessionFile string
+}
+
+func (state *supervisorResidentIdentityState) IdentityDescriptor() (string, string, string) {
+	record, err := readOrderedDescriptor(state.resident.DescriptorPath)
+	if err != nil {
+		return "", state.resident.Descriptor.SessionFile, ""
+	}
+	return orderedString(record, "rootSessionId"), orderedString(record, "sessionFile"), orderedString(record, "updatedAt")
+}
+func (state *supervisorResidentIdentityState) SetRootIdentity(sessionID, sessionFile string) {
+	state.sessionID, state.sessionFile = sessionID, sessionFile
+}
+func (state *supervisorResidentIdentityState) PersistRootIdentity() error {
+	record, err := readOrderedDescriptor(state.resident.DescriptorPath)
+	if err != nil {
+		return err
+	}
+	record.Set("rootSessionId", mustJSONString(state.sessionID))
+	record.Set("sessionFile", mustJSONString(state.sessionFile))
+	record.Set("updatedAt", mustJSONString(NowISO()))
+	command := types.NewOrderedObject()
+	if raw := record.Values["createCommand"]; len(raw) > 0 {
+		if err := json.Unmarshal(raw, &command); err != nil {
+			return fmt.Errorf("decode worker create command: %w", err)
+		}
+	}
+	command.Set("sessionPath", mustJSONString(state.sessionFile))
+	command.Set("noSession", json.RawMessage("null"))
+	commandRaw, err := json.Marshal(command)
+	if err != nil {
+		return err
+	}
+	record.Set("createCommand", commandRaw)
+	encoded, err := json.Marshal(record)
+	if err != nil {
+		return err
+	}
+	if err := writeDescriptorAtomic(state.resident.DescriptorPath, encoded); err != nil {
+		return err
+	}
+	state.resident.Descriptor.SessionFile = state.sessionFile
+	return nil
+}
+func (state *supervisorResidentIdentityState) ReadIdentityPending() *PendingIdentity {
+	return readIdentityPendingFile(state.resident.DescriptorPath)
+}
+func (state *supervisorResidentIdentityState) ClearIdentityPending() error {
+	return clearIdentityPendingFile(state.resident.DescriptorPath)
+}
+func (state *supervisorResidentIdentityState) WriteIdentityPending(id, file, movedAt string) error {
+	return writeIdentityPendingFile(state.resident.DescriptorPath, id, file, movedAt)
+}
+func (state *supervisorResidentIdentityState) MarkIdentityPersistPending(value bool) {
+	state.resident.identityPersistPending = value
+}
+func (state *supervisorResidentIdentityState) RecordIdentityBinding(id, file string) {
+	active := state.resident.WorkerID
+	state.supervisor.sessionBindings.record(active, &id, &file)
+}
+func (state *supervisorResidentIdentityState) IdentityPersistPending() bool {
+	return state.resident.identityPersistPending
+}
+func (state *supervisorResidentIdentityState) NoteIdentityPersistFailed() {
+	state.supervisor.noteDaemonEvent("root_identity_persist_failed", "")
+}
+func (state *supervisorResidentIdentityState) LogIdentity(message string) {
+	state.supervisor.logLine(message)
+}
+
+func readOrderedDescriptor(path string) (types.OrderedObject, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return types.OrderedObject{}, fmt.Errorf("read worker descriptor: %w", err)
+	}
+	var record types.OrderedObject
+	if err := json.Unmarshal(data, &record); err != nil {
+		return types.OrderedObject{}, fmt.Errorf("decode worker descriptor: %w", err)
+	}
+	return record, nil
+}
+func orderedString(record types.OrderedObject, key string) string {
+	var value string
+	_ = json.Unmarshal(record.Values[key], &value)
+	return value
+}
+func mustJSONString(value string) json.RawMessage { encoded, _ := json.Marshal(value); return encoded }
+func writeDescriptorAtomic(path string, data []byte) error {
+	directory := filepath.Dir(path)
+	file, err := os.CreateTemp(directory, ".worker-descriptor-*")
+	if err != nil {
+		return err
+	}
+	temp := file.Name()
+	defer os.Remove(temp)
+	if err = file.Chmod(0o600); err == nil {
+		_, err = file.Write(data)
+	}
+	if err == nil {
+		err = file.Sync()
+	}
+	closeErr := file.Close()
+	if err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return err
+	}
+	if err = os.Rename(temp, path); err != nil {
+		return err
+	}
+	dir, err := os.Open(directory)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	return dir.Sync()
+}
+func identityPendingFile(path string) string {
+	return strings.TrimSuffix(path, filepath.Ext(path)) + ".identity-pending"
+}
+func readIdentityPendingFile(path string) *PendingIdentity {
+	data, err := os.ReadFile(identityPendingFile(path))
+	if err != nil {
+		return nil
+	}
+	var record struct {
+		SessionID   string `json:"sessionId"`
+		SessionFile string `json:"sessionFile"`
+		MovedAt     string `json:"movedAt"`
+	}
+	if json.Unmarshal(data, &record) != nil {
+		return nil
+	}
+	return &PendingIdentity{SessionID: record.SessionID, SessionFile: record.SessionFile, MovedAt: record.MovedAt}
+}
+func writeIdentityPendingFile(path, sessionID, sessionFile, movedAt string) error {
+	if movedAt == "" {
+		movedAt = NowISO()
+	}
+	data, err := json.Marshal(struct {
+		SessionID   string `json:"sessionId"`
+		SessionFile string `json:"sessionFile"`
+		MovedAt     string `json:"movedAt"`
+	}{sessionID, sessionFile, movedAt})
+	if err != nil {
+		return err
+	}
+	return writeDescriptorAtomic(identityPendingFile(path), data)
+}
+func clearIdentityPendingFile(path string) error {
+	err := os.Remove(identityPendingFile(path))
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("remove identity-pending record: %w", err)
+	}
+	return nil
+}
+
+type rootRosterSummaryProvider interface {
+	RootRosterSummary(activeSessionID string) (map[string]any, bool)
+}
+
+// applyIdentityPending repairs the durable identity before adoption can route or relaunch.
+func (s *Supervisor) applyIdentityPending(_ context.Context, resident *ResidentWorker) {
+	resident.mu.Lock()
+	defer resident.mu.Unlock()
+	ApplyIdentityPending(&supervisorResidentIdentityState{supervisor: s, resident: resident})
+}
+
+// spawnIdentityReconciliationRetry keeps a quarantined resident fenced until its own live
+// roster word arrives or the worker leaves the registry.
+func (s *Supervisor) spawnIdentityReconciliationRetry(resident *ResidentWorker) {
+	StartIdentityReconciliationRetry(context.Background(),
+		func() bool { return s.shuttingDown.Load() }, resident.IsIdentityQuarantined,
+		func() bool { return s.registry.Get(resident.WorkerID) != nil },
+		func() bool { return s.RefreshRosterEntry(context.Background(), resident) },
+	)
+}
+
+// syncRootIdentityFromRoster follows only this worker's root row; child rows and missing
+// rows cannot lift its identity quarantine. Caller holds resident.mu.
+func (s *Supervisor) syncRootIdentityFromRoster(resident *ResidentWorker) bool {
+	roster, ok := any(s).(rootRosterSummaryProvider)
+	if !ok {
+		s.logLine("root identity roster lookup is unavailable")
+		return false
+	}
+	summary, found := roster.RootRosterSummary(resident.WorkerID)
+	return FollowRootRosterSummary(&supervisorResidentIdentityState{supervisor: s, resident: resident}, found, summary, NowISO())
 }
