@@ -644,7 +644,7 @@ func CompileRoleFilter(patterns []string) (func(string) bool, error) {
 				return true
 			}
 		}
-		return len(patterns) == 0
+		return false
 	}, nil
 }
 
