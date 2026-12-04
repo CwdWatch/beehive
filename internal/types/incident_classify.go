@@ -50,7 +50,31 @@ func firstLine(s string) string {
 	}
 	return s
 }
-func errorMessage(s string) string { return strings.TrimSpace(s) }
+func errorMessage(s string) string {
+	s = strings.TrimSpace(s)
+	if strings.HasPrefix(s, "Error: ") {
+		s = strings.TrimPrefix(s, "Error: ")
+	}
+	return s
+}
+func quotedTokens(s string) []string {
+	out := []string{}
+	for i := 0; i < len(s); i++ {
+		if s[i] != '"' {
+			continue
+		}
+		rest := s[i+1:]
+		j := strings.IndexByte(rest, '"')
+		if j < 0 {
+			continue
+		}
+		name := rest[:j]
+		if name != "" && !strings.Contains(name, "\n") {
+			out = append(out, name)
+		}
+	}
+	return out
+}
 func truncateText(s string, n int) string {
 	r := []rune(s)
 	if len(r) <= n {
@@ -139,6 +163,9 @@ func ClassifyIncidentEntry(e IncidentLogEntry, pids WorkerPidMap) *IncidentEvent
 				severity = IncidentSeverityWarn
 				summary = fmt.Sprintf("command %s failed: unknown active session %s", x[1], u[1])
 				tokens = append(tokens, u[1])
+			} else {
+				tokens = append(tokens, quotedTokens(msg)...)
+				summary = fmt.Sprintf("command %s failed: %s", x[1], truncateText(errorMessage(msg), 100))
 			}
 			sub := daemonSubject(e)
 			if name == "daemonCommand" {
