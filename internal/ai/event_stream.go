@@ -15,7 +15,7 @@ func (e AssistantMessageEventExt) IsTerminal() bool {
 	return e.Event.Type == "done" || e.Event.Type == "error"
 }
 func (e AssistantMessageEventExt) TerminalMessage() *types.AssistantMessage {
-	if !(AssistantMessageEventExt{Event: e}).IsTerminal() {
+	if !e.IsTerminal() {
 		return nil
 	}
 	k := "message"
