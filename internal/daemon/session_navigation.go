@@ -25,7 +25,7 @@ type sessionNavigation struct {
 }
 
 // prepareNewSession creates a fresh durable transcript in the configured session directory.
-func (n sessionNavigation) prepareNewSession(parentSession *string) (*preparedReplacement, error) {
+func (n *sessionNavigation) prepareNewSession(parentSession *string) (*preparedReplacement, error) {
 	if n.SessionDir == "" {
 		return nil, fmt.Errorf("session directory is empty")
 	}
@@ -58,12 +58,12 @@ func (n sessionNavigation) prepareNewSession(parentSession *string) (*preparedRe
 }
 
 // prepareSwitchSession opens an existing file and validates the effective cwd.
-func (n sessionNavigation) prepareSwitchSession(path string, cwdOverride *string) (*preparedReplacement, error) {
+func (n *sessionNavigation) prepareSwitchSession(path string, cwdOverride *string) (*preparedReplacement, error) {
 	return n.openReplacement(path, cwdOverride)
 }
 
 // prepareImportJSONL copies the requested transcript into SessionDir before opening it.
-func (n sessionNavigation) prepareImportJSONL(input string, cwdOverride *string) (*preparedReplacement, error) {
+func (n *sessionNavigation) prepareImportJSONL(input string, cwdOverride *string) (*preparedReplacement, error) {
 	info, err := os.Stat(input)
 	if err != nil || info.IsDir() {
 		return nil, fmt.Errorf("File not found: %s", input)
@@ -89,7 +89,7 @@ func (n sessionNavigation) prepareImportJSONL(input string, cwdOverride *string)
 	return n.openReplacement(target, cwdOverride)
 }
 
-func (n sessionNavigation) openReplacement(path string, cwdOverride *string) (*preparedReplacement, error) {
+func (n *sessionNavigation) openReplacement(path string, cwdOverride *string) (*preparedReplacement, error) {
 	f, err := OpenSessionFile(path)
 	if err != nil {
 		return nil, err
