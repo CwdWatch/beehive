@@ -417,7 +417,7 @@ func (s *Supervisor) HandleCreate(ctx context.Context, command DaemonCommand, cl
 	if fields.Lifecycle != nil && *fields.Lifecycle == "clientOwned" {
 		ownerClientID = clientID
 	}
-	resident, created, err := s.launchWorkerWithOwner(ctx, command, ownerClientID, RosterFamilySeedCreate)
+	resident, created, err := s.launchWorker(ctx, command, ownerClientID, RosterFamilySeedCreate)
 	if err != nil {
 		return nil, err
 	}
@@ -433,6 +433,20 @@ func (s *Supervisor) HandleCreate(ctx context.Context, command DaemonCommand, cl
 		}
 	}
 	s.writeRosterSummaryForResident(ctx, resident, summary)
+	var finalSummary map[string]json.RawMessage
+	if json.Unmarshal(summary, &finalSummary) == nil {
+		var root string
+		if raw := finalSummary["sessionFile"]; raw != nil {
+			_ = json.Unmarshal(raw, &root)
+		}
+		if root == "" {
+			_ = json.Unmarshal(created, &finalSummary)
+			_ = json.Unmarshal(finalSummary["sessionFile"], &root)
+		}
+		if root != "" {
+			s.SpawnRosterRegistrationSeed(ctx, root)
+		}
+	}
 	return summary, nil
 }
 
