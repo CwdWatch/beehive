@@ -521,6 +521,9 @@ func (a *Agent) runConfig(skipPoll bool) AgentLoopConfig {
 	return cfg
 }
 func (a *Agent) start(ctx context.Context, messages []AgentMessage, skipSteering bool, accepted chan<- struct{}) (*agentRun, error) {
+	return a.startMode(ctx, messages, skipSteering, accepted, false)
+}
+func (a *Agent) startMode(ctx context.Context, messages []AgentMessage, skipSteering bool, accepted chan<- struct{}, continuation bool) (*agentRun, error) {
 	a.admission.Lock()
 	a.mu.Lock()
 	if a.run != nil {
@@ -557,7 +560,12 @@ func (a *Agent) start(ctx context.Context, messages []AgentMessage, skipSteering
 		contextSnapshot := AgentContext{SystemPrompt: a.state.SystemPrompt, Messages: append([]AgentMessage(nil), a.state.Messages...), Tools: append([]AgentTool(nil), a.state.Tools...)}
 		a.mu.Unlock()
 		emit := func(e AgentEvent) error { return a.event(e) }
-		_, err := RunAgentLoop(ctx, messages, contextSnapshot, &cfg, emit, ptrSignal(controller.Signal()), a.options.StreamFn)
+		var err error
+		if continuation {
+			_, err = RunAgentLoopContinue(ctx, contextSnapshot, &cfg, emit, ptrSignal(controller.Signal()), a.options.StreamFn)
+		} else {
+			_, err = RunAgentLoop(ctx, messages, contextSnapshot, &cfg, emit, ptrSignal(controller.Signal()), a.options.StreamFn)
+		}
 		a.mu.Lock()
 		run.err = err
 		a.mu.Unlock()
@@ -654,7 +662,7 @@ func (a *Agent) ContinueRun(ctx context.Context) error {
 		}
 		return &AgentContinueError{AgentContinueNothingToContinue, "Cannot continue from message role: assistant"}
 	}
-	run, err := a.start(ctx, nil, false, nil)
+	run, err := a.startMode(ctx, nil, false, nil, true)
 	if err != nil {
 		return err
 	}
