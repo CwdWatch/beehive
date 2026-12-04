@@ -144,7 +144,7 @@ func ensureKernelVenv(options EnsureKernelPythonOptions, skills []BootstrapPytho
 			return nil
 		}
 		if KernelBaseReady(python, venv, identity) {
-			uv, e := EnsureUV(project)
+			uv, e := EnsureUV(&project)
 			if e != nil {
 				return e
 			}
