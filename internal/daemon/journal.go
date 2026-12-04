@@ -422,11 +422,26 @@ func (j *WorkerRecoveryJournal) RecordQueueCheckpoint(activeSessionID, sessionID
 	if item.FollowUp == nil {
 		item.FollowUp = []WorkerQueueItemRecord{}
 	}
-	recovery := WorkerRecoveryRecord{ActiveSessionID: activeSessionID, SessionID: sessionID, SessionFile: sessionFile, Busy: busy, Operation: operation, RecordedAt: item.RecordedAt}
-	if err := appendRecords(j.path, []any{item, recovery}); err != nil {
+	var verdict *WorkerRecoveryRecord
+	if previous, ok := j.latest[activeSessionID]; !ok || previous.Busy != busy || previous.Operation != operation || !sameString(previous.SessionFile, sessionFile) {
+		verdict = &WorkerRecoveryRecord{ActiveSessionID: activeSessionID, SessionID: sessionID, SessionFile: sessionFile, Busy: busy, Operation: operation, RecordedAt: time.Now().UTC().Format(time.RFC3339Nano)}
+	}
+	batch := []any{item}
+	if verdict != nil {
+		batch = append(batch, verdict)
+	}
+	if err := appendRecords(j.path, batch); err != nil {
 		return err
 	}
-	j.latest[activeSessionID] = recovery
 	j.queueSnapshots[activeSessionID] = item
-	return nil
+	if verdict == nil {
+		return nil
+	}
+	j.latest[activeSessionID] = *verdict
+	for _, entry := range j.latest {
+		if entry.Busy {
+			return nil
+		}
+	}
+	return j.compact()
 }
