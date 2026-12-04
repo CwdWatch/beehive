@@ -47,6 +47,7 @@ func (c *ClientConnectionState) ClearDetaching(sessions []string) {
 }
 
 type SupervisorPauseEntry struct {
+	PauseID                  string
 	OwnerConnectionID        string
 	WorkerID                 string
 	ActiveSessionID          string
@@ -54,32 +55,68 @@ type SupervisorPauseEntry struct {
 	LeaseKey                 string
 }
 
-// SupervisorPauseTable stores connection-scoped input pause leases.
+// SupervisorPauseTable stores leases by worker-issued pause id, preserving owner and requested selector.
 type SupervisorPauseTable struct {
-	mu      sync.Mutex
-	entries map[string]SupervisorPauseEntry
+	mu     sync.Mutex
+	leases map[string]SupervisorPauseEntry
 }
 
 func (t *SupervisorPauseTable) Acquire(entry SupervisorPauseEntry) (SupervisorPauseEntry, bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.entries == nil {
-		t.entries = make(map[string]SupervisorPauseEntry)
+	if t.leases == nil {
+		t.leases = make(map[string]SupervisorPauseEntry)
 	}
-	key := entry.OwnerConnectionID + "\x00" + entry.LeaseKey
-	if prior, ok := t.entries[key]; ok {
-		return prior, false
+	for _, prior := range t.leases {
+		if prior.OwnerConnectionID == entry.OwnerConnectionID && prior.WorkerID == entry.WorkerID && prior.ActiveSessionID == entry.ActiveSessionID && prior.LeaseKey == entry.LeaseKey {
+			return prior, false
+		}
 	}
-	t.entries[key] = entry
+	var nonce [16]byte
+	if _, err := rand.Read(nonce[:]); err != nil {
+		panic(err)
+	}
+	entry.PauseID = hex.EncodeToString(nonce[:])
+	t.leases[entry.PauseID] = entry
 	return entry, true
 }
-func (t *SupervisorPauseTable) Release(owner, leaseKey string) (SupervisorPauseEntry, bool) {
+func (t *SupervisorPauseTable) Record(pauseID string, entry SupervisorPauseEntry) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	key := owner + "\x00" + leaseKey
-	e, ok := t.entries[key]
+	if t.leases == nil {
+		t.leases = make(map[string]SupervisorPauseEntry)
+	}
+	entry.PauseID = pauseID
+	t.leases[pauseID] = entry
+}
+func (t *SupervisorPauseTable) Get(pauseID string) (SupervisorPauseEntry, bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	e, ok := t.leases[pauseID]
+	return e, ok
+}
+func (t *SupervisorPauseTable) Release(pauseID, owner, activeSessionID string) (SupervisorPauseEntry, PauseLeaseReleaseOutcome) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	e, ok := t.leases[pauseID]
+	if !ok {
+		return SupervisorPauseEntry{}, PauseLeaseUnknown
+	}
+	if e.OwnerConnectionID != owner {
+		return e, PauseLeaseOwnedByAnotherClient
+	}
+	if activeSessionID != e.ActiveSessionID && activeSessionID != e.RequestedActiveSessionID {
+		return e, PauseLeaseBelongsToAnotherSession
+	}
+	delete(t.leases, pauseID)
+	return e, PauseLeaseReleased
+}
+func (t *SupervisorPauseTable) Remove(pauseID string) (SupervisorPauseEntry, bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	e, ok := t.leases[pauseID]
 	if ok {
-		delete(t.entries, key)
+		delete(t.leases, pauseID)
 	}
 	return e, ok
 }
@@ -87,10 +124,10 @@ func (t *SupervisorPauseTable) RemoveConnection(owner string) []SupervisorPauseE
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	var out []SupervisorPauseEntry
-	for key, e := range t.entries {
+	for id, e := range t.leases {
 		if e.OwnerConnectionID == owner {
 			out = append(out, e)
-			delete(t.entries, key)
+			delete(t.leases, id)
 		}
 	}
 	return out
@@ -99,13 +136,31 @@ func (t *SupervisorPauseTable) RemoveSessions(owner string, sessions map[string]
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	var out []SupervisorPauseEntry
-	for key, e := range t.entries {
-		if e.OwnerConnectionID == owner {
-			if _, ok := sessions[e.ActiveSessionID]; ok {
-				out = append(out, e)
-				delete(t.entries, key)
-			}
+	for id, e := range t.leases {
+		_, a := sessions[e.ActiveSessionID]
+		_, r := sessions[e.RequestedActiveSessionID]
+		if e.OwnerConnectionID == owner && (len(sessions) == 0 || a || r) {
+			out = append(out, e)
+			delete(t.leases, id)
 		}
 	}
 	return out
 }
+func (t *SupervisorPauseTable) Snapshot() map[string]SupervisorPauseEntry {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	out := make(map[string]SupervisorPauseEntry, len(t.leases))
+	for id, e := range t.leases {
+		out[id] = e
+	}
+	return out
+}
+
+type PauseLeaseReleaseOutcome uint8
+
+const (
+	PauseLeaseReleased PauseLeaseReleaseOutcome = iota
+	PauseLeaseUnknown
+	PauseLeaseOwnedByAnotherClient
+	PauseLeaseBelongsToAnotherSession
+)
