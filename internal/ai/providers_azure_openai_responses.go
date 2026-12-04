@@ -184,7 +184,11 @@ func runAzureResponses(model Model, input Context, options StreamOptions, reason
 		return
 	}
 	messages := ConvertResponsesMessages(input, true)
-	params := BuildAzureResponsesParams(deployment, messages, azureParamsOptions(azure, effort))
+	paramsOptions := azureParamsOptions(azure, effort, model.Reasoning)
+	if len(input.Tools) > 0 {
+		paramsOptions["tools"] = ConvertResponsesTools(input.Tools)
+	}
+	params := BuildAzureResponsesParams(deployment, messages, paramsOptions)
 	body, err := json.Marshal(params)
 	if err != nil {
 		emitAzureFailure(writer, model, err.Error())
@@ -272,7 +276,7 @@ func runAzureResponses(model Model, input Context, options StreamOptions, reason
 	}
 	emitAzureDone(writer, message)
 }
-func azureParamsOptions(options AzureOpenAIResponsesOptions, effort *ModelThinkingLevel) map[string]any {
+func azureParamsOptions(options AzureOpenAIResponsesOptions, effort *ModelThinkingLevel, supportsThinking bool) map[string]any {
 	out := map[string]any{}
 	if options.Base.SessionID != nil {
 		out["session_id"] = *options.Base.SessionID
@@ -286,16 +290,30 @@ func azureParamsOptions(options AzureOpenAIResponsesOptions, effort *ModelThinki
 	if options.Base.Temperature != nil {
 		out["temperature"] = *options.Base.Temperature
 	}
-	if effort != nil {
-		e := string(*effort)
-		if mapped, ok := options.Base.Metadata["thinkingLevelMap"]; ok {
-			var m map[string]string
-			if json.Unmarshal(mapped, &m) == nil && m[e] != "" {
-				e = m[e]
+	if supportsThinking {
+		if effort != nil {
+			e := string(*effort)
+			if mapped, ok := options.Base.Metadata["thinkingLevelMap"]; ok {
+				var m map[string]*string
+				if json.Unmarshal(mapped, &m) == nil && m[e] != nil {
+					e = *m[e]
+				}
+			}
+			out["reasoning"] = map[string]any{"effort": e, "summary": "auto"}
+			out["include"] = []string{"reasoning.encrypted_content"}
+		} else {
+			offNull := false
+			if mapped, ok := options.Base.Metadata["thinkingLevelMap"]; ok {
+				var m map[string]*string
+				if json.Unmarshal(mapped, &m) == nil {
+					value, exists := m[string(ThinkingLevelOff)]
+					offNull = exists && value == nil
+				}
+			}
+			if !offNull {
+				out["reasoning"] = map[string]any{"effort": "none"}
 			}
 		}
-		out["reasoning"] = map[string]any{"effort": e, "summary": "auto"}
-		out["include"] = []string{"reasoning.encrypted_content"}
 	}
 	return out
 }
