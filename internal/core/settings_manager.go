@@ -3,6 +3,7 @@ package core
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 )
 
 const RecentModelsLimit = 20
@@ -94,4 +95,55 @@ func (m *SettingsManager) SetHarnessRefinements(v bool) error {
 }
 func (m *SettingsManager) String() string {
 	return fmt.Sprintf("SettingsManager(%d errors)", len(m.errors))
+}
+
+func (m *SettingsManager) GetDefaultProvider() *string { return m.merged.defaultProvider }
+func (m *SettingsManager) GetDefaultModel() *string    { return m.merged.defaultModel }
+func (m *SettingsManager) GetAuxiliaryModel() *string  { return m.merged.auxiliaryModel }
+func (m *SettingsManager) GetImageModel() *string {
+	if m.merged.imageModel == nil {
+		return nil
+	}
+	value := strings.TrimSpace(*m.merged.imageModel)
+	if value == "" {
+		return nil
+	}
+	return &value
+}
+func (m *SettingsManager) GetAllowedModels() []string {
+	return append([]string(nil), m.merged.allowedModels...)
+}
+func (m *SettingsManager) GetRecentModels() []string {
+	return append([]string(nil), m.global.recentModels...)
+}
+func (m *SettingsManager) RecordModelUse(provider, model string) {
+	name := provider + "/" + model
+	recent := []string{name}
+	for _, value := range m.global.recentModels {
+		if value != name && len(recent) < RecentModelsLimit {
+			recent = append(recent, value)
+		}
+	}
+	m.global.recentModels = recent
+	m.merged = DeepMerge(m.global, m.project)
+}
+func (m *SettingsManager) SetDefaultServiceTier(tier string) error {
+	m.global.defaultServiceTier = &tier
+	m.merged = DeepMerge(m.global, m.project)
+	return m.save("defaultServiceTier")
+}
+func (m *SettingsManager) GetSteeringMode() QueueModeSetting {
+	if m.merged.steeringMode != nil {
+		return *m.merged.steeringMode
+	}
+	return QueueModeAll
+}
+func (m *SettingsManager) GetFollowUpMode() QueueModeSetting {
+	if m.merged.followUpMode != nil {
+		return *m.merged.followUpMode
+	}
+	return QueueModeOneAtATime
+}
+func (m *SettingsManager) GetDefaultThinkingLevel() *ThinkingLevelSetting {
+	return m.merged.defaultThinkingLevel
 }
