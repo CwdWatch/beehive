@@ -446,3 +446,5 @@ func (d *GoalDriver) setState(session *SessionManager, next types.GoalState) err
 func (d *GoalDriver) recordFailedTurn(session *SessionManager, errorMessage, providerFailureKind *string) error {
 	return d.RecordFailedTurn(session, errorMessage, providerFailureKind)
 }
+
+func IsBranchSeedable(session *SessionManager) bool { return !session.HasNonBootstrapEntries() }
