@@ -28,3 +28,13 @@ func TestBedrockCredentialResolutionPrefersEnv(t *testing.T) {
 		t.Fatalf("%+v %v", got, err)
 	}
 }
+
+func TestBedrockSigV4MatchesReference(t *testing.T) {
+	p := SigV4Params{Method: "POST", Path: "/model/anthropic.claude-3-5-haiku-20241022-v1%3A0/converse-stream", Host: "bedrock-runtime.us-east-1.amazonaws.com", Region: "us-east-1", Service: "bedrock", Body: []byte(`{"messages":[]}`)}
+	c := AwsCredentials{AccessKeyID: "AKIDEXAMPLE", SecretAccessKey: "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY"}
+	date, auth, _ := SigV4HeadersAt(p, c, 1440938160)
+	want := "AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20150830/us-east-1/bedrock/aws4_request, SignedHeaders=content-type;host;x-amz-date, Signature=2b962e4a0a2957cde2764ba8f78dae35436939649a081a25a45c3bd64dfe16d2"
+	if date != "20150830T123600Z" || auth != want {
+		t.Fatalf("%s %s", date, auth)
+	}
+}

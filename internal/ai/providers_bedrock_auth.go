@@ -1,10 +1,15 @@
 package ai
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
+	"time"
 )
 
 // AwsCredentials are static AWS credentials from the standard environment or shared file.
@@ -101,4 +106,64 @@ func ResolveBedrockCredentials(profile string, lookup func(string) (string, bool
 		}
 	}
 	return nil, fmt.Errorf("AWS credentials for profile %q not found", profile)
+}
+
+type SigV4Params struct {
+	Method, Path, Host, Region, Service string
+	Body                                []byte
+	ExtraSignedHeaders                  [][2]string
+}
+
+func sha256Hex(data []byte) string { sum := sha256.Sum256(data); return hex.EncodeToString(sum[:]) }
+func hmacSHA256(key, data []byte) []byte {
+	m := hmac.New(sha256.New, key)
+	_, _ = m.Write(data)
+	return m.Sum(nil)
+}
+func uriEncodeSigV4Path(path string) string {
+	const hexDigits = "0123456789ABCDEF"
+	var b strings.Builder
+	for _, v := range []byte(path) {
+		if v >= 'a' && v <= 'z' || v >= 'A' && v <= 'Z' || v >= '0' && v <= '9' || strings.ContainsRune("-_.~/", rune(v)) {
+			b.WriteByte(v)
+		} else {
+			b.WriteByte('%')
+			b.WriteByte(hexDigits[v>>4])
+			b.WriteByte(hexDigits[v&15])
+		}
+	}
+	return b.String()
+}
+func SigV4HeadersAt(p SigV4Params, c AwsCredentials, unixSeconds int64) (string, string, *string) {
+	now := time.Unix(unixSeconds, 0).UTC()
+	amzDate := now.Format("20060102T150405Z")
+	date := now.Format("20060102")
+	headers := [][2]string{{"content-type", "application/json"}, {"host", p.Host}, {"x-amz-date", amzDate}}
+	for _, h := range p.ExtraSignedHeaders {
+		headers = append(headers, [2]string{strings.ToLower(h[0]), strings.Join(strings.Fields(h[1]), " ")})
+	}
+	if c.SessionToken != nil {
+		headers = append(headers, [2]string{"x-amz-security-token", *c.SessionToken})
+	}
+	sort.Slice(headers, func(i, j int) bool { return headers[i][0] < headers[j][0] })
+	names := make([]string, len(headers))
+	var canonical strings.Builder
+	for i, h := range headers {
+		names[i] = h[0]
+		canonical.WriteString(h[0])
+		canonical.WriteByte(':')
+		canonical.WriteString(h[1])
+		canonical.WriteByte('\n')
+	}
+	signed := strings.Join(names, ";")
+	canonicalRequest := p.Method + "\n" + uriEncodeSigV4Path(p.Path) + "\n\n" + canonical.String() + "\n" + signed + "\n" + sha256Hex(p.Body)
+	scope := date + "/" + p.Region + "/" + p.Service + "/aws4_request"
+	toSign := "AWS4-HMAC-SHA256\n" + amzDate + "\n" + scope + "\n" + sha256Hex([]byte(canonicalRequest))
+	dateKey := hmacSHA256([]byte("AWS4"+c.SecretAccessKey), []byte(date))
+	regionKey := hmacSHA256(dateKey, []byte(p.Region))
+	serviceKey := hmacSHA256(regionKey, []byte(p.Service))
+	signingKey := hmacSHA256(serviceKey, []byte("aws4_request"))
+	signature := hex.EncodeToString(hmacSHA256(signingKey, []byte(toSign)))
+	authorization := fmt.Sprintf("AWS4-HMAC-SHA256 Credential=%s/%s, SignedHeaders=%s, Signature=%s", c.AccessKeyID, scope, signed, signature)
+	return amzDate, authorization, c.SessionToken
 }
