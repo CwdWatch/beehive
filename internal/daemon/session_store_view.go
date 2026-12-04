@@ -151,7 +151,7 @@ func (s *SessionFile) MessageCount() int { return s.ScanMessageScalars().Message
 
 // FirstMessage returns the first user message text on the active branch.
 func (s *SessionFile) FirstMessage() *string {
-	for _, e := range s.Branch() {
+	for _, e := range s.Entries {
 		raw, ok := entryMessageRaw(e)
 		if !ok || messageRoleValue(raw) != "user" {
 			continue
@@ -190,13 +190,24 @@ func messageContentText(raw json.RawMessage) string {
 
 // HasUserContent reports whether the active branch carries user-role messages.
 func (s *SessionFile) HasUserContent() bool {
-	for _, e := range s.Branch() {
-		raw, ok := entryMessageRaw(e)
-		if ok && messageRoleValue(raw) == "user" {
-			return true
+	contentTypes := map[string]bool{"message": true, "custom_message": true, "custom": true, "model_change": true, "thinking_level_change": true, "service_tier_change": true, "session_info": true, "label": true, "compaction": true, "branch_summary": true}
+	content := []string{}
+	for _, e := range s.Entries {
+		if contentTypes[e.Type] {
+			content = append(content, e.Type)
 		}
 	}
-	return false
+	start := 0
+	if start < len(content) && content[start] == "model_change" {
+		start++
+	}
+	if start < len(content) && content[start] == "thinking_level_change" {
+		start++
+	}
+	if start < len(content) && content[start] == "service_tier_change" {
+		start++
+	}
+	return len(content) > start
 }
 
 // ToolCallCount counts tool-call blocks in active assistant messages.
@@ -209,9 +220,15 @@ func (s *SessionFile) ToolCallCount() uint64 {
 		}
 		var m map[string]json.RawMessage
 		_ = json.Unmarshal(raw, &m)
-		var calls []json.RawMessage
-		_ = json.Unmarshal(m["toolCalls"], &calls)
-		count += uint64(len(calls))
+		var blocks []struct {
+			Type string `json:"type"`
+		}
+		_ = json.Unmarshal(m["content"], &blocks)
+		for _, block := range blocks {
+			if block.Type == "toolCall" {
+				count++
+			}
+		}
 	}
 	return count
 }
