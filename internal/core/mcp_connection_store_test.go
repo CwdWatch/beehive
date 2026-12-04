@@ -20,3 +20,17 @@ func TestMcpConnectionApplyVerificationHonorsPendingAttempt(t *testing.T) {
 		t.Fatalf("record=%+v", got)
 	}
 }
+
+func TestMcpConnectionStorePersistsValidatedRecords(t *testing.T) {
+	path := t.TempDir() + "/mcp-connections.json"
+	s := NewMcpConnectionStore(path)
+	record := NewPendingMcpConnectionRecord("c1", "svc", "Example", "https://example.test/mcp")
+	if ok, err := s.ApplyVerifyResult(record, true); err != nil || !ok {
+		t.Fatalf("upsert: %v %v", ok, err)
+	}
+	reopened := NewMcpConnectionStore(path)
+	got, ok := reopened.Get("c1")
+	if !ok || got != record {
+		t.Fatalf("reloaded record=%+v ok=%v", got, ok)
+	}
+}
