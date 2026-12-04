@@ -3,7 +3,9 @@ package core
 import (
 	"bufio"
 	"encoding/json"
+	"fmt"
 	"os"
+	"strconv"
 )
 
 // SessionHeader contains session metadata stored on the first JSONL line.
@@ -24,4 +26,27 @@ func ReadSessionHeader(path string) (SessionHeader, bool) {
 	e = json.NewDecoder(bufio.NewReader(f)).Decode(&h)
 	return h, e == nil
 }
-func validRLMDepth(v *uint64) bool { return v != nil && *v < ^uint64(0) }
+
+// ValidRLMDepth rejects the overflow sentinel used to represent invalid depth.
+func ValidRLMDepth(v *uint64) bool { return v != nil && *v < ^uint64(0) }
+
+// RootRLMDepthFromEnv reads the root agent depth; an empty or absent value is zero.
+func RootRLMDepthFromEnv() (uint64, error) {
+	value, present := os.LookupEnv("RLM_DEPTH")
+	if !present || value == "" {
+		return 0, nil
+	}
+	depth, err := strconv.ParseUint(value, 10, 64)
+	if err != nil || depth == ^uint64(0) {
+		return 0, fmt.Errorf("RLM_DEPTH must be a non-negative integer")
+	}
+	return depth, nil
+}
+
+// ResolveSessionRLMDepth returns a valid persisted depth or the root default.
+func ResolveSessionRLMDepth(header SessionHeader) uint64 {
+	if ValidRLMDepth(header.RLMDepth) {
+		return *header.RLMDepth
+	}
+	return 0
+}
