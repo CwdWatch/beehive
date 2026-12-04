@@ -99,3 +99,54 @@ func (v ToolCategory) AsStr() string {
 	}
 	return "unknown"
 }
+
+type OnboardingStage struct {
+	OnboardingID                           string
+	Stage                                  string
+	Outcome                                string
+	DurationMS                             *uint64
+	AuthCategory, EntryReason, TimingScope *string
+}
+
+func (v OnboardingStage) Track(c *TelemetryClient) {
+	p := NewProperties()
+	p.Set("onboarding_id", v.OnboardingID)
+	p.Set("stage", v.Stage)
+	p.Set("outcome", v.Outcome)
+	if v.DurationMS != nil {
+		p.Set("duration_ms", *v.DurationMS)
+	}
+	if v.AuthCategory != nil {
+		p.Set("auth_category", *v.AuthCategory)
+	}
+	if v.EntryReason != nil {
+		p.Set("entry_reason", *v.EntryReason)
+	}
+	if v.TimingScope != nil {
+		p.Set("timing_scope", *v.TimingScope)
+	}
+	c.Track("onboarding stage", p)
+}
+
+type AgentStartupStage struct {
+	Stage, Outcome           string
+	DurationMS               *uint64
+	StartupKind, TimingScope *string
+}
+
+func (v AgentStartupStage) Track(c *TelemetryClient) {
+	if v.DurationMS == nil {
+		return
+	}
+	p := NewProperties()
+	p.Set("stage", v.Stage)
+	p.Set("outcome", v.Outcome)
+	p.Set("duration_ms", *v.DurationMS)
+	if v.StartupKind != nil {
+		p.Set("startup_kind", *v.StartupKind)
+	}
+	if v.TimingScope != nil {
+		p.Set("timing_scope", *v.TimingScope)
+	}
+	c.Track("agent startup stage", p)
+}
