@@ -317,7 +317,7 @@ func (j *WorkerRecoveryJournal) Record(activeSessionID, sessionID string, sessio
 	if prev, ok := j.latest[activeSessionID]; ok && prev.Busy == busy && prev.Operation == operation && sameString(prev.SessionFile, sessionFile) {
 		return nil
 	}
-	record := WorkerRecoveryRecord{ActiveSessionID: activeSessionID, SessionID: sessionID, SessionFile: sessionFile, Busy: busy, Operation: operation, RecordedAt: NowISO()}
+	record := WorkerRecoveryRecord{ActiveSessionID: activeSessionID, SessionID: sessionID, SessionFile: cloneString(sessionFile), Busy: busy, Operation: operation, RecordedAt: NowISO()}
 	if err := appendRecord(j.path, record); err != nil {
 		return err
 	}
@@ -353,6 +353,35 @@ func (j *WorkerRecoveryJournal) compact() error {
 		records = append(records, j.queueSnapshots[id])
 	}
 	return rewriteRecords(j.path, records)
+}
+
+func cloneString(value *string) *string {
+	if value == nil {
+		return nil
+	}
+	copy := *value
+	return &copy
+}
+func cloneQueueItems(items []WorkerQueueItemRecord) []WorkerQueueItemRecord {
+	if items == nil {
+		return nil
+	}
+	out := make([]WorkerQueueItemRecord, len(items))
+	for i, item := range items {
+		item.Priority = append(json.RawMessage(nil), item.Priority...)
+		item.CustomMessage = append(json.RawMessage(nil), item.CustomMessage...)
+		item.Preview = cloneString(item.Preview)
+		item.QueueKey = cloneString(item.QueueKey)
+		if item.Images != nil {
+			images := make([]json.RawMessage, len(item.Images))
+			for j, image := range item.Images {
+				images[j] = append(json.RawMessage(nil), image...)
+			}
+			item.Images = images
+		}
+		out[i] = item
+	}
+	return out
 }
 
 func sameString(a, b *string) bool {
@@ -460,12 +489,14 @@ func readQueueSnapshots(path string) (map[string]WorkerQueueSnapshotRecord, erro
 func (j *WorkerRecoveryJournal) ReadQueueSnapshots() (map[string]WorkerQueueSnapshotRecord, error) {
 	result := make(map[string]WorkerQueueSnapshotRecord, len(j.queueSnapshots))
 	for id, snapshot := range j.queueSnapshots {
+		snapshot.Steering = cloneQueueItems(snapshot.Steering)
+		snapshot.FollowUp = cloneQueueItems(snapshot.FollowUp)
 		result[id] = snapshot
 	}
 	return result, nil
 }
 func (j *WorkerRecoveryJournal) RecordQueueSnapshot(activeSessionID string, steering, followUp []WorkerQueueItemRecord, suspended bool) error {
-	record := WorkerQueueSnapshotRecord{Version: queueSnapshotVersion, Type: queueSnapshotRecordType, ActiveSessionID: activeSessionID, Steering: steering, FollowUp: followUp, Suspended: suspended, RecordedAt: NowISO()}
+	record := WorkerQueueSnapshotRecord{Version: queueSnapshotVersion, Type: queueSnapshotRecordType, ActiveSessionID: activeSessionID, Steering: cloneQueueItems(steering), FollowUp: cloneQueueItems(followUp), Suspended: suspended, RecordedAt: NowISO()}
 	if record.Steering == nil {
 		record.Steering = []WorkerQueueItemRecord{}
 	}
@@ -479,7 +510,7 @@ func (j *WorkerRecoveryJournal) RecordQueueSnapshot(activeSessionID string, stee
 	return nil
 }
 func (j *WorkerRecoveryJournal) RecordQueueCheckpoint(activeSessionID, sessionID string, sessionFile *string, busy bool, operation string, steering, followUp []WorkerQueueItemRecord, suspended bool) error {
-	item := WorkerQueueSnapshotRecord{Version: queueSnapshotVersion, Type: queueSnapshotRecordType, ActiveSessionID: activeSessionID, Steering: steering, FollowUp: followUp, Suspended: suspended, RecordedAt: NowISO()}
+	item := WorkerQueueSnapshotRecord{Version: queueSnapshotVersion, Type: queueSnapshotRecordType, ActiveSessionID: activeSessionID, Steering: cloneQueueItems(steering), FollowUp: cloneQueueItems(followUp), Suspended: suspended, RecordedAt: NowISO()}
 	if item.Steering == nil {
 		item.Steering = []WorkerQueueItemRecord{}
 	}
@@ -488,7 +519,7 @@ func (j *WorkerRecoveryJournal) RecordQueueCheckpoint(activeSessionID, sessionID
 	}
 	var verdict *WorkerRecoveryRecord
 	if previous, ok := j.latest[activeSessionID]; !ok || previous.Busy != busy || previous.Operation != operation || !sameString(previous.SessionFile, sessionFile) {
-		verdict = &WorkerRecoveryRecord{ActiveSessionID: activeSessionID, SessionID: sessionID, SessionFile: sessionFile, Busy: busy, Operation: operation, RecordedAt: NowISO()}
+		verdict = &WorkerRecoveryRecord{ActiveSessionID: activeSessionID, SessionID: sessionID, SessionFile: cloneString(sessionFile), Busy: busy, Operation: operation, RecordedAt: NowISO()}
 	}
 	batch := []any{item}
 	if verdict != nil {
