@@ -1,7 +1,5 @@
 package core
 
-import "sync/atomic"
-
 func (m *ReplKernelManager) waitForProtocolRepair(signal *AbortSignal) error {
 	return m.inner.waitForProtocolRepair(signal)
 }
@@ -29,14 +27,3 @@ func (i *Inner) enqueueRequest(request Request, options ExecuteOptions, timeout 
 	manager := i.asManager()
 	return manager.enqueueRequest(request, options, timeout)
 }
-func completeWaiter[T any](channel <-chan T, aborted <-chan struct{}) (T, bool) {
-	var zero T
-	select {
-	case v, ok := <-channel:
-		return v, ok
-	case <-aborted:
-		return zero, false
-	}
-}
-
-var _ atomic.Bool
