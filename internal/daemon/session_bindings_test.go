@@ -20,3 +20,25 @@ func TestSessionBindingSupersede(t *testing.T) {
 		t.Fatal("forgotten binding remains")
 	}
 }
+
+func TestSessionBindingDoesNotSupersedeDifferentDurableIdentity(t *testing.T) {
+	table := newSessionBindingTable()
+	file := "/missing/shared.jsonl"
+	first := "session-a"
+	other := "session-b"
+	table.record("worker-a", &first, &file)
+	ids, _, ok := table.record("worker-b", &other, &file)
+	if ok || len(ids) != 0 {
+		t.Fatalf("foreign session superseded binding: %v", ids)
+	}
+	if got := table.bindingFor("worker-a"); got == nil || got.ActiveSessionID != "worker-a" {
+		t.Fatalf("foreign binding rewrote old id: %#v", got)
+	}
+}
+func TestSessionBindingRejectsMissingDurableFile(t *testing.T) {
+	table := newSessionBindingTable()
+	id := "session"
+	if _, _, ok := table.record("worker", &id, nil); ok || table.bindingFor("worker") != nil {
+		t.Fatal("in-memory session entered durable table")
+	}
+}
