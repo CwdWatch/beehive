@@ -125,12 +125,17 @@ func (s *AcpDaemonState) AcpCloseHostedSession(sessionID string) bool {
 // AcpAdmitPrompt reserves one active turn and clears previous cancellation state.
 func (s *AcpDaemonState) AcpAdmitPrompt(sessionID, admissionID string) bool {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if s.Session == nil || s.Session.AcpSessionID != sessionID || s.Session.Cancelling || s.Session.Turn != nil {
+		s.mu.Unlock()
 		return false
 	}
+	producer := s.Session.Producer
 	s.Session.Turn = &AcpActiveTurn{AdmissionID: admissionID}
 	s.Session.AssistantStopReason = ""
+	s.mu.Unlock()
+	if producer != nil {
+		producer.BeginPrompt()
+	}
 	return true
 }
 
@@ -148,11 +153,16 @@ func (s *AcpDaemonState) AcpCancelPrompt(sessionID, admissionID string) bool {
 // AcpFinishPrompt releases only the matching turn slot.
 func (s *AcpDaemonState) AcpFinishPrompt(admissionID string) bool {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if s.Session == nil || s.Session.Turn == nil || s.Session.Turn.AdmissionID != admissionID {
+		s.mu.Unlock()
 		return false
 	}
+	producer := s.Session.Producer
 	s.Session.Turn = nil
+	s.mu.Unlock()
+	if producer != nil {
+		producer.FinishPrompt(producer.ActivePromptTurn())
+	}
 	return true
 }
 
