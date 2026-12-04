@@ -232,8 +232,8 @@ impl AgentSessionEngine {
     /// its own build). The goal stays quiet until the child replies, is
     /// deleted, errors, or is cancelled; each of those fires the settle
     /// hook that delivers the owed continuation. A child that finishes
-    /// without replying still holds the goal until its no-reply notice is
-    /// acted on (the parent replies or deletes the child).
+    /// without replying holds the goal only until its no-reply notice is
+    /// delivered to this session.
     pub(crate) async fn has_outstanding_child_work(&self) -> bool {
         let Some(children) = self.children.clone() else {
             return false;
@@ -319,11 +319,17 @@ impl AgentSessionEngine {
             // Queued session input owns the boundary; the queued work's own
             // settle re-consults.
             if self.session_input_queued() {
+                eprintln!("bh-daemon: goal continuation held: session input is queued");
                 return GoalBoundary::End;
             }
             // The quiescence gate: the continuation waits (not consumed)
             // until the descendants settle or the bash handles finish.
-            if self.has_outstanding_child_work().await || self.has_live_background_bash_handles() {
+            let child_work = self.has_outstanding_child_work().await;
+            let bash_handles = self.background_bash_handle_count();
+            if child_work || bash_handles > 0 {
+                eprintln!(
+                    "bh-daemon: goal continuation owed: child work outstanding={child_work}, live background bash handles={bash_handles}"
+                );
                 driver.mark_continuation_owed();
                 return GoalBoundary::End;
             }
@@ -358,6 +364,10 @@ impl AgentSessionEngine {
                 }
             };
             if message.is_none() {
+                eprintln!(
+                    "bh-daemon: goal continuation refused (progress gate, backoff window, or pending continuation); wake scheduled={}",
+                    driver.backoff_wake_at().is_some()
+                );
                 // A refused mint with the window still armed schedules the
                 // one-shot retry (without a wake the refusal would stall
                 // the goal); publish the refused state.

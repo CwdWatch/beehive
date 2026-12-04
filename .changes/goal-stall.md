@@ -1,0 +1,1 @@
+- Fixed an active goal never continuing after a daemon restart (or after a finished subagent had already notified the parent): such subagents no longer hold the goal, and a held continuation now logs why.
