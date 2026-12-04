@@ -7,13 +7,18 @@ import (
 	"time"
 )
 
+// isStopping combines supervisor shutdown and resident stop admission state.
+func (s *Supervisor) isStopping(resident *ResidentWorker) bool {
+	return s.shuttingDown.Load() || resident.RouteState().StopRequested()
+}
+
 // IsLiveConnectedWorker matches the Rust live-worker predicate, excluding shutdown workers.
 func (s *Supervisor) IsLiveConnectedWorker(resident *ResidentWorker) bool {
-	if resident == nil {
+	if resident == nil || s.isStopping(resident) {
 		return false
 	}
 	state := resident.RouteState()
-	return !state.StopRequested() && !state.Retired() && resident.Descriptor.Lifecycle == "ready" && state.Connected
+	return !state.Retired() && resident.Descriptor.Lifecycle == "ready" && state.Connected
 }
 
 // LiveWorkersInCreationOrder returns connected workers in stable creation order.
