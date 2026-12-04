@@ -42,3 +42,18 @@ func (v BedrockThinkingDisplay) String() string {
 	}
 	return "omitted"
 }
+
+type BedrockOptions struct {
+	Base                StreamOptions
+	Region              *string
+	Profile             *string
+	ToolChoice          *BedrockToolChoice
+	Reasoning           *ModelThinkingLevel
+	ThinkingBudgets     *ThinkingBudgets
+	InterleavedThinking *bool
+	ThinkingDisplay     *BedrockThinkingDisplay
+	RequestMetadata     map[string]string
+	BearerToken         *string
+}
+
+func BedrockOptionsFromBase(base StreamOptions) BedrockOptions { return BedrockOptions{Base: base} }
