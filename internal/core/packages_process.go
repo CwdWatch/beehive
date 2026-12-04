@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"os"
 	"os/exec"
 	"strings"
+	"syscall"
 	"time"
+	"unicode"
 )
 
 func commandError(program string, e error) string {
@@ -19,9 +22,9 @@ func commandError(program string, e error) string {
 // RunCommand runs a child with inherited standard streams and reports nonzero exits.
 func RunCommand(program string, args []string, cwd string) error {
 	cmd := exec.Command(program, args...)
-	cmd.Stdin = nil
-	cmd.Stdout = nil
-	cmd.Stderr = nil
+	cmd.Stdin = os.Stdin
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
 	if cwd != "" {
 		cmd.Dir = cwd
 	}
@@ -38,6 +41,9 @@ func exitStatus(e error) string {
 	if x, ok := e.(*exec.ExitError); ok {
 		if x.ExitCode() >= 0 {
 			return fmt.Sprintf("code %d", x.ExitCode())
+		}
+		if status, ok := x.Sys().(syscall.WaitStatus); ok && status.Signaled() {
+			return "signal " + status.Signal().String()
 		}
 		return "signal unknown"
 	}
@@ -76,5 +82,5 @@ func RunCommandCapture(program string, args []string, cwd string, timeout time.D
 	if strings.TrimSpace(detail) == "" {
 		detail = stdout.String()
 	}
-	return "", fmt.Errorf("%s %s failed with %s: %s", program, strings.Join(args, " "), exitStatus(e), strings.TrimRight(detail, "\r\n"))
+	return "", fmt.Errorf("%s %s failed with %s: %s", program, strings.Join(args, " "), exitStatus(e), strings.TrimRightFunc(detail, unicode.IsSpace))
 }
