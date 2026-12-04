@@ -3,9 +3,11 @@ package daemon
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 )
 
@@ -19,6 +21,7 @@ type PreparedReplacement struct {
 type SessionNavigation struct {
 	SessionDir, CurrentCWD string
 	RLMDepth               uint64
+	replacement            sync.Mutex
 }
 
 // PrepareNewSession creates a fresh durable transcript in the configured session directory.
@@ -105,4 +108,71 @@ func (n SessionNavigation) openReplacement(path string, cwdOverride *string) (*P
 		}
 	}
 	return &PreparedReplacement{File: f, CWD: cwd}, nil
+}
+
+// SessionReplacementHooks supplies the worker-owned operations around replacing its live session.
+// Implementations should make Install atomic and leave the old session untouched until called.
+type SessionReplacementHooks interface {
+	RetireSession() error
+	RebindCWD(string)
+	InstallSession(*SessionFile) error
+	RestoreSessionModel(string) error
+	RebuildSessionContext(*SessionFile) error
+	RefreshSessionState() error
+}
+
+// RunReplacement serializes teardown, swap and context rebuild after preparation succeeds.
+// A preparation failure must be returned before this method is called.
+func (n *SessionNavigation) RunReplacement(target *PreparedReplacement, hooks SessionReplacementHooks) error {
+	if target == nil || target.File == nil {
+		return fmt.Errorf("prepared replacement is missing its session file")
+	}
+	n.replacement.Lock()
+	defer n.replacement.Unlock()
+	if err := hooks.RetireSession(); err != nil {
+		return fmt.Errorf("retire session: %w", err)
+	}
+	if target.CWD != nil {
+		hooks.RebindCWD(*target.CWD)
+	}
+	if err := hooks.InstallSession(target.File); err != nil {
+		return fmt.Errorf("install replacement session: %w", err)
+	}
+	if err := hooks.RestoreSessionModel(target.File.Path); err != nil {
+		return fmt.Errorf("restore replacement model: %w", err)
+	}
+	if err := hooks.RebuildSessionContext(target.File); err != nil {
+		return fmt.Errorf("rebuild replacement context: %w", err)
+	}
+	if err := hooks.RefreshSessionState(); err != nil {
+		return fmt.Errorf("refresh replacement state: %w", err)
+	}
+	return nil
+}
+
+// PersistSessionCWD records a validated directory change before a session is reopened.
+func PersistSessionCWD(file *SessionFile, requested string, busy, compacting bool) (string, error) {
+	if busy || compacting {
+		return "", fmt.Errorf("Cannot change the working directory while a turn or compaction is running")
+	}
+	path, err := filepath.Abs(requested)
+	if err != nil {
+		return "", fmt.Errorf("Not a directory: %s", requested)
+	}
+	path, err = filepath.EvalSymlinks(path)
+	if err != nil {
+		return "", fmt.Errorf("Not a directory: %s", requested)
+	}
+	info, err := os.Stat(path)
+	if err != nil || !info.IsDir() {
+		return "", fmt.Errorf("Not a directory: %s", requested)
+	}
+	cwdValue, err := json.Marshal(path)
+	if err != nil {
+		return "", err
+	}
+	if _, err = file.PersistEntry("cwd_change", map[string]json.RawMessage{"cwd": json.RawMessage(cwdValue)}, time.Now().UTC().Format(time.RFC3339Nano)); err != nil {
+		return "", fmt.Errorf("persist cwd change: %w", err)
+	}
+	return path, nil
 }
