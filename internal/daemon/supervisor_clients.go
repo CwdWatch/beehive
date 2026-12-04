@@ -41,3 +41,26 @@ func ClientCommandPayload(command json.RawMessage, clientID string) (string, jso
 	}
 	return kind, result, nil
 }
+
+// ClientCommandDomain identifies the first supervisor routing stage that owns a command.
+// Commands not handled by a supervisor-side catalog or lifecycle arm fall through to
+// schedule routing, whose final arm forwards the command to its addressed worker.
+func ClientCommandDomain(command json.RawMessage) string {
+	kind := ClientCommandType(command)
+	switch {
+	case isDaemonCommand(kind):
+		return "daemon"
+	case isTransportCommand(kind):
+		return "transport"
+	case isSavedSessionCommand(kind):
+		return "saved-session"
+	case isLiveSessionCommand(kind):
+		return "live-session"
+	case isAttachCommand(kind):
+		return "attach"
+	case isScheduleCommand(kind):
+		return "schedule"
+	default:
+		return "worker-route"
+	}
+}
