@@ -3,6 +3,7 @@ package core
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/csmoke66/beehive/internal/types"
 	"os"
 	"path/filepath"
 	"strings"
@@ -38,15 +39,37 @@ type ConfiguredPackage struct {
 	Filtered      bool
 	InstalledPath *string
 }
+type BundledSkillsDir struct {
+	Directory string
+	Disabled  bool
+}
+type PackageManagerOptions struct {
+	CWD, AgentDir              string
+	Settings                   *SettingsManager
+	BundledSkillsDir           BundledSkillsDir
+	ExtraBuiltinSkillOverrides []string
+}
+
 type PackageManager struct {
-	cwd, agentDir string
-	settings      *SettingsManager
-	globalNpmRoot string
-	progress      func(ProgressEvent)
+	cwd, agentDir              string
+	settings                   *SettingsManager
+	globalNpmRoot              string
+	progress                   func(ProgressEvent)
+	bundledSkillsDir           string
+	extraBuiltinSkillOverrides []string
 }
 
 func NewPackageManager(cwd, agentDir string, settings *SettingsManager) *PackageManager {
-	return &PackageManager{cwd: cwd, agentDir: agentDir, settings: settings}
+	return NewPackageManagerWithOptions(PackageManagerOptions{CWD: cwd, AgentDir: agentDir, Settings: settings})
+}
+func NewPackageManagerWithOptions(options PackageManagerOptions) *PackageManager {
+	bundled := GetBundledSkillsDir()
+	if options.BundledSkillsDir.Disabled {
+		bundled = ""
+	} else if options.BundledSkillsDir.Directory != "" {
+		bundled = options.BundledSkillsDir.Directory
+	}
+	return &PackageManager{cwd: options.CWD, agentDir: options.AgentDir, settings: options.Settings, bundledSkillsDir: bundled, extraBuiltinSkillOverrides: append([]string(nil), options.ExtraBuiltinSkillOverrides...)}
 }
 func (m *PackageManager) Settings() *SettingsManager                { return m.settings }
 func (m *PackageManager) ReloadSettings() error                     { return m.settings.Reload() }
@@ -88,23 +111,28 @@ func (m *PackageManager) SetPackagesForScope(scope UserOrProject, items []json.R
 		settings = &m.settings.project
 	}
 	settings.packages = append([]json.RawMessage(nil), items...)
+	var encodeErr error
 	if e = m.settings.storage.WithLock(target, func(old *string) *string {
-		var doc map[string]json.RawMessage
+		doc := types.NewOrderedObject()
 		if old != nil {
-			_ = json.Unmarshal([]byte(*old), &doc)
+			if err := json.Unmarshal([]byte(*old), &doc); err != nil {
+				encodeErr = err
+				return old
+			}
 		}
-		if doc == nil {
-			doc = map[string]json.RawMessage{}
-		}
-		doc["packages"] = raw
+		doc.Set("packages", raw)
 		b, err := json.MarshalIndent(doc, "", "  ")
 		if err != nil {
+			encodeErr = err
 			return old
 		}
 		s := string(b)
 		return &s
 	}); e != nil {
 		return e
+	}
+	if encodeErr != nil {
+		return encodeErr
 	}
 	return m.settings.Reload()
 }
@@ -116,11 +144,7 @@ func (m *PackageManager) ListConfiguredPackages() []ConfiguredPackage {
 			if src == "" {
 				continue
 			}
-			var path *string
-			if parsed := ParsePackageSource(src); parsed.Local != nil {
-				p := ResolveLocalPackagePath(src, m.baseDir(scope))
-				path = &p
-			}
+			path := m.GetInstalledPath(src, scope)
 			out = append(out, ConfiguredPackage{Source: src, Scope: scope, Filtered: filtered, InstalledPath: path})
 		}
 	}
@@ -128,7 +152,7 @@ func (m *PackageManager) ListConfiguredPackages() []ConfiguredPackage {
 }
 func (m *PackageManager) baseDir(scope UserOrProject) string {
 	if scope == Project {
-		return m.cwd
+		return filepath.Join(m.cwd, ConfigDirName)
 	}
 	return m.agentDir
 }
@@ -150,78 +174,116 @@ func (m *PackageManager) GetInstalledPath(source string, scope UserOrProject) *s
 	case p.Git != nil:
 		path = GitInstallPath(*p.Git, SourceScope(scope), m.cwd, m.agentDir)
 	case p.Npm != nil:
-		root := m.globalNpmRoot
-		if scope == Project {
-			root = ProjectNpmRoot(m.cwd)
+		root := ProjectNpmRoot(m.cwd)
+		if scope == User {
+			root = m.GlobalNpmRoot()
 		}
 		path = NpmInstallPath(*p.Npm, SourceScope(scope), m.cwd, root)
 	default:
 		return nil
 	}
+	if _, err := os.Stat(path); err != nil {
+		return nil
+	}
 	return &path
 }
 func (m *PackageManager) Install(source string, scope UserOrProject) error {
-	parsed := ParsePackageSource(source)
-	var e error
-	switch {
-	case parsed.Local != nil:
-		p := ResolveLocalPackagePath(source, m.baseDir(scope))
-		if _, e = os.Stat(p); e != nil {
-			return fmt.Errorf("local package path does not exist: %s", p)
+	return m.withPackageProgress(InstallAction, source, func() error {
+		parsed := ParsePackageSource(source)
+		configured := m.settings.Settings().npmCommand
+		switch {
+		case parsed.Local != nil:
+			path := ResolveLocalPackagePath(parsed.Local.Path, m.cwd)
+			if _, err := os.Stat(path); err != nil {
+				return fmt.Errorf("Path does not exist: %s", path)
+			}
+			return nil
+		case parsed.Git != nil:
+			return InstallGit(*parsed.Git, SourceScope(scope), m.cwd, m.agentDir, configured)
+		case parsed.Npm != nil:
+			return InstallNpm(*parsed.Npm, SourceScope(scope), m.cwd, m.GlobalNpmRoot(), configured)
+		default:
+			return nil
 		}
-	case parsed.Git != nil:
-		e = InstallGit(*parsed.Git, SourceScope(scope), m.cwd, m.agentDir, nil)
-	case parsed.Npm != nil:
-		e = InstallNpm(*parsed.Npm, SourceScope(scope), m.cwd, m.globalNpmRoot, nil)
-	}
-	return e
+	})
 }
 func (m *PackageManager) Remove(source string, scope UserOrProject) error {
-	p := ParsePackageSource(source)
-	switch {
-	case p.Git != nil:
-		return RemoveGit(*p.Git, SourceScope(scope), m.cwd, m.agentDir)
-	case p.Npm != nil:
-		return RemoveNpm(*p.Npm, SourceScope(scope), m.cwd, m.globalNpmRoot, nil)
+	return m.withPackageProgress(RemoveAction, source, func() error {
+		p := ParsePackageSource(source)
+		switch {
+		case p.Git != nil:
+			return RemoveGit(*p.Git, SourceScope(scope), m.cwd, m.agentDir)
+		case p.Npm != nil:
+			return RemoveNpm(*p.Npm, SourceScope(scope), m.cwd, m.GlobalNpmRoot(), m.settings.Settings().npmCommand)
+		default:
+			return nil
+		}
+	})
+}
+func (m *PackageManager) AddSourceToSettings(source string, scope UserOrProject) (bool, error) {
+	items := m.PackagesForScope(scope)
+	for _, raw := range items {
+		existing, _ := packageEntrySource(raw)
+		if m.packageIdentity(existing, scope) == m.packageIdentity(source, scope) {
+			return false, nil
+		}
+	}
+	stored := source
+	if ParsePackageSource(source).Local != nil {
+		stored = PathRelative(m.baseDir(scope), ResolveLocalPackagePath(source, m.cwd))
+	}
+	raw, err := json.Marshal(stored)
+	if err != nil {
+		return false, err
+	}
+	items = append(items, raw)
+	return true, m.SetPackagesForScope(scope, items)
+}
+func (m *PackageManager) RemoveSourceFromSettings(source string, scope UserOrProject) (bool, error) {
+	items := m.PackagesForScope(scope)
+	out := make([]json.RawMessage, 0, len(items))
+	for _, raw := range items {
+		existing, _ := packageEntrySource(raw)
+		if m.packageIdentity(existing, scope) != m.packageIdentity(source, scope) {
+			out = append(out, raw)
+		}
+	}
+	if len(out) == len(items) {
+		return false, nil
+	}
+	return true, m.SetPackagesForScope(scope, out)
+}
+func (m *PackageManager) InstallAndPersist(source string, scope UserOrProject) error {
+	if err := m.Install(source, scope); err != nil {
+		return err
+	}
+	_, err := m.AddSourceToSettings(source, scope)
+	return err
+}
+func (m *PackageManager) RemoveAndPersist(source string, scope UserOrProject) (bool, error) {
+	if err := m.Remove(source, scope); err != nil {
+		return false, err
+	}
+	return m.RemoveSourceFromSettings(source, scope)
+}
+
+func (m *PackageManager) packageFilter(pkg ConfiguredPackage) *PackageFilter {
+	for _, raw := range m.PackagesForScope(pkg.Scope) {
+		source, _ := packageEntrySource(raw)
+		if source == pkg.Source {
+			return packageFilterForEntry(raw)
+		}
 	}
 	return nil
 }
-func (m *PackageManager) AddSourceToSettings(source string, scope UserOrProject) error {
-	items := m.PackagesForScope(scope)
-	for _, r := range items {
-		s, _ := packageEntrySource(r)
-		if s == source {
-			return nil
-		}
+
+func (m *PackageManager) withPackageProgress(action ProgressAction, source string, operation func() error) error {
+	m.emitPackageProgress(ProgressEvent{Kind: ProgressStart, Action: action, Source: source, Message: stringPointer("Working on " + source + "...")})
+	if err := operation(); err != nil {
+		m.emitPackageProgress(ProgressEvent{Kind: ProgressError, Action: action, Source: source, Message: stringPointer(err.Error())})
+		return err
 	}
-	raw, _ := json.Marshal(source)
-	items = append(items, raw)
-	return m.SetPackagesForScope(scope, items)
+	m.emitPackageProgress(ProgressEvent{Kind: ProgressComplete, Action: action, Source: source})
+	return nil
 }
-func (m *PackageManager) RemoveSourceFromSettings(source string, scope UserOrProject) error {
-	items := m.PackagesForScope(scope)
-	out := items[:0]
-	for _, r := range items {
-		s, _ := packageEntrySource(r)
-		if s != source {
-			out = append(out, r)
-		}
-	}
-	return m.SetPackagesForScope(scope, out)
-}
-func (m *PackageManager) InstallAndPersist(source string, scope UserOrProject) error {
-	if e := m.Install(source, scope); e != nil {
-		return e
-	}
-	return m.AddSourceToSettings(source, scope)
-}
-func (m *PackageManager) RemoveAndPersist(source string, scope UserOrProject) (bool, error) {
-	if e := m.Remove(source, scope); e != nil {
-		return false, e
-	}
-	before := len(m.PackagesForScope(scope))
-	if e := m.RemoveSourceFromSettings(source, scope); e != nil {
-		return false, e
-	}
-	return before > len(m.PackagesForScope(scope)), nil
-}
+func stringPointer(value string) *string { return &value }

@@ -14,7 +14,7 @@ func PackagesOffline() bool {
 	return v == "1" || v == "true" || v == "yes"
 }
 func DocsPath() string { return filepath.Join(PackageDir(), "docs") }
-func BundledSkillsDir() string {
+func GetBundledSkillsDir() string {
 	p := filepath.Join(PackageDir(), "skills")
 	if st, e := os.Stat(p); e == nil && st.IsDir() {
 		return p

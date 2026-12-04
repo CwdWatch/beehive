@@ -2,65 +2,109 @@ package core
 
 import (
 	"fmt"
-	"os"
 	"strings"
 )
 
-// UpdatePackages updates unpinned configured npm and git packages. Local and
-// explicitly pinned sources are intentionally left unchanged.
+type npmUpdateTarget struct {
+	source string
+	parsed NpmSource
+	scope  UserOrProject
+}
+
 func (m *PackageManager) UpdatePackages(source string) error {
 	if PackagesOffline() {
 		return nil
 	}
-	var targets []ConfiguredPackage
-	for _, p := range m.ListConfiguredPackages() {
-		if source != "" && p.Source != source {
+	targets := m.ListConfiguredPackages()
+	identity := ""
+	if source != "" {
+		identity = m.packageIdentity(source, User)
+		found := false
+		for _, p := range targets {
+			if m.packageIdentity(p.Source, p.Scope) == identity {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return fmt.Errorf("No matching package found for %s", source)
+		}
+	}
+	var npmTargets []npmUpdateTarget
+	var gitTargets []ConfiguredPackage
+	for _, p := range targets {
+		if identity != "" && m.packageIdentity(p.Source, p.Scope) != identity {
 			continue
 		}
-		targets = append(targets, p)
-	}
-	if source != "" && len(targets) == 0 {
-		return fmt.Errorf("Package %q is not configured", source)
-	}
-	for _, p := range targets {
 		parsed := ParsePackageSource(p.Source)
 		switch {
 		case parsed.Npm != nil && !parsed.Npm.Pinned:
-			cmd, args := NpmCommand(nil)
-			latest, e := LatestNpmVersion(cmd, args, parsed.Npm.Name)
-			if e != nil {
-				continue
-			}
-			installed := m.GetInstalledPath(p.Source, p.Scope)
-			if installed != nil {
-				v := InstalledNpmVersion(*installed)
-				if v != nil && strings.TrimSpace(*v) == strings.TrimSpace(latest) {
-					continue
-				}
-			}
-			if e = m.Remove(p.Source, p.Scope); e != nil {
-				return e
-			}
-			if e = m.Install(p.Source, p.Scope); e != nil {
-				return e
+			if m.shouldUpdateNpm(*parsed.Npm, p.Scope) {
+				npmTargets = append(npmTargets, npmUpdateTarget{p.Source, *parsed.Npm, p.Scope})
 			}
 		case parsed.Git != nil && !parsed.Git.Pinned:
-			if e := UpdateGit(*parsed.Git, SourceScope(p.Scope), m.cwd, m.agentDir, nil); e != nil {
-				return e
+			gitTargets = append(gitTargets, p)
+		}
+	}
+	for _, scope := range []UserOrProject{User, Project} {
+		var specList []string
+		for _, target := range npmTargets {
+			if target.scope == scope {
+				specList = append(specList, target.parsed.Name+"@latest")
 			}
+		}
+		if len(specList) == 0 {
+			continue
+		}
+		if err := m.withPackageProgress(UpdateAction, strings.Join(specList, ", "), func() error {
+			cmd, args := NpmCommand(m.settings.Settings().npmCommand)
+			if scope == User {
+				args = append(args, "install", "-g")
+				args = append(args, specList...)
+				return RunCommand(cmd, args, "")
+			}
+			root := ProjectNpmRoot(m.cwd)
+			args = append(args, "install", "--prefix", root)
+			args = append(args, specList...)
+			return RunCommand(cmd, args, "")
+		}); err != nil {
+			return err
+		}
+	}
+	for _, p := range gitTargets {
+		parsed := ParsePackageSource(p.Source)
+		if parsed.Git == nil {
+			continue
+		}
+		if err := m.withPackageProgress(UpdateAction, p.Source, func() error {
+			return UpdateGit(*parsed.Git, SourceScope(p.Scope), m.cwd, m.agentDir, m.settings.Settings().npmCommand)
+		}); err != nil {
+			return err
 		}
 	}
 	return nil
+}
+func (m *PackageManager) shouldUpdateNpm(source NpmSource, scope UserOrProject) bool {
+	path := m.GetInstalledPath("npm:"+source.Spec, scope)
+	if path == nil {
+		return true
+	}
+	installed := InstalledNpmVersion(*path)
+	if installed == nil {
+		return true
+	}
+	cmd, args := NpmCommand(m.settings.Settings().npmCommand)
+	latest, e := LatestNpmVersion(cmd, args, source.Name)
+	return e != nil || strings.TrimSpace(latest) != strings.TrimSpace(*installed)
 }
 func (m *PackageManager) GlobalNpmRoot() string {
 	if m.globalNpmRoot != "" {
 		return m.globalNpmRoot
 	}
-	cmd, args := NpmCommand(nil)
+	cmd, args := NpmCommand(m.settings.Settings().npmCommand)
 	root, e := DiscoverGlobalNpmRoot(cmd, args)
 	if e == nil {
 		m.globalNpmRoot = root
 	}
 	return m.globalNpmRoot
 }
-func NpmOffline() bool { return os.Getenv("BEEHIVE_OFFLINE") == "1" }
