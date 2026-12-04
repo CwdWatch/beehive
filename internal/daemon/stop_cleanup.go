@@ -274,7 +274,7 @@ func cancelScheduledJobsForMembers(members []stopTreeMember, liveFiles map[strin
 	}
 	total := 0
 	for _, member := range members {
-		rows, err := store.CancelJobsForSession(CancelJobsFilter{SessionFile: &member.sessionFile}, NowMillis())
+		rows, err := store.CancelJobsForSession(core.CancelJobsFilter{SessionFile: &member.sessionFile}, NowMillis())
 		if err != nil {
 			return 0, fmt.Errorf("cancel scheduled jobs: %w", err)
 		}
