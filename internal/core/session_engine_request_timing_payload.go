@@ -54,7 +54,20 @@ func (c RequestPayloadCapture) Record(payload any, model agent.Model, sessionID 
 	if os.Chmod(c.dir, 0700) != nil {
 		return
 	}
-	body, e := json.MarshalIndent(map[string]any{"ts": time.Now().UTC().Format(time.RFC3339Nano), "sessionId": sessionID, "model": model.ID, "provider": model.Provider, "api": model.API, "requestSeq": requestSeq, "payload": payload}, "", "  ")
+	envelope := map[string]any{"ts": time.Now().UTC().Format(time.RFC3339Nano), "model": model.ID, "requestSeq": requestSeq, "payload": payload}
+	if sessionID != nil {
+		envelope["sessionId"] = *sessionID
+	}
+	if model.Provider != "" {
+		envelope["provider"] = model.Provider
+	}
+	if model.API != "" {
+		envelope["api"] = model.API
+	}
+	if raw, err := json.Marshal(payload); err == nil {
+		envelope["requestBytes"] = len(raw)
+	}
+	body, e := json.MarshalIndent(envelope, "", "  ")
 	if e != nil {
 		return
 	}
