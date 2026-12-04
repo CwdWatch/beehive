@@ -7,46 +7,6 @@ import (
 	"time"
 )
 
-const invalidCustomMessage = "Invalid customMessage: expected a custom message object with a customType"
-
-// parseCustomMessage validates the injected transcript row without silently
-// degrading malformed custom messages into ordinary prompts.
-func parseCustomMessage(value json.RawMessage) (json.RawMessage, error) {
-	if len(value) == 0 || string(value) == "null" {
-		return nil, nil
-	}
-	var row map[string]json.RawMessage
-	if json.Unmarshal(value, &row) != nil {
-		return nil, fmt.Errorf("%s", invalidCustomMessage)
-	}
-	var role, customType string
-	if json.Unmarshal(row["role"], &role) != nil || role != "custom" || json.Unmarshal(row["customType"], &customType) != nil || customType == "" {
-		return nil, fmt.Errorf("%s", invalidCustomMessage)
-	}
-	return append(json.RawMessage(nil), value...), nil
-}
-
-// parsePromptImages retains only image rows with both required string fields.
-func parsePromptImages(payload json.RawMessage) []PromptImage {
-	var envelope struct {
-		Images []struct {
-			Type     string  `json:"type"`
-			Data     *string `json:"data"`
-			MIMEType *string `json:"mimeType"`
-		} `json:"images"`
-	}
-	if json.Unmarshal(payload, &envelope) != nil {
-		return nil
-	}
-	images := make([]PromptImage, 0, len(envelope.Images))
-	for _, image := range envelope.Images {
-		if image.Type == "image" && image.Data != nil && image.MIMEType != nil {
-			images = append(images, PromptImage{Data: *image.Data, MIMEType: *image.MIMEType})
-		}
-	}
-	return images
-}
-
 // AgentDeliveryInput is the validated wire-level part of an agent delivery.
 type AgentDeliveryInput struct {
 	Message      string
