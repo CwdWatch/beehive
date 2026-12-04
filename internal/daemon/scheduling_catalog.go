@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -98,4 +99,173 @@ func PageCronJobs(jobs []core.AgentCronJob, offset, limit int) ([]core.AgentCron
 	}
 	page := append([]core.AgentCronJob(nil), jobs[offset:end]...)
 	return page, end
+}
+
+// SchedulingCatalogSource isolates supervisor/worker dependencies so catalog
+// policy can be used before a concrete Supervisor routing API is available.
+// Implementations return current worker rows and the passive artifact rows.
+type SchedulingCatalogSource interface {
+	WorkerCronJobs() ([][]core.AgentCronJob, error)
+	PassiveCronJobs(includeInactive bool) ([]core.AgentCronJob, error)
+	WorkerHeartbeats() ([][]json.RawMessage, error)
+	PassiveHeartbeatRows() ([]json.RawMessage, error)
+}
+
+// SchedulingCatalog reads a merged view from its source. Mutation and routing
+// callbacks belong to the composition layer, where live-worker ownership exists.
+type SchedulingCatalog struct{ Source SchedulingCatalogSource }
+
+// CronJobs merges worker and passive catalogs, deduplicates by job ID, applies
+// the Rust catalog's active/paused default filter, and sorts by next run time.
+func (c SchedulingCatalog) CronJobs(includeInactive bool) ([]core.AgentCronJob, error) {
+	if c.Source == nil {
+		return nil, fmt.Errorf("scheduling catalog source is required")
+	}
+	workers, err := c.Source.WorkerCronJobs()
+	if err != nil {
+		return nil, fmt.Errorf("list worker cron jobs: %w", err)
+	}
+	passive, err := c.Source.PassiveCronJobs(includeInactive)
+	if err != nil {
+		return nil, fmt.Errorf("list passive cron jobs: %w", err)
+	}
+	seen := make(map[string]struct{})
+	jobs := make([]core.AgentCronJob, 0)
+	add := func(job core.AgentCronJob) {
+		if !includeInactive && job.Status != core.JobStatusActive && job.Status != core.JobStatusPaused {
+			return
+		}
+		if _, ok := seen[job.ID]; ok {
+			return
+		}
+		seen[job.ID] = struct{}{}
+		jobs = append(jobs, job)
+	}
+	for _, rows := range workers {
+		for _, job := range rows {
+			add(job)
+		}
+	}
+	for _, job := range passive {
+		add(job)
+	}
+	SortCronJobs(jobs)
+	return jobs, nil
+}
+
+// Heartbeats merges worker-provided JSON rows and passive heartbeat rows by
+// nested job.id. A worker failure is surfaced rather than returning a partial
+// catalog, allowing callers to preserve their last-known view.
+func (c SchedulingCatalog) Heartbeats() ([]json.RawMessage, error) {
+	if c.Source == nil {
+		return nil, fmt.Errorf("scheduling catalog source is required")
+	}
+	workers, err := c.Source.WorkerHeartbeats()
+	if err != nil {
+		return nil, fmt.Errorf("list worker heartbeats: %w", err)
+	}
+	passive, err := c.Source.PassiveHeartbeatRows()
+	if err != nil {
+		return nil, fmt.Errorf("list passive heartbeats: %w", err)
+	}
+	seen := make(map[string]struct{})
+	rows := make([]json.RawMessage, 0)
+	add := func(row json.RawMessage) {
+		var envelope struct {
+			Job struct {
+				ID string `json:"id"`
+			} `json:"job"`
+		}
+		if json.Unmarshal(row, &envelope) != nil || envelope.Job.ID == "" {
+			return
+		}
+		if _, ok := seen[envelope.Job.ID]; ok {
+			return
+		}
+		seen[envelope.Job.ID] = struct{}{}
+		rows = append(rows, append(json.RawMessage(nil), row...))
+	}
+	for _, group := range workers {
+		for _, row := range group {
+			add(row)
+		}
+	}
+	for _, row := range passive {
+		add(row)
+	}
+	return rows, nil
+}
+
+// SchedulingCatalogMutations supplies ownership-aware operations for commands
+// whose policy is independent of transport encoding. Supervisor implementations
+// provide these callbacks using their live registry and durable artifact store.
+type SchedulingCatalogMutations interface {
+	ManagePassiveHeartbeat(activeSessionID, jobID, action string, edit json.RawMessage) (json.RawMessage, bool, error)
+	ManageWorkerHeartbeat(activeSessionID, jobID, action string, edit json.RawMessage) (json.RawMessage, error)
+	CancelWorkerCron(jobID string) (json.RawMessage, bool, error)
+	CancelPassiveCron(jobID string) (json.RawMessage, bool, error)
+	AddScheduledJob(command json.RawMessage) (json.RawMessage, string, bool, error)
+	PromoteOwnedSession(sessionID, clientID string) error
+}
+
+// ManageHeartbeat tries the passive durable store first, then delegates to the
+// resident worker when no passive row was mutated. Edit validation is supplied
+// by the callback because schedule parsing belongs to core's cron module.
+func ManageHeartbeat(ops SchedulingCatalogMutations, activeSessionID, jobID, action string, edit json.RawMessage) (json.RawMessage, error) {
+	if ops == nil {
+		return nil, fmt.Errorf("scheduling mutations are required")
+	}
+	if action == "edit" && len(edit) == 0 {
+		return nil, fmt.Errorf("Heartbeat edit payload is required")
+	}
+	row, managed, err := ops.ManagePassiveHeartbeat(activeSessionID, jobID, action, edit)
+	if err != nil {
+		return nil, err
+	}
+	if managed {
+		return row, nil
+	}
+	return ops.ManageWorkerHeartbeat(activeSessionID, jobID, action, edit)
+}
+
+// CancelCron searches workers before passive storage, matching the selectorless
+// cancel contract; callbacks report whether the given catalog owns the id.
+func CancelCron(ops SchedulingCatalogMutations, jobID string) (json.RawMessage, error) {
+	if ops == nil {
+		return nil, fmt.Errorf("scheduling mutations are required")
+	}
+	row, found, err := ops.CancelWorkerCron(jobID)
+	if err != nil {
+		return nil, err
+	}
+	if found {
+		return row, nil
+	}
+	row, found, err = ops.CancelPassiveCron(jobID)
+	if err != nil {
+		return nil, err
+	}
+	if !found {
+		return nil, fmt.Errorf("No cron job found: %s", jobID)
+	}
+	return row, nil
+}
+
+// AddScheduledJob forwards a cron_add/heartbeat_set command and only promotes
+// after successful forwarding when requested by the command.
+func AddScheduledJob(ops SchedulingCatalogMutations, command json.RawMessage, clientID string, promote bool) (json.RawMessage, error) {
+	if ops == nil {
+		return nil, fmt.Errorf("scheduling mutations are required")
+	}
+	response, sessionID, succeeded, err := ops.AddScheduledJob(command)
+	if err != nil {
+		return nil, err
+	}
+	if !promote || !succeeded {
+		return response, nil
+	}
+	if err := ops.PromoteOwnedSession(sessionID, clientID); err != nil {
+		return nil, err
+	}
+	return response, nil
 }
