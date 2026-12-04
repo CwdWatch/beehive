@@ -160,35 +160,38 @@ func (s *Supervisor) SeedRosterFamilyEdges(ctx context.Context, root string) []A
 
 // SpawnSeededHydration serializes reads to bound disk pressure and publishes a single batch.
 func (s *Supervisor) SpawnSeededHydration(ctx context.Context, rows []AgentRosterEntry) {
-	go func() {
-		changed := make([]AgentRosterEntry, 0)
-		for _, row := range rows {
-			var fields map[string]json.RawMessage
-			_ = json.Unmarshal(row.Summary, &fields)
-			file := rawStringValue(fields["sessionFile"])
-			if file == "" {
-				continue
-			}
-			s.rosterMu.Lock()
-			current := s.roster.Get(row.AgentID)
-			same := current != nil && reflect.DeepEqual(*current, row)
-			s.rosterMu.Unlock()
-			if !same {
-				continue
-			}
-			summary, ok := HydrateSeededRosterSummary(row.Summary, file)
-			if !ok {
-				continue
-			}
-			s.rosterMu.Lock()
-			current = s.roster.Get(row.AgentID)
-			if current != nil && reflect.DeepEqual(*current, row) {
-				changed = append(changed, s.roster.WriteSeeded(summary, false))
-			}
-			s.rosterMu.Unlock()
+	go func() { s.HydrateSeededRows(ctx, rows) }()
+}
+
+// HydrateSeededRows serializes transcript reads and writes back only while the roster holds the pre-read row.
+func (s *Supervisor) HydrateSeededRows(_ context.Context, rows []AgentRosterEntry) {
+	changed := make([]AgentRosterEntry, 0)
+	for _, row := range rows {
+		var fields map[string]json.RawMessage
+		_ = json.Unmarshal(row.Summary, &fields)
+		file := rawStringValue(fields["sessionFile"])
+		if file == "" {
+			continue
 		}
-		s.PushSeededRows(changed)
-	}()
+		s.rosterMu.Lock()
+		current := s.roster.Get(row.AgentID)
+		same := current != nil && reflect.DeepEqual(*current, row)
+		s.rosterMu.Unlock()
+		if !same {
+			continue
+		}
+		summary, ok := HydrateSeededRosterSummary(row.Summary, file)
+		if !ok {
+			continue
+		}
+		s.rosterMu.Lock()
+		current = s.roster.Get(row.AgentID)
+		if current != nil && reflect.DeepEqual(*current, row) {
+			changed = append(changed, s.roster.WriteSeeded(summary, false))
+		}
+		s.rosterMu.Unlock()
+	}
+	s.PushSeededRows(changed)
 }
 
 // PushSeededRows ships rows only while they remain current, using replay semantics.
