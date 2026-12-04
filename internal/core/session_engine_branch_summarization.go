@@ -149,6 +149,41 @@ func branchSummaryMessage(entry types.FileEntry) (types.AgentMessage, bool) {
 		msg.Role = role
 		msg.Raw = append(json.RawMessage(nil), envelope.Data...)
 		return msg, role != ""
+	case "custommessage", "custom_message":
+		var payload struct {
+			CustomType string          `json:"customType"`
+			Content    json.RawMessage `json:"content"`
+			Display    bool            `json:"display"`
+			Timestamp  uint64          `json:"timestamp"`
+		}
+		if json.Unmarshal(envelope.Data, &payload) != nil || payload.CustomType == "harness_digest" || payload.CustomType == IPYTHON_STATE_CUSTOM_TYPE {
+			return msg, false
+		}
+		msg.Role = "custom"
+		msg.Raw, _ = json.Marshal(map[string]any{"role": "custom", "customType": payload.CustomType, "content": payload.Content, "timestamp": payload.Timestamp})
+		return msg, true
+	case "branchsummary", "branch_summary":
+		var payload struct {
+			Summary   string `json:"summary"`
+			Timestamp uint64 `json:"timestamp"`
+		}
+		if json.Unmarshal(envelope.Data, &payload) != nil {
+			return msg, false
+		}
+		msg.Role = "branchSummary"
+		msg.Raw, _ = json.Marshal(map[string]any{"role": "branchSummary", "summary": payload.Summary, "timestamp": payload.Timestamp})
+		return msg, true
+	case "compaction", "compactionSummary", "compaction_summary":
+		var payload struct {
+			Summary   string `json:"summary"`
+			Timestamp uint64 `json:"timestamp"`
+		}
+		if json.Unmarshal(envelope.Data, &payload) != nil {
+			return msg, false
+		}
+		msg.Role = "compactionSummary"
+		msg.Raw, _ = json.Marshal(map[string]any{"role": "compactionSummary", "summary": payload.Summary, "timestamp": payload.Timestamp})
+		return msg, true
 	}
 	return msg, false
 }
