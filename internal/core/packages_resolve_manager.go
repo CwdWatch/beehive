@@ -35,6 +35,7 @@ func (m *PackageManager) Resolve() (ResolvedPaths, error) {
 			}
 		}
 	}
+	m.addAutoDiscoveredPackageResources(&a)
 	for _, pkg := range m.ListConfiguredPackages() {
 		parsed := ParsePackageSource(pkg.Source)
 		var root string
@@ -51,28 +52,11 @@ func (m *PackageManager) Resolve() (ResolvedPaths, error) {
 			continue
 		}
 		meta := PathMetadata{Source: PackageResourceSource(pkg.Source), Scope: SourceScope(pkg.Scope), Origin: PackageOrigin, BaseDir: root}
-		manifest := readBeehiveManifest(root)
 		for _, typ := range []ResourceType{SkillsResource, PromptsResource} {
-			var paths []string
-			if manifest != nil {
-				patterns := manifest.entries(typ)
-				if patterns != nil {
-					for _, pat := range *patterns {
-						paths = append(paths, filepath.Join(root, filepath.FromSlash(pat)))
-					}
-				} else {
-					paths = collectResourceFiles(filepath.Join(root, resourceTypeDirName(typ)), typ)
-				}
-			} else {
-				paths = collectResourceFiles(filepath.Join(root, resourceTypeDirName(typ)), typ)
-			}
-			for _, p := range paths {
-				if _, e := os.Stat(p); e == nil {
-					a.mapFor(typ).Add(p, meta, nil)
-				}
+			for _, path := range collectPackageResourcePaths(root, typ) {
+				a.mapFor(typ).Add(path, meta, nil)
 			}
 		}
 	}
-	_ = json.Valid
 	return ToResolvedPaths(a), nil
 }
