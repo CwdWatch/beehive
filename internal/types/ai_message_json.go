@@ -93,7 +93,7 @@ func (b *AssistantContentBlock) UnmarshalJSON(raw []byte) error {
 	}
 }
 func (c UserContent) MarshalJSON() ([]byte, error) {
-	if c.Text != "" {
+	if c.Blocks == nil {
 		return json.Marshal(c.Text)
 	}
 	return json.Marshal(c.Blocks)
