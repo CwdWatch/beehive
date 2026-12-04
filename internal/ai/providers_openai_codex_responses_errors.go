@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	shared "github.com/csmoke66/beehive/internal/types"
 )
 
 type CodexAPIError struct {
@@ -267,4 +269,38 @@ func ParseCodexHTTPError(status uint16, body string, retryAfterHeader string, no
 		}
 	}
 	return CodexAPIError{Message: message, Code: code, Status: &status, RetryAfterMS: retry}
+}
+
+func ApplyCodexServiceTierPricing(usage *Usage, serviceTier *string, modelID string) {
+	multiplier := GetCodexServiceTierCostMultiplier(modelID, serviceTier)
+	if multiplier == 1 {
+		return
+	}
+	usage.Cost.Input *= multiplier
+	usage.Cost.Output *= multiplier
+	usage.Cost.CacheRead *= multiplier
+	usage.Cost.CacheWrite *= multiplier
+	usage.Cost.Total = usage.Cost.Input + usage.Cost.Output + usage.Cost.CacheRead + usage.Cost.CacheWrite
+}
+func CodexTransportFailureDetails(configured string, eventsEmitted bool, requestBytes int) map[string]any {
+	details := map[string]any{"configuredTransport": configured, "eventsEmitted": eventsEmitted, "phase": "before_message_stream_start", "requestBytes": requestBytes}
+	if eventsEmitted {
+		details["phase"] = "after_message_stream_start"
+	} else {
+		details["fallbackTransport"] = "sse"
+	}
+	return details
+}
+func AppendCodexTransportFailureDiagnostic(output *AssistantMessage, err WebSocketTransportError, configured string, eventsEmitted bool, requestBytes int) {
+	name := err.ErrorName()
+	errorInfo := shared.DiagnosticErrorInfo{Name: &name, Message: err.Message}
+	if err.Code != nil {
+		errorInfo.Code, _ = json.Marshal(*err.Code)
+	}
+	diagnostic := shared.AssistantMessageDiagnostic{Type: "provider_transport_failure", Timestamp: uint64(time.Now().UnixMilli()), Error: &errorInfo, Details: shared.NewOrderedObject()}
+	for key, value := range CodexTransportFailureDetails(configured, eventsEmitted, requestBytes) {
+		raw, _ := json.Marshal(value)
+		diagnostic.Details.Set(key, raw)
+	}
+	output.Diagnostics = append(output.Diagnostics, diagnostic)
 }
