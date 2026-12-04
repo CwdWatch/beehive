@@ -4,19 +4,67 @@ import (
 	"encoding/json"
 	"strconv"
 	"strings"
-	"time"
 )
 
 func TimestampToMs(s string) *int64 {
 	s = strings.TrimSpace(s)
-	layouts := []string{time.RFC3339Nano, "2006-01-02T15:04Z07:00", "2006-01-02T15:04-0700", "2006-01-02 15:04:05Z07:00", "2006-01-02 15:04:05", "2006-01-02"}
-	for _, l := range layouts {
-		if t, e := time.Parse(l, s); e == nil {
-			v := t.UnixMilli()
-			return &v
+	m := incidentTimestampPattern.FindStringSubmatch(s)
+	if len(m) == 0 {
+		return nil
+	}
+	year, _ := strconv.ParseInt(m[1], 10, 64)
+	month, _ := strconv.ParseUint(m[2], 10, 32)
+	day, _ := strconv.ParseUint(m[3], 10, 32)
+	y, mo, d := year, uint32(month), uint32(day)
+	days, ok := DaysFromCivil(y, mo, d)
+	if !ok {
+		return nil
+	}
+	ry, rm, rd := CivilFromDays(days)
+	if ry != y || rm != mo || rd != d {
+		return nil
+	}
+	hour, min, sec := int64(0), int64(0), int64(0)
+	ms := int64(0)
+	zone := int64(0)
+	if m[4] != "" {
+		hour, _ = strconv.ParseInt(m[4], 10, 64)
+		min, _ = strconv.ParseInt(m[5], 10, 64)
+		if m[6] != "" {
+			sec, _ = strconv.ParseInt(m[6], 10, 64)
+		}
+		if m[7] != "" {
+			frac := m[7]
+			if len(frac) > 3 {
+				frac = frac[:3]
+			}
+			for len(frac) < 3 {
+				frac += "0"
+			}
+			ms, _ = strconv.ParseInt(frac, 10, 64)
+		}
+		if hour > 23 || min > 59 || sec > 59 {
+			return nil
+		}
+		if m[8] != "" && m[8] != "Z" {
+			z := strings.ReplaceAll(m[8], ":", "")
+			sign := int64(1)
+			if z[0] == '-' {
+				sign = -1
+			}
+			zh, _ := strconv.ParseInt(z[1:3], 10, 64)
+			zm := int64(0)
+			if len(z) > 3 {
+				zm, _ = strconv.ParseInt(z[3:5], 10, 64)
+			}
+			if zh > 23 || zm > 59 {
+				return nil
+			}
+			zone = sign * (zh*3600000 + zm*60000)
 		}
 	}
-	return nil
+	v := days*86400000 + hour*3600000 + min*60000 + sec*1000 + ms - zone
+	return &v
 }
 func ParseIncidentLogLine(line string) *IncidentLogEntry {
 	var m map[string]json.RawMessage
