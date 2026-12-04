@@ -31,7 +31,7 @@ type SimpleStreamOptions struct {
 func SimpleStreamOptionsFromBase(base StreamOptions) SimpleStreamOptions {
 	return SimpleStreamOptions{Base: base}
 }
-func (m *types.Model) SupportsImageInput() bool {
+func SupportsImageInput(m *types.Model) bool {
 	for _, v := range m.Input {
 		if v == types.ModelInputImage {
 			return true
@@ -39,7 +39,7 @@ func (m *types.Model) SupportsImageInput() bool {
 	}
 	return false
 }
-func (m *types.Model) SupportsVideoInput() bool {
+func SupportsVideoInput(m *types.Model) bool {
 	for _, v := range m.Input {
 		if v == types.ModelInputVideo {
 			return true
@@ -47,7 +47,7 @@ func (m *types.Model) SupportsVideoInput() bool {
 	}
 	return false
 }
-func (m *types.Model) ThinkingLevelMapValue(level types.ModelThinkingLevel) (*string, bool) {
+func ThinkingLevelMapValue(m *types.Model, level types.ModelThinkingLevel) (*string, bool) {
 	v, ok := m.ThinkingLevelMap[level]
 	return v, ok
 }
