@@ -412,3 +412,15 @@ func RemindAgentContext(controller AgentMessageController, data map[string]any) 
 	}
 	return receiptValue(receipt), nil
 }
+
+// RegisterAgentMessageHandlers returns the host operation table. The obsolete
+// roster operation intentionally reports the migration path to agent_observe.
+func RegisterAgentMessageHandlers(controller AgentMessageController) map[string]AgentObserveRequestHandler {
+	return map[string]AgentObserveRequestHandler{
+		"agent_message.send":           func(data map[string]any) (any, error) { return SendAgentMessage(controller, data) },
+		"agent_message.remind_context": func(data map[string]any) (any, error) { return RemindAgentContext(controller, data) },
+		"agent_message.list_agents": func(map[string]any) (any, error) {
+			return nil, fmt.Errorf("agent_message.list_agents was removed; the family roster now lives in agent_observe.list_agents(). Restart the Python kernel to load the current skills, then call await agent_observe.list_agents()")
+		},
+	}
+}
