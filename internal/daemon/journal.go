@@ -310,7 +310,7 @@ type WorkerQueueItemRecord struct {
 	QueueVisible  bool              `json:"queue_visible"`
 	Policy        string            `json:"policy"`
 	ForcedBatch   bool              `json:"forced_batch"`
-	Images        []json.RawMessage `json:"images"`
+	Images        []json.RawMessage `json:"images,omitempty"`
 }
 
 type WorkerQueueSnapshotRecord struct {
