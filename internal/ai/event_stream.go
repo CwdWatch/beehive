@@ -8,70 +8,56 @@ import (
 	"time"
 )
 
-type AssistantMessage = types.AssistantMessage
-type AssistantMessageEvent = types.AssistantMessageEvent
-type StopReason = types.StopReason
+type AssistantMessageEventExt struct{ Event types.AssistantMessageEvent }
 
-type AssistantMessageEventExt interface {
-	EventType() string
-	IsTerminal() bool
-	TerminalMessage() *types.AssistantMessage
-	Partial() *types.AssistantMessage
-	ContentIndex() *uint64
-	Delta() *string
+func (e AssistantMessageEventExt) EventType() string { return e.Event.Type }
+func (e AssistantMessageEventExt) IsTerminal() bool {
+	return e.Event.Type == "done" || e.Event.Type == "error"
 }
-
-func (e types.AssistantMessageEvent) EventType() string { return e.Type }
-func (e types.AssistantMessageEvent) IsTerminal() bool  { return e.Type == "done" || e.Type == "error" }
-func (e types.AssistantMessageEvent) TerminalMessage() *types.AssistantMessage {
-	if !e.IsTerminal() {
+func (e AssistantMessageEventExt) TerminalMessage() *types.AssistantMessage {
+	if !(AssistantMessageEventExt{Event: e}).IsTerminal() {
 		return nil
 	}
-	key := "message"
-	if e.Type == "error" {
-		key = "error"
+	k := "message"
+	if e.Event.Type == "error" {
+		k = "error"
 	}
-	var m types.AssistantMessage
-	if json.Unmarshal(e.Raw, &map[string]json.RawMessage{}) != nil {
-		return nil
-	}
-	var v map[string]json.RawMessage
-	if json.Unmarshal(e.Raw, &v) != nil || json.Unmarshal(v[key], &m) != nil {
-		return nil
-	}
-	return &m
+	return eventMessage(e.Event, k)
 }
-func (e types.AssistantMessageEvent) Partial() *types.AssistantMessage {
-	key := "partial"
-	if e.Type == "done" {
-		key = "message"
+func (e AssistantMessageEventExt) Partial() *types.AssistantMessage {
+	k := "partial"
+	if e.Event.Type == "done" {
+		k = "message"
 	}
-	if e.Type == "error" {
-		key = "error"
+	if e.Event.Type == "error" {
+		k = "error"
 	}
-	var v map[string]json.RawMessage
-	var m types.AssistantMessage
-	if json.Unmarshal(e.Raw, &v) != nil || json.Unmarshal(v[key], &m) != nil {
-		return nil
-	}
-	return &m
+	return eventMessage(e.Event, k)
 }
-func (e types.AssistantMessageEvent) ContentIndex() *uint64 {
+func (e AssistantMessageEventExt) ContentIndex() *uint64 {
 	var v struct {
 		ContentIndex *uint64 `json:"contentIndex"`
 	}
-	_ = json.Unmarshal(e.Raw, &v)
+	_ = json.Unmarshal(e.Event.Raw, &v)
 	return v.ContentIndex
 }
-func (e types.AssistantMessageEvent) Delta() *string {
-	if e.Type != "text_delta" && e.Type != "thinking_delta" && e.Type != "toolcall_delta" {
+func (e AssistantMessageEventExt) Delta() *string {
+	if e.Event.Type != "text_delta" && e.Event.Type != "thinking_delta" && e.Event.Type != "toolcall_delta" {
 		return nil
 	}
 	var v struct {
 		Delta *string `json:"delta"`
 	}
-	_ = json.Unmarshal(e.Raw, &v)
+	_ = json.Unmarshal(e.Event.Raw, &v)
 	return v.Delta
+}
+func eventMessage(e types.AssistantMessageEvent, key string) *types.AssistantMessage {
+	var v map[string]json.RawMessage
+	var m types.AssistantMessage
+	if json.Unmarshal(e.Raw, &v) != nil || json.Unmarshal(v[key], &m) != nil {
+		return nil
+	}
+	return &m
 }
 
 type eventStreamState struct {
@@ -105,9 +91,9 @@ func (w *AssistantMessageEventWriter) Push(e types.AssistantMessageEvent) {
 	s.mu.Lock()
 	if !s.state.done {
 		s.state.queue = append(s.state.queue, e)
-		if e.IsTerminal() {
+		if (AssistantMessageEventExt{Event: e}).IsTerminal() {
 			s.state.done = true
-			if m := e.TerminalMessage(); m != nil && s.state.resolved == nil {
+			if m := (AssistantMessageEventExt{Event: e}).TerminalMessage(); m != nil && s.state.resolved == nil {
 				s.state.resolved = m
 			}
 		}
