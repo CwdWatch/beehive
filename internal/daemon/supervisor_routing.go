@@ -248,7 +248,7 @@ func (s *Supervisor) wakeRosterSession(ctx context.Context, selector string) (Wa
 	if info, ok := ReadSessionInfo(sessionFile); ok {
 		cwd = info.CWD
 	}
-	create := DaemonCommand{Type: "create", SessionPath: sessionFile, ContinueRecent: false, Config: map[string]any{"cwd": cwd, "rlmDepth": row.Summary["rlmDepth"]}, RuntimeMetadata: RevivedRuntimeMetadata(row.Summary)}
+	create := DaemonCommand{Type: "create", SessionPath: sessionFile, ContinueRecent: false, Config: map[string]any{"cwd": cwd, "rlmDepth": row.Summary["rlmDepth"]}, RuntimeMetadata: revivedRuntimeMetadata(row.Summary)}
 	if resident := s.registry.FindBySessionFile(sessionFile); resident != nil {
 		return WakeOutcome{Kind: WakeOutcomeWoken, Resident: resident}, true
 	}
@@ -265,7 +265,7 @@ func (s *Supervisor) wakeRosterSession(ctx context.Context, selector string) (Wa
 
 // SavedSessionMessages reads and filters a stopped session's messages away from the async
 // runtime, then returns the same reply tree used by a resident worker.
-func SavedSessionMessages(sessionFile string, start int64, limit uint64, roles []string) (any, error) {
+func savedSessionMessages(sessionFile string, start int64, limit uint64, roles []string) (any, error) {
 	query, err := NewSessionMessagesQuery(start, limit, roles)
 	if err != nil {
 		return nil, err
@@ -279,7 +279,7 @@ func SavedSessionMessages(sessionFile string, start int64, limit uint64, roles [
 
 // resolveLedgerChild follows the Rust deletion precedence: matching stem and child id,
 // latest edge with the child id, then stem-only when no id was supplied.
-func ResolveLedgerChild(edges []RlmLedgerEdge, selector string, childID *string) (string, string, bool) {
+func resolveLedgerChild(edges []RlmLedgerEdge, selector string, childID *string) (string, string, bool) {
 	stemMatch := func(edge RlmLedgerEdge) bool {
 		return strings.TrimSuffix(filepath.Base(edge.Child), filepath.Ext(edge.Child)) == selector
 	}
@@ -306,7 +306,7 @@ func ResolveLedgerChild(edges []RlmLedgerEdge, selector string, childID *string)
 
 // RevivedRuntimeMetadata preserves the identity needed to re-register an RLM child beneath
 // its parent rather than exposing it as a top-level session.
-func RevivedRuntimeMetadata(summary map[string]any) map[string]any {
+func revivedRuntimeMetadata(summary map[string]any) map[string]any {
 	childID, ok := summary["rlmChildId"].(string)
 	if !ok || childID == "" {
 		return map[string]any{}
@@ -363,7 +363,7 @@ func (s *Supervisor) tombstoneSavedRLMChild(ctx context.Context, selector string
 	if err != nil {
 		return fmt.Errorf("read the spawn ledger edges: %w", err)
 	}
-	resolvedID, sessionFile, ok := ResolveLedgerChild(edges, selector, childID)
+	resolvedID, sessionFile, ok := resolveLedgerChild(edges, selector, childID)
 	if ok {
 		if err := ledger.AppendDelete(resolvedID, sessionFile, reason); err != nil {
 			return fmt.Errorf("tombstone RLM subagent %s: %w", resolvedID, err)
@@ -379,7 +379,7 @@ func (s *Supervisor) tombstoneSavedRLMChild(ctx context.Context, selector string
 				deletedEdges = append(deletedEdges, edge)
 			}
 		}
-		resolvedID, sessionFile, ok = ResolveLedgerChild(deletedEdges, selector, childID)
+		resolvedID, sessionFile, ok = resolveLedgerChild(deletedEdges, selector, childID)
 		if !ok {
 			return fmt.Errorf("stopped RLM subagent %q is not in the spawn ledger", selector)
 		}
