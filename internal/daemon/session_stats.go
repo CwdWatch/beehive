@@ -2,8 +2,8 @@ package daemon
 
 import (
 	"encoding/json"
-	"math"
-	"strings"
+
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 // SessionStats computes transcript counts, usage totals, and estimated context load.
@@ -12,18 +12,32 @@ func SessionStats(store *SessionFile, contextWindow *uint64) map[string]any {
 	branch, _ := store.BranchPath(store.LeafID)
 	messages := make([]json.RawMessage, 0)
 	counts := map[string]uint64{"userMessages": 0, "assistantMessages": 0, "toolCalls": 0, "toolResults": 0}
-	var input, output, cacheRead, cacheWrite uint64
-	var cost float64
-	for _, entry := range branch {
+	boundary := -1
+	for i, entry := range branch {
+		if entry.Type == "compaction" {
+			boundary = i
+			if id := usageRawString(entry.Fields["firstKeptEntryId"]); id != "" {
+				for j, candidate := range branch {
+					if candidate.ID == id {
+						boundary = j
+						break
+					}
+				}
+			}
+		}
+	}
+	countedMessages := uint64(0)
+	for i, entry := range branch {
 		if entry.Type != "message" {
 			continue
 		}
 		raw := entry.Fields["message"]
 		messages = append(messages, raw)
 		var m map[string]any
-		if json.Unmarshal(raw, &m) != nil {
+		if json.Unmarshal(raw, &m) != nil || i < boundary {
 			continue
 		}
+		countedMessages++
 		switch m["role"] {
 		case "user":
 			counts["userMessages"]++
@@ -36,21 +50,13 @@ func SessionStats(store *SessionFile, contextWindow *uint64) map[string]any {
 					}
 				}
 			}
-			if usage, ok := m["usage"].(map[string]any); ok {
-				input += uintField(usage, "input")
-				output += uintField(usage, "output")
-				cacheRead += uintField(usage, "cacheRead")
-				cacheWrite += uintField(usage, "cacheWrite")
-				if c, ok := usage["cost"].(float64); ok {
-					cost += c
-				}
-			}
 		case "toolResult":
 			counts["toolResults"]++
 		}
 	}
-	counts["totalMessages"] = uint64(len(messages))
-	result := map[string]any{"sessionFile": store.Path, "sessionId": store.Header.ID, "userMessages": counts["userMessages"], "assistantMessages": counts["assistantMessages"], "toolCalls": counts["toolCalls"], "toolResults": counts["toolResults"], "totalMessages": counts["totalMessages"], "tokens": map[string]uint64{"input": input, "output": output, "cacheRead": cacheRead, "cacheWrite": cacheWrite, "total": input + output + cacheRead + cacheWrite}, "cost": cost}
+	counts["totalMessages"] = countedMessages
+	_, spend := ComputeOwnAndTotalUsage(branch, store.Entries)
+	result := map[string]any{"sessionFile": store.Path, "sessionId": store.Header.ID, "userMessages": counts["userMessages"], "assistantMessages": counts["assistantMessages"], "toolCalls": counts["toolCalls"], "toolResults": counts["toolResults"], "totalMessages": counts["totalMessages"], "tokens": map[string]uint64{"input": spend.Input, "output": spend.Output, "cacheRead": spend.CacheRead, "cacheWrite": spend.CacheWrite, "total": spend.Input + spend.Output + spend.CacheRead + spend.CacheWrite}, "cost": spend.Cost.Total}
 	if contextWindow != nil && *contextWindow > 0 {
 		// After compaction, an estimate is unavailable until a valid assistant usage anchors it.
 		lastCompact := -1
@@ -61,7 +67,7 @@ func SessionStats(store *SessionFile, contextWindow *uint64) map[string]any {
 		}
 		anchor := -1
 		for i := range messages {
-			if validUsage(messages[i]) {
+			if len(types.ValidAssistantUsage(messages[i])) > 0 {
 				anchor = i
 			}
 		}
@@ -69,7 +75,7 @@ func SessionStats(store *SessionFile, contextWindow *uint64) map[string]any {
 		if lastCompact >= 0 {
 			hasPost := false
 			for i := lastCompact + 1; i < len(branch); i++ {
-				if branch[i].Type == "message" && validUsage(branch[i].Fields["message"]) {
+				if branch[i].Type == "message" && len(types.ValidAssistantUsage(branch[i].Fields["message"])) > 0 {
 					hasPost = true
 				}
 			}
@@ -89,33 +95,17 @@ func SessionStats(store *SessionFile, contextWindow *uint64) map[string]any {
 	}
 	return result
 }
-func uintField(m map[string]any, k string) uint64 {
-	n, _ := m[k].(float64)
-	if n > 0 && n < float64(math.MaxUint64) {
-		return uint64(n)
-	}
-	return 0
-}
-func validUsage(raw json.RawMessage) bool {
-	var m map[string]any
-	if json.Unmarshal(raw, &m) != nil || m["role"] != "assistant" {
-		return false
-	}
-	u, ok := m["usage"].(map[string]any)
-	return ok && (uintField(u, "input")+uintField(u, "output")+uintField(u, "cacheRead")+uintField(u, "cacheWrite") > 0)
-}
-func estimateContext(msgs []json.RawMessage, anchor int) any {
+func estimateContext(messages []json.RawMessage, anchor int) uint64 {
 	var tokens uint64
 	start := 0
 	if anchor >= 0 {
-		var m map[string]any
-		_ = json.Unmarshal(msgs[anchor], &m)
-		u, _ := m["usage"].(map[string]any)
-		tokens = uintField(u, "input") + uintField(u, "cacheRead") + uintField(u, "cacheWrite")
+		var message map[string]json.RawMessage
+		_ = json.Unmarshal(messages[anchor], &message)
+		tokens = types.CalculateContextTokens(message["usage"])
 		start = anchor + 1
 	}
-	for _, raw := range msgs[start:] {
-		tokens += uint64((len(strings.TrimSpace(string(raw))) + 3) / 4)
+	for _, message := range messages[start:] {
+		tokens += types.EstimateTokens(message)
 	}
 	return tokens
 }
