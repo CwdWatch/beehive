@@ -199,3 +199,16 @@ func TestContextTreeWalkMergesRosterLedgerAndUsageSources(t *testing.T) {
 		t.Fatalf("persisted and deleted ledger rows: %#v", walk.Persisted)
 	}
 }
+
+func TestContextTreeCacheServingReturnsIndependentNestedValues(t *testing.T) {
+	c := NewContextTreeCache()
+	sid := "session"
+	c.state = &CachedContextTreeWalk{SessionID: sid, LiveNodes: map[string]map[string]any{}, Persisted: []map[string]any{{"id": "child", "totalUsage": map[string]any{"input": uint64(10)}, "children": []any{map[string]any{"id": "grandchild"}}}}, ExcludedSnapshots: map[string]struct{}{}}
+	first := c.ServeChildren(&sid, nil)
+	first[0]["totalUsage"].(map[string]any)["input"] = uint64(0)
+	first[0]["children"].([]any)[0].(map[string]any)["id"] = "mutated"
+	next := c.ServeChildren(&sid, nil)
+	if next[0]["totalUsage"].(map[string]any)["input"] != uint64(10) || next[0]["children"].([]any)[0].(map[string]any)["id"] != "grandchild" {
+		t.Fatalf("caller mutation changed cache: %#v", next)
+	}
+}

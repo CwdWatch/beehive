@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"path/filepath"
 	"sync"
 	"time"
@@ -168,7 +169,11 @@ func (c *ContextTreeCache) PokeRefresh(ctx context.Context, sessionID *string, s
 			c.stateMu.Unlock()
 			if !fresh {
 				result, err := walk(ctx, req.sessionID, req.sessionFile)
-				if err == nil && result != nil {
+				if err != nil {
+					slog.Error("context tree walk failed", "error", err)
+				} else if result == nil {
+					slog.Error("context tree walk failed", "error", "walk returned no result")
+				} else {
 					c.invalidatedMu.Lock()
 					for id := range c.invalidated {
 						delete(result.LiveNodes, id)
@@ -209,9 +214,24 @@ func cloneContextNode(n map[string]any) map[string]any {
 	}
 	out := make(map[string]any, len(n))
 	for k, v := range n {
-		out[k] = v
+		out[k] = cloneContextTreeValue(v)
 	}
 	return out
+}
+
+func cloneContextTreeValue(value any) any {
+	switch value := value.(type) {
+	case map[string]any:
+		return cloneContextNode(value)
+	case []any:
+		out := make([]any, len(value))
+		for i, item := range value {
+			out[i] = cloneContextTreeValue(item)
+		}
+		return out
+	default:
+		return value
+	}
 }
 func emptyUsageValue() map[string]any { return usageValue(0, 0, 0, 0, 0) }
 func contextTreeSnapshotKey(n map[string]any) string {
