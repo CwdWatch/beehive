@@ -1,0 +1,188 @@
+package daemon
+
+import (
+	"encoding/json"
+	"os"
+	"sync"
+	"time"
+)
+
+const AbortGraceMS uint64 = 10_000
+const AbortForwardTimeoutMS uint64 = 5_000
+
+// TerminalCompaction identifies a run whose abort did not settle before the grace deadline.
+type TerminalCompaction struct {
+	ActiveSessionID string
+	Reason          string
+}
+type inFlightCompaction struct {
+	id                      uint64
+	activeSessionID, reason string
+	abortRequested          bool
+}
+
+// CompactionSupervision tracks a single live compaction and rejects stale watchers by epoch.
+type CompactionSupervision struct {
+	mu      sync.Mutex
+	next    uint64
+	current *inFlightCompaction
+}
+
+// Arm starts a run, replacing the previous epoch.
+func (s *CompactionSupervision) Arm(activeSessionID, reason string) uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.next++
+	s.current = &inFlightCompaction{id: s.next, activeSessionID: activeSessionID, reason: reason}
+	return s.next
+}
+
+// ArmAbortedFallback creates a pending manual-abort epoch only when no run exists.
+func (s *CompactionSupervision) ArmAbortedFallback(activeSessionID string) uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.current != nil {
+		return s.current.id
+	}
+	s.next++
+	s.current = &inFlightCompaction{id: s.next, activeSessionID: activeSessionID, reason: "requested", abortRequested: true}
+	return s.next
+}
+
+// ObserveEnd clears whichever run emitted its terminal event.
+func (s *CompactionSupervision) ObserveEnd() { s.mu.Lock(); s.current = nil; s.mu.Unlock() }
+
+// ObserveWorkerGone declares only an abort-requested unresolved run terminal.
+func (s *CompactionSupervision) ObserveWorkerGone() *TerminalCompaction {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.current == nil || !s.current.abortRequested {
+		return nil
+	}
+	t := &TerminalCompaction{s.current.activeSessionID, s.current.reason}
+	s.current = nil
+	return t
+}
+
+// RequestAbort marks the current run and returns its epoch.
+func (s *CompactionSupervision) RequestAbort() (uint64, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.current == nil {
+		return 0, false
+	}
+	s.current.abortRequested = true
+	return s.current.id, true
+}
+
+// DeclareTerminalIfUnresolved is the grace-watch completion; a newer run invalidates it.
+func (s *CompactionSupervision) DeclareTerminalIfUnresolved(epoch uint64) *TerminalCompaction {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.current == nil || s.current.id != epoch || !s.current.abortRequested {
+		return nil
+	}
+	t := &TerminalCompaction{s.current.activeSessionID, s.current.reason}
+	s.current = nil
+	return t
+}
+
+// TerminalCompactionRecord is the durable declaration written before recovery consumes it.
+type TerminalCompactionRecord struct {
+	Version         uint32  `json:"version"`
+	Type            string  `json:"type"`
+	ActiveSessionID string  `json:"activeSessionId"`
+	SessionFile     *string `json:"sessionFile,omitempty"`
+	Reason          string  `json:"reason"`
+	DeclaredAt      string  `json:"declaredAt"`
+}
+
+// TerminalCompactionJournal stores unresolved terminal declarations as JSONL.
+type TerminalCompactionJournal struct {
+	mu      sync.Mutex
+	path    string
+	records map[string]TerminalCompactionRecord
+}
+
+// OpenTerminalCompactionJournal reads existing complete rows and tolerates an incomplete tail.
+func OpenTerminalCompactionJournal(path string) (*TerminalCompactionJournal, error) {
+	j := &TerminalCompactionJournal{path: path, records: map[string]TerminalCompactionRecord{}}
+	b, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return j, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	start := 0
+	for i, c := range b {
+		if c != '\n' {
+			continue
+		}
+		var rec TerminalCompactionRecord
+		if err := json.Unmarshal(b[start:i], &rec); err != nil {
+			return nil, err
+		}
+		j.records[rec.ActiveSessionID] = rec
+		start = i + 1
+	}
+	return j, nil
+}
+
+// Declare persists and indexes one terminal declaration.
+func (j *TerminalCompactionJournal) Declare(record TerminalCompactionRecord) error {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if _, ok := j.records[record.ActiveSessionID]; ok {
+		return nil
+	}
+	if record.Version == 0 {
+		record.Version = 1
+	}
+	if record.Type == "" {
+		record.Type = "interrupted_compaction"
+	}
+	if record.DeclaredAt == "" {
+		record.DeclaredAt = time.Now().UTC().Format(time.RFC3339Nano)
+	}
+	b, err := json.Marshal(record)
+	if err != nil {
+		return err
+	}
+	f, err := os.OpenFile(j.path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+	if err != nil {
+		return err
+	}
+	if _, err = f.Write(append(b, '\n')); err != nil {
+		f.Close()
+		return err
+	}
+	if err = f.Close(); err != nil {
+		return err
+	}
+	j.records[record.ActiveSessionID] = record
+	return nil
+}
+
+// Pending returns the outstanding declaration for a worker.
+func (j *TerminalCompactionJournal) Pending(activeSessionID string) (TerminalCompactionRecord, bool) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	r, ok := j.records[activeSessionID]
+	return r, ok
+}
+
+// Consume removes a declaration after successful recovery handling.
+func (j *TerminalCompactionJournal) Consume(activeSessionID string) error {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	delete(j.records, activeSessionID)
+	data, err := json.Marshal(j.records)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(j.path, data, 0600)
+}
+
+// AbortGrace is the wait before the supervisor declares unresolved cancellation terminal.
+func AbortGrace() time.Duration { return time.Duration(AbortGraceMS) * time.Millisecond }
