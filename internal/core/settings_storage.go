@@ -4,7 +4,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
+	"time"
 )
 
 const ConfigDirName = ".beehive"
@@ -29,16 +31,32 @@ type FileSettingsStorage struct {
 func NewFileSettingsStorage(cwd, agentDir string) *FileSettingsStorage {
 	return &FileSettingsStorage{GlobalPath: filepath.Join(agentDir, "settings.json"), ProjectRoot: cwd, ProjectPath: filepath.Join(cwd, ConfigDirName, "settings.json")}
 }
-func (s *FileSettingsStorage) path(scope SettingsScope) string {
-	if scope == SettingsScopeProject {
-		return s.ProjectPath
+func (s *FileSettingsStorage) path(scope SettingsScope) (string, error) {
+	if scope != SettingsScopeProject {
+		return s.GlobalPath, nil
 	}
-	return s.GlobalPath
+	root, err := resolveWithMissing(s.ProjectRoot)
+	if err != nil {
+		return "", err
+	}
+	target, err := resolveWithMissing(s.ProjectPath)
+	if err != nil {
+		return "", err
+	}
+	rel, err := filepath.Rel(root, target)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("Project settings path %s resolves outside the project root %s", s.ProjectPath, s.ProjectRoot)
+	}
+	return target, nil
 }
 func (s *FileSettingsStorage) Read(scope SettingsScope) (*string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	b, e := os.ReadFile(s.path(scope))
+	path, e := s.path(scope)
+	if e != nil {
+		return nil, e
+	}
+	b, e := os.ReadFile(path)
 	if os.IsNotExist(e) {
 		return nil, nil
 	}
@@ -54,7 +72,18 @@ func (s *FileSettingsStorage) Read(scope SettingsScope) (*string, error) {
 func (s *FileSettingsStorage) WithLock(scope SettingsScope, update func(*string) *string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	path := s.path(scope)
+	path, e := s.path(scope)
+	if e != nil {
+		return e
+	}
+	if e = os.MkdirAll(filepath.Dir(path), 0700); e != nil {
+		return e
+	}
+	unlock, e := acquireSettingsLock(path)
+	if e != nil {
+		return e
+	}
+	defer unlock()
 	cur, e := os.ReadFile(path)
 	if os.IsNotExist(e) {
 		e = nil
@@ -77,8 +106,25 @@ func (s *FileSettingsStorage) WithLock(scope SettingsScope, update func(*string)
 	if e = os.MkdirAll(filepath.Dir(path), 0700); e != nil {
 		return e
 	}
-	tmp := fmt.Sprintf("%s.tmp%d", path, os.Getpid())
-	if e = os.WriteFile(tmp, []byte(*next), 0600); e != nil {
+	tmpFile, e := os.CreateTemp(filepath.Dir(path), ".settings-*.tmp")
+	if e != nil {
+		return e
+	}
+	tmp := tmpFile.Name()
+	defer os.Remove(tmp)
+	if e = tmpFile.Chmod(0600); e != nil {
+		tmpFile.Close()
+		return e
+	}
+	if _, e = tmpFile.WriteString(*next); e != nil {
+		tmpFile.Close()
+		return e
+	}
+	if e = tmpFile.Sync(); e != nil {
+		tmpFile.Close()
+		return e
+	}
+	if e = tmpFile.Close(); e != nil {
 		return e
 	}
 	return os.Rename(tmp, path)
@@ -110,4 +156,48 @@ func (s *InMemorySettingsStorage) WithLock(scope SettingsScope, fn func(*string)
 	defer s.mu.Unlock()
 	*s.slot(scope) = fn(*s.slot(scope))
 	return nil
+}
+
+// resolveWithMissing resolves existing symlinks while preserving a missing tail.
+func resolveWithMissing(path string) (string, error) {
+	absolute, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	var missing []string
+	for {
+		resolved, err := filepath.EvalSymlinks(absolute)
+		if err == nil {
+			for i := len(missing) - 1; i >= 0; i-- {
+				resolved = filepath.Join(resolved, missing[i])
+			}
+			return filepath.Clean(resolved), nil
+		}
+		if !os.IsNotExist(err) {
+			return "", err
+		}
+		parent, name := filepath.Dir(absolute), filepath.Base(absolute)
+		if parent == absolute {
+			return "", err
+		}
+		missing = append(missing, name)
+		absolute = parent
+	}
+}
+
+func acquireSettingsLock(path string) (func(), error) {
+	lockPath := path + ".lock"
+	for attempt := 0; attempt < 10; attempt++ {
+		err := os.Mkdir(lockPath, 0700)
+		if err == nil {
+			return func() { _ = os.Remove(lockPath) }, nil
+		}
+		if !os.IsExist(err) {
+			return nil, err
+		}
+		if attempt < 9 {
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	return nil, fmt.Errorf("Failed to acquire settings lock: lock already held: %s", lockPath)
 }
