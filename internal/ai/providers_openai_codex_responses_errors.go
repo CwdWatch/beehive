@@ -258,7 +258,7 @@ func ParseCodexHTTPError(status uint16, body string, retryAfterHeader string, no
 			friendly, bodyRetry, usage := CodexUsageLimitMessage(c, plan, resets, &status, nowMS)
 			if usage {
 				message = friendly
-				if bodyRetry != nil && (*retry == nil || *bodyRetry > **retry) {
+				if bodyRetry != nil && (retry == nil || *bodyRetry > *retry) {
 					retry = bodyRetry
 				}
 			} else if m != "" {
