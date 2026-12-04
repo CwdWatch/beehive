@@ -30,3 +30,27 @@ func ClientCommandType(command json.RawMessage) string {
 	_ = json.Unmarshal(v["type"], &kind)
 	return kind
 }
+
+// ClientActiveSessionSelector extracts the session selector from a bare command or
+// command envelope. The boolean preserves Rust Option semantics: null/absent is false,
+// while an explicitly empty string is present and will fail route resolution.
+func ClientActiveSessionSelector(command json.RawMessage) (string, bool) {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(command, &fields) != nil {
+		return "", false
+	}
+	if nested, ok := fields["command"]; ok {
+		if json.Unmarshal(nested, &fields) != nil {
+			return "", false
+		}
+	}
+	raw, ok := fields["activeSessionId"]
+	if !ok || string(raw) == "null" {
+		return "", false
+	}
+	var selector string
+	if json.Unmarshal(raw, &selector) != nil {
+		return "", false
+	}
+	return selector, true
+}

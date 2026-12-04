@@ -35,6 +35,19 @@ func ClientCommandPayload(command json.RawMessage, clientID string) (string, jso
 		}
 		delete(payload.Values, "config")
 	}
+	if kind == "attach" || kind == "reattach" {
+		var clientCapabilities []string
+		if raw, ok := payload.Values["capabilities"]; ok {
+			_ = json.Unmarshal(raw, &clientCapabilities)
+		} else {
+			clientCapabilities = []string{"attach_snapshot", "event_sequence"}
+		}
+		clientCapabilities = normalizeClientCapabilities(clientCapabilities)
+		clientCapsJSON, _ := json.Marshal(clientCapabilities)
+		workerCapsJSON, _ := json.Marshal([]string{"attach_snapshot", "event_sequence", "slim_attach"})
+		payload.Set("capabilities", workerCapsJSON)
+		payload.Set("clientCapabilities", clientCapsJSON)
+	}
 	result, err := json.Marshal(payload)
 	if err != nil {
 		return "", nil, fmt.Errorf("encode worker command: %w", err)
@@ -47,6 +60,9 @@ func ClientCommandPayload(command json.RawMessage, clientID string) (string, jso
 // schedule routing, whose final arm forwards the command to its addressed worker.
 func ClientCommandDomain(command json.RawMessage) string {
 	kind := ClientCommandType(command)
+	if kind == "delete_saved_session" && hasNoActiveSessionSelector(command) {
+		return "saved-session"
+	}
 	switch {
 	case isDaemonCommand(kind):
 		return "daemon"
@@ -63,4 +79,34 @@ func ClientCommandDomain(command json.RawMessage) string {
 	default:
 		return "worker-route"
 	}
+}
+
+// hasNoActiveSessionSelector matches the Rust Option semantics: absent and null
+// selectors are catalog operations; an empty string is a present selector.
+func hasNoActiveSessionSelector(command json.RawMessage) bool {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(command, &fields) != nil {
+		return false
+	}
+	if nested, ok := fields["command"]; ok {
+		if json.Unmarshal(nested, &fields) != nil {
+			return false
+		}
+	}
+	selector, ok := fields["activeSessionId"]
+	return !ok || string(selector) == "null"
+}
+
+// normalizeClientCapabilities mirrors the daemon protocol allowlist while preserving
+// the client's capability order and duplicates.
+func normalizeClientCapabilities(capabilities []string) []string {
+	var normalized []string
+	for _, capability := range capabilities {
+		switch capability {
+		case "attach_snapshot", "event_sequence", "slim_attach", "chunked_snapshot",
+			"client_owned_sessions", "elide_snapshot_images", "windowed_snapshot":
+			normalized = append(normalized, capability)
+		}
+	}
+	return normalized
 }
