@@ -1,21 +1,19 @@
 package types
 
-import "encoding/json"
-
 type OpenRouterRouting struct {
-	AllowFallbacks         *bool               `json:"allowFallbacks,omitempty"`
-	RequireParameters      *bool               `json:"requireParameters,omitempty"`
-	DataCollection         *DataCollection     `json:"dataCollection,omitempty"`
-	Zdr                    *bool               `json:"zdr,omitempty"`
-	EnforceDistillableText *bool               `json:"enforceDistillableText,omitempty"`
-	Order                  []string            `json:"order,omitempty"`
-	Only                   []string            `json:"only,omitempty"`
-	Ignore                 []string            `json:"ignore,omitempty"`
-	Quantizations          []string            `json:"quantizations,omitempty"`
-	Sort                   json.RawMessage     `json:"sort,omitempty"`
-	MaxPrice               *OpenRouterMaxPrice `json:"maxPrice,omitempty"`
-	PreferredMinThroughput json.RawMessage     `json:"preferredMinThroughput,omitempty"`
-	PreferredMaxLatency    json.RawMessage     `json:"preferredMaxLatency,omitempty"`
+	AllowFallbacks         *bool                `json:"allowFallbacks,omitempty"`
+	RequireParameters      *bool                `json:"requireParameters,omitempty"`
+	DataCollection         *DataCollection      `json:"dataCollection,omitempty"`
+	Zdr                    *bool                `json:"zdr,omitempty"`
+	EnforceDistillableText *bool                `json:"enforceDistillableText,omitempty"`
+	Order                  []string             `json:"order,omitempty"`
+	Only                   []string             `json:"only,omitempty"`
+	Ignore                 []string             `json:"ignore,omitempty"`
+	Quantizations          []string             `json:"quantizations,omitempty"`
+	Sort                   *OpenRouterSort      `json:"sort,omitempty"`
+	MaxPrice               *OpenRouterMaxPrice  `json:"maxPrice,omitempty"`
+	PreferredMinThroughput *OpenRouterThreshold `json:"preferredMinThroughput,omitempty"`
+	PreferredMaxLatency    *OpenRouterThreshold `json:"preferredMaxLatency,omitempty"`
 }
 type DataCollection string
 
@@ -30,11 +28,11 @@ type OpenRouterSort struct {
 	Partition *string
 }
 type OpenRouterMaxPrice struct {
-	Prompt     json.RawMessage `json:"prompt,omitempty"`
-	Completion json.RawMessage `json:"completion,omitempty"`
-	Image      json.RawMessage `json:"image,omitempty"`
-	Audio      json.RawMessage `json:"audio,omitempty"`
-	Request    json.RawMessage `json:"request,omitempty"`
+	Prompt     *NumOrString `json:"prompt,omitempty"`
+	Completion *NumOrString `json:"completion,omitempty"`
+	Image      *NumOrString `json:"image,omitempty"`
+	Audio      *NumOrString `json:"audio,omitempty"`
+	Request    *NumOrString `json:"request,omitempty"`
 }
 type NumOrString struct {
 	Number *JsNumber
