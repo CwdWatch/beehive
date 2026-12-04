@@ -504,3 +504,69 @@ func (e *AgentSessionEngine) FinishPromptContextAdoption(adopted *PromptContextB
 		e.promptContextBoundary = nil
 	}
 }
+
+// ExtraHostHandlers installs worker operations which must be routed through the supervisor.
+func (e *AgentSessionEngine) ExtraHostHandlers() *core.HostRequestHandlers {
+	if e.config.SupervisorLink == nil || e.link == nil {
+		return nil
+	}
+	handlers := &core.HostRequestHandlers{}
+	active := e.config.SupervisorLink.ActiveSessionID
+	handlers.Register("goal.control", func(request core.HostRequestPayload) (json.RawMessage, error) {
+		var data map[string]any
+		if err := json.Unmarshal(request.Data, &data); err != nil {
+			return nil, err
+		}
+		target := active
+		if value, ok := data["session"].(string); ok && value != "" {
+			target = value
+		}
+		command := map[string]any{"type": "goal_control", "activeSessionId": target, "op": data["op"], "objective": data["objective"], "tokenBudget": data["token_budget"]}
+		result, err := e.link.RequestSuccess(command, 30*time.Second)
+		if err != nil {
+			return nil, err
+		}
+		return json.Marshal(result)
+	})
+	handlers.Register("rlm.session.context", func(request core.HostRequestPayload) (json.RawMessage, error) {
+		var data map[string]any
+		if err := json.Unmarshal(request.Data, &data); err != nil {
+			return nil, err
+		}
+		target := active
+		if value, ok := data["session"].(string); ok && value != "" {
+			target = value
+		}
+		var command map[string]any
+		switch data["op"] {
+		case "get":
+			command = map[string]any{"type": "get_session_context", "activeSessionId": target}
+		case "set":
+			command = map[string]any{"type": "set_session_context", "activeSessionId": target, "messages": data["messages"]}
+		case "prompt":
+			mode, _ := data["mode"].(string)
+			if mode == "" {
+				mode = "followUp"
+			}
+			command = map[string]any{"type": "prompt", "activeSessionId": target, "message": data["message"], "streamingBehavior": mode}
+		case "resume":
+			command = map[string]any{"type": "resume_queue", "activeSessionId": target}
+		case "compact":
+			if target == active {
+				return nil, errors.New("use compact.run() to compact this session")
+			}
+			command = map[string]any{"type": "compact", "activeSessionId": target, "customInstructions": data["instructions"]}
+		default:
+			return nil, fmt.Errorf("unknown context op %v", data["op"])
+		}
+		result, err := e.link.RequestSuccess(command, 600*time.Second)
+		if err != nil {
+			return nil, err
+		}
+		if object, ok := result.(map[string]any); ok {
+			RedactContextProviderBlockDetails(object)
+		}
+		return json.Marshal(result)
+	})
+	return handlers
+}
