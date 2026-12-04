@@ -27,8 +27,11 @@ func NormalizeToolCallID(id, provider string) string {
 		}
 		return b.String()
 	}
-	if provider == "openai" && len(id) > 40 {
-		return id[:40]
+	if provider == "openai" {
+		runes := []rune(id)
+		if len(runes) > 40 {
+			return string(runes[:40])
+		}
 	}
 	return id
 }
