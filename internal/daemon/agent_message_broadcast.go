@@ -1,68 +1,90 @@
 package daemon
 
-import "sort"
+import (
+	"context"
+	"encoding/json"
+	"sort"
+	"time"
+)
 
-// BroadcastResident is the narrow worker contract used by selector-less
-// agent-message controls.
-type BroadcastResident interface {
-	LiveConnected() bool
-	CreatedAt() string
-	Forward(command any, clientID string) Response
+// IsLiveConnectedWorker matches the Rust live-worker predicate, excluding shutdown workers.
+func (s *Supervisor) IsLiveConnectedWorker(resident *ResidentWorker) bool {
+	if resident == nil {
+		return false
+	}
+	state := resident.RouteState()
+	return !state.StopRequested() && !state.Retired() && resident.Descriptor.Lifecycle == "ready" && state.Connected
 }
 
-// Response is a daemon response projected onto the broadcast surface.
-type Response struct {
-	ID      string `json:"id,omitempty"`
-	Success bool   `json:"success"`
-	Data    any    `json:"data,omitempty"`
-	Error   string `json:"error,omitempty"`
-}
-
-// LiveWorkersInCreationOrder filters and orders residents deterministically.
-func LiveWorkersInCreationOrder(residents []BroadcastResident) []BroadcastResident {
-	out := make([]BroadcastResident, 0, len(residents))
-	for _, r := range residents {
-		if r.LiveConnected() {
-			out = append(out, r)
+// LiveWorkersInCreationOrder returns connected workers in stable creation order.
+func (s *Supervisor) LiveWorkersInCreationOrder() []*ResidentWorker {
+	rows := make([]*ResidentWorker, 0)
+	for _, resident := range s.registry.List() {
+		if s.IsLiveConnectedWorker(resident) {
+			rows = append(rows, resident)
 		}
 	}
-	sort.SliceStable(out, func(i, j int) bool { return out[i].CreatedAt() < out[j].CreatedAt() })
-	return out
+	sort.SliceStable(rows, func(i, j int) bool { return rows[i].spawnedAtMillis < rows[j].spawnedAtMillis })
+	return rows
 }
 
-// AgentMessagesStatusBroadcast returns the first worker status or the canonical empty status.
-func AgentMessagesStatusBroadcast(residents []BroadcastResident, command any, clientID, commandID string) Response {
-	for _, r := range LiveWorkersInCreationOrder(residents) {
-		response := r.Forward(command, clientID)
-		response.ID = commandID
-		return response
+func (s *Supervisor) forwardAgentMessageCommand(ctx context.Context, resident *ResidentWorker, command json.RawMessage, clientID string) DaemonResponse {
+	commandType, payload, err := ClientCommandPayload(command, clientID)
+	if err != nil {
+		msg := err.Error()
+		return DaemonResponse{Type: ClientCommandType(command), Success: false, Error: &msg}
 	}
-	return Response{ID: commandID, Success: true, Data: map[string]any{"paused": false, "limits": map[string]any{}}}
+	response, err := s.routeCommandTyped(ctx, resident, commandType, payload, time.Duration(RouteTimeout())*time.Millisecond, ClientRequest)
+	if err != nil {
+		msg := err.Error()
+		return DaemonResponse{Type: commandType, Success: false, Error: &msg}
+	}
+	return response
+}
+func responseWireLine(response DaemonResponse) json.RawMessage {
+	encoded, err := json.Marshal(response)
+	if err != nil {
+		return json.RawMessage(`{}`)
+	}
+	return encoded
 }
 
-// AgentMessagesPauseResumeBroadcast sends to every eligible resident, preferring
-// the first failure; otherwise it returns the first success data.
-func AgentMessagesPauseResumeBroadcast(residents []BroadcastResident, command any, clientID, commandID string) Response {
-	var firstFailure *Response
+// HandleAgentMessagesStatusBroadcast forwards to the first live worker; no live worker yields
+// the protocol's successful empty-status response.
+func (s *Supervisor) HandleAgentMessagesStatusBroadcast(ctx context.Context, command json.RawMessage, clientID, commandID string) ([]json.RawMessage, bool) {
+	workers := s.LiveWorkersInCreationOrder()
+	if len(workers) > 0 {
+		response := s.forwardAgentMessageCommand(ctx, workers[0], command, clientID)
+		response.ID = &commandID
+		return []json.RawMessage{responseWireLine(response)}, false
+	}
+	response := DaemonResponse{Type: ClientCommandType(command), ID: &commandID, Success: true, Data: map[string]any{"paused": false, "limits": map[string]any{}}}
+	return []json.RawMessage{responseWireLine(response)}, false
+}
+
+// HandleAgentMessagesPauseResumeBroadcast sends the command to every live worker. It returns
+// the first failure, otherwise the first success's data (including explicit null when none).
+func (s *Supervisor) HandleAgentMessagesPauseResumeBroadcast(ctx context.Context, command json.RawMessage, clientID, commandID string) ([]json.RawMessage, bool) {
+	workers := s.LiveWorkersInCreationOrder()
+	var firstFailure *DaemonResponse
 	var firstData any
 	hasData := false
-	for _, r := range LiveWorkersInCreationOrder(residents) {
-		response := r.Forward(command, clientID)
-		response.ID = commandID
-		if !response.Success {
-			if firstFailure == nil {
-				copy := response
-				firstFailure = &copy
-			}
+	for _, worker := range workers {
+		response := s.forwardAgentMessageCommand(ctx, worker, command, clientID)
+		response.ID = &commandID
+		if !response.Success && firstFailure == nil {
+			copy := response
+			firstFailure = &copy
 			continue
 		}
-		if !hasData {
+		if response.Success && !hasData {
 			firstData = response.Data
 			hasData = true
 		}
 	}
 	if firstFailure != nil {
-		return *firstFailure
+		return []json.RawMessage{responseWireLine(*firstFailure)}, false
 	}
-	return Response{ID: commandID, Success: true, Data: firstData}
+	response := DaemonResponse{Type: ClientCommandType(command), ID: &commandID, Success: true, Data: firstData}
+	return []json.RawMessage{responseWireLine(response)}, false
 }
