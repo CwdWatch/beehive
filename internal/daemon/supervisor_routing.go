@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -70,6 +72,12 @@ func ClientRouteTimeout(commandType string) uint64 {
 // the supervisor protocol's admission rules: client saturation is an overload response, while
 // supervisor traffic waits for capacity within its deadline.
 func (s *Supervisor) routeCommand(ctx context.Context, resident *ResidentWorker, commandType string, payload json.RawMessage, timeout time.Duration, admission RouteAdmission) (WorkerReply, error) {
+	return s.routeCommandOn(ctx, resident, resident.CommandChannel, commandType, payload, timeout, admission)
+}
+
+// routeCommandOn routes over an explicit worker channel, used for the handshake's private
+// channel as well as a resident's installed channel.
+func (s *Supervisor) routeCommandOn(ctx context.Context, resident *ResidentWorker, commandChannel chan WorkerRequest, commandType string, payload json.RawMessage, timeout time.Duration, admission RouteAdmission) (WorkerReply, error) {
 	deadline := time.Now().Add(timeout)
 	// These fields are supplied by the resident/worker transport owner in the complete daemon.
 	permit, err := resident.Inflight.Acquire(ctx, admission == ClientRequest, deadline)
@@ -88,7 +96,7 @@ func (s *Supervisor) routeCommand(ctx context.Context, resident *ResidentWorker,
 	reply := resident.Pending.Insert(requestID)
 	request := WorkerRequest{RequestID: requestID, CommandType: commandType, Payload: payload}
 	select {
-	case resident.CommandChannel <- request:
+	case commandChannel <- request:
 	case <-ctx.Done():
 		resident.Pending.Remove(requestID)
 		return WorkerReply{}, WorkerRouteTimedOut
@@ -101,7 +109,7 @@ func (s *Supervisor) routeCommand(ctx context.Context, resident *ResidentWorker,
 		timer := time.NewTimer(time.Until(deadline))
 		defer timer.Stop()
 		select {
-		case resident.CommandChannel <- request:
+		case commandChannel <- request:
 		case <-timer.C:
 			resident.Pending.Remove(requestID)
 			return WorkerReply{}, WorkerRouteTimedOut
@@ -175,17 +183,61 @@ type WakeRoute struct {
 // WakeSavedSession resolves a passive session by active id and delegates the actual
 // replay/create operation to the supervisor's saved-session launcher.
 func (s *Supervisor) WakeSavedSession(ctx context.Context, selector string) WakeRoute {
-	if resident := s.registry.FindBySessionFile(selector); resident != nil {
-		return WakeRoute{Woken: resident}
+	unknown := unknownActiveSession(selector)
+	outcome := s.wakeSavedTarget(ctx, unknown, selector, nil)
+	switch outcome.Kind {
+	case WakeOutcomeWoken:
+		return WakeRoute{Woken: outcome.Resident}
+	case WakeOutcomeUnknown:
+		rosterOutcome, found := s.wakeRosterSession(ctx, selector)
+		if found {
+			if rosterOutcome.Kind == WakeOutcomeWoken {
+				return WakeRoute{Woken: rosterOutcome.Resident}
+			}
+			if rosterOutcome.Kind == WakeOutcomeFailed {
+				return WakeRoute{Fallthrough: rosterOutcome.Message}
+			}
+		}
+		return WakeRoute{Fallthrough: unknown}
+	default:
+		return WakeRoute{Fallthrough: outcome.Message}
 	}
-	resident, err := s.wakeSavedTarget(ctx, selector)
-	if err != nil {
-		return WakeRoute{Fallthrough: err.Error()}
+}
+
+// wakeRosterSession revives a passive roster row using its durable transcript path and RLM
+// identity. Existing residents are reused; a concurrent launch joins the session-file owner.
+func (s *Supervisor) wakeRosterSession(ctx context.Context, selector string) (WakeOutcome, bool) {
+	rows := s.roster.ByActiveSessionID(selector)
+	files := make([]string, 0, len(rows))
+	for _, row := range rows {
+		if row.SessionFile != "" {
+			files = append(files, row.SessionFile)
+		}
 	}
-	if resident == nil {
-		return WakeRoute{Fallthrough: "unknown active session: " + selector}
+	sort.Strings(files)
+	files = slices.Compact(files)
+	if len(files) == 0 {
+		return WakeOutcome{}, false
 	}
-	return WakeRoute{Woken: resident}
+	sessionFile := files[0]
+	row := rows[0]
+	cwd := "/"
+	if info, ok := ReadSessionInfo(sessionFile); ok {
+		cwd = info.CWD
+	}
+	create := DaemonCommand{Type: "create", SessionPath: sessionFile, ContinueRecent: false, Config: map[string]any{"cwd": cwd, "rlmDepth": row.Summary["rlmDepth"]}, RuntimeMetadata: RevivedRuntimeMetadata(row.Summary)}
+	if resident := s.registry.FindBySessionFile(sessionFile); resident != nil {
+		return WakeOutcome{Kind: WakeOutcomeWoken, Resident: resident}, true
+	}
+	resident, err := s.launchWorkerDetached(ctx, create, RosterFamilySeedRegistration)
+	if err == nil {
+		s.refreshRosterEntry(ctx, resident)
+		return WakeOutcome{Kind: WakeOutcomeWoken, Resident: resident}, true
+	}
+	if resident := s.registry.FindBySessionFile(sessionFile); resident != nil {
+		return WakeOutcome{Kind: WakeOutcomeWoken, Resident: resident}, true
+	}
+	return WakeOutcome{Kind: WakeOutcomeFailed, Message: err.Error()}, true
 }
 
 // SavedSessionMessages reads and filters a stopped session's messages away from the async
@@ -266,4 +318,63 @@ func (s *Supervisor) routeCommandReadyTyped(ctx context.Context, resident *Resid
 		return DaemonResponse{}, err
 	}
 	return reply.Typed()
+}
+
+func (s *Supervisor) routeCommandOnTyped(ctx context.Context, resident *ResidentWorker, commandChannel chan WorkerRequest, commandType string, payload json.RawMessage, timeout time.Duration, admission RouteAdmission) (DaemonResponse, error) {
+	reply, err := s.routeCommandOn(ctx, resident, commandChannel, commandType, payload, timeout, admission)
+	if err != nil {
+		return DaemonResponse{}, err
+	}
+	return reply.Typed()
+}
+
+// tombstoneSavedRLMChild persists the delete boundary before archive, usage capture and
+// artifact cleanup. A retry after an earlier tombstone performs finalization without writing a
+// second delete record, but refuses while a matching worker process remains alive.
+func (s *Supervisor) tombstoneSavedRLMChild(ctx context.Context, selector string, childID *string, reason RlmLedgerDeleteReason) error {
+	ledger, err := s.rlmSpawnLedgerFor(nil)
+	if err != nil {
+		return fmt.Errorf("resolve the spawn ledger sessions dir: %w", err)
+	}
+	edges, err := ledger.LiveEdges()
+	if err != nil {
+		return fmt.Errorf("read the spawn ledger edges: %w", err)
+	}
+	resolvedID, sessionFile, ok := ResolveLedgerChild(edges, selector, childID)
+	if ok {
+		if err := ledger.AppendDelete(resolvedID, sessionFile, reason); err != nil {
+			return fmt.Errorf("tombstone RLM subagent %s: %w", resolvedID, err)
+		}
+	} else {
+		deleted, err := ledger.Edges(true)
+		if err != nil {
+			return fmt.Errorf("read the spawn ledger edges: %w", err)
+		}
+		deletedEdges := make([]RlmLedgerEdge, 0, len(deleted))
+		for _, edge := range deleted {
+			if edge.Deleted != nil {
+				deletedEdges = append(deletedEdges, edge)
+			}
+		}
+		resolvedID, sessionFile, ok = ResolveLedgerChild(deletedEdges, selector, childID)
+		if !ok {
+			return fmt.Errorf("stopped RLM subagent %q is not in the spawn ledger", selector)
+		}
+		if s.deletedChildWorkerRunning(ctx, sessionFile) {
+			return fmt.Errorf("deleted RLM subagent %q worker is still running; delete refused until it exits", selector)
+		}
+	}
+	live := s.liveSessionFiles(ctx)
+	if s.registry.FindBySessionFile(sessionFile) != nil {
+		return nil
+	}
+	if err := FinalizeArchivedStop(ledger, sessionFile, live); err != nil {
+		return err
+	}
+	s.captureDeletedChildUsage(ctx, sessionFile, resolvedID, "rlm_delete")
+	RemoveSessionArtifacts(sessionFile)
+	changed := s.refreshDeletedDescendantUsage(ctx)
+	removed := s.roster.DeleteBySessionFile(CanonicalSessionPath(sessionFile))
+	s.pushRosterUpdate(changed, removed)
+	return nil
 }

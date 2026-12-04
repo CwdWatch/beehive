@@ -146,7 +146,31 @@ func (s *Supervisor) logLine(message string) {
 	s.log.Append("[" + NowISO() + "] " + CleanLogLine(message))
 }
 func (s *Supervisor) rlmSpawnLedgerFor(sessionDir *string) (*RlmSpawnLedger, error) {
-	return s.spawnLedgerFor(sessionDir)
+	defaultDir, err := SessionsDir(s.options.AgentDir)
+	if err != nil {
+		return nil, err
+	}
+	requested := defaultDir
+	if sessionDir != nil {
+		requested, err = ExpandTilde(*sessionDir)
+		if err != nil {
+			return nil, err
+		}
+	}
+	newLedger := func() *RlmSpawnLedger {
+		log := NewRotatingLog(DaemonLogPath(s.options.SocketPath, s.options.AgentDir))
+		return NewRLMChildLedger(s.options.AgentDir, requested, func(message string) { log.Append("[" + NowISO() + "] " + message) })
+	}
+	if requested != defaultDir {
+		return newLedger(), nil
+	}
+	s.rlmLedgerMu.Lock()
+	defer s.rlmLedgerMu.Unlock()
+	if s.rlmLedger != nil {
+		return s.rlmLedger, nil
+	}
+	s.rlmLedger = newLedger()
+	return s.rlmLedger, nil
 }
 
 // CleanLogLine prevents messages from forging adjacent log records.
