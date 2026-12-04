@@ -186,7 +186,6 @@ func (s *AuthStorage) persist(provider string, c *AuthCredential) {
 		return
 	}
 	s.reloadLocked()
-	delete(s.stale, provider)
 }
 func (s *AuthStorage) reloadLocked() {
 	v, e := s.backend.Read()
@@ -203,7 +202,13 @@ func (s *AuthStorage) reloadLocked() {
 	s.loadError = ""
 }
 
+var authRefreshFlights sync.Map // provider -> *sync.Mutex
+
 func (s *AuthStorage) RefreshOAuth(provider string) error {
+	flightValue, _ := authRefreshFlights.LoadOrStore(provider, &sync.Mutex{})
+	flight := flightValue.(*sync.Mutex)
+	flight.Lock()
+	defer flight.Unlock()
 	s.mu.Lock()
 	data := cloneAuthStorageData(s.data)
 	oauth := s.oauth
