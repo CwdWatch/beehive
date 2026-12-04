@@ -3,8 +3,9 @@ package daemon
 import (
 	"encoding/json"
 	"fmt"
-	"strings"
 	"time"
+
+	"github.com/csmoke66/beehive/internal/core"
 )
 
 // AgentDeliveryInput is the validated wire-level part of an agent delivery.
@@ -25,9 +26,11 @@ func ParseAgentDeliveryInput(payload json.RawMessage, paused, suspended bool) (A
 	}
 	var result AgentDeliveryInput
 	_ = json.Unmarshal(fields["message"], &result.Message)
-	if strings.TrimSpace(result.Message) == "" {
-		return result, fmt.Errorf("agent message cannot be empty")
+	normalized, err := core.NormalizeAgentSessionMessage(result.Message)
+	if err != nil {
+		return result, err
 	}
+	result.Message = normalized
 	if paused {
 		return result, fmt.Errorf("Agent messages are paused.")
 	}
