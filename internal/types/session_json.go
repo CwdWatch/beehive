@@ -22,7 +22,7 @@ func (f *FileEntry) UnmarshalJSON(b []byte) error {
 	if json.Unmarshal(o.Values["parentId"], &par) == nil {
 		f.ParentID = &par
 	}
-	f.Unknown = !knownEntryTypes[f.Type]
+	f.Unknown = !knownEntryTypes[f.Type] || !validFileEntry(f.Type, o.Values)
 	if f.Type == "session" && (f.ID == "" || f.ID == "." || f.ID == ".." || strings.ContainsAny(f.ID, "/\\:")) {
 		f.Unknown = true
 	}
@@ -66,4 +66,74 @@ func (a AgentMessage) MarshalJSON() ([]byte, error) {
 		return a.Raw, nil
 	}
 	return nil, fmt.Errorf("agent message has no raw fields")
+}
+
+func validFileEntry(kind string, m map[string]json.RawMessage) bool {
+	has := func(k string) bool { return len(m[k]) > 0 && string(m[k]) != "null" }
+	switch kind {
+	case "session":
+		return has("id") && has("timestamp") && has("cwd")
+	case "message":
+		var msg map[string]json.RawMessage
+		if json.Unmarshal(m["message"], &msg) != nil || msg == nil {
+			return false
+		}
+		var role string
+		if json.Unmarshal(msg["role"], &role) != nil {
+			return false
+		}
+		switch role {
+		case "user":
+			return hasNested(msg, "content") && hasNested(msg, "timestamp")
+		case "assistant":
+			return hasNested(msg, "content") && hasNested(msg, "api") && hasNested(msg, "provider") && hasNested(msg, "model") && hasNested(msg, "usage") && hasNested(msg, "stopReason") && hasNested(msg, "timestamp")
+		case "toolResult":
+			return hasNested(msg, "toolCallId") && hasNested(msg, "content") && hasNested(msg, "isError") && hasNested(msg, "timestamp")
+		case "custom":
+			return hasNested(msg, "customType") && hasNested(msg, "content") && hasNested(msg, "display")
+		default:
+			return role == "bashExecution" || role == "branchSummary" || role == "compactionSummary"
+		}
+	case "tool_started":
+		return has("toolCallId") && has("toolName") && has("args")
+	case "tool_progress":
+		return has("toolCallId") && has("toolName") && has("elapsedMs")
+	case "thinking_level_change":
+		return has("thinkingLevel")
+	case "service_tier_change":
+		return true
+	case "model_change":
+		return has("provider") && has("modelId")
+	case "compaction":
+		return has("summary") && has("firstKeptEntryId") && has("tokensBefore")
+	case "branch_summary":
+		return has("fromId") && has("summary")
+	case "custom":
+		return has("customType")
+	case "child_usage_attributed":
+		return has("targetId") && has("childUsage") && has("aggregateUsage")
+	case "label":
+		return has("targetId")
+	case "session_info":
+		return true
+	case "session_state":
+		var s map[string]json.RawMessage
+		if json.Unmarshal(m["state"], &s) != nil {
+			return false
+		}
+		var status string
+		if json.Unmarshal(s["status"], &status) != nil {
+			return false
+		}
+		return status == "active" || status == "archived" || status == "crash"
+	case "git_state":
+		return has("git")
+	case "custom_message":
+		return has("customType") && has("content") && has("display")
+	default:
+		return false
+	}
+}
+func hasNested(m map[string]json.RawMessage, k string) bool {
+	return len(m[k]) > 0 && string(m[k]) != "null"
 }
