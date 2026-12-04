@@ -37,11 +37,27 @@ type EventPump struct {
 
 func NewEventPump() *EventPump { return &EventPump{subscribers: make(map[chan OutboundFrame]struct{})} }
 func (p *EventPump) Subscribe() <-chan OutboundFrame {
+	ch, _, _ := p.SubscribeFrom()
+	return ch
+}
+
+// SubscribeFrom atomically registers a receiver and returns the first sequence
+// it can observe. A response gate below entrySeq is already satisfied.
+func (p *EventPump) SubscribeFrom() (<-chan OutboundFrame, uint64, func()) {
 	ch := make(chan OutboundFrame, 4096)
 	p.mu.Lock()
+	entrySeq := p.next.Load() + 1
 	p.subscribers[ch] = struct{}{}
 	p.mu.Unlock()
-	return ch
+	var once sync.Once
+	unsubscribe := func() {
+		once.Do(func() {
+			p.mu.Lock()
+			delete(p.subscribers, ch)
+			p.mu.Unlock()
+		})
+	}
+	return ch, entrySeq, unsubscribe
 }
 func (p *EventPump) Send(frame OutboundFrame) {
 	p.mu.Lock()
