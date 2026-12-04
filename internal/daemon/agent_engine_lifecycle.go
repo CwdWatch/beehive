@@ -4,6 +4,8 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 const BareSkillInvocationInstruction = "The user invoked this skill with no task text - ask what they want before executing any protocol inside it."
@@ -50,12 +52,8 @@ func (l *EngineLifecycle) QueueModes() (steering string, hasSteering bool, follo
 
 // ExpandBareSkillInvocation adds the safety prompt only to a bare skill command.
 func ExpandBareSkillInvocation(input string, expanded string) string {
-	trimmed := strings.TrimSpace(input)
-	if !strings.HasPrefix(trimmed, "/skill:") {
-		return expanded
-	}
-	args := strings.TrimSpace(strings.TrimPrefix(trimmed, strings.Fields(trimmed)[0]))
-	if args != "" || !strings.Contains(expanded, "<skill>") {
+	name, args, ok := types.ParseSlashCommand(input)
+	if !ok || !strings.HasPrefix(name, "skill:") || strings.TrimSpace(args) != "" || types.ParseSkillBlock(expanded) == nil {
 		return expanded
 	}
 	return expanded + "\n\n" + BareSkillInvocationInstruction
