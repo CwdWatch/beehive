@@ -59,17 +59,18 @@ func isInjectedPromptItem(item QueuedItem) bool {
 
 // Worker is the process-local owner of session state, event delivery, and queued turns.
 type Worker struct {
-	Config WorkerConfig
-	Core   *SessionCore
-	Mu     sync.Mutex
-	Events *EventPump
-	Work   chan struct{}
-	Engine SessionEngine
-	cancel context.CancelFunc
+	Config       WorkerConfig
+	Core         *SessionCore
+	Mu           sync.Mutex
+	Events       *EventPump
+	Work         chan struct{}
+	Engine       SessionEngine
+	cancel       context.CancelFunc
+	stateChanged chan struct{}
 }
 
 func NewWorker(config WorkerConfig, engine SessionEngine) *Worker {
-	w := &Worker{Config: config, Core: NewSessionCore(config.ActiveSessionID), Events: NewEventPump(), Work: make(chan struct{}, 1), Engine: engine}
+	w := &Worker{Config: config, Core: NewSessionCore(config.ActiveSessionID), Events: NewEventPump(), Work: make(chan struct{}, 1), Engine: engine, stateChanged: make(chan struct{})}
 	return w
 }
 
@@ -80,7 +81,7 @@ func (w *Worker) Start(ctx context.Context) error {
 	}
 	runCtx, cancel := context.WithCancel(ctx)
 	w.cancel = cancel
-	runner := &TurnRunner{Core: w.Core, Mu: &w.Mu, Work: w.Work, Execute: func(ctx context.Context, lane Lane, batch []QueuedItem) TurnSettle {
+	runner := &TurnRunner{Core: w.Core, Mu: &w.Mu, Work: w.Work, BeforeExecute: func(Lane, []QueuedItem) { w.signalStateChanged() }, AfterExecute: func(Lane, []QueuedItem, TurnSettle) { w.signalStateChanged() }, Execute: func(ctx context.Context, lane Lane, batch []QueuedItem) TurnSettle {
 		if w.Engine == nil {
 			return TurnSettle{Kind: TurnFailed, Text: "session engine is unavailable"}
 		}
@@ -88,9 +89,11 @@ func (w *Worker) Start(ctx context.Context) error {
 			return TurnSettle{Kind: TurnCompleted}
 		}
 		err := w.Engine.RunPrompt(ctx, promptRequest(batch[0], batch, lane), func(event EngineEvent) bool {
-			if payload, marshalErr := json.Marshal(event); marshalErr == nil {
-				w.Events.Send(SessionEventFrame(payload))
+			payload, marshalErr := json.Marshal(event)
+			if marshalErr != nil {
+				return false
 			}
+			w.Events.Send(SessionEventFrame(payload))
 			return ctx.Err() == nil
 		})
 		if err != nil {
@@ -116,10 +119,53 @@ func (w *Worker) Enqueue(lane Lane, item QueuedItem) error {
 	w.Mu.Lock()
 	w.Core.Enqueue(lane, item)
 	w.Mu.Unlock()
+	w.signalStateChanged()
 	select {
 	case w.Work <- struct{}{}:
 	default:
 	}
+	return nil
+}
+
+// signalStateChanged wakes observers without allowing a slow observer to block the worker.
+func (w *Worker) signalStateChanged() {
+	w.Mu.Lock()
+	close(w.stateChanged)
+	w.stateChanged = make(chan struct{})
+	w.Mu.Unlock()
+}
+
+// WaitIdle waits until no turn is running and both queue lanes are empty.
+func (w *Worker) WaitIdle(ctx context.Context) error {
+	if w == nil || w.Core == nil {
+		return fmt.Errorf("worker core is unavailable")
+	}
+	for {
+		w.Mu.Lock()
+		idle := !w.Core.Busy && !w.Core.Compacting && len(w.Core.Steering) == 0 && len(w.Core.FollowUp) == 0
+		changed := w.stateChanged
+		w.Mu.Unlock()
+		if idle {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-changed:
+		}
+	}
+}
+
+// SetCompacting publishes compaction state to idle waiters.
+func (w *Worker) SetCompacting(compacting bool) error {
+	if w == nil || w.Core == nil {
+		return fmt.Errorf("worker core is unavailable")
+	}
+	w.Mu.Lock()
+	w.Core.Compacting = compacting
+	close(w.stateChanged)
+	w.stateChanged = make(chan struct{})
+	w.Mu.Unlock()
 	return nil
 }
 

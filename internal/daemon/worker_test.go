@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
 	"testing"
 )
@@ -36,5 +37,16 @@ func TestWorkerStateFacade(t *testing.T) {
 	snapshot.Steering[0].Message = "changed"
 	if w.Snapshot().Steering[0].Message != "hello" {
 		t.Fatal("snapshot shares the live queue backing array")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := w.WaitIdle(ctx); err == nil {
+		t.Fatal("non-idle worker unexpectedly passed wait")
+	}
+	if err := w.SetCompacting(true); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.SetCompacting(false); err != nil {
+		t.Fatal(err)
 	}
 }
