@@ -96,6 +96,7 @@ type AssistantContentBlock struct {
 	Text     *TextContent     `json:"-"`
 	Thinking *ThinkingContent `json:"-"`
 	ToolCall *ToolCall        `json:"-"`
+	Raw      json.RawMessage  `json:"-"`
 }
 type UserContent struct {
 	Text   string
@@ -150,6 +151,7 @@ type Message struct {
 	User       *UserMessage       `json:"-"`
 	Assistant  *AssistantMessage  `json:"-"`
 	ToolResult *ToolResultMessage `json:"-"`
+	Raw        json.RawMessage    `json:"-"`
 }
 type UserMessage struct {
 	Content   UserContent   `json:"content"`
