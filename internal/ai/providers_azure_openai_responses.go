@@ -299,7 +299,14 @@ func azureParamsOptions(options AzureOpenAIResponsesOptions, effort *ModelThinki
 					e = *m[e]
 				}
 			}
-			out["reasoning"] = map[string]any{"effort": e, "summary": "auto"}
+			summary := "auto"
+			if raw, ok := options.Base.Metadata["reasoningSummary"]; ok {
+				var value string
+				if json.Unmarshal(raw, &value) == nil && (value == "auto" || value == "detailed" || value == "concise") {
+					summary = value
+				}
+			}
+			out["reasoning"] = map[string]any{"effort": e, "summary": summary}
 			out["include"] = []string{"reasoning.encrypted_content"}
 		} else {
 			offNull := false
