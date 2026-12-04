@@ -1,11 +1,13 @@
 package daemon
 
 import (
+	"encoding/json"
 	"path/filepath"
+	"regexp"
 	"strings"
 )
 
-// FamilyIdentity records durable identifiers and the explicit parent edge.
+// FamilyIdentity contains the durable aliases and explicit parent edges used by agent_message.
 type FamilyIdentity struct {
 	ActiveSessionID       string
 	SessionID             string
@@ -16,40 +18,127 @@ type FamilyIdentity struct {
 	RLMDepth              uint64
 }
 
-// SameSessionFile first compares cleaned paths, then the durable filename stem.
-func SameSessionFile(left, right string) bool {
-	l, errL := filepath.Abs(filepath.Clean(left))
-	r, errR := filepath.Abs(filepath.Clean(right))
-	if errL == nil && errR == nil && l == r {
-		return true
+func nonemptyString(value any) string {
+	if text, ok := value.(string); ok {
+		return text
 	}
-	a := strings.TrimSuffix(filepath.Base(left), filepath.Ext(left))
-	b := strings.TrimSuffix(filepath.Base(right), filepath.Ext(right))
-	return a != "" && a == b
+	return ""
+}
+func rowDepth(row map[string]any) uint64 {
+	switch depth := row["rlmDepth"].(type) {
+	case uint64:
+		return depth
+	case uint32:
+		return uint64(depth)
+	case int:
+		return uint64(max(depth, 0))
+	case float64:
+		if depth >= 0 {
+			return uint64(depth)
+		}
+	case json.Number:
+		n, _ := depth.Int64()
+		if n >= 0 {
+			return uint64(n)
+		}
+	}
+	return 0
 }
 
-// RelationshipTo recognizes direct family edges; names never determine membership.
-func (f FamilyIdentity) RelationshipTo(row FamilyIdentity) string {
-	if f.ActiveSessionID != "" && row.ParentActiveSessionID == f.ActiveSessionID {
-		return "child"
+// FamilyIdentityFromSummary uses activeSessionID from config and the pushed summary's durable edges.
+func FamilyIdentityFromSummary(summary map[string]any, activeSessionID string) FamilyIdentity {
+	identity := FamilyIdentity{ActiveSessionID: activeSessionID}
+	if summary == nil {
+		return identity
 	}
-	if f.SessionID != "" && row.ParentSessionID == f.SessionID {
-		return "child"
+	identity.SessionID = nonemptyString(summary["sessionId"])
+	identity.SessionFile = nonemptyString(summary["sessionFile"])
+	identity.ParentActiveSessionID = nonemptyString(summary["parentActiveSessionId"])
+	identity.ParentSessionID = nonemptyString(summary["parentSessionId"])
+	if rowDepth(summary) > 0 {
+		identity.ParentSessionPath = nonemptyString(summary["parentSessionPath"])
 	}
-	if f.SessionFile != "" && row.ParentSessionPath != "" && row.RLMDepth > 0 && SameSessionFile(f.SessionFile, row.ParentSessionPath) {
-		return "child"
+	identity.RLMDepth = rowDepth(summary)
+	return identity
+}
+func sessionFileID(path string) string {
+	stem := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
+	if !regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`).MatchString(stem) {
+		return ""
 	}
-	if row.ActiveSessionID != "" && f.ParentActiveSessionID == row.ActiveSessionID {
+	return strings.ToLower(stem)
+}
+
+// SameSessionFile compares canonical session paths, then valid UUID session-file stems.
+func SameSessionFile(left, right string) bool {
+	if CanonicalSessionPath(left) == CanonicalSessionPath(right) {
+		return true
+	}
+	a, b := sessionFileID(left), sessionFileID(right)
+	return a != "" && a == b
+}
+func isTopLevel(identity FamilyIdentity) bool {
+	return identity.ParentActiveSessionID == "" && identity.ParentSessionID == "" && identity.ParentSessionPath == ""
+}
+func (identity FamilyIdentity) relationshipToRow(row map[string]any) string {
+	str := func(key string) string { return nonemptyString(row[key]) }
+	depth := rowDepth(row)
+	parentPath := ""
+	if depth > 0 {
+		parentPath = str("parentSessionPath")
+	}
+	parentActive := identity.ParentActiveSessionID
+	parentID := identity.ParentSessionID
+	parentFile := identity.ParentSessionPath
+	// Parent match prefers persisted session ID, then active ID, then file alias.
+	if parentID != "" && str("sessionId") == parentID {
 		return "parent"
 	}
-	if row.SessionID != "" && f.ParentSessionID == row.SessionID {
+	if parentActive != "" {
+		active := str("activeSessionId")
+		if active == "" {
+			active = str("id")
+		}
+		if active == parentActive {
+			return "parent"
+		}
+	}
+	rowFile := str("sessionFile")
+	if rowFile == "" {
+		rowFile = str("sessionPath")
+	}
+	if parentFile != "" && rowFile != "" && SameSessionFile(rowFile, parentFile) {
 		return "parent"
 	}
-	if row.SessionFile != "" && f.ParentSessionPath != "" && f.RLMDepth > 0 && SameSessionFile(row.SessionFile, f.ParentSessionPath) {
-		return "parent"
+	if identity.SessionID != "" && str("parentSessionId") == identity.SessionID {
+		return "child"
 	}
-	if f.RLMDepth == row.RLMDepth && f.RLMDepth > 0 && ((f.ParentActiveSessionID != "" && f.ParentActiveSessionID == row.ParentActiveSessionID) || (f.ParentSessionID != "" && f.ParentSessionID == row.ParentSessionID) || (f.ParentSessionPath != "" && row.ParentSessionPath != "" && SameSessionFile(f.ParentSessionPath, row.ParentSessionPath))) {
+	if identity.ActiveSessionID != "" && str("parentActiveSessionId") == identity.ActiveSessionID {
+		return "child"
+	}
+	if identity.SessionFile != "" && parentPath != "" && depth == identity.RLMDepth+1 && SameSessionFile(parentPath, identity.SessionFile) {
+		return "child"
+	}
+	if isTopLevel(identity) {
+		runtime := str("runtimeKind")
+		if runtime != "subagent" && str("parentSessionId") == "" && str("parentActiveSessionId") == "" && parentPath == "" {
+			return "sibling"
+		}
+		return ""
+	}
+	if identity.ParentSessionID != "" && str("parentSessionId") == identity.ParentSessionID {
+		return "sibling"
+	}
+	if identity.ParentActiveSessionID != "" && str("parentActiveSessionId") == identity.ParentActiveSessionID {
+		return "sibling"
+	}
+	if identity.ParentSessionPath != "" && parentPath != "" && depth == identity.RLMDepth && SameSessionFile(parentPath, identity.ParentSessionPath) {
 		return "sibling"
 	}
 	return ""
+}
+
+// RelationshipTo applies the same durable edge precedence to a normalized family identity.
+func (identity FamilyIdentity) RelationshipTo(row FamilyIdentity) string {
+	return identity.relationshipToRow(map[string]any{"activeSessionId": row.ActiveSessionID, "sessionId": row.SessionID, "sessionFile": row.SessionFile, "parentActiveSessionId": row.ParentActiveSessionID, "parentSessionId": row.ParentSessionID, "parentSessionPath": row.ParentSessionPath, "rlmDepth": row.RLMDepth})
 }
