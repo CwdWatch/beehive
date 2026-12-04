@@ -108,4 +108,8 @@ func (e *AgentSessionEngine) QuotaPark() *QuotaParkState {
 }
 
 // Close prevents admission of new turn seats.
-func (e *AgentSessionEngine) Close() { e.closed.Store(true) }
+func (e *AgentSessionEngine) Close() {
+	e.closed.Store(true)
+	e.MarkSessionClosed()
+	e.AbortInFlightTurn()
+}
