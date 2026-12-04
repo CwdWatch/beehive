@@ -3,9 +3,24 @@ package ai
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"github.com/csmoke66/beehive/internal/types"
 )
 
+type OnPayloadHook func(json.RawMessage, *types.Model) *json.RawMessage
+type OnResponseHook func(types.ProviderResponse, *types.Model)
+type UserBlockPayload struct {
+	Kind     string
+	Text     string
+	Data     string
+	MimeType string
+	Opaque   string
+}
+
+const RefusalDetailsKey = "refusalDetails"
+const UnsupportedVideoPlaceholder = "(video omitted: this provider does not support video input)"
+
+// StreamOptions controls a provider request, including request-local hooks and transport metadata.
 type StreamOptions struct {
 	Temperature    *float64
 	MaxTokens      *uint64
@@ -16,8 +31,8 @@ type StreamOptions struct {
 	CacheRetention *types.CacheRetention
 	SessionID      *string
 	TailContext    *string
-	OnPayload      func(json.RawMessage, *types.Model) json.RawMessage
-	OnResponse     func(types.ProviderResponse, *types.Model)
+	OnPayload      OnPayloadHook
+	OnResponse     OnResponseHook
 	Headers        map[string]string
 	TimeoutMS      *uint64
 	Metadata       map[string]json.RawMessage
@@ -60,7 +75,7 @@ func DoneReason(reason types.StopReason) types.DoneStopReason {
 	case types.StopReasonToolUse:
 		return "toolUse"
 	default:
-		return ""
+		panic(fmt.Sprintf("stop reason %q cannot terminate a done event", reason))
 	}
 }
 func ErrorReason(reason types.StopReason) types.ErrorStopReason {
@@ -71,3 +86,20 @@ func ErrorReason(reason types.StopReason) types.ErrorStopReason {
 }
 func UsageTotalTokens(u *types.Usage) uint64 { return u.Input + u.Output + u.CacheRead + u.CacheWrite }
 func ZeroModelCost() types.ModelCost         { return types.ModelCost{} }
+
+func UserBlockPayloadFor(block types.UserContentBlock) UserBlockPayload {
+	if block.Type == "text" {
+		return UserBlockPayload{Kind: "text", Text: block.Text}
+	}
+	if block.Type == "image" {
+		return UserBlockPayload{Kind: "image", Data: block.Data, MimeType: block.MimeType}
+	}
+	if block.Type == "video" {
+		return UserBlockPayload{Kind: "video", Data: block.Data, MimeType: block.MimeType}
+	}
+	raw, err := json.Marshal(block)
+	if err != nil {
+		return UserBlockPayload{Kind: "opaque", Opaque: fmt.Sprintf("{\"serialize_error\": %q}", err.Error())}
+	}
+	return UserBlockPayload{Kind: "opaque", Opaque: string(raw)}
+}
