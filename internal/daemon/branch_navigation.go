@@ -52,7 +52,7 @@ func NavigationPoint(target SessionTreeEntry, userEntryText *string) (*string, *
 }
 
 // SessionNavigationPoint uses the branch rules for user messages and custom-message entries.
-func SessionNavigationPoint(target SessionEntry) (*string, *string) {
+func SessionNavigationPoint(target SessionStoreEntry) (*string, *string) {
 	if text, isUser := UserEntryText(target); isUser {
 		return target.ParentID, &text
 	}
@@ -63,7 +63,7 @@ func SessionNavigationPoint(target SessionEntry) (*string, *string) {
 	id := target.ID
 	return &id, nil
 }
-func customMessageEntryText(entry SessionEntry) *string {
+func customMessageEntryText(entry SessionStoreEntry) *string {
 	raw, ok := entry.Fields["content"]
 	if !ok {
 		return nil
@@ -99,9 +99,9 @@ type BranchSummaryResult struct {
 	Provider string
 	ModelID  string
 }
-type BranchSummaryRunner func(oldLeaf, targetID, sessionID string, entries []SessionEntry) (*BranchSummaryResult, error)
+type BranchSummaryRunner func(oldLeaf, targetID, sessionID string, entries []SessionStoreEntry) (*BranchSummaryResult, error)
 type SessionNavigationResult struct {
-	BranchEntries []SessionEntry
+	BranchEntries []SessionStoreEntry
 	SummaryEntry  *json.RawMessage
 	EditorText    *string
 	Cancelled     bool
@@ -122,7 +122,7 @@ func NavigateSessionTree(store *SessionFile, targetID string, label *string, ses
 	newLeaf, editorText := SessionNavigationPoint(target)
 	var summary *BranchSummaryResult
 	if summarize && run != nil {
-		result, err := run(oldLeaf, targetID, sessionID, append([]SessionEntry(nil), store.Entries...))
+		result, err := run(oldLeaf, targetID, sessionID, append([]SessionStoreEntry(nil), store.Entries...))
 		if err != nil {
 			return SessionNavigationResult{}, err
 		}
@@ -130,11 +130,7 @@ func NavigateSessionTree(store *SessionFile, targetID string, label *string, ses
 	}
 	var summaryEntry *json.RawMessage
 	if summary != nil {
-		var model *struct{ Provider, ID string }
-		if summary.Provider != "" || summary.ModelID != "" {
-			model = &struct{ Provider, ID string }{summary.Provider, summary.ModelID}
-		}
-		id, err := store.AppendBranchSummary(newLeaf, summary.Summary, summary.Details, summary.FromHook, summary.Usage, model)
+		id, err := store.AppendBranchSummary(newLeaf, summary.Summary, summary.Details, summary.FromHook, summary.Usage, summary.Provider, summary.ModelID)
 		if err != nil {
 			return SessionNavigationResult{}, err
 		}
