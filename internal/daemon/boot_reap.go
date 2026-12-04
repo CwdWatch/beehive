@@ -306,3 +306,90 @@ func ProtectedWorkerPIDs(agentDir, socketPath string) map[uint32]struct{} {
 	}
 	return protected
 }
+
+// DiscoverSameSocketSupervisors finds product supervisor processes whose argv names this socket.
+func DiscoverSameSocketSupervisors(socketPath string) []ReapTarget {
+	socket := normalizeSocketPath(socketPath)
+	entries, _ := os.ReadDir("/proc")
+	out := make([]ReapTarget, 0)
+	for _, entry := range entries {
+		pid64, err := strconv.ParseUint(entry.Name(), 10, 32)
+		if err != nil {
+			continue
+		}
+		pid := uint32(pid64)
+		if pid == uint32(os.Getpid()) {
+			continue
+		}
+		before, ok := processStartID(pid)
+		if !ok {
+			continue
+		}
+		argv, ok := procArgv(pid)
+		if !ok || len(argv) == 0 || !IsProductBinary(argv[0]) {
+			continue
+		}
+		exe, err := os.Readlink(fmt.Sprintf("/proc/%d/exe", pid))
+		if err != nil || !IsProductBinary(exe) {
+			continue
+		}
+		named := ""
+		hasMode := false
+		for i := 0; i+1 < len(argv); i++ {
+			if argv[i] == "--daemon-socket" {
+				named = argv[i+1]
+				hasMode = containsArg(argv, "daemon")
+				break
+			}
+			if argv[i] == "--socket" {
+				named = argv[i+1]
+				hasMode = containsArg(argv, "supervisor")
+				break
+			}
+		}
+		if named == "" || !filepath.IsAbs(named) || !hasMode || normalizeSocketPath(named) != socket {
+			continue
+		}
+		after, ok := processStartID(pid)
+		if !ok || after != before {
+			continue
+		}
+		out = append(out, ReapTarget{PID: pid, StartID: before, Kind: ReapSupervisor})
+	}
+	return out
+}
+func containsArg(args []string, want string) bool {
+	for _, arg := range args {
+		if arg == want {
+			return true
+		}
+	}
+	return false
+}
+
+// ReapSameSocketPredecessors concurrently clears the worker and wedged-supervisor lineage.
+func ReapSameSocketPredecessors(ctx context.Context, socketPath string, protected map[uint32]struct{}) map[uint32]ReapOutcome {
+	targets := DiscoverSameSocketWorkers(socketPath, protected, "")
+	targets = append(targets, DiscoverSameSocketSupervisors(socketPath)...)
+	results := make(map[uint32]ReapOutcome, len(targets))
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	for _, target := range targets {
+		target := target
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			result := StopReapTarget(ctx, target, reapTermGrace, reapKillVerify)
+			if target.WorkerSocket != "" && (result == ReapTerm || result == ReapKill) {
+				if info, err := os.Lstat(target.WorkerSocket); err == nil && info.Mode()&os.ModeSocket != 0 {
+					_ = os.Remove(target.WorkerSocket)
+				}
+			}
+			mu.Lock()
+			results[target.PID] = result
+			mu.Unlock()
+		}()
+	}
+	wg.Wait()
+	return results
+}
