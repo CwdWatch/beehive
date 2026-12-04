@@ -83,3 +83,16 @@ func TestPortedRustClassifierFixtures(t *testing.T) {
 		t.Fatalf("%#v", got)
 	}
 }
+
+func TestIncidentTimestampDateParseSubset(t *testing.T) {
+	cases := map[string]int64{"2026-09-10": 1788998400000, "2026-09-10T20:00Z": 1789060800000, "2026-09-10T20:00:00.7654+02:00": 1789053600765, "2026-09-10T20:00-0700": 1789086000000}
+	for s, want := range cases {
+		got := TimestampToMs(s)
+		if got == nil || *got != want {
+			t.Fatalf("%s: got %v want %d", s, got, want)
+		}
+	}
+	if TimestampToMs("2026-02-31") != nil || TimestampToMs("not a date") != nil {
+		t.Fatal("accepted invalid date")
+	}
+}
