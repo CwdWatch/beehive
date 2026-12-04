@@ -1,0 +1,59 @@
+package daemon
+
+import (
+	"encoding/json"
+	"testing"
+)
+
+func TestClientCommandPayloadFlattensCreateConfigInOrder(t *testing.T) {
+	command := json.RawMessage(`{"command":{"type":"create","id":"s","config":{"model":"m","cwd":"/work"}}}`)
+	kind, payload, err := ClientCommandPayload(command, "client")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if kind != "create" {
+		t.Fatalf("kind = %q", kind)
+	}
+	want := `{"type":"create","id":"s","clientId":"client","model":"m","cwd":"/work"}`
+	if string(payload) != want {
+		t.Fatalf("payload = %s, want %s", payload, want)
+	}
+}
+
+func TestClientAttachPayloadSeparatesClientAndWorkerCapabilities(t *testing.T) {
+	command := json.RawMessage(`{"type":"attach","activeSessionId":"a","capabilities":["chunked_snapshot","unknown","event_sequence"]}`)
+	kind, payload, err := ClientCommandPayload(command, "client")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if kind != "attach" {
+		t.Fatalf("kind = %q", kind)
+	}
+	want := `{"type":"attach","activeSessionId":"a","capabilities":["attach_snapshot","event_sequence","slim_attach"],"clientId":"client","clientCapabilities":["chunked_snapshot","event_sequence"]}`
+	if string(payload) != want {
+		t.Fatalf("payload = %s, want %s", payload, want)
+	}
+}
+
+func TestClientCommandDomainAndSelectorPresence(t *testing.T) {
+	cases := []struct {
+		command      string
+		wantDomain   string
+		wantSelector bool
+	}{
+		{`{"type":"delete_saved_session"}`, "saved-session", false},
+		{`{"type":"delete_saved_session","activeSessionId":""}`, "worker-route", true},
+		{`{"type":"shutdown"}`, "daemon", false},
+		{`{"type":"cron_add"}`, "schedule", false},
+	}
+	for _, tc := range cases {
+		command := json.RawMessage(tc.command)
+		if got := ClientCommandDomain(command); got != tc.wantDomain {
+			t.Errorf("ClientCommandDomain(%s) = %q, want %q", command, got, tc.wantDomain)
+		}
+		_, gotSelector := ClientActiveSessionSelector(command)
+		if gotSelector != tc.wantSelector {
+			t.Errorf("selector presence for %s = %t, want %t", command, gotSelector, tc.wantSelector)
+		}
+	}
+}
