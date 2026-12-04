@@ -149,7 +149,8 @@ func (s *appState) groups(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		tmp := filepath.Join(dir, fmt.Sprintf(".web-%d", os.Getpid()))
-		if e := os.WriteFile(tmp, []byte(strings.TrimSpace(q.Label)), 0600); e == nil {
+		e := os.WriteFile(tmp, []byte(strings.TrimSpace(q.Label)), 0600)
+		if e == nil {
 			e = os.Rename(tmp, target)
 		}
 		if e != nil {
