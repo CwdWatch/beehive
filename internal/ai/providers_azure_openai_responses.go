@@ -24,13 +24,10 @@ func ResolveDeploymentName(modelID string, explicit *string) string {
 	if explicit != nil {
 		return *explicit
 	}
-	return ParseDeploymentNameMap(os.Getenv("AZURE_OPENAI_DEPLOYMENT_NAME_MAP"))[modelIDOrDefault(modelID)]
-}
-func modelIDOrDefault(s string) string {
-	if s == "" {
-		return s
+	if deployment, ok := ParseDeploymentNameMap(os.Getenv("AZURE_OPENAI_DEPLOYMENT_NAME_MAP"))[modelID]; ok {
+		return deployment
 	}
-	return s
+	return modelID
 }
 func NormalizeAzureBaseURL(baseURL string) (string, error) {
 	trimmed := strings.TrimRight(strings.TrimSpace(baseURL), "/")
