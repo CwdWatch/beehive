@@ -243,3 +243,51 @@ func ComputeOwnUsageByModel(branch, allEntries []SessionEntry, own Usage, initia
 	}
 	return buckets
 }
+
+// ModelUsageSummary is the per-serving-model view used by deleted-session
+// accounting. Its totals reconcile against the whole-file session summary.
+type ModelUsageSummary struct {
+	Provider   string  `json:"provider"`
+	ID         string  `json:"id"`
+	Input      uint64  `json:"input"`
+	Output     uint64  `json:"output"`
+	CacheRead  uint64  `json:"cacheRead"`
+	CacheWrite uint64  `json:"cacheWrite"`
+	Cost       float64 `json:"cost"`
+}
+
+// OwnUsageByModelOf reads a transcript and returns its branch usage split by
+// model only when every usage row is attributable and totals reconcile.
+func OwnUsageByModelOf(path string, summary SessionUsageSummary) ([]ModelUsageSummary, bool) {
+	store, err := OpenSessionFile(path)
+	if err != nil {
+		return nil, false
+	}
+	branch, _ := store.BranchPath(store.LeafID)
+	entries := runtimeEntries(store.Entries)
+	branchEntries := runtimeEntries(branch)
+	own, _ := ComputeOwnAndTotalUsage(branchEntries, entries)
+	boundaryModel := store.WindowBoundaryModel()
+	var boundary *usageModelKey
+	if boundaryModel != nil {
+		boundary = &usageModelKey{provider: boundaryModel[0], id: boundaryModel[1]}
+	}
+	buckets := ComputeOwnUsageByModel(branchEntries, entries, own, boundary)
+	if buckets == nil {
+		return nil, false
+	}
+	models := make([]ModelUsageSummary, 0, len(buckets))
+	var input, output uint64
+	var cost float64
+	for _, bucket := range buckets {
+		u := bucket.OwnUsage
+		models = append(models, ModelUsageSummary{Provider: bucket.Provider, ID: bucket.ID, Input: u.Input, Output: u.Output, CacheRead: u.CacheRead, CacheWrite: u.CacheWrite, Cost: u.Cost.Total})
+		input = saturatingAdd(input, saturatingAdd(u.Input, saturatingAdd(u.CacheRead, u.CacheWrite)))
+		output = saturatingAdd(output, u.Output)
+		cost += u.Cost.Total
+	}
+	if input != summary.InputTokens || output != summary.OutputTokens || math.Abs(cost-summary.Cost) > 1e-9*(1+math.Max(cost, summary.Cost)) {
+		return nil, false
+	}
+	return models, true
+}
