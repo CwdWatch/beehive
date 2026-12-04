@@ -65,6 +65,11 @@ type AgentSessionEngine struct {
 	link                    *SupervisorLink
 	children                *SupervisorChildSessions
 	autoCompactionEnabled   atomic.Bool
+	turnBoundary            *TurnBoundary
+	goalContinuation        *GoalContinuationGate
+	autonomousContinuation  *AutonomousContinuationGate
+	goalQueuePurge          func()
+	goalStateSnapshot       func() any
 	usageAdopter            func(any) error
 	durableSessionAdopter   func(context.Context, any) error
 	promptContextBoundaryMu sync.Mutex
@@ -80,7 +85,7 @@ type sessionBuild struct {
 // NewAgentSessionEngine returns an engine ready for its first lazy build.
 func NewAgentSessionEngine(config AgentEngineConfig) (*AgentSessionEngine, error) {
 	selection := EngineModelSelection{Provider: config.Provider, Model: config.Model, APIKey: config.APIKey, Thinking: config.Thinking}
-	engine := &AgentSessionEngine{operations: &AgentEngineSessionImpl{}, config: config, lifecycle: NewEngineLifecycle(config.CWD), modelSelection: NewModelSelectionState(selection)}
+	engine := &AgentSessionEngine{operations: &AgentEngineSessionImpl{}, config: config, lifecycle: NewEngineLifecycle(config.CWD), modelSelection: NewModelSelectionState(selection), turnBoundary: &TurnBoundary{}, goalContinuation: &GoalContinuationGate{}, autonomousContinuation: &AutonomousContinuationGate{}}
 	engine.autonomousDriver = core.NewShellAutonomousDriver(config.CWD)
 	engine.autonomousDriverDefault.Store(true)
 	engine.autoCompactionEnabled.Store(true)

@@ -5,6 +5,7 @@ import "sync"
 // TurnBoundaryRequest holds requested compaction/refinement work until settle.
 type TurnBoundaryRequest struct {
 	CompactionInstructions *string
+	CompactionPending      bool
 	Refine                 bool
 }
 
@@ -18,6 +19,7 @@ type TurnBoundary struct {
 func (b *TurnBoundary) ScheduleCompaction(instructions *string) {
 	b.mu.Lock()
 	b.request.CompactionInstructions = instructions
+	b.request.CompactionPending = true
 	b.mu.Unlock()
 }
 
@@ -40,5 +42,17 @@ func (b *TurnBoundary) Clear() { b.mu.Lock(); b.request = TurnBoundaryRequest{};
 func (b *TurnBoundary) Pending() bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.request.CompactionInstructions != nil || b.request.Refine
+	return b.request.CompactionPending || b.request.Refine
+}
+
+// ScheduleCompactionIfAbsent atomically claims the boundary slot.
+func (b *TurnBoundary) ScheduleCompactionIfAbsent(instructions *string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.request.CompactionPending || b.request.Refine {
+		return false
+	}
+	b.request.CompactionInstructions = instructions
+	b.request.CompactionPending = true
+	return true
 }

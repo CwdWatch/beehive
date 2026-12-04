@@ -116,4 +116,44 @@ func (e *AgentSessionEngine) SetQueueModes(steering, followUp string) {
 	}
 }
 
+// SetSessionEngineHooks installs live goal and kernel lifecycle observations.
+func (e *AgentSessionEngine) SetSessionEngineHooks(purge func(), goalState func() any) {
+	e.wiringMu.Lock()
+	e.goalQueuePurge = purge
+	e.goalStateSnapshot = goalState
+	e.wiringMu.Unlock()
+}
+
+// PurgeQueuedGoalContexts withdraws all goal-minted queue rows.
+func (e *AgentSessionEngine) PurgeQueuedGoalContexts() {
+	e.wiringMu.RLock()
+	purge := e.goalQueuePurge
+	e.wiringMu.RUnlock()
+	if purge != nil {
+		purge()
+	}
+	e.goalContinuation.Clear()
+}
+
+// CanPassivateWorker is true only when no turn or continuation work can be lost.
+func (e *AgentSessionEngine) CanPassivateWorker() bool {
+	return e.ActiveTurns() == 0 && e.goalContinuation.SettledPassivationGates() && !e.autonomousContinuation.Held()
+}
+
+// ScheduleBoundaryCompaction arms one compaction for the next settled turn boundary.
+func (e *AgentSessionEngine) ScheduleBoundaryCompaction(instructions *string) bool {
+	return e.turnBoundary.ScheduleCompactionIfAbsent(instructions)
+}
+
+// GoalStateValue returns the current goal projection, if a live session supplied one.
+func (e *AgentSessionEngine) GoalStateValue() any {
+	e.wiringMu.RLock()
+	snapshot := e.goalStateSnapshot
+	e.wiringMu.RUnlock()
+	if snapshot == nil {
+		return nil
+	}
+	return snapshot()
+}
+
 var _ SessionEngine = (*AgentSessionEngine)(nil)
