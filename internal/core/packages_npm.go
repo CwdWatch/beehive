@@ -136,3 +136,37 @@ func temporaryPackageDir(prefix, suffix string) string {
 	digest := sha256.Sum256([]byte(prefix + "-" + suffix))
 	return filepath.Join(os.TempDir(), "beehive-extensions", prefix, hex.EncodeToString(digest[:4]), suffix)
 }
+
+// InstallNpm installs an npm dependency into the configured scope.
+func InstallNpm(source NpmSource, scope SourceScope, cwd, globalRoot string, configured []string) error {
+	if scope == UserScope {
+		if globalRoot == "" {
+			cmd, args := NpmCommand(configured)
+			root, e := DiscoverGlobalNpmRoot(cmd, args)
+			if e != nil {
+				return e
+			}
+			globalRoot = root
+		}
+		cmd, args := NpmCommand(configured)
+		args = append(args, "install", "-g", source.Spec)
+		return RunCommand(cmd, args, "")
+	}
+	root := ProjectNpmRoot(cwd)
+	if e := EnsureNpmProject(root); e != nil {
+		return e
+	}
+	cmd, args := NpmCommand(configured)
+	args = append(args, "install", "--prefix", root, source.Spec)
+	return RunCommand(cmd, args, "")
+}
+func RemoveNpm(source NpmSource, scope SourceScope, cwd, globalRoot string, configured []string) error {
+	cmd, args := NpmCommand(configured)
+	if scope == UserScope {
+		args = append(args, "uninstall", "-g", source.Name)
+		return RunCommand(cmd, args, "")
+	}
+	root := ProjectNpmRoot(cwd)
+	args = append(args, "uninstall", "--prefix", root, source.Name)
+	return RunCommand(cmd, args, "")
+}
