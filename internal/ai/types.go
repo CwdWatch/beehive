@@ -7,6 +7,19 @@ import (
 	"github.com/csmoke66/beehive/internal/types"
 )
 
+const (
+	ThinkingLevelOff                    = types.ThinkingLevelOff
+	ThinkingLevelMinimal                = types.ThinkingLevelMinimal
+	ThinkingLevelLow                    = types.ThinkingLevelLow
+	ThinkingLevelMedium                 = types.ThinkingLevelMedium
+	ThinkingLevelHigh                   = types.ThinkingLevelHigh
+	ThinkingLevelXhigh                  = types.ThinkingLevelXhigh
+	ThinkingLevelMax                    = types.ThinkingLevelMax
+	CacheRetentionNone   CacheRetention = "none"
+	CacheRetentionShort  CacheRetention = "short"
+	CacheRetentionLong   CacheRetention = "long"
+)
+
 type OnPayloadHook func(json.RawMessage, *types.Model) *json.RawMessage
 type OnResponseHook func(types.ProviderResponse, *types.Model)
 type UserBlockPayload struct {

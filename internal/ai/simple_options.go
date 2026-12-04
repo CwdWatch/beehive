@@ -19,7 +19,7 @@ func DefaultRequestMaxTokens(model *Model) *uint64 {
 	}
 	return &v
 }
-func buildBaseOptions(model *Model, options *SimpleStreamOptions, apiKey *string) StreamOptions {
+func buildBaseOptions(model Model, options *SimpleStreamOptions, apiKey *string) StreamOptions {
 	base := StreamOptions{}
 	if options != nil {
 		base = options.Base
@@ -36,7 +36,7 @@ func buildBaseOptions(model *Model, options *SimpleStreamOptions, apiKey *string
 	base.APIKey = key
 	return base
 }
-func BuildBaseOptions(model *Model, options *SimpleStreamOptions, apiKey *string) StreamOptions {
+func BuildBaseOptions(model Model, options *SimpleStreamOptions, apiKey *string) StreamOptions {
 	return buildBaseOptions(model, options, apiKey)
 }
 func ClampReasoning(level ModelThinkingLevel) ModelThinkingLevel {
@@ -96,9 +96,14 @@ func AdjustMaxTokensForThinkingCompat(baseMax, modelMax uint64, level ModelThink
 	}
 	return max, budget
 }
-func adjustMaxTokensForThinking(baseMax, modelMax uint64, level ModelThinkingLevel, custom *ThinkingBudgets) (uint64, uint64, error) {
-	return AdjustMaxTokensForThinking(baseMax, modelMax, level, custom)
+func adjustMaxTokensForThinking(baseMax *uint64, modelMax uint64, level ModelThinkingLevel, custom *ThinkingBudgets) (uint64, uint64, error) {
+	if baseMax == nil {
+		return 0, 0, fmt.Errorf("base max tokens are missing")
+	}
+	return AdjustMaxTokensForThinking(*baseMax, modelMax, level, custom)
 }
+func isAnthropicClaudeModel(m *Model) bool { return isAnthropicClaudeForBudget(m) }
+
 func EffectiveRequestMaxTokens(model *Model, level ModelThinkingLevel) uint64 {
 	base := DefaultRequestMaxTokens(model)
 	if base == nil || *base == 0 || level == ThinkingLevelOff {
