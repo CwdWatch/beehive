@@ -183,6 +183,9 @@ func FindRlmModelMatches(query string, models []RlmModelInfo, limit int) []RlmMo
 	return out
 }
 func FindUniqueRlmShortFormModelMatch(reference string, models []RlmModelInfo, fallback *RlmModelInfo) *RlmModelInfo {
+	if strings.TrimSpace(reference) == "" {
+		return nil
+	}
 	matches := []*RlmModelInfo{}
 	for i := range models {
 		if strings.HasSuffix(strings.ToLower(models[i].Selector()), "/"+strings.ToLower(strings.TrimSpace(reference))) {
