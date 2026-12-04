@@ -1,0 +1,83 @@
+package core
+
+import (
+	"encoding/json"
+	"github.com/csmoke66/beehive/internal/types"
+	"strings"
+)
+
+const ModelUsageCustomType = "model_usage"
+
+type ScanUsage struct {
+	Input       uint64          `json:"input"`
+	Output      uint64          `json:"output"`
+	CacheRead   uint64          `json:"cacheRead"`
+	CacheWrite  uint64          `json:"cacheWrite"`
+	TotalTokens uint64          `json:"totalTokens"`
+	Cost        types.UsageCost `json:"cost"`
+}
+type BilledRow struct {
+	Usage types.Usage
+	Model *[2]string
+}
+type billedFields struct {
+	CustomType string     `json:"customType"`
+	Usage      *ScanUsage `json:"usage"`
+	Provider   string     `json:"provider"`
+	ModelID    string     `json:"modelId"`
+	Data       *struct {
+		Usage    ScanUsage `json:"usage"`
+		Provider string    `json:"provider"`
+		ModelID  string    `json:"modelId"`
+	} `json:"data"`
+}
+
+func makeBilledRow(u ScanUsage, provider, model string) *BilledRow {
+	row := &BilledRow{Usage: types.Usage{Input: u.Input, Output: u.Output, CacheRead: u.CacheRead, CacheWrite: u.CacheWrite, TotalTokens: u.TotalTokens, Cost: u.Cost}}
+	if provider != "" && model != "" {
+		row.Model = &[2]string{provider, model}
+	}
+	return row
+}
+
+// BilledLine identifies and reads usage from supported session JSONL rows.
+func BilledLine(kind, line string) *BilledRow {
+	if kind != "compaction" && kind != "branch_summary" && kind != "custom" {
+		return nil
+	}
+	var f billedFields
+	if json.Unmarshal([]byte(line), &f) != nil {
+		return nil
+	}
+	return billedFromFields(kind, f)
+}
+
+// BilledFields extracts billing data from a decoded session row.
+func BilledFields(kind string, fields map[string]any) *BilledRow {
+	if kind != "compaction" && kind != "branch_summary" && kind != "custom" {
+		return nil
+	}
+	b, _ := json.Marshal(fields)
+	var f billedFields
+	if json.Unmarshal(b, &f) != nil {
+		return nil
+	}
+	return billedFromFields(kind, f)
+}
+func billedFromFields(kind string, f billedFields) *BilledRow {
+	if kind == "custom" {
+		if f.CustomType != ModelUsageCustomType || f.Data == nil {
+			return nil
+		}
+		return makeBilledRow(f.Data.Usage, f.Data.Provider, f.Data.ModelID)
+	}
+	if f.Usage == nil {
+		return nil
+	}
+	return makeBilledRow(*f.Usage, f.Provider, f.ModelID)
+}
+
+// IsModelUsageRow reports the special usage custom row type.
+func IsModelUsageRow(customType string) bool {
+	return strings.EqualFold(customType, ModelUsageCustomType)
+}
