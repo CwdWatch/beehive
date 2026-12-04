@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/csmoke66/beehive/internal/agent"
 	"github.com/csmoke66/beehive/internal/types"
 )
 
@@ -93,4 +94,44 @@ func CaptureNoticeContent(probe CompactionKernelProbe) *string {
 	}
 	content := NoticeContent(pruned, names)
 	return &content
+}
+
+// SyncAfterCompaction persists the notice and replaces older copies in the live agent history.
+// It returns nil when no kernel is running.
+func SyncAfterCompaction(probe CompactionKernelProbe, session *SessionManager, loop *agent.Agent) (*types.CustomMessage, error) {
+	content := CaptureNoticeContent(probe)
+	if content == nil {
+		return nil, nil
+	}
+	row := NoticeMessage(*content)
+	entry, err := makeSessionFileEntry("custom_message", session.nextBase(), row)
+	if err != nil {
+		return nil, err
+	}
+	if err = session.appendEntry(entry); err != nil {
+		return nil, err
+	}
+	state := loop.State()
+	messages := make([]agent.AgentMessage, 0, len(state.Messages)+1)
+	for _, message := range state.Messages {
+		if message.RoleName() == "custom" && message.Payload["customType"] == IPYTHON_STATE_CUSTOM_TYPE {
+			continue
+		}
+		messages = append(messages, message)
+	}
+	notice := agent.AgentMessage{Role: "custom", Payload: map[string]any{"customType": IPYTHON_STATE_CUSTOM_TYPE, "content": *content, "display": false}}
+	if len(messages) > 0 {
+		last := messages[len(messages)-1]
+		if last.Assistant != nil && last.Assistant.StopReason == agent.StopReasonError {
+			messages = append(messages, agent.AgentMessage{})
+			copy(messages[len(messages)-1:], messages[len(messages)-2:])
+			messages[len(messages)-2] = notice
+		} else {
+			messages = append(messages, notice)
+		}
+	} else {
+		messages = append(messages, notice)
+	}
+	loop.SetMessages(messages)
+	return &row, nil
 }
