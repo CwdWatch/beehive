@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"github.com/csmoke66/beehive/internal/daemon"
 )
 
 const daemonRequestTimeout = 30 * time.Second
@@ -37,7 +39,7 @@ type daemonProtocol struct {
 func ConnectDaemonClient(socket string) (*DaemonClient, error) {
 	c, e := connectDaemonRaw(socket)
 	if e != nil {
-		return nil, fmt.Errorf("Failed to connect to the Beehive daemon: %s. Socket: %s.", nodeConnectError(e, socket), socket)
+		return nil, fmt.Errorf("Failed to connect to the Beehive daemon: %s. %s", nodeConnectError(e, socket), daemonEndpointDetails(socket))
 	}
 	return c, nil
 }
@@ -151,7 +153,7 @@ func (c *DaemonClient) readLine(deadline time.Time, timeout time.Duration, what 
 				if c.closingReason != "" {
 					reason = " Reason: " + c.closingReason + "."
 				}
-				return nil, fmt.Errorf("Timed out after %dms %s. Socket: %s.", timeout.Milliseconds(), what, c.socket+reason)
+				return nil, fmt.Errorf("Timed out after %dms %s. %s", timeout.Milliseconds(), what, daemonEndpointDetails(c.socket))
 			}
 			continue
 		}
@@ -160,7 +162,7 @@ func (c *DaemonClient) readLine(deadline time.Time, timeout time.Duration, what 
 			if c.closingReason != "" {
 				reason = " Reason: " + c.closingReason + "."
 			}
-			return nil, fmt.Errorf("Connection to the Beehive daemon closed.%s Socket: %s.", reason, c.socket)
+			return nil, fmt.Errorf("Connection to the Beehive daemon closed.%s %s", reason, daemonEndpointDetails(c.socket))
 		}
 		return nil, fmt.Errorf("daemon socket error: %w", e)
 	}
@@ -179,3 +181,7 @@ func nodeConnectError(err error, path string) string {
 	return err.Error()
 }
 func daemonSocketPath(dir, name string) string { return filepath.Join(dir, name) }
+
+func daemonEndpointDetails(socket string) string {
+	return fmt.Sprintf("Socket: %s. Daemon log: %s.", socket, daemon.DaemonLogPath(socket, GetAgentDir()))
+}
