@@ -28,3 +28,18 @@ func TestTurnRunnerPicksAndSettlesQueuedBatch(t *testing.T) {
 	cancel()
 	<-finished
 }
+
+func TestPromptRequestPreservesBatchAndLane(t *testing.T) {
+	first := QueuedItem{Message: "first", Images: []PromptImage{{Data: "abc", MIMEType: "image/png"}}, CustomMessage: []byte(`{"type":"heartbeat"}`)}
+	later := QueuedItem{Message: "second"}
+	request := promptRequest(first, []QueuedItem{later}, LaneFollowUp)
+	if request.Message != "first" || request.Source != "user" || len(request.Batch) != 1 || request.Batch[0].Text != "second" {
+		t.Fatalf("unexpected request: %+v", request)
+	}
+	if request.StreamingBehavior == nil || *request.StreamingBehavior != "follow_up" {
+		t.Fatalf("unexpected lane: %+v", request.StreamingBehavior)
+	}
+	if string(request.CustomMessage) != `{"type":"heartbeat"}` || len(request.Images) != 1 {
+		t.Fatalf("lost first-item metadata: %+v", request)
+	}
+}
