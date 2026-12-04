@@ -4,9 +4,10 @@ import "testing"
 
 func TestBackgroundWakePauseAndPriorityOverride(t *testing.T) {
 	core := NewSessionCore("s")
-	for range ignoredWakeLimit {
-		if !core.SettleBackgroundWake(1) {
-			t.Fatal("pause threshold not reported")
+	for i := uint32(1); i <= ignoredWakeLimit; i++ {
+		reached := core.SettleBackgroundWake(1)
+		if reached != (i == ignoredWakeLimit) {
+			t.Fatalf("settle %d reported %v", i, reached)
 		}
 	}
 	if !core.HoldsBackgroundWakes() {
