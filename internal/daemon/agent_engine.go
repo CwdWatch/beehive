@@ -34,8 +34,7 @@ type PromptContextBoundary struct {
 type AgentSessionEngine struct {
 	buildMu                 sync.Mutex
 	session                 any
-	buildErr                error
-	built                   chan struct{}
+	building                *sessionBuild
 	seats                   atomic.Uint64
 	closed                  atomic.Bool
 	quotaMu                 sync.Mutex
@@ -51,39 +50,61 @@ type AgentSessionEngine struct {
 	autonomousDriverDefault atomic.Bool
 	modelResolver           func() (types.Model, error)
 	coreSessionBuilder      func(context.Context, types.Model) (any, error)
+	adoptCoreSession        func(any) error
+	staleGoalMu             sync.Mutex
+	staleGoalTerminal       error
+	wiringMu                sync.RWMutex
+	compactionSummarySink   func(string) bool
+	rlmUsageStore           any
+	progressNoteEmit        func(string) error
+}
+
+type sessionBuild struct {
+	done    chan struct{}
+	session any
+	err     error
 }
 
 // NewAgentSessionEngine returns an engine ready for its first lazy build.
-func NewAgentSessionEngine(config AgentEngineConfig) *AgentSessionEngine {
+func NewAgentSessionEngine(config AgentEngineConfig) (*AgentSessionEngine, error) {
 	selection := EngineModelSelection{Provider: config.Provider, Model: config.Model, APIKey: config.APIKey, Thinking: config.Thinking}
 	engine := &AgentSessionEngine{operations: &AgentEngineSessionImpl{}, config: config, lifecycle: NewEngineLifecycle(config.CWD), modelSelection: NewModelSelectionState(selection)}
 	engine.autonomousDriver = core.NewShellAutonomousDriver(config.CWD)
 	engine.autonomousDriverDefault.Store(true)
-	return engine
+	return engine, nil
 }
 
 // Session returns the initialized session, invoking build at most once.
 func (e *AgentSessionEngine) Session(ctx context.Context, build func(context.Context) (any, error)) (any, error) {
 	e.buildMu.Lock()
-	if e.built != nil {
-		done := e.built
+	if e.session != nil {
+		session := e.session
+		e.buildMu.Unlock()
+		return session, nil
+	}
+	if e.building != nil {
+		flight := e.building
 		e.buildMu.Unlock()
 		select {
-		case <-done:
-			return e.session, e.buildErr
+		case <-flight.done:
+			return flight.session, flight.err
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		}
 	}
-	e.built = make(chan struct{})
-	done := e.built
+	flight := &sessionBuild{done: make(chan struct{})}
+	e.building = flight
 	e.buildMu.Unlock()
-	s, err := build(ctx)
+	session, err := build(ctx)
 	e.buildMu.Lock()
-	e.session, e.buildErr = s, err
-	close(done)
+	flight.session, flight.err = session, err
+	if err == nil {
+		e.session = session
+	}
+	e.building = nil
+	close(flight.done)
 	e.buildMu.Unlock()
-	return s, err
+	return session, err
 }
 
 // EnterTurn acquires a live turn seat. It fails after shutdown.

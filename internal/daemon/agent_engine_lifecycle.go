@@ -2,9 +2,11 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/csmoke66/beehive/internal/core"
 	"github.com/csmoke66/beehive/internal/types"
@@ -115,25 +117,57 @@ func (e *AgentSessionEngine) SetCoreSessionFactory(resolve func() (types.Model, 
 	e.buildMu.Unlock()
 }
 
+// SetCoreSessionAdopter installs post-build state adoption before publication.
+func (e *AgentSessionEngine) SetCoreSessionAdopter(adopt func(any) error) {
+	e.buildMu.Lock()
+	e.adoptCoreSession = adopt
+	e.buildMu.Unlock()
+}
+
+// EnsureCoreSessionAsync performs one shared lazy build and publishes only adopted sessions.
+func (e *AgentSessionEngine) EnsureCoreSessionAsync(ctx context.Context, model types.Model) error {
+	e.buildMu.Lock()
+	build, adopt := e.coreSessionBuilder, e.adoptCoreSession
+	e.buildMu.Unlock()
+	if build == nil {
+		return errors.New("core session builder is not configured")
+	}
+	_, err := e.Session(ctx, func(ctx context.Context) (any, error) {
+		built, err := build(ctx, model)
+		if err != nil {
+			return nil, err
+		}
+		if adopt != nil {
+			if err := adopt(built); err != nil {
+				return nil, err
+			}
+		}
+		return built, nil
+	})
+	return err
+}
+
 // ExpandSkillSubmission resolves and lazily builds the session before expansion.
 // If model resolution or session construction fails, the original text passes through.
 func (e *AgentSessionEngine) ExpandSkillSubmission(ctx context.Context, text string) string {
 	name, args, ok := types.ParseSlashCommand(text)
 	bare := ok && strings.HasPrefix(name, "skill:") && strings.TrimSpace(args) == ""
 	e.buildMu.Lock()
-	resolve, build := e.modelResolver, e.coreSessionBuilder
+	resolve := e.modelResolver
 	e.buildMu.Unlock()
-	if resolve == nil || build == nil {
+	if resolve == nil {
 		return text
 	}
 	model, err := resolve()
 	if err != nil {
 		return text
 	}
-	session, err := e.Session(ctx, func(ctx context.Context) (any, error) { return build(ctx, model) })
-	if err != nil {
+	if err := e.EnsureCoreSessionAsync(ctx, model); err != nil {
 		return text
 	}
+	e.buildMu.Lock()
+	session := e.session
+	e.buildMu.Unlock()
 	expander, ok := session.(CoreSessionSkillExpander)
 	if !ok {
 		return text
@@ -143,4 +177,70 @@ func (e *AgentSessionEngine) ExpandSkillSubmission(ctx context.Context, text str
 		return expanded + "\n\n" + BareSkillInvocationInstruction
 	}
 	return expanded
+}
+
+// StaleGoalTerminalHandler persists a failed turn and schedules its backoff wake.
+type StaleGoalTerminalHandler interface {
+	RecordFailedTurn(context.Context, error) (*time.Time, error)
+	ScheduleBackoffWake(context.Context, time.Time) bool
+}
+
+// StageStaleGoalTerminal defers a rebuild-time failure until durable state is adopted.
+func (e *AgentSessionEngine) StageStaleGoalTerminal(err error) {
+	e.staleGoalMu.Lock()
+	e.staleGoalTerminal = err
+	e.staleGoalMu.Unlock()
+}
+
+// FlushPendingStaleGoalTerminal persists a staged failure and arms its retry wake.
+func (e *AgentSessionEngine) FlushPendingStaleGoalTerminal(ctx context.Context, handler StaleGoalTerminalHandler) {
+	e.staleGoalMu.Lock()
+	pending := e.staleGoalTerminal
+	e.staleGoalTerminal = nil
+	e.staleGoalMu.Unlock()
+	if pending == nil {
+		return
+	}
+	wakeAt, err := handler.RecordFailedTurn(ctx, pending)
+	if err != nil {
+		return
+	}
+	if wakeAt != nil {
+		handler.ScheduleBackoffWake(ctx, *wakeAt)
+	}
+}
+
+// SessionBuildWiring is the worker-owned set of sinks adopted by each core session.
+type SessionBuildWiring struct {
+	CompactionSummarySink func(string) bool
+	RLMUsageStore         any
+	ProgressNoteEmit      func(string) error
+}
+
+// SetCompactionSummarySink installs the live compaction-delta sink.
+func (e *AgentSessionEngine) SetCompactionSummarySink(sink func(string) bool) {
+	e.wiringMu.Lock()
+	e.compactionSummarySink = sink
+	e.wiringMu.Unlock()
+}
+
+// SetRLMUsageStore installs the usage sink used by child registrations.
+func (e *AgentSessionEngine) SetRLMUsageStore(store any) {
+	e.wiringMu.Lock()
+	e.rlmUsageStore = store
+	e.wiringMu.Unlock()
+}
+
+// SetProgressNoteEmit installs the worker's accepted-note announcer.
+func (e *AgentSessionEngine) SetProgressNoteEmit(emit func(string) error) {
+	e.wiringMu.Lock()
+	e.progressNoteEmit = emit
+	e.wiringMu.Unlock()
+}
+
+// BuildWiring snapshots worker sinks for adoption by a new core session.
+func (e *AgentSessionEngine) BuildWiring() SessionBuildWiring {
+	e.wiringMu.RLock()
+	defer e.wiringMu.RUnlock()
+	return SessionBuildWiring{CompactionSummarySink: e.compactionSummarySink, RLMUsageStore: e.rlmUsageStore, ProgressNoteEmit: e.progressNoteEmit}
 }
