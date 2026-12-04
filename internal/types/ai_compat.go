@@ -1,6 +1,9 @@
 package types
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"fmt"
+)
 
 type OpenAiCompletionsCompat struct {
 	SupportsStore                               *bool                 `json:"supportsStore,omitempty"`
@@ -53,31 +56,44 @@ type AnthropicMessagesCompat struct {
 	RequiresThinkingSignature       *bool `json:"requiresThinkingSignature,omitempty"`
 }
 type ModelCompat struct{ Raw OrderedObject }
-type CompatKind interface{ isCompat() }
+type CompatKind struct {
+	AnthropicMessages *AnthropicMessagesCompat
+	OpenAiResponses   *OpenAiResponsesCompat
+	OpenAiCompletions *OpenAiCompletionsCompat
+}
 
-func (AnthropicMessagesCompat) isCompat() {}
-func (OpenAiResponsesCompat) isCompat()   {}
-func (OpenAiCompletionsCompat) isCompat() {}
-func (c ModelCompat) Kind() (any, error) {
+func (c ModelCompat) Kind() (CompatKind, error) {
+	raw := marshalRawObject(c.Raw)
 	for _, k := range []string{"supportsEagerToolInputStreaming", "requiresThinkingSignature"} {
 		if _, ok := c.Raw.Values[k]; ok {
 			var v AnthropicMessagesCompat
-			err := json.Unmarshal(marshalRawObject(c.Raw), &v)
-			return v, err
+			e := json.Unmarshal(raw, &v)
+			return CompatKind{AnthropicMessages: &v}, e
 		}
 	}
 	if _, ok := c.Raw.Values["sendSessionIdHeader"]; ok {
 		var v OpenAiResponsesCompat
-		err := json.Unmarshal(marshalRawObject(c.Raw), &v)
-		return v, err
+		e := json.Unmarshal(raw, &v)
+		return CompatKind{OpenAiResponses: &v}, e
 	}
 	var v OpenAiCompletionsCompat
-	err := json.Unmarshal(marshalRawObject(c.Raw), &v)
-	return v, err
+	e := json.Unmarshal(raw, &v)
+	return CompatKind{OpenAiCompletions: &v}, e
 }
 func marshalRawObject(o OrderedObject) []byte { b, _ := json.Marshal(o); return b }
-func ModelCompatFromKind(v any) (ModelCompat, error) {
-	b, e := json.Marshal(v)
+func ModelCompatFromKind(v CompatKind) (ModelCompat, error) {
+	var x any
+	switch {
+	case v.AnthropicMessages != nil:
+		x = v.AnthropicMessages
+	case v.OpenAiResponses != nil:
+		x = v.OpenAiResponses
+	case v.OpenAiCompletions != nil:
+		x = v.OpenAiCompletions
+	default:
+		return ModelCompat{}, fmt.Errorf("compat kind has no variant")
+	}
+	b, e := json.Marshal(x)
 	if e != nil {
 		return ModelCompat{}, e
 	}
