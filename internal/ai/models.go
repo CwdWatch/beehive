@@ -1,5 +1,7 @@
 package ai
 
+import "github.com/csmoke66/beehive/internal/types"
+
 func CalculateCost(model *Model, usage *Usage, overrides *CostOverrides) {
 	usage.Cost = CalculateCostValues(model, usage, overrides)
 }
@@ -17,3 +19,27 @@ func CalculateCostValues(model *Model, usage *Usage, overrides *CostOverrides) U
 	write := cw / 1e6 * float64(usage.CacheWrite)
 	return UsageCost{Input: input, Output: output, CacheRead: read, CacheWrite: write, Total: input + output + read + write}
 }
+
+func ClampThinkingLevel(level types.ModelThinkingLevel) types.ModelThinkingLevel {
+	switch level {
+	case types.ThinkingLevelXhigh, types.ThinkingLevelMax:
+		return types.ThinkingLevelHigh
+	default:
+		return level
+	}
+}
+func GetSupportedThinkingLevels(model *types.Model) []types.ModelThinkingLevel {
+	return types.GetSupportedThinkingLevels(model)
+}
+func SupportsThinking(model *types.Model) bool { return types.SupportsThinking(model) }
+func ModelsAreEqual(a, b *types.Model) bool    { return types.ModelsAreEqual(a, b) }
+func ThinkingLevelFromStr(value string) *types.ModelThinkingLevel {
+	return types.ThinkingLevelFromStr(value)
+}
+func ThinkingLevelMapFromPairs(pairs []struct {
+	Level types.ModelThinkingLevel
+	Value *string
+}) map[types.ModelThinkingLevel]*string { return types.ThinkingLevelMapFromPairs(pairs) }
+
+var ExtendedThinkingLevels = types.ExtendedThinkingLevels
+var SupportedThinkingLevels = types.SupportedThinkingLevels
