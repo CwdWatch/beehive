@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"path/filepath"
 	"sort"
-	"strings"
 )
 
 type ResourceItem struct {
@@ -125,7 +124,7 @@ func BuildResourceGroups(resolved ResolvedPaths) []ResourceGroup {
 			return a.Origin < b.Origin
 		}
 		if a.Scope != b.Scope {
-			return a.Scope < b.Scope
+			return resourceScopeRank(a.Scope) < resourceScopeRank(b.Scope)
 		}
 		return a.Source.sourceLabel() < b.Source.sourceLabel()
 	})
@@ -139,6 +138,17 @@ func BuildResourceGroups(resolved ResolvedPaths) []ResourceGroup {
 	}
 	return groups
 }
+func resourceScopeRank(scope SourceScope) int {
+	switch scope {
+	case UserScope:
+		return 0
+	case ProjectScope:
+		return 1
+	default:
+		return 2
+	}
+}
+
 func relativeResourcePath(base, target string) string {
 	rel, err := filepath.Rel(base, target)
 	if err != nil {
