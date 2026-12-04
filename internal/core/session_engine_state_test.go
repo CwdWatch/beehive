@@ -48,3 +48,16 @@ func TestFactoryActivityValidation(t *testing.T) {
 	}
 }
 func strPtr(s string) *string { return &s }
+
+func TestCustomMessageMailboxDrainPreservesOrderAndResets(t *testing.T) {
+	mailbox := &CustomMessageMailbox{}
+	mailbox.Append(CustomMessage{CustomType: "first"})
+	mailbox.AppendMany([]CustomMessage{{CustomType: "second"}, {CustomType: "third"}})
+	got := mailbox.Drain()
+	if len(got) != 3 || got[0].CustomType != "first" || got[1].CustomType != "second" || got[2].CustomType != "third" {
+		t.Fatalf("drained order = %#v", got)
+	}
+	if got := mailbox.Drain(); len(got) != 0 {
+		t.Fatalf("mailbox should be empty after drain: %#v", got)
+	}
+}
