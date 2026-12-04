@@ -27,17 +27,23 @@ type WebOptions struct {
 
 type appState struct {
 	options WebOptions
+	host    WebHost
 	mu      sync.Mutex
 }
 
 // Router returns the browser HTTP handler. The websocket bridge is wired to the daemon socket.
 func Router(options WebOptions, host WebHost) http.Handler {
-	s := &appState{options: options}
+	s := &appState{options: options, host: host}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/info", s.info)
 	mux.HandleFunc("/api/settings", s.settings)
 	mux.HandleFunc("/api/keybindings", s.keybindings)
 	mux.HandleFunc("/api/groups", s.groups)
+	mux.HandleFunc("/api/auth/providers", s.hostAPI)
+	mux.HandleFunc("/api/harness", s.hostAPI)
+	mux.HandleFunc("/api/share", s.hostAPI)
+	mux.HandleFunc("/api/global-models", s.hostAPI)
+	mux.HandleFunc("/api/child-policy", s.hostAPI)
 	mux.HandleFunc("/ws", s.bridge)
 	mux.HandleFunc("/", s.assets)
 	return s.auth(mux)
