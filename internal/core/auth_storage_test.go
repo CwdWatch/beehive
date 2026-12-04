@@ -1,0 +1,74 @@
+package core
+
+import (
+	"os"
+	"path/filepath"
+	"runtime"
+	"testing"
+)
+
+func TestFileAuthStorageBackendRoundTripAndReadCache(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "auth.json")
+	backend := NewFileAuthStorageBackend(path)
+	first, err := backend.Read()
+	if err != nil || first == nil || *first != "{}" {
+		t.Fatalf("initial read = %v, %v", first, err)
+	}
+	if runtime.GOOS != "windows" {
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := info.Mode().Perm(); got != 0600 {
+			t.Fatalf("mode = %04o", got)
+		}
+	}
+	if _, err = os.Stat(LockPathFor(path)); !os.IsNotExist(err) {
+		t.Fatalf("first read left lock: %v", err)
+	}
+	second, err := backend.Read()
+	if err != nil || second == nil || *second != "{}" {
+		t.Fatalf("cached read = %v, %v", second, err)
+	}
+	if _, err = os.Stat(LockPathFor(path)); !os.IsNotExist(err) {
+		t.Fatalf("cached read acquired a lock: %v", err)
+	}
+}
+
+func TestFileAuthStorageBackendObservesAtomicReplacement(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "auth.json")
+	backend := NewFileAuthStorageBackend(path)
+	if _, err := backend.Read(); err != nil {
+		t.Fatal(err)
+	}
+	if err := backend.WithLock(func(current *string) (*string, error) {
+		if current == nil || *current != "{}" {
+			t.Fatalf("current = %v", current)
+		}
+		next := `{"saved":"credential"}`
+		return &next, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := backend.Read()
+	if err != nil || got == nil || *got != `{"saved":"credential"}` {
+		t.Fatalf("read after write = %v, %v", got, err)
+	}
+}
+
+func TestInMemoryAuthStorageBackendReadModifyWrite(t *testing.T) {
+	backend := &InMemoryAuthStorageBackend{}
+	if err := backend.WithLock(func(current *string) (*string, error) {
+		if current != nil {
+			t.Fatalf("initial value = %q", *current)
+		}
+		next := "{}"
+		return &next, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := backend.Read()
+	if err != nil || got == nil || *got != "{}" {
+		t.Fatalf("read = %v, %v", got, err)
+	}
+}

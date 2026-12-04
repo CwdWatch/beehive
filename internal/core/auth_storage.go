@@ -7,18 +7,21 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"syscall"
 	"time"
 )
 
 type AuthStorageBackend interface {
 	Read() (*string, error)
 	WithLock(func(*string) (*string, error)) error
+	RefreshLock(provider string) (*RefreshLock, error)
 }
 type InMemoryAuthStorageBackend struct {
 	mu    sync.Mutex
 	value *string
 }
 
+func (b *InMemoryAuthStorageBackend) RefreshLock(string) (*RefreshLock, error) { return nil, nil }
 func (b *InMemoryAuthStorageBackend) Read() (*string, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -46,23 +49,96 @@ func (b *InMemoryAuthStorageBackend) WithLock(fn func(*string) (*string, error))
 
 type FileAuthStorageBackend struct {
 	AuthPath string
-	mu       sync.Mutex
+}
+
+var authProcessLocks sync.Map
+
+func authProcessLock(path string) *sync.Mutex {
+	lock, _ := authProcessLocks.LoadOrStore(path, &sync.Mutex{})
+	return lock.(*sync.Mutex)
 }
 
 func NewFileAuthStorageBackend(path string) *FileAuthStorageBackend {
 	return &FileAuthStorageBackend{AuthPath: path}
 }
+
+type cachedAuthRead struct {
+	info    os.FileInfo
+	content string
+}
+
+var authReadCache = struct {
+	sync.Mutex
+	entries map[string]cachedAuthRead
+}{entries: map[string]cachedAuthRead{}}
+
+func cachedAuthDocument(path string) *string {
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil
+	}
+	authReadCache.Lock()
+	defer authReadCache.Unlock()
+	cached, ok := authReadCache.entries[path]
+	if !ok || !os.SameFile(cached.info, info) || cached.info.Size() != info.Size() || !cached.info.ModTime().Equal(info.ModTime()) {
+		return nil
+	}
+	content := cached.content
+	return &content
+}
+
 func (b *FileAuthStorageBackend) Read() (*string, error) {
-	var out *string
-	e := b.WithLock(func(v *string) (*string, error) { out = v; return nil, nil })
-	return out, e
+	if cached := cachedAuthDocument(b.AuthPath); cached != nil {
+		return cached, nil
+	}
+	var content *string
+	var identity os.FileInfo
+	err := b.withFileLock(func(_ string, current *string) (*string, error) {
+		content = current
+		if current != nil {
+			identity, _ = os.Stat(b.AuthPath)
+		}
+		return nil, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if content != nil && identity != nil {
+		authReadCache.Lock()
+		authReadCache.entries[b.AuthPath] = cachedAuthRead{info: identity, content: *content}
+		authReadCache.Unlock()
+	}
+	return content, nil
 }
 func (b *FileAuthStorageBackend) WithLock(fn func(*string) (*string, error)) error {
-	b.mu.Lock()
-	defer b.mu.Unlock()
+	return b.withFileLock(func(_ string, current *string) (*string, error) { return fn(current) })
+}
+func (b *FileAuthStorageBackend) withFileLock(fn func(string, *string) (*string, error)) error {
+	processLock := authProcessLock(b.AuthPath)
+	processLock.Lock()
+	defer processLock.Unlock()
 	dir := filepath.Dir(b.AuthPath)
-	if e := os.MkdirAll(dir, 0700); e != nil {
-		return e
+	if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
+		if err = os.MkdirAll(dir, 0700); err != nil {
+			return err
+		}
+		if err = os.Chmod(dir, 0700); err != nil {
+			return err
+		}
+	} else if err != nil {
+		return err
+	}
+	if _, err := os.Stat(b.AuthPath); errors.Is(err, os.ErrNotExist) {
+		f, openErr := os.OpenFile(b.AuthPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+		if openErr != nil && !errors.Is(openErr, os.ErrExist) {
+			return openErr
+		}
+		if openErr == nil {
+			_, _ = f.Write([]byte("{}"))
+			_ = f.Close()
+		}
+	} else if err != nil {
+		return err
 	}
 	var lock *LockDir
 	var lockErr error
@@ -82,65 +158,88 @@ func (b *FileAuthStorageBackend) WithLock(fn func(*string) (*string, error)) err
 		return fmt.Errorf("failed to acquire auth storage lock: %w", lockErr)
 	}
 	defer lock.Close()
-	if _, e := os.Stat(b.AuthPath); errors.Is(e, os.ErrNotExist) {
-		f, e := os.OpenFile(b.AuthPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-		if e != nil && !errors.Is(e, os.ErrExist) {
-			return e
+	var current *string
+	if _, err := os.Stat(b.AuthPath); err == nil {
+		data, readErr := os.ReadFile(b.AuthPath)
+		if readErr != nil {
+			return readErr
 		}
-		if e == nil {
-			if _, e = f.Write([]byte("{}")); e != nil {
-				f.Close()
-				return e
-			}
-			if e = f.Close(); e != nil {
-				return e
-			}
-		}
-	} else if e != nil {
-		return e
+		value := string(data)
+		current = &value
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
 	}
-	data, e := os.ReadFile(b.AuthPath)
-	if e != nil {
-		return e
+	next, err := fn(dir, current)
+	if err != nil || next == nil {
+		return err
 	}
-	cur := string(data)
-	next, e := fn(&cur)
-	if e != nil || next == nil {
-		return e
-	}
-	tmp, e := os.CreateTemp(dir, ".auth-*")
-	if e != nil {
-		return e
+	tmp, err := os.CreateTemp(dir, ".auth-*")
+	if err != nil {
+		return err
 	}
 	name := tmp.Name()
 	defer os.Remove(name)
-	if e = tmp.Chmod(0600); e == nil {
-		_, e = tmp.WriteString(*next)
+	if err = tmp.Chmod(0600); err == nil {
+		_, err = tmp.WriteString(*next)
 	}
-	if e == nil {
-		e = tmp.Sync()
+	if err == nil {
+		err = tmp.Sync()
 	}
-	ce := tmp.Close()
-	if e == nil {
-		e = ce
+	closeErr := tmp.Close()
+	if err == nil {
+		err = closeErr
 	}
-	if e != nil {
-		return e
+	if err != nil {
+		return err
 	}
-	if e = os.Rename(name, b.AuthPath); e != nil {
-		return e
-	}
-	directory, e := os.Open(dir)
-	if e != nil {
-		return e
-	}
-	e = directory.Sync()
-	closeErr := directory.Close()
-	if e != nil {
-		return e
-	}
-	return closeErr
+	return os.Rename(name, b.AuthPath)
 }
+
+// RefreshLock is a process-released exclusive lock for one provider's OAuth refresh.
+// The persistent lock file is deliberately never removed: unlinking it could let
+// waiters lock different inodes and break cross-process exclusion.
+type RefreshLock struct{ file *os.File }
+
+func (l *RefreshLock) Close() error {
+	if l == nil || l.file == nil {
+		return nil
+	}
+	e := syscall.Flock(int(l.file.Fd()), syscall.LOCK_UN)
+	ce := l.file.Close()
+	if e != nil {
+		return e
+	}
+	return ce
+}
+
+func (b *FileAuthStorageBackend) RefreshLock(provider string) (*RefreshLock, error) {
+	var hash uint64 = 0xcbf29ce484222325
+	for _, c := range []byte(provider) {
+		hash ^= uint64(c)
+		hash *= 0x100000001b3
+	}
+	path := fmt.Sprintf("%s.refresh.%016x.lock", b.AuthPath, hash)
+	file, e := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0600)
+	if e != nil {
+		return nil, e
+	}
+	for attempt := 0; attempt < 150; attempt++ {
+		e = syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if e == nil {
+			return &RefreshLock{file: file}, nil
+		}
+		if !errors.Is(e, syscall.EWOULDBLOCK) && !errors.Is(e, syscall.EAGAIN) {
+			_ = file.Close()
+			return nil, e
+		}
+		if attempt < 149 {
+			time.Sleep(100 * time.Millisecond)
+		}
+	}
+	_ = file.Close()
+	return nil, fmt.Errorf("failed to acquire the %s refresh lock: locked by a live holder", provider)
+}
+
 func ParseStorageData(content *string) (AuthStorageData, error) {
 	out := AuthStorageData{}
 	if content == nil || *content == "" {
