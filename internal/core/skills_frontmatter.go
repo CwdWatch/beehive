@@ -18,6 +18,9 @@ func extractFrontmatter(s string) (*string, string) {
 	if i < 0 {
 		return nil, n
 	}
+	if i+3 < 4 || i+7 > len(n) {
+		return nil, n
+	}
 	y := n[4 : i+3]
 	if y == "" {
 		return nil, n
