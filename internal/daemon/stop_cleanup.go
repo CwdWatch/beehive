@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/csmoke66/beehive/internal/core"
 )
 
 type stopTreeMember struct{ sessionID, sessionFile string }
@@ -82,11 +84,46 @@ func finalizeArchivedStop(ledger *RlmSpawnLedger, rootSessionFile string, liveFi
 	return cancelled, archiveErr
 }
 
+// appendDeletedChildUsageAmendments snapshots the deleted transcript's own spend onto
+// every matching tombstoned edge. It returns nil when the path is not a deleted child.
+func appendDeletedChildUsageAmendments(ledger *RlmSpawnLedger, sessionFile, childID string) *int {
+	path := CanonicalSessionPath(sessionFile)
+	edges, _, err := ledger.Read()
+	if err != nil {
+		return nil
+	}
+	var tombstoned []ReplayLedgerEdge
+	for _, edge := range edges {
+		if edge.Deleted && CanonicalSessionPath(edge.Child) == path && (childID == "" || edge.ChildID == childID) {
+			tombstoned = append(tombstoned, edge)
+		}
+	}
+	if len(tombstoned) == 0 {
+		return nil
+	}
+	totals, err := ReadSessionUsage(path)
+	if err != nil {
+		n := 0
+		return &n
+	}
+	summary := SessionUsageSummaryFrom(totals.Own)
+	captured := 0
+	if summary == nil {
+		return &captured
+	}
+	for _, edge := range tombstoned {
+		if err := ledger.AppendDeleteWithUsage(edge.ChildID, edge.Child, RlmLedgerDeleteReason(edge.DeleteReason), summary, nil); err == nil {
+			captured++
+		}
+	}
+	return &captured
+}
+
 func cancelScheduledJobsForMembers(members []stopTreeMember, liveFiles map[string]struct{}) (int, error) {
 	if stopTreeCovered(members, liveFiles) {
 		return 0, nil
 	}
-	store := AgentCronJobStoreForSessionArtifacts()
+	store := core.NewAgentCronJobStoreForSessionArtifacts()
 	registered := false
 	for _, member := range members {
 		dir, ok := SessionArtifactDir(member.sessionFile, member.sessionID)
