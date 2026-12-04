@@ -253,3 +253,30 @@ func sessionArtifactDirForLog(agentDir, sessionFile string) (string, error) {
 func startsParent(p string) bool {
 	return p == ".." || strings.HasPrefix(p, ".."+string(os.PathSeparator))
 }
+
+func (s *CliClientSettings) WebSearchProvider() string {
+	return string(s.manager().GetWebSearchProvider())
+}
+func (s *CliClientSettings) SetWebSearchProvider(provider string) error {
+	switch core.WebSearchProvider(provider) {
+	case core.WebSearchProviderSerper, core.WebSearchProviderEco, core.WebSearchProviderChatGPT, core.WebSearchProviderClaude, core.WebSearchProviderDeepSeek:
+		return s.manager().SetWebSearchProvider(core.WebSearchProvider(provider))
+	default:
+		return fmt.Errorf("Invalid web search provider %q", provider)
+	}
+}
+func (s *CliClientSettings) DefaultServiceTier() string { return s.manager().GetDefaultServiceTier() }
+func (s *CliClientSettings) SetDefaultServiceTier(tier string) error {
+	switch tier {
+	case "default", "auto", "flex", "priority":
+		return s.manager().SetDefaultServiceTier(tier)
+	default:
+		return fmt.Errorf("Invalid service tier %q", tier)
+	}
+}
+func (s *CliClientSettings) TelemetryStatus() string {
+	return core.TelemetryStatusText(s.manager(), s.AgentDir)
+}
+func (s *CliClientSettings) SetTelemetryEnabledText(enabled bool) (string, error) {
+	return core.SetTelemetryEnabledText(s.manager(), s.AgentDir, enabled)
+}
