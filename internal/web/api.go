@@ -18,7 +18,7 @@ func (s *appState) info(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", 405)
 		return
 	}
-	writeJSON(w, map[string]any{"version": "0.1.0", "cwd": s.options.Cwd, "agentDir": s.options.AgentDir, "socketPath": s.options.SocketPath, "exportDir": filepath.Join(os.TempDir(), fmt.Sprintf("beehive-web-%d", os.Getpid()), "exports"), "uploadDir": filepath.Join(os.TempDir(), fmt.Sprintf("beehive-web-%d", os.Getpid()), "uploads")})
+	writeJSON(w, map[string]any{"version": "0.1.0", "cwd": s.options.Cwd, "agentDir": s.options.AgentDir, "socketPath": s.options.SocketPath, "exportDir": filepath.Join(s.scratch, "exports"), "uploadDir": filepath.Join(s.scratch, "uploads")})
 }
 func writeJSON(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json")
@@ -62,8 +62,8 @@ func (s *appState) settings(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid JSON", 400)
 		return
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.fileWrites.Lock()
+	defer s.fileWrites.Unlock()
 	m, e := readObject(p)
 	if e != nil {
 		http.Error(w, e.Error(), 500)
@@ -139,8 +139,8 @@ func (s *appState) groups(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid session id", 400)
 		return
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.fileWrites.Lock()
+	defer s.fileWrites.Unlock()
 	target := filepath.Join(dir, q.SessionID)
 	if strings.TrimSpace(q.Label) == "" {
 		if e := os.Remove(target); e != nil && !os.IsNotExist(e) {
@@ -235,7 +235,7 @@ func (s *appState) upload(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid file name", 400)
 		return
 	}
-	dir := filepath.Join(os.TempDir(), fmt.Sprintf("beehive-web-%d", os.Getpid()), "uploads")
+	dir := filepath.Join(s.scratch, "uploads")
 	if e := os.MkdirAll(dir, 0700); e != nil {
 		http.Error(w, e.Error(), 500)
 		return
@@ -269,7 +269,7 @@ func (s *appState) download(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid file name", 400)
 		return
 	}
-	path := filepath.Join(os.TempDir(), fmt.Sprintf("beehive-web-%d", os.Getpid()), "exports", n)
+	path := filepath.Join(s.scratch, "exports", n)
 	w.Header().Set("Content-Disposition", `attachment; filename="`+strings.ReplaceAll(n, `"`, "")+`"`)
 	http.ServeFile(w, r, path)
 }
