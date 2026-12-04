@@ -1,7 +1,12 @@
 package agent
 
 import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
 	"sync"
+	"time"
 )
 
 type QueueMode uint8
@@ -11,6 +16,27 @@ const (
 	QueueOneAtATime
 )
 
+type AgentContinueErrorCode string
+
+const (
+	AgentContinueBusy              AgentContinueErrorCode = "busy"
+	AgentContinueNothingToContinue AgentContinueErrorCode = "nothing-to-continue"
+)
+
+type AgentContinueError struct {
+	Code    AgentContinueErrorCode
+	Message string
+}
+
+func (e *AgentContinueError) Error() string { return e.Message }
+func BusyContinueError(message string) *AgentContinueError {
+	return &AgentContinueError{AgentContinueBusy, message}
+}
+
+type AgentModelOverride struct {
+	Model         Model
+	ThinkingLevel ThinkingLevel
+}
 type AgentStateSnapshot struct {
 	SystemPrompt     string
 	Model            Model
@@ -29,92 +55,539 @@ type AgentInitialState struct {
 	Tools         []AgentTool
 	Messages      []AgentMessage
 }
-type Agent struct {
-	mu                         sync.Mutex
-	state                      AgentStateSnapshot
-	steering, followUp         [][]AgentMessage
-	steeringMode, followUpMode QueueMode
+type MessageHistoryChangedFn func([]AgentMessage)
+type MessageEndTransformFn func(AgentMessage) AgentMessage
+type AgentOptions struct {
+	InitialState            AgentInitialState
+	ConvertToLlm            ConvertToLlmFn
+	TransformContext        TransformContextFn
+	StreamFn                StreamFn
+	GetApiKey               GetApiKeyFn
+	BeforeToolCall          BeforeToolCallFn
+	AfterToolCall           AfterToolCallFn
+	ShouldStopAfterTurn     ShouldStopAfterTurnFn
+	ShouldStopBeforeTurn    ShouldStopBeforeTurnFn
+	GetContinuationMessages GetContinuationMessagesFn
+	ToolResultLanding       ToolResultLandingFn
+	MessageHistoryChanged   MessageHistoryChangedFn
+	SteeringMode            *QueueMode
+	FollowUpMode            *QueueMode
+	SessionID               *string
+	Transport               *Transport
+	ToolExecution           *ToolExecutionMode
+	ToolProgress            *ToolProgressCadence
+}
+type AgentMessageBatch struct{ Messages []AgentMessage }
+
+func SingleAgentMessage(m AgentMessage) AgentMessageBatch {
+	return AgentMessageBatch{Messages: []AgentMessage{m}}
+}
+func BatchAgentMessages(m []AgentMessage) AgentMessageBatch {
+	return AgentMessageBatch{Messages: append([]AgentMessage(nil), m...)}
 }
 
-func NewAgent(initial AgentInitialState) *Agent {
-	a := &Agent{state: AgentStateSnapshot{Model: UnknownModel(), ThinkingLevel: ThinkingMedium, PendingToolCalls: map[string]struct{}{}}}
-	if initial.SystemPrompt != nil {
-		a.state.SystemPrompt = *initial.SystemPrompt
+type AgentPromptInput struct {
+	Messages []AgentMessage
+	Text     *string
+	Images   []ImageContent
+}
+
+func PromptText(text string) AgentPromptInput { return AgentPromptInput{Text: &text} }
+
+type AgentEventListener func(AgentEvent, AbortSignal) error
+type Subscription struct {
+	agent *Agent
+	id    uint64
+	once  sync.Once
+}
+
+func (s *Subscription) Unsubscribe() {
+	if s == nil || s.agent == nil {
+		return
 	}
-	if initial.Model != nil {
-		a.state.Model = *initial.Model
+	s.once.Do(func() { s.agent.Unsubscribe(s.id) })
+}
+
+type queuedMessages struct {
+	mode    QueueMode
+	batches [][]AgentMessage
+}
+
+func (q *queuedMessages) enqueue(b AgentMessageBatch) {
+	if len(b.Messages) > 0 {
+		q.batches = append(q.batches, append([]AgentMessage(nil), b.Messages...))
 	}
-	if initial.ThinkingLevel != nil {
-		a.state.ThinkingLevel = *initial.ThinkingLevel
+}
+func (q *queuedMessages) drain() []AgentMessage {
+	if q.mode == QueueAll {
+		var all []AgentMessage
+		for _, b := range q.batches {
+			all = append(all, b...)
+		}
+		q.batches = nil
+		return all
 	}
-	a.state.Tools = append([]AgentTool(nil), initial.Tools...)
-	a.state.Messages = append([]AgentMessage(nil), initial.Messages...)
+	if len(q.batches) == 0 {
+		return nil
+	}
+	first := q.batches[0]
+	q.batches = q.batches[1:]
+	return first
+}
+func (q *queuedMessages) remove(pred func(AgentMessage) bool) []AgentMessage {
+	var removed []AgentMessage
+	var batches [][]AgentMessage
+	for _, batch := range q.batches {
+		drop := false
+		for _, m := range batch {
+			if pred(m) {
+				drop = true
+				break
+			}
+		}
+		if drop {
+			removed = append(removed, batch...)
+		} else {
+			batches = append(batches, batch)
+		}
+	}
+	q.batches = batches
+	return removed
+}
+func (q *queuedMessages) clear() { q.batches = nil }
+
+type agentRun struct {
+	controller *AbortController
+	done       chan struct{}
+	model      Model
+}
+type Agent struct {
+	mu                  sync.Mutex
+	state               AgentStateSnapshot
+	listeners           map[uint64]AgentEventListener
+	nextListener        uint64
+	steering, followUp  queuedMessages
+	run                 *agentRun
+	admission           sync.Mutex
+	override            *AgentModelOverride
+	options             AgentOptions
+	continuation        GetContinuationMessagesFn
+	messageEndTransform MessageEndTransformFn
+}
+
+func NewAgent(options AgentOptions) *Agent {
+	s := AgentStateSnapshot{Model: UnknownModel(), ThinkingLevel: ThinkingOff, PendingToolCalls: map[string]struct{}{}}
+	if options.InitialState.SystemPrompt != nil {
+		s.SystemPrompt = *options.InitialState.SystemPrompt
+	}
+	if options.InitialState.Model != nil {
+		s.Model = *options.InitialState.Model
+	}
+	if options.InitialState.ThinkingLevel != nil {
+		s.ThinkingLevel = *options.InitialState.ThinkingLevel
+	}
+	s.Tools = append([]AgentTool(nil), options.InitialState.Tools...)
+	s.Messages = append([]AgentMessage(nil), options.InitialState.Messages...)
+	sm, fm := QueueOneAtATime, QueueOneAtATime
+	if options.SteeringMode != nil {
+		sm = *options.SteeringMode
+	}
+	if options.FollowUpMode != nil {
+		fm = *options.FollowUpMode
+	}
+	if options.ConvertToLlm == nil {
+		options.ConvertToLlm = DefaultConvertToLlm()
+	}
+	if options.ToolExecution == nil {
+		v := ToolExecutionParallel
+		options.ToolExecution = &v
+	}
+	if options.ToolProgress == nil {
+		v := DefaultToolProgressCadence()
+		options.ToolProgress = &v
+	}
+	a := &Agent{state: s, listeners: map[uint64]AgentEventListener{}, steering: queuedMessages{mode: sm}, followUp: queuedMessages{mode: fm}, options: options, continuation: options.GetContinuationMessages}
+	if options.MessageHistoryChanged != nil {
+		options.MessageHistoryChanged(append([]AgentMessage(nil), s.Messages...))
+	}
 	return a
+}
+func cloneSnapshot(s AgentStateSnapshot) AgentStateSnapshot {
+	s.Tools = append([]AgentTool(nil), s.Tools...)
+	s.Messages = append([]AgentMessage(nil), s.Messages...)
+	p := make(map[string]struct{}, len(s.PendingToolCalls))
+	for k := range s.PendingToolCalls {
+		p[k] = struct{}{}
+	}
+	s.PendingToolCalls = p
+	return s
 }
 func (a *Agent) State() AgentStateSnapshot {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	s := a.state
-	s.Tools = append([]AgentTool(nil), s.Tools...)
-	s.Messages = append([]AgentMessage(nil), s.Messages...)
-	return s
+	return cloneSnapshot(a.state)
 }
-func (a *Agent) SetSystemPrompt(s string) { a.mu.Lock(); defer a.mu.Unlock(); a.state.SystemPrompt = s }
-func (a *Agent) SetModel(m Model)         { a.mu.Lock(); defer a.mu.Unlock(); a.state.Model = m }
-func (a *Agent) SetThinkingLevel(t ThinkingLevel) {
+func (a *Agent) SessionID() *string       { return a.options.SessionID }
+func (a *Agent) SetSystemPrompt(v string) { a.mu.Lock(); a.state.SystemPrompt = v; a.mu.Unlock() }
+func (a *Agent) SetModel(v Model)         { a.mu.Lock(); a.state.Model = v; a.mu.Unlock() }
+func (a *Agent) SetThinkingLevel(v ThinkingLevel) {
 	a.mu.Lock()
-	defer a.mu.Unlock()
+	a.state.ThinkingLevel = v
+	a.mu.Unlock()
+}
+func (a *Agent) SetModelAndThinkingLevel(m Model, t ThinkingLevel) {
+	a.mu.Lock()
+	a.state.Model = m
 	a.state.ThinkingLevel = t
+	a.mu.Unlock()
 }
-func (a *Agent) SetTools(t []AgentTool) {
+func (a *Agent) SetModelOverride(v *AgentModelOverride) {
 	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.state.Tools = append([]AgentTool(nil), t...)
-}
-func (a *Agent) SetMessages(m []AgentMessage) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.state.Messages = append([]AgentMessage(nil), m...)
-}
-func (a *Agent) AppendMessages(m []AgentMessage) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.state.Messages = append(a.state.Messages, m...)
-}
-func (a *Agent) Steer(messages []AgentMessage) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.steering = append(a.steering, append([]AgentMessage(nil), messages...))
-}
-func (a *Agent) FollowUp(messages []AgentMessage) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.followUp = append(a.followUp, append([]AgentMessage(nil), messages...))
-}
-func (a *Agent) ClearSteeringQueue() { a.mu.Lock(); defer a.mu.Unlock(); a.steering = nil }
-func (a *Agent) ClearFollowUpQueue() { a.mu.Lock(); defer a.mu.Unlock(); a.followUp = nil }
-func (a *Agent) PopSteering() ([]AgentMessage, bool) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if len(a.steering) == 0 {
-		return nil, false
+	if v == nil {
+		a.override = nil
+	} else {
+		x := *v
+		a.override = &x
 	}
-	m := a.steering[0]
-	a.steering = a.steering[1:]
-	return m, true
+	a.mu.Unlock()
 }
-func (a *Agent) PopFollowUp() ([]AgentMessage, bool) {
+func (a *Agent) ModelOverride() *AgentModelOverride {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if len(a.followUp) == 0 {
-		return nil, false
+	if a.override == nil {
+		return nil
 	}
-	m := a.followUp[0]
-	a.followUp = a.followUp[1:]
-	return m, true
+	x := *a.override
+	return &x
+}
+func (a *Agent) SetTools(v []AgentTool) {
+	a.mu.Lock()
+	a.state.Tools = append([]AgentTool(nil), v...)
+	a.mu.Unlock()
+}
+func (a *Agent) notifyHistoryLocked() {
+	if a.options.MessageHistoryChanged != nil {
+		a.options.MessageHistoryChanged(append([]AgentMessage(nil), a.state.Messages...))
+	}
+}
+func (a *Agent) SetMessages(v []AgentMessage) {
+	a.mu.Lock()
+	a.state.Messages = append([]AgentMessage(nil), v...)
+	a.notifyHistoryLocked()
+	a.mu.Unlock()
+}
+func (a *Agent) AppendMessages(v []AgentMessage) {
+	if len(v) == 0 {
+		return
+	}
+	a.mu.Lock()
+	a.state.Messages = append(a.state.Messages, v...)
+	a.notifyHistoryLocked()
+	a.mu.Unlock()
+}
+func (a *Agent) MutateMessages(fn func(*[]AgentMessage)) {
+	a.mu.Lock()
+	fn(&a.state.Messages)
+	a.notifyHistoryLocked()
+	a.mu.Unlock()
+}
+func (a *Agent) Subscribe(fn AgentEventListener) *Subscription {
+	a.mu.Lock()
+	id := a.nextListener
+	a.nextListener++
+	a.listeners[id] = fn
+	a.mu.Unlock()
+	return &Subscription{agent: a, id: id}
+}
+func (a *Agent) Unsubscribe(id uint64) { a.mu.Lock(); delete(a.listeners, id); a.mu.Unlock() }
+func (a *Agent) SetMessageEndTransform(fn MessageEndTransformFn) {
+	a.mu.Lock()
+	a.messageEndTransform = fn
+	a.mu.Unlock()
+}
+func (a *Agent) SetContinuationHook(fn GetContinuationMessagesFn) {
+	a.mu.Lock()
+	a.continuation = fn
+	a.mu.Unlock()
+}
+func (a *Agent) event(event AgentEvent) error {
+	a.mu.Lock()
+	if event.Kind == "messageEnd" && event.Message != nil && a.messageEndTransform != nil {
+		m := a.messageEndTransform(*event.Message)
+		event.Message = &m
+	}
+	switch event.Kind {
+	case "messageStart", "messageUpdate":
+		if event.Message != nil {
+			m := *event.Message
+			a.state.StreamingMessage = &m
+		}
+	case "messageEnd":
+		a.state.StreamingMessage = nil
+		if event.Message != nil {
+			a.state.Messages = append(a.state.Messages, *event.Message)
+		}
+	case "toolExecutionStart":
+		a.state.PendingToolCalls[event.ToolCallID] = struct{}{}
+	case "toolExecutionEnd":
+		delete(a.state.PendingToolCalls, event.ToolCallID)
+	case "agentEnd":
+		a.state.StreamingMessage = nil
+	case "turnEnd":
+	}
+	listeners := make([]AgentEventListener, 0, len(a.listeners))
+	for _, fn := range a.listeners {
+		listeners = append(listeners, fn)
+	}
+	sig := AbortSignal{}
+	if a.run != nil {
+		sig = a.run.controller.Signal()
+	}
+	a.mu.Unlock()
+	for _, fn := range listeners {
+		if err := fn(event, sig); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (a *Agent) SteeringMode() QueueMode      { a.mu.Lock(); defer a.mu.Unlock(); return a.steering.mode }
+func (a *Agent) SetSteeringMode(m QueueMode)  { a.mu.Lock(); a.steering.mode = m; a.mu.Unlock() }
+func (a *Agent) FollowUpMode() QueueMode      { a.mu.Lock(); defer a.mu.Unlock(); return a.followUp.mode }
+func (a *Agent) SetFollowUpMode(m QueueMode)  { a.mu.Lock(); a.followUp.mode = m; a.mu.Unlock() }
+func (a *Agent) Steer(b AgentMessageBatch)    { a.mu.Lock(); a.steering.enqueue(b); a.mu.Unlock() }
+func (a *Agent) FollowUp(b AgentMessageBatch) { a.mu.Lock(); a.followUp.enqueue(b); a.mu.Unlock() }
+func (a *Agent) ClearSteeringQueue()          { a.mu.Lock(); a.steering.clear(); a.mu.Unlock() }
+func (a *Agent) ClearFollowUpQueue()          { a.mu.Lock(); a.followUp.clear(); a.mu.Unlock() }
+func (a *Agent) SteeringPreviews() []string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return queuePreviews(a.steering.batches)
+}
+func (a *Agent) FollowUpPreviews() []string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return queuePreviews(a.followUp.batches)
+}
+func queuePreviews(batches [][]AgentMessage) []string {
+	out := make([]string, 0, len(batches))
+	for _, b := range batches {
+		var text []string
+		for _, m := range b {
+			if m.User != nil {
+				if s, ok := m.User.Content.(string); ok {
+					text = append(text, s)
+				}
+			}
+		}
+		out = append(out, strings.Join(text, " "))
+	}
+	return out
+}
+func (a *Agent) RemoveQueuedMessages(pred func(AgentMessage) bool) []AgentMessage {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	removed := a.steering.remove(pred)
+	removed = append(removed, a.followUp.remove(pred)...)
+	return removed
 }
 func (a *Agent) HasQueuedMessages() bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return len(a.steering) > 0 || len(a.followUp) > 0
+	return len(a.steering.batches)+len(a.followUp.batches) > 0
 }
+func (a *Agent) HasActiveRun() bool { a.mu.Lock(); defer a.mu.Unlock(); return a.run != nil }
+func (a *Agent) Signal() *AbortSignal {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.run == nil {
+		return nil
+	}
+	s := a.run.controller.Signal()
+	return &s
+}
+func (a *Agent) Abort() {
+	a.mu.Lock()
+	r := a.run
+	a.mu.Unlock()
+	if r != nil {
+		r.controller.Abort()
+	}
+}
+func (a *Agent) WaitForIdle(ctx context.Context) error {
+	a.mu.Lock()
+	var done <-chan struct{}
+	if a.run != nil {
+		done = a.run.done
+	}
+	a.mu.Unlock()
+	if done == nil {
+		return nil
+	}
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+func (a *Agent) Reset() {
+	a.mu.Lock()
+	a.state.Messages = nil
+	a.state.IsStreaming = false
+	a.state.StreamingMessage = nil
+	a.state.PendingToolCalls = map[string]struct{}{}
+	a.state.ErrorMessage = nil
+	a.steering.clear()
+	a.followUp.clear()
+	a.mu.Unlock()
+}
+func (a *Agent) runConfig(skipPoll bool) AgentLoopConfig {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	model, reason := a.state.Model, a.state.ThinkingLevel
+	if a.override != nil {
+		model, reason = a.override.Model, a.override.ThinkingLevel
+	}
+	cfg := NewAgentLoopConfig(model, a.options.ConvertToLlm)
+	cfg.TransformContext = a.options.TransformContext
+	cfg.GetApiKey = a.options.GetApiKey
+	cfg.ShouldStopAfterTurn = a.options.ShouldStopAfterTurn
+	cfg.ShouldStopBeforeTurn = a.options.ShouldStopBeforeTurn
+	cfg.GetContinuationMessages = a.continuation
+	cfg.BeforeToolCall = a.options.BeforeToolCall
+	cfg.AfterToolCall = a.options.AfterToolCall
+	cfg.ToolResultLanding = a.options.ToolResultLanding
+	cfg.Reasoning = reason
+	cfg.SessionID = a.options.SessionID
+	cfg.Transport = a.options.Transport
+	cfg.ToolExecution = *a.options.ToolExecution
+	cfg.ToolProgress = *a.options.ToolProgress
+	cfg.GetSteeringMessages = func(context.Context) ([]AgentMessage, error) {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		return a.steering.drain(), nil
+	}
+	cfg.GetFollowUpMessages = func(context.Context) ([]AgentMessage, error) {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		return a.followUp.drain(), nil
+	}
+	_ = skipPoll
+	return cfg
+}
+func (a *Agent) start(ctx context.Context, messages []AgentMessage, skipSteering bool, accepted chan<- struct{}) error {
+	a.admission.Lock()
+	a.mu.Lock()
+	if a.run != nil {
+		a.mu.Unlock()
+		a.admission.Unlock()
+		return BusyContinueError("Agent is already processing.")
+	}
+	model := a.state.Model
+	if a.override != nil {
+		model = a.override.Model
+	}
+	controller := NewAbortController()
+	run := &agentRun{controller: controller, done: make(chan struct{}), model: model}
+	a.run = run
+	a.state.IsStreaming = true
+	a.state.ErrorMessage = nil
+	a.mu.Unlock()
+	a.admission.Unlock()
+	if accepted != nil {
+		close(accepted)
+	}
+	go func() {
+		defer func() {
+			a.mu.Lock()
+			a.state.IsStreaming = false
+			a.state.StreamingMessage = nil
+			clear(a.state.PendingToolCalls)
+			a.run = nil
+			close(run.done)
+			a.mu.Unlock()
+		}()
+		cfg := a.runConfig(skipSteering)
+		a.mu.Lock()
+		contextSnapshot := AgentContext{SystemPrompt: a.state.SystemPrompt, Messages: append([]AgentMessage(nil), a.state.Messages...), Tools: append([]AgentTool(nil), a.state.Tools...)}
+		a.mu.Unlock()
+		emit := func(e AgentEvent) error { return a.event(e) }
+		_, err := RunAgentLoop(ctx, messages, contextSnapshot, &cfg, emit, ptrSignal(controller.Signal()), a.options.StreamFn)
+		if err != nil {
+			msg := err.Error()
+			a.mu.Lock()
+			a.state.ErrorMessage = &msg
+			a.mu.Unlock()
+			fallback := AgentMessage{Role: "assistant", Assistant: &AssistantMessage{API: run.model.API, Provider: run.model.Provider, Model: run.model.ID, Usage: Usage{}, StopReason: StopReasonError, ErrorMessage: &msg, Timestamp: NowMs()}}
+			_ = a.event(AgentEvent{Kind: "messageStart", Message: &fallback})
+			_ = a.event(AgentEvent{Kind: "messageEnd", Message: &fallback})
+			_ = a.event(AgentEvent{Kind: "agentEnd", Messages: []AgentMessage{fallback}})
+		}
+	}()
+	return nil
+}
+func ptrSignal(s AbortSignal) *AbortSignal { return &s }
+func (a *Agent) Prompt(ctx context.Context, input AgentPromptInput) error {
+	a.mu.Lock()
+	busy := a.run != nil
+	a.mu.Unlock()
+	if busy {
+		return BusyContinueError("Agent is already processing a prompt. Use steer() or followUp() to queue messages, or wait for completion.")
+	}
+	return a.start(ctx, input.Messages, false, nil)
+}
+func (a *Agent) PromptUntilAccepted(ctx context.Context, input AgentPromptInput) error {
+	accepted := make(chan struct{})
+	if err := a.start(ctx, input.Messages, false, accepted); err != nil {
+		return err
+	}
+	<-accepted
+	return nil
+}
+func (a *Agent) ContinueRun(ctx context.Context) error {
+	a.mu.Lock()
+	busy := a.run != nil
+	var last *AgentMessage
+	if len(a.state.Messages) > 0 {
+		x := a.state.Messages[len(a.state.Messages)-1]
+		last = &x
+	}
+	a.mu.Unlock()
+	if busy {
+		return BusyContinueError("Agent is already processing. Wait for completion before continuing.")
+	}
+	if last == nil {
+		if a.runQueued(ctx) {
+			return nil
+		}
+		return &AgentContinueError{AgentContinueNothingToContinue, "No messages to continue from"}
+	}
+	if last.RoleName() == "assistant" {
+		if a.runQueued(ctx) {
+			return nil
+		}
+		return &AgentContinueError{AgentContinueNothingToContinue, "Cannot continue from message role: assistant"}
+	}
+	return a.start(ctx, nil, false, nil)
+}
+func (a *Agent) runQueued(ctx context.Context) bool {
+	a.mu.Lock()
+	msgs := a.steering.drain()
+	if len(msgs) == 0 {
+		msgs = a.followUp.drain()
+	}
+	a.mu.Unlock()
+	if len(msgs) == 0 {
+		return false
+	}
+	_ = a.start(ctx, msgs, true, nil)
+	return true
+}
+func (a *Agent) WaitForIdleOrTimeout(ctx context.Context) error { return a.WaitForIdle(ctx) }
+func (a *Agent) String() string {
+	return fmt.Sprintf("Agent(model=%s, streaming=%t)", a.State().Model.ID, a.State().IsStreaming)
+}
+
+var _ = errors.Is
+var _ = time.Now

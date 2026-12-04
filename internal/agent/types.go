@@ -225,9 +225,3 @@ type AgentTool interface {
 	Parameters() any
 	Execute(context.Context, string, any, AbortSignal) (AgentToolResult, error)
 }
-type ShouldStopAfterTurnContext struct {
-	Message     AssistantMessage
-	ToolResults []ToolResultMessage
-	Context     AgentContext
-	NewMessages []AgentMessage
-}
