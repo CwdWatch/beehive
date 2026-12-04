@@ -1735,11 +1735,8 @@ async fn collect_answers_the_cancelled_envelope_after_an_inactive_delete() {
     );
 }
 
-/// A child that already settled never re-scores as an error when its worker leaves afterward; a
-/// still-RUNNING child does (the crash class the error verdict exists for).
-#[test]
-fn an_already_settled_child_never_re_scores_as_an_unreachable_error() {
-    let base = || ChildRecord {
+fn running_child_record() -> ChildRecord {
+    ChildRecord {
         rlm_child_id: "child-id".to_string(),
         session_name: "lane".to_string(),
         active_session_id: "child-live".to_string(),
@@ -1771,7 +1768,30 @@ fn an_already_settled_child_never_re_scores_as_an_unreachable_error() {
         emit_lock: std::sync::Arc::new(tokio::sync::Mutex::new(())),
         last_emitted_status: None,
         rename_lock: std::sync::Arc::new(tokio::sync::Mutex::new(())),
-    };
+    }
+}
+
+/// A child that settled `done` without replying holds the goal only until
+/// its no-reply notice is delivered; a restart reseeds children with the
+/// notice delivered, so they must not pin the goal forever.
+#[tokio::test]
+async fn a_done_child_holds_the_goal_only_until_its_no_reply_notice_is_delivered() {
+    let mut record = running_child_record();
+    record.run.apply(RunEvent::IdleRead {
+        final_turn_error: None,
+    });
+    record.run.apply(RunEvent::Funnel);
+    let children = vec![Arc::new(Mutex::new(record))];
+    assert!(super::any_awaiting_reply(&children).await);
+    children[0].lock().await.notice_delivered = true;
+    assert!(!super::any_awaiting_reply(&children).await);
+}
+
+/// A child that already settled never re-scores as an error when its worker leaves afterward; a
+/// still-RUNNING child does (the crash class the error verdict exists for).
+#[test]
+fn an_already_settled_child_never_re_scores_as_an_unreachable_error() {
+    let base = running_child_record;
     // A running child that goes unreachable is the error class.
     assert!(super::lifecycle::should_mark_error(&base()));
     // A settled child keeps its positive verdict.

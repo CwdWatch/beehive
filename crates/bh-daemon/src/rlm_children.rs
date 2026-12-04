@@ -295,11 +295,15 @@ async fn any_unsettled(children: &[Arc<Mutex<ChildRecord>>]) -> bool {
 }
 
 /// Whether any child still owes its parent an answer: its run has not
-/// settled, or it settled `done` without ever messaging the parent. A
-/// child waiting on its own build/test ends turns without replying, so
-/// the goal driver must not read each such turn end as "work finished".
-/// Error/cancelled children are over, factory children report through
-/// collect, and a deleted child leaves the registry.
+/// settled, or it settled `done` without ever messaging the parent and
+/// its no-reply notice has not reached the parent yet. A child waiting
+/// on its own build/test ends turns without replying, so the goal driver
+/// must not read each such turn end as "work finished". Once the notice
+/// is delivered the parent has been told, and the child no longer holds
+/// the goal: children reseeded from the ledger after a restart start
+/// with their notice delivered. Error/cancelled children are over,
+/// factory children report through collect, and a deleted child leaves
+/// the registry.
 async fn any_awaiting_reply(children: &[Arc<Mutex<ChildRecord>>]) -> bool {
     for record in children {
         let record = record.lock().await;
@@ -309,6 +313,7 @@ async fn any_awaiting_reply(children: &[Arc<Mutex<ChildRecord>>]) -> bool {
         if record.prompt_admitted
             && !record.factory
             && !record.replied_since_task
+            && !record.notice_delivered
             && matches!(record.run.verdict(), Some(RunVerdict::Done))
         {
             return true;
