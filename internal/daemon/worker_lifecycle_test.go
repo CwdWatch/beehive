@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"testing"
+	"time"
 )
 
 func TestIdleGateWaitAndLifecycleClassification(t *testing.T) {
@@ -18,5 +19,39 @@ func TestIdleGateWaitAndLifecycleClassification(t *testing.T) {
 	}
 	if activeLifecycle("subagent", true, false) != "live" || activeLifecycle("top-level", true, true) != "live" || activeLifecycle("top-level", true, false) != "draft" {
 		t.Fatal("unexpected lifecycle classification")
+	}
+}
+
+func TestSessionWorkGateWaitsForTurnAndCompaction(t *testing.T) {
+	gate := NewSessionWorkGate()
+	gate.Set(SessionWorkState{Busy: true, Compacting: true})
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	done := make(chan bool, 1)
+	go func() { done <- gate.WaitSettled(ctx) }()
+	gate.Set(SessionWorkState{Compacting: true})
+	select {
+	case <-done:
+		t.Fatal("wait returned while compaction remained active")
+	default:
+	}
+	gate.Set(SessionWorkState{})
+	if !<-done {
+		t.Fatal("wait did not settle")
+	}
+}
+
+func TestSessionWorkIdleMatchesQueueAndPauseRules(t *testing.T) {
+	if !(SessionWorkState{}).Idle(0, 0, false) {
+		t.Fatal("empty queue is not idle")
+	}
+	if (SessionWorkState{}).Idle(1, 0, false) {
+		t.Fatal("queued work should prevent idle")
+	}
+	if !(SessionWorkState{}).Idle(1, 0, true) {
+		t.Fatal("paused input should permit idle")
+	}
+	if (SessionWorkState{Busy: true}).Idle(0, 0, true) {
+		t.Fatal("busy turn should prevent idle")
 	}
 }
