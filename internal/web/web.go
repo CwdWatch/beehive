@@ -25,9 +25,6 @@ type WebOptions struct {
 	AllowedHosts []string
 }
 
-// WebHost is implemented by the composition root for core-backed browser operations.
-type WebHost interface{}
-
 type appState struct {
 	options WebOptions
 	mu      sync.Mutex
