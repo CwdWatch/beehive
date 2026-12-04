@@ -12,15 +12,15 @@ import (
 const RecoveryJournalSuffix = ".recovery.jsonl"
 const OrphanJournalSuffix = ".orphans.jsonl"
 
-func OrphanJournalPath(dir, workerID string) string {
+func orphanJournalPath(dir, workerID string) string {
 	return filepath.Join(dir, workerID+OrphanJournalSuffix)
 }
 
-// AppendRecord writes one JSONL record and syncs it before returning.
-func AppendRecord(path string, record any) error { return AppendRecords(path, []any{record}) }
+// appendRecord writes one JSONL record and syncs it before returning.
+func appendRecord(path string, record any) error { return appendRecords(path, []any{record}) }
 
-// AppendRecords batches encoded records into one write and durable sync.
-func AppendRecords(path string, records []any) error {
+// appendRecords batches encoded records into one write and durable sync.
+func appendRecords(path string, records []any) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return fmt.Errorf("create journal directory: %w", err)
 	}
@@ -42,8 +42,8 @@ func AppendRecords(path string, records []any) error {
 	return f.Sync()
 }
 
-// DecodeJournalLines validates complete UTF-8 JSONL; an unterminated malformed trailing fragment is ignored.
-func DecodeJournalLines(data []byte) ([]json.RawMessage, error) {
+// decodeJournalLines validates complete UTF-8 JSONL; an unterminated malformed trailing fragment is ignored.
+func decodeJournalLines(data []byte) ([]json.RawMessage, error) {
 	sc := bufio.NewScanner(bytes.NewReader(data))
 	sc.Buffer(make([]byte, 4096), 16*1024*1024)
 	var out []json.RawMessage
@@ -67,8 +67,8 @@ func DecodeJournalLines(data []byte) ([]json.RawMessage, error) {
 	return out, nil
 }
 
-// RewriteRecords atomically publishes a compacted journal.
-func RewriteRecords(path string, records []any) error {
+// rewriteRecords atomically publishes a compacted journal.
+func rewriteRecords(path string, records []any) error {
 	if e := os.MkdirAll(filepath.Dir(path), 0700); e != nil {
 		return e
 	}
@@ -100,7 +100,7 @@ func RewriteRecords(path string, records []any) error {
 	}
 	return nil
 }
-func TailIsTorn(path string) (bool, error) {
+func tailIsTorn(path string) (bool, error) {
 	f, e := os.Open(path)
 	if os.IsNotExist(e) {
 		return false, nil
