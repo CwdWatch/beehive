@@ -491,6 +491,10 @@ impl BackwardWalk {
             }
             Some(FileEntry::Compaction { payload, .. }) if self.first_kept.is_none() => {
                 self.first_kept = Some(payload.first_kept_entry_id.clone());
+                // A context replacement keeps no earlier row: it is its own boundary.
+                if payload.first_kept_entry_id.is_empty() {
+                    self.found_boundary = true;
+                }
             }
             _ => {}
         }

@@ -996,3 +996,29 @@ fn append_cached_bounds_an_unterminated_tail() {
         "the header and the appended row parse on their own lines; the torn row alone stays skipped:\n{text}"
     );
 }
+
+/// A compaction with no kept tail (a context replacement) is its own boundary: the window
+/// must not walk the whole file looking for an empty first-kept id.
+#[test]
+fn context_replacement_compaction_is_its_own_boundary() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("replacement.jsonl");
+    let mut rows = vec![
+        json!({"type":"session","id":"s","version":3,"cwd":"/tmp","timestamp":"2026-01-01T00:00:00Z"}),
+    ];
+    let mut parent: Option<String> = None;
+    for i in 0..50 {
+        let id = format!("u{i}");
+        rows.push(json!({"type":"message","id":id,"parentId":parent,"message":{"role":"user","content":format!("hello {i}"),"timestamp":0}}));
+        parent = Some(id);
+    }
+    rows.push(json!({"type":"compaction","id":"replace","parentId":parent,"summary":"","firstKeptEntryId":"","tokensBefore":0}));
+    rows.push(json!({"type":"message","id":"leaf","parentId":"replace","message":{"role":"user","content":"latest","timestamp":0}}));
+    let body: String = rows.into_iter().map(|row| row.to_string() + "\n").collect();
+    std::fs::write(&path, body).unwrap();
+    let store = WindowedSessionStore::open(&path).unwrap().unwrap();
+    assert!(!store.retained_whole_file());
+    // Header, the compaction, and the leaf.
+    assert_eq!(store.entries().len(), 3);
+    assert_eq!(store.older_path_stats().user_messages, 50);
+}
