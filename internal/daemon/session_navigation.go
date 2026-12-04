@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 )
@@ -152,6 +153,13 @@ func (n *sessionNavigation) runReplacement(target *preparedReplacement, hooks se
 
 // persistSessionCWD records a validated directory change before a session is reopened.
 func persistSessionCWD(file *SessionFile, requested string, busy, compacting bool) (string, error) {
+	if requested == "~" || strings.HasPrefix(requested, "~/") {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", fmt.Errorf("Not a directory: %s", requested)
+		}
+		requested = filepath.Join(home, strings.TrimPrefix(requested, "~/"))
+	}
 	if busy || compacting {
 		return "", fmt.Errorf("Cannot change the working directory while a turn or compaction is running")
 	}
@@ -175,4 +183,50 @@ func persistSessionCWD(file *SessionFile, requested string, busy, compacting boo
 		return "", fmt.Errorf("persist cwd change: %w", err)
 	}
 	return path, nil
+}
+
+// prepareNewSessionPayload adapts the worker's JSON payload to the fresh-session preparation.
+func (n *sessionNavigation) prepareNewSessionPayload(payload map[string]any) (*preparedReplacement, error) {
+	var parent *string
+	if value, ok := payload["parentSession"].(string); ok {
+		parent = &value
+	}
+	return n.prepareNewSession(parent)
+}
+
+// prepareSwitchSessionPayload adapts the daemon wire's path and optional cwd override.
+func (n *sessionNavigation) prepareSwitchSessionPayload(payload map[string]any) (*preparedReplacement, error) {
+	path, _ := payload["sessionPath"].(string)
+	cwd, _ := payload["cwdOverride"].(string)
+	var override *string
+	if cwd != "" {
+		override = &cwd
+	}
+	return n.prepareSwitchSession(path, override)
+}
+
+// prepareImportJSONLPayload adapts the daemon wire's import path and optional cwd override.
+func (n *sessionNavigation) prepareImportJSONLPayload(payload map[string]any) (*preparedReplacement, error) {
+	path, _ := payload["inputPath"].(string)
+	cwd, _ := payload["cwdOverride"].(string)
+	var override *string
+	if cwd != "" {
+		override = &cwd
+	}
+	return n.prepareImportJSONL(path, override)
+}
+
+// prepareCWDChange persists the change before returning a replacement target; callers can then
+// route through the same teardown/swap flow used by switch_session.
+func (n *sessionNavigation) prepareCWDChange(file *SessionFile, requested string, busy, compacting bool) (*preparedReplacement, string, error) {
+	cwd, err := persistSessionCWD(file, requested, busy, compacting)
+	if err != nil {
+		return nil, "", err
+	}
+	path := file.Path
+	target, err := n.prepareSwitchSession(path, &cwd)
+	if err != nil {
+		return nil, "", err
+	}
+	return target, cwd, nil
 }
