@@ -2,7 +2,7 @@
 //! warm reads touch only the canonical header and the retained transcript suffix.
 //! JSONL remains authoritative; historical consumers explicitly hydrate.
 use std::collections::{HashMap, HashSet};
-use std::io::{self, Read, Seek, SeekFrom};
+use std::io::{self, BufRead, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 use super::window_cache::{self, Generation, Snapshot};
@@ -735,17 +735,17 @@ impl WindowedSessionStore {
             return Ok(None);
         }
         file.seek(SeekFrom::Start(snapshot.start))?;
-        let mut suffix = String::new();
-        file.read_to_string(&mut suffix)?;
-        reads.jsonl_bytes += suffix.len() as u64;
-        reads
-            .jsonl_ranges
-            .push((snapshot.start, suffix.len() as u64));
-        let raw_entries: Vec<String> = suffix
-            .lines()
-            .filter(|line| !line.is_empty())
-            .map(str::to_owned)
-            .collect();
+        let mut raw_entries: Vec<String> = Vec::new();
+        let mut suffix_bytes = 0_u64;
+        for line in io::BufReader::new(&*file).lines() {
+            let line = line?;
+            suffix_bytes += line.len() as u64 + 1;
+            if !line.is_empty() {
+                raw_entries.push(line);
+            }
+        }
+        reads.jsonl_bytes += suffix_bytes;
+        reads.jsonl_ranges.push((snapshot.start, suffix_bytes));
         let mut entries = vec![canonical];
         for line in &raw_entries {
             let Ok(entry) = serde_json::from_str::<FileEntry>(line) else {
