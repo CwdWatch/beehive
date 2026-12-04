@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"encoding/json"
 	"fmt"
 	"github.com/csmoke66/beehive/internal/types"
 	"sync"
@@ -194,6 +195,79 @@ func NormalizeClientCapabilities(input []string) []string {
 	return out
 }
 func DefaultClientCapabilities() []string { return []string{"attach_snapshot", "event_sequence"} }
+
+type DaemonEnvelopeParseError struct {
+	Kind, Message  string
+	MinimumVersion uint64
+}
+
+func (e DaemonEnvelopeParseError) Error() string { return e.Message }
+
+type ParsedDaemonCommand struct {
+	ID       string
+	Protocol types.DaemonProtocolInfo
+	ClientID *string
+	Command  json.RawMessage
+	Type     string
+}
+
+func ParseDaemonCommandLine(line string) (ParsedDaemonCommand, error) {
+	var value map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(line), &value); err != nil {
+		return ParsedDaemonCommand{}, DaemonEnvelopeParseError{Kind: "invalid", Message: fmt.Sprintf("invalid JSON: %v", err)}
+	}
+	var id string
+	var protocol types.DaemonProtocolInfo
+	var clientID *string
+	var command json.RawMessage
+	var typ string
+	_ = json.Unmarshal(value["type"], &typ)
+	if typ == "command" {
+		if err := json.Unmarshal(value["id"], &id); err != nil || id == "" {
+			return ParsedDaemonCommand{}, DaemonEnvelopeParseError{Kind: "invalid", Message: "command envelope is missing id"}
+		}
+		var raw json.RawMessage
+		if raw, ok := value["protocol"]; !ok || json.Unmarshal(raw, &protocol) != nil {
+			return ParsedDaemonCommand{}, DaemonEnvelopeParseError{Kind: "protocol_too_old", Message: "command protocol is missing", MinimumVersion: DaemonCommandEnvelopeMinProtocolVersion}
+		}
+		if protocol.Name != types.DaemonProtocolName || protocol.Version < DaemonCommandEnvelopeMinProtocolVersion || protocol.Version > types.DaemonProtocolVersion {
+			return ParsedDaemonCommand{}, DaemonEnvelopeParseError{Kind: "protocol_too_old", Message: "unsupported daemon protocol", MinimumVersion: DaemonCommandEnvelopeMinProtocolVersion}
+		}
+		if raw, ok := value["clientId"]; ok && string(raw) != "null" {
+			var client string
+			if json.Unmarshal(raw, &client) != nil {
+				return ParsedDaemonCommand{}, DaemonEnvelopeParseError{Kind: "invalid", Message: "clientId must be a string"}
+			}
+			clientID = &client
+		}
+		command = value["command"]
+		if len(command) == 0 {
+			return ParsedDaemonCommand{}, DaemonEnvelopeParseError{Kind: "invalid", Message: "command envelope is missing command"}
+		}
+		id = stringsOrEmpty(id)
+	} else {
+		if raw := value["id"]; len(raw) > 0 {
+			_ = json.Unmarshal(raw, &id)
+		}
+		protocol = CurrentProtocolInfo()
+		command, _ = json.Marshal(value)
+	}
+	var commandObject map[string]json.RawMessage
+	if json.Unmarshal(command, &commandObject) != nil {
+		commandObject = map[string]json.RawMessage{}
+	}
+	var commandType string
+	_ = json.Unmarshal(commandObject["type"], &commandType)
+	if commandType == "" {
+		commandType = "unknown"
+	}
+	if !IsKnownCommandType(commandType) {
+		return ParsedDaemonCommand{}, DaemonEnvelopeParseError{Kind: "unknown_command", Message: commandType}
+	}
+	return ParsedDaemonCommand{ID: id, Protocol: protocol, ClientID: clientID, Command: command, Type: commandType}, nil
+}
+func stringsOrEmpty(s string) string { return s }
+
 func DefaultServerCapabilities() []types.DaemonServerCapability {
 	values := append([]types.DaemonServerCapability(nil), SupportedClientCapabilities...)
 	values = append(values, "delete_rlm_subagent", "heartbeat_catalog", "heartbeat_management", "heartbeat_edit", "model_catalog", "side_question_transcript", "transient_bash", "kernel_bash_activity", "persistent_shells", "session_content_search", "provider_status", "factory_activity", "session_input_admission", "prompt_admission_cancellation", "owned_prompt_cancellation", "queue_message_mutation", "authoritative_child_roster", "owned_session_recovery_context", "rlm_quiescence_barrier", "session_input_pause", "acp_mcp_servers", "abort_and_send_queued", "agent_roster", "direct_peer_transport")
