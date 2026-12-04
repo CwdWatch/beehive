@@ -12,7 +12,7 @@ type liveKernelRegistry struct {
 
 var processLiveKernels liveKernelRegistry
 
-func RegisterLiveKernel(inner *Inner) {
+func add(inner *Inner) {
 	if inner == nil {
 		return
 	}
@@ -26,7 +26,7 @@ func RegisterLiveKernel(inner *Inner) {
 	}
 	processLiveKernels.entries = append(processLiveKernels.entries, weak.Make(inner))
 }
-func UnregisterLiveKernel(inner *Inner) {
+func remove(inner *Inner) {
 	if inner == nil {
 		return
 	}
@@ -71,7 +71,7 @@ func ShutdownAllLiveKernels() {
 		wg.Add(1)
 		go func(i *Inner) {
 			defer wg.Done()
-			_ = i.ShutdownForCleanup(KernelShutdownOptions{Snapshot: true, DrainHostRequests: false})
+			_ = i.shutdownForCleanup(KernelShutdownOptions{Snapshot: true, DrainHostRequests: false})
 		}(inner)
 	}
 	wg.Wait()
