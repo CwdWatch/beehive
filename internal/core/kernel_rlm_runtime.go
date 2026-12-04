@@ -2,6 +2,7 @@ package core
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 	"unicode"
 )
@@ -105,4 +106,103 @@ func slugifyRlm(s string) string {
 		}
 	}
 	return strings.Trim(b.String(), "-")
+}
+
+func normalizeModelSearchText(v string) string {
+	var b strings.Builder
+	for _, r := range strings.ToLower(v) {
+		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+func FindRlmModelMatches(query string, models []RlmModelInfo, limit int) []RlmModelMatch {
+	q := normalizeModelSearchText(strings.TrimSpace(query))
+	type scored struct {
+		m RlmModelMatch
+		s int
+	}
+	all := []scored{}
+	for _, m := range models {
+		sel := m.Selector()
+		name := m.Name
+		if name == "" {
+			name = m.ID
+		}
+		fields := []string{sel, m.ID, name}
+		score := 999
+		for i, f := range fields {
+			n := normalizeModelSearchText(f)
+			if q == "" {
+				score = 0
+				break
+			}
+			if n == q && i < score {
+				score = i
+			}
+		}
+		if score == 999 {
+			for i, f := range fields {
+				if strings.HasPrefix(normalizeModelSearchText(f), q) && 3+i < score {
+					score = 3 + i
+				}
+			}
+		}
+		if score == 999 {
+			for i, f := range fields {
+				if strings.Contains(normalizeModelSearchText(f), q) && 6+i < score {
+					score = 6 + i
+				}
+			}
+		}
+		if score < 999 {
+			all = append(all, scored{RlmModelMatch{m.Provider, m.ID, name, sel}, score})
+		}
+	}
+	sort.Slice(all, func(i, j int) bool {
+		if all[i].s != all[j].s {
+			return all[i].s < all[j].s
+		}
+		return all[i].m.Selector < all[j].m.Selector
+	})
+	if limit < 0 {
+		limit = 0
+	}
+	if len(all) > limit {
+		all = all[:limit]
+	}
+	out := make([]RlmModelMatch, len(all))
+	for i, v := range all {
+		out[i] = v.m
+	}
+	return out
+}
+func FindUniqueRlmShortFormModelMatch(reference string, models []RlmModelInfo, fallback *RlmModelInfo) *RlmModelInfo {
+	matches := []*RlmModelInfo{}
+	for i := range models {
+		if strings.HasSuffix(strings.ToLower(models[i].Selector()), "/"+strings.ToLower(strings.TrimSpace(reference))) {
+			matches = append(matches, &models[i])
+		}
+	}
+	if len(matches) == 1 {
+		return matches[0]
+	}
+	if len(matches) == 0 && fallback != nil && strings.HasSuffix(strings.ToLower(fallback.Selector()), "/"+strings.ToLower(strings.TrimSpace(reference))) {
+		return fallback
+	}
+	return nil
+}
+func FormatRlmModelUnavailableError(reference, target string, models []RlmModelInfo) string {
+	base := fmt.Sprintf("Requested %s model %q is unavailable, unauthenticated, or expired", target, reference)
+	hint := `selectors use the form "provider/model-id" (e.g. "test-provider/z-ai/glm-5.3")`
+	matches := FindRlmModelMatches(reference, models, 3)
+	if len(matches) == 0 {
+		return base + "; " + hint
+	}
+	q := []string{}
+	for _, m := range matches {
+		q = append(q, fmt.Sprintf("%q", m.Selector))
+	}
+	return base + "; " + hint + "; close matches: " + strings.Join(q, ", ")
 }
