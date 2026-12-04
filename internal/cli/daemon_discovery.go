@@ -33,3 +33,23 @@ func DefaultDaemonSocketPath() string {
 	}
 	return filepath.Join(os.TempDir(), "beehive-"+os.Getenv("UID"), "daemon.sock")
 }
+
+func DiscoverDaemonInfos(app, root, defaultSocket string) []DaemonInfo {
+	processes := ScanListeningDaemons(app)
+	result := make([]DaemonInfo, 0, len(processes))
+	seen := map[string]bool{}
+	for _, p := range processes {
+		if !StateRootMatches(DaemonStateRoot{root}, p.SocketPath) {
+			continue
+		}
+		pid := int(p.PID)
+		result = append(result, DaemonInfo{SocketPath: p.SocketPath, PID: &pid, Status: DaemonCurrent, IsDefault: p.SocketPath == defaultSocket, UptimeSeconds: p.UptimeSeconds})
+		seen[p.SocketPath] = true
+	}
+	for _, socket := range DiscoverDaemonSocketFiles(root) {
+		if !seen[socket] {
+			result = append(result, DaemonInfo{SocketPath: socket, Status: DaemonOrphanFile, IsDefault: socket == defaultSocket})
+		}
+	}
+	return result
+}

@@ -86,3 +86,60 @@ func FormatCommandHelp(path []string) string {
 	}
 	return b.String()
 }
+
+func FindCommandSuggestion(input string, candidates []string) string {
+	best := ""
+	distance := 999
+	for _, v := range candidates {
+		d := editDistance(input, v)
+		limit := 1
+		if len([]rune(input)) > 5 {
+			limit = 2
+		}
+		if d <= limit && d < distance {
+			best, distance = v, d
+		}
+	}
+	return best
+}
+func editDistance(a, b string) int {
+	x, y := []rune(a), []rune(b)
+	prev := make([]int, len(y)+1)
+	for j := range prev {
+		prev[j] = j
+	}
+	for i, r := range x {
+		cur := make([]int, len(y)+1)
+		cur[0] = i + 1
+		for j, c := range y {
+			cost := 0
+			if r != c {
+				cost = 1
+			}
+			cur[j+1] = min(cur[j]+1, prev[j+1]+1, prev[j]+cost)
+		}
+		prev = cur
+	}
+	return prev[len(y)]
+}
+func IsHelpCommandRequest(path []string) bool {
+	if len(path) == 0 || GetCommandSpec(path) != nil {
+		return true
+	}
+	for _, v := range RemovedCommandNames {
+		if v == path[0] {
+			return true
+		}
+	}
+	if GetCommandSpec(path[:1]) != nil {
+		return true
+	}
+	if len(path) > 1 {
+		var children []string
+		for _, s := range GetChildCommandSpecs(path[:len(path)-1]) {
+			children = append(children, s.Path[len(s.Path)-1])
+		}
+		return FindCommandSuggestion(path[len(path)-1], children) != ""
+	}
+	return false
+}

@@ -22,7 +22,17 @@ func Main(args []string) int {
 		case "--version", "version":
 			fmt.Println(PackagedVersion())
 			return 0
-		case "--help", "help":
+		case "--help":
+			usage()
+			return 0
+		case "help":
+			if len(args) > 1 {
+				text := FormatCommandHelp(args[1:])
+				if text != "" {
+					fmt.Println(text)
+					return 0
+				}
+			}
 			usage()
 			return 0
 		case "web":
