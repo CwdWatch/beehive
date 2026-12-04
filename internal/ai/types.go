@@ -8,16 +8,19 @@ import (
 )
 
 const (
-	ThinkingLevelOff                    = types.ThinkingLevelOff
-	ThinkingLevelMinimal                = types.ThinkingLevelMinimal
-	ThinkingLevelLow                    = types.ThinkingLevelLow
-	ThinkingLevelMedium                 = types.ThinkingLevelMedium
-	ThinkingLevelHigh                   = types.ThinkingLevelHigh
-	ThinkingLevelXhigh                  = types.ThinkingLevelXhigh
-	ThinkingLevelMax                    = types.ThinkingLevelMax
-	CacheRetentionNone   CacheRetention = "none"
-	CacheRetentionShort  CacheRetention = "short"
-	CacheRetentionLong   CacheRetention = "long"
+	ThinkingLevelOff                            = types.ThinkingLevelOff
+	ThinkingLevelMinimal                        = types.ThinkingLevelMinimal
+	ThinkingLevelLow                            = types.ThinkingLevelLow
+	ThinkingLevelMedium                         = types.ThinkingLevelMedium
+	ThinkingLevelHigh                           = types.ThinkingLevelHigh
+	ThinkingLevelXhigh                          = types.ThinkingLevelXhigh
+	ThinkingLevelMax                            = types.ThinkingLevelMax
+	CacheRetentionNone           CacheRetention = "none"
+	CacheRetentionShort          CacheRetention = "short"
+	CacheRetentionLong           CacheRetention = "long"
+	anthropicCacheRetentionNone  CacheRetention = "none"
+	anthropicCacheRetentionShort CacheRetention = "short"
+	anthropicCacheRetentionLong  CacheRetention = "long"
 )
 
 type OnPayloadHook func(json.RawMessage, *types.Model) *json.RawMessage
