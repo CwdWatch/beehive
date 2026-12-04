@@ -75,9 +75,9 @@ func (h *replacementHooks) RebindCWD(string)                    { h.calls = appe
 func (h *replacementHooks) InstallSession(*SessionFile, *SessionLease) error {
 	return h.step("install")
 }
-func (h *replacementHooks) RestoreSessionModel(string) error           { return h.step("model") }
-func (h *replacementHooks) RebuildSessionContext([]SessionEntry) error { return h.step("rebuild") }
-func (h *replacementHooks) RefreshSessionState() error                 { return h.step("refresh") }
+func (h *replacementHooks) RestoreSessionModel(string) error                { return h.step("model") }
+func (h *replacementHooks) RebuildSessionContext([]SessionStoreEntry) error { return h.step("rebuild") }
+func (h *replacementHooks) RefreshSessionState() error                      { return h.step("refresh") }
 func TestRunSessionReplacementOrder(t *testing.T) {
 	dir := t.TempDir()
 	n := sessionNavigation{SessionDir: dir}

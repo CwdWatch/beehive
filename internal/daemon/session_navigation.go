@@ -180,7 +180,7 @@ type sessionReplacementHooks interface {
 	InstallSession(*SessionFile, *SessionLease) error
 	SetSessionFile(string)
 	RestoreSessionModel(string) error
-	RebuildSessionContext([]SessionEntry) error
+	RebuildSessionContext([]SessionStoreEntry) error
 	RefreshSessionState() error
 	ReseedServiceTierForReplacement()
 	BindScheduledJobs() error
