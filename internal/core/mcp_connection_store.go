@@ -53,6 +53,7 @@ func (s *McpConnectionStore) Load() {
 	if s.Path == "" {
 		return
 	}
+	s.records = map[string]McpConnectionRecord{}
 	data, e := os.ReadFile(s.Path)
 	if e != nil {
 		return
