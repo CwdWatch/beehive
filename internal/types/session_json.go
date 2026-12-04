@@ -74,6 +74,12 @@ func (a *AgentMessage) UnmarshalJSON(b []byte) error {
 			stamp, _ := json.Marshal(uint64(time.Now().UnixMilli()))
 			o.Set("timestamp", stamp)
 			b, _ = json.Marshal(o)
+			if err := json.Unmarshal(b, &m); err != nil {
+				return err
+			}
+		}
+		if !validAgentMessage(a.Role, m) {
+			return fmt.Errorf("invalid %s message payload", a.Role)
 		}
 		a.Raw = append(a.Raw[:0], b...)
 		return nil
@@ -92,7 +98,8 @@ func validFileEntry(kind string, m map[string]json.RawMessage) bool {
 	has := func(k string) bool { return len(m[k]) > 0 && string(m[k]) != "null" }
 	switch kind {
 	case "session":
-		return has("id") && has("timestamp") && has("cwd")
+		var id, timestamp, cwd string
+		return json.Unmarshal(m["id"], &id) == nil && id != "" && !strings.ContainsAny(id, "/\\:") && id != "." && id != ".." && json.Unmarshal(m["timestamp"], &timestamp) == nil && json.Unmarshal(m["cwd"], &cwd) == nil
 	case "message":
 		var msg map[string]json.RawMessage
 		if json.Unmarshal(m["message"], &msg) != nil || msg == nil {
@@ -102,18 +109,7 @@ func validFileEntry(kind string, m map[string]json.RawMessage) bool {
 		if json.Unmarshal(msg["role"], &role) != nil {
 			return false
 		}
-		switch role {
-		case "user":
-			return hasNested(msg, "content") && hasNested(msg, "timestamp")
-		case "assistant":
-			return hasNested(msg, "content") && hasNested(msg, "api") && hasNested(msg, "provider") && hasNested(msg, "model") && hasNested(msg, "usage") && hasNested(msg, "stopReason") && hasNested(msg, "timestamp")
-		case "toolResult":
-			return hasNested(msg, "toolCallId") && hasNested(msg, "content") && hasNested(msg, "isError") && hasNested(msg, "timestamp")
-		case "custom":
-			return hasNested(msg, "customType") && hasNested(msg, "content") && hasNested(msg, "display")
-		default:
-			return role == "bashExecution" || role == "branchSummary" || role == "compactionSummary"
-		}
+		return validAgentMessage(role, msg)
 	case "tool_started":
 		return has("toolCallId") && has("toolName") && has("args")
 	case "tool_progress":
@@ -156,4 +152,78 @@ func validFileEntry(kind string, m map[string]json.RawMessage) bool {
 }
 func hasNested(m map[string]json.RawMessage, k string) bool {
 	return len(m[k]) > 0 && string(m[k]) != "null"
+}
+
+func validAgentMessage(role string, m map[string]json.RawMessage) bool {
+	has := func(k string) bool { return len(m[k]) > 0 && string(m[k]) != "null" }
+	isString := func(k string) bool { var s string; return has(k) && json.Unmarshal(m[k], &s) == nil }
+	isBool := func(k string) bool { var b bool; return has(k) && json.Unmarshal(m[k], &b) == nil }
+	isNumber := func(k string) bool {
+		var n json.Number
+		d := json.NewDecoder(strings.NewReader(string(m[k])))
+		d.UseNumber()
+		var v any
+		return has(k) && d.Decode(&v) == nil && (nString(v, &n))
+	}
+	switch role {
+	case "user":
+		return has("content") && isNumber("timestamp")
+	case "assistant":
+		return has("content") && isString("api") && isString("provider") && isString("model") && has("usage") && isString("stopReason") && isNumber("timestamp")
+	case "toolResult":
+		return isString("toolCallId") && has("content") && isBool("isError") && isNumber("timestamp")
+	case "bashExecution":
+		return isString("command") && isString("output") && isBool("cancelled") && isBool("truncated") && isNumber("timestamp")
+	case "custom":
+		return isString("customType") && has("content") && isBool("display") && isNumber("timestamp")
+	case "branchSummary":
+		return isString("summary") && isString("fromId") && isNumber("timestamp")
+	case "compactionSummary":
+		return isString("summary") && isNumber("tokensBefore") && isNumber("timestamp")
+	default:
+		return false
+	}
+}
+func nString(v any, out *json.Number) bool {
+	n, ok := v.(json.Number)
+	if ok {
+		*out = n
+		return true
+	}
+	return false
+}
+
+func validUserContent(raw json.RawMessage) bool {
+	if len(raw) == 0 || string(raw) == "null" {
+		return false
+	}
+	if raw[0] == '"' {
+		var s string
+		return json.Unmarshal(raw, &s) == nil
+	}
+	var blocks []map[string]json.RawMessage
+	if json.Unmarshal(raw, &blocks) != nil {
+		return false
+	}
+	for _, b := range blocks {
+		var typ string
+		if json.Unmarshal(b["type"], &typ) != nil {
+			return false
+		}
+		switch typ {
+		case "text":
+			var s string
+			if json.Unmarshal(b["text"], &s) != nil {
+				return false
+			}
+		case "image", "video":
+			var data, mime string
+			if json.Unmarshal(b["data"], &data) != nil || json.Unmarshal(b["mimeType"], &mime) != nil {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
 }
