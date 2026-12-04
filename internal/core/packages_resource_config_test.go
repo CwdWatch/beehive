@@ -8,9 +8,9 @@ import (
 func TestBuildResourceGroupsUsesOriginScopeAndDisplayOrdering(t *testing.T) {
 	resolved := ResolvedPaths{
 		Skills: []ResolvedResource{
-			{Path: "/agent/skills/z/SKILL.md", Metadata: PathMetadata{Source: AutoResourceSource, Scope: UserScope, Origin: TopLevelOrigin}},
-			{Path: "/work/.beehive/skills/proj/SKILL.md", Metadata: PathMetadata{Source: LocalResourceSource, Scope: ProjectScope, Origin: TopLevelOrigin}},
-			{Path: "/pkg/skills/a/SKILL.md", Metadata: PathMetadata{Source: PackageResourceSource("npm:pkg"), Scope: UserScope, Origin: PackageOrigin}},
+			{Path: "/agent/skills/z/SKILL.md", Metadata: PathMetadata{Source: AutoResourceSource, Scope: ScopeUser, Origin: TopLevelOrigin}},
+			{Path: "/work/.beehive/skills/proj/SKILL.md", Metadata: PathMetadata{Source: LocalResourceSource, Scope: ScopeProject, Origin: TopLevelOrigin}},
+			{Path: "/pkg/skills/a/SKILL.md", Metadata: PathMetadata{Source: PackageResourceSource("npm:pkg"), Scope: ScopeUser, Origin: PackageOrigin}},
 		},
 	}
 	groups := BuildResourceGroups(resolved)

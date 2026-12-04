@@ -152,7 +152,7 @@ func resourcePrecedenceRank(m PathMetadata) uint8 {
 		return 4
 	}
 	rank := uint8(0)
-	if m.Scope != ProjectScope {
+	if m.Scope != ScopeProject {
 		rank = 2
 	}
 	if m.Source.Kind != "local" {

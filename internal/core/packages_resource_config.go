@@ -37,7 +37,7 @@ func resourceTypeLabel(t ResourceType) string {
 func groupLabel(m PathMetadata) string {
 	if m.Origin == PackageOrigin {
 		word := "user"
-		if m.Scope == ProjectScope {
+		if m.Scope == ScopeProject {
 			word = "project"
 		}
 		return m.Source.sourceLabel() + " (" + word + ")"
@@ -46,12 +46,12 @@ func groupLabel(m PathMetadata) string {
 	case "builtin":
 		return "Built-in"
 	case "auto":
-		if m.Scope == ProjectScope {
+		if m.Scope == ScopeProject {
 			return "Project (.beehive)"
 		}
 		return "User (~/.beehive/)"
 	default:
-		if m.Scope == ProjectScope {
+		if m.Scope == ScopeProject {
 			return "Project settings"
 		}
 		return "User settings"
@@ -71,7 +71,7 @@ func originDebugName(origin ResourceOrigin) string {
 	return "TopLevel"
 }
 func scopeDebugName(scope SourceScope) string {
-	if scope == ProjectScope {
+	if scope == ScopeProject {
 		return "Project"
 	}
 	return "User"
@@ -140,9 +140,9 @@ func BuildResourceGroups(resolved ResolvedPaths) []ResourceGroup {
 }
 func resourceScopeRank(scope SourceScope) int {
 	switch scope {
-	case UserScope:
+	case ScopeUser:
 		return 0
-	case ProjectScope:
+	case ScopeProject:
 		return 1
 	default:
 		return 2
