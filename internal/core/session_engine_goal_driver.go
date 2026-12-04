@@ -3,6 +3,7 @@ package core
 import (
 	"encoding/json"
 	"fmt"
+	agent "github.com/csmoke66/beehive/internal/agent"
 	"github.com/csmoke66/beehive/internal/types"
 	"github.com/google/uuid"
 	"sync/atomic"
@@ -30,9 +31,9 @@ type GoalDriver struct {
 	owedContinuationForRLMWork bool
 	pendingContinuation        atomic.Bool
 	noProgressStreak           uint32
-	noProgressBackoffUntilMs   uint64
-	parkedRefusalUntilMs       uint64
-	countedNoProgressTurnMs    *int64
+	noProgressBackoffUntilMS   uint64
+	parkedRefusalUntilMS       uint64
+	countedNoProgressTurnMS    *int64
 	billedTokens               atomic.Uint64
 }
 
@@ -76,9 +77,9 @@ func (d *GoalDriver) RestoreFromPersisted(s types.GoalState) {
 	if d.state.NoProgressStreak != nil {
 		d.noProgressStreak = *d.state.NoProgressStreak
 	}
-	d.noProgressBackoffUntilMs = 0
-	d.parkedRefusalUntilMs = 0
-	d.countedNoProgressTurnMs = d.state.NoProgressTurnMs
+	d.noProgressBackoffUntilMS = 0
+	d.parkedRefusalUntilMS = 0
+	d.countedNoProgressTurnMS = d.state.NoProgressTurnMs
 	d.ContinuationConsumed()
 }
 func (d *GoalDriver) ReloadFromBranch(session *SessionManager, rule GoalBranchReload) {
@@ -107,9 +108,9 @@ func (d *GoalDriver) ReloadFromBranch(session *SessionManager, rule GoalBranchRe
 	if next.NoProgressStreak != nil {
 		d.noProgressStreak = *next.NoProgressStreak
 	}
-	d.noProgressBackoffUntilMs = 0
-	d.parkedRefusalUntilMs = 0
-	d.countedNoProgressTurnMs = next.NoProgressTurnMs
+	d.noProgressBackoffUntilMS = 0
+	d.parkedRefusalUntilMS = 0
+	d.countedNoProgressTurnMS = next.NoProgressTurnMs
 	if next.Status == types.GoalStatusActive {
 		if e := session.StaleActiveGoalFailure(); e != nil {
 			next.LastReason = e
@@ -163,9 +164,9 @@ func (d *GoalDriver) Start(session *SessionManager, objectiveText string, tokenB
 	}
 	d.accountedMessages = map[string]struct{}{}
 	d.noProgressStreak = 0
-	d.noProgressBackoffUntilMs = 0
-	d.parkedRefusalUntilMs = 0
-	d.countedNoProgressTurnMs = nil
+	d.noProgressBackoffUntilMS = 0
+	d.parkedRefusalUntilMS = 0
+	d.countedNoProgressTurnMS = nil
 	d.owedContinuationForRLMWork = false
 	d.ContinuationConsumed()
 	d.billedTokens.Store(0)
@@ -271,9 +272,9 @@ func (d *GoalDriver) Resume(session *SessionManager) (*types.CustomMessage, erro
 	}
 	if resumingError {
 		d.noProgressStreak = 0
-		d.countedNoProgressTurnMs = nil
-		d.noProgressBackoffUntilMs = 0
-		d.parkedRefusalUntilMs = 0
+		d.countedNoProgressTurnMS = nil
+		d.noProgressBackoffUntilMS = 0
+		d.parkedRefusalUntilMS = 0
 	}
 	if exhausted {
 		return nil, nil
@@ -354,9 +355,9 @@ func (d *GoalDriver) RecordFailedTurn(session *SessionManager, errorMessage, pro
 		return e
 	}
 	if providerFailureKind != nil && (*providerFailureKind == "refusal" || *providerFailureKind == "safety") {
-		d.noProgressBackoffUntilMs = 0
+		d.noProgressBackoffUntilMS = 0
 	} else {
-		d.noProgressBackoffUntilMs = uint64(time.Now().UnixMilli() + 300000)
+		d.noProgressBackoffUntilMS = uint64(time.Now().UnixMilli() + 300000)
 	}
 	return nil
 }
@@ -370,12 +371,12 @@ func valueOrEmpty(p *string) string {
 	}
 	return *p
 }
-func (d *GoalDriver) NextContinuationMessage(session *SessionManager, lastTurn *types.AssistantMessage) (*types.CustomMessage, error) {
+func (d *GoalDriver) NextContinuationMessage(session *SessionManager, lastTurn *agent.AssistantMessage) (*types.CustomMessage, error) {
 	if d.state.Status != types.GoalStatusActive || d.state.Objective == nil {
 		return nil, nil
 	}
 	if lastTurn != nil {
-		ok, err := d.ProgressGate(session, lastTurn)
+		ok, err := d.progressGate(session, lastTurn)
 		if err != nil {
 			return nil, err
 		}
@@ -384,7 +385,7 @@ func (d *GoalDriver) NextContinuationMessage(session *SessionManager, lastTurn *
 		}
 	}
 	now := uint64(time.Now().UnixMilli())
-	if now < d.noProgressBackoffUntilMs || now < d.parkedRefusalUntilMs || d.PendingContinuation() {
+	if now < d.noProgressBackoffUntilMS || now < d.parkedRefusalUntilMS || d.PendingContinuation() {
 		return nil, nil
 	}
 	next := d.state
@@ -398,7 +399,7 @@ func (d *GoalDriver) NextContinuationMessage(session *SessionManager, lastTurn *
 	d.pendingContinuation.Store(true)
 	return &m, nil
 }
-func (d *GoalDriver) TakeOwedContinuation(session *SessionManager, lastTurn *types.AssistantMessage) (*types.CustomMessage, error) {
+func (d *GoalDriver) TakeOwedContinuation(session *SessionManager, lastTurn *agent.AssistantMessage) (*types.CustomMessage, error) {
 	if !d.owedContinuationForRLMWork || d.PendingContinuation() {
 		return nil, nil
 	}
@@ -423,87 +424,18 @@ func (d *GoalDriver) RollbackContinuationMint(session *SessionManager) error {
 }
 func (d *GoalDriver) BackoffWakeAt() *uint64 {
 	now := uint64(time.Now().UnixMilli())
-	if d.state.Status != types.GoalStatusActive || d.noProgressBackoffUntilMs <= now {
+	if d.state.Status != types.GoalStatusActive || d.noProgressBackoffUntilMS <= now {
 		return nil
 	}
-	v := d.noProgressBackoffUntilMs
+	v := d.noProgressBackoffUntilMS
 	return &v
 }
 func (d *GoalDriver) TakeBackoffWakeAt() *uint64 {
-	if d.state.Status != types.GoalStatusActive || d.noProgressBackoffUntilMs == 0 {
+	if d.state.Status != types.GoalStatusActive || d.noProgressBackoffUntilMS == 0 {
 		return nil
 	}
-	v := d.noProgressBackoffUntilMs
-	d.noProgressBackoffUntilMs = 0
+	v := d.noProgressBackoffUntilMS
+	d.noProgressBackoffUntilMS = 0
 	return &v
 }
 func (d *GoalDriver) NoProgressStreak() uint32 { return d.noProgressStreak }
-
-const GoalBackoffWakeCronLabel = "goal-backoff-wake"
-const GoalBackoffWakeMarkerText = "<goal_backoff_wake>\nThe goal continuation backoff window has elapsed; this wake is automatic. Continue the goal work from where it stopped.\n</goal_backoff_wake>"
-
-func TurnProducedNoOutput(turn *types.AssistantMessage) bool {
-	for _, p := range turn.Content {
-		if p.Type == "toolCall" || p.ToolCall != nil {
-			return false
-		}
-		if p.Text != nil && p.Text.Text != "" {
-			return false
-		}
-		if p.Thinking != nil && p.Thinking.Thinking != "" {
-			return false
-		}
-	}
-	return true
-}
-func (d *GoalDriver) ProgressGate(session *SessionManager, turn *types.AssistantMessage) (bool, error) {
-	thisGoal := d.state.CreatedAt == nil || turn.Timestamp > *d.state.CreatedAt
-	newTurn := d.countedNoProgressTurnMs == nil || int64(turn.Timestamp) > *d.countedNoProgressTurnMs
-	if thisGoal && turn.StopReason == types.StopReasonError {
-		reason := "Assistant response failed"
-		if turn.ErrorMessage != nil && *turn.ErrorMessage != "" {
-			reason = *turn.ErrorMessage
-		}
-		if e := d.RecordFailedTurn(session, &reason, nil); e != nil {
-			return false, e
-		}
-		return false, nil
-	}
-	if thisGoal && newTurn {
-		if TurnProducedNoOutput(turn) {
-			stamp := int64(turn.Timestamp)
-			d.countedNoProgressTurnMs = &stamp
-			d.noProgressStreak++
-			delay := uint64(10000)
-			for i := uint32(1); i < d.noProgressStreak && delay < 300000; i++ {
-				delay *= 2
-			}
-			if delay > 300000 {
-				delay = 300000
-			}
-			d.noProgressBackoffUntilMs = uint64(time.Now().UnixMilli()) + delay
-			next := d.state
-			next.NoProgressStreak = &d.noProgressStreak
-			next.NoProgressTurnMs = &stamp
-			if e := d.SetState(session, next); e != nil {
-				return false, e
-			}
-			return false, nil
-		}
-		if d.noProgressStreak != 0 {
-			d.noProgressStreak = 0
-			d.noProgressBackoffUntilMs = 0
-			d.parkedRefusalUntilMs = 0
-			stamp := int64(turn.Timestamp)
-			d.countedNoProgressTurnMs = &stamp
-			zero := uint32(0)
-			next := d.state
-			next.NoProgressStreak = &zero
-			next.NoProgressTurnMs = &stamp
-			if e := d.SetState(session, next); e != nil {
-				return false, e
-			}
-		}
-	}
-	return true, nil
-}
