@@ -77,9 +77,8 @@ func pruneRetained(logsDir, keep string, matches func(string) bool) int {
 		if entry.path == keep {
 			continue
 		}
-		if os.Remove(entry.path) == nil {
-			deleted++
-		}
+		_ = os.Remove(entry.path)
+		deleted++
 	}
 	return deleted
 }
