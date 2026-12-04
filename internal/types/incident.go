@@ -1,7 +1,5 @@
 package types
 
-import "fmt"
-
 type IncidentSeverity uint8
 
 const (
@@ -72,10 +70,3 @@ type IncidentEvent struct {
 }
 
 const TimeoutStallWindowMs int64 = 30 * 60 * 1000
-
-func FormatIncidentDuration(ms int64) string {
-	if ms < 0 {
-		ms = 0
-	}
-	return fmt.Sprintf("%d seconds", ms/1000)
-}
