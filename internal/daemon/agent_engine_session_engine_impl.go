@@ -581,7 +581,7 @@ func (e *AgentSessionEngine) ConfigureRLMIdentity(identity RlmSessionIdentity) e
 	e.factoryChild.Store(identity.FactoryChild)
 	if identity.RLMMaxDepth != nil {
 		e.rlmMaxDepth.Store(*identity.RLMMaxDepth)
-		e.rlmMaxDepthSource = "chat_override"
+		e.rlmMaxDepthSource = "chat"
 	}
 	if identity.CWD != nil {
 		e.SetCWD(*identity.CWD)
@@ -618,7 +618,7 @@ func (e *AgentSessionEngine) SetRLMMaxDepth(maxDepth uint32, global bool) {
 	if global {
 		e.rlmMaxDepthSource = "global"
 	} else {
-		e.rlmMaxDepthSource = "session"
+		e.rlmMaxDepthSource = "chat"
 	}
 }
 
