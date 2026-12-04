@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+
+	shared "github.com/csmoke66/beehive/internal/types"
 )
 
 type TextSignaturePhase string
@@ -92,4 +94,57 @@ func NormalizeResponsesIDPart(part string) string {
 		s = s[:64]
 	}
 	return strings.TrimRight(s, "_")
+}
+
+func ConvertResponsesMessages(input Context, includeSystemPrompt bool) []any {
+	out := make([]any, 0, len(input.Messages)+1)
+	if includeSystemPrompt && input.SystemPrompt != nil && *input.SystemPrompt != "" {
+		out = append(out, map[string]any{"role": "system", "content": []any{map[string]any{"type": "input_text", "text": *input.SystemPrompt}}})
+	}
+	for _, message := range input.Messages {
+		switch message.Role {
+		case "user":
+			if message.User != nil {
+				text := shared.UserContentText(message.User.Content)
+				out = append(out, map[string]any{"role": "user", "content": []any{map[string]any{"type": "input_text", "text": text}}})
+			}
+		case "assistant":
+			if message.Assistant == nil {
+				continue
+			}
+			for _, block := range message.Assistant.Content {
+				if block.Text != nil {
+					out = append(out, map[string]any{"role": "assistant", "content": []any{map[string]any{"type": "output_text", "text": block.Text.Text}}})
+				}
+				if block.ToolCall != nil {
+					call := block.ToolCall
+					args, _ := json.Marshal(call.Arguments)
+					item := map[string]any{"type": "function_call", "call_id": call.ID, "name": call.Name, "arguments": string(args)}
+					out = append(out, item)
+				}
+			}
+		case "toolResult":
+			if message.ToolResult != nil {
+				var text strings.Builder
+				for _, part := range message.ToolResult.Content {
+					if part.Type == "text" {
+						text.WriteString(part.Text)
+					}
+				}
+				out = append(out, map[string]any{"type": "function_call_output", "call_id": message.ToolResult.ToolCallID, "output": text.String()})
+			}
+		}
+	}
+	return out
+}
+func ConvertResponsesTools(tools []Tool) []any {
+	out := make([]any, 0, len(tools))
+	for _, tool := range tools {
+		var params any
+		if json.Unmarshal(tool.Parameters, &params) != nil {
+			params = map[string]any{}
+		}
+		out = append(out, map[string]any{"type": "function", "name": tool.Name, "description": tool.Description, "parameters": params})
+	}
+	return out
 }
