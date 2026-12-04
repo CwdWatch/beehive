@@ -35,7 +35,7 @@ func OfflineSessionSummary(workerID string) map[string]any {
 }
 
 // SavedSessionRow builds the catalog row for a scanned session.
-func SavedSessionRow(info SessionInfo, persistentShells map[string][]json.RawMessage, factorySpecs map[string]int) map[string]any {
+func SavedSessionRow(info SessionInfo, persistentShells map[string][]any, factorySpecs map[string]int) map[string]any {
 	row := map[string]any{"path": info.Path, "id": info.ID, "cwd": info.Cwd, "rlmDepth": info.RLMDepth, "created": info.Created, "modified": info.Modified, "messageCount": info.MessageCount, "firstMessage": info.FirstMessage}
 	if info.State != nil {
 		row["state"] = map[string]any{"status": *info.State}
@@ -65,6 +65,30 @@ func SavedSessionRow(info SessionInfo, persistentShells map[string][]json.RawMes
 		row["factorySpecs"] = count
 	}
 	return row
+}
+
+// CountFactorySpecs reads the durable factory-entry count for a saved session.
+func CountFactorySpecs(info SessionInfo) (int, error) {
+	dir, ok := SessionArtifactDir(info.Path, info.ID)
+	if !ok {
+		return 0, nil
+	}
+	return StoredFactorySpecCount(dir)
+}
+
+// StoredFactorySpecs collects factory counts off the serving path for one catalog page.
+func StoredFactorySpecs(infos []SessionInfo) (map[string]int, error) {
+	result := make(map[string]int)
+	for _, info := range infos {
+		count, err := CountFactorySpecs(info)
+		if err != nil {
+			return nil, fmt.Errorf("read saved-session factory specs: %w", err)
+		}
+		if count > 0 {
+			result[info.ID] = count
+		}
+	}
+	return result, nil
 }
 
 // SessionListItemFrame creates one streamed saved-session catalog item.
