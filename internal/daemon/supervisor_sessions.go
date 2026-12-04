@@ -1,6 +1,10 @@
 package daemon
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"fmt"
+	"sync"
+)
 
 // SavedSessionSummary builds the inactive-session summary exposed by list --all.
 func SavedSessionSummary(info SessionInfo) map[string]any {
@@ -59,4 +63,92 @@ func SavedSessionRow(info SessionInfo, persistentShells map[string][]json.RawMes
 		row["factorySpecs"] = count
 	}
 	return row
+}
+
+// SessionListItemFrame creates one streamed saved-session catalog item.
+func SessionListItemFrame(commandID string, row any, activeSessionID *string) map[string]any {
+	frame := map[string]any{"id": commandID, "type": "session_list_item", "command": "list_saved_sessions", "session": row}
+	if activeSessionID != nil {
+		frame["activeSessionId"] = *activeSessionID
+	}
+	return frame
+}
+
+// SessionListProgressFrame reports the number of directory entries walked.
+func SessionListProgressFrame(commandID string, loaded, total int, activeSessionID *string) map[string]any {
+	frame := map[string]any{"id": commandID, "type": "session_list_progress", "command": "list_saved_sessions", "loaded": loaded, "total": total}
+	if activeSessionID != nil {
+		frame["activeSessionId"] = *activeSessionID
+	}
+	return frame
+}
+
+// SessionNameReservation holds a subagent name during its admission.
+type SessionNameReservation struct {
+	supervisor *Supervisor
+	key        string
+	once       sync.Once
+}
+
+// Release frees a reservation. It is safe to call more than once.
+func (r *SessionNameReservation) Release() {
+	if r == nil {
+		return
+	}
+	r.once.Do(func() {
+		r.supervisor.mu.Lock()
+		delete(r.supervisor.pendingSessionNames, r.key)
+		r.supervisor.mu.Unlock()
+	})
+}
+
+// ReserveSubagentCreateName reserves a create's scoped name when it declares a subagent runtime.
+// A nil reservation means this create does not participate in sibling-name admission.
+func (s *Supervisor) ReserveSubagentCreateName(command DaemonCommand) (*SessionNameReservation, error) {
+	if command.Type != "create" {
+		return nil, nil
+	}
+	var payload struct {
+		Name            *string                    `json:"name"`
+		RuntimeMetadata map[string]json.RawMessage `json:"runtimeMetadata"`
+	}
+	if err := json.Unmarshal(command.Payload, &payload); err != nil {
+		return nil, fmt.Errorf("decode create name: %w", err)
+	}
+	if payload.Name == nil {
+		return nil, nil
+	}
+	raw, ok := payload.RuntimeMetadata["kind"]
+	if !ok {
+		return nil, nil
+	}
+	var kind string
+	if json.Unmarshal(raw, &kind) != nil || kind != "subagent" {
+		return nil, nil
+	}
+	var metadata struct {
+		Depth      *uint32 `json:"rlmDepth"`
+		ParentID   *string `json:"parentSessionId"`
+		ParentFile *string `json:"parentSessionFile"`
+	}
+	metadataJSON, err := json.Marshal(payload.RuntimeMetadata)
+	if err != nil {
+		return nil, fmt.Errorf("encode create runtime metadata: %w", err)
+	}
+	if err := json.Unmarshal(metadataJSON, &metadata); err != nil {
+		return nil, fmt.Errorf("decode create runtime metadata: %w", err)
+	}
+	depth := uint32(1)
+	if metadata.Depth != nil {
+		depth = *metadata.Depth
+	}
+	scope := NameScope{Name: *payload.Name, Depth: depth, ParentSessionID: metadata.ParentID, ParentSessionPath: metadata.ParentFile}
+	key := ReservationKey(scope)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, exists := s.pendingSessionNames[key]; exists {
+		return nil, fmt.Errorf("%s", NameUnavailableError(*payload.Name, scope.Depth))
+	}
+	s.pendingSessionNames[key] = struct{}{}
+	return &SessionNameReservation{supervisor: s, key: key}, nil
 }
