@@ -123,11 +123,9 @@ func getAnthropicCompat(model *Model) ResolvedAnthropicCompat {
 	compat := AnthropicMessagesCompat{}
 	has := false
 	if model.Compat != nil {
-		if kind, err := model.Compat.Kind(); err == nil {
-			if v, ok := kind.(shared.AnthropicMessagesCompat); ok {
-				compat = v
-				has = true
-			}
+		if kind, err := model.Compat.Kind(); err == nil && kind.AnthropicMessages != nil {
+			compat = *kind.AnthropicMessages
+			has = true
 		}
 	}
 	eager, long, sig := true, true, isClaudeModel(model)
@@ -163,12 +161,6 @@ func (c CacheControl) Duration() string {
 	}
 	return "5m"
 }
-
-const (
-	anthropicanthropicCacheRetentionNone  CacheRetention = "none"
-	anthropicanthropicCacheRetentionShort CacheRetention = "short"
-	anthropicanthropicCacheRetentionLong  CacheRetention = "long"
-)
 
 func resolveCacheRetention(retention *CacheRetention) CacheRetention {
 	if retention != nil {
@@ -401,4 +393,9 @@ func (AnthropicMessagesProvider) Stream(model Model, input Context, options *Str
 }
 func (AnthropicMessagesProvider) StreamSimple(model Model, input Context, options *SimpleStreamOptions) *AssistantMessageEventStream {
 	return streamSimpleAnthropic(model, input, options)
+}
+
+// TODO(go-port): replace this temporary error stream with the Anthropic SSE implementation.
+func streamAnthropic(model Model, input Context, options *AnthropicOptions) *AssistantMessageEventStream {
+	return FailedAssistantMessageEventStream(model.Api, &model, "Anthropic streaming is not ported")
 }
