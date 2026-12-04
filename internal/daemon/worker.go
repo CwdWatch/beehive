@@ -2,8 +2,8 @@ package daemon
 
 import (
 	"encoding/json"
+	"path"
 	"path/filepath"
-	"strings"
 )
 
 // senderParentEdgeIs checks durable and active parent identities for a sender.
@@ -26,7 +26,7 @@ func senderParentEdgeIs(sender json.RawMessage, ownSessionID *string, ownActiveS
 	if parent := read("parentSessionPath"); parent != "" && ownSessionFile != "" {
 		a, errA := filepath.Abs(parent)
 		b, errB := filepath.Abs(ownSessionFile)
-		if errA == nil && errB == nil && strings.Clean(a) == strings.Clean(b) {
+		if errA == nil && errB == nil && path.Clean(a) == path.Clean(b) {
 			return true
 		}
 	}

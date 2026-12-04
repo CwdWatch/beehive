@@ -3,7 +3,6 @@ package daemon
 import (
 	"encoding/json"
 	"fmt"
-	"strings"
 )
 
 const defaultAgentMessageMaxChars = 16384
