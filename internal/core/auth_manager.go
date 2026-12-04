@@ -1,13 +1,10 @@
 package core
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"github.com/csmoke66/beehive/internal/types"
-	"os"
-	"strings"
+	"path/filepath"
 	"sync"
 )
 
@@ -53,6 +50,17 @@ type AuthStorage struct {
 	errors    []string
 }
 
+func NewFileAuthStorage(agentDir string, oauth OAuthIntegration) *AuthStorage {
+	return NewAuthStorage(NewFileAuthStorageBackend(filepath.Join(agentDir, "auth.json")), oauth)
+}
+func NewInMemoryAuthStorage(data AuthStorageData, oauth OAuthIntegration) *AuthStorage {
+	b := &InMemoryAuthStorageBackend{}
+	if encoded, err := json.Marshal(data); err == nil {
+		value := string(encoded)
+		b.value = &value
+	}
+	return NewAuthStorage(b, oauth)
+}
 func NewAuthStorage(backend AuthStorageBackend, oauth OAuthIntegration) *AuthStorage {
 	if oauth == nil {
 		oauth = NoOAuth{}
