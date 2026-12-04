@@ -48,6 +48,62 @@ const (
 	InboxPriorityHigh
 )
 
+func InboxClassForCustomType(customType string) string {
+	switch customType {
+	case ASYNC_BASH_COMPLETION_CUSTOM_TYPE:
+		return InboxClassBashDone
+	case FACTORY_PROGRESS_NOTICE_CUSTOM_TYPE:
+		return InboxClassFactoryProgress
+	}
+	return ""
+}
+func InboxNoticeFields(customType, text string, details map[string]any) (InboxNotice, bool) {
+	class := InboxClassForCustomType(customType)
+	if class == "" {
+		return InboxNotice{}, false
+	}
+	meta := map[string]any{}
+	for k, v := range details {
+		meta[k] = v
+	}
+	if class == InboxClassBashDone {
+		if code, ok := meta["exitCode"].(float64); ok {
+			if code == 0 {
+				meta["exitClass"] = "success"
+			} else {
+				meta["exitClass"] = "failure"
+			}
+		}
+	}
+	senderKey := "command"
+	if class == InboxClassFactoryProgress {
+		senderKey = "runId"
+	}
+	var sender *string
+	if v, ok := meta[senderKey].(string); ok {
+		sender = &v
+	}
+	return InboxNotice{Class: class, Sender: sender, Text: text, Meta: meta}, true
+}
+func ChildStatusNoticeFields(customType, text string, details map[string]any) (InboxNotice, bool) {
+	class := ""
+	switch customType {
+	case "rlm_child_terminal_notice":
+		class = InboxClassChildExited
+	case "rlm_child_failure":
+		class = InboxClassChildFailed
+	default:
+		return InboxNotice{}, false
+	}
+	var sender *string
+	if v, ok := details["sessionName"].(string); ok {
+		sender = &v
+	}
+	return InboxNotice{Class: class, Sender: sender, Text: text, Meta: details}, true
+}
+func HeartbeatNoticeFields(jobID, text string, details any) InboxNotice {
+	return InboxNotice{Class: InboxClassHeartbeat, Sender: &jobID, Text: text, Meta: details}
+}
 func ParseInboxPriority(s string) (InboxPriority, bool) {
 	switch s {
 	case "low":
