@@ -13,41 +13,41 @@ const (
 
 type Lifecycle struct {
 	kind               lifecycleKind
-	start              *Starting
+	start              *starting
 	shutdownGeneration uint64
 }
-type Starting struct {
-	Start         *MemoSlot
-	Ready         chan ProtocolReadyResult
-	ProtocolError string
+type starting struct {
+	start         *MemoSlot
+	readyTx       chan ProtocolReadyResult
+	protocolError *string
 }
 type ProtocolReadyResult struct {
-	Protocol int64
-	Err      error
+	protocol int64
+	err      error
 }
 type KernelLifecycle struct {
-	current    Lifecycle
-	generation uint64
+	currentState    Lifecycle
+	generationValue uint64
 }
 
 func NewKernelLifecycle() *KernelLifecycle {
-	return &KernelLifecycle{current: Lifecycle{kind: lifecycleIdle}}
+	return &KernelLifecycle{currentState: Lifecycle{kind: lifecycleIdle}}
 }
-func StartingLifecycle(start *MemoSlot) Lifecycle {
-	return Lifecycle{kind: lifecycleStarting, start: &Starting{Start: start}}
+func lifecycleStartingWith(start *MemoSlot) Lifecycle {
+	return Lifecycle{kind: lifecycleStarting, start: &starting{start: start}}
 }
-func (l *KernelLifecycle) Transition(to Lifecycle) {
+func (k *KernelLifecycle) transition(to Lifecycle) {
 	if to.kind == lifecycleStarting {
-		l.generation++
+		k.generationValue++
 	}
-	l.current = to
+	k.currentState = to
 }
-func (l *KernelLifecycle) InvalidateStarts()   { l.generation++ }
-func (l *KernelLifecycle) Current() *Lifecycle { return &l.current }
-func (l *KernelLifecycle) Generation() uint64  { return l.generation }
-func (l *KernelLifecycle) IsRunning() bool     { return l.current.kind == lifecycleRunning }
-func (l *KernelLifecycle) IsShutdown() bool {
-	switch l.current.kind {
+func (k *KernelLifecycle) invalidateStarts()   { k.generationValue++ }
+func (k *KernelLifecycle) current() *Lifecycle { return &k.currentState }
+func (k *KernelLifecycle) generation() uint64  { return k.generationValue }
+func (k *KernelLifecycle) isRunning() bool     { return k.currentState.kind == lifecycleRunning }
+func (k *KernelLifecycle) isShutDown() bool {
+	switch k.currentState.kind {
 	case lifecycleShuttingDown, lifecycleDiscarding, lifecycleDefunct:
 		return true
 	case lifecycleIdle, lifecycleStarting, lifecycleRunning:
@@ -55,19 +55,19 @@ func (l *KernelLifecycle) IsShutdown() bool {
 	}
 	return false
 }
-func (l *KernelLifecycle) StartingMut() *Starting {
-	if l.current.kind == lifecycleStarting {
-		return l.current.start
+func (k *KernelLifecycle) startingMut() *starting {
+	if k.currentState.kind == lifecycleStarting {
+		return k.currentState.start
 	}
 	return nil
 }
-func (l *KernelLifecycle) GracefulShutdownInFlight() bool {
-	return l.current.kind == lifecycleShuttingDown && l.current.shutdownGeneration == l.generation
+func (k *KernelLifecycle) gracefulShutdownInFlight() bool {
+	return k.currentState.kind == lifecycleShuttingDown && k.currentState.shutdownGeneration == k.generationValue
 }
-func RunningLifecycle() Lifecycle { return Lifecycle{kind: lifecycleRunning} }
-func IdleLifecycle() Lifecycle    { return Lifecycle{kind: lifecycleIdle} }
-func ShuttingDownLifecycle(generation uint64) Lifecycle {
+func lifecycleRunningValue() Lifecycle { return Lifecycle{kind: lifecycleRunning} }
+func lifecycleIdleValue() Lifecycle    { return Lifecycle{kind: lifecycleIdle} }
+func lifecycleShuttingDownValue(generation uint64) Lifecycle {
 	return Lifecycle{kind: lifecycleShuttingDown, shutdownGeneration: generation}
 }
-func DiscardingLifecycle() Lifecycle { return Lifecycle{kind: lifecycleDiscarding} }
-func DefunctLifecycle() Lifecycle    { return Lifecycle{kind: lifecycleDefunct} }
+func lifecycleDiscardingValue() Lifecycle { return Lifecycle{kind: lifecycleDiscarding} }
+func lifecycleDefunctValue() Lifecycle    { return Lifecycle{kind: lifecycleDefunct} }
