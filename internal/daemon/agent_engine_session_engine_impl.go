@@ -451,6 +451,62 @@ func (e *AgentSessionEngine) HasRunningSubagents() bool {
 	return false
 }
 
+// ConfigureRLMIdentity validates and installs the worker's recursion provenance.
+func (e *AgentSessionEngine) ConfigureRLMIdentity(identity RlmSessionIdentity) error {
+	if identity.Thinking != nil && types.ThinkingLevelFromStr(*identity.Thinking) == nil {
+		return fmt.Errorf("unknown thinking level %q", *identity.Thinking)
+	}
+	e.rlmDepth.Store(identity.RLMDepth)
+	e.factoryChild.Store(identity.FactoryChild)
+	if identity.RLMMaxDepth != nil {
+		e.rlmMaxDepth.Store(*identity.RLMMaxDepth)
+		e.rlmMaxDepthSource = "chat_override"
+	}
+	if identity.CWD != nil {
+		e.SetCWD(*identity.CWD)
+	}
+	if identity.SessionFile != nil {
+		e.SetSessionFile(identity.SessionFile)
+	}
+	if identity.ChildScript != nil {
+		v := *identity.ChildScript
+		e.childScript = &v
+	}
+	e.wiringMu.Lock()
+	if identity.SemanticSpawn != nil {
+		spawn := *identity.SemanticSpawn
+		e.semanticIdentity = &spawn
+	} else {
+		e.semanticIdentity = nil
+	}
+	e.wiringMu.Unlock()
+	if identity.Thinking != nil {
+		e.modelSelection.Configure(EngineModelSelection{Thinking: identity.Thinking})
+	}
+	return nil
+}
+
+// RLMMaxDepthStatus exposes the effective recursion budget and its source.
+func (e *AgentSessionEngine) RLMMaxDepthStatus() map[string]any {
+	return map[string]any{"maxDepth": e.rlmMaxDepth.Load(), "source": e.rlmMaxDepthSource}
+}
+
+// SetRLMMaxDepth updates the live bound and records whether it was globally configured.
+func (e *AgentSessionEngine) SetRLMMaxDepth(maxDepth uint32, global bool) {
+	e.rlmMaxDepth.Store(maxDepth)
+	if global {
+		e.rlmMaxDepthSource = "global"
+	} else {
+		e.rlmMaxDepthSource = "session"
+	}
+}
+
+// RLMDepth returns this worker's recursion depth.
+func (e *AgentSessionEngine) RLMDepth() uint32 { return e.rlmDepth.Load() }
+
+// FactoryChild reports whether this worker was launched for a factory child.
+func (e *AgentSessionEngine) FactoryChild() bool { return e.factoryChild.Load() }
+
 // SetSessionEngineHooks installs live goal and kernel lifecycle observations.
 func (e *AgentSessionEngine) SetSessionEngineHooks(purge func(), goalState func() any) {
 	e.wiringMu.Lock()

@@ -78,7 +78,12 @@ func (e *AgentSessionEngine) CWD() string { return e.lifecycle.CWD() }
 
 // SetCWD rebinds the live session and refreshes the product default autonomous driver.
 func (e *AgentSessionEngine) SetCWD(cwd string) {
+	cwd = filepath.Clean(cwd)
+	if e.lifecycle.CWD() == cwd {
+		return
+	}
 	e.lifecycle.SetCWD(cwd)
+	core.RegisterProjectDir(cwd)
 	if e.autonomousDriverDefault.Load() {
 		e.autonomousDriverMu.Lock()
 		if e.autonomousDriverDefault.Load() {
@@ -275,6 +280,11 @@ type SessionBuildWiring struct {
 	CompactionSummarySink func(string) bool
 	RLMUsageStore         any
 	ProgressNoteEmit      func(string) error
+	RLMDepth              uint32
+	RLMMaxDepth           uint32
+	FactoryChild          bool
+	ChildScript           *string
+	SemanticSpawn         *SemanticSpawnOrigin
 }
 
 // SetCompactionSummarySink installs the live compaction-delta sink.
@@ -302,7 +312,17 @@ func (e *AgentSessionEngine) SetProgressNoteEmit(emit func(string) error) {
 func (e *AgentSessionEngine) BuildWiring() SessionBuildWiring {
 	e.wiringMu.RLock()
 	defer e.wiringMu.RUnlock()
-	return SessionBuildWiring{CompactionSummarySink: e.compactionSummarySink, RLMUsageStore: e.rlmUsageStore, ProgressNoteEmit: e.progressNoteEmit}
+	var semantic *SemanticSpawnOrigin
+	if e.semanticIdentity != nil {
+		copy := *e.semanticIdentity
+		semantic = &copy
+	}
+	var script *string
+	if e.childScript != nil {
+		v := *e.childScript
+		script = &v
+	}
+	return SessionBuildWiring{CompactionSummarySink: e.compactionSummarySink, RLMUsageStore: e.rlmUsageStore, ProgressNoteEmit: e.progressNoteEmit, RLMDepth: e.rlmDepth.Load(), RLMMaxDepth: e.rlmMaxDepth.Load(), FactoryChild: e.factoryChild.Load(), ChildScript: script, SemanticSpawn: semantic}
 }
 
 // SessionFile returns the current durable session path snapshot.

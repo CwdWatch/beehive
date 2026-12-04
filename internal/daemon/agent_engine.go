@@ -71,6 +71,12 @@ type AgentSessionEngine struct {
 	sessionFile             *string
 	link                    *SupervisorLink
 	children                *SupervisorChildSessions
+	rlmDepth                atomic.Uint32
+	rlmMaxDepth             atomic.Uint32
+	rlmMaxDepthSource       string
+	factoryChild            atomic.Bool
+	semanticIdentity        *SemanticSpawnOrigin
+	childScript             *string
 	autoCompactionEnabled   atomic.Bool
 	autoCompactionAbort     func()
 	turnBoundary            *TurnBoundary
@@ -104,6 +110,8 @@ func NewAgentSessionEngine(config AgentEngineConfig) (*AgentSessionEngine, error
 	engine.autonomousState = core.CreateAutonomousRuntimeState(nil, nil)
 	engine.autonomousDriverDefault.Store(true)
 	engine.autoCompactionEnabled.Store(true)
+	engine.rlmMaxDepth.Store(uint32(DefaultRLMMaxDepth))
+	engine.rlmMaxDepthSource = "default"
 	engine.sessionFile = config.SessionFile
 	socketPath := ""
 	if config.SupervisorLink != nil {
