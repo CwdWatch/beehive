@@ -158,7 +158,14 @@ func (p OpenAICodexResponsesProvider) StreamSimple(model Model, input Context, o
 	if options == nil {
 		return p.stream(model, input, nil, nil)
 	}
-	return p.stream(model, input, &options.Base, options.Reasoning)
+	reasoning := options.Reasoning
+	if reasoning != nil {
+		if mapped, exists := model.ThinkingLevelMap[*reasoning]; exists && mapped != nil {
+			value := ModelThinkingLevel(*mapped)
+			reasoning = &value
+		}
+	}
+	return p.stream(model, input, &options.Base, reasoning)
 }
 func (p OpenAICodexResponsesProvider) stream(model Model, input Context, base *StreamOptions, reasoning *ModelThinkingLevel) *AssistantMessageEventStream {
 	writer, reader := CreateAssistantMessageEventStream()
@@ -206,6 +213,12 @@ func runCodexSSE(model Model, input Context, options StreamOptions, reasoning *M
 	paramsOpts := map[string]any{"text_verbosity": verbosity, "tail_context": stringValue(options.TailContext)}
 	if reasoningName != "" {
 		paramsOpts["reasoning_effort"] = reasoningName
+	}
+	if raw := metadata["reasoningSummary"]; len(raw) > 0 {
+		var summary string
+		if json.Unmarshal(raw, &summary) == nil {
+			paramsOpts["reasoning_summary"] = summary
+		}
 	}
 	if options.SessionID != nil {
 		paramsOpts["prompt_cache_key"] = *options.SessionID
