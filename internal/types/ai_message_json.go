@@ -7,7 +7,14 @@ import (
 
 func (b UserContentBlock) MarshalJSON() ([]byte, error) {
 	if len(b.Raw) > 0 {
-		return b.Raw, nil
+		switch b.Type {
+		case "text":
+			return reorderJSON(b.Raw, []string{"type", "text", "textSignature"}), nil
+		case "image", "video":
+			return reorderJSON(b.Raw, []string{"type", "data", "mimeType"}), nil
+		default:
+			return b.Raw, nil
+		}
 	}
 	m := map[string]any{"type": b.Type}
 	if b.Type == "text" {
@@ -25,18 +32,49 @@ func (b *UserContentBlock) UnmarshalJSON(raw []byte) error {
 		return e
 	}
 	if m == nil {
-		return fmt.Errorf("content block must be object")
+		return nil
 	}
 	_ = json.Unmarshal(m["type"], &b.Type)
-	_ = json.Unmarshal(m["text"], &b.Text)
-	_ = json.Unmarshal(m["data"], &b.Data)
-	_ = json.Unmarshal(m["mimeType"], &b.MimeType)
+	switch b.Type {
+	case "text":
+		var text string
+		if e := json.Unmarshal(m["text"], &text); e != nil {
+			return fmt.Errorf("invalid text content block")
+		}
+		b.Text = text
+	case "image":
+		var data, mime string
+		if json.Unmarshal(m["data"], &data) != nil || json.Unmarshal(m["mimeType"], &mime) != nil {
+			return fmt.Errorf("invalid image content block")
+		}
+		b.Data = data
+		b.MimeType = mime
+	case "video":
+		var data, mime string
+		if json.Unmarshal(m["data"], &data) == nil && json.Unmarshal(m["mimeType"], &mime) == nil {
+			b.Data = data
+			b.MimeType = mime
+		} else {
+			b.Type = ""
+		}
+	default:
+		b.Type = ""
+	}
 	b.Raw = append(b.Raw[:0], raw...)
 	return nil
 }
 func (b AssistantContentBlock) MarshalJSON() ([]byte, error) {
 	if len(b.Raw) > 0 {
-		return b.Raw, nil
+		switch b.Type {
+		case "text":
+			return reorderJSON(b.Raw, []string{"type", "text", "textSignature"}), nil
+		case "thinking":
+			return reorderJSON(b.Raw, []string{"type", "thinking", "thinkingSignature", "redacted"}), nil
+		case "toolCall":
+			return reorderJSON(b.Raw, []string{"type", "id", "name", "arguments", "thoughtSignature"}), nil
+		default:
+			return b.Raw, nil
+		}
 	}
 	var raw []byte
 	var e error
@@ -62,12 +100,17 @@ func (b AssistantContentBlock) MarshalJSON() ([]byte, error) {
 	if e != nil {
 		return nil, e
 	}
-	var m map[string]json.RawMessage
+	var m OrderedObject
 	if e = json.Unmarshal(raw, &m); e != nil {
 		return nil, e
 	}
-	m["type"], _ = json.Marshal(b.Type)
-	return json.Marshal(m)
+	out := NewOrderedObject()
+	tag, _ := json.Marshal(b.Type)
+	out.Set("type", tag)
+	for _, k := range m.Keys {
+		out.Set(k, m.Values[k])
+	}
+	return json.Marshal(out)
 }
 func (b *AssistantContentBlock) UnmarshalJSON(raw []byte) error {
 	var m map[string]json.RawMessage
