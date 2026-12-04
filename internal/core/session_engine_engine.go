@@ -1,0 +1,226 @@
+package core
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"sync"
+	"sync/atomic"
+
+	"github.com/csmoke66/beehive/internal/types"
+)
+
+type SessionEngineConfig struct {
+	CWD, AgentDir                                                           string
+	Model                                                                   *Model
+	ThinkingLevel                                                           *ThinkingLevel
+	StreamFn                                                                StreamFn
+	Tools                                                                   []AgentTool
+	CustomSystemPrompt                                                      *string
+	PromptGuidelines, GenericMCPServers                                     []string
+	AllowRecursion                                                          *bool
+	SessionManager                                                          *SessionManager
+	ExtraHostHandlers                                                       *HostRequestHandlers
+	ConversationLogPath                                                     *string
+	AdditionalSkillPaths, AdditionalPromptPaths, ExtraBuiltinSkillOverrides []string
+	RlmSubagentHost                                                         RlmSubagentHost
+	RlmUsageStore                                                           RlmChildUsageStore
+	Inbox                                                                   *SessionInbox
+	ProgressNoteEmit                                                        RlmProgressNoteEmit
+	RlmDepth                                                                *uint32
+	FactoryChild, Daemonless                                                bool
+	ModelInfo                                                               *types.Model
+	Telemetry                                                               *TelemetryWiring
+	QueuedGoalContextPurge                                                  func()
+	QueuedSteeringProbe                                                     func() bool
+	ShouldStopAfterTurn                                                     ShouldStopAfterTurnFunc
+	SteeringMode, FollowUpMode                                              *QueueMode
+	PrewarmIpythonKernel                                                    *bool
+	KernelReadyGate                                                         *KernelReadyGate
+	OnBackgroundWorkSettled                                                 func()
+	BashNoticeWake                                                          *BashNoticeWake
+	MCPManager                                                              *MCPManager
+	CronStore                                                               *KernelCronWiring
+	ImageModelRouter                                                        *ImageModelRouter
+	SemanticEdges                                                           *SemanticEdgeIdentity
+	OnLateSentAgentMessage                                                  LateSentAgentMessageHandler
+}
+type SessionEngine struct {
+	Session                *AgentSession
+	Skills                 []Skill
+	SkillDiagnostics       []ResourceDiagnostic
+	PromptTemplates        []PromptTemplate
+	AgentsFiles            []ContextFile
+	SystemPrompt           string
+	GoalDriver             *GoalDriver
+	QueuedGoalContextPurge func()
+	MCPManager             *MCPManager
+	TurnBoundary           *TurnBoundaryRequests
+	Telemetry              *SessionTelemetry
+	RlmUsage               *RlmChildUsageAttributions
+	FactoryHost            *FactoryHost
+	RlmProgressNotes       *RlmProgressNotes
+	Provisioner            *IpythonKernelProvisioner
+	ToolOutputStats        *ToolOutputStats
+}
+
+func CreateSession(ctx context.Context, config *SessionEngineConfig) (*SessionEngine, error) {
+	if config == nil {
+		return nil, fmt.Errorf("session engine config is required")
+	}
+	cwd := config.CWD
+	manager := config.SessionManager
+	if manager == nil {
+		manager = NewSessionManager(cwd)
+	}
+	conversationLog := manager.SessionFile()
+	if conversationLog == "" && config.ConversationLogPath != nil {
+		conversationLog = *config.ConversationLogPath
+	}
+	settings, err := NewSettingsManager(cwd, config.AgentDir)
+	if err != nil {
+		return nil, err
+	}
+	snap, err := snapshotSettings(settings)
+	if err != nil {
+		return nil, err
+	}
+	wiring, err := wireSessionRuntime(ctx, manager, config.AgentDir, RlmWiring{SubagentHost: config.RlmSubagentHost, UsageStore: config.RlmUsageStore, ProgressNoteEmit: config.ProgressNoteEmit, Inbox: config.Inbox}, config.QueuedGoalContextPurge, config.CronStore)
+	if err != nil {
+		return nil, err
+	}
+	mcp, err := prepareMCP(ctx, config, settings)
+	if err != nil {
+		return nil, err
+	}
+	resources, err := LoadResources(ResourceLoaderOptions{CWD: cwd, AgentDir: config.AgentDir, Settings: settings, ExtraBuiltinSkillOverrides: mcp.SkillOverrides, AdditionalSkillPaths: config.AdditionalSkillPaths, AdditionalPromptPaths: config.AdditionalPromptPaths, SystemPrompt: config.CustomSystemPrompt, AppendSystemPrompt: config.PromptGuidelines})
+	if err != nil {
+		return nil, err
+	}
+	skillProblems := make([]SkillStatus, 0)
+	for _, status := range resources.SkillStatuses {
+		if status.State.IsProblem() {
+			skillProblems = append(skillProblems, status)
+		}
+	}
+	if config.Model == nil {
+		return nil, fmt.Errorf("a resolved model is required")
+	}
+	model := *config.Model
+	if config.StreamFn == nil {
+		return nil, fmt.Errorf("a provider stream_fn is required")
+	}
+	stream := config.StreamFn
+	modelInfo := ResolveModelInfo(config.ModelInfo, &model)
+	sessionID := wiring.Session.SessionID()
+	host, err := registerHostHandlers(ctx, config, wiring, mcp.Manager, snap, modelInfo, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	kernel, err := startKernel(ctx, config, &host, snap, resources, mcp, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	sessionPrompt, err := buildSessionPrompt(ctx, config, resources, kernel, mcp, modelInfo, conversationLog, host.SessionArtifactDir)
+	if err != nil {
+		return nil, err
+	}
+	systemPrompt := sessionPrompt.Effective()
+	group := GroupForArtifactDir(config.AgentDir, host.SessionArtifactDir)
+	digest := HarnessDigestContext{GlobalDir: GlobalHarnessStateDir(config.AgentDir), LocalDir: host.LocalHarnessDir, Group: group, IncludeIPython: containsString(kernel.ActiveToolNames, PYTHON_TOOL_NAME), IncludeShellExamples: containsString(kernel.ActiveToolNames, "bash"), IncludeRefine: kernel.HasRefineSkill()}
+	thinking := ThinkingOff
+	if config.ThinkingLevel != nil {
+		thinking = *config.ThinkingLevel
+	}
+	history, err := restoreHistory(ctx, config, wiring, snap, &model, thinking, skillProblems, kernel.BootNoticeRows)
+	if err != nil {
+		return nil, err
+	}
+	factoryModel := model
+	agentStreams, sessionStreams := buildStreamChain(config, snap, stream, host.Plugins)
+	toolStats := sessionStreams.ToolOutputStats
+	agent, err := buildAgent(config, snap, sessionID, AgentInitialState{SystemPrompt: systemPrompt, Model: model, ThinkingLevel: thinking, Tools: kernel.Tools, Messages: history}, agentStreams)
+	if err != nil {
+		return nil, err
+	}
+	session, telemetryAgent, err := wireSession(ctx, WireInputs{Config: config, Wiring: wiring, Resources: resources, Snap: snap, Host: host, Kernel: kernel, Agent: agent, Streams: sessionStreams, SessionPrompt: sessionPrompt, DigestContext: digest, ModelInfo: modelInfo, ModelContextWindow: model.ContextWindow})
+	if err != nil {
+		return nil, err
+	}
+	telemetry, err := installTelemetry(ctx, config, wiring, host, kernel, session, telemetryAgent)
+	if err != nil {
+		return nil, err
+	}
+	goal := wiring.Runtime.GoalDriver()
+	chargeBilledRowsTo(wiring.RlmUsage.Store(), goal, telemetry)
+	factory := NewFactoryHost(FactoryHostConfig{AgentDir: config.AgentDir, GlobalHarnessDir: GlobalHarnessStateDir(config.AgentDir), LocalHarnessDir: host.LocalHarnessDir, Group: group, SessionModel: &factoryModel, AllowedModels: snap.FactoryAllowedModels})
+	return &SessionEngine{Session: session, Skills: resources.Skills, SkillDiagnostics: resources.SkillDiagnostics, PromptTemplates: resources.Prompts, AgentsFiles: resources.AgentsFiles, SystemPrompt: systemPrompt, GoalDriver: goal, QueuedGoalContextPurge: config.QueuedGoalContextPurge, MCPManager: mcp.Manager, TurnBoundary: host.TurnBoundary, Telemetry: telemetry, RlmUsage: wiring.RlmUsage, FactoryHost: factory, RlmProgressNotes: wiring.Rlm.Notes, Provisioner: kernel.Provisioner, ToolOutputStats: toolStats}, nil
+}
+func containsString(values []string, want string) bool {
+	for _, value := range values {
+		if value == want {
+			return true
+		}
+	}
+	return false
+}
+func (e *SessionEngine) RetainedToolOutput() ToolOutputStats {
+	e.ToolOutputStats.mu.RLock()
+	defer e.ToolOutputStats.mu.RUnlock()
+	return *e.ToolOutputStats
+}
+func (e *SessionEngine) UpdateModelFacts(model *types.Model) {
+	e.TurnBoundary.RebindModelFacts(ModelInfo{ID: model.ID, Provider: model.Provider, Input: model.Input}, model.ContextWindow)
+}
+func (e *SessionEngine) KernelProvisionerWeak() *sync.Pool { return e.Provisioner.Weak() }
+func (e *SessionEngine) HasBackgroundBash() bool {
+	manager := e.Provisioner.Manager()
+	return manager != nil && manager.HasBackgroundWork()
+}
+func (e *SessionEngine) ExpandSkillSubmission(text string) string {
+	return ExpandSkillCommand(text, e.Skills).Text
+}
+func (e *SessionEngine) RecordLateSentAgentMessage(ctx context.Context, toolCallID string, message KernelSentAgentMessage) error {
+	return RecordLateSentAgentMessage(ctx, e.Session, toolCallID, message)
+}
+func (e *SessionEngine) PurgeQueuedGoalContexts() {
+	if e.QueuedGoalContextPurge != nil {
+		e.QueuedGoalContextPurge()
+	}
+}
+func (e *SessionEngine) Prompt(ctx context.Context, text string, options PromptOptions) (PromptOutcome, error) {
+	return e.Session.Prompt(ctx, text, options)
+}
+func (e *SessionEngine) DisposeKernel(ctx context.Context) error {
+	e.Session.CancelRefinement()
+	if id := e.Session.Agent.SessionID(); id != "" {
+		CloseCodexWebsocketSessions(id)
+	}
+	return e.Provisioner.Dispose(ctx, nil)
+}
+func (e *SessionEngine) FactoryActivity(ctx context.Context, action string, runID, specID *string, timeoutMS *uint64) (json.RawMessage, error) {
+	request, err := ParseFactoryActivityRequest(action, runID, specID, timeoutMS)
+	if err != nil {
+		return nil, err
+	}
+	if request.Action == "run" {
+		if request.SpecID == nil {
+			return nil, fmt.Errorf("factory activity run requires specId")
+		}
+		if err := e.FactoryHost.PreflightRun(ctx, *request.SpecID); err != nil {
+			return nil, err
+		}
+	}
+	manager := e.Provisioner.Manager()
+	if manager == nil {
+		return nil, fmt.Errorf("Kernel is not running")
+	}
+	return manager.FactoryActivity(ctx, request)
+}
+func (e *SessionEngine) BashActivity(ctx context.Context, action string, activityID *string, lines int) (json.RawMessage, error) {
+	manager := e.Provisioner.Manager()
+	if manager == nil {
+		return nil, fmt.Errorf("Kernel is not running")
+	}
+	return manager.BashActivity(ctx, action, activityID, lines)
+}
