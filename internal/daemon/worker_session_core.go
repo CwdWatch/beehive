@@ -21,7 +21,7 @@ type SessionCore struct {
 }
 
 func NewSessionCore(activeSessionID string) *SessionCore {
-	return &SessionCore{ActiveSessionID: activeSessionID}
+	return &SessionCore{ActiveSessionID: activeSessionID, SteeringMode: "all", FollowUpMode: "one-at-a-time"}
 }
 func (c *SessionCore) BackgroundWakesPaused() bool {
 	return c.IgnoredBackgroundWakes >= ignoredWakeLimit
