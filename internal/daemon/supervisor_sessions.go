@@ -3,6 +3,8 @@ package daemon
 import (
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -189,12 +191,33 @@ type SavedSessionListResult struct {
 // ScanSavedSessions scans a stable saved-session page, emitting item/progress frames as rows
 // are read. A false emit result stops the scan when the client stream has closed.
 func ScanSavedSessions(dir string, cursor *string, limit *int, scopeCWD *string, commandID string, activeSessionID *string, emit func(map[string]any) bool) (SavedSessionListResult, error) {
+	return scanSavedSessions(dir, cursor, limit, scopeCWD, commandID, activeSessionID, nil, emit)
+}
+
+// ScanSavedSessionsForAgent adds the live persistent-shell ledger to saved catalog rows.
+func ScanSavedSessionsForAgent(dir, agentDir string, cursor *string, limit *int, scopeCWD *string, commandID string, activeSessionID *string, emit func(map[string]any) bool) (SavedSessionListResult, error) {
+	return scanSavedSessions(dir, cursor, limit, scopeCWD, commandID, activeSessionID, LivePersistentShellRowsBySession(agentDir), emit)
+}
+
+func scanSavedSessions(dir string, cursor *string, limit *int, scopeCWD *string, commandID string, activeSessionID *string, persistentShells map[string][]any, emit func(map[string]any) bool) (SavedSessionListResult, error) {
+	factorySpecs := make(map[string]int)
 	var result SavedSessionListResult
+	var scanErr error
+	fileTotal := 0
 	page := listSessionsWith(dir, cursor, limit, func(index, total int, info SessionInfo) bool {
+		fileTotal = total
 		if scopeCWD != nil && info.Cwd != *scopeCWD {
 			return true
 		}
-		row := SavedSessionRow(info, nil, nil)
+		count, err := CountFactorySpecs(info)
+		if err != nil {
+			scanErr = err
+			return false
+		}
+		if count > 0 {
+			factorySpecs[info.ID] = count
+		}
+		row := SavedSessionRow(info, persistentShells, factorySpecs)
 		if emit != nil && !emit(SessionListItemFrame(commandID, row, activeSessionID)) {
 			return false
 		}
@@ -203,19 +226,21 @@ func ScanSavedSessions(dir string, cursor *string, limit *int, scopeCWD *string,
 		}
 		return true
 	})
+	if scanErr != nil {
+		return result, scanErr
+	}
 	result.Remaining = page.Remaining
 	result.NextCursor = page.NextCursor
 	for _, info := range page.Infos {
 		if scopeCWD == nil || info.Cwd == *scopeCWD {
-			result.Sessions = append(result.Sessions, SavedSessionRow(info, nil, nil))
+			result.Sessions = append(result.Sessions, SavedSessionRow(info, persistentShells, factorySpecs))
 		}
 	}
 	if result.Sessions == nil {
 		result.Sessions = []map[string]any{}
 	}
-	if emit != nil && len(page.Infos) > 0 {
-		total := len(page.Infos)
-		_ = emit(SessionListProgressFrame(commandID, total, total, activeSessionID))
+	if emit != nil && fileTotal > 0 {
+		_ = emit(SessionListProgressFrame(commandID, fileTotal, fileTotal, activeSessionID))
 	}
 	return result, nil
 }
@@ -233,6 +258,15 @@ func (s *Supervisor) HandleList(ctx context.Context, commandID, typeName string,
 		}
 	} else {
 		infos := listSessions(dir)
+		if cwd != nil {
+			filtered := infos[:0]
+			for _, info := range infos {
+				if info.Cwd == *cwd {
+					filtered = append(filtered, info)
+				}
+			}
+			infos = filtered
+		}
 		residents := s.registry.List()
 		live := s.workerSummaries(ctx, residents)
 		used := make([]bool, len(residents))
@@ -256,60 +290,64 @@ func (s *Supervisor) HandleList(ctx context.Context, commandID, typeName string,
 			}
 		}
 		ledger, ledgerErr := s.rlmSpawnLedgerFor(sessionDir)
-		if ledgerErr == nil {
-			edges, _, edgeErr := ledger.EdgesWithDeletedChildren()
-			if edgeErr == nil {
-				known := make(map[string]struct{})
-				parentIDs := make(map[string]string)
-				activeFiles := make(map[string]struct{})
-				for _, info := range infos {
-					known[CanonicalSessionFileString(info.Path)] = struct{}{}
+		if ledgerErr != nil {
+			return sessionListFailure(commandID, typeName, ledgerErr.Error())
+		}
+		edges, _, edgeErr := ledger.EdgesWithDeletedChildren()
+		if edgeErr != nil {
+			return sessionListFailure(commandID, typeName, fmt.Sprintf("Could not walk passive RLM children: %v", edgeErr))
+		}
+		{
+			known := make(map[string]struct{})
+			parentIDs := make(map[string]string)
+			activeFiles := make(map[string]struct{})
+			for _, info := range infos {
+				known[CanonicalSessionFileString(info.Path)] = struct{}{}
+			}
+			for _, resident := range residents {
+				file := resident.Descriptor.SessionFile
+				if file != "" {
+					key := CanonicalSessionFileString(file)
+					known[key] = struct{}{}
+					parentIDs[key] = resident.WorkerID
+					activeFiles[key] = struct{}{}
 				}
-				for _, resident := range residents {
-					file := resident.Descriptor.SessionFile
-					if file != "" {
-						key := CanonicalSessionFileString(file)
-						known[key] = struct{}{}
-						parentIDs[key] = resident.WorkerID
-						activeFiles[key] = struct{}{}
+			}
+			emitted := make(map[string]struct{})
+			for pass := 0; pass < len(edges); pass++ {
+				changed := false
+				for _, edge := range edges {
+					parent := CanonicalSessionFileString(edge.Parent)
+					child := CanonicalSessionFileString(edge.Child)
+					if _, ok := known[parent]; !ok {
+						continue
 					}
+					if _, ok := known[child]; ok {
+						continue
+					}
+					known[child] = struct{}{}
+					changed = true
+					if _, active := activeFiles[child]; active {
+						continue
+					}
+					info, ok := ReadSessionInfo(edge.Child)
+					if !ok || (cwd != nil && info.Cwd != *cwd) {
+						continue
+					}
+					if _, dup := emitted[child]; dup {
+						continue
+					}
+					parentID := parentIDs[parent]
+					var activeID *string
+					if parentID != "" {
+						activeID = &parentID
+					}
+					row := PassiveChildSummary(PassiveRLMChild{Edge: RLMChildLedgerEdge{ChildID: edge.ChildID, Parent: edge.Parent, Child: edge.Child, Depth: edge.Depth, Name: edge.Name}, Info: sessionInfoMap(info), ParentActiveSessionID: activeID})
+					summaries = append(summaries, row)
+					emitted[child] = struct{}{}
 				}
-				emitted := make(map[string]struct{})
-				for pass := 0; pass < len(edges); pass++ {
-					changed := false
-					for _, edge := range edges {
-						parent := CanonicalSessionFileString(edge.Parent)
-						child := CanonicalSessionFileString(edge.Child)
-						if _, ok := known[parent]; !ok {
-							continue
-						}
-						if _, ok := known[child]; ok {
-							continue
-						}
-						known[child] = struct{}{}
-						changed = true
-						if _, active := activeFiles[child]; active {
-							continue
-						}
-						info, ok := ReadSessionInfo(edge.Child)
-						if !ok || (cwd != nil && info.Cwd != *cwd) {
-							continue
-						}
-						if _, dup := emitted[child]; dup {
-							continue
-						}
-						parentID := parentIDs[parent]
-						var activeID *string
-						if parentID != "" {
-							activeID = &parentID
-						}
-						row := PassiveChildSummary(PassiveRLMChild{Edge: RLMChildLedgerEdge{ChildID: edge.ChildID, Parent: edge.Parent, Child: edge.Child, Depth: edge.Depth, Name: edge.Name}, Info: sessionInfoMap(info), ParentActiveSessionID: activeID})
-						summaries = append(summaries, row)
-						emitted[child] = struct{}{}
-					}
-					if !changed {
-						break
-					}
+				if !changed {
+					break
 				}
 			}
 		}
@@ -398,6 +436,78 @@ func (s *Supervisor) HandleCreate(ctx context.Context, command DaemonCommand, cl
 	return summary, nil
 }
 
+func (s *Supervisor) recordRlmChildAdmission(ctx context.Context, command DaemonCommand, summary json.RawMessage) error {
+	if command.Type != "create" {
+		return nil
+	}
+	var payload struct {
+		Name            *string                    `json:"name"`
+		Config          map[string]json.RawMessage `json:"config"`
+		RuntimeMetadata map[string]json.RawMessage `json:"runtimeMetadata"`
+	}
+	if err := json.Unmarshal(command.Payload, &payload); err != nil {
+		return fmt.Errorf("decode RLM child admission: %w", err)
+	}
+	var kind string
+	_ = json.Unmarshal(payload.RuntimeMetadata["kind"], &kind)
+	if kind != "subagent" {
+		return nil
+	}
+	var childID, parent string
+	if err := json.Unmarshal(payload.RuntimeMetadata["rlmChildId"], &childID); err != nil || childID == "" {
+		return fmt.Errorf("RLM child admission is missing rlmChildId")
+	}
+	if err := json.Unmarshal(payload.RuntimeMetadata["parentSessionFile"], &parent); err != nil || parent == "" {
+		return fmt.Errorf("RLM child admission is missing parentSessionFile")
+	}
+	var result map[string]json.RawMessage
+	if err := json.Unmarshal(summary, &result); err != nil {
+		return fmt.Errorf("decode created child summary: %w", err)
+	}
+	var child, name string
+	_ = json.Unmarshal(result["sessionFile"], &child)
+	_ = json.Unmarshal(result["sessionName"], &name)
+	if child == "" {
+		return fmt.Errorf("RLM child admission is missing the child session file")
+	}
+	if name == "" && payload.Name != nil {
+		name = *payload.Name
+	}
+	var depth uint32 = 1
+	if raw := payload.RuntimeMetadata["rlmDepth"]; raw != nil {
+		_ = json.Unmarshal(raw, &depth)
+	}
+	sessionDir := filepath.Dir(child)
+	if raw := payload.Config["sessionDir"]; raw != nil {
+		_ = json.Unmarshal(raw, &sessionDir)
+	}
+	ledger, err := s.rlmSpawnLedgerFor(nil)
+	if err != nil {
+		return err
+	}
+	record := map[string]any{"op": "spawn", "at": NowISO(), "childId": childID, "parent": parent, "child": child, "depth": depth, "name": name}
+	if factory := payload.RuntimeMetadata["factory"]; len(factory) > 0 {
+		var value any
+		if json.Unmarshal(factory, &value) == nil {
+			record["factory"] = value
+		}
+	}
+	if err := ledger.Append(record); err != nil {
+		return fmt.Errorf("append RLM ledger spawn: %w", err)
+	}
+	display := RlmSubagentDisplayEntry{Type: "rlm_subagent", ChildID: childID, SessionName: name, SessionDir: sessionDir, SessionFile: child, Status: "running", CreatedAt: NowMillis()}
+	_ = json.Unmarshal(payload.RuntimeMetadata["rlmParentNodeId"], &display.RLMParentNodeID)
+	_ = json.Unmarshal(payload.RuntimeMetadata["prompt"], &display.Prompt)
+	_ = json.Unmarshal(payload.RuntimeMetadata["spawnCode"], &display.SpawnCode)
+	_ = json.Unmarshal(payload.RuntimeMetadata["model"], &display.Model)
+	if written, err := WriteRLMSubagentDisplay(display); err != nil {
+		return fmt.Errorf("persist RLM subagent display: %w", err)
+	} else if !written {
+		s.logLine("skipped RLM subagent display: deleted tombstone exists")
+	}
+	return nil
+}
+
 // AssertSessionNameAvailable rejects blank or currently used root-level names.
 func (s *Supervisor) AssertSessionNameAvailable(ctx context.Context, name string) error {
 	if strings.TrimSpace(name) == "" {
@@ -420,11 +530,7 @@ func (s *Supervisor) AssertSessionNameAvailable(ctx context.Context, name string
 	return nil
 }
 
-var supervisorSessionBindings sync.Map // *Supervisor -> *sessionBindingTable
-func (s *Supervisor) sessionBindingTable() *sessionBindingTable {
-	v, _ := supervisorSessionBindings.LoadOrStore(s, newSessionBindingTable())
-	return v.(*sessionBindingTable)
-}
+func (s *Supervisor) sessionBindingTable() *sessionBindingTable { return s.sessionBindings }
 
 // RecordSessionBinding stores a durable session identity and publishes supersedes.
 func (s *Supervisor) RecordSessionBinding(active string, sessionID, sessionFile *string) {
@@ -485,17 +591,18 @@ func (s *Supervisor) HandleSavedSessionList(commandID string, command DaemonComm
 		return sessionListFailure(commandID, "list_saved_sessions", err.Error())
 	}
 	if input.ActiveSessionID != nil && s.registry.Get(*input.ActiveSessionID) == nil {
-		message := fmt.Sprintf("Unknown active session: %s", *input.ActiveSessionID)
+		message := unknownActiveSession(*input.ActiveSessionID)
 		return sessionListFailure(commandID, "list_saved_sessions", message)
 	}
 	if input.CWD == nil && input.ActiveSessionID == nil {
 		return sessionListFailure(commandID, "list_saved_sessions", `The "paths[0]" property must be of type string, got undefined`)
 	}
-	cwd := "/"
-	if input.CWD != nil {
-		cwd = *input.CWD
+	cwdValue, sessionDirValue, err := s.savedListScope(input.CWD, input.SessionDir, input.ActiveSessionID)
+	if err != nil {
+		return sessionListFailure(commandID, "list_saved_sessions", err.Error())
 	}
-	dir, err := sessionListDirectory(input.SessionDir, s.options.AgentDir)
+	cwd := cwdValue
+	dir, err := sessionListDirectory(sessionDirValue, s.options.AgentDir)
 	if err != nil {
 		return sessionListFailure(commandID, "list_saved_sessions", err.Error())
 	}
@@ -503,11 +610,49 @@ func (s *Supervisor) HandleSavedSessionList(commandID string, command DaemonComm
 	if input.Scope != nil && *input.Scope == "current" {
 		scope = &cwd
 	}
-	result, err := ScanSavedSessions(dir, input.Cursor, input.Limit, scope, commandID, input.ActiveSessionID, emit)
+	result, err := ScanSavedSessionsForAgent(dir, s.options.AgentDir, input.Cursor, input.Limit, scope, commandID, input.ActiveSessionID, emit)
 	if err != nil {
 		return sessionListFailure(commandID, "list_saved_sessions", err.Error())
 	}
 	return DaemonResponse{Type: "list_saved_sessions", ID: &commandID, Success: true, Data: result}
+}
+
+func (s *Supervisor) savedListScope(cwd, sessionDir, activeSessionID *string) (string, *string, error) {
+	if activeSessionID == nil {
+		if cwd == nil {
+			return "", nil, fmt.Errorf(`The "paths[0]" property must be of type string, got undefined`)
+		}
+		return *cwd, sessionDir, nil
+	}
+	resident := s.registry.Get(*activeSessionID)
+	if resident == nil {
+		return "", nil, fmt.Errorf("%s", unknownActiveSession(*activeSessionID))
+	}
+	// The descriptor's durable create command is authoritative for session-addressed scope.
+	content, err := os.ReadFile(resident.DescriptorPath)
+	if err != nil {
+		return "", nil, err
+	}
+	var descriptor struct {
+		CreateCommand struct {
+			Rest map[string]json.RawMessage `json:"rest"`
+		} `json:"createCommand"`
+	}
+	if err := json.Unmarshal(content, &descriptor); err != nil {
+		return "", nil, fmt.Errorf("decode worker create scope: %w", err)
+	}
+	resolvedCWD := "/"
+	if raw := descriptor.CreateCommand.Rest["cwd"]; raw != nil {
+		_ = json.Unmarshal(raw, &resolvedCWD)
+	}
+	var resolvedDir *string
+	if raw := descriptor.CreateCommand.Rest["sessionDir"]; raw != nil {
+		var value string
+		if json.Unmarshal(raw, &value) == nil {
+			resolvedDir = &value
+		}
+	}
+	return resolvedCWD, resolvedDir, nil
 }
 
 func sessionListDirectory(sessionDir *string, agentDir string) (string, error) {
