@@ -280,35 +280,28 @@ func ReapPredecessorWorkers(ctx context.Context, socketPath string, protected ma
 // ProtectedWorkerPIDs loads live worker descriptors owned by this supervisor socket.
 func ProtectedWorkerPIDs(agentDir, socketPath string) map[uint32]struct{} {
 	protected := map[uint32]struct{}{}
-	dirs, err := os.ReadDir(filepath.Join(agentDir, "daemon-workers"))
+	descriptorDir := filepath.Join(agentDir, "daemon-workers", HashKey(socketPath, 12))
+	rows, err := os.ReadDir(descriptorDir)
 	if err != nil {
 		return protected
 	}
-	socket := normalizeSocketPath(socketPath)
-	for _, dir := range dirs {
-		rows, err := os.ReadDir(filepath.Join(agentDir, "daemon-workers", dir.Name()))
+	for _, row := range rows {
+		if filepath.Ext(row.Name()) != ".json" {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(descriptorDir, row.Name()))
 		if err != nil {
 			continue
 		}
-		for _, row := range rows {
-			if filepath.Ext(row.Name()) != ".json" {
-				continue
-			}
-			data, err := os.ReadFile(filepath.Join(agentDir, "daemon-workers", dir.Name(), row.Name()))
-			if err != nil {
-				continue
-			}
-			var d struct {
-				Version    uint32 `json:"version"`
-				PID        uint32 `json:"pid"`
-				SocketPath string `json:"socketPath"`
-			}
-			if json.Unmarshal(data, &d) != nil || d.Version != 2 || d.PID == 0 {
-				continue
-			}
-			if normalizeSocketPath(d.SocketPath) == socket && processAlive(d.PID) {
-				protected[d.PID] = struct{}{}
-			}
+		var d struct {
+			Version uint32 `json:"version"`
+			PID     uint32 `json:"pid"`
+		}
+		if json.Unmarshal(data, &d) != nil || d.Version != 2 || d.PID == 0 {
+			continue
+		}
+		if processAlive(d.PID) {
+			protected[d.PID] = struct{}{}
 		}
 	}
 	return protected
