@@ -168,6 +168,7 @@ func (s *AuthStorage) persist(provider string, c *AuthCredential) {
 		return
 	}
 	s.reloadLocked()
+	delete(s.stale, provider)
 }
 func (s *AuthStorage) reloadLocked() {
 	v, e := s.backend.Read()
