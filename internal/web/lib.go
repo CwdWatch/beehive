@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 )
 
 // WebOptions configures the web server and paths shared with the daemon/browser.
@@ -26,6 +27,7 @@ type appState struct {
 	fileWrites sync.Mutex
 	mu         sync.Mutex
 	flows      map[string]*FlowShared
+	nextFlowID atomic.Uint64
 }
 
 // Router builds the HTTP application: REST API, daemon WebSocket bridge, authentication gate,
