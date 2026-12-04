@@ -67,6 +67,8 @@ type QueueLaneIndices struct {
 
 func (q QueueLaneIndices) IsEmpty() bool { return len(q.Steering) == 0 && len(q.FollowUp) == 0 }
 
+func (q QueueLaneIndices) IsZero() bool { return q.IsEmpty() }
+
 type SessionActionActive struct {
 	Kind  string  `json:"kind"`
 	Phase string  `json:"phase"`
@@ -76,9 +78,9 @@ type SessionActionSnapshot struct {
 	QueuedCount     uint32               `json:"queuedCount"`
 	Steering        []string             `json:"steering"`
 	FollowUps       []string             `json:"followUps"`
-	RlmChildStatus  QueueLaneIndices     `json:"rlmChildStatus,omitempty"`
-	InjectedPrompts QueueLaneIndices     `json:"injectedPrompts,omitempty"`
-	InboxNotice     QueueLaneIndices     `json:"inboxNotice,omitempty"`
+	RlmChildStatus  QueueLaneIndices     `json:"rlmChildStatus,omitzero"`
+	InjectedPrompts QueueLaneIndices     `json:"injectedPrompts,omitzero"`
+	InboxNotice     QueueLaneIndices     `json:"inboxNotice,omitzero"`
 	Active          *SessionActionActive `json:"active,omitempty"`
 }
 type SessionSummary struct {
