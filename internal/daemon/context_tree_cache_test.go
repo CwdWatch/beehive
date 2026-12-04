@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"testing"
 	"time"
 )
@@ -62,5 +63,139 @@ func TestContextTreeCacheNewLiveChildUsesPersistedBody(t *testing.T) {
 	got := c.ServeChildren(&sid, []map[string]any{{"id": "late", "label": "fresh", "status": "working"}})
 	if len(got) != 1 || got[0]["status"] != "working" || got[0]["totalUsage"].(map[string]any)["input"] != uint64(77) {
 		t.Fatalf("live identity should overlay persisted body: %#v", got)
+	}
+}
+
+func TestContextTreeCachePokeQueuesDifferentSession(t *testing.T) {
+	c := NewContextTreeCache()
+	first, second := "first", "second"
+	started := make(chan struct{})
+	release := make(chan struct{})
+	secondWalk := make(chan struct{})
+	walk := func(_ context.Context, id, file string) (*CachedContextTreeWalk, error) {
+		if id == first {
+			close(started)
+			<-release
+		} else if id == second {
+			close(secondWalk)
+		}
+		return &CachedContextTreeWalk{SessionID: id, LiveNodes: map[string]map[string]any{}, ExcludedSnapshots: map[string]struct{}{}}, nil
+	}
+	c.PokeRefresh(context.Background(), &first, "", walk)
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("first walk did not start")
+	}
+	c.PokeRefresh(context.Background(), &second, "", walk)
+	close(release)
+	select {
+	case <-secondWalk:
+	case <-time.After(time.Second):
+		t.Fatal("pending session was not walked")
+	}
+	deadline := time.After(time.Second)
+	ticker := time.NewTicker(time.Millisecond)
+	defer ticker.Stop()
+	for {
+		c.stateMu.Lock()
+		stored := c.state != nil && c.state.SessionID == second
+		c.stateMu.Unlock()
+		if stored {
+			break
+		}
+		select {
+		case <-deadline:
+			t.Fatal("pending session result was not stored")
+		case <-ticker.C:
+		}
+	}
+}
+
+func TestContextTreeCacheInFlightWalkHonorsInvalidation(t *testing.T) {
+	c := NewContextTreeCache()
+	sid := "session"
+	started := make(chan struct{})
+	release := make(chan struct{})
+	walk := func(_ context.Context, id, file string) (*CachedContextTreeWalk, error) {
+		close(started)
+		<-release
+		return &CachedContextTreeWalk{SessionID: id, LiveNodes: map[string]map[string]any{"gone": {"id": "gone"}}, Persisted: []map[string]any{{"id": "gone"}}, ExcludedSnapshots: map[string]struct{}{}}, nil
+	}
+	c.PokeRefresh(context.Background(), &sid, "", walk)
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("walk did not start")
+	}
+	c.InvalidateChild("gone")
+	close(release)
+	deadline := time.After(time.Second)
+	ticker := time.NewTicker(time.Millisecond)
+	defer ticker.Stop()
+	for {
+		c.stateMu.Lock()
+		stored := c.state != nil
+		c.stateMu.Unlock()
+		if stored {
+			break
+		}
+		select {
+		case <-deadline:
+			t.Fatal("walk result was not stored")
+		case <-ticker.C:
+		}
+	}
+	if got := c.ServeChildren(&sid, nil); len(got) != 0 {
+		t.Fatalf("in-flight stale walk restored invalidated child: %#v", got)
+	}
+}
+
+func TestContextTreeWalkMergesRosterLedgerAndUsageSources(t *testing.T) {
+	roster := []map[string]any{{"id": "live", "label": "fresh", "status": "working", "sessionDir": "live-dir"}, {"id": "deleted", "label": "stale", "status": "done", "sessionDir": "gone-dir"}}
+	gotSkip := map[string]struct{}{}
+	sources := contextTreeWalkSources{
+		loadLive: func(row map[string]any) (string, map[string]any) {
+			if row["id"] == "deleted" {
+				return "gone-file", map[string]any{"id": "deleted", "totalUsage": map[string]any{"input": uint64(9)}}
+			}
+			return "live-file", map[string]any{"id": "live", "label": "old", "status": "idle", "totalUsage": map[string]any{"input": uint64(42)}}
+		},
+		isTombstonedFile: func(path string) bool { return path == "gone-file" },
+		tombstonedIDs: func(parent string) map[string]struct{} {
+			if parent != "parent-file" {
+				t.Fatalf("ledger queried for %q", parent)
+			}
+			return map[string]struct{}{"deleted": {}}
+		},
+		loadPersisted: func(id string, skip map[string]struct{}) []any {
+			if id != "parent" {
+				t.Fatalf("wrong tree session %q", id)
+			}
+			gotSkip = skip
+			return []any{map[string]any{"id": "disk"}}
+		},
+		deletedNodes: func(file string) []any {
+			if file != "parent-file" {
+				t.Fatalf("wrong deleted parent %q", file)
+			}
+			return []any{map[string]any{"id": "deleted:gone-file", "deleted": true}}
+		},
+	}
+	walk := assembleContextTreeWalk("parent", roster, "parent-file", sources)
+	if len(walk.LiveNodes) != 1 || walk.LiveNodes["live"]["label"] != "fresh" || walk.LiveNodes["live"]["totalUsage"].(map[string]any)["input"] != uint64(42) {
+		t.Fatalf("live usage/identity merge: %#v", walk.LiveNodes)
+	}
+	if _, ok := walk.ExcludedSnapshots[contextTreeSnapshotKey(roster[1])]; !ok {
+		t.Fatal("tombstoned stale roster snapshot not excluded")
+	}
+	if _, ok := gotSkip["live"]; !ok {
+		t.Fatalf("live ids not excluded from persisted walk: %#v", gotSkip)
+	}
+	if _, ok := gotSkip["deleted"]; !ok {
+		t.Fatalf("ledger tombstone missing from skip set: %#v", gotSkip)
+	}
+	if len(walk.Persisted) != 2 || walk.Persisted[1]["deleted"] != true {
+		t.Fatalf("persisted and deleted ledger rows: %#v", walk.Persisted)
 	}
 }

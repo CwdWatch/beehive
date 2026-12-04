@@ -221,27 +221,52 @@ func contextTreeSnapshotKey(n map[string]any) string {
 
 // walkContextTreeChildren performs the blocking, file-backed portion of a
 // context refresh. Live roster rows provide identity; artifacts provide usage.
+type contextTreeWalkSources struct {
+	loadLive         func(map[string]any) (string, map[string]any)
+	isTombstonedFile func(string) bool
+	tombstonedIDs    func(string) map[string]struct{}
+	loadPersisted    func(string, map[string]struct{}) []any
+	deletedNodes     func(string) []any
+}
+
 func walkContextTreeChildren(agentDir, sessionID string, snapshots []map[string]any, sessionFile string, registry *ModelRegistry) (*CachedContextTreeWalk, error) {
 	artifactsRoot := SessionArtifactsDir(agentDir)
 	sessionsDir := filepath.Join(agentDir, "sessions")
 	ledger := NewContextLedger(NewRLMChildLedger(agentDir, sessionsDir))
+	sources := contextTreeWalkSources{
+		loadLive: func(child map[string]any) (string, map[string]any) {
+			dir, _ := child["sessionDir"].(string)
+			return loadContextTreeChildWithPath(artifactsRoot, dir, registry, ledger)
+		},
+		isTombstonedFile: ledger.IsTombstonedFile,
+		tombstonedIDs:    ledger.TombstonedIDs,
+		loadPersisted: func(id string, skip map[string]struct{}) []any {
+			return LoadContextTreeChildren(artifactsRoot, id, registry, skip, ledger)
+		},
+		deletedNodes: ledger.DeletedNodes,
+	}
+	return assembleContextTreeWalk(sessionID, snapshots, sessionFile, sources), nil
+}
+
+// assembleContextTreeWalk owns the roster/artifact merge rules; sources isolate
+// filesystem and registry dependencies so the invariants can be tested directly.
+func assembleContextTreeWalk(sessionID string, snapshots []map[string]any, sessionFile string, sources contextTreeWalkSources) *CachedContextTreeWalk {
 	skipIDs := map[string]struct{}{}
 	for _, child := range snapshots {
 		if id, ok := child["id"].(string); ok {
 			skipIDs[id] = struct{}{}
 		}
 	}
-	if sessionFile != "" {
-		for id := range ledger.TombstonedIDs(sessionFile) {
+	if sessionFile != "" && sources.tombstonedIDs != nil {
+		for id := range sources.tombstonedIDs(sessionFile) {
 			skipIDs[id] = struct{}{}
 		}
 	}
 	liveNodes := make(map[string]map[string]any, len(snapshots))
 	excluded := map[string]struct{}{}
 	for _, child := range snapshots {
-		dir, _ := child["sessionDir"].(string)
-		path, loaded := loadContextTreeChildWithPath(artifactsRoot, dir, registry, ledger)
-		if path != "" && ledger.IsTombstonedFile(path) {
+		path, loaded := sources.loadLive(child)
+		if path != "" && sources.isTombstonedFile != nil && sources.isTombstonedFile(path) {
 			excluded[contextTreeSnapshotKey(child)] = struct{}{}
 			continue
 		}
@@ -257,9 +282,9 @@ func walkContextTreeChildren(agentDir, sessionID string, snapshots []map[string]
 		id, _ := node["id"].(string)
 		liveNodes[id] = node
 	}
-	persisted := LoadContextTreeChildren(artifactsRoot, sessionID, registry, skipIDs, ledger)
-	if sessionFile != "" {
-		persisted = append(persisted, ledger.DeletedNodes(sessionFile)...)
+	persisted := sources.loadPersisted(sessionID, skipIDs)
+	if sessionFile != "" && sources.deletedNodes != nil {
+		persisted = append(persisted, sources.deletedNodes(sessionFile)...)
 	}
 	rows := make([]map[string]any, 0, len(persisted))
 	for _, raw := range persisted {
@@ -267,5 +292,5 @@ func walkContextTreeChildren(agentDir, sessionID string, snapshots []map[string]
 			rows = append(rows, node)
 		}
 	}
-	return &CachedContextTreeWalk{ComputedAt: time.Now(), SessionID: sessionID, LiveNodes: liveNodes, Persisted: rows, ExcludedSnapshots: excluded}, nil
+	return &CachedContextTreeWalk{ComputedAt: time.Now(), SessionID: sessionID, LiveNodes: liveNodes, Persisted: rows, ExcludedSnapshots: excluded}
 }
