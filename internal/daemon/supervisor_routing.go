@@ -143,7 +143,7 @@ func (s *Supervisor) routeCommandOn(ctx context.Context, resident *ResidentWorke
 func (s *Supervisor) RouteCommandReady(ctx context.Context, resident *ResidentWorker, commandType string, payload json.RawMessage, timeout time.Duration, admission RouteAdmission) (WorkerReply, error) {
 	deadline := time.Now().Add(timeout)
 	for {
-		if err := resident.RouteState.WaitReady(ctx, deadline); err != nil {
+		if err := s.awaitRouteReady(ctx, resident, deadline); err != nil {
 			return WorkerReply{}, err
 		}
 		remaining := time.Until(deadline)
@@ -155,6 +155,29 @@ func (s *Supervisor) RouteCommandReady(ctx context.Context, resident *ResidentWo
 			continue
 		}
 		return reply, err
+	}
+}
+
+// awaitRouteReady blocks for the live-and-created route state and fails immediately when the
+// worker is retired or stopping; deadline expiration is a distinct route timeout.
+func (s *Supervisor) awaitRouteReady(ctx context.Context, resident *ResidentWorker, deadline time.Time) error {
+	for {
+		state := resident.RouteState.Current()
+		if state.Connected && state.SessionReady {
+			return nil
+		}
+		if state.Retired() || s.isStopping(resident) {
+			return WorkerRouteNotConnected
+		}
+		if !time.Now().Before(deadline) {
+			return WorkerRouteTimedOut
+		}
+		if err := resident.RouteState.WaitChange(ctx, deadline); err != nil {
+			if errors.Is(err, context.DeadlineExceeded) {
+				return WorkerRouteTimedOut
+			}
+			return WorkerRouteNotConnected
+		}
 	}
 }
 

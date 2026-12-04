@@ -66,25 +66,16 @@ func (s *Supervisor) telemetryRecordingOn() bool {
 // noteDaemonEvent aggregates frequent supervision events; opted-out events are discarded so
 // they cannot leak into a later enabled window.
 func (s *Supervisor) noteDaemonEvent(kind, exitReason string) {
-	if !s.telemetryRecordingOn() {
-		return
-	}
-	client := s.telemetryClient()
-	if client == nil {
-		return
-	}
-	counts := s.daemonEventCounts
-	countsMu := &s.daemonEventCountsMu
-	countsMu.Lock()
-	defer countsMu.Unlock()
-	counts.Count(kind, exitReason)
-	if time.Since(counts.windowStarted) >= daemonEventSummaryWindow {
-		sendDaemonEventSummary(client, *counts)
-		*counts = NewDaemonEventCounts()
-	}
+	s.countDaemonEvent(func(counts *DaemonEventCounts) { counts.Count(kind, exitReason) })
 }
 
 func (s *Supervisor) noteSavedSessionsListed(rows uint64) {
+	s.countDaemonEvent(func(counts *DaemonEventCounts) { counts.NoteSavedSessionsListed(rows) })
+}
+
+// countDaemonEvent applies one event to the current summary window and sends the completed
+// hourly summary. Opted-out intervals are discarded rather than carried into later windows.
+func (s *Supervisor) countDaemonEvent(update func(*DaemonEventCounts)) {
 	if !s.telemetryRecordingOn() {
 		return
 	}
@@ -92,13 +83,12 @@ func (s *Supervisor) noteSavedSessionsListed(rows uint64) {
 	if client == nil {
 		return
 	}
-	counts := s.daemonEventCounts
 	s.daemonEventCountsMu.Lock()
 	defer s.daemonEventCountsMu.Unlock()
-	counts.NoteSavedSessionsListed(rows)
-	if time.Since(counts.windowStarted) >= daemonEventSummaryWindow {
-		sendDaemonEventSummary(client, *counts)
-		*counts = NewDaemonEventCounts()
+	update(s.daemonEventCounts)
+	if time.Since(s.daemonEventCounts.windowStarted) >= daemonEventSummaryWindow {
+		sendDaemonEventSummary(client, *s.daemonEventCounts)
+		*s.daemonEventCounts = NewDaemonEventCounts()
 	}
 }
 
