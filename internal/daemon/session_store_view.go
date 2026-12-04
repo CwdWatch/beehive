@@ -372,18 +372,14 @@ func isoTimestampMS(timestamp string) uint64 {
 // TranscriptPage returns a bounded display slice with compactions represented in place.
 func (s *SessionFile) TranscriptPage(page TranscriptPage) *TranscriptPageRows {
 	branch := s.Branch()
-	type row struct {
-		id      string
-		message json.RawMessage
-	}
-	rows := []row{}
+	rows := []transcriptDisplayRow{}
 	for _, e := range branch {
 		if e.Type == "compaction" {
-			rows = append(rows, row{e.ID, compactionSummary(e, 0)})
+			rows = append(rows, transcriptDisplayRow{e.ID, compactionSummary(e, 0)})
 			continue
 		}
 		if m, ok := wireMessage(e); ok {
-			rows = append(rows, row{e.ID, m})
+			rows = append(rows, transcriptDisplayRow{e.ID, m})
 		}
 	}
 	limit := page.Limit
@@ -429,6 +425,12 @@ func (s *SessionFile) TranscriptPage(page TranscriptPage) *TranscriptPageRows {
 	if start > end {
 		start = end
 	}
+	if start > 0 && start < len(rows) {
+		start = settleTranscriptCut(rows, start)
+	}
+	if end > 0 && end < len(rows) {
+		end = settleTranscriptCut(rows, end)
+	}
 	selected := rows[start:end]
 	out := &TranscriptPageRows{Messages: make([]json.RawMessage, 0, len(selected)), More: start > 0 || end < len(rows)}
 	if len(selected) > 0 {
@@ -440,4 +442,51 @@ func (s *SessionFile) TranscriptPage(page TranscriptPage) *TranscriptPageRows {
 		out.Messages = append(out.Messages, r.message)
 	}
 	return out
+}
+
+type transcriptDisplayRow struct {
+	id      string
+	message json.RawMessage
+}
+
+func settleTranscriptCut(rows []transcriptDisplayRow, cut int) int {
+	for cut > 0 && cut < len(rows) {
+		role := messageRoleValue(rows[cut].message)
+		if role != "toolResult" && role != "custom" {
+			break
+		}
+		cut--
+	}
+	type pair struct{ call, result int }
+	pending := map[string][]int{}
+	pairs := []pair{}
+	for i, row := range rows {
+		var m map[string]json.RawMessage
+		_ = json.Unmarshal(row.message, &m)
+		switch rawStringValue(m["role"]) {
+		case "assistant":
+			var blocks []map[string]json.RawMessage
+			_ = json.Unmarshal(m["content"], &blocks)
+			for _, b := range blocks {
+				if rawStringValue(b["type"]) == "toolCall" {
+					id := rawStringValue(b["id"])
+					pending[id] = append(pending[id], i)
+				}
+			}
+		case "toolResult":
+			id := rawStringValue(m["toolCallId"])
+			stack := pending[id]
+			if len(stack) > 0 {
+				pairs = append(pairs, pair{stack[len(stack)-1], i})
+				pending[id] = stack[:len(stack)-1]
+			}
+		}
+	}
+	for i := len(pairs) - 1; i >= 0; i-- {
+		p := pairs[i]
+		if p.call < cut && p.result >= cut {
+			cut = p.call
+		}
+	}
+	return cut
 }
