@@ -1,9 +1,11 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	core "github.com/csmoke66/beehive/internal/core"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -76,6 +78,74 @@ const (
 	GiveUp
 )
 
+type workerRequestQueue struct {
+	mu     sync.Mutex
+	items  chan WorkerRequest
+	done   chan struct{}
+	space  chan struct{}
+	closed bool
+}
+
+func newWorkerRequestQueue(capacity int) *workerRequestQueue {
+	if capacity < 1 {
+		capacity = 1
+	}
+	return &workerRequestQueue{items: make(chan WorkerRequest, capacity), done: make(chan struct{}), space: make(chan struct{}, 1)}
+}
+func (q *workerRequestQueue) close() {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if !q.closed {
+		q.closed = true
+		close(q.done)
+	}
+}
+func (q *workerRequestQueue) send(ctx context.Context, request WorkerRequest) error {
+	for {
+		q.mu.Lock()
+		if q.closed {
+			q.mu.Unlock()
+			return errors.New("worker connection ended")
+		}
+		select {
+		case q.items <- request:
+			q.mu.Unlock()
+			return nil
+		default:
+			q.mu.Unlock()
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-q.done:
+			return errors.New("worker connection ended")
+		case <-q.space:
+		}
+	}
+}
+func (q *workerRequestQueue) receive(ctx context.Context) (WorkerRequest, error) {
+	for {
+		select {
+		case <-ctx.Done():
+			return WorkerRequest{}, ctx.Err()
+		case <-q.done:
+			return WorkerRequest{}, errors.New("worker connection ended")
+		case req := <-q.items:
+			q.mu.Lock()
+			closed := q.closed
+			q.mu.Unlock()
+			select {
+			case q.space <- struct{}{}:
+			default:
+			}
+			if closed {
+				return WorkerRequest{}, errors.New("worker connection ended")
+			}
+			return req, nil
+		}
+	}
+}
+
 type WorkerRequest struct {
 	RequestID, CommandType string
 	Payload                json.RawMessage
@@ -86,7 +156,7 @@ type WorkerRelay struct {
 	Payload         []byte
 }
 type WorkerReply struct {
-	Typed   json.RawMessage
+	Typed   *DaemonResponse
 	Relayed *WorkerRelay
 }
 type WorkerHeartbeatSnapshot struct {
@@ -94,7 +164,7 @@ type WorkerHeartbeatSnapshot struct {
 	Generation uint64
 }
 type WorkerCronSnapshot struct {
-	Jobs       []json.RawMessage
+	Jobs       []core.AgentCronJob
 	Generation uint64
 }
 type ResidentWorker struct {
@@ -111,7 +181,7 @@ type ResidentWorker struct {
 	heartbeatSnapshotGeneration                 uint64
 	launchEnv                                   map[string]string
 	routeWatchers                               map[chan WorkerRouteState]struct{}
-	commandChannel                              chan WorkerRequest
+	commandChannel                              *workerRequestQueue
 	pending                                     map[string]chan WorkerReply
 	inflight                                    chan struct{}
 	consecutiveFailures                         uint32
@@ -121,6 +191,7 @@ type ResidentWorker struct {
 	rosterFamilySeedOwnedByCreate               bool
 	spawnedAtMillis                             uint64
 	ownerCleanup                                func()
+	compaction                                  CompactionSupervision
 }
 type SessionRegistry struct {
 	mu            sync.RWMutex
@@ -276,6 +347,7 @@ func (r *SessionRegistry) Resolve(selector string) (*ResidentWorker, error) {
 func NewResidentWorker(id string, descriptor WorkerDescriptor, descriptorPath string) *ResidentWorker {
 	return &ResidentWorker{WorkerID: id, Descriptor: descriptor, DescriptorPath: descriptorPath, route: WorkerRouteState{End: WorkerLive}, routeWatchers: make(map[chan WorkerRouteState]struct{}), pending: make(map[string]chan WorkerReply), inflight: make(chan struct{}, WorkerInflightCapacity)}
 }
+func (w *ResidentWorker) Compaction() *CompactionSupervision { return &w.compaction }
 func (w *ResidentWorker) RouteState() WorkerRouteState {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -396,24 +468,27 @@ func (w *ResidentWorker) StoreHeartbeatSnapshot(rows []json.RawMessage, generati
 		w.heartbeatSnapshot = &WorkerHeartbeatSnapshot{Rows: cp, Generation: generation}
 	}
 }
-func (w *ResidentWorker) StoreCronSnapshot(jobs []json.RawMessage, generation uint64) {
+func (w *ResidentWorker) StoreCronSnapshot(jobs []core.AgentCronJob, generation uint64) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.cronSnapshot == nil || generation >= w.cronSnapshot.Generation {
-		cp := append([]json.RawMessage(nil), jobs...)
+		cp := append([]core.AgentCronJob(nil), jobs...)
 		w.cronSnapshot = &WorkerCronSnapshot{Jobs: cp, Generation: generation}
 	}
 }
 
-func (r WorkerReply) TypedResponse() (json.RawMessage, error) {
-	if r.Relayed == nil {
-		return append(json.RawMessage(nil), r.Typed...), nil
+func (r WorkerReply) TypedResponse() (DaemonResponse, error) {
+	if r.Relayed != nil {
+		var response DaemonResponse
+		if err := json.Unmarshal(r.Relayed.Payload, &response); err != nil {
+			return DaemonResponse{}, fmt.Errorf("invalid worker response: %w", err)
+		}
+		return response, nil
 	}
-	var value map[string]json.RawMessage
-	if err := json.Unmarshal(r.Relayed.Payload, &value); err != nil {
-		return nil, err
+	if r.Typed == nil {
+		return DaemonResponse{}, errors.New("worker reply has no typed response")
 	}
-	return append(json.RawMessage(nil), r.Relayed.Payload...), nil
+	return *r.Typed, nil
 }
 func (r WorkerReply) RelayedPayload() []byte {
 	if r.Relayed == nil {
@@ -452,7 +527,7 @@ func (w *ResidentWorker) CronSnapshot() *WorkerCronSnapshot {
 		return nil
 	}
 	s := *w.cronSnapshot
-	s.Jobs = append([]json.RawMessage(nil), s.Jobs...)
+	s.Jobs = append([]core.AgentCronJob(nil), s.Jobs...)
 	return &s
 }
 func (w *ResidentWorker) BumpHeartbeatGeneration() uint64 {
@@ -485,11 +560,61 @@ func (w *ResidentWorker) InstallCommandChannel(epoch uint64, capacity int) bool 
 	if epoch != w.connectionEpoch || w.endedEpoch == epoch {
 		return false
 	}
-	if capacity < 1 {
-		capacity = 1
+	if w.commandChannel != nil {
+		w.commandChannel.close()
 	}
-	w.commandChannel = make(chan WorkerRequest, capacity)
+	w.commandChannel = newWorkerRequestQueue(capacity)
+	old := w.route
 	w.route.Connected = true
+	if old != w.route {
+		w.publishRouteLocked()
+	}
+	return true
+}
+func (w *ResidentWorker) SendCommand(ctx context.Context, epoch uint64, request WorkerRequest) error {
+	w.mu.Lock()
+	if epoch != w.connectionEpoch {
+		w.mu.Unlock()
+		return errors.New("worker connection superseded")
+	}
+	queue := w.commandChannel
+	w.mu.Unlock()
+	if queue == nil {
+		return errors.New("worker command channel is disconnected")
+	}
+	return queue.send(ctx, request)
+}
+func (w *ResidentWorker) ReceiveCommand(ctx context.Context, epoch uint64) (WorkerRequest, error) {
+	w.mu.Lock()
+	if epoch != w.connectionEpoch {
+		w.mu.Unlock()
+		return WorkerRequest{}, errors.New("worker connection superseded")
+	}
+	queue := w.commandChannel
+	w.mu.Unlock()
+	if queue == nil {
+		return WorkerRequest{}, errors.New("worker command channel is disconnected")
+	}
+	return queue.receive(ctx)
+}
+func (w *ResidentWorker) NoteConnectionLost(epoch uint64) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if epoch != w.connectionEpoch {
+		return
+	}
+	w.endedEpoch = epoch
+	if w.commandChannel != nil {
+		w.commandChannel.close()
+		w.commandChannel = nil
+	}
+	old := w.route
+	w.route.Connected = false
+	if old != w.route {
+		w.publishRouteLocked()
+	}
+}
+func (w *ResidentWorker) publishRouteLocked() {
 	for ch := range w.routeWatchers {
 		select {
 		case ch <- w.route:
@@ -499,36 +624,6 @@ func (w *ResidentWorker) InstallCommandChannel(epoch uint64, capacity int) bool 
 			default:
 			}
 			ch <- w.route
-		}
-	}
-	return true
-}
-func (w *ResidentWorker) CommandChannel() <-chan WorkerRequest {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return w.commandChannel
-}
-func (w *ResidentWorker) NoteConnectionLost(epoch uint64) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if epoch != w.connectionEpoch {
-		return
-	}
-	w.endedEpoch = epoch
-	w.commandChannel = nil
-	old := w.route
-	w.route.Connected = false
-	if old != w.route {
-		for ch := range w.routeWatchers {
-			select {
-			case ch <- w.route:
-			default:
-				select {
-				case <-ch:
-				default:
-				}
-				ch <- w.route
-			}
 		}
 	}
 }
