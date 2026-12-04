@@ -1,6 +1,9 @@
 package daemon
 
 import (
+	"context"
+	"net"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -32,5 +35,20 @@ func TestSupervisorCheckCadenceOverrideControlsBothDelays(t *testing.T) {
 	first, interval = SupervisorCheckCadence(&invalid)
 	if first != FirstSupervisorCheck || interval != SupervisorCheckInterval {
 		t.Fatalf("default cadence: %v, %v", first, interval)
+	}
+}
+
+func TestSupervisorReachableRequiresSocketAcceptingConnections(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "supervisor.sock")
+	if SupervisorReachable(context.Background(), path, time.Second) {
+		t.Fatal("missing socket was reachable")
+	}
+	listener, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	if !SupervisorReachable(context.Background(), path, time.Second) {
+		t.Fatal("bound socket was not reachable")
 	}
 }

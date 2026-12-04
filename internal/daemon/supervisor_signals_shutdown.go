@@ -25,6 +25,7 @@ type ShutdownController interface {
 	LogShutdown(string)
 	BroadcastShutdown(json.RawMessage)
 	PublishAcceptExit()
+	ClearShutdownRegistry()
 	NotifyShutdownDone()
 }
 
@@ -55,6 +56,7 @@ func (g *ShutdownGates) BeginShutdown(ctx context.Context, controller ShutdownCo
 		_ = resident.RouteShutdown(ctx)
 		resident.RetireAfterStop(ctx, true)
 	}
+	controller.ClearShutdownRegistry()
 	g.acceptExit.Store(true)
 	controller.PublishAcceptExit()
 	controller.NotifyShutdownDone()

@@ -77,6 +77,11 @@ func ApplyIdentityPending(state RootIdentityState) {
 	}
 }
 
+// StartIdentityReconciliationRetry launches the bounded-cadence repair loop in background.
+func StartIdentityReconciliationRetry(ctx context.Context, shuttingDown, quarantined func() bool, registered func() bool, pull func() bool) {
+	go RetryIdentityReconciliationUntil(ctx, shuttingDown, quarantined, registered, pull)
+}
+
 // RetryIdentityReconciliation retries a quarantined resident with capped backoff.
 // The pull callback returns true only when the accepted root roster row lands.
 func RetryIdentityReconciliation(ctx context.Context, quarantined func() bool, registered func() bool, pull func() bool) {

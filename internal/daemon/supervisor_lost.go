@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"math"
+	"net"
 	"os"
 	"strconv"
 	"strings"
@@ -67,6 +68,17 @@ func SupervisorCheckCadence(raw *string) (first, interval time.Duration) {
 	return FirstSupervisorCheck, SupervisorCheckInterval
 }
 
+// SupervisorReachable probes a Unix supervisor socket with the bounded source timeout.
+func SupervisorReachable(ctx context.Context, socket string, timeout time.Duration) bool {
+	dialer := net.Dialer{Timeout: timeout}
+	conn, err := dialer.DialContext(ctx, "unix", socket)
+	if err != nil {
+		return false
+	}
+	_ = conn.Close()
+	return true
+}
+
 // SupervisorOrphanWorker exposes the worker state inspected by the orphan monitor.
 type SupervisorOrphanWorker interface {
 	SupervisorSocketPath() string
@@ -80,6 +92,11 @@ type SupervisorOrphanWorker interface {
 	CloseListenerThenCleanupSocket(context.Context) error
 	ExitProcess(int)
 	LogOrphanExit(string)
+}
+
+// StartSupervisorMonitor arms the worker's orphan monitor for its process lifetime.
+func StartSupervisorMonitor(worker SupervisorOrphanWorker) {
+	go MonitorSupervisorFromEnv(context.Background(), worker, SupervisorReachable)
 }
 
 // MonitorSupervisorFromEnv applies both documented environment overrides before arming.

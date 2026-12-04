@@ -35,8 +35,9 @@ func (c *shutdownControllerTest) LogShutdown(string)                    {}
 func (c *shutdownControllerTest) BroadcastShutdown(json.RawMessage) {
 	c.calls = append(c.calls, "broadcast")
 }
-func (c *shutdownControllerTest) PublishAcceptExit()  { c.calls = append(c.calls, "accept-exit") }
-func (c *shutdownControllerTest) NotifyShutdownDone() { c.calls = append(c.calls, "notify") }
+func (c *shutdownControllerTest) ClearShutdownRegistry() { c.calls = append(c.calls, "clear") }
+func (c *shutdownControllerTest) PublishAcceptExit()     { c.calls = append(c.calls, "accept-exit") }
+func (c *shutdownControllerTest) NotifyShutdownDone()    { c.calls = append(c.calls, "notify") }
 func TestShutdownTombstonePrecedesRouteAndFailureLeavesWorkerUntouched(t *testing.T) {
 	calls := []string{}
 	controller := &shutdownControllerTest{rows: []ShutdownResident{shutdownResidentTest{calls: &calls}, shutdownResidentTest{tombstone: errors.New("disk"), calls: &calls}}}
@@ -51,7 +52,7 @@ func TestShutdownTombstonePrecedesRouteAndFailureLeavesWorkerUntouched(t *testin
 			t.Fatalf("calls %v", calls)
 		}
 	}
-	if len(controller.calls) != 2 || controller.calls[0] != "accept-exit" || controller.calls[1] != "notify" {
+	if len(controller.calls) != 3 || controller.calls[0] != "clear" || controller.calls[1] != "accept-exit" || controller.calls[2] != "notify" {
 		t.Fatalf("completion sequence: %v", controller.calls)
 	}
 }
