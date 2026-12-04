@@ -2,6 +2,14 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
 	"time"
 )
 
@@ -82,4 +90,226 @@ func waitGone(ctx context.Context, target ReapTarget, identityCurrent func(ReapT
 // StopProcess uses the CLI stop's longer force-verification budget.
 func StopProcess(ctx context.Context, target ReapTarget, identityCurrent func(ReapTarget) bool, probe func(uint32) bool, signal func(uint32, bool) bool) ReapOutcome {
 	return ReapProcess(ctx, target, identityCurrent, probe, signal, reapTermGrace, reapStopForceTimeout)
+}
+
+// IsProductBinary recognizes supported Beehive executable names from /proc/<pid>/exe.
+func IsProductBinary(exe string) bool {
+	base := filepath.Base(exe)
+	return base == "beehive" || base == "bh-daemon"
+}
+
+// IsWorkerArgv checks the worker subcommand shape used by daemon workers.
+func IsWorkerArgv(argv []string) bool {
+	return len(argv) > 1 && IsProductBinary(argv[0]) && argv[1] == "worker"
+}
+
+func procArgv(pid uint32) ([]string, bool) {
+	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pid))
+	if err != nil {
+		return nil, false
+	}
+	parts := strings.Split(strings.TrimRight(string(data), "\x00"), "\x00")
+	return parts, len(parts) > 0
+}
+func procEnvironment(pid uint32) (map[string]string, bool) {
+	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/environ", pid))
+	if err != nil {
+		return nil, false
+	}
+	out := map[string]string{}
+	for _, part := range strings.Split(string(data), "\x00") {
+		k, v, ok := strings.Cut(part, "=")
+		if ok {
+			out[k] = v
+		}
+	}
+	return out, true
+}
+func processStartID(pid uint32) (string, bool) {
+	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+	if err != nil {
+		return "", false
+	}
+	close := strings.LastIndexByte(string(data), ')')
+	if close < 0 {
+		return "", false
+	}
+	fields := strings.Fields(string(data)[close+1:])
+	if len(fields) <= 19 {
+		return "", false
+	}
+	return fields[19], true
+}
+func processAlive(pid uint32) bool {
+	if pid == 0 {
+		return false
+	}
+	err := syscall.Kill(int(pid), 0)
+	return err == nil || err == syscall.EPERM
+}
+func sameProcess(target ReapTarget) bool {
+	id, ok := processStartID(target.PID)
+	return ok && id == target.StartID
+}
+func absProcessPath(pid uint32, value string) string {
+	if filepath.IsAbs(value) {
+		if abs, err := filepath.Abs(value); err == nil {
+			return filepath.Clean(abs)
+		}
+		return filepath.Clean(value)
+	}
+	cwd, err := os.Readlink(fmt.Sprintf("/proc/%d/cwd", pid))
+	if err != nil {
+		return ""
+	}
+	return filepath.Clean(filepath.Join(cwd, value))
+}
+func normalizeSocketPath(path string) string {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return filepath.Clean(path)
+	}
+	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
+		return filepath.Clean(resolved)
+	}
+	return filepath.Clean(abs)
+}
+
+// DiscoverSameSocketWorkers scans Linux process records and admits only product worker roles bound to the requested socket.
+func DiscoverSameSocketWorkers(socketPath string, protected map[uint32]struct{}, activeSession string) []ReapTarget {
+	socket := normalizeSocketPath(socketPath)
+	entries, _ := os.ReadDir("/proc")
+	out := make([]ReapTarget, 0)
+	for _, entry := range entries {
+		pid64, err := strconv.ParseUint(entry.Name(), 10, 32)
+		if err != nil {
+			continue
+		}
+		pid := uint32(pid64)
+		if pid == uint32(os.Getpid()) {
+			continue
+		}
+		if _, ok := protected[pid]; ok {
+			continue
+		}
+		before, ok := processStartID(pid)
+		if !ok {
+			continue
+		}
+		argv, ok := procArgv(pid)
+		if !ok || !IsWorkerArgv(argv) {
+			continue
+		}
+		exe, err := os.Readlink(fmt.Sprintf("/proc/%d/exe", pid))
+		if err != nil || !IsProductBinary(exe) {
+			continue
+		}
+		env, ok := procEnvironment(pid)
+		if !ok {
+			continue
+		}
+		if activeSession != "" && env[WorkerActiveSessionIDEnv] != activeSession {
+			continue
+		}
+		if normalizeSocketPath(absProcessPath(pid, env[WorkerSupervisorSocketEnv])) != socket {
+			continue
+		}
+		after, ok := processStartID(pid)
+		if !ok || after != before {
+			continue
+		}
+		workerSocket := env[WorkerSocketEnv]
+		if workerSocket != "" && !IsOurWorkerSocket(workerSocket, socketPath) {
+			workerSocket = ""
+		}
+		out = append(out, ReapTarget{PID: pid, StartID: before, WorkerSocket: workerSocket, Kind: ReapWorker})
+	}
+	return out
+}
+
+// IsOurWorkerSocket verifies that a socket file belongs to this supervisor's hashed endpoint family.
+func IsOurWorkerSocket(path, supervisorSocket string) bool {
+	if filepath.Base(filepath.Dir(path)) != filepath.Base(SocketDir()) {
+		return false
+	}
+	base := filepath.Base(path)
+	key := HashKey(supervisorSocket, 12)
+	return strings.HasPrefix(base, "worker-"+key+"-") && filepath.Ext(base) == ".sock"
+}
+
+// StopReapTarget applies identity-checked TERM/KILL escalation to a discovered process.
+func StopReapTarget(ctx context.Context, target ReapTarget, termGrace, verify time.Duration) ReapOutcome {
+	identity := func(t ReapTarget) bool { return sameProcess(t) }
+	probe := func(pid uint32) bool { return processAlive(pid) }
+	signal := func(pid uint32, force bool) bool {
+		sig := syscall.SIGTERM
+		if force {
+			sig = syscall.SIGKILL
+		}
+		return syscall.Kill(int(pid), sig) == nil
+	}
+	return ReapProcess(ctx, target, identity, probe, signal, termGrace, verify)
+}
+
+// ReapPredecessorWorkers clears same-socket workers concurrently and removes their stale endpoints after exit.
+func ReapPredecessorWorkers(ctx context.Context, socketPath string, protected map[uint32]struct{}) map[uint32]ReapOutcome {
+	targets := DiscoverSameSocketWorkers(socketPath, protected, "")
+	results := make(map[uint32]ReapOutcome, len(targets))
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	for _, target := range targets {
+		target := target
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			outcome := StopReapTarget(ctx, target, reapTermGrace, reapKillVerify)
+			if target.WorkerSocket != "" && (outcome == ReapTerm || outcome == ReapKill) {
+				if info, err := os.Lstat(target.WorkerSocket); err == nil && info.Mode()&os.ModeSocket != 0 {
+					_ = os.Remove(target.WorkerSocket)
+				}
+			}
+			mu.Lock()
+			results[target.PID] = outcome
+			mu.Unlock()
+		}()
+	}
+	wg.Wait()
+	return results
+}
+
+// ProtectedWorkerPIDs loads live worker descriptors owned by this supervisor socket.
+func ProtectedWorkerPIDs(agentDir, socketPath string) map[uint32]struct{} {
+	protected := map[uint32]struct{}{}
+	dirs, err := os.ReadDir(filepath.Join(agentDir, "daemon-workers"))
+	if err != nil {
+		return protected
+	}
+	socket := normalizeSocketPath(socketPath)
+	for _, dir := range dirs {
+		rows, err := os.ReadDir(filepath.Join(agentDir, "daemon-workers", dir.Name()))
+		if err != nil {
+			continue
+		}
+		for _, row := range rows {
+			if filepath.Ext(row.Name()) != ".json" {
+				continue
+			}
+			data, err := os.ReadFile(filepath.Join(agentDir, "daemon-workers", dir.Name(), row.Name()))
+			if err != nil {
+				continue
+			}
+			var d struct {
+				Version    uint32 `json:"version"`
+				PID        uint32 `json:"pid"`
+				SocketPath string `json:"socketPath"`
+			}
+			if json.Unmarshal(data, &d) != nil || d.Version != 2 || d.PID == 0 {
+				continue
+			}
+			if normalizeSocketPath(d.SocketPath) == socket && processAlive(d.PID) {
+				protected[d.PID] = struct{}{}
+			}
+		}
+	}
+	return protected
 }
