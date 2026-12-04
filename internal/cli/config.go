@@ -1,0 +1,82 @@
+package cli
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+const AppName = "beehive"
+const ConfigDirName = ".beehive"
+const EnvAgentDir = "BEEHIVE_CODING_AGENT_DIR"
+const EnvSessionDir = "BEEHIVE_SESSION_DIR"
+const EnvDaemonSocket = "BEEHIVE_DAEMON_SOCKET"
+const EnvLegacySessionDir = "BEEHIVE_CODING_AGENT_SESSION_DIR"
+const EnvOffline = "BEEHIVE_OFFLINE"
+const EnvStartupBenchmark = "BEEHIVE_STARTUP_BENCHMARK"
+const Version = "0.0.0"
+
+func ExpandTildePath(s string) string {
+	if s == "~" {
+		if h, e := os.UserHomeDir(); e == nil {
+			return h
+		}
+	}
+	if strings.HasPrefix(s, "~/") {
+		if h, e := os.UserHomeDir(); e == nil {
+			return filepath.Join(h, s[2:])
+		}
+	}
+	return s
+}
+func GetAgentDir() string {
+	if s := os.Getenv(EnvAgentDir); s != "" {
+		return ExpandTildePath(s)
+	}
+	h, e := os.UserHomeDir()
+	if e != nil {
+		return ""
+	}
+	return filepath.Join(h, ConfigDirName)
+}
+func RequireAgentDir() error {
+	if os.Getenv(EnvAgentDir) != "" {
+		return nil
+	}
+	if _, e := os.UserHomeDir(); e != nil {
+		return e
+	}
+	return nil
+}
+func GetSessionDirEnvOverride() string {
+	s := os.Getenv(EnvSessionDir)
+	if s == "" {
+		s = os.Getenv(EnvLegacySessionDir)
+	}
+	if s != "" {
+		return ExpandTildePath(s)
+	}
+	return ""
+}
+func IsTruthyEnvFlag(s string) bool {
+	s = strings.ToLower(s)
+	return s == "1" || s == "true" || s == "yes"
+}
+func PackagedVersion() string {
+	dir := os.Getenv("BEEHIVE_PACKAGE_DIR")
+	if dir == "" {
+		dir, _ = os.Executable()
+	}
+	b, e := os.ReadFile(filepath.Join(dir, "package.json"))
+	if e != nil {
+		return Version
+	}
+	var v struct {
+		Version string `json:"version"`
+	}
+	if json.Unmarshal(b, &v) != nil || strings.TrimSpace(v.Version) == "" {
+		return Version
+	}
+	return strings.TrimSpace(v.Version)
+}
