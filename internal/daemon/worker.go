@@ -112,7 +112,26 @@ func (w *Worker) Stop() {
 }
 
 // Enqueue admits a queued prompt and wakes the serial runner.
+func cloneQueuedItem(item QueuedItem) QueuedItem {
+	cloneString := func(value *string) *string {
+		if value == nil {
+			return nil
+		}
+		copy := *value
+		return &copy
+	}
+	item.Preview = cloneString(item.Preview)
+	item.AgentMessage = cloneString(item.AgentMessage)
+	item.QueueKey = cloneString(item.QueueKey)
+	item.AdmissionID = cloneString(item.AdmissionID)
+	item.CustomMessage = append(json.RawMessage(nil), item.CustomMessage...)
+	item.Images = append([]PromptImage(nil), item.Images...)
+	item.Done = nil
+	return item
+}
+
 func (w *Worker) Enqueue(lane Lane, item QueuedItem) error {
+	item = cloneQueuedItem(item)
 	if w == nil || w.Core == nil {
 		return fmt.Errorf("worker core is unavailable")
 	}
@@ -176,7 +195,13 @@ func (w *Worker) Snapshot() SessionCore {
 		return SessionCore{}
 	}
 	copy := *w.Core
-	copy.Steering = append([]QueuedItem(nil), w.Core.Steering...)
-	copy.FollowUp = append([]QueuedItem(nil), w.Core.FollowUp...)
+	copy.Steering = make([]QueuedItem, len(w.Core.Steering))
+	for i, item := range w.Core.Steering {
+		copy.Steering[i] = cloneQueuedItem(item)
+	}
+	copy.FollowUp = make([]QueuedItem, len(w.Core.FollowUp))
+	for i, item := range w.Core.FollowUp {
+		copy.FollowUp[i] = cloneQueuedItem(item)
+	}
 	return copy
 }
