@@ -1,18 +1,30 @@
 package daemon
 
 import (
+	"context"
 	"strings"
 	"sync"
+	"time"
 )
 
-// DaemonEventCounts aggregates low-volume event kinds for periodic telemetry summaries.
+const daemonEventSummaryWindow = time.Hour
+
+// DaemonEventCounts is the current telemetry summary window.
 type DaemonEventCounts struct {
-	mu                        sync.Mutex
+	windowStarted             time.Time
 	counts                    map[string]uint64
 	savedSessionsUsageRowsMax uint64
 }
 
-// Count records a daemon event using the telemetry schema's count keys.
+func NewDaemonEventCounts() DaemonEventCounts {
+	return DaemonEventCounts{windowStarted: time.Now(), counts: make(map[string]uint64)}
+}
+func (c *DaemonEventCounts) ensure() {
+	if c.counts == nil {
+		c.counts = make(map[string]uint64)
+		c.windowStarted = time.Now()
+	}
+}
 func (c *DaemonEventCounts) Count(kind, exitReason string) {
 	key := kind + "_count"
 	if kind == "worker_exited" {
@@ -22,39 +34,130 @@ func (c *DaemonEventCounts) Count(kind, exitReason string) {
 			key = "worker_exited_crash_count"
 		}
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.counts == nil {
-		c.counts = make(map[string]uint64)
-	}
+	c.ensure()
 	c.counts[key]++
 }
-
-// NoteSavedSessionsListed counts a listing and tracks the usage-row high-water mark.
 func (c *DaemonEventCounts) NoteSavedSessionsListed(rows uint64) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.counts == nil {
-		c.counts = make(map[string]uint64)
-	}
+	c.ensure()
 	c.counts["saved_sessions_list_count"]++
 	if rows > c.savedSessionsUsageRowsMax {
 		c.savedSessionsUsageRowsMax = rows
 	}
 }
-
-// Snapshot returns a detached view of counts and the high-water mark.
 func (c *DaemonEventCounts) Snapshot() (map[string]uint64, uint64) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	counts := make(map[string]uint64, len(c.counts))
-	for kind, count := range c.counts {
-		counts[kind] = count
+	out := make(map[string]uint64, len(c.counts))
+	for key, value := range c.counts {
+		out[key] = value
 	}
-	return counts, c.savedSessionsUsageRowsMax
+	return out, c.savedSessionsUsageRowsMax
 }
 
-// CleanLogLine strips line endings so a message cannot forge adjacent log records.
+// noteDaemonEvent aggregates frequent supervision events; opted-out events are discarded so
+// they cannot leak into a later enabled window.
+func (s *Supervisor) noteDaemonEvent(kind, exitReason string) {
+	if !s.telemetryRecordingOn() {
+		return
+	}
+	client := s.telemetryClient()
+	if client == nil {
+		return
+	}
+	counts := s.daemonEventCounts
+	countsMu := &s.daemonEventCountsMu
+	countsMu.Lock()
+	defer countsMu.Unlock()
+	counts.Count(kind, exitReason)
+	if time.Since(counts.windowStarted) >= daemonEventSummaryWindow {
+		sendDaemonEventSummary(client, *counts)
+		*counts = NewDaemonEventCounts()
+	}
+}
+
+func (s *Supervisor) noteSavedSessionsListed(rows uint64) {
+	if !s.telemetryRecordingOn() {
+		return
+	}
+	client := s.telemetryClient()
+	if client == nil {
+		return
+	}
+	counts := s.daemonEventCounts
+	s.daemonEventCountsMu.Lock()
+	defer s.daemonEventCountsMu.Unlock()
+	counts.NoteSavedSessionsListed(rows)
+	if time.Since(counts.windowStarted) >= daemonEventSummaryWindow {
+		sendDaemonEventSummary(client, *counts)
+		*counts = NewDaemonEventCounts()
+	}
+}
+
+func (s *Supervisor) noteChildrenClosed(count int) {
+	if count == 0 || !s.telemetryRecordingOn() {
+		return
+	}
+	if client := s.telemetryClient(); client != nil {
+		client.TrackWorkerChildrenClosed(count)
+	}
+}
+func (s *Supervisor) noteProviderStatusViewed(providers []ProviderStatus, policy CachePolicy) {
+	if !s.telemetryRecordingOn() {
+		return
+	}
+	if client := s.telemetryClient(); client != nil {
+		client.TrackProviderStatusViewed(providers, policy)
+	}
+}
+func (s *Supervisor) noteDeletedChildUsageCaptured(source string, count int) {
+	if !s.telemetryRecordingOn() {
+		return
+	}
+	if client := s.telemetryClient(); client != nil {
+		client.TrackDeletedChildUsageCaptured(source, count)
+	}
+}
+func (s *Supervisor) noteCompactionAbortDeclared() {
+	if !s.telemetryRecordingOn() {
+		return
+	}
+	if client := s.telemetryClient(); client != nil {
+		client.TrackCompactionAbortDeclared()
+	}
+}
+func (s *Supervisor) flushTelemetryOnExit(ctx context.Context) {
+	client := s.takeTelemetryClient()
+	if client == nil {
+		return
+	}
+	s.daemonEventCountsMu.Lock()
+	counts := s.daemonEventCounts
+	s.daemonEventCounts = NewDaemonEventCounts()
+	s.daemonEventCountsMu.Unlock()
+	if len(counts.counts) != 0 {
+		sendDaemonEventSummary(client, counts)
+	}
+	_ = client.Shutdown(ctx)
+}
+func (s *Supervisor) publishSessionEvent(activeSessionID string, payload any) {
+	result := s.sessionSubscribers.Publish(activeSessionID, payload)
+	if len(result.Lagged) != 0 {
+		s.logLine("clients " + strings.Join(result.Lagged, ", ") + " lagged on the session event queue: frames dropped (session " + activeSessionID + ")")
+	}
+}
+func (s *Supervisor) logLine(message string) {
+	s.log.Append("[" + NowISO() + "] " + CleanLogLine(message))
+}
+func (s *Supervisor) rlmSpawnLedgerFor(sessionDir *string) (*RlmSpawnLedger, error) {
+	return s.spawnLedgerFor(sessionDir)
+}
+
+// CleanLogLine prevents messages from forging adjacent log records.
 func CleanLogLine(message string) string {
 	return strings.NewReplacer("\n", " ", "\r", " ").Replace(message)
 }
+
+// sendDaemonEventSummary emits only schema-approved counters, never session data.
+func sendDaemonEventSummary(client *TelemetryClient, counts DaemonEventCounts) {
+	client.TrackDaemonEventSummary(uint64(time.Since(counts.windowStarted).Milliseconds()), counts.counts, counts.savedSessionsUsageRowsMax)
+}
+
+var _ sync.Locker
