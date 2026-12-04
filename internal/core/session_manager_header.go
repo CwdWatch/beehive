@@ -10,9 +10,10 @@ import (
 
 // SessionHeaderMetadata contains session metadata stored on the first JSONL line.
 type SessionHeaderMetadata struct {
-	ID       string  `json:"id,omitempty"`
-	CWD      string  `json:"cwd,omitempty"`
-	RLMDepth *uint64 `json:"rlmDepth,omitempty"`
+	ID            string  `json:"id,omitempty"`
+	CWD           string  `json:"cwd,omitempty"`
+	ParentSession *string `json:"parentSession,omitempty"`
+	RLMDepth      *uint64 `json:"rlmDepth,omitempty"`
 }
 
 // ReadSessionHeaderMetadata reads a session header, returning false for invalid or absent files.
