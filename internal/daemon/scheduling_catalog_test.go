@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -116,5 +117,43 @@ func TestSchedulingCommandAuthorizationFailureUsesFailureEnvelope(t *testing.T) 
 	response := ExecuteSchedulingCommand(SchedulingCatalog{}, ops, "client", json.RawMessage(`{"id":"req-3","type":"cron_cancel","jobId":"j"}`))
 	if response.Success || response.Error != "permission denied" || response.Command != "cron_cancel" {
 		t.Fatalf("response=%+v", response)
+	}
+}
+
+func TestPassiveCatalogSnapshotRefreshAndInvalidate(t *testing.T) {
+	root := t.TempDir()
+	session := filepath.Join(root, "sessions", "passive.jsonl")
+	if err := os.MkdirAll(filepath.Dir(session), 0700); err != nil {
+		t.Fatal(err)
+	}
+	header, _ := json.Marshal(map[string]any{"type": "session", "version": 3, "id": "passive", "timestamp": "2026-10-04T00:00:00Z", "cwd": "/c"})
+	state, _ := json.Marshal(map[string]any{"type": "session_state", "id": "passive", "timestamp": "2026-10-04T00:00:01Z", "state": map[string]any{"status": "active"}})
+	if err := os.WriteFile(session, append(append(header, '\n'), append(state, '\n')...), 0600); err != nil {
+		t.Fatal(err)
+	}
+	artifact := filepath.Join(root, "session-artifacts", "partition", core.SessionScheduledJobsFilename)
+	if err := os.MkdirAll(filepath.Dir(artifact), 0700); err != nil {
+		t.Fatal(err)
+	}
+	job := core.AgentCronJob{ID: "passive-job", Status: core.JobStatusActive, SessionFile: session}
+	data, err := json.Marshal(struct {
+		Jobs []core.AgentCronJob `json:"jobs"`
+	}{[]core.AgentCronJob{job}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(artifact, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	catalog := PassiveCatalog{AgentDir: root}
+	rows, err := catalog.Rows(context.Background(), false)
+	if err != nil || len(rows) != 1 || rows[0].Job.ID != "passive-job" {
+		t.Fatalf("rows=%v err=%v", rows, err)
+	}
+	catalog.Invalidate()
+	os.Remove(artifact)
+	rows, err = catalog.Rows(context.Background(), false)
+	if err != nil || len(rows) != 0 {
+		t.Fatalf("after invalidate rows=%v err=%v", rows, err)
 	}
 }

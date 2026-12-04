@@ -1,12 +1,15 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/csmoke66/beehive/internal/core"
 )
@@ -404,4 +407,160 @@ func ExecuteSchedulingCommand(c SchedulingCatalog, ops SchedulingCatalogMutation
 		return schedulingFailure(command.ID, command.Type, err)
 	}
 	return schedulingSuccess(command.ID, command.Type, data)
+}
+
+const PassiveCatalogRefreshInterval = 5 * time.Second
+
+// PassiveScheduledJob is an artifact-backed job whose session file exists and
+// is active, and which no live worker owns.
+type PassiveScheduledJob struct {
+	Job                  core.AgentCronJob
+	Info                 SessionInfo
+	CanonicalSessionFile string
+}
+
+type passiveCatalogSnapshot struct {
+	rows      []PassiveScheduledJob
+	scannedAt time.Time
+}
+
+// PassiveCatalog owns a stale-while-revalidate snapshot. IsOwned must consult
+// the live registry after the filesystem scan, so a worker registered mid-scan
+// cannot receive passive writes for its job.
+type PassiveCatalog struct {
+	AgentDir string
+	IsOwned  func(path, canonicalPath string) bool
+	mu       sync.Mutex
+	snapshot *passiveCatalogSnapshot
+	inflight chan struct{}
+	epoch    uint64
+}
+
+func (p *PassiveCatalog) scan() []PassiveScheduledJob {
+	out := make([]PassiveScheduledJob, 0)
+	for _, job := range ScanScheduledJobs(p.AgentDir) {
+		file := job.SessionFile
+		if file == "" {
+			continue
+		}
+		if _, err := os.Stat(file); err != nil {
+			continue
+		}
+		info, ok := ReadSessionInfo(file)
+		if !ok || info.State == nil || *info.State != "active" {
+			continue
+		}
+		canonical := CanonicalSessionPath(file)
+		if p.IsOwned != nil && p.IsOwned(file, canonical) {
+			continue
+		}
+		out = append(out, PassiveScheduledJob{Job: job, Info: info, CanonicalSessionFile: canonical})
+	}
+	return out
+}
+
+func filterPassiveScheduledJobs(includeInactive bool, rows []PassiveScheduledJob) []PassiveScheduledJob {
+	out := make([]PassiveScheduledJob, 0, len(rows))
+	for _, row := range rows {
+		if includeInactive || row.Job.Status == core.JobStatusActive || row.Job.Status == core.JobStatusPaused {
+			out = append(out, row)
+		}
+	}
+	return out
+}
+
+// Rows serves cached rows immediately when warm. Stale rows are returned while
+// one asynchronous refresh runs; cold callers share one scan and wait for it.
+func (p *PassiveCatalog) Rows(ctx context.Context, includeInactive bool) ([]PassiveScheduledJob, error) {
+	p.mu.Lock()
+	if p.snapshot != nil {
+		rows := filterPassiveScheduledJobs(includeInactive, p.snapshot.rows)
+		if time.Since(p.snapshot.scannedAt) >= PassiveCatalogRefreshInterval && p.inflight == nil {
+			p.inflight = make(chan struct{})
+			go p.refresh(p.inflight)
+		}
+		p.mu.Unlock()
+		return rows, nil
+	}
+	if p.inflight == nil {
+		p.inflight = make(chan struct{})
+		go p.refresh(p.inflight)
+	}
+	wait := p.inflight
+	p.mu.Unlock()
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-wait:
+	}
+	p.mu.Lock()
+	if p.snapshot == nil {
+		p.mu.Unlock()
+		// An invalidation may have advanced the epoch while this cold caller
+		// waited. Join the replacement scan rather than serving an empty view.
+		return p.Rows(ctx, includeInactive)
+	}
+	rows := filterPassiveScheduledJobs(includeInactive, p.snapshot.rows)
+	p.mu.Unlock()
+	return rows, nil
+}
+
+func (p *PassiveCatalog) refresh(done chan struct{}) {
+	p.mu.Lock()
+	epoch := p.epoch
+	p.mu.Unlock()
+	rows := p.scan()
+	p.mu.Lock()
+	if p.epoch == epoch {
+		p.snapshot = &passiveCatalogSnapshot{rows: rows, scannedAt: time.Now()}
+	}
+	if p.inflight == done {
+		p.inflight = nil
+	}
+	close(done)
+	p.mu.Unlock()
+}
+
+// Warmup starts the same shared refresh used by a cold catalog read.
+func (p *PassiveCatalog) Warmup() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.snapshot == nil && p.inflight == nil {
+		p.inflight = make(chan struct{})
+		go p.refresh(p.inflight)
+	}
+}
+
+// Invalidate prevents an in-flight scan from publishing pre-mutation rows.
+func (p *PassiveCatalog) Invalidate() {
+	p.mu.Lock()
+	p.epoch++
+	p.snapshot = nil
+	p.mu.Unlock()
+}
+
+// WaitForAdoption mirrors the boot ordering gate: warmup starts only after the
+// adoption pass signals or its channel closes.
+func WaitForAdoption(ctx context.Context, adopted <-chan struct{}) error {
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-adopted:
+		return nil
+	}
+}
+
+// DormantScheduledJobs returns due active jobs whose canonical session path is
+// absent from the live set; these sessions are reported but never auto-resumed.
+func DormantScheduledJobs(jobs []core.AgentCronJob, now uint64, liveFiles map[string]struct{}) []core.AgentCronJob {
+	dormant := make([]core.AgentCronJob, 0)
+	for _, job := range jobs {
+		if job.Status != core.JobStatusActive || !core.IsDueJob(job, now) || strings.TrimSpace(job.SessionFile) == "" {
+			continue
+		}
+		if _, ok := liveFiles[CanonicalSessionPath(job.SessionFile)]; !ok {
+			dormant = append(dormant, job)
+		}
+	}
+	return dormant
 }
