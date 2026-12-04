@@ -1,0 +1,171 @@
+package core
+
+import (
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+)
+
+const DefaultHeartbeatSchedule = "every 5m"
+
+type JobStatus string
+
+const (
+	JobStatusActive    JobStatus = "active"
+	JobStatusPaused    JobStatus = "paused"
+	JobStatusCompleted JobStatus = "completed"
+	JobStatusCancelled JobStatus = "cancelled"
+)
+
+type ScheduleKind string
+
+const (
+	ScheduleKindOnce     ScheduleKind = "once"
+	ScheduleKindCron     ScheduleKind = "cron"
+	ScheduleKindInterval ScheduleKind = "interval"
+)
+
+type DeliveryMode string
+
+const (
+	DeliveryModeSteer    DeliveryMode = "steer"
+	DeliveryModeFollowUp DeliveryMode = "follow_up"
+)
+
+type AgentCronSchedule struct {
+	Kind       ScheduleKind `json:"kind"`
+	Expression string       `json:"expression"`
+	IntervalMs *uint64      `json:"intervalMs,omitempty"`
+}
+type AgentCronJob struct {
+	ID              string            `json:"id"`
+	Status          JobStatus         `json:"status"`
+	Source          *string           `json:"source,omitempty"`
+	RuntimeKind     *string           `json:"runtimeKind,omitempty"`
+	DeliveryMode    *DeliveryMode     `json:"deliveryMode,omitempty"`
+	ActiveSessionID string            `json:"activeSessionId"`
+	SessionID       string            `json:"sessionId"`
+	SessionFile     string            `json:"sessionFile"`
+	Cwd             string            `json:"cwd"`
+	Label           *string           `json:"label,omitempty"`
+	Prompt          string            `json:"prompt"`
+	Schedule        AgentCronSchedule `json:"schedule"`
+	CreatedAt       string            `json:"createdAt"`
+	UpdatedAt       string            `json:"updatedAt"`
+	NextRunAt       *string           `json:"nextRunAt,omitempty"`
+	LastRunAt       *string           `json:"lastRunAt,omitempty"`
+	LastSkippedAt   *string           `json:"lastSkippedAt,omitempty"`
+	LastError       *string           `json:"lastError,omitempty"`
+	RunCount        uint64            `json:"runCount"`
+}
+type ParsedHeartbeatCommand struct {
+	Action, Schedule, Instruction string
+	DeliveryMode                  *DeliveryMode
+}
+type HeartbeatSessionActivity struct {
+	IsStreaming, IsCompacting, IsRetrying, IsBashRunning, HasPendingSessionWork bool
+	UnfinishedActionCount                                                       int
+}
+
+func parseAmountUnit(s string) (uint64, string, bool) {
+	s = strings.TrimSpace(s)
+	i := 0
+	for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+		i++
+	}
+	if i == 0 {
+		return 0, "", false
+	}
+	n, e := strconv.ParseUint(s[:i], 10, 64)
+	return n, strings.TrimSpace(s[i:]), e == nil
+}
+func unitMultiplier(unit string, seconds bool) uint64 {
+	switch strings.ToLower(strings.TrimSpace(unit)) {
+	case "m", "min", "mins", "minute", "minutes":
+		return 60000
+	case "h", "hr", "hrs", "hour", "hours":
+		return 3600000
+	case "d", "day", "days":
+		return 86400000
+	case "s", "sec", "secs", "second", "seconds":
+		if seconds {
+			return 1000
+		}
+	}
+	return 0
+}
+func ParseAgentCronSchedule(input string, nowMillis uint64) (AgentCronSchedule, uint64, error) {
+	text := strings.Trim(strings.TrimSpace(input), "\"'")
+	lower := strings.ToLower(text)
+	if n, u, ok := parseAmountUnit(strings.TrimPrefix(lower, "in ")); strings.HasPrefix(lower, "in ") && ok && unitMultiplier(u, false) > 0 {
+		return AgentCronSchedule{Kind: ScheduleKindOnce, Expression: text}, nowMillis + n*unitMultiplier(u, false), nil
+	}
+	for _, p := range []string{"every ", "each "} {
+		if strings.HasPrefix(lower, p) {
+			n, u, ok := parseAmountUnit(strings.TrimPrefix(lower, p))
+			m := unitMultiplier(u, true)
+			if ok && m > 0 {
+				interval := n * m
+				if interval < 10000 {
+					return AgentCronSchedule{}, 0, fmt.Errorf("Recurring interval must be at least 10 seconds")
+				}
+				return AgentCronSchedule{Kind: ScheduleKindInterval, Expression: text, IntervalMs: &interval}, nowMillis + interval, nil
+			}
+		}
+	}
+	if strings.HasPrefix(lower, "at ") {
+		t, e := time.Parse(time.RFC3339, strings.TrimSpace(text[3:]))
+		if e != nil {
+			return AgentCronSchedule{}, 0, fmt.Errorf("Invalid one-shot schedule. Use: at <ISO date>")
+		}
+		ms := uint64(t.UnixMilli())
+		if ms <= nowMillis {
+			return AgentCronSchedule{}, 0, fmt.Errorf("One-shot schedule must be in the future")
+		}
+		return AgentCronSchedule{Kind: ScheduleKindOnce, Expression: text}, ms, nil
+	}
+	return AgentCronSchedule{Kind: ScheduleKindCron, Expression: text}, 0, fmt.Errorf("cron expression parsing is not implemented")
+}
+func NormalizeHeartbeatSchedule(input *string) string {
+	if input == nil || strings.TrimSpace(*input) == "" {
+		return DefaultHeartbeatSchedule
+	}
+	s := strings.TrimSpace(*input)
+	if _, u, ok := parseAmountUnit(s); ok && u != "" && unitMultiplier(u, true) > 0 {
+		return "every " + s
+	}
+	return s
+}
+func NormalizeHeartbeatDeliveryMode(s *string) (*DeliveryMode, error) {
+	if s == nil {
+		return nil, nil
+	}
+	if *s == "steer" {
+		v := DeliveryModeSteer
+		return &v, nil
+	}
+	if *s == "follow_up" {
+		v := DeliveryModeFollowUp
+		return &v, nil
+	}
+	return nil, fmt.Errorf("Heartbeat delivery mode must be \"steer\" or \"follow_up\"")
+}
+func ResolveHeartbeatStreamingBehavior(m *DeliveryMode) string {
+	if m != nil && *m == DeliveryModeFollowUp {
+		return "followUp"
+	}
+	return "steer"
+}
+func IsHeartbeatCronJob(j AgentCronJob) bool {
+	return j.Source != nil && (*j.Source == "heartbeat" || *j.Source == "rlm_heartbeat")
+}
+func ShouldDeferHeartbeatCronJob(j AgentCronJob, a HeartbeatSessionActivity) bool {
+	if !IsHeartbeatCronJob(j) {
+		return false
+	}
+	if a.IsCompacting || a.IsRetrying || a.IsBashRunning || a.HasPendingSessionWork || (!a.IsStreaming && a.UnfinishedActionCount > 0) {
+		return true
+	}
+	return a.IsStreaming && ResolveHeartbeatStreamingBehavior(j.DeliveryMode) == "followUp"
+}
