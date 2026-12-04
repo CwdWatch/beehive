@@ -3,6 +3,7 @@ package daemon
 import (
 	"encoding/json"
 	"strings"
+	"time"
 )
 
 // MessageWindowScalars summarizes the active branch without retaining another transcript copy.
@@ -231,4 +232,108 @@ func (s *SessionFile) HasServiceTier() bool {
 		}
 	}
 	return false
+}
+
+// CompactedMessages returns the context transcript, using the latest compaction cut.
+func (s *SessionFile) CompactedMessages() []json.RawMessage {
+	branch := s.Branch()
+	latest := -1
+	for i, e := range branch {
+		if e.Type == "compaction" {
+			latest = i
+		}
+	}
+	out := []json.RawMessage{}
+	if latest < 0 {
+		for _, e := range branch {
+			if m, ok := wireMessage(e); ok {
+				out = append(out, m)
+			}
+		}
+		return out
+	}
+	compaction := branch[latest]
+	cut := rawStringValue(compaction.Fields["firstKeptEntryId"])
+	keeping := cut == ""
+	retained := 0
+	for _, e := range branch[:latest] {
+		if !keeping && e.ID == cut {
+			keeping = true
+		}
+		if keeping && entryBearsMessage(e) {
+			retained++
+		}
+	}
+	out = append(out, compactionSummary(compaction, retained))
+	keeping = cut == ""
+	for _, e := range branch[:latest] {
+		if !keeping && e.ID == cut {
+			keeping = true
+		}
+		if keeping {
+			if m, ok := wireMessage(e); ok {
+				out = append(out, m)
+			}
+		}
+	}
+	for _, e := range branch[latest+1:] {
+		if m, ok := wireMessage(e); ok {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+func wireMessage(e SessionEntry) (json.RawMessage, bool) {
+	if e.Type == "message" {
+		m, ok := e.Fields["message"]
+		return m, ok
+	}
+	if e.Type != "custom_message" {
+		return nil, false
+	}
+	m := make(map[string]json.RawMessage, len(e.Fields)+2)
+	for k, v := range e.Fields {
+		m[k] = v
+	}
+	m["role"], _ = json.Marshal("custom")
+	m["timestamp"], _ = json.Marshal(e.Timestamp)
+	b, err := json.Marshal(m)
+	return b, err == nil
+}
+func entryBearsMessage(e SessionEntry) bool {
+	if e.Type == "message" {
+		_, ok := e.Fields["message"]
+		return ok
+	}
+	return e.Type == "custom_message"
+}
+func compactionSummary(e SessionEntry, retained int) json.RawMessage {
+	var fields map[string]json.RawMessage
+	fields = map[string]json.RawMessage{}
+	fields["role"], _ = json.Marshal("compactionSummary")
+	fields["summary"] = e.Fields["summary"]
+	if len(fields["summary"]) == 0 {
+		fields["summary"] = json.RawMessage(`""`)
+	}
+	fields["tokensBefore"] = e.Fields["tokensBefore"]
+	if len(fields["tokensBefore"]) == 0 {
+		fields["tokensBefore"] = json.RawMessage("0")
+	}
+	fields["retainedMessageCount"], _ = json.Marshal(retained)
+	for _, key := range []string{"customInstructions", "harnessDigest", "harnessStateFingerprint"} {
+		if v, ok := e.Fields[key]; ok {
+			fields[key] = v
+		}
+	}
+	fields["timestamp"], _ = json.Marshal(isoTimestampMS(e.Timestamp))
+	b, _ := json.Marshal(fields)
+	return b
+}
+func isoTimestampMS(timestamp string) uint64 {
+	t, err := time.Parse(time.RFC3339Nano, timestamp)
+	if err != nil {
+		return 0
+	}
+	return uint64(t.UnixMilli())
 }
