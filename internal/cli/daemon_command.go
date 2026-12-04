@@ -65,36 +65,84 @@ func RunDaemonCommand(command string, args []string) error {
 	if p.Help {
 		return nil
 	}
-	payload := map[string]any{"type": "command", "command": command, "args": p.Positionals}
-	b, _ := json.Marshal(payload)
-	c, e := net.DialTimeout("unix", p.SocketPath, 3*time.Second)
+	fields := map[string]any{"type": command}
+	pos := []string{}
+	for _, arg := range p.Positionals {
+		if arg == "--all" || arg == "-a" {
+			fields["all"] = true
+		} else {
+			pos = append(pos, arg)
+		}
+	}
+	switch command {
+	case "list", "sessions":
+		fields["type"] = "list"
+		if command == "sessions" {
+			fields["includeClientOwned"] = true
+		}
+	case "kill":
+		if len(pos) < 1 {
+			return fmt.Errorf("Missing agent id or name")
+		}
+		fields["activeSessionId"] = pos[0]
+	case "rename":
+		if len(pos) < 2 {
+			return fmt.Errorf("Missing agent id or name")
+		}
+		fields["type"] = "rename"
+		fields["activeSessionId"] = pos[0]
+		fields["name"] = pos[1]
+	case "send":
+		if len(pos) < 2 {
+			return fmt.Errorf("send requires an agent and message")
+		}
+		fields["type"] = "send_message"
+		fields["activeSessionId"] = pos[0]
+		fields["message"] = strings.Join(pos[1:], " ")
+	case "cron":
+		fields["type"] = "cron_list"
+	default:
+		return fmt.Errorf("Unknown daemon command: %s", command)
+	}
+	c, e := ConnectDaemonClient(p.SocketPath)
 	if e != nil {
 		return e
 	}
 	defer c.Close()
-	_ = c.SetDeadline(time.Now().Add(15 * time.Second))
-	if _, e = c.Write(append(b, '\n')); e != nil {
-		return e
-	}
-	line := make([]byte, 4*1024*1024)
-	n, e := c.Read(line)
+	raw, e := c.Request(fields)
 	if e != nil {
 		return e
 	}
-	var response map[string]any
-	if e = json.Unmarshal(line[:n], &response); e != nil {
+	var response map[string]json.RawMessage
+	if e = json.Unmarshal(raw, &response); e != nil {
 		return e
 	}
-	if ok, exists := response["success"].(bool); exists && !ok {
-		if msg, ok := response["error"].(string); ok {
-			return fmt.Errorf("%s", msg)
+	var ok bool
+	_ = json.Unmarshal(response["ok"], &ok)
+	if !ok {
+		var msg string
+		_ = json.Unmarshal(response["error"], &msg)
+		if msg == "" {
+			msg = "daemon command failed"
 		}
+		return fmt.Errorf("%s", msg)
 	}
-	data, _ := json.MarshalIndent(response["data"], "", "  ")
+	data := response["data"]
 	if p.JSON {
-		fmt.Println(string(data))
+		var v any
+		if json.Unmarshal(data, &v) == nil {
+			pretty, _ := json.MarshalIndent(v, "", "  ")
+			fmt.Println(string(pretty))
+		} else {
+			fmt.Println(string(data))
+		}
 	} else {
-		fmt.Println(strings.TrimSpace(string(data)))
+		var v any
+		if json.Unmarshal(data, &v) == nil {
+			fmt.Println(v)
+		} else {
+			fmt.Println(string(data))
+		}
 	}
 	return nil
 }
