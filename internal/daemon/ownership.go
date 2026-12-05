@@ -180,14 +180,12 @@ func (s *Supervisor) retryLiveWorker(req clientCommandContext) ClientDispatchRes
 		worker.monitorEpoch++
 		worker.mu.Unlock()
 		s.CloseChildrenOfDeadParent(req.ctx, worker)
-		process, err := s.RelaunchWorker(req.ctx, worker)
-		if err != nil {
+		if err := s.RelaunchSupervised(req.ctx, worker); err != nil {
 			if lastError != nil {
 				return liveSessionFailure(req, *lastError)
 			}
 			return liveSessionFailure(req, err.Error())
 		}
-		s.ArmWorkerMonitor(worker, process)
 	}
 	worker.mu.Lock()
 	worker.Descriptor.Lifecycle = "ready"

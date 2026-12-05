@@ -126,6 +126,11 @@ func (s *Supervisor) SeedRosterFamilyEdges(ctx context.Context, root string) []A
 			parentByChild[CanonicalSessionPath(edge.Child)] = CanonicalSessionPath(edge.Parent)
 		}
 	}
+	// Revalidate residency after the ledger read and before any roster writes.
+	roots = s.RosterSeedRoots(ctx)
+	if _, ok := roots[root]; !ok {
+		return nil
+	}
 	changed := make([]AgentRosterEntry, 0)
 	retry := make([]AgentRosterEntry, 0)
 	for _, edge := range edges {
@@ -148,11 +153,6 @@ func (s *Supervisor) SeedRosterFamilyEdges(ctx context.Context, root string) []A
 		}
 		changed = append(changed, s.roster.WriteSeeded(summary, true))
 		s.rosterMu.Unlock()
-	}
-	// Residency is checked again after the ledger read; a stopped root must not receive ghost rows.
-	roots = s.RosterSeedRoots(ctx)
-	if _, ok := roots[root]; !ok {
-		return nil
 	}
 	s.PushSeededRows(changed)
 	return append(changed, retry...)

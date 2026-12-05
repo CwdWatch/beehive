@@ -9,6 +9,17 @@ import (
 	"time"
 )
 
+func TestSupervisorIsShuttingDownReflectsTeardownFlag(t *testing.T) {
+	s := &Supervisor{}
+	if s.IsShuttingDown() {
+		t.Fatal("new supervisor reports shutdown")
+	}
+	s.shuttingDown.Store(true)
+	if !s.IsShuttingDown() {
+		t.Fatal("shutdown flag was not reported")
+	}
+}
+
 func TestRecordWorkerFailureResetsStableWorkerAndCapsCrashLoop(t *testing.T) {
 	stable := RecordWorkerFailure(4, 1_000, 31_000, "")
 	if stable.Consecutive != 1 || stable.GiveUp || stable.BackoffMS != BaseRestartBackoffMS {

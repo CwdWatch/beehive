@@ -284,10 +284,10 @@ func (s *Supervisor) BeginWorkerConnection(resident *ResidentWorker) uint64 {
 	return resident.BeginConnection()
 }
 func (s *Supervisor) ConnectWorker(ctx context.Context, resident *ResidentWorker, deadline time.Time) error {
-	return ConnectWorker(ctx, s, resident, deadline, false)
+	return ConnectWorker(ctx, s, resident, deadline, true)
 }
 func (s *Supervisor) ConnectWorkerForStop(ctx context.Context, resident *ResidentWorker, deadline time.Time) error {
-	return ConnectWorker(ctx, s, resident, deadline, true)
+	return ConnectWorker(ctx, s, resident, deadline, false)
 }
 func (s *Supervisor) InstallAuthenticatedWorkerConnection(ctx context.Context, resident *ResidentWorker, epoch uint64, conn net.Conn, reader *types.PrivateFrameReader, peerCapable bool) error {
 	pumpCtx, cancel := context.WithCancel(ctx)
@@ -676,6 +676,11 @@ func (w *SpawnedWorker) Wait() error {
 func (s *Supervisor) connectWorker(ctx context.Context, w *ResidentWorker, deadline time.Time) error {
 	return s.ConnectWorker(ctx, w, deadline)
 }
+
+// IsShuttingDown reports whether supervisor teardown has started.
+func (s *Supervisor) IsShuttingDown() bool {
+	return s.shuttingDown.Load()
+}
 func (s *Supervisor) WorkerSpawnSnapshot(ctx context.Context, w *ResidentWorker) (WorkerSpawnSnapshot, error) {
 	if err := ctx.Err(); err != nil {
 		return WorkerSpawnSnapshot{}, err
@@ -813,6 +818,23 @@ func (s *Supervisor) relaunchWorker(ctx context.Context, w *ResidentWorker) (Wor
 }
 func (s *Supervisor) RelaunchWorker(ctx context.Context, w *ResidentWorker) (WorkerProcess, error) {
 	return s.relaunchWorker(ctx, w)
+}
+
+// RelaunchSupervised replaces a worker and makes sure every outcome has a monitor.
+// A failed replacement is handed to the crash path unless shutdown has begun.
+func (s *Supervisor) RelaunchSupervised(ctx context.Context, w *ResidentWorker) error {
+	process, err := s.relaunchWorker(ctx, w)
+	if err == nil {
+		s.spawnMonitor(w, process, 0, nil)
+		return nil
+	}
+	if !s.isStopping(w) {
+		w.mu.Lock()
+		w.spawnedAtMillis = 0
+		w.mu.Unlock()
+		s.spawnMonitor(w, nil, 0, nil)
+	}
+	return err
 }
 func (s *Supervisor) RestartDelay(ms uint64) time.Duration {
 	return time.Duration(ms) * time.Millisecond

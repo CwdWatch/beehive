@@ -1,9 +1,10 @@
 package daemon
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -595,8 +596,40 @@ func (s *SupervisorChildSessions) ReseedFromLedger(ledger *RLMChildLedger) error
 		if edge.Deleted || (parent != "" && CanonicalSessionPath(edge.Parent) != parent) {
 			continue
 		}
+		childFile := edge.Child
+		sessionID := filepath.Base(childFile)
+		ext := filepath.Ext(sessionID)
+		sessionID = sessionID[:len(sessionID)-len(ext)]
+		if sessionID == "" {
+			continue
+		}
+		display := ReadRLMSubagentDisplay(filepath.Dir(childFile))
+		if display != nil && display.ChildID != edge.ChildID {
+			display = nil
+		}
 		status := "done"
-		record := ChildRecord{ChildID: edge.ChildID, SessionName: edge.Name, SessionFile: &edge.Child, SessionDir: "", StartedAtMS: 0, State: ReseededRunState(RunVerdict{Kind: status})}
+		if display != nil && display.Status == "running" {
+			status = "error"
+		}
+		record := ChildRecord{ChildID: edge.ChildID, ActiveSessionID: sessionID, SessionID: &sessionID, SessionName: edge.Name, SessionFile: &childFile, SessionDir: filepath.Dir(childFile), State: ReseededRunState(RunVerdict{Kind: status})}
+		if display != nil {
+			if display.Prompt != nil {
+				record.Label = RLMChildLabel(*display.Prompt)
+			}
+			record.StartedAtMS = display.CreatedAt
+			if len(display.Model) > 0 {
+				var model struct {
+					Provider string `json:"provider"`
+					ModelID  string `json:"modelId"`
+				}
+				if json.Unmarshal(display.Model, &model) == nil && model.Provider != "" && model.ModelID != "" {
+					record.Model = model.Provider + "/" + model.ModelID
+				}
+			}
+		}
+		if record.Label == "" {
+			record.Label = RLMChildLabel("")
+		}
 		record.ensureRLMState()
 		s.Register(record)
 	}
@@ -661,6 +694,30 @@ func (s *SupervisorChildSessions) CancelChildRun(childID string, reason *string)
 		s.RefreshRunning()
 	}
 	return changed
+}
+
+// RefuseChildCancel rolls back a cancellation when the worker rejected its stop request.
+func (s *SupervisorChildSessions) RefuseChildCancel(childID string) {
+	s.mu.Lock()
+	r := s.records[childID]
+	if r != nil {
+		r.State.Apply(RunEvent{Kind: "cancel_refused"})
+	}
+	s.mu.Unlock()
+	if r != nil {
+		s.EmitChildUpdate(childID)
+		s.RefreshRunning()
+	}
+}
+
+// RecordCloseCancel records the semantic edge only after a confirmed kill.
+func (s *SupervisorChildSessions) RecordCloseCancel(childID string) {
+	s.mu.RLock()
+	r := s.records[childID]
+	s.mu.RUnlock()
+	if r != nil {
+		s.recordChildCancelled(r, core.ChildCancelledCloseKilled)
+	}
 }
 
 // CloseChildren applies the requested close reason to every retained child and invokes kill for each.
