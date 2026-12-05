@@ -128,15 +128,22 @@ func (s *Supervisor) executeSavedSessionClientCommand(request clientCommandConte
 			return ClientDispatchResult{Frames: [][]byte{marshalClientFailure(id, kind, err.Error())}}, true
 		}
 		if input.ActiveSessionID != nil {
-			worker := s.registry.Get(*input.ActiveSessionID)
-			if worker == nil {
-				return ClientDispatchResult{Frames: [][]byte{marshalClientFailure(id, kind, unknownActiveSession(*input.ActiveSessionID))}}, true
+			resolution := s.ResolveClientRouteTarget(request.ctx, request.command.Payload, *input.ActiveSessionID, request.connection.attached)
+			if resolution.Error != "" {
+				return ClientDispatchResult{Frames: [][]byte{marshalClientFailure(id, kind, resolution.Error)}}, true
 			}
 			typeName, payload, err := ClientCommandPayload(request.command.Payload, request.clientID)
 			if err != nil {
 				return fail(err), true
 			}
-			reply, err := s.RouteCommandReady(request.ctx, worker, typeName, payload, 30*time.Second, ClientRequest)
+			if resolution.ReboundTo != "" {
+				var fields map[string]json.RawMessage
+				if json.Unmarshal(payload, &fields) == nil {
+					fields["activeSessionId"], _ = json.Marshal(resolution.ReboundTo)
+					payload, _ = json.Marshal(fields)
+				}
+			}
+			reply, err := s.RouteCommandReady(request.ctx, resolution.Worker, typeName, payload, 30*time.Second, ClientRequest)
 			if err != nil {
 				return fail(err), true
 			}

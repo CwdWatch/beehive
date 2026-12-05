@@ -75,6 +75,28 @@ func TestContextHealthProjectUsesInclusiveThresholds(t *testing.T) {
 	}
 }
 
+func TestSavedRenameResolvesStaleActiveSessionBinding(t *testing.T) {
+	sessionID, sessionFile := "durable-session", filepath.Join(t.TempDir(), "session.jsonl")
+	bindings := newSessionBindingTable()
+	bindings.record("old-active", &sessionID, &sessionFile)
+	bindings.record("current-active", &sessionID, &sessionFile)
+	worker := NewResidentWorker("current-active", WorkerDescriptor{
+		WorkerID: "current-active", RootSessionID: &sessionID, RootActiveSessionID: "current-active", SessionFile: sessionFile,
+	}, "")
+	worker.Transition(ConnectionInstalled)
+	worker.Transition(SessionCreated)
+	registry := NewSessionRegistry()
+	registry.Insert(worker)
+	attached := NewClientSubscriptions("client", 4)
+	attached.Attach(NewSessionSubscribers(), "old-active")
+	s := &Supervisor{registry: registry, sessionBindings: bindings, subscribers: NewSessionSubscribers()}
+	command := json.RawMessage(`{"type":"rename_saved_session","activeSessionId":"old-active"}`)
+	resolved := s.ResolveClientRouteTarget(context.Background(), command, "old-active", attached)
+	if resolved.Worker != worker || resolved.ReboundTo != "current-active" {
+		t.Fatalf("stale saved-rename target = %#v", resolved)
+	}
+}
+
 func TestSavedDeleteRejectsActiveRosterSession(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "active.jsonl")
 	if err := os.WriteFile(path, []byte("{}\n"), 0o600); err != nil {
