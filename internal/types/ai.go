@@ -163,6 +163,36 @@ type RemoteCompactionReplay struct {
 
 const RemoteCompactionKey = "remoteCompaction"
 
+// RemoteCompactionFor returns the replay payload only when the message was
+// produced by the same provider and model.
+func (m UserMessage) RemoteCompactionFor(provider, model string) *RemoteCompactionReplay {
+	raw, ok := m.Rest.Values[RemoteCompactionKey]
+	if !ok {
+		return nil
+	}
+	var value struct {
+		Remote struct {
+			Provider string          `json:"provider"`
+			Model    string          `json:"model"`
+			Payload  json.RawMessage `json:"payload"`
+		} `json:"remote"`
+		ExtraText *string `json:"extraText,omitempty"`
+	}
+	if json.Unmarshal(raw, &value) != nil || value.Remote.Payload == nil || value.Remote.Provider != provider || value.Remote.Model != model {
+		return nil
+	}
+	var object map[string]json.RawMessage
+	if json.Unmarshal(raw, &object) != nil {
+		return nil
+	}
+	var replay RemoteCompactionReplay
+	if remote, ok := object["remote"]; ok {
+		replay.Remote = remote
+	}
+	replay.ExtraText = value.ExtraText
+	return &replay
+}
+
 type AssistantMessageDiagnostic struct {
 	Type      string               `json:"type"`
 	Timestamp uint64               `json:"timestamp"`
