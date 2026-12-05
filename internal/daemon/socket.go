@@ -3,10 +3,13 @@
 package daemon
 
 import (
+	"errors"
 	"fmt"
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
+	"syscall"
 	"time"
 )
 
@@ -41,10 +44,13 @@ func PrepareSocketPath(path string) error {
 		if !st.IsDir() {
 			return fmt.Errorf("daemon socket directory is a symlink or not a directory: %s", parent)
 		}
+		if stat, ok := st.Sys().(*syscall.Stat_t); ok && int(stat.Uid) != os.Getuid() {
+			return fmt.Errorf("daemon socket directory %s is owned by uid %d, not the current user (uid %d); remove it or set TMPDIR", parent, stat.Uid, os.Getuid())
+		}
 		if err := os.Chmod(parent, 0700); err != nil {
 			return err
 		}
-	} else if err := os.MkdirAll(parent, 0700); err != nil {
+	} else if err := EnsureDir(parent); err != nil {
 		return err
 	}
 	st, err := os.Lstat(path)
@@ -57,26 +63,11 @@ func PrepareSocketPath(path string) error {
 	if CanConnectWorker(path, 250*time.Millisecond) {
 		return fmt.Errorf("daemon socket already in use: %s", path)
 	}
-	lock := path + ".lock"
-	deadline := time.Now().Add(15 * time.Second)
-	for {
-		err := os.Mkdir(lock, 0700)
-		if err == nil {
-			break
-		}
-		if !os.IsExist(err) {
-			return fmt.Errorf("daemon socket cleanup lock: %w", err)
-		}
-		if info, e := os.Stat(lock); e == nil && time.Since(info.ModTime()) > socketLockStaleAfter {
-			_ = os.RemoveAll(lock)
-			continue
-		}
-		if time.Now().After(deadline) {
-			return fmt.Errorf("timed out waiting for daemon socket cleanup lock: %s", path)
-		}
-		time.Sleep(25 * time.Millisecond)
+	unlock, err := acquireSocketCleanupLock(path, 15*time.Second)
+	if err != nil {
+		return err
 	}
-	defer os.RemoveAll(lock)
+	defer unlock()
 	current, err := os.Lstat(path)
 	if os.IsNotExist(err) {
 		return nil
@@ -125,28 +116,65 @@ func PrepareSocketPath(path string) error {
 
 func dirExists(path string) bool { st, err := os.Lstat(path); return err == nil && st.IsDir() }
 
-// CleanupSocketPath removes only the exact socket inode owned by this instance.
-func CleanupSocketPath(path string, expected os.FileInfo) {
-	if expected == nil {
-		return
-	}
+func acquireSocketCleanupLock(path string, wait time.Duration) (func(), error) {
 	lock := path + ".lock"
-	if os.Mkdir(lock, 0700) != nil {
+	deadline := time.Now().Add(wait)
+	for {
+		err := os.Mkdir(lock, 0700)
+		if err == nil {
+			return func() { _ = os.RemoveAll(lock) }, nil
+		}
+		if !os.IsExist(err) {
+			return nil, fmt.Errorf("daemon socket cleanup lock: %w", err)
+		}
+		if info, statErr := os.Stat(lock); statErr == nil && time.Since(info.ModTime()) > socketLockStaleAfter {
+			_ = os.RemoveAll(lock)
+			continue
+		}
+		if !time.Now().Before(deadline) {
+			return nil, fmt.Errorf("timed out waiting for daemon socket cleanup lock: %s", path)
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+}
+
+// CleanupSocketPath removes the path under the cleanup lock, respecting an optional identity gate.
+func CleanupSocketPath(path string, expected os.FileInfo) {
+	if _, err := os.Lstat(path); err != nil {
 		return
 	}
-	defer os.RemoveAll(lock)
-	st, err := os.Lstat(path)
-	if err != nil || !os.SameFile(st, expected) {
+	unlock, err := acquireSocketCleanupLock(path, 0)
+	if err != nil {
 		return
+	}
+	defer unlock()
+	if expected != nil {
+		st, statErr := os.Lstat(path)
+		if statErr != nil || !os.SameFile(st, expected) {
+			return
+		}
 	}
 	_ = os.Remove(path)
 }
 
-// CleanupSocketPathAfterClose preserves live replacements and saturated listeners.
+// CleanupSocketPathAfterClose preserves live replacements and ambiguous probes.
 func CleanupSocketPathAfterClose(path string, expected os.FileInfo) {
-	if expected == nil || !CanConnectWorker(path, 1*time.Millisecond) {
-		CleanupSocketPath(path, expected)
+	if expected == nil || runtime.GOOS != "linux" {
+		return
 	}
+	if _, err := os.Lstat(path); err != nil || !unixListenerDefinitelyClosed(path) {
+		return
+	}
+	CleanupSocketPath(path, expected)
+}
+
+func unixListenerDefinitelyClosed(path string) bool {
+	conn, err := net.DialTimeout("unix", path, time.Millisecond)
+	if err == nil {
+		_ = conn.Close()
+		return false
+	}
+	return errors.Is(err, syscall.ECONNREFUSED)
 }
 
 // RestrictSocketPath limits socket access to its owner.
