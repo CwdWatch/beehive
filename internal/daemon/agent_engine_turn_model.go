@@ -2,7 +2,12 @@ package daemon
 
 import (
 	"context"
+	"fmt"
+	"path/filepath"
 	"time"
+
+	"github.com/csmoke66/beehive/internal/core"
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 // RetryDelay waits for the provider backoff unless the caller cancels first.
@@ -36,4 +41,31 @@ func ClassifyTurnAttempt(result TurnAttemptResult) TurnResult {
 		return TurnResult{Kind: AgentTurnAborted}
 	}
 	return TurnResult{Kind: AgentTurnSettled, Assistant: result.Message}
+}
+
+// MissingCredentialMessage reports a provider login hint before a turn starts.
+func (e *AgentSessionEngine) MissingCredentialMessage(model types.Model) *string {
+	selection := e.modelSelection.Current()
+	if e.config.FauxScript != nil || selection.APIKey != nil {
+		return nil
+	}
+	resolution := e.ResolveRequestAuth(model)
+	if resolution.Error != nil || resolution.APIKey != nil && *resolution.APIKey != "" {
+		return nil
+	}
+	e.modelRegistryMu.RLock()
+	registry := e.modelRegistry
+	e.modelRegistryMu.RUnlock()
+	if registry != nil && registry.HasConfiguredAuth(&model) {
+		return nil
+	}
+	credential, hasCredential := e.requestAuthStore().GetAll().Credential(model.Provider)
+	var message string
+	if hasCredential && credential.Type == "oauth" {
+		message = fmt.Sprintf("Authentication failed for %q. Credentials may have expired or network is unavailable.\n\nRun /login to update credentials.", model.Provider)
+	} else {
+		docs := core.DocsPath()
+		message = fmt.Sprintf("No API key found for %s.\n\nUse /login to log into a provider via OAuth or API key. See:\n  %s\n  %s", model.Provider, filepath.Join(docs, "providers.md"), filepath.Join(docs, "models.md"))
+	}
+	return &message
 }

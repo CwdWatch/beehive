@@ -2,9 +2,11 @@ package daemon
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/csmoke66/beehive/internal/agent"
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 func TestAgentEventValueSerializesAssistantMessage(t *testing.T) {
@@ -24,6 +26,18 @@ func TestAgentEventValueSerializesAssistantMessage(t *testing.T) {
 	}
 	if payload.Message["role"] != "assistant" || payload.Message["model"] != "m" {
 		t.Fatalf("message=%v", payload.Message)
+	}
+}
+
+func TestMissingCredentialMessageIncludesProviderHelp(t *testing.T) {
+	dir := t.TempDir()
+	engine, err := NewAgentSessionEngine(AgentEngineConfig{CWD: dir, AgentDir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	message := engine.MissingCredentialMessage(types.Model{Provider: "provider"})
+	if message == nil || !strings.Contains(*message, "No API key found for provider.") || !strings.Contains(*message, "providers.md") {
+		t.Fatalf("message=%v", message)
 	}
 }
 
