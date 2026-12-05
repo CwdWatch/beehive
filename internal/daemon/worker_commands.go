@@ -373,6 +373,8 @@ func (w *Worker) DispatchCommand(ctx context.Context, command string, payload js
 		return w.HandleMarkAnthropicWarningShown()
 	case WorkerHandlerHandleGetSessionContext:
 		return w.HandleGetSessionContext()
+	case WorkerHandlerHandleSetSessionContext:
+		return w.HandleSetSessionContext(payload)
 	case WorkerHandlerHandleAppendCustomMessage:
 		var message map[string]any
 		if err := json.Unmarshal(payload, &message); err != nil {
