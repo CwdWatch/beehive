@@ -2,7 +2,9 @@ package daemon
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"path/filepath"
 	"testing"
 )
 
@@ -18,6 +20,39 @@ func TestRPCSessionHandleLeaseBlocksReplacement(t *testing.T) {
 		t.Fatal("replacement lock remained blocked after releasing the handle lease")
 	}
 	session.mu.Unlock()
+}
+
+func TestRPCSessionReleasesLeasesWhenHandlesRetire(t *testing.T) {
+	root := t.TempDir()
+	oldPath := filepath.Join(root, "old.jsonl")
+	nextPath := filepath.Join(root, "next.jsonl")
+	oldLease, err := AcquireRuntimeSessionLease(oldPath, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer oldLease.Release()
+	nextLease, err := AcquireRuntimeSessionLease(nextPath, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer nextLease.Release()
+
+	oldHandle := &RPCEngineHandle{SessionLease: oldLease}
+	releaseRPCEngineSessionLease(oldHandle)
+	if LiveLeaseOwnerFor(root, oldPath) != nil {
+		t.Fatal("replaced handle retained its session lease")
+	}
+	if LiveLeaseOwnerFor(root, nextPath) == nil {
+		t.Fatal("replacement handle lost its session lease")
+	}
+
+	session := NewRPCSession(&RPCEngineHandle{SessionLease: nextLease}, nil, nil)
+	if err := session.Dispose(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if LiveLeaseOwnerFor(root, nextPath) != nil {
+		t.Fatal("disposed handle retained its session lease")
+	}
 }
 
 func TestRPCSessionBuffersConnectionEventsUntilPromptResponseFlush(t *testing.T) {

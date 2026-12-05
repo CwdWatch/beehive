@@ -238,6 +238,8 @@ func (s *RPCSession) ReplaceLocked(ctx context.Context, request RPCEngineRequest
 	}
 	if adoptedLease != nil {
 		replacement.SessionLease = adoptedLease
+	} else if live.SessionLease != replacement.SessionLease {
+		releaseRPCEngineSessionLease(live)
 	}
 	s.handle = replacement
 	s.sub = newSub
@@ -248,13 +250,26 @@ func (s *RPCSession) ReplaceLocked(ctx context.Context, request RPCEngineRequest
 	return nil
 }
 
+func releaseRPCEngineSessionLease(handle *RPCEngineHandle) {
+	if handle != nil && handle.SessionLease != nil {
+		handle.SessionLease.Release()
+	}
+}
+
 // Dispose settles the active turn before unsubscribing and disposing its kernel.
 func (s *RPCSession) Dispose(ctx context.Context) error {
 	s.epoch.Add(1)
-	s.mu.RLock()
-	handle, sub := s.handle, s.sub
-	s.mu.RUnlock()
-	if handle == nil || handle.Engine == nil || handle.Engine.Session == nil {
+	handle, releaseHandle := s.HandleLease()
+	defer releaseHandle()
+	if handle == nil {
+		return nil
+	}
+	defer releaseRPCEngineSessionLease(handle)
+	sub := s.sub
+	if handle.Engine == nil || handle.Engine.Session == nil || handle.Engine.Session.Agent == nil {
+		if sub != nil {
+			sub.Unsubscribe()
+		}
 		return nil
 	}
 	if err := handle.Engine.Session.Agent.WaitForIdle(ctx); err != nil {
