@@ -146,9 +146,9 @@ func accountStatesFor(service McpServiceDescriptor, creds SnapshotCredentials, r
 	staticToken := isPasteableTokenService(service)
 	ids := []string{service.ServiceID}
 	aliases := make([]string, 0)
-	for id, record := range records {
-		if record.ServiceID == service.ServiceID && id != service.ServiceID {
-			aliases = append(aliases, id)
+	for _, record := range records {
+		if record.ServiceID == service.ServiceID && record.ConnectionID != service.ServiceID {
+			aliases = append(aliases, record.ConnectionID)
 		}
 	}
 	sort.Strings(aliases)

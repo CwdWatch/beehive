@@ -40,3 +40,15 @@ func TestAccountStatesWithoutEndpointAreEmptySlice(t *testing.T) {
 		t.Fatalf("account states = %#v, want non-nil empty slice", states)
 	}
 }
+
+func TestAccountStatesUseRecordConnectionIDForAliases(t *testing.T) {
+	endpoint := "https://service.example/mcp"
+	credential := AuthCredential{Type: "oauth", Access: "token", Endpoint: &endpoint, Expires: time.Now().Add(time.Minute).UnixMilli()}
+	credentials := SnapshotCredentials{Credentials: map[string]AuthCredential{mcpCredentialKey("alias"): credential}}
+	records := map[string]McpConnectionRecord{"storage-key": {ConnectionID: "alias", ServiceID: "svc", Status: McpConnectionPending}}
+	service := McpServiceDescriptor{ServiceID: "svc", Transport: DescriptorTransport{Kind: "http", URL: endpoint}, AuthStrategy: AuthOauth}
+	states := accountStatesFor(service, credentials, records)
+	if len(states) != 1 || states[0].ConnectionID != "alias" || states[0].Status != McpStatusPending {
+		t.Fatalf("account states = %#v", states)
+	}
+}
