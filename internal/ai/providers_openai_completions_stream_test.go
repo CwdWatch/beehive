@@ -2,6 +2,7 @@ package ai
 
 import (
 	"encoding/json"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -288,5 +289,83 @@ func TestCompletionDoneMarkerEndsOpenToolCallStream(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("tool call missing after [DONE]: %#v", message.Content)
+	}
+}
+
+func TestOpenAICompletionServiceTierPricing(t *testing.T) {
+	cases := []struct {
+		name, modelID, tier  string
+		earlierTier          bool
+		input, output, total float64
+	}{
+		{name: "priority captured from earlier chunk", modelID: "gpt-5.5", tier: "priority", earlierTier: true, input: 3.125, output: 25, total: 28.125},
+		{name: "priority doubles newer model", modelID: "gpt-5.6", tier: "priority", input: 2.5, output: 20, total: 22.5},
+		{name: "flex halves cost", modelID: "gpt-5.5", tier: "flex", input: 0.625, output: 5, total: 5.625},
+		{name: "default keeps catalog cost", modelID: "gpt-5.5", tier: "default", input: 1.25, output: 10, total: 11.25},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			model := Model{ID: tc.modelID, Api: APIOpenAICompletions, Provider: "openai", Cost: types.ModelCost{Input: types.JsNumber(1.25), Output: types.JsNumber(10)}}
+			message := completionMessageForModel(t, model, openAIServiceTierSSE(tc.tier, tc.earlierTier))
+			assertCompletionCost(t, message, tc.input, tc.output, tc.total)
+		})
+	}
+}
+
+func TestOpenRouterCompletionServiceTierAndReportedCost(t *testing.T) {
+	cases := []struct {
+		name, usageFields    string
+		input, output, total float64
+	}{
+		{name: "gateway priority does not change catalog price", input: 0.025, output: 0.025, total: 0.05},
+		{name: "reported cost scales estimate", usageFields: `,"cost":0.07,"is_byok":false`, input: 0.035, output: 0.035, total: 0.07},
+		{name: "BYOK includes upstream bill", usageFields: `,"cost":0.003,"is_byok":true,"cost_details":{"upstream_inference_cost":0.2}`, input: 0.1015, output: 0.1015, total: 0.203},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			model := Model{ID: "anthropic/claude-fable-5", Api: APIOpenAICompletions, Provider: "openrouter", Cost: types.ModelCost{Input: types.JsNumber(0.5), Output: types.JsNumber(0.5)}}
+			message := completionMessageForModel(t, model, openRouterCompletionSSE(tc.usageFields))
+			assertCompletionCost(t, message, tc.input, tc.output, tc.total)
+		})
+	}
+}
+
+func completionMessageForModel(t *testing.T, model Model, body string) *types.AssistantMessage {
+	t.Helper()
+	server := serveSSE(body)
+	defer server.Close()
+	model.BaseURL = server.URL
+	key := "test"
+	stream := StreamOpenAICompletions(&model, &Context{}, &OpenAICompletionOptions{Base: StreamOptions{APIKey: &key}})
+	_, message := streamEvents(t, stream)
+	if message == nil || message.ErrorMessage != nil || message.StopReason == types.StopReasonError {
+		t.Fatalf("completion stream failed: %#v", message)
+	}
+	return message
+}
+
+func openAIServiceTierSSE(tier string, earlier bool) string {
+	tierField := `,"service_tier":"` + tier + `"`
+	contentTier := ""
+	usageTier := tierField
+	if earlier {
+		contentTier = tierField
+		usageTier = ""
+	}
+	content := `data: {"id":"chatcmpl-1","object":"chat.completion.chunk"` + contentTier + `,"choices":[{"index":0,"delta":{"role":"assistant","content":"Hi"}}]}` + "\n\n"
+	usage := `data: {"id":"chatcmpl-1","object":"chat.completion.chunk"` + usageTier + `,"choices":[],"usage":{"prompt_tokens":1000000,"completion_tokens":1000000,"total_tokens":2000000,"prompt_tokens_details":{"cached_tokens":0}}}` + "\n\n"
+	return content + usage + completionDone
+}
+
+func openRouterCompletionSSE(usageFields string) string {
+	content := `data: {"id":"gen-01","object":"chat.completion.chunk","model":"anthropic/claude-fable-5","service_tier":"priority","choices":[{"index":0,"delta":{"role":"assistant","content":"Hi"}}]}` + "\n\n"
+	usage := `data: {"id":"gen-01","object":"chat.completion.chunk","choices":[],"usage":{"prompt_tokens":50000,"completion_tokens":50000,"total_tokens":100000,"prompt_tokens_details":{"cached_tokens":0}` + usageFields + `}}` + "\n\n"
+	return content + usage + completionDone
+}
+
+func assertCompletionCost(t *testing.T, message *types.AssistantMessage, input, output, total float64) {
+	t.Helper()
+	if math.Abs(float64(message.Usage.Cost.Input)-input) > 1e-9 || math.Abs(float64(message.Usage.Cost.Output)-output) > 1e-9 || math.Abs(float64(message.Usage.Cost.Total)-total) > 1e-9 {
+		t.Fatalf("cost = %#v, want input=%v output=%v total=%v", message.Usage.Cost, input, output, total)
 	}
 }
