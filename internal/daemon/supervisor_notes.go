@@ -135,25 +135,13 @@ func (s *Supervisor) noteChildrenClosed(count int) {
 		core.TrackWorkerChildrenClosed(telemetryEventSink{client: client}, count)
 	}
 }
-func (s *Supervisor) noteProviderStatusViewed(providers []core.ProviderStatus, refresh bool) {
+func (s *Supervisor) noteProviderStatusViewed(providers []core.ProviderStatus, policy core.ProviderStatusCachePolicy) {
 	if !s.telemetryRecordingOn() {
 		return
 	}
-	client := s.telemetryClient()
-	if client == nil {
-		return
+	if client := s.telemetryClient(); client != nil {
+		core.TrackProviderStatusViewed(telemetryEventSink{client: client}, providers, policy)
 	}
-	failed := 0
-	for _, provider := range providers {
-		if provider.State == core.StateExpired || provider.State == core.StateError {
-			failed++
-		}
-	}
-	client.Track("provider status viewed", telemetry.Properties{
-		"provider_count": len(providers),
-		"error_count":    failed,
-		"refresh":        refresh,
-	})
 }
 func (s *Supervisor) noteDeletedChildUsageCaptured(source string, count int) {
 	if !s.telemetryRecordingOn() {
@@ -229,15 +217,10 @@ func CleanLogLine(message string) string {
 
 // sendDaemonEventSummary emits only schema-approved counters, never session data.
 func sendDaemonEventSummary(client *TelemetryClient, counts DaemonEventCounts) {
-	properties := telemetry.Properties{
-		"kind":      "summary",
-		"window_ms": uint64(time.Since(counts.windowStarted).Milliseconds()),
-	}
-	for key, count := range counts.counts {
-		properties[key] = count
-	}
-	if _, ok := counts.counts["saved_sessions_list_count"]; ok {
-		properties["saved_sessions_usage_rows_max"] = counts.savedSessionsUsageRowsMax
-	}
-	client.Track("daemon event", properties)
+	core.TrackDaemonEventSummary(
+		telemetryEventSink{client: client},
+		uint64(time.Since(counts.windowStarted).Milliseconds()),
+		counts.counts,
+		counts.savedSessionsUsageRowsMax,
+	)
 }

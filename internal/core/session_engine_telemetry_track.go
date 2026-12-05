@@ -11,6 +11,33 @@ func trackProps(sink TelemetryEventSink, event string, props map[string]any) {
 	}
 }
 
+// TrackDaemonEventSummary records only the supervision window's event counts.
+func TrackDaemonEventSummary(sink TelemetryEventSink, windowMS uint64, counts map[string]uint64, savedSessionsUsageRowsMax uint64) {
+	properties := map[string]any{"kind": "summary", "window_ms": windowMS}
+	for key, count := range counts {
+		properties[key] = count
+	}
+	if _, ok := counts["saved_sessions_list_count"]; ok {
+		properties["saved_sessions_usage_rows_max"] = savedSessionsUsageRowsMax
+	}
+	trackProps(sink, "daemon event", properties)
+}
+
+// TrackProviderStatusViewed reports aggregate status counts and whether the caller refreshed.
+func TrackProviderStatusViewed(sink TelemetryEventSink, providers []ProviderStatus, policy ProviderStatusCachePolicy) {
+	failed := 0
+	for _, provider := range providers {
+		if provider.State == StateExpired || provider.State == StateError {
+			failed++
+		}
+	}
+	trackProps(sink, "provider status viewed", map[string]any{
+		"provider_count": len(providers),
+		"error_count":    failed,
+		"refresh":        policy == ProviderStatusRefetch,
+	})
+}
+
 // TrackDeletedChildUsageCaptured records only source and count, never spend values.
 func TrackDeletedChildUsageCaptured(sink TelemetryEventSink, source string, count int) {
 	trackProps(sink, "daemon event", map[string]any{"kind": "deleted_child_usage_captured", "source": source, "count": count})
@@ -37,9 +64,9 @@ func TrackWorkerAdoption(sink TelemetryEventSink, adoptedLive, revived, skippedI
 	trackProps(sink, "daemon event", map[string]any{"kind": "worker_adoption", "adopted_live": adoptedLive, "revived": revived, "skipped_idle": skippedIdle, "stopped": stopped, "failed": failed})
 }
 
-// TrackCompactionAbortDeclared records a count-free cancellation event.
+// TrackCompactionAbortDeclared records the supervisor's compaction-abort declaration.
 func TrackCompactionAbortDeclared(sink TelemetryEventSink) {
-	trackProps(sink, "compaction abort declared", map[string]any{})
+	trackProps(sink, "daemon event", map[string]any{"kind": "compaction_abort_declared", "count": 1})
 }
 
 // TrackWorkerChildrenClosed reports the number of closed children.
