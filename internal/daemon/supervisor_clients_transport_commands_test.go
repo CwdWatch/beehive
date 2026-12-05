@@ -133,3 +133,27 @@ func TestTransportClientProviderStatusCommand(t *testing.T) {
 		t.Fatalf("provider status response = %+v, want successful empty providers list", response)
 	}
 }
+
+func TestDaemonClientRoutesWorkerIdlePassivation(t *testing.T) {
+	supervisor := &Supervisor{registry: NewSessionRegistry()}
+	request := clientCommandContext{
+		ctx:      context.Background(),
+		envelope: ParsedDaemonCommand{ID: "idle-1", Type: "worker_idle_passivation", Command: json.RawMessage(`{"workerToken":"missing"}`)},
+		command:  DaemonCommand{Type: "worker_idle_passivation", Payload: json.RawMessage(`{"workerToken":"missing"}`)},
+	}
+	result, handled := supervisor.executeDaemonClientCommand(request)
+	if !handled || len(result.Frames) != 1 {
+		t.Fatalf("worker idle passivation handled=%v result=%+v", handled, result)
+	}
+	var response struct {
+		Command string `json:"command"`
+		Success bool   `json:"success"`
+		Error   string `json:"error"`
+	}
+	if err := json.Unmarshal(result.Frames[0], &response); err != nil {
+		t.Fatal(err)
+	}
+	if response.Command != "worker_idle_passivation" || response.Success || response.Error != "Worker authentication failed" {
+		t.Fatalf("worker idle passivation response = %+v", response)
+	}
+}
