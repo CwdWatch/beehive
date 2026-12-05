@@ -234,6 +234,15 @@ func (w *Worker) HandlePrompt(payload json.RawMessage, wait bool) DaemonResponse
 	if isInboxNoticeCustomType(custom) {
 		return failure(inboxNoticeIntakeError())
 	}
+	admissionQueued := false
+	if admissionID != "" {
+		w.promptAdmissions.register(admissionID)
+		defer func() {
+			if !admissionQueued {
+				w.promptAdmissions.clear(admissionID)
+			}
+		}()
+	}
 	w.Mu.Lock()
 	if !w.Core.Created {
 		w.Mu.Unlock()
@@ -253,7 +262,6 @@ func (w *Worker) HandlePrompt(payload json.RawMessage, wait bool) DaemonResponse
 	}
 	item := QueuedItem{Message: message, Priority: PriorityHuman, CustomMessage: custom, Images: images, Policy: TurnDirect}
 	if admissionID != "" {
-		w.promptAdmissions.register(admissionID)
 		if !w.promptAdmissions.commit(admissionID) {
 			w.Mu.Unlock()
 			return failure("Prompt admission was cancelled.")
@@ -273,6 +281,7 @@ func (w *Worker) HandlePrompt(payload json.RawMessage, wait bool) DaemonResponse
 		item.Done = done
 	}
 	w.Core.Enqueue(lane, item)
+	admissionQueued = admissionID != ""
 	close(w.stateChanged)
 	w.stateChanged = make(chan struct{})
 	w.Mu.Unlock()
