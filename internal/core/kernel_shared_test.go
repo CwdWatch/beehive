@@ -1,17 +1,20 @@
 package core
 
-import "testing"
+import (
+	"encoding/json"
+	"testing"
+)
 
 func TestHostRequestHandlersCloneAndMerge(t *testing.T) {
 	a := HostRequestHandlers{}
-	a.Register("one", func(HostRequestPayload) ([]byte, error) { return []byte("1"), nil })
+	a.Register("one", func(HostRequestPayload) (json.RawMessage, error) { return json.RawMessage("1"), nil })
 	clone := a.Clone()
-	clone.Register("two", func(HostRequestPayload) ([]byte, error) { return []byte("2"), nil })
+	clone.Register("two", func(HostRequestPayload) (json.RawMessage, error) { return json.RawMessage("2"), nil })
 	if a.Len() != 1 || clone.Len() != 2 {
 		t.Fatalf("copy-on-write lengths: %d %d", a.Len(), clone.Len())
 	}
 	b := HostRequestHandlers{}
-	b.Register("one", func(HostRequestPayload) ([]byte, error) { return []byte("override"), nil })
+	b.Register("one", func(HostRequestPayload) (json.RawMessage, error) { return json.RawMessage("override"), nil })
 	a.Merge(b)
 	h, ok := a.Get("one")
 	if !ok {
