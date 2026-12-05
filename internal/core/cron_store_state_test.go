@@ -70,3 +70,53 @@ func TestWriteJobsStatePropagatesRenameFailure(t *testing.T) {
 		t.Fatal("expected failure when replacing a directory with a file")
 	}
 }
+
+func TestCronStateLockUsesLockDirectory(t *testing.T) {
+	path := t.TempDir() + "/jobs.json"
+	lockPath := LockPathFor(path)
+	called := false
+	lockWasDirectory := false
+	store := NewAgentCronJobStore(path)
+	if err := store.withFileLocks([]string{path, path}, func() error {
+		called = true
+		info, err := os.Stat(lockPath)
+		if err != nil {
+			return err
+		}
+		lockWasDirectory = info.IsDir()
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !called || !lockWasDirectory {
+		t.Fatalf("cron state lock was not held as a directory: called=%t directory=%t", called, lockWasDirectory)
+	}
+	if _, err := os.Stat(lockPath); !os.IsNotExist(err) {
+		t.Fatalf("cron state lock remains after the operation: %v", err)
+	}
+}
+
+func TestRecoverInterruptedInStateFiltersDispatchIDs(t *testing.T) {
+	now := uint64(1_700_000_000_000)
+	state := CronJobsState{
+		Jobs: []AgentCronJob{
+			{ID: "once", Status: JobStatusActive, Schedule: AgentCronSchedule{Kind: ScheduleKindOnce}},
+			{ID: "interval", Status: JobStatusActive, Schedule: AgentCronSchedule{Kind: ScheduleKindInterval}},
+		},
+		Dispatches: []AgentCronDispatchRecord{
+			{ID: "once-dispatch", JobID: "once"},
+			{ID: "interval-dispatch", JobID: "interval"},
+		},
+	}
+	recovered := make([]AgentCronJob, 0)
+	recoverInterruptedInState(&state, now, &recovered, map[string]struct{}{"once-dispatch": {}})
+	if len(state.Dispatches) != 1 || state.Dispatches[0].ID != "interval-dispatch" {
+		t.Fatalf("unselected dispatches were not retained: %+v", state.Dispatches)
+	}
+	if len(recovered) != 1 || recovered[0].ID != "once" || recovered[0].Status != JobStatusCompleted || recovered[0].UpdatedAt != IsoFromMillis(now) || recovered[0].LastError == nil || *recovered[0].LastError != "Interrupted before scheduled operation completion" {
+		t.Fatalf("selected interrupted job was not recovered: %+v", recovered)
+	}
+	if state.Jobs[1].Status != JobStatusActive || state.Jobs[1].LastError != nil {
+		t.Fatalf("unselected job was changed: %+v", state.Jobs[1])
+	}
+}

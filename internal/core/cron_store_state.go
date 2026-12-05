@@ -14,7 +14,7 @@ func IsoFromMillis(ms uint64) string { return time.UnixMilli(int64(ms)).UTC().Fo
 
 func (s *AgentCronJobStore) statePathsLocked() []string {
 	if !s.sessionArtifactMode {
-		return []string{s.FilePath}
+		return []string{s.requireFilePath()}
 	}
 	paths := make([]string, 0, len(s.artifactFiles))
 	for _, path := range s.artifactFiles {
@@ -22,6 +22,13 @@ func (s *AgentCronJobStore) statePathsLocked() []string {
 	}
 	sort.Strings(paths)
 	return paths
+}
+
+func (s *AgentCronJobStore) requireFilePath() string {
+	if s.sessionArtifactMode {
+		panic("Cron job store requires a file path")
+	}
+	return s.FilePath
 }
 func ReadJobsState(path string) CronJobsState {
 	empty := CronJobsState{Jobs: []AgentCronJob{}, Dispatches: []AgentCronDispatchRecord{}}
@@ -102,6 +109,15 @@ func ReadJobsState(path string) CronJobsState {
 	})
 	return state
 }
+func writeJobsFile(path string, jobs []AgentCronJob, mergeCurrent bool) error {
+	state := ReadJobsState(path)
+	if mergeCurrent {
+		jobs = mergeFreshCronJobs(state.Jobs, jobs)
+	}
+	state.Jobs = jobs
+	return WriteJobsState(path, state)
+}
+
 func WriteJobsState(path string, state CronJobsState) error {
 	if state.Jobs == nil {
 		state.Jobs = []AgentCronJob{}

@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"syscall"
 	"time"
 )
 
@@ -351,30 +350,52 @@ func (s *AgentCronJobStore) recordDispatchResult(dispatchID string, result Dispa
 	})
 	return updated, err
 }
+func recoverInterruptedInState(state *CronJobsState, now uint64, recovered *[]AgentCronJob, dispatchIDs map[string]struct{}) {
+	interrupted := make([]AgentCronDispatchRecord, 0, len(state.Dispatches))
+	for _, dispatch := range state.Dispatches {
+		if dispatchIDs == nil {
+			interrupted = append(interrupted, dispatch)
+		} else if _, ok := dispatchIDs[dispatch.ID]; ok {
+			interrupted = append(interrupted, dispatch)
+		}
+	}
+	if len(interrupted) == 0 {
+		return
+	}
+	interruptedJobIDs := make(map[string]struct{}, len(interrupted))
+	for _, dispatch := range interrupted {
+		interruptedJobIDs[dispatch.JobID] = struct{}{}
+	}
+	if dispatchIDs == nil {
+		state.Dispatches = nil
+	} else {
+		remaining := state.Dispatches[:0]
+		for _, dispatch := range state.Dispatches {
+			if _, remove := dispatchIDs[dispatch.ID]; !remove {
+				remaining = append(remaining, dispatch)
+			}
+		}
+		state.Dispatches = remaining
+	}
+	nowISO := IsoFromMillis(now)
+	for i := range state.Jobs {
+		job := &state.Jobs[i]
+		if _, ok := interruptedJobIDs[job.ID]; !ok || job.Status != JobStatusActive {
+			continue
+		}
+		if job.Schedule.Kind == ScheduleKindOnce {
+			job.Status = JobStatusCompleted
+		}
+		job.LastError = stringPtr("Interrupted before scheduled operation completion")
+		job.UpdatedAt = nowISO
+		*recovered = append(*recovered, *job)
+	}
+}
+
 func (s *AgentCronJobStore) recoverInterruptedDispatches(now uint64) ([]AgentCronJob, error) {
 	recovered := make([]AgentCronJob, 0)
 	_, err := s.mutateStates(func(state *CronJobsState) []AgentCronDispatch {
-		if len(state.Dispatches) == 0 {
-			return nil
-		}
-		interrupted := map[string]bool{}
-		for _, d := range state.Dispatches {
-			interrupted[d.JobID] = true
-		}
-		state.Dispatches = nil
-		nowISO := IsoFromMillis(now)
-		for i := range state.Jobs {
-			job := &state.Jobs[i]
-			if !interrupted[job.ID] || job.Status != JobStatusActive {
-				continue
-			}
-			if job.Schedule.Kind == ScheduleKindOnce {
-				job.Status = JobStatusCompleted
-			}
-			job.LastError = stringPtr("Interrupted before scheduled operation completion")
-			job.UpdatedAt = nowISO
-			recovered = append(recovered, *job)
-		}
+		recoverInterruptedInState(state, now, &recovered, nil)
 		return nil
 	})
 	return recovered, err
@@ -433,12 +454,7 @@ func (s *AgentCronJobStore) writeJobs(jobs []AgentCronJob) error {
 		paths := s.statePathsLocked()
 		err = s.withFileLocks(paths, func() error {
 			for _, path := range paths {
-				state, err := readCronState(path)
-				if err != nil {
-					return err
-				}
-				state.Jobs = mergeFreshCronJobs(state.Jobs, jobs)
-				if err = WriteJobsState(path, state); err != nil {
+				if err := writeJobsFile(path, jobs, true); err != nil {
 					return err
 				}
 			}
@@ -498,36 +514,24 @@ func (s *AgentCronJobStore) withFileLocks(paths []string, fn func() error) error
 		}
 	}
 	paths = uniquePaths
-	files := make([]*os.File, 0, len(paths))
+	locks := make([]*LockDir, 0, len(paths))
 	defer func() {
-		for i := len(files) - 1; i >= 0; i-- {
-			_ = syscall.Flock(int(files[i].Fd()), syscall.LOCK_UN)
-			_ = files[i].Close()
+		for i := len(locks) - 1; i >= 0; i-- {
+			_ = locks[i].Close()
 		}
 	}()
 	for _, path := range paths {
 		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 			return err
 		}
-		f, err := os.OpenFile(path+".lock", os.O_CREATE|os.O_RDWR, 0600)
+		lock, err := AcquireLockDirRetrying(path, 30*time.Second, 100, 10*time.Millisecond)
 		if err != nil {
-			return err
-		}
-		files = append(files, f)
-		deadline := time.Now().Add(time.Second)
-		for {
-			err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
-			if err == nil {
-				break
-			}
-			if !errors.Is(err, syscall.EWOULDBLOCK) && !errors.Is(err, syscall.EAGAIN) {
-				return err
-			}
-			if time.Now().After(deadline) {
+			if errors.Is(err, os.ErrExist) {
 				return fmt.Errorf("cron jobs state lock not acquired; skipped")
 			}
-			time.Sleep(10 * time.Millisecond)
+			return err
 		}
+		locks = append(locks, lock)
 	}
 	return fn()
 }
