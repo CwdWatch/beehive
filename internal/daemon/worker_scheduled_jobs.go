@@ -191,15 +191,19 @@ func (w *Worker) Activity() core.HeartbeatSessionActivity {
 		IsCompacting:          coreState.Compacting,
 		IsRetrying:            coreState.RetryAbortRequested,
 		IsBashRunning:         w.userBash != nil && w.userBash.IsRunning(),
-		HasPendingSessionWork: coreState.HasOngoingWork(),
-		UnfinishedActionCount: len(coreState.RunningToolCalls) + len(coreState.PendingNextTurn),
+		HasPendingSessionWork: len(coreState.PendingNextTurn) != 0,
+		UnfinishedActionCount: len(coreState.Steering) + len(coreState.FollowUp),
 	}
 }
 
 func (w *Worker) PersistedTargetGone(job core.AgentCronJob) bool {
 	binding := w.sessionJobBinding()
-	return binding.SessionID == "" || binding.SessionFile == "" ||
-		job.SessionID != binding.SessionID || !SameSessionFile(job.SessionFile, binding.SessionFile)
+	if binding.SessionID == "" || binding.SessionFile == "" ||
+		job.SessionID != binding.SessionID || !SameSessionFile(job.SessionFile, binding.SessionFile) {
+		return true
+	}
+	info, ok := ReadSessionInfo(job.SessionFile)
+	return !ok || info.ID != job.SessionID || info.State == nil || *info.State != "active"
 }
 
 func (w *Worker) QueueScheduledFire(ctx context.Context, job core.AgentCronJob) (ScheduledJobOutcome, error) {
@@ -227,7 +231,7 @@ func (w *Worker) QueueScheduledFire(ctx context.Context, job core.AgentCronJob) 
 		QueueKey:      &jobID,
 		AdmissionID:   &jobID,
 		QueueVisible:  true,
-		Policy:        TurnQueued,
+		Policy:        TurnInjected,
 		Done:          make(chan TurnSettle, 1),
 	}
 	if job.Label != nil {
@@ -239,10 +243,16 @@ func (w *Worker) QueueScheduledFire(ctx context.Context, job core.AgentCronJob) 
 	w.checkpointQueueRecovery(QueueCheckpoint{Admitted: true, Operation: "scheduled_job_fire"})
 	select {
 	case settle := <-item.Done:
-		if err, failed := settle.WireError(); failed {
-			return ScheduledJobSkipped, errors.New(err)
+		switch settle.Kind {
+		case TurnCompleted, TurnAborted:
+			return ScheduledJobRan, nil
+		case TurnWithdrawn:
+			return ScheduledJobSkipped, nil
+		case TurnFailed:
+			return ScheduledJobSkipped, errors.New(settle.Text)
+		default:
+			return ScheduledJobSkipped, fmt.Errorf("unknown turn settle: %d", settle.Kind)
 		}
-		return ScheduledJobRan, nil
 	case <-ctx.Done():
 		if w.withdrawScheduledItem(jobID) {
 			return ScheduledJobSkipped, ctx.Err()
