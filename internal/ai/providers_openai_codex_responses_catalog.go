@@ -25,7 +25,8 @@ func ParseCodexModels(body []byte) ([]CatalogModel, error) {
 		return nil, err
 	}
 	var rows []map[string]json.RawMessage
-	if err := json.Unmarshal(root["models"], &rows); err != nil {
+	modelsJSON, ok := root["models"]
+	if !ok || string(modelsJSON) == "null" || json.Unmarshal(modelsJSON, &rows) != nil {
 		return nil, fmt.Errorf("invalid Codex model catalog")
 	}
 	out := make([]CatalogModel, 0, len(rows))

@@ -16,3 +16,9 @@ func TestParseCodexModelsAndDaybreak(t *testing.T) {
 		t.Fatal("missing daybreak access program")
 	}
 }
+
+func TestParseCodexModelsRequiresModelsArray(t *testing.T) {
+	if _, err := ParseCodexModels([]byte(`{"models":null}`)); err == nil {
+		t.Fatal("expected invalid catalog error")
+	}
+}
