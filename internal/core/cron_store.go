@@ -25,16 +25,72 @@ type CronJobsState struct {
 	Dispatches []AgentCronDispatchRecord `json:"dispatches"`
 }
 type AgentCronJobStore struct {
-	mu                  sync.Mutex
-	FilePath            string
-	sessionArtifactMode bool
-	artifactFiles       map[string]string
-	jobs                []AgentCronJob
-	dispatches          []AgentCronDispatchRecord
+	mu                       sync.Mutex
+	heartbeatListenersMu     sync.RWMutex
+	FilePath                 string
+	sessionArtifactMode      bool
+	artifactFiles            map[string]string
+	jobs                     []AgentCronJob
+	dispatches               []AgentCronDispatchRecord
+	heartbeatChangeListeners []func()
 }
 
 func NewAgentCronJobStore(path string) *AgentCronJobStore {
 	return &AgentCronJobStore{FilePath: path, artifactFiles: map[string]string{}}
+}
+
+func (s *AgentCronJobStore) OnHeartbeatChange(listener func()) {
+	if listener == nil {
+		return
+	}
+	s.heartbeatListenersMu.Lock()
+	s.heartbeatChangeListeners = append(s.heartbeatChangeListeners, listener)
+	s.heartbeatListenersMu.Unlock()
+}
+
+func (s *AgentCronJobStore) notifyHeartbeatChange() {
+	s.heartbeatListenersMu.RLock()
+	listeners := append([]func(){}, s.heartbeatChangeListeners...)
+	s.heartbeatListenersMu.RUnlock()
+	for _, listener := range listeners {
+		listener()
+	}
+}
+
+func heartbeatCatalogSignature(jobs []AgentCronJob) string {
+	type entry struct {
+		ID              string            `json:"id"`
+		Status          JobStatus         `json:"status"`
+		Source          *string           `json:"source"`
+		RuntimeKind     *string           `json:"runtimeKind"`
+		DeliveryMode    *DeliveryMode     `json:"deliveryMode"`
+		ActiveSessionID string            `json:"activeSessionId"`
+		SessionID       string            `json:"sessionId"`
+		SessionFile     string            `json:"sessionFile"`
+		Cwd             string            `json:"cwd"`
+		Label           *string           `json:"label"`
+		Prompt          string            `json:"prompt"`
+		Schedule        AgentCronSchedule `json:"schedule"`
+		CreatedAt       string            `json:"createdAt"`
+	}
+	entries := make([]entry, 0)
+	for _, job := range jobs {
+		if !IsHeartbeatCronJob(job) || (job.Status != JobStatusActive && job.Status != JobStatusPaused) {
+			continue
+		}
+		entries = append(entries, entry{
+			ID: job.ID, Status: job.Status, Source: job.Source, RuntimeKind: job.RuntimeKind,
+			DeliveryMode: job.DeliveryMode, ActiveSessionID: job.ActiveSessionID,
+			SessionID: job.SessionID, SessionFile: job.SessionFile, Cwd: job.Cwd,
+			Label: job.Label, Prompt: job.Prompt, Schedule: job.Schedule, CreatedAt: job.CreatedAt,
+		})
+	}
+	sort.SliceStable(entries, func(i, j int) bool { return entries[i].ID < entries[j].ID })
+	encoded, err := json.Marshal(entries)
+	if err != nil {
+		return ""
+	}
+	return string(encoded)
 }
 func (s *AgentCronJobStore) load() error {
 	b, e := os.ReadFile(s.FilePath)

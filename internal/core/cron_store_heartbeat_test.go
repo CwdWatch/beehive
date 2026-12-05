@@ -51,3 +51,76 @@ func TestHeartbeatPauseEditResumeAndClear(t *testing.T) {
 		t.Fatalf("cancelled heartbeat should not be current: %+v", got)
 	}
 }
+
+func TestHeartbeatChangeListenersTrackCatalog(t *testing.T) {
+	const now uint64 = 1_700_000_000_000
+	store := NewAgentCronJobStore(t.TempDir() + "/jobs.json")
+	changes := 0
+	store.OnHeartbeatChange(func() { changes++ })
+	input := CreateAgentCronJobInput{
+		ActiveSessionID: "live-1", SessionID: "session-1", SessionFile: "/work/session.jsonl", Cwd: "/work",
+		Prompt: "continue", ScheduleText: "every 5m", Now: ptrUint64(now),
+	}
+	if _, err := store.Create(input); err != nil {
+		t.Fatal(err)
+	}
+	if changes != 0 {
+		t.Fatalf("non-heartbeat job notified listeners %d times", changes)
+	}
+	job, err := store.CreateHeartbeat(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if changes != 1 {
+		t.Fatalf("heartbeat creation notified listeners %d times, want 1", changes)
+	}
+	runTime := now + 1
+	if _, err = store.RecordRunResult(job.ID, RecordRunOptions{Now: &runTime}); err != nil {
+		t.Fatal(err)
+	}
+	if changes != 1 {
+		t.Fatalf("run metadata notified listeners %d times, want 1", changes)
+	}
+	if _, err = store.PauseHeartbeat("live-1", now+2); err != nil {
+		t.Fatal(err)
+	}
+	if changes != 2 {
+		t.Fatalf("heartbeat pause notified listeners %d times, want 2", changes)
+	}
+	if _, err = store.ResumeHeartbeat("live-1", now+3); err != nil {
+		t.Fatal(err)
+	}
+	if changes != 3 {
+		t.Fatalf("heartbeat resume notified listeners %d times, want 3", changes)
+	}
+	if got := store.GetHeartbeat("live-1"); got == nil || got.ID != job.ID {
+		t.Fatalf("unexpected current heartbeat: %+v", got)
+	}
+
+	artifactStore := NewSessionArtifactCronJobStore()
+	artifactDir := t.TempDir()
+	if !artifactStore.RegisterSessionArtifact("session-2", artifactDir) {
+		t.Fatal("failed to register session artifact")
+	}
+	artifactChanges := 0
+	artifactStore.OnHeartbeatChange(func() { artifactChanges++ })
+	artifactInput := CreateAgentCronJobInput{
+		ActiveSessionID: "live-2", SessionID: "session-2", SessionFile: "/work/session-2.jsonl", Cwd: "/work",
+		Prompt: "continue", ScheduleText: "every 5m", Now: ptrUint64(now),
+	}
+	artifactJob, err := artifactStore.CreateHeartbeat(artifactInput)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if artifactChanges != 1 {
+		t.Fatalf("artifact heartbeat creation notified listeners %d times, want 1", artifactChanges)
+	}
+	artifactJob.Prompt = "updated"
+	artifactJob.UpdatedAt = IsoFromMillis(now + 1)
+	if err = artifactStore.WriteJobsSessionArtifacts([]AgentCronJob{artifactJob}); err != nil {
+		t.Fatal(err)
+	}
+	if artifactChanges != 2 {
+		t.Fatalf("artifact heartbeat edit notified listeners %d times, want 2", artifactChanges)
+	}
+}

@@ -425,48 +425,66 @@ func (s *AgentCronJobStore) writeJobs(jobs []AgentCronJob) error {
 	if s.sessionArtifactMode {
 		return s.WriteJobsSessionArtifacts(jobs)
 	}
+	previousHeartbeatSignature := heartbeatCatalogSignature(s.readJobs())
+	var err error
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	paths := s.statePathsLocked()
-	return s.withFileLocks(paths, func() error {
-		for _, path := range paths {
-			state, err := readCronState(path)
-			if err != nil {
-				return err
+	func() {
+		defer s.mu.Unlock()
+		paths := s.statePathsLocked()
+		err = s.withFileLocks(paths, func() error {
+			for _, path := range paths {
+				state, err := readCronState(path)
+				if err != nil {
+					return err
+				}
+				state.Jobs = mergeFreshCronJobs(state.Jobs, jobs)
+				if err = WriteJobsState(path, state); err != nil {
+					return err
+				}
 			}
-			state.Jobs = mergeFreshCronJobs(state.Jobs, jobs)
-			if err = WriteJobsState(path, state); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
+			return nil
+		})
+	}()
+	if err != nil {
+		return err
+	}
+	if heartbeatCatalogSignature(s.readJobs()) != previousHeartbeatSignature {
+		s.notifyHeartbeatChange()
+	}
+	return nil
 }
 func (s *AgentCronJobStore) mutateStates(mutator func(*CronJobsState) []AgentCronDispatch) ([]AgentCronDispatch, error) {
 	return s.mutateStatesForPath(func(_ string, state *CronJobsState) []AgentCronDispatch { return mutator(state) })
 }
 func (s *AgentCronJobStore) mutateStatesForPath(mutator func(string, *CronJobsState) []AgentCronDispatch) ([]AgentCronDispatch, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	paths := s.statePathsLocked()
+	previousHeartbeatSignature := heartbeatCatalogSignature(s.readJobs())
 	result := make([]AgentCronDispatch, 0)
-	err := s.withFileLocks(paths, func() error {
-		for _, path := range paths {
-			state, e := readCronState(path)
-			if e != nil {
-				return e
-			}
-			before, _ := json.Marshal(state)
-			result = append(result, mutator(path, &state)...)
-			after, _ := json.Marshal(state)
-			if string(before) != string(after) {
-				if e = WriteJobsState(path, state); e != nil {
+	var err error
+	s.mu.Lock()
+	func() {
+		defer s.mu.Unlock()
+		paths := s.statePathsLocked()
+		err = s.withFileLocks(paths, func() error {
+			for _, path := range paths {
+				state, e := readCronState(path)
+				if e != nil {
 					return e
 				}
+				before, _ := json.Marshal(state)
+				result = append(result, mutator(path, &state)...)
+				after, _ := json.Marshal(state)
+				if string(before) != string(after) {
+					if e = WriteJobsState(path, state); e != nil {
+						return e
+					}
+				}
 			}
-		}
-		return nil
-	})
+			return nil
+		})
+	}()
+	if err == nil && heartbeatCatalogSignature(s.readJobs()) != previousHeartbeatSignature {
+		s.notifyHeartbeatChange()
+	}
 	return result, err
 }
 

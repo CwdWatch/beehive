@@ -16,6 +16,7 @@ func (s *AgentCronJobStore) sessionIDForArtifactPathLocked(path string) (string,
 }
 
 func (s *AgentCronJobStore) WriteJobsSessionArtifacts(jobs []AgentCronJob) error {
+	previousHeartbeatSignature := heartbeatCatalogSignature(s.readJobs())
 	s.mu.Lock()
 	artifactFiles := make(map[string]string, len(s.artifactFiles))
 	for session, path := range s.artifactFiles {
@@ -33,7 +34,7 @@ func (s *AgentCronJobStore) WriteJobsSessionArtifacts(jobs []AgentCronJob) error
 			return fmt.Errorf("cron job session artifact not registered: %s", job.SessionID)
 		}
 	}
-	return s.withFileLocks(paths, func() error {
+	err := s.withFileLocks(paths, func() error {
 		currentBySession := make(map[string]CronJobsState, len(artifactFiles))
 		for session, path := range artifactFiles {
 			state, err := readCronState(path)
@@ -108,4 +109,11 @@ func (s *AgentCronJobStore) WriteJobsSessionArtifacts(jobs []AgentCronJob) error
 		}
 		return nil
 	})
+	if err != nil {
+		return err
+	}
+	if heartbeatCatalogSignature(s.readJobs()) != previousHeartbeatSignature {
+		s.notifyHeartbeatChange()
+	}
+	return nil
 }
