@@ -157,43 +157,55 @@ func (c *clientConnection) updateClientID(clientID string) {
 
 type clientEventHub struct {
 	mu      sync.Mutex
-	clients map[chan json.RawMessage]string
+	clients map[chan json.RawMessage]*clientConnection
 }
 
 var clientEventHubs sync.Map
 var clientEventHubOnce sync.Map
 
 func (s *Supervisor) clientEventHub() *clientEventHub {
-	hubValue, _ := clientEventHubs.LoadOrStore(s, &clientEventHub{clients: make(map[chan json.RawMessage]string)})
+	hubValue, _ := clientEventHubs.LoadOrStore(s, &clientEventHub{clients: make(map[chan json.RawMessage]*clientConnection)})
 	hub := hubValue.(*clientEventHub)
 	onceValue, _ := clientEventHubOnce.LoadOrStore(s, &sync.Once{})
 	onceValue.(*sync.Once).Do(func() {
 		go func() {
 			for event := range s.events {
-				hub.mu.Lock()
-				for queue := range hub.clients {
-					select {
-					case queue <- append(json.RawMessage(nil), event...):
-					default:
-					}
-				}
-				hub.mu.Unlock()
+				hub.broadcastOutbound(BroadcastClients, event)
 			}
 		}()
 	})
 	return hub
 }
 
-func (h *clientEventHub) subscribe(queue chan json.RawMessage, connectionID string) {
+func (h *clientEventHub) subscribe(queue chan json.RawMessage, connection *clientConnection) {
 	h.mu.Lock()
-	h.clients[queue] = connectionID
+	h.clients[queue] = connection
 	h.mu.Unlock()
 }
+
 func (h *clientEventHub) broadcast(frame json.RawMessage, excluded string) {
+	if excluded == "" {
+		h.broadcastOutbound(BroadcastClients, frame)
+		return
+	}
+	h.broadcastOutbound(BroadcastExcept(excluded), frame)
+}
+
+func (h *clientEventHub) broadcastOutbound(routing ClientRouting, frame json.RawMessage) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	for queue, connectionID := range h.clients {
-		if excluded != "" && connectionID == excluded {
+	for queue, connection := range h.clients {
+		deliver := true
+		switch route := routing.(type) {
+		case broadcastClients:
+		case broadcastExceptClient:
+			deliver = connection.id != route.ConnectionID
+		case rosterSubscribers:
+			connection.rosterMu.Lock()
+			deliver = connection.roster
+			connection.rosterMu.Unlock()
+		}
+		if !deliver {
 			continue
 		}
 		select {
@@ -202,6 +214,7 @@ func (h *clientEventHub) broadcast(frame json.RawMessage, excluded string) {
 		}
 	}
 }
+
 func (h *clientEventHub) unsubscribe(queue chan json.RawMessage) {
 	h.mu.Lock()
 	delete(h.clients, queue)
@@ -223,7 +236,7 @@ func (s *Supervisor) ServeClientConnection(ctx context.Context, conn net.Conn) e
 	s.mu.Unlock()
 	eventQueue := make(chan json.RawMessage, EventRingCapacity)
 	hub := s.clientEventHub()
-	hub.subscribe(eventQueue, connectionID)
+	hub.subscribe(eventQueue, state)
 	defer conn.Close()
 	defer func() {
 		hub.unsubscribe(eventQueue)

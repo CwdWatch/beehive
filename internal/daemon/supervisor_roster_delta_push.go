@@ -56,3 +56,7 @@ func (p *RosterPublication) RebaseAndPublish(changed map[string]json.RawMessage,
 		delete(p.last, id)
 	}
 }
+
+func (s *Supervisor) publishOutbound(routing ClientRouting, payload json.RawMessage) {
+	s.clientEventHub().broadcastOutbound(routing, payload)
+}
