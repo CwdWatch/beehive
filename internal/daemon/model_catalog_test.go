@@ -1,10 +1,46 @@
 package daemon
 
 import (
+	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
 )
+
+func TestWorkerAvailableModelsUsesGlobalPolicyAndWireEnvelope(t *testing.T) {
+	dir := t.TempDir()
+	worker := NewWorker(WorkerConfig{AgentDir: dir}, &ScriptedEngine{})
+	worker.Core.Created = true
+	worker.Core.CWD = dir
+	files := map[string]string{
+		"settings.json": `{"allowedModels":["local/allowed"]}`,
+		"models.json":   `{"providers":{"local":{"api":"openai-completions","baseUrl":"http://127.0.0.1:9/v1","apiKey":"test-key","models":[{"id":"allowed","name":"Allowed"},{"id":"hidden","name":"Hidden"}]}}}`,
+	}
+	for name, contents := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(contents), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	response := worker.HandleGetAvailableModels()
+	if !response.Success {
+		t.Fatal(responseError(response))
+	}
+	data, err := json.Marshal(response.Data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var choices struct {
+		Models []PickerModelChoice `json:"models"`
+	}
+	if err := json.Unmarshal(data, &choices); err != nil {
+		t.Fatal(err)
+	}
+	if len(choices.Models) != 1 || choices.Models[0].ID != "allowed" {
+		t.Fatalf("available models: %s", data)
+	}
+}
 
 type catalogOps struct {
 	models, available []CatalogModel

@@ -460,7 +460,10 @@ func (b *attachedAcpBackend) AvailableModels(activeSessionID string) ([]PickerMo
 	if data == nil {
 		return nil, errors.New("daemon available-model response has no data")
 	}
-	return attachedDecode[[]PickerModelChoice](data)
+	reply, err := attachedDecode[struct {
+		Models []PickerModelChoice `json:"models"`
+	}](data)
+	return reply.Models, err
 }
 
 func (b *attachedAcpBackend) GetAvailableModels(activeSessionID string) ([]PickerModelChoice, error) {

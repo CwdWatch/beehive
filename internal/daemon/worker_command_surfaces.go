@@ -66,27 +66,21 @@ func (w *Worker) HandleGetModelCatalog() DaemonResponse {
 	return workerHandlerResponse("get_model_catalog", w.workerModelCatalog(e).HandleGetModelCatalog())
 }
 
-// HandleGetAvailableModels returns the engine's currently authenticated models.
+// HandleGetAvailableModels returns authenticated models allowed by global settings.
 func (w *Worker) HandleGetAvailableModels() DaemonResponse {
 	const c = "get_available_models"
 	if err := w.requireCreated(c); err != nil {
 		return responseFailure(nil, c, err.Error(), nil)
 	}
-	e, ok := w.Engine.(*AgentSessionEngine)
-	if !ok {
-		return responseFailure(nil, c, "available models unavailable", nil)
+	policy := LoadModelAllowlist(w.Snapshot().CWD, w.Config.AgentDir)
+	available := workerModelRegistry(w.Config.AgentDir).GetAvailable()
+	models := make([]types.Model, 0, len(available))
+	for _, model := range available {
+		if policy.AllowsModel(model.Provider, model.ID) {
+			models = append(models, model)
+		}
 	}
-	e.modelRegistryMu.RLock()
-	r := e.modelRegistry
-	e.modelRegistryMu.RUnlock()
-	if r == nil {
-		return responseFailure(nil, c, "available models unavailable", nil)
-	}
-	b, err := json.Marshal(r.GetAvailable())
-	if err != nil {
-		return responseFailure(nil, c, err.Error(), nil)
-	}
-	return responseSuccess(nil, c, json.RawMessage(b))
+	return responseSuccess(nil, c, map[string]any{"models": models})
 }
 
 // workerModelSwitch builds the switch transaction directly from the live worker and engine.
