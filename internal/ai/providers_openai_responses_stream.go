@@ -87,6 +87,18 @@ func (s *ResponsesStreamState) HandleResponsesEvent(event map[string]any) error 
 		if slot := s.slot(idx, hasIndex); slot != nil {
 			appendArray(slot["item"].(map[string]any), "summary", event["part"])
 		}
+	case "response.reasoning_summary_part.done":
+		if slot := s.slot(idx, hasIndex); slot != nil {
+			if item, ok := slot["item"].(map[string]any); ok {
+				if parts, ok := item["summary"].([]any); ok && len(parts) > 0 {
+					if part, ok := parts[len(parts)-1].(map[string]any); ok {
+						if text, ok := part["text"].(string); ok {
+							part["text"] = text + "\n\n"
+						}
+					}
+				}
+			}
+		}
 	case "response.content_part.added":
 		if slot := s.slot(idx, hasIndex); slot != nil {
 			part, _ := event["part"].(map[string]any)
@@ -192,6 +204,9 @@ func (s *ResponsesStreamState) slot(idx int, has bool) map[string]any {
 func responsesIndex(v any) (int, bool) {
 	switch n := v.(type) {
 	case float64:
+		if n < 0 || n != float64(int64(n)) {
+			return 0, false
+		}
 		return int(n), true
 	case int:
 		return n, true
