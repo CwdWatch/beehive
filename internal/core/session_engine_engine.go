@@ -129,7 +129,7 @@ func CreateSession(ctx context.Context, config *SessionEngineConfig) (*SessionEn
 	}
 	systemPrompt := sessionPrompt.Effective()
 	group := GroupForArtifactDir(config.AgentDir, host.SessionArtifactDir)
-	digest := HarnessDigestContext{GlobalDir: GlobalHarnessStateDir(config.AgentDir), LocalDir: host.LocalHarnessDir, Group: group, IncludeIPython: containsString(kernel.ActiveToolNames, PYTHON_TOOL_NAME), IncludeShellExamples: containsString(kernel.ActiveToolNames, "bash"), IncludeRefine: kernel.HasRefineSkill()}
+	digest := HarnessDigestContext{GlobalDir: GlobalHarnessStateDir(config.AgentDir), LocalDir: host.LocalHarnessDir, Group: group, IncludeIPython: activeToolNamesContain(kernel.ActiveToolNames, PYTHON_TOOL_NAME), IncludeShellExamples: activeToolNamesContain(kernel.ActiveToolNames, "bash"), IncludeRefine: kernel.HasRefineSkill()}
 	thinking := ThinkingOff
 	if config.ThinkingLevel != nil {
 		thinking = *config.ThinkingLevel
@@ -158,7 +158,7 @@ func CreateSession(ctx context.Context, config *SessionEngineConfig) (*SessionEn
 	factory := NewFactoryHost(FactoryHostConfig{AgentDir: config.AgentDir, GlobalHarnessDir: GlobalHarnessStateDir(config.AgentDir), LocalHarnessDir: host.LocalHarnessDir, Group: group, SessionModel: &factoryModel, AllowedModels: snap.FactoryAllowedModels})
 	return &SessionEngine{Session: session, Skills: resources.Skills, SkillDiagnostics: resources.SkillDiagnostics, PromptTemplates: resources.Prompts, AgentsFiles: resources.AgentsFiles, SystemPrompt: systemPrompt, GoalDriver: goal, QueuedGoalContextPurge: config.QueuedGoalContextPurge, MCPManager: mcp.Manager, TurnBoundary: host.TurnBoundary, Telemetry: telemetry, RlmUsage: wiring.RlmUsage, FactoryHost: factory, RlmProgressNotes: wiring.Rlm.Notes, Provisioner: kernel.Provisioner, ToolOutputStats: toolStats}, nil
 }
-func containsString(values []string, want string) bool {
+func activeToolNamesContain(values []string, want string) bool {
 	for _, value := range values {
 		if value == want {
 			return true
