@@ -205,12 +205,22 @@ func (e *AgentSessionEngine) Session(ctx context.Context, build func(context.Con
 		e.sessionInboxForDir(dir)
 	}
 	e.buildMu.Lock()
-	if err == nil && e.pendingBranch != nil {
-		if live, ok := session.(*core.SessionEngine); ok {
+	if live, ok := session.(*core.SessionEngine); err == nil && ok {
+		if e.pendingBranch != nil {
 			err = live.RebuildBranchContext(e.pendingBranch.entries, e.pendingBranch.reload /*publishGoal*/, nil)
-			if err == nil {
-				e.pendingBranch = nil
+		}
+		if boundary := e.PromptContextBoundary(); err == nil && boundary != nil {
+			var leaf *string
+			if !boundary.Empty {
+				leaf = &boundary.Leaf
 			}
+			err = live.Session.RestoreAdmittedPrompt(leaf)
+			if err == nil {
+				e.FinishPromptContextAdoption(boundary)
+			}
+		}
+		if err == nil {
+			e.pendingBranch = nil
 		}
 	}
 	flight.session, flight.err = session, err

@@ -92,6 +92,37 @@ func (session *AgentSession) RestoreWindowedContext(window *WindowedSessionStore
 	}
 }
 
+// RestoreAdmittedPrompt restores model context before admission while keeping the durable rows.
+func (session *AgentSession) RestoreAdmittedPrompt(leaf *string) error {
+	session.sessionMu.Lock()
+	defer session.sessionMu.Unlock()
+	entries := copyEntries(session.Session.activeBranchEntries())
+	var messages []types.AgentMessage
+	var admitted []string
+	keepingAdmitted := leaf == nil
+	for _, entry := range entries {
+		if keepingAdmitted && entry.Type == "message" && entryRole(entry) == "user" {
+			admitted = append(admitted, entry.ID)
+		}
+		if !keepingAdmitted && entry.ID == *leaf {
+			keepingAdmitted = true
+		}
+	}
+	if !keepingAdmitted {
+		return fmt.Errorf("prompt context boundary %s is absent from the retained transcript", *leaf)
+	}
+	if leaf != nil {
+		messages = buildSessionContext(entries, leaf).Messages
+	}
+	if err := session.Session.ReplayAdmittedUserRows(admitted); err != nil {
+		return err
+	}
+	if session.Agent != nil {
+		session.Agent.SetMessages(sessionContextMessagesToLoop(messages))
+	}
+	return nil
+}
+
 // SessionName returns the optional display name.
 func (session *AgentSession) SessionName() *string {
 	session.sessionMu.Lock()
