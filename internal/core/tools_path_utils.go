@@ -117,30 +117,30 @@ func macOSScreenshotPath(filePath string) string {
 	return out.String()
 }
 
-func fileExists(filePath string) bool {
+func readPathCandidateExists(filePath string) bool {
 	_, err := os.Stat(filePath)
 	return err == nil
 }
 
 func ResolveReadPath(filePath, cwd string) string {
 	resolved := ResolveToCwd(filePath, cwd)
-	if fileExists(resolved) {
+	if readPathCandidateExists(resolved) {
 		return resolved
 	}
 	amPM := macOSScreenshotPath(resolved)
-	if amPM != resolved && fileExists(amPM) {
+	if amPM != resolved && readPathCandidateExists(amPM) {
 		return amPM
 	}
 	nfd := norm.NFD.String(resolved)
-	if nfd != resolved && fileExists(nfd) {
+	if nfd != resolved && readPathCandidateExists(nfd) {
 		return nfd
 	}
 	curly := strings.ReplaceAll(resolved, "'", "’")
-	if curly != resolved && fileExists(curly) {
+	if curly != resolved && readPathCandidateExists(curly) {
 		return curly
 	}
 	nfdCurly := strings.ReplaceAll(nfd, "'", "’")
-	if nfdCurly != resolved && fileExists(nfdCurly) {
+	if nfdCurly != resolved && readPathCandidateExists(nfdCurly) {
 		return nfdCurly
 	}
 	return resolved
