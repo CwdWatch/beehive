@@ -28,7 +28,7 @@ func TestSessionDataFromFilePreservesOrderedWireEntries(t *testing.T) {
 	if !strings.Contains(string(raw), `"header":{"type":"session","id":"s","cwd":"/work"}`) {
 		t.Fatalf("wire ordering: %s", raw)
 	}
-	if strings.Contains(string(raw), `"tools":null`) == false {
-		t.Fatalf("tools wire field missing: %s", raw)
+	if !strings.Contains(string(raw), `"entries":[{"type":"message","id":"e1","message":{"role":"user","content":"hello"}}]`) {
+		t.Fatalf("entry wire ordering: %s", raw)
 	}
 }
