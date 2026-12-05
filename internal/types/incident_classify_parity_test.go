@@ -112,6 +112,30 @@ func TestProviderFailureWithTrailingLinesUsesGenericSummary(t *testing.T) {
 	}
 }
 
+func TestDaemonCommandFailureKeepsWorkerBeforeSessionTokens(t *testing.T) {
+	socket := "/tmp/worker-abc-aaaaaaaaaaaa.sock"
+	entry := IncidentLogEntry{
+		TimeMs:     47,
+		Level:      "warn",
+		Component:  "coding-agent.daemon",
+		Msg:        `daemon command "list_sessions" failed: Error: Unknown active session: session-123`,
+		SocketPath: &socket,
+	}
+	got := ClassifyIncidentEntry(entry, WorkerPidMap{})
+	want := &IncidentEvent{
+		TimeMs:     47,
+		Severity:   IncidentSeverityWarn,
+		Category:   IncidentCategorySupervisor,
+		EventClass: "command-failure",
+		Subject:    "worker aaaaaaaaaaaa",
+		Summary:    "command list_sessions failed: unknown active session session-123",
+		Tokens:     []string{"aaaaaaaaaaaa", "session-123"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("event = %#v, want %#v", got, want)
+	}
+}
+
 func TestCrashForwardDuplicateOnlyCrossComponent(t *testing.T) {
 	socket := "/tmp/worker-abc-5b1d3aeb91ee.sock"
 	pid := int64(15)
