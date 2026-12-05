@@ -125,6 +125,14 @@ type ClientDispatchResult struct {
 	Stop   bool
 }
 
+type clientCommandContext struct {
+	ctx        context.Context
+	envelope   ParsedDaemonCommand
+	command    DaemonCommand
+	connection *clientConnection
+	clientID   string
+}
+
 type clientConnection struct {
 	id       string
 	clientID string
@@ -378,41 +386,26 @@ func (s *Supervisor) DispatchClientCommand(ctx context.Context, connection *clie
 	}
 	command := DaemonCommand{Type: envelope.Type, Payload: envelope.Command}
 	clientID := connection.effectiveClientID()
-	switch envelope.Type {
-	case "ack_result":
-		return ClientDispatchResult{}
-	case "shutdown", "restart":
-		loggedClient, loggedCommand := ShutdownLogFields(clientID, envelope.ID)
-		s.logLine(fmt.Sprintf("%s requested by client %s (command %s)", envelope.Type, loggedClient, loggedCommand))
-		if !s.shuttingDown.Swap(true) {
-			s.clientEventHub().broadcast(DaemonClosingShutdownEvent(), connection.id)
+	request := clientCommandContext{ctx: ctx, envelope: envelope, command: command, connection: connection, clientID: clientID}
+	for _, stage := range []func(clientCommandContext) (ClientDispatchResult, bool){
+		s.executeDaemonClientCommand,
+		s.executeTransportClientCommand,
+		s.executeSavedSessionClientCommand,
+		s.executeLiveSessionClientCommand,
+		s.executeAttachClientCommand,
+		s.executeScheduleClientCommand,
+	} {
+		if result, handled := stage(request); handled {
+			return result
 		}
-		return ClientDispatchResult{Frames: [][]byte{marshalClientResponse(envelope.ID, envelope.Type, true, nil, ""), DaemonClosingShutdownEvent()}, Stop: true}
-	case "roster_subscribe":
-		connection.rosterMu.Lock()
-		connection.roster = true
-		connection.rosterMu.Unlock()
-		return ClientDispatchResult{Frames: [][]byte{marshalDaemonResponse(s.HandleRosterSubscribe(envelope.ID, envelope.Type))}}
-	case "roster_unsubscribe":
-		connection.rosterMu.Lock()
-		connection.roster = false
-		connection.rosterMu.Unlock()
-		return ClientDispatchResult{Frames: [][]byte{marshalDaemonResponse(s.HandleRosterUnsubscribe(envelope.ID, envelope.Type))}}
-	case "list":
-		var args struct {
-			All        *bool   `json:"all"`
-			CWD        *string `json:"cwd"`
-			SessionDir *string `json:"sessionDir"`
-		}
-		_ = json.Unmarshal(envelope.Command, &args)
-		return ClientDispatchResult{Frames: [][]byte{marshalDaemonResponse(s.HandleList(ctx, envelope.ID, envelope.Type, args.All, args.CWD, args.SessionDir))}}
-	case "list_saved_sessions":
-		response := s.HandleSavedSessionList(envelope.ID, command, nil)
-		return ClientDispatchResult{Frames: [][]byte{marshalDaemonResponse(response)}}
 	}
+
 	if selector, ok := ClientActiveSessionSelector(envelope.Command); ok {
 		resolution := s.ResolveClientRouteTarget(ctx, envelope.Command, selector, connection.attached)
 		if resolution.Handled {
+			if len(resolution.Frames) > 0 {
+				return ClientDispatchResult{Frames: [][]byte{stampClientResponse(resolution.Frames[0], envelope.ID, envelope.Type)}}
+			}
 			return ClientDispatchResult{Frames: [][]byte{marshalClientResponse(envelope.ID, envelope.Type, true, nil, "")}}
 		}
 		if resolution.Error != "" {
@@ -433,9 +426,23 @@ func (s *Supervisor) DispatchClientCommand(ctx context.Context, connection *clie
 				typeName = "attach"
 			}
 		}
-		workerReply, routeErr := s.RouteCommandReady(ctx, resolution.Worker, typeName, payload, time.Duration(ClientRouteTimeout(command))*time.Millisecond, ClientRequest)
+		admission := ClientRequest
+		if command.Type == "kill" {
+			admission = SupervisorInternal
+		}
+		workerReply, routeErr := s.RouteCommandReady(ctx, resolution.Worker, typeName, payload, time.Duration(ClientRouteTimeout(command))*time.Millisecond, admission)
 		if routeErr != nil {
 			return ClientDispatchResult{Frames: [][]byte{marshalClientFailure(envelope.ID, envelope.Type, routeErr.Error())}}
+		}
+		rebound := resolution.ReboundTo != ""
+		if ClientResponseSpliceable(envelope.Command, workerReply.RelayedPayload(), rebound) {
+			if workerReply.RelayedSuccess() != nil && *workerReply.RelayedSuccess() && (command.Type == "attach" || command.Type == "reattach") {
+				active := workerReply.RelayedActiveSessionID()
+				if active != nil {
+					s.noteClientAttached(command.Type, resolution.Worker, connection.attached, *active)
+				}
+			}
+			return ClientDispatchResult{Frames: [][]byte{SplicedClientLine(envelope.ID, workerReply.RelayedPayload())}}
 		}
 		response, responseErr := workerReply.TypedResponse()
 		if responseErr != nil {

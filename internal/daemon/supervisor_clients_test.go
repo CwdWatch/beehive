@@ -74,6 +74,17 @@ func TestClientResponseSpliceableRequiresTypedPathForBookkeeping(t *testing.T) {
 	}
 }
 
+func TestRlmDeleteReasonWireValues(t *testing.T) {
+	for _, reason := range []string{"user", "parent-teardown", "revoked", "gc"} {
+		if !validRlmDeleteReason(reason) {
+			t.Errorf("valid delete reason %q was rejected", reason)
+		}
+	}
+	if validRlmDeleteReason("unknown") {
+		t.Fatal("unknown delete reason was accepted")
+	}
+}
+
 func TestClientAttachPayloadDefaultsCapabilitiesWhenAbsentOrNull(t *testing.T) {
 	for _, command := range []string{`{"type":"attach"}`, `{"type":"attach","capabilities":null}`} {
 		_, payload, err := ClientCommandPayload(json.RawMessage(command), "client")

@@ -108,6 +108,7 @@ type ClientRouteResolution struct {
 	Worker    *ResidentWorker
 	ReboundTo string
 	Handled   bool
+	Frames    [][]byte
 	Error     string
 }
 
@@ -135,5 +136,67 @@ func (s *Supervisor) ResolveClientRouteTarget(ctx context.Context, command json.
 		}
 		return ClientRouteResolution{Worker: wake.Woken, ReboundTo: s.RebindConnection(selector, wake.Woken, attached)}
 	}
+	if kind == "get_session_messages" {
+		var input struct {
+			Start       int64    `json:"start"`
+			Limit       uint64   `json:"limit"`
+			Roles       []string `json:"roles"`
+			SessionFile *string  `json:"sessionFile"`
+		}
+		if json.Unmarshal(command, &input) == nil && input.SessionFile != nil {
+			data, err := savedSessionMessages(*input.SessionFile, input.Start, input.Limit, input.Roles)
+			if err != nil {
+				return ClientRouteResolution{Frames: [][]byte{marshalClientFailure("", kind, err.Error())}, Handled: true}
+			}
+			return ClientRouteResolution{Frames: [][]byte{marshalClientResponse("", kind, true, data, "")}, Handled: true}
+		}
+	}
+	if kind == "kill" {
+		var input struct {
+			Reason  string  `json:"rlmLedgerDelete"`
+			ChildID *string `json:"rlmChildId"`
+		}
+		if json.Unmarshal(command, &input) == nil && validRlmDeleteReason(input.Reason) {
+			if err := s.tombstoneSavedRLMChild(ctx, selector, input.ChildID, RlmLedgerDeleteReason(input.Reason)); err != nil {
+				return ClientRouteResolution{Frames: [][]byte{marshalClientFailure("", kind, "Failed to delete RLM subagent: "+err.Error())}, Handled: true}
+			}
+			return ClientRouteResolution{Frames: [][]byte{marshalClientResponse("", kind, true, nil, "")}, Handled: true}
+		}
+	}
 	return ClientRouteResolution{Error: unknownActiveSession(selector)}
+}
+
+func validRlmDeleteReason(reason string) bool {
+	switch reason {
+	case "user", "parent-teardown", "revoked", "gc":
+		return true
+	default:
+		return false
+	}
+}
+
+func (s *Supervisor) noteClientAttached(commandType string, resident *ResidentWorker, attached *ClientSubscriptions, reportedID string) {
+	activeID := reportedID
+	if activeID == "" {
+		activeID = resident.WorkerID
+	}
+	if commandType == "reattach" {
+		s.noteDaemonEvent("reattach", "")
+	} else {
+		s.noteDaemonEvent("attach", "")
+	}
+	resident.mu.Lock()
+	descriptor := resident.Descriptor
+	resident.mu.Unlock()
+	var sessionID, sessionFile *string
+	if descriptor.RootSessionID != "" {
+		id := descriptor.RootSessionID
+		sessionID = &id
+	}
+	if descriptor.SessionFile != "" {
+		file := descriptor.SessionFile
+		sessionFile = &file
+	}
+	s.RecordSessionBinding(activeID, sessionID, sessionFile)
+	attached.Attach(s.subscribers, activeID)
 }
