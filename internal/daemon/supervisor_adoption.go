@@ -9,6 +9,9 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/csmoke66/beehive/internal/core"
+	"github.com/google/uuid"
 )
 
 // AdoptionOutcome is the disposition of one persisted worker during boot.
@@ -21,6 +24,24 @@ const (
 	AdoptionStopped
 	AdoptionFailed
 )
+
+func (s *Supervisor) noteWorkerAdoption(adoptedLive, revived, skippedIdle, stopped, failed uint64) {
+	if !s.telemetryRecordingOn() {
+		return
+	}
+	core.TrackWorkerAdoption(
+		s.telemetryEventSink(),
+		int(adoptedLive),
+		int(revived),
+		int(skippedIdle),
+		int(stopped),
+		int(failed),
+	)
+}
+
+func (s *Supervisor) refreshRosterEntry(ctx context.Context, resident *ResidentWorker) bool {
+	return s.RefreshRosterEntry(ctx, resident)
+}
 
 // RecordedProcessAlive treats unknown process identity as inconclusive; only a dead process or
 // observed start-identity mismatch proves that the recorded process is gone.
@@ -70,7 +91,7 @@ func (s *Supervisor) AdoptPersistedWorkers(ctx context.Context) error {
 	for _, resident := range s.registry.List() {
 		s.scheduleOwnedWorkerCleanup(resident)
 	}
-	s.spawnRosterBootSeed()
+	s.SpawnRosterBootSeed(ctx)
 	s.logLine(fmt.Sprintf("boot adoption settled: %d adopted, %d revived, %d idle, %d stopped, %d failed", counts[AdoptionAdoptedLive].Load(), counts[AdoptionRevived].Load(), counts[AdoptionSkippedIdle].Load(), counts[AdoptionStopped].Load(), counts[AdoptionFailed].Load()))
 	return nil
 }
@@ -147,19 +168,62 @@ func (s *Supervisor) adoptPersistedWorker(ctx context.Context, path string, desc
 	return AdoptionRevived
 }
 
-func (s *Supervisor) recordedWorkerIsLive(ctx context.Context, descriptor WorkerDescriptor) bool {
-	if descriptor.PID == 0 {
-		return true
+func (s *Supervisor) revivalInput(descriptor WorkerDescriptor, _ *WorkerRecoveryJournal) RevivalInput {
+	input := RevivalInput{Lifecycle: descriptor.Lifecycle, Now: time.Now()}
+	if descriptor.SessionFile != "" {
+		if info, ok := ReadSessionInfo(descriptor.SessionFile); ok && info.State != nil && *info.State == "archived" {
+			input.SessionArchived = true
+		}
+		if owner := LiveLeaseOwnerFor(s.options.AgentDir, descriptor.SessionFile); owner != nil {
+			input.LiveLeasePID = owner.PID
+		}
 	}
-	alive, observed := ProcessIdentity(uint32(descriptor.PID))
-	return RecordedProcessAlive(alive, descriptor.ProcessStartID, observed)
-}
-func (s *Supervisor) recordedWorkerIsGone(ctx context.Context, descriptor WorkerDescriptor) bool {
-	return !s.recordedWorkerIsLive(ctx, descriptor)
+	if recorded := LatestBusyRecordedAt(descriptor.RecoveryJournalPath); recorded != nil {
+		if at, err := time.Parse(time.RFC3339Nano, *recorded); err == nil {
+			input.BusyRecordedAt = &at
+		}
+	}
+	return input
 }
 
-// HandleWorkerRegister authenticates boot/self-registration, repairs durable identity before
-// routing, and arms monitoring for the actual registered process.
+func (s *Supervisor) recordedWorkerIsLive(_ context.Context, descriptor WorkerDescriptor) bool {
+	if descriptor.PID == 0 || descriptor.PID > uint64(^uint32(0)) {
+		return true
+	}
+	pid := uint32(descriptor.PID)
+	var alive *bool
+	if observedAlive, err := IsProcessAlive(pid); err == nil {
+		alive = &observedAlive
+	}
+	return RecordedProcessAlive(alive, descriptor.ProcessStartID, GetProcessStartID(pid))
+}
+func (s *Supervisor) recordedWorkerIsGone(_ context.Context, descriptor WorkerDescriptor) bool {
+	if descriptor.PID > uint64(^uint32(0)) {
+		return false
+	}
+	var alive *bool
+	if observedAlive, err := IsProcessAlive(uint32(descriptor.PID)); err == nil {
+		alive = &observedAlive
+	}
+	return WorkerProcessIdentityGone(descriptor.PID, alive, descriptor.ProcessStartID, GetProcessStartID(uint32(descriptor.PID)))
+}
+
+func (s *Supervisor) reserveUnusedOrphanJournal(descriptor *WorkerDescriptor) {
+	path := orphanJournalPath(s.descriptorDir, descriptor.WorkerID+"-"+uuid.NewString())
+	descriptor.OrphanProcessJournalPath = &path
+}
+
+func (s *Supervisor) noteWorkerGeneration(resident *ResidentWorker, instance *string) {
+	value := ""
+	if instance != nil {
+		value = *instance
+	}
+	s.rosterMu.Lock()
+	s.roster.NoteWorkerGeneration(resident.WorkerID, value)
+	s.rosterMu.Unlock()
+}
+
+// HandleWorkerRegister authenticates a worker registration and refreshes its in-memory identity.
 func (s *Supervisor) HandleWorkerRegister(ctx context.Context, commandID, typeName string, registration WorkerRegistration, token string) DaemonResponse {
 	fail := func(message string) DaemonResponse {
 		return DaemonResponse{Type: typeName, ID: &commandID, Success: false, Error: &message}
@@ -167,41 +231,101 @@ func (s *Supervisor) HandleWorkerRegister(ctx context.Context, commandID, typeNa
 	if s.shuttingDown.Load() {
 		return fail("Supervisor is shutting down")
 	}
-	if registration.ActiveSessionID == "" || registration.SocketPath == "" || registration.PID == 0 {
+	if registration.ActiveSessionID == "" || registration.SocketPath == "" || registration.PID <= 0 || uint64(registration.PID) > uint64(^uint32(0)) {
 		return fail("Session worker registration is missing identity fields")
+	}
+	if registration.SessionID != nil && *registration.SessionID == "" {
+		registration.SessionID = nil
+	}
+	if registration.WorkerInstanceID != nil && *registration.WorkerInstanceID == "" {
+		registration.WorkerInstanceID = nil
 	}
 	guard := s.registry.AdoptionGuard(registration.ActiveSessionID)
 	defer guard()
 	resident := s.registry.Get(registration.ActiveSessionID)
+	rearmMonitor := false
 	if resident == nil {
 		var err error
 		resident, err = s.adoptRegisteredWorker(ctx, registration, token)
 		if err != nil {
 			return fail(err.Error())
 		}
+	} else {
+		rearmMonitor = resident.DescriptorSnapshot().PID != uint64(registration.PID)
 	}
-	if resident.Descriptor.AuthenticationToken != token {
+
+	startID := GetProcessStartID(uint32(registration.PID))
+	resident.mu.Lock()
+	descriptor := cloneWorkerDescriptor(resident.Descriptor)
+	if descriptor.AuthenticationToken != token {
+		resident.mu.Unlock()
 		return fail("Session worker authentication failed")
 	}
-	pidChanged := resident.Descriptor.PID != registration.PID
-	resident.Descriptor.PID = registration.PID
-	resident.Descriptor.SocketPath = registration.SocketPath
-	if registration.SessionID != nil {
-		resident.Descriptor.RootSessionID = *registration.SessionID
-	}
-	if resident.Descriptor.WorkerInstanceID != registration.WorkerInstanceID {
-		s.noteWorkerGeneration(resident, registration.WorkerInstanceID)
-	}
-	s.RecordSessionBinding(registration.ActiveSessionID, registration.SessionID, &resident.Descriptor.SessionFile)
-	if err := s.persistDescriptor(resident); err != nil {
-		return fail(fmt.Sprintf("persist worker registration: %v", err))
+	pidChanged := descriptor.PID != uint64(registration.PID)
+	previousInstance := descriptor.WorkerInstanceID
+	orphan := OrphanGenerationFromDescriptor(descriptor.PID, descriptor.OrphanProcessJournalPath)
+	if orphan != nil && uint64(orphan.PID) != uint64(registration.PID) {
+		orphan = nil
 	}
 	if pidChanged {
-		s.spawnMonitor(resident, nil, uint64(registration.PID), nil)
+		s.reserveUnusedOrphanJournal(&descriptor)
+	}
+	descriptor.PID = uint64(registration.PID)
+	descriptor.ProcessStartID = startID
+	descriptor.SocketPath = registration.SocketPath
+	descriptor.WorkerInstanceID = registration.WorkerInstanceID
+	if registration.SessionID != nil {
+		descriptor.RootSessionID = *registration.SessionID
+	}
+	descriptor.Lifecycle = "ready"
+	resident.Descriptor = descriptor
+	resident.mu.Unlock()
+
+	instanceChanged := previousInstance == nil && descriptor.WorkerInstanceID != nil
+	if previousInstance != nil && descriptor.WorkerInstanceID == nil {
+		instanceChanged = true
+	} else if previousInstance != nil && descriptor.WorkerInstanceID != nil {
+		instanceChanged = *previousInstance != *descriptor.WorkerInstanceID
+	}
+	if instanceChanged {
+		s.noteWorkerGeneration(resident, descriptor.WorkerInstanceID)
+	}
+	var sessionID, sessionFile *string
+	if descriptor.RootSessionID != "" {
+		value := descriptor.RootSessionID
+		sessionID = &value
+	}
+	if descriptor.SessionFile != "" {
+		value := descriptor.SessionFile
+		sessionFile = &value
+	}
+	s.RecordSessionBinding(registration.ActiveSessionID, sessionID, sessionFile)
+	if rearmMonitor {
+		s.spawnMonitor(resident, nil, uint64(registration.PID), orphan)
 	}
 	record := s.registry.RecordRegistration(registration, time.Now().UTC().Format(time.RFC3339Nano))
+	verb := "registered"
+	if record.Epoch > 1 {
+		verb = "re-registered"
+	}
+	s.logLine(fmt.Sprintf("session worker %s %s (epoch %d, pid %d)", registration.ActiveSessionID, verb, record.Epoch, registration.PID))
+	if record.Epoch == 1 && !resident.RosterFamilySeedOwnedByCreate() {
+		root := descriptor.SessionFile
+		if root == "" && descriptor.CreateCommand.SessionPath != nil {
+			root = *descriptor.CreateCommand.SessionPath
+		}
+		if root != "" {
+			s.SpawnRosterRegistrationSeed(ctx, root)
+		}
+	}
 	s.refreshRosterEntry(ctx, resident)
-	return DaemonResponse{Type: typeName, ID: &commandID, Success: true, Data: map[string]any{"workerId": registration.ActiveSessionID, "sessionId": registration.SessionID, "epoch": record.Epoch}}
+	return DaemonResponse{Type: typeName, ID: &commandID, Success: true, Data: map[string]any{
+		"workerId":             registration.ActiveSessionID,
+		"sessionId":            registration.SessionID,
+		"supervisorGeneration": WorkerSupervisorPID(os.Getpid()),
+		"supervisorPid":        os.Getpid(),
+		"epoch":                record.Epoch,
+	}}
 }
 
 func (s *Supervisor) adoptRegisteredWorker(ctx context.Context, registration WorkerRegistration, token string) (*ResidentWorker, error) {
@@ -223,9 +347,25 @@ func (s *Supervisor) adoptRegisteredWorker(ctx context.Context, registration Wor
 	if descriptor.AuthenticationToken != token {
 		return nil, fmt.Errorf("Session worker authentication failed")
 	}
+	BackfillOrphanJournalPath(s.descriptorDir, &descriptor)
+	orphan := OrphanGenerationFromDescriptor(descriptor.PID, descriptor.OrphanProcessJournalPath)
+	if orphan != nil && uint64(orphan.PID) != uint64(registration.PID) {
+		orphan = nil
+	}
 	resident := NewResidentWorker(registration.ActiveSessionID, descriptor, path)
 	s.applyIdentityPending(ctx, resident)
-	if descriptor.StopRequestedAt != nil {
+	if resident.DescriptorSnapshot().StopRequestedAt != nil {
+		startID := GetProcessStartID(uint32(registration.PID))
+		if err := resident.UpdateDescriptor(func(d *WorkerDescriptor) error {
+			if d.PID != uint64(registration.PID) {
+				s.reserveUnusedOrphanJournal(d)
+				d.PID = uint64(registration.PID)
+			}
+			d.ProcessStartID = startID
+			return nil
+		}, PersistWorker); err != nil {
+			s.logLine(fmt.Sprintf("could not persist tombstoned worker %s registration identity: %v", registration.ActiveSessionID, err))
+		}
 		s.finishTombstonedStop(ctx, resident, true)
 		return nil, fmt.Errorf("registration refused: worker stop is in progress")
 	}
@@ -238,6 +378,6 @@ func (s *Supervisor) adoptRegisteredWorker(ctx context.Context, registration Wor
 	}
 	resident.Transition(SessionCreated)
 	s.registry.Insert(resident)
-	s.spawnMonitor(resident, nil, uint64(registration.PID), nil)
+	s.spawnMonitor(resident, nil, uint64(registration.PID), orphan)
 	return resident, nil
 }
