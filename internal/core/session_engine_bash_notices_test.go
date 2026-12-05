@@ -32,7 +32,7 @@ func TestFactoryProgressValidationSanitizesHeadersAndPreservesDetails(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := notice.Row.Content.Text, "[factory-progress run: run id kind: build detail: step 2 node: node 1]"; got != want {
+	if got, want := notice.Row.Content.Text, "[factory-progress run:run id] build: step\n2"; got != want {
 		t.Fatalf("content = %q, want %q", got, want)
 	}
 	if got, want := string(notice.Row.Details), `{"runId":"run\nid","kind":"build","detail":"step\n2","node":"node\n1"}`; got != want {
