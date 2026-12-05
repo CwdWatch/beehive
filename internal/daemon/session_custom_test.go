@@ -1,6 +1,10 @@
 package daemon
 
-import "testing"
+import (
+	"context"
+	"encoding/json"
+	"testing"
+)
 
 func TestBuildCustomMessageRowDefaultsAndReservedTypes(t *testing.T) {
 	row, ok := buildCustomMessageRow(map[string]any{
@@ -71,5 +75,28 @@ func TestRestoreSessionActionsValidatesBeforeReturningQueueItems(t *testing.T) {
 	}
 	if actions, err := restoreSessionActions(bad); err == nil || actions != nil {
 		t.Fatalf("reserved queue key should reject entire restore: actions=%#v err=%v", actions, err)
+	}
+}
+
+func TestAppendCustomMessageDispatchPersistsAndBroadcasts(t *testing.T) {
+	store := &SessionFile{byID: map[string]int{}}
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "s1"}, nil)
+	worker.Core.Created = true
+	worker.Core.Store = store
+	frames := worker.Events.Subscribe()
+	response := worker.DispatchCommand(context.Background(), "append_custom_message", json.RawMessage(`{"message":{"customType":"note","content":"hello"}}`))
+	if !response.Success || len(store.Entries) != 1 || store.Entries[0].Type != "custom_message" {
+		t.Fatalf("append custom message: response=%+v entries=%+v", response, store.Entries)
+	}
+	for _, want := range []string{"message_start", "message_end"} {
+		frame := <-frames
+		var event struct {
+			Event struct {
+				Type string `json:"type"`
+			} `json:"event"`
+		}
+		if frame.OutboundType != "session_event" || json.Unmarshal(frame.Payload, &event) != nil || event.Event.Type != want {
+			t.Fatalf("event for %s: %+v", want, frame)
+		}
 	}
 }

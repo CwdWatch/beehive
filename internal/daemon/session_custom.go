@@ -128,9 +128,34 @@ func parseSessionRefineOptions(payload map[string]any) sessionRefineOptions {
 	return options
 }
 
-// HandleAppendCustomMessage validates a caller-supplied custom row before the worker
-// persists and broadcasts it. Worker integration uses the established created-session,
-// row-emission, and RPC response hooks.
+// HandleAppendCustomMessage validates, persists, and broadcasts a caller-supplied custom row.
+
+func (w *Worker) emitCustomRow(row map[string]any) {
+	w.Mu.Lock()
+	defer w.Mu.Unlock()
+	if w.Core == nil {
+		return
+	}
+	if store := w.Core.Store; store != nil {
+		fields := make(map[string]json.RawMessage, 4)
+		for _, key := range []string{"customType", "content", "display", "details"} {
+			value, _ := json.Marshal(row[key])
+			fields[key] = value
+		}
+		_, _ = store.PersistEntry("custom_message", fields, NowISO())
+	}
+	for _, eventType := range []string{"message_start", "message_end"} {
+		event, err := json.Marshal(map[string]any{"type": eventType, "message": row})
+		if err != nil {
+			continue
+		}
+		payload, err := w.Core.SessionEventPayload(event)
+		if err == nil && w.Events != nil {
+			w.Events.Send(OutboundFrame{Payload: payload, OutboundType: "session_event"})
+		}
+	}
+}
+
 func (w *Worker) HandleAppendCustomMessage(payload map[string]any) map[string]any {
 	const command = "append_custom_message"
 	if err := w.requireCreated(command); err != nil {

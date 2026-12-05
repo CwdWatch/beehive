@@ -354,6 +354,16 @@ func (w *Worker) DispatchCommand(ctx context.Context, command string, payload js
 		return w.HandleWaitForHeadlessCompletion(ctx)
 	case WorkerHandlerHandleMarkAnthropicWarningShown:
 		return w.HandleMarkAnthropicWarningShown()
+	case WorkerHandlerHandleAppendCustomMessage:
+		var message map[string]any
+		if err := json.Unmarshal(payload, &message); err != nil {
+			return responseFailure(nil, command, "invalid custom message payload", nil)
+		}
+		result := w.HandleAppendCustomMessage(message)
+		if success, _ := result["success"].(bool); !success {
+			return responseFailure(nil, command, fmt.Sprint(result["error"]), nil)
+		}
+		return responseSuccess(nil, command, result["data"])
 	case WorkerHandlerHandleAbortAndClearQueue:
 		return w.HandleAbortAndClearQueue()
 	default:
