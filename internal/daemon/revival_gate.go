@@ -52,11 +52,11 @@ type RevivalInput struct {
 	Lifecycle       string
 	SessionArchived bool
 	LiveLeasePID    uint32
-	BusyRecordedAt  *time.Time
+	BusyRecordedAt  *string
 	Now             time.Time
 }
 
-// CheckRevival applies the durable vetoes in order; missing/stale busy evidence is not proof of interrupted work.
+// CheckRevival applies durable vetoes in order; absent busy evidence does not veto, matching Rust.
 func CheckRevival(in RevivalInput) *RevivalVeto {
 	if in.Lifecycle == "failed" {
 		return &RevivalVeto{Kind: RevivalGaveUp}
@@ -67,11 +67,12 @@ func CheckRevival(in RevivalInput) *RevivalVeto {
 	if in.LiveLeasePID != 0 {
 		return &RevivalVeto{Kind: RevivalLiveLeaseHeld, PID: in.LiveLeasePID}
 	}
-	if in.BusyRecordedAt == nil || !RevivalEvidenceFresh(*in.BusyRecordedAt, in.Now) {
-		recorded := "unknown"
-		if in.BusyRecordedAt != nil {
-			recorded = in.BusyRecordedAt.UTC().Format(time.RFC3339Nano)
-		}
+	if in.BusyRecordedAt == nil {
+		return nil
+	}
+	recorded := *in.BusyRecordedAt
+	at, err := time.Parse(time.RFC3339Nano, recorded)
+	if err != nil || !RevivalEvidenceFresh(at, in.Now) {
 		return &RevivalVeto{Kind: RevivalStaleBusyEvidence, RecordedAt: recorded}
 	}
 	return nil

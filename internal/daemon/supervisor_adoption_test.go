@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"testing"
 )
@@ -63,5 +64,32 @@ func TestRevivalInputIncludesBusyEvidenceAndLifecycle(t *testing.T) {
 	}
 	if veto := CheckRevival(input); veto == nil || veto.Kind != RevivalGaveUp {
 		t.Fatalf("CheckRevival() = %#v, want give-up veto", veto)
+	}
+}
+
+func TestRevivalGateMatchesRustBusyTimestampPresence(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		record   string
+		wantVeto bool
+	}{
+		{name: "missing timestamp", record: `{"activeSessionId":"s","sessionId":"s","busy":true,"operation":"prompt"}`},
+		{name: "invalid timestamp", record: `{"activeSessionId":"s","sessionId":"s","busy":true,"operation":"prompt","recordedAt":"invalid"}`, wantVeto: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			journalPath := filepath.Join(t.TempDir(), "worker.recovery.jsonl")
+			if err := os.WriteFile(journalPath, []byte(tc.record+"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			supervisor := &Supervisor{options: SupervisorOptions{AgentDir: t.TempDir()}}
+			input := supervisor.revivalInput(WorkerDescriptor{RecoveryJournalPath: journalPath}, nil)
+			veto := CheckRevival(input)
+			if tc.wantVeto && (veto == nil || veto.Kind != RevivalStaleBusyEvidence) {
+				t.Fatalf("CheckRevival() = %#v, want stale-busy veto", veto)
+			}
+			if !tc.wantVeto && veto != nil {
+				t.Fatalf("CheckRevival() = %#v, want no veto", veto)
+			}
+		})
 	}
 }

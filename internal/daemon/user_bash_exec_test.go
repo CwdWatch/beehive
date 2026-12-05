@@ -112,3 +112,13 @@ func TestExecuteBashAndWaitRejectsMissingCWD(t *testing.T) {
 		t.Fatalf("response = %+v", response)
 	}
 }
+
+func TestExecuteBashAndWaitAcceptsEmptyCommand(t *testing.T) {
+	worker := &Worker{Core: NewSessionCore("bash-session")}
+	worker.Core.Created = true
+	worker.Core.CWD = t.TempDir()
+	response := worker.HandleExecuteBashAndWait(json.RawMessage(`{"command":""}`))
+	if !response.Success || response.Error != nil {
+		t.Fatalf("response = %+v", response)
+	}
+}

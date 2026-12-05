@@ -137,14 +137,15 @@ func (w *Worker) HandleExecuteBash(payload json.RawMessage) DaemonResponse {
 		return responseFailure(nil, c, err.Error(), nil)
 	}
 	var p struct {
-		Command   string  `json:"command"`
+		Command   *string `json:"command"`
 		Exclude   bool    `json:"excludeFromContext"`
 		Transient bool    `json:"transient"`
 		RunID     *string `json:"runId"`
 	}
-	if json.Unmarshal(payload, &p) != nil || p.Command == "" {
+	if json.Unmarshal(payload, &p) != nil || p.Command == nil {
 		return responseFailure(nil, c, "execute_bash requires a command", nil)
 	}
+	command := *p.Command
 	ctx, err := w.admitStreamedBash()
 	if err != nil {
 		return responseFailure(nil, c, err.Error(), nil)
@@ -156,15 +157,15 @@ func (w *Worker) HandleExecuteBash(payload json.RawMessage) DaemonResponse {
 	if p.RunID != nil {
 		identity["runId"] = *p.RunID
 	}
-	start := map[string]any{"type": "bash_start", "command": p.Command, "excludeFromContext": p.Exclude}
+	start := map[string]any{"type": "bash_start", "command": command, "excludeFromContext": p.Exclude}
 	for k, v := range identity {
 		start[k] = v
 	}
 	w.emitEngineWorkerEvent(start)
 	go func() {
-		result, err := w.runUserBash(ctx, p.Command, true)
+		result, err := w.runUserBash(ctx, command, true)
 		if !p.Transient {
-			w.recordBashResult(p.Command, result, p.Exclude)
+			w.recordBashResult(command, result, p.Exclude)
 		}
 		w.userBash.Release()
 		end := map[string]any{"type": "bash_end", "exitCode": result.ExitCode, "cancelled": result.Cancelled, "truncated": result.Truncated}
@@ -191,21 +192,22 @@ func (w *Worker) HandleExecuteBashAndWait(payload json.RawMessage) DaemonRespons
 		return responseFailure(nil, c, err.Error(), nil)
 	}
 	var p struct {
-		Command string `json:"command"`
+		Command *string `json:"command"`
 	}
-	if json.Unmarshal(payload, &p) != nil || p.Command == "" {
+	if json.Unmarshal(payload, &p) != nil || p.Command == nil {
 		return responseFailure(nil, c, "execute_bash_and_wait requires a command", nil)
 	}
+	command := *p.Command
 	run, err := w.admitAwaitedBash()
 	if err != nil {
 		return responseFailure(nil, c, err.Error(), nil)
 	}
 	defer run.Close()
-	result, err := w.runUserBash(run.Context, p.Command, false)
+	result, err := w.runUserBash(run.Context, command, false)
 	if err != nil {
 		return responseFailure(nil, c, err.Error(), nil)
 	}
-	w.recordBashResult(p.Command, result, false)
+	w.recordBashResult(command, result, false)
 	return responseSuccess(nil, c, result)
 }
 func (w *Worker) runUserBash(ctx context.Context, command string, stream bool) (bashOutcome, error) {

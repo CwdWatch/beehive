@@ -19,7 +19,6 @@ const (
 	PauseReleased PauseReleaseResult = iota
 	PauseUnknown
 	PauseOwnedByAnotherClient
-	PauseOwnedByAnotherSession
 )
 
 func (t *InputPauseTable) Paused() bool { t.mu.Lock(); defer t.mu.Unlock(); return len(t.pauses) > 0 }
@@ -103,11 +102,8 @@ func (t *InputPauseTable) Release(id, owner, session string) PauseReleaseResult 
 	if !ok {
 		return PauseUnknown
 	}
-	if entry.OwnerClientID != owner {
+	if entry.OwnerClientID != owner || entry.ActiveSessionID != session {
 		return PauseOwnedByAnotherClient
-	}
-	if entry.ActiveSessionID != session {
-		return PauseOwnedByAnotherSession
 	}
 	delete(t.pauses, id)
 	t.signalLocked()

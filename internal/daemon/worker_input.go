@@ -188,8 +188,6 @@ func (w *Worker) HandleReleaseSessionInputPause(payload json.RawMessage) DaemonR
 		return responseSuccess(nil, "release_session_input_pause", nil)
 	case PauseOwnedByAnotherClient:
 		return responseFailure(nil, "release_session_input_pause", fmt.Sprintf("Session input pause is owned by another client: %s", pauseID), nil)
-	case PauseOwnedByAnotherSession:
-		return responseFailure(nil, "release_session_input_pause", fmt.Sprintf("Session input pause belongs to another session: %s", pauseID), nil)
 	default:
 		panic("unreachable pause release outcome")
 	}

@@ -14,6 +14,12 @@ func TestInputPauseLeaseDedupeAndOwnership(t *testing.T) {
 	if !pauses.Paused() {
 		t.Fatal("foreign release lifted pause")
 	}
+	if got := pauses.Release(first, "owner", "another-session"); got != PauseOwnedByAnotherClient {
+		t.Fatalf("wrong-session release: %v", got)
+	}
+	if !pauses.Paused() {
+		t.Fatal("wrong-session release lifted pause")
+	}
 	if got := pauses.Release(first, "owner", "s"); got != PauseReleased || pauses.Paused() {
 		t.Fatalf("owned release: %v", got)
 	}

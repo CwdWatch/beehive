@@ -141,7 +141,7 @@ type WorkerRecoveryRecord struct {
 	SessionFile     *string `json:"sessionFile,omitempty"`
 	Busy            bool    `json:"busy"`
 	Operation       string  `json:"operation"`
-	RecordedAt      string  `json:"recordedAt"`
+	RecordedAt      *string `json:"recordedAt"`
 }
 
 func parseWorkerRecords(path string) (map[string]WorkerRecoveryRecord, error) {
@@ -162,7 +162,7 @@ func parseWorkerRecords(path string) (map[string]WorkerRecoveryRecord, error) {
 			continue
 		}
 		var record WorkerRecoveryRecord
-		if json.Unmarshal(line, &record) == nil && record.ActiveSessionID != "" {
+		if json.Unmarshal(line, &record) == nil && record.ActiveSessionID != "" && record.RecordedAt != nil {
 			latest[record.ActiveSessionID] = record
 		}
 	}
@@ -210,8 +210,8 @@ func LatestBusyRecordedAt(path string) *string {
 	var latest *string
 	for i := range records {
 		r := &records[i]
-		if r.Busy && (latest == nil || r.RecordedAt > *latest) {
-			value := r.RecordedAt
+		if r.Busy && r.RecordedAt != nil && (latest == nil || *r.RecordedAt > *latest) {
+			value := *r.RecordedAt
 			latest = &value
 		}
 	}
@@ -318,7 +318,8 @@ func (j *WorkerRecoveryJournal) Record(activeSessionID, sessionID string, sessio
 	if prev, ok := j.latest[activeSessionID]; ok && prev.Busy == busy && prev.Operation == operation && sameString(prev.SessionFile, sessionFile) {
 		return nil
 	}
-	record := WorkerRecoveryRecord{ActiveSessionID: activeSessionID, SessionID: sessionID, SessionFile: cloneString(sessionFile), Busy: busy, Operation: operation, RecordedAt: NowISO()}
+	recordedAt := NowISO()
+	record := WorkerRecoveryRecord{ActiveSessionID: activeSessionID, SessionID: sessionID, SessionFile: cloneString(sessionFile), Busy: busy, Operation: operation, RecordedAt: &recordedAt}
 	if err := appendRecord(j.path, record); err != nil {
 		return err
 	}
@@ -520,7 +521,8 @@ func (j *WorkerRecoveryJournal) RecordQueueCheckpoint(activeSessionID, sessionID
 	}
 	var verdict *WorkerRecoveryRecord
 	if previous, ok := j.latest[activeSessionID]; !ok || previous.Busy != busy || previous.Operation != operation || !sameString(previous.SessionFile, sessionFile) {
-		verdict = &WorkerRecoveryRecord{ActiveSessionID: activeSessionID, SessionID: sessionID, SessionFile: cloneString(sessionFile), Busy: busy, Operation: operation, RecordedAt: NowISO()}
+		verdictRecordedAt := NowISO()
+		verdict = &WorkerRecoveryRecord{ActiveSessionID: activeSessionID, SessionID: sessionID, SessionFile: cloneString(sessionFile), Busy: busy, Operation: operation, RecordedAt: &verdictRecordedAt}
 	}
 	batch := []any{item}
 	if verdict != nil {

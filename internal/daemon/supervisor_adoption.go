@@ -189,11 +189,7 @@ func (s *Supervisor) revivalInput(descriptor WorkerDescriptor, _ *WorkerRecovery
 			input.LiveLeasePID = owner.PID
 		}
 	}
-	if recorded := LatestBusyRecordedAt(descriptor.RecoveryJournalPath); recorded != nil {
-		if at, err := time.Parse(time.RFC3339Nano, *recorded); err == nil {
-			input.BusyRecordedAt = &at
-		}
-	}
+	input.BusyRecordedAt = LatestBusyRecordedAt(descriptor.RecoveryJournalPath)
 	return input
 }
 
