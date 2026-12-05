@@ -105,13 +105,13 @@ func StreamAttachSnapshot(raw json.RawMessage, activeSessionID string, purpose S
 		return nil, nil, fmt.Errorf("Session worker did not provide a snapshot")
 	}
 	var seq uint64
-	if json.Unmarshal(data["lastEventSequence"], &seq) != nil {
+	if string(data["lastEventSequence"]) == "null" || json.Unmarshal(data["lastEventSequence"], &seq) != nil {
 		return nil, nil, fmt.Errorf("Session snapshot is missing its event sequence")
 	}
 	var cursor map[string]json.RawMessage
 	_ = json.Unmarshal(data["lastEventCursor"], &cursor)
 	var generation string
-	if json.Unmarshal(cursor["generation"], &generation) != nil {
+	if string(cursor["generation"]) == "null" || json.Unmarshal(cursor["generation"], &generation) != nil {
 		return nil, nil, fmt.Errorf("Session snapshot is missing its event cursor")
 	}
 	var snap map[string]json.RawMessage

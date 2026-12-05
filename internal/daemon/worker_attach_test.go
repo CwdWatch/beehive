@@ -17,6 +17,24 @@ func TestHandleAttachRejectsUncreatedSession(t *testing.T) {
 	}
 }
 
+func TestHandleAttachFiltersRoutedClientCapabilities(t *testing.T) {
+	w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
+	w.Core.Created = true
+	response := w.HandleAttach(json.RawMessage(`{"clientId":"","capabilities":["slim_attach",42],"clientCapabilities":["windowed_snapshot",null,"custom"]}`))
+	if !response.Success {
+		t.Fatalf("attach failed: %#v", response)
+	}
+	data := response.Data.(map[string]any)
+	client := data["client"].(map[string]any)
+	got, _ := json.Marshal(client)
+	if string(got) != `{"capabilities":["windowed_snapshot","custom"],"id":""}` {
+		t.Fatalf("client = %s", got)
+	}
+	if _, present := data["messages"]; present {
+		t.Fatal("slim attach duplicated messages")
+	}
+}
+
 func TestAttachInputsCaptureSharesCoreAndLiveEngineValues(t *testing.T) {
 	w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
 	w.Core.CWD = "/workspace"

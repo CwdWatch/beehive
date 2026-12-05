@@ -82,23 +82,39 @@ func (w *Worker) HandleAttach(payload json.RawMessage) DaemonResponse {
 		return responseFailure(nil, command, err.Error(), nil)
 	}
 	var request struct {
-		ClientID           string          `json:"clientId"`
-		Capabilities       []string        `json:"capabilities"`
-		ClientCapabilities []string        `json:"clientCapabilities"`
+		ClientID           json.RawMessage `json:"clientId"`
+		Capabilities       json.RawMessage `json:"capabilities"`
+		ClientCapabilities json.RawMessage `json:"clientCapabilities"`
 		ResumeCursor       json.RawMessage `json:"resumeCursor"`
 		ConnectionToken    string          `json:"connectionToken"`
 	}
 	if json.Unmarshal(payload, &request) != nil {
 		return responseFailure(nil, command, "invalid attach payload", nil)
 	}
-	clientID := request.ClientID
-	if clientID == "" {
-		clientID = "anonymous"
+	clientID := "anonymous"
+	var requestedClientID *string
+	if json.Unmarshal(request.ClientID, &requestedClientID) == nil && requestedClientID != nil {
+		clientID = *requestedClientID
 	}
-	caps := AttachClientCapabilities(request.Capabilities, request.Capabilities != nil)
+	decodeCaps := func(raw json.RawMessage) ([]string, bool) {
+		var items []json.RawMessage
+		if json.Unmarshal(raw, &items) != nil || items == nil {
+			return nil, false
+		}
+		caps := make([]string, 0, len(items))
+		for _, item := range items {
+			var value *string
+			if json.Unmarshal(item, &value) == nil && value != nil {
+				caps = append(caps, *value)
+			}
+		}
+		return caps, true
+	}
+	requestedCaps, present := decodeCaps(request.Capabilities)
+	caps := AttachClientCapabilities(requestedCaps, present)
 	clientCaps := caps
-	if request.ClientCapabilities != nil {
-		clientCaps = append([]string(nil), request.ClientCapabilities...)
+	if echoed, present := decodeCaps(request.ClientCapabilities); present {
+		clientCaps = echoed
 	}
 	retained := true
 	if request.ConnectionToken != "" {

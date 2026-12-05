@@ -78,6 +78,8 @@ func TestStreamAttachSnapshotRejectsMissingSequenceAndCursor(t *testing.T) {
 	for _, raw := range []string{
 		`{"snapshot":{"messages":[]},"lastEventCursor":{"generation":"g1"}}`,
 		`{"snapshot":{"messages":[]},"lastEventSequence":5,"lastEventCursor":{}}`,
+		`{"snapshot":{"messages":[]},"lastEventSequence":null,"lastEventCursor":{"generation":"g1"}}`,
+		`{"snapshot":{"messages":[]},"lastEventSequence":5,"lastEventCursor":{"generation":null}}`,
 	} {
 		if _, _, err := StreamAttachSnapshot(json.RawMessage(raw), "s1", SnapshotPurpose("attach")); err == nil {
 			t.Fatalf("expected invalid snapshot metadata to fail: %s", raw)
