@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"encoding/json"
+	"net"
 	"testing"
 	"time"
 )
@@ -144,5 +145,60 @@ func TestWorkerConnectionEventStreamFollowsRoleAndAttach(t *testing.T) {
 	connection.setRole(workerSupervisor)
 	if !connection.streamsEvents() {
 		t.Fatal("supervisor did not stream events")
+	}
+}
+
+func TestWorkerPrivateResponseUsesRustCommandField(t *testing.T) {
+	worker := NewWorker(WorkerConfig{}, nil)
+	workerSide, supervisorSide := net.Pipe()
+	defer workerSide.Close()
+	defer supervisorSide.Close()
+	connection := &workerConnection{worker: worker, conn: workerSide, sink: NewConnectionSink(1)}
+	written := make(chan struct{})
+	go func() {
+		connection.writeSuccess("request-1", "worker_auth", map[string]any{"capabilities": []string{"agent_roster"}})
+		close(written)
+	}()
+
+	frame, err := readWorkerFrame(supervisorSide)
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-written:
+	case <-time.After(time.Second):
+		t.Fatal("worker response write did not finish")
+	}
+	var header struct {
+		Kind         string `json:"kind"`
+		RequestID    string `json:"requestId"`
+		OutboundType string `json:"outboundType"`
+	}
+	if err := json.Unmarshal(frame.Header, &header); err != nil {
+		t.Fatal(err)
+	}
+	if header.Kind != "outbound" || header.RequestID != "request-1" || header.OutboundType != "response" {
+		t.Fatalf("private response header = %+v", header)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(frame.Payload, &fields); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := fields["type"]; ok {
+		t.Fatalf("private response payload used type field: %s", frame.Payload)
+	}
+	var payload struct {
+		ID      string `json:"id"`
+		Command string `json:"command"`
+		Success bool   `json:"success"`
+		Data    struct {
+			Capabilities []string `json:"capabilities"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(frame.Payload, &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload.ID != "request-1" || payload.Command != "worker_auth" || !payload.Success || len(payload.Data.Capabilities) != 1 || payload.Data.Capabilities[0] != "agent_roster" {
+		t.Fatalf("private response payload = %+v", payload)
 	}
 }

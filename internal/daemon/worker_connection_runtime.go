@@ -359,6 +359,15 @@ func (c *workerConnection) writeSuccess(id, command string, data any) {
 	response := responseSuccess(&id, command, data)
 	c.writeResponse(id, response)
 }
+
+type workerPrivateResponse struct {
+	ID      *string `json:"id,omitempty"`
+	Command string  `json:"command"`
+	Success bool    `json:"success"`
+	Data    any     `json:"data,omitempty"`
+	Error   *string `json:"error,omitempty"`
+}
+
 func (c *workerConnection) writeResponse(id string, response DaemonResponse) {
 	c.sink.WaitFlushed(c.worker.Events.CurrentSeq())
 	headerFields := map[string]any{"kind": "outbound", "requestId": id, "outboundType": "response"}
@@ -371,7 +380,13 @@ func (c *workerConnection) writeResponse(id string, response DaemonResponse) {
 		}
 	}
 	header, _ := json.Marshal(headerFields)
-	payload := responseWireLine(response)
+	payload, err := json.Marshal(workerPrivateResponse{
+		ID: response.ID, Command: response.Type, Success: response.Success,
+		Data: response.Data, Error: response.Error,
+	})
+	if err != nil {
+		payload = []byte(`{}`)
+	}
 	if err := c.writeFrame(header, payload); err != nil {
 		slogDaemonError("worker response write", err)
 	}
