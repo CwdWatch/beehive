@@ -1,8 +1,10 @@
 package ai
 
 import (
-	"github.com/csmoke66/beehive/internal/types"
+	"encoding/json"
 	"strings"
+
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 func BuildOpenAICompletionHeaders(provider, apiKey string, modelHeaders, optionHeaders map[string]string, cacheSessionID, conversationID *string, sendAffinity bool) []Header {
