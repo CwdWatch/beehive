@@ -5,8 +5,6 @@ import (
 	"errors"
 )
 
-type StreamFn func(context.Context, Model, LlmContext, StreamRequestOptions) (ModelStream, error)
-
 func RunAgentLoop(ctx context.Context, prompts []AgentMessage, agentContext AgentContext, config *AgentLoopConfig, emit AgentEventSink, signal *AbortSignal, streamFn StreamFn) ([]AgentMessage, error) {
 	messages := append([]AgentMessage(nil), prompts...)
 	current := agentContext
