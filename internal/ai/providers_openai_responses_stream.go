@@ -1,9 +1,18 @@
 package ai
 
 import (
+	"bufio"
+	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
+	"io"
+	"net/http"
 	"strconv"
+	"strings"
+	"time"
+
+	shared "github.com/csmoke66/beehive/internal/types"
 )
 
 type ResponsesStreamEvent struct {
@@ -16,17 +25,20 @@ type ResponsesStreamEvent struct {
 }
 
 type ResponsesStreamState struct {
-	ResponseID    string
-	Events        []map[string]any
-	OutputItems   map[int]map[string]any
-	Content       []map[string]any
-	Terminal      bool
-	Failure       string
-	ErrorCode     string
-	StopReason    string
-	Usage         map[string]any
-	outputContent map[int]int
-	arguments     map[int]string
+	ResponseID            string
+	Events                []map[string]any
+	OutputItems           map[int]map[string]any
+	Content               []map[string]any
+	Terminal              bool
+	Failure               string
+	ErrorCode             string
+	StopReason            string
+	Usage                 map[string]any
+	outputContent         map[int]int
+	arguments             map[int]string
+	currentOutputIndex    int
+	hasCurrentOutputIndex bool
+	LastDeltaApplied      bool
 }
 
 func NewResponsesStreamState() *ResponsesStreamState {
@@ -41,7 +53,16 @@ func (s *ResponsesStreamState) HandleResponsesEvent(event map[string]any) error 
 		return fmt.Errorf("Responses event is missing type")
 	}
 	s.Events = append(s.Events, event)
+	s.LastDeltaApplied = false
 	idx, hasIndex := responsesIndex(event["output_index"])
+	if _, present := event["output_index"]; present {
+		s.currentOutputIndex = idx
+		s.hasCurrentOutputIndex = hasIndex
+	}
+	if !hasIndex && s.hasCurrentOutputIndex {
+		idx = s.currentOutputIndex
+		hasIndex = true
+	}
 	if hasIndex {
 		item, ok := event["item"].(map[string]any)
 		if ok {
@@ -81,10 +102,14 @@ func (s *ResponsesStreamState) HandleResponsesEvent(event map[string]any) error 
 			if typ == "response.reasoning_summary_text.delta" || typ == "response.reasoning_text.delta" {
 				field = "thinking"
 			}
+			applied := true
 			if kind == "message" {
-				appendPartText(slot["item"].(map[string]any), "content", typ, delta)
+				applied = appendPartText(slot["item"].(map[string]any), "content", typ, delta)
 			}
-			slot[field] = responsesStringValue(slot[field]) + delta
+			if applied {
+				slot[field] = responsesStringValue(slot[field]) + delta
+				s.LastDeltaApplied = true
+			}
 		}
 	case "response.function_call_arguments.delta":
 		if hasIndex {
@@ -105,7 +130,9 @@ func (s *ResponsesStreamState) HandleResponsesEvent(event map[string]any) error 
 					s.Content[contentIndex]["item"] = item
 				}
 				if item["type"] == "function_call" {
-					s.arguments[idx] = responsesStringValue(item["arguments"])
+					if args := responsesStringValue(item["arguments"]); args != "" {
+						s.arguments[idx] = args
+					}
 				}
 			}
 		}
@@ -116,6 +143,9 @@ func (s *ResponsesStreamState) HandleResponsesEvent(event map[string]any) error 
 			s.ResponseID = id
 		}
 		s.StopReason = responsesStopReason(resp["status"])
+		if typ == "response.incomplete" {
+			s.StopReason = "length"
+		}
 		if usage, ok := resp["usage"].(map[string]any); ok {
 			s.Usage = usage
 		}
@@ -148,6 +178,10 @@ func (s *ResponsesStreamState) HandleResponsesEvent(event map[string]any) error 
 	return nil
 }
 func (s *ResponsesStreamState) slot(idx int, has bool) map[string]any {
+	if !has && s.hasCurrentOutputIndex {
+		idx = s.currentOutputIndex
+		has = true
+	}
 	if has {
 		if ci, ok := s.outputContent[idx]; ok && ci < len(s.Content) {
 			return s.Content[ci]
@@ -171,19 +205,27 @@ func appendArray(m map[string]any, key string, value any) {
 	a, _ := m[key].([]any)
 	m[key] = append(a, value)
 }
-func appendPartText(item map[string]any, key, typ, delta string) {
+func appendPartText(item map[string]any, key, typ, delta string) bool {
 	parts, _ := item[key].([]any)
 	if len(parts) == 0 {
-		return
+		return false
 	}
-	p, _ := parts[len(parts)-1].(map[string]any)
+	p, ok := parts[len(parts)-1].(map[string]any)
+	if !ok {
+		return false
+	}
 	expected, field := "output_text", "text"
 	if typ == "response.refusal.delta" {
 		expected, field = "refusal", "refusal"
 	}
 	if p["type"] == expected {
+		if _, ok := p[field].(string); !ok {
+			return false
+		}
 		p[field] = responsesStringValue(p[field]) + delta
+		return true
 	}
+	return false
 }
 func responsesStringValue(v any) string { s, _ := v.(string); return s }
 func responsesStopReason(v any) string {
@@ -240,10 +282,617 @@ func (s *ResponsesStreamState) Finish(provider string) error {
 	return nil
 }
 
+func parseResponsesSSEEvent(data string) (map[string]any, error) {
+	parsed, err := ParseJSONWithRepair(data)
+	if err != nil {
+		input := data
+		parsed = ParseStreamingJSON(&input)
+	}
+	event, ok := parsed.(map[string]any)
+	if !ok {
+		return nil, fmt.Errorf("invalid Responses event: expected object")
+	}
+	return event, nil
+}
 func (s *ResponsesStreamState) ConsumeJSON(data []byte) error {
-	var event map[string]any
-	if err := json.Unmarshal(data, &event); err != nil {
-		return fmt.Errorf("invalid Responses event: %w", err)
+	event, err := parseResponsesSSEEvent(string(data))
+	if err != nil {
+		return err
 	}
 	return s.HandleResponsesEvent(event)
 }
+
+// ResponsesStreamProcessor is the Responses event-to-assistant-message adapter. It keeps the
+// provider's output item state while publishing the same incremental event stream as other providers.
+type ResponsesStreamProcessor struct {
+	model  Model
+	output *shared.AssistantMessage
+	writer *AssistantMessageEventWriter
+	state  *ResponsesStreamState
+}
+
+func NewResponsesStreamProcessor(model Model, writer *AssistantMessageEventWriter) *ResponsesStreamProcessor {
+	output := InitialAssistantMessage(model.Api, model.Provider, model.ID)
+	return &ResponsesStreamProcessor{model: model, output: &output, writer: writer, state: NewResponsesStreamState()}
+}
+func (p *ResponsesStreamProcessor) Start()                           { p.push("start", map[string]any{"partial": p.partial()}) }
+func (p *ResponsesStreamProcessor) Message() shared.AssistantMessage { return *p.output }
+func (p *ResponsesStreamProcessor) push(kind string, fields map[string]any) {
+	fields["type"] = kind
+	raw, _ := json.Marshal(fields)
+	p.writer.Push(shared.AssistantMessageEvent{Type: kind, Raw: raw})
+}
+func (p *ResponsesStreamProcessor) partial() shared.AssistantMessage {
+	b, _ := json.Marshal(p.output)
+	var m shared.AssistantMessage
+	_ = json.Unmarshal(b, &m)
+	return m
+}
+func (p *ResponsesStreamProcessor) emitDelta(kind string, index int, delta string) {
+	p.push(kind, map[string]any{"contentIndex": uint64(index), "delta": delta, "partial": p.partial()})
+}
+
+func (p *ResponsesStreamProcessor) HandleEvent(event map[string]any) error {
+	idxBefore, hasBefore := responsesIndex(event["output_index"])
+	previousArgs := ""
+	if hasBefore {
+		previousArgs = p.state.arguments[idxBefore]
+	}
+	if err := p.state.HandleResponsesEvent(event); err != nil {
+		return err
+	}
+	typ, _ := event["type"].(string)
+	idx, has := responsesIndex(event["output_index"])
+	if _, present := event["output_index"]; !present && p.state.hasCurrentOutputIndex {
+		idx = p.state.currentOutputIndex
+		has = true
+	}
+	item, _ := event["item"].(map[string]any)
+	switch typ {
+	case "response.created":
+		p.output.ResponseID = stringPointer(p.state.ResponseID)
+	case "response.output_item.added":
+		if !has || item == nil {
+			break
+		}
+		ci := len(p.output.Content)
+		switch item["type"] {
+		case "reasoning":
+			p.output.Content = append(p.output.Content, shared.AssistantContentBlock{Type: "thinking", Thinking: &shared.ThinkingContent{}})
+			p.push("thinking_start", map[string]any{"contentIndex": uint64(ci), "partial": p.partial()})
+		case "message":
+			p.output.Content = append(p.output.Content, shared.AssistantContentBlock{Type: "text", Text: &shared.TextContent{}})
+			p.push("text_start", map[string]any{"contentIndex": uint64(ci), "partial": p.partial()})
+		case "function_call":
+			call := &shared.ToolCall{ID: responsesStringValue(item["call_id"]) + "|" + responsesStringValue(item["id"]), Name: responsesStringValue(item["name"]), Arguments: shared.NewOrderedObject()}
+			p.output.Content = append(p.output.Content, shared.AssistantContentBlock{Type: "toolCall", ToolCall: call})
+			p.push("toolcall_start", map[string]any{"contentIndex": uint64(ci), "partial": p.partial()})
+		}
+	case "response.reasoning_summary_text.delta", "response.reasoning_text.delta", "response.output_text.delta", "response.refusal.delta":
+		if !has {
+			break
+		}
+		ci, ok := p.state.outputContent[idx]
+		if !ok || ci >= len(p.output.Content) {
+			break
+		}
+		delta, _ := event["delta"].(string)
+		block := p.output.Content[ci]
+		if typ == "response.reasoning_summary_text.delta" || typ == "response.reasoning_text.delta" {
+			if block.Thinking != nil {
+				block.Thinking.Thinking += delta
+				p.emitDelta("thinking_delta", ci, delta)
+			}
+		} else if block.Text != nil {
+			block.Text.Text += delta
+			p.emitDelta("text_delta", ci, delta)
+		}
+	case "response.reasoning_summary_part.done":
+		if has {
+			if ci, ok := p.state.outputContent[idx]; ok && ci < len(p.output.Content) && p.output.Content[ci].Thinking != nil {
+				p.output.Content[ci].Thinking.Thinking += "\n\n"
+				p.emitDelta("thinking_delta", ci, "\n\n")
+			}
+		}
+	case "response.function_call_arguments.delta", "response.function_call_arguments.done":
+		if !has {
+			break
+		}
+		ci, ok := p.state.outputContent[idx]
+		if !ok || ci >= len(p.output.Content) || p.output.Content[ci].ToolCall == nil {
+			break
+		}
+		delta, _ := event["delta"].(string)
+		if typ == "response.function_call_arguments.done" {
+			full, _ := event["arguments"].(string)
+			delta = ""
+			if strings.HasPrefix(full, previousArgs) {
+				delta = strings.TrimPrefix(full, previousArgs)
+			}
+		}
+		p.setToolArgs(ci, p.state.arguments[idx])
+		if delta != "" {
+			p.emitDelta("toolcall_delta", ci, delta)
+		}
+	case "response.output_item.done":
+		if item == nil {
+			break
+		}
+		ci, ok := p.state.outputContent[idx]
+		if !ok && item["type"] == "function_call" {
+			argsText := responsesStringValue(item["arguments"])
+			if argsText == "" {
+				argsText = p.state.arguments[idx]
+			}
+			var args map[string]json.RawMessage
+			_ = json.Unmarshal([]byte(argsText), &args)
+			ordered := shared.NewOrderedObject()
+			for k, v := range args {
+				ordered.Set(k, v)
+			}
+			call := &shared.ToolCall{ID: responsesStringValue(item["call_id"]) + "|" + responsesStringValue(item["id"]), Name: responsesStringValue(item["name"]), Arguments: ordered}
+			p.output.Content = append(p.output.Content, shared.AssistantContentBlock{Type: "toolCall", ToolCall: call})
+			ci = len(p.output.Content) - 1
+			p.push("toolcall_end", map[string]any{"contentIndex": uint64(ci), "toolCall": call, "partial": p.partial()})
+			break
+		}
+		if !ok || ci >= len(p.output.Content) {
+			break
+		}
+		block := p.output.Content[ci]
+		switch item["type"] {
+		case "message":
+			if block.Text == nil {
+				break
+			}
+			text := responsesMessageText(item)
+			block.Text.Text = text
+			var phase *TextSignaturePhase
+			if item["phase"] == "commentary" {
+				v := TextSignatureCommentary
+				phase = &v
+			} else if item["phase"] == "final_answer" {
+				v := TextSignatureFinalAnswer
+				phase = &v
+			}
+			sig := EncodeTextSignatureV1(responsesStringValue(item["id"]), phase)
+			block.Text.TextSignature = &sig
+			p.push("text_end", map[string]any{"contentIndex": uint64(ci), "content": text, "partial": p.partial()})
+		case "reasoning":
+			if block.Thinking == nil {
+				break
+			}
+			text := responsesReasoningText(item)
+			block.Thinking.Thinking = text
+			raw, _ := json.Marshal(item)
+			signature := string(raw)
+			block.Thinking.ThinkingSignature = &signature
+			p.push("thinking_end", map[string]any{"contentIndex": uint64(ci), "content": text, "partial": p.partial()})
+		case "function_call":
+			if block.ToolCall == nil {
+				break
+			}
+			p.setToolArgs(ci, responsesStringValue(item["arguments"]))
+			p.push("toolcall_end", map[string]any{"contentIndex": uint64(ci), "toolCall": block.ToolCall, "partial": p.partial()})
+		}
+	case "response.completed", "response.incomplete", "response.done":
+		p.complete(event)
+	case "response.failed", "error":
+		return fmt.Errorf("%s", p.state.Failure)
+	}
+	return nil
+}
+
+func (p *ResponsesStreamProcessor) setToolArgs(index int, raw string) {
+	var values map[string]json.RawMessage
+	if json.Unmarshal([]byte(raw), &values) != nil {
+		return
+	}
+	ordered := shared.NewOrderedObject()
+	for k, v := range values {
+		ordered.Set(k, v)
+	}
+	p.output.Content[index].ToolCall.Arguments = ordered
+}
+func responsesMessageText(item map[string]any) string {
+	parts, _ := item["content"].([]any)
+	var b strings.Builder
+	for _, v := range parts {
+		m, _ := v.(map[string]any)
+		if m["type"] == "output_text" {
+			b.WriteString(responsesStringValue(m["text"]))
+		} else {
+			b.WriteString(responsesStringValue(m["refusal"]))
+		}
+	}
+	return b.String()
+}
+func responsesReasoningText(item map[string]any) string {
+	for _, key := range []string{"summary", "content"} {
+		parts, _ := item[key].([]any)
+		var b strings.Builder
+		for _, v := range parts {
+			m, _ := v.(map[string]any)
+			b.WriteString(responsesStringValue(m["text"]))
+			if b.Len() > 0 {
+				b.WriteString("\n\n")
+			}
+		}
+		if b.Len() > 0 {
+			return strings.TrimSuffix(b.String(), "\n\n")
+		}
+	}
+	return ""
+}
+func (p *ResponsesStreamProcessor) complete(event map[string]any) {
+	resp, _ := event["response"].(map[string]any)
+	if id, ok := resp["id"].(string); ok {
+		p.output.ResponseID = &id
+	}
+	p.output.StopReason = shared.StopReason(responsesStopReason(resp["status"]))
+	if p.output.StopReason == shared.StopReasonError {
+		if status, ok := resp["status"].(string); ok {
+			p.output.StopReasonRaw = &status
+		}
+	}
+	if p.model.Provider == "xai" {
+		p.restoreXAIReasoning(resp)
+	}
+	if event["type"] == "response.incomplete" {
+		p.output.StopReason = shared.StopReasonLength
+	}
+	if usage, ok := resp["usage"].(map[string]any); ok {
+		p.applyUsage(usage)
+	}
+	if p.output.StopReason == shared.StopReasonStop {
+		for _, block := range p.output.Content {
+			if block.ToolCall != nil {
+				p.output.StopReason = shared.StopReasonToolUse
+				break
+			}
+		}
+	}
+}
+func (p *ResponsesStreamProcessor) restoreXAIReasoning(response map[string]any) {
+	output, _ := response["output"].([]any)
+	for _, raw := range output {
+		item, ok := raw.(map[string]any)
+		if !ok || item["type"] != "reasoning" {
+			continue
+		}
+		encrypted := item["encrypted_content"]
+		if encrypted == nil {
+			continue
+		}
+		id := responsesStringValue(item["id"])
+		for i := range p.output.Content {
+			block := &p.output.Content[i]
+			if block.Thinking == nil || block.Thinking.ThinkingSignature == nil {
+				continue
+			}
+			var stored map[string]any
+			if json.Unmarshal([]byte(*block.Thinking.ThinkingSignature), &stored) != nil || stored["id"] != id || stored["encrypted_content"] != nil {
+				continue
+			}
+			stored["encrypted_content"] = encrypted
+			b, _ := json.Marshal(stored)
+			sig := string(b)
+			block.Thinking.ThinkingSignature = &sig
+		}
+	}
+}
+
+func (p *ResponsesStreamProcessor) applyUsage(usage map[string]any) {
+	in := responseUint(usage["input_tokens"])
+	out := responseUint(usage["output_tokens"])
+	detail, _ := usage["input_tokens_details"].(map[string]any)
+	cached := responseUint(detail["cached_tokens"])
+	write := responseUint(detail["cache_write_tokens"])
+	if p.model.Api == "openai-codex-responses" {
+		write = 0
+	}
+	if cached > in {
+		cached = in
+	}
+	if write > in-cached {
+		write = in - cached
+	}
+	p.output.Usage.Input = in - cached - write
+	p.output.Usage.Output = out
+	p.output.Usage.CacheRead = cached
+	p.output.Usage.CacheWrite = write
+	p.output.Usage.TotalTokens = responseUint(usage["total_tokens"])
+	var overrides *CostOverrides
+	if write > 0 && p.model.Api != "openai-codex-responses" {
+		details, _ := detail["cache_write_tokens_details"].(map[string]any)
+		longTTL := responseUint(details["ttl_12h_tokens"])
+		if longTTL > write {
+			longTTL = write
+		}
+		share := float64(longTTL) / float64(write)
+		blended := float64(p.model.Cost.Input) * (1.25 + (2.5-1.25)*share)
+		overrides = &CostOverrides{CacheWrite: &blended}
+	}
+	CalculateCost(&p.model, &p.output.Usage, overrides)
+}
+func responseUint(v any) uint64 {
+	n, _ := v.(float64)
+	if n < 0 {
+		return 0
+	}
+	return uint64(n)
+}
+func (p *ResponsesStreamProcessor) Finish() error { return p.state.Finish(p.model.Provider) }
+func responsesMustJSON(v any) json.RawMessage     { b, _ := json.Marshal(v); return b }
+
+// ResponsesRequest is the transport-independent request prepared by the OpenAI/Azure provider.
+type ResponsesRequest struct {
+	URL     string
+	Headers map[string]string
+	Params  map[string]any
+	Hooks   ResponsesStreamHooks
+}
+type ResponsesStreamHooks struct {
+	RequestServiceTier *string
+	ResolveServiceTier func(response, request *string) *string
+}
+
+// StreamResponsesRequest sends a Responses request and forwards parsed SSE events to the writer.
+func StreamResponsesRequest(model Model, options StreamOptions, request ResponsesRequest, writer *AssistantMessageEventWriter) (*shared.AssistantMessage, error) {
+	params := request.Params
+	if options.OnPayload != nil {
+		raw, _ := json.Marshal(params)
+		if next := options.OnPayload(raw, &model); next != nil {
+			params = map[string]any{}
+			if json.Unmarshal(*next, &params) != nil {
+				return nil, fmt.Errorf("invalid modified Responses payload")
+			}
+		}
+	}
+	body, err := json.Marshal(params)
+	if err != nil {
+		return nil, err
+	}
+	ctx := options.Signal
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if options.TimeoutMS != nil {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, time.Duration(*options.TimeoutMS)*time.Millisecond)
+		defer cancel()
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, request.URL, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "text/event-stream")
+	for k, v := range request.Headers {
+		req.Header.Set(k, v)
+	}
+	for k, v := range options.Headers {
+		req.Header.Set(k, v)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	headers := map[string]string{}
+	for k, values := range resp.Header {
+		if len(values) > 0 {
+			headers[k] = values[0]
+		}
+	}
+	if options.OnResponse != nil {
+		options.OnResponse(shared.ProviderResponse{Status: uint16(resp.StatusCode), Headers: headers}, &model)
+	}
+	processor := NewResponsesStreamProcessor(model, writer)
+	var requestID *string
+	if id := resp.Header.Get("x-request-id"); id != "" {
+		requestID = &id
+	}
+	if resp.StatusCode >= 400 {
+		payload, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		status := uint16(resp.StatusCode)
+		err := &StreamFailureError{Message: fmt.Sprintf("Responses HTTP %d: %s", resp.StatusCode, string(payload)), Info: StreamFailureInfo{Kind: ClassifyStreamFailure(nil, &status), Status: &status, RequestID: requestID}}
+		processor.fail(err)
+		return nil, err
+	}
+	processor.Start()
+	scanner := bufio.NewScanner(resp.Body)
+	scanner.Buffer(make([]byte, 4096), 2<<20)
+	var data strings.Builder
+	process := func() error {
+		raw := strings.TrimSpace(data.String())
+		data.Reset()
+		if raw == "" || raw == "[DONE]" {
+			return nil
+		}
+		event, err := parseResponsesSSEEvent(raw)
+		if err != nil {
+			return err
+		}
+		return processor.HandleEvent(event)
+	}
+	for scanner.Scan() {
+		line := scanner.Text()
+		if strings.HasPrefix(line, "data:") {
+			if data.Len() > 0 {
+				data.WriteByte('\n')
+			}
+			data.WriteString(strings.TrimSpace(strings.TrimPrefix(line, "data:")))
+			continue
+		}
+		if line == "" {
+			if err := process(); err != nil {
+				processor.fail(err)
+				return nil, err
+			}
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		processor.fail(err)
+		return nil, err
+	}
+	if err := process(); err != nil {
+		processor.fail(err)
+		return nil, err
+	}
+	if err := processor.Finish(); err != nil {
+		processor.fail(err)
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		processor.abort(err)
+		return nil, err
+	}
+	if processor.output.StopReason == shared.StopReasonError {
+		raw := processor.output.StopReasonRaw
+		var code *string
+		if raw != nil {
+			code = raw
+		}
+		failure := &StreamFailureError{Message: "Responses stream ended with stop reason error", Info: StreamFailureInfo{Kind: ClassifyStreamFailure(code, nil), ProviderErrorType: code, RequestID: requestID}}
+		processor.fail(failure)
+		return nil, failure
+	}
+	return processor.finish(request.Hooks), nil
+}
+func (p *ResponsesStreamProcessor) abort(err error) {
+	p.output.StopReason = shared.StopReasonAborted
+	msg := err.Error()
+	p.output.ErrorMessage = &msg
+	p.writer.Push(shared.AssistantMessageEvent{Type: "error", Raw: responsesMustJSON(map[string]any{"type": "error", "reason": "aborted", "error": p.output})})
+	p.writer.End(p.output)
+}
+func (p *ResponsesStreamProcessor) fail(err error) {
+	msg := err.Error()
+	p.output.StopReason = shared.StopReasonError
+	p.output.ErrorMessage = &msg
+	p.writer.Push(shared.AssistantMessageEvent{Type: "error", Raw: responsesMustJSON(map[string]any{"type": "error", "reason": "error", "error": p.output})})
+	p.writer.End(p.output)
+}
+func (p *ResponsesStreamProcessor) finish(hooks ResponsesStreamHooks) *shared.AssistantMessage {
+	if p.output.StopReason == shared.StopReasonStop {
+		for _, b := range p.output.Content {
+			if b.ToolCall != nil {
+				p.output.StopReason = shared.StopReasonToolUse
+				break
+			}
+		}
+	}
+	if hooks.ResolveServiceTier != nil || hooks.RequestServiceTier != nil {
+		var responseTier *string
+		for i := len(p.state.Events) - 1; i >= 0; i-- {
+			if p.state.Events[i]["type"] == "response.completed" || p.state.Events[i]["type"] == "response.done" || p.state.Events[i]["type"] == "response.incomplete" {
+				if r, ok := p.state.Events[i]["response"].(map[string]any); ok {
+					if tier, ok := r["service_tier"].(string); ok {
+						responseTier = &tier
+					}
+				}
+				break
+			}
+		}
+		tier := responseTier
+		if hooks.ResolveServiceTier != nil {
+			tier = hooks.ResolveServiceTier(responseTier, hooks.RequestServiceTier)
+		} else if tier == nil {
+			tier = hooks.RequestServiceTier
+		}
+		if tier != nil {
+			cost := map[string]float64{"input": float64(p.output.Usage.Cost.Input), "output": float64(p.output.Usage.Cost.Output), "cache_read": float64(p.output.Usage.Cost.CacheRead), "cache_write": float64(p.output.Usage.Cost.CacheWrite), "total": float64(p.output.Usage.Cost.Total)}
+			ApplyServiceTierPricing(cost, p.model.ID, tier)
+			p.output.Usage.Cost.Input = shared.JsNumber(cost["input"])
+			p.output.Usage.Cost.Output = shared.JsNumber(cost["output"])
+			p.output.Usage.Cost.CacheRead = shared.JsNumber(cost["cache_read"])
+			p.output.Usage.Cost.CacheWrite = shared.JsNumber(cost["cache_write"])
+			p.output.Usage.Cost.Total = shared.JsNumber(cost["total"])
+		}
+	}
+	p.writer.Push(shared.AssistantMessageEvent{Type: "done", Raw: responsesMustJSON(map[string]any{"type": "done", "message": p.output})})
+	p.writer.End(p.output)
+	return p.output
+}
+
+// OpenAIResponsesProvider owns the native OpenAI Responses API stream path.
+type OpenAIResponsesProvider struct{}
+
+func (OpenAIResponsesProvider) API() string { return APIOpenAIResponses }
+func (p OpenAIResponsesProvider) Stream(model Model, input Context, options *StreamOptions) *AssistantMessageEventStream {
+	return p.stream(model, input, options, nil)
+}
+func (p OpenAIResponsesProvider) StreamSimple(model Model, input Context, options *SimpleStreamOptions) *AssistantMessageEventStream {
+	if options == nil {
+		return p.Stream(model, input, nil)
+	}
+	base := options.Base
+	return p.stream(model, input, &base, options.Reasoning)
+}
+func (OpenAIResponsesProvider) stream(model Model, input Context, options *StreamOptions, reasoning *ModelThinkingLevel) *AssistantMessageEventStream {
+	writer, reader := CreateAssistantMessageEventStream()
+	base := StreamOptions{}
+	if options != nil {
+		base = *options
+	}
+	go runOpenAIResponses(model, input, base, reasoning, writer)
+	return reader
+}
+func runOpenAIResponses(model Model, input Context, options StreamOptions, reasoning *ModelThinkingLevel, writer *AssistantMessageEventWriter) {
+	key := GetEnvAPIKey(model.Provider)
+	if options.APIKey != nil && *options.APIKey != "" {
+		key = *options.APIKey
+	}
+	if key == "" {
+		p := NewResponsesStreamProcessor(model, writer)
+		p.fail(fmt.Errorf("No API key for provider: %s", model.Provider))
+		return
+	}
+	apiCompat := OpenAIResponsesCompatibility{}
+	if model.Compat != nil {
+		kind, _ := model.Compat.Kind()
+		if kind.OpenAiResponses != nil {
+			apiCompat = GetOpenAIResponsesCompatibility(kind.OpenAiResponses.SendSessionIDHeader, kind.OpenAiResponses.SupportsLongCacheRetention)
+		}
+	}
+	apiOptions := map[string]any{}
+	if options.SessionID != nil {
+		apiOptions["session_id"] = *options.SessionID
+	}
+	if options.Temperature != nil {
+		apiOptions["temperature"] = *options.Temperature
+	}
+	if options.MaxTokens != nil {
+		apiOptions["max_tokens"] = *options.MaxTokens
+	}
+	if options.ServiceTier != nil {
+		apiOptions["service_tier"] = string(*options.ServiceTier)
+	}
+	var requestTier *string
+	if options.ServiceTier != nil {
+		v := string(*options.ServiceTier)
+		requestTier = &v
+	}
+	if reasoning != nil {
+		effort := string(*reasoning)
+		if mapped, ok := model.ThinkingLevelMap[*reasoning]; ok && mapped != nil {
+			effort = *mapped
+		}
+		apiOptions["reasoning"] = map[string]any{"effort": effort, "summary": "auto"}
+	}
+	retention := ResolveResponsesCacheRetention(options.CacheRetention)
+	params := BuildOpenAIResponsesParamsForModel(model, input, apiOptions, retention, apiCompat)
+	headers := map[string]string{}
+	for _, h := range BuildOpenAIResponsesHeaders(model.Provider, key, model.Headers, options.Headers, options.SessionID, apiCompat.SendSessionIDHeader) {
+		headers[h[0]] = h[1]
+	}
+	req := ResponsesRequest{URL: ResponsesAPIBaseURL(model.BaseURL), Headers: headers, Params: params, Hooks: ResponsesStreamHooks{RequestServiceTier: requestTier}}
+	_, err := StreamResponsesRequest(model, options, req, writer)
+	if err != nil && !writer.IsDone() {
+		p := NewResponsesStreamProcessor(model, writer)
+		p.fail(err)
+	}
+}
+
+func init() { RegisterAPIProvider(OpenAIResponsesProvider{}, "builtin") }

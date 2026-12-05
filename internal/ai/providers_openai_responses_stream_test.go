@@ -1,6 +1,10 @@
 package ai
 
-import "testing"
+import (
+	"net/http"
+	"net/http/httptest"
+	"testing"
+)
 
 func TestResponsesStreamStateReconstructsOutputItemsAndArguments(t *testing.T) {
 	s := NewResponsesStreamState()
@@ -32,7 +36,7 @@ func TestResponsesStreamStateTerminalUsageAndFailure(t *testing.T) {
 	if err := s.HandleResponsesEvent(map[string]any{"type": "response.incomplete", "response": map[string]any{"id": "resp_1", "status": "incomplete", "usage": map[string]any{"input_tokens": 9}}}); err != nil {
 		t.Fatal(err)
 	}
-	if !s.Terminal || s.ResponseID != "resp_1" || s.StopReason != "length" || s.Usage["input_tokens"] != 9.0 {
+	if !s.Terminal || s.ResponseID != "resp_1" || s.StopReason != "length" || s.Usage["input_tokens"] != 9 {
 		t.Fatalf("state = %#v", s)
 	}
 	failed := NewResponsesStreamState()
@@ -41,5 +45,73 @@ func TestResponsesStreamStateTerminalUsageAndFailure(t *testing.T) {
 	}
 	if !failed.Terminal || failed.Failure != "unknown: quota exceeded" {
 		t.Fatalf("failure state = %#v", failed)
+	}
+}
+
+func TestResponsesProcessorPublishesTextToolAndCompletion(t *testing.T) {
+	model := Model{ID: "gpt-5", Api: APIOpenAIResponses, Provider: "openai"}
+	writer, stream := CreateAssistantMessageEventStream()
+	processor := NewResponsesStreamProcessor(model, writer)
+	processor.Start()
+	events := []map[string]any{
+		{"type": "response.output_item.added", "output_index": float64(0), "item": map[string]any{"id": "m1", "type": "message", "content": []any{map[string]any{"type": "output_text", "text": ""}}}},
+		{"type": "response.output_text.delta", "output_index": float64(0), "delta": "hello"},
+		{"type": "response.output_item.done", "output_index": float64(0), "item": map[string]any{"id": "m1", "type": "message", "phase": "final_answer", "content": []any{map[string]any{"type": "output_text", "text": "hello"}}}},
+		{"type": "response.completed", "response": map[string]any{"id": "r1", "status": "completed", "usage": map[string]any{"input_tokens": float64(4), "output_tokens": float64(2), "total_tokens": float64(6)}}},
+	}
+	for _, event := range events {
+		if err := processor.HandleEvent(event); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := processor.Finish(); err != nil {
+		t.Fatal(err)
+	}
+	result := processor.finish(ResponsesStreamHooks{})
+	if result.ResponseID == nil || *result.ResponseID != "r1" || result.Content[0].Text == nil || result.Content[0].Text.Text != "hello" || result.StopReason != "stop" {
+		t.Fatalf("message=%#v", result)
+	}
+	if !writer.IsDone() {
+		t.Fatal("writer was not completed")
+	}
+	count := 0
+	for {
+		if _, ok := stream.NextEvent(); !ok {
+			break
+		}
+		count++
+	}
+	if count < 5 {
+		t.Fatalf("got %d events", count)
+	}
+}
+
+func TestStreamResponsesRequestFeedsSSEProcessorAndCompletesWriter(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("data: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_test\"}}\n\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_test\",\"status\":\"completed\"}}\n\n"))
+	}))
+	defer server.Close()
+	model := Model{ID: "gpt-5", Api: APIOpenAIResponses, Provider: "openai"}
+	writer, stream := CreateAssistantMessageEventStream()
+	result, err := StreamResponsesRequest(model, StreamOptions{}, ResponsesRequest{URL: server.URL, Params: map[string]any{"stream": true}}, writer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.ResponseID == nil || *result.ResponseID != "resp_test" || !writer.IsDone() {
+		t.Fatalf("message=%#v done=%v", result, writer.IsDone())
+	}
+	foundDone := false
+	for {
+		event, ok := stream.NextEvent()
+		if !ok {
+			break
+		}
+		if event.Type == "done" {
+			foundDone = true
+		}
+	}
+	if !foundDone {
+		t.Fatal("stream did not emit a done event")
 	}
 }
