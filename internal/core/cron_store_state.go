@@ -10,7 +10,9 @@ import (
 	"time"
 )
 
-func IsoFromMillis(ms uint64) string { return time.UnixMilli(int64(ms)).UTC().Format(time.RFC3339Nano) }
+func IsoFromMillis(ms uint64) string {
+	return time.UnixMilli(int64(ms)).UTC().Format("2006-01-02T15:04:05.000Z")
+}
 
 func (s *AgentCronJobStore) statePathsLocked() []string {
 	if !s.sessionArtifactMode {

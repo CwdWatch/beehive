@@ -7,6 +7,12 @@ import (
 	"testing"
 )
 
+func TestIsoFromMillisUsesFixedMillisecondPrecision(t *testing.T) {
+	if got := IsoFromMillis(0); got != "1970-01-01T00:00:00.000Z" {
+		t.Fatalf("IsoFromMillis(0) = %q, want fixed millisecond precision", got)
+	}
+}
+
 func TestReadJobsStateSkipsMalformedRowsAndMergeUsesParsedTimestamps(t *testing.T) {
 	interval := uint64(60_000)
 	valid := AgentCronJob{ID: "valid", Status: JobStatusActive, ActiveSessionID: "live", SessionID: "session", SessionFile: "/session.jsonl", Cwd: "/", Prompt: "run", Schedule: AgentCronSchedule{Kind: ScheduleKindInterval, Expression: "every 1m", IntervalMs: &interval}, CreatedAt: IsoFromMillis(1_700_000_000_000), UpdatedAt: IsoFromMillis(1_700_000_000_000)}
