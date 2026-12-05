@@ -319,18 +319,18 @@ func ParseOpenAICompletionUsage(raw map[string]any, model *Model, cacheWriteCost
 		total := float64(usage.Cost.Total)
 		if total > 0 {
 			scale := reported / total
-			usage.Cost.Input = JsNumber(float64(usage.Cost.Input) * scale)
-			usage.Cost.Output = JsNumber(float64(usage.Cost.Output) * scale)
-			usage.Cost.CacheRead = JsNumber(float64(usage.Cost.CacheRead) * scale)
-			usage.Cost.CacheWrite = JsNumber(float64(usage.Cost.CacheWrite) * scale)
+			usage.Cost.Input = types.JsNumber(float64(usage.Cost.Input) * scale)
+			usage.Cost.Output = types.JsNumber(float64(usage.Cost.Output) * scale)
+			usage.Cost.CacheRead = types.JsNumber(float64(usage.Cost.CacheRead) * scale)
+			usage.Cost.CacheWrite = types.JsNumber(float64(usage.Cost.CacheWrite) * scale)
 		} else if usage.TotalTokens > 0 {
 			den := float64(usage.TotalTokens)
-			usage.Cost.Input = JsNumber(reported * float64(input) / den)
-			usage.Cost.Output = JsNumber(reported * float64(output) / den)
-			usage.Cost.CacheRead = JsNumber(reported * float64(cacheRead) / den)
-			usage.Cost.CacheWrite = JsNumber(reported * float64(writes) / den)
+			usage.Cost.Input = types.JsNumber(reported * float64(input) / den)
+			usage.Cost.Output = types.JsNumber(reported * float64(output) / den)
+			usage.Cost.CacheRead = types.JsNumber(reported * float64(cacheRead) / den)
+			usage.Cost.CacheWrite = types.JsNumber(reported * float64(writes) / den)
 		}
-		usage.Cost.Total = JsNumber(reported)
+		usage.Cost.Total = types.JsNumber(reported)
 	}
 	return usage
 }
