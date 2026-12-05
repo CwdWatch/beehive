@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	agent "github.com/csmoke66/beehive/internal/agent"
 )
@@ -107,5 +108,94 @@ func TestSideQuestionRetriesProviderStreamFailure(t *testing.T) {
 	result := RunSideQuestion(context.Background(), parent, stream, "retry", nil, policy, agent.Never(), nil)
 	if result.Status != SideQuestionComplete || result.Answer != "recovered" || len(provider.Calls()) != 2 {
 		t.Fatalf("result=%+v calls=%d", result, len(provider.Calls()))
+	}
+}
+
+func TestSideQuestionExternalAbortStopsStalledStream(t *testing.T) {
+	model := agent.Model{ID: "m", Name: "m", API: "openai-completions", Provider: "test", ContextWindow: 1000, MaxTokens: 100}
+	provider := agent.NewScriptedProvider(model)
+	provider.PushStalledTurn("partial answer")
+	stream := func(ctx context.Context, m agent.Model, l agent.LlmContext, o agent.StreamRequestOptions) (agent.ModelStream, error) {
+		return provider.Stream(ctx, m, l, o)
+	}
+	parent := agent.NewAgent(agent.AgentOptions{InitialState: agent.AgentInitialState{Model: &model}, StreamFn: stream})
+	controller := agent.NewAbortController()
+	time.AfterFunc(25*time.Millisecond, controller.Abort)
+	result := RunSideQuestion(context.Background(), parent, stream, "question", nil, ProviderRetryPolicy{}, controller.Signal(), nil)
+	if result.Status != SideQuestionCancelled || result.Answer != "partial answer" {
+		t.Fatalf("result=%+v", result)
+	}
+}
+
+func TestSideQuestionMissingModelFails(t *testing.T) {
+	parent := agent.NewAgent(agent.AgentOptions{})
+	result := RunSideQuestion(context.Background(), parent, nil, "question", nil, ProviderRetryPolicy{}, agent.Never(), nil)
+	if result.Status != SideQuestionError || result.ErrorMessage == nil || *result.ErrorMessage != "Select a model before asking a side question" {
+		t.Fatalf("result=%+v", result)
+	}
+}
+
+func TestSideQuestionRetryExhaustionFails(t *testing.T) {
+	model := agent.Model{ID: "m", Name: "m", API: "openai-completions", Provider: "test", ContextWindow: 1000, MaxTokens: 100}
+	provider := agent.NewScriptedProvider(model)
+	provider.PushStreamFailureTurn("", "stream broke")
+	provider.PushStreamFailureTurn("", "stream broke again")
+	stream := func(ctx context.Context, m agent.Model, l agent.LlmContext, o agent.StreamRequestOptions) (agent.ModelStream, error) {
+		return provider.Stream(ctx, m, l, o)
+	}
+	parent := agent.NewAgent(agent.AgentOptions{InitialState: agent.AgentInitialState{Model: &model}, StreamFn: stream})
+	policy := ProviderRetryPolicy{Enabled: true, MaxRetries: 1, BaseDelayMS: 1, MaxRetryDelayMS: 1000, MaxDelayMS: UnboundedBackoffMS}
+	result := RunSideQuestion(context.Background(), parent, stream, "question", nil, policy, agent.Never(), nil)
+	if result.Status != SideQuestionError || len(provider.Calls()) != 2 {
+		t.Fatalf("result=%+v calls=%d", result, len(provider.Calls()))
+	}
+}
+
+func TestSideQuestionUsesParentSessionAndSSE(t *testing.T) {
+	model := agent.Model{ID: "m", Name: "m", API: "openai-completions", Provider: "test"}
+	observed := false
+	stream := func(_ context.Context, _ agent.Model, _ agent.LlmContext, o agent.StreamRequestOptions) (agent.ModelStream, error) {
+		observed = o.SessionID != nil && *o.SessionID == "parent" && o.Transport != nil && *o.Transport == agent.TransportSSE
+		p := agent.NewScriptedProvider(model)
+		p.PushTextTurn("ok")
+		return p.Stream(context.Background(), model, agent.LlmContext{}, o)
+	}
+	id := "parent"
+	parent := agent.NewAgent(agent.AgentOptions{InitialState: agent.AgentInitialState{Model: &model}, SessionID: &id})
+	result := RunSideQuestion(context.Background(), parent, stream, "q", nil, ProviderRetryPolicy{}, agent.Never(), nil)
+	if result.Status != SideQuestionComplete || !observed {
+		t.Fatalf("result=%+v observed=%v", result, observed)
+	}
+}
+
+type sideQuestionTool struct{ executed bool }
+
+func (*sideQuestionTool) Name() string                       { return "echo" }
+func (*sideQuestionTool) Description() string                { return "echo" }
+func (*sideQuestionTool) Parameters() any                    { return map[string]any{"type": "object"} }
+func (*sideQuestionTool) PrepareArguments(v any) (any, bool) { return v, true }
+func (*sideQuestionTool) AcceptsAlias(string) bool           { return false }
+func (*sideQuestionTool) ExecutionMode() (agent.ToolExecutionMode, bool) {
+	return agent.ToolExecutionSequential, true
+}
+func (t *sideQuestionTool) Execute(context.Context, string, any, agent.AbortSignal, agent.AgentToolUpdateCallback) (agent.AgentToolResult, error) {
+	t.executed = true
+	return agent.ToolResult("ran"), nil
+}
+
+func TestSideQuestionBlocksToolsAndCapsAtThreeTurns(t *testing.T) {
+	model := agent.Model{ID: "m", Name: "m", API: "openai-completions", Provider: "test", ContextWindow: 1000, MaxTokens: 100}
+	provider := agent.NewScriptedProvider(model)
+	for i := 0; i < 3; i++ {
+		provider.PushToolCallTurn(nil, []agent.ScriptToolCall{{ID: "call", Name: "echo", Arguments: map[string]any{}}})
+	}
+	tool := &sideQuestionTool{}
+	stream := func(ctx context.Context, m agent.Model, l agent.LlmContext, o agent.StreamRequestOptions) (agent.ModelStream, error) {
+		return provider.Stream(ctx, m, l, o)
+	}
+	parent := agent.NewAgent(agent.AgentOptions{InitialState: agent.AgentInitialState{Model: &model, Tools: []agent.AgentTool{tool}}, StreamFn: stream})
+	result := RunSideQuestion(context.Background(), parent, stream, "q", nil, ProviderRetryPolicy{}, agent.Never(), nil)
+	if result.Status != SideQuestionComplete || len(provider.Calls()) != 3 || tool.executed {
+		t.Fatalf("result=%+v calls=%d executed=%v", result, len(provider.Calls()), tool.executed)
 	}
 }

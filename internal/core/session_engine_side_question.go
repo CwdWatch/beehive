@@ -120,6 +120,15 @@ func RunSideQuestion(ctx context.Context, parent *agent.Agent, stream agent.Stre
 		return nil
 	})
 	defer sub.Unsubscribe()
+	watchDone := make(chan struct{})
+	go func() {
+		select {
+		case <-signal.Aborted():
+			clone.Abort()
+		case <-watchDone:
+		}
+	}()
+	defer close(watchDone)
 	defer func() {
 		result.Usage = NewModelUsage("side_question", state.Model.Provider, state.Model.ID, ModelTokenUsage{InputTokens: billed.Input, OutputTokens: billed.Output, CacheRead: billed.CacheRead, CacheWrite: billed.CacheWrite, TotalTokens: billed.TotalTokens})
 	}()
