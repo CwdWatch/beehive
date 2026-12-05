@@ -111,6 +111,24 @@ func (p denyingSchedulingPolicy) AuthorizeSchedulingCommand(command, _ string) e
 	}
 	return nil
 }
+func (denyingSchedulingPolicy) AddScheduledJob(json.RawMessage) (json.RawMessage, string, bool, error) {
+	return nil, "", false, fmt.Errorf("unexpected scheduled job mutation")
+}
+func (denyingSchedulingPolicy) ManagePassiveHeartbeat(string, string, string, *core.HeartbeatEdit) (json.RawMessage, bool, error) {
+	return nil, false, fmt.Errorf("unexpected scheduling mutation")
+}
+func (denyingSchedulingPolicy) ManageWorkerHeartbeat(string, string, string, *core.HeartbeatEdit) (json.RawMessage, error) {
+	return nil, fmt.Errorf("unexpected scheduling mutation")
+}
+func (denyingSchedulingPolicy) CancelWorkerCron(string) (json.RawMessage, bool, error) {
+	return nil, false, fmt.Errorf("unexpected scheduling mutation")
+}
+func (denyingSchedulingPolicy) CancelPassiveCron(string) (json.RawMessage, bool, error) {
+	return nil, false, fmt.Errorf("unexpected scheduling mutation")
+}
+func (denyingSchedulingPolicy) PromoteOwnedSession(string, string) error {
+	return fmt.Errorf("unexpected scheduling mutation")
+}
 
 func TestSchedulingCommandAuthorizationFailureUsesFailureEnvelope(t *testing.T) {
 	ops := denyingSchedulingPolicy{denied: "cron_cancel"}
