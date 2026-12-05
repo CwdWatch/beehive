@@ -130,22 +130,24 @@ func pythonTimeoutMessage(ms uint64, restarted bool) string {
 
 // FormatExecuteText composes the model-visible text for a kernel result.
 func FormatExecuteText(result ExecuteResult, backgroundOutput *string, kernelRestarted bool) string {
-	parts := make([]string, 0, 5)
-	if result.Stdout != "" {
-		parts = append(parts, result.Stdout)
+	text := result.Stdout
+	appendPart := func(part string) {
+		if text != "" {
+			text += "\n"
+		}
+		text += part
 	}
 	if result.Stderr != "" {
-		parts = append(parts, result.Stderr)
+		appendPart(result.Stderr)
 	}
 	if result.Result != nil {
-		parts = append(parts, *result.Result)
+		appendPart(*result.Result)
 	}
 	if result.TimedOutAfterMS != nil {
-		parts = append(parts, pythonTimeoutMessage(*result.TimedOutAfterMS, kernelRestarted))
+		appendPart(pythonTimeoutMessage(*result.TimedOutAfterMS, kernelRestarted))
 	} else if result.Status == ExecuteStatusError && result.Error != nil {
-		parts = append(parts, strings.Join(result.Error.Traceback, "\n"))
+		appendPart(strings.Join(result.Error.Traceback, "\n"))
 	}
-	text := strings.Join(parts, "\n")
 	if backgroundOutput != nil {
 		prefix := ""
 		if text != "" {

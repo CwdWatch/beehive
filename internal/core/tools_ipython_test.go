@@ -7,6 +7,14 @@ import (
 	"testing"
 )
 
+func TestFormatExecuteTextEmptyResultBeforeError(t *testing.T) {
+	empty := ""
+	result := ExecuteResult{Status: ExecuteStatusError, Result: &empty, Error: &KernelErrorInfo{Traceback: []string{"trace"}}}
+	if got := FormatExecuteText(result, nil, false); got != "trace" {
+		t.Fatalf("FormatExecuteText() = %q, want trace", got)
+	}
+}
+
 func TestTimeoutArgMSClampsAndAcceptsJSONNumbers(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
