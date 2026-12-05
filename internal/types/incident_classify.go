@@ -91,7 +91,6 @@ func daemonSubject(e IncidentLogEntry) string {
 	}
 	return "daemon"
 }
-func WorkerIDMapAliases() {}
 func ClassifyIncidentEntry(e IncidentLogEntry, pids WorkerPidMap) *IncidentEvent {
 	m := firstLine(e.Msg)
 	wid := workerIdFromSocket(e.SocketPath)
