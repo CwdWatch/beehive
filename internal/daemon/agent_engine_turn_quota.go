@@ -29,8 +29,8 @@ func NextQuotaWake(plan QuotaResumePlan, now time.Time) (QuotaResumePlan, bool) 
 }
 
 // QuotaParked reports whether a provider reset currently blocks model calls.
-func QuotaParked(state *QuotaParkState, now time.Time) bool {
-	return state != nil && now.UnixMilli() < int64(state.ResumeAtMS)
+func QuotaParked(state *QuotaParkState, _ time.Time) bool {
+	return state != nil
 }
 
 // QuotaWakeDelay returns the remaining duration, clamped at zero.
@@ -59,45 +59,150 @@ func (e *AgentSessionEngine) QuotaParkCallback(policy core.ProviderParkPolicy) c
 		if !core.IsQuotaBlockFailure(message) {
 			return nil
 		}
-		old := e.QuotaPark()
-		used := uint32(0)
-		if old != nil {
-			used = old.ParkCount
+		errorMessage := quotaMessageError(message)
+		existing := e.QuotaPark()
+		now := core.NowMillis()
+		if existing != nil && existing.ResumeAtMS > now {
+			jobID := existing.JobID
+			if jobID == nil || !e.QuotaWakeActive(*jobID) {
+				rebuilt, ok := e.armOneShotWakeJob(existing.ResumeAtMS, "quota_resume", core.QuotaResumeCronLabel, core.QuotaResumeMarkerText)
+				if !ok {
+					return nil
+				}
+				jobID = &rebuilt
+				if existing.JobID == nil || *existing.JobID != rebuilt {
+					existing.JobID = jobID
+					e.SetQuotaPark(existing)
+					provider := message.Provider
+					if err := e.appendQuotaParkEntry(existing.ResumeAtMS, existing.ParkCount, jobID, &provider); err != nil {
+						log.Printf("beehive: quota park wake-rebuild entry write failed: %v", err)
+					}
+				}
+			}
+			return &core.ProviderParkOutcome{StatusMessage: quotaParkedStatus(existing.ResumeAtMS, errorMessage)}
 		}
-		delay, ok := QuotaParkDecision(used, core.QuotaFailureResetMS(message), policy)
-		if !ok {
+
+		parksUsed := uint32(0)
+		if existing != nil {
+			parksUsed = existing.ParkCount
+		}
+		resetAt := core.QuotaFailureResetMS(message)
+		decision := core.ProviderParkDecisionFor(parksUsed, resetAt, policy)
+		if decision.Reason == core.ParkNoReset {
+			if existing == nil || existing.ResumeAtMS > now {
+				return nil
+			}
+			return e.recoverQuotaParkWake(*existing, errorMessage)
+		}
+		if !decision.ShouldPark {
+			if existing != nil && existing.ResumeAtMS <= now {
+				if existing.JobID != nil {
+					e.cancelQuotaWake(*existing.JobID)
+				}
+				e.SetQuotaPark(nil)
+			}
 			return nil
 		}
-		resumeAt := core.NowMillis() + uint64(delay/time.Millisecond)
+
+		resumeAt := addQuotaMillis(now, decision.ResumeAfterMS)
+		if existing != nil && existing.JobID != nil {
+			e.cancelQuotaWake(*existing.JobID)
+		}
 		jobID, ok := e.armOneShotWakeJob(resumeAt, "quota_resume", core.QuotaResumeCronLabel, core.QuotaResumeMarkerText)
 		if !ok {
 			return nil
 		}
-		parkCount := used + 1
-		data, _ := json.Marshal(map[string]any{
-			"resumeAt": core.FormatISO(int64(resumeAt)), "parkCount": parkCount,
-			"jobId": jobID, "provider": message.Provider,
-		})
-		handles := e.LiveHandles()
-		if handles == nil || handles.Goal.Session == nil {
-			e.cancelQuotaWake(jobID)
-			return nil
-		}
-		if _, err := handles.Goal.Session.AppendCustomEntry(core.ProviderQuotaParkEntry, data); err != nil {
+		parkCount := parksUsed + 1
+		provider := message.Provider
+		if err := e.appendQuotaParkEntry(resumeAt, parkCount, &jobID, &provider); err != nil {
 			e.cancelQuotaWake(jobID)
 			log.Printf("beehive: quota park entry write failed; declining park: %v", err)
 			return nil
 		}
-		e.SetQuotaPark(&QuotaParkState{ParkCount: parkCount, ResumeAtMS: resumeAt, JobID: &jobID})
-		return &core.ProviderParkOutcome{StatusMessage: core.QuotaParkedFinalError(abort, resumeAt, quotaMessageError(message))}
+		wakeRetries := uint32(0)
+		if existing != nil {
+			wakeRetries = existing.WakeRetries
+		}
+		e.SetQuotaPark(&QuotaParkState{ParkCount: parkCount, ResumeAtMS: resumeAt, JobID: &jobID, WakeRetries: wakeRetries})
+		return &core.ProviderParkOutcome{StatusMessage: core.QuotaParkedFinalError(abort, resumeAt, errorMessage)}
 	}
 }
 
+func quotaParkedStatus(resumeAt uint64, errorMessage string) string {
+	return fmt.Sprintf("Session is parked until %s waiting for the provider usage reset; this turn ended without a retry: %s", core.FormatISO(int64(resumeAt)), errorMessage)
+}
+
+func (e *AgentSessionEngine) recoverQuotaParkWake(park QuotaParkState, errorMessage string) *core.ProviderParkOutcome {
+	retries := park.WakeRetries + 1
+	if retries > QuotaWakeMaxRetries {
+		if park.JobID != nil {
+			e.cancelQuotaWake(*park.JobID)
+		}
+		e.appendQuotaResumeEntry("wake-error")
+		e.SetQuotaPark(nil)
+		return nil
+	}
+	resumeAt := addQuotaMillis(core.NowMillis(), QuotaWakeRetryDelayMS)
+	jobID, ok := e.armOneShotWakeJob(resumeAt, "quota_resume", core.QuotaResumeCronLabel, core.QuotaResumeMarkerText)
+	if !ok {
+		return nil
+	}
+	if err := e.appendQuotaParkEntry(resumeAt, park.ParkCount, &jobID, nil); err != nil {
+		e.cancelQuotaWake(jobID)
+		log.Printf("beehive: quota park entry write failed, the re-armed wake is dropped: %v", err)
+		e.SetQuotaPark(nil)
+		return nil
+	}
+	e.SetQuotaPark(&QuotaParkState{ParkCount: park.ParkCount, ResumeAtMS: resumeAt, JobID: &jobID, WakeRetries: retries})
+	return &core.ProviderParkOutcome{StatusMessage: quotaParkedStatus(resumeAt, errorMessage)}
+}
+
+func addQuotaMillis(now, delay uint64) uint64 {
+	if ^uint64(0)-now < delay {
+		return ^uint64(0)
+	}
+	return now + delay
+}
 func quotaMessageError(message *agent.AssistantMessage) string {
 	if message == nil || message.ErrorMessage == nil || *message.ErrorMessage == "" {
 		return "unknown error"
 	}
 	return *message.ErrorMessage
+}
+
+func (e *AgentSessionEngine) quotaSessionManager() *core.SessionManager {
+	handles := e.LiveHandles()
+	if handles == nil || handles.Session == nil || handles.Session.Session == nil {
+		return nil
+	}
+	return handles.Session.Session.Session
+}
+
+func (e *AgentSessionEngine) appendQuotaParkEntry(resumeAt uint64, parkCount uint32, jobID, provider *string) error {
+	manager := e.quotaSessionManager()
+	if manager == nil {
+		return nil
+	}
+	data, err := json.Marshal(map[string]any{
+		"resumeAt": core.FormatISO(int64(resumeAt)), "parkCount": parkCount,
+		"jobId": jobID, "provider": provider,
+	})
+	if err != nil {
+		return err
+	}
+	_, err = manager.AppendCustomEntry(core.ProviderQuotaParkEntry, data)
+	return err
+}
+
+func (e *AgentSessionEngine) appendQuotaResumeEntry(outcome string) {
+	manager := e.quotaSessionManager()
+	if manager == nil {
+		return
+	}
+	data, _ := json.Marshal(map[string]string{"outcome": outcome})
+	if _, err := manager.AppendCustomEntry(core.ProviderQuotaResumeEntry, data); err != nil {
+		log.Printf("beehive: quota resume entry write failed (outcome %s): %v", outcome, err)
+	}
 }
 
 func (e *AgentSessionEngine) cancelQuotaWake(jobID string) {
@@ -173,11 +278,11 @@ func (e *AgentSessionEngine) CreateQuotaWake(_ context.Context, resumeAt uint64)
 
 // RestoreQuotaParkAfterAdoption restores a future durable park and its one-shot wake.
 func (e *AgentSessionEngine) RestoreQuotaParkAfterAdoption(ctx context.Context) error {
-	handles := e.LiveHandles()
-	if handles == nil || handles.Goal.Session == nil {
+	manager := e.quotaSessionManager()
+	if manager == nil {
 		return nil
 	}
-	return e.RestoreQuotaPark(ctx, quotaParkSession{manager: handles.Goal.Session}, e)
+	return e.RestoreQuotaPark(ctx, quotaParkSession{manager: manager}, e)
 }
 
 // ResumeQuotaParkAfterModelCall clears a recovered park. The returned marker is
@@ -195,12 +300,7 @@ func (e *AgentSessionEngine) ResumeQuotaParkAfterModelCall(wakeProbe bool) strin
 	if wakeProbe {
 		outcome = "wake"
 	}
-	if handles := e.LiveHandles(); handles != nil && handles.Goal.Session != nil {
-		data, _ := json.Marshal(map[string]string{"outcome": outcome})
-		if _, err := handles.Goal.Session.AppendCustomEntry(core.ProviderQuotaResumeEntry, data); err != nil {
-			log.Printf("beehive: quota resume entry write failed: %v", err)
-		}
-	}
+	e.appendQuotaResumeEntry(outcome)
 	if wakeProbe {
 		return ""
 	}

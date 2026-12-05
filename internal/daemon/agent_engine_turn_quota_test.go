@@ -33,8 +33,8 @@ func TestQuotaWakeLifecycleHelpers(t *testing.T) {
 		t.Fatal("wake retry limit should stop re-arming")
 	}
 	state := QuotaParkState{ResumeAtMS: uint64(now.Add(time.Second).UnixMilli())}
-	if !QuotaParked(&state, now) || QuotaParked(&state, now.Add(time.Second)) {
-		t.Fatal("parked state must only block before its resume time")
+	if !QuotaParked(&state, now) || !QuotaParked(&state, now.Add(time.Second)) {
+		t.Fatal("a durable park remains active until the resume path clears it")
 	}
 	if got := QuotaWakeDelay(state, now); got != time.Second {
 		t.Fatalf("wake delay = %v, want 1s", got)
