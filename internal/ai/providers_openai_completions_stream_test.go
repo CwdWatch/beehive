@@ -91,6 +91,26 @@ func TestStreamOpenAICompletionsMakesRequestAndReturnsFinalMessage(t *testing.T)
 	}
 }
 
+func TestCompletionStreamCapturesFirstDifferentResponseModel(t *testing.T) {
+	server := serveSSE(`data: {"model":"glm-test","choices":[{"delta":{"content":"hi"}}]}
+
+data: {"model":"served-model","choices":[{"delta":{},"finish_reason":"stop"}]}
+
+data: {"model":"another-model","choices":[],"usage":{"prompt_tokens":10,"completion_tokens":3}}
+
+data: [DONE]
+
+`)
+	defer server.Close()
+	_, message := streamEvents(t, completionStream(t, server.URL, nil))
+	if message.ResponseModel == nil || *message.ResponseModel != "served-model" {
+		t.Fatalf("response model = %v, want served-model", message.ResponseModel)
+	}
+	if message.Usage.Input != 10 || message.Usage.Output != 3 || message.StopReason != types.StopReasonStop {
+		t.Fatalf("unexpected final usage or finish: %#v", message)
+	}
+}
+
 func TestCompletionStreamMergesReasoningDetailsAndBindsToolSignature(t *testing.T) {
 	s := NewOpenAICompletionStreamState()
 	chunks := []string{

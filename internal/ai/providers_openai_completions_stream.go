@@ -42,7 +42,7 @@ func (s *OpenAICompletionStreamState) HandleChunk(raw json.RawMessage) ([]map[st
 	if id, ok := chunk["id"].(string); ok && s.ResponseID == "" {
 		s.ResponseID = id
 	}
-	if model, ok := chunk["model"].(string); ok && model != "" && s.ResponseModel == "" {
+	if model, ok := chunk["model"].(string); ok && model != "" {
 		s.ResponseModel = model
 	}
 	if tier, ok := chunk["service_tier"].(string); ok {
@@ -376,7 +376,7 @@ func processOpenAICompletionSSE(writer *AssistantMessageEventWriter, state *Open
 	if state.ResponseID != "" {
 		output.ResponseID = stringPointer(state.ResponseID)
 	}
-	if state.ResponseModel != "" && state.ResponseModel != model.ID {
+	if state.ResponseModel != "" && state.ResponseModel != model.ID && output.ResponseModel == nil {
 		output.ResponseModel = stringPointer(state.ResponseModel)
 	}
 	if len(state.Usage) > 0 {
