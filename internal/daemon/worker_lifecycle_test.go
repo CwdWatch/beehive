@@ -6,6 +6,18 @@ import (
 	"time"
 )
 
+func TestWorkerRequireCreatedRejectsInitializationAndShutdown(t *testing.T) {
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
+	if err := worker.requireCreated("set_model"); err == nil || err.Error() != "Session is still initializing" {
+		t.Fatalf("requireCreated during initialization = %v", err)
+	}
+	worker.Core.Created = true
+	worker.Core.ShutdownRequested = true
+	if err := worker.requireCreated("set_model"); err == nil || err.Error() != "Session is shutting down" {
+		t.Fatalf("requireCreated during shutdown = %v", err)
+	}
+}
+
 func TestIdleGateWaitAndLifecycleClassification(t *testing.T) {
 	gate := NewIdleGate()
 	ctx, cancel := context.WithCancel(context.Background())

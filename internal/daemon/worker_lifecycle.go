@@ -2,8 +2,23 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"sync"
 )
+
+func (w *Worker) requireCreated(command string) error {
+	if w == nil || w.Core == nil {
+		return errors.New("Session is still initializing")
+	}
+	core := w.Snapshot()
+	if !core.Created {
+		return errors.New("Session is still initializing")
+	}
+	if core.ShutdownRequested {
+		return errors.New("Session is shutting down")
+	}
+	return nil
+}
 
 // IdleGate broadcasts state transitions to waiters. A waiter can cancel without
 // leaving a goroutine behind; SetIdle(true) releases every registered waiter.
