@@ -49,7 +49,7 @@ func TestListAgentPeersExcludesStaleWorkerInstanceSnapshot(t *testing.T) {
 	peer := NewResidentWorker("peer", WorkerDescriptor{Lifecycle: "ready", RootActiveSessionID: "peer-active", WorkerInstanceID: &currentInstance}, "")
 	peer.route.Connected = true
 	peer.route.SessionReady = true
-	supervisor := &Supervisor{registry: NewSessionRegistry(), lastPublishedRoster: map[string]json.RawMessage{}}
+	supervisor := &Supervisor{registry: NewSessionRegistry(), roster: NewAgentRoster(), lastPublishedRoster: map[string]json.RawMessage{}}
 	supervisor.registry.Insert(requester)
 	supervisor.registry.Insert(peer)
 	staleRow, err := json.Marshal(map[string]any{"workerId": "peer", "summary": map[string]any{
@@ -58,7 +58,14 @@ func TestListAgentPeersExcludesStaleWorkerInstanceSnapshot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	supervisor.lastPublishedRoster["peer-agent"] = staleRow
+	var stale struct {
+		Summary json.RawMessage `json:"summary"`
+	}
+	if err := json.Unmarshal(staleRow, &stale); err != nil {
+		t.Fatal(err)
+	}
+	workerID := "peer"
+	supervisor.roster.WriteSummary(stale.Summary, &workerID, nil)
 	payload := json.RawMessage(`{"workerToken":"request-token"}`)
 	request := clientCommandContext{ctx: context.Background(), envelope: ParsedDaemonCommand{ID: "id", Type: "list_agent_peers", Command: payload}}
 	result, handled := supervisor.listAgentPeers(request)
@@ -86,18 +93,27 @@ func TestListAgentPeersUsesTypedPeerProjection(t *testing.T) {
 	peer := NewResidentWorker("peer", WorkerDescriptor{Lifecycle: "ready", RootActiveSessionID: "peer-active"}, "")
 	peer.route.Connected = true
 	peer.route.SessionReady = true
-	supervisor := &Supervisor{registry: NewSessionRegistry(), lastPublishedRoster: map[string]json.RawMessage{}}
+	supervisor := &Supervisor{registry: NewSessionRegistry(), roster: NewAgentRoster(), lastPublishedRoster: map[string]json.RawMessage{}}
 	supervisor.registry.Insert(requester)
 	supervisor.registry.Insert(peer)
 	row, err := json.Marshal(map[string]any{"workerId": "peer", "summary": map[string]any{
-		"activeSessionId": "peer-active", "sessionId": 12, "runtimeKind": 7, "cwd": false,
+		"activeSessionId": "peer-active", "sessionId": "peer-session", "runtimeKind": 7, "cwd": false,
 		"isStreaming": "invalid", "unfinishedActionCount": -1, "sessionName": 4,
 		"sessionFile": 9, "rosterStatus": 12,
 	}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	supervisor.lastPublishedRoster["peer-agent"] = row
+	var published struct {
+		Summary json.RawMessage `json:"summary"`
+	}
+	if err := json.Unmarshal(row, &published); err != nil {
+		t.Fatal(err)
+	}
+	workerID := "peer"
+	supervisor.roster.WriteSummary(published.Summary, &workerID, nil)
+	// The publication cache can lag the authoritative roster.
+	supervisor.lastPublishedRoster["peer-agent"] = json.RawMessage(`{"workerId":"peer","summary":{"activeSessionId":"old"}}`)
 	payload := json.RawMessage(`{"workerToken":"request-token"}`)
 	request := clientCommandContext{ctx: context.Background(), envelope: ParsedDaemonCommand{ID: "id", Type: "list_agent_peers", Command: payload}}
 	result, handled := supervisor.listAgentPeers(request)
@@ -117,7 +133,7 @@ func TestListAgentPeersUsesTypedPeerProjection(t *testing.T) {
 		t.Fatalf("unexpected peer response: %+v", response)
 	}
 	got := response.Data.Peers[0]
-	if got["activeSessionId"] != "peer-active" || got["sessionId"] != "" || got["runtimeKind"] != "top-level" || got["cwd"] != "" || got["isStreaming"] != false || got["unfinishedActionCount"] != float64(0) || got["status"] != "idle" {
+	if got["activeSessionId"] != "peer-active" || got["sessionId"] != "peer-session" || got["runtimeKind"] != "top-level" || got["cwd"] != "" || got["isStreaming"] != false || got["unfinishedActionCount"] != float64(0) || got["status"] != "idle" {
 		t.Fatalf("malformed summary values escaped peer projection: %#v", got)
 	}
 	if _, ok := got["sessionName"]; ok {

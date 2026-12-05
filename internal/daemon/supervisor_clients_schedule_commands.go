@@ -430,58 +430,51 @@ func (s *Supervisor) listAgentPeers(request clientCommandContext) (ClientDispatc
 	if !validContextHealthThreshold(cmd.MinToolPercent) {
 		return ClientDispatchResult{Frames: [][]byte{marshalClientFailure(request.envelope.ID, request.envelope.Type, "minToolPercent must be a finite nonnegative number")}}, true
 	}
-	s.lastPublishedRosterMu.Lock()
-	entries := make([]json.RawMessage, 0, len(s.lastPublishedRoster))
-	for _, raw := range s.lastPublishedRoster {
-		entries = append(entries, append(json.RawMessage(nil), raw...))
-	}
-	s.lastPublishedRosterMu.Unlock()
-	liveByID := make(map[string]*ResidentWorker)
-	for _, resident := range s.LiveWorkersInCreationOrder() {
-		liveByID[resident.WorkerID] = resident
-	}
 	requesterDescriptor := requester.DescriptorSnapshot()
 	var caller *FamilyIdentity
 	if contextHealth {
-		activeID := requesterDescriptor.RootActiveSessionID
-		for _, raw := range entries {
-			var entry struct {
-				WorkerID *string        `json:"workerId"`
-				Summary  map[string]any `json:"summary"`
-			}
-			if json.Unmarshal(raw, &entry) == nil && entry.WorkerID != nil && *entry.WorkerID == requester.WorkerID && entry.Summary != nil && summaryStringOr(entry.Summary, "activeSessionId", "") == activeID && sameWorkerInstanceExact(entry.Summary, requesterDescriptor.WorkerInstanceID) {
-				identity := FamilyIdentityFromSummary(entry.Summary, activeID)
+		s.rosterMu.Lock()
+		var entry *AgentRosterEntry
+		if s.roster != nil {
+			entry = s.roster.ByActiveSessionID(requesterDescriptor.RootActiveSessionID)
+		}
+		s.rosterMu.Unlock()
+		if entry != nil && entry.WorkerID != nil && *entry.WorkerID == requester.WorkerID {
+			var summary map[string]any
+			if json.Unmarshal(entry.Summary, &summary) == nil && sameWorkerInstanceExact(summary, requesterDescriptor.WorkerInstanceID) {
+				identity := FamilyIdentityFromSummary(summary, requesterDescriptor.RootActiveSessionID)
 				caller = &identity
-				break
 			}
 		}
 	}
 	query := contextHealthQuery{caller: caller, minToolPercent: cmd.MinToolPercent, minActiveSeconds: cmd.MinActiveSeconds, nowMS: NowMillis()}
 	peers := make([]map[string]any, 0)
-	for _, raw := range entries {
-		var entry struct {
-			WorkerID *string        `json:"workerId"`
-			Summary  map[string]any `json:"summary"`
-		}
-		if json.Unmarshal(raw, &entry) != nil || entry.WorkerID == nil || *entry.WorkerID == requester.WorkerID || entry.Summary == nil {
+	for _, resident := range s.LiveWorkersInCreationOrder() {
+		if resident.WorkerID == requester.WorkerID {
 			continue
 		}
-		resident := liveByID[*entry.WorkerID]
-		if resident == nil {
-			continue
-		}
-		summary := entry.Summary
 		descriptor := resident.DescriptorSnapshot()
-		activeID := summaryStringOr(summary, "activeSessionId", summaryStringOr(summary, "id", ""))
-		if activeID == "" || activeID != descriptor.RootActiveSessionID || !sameWorkerInstance(summary, descriptor.WorkerInstanceID) {
+		if descriptor.RootActiveSessionID == "" {
+			continue
+		}
+		s.rosterMu.Lock()
+		var entry *AgentRosterEntry
+		if s.roster != nil {
+			entry = s.roster.ByActiveSessionID(descriptor.RootActiveSessionID)
+		}
+		s.rosterMu.Unlock()
+		if entry == nil {
+			continue
+		}
+		var summary map[string]any
+		if json.Unmarshal(entry.Summary, &summary) != nil || !sameWorkerInstance(summary, descriptor.WorkerInstanceID) {
 			continue
 		}
 		if contextHealth {
-			if entry.WorkerID == nil || *entry.WorkerID != resident.WorkerID {
-				continue
-			}
-			if projected := query.project(summary); projected != nil {
-				peers = append(peers, projected)
+			if entry.WorkerID != nil && *entry.WorkerID == resident.WorkerID {
+				if projected := query.project(summary); projected != nil {
+					peers = append(peers, projected)
+				}
 			}
 			continue
 		}
