@@ -96,18 +96,27 @@ func SpawnRunningChildrenWatch(children *SupervisorChildSessions, queue *RosterP
 	}()
 }
 
+func rosterFrameSequenceGap(lastSeq, frameSeq uint64) bool {
+	return frameSeq > lastSeq && frameSeq-lastSeq > 1
+}
+
 // SpawnRosterActivityWatch observes pump frames until done is closed. EventPump drops frames
 // when its buffered subscriber is full; a single catch-up flush is enqueued on overflow.
 func SpawnRosterActivityWatch(events *EventPump, queue *RosterPushQueue, done <-chan struct{}) {
 	if events == nil || queue == nil || queue.notify == nil {
 		return
 	}
-	frames, _, unsubscribe := events.SubscribeFrom()
+	frames, entrySeq, unsubscribe := events.SubscribeFrom()
 	go func() {
 		defer unsubscribe()
+		lastSeq := entrySeq - 1
 		for {
 			select {
 			case frame := <-frames:
+				if rosterFrameSequenceGap(lastSeq, frame.Seq) {
+					queue.Push()
+				}
+				lastSeq = frame.Seq
 				if FrameTriggersRosterFlush(RosterOutboundFrame{OutboundType: frame.OutboundType, Payload: frame.Payload}) {
 					queue.Push()
 				}

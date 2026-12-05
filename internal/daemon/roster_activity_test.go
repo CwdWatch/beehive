@@ -50,6 +50,22 @@ func TestRosterPushQueueCoalesces(t *testing.T) {
 		t.Fatal("disabled queue returned work")
 	}
 }
+func TestRosterFrameSequenceGap(t *testing.T) {
+	for _, tc := range []struct {
+		last, frame uint64
+		gap         bool
+	}{
+		{last: 0, frame: 1, gap: false},
+		{last: 4, frame: 5, gap: false},
+		{last: 4, frame: 7, gap: true},
+		{last: 8, frame: 8, gap: false},
+	} {
+		if got := rosterFrameSequenceGap(tc.last, tc.frame); got != tc.gap {
+			t.Fatalf("rosterFrameSequenceGap(%d, %d) = %v, want %v", tc.last, tc.frame, got, tc.gap)
+		}
+	}
+}
+
 func TestRosterWatchersEnqueueAndStop(t *testing.T) {
 	queue := NewRosterPushQueue()
 	children := NewSupervisorChildSessions()
