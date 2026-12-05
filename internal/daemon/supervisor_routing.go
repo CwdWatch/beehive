@@ -248,7 +248,7 @@ type WakeRoute struct {
 // replay/create operation to the supervisor's saved-session launcher.
 func (s *Supervisor) WakeSavedSession(ctx context.Context, selector string) WakeRoute {
 	unknown := unknownActiveSession(selector)
-	outcome := s.wakeSavedTarget(ctx, unknown, selector, nil)
+	outcome := s.wakeSavedTarget(ctx, unknown, selector, nil, nil)
 	switch outcome.Kind {
 	case WakeOutcomeWoken:
 		return WakeRoute{Woken: outcome.Resident}
@@ -350,7 +350,7 @@ func (s *Supervisor) wakeRosterSession(ctx context.Context, selector string) (Wa
 	select {
 	case result := <-launched:
 		if result.err == nil {
-			s.refreshRosterEntry(ctx, result.resident)
+			_ = s.RefreshRosterEntry(ctx, result.resident)
 			return WakeOutcome{Kind: WakeOutcomeWoken, Resident: result.resident}, true
 		}
 		if resident := s.registry.FindBySessionFile(sessionFile); resident != nil {
