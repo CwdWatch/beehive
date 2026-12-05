@@ -232,3 +232,22 @@ func (e *SessionEngine) BashActivity(ctx context.Context, action string, activit
 	}
 	return manager.BashActivity(ctx, action, activityID, lines)
 }
+
+func mcpGating(_ context.Context, settings *SettingsManager, agentDir string) ([]string, []string, *MCPManager, error) {
+	globalSettings := settings.GlobalSettings()
+	userServers := make(map[string]McpServerConfig)
+	if globalSettings.mcpServers != nil {
+		var rawServers map[string]json.RawMessage
+		if err := json.Unmarshal(*globalSettings.mcpServers, &rawServers); err != nil {
+			return nil, nil, nil, fmt.Errorf("decode MCP servers: %w", err)
+		}
+		for name, raw := range rawServers {
+			var server McpServerConfig
+			if err := json.Unmarshal(raw, &server); err == nil {
+				userServers[name] = server
+			}
+		}
+	}
+	disabledSkills, genericServers, manager := MCPManagerPromptGating(userServers, agentDir)
+	return disabledSkills, genericServers, manager, nil
+}
