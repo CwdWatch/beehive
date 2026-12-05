@@ -22,9 +22,13 @@ type Incoming struct {
 }
 
 func ParseLine(line string) (Incoming, map[string]any) {
-	var obj map[string]any
-	if err := json.Unmarshal([]byte(strings.TrimSpace(line)), &obj); err != nil {
+	var value any
+	if err := json.Unmarshal([]byte(strings.TrimSpace(line)), &value); err != nil {
 		return Incoming{}, ErrorResponse(nil, PARSE_ERROR, "Parse error", nil)
+	}
+	obj, ok := value.(map[string]any)
+	if !ok {
+		return Incoming{}, ErrorResponse(nil, INVALID_REQUEST, "Invalid Request", nil)
 	}
 	method, ok := obj["method"].(string)
 	if !ok || obj["jsonrpc"] != "2.0" {
