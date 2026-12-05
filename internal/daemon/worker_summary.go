@@ -3,7 +3,6 @@ package daemon
 import (
 	"encoding/json"
 	"path/filepath"
-	"sort"
 	"strings"
 	"unicode/utf8"
 
@@ -38,11 +37,10 @@ func (w *Worker) HandleGetConnectionState() DaemonResponse {
 		if resolved, err := engine.SessionModel(); err == nil {
 			model = rawJSON(resolved)
 			if resolved.Reasoning {
-				availableThinkingLevels = make([]string, 0, len(resolved.ThinkingLevelMap))
-				for level := range resolved.ThinkingLevelMap {
-					availableThinkingLevels = append(availableThinkingLevels, string(level))
+				availableThinkingLevels = make([]string, 0)
+				for _, level := range types.GetSupportedThinkingLevels(&resolved) {
+					availableThinkingLevels = append(availableThinkingLevels, level.WireName())
 				}
-				sort.Strings(availableThinkingLevels)
 			}
 		}
 	}
@@ -50,8 +48,6 @@ func (w *Worker) HandleGetConnectionState() DaemonResponse {
 	serviceTier := "auto"
 	if core.ActiveServiceTier != nil {
 		serviceTier = *core.ActiveServiceTier
-	} else if core.ServiceTier != nil {
-		serviceTier = *core.ServiceTier
 	}
 	state := AgentConnectionState{
 		ActiveSessionID:         &core.ActiveSessionID,
