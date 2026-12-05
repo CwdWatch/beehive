@@ -20,15 +20,16 @@ func HasStandardAnthropicCachePricing(model *Model) bool {
 	if model.Provider != "anthropic" && !strings.HasPrefix(id, "anthropic/") && !strings.HasPrefix(id, "claude-") {
 		return false
 	}
-	expected := model.Cost.Input * AnthropicFiveMinuteCacheWriteCostMultiplier
+	cacheWrite := float64(model.Cost.CacheWrite)
+	expected := float64(model.Cost.Input) * AnthropicFiveMinuteCacheWriteCostMultiplier
 	tolerance := 2.220446049250313e-16
-	if model.Cost.CacheWrite > 1 && model.Cost.CacheWrite > tolerance {
-		tolerance = model.Cost.CacheWrite * 2.220446049250313e-16
+	if cacheWrite > 1 && cacheWrite > tolerance {
+		tolerance = cacheWrite * 2.220446049250313e-16
 	}
 	if expected > 1 && expected*2.220446049250313e-16 > tolerance {
 		tolerance = expected * 2.220446049250313e-16
 	}
-	return abs(model.Cost.CacheWrite-expected) <= tolerance
+	return abs(cacheWrite-expected) <= tolerance
 }
 func GetAnthropicCacheCosts(inputCost float64, duration AnthropicCacheDuration) (float64, float64) {
 	mult := AnthropicFiveMinuteCacheWriteCostMultiplier
