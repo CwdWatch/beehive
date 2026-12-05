@@ -2,6 +2,8 @@ package daemon
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -58,6 +60,31 @@ func TestClientCommandDomainAndSelectorPresence(t *testing.T) {
 	}
 }
 
+func TestClientKillIsPlainOnlyOutsideRLMChildClose(t *testing.T) {
+	cases := []struct {
+		name      string
+		command   string
+		depth     string
+		wantPlain bool
+	}{
+		{name: "ordinary root kill", command: `{"type":"kill"}`, depth: `2`, wantPlain: true},
+		{name: "marked child close", command: `{"type":"kill","rlmCloseReason":"parent-teardown"}`, depth: `1`},
+		{name: "root marked close", command: `{"type":"kill","rlmCloseReason":"parent-teardown"}`, depth: `0`, wantPlain: true},
+		{name: "missing depth remains root", command: `{"type":"kill","rlmCloseReason":null}`, wantPlain: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			descriptor := WorkerDescriptor{CreateCommand: WorkerCreateCommand{Rest: map[string]json.RawMessage{}}}
+			if tc.depth != "" {
+				descriptor.CreateCommand.Rest["rlmDepth"] = json.RawMessage(tc.depth)
+			}
+			if got := ClientKillIsPlain(json.RawMessage(tc.command), descriptor); got != tc.wantPlain {
+				t.Fatalf("ClientKillIsPlain() = %t, want %t", got, tc.wantPlain)
+			}
+		})
+	}
+}
+
 func TestClientResponseSpliceableRequiresTypedPathForBookkeeping(t *testing.T) {
 	response := json.RawMessage(`{"type":"response","success":true,"activeSessionId":"a"}`)
 	if !ClientResponseSpliceable(json.RawMessage(`{"type":"prompt"}`), response, false) {
@@ -72,6 +99,52 @@ func TestClientResponseSpliceableRequiresTypedPathForBookkeeping(t *testing.T) {
 	if ClientResponseSpliceable(json.RawMessage(`{"type":"attach"}`), json.RawMessage(`{"type":"response","success":true}`), false) {
 		t.Fatal("attach without active-session hint must not be relayed raw")
 	}
+}
+
+func TestRoutedSessionNameReservationRejectsBlankNames(t *testing.T) {
+	supervisor := &Supervisor{}
+	_, err := supervisor.reserveRoutedSessionName(&ResidentWorker{}, "  ")
+	if err == nil || err.Error() != "Session name must not be empty" {
+		t.Fatalf("blank routed name error = %v", err)
+	}
+}
+
+func TestRoutedSessionNameReservationFindsSavedSiblingOnDisk(t *testing.T) {
+	dir := t.TempDir()
+	current := filepath.Join(dir, "current.jsonl")
+	peer := filepath.Join(dir, "peer.jsonl")
+	writeSession := func(path string) {
+		t.Helper()
+		contents := "{\"type\":\"session\",\"id\":\"id\",\"timestamp\":\"now\",\"cwd\":\"/\"}\n{\"type\":\"session_info\",\"name\":\"taken\"}\n"
+		if err := os.WriteFile(path, []byte(contents), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeSession(current)
+	writeSession(peer)
+	supervisor := &Supervisor{registry: NewSessionRegistry(), roster: NewAgentRoster(), pendingSessionNames: make(map[string]struct{})}
+	worker := &ResidentWorker{Descriptor: WorkerDescriptor{WorkerID: "current", SessionFile: current, CreateCommand: WorkerCreateCommand{Rest: map[string]json.RawMessage{}}}}
+	if _, err := supervisor.reserveRoutedSessionName(worker, "taken"); err == nil {
+		t.Fatal("name used only by a saved sibling was available")
+	}
+}
+
+func TestRoutedSessionNameReservationSerializesSameScope(t *testing.T) {
+	supervisor := &Supervisor{registry: NewSessionRegistry(), roster: NewAgentRoster(), pendingSessionNames: make(map[string]struct{})}
+	worker := &ResidentWorker{}
+	first, err := supervisor.reserveRoutedSessionName(worker, "worker")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := supervisor.reserveRoutedSessionName(worker, "worker"); err == nil {
+		t.Fatal("duplicate in-flight name reservation succeeded")
+	}
+	first.Release()
+	second, err := supervisor.reserveRoutedSessionName(worker, "worker")
+	if err != nil {
+		t.Fatalf("released name remained reserved: %v", err)
+	}
+	second.Release()
 }
 
 func TestRlmDeleteReasonWireValues(t *testing.T) {
@@ -95,5 +168,31 @@ func TestClientAttachPayloadDefaultsCapabilitiesWhenAbsentOrNull(t *testing.T) {
 		if string(payload) != want {
 			t.Errorf("payload for %s = %s, want %s", command, payload, want)
 		}
+	}
+}
+
+func TestOwnerCleanupGenerationRejectsReplacedTimers(t *testing.T) {
+	worker := &ResidentWorker{}
+	firstCanceled := false
+	first := worker.SetOwnerCleanup(func() { firstCanceled = true })
+	second := worker.SetOwnerCleanup(func() {})
+	if first == second {
+		t.Fatal("replacing the cleanup timer did not advance its generation")
+	}
+	if !firstCanceled {
+		t.Fatal("replacing the cleanup timer did not cancel the previous timer")
+	}
+	if worker.FinishOwnerCleanup(first) {
+		t.Fatal("stale cleanup timer cleared the replacement")
+	}
+	if !worker.FinishOwnerCleanup(second) {
+		t.Fatal("current cleanup timer could not clear itself")
+	}
+	if !worker.OwnerCleanupGenerationCurrent(second) {
+		t.Fatal("finishing the current timer changed its generation")
+	}
+	worker.CancelOwnerCleanup()
+	if worker.OwnerCleanupGenerationCurrent(second) {
+		t.Fatal("cancellation did not invalidate the current generation")
 	}
 }

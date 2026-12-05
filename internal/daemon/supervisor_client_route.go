@@ -3,6 +3,9 @@ package daemon
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
+	"path/filepath"
+	"strings"
 )
 
 // ClientLines is a sequence of client wire frames and a close-after-write flag.
@@ -173,6 +176,112 @@ func validRlmDeleteReason(reason string) bool {
 	default:
 		return false
 	}
+}
+
+// ClientKillIsPlain distinguishes an irreversible root kill from an RLM child-close cascade.
+func ClientKillIsPlain(command json.RawMessage, descriptor WorkerDescriptor) bool {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(command, &fields) != nil {
+		return false
+	}
+	if _, markedChildClose := fields["rlmCloseReason"]; !markedChildClose {
+		return true
+	}
+	var depth uint64
+	_ = json.Unmarshal(descriptor.CreateCommand.Rest["rlmDepth"], &depth)
+	return depth == 0
+}
+
+// reserveRoutedSessionName serializes a worker rename against sibling names in the same family.
+func (s *Supervisor) reserveRoutedSessionName(worker *ResidentWorker, requested string) (*SessionNameReservation, error) {
+	name := strings.TrimSpace(requested)
+	if name == "" {
+		return nil, fmt.Errorf("Session name must not be empty")
+	}
+	descriptor := worker.DescriptorSnapshot()
+	var depth uint32
+	_ = json.Unmarshal(descriptor.CreateCommand.Rest["rlmDepth"], &depth)
+	var parentPath, parentID *string
+	for _, key := range []string{"parentSessionPath", "parentSessionId"} {
+		var value string
+		if json.Unmarshal(descriptor.CreateCommand.Rest[key], &value) == nil && value != "" {
+			if key == "parentSessionPath" {
+				parentPath = &value
+			} else {
+				parentID = &value
+			}
+		}
+	}
+	scope := NameScope{Name: name, Depth: depth, ParentSessionID: parentID, ParentSessionPath: parentPath}
+	key := ReservationKey(scope)
+	s.mu.Lock()
+	if _, occupied := s.pendingSessionNames[key]; occupied {
+		s.mu.Unlock()
+		return nil, fmt.Errorf("%s", NameUnavailableError(name, depth))
+	}
+	s.pendingSessionNames[key] = struct{}{}
+	s.mu.Unlock()
+	reservation := &SessionNameReservation{supervisor: s, key: key}
+	conflict := false
+	for _, resident := range s.registry.List() {
+		if resident.WorkerID == worker.WorkerID {
+			continue
+		}
+		other := resident.DescriptorSnapshot()
+		if other.SessionName != name {
+			continue
+		}
+		var otherDepth uint32
+		_ = json.Unmarshal(other.CreateCommand.Rest["rlmDepth"], &otherDepth)
+		var otherParent string
+		_ = json.Unmarshal(other.CreateCommand.Rest["parentSessionPath"], &otherParent)
+		if otherDepth == depth && ((parentPath == nil && otherParent == "") || (parentPath != nil && CanonicalSessionPath(*parentPath) == CanonicalSessionPath(otherParent))) {
+			conflict = true
+			break
+		}
+	}
+	if !conflict && descriptor.SessionFile != "" {
+		paths, _ := filepath.Glob(filepath.Join(filepath.Dir(descriptor.SessionFile), "*.jsonl"))
+		for _, path := range paths {
+			if CanonicalSessionPath(path) == CanonicalSessionPath(descriptor.SessionFile) {
+				continue
+			}
+			info, ok := ReadSessionInfo(path)
+			if !ok || info.Name == nil || *info.Name != name || info.RLMDepth != depth {
+				continue
+			}
+			sameParent := (parentPath == nil && info.ParentSessionPath == nil) ||
+				(parentPath != nil && info.ParentSessionPath != nil && CanonicalSessionPath(*parentPath) == CanonicalSessionPath(*info.ParentSessionPath))
+			if sameParent {
+				conflict = true
+				break
+			}
+		}
+	}
+	if !conflict {
+		s.rosterMu.Lock()
+		for _, entry := range s.roster.Entries() {
+			var other struct {
+				Name   string  `json:"sessionName"`
+				Path   string  `json:"sessionFile"`
+				Depth  uint32  `json:"rlmDepth"`
+				Parent *string `json:"parentSessionPath"`
+			}
+			if json.Unmarshal(entry.Summary, &other) != nil || other.Name != name || other.Depth != depth || CanonicalSessionPath(other.Path) == CanonicalSessionPath(descriptor.SessionFile) {
+				continue
+			}
+			if (parentPath == nil && other.Parent == nil) || (parentPath != nil && other.Parent != nil && CanonicalSessionPath(*parentPath) == CanonicalSessionPath(*other.Parent)) {
+				conflict = true
+				break
+			}
+		}
+		s.rosterMu.Unlock()
+	}
+	if conflict {
+		reservation.Release()
+		return nil, fmt.Errorf("%s", NameUnavailableError(name, depth))
+	}
+	return reservation, nil
 }
 
 func (s *Supervisor) noteClientAttached(commandType string, resident *ResidentWorker, attached *ClientSubscriptions, reportedID string) {

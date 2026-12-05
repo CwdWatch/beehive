@@ -220,7 +220,7 @@ func PrepareAttempt(session *SessionManager, options CompactOptions) (Compaction
 	}
 	readFiles, modifiedFiles := ComputeFileLists(ops)
 	semantic := options.SemanticEdges.BeginCompaction()
-	return CompactionAttempt{SessionID: session.GetSessionID(), PrefixLeaf: leaf, Cut: prep.Cut, PreviousSummary: prep.PreviousSummary, PreviousCompaction: prep.PreviousCompaction, RecentStateAnchor: prep.RecentStateAnchor, History: history, TurnPrefixMessages: turnPrefix, TokensBefore: EstimateContextTokens(context.Messages).Tokens, Details: CompactionDetails{ReadFiles: readFiles, ModifiedFiles: modifiedFiles}, FirstKeptEntry: firstKept, SemanticCompaction: semantic}, nil
+	return CompactionAttempt{SessionID: session.GetSessionID(), PrefixLeaf: leaf, Cut: prep.Cut, PreviousSummary: prep.PreviousSummary, PreviousCompaction: prep.PreviousCompaction, RecentStateAnchor: prep.RecentStateAnchor, History: history, TurnPrefixMessages: turnPrefix, TokensBefore: estimateSessionContextTokens(context.Messages).Tokens, Details: CompactionDetails{ReadFiles: readFiles, ModifiedFiles: modifiedFiles}, FirstKeptEntry: firstKept, SemanticCompaction: semantic}, nil
 }
 
 // SummarizeAttempt resolves the history and optional split-turn summaries without holding the session lock.
@@ -375,5 +375,5 @@ func CommitAttempt(session *SessionManager, attempt *CompactionAttempt, prepared
 
 // RebuiltContextAfterCompaction rebuilds the live context, retaining session-only rows until provider conversion.
 func RebuiltContextAfterCompaction(session *SessionManager) []AgentMessage {
-	return session.ActiveContext().Messages
+	return sessionContextMessagesToLoop(session.ActiveContext().Messages)
 }

@@ -922,3 +922,15 @@ func (s *Supervisor) persistStopTombstoneStop(_ context.Context, resident *Resid
 	}
 	return PersistSessionStopIntent(cleanup, now, persist, transition)
 }
+// WorkerProcessGone requires positive process-liveness evidence before treating a worker as stopped.
+func WorkerProcessGone(ctx context.Context, pid uint64, expectedStartID *string) bool {
+	if ctx.Err() != nil || pid == 0 || pid > uint64(^uint32(0)) {
+		return false
+	}
+	alive, err := IsProcessAlive(uint32(pid))
+	if err != nil {
+		return false
+	}
+	return WorkerProcessIdentityGone(pid, &alive, expectedStartID, GetProcessStartID(uint32(pid)))
+}
+

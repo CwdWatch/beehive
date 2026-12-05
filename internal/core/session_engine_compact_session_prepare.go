@@ -27,6 +27,8 @@ func (s CompactSkip) RequestReason() string {
 	return "session is too short to compact"
 }
 
+func (s CompactSkip) Error() string { return s.RequestReason() }
+
 // CompactionPreparation contains the resolved cut and iterative summary anchors.
 type CompactionPreparation struct {
 	Cut                CutPointResult
@@ -55,6 +57,7 @@ func messageFromEntry(entry FileEntry) *compactSessionMessage {
 				return nil
 			}
 		}
+		message = summaryMessage(message)
 		compact := &compactSessionMessage{Role: message.RoleName(), Loop: message}
 		if compact.Role == "assistant" {
 			var parts []agent.AssistantContent
@@ -175,5 +178,20 @@ func ComputeCut(session *SessionManager, keepRecentTokens uint64) (CutPointResul
 	}
 	cut := FindCutPoint(entries, start, len(entries), keepRecentTokens)
 	context := BuildSessionContext(entries, session.GetLeafID())
-	return cut, EstimateContextTokens(context.Messages).Tokens
+	return cut, estimateSessionContextTokens(context.Messages).Tokens
+}
+
+func sessionContextMessagesToLoop(messages []types.AgentMessage) []AgentMessage {
+	loopMessages := make([]AgentMessage, 0, len(messages))
+	for _, message := range messages {
+		var converted AgentMessage
+		if len(message.Raw) != 0 && json.Unmarshal(message.Raw, &converted) == nil {
+			loopMessages = append(loopMessages, converted)
+		}
+	}
+	return loopMessages
+}
+
+func estimateSessionContextTokens(messages []types.AgentMessage) ContextTokensEstimate {
+	return EstimateContextTokens(sessionContextMessagesToLoop(messages))
 }

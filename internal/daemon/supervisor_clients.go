@@ -227,9 +227,11 @@ func (s *Supervisor) ServeClientConnection(ctx context.Context, conn net.Conn) e
 	defer conn.Close()
 	defer func() {
 		hub.unsubscribe(eventQueue)
+		ownerClientID := state.effectiveClientID()
 		s.mu.Lock()
 		delete(s.clientConnections, connectionID)
 		s.mu.Unlock()
+		s.scheduleOwnedWorkerCleanupForClient(ownerClientID)
 		for _, sessionID := range state.attached.SessionIDs() {
 			state.attached.Detach(s.subscribers, sessionID)
 			s.detachClientFromWorker(sessionID, state.effectiveClientID())
@@ -411,6 +413,18 @@ func (s *Supervisor) DispatchClientCommand(ctx context.Context, connection *clie
 		if resolution.Error != "" {
 			return ClientDispatchResult{Frames: [][]byte{marshalClientFailure(envelope.ID, envelope.Type, resolution.Error)}}
 		}
+		if command.Type == "attach" || command.Type == "reattach" {
+			var attach struct {
+				TelemetryDisabled *bool `json:"telemetryDisabled"`
+			}
+			_ = json.Unmarshal(envelope.Command, &attach)
+			if attach.TelemetryDisabled != nil && *attach.TelemetryDisabled {
+				descriptor := resolution.Worker.DescriptorSnapshot()
+				if descriptor.TelemetryDisabled == nil || !*descriptor.TelemetryDisabled {
+					return ClientDispatchResult{Frames: [][]byte{marshalClientFailure(envelope.ID, envelope.Type, "Cannot attach to this active agent while telemetry is disabled for the current invocation. Stop the agent and retry so it can restart without telemetry.")}}
+				}
+			}
+		}
 		typeName, payload, payloadErr := ClientCommandPayload(envelope.Command, clientID)
 		if payloadErr != nil {
 			return ClientDispatchResult{Frames: [][]byte{marshalClientFailure(envelope.ID, envelope.Type, payloadErr.Error())}}
@@ -426,11 +440,61 @@ func (s *Supervisor) DispatchClientCommand(ctx context.Context, connection *clie
 				typeName = "attach"
 			}
 		}
+		var nameReservation *SessionNameReservation
+		if command.Type == "rename" || command.Type == "set_session_name" {
+			var rename struct {
+				Name string `json:"name"`
+			}
+			_ = json.Unmarshal(envelope.Command, &rename)
+			nameReservation, payloadErr = s.reserveRoutedSessionName(resolution.Worker, rename.Name)
+			if payloadErr != nil {
+				return ClientDispatchResult{Frames: [][]byte{marshalClientFailure(envelope.ID, envelope.Type, payloadErr.Error())}}
+			}
+			if nameReservation != nil {
+				defer nameReservation.Release()
+			}
+		}
 		admission := ClientRequest
+		var killRest map[string]json.RawMessage
+		plainKill := false
+		var deleteReason *RlmLedgerDeleteReason
+		var deleteChildID *string
 		if command.Type == "kill" {
 			admission = SupervisorInternal
+			var fields map[string]json.RawMessage
+			if json.Unmarshal(envelope.Command, &fields) == nil {
+				killRest = fields
+				plainKill = ClientKillIsPlain(envelope.Command, resolution.Worker.DescriptorSnapshot())
+				var reason string
+				if json.Unmarshal(fields["rlmLedgerDelete"], &reason) == nil && validRlmDeleteReason(reason) {
+					value := RlmLedgerDeleteReason(reason)
+					deleteReason = &value
+					var childID string
+					if json.Unmarshal(fields["rlmChildId"], &childID) == nil {
+						deleteChildID = &childID
+					}
+				}
+			}
+			if deleteReason != nil {
+				if err := s.tombstoneSavedRLMChild(ctx, selector, deleteChildID, *deleteReason); err != nil {
+					return ClientDispatchResult{Frames: [][]byte{marshalClientFailure(envelope.ID, envelope.Type, "Failed to delete RLM subagent: "+err.Error())}}
+				}
+				descriptor := resolution.Worker.DescriptorSnapshot()
+				if WorkerProcessGone(ctx, descriptor.PID, descriptor.ProcessStartID) {
+					s.finishPlainKillStop(ctx, resolution.Worker, killRest)
+					return ClientDispatchResult{Frames: [][]byte{marshalClientResponse(envelope.ID, envelope.Type, true, nil, "")}}
+				}
+			}
+			if plainKill {
+				if err := s.persistStopTombstoneStop(ctx, resolution.Worker, true); err != nil {
+					return ClientDispatchResult{Frames: [][]byte{marshalClientFailure(envelope.ID, envelope.Type, "Failed to persist the session stop: "+err.Error())}}
+				}
+			}
 		}
 		workerReply, routeErr := s.RouteCommandReady(ctx, resolution.Worker, typeName, payload, time.Duration(ClientRouteTimeout(command))*time.Millisecond, admission)
+		if plainKill {
+			s.finishPlainKillStop(ctx, resolution.Worker, killRest)
+		}
 		if routeErr != nil {
 			return ClientDispatchResult{Frames: [][]byte{marshalClientFailure(envelope.ID, envelope.Type, routeErr.Error())}}
 		}
@@ -446,9 +510,88 @@ func (s *Supervisor) DispatchClientCommand(ctx context.Context, connection *clie
 		}
 		response, responseErr := workerReply.TypedResponse()
 		if responseErr != nil {
-			return ClientDispatchResult{Frames: [][]byte{marshalClientFailure(envelope.ID, envelope.Type, responseErr.Error())}}
+			return ClientDispatchResult{Frames: [][]byte{marshalClientFailure(envelope.ID, envelope.Type, "invalid worker response")}}
 		}
-		return ClientDispatchResult{Frames: [][]byte{stampClientResponse(response, envelope.ID, envelope.Type)}}
+		var typed struct {
+			ID      *string         `json:"id"`
+			Command string          `json:"command"`
+			Success bool            `json:"success"`
+			Data    json.RawMessage `json:"data"`
+		}
+		if json.Unmarshal(response, &typed) != nil {
+			return ClientDispatchResult{Frames: [][]byte{marshalClientFailure(envelope.ID, envelope.Type, "invalid worker response")}}
+		}
+		if typed.ID == nil {
+			typed.ID = &envelope.ID
+		}
+		if rebound && envelope.Type == "reattach" {
+			typed.Command = envelope.Type
+		}
+		if command.Type == "attach" || command.Type == "reattach" {
+			var data map[string]json.RawMessage
+			if typed.Success && json.Unmarshal(typed.Data, &data) == nil {
+				var reported string
+				_ = json.Unmarshal(data["activeSessionId"], &reported)
+				if reported != "" {
+					s.noteClientAttached(command.Type, resolution.Worker, connection.attached, reported)
+					var input struct {
+						Capabilities []string `json:"capabilities"`
+					}
+					_ = json.Unmarshal(envelope.Command, &input)
+					caps := normalizeClientCapabilities(input.Capabilities)
+					if input.Capabilities == nil {
+						caps = []string{"attach_snapshot", "event_sequence"}
+					}
+					if client, ok := data["client"]; ok {
+						var clientData map[string]json.RawMessage
+						if json.Unmarshal(client, &clientData) == nil {
+							encoded, _ := json.Marshal(caps)
+							clientData["capabilities"] = encoded
+							client, _ = json.Marshal(clientData)
+							data["client"] = client
+						}
+					}
+					typed.Data, _ = json.Marshal(data)
+					if WantsChunked(caps) {
+						purpose := SnapshotPurpose("attach")
+						if command.Type == "reattach" {
+							purpose = SnapshotPurpose("replacement")
+						}
+						frames, _ := s.streamedAttachLines(StreamedAttachResponse{Type: "response", ID: typed.ID, Command: typed.Command, Success: typed.Success, Data: typed.Data}, reported, purpose)
+						return ClientDispatchResult{Frames: frames}
+					}
+				}
+			}
+		} else if command.Type == "detach" && typed.Success {
+			s.noteDaemonEvent("detach", "")
+			connection.attached.Detach(s.subscribers, resolution.Worker.WorkerID)
+		} else if command.Type == "kill" && !plainKill && typed.Success {
+			if err := s.stopWorker(ctx, resolution.Worker); err != nil {
+				s.logLine("session worker " + resolution.Worker.WorkerID + " stop after kill failed: " + err.Error())
+			}
+		} else if (command.Type == "rename" || command.Type == "set_session_name") && typed.Success {
+			var rename struct {
+				Name string `json:"name"`
+			}
+			_ = json.Unmarshal(envelope.Command, &rename)
+			descriptor := resolution.Worker.DescriptorSnapshot()
+			var depth uint64
+			_ = json.Unmarshal(descriptor.CreateCommand.Rest["rlmDepth"], &depth)
+			if depth >= 1 && descriptor.SessionFile != "" {
+				if ledger, err := s.rlmSpawnLedgerFor(nil); err == nil {
+					if edges, _, readErr := ledger.Read(); readErr == nil {
+						for _, edge := range edges {
+							if CanonicalSessionPath(edge.Child) == CanonicalSessionPath(descriptor.SessionFile) && !edge.Deleted {
+								_ = ledger.AppendRename(edge.ChildID, edge.Child, rename.Name)
+								break
+							}
+						}
+					}
+				}
+			}
+		}
+		encoded, _ := json.Marshal(typed)
+		return ClientDispatchResult{Frames: [][]byte{stampClientResponse(encoded, envelope.ID, envelope.Type)}}
 	}
 	return ClientDispatchResult{Frames: [][]byte{marshalClientFailure(envelope.ID, envelope.Type, "Supervisor cannot route daemon command: "+envelope.Type)}}
 }
@@ -523,6 +666,97 @@ func (s *Supervisor) releaseClientPauses(connection *ClientConnectionState, clie
 		}
 		_, _ = s.RouteCommandReady(context.Background(), worker, "release_session_input_pause", payload, 30*time.Second, SupervisorInternal)
 	}
+}
+
+const ownedWorkerDisconnectGrace = 30 * time.Second
+
+// scheduleOwnedWorkerCleanupForClient arms cleanup only after the owner's last connection closes.
+func (s *Supervisor) scheduleOwnedWorkerCleanupForClient(clientID string) {
+	s.mu.Lock()
+	connected := false
+	for _, id := range s.clientConnections {
+		if id == clientID {
+			connected = true
+			break
+		}
+	}
+	s.mu.Unlock()
+	if connected {
+		return
+	}
+	for _, resident := range s.registry.List() {
+		descriptor := resident.DescriptorSnapshot()
+		if descriptor.OwnerClientID != nil && *descriptor.OwnerClientID == clientID {
+			s.scheduleOwnedWorkerCleanup(resident)
+		}
+	}
+}
+
+// scheduleOwnedWorkerCleanup stops a client-owned worker after its owner disconnects.
+func (s *Supervisor) scheduleOwnedWorkerCleanup(resident *ResidentWorker) {
+	descriptor := resident.DescriptorSnapshot()
+	if descriptor.OwnerClientID == nil || *descriptor.OwnerClientID == "" {
+		return
+	}
+	owner := *descriptor.OwnerClientID
+	s.mu.Lock()
+	connected := false
+	for _, id := range s.clientConnections {
+		if id == owner {
+			connected = true
+			break
+		}
+	}
+	s.mu.Unlock()
+	if connected || s.shuttingDown.Load() {
+		return
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	generation := resident.SetOwnerCleanup(cancel)
+	go func() {
+		defer cancel()
+		timer := time.NewTimer(ownedWorkerDisconnectGrace)
+		defer timer.Stop()
+		select {
+		case <-ctx.Done():
+			return
+		case <-timer.C:
+		}
+		if !resident.FinishOwnerCleanup(generation) {
+			return
+		}
+		if s.shuttingDown.Load() {
+			return
+		}
+		s.mu.Lock()
+		connected := false
+		for _, id := range s.clientConnections {
+			if id == owner {
+				connected = true
+				break
+			}
+		}
+		s.mu.Unlock()
+		if connected {
+			return
+		}
+		current := s.registry.Get(resident.WorkerID)
+		if current != resident {
+			return
+		}
+		latest := resident.DescriptorSnapshot()
+		if latest.OwnerClientID == nil || *latest.OwnerClientID != owner {
+			return
+		}
+		if !resident.OwnerCleanupGenerationCurrent(generation) {
+			return
+		}
+		if err := s.stopWorker(context.Background(), resident); err != nil {
+			s.logLine(fmt.Sprintf("could not clean up client-owned worker %s: %v", resident.WorkerID, err))
+			return
+		}
+		s.logLine(fmt.Sprintf("stopped client-owned worker %s after its owner %s disconnected", resident.WorkerID, owner))
+	}()
 }
 
 func salvageClientEnvelope(line string, parseErr error) (string, string) {

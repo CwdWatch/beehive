@@ -1,9 +1,21 @@
 package daemon
 
 import (
+	"context"
 	"path/filepath"
 	"testing"
 )
+
+func TestWorkerProcessGoneDetectsDeadLedgerDeleteTarget(t *testing.T) {
+	if !WorkerProcessGone(context.Background(), 4_000_000_000, nil) {
+		t.Fatal("confirmed dead worker was not recognized for ledger-delete completion")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if WorkerProcessGone(ctx, 4_000_000_000, nil) {
+		t.Fatal("cancelled liveness check treated the worker as dead")
+	}
+}
 
 func TestWorkerProcessIdentityGoneRequiresPositiveEvidence(t *testing.T) {
 	alive := true
