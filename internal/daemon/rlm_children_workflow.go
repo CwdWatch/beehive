@@ -1,6 +1,10 @@
 package daemon
 
-import "fmt"
+import (
+	"fmt"
+
+	"github.com/csmoke66/beehive/internal/core"
+)
 
 type WorkflowMemoryScope string
 
@@ -27,6 +31,12 @@ func WorkflowMemoryScopeFromValue(value any) (WorkflowMemoryScope, error) {
 
 // WorkflowEffort rejects a requested effort that conflicts with inherited policy.
 func WorkflowEffort(requested, inherited *string, field string) (*string, error) {
+	if requested != nil {
+		level := core.ThinkingLevelSetting(*requested)
+		if level.ModelLevel() == "" {
+			return nil, fmt.Errorf("invalid workflow %s: %q", field, *requested)
+		}
+	}
 	if requested != nil && inherited != nil && *requested != *inherited {
 		return nil, fmt.Errorf("workflow %s conflicts with the caller's child effort policy", field)
 	}
