@@ -58,6 +58,20 @@ func exportHTMLSnapshot(store *SessionFile, systemPrompt *string, tools []json.R
 	return core.ExportSessionToHTML(core.SessionExportData{Header: header, Entries: entries, LeafID: leaf, SystemPrompt: systemPrompt, Tools: tools, RenderedTools: rendered}, store.Path, outputPath)
 }
 
+// encodeExportRow re-chains an exported row and writes an explicit null parent for the root.
+func encodeExportRow(entry SessionStoreEntry, parent *string) ([]byte, error) {
+	raw, err := json.Marshal(entry)
+	if err != nil {
+		return nil, err
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return nil, err
+	}
+	fields["parentId"], _ = json.Marshal(parent)
+	return json.Marshal(fields)
+}
+
 // export_jsonl writes the active branch as a standalone, linear session file.
 func export_jsonl(store *SessionFile, cwd string, outputPath *string) (string, error) {
 	if store == nil {
@@ -98,16 +112,7 @@ func export_jsonl(store *SessionFile, cwd string, outputPath *string) (string, e
 	rows := make([]json.RawMessage, 0, len(entries))
 	var previous *string
 	for _, entry := range entries {
-		raw, err := json.Marshal(entry)
-		if err != nil {
-			return "", err
-		}
-		var fields map[string]json.RawMessage
-		if err := json.Unmarshal(raw, &fields); err != nil {
-			return "", err
-		}
-		fields["parentId"], _ = json.Marshal(previous)
-		raw, err = json.Marshal(fields)
+		raw, err := encodeExportRow(entry, previous)
 		if err != nil {
 			return "", err
 		}

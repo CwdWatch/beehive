@@ -239,12 +239,7 @@ func StreamBranchExport(source string, leafID *string, header json.RawMessage, o
 		if !onBranch[e.ID] {
 			return nil
 		}
-		var parent *string
-		if prev != "" {
-			parent = &prev
-		}
-		e.ParentID = parent
-		b, err := json.Marshal(e)
+		b, err := encodeExportRow(e, optionalString(prev))
 		if err != nil {
 			return err
 		}

@@ -12,6 +12,42 @@ import (
 	"github.com/csmoke66/beehive/internal/core"
 )
 
+func TestWindowedJSONLExportRechainsRootWithNullParent(t *testing.T) {
+	dir := t.TempDir()
+	store := NewSessionFile(dir, nil, 0)
+	store.Path = filepath.Join(dir, "source.jsonl")
+	const stamp = "2026-01-01T00:00:00.000Z"
+	first := store.AppendMessage(json.RawMessage(`{"role":"user","content":"root"}`), stamp)
+	leaf := store.AppendMessage(json.RawMessage(`{"role":"assistant","content":"reply"}`), stamp)
+	if err := store.Rewrite(); err != nil {
+		t.Fatal(err)
+	}
+	store.Entries, store.byID = store.Entries[1:], map[string]int{leaf: 0}
+	store.SetWindowView(SessionWindowView{LoadedEntries: 1, RetainedIDs: map[string]bool{leaf: true}})
+	t.Cleanup(store.ClearWindowView)
+	dest := filepath.Join(dir, "export.jsonl")
+	if _, err := export_jsonl(store, dir, &dest); err != nil {
+		t.Fatal(err)
+	}
+	body, err := os.ReadFile(dest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(body)), "\n")
+	if len(lines) != 3 {
+		t.Fatalf("exported rows: %s", body)
+	}
+	for i, want := range []string{"null", `"` + first + `"`} {
+		var row map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(lines[i+1]), &row); err != nil {
+			t.Fatal(err)
+		}
+		if got := string(row["parentId"]); got != want {
+			t.Errorf("row %d parent: got %q, want %q", i, got, want)
+		}
+	}
+}
+
 func TestHTMLExportReadsCompleteWindowedHistory(t *testing.T) {
 	dir := t.TempDir()
 	file := NewSessionFile(dir, nil, 0)
