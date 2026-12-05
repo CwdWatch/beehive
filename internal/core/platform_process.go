@@ -40,12 +40,11 @@ func PIDExists(pid int) bool {
 	if pid <= 0 {
 		return false
 	}
-	p, e := os.FindProcess(pid)
-	if e != nil {
+	p, err := os.FindProcess(pid)
+	if err != nil {
 		return false
 	}
-	e = p.Signal(syscall.Signal(0))
-	return e == nil || e == os.ErrPermission
+	return p.Signal(syscall.Signal(0)) == nil
 }
 func NormalizedExitCode(code int) int {
 	if code < 0 {
@@ -99,6 +98,71 @@ func TerminationSignal(code int) int {
 		return 0
 	}
 	return -code
+}
+
+// KillProcessTree signals the process group first, then the process itself.
+func KillProcessTree(pid int) bool {
+	if pid <= 0 {
+		return false
+	}
+	if SignalProcessGroup(pid, SignalKill) {
+		return true
+	}
+	return KillPID(pid, SignalKill)
+}
+
+// OpenPIDFD returns a kernel handle pinned to the process instance on Linux x86-64/aarch64.
+func OpenPIDFD(pid uint32) (int, error) {
+	if pid == 0 {
+		return 0, syscall.EINVAL
+	}
+	if runtime.GOOS != "linux" || (runtime.GOARCH != "amd64" && runtime.GOARCH != "arm64") {
+		return 0, syscall.EOPNOTSUPP
+	}
+	fd, _, errno := syscall.Syscall(434, uintptr(pid), 0, 0)
+	if errno != 0 {
+		return 0, errno
+	}
+	return int(fd), nil
+}
+
+// PIDFDSignal signals the process instance pinned by OpenPIDFD.
+func PIDFDSignal(fd int, signal Signal) bool {
+	if runtime.GOOS != "linux" || (runtime.GOARCH != "amd64" && runtime.GOARCH != "arm64") {
+		return false
+	}
+	sig := uintptr(syscall.SIGKILL)
+	if signal == SignalTerm {
+		sig = uintptr(syscall.SIGTERM)
+	}
+	_, _, errno := syscall.Syscall6(424, uintptr(fd), sig, 0, 0, 0, 0)
+	return errno == 0
+}
+
+func ClosePIDFD(fd int) { _ = syscall.Close(fd) }
+
+func TerminationSignalForState(state *os.ProcessState) (int, bool) {
+	if state == nil {
+		return 0, false
+	}
+	status, ok := state.Sys().(syscall.WaitStatus)
+	if !ok || !status.Signaled() {
+		return 0, false
+	}
+	return int(status.Signal()), true
+}
+
+func NormalizedExitStatus(state *os.ProcessState) (int, bool) {
+	if state == nil {
+		return 0, false
+	}
+	if code := state.ExitCode(); code >= 0 {
+		return code, true
+	}
+	if signal, ok := TerminationSignalForState(state); ok {
+		return 128 + signal, true
+	}
+	return 0, false
 }
 func RaiseOpenFileLimit() (uint64, error) {
 	var limit syscall.Rlimit
