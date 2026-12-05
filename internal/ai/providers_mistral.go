@@ -136,3 +136,85 @@ type MistralOptions struct {
 }
 
 func MistralOptionsFromBase(base StreamOptions) MistralOptions { return MistralOptions{Base: base} }
+
+// MistralConversationsProvider serves the Mistral Conversations API.
+type MistralConversationsProvider struct{}
+
+func (MistralConversationsProvider) API() string { return APIMistralConversations }
+func (MistralConversationsProvider) Stream(model Model, context Context, options *StreamOptions) *AssistantMessageEventStream {
+	var mistralOptions *MistralOptions
+	if options != nil {
+		v := MistralOptionsFromBase(*options)
+		mistralOptions = &v
+	}
+	return streamMistral(&model, &context, mistralOptions)
+}
+func (MistralConversationsProvider) StreamSimple(model Model, context Context, options *SimpleStreamOptions) *AssistantMessageEventStream {
+	key := GetEnvAPIKey(model.Provider)
+	if options != nil && options.Base.APIKey != nil && *options.Base.APIKey != "" {
+		key = *options.Base.APIKey
+	}
+	if key == "" {
+		return MissingAPIKeyEventStream(APIMistralConversations, &model)
+	}
+	base := BuildBaseOptions(model, options, &key)
+	var reasoning *ModelThinkingLevel
+	if options != nil && options.Reasoning != nil {
+		v := ClampThinkingLevel(&model, *options.Reasoning)
+		if v != ThinkingLevelOff {
+			reasoning = &v
+		}
+	}
+	useReasoning := model.Reasoning && reasoning != nil
+	o := MistralOptions{Base: base}
+	if useReasoning && !mistralUsesReasoningEffort(model.ID) {
+		v := MistralPromptModeReasoning
+		o.PromptMode = &v
+	}
+	if useReasoning && mistralUsesReasoningEffort(model.ID) {
+		v := mapMistralReasoningEffort(&model, *reasoning)
+		o.ReasoningEffort = &v
+	}
+	return streamMistral(&model, &context, &o)
+}
+func mistralUsesReasoningEffort(modelID string) bool {
+	return modelID == "mistral-small-2603" || modelID == "mistral-small-latest" || modelID == "mistral-medium-3.5"
+}
+func mapMistralReasoningEffort(model *Model, level ModelThinkingLevel) MistralReasoningEffort {
+	if mapped, ok := ThinkingLevelMapValue(model, level); ok && mapped != nil && *mapped == "none" {
+		return MistralReasoningNone
+	}
+	return MistralReasoningHigh
+}
+
+func buildMistralRequestHeaders(model *Model, options *MistralOptions, apiKey string) map[string]string {
+	headers := map[string]string{"authorization": "Bearer " + apiKey}
+	for key, value := range model.Headers {
+		setMistralHeader(headers, key, value)
+	}
+	if options != nil {
+		for key, value := range options.Base.Headers {
+			setMistralHeader(headers, key, value)
+		}
+		if options.Base.SessionID != nil && !mistralHasHeader(headers, "x-affinity") {
+			headers["x-affinity"] = *options.Base.SessionID
+		}
+	}
+	return headers
+}
+func setMistralHeader(headers map[string]string, key, value string) {
+	for existing := range headers {
+		if strings.EqualFold(existing, key) {
+			delete(headers, existing)
+		}
+	}
+	headers[key] = value
+}
+func mistralHasHeader(headers map[string]string, name string) bool {
+	for key := range headers {
+		if strings.EqualFold(key, name) {
+			return true
+		}
+	}
+	return false
+}

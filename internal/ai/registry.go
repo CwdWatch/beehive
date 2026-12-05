@@ -56,6 +56,10 @@ func ClearAPIProviders() {
 var builtinRegistryOnce sync.Once
 
 func RegisterBuiltinAPIProviders() {
+	RegisterAPIProvider(MistralConversationsProvider{}, "builtin")
+	RegisterAPIProvider(BedrockConverseStreamProvider{}, "builtin")
+	RegisterAPIProvider(GoogleGenerativeAIProvider{}, "builtin")
+	RegisterAPIProvider(GoogleVertexProvider{}, "builtin")
 	RegisterAPIProvider(AnthropicMessagesProvider{}, "builtin")
 	RegisterAPIProvider(AzureOpenAIResponsesProvider{}, "builtin")
 	RegisterAPIProvider(OpenAICodexResponsesProvider{}, "builtin")
