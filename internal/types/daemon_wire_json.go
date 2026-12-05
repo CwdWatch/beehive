@@ -5,7 +5,14 @@ import (
 	"fmt"
 )
 
-var knownDaemonCommandTypes = map[string]bool{"abort": true, "abort_and_clear_queue": true, "abort_and_send_queued": true, "abort_bash": true, "abort_branch_summary": true, "abort_compaction": true, "abort_retry": true, "abort_side_question": true, "ack_result": true, "acquire_session_input_pause": true, "agent_messages_clear": true, "agent_messages_pause": true, "agent_messages_resume": true, "agent_messages_status": true, "append_custom_message": true, "attach": true, "cancel_prompt_admission": true, "cancel_rlm_child": true, "clear_queue": true, "compact": true, "complete_owned_session": true, "create": true, "cron_add": true, "cron_cancel": true, "cron_list": true, "cycle_model": true, "cycle_thinking_level": true, "delete_rlm_subagent": true, "delete_saved_session": true, "detach": true, "execute_bash": true, "execute_bash_and_wait": true, "export_html": true, "export_jsonl": true, "factory_activity": true, "follow_up": true, "fork": true, "get_available_models": true, "get_commands": true, "get_connection_state": true, "get_context_tree": true, "get_direct_worker_transport": true, "get_last_assistant_text": true, "get_mcp_connections": true, "get_messages": true, "get_model_catalog": true, "get_provider_status": true, "get_queue": true, "get_resource_snapshot": true, "get_rlm_children": true, "get_rlm_max_depth_status": true, "get_session_context": true, "get_session_header": true, "get_session_messages": true, "get_session_stats": true, "get_session_tree": true, "get_state": true, "get_system_prompt": true, "get_tool_definition": true, "get_user_messages_for_forking": true, "get_worker_peer_transport": true, "get_workflow_run": true, "goal_control": true, "heartbeat_get": true, "heartbeat_manage": true, "heartbeat_set": true, "heartbeat_update": true, "heartbeats_list": true, "import_jsonl": true, "kill": true, "kill_kernel_bash": true, "kill_persistent_shell": true, "list": true, "list_agent_peers": true, "list_kernel_bash": true, "list_persistent_shells": true, "list_saved_sessions": true, "list_workflows": true, "mark_anthropic_warning_shown": true, "mutate_queued_message": true, "navigate_tree": true, "new_session": true, "promote_owned_session": true, "prompt": true, "prompt_and_wait": true, "reattach": true, "refine": true, "release_session_input_pause": true, "reload": true, "remove_mcp_connection": true, "rename": true, "rename_saved_session": true, "replace_acp_mcp_servers": true, "restart": true, "restore_actions": true, "restore_next_turn": true, "resume_queue": true, "retry_worker": true, "roster_subscribe": true, "roster_unsubscribe": true, "run_workflow": true, "search_session_content": true, "send_message": true, "session_prompt_segments": true, "set_auto_compaction": true, "set_auto_retry": true, "set_follow_up_mode": true, "set_mcp_static_token": true, "set_model": true, "set_rlm_max_depth": true, "set_scoped_models": true, "set_service_tier": true, "set_session_context": true, "set_session_cwd": true, "set_session_entry_label": true, "set_session_name": true, "set_steering_mode": true, "set_thinking_level": true, "set_transport": true, "shutdown": true, "start_side_question": true, "steer": true, "switch_session": true, "tail_kernel_bash": true, "tail_persistent_shell": true, "wait_for_headless_completion": true, "wait_for_idle": true, "worker_idle_passivation": true, "worker_register": true, "worker_roster_delta": true}
+// Command tags come from the variant schema; unknown fields remain accepted by the Rust flatten map.
+var knownDaemonCommandTypes = func() map[string]bool {
+	known := make(map[string]bool, len(daemonCommandFieldKinds))
+	for commandType := range daemonCommandFieldKinds {
+		known[commandType] = true
+	}
+	return known
+}()
 var knownDaemonOutboundTypes = map[string]bool{"daemon_closing": true, "daemon_hello": true, "heartbeats_changed": true, "response": true, "roster_update": true, "session_attached": true, "session_binding": true, "session_closed": true, "session_detached": true, "session_event": true, "session_list_item": true, "session_list_progress": true, "session_replaced": true, "session_resynced": true, "session_snapshot_begin": true, "session_snapshot_chunk": true, "session_snapshot_end": true, "session_snapshot_failed": true, "side_question_event": true}
 var knownDaemonWorkerTypes = map[string]bool{"roster_delta": true, "roster_heartbeat": true}
 
@@ -41,6 +48,9 @@ func marshalRaw(raw json.RawMessage) ([]byte, error) {
 func (v *DaemonCommand) UnmarshalJSON(b []byte) error {
 	typ, e := validateTaggedRequired(b, "type", knownDaemonCommandTypes, daemonCommandRequiredFields)
 	if e != nil {
+		return e
+	}
+	if e = validateDaemonCommandFieldTypes(b, typ); e != nil {
 		return e
 	}
 	v.Raw = append(v.Raw[:0], b...)

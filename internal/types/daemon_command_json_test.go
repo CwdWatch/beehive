@@ -63,3 +63,27 @@ func TestDaemonCommandEnumsRejectUnknownValues(t *testing.T) {
 		})
 	}
 }
+
+func TestDaemonCommandValidatesTypedFields(t *testing.T) {
+	for _, raw := range []string{
+		`{"type":"abort","activeSessionId":42}`,
+		`{"type":"list","cwd":false}`,
+		`{"type":"get_session_messages","activeSessionId":"s","start":0,"limit":-1,"roles":[]}`,
+		`{"type":"get_session_messages","activeSessionId":"s","start":0,"limit":1,"roles":[null]}`,
+		`{"type":"create","env":{"HERDR_ENV":null}}`,
+		`{"type":"prompt","activeSessionId":"s","message":"hello","input":{"queueIfBusy":"yes"}}`,
+		`{"type":"prompt","activeSessionId":"s","message":"hello","input":{"streamingBehavior":"queue"}}`,
+	} {
+		var command DaemonCommand
+		if err := json.Unmarshal([]byte(raw), &command); err == nil {
+			t.Fatalf("accepted command with invalid field types: %s", raw)
+		}
+	}
+	var command DaemonCommand
+	if err := json.Unmarshal([]byte(`{"type":"list","all":null,"cwd":null}`), &command); err != nil {
+		t.Fatalf("rejected nullable optional fields: %v", err)
+	}
+	if err := json.Unmarshal([]byte(`{"type":"abort","activeSessionId":"s","futureField":{"x":1}}`), &command); err != nil {
+		t.Fatalf("rejected command with unknown flattened field: %v", err)
+	}
+}
