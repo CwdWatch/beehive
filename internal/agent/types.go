@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"time"
 )
 
@@ -280,6 +281,54 @@ type ToolResultContent struct {
 	Text  *TextContent  `json:"text,omitempty"`
 	Image *ImageContent `json:"image,omitempty"`
 	Video *VideoContent `json:"video,omitempty"`
+}
+
+// MarshalJSON writes the internally tagged wire shape: {"type":"text","text":...},
+// {"type":"image","data":...,"mimeType":...}, {"type":"video",...}.
+func (c ToolResultContent) MarshalJSON() ([]byte, error) {
+	switch {
+	case c.Text != nil:
+		return json.Marshal(struct {
+			Type string `json:"type"`
+			TextContent
+		}{"text", *c.Text})
+	case c.Image != nil:
+		return json.Marshal(struct {
+			Type string `json:"type"`
+			ImageContent
+		}{"image", *c.Image})
+	case c.Video != nil:
+		return json.Marshal(struct {
+			Type string `json:"type"`
+			VideoContent
+		}{"video", *c.Video})
+	default:
+		return nil, fmt.Errorf("tool result content %q has no payload", c.Type)
+	}
+}
+
+// UnmarshalJSON reads the internally tagged wire shape written by MarshalJSON.
+func (c *ToolResultContent) UnmarshalJSON(data []byte) error {
+	var tag struct {
+		Type string `json:"type"`
+	}
+	if err := json.Unmarshal(data, &tag); err != nil {
+		return err
+	}
+	*c = ToolResultContent{Type: tag.Type}
+	switch tag.Type {
+	case "text":
+		c.Text = &TextContent{}
+		return json.Unmarshal(data, c.Text)
+	case "image":
+		c.Image = &ImageContent{}
+		return json.Unmarshal(data, c.Image)
+	case "video":
+		c.Video = &VideoContent{}
+		return json.Unmarshal(data, c.Video)
+	default:
+		return fmt.Errorf("unknown tool result content type %q", tag.Type)
+	}
 }
 
 func ToolResultText(s string) ToolResultContent {

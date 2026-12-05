@@ -123,15 +123,6 @@ func runAgentLoop(ctx context.Context, current *AgentContext, newMessages *[]Age
 				for _, result := range results {
 					current.Messages = append(current.Messages, AgentMessage{Role: "toolResult", ToolResult: &result, Timestamp: result.Timestamp})
 					*newMessages = append(*newMessages, AgentMessage{Role: "toolResult", ToolResult: &result, Timestamp: result.Timestamp})
-					if emit != nil {
-						m := AgentMessage{Role: "toolResult", ToolResult: &result, Timestamp: result.Timestamp}
-						if err := emit(AgentEvent{Kind: "messageStart", Message: &m}); err != nil {
-							return err
-						}
-						if err := emit(AgentEvent{Kind: "messageEnd", Message: &m}); err != nil {
-							return err
-						}
-					}
 				}
 			}
 			if emit != nil {
