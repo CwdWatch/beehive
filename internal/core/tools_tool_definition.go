@@ -31,11 +31,16 @@ func TextToolResult(text string) ToolExecutionResult {
 	return ToolExecutionResult{Content: []ToolContentBlock{TextBlock(text)}}
 }
 
+type ExecuteFn func(toolCallID string, params any, signal *AbortSignal, onUpdate func(ToolUpdate)) (ToolExecutionResult, error)
+type PrepareArgumentsFn func(any) any
+
 type ToolDefinition struct {
-	Name          string          `json:"name"`
-	Label         string          `json:"label"`
-	Description   string          `json:"description"`
-	PromptSnippet string          `json:"promptSnippet"`
-	Parameters    json.RawMessage `json:"parameters"`
-	ExecutionMode *ExecutionMode  `json:"executionMode,omitempty"`
+	Name             string             `json:"name"`
+	Label            string             `json:"label"`
+	Description      string             `json:"description"`
+	PromptSnippet    string             `json:"promptSnippet"`
+	Parameters       json.RawMessage    `json:"parameters"`
+	ExecutionMode    *ExecutionMode     `json:"executionMode,omitempty"`
+	PrepareArguments PrepareArgumentsFn `json:"-"`
+	Execute          ExecuteFn          `json:"-"`
 }
