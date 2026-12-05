@@ -29,6 +29,7 @@ type AgentEngineConfig struct {
 // KernelCronWiring joins the shared scheduled-jobs store to post-mutation dispatch.
 type KernelCronWiring struct {
 	Store        *core.AgentCronJobStore
+	Scheduled    *ScheduledJobs
 	MutationHook func(core.RlmHeartbeatMutation)
 }
 

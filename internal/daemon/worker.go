@@ -440,3 +440,19 @@ func (w *Worker) Snapshot() SessionCore {
 	}
 	return copy
 }
+	scheduled               *workerScheduledJobs
+	scheduledDispatches     sync.Map
+	if agentEngine, ok := engine.(*AgentSessionEngine); ok && agentEngine.config.CronStore != nil && agentEngine.config.CronStore.Store != nil {
+		hooks := NewQueueHooks(w)
+		store := &workerCronJobStore{AgentCronJobStore: agentEngine.config.CronStore.Store}
+		jobs := NewScheduledJobs(store, hooks)
+		agentEngine.config.CronStore.Scheduled = jobs
+		previousMutationHook := agentEngine.config.CronStore.MutationHook
+		agentEngine.config.CronStore.MutationHook = func(mutation core.RlmHeartbeatMutation) {
+			jobs.HeartbeatMutation(mutation.Job, mutation.DropQueued)
+			if previousMutationHook != nil {
+				previousMutationHook(mutation)
+			}
+		}
+		w.scheduled = &workerScheduledJobs{jobs: jobs, store: store, hooks: hooks}
+	}

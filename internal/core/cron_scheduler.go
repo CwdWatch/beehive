@@ -74,7 +74,7 @@ func NewAgentCronScheduler(store *AgentCronJobStore, hooks AgentCronSchedulerHoo
 func (s *AgentCronScheduler) Start() {
 	s.core.stopped.Store(false)
 	if !s.core.hasStarted.Swap(true) {
-		if _, err := s.core.store.recoverInterruptedDispatches(s.core.now()); err != nil {
+		if _, err := s.core.store.RecoverInterruptedDispatches(s.core.now()); err != nil {
 			slog.Warn("cron recovery failed at start", "error", err)
 		}
 	}
@@ -131,10 +131,10 @@ func (c *SchedulerCore) runDueAt(ctx context.Context, now uint64) (int, error) {
 		return 0, nil
 	}
 	defer c.running.Store(false)
-	if _, err := c.store.recoverInterruptedDispatches(now); err != nil {
+	if _, err := c.store.RecoverInterruptedDispatches(now); err != nil {
 		return 0, err
 	}
-	dispatches, err := c.store.claimDue(now, c.now())
+	dispatches, err := c.store.ClaimDue(now, c.now())
 	if err != nil {
 		return 0, err
 	}
@@ -208,28 +208,28 @@ func (c *SchedulerCore) runDispatch(ctx context.Context, entry pendingCronDispat
 		defer entry.end()
 	}
 	dispatch := entry.dispatch
-	job := c.store.getClaimedJob(dispatch.Job.ID)
-	if job == nil {
-		if _, err := c.store.recordDispatchResult(dispatch.ID, DispatchResultOptions{Now: ptrUint64(c.now()), Outcome: "skipped"}); err != nil {
+	job, found := c.store.GetClaimedJob(dispatch.Job.ID)
+	if !found {
+		if _, err := c.store.RecordDispatchResult(dispatch.ID, DispatchResultOptions{Now: ptrUint64(c.now()), Outcome: "skipped"}); err != nil {
 			slog.Warn("cron dispatch result not saved", "error", err)
 		}
 		skipped := "skipped"
 		return &skipped
 	}
-	runResult, runErr := c.hooks.RunJob(ctx, job)
+	runResult, runErr := c.hooks.RunJob(ctx, &job)
 	var errText *string
 	if runErr != nil {
 		message := runErr.Error()
 		errText = &message
 		if observer, ok := c.hooks.(agentCronErrorObserver); ok {
-			observer.OnError(job, message)
+			observer.OnError(&job, message)
 		}
 	}
 	outcome := "ran"
 	if runErr == nil && runResult != nil && *runResult == "skipped" {
 		outcome = "skipped"
 	}
-	if _, err := c.store.recordDispatchResult(dispatch.ID, DispatchResultOptions{Now: ptrUint64(c.now()), Outcome: outcome, Error: errText}); err != nil {
+	if _, err := c.store.RecordDispatchResult(dispatch.ID, DispatchResultOptions{Now: ptrUint64(c.now()), Outcome: outcome, Error: errText}); err != nil {
 		slog.Warn("cron dispatch result not saved", "error", err)
 	}
 	if runErr != nil {
@@ -264,7 +264,7 @@ func (c *SchedulerCore) timerLoop(ctx context.Context) {
 		if c.stopped.Load() {
 			return
 		}
-		next, err := c.store.nextActiveRunAt()
+		next, err := c.store.NextActiveRunAt()
 		if err != nil {
 			slog.Warn("cron next-run lookup failed", "error", err)
 		}

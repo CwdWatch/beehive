@@ -584,11 +584,19 @@ func bindCreateScheduledJobs(ctx context.Context, configured any, binding Sessio
 		_, err := jobs.BindSession(ctx, binding)
 		return err
 	case KernelCronWiring:
+		if jobs.Scheduled != nil {
+			_, err := jobs.Scheduled.BindSession(ctx, binding)
+			return err
+		}
 		if store, ok := any(jobs.Store).(ScheduledJobStore); ok {
 			return rebindCreateScheduledJobs(store, binding, jobs.MutationHook)
 		}
 	case *KernelCronWiring:
 		if jobs != nil {
+			if jobs.Scheduled != nil {
+				_, err := jobs.Scheduled.BindSession(ctx, binding)
+				return err
+			}
 			if store, ok := any(jobs.Store).(ScheduledJobStore); ok {
 				return rebindCreateScheduledJobs(store, binding, jobs.MutationHook)
 			}
