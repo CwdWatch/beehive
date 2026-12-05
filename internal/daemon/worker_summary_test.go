@@ -119,3 +119,21 @@ func TestProjectSummaryStatus(t *testing.T) {
 		t.Fatalf("got %q %q %v", lifecycle, activity, active)
 	}
 }
+
+func TestSummaryInputsAndSnapshotCapturesLiveValuesWithCore(t *testing.T) {
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
+	worker.Core.Created = true
+	worker.Core.CWD = "/workspace"
+	if _, ok := worker.userBash.Claim(); !ok {
+		t.Fatal("user bash claim failed")
+	}
+	defer worker.userBash.Release()
+
+	captured := worker.summaryInputsAndSnapshot()
+	if captured.Core.ActiveSessionID != "active" || captured.Core.CWD != "/workspace" {
+		t.Fatalf("core snapshot = %#v", captured.Core)
+	}
+	if captured.ThinkingLevel != "default" || !captured.BashRunning {
+		t.Fatalf("live summary inputs = %#v", captured)
+	}
+}
