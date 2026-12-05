@@ -89,7 +89,7 @@ func ResolveAzureResponsesURL(modelBaseURL, baseURL, resourceName, apiVersion st
 func BuildAzureResponsesParams(deployment string, input []any, options map[string]any) map[string]any {
 	params := map[string]any{"model": deployment, "input": input, "stream": true, "store": false}
 	if retention, ok := options["cache_retention"].(string); !ok || retention != "none" {
-		if key, ok := options["session_id"].(string); ok && key != "" {
+		if key, ok := options["session_id"].(string); ok {
 			params["prompt_cache_key"] = key
 		}
 	}

@@ -18,3 +18,10 @@ func TestParseDeploymentNameMap(t *testing.T) {
 		t.Fatalf("unexpected mapping %#v", got)
 	}
 }
+
+func TestBuildAzureResponsesParamsPreservesPresentEmptySessionID(t *testing.T) {
+	params := BuildAzureResponsesParams("deployment", nil, map[string]any{"session_id": ""})
+	if value, ok := params["prompt_cache_key"]; !ok || value != "" {
+		t.Fatalf("prompt_cache_key = %#v, present = %t; want present empty string", value, ok)
+	}
+}
