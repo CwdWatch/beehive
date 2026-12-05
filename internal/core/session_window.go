@@ -201,7 +201,7 @@ func (w *backwardWalk) recordOlderPath(meta windowEnvelope, id, text string) boo
 		}
 	} else if w.windowDone {
 		if row := BilledLine(meta.Type, text); row != nil {
-			u := olderPathUsage{input: row.Usage.Input, output: row.Usage.Output, cacheRead: row.Usage.CacheRead, cacheWrite: row.Usage.CacheWrite, cost: row.Usage.Cost.Total}
+			u := olderPathUsage{input: row.Usage.Input, output: row.Usage.Output, cacheRead: row.Usage.CacheRead, cacheWrite: row.Usage.CacheWrite, cost: float64(row.Usage.Cost.Total)}
 			w.olderUsage = append(w.olderUsage, olderUsageRecord{id, u})
 		}
 	}
@@ -504,7 +504,7 @@ func openWindow(path string) (*WindowedSessionStore, error) {
 		tier = walk.tier
 	}
 	headerJSON := serializeSessionEntry(walk.retained[0])
-	snapshot := windowSnapshot{Version: windowSnapshotVersion, Generation: generation, Header: headerJSON, Start: walk.retainedStart, Leaf: *walk.leafID, Thinking: thinking, ThinkingPresent: thinkingPresent, Tier: tier, TierPresent: walk.tierSeen, Model: walk.model, BoundaryModel: walk.boundaryModel, Metadata: append([]string(nil), walk.metadataEntries...), MessageCount: walk.messageCount, CompactionCount: walk.compactionCount, Stats: walk.olderPathStats, FirstUser: firstUser, Goal: walk.goal, AnthropicWarningShown: walk.anthropicWarningShown, NonBootstrap: walk.nonBootstrap, RetainedWholeFile: !walk.windowDone}
+	snapshot := windowSnapshot{Version: windowSnapshotVersion, Generation: generation, Header: headerJSON, Start: walk.retainedStart, Leaf: *walk.leafID, Thinking: thinking, ThinkingPresent: thinkingPresent, Tier: tier, TierPresent: walk.tierSeen, Model: walk.model, BoundaryModel: walk.boundaryModel, Metadata: append([]string(nil), walk.metadataEntries...), MessageCount: walk.messageCount, CompactionCount: walk.CompactionCount, Stats: walk.olderPathStats, FirstUser: firstUser, Goal: walk.goal, AnthropicWarningShown: walk.AnthropicWarningShown, NonBootstrap: walk.nonBootstrap, RetainedWholeFile: !walk.windowDone}
 	if !validGeneration(generation, file, path) {
 		return nil, nil
 	}
