@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/csmoke66/beehive/internal/types"
 )
@@ -379,20 +380,23 @@ func (s *SessionInbox) Count() (int, *uint64, map[string]uint64) {
 	return len(s.state.Messages), oldest, classes
 }
 
-type inboxMessageJournalRecord struct {
-	Kind string `json:"kind"`
-	InboxMessage
-}
-
-func inboxMessageRecord(m InboxMessage) inboxMessageJournalRecord {
-	return inboxMessageJournalRecord{Kind: "message", InboxMessage: m}
+func inboxMessageRecord(m InboxMessage) map[string]any {
+	record := map[string]any{"kind": "message", "id": m.ID, "class": m.Class, "arrivedAtMs": m.ArrivedAtMS, "text": m.Text, "meta": m.Meta}
+	if m.Sender != nil {
+		record["sender"] = *m.Sender
+	}
+	return record
 }
 
 func (s *SessionInbox) append(v any) {
 	if s.journal == "" {
 		return
 	}
-	b, e := json.Marshal(v)
+	var encoded bytes.Buffer
+	encoder := json.NewEncoder(&encoded)
+	encoder.SetEscapeHTML(false)
+	e := encoder.Encode(v)
+	b := bytes.TrimSuffix(encoded.Bytes(), []byte{'\n'})
 	if e == nil {
 		f, er := os.OpenFile(s.journal, os.O_CREATE|os.O_APPEND|os.O_RDWR, 0600)
 		if er == nil {
@@ -431,38 +435,100 @@ func (s *SessionInbox) replay() {
 		return
 	}
 	for _, line := range bytes.Split(b, []byte{'\n'}) {
+		if !utf8.Valid(line) {
+			continue
+		}
 		var record struct {
-			Kind   string   `json:"kind"`
-			ID     string   `json:"id"`
-			IDs    []string `json:"ids"`
-			NextID uint64   `json:"nextId"`
+			Kind string `json:"kind"`
 		}
 		if json.Unmarshal(line, &record) != nil {
 			continue
 		}
+		var fields map[string]json.RawMessage
+		if json.Unmarshal(line, &fields) != nil {
+			continue
+		}
+		required := []string{}
 		switch record.Kind {
 		case "message":
+			required = []string{"id", "class", "arrivedAtMs", "text"}
+		case "withdrawn":
+			required = []string{"id"}
+		case "read":
+			required = []string{"ids"}
+		case "counter":
+			required = []string{"nextId"}
+		}
+		valid := true
+		for _, field := range required {
+			if len(fields[field]) == 0 || string(fields[field]) == "null" {
+				valid = false
+			}
+		}
+		if !valid {
+			continue
+		}
+		if record.Kind == "read" {
+			var ids []json.RawMessage
+			if json.Unmarshal(fields["ids"], &ids) != nil {
+				continue
+			}
+			for _, id := range ids {
+				if string(id) == "null" {
+					valid = false
+				}
+			}
+			if !valid {
+				continue
+			}
+		}
+		switch record.Kind {
+		case "message":
+			messageFields := map[string]json.RawMessage{}
+			for _, key := range []string{"id", "class", "arrivedAtMs", "sender", "text", "meta"} {
+				if value, ok := fields[key]; ok {
+					messageFields[key] = value
+				}
+			}
+			cleaned, err := json.Marshal(messageFields)
+			if err != nil {
+				continue
+			}
 			var message InboxMessage
-			if json.Unmarshal(line, &message) != nil {
+			decoder := json.NewDecoder(bytes.NewReader(cleaned))
+			decoder.UseNumber()
+			if decoder.Decode(&message) != nil {
 				continue
 			}
 			s.state.Messages = append(s.state.Messages, message)
-			if n, err := strconv.ParseUint(strings.TrimPrefix(message.ID, "inbox-"), 10, 64); err == nil && n > s.state.NextID {
+			id := message.ID
+			if index := strings.LastIndexByte(id, '-'); index >= 0 {
+				id = id[index+1:]
+			}
+			if n, err := strconv.ParseUint(id, 10, 64); err == nil && n > s.state.NextID {
 				s.state.NextID = n
 			}
 		case "drained":
 			s.state.Messages = nil
 		case "withdrawn":
-			s.removeIDs(map[string]bool{record.ID: true})
+			var id string
+			if json.Unmarshal(fields["id"], &id) == nil {
+				s.removeIDs(map[string]bool{id: true})
+			}
 		case "read":
-			ids := make(map[string]bool, len(record.IDs))
-			for _, id := range record.IDs {
+			var values []string
+			if json.Unmarshal(fields["ids"], &values) != nil {
+				continue
+			}
+			ids := make(map[string]bool, len(values))
+			for _, id := range values {
 				ids[id] = true
 			}
 			s.removeIDs(ids)
 		case "counter":
-			if record.NextID > s.state.NextID {
-				s.state.NextID = record.NextID
+			var nextID uint64
+			if json.Unmarshal(fields["nextId"], &nextID) == nil && nextID > s.state.NextID {
+				s.state.NextID = nextID
 			}
 		}
 	}
@@ -489,6 +555,7 @@ func (s *SessionInbox) compact() {
 		return
 	}
 	encoder := json.NewEncoder(tmp)
+	encoder.SetEscapeHTML(false)
 	err = encoder.Encode(map[string]any{"kind": "counter", "nextId": s.state.NextID})
 	for _, message := range s.state.Messages {
 		if err == nil {
@@ -588,6 +655,9 @@ func RegisterInboxHostHandlers(inbox *SessionInbox, handlers *HostRequestHandler
 			return nil, err
 		}
 		messages := inbox.DrainMatching(filter)
+		if messages == nil {
+			messages = []InboxMessage{}
+		}
 		if hook := inbox.ReadHook(); hook != nil {
 			hook(inbox)
 		}
@@ -608,6 +678,13 @@ func inboxReadFilterFromPayload(data json.RawMessage) (InboxReadFilter, error) {
 		return InboxReadFilter{}, err
 	}
 	delete(fields, "type")
+	for name := range fields {
+		switch name {
+		case "sender", "class", "sinceMs", "beforeMs":
+		default:
+			return InboxReadFilter{}, fmt.Errorf("unknown field %q", name)
+		}
+	}
 	cleaned, err := json.Marshal(fields)
 	if err != nil {
 		return InboxReadFilter{}, err

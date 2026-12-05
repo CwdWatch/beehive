@@ -104,3 +104,49 @@ func TestInboxNoticeConversions(t *testing.T) {
 		t.Fatalf("heartbeat notice: %#v, %v", heartbeat, ok)
 	}
 }
+
+func TestInboxJournalRustBytesAndMalformedReplay(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, InboxJournalFile)
+	inbox := OpenSessionInbox(dir)
+	inbox.Push(InboxNotice{Class: "agent-message", Text: "<hello>", Meta: nil}, 42)
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "{\"kind\":\"counter\",\"nextId\":0}\n{\"arrivedAtMs\":42,\"class\":\"agent-message\",\"id\":\"inbox-1\",\"kind\":\"message\",\"meta\":null,\"text\":\"<hello>\"}\n"
+	if string(b) != want {
+		t.Fatalf("journal = %q, want %q", b, want)
+	}
+	corrupt := `{"kind":"message","id":"other-9","class":"heartbeat","arrivedAtMs":1,"text":"keep","extra":true}` + "\n" +
+		`{"kind":"message","id":"inbox-100","class":null,"arrivedAtMs":1,"text":"bad"}` + "\n" +
+		`{"kind":"read","ids":null}` + "\n" + `{"kind":"withdrawn","id":null}` + "\n" +
+		`{"kind":"counter","nextId":null}` + "\n"
+	if err := os.WriteFile(path, []byte(corrupt), 0600); err != nil {
+		t.Fatal(err)
+	}
+	reopened := OpenSessionInbox(dir)
+	if got := reopened.WaitingMessages(); len(got) != 1 || got[0].Text != "keep" {
+		t.Fatalf("replay = %#v", got)
+	}
+	if got := reopened.Push(InboxNotice{Class: "heartbeat"}, 2); got.ID != "inbox-10" {
+		t.Fatalf("id = %q", got.ID)
+	}
+}
+
+func TestInboxReadStrictFieldAndEmptyResponse(t *testing.T) {
+	inbox := NewMemorySessionInbox()
+	var handlers HostRequestHandlers
+	RegisterInboxHostHandlers(inbox, &handlers)
+	read, _ := handlers.Get(InboxReadRequestType)
+	if _, err := read(HostRequestPayload{Data: json.RawMessage(`{"Class":"heartbeat"}`)}); err == nil {
+		t.Fatal("case-variant field accepted")
+	}
+	response, err := read(HostRequestPayload{Data: json.RawMessage(`{}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(response) != `{"drainedCount":0,"messages":[]}` {
+		t.Fatalf("response = %s", response)
+	}
+}
