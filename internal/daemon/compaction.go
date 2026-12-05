@@ -1,6 +1,9 @@
 package daemon
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"fmt"
+)
 
 // CompactionStartEvent creates the load-start event with optional instructions.
 func CompactionStartEvent(reason string, instructions *string) map[string]any {
@@ -38,6 +41,32 @@ func CompactionEndUnsuccessful(reason string, aborted bool, message, severity, i
 		event["customInstructions"] = *instructions
 	}
 	return event
+}
+
+// CompactionEndEvent maps one manual compaction outcome to its terminal event.
+func CompactionEndEvent(outcome CompactionOutcome, instructions *string) (map[string]any, error) {
+	switch outcome.Kind {
+	case "compacted":
+		if outcome.Run == nil {
+			return nil, fmt.Errorf("compaction completed without a result")
+		}
+		result, err := CompactionResultValue(outcome.Run.Result, outcome.Run.Entry)
+		if err != nil {
+			return nil, fmt.Errorf("build compaction result: %w", err)
+		}
+		return CompactionEndSuccess("manual", result, false, instructions), nil
+	case "skipped":
+		message, severity := outcome.Message, "warning"
+		return CompactionEndUnsuccessful("manual", false, &message, &severity, instructions), nil
+	case "failed":
+		message, severity := "Compaction failed: "+outcome.Error, "error"
+		return CompactionEndUnsuccessful("manual", false, &message, &severity, instructions), nil
+	case "aborted", "cancelled":
+		severity := "error"
+		return CompactionEndUnsuccessful("manual", true, nil, &severity, instructions), nil
+	default:
+		return nil, fmt.Errorf("unknown compaction outcome: %s", outcome.Kind)
+	}
 }
 
 // CompactionResultValue builds the client-facing result and includes stored details when present.

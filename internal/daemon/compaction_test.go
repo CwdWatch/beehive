@@ -36,3 +36,40 @@ func TestCompactionResultValueOmitsNonWireResultFields(t *testing.T) {
 		t.Fatalf("result %s", got)
 	}
 }
+
+func TestCompactionEndEventMapsManualOutcomes(t *testing.T) {
+	instructions := "shorter"
+	cases := []struct {
+		name    string
+		outcome CompactionOutcome
+		want    map[string]any
+	}{
+		{
+			name: "success",
+			outcome: CompactionOutcome{Kind: "compacted", Run: &CompactionRun{
+				Result: json.RawMessage(`{"summary":"s","firstKeptEntryId":"id","tokensBefore":42}`),
+				Entry:  json.RawMessage(`{"details":{"readFiles":["a"]}}`),
+			}},
+			want: map[string]any{"type": "compaction_end", "reason": "manual", "result": json.RawMessage(`{"firstKeptEntryId":"id","summary":"s","tokensBefore":42,"details":{"readFiles":["a"]}}`), "aborted": false, "willRetry": false, "customInstructions": "shorter"},
+		},
+		{name: "skipped", outcome: CompactionOutcome{Kind: "skipped", Message: "busy"}, want: map[string]any{"type": "compaction_end", "reason": "manual", "aborted": false, "willRetry": false, "errorMessage": "busy", "errorSeverity": "warning", "customInstructions": "shorter"}},
+		{name: "failed", outcome: CompactionOutcome{Kind: "failed", Error: "provider failed"}, want: map[string]any{"type": "compaction_end", "reason": "manual", "aborted": false, "willRetry": false, "errorMessage": "Compaction failed: provider failed", "errorSeverity": "error", "customInstructions": "shorter"}},
+		{name: "aborted", outcome: CompactionOutcome{Kind: "aborted"}, want: map[string]any{"type": "compaction_end", "reason": "manual", "aborted": true, "willRetry": false, "errorSeverity": "error", "customInstructions": "shorter"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := CompactionEndEvent(tc.outcome, &instructions)
+			if err != nil {
+				t.Fatal(err)
+			}
+			gotJSON, _ := json.Marshal(got)
+			wantJSON, _ := json.Marshal(tc.want)
+			if string(gotJSON) != string(wantJSON) {
+				t.Fatalf("event %s; want %s", gotJSON, wantJSON)
+			}
+		})
+	}
+	if _, err := CompactionEndEvent(CompactionOutcome{Kind: "compacted"}, nil); err == nil {
+		t.Fatal("success without result must fail")
+	}
+}
