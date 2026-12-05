@@ -46,6 +46,20 @@ func baseDigestSelectionTerms(texts []string) HarnessQueryTerms {
 	return DigestQueryTerms(nil, base)
 }
 
+func digestDirectionState(t *testing.T, dir string) {
+	t.Helper()
+	state := EmptyHarnessState()
+	for _, entry := range []HarnessEntry{
+		makeRankedHarnessEntry("aaa_alpha", "alpha anchor notes", "the alpha anchor checklist lives here"),
+		makeRankedHarnessEntry("zzz_foxtrot", "foxtrot frontier notes", "the foxtrot frontier checklist lives here"),
+	} {
+		state.Entries[RefinementKindMemory][entry.ID] = entry
+	}
+	if _, err := SaveHarnessState(dir, state); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestDigestTermsRankNewestFourTexts(t *testing.T) {
 	terms := DigestQueryTerms(nil, recentMessageTextsNewestFirst(distinctDigestTexts))
 	for term, want := range map[string]float64{"foxtrot": 2, "echo": 1.5, "delta": 1, "charlie": 1} {
@@ -80,30 +94,27 @@ func TestDigestDirectionDifferentialAcrossWindowShapes(t *testing.T) {
 		t.Fatal("distinct six-text windows should select different terms")
 	}
 
-	state := EmptyHarnessState()
-	for _, entry := range []HarnessEntry{
-		makeRankedHarnessEntry("aaa_alpha", "alpha anchor notes", "the alpha anchor checklist"),
-		makeRankedHarnessEntry("zzz_foxtrot", "foxtrot frontier notes", "the foxtrot frontier checklist"),
-	} {
-		state.Entries[RefinementKindMemory][entry.ID] = entry
+	dir := t.TempDir()
+	digestDirectionState(t, dir)
+	context := HarnessDigestContext{GlobalDir: dir, IncludeIPython: true}
+	oldRender := renderDigestWithFingerprint(&context, oldest)
+	newRender := renderDigestWithFingerprint(&context, newest)
+	if oldRender.Digest == newRender.Digest {
+		t.Fatal("different selected windows should change digest relevance ordering")
 	}
-	oldRender := FormatHarnessStateForPrompt(&state, HarnessStatePromptOptions{QueryTerms: oldest})
-	newRender := FormatHarnessStateForPrompt(&state, HarnessStatePromptOptions{QueryTerms: newest})
-	if oldRender == newRender {
-		t.Fatal("different selected windows should change relevance ordering")
+	if oldRender.StateFingerprint != newRender.StateFingerprint {
+		t.Fatal("query terms should not affect the state fingerprint")
 	}
 }
 
 func TestDigestRanksNewestTextsMemoryFirst(t *testing.T) {
-	state := EmptyHarnessState()
-	for _, entry := range []HarnessEntry{
-		makeRankedHarnessEntry("aaa_alpha", "alpha anchor notes", "the alpha anchor checklist lives here"),
-		makeRankedHarnessEntry("zzz_foxtrot", "foxtrot frontier notes", "the foxtrot frontier checklist lives here"),
-	} {
-		state.Entries[RefinementKindMemory][entry.ID] = entry
+	dir := t.TempDir()
+	digestDirectionState(t, dir)
+	inputs := HarnessDigestInputs{
+		Context: HarnessDigestContext{GlobalDir: dir, IncludeIPython: true},
+		Terms:   DigestQueryTerms(nil, recentMessageTextsNewestFirst(distinctDigestTexts)),
 	}
-	terms := DigestQueryTerms(nil, recentMessageTextsNewestFirst(distinctDigestTexts))
-	digest := FormatHarnessStateForPrompt(&state, HarnessStatePromptOptions{QueryTerms: terms})
+	digest := inputs.Render()
 	newest := strings.Index(digest, "foxtrot frontier notes")
 	oldest := strings.Index(digest, "alpha anchor notes")
 	if newest < 0 || oldest < 0 || newest >= oldest {
