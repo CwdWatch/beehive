@@ -1,6 +1,8 @@
 package core
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"os"
 	"sort"
@@ -67,7 +69,7 @@ func McpConnectionRoster(integrations []ResolvedIntegration, enabledGeneric map[
 		}
 		entries = append(entries, McpConnectionEntry{Server: integration.Server, Label: integration.Label, Connected: isAuthed(integration), UsesOAuth: integration.UsesOAuth, AuthKind: authKind, Transport: transport, UserDeclared: integration.UserDeclared, Generic: enabledGeneric[integration.Server]})
 	}
-	sort.Slice(entries, func(i, j int) bool { return strings.ToLower(entries[i].Label) < strings.ToLower(entries[j].Label) })
+	sort.SliceStable(entries, func(i, j int) bool { return strings.ToLower(entries[i].Label) < strings.ToLower(entries[j].Label) })
 	return entries
 }
 
@@ -162,4 +164,114 @@ func (m *MCPManager) isAuthed(integration ResolvedIntegration) bool {
 		return ok && strings.TrimSpace(value) != ""
 	}
 	return oauthGrantUsable(credentialPtr, integration.Config.URL) == nil
+}
+
+// SetBeginLogin wires or clears the interactive host-side login flow.
+func (m *MCPManager) SetBeginLogin(beginLogin func(string) error) {
+	m.beginLogin = beginLogin
+}
+
+// CanReleaseAcpServers reports whether ownerID may release the current ACP servers.
+func (m *MCPManager) CanReleaseAcpServers(ownerID string) bool {
+	m.acpMu.RLock()
+	defer m.acpMu.RUnlock()
+	return m.acpOwnerID == "" || m.acpOwnerID == ownerID
+}
+
+// ReplaceAcpServers replaces the ACP-supplied servers when ownerID owns the current set.
+func (m *MCPManager) ReplaceAcpServers(servers []AcpMcpServerConfig, ownerID string) (bool, error) {
+	if ownerID == "" {
+		return false, fmt.Errorf("ACP MCP owner id is required")
+	}
+	m.acpMu.Lock()
+	defer m.acpMu.Unlock()
+	if len(servers) == 0 && m.acpOwnerID != ownerID {
+		return false, nil
+	}
+	if len(servers) != 0 && m.acpOwnerID != "" && m.acpOwnerID != ownerID {
+		return false, fmt.Errorf("ACP MCP configuration is owned by another client")
+	}
+	next := make(map[string]AcpMcpServerConfig, len(servers))
+	for _, server := range servers {
+		if _, exists := next[server.Name]; exists {
+			return false, fmt.Errorf("Duplicate ACP MCP server: %s", server.Name)
+		}
+		next[server.Name] = cloneAcpMcpServerConfig(server)
+	}
+	unchanged := len(next) == len(m.acpServers)
+	if unchanged {
+		for name, config := range next {
+			current, exists := m.acpServers[name]
+			if !exists || !sameAcpMcpServerConfig(current, config) {
+				unchanged = false
+				break
+			}
+		}
+	}
+	if unchanged {
+		return false, nil
+	}
+	m.acpServers = next
+	m.acpOwnerID = ""
+	if len(servers) != 0 {
+		m.acpOwnerID = ownerID
+	}
+	return true, nil
+}
+
+func cloneAcpMcpServerConfig(config AcpMcpServerConfig) AcpMcpServerConfig {
+	config.Args = append([]string(nil), config.Args...)
+	if config.Env != nil {
+		env := make(map[string]string, len(config.Env))
+		for key, value := range config.Env {
+			env[key] = value
+		}
+		config.Env = env
+	}
+	if config.Headers != nil {
+		headers := make(map[string]string, len(config.Headers))
+		for key, value := range config.Headers {
+			headers[key] = value
+		}
+		config.Headers = headers
+	}
+	return config
+}
+
+func sameAcpMcpServerConfig(left, right AcpMcpServerConfig) bool {
+	leftJSON, _ := json.Marshal(left)
+	rightJSON, _ := json.Marshal(right)
+	return bytes.Equal(leftJSON, rightJSON)
+}
+
+// GetDisabledBuiltinSkillOverrides returns skill exclusions for disconnected built-ins.
+func (m *MCPManager) GetDisabledBuiltinSkillOverrides() []string {
+	return m.disabledBuiltinSkillOverrides()
+}
+
+// GetEnabledPersistentGenericServers returns connected generic kernel servers.
+func (m *MCPManager) GetEnabledPersistentGenericServers() []string {
+	return m.enabledPersistentGenericServers()
+}
+
+// ConnectionRoster returns the sorted roster used by the MCP connections view.
+func (m *MCPManager) ConnectionRoster() []McpConnectionEntry {
+	generic := make(map[string]bool)
+	for _, server := range m.enabledPersistentGenericServers() {
+		generic[server] = true
+	}
+	integrations := make([]ResolvedIntegration, 0, len(m.integrations))
+	for _, integration := range m.integrations {
+		integrations = append(integrations, integration)
+	}
+	return McpConnectionRoster(integrations, generic, m.isAuthed)
+}
+
+// ListStatus returns the server rows used by the MCP list command.
+func (m *MCPManager) ListStatus() []McpServerStatus {
+	rows := make([]McpServerStatus, 0, len(m.integrations))
+	for _, integration := range m.integrations {
+		rows = append(rows, McpServerStatus{Server: integration.Server, Label: integration.Label, Enabled: m.isAuthed(integration), UsesOAuth: integration.UsesOAuth})
+	}
+	return rows
 }

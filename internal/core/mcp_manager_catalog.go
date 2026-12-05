@@ -37,6 +37,7 @@ type MCPManager struct {
 	connectionStore   *McpConnectionStore
 	acpMu             sync.RWMutex
 	acpServers        map[string]AcpMcpServerConfig
+	acpOwnerID        string
 }
 
 // NewMCPManager creates the catalog-backed MCP manager and resolves its initial integrations.
@@ -75,7 +76,7 @@ func (m *MCPManager) GetAcpServers() []AcpMcpServerConfig {
 	defer m.acpMu.RUnlock()
 	rows := make([]AcpMcpServerConfig, 0, len(m.acpServers))
 	for _, row := range m.acpServers {
-		rows = append(rows, row)
+		rows = append(rows, cloneAcpMcpServerConfig(row))
 	}
 	sort.Slice(rows, func(i, j int) bool { return rows[i].Name < rows[j].Name })
 	return rows
@@ -85,8 +86,9 @@ func (m *MCPManager) SetAcpServers(rows map[string]AcpMcpServerConfig) {
 	defer m.acpMu.Unlock()
 	m.acpServers = make(map[string]AcpMcpServerConfig, len(rows))
 	for id, row := range rows {
-		m.acpServers[id] = row
+		m.acpServers[id] = cloneAcpMcpServerConfig(row)
 	}
+	m.acpOwnerID = ""
 }
 
 func (m *MCPManager) resolveServiceCatalog() {
@@ -317,7 +319,7 @@ func (m *MCPManager) GetAcpServerMap() map[string]AcpMcpServerConfig {
 	defer m.acpMu.RUnlock()
 	out := make(map[string]AcpMcpServerConfig, len(m.acpServers))
 	for id, row := range m.acpServers {
-		out[id] = row
+		out[id] = cloneAcpMcpServerConfig(row)
 	}
 	return out
 }
