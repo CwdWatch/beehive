@@ -881,3 +881,28 @@ func (w *Worker) HandleWaitForHeadlessCompletion(ctx context.Context) DaemonResp
 	data["outstandingBackgroundJobs"] = uint64(0)
 	return responseSuccess(nil, command, data)
 }
+
+// HandleMarkAnthropicWarningShown records that the one-time warning was displayed.
+func (w *Worker) HandleMarkAnthropicWarningShown() DaemonResponse {
+	const command = "mark_anthropic_warning_shown"
+	if w == nil || w.Core == nil {
+		return responseFailure(nil, command, "Session is not available", nil)
+	}
+	w.Mu.Lock()
+	defer w.Mu.Unlock()
+	if !w.Core.Created {
+		return responseFailure(nil, command, "Session is not available", nil)
+	}
+	store := w.Core.Store
+	if store == nil {
+		return responseFailure(nil, command, "Session is still initializing", nil)
+	}
+	if store.AnthropicWarningShown() {
+		return responseSuccess(nil, command, nil)
+	}
+	if err := store.MarkAnthropicWarningShown(); err != nil {
+		return responseFailure(nil, command, err.Error(), nil)
+	}
+	store.RecordAnthropicWarningShown()
+	return responseSuccess(nil, command, nil)
+}

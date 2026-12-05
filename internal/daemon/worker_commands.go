@@ -352,6 +352,8 @@ func (w *Worker) DispatchCommand(ctx context.Context, command string, payload js
 		return w.HandleAbortRetry()
 	case WorkerHandlerHandleWaitForHeadlessCompletion:
 		return w.HandleWaitForHeadlessCompletion(ctx)
+	case WorkerHandlerHandleMarkAnthropicWarningShown:
+		return w.HandleMarkAnthropicWarningShown()
 	case WorkerHandlerHandleAbortAndClearQueue:
 		return w.HandleAbortAndClearQueue()
 	default:

@@ -416,3 +416,19 @@ func TestWorkerWaitForHeadlessCompletionReturnsDisabledStatus(t *testing.T) {
 		t.Fatalf("status: %#v", data)
 	}
 }
+
+func TestWorkerMarkAnthropicWarningShownPersistsOnce(t *testing.T) {
+	store := &SessionFile{byID: map[string]int{}}
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "s1"}, nil)
+	worker.Core.Created = true
+	worker.Core.Store = store
+	for range 2 {
+		response := worker.DispatchCommand(context.Background(), "mark_anthropic_warning_shown", nil)
+		if !response.Success {
+			t.Fatalf("mark warning: %+v", response)
+		}
+	}
+	if !store.AnthropicWarningShown() || len(store.Entries) != 1 {
+		t.Fatalf("warning marker state: shown=%t entries=%d", store.AnthropicWarningShown(), len(store.Entries))
+	}
+}
