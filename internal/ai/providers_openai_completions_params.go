@@ -1,6 +1,9 @@
 package ai
 
-import "strings"
+import (
+	"github.com/csmoke66/beehive/internal/types"
+	"strings"
+)
 
 func BuildOpenAICompletionHeaders(provider, apiKey string, modelHeaders, optionHeaders map[string]string, cacheSessionID, conversationID *string, sendAffinity bool) []Header {
 	headers := []Header{{"Authorization", "Bearer " + apiKey}}
@@ -73,4 +76,139 @@ func EnsureUniqueHeaderNames(headers []Header) []Header {
 		out = append(out, h)
 	}
 	return out
+}
+
+type OpenAICompletionOptions struct {
+	Base             StreamOptions
+	ToolChoice       any
+	ReasoningEffort  *ModelThinkingLevel
+	ReasoningEnabled *bool
+}
+type OpenAICompletionCacheControl struct{ TTL string }
+
+func (c OpenAICompletionCacheControl) value() map[string]any {
+	v := map[string]any{"type": "ephemeral"}
+	if c.TTL != "" {
+		v["ttl"] = c.TTL
+	}
+	return v
+}
+
+// BuildOpenAICompletionParams assembles the chat-completions request payload.
+func BuildOpenAICompletionParams(model *Model, context *Context, options *OpenAICompletionOptions, compat OpenAICompatSettings, retention CacheRetention, cacheControl *OpenAICompletionCacheControl) map[string]any {
+	p := map[string]any{"model": model.ID, "messages": ConvertOpenAICompletionMessages(model, context, compat), "stream": true}
+	var opt OpenAICompletionOptions
+	if options != nil {
+		opt = *options
+	}
+	if (strings.Contains(model.BaseURL, "api.openai.com") && retention != CacheRetentionNone) || retention == CacheRetentionLong && compat.SupportsLongCacheRetention {
+		if opt.Base.SessionID != nil {
+			p["prompt_cache_key"] = *opt.Base.SessionID
+		}
+	}
+	if retention == CacheRetentionLong && compat.SupportsLongCacheRetention {
+		p["prompt_cache_retention"] = "24h"
+	}
+	if compat.SupportsUsageInStreaming {
+		p["stream_options"] = map[string]any{"include_usage": true}
+	}
+	if compat.SupportsStore {
+		p["store"] = false
+	}
+	if opt.Base.MaxTokens != nil {
+		field := compat.MaxTokensField
+		if field == "" {
+			field = "max_completion_tokens"
+		}
+		p[field] = *opt.Base.MaxTokens
+	}
+	if opt.Base.Temperature != nil {
+		p["temperature"] = *opt.Base.Temperature
+	}
+	if context != nil && len(context.Tools) > 0 {
+		p["tools"] = ConvertOpenAICompletionTools(context.Tools, compat)
+	} else if context != nil && hasCompletionsToolHistory(context.Messages) {
+		p["tools"] = []any{}
+	}
+	if cacheControl != nil {
+		ApplyOpenAICompletionCacheControl(p, *cacheControl)
+	}
+	if opt.ToolChoice != nil {
+		p["tool_choice"] = opt.ToolChoice
+	}
+	effort := ""
+	if opt.ReasoningEffort != nil {
+		effort = string(*opt.ReasoningEffort)
+	}
+	if model.Reasoning {
+		for k, v := range OpenAICompletionReasoningParams(compat.ThinkingFormat, effort, opt.ReasoningEnabled, compat.SupportsReasoningEffort) {
+			p[k] = v
+		}
+	}
+	if opt.Base.ServiceTier != nil && (model.Provider == "openai" || model.Provider == "openrouter") {
+		p["service_tier"] = *opt.Base.ServiceTier
+	}
+	return p
+}
+func hasCompletionsToolHistory(messages []types.Message) bool {
+	for _, m := range messages {
+		if m.Assistant != nil {
+			for _, b := range m.Assistant.Content {
+				if b.Type == "toolCall" {
+					return true
+				}
+			}
+		}
+		if m.ToolResult != nil {
+			return true
+		}
+	}
+	return false
+}
+func ApplyOpenAICompletionCacheControl(params map[string]any, cache OpenAICompletionCacheControl) {
+	cc := cache.value()
+	if tools, ok := params["tools"].([]map[string]any); ok && len(tools) > 0 {
+		tools[len(tools)-1]["cache_control"] = cc
+	} else if tools, ok := params["tools"].([]any); ok && len(tools) > 0 {
+		if m, ok := tools[len(tools)-1].(map[string]any); ok {
+			m["cache_control"] = cc
+		}
+	}
+	msgs, ok := params["messages"].([]map[string]any)
+	if !ok {
+		return
+	}
+	for _, m := range msgs {
+		r, _ := m["role"].(string)
+		if r == "system" || r == "developer" {
+			addCompletionCacheControl(m, cc)
+			break
+		}
+	}
+	for i := len(msgs) - 1; i >= 0; i-- {
+		r, _ := msgs[i]["role"].(string)
+		if r == "user" || r == "assistant" || r == "tool" {
+			if addCompletionCacheControl(msgs[i], cc) {
+				break
+			}
+		}
+	}
+}
+func addCompletionCacheControl(m map[string]any, cc map[string]any) bool {
+	switch c := m["content"].(type) {
+	case string:
+		if c == "" {
+			return false
+		}
+		m["content"] = []any{map[string]any{"type": "text", "text": c, "cache_control": cc}}
+		return true
+	case []any:
+		for i := len(c) - 1; i >= 0; i-- {
+			if b, ok := c[i].(map[string]any); ok && b["type"] == "text" {
+				b["cache_control"] = cc
+				return true
+			}
+		}
+	}
+	return false
 }

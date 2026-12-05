@@ -29,3 +29,12 @@ func TestConvertOpenAICompletionMessages(t *testing.T) {
 		t.Fatalf("unexpected messages: %#v", got)
 	}
 }
+
+func TestBuildOpenAICompletionParams(t *testing.T) {
+	model := &Model{ID: "m", Provider: "openai", BaseURL: "https://api.openai.com/v1", Reasoning: false}
+	ctx := &Context{}
+	p := BuildOpenAICompletionParams(model, ctx, nil, OpenAICompatSettings{SupportsStore: true, SupportsUsageInStreaming: true, SupportsLongCacheRetention: true, MaxTokensField: "max_tokens"}, CacheRetentionLong, nil)
+	if p["model"] != "m" || p["stream"] != true || p["store"] != false || p["prompt_cache_retention"] != "24h" {
+		t.Fatalf("unexpected params: %#v", p)
+	}
+}
