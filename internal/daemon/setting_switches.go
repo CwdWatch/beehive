@@ -234,15 +234,13 @@ func (w *Worker) HandleCycleModel(payload json.RawMessage) DaemonResponse {
 	if registry == nil {
 		return responseSuccess(nil, command, json.RawMessage("null"))
 	}
-	current, err := e.SessionModel()
-	if err != nil {
-		return responseSuccess(nil, command, json.RawMessage("null"))
-	}
+	current, currentErr := e.SessionModel()
 	w.Mu.Lock()
 	scoped := append([]json.RawMessage(nil), w.Core.ScopedModels...)
 	w.Mu.Unlock()
 	candidates := registry.GetAvailable()
 	selected := make([]types.Model, 0, len(candidates))
+	thinkingByModel := make(map[string]*string)
 	if len(scoped) > 0 {
 		for _, raw := range scoped {
 			var item struct {
@@ -250,6 +248,7 @@ func (w *Worker) HandleCycleModel(payload json.RawMessage) DaemonResponse {
 					Provider string `json:"provider"`
 					ID       string `json:"id"`
 				} `json:"model"`
+				ThinkingLevel *string `json:"thinkingLevel"`
 			}
 			if json.Unmarshal(raw, &item) != nil {
 				continue
@@ -257,6 +256,7 @@ func (w *Worker) HandleCycleModel(payload json.RawMessage) DaemonResponse {
 			for _, m := range candidates {
 				if m.Provider == item.Model.Provider && m.ID == item.Model.ID {
 					selected = append(selected, m)
+					thinkingByModel[m.Provider+"/"+m.ID] = item.ThinkingLevel
 					break
 				}
 			}
@@ -267,16 +267,18 @@ func (w *Worker) HandleCycleModel(payload json.RawMessage) DaemonResponse {
 	if len(selected) < 2 {
 		return responseSuccess(nil, command, json.RawMessage("null"))
 	}
-	index := 0
-	for i, m := range selected {
-		if m.Provider == current.Provider && m.ID == current.ID {
-			if req.Direction == "backward" {
-				index = (i + len(selected) - 1) % len(selected)
-			} else {
-				index = (i + 1) % len(selected)
+	currentIndex := 0
+	if currentErr == nil {
+		for i, model := range selected {
+			if model.Provider == current.Provider && model.ID == current.ID {
+				currentIndex = i
+				break
 			}
-			break
 		}
+	}
+	index := (currentIndex + 1) % len(selected)
+	if req.Direction == "backward" {
+		index = (currentIndex + len(selected) - 1) % len(selected)
 	}
 	next := selected[index]
 	provider, id := next.Provider, next.ID
@@ -284,6 +286,13 @@ func (w *Worker) HandleCycleModel(payload json.RawMessage) DaemonResponse {
 	result := w.workerModelSwitch(e).SetModel(body)
 	if !result.Success {
 		return responseFailure(nil, command, result.Error, result.ErrorInfo)
+	}
+	if thinking := thinkingByModel[next.Provider+"/"+next.ID]; thinking != nil {
+		thinkingPayload, _ := json.Marshal(map[string]string{"level": *thinking})
+		thinkingResult := w.workerModelSwitch(e).SetThinkingLevel(thinkingPayload)
+		if !thinkingResult.Success {
+			return responseFailure(nil, command, thinkingResult.Error, thinkingResult.ErrorInfo)
+		}
 	}
 	data, _ := json.Marshal(map[string]any{"model": next, "thinkingLevel": e.EffectiveThinkingLevel(), "serviceTier": func() string {
 		if e.ServiceTier() == nil {
