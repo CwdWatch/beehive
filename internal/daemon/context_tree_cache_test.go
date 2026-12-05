@@ -2,9 +2,72 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 )
+
+func TestContextTreeReadsFullHistoryWithoutChangingResidentWindow(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "session.jsonl")
+	data := `{"type":"session","id":"s","timestamp":"t","cwd":"/"}
+{"type":"message","id":"old","timestamp":"t","message":{"role":"assistant","content":[],"usage":{"input":20,"output":2,"totalTokens":22}}}
+{"type":"message","id":"tail","parentId":"old","timestamp":"t","message":{"role":"assistant","content":[],"usage":{"input":5,"output":1,"totalTokens":6}}}
+`
+	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	store, err := OpenSessionFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.Entries = store.Entries[1:]
+	store.byID = map[string]int{"tail": 0}
+	store.SetWindowView(SessionWindowView{LoadedEntries: 1})
+	store.AppendEntry("message", map[string]json.RawMessage{"message": json.RawMessage(`{"role":"assistant","content":[],"usage":{"input":7,"output":1,"totalTokens":8}}`)}, "t")
+	leaf := store.LeafID
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "s"}, nil)
+	worker.Core.Store, worker.Core.Created = store, true
+	response := worker.HandleGetContextTree()
+	if !response.Success {
+		t.Fatalf("context tree failed: %#v", response)
+	}
+	tree := response.Data.(map[string]any)
+	if usage := tree["ownUsage"].(Usage); usage.Input != 32 || usage.Output != 4 {
+		t.Fatalf("full history and resident tail usage: %#v", usage)
+	}
+	if _, ok := store.windowView(); !ok || len(store.Entries) != 2 || store.LeafID != leaf {
+		t.Fatalf("resident window changed: %#v", store)
+	}
+}
+
+func TestContextTreeRefreshLoadsLiveChildOutsideArtifacts(t *testing.T) {
+	dir := t.TempDir()
+	childDir := filepath.Join(dir, "live-child")
+	if err := os.Mkdir(childDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	data := `{"type":"session","id":"child","timestamp":"t","cwd":"/"}
+{"type":"message","id":"a","timestamp":"t","message":{"role":"assistant","content":[],"usage":{"input":42,"totalTokens":42}}}
+`
+	if err := os.WriteFile(filepath.Join(childDir, "session.jsonl"), []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	children := NewSupervisorChildSessions(nil, dir, "parent", "")
+	children.Register(ChildRecord{ChildID: "sub-live", SessionDir: childDir, Label: "live", State: RunningRunState()})
+	worker := NewWorker(WorkerConfig{AgentDir: dir}, nil)
+	worker.Engine = &AgentSessionEngine{children: children}
+	worker.Core.Store = &SessionFile{Header: SessionHeader{ID: "parent"}}
+	worker.pokeContextTreeRefresh()
+	worker.contextTree.refreshMu.Lock()
+	worker.contextTree.refreshMu.Unlock()
+	id := "parent"
+	rows := worker.contextTree.ServeChildren(&id, []map[string]any{{"id": "sub-live", "label": "live", "status": "working"}})
+	if len(rows) != 1 || rows[0]["totalUsage"].(Usage).Input != 42 {
+		t.Fatalf("live child usage missing: %#v", rows)
+	}
+}
 
 func TestContextTreeCacheServeAndInvalidate(t *testing.T) {
 	c := NewContextTreeCache()

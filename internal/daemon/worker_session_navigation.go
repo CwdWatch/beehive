@@ -423,14 +423,26 @@ func (w *Worker) HandleGetContextTree() DaemonResponse {
 	own, total := Usage{}, Usage{}
 	var byModel []usageModelBucket
 	w.Mu.Lock()
-	store := w.Core.Store
+	var store *SessionFile
+	var windowed bool
+	if resident := w.Core.Store; resident != nil {
+		snapshot := *resident
+		snapshot.Entries = append([]SessionStoreEntry(nil), resident.Entries...)
+		snapshot.byID = make(map[string]int, len(resident.byID))
+		for id, index := range resident.byID {
+			snapshot.byID[id] = index
+		}
+		_, windowed = resident.windowView()
+		store = &snapshot
+	}
+	w.Mu.Unlock()
 	if store != nil {
-		if _, windowed := store.windowView(); windowed {
+		if windowed {
 			full, err := OpenSessionFile(store.Path)
 			if err != nil {
-				w.Mu.Unlock()
 				return responseFailure(nil, command, err.Error(), nil)
 			}
+			full.mergeWindowTail(store.Entries)
 			full.LeafID = store.LeafID
 			store = full
 		}
@@ -449,7 +461,6 @@ func (w *Worker) HandleGetContextTree() DaemonResponse {
 		}
 		byModel = ComputeOwnUsageByModel(branch, all, own, boundary)
 	}
-	w.Mu.Unlock()
 	var snapshots []map[string]any
 	if engine != nil && engine.children != nil {
 		nowMS := uint64(time.Now().UnixMilli())
