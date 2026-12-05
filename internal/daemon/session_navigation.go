@@ -81,6 +81,16 @@ func (n *sessionNavigation) prepareImportJSONL(input string, cwdOverride *string
 		return nil, fmt.Errorf("create sessions directory: %w", err)
 	}
 	target := filepath.Join(n.SessionDir, filepath.Base(input))
+	lease, acquired, err := n.targetLease(target)
+	if err != nil {
+		return nil, fmt.Errorf("acquire session lease: %w", err)
+	}
+	keepLease := false
+	defer func() {
+		if acquired && !keepLease {
+			lease.Release()
+		}
+	}()
 	a, _ := filepath.Abs(input)
 	b, _ := filepath.Abs(target)
 	sameFile := false
@@ -115,7 +125,9 @@ func (n *sessionNavigation) prepareImportJSONL(input string, cwdOverride *string
 			return nil, fmt.Errorf("copy imported session: %w", copyErr)
 		}
 	}
-	return n.openReplacement(target, cwdOverride)
+	result, err := n.openReplacementWithLease(target, cwdOverride, lease)
+	keepLease = err == nil
+	return result, err
 }
 
 func (n *sessionNavigation) openReplacement(path string, cwdOverride *string) (*preparedReplacement, error) {
@@ -123,11 +135,16 @@ func (n *sessionNavigation) openReplacement(path string, cwdOverride *string) (*
 	if err != nil {
 		return nil, fmt.Errorf("acquire session lease: %w", err)
 	}
+	result, err := n.openReplacementWithLease(path, cwdOverride, lease)
+	if err != nil && acquired {
+		lease.Release()
+	}
+	return result, err
+}
+
+func (n *sessionNavigation) openReplacementWithLease(path string, cwdOverride *string, lease *SessionLease) (*preparedReplacement, error) {
 	f, err := OpenSessionFile(path)
 	if err != nil {
-		if acquired {
-			lease.Release()
-		}
 		return nil, err
 	}
 	var cwd *string
@@ -140,9 +157,6 @@ func (n *sessionNavigation) openReplacement(path string, cwdOverride *string) (*
 	if cwd != nil {
 		st, e := os.Stat(*cwd)
 		if e != nil || !st.IsDir() {
-			if acquired {
-				lease.Release()
-			}
 			return nil, fmt.Errorf("Stored session working directory does not exist: %s\nSession file: %s\nCurrent working directory: %s", *cwd, path, n.CurrentCWD)
 		}
 	}

@@ -47,6 +47,33 @@ func TestSessionNavigationImportCopiesFile(t *testing.T) {
 		t.Fatal("import was not copied")
 	}
 }
+func TestImportDoesNotOverwriteLeasedSession(t *testing.T) {
+	t.Setenv(SessionLeasesEnabledEnv, "1")
+	t.Setenv(SessionLeaseOwnerIDEnv, "import-test")
+	dir, agent := t.TempDir(), t.TempDir()
+	input := filepath.Join(t.TempDir(), "import.jsonl")
+	target := filepath.Join(dir, "import.jsonl")
+	if err := os.WriteFile(input, []byte("replacement"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(target, []byte("active"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	lease, err := AcquireRuntimeSessionLease(target, agent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lease.Release()
+	n := sessionNavigation{SessionDir: dir, AgentDir: agent}
+	if _, err := n.prepareImportJSONL(input, nil); err == nil {
+		t.Fatal("import into an active session succeeded")
+	}
+	got, err := os.ReadFile(target)
+	if err != nil || string(got) != "active" {
+		t.Fatalf("active session changed: %q, %v", got, err)
+	}
+}
+
 func mustSessionBytes(t *testing.T, f *SessionFile) []byte {
 	t.Helper()
 	b, err := os.ReadFile(f.Path)
