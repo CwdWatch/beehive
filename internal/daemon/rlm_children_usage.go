@@ -1,7 +1,12 @@
 package daemon
 
 import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"os"
 	"sync"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -65,6 +70,178 @@ func ReplayRetiredUsage(records []*ChildUsageRecord, sink ChildUsageSink) int {
 		}
 	}
 	return persisted
+}
+
+const (
+	followupUsageStartGrace  = 30 * time.Second
+	followupUsageStartPoll   = 2 * time.Second
+	usageWatchSettleGrace    = 250 * time.Millisecond
+	usageWatchWaitSlice      = 60 * time.Second
+	usageWatchPollInterval   = 2 * time.Second
+	usageWatchMaxUnreachable = 150
+)
+
+// armUsageWatch starts one observer for a settled child that has become busy again.
+// It primes the cursor at the current journal tail so pre-follow-up usage is not billed twice.
+func (s *SupervisorChildSessions) armUsageWatch(record *ChildRecord) {
+	if record == nil || record.Retirement.ClosedByParent() {
+		return
+	}
+	record.ensureRLMState()
+	if record.usage == nil {
+		record.usage = &ChildUsageRecord{ChildID: record.ChildID}
+	}
+	usage := record.usage
+	primeChildUsageCursor(record)
+	usage.mu.Lock()
+	if record.usageWatchLive {
+		record.usageRearm = true
+		usage.mu.Unlock()
+		return
+	}
+	record.usageWatchLive = true
+	usage.mu.Unlock()
+	go s.watchChildUsage(record)
+}
+
+func primeChildUsageCursor(record *ChildRecord) {
+	if record.usage == nil || record.SessionFile == nil || *record.SessionFile == "" {
+		return
+	}
+	usage := record.usage
+	usage.mu.Lock()
+	shouldPrime := len(usage.Rows) == 0
+	usage.mu.Unlock()
+	if !shouldPrime {
+		return
+	}
+	rows, err := readChildUsageRows(*record.SessionFile)
+	if err != nil {
+		return
+	}
+	usage.mu.Lock()
+	if len(usage.Rows) == 0 {
+		usage.Rows = rows
+		usage.AttributedRows = len(rows)
+	}
+	usage.mu.Unlock()
+}
+
+func readChildUsageRows(path string) ([]SessionEntry, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	var rows []SessionEntry
+	scanner := bufio.NewScanner(file)
+	scanner.Buffer(make([]byte, 4096), 16<<20)
+	for scanner.Scan() {
+		var row map[string]any
+		if json.Unmarshal(scanner.Bytes(), &row) != nil {
+			continue
+		}
+		kind, _ := row["type"].(string)
+		id, _ := row["id"].(string)
+		delete(row, "type")
+		delete(row, "id")
+		rows = append(rows, SessionEntry{Type: kind, ID: id, Fields: row})
+	}
+	if err := scanner.Err(); err != nil {
+		return nil, err
+	}
+	return rows, nil
+}
+
+func (s *SupervisorChildSessions) watchChildUsage(record *ChildRecord) {
+	for {
+		unreachable := 0
+		for {
+			if record.Retirement.ClosedByParent() {
+				s.finishUsageWatch(record, false)
+				return
+			}
+			busy, err := s.childBusy(context.Background(), record.ActiveSessionID)
+			if err == nil && !busy {
+				break
+			}
+			if err != nil {
+				unreachable++
+				if unreachable >= usageWatchMaxUnreachable {
+					s.emitChildUsage(record, true)
+					s.finishUsageWatch(record, false)
+					return
+				}
+			}
+			time.Sleep(followupUsageStartPoll)
+		}
+		deadline := time.Now().Add(followupUsageStartGrace)
+		started := false
+		for time.Now().Before(deadline) {
+			if record.Retirement.ClosedByParent() {
+				s.finishUsageWatch(record, false)
+				return
+			}
+			busy, err := s.childBusy(context.Background(), record.ActiveSessionID)
+			if err == nil && busy {
+				started = true
+				break
+			}
+			time.Sleep(followupUsageStartPoll)
+		}
+		if started {
+			unreachable = 0
+			for {
+				if record.Retirement.ClosedByParent() {
+					break
+				}
+				s.waitForChild(context.Background(), record.ActiveSessionID, usageWatchWaitSlice)
+				busy, err := s.childBusy(context.Background(), record.ActiveSessionID)
+				switch {
+				case err == nil && !busy:
+					time.Sleep(usageWatchSettleGrace)
+					if settled, checkErr := s.childBusy(context.Background(), record.ActiveSessionID); checkErr == nil && !settled {
+						s.emitChildUsage(record, true)
+						goto settledTurn
+					}
+				case err == nil && busy:
+					unreachable = 0
+					s.emitChildUsage(record, false)
+				case err != nil:
+					unreachable++
+					if unreachable >= usageWatchMaxUnreachable {
+						s.emitChildUsage(record, true)
+						goto settledTurn
+					}
+				}
+				time.Sleep(usageWatchPollInterval)
+			}
+		} else {
+			s.emitChildUsage(record, true)
+		}
+	settledTurn:
+		usage := record.usage
+		usage.mu.Lock()
+		rearm := record.usageRearm
+		record.usageRearm = false
+		if !rearm {
+			record.usageWatchLive = false
+		}
+		usage.mu.Unlock()
+		if !rearm {
+			return
+		}
+	}
+}
+
+func (s *SupervisorChildSessions) finishUsageWatch(record *ChildRecord, rearm bool) {
+	if record.usage == nil {
+		return
+	}
+	record.usage.mu.Lock()
+	record.usageWatchLive = false
+	record.usageRearm = rearm
+	record.usage.mu.Unlock()
 }
 
 // forgetChildUsage only drops the producer registration after its final report is persisted.

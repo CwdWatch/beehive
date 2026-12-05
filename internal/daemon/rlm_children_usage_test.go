@@ -1,6 +1,9 @@
 package daemon
 
-import "testing"
+import (
+	"os"
+	"testing"
+)
 
 type usageSinkFunc func(RLMChildUsageReport) bool
 
@@ -55,5 +58,23 @@ func TestForgetChildUsageRetainsRegistrationUntilReportPersists(t *testing.T) {
 	}
 	if !record.usageRegistrationForgotten || attempts != 2 {
 		t.Fatalf("unexpected completion: forgotten=%v attempts=%d", record.usageRegistrationForgotten, attempts)
+	}
+}
+
+func TestPrimeChildUsageCursorSkipsExistingJournalRows(t *testing.T) {
+	path := t.TempDir() + "/session.jsonl"
+	journal := `{"type":"message","id":"old","message":{"role":"assistant","usage":{"input":5}}}` + "\n"
+	if err := os.WriteFile(path, []byte(journal), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	record := &ChildRecord{ChildID: "child", SessionFile: &path, usage: &ChildUsageRecord{ChildID: "child"}}
+	primeChildUsageCursor(record)
+	if record.usage.AttributedRows != 1 || len(record.usage.Rows) != 1 {
+		t.Fatalf("cursor not primed at existing tail: %+v", record.usage)
+	}
+	record.usage.Rows = append(record.usage.Rows, SessionEntry{Type: "message", Fields: map[string]any{"message": map[string]any{"role": "assistant", "usage": map[string]any{"input": float64(2)}}}})
+	batches, next := ChildUsageBatches(record.usage.Rows, record.usage.AttributedRows)
+	if next != 2 || len(batches) != 1 || batches[0].Usage["input"] != float64(2) {
+		t.Fatalf("pre-existing usage was not skipped: batches=%+v next=%d", batches, next)
 	}
 }
