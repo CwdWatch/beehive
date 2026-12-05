@@ -8,17 +8,42 @@ import (
 )
 
 func TestBeehiveMetaWireNames(t *testing.T) {
-	got, err := json.Marshal(BeehiveSessionMeta{Quiescence: &BeehiveQuiescenceMeta{OutstandingSubagents: 1, RemainingAutonomousContinuations: 2, OutstandingBackgroundJobs: 3}})
+	falseValue := false
+	zero := uint64(0)
+	phase := BeehiveTerminalQuiescence
+	got, err := json.Marshal(BeehiveSessionMeta{
+		PromptTurnID:               &zero,
+		Phase:                      &phase,
+		TerminalQuiescenceExpected: &falseValue,
+		CWD:                        &BeehiveCwdMeta{Requested: "/requested", Actual: "/actual"},
+		Quiescence:                 &BeehiveQuiescenceMeta{OutstandingSubagents: 1, RemainingAutonomousContinuations: 2, OutstandingBackgroundJobs: 3},
+		Goal:                       &BeehiveGoalMeta{Status: "active"},
+		Refinement:                 &BeehiveRefinementMeta{Status: "completed"},
+		AgentMessage:               &BeehiveAgentMessageMeta{ToolCallID: "call-1"},
+		Compaction:                 &BeehiveCompactionMeta{},
+		Subagents:                  &[]BeehiveSubagentMeta{},
+		Autonomous:                 &BeehiveAutonomousMeta{Enabled: true},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	var value map[string]any
-	if err = json.Unmarshal(got, &value); err != nil {
+	want := `{"promptTurnId":0,"phase":"terminalQuiescence","terminalQuiescenceExpected":false,"cwd":{"requested":"/requested","actual":"/actual"},"quiescence":{"outstandingSubagents":1,"remainingAutonomousContinuations":2,"outstandingBackgroundJobs":3},"goal":{"status":"active"},"refinement":{"status":"completed"},"agentMessage":{"toolCallId":"call-1"},"compaction":{},"subagents":[],"autonomous":{"enabled":true,"continuationsUsed":0,"turnsUsed":0,"tokensUsed":0}}`
+	if string(got) != want {
+		t.Fatalf("wire mismatch\n got: %s\nwant: %s", got, want)
+	}
+}
+
+func TestBeehiveSessionMetaDefaultsAndUnknownFields(t *testing.T) {
+	var meta BeehiveSessionMeta
+	if err := json.Unmarshal([]byte(`{"futureField":true}`), &meta); err != nil {
 		t.Fatal(err)
 	}
-	q := value["quiescence"].(map[string]any)
-	if q["outstandingSubagents"] != float64(1) || q["outstandingBackgroundJobs"] != float64(3) {
-		t.Fatalf("%s", got)
+	got, err := json.Marshal(meta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != `{}` {
+		t.Fatalf("default metadata serialized as %s", got)
 	}
 }
 
