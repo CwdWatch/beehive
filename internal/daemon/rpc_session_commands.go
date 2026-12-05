@@ -30,7 +30,7 @@ func rpcSessionCommand(ctx context.Context, state *RPCState, command RPCCommand)
 		releaseHandle()
 		return fail("RPC session has no live engine")
 	}
-	defer releaseHandle()
+	defer func() { releaseHandle() }()
 	engine := handle.Engine
 	manager := engine.Session.Session
 	switch name {
@@ -219,7 +219,7 @@ func rpcForkSession(ctx context.Context, state *RPCState, command RPCCommand, en
 	unlock := state.Session.ReplacementLease()
 	defer unlock()
 	handle, releaseHandle := state.Session.HandleLease()
-	defer releaseHandle()
+	defer func() { releaseHandle() }()
 	manager := handle.Engine.Session.Session
 	if clone {
 		leaf := manager.GetLeafID()

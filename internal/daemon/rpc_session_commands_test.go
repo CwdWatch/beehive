@@ -1,12 +1,31 @@
 package daemon
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"testing"
 
+	"github.com/csmoke66/beehive/internal/agent"
 	"github.com/csmoke66/beehive/internal/core"
 	"github.com/csmoke66/beehive/internal/types"
 )
+
+func TestRPCSetSessionNameReleasesHandleOnce(t *testing.T) {
+	manager := core.NewSessionManager(t.TempDir())
+	instance := agent.NewAgent(agent.AgentOptions{})
+	engine := &core.SessionEngine{Session: &core.AgentSession{Agent: instance, Session: manager}}
+	writer := NewLineWriter(&bytes.Buffer{})
+	defer writer.Close()
+	session := NewRPCSession(&RPCEngineHandle{Engine: engine}, nil, writer)
+	defer session.FireShutdown()
+	response, handled := rpcSessionCommand(context.Background(), &RPCState{Session: session}, RPCCommand{
+		Command: "set_session_name", Payload: map[string]any{"name": "renamed"},
+	})
+	if !handled || response["success"] != true {
+		t.Fatalf("rename response = %#v, handled = %v", response, handled)
+	}
+}
 
 func TestRPCLiveSessionStatsInMemorySession(t *testing.T) {
 	manager := core.NewSessionManager(t.TempDir())
