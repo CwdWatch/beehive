@@ -57,3 +57,52 @@ func PlanReap(ds []DaemonInfo, force bool) []ReapAction {
 	}
 	return out
 }
+
+func PlanShutdownAll(ds []DaemonInfo, force bool) []ReapAction {
+	out := make([]ReapAction, 0, len(ds))
+	for _, d := range ds {
+		a := ReapAction{Daemon: d}
+		switch {
+		case d.Status == DaemonOrphanFile:
+			a.Kind = ReapRemoveFile
+		case d.Status == DaemonUnreachable && d.PID == nil:
+			if force || d.HasTrackedWorkers == nil || !*d.HasTrackedWorkers {
+				a.Kind = ReapRemoveFile
+			} else {
+				a.Kind, a.Reason = ReapSkip, "has unreachable workers; use --force to kill"
+			}
+		case d.Status == DaemonUnreachable:
+			if force {
+				a.Kind = ReapKill
+			} else {
+				a.Kind, a.Reason = ReapSkip, "unreachable; use --force to kill"
+			}
+		default:
+			a.Kind = ReapShutdown
+		}
+		out = append(out, a)
+	}
+	return out
+}
+
+type ShutdownConfirmationPlan int
+
+const (
+	ShutdownConfirmationNone ShutdownConfirmationPlan = iota
+	ShutdownConfirmationPrompt
+	ShutdownConfirmationJSONError
+	ShutdownConfirmationTTYError
+)
+
+func PlanShutdownConfirmation(daemonCount int, jsonOutput, force, stdinIsTTY bool) ShutdownConfirmationPlan {
+	if daemonCount == 0 || force {
+		return ShutdownConfirmationNone
+	}
+	if jsonOutput {
+		return ShutdownConfirmationJSONError
+	}
+	if stdinIsTTY {
+		return ShutdownConfirmationPrompt
+	}
+	return ShutdownConfirmationTTYError
+}
