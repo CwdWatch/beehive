@@ -35,7 +35,7 @@ func promptRequest(first QueuedItem, batched []QueuedItem, lane Lane) PromptRequ
 	if lane == LaneFollowUp {
 		behavior = "follow_up"
 	}
-	return PromptRequest{Message: first.Message, Source: "user", Images: images, CustomMessage: first.CustomMessage, Batch: rows, StreamingBehavior: &behavior}
+	return PromptRequest{Message: first.Message, Source: "user", Images: images, CustomMessage: first.CustomMessage, Batch: rows, StreamingBehavior: &behavior, SkipPromptTemplates: first.SkipPromptTemplates}
 }
 
 // TurnRunner executes admitted queue batches serially and settles every item's waiter.
@@ -65,6 +65,7 @@ func (r *TurnRunner) attachHeldLowNotice(batch []QueuedItem) []QueuedItem {
 		return batch
 	}
 	items := append([]QueuedItem(nil), batch...)
+	item.SkipPromptTemplates = batch[0].SkipPromptTemplates
 	items = append(items, *item)
 	if items[0].CustomMessage == nil {
 		last := items[len(items)-1]

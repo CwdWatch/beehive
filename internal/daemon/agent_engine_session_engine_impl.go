@@ -105,12 +105,14 @@ func (e *AgentSessionEngine) RunPrompt(ctx context.Context, request PromptReques
 
 // runPromptInner forwards one model turn to the bound core session.
 func (e *AgentSessionEngine) runPromptInner(ctx context.Context, request PromptRequest, emit func(EngineEvent) bool) error {
-	if strings.HasPrefix(request.Message, "/skill:") {
-		request.Message = e.ExpandSkillSubmission(ctx, request.Message)
-	}
-	for i := range request.Batch {
-		if strings.HasPrefix(request.Batch[i].Text, "/skill:") {
-			request.Batch[i].Text = e.ExpandSkillSubmission(ctx, request.Batch[i].Text)
+	if !request.SkipPromptTemplates {
+		if strings.HasPrefix(request.Message, "/skill:") {
+			request.Message = e.ExpandSkillSubmission(ctx, request.Message)
+		}
+		for i := range request.Batch {
+			if strings.HasPrefix(request.Batch[i].Text, "/skill:") {
+				request.Batch[i].Text = e.ExpandSkillSubmission(ctx, request.Batch[i].Text)
+			}
 		}
 	}
 	if e.operations != nil {
@@ -208,7 +210,7 @@ func (e *AgentSessionEngine) runPromptInner(ctx context.Context, request PromptR
 		}
 		batch = append(batch, core.PromptBatchRow{Text: row.Text, Images: rowImages})
 	}
-	expandTemplates := true
+	expandTemplates := !request.SkipPromptTemplates
 	options := core.PromptOptions{StreamingBehavior: behavior, ExpandPromptTemplates: &expandTemplates, QueueIfBusy: behavior != nil, Batch: batch}
 	var stopped atomic.Bool
 	var settledAssistant atomic.Bool

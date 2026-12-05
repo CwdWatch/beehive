@@ -218,6 +218,23 @@ func TestWorkerHandlePromptAdmitsAndRespectsSuspendedInput(t *testing.T) {
 	}
 }
 
+func TestWorkerPromptDisablesTemplateExpansionAfterQueueRecovery(t *testing.T) {
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "s1"}, nil)
+	worker.Core.Created = true
+	if response := worker.HandlePrompt(json.RawMessage(`{"message":"/literal","expandPromptTemplates":false}`), false); !response.Success {
+		t.Fatalf("queue response: %+v", response)
+	}
+	pending := worker.Snapshot().Steering
+	if len(pending) != 1 {
+		t.Fatalf("queued prompts: %+v", pending)
+	}
+	restored := queueItemFromRecord(queueLaneRecords(pending)[0])
+	request := promptRequest(restored, nil, LaneSteering)
+	if !request.SkipPromptTemplates {
+		t.Fatal("template expansion opt-out was lost between admission and execution")
+	}
+}
+
 func TestWorkerHandleQueueAdmitsVisibleItemsAndResumes(t *testing.T) {
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "s1"}, nil)
 	worker.Core.Created = true

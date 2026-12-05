@@ -9,13 +9,14 @@ import (
 
 // PromptRequest is the admitted user input and its queue-lane metadata.
 type PromptRequest struct {
-	Message           string            `json:"message"`
-	Source            string            `json:"source"`
-	Images            []json.RawMessage `json:"images,omitempty"`
-	AgentMessageID    *string           `json:"agentMessageId,omitempty"`
-	CustomMessage     json.RawMessage   `json:"customMessage,omitempty"`
-	Batch             []PromptBatchRow  `json:"batch,omitempty"`
-	StreamingBehavior *string           `json:"streamingBehavior,omitempty"`
+	Message             string            `json:"message"`
+	Source              string            `json:"source"`
+	Images              []json.RawMessage `json:"images,omitempty"`
+	AgentMessageID      *string           `json:"agentMessageId,omitempty"`
+	CustomMessage       json.RawMessage   `json:"customMessage,omitempty"`
+	Batch               []PromptBatchRow  `json:"batch,omitempty"`
+	StreamingBehavior   *string           `json:"streamingBehavior,omitempty"`
+	SkipPromptTemplates bool              `json:"skipPromptTemplates,omitempty"`
 }
 type PromptBatchRow struct {
 	Text   string            `json:"text"`

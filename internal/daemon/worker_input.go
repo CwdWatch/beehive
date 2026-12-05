@@ -401,6 +401,8 @@ func (w *Worker) HandlePrompt(payload json.RawMessage, wait bool) DaemonResponse
 	_ = json.Unmarshal(fields["message"], &message)
 	_ = json.Unmarshal(fields["streamingBehavior"], &streaming)
 	_ = json.Unmarshal(fields["admissionId"], &admissionID)
+	var expandPromptTemplates *bool
+	_ = json.Unmarshal(fields["expandPromptTemplates"], &expandPromptTemplates)
 	images := parsePromptImages(payload)
 	if message == "" && len(images) == 0 {
 		return failure("Prompt cannot be empty")
@@ -441,7 +443,7 @@ func (w *Worker) HandlePrompt(payload json.RawMessage, wait bool) DaemonResponse
 	if streaming != "steer" && busy {
 		lane = LaneFollowUp
 	}
-	item := QueuedItem{Message: message, Priority: PriorityHuman, CustomMessage: custom, Images: images, Policy: TurnDirect}
+	item := QueuedItem{Message: message, Priority: PriorityHuman, CustomMessage: custom, Images: images, Policy: TurnDirect, SkipPromptTemplates: expandPromptTemplates != nil && !*expandPromptTemplates}
 	if admissionID != "" {
 		if !w.promptAdmissions.commit(admissionID) {
 			w.Mu.Unlock()

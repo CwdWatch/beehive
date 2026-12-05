@@ -94,18 +94,19 @@ type PromptImage struct {
 }
 
 type QueuedItem struct {
-	Message       string
-	Priority      QueuePriority
-	Preview       *string
-	CustomMessage json.RawMessage
-	AgentMessage  *string
-	QueueKey      *string
-	AdmissionID   *string
-	QueueVisible  bool
-	Policy        TurnPolicy
-	ForcedBatch   bool
-	Images        []PromptImage
-	Done          chan TurnSettle
+	Message             string
+	Priority            QueuePriority
+	Preview             *string
+	CustomMessage       json.RawMessage
+	AgentMessage        *string
+	QueueKey            *string
+	AdmissionID         *string
+	QueueVisible        bool
+	Policy              TurnPolicy
+	ForcedBatch         bool
+	SkipPromptTemplates bool
+	Images              []PromptImage
+	Done                chan TurnSettle
 }
 
 // EnqueuePriority inserts ahead of only the lower-priority suffix, preserving FIFO ties.
@@ -266,7 +267,7 @@ func gatherDeliveryBatch(core *SessionCore, lane Lane) []QueuedItem {
 	}
 	for len(*items) > 0 {
 		next := (*items)[0]
-		if next.Policy != first.Policy || len(next.CustomMessage) > 0 || (forced && !next.ForcedBatch) || parsePromptSessionCommand(next.Message) != nil {
+		if next.Policy != first.Policy || next.SkipPromptTemplates != first.SkipPromptTemplates || len(next.CustomMessage) > 0 || (forced && !next.ForcedBatch) || parsePromptSessionCommand(next.Message) != nil {
 			break
 		}
 		batch = append(batch, next)
@@ -296,7 +297,7 @@ func queueLaneRecords(items []QueuedItem) []WorkerQueueItemRecord {
 			Message: item.Message, Priority: mustMarshalPriority(item.Priority),
 			Preview: cloneString(item.Preview), CustomMessage: cloneRaw(item.CustomMessage),
 			QueueKey: cloneString(item.QueueKey), QueueVisible: item.QueueVisible,
-			Policy: item.Policy.JournalValue(), ForcedBatch: item.ForcedBatch, Images: images,
+			Policy: item.Policy.JournalValue(), ForcedBatch: item.ForcedBatch, Images: images, SkipPromptTemplates: item.SkipPromptTemplates,
 		})
 	}
 	return records
@@ -352,7 +353,7 @@ func queueItemFromRecord(record WorkerQueueItemRecord) QueuedItem {
 			images = append(images, image)
 		}
 	}
-	return QueuedItem{Message: record.Message, Priority: priority, Preview: cloneString(record.Preview), CustomMessage: cloneRaw(record.CustomMessage), AgentMessage: agentMessage, QueueKey: cloneString(record.QueueKey), QueueVisible: record.QueueVisible, Policy: policy, ForcedBatch: record.ForcedBatch, Images: images}
+	return QueuedItem{Message: record.Message, Priority: priority, Preview: cloneString(record.Preview), CustomMessage: cloneRaw(record.CustomMessage), AgentMessage: agentMessage, QueueKey: cloneString(record.QueueKey), QueueVisible: record.QueueVisible, Policy: policy, ForcedBatch: record.ForcedBatch, Images: images, SkipPromptTemplates: record.SkipPromptTemplates}
 }
 
 // RestoreQueueSnapshot returns parked lanes and their suspension bit for one session.
