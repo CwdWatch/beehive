@@ -3,13 +3,16 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
+
+	"github.com/csmoke66/beehive/internal/core"
 )
 
 type testInboxWithdraw struct{ messages []string }
 
-func (i *testInboxWithdraw) WithdrawAgentMessages() []string { return i.messages }
-func (i *testInboxWithdraw) RefreshWakeRows(*SessionCore)    {}
+func (i *testInboxWithdraw) WithdrawAgentMessages() []string   { return i.messages }
+func (i *testInboxWithdraw) RefreshWakeRows(*SessionCore) bool { return false }
 func TestClearQueuedAgentMessagesRetainsClientAndReportsInboxLane(t *testing.T) {
 	key := "arrival"
 	core := NewSessionCore("s")
@@ -56,5 +59,49 @@ func TestAgentMessageCommandsDispatchAndClearOnlyAgentItems(t *testing.T) {
 	}
 	if len(worker.Core.Steering) != 1 || worker.Core.Steering[0].Message != "client" {
 		t.Fatalf("clear removed client prompt: %#v", worker.Core.Steering)
+	}
+}
+
+func TestAgentMessageInboxRefreshesExistingWakeRows(t *testing.T) {
+	engine := &AgentSessionEngine{}
+	inbox := core.OpenSessionInbox(t.TempDir())
+	engine.SetInbox(inbox)
+	sender := "peer"
+	engine.PushToLiveInbox(inbox, core.InboxNotice{Class: core.InboxClassAgentMessage, Sender: &sender, Text: "urgent", Meta: map[string]any{"priority": "high"}}, 1)
+	session := NewSessionCore("s")
+	arrivalKey, reminderKey := inboxArrivalQueueKey, inboxReminderQueueKey
+	session.FollowUp = []QueuedItem{{QueueKey: &arrivalKey, Preview: inboxStringPtr("old arrival"), Message: "old arrival", CustomMessage: inboxNoticeRow("old arrival", "arrival", 1)}}
+	session.Steering = []QueuedItem{{QueueKey: &reminderKey, Message: "old reminder", CustomMessage: inboxNoticeRow("old reminder", "reminder", 1)}}
+
+	workerAgentMessageInbox{engine: engine, inbox: inbox}.RefreshWakeRows(session)
+	if got, want := *session.FollowUp[0].Preview, "Inbox: 1 new message (agent-message)"; got != want {
+		t.Fatalf("arrival preview = %q, want %q", got, want)
+	}
+	if !strings.Contains(session.FollowUp[0].Message, "urgent") || !strings.Contains(session.Steering[0].Message, "urgent") {
+		t.Fatalf("wake rows were not refreshed: %#v", session)
+	}
+}
+
+func TestAgentMessagePauseWithdrawsDurableInboxMessages(t *testing.T) {
+	engine := &AgentSessionEngine{}
+	inbox := core.OpenSessionInbox(t.TempDir())
+	sender := "peer"
+	inbox.Push(core.InboxNotice{Class: core.InboxClassAgentMessage, Sender: &sender, Text: "urgent"}, 1)
+	engine.SetInbox(inbox)
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "s"}, engine)
+	worker.Core.Created = true
+	arrivalKey, reminderKey := inboxArrivalQueueKey, inboxReminderQueueKey
+	worker.Core.FollowUp = []QueuedItem{{QueueKey: &arrivalKey, Message: "arrival"}}
+	worker.Core.Steering = []QueuedItem{{QueueKey: &reminderKey, Message: "reminder"}}
+
+	response := worker.DispatchCommand(context.Background(), "agent_messages_pause", json.RawMessage(`{}`))
+	if !response.Success {
+		t.Fatalf("pause response = %#v", response)
+	}
+	if count, _, _ := inbox.Count(); count != 0 {
+		t.Fatalf("agent messages remain in inbox: %d", count)
+	}
+	if len(worker.Core.Steering) != 0 || len(worker.Core.FollowUp) != 0 {
+		t.Fatalf("stale wake rows remain: steering=%#v followUp=%#v", worker.Core.Steering, worker.Core.FollowUp)
 	}
 }
