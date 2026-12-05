@@ -39,7 +39,20 @@ type DaemonCommandWire struct {
 }
 type StreamingBehavior string
 type DaemonSessionLifecycle string
-type PromptInput struct{ Raw json.RawMessage }
+type PromptInput struct {
+	Content               json.RawMessage    `json:"content,omitempty"`
+	Images                json.RawMessage    `json:"images,omitempty"`
+	StreamingBehavior     *StreamingBehavior `json:"streamingBehavior,omitempty"`
+	QueueIfBusy           *bool              `json:"queueIfBusy,omitempty"`
+	ExpandPromptTemplates *bool              `json:"expandPromptTemplates,omitempty"`
+	Source                json.RawMessage    `json:"source,omitempty"`
+	AgentMessageID        *string            `json:"agentMessageId,omitempty"`
+	CustomMessage         json.RawMessage    `json:"customMessage,omitempty"`
+	QueueKey              *string            `json:"queueKey,omitempty"`
+	PrefixMessages        json.RawMessage    `json:"prefixMessages,omitempty"`
+	AdmissionID           *string            `json:"admissionId,omitempty"`
+	RLMNoticeNonce        *string            `json:"rlmNoticeNonce,omitempty"`
+}
 type DaemonCommand struct {
 	Type string          `json:"-"`
 	Raw  json.RawMessage `json:"-"`
