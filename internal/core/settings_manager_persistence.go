@@ -25,6 +25,12 @@ func (m *SettingsManager) ProjectPackagesForRemoval() []json.RawMessage {
 	if raw, ok := m.projectRaw.Values["packages"]; !ok || json.Unmarshal(raw, &packages) != nil || packages == nil {
 		return []json.RawMessage{}
 	}
+	for i, value := range packages {
+		var compact bytes.Buffer
+		if json.Compact(&compact, value) == nil {
+			packages[i] = append(json.RawMessage(nil), compact.Bytes()...)
+		}
+	}
 	return packages
 }
 

@@ -40,7 +40,7 @@ type TransportSetting string
 const (
 	TransportAuto            TransportSetting = "auto"
 	TransportSSE             TransportSetting = "sse"
-	TransportWebSocket       TransportSetting = "web-socket"
+	TransportWebSocket       TransportSetting = "websocket"
 	TransportWebSocketCached TransportSetting = "websocket-cached"
 )
 

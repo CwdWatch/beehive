@@ -136,11 +136,10 @@ func (m *PackageManager) emitPackageProgress(e ProgressEvent) {
 	}
 }
 func (m *PackageManager) PackagesForScope(scope UserOrProject) []json.RawMessage {
-	v := m.settings.global
 	if scope == Project {
-		v = m.settings.project
+		return m.settings.ProjectPackagesForRemoval()
 	}
-	return append([]json.RawMessage(nil), v.packages...)
+	return append([]json.RawMessage(nil), m.settings.global.packages...)
 }
 func packageEntrySource(raw json.RawMessage) (string, bool) {
 	var s string
