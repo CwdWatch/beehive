@@ -14,8 +14,12 @@ func TestBuildSummarizationRequestIncludesPriorSummaryAndAnchor(t *testing.T) {
 	if len(request) != 1 || request[0].User == nil {
 		t.Fatalf("request = %#v", request)
 	}
+	content, ok := request[0].User.Content.(string)
+	if !ok {
+		t.Fatalf("request content = %T, want string", request[0].User.Content)
+	}
 	for _, want := range []string{"older conversation", "<previous-summary>\nknown state", "<recent-state-anchor>", "newest retained action", "## Goal"} {
-		if !strings.Contains(request[0].User.Content, want) {
+		if !strings.Contains(content, want) {
 			t.Errorf("request missing %q", want)
 		}
 	}
@@ -23,8 +27,12 @@ func TestBuildSummarizationRequestIncludesPriorSummaryAndAnchor(t *testing.T) {
 
 func TestTurnPrefixAndSplitSummaryFormats(t *testing.T) {
 	request := BuildTurnPrefixRequest([]AgentMessage{{Role: "user", User: &agent.UserMessage{Content: "turn prefix"}}})
-	if len(request) != 1 || !strings.Contains(request[0].User.Content, "## Original Request") {
+	if len(request) != 1 || request[0].User == nil {
 		t.Fatalf("turn-prefix request = %#v", request)
+	}
+	content, ok := request[0].User.Content.(string)
+	if !ok || !strings.Contains(content, "## Original Request") {
+		t.Fatalf("turn-prefix content = %#v", request[0].User.Content)
 	}
 	if got := SplitSummary("history", "turn"); got != "history\n\n---\n\n**Turn Context (split turn):**\n\nturn" {
 		t.Fatalf("split = %q", got)

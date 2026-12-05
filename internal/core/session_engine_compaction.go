@@ -2,6 +2,8 @@ package core
 
 import (
 	"encoding/json"
+
+	"github.com/csmoke66/beehive/internal/agent"
 	"github.com/csmoke66/beehive/internal/types"
 )
 
@@ -44,7 +46,12 @@ type CutPointResult struct {
 func EstimateContextTokens(messages []AgentMessage) ContextTokensEstimate {
 	lastUsage := -1
 	for i := range messages {
-		if messages[i].Assistant != nil {
+		assistant := messages[i].Assistant
+		if assistant == nil || assistant.StopReason == agent.StopReasonError || assistant.StopReason == agent.StopReasonAborted {
+			continue
+		}
+		usage := types.Usage{Input: assistant.Usage.Input, Output: assistant.Usage.Output, CacheRead: assistant.Usage.CacheRead, CacheWrite: assistant.Usage.CacheWrite, TotalTokens: assistant.Usage.TotalTokens}
+		if CalculateContextTokens(usage) > 0 {
 			lastUsage = i
 		}
 	}

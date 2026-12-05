@@ -102,7 +102,7 @@ func SerializeSummaryConversation(messages []AgentMessage) string {
 		if err != nil {
 			continue
 		}
-		rows = append(rows, types.AgentMessage{Raw: raw})
+		rows = append(rows, types.AgentMessage{Role: wire.Role, Raw: raw})
 	}
 	return SerializeConversation(rows)
 }
