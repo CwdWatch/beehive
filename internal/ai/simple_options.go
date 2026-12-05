@@ -106,8 +106,11 @@ func isAnthropicClaudeModel(m *Model) bool { return isAnthropicClaudeForBudget(m
 
 func EffectiveRequestMaxTokens(model *Model, level ModelThinkingLevel) uint64 {
 	base := DefaultRequestMaxTokens(*model)
-	if base == nil || *base == 0 || level == ThinkingLevelOff {
+	if base == nil || *base == 0 {
 		return 0
+	}
+	if level == ThinkingLevelOff {
+		return *base
 	}
 	fold := false
 	switch model.Api {
