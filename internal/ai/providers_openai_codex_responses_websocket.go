@@ -142,6 +142,8 @@ type codexWebsocketWorker struct {
 	commands     chan websocketCommand
 	connectionID uint64
 	conn         *codexWebsocketConn
+	stop         chan struct{}
+	closeOnce    sync.Once
 }
 
 type codexWebsocketConn struct {
@@ -409,11 +411,17 @@ func (conn *codexWebsocketConn) readMessage() ([]byte, *WebSocketTransportError)
 }
 
 func websocketWorker(conn *codexWebsocketConn, id uint64) *codexWebsocketWorker {
-	worker := &codexWebsocketWorker{commands: make(chan websocketCommand, 1), connectionID: id, conn: conn}
+	worker := &codexWebsocketWorker{commands: make(chan websocketCommand, 1), connectionID: id, conn: conn, stop: make(chan struct{})}
 	go func() {
 		defer conn.Close()
-		for command := range worker.commands {
-			if command.ctx != nil && command.ctx.Err() != nil {
+		for {
+			var command websocketCommand
+			select {
+			case <-worker.stop:
+				return
+			case command = <-worker.commands:
+			}
+			if command.ctx.Err() != nil {
 				sendWebsocketTerminal(command.events, CodexStreamError{Aborted: true})
 				return
 			}
@@ -444,6 +452,16 @@ func websocketWorker(conn *codexWebsocketConn, id uint64) *codexWebsocketWorker 
 		}
 	}()
 	return worker
+}
+
+func (worker *codexWebsocketWorker) Close() {
+	if worker == nil {
+		return
+	}
+	worker.closeOnce.Do(func() {
+		close(worker.stop)
+		_ = worker.conn.Close()
+	})
 }
 
 func sendWebsocketTerminal(events chan WorkerEvent, terminal CodexStreamError) {
@@ -538,13 +556,15 @@ func (connection *AcquiredConnection) SendRequest(ctx context.Context, body json
 	select {
 	case connection.worker.commands <- command:
 		return events, nil
+	case <-connection.worker.stop:
+		return nil, CodexStreamError{Transport: ptr(WebsocketCloseError(WebsocketCloseCodeAbnormal, WebsocketConnectionEndedReason))}
 	case <-ctx.Done():
 		return nil, CodexStreamError{Aborted: true}
 	}
 }
 func (connection *AcquiredConnection) Close() {
 	if connection != nil && connection.worker != nil {
-		_ = connection.worker.conn.Close()
+		connection.worker.Close()
 	}
 }
 
@@ -587,7 +607,7 @@ func ReleaseWebsocket(connection *AcquiredConnection, keep bool, continuation *C
 		}
 		codexWebsocketCache.Unlock()
 		if current != nil && current.generation == generation && !current.busy {
-			_ = current.worker.conn.Close()
+			current.worker.Close()
 		}
 	})
 }
