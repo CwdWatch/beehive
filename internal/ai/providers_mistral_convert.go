@@ -7,47 +7,75 @@ import (
 	"strings"
 )
 
+type mistralJSONField struct {
+	name  string
+	value any
+}
+
+func mistralJSONObject(fields ...mistralJSONField) shared.OrderedObject {
+	object := shared.NewOrderedObject()
+	for _, field := range fields {
+		raw, err := json.Marshal(field.value)
+		if err != nil {
+			raw = []byte("null")
+		}
+		object.Set(field.name, raw)
+	}
+	return object
+}
+
 // buildMistralChatPayload assembles the Conversations request body.
-func buildMistralChatPayload(model *Model, context *Context, transformed []shared.Message, options MistralOptions) map[string]any {
+func buildMistralChatPayload(model *Model, context *Context, transformed []shared.Message, options MistralOptions) shared.OrderedObject {
 	supportsImages := false
 	for _, input := range model.Input {
 		if input == shared.ModelInputImage {
 			supportsImages = true
+			break
 		}
 	}
 	messages := mistralChatMessages(transformed, supportsImages)
 	if context.SystemPrompt != nil {
-		messages = append([]any{map[string]any{"role": "system", "content": SanitizeSurrogates(*context.SystemPrompt)}}, messages...)
+		messages = append([]any{mistralJSONObject(
+			mistralJSONField{"role", "system"},
+			mistralJSONField{"content", SanitizeSurrogates(*context.SystemPrompt)},
+		)}, messages...)
 	}
-	payload := map[string]any{"model": model.ID, "stream": true, "messages": messages}
+	fields := []mistralJSONField{
+		{"model", model.ID},
+		{"stream", true},
+		{"messages", messages},
+	}
 	if len(context.Tools) > 0 {
 		tools := make([]any, 0, len(context.Tools))
 		for _, tool := range context.Tools {
-			var params any
-			_ = json.Unmarshal(tool.Parameters, &params)
-			tools = append(tools, map[string]any{"type": "function", "function": map[string]any{"name": tool.Name, "description": tool.Description, "parameters": params, "strict": false}})
+			tools = append(tools, mistralJSONObject(
+				mistralJSONField{"type", "function"},
+				mistralJSONField{"function", mistralJSONObject(
+					mistralJSONField{"name", tool.Name},
+					mistralJSONField{"description", tool.Description},
+					mistralJSONField{"parameters", json.RawMessage(tool.Parameters)},
+					mistralJSONField{"strict", false},
+				)},
+			))
 		}
-		payload["tools"] = tools
+		fields = append(fields, mistralJSONField{"tools", tools})
 	}
 	if options.Base.Temperature != nil {
-		payload["temperature"] = *options.Base.Temperature
+		fields = append(fields, mistralJSONField{"temperature", *options.Base.Temperature})
 	}
 	if options.Base.MaxTokens != nil {
-		payload["max_tokens"] = *options.Base.MaxTokens
+		fields = append(fields, mistralJSONField{"max_tokens", *options.Base.MaxTokens})
 	}
 	if options.ToolChoice != nil {
-		b, _ := json.Marshal(options.ToolChoice)
-		var v any
-		_ = json.Unmarshal(b, &v)
-		payload["tool_choice"] = v
+		fields = append(fields, mistralJSONField{"tool_choice", options.ToolChoice})
 	}
 	if options.PromptMode != nil {
-		payload["prompt_mode"] = options.PromptMode.String()
+		fields = append(fields, mistralJSONField{"prompt_mode", options.PromptMode.String()})
 	}
 	if options.ReasoningEffort != nil {
-		payload["reasoning_effort"] = options.ReasoningEffort.String()
+		fields = append(fields, mistralJSONField{"reasoning_effort", options.ReasoningEffort.String()})
 	}
-	return payload
+	return mistralJSONObject(fields...)
 }
 
 func mistralChatMessages(messages []shared.Message, supportsImages bool) []any {
@@ -56,61 +84,103 @@ func mistralChatMessages(messages []shared.Message, supportsImages bool) []any {
 		if msg.User != nil {
 			u := msg.User.Content
 			if len(u.Blocks) == 0 {
-				result = append(result, map[string]any{"role": "user", "content": SanitizeSurrogates(u.Text)})
+				result = append(result, mistralJSONObject(
+					mistralJSONField{"role", "user"},
+					mistralJSONField{"content", SanitizeSurrogates(u.Text)},
+				))
 				continue
 			}
 			hadImage := false
 			content := []any{}
-			for _, b := range u.Blocks {
-				switch b.Type {
+			for _, block := range u.Blocks {
+				payload := UserBlockPayloadFor(block)
+				switch payload.Kind {
 				case "text":
-					content = append(content, map[string]any{"type": "text", "text": SanitizeSurrogates(b.Text)})
+					content = append(content, mistralJSONObject(
+						mistralJSONField{"type", "text"},
+						mistralJSONField{"text", SanitizeSurrogates(payload.Text)},
+					))
 				case "image":
 					hadImage = true
 					if supportsImages {
-						content = append(content, map[string]any{"type": "image_url", "image_url": fmt.Sprintf("data:%s;base64,%s", b.MimeType, b.Data)})
+						content = append(content, mistralJSONObject(
+							mistralJSONField{"type", "image_url"},
+							mistralJSONField{"image_url", fmt.Sprintf("data:%s;base64,%s", payload.MimeType, payload.Data)},
+						))
 					}
 				case "video":
-					content = append(content, map[string]any{"type": "text", "text": UnsupportedVideoPlaceholder})
+					content = append(content, mistralJSONObject(
+						mistralJSONField{"type", "text"},
+						mistralJSONField{"text", UnsupportedVideoPlaceholder},
+					))
 				case "opaque":
-					content = append(content, map[string]any{"type": "text", "text": SanitizeSurrogates(string(b.Raw))})
+					content = append(content, mistralJSONObject(
+						mistralJSONField{"type", "text"},
+						mistralJSONField{"text", SanitizeSurrogates(payload.Opaque)},
+					))
 				}
 			}
 			if len(content) > 0 {
-				result = append(result, map[string]any{"role": "user", "content": content})
+				result = append(result, mistralJSONObject(
+					mistralJSONField{"role", "user"},
+					mistralJSONField{"content", content},
+				))
 			} else if hadImage && !supportsImages {
-				result = append(result, map[string]any{"role": "user", "content": "(image omitted: model does not support images)"})
+				result = append(result, mistralJSONObject(
+					mistralJSONField{"role", "user"},
+					mistralJSONField{"content", "(image omitted: model does not support images)"},
+				))
 			}
 			continue
 		}
 		if msg.Assistant != nil {
 			parts, calls := []any{}, []any{}
-			for _, b := range msg.Assistant.Content {
-				switch b.Type {
+			for _, block := range msg.Assistant.Content {
+				switch block.Type {
 				case "text":
-					if b.Text != nil && strings.TrimSpace(b.Text.Text) != "" {
-						parts = append(parts, map[string]any{"type": "text", "text": SanitizeSurrogates(b.Text.Text)})
+					if block.Text != nil && strings.TrimSpace(block.Text.Text) != "" {
+						parts = append(parts, mistralJSONObject(
+							mistralJSONField{"type", "text"},
+							mistralJSONField{"text", SanitizeSurrogates(block.Text.Text)},
+						))
 					}
 				case "thinking":
-					if b.Thinking != nil && strings.TrimSpace(b.Thinking.Thinking) != "" {
-						parts = append(parts, map[string]any{"type": "thinking", "thinking": []any{map[string]any{"type": "text", "text": SanitizeSurrogates(b.Thinking.Thinking)}}})
+					if block.Thinking != nil && strings.TrimSpace(block.Thinking.Thinking) != "" {
+						parts = append(parts, mistralJSONObject(
+							mistralJSONField{"type", "thinking"},
+							mistralJSONField{"thinking", []any{mistralJSONObject(
+								mistralJSONField{"type", "text"},
+								mistralJSONField{"text", SanitizeSurrogates(block.Thinking.Thinking)},
+							)}},
+						))
 					}
 				case "toolCall":
-					if b.ToolCall != nil {
-						args, _ := json.Marshal(b.ToolCall.Arguments)
-						calls = append(calls, map[string]any{"id": b.ToolCall.ID, "type": "function", "function": map[string]any{"name": b.ToolCall.Name, "arguments": string(args)}, "index": 0})
+					if block.ToolCall != nil {
+						arguments, err := json.Marshal(block.ToolCall.Arguments)
+						if err != nil {
+							arguments = []byte("{}")
+						}
+						calls = append(calls, mistralJSONObject(
+							mistralJSONField{"id", block.ToolCall.ID},
+							mistralJSONField{"type", "function"},
+							mistralJSONField{"function", mistralJSONObject(
+								mistralJSONField{"name", block.ToolCall.Name},
+								mistralJSONField{"arguments", string(arguments)},
+							)},
+							mistralJSONField{"index", 0},
+						))
 					}
 				}
 			}
 			if len(parts)+len(calls) > 0 {
-				out := map[string]any{"role": "assistant"}
+				fields := []mistralJSONField{{"role", "assistant"}}
 				if len(parts) > 0 {
-					out["content"] = parts
+					fields = append(fields, mistralJSONField{"content", parts})
 				}
 				if len(calls) > 0 {
-					out["tool_calls"] = calls
+					fields = append(fields, mistralJSONField{"tool_calls", calls})
 				}
-				result = append(result, out)
+				result = append(result, mistralJSONObject(fields...))
 			}
 			continue
 		}
@@ -119,22 +189,33 @@ func mistralChatMessages(messages []shared.Message, supportsImages bool) []any {
 			texts := []string{}
 			hasImage := false
 			imageParts := []any{}
-			for _, b := range tr.Content {
-				switch b.Type {
+			for _, block := range tr.Content {
+				switch block.Type {
 				case "text":
-					texts = append(texts, SanitizeSurrogates(b.Text))
+					texts = append(texts, SanitizeSurrogates(block.Text))
 				case "video":
 					texts = append(texts, UnsupportedVideoPlaceholder)
 				case "image":
 					hasImage = true
 					if supportsImages {
-						imageParts = append(imageParts, map[string]any{"type": "image_url", "image_url": fmt.Sprintf("data:%s;base64,%s", b.MimeType, b.Data)})
+						imageParts = append(imageParts, mistralJSONObject(
+							mistralJSONField{"type", "image_url"},
+							mistralJSONField{"image_url", fmt.Sprintf("data:%s;base64,%s", block.MimeType, block.Data)},
+						))
 					}
 				}
 			}
-			content := []any{map[string]any{"type": "text", "text": buildMistralToolResultText(strings.Join(texts, "\n"), hasImage, supportsImages, tr.IsError)}}
+			content := []any{mistralJSONObject(
+				mistralJSONField{"type", "text"},
+				mistralJSONField{"text", buildMistralToolResultText(strings.Join(texts, "\n"), hasImage, supportsImages, tr.IsError)},
+			)}
 			content = append(content, imageParts...)
-			result = append(result, map[string]any{"role": "tool", "tool_call_id": tr.ToolCallID, "name": tr.ToolName, "content": content})
+			result = append(result, mistralJSONObject(
+				mistralJSONField{"role", "tool"},
+				mistralJSONField{"tool_call_id", tr.ToolCallID},
+				mistralJSONField{"name", tr.ToolName},
+				mistralJSONField{"content", content},
+			))
 		}
 	}
 	return result
