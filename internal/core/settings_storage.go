@@ -154,7 +154,9 @@ func (s *InMemorySettingsStorage) Read(scope SettingsScope) (*string, error) {
 func (s *InMemorySettingsStorage) WithLock(scope SettingsScope, fn func(*string) *string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	*s.slot(scope) = fn(*s.slot(scope))
+	if next := fn(*s.slot(scope)); next != nil {
+		*s.slot(scope) = next
+	}
 	return nil
 }
 
