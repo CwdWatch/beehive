@@ -136,26 +136,67 @@ func (e *AgentSessionEngine) ResolveModel() (types.Model, error) {
 	if registry == nil {
 		return types.Model{}, errors.New("model registry is not configured")
 	}
-	available := registry.GetAll()
+	all := registry.GetAll()
 	selection := e.modelSelection.Current()
+	if selection.Model == nil && selection.Provider == nil {
+		if scope := e.StartupScope(); scope != nil && len(scope.ScopedModels) > 0 && !scope.IsContinuing {
+			settings := core.NewSettingsManager(core.NewFileSettingsStorage(e.config.CWD, e.config.AgentDir))
+			provider, modelID := settings.GetDefaultProvider(), settings.GetDefaultModel()
+			if provider != nil && modelID != nil {
+				for _, scoped := range scope.ScopedModels {
+					if scoped.Model.Provider == *provider && scoped.Model.ID == *modelID {
+						return scoped.Model, nil
+					}
+				}
+			}
+			return scope.ScopedModels[0].Model, nil
+		}
+	}
 	var selected *types.Model
 	if selection.Provider != nil && selection.Model != nil {
-		selected = core.FindExactModelReferenceMatch(*selection.Provider+"/"+*selection.Model, available)
+		selected = core.FindExactModelReferenceMatch(*selection.Provider+"/"+*selection.Model, all)
 	} else if selection.Model != nil {
-		selected = core.FindExactModelReferenceMatch(*selection.Model, available)
+		selected = core.FindExactModelReferenceMatch(*selection.Model, all)
 	} else if selection.Provider != nil {
 		if id := core.DefaultModelPerProvider(*selection.Provider); id != nil {
-			selected = core.FindExactModelReferenceMatch(*selection.Provider+"/"+*id, available)
+			selected = core.FindExactModelReferenceMatch(*selection.Provider+"/"+*id, all)
 		}
 		if selected == nil {
 			fallbackID := ""
 			if id := core.DefaultModelPerProvider(*selection.Provider); id != nil {
 				fallbackID = *id
 			}
-			selected = core.BuildFallbackModel(*selection.Provider, fallbackID, available)
+			selected = core.BuildFallbackModel(*selection.Provider, fallbackID, all)
 		}
 	} else {
-		selected = core.FindPreferredDefaultModel(available)
+		available := make([]types.Model, 0, len(all))
+		for i := range all {
+			if registry.HasConfiguredAuth(&all[i]) {
+				available = append(available, all[i])
+			}
+		}
+		settings := core.NewSettingsManager(core.NewFileSettingsStorage(e.config.CWD, e.config.AgentDir))
+		provider, modelID := settings.GetDefaultProvider(), settings.GetDefaultModel()
+		if provider != nil && modelID != nil {
+			for i := range available {
+				if available[i].Provider == *provider && available[i].ID == *modelID {
+					selected = &available[i]
+					break
+				}
+			}
+			if selected == nil {
+				selected = core.BuildFallbackModel(*provider, *modelID, available)
+			}
+		}
+		if selected == nil {
+			selected = core.FindPreferredDefaultModel(available)
+		}
+		if selected == nil && len(available) > 0 {
+			selected = &available[0]
+		}
+		if selected == nil && len(all) > 0 {
+			selected = &all[0]
+		}
 	}
 	if selected == nil {
 		return types.Model{}, errors.New("no configured model is available")
