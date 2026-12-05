@@ -33,12 +33,79 @@ func TestWorkerPeerGrantIsBoundAndSingleUse(t *testing.T) {
 	if err := worker.RegisterPeerGrant(grant, "g1"); err != nil {
 		t.Fatal(err)
 	}
-	payload := json.RawMessage(`{"grantId":"grant-1","token":"token-1","workerInstanceId":"w1","purpose":"session_client"}`)
+	payload := json.RawMessage(`{"type":"peer_auth","grantId":"grant-1","token":"token-1","workerInstanceId":"w1","purpose":"session_client"}`)
 	got, err := worker.AuthenticatePeerPayload(payload)
 	if err != nil || got.GrantID != grant.GrantID {
 		t.Fatalf("auth %v %v", got, err)
 	}
 	if _, err := worker.AuthenticatePeerPayload(payload); err == nil {
 		t.Fatal("peer grant was reusable")
+	}
+}
+
+func TestPeerGrantStoreBurnsFailedPresentationAndChecksExpiry(t *testing.T) {
+	now := uint64(1_000_000)
+	grantContext := GrantContext{WorkerInstanceID: "w1", ActiveSessionID: "s1", SessionCreated: true}
+	grant := PeerGrant{
+		GrantID: "g1", Token: "secret", WorkerInstanceID: "w1", ActiveSessionID: "s1",
+		Purpose: PeerPurposeSessionClient, ExpiresAt: time.UnixMilli(int64(now + 10_000)).UTC().Format(time.RFC3339Nano),
+		IssuerGeneration: "generation-1",
+	}
+	store := NewPeerGrantStore()
+	if err := store.Register(grant, grantContext, "generation-1", now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Authenticate(grant.GrantID, "wrong", "w1", grant.Purpose, grantContext, now); err == nil || err.Error() != PeerAuthFailed {
+		t.Fatalf("wrong-token authentication error = %v, want peer authentication failure", err)
+	}
+	if _, err := store.Authenticate(grant.GrantID, "secret", "w1", grant.Purpose, grantContext, now); err == nil || err.Error() != PeerAuthFailed {
+		t.Fatalf("retry after wrong-token authentication error = %v, want burned grant", err)
+	}
+
+	grant.GrantID = "g2"
+	if err := store.Register(grant, grantContext, "generation-1", now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Authenticate(grant.GrantID, "secret", "w1", grant.Purpose, grantContext, now+10_000); err == nil || err.Error() != PeerAuthFailed {
+		t.Fatalf("expired authentication error = %v, want peer authentication failure", err)
+	}
+}
+
+func TestPeerCommandParsersAndGates(t *testing.T) {
+	if _, err := parsePeerAuth(json.RawMessage(`{"type":"worker_auth"}`)); err == nil || err.Error() != PeerAuthFailed {
+		t.Fatalf("parsePeerAuth() error = %v, want peer authentication failure", err)
+	}
+	if _, err := parsePeerGrantRegistration(json.RawMessage(`{"type":"create","grant":{}}`)); err == nil || err.Error() != PeerGrantInvalid {
+		t.Fatalf("parsePeerGrantRegistration() error = %v, want invalid grant", err)
+	}
+
+	grant := PeerGrant{ActiveSessionID: "s1"}
+	attach := json.RawMessage(`{"activeSessionId":"s1"}`)
+	if !peerCommandAllowed("attach", attach, grant) || peerCommandAllowed("shutdown", attach, grant) {
+		t.Fatal("session-client command gate did not enforce the session-plane boundary")
+	}
+	delivery := json.RawMessage(`{"targetActiveSessionId":"s1"}`)
+	if !workerPeerCommandAllowed("worker_deliver_message", delivery, grant) || workerPeerCommandAllowed("get_state", delivery, grant) {
+		t.Fatal("peer-worker command gate did not restrict delivery")
+	}
+}
+
+func TestWorkerConnectionEventStreamFollowsRoleAndAttach(t *testing.T) {
+	connection := &workerConnection{role: workerSessionClient}
+	if connection.streamsEvents() {
+		t.Fatal("unattached session client streamed events")
+	}
+	connection.setAttached(true)
+	if !connection.streamsEvents() {
+		t.Fatal("attached session client did not stream events")
+	}
+	connection.setAttached(false)
+	connection.setRole(workerPeer)
+	if connection.streamsEvents() {
+		t.Fatal("peer worker streamed session events")
+	}
+	connection.setRole(workerSupervisor)
+	if !connection.streamsEvents() {
+		t.Fatal("supervisor did not stream events")
 	}
 }

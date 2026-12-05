@@ -7,6 +7,8 @@ import (
 	"errors"
 	"sync"
 	"time"
+
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 const (
@@ -43,6 +45,54 @@ type PeerGrantStore struct {
 
 func NewPeerGrantStore() *PeerGrantStore { return &PeerGrantStore{grants: map[string]PeerGrant{}} }
 func validPeerPurpose(p string) bool     { return p == PeerPurposeSessionClient || p == PeerPurposeWorker }
+
+type peerAuthPresentation struct {
+	GrantID          string `json:"grantId"`
+	Token            string `json:"token"`
+	WorkerInstanceID string `json:"workerInstanceId"`
+	Purpose          string `json:"purpose"`
+}
+
+func parsePeerAuth(payload json.RawMessage) (peerAuthPresentation, error) {
+	var command struct {
+		Type             string `json:"type"`
+		GrantID          string `json:"grantId"`
+		Token            string `json:"token"`
+		WorkerInstanceID string `json:"workerInstanceId"`
+		Purpose          string `json:"purpose"`
+	}
+	if err := json.Unmarshal(payload, &command); err != nil || command.Type != "" && command.Type != "peer_auth" {
+		return peerAuthPresentation{}, errors.New(PeerAuthFailed)
+	}
+	return peerAuthPresentation{
+		GrantID: command.GrantID, Token: command.Token,
+		WorkerInstanceID: command.WorkerInstanceID, Purpose: command.Purpose,
+	}, nil
+}
+
+func parsePeerGrantRegistration(payload json.RawMessage) (PeerGrant, error) {
+	var command struct {
+		Type  string    `json:"type"`
+		Grant PeerGrant `json:"grant"`
+	}
+	if err := json.Unmarshal(payload, &command); err != nil || command.Type != "" && command.Type != "worker_register_peer_transport" {
+		return PeerGrant{}, errors.New(PeerGrantInvalid)
+	}
+	return command.Grant, nil
+}
+
+func peerCommandAllowed(command string, payload json.RawMessage, grant PeerGrant) bool {
+	return types.IsSessionPlaneDaemonCommand(command) && payloadTargetsSession(payload, grant.ActiveSessionID)
+}
+
+func peerAuthSuccessData(grant PeerGrant) map[string]any {
+	return map[string]any{
+		"workerInstanceId": grant.WorkerInstanceID,
+		"activeSessionId":  grant.ActiveSessionID,
+		"purpose":          grant.Purpose,
+	}
+}
+
 func grantExpiry(v string) (int64, bool) {
 	t, err := time.Parse(time.RFC3339Nano, v)
 	if err != nil {
@@ -109,14 +159,9 @@ func (w *Worker) AuthenticatePeerPayload(payload json.RawMessage) (PeerGrant, er
 	if w == nil || w.peerGrants == nil {
 		return PeerGrant{}, errors.New(PeerAuthFailed)
 	}
-	var presentation struct {
-		GrantID          string `json:"grantId"`
-		Token            string `json:"token"`
-		WorkerInstanceID string `json:"workerInstanceId"`
-		Purpose          string `json:"purpose"`
-	}
-	if json.Unmarshal(payload, &presentation) != nil {
-		return PeerGrant{}, errors.New(PeerAuthFailed)
+	presentation, err := parsePeerAuth(payload)
+	if err != nil {
+		return PeerGrant{}, err
 	}
 	return w.peerGrants.Authenticate(presentation.GrantID, presentation.Token, presentation.WorkerInstanceID, presentation.Purpose, w.grantContext(), uint64(time.Now().UnixMilli()))
 }
