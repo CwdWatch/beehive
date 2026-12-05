@@ -16,31 +16,11 @@ func (w *Worker) HandleGetConnectionState() DaemonResponse {
 	if err := w.requireCreated(command); err != nil {
 		return responseFailure(nil, command, err.Error(), nil)
 	}
-	core := w.Snapshot()
-
-	thinkingLevel := "off"
-	availableThinkingLevels := []string{"off"}
-	var model json.RawMessage
-	var contextWindow *uint64
-	if engine, ok := w.Engine.(interface {
-		SessionModel() (types.Model, error)
-		EffectiveThinkingLevel() string
-		ModelContextWindow() *uint64
-	}); ok {
-		if effective := engine.EffectiveThinkingLevel(); effective != "" {
-			thinkingLevel = effective
-		}
-		contextWindow = engine.ModelContextWindow()
-		if resolved, err := engine.SessionModel(); err == nil {
-			model = rawJSON(resolved)
-			if resolved.Reasoning {
-				availableThinkingLevels = make([]string, 0)
-				for _, level := range types.GetSupportedThinkingLevels(&resolved) {
-					availableThinkingLevels = append(availableThinkingLevels, level.WireName())
-				}
-			}
-		}
-	}
+	core, captured := w.connectionStateCapture()
+	thinkingLevel := captured.thinkingLevel
+	availableThinkingLevels := captured.availableThinkingLevels
+	model := captured.model
+	contextWindow := captured.modelContextWindow
 
 	serviceTier := "auto"
 	if core.ActiveServiceTier != nil {
@@ -55,13 +35,13 @@ func (w *Worker) HandleGetConnectionState() DaemonResponse {
 		AvailableThinkingLevels: availableThinkingLevels,
 		IsStreaming:             core.Busy,
 		IsCompacting:            core.Compacting,
-		IsBashRunning:           w.userBash != nil && w.userBash.IsRunning(),
+		IsBashRunning:           captured.isBashRunning,
 		RetryAttempt:            0,
 		SteeringMode:            core.SteeringMode,
 		FollowUpMode:            core.FollowUpMode,
 		AutoCompactionEnabled:   core.AutoCompactionEnabled,
 		SessionActions:          sessionSnapshot(&core),
-		Goal:                    json.RawMessage("null"),
+		Goal:                    captured.goal,
 		ScopedModels:            append([]json.RawMessage{}, core.ScopedModels...),
 		ActiveToolNames:         []string{},
 	}
@@ -92,6 +72,109 @@ func (w *Worker) HandleGetConnectionState() DaemonResponse {
 		AvailableThinkingLevels: state.AvailableThinkingLevels, IsBashRunning: state.IsBashRunning,
 		Goal: state.Goal, ContextUsage: state.ContextUsage,
 	}))
+}
+
+type capturedConnectionState struct {
+	model                   json.RawMessage
+	thinkingLevel           string
+	availableThinkingLevels []string
+	isBashRunning           bool
+	goal                    json.RawMessage
+	modelContextWindow      *uint64
+}
+
+func (w *Worker) connectionStateCapture() (SessionCore, capturedConnectionState) {
+	for {
+		identity := workerModelIdentity(w.Engine)
+		details := readConnectionModelDetails(w.Engine)
+		w.Mu.Lock()
+		if w.Core == nil {
+			w.Mu.Unlock()
+			return SessionCore{}, details.capture(w.Engine, w.userBash)
+		}
+		core := *w.Core
+		if identity != workerModelIdentity(w.Engine) {
+			w.Mu.Unlock()
+			continue
+		}
+		inputs := details.capture(w.Engine, w.userBash)
+		if identity != workerModelIdentity(w.Engine) {
+			w.Mu.Unlock()
+			continue
+		}
+		w.Mu.Unlock()
+		return core, inputs
+	}
+}
+
+type connectionModelDetails struct {
+	identity                [2]string
+	model                   json.RawMessage
+	availableThinkingLevels []string
+	modelContextWindow      *uint64
+}
+
+func workerModelIdentity(engine SessionEngine) [2]string {
+	if selectable, ok := engine.(interface{ CurrentSelection() EngineModelSelection }); ok {
+		selection := selectable.CurrentSelection()
+		var identity [2]string
+		if selection.Provider != nil {
+			identity[0] = *selection.Provider
+		}
+		if selection.Model != nil {
+			identity[1] = *selection.Model
+		}
+		return identity
+	}
+	return [2]string{}
+}
+
+func readConnectionModelDetails(engine SessionEngine) connectionModelDetails {
+	details := connectionModelDetails{}
+	if selectable, ok := engine.(interface{ CurrentSelection() EngineModelSelection }); ok {
+		selection := selectable.CurrentSelection()
+		if selection.Provider != nil {
+			details.identity[0] = *selection.Provider
+		}
+		if selection.Model != nil {
+			details.identity[1] = *selection.Model
+		}
+	}
+	if resolvedEngine, ok := engine.(interface {
+		SessionModel() (types.Model, error)
+		ModelContextWindow() *uint64
+	}); ok {
+		details.modelContextWindow = resolvedEngine.ModelContextWindow()
+		if model, err := resolvedEngine.SessionModel(); err == nil {
+			details.model = rawJSON(model)
+			if model.Reasoning {
+				details.availableThinkingLevels = make([]string, 0)
+				for _, level := range types.GetSupportedThinkingLevels(&model) {
+					details.availableThinkingLevels = append(details.availableThinkingLevels, level.WireName())
+				}
+			}
+		}
+	}
+	if details.availableThinkingLevels == nil {
+		details.availableThinkingLevels = []string{"off"}
+	}
+	return details
+}
+
+func (d connectionModelDetails) capture(engine SessionEngine, userBash *UserBash) capturedConnectionState {
+	inputs := capturedConnectionState{model: d.model, thinkingLevel: "off", availableThinkingLevels: d.availableThinkingLevels, modelContextWindow: d.modelContextWindow, goal: json.RawMessage("null")}
+	if thinker, ok := engine.(interface{ EffectiveThinkingLevel() string }); ok {
+		if level := thinker.EffectiveThinkingLevel(); level != "" {
+			inputs.thinkingLevel = level
+		}
+	}
+	if bash := userBash; bash != nil {
+		inputs.isBashRunning = bash.IsRunning()
+	}
+	if goal, ok := engine.(interface{ GoalStateValue() any }); ok {
+		inputs.goal = rawJSON(goal.GoalStateValue())
+	}
+	return inputs
 }
 
 // emitActionUpdate broadcasts a queue projection only when it changes.
