@@ -370,6 +370,8 @@ func (s *Supervisor) dispatchClientCommand(ctx context.Context, parsed ParsedDae
 		return fail("Supervisor is shutting down")
 	}
 	switch kind {
+	case "send_message":
+		return s.HandleSendMessage(ctx, commandID, clientID, parsed.Command)
 	case "agent_messages_status":
 		lines, _ := s.HandleAgentMessagesStatusBroadcast(ctx, parsed.Command, clientID, commandID)
 		var response DaemonResponse
