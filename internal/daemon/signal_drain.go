@@ -18,7 +18,7 @@ func (s *Supervisor) InstallSignalDrain(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ch:
-			if !s.beginSignalDrain(ctx) {
+			if !s.beginSignalDrain() {
 				s.logLine("received shutdown signal while already shutting down; forcing exit")
 				os.Exit(0)
 			}
