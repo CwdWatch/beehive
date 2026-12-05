@@ -149,22 +149,7 @@ func WriteJobsState(path string, state CronJobsState) error {
 	return SyncDirectory(filepath.Dir(path))
 }
 func MergeFreshJobs(current, next []AgentCronJob) []AgentCronJob {
-	out := append([]AgentCronJob(nil), current...)
-	indices := make(map[string]int, len(out))
-	for i, job := range out {
-		indices[job.ID] = i
-	}
-	for _, job := range next {
-		if i, ok := indices[job.ID]; ok {
-			if isAtLeastAsFresh(job, out[i]) {
-				out[i] = job
-			}
-			continue
-		}
-		indices[job.ID] = len(out)
-		out = append(out, job)
-	}
-	return out
+	return mergeFreshCronJobs(current, next)
 }
 func isAtLeastAsFresh(candidate, current AgentCronJob) bool {
 	currentTime, currentOK := parseISOMillis(current.UpdatedAt)

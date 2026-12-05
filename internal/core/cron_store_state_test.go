@@ -35,6 +35,9 @@ func TestReadJobsStateSkipsMalformedRowsAndMergeUsesParsedTimestamps(t *testing.
 	if got := MergeFreshJobs([]AgentCronJob{fresh}, []AgentCronJob{stale}); len(got) != 1 || got[0].UpdatedAt != fresh.UpdatedAt {
 		t.Fatalf("invalid candidate replaced valid current: %+v", got)
 	}
+	if got := MergeFreshJobs([]AgentCronJob{stale, fresh}, nil); len(got) != 1 || got[0].UpdatedAt != fresh.UpdatedAt {
+		t.Fatalf("duplicate current jobs were not collapsed to the freshest record: %+v", got)
+	}
 	if got := resolveCronPath("alpha/../beta"); got != "/beta" {
 		t.Fatalf("resolveCronPath = %q", got)
 	}
