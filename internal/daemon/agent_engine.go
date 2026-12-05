@@ -49,6 +49,12 @@ type AgentSessionEngine struct {
 	modelRegistryMu         sync.RWMutex
 	modelRegistry           *core.ModelRegistry
 	modelApply              func(types.Model, string) error
+	modelRefusalTelemetry   core.TelemetryEventSink
+	liveModelMu             sync.RWMutex
+	providerTargetModel     *types.Model
+	pluginLastTarget        *types.Model
+	requestAuthMu           sync.Mutex
+	requestAuth             *core.AuthStorage
 	startupScopeMu          sync.RWMutex
 	startupScope            *StartupScope
 	createResourcesMu       sync.RWMutex

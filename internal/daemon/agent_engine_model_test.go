@@ -26,3 +26,98 @@ func TestResolveModelUsesConfiguredStartupScope(t *testing.T) {
 		t.Fatalf("resolved model = %s, want scoped first model", got.ID)
 	}
 }
+
+func TestResolveModelUsesRestoreDecisionOnlyForCurrentFile(t *testing.T) {
+	models := []types.Model{
+		{ID: "restored", Name: "Restored", Provider: "provider", Api: "openai-completions"},
+		{ID: "default", Name: "Default", Provider: "provider", Api: "openai-completions"},
+	}
+	path := "/sessions/current.jsonl"
+	engine := &AgentSessionEngine{
+		config:         AgentEngineConfig{CWD: t.TempDir(), AgentDir: t.TempDir()},
+		modelSelection: NewModelSelectionState(EngineModelSelection{}),
+		modelRegistry:  core.NewModelRegistry(models, []string{"provider"}),
+		restoredModel:  &RestoredSessionModel{SessionFile: path, Provider: modelStringPtr("provider"), Model: modelStringPtr("restored")},
+		sessionFile:    &path,
+	}
+	got, err := engine.ResolveModel()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ID != "restored" {
+		t.Fatalf("resolved model = %s, want restored", got.ID)
+	}
+	engine.sessionFile = modelStringPtr("/sessions/other.jsonl")
+	engine.ConfigureStartupScope(StartupScope{ScopedModels: []ScopedModel{{Model: models[1]}}})
+	got, err = engine.ResolveModel()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ID == "restored" {
+		t.Fatalf("stale restore decision selected %s", got.ID)
+	}
+}
+
+func modelStringPtr(value string) *string { return &value }
+
+func TestEffectiveThinkingDefaultsToMediumAndSessionModelTracksLiveTarget(t *testing.T) {
+	model := types.Model{ID: "m", Provider: "provider", Reasoning: true}
+	engine := &AgentSessionEngine{
+		config:         AgentEngineConfig{CWD: t.TempDir(), AgentDir: t.TempDir()},
+		modelSelection: NewModelSelectionState(EngineModelSelection{}),
+		modelRegistry:  core.NewModelRegistry([]types.Model{model}, []string{"provider"}),
+	}
+	if got := engine.EffectiveThinkingLevel(); got != "medium" {
+		t.Fatalf("thinking level = %q, want medium", got)
+	}
+	live := types.Model{ID: "live", Provider: "provider"}
+	engine.SetProviderTargetModel(&live)
+	got, err := engine.SessionModel()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ID != "live" {
+		t.Fatalf("session model = %q, want live", got.ID)
+	}
+}
+
+func TestSessionModelUsesLastPluginTarget(t *testing.T) {
+	plugin := types.Model{ID: "router", Provider: PluginProvider}
+	target := types.Model{ID: "target", Provider: "provider"}
+	engine := &AgentSessionEngine{modelSelection: NewModelSelectionState(EngineModelSelection{})}
+	engine.SetProviderTargetModel(&plugin)
+	if _, err := engine.SessionModel(); err == nil {
+		t.Fatal("plugin model without route unexpectedly resolved")
+	}
+	engine.SetPluginLastTarget(&target)
+	got, err := engine.SessionModel()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ID != target.ID || got.Provider != target.Provider {
+		t.Fatalf("serving model = %+v", got)
+	}
+}
+
+func TestResolveRequestAuthUsesCreateAPIKeyOverride(t *testing.T) {
+	key := "session-key"
+	engine := &AgentSessionEngine{modelSelection: NewModelSelectionState(EngineModelSelection{APIKey: &key}), config: AgentEngineConfig{AgentDir: t.TempDir()}}
+	resolved := engine.ResolveRequestAuth(types.Model{ID: "m", Provider: "provider"})
+	if resolved.APIKey == nil || *resolved.APIKey != key {
+		t.Fatalf("resolved API key = %v, want create override", resolved.APIKey)
+	}
+}
+
+func TestEffectiveThinkingUsesStartupScopeThinking(t *testing.T) {
+	model := types.Model{ID: "m", Provider: "provider", Reasoning: true}
+	engine := &AgentSessionEngine{
+		config:         AgentEngineConfig{CWD: t.TempDir(), AgentDir: t.TempDir()},
+		modelSelection: NewModelSelectionState(EngineModelSelection{}),
+		modelRegistry:  core.NewModelRegistry([]types.Model{model}, []string{"provider"}),
+	}
+	level := types.ThinkingLevelHigh
+	engine.ConfigureStartupScope(StartupScope{ScopedModels: []ScopedModel{{Model: model, ThinkingLevel: &level}}})
+	if got := engine.EffectiveThinkingLevel(); got != "high" {
+		t.Fatalf("thinking level = %q, want scoped high", got)
+	}
+}

@@ -1,9 +1,14 @@
 package daemon
 
 import (
+	"context"
 	"errors"
+	"fmt"
+	"os"
+	"strings"
 	"sync"
 
+	"github.com/csmoke66/beehive/internal/ai"
 	"github.com/csmoke66/beehive/internal/core"
 	"github.com/csmoke66/beehive/internal/types"
 )
@@ -128,7 +133,59 @@ func (s *ModelSelectionState) EffectiveThinking() (string, bool) {
 	return *s.effectiveThinking, true
 }
 
-// ResolveModel chooses the explicit model, provider default, or preferred registry default.
+// restoredModelResolution applies a restore decision only to the session file that produced it.
+func (e *AgentSessionEngine) restoredModelResolution(registry *core.ModelRegistry) *types.Model {
+	e.restoredModelMu.RLock()
+	decision := e.restoredModel
+	e.restoredModelMu.RUnlock()
+	if decision == nil || decision.Provider == nil || decision.Model == nil {
+		return nil
+	}
+	path := e.SessionFile()
+	if path == nil || decision.SessionFile != *path {
+		return nil
+	}
+	return core.FindExactModelReferenceMatch(*decision.Provider+"/"+*decision.Model, registry.GetAll())
+}
+
+// SetModelRefusalTelemetry installs the privacy-safe model-refusal event sink.
+func (e *AgentSessionEngine) SetModelRefusalTelemetry(sink core.TelemetryEventSink) {
+	e.modelRegistryMu.Lock()
+	e.modelRefusalTelemetry = sink
+	e.modelRegistryMu.Unlock()
+}
+
+func (e *AgentSessionEngine) noteModelRefused(surface, selector string) {
+	e.modelRegistryMu.RLock()
+	sink := e.modelRefusalTelemetry
+	e.modelRegistryMu.RUnlock()
+	if sink == nil {
+		return
+	}
+	provider, model, ok := strings.Cut(selector, "/")
+	if !ok {
+		model = selector
+	}
+	core.TrackModelRefused(sink, surface, provider, model)
+}
+
+// modelSelectionPolicy leaves root sessions unrestricted and applies the global allowlist to child workers.
+func (e *AgentSessionEngine) modelSelectionPolicy() DaemonAllowlist {
+	if e.rlmDepth.Load() == 0 {
+		return DaemonAllowlist{Kind: AllowlistUnrestricted}
+	}
+	storage := core.NewFileSettingsStorage(e.config.CWD, e.config.AgentDir)
+	document, err := storage.Read(core.SettingsScopeGlobal)
+	if err != nil {
+		return LoadGlobalModelAllowlist(nil, err)
+	}
+	if document == nil {
+		return LoadGlobalModelAllowlist(nil, nil)
+	}
+	return LoadGlobalModelAllowlist([]byte(*document), nil)
+}
+
+// ResolveModel chooses the explicit model, restored model, startup scope, or registry default.
 func (e *AgentSessionEngine) ResolveModel() (types.Model, error) {
 	e.modelRegistryMu.RLock()
 	registry := e.modelRegistry
@@ -138,86 +195,204 @@ func (e *AgentSessionEngine) ResolveModel() (types.Model, error) {
 	}
 	all := registry.GetAll()
 	selection := e.modelSelection.Current()
-	if selection.Model == nil && selection.Provider == nil {
-		if scope := e.StartupScope(); scope != nil && len(scope.ScopedModels) > 0 && !scope.IsContinuing {
-			settings := core.NewSettingsManager(core.NewFileSettingsStorage(e.config.CWD, e.config.AgentDir))
-			provider, modelID := settings.GetDefaultProvider(), settings.GetDefaultModel()
-			if provider != nil && modelID != nil {
-				for _, scoped := range scope.ScopedModels {
-					if scoped.Model.Provider == *provider && scoped.Model.ID == *modelID {
-						return scoped.Model, nil
-					}
-				}
-			}
-			return scope.ScopedModels[0].Model, nil
-		}
-	}
 	var selected *types.Model
-	if selection.Provider != nil && selection.Model != nil {
-		selected = core.FindExactModelReferenceMatch(*selection.Provider+"/"+*selection.Model, all)
-	} else if selection.Model != nil {
-		selected = core.FindExactModelReferenceMatch(*selection.Model, all)
-	} else if selection.Provider != nil {
-		if id := core.DefaultModelPerProvider(*selection.Provider); id != nil {
-			selected = core.FindExactModelReferenceMatch(*selection.Provider+"/"+*id, all)
+	if selection.Model != nil {
+		if selection.Provider != nil {
+			selected = core.FindExactModelReferenceMatch(*selection.Provider+"/"+*selection.Model, all)
+		} else {
+			selected = core.FindExactModelReferenceMatch(*selection.Model, all)
 		}
 		if selected == nil {
-			fallbackID := ""
-			if id := core.DefaultModelPerProvider(*selection.Provider); id != nil {
-				fallbackID = *id
-			}
-			selected = core.BuildFallbackModel(*selection.Provider, fallbackID, all)
+			return types.Model{}, errors.New("no matching model found")
 		}
 	} else {
-		available := make([]types.Model, 0, len(all))
-		for i := range all {
-			if registry.HasConfiguredAuth(&all[i]) {
-				available = append(available, all[i])
-			}
+		if restored := e.restoredModelResolution(registry); restored != nil {
+			selected = restored
 		}
 		settings := core.NewSettingsManager(core.NewFileSettingsStorage(e.config.CWD, e.config.AgentDir))
 		provider, modelID := settings.GetDefaultProvider(), settings.GetDefaultModel()
-		if provider != nil && modelID != nil {
-			for i := range available {
-				if available[i].Provider == *provider && available[i].ID == *modelID {
-					selected = &available[i]
-					break
+		scope := e.StartupScope()
+		if selected == nil && scope != nil && len(scope.ScopedModels) > 0 && !scope.IsContinuing {
+			if provider != nil && modelID != nil {
+				for i := range scope.ScopedModels {
+					model := &scope.ScopedModels[i].Model
+					if model.Provider == *provider && model.ID == *modelID {
+						selected = model
+						break
+					}
 				}
 			}
 			if selected == nil {
-				selected = core.BuildFallbackModel(*provider, *modelID, available)
+				selected = &scope.ScopedModels[0].Model
 			}
 		}
 		if selected == nil {
-			selected = core.FindPreferredDefaultModel(available)
+			available := make([]types.Model, 0, len(all))
+			for i := range all {
+				if registry.HasConfiguredAuth(&all[i]) {
+					available = append(available, all[i])
+				}
+			}
+			if provider != nil && modelID != nil {
+				for i := range available {
+					if available[i].Provider == *provider && available[i].ID == *modelID {
+						selected = &available[i]
+						break
+					}
+				}
+				if selected == nil {
+					selected = core.BuildFallbackModel(*provider, *modelID, available)
+				}
+			}
+			if selected == nil {
+				selected = core.FindPreferredDefaultModel(available)
+			}
+			if selected == nil && len(available) > 0 {
+				selected = &available[0]
+			}
+			if selected == nil && len(all) > 0 {
+				selected = &all[0]
+			}
 		}
-		if selected == nil && len(available) > 0 {
-			selected = &available[0]
-		}
-		if selected == nil && len(all) > 0 {
-			selected = &all[0]
+		if selected != nil && e.restoredModelResolution(registry) == nil {
+			e.recordStartupDefaultFallback(*selected, provider, modelID, scope)
 		}
 	}
 	if selected == nil {
-		return types.Model{}, errors.New("no configured model is available")
+		return types.Model{}, errors.New("no models available. Check your installation or add models to models.json.")
+	}
+	policy := e.modelSelectionPolicy()
+	selector := selected.Provider + "/" + selected.ID
+	if err := AssertModelAllowed(policy, selector); err != nil {
+		e.noteModelRefused("model-resolution", selector)
+		return types.Model{}, err
 	}
 	return *selected, nil
+}
+
+func (e *AgentSessionEngine) recordStartupDefaultFallback(model types.Model, provider, modelID *string, scope *StartupScope) {
+	if provider == nil || modelID == nil || scope != nil && scope.IsContinuing || model.Provider == *provider && model.ID == *modelID {
+		return
+	}
+	if scope != nil && len(scope.Patterns) > 0 {
+		wanted := false
+		for _, scoped := range scope.ScopedModels {
+			if scoped.Model.Provider == *provider && scoped.Model.ID == *modelID {
+				wanted = true
+				break
+			}
+		}
+		if !wanted {
+			return
+		}
+	}
+	path := e.SessionFile()
+	sessionFile := ""
+	if path != nil {
+		sessionFile = *path
+	}
+	e.restoredModelMu.Lock()
+	defer e.restoredModelMu.Unlock()
+	if e.restoredModel != nil && e.restoredModel.SessionFile == sessionFile {
+		return
+	}
+	message := fmt.Sprintf("Default model %s/%s is not available. Using %s/%s", *provider, *modelID, model.Provider, model.ID)
+	fmt.Fprintln(os.Stderr, message)
+	e.restoredModel = &RestoredSessionModel{SessionFile: sessionFile, FallbackMessage: &message}
+}
+
+// SetProviderTargetModel records the model currently serving provider calls.
+func (e *AgentSessionEngine) SetProviderTargetModel(model *types.Model) {
+	e.liveModelMu.Lock()
+	defer e.liveModelMu.Unlock()
+	if model == nil {
+		e.providerTargetModel = nil
+		return
+	}
+	copy := *model
+	e.providerTargetModel = &copy
+}
+
+// SetPluginLastTarget records the model most recently selected by a router plugin.
+func (e *AgentSessionEngine) SetPluginLastTarget(model *types.Model) {
+	e.liveModelMu.Lock()
+	defer e.liveModelMu.Unlock()
+	if model == nil {
+		e.pluginLastTarget = nil
+		return
+	}
+	copy := *model
+	e.pluginLastTarget = &copy
+}
+
+// SessionModel returns the live serving model, falling back to startup resolution before the first build.
+func (e *AgentSessionEngine) SessionModel() (types.Model, error) {
+	e.liveModelMu.RLock()
+	model := e.providerTargetModel
+	if model != nil {
+		copy := *model
+		model = &copy
+	}
+	e.liveModelMu.RUnlock()
+	if model == nil {
+		resolved, err := e.ResolveModel()
+		if err != nil {
+			return types.Model{}, err
+		}
+		return e.servingModel(resolved)
+	}
+	return e.servingModel(*model)
+}
+
+func (e *AgentSessionEngine) servingModel(model types.Model) (types.Model, error) {
+	if model.Provider != PluginProvider {
+		return model, nil
+	}
+	e.liveModelMu.RLock()
+	defer e.liveModelMu.RUnlock()
+	if e.pluginLastTarget == nil {
+		return types.Model{}, fmt.Errorf("router model plugin/%s has not routed a turn yet, so it has no model to run this on", model.ID)
+	}
+	return *e.pluginLastTarget, nil
 }
 
 // SupportedThinkingLevels lists model-supported reasoning levels in stable policy order.
 func (e *AgentSessionEngine) SupportedThinkingLevels() []string {
 	model, err := e.ResolveModel()
-	if err != nil || !model.Reasoning {
+	if err != nil {
 		return nil
 	}
-	order := []types.ModelThinkingLevel{types.ThinkingLevelOff, types.ThinkingLevelMinimal, types.ThinkingLevelLow, types.ThinkingLevelMedium, types.ThinkingLevelHigh, types.ThinkingLevelXhigh, types.ThinkingLevelMax}
-	levels := make([]string, 0, len(model.ThinkingLevelMap))
-	for _, level := range order {
-		if _, ok := model.ThinkingLevelMap[level]; ok {
-			levels = append(levels, level.WireName())
-		}
+	levels := types.GetSupportedThinkingLevels(&model)
+	result := make([]string, 0, len(levels))
+	for _, level := range levels {
+		result = append(result, level.WireName())
 	}
-	return levels
+	return result
+}
+
+// DaybreakBlue reports whether the live authenticated Codex target supports Daybreak.
+func (e *AgentSessionEngine) DaybreakBlue(ctx context.Context) bool {
+	model, token, ok := e.DaybreakLogin(ctx)
+	return ok && ai.CodexDaybreakBlue(ctx, model, token)
+}
+
+// DaybreakLogin resolves credentials for an eligible Codex model.
+func (e *AgentSessionEngine) DaybreakLogin(ctx context.Context) (types.Model, string, bool) {
+	model, err := e.SessionModel()
+	if err != nil || !ai.IsCodexDaybreakTarget(model) {
+		return types.Model{}, "", false
+	}
+	select {
+	case <-ctx.Done():
+		return types.Model{}, "", false
+	default:
+	}
+	auth := e.ResolveRequestAuth(model)
+	key := auth.APIKey
+	if !auth.OK || key == nil || *key == "" {
+		return types.Model{}, "", false
+	}
+	return model, *key, true
 }
 
 // EffectiveThinkingLevel clamps the explicit level to model support and caches the result.
@@ -225,27 +400,138 @@ func (e *AgentSessionEngine) EffectiveThinkingLevel() string {
 	if level, ok := e.modelSelection.EffectiveThinking(); ok {
 		return level
 	}
+	model, err := e.ResolveModel()
+	if err != nil {
+		e.modelSelection.CacheEffectiveThinking(string(types.ThinkingLevelOff))
+		return string(types.ThinkingLevelOff)
+	}
 	selection := e.modelSelection.Current()
-	requested := "off"
+	var requested string
 	if selection.Thinking != nil {
 		requested = *selection.Thinking
 	}
-	model, err := e.ResolveModel()
-	if err == nil && model.Reasoning {
-		if _, ok := model.ThinkingLevelMap[types.ModelThinkingLevel(requested)]; ok {
-			e.modelSelection.CacheEffectiveThinking(requested)
-			return requested
-		}
-		for _, level := range []types.ModelThinkingLevel{types.ThinkingLevelMedium, types.ThinkingLevelLow, types.ThinkingLevelOff} {
-			if _, ok := model.ThinkingLevelMap[level]; ok {
-				value := level.WireName()
-				e.modelSelection.CacheEffectiveThinking(value)
-				return value
+	if requested == "" && selection.Model == nil {
+		if scope := e.StartupScope(); scope != nil && !scope.IsContinuing {
+			for _, scoped := range scope.ScopedModels {
+				if scoped.Model.Provider == model.Provider && scoped.Model.ID == model.ID && scoped.ThinkingLevel != nil {
+					requested = string(*scoped.ThinkingLevel)
+					break
+				}
 			}
 		}
 	}
-	e.modelSelection.CacheEffectiveThinking("off")
-	return "off"
+	if requested == "" {
+		settings := core.NewSettingsManager(core.NewFileSettingsStorage(e.config.CWD, e.config.AgentDir))
+		if configured := settings.GetDefaultThinkingLevel(); configured != nil {
+			requested = string(*configured)
+		}
+	}
+	if requested == "" {
+		requested = string(types.ThinkingLevelMedium)
+	}
+	level := types.ThinkingLevelFromStr(requested)
+	if level == nil {
+		level = types.ThinkingLevelFromStr(string(types.ThinkingLevelMedium))
+	}
+	resolved := types.ClampThinkingLevel(&model, *level).WireName()
+	e.modelSelection.CacheEffectiveThinking(resolved)
+	return resolved
+}
+
+// SavedSessionContext contains the pinned model and any explicitly saved thinking level.
+type SavedSessionContext struct {
+	Model    *[2]string
+	Thinking *string
+}
+
+// SavedSessionContextForFile loads the context persisted in a session file.
+func SavedSessionContextForFile(path string) *SavedSessionContext {
+	store, err := OpenSessionFileWindowed(path)
+	if err != nil {
+		return nil
+	}
+	return SavedSessionContextFromParts(store.RestoredSettings(), store.HasThinkingLevel())
+}
+
+// SavedSessionContextFromParts converts persisted settings into the create-flow snapshot.
+func SavedSessionContextFromParts(settings RestoredSessionSettings, hasThinkingLevel bool) *SavedSessionContext {
+	result := &SavedSessionContext{Model: settings.Model}
+	if settings.Model != nil {
+		model := *settings.Model
+		result.Model = &[2]string{model[0], model[1]}
+	}
+	if hasThinkingLevel {
+		if level := types.ThinkingLevelFromStr(settings.ThinkingLevel); level != nil {
+			value := level.WireName()
+			result.Thinking = &value
+		}
+	}
+	return result
+}
+
+// RestoredPrimaryTarget preserves tier and model while leaving authentication live.
+func (e *AgentSessionEngine) RestoredPrimaryTarget(primary types.Model) core.ProviderTarget {
+	e.serviceTierMu.RLock()
+	var tier *types.ServiceTier
+	if e.serviceTier != nil {
+		value := *e.serviceTier
+		tier = &value
+	}
+	e.serviceTierMu.RUnlock()
+	return core.ProviderTarget{Model: primary, ServiceTier: tier}
+}
+
+func (e *AgentSessionEngine) requestAuthStore() *core.AuthStorage {
+	e.requestAuthMu.Lock()
+	defer e.requestAuthMu.Unlock()
+	if e.requestAuth == nil {
+		e.requestAuth = core.NewFileAuthStorage(e.config.AgentDir, nil)
+	}
+	return e.requestAuth
+}
+
+// ResolveRequestAuth reloads credentials for the next provider call and applies the create-time key override.
+func (e *AgentSessionEngine) ResolveRequestAuth(model types.Model) core.ResolvedRequestAuth {
+	auth := e.requestAuthStore()
+	auth.Reload()
+	if loadErr := auth.LoadError(); loadErr != nil {
+		return core.ResolvedRequestAuth{Error: loadErr, RequestModel: &model}
+	}
+	selection := e.modelSelection.Current()
+	if selection.APIKey != nil {
+		auth.SetRuntimeAPIKey(model.Provider, *selection.APIKey)
+	} else {
+		auth.RemoveRuntimeAPIKey(model.Provider)
+	}
+	key := auth.GetAPIKey(model.Provider)
+	if key == nil {
+		if value := ai.GetEnvAPIKey(model.Provider); value != "" {
+			key = &value
+		}
+	}
+	return core.ResolvedRequestAuth{OK: true, APIKey: key, Headers: model.Headers, RequestModel: &model}
+}
+
+// RefreshRejectedRequestAuth refreshes the rejected provider's stored OAuth credential.
+func (e *AgentSessionEngine) RefreshRejectedRequestAuth(provider string) error {
+	return e.requestAuthStore().RefreshOAuth(provider)
+}
+
+// ResolveRequestTarget returns the live model and credential for an out-of-turn model call.
+func (e *AgentSessionEngine) ResolveRequestTarget(model types.Model) (types.Model, *string) {
+	resolution := e.ResolveRequestAuth(model)
+	if !resolution.OK {
+		return model, nil
+	}
+	if resolution.RequestModel != nil {
+		model = *resolution.RequestModel
+	}
+	return model, resolution.APIKey
+}
+
+// RebuildRequestAuthRegistry refreshes the retained credential store after a model change.
+func (e *AgentSessionEngine) RebuildRequestAuthRegistry() {
+	e.requestAuthStore().Reload()
 }
 
 // SwitchThinkingLevel changes the requested level; the next provider turn uses its clamped value.
