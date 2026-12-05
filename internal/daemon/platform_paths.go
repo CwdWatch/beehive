@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 )
 
 type SocketIdentity struct {
@@ -14,7 +15,12 @@ type SocketIdentity struct {
 }
 
 func socketDirFor(tmp string, uid uint32) string {
-	return filepath.Join(tmp, fmt.Sprintf("beehive-%d", uid))
+	name := fmt.Sprintf("beehive-%d", uid)
+	dir := filepath.Join(tmp, name)
+	if runtime.GOOS != "linux" && len(filepath.Join(dir, "worker-000000000000-000000000000.sock")) >= 104 {
+		return filepath.Join("/tmp", name)
+	}
+	return dir
 }
 func SocketDir() string {
 	tmp := os.Getenv("TMPDIR")
