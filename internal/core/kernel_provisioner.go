@@ -319,9 +319,7 @@ func (p *IpythonKernelProvisioner) startKernel(boot *provisionerBoot) (*ReplKern
 	if snapshot != nil {
 		p.emit(boot, "Restoring Python state...")
 		restore = m.restoreState()
-		if !snapshotExists {
-			restore = nil
-		}
+
 	}
 	p.emit(boot, "Preparing Python runtime...")
 	timeout := BOOTSTRAP_EXECUTION_TIMEOUT_MS
@@ -344,20 +342,31 @@ func (p *IpythonKernelProvisioner) startKernel(boot *provisionerBoot) (*ReplKern
 		}
 		p.notices.Unlock()
 	}
-	if restore != nil && p.bootLive(boot) {
-		p.state.mu.Lock()
-		copy := *restore
-		p.state.lastRestore = &copy
-		p.state.mu.Unlock()
-		if p.options.OnRestore != nil {
-			p.notices.Lock()
-			if p.bootLive(boot) {
-				p.options.OnRestore(restore)
-			}
-			p.notices.Unlock()
-		}
-	}
+	p.publishBootRestore(boot, snapshotExists, restore)
 	return m, nil
+}
+
+// publishBootRestore reports the outcome only after a successful bootstrap.
+func (p *IpythonKernelProvisioner) publishBootRestore(boot *provisionerBoot, snapshotExists bool, restore *RestoreResult) {
+	if !snapshotExists {
+		return
+	}
+	if restore == nil {
+		restore = new(NewRestoreResult(""))
+	}
+	p.notices.Lock()
+	defer p.notices.Unlock()
+	p.state.mu.Lock()
+	if p.state.boot != boot || p.state.generation != boot.generation || p.state.disposed || boot.cancel.IsAborted() || p.disposeSignal.IsAborted() {
+		p.state.mu.Unlock()
+		return
+	}
+	copy := *restore
+	p.state.lastRestore = &copy
+	p.state.mu.Unlock()
+	if p.options.OnRestore != nil {
+		p.options.OnRestore(restore)
+	}
 }
 func (p *IpythonKernelProvisioner) PruneOversizedVariables() []string {
 	m := p.Manager()

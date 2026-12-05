@@ -1,10 +1,36 @@
 package core
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 )
+
+func TestProvisionerReportsFailedRestoreOnlyForExistingSnapshotOnLiveBoot(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		present, live bool
+		want          *RestoreResult
+	}{
+		{name: "absent", live: true},
+		{name: "stale boot", present: true},
+		{name: "existing snapshot", present: true, live: true, want: new(NewRestoreResult(""))},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var notified *RestoreResult
+			p := NewIpythonKernelProvisioner(KernelProvisionerOptions{OnRestore: func(result *RestoreResult) { notified = result }})
+			boot := &provisionerBoot{cancel: NewAbortSignal()}
+			if tc.live {
+				p.state.boot = boot
+			}
+			p.publishBootRestore(boot, tc.present, nil)
+			if got := p.LastRestore(); !reflect.DeepEqual(got, tc.want) || !reflect.DeepEqual(notified, tc.want) {
+				t.Fatalf("restore=%#v, notice=%#v, want %#v", got, notified, tc.want)
+			}
+		})
+	}
+}
 
 func TestProvisionerDisposeDuringSuccessfulBootUsesDisposeSnapshotPolicy(t *testing.T) {
 	boot := &provisionerBoot{generation: 7, cancel: AbortedSignal()}
