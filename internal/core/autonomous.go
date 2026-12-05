@@ -131,7 +131,8 @@ func CreateAutonomousRuntimeState(config, defaults *AgentAutonomousConfig) Auton
 			s.ContinuationPrompt = strings.TrimSpace(*config.ContinuationPrompt)
 		}
 		if config.Gates != nil {
-			s.Gates = NormalizedGateConfig{Commands: config.Gates.Commands, MaxRetries: normalizeAutonomousLimit(config.Gates.MaxRetries, DefaultGateMaxRetries), TimeoutMS: normalizeAutonomousLimit(config.Gates.TimeoutMS, DefaultGateTimeoutMS)}
+			commands := append([]string{}, config.Gates.Commands...)
+			s.Gates = NormalizedGateConfig{Commands: commands, MaxRetries: normalizeAutonomousLimit(config.Gates.MaxRetries, DefaultGateMaxRetries), TimeoutMS: normalizeAutonomousLimit(config.Gates.TimeoutMS, DefaultGateTimeoutMS)}
 		}
 		s.SubagentKeepAliveMS = normalizeSubagentKeepAlive(config.SubagentKeepAliveMS)
 		if enabled {
@@ -166,7 +167,7 @@ func SetAutonomousLimits(s *AutonomousRuntimeState, c AgentAutonomousConfig) {
 	}
 	if c.Gates != nil {
 		if c.Gates.Commands != nil {
-			s.Gates.Commands = c.Gates.Commands
+			s.Gates.Commands = append([]string{}, c.Gates.Commands...)
 		}
 		s.Gates.MaxRetries = normalizeAutonomousLimit(c.Gates.MaxRetries, s.Gates.MaxRetries)
 		s.Gates.TimeoutMS = normalizeAutonomousLimit(c.Gates.TimeoutMS, s.Gates.TimeoutMS)
@@ -176,24 +177,30 @@ func SetAutonomousLimits(s *AutonomousRuntimeState, c AgentAutonomousConfig) {
 	}
 }
 func AutonomousStatus(s *AutonomousRuntimeState) AgentAutonomousStatus {
-	return AgentAutonomousStatus{Enabled: s.Enabled, ContinuationsUsed: s.ContinuationsUsed, TurnsUsed: s.TurnsUsed, TokensUsed: s.TokensUsed, StartedAt: s.StartedAt, Limits: s.Limits, Gates: s.Gates, GateAttempts: s.GateAttempts, LastGateFailure: s.LastGateFailure, SubagentKeepAliveMS: &s.SubagentKeepAliveMS}
-}
-func AddAutonomousUsage(s *AutonomousRuntimeState, input, output uint64) {
-	if s.Enabled {
-		s.TurnsUsed++
-		s.TokensUsed += input + output
+	status := AgentAutonomousStatus{Enabled: s.Enabled, ContinuationsUsed: s.ContinuationsUsed, TurnsUsed: s.TurnsUsed, TokensUsed: s.TokensUsed, Limits: s.Limits, Gates: s.Gates, GateAttempts: make(map[string]uint64, len(s.GateAttempts)), SubagentKeepAliveMS: new(uint64)}
+	status.Gates.Commands = append([]string{}, s.Gates.Commands...)
+	*status.SubagentKeepAliveMS = s.SubagentKeepAliveMS
+	if s.StartedAt != nil {
+		started := *s.StartedAt
+		status.StartedAt = &started
 	}
+	for command, attempt := range s.GateAttempts {
+		status.GateAttempts[command] = attempt
+	}
+	if s.LastGateFailure != nil {
+		failure := *s.LastGateFailure
+		status.LastGateFailure = &failure
+	}
+	return status
 }
 
-// AddAutonomousMessageUsage accounts the token fields used by the Rust runtime; cache reads are repeated context and are excluded.
-func AddAutonomousMessageUsage(s *AutonomousRuntimeState, usage *types.Usage) {
+// AddAutonomousUsage accounts input, output, and cache-write tokens; cache reads are repeated context.
+func AddAutonomousUsage(s *AutonomousRuntimeState, usage *types.Usage) {
 	if !s.Enabled {
 		return
 	}
 	s.TurnsUsed++
-	if usage != nil {
-		s.TokensUsed += usage.Input + usage.Output + usage.CacheWrite
-	}
+	s.TokensUsed += AutonomousTokenDelta(usage)
 }
 
 func AddAutonomousContinuation(s *AutonomousRuntimeState) {
