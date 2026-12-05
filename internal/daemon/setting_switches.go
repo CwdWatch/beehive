@@ -178,12 +178,9 @@ func (w *Worker) HandleSetServiceTier(payload json.RawMessage) DaemonResponse {
 	default:
 		return responseFailure(nil, command, "set_service_tier requires a serviceTier", nil)
 	}
-	e, ok := w.Engine.(*AgentSessionEngine)
-	if !ok {
-		return responseFailure(nil, command, "service tier unavailable", nil)
-	}
+	e, _ := w.Engine.(*AgentSessionEngine)
 	supported := *req.ServiceTier == types.ServiceTierDefault
-	if !supported {
+	if e != nil && !supported {
 		if model, err := e.SessionModel(); err == nil {
 			supported = types.SupportsServiceTier(&model, *req.ServiceTier)
 		}
@@ -205,7 +202,9 @@ func (w *Worker) HandleSetServiceTier(payload json.RawMessage) DaemonResponse {
 		if preferenceChanged && w.Core.Store != nil {
 			_ = w.Core.Store.AppendServiceTierChange(req.ServiceTier)
 		}
-		e.ConfigureServiceTier(&effective)
+		if e != nil {
+			e.ConfigureServiceTier(&effective)
+		}
 	}
 	w.Mu.Unlock()
 	if effectiveChanged {
