@@ -830,3 +830,21 @@ func (w *Worker) HandleSetAutoCompaction(payload json.RawMessage) DaemonResponse
 	}
 	return responseSuccess(nil, command, nil)
 }
+
+// HandleAbortRetry asks the running turn to stop retrying.
+func (w *Worker) HandleAbortRetry() DaemonResponse {
+	const command = "abort_retry"
+	if w == nil || w.Core == nil {
+		return responseFailure(nil, command, "Session is not available", nil)
+	}
+	w.Mu.Lock()
+	if !w.Core.Created {
+		w.Mu.Unlock()
+		return responseFailure(nil, command, "Session is not available", nil)
+	}
+	w.Core.RetryAbortRequested = true
+	close(w.stateChanged)
+	w.stateChanged = make(chan struct{})
+	w.Mu.Unlock()
+	return responseSuccess(nil, command, nil)
+}

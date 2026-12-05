@@ -394,3 +394,12 @@ func TestWorkerSetAutoCompactionUpdatesState(t *testing.T) {
 		t.Fatalf("enable auto compaction: %+v", response)
 	}
 }
+
+func TestWorkerAbortRetryMarksPendingCancellation(t *testing.T) {
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "s1"}, nil)
+	worker.Core.Created = true
+	response := worker.DispatchCommand(context.Background(), "abort_retry", nil)
+	if !response.Success || !worker.Core.RetryAbortRequested {
+		t.Fatalf("abort retry: %+v", response)
+	}
+}

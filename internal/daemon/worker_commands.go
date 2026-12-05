@@ -348,6 +348,8 @@ func (w *Worker) DispatchCommand(ctx context.Context, command string, payload js
 		return w.HandleGetState()
 	case WorkerHandlerHandleSetAutoCompaction:
 		return w.HandleSetAutoCompaction(payload)
+	case WorkerHandlerHandleAbortRetry:
+		return w.HandleAbortRetry()
 	case WorkerHandlerHandleAbortAndClearQueue:
 		return w.HandleAbortAndClearQueue()
 	default:
