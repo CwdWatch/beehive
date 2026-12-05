@@ -52,8 +52,8 @@ func RequireAgentDir() error {
 	return nil
 }
 func GetSessionDirEnvOverride() string {
-	s := os.Getenv(EnvSessionDir)
-	if s == "" {
+	s, set := os.LookupEnv(EnvSessionDir)
+	if !set {
 		s = os.Getenv(EnvLegacySessionDir)
 	}
 	if s != "" {

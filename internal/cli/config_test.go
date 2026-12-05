@@ -23,6 +23,14 @@ func TestResolveDaemonSocketPathPrecedence(t *testing.T) {
 	}
 }
 
+func TestSessionDirEmptyPrimarySuppressesLegacy(t *testing.T) {
+	t.Setenv(EnvSessionDir, "")
+	t.Setenv(EnvLegacySessionDir, filepath.Join(t.TempDir(), "legacy"))
+	if got := GetSessionDirEnvOverride(); got != "" {
+		t.Fatalf("empty primary should suppress legacy, got %q", got)
+	}
+}
+
 func TestPackagedVersionReadsPackageDirectory(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "package.json"), []byte(`{"version":" 1.2.3 "}`), 0600); err != nil {
