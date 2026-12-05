@@ -74,7 +74,25 @@ func NewIpythonKernelProvisioner(options KernelProvisionerOptions) *IpythonKerne
 		readyGate = *options.KernelReadyGate
 	}
 	sessionID := options.SessionID
-	internal := IpythonKernelProvisionerOptions{CellTimeoutMS: options.CellTimeoutMS, Env: options.WebsearchEnv, CommandPrefix: options.CommandPrefix, ShellPath: options.ShellPath, SessionID: &sessionID, HostHandlers: options.Handlers, PythonSkills: options.PythonSkills, SnapshotDir: options.SessionArtifactDir, ReadyGate: readyGate, OnRestore: options.OnRestore, OnBackgroundWorkSettled: options.OnBackgroundWorkSettled, OnUnavailableSkills: options.OnUnavailableSkills}
+	env := map[string]string{
+		"BEEHIVE_CODING_AGENT_DIR": options.AgentDir,
+		"RLM_SESSION_ID":           "",
+	}
+	for key, value := range options.WebsearchEnv {
+		env[key] = value
+	}
+	if options.SessionArtifactDir != nil {
+		artifactDir := *options.SessionArtifactDir
+		sessionArtifactID := filepath.Base(artifactDir)
+		if sessionArtifactID != "." && sessionArtifactID != string(filepath.Separator) {
+			env["RLM_SESSION_ID"] = sessionArtifactID
+		}
+		env["RLM_SESSION_DIR"] = artifactDir
+		if harnessDir := GetLocalHarnessStateDir(artifactDir); harnessDir != "" {
+			env["RLM_HARNESS_STATE_DIR"] = harnessDir
+		}
+	}
+	internal := IpythonKernelProvisionerOptions{CellTimeoutMS: options.CellTimeoutMS, Env: env, CommandPrefix: options.CommandPrefix, ShellPath: options.ShellPath, SessionID: &sessionID, HostHandlers: options.Handlers, PythonSkills: options.PythonSkills, SnapshotDir: options.SessionArtifactDir, ReadyGate: readyGate, OnRestore: options.OnRestore, OnBackgroundWorkSettled: options.OnBackgroundWorkSettled, OnUnavailableSkills: options.OnUnavailableSkills}
 	return &IpythonKernelProvisioner{cwd: options.CWD, options: internal, state: &provisionerState{pendingBoots: make(map[*provisionerBoot]struct{})}, disposeSignal: NewAbortSignal()}
 }
 func (p *IpythonKernelProvisioner) Manager() *ReplKernelManager {
