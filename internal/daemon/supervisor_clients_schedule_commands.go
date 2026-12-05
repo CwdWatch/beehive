@@ -86,9 +86,13 @@ func (s *Supervisor) executeScheduleClientCommand(request clientCommandContext) 
 				jobs = append(jobs, data.Jobs...)
 			}
 		}
-		for _, job := range ScanScheduledJobs(s.options.AgentDir) {
-			if !s.jobHasResidentOwner(job) {
-				jobs = append(jobs, job)
+		passive, err := s.passiveCatalog.Rows(request.ctx, selector.IncludeInactive)
+		if err != nil {
+			return ClientDispatchResult{Frames: [][]byte{marshalClientFailure(request.envelope.ID, command, err.Error())}}, true
+		}
+		for _, row := range passive {
+			if !s.jobHasResidentOwner(row.Job) {
+				jobs = append(jobs, row.Job)
 			}
 		}
 		seen := make(map[string]struct{}, len(jobs))
@@ -129,8 +133,13 @@ func (s *Supervisor) executeScheduleClientCommand(request clientCommandContext) 
 				rows = append(rows, data.Heartbeats...)
 			}
 		}
-		for _, job := range ScanScheduledJobs(s.options.AgentDir) {
-			if core.IsHeartbeatCronJob(job) && (job.Status == core.JobStatusActive || job.Status == core.JobStatusPaused) && !s.jobHasResidentOwner(job) {
+		passive, err := s.passiveCatalog.Rows(request.ctx, false)
+		if err != nil {
+			return ClientDispatchResult{Frames: [][]byte{marshalClientFailure(request.envelope.ID, command, err.Error())}}, true
+		}
+		for _, item := range passive {
+			job := item.Job
+			if core.IsHeartbeatCronJob(job) && !s.jobHasResidentOwner(job) {
 				row, _ := json.Marshal(map[string]any{"job": job})
 				rows = append(rows, row)
 			}
@@ -214,6 +223,7 @@ func (s *Supervisor) executeScheduleClientCommand(request clientCommandContext) 
 		if err != nil {
 			return ClientDispatchResult{Frames: [][]byte{marshalClientFailure(request.envelope.ID, command, err.Error())}}, true
 		}
+		s.invalidatePassiveCatalog()
 		return scheduleClientResponse(request, map[string]any{"job": row}), true
 	default:
 		return ClientDispatchResult{}, false
@@ -353,6 +363,7 @@ func (s *Supervisor) executePassiveHeartbeatManage(request clientCommandContext)
 	if row == nil {
 		return ClientDispatchResult{Frames: [][]byte{marshalClientFailure(request.envelope.ID, request.envelope.Type, "No heartbeat found")}}, true
 	}
+	s.invalidatePassiveCatalog()
 	return scheduleClientResponse(request, map[string]any{"heartbeat": row}), true
 }
 

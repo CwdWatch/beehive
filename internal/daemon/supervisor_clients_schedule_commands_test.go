@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/csmoke66/beehive/internal/core"
 )
@@ -200,6 +201,7 @@ func TestSupervisorCatalogLeavesLiveOwnedJobToWorker(t *testing.T) {
 	registry := NewSessionRegistry()
 	registry.Insert(NewResidentWorker("worker", WorkerDescriptor{RootActiveSessionID: "active", SessionFile: sessionFile}, ""))
 	supervisor := &Supervisor{options: SupervisorOptions{AgentDir: agentDir}, registry: registry}
+	supervisor.passiveCatalog = &PassiveCatalog{AgentDir: agentDir}
 	payload, _ := json.Marshal(map[string]any{"activeSessionId": "active", "jobId": job.ID, "action": "pause"})
 	request := clientCommandContext{ctx: context.Background(), envelope: ParsedDaemonCommand{ID: "id", Type: "heartbeat_manage", Command: payload}}
 	if _, handled := supervisor.executePassiveHeartbeatManage(request); handled {
@@ -271,6 +273,7 @@ func TestScheduleCatalogFiltersInactivePassiveJobs(t *testing.T) {
 		t.Fatal(err)
 	}
 	supervisor := &Supervisor{options: SupervisorOptions{AgentDir: agentDir}, registry: NewSessionRegistry()}
+	supervisor.passiveCatalog = &PassiveCatalog{AgentDir: agentDir}
 	for _, command := range []string{"cron_list", "heartbeats_list"} {
 		request := clientCommandContext{ctx: context.Background(), envelope: ParsedDaemonCommand{ID: "id", Type: command, Command: json.RawMessage(`{}`)}}
 		result, handled := supervisor.executeScheduleClientCommand(request)
@@ -290,6 +293,32 @@ func TestScheduleCatalogFiltersInactivePassiveJobs(t *testing.T) {
 		}
 		if !response.Success || len(response.Data[key]) != 0 {
 			t.Fatalf("%s exposed inactive job: %s", command, result.Frames[0])
+		}
+	}
+}
+
+func TestScheduleCatalogReadsSharedPassiveSnapshot(t *testing.T) {
+	root := t.TempDir()
+	// The job exists only in the warmed snapshot, not in the artifact directory.
+	source := "heartbeat"
+	job := core.AgentCronJob{ID: "cached-job", Source: &source, Status: core.JobStatusActive}
+	catalog := &PassiveCatalog{AgentDir: root, snapshot: &passiveCatalogSnapshot{rows: []PassiveScheduledJob{{Job: job}}, scannedAt: time.Now()}}
+	supervisor := &Supervisor{options: SupervisorOptions{AgentDir: root}, registry: NewSessionRegistry(), passiveCatalog: catalog}
+	for command, field := range map[string]string{"cron_list": "jobs", "heartbeats_list": "heartbeats"} {
+		request := clientCommandContext{ctx: context.Background(), envelope: ParsedDaemonCommand{ID: "id", Type: command, Command: json.RawMessage(`{}`)}}
+		result, handled := supervisor.executeScheduleClientCommand(request)
+		if !handled || len(result.Frames) != 1 {
+			t.Fatalf("%s: missing response", command)
+		}
+		var response struct {
+			Success bool                         `json:"success"`
+			Data    map[string][]json.RawMessage `json:"data"`
+		}
+		if err := json.Unmarshal(result.Frames[0], &response); err != nil {
+			t.Fatal(err)
+		}
+		if !response.Success || len(response.Data[field]) != 1 {
+			t.Fatalf("%s did not serve cached row: %s", command, result.Frames[0])
 		}
 	}
 }
