@@ -320,7 +320,12 @@ func (w *Worker) HandleNavigateTree(ctx context.Context, payload json.RawMessage
 	wasSuspended := w.Core.QueuedInputSuspended
 	w.Core.QueuedInputSuspended = true
 	w.Mu.Unlock()
-	defer func() { w.Mu.Lock(); w.Core.QueuedInputSuspended = wasSuspended; w.Mu.Unlock() }()
+	defer func() {
+		w.Mu.Lock()
+		w.Core.QueuedInputSuspended = wasSuspended
+		w.Mu.Unlock()
+		w.signalStateChanged()
+	}()
 	// Interrupt and settle the current turn before changing the branch.
 	w.Mu.Lock()
 	busy := w.Core.Busy
