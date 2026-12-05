@@ -348,13 +348,15 @@ func AcpHandleIncoming(incoming Incoming, version string, state *AcpDaemonState,
 }
 
 // AcpDaemonOptions is the daemon startup configuration for ACP transport.
-type AcpDaemonOptions struct {
+type DaemonAcpOptions struct {
 	SocketPath     string
 	ActualCwd      string
 	ProductVersion string
 	CreateCommand  any
 	ClientOwned    bool
 }
+
+type AcpDaemonOptions = DaemonAcpOptions
 
 // AcpDaemonBinding identifies the daemon worker and durable session hosted by ACP.
 type AcpDaemonBinding struct {
