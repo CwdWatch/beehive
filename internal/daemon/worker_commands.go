@@ -366,6 +366,26 @@ func (w *Worker) DispatchCommand(ctx context.Context, command string, payload js
 			return responseFailure(nil, command, fmt.Sprint(result["error"]), nil)
 		}
 		return responseSuccess(nil, command, result["data"])
+	case WorkerHandlerHandleRestoreNextTurn:
+		var message map[string]any
+		if err := json.Unmarshal(payload, &message); err != nil {
+			return responseFailure(nil, command, "invalid restore next turn payload", nil)
+		}
+		result := w.HandleRestoreNextTurn(message)
+		if success, _ := result["success"].(bool); !success {
+			return responseFailure(nil, command, fmt.Sprint(result["error"]), nil)
+		}
+		return responseSuccess(nil, command, result["data"])
+	case WorkerHandlerHandleRestoreActions:
+		var message map[string]any
+		if err := json.Unmarshal(payload, &message); err != nil {
+			return responseFailure(nil, command, "invalid restore actions payload", nil)
+		}
+		result := w.HandleRestoreActions(message)
+		if success, _ := result["success"].(bool); !success {
+			return responseFailure(nil, command, fmt.Sprint(result["error"]), nil)
+		}
+		return responseSuccess(nil, command, result["data"])
 	case WorkerHandlerHandleAbortAndClearQueue:
 		return w.HandleAbortAndClearQueue()
 	default:

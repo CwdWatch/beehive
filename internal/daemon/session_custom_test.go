@@ -78,6 +78,22 @@ func TestRestoreSessionActionsValidatesBeforeReturningQueueItems(t *testing.T) {
 	}
 }
 
+func TestRestoreSessionActionsDispatchesToWorkerHandlers(t *testing.T) {
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "s1"}, nil)
+	worker.Core.Created = true
+
+	restoreNextTurn := worker.DispatchCommand(context.Background(), "restore_next_turn", json.RawMessage(`{"messages":[{"customType":"note","content":"queued"}]}`))
+	if !restoreNextTurn.Success || len(worker.Core.PendingNextTurn) != 1 {
+		t.Fatalf("restore next turn: response=%+v pending=%+v", restoreNextTurn, worker.Core.PendingNextTurn)
+	}
+
+	restoreActions := worker.DispatchCommand(context.Background(), "restore_actions", json.RawMessage(`{"snapshot":{"formatVersion":1,"actions":[]}}`))
+	data, ok := restoreActions.Data.(map[string]any)
+	if !restoreActions.Success || !ok || data["restored"] != 0 {
+		t.Fatalf("restore actions: %+v", restoreActions)
+	}
+}
+
 func TestAppendCustomMessageDispatchPersistsAndBroadcasts(t *testing.T) {
 	store := &SessionFile{byID: map[string]int{}}
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "s1"}, nil)
