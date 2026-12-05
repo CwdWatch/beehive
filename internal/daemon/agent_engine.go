@@ -34,6 +34,7 @@ type PromptContextBoundary struct {
 type AgentSessionEngine struct {
 	inboxMu                 sync.Mutex
 	inbox                   *core.SessionInbox
+	inboxArrivals           []core.InboxMessage
 	inboxReadHook           func(*core.SessionInbox)
 	buildMu                 sync.Mutex
 	sessionBuildMu          sync.Mutex
