@@ -61,13 +61,9 @@ func SeededRosterSummary(edge RlmLedgerEdge) (string, json.RawMessage, string) {
 	put("parentSessionPath", edge.Parent)
 	put("rlmChildId", edge.ChildID)
 	encoded, _ := json.Marshal(summary)
-	agentID := sessionID
-	if edge.ChildID != "" {
-		if edge.Parent != "" {
-			agentID = edge.Parent + "#" + edge.ChildID
-		} else {
-			agentID = edge.ChildID
-		}
+	agentID := edge.ChildID
+	if edge.Parent != "" {
+		agentID = edge.Parent + "#" + edge.ChildID
 	}
 	return agentID, encoded, CanonicalSessionPath(edge.Child)
 }
@@ -163,6 +159,21 @@ func (s *Supervisor) SpawnSeededHydration(ctx context.Context, rows []AgentRoste
 	go func() { s.HydrateSeededRows(ctx, rows) }()
 }
 
+func seededRosterEntryUnchanged(current, snapshot AgentRosterEntry) bool {
+	if !jsonValuesEqual(current.Summary, snapshot.Summary) || len(current.Rest) != len(snapshot.Rest) {
+		return false
+	}
+	for key, value := range current.Rest {
+		other, ok := snapshot.Rest[key]
+		if !ok || !jsonValuesEqual(value, other) {
+			return false
+		}
+	}
+	current.Summary, snapshot.Summary = nil, nil
+	current.Rest, snapshot.Rest = nil, nil
+	return reflect.DeepEqual(current, snapshot)
+}
+
 // HydrateSeededRows serializes transcript reads and writes back only while the roster holds the pre-read row.
 func (s *Supervisor) HydrateSeededRows(_ context.Context, rows []AgentRosterEntry) {
 	changed := make([]AgentRosterEntry, 0)
@@ -175,7 +186,7 @@ func (s *Supervisor) HydrateSeededRows(_ context.Context, rows []AgentRosterEntr
 		}
 		s.rosterMu.Lock()
 		current := s.roster.Get(row.AgentID)
-		same := current != nil && reflect.DeepEqual(*current, row)
+		same := current != nil && seededRosterEntryUnchanged(*current, row)
 		s.rosterMu.Unlock()
 		if !same {
 			continue
@@ -186,7 +197,7 @@ func (s *Supervisor) HydrateSeededRows(_ context.Context, rows []AgentRosterEntr
 		}
 		s.rosterMu.Lock()
 		current = s.roster.Get(row.AgentID)
-		if current != nil && reflect.DeepEqual(*current, row) {
+		if current != nil && seededRosterEntryUnchanged(*current, row) {
 			changed = append(changed, s.roster.WriteSeeded(summary, false))
 		}
 		s.rosterMu.Unlock()
@@ -199,7 +210,7 @@ func (s *Supervisor) PushSeededRows(rows []AgentRosterEntry) {
 	s.rosterMu.Lock()
 	current := make([]AgentRosterEntry, 0, len(rows))
 	for _, row := range rows {
-		if got := s.roster.Get(row.AgentID); got != nil && reflect.DeepEqual(*got, row) {
+		if got := s.roster.Get(row.AgentID); got != nil && seededRosterEntryUnchanged(*got, row) {
 			current = append(current, row)
 		}
 	}

@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -63,31 +64,75 @@ func TestPassivatedSummaryKeepsOnlyTrueRegistrationMarks(t *testing.T) {
 }
 
 func TestReregistrationReplacesPassivatedRosterRow(t *testing.T) {
-	roster := NewAgentRoster()
-	worker := "w-old"
-	passive := json.RawMessage(`{"sessionId":"s1","sessionFile":"/tmp/s1.jsonl","activity":"idle","isStreaming":false,"isSessionActive":false,"model":{"provider":"old","modelId":"old-model"}}`)
-	roster.WriteSummary(passive, &worker, nil)
-	settled, err := PassivatedSummary(passive)
+	s, root, _, agentDir, sessionsDir, rootFile, childFile := newPassivationFixture(t)
+	appendPassivationSpawn(t, agentDir, sessionsDir, "sub-9", rootFile, childFile)
+	addPassivationRoot(s, root, "root-persisted", "root-active", rootFile)
+	queue := subscribeDeltaTestClient(t, s, "roster", true)
+	childSummary := passivationChildSummary(t, "sub-9", "child-persisted", "child-active", rootFile, childFile)
+	oldWorker := "w-old"
+	entry := s.WriteRosterSummary(childSummary, &oldWorker)
+	if got := takeDeltaPush(t, queue); len(got.Changed) != 1 || got.Changed[0].AgentID != entry.AgentID {
+		t.Fatalf("initial child write = %#v", got)
+	}
+	s.PassivateRosterWorker(context.Background(), oldWorker, false)
+	if got := takeDeltaPush(t, queue); len(got.Changed) != 1 || got.Changed[0].AgentID != entry.AgentID || got.Changed[0].WorkerID != nil {
+		t.Fatalf("passivation write = %#v", got)
+	}
+	var resumedFields map[string]json.RawMessage
+	if err := json.Unmarshal(childSummary, &resumedFields); err != nil {
+		t.Fatal(err)
+	}
+	resumedFields["activeSessionId"] = json.RawMessage(`"resumed-active"`)
+	resumedFields["activity"] = json.RawMessage(`"idle"`)
+	resumedFields["isSessionActive"] = json.RawMessage("false")
+	resumedFields["isStreaming"] = json.RawMessage("false")
+	resumedFields["isCompacting"] = json.RawMessage("false")
+	resumedFields["model"] = deltaTestJSON(t, map[string]string{"provider": "resumed", "modelId": "rm"})
+	resumedSummary, err := json.Marshal(resumedFields)
 	if err != nil {
 		t.Fatal(err)
 	}
-	roster.WriteSummary(settled, nil, nil)
-	resumed := json.RawMessage(`{"sessionId":"s1","sessionFile":"/tmp/s1.jsonl","activeSessionId":"a2","activity":"idle","isStreaming":false,"isSessionActive":false,"model":{"provider":"resumed","modelId":"rm"}}`)
 	newWorker := "w-resumed"
-	entry := roster.WriteSummary(resumed, &newWorker, nil)
-	if entry.WorkerID == nil || *entry.WorkerID != newWorker || len(roster.Entries()) != 1 {
-		t.Fatalf("re-registration did not replace prior row: %+v; entries=%+v", entry, roster.Entries())
+	resumed := s.WriteRosterSummary(resumedSummary, &newWorker)
+	push := takeDeltaPush(t, queue)
+	if len(push.Changed) != 1 || push.Changed[0].AgentID != entry.AgentID || push.Changed[0].WorkerID == nil || *push.Changed[0].WorkerID != newWorker {
+		t.Fatalf("re-registration push = %#v", push)
 	}
-	if got := string(entry.Summary); !strings.Contains(got, `"provider":"resumed"`) || strings.Contains(got, `"provider":"old"`) {
-		t.Fatalf("stale passive summary remained: %s", got)
+	if resumed.AgentID != entry.AgentID || resumed.Status != "idle" || len(s.roster.Entries()) != 2 {
+		t.Fatalf("re-registration row=%#v roster=%#v", resumed, s.roster.Entries())
+	}
+	var actual map[string]json.RawMessage
+	if err := json.Unmarshal(resumed.Summary, &actual); err != nil {
+		t.Fatal(err)
+	}
+	var model map[string]string
+	if err := json.Unmarshal(actual["model"], &model); err != nil {
+		t.Fatal(err)
+	}
+	if model["provider"] != "resumed" || model["modelId"] != "rm" {
+		t.Fatalf("stale passive summary remained: %s", resumed.Summary)
 	}
 }
 
 func TestRosterSubscribeReturnsOnlyExistingInMemoryRows(t *testing.T) {
-	s := &Supervisor{roster: NewAgentRoster(), registry: NewSessionRegistry()}
-	s.roster.WriteSummary(json.RawMessage(`{"sessionId":"root","sessionFile":"/tmp/root.jsonl"}`), nil, nil)
+	s, root, _, agentDir, sessionsDir, rootFile, childFile := newPassivationFixture(t)
+	appendPassivationSpawn(t, agentDir, sessionsDir, "sub-9", rootFile, childFile)
+	queue := subscribeDeltaTestClient(t, s, "roster", true)
+	workerID := root.WorkerID
+	summary := deltaTestJSON(t, map[string]any{
+		"id": "root-persisted", "sessionId": "root-persisted", "activeSessionId": "root-active",
+		"sessionFile": rootFile, "runtimeKind": "top-level", "lifecycle": "live", "activity": "idle",
+	})
+	s.WriteRosterSummary(summary, &workerID)
+	firstPush := takeDeltaPush(t, queue)
+	if len(firstPush.Changed) != 1 {
+		t.Fatalf("initial root write = %#v", firstPush)
+	}
 	first := s.HandleRosterSubscribe("one", "roster_subscribe")
 	second := s.HandleRosterSubscribe("two", "roster_subscribe")
+	if !first.Success || !second.Success {
+		t.Fatalf("subscribe responses = %#v / %#v", first, second)
+	}
 	firstData, err := json.Marshal(first.Data)
 	if err != nil {
 		t.Fatal(err)
@@ -105,8 +150,9 @@ func TestRosterSubscribeReturnsOnlyExistingInMemoryRows(t *testing.T) {
 	}
 	var rows []json.RawMessage
 	if err := json.Unmarshal(data["roster"], &rows); err != nil || len(rows) != 1 {
-		t.Fatalf("snapshot should contain just the preexisting row: %s err=%v", data["roster"], err)
+		t.Fatalf("snapshot should contain just the preexisting row despite a readable ledger child: %s err=%v", data["roster"], err)
 	}
+	assertNoDeltaPush(t, queue)
 }
 
 func TestRosterRewriteDiffSuppressesIdenticalAndRebasesChangedRows(t *testing.T) {

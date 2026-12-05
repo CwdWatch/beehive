@@ -425,6 +425,41 @@ func TestFirstRosterSnapshotIsCleanAfterThreeHundredSeededRowsLoseRoot(t *testin
 	}
 }
 
+func TestRosterSummaryRewritesBroadcastOnlyChangesAndRebaseBaseline(t *testing.T) {
+	s, root, _, _, _, rootFile, _ := newPassivationFixture(t)
+	queue := subscribeDeltaTestClient(t, s, "roster", true)
+	workerID := root.WorkerID
+	write := func(model string) {
+		summary := deltaTestJSON(t, map[string]any{
+			"id": "root-persisted", "sessionId": "root-persisted", "activeSessionId": "root-active",
+			"sessionFile": rootFile, "runtimeKind": "top-level", "lifecycle": "live", "activity": "idle",
+			"model": model,
+		})
+		s.WriteRosterSummary(summary, &workerID)
+	}
+	write("initial-model")
+	first := takeDeltaPush(t, queue)
+	if len(first.Changed) != 1 || len(first.Removed) != 0 {
+		t.Fatalf("initial summary push = %#v", first)
+	}
+	write("initial-model")
+	assertNoDeltaPush(t, queue)
+	write("changed-model")
+	changed := takeDeltaPush(t, queue)
+	if len(changed.Changed) != 1 || len(changed.Removed) != 0 {
+		t.Fatalf("changed summary push = %#v", changed)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(changed.Changed[0].Summary, &fields); err != nil {
+		t.Fatal(err)
+	}
+	if string(fields["model"]) != `"changed-model"` {
+		t.Fatalf("changed push summary model = %s", fields["model"])
+	}
+	write("changed-model")
+	assertNoDeltaPush(t, queue)
+}
+
 func mustJSON(t testing.TB, value any) json.RawMessage {
 	t.Helper()
 	encoded, err := json.Marshal(value)
