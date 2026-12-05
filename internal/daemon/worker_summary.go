@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"bytes"
 	"encoding/json"
 	"path/filepath"
 	"strings"
@@ -91,6 +92,43 @@ func (w *Worker) HandleGetConnectionState() DaemonResponse {
 		AvailableThinkingLevels: state.AvailableThinkingLevels, IsBashRunning: state.IsBashRunning,
 		Goal: state.Goal, ContextUsage: state.ContextUsage,
 	}))
+}
+
+// emitActionUpdate broadcasts a queue projection only when it changes.
+func (w *Worker) emitActionUpdate(snapshot *SessionActionSnapshot) {
+	w.emitActionUpdateRaw(snapshot)
+}
+
+func (w *Worker) emitActionUpdateRaw(snapshot *SessionActionSnapshot) {
+	w.Mu.Lock()
+	defer w.Mu.Unlock()
+	if w.Core == nil || w.Events == nil {
+		return
+	}
+	var previous SessionActionSnapshot
+	if json.Unmarshal(w.Core.LastActionSnapshot, &previous) == nil && bytes.Equal(mustJSON(previous), mustJSON(*snapshot)) {
+		return
+	}
+	w.Core.LastActionSnapshot = mustJSON(*snapshot)
+	event, err := json.Marshal(map[string]any{"type": "session_action_update", "actions": snapshot})
+	if err != nil {
+		return
+	}
+	payload, err := w.Core.SessionEventPayload(event)
+	if err == nil {
+		w.Events.Send(SessionEventFrame(payload))
+	}
+}
+
+func (w *Worker) emitActionUpdateFresh() {
+	core := w.Snapshot()
+	snapshot := sessionSnapshot(&core)
+	w.emitActionUpdateRaw(&snapshot)
+}
+
+func mustJSON(value any) []byte {
+	encoded, _ := json.Marshal(value)
+	return encoded
 }
 
 // compactActionLabel collapses whitespace and limits an active queue label to 160 runes.

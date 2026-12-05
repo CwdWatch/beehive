@@ -66,6 +66,49 @@ func TestHandleGetConnectionStateIncludesSessionAndHeartbeat(t *testing.T) {
 	}
 }
 
+func TestEmitActionUpdateSuppressesUnchangedProjection(t *testing.T) {
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
+	events := worker.Events.Subscribe()
+	snapshot := SessionActionSnapshot{QueuedCount: 1, Steering: []string{"do this"}, FollowUps: []string{}}
+
+	worker.emitActionUpdate(&snapshot)
+	first := <-events
+	if first.OutboundType != "session_event" {
+		t.Fatalf("outbound type = %q", first.OutboundType)
+	}
+	var envelope struct {
+		Event struct {
+			Type string `json:"type"`
+		} `json:"event"`
+		Meta struct {
+			Sequence uint64 `json:"sequence"`
+		} `json:"meta"`
+	}
+	if err := json.Unmarshal(first.Payload, &envelope); err != nil {
+		t.Fatal(err)
+	}
+	if envelope.Event.Type != "session_action_update" || envelope.Meta.Sequence != 1 {
+		t.Fatalf("unexpected first event: %s", first.Payload)
+	}
+
+	worker.emitActionUpdate(&snapshot)
+	select {
+	case duplicate := <-events:
+		t.Fatalf("unchanged projection emitted duplicate: %s", duplicate.Payload)
+	default:
+	}
+
+	changed := SessionActionSnapshot{QueuedCount: 1, Steering: []string{"changed"}, FollowUps: []string{}}
+	worker.emitActionUpdate(&changed)
+	second := <-events
+	if err := json.Unmarshal(second.Payload, &envelope); err != nil {
+		t.Fatal(err)
+	}
+	if envelope.Event.Type != "session_action_update" || envelope.Meta.Sequence != 2 {
+		t.Fatalf("unexpected changed event: %s", second.Payload)
+	}
+}
+
 func TestProjectSummaryStatus(t *testing.T) {
 	lifecycle, activity, active := projectSummaryStatus(summaryProjection{Busy: true, HasRunningSubagents: true, HasQueued: true, MessageCount: 4})
 	if lifecycle != "live" || activity != "working" || !active {
