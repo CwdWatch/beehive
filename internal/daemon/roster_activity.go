@@ -2,10 +2,11 @@ package daemon
 
 import (
 	"encoding/json"
+	"os"
 	"sync/atomic"
 )
 
-const RosterPushDisableEnv = "PA_WORKER_DISABLE_ROSTER_PUSH"
+const RosterPushDisableEnv = "BEEHIVE_WORKER_DISABLE_ROSTER_PUSH"
 
 var RosterSessionEventTriggers = []string{"turn_start", "turn_end", "agent_end", "rlm_progress_note", "bash_start", "bash_end", "compaction_start", "compaction_end", "auto_retry_start", "auto_retry_end", "tool_execution_start", "tool_execution_end", "message_end", "session_action_update", "session_info_changed", "thinking_level_changed"}
 
@@ -50,6 +51,26 @@ type RosterPushQueue struct {
 
 func DisabledRosterPushQueue() *RosterPushQueue { return &RosterPushQueue{} }
 func NewRosterPushQueue() *RosterPushQueue      { return &RosterPushQueue{notify: make(chan struct{}, 1)} }
+
+// SpawnWorkerRosterPushQueue starts the serialized publisher for a worker. Call from
+// worker composition with the worker lifetime context; watchers share the returned queue.
+func SpawnWorkerRosterPushQueue(worker *Worker, done <-chan struct{}) *RosterPushQueue {
+	_, disabled := os.LookupEnv(RosterPushDisableEnv)
+	if worker == nil || disabled || worker.Config.Token == "" || worker.Config.SupervisorSocketPath == "" {
+		return DisabledRosterPushQueue()
+	}
+	return spawnRosterPushConsumer(func() error { return worker.PushRosterDelta() }, done)
+}
+
+func spawnRosterPushConsumer(publish func() error, done <-chan struct{}) *RosterPushQueue {
+	queue := NewRosterPushQueue()
+	go func() {
+		for queue.Next(done) {
+			_ = publish()
+		}
+	}()
+	return queue
+}
 func (q *RosterPushQueue) Push() {
 	if q == nil || q.notify == nil {
 		return

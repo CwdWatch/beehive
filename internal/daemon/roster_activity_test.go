@@ -2,9 +2,40 @@ package daemon
 
 import (
 	"encoding/json"
+	"sync/atomic"
 	"testing"
 	"time"
 )
+
+func TestRosterPushConsumerSerializesAndCoalesces(t *testing.T) {
+	done := make(chan struct{})
+	started := make(chan struct{}, 2)
+	release := make(chan struct{})
+	var calls atomic.Int32
+	queue := spawnRosterPushConsumer(func() error {
+		calls.Add(1)
+		started <- struct{}{}
+		<-release
+		return nil
+	}, done)
+	queue.Push()
+	<-started
+	for i := 0; i < 20; i++ {
+		queue.Push()
+	}
+	select {
+	case <-started:
+		t.Fatal("publisher overlapped while first flush was blocked")
+	default:
+	}
+	release <- struct{}{}
+	<-started
+	if got := calls.Load(); got != 2 {
+		t.Fatalf("calls after coalesced burst = %d, want 2", got)
+	}
+	close(done)
+	release <- struct{}{}
+}
 
 func TestRosterTriggerEnvelope(t *testing.T) {
 	for _, kind := range RosterSessionEventTriggers {
