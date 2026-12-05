@@ -213,6 +213,21 @@ func TestStreamOpenAICompletionsDroppedMidThinkingClassifiesAsStreamDrop(t *test
 	}
 }
 
+func TestStreamOpenAICompletionsDroppedMidTextClassifiesAsStreamDrop(t *testing.T) {
+	server := serveSSE(completionTextDelta)
+	defer server.Close()
+	eventTypes, message := streamEvents(t, completionStream(t, server.URL, nil))
+	if message == nil || message.StopReason != types.StopReasonError || message.ErrorMessage == nil {
+		t.Fatalf("dropped stream should end with an error: events=%v message=%#v", eventTypes, message)
+	}
+	if !strings.Contains(*message.ErrorMessage, "text block") || failureKind(message) != "stream_drop" {
+		t.Fatalf("unexpected drop classification: %#v", message)
+	}
+	if len(message.Content) != 1 || message.Content[0].Text == nil || message.Content[0].Text.Text != "Here is the first half of" {
+		t.Fatalf("partial text missing: %#v", message.Content)
+	}
+}
+
 func TestStreamOpenAICompletionsEmptyBodyIsStreamDrop(t *testing.T) {
 	server := serveSSE("")
 	defer server.Close()
