@@ -3,9 +3,15 @@ package ai
 import (
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
+	"unicode/utf8"
+
+	"github.com/csmoke66/beehive/internal/types"
 )
+
+var safetyContentFilterPattern = regexp.MustCompile(`content.?filter`)
 
 type StreamFailureKind string
 
@@ -145,10 +151,8 @@ func ClassifyStreamFailure(errorType *string, status *uint16) StreamFailureKind 
 	if t == "refusal" {
 		return StreamFailureRefusal
 	}
-	for _, p := range []string{"sensitive", "safety", "prohibited_content", "blocklist", "spii", "recitation", "contentfilter", "content-filter", "guardrail", "flagged"} {
-		if strings.Contains(t, p) {
-			return StreamFailureSafety
-		}
+	if classifyContains(t, "sensitive", "safety", "prohibited_content", "blocklist", "spii", "recitation", "guardrail", "flagged") || safetyContentFilterPattern.MatchString(t) {
+		return StreamFailureSafety
 	}
 	if strings.Contains(t, "overloaded") || (status != nil && *status == 529) {
 		return StreamFailureOverloaded
@@ -265,11 +269,11 @@ func TruncateRawPayload(raw string) string {
 	if len(raw) <= 2000 {
 		return raw
 	}
-	s := raw[:2000]
-	for !json.Valid([]byte(strconv.Quote(s))) {
-		s = s[:len(s)-1]
+	end := 2000
+	for !utf8.ValidString(raw[:end]) {
+		end--
 	}
-	return s + "…"
+	return raw[:end] + "…"
 }
 
 func ptr[T any](v T) *T { return &v }
@@ -449,4 +453,98 @@ func (e *ProviderConnectionError) Message() string {
 		}
 	}
 	return "Connection error."
+}
+
+// FromHTTPStatusBody builds a provider HTTP error and classifies a structured response body.
+func ProviderErrorFromHTTPStatusBody(status uint16, body string, headers map[string]string) ProviderError {
+	message := strconv.Itoa(int(status))
+	if strings.TrimSpace(body) != "" {
+		message += " " + body
+	}
+	httpError := &StreamFailureProviderHttpError{Message: message, Status: &status, Body: &body, Headers: headers}
+	info, detail := extractHTTP(httpError)
+	if info.Kind != StreamFailureUnknown {
+		httpError.Message = StreamFailureMessage(&info, detail)
+	}
+	return ProviderError{Kind: "http", HTTP: httpError}
+}
+
+const providerBlockedMessage = "The provider declined this step without giving a specific reason. This may be a false positive; it doesn't mean the reverse-engineering task is disallowed. I'll pick up from the saved results rather than retrying the interrupted step."
+
+func diagnosticErrorInfo(e *ProviderError) *types.DiagnosticErrorInfo {
+	var name *string
+	message := e.Error()
+	var code *types.DiagnosticCode
+	switch e.Kind {
+	case "stream_failure":
+		name = ptr("StreamFailureError")
+	case "http":
+		name = e.HTTP.SDKName
+		if name == nil {
+			name = ptr("Error")
+		}
+	case "connection":
+		name = ptr(e.Connection.ErrorName())
+	case "transport":
+		if e.Transport.CloseCode == nil {
+			name = ptr("Error")
+		} else {
+			name = ptr("WebSocketCloseError")
+			n := types.JsNumber(*e.Transport.CloseCode)
+			code = &types.DiagnosticCode{Number: &n}
+		}
+	case "aborted":
+		name = ptr("AbortError")
+		message = "Request was aborted"
+	}
+	return &types.DiagnosticErrorInfo{Name: name, Message: message, Code: code}
+}
+
+// RecordStreamFailure records the terminal provider failure in the assistant message and log.
+func RecordStreamFailure(provider, model, api string, output *types.AssistantMessage, e *ProviderError) {
+	if output.StopReason != types.StopReasonError {
+		return
+	}
+	info := ExtractStreamFailureInfo(e)
+	redacted := info.Kind == StreamFailureRefusal || info.Kind == StreamFailureSafety
+	if redacted {
+		info.Raw = nil
+		output.Content = []types.AssistantContentBlock{{Type: "text", Text: &types.TextContent{Text: providerBlockedMessage, Rest: types.NewOrderedObject()}}}
+		output.StopReason = types.StopReasonStop
+		output.StopReasonRaw = nil
+		output.ErrorMessage = nil
+	}
+	refusal, hasRefusal := output.Rest.Values[RefusalDetailsKey]
+	delete(output.Rest.Values, RefusalDetailsKey)
+	details, err := json.Marshal(info)
+	if err != nil {
+		details = []byte("null")
+	}
+	var obj map[string]json.RawMessage
+	_ = json.Unmarshal(details, &obj)
+	if hasRefusal {
+		obj["refusal"] = refusal
+		details, _ = json.Marshal(obj)
+	}
+	diagnostic := CreateAssistantMessageDiagnostic("provider_stream_failure", func() *types.DiagnosticErrorInfo {
+		if redacted {
+			return nil
+		}
+		return diagnosticErrorInfo(e)
+	}(), details)
+	AppendAssistantMessageDiagnostic(output, diagnostic)
+	rawMessage := e.Error()
+	cause := any(rawMessage)
+	errorMessage := ""
+	if output.ErrorMessage != nil {
+		errorMessage = *output.ErrorMessage
+	}
+	if redacted || rawMessage == errorMessage {
+		cause = nil
+	} else {
+		cause = TruncateRawPayload(rawMessage)
+	}
+	GetLogger("ai.provider").Error("provider stream failure", map[string]any{
+		"provider": provider, "model": model, "api": api, "kind": info.Kind, "providerErrorType": info.ProviderErrorType, "status": info.Status, "requestId": info.RequestID, "message": output.ErrorMessage, "cause": cause,
+	})
 }

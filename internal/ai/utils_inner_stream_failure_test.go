@@ -1,8 +1,11 @@
 package ai
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
+
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 func TestClassifyStreamFailureAndMessage(t *testing.T) {
@@ -62,5 +65,57 @@ func TestHTTPFailureExtraction(t *testing.T) {
 	}
 	if got := FormatStreamFailureMessage(p); got != "Provider rate limit exceeded (rate_limit_error, 429): slow [request_id: req]" {
 		t.Fatal(got)
+	}
+}
+
+func TestProviderErrorFromStatusAndRecordRedaction(t *testing.T) {
+	status := uint16(400)
+	err := ProviderErrorFromHTTPStatusBody(status, `{"error":{"type":"invalid_request_error","message":"bad input"}}`, nil)
+	if got := FormatStreamFailureMessage(&err); got != "Provider rejected the request (invalid_request_error, 400): bad input" {
+		t.Fatalf("message %q", got)
+	}
+	reason := "refusal"
+	refusal, _ := json.Marshal(map[string]any{"type": "refusal", "explanation": "secret"})
+	out := types.AssistantMessage{StopReason: types.StopReasonError, ErrorMessage: ptr("provider leak"), StopReasonRaw: &reason, Rest: types.NewOrderedObject()}
+	out.Rest.Set(RefusalDetailsKey, refusal)
+	SetLogSink(func(entry LogEntry) {
+		if entry.Msg != "provider stream failure" {
+			t.Errorf("unexpected log: %#v", entry)
+		}
+		if entry.Fields["cause"] != nil {
+			t.Errorf("redacted cause leaked: %#v", entry.Fields["cause"])
+		}
+	})
+	defer SetLogSink(nil)
+	refusalErr := ProviderError{Kind: "stream_failure", Failure: StreamFailureFromStopReason(&reason, nil)}
+	RecordStreamFailure("p", "m", "a", &out, &refusalErr)
+	if out.StopReason != types.StopReasonStop || out.ErrorMessage != nil || out.StopReasonRaw != nil {
+		t.Fatalf("failure not redacted: %#v", out)
+	}
+	if len(out.Content) != 1 || out.Content[0].Text == nil || out.Content[0].Text.Text != providerBlockedMessage {
+		t.Fatalf("unexpected content: %#v", out.Content)
+	}
+	if _, ok := out.Rest.Values[RefusalDetailsKey]; ok {
+		t.Fatal("refusal details remain in message rest")
+	}
+	if len(out.Diagnostics) != 1 || out.Diagnostics[0].Error != nil {
+		t.Fatalf("unexpected diagnostics: %#v", out.Diagnostics)
+	}
+}
+func TestStreamDropFailureDetails(t *testing.T) {
+	e := StreamDropFailure(OpenStreamBlockToolCall)
+	if e.Info.Kind != StreamFailureStreamDrop || e.Info.ProviderErrorType == nil || *e.Info.ProviderErrorType != "stream_drop" {
+		t.Fatalf("unexpected info %#v", e.Info)
+	}
+	if !strings.Contains(e.Message, "inside a tool-call block") {
+		t.Fatal(e.Message)
+	}
+}
+
+func TestTruncateRawPayloadKeepsUTF8Boundary(t *testing.T) {
+	raw := strings.Repeat("a", 1999) + "🔥" + "x"
+	got := TruncateRawPayload(raw)
+	if !strings.HasSuffix(got, "…") || !strings.HasPrefix(got, strings.Repeat("a", 1999)) || strings.Contains(got, "🔥") {
+		t.Fatalf("unexpected truncation %q", got)
 	}
 }
