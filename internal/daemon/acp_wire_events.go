@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"encoding/base64"
 	"fmt"
 	"strings"
 )
@@ -53,6 +54,18 @@ func AcpWireUpdates(event map[string]any, state *AcpWireMappingState) []AcpSessi
 			state.ActiveAssistantMessageID = ""
 		}
 		return nil
+	case "goal_update":
+		return acpGoalUpdate(event)
+	case "compaction_end":
+		return acpCompactionUpdate(event)
+	case "rlm_child_update":
+		return acpChildUpdate(event)
+	case "refine_complete":
+		return acpRefineComplete(event)
+	case "refine_failed":
+		return acpRefineFailed(event)
+	case "ipython_sent_agent_message":
+		return acpAgentMessageUpdate(event)
 	case "tool_execution_start":
 		id := strValue(event["toolCallId"])
 		name := strValue(event["toolName"])
@@ -78,6 +91,9 @@ func AcpWireUpdates(event map[string]any, state *AcpWireMappingState) []AcpSessi
 		fields := map[string]any{"toolCallId": strValue(event["toolCallId"]), "status": status}
 		if text := AcpToolResultText(event["result"]); text != "" {
 			fields["content"] = []AcpToolCallContent{NewAcpToolCallContent(text)}
+		}
+		if rich := acpIpythonRichOutput(event["result"]); rich != nil {
+			fields["_meta"] = BeehiveMeta(BeehiveSessionMeta{Ipython: rich})
 		}
 		return []AcpSessionUpdate{AcpUpdate("tool_call_update", fields)}
 	case "bash_start":
@@ -119,10 +135,22 @@ func AcpBashToolCallID(id string, hasID bool) string {
 }
 func AcpToolResultText(v any) string {
 	if m, ok := v.(map[string]any); ok {
+		if s, ok := m["output"].(string); ok {
+			if s != "" {
+				return s
+			}
+			return ""
+		}
 		if s, ok := m["text"].(string); ok {
-			return s
+			if s != "" {
+				return s
+			}
+			return ""
 		}
 		return AcpContentText(m["content"])
+	}
+	if s, ok := v.(string); ok {
+		return s
 	}
 	return AcpContentText(v)
 }
@@ -131,15 +159,139 @@ func AcpContentText(v any) string {
 	if !ok {
 		return ""
 	}
-	var out strings.Builder
+	var parts []string
 	for _, raw := range blocks {
 		m, ok := raw.(map[string]any)
-		if !ok {
+		if !ok || m["type"] != "text" {
 			continue
 		}
-		if m["type"] == "text" {
-			out.WriteString(strValue(m["text"]))
+		if text := strValue(m["text"]); text != "" {
+			parts = append(parts, text)
 		}
 	}
-	return out.String()
+	return strings.Join(parts, "\n")
+}
+
+func acpMetaInfo(meta BeehiveSessionMeta) []AcpSessionUpdate {
+	return []AcpSessionUpdate{AcpSessionInfoUpdate(BeehiveMeta(meta))}
+}
+func acpGoalUpdate(e map[string]any) []AcpSessionUpdate {
+	g, _ := e["goal"].(map[string]any)
+	return acpMetaInfo(BeehiveSessionMeta{Goal: &BeehiveGoalMeta{Status: strValue(g["status"]), Objective: stringPtr(g["objective"]), TokenBudget: uintPtr(g["tokenBudget"]), TokensUsed: uintPtr(g["tokensUsed"])}})
+}
+func acpCompactionUpdate(e map[string]any) []AcpSessionUpdate {
+	r, _ := e["result"].(map[string]any)
+	return acpMetaInfo(BeehiveSessionMeta{Compaction: &BeehiveCompactionMeta{TokensBefore: uintPtr(r["tokensBefore"]), Summary: stringPtr(r["summary"])}})
+}
+func acpChildUpdate(e map[string]any) []AcpSessionUpdate {
+	c, _ := e["child"].(map[string]any)
+	sub := []BeehiveSubagentMeta{{ID: strValue(c["id"]), SessionName: stringPtr(c["sessionName"]), Status: strValue(c["status"]), Model: stringPtr(c["model"]), TokenCount: uintPtr(c["tokenCount"]), Error: stringPtr(c["error"])}}
+	return acpMetaInfo(BeehiveSessionMeta{Subagents: &sub})
+}
+func acpRefineComplete(e map[string]any) []AcpSessionUpdate {
+	r, _ := e["result"].(map[string]any)
+	var changes []string
+	if rows, ok := r["appliedEdits"].([]any); ok {
+		for _, raw := range rows {
+			edit, ok := raw.(map[string]any)
+			if !ok || edit["applied"] != true {
+				continue
+			}
+			a, aok := edit["action"].(string)
+			k, kok := edit["kind"].(string)
+			id, iok := edit["id"].(string)
+			if aok && kok && iok {
+				changes = append(changes, a+" "+k+":"+id)
+			}
+		}
+	}
+	var cp *[]string
+	if len(changes) > 0 {
+		cp = &changes
+	}
+	return acpMetaInfo(BeehiveSessionMeta{Refinement: &BeehiveRefinementMeta{Status: "complete", Summary: stringPtr(r["summary"]), Changes: cp}})
+}
+func acpRefineFailed(e map[string]any) []AcpSessionUpdate {
+	return acpMetaInfo(BeehiveSessionMeta{Refinement: &BeehiveRefinementMeta{Status: "failed", Error: stringPtr(e["error"])}})
+}
+func acpAgentMessageUpdate(e map[string]any) []AcpSessionUpdate {
+	m, _ := e["message"].(map[string]any)
+	targetMap, _ := m["target"].(map[string]any)
+	target := stringPtr(targetMap["sessionName"])
+	if target == nil {
+		target = stringPtr(targetMap["sessionId"])
+	}
+	return acpMetaInfo(BeehiveSessionMeta{AgentMessage: &BeehiveAgentMessageMeta{ToolCallID: strValue(e["toolCallId"]), Target: target, DeliveryStatus: stringPtr(m["deliveryStatus"])}})
+}
+func stringPtr(v any) *string {
+	if s, ok := v.(string); ok {
+		return &s
+	}
+	return nil
+}
+func uintPtr(v any) *uint64 {
+	switch n := v.(type) {
+	case uint64:
+		return &n
+	case uint:
+		return u64(n)
+	case int:
+		if n >= 0 {
+			return u64(uint64(n))
+		}
+	case int64:
+		if n >= 0 {
+			return u64(uint64(n))
+		}
+	case float64:
+		if n >= 0 && n == float64(uint64(n)) {
+			return u64(uint64(n))
+		}
+	}
+	return nil
+}
+func u64(n uint64) *uint64 { return &n }
+func acpIpythonRichOutput(v any) any {
+	result, _ := v.(map[string]any)
+	details, _ := result["details"].(map[string]any)
+	if details == nil {
+		return nil
+	}
+	out := map[string]any{}
+	if rows, ok := details["attachments"].([]any); ok && len(rows) > 0 {
+		attachments := []any{}
+		for _, raw := range rows {
+			a, ok := raw.(map[string]any)
+			if !ok {
+				continue
+			}
+			row := map[string]any{}
+			if s, ok := a["mimeType"].(string); ok {
+				row["mimeType"] = s
+			}
+			if s, ok := a["path"].(string); ok {
+				row["path"] = s
+			}
+			if s, ok := a["data"].(string); ok {
+				padding := uint64(0)
+				if strings.HasSuffix(s, "==") {
+					padding = 2
+				} else if strings.HasSuffix(s, "=") {
+					padding = 1
+				}
+				row["bytes"] = uint64(len(s))*3/4 - padding
+			}
+			attachments = append(attachments, row)
+		}
+		if len(attachments) > 0 {
+			out["attachments"] = attachments
+		}
+	}
+	if diffs, ok := details["diffs"].([]any); ok {
+		out["diffCount"] = uint64(len(diffs))
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
