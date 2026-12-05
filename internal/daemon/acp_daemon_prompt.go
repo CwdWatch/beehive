@@ -147,11 +147,23 @@ func AcpRunPrompt(id any, params map[string]any, admissionID string, state *AcpD
 		return AcpCancelledResponse(id)
 	}
 	initialStatus, initialJobs, err := backend.PromptAutonomousStatus(sessionID, false)
+	if state.AcpTurnCancelled(admissionID) {
+		_ = backend.CancelPrompt(sessionID, admissionID)
+		producer.FinishPrompt(turnID)
+		state.AcpFinishPrompt(admissionID)
+		return AcpCancelledResponse(id)
+	}
 	if err != nil {
 		initialStatus = nil
 		initialJobs = 0
 	}
 	initialChildren, err := backend.OutstandingSubagents(sessionID)
+	if state.AcpTurnCancelled(admissionID) {
+		_ = backend.CancelPrompt(sessionID, admissionID)
+		producer.FinishPrompt(turnID)
+		state.AcpFinishPrompt(admissionID)
+		return AcpCancelledResponse(id)
+	}
 	if err != nil {
 		return AcpPromptFailure(id, err.Error(), err.Error(), producer, state, admissionID)
 	}
@@ -178,10 +190,22 @@ func AcpRunPrompt(id any, params map[string]any, admissionID string, state *AcpD
 			return AcpPromptFailure(id, err.Error(), "ACP lifecycle reconciliation failed: "+err.Error(), producer, state, admissionID)
 		}
 		settledStatus, settledJobs, err = backend.PromptAutonomousStatus(sessionID, true)
+		if state.AcpTurnCancelled(admissionID) {
+			_ = backend.CancelPrompt(sessionID, admissionID)
+			producer.FinishPrompt(turnID)
+			state.AcpFinishPrompt(admissionID)
+			return AcpCancelledResponse(id)
+		}
 		if err != nil {
 			return AcpPromptFailure(id, err.Error(), "ACP lifecycle reconciliation failed: "+err.Error(), producer, state, admissionID)
 		}
 		settledChildren, err = backend.OutstandingSubagents(sessionID)
+		if state.AcpTurnCancelled(admissionID) {
+			_ = backend.CancelPrompt(sessionID, admissionID)
+			producer.FinishPrompt(turnID)
+			state.AcpFinishPrompt(admissionID)
+			return AcpCancelledResponse(id)
+		}
 		if err != nil {
 			return AcpPromptFailure(id, err.Error(), "ACP lifecycle reconciliation failed: "+err.Error(), producer, state, admissionID)
 		}
@@ -202,7 +226,14 @@ func AcpRunPrompt(id any, params map[string]any, admissionID string, state *AcpD
 		state.AcpFinishPrompt(admissionID)
 		return AcpTurnFailure(id, "Failed to publish ACP completion", "Failed to publish ACP completion")
 	}
-	stop := AcpStopReasonForStatus(state.AcpTurnCancelled(admissionID), settledStatus, assistantStop)
+	state.mu.Lock()
+	if state.Session != nil && state.Session.AcpSessionID == pp.SessionID && state.Session.AssistantStopReason != "" {
+		reason := types.StopReason(state.Session.AssistantStopReason)
+		assistantStop = &reason
+	}
+	cancelled := state.Session == nil || state.Session.Turn == nil || state.Session.Turn.AdmissionID != admissionID || state.Session.Turn.Cancelled
+	state.mu.Unlock()
+	stop := AcpStopReasonForStatus(cancelled, settledStatus, assistantStop)
 	state.AcpFinishPrompt(admissionID)
 	return AcpJSONRPCResponse(id, map[string]any{"stopReason": stop})
 }
