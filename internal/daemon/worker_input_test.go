@@ -1,17 +1,67 @@
 package daemon
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
+	"net"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestWorkerInputPauseLeaseOwnershipAndCancellation(t *testing.T) {
-	worker := NewWorker(WorkerConfig{ActiveSessionID: "s1"}, nil)
+	socketPath := filepath.Join(t.TempDir(), "supervisor.sock")
+	listener, err := net.Listen("unix", socketPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	type rosterReply struct {
+		command map[string]any
+		err     error
+	}
+	serverResult := make(chan rosterReply, 1)
+	go func() {
+		conn, err := listener.Accept()
+		if err != nil {
+			serverResult <- rosterReply{err: err}
+			return
+		}
+		defer conn.Close()
+		_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+		if _, err = conn.Write([]byte("{\"type\":\"daemon_hello\"}\n")); err != nil {
+			serverResult <- rosterReply{err: err}
+			return
+		}
+		line, err := bufio.NewReader(conn).ReadBytes('\n')
+		if err != nil {
+			serverResult <- rosterReply{err: err}
+			return
+		}
+		var envelope struct {
+			ID      string         `json:"id"`
+			Command map[string]any `json:"command"`
+		}
+		if err = json.Unmarshal(line, &envelope); err != nil {
+			serverResult <- rosterReply{err: err}
+			return
+		}
+		response, err := json.Marshal(map[string]any{"type": "response", "id": envelope.ID, "success": true})
+		if err != nil {
+			serverResult <- rosterReply{err: err}
+			return
+		}
+		if _, err = conn.Write(append(response, '\n')); err != nil {
+			serverResult <- rosterReply{err: err}
+			return
+		}
+		serverResult <- rosterReply{command: envelope.Command}
+	}()
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "s1", SupervisorSocketPath: socketPath, Token: "token"}, nil)
 	worker.Core.Created = true
 	acquired := worker.HandleAcquireSessionInputPause(json.RawMessage(`{"leaseKey":"editor","clientId":"client"}`))
 	if !acquired.Success {
@@ -34,12 +84,24 @@ func TestWorkerInputPauseLeaseOwnershipAndCancellation(t *testing.T) {
 	}
 
 	admission := "admission-1"
+	worker.promptAdmissions.register(admission)
 	worker.Core.Enqueue(LaneSteering, QueuedItem{Message: "pending", AdmissionID: &admission})
 	cancelled := worker.HandleCancelPromptAdmission(json.RawMessage(`{"admissionId":"admission-1"}`))
 	var status map[string]string
 	encodedStatus, _ := json.Marshal(cancelled.Data)
 	if err := json.Unmarshal(encodedStatus, &status); err != nil || status["status"] != "cancelled" || len(worker.Core.Steering) != 0 {
 		t.Fatalf("queued admission not cancelled: response=%#v queue=%#v err=%v", cancelled, worker.Core.Steering, err)
+	}
+	select {
+	case result := <-serverResult:
+		if result.err != nil {
+			t.Fatal(result.err)
+		}
+		if result.command["type"] != "worker_roster_delta" {
+			t.Fatalf("roster command = %#v", result.command)
+		}
+	case <-time.After(6 * time.Second):
+		t.Fatal("timed out waiting for roster delta")
 	}
 }
 

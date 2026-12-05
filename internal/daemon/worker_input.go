@@ -3,6 +3,7 @@ package daemon
 import (
 	"encoding/json"
 	"fmt"
+	"log"
 	"os"
 	"strings"
 	"time"
@@ -255,6 +256,9 @@ func (w *Worker) HandleCancelPromptAdmission(payload json.RawMessage) DaemonResp
 		w.checkpointQueueRecovery(QueueCheckpoint{Operation: "queue_dropped"})
 		w.notifyInboxWork()
 		w.signalStateChanged()
+		if err := w.PushRosterDelta(); err != nil {
+			log.Printf("unable to push roster delta after prompt admission cancellation: %v", err)
+		}
 	}
 	if abortRunning && w.Engine != nil {
 		w.Engine.AbortInFlightTurn()
