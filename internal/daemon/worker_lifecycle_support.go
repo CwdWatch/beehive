@@ -250,6 +250,7 @@ func (w *Worker) RefreshReplacedSessionState(ctx context.Context) error {
 	if err := engine.ConfigureRLMIdentity(identity); err != nil {
 		return err
 	}
+	w.refreshAgentMessageIdentity()
 	if err := w.ReseedRlmChildren(ctx); err != nil {
 		return err
 	}

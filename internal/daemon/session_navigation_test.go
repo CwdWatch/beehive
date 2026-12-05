@@ -106,6 +106,28 @@ func (h *replacementHooks) InstallSession(*SessionFile, *SessionLease) error {
 func (h *replacementHooks) RestoreSessionModel(string) error           { return h.step("model") }
 func (h *replacementHooks) RebuildSessionContext([]SessionEntry) error { return h.step("rebuild") }
 func (h *replacementHooks) RefreshSessionState() error                 { return h.step("refresh") }
+func TestReplacementRefreshesAgentMessageIdentity(t *testing.T) {
+	dir := t.TempDir()
+	engine, err := NewAgentSessionEngine(AgentEngineConfig{AgentDir: dir, CWD: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(engine.Close)
+	engine.SetSessionSummary(map[string]any{"sessionId": "old", "sessionFile": "old.jsonl"})
+	worker := NewWorker(WorkerConfig{AgentDir: dir, ActiveSessionID: "active"}, engine)
+	worker.Core.CWD = dir
+	replacement := NewSessionFile(dir, nil, 0)
+	worker.Core.Store = replacement
+	if err := worker.RefreshReplacedSessionState(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	got := FamilyIdentityFromSummary(engine.SessionSummary(), "active")
+	want := FamilyIdentity{ActiveSessionID: "active", SessionID: replacement.SessionID()}
+	if got != want {
+		t.Fatalf("replacement identity = %+v, want %+v", got, want)
+	}
+}
+
 func TestPrepareNewSessionKeepsMemoryOnlySession(t *testing.T) {
 	cwd := t.TempDir()
 	parent := filepath.Join(cwd, "parent.jsonl")

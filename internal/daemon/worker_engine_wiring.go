@@ -386,6 +386,39 @@ func (w *Worker) installWorkerEngineWiring(engine *AgentSessionEngine) {
 }
 
 // PushRosterDelta requests one coalesced worker_roster_delta publication.
+// refreshAgentMessageIdentity updates the messaging host before the next turn can use it.
+func (w *Worker) refreshAgentMessageIdentity() {
+	engine, ok := w.Engine.(*AgentSessionEngine)
+	if !ok {
+		return
+	}
+	w.Mu.Lock()
+	session := w.Core
+	store := session.Store
+	if store == nil {
+		w.Mu.Unlock()
+		return
+	}
+	summary := map[string]any{
+		"sessionId": store.SessionID(), "activeSessionId": session.ActiveSessionID,
+		"sessionFile": store.Path, "cwd": session.CWD, "runtimeKind": session.RuntimeKind,
+		"rlmDepth": session.RLMDepth,
+	}
+	for key, value := range map[string]*string{
+		"parentActiveSessionId": session.ParentActiveSessionID,
+		"parentSessionId":       session.ParentSessionID,
+		"parentSessionPath":     store.Header.ParentSession,
+		"rlmChildId":            session.RLMChildID,
+		"sessionName":           store.SessionName(),
+	} {
+		if value != nil {
+			summary[key] = *value
+		}
+	}
+	w.Mu.Unlock()
+	engine.SetSessionSummary(summary)
+}
+
 func (w *Worker) PushRosterDelta() {
 	w.rosterPushes.Push()
 }

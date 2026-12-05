@@ -508,23 +508,7 @@ func (w *Worker) HandleCreate(ctx context.Context, payload json.RawMessage) Daem
 			return responseFailure(nil, command, closeErr.Error(), nil)
 		}
 	}
-	if engine, ok := w.Engine.(*AgentSessionEngine); ok {
-		summary := map[string]any{
-			"sessionId": store.SessionID(), "activeSessionId": w.Config.ActiveSessionID,
-			"sessionFile": store.Path, "cwd": request.CWD, "runtimeKind": w.Snapshot().RuntimeKind,
-			"rlmChildId": childID, "rlmDepth": valueOrZero(effectiveDepth),
-		}
-		for key, value := range map[string]*string{
-			"parentActiveSessionId": request.ParentActiveSessionID,
-			"parentSessionId":       request.ParentSessionID,
-			"parentSessionPath":     store.Header.ParentSession,
-		} {
-			if value != nil {
-				summary[key] = *value
-			}
-		}
-		engine.SetSessionSummary(summary)
-	}
+	w.refreshAgentMessageIdentity()
 	w.SessionCreated(store.SessionID())
 	w.rebindCreateHerdrReporter(fields, request, store)
 	var engine *AgentSessionEngine
