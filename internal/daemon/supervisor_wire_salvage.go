@@ -1,9 +1,6 @@
 package daemon
 
-import (
-	"encoding/json"
-	"errors"
-)
+import "encoding/json"
 
 // SalvageID extracts a string request id from a valid JSON command line.
 func SalvageID(line string) *string {
@@ -64,7 +61,7 @@ func StreamedAttachLines(response StreamedAttachResponse, activeSessionID string
 	data, events, err := stream(response.Data, activeSessionID, purpose)
 	if err != nil {
 		message := err.Error()
-		failure := StreamedAttachResponse{ID: response.ID, Command: response.Command, Success: false, Error: &message}
+		failure := StreamedAttachResponse{Type: "response", ID: response.ID, Command: response.Command, Success: false, Error: &message}
 		line, _ := json.Marshal(failure)
 		return [][]byte{line}, false
 	}
@@ -78,18 +75,18 @@ func StreamedAttachLines(response StreamedAttachResponse, activeSessionID string
 	return lines, false
 }
 
-// supervisorAttachStreamAdapter provides the real attach-snapshot encoding path.
+// supervisorAttachStreamAdapter is the Supervisor contract for chunked snapshots.
 type supervisorAttachStreamAdapter interface {
 	StreamAttachSnapshot(json.RawMessage, string, SnapshotPurpose) (json.RawMessage, []json.RawMessage, error)
 }
 
+var _ supervisorAttachStreamAdapter = (*Supervisor)(nil)
+
+func (s *Supervisor) StreamAttachSnapshot(raw json.RawMessage, activeSessionID string, purpose SnapshotPurpose) (json.RawMessage, []json.RawMessage, error) {
+	return StreamAttachSnapshot(raw, activeSessionID, purpose)
+}
+
 // streamedAttachLines is the supervisor operation used by command response routing.
 func (s *Supervisor) streamedAttachLines(response StreamedAttachResponse, activeSessionID string, purpose SnapshotPurpose) ([][]byte, bool) {
-	adapter, ok := any(s).(supervisorAttachStreamAdapter)
-	if !ok {
-		return StreamedAttachLines(response, activeSessionID, purpose, func(json.RawMessage, string, SnapshotPurpose) (json.RawMessage, []json.RawMessage, error) {
-			return nil, nil, errors.New("attach stream adapter is not installed")
-		})
-	}
-	return StreamedAttachLines(response, activeSessionID, purpose, adapter.StreamAttachSnapshot)
+	return StreamedAttachLines(response, activeSessionID, purpose, s.StreamAttachSnapshot)
 }

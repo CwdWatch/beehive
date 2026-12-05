@@ -78,14 +78,7 @@ func (g *ShutdownGates) BeginSignalDrain(controller ShutdownController) bool {
 // supervisorShutdownAdapter exposes resident stop operations to the Supervisor state machine.
 type supervisorShutdownAdapter interface{ ShutdownController() ShutdownController }
 
-func (s *Supervisor) shutdownAdapter() (ShutdownController, bool) {
-	adapter, ok := any(s).(supervisorShutdownAdapter)
-	if !ok {
-		s.logLine("shutdown operations are unavailable: worker stop adapter is not installed")
-		return nil, false
-	}
-	return adapter.ShutdownController(), true
-}
+var _ supervisorShutdownAdapter = (*Supervisor)(nil)
 
 // ensureShutdownStarted is the one-owner terminal stop entry. It does not inherit an
 // initiating connection's cancellation context.
@@ -98,10 +91,7 @@ func (s *Supervisor) ensureShutdownStarted() {
 
 func (s *Supervisor) beginShutdown() {
 	s.shuttingDown.Store(true)
-	controller, ok := s.shutdownAdapter()
-	if !ok {
-		return
-	}
+	controller := s.ShutdownController()
 	for _, resident := range controller.ShutdownResidents() {
 		resident.RetireStopped()
 		if err := resident.PersistStopTombstone(context.Background()); err != nil {
@@ -122,10 +112,7 @@ func (s *Supervisor) beginSignalDrain() bool {
 	if s.acceptExit.Load() || s.shuttingDown.Swap(true) {
 		return false
 	}
-	controller, ok := s.shutdownAdapter()
-	if !ok {
-		return false
-	}
+	controller := s.ShutdownController()
 	controller.LogShutdown("received shutdown signal; entering graceful drain: new client commands refused, running turns settle through routed shutdown")
 	controller.BroadcastShutdown(DaemonClosingShutdownEvent())
 	go s.ensureShutdownStarted()

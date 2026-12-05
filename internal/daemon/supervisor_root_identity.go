@@ -128,6 +128,8 @@ type RootRosterLookup interface {
 	RootRosterSummary(activeSessionID string) (map[string]any, bool)
 }
 
+var _ RootRosterLookup = (*Supervisor)(nil)
+
 // SyncRootIdentityFromRoster follows the root row for a worker address. Missing rows
 // keep quarantine active; a root row with no durable session identity is nevertheless live.
 func SyncRootIdentityFromRoster(state RootIdentityState, roster RootRosterLookup, activeSessionID, movedAt string) bool {
@@ -390,11 +392,6 @@ func (s *Supervisor) RootRosterSummary(activeSessionID string) (map[string]any, 
 // syncRootIdentityFromRoster follows only this worker's root row; child rows and missing
 // rows cannot lift its identity quarantine. Caller holds resident.mu.
 func (s *Supervisor) syncRootIdentityFromRoster(resident *ResidentWorker) bool {
-	roster, ok := any(s).(RootRosterLookup)
-	if !ok {
-		s.logLine("root identity roster lookup is unavailable")
-		return false
-	}
-	summary, found := roster.RootRosterSummary(resident.WorkerID)
+	summary, found := s.RootRosterSummary(resident.WorkerID)
 	return FollowRootRosterSummary(&supervisorResidentIdentityState{supervisor: s, resident: resident}, found, summary, NowISO())
 }

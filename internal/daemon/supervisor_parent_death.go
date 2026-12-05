@@ -254,9 +254,5 @@ func (s *Supervisor) closeDeadChild(ctx context.Context, child *ResidentWorker) 
 
 // stopWorker applies the normal supervisor-owned durable retirement after a child's routed kill.
 func (s *Supervisor) stopWorker(ctx context.Context, resident *ResidentWorker) error {
-	operations, ok := any(s).(WorkerStopOperations)
-	if !ok {
-		return fmt.Errorf("worker stop operations are not installed")
-	}
-	return StopWorker(ctx, operations, resident)
+	return StopWorker(ctx, s, resident)
 }
