@@ -80,6 +80,10 @@ func (e *AgentSessionEngine) refreshGoalContinuationWork() {
 			}
 		}
 	}
+	var awaitingReply uint64
+	if e.children != nil && e.children.AnyAwaitingReply() {
+		awaitingReply = 1
+	}
 	var bash uint64
 	if handles := e.BuiltHandles(); handles != nil && handles.BackgroundBashProbe != nil {
 		if count := handles.BackgroundBashProbe(); count > 0 {
@@ -87,6 +91,7 @@ func (e *AgentSessionEngine) refreshGoalContinuationWork() {
 		}
 	}
 	e.goalContinuation.UpdateWork(inputQueued, children, bash)
+	e.goalContinuation.UpdateAwaitingChildReplies(awaitingReply)
 }
 
 // RetryGoalContinuation reevaluates queued-input, child, and bash gates after a lifecycle event.

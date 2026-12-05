@@ -12,6 +12,7 @@ type GoalContinuationGate struct {
 	inputQueued         bool
 	outstandingChildren uint64
 	backgroundBash      uint64
+	awaitingChildReply  uint64
 	held                *GoalTurnEndWork
 	admit               func(GoalTurnEndWork)
 	purge               func()
@@ -42,10 +43,17 @@ func (g *GoalContinuationGate) UpdateWork(inputQueued bool, children, bash uint6
 	g.mu.Unlock()
 }
 
+// UpdateAwaitingChildReplies records admitted child tasks that still owe this session a reply.
+func (g *GoalContinuationGate) UpdateAwaitingChildReplies(children uint64) {
+	g.mu.Lock()
+	g.awaitingChildReply = children
+	g.mu.Unlock()
+}
+
 // Deliver admits work immediately when all settle gates pass; otherwise retains it.
 func (g *GoalContinuationGate) Deliver(work GoalTurnEndWork) bool {
 	g.mu.Lock()
-	if g.inputQueued || g.outstandingChildren > 0 || g.backgroundBash > 0 {
+	if g.inputQueued || g.outstandingChildren > 0 || g.awaitingChildReply > 0 || g.backgroundBash > 0 {
 		copy := work
 		g.held = &copy
 		g.mu.Unlock()
@@ -62,7 +70,7 @@ func (g *GoalContinuationGate) Deliver(work GoalTurnEndWork) bool {
 // RetryHeld admits the held item after its gates pass.
 func (g *GoalContinuationGate) RetryHeld() bool {
 	g.mu.Lock()
-	if g.held == nil || g.inputQueued || g.outstandingChildren > 0 || g.backgroundBash > 0 {
+	if g.held == nil || g.inputQueued || g.outstandingChildren > 0 || g.awaitingChildReply > 0 || g.backgroundBash > 0 {
 		g.mu.Unlock()
 		return false
 	}
@@ -80,7 +88,7 @@ func (g *GoalContinuationGate) RetryHeld() bool {
 func (g *GoalContinuationGate) SettledPassivationGates() bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	return !g.inputQueued && g.outstandingChildren == 0 && g.backgroundBash == 0 && g.held == nil
+	return !g.inputQueued && g.outstandingChildren == 0 && g.awaitingChildReply == 0 && g.backgroundBash == 0 && g.held == nil
 }
 
 // Clear withdraws a held continuation and purges already queued goal rows.

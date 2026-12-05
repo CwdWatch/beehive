@@ -149,6 +149,21 @@ func TestSessionEngineTurnHooksForwardLifecycleSignals(t *testing.T) {
 	}
 }
 
+func TestGoalContinuationWaitsForChildReplyAfterRunSettles(t *testing.T) {
+	var gate GoalContinuationGate
+	var admitted []GoalTurnEndWork
+	gate.SetCallbacks(func(work GoalTurnEndWork) { admitted = append(admitted, work) }, nil)
+	gate.UpdateWork(false, 0, 0)
+	gate.UpdateAwaitingChildReplies(1)
+	if gate.Deliver(GoalTurnEndWork{Text: "continue"}) {
+		t.Fatal("admitted while child still owed a reply")
+	}
+	gate.UpdateAwaitingChildReplies(0)
+	if !gate.RetryHeld() || len(admitted) != 1 {
+		t.Fatalf("held item was not admitted after child reply: %#v", admitted)
+	}
+}
+
 func TestArtifactReferenceUsesRelativeLogicalPath(t *testing.T) {
 	ref := ArtifactReference("session-1", "/work/project", "image", "/work/project/tmp/plot.png")
 	if ref == nil {
