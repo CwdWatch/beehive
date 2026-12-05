@@ -3,6 +3,7 @@ package daemon
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"sync"
@@ -122,6 +123,230 @@ func ValidateInitialize(id any, params map[string]any) (map[string]any, bool) {
 	return ErrorResponse(id, INVALID_PARAMS, "Invalid params", data), false
 }
 
+// AcpHandleInitialize validates protocol version before returning host capabilities.
+func AcpHandleInitialize(id any, params map[string]any, version string, sink AcpFrameSink) {
+	if response, ok := ValidateInitialize(id, params); !ok {
+		sendAcpFrame(sink, response)
+		return
+	}
+	raw, err := json.Marshal(AcpInitializeResultForVersion(version))
+	var result map[string]any
+	if err == nil {
+		err = json.Unmarshal(raw, &result)
+	}
+	if err != nil {
+		sendAcpFrame(sink, AcpInternalError(id, err.Error()))
+		return
+	}
+	sendAcpFrame(sink, AcpJSONRPCResponse(id, result))
+}
+
+// AcpHandleSessionNew applies admission and publishes the one hosted session.
+func AcpHandleSessionNew(id any, params map[string]any, state *AcpDaemonState, backend AcpSessionAdmissionBackend, sink AcpFrameSink) {
+	state.mu.Lock()
+	binding := state.Binding
+	state.mu.Unlock()
+	AcpAdmitSession(id, params, binding, nil, false, state, backend, sink)
+}
+
+// AcpCloseBackend combines worker stop commands with connection lifecycle.
+type AcpCloseBackend interface {
+	AcpDaemonLifecycleBackend
+	AcpStopBackend
+}
+
+// AcpHandleSessionClose fences prompt admission, stops the worker and holds its
+// input pause until the next hosted session or connection teardown.
+func AcpHandleSessionClose(id any, params map[string]any, state *AcpDaemonState, backend AcpCloseBackend, sink AcpFrameSink) {
+	sessionID, _ := params["sessionId"].(string)
+	state.mu.Lock()
+	cancelDone := state.CancelDone
+	state.mu.Unlock()
+	if cancelDone != nil {
+		<-cancelDone
+	}
+	if !state.AcpCloseHostedSession(sessionID) {
+		sendAcpFrame(sink, ErrorResponse(id, INTERNAL_ERROR, "Internal error", map[string]any{"details": "Unknown ACP session: " + sessionID}))
+		return
+	}
+	admission := ""
+	state.mu.Lock()
+	if state.Session != nil && state.Session.AcpSessionID == sessionID {
+		state.Session.Cancelling = true
+		if state.Session.Turn != nil {
+			state.Session.Turn.Cancelled = true
+			admission = state.Session.Turn.AdmissionID
+		}
+	}
+	state.mu.Unlock()
+	err := AcpRunClose(state, backend, sessionID, admission)
+	if err != nil {
+		sendAcpFrame(sink, AcpInternalError(id, err.Error()))
+		return
+	}
+	sendAcpFrame(sink, AcpJSONRPCResponse(id, map[string]any{}))
+}
+
+// AcpRunClose performs the close-specific stop sequence and fences the producer.
+func AcpRunClose(state *AcpDaemonState, backend AcpCloseBackend, sessionID, admissionID string) error {
+	state.mu.Lock()
+	hosted := state.Session
+	if hosted == nil || hosted.AcpSessionID != sessionID {
+		state.mu.Unlock()
+		return fmt.Errorf("Unknown ACP session: %s", sessionID)
+	}
+	daemonID := hosted.DaemonActiveSessionID
+	key := hosted.InputPauseKey
+	if key == "" {
+		key = sessionID + "/stop"
+		hosted.InputPauseKey = key
+	}
+	if hosted.Turn != nil {
+		hosted.Turn.Cancelled = true
+		if admissionID == "" {
+			admissionID = hosted.Turn.AdmissionID
+		}
+	}
+	hosted.Cancelling = true
+	state.mu.Unlock()
+	pauseID, err := backend.AcquireInputPause(daemonID, key)
+	if err == nil {
+		state.mu.Lock()
+		if state.Session != nil && state.Session.AcpSessionID == sessionID {
+			state.Session.InputPauseID = pauseID
+		}
+		state.mu.Unlock()
+		err = backend.AbortAndClearQueue(daemonID)
+	}
+	if err == nil && admissionID != "" {
+		_ = backend.CancelOwnedAdmission(daemonID, admissionID)
+	}
+	if err == nil {
+		err = backend.WaitForIdle(daemonID)
+	}
+	if err == nil {
+		children, e := backend.RlmChildren(daemonID)
+		err = e
+		if err == nil {
+			for _, child := range children {
+				if childID := strValue(child["id"]); childID != "" {
+					if e = backend.CancelRlmChild(daemonID, childID); e != nil && err == nil {
+						err = e
+					}
+				}
+			}
+		}
+	}
+	if err == nil {
+		state.mu.Lock()
+		hosted = state.Session
+		state.mu.Unlock()
+		if hosted != nil && hosted.Config != nil {
+			hosted.Config.Queue.Lock()
+			hosted.Config.Queue.Unlock()
+		}
+		if hosted != nil && hosted.Producer != nil {
+			hosted.Producer.Close()
+		}
+		_ = backend.ClearAcpMcpServers(daemonID, state.Binding.MCPOwnerID)
+	}
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	done := state.CloseDone
+	if err != nil {
+		if state.Session != nil && state.Session.AcpSessionID == sessionID {
+			state.Session.Cancelling = false
+			state.Session.StopFailure = err.Error()
+		}
+		state.SessionCloseDone = false
+		state.ClosingSessionID = ""
+		state.CloseDone = nil
+		if done != nil {
+			close(done)
+		}
+		return err
+	}
+	state.ClosedInputPauseID = pauseID
+	state.ClosedInputPauseKey = key
+	if state.Session != nil && state.Session.AcpSessionID == sessionID {
+		state.Session.InputPauseID = ""
+		state.Session.InputPauseKey = ""
+		state.Session.StopFailure = ""
+	}
+	state.AcpDetachClosedSessionLocked(sessionID)
+	return nil
+}
+
+// AcpIncomingBackend provides the worker operations used by ACP JSON-RPC methods.
+type AcpIncomingBackend interface {
+	AcpCloseBackend
+	AcpSavedSessionBackend
+	AcpPromptBackend
+	AcpConfigWire
+}
+
+// AcpHandleIncoming routes an ACP request to its daemon-backed handler.
+func AcpHandleIncoming(incoming Incoming, version string, state *AcpDaemonState, backend AcpIncomingBackend, sink AcpFrameSink) {
+	if !incoming.Request {
+		return
+	}
+	params, _ := incoming.Params.(map[string]any)
+	if params == nil {
+		params = map[string]any{}
+	}
+	switch incoming.Method {
+	case "initialize":
+		AcpHandleInitialize(incoming.ID, params, version, sink)
+	case "session/new":
+		AcpHandleSessionNew(incoming.ID, params, state, backend, sink)
+	case "session/list":
+		AcpHandleSessionList(incoming.ID, params, state, backend, sink)
+	case "session/load":
+		binding, history, ok := AcpHandleSessionLoad(incoming.ID, params, state, backend, sink)
+		if ok {
+			AcpAdmitSession(incoming.ID, params, binding, history, true, state, backend, sink)
+		}
+	case "session/close":
+		AcpHandleSessionClose(incoming.ID, params, state, backend, sink)
+	case "session/prompt":
+		admission, err := acpRandomID()
+		if err != nil {
+			sendAcpFrame(sink, AcpInternalError(incoming.ID, err.Error()))
+			return
+		}
+		sendAcpFrame(sink, AcpRunPrompt(incoming.ID, params, admission, state, backend))
+	case "session/cancel":
+		sessionID, _ := params["sessionId"].(string)
+		order := AcpArmCancel(state, sessionID)
+		if order.Order == AcpCancelWaitForClose {
+			AcpWaitForSessionClose(state)
+		} else if order.Order == AcpCancelArmed {
+			_ = AcpRunCancelStop(state, backend, sessionID, order.AdmissionID)
+		}
+		sendAcpFrame(sink, AcpJSONRPCResponse(incoming.ID, map[string]any{}))
+	case "session/set_config_option":
+		cp := AcpParseSetConfigOptionParams(params)
+		state.mu.Lock()
+		hosted := state.Session
+		state.mu.Unlock()
+		if hosted == nil || hosted.AcpSessionID != cp.SessionID {
+			sendAcpFrame(sink, ErrorResponse(incoming.ID, INVALID_PARAMS, "Invalid params", map[string]any{"reason": "Unknown ACP session: " + cp.SessionID}))
+			return
+		}
+		if err := AcpApplyWireConfig(backend, hosted.DaemonActiveSessionID, hosted.Config, cp.ConfigID, cp.Value); err != nil {
+			if wireErr, ok := err.(AcpWireConfigError); ok {
+				sendAcpFrame(sink, wireErr.Response(incoming.ID))
+			} else {
+				sendAcpFrame(sink, AcpInternalError(incoming.ID, err.Error()))
+			}
+			return
+		}
+		sendAcpFrame(sink, AcpJSONRPCResponse(incoming.ID, map[string]any{}))
+	default:
+		sendAcpFrame(sink, ErrorResponse(incoming.ID, METHOD_NOT_FOUND, "Method not found", nil))
+	}
+}
+
 // AcpDaemonOptions is the daemon startup configuration for ACP transport.
 type AcpDaemonOptions struct {
 	SocketPath     string
@@ -188,7 +413,13 @@ type AcpSessionAdmissionBackend interface {
 // AcpAdmitSession installs one hosted session after applying its wire MCP list.
 // Existing MCP state is cleared first; failed replacement triggers best-effort cleanup.
 func AcpAdmitSession(id any, params map[string]any, binding AcpDaemonBinding, history []map[string]any, isLoad bool, state *AcpDaemonState, backend AcpSessionAdmissionBackend, sink AcpFrameSink) bool {
-	if !state.AcpReserveSessionSlot() {
+	reserved := false
+	if isLoad {
+		state.mu.Lock()
+		reserved = state.SessionNewInFlight
+		state.mu.Unlock()
+	}
+	if !reserved && !state.AcpReserveSessionSlot() {
 		sendAcpFrame(sink, ErrorResponse(id, INTERNAL_ERROR, "Internal error", map[string]any{"details": "beehive ACP mode hosts one session per connection"}))
 		return false
 	}
@@ -199,10 +430,23 @@ func AcpAdmitSession(id any, params map[string]any, binding AcpDaemonBinding, hi
 		return false
 	}
 	state.mu.Lock()
+	bound := state.Binding
 	oldNames := append([]string(nil), state.MCPServerNames...)
 	state.mu.Unlock()
+	if binding.MCPOwnerID == "" {
+		binding.MCPOwnerID = bound.MCPOwnerID
+	}
+	attached := bound.ActiveSessionID != binding.ActiveSessionID
+	admitted := false
+	defer func() {
+		if !admitted && attached {
+			if detacher, ok := backend.(interface{ DetachSession(string) error }); ok {
+				_ = detacher.DetachSession(binding.ActiveSessionID)
+			}
+		}
+	}()
 	if len(oldNames) > 0 {
-		if err = backend.ClearAcpMcpServers(binding.ActiveSessionID, binding.MCPOwnerID); err != nil {
+		if err = backend.ClearAcpMcpServers(bound.ActiveSessionID, bound.MCPOwnerID); err != nil {
 			state.AcpReleaseSessionReservation()
 			sendAcpFrame(sink, AcpInternalError(id, err.Error()))
 			return false
@@ -236,15 +480,22 @@ func AcpAdmitSession(id any, params map[string]any, binding AcpDaemonBinding, hi
 	}
 	if len(servers) > 0 || len(oldNames) > 0 {
 		if err = backend.ReplaceAcpMcpServers(binding.ActiveSessionID, binding.MCPOwnerID, servers); err != nil {
-			_ = backend.ClearAcpMcpServers(binding.ActiveSessionID, binding.MCPOwnerID)
-			state.mu.Lock()
-			state.MCPServerNames = nil
-			state.mu.Unlock()
+			if backend.ClearAcpMcpServers(binding.ActiveSessionID, binding.MCPOwnerID) == nil {
+				state.mu.Lock()
+				state.MCPServerNames = nil
+				state.mu.Unlock()
+			}
 			state.AcpReleaseSessionReservation()
 			sendAcpFrame(sink, AcpInternalError(id, err.Error()))
 			return false
 		}
 	}
+	state.mu.Lock()
+	state.MCPServerNames = state.MCPServerNames[:0]
+	for _, server := range servers {
+		state.MCPServerNames = append(state.MCPServerNames, server.Name)
+	}
+	state.mu.Unlock()
 	result := map[string]any{"configOptions": options}
 	if !isLoad {
 		result["sessionId"] = binding.SessionID
@@ -271,6 +522,20 @@ func AcpAdmitSession(id any, params map[string]any, binding AcpDaemonBinding, hi
 		sendAcpFrame(sink, AcpInternalError(id, err.Error()))
 		return false
 	}
+	if attached {
+		state.mu.Lock()
+		pauseID := state.ClosedInputPauseID
+		state.ClosedInputPauseID = ""
+		state.ClosedInputPauseKey = ""
+		state.Binding = binding
+		state.mu.Unlock()
+		if pauseID != "" {
+			_ = backend.ReleaseInputPause(bound.ActiveSessionID, pauseID)
+		}
+		if detacher, ok := backend.(interface{ DetachSession(string) error }); ok {
+			_ = detacher.DetachSession(bound.ActiveSessionID)
+		}
+	}
 	for _, child := range children {
 		childID := strValue(child["id"])
 		if childID == "" || hosted.ObservedChildren[childID] {
@@ -293,6 +558,7 @@ func AcpAdmitSession(id any, params map[string]any, binding AcpDaemonBinding, hi
 		}
 	}
 	producer.CommitSessionNewResponse()
+	admitted = true
 	return true
 }
 
