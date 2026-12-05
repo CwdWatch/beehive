@@ -3,6 +3,7 @@ package daemon
 import (
 	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/json"
 	"errors"
 	"sync"
 	"time"
@@ -85,4 +86,59 @@ func (s *PeerGrantStore) Authenticate(id, token, instance, purpose string, c Gra
 		return g, nil
 	}
 	return PeerGrant{}, errors.New(PeerAuthFailed)
+}
+
+func (w *Worker) grantContext() GrantContext {
+	w.Mu.Lock()
+	defer w.Mu.Unlock()
+	return GrantContext{
+		WorkerInstanceID: w.Config.WorkerInstanceID,
+		ActiveSessionID:  w.Config.ActiveSessionID,
+		SessionCreated:   w.Core != nil && w.Core.Created,
+	}
+}
+
+func (w *Worker) RegisterPeerGrant(grant PeerGrant, issuerGeneration string) error {
+	if w == nil || w.peerGrants == nil {
+		return errors.New(PeerGrantInvalid)
+	}
+	return w.peerGrants.Register(grant, w.grantContext(), issuerGeneration, uint64(time.Now().UnixMilli()))
+}
+
+func (w *Worker) AuthenticatePeerPayload(payload json.RawMessage) (PeerGrant, error) {
+	if w == nil || w.peerGrants == nil {
+		return PeerGrant{}, errors.New(PeerAuthFailed)
+	}
+	var presentation struct {
+		GrantID          string `json:"grantId"`
+		Token            string `json:"token"`
+		WorkerInstanceID string `json:"workerInstanceId"`
+		Purpose          string `json:"purpose"`
+	}
+	if json.Unmarshal(payload, &presentation) != nil {
+		return PeerGrant{}, errors.New(PeerAuthFailed)
+	}
+	return w.peerGrants.Authenticate(presentation.GrantID, presentation.Token, presentation.WorkerInstanceID, presentation.Purpose, w.grantContext(), uint64(time.Now().UnixMilli()))
+}
+
+func workerPeerCommandAllowed(command string, payload json.RawMessage, grant PeerGrant) bool {
+	if command != "worker_deliver_message" {
+		return false
+	}
+	var target struct {
+		ActiveSessionID string `json:"targetActiveSessionId"`
+	}
+	return json.Unmarshal(payload, &target) == nil && target.ActiveSessionID == grant.ActiveSessionID
+}
+
+func (c *workerConnection) getRole() workerConnectionRole {
+	c.roleMu.Lock()
+	defer c.roleMu.Unlock()
+	return c.role
+}
+
+func (c *workerConnection) setRole(role workerConnectionRole) {
+	c.roleMu.Lock()
+	c.role = role
+	c.roleMu.Unlock()
 }

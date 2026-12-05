@@ -6,7 +6,6 @@ import (
 	"errors"
 	"sync"
 	"sync/atomic"
-	"time"
 )
 
 type AuthOutcome uint8
@@ -150,48 +149,6 @@ func (s *ConnectionSink) WaitFlushed(gate uint64) {
 	for !s.closed && s.flushed < gate {
 		s.cond.Wait()
 	}
-}
-
-// RegisterPeerGrant records a bounded, generation-bound peer transport grant.
-func (w *Worker) RegisterPeerGrant(grant PeerGrant, issuerGeneration string) error {
-	if w == nil || w.peerGrants == nil {
-		return errors.New(PeerGrantInvalid)
-	}
-	w.Mu.Lock()
-	context := GrantContext{WorkerInstanceID: w.Config.WorkerInstanceID, ActiveSessionID: w.Config.ActiveSessionID, SessionCreated: w.Core != nil && w.Core.Created}
-	w.Mu.Unlock()
-	return w.peerGrants.Register(grant, context, issuerGeneration, uint64(time.Now().UnixMilli()))
-}
-
-// AuthenticatePeerPayload burns and validates one peer_auth presentation.
-func (w *Worker) AuthenticatePeerPayload(payload json.RawMessage) (PeerGrant, error) {
-	if w == nil || w.peerGrants == nil {
-		return PeerGrant{}, errors.New(PeerAuthFailed)
-	}
-	var presentation struct {
-		GrantID          string `json:"grantId"`
-		Token            string `json:"token"`
-		WorkerInstanceID string `json:"workerInstanceId"`
-		Purpose          string `json:"purpose"`
-	}
-	if json.Unmarshal(payload, &presentation) != nil {
-		return PeerGrant{}, errors.New(PeerAuthFailed)
-	}
-	w.Mu.Lock()
-	context := GrantContext{WorkerInstanceID: w.Config.WorkerInstanceID, ActiveSessionID: w.Config.ActiveSessionID, SessionCreated: w.Core != nil && w.Core.Created}
-	w.Mu.Unlock()
-	return w.peerGrants.Authenticate(presentation.GrantID, presentation.Token, presentation.WorkerInstanceID, presentation.Purpose, context, uint64(time.Now().UnixMilli()))
-}
-
-// workerPeerCommandAllowed restricts a peer-worker grant to delivery to its bound session.
-func workerPeerCommandAllowed(command string, payload json.RawMessage, grant PeerGrant) bool {
-	if command != "worker_deliver_message" {
-		return false
-	}
-	var target struct {
-		ActiveSessionID string `json:"targetActiveSessionId"`
-	}
-	return json.Unmarshal(payload, &target) == nil && target.ActiveSessionID == grant.ActiveSessionID
 }
 
 // MarshalOutboundFrame creates the JSON payload for an outbound event.
