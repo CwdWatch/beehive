@@ -341,8 +341,35 @@ func sessionSnapshot(core *SessionCore) SessionActionSnapshot {
 		}
 		return rows
 	}
+	indices := func(items []QueuedItem, classify func(QueuedItem) bool) []int {
+		var result []int
+		for index, item := range items {
+			if classify(item) {
+				result = append(result, index)
+			}
+		}
+		return result
+	}
+	var active *SessionActionActive
+	if len(core.ActiveAction) > 0 {
+		_ = json.Unmarshal(core.ActiveAction, &active)
+	}
 	return SessionActionSnapshot{
 		QueuedCount: uint32(len(core.Steering) + len(core.FollowUp)),
-		Steering:    lane(core.Steering), FollowUps: lane(core.FollowUp),
+		Steering:    lane(core.Steering),
+		FollowUps:   lane(core.FollowUp),
+		RlmChildStatus: QueueLaneIndices{
+			Steering: indices(core.Steering, func(item QueuedItem) bool { return IsReservedChildStatusJSON(item.CustomMessage) }),
+			FollowUp: indices(core.FollowUp, func(item QueuedItem) bool { return IsReservedChildStatusJSON(item.CustomMessage) }),
+		},
+		InjectedPrompts: QueueLaneIndices{
+			Steering: indices(core.Steering, isInjectedPromptItem),
+			FollowUp: indices(core.FollowUp, isInjectedPromptItem),
+		},
+		InboxNotice: QueueLaneIndices{
+			Steering: indices(core.Steering, isInboxNoticeItem),
+			FollowUp: indices(core.FollowUp, isInboxNoticeItem),
+		},
+		Active: active,
 	}
 }

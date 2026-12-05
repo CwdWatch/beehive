@@ -3,8 +3,11 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 func TestCompactActionLabel(t *testing.T) {
@@ -26,6 +29,44 @@ func TestSessionSnapshotUsesPreviewAndBothLanes(t *testing.T) {
 	got := sessionSnapshot(core)
 	if got.QueuedCount != 3 || len(got.Steering) != 2 || got.Steering[0] != preview || got.Steering[1] != "second" || len(got.FollowUps) != 1 || got.FollowUps[0] != "later" {
 		t.Fatalf("unexpected snapshot: %#v", got)
+	}
+}
+
+func TestSessionSnapshotIncludesTypedQueueMetadataAndActiveAction(t *testing.T) {
+	activeLabel := "working"
+	core := NewSessionCore("active")
+	core.Steering = []QueuedItem{
+		{Message: "child", CustomMessage: rawJSON(map[string]string{"customType": RLMChildTerminalNoticeCustomType})},
+		{Message: "internal", Policy: TurnInjected},
+		{Message: "visible internal", Policy: TurnInjected, QueueVisible: true},
+		{Message: "inbox", CustomMessage: rawJSON(map[string]string{"customType": types.InboxNoticeCustomType})},
+		{Message: "user", Preview: &activeLabel},
+	}
+	core.FollowUp = []QueuedItem{
+		{Message: "internal", Policy: TurnInjected},
+		{Message: "inbox", CustomMessage: rawJSON(map[string]string{"customType": types.InboxNoticeCustomType})},
+		{Message: "child", CustomMessage: rawJSON(map[string]string{"customType": RLMChildTerminalNoticeCustomType})},
+	}
+	core.ActiveAction = rawJSON(SessionActionActive{Kind: "tool", Phase: "running", Label: &activeLabel})
+
+	got := sessionSnapshot(core)
+	want := SessionActionSnapshot{
+		QueuedCount: 8,
+		Steering:    []string{"child", "internal", "visible internal", "inbox", activeLabel},
+		FollowUps:   []string{"internal", "inbox", "child"},
+		RlmChildStatus: QueueLaneIndices{
+			Steering: []int{0}, FollowUp: []int{2},
+		},
+		InjectedPrompts: QueueLaneIndices{
+			Steering: []int{1}, FollowUp: []int{0},
+		},
+		InboxNotice: QueueLaneIndices{
+			Steering: []int{3}, FollowUp: []int{1},
+		},
+		Active: &SessionActionActive{Kind: "tool", Phase: "running", Label: &activeLabel},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("snapshot = %#v, want %#v", got, want)
 	}
 }
 
