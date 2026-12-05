@@ -236,6 +236,12 @@ func (r *TurnBoundaryRequests) RegisterRefineHandlers(h *HostRequestHandlers) {
 		if runtime == nil || !runtime.Agent.State().IsStreaming {
 			return json.Marshal(map[string]any{"scheduled": false, "reason": "no active turn; refine can only be requested while a turn is running"})
 		}
+		r.mu.RLock()
+		settings := r.refinementSettings
+		r.mu.RUnlock()
+		if !RefinementEnabled(settings) {
+			return json.Marshal(map[string]any{"scheduled": false, "reason": "Harness refinements are disabled in /settings"})
+		}
 		r.refineMu.Lock()
 		defer r.refineMu.Unlock()
 		current := r.refine
@@ -275,26 +281,72 @@ func compactionRequestSkipReason(entries []types.FileEntry, keepRecentTokens uin
 	return err.Error()
 }
 
+func (r *TurnBoundaryRequests) SetRefinementSettings(settings *SettingsManager) {
+	r.mu.Lock()
+	r.refinementSettings = settings
+	r.mu.Unlock()
+}
+
+func (e *SessionEngine) ConsumePendingCompaction(model types.Model, apiKey *string, abort *agent.AbortSignal) (*CompactOutcome, error) {
+	pending := e.TurnBoundary.TakeCompaction()
+	if pending == nil {
+		return nil, nil
+	}
+	outcome, err := e.Session.Compact(pending.Instructions, model, apiKey, abort)
+	return &outcome, err
+}
+
+func (e *SessionEngine) StartPendingRefinement(model types.Model, apiKey *string) <-chan refinementTaskResult {
+	pending := e.TurnBoundary.TakeRefine()
+	if pending == nil {
+		return nil
+	}
+	return e.Session.startRefinement(RefineOptions{Global: pending.Global, Group: pending.Group, Instructions: pending.Instructions}, RefinementSelf, model, apiKey)
+}
+
+func messageValue(entry types.FileEntry) json.RawMessage {
+	if entry.Type != "message" {
+		return nil
+	}
+	return entry.Fields.Values["message"]
+}
+
 func ContextUsageForEntries(entries []types.FileEntry, window *uint64) *ContextUsage {
 	if window == nil || *window == 0 {
 		return nil
 	}
-	var tokens uint64
-	for _, e := range entries {
-		if e.Type != "message" {
-			continue
+	compacted := false
+	for _, entry := range entries {
+		if entry.Type == "compaction" {
+			compacted = true
 		}
-		raw, ok := e.Fields.Values["message"]
-		if !ok {
-			continue
-		}
-		var m map[string]any
-		if json.Unmarshal(raw, &m) != nil {
-			continue
-		}
-		b, _ := json.Marshal(m)
-		tokens += uint64((len(b) + 3) / 4)
 	}
-	p := float64(tokens) / float64(*window) * 100
-	return &ContextUsage{Tokens: &tokens, ContextWindow: *window, Percent: &p}
+	if compacted {
+		usable := false
+		after := false
+		for _, entry := range entries {
+			if entry.Type == "compaction" {
+				after = true
+				continue
+			}
+			if after {
+				if raw := messageValue(entry); raw != nil && types.ValidAssistantUsage(raw) != nil {
+					usable = true
+					break
+				}
+			}
+		}
+		if !usable {
+			return &ContextUsage{ContextWindow: *window}
+		}
+	}
+	messages := make([]AgentMessage, 0, len(entries))
+	for _, entry := range entries {
+		if message := messageFromEntry(entry); message != nil {
+			messages = append(messages, message.Loop)
+		}
+	}
+	tokens := EstimateContextTokens(messages).Tokens
+	percent := float64(tokens) / float64(*window) * 100
+	return &ContextUsage{Tokens: &tokens, ContextWindow: *window, Percent: &percent}
 }
