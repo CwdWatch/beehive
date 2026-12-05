@@ -17,6 +17,7 @@ type WorkerTurnEventSink struct {
 	accepted        int
 	activeRunning   bool
 	herdrRunEnd     bool
+	runOpen         bool
 	prefixRows      bool
 	engineTurnEnded bool
 	heldRunEnd      json.RawMessage
@@ -25,7 +26,7 @@ type WorkerTurnEventSink struct {
 }
 
 func newWorkerTurnEventSink(w *Worker, batch []QueuedItem, lane Lane) *WorkerTurnEventSink {
-	return &WorkerTurnEventSink{worker: w, batch: append([]QueuedItem(nil), batch...), lane: lane, coalescer: NewTurnStreamCoalescer(w.Core.ActiveSessionID, w.Core.Generation)}
+	return &WorkerTurnEventSink{worker: w, batch: append([]QueuedItem(nil), batch...), lane: lane, coalescer: NewTurnStreamCoalescer(w.Core.ActiveSessionID, w.Core.Generation), runOpen: true}
 }
 
 // Emit applies one engine event atomically with its persistence and ordered wire frames.
@@ -82,8 +83,10 @@ func (s *WorkerTurnEventSink) routeProviderBlock(target *string, diagnostic stri
 		switch {
 		case target == nil:
 			content = "Provider rejection report was not delivered because no target session is configured."
+			severity = "error"
 		case *target == source:
 			content = "Provider rejection report was not delivered because the configured target is this session."
+			severity = "error"
 		case link == nil:
 			content = "Provider rejection report was not delivered because the supervisor link is unavailable."
 			severity = "error"
@@ -147,10 +150,6 @@ func (s *WorkerTurnEventSink) Emit(event EngineEvent) bool {
 		s.engineTurnEnded = true
 	}
 	compactionEmission := event.Type == "compaction" || c.Compacting && (event.Type == "compaction_start" || event.Type == "compaction_end" || event.Type == "custom_message")
-	if c.AbortRequested && event.Type != "model_change" && !compactionEmission && (c.SuppressAbortedRow || !(isAbortSettleProjection(projected) || isAbortedProjectedRow(projected))) {
-		w.Mu.Unlock()
-		return false
-	}
 	moreQueued := event.Type == "agent_end" && (len(c.Steering) > 0 || len(c.FollowUp) > 0)
 	if event.Type == "agent_end" && !moreQueued {
 		if engine, ok := w.Engine.(interface{ ClearProgressNote() }); ok {
@@ -162,11 +161,17 @@ func (s *WorkerTurnEventSink) Emit(event EngineEvent) bool {
 			engine.OnTurnDone()
 		}
 	}
+	if c.AbortRequested && event.Type != "model_change" && !compactionEmission && (c.SuppressAbortedRow || !(isAbortSettleProjection(projected) || isAbortedProjectedRow(projected))) {
+		w.Mu.Unlock()
+		return false
+	}
 	switch event.Type {
 	case "agent_start":
 		w.herdr.RunStarted()
 		s.herdrRunEnd = false
+		s.runOpen = true
 	case "agent_end":
+		s.runOpen = false
 		var errText *string
 		if m := errorHoldMessage(projected.Messages); m != "" {
 			errText = &m
@@ -286,14 +291,6 @@ func (s *WorkerTurnEventSink) Finish(runErr error) TurnSettle {
 	}
 	result := *s.outcome
 	result.acceptedRows = s.accepted
-	if !s.herdrRunEnd {
-		var hold *string
-		if result.Kind == TurnFailed {
-			hold = &result.Text
-		}
-		w.herdr.RunEnded(hold, len(w.Core.Steering) > 0 || len(w.Core.FollowUp) > 0)
-		s.herdrRunEnd = true
-	}
 	var frame json.RawMessage
 	if !s.engineTurnEnded {
 		if result.Kind == TurnFailed {
@@ -316,8 +313,38 @@ func (s *WorkerTurnEventSink) Finish(runErr error) TurnSettle {
 	} else {
 		s.coalescer.FlushPending(w.Events)
 	}
-	s.coalescer.Close()
 	return result
+}
+
+func (s *WorkerTurnEventSink) CloseRunBoundary(settle TurnSettle, moreQueued bool) {
+	w := s.worker
+	if w == nil {
+		return
+	}
+	w.Mu.Lock()
+	var wrapped [][]byte
+	if s.runOpen && w.Core != nil && w.Events != nil {
+		if payload, err := w.Core.SessionEventPayload(mustJSON(map[string]any{"type": "agent_end"})); err == nil {
+			wrapped = append(wrapped, payload)
+		}
+		s.runOpen = false
+	}
+	needRunEnd := !s.herdrRunEnd
+	s.herdrRunEnd = true
+	w.Mu.Unlock()
+	if len(wrapped) > 0 {
+		s.coalescer.SendDirect(wrapped, w.Events)
+	} else {
+		s.coalescer.FlushPending(w.Events)
+	}
+	if needRunEnd {
+		var hold *string
+		if settle.Kind == TurnFailed {
+			hold = &settle.Text
+		}
+		w.herdr.RunEnded(hold, moreQueued)
+	}
+	s.coalescer.Close()
 }
 
 func projectEngineEvent(kind string, p map[string]json.RawMessage) engineEventProjection {
@@ -424,11 +451,8 @@ func framesForEvent(e engineEventProjection) []json.RawMessage {
 }
 
 func workerKeepRecentTokens(cwd, agentDir string) uint64 {
-	settings := core.NewSettingsManager(core.NewFileSettingsStorage(cwd, agentDir)).Settings()
-	if settings.Compaction != nil && settings.Compaction.KeepRecentTokens != nil {
-		return *settings.Compaction.KeepRecentTokens
-	}
-	return core.DefaultKeepRecentTokens
+	settings := core.NewSettingsManager(core.NewFileSettingsStorage(cwd, agentDir))
+	return settings.GetCompactionKeepRecentTokens()
 }
 
 type RetryStartReason struct{ BackupModel *string }
@@ -567,6 +591,7 @@ func eventFrames(event engineEventProjection) []json.RawMessage {
 		if len(event.Fields["event"]) > 0 {
 			return []json.RawMessage{event.Fields["event"]}
 		}
+		return nil
 	case "auto_retry_start", "auto_retry_end":
 		return []json.RawMessage{frame(event.Kind, event.Fields)}
 	case "agent_start", "turn_start":

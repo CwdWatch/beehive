@@ -6,6 +6,33 @@ import (
 	"time"
 )
 
+type turnEventHooks struct {
+	SessionEngine
+	progressClears  int
+	turnCompletions int
+}
+
+func (e *turnEventHooks) ClearProgressNote() { e.progressClears++ }
+func (e *turnEventHooks) OnTurnDone()        { e.turnCompletions++ }
+
+func TestTurnEndHooksRunBeforeAbortGate(t *testing.T) {
+	w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
+	w.Core.AbortRequested = true
+	w.Core.SuppressAbortedRow = true
+	engine := &turnEventHooks{}
+	w.Engine = engine
+	sink := newWorkerTurnEventSink(w, nil, LaneSteering)
+	if sink.Emit(EngineEvent{Type: "agent_end", Payload: json.RawMessage(`{"messages":[]}`)}) {
+		t.Fatal("aborted agent_end passed the gate")
+	}
+	if sink.Emit(EngineEvent{Type: "done", Payload: json.RawMessage(`{}`)}) {
+		t.Fatal("aborted done passed the gate")
+	}
+	if engine.progressClears != 1 || engine.turnCompletions != 1 {
+		t.Fatalf("pre-gate hooks = clears:%d done:%d", engine.progressClears, engine.turnCompletions)
+	}
+}
+
 func TestProviderBlockRouteWithoutTargetEmitsStatus(t *testing.T) {
 	w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
 	events := w.Events.Subscribe()
@@ -41,6 +68,8 @@ func TestProviderBlockRouteWithoutTargetEmitsStatus(t *testing.T) {
 			if envelope.Event.Message.Details.Severity != "error" || envelope.Event.Message.Details.TargetSession != nil {
 				t.Fatalf("unexpected route status: %+v", envelope.Event.Message.Details)
 			}
+			settle := sink.Finish(nil)
+			sink.CloseRunBoundary(settle, false)
 			return
 		case <-timer.C:
 			t.Fatal("route status was not emitted")
@@ -102,6 +131,41 @@ func TestCompactionStartAndEndEventsProduceFrames(t *testing.T) {
 	}
 }
 
+func TestWorkerTurnEventSinkFinishClosesOpenRun(t *testing.T) {
+	w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
+	events := w.Events.Subscribe()
+	sink := newWorkerTurnEventSink(w, nil, LaneSteering)
+	settle := sink.Finish(nil)
+	if settle.Kind != TurnCompleted {
+		t.Fatalf("settle = %#v", settle)
+	}
+	sink.CloseRunBoundary(settle, false)
+	seen := map[string]bool{}
+	timer := time.NewTimer(time.Second)
+	defer timer.Stop()
+	for !seen["agent_end"] || !seen["turn_end"] {
+		select {
+		case frame, ok := <-events:
+			if !ok {
+				t.Fatal("event stream closed before boundary frames")
+			}
+			var envelope struct {
+				Event struct {
+					Type string `json:"type"`
+				} `json:"event"`
+			}
+			if err := json.Unmarshal(frame.Payload, &envelope); err != nil {
+				t.Fatalf("decode event payload: %v", err)
+			}
+			if envelope.Event.Type == "agent_end" || envelope.Event.Type == "turn_end" {
+				seen[envelope.Event.Type] = true
+			}
+		case <-timer.C:
+			t.Fatalf("missing boundary frames: %v", seen)
+		}
+	}
+}
+
 func TestWorkerTurnEventSinkAbortGateAndTurnSettle(t *testing.T) {
 	w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
 	events := w.Events.Subscribe()
@@ -117,6 +181,7 @@ func TestWorkerTurnEventSinkAbortGateAndTurnSettle(t *testing.T) {
 	if settle.Kind != TurnAborted {
 		t.Fatalf("settle = %#v", settle)
 	}
+	sink.CloseRunBoundary(settle, false)
 	select {
 	case frame := <-events:
 		if len(frame.Payload) == 0 {
