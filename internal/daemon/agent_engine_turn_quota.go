@@ -1,7 +1,9 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"log"
 	"time"
 
@@ -115,4 +117,98 @@ func (e *AgentSessionEngine) cancelQuotaWake(jobID string) {
 			return
 		}
 	}
+}
+
+// quotaParkSession persists quota state in the currently adopted session manager.
+type quotaParkSession struct{ manager *core.SessionManager }
+
+func (p quotaParkSession) LatestQuotaPark(context.Context) (*QuotaParkState, error) {
+	park := p.manager.LatestQuotaPark()
+	if park == nil {
+		return nil, nil
+	}
+	return &QuotaParkState{ParkCount: park.ParkCount, ResumeAtMS: park.ResumeAtMS, JobID: park.JobID}, nil
+}
+
+func (p quotaParkSession) UpdateQuotaParkJob(_ context.Context, resumeAt uint64, count uint32, jobID *string) error {
+	data, err := json.Marshal(map[string]any{"resumeAt": core.FormatISO(int64(resumeAt)), "parkCount": count, "jobId": jobID})
+	if err != nil {
+		return err
+	}
+	_, err = p.manager.AppendCustomEntry(core.ProviderQuotaParkEntry, data)
+	return err
+}
+
+func (e *AgentSessionEngine) QuotaWakeActive(jobID string) bool {
+	return e.quotaWakeStatus(jobID, true)
+}
+
+func (e *AgentSessionEngine) QuotaWakeExists(jobID string) bool {
+	return e.quotaWakeStatus(jobID, false)
+}
+
+func (e *AgentSessionEngine) quotaWakeStatus(jobID string, activeOnly bool) bool {
+	if e.config.CronStore == nil || e.config.CronStore.Store == nil {
+		return false
+	}
+	jobs, err := e.config.CronStore.Store.List()
+	if err != nil {
+		return false
+	}
+	for _, job := range jobs {
+		if job.ID == jobID && (!activeOnly || job.Status == core.JobStatusActive) {
+			return true
+		}
+	}
+	return false
+}
+
+func (e *AgentSessionEngine) CreateQuotaWake(_ context.Context, resumeAt uint64) (string, error) {
+	jobID, ok := e.armOneShotWakeJob(resumeAt, "quota_resume", core.QuotaResumeCronLabel, core.QuotaResumeMarkerText)
+	if !ok {
+		return "", fmt.Errorf("could not arm quota resume wake")
+	}
+	return jobID, nil
+}
+
+// RestoreQuotaParkAfterAdoption restores a future durable park and its one-shot wake.
+func (e *AgentSessionEngine) RestoreQuotaParkAfterAdoption(ctx context.Context) error {
+	handles := e.LiveHandles()
+	if handles == nil || handles.Goal.Session == nil {
+		return nil
+	}
+	return e.RestoreQuotaPark(ctx, quotaParkSession{manager: handles.Goal.Session}, e)
+}
+
+// ResumeQuotaParkAfterModelCall clears a recovered park. The returned marker is
+// non-empty only for an early success; callers should enqueue it as a continuation.
+func (e *AgentSessionEngine) ResumeQuotaParkAfterModelCall(wakeProbe bool) string {
+	park := e.QuotaPark()
+	if park == nil {
+		return ""
+	}
+	e.SetQuotaPark(nil)
+	if park.JobID != nil {
+		e.cancelQuotaWake(*park.JobID)
+	}
+	outcome := "early"
+	if wakeProbe {
+		outcome = "wake"
+	}
+	if handles := e.LiveHandles(); handles != nil && handles.Goal.Session != nil {
+		data, _ := json.Marshal(map[string]string{"outcome": outcome})
+		if _, err := handles.Goal.Session.AppendCustomEntry(core.ProviderQuotaResumeEntry, data); err != nil {
+			log.Printf("beehive: quota resume entry write failed: %v", err)
+		}
+	}
+	if wakeProbe {
+		return ""
+	}
+	return core.QuotaResumeMarkerText
+}
+
+// CurrentQuotaParkPolicy resolves the live merged wait-for-usage settings.
+func (e *AgentSessionEngine) CurrentQuotaParkPolicy() core.ProviderParkPolicy {
+	settings := core.NewSettingsManager(core.NewFileSettingsStorage(e.lifecycle.CWD(), e.config.AgentDir))
+	return settings.GetProviderParkPolicy()
 }

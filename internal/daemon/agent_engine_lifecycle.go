@@ -448,6 +448,11 @@ func (e *AgentSessionEngine) AdoptBuiltSession(ctx context.Context, built any) e
 	e.AdoptHandles(built)
 	if handles := e.BuiltHandles(); handles != nil {
 		e.FlushPendingMaxDepth(handles.Goal.Session)
+		if handles.Goal.Session != nil {
+			if err := e.RestoreQuotaParkAfterAdoption(ctx); err != nil {
+				return fmt.Errorf("restore provider quota park: %w", err)
+			}
+		}
 	}
 	if lifecycle, ok := built.(CoreSessionLifecycle); ok {
 		wiring := e.BuildWiring()

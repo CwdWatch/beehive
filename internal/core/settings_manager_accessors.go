@@ -80,6 +80,29 @@ func (m *SettingsManager) GetAgentInboxReminderIntervalMs() uint64 {
 	return DefaultAgentInboxReminderIntervalMS
 }
 
+// GetProviderParkPolicy returns the merged retry.provider.waitForUsage policy.
+func (m *SettingsManager) GetProviderParkPolicy() ProviderParkPolicy {
+	policy := DefaultProviderParkPolicy
+	if m.merged.retry == nil || m.merged.retry.Provider == nil || m.merged.retry.Provider.WaitForUsage == nil {
+		return policy
+	}
+	wait := m.merged.retry.Provider.WaitForUsage
+	if wait.PauseUntilReset != nil {
+		policy.PauseUntilReset = *wait.PauseUntilReset
+	}
+	if wait.MaxPauseMs != nil {
+		policy.MaxPauseMS = *wait.MaxPauseMs
+	}
+	if wait.MaxParks != nil {
+		if *wait.MaxParks > uint64(^uint32(0)) {
+			policy.MaxParks = ^uint32(0)
+		} else {
+			policy.MaxParks = uint32(*wait.MaxParks)
+		}
+	}
+	return policy
+}
+
 func (m *SettingsManager) GetRlmMaxDepth() *uint64 {
 	if m.global.rlmMaxDepth == nil {
 		return nil

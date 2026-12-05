@@ -18,6 +18,17 @@ func newInteractiveSettings(t *testing.T, global, project string) (*SettingsMana
 	return NewSettingsManager(storage), storage
 }
 
+func TestProviderParkPolicyUsesMergedWaitForUsageSettings(t *testing.T) {
+	settings, _ := newInteractiveSettings(t, `{"retry":{"provider":{"waitForUsage":{"pauseUntilReset":false,"maxPauseMs":1234,"maxParks":5}}}}`, `{}`)
+	if got := settings.GetProviderParkPolicy(); got != (ProviderParkPolicy{PauseUntilReset: false, MaxPauseMS: 1234, MaxParks: 5}) {
+		t.Fatalf("provider park policy = %#v", got)
+	}
+	settings, _ = newInteractiveSettings(t, `{}`, `{}`)
+	if got := settings.GetProviderParkPolicy(); got != DefaultProviderParkPolicy {
+		t.Fatalf("provider park default = %#v, want %#v", got, DefaultProviderParkPolicy)
+	}
+}
+
 func TestHarnessRefinementsSettingIsGlobalOnly(t *testing.T) {
 	settings, _ := newInteractiveSettings(t, `{"harnessRefinements":false}`, `{"harnessRefinements":true}`)
 	if settings.GetHarnessRefinements() {
