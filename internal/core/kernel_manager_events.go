@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -61,9 +62,17 @@ type Guarded struct {
 	pendingBackgroundOutputChars     int
 	completedExecutions              uint64
 	userExecutions                   uint64
-	captureFreshness                 any
+	captureFreshness                 *CaptureFreshness
 	freshnessEpoch                   uint64
 	lateHandlers                     []lateHandler
+	captureSequence                  uint64
+	restoredManifestStat             *ManifestStat
+	restoredManifestStatSet          bool
+	restoreBootHold                  *uint64
+	pendingRestore                   bool
+	restoreIncomplete                bool
+	restoredNamespaceSkip            *RestoredNamespaceSkip
+	flushingSnapshotForDispose       bool
 }
 type Inner struct {
 	guardedMu               sync.Mutex
@@ -76,6 +85,12 @@ type Inner struct {
 	kernelExit              chan struct{}
 	idleMu                  sync.Mutex
 	idleNotify              chan struct{}
+	snapshotTimerMu         sync.Mutex
+	snapshotTimer           *time.Timer
+	freshnessStatClaim      atomic.Bool
+	flushMu                 sync.Mutex
+	flushMemo               *MemoSlot
+	executionQueue          sync.Mutex
 	diagnosticsMu           sync.Mutex
 	diagnostics             strings.Builder
 }
