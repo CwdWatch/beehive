@@ -2,10 +2,6 @@ package core
 
 import (
 	"encoding/json"
-	"errors"
-	"log/slog"
-	"os"
-	"strings"
 
 	"github.com/csmoke66/beehive/internal/types"
 )
@@ -212,119 +208,8 @@ func mustMarshalEntry(entry types.FileEntry) json.RawMessage {
 	data, _ := json.Marshal(entry)
 	return data
 }
-func (m *SessionManager) persistEntry(index int) error {
-	if !m.persist || m.sessionFile == nil {
-		return nil
-	}
-	entry := m.fileEntries[index]
-	stateOrInfo := entry.Type == "session_state" || entry.Type == "session_info"
-	if !m.hasAssistantEntry && !stateOrInfo {
-		m.flushed = false
-		return nil
-	}
-	_, statErr := os.Stat(*m.sessionFile)
-	fileExists := statErr == nil
-	if m.window == nil && (!m.flushed || !fileExists) {
-		if err := m.tryRewriteFile(); err != nil {
-			return err
-		}
-		m.flushed = true
-		return nil
-	}
-	line := append([]byte(serializeSessionEntry(entry)), '\n')
-	return AppendCached(*m.sessionFile, line, m.appendOwnership)
-}
-func (m *SessionManager) tryRewriteFile() error {
-	if m.window != nil {
-		return errors.New("hydrate full session history before rewriting")
-	}
-	if m.sessionFile == nil || !m.persist {
-		return nil
-	}
-	var b strings.Builder
-	for i, entry := range m.fileEntries {
-		if i > 0 {
-			b.WriteByte('\n')
-		}
-		b.WriteString(serializeSessionEntry(entry))
-	}
-	b.WriteByte('\n')
-	if data, err := os.ReadFile(*m.sessionFile); err == nil && len(strings.Fields(string(data))) > len(m.fileEntries) {
-		if err = BackupSessionFile(*m.sessionFile); err != nil {
-			return err
-		}
-	}
-	return AtomicWrite(*m.sessionFile, []byte(b.String()))
-}
-func (m *SessionManager) rewriteFile() {
-	if err := m.tryRewriteFile(); err != nil {
-		slog.Error("session rewrite failed", "error", err)
-	}
-}
-func (m *SessionManager) buildIndex() {
-	m.byID = make(map[string]int)
-	m.labelsByID = make(map[string]string)
-	m.labelTimestampsByID = make(map[string]string)
-	m.leafID = nil
-	for index, entry := range m.fileEntries {
-		if entry.Type == "session" {
-			continue
-		}
-		if entry.ID != "" {
-			m.byID[entry.ID] = index
-			m.setLeafID(&entry.ID)
-		}
-		if entry.Type == "label" {
-			target := rawString(entry.Fields.Values, "targetId")
-			label := rawString(entry.Fields.Values, "label")
-			if label != "" {
-				m.labelsByID[target] = label
-				m.labelTimestampsByID[target] = entry.Timestamp
-			} else {
-				delete(m.labelsByID, target)
-				delete(m.labelTimestampsByID, target)
-			}
-		}
-	}
-}
 func rawString(fields map[string]json.RawMessage, key string) string {
 	var value string
 	_ = json.Unmarshal(fields[key], &value)
 	return value
-}
-func (m *SessionManager) refreshHasAssistantEntry(entries []types.FileEntry) {
-	m.hasAssistantEntry = false
-	for _, entry := range entries {
-		if entry.Type == "message" && entryRole(entry) == "assistant" {
-			m.hasAssistantEntry = true
-			return
-		}
-	}
-}
-func (m *SessionManager) flushNow() error {
-	if !m.persist || m.sessionFile == nil {
-		return nil
-	}
-	if m.flushed {
-		if _, err := os.Stat(*m.sessionFile); err == nil {
-			return nil
-		}
-	}
-	if err := m.tryRewriteFile(); err != nil {
-		return err
-	}
-	m.flushed = true
-	return nil
-}
-func (m *SessionManager) isPersisted() bool              { return m.persist }
-func (m *SessionManager) onBilledRow(sink BilledRowSink) { m.billedRowSink = sink }
-
-func nonemptyLineCount(data []byte) int {
-	count := 0
-	for _, line := range strings.Split(string(data), "\n") {
-		if strings.TrimSpace(line) != "" {
-			count++
-		}
-	}
-	return count
 }
