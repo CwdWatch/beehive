@@ -1,6 +1,12 @@
 package daemon
 
-import "sync"
+import (
+	"sync"
+
+	"github.com/csmoke66/beehive/internal/agent"
+	"github.com/csmoke66/beehive/internal/core"
+	"github.com/csmoke66/beehive/internal/types"
+)
 
 const OverflowRecoveryFailedMessage = "Context overflow recovery failed after one compact-and-retry attempt. Try reducing context or switching to a larger-context model."
 
@@ -20,6 +26,22 @@ const (
 	OverflowFinished
 	OverflowCancelled
 )
+
+// OverflowGuards reports whether assistant is a recoverable overflow from the
+// currently routed model and after the latest compaction boundary. A pending
+// scheduled compaction enables recovery even when automatic compaction is off.
+func OverflowGuards(assistant *agent.AssistantMessage, runModel types.Model, latestCompactionTimestamp *uint64, compactionEnabled, compactionScheduled bool) bool {
+	if assistant == nil || (!compactionEnabled && !compactionScheduled) {
+		return false
+	}
+	if assistant.Provider != runModel.Provider || assistant.Model != runModel.ID {
+		return false
+	}
+	if latestCompactionTimestamp != nil && assistant.Timestamp >= 0 && uint64(assistant.Timestamp) <= *latestCompactionTimestamp {
+		return false
+	}
+	return core.IsContextOverflowFailure(assistant, runModel.ContextWindow)
+}
 
 // OverflowRecoveryGuard enforces one compaction retry per overflowing turn.
 type OverflowRecoveryGuard struct {
