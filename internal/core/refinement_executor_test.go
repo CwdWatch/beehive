@@ -48,6 +48,18 @@ func TestPlanRefinementRollbackAndModelCall(t *testing.T) {
 	}
 }
 
+func TestRefinementConversationProjectsCompactionAndReleaseMetadata(t *testing.T) {
+	messages := []types.AgentMessage{
+		{Role: "compactionSummary", Raw: json.RawMessage(`{"summary":"prior work","tokensBefore":123,"harnessDigest":"hidden digest"}`)},
+		{Role: "assistant", Raw: json.RawMessage(`{"content":[{"type":"toolCall","id":"release-1","name":"python_repl","arguments":{"code":"rlm.release()"}}]}`)},
+		{Role: "toolResult", Raw: json.RawMessage(`{"toolCallId":"release-1","toolName":"python_repl","content":[{"type":"text","text":"released"}],"isError":false,"details":{"releasedBytes":1234}}`)},
+	}
+	want := "[Compaction summary]: prior work\n\n[Assistant tool calls]: #1 python_repl(code=\"rlm.release()\")\n\n[Tool result (python_repl) #1]: released"
+	if got := conversationText(messages, 80_000); got != want {
+		t.Fatalf("conversation projection:\n got: %q\nwant: %q", got, want)
+	}
+}
+
 func TestReviewAutoRefineParsesGateResponse(t *testing.T) {
 	model := types.Model{ContextWindow: 20_000, MaxTokens: 3_000}
 	state := EmptyHarnessState()
