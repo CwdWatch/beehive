@@ -249,6 +249,9 @@ func ClassifyIncidentEntry(e IncidentLogEntry, pids WorkerPidMap) *IncidentEvent
 		}
 	}
 	if e.Component == "coding-agent.daemon" || e.Component == "coding-agent.daemon-supervisor" {
+		if wid == nil && incidentPatterns["crashPrefix"].MatchString(m) {
+			return ptrEvent(incidentEvent(e, IncidentSeverityCritical, IncidentCategorySupervisor, "worker-crash", "worker", "worker crashed: "+truncateText(m, 100)))
+		}
 		sev := IncidentSeverityWarn
 		if e.Level == "error" {
 			sev = IncidentSeverityError

@@ -2,6 +2,7 @@ package types
 
 import (
 	"fmt"
+	"reflect"
 	"testing"
 )
 
@@ -48,6 +49,15 @@ func TestUnknownWorkerDiagnosticsFeedAnomalySubject(t *testing.T) {
 		t.Fatalf("anomalies %#v", anomalies)
 	}
 }
+func TestCrashDiagnosticWithoutWorkerID(t *testing.T) {
+	entry := IncidentLogEntry{TimeMs: 42, Level: "warn", Component: "coding-agent.daemon-supervisor", Msg: "uncaught exception: "}
+	got := ClassifyIncidentEntry(entry, WorkerPidMap{})
+	want := &IncidentEvent{TimeMs: 42, Severity: IncidentSeverityCritical, Category: IncidentCategorySupervisor, EventClass: "worker-crash", Subject: "worker", Summary: "worker crashed: uncaught exception: "}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("event = %#v, want %#v", got, want)
+	}
+}
+
 func TestCrashForwardDuplicateOnlyCrossComponent(t *testing.T) {
 	socket := "/tmp/worker-abc-5b1d3aeb91ee.sock"
 	pid := int64(15)
