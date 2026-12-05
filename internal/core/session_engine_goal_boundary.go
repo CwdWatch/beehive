@@ -108,6 +108,18 @@ func (s *SessionEngine) GoalState() types.GoalState {
 	return s.GoalDriver.StateWithCreationElapsed()
 }
 
+// TryGoalState returns a consistent goal snapshot without waiting for a mutation.
+func (s *SessionEngine) TryGoalState() (types.GoalState, bool) {
+	if !s.goalMu.TryLock() {
+		return types.GoalState{}, false
+	}
+	defer s.goalMu.Unlock()
+	if s.GoalDriver == nil {
+		return types.EmptyGoalState(), true
+	}
+	return s.GoalDriver.StateWithCreationElapsed(), true
+}
+
 // TakeGoalBackoffWakeAt consumes the pending no-progress deadline.
 func (s *SessionEngine) TakeGoalBackoffWakeAt() *uint64 {
 	s.goalMu.Lock()

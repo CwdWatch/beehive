@@ -205,16 +205,16 @@ func (state *supervisorResidentIdentityState) PersistRootIdentity() error {
 	if err != nil {
 		return err
 	}
-	record.Set("rootSessionId", mustJSONString(state.sessionID))
-	record.Set("sessionFile", mustJSONString(state.sessionFile))
-	record.Set("updatedAt", mustJSONString(NowISO()))
+	record.Set("rootSessionId", rootIdentityJSONString(state.sessionID))
+	record.Set("sessionFile", rootIdentityJSONString(state.sessionFile))
+	record.Set("updatedAt", rootIdentityJSONString(NowISO()))
 	command := types.NewOrderedObject()
 	if raw := record.Values["createCommand"]; len(raw) > 0 {
 		if err := json.Unmarshal(raw, &command); err != nil {
 			return fmt.Errorf("decode worker create command: %w", err)
 		}
 	}
-	command.Set("sessionPath", mustJSONString(state.sessionFile))
+	command.Set("sessionPath", rootIdentityJSONString(state.sessionFile))
 	command.Set("noSession", json.RawMessage("null"))
 	commandRaw, err := json.Marshal(command)
 	if err != nil {
@@ -273,7 +273,10 @@ func orderedString(record types.OrderedObject, key string) string {
 	_ = json.Unmarshal(record.Values[key], &value)
 	return value
 }
-func mustJSONString(value string) json.RawMessage { encoded, _ := json.Marshal(value); return encoded }
+func rootIdentityJSONString(value string) json.RawMessage {
+	encoded, _ := json.Marshal(value)
+	return encoded
+}
 func writeDescriptorAtomic(path string, data []byte) error {
 	directory := filepath.Dir(path)
 	file, err := os.CreateTemp(directory, ".worker-descriptor-*")

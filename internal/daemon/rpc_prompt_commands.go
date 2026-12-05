@@ -258,10 +258,11 @@ func rpcPromptCommand(ctx context.Context, state *RPCState, command RPCCommand) 
 			return RPCError(command.ID, command.HasID, command.Command, "RPC session has no live engine"), true
 		}
 		batch := []agent.AgentMessage{core.UserPromptMessage(message, RPCCommandImages(command.Payload))}
+		messageBatch := agent.AgentMessageBatch{Messages: batch}
 		if command.Command == "steer" {
-			handle.Engine.Session.Agent.Steer(batch)
+			handle.Engine.Session.Agent.Steer(messageBatch)
 		} else {
-			handle.Engine.Session.Agent.FollowUp(batch)
+			handle.Engine.Session.Agent.FollowUp(messageBatch)
 		}
 		resumeRPCQueuePump(state)
 		kickRPCQueuePump(ctx, state, handle.Engine)

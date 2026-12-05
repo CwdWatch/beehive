@@ -73,6 +73,7 @@ type RestoredSessionModel struct {
 type GoalRuntimeHandles struct {
 	Driver  *core.GoalDriver
 	Session *core.SessionManager
+	mu      sync.Mutex
 }
 
 // RlmChildUsageReport is one frozen, per-origin attribution batch from a child.
@@ -99,7 +100,7 @@ func (s ProducerUsageSink) Record(ctx context.Context, report RlmChildUsageRepor
 // Forget removes an attribution when its child is removed.
 func (s ProducerUsageSink) Forget(childID string) {
 	if s.Producer != nil {
-		s.Producer.ForgetChild(childID)
+		s.Producer.ForgetChild(context.Background(), childID)
 	}
 }
 

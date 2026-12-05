@@ -270,7 +270,9 @@ func (s *SupervisorChildSessions) forgetChildUsage(record *ChildRecord) bool {
 			return false
 		}
 	}
-	sink.Forget(record.ChildID)
+	if forgetter, ok := sink.(interface{ Forget(string) }); ok {
+		forgetter.Forget(record.ChildID)
+	}
 	record.usageRegistrationForgotten = true
 	return true
 }

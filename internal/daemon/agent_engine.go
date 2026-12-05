@@ -186,7 +186,9 @@ func (e *AgentSessionEngine) Session(ctx context.Context, build func(context.Con
 	if err == nil {
 		dir := ""
 		if path := e.SessionFile(); path != nil {
-			dir = core.SessionArtifactDirForLog(*path)
+			if artifactDir := core.SessionArtifactDirForLog(*path); artifactDir != nil {
+				dir = *artifactDir
+			}
 		}
 		inbox := core.OpenSessionInbox(dir)
 		if hook := e.InboxReadHook(); hook != nil {

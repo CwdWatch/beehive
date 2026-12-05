@@ -7,6 +7,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/csmoke66/beehive/internal/core"
 )
 
 const (
@@ -115,7 +117,7 @@ func SessionArtifactsDir(agentDir string) string {
 	return filepath.Join(agentDir, RlmSessionArtifactsDir)
 }
 
-func LoadContextTreeChild(artifactsRoot, childDir string, registry *ModelRegistry, ledger ContextLedger) map[string]any {
+func LoadContextTreeChild(artifactsRoot, childDir string, registry *core.ModelRegistry, ledger ContextLedger) map[string]any {
 	path, node := loadContextTreeChildWithPath(artifactsRoot, childDir, registry, ledger)
 	if path == "" || ledger.IsTombstonedFile(path) {
 		return nil
@@ -123,7 +125,7 @@ func LoadContextTreeChild(artifactsRoot, childDir string, registry *ModelRegistr
 	return node
 }
 
-func loadContextTreeChildWithPath(artifactsRoot, childDir string, registry *ModelRegistry, ledger ContextLedger) (string, map[string]any) {
+func loadContextTreeChildWithPath(artifactsRoot, childDir string, registry *core.ModelRegistry, ledger ContextLedger) (string, map[string]any) {
 	var store *SessionFile
 	for _, path := range newestSessionFiles(childDir) {
 		candidate, err := OpenSessionFile(path)
@@ -167,7 +169,7 @@ func loadContextTreeChildWithPath(artifactsRoot, childDir string, registry *Mode
 	return store.Path, node
 }
 
-func LoadContextTreeChildren(artifactsRoot, sessionID string, registry *ModelRegistry, skipIDs map[string]struct{}, ledger ContextLedger) []any {
+func LoadContextTreeChildren(artifactsRoot, sessionID string, registry *core.ModelRegistry, skipIDs map[string]struct{}, ledger ContextLedger) []any {
 	out := []any{}
 	for _, dir := range childSessionDirs(filepath.Join(artifactsRoot, sessionID)) {
 		if _, skip := skipIDs[filepath.Base(dir)]; skip {
@@ -293,7 +295,7 @@ func branchModel(branch []SessionStoreEntry) (string, string, bool) {
 	}
 	return "", "", false
 }
-func contextWindowOf(registry *ModelRegistry, provider, modelID string) uint64 {
+func contextWindowOf(registry *core.ModelRegistry, provider, modelID string) uint64 {
 	for _, model := range registry.GetAll() {
 		if model.Provider == provider && model.ID == modelID && model.ContextWindow > 0 {
 			return model.ContextWindow

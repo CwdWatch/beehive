@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"log"
 	"sync"
 
 	"github.com/csmoke66/beehive/internal/core"
@@ -105,7 +106,7 @@ func (e *AgentSessionEngine) RunTurnBoundary(ctx context.Context, emit func(Engi
 	}
 	model, err := e.SessionModel()
 	if err != nil {
-		eprintln("bh-daemon: boundary request could not resolve a model:", err)
+		log.Printf("bh-daemon: boundary request could not resolve a model: %v", err)
 		return BoundaryRun{Disposition: BoundaryProceed}
 	}
 	model, apiKey := e.ResolveRequestTarget(model)

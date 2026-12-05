@@ -171,15 +171,15 @@ func acpMetaInfo(meta BeehiveSessionMeta) []AcpSessionUpdate {
 }
 func acpGoalUpdate(e map[string]any) []AcpSessionUpdate {
 	g, _ := e["goal"].(map[string]any)
-	return acpMetaInfo(BeehiveSessionMeta{Goal: &BeehiveGoalMeta{Status: strValue(g["status"]), Objective: stringPtr(g["objective"]), TokenBudget: uintPtr(g["tokenBudget"]), TokensUsed: uintPtr(g["tokensUsed"])}})
+	return acpMetaInfo(BeehiveSessionMeta{Goal: &BeehiveGoalMeta{Status: strValue(g["status"]), Objective: acpWireStringPtr(g["objective"]), TokenBudget: acpWireUintPtr(g["tokenBudget"]), TokensUsed: acpWireUintPtr(g["tokensUsed"])}})
 }
 func acpCompactionUpdate(e map[string]any) []AcpSessionUpdate {
 	r, _ := e["result"].(map[string]any)
-	return acpMetaInfo(BeehiveSessionMeta{Compaction: &BeehiveCompactionMeta{TokensBefore: uintPtr(r["tokensBefore"]), Summary: stringPtr(r["summary"])}})
+	return acpMetaInfo(BeehiveSessionMeta{Compaction: &BeehiveCompactionMeta{TokensBefore: acpWireUintPtr(r["tokensBefore"]), Summary: acpWireStringPtr(r["summary"])}})
 }
 func acpChildUpdate(e map[string]any) []AcpSessionUpdate {
 	c, _ := e["child"].(map[string]any)
-	sub := []BeehiveSubagentMeta{{ID: strValue(c["id"]), SessionName: stringPtr(c["sessionName"]), Status: strValue(c["status"]), Model: stringPtr(c["model"]), TokenCount: uintPtr(c["tokenCount"]), Error: stringPtr(c["error"])}}
+	sub := []BeehiveSubagentMeta{{ID: strValue(c["id"]), SessionName: acpWireStringPtr(c["sessionName"]), Status: strValue(c["status"]), Model: acpWireStringPtr(c["model"]), TokenCount: acpWireUintPtr(c["tokenCount"]), Error: acpWireStringPtr(c["error"])}}
 	return acpMetaInfo(BeehiveSessionMeta{Subagents: &sub})
 }
 func acpRefineComplete(e map[string]any) []AcpSessionUpdate {
@@ -204,32 +204,32 @@ func acpRefineComplete(e map[string]any) []AcpSessionUpdate {
 	if changes != nil {
 		cp = &changes
 	}
-	return acpMetaInfo(BeehiveSessionMeta{Refinement: &BeehiveRefinementMeta{Status: "complete", Summary: stringPtr(r["summary"]), Changes: cp}})
+	return acpMetaInfo(BeehiveSessionMeta{Refinement: &BeehiveRefinementMeta{Status: "complete", Summary: acpWireStringPtr(r["summary"]), Changes: cp}})
 }
 func acpRefineFailed(e map[string]any) []AcpSessionUpdate {
-	return acpMetaInfo(BeehiveSessionMeta{Refinement: &BeehiveRefinementMeta{Status: "failed", Error: stringPtr(e["error"])}})
+	return acpMetaInfo(BeehiveSessionMeta{Refinement: &BeehiveRefinementMeta{Status: "failed", Error: acpWireStringPtr(e["error"])}})
 }
 func acpAgentMessageUpdate(e map[string]any) []AcpSessionUpdate {
 	m, _ := e["message"].(map[string]any)
 	targetMap, _ := m["target"].(map[string]any)
-	target := stringPtr(targetMap["sessionName"])
+	target := acpWireStringPtr(targetMap["sessionName"])
 	if target == nil {
-		target = stringPtr(targetMap["sessionId"])
+		target = acpWireStringPtr(targetMap["sessionId"])
 	}
-	return acpMetaInfo(BeehiveSessionMeta{AgentMessage: &BeehiveAgentMessageMeta{ToolCallID: strValue(e["toolCallId"]), Target: target, DeliveryStatus: stringPtr(m["deliveryStatus"])}})
+	return acpMetaInfo(BeehiveSessionMeta{AgentMessage: &BeehiveAgentMessageMeta{ToolCallID: strValue(e["toolCallId"]), Target: target, DeliveryStatus: acpWireStringPtr(m["deliveryStatus"])}})
 }
-func stringPtr(v any) *string {
+func acpWireStringPtr(v any) *string {
 	if s, ok := v.(string); ok {
 		return &s
 	}
 	return nil
 }
-func uintPtr(v any) *uint64 {
+func acpWireUintPtr(v any) *uint64 {
 	switch n := v.(type) {
 	case uint64:
 		return &n
 	case uint:
-		return u64(n)
+		return u64(uint64(n))
 	case int:
 		if n >= 0 {
 			return u64(uint64(n))

@@ -326,8 +326,6 @@ func (s *Supervisor) launchSavedSession(ctx context.Context, command DaemonComma
 	}
 }
 
-const unknownActiveSessionPrefix = "Unknown active session:"
-
 func unknownActiveSession(selector string) string {
 	return unknownActiveSessionPrefix + " " + selector
 }

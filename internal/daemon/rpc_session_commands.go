@@ -74,8 +74,8 @@ func rpcSessionCommand(ctx context.Context, state *RPCState, command RPCCommand)
 		releaseHandle = func() {}
 		return rpcForkSession(ctx, state, command, "", true)
 	case "set_session_name":
-		nameValue, ok := payload["name"].(string)
-		if !ok {
+		nameValue, nameOK := payload["name"].(string)
+		if !nameOK {
 			return fail("set_session_name requires a name")
 		}
 		nameValue = strings.TrimSpace(nameValue)

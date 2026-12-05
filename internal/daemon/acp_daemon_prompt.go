@@ -15,7 +15,7 @@ func AcpCancelledResponse(id any) map[string]any {
 
 // AcpPromptBlockError returns the invalid-params frame used when an ACP
 // prompt contains an unsupported or malformed block.
-func AcpPromptBlockError(id any, reason error) map[string]any {
+func AcpPromptBlockErrorFrame(id any, reason error) map[string]any {
 	message := "invalid prompt block"
 	if reason != nil {
 		message = reason.Error()
@@ -116,7 +116,7 @@ func acpRunPromptAdmitted(id any, params map[string]any, admissionID string, sta
 			hosted.Producer.FinishPrompt(hosted.Producer.ActivePromptTurn())
 		}
 		state.AcpFinishPrompt(admissionID)
-		return AcpPromptBlockError(id, err)
+		return AcpPromptBlockErrorFrame(id, err)
 	}
 	state.mu.Lock()
 	hosted := state.Session

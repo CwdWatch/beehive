@@ -140,7 +140,7 @@ func processStartID(pid uint32) (string, bool) {
 	}
 	return fields[19], true
 }
-func processAlive(pid uint32) bool {
+func bootReapProcessAlive(pid uint32) bool {
 	if pid == 0 {
 		return false
 	}
@@ -149,7 +149,7 @@ func processAlive(pid uint32) bool {
 }
 func sameProcess(target ReapTarget) bool {
 	if target.StartID == "" {
-		return processAlive(target.PID)
+		return bootReapProcessAlive(target.PID)
 	}
 	id, ok := processStartID(target.PID)
 	return ok && id == target.StartID
@@ -243,7 +243,7 @@ func IsOurWorkerSocket(path, supervisorSocket string) bool {
 // StopReapTarget applies identity-checked TERM/KILL escalation to a discovered process.
 func StopReapTarget(ctx context.Context, target ReapTarget, termGrace, verify time.Duration) ReapOutcome {
 	identity := func(t ReapTarget) bool { return sameProcess(t) }
-	probe := func(pid uint32) bool { return processAlive(pid) }
+	probe := func(pid uint32) bool { return bootReapProcessAlive(pid) }
 	signal := func(pid uint32, force bool) bool {
 		sig := syscall.SIGTERM
 		if force {
@@ -303,7 +303,7 @@ func ProtectedWorkerPIDs(agentDir, socketPath string) map[uint32]struct{} {
 		if json.Unmarshal(data, &d) != nil || d.Version != 2 || d.PID == 0 {
 			continue
 		}
-		if processAlive(d.PID) {
+		if bootReapProcessAlive(d.PID) {
 			protected[d.PID] = struct{}{}
 		}
 	}

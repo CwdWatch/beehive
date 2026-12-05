@@ -60,14 +60,18 @@ func DeleteSessionFile(path string) SavedDeleteResult {
 // DeleteSessionFileAfterRemoved runs its hook after the file is gone but before artifacts are deleted.
 func DeleteSessionFileAfterRemoved(path string, afterRemoved func(string)) SavedDeleteResult {
 	runErr := exec.Command("trash", "--", path).Run()
-	_, statErr := os.Lstat(path)
-	removed := errors.Is(statErr, os.ErrNotExist)
+	_, statErr := os.Stat(path)
+	var exitErr *exec.ExitError
+	removed := errors.As(runErr, &exitErr) && statErr != nil
 	if runErr == nil || removed {
 		if afterRemoved != nil {
 			afterRemoved(path)
 		}
 		RemoveSessionArtifacts(path)
 		return SavedDeleteResult{OK: true, Method: "trash"}
+	}
+	if info, err := os.Lstat(path); err == nil && info.IsDir() {
+		return SavedDeleteResult{Error: fmt.Sprintf("remove %s: is a directory", path)}
 	}
 	if err := os.Remove(path); err != nil {
 		return SavedDeleteResult{Error: err.Error()}

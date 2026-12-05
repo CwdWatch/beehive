@@ -42,7 +42,7 @@ func (s *Supervisor) executeAttachClientCommand(req clientCommandContext) (Clien
 		if req.connection.attached != nil {
 			attached = req.connection.attached.SessionIDs()
 		}
-		marked := BeginDetachPauseBookkeeping(req.connection.pause, stringPointer(selector, hasSelector), attached)
+		marked := BeginDetachPauseBookkeeping(req.connection.pause, detachSelectorPointer(selector, hasSelector), attached)
 		result := s.routeAttachCommand(req, selector)
 		if len(result.Frames) > 0 && responseSuccessFrame(result.Frames[0]) {
 			s.releaseClientPausesForSessions(req, marked)
@@ -78,7 +78,7 @@ func (s *Supervisor) executeAttachClientCommand(req clientCommandContext) (Clien
 	return s.routeAttachCommand(req, selector), true
 }
 
-func stringPointer(value string, ok bool) *string {
+func detachSelectorPointer(value string, ok bool) *string {
 	if !ok {
 		return nil
 	}

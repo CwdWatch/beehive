@@ -147,7 +147,11 @@ func (w *Worker) storedFactorySpecCount() int {
 	if sessionLog == "" {
 		return 0
 	}
-	localHarnessDir := filepath.Join(core.SessionArtifactDirForLog(sessionLog), core.HARNESS_STATE_DIR_NAME)
+	artifactDir := core.SessionArtifactDirForLog(sessionLog)
+	if artifactDir == nil {
+		return 0
+	}
+	localHarnessDir := filepath.Join(*artifactDir, core.HARNESS_STATE_DIR_NAME)
 	state := core.LoadHarnessState(localHarnessDir, core.HarnessScopeLocal)
 	return len(state.Entries[core.RefinementKindFactory])
 }

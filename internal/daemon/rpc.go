@@ -283,7 +283,7 @@ func warmRPCModelCache(agentDir string) {
 	auth := core.NewFileAuthStorage(agentDir, core.NoOAuth{})
 	registry := core.NewFileModelRegistry(auth, filepath.Join(agentDir, "models.json"))
 	registry.RefreshAvailableModels()
-	if err := registry.LoadError(); err != nil {
+	if err := registry.GetError(); err != nil {
 		slog.Error("failed to warm RPC model cache", "error", *err)
 	}
 }

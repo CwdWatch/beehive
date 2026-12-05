@@ -54,3 +54,18 @@ func TestSeedInitialGoalDoesNotOverwriteNonBootstrapBranch(t *testing.T) {
 		t.Fatalf("rejected seed must leave the goal idle, got %q", state.Status)
 	}
 }
+
+func TestTryGoalStateDoesNotWaitForMutation(t *testing.T) {
+	engine := &SessionEngine{GoalDriver: NewGoalDriver()}
+	state, ok := engine.TryGoalState()
+	if !ok || state.Status != types.GoalStatusIdle {
+		t.Fatalf("uncontended goal snapshot: state=%q ok=%t", state.Status, ok)
+	}
+
+	engine.goalMu.Lock()
+	_, ok = engine.TryGoalState()
+	engine.goalMu.Unlock()
+	if ok {
+		t.Fatal("goal snapshot waited for an active mutation")
+	}
+}

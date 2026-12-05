@@ -104,7 +104,7 @@ func (l *RunOnceEventListener) providerActions(kind string) ProviderBlockActions
 }
 
 func (l *RunOnceEventListener) publish(message agent.AgentMessage) bool {
-	if message.Assistant != nil && ProviderBlockDiagnostic(string(message.Assistant.StopReason), message.Assistant.ErrorMessage != nil, message.Assistant.DiagnosticsAsMaps()) != "" {
+	if message.Assistant != nil && ProviderBlockDiagnostic(string(message.Assistant.StopReason), message.Assistant.ErrorMessage != nil, diagnosticMaps(message.Assistant.Diagnostics)) != "" {
 		return !l.actions.HideReply
 	}
 	if l.actions.HidePrompt && l.actions.Prompt != nil && message.User != nil {

@@ -60,7 +60,7 @@ func (r KillCloseReason) SessionClosedReason() types.DaemonSessionClosedReason {
 		return types.DaemonSessionClosedReason("killed")
 	}
 }
-func (r KillCloseReason) RecoveryOperation() string { return r.SessionClosedReason() }
+func (r KillCloseReason) RecoveryOperation() string { return string(r.SessionClosedReason()) }
 
 // StripInheritedWorkerEnv removes worker identity inherited by nested processes.
 func StripInheritedWorkerEnv() {

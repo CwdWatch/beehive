@@ -2,7 +2,6 @@ package daemon
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"log"
 
@@ -191,4 +190,5 @@ func rpcModelCommand(ctx context.Context, state *RPCState, command RPCCommand) (
 		}
 		return ok(RPCResponseData{})
 	}
+	return nil, false
 }

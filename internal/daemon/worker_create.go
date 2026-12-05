@@ -191,9 +191,9 @@ func PrepareCreateRequest(payload json.RawMessage, agentDir string) (CreateReque
 	var kind string
 	_ = json.Unmarshal(metadata["kind"], &kind)
 	if kind == "subagent" {
-		req.RLMChildID = rawString(metadata["rlmChildId"])
-		req.ParentActiveSessionID = rawString(metadata["parentActiveSessionId"])
-		req.ParentSessionID = rawString(metadata["parentSessionId"])
+		req.RLMChildID = workerCreateRawString(metadata["rlmChildId"])
+		req.ParentActiveSessionID = workerCreateRawString(metadata["parentActiveSessionId"])
+		req.ParentSessionID = workerCreateRawString(metadata["parentSessionId"])
 		req.SemanticSpawn = &SemanticSpawnOrigin{
 			ParentSessionID:    req.ParentSessionID,
 			SpawnedByRequestID: req.SpawnedByRequestID,
@@ -202,7 +202,7 @@ func PrepareCreateRequest(payload json.RawMessage, agentDir string) (CreateReque
 	return req, nil
 }
 
-func rawString(raw json.RawMessage) *string {
+func workerCreateRawString(raw json.RawMessage) *string {
 	if len(raw) == 0 || string(raw) == "null" {
 		return nil
 	}
@@ -258,7 +258,7 @@ func (w *Worker) HandleCreate(ctx context.Context, payload json.RawMessage) Daem
 		return responseFailure(nil, command, err.Error(), nil)
 	}
 	if engine, ok := w.Engine.(*AgentSessionEngine); ok {
-		selection := EngineModelSelection{Provider: rawString(fields["provider"]), Model: rawString(fields["model"]), APIKey: rawString(fields["apiKey"]), Thinking: request.RequestedThinking}
+		selection := EngineModelSelection{Provider: workerCreateRawString(fields["provider"]), Model: workerCreateRawString(fields["model"]), APIKey: workerCreateRawString(fields["apiKey"]), Thinking: request.RequestedThinking}
 		engine.ConfigureCreateModel(selection)
 		var resources CreateSessionResources
 		resourceBytes, _ := json.Marshal(fields)
@@ -372,7 +372,7 @@ func (w *Worker) HandleCreate(ctx context.Context, payload json.RawMessage) Daem
 			activeTier = types.ServiceTierDefault
 		}
 		engine.ConfigureServiceTier(&activeTier)
-		identity := RlmSessionIdentity{RLMDepth: valueOrZero(effectiveDepth), RLMMaxDepth: request.RLMMaxDepth, CWD: &request.CWD, SessionID: stringPointer(store.SessionID()), Thinking: request.Thinking, ChildScript: request.ChildScript, SemanticSpawn: request.SemanticSpawn, FactoryChild: request.FactoryChild}
+		identity := RlmSessionIdentity{RLMDepth: valueOrZero(effectiveDepth), RLMMaxDepth: request.RLMMaxDepth, CWD: &request.CWD, SessionID: workerCreateStringPointer(store.SessionID()), Thinking: request.Thinking, ChildScript: request.ChildScript, SemanticSpawn: request.SemanticSpawn, FactoryChild: request.FactoryChild}
 		if store.Path != "" {
 			identity.SessionFile = &store.Path
 		}
@@ -553,7 +553,7 @@ func valueOrZero(value *uint32) uint32 {
 	}
 	return *value
 }
-func stringPointer(value string) *string { return &value }
+func workerCreateStringPointer(value string) *string { return &value }
 func optionalString(value string) *string {
 	if value == "" {
 		return nil
@@ -781,12 +781,12 @@ func (w *Worker) rebindCreateHerdrReporter(fields map[string]json.RawMessage, re
 	w.Mu.Unlock()
 	if configured && !spawnedAsChild {
 		generation := w.herdrGeneration.Add(1)
-		ref := NewHerdrSessionRef(optionalString(store.Path), stringPointer(store.SessionID()))
+		ref := NewHerdrSessionRef(optionalString(store.Path), workerCreateStringPointer(store.SessionID()))
 		reporter = StartHerdrReporter(config, ref, generation, &w.herdrGeneration)
 	} else if !spawnedAsChild && w.herdr.Enabled() {
 		return
 	}
-	ref := NewHerdrSessionRef(optionalString(store.Path), stringPointer(store.SessionID()))
+	ref := NewHerdrSessionRef(optionalString(store.Path), workerCreateStringPointer(store.SessionID()))
 	reporter.SessionStarted(active, ref)
 	w.herdr = reporter
 }

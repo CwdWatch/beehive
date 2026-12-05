@@ -352,7 +352,7 @@ func (w *Worker) workerStateGetters() StateGetterCallbacks {
 			}
 			return nil, false, nil
 		},
-		PromptSegments: func(ctx context.Context, edit json.RawMessage) (json.RawMessage, error) {
+		PromptSegmentsQuery: func(ctx context.Context, edit json.RawMessage) (json.RawMessage, error) {
 			built, err := w.ensureBuiltSession(ctx)
 			if err != nil {
 				return nil, err

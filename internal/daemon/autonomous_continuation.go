@@ -10,7 +10,7 @@ import (
 	"github.com/csmoke66/beehive/internal/core"
 )
 
-const AutonomousQueueKey = "autonomous:continuation"
+const AutonomousContinuationQueueKey = "autonomous:continuation"
 
 // AutonomousContinuationGate holds one continuation until descendant work settles.
 type AutonomousContinuationGate struct {
@@ -129,7 +129,11 @@ func (e *AgentSessionEngine) InstallAutonomousContinuationHook(a *agent.Agent) {
 			e.PurgeAutonomousQueue()
 		}
 		a.RemoveQueuedMessages(func(message agent.AgentMessage) bool {
-			return message.User != nil && strings.HasPrefix(message.User.Content, "[autonomous-continuation]")
+			if message.User == nil {
+				return false
+			}
+			content, ok := message.User.Content.(string)
+			return ok && strings.HasPrefix(content, "[autonomous-continuation]")
 		})
 	})
 	a.SetContinuationHook(func(ctx context.Context, turn agent.ShouldStopAfterTurnContext, signal agent.AbortSignal) ([]agent.AgentMessage, error) {

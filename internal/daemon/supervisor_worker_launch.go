@@ -47,13 +47,6 @@ var durableCreateConfigKeys = []string{
 
 // WorkerCreatePlan is the validated, durable subset of a create request required
 // to start or later respawn a worker. Client launch environment is transient.
-type EngineModelSelection struct {
-	Provider *string
-	Model    *string
-	APIKey   *string
-	Thinking *string
-}
-
 type WorkerCreatePlan struct {
 	ModelSelection    EngineModelSelection
 	NoSession         *bool

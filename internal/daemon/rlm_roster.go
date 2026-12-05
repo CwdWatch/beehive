@@ -131,7 +131,7 @@ func PassiveChildSummary(child PassiveRLMChild) map[string]any {
 	}
 	return row
 }
-func stringPtr(v any) *string {
+func rosterStringPointer(v any) *string {
 	s, ok := v.(string)
 	if !ok {
 		return nil

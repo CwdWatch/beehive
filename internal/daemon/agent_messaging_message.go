@@ -103,7 +103,11 @@ func ReceiptFromWire(data map[string]any, input AgentMessageInput) (AgentMessage
 	if s, _ := valueString(data["deliveryMode"]); s == "follow_up" {
 		mode = s
 	}
-	return AgentMessageReceipt{ID: id, Target: resolved, TargetSessionID: targetString(target, "sessionId"), TargetSessionName: targetString(target, "sessionName"), TargetRuntimeKind: targetString(target, "runtimeKind"), Message: input.Message, DeliveryStatus: status, DeliveryMode: mode, ReceiverRole: input.ReceiverRole, DeliveredAt: targetString(data, "deliveredAt"), QueuedAt: targetString(data, "queuedAt")}, true
+	receiverRole := ""
+	if input.ReceiverRole != nil {
+		receiverRole = *input.ReceiverRole
+	}
+	return AgentMessageReceipt{ID: id, Target: resolved, TargetSessionID: targetString(target, "sessionId"), TargetSessionName: targetString(target, "sessionName"), TargetRuntimeKind: targetString(target, "runtimeKind"), Message: input.Message, DeliveryStatus: status, DeliveryMode: mode, ReceiverRole: receiverRole, DeliveredAt: targetString(data, "deliveredAt"), QueuedAt: targetString(data, "queuedAt")}, true
 }
 func (c *LinkAgentMessageController) Family() ([]core.AgentFamilyMember, error) {
 	data, err := c.Link.RequestSuccess(map[string]any{"type": "list_agent_peers", "workerToken": c.WorkerToken}, 5*time.Second)

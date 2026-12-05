@@ -206,7 +206,7 @@ func AcpHandleSessionLoad(id any, params map[string]any, state *AcpDaemonState, 
 	binding, history, err := backend.OpenSavedSession(sessionID, cwd, nil)
 	if err != nil {
 		state.AcpReleaseSessionReservation()
-		sendAcpFrame(idFrame(sink, id, AcpInternalError(id, err.Error())))
+		idFrame(sink, AcpInternalError(id, err.Error()))
 		return AcpDaemonBinding{}, nil, false
 	}
 	return binding, history, true

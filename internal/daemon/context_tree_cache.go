@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"sync"
 	"time"
+
+	"github.com/csmoke66/beehive/internal/core"
 )
 
 const ContextTreeRefreshTTL = time.Second
@@ -249,7 +251,7 @@ type contextTreeWalkSources struct {
 	deletedNodes     func(string) []any
 }
 
-func walkContextTreeChildren(agentDir, sessionID string, snapshots []map[string]any, sessionFile string, registry *ModelRegistry) (*CachedContextTreeWalk, error) {
+func walkContextTreeChildren(agentDir, sessionID string, snapshots []map[string]any, sessionFile string, registry *core.ModelRegistry) (*CachedContextTreeWalk, error) {
 	artifactsRoot := SessionArtifactsDir(agentDir)
 	sessionsDir := filepath.Join(agentDir, "sessions")
 	ledger := NewContextLedger(NewRLMChildLedger(agentDir, sessionsDir))

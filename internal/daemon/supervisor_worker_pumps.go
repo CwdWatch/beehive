@@ -174,13 +174,13 @@ func DispatchWorkerFrame(ctx context.Context, ops WorkerFrameDispatchOperations,
 	if json.Unmarshal(data, &object) != nil {
 		return
 	}
-	active := rawJSONString(object["activeSessionId"])
+	active := pumpJSONString(object["activeSessionId"])
 	switch header.Kind() {
 	case WorkerOutboundSessionEvent:
 		if event, ok := object["event"]; ok && ops.WorkerConnectionIsCurrent(resident, epoch) {
 			var eventObject map[string]json.RawMessage
 			if json.Unmarshal(event, &eventObject) == nil {
-				eventType := rawJSONString(eventObject["type"])
+				eventType := pumpJSONString(eventObject["type"])
 				if eventType == "compaction_start" || eventType == "compaction_end" {
 					_ = ops.ObserveWorkerCompactionEvent(ctx, resident, active, eventType)
 				}
@@ -199,7 +199,7 @@ func DispatchWorkerFrame(ctx context.Context, ops WorkerFrameDispatchOperations,
 	}
 }
 
-func rawJSONString(raw json.RawMessage) string {
+func pumpJSONString(raw json.RawMessage) string {
 	var value string
 	_ = json.Unmarshal(raw, &value)
 	return value

@@ -213,7 +213,7 @@ func LoadDescriptors(dir, socketPath string) ([]WorkerDescriptor, error) {
 				}
 			}
 		}
-		d := WorkerDescriptor{Version: p.Version, WorkerID: p.WorkerID, PID: p.PID, ProcessStartID: p.ProcessStartID, SocketPath: p.SocketPath, RecoveryJournalPath: p.RecoveryJournalPath, OrphanProcessJournalPath: p.OrphanProcessJournalPath, SupervisorSocketPath: p.SupervisorSocketPath, AuthenticationToken: p.AuthenticationToken, WorkerInstanceID: p.WorkerInstanceID, RootActiveSessionID: p.RootActiveSessionID, OwnerClientID: p.OwnerClientID, RootSessionID: p.RootSessionID, SessionFile: valueString(p.SessionFile), SessionDir: valueString(p.SessionDir), TelemetryDisabled: p.TelemetryDisabled, CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt, Lifecycle: p.Lifecycle, CreateCommand: cc, ConsecutiveFailures: p.ConsecutiveFailures, StopRequestedAt: p.StopRequestedAt, ArchiveOnStop: p.ArchiveOnStop, LastFailureAt: p.LastFailureAt, LastError: p.LastError, Rest: p.Rest.Values}
+		d := WorkerDescriptor{Version: p.Version, WorkerID: p.WorkerID, PID: p.PID, ProcessStartID: p.ProcessStartID, SocketPath: p.SocketPath, RecoveryJournalPath: p.RecoveryJournalPath, OrphanProcessJournalPath: p.OrphanProcessJournalPath, SupervisorSocketPath: p.SupervisorSocketPath, AuthenticationToken: p.AuthenticationToken, WorkerInstanceID: p.WorkerInstanceID, RootActiveSessionID: p.RootActiveSessionID, OwnerClientID: p.OwnerClientID, RootSessionID: p.RootSessionID, SessionFile: descriptorValueString(p.SessionFile), SessionDir: descriptorValueString(p.SessionDir), TelemetryDisabled: p.TelemetryDisabled, CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt, Lifecycle: p.Lifecycle, CreateCommand: cc, ConsecutiveFailures: p.ConsecutiveFailures, StopRequestedAt: p.StopRequestedAt, ArchiveOnStop: p.ArchiveOnStop, LastFailureAt: p.LastFailureAt, LastError: p.LastError, Rest: p.Rest.Values}
 		if ValidateDescriptor(d, socketPath) != nil {
 			continue
 		}
@@ -222,7 +222,7 @@ func LoadDescriptors(dir, socketPath string) ([]WorkerDescriptor, error) {
 	}
 	return out, nil
 }
-func valueString(p *string) string {
+func descriptorValueString(p *string) string {
 	if p == nil {
 		return ""
 	}

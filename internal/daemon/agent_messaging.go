@@ -2,11 +2,9 @@ package daemon
 
 import (
 	"encoding/json"
-	"fmt"
 	"path/filepath"
 	"sync"
 
-	"github.com/csmoke66/beehive/internal/core"
 	"regexp"
 	"strings"
 )

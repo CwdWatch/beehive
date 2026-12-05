@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"encoding/json"
+	"log"
 	"time"
 
 	"github.com/csmoke66/beehive/internal/agent"
@@ -68,7 +69,7 @@ func (e *AgentSessionEngine) emitUnsuccessfulCompaction(reason CompactionOutcome
 		}
 		if live.Session != nil {
 			if _, err := live.Session.AppendCustomMessageRetained(customMessage.CustomType, customMessage.Content, customMessage.Display, customMessage.Details); err != nil {
-				eprintln("bh-daemon: compaction outcome persistence failed:", err)
+				log.Printf("bh-daemon: compaction outcome persistence failed: %v", err)
 			}
 		}
 		if loopMessage, ok := core.SessionMessageToLoop(core.SessionAgentMessage{Custom: customMessage}); ok {

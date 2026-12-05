@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -49,7 +50,7 @@ func ResolveChildCWD(sessionCWD, requested, operation string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("%s cwd %s is not a directory", operation, joined)
 	}
-	info, err := filepath.Stat(resolved)
+	info, err := os.Stat(resolved)
 	if err != nil || !info.IsDir() {
 		return "", fmt.Errorf("%s cwd %s is not a directory", operation, joined)
 	}

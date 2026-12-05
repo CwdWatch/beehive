@@ -173,20 +173,18 @@ func (s *Supervisor) routeLivePromptAdmission(req clientCommandContext, admissio
 			key = rekey
 		}
 	}
-	table.mu.Lock()
-	admission, found = table.admissions[key]
-	if !found {
-		table.mu.Unlock()
-		return ClientDispatchResult{}, false
-	}
-	if admission.Status == AdmissionCancelled {
-		table.mu.Unlock()
+	cancelled := false
+	table.update(key, func(current *PromptAdmission) {
+		if current.Status == AdmissionCancelled {
+			cancelled = true
+			return
+		}
+		current.WorkerID = worker.WorkerID
+		current.WorkerActiveSessionID = worker.WorkerID
+	})
+	if cancelled {
 		return liveSessionFailure(req, "Prompt admission was cancelled."), true
 	}
-	admission.WorkerID = worker.WorkerID
-	admission.WorkerActiveSessionID = worker.WorkerID
-	table.admissions[key] = admission
-	table.mu.Unlock()
 	commandType, payload, err := ClientCommandPayload(req.command.Payload, req.clientID)
 	if err != nil {
 		return liveSessionFailure(req, err.Error()), true
