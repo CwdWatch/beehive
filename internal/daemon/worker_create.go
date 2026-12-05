@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+
+	"github.com/csmoke66/beehive/internal/core"
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 // activeSessionIDOf reads the active session identifier from a create payload.
@@ -16,6 +19,11 @@ func activeSessionIDOf(payload []byte) string {
 		return ""
 	}
 	return value.ActiveSessionID
+}
+
+// workerServerCapabilities advertises the factory lane only when the settings opt-in is enabled.
+func workerServerCapabilities(agentDir string) []types.DaemonServerCapability {
+	return AdvertisedFactoryCapabilities(DefaultServerCapabilities(), core.FactoryEnabled(agentDir))
 }
 
 // CreatePayloadRLMDepth parses the optional RLM depth limits without truncation.

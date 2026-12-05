@@ -1,6 +1,11 @@
 package daemon
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+)
 
 func TestCreatePayloadRLMDepth(t *testing.T) {
 	depth, max, err := CreatePayloadRLMDepth([]byte(`{"rlmDepth":2,"rlmMaxDepth":8}`))
@@ -27,5 +32,20 @@ func TestPrepareCreateRequestValidationAndRuntimeIdentity(t *testing.T) {
 		if _, err := PrepareCreateRequest([]byte(payload), "/agent"); err == nil {
 			t.Errorf("accepted invalid payload %s", payload)
 		}
+	}
+}
+
+func TestWorkerServerCapabilitiesGateFactoryLane(t *testing.T) {
+	dir := t.TempDir()
+	enabled := workerServerCapabilities(dir)
+	if slices.Contains(enabled, "factory_activity") {
+		t.Fatal("factory lane enabled without opt-in")
+	}
+	if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(`{"factory":{"enabled":true}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	enabled = workerServerCapabilities(dir)
+	if !slices.Contains(enabled, "factory_activity") {
+		t.Fatal("factory lane missing when enabled")
 	}
 }
