@@ -75,3 +75,26 @@ func TestSessionStatsIncludesWindowedOlderPath(t *testing.T) {
 		t.Fatalf("compaction usage = %#v cost=%v", boundaryTokens, boundaryStats["cost"])
 	}
 }
+
+func TestSessionStatsRequiresPositivePostCompactionUsage(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "stats-zero-usage.jsonl")
+	if err := os.WriteFile(path, []byte(`{"type":"session","id":"zero-id","timestamp":"t","cwd":"/tmp"}`+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	store, err := OpenSessionFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.AppendEntry("compaction", map[string]json.RawMessage{}, "t")
+	message := json.RawMessage(`{"role":"assistant","stopReason":"end_turn","content":"","usage":{"input":0,"output":0,"totalTokens":0}}`)
+	store.AppendMessage(message, "t")
+	window := uint64(100)
+	stats := SessionStats(store, &window)
+	context := stats["contextUsage"].(map[string]any)
+	if context["tokens"] != nil || context["percent"] != nil {
+		t.Fatalf("session context = %#v", context)
+	}
+	if context := ContextUsage(store.Branch(), &window); context["tokens"] != nil || context["percent"] != nil {
+		t.Fatalf("helper context = %#v", context)
+	}
+}

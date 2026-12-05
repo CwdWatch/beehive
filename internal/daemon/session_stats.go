@@ -98,7 +98,8 @@ func SessionStats(store *SessionFile, contextWindow *uint64) map[string]any {
 		if lastCompact >= 0 {
 			hasPost := false
 			for i := lastCompact + 1; i < len(branch); i++ {
-				if branch[i].Type == "message" && len(types.ValidAssistantUsage(branch[i].Fields["message"])) > 0 {
+				usage := types.ValidAssistantUsage(branch[i].Fields["message"])
+				if branch[i].Type == "message" && types.CalculateContextTokens(usage) > 0 {
 					hasPost = true
 				}
 			}
@@ -158,7 +159,8 @@ func ContextUsage(branch []SessionStoreEntry, contextWindow *uint64) map[string]
 	if compact >= 0 {
 		hasPost := false
 		for _, e := range branch[compact+1:] {
-			if e.Type == "message" && len(types.ValidAssistantUsage(e.Fields["message"])) > 0 {
+			usage := types.ValidAssistantUsage(e.Fields["message"])
+			if e.Type == "message" && types.CalculateContextTokens(usage) > 0 {
 				hasPost = true
 			}
 		}
