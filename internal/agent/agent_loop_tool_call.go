@@ -8,36 +8,48 @@ import (
 	"time"
 )
 
-func executeOneTool(ctx context.Context, current AgentContext, assistant AssistantMessage, config *AgentLoopConfig, call ToolCall, signal AbortSignal, emit AgentEventSink) toolOutcome {
+type PreparedToolCall struct {
+	ToolCall ToolCall
+	Tool     AgentTool
+	Args     any
+}
+type Preparation struct {
+	Prepared *PreparedToolCall
+	Result   AgentToolResult
+	IsError  bool
+}
+type ExecutedToolCallOutcome struct {
+	Result  AgentToolResult
+	IsError bool
+}
+type FinalizedToolCallOutcome struct {
+	ToolCall ToolCall
+	Result   AgentToolResult
+	IsError  bool
+}
+
+// prepareToolCall resolves aliases, normalizes and validates arguments, then runs the before hook.
+func prepareToolCall(ctx context.Context, current AgentContext, assistant AssistantMessage, call ToolCall, config *AgentLoopConfig, signal AbortSignal) Preparation {
+	tool := FindTool(current.Tools, call.Name)
+	if tool == nil {
+		return Preparation{Result: AgentToolErrorResult(fmt.Sprintf("Tool %s not found", call.Name)), IsError: true}
+	}
 	args := any(map[string]any{})
 	if len(call.Arguments) > 0 {
 		if err := json.Unmarshal(call.Arguments, &args); err != nil {
-			if emit != nil {
-				raw := any(string(call.Arguments))
-				_ = emit(AgentEvent{Kind: "toolExecutionStart", ToolCallID: call.ID, ToolName: call.Name, Args: raw})
-			}
-			return finishTool(call, AgentToolErrorResult(err.Error()), true, emit, args)
+			return Preparation{Result: AgentToolErrorResult(err.Error()), IsError: true}
 		}
-	}
-	if emit != nil {
-		if err := emit(AgentEvent{Kind: "toolExecutionStart", ToolCallID: call.ID, ToolName: call.Name, Args: args}); err != nil {
-			return toolOutcome{err: err}
-		}
-	}
-	tool := FindTool(current.Tools, call.Name)
-	if tool == nil {
-		return finishTool(call, AgentToolErrorResult(fmt.Sprintf("Tool %s not found", call.Name)), true, emit, args)
 	}
 	if prepared, ok := tool.PrepareArguments(args); ok {
 		args = prepared
 	}
 	schema, ok := tool.Parameters().(map[string]any)
 	if !ok {
-		return finishTool(call, AgentToolErrorResult("Tool schema must be an object"), true, emit, args)
+		return Preparation{Result: AgentToolErrorResult("Tool schema must be an object"), IsError: true}
 	}
 	validated, err := ValidateToolArguments(call.Name, schema, args)
 	if err != nil {
-		return finishTool(call, AgentToolErrorResult(err.Error()), true, emit, args)
+		return Preparation{Result: AgentToolErrorResult(err.Error()), IsError: true}
 	}
 	args = validated
 	if config.BeforeToolCall != nil {
@@ -45,16 +57,20 @@ func executeOneTool(ctx context.Context, current AgentContext, assistant Assista
 			return config.BeforeToolCall(opctx, BeforeToolCallContext{AssistantMessage: assistant, ToolCall: call, Args: args, Context: cloneAgentContext(current)}, signal)
 		}, &signal)
 		if err != nil {
-			return finishTool(call, AgentToolErrorResult(err.Error()), true, emit, args)
+			return Preparation{Result: AgentToolErrorResult(err.Error()), IsError: true}
 		}
 		if before != nil && before.Block {
 			reason := "Tool execution was blocked"
 			if before.Reason != nil {
 				reason = *before.Reason
 			}
-			return finishTool(call, AgentToolErrorResult(reason), true, emit, args)
+			return Preparation{Result: AgentToolErrorResult(reason), IsError: true}
 		}
 	}
+	return Preparation{Prepared: &PreparedToolCall{ToolCall: call, Tool: tool, Args: args}}
+}
+
+func executePreparedToolCall(ctx context.Context, prepared PreparedToolCall, cadence ToolProgressCadence, signal AbortSignal, emit AgentEventSink) ExecutedToolCallOutcome {
 	started := time.Now()
 	updatesErr := make(chan error, 1)
 	accepting := atomic.Bool{}
@@ -62,8 +78,8 @@ func executeOneTool(ctx context.Context, current AgentContext, assistant Assista
 	heartbeatDone := make(chan struct{})
 	if emit != nil {
 		go func() {
-			after := time.Duration(config.ToolProgress.AfterMS) * time.Millisecond
-			every := time.Duration(config.ToolProgress.EveryMS) * time.Millisecond
+			after := time.Duration(cadence.AfterMS) * time.Millisecond
+			every := time.Duration(cadence.EveryMS) * time.Millisecond
 			if every <= 0 {
 				every = time.Minute
 			}
@@ -77,7 +93,7 @@ func executeOneTool(ctx context.Context, current AgentContext, assistant Assista
 					return
 				case <-timer.C:
 					elapsed := uint64(time.Since(started).Milliseconds())
-					if err := emit(AgentEvent{Kind: "toolExecutionProgress", ToolCallID: call.ID, ToolName: call.Name, ElapsedMS: elapsed}); err != nil {
+					if err := emit(AgentEvent{Kind: "toolExecutionProgress", ToolCallID: prepared.ToolCall.ID, ToolName: prepared.Tool.Name(), ElapsedMS: elapsed}); err != nil {
 						select {
 						case updatesErr <- err:
 						default:
@@ -93,61 +109,65 @@ func executeOneTool(ctx context.Context, current AgentContext, assistant Assista
 			return
 		}
 		result := partial
-		if err := emit(AgentEvent{Kind: "toolExecutionUpdate", ToolCallID: call.ID, ToolName: call.Name, Args: args, PartialResult: &result}); err != nil {
+		if err := emit(AgentEvent{Kind: "toolExecutionUpdate", ToolCallID: prepared.ToolCall.ID, ToolName: prepared.Tool.Name(), Args: prepared.Args, PartialResult: &result}); err != nil {
 			select {
 			case updatesErr <- err:
 			default:
 			}
 		}
 	}
-	type toolExecutionResult struct {
+	type execution struct {
 		result AgentToolResult
 		err    error
 	}
-	executionCtx, executionCancel := context.WithCancel(ctx)
-	executionDone := make(chan toolExecutionResult, 1)
+	execCtx, cancel := context.WithCancel(ctx)
+	done := make(chan execution, 1)
 	go func() {
-		r, e := tool.Execute(executionCtx, call.ID, args, signal, onUpdate)
-		executionDone <- toolExecutionResult{r, e}
+		r, e := prepared.Tool.Execute(execCtx, prepared.ToolCall.ID, prepared.Args, signal, onUpdate)
+		done <- execution{r, e}
 	}()
 	var result AgentToolResult
 	var execErr error
 	select {
-	case completed := <-executionDone:
-		result, execErr = completed.result, completed.err
+	case r := <-done:
+		result, execErr = r.result, r.err
 	case <-signal.Aborted():
-		executionCancel()
+		cancel()
 		execErr = AbortedError{}
-		result = AgentToolErrorResult("Tool execution aborted")
 	case <-ctx.Done():
-		executionCancel()
+		cancel()
 		execErr = ctx.Err()
 	}
-	executionCancel()
+	cancel()
 	accepting.Store(false)
 	close(heartbeatDone)
-	isError := false
+	isError := execErr != nil
 	if execErr != nil {
-		if signal.IsAborted() || IsAbortError(execErr) {
-			result = AgentToolErrorResult("Tool execution aborted")
-		} else {
-			result = AgentToolErrorResult(execErr.Error())
-		}
-		isError = true
-	}
-	if execErr != nil {
+		result = AgentToolErrorResult(execErr.Error())
 		status := "error"
 		if signal.IsAborted() || IsAbortError(execErr) {
+			result = AgentToolErrorResult("Tool execution aborted")
 			status = "aborted"
 		}
 		result.Details = map[string]any{"status": status, "durationMs": uint64(time.Since(started).Milliseconds())}
 	}
+	select {
+	case updateErr := <-updatesErr:
+		result = AgentToolErrorResult(updateErr.Error())
+		isError = true
+	default:
+	}
+	return ExecutedToolCallOutcome{Result: result, IsError: isError}
+}
+
+func finalizeExecutedToolCall(ctx context.Context, current AgentContext, assistant AssistantMessage, prepared PreparedToolCall, executed ExecutedToolCallOutcome, config *AgentLoopConfig, signal AbortSignal) FinalizedToolCallOutcome {
+	result, isError := executed.Result, executed.IsError
 	if config.AfterToolCall != nil {
-		override, hookErr := RaceWithOptionalAbort(ctx, func(opctx context.Context) (*AfterToolCallResult, error) {
-			return config.AfterToolCall(opctx, AfterToolCallContext{AssistantMessage: assistant, ToolCall: call, Args: args, Result: result, IsError: isError, Context: cloneAgentContext(current)}, signal)
+		override, err := RaceWithOptionalAbort(ctx, func(opctx context.Context) (*AfterToolCallResult, error) {
+			return config.AfterToolCall(opctx, AfterToolCallContext{AssistantMessage: assistant, ToolCall: prepared.ToolCall, Args: prepared.Args, Result: result, IsError: isError, Context: cloneAgentContext(current)}, signal)
 		}, &signal)
-		if hookErr != nil {
-			result = AgentToolErrorResult(hookErr.Error())
+		if err != nil {
+			result = AgentToolErrorResult(err.Error())
 			isError = true
 		} else if override != nil {
 			if override.Content != nil {
@@ -164,35 +184,62 @@ func executeOneTool(ctx context.Context, current AgentContext, assistant Assista
 			}
 		}
 	}
-	select {
-	case hookErr := <-updatesErr:
-		result = AgentToolErrorResult(hookErr.Error())
-		isError = true
-	default:
-	}
-	return finishTool(call, result, isError, emit, args)
+	return FinalizedToolCallOutcome{ToolCall: prepared.ToolCall, Result: result, IsError: isError}
 }
-func immediateToolOutcome(call ToolCall, result AgentToolResult, isError bool) toolOutcome {
-	return toolOutcome{complete: true, call: call, result: result, isError: isError, message: CreateToolResultMessage(call, result, isError)}
+func emitToolExecutionEnd(outcome FinalizedToolCallOutcome, emit AgentEventSink) error {
+	if emit == nil {
+		return nil
+	}
+	result := outcome.Result
+	return emit(AgentEvent{Kind: "toolExecutionEnd", ToolCallID: outcome.ToolCall.ID, ToolName: outcome.ToolCall.Name, Result: &result, IsError: outcome.IsError})
+}
+func createToolResultMessage(outcome FinalizedToolCallOutcome) ToolResultMessage {
+	return CreateToolResultMessage(outcome.ToolCall, outcome.Result, outcome.IsError)
+}
+func emitToolResultMessage(message ToolResultMessage, emit AgentEventSink) error {
+	if emit == nil {
+		return nil
+	}
+	row := AgentMessage{Role: "toolResult", ToolResult: &message, Timestamp: message.Timestamp}
+	if err := emit(AgentEvent{Kind: "messageStart", Message: &row}); err != nil {
+		return err
+	}
+	return emit(AgentEvent{Kind: "messageEnd", Message: &row})
+}
+
+// Compatibility adapter used by the batch dispatcher; preparation failures are ordinary tool results.
+func executeOneTool(ctx context.Context, current AgentContext, assistant AssistantMessage, config *AgentLoopConfig, call ToolCall, signal AbortSignal, emit AgentEventSink) toolOutcome {
+	prep := prepareToolCall(ctx, current, assistant, call, config, signal)
+	var finalized FinalizedToolCallOutcome
+	if prep.Prepared == nil {
+		finalized = FinalizedToolCallOutcome{ToolCall: call, Result: prep.Result, IsError: prep.IsError}
+	} else {
+		executed := executePreparedToolCall(ctx, *prep.Prepared, config.ToolProgress, signal, emit)
+		finalized = finalizeExecutedToolCall(ctx, current, assistant, *prep.Prepared, executed, config, signal)
+	}
+	if err := emitToolExecutionEnd(finalized, emit); err != nil {
+		return toolOutcome{err: err}
+	}
+	return toolOutcome{complete: true, call: call, result: finalized.Result, isError: finalized.IsError, message: createToolResultMessage(finalized)}
 }
 func finishTool(call ToolCall, result AgentToolResult, isError bool, emit AgentEventSink, args any) toolOutcome {
 	if len(result.Content) == 0 {
 		result.Content = []ToolResultContent{ToolResultText("")}
 	}
-	msg := CreateToolResultMessage(call, result, isError)
-	if emit != nil {
-		copyResult := result
-		if err := emit(AgentEvent{Kind: "toolExecutionEnd", ToolCallID: call.ID, ToolName: call.Name, Args: args, Result: &copyResult, IsError: isError}); err != nil {
-			return toolOutcome{err: err}
-		}
+	outcome := FinalizedToolCallOutcome{ToolCall: call, Result: result, IsError: isError}
+	if err := emitToolExecutionEnd(outcome, emit); err != nil {
+		return toolOutcome{err: err}
 	}
-	return toolOutcome{complete: true, call: call, result: result, isError: isError, message: msg}
+	return toolOutcome{complete: true, call: call, result: result, isError: isError, message: createToolResultMessage(outcome)}
 }
-
 func CreateToolResultMessage(call ToolCall, result AgentToolResult, isError bool) ToolResultMessage {
 	content := result.Content
 	if content == nil {
 		content = []ToolResultContent{ToolResultText("")}
 	}
-	return ToolResultMessage{ToolCallID: call.ID, ToolName: call.Name, Content: content, Details: result.Details, IsError: isError, Timestamp: NowMs()}
+	var details any = result.Details
+	if details == nil {
+		details = nil
+	}
+	return ToolResultMessage{ToolCallID: call.ID, ToolName: call.Name, Content: content, Details: details, IsError: isError, Timestamp: NowMs()}
 }
