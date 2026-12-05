@@ -1,11 +1,13 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
 
 	"github.com/csmoke66/beehive/internal/agent"
+	"github.com/csmoke66/beehive/internal/core"
 	"github.com/csmoke66/beehive/internal/types"
 )
 
@@ -182,5 +184,38 @@ func TestArtifactReferenceUsesRelativeLogicalPath(t *testing.T) {
 	}
 	if got := LogicalArtifactPath("/work/project", "<stdout>"); got != "<stdout>" {
 		t.Fatalf("synthetic path=%q", got)
+	}
+}
+
+func TestRunAutoCompactionRecordsTelemetry(t *testing.T) {
+	dir := t.TempDir()
+	engine, err := NewAgentSessionEngine(AgentEngineConfig{CWD: dir, AgentDir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	model := types.Model{Provider: "test", ID: "tiny", ContextWindow: 1}
+	engine.liveModelMu.Lock()
+	engine.providerTargetModel = &model
+	engine.liveModelMu.Unlock()
+	telemetry := &core.SessionTelemetry{}
+	engine.AdoptHandles(&core.SessionEngine{
+		Session: &core.AgentSession{
+			Agent:      agent.NewAgent(agent.AgentOptions{}),
+			Compaction: core.CompactionRuntimeSettings{Enabled: true, ReserveTokens: 1},
+		},
+		Telemetry: telemetry,
+	})
+	engine.BindSessionOperations(nil, func(context.Context, CompactionRequest) (CompactionOutcome, error) {
+		return CompactionOutcome{Kind: "compacted", Run: &CompactionRun{
+			DurationMS: 37,
+			Result:     json.RawMessage(`{"summary":"short","firstKeptEntryId":"entry-1","tokensBefore":9}`),
+			Entry:      json.RawMessage(`{"summary":"short","firstKeptEntryId":"entry-1","tokensBefore":9}`),
+		}}, nil
+	}, nil, nil)
+	if got := engine.RunAutoCompaction(context.Background(), func(EngineEvent) bool { return true }); got != AutoCompactionCompacted {
+		t.Fatalf("auto-compaction result = %v", got)
+	}
+	if telemetry.State["compaction_count"] != uint64(1) || telemetry.State["compaction_duration_ms"] != uint64(37) {
+		t.Fatalf("compaction telemetry = %#v", telemetry.State)
 	}
 }
