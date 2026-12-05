@@ -394,7 +394,7 @@ func (s *AgentSession) startRefinement(options RefineOptions, source RefinementS
 			return
 		}
 		sessionID := session.GetSessionID()
-		refiner, err := SessionRefinerCall(auxiliary, model, apiKey, sessionID)
+		refiner, err := SessionRefinerCallWithContext(cancel.Context(), auxiliary, model, apiKey, sessionID)
 		if err != nil {
 			result <- refinementTaskResult{Err: err}
 			return

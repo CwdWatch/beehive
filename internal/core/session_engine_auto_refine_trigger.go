@@ -3,6 +3,8 @@ package core
 import (
 	"context"
 	"sync"
+
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 type CompactAutoRefineSurface uint8
@@ -40,7 +42,7 @@ func (s *AgentSession) compactAutoRefineState() *CompactAutoRefineState {
 }
 
 func (s *AgentSession) MarkCompactAutoRefinePending() {
-	if !s.AutoRefineAllowed() {
+	if !s.AutoRefineAllowedValue() {
 		return
 	}
 	state := s.compactAutoRefineState()
@@ -75,7 +77,7 @@ func (s *AgentSession) NoteSettledTurnSinceAutoRefineReview() {
 	state.SettledTurnsSinceReview++
 	state.mu.Unlock()
 }
-func (s *AgentSession) ConsumeCompactAutoRefine(ctx context.Context, model *Model, apiKey *string, surface CompactAutoRefineSurface) (*RefinementResult, error) {
+func (s *AgentSession) ConsumeCompactAutoRefine(ctx context.Context, model *types.Model, apiKey *string, surface CompactAutoRefineSurface) (*RefinementResult, error) {
 	cancel := s.RefinementSignal()
 	gates := s.AutoRefineGates()
 	state := s.compactAutoRefineState()
@@ -84,7 +86,7 @@ func (s *AgentSession) ConsumeCompactAutoRefine(ctx context.Context, model *Mode
 		state.mu.Unlock()
 		return nil, nil
 	}
-	if !s.AutoRefineAllowed() || !gates.Enabled || !gates.Compact {
+	if !s.AutoRefineAllowedValue() || !gates.Enabled || !gates.Compact {
 		state.Pending = false
 		state.PendingReview = nil
 		state.mu.Unlock()
