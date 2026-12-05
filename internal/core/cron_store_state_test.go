@@ -3,6 +3,7 @@ package core
 import (
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -98,6 +99,18 @@ func TestCronStateLockUsesLockDirectory(t *testing.T) {
 	}
 	if _, err := os.Stat(lockPath); !os.IsNotExist(err) {
 		t.Fatalf("cron state lock remains after the operation: %v", err)
+	}
+}
+
+func TestCronStateLockFailureReturnsSkipped(t *testing.T) {
+	parentFile := filepath.Join(t.TempDir(), "not-a-directory")
+	if err := os.WriteFile(parentFile, []byte("x"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	store := NewAgentCronJobStore(filepath.Join(parentFile, "jobs.json"))
+	err := store.withFileLocks([]string{store.FilePath}, func() error { return nil })
+	if err == nil || err.Error() != "cron jobs state lock not acquired; skipped" {
+		t.Fatalf("lock failure = %v, want generic skipped error", err)
 	}
 }
 

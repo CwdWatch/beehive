@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"sort"
@@ -521,15 +522,11 @@ func (s *AgentCronJobStore) withFileLocks(paths []string, fn func() error) error
 		}
 	}()
 	for _, path := range paths {
-		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-			return err
-		}
+		_ = os.MkdirAll(filepath.Dir(path), 0700)
 		lock, err := AcquireLockDirRetrying(path, 30*time.Second, 100, 10*time.Millisecond)
 		if err != nil {
-			if errors.Is(err, os.ErrExist) {
-				return fmt.Errorf("cron jobs state lock not acquired; skipped")
-			}
-			return err
+			slog.Warn("cron jobs state lock not acquired; skipped", "error", err, "path", path)
+			return errors.New("cron jobs state lock not acquired; skipped")
 		}
 		locks = append(locks, lock)
 	}
