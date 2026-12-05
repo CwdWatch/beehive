@@ -103,8 +103,10 @@ func (l *attachedDaemonLink) awaitHello(ctx context.Context) error {
 		version := uint32(types.DaemonProtocolVersion)
 		if protocol, ok := attachedMap(hello["protocol"]); ok {
 			_, hasName := protocol["name"].(string)
-			if n, hasVersion := protocol["version"].(float64); hasName && hasVersion && n >= 0 && n < float64(version) {
-				version = uint32(n)
+			if number, ok := protocol["version"].(json.Number); hasName && ok {
+				if n, err := strconv.ParseUint(string(number), 10, 64); err == nil && n < uint64(version) {
+					version = uint32(n)
+				}
 			}
 		}
 		l.protocolVersion = version
@@ -129,6 +131,13 @@ func (l *attachedDaemonLink) readLoop() {
 		if len(bytes.TrimSpace(line)) > 0 {
 			var frame map[string]any
 			if jsonErr := json.Unmarshal(bytes.TrimSpace(line), &frame); jsonErr == nil {
+				if frame["type"] == "daemon_hello" {
+					decoder := json.NewDecoder(bytes.NewReader(line))
+					decoder.UseNumber()
+					if err := decoder.Decode(&frame); err != nil {
+						continue
+					}
+				}
 				l.handleFrame(frame)
 			}
 		}

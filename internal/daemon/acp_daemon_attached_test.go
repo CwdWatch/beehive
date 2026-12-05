@@ -9,6 +9,35 @@ import (
 	"time"
 )
 
+func TestAttachedDaemonHelloProtocolVersion(t *testing.T) {
+	for _, tc := range []struct {
+		protocol string
+		want     uint32
+	}{
+		{`{"name":"beehive.daemon","version":3}`, 3},
+		{`{"name":"beehive.daemon","version":3.5}`, 7},
+		{`{"name":"beehive.daemon","version":3.0}`, 7},
+		{`{"name":"beehive.daemon","version":99}`, 7},
+		{`{"version":3}`, 7},
+	} {
+		t.Run(tc.protocol, func(t *testing.T) {
+			client, server := net.Pipe()
+			link := newAttachedDaemonLink(client)
+			defer link.Close()
+			defer server.Close()
+			go func() { _, _ = server.Write([]byte(`{"type":"daemon_hello","protocol":` + tc.protocol + "}\n")) }()
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			defer cancel()
+			if err := link.awaitHello(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if link.protocolVersion != tc.want {
+				t.Fatalf("version = %d, want %d", link.protocolVersion, tc.want)
+			}
+		})
+	}
+}
+
 func TestAttachedDaemonLinkMultiplexesResponsesAndEvents(t *testing.T) {
 	client, server := net.Pipe()
 	link := newAttachedDaemonLink(client)
