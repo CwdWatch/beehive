@@ -3,10 +3,12 @@ package core
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"weak"
 
 	"github.com/csmoke66/beehive/internal/agent"
 	"github.com/csmoke66/beehive/internal/types"
@@ -91,7 +93,8 @@ type HostSetup struct {
 }
 
 func registerHostHandlers(ctx context.Context, c *SessionEngineConfig, w *SessionKernelWiring, m *MCPManager, s SettingsSnapshot, info ModelInfo, id string) (HostSetup, error) {
-	plugins := NewSessionPlugins(PluginHost{CWD: c.CWD}, RouteSession{SessionID: id, CWD: c.CWD, Depth: valueOrZero(c.RlmDepth), IsSubagent: valueOrZero(c.RlmDepth) > 0})
+	cwd := c.CWD
+	plugins := NewSessionPlugins(NewPluginHost(&cwd), RouteSession{ActiveID: "", SessionID: id, CWD: cwd, Name: nil, Depth: valueOrZero(c.RlmDepth), IsSubagent: valueOrZero(c.RlmDepth) > 0})
 	handlers := w.Handlers.Clone()
 	if c.ExtraHostHandlers != nil {
 		handlers.Merge(c.ExtraHostHandlers)
@@ -224,7 +227,7 @@ func restoreHistory(ctx context.Context, c *SessionEngineConfig, w *SessionKerne
 	hasThinking, hasTier := session.HasThinkingLevel(), session.HasServiceTier()
 	if len(problems) > 0 && len(messages) == 0 && valueOrZero(c.RlmDepth) == 0 {
 		for _, p := range problems {
-			fmt.Printf("Warning: skill %s (%s): %s\n", p.Name, p.Path, p.Describe())
+			fmt.Fprintf(os.Stderr, "Warning: skill %s (%s): %s\n", p.Name, p.Path, p.Describe())
 		}
 		PushBootNotice(rows, SkillProblemsNotice(problems))
 	}
@@ -304,7 +307,7 @@ func wireSession(ctx context.Context, in WireInputs) (*AgentSession, *agent.Agen
 	session.SetCompactionSettings(s.Compaction)
 	session.SetPlugins(h.Plugins)
 	session.SetAuxiliaryModelContext(AuxiliaryModelContext{CWD: c.CWD, AgentDir: c.AgentDir})
-	session.SetKernelStateProbe(NewEngineOwnedProbe(k.Provisioner.Weak()))
+	session.SetKernelStateProbe(NewEngineOwnedProbe(weak.Make(k.Provisioner)))
 	session.SetSkills(r.Skills)
 	session.SetImageModelRouter(c.ImageModelRouter)
 	session.SetSemanticEdges(streams.SemanticRecorder)
@@ -326,7 +329,7 @@ func positiveWindow(v uint64) *uint64 {
 func installTelemetry(ctx context.Context, c *SessionEngineConfig, w *SessionKernelWiring, h HostSetup, k KernelSetup, session *AgentSession, telemetryAgent *agent.Agent) (*SessionTelemetry, error) {
 	var telemetry *SessionTelemetry
 	if c.Telemetry != nil && valueOrZero(c.RlmDepth) == 0 {
-		counts := SkillCounts{SkillCount: uint64(len(k.ModelVisibleSkills)), PythonSkillCount: uint64(len(k.PythonSkills))}
+		counts := SkillCounts{SkillCount: len(k.ModelVisibleSkills), PythonSkillCount: len(k.PythonSkills)}
 		installed, err := InstallSessionTelemetry(ctx, telemetryAgent, c.Telemetry, &counts, h.SessionCounters)
 		if err != nil {
 			return nil, err
