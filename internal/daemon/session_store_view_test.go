@@ -115,6 +115,19 @@ func TestWindowBranchAndSettingsRestore(t *testing.T) {
 		t.Fatalf("settings %#v", settings)
 	}
 }
+func TestDurableCompactionCutUsesOnlySelectedBranch(t *testing.T) {
+	store := NewSessionFile(t.TempDir(), nil, 0)
+	const stamp = "2026-01-01T00:00:00Z"
+	selected := store.AppendMessage(viewTestMessage("user", []any{map[string]string{"type": "text", "text": "selected branch"}}), stamp)
+	store.AppendMessage(viewTestMessage("user", []any{map[string]string{"type": "text", "text": "abandoned branch"}}), stamp)
+	if err := store.BranchTo(&selected); err != nil {
+		t.Fatal(err)
+	}
+	if cut := store.DurableFirstKeptEntry(1); cut.FirstKeptEntryID != selected {
+		t.Fatalf("compaction cut = %q, want selected branch %q", cut.FirstKeptEntryID, selected)
+	}
+}
+
 func TestDurableCutAndWarningHydration(t *testing.T) {
 	u := newViewTestEntry("u", "message", nil, map[string]json.RawMessage{"message": viewTestMessage("user", "hi")})
 	a := newViewTestEntry("a", "message", viewTestStringPtr("u"), map[string]json.RawMessage{"message": viewTestMessage("assistant", []any{map[string]any{"type": "toolCall", "id": "x"}})})

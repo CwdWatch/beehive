@@ -8,6 +8,9 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/csmoke66/beehive/internal/core"
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 // MessageWindowScalars summarizes the active branch without retaining another transcript copy.
@@ -1110,72 +1113,20 @@ type DurableSessionCut struct {
 }
 
 func (s *SessionFile) DurableFirstKeptEntry(keepRecentTokens uint64) DurableSessionCut {
-	entries := s.Entries
-	cuts := []int{}
-	for i, e := range entries {
-		if isSessionCutPoint(e) {
-			cuts = append(cuts, i)
+	branch := s.BranchView()
+	entries := make([]types.FileEntry, 0, len(branch))
+	for _, entry := range branch {
+		if row, ok := EntryAsFileEntry(entry); ok {
+			entries = append(entries, row)
 		}
 	}
-	if len(cuts) == 0 {
-		if len(entries) == 0 {
-			return DurableSessionCut{}
-		}
-		return DurableSessionCut{FirstKeptEntryID: entries[0].ID}
+	if len(entries) == 0 {
+		return DurableSessionCut{}
 	}
-	cut := cuts[0]
-	var accumulated uint64
-	for i := len(entries) - 1; i >= 0; i-- {
-		e := entries[i]
-		if e.Type != "message" {
-			continue
-		}
-		raw, ok := entryMessageRaw(e)
-		if !ok {
-			continue
-		}
-		bytes, _ := json.Marshal(raw)
-		accumulated += uint64((len(bytes) + 3) / 4)
-		if accumulated >= keepRecentTokens {
-			cut = cuts[len(cuts)-1]
-			for _, candidate := range cuts {
-				if candidate >= i {
-					cut = candidate
-					break
-				}
-			}
-			break
-		}
-	}
-	for cut > 0 && entries[cut-1].Type != "compaction" && entries[cut-1].Type != "message" {
-		cut--
-	}
-	result := DurableSessionCut{FirstKeptEntryID: entries[cut].ID}
-	isUser := false
-	if entries[cut].Type == "message" {
-		isUser = messageRoleValue(entries[cut].Fields["message"]) == "user"
-	}
-	if !isUser {
-		for i := cut; i >= 0; i-- {
-			e := entries[i]
-			if e.Type == "branch_summary" || e.Type == "custom_message" || e.Type == "message" && (messageRoleValue(e.Fields["message"]) == "user" || messageRoleValue(e.Fields["message"]) == "bashExecution") {
-				id := e.ID
-				result.TurnStartEntryID = &id
-				result.IsSplitTurn = true
-				break
-			}
-		}
+	cut := core.FindCutPoint(entries, 0, len(entries), keepRecentTokens)
+	result := DurableSessionCut{FirstKeptEntryID: entries[cut.FirstKeptEntryIndex].ID, IsSplitTurn: cut.IsSplitTurn}
+	if cut.TurnStartIndex != nil {
+		result.TurnStartEntryID = entries[*cut.TurnStartIndex].EntryID()
 	}
 	return result
-}
-func isSessionCutPoint(e SessionStoreEntry) bool {
-	switch e.Type {
-	case "branch_summary", "custom_message", "compaction":
-		return true
-	case "message":
-		role := messageRoleValue(e.Fields["message"])
-		return role != "toolResult" && role != ""
-	default:
-		return false
-	}
 }
