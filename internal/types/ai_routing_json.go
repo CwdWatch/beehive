@@ -7,10 +7,10 @@ import (
 )
 
 func (v DataCollection) MarshalJSON() ([]byte, error) {
-	return encodeAIEnum(string(v), string(DataCollectionDeny), string(DataCollectionAllow))
+	return encodeWireEnum(string(v), string(DataCollectionDeny), string(DataCollectionAllow))
 }
 func (v *DataCollection) UnmarshalJSON(raw []byte) error {
-	x, e := decodeAIEnum(raw, string(DataCollectionDeny), string(DataCollectionAllow))
+	x, e := decodeWireEnum(raw, string(DataCollectionDeny), string(DataCollectionAllow))
 	*v = DataCollection(x)
 	return e
 }

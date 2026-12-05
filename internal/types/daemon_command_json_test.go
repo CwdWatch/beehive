@@ -44,3 +44,22 @@ func TestTranscriptPageWireAndHistoryRule(t *testing.T) {
 		t.Fatal("accepted unknown transcript page variant")
 	}
 }
+
+func TestDaemonCommandEnumsRejectUnknownValues(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		target any
+		raw    string
+	}{
+		{"streaming behavior", new(StreamingBehavior), `"queue"`},
+		{"session lifecycle", new(DaemonSessionLifecycle), `"temporary"`},
+		{"cycle direction", new(CycleDirection), `"sideways"`},
+		{"fork position", new(ForkPosition), `"after"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := json.Unmarshal([]byte(tc.raw), tc.target); err == nil {
+				t.Fatalf("accepted %s", tc.raw)
+			}
+		})
+	}
+}
