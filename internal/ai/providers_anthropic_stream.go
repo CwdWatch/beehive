@@ -82,7 +82,7 @@ func streamAnthropic(model Model, input Context, options *AnthropicOptions) *Ass
 		}
 		cacheRetention := base.CacheRetention
 		_, cache := getCacheControl(&model, cacheRetention)
-		headers, isOAuth := buildRequestHeaders(&model, *apiKey, interleaved, shouldUseFineGrainedToolStreamingBeta(&model, &input), false, base.Headers, base.SessionID)
+		headers, isOAuth := buildRequestHeaders(&model, *apiKey, interleaved, shouldUseFineGrainedToolStreamingBeta(&model, &input), replaysRemoteCompaction(&model, &input), base.Headers, base.SessionID)
 		body, err := json.Marshal(buildParams(model, input, isOAuth, options, cache))
 		if err != nil {
 			output.StopReason = types.StopReasonError
