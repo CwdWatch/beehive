@@ -470,7 +470,7 @@ func handlePublicCommand(args []string) PublicCommandResult {
 			}
 			rows := make([]SkillStatus, 0, len(resources.SkillStatuses))
 			for _, row := range resources.SkillStatuses {
-				rows = append(rows, SkillStatus{Name: row.Name, Description: row.SkillState.Describe(), Path: row.Path})
+				rows = append(rows, SkillStatus{Name: row.Name, Description: row.Describe(), Path: row.Path})
 			}
 			return rows, nil
 		}

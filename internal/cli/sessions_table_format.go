@@ -23,7 +23,8 @@ func FormatSessionsTableValues(sessions []map[string]any, nowMS int64) string {
 		if name == "" {
 			name = FormatSessionDisplayID(stringAt(s, "id"))
 		}
-		activity := types.SessionActivityDetail(marshalSummary(s), types.SessionActivityOptions{HeartbeatLabel: "heartbeat"})
+		summary, _ := json.Marshal(s)
+		activity := types.SessionActivityDetail(summary, types.SessionActivityOptions{HeartbeatLabel: "heartbeat"})
 		recap := compactSessionCell(stringAt(s, "summary"))
 		if recap != "" {
 			if activity != "" {

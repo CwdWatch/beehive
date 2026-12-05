@@ -247,7 +247,7 @@ func printConfiguredPackage(pkg core.ConfiguredPackage) {
 func ReportPackageSettingsErrors(settings *core.SettingsManager, context string) {
 	for _, err := range settings.DrainErrors() {
 		scope := "global"
-		if err.Scope == core.ProjectSettings {
+		if err.Scope == core.SettingsScopeProject {
 			scope = "project"
 		}
 		fmt.Fprintf(os.Stderr, "Warning (%s, %s settings): %s\n", context, scope, err.Message)
