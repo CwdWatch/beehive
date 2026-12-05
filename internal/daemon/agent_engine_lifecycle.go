@@ -287,6 +287,81 @@ type SessionBuildWiring struct {
 	SemanticSpawn         *SemanticSpawnOrigin
 	PendingBranch         []types.FileEntry
 	HasPendingBranch      bool
+	Resources             CreateSessionResources
+	StartupScope          *StartupScope
+}
+
+func cloneCreateSessionResources(resources CreateSessionResources) CreateSessionResources {
+	cloneString := func(value *string) *string {
+		if value == nil {
+			return nil
+		}
+		copy := *value
+		return &copy
+	}
+	resources.SystemPrompt = cloneString(resources.SystemPrompt)
+	resources.ExecutionMode = cloneString(resources.ExecutionMode)
+	resources.AppendSystemPrompt = append([]string(nil), resources.AppendSystemPrompt...)
+	resources.Skills = append([]string(nil), resources.Skills...)
+	resources.PromptTemplates = append([]string(nil), resources.PromptTemplates...)
+	if resources.Autonomous != nil {
+		copy := *resources.Autonomous
+		resources.Autonomous = &copy
+	}
+	return resources
+}
+
+func cloneStartupScope(scope StartupScope) StartupScope {
+	copy := scope
+	copy.Patterns = append([]string(nil), scope.Patterns...)
+	copy.ScopedModels = append([]ScopedModel(nil), scope.ScopedModels...)
+	for i := range copy.ScopedModels {
+		encoded, _ := json.Marshal(copy.ScopedModels[i].Model)
+		_ = json.Unmarshal(encoded, &copy.ScopedModels[i].Model)
+		if copy.ScopedModels[i].ThinkingLevel != nil {
+			level := *copy.ScopedModels[i].ThinkingLevel
+			copy.ScopedModels[i].ThinkingLevel = &level
+		}
+	}
+	return copy
+}
+
+// ConfigureCreateResources replaces resources supplied by the create request.
+func (e *AgentSessionEngine) ConfigureCreateResources(resources CreateSessionResources) {
+	resources = cloneCreateSessionResources(resources)
+	e.createResourcesMu.Lock()
+	e.createResources = resources
+	e.createResourcesMu.Unlock()
+	if resources.Autonomous != nil {
+		e.ConfigureAutonomousRuntime(resources.Autonomous, nil)
+	}
+}
+
+// CreateResources returns the create-time prompt and runtime resource snapshot.
+func (e *AgentSessionEngine) CreateResources() CreateSessionResources {
+	e.createResourcesMu.RLock()
+	defer e.createResourcesMu.RUnlock()
+	return cloneCreateSessionResources(e.createResources)
+}
+
+// ConfigureStartupScope replaces the startup model scope and invalidates the model-specific thinking clamp.
+func (e *AgentSessionEngine) ConfigureStartupScope(scope StartupScope) {
+	copy := cloneStartupScope(scope)
+	e.startupScopeMu.Lock()
+	e.startupScope = &copy
+	e.startupScopeMu.Unlock()
+	e.modelSelection.InvalidateEffectiveThinking()
+}
+
+// StartupScope returns a snapshot of the startup model scope, if configured.
+func (e *AgentSessionEngine) StartupScope() *StartupScope {
+	e.startupScopeMu.RLock()
+	defer e.startupScopeMu.RUnlock()
+	if e.startupScope == nil {
+		return nil
+	}
+	copy := cloneStartupScope(*e.startupScope)
+	return &copy
 }
 
 // SetCompactionSummarySink installs the live compaction-delta sink.
@@ -328,7 +403,9 @@ func (e *AgentSessionEngine) BuildWiring() SessionBuildWiring {
 	hasPending := e.hasPendingBranch
 	e.pendingBranch = nil
 	e.hasPendingBranch = false
-	return SessionBuildWiring{CompactionSummarySink: e.compactionSummarySink, RLMUsageStore: e.rlmUsageStore, ProgressNoteEmit: e.progressNoteEmit, RLMDepth: e.rlmDepth.Load(), RLMMaxDepth: e.rlmMaxDepth.Load(), FactoryChild: e.factoryChild.Load(), ChildScript: script, SemanticSpawn: semantic, PendingBranch: pending, HasPendingBranch: hasPending}
+	resources := e.CreateResources()
+	scope := e.StartupScope()
+	return SessionBuildWiring{CompactionSummarySink: e.compactionSummarySink, RLMUsageStore: e.rlmUsageStore, ProgressNoteEmit: e.progressNoteEmit, RLMDepth: e.rlmDepth.Load(), RLMMaxDepth: e.rlmMaxDepth.Load(), FactoryChild: e.factoryChild.Load(), ChildScript: script, SemanticSpawn: semantic, PendingBranch: pending, HasPendingBranch: hasPending, Resources: resources, StartupScope: scope}
 }
 
 // SessionFile returns the current durable session path snapshot.
