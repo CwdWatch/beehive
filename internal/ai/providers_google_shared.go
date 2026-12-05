@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 const APIGoogleGenerativeAI = "google-generative-ai"
@@ -141,6 +143,13 @@ func supportsMultimodalFunctionResponse(modelID string) bool {
 	return v == nil || *v >= 3
 }
 
+const (
+	StopReasonStop    StopReason = "stop"
+	StopReasonLength  StopReason = "length"
+	StopReasonToolUse StopReason = "toolUse"
+	StopReasonError   StopReason = "error"
+)
+
 func mapGoogleToolChoice(choice string) string {
 	switch choice {
 	case "none":
@@ -219,4 +228,284 @@ func usesGoogleThinkingLevels(modelID string) bool {
 		}
 	}
 	return true
+}
+
+func convertGoogleMessages(model *Model, context *Context) []any {
+	if context == nil {
+		return nil
+	}
+	normalize := func(id string, model *types.Model, _ *types.AssistantMessage) *string {
+		if !RequiresGoogleToolCallID(model.ID) {
+			return &id
+		}
+		var result strings.Builder
+		for _, r := range id {
+			if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_' || r == '-' {
+				result.WriteRune(r)
+			} else {
+				result.WriteByte('_')
+			}
+			if result.Len() >= 64 {
+				break
+			}
+		}
+		value := result.String()
+		return &value
+	}
+	transformed := transformMessagesWithNormalizer(context.Messages, model, normalize)
+	contents := make([]any, 0, len(transformed))
+	for _, message := range transformed {
+		switch {
+		case message.User != nil:
+			user := message.User
+			if user.Content.Blocks == nil {
+				contents = append(contents, map[string]any{"role": "user", "parts": []any{map[string]any{"text": SanitizeSurrogates(user.Content.Text)}}})
+				continue
+			}
+			parts := make([]any, 0, len(user.Content.Blocks))
+			for _, block := range user.Content.Blocks {
+				payload := UserBlockPayloadFor(block)
+				switch payload.Kind {
+				case "text":
+					parts = append(parts, map[string]any{"text": SanitizeSurrogates(payload.Text)})
+				case "image":
+					parts = append(parts, map[string]any{"inlineData": map[string]any{"mimeType": payload.MimeType, "data": payload.Data}})
+				case "video":
+					parts = append(parts, map[string]any{"text": UnsupportedVideoPlaceholder})
+				case "opaque":
+					parts = append(parts, map[string]any{"text": SanitizeSurrogates(payload.Opaque)})
+				}
+			}
+			if len(parts) > 0 {
+				contents = append(contents, map[string]any{"role": "user", "parts": parts})
+			}
+		case message.Assistant != nil:
+			assistant := message.Assistant
+			same := assistant.Provider == model.Provider && assistant.Model == model.ID
+			parts := make([]any, 0, len(assistant.Content))
+			for _, block := range assistant.Content {
+				switch {
+				case block.Text != nil:
+					sig := resolveGoogleThoughtSignature(same, block.Text.TextSignature)
+					if strings.TrimSpace(block.Text.Text) == "" && sig == nil {
+						continue
+					}
+					part := map[string]any{"text": SanitizeSurrogates(block.Text.Text)}
+					if sig != nil {
+						part["thoughtSignature"] = *sig
+					}
+					parts = append(parts, part)
+				case block.Thinking != nil:
+					sig := resolveGoogleThoughtSignature(same, block.Thinking.ThinkingSignature)
+					if strings.TrimSpace(block.Thinking.Thinking) == "" && sig == nil {
+						continue
+					}
+					part := map[string]any{"text": SanitizeSurrogates(block.Thinking.Thinking)}
+					if same {
+						part["thought"] = true
+						if sig != nil {
+							part["thoughtSignature"] = *sig
+						}
+					}
+					parts = append(parts, part)
+				case block.ToolCall != nil:
+					call := block.ToolCall
+					function := map[string]any{"name": call.Name, "args": call.Arguments}
+					if RequiresGoogleToolCallID(model.ID) {
+						function["id"] = call.ID
+					}
+					part := map[string]any{"functionCall": function}
+					if sig := resolveGoogleThoughtSignature(same, call.ThoughtSignature); sig != nil {
+						part["thoughtSignature"] = *sig
+					}
+					parts = append(parts, part)
+				}
+			}
+			if len(parts) > 0 {
+				contents = append(contents, map[string]any{"role": "model", "parts": parts})
+			}
+		case message.ToolResult != nil:
+			result := message.ToolResult
+			texts := make([]string, 0, len(result.Content))
+			images := make([]any, 0)
+			for _, block := range result.Content {
+				payload := UserBlockPayloadFor(block)
+				switch payload.Kind {
+				case "text":
+					texts = append(texts, payload.Text)
+				case "video":
+					texts = append(texts, UnsupportedVideoPlaceholder)
+				case "image":
+					if SupportsImageInput(model) {
+						images = append(images, map[string]any{"inlineData": map[string]any{"mimeType": payload.MimeType, "data": payload.Data}})
+					}
+				}
+			}
+			text := strings.Join(texts, "\n")
+			var response any
+			if text != "" {
+				response = SanitizeSurrogates(text)
+			} else if len(images) > 0 {
+				response = "(see attached image)"
+			} else {
+				response = ""
+			}
+			responseValue := map[string]any{"output": response}
+			if result.IsError {
+				responseValue = map[string]any{"error": response}
+			}
+			function := map[string]any{"name": result.ToolName, "response": responseValue}
+			multi := supportsMultimodalFunctionResponse(model.ID)
+			if len(images) > 0 && multi {
+				function["parts"] = images
+			}
+			if RequiresGoogleToolCallID(model.ID) {
+				function["id"] = result.ToolCallID
+			}
+			part := map[string]any{"functionResponse": function}
+			merged := false
+			if len(contents) > 0 {
+				last, ok := contents[len(contents)-1].(map[string]any)
+				if ok && last["role"] == "user" {
+					parts, _ := last["parts"].([]any)
+					hasFunctionResponse := false
+					for _, candidate := range parts {
+						if item, ok := candidate.(map[string]any); ok {
+							if _, present := item["functionResponse"]; present {
+								hasFunctionResponse = true
+								break
+							}
+						}
+					}
+					if hasFunctionResponse {
+						last["parts"] = append(parts, part)
+						merged = true
+					}
+				}
+			}
+			if !merged {
+				contents = append(contents, map[string]any{"role": "user", "parts": []any{part}})
+			}
+			if len(images) > 0 && !multi {
+				contents = append(contents, map[string]any{"role": "user", "parts": []any{map[string]any{"text": "Tool result image:"}}})
+			}
+		}
+	}
+	return contents
+}
+
+func sanitizeGoogleOpenAPISchema(value any) any {
+	switch node := value.(type) {
+	case map[string]any:
+		result := make(map[string]any, len(node))
+		for key, item := range node {
+			switch key {
+			case "$schema", "$id", "$anchor", "$dynamicAnchor", "$vocabulary", "$comment", "$defs", "definitions":
+				continue
+			}
+			result[key] = sanitizeGoogleOpenAPISchema(item)
+		}
+		return result
+	case []any:
+		result := make([]any, len(node))
+		for i, item := range node {
+			result[i] = sanitizeGoogleOpenAPISchema(item)
+		}
+		return result
+	default:
+		return value
+	}
+}
+func convertGoogleTools(tools []Tool, useParameters bool) []any {
+	if len(tools) == 0 {
+		return nil
+	}
+	declarations := make([]any, 0, len(tools))
+	for _, tool := range tools {
+		entry := map[string]any{"name": tool.Name, "description": tool.Description}
+		var schema any
+		if json.Unmarshal(tool.Parameters, &schema) != nil {
+			schema = map[string]any{}
+		}
+		if useParameters {
+			entry["parameters"] = sanitizeGoogleOpenAPISchema(schema)
+		} else {
+			entry["parametersJsonSchema"] = schema
+		}
+		declarations = append(declarations, entry)
+	}
+	return []any{map[string]any{"functionDeclarations": declarations}}
+}
+
+func mappedGoogleThinkingLevel(model *Model, level types.ModelThinkingLevel) (GoogleThinkingLevel, bool) {
+	if model == nil {
+		return 0, false
+	}
+	value, ok := model.ThinkingLevelMap[level]
+	if !ok || value == nil {
+		return 0, false
+	}
+	switch strings.ToUpper(*value) {
+	case "MINIMAL":
+		return GoogleThinkingMinimal, true
+	case "LOW":
+		return GoogleThinkingLow, true
+	case "MEDIUM":
+		return GoogleThinkingMedium, true
+	case "HIGH":
+		return GoogleThinkingHigh, true
+	default:
+		return 0, false
+	}
+}
+func GetGoogleThinkingLevel(effort types.ModelThinkingLevel, model *Model) GoogleThinkingLevel {
+	if level, ok := mappedGoogleThinkingLevel(model, effort); ok {
+		return level
+	}
+	if model != nil && isGemini3ProModel(model.ID) {
+		if effort == types.ThinkingLevelMinimal || effort == types.ThinkingLevelLow {
+			return GoogleThinkingLow
+		}
+		return GoogleThinkingHigh
+	}
+	if model != nil && isGemma4Model(model.ID) {
+		if effort == types.ThinkingLevelMinimal || effort == types.ThinkingLevelLow {
+			return GoogleThinkingMinimal
+		}
+		return GoogleThinkingHigh
+	}
+	switch effort {
+	case types.ThinkingLevelMinimal, types.ThinkingLevelLow:
+		return GoogleThinkingLow
+	case types.ThinkingLevelMedium:
+		return GoogleThinkingMedium
+	default:
+		return GoogleThinkingHigh
+	}
+}
+func GetGoogleBudgetThinkingLevel(effort types.ModelThinkingLevel) GoogleBudgetThinkingLevel {
+	switch effort {
+	case types.ThinkingLevelMinimal:
+		return GoogleBudgetMinimal
+	case types.ThinkingLevelLow:
+		return GoogleBudgetLow
+	case types.ThinkingLevelMedium:
+		return GoogleBudgetMedium
+	default:
+		return GoogleBudgetHigh
+	}
+}
+func GetDisabledGoogleThinkingConfig(model *Model) map[string]any {
+	if model == nil || !usesGoogleThinkingLevels(model.ID) {
+		return map[string]any{"thinkingBudget": 0}
+	}
+	if minimum := types.MinimumReasoning(model); minimum != nil {
+		if level, ok := mappedGoogleThinkingLevel(model, *minimum); ok {
+			return map[string]any{"thinkingLevel": level.String()}
+		}
+	}
+	if isGemma4Model(model.ID) {
+		return map[string]any{"thinkingLevel": "MINIMAL"}
+	}
+	return map[string]any{"thinkingLevel": "LOW"}
 }

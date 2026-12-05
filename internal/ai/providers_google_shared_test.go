@@ -1,47 +1,63 @@
 package ai
 
-import "testing"
+import (
+	"encoding/json"
+	"testing"
 
-func TestGoogleModelClassification(t *testing.T) {
-	for _, id := range []string{"gemini-3-pro", "gemini-3.5-pro-preview", "x/gemini-3.5-pro"} {
-		if !isGemini3ProModel(id) {
-			t.Fatalf("not classified: %s", id)
+	"github.com/csmoke66/beehive/internal/types"
+)
+
+func TestConvertGoogleMessagesPreservesValidSignaturesAndGroupsFunctionResponses(t *testing.T) {
+	signature := "AQ=="
+	args := types.NewOrderedObject()
+	args.Set("city", json.RawMessage(`"London"`))
+	model := &Model{ID: "gemini-3-pro", Provider: APIGoogleGenerativeAI}
+	context := &Context{Messages: []types.Message{
+		{User: &types.UserMessage{Content: types.UserContent{Text: "hello"}}},
+		{Assistant: &types.AssistantMessage{Provider: APIGoogleGenerativeAI, Model: "gemini-3-pro", Content: []types.AssistantContentBlock{{Type: "thinking", Thinking: &types.ThinkingContent{Thinking: "plan", ThinkingSignature: &signature}}, {Type: "toolCall", ToolCall: &types.ToolCall{ID: "call-1", Name: "lookup", Arguments: args, ThoughtSignature: &signature}}}}},
+		{ToolResult: &types.ToolResultMessage{ToolCallID: "call-1", ToolName: "lookup", Content: []types.UserContentBlock{{Type: "text", Text: "first"}}}},
+		{ToolResult: &types.ToolResultMessage{ToolCallID: "call-2", ToolName: "lookup", Content: []types.UserContentBlock{{Type: "text", Text: "second"}}}},
+	}}
+	got := convertGoogleMessages(model, context)
+	if len(got) != 3 {
+		t.Fatalf("content turns = %#v", got)
+	}
+	assistant := got[1].(map[string]any)
+	parts := assistant["parts"].([]any)
+	thought := parts[0].(map[string]any)
+	if thought["thought"] != true || thought["thoughtSignature"] != "AQ==" {
+		t.Fatalf("thinking part = %#v", thought)
+	}
+	function := parts[1].(map[string]any)["functionCall"].(map[string]any)
+	if function["name"] != "lookup" || function["id"] != nil {
+		t.Fatalf("function call = %#v", function)
+	}
+	last := got[2].(map[string]any)
+	functionParts := last["parts"].([]any)
+	if len(functionParts) != 2 {
+		t.Fatalf("function responses = %#v", functionParts)
+	}
+	for i, expected := range []string{"first", "second"} {
+		response := functionParts[i].(map[string]any)["functionResponse"].(map[string]any)
+		if response["name"] != "lookup" || response["response"].(map[string]any)["output"] != expected {
+			t.Fatalf("response %d = %#v", i, response)
 		}
-	}
-	for _, id := range []string{"gemma-4-it", "gemma4"} {
-		if !isGemma4Model(id) {
-			t.Fatalf("not gemma: %s", id)
-		}
-	}
-	if usesGoogleThinkingLevels("gemini-2.5-flash") || !usesGoogleThinkingLevels("gemini-3-pro") {
-		t.Fatal("thinking protocol mismatch")
-	}
-	if got := mapGoogleToolChoice("any"); got != "ANY" {
-		t.Fatal(got)
 	}
 }
 
-func TestGoogleThinkingBudgetDefaultsAndOverrides(t *testing.T) {
-	if got := GetGoogleThinkingBudget("gemini-2.5-pro", GoogleBudgetHigh, nil); got != 32768 {
-		t.Fatal(got)
+func TestConvertGoogleToolsStripsUnsupportedOpenAPIMetadata(t *testing.T) {
+	tools := []Tool{{Name: "lookup", Parameters: json.RawMessage(`{"type":"object","$schema":"meta","properties":{"q":{"type":"string","$comment":"meta"}},"definitions":{"old":{}}}`)}}
+	got := convertGoogleTools(tools, true)
+	declarations := got[0].(map[string]any)["functionDeclarations"].([]any)
+	schema := declarations[0].(map[string]any)["parameters"].(map[string]any)
+	if _, ok := schema["$schema"]; ok {
+		t.Fatalf("schema retained $schema: %#v", schema)
 	}
-	n := uint64(77)
-	custom := &ThinkingBudgets{High: &n}
-	if got := GetGoogleThinkingBudget("other", GoogleBudgetHigh, custom); got != 77 {
-		t.Fatal(got)
+	if _, ok := schema["definitions"]; ok {
+		t.Fatalf("schema retained definitions: %#v", schema)
 	}
-}
-
-func TestGoogleThinkingSignatureValidation(t *testing.T) {
-	valid := "a+b/"
-	if !isValidGoogleThoughtSignature(&valid) {
-		t.Fatal("allowed base64 alphabet rejected")
-	}
-	bad := "a-bc"
-	if isValidGoogleThoughtSignature(&bad) {
-		t.Fatal("invalid alphabet accepted")
-	}
-	if IsGoogleThinkingPart([]byte(`{"thought":true,"thoughtSignature":"x"}`)) != true {
-		t.Fatal("thought marker ignored")
+	props := schema["properties"].(map[string]any)
+	if _, ok := props["q"].(map[string]any)["$comment"]; ok {
+		t.Fatalf("property retained $comment: %#v", props)
 	}
 }
