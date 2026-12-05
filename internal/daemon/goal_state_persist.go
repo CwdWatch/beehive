@@ -30,6 +30,7 @@ func GoalStateInBranch(entries []PersistedGoalEntry) *types.GoalState {
 		if json.Unmarshal(entry.Data, &state) != nil {
 			continue
 		}
+		state = core.NormalizeGoalState(state)
 		return &state
 	}
 	return nil
@@ -89,6 +90,7 @@ func GoalStateInSessionStore(store *SessionFile) *types.GoalState {
 		}
 		var state types.GoalState
 		if json.Unmarshal(data, &state) == nil {
+			state = core.NormalizeGoalState(state)
 			return &state
 		}
 	}
