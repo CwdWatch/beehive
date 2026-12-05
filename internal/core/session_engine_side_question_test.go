@@ -22,14 +22,14 @@ func TestSideQuestionPromptMarksFirstTurnOnly(t *testing.T) {
 }
 
 func TestSideQuestionProjectionPreservesReleasedToolHistorySemantics(t *testing.T) {
-	details := map[string]any{"releaseToolOutputs": "all"}
-	result := agent.ToolResultMessage{ToolCallID: "call", ToolName: "python_repl", Content: []agent.ToolResultContent{agent.ToolResultText("private output")}, Details: details}
-	rows := []agent.AgentMessage{{Role: "toolResult", ToolResult: &result}}
+	prior := agent.ToolResultMessage{ToolCallID: "prior", ToolName: "python_repl", Content: []agent.ToolResultContent{agent.ToolResultText("private output")}}
+	release := agent.ToolResultMessage{ToolCallID: "release", ToolName: "python_repl", Content: []agent.ToolResultContent{agent.ToolResultText("release result")}, Details: map[string]any{"releaseToolOutputs": "all"}}
+	rows := []agent.AgentMessage{{Role: "toolResult", ToolResult: &prior}, {Role: "toolResult", ToolResult: &release}}
 	projected := ProjectLoopHistoryToolOutputReleases(rows)
 	if rows[0].ToolResult.Content[0].Text.Text != "private output" {
 		t.Fatal("projection mutated source history")
 	}
-	if len(projected) != 1 || projected[0].ToolResult.Content[0].Text.Text != RELEASED_TOOL_OUTPUT_PLACEHOLDER || projected[0].ToolResult.Details != nil {
+	if len(projected) != 2 || projected[0].ToolResult.Content[0].Text.Text != RELEASED_TOOL_OUTPUT_PLACEHOLDER || projected[0].ToolResult.Details != nil || projected[1].ToolResult.Content[0].Text.Text != "release result" {
 		t.Fatalf("bad projection: %#v", projected)
 	}
 }
@@ -78,7 +78,8 @@ func TestSideQuestionReplaysPreviousTurnsWithoutInstructionDuplication(t *testin
 		t.Fatalf("result=%+v", result)
 	}
 	b, _ := json.Marshal(provider.Calls()[0].Messages)
-	if !strings.Contains(string(b), "first") || !strings.Contains(string(b), "answer") || strings.Contains(string(b), "deactivated in this side thread") {
+	replay := string(b)
+	if !strings.Contains(replay, "first") || !strings.Contains(replay, "answer") || strings.Count(replay, "deactivated in this side thread") != 1 {
 		t.Fatalf("bad replay: %s", b)
 	}
 }
