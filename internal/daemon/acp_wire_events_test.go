@@ -14,6 +14,19 @@ func TestAcpWireUpdatesCorrelateMessagesAndTools(t *testing.T) {
 		t.Fatalf("%v", tool)
 	}
 }
+func TestAcpParsePromptBlocksPreservesEmptyResourceText(t *testing.T) {
+	text, images, err := AcpParsePromptBlocks([]any{map[string]any{
+		"type": "resource",
+		"resource": map[string]any{"uri": "file:///empty", "text": ""},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if text != "file:///empty\n" || len(images) != 0 {
+		t.Fatalf("text = %q, images = %#v", text, images)
+	}
+}
+
 func TestAcpToolResultText(t *testing.T) {
 	if got := AcpToolResultText(map[string]any{"content": []any{map[string]any{"type": "text", "text": "ok"}}}); got != "ok" {
 		t.Fatal(got)

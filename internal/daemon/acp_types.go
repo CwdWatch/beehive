@@ -135,8 +135,8 @@ func AcpParsePromptBlocks(prompt []any) (string, []AcpImageBlock, error) {
 			images = append(images, AcpImageBlock{data, mime})
 		case "resource":
 			r, _ := o["resource"].(map[string]any)
-			text, _ := r["text"].(string)
-			if text != "" {
+			text, hasText := r["text"].(string)
+			if hasText {
 				uri, _ := r["uri"].(string)
 				if uri != "" {
 					uri += "\n"
