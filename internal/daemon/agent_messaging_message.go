@@ -1,7 +1,10 @@
 package daemon
 
 // AgentMessageInput is the receipt-relevant part of an agent message send.
-type AgentMessageInput struct{ Target, Message, ReceiverRole string }
+type AgentMessageInput struct {
+	Target, Message string
+	ReceiverRole    *string
+}
 
 // AgentMessageReceipt is the normalized delivery receipt returned to the caller.
 type AgentMessageReceipt struct {
