@@ -37,3 +37,25 @@ func TestUserContentAcceptsStringAndBlocks(t *testing.T) {
 		}
 	}
 }
+
+func TestAIFlattenedContentFieldsRoundTrip(t *testing.T) {
+	cases := []string{`{"type":"text","text":"hi","future":{"a":1}}`, `{"type":"thinking","thinking":"why","redacted":true,"future":2}`, `{"type":"toolCall","id":"c1","name":"lookup","arguments":{"q":"x"},"future":3}`}
+	for _, s := range cases {
+		var v AssistantContentBlock
+		if e := json.Unmarshal([]byte(s), &v); e != nil {
+			t.Fatal(e)
+		}
+		b, e := json.Marshal(v)
+		if e != nil {
+			t.Fatal(e)
+		}
+		var before, after any
+		_ = json.Unmarshal([]byte(s), &before)
+		_ = json.Unmarshal(b, &after)
+		x, _ := json.Marshal(before)
+		y, _ := json.Marshal(after)
+		if !bytes.Equal(x, y) {
+			t.Fatalf("%s => %s", s, b)
+		}
+	}
+}
