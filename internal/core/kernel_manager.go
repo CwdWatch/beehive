@@ -86,11 +86,6 @@ func (m *ReplKernelManager) isDefunct() bool {
 }
 func (m *ReplKernelManager) IsDefunct() bool         { return m.isDefunct() }
 func (m *ReplKernelManager) ownerSessionID() *string { return m.inner.options.SessionID }
-func (m *ReplKernelManager) hasBackgroundWork() bool {
-	m.inner.guardedMu.Lock()
-	defer m.inner.guardedMu.Unlock()
-	return len(m.inner.guarded.backgroundBashHandles) > 0
-}
 func (m *ReplKernelManager) backgroundBashHandleCount() int {
 	m.inner.guardedMu.Lock()
 	defer m.inner.guardedMu.Unlock()
@@ -196,15 +191,22 @@ func (m *ReplKernelManager) factoryActivity(action string, runID, specID *string
 	if !m.isRunning() {
 		return nil, fmt.Errorf("Kernel is not running")
 	}
-	if !FactoryActivityActions[action] {
+	validAction := false
+	for _, candidate := range FACTORY_ACTIVITY_ACTIONS {
+		if action == candidate {
+			validAction = true
+			break
+		}
+	}
+	if !validAction {
 		return nil, fmt.Errorf("unknown factory activity action")
 	}
 	timeout := uint64(0)
 	if timeoutMS != nil {
 		timeout = *timeoutMS
 	}
-	if timeout > FactoryActivityWatchTimeoutCap {
-		timeout = FactoryActivityWatchTimeoutCap
+	if timeout > FACTIVITY_WATCH_TIMEOUT_MS_CAP {
+		timeout = FACTIVITY_WATCH_TIMEOUT_MS_CAP
 	}
 	id := uuid.NewString()
 	reply := make(chan json.RawMessage, 1)
@@ -285,7 +287,5 @@ func (m *ReplKernelManager) mcpToolListing(servers []string, perServerTimeoutMS 
 		return nil
 	}
 }
-
-var factoryActivityActions = map[string]bool{"graph": true, "status": true, "watch": true, "run": true, "stop": true, "resume": true}
 
 const factoryActivityWatchTimeoutCap uint64 = 60000
