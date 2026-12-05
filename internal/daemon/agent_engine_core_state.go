@@ -44,7 +44,12 @@ func BuiltHandlesOf(built *core.SessionEngine) *BuiltHandles {
 	if built.GoalDriver != nil && built.Session != nil {
 		goal = GoalRuntimeHandles{Driver: built.GoalDriver, Session: built.Session.Session}
 	}
-	handles := &BuiltHandles{Goal: goal, Session: weak.Make(built), ProgressNotes: built.RlmProgressNotes, BackgroundBashProbe: func() int { return 0 }}
+	handles := &BuiltHandles{Goal: goal, Session: weak.Make(built), ProgressNotes: built.RlmProgressNotes, BackgroundBashProbe: func() int {
+		if built.HasBackgroundBash() {
+			return 1
+		}
+		return 0
+	}}
 	if built.GoalDriver != nil {
 		handles.PendingGoalContinuation = built.GoalDriver.PendingContinuationHandle()
 	}

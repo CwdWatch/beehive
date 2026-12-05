@@ -100,6 +100,7 @@ func (e *AgentSessionEngine) RunTurnLoop(ctx context.Context, executor TurnExecu
 			return result
 		}
 		settled = result
+		e.noteSettledTurnSinceAutoRefineReview()
 		break
 	}
 	boundary := e.RunTurnBoundary(ctx, emit)
@@ -107,14 +108,24 @@ func (e *AgentSessionEngine) RunTurnLoop(ctx context.Context, executor TurnExecu
 		return TurnResult{Kind: AgentTurnAborted}
 	}
 	if boundary.Disposition == BoundaryStoppedForCompaction {
-		if boundary.Compacted && options.GoalBoundary != nil && (options.Aborted == nil || !options.Aborted()) {
-			options.GoalBoundary()
+		if boundary.Compacted {
+			e.RetryOwedAutonomousContinuation(context.Background())
+			if e.compactAutoRefinePending() {
+				go func() { _, _ = e.consumeCompactAutoRefineRound(context.Background()) }()
+			}
+			if options.GoalBoundary != nil && (options.Aborted == nil || !options.Aborted()) {
+				options.GoalBoundary()
+			}
 		}
 		emit(EngineEvent{Type: "done"})
 		return settled
 	}
 	if e.RunAutoCompaction(ctx, emit) == AutoCompactionCancelled {
 		return TurnResult{Kind: AgentTurnAborted}
+	}
+	e.RetryOwedAutonomousContinuation(context.Background())
+	if e.compactAutoRefinePending() {
+		go func() { _, _ = e.consumeCompactAutoRefineRound(context.Background()) }()
 	}
 	if options.GoalBoundary != nil && (options.Aborted == nil || !options.Aborted()) {
 		options.GoalBoundary()

@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"time"
 
@@ -82,6 +83,17 @@ func (g *AutonomousContinuationGate) HoldThreshold(text string) {
 	g.mu.Unlock()
 }
 
+func (g *AutonomousContinuationGate) takeOwed() (agent.AssistantMessage, string, bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if !g.awaitsWork {
+		return agent.AssistantMessage{}, "", false
+	}
+	message, text := g.heldMessage, g.held
+	g.heldMessage, g.held, g.awaitsWork = agent.AssistantMessage{}, "", false
+	return message, text, true
+}
+
 // Clear withdraws held work and purges any already queued continuation.
 func (g *AutonomousContinuationGate) Clear() {
 	g.mu.Lock()
@@ -106,6 +118,13 @@ func (e *AgentSessionEngine) InstallAutonomousContinuationHook(a *agent.Agent) {
 	if a == nil {
 		return
 	}
+	e.autonomousContinuation.SetHooks(func(text string) {
+		a.FollowUp(agent.AgentMessageBatch{Messages: []agent.AgentMessage{autonomousContinuationRow(text)}})
+	}, func() {
+		a.RemoveQueuedMessages(func(message agent.AgentMessage) bool {
+			return message.User != nil && strings.HasPrefix(message.User.Content, "[autonomous-continuation]")
+		})
+	})
 	a.SetContinuationHook(func(ctx context.Context, turn agent.ShouldStopAfterTurnContext, signal agent.AbortSignal) ([]agent.AgentMessage, error) {
 		if signal.IsAborted() || e.SessionIsClosed() {
 			return nil, nil
@@ -141,8 +160,43 @@ func (e *AgentSessionEngine) InstallAutonomousContinuationHook(a *agent.Agent) {
 		if text == "" {
 			return nil, nil
 		}
-		return []agent.AgentMessage{{Role: "user", User: &agent.UserMessage{Content: text, Timestamp: time.Now().UnixMilli()}}}, nil
+		return []agent.AgentMessage{autonomousContinuationRow(text)}, nil
 	})
+}
+
+// RetryOwedAutonomousContinuation delivers a deferred continuation after children or shells settle.
+func (e *AgentSessionEngine) RetryOwedAutonomousContinuation(ctx context.Context) bool {
+	if e.SessionIsClosed() {
+		return false
+	}
+	handles := e.LiveHandles()
+	if handles == nil || handles.TurnAgent == nil || handles.TurnAgent.HasQueuedMessages() || e.HasRunningSubagents() || handles.BackgroundBashProbe != nil && handles.BackgroundBashProbe() > 0 {
+		return false
+	}
+	if handles.Session != nil && handles.Session.GoalOwnsContinuationWakeup() {
+		return false
+	}
+	message, text, ok := e.autonomousContinuation.takeOwed()
+	if !ok {
+		return false
+	}
+	if text == "" {
+		text = e.autonomousFollowUp(ctx, message)
+	}
+	if text == "" {
+		return false
+	}
+	e.autonomousContinuation.mu.Lock()
+	admit := e.autonomousContinuation.admit
+	e.autonomousContinuation.mu.Unlock()
+	if admit != nil {
+		admit(text)
+	}
+	return true
+}
+
+func autonomousContinuationRow(text string) agent.AgentMessage {
+	return agent.AgentMessage{Role: "user", User: &agent.UserMessage{Content: "[autonomous-continuation]\n" + text, Timestamp: time.Now().UnixMilli()}}
 }
 
 func (e *AgentSessionEngine) autonomousFollowUp(ctx context.Context, message agent.AssistantMessage) string {
