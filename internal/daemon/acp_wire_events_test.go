@@ -53,7 +53,7 @@ func TestAcpWireUpdatesPreservePythonAndRichToolContract(t *testing.T) {
 		t.Fatalf("unexpected text content: %#v", end[0])
 	}
 	meta := end[0]["_meta"].(map[string]any)[BeehiveMetaNamespace].(map[string]any)["ipython"].(map[string]any)
-	if meta["diffCount"] != uint64(2) || meta["attachments"].([]any)[0].(map[string]any)["bytes"] != uint64(5) {
+	if number(meta["diffCount"]) != 2 || number(meta["attachments"].([]any)[0].(map[string]any)["bytes"]) != 5 {
 		t.Fatalf("rich output metadata: %#v", meta)
 	}
 }

@@ -17,7 +17,7 @@ func TestAcpSessionInfoFiltersEmptyAndSubagentRows(t *testing.T) {
 func TestAcpHistoryReplayOrder(t *testing.T) {
 	messages := []map[string]any{{"role": "user", "content": []any{map[string]any{"type": "text", "text": "x"}}}, {"role": "assistant", "content": []any{map[string]any{"type": "thinking", "thinking": "t"}, map[string]any{"type": "text", "text": "a"}, map[string]any{"type": "toolCall", "id": "c", "name": "bash", "arguments": map[string]any{}}}}, {"role": "toolResult", "toolCallId": "c"}}
 	got := AcpHistoryUpdates(messages)
-	if len(got) != 4 || got[0]["sessionUpdate"] != "user_message_chunk" || got[1]["sessionUpdate"] != "agent_thought_chunk" || got[3]["sessionUpdate"] != "tool_call_update" {
+	if len(got) != 5 || got[0]["sessionUpdate"] != "user_message_chunk" || got[1]["sessionUpdate"] != "agent_thought_chunk" || got[2]["sessionUpdate"] != "agent_message_chunk" || got[3]["sessionUpdate"] != "tool_call" || got[4]["sessionUpdate"] != "tool_call_update" {
 		t.Fatalf("%v", got)
 	}
 }

@@ -92,7 +92,7 @@ func TestAcpPromptPublishesCompletionAndQuiescenceBeforeReply(t *testing.T) {
 	s.AcpAdmitHostedSession(&AcpHostedSession{AcpSessionID: "s", DaemonActiveSessionID: "active", Producer: p})
 	p.CommitSessionNewResponse()
 	reply := AcpRunPrompt(1, map[string]any{"sessionId": "s", "prompt": []any{map[string]any{"type": "text", "text": "hello"}}}, "turn", s, promptBackend{})
-	if reply["result"].(map[string]any)["stopReason"] != "max_tokens" {
+	if string(reply["result"].(map[string]any)["stopReason"].(AcpStopReason)) != "max_tokens" {
 		t.Fatalf("%v", reply)
 	}
 	frames := drainAcpFrames(sink)
@@ -133,7 +133,7 @@ func TestAcpPromptFailureSealsTurnAndPublishesErrorBoundary(t *testing.T) {
 	}
 	last := frames[len(frames)-1]["params"].(map[string]any)["update"].(map[string]any)
 	meta := last["_meta"].(map[string]any)[BeehiveMetaNamespace].(map[string]any)
-	if meta["terminalQuiescenceExpected"] != false || meta["outcome"] != BeehiveError {
+	if meta["terminalQuiescenceExpected"] != false || meta["outcome"] != string(BeehiveError) {
 		t.Fatalf("meta=%#v", meta)
 	}
 }
@@ -162,7 +162,7 @@ func TestAcpPromptWorkerFailurePublishesErrorBoundary(t *testing.T) {
 	}
 	last := frames[len(frames)-1]["params"].(map[string]any)["update"].(map[string]any)
 	meta := last["_meta"].(map[string]any)[BeehiveMetaNamespace].(map[string]any)
-	if meta["terminalQuiescenceExpected"] != false || meta["outcome"] != BeehiveError {
+	if meta["terminalQuiescenceExpected"] != false || meta["outcome"] != string(BeehiveError) {
 		t.Fatalf("meta=%#v", meta)
 	}
 }

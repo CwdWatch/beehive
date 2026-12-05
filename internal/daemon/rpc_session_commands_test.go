@@ -11,23 +11,23 @@ import (
 func TestRPCLiveSessionStatsInMemorySession(t *testing.T) {
 	manager := core.NewSessionManager(t.TempDir())
 	var user types.AgentMessage
-	if err := json.Unmarshal([]byte(`{"role":"user","content":"hello"}`), &user); err != nil {
+	if err := json.Unmarshal([]byte(`{"role":"user","content":"hello","timestamp":1}`), &user); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := manager.AppendMessage(user); err != nil {
 		t.Fatal(err)
 	}
 	var assistant types.AgentMessage
-	if err := json.Unmarshal([]byte(`{"role":"assistant","content":[{"type":"toolCall","id":"call-1","name":"echo","arguments":{}}]}`), &assistant); err != nil {
+	if err := json.Unmarshal([]byte(`{"role":"assistant","content":[{"type":"toolCall","id":"call-1","name":"echo","arguments":{}}],"api":"openai-completions","provider":"openai","model":"fixture","usage":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":0,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"stopReason":"toolUse","timestamp":2}`), &assistant); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := manager.AppendMessage(assistant); err != nil {
 		t.Fatal(err)
 	}
 	messages := []json.RawMessage{
-		json.RawMessage(`{"role":"user","content":"hello"}`),
-		json.RawMessage(`{"role":"assistant","content":[{"type":"toolCall","id":"call-1","name":"echo","arguments":{}}]}`),
-		json.RawMessage(`{"role":"toolResult","toolCallId":"call-1","content":"ok"}`),
+		json.RawMessage(`{"role":"user","content":"hello","timestamp":1}`),
+		json.RawMessage(`{"role":"assistant","content":[{"type":"toolCall","id":"call-1","name":"echo","arguments":{}}],"api":"openai-completions","provider":"openai","model":"fixture","usage":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":0,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"stopReason":"toolUse","timestamp":2}`),
+		json.RawMessage(`{"role":"toolResult","toolCallId":"call-1","content":"ok","isError":false,"timestamp":3}`),
 	}
 	stats := rpcLiveSessionStats(manager, messages, 100)
 	if stats["sessionFile"] != nil {

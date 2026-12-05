@@ -17,7 +17,7 @@ func TestRPCModelSelectionAndThinkingCycle(t *testing.T) {
 	if len(levels) < 2 {
 		t.Fatalf("expected reasoning levels, got %v", levels)
 	}
-	current := types.ModelThinkingLevel("off")
+	current := types.ModelThinkingLevel("invalid")
 	next := levels[0]
 	for i, level := range levels {
 		if level == current {
@@ -29,7 +29,7 @@ func TestRPCModelSelectionAndThinkingCycle(t *testing.T) {
 		t.Fatalf("unknown current level should cycle to first: got %q want %q", next, levels[0])
 	}
 	plain := types.Model{Reasoning: false}
-	if got := types.GetSupportedThinkingLevels(&plain); len(got) != 0 {
+	if got := types.GetSupportedThinkingLevels(&plain); len(got) != 1 || got[0] != types.ThinkingLevelOff {
 		t.Fatalf("non-reasoning model levels = %v", got)
 	}
 }
@@ -44,7 +44,7 @@ func TestRPCModelSettingsPersistenceFixture(t *testing.T) {
 	if err := manager.SetDefaultModelAndProvider("openai", "fixture-model"); err != nil {
 		t.Fatal(err)
 	}
-	data, err := os.ReadFile(filepath.Join(dir, "settings.json"))
+	data, err := os.ReadFile(filepath.Join(agentDir, "settings.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,8 +52,7 @@ func TestRPCModelSettingsPersistenceFixture(t *testing.T) {
 	if err := json.Unmarshal(data, &got); err != nil {
 		t.Fatal(err)
 	}
-	model, ok := got["defaultModel"].(map[string]any)
-	if !ok || model["provider"] != "openai" || model["modelId"] != "fixture-model" {
-		t.Fatalf("persisted default model = %#v", got["defaultModel"])
+	if got["defaultProvider"] != "openai" || got["defaultModel"] != "fixture-model" {
+		t.Fatalf("persisted default model/provider = %#v / %#v", got["defaultModel"], got["defaultProvider"])
 	}
 }
