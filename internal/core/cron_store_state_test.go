@@ -13,6 +13,18 @@ func TestIsoFromMillisUsesFixedMillisecondPrecision(t *testing.T) {
 	}
 }
 
+func TestStateTimestampComparisonMatchesRustUnsignedParsing(t *testing.T) {
+	beforeEpoch := AgentCronJob{UpdatedAt: "1969-12-31T23:59:59.999Z"}
+	epoch := AgentCronJob{UpdatedAt: "1970-01-01T00:00:00.000Z"}
+	if isAtLeastAsFresh(epoch, beforeEpoch) || !isAtLeastAsFresh(beforeEpoch, epoch) {
+		t.Fatal("pre-epoch timestamps did not use the Rust u64 conversion semantics")
+	}
+	got, ok := parseISOMillis("1970-01-01T00:00+01:00:59")
+	if want := ^uint64(0) - 3_599_999; !ok || got != want {
+		t.Fatalf("parseISOMillis with extra offset component = (%d, %t), want (%d, true)", got, ok, want)
+	}
+}
+
 func TestReadJobsStateSkipsMalformedRowsAndMergeUsesParsedTimestamps(t *testing.T) {
 	interval := uint64(60_000)
 	valid := AgentCronJob{ID: "valid", Status: JobStatusActive, ActiveSessionID: "live", SessionID: "session", SessionFile: "/session.jsonl", Cwd: "/", Prompt: "run", Schedule: AgentCronSchedule{Kind: ScheduleKindInterval, Expression: "every 1m", IntervalMs: &interval}, CreatedAt: IsoFromMillis(1_700_000_000_000), UpdatedAt: IsoFromMillis(1_700_000_000_000)}

@@ -448,9 +448,6 @@ func parseISOMillis(text string) (uint64, bool) {
 		return 0, false
 	}
 	ms := base.UnixMilli() + tod - offset
-	if ms < 0 {
-		return 0, false
-	}
 	return uint64(ms), true
 }
 func parseTimeWithOffset(text string) (int64, int64, bool) {
@@ -536,7 +533,7 @@ func parseOffset(text string) (int64, bool) {
 		return 0, false
 	}
 	parts := strings.Split(text, ":")
-	if len(parts) < 1 || len(parts) > 2 {
+	if len(parts) < 1 {
 		return 0, false
 	}
 	h, e := strconv.ParseInt(parts[0], 10, 64)
