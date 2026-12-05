@@ -107,6 +107,28 @@ func TestWorkerInputPauseLeaseOwnershipAndCancellation(t *testing.T) {
 	}
 }
 
+func TestWithdrawnPromptAdmissionIsCleared(t *testing.T) {
+	for _, operation := range []string{"abort", "clear_queue"} {
+		t.Run(operation, func(t *testing.T) {
+			worker := NewWorker(WorkerConfig{ActiveSessionID: "s1"}, nil)
+			worker.Core.Created = true
+			if response := worker.HandlePrompt(json.RawMessage(`{"message":"pending","admissionId":"a"}`), false); !response.Success {
+				t.Fatalf("prompt rejected: %+v", response)
+			}
+			if operation == "abort" {
+				worker.HandleAbort()
+			} else {
+				worker.HandleClearQueue()
+			}
+			response := worker.HandleCancelPromptAdmission(json.RawMessage(`{"admissionId":"a","cancelOwned":true}`))
+			data, _ := json.Marshal(response.Data)
+			if string(data) != `{"status":"unknown"}` {
+				t.Fatalf("withdrawn admission remains: %s", data)
+			}
+		})
+	}
+}
+
 func TestReceivingTargetDefaultsAndOptionalName(t *testing.T) {
 	target := receivingTarget(ReceivingSessionSummary{SessionID: "session"})
 	var got map[string]any

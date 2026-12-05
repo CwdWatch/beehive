@@ -567,10 +567,15 @@ func (w *Worker) requestAbort(sendQueued bool) {
 		for _, item := range lane {
 			if item.QueueVisible {
 				kept = append(kept, item)
-			} else if item.Done != nil {
-				select {
-				case item.Done <- TurnSettle{Kind: TurnWithdrawn, Text: PromptAbortedBeforeDelivery}:
-				default:
+			} else {
+				if item.AdmissionID != nil {
+					w.promptAdmissions.clear(*item.AdmissionID)
+				}
+				if item.Done != nil {
+					select {
+					case item.Done <- TurnSettle{Kind: TurnWithdrawn, Text: PromptAbortedBeforeDelivery}:
+					default:
+					}
 				}
 			}
 		}
@@ -630,6 +635,9 @@ func (w *Worker) HandleClearQueue() DaemonResponse {
 		messages := make([]string, 0, len(lane))
 		for _, item := range lane {
 			messages = append(messages, item.Message)
+			if item.AdmissionID != nil {
+				w.promptAdmissions.clear(*item.AdmissionID)
+			}
 			if item.Done != nil {
 				select {
 				case item.Done <- TurnSettle{Kind: TurnWithdrawn, Text: QueuedPromptDeleted}:
