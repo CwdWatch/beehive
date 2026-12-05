@@ -394,8 +394,3 @@ func (AnthropicMessagesProvider) Stream(model Model, input Context, options *Str
 func (AnthropicMessagesProvider) StreamSimple(model Model, input Context, options *SimpleStreamOptions) *AssistantMessageEventStream {
 	return streamSimpleAnthropic(model, input, options)
 }
-
-// TODO(go-port): replace this temporary error stream with the Anthropic SSE implementation.
-func streamAnthropic(model Model, input Context, options *AnthropicOptions) *AssistantMessageEventStream {
-	return FailedAssistantMessageEventStream(model.Api, &model, "Anthropic streaming is not ported")
-}
