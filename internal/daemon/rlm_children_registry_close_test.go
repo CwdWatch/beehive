@@ -29,3 +29,14 @@ func TestCloseChildrenContinuesAndRollsBackRefusedKill(t *testing.T) {
 		t.Fatalf("confirmed child was not retired: child=%v running=%v", second, children.AnyRunning())
 	}
 }
+
+func TestCloseChildrenTreatsMissingSessionAsCompleted(t *testing.T) {
+	children := NewSupervisorChildSessions()
+	children.Register(ChildRecord{ChildID: "sub-gone", ActiveSessionID: "gone"})
+	err := children.CloseChildren(ChildCloseShutdown, func(ChildRecord, ChildCloseReason) error {
+		return errors.New("Unknown active session: gone")
+	})
+	if err != nil || children.Find("sub-gone") != nil {
+		t.Fatalf("unknown session close err=%v child=%v", err, children.Find("sub-gone"))
+	}
+}

@@ -663,7 +663,11 @@ func (s *SupervisorChildSessions) CancelChildRun(childID string, reason *string)
 
 // CloseChildren applies the requested close reason to every retained child and invokes kill for each.
 func (s *SupervisorChildSessions) CloseChildren(reason ChildCloseReason, kill func(ChildRecord, ChildCloseReason) error) error {
-	var failures []error
+	usagePersisted := s.replayRetiredUsage("")
+	var closeErr error
+	if !usagePersisted {
+		closeErr = errors.New("RLM child usage remains owed after retirement; retry close")
+	}
 	for _, snapshot := range s.List() {
 		record := s.Find(snapshot.ChildID)
 		if record == nil {
@@ -671,52 +675,64 @@ func (s *SupervisorChildSessions) CloseChildren(reason ChildCloseReason, kill fu
 		}
 		record.ensureRLMState()
 		record.renameLock.Lock()
-		if record.Retirement.Finished() || record.Retirement.ClosedByParent() {
+		if s.Find(record.ChildID) != record {
 			record.renameLock.Unlock()
 			continue
 		}
-		wasRunning := record.State.IsRunning()
-		record.Retirement.Apply(RetirementEvent{Kind: "begin_close"})
-		if wasRunning {
-			record.State.Apply(RunEvent{Kind: "cancel"})
-		}
-		s.emitChildUsage(record, false)
-		err := error(nil)
-		if kill != nil {
-			err = kill(*record, reason)
-		}
-		unknown := err != nil && strings.Contains(strings.ToLower(err.Error()), "unknown active session")
-		if err != nil && !unknown {
-			record.Retirement = LiveRetirement()
-			if wasRunning {
-				record.State.Apply(RunEvent{Kind: "cancel_refused"})
+		_, alreadyTerminated := record.Retirement.Intent()
+		if !alreadyTerminated {
+			record.Retirement.Apply(RetirementEvent{Kind: "begin_close"})
+			record.noticeDelivered = true
+			s.emitChildUsage(record, false)
+			wasRunning := record.State.Apply(RunEvent{Kind: "cancel"})
+			err := error(nil)
+			if kill != nil {
+				err = kill(*record, reason)
 			}
-			s.EmitChildUpdate(record.ChildID)
-			failures = append(failures, fmt.Errorf("close child %s: %w", record.ChildID, err))
-			record.renameLock.Unlock()
-			continue
-		}
-		record.Retirement.Apply(RetirementEvent{Kind: "kill_confirmed", Intent: RetirementIntent{Kind: "close", WasRunning: wasRunning}})
-		if wasRunning && reason == ChildCloseKilled {
-			s.recordChildCancelled(record, core.ChildCancelledCloseKilled)
-		}
-		s.emitChildUsage(record, true)
-		if record.usage != nil {
-			record.usage.mu.Lock()
-			persisted := record.usage.Pending == nil
-			record.usage.mu.Unlock()
-			if !persisted {
-				s.retainRetiredUsage(record)
-			} else if sink := s.UsageSink(); sink != nil {
-				sink.Forget(record.ChildID)
+			if err != nil && !isUnknownActiveSession(err.Error()) {
+				if wasRunning {
+					record.State.Apply(RunEvent{Kind: "cancel_refused"})
+				}
+				record.Retirement = LiveRetirement()
+				s.EmitChildUpdate(record.ChildID)
+				if closeErr == nil {
+					closeErr = fmt.Errorf("close child %s: %w", record.ChildID, err)
+				}
+				record.renameLock.Unlock()
+				continue
 			}
+			if !record.Retirement.Apply(RetirementEvent{Kind: "kill_confirmed", Intent: RetirementIntent{Kind: "close", WasRunning: wasRunning}}) {
+				record.renameLock.Unlock()
+				continue
+			}
+			if wasRunning && reason == ChildCloseKilled {
+				s.recordChildCancelled(record, core.ChildCancelledCloseKilled)
+			}
+			s.emitChildUsage(record, true)
 		}
+		persisted := s.forgetChildUsage(record)
 		s.finishRetirement(record)
+		if persisted {
+			s.retiredUsageMu.Lock()
+			kept := s.retiredUsage[:0]
+			for _, retired := range s.retiredUsage {
+				if retired != record {
+					kept = append(kept, retired)
+				}
+			}
+			s.retiredUsage = kept
+			s.retiredUsageMu.Unlock()
+		} else {
+			s.retainRetiredUsage(record)
+			if closeErr == nil {
+				closeErr = errors.New("RLM child usage remains owed after retirement; retry close")
+			}
+		}
 		record.renameLock.Unlock()
 	}
 	s.RefreshRunning()
 	s.NotifySettled()
-	return errors.Join(failures...)
+	return closeErr
 }
 
 // ObserveLiveState merges a worker summary by generation, sequence, and request order.
