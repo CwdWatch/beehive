@@ -3,7 +3,6 @@ package types
 import "encoding/json"
 
 type DaemonResponse struct {
-	Type      string           `json:"type"`
 	ID        *string          `json:"id,omitempty"`
 	Command   string           `json:"command"`
 	Success   bool             `json:"success"`
