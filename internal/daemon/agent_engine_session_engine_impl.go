@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/csmoke66/beehive/internal/agent"
 	"github.com/csmoke66/beehive/internal/core"
 	"github.com/csmoke66/beehive/internal/types"
 )
@@ -111,7 +112,91 @@ func (e *AgentSessionEngine) RunPrompt(ctx context.Context, request PromptReques
 
 // RunCompaction implements SessionEngine for manual compact requests.
 func (e *AgentSessionEngine) RunCompaction(ctx context.Context, request CompactionRequest) (CompactionOutcome, error) {
-	return e.operations.RunCompaction(ctx, request)
+	if e.operations != nil {
+		e.operations.mu.RLock()
+		run := e.operations.runCompaction
+		e.operations.mu.RUnlock()
+		if run != nil {
+			return run(ctx, request)
+		}
+	}
+	model, err := e.SessionModel()
+	if err != nil {
+		return CompactionOutcome{Kind: "failed", Error: err.Error()}, nil
+	}
+	model, apiKey := e.ResolveRequestTarget(model)
+	handles := e.BuiltHandles()
+	if handles == nil || handles.Session == nil || handles.Session.Session == nil || handles.Session.Session.Session == nil || handles.TurnAgent == nil {
+		return CompactionOutcome{Kind: "failed", Error: "session not built"}, nil
+	}
+	live := handles.Session.Session
+	session := live.Session
+	controller := agent.NewAbortController()
+	signal := controller.Signal()
+	stopAbort := context.AfterFunc(ctx, controller.Abort)
+	defer stopAbort()
+	options := core.CompactOptions{Model: model, APIKey: apiKey, CustomInstructions: request.CustomInstructions, Settings: live.Compaction, Abort: &signal, Auxiliary: live.AuxiliaryModel, SemanticEdges: live.SemanticEdges}
+	if sink := live.CompactionSummarySink; sink != nil {
+		options.SummaryDelta = *sink
+	}
+	if digest := live.HarnessDigest; digest != nil {
+		options.HarnessDigest = &core.HarnessDigestInputs{Context: *digest, Terms: core.HarnessQueryTerms{}}
+	}
+	attempt, err := core.PrepareAttempt(session, options)
+	if err != nil {
+		if agent.IsAbortError(err) || ctx.Err() != nil {
+			return CompactionOutcome{Kind: "aborted"}, nil
+		}
+		return CompactionOutcome{Kind: "failed", Error: err.Error()}, nil
+	}
+	started := time.Now()
+	prepared, err := agent.RaceWithAbort(ctx, func(context.Context) (core.PreparedCompaction, error) {
+		return core.SummarizeAttempt(attempt, options, &core.SummaryBill{})
+	}, signal)
+	if err != nil {
+		if agent.IsAbortError(err) || ctx.Err() != nil {
+			return CompactionOutcome{Kind: "aborted"}, nil
+		}
+		return CompactionOutcome{Kind: "failed", Error: err.Error()}, nil
+	}
+	committed, err := core.CommitAttempt(session, &attempt, prepared, &signal)
+	if err != nil {
+		if agent.IsAbortError(err) || ctx.Err() != nil {
+			return CompactionOutcome{Kind: "aborted"}, nil
+		}
+		return CompactionOutcome{Kind: "failed", Error: err.Error()}, nil
+	}
+	if !committed {
+		return CompactionOutcome{Kind: "skipped", Message: "session changed while compaction was running"}, nil
+	}
+	handles.TurnAgent.MutateMessages(func(messages *[]agent.AgentMessage) { *messages = core.RebuiltContextAfterCompaction(session) })
+	ipythonState, err := core.SyncAfterCompaction(live.KernelState, session, handles.TurnAgent)
+	if err != nil {
+		return CompactionOutcome{Kind: "failed", Error: err.Error()}, nil
+	}
+	live.MarkCompactAutoRefinePending()
+	run := &CompactionRun{DurationMS: uint64(time.Since(started).Milliseconds())}
+	run.Result, err = json.Marshal(prepared.Result)
+	if err != nil {
+		return CompactionOutcome{}, err
+	}
+	run.Entry, err = json.Marshal(prepared.Entry)
+	if err != nil {
+		return CompactionOutcome{}, err
+	}
+	if prepared.Result.Usage != nil {
+		run.Usage, err = json.Marshal(prepared.Result.Usage)
+		if err != nil {
+			return CompactionOutcome{}, err
+		}
+	}
+	if ipythonState != nil {
+		run.IpythonState, err = json.Marshal(ipythonState)
+		if err != nil {
+			return CompactionOutcome{}, err
+		}
+	}
+	return CompactionOutcome{Kind: "compacted", Run: run}, nil
 }
 
 // RunSideQuestion implements SessionEngine for detached question turns.
