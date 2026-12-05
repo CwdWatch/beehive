@@ -26,6 +26,12 @@ type AgentEngineConfig struct {
 	QueuedSteeringProbe func() bool           `json:"-"`
 }
 
+// KernelCronWiring joins the shared scheduled-jobs store to post-mutation dispatch.
+type KernelCronWiring struct {
+	Store        *core.AgentCronJobStore
+	MutationHook func(core.RlmHeartbeatMutation)
+}
+
 // SupervisorLinkConfig authenticates this worker to its daemon supervisor.
 type SupervisorLinkConfig struct {
 	SocketPath      string `json:"socketPath"`
@@ -45,8 +51,8 @@ type CreateSessionResources struct {
 
 // StartupScope contains the create-time model filter and continuation flag.
 type ScopedModel struct {
-	Model         types.Model               `json:"model"`
-	ThinkingLevel *types.ModelThinkingLevel `json:"thinkingLevel,omitempty"`
+	Model         types.Model          `json:"model"`
+	ThinkingLevel *types.ThinkingLevel `json:"thinkingLevel,omitempty"`
 }
 
 type StartupScope struct {
@@ -69,17 +75,24 @@ type GoalRuntimeHandles struct {
 	Session *core.SessionManager
 }
 
-// ChildUsageAttributionProducer is the worker-side interface implemented by the usage producer.
+// RlmChildUsageReport is one frozen, per-origin attribution batch from a child.
+type RlmChildUsageReport struct {
+	ReportID   string            `json:"reportId"`
+	RLMChildID string            `json:"rlmChildId"`
+	Batches    []ChildUsageBatch `json:"batches"`
+}
+
+// ChildUsageAttributionProducer is the worker-side usage producer contract.
 type ChildUsageAttributionProducer interface {
-	RecordChildUsage(context.Context, any) bool
-	ForgetChild(string)
+	RecordChildUsage(context.Context, RlmChildUsageReport) bool
+	ForgetChild(context.Context, string)
 }
 
 // ProducerUsageSink adapts the session's child-usage producer to the daemon-owned sink contract.
 type ProducerUsageSink struct{ Producer ChildUsageAttributionProducer }
 
 // Record forwards one child-usage report to the producer; a missing producer rejects it.
-func (s ProducerUsageSink) Record(ctx context.Context, report any) bool {
+func (s ProducerUsageSink) Record(ctx context.Context, report RlmChildUsageReport) bool {
 	return s.Producer != nil && s.Producer.RecordChildUsage(ctx, report)
 }
 
