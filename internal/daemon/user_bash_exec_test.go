@@ -64,3 +64,11 @@ func TestUserBashDropsSettledCancellationHandles(t *testing.T) {
 		t.Fatalf("retained %d settled cancellation handles", count)
 	}
 }
+
+func TestTruncateBashTailIgnoresTrailingNewlineForLineCount(t *testing.T) {
+	input := strings.Repeat("x\n", DefaultBashMaxLines)
+	got, truncated := truncateBashTail(input)
+	if truncated || got != input {
+		t.Fatalf("tail = %q, truncated=%v", got, truncated)
+	}
+}
