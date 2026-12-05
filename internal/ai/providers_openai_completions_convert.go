@@ -118,6 +118,7 @@ func ConvertOpenAICompletionMessages(model *Model, context *Context, compat Open
 			texts := []string{}
 			thinking := []*types.ThinkingContent{}
 			calls := []map[string]any{}
+			replayDetails := []any{}
 			for _, b := range a.Content {
 				switch b.Type {
 				case "text":
@@ -125,17 +126,27 @@ func ConvertOpenAICompletionMessages(model *Model, context *Context, compat Open
 						texts = append(texts, SanitizeSurrogates(b.Text.Text))
 					}
 				case "thinking":
-					if b.Thinking != nil && strings.TrimSpace(b.Thinking.Thinking) != "" {
-						thinking = append(thinking, b.Thinking)
+					if b.Thinking != nil {
+						if details := DecodeOpenAIReasoningDetails(b.Thinking.ThinkingSignature); details != nil {
+							replayDetails = append(replayDetails, details...)
+						} else if strings.TrimSpace(b.Thinking.Thinking) != "" {
+							thinking = append(thinking, b.Thinking)
+						}
 					}
 				case "toolCall":
 					if b.ToolCall != nil {
 						args, _ := b.ToolCall.Arguments.MarshalJSON()
 						calls = append(calls, map[string]any{"id": b.ToolCall.ID, "type": "function", "function": map[string]any{"name": b.ToolCall.Name, "arguments": string(args)}})
+						if d := DecodeOpenAIReasoningDetails(b.ToolCall.ThoughtSignature); d != nil {
+							replayDetails = append(replayDetails, d...)
+						}
 					}
 				}
 			}
 			text := strings.Join(texts, "")
+			if len(replayDetails) > 0 {
+				am["reasoning_details"] = replayDetails
+			}
 			if len(thinking) > 0 {
 				th := []string{}
 				for _, b := range thinking {
@@ -144,8 +155,19 @@ func ConvertOpenAICompletionMessages(model *Model, context *Context, compat Open
 				rt := strings.Join(th, "\n")
 				if compat.RequiresReasoningContentOnAssistantMessages {
 					am["reasoning_content"] = rt
-				} else if texts != nil {
-					am["content"] = text
+				} else if compat.RequiresThinkingAsText {
+					parts := []map[string]any{{"type": "text", "text": rt}}
+					for _, t := range texts {
+						parts = append(parts, map[string]any{"type": "text", "text": t})
+					}
+					am["content"] = parts
+				} else if thinking[0].ThinkingSignature != nil {
+					am[*thinking[0].ThinkingSignature] = rt
+					if text != "" {
+						am["content"] = text
+					}
+				} else if text != "" {
+					am["content"] = rt + "\n\n" + text
 				} else {
 					am["content"] = rt
 				}
@@ -155,7 +177,15 @@ func ConvertOpenAICompletionMessages(model *Model, context *Context, compat Open
 			if len(calls) > 0 {
 				am["tool_calls"] = calls
 			}
-			if am["content"] != nil || len(calls) > 0 || len(thinking) > 0 {
+			if compat.RequiresReasoningContentOnAssistantMessages && model.Reasoning {
+				if _, ok := am["reasoning_content"]; !ok {
+					am["reasoning_content"] = ""
+				}
+			}
+			if replayDetails != nil && am["content"] == nil && len(calls) == 0 {
+				am["content"] = ""
+			}
+			if am["content"] != nil || len(calls) > 0 || len(thinking) > 0 || len(replayDetails) > 0 {
 				out = append(out, am)
 			}
 			lastRole = "assistant"
@@ -193,9 +223,14 @@ func ConvertOpenAICompletionMessages(model *Model, context *Context, compat Open
 					tm["name"] = tr.ToolName
 				}
 				out = append(out, tm)
+				hasVideo := len(videos) > 0
 				images = append(images, videos...)
 				if len(images) > 0 {
-					parts := []map[string]any{{"type": "text", "text": "Attached image(s) from tool result:"}}
+					caption := "Attached image(s) from tool result:"
+					if hasVideo {
+						caption = "Attached media from tool result:"
+					}
+					parts := []map[string]any{{"type": "text", "text": caption}}
 					parts = append(parts, images...)
 					out = append(out, map[string]any{"role": "user", "content": parts})
 				}
