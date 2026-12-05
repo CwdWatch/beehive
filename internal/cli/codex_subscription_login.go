@@ -58,8 +58,6 @@ type CodexOAuth interface {
 type CodexCredentialStore interface {
 	SetOAuth(provider string, credentials CodexCredentials) error
 }
-type ProviderAuthResult struct{ Kind, Message string }
-
 type FileCodexCredentialStore struct{ storage *core.AuthStorage }
 
 func NewFileCodexCredentialStore(agentDir string) *FileCodexCredentialStore {

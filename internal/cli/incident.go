@@ -198,9 +198,6 @@ func parseIncidentDaemonLine(line string) (IncidentLogEntry, bool) {
 func incidentLogEntryFromTypes(entry *types.IncidentLogEntry) IncidentLogEntry {
 	return IncidentLogEntry{TimeMS: entry.TimeMs, Severity: entry.Level, Category: entry.Component, Subject: entry.Component, Summary: entry.Msg, Raw: entry}
 }
-func IncidentReportText(options IncidentCommandOptions, window IncidentWindow, entries []IncidentLogEntry) string {
-	return BuildIncidentReport(entries, IncidentReportOptions{SinceMS: window.SinceMS, UntilMS: window.UntilMS, Session: options.Session})
-}
 func timeNowMS() int64 { return time.Now().UnixMilli() }
 func RunIncident(args []string) int {
 	o, e := ParseIncidentOptions(args)
