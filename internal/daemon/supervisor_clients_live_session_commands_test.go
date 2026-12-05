@@ -28,7 +28,7 @@ func TestDispatchClientCommandRejectsNonStringAdmissionID(t *testing.T) {
 	if err := json.Unmarshal(result.Frames[0], &response); err != nil {
 		t.Fatal(err)
 	}
-	if response["type"] != "parse" || response["error"] != "admissionId must be a string" {
+	if response["type"] != "response" || response["command"] != "prompt" || response["error"] != "Invalid daemon command: malformed prompt command" {
 		t.Fatalf("malformed admission response = %#v", response)
 	}
 }

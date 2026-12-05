@@ -245,7 +245,7 @@ func TestTombstoneRLMChildWritesLedgerBeforeDisplayTombstone(t *testing.T) {
 	if _, err := WriteRLMSubagentDisplay(display); err != nil {
 		t.Fatal(err)
 	}
-	ops := &childTombstoneOpsFake{sessionFile: sessionFile, sessionDir: dir}
+	ops := &childTombstoneOpsFake{sessionFile: sessionFile, sessionDir: dir, descriptorID: "child"}
 	if err := TombstoneRLMChild(context.Background(), ops, &ResidentWorker{}, "", "deleted"); err != nil {
 		t.Fatal(err)
 	}

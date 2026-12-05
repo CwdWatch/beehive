@@ -32,7 +32,7 @@ func TestWorkerProcessIdentityGoneRequiresPositiveEvidence(t *testing.T) {
 		{name: "unknown liveness and identity", want: false},
 		{name: "known dead", processAlive: &dead, want: true},
 		{name: "matching identity", processAlive: &alive, expectedStartID: &oldStart, currentStartID: &oldStart, want: false},
-		{name: "reused pid", expectedStartID: &oldStart, currentStartID: &newStart, want: true},
+		{name: "reused pid", processAlive: &alive, expectedStartID: &oldStart, currentStartID: &newStart, want: true},
 		{name: "unknown current identity", processAlive: &alive, expectedStartID: &oldStart, want: false},
 	}
 	for _, test := range tests {

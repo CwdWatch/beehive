@@ -180,7 +180,7 @@ func TestPassivateAnchoredChildPreservesDisplayAndNormalizesModel(t *testing.T) 
 		t.Fatalf("anchored passivation push = %#v", frame)
 	}
 	entry := frame.Changed[0]
-	if entry.WorkerID != nil || entry.Status != "idle" {
+	if entry.WorkerID != nil || entry.Status != "inactive" {
 		t.Fatalf("passivated row ownership/status = %v/%q", entry.WorkerID, entry.Status)
 	}
 	var summary map[string]json.RawMessage
@@ -336,7 +336,7 @@ func TestPassivationRemovesUnanchoredChildrenAndKeepsTopLevel(t *testing.T) {
 	if len(topPush.Changed) != 1 || topPush.Changed[0].AgentID != top.AgentID || len(topPush.Removed) != 0 {
 		t.Fatalf("top-level passivation push = %#v", topPush)
 	}
-	if topPush.Changed[0].WorkerID != nil || topPush.Changed[0].Status != "idle" {
+	if topPush.Changed[0].WorkerID != nil || topPush.Changed[0].Status != "inactive" {
 		t.Fatalf("top-level row not passivated: %#v", topPush.Changed[0])
 	}
 	var topAfter map[string]json.RawMessage

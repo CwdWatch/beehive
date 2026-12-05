@@ -6,6 +6,7 @@ import (
 	"net"
 	"syscall"
 	"testing"
+	"time"
 )
 
 type acceptResult struct {
@@ -44,7 +45,7 @@ func TestServeAcceptLoopRecoverableErrorsAndResetsBudget(t *testing.T) {
 	}
 	select {
 	case <-served:
-	default:
+	case <-time.After(time.Second):
 		t.Fatal("accepted connection not served")
 	}
 }

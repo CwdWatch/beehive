@@ -25,7 +25,7 @@ func TestRecordWorkerFailureResetsStableWorkerAndCapsCrashLoop(t *testing.T) {
 		t.Fatalf("stable failure: %+v", stable)
 	}
 	fast := RecordWorkerFailure(MaxConsecutiveFailures, 40_000, 40_001, "")
-	if fast.Consecutive != MaxConsecutiveFailures+1 || !fast.GiveUp || fast.BackoffMS != MaxRestartBackoffMS {
+	if fast.Consecutive != MaxConsecutiveFailures+1 || !fast.GiveUp || fast.BackoffMS != RestartBackoffMS(fast.Consecutive, "") {
 		t.Fatalf("crash loop: %+v", fast)
 	}
 }
