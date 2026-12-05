@@ -1,7 +1,11 @@
 package cli
 
-import "path/filepath"
-import "strings"
+import (
+	"path/filepath"
+	"strings"
+
+	"github.com/csmoke66/beehive/internal/core"
+)
 
 type AppMode string
 
@@ -108,17 +112,25 @@ func SessionDirectory(path *string) string {
 	return filepath.Clean(*path)
 }
 
+func clonePtr[T any](value *T) *T {
+	if value == nil {
+		return nil
+	}
+	cloned := *value
+	return &cloned
+}
+
 func AutonomousConfigFromArgs(a Args) *AutonomousConfig {
 	if !a.Autonomous && a.AutonomousGates == nil && a.AutonomousGateRetries == nil && a.AutonomousGateTimeoutMs == nil && a.AutonomousMaxContinuations == nil && a.AutonomousMaxTurns == nil && a.AutonomousMaxTokens == nil && a.AutonomousTimeoutMs == nil {
 		return nil
 	}
-	out := &AutonomousConfig{MaxContinuations: a.AutonomousMaxContinuations, MaxTurns: a.AutonomousMaxTurns, MaxTokens: a.AutonomousMaxTokens, TimeoutMs: a.AutonomousTimeoutMs}
+	out := &AutonomousConfig{MaxContinuations: clonePtr(a.AutonomousMaxContinuations), MaxTurns: clonePtr(a.AutonomousMaxTurns), MaxTokens: clonePtr(a.AutonomousMaxTokens), TimeoutMs: clonePtr(a.AutonomousTimeoutMs)}
 	if a.AutonomousGates != nil || a.AutonomousGateRetries != nil || a.AutonomousGateTimeoutMs != nil {
 		var cmds []string
 		if a.AutonomousGates != nil {
-			cmds = *a.AutonomousGates
+			cmds = append([]string(nil), (*a.AutonomousGates)...)
 		}
-		out.Gates = &AutonomousGates{Commands: cmds, MaxRetries: a.AutonomousGateRetries, TimeoutMs: a.AutonomousGateTimeoutMs}
+		out.Gates = &AutonomousGates{Commands: cmds, MaxRetries: clonePtr(a.AutonomousGateRetries), TimeoutMs: clonePtr(a.AutonomousGateTimeoutMs)}
 	}
 	return out
 }
@@ -148,7 +160,28 @@ func RuntimeConfigFromArgs(a Args, cwd, agentDir string, sessionDir *string, mod
 	serialized := mode != AppModeInteractive && mode != AppModeDaemon
 	var initial *InitialGoal
 	if a.Goal != nil {
-		initial = &InitialGoal{Objective: *a.Goal, TokenBudget: a.GoalTokenBudget}
+		initial = &InitialGoal{Objective: *a.Goal, TokenBudget: clonePtr(a.GoalTokenBudget)}
 	}
-	return RuntimeConfig{Cwd: cwd, AgentDir: agentDir, SessionDir: sessionDir, Provider: a.Provider, Model: a.Model, ApiKey: a.ApiKey, SystemPrompt: a.SystemPrompt, AppendSystemPrompt: append([]string(nil), a.AppendSystemPrompt...), Thinking: a.Thinking, Models: a.Models, Skills: resolve(a.Skills), NoSkills: a.NoSkills, PromptTemplates: resolve(a.PromptTemplates), NoPromptTemplates: a.NoPromptTemplates, NoContextFiles: a.NoContextFiles, Autonomous: AutonomousConfigFromArgs(a), ExecutionMode: execution, TelemetryDisabled: telemetryDisabled, SerializedRefine: serialized, InitialGoal: initial}
+	var models *[]string
+	if a.Models != nil {
+		values := append([]string(nil), (*a.Models)...)
+		models = &values
+	}
+	return RuntimeConfig{Cwd: cwd, AgentDir: agentDir, SessionDir: clonePtr(sessionDir), Provider: clonePtr(a.Provider), Model: clonePtr(a.Model), ApiKey: clonePtr(a.ApiKey), SystemPrompt: clonePtr(a.SystemPrompt), AppendSystemPrompt: append([]string(nil), a.AppendSystemPrompt...), Thinking: clonePtr(a.Thinking), Models: models, Skills: resolve(a.Skills), NoSkills: a.NoSkills, PromptTemplates: resolve(a.PromptTemplates), NoPromptTemplates: a.NoPromptTemplates, NoContextFiles: a.NoContextFiles, Autonomous: AutonomousConfigFromArgs(a), ExecutionMode: execution, TelemetryDisabled: telemetryDisabled, SerializedRefine: serialized, InitialGoal: initial}
+}
+
+// TelemetryDisabled resolves environment overrides before persisted settings.
+func TelemetryDisabled(settings *core.SettingsManager) bool {
+	return !core.ResolveTelemetrySwitch(settings.TelemetryEnabledSetting()).Enabled()
+}
+
+// CreateTelemetryDisabled reports only an environment opt-out to the daemon wire.
+func CreateTelemetryDisabled(config RuntimeConfig) *bool {
+	settings := core.NewSettingsManager(core.NewFileSettingsStorage(config.Cwd, config.AgentDir))
+	switchValue := core.ResolveTelemetrySwitch(settings.TelemetryEnabledSetting())
+	if switchValue.Kind == "env" && !switchValue.EnabledValue {
+		disabled := true
+		return &disabled
+	}
+	return nil
 }
