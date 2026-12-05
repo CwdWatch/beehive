@@ -99,14 +99,9 @@ func StopAfterTurnHook(steering func() bool, boundary ShouldStopAfterTurnFunc) S
 	}
 }
 
-type ModelInfo struct {
-	ID, Provider string
-	Input        []string
-}
-
 func ResolveModelInfo(full *types.Model, model *Model) ModelInfo {
 	if full != nil {
 		return ModelInfo{ID: full.ID, Provider: full.Provider, Input: full.Input}
 	}
-	return ModelInfo{ID: model.ID, Provider: model.Provider, Input: []string{}}
+	return ModelInfo{ID: model.ID, Provider: model.Provider, Input: []types.ModelInput{}}
 }

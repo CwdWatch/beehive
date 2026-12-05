@@ -80,7 +80,6 @@ func FullInboxMessageText(messages []InboxMessage) string {
 	return b.String()
 }
 
-const DefaultAgentMessageMaxPendingPerSession = 20
 
 // DeliverFullMailbox transfers the complete waiting batch only after acceptance.
 func (s *SessionInbox) DeliverFullMailbox(accept func(string) bool) bool {

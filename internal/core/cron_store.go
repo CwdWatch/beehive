@@ -37,7 +37,6 @@ type AgentCronJobStore struct {
 func NewAgentCronJobStore(path string) *AgentCronJobStore {
 	return &AgentCronJobStore{FilePath: path, artifactFiles: map[string]string{}}
 }
-func NowMillis() uint64 { return uint64(time.Now().UnixMilli()) }
 func (s *AgentCronJobStore) load() error {
 	b, e := os.ReadFile(s.FilePath)
 	if os.IsNotExist(e) {

@@ -7,8 +7,8 @@ import (
 
 const PythonSkillsUnavailableCustomType = "python_skills_unavailable"
 
-// NoticeContent formats the pre-turn warning for Python skills that failed to import.
-func NoticeContent(errors [][2]string) string {
+// SkillsUnavailableNoticeContent formats the pre-turn warning for Python skills that failed to import.
+func SkillsUnavailableNoticeContent(errors [][2]string) string {
 	lines := []string{"[python-skills-unavailable]", "", "These installed Python skill modules failed to import into the Python kernel, so calling them raises an error:"}
 	for _, item := range errors {
 		lines = append(lines, fmt.Sprintf("- %s: %s", item[0], item[1]))

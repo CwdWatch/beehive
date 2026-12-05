@@ -39,7 +39,6 @@ type ProviderParkDecision struct {
 	ResumeAfterMS uint64
 	Reason        NoParkReason
 }
-type ProviderParkOutcome struct{ StatusMessage string }
 type PersistedQuotaPark struct {
 	ResumeAtMS uint64
 	ParkCount  uint32

@@ -6,7 +6,6 @@ import (
 	"strings"
 )
 
-const ConfigDirName = ".beehive"
 
 type LoadSkillsOptions struct {
 	Cwd             string

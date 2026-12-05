@@ -62,4 +62,3 @@ func PluginNotesOnRequest(stream agent.StreamFn, plugins *SessionPlugins, toolOu
 		return stream(ctx, model, request, options)
 	}
 }
-func ptrString(value string) *string { return &value }
