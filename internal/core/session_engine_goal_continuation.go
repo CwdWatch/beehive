@@ -1,5 +1,12 @@
 package core
 
+import (
+	"log"
+
+	"github.com/csmoke66/beehive/internal/agent"
+	"github.com/csmoke66/beehive/internal/types"
+)
+
 // ContinuationTrigger distinguishes a natural turn-end consult from a retry of owed work.
 type ContinuationTrigger uint8
 
@@ -11,7 +18,7 @@ const (
 // GoalContinuationDecision is the result of consulting an active goal at a turn boundary.
 type GoalContinuationDecision struct {
 	Kind           string
-	Message        any
+	Message        *types.CustomMessage
 	DropFailedPair bool
 }
 
@@ -23,6 +30,46 @@ func GoalOwed() GoalContinuationDecision { return GoalContinuationDecision{Kind:
 func GoalNotMinted(drop bool) GoalContinuationDecision {
 	return GoalContinuationDecision{Kind: "not_minted", DropFailedPair: drop}
 }
-func GoalMinted(message any, drop bool) GoalContinuationDecision {
+func GoalMinted(message *types.CustomMessage, drop bool) GoalContinuationDecision {
 	return GoalContinuationDecision{Kind: "minted", Message: message, DropFailedPair: drop}
+}
+
+// ConsultGoalContinuation applies goal ownership, unsettled-work, and mint gates in order.
+func ConsultGoalContinuation(runtime *SessionRuntime, session *SessionManager, lastTurn *agent.AssistantMessage, trigger ContinuationTrigger, workUnsettled bool) GoalContinuationDecision {
+	runtime.mu.Lock()
+	defer runtime.mu.Unlock()
+	driver := runtime.GoalDriver
+	if !driver.OwnsContinuationWakeup() {
+		if driver.OwesContinuation() {
+			_, _ = driver.TakeOwedContinuation(session, nil)
+		}
+		return GoalNotOwned()
+	}
+	if trigger == ContinuationTriggerOwedRetry && !driver.OwesContinuation() {
+		return GoalNothingOwed()
+	}
+	if workUnsettled {
+		driver.MarkContinuationOwed()
+		return GoalOwed()
+	}
+	dropFailedPair := lastTurn != nil && (lastTurn.StopReason == agent.StopReasonError || TurnProducedNoOutput(lastTurn))
+	var message *types.CustomMessage
+	var err error
+	if driver.OwesContinuation() {
+		message, err = driver.TakeOwedContinuation(session, lastTurn)
+	} else {
+		message, err = driver.NextContinuationMessage(session, lastTurn)
+	}
+	if err == nil {
+		if message == nil {
+			return GoalNotMinted(dropFailedPair)
+		}
+		return GoalMinted(message, dropFailedPair)
+	}
+	failure := err.Error()
+	log.Printf("beehive: goal continuation mint failed the persist: %s", failure)
+	if finishErr := driver.FinishForTerminalMessage(session, agent.StopReasonError, &failure); finishErr != nil {
+		log.Printf("beehive: goal error finish also failed: %v", finishErr)
+	}
+	return GoalNotMinted(dropFailedPair)
 }
