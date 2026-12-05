@@ -1,15 +1,18 @@
 package core
 
 import (
-	"bufio"
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
-	"time"
+
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 const (
@@ -48,26 +51,28 @@ const (
 	InboxPriorityHigh
 )
 
-func InboxClassForCustomType(customType string) string {
+func InboxClassForCustomType(customType string) (string, bool) {
 	switch customType {
 	case ASYNC_BASH_COMPLETION_CUSTOM_TYPE:
-		return InboxClassBashDone
+		return InboxClassBashDone, true
 	case FACTORY_PROGRESS_NOTICE_CUSTOM_TYPE:
-		return InboxClassFactoryProgress
+		return InboxClassFactoryProgress, true
+	default:
+		return "", false
 	}
-	return ""
 }
-func InboxNoticeFields(customType, text string, details map[string]any) (InboxNotice, bool) {
-	class := InboxClassForCustomType(customType)
-	if class == "" {
+
+func InboxNoticeFields(notice KernelNotice) (InboxNotice, bool) {
+	class, ok := InboxClassForCustomType(notice.Row.CustomType)
+	if !ok || len(notice.Row.Content.Blocks) != 0 {
 		return InboxNotice{}, false
 	}
-	meta := map[string]any{}
-	for k, v := range details {
-		meta[k] = v
+	meta := map[string]any(nil)
+	if len(notice.Row.Details) != 0 {
+		_ = json.Unmarshal(notice.Row.Details, &meta)
 	}
-	if class == InboxClassBashDone {
-		if code, ok := meta["exitCode"].(float64); ok {
+	if class == InboxClassBashDone && meta != nil {
+		if code, ok := meta["exitCode"].(float64); ok && math.Trunc(code) == code {
 			if code == 0 {
 				meta["exitClass"] = "success"
 			} else {
@@ -80,29 +85,53 @@ func InboxNoticeFields(customType, text string, details map[string]any) (InboxNo
 		senderKey = "runId"
 	}
 	var sender *string
-	if v, ok := meta[senderKey].(string); ok {
-		sender = &v
+	if value, ok := meta[senderKey].(string); ok {
+		sender = &value
 	}
-	return InboxNotice{Class: class, Sender: sender, Text: text, Meta: meta}, true
+	return InboxNotice{Class: class, Sender: sender, Text: notice.Row.Content.Text, Meta: meta}, true
 }
-func ChildStatusNoticeFields(customType, text string, details map[string]any) (InboxNotice, bool) {
+
+func ChildStatusNoticeFields(custom any) (InboxNotice, bool) {
+	var row struct {
+		CustomType string `json:"customType"`
+		Content    any    `json:"content"`
+		Details    any    `json:"details"`
+	}
+	encoded, err := json.Marshal(custom)
+	if err != nil || json.Unmarshal(encoded, &row) != nil {
+		return InboxNotice{}, false
+	}
 	class := ""
-	switch customType {
-	case "rlm_child_terminal_notice":
+	switch row.CustomType {
+	case RlmChildTerminalNoticeCustomType:
 		class = InboxClassChildExited
-	case "rlm_child_failure":
+	case RlmChildFailureCustomType:
 		class = InboxClassChildFailed
 	default:
 		return InboxNotice{}, false
 	}
-	var sender *string
-	if v, ok := details["sessionName"].(string); ok {
-		sender = &v
+	text, ok := row.Content.(string)
+	if !ok {
+		return InboxNotice{}, false
 	}
-	return InboxNotice{Class: class, Sender: sender, Text: text, Meta: details}, true
+	var sender *string
+	if details, ok := row.Details.(map[string]any); ok {
+		if name, ok := details["sessionName"].(string); ok {
+			sender = &name
+		}
+	}
+	return InboxNotice{Class: class, Sender: sender, Text: text, Meta: row.Details}, true
 }
-func HeartbeatNoticeFields(jobID, text string, details any) InboxNotice {
-	return InboxNotice{Class: InboxClassHeartbeat, Sender: &jobID, Text: text, Meta: details}
+
+func HeartbeatNoticeFields(jobID string, row CustomMessage) (InboxNotice, bool) {
+	if len(row.Content.Blocks) != 0 {
+		return InboxNotice{}, false
+	}
+	var meta any
+	if len(row.Details) != 0 {
+		_ = json.Unmarshal(row.Details, &meta)
+	}
+	return InboxNotice{Class: InboxClassHeartbeat, Sender: &jobID, Text: row.Content.Text, Meta: meta}, true
 }
 func ParseInboxPriority(s string) (InboxPriority, bool) {
 	switch s {
@@ -139,6 +168,18 @@ type InboxReadFilter struct {
 	BeforeMS *uint64 `json:"beforeMs,omitempty"`
 }
 
+func (f *InboxReadFilter) UnmarshalJSON(data []byte) error {
+	type wire InboxReadFilter
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	var decoded wire
+	if err := decoder.Decode(&decoded); err != nil {
+		return err
+	}
+	*f = InboxReadFilter(decoded)
+	return nil
+}
+
 func (f InboxReadFilter) IsEmpty() bool {
 	return f.Sender == nil && f.Class == nil && f.SinceMS == nil && f.BeforeMS == nil
 }
@@ -161,19 +202,33 @@ type SessionInbox struct {
 
 func OpenSessionInbox(dir string) *SessionInbox {
 	x := &SessionInbox{}
-	if dir != "" {
-		_ = os.MkdirAll(dir, 0700)
-		x.journal = filepath.Join(dir, InboxJournalFile)
-		x.readable = true
-		x.replay()
-		if x.readable {
-			x.compact()
-		} else {
-			x.journal = ""
-		}
+	if dir == "" {
+		return x
+	}
+	_ = os.MkdirAll(dir, 0700)
+	x.journal = filepath.Join(dir, InboxJournalFile)
+	x.readable = true
+	x.replay()
+	if x.readable {
+		x.compact()
+	} else {
+		x.journal = ""
+		x.persistErr = filepath.Join(dir, InboxJournalFile) + ": unreadable"
 	}
 	return x
 }
+
+func OpenOrReuseSessionInbox(existing *SessionInbox, dir string) *SessionInbox {
+	wanted := ""
+	if dir != "" {
+		wanted = filepath.Join(dir, InboxJournalFile)
+	}
+	if existing != nil && wanted != "" && existing.JournalPath() == wanted {
+		return existing
+	}
+	return OpenSessionInbox(dir)
+}
+
 func NewMemorySessionInbox() *SessionInbox  { return &SessionInbox{} }
 func (s *SessionInbox) JournalPath() string { return s.journal }
 func (s *SessionInbox) SetReadHook(hook func(*SessionInbox)) {
@@ -215,9 +270,21 @@ func (s *SessionInbox) WithdrawBashCompletion(pid uint32, command string) *Inbox
 	defer s.mu.Unlock()
 	for i, m := range s.state.Messages {
 		meta, _ := m.Meta.(map[string]any)
-		p, _ := meta["pid"].(float64)
+		var metaPID uint64
+		switch value := meta["pid"].(type) {
+		case float64:
+			if value >= 0 && value <= math.MaxUint32 && math.Trunc(value) == value {
+				metaPID = uint64(value)
+			}
+		case json.Number:
+			metaPID, _ = strconv.ParseUint(string(value), 10, 32)
+		case uint32:
+			metaPID = uint64(value)
+		case uint64:
+			metaPID = value
+		}
 		c, _ := meta["command"].(string)
-		if m.Class == InboxClassBashDone && uint32(p) == pid && c == command {
+		if m.Class == InboxClassBashDone && metaPID == uint64(pid) && c == command {
 			s.append(map[string]any{"kind": "withdrawn", "id": m.ID})
 			s.state.Messages = append(s.state.Messages[:i], s.state.Messages[i+1:]...)
 			return &m
@@ -231,9 +298,6 @@ func (s *SessionInbox) Drain() []InboxMessage {
 	s.append(map[string]any{"kind": "drained"})
 	s.state.Messages = nil
 	s.mu.Unlock()
-	if hook := s.ReadHook(); hook != nil {
-		hook(s)
-	}
 	return out
 }
 func (s *SessionInbox) DrainMatching(f InboxReadFilter) []InboxMessage {
@@ -258,9 +322,6 @@ func (s *SessionInbox) DrainMatching(f InboxReadFilter) []InboxMessage {
 	}
 	s.state.Messages = keep
 	s.mu.Unlock()
-	if hook := s.ReadHook(); hook != nil {
-		hook(s)
-	}
 	return out
 }
 func (s *SessionInbox) WithdrawClass(class string) []InboxMessage {
@@ -317,12 +378,14 @@ func (s *SessionInbox) Count() (int, *uint64, map[string]uint64) {
 	}
 	return len(s.state.Messages), oldest, classes
 }
-func inboxMessageRecord(m InboxMessage) map[string]any {
-	b, _ := json.Marshal(m)
-	var fields map[string]any
-	_ = json.Unmarshal(b, &fields)
-	fields["kind"] = "message"
-	return fields
+
+type inboxMessageJournalRecord struct {
+	Kind string `json:"kind"`
+	InboxMessage
+}
+
+func inboxMessageRecord(m InboxMessage) inboxMessageJournalRecord {
+	return inboxMessageJournalRecord{Kind: "message", InboxMessage: m}
 }
 
 func (s *SessionInbox) append(v any) {
@@ -355,51 +418,56 @@ func (s *SessionInbox) append(v any) {
 		e = er
 	}
 	if e != nil {
-		s.persistErr = e.Error()
+		s.persistErr = s.journal + ": " + e.Error()
 	}
 }
 func (s *SessionInbox) replay() {
-	b, e := os.ReadFile(s.journal)
-	if e != nil {
-		if !os.IsNotExist(e) {
-			s.persistErr = e.Error()
+	b, err := os.ReadFile(s.journal)
+	if err != nil {
+		if !os.IsNotExist(err) {
+			s.persistErr = s.journal + ": " + err.Error()
 			s.readable = false
 		}
 		return
 	}
-	sc := bufio.NewScanner(strings.NewReader(string(b)))
-	for sc.Scan() {
-		var v struct {
-			Kind string `json:"kind"`
-			InboxMessage
-			ID   string   `json:"id"`
-			IDs  []string `json:"ids"`
-			Next uint64   `json:"nextId"`
+	for _, line := range bytes.Split(b, []byte{'\n'}) {
+		var record struct {
+			Kind   string   `json:"kind"`
+			ID     string   `json:"id"`
+			IDs    []string `json:"ids"`
+			NextID uint64   `json:"nextId"`
 		}
-		if json.Unmarshal(sc.Bytes(), &v) != nil {
+		if json.Unmarshal(line, &record) != nil {
 			continue
 		}
-		switch v.Kind {
+		switch record.Kind {
 		case "message":
-			s.state.Messages = append(s.state.Messages, v.InboxMessage)
-			fmt.Sscanf(v.InboxMessage.ID, "inbox-%d", &s.state.NextID)
+			var message InboxMessage
+			if json.Unmarshal(line, &message) != nil {
+				continue
+			}
+			s.state.Messages = append(s.state.Messages, message)
+			if n, err := strconv.ParseUint(strings.TrimPrefix(message.ID, "inbox-"), 10, 64); err == nil && n > s.state.NextID {
+				s.state.NextID = n
+			}
 		case "drained":
 			s.state.Messages = nil
 		case "withdrawn":
-			s.removeIDs(map[string]bool{v.ID: true})
+			s.removeIDs(map[string]bool{record.ID: true})
 		case "read":
-			m := map[string]bool{}
-			for _, id := range v.IDs {
-				m[id] = true
+			ids := make(map[string]bool, len(record.IDs))
+			for _, id := range record.IDs {
+				ids[id] = true
 			}
-			s.removeIDs(m)
+			s.removeIDs(ids)
 		case "counter":
-			if v.Next > s.state.NextID {
-				s.state.NextID = v.Next
+			if record.NextID > s.state.NextID {
+				s.state.NextID = record.NextID
 			}
 		}
 	}
 }
+
 func (s *SessionInbox) removeIDs(ids map[string]bool) {
 	keep := s.state.Messages[:0]
 	for _, m := range s.state.Messages {
@@ -415,30 +483,50 @@ func (s *SessionInbox) compact() {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	f, e := os.CreateTemp(filepath.Dir(s.journal), "inbox-*.tmp")
-	if e != nil {
-		s.persistErr = e.Error()
+	tmp, err := os.CreateTemp(filepath.Dir(s.journal), "inbox-*.tmp")
+	if err != nil {
+		s.persistErr = s.journal + ": " + err.Error()
 		return
 	}
-	enc := json.NewEncoder(f)
-	_ = enc.Encode(map[string]any{"kind": "counter", "nextId": s.state.NextID})
-	for _, m := range s.state.Messages {
-		_ = enc.Encode(inboxMessageRecord(m))
+	encoder := json.NewEncoder(tmp)
+	err = encoder.Encode(map[string]any{"kind": "counter", "nextId": s.state.NextID})
+	for _, message := range s.state.Messages {
+		if err == nil {
+			err = encoder.Encode(inboxMessageRecord(message))
+		}
 	}
-	e = f.Sync()
-	f.Close()
-	if e == nil {
-		e = os.Rename(f.Name(), s.journal)
-	} else {
-		_ = os.Remove(f.Name())
+	if err == nil {
+		err = tmp.Sync()
 	}
-	if e != nil {
-		s.persistErr = e.Error()
-	} else {
-		s.persistErr = ""
+	closeErr := tmp.Close()
+	if err == nil {
+		err = closeErr
 	}
+	if err == nil {
+		err = os.Rename(tmp.Name(), s.journal)
+	}
+	if err == nil {
+		var dir *os.File
+		dir, err = os.Open(filepath.Dir(s.journal))
+		if err == nil {
+			err = dir.Sync()
+			if closeErr := dir.Close(); err == nil {
+				err = closeErr
+			}
+		}
+	}
+	if err != nil {
+		_ = os.Remove(tmp.Name())
+		s.persistErr = s.journal + ": " + err.Error()
+		return
+	}
+	s.persistErr = ""
 }
-func UtcHHMM(ms uint64) string { return time.UnixMilli(int64(ms)).UTC().Format("15:04") }
+
+func UtcHHMM(ms uint64) string {
+	seconds := (ms / 1000) % 86400
+	return fmt.Sprintf("%02d:%02d", seconds/3600, (seconds%3600)/60)
+}
 func ReminderNotice(count int) string {
 	noun := "messages"
 	if count == 1 {
@@ -476,4 +564,57 @@ func ArrivalNotice(batch []InboxMessage, total int) (string, string) {
 		window = UtcHHMM(batch[0].ArrivedAtMS) + "-" + window
 	}
 	return "Inbox: " + summary, fmt.Sprintf("[inbox %s UTC] %s; %d unread. rlm.inbox.read()", window, summary, total)
+}
+
+// CreateInboxNoticeRow builds the custom row delivered for an inbox notice.
+func CreateInboxNoticeRow(text, class string, timestamp uint64) map[string]any {
+	return map[string]any{
+		"role":       "custom",
+		"customType": types.InboxNoticeCustomType,
+		"content":    text,
+		"display":    true,
+		"details":    map[string]any{"sender": types.InboxNoticeSender, "class": class},
+		"timestamp":  timestamp,
+	}
+}
+
+func RegisterInboxHostHandlers(inbox *SessionInbox, handlers *HostRequestHandlers) {
+	if inbox == nil || handlers == nil {
+		return
+	}
+	handlers.Register(InboxReadRequestType, func(payload HostRequestPayload) (json.RawMessage, error) {
+		filter, err := inboxReadFilterFromPayload(payload.Data)
+		if err != nil {
+			return nil, err
+		}
+		messages := inbox.DrainMatching(filter)
+		if hook := inbox.ReadHook(); hook != nil {
+			hook(inbox)
+		}
+		return json.Marshal(map[string]any{"messages": messages, "drainedCount": len(messages)})
+	})
+	handlers.Register(InboxCountRequestType, func(HostRequestPayload) (json.RawMessage, error) {
+		count, oldest, classes := inbox.Count()
+		return json.Marshal(map[string]any{"count": count, "oldestArrivedAtMs": oldest, "classes": classes})
+	})
+}
+
+func inboxReadFilterFromPayload(data json.RawMessage) (InboxReadFilter, error) {
+	if len(data) == 0 || string(data) == "null" {
+		return InboxReadFilter{}, nil
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return InboxReadFilter{}, err
+	}
+	delete(fields, "type")
+	cleaned, err := json.Marshal(fields)
+	if err != nil {
+		return InboxReadFilter{}, err
+	}
+	var filter InboxReadFilter
+	if err := json.Unmarshal(cleaned, &filter); err != nil {
+		return InboxReadFilter{}, err
+	}
+	return filter, nil
 }
