@@ -1,6 +1,12 @@
 package core
 
-import "encoding/json"
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+
+	"github.com/csmoke66/beehive/internal/types"
+)
 
 type MermaidRenderingMode string
 
@@ -29,18 +35,6 @@ const (
 	QueueModeOneAtATime QueueModeSetting = "one-at-a-time"
 )
 
-func (q *QueueModeSetting) UnmarshalJSON(data []byte) error {
-	var s string
-	if err := json.Unmarshal(data, &s); err != nil {
-		return err
-	}
-	if s == "oneAtATime" {
-		s = "one-at-a-time"
-	}
-	*q = QueueModeSetting(s)
-	return nil
-}
-
 type TransportSetting string
 
 const (
@@ -55,7 +49,45 @@ const (
 	DefaultAgentInboxReminderIntervalMS uint64 = 600_000
 )
 
-type AutonomousLimitSetting json.RawMessage
+type AutonomousLimitSetting struct {
+	Number    *float64
+	Unlimited *string
+}
+
+func (limit *AutonomousLimitSetting) UnmarshalJSON(data []byte) error {
+	value := bytes.TrimSpace(data)
+	if len(value) == 0 {
+		return fmt.Errorf("autonomous limit must be a number or string")
+	}
+	switch value[0] {
+	case '"':
+		var text string
+		if err := json.Unmarshal(value, &text); err != nil {
+			return err
+		}
+		limit.Number, limit.Unlimited = nil, &text
+	case '-', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9':
+		var number float64
+		if err := json.Unmarshal(value, &number); err != nil {
+			return err
+		}
+		limit.Number, limit.Unlimited = &number, nil
+	default:
+		return fmt.Errorf("autonomous limit must be a number or string")
+	}
+	return nil
+}
+
+func (limit AutonomousLimitSetting) MarshalJSON() ([]byte, error) {
+	if limit.Number != nil && limit.Unlimited == nil {
+		return json.Marshal(*limit.Number)
+	}
+	if limit.Unlimited != nil && limit.Number == nil {
+		return json.Marshal(*limit.Unlimited)
+	}
+	return nil, fmt.Errorf("autonomous limit must contain exactly one value")
+}
+
 type CompactionSettings struct {
 	ReserveTokens    *uint64 `json:"reserveTokens,omitempty"`
 	KeepRecentTokens *uint64 `json:"keepRecentTokens,omitempty"`
@@ -171,4 +203,148 @@ type AgentInboxSettings struct {
 type TelemetrySettings struct {
 	Enabled     *bool `json:"enabled,omitempty"`
 	LocalMirror *bool `json:"localMirror,omitempty"`
+}
+
+func unmarshalSettingEnum(data []byte, values ...string) (string, error) {
+	var value string
+	if err := json.Unmarshal(data, &value); err != nil {
+		return "", err
+	}
+	for _, allowed := range values {
+		if value == allowed {
+			return value, nil
+		}
+	}
+	return "", fmt.Errorf("invalid settings enum value %q", value)
+}
+
+func marshalSettingEnum(value string, values ...string) ([]byte, error) {
+	for _, allowed := range values {
+		if value == allowed {
+			return json.Marshal(value)
+		}
+	}
+	return nil, fmt.Errorf("invalid settings enum value %q", value)
+}
+
+func (mode *MermaidRenderingMode) UnmarshalJSON(data []byte) error {
+	value, err := unmarshalSettingEnum(data, string(MermaidRenderingModeOff), string(MermaidRenderingModeFinal), string(MermaidRenderingModeStreaming))
+	if err == nil {
+		*mode = MermaidRenderingMode(value)
+	}
+	return err
+}
+
+func (mode MermaidRenderingMode) MarshalJSON() ([]byte, error) {
+	return marshalSettingEnum(string(mode), string(MermaidRenderingModeOff), string(MermaidRenderingModeFinal), string(MermaidRenderingModeStreaming))
+}
+
+func (level *ThinkingLevelSetting) UnmarshalJSON(data []byte) error {
+	value, err := unmarshalSettingEnum(data, string(ThinkingLevelOff), string(ThinkingLevelMinimal), string(ThinkingLevelLow), string(ThinkingLevelMedium), string(ThinkingLevelHigh), string(ThinkingLevelXhigh), string(ThinkingLevelMax))
+	if err == nil {
+		*level = ThinkingLevelSetting(value)
+	}
+	return err
+}
+
+func (level ThinkingLevelSetting) MarshalJSON() ([]byte, error) {
+	return marshalSettingEnum(string(level), string(ThinkingLevelOff), string(ThinkingLevelMinimal), string(ThinkingLevelLow), string(ThinkingLevelMedium), string(ThinkingLevelHigh), string(ThinkingLevelXhigh), string(ThinkingLevelMax))
+}
+
+func ThinkingLevelSettingFromModelLevel(level types.ModelThinkingLevel) ThinkingLevelSetting {
+	switch level {
+	case types.ThinkingLevelOff:
+		return ThinkingLevelOff
+	case types.ThinkingLevelMinimal:
+		return ThinkingLevelMinimal
+	case types.ThinkingLevelLow:
+		return ThinkingLevelLow
+	case types.ThinkingLevelMedium:
+		return ThinkingLevelMedium
+	case types.ThinkingLevelHigh:
+		return ThinkingLevelHigh
+	case types.ThinkingLevelXhigh:
+		return ThinkingLevelXhigh
+	case types.ThinkingLevelMax:
+		return ThinkingLevelMax
+	default:
+		return ""
+	}
+}
+
+func (level ThinkingLevelSetting) ModelLevel() types.ModelThinkingLevel {
+	switch level {
+	case ThinkingLevelOff:
+		return types.ThinkingLevelOff
+	case ThinkingLevelMinimal:
+		return types.ThinkingLevelMinimal
+	case ThinkingLevelLow:
+		return types.ThinkingLevelLow
+	case ThinkingLevelMedium:
+		return types.ThinkingLevelMedium
+	case ThinkingLevelHigh:
+		return types.ThinkingLevelHigh
+	case ThinkingLevelXhigh:
+		return types.ThinkingLevelXhigh
+	case ThinkingLevelMax:
+		return types.ThinkingLevelMax
+	default:
+		return ""
+	}
+}
+
+func (mode *QueueModeSetting) UnmarshalJSON(data []byte) error {
+	value, err := unmarshalSettingEnum(data, string(QueueModeAll), string(QueueModeOneAtATime), "oneAtATime")
+	if err == nil {
+		if value == "oneAtATime" {
+			value = string(QueueModeOneAtATime)
+		}
+		*mode = QueueModeSetting(value)
+	}
+	return err
+}
+
+func (mode QueueModeSetting) MarshalJSON() ([]byte, error) {
+	return marshalSettingEnum(string(mode), string(QueueModeAll), string(QueueModeOneAtATime))
+}
+
+func (transport *TransportSetting) UnmarshalJSON(data []byte) error {
+	value, err := unmarshalSettingEnum(data, string(TransportAuto), string(TransportSSE), string(TransportWebSocket), string(TransportWebSocketCached))
+	if err == nil {
+		*transport = TransportSetting(value)
+	}
+	return err
+}
+
+func (transport TransportSetting) MarshalJSON() ([]byte, error) {
+	return marshalSettingEnum(string(transport), string(TransportAuto), string(TransportSSE), string(TransportWebSocket), string(TransportWebSocketCached))
+}
+
+func (provider *WebSearchProvider) UnmarshalJSON(data []byte) error {
+	value, err := unmarshalSettingEnum(data, string(WebSearchProviderSerper), string(WebSearchProviderEco), string(WebSearchProviderChatGPT), string(WebSearchProviderClaude), string(WebSearchProviderDeepSeek))
+	if err == nil {
+		*provider = WebSearchProvider(value)
+	}
+	return err
+}
+
+func (provider WebSearchProvider) MarshalJSON() ([]byte, error) {
+	return marshalSettingEnum(string(provider), string(WebSearchProviderSerper), string(WebSearchProviderEco), string(WebSearchProviderChatGPT), string(WebSearchProviderClaude), string(WebSearchProviderDeepSeek))
+}
+
+func (provider WebSearchProvider) ID() string {
+	switch provider {
+	case WebSearchProviderSerper:
+		return SERPER_CREDENTIAL_ID
+	case WebSearchProviderEco:
+		return ECO_CREDENTIAL_ID
+	case WebSearchProviderChatGPT:
+		return "chatgpt"
+	case WebSearchProviderClaude:
+		return "claude"
+	case WebSearchProviderDeepSeek:
+		return "deepseek"
+	default:
+		return ""
+	}
 }
