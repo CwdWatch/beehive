@@ -3,6 +3,7 @@ package daemon
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"strings"
 )
 
@@ -26,6 +27,9 @@ type ReplayLedgerEdge struct {
 	Name         string
 	Deleted      bool
 	DeleteReason string
+	Usage        *SessionUsageSummary
+	ByModel      []ModelUsageSummary
+	Factory      *RlmFactoryTag
 }
 
 func ledgerRawString(m map[string]json.RawMessage, key string) (string, bool) {
@@ -75,6 +79,26 @@ func ParseLedgerLine(line string, index int) (*LedgerRecord, error) {
 	if op == "delete" && rec.Reason != "user" && rec.Reason != "parent-teardown" && rec.Reason != "revoked" && rec.Reason != "gc" {
 		return nil, fmt.Errorf("malformed RLM ledger line %d: invalid delete record", index+1)
 	}
+	if op == "delete" && len(rec.Usage) > 0 {
+		var snapshot struct {
+			Summary       *SessionUsageSummary `json:"summary"`
+			InputTokens   *uint64              `json:"inputTokens"`
+			OutputTokens  *uint64              `json:"outputTokens"`
+			Cost          *float64             `json:"cost"`
+			CostBreakdown *UsageCost           `json:"costBreakdown"`
+		}
+		if err := json.Unmarshal(rec.Usage, &snapshot); err != nil {
+			return nil, fmt.Errorf("malformed RLM ledger line %d: invalid delete usage", index+1)
+		}
+		if snapshot.Summary != nil {
+			snapshot.InputTokens = &snapshot.Summary.InputTokens
+			snapshot.OutputTokens = &snapshot.Summary.OutputTokens
+			snapshot.Cost = &snapshot.Summary.Cost
+		}
+		if snapshot.InputTokens == nil || snapshot.OutputTokens == nil || snapshot.Cost == nil || math.IsNaN(*snapshot.Cost) || math.Signbit(*snapshot.Cost) {
+			return nil, fmt.Errorf("malformed RLM ledger line %d: invalid delete usage", index+1)
+		}
+	}
 	return rec, nil
 }
 
@@ -97,6 +121,17 @@ func ReplayLedger(data []byte) ([]ReplayLedgerEdge, []error) {
 		}
 		key := rec.ChildID + "\x00" + rec.Child
 		if ix, ok := indices[key]; ok {
+			if rec.Op == "spawn" {
+				var factory *RlmFactoryTag
+				if len(rec.Factory) > 0 {
+					var tag RlmFactoryTag
+					if json.Unmarshal(rec.Factory, &tag) == nil {
+						factory = &tag
+					}
+				}
+				edges[ix] = ReplayLedgerEdge{ChildID: rec.ChildID, Parent: rec.Parent, Child: rec.Child, Depth: rec.Depth, Name: rec.Name, Factory: factory}
+				continue
+			}
 			edge := &edges[ix]
 			switch rec.Op {
 			case "rename":
@@ -104,12 +139,39 @@ func ReplayLedger(data []byte) ([]ReplayLedgerEdge, []error) {
 			case "delete":
 				edge.Deleted = true
 				edge.DeleteReason = rec.Reason
+				if len(rec.Usage) > 0 {
+					var snapshot struct {
+						Summary       *SessionUsageSummary `json:"summary"`
+						InputTokens   *uint64              `json:"inputTokens"`
+						OutputTokens  *uint64              `json:"outputTokens"`
+						Cost          *float64             `json:"cost"`
+						CostBreakdown *UsageCost           `json:"costBreakdown"`
+						ByModel       json.RawMessage      `json:"byModel"`
+					}
+					if json.Unmarshal(rec.Usage, &snapshot) == nil {
+						edge.Usage = snapshot.Summary
+						if edge.Usage == nil && snapshot.InputTokens != nil && snapshot.OutputTokens != nil && snapshot.Cost != nil {
+							edge.Usage = &SessionUsageSummary{InputTokens: *snapshot.InputTokens, OutputTokens: *snapshot.OutputTokens, Cost: *snapshot.Cost, CostBreakdown: snapshot.CostBreakdown}
+						}
+						var models []ModelUsageSummary
+						if len(snapshot.ByModel) > 0 && json.Unmarshal(snapshot.ByModel, &models) == nil {
+							edge.ByModel = models
+						}
+					}
+				}
 			}
 			continue
 		}
 		if rec.Op == "spawn" {
 			indices[key] = len(edges)
-			edges = append(edges, ReplayLedgerEdge{ChildID: rec.ChildID, Parent: rec.Parent, Child: rec.Child, Depth: rec.Depth, Name: rec.Name})
+			var factory *RlmFactoryTag
+			if len(rec.Factory) > 0 {
+				var tag RlmFactoryTag
+				if json.Unmarshal(rec.Factory, &tag) == nil {
+					factory = &tag
+				}
+			}
+			edges = append(edges, ReplayLedgerEdge{ChildID: rec.ChildID, Parent: rec.Parent, Child: rec.Child, Depth: rec.Depth, Name: rec.Name, Factory: factory})
 		}
 	}
 	return edges, errs
