@@ -38,7 +38,7 @@ func GoalMinted(message *types.CustomMessage, drop bool) GoalContinuationDecisio
 func ConsultGoalContinuation(runtime *SessionRuntime, session *SessionManager, lastTurn *agent.AssistantMessage, trigger ContinuationTrigger, workUnsettled bool) GoalContinuationDecision {
 	runtime.mu.Lock()
 	defer runtime.mu.Unlock()
-	driver := runtime.GoalDriver
+	driver := runtime.GoalDriver()
 	if !driver.OwnsContinuationWakeup() {
 		if driver.OwesContinuation() {
 			_, _ = driver.TakeOwedContinuation(session, nil)

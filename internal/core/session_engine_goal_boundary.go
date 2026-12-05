@@ -80,7 +80,7 @@ func (s *SessionEngine) ConsultGoalContinuation(trigger ContinuationTrigger, wor
 		return GoalNotOwned()
 	}
 	lastTurn := s.LatestSettledAssistant()
-	runtime := &SessionRuntime{GoalDriver: s.GoalDriver}
+	runtime := &SessionRuntime{goalDriver: s.GoalDriver}
 	decision := ConsultGoalContinuation(runtime, s.Session.Session, lastTurn, trigger, workUnsettled)
 	if decision.DropFailedPair {
 		s.Session.DropFailedGoalContinuation()

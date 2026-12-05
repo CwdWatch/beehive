@@ -15,23 +15,34 @@ type CronMutationHook func(RlmHeartbeatMutation)
 // SessionRuntime binds goal and scheduler host requests to one persisted session.
 type SessionRuntime struct {
 	mu                sync.Mutex
-	GoalDriver        *GoalDriver
-	CronStore         *AgentCronJobStore
-	ActiveSessionID   string
-	Binding           SessionBinding
-	GoalCompletePurge QueuedGoalContextPurge
-	CronMutationHook  CronMutationHook
+	goalDriver        *GoalDriver
+	cronStore         *AgentCronJobStore
+	activeSessionID   string
+	binding           SessionBinding
+	goalCompletePurge QueuedGoalContextPurge
+	cronMutationHook  CronMutationHook
 }
 
 // NewSessionRuntime rehydrates goal state and binds optional heartbeat scheduling.
 func NewSessionRuntime(session *SessionManager, cronStore *AgentCronJobStore, activeSessionID string, binding SessionBinding) *SessionRuntime {
-	return &SessionRuntime{GoalDriver: LoadPersistedGoalDriver(session), CronStore: cronStore, ActiveSessionID: activeSessionID, Binding: binding}
+	return &SessionRuntime{goalDriver: LoadPersistedGoalDriver(session), cronStore: cronStore, activeSessionID: activeSessionID, binding: binding}
 }
 
 func (r *SessionRuntime) SetGoalCompletePurge(purge QueuedGoalContextPurge) {
-	r.GoalCompletePurge = purge
+	r.mu.Lock()
+	r.goalCompletePurge = purge
+	r.mu.Unlock()
 }
-func (r *SessionRuntime) SetCronMutationHook(hook CronMutationHook) { r.CronMutationHook = hook }
+
+func (r *SessionRuntime) SetCronMutationHook(hook CronMutationHook) {
+	r.mu.Lock()
+	r.cronMutationHook = hook
+	r.mu.Unlock()
+}
+
+func (r *SessionRuntime) GoalDriver() *GoalDriver { return r.goalDriver }
+
+func (r *SessionRuntime) CronStore() *AgentCronJobStore { return r.cronStore }
 
 func decodeRuntimePayload(raw json.RawMessage) (map[string]any, error) {
 	var data map[string]any
@@ -43,6 +54,15 @@ func decodeRuntimePayload(raw json.RawMessage) (map[string]any, error) {
 
 // RegisterHostHandlers installs goal handlers and heartbeat handlers when a scheduler is wired.
 func (r *SessionRuntime) RegisterHostHandlers(session *SessionManager, handlers *HostRequestHandlers) {
+	r.mu.Lock()
+	goalDriver := r.goalDriver
+	goalCompletePurge := r.goalCompletePurge
+	cronStore := r.cronStore
+	activeSessionID := r.activeSessionID
+	binding := r.binding
+	cronMutationHook := r.cronMutationHook
+	r.mu.Unlock()
+
 	for _, requestType := range []string{"goal.get", "goal.create", "goal.complete"} {
 		requestType := requestType
 		handlers.Register(requestType, func(payload HostRequestPayload) (json.RawMessage, error) {
@@ -51,18 +71,18 @@ func (r *SessionRuntime) RegisterHostHandlers(session *SessionManager, handlers 
 				return nil, err
 			}
 			r.mu.Lock()
-			response, err := HandleGoalHostRequest(requestType, data, r.GoalDriver, session)
+			response, err := HandleGoalHostRequest(requestType, data, goalDriver, session)
 			r.mu.Unlock()
 			if err != nil {
 				return nil, err
 			}
-			if requestType == "goal.complete" && r.GoalCompletePurge != nil {
-				r.GoalCompletePurge()
+			if requestType == "goal.complete" && goalCompletePurge != nil {
+				goalCompletePurge()
 			}
 			return json.Marshal(response)
 		})
 	}
-	if r.CronStore == nil {
+	if cronStore == nil {
 		return
 	}
 	for _, requestType := range []string{"rlm_heartbeat.list", "rlm_heartbeat.create", "rlm_heartbeat.update", "rlm_heartbeat.delete"} {
@@ -72,16 +92,16 @@ func (r *SessionRuntime) RegisterHostHandlers(session *SessionManager, handlers 
 			if err != nil {
 				return nil, err
 			}
-			actualType := requestType
+			actualType := "rlm_heartbeat.list"
 			if value, ok := data["type"].(string); ok {
 				actualType = value
 			}
-			outcome, err := HandleRlmHeartbeatHostRequest(actualType, data, r.CronStore, r.ActiveSessionID, r.Binding)
+			outcome, err := HandleRlmHeartbeatHostRequest(actualType, data, cronStore, activeSessionID, binding)
 			if err != nil {
 				return nil, err
 			}
-			if outcome.Mutation != nil && r.CronMutationHook != nil {
-				r.CronMutationHook(*outcome.Mutation)
+			if outcome.Mutation != nil && cronMutationHook != nil {
+				cronMutationHook(*outcome.Mutation)
 			}
 			return json.Marshal(outcome.Response)
 		})
