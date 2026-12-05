@@ -58,7 +58,7 @@ func ResolveIncidentWindow(o IncidentCommandOptions, now int64) (IncidentWindow,
 			return w, e
 		}
 	}
-	if w.SinceMS > w.UntilMS {
+	if w.SinceMS >= w.UntilMS {
 		return w, IncidentUsageError{"--since must be before --until."}
 	}
 	return w, nil
