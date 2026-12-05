@@ -44,8 +44,14 @@ func ParseFactoryActivityRequest(action string, runID, specID *string, timeoutMS
 	if action != "graph" && action != "run" && (runID == nil || strings.TrimSpace(*runID) == "") {
 		return FactoryActivityRequest{}, fmt.Errorf("factory activity %s requires runId", action)
 	}
-	if action == "watch" && timeoutMS != nil && *timeoutMS > 60000 {
-		return FactoryActivityRequest{}, fmt.Errorf("factory activity watch timeout exceeds limit")
+	if timeoutMS != nil && *timeoutMS > 60000 {
+		return FactoryActivityRequest{}, fmt.Errorf("factory activity timeoutMs must be at most 60000")
+	}
+	if runID != nil && strings.TrimSpace(*runID) == "" {
+		runID = nil
+	}
+	if specID != nil && strings.TrimSpace(*specID) == "" {
+		specID = nil
 	}
 	return FactoryActivityRequest{Action: action, RunID: runID, SpecID: specID, TimeoutMS: timeoutMS}, nil
 }

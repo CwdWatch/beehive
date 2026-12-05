@@ -32,3 +32,15 @@ func TestFactoryModelSelectorsReadDAGWhenMachineIsNull(t *testing.T) {
 		t.Fatalf("selectors = %#v", got)
 	}
 }
+
+func TestFactoryActivityRequestNormalizesOptionalIDsAndBoundsAllTimeouts(t *testing.T) {
+	blank := "  "
+	req, err := ParseFactoryActivityRequest("graph", &blank, &blank, nil)
+	if err != nil || req.RunID != nil || req.SpecID != nil {
+		t.Fatalf("graph request = %#v, %v", req, err)
+	}
+	timeout := uint64(60001)
+	if _, err := ParseFactoryActivityRequest("graph", nil, nil, &timeout); err == nil {
+		t.Fatal("graph accepted an over-limit timeout")
+	}
+}
