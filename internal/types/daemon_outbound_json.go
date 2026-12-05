@@ -1,10 +1,27 @@
 package types
 
-import "encoding/json"
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+)
+
+func requiredOutboundFields(fields OrderedObject, names ...string) error {
+	for _, name := range names {
+		value, ok := fields.Values[name]
+		if !ok || bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
+			return fmt.Errorf("missing required daemon outbound field %s", name)
+		}
+	}
+	return nil
+}
 
 func (v *DaemonSavedSessionInfo) UnmarshalJSON(raw []byte) error {
 	var fields OrderedObject
 	if err := json.Unmarshal(raw, &fields); err != nil {
+		return err
+	}
+	if err := requiredOutboundFields(fields, "path", "id", "cwd", "created", "modified", "messageCount", "firstMessage"); err != nil {
 		return err
 	}
 	type alias DaemonSavedSessionInfo
@@ -49,6 +66,9 @@ func (v DaemonSavedSessionInfo) MarshalJSON() ([]byte, error) {
 func (v *DaemonSessionSnapshot) UnmarshalJSON(raw []byte) error {
 	var fields OrderedObject
 	if err := json.Unmarshal(raw, &fields); err != nil {
+		return err
+	}
+	if err := requiredOutboundFields(fields, "activeSessionId", "summary", "state", "messages", "lastEventSequence"); err != nil {
 		return err
 	}
 	type alias DaemonSessionSnapshot
