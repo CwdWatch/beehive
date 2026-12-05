@@ -58,7 +58,7 @@ func TestAcpProducerOrdersAndCorrelatesEvents(t *testing.T) {
 		if meta["promptTurnId"] != uint64(turn) && meta["promptTurnId"] != float64(turn) {
 			t.Fatalf("turn: %v", meta)
 		}
-		if meta["phase"] != wantPhase {
+		if meta["phase"] != string(wantPhase) {
 			t.Fatalf("phase: got %v, want %v", meta["phase"], wantPhase)
 		}
 		if sequence == 0 && meta["existing"] != "kept" {

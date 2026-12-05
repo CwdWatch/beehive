@@ -104,7 +104,8 @@ func (s *PrintGoalSurface) queue(message types.CustomMessage, lane goalQueueLane
 	frame := map[string]any{"queuedCount": 1, "steering": []string{}, "followUps": []string{}}
 	if lane == goalSteering {
 		frame["steering"] = []string{preview}
-		frame["followUps"] = []string{}
+	} else {
+		frame["followUps"] = []string{preview}
 	}
 	s.action(frame)
 }

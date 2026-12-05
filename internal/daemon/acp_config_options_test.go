@@ -47,7 +47,7 @@ func TestConfigOptionDefaultsAndWireShape(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const want = `{"configOptions":[{"id":"model","name":"Model","type":"select","category":"model","currentValue":"["p","m"]","options":[{"value":"["p","m"]","name":" (p)"}]}]}`
+	const want = `{"configOptions":[{"id":"model","name":"Model","type":"select","category":"model","currentValue":"[\"p\",\"m\"]","options":[{"value":"[\"p\",\"m\"]","name":" (p)"}]}]}`
 	if string(encoded) != want {
 		t.Fatalf("wire value = %s, want %s", encoded, want)
 	}

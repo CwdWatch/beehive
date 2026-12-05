@@ -20,15 +20,18 @@ func TestReapProcessIdentityAndEscalation(t *testing.T) {
 		return true
 	}
 	result := ReapProcess(context.Background(), target, identity, probe, signal, time.Millisecond, time.Millisecond)
-	if result != ReapTerm || len(signals) != 1 || signals[0] {
-		t.Fatalf("unexpected TERM result %v signals %v", result, signals)
+	if result != ReapKill || len(signals) != 2 || signals[0] || !signals[1] {
+		t.Fatalf("unexpected escalation result %v signals %v", result, signals)
 	}
 }
 func TestProductWorkerArgvShape(t *testing.T) {
 	if !IsWorkerArgv([]string{"/usr/bin/beehive", "worker"}) {
 		t.Fatal("worker argv rejected")
 	}
-	if IsWorkerArgv([]string{"/usr/bin/beehive", "daemon"}) || IsWorkerArgv([]string{"/tmp/beehive", "worker"}) {
+	if IsWorkerArgv([]string{"/usr/bin/beehive", "daemon"}) || IsWorkerArgv([]string{"/usr/bin/python", "worker"}) {
 		t.Fatal("non-worker argv accepted")
+	}
+	if !IsWorkerArgv([]string{"/tmp/beehive", "worker"}) {
+		t.Fatal("product worker argv rejected by its executable path")
 	}
 }

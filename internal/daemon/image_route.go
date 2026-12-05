@@ -92,7 +92,11 @@ func ResolveImageModelOverride(inputs ImageModelRoutingInputs) (*ResolvedImageMo
 	if model == nil || !ai.SupportsImageInput(model) || inputs.HasConfiguredAuth == nil || !inputs.HasConfiguredAuth(model) {
 		return nil, unusableImageModelError(*inputs.ImageModelReference)
 	}
-	thinking := types.ClampThinkingLevel(model, inputs.ThinkingLevel)
+	requestedThinkingLevel := inputs.ThinkingLevel
+	if requestedThinkingLevel == "" {
+		requestedThinkingLevel = types.ThinkingLevelOff
+	}
+	thinking := types.ClampThinkingLevel(model, requestedThinkingLevel)
 	var tier *types.ServiceTier
 	if inputs.ServiceTier != nil {
 		value := *inputs.ServiceTier

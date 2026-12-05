@@ -15,9 +15,12 @@ func TestResolveAcpMcpServersValidatesUnionAndDuplicates(t *testing.T) {
 		t.Fatal("duplicate admitted")
 	}
 }
-func TestAcpMCPNameLengthUsesCharactersAndHeaderValuesMatchNodeValidation(t *testing.T) {
-	if !AcpMCPServerNameMatches("a"+strings.Repeat("é", 63), 64) || AcpMCPServerNameMatches("a"+strings.Repeat("é", 64), 64) {
-		t.Fatal("server name limit must count characters")
+func TestAcpMCPNameLengthAndHeaderValuesMatchNodeValidation(t *testing.T) {
+	if !AcpMCPServerNameMatches("a"+strings.Repeat("b", 63), 64) || AcpMCPServerNameMatches("a"+strings.Repeat("b", 64), 64) {
+		t.Fatal("server name limit must be 64 ASCII characters")
+	}
+	if AcpMCPServerNameMatches("a"+strings.Repeat("é", 63), 64) {
+		t.Fatal("non-ASCII server name accepted")
 	}
 	for _, value := range []string{"ok\tvalue", "café"} {
 		if !AcpMCPValidHeaderValue(value) {

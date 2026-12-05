@@ -2,9 +2,9 @@ package cli
 
 import (
 	"fmt"
-	"github.com/csmoke66/beehive/internal/core"
 	"os"
-	"path/filepath"
+
+	"github.com/csmoke66/beehive/internal/core"
 )
 
 type ConfigRowKind uint8

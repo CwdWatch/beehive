@@ -273,7 +273,9 @@ func (s *CliClientSettings) SetWebSearchProvider(provider string) error {
 		return fmt.Errorf("Invalid web search provider %q", provider)
 	}
 }
-func (s *CliClientSettings) DefaultServiceTier() string { return s.manager().GetDefaultServiceTier() }
+func (s *CliClientSettings) DefaultServiceTier() string {
+	return string(s.manager().GetDefaultServiceTier())
+}
 func (s *CliClientSettings) SetDefaultServiceTier(tier string) error {
 	switch tier {
 	case "default", "auto", "flex", "priority":
@@ -340,7 +342,7 @@ func (s *CliClientSettings) ChildPolicy(sessionFile string) (ChildPolicy, error)
 		if p.Effort == nil {
 			return ""
 		}
-		return *p.Effort
+		return string(*p.Effort)
 	}())
 	inherited := InheritedChildModels{Kind: map[daemon.DaemonAllowlistKind]string{daemon.AllowlistUnrestricted: "all", daemon.AllowlistUnreadable: "unreadable", daemon.AllowlistPatterns: "patterns", daemon.AllowlistSelected: "patterns"}[global.Kind]}
 	if global.Kind == daemon.AllowlistPatterns || global.Kind == daemon.AllowlistSelected {
@@ -413,5 +415,5 @@ func subagentOwnerLog(sessionFile string) (string, error) {
 	if !ok {
 		return "", fmt.Errorf("Cannot read the attached session header")
 	}
-	return core.SessionSubagentPolicyOwnerLog(sessionFile, core.ResolveSessionRLMDepth(header)), nil
+	return core.SessionSubagentPolicyOwnerLog(sessionFile, core.ResolveSessionRLMDepth(header))
 }

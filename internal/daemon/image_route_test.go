@@ -20,6 +20,9 @@ func TestImageRouteUsesPolicyAndProviderTargetCallbacks(t *testing.T) {
 			if resolved.Model != model {
 				t.Fatal("provider target builder received wrong model")
 			}
+			if resolved.ThinkingLevel != types.ThinkingLevelOff {
+				t.Fatalf("unset thinking level resolved to %q, want off", resolved.ThinkingLevel)
+			}
 			return &ImageRouteValue{Target: "target", AgentOverride: "override"}, nil
 		},
 		Allowlist:     func() (DaemonAllowlist, error) { return DaemonAllowlist{Kind: AllowlistUnrestricted}, nil },

@@ -10,9 +10,6 @@ import (
 // Main dispatches the command line. The full command surface is filled by the
 // command-specific implementation; no-argument interactive mode opens the web UI.
 func Main(args []string) int {
-	if len(args) >= 2 && args[0] == "--mode" && args[1] == "daemon" {
-		return RunDaemonMode(args[2:])
-	}
 	if len(args) > 0 {
 		switch args[0] {
 		case "--version", "version":
@@ -149,11 +146,10 @@ func Main(args []string) int {
 		}
 		return RunListModels(search)
 	}
-	if parsed.Mode != nil && *parsed.Mode == ModeInteractive || parsed.Mode == nil && !parsed.Print {
+	if ResolveAppMode(parsed, stdinIsTerminal()) == AppModeInteractive {
 		return RunInteractiveMode()
 	}
-	fmt.Fprintln(os.Stderr, "print mode requires the agent runtime, which is unavailable in this CLI build")
-	return 1
+	return MainWithRuntime(args, PrintRuntime{})
 }
 func usage()                         { fmt.Print(FormatTopLevelHelp()) }
 func splitCommand(s string) []string { return strings.Fields(s) }
