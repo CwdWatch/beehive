@@ -316,15 +316,26 @@ func (w *Worker) HandleExportHTML(ctx context.Context, payload json.RawMessage) 
 	_ = json.Unmarshal(payload, &request)
 	w.Mu.Lock()
 	store := w.Core.Store
-	var snapshot *SessionFile
+	var snapshot SessionFile
+	var windowed bool
 	if store != nil {
-		copied := *store
-		copied.Entries = append([]SessionStoreEntry(nil), store.Entries...)
-		snapshot = &copied
+		snapshot = *store
+		_, windowed = store.windowView()
+		if !windowed {
+			snapshot.Entries = append([]SessionStoreEntry(nil), store.Entries...)
+		}
 	}
 	w.Mu.Unlock()
-	if snapshot == nil {
+	if store == nil {
 		return responseFailure(nil, command, "Session is still initializing", nil)
+	}
+	if windowed {
+		// Load older rows without expanding the resident window or changing its selected leaf.
+		full, err := OpenSessionFile(snapshot.Path)
+		if err != nil {
+			return responseFailure(nil, command, err.Error(), nil)
+		}
+		snapshot.Entries = full.Entries
 	}
 	var tools []json.RawMessage
 	var rendered any
@@ -343,7 +354,7 @@ func (w *Worker) HandleExportHTML(ctx context.Context, payload json.RawMessage) 
 			systemPrompt = session.TryEditedSystemPrompt()
 		}
 	}
-	path, err := exportHTMLSnapshot(snapshot, systemPrompt, tools, rendered, request.OutputPath)
+	path, err := exportHTMLSnapshot(&snapshot, systemPrompt, tools, rendered, request.OutputPath)
 	if err != nil {
 		return responseFailure(nil, command, err.Error(), nil)
 	}
