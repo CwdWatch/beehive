@@ -96,13 +96,16 @@ func SessionStats(store *SessionFile, contextWindow *uint64) map[string]any {
 		}
 		var tokenValue any
 		if lastCompact >= 0 {
-			hasPost := false
-			for i := lastCompact + 1; i < len(branch); i++ {
-				usage := types.ValidAssistantUsage(branch[i].Fields["message"])
-				if branch[i].Type == "message" && types.CalculateContextTokens(usage) > 0 {
-					hasPost = true
+			var latestPostUsage json.RawMessage
+			for i := len(branch) - 1; i > lastCompact; i-- {
+				if branch[i].Type == "message" {
+					latestPostUsage = types.ValidAssistantUsage(branch[i].Fields["message"])
+					if len(latestPostUsage) > 0 {
+						break
+					}
 				}
 			}
+			hasPost := types.CalculateContextTokens(latestPostUsage) > 0
 			if !hasPost {
 				tokenValue = nil
 			} else {
@@ -157,13 +160,16 @@ func ContextUsage(branch []SessionStoreEntry, contextWindow *uint64) map[string]
 	}
 	var tokens any = estimateContext(messages, anchor)
 	if compact >= 0 {
-		hasPost := false
-		for _, e := range branch[compact+1:] {
-			usage := types.ValidAssistantUsage(e.Fields["message"])
-			if e.Type == "message" && types.CalculateContextTokens(usage) > 0 {
-				hasPost = true
+		var latestPostUsage json.RawMessage
+		for i := len(branch) - 1; i > compact; i-- {
+			if branch[i].Type == "message" {
+				latestPostUsage = types.ValidAssistantUsage(branch[i].Fields["message"])
+				if len(latestPostUsage) > 0 {
+					break
+				}
 			}
 		}
+		hasPost := types.CalculateContextTokens(latestPostUsage) > 0
 		if !hasPost {
 			tokens = nil
 		}

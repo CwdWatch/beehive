@@ -76,7 +76,7 @@ func TestSessionStatsIncludesWindowedOlderPath(t *testing.T) {
 	}
 }
 
-func TestSessionStatsRequiresPositivePostCompactionUsage(t *testing.T) {
+func TestSessionStatsSkipsZeroPostCompactionUsage(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "stats-zero-usage.jsonl")
 	if err := os.WriteFile(path, []byte(`{"type":"session","id":"zero-id","timestamp":"t","cwd":"/tmp"}`+"\n"), 0600); err != nil {
 		t.Fatal(err)
@@ -86,15 +86,16 @@ func TestSessionStatsRequiresPositivePostCompactionUsage(t *testing.T) {
 		t.Fatal(err)
 	}
 	store.AppendEntry("compaction", map[string]json.RawMessage{}, "t")
+	store.AppendMessage(json.RawMessage(`{"role":"assistant","stopReason":"end_turn","content":"","usage":{"input":12,"output":0,"totalTokens":12}}`), "t")
 	message := json.RawMessage(`{"role":"assistant","stopReason":"end_turn","content":"","usage":{"input":0,"output":0,"totalTokens":0}}`)
 	store.AppendMessage(message, "t")
 	window := uint64(100)
 	stats := SessionStats(store, &window)
 	context := stats["contextUsage"].(map[string]any)
-	if context["tokens"] != nil || context["percent"] != nil {
+	if context["tokens"] != uint64(12) || context["percent"] != 12.0 {
 		t.Fatalf("session context = %#v", context)
 	}
-	if context := ContextUsage(store.Branch(), &window); context["tokens"] != nil || context["percent"] != nil {
+	if context := ContextUsage(store.Branch(), &window); context["tokens"] != uint64(12) || context["percent"] != 12.0 {
 		t.Fatalf("helper context = %#v", context)
 	}
 }
