@@ -65,6 +65,8 @@ type Guarded struct {
 	captureFreshness                 *CaptureFreshness
 	freshnessEpoch                   uint64
 	lateHandlers                     []lateHandler
+	protocolRepair                   *RepairHandle
+	pendingRebootstrap               bool
 	captureSequence                  uint64
 	restoredManifestStat             *ManifestStat
 	restoredManifestStatSet          bool
@@ -90,6 +92,9 @@ type Inner struct {
 	freshnessStatClaim      atomic.Bool
 	flushMu                 sync.Mutex
 	flushMemo               *MemoSlot
+	shutdownMemo            *MemoSlot
+	repairMu                sync.Mutex
+	rebootstrapMemo         *MemoSlot
 	executionQueue          sync.Mutex
 	diagnosticsMu           sync.Mutex
 	diagnostics             strings.Builder
