@@ -1,6 +1,11 @@
 package ai
 
-import "strings"
+import (
+	"encoding/json"
+	"strings"
+
+	"github.com/csmoke66/beehive/internal/types"
+)
 
 type CompletionsStopReason string
 
@@ -13,9 +18,9 @@ const (
 
 func NormalizeToolCallID(id, provider string) string {
 	if strings.Contains(id, "|") {
-		parts := strings.SplitN(id, "|", 2)
+		part := strings.SplitN(id, "|", 2)[0]
 		var b strings.Builder
-		for _, r := range parts[0] {
+		for _, r := range part {
 			if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_' || r == '-' {
 				b.WriteRune(r)
 			} else {
@@ -27,11 +32,8 @@ func NormalizeToolCallID(id, provider string) string {
 		}
 		return b.String()
 	}
-	if provider == "openai" {
-		runes := []rune(id)
-		if len(runes) > 40 {
-			return string(runes[:40])
-		}
+	if provider == "openai" && len([]rune(id)) > 40 {
+		return string([]rune(id)[:40])
 	}
 	return id
 }
@@ -46,4 +48,164 @@ func MapCompletionsStopReason(reason string) (CompletionsStopReason, string) {
 	default:
 		return CompletionsError, "Provider finish_reason: " + reason
 	}
+}
+func ConvertOpenAICompletionTools(tools []Tool, compat OpenAICompatSettings) []map[string]any {
+	out := make([]map[string]any, 0, len(tools))
+	for _, t := range tools {
+		fn := map[string]any{"name": t.Name, "description": t.Description, "parameters": json.RawMessage(t.Parameters)}
+		if compat.SupportsStrictMode {
+			fn["strict"] = false
+		}
+		out = append(out, map[string]any{"type": "function", "function": fn})
+	}
+	return out
+}
+
+// ConvertOpenAICompletionMessages maps stored conversation messages to Chat Completions payloads.
+func ConvertOpenAICompletionMessages(model *Model, context *Context, compat OpenAICompatSettings) []map[string]any {
+	if model == nil || context == nil {
+		return nil
+	}
+	msgs := transformMessagesWithNormalizer(context.Messages, model, func(id string, m *types.Model, _ *types.AssistantMessage) *string {
+		v := NormalizeToolCallID(id, m.Provider)
+		return &v
+	})
+	out := []map[string]any{}
+	if context.SystemPrompt != nil {
+		role := "system"
+		if model.Reasoning && compat.SupportsDeveloperRole {
+			role = "developer"
+		}
+		out = append(out, map[string]any{"role": role, "content": SanitizeSurrogates(*context.SystemPrompt)})
+	}
+	lastRole := ""
+	for i := 0; i < len(msgs); {
+		m := msgs[i]
+		if compat.RequiresAssistantAfterToolResult && lastRole == "toolResult" && m.User != nil {
+			out = append(out, map[string]any{"role": "assistant", "content": "I have processed the tool results."})
+		}
+		if u := m.User; u != nil {
+			if u.Content.Blocks == nil {
+				out = append(out, map[string]any{"role": "user", "content": SanitizeSurrogates(u.Content.Text)})
+			} else {
+				blocks := []map[string]any{}
+				for _, b := range u.Content.Blocks {
+					if text, ok := b.TextValue(); ok {
+						blocks = append(blocks, map[string]any{"type": "text", "text": SanitizeSurrogates(text)})
+						continue
+					}
+					if d, mime, ok := b.ImageValue(); ok {
+						blocks = append(blocks, map[string]any{"type": "image_url", "image_url": map[string]any{"url": "data:" + mime + ";base64," + d}})
+						continue
+					}
+					if b.Type == "video" {
+						blocks = append(blocks, map[string]any{"type": "video_url", "video_url": map[string]any{"url": "data:" + b.MimeType + ";base64," + b.Data}})
+					}
+				}
+				if len(blocks) > 0 {
+					out = append(out, map[string]any{"role": "user", "content": blocks})
+				}
+			}
+			lastRole = "user"
+			i++
+			continue
+		}
+		if a := m.Assistant; a != nil {
+			am := map[string]any{"role": "assistant", "content": any(nil)}
+			if compat.RequiresAssistantAfterToolResult {
+				am["content"] = ""
+			}
+			texts := []string{}
+			thinking := []*types.ThinkingContent{}
+			calls := []map[string]any{}
+			for _, b := range a.Content {
+				switch b.Type {
+				case "text":
+					if b.Text != nil && strings.TrimSpace(b.Text.Text) != "" {
+						texts = append(texts, SanitizeSurrogates(b.Text.Text))
+					}
+				case "thinking":
+					if b.Thinking != nil && strings.TrimSpace(b.Thinking.Thinking) != "" {
+						thinking = append(thinking, b.Thinking)
+					}
+				case "toolCall":
+					if b.ToolCall != nil {
+						args, _ := b.ToolCall.Arguments.MarshalJSON()
+						calls = append(calls, map[string]any{"id": b.ToolCall.ID, "type": "function", "function": map[string]any{"name": b.ToolCall.Name, "arguments": string(args)}})
+					}
+				}
+			}
+			text := strings.Join(texts, "")
+			if len(thinking) > 0 {
+				th := []string{}
+				for _, b := range thinking {
+					th = append(th, SanitizeSurrogates(b.Thinking))
+				}
+				rt := strings.Join(th, "\n")
+				if compat.RequiresReasoningContentOnAssistantMessages {
+					am["reasoning_content"] = rt
+				} else if texts != nil {
+					am["content"] = text
+				} else {
+					am["content"] = rt
+				}
+			} else if text != "" {
+				am["content"] = text
+			}
+			if len(calls) > 0 {
+				am["tool_calls"] = calls
+			}
+			if am["content"] != nil || len(calls) > 0 || len(thinking) > 0 {
+				out = append(out, am)
+			}
+			lastRole = "assistant"
+			i++
+			continue
+		}
+		if m.ToolResult != nil {
+			j := i
+			for j < len(msgs) && msgs[j].ToolResult != nil {
+				tr := msgs[j].ToolResult
+				texts := []string{}
+				images := []map[string]any{}
+				videos := []map[string]any{}
+				for _, b := range tr.Content {
+					if t, ok := b.TextValue(); ok {
+						texts = append(texts, t)
+					}
+					if d, mime, ok := b.ImageValue(); ok && SupportsImageInput(model) {
+						images = append(images, map[string]any{"type": "image_url", "image_url": map[string]any{"url": "data:" + mime + ";base64," + d}})
+					}
+					if b.Type == "video" && SupportsVideoInput(model) {
+						videos = append(videos, map[string]any{"type": "video_url", "video_url": map[string]any{"url": "data:" + b.MimeType + ";base64," + b.Data}})
+					}
+				}
+				content := strings.Join(texts, "\n")
+				if content == "" {
+					if len(images) > 0 {
+						content = "(see attached image)"
+					} else if len(videos) > 0 {
+						content = "(see attached video)"
+					}
+				}
+				tm := map[string]any{"role": "tool", "content": SanitizeSurrogates(content), "tool_call_id": tr.ToolCallID}
+				if compat.RequiresToolResultName && tr.ToolName != "" {
+					tm["name"] = tr.ToolName
+				}
+				out = append(out, tm)
+				images = append(images, videos...)
+				if len(images) > 0 {
+					parts := []map[string]any{{"type": "text", "text": "Attached image(s) from tool result:"}}
+					parts = append(parts, images...)
+					out = append(out, map[string]any{"role": "user", "content": parts})
+				}
+				j++
+			}
+			i = j
+			lastRole = "toolResult"
+			continue
+		}
+		i++
+	}
+	return out
 }

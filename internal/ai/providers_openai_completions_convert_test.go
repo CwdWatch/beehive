@@ -1,6 +1,9 @@
 package ai
 
-import "testing"
+import (
+	"github.com/csmoke66/beehive/internal/types"
+	"testing"
+)
 
 func TestNormalizeToolCallID(t *testing.T) {
 	if got := NormalizeToolCallID("foreign|call:1", "other"); got != "foreign" {
@@ -14,5 +17,15 @@ func TestMapCompletionsStopReason(t *testing.T) {
 	reason, msg := MapCompletionsStopReason("content_filter")
 	if reason != CompletionsError || msg != "Provider finish_reason: content_filter" {
 		t.Fatalf("got %q %q", reason, msg)
+	}
+}
+
+func TestConvertOpenAICompletionMessages(t *testing.T) {
+	system := "sys"
+	model := &Model{Provider: "openai", ID: "m", Reasoning: true}
+	ctx := &Context{SystemPrompt: &system, Messages: []types.Message{{Role: "user", User: &UserMessage{Content: UserContent{Text: "hello"}}}}}
+	got := ConvertOpenAICompletionMessages(model, ctx, OpenAICompatSettings{SupportsDeveloperRole: true})
+	if len(got) != 2 || got[0]["role"] != "developer" || got[1]["content"] != "hello" {
+		t.Fatalf("unexpected messages: %#v", got)
 	}
 }
