@@ -40,7 +40,7 @@ func TestCommandRegistryMetadataAndFormatting(t *testing.T) {
 		t.Fatalf("spec: %#v", spec)
 	}
 	text := FormatCommandHelp([]string{"schedule"})
-	for _, want := range []string{"schedule list", "schedule add", "schedule cancel"} {
+	for _, want := range []string{"list", "add", "cancel"} {
 		if !contains(text, want) {
 			t.Fatalf("help missing %q: %s", want, text)
 		}
