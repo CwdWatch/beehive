@@ -1,0 +1,56 @@
+package core
+
+import (
+	"os"
+	"strings"
+	"testing"
+)
+
+const validCatalog = `{"version":2,"counts":{},"entries":[{"server":"example","service":"example","label":"Example","url":"https://example.com/mcp","aliases":[],"transport":{"type":"http","url":"https://example.com/mcp"},"auth":{"strategy":"oauth","clientRegistration":"dynamic"},"setup":{"status":"ready","readiness":"prime-restricted"},"verification":{"status":"metadata-reviewed"},"legacyBuiltin":false,"provenance":[{"source":"prime"}]}]}`
+
+func TestParsePluginsCatalogAcceptsReadOnlyPrimeAliases(t *testing.T) {
+	catalog, err := ParsePluginsCatalog([]byte(validCatalog))
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := catalog.Entries[0]
+	if entry.Setup.Readiness == nil || *entry.Setup.Readiness != ReadinessBeehiveRestricted || entry.Provenance[0].Source != ProvenanceSource("beehive") {
+		t.Fatalf("legacy aliases were not normalized: %#v", entry)
+	}
+}
+
+func TestParsePluginsCatalogRejectsPrivateEndpointsWithoutEchoingURL(t *testing.T) {
+	payload := strings.ReplaceAll(validCatalog, "https://example.com/mcp", "https://user:pass@127.0.0.1/mcp?token=secret")
+	_, err := ParsePluginsCatalog([]byte(payload))
+	if err == nil || strings.Contains(err.Error(), "secret") || strings.Contains(err.Error(), "pass") {
+		t.Fatalf("ParsePluginsCatalog error = %v, want sanitized endpoint rejection", err)
+	}
+}
+
+func TestParseShippedMcpCatalogFixture(t *testing.T) {
+	payload, err := os.ReadFile("../../crates/bh-core/tests/fixtures/mcp/plugins-catalog.v2.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog, err := ParsePluginsCatalog(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if catalog.Version != 2 || len(catalog.Entries) != 68 {
+		t.Fatalf("catalog version/entry count = %d/%d, want 2/68", catalog.Version, len(catalog.Entries))
+	}
+	if catalog.Counts.Total == nil || *catalog.Counts.Total != uint64(len(catalog.Entries)) {
+		t.Fatalf("catalog total count = %#v, want %d", catalog.Counts.Total, len(catalog.Entries))
+	}
+}
+
+func TestParsePluginsCatalogAcceptsPrimeRestrictedCountAlias(t *testing.T) {
+	payload := strings.Replace(validCatalog, `"counts":{}`, `"counts":{"readinessPrimeRestricted":0}`, 1)
+	catalog, err := ParsePluginsCatalog([]byte(payload))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if catalog.Counts.ReadinessBeehiveRestricted == nil || *catalog.Counts.ReadinessBeehiveRestricted != 0 {
+		t.Fatalf("readiness count = %#v, want aliased zero", catalog.Counts.ReadinessBeehiveRestricted)
+	}
+}

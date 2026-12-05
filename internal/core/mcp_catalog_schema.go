@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/url"
 	"sort"
 	"strings"
@@ -25,6 +26,28 @@ type CatalogCounts struct {
 	ReadinessBeehiveRestricted *uint64 `json:"readinessBeehiveRestricted,omitempty"`
 	ReadinessUnknown           *uint64 `json:"readinessUnknown,omitempty"`
 }
+
+func (counts *CatalogCounts) UnmarshalJSON(data []byte) error {
+	type canonical CatalogCounts
+	var value struct {
+		canonical
+		ReadinessPrimeRestricted *uint64 `json:"readinessPrimeRestricted"`
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&value); err != nil {
+		return err
+	}
+	if value.ReadinessPrimeRestricted != nil && value.ReadinessBeehiveRestricted != nil {
+		return fmt.Errorf("duplicate readiness count")
+	}
+	*counts = CatalogCounts(value.canonical)
+	if counts.ReadinessBeehiveRestricted == nil {
+		counts.ReadinessBeehiveRestricted = value.ReadinessPrimeRestricted
+	}
+	return nil
+}
+
 type PluginsCatalog struct {
 	Version uint8             `json:"version"`
 	Counts  CatalogCounts     `json:"counts"`
@@ -114,6 +137,18 @@ const (
 
 type Readiness string
 
+func (r *Readiness) UnmarshalJSON(data []byte) error {
+	var value string
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	if value == "prime-restricted" {
+		value = string(ReadinessBeehiveRestricted)
+	}
+	*r = Readiness(value)
+	return nil
+}
+
 const (
 	ReadinessOAuthReady        Readiness = "oauth-ready"
 	ReadinessUserSetup         Readiness = "user-setup"
@@ -151,6 +186,19 @@ type McpServiceProvenance struct {
 	Note       *string          `json:"note,omitempty"`
 }
 type ProvenanceSource string
+
+func (s *ProvenanceSource) UnmarshalJSON(data []byte) error {
+	var value string
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	if value == "prime" {
+		value = "beehive"
+	}
+	*s = ProvenanceSource(value)
+	return nil
+}
+
 type McpServiceOauth struct {
 	Kind   string  `json:"kind"`
 	Scopes *string `json:"scopes,omitempty"`
@@ -162,21 +210,41 @@ func safeEntryID(s string) string {
 	}
 	return s
 }
+
+func requireCatalogString(entryID, field, value string) error {
+	if value == "" {
+		return fmt.Errorf("catalog entry %s: %s must be a non-empty string", safeEntryID(entryID), field)
+	}
+	return nil
+}
+
 func (e McpServiceEntry) Validate() error {
 	at := safeEntryID(e.Server)
-	req := func(field, v string) error {
-		if v == "" {
-			return fmt.Errorf("catalog entry %s: %s must be a non-empty string", at, field)
-		}
-		return nil
-	}
-	for _, x := range []struct{ n, v string }{{"server", e.Server}, {"label", e.Label}, {"service", e.Service}} {
-		if err := req(x.n, x.v); err != nil {
-			return err
-		}
+	if err := requireCatalogString(at, "server", e.Server); err != nil {
+		return err
 	}
 	if !serverIDValid(e.Server) {
 		return fmt.Errorf("catalog entry %s: server id must match ^[a-z0-9][a-z0-9-]{0,63}$", at)
+	}
+	if err := requireCatalogString(at, "label", e.Label); err != nil {
+		return err
+	}
+	if err := requireCatalogString(at, "service", e.Service); err != nil {
+		return err
+	}
+	if e.Aliases == nil {
+		return fmt.Errorf("catalog entry %s: aliases must be an array", at)
+	}
+	if e.Auth.Strategy != AuthOauth && e.Auth.Strategy != AuthAPIKey && e.Auth.Strategy != AuthNone && e.Auth.Strategy != AuthUnknown {
+		return fmt.Errorf("catalog entry %s: invalid auth strategy", at)
+	}
+	if e.Auth.ClientRegistration != ClientRegistrationDynamic && e.Auth.ClientRegistration != ClientRegistrationPreRegistered && e.Auth.ClientRegistration != ClientRegistrationUnknown {
+		return fmt.Errorf("catalog entry %s: invalid client registration", at)
+	}
+	for _, scope := range e.Auth.ReviewedScopes {
+		if err := requireCatalogString(at, "auth.reviewedScopes[]", scope); err != nil {
+			return err
+		}
 	}
 	switch e.Transport.Type {
 	case "http", "sse":
@@ -187,11 +255,19 @@ func (e McpServiceEntry) Validate() error {
 			return fmt.Errorf("catalog entry %s: url must equal transport.url", at)
 		}
 	case "http-template":
-		if err := req("transport.template", e.Transport.Template); err != nil {
+		if err := requireCatalogString(at, "transport.template", e.Transport.Template); err != nil {
 			return err
 		}
 		if len(e.Transport.Variables) == 0 {
 			return fmt.Errorf("catalog entry %s: http-template transports need at least one variable", at)
+		}
+		for _, v := range e.Transport.Variables {
+			if err := requireCatalogString(at, "transport.variables[].name", v.Name); err != nil {
+				return err
+			}
+			if err := requireCatalogString(at, "transport.variables[].description", v.Description); err != nil {
+				return err
+			}
 		}
 		if e.URL != "" {
 			return fmt.Errorf("catalog entry %s: url must be empty for http-template transports", at)
@@ -200,28 +276,113 @@ func (e McpServiceEntry) Validate() error {
 		if len(e.Transport.Servers) == 0 {
 			return fmt.Errorf("catalog entry %s: stdio transports need at least one server", at)
 		}
+		for _, server := range e.Transport.Servers {
+			if err := requireCatalogString(at, "transport.servers[].name", server.Name); err != nil {
+				return err
+			}
+			if err := requireCatalogString(at, "transport.servers[].command", server.Command); err != nil {
+				return err
+			}
+		}
 		if e.URL != "" {
 			return fmt.Errorf("catalog entry %s: url must be empty for stdio transports", at)
 		}
 	default:
 		return fmt.Errorf("catalog entry %s: invalid transport", at)
 	}
+	if e.Setup.Status != SetupReady && e.Setup.Status != SetupRequiresSetup {
+		return fmt.Errorf("catalog entry %s: invalid setup status", at)
+	}
 	if e.Setup.Status == SetupRequiresSetup && (e.Setup.Reason == nil || *e.Setup.Reason == "") {
 		return fmt.Errorf("catalog entry %s: requires-setup entries need a reason", at)
 	}
-	for i, a := range e.Aliases {
-		if strings.ToLower(a) != a || a == e.Server || (i > 0 && e.Aliases[i-1] >= a) {
-			return fmt.Errorf("catalog entry %s: aliases must be lowercase, sorted, and unique", at)
+	if e.Setup.Readiness != nil && *e.Setup.Readiness != ReadinessOAuthReady && *e.Setup.Readiness != ReadinessUserSetup && *e.Setup.Readiness != ReadinessBeehiveRestricted && *e.Setup.Readiness != ReadinessUnknown {
+		return fmt.Errorf("catalog entry %s: invalid setup readiness", at)
+	}
+	if e.Setup.Requirement != nil && !validSetupRequirement(*e.Setup.Requirement) {
+		return fmt.Errorf("catalog entry %s: invalid setup requirement", at)
+	}
+	for _, field := range e.Setup.Fields {
+		if err := requireCatalogString(at, "setup.fields[].id", field.ID); err != nil {
+			return err
 		}
+		if err := requireCatalogString(at, "setup.fields[].label", field.Label); err != nil {
+			return err
+		}
+		if field.CredentialSet != nil {
+			if err := requireCatalogString(at, "setup.fields[].credentialSet", *field.CredentialSet); err != nil {
+				return err
+			}
+		}
+		if field.Kind != nil && !validSetupFieldKind(*field.Kind) {
+			return fmt.Errorf("catalog entry %s: invalid setup field kind", at)
+		}
+	}
+	if e.OAuth != nil {
+		if e.Auth.Strategy != AuthOauth {
+			return fmt.Errorf("catalog entry %s: oauth is only allowed on oauth-strategy entries", at)
+		}
+		if e.OAuth.Kind != "oauth" {
+			return fmt.Errorf("catalog entry %s: invalid oauth kind", at)
+		}
+		if e.OAuth.Scopes != nil {
+			if err := requireCatalogString(at, "oauth.scopes", *e.OAuth.Scopes); err != nil {
+				return err
+			}
+		}
+	}
+	if e.Verification.Status != VerificationMetadataReviewed && e.Verification.Status != VerificationUnverified {
+		return fmt.Errorf("catalog entry %s: invalid verification status", at)
 	}
 	if len(e.Provenance) == 0 {
 		return fmt.Errorf("catalog entry %s: provenance must be a non-empty array", at)
 	}
+	for _, p := range e.Provenance {
+		if !validProvenanceSource(p.Source) {
+			return fmt.Errorf("catalog entry %s: invalid provenance source", at)
+		}
+	}
+	for i, alias := range e.Aliases {
+		if strings.ToLower(alias) != alias || alias == e.Server {
+			return fmt.Errorf("catalog entry %s: aliases must be lowercase strings distinct from the server id", at)
+		}
+		if i > 0 && e.Aliases[i-1] >= alias {
+			return fmt.Errorf("catalog entry %s: aliases must be sorted and unique", at)
+		}
+	}
 	return nil
 }
+
+func validSetupRequirement(v SetupRequirement) bool {
+	switch v {
+	case "api-key", "bearer-token", "registered-client", "tenant", "unsupported-transport", "local-runtime":
+		return true
+	default:
+		return false
+	}
+}
+func validSetupFieldKind(v SetupFieldKind) bool {
+	switch v {
+	case "env-var", "url", "client-id", "client-secret", "bearer-token", "api-key":
+		return true
+	default:
+		return false
+	}
+}
+func validProvenanceSource(v ProvenanceSource) bool {
+	switch v {
+	case "openai-plugins", "claude-plugins-official", "beehive", "user":
+		return true
+	default:
+		return false
+	}
+}
 func validateHTTPS(s string) error {
-	u, e := url.Parse(s)
-	if e != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.Fragment != "" {
+	if s == "" {
+		return fmt.Errorf("invalid")
+	}
+	u, err := url.Parse(s)
+	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.Fragment != "" || IsLiteralPrivateOrLoopbackHost(u.Hostname()) {
 		return fmt.Errorf("invalid")
 	}
 	return nil
@@ -244,6 +405,9 @@ func ParsePluginsCatalog(data []byte) (PluginsCatalog, error) {
 	if err := d.Decode(&out); err != nil {
 		return out, fmt.Errorf("catalog is not a valid catalog document")
 	}
+	if err := d.Decode(new(any)); err != io.EOF {
+		return out, fmt.Errorf("catalog is not a valid catalog document")
+	}
 	if out.Version != 1 && out.Version != 2 {
 		return out, fmt.Errorf("catalog has unsupported version %d", out.Version)
 	}
@@ -261,4 +425,31 @@ func ParsePluginsCatalog(data []byte) (PluginsCatalog, error) {
 	}
 	sort.Slice(out.Entries, func(i, j int) bool { return out.Entries[i].Server < out.Entries[j].Server })
 	return out, nil
+}
+
+// CompiledBuiltinServices returns the integrations that remain available when the live catalog is absent.
+func CompiledBuiltinServices() []McpServiceEntry {
+	entry := func(server, label, endpoint string, legacy bool, description, category, publisher, homepage, docs, privacy, support string, aliases []string, registration ClientRegistration) McpServiceEntry {
+		optional := func(value string) *string {
+			if value == "" {
+				return nil
+			}
+			return &value
+		}
+		readiness := ReadinessOAuthReady
+		return McpServiceEntry{
+			Server: server, Service: server, Label: label, URL: endpoint,
+			Description: optional(description), Category: optional(category), Publisher: optional(publisher), Homepage: optional(homepage), DocsURL: optional(docs), PrivacyURL: optional(privacy), SupportURL: optional(support),
+			Aliases: aliases, Transport: McpServiceTransport{Type: "http", URL: endpoint},
+			Auth:         McpServiceAuth{Strategy: AuthOauth, ClientRegistration: registration},
+			Setup:        McpServiceSetup{Status: SetupReady, Readiness: &readiness},
+			Verification: McpServiceVerification{Status: VerificationMetadataReviewed}, LegacyBuiltin: legacy,
+			Provenance: []McpServiceProvenance{{Source: ProvenanceSource("beehive")}}, OAuth: &McpServiceOauth{Kind: "oauth"},
+		}
+	}
+	return []McpServiceEntry{
+		entry("linear", "Linear", "https://mcp.linear.app/mcp", true, "Search, create and update Linear issues, projects, and initiatives. Draft PRDs, write updates, analyze customer requests, and keep plans up to date — all from within ChatGPT", "Productivity", "Linear", "https://linear.app/", "", "https://linear.app/privacy", "https://linear.app/contact", []string{"linear-app"}, ClientRegistrationDynamic),
+		entry("notion", "Notion", "https://mcp.notion.com/mcp", true, "Notion workflows for implementation planning, research synthesis, meeting preparation, and knowledge capture.", "Productivity", "Notion", "https://www.notion.so/", "", "https://www.notion.com/help/privacy", "", []string{"notion-workspace"}, ClientRegistrationDynamic),
+		entry("slack", "Slack", "https://mcp.slack.com/mcp", false, "Search Slack, read channels and threads, and work with messages, files, and canvases.", "Productivity", "Slack", "https://slack.com/", "https://docs.slack.dev/ai/slack-mcp-server/connect-to-harnesses/", "", "", []string{}, ClientRegistrationPreRegistered),
+	}
 }
