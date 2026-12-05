@@ -30,11 +30,11 @@ func (f *FileEntry) UnmarshalJSON(b []byte) error {
 	f.ID = get("id")
 	f.Timestamp = get("timestamp")
 	var par string
-	if json.Unmarshal(o.Values["parentId"], &par) == nil {
+	if raw, ok := o.Values["parentId"]; ok && string(raw) != "null" && json.Unmarshal(raw, &par) == nil {
 		f.ParentID = &par
 	}
 	f.Unknown = !knownEntryTypes[f.Type] || !validFileEntry(f.Type, o.Values)
-	if f.Type == "session" && (f.ID == "" || f.ID == "." || f.ID == ".." || strings.ContainsAny(f.ID, "/\\:")) {
+	if f.Type == "session" && !validSessionID(f.ID) {
 		f.Unknown = true
 	}
 	return nil
@@ -54,10 +54,17 @@ func (f FileEntry) MarshalJSON() ([]byte, error) {
 }
 func (f FileEntry) ParentEntryID() *string { return f.ParentID }
 func (f FileEntry) EntryID() *string {
-	if f.ID == "" {
+	if raw, ok := f.Fields.Values["id"]; ok && string(raw) != "null" {
+		var id string
+		if json.Unmarshal(raw, &id) == nil {
+			return &id
+		}
 		return nil
 	}
-	return &f.ID
+	if f.Fields.Values == nil && f.ID != "" {
+		return &f.ID
+	}
+	return nil
 }
 func (f FileEntry) TimestampValue() string { return f.Timestamp }
 func (a *AgentMessage) UnmarshalJSON(b []byte) error {

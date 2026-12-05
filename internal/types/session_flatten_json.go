@@ -1,8 +1,10 @@
 package types
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"strings"
 )
 
 func (h SessionHeader) MarshalJSON() ([]byte, error) {
@@ -37,10 +39,23 @@ func (h SessionHeader) MarshalJSON() ([]byte, error) {
 	}
 	return json.Marshal(o)
 }
+func validSessionID(id string) bool {
+	return id != "" && id != "." && id != ".." && !strings.ContainsAny(id, "/\\:")
+}
+
 func (h *SessionHeader) UnmarshalJSON(b []byte) error {
 	var o OrderedObject
 	if e := json.Unmarshal(b, &o); e != nil {
 		return e
+	}
+	if o.Values == nil {
+		return fmt.Errorf("session header must be an object")
+	}
+	for _, key := range []string{"id", "timestamp", "cwd"} {
+		raw, ok := o.Values[key]
+		if !ok || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+			return fmt.Errorf("session header missing %s", key)
+		}
 	}
 	decode := func(k string, v any) error {
 		if raw := o.Values[k]; len(raw) > 0 {
@@ -68,6 +83,9 @@ func (h *SessionHeader) UnmarshalJSON(b []byte) error {
 	}
 	if e := decode("git", &h.Git); e != nil {
 		return e
+	}
+	if !validSessionID(h.ID) {
+		return fmt.Errorf("invalid session id %q", h.ID)
 	}
 	known := map[string]bool{"version": true, "id": true, "timestamp": true, "cwd": true, "parentSession": true, "rlmDepth": true, "git": true}
 	h.Rest = NewOrderedObject()
