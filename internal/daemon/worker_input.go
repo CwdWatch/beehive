@@ -733,3 +733,39 @@ func (w *Worker) HandleGetMessages(payload json.RawMessage) DaemonResponse {
 	}
 	return responseSuccess(nil, command, map[string]any{"messages": rows.Messages, "firstEntryId": rows.FirstEntryID, "lastEntryId": rows.LastEntryID, "more": rows.More, "historyLeafId": historyLeaf})
 }
+
+// HandleGetSessionMessages returns a role-filtered transcript slice.
+func (w *Worker) HandleGetSessionMessages(payload json.RawMessage) DaemonResponse {
+	const command = "get_session_messages"
+	if w == nil || w.Core == nil {
+		return responseFailure(nil, command, "Session is not available", nil)
+	}
+	core := w.Snapshot()
+	if !core.Created {
+		return responseFailure(nil, command, "Session is not available", nil)
+	}
+	if core.Store == nil {
+		return responseFailure(nil, command, "Session history is unavailable", nil)
+	}
+	var request struct {
+		Start int64    `json:"start"`
+		Limit uint64   `json:"limit"`
+		Roles []string `json:"roles"`
+	}
+	if err := json.Unmarshal(payload, &request); err != nil {
+		return responseFailure(nil, command, err.Error(), nil)
+	}
+	query, err := NewSessionMessagesQuery(request.Start, request.Limit, request.Roles)
+	if err != nil {
+		return responseFailure(nil, command, err.Error(), nil)
+	}
+	messages := query.Read(core.Store, core.RunningToolCalls)
+	if messages == nil {
+		return responseFailure(nil, command, "Session history is unavailable", nil)
+	}
+	reply, err := messages.IntoReply()
+	if err != nil {
+		return responseFailure(nil, command, err.Error(), nil)
+	}
+	return responseSuccess(nil, command, reply)
+}
