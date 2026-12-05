@@ -2,6 +2,7 @@ package ai
 
 import (
 	"encoding/json"
+	"fmt"
 	"strconv"
 	"strings"
 )
@@ -95,4 +96,25 @@ func bedrockHTTPError(status int, body string, headers map[string]string) Bedroc
 		message = "UnknownError"
 	}
 	return BedrockHTTPError{Name: name, Message: bedrockExceptionMessage(name, message)}
+}
+
+type BedrockToolChoice struct {
+	Kind string
+	Name string
+}
+
+func (c BedrockToolChoice) MarshalJSON() ([]byte, error) {
+	switch c.Kind {
+	case "auto", "any", "none":
+		return json.Marshal(struct {
+			Type string `json:"type"`
+		}{c.Kind})
+	case "tool":
+		return json.Marshal(struct {
+			Type string `json:"type"`
+			Name string `json:"name"`
+		}{"tool", c.Name})
+	default:
+		return nil, fmt.Errorf("unknown Bedrock tool choice %q", c.Kind)
+	}
 }

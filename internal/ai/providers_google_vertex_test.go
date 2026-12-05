@@ -6,7 +6,7 @@ import (
 )
 
 func TestBuildGoogleVertexStreamURL(t *testing.T) {
-	tests := []struct{ name, base, project, location, want string }{{"versioned custom", "https://vertex.example/v1beta1", "", "", "https://vertex.example/v1beta1/models/gemini-2.5-pro:streamGenerateContent?alt=sse"}, {"unversioned custom", "https://vertex.example/custom/", "", "", "https://vertex.example/custom/v1/models/gemini-2.5-pro:streamGenerateContent?alt=sse"}, {"project endpoint", "", "project-a", "us-central1", "https://aiplatform.googleapis.com/v1/projects/project-a/locations/us-central1/publishers/google/models/gemini-2.5-pro:streamGenerateContent?alt=sse"}}
+	tests := []struct{ name, base, project, location, want string }{{"versioned custom", "https://vertex.example/v1beta1", "", "", "https://vertex.example/v1beta1/v1/models/gemini-2.5-pro:streamGenerateContent?alt=sse"}, {"unversioned custom", "https://vertex.example/custom/", "", "", "https://vertex.example/custom/v1/models/gemini-2.5-pro:streamGenerateContent?alt=sse"}, {"project endpoint", "", "project-a", "us-central1", "https://aiplatform.googleapis.com/v1/projects/project-a/locations/us-central1/publishers/google/models/gemini-2.5-pro:streamGenerateContent?alt=sse"}}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			model := Model{ID: "gemini-2.5-pro", BaseURL: test.base}

@@ -80,6 +80,10 @@ func awsFilePaths(lookup func(string) (string, bool), home string) AwsFilePaths 
 }
 
 func ResolveBedrockCredentials(profile string, lookup func(string) (string, bool), home string) (*AwsCredentials, error) {
+	return ResolveBedrockCredentialsContext(context.Background(), profile, lookup, home)
+}
+
+func ResolveBedrockCredentialsContext(ctx context.Context, profile string, lookup func(string) (string, bool), home string) (*AwsCredentials, error) {
 	if skip, _ := lookup("AWS_BEDROCK_SKIP_AUTH"); skip == "1" {
 		return &AwsCredentials{AccessKeyID: "dummy-access-key", SecretAccessKey: "dummy-secret-key"}, nil
 	}
@@ -109,7 +113,7 @@ func ResolveBedrockCredentials(profile string, lookup func(string) (string, bool
 	}
 	if paths.Config != "" {
 		if data, err := os.ReadFile(paths.Config); err == nil {
-			credentials, processErr := CredentialsFromProcess(context.Background(), profile, string(data))
+			credentials, processErr := CredentialsFromProcess(ctx, profile, string(data))
 			if credentials != nil || processErr != nil {
 				return credentials, processErr
 			}

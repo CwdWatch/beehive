@@ -40,7 +40,10 @@ func BuildBaseOptions(model Model, options *SimpleStreamOptions, apiKey *string)
 	return buildBaseOptions(model, options, apiKey)
 }
 func ClampReasoning(level ModelThinkingLevel) ModelThinkingLevel {
-	return ClampThinkingLevel(nil, level)
+	if level == ThinkingLevelXhigh || level == ThinkingLevelMax {
+		return ThinkingLevelHigh
+	}
+	return level
 }
 func AdjustMaxTokensForThinking(baseMax, modelMax uint64, level ModelThinkingLevel, custom *ThinkingBudgets) (uint64, uint64, error) {
 	defaults := ThinkingBudgets{Minimal: uint64Ptr(1024), Low: uint64Ptr(2048), Medium: uint64Ptr(8192), High: uint64Ptr(16384)}
