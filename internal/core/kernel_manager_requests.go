@@ -1,8 +1,11 @@
 package core
 
 import (
+	"encoding/json"
 	"fmt"
+	"github.com/google/uuid"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 )
@@ -111,4 +114,157 @@ func DescribeFailure(result ExecuteResult) string {
 		return result.Error.Ename + ": " + result.Error.Evalue
 	}
 	return strings.TrimRightFunc(result.Stderr, unicode.IsSpace)
+}
+
+// EnqueueRequest starts the kernel, admits one request at a time, and owns
+// timeout/abort handling for the request once it reaches the wire.
+func (m *ReplKernelManager) enqueueRequest(request Request, opts ExecuteOptions, executionTimeoutMS *uint64) (InternalExecuteResult, error) {
+	started := time.Now()
+	if opts.Signal != nil && opts.Signal.IsAborted() {
+		return abortedExecuteResult(started), nil
+	}
+	startOptions := KernelStartOptions{Signal: opts.Signal}
+	if err := m.start(startOptions); err != nil {
+		return InternalExecuteResult{}, err
+	}
+	i := m.inner
+	i.guardedMu.Lock()
+	shut := i.guarded.lifecycle.isShutDown()
+	flushing := i.guarded.flushingSnapshotForDispose
+	repairing := i.guarded.protocolRepair != nil
+	i.guardedMu.Unlock()
+	if shut {
+		return InternalExecuteResult{}, fmt.Errorf("Kernel has been shut down")
+	}
+	if flushing && !opts.Internal {
+		return InternalExecuteResult{}, fmt.Errorf("Kernel is shutting down")
+	}
+	if !opts.ProtocolRepair {
+		if err := m.ensureKernelRebootstrapped(opts.Signal); err != nil {
+			return InternalExecuteResult{}, err
+		}
+	}
+	if opts.Signal != nil && opts.Signal.IsAborted() {
+		return abortedExecuteResult(started), nil
+	}
+	i.executionQueue.Lock()
+	defer i.executionQueue.Unlock()
+	i.guardedMu.Lock()
+	repairing = i.guarded.protocolRepair != nil
+	i.guardedMu.Unlock()
+	if repairing && !opts.ProtocolRepair {
+		if err := m.waitForProtocolRepair(opts.Signal); err != nil {
+			return InternalExecuteResult{}, err
+		}
+		return m.enqueueRequest(request, opts, executionTimeoutMS)
+	}
+	if err := m.waitForActiveExecutionToClearForReuse(opts.Signal); err != nil {
+		return InternalExecuteResult{}, err
+	}
+	if opts.Signal != nil && opts.Signal.IsAborted() {
+		return abortedExecuteResult(started), nil
+	}
+	i.guardedMu.Lock()
+	shut = i.guarded.lifecycle.isShutDown()
+	flushing = i.guarded.flushingSnapshotForDispose
+	i.guardedMu.Unlock()
+	if shut {
+		return InternalExecuteResult{}, fmt.Errorf("Kernel has been shut down")
+	}
+	if flushing && !opts.Internal {
+		return InternalExecuteResult{}, fmt.Errorf("Kernel is shutting down")
+	}
+	var timeoutSignal *AbortSignal
+	if executionTimeoutMS != nil {
+		timeoutSignal = NewAbortSignal()
+		time.AfterFunc(time.Duration(*executionTimeoutMS)*time.Millisecond, timeoutSignal.Abort)
+	}
+	opts.Signal = mergeSignals(opts.Signal, timeoutSignal)
+	result, err := m.executeInner(request, opts, started)
+	if timeoutSignal != nil {
+		timeoutSignal.Abort()
+	}
+	return result, err
+}
+
+func (m *ReplKernelManager) executeInner(request Request, opts ExecuteOptions, started time.Time) (InternalExecuteResult, error) {
+	i := m.inner
+	maxChars := DefaultMaxOutputChars
+	if opts.MaxOutputChars != nil {
+		maxChars = *opts.MaxOutputChars
+	}
+	id := uuid.NewString()
+	if opts.Signal != nil && opts.Signal.IsAborted() {
+		return abortedExecuteResult(started), nil
+	}
+	i.guardedMu.Lock()
+	if i.guarded.activeExecution != nil {
+		i.guardedMu.Unlock()
+		return InternalExecuteResult{}, fmt.Errorf("Kernel already has an active execution")
+	}
+	bg := i.guarded.pendingBackgroundOutput.String()
+	trunc := i.guarded.pendingBackgroundOutputTruncated
+	i.guarded.pendingBackgroundOutput.Reset()
+	i.guarded.pendingBackgroundOutputChars = 0
+	i.guarded.pendingBackgroundOutputTruncated = false
+	i.guardedMu.Unlock()
+	b := &ExecBuffers{status: ExecuteStatusOK}
+	b.backgroundOutput.WriteString(bg)
+	b.backgroundOutputTruncated = trunc
+	namespaceCode := request.Type == "execute"
+	restore := request.Type == "restore"
+	execution := &activeExecution{requestID: id, started: started, maxChars: maxChars, opts: opts, namespaceCode: namespaceCode, restoresNamespace: restore, buffers: b, done: make(chan struct{}), resultTx: make(chan executionOutcome, 1)}
+	i.guardedMu.Lock()
+	if i.guarded.activeExecution != nil {
+		i.guardedMu.Unlock()
+		return InternalExecuteResult{}, fmt.Errorf("Kernel already has an active execution")
+	}
+	i.guarded.activeExecution = execution
+	i.guardedMu.Unlock()
+	frame, err := request.ToJSON()
+	if err != nil {
+		i.guardedMu.Lock()
+		i.guarded.activeExecution = nil
+		i.guardedMu.Unlock()
+		return InternalExecuteResult{}, err
+	}
+	var object map[string]json.RawMessage
+	if err = json.Unmarshal(frame, &object); err != nil {
+		return InternalExecuteResult{}, err
+	}
+	idJSON, _ := json.Marshal(id)
+	object["id"] = idJSON
+	frame, err = json.Marshal(object)
+	if err != nil {
+		return InternalExecuteResult{}, err
+	}
+	if err = i.writeLine(frame); err != nil {
+		i.guardedMu.Lock()
+		if i.guarded.activeExecution == execution {
+			i.guarded.activeExecution = nil
+		}
+		i.guardedMu.Unlock()
+		return InternalExecuteResult{}, err
+	}
+	if opts.Signal != nil {
+		go func() {
+			select {
+			case <-opts.Signal.Cancelled():
+				_ = i.interrupt(&id)
+				time.AfterFunc(time.Duration(KernelAbortGraceMS)*time.Millisecond, func() { i.forceAbort(execution) })
+			case <-execution.done:
+			}
+		}()
+	}
+	select {
+	case outcome := <-execution.resultTx:
+		return outcome.result, outcome.err
+	case <-execution.done:
+		select {
+		case outcome := <-execution.resultTx:
+			return outcome.result, outcome.err
+		default:
+			return InternalExecuteResult{}, fmt.Errorf("Kernel has been shut down")
+		}
+	}
 }
