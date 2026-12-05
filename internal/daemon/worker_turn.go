@@ -63,7 +63,7 @@ func (r *TurnRunner) Run(ctx context.Context) {
 		for {
 			r.Mu.Lock()
 			core := r.Core
-			if core == nil || core.HoldsBackgroundWakes() || (r.Paused != nil && r.Paused()) {
+			if core == nil || core.QueuedInputSuspended || core.HoldsBackgroundWakes() || (r.Paused != nil && r.Paused()) {
 				r.Mu.Unlock()
 				break
 			}
@@ -78,6 +78,8 @@ func (r *TurnRunner) Run(ctx context.Context) {
 				break
 			}
 			core.Busy = true
+			core.AbortRequested = false
+			core.TurnCancelled = false
 			r.Mu.Unlock()
 			if r.BeforeExecute != nil {
 				r.BeforeExecute(lane, batch)

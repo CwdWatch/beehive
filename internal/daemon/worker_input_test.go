@@ -126,7 +126,7 @@ func TestWorkerAbortParksQueueVisibleInputsThenResumesThem(t *testing.T) {
 		t.Fatalf("abort did not park visible queue: %+v", worker.Core)
 	}
 	worker.HandleAbortAndSendQueued()
-	if worker.Core.QueuedInputSuspended || !worker.Core.ForcedAllSteering {
+	if worker.Core.QueuedInputSuspended || !worker.Core.ForcedAllSteering || !worker.Core.Steering[0].ForcedBatch {
 		t.Fatalf("abort-and-send did not resume preserved inputs: %+v", worker.Core)
 	}
 }

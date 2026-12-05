@@ -98,6 +98,11 @@ func (w *Worker) Start(ctx context.Context) error {
 		}
 		turnCtx, turnCancel := context.WithCancel(ctx)
 		w.Mu.Lock()
+		if w.Core.TurnCancelled {
+			w.Mu.Unlock()
+			turnCancel()
+			return TurnSettle{Kind: TurnAborted, Text: AbortedTurnSettleError}
+		}
 		w.turnCancel = turnCancel
 		w.Mu.Unlock()
 		defer func() { turnCancel(); w.Mu.Lock(); w.turnCancel = nil; w.Mu.Unlock() }()

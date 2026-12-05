@@ -297,9 +297,21 @@ func (w *Worker) requestAbort(sendQueued bool) {
 	}
 	core.Steering = cancelInvisible(core.Steering)
 	core.FollowUp = cancelInvisible(core.FollowUp)
+	if sendQueued {
+		armed := false
+		for i := range core.Steering {
+			item := &core.Steering[i]
+			if item.QueueVisible && item.AgentMessage == nil && len(item.CustomMessage) == 0 {
+				item.ForcedBatch = true
+				armed = true
+			}
+		}
+		if armed {
+			core.ForcedAllSteering = true
+		}
+	}
 	resume := sendQueued && !core.ShutdownRequested && (len(core.Steering) > 0 || len(core.FollowUp) > 0)
 	if resume {
-		core.ForcedAllSteering = true
 		core.QueuedInputSuspended = false
 	}
 	close(w.stateChanged)
@@ -307,6 +319,9 @@ func (w *Worker) requestAbort(sendQueued bool) {
 	w.Mu.Unlock()
 	if cancel != nil {
 		cancel()
+	}
+	if w.Engine != nil {
+		w.Engine.AbortInFlightTurn()
 	}
 	if resume {
 		select {
