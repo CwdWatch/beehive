@@ -19,3 +19,18 @@ func TestAcpToolResultText(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestAcpWireUpdatesPreservePythonAndRichToolContract(t *testing.T) {
+	start := AcpWireUpdates(map[string]any{"type": "tool_execution_start", "toolCallId": "p", "toolName": "ipython", "args": map[string]any{"code": "x=1", "hidden": true}}, &AcpWireMappingState{})
+	if start[0]["title"] != "Python cell" || start[0]["rawInput"].(map[string]any)["code"] != "x=1" {
+		t.Fatalf("python mapping: %#v", start[0])
+	}
+	end := AcpWireUpdates(map[string]any{"type": "tool_execution_end", "toolCallId": "p", "result": map[string]any{"text": "must be ignored", "details": map[string]any{"attachments": []any{map[string]any{"data": "aGVsbG8="}}, "diffs": []any{1, 2}}}}, &AcpWireMappingState{})
+	if _, ok := end[0]["content"]; ok {
+		t.Fatalf("unexpected text content: %#v", end[0])
+	}
+	meta := end[0]["_meta"].(map[string]any)[BeehiveMetaNamespace].(map[string]any)["ipython"].(map[string]any)
+	if meta["diffCount"] != uint64(2) || meta["attachments"].([]any)[0].(map[string]any)["bytes"] != uint64(5) {
+		t.Fatalf("rich output metadata: %#v", meta)
+	}
+}

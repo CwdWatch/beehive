@@ -49,7 +49,7 @@ const (
 )
 
 func AcpToolKindOf(tool string) AcpToolKind {
-	if tool == "bash" || tool == "python_repl" || strings.HasPrefix(tool, "python_") {
+	if tool == "bash" || tool == "python_repl" || tool == "python" || tool == "ipython" {
 		return AcpToolExecute
 	}
 	switch tool {

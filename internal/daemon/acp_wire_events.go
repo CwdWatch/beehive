@@ -74,7 +74,7 @@ func AcpWireUpdates(event map[string]any, state *AcpWireMappingState) []AcpSessi
 			args = map[string]any{}
 		}
 		title := name
-		if name == "python_repl" || strings.HasPrefix(name, "python_") {
+		if name == "python_repl" || name == "python" || name == "ipython" {
 			title = "Python cell"
 			if a, ok := args.(map[string]any); ok {
 				if code, ok := a["code"]; ok {
@@ -99,6 +99,7 @@ func AcpWireUpdates(event map[string]any, state *AcpWireMappingState) []AcpSessi
 	case "bash_start":
 		command := strValue(event["command"])
 		id, has := event["runId"].(string)
+		state.ActiveBashRunID = ""
 		if has {
 			state.ActiveBashRunID = id
 		}
@@ -136,12 +137,6 @@ func AcpBashToolCallID(id string, hasID bool) string {
 func AcpToolResultText(v any) string {
 	if m, ok := v.(map[string]any); ok {
 		if s, ok := m["output"].(string); ok {
-			if s != "" {
-				return s
-			}
-			return ""
-		}
-		if s, ok := m["text"].(string); ok {
 			if s != "" {
 				return s
 			}
@@ -191,7 +186,9 @@ func acpChildUpdate(e map[string]any) []AcpSessionUpdate {
 func acpRefineComplete(e map[string]any) []AcpSessionUpdate {
 	r, _ := e["result"].(map[string]any)
 	var changes []string
+	var cp *[]string
 	if rows, ok := r["appliedEdits"].([]any); ok {
+		changes = []string{}
 		for _, raw := range rows {
 			edit, ok := raw.(map[string]any)
 			if !ok || edit["applied"] != true {
@@ -205,8 +202,7 @@ func acpRefineComplete(e map[string]any) []AcpSessionUpdate {
 			}
 		}
 	}
-	var cp *[]string
-	if len(changes) > 0 {
+	if changes != nil {
 		cp = &changes
 	}
 	return acpMetaInfo(BeehiveSessionMeta{Refinement: &BeehiveRefinementMeta{Status: "complete", Summary: stringPtr(r["summary"]), Changes: cp}})
