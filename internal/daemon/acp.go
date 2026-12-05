@@ -16,22 +16,17 @@ func AcpInternalError(id any, details string) map[string]any {
 // AcpSameCwd matches paths canonically, then falls back to file identity for
 // equivalent mount paths.
 func AcpSameCwd(requested, actual string) bool {
-	left, err := filepath.Abs(requested)
-	if err != nil {
-		left = requested
+	canonical := func(path string) string {
+		resolved, err := filepath.EvalSymlinks(path)
+		if err == nil {
+			if absolute, err := filepath.Abs(resolved); err == nil {
+				return absolute
+			}
+		}
+		return path
 	}
-	right, err := filepath.Abs(actual)
-	if err != nil {
-		right = actual
-	}
-	left, err = filepath.EvalSymlinks(left)
-	if err != nil {
-		left = filepath.Clean(left)
-	}
-	right, err = filepath.EvalSymlinks(right)
-	if err != nil {
-		right = filepath.Clean(right)
-	}
+	left := canonical(requested)
+	right := canonical(actual)
 	if left == right {
 		return true
 	}

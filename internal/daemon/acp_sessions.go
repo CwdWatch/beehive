@@ -153,8 +153,8 @@ func AcpHandleSessionList(id any, params map[string]any, state *AcpDaemonState, 
 			continue
 		}
 		if cwd != nil {
-			rowCwd, _ := row["cwd"].(string)
-			if rowCwd == "" || !AcpSameCwd(*cwd, rowCwd) {
+			rowCwd, ok := row["cwd"].(string)
+			if !ok || !AcpSameCwd(*cwd, rowCwd) {
 				continue
 			}
 		}
