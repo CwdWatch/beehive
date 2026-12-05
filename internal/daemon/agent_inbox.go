@@ -17,12 +17,14 @@ type InboxReadHook func(*core.SessionInbox)
 func (e *AgentSessionEngine) SetInbox(inbox *core.SessionInbox) {
 	e.inboxMu.Lock()
 	e.inbox = inbox
+	e.inboxArrivals = nil
 	e.inboxMu.Unlock()
 }
 
 func (e *AgentSessionEngine) ClearInbox() {
 	e.inboxMu.Lock()
 	e.inbox = nil
+	e.inboxArrivals = nil
 	e.inboxMu.Unlock()
 }
 
@@ -57,7 +59,28 @@ func (e *AgentSessionEngine) PushToLiveInbox(inbox *core.SessionInbox, notice co
 	if inbox == nil || e.inbox != inbox {
 		return core.InboxMessage{}, false
 	}
-	return inbox.Push(notice, atMS), true
+	message := inbox.Push(notice, atMS)
+	e.inboxArrivals = append(e.inboxArrivals, message)
+	return message, true
+}
+
+func (e *AgentSessionEngine) inboxArrivalBatch(inbox *core.SessionInbox) ([]core.InboxMessage, bool) {
+	e.inboxMu.Lock()
+	defer e.inboxMu.Unlock()
+	if inbox == nil || e.inbox != inbox {
+		return nil, false
+	}
+	return append([]core.InboxMessage(nil), e.inboxArrivals...), true
+}
+
+func (e *AgentSessionEngine) setInboxArrivalBatch(inbox *core.SessionInbox, batch []core.InboxMessage) bool {
+	e.inboxMu.Lock()
+	defer e.inboxMu.Unlock()
+	if inbox == nil || e.inbox != inbox {
+		return false
+	}
+	e.inboxArrivals = append(e.inboxArrivals[:0], batch...)
+	return true
 }
 
 func inbox_enabled(cwd, agentDir string) bool {
@@ -227,24 +250,7 @@ func (w *Worker) refreshInboxReminderRows(engine *AgentSessionEngine, inbox *cor
 		w.Mu.Unlock()
 		return
 	}
-	_, message, ok := core.UnreadInboxReminder(inbox.WaitingMessages())
-	changed := false
-	if !ok {
-		before := len(w.Core.Steering) + len(w.Core.FollowUp)
-		w.Core.Steering = removeInboxReminderRows(w.Core.Steering)
-		w.Core.FollowUp = removeInboxReminderRows(w.Core.FollowUp)
-		changed = before != len(w.Core.Steering)+len(w.Core.FollowUp)
-	} else {
-		message = inbox.WithPersistenceErrorClause(message)
-		for _, lane := range []*[]QueuedItem{&w.Core.Steering, &w.Core.FollowUp} {
-			for index := range *lane {
-				item := &(*lane)[index]
-				if item.QueueKey != nil && *item.QueueKey == "inbox:reminder" {
-					changed = rerenderInboxNotice(item, message) || changed
-				}
-			}
-		}
-	}
+	changed := (workerAgentMessageInbox{engine: engine, inbox: inbox}).RefreshWakeRows(w.Core)
 	if changed && journal != nil {
 		_ = w.checkpointInboxQueue(journal, "steer_queued", false)
 	}
