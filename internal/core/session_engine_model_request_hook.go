@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/csmoke66/beehive/internal/agent"
-	"github.com/csmoke66/beehive/internal/types"
 )
 
 // ContextTokens estimates request context size from the newest measured assistant usage
@@ -54,9 +53,10 @@ func PluginNotesOnRequest(stream agent.StreamFn, plugins *SessionPlugins, toolOu
 		if len(notes) > 0 {
 			joined := strings.Join(notes, "\n\n")
 			if request.TailContext != nil {
-				request.TailContext = ptrString(*request.TailContext + "\n\n" + joined)
+				tailContext := *request.TailContext + "\n\n" + joined
+				request.TailContext = &tailContext
 			} else {
-				request.TailContext = ptrString(joined)
+				request.TailContext = &joined
 			}
 		}
 		return stream(ctx, model, request, options)

@@ -4,9 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"sort"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/csmoke66/beehive/internal/agent"
 	"github.com/csmoke66/beehive/internal/ai"
@@ -54,7 +52,8 @@ func conversationBlock(messages []AgentMessage) string {
 	return "<conversation>\n" + SerializeSummaryConversation(messages) + "\n</conversation>\n\n"
 }
 func summaryUserRequest(text string) []AgentMessage {
-	return []AgentMessage{{Role: "user", Content: json.RawMessage(strQuote(text)), User: &agent.UserMessage{Content: text}}}
+	content, _ := json.Marshal(text)
+	return []AgentMessage{{Role: "user", Content: content, User: &agent.UserMessage{Content: text}}}
 }
 func BuildSummarizationRequest(messages []AgentMessage, customInstructions, previousSummary, recentStateAnchor *string) []AgentMessage {
 	var b strings.Builder
@@ -117,7 +116,17 @@ func CompleteSummaryCall(model *types.Model, sessionID string, apiKey *string, h
 		if message.RoleName() != "user" || message.User == nil {
 			continue
 		}
-		messages = append(messages, types.Message{Role: "user", User: &types.UserMessage{Content: types.UserContent{Blocks: []types.UserContentBlock{{Type: "text", Text: message.User.Content}}}}})
+		var userText string
+		if text, ok := message.User.Content.(string); ok {
+			userText = text
+		} else {
+			content, marshalErr := json.Marshal(message.User.Content)
+			if marshalErr != nil {
+				continue
+			}
+			userText = UserText(content)
+		}
+		messages = append(messages, types.Message{Role: "user", User: &types.UserMessage{Content: types.UserContent{Blocks: []types.UserContentBlock{{Type: "text", Text: userText}}}}})
 	}
 	system := SummarizationSystemPrompt
 	ctx := types.Context{SystemPrompt: &system, Messages: messages}

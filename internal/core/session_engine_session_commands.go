@@ -136,7 +136,8 @@ func executeSessionCommand(ctx context.Context, engine *SessionEngine, params *S
 	echo := sessionCommandEchoRow(command)
 	execution.pushMessage(echo)
 	if err := persistRows(engine, []types.CustomMessage{echo}); err != nil {
-		execution.Error = &err
+		errorText := err.Error()
+		execution.Error = &errorText
 		return execution
 	}
 	if command.Name == "refine" {
@@ -163,7 +164,8 @@ func executeSessionCommand(ctx context.Context, engine *SessionEngine, params *S
 		execution.Error = &message
 	}
 	if err := persistRows(engine, execution.Messages[1:]); err != nil {
-		execution.Error = &err
+		errorText := err.Error()
+		execution.Error = &errorText
 	}
 	if command.Name == "refine" {
 		loopMessages := make([]agent.AgentMessage, 0, len(execution.Messages)-1)

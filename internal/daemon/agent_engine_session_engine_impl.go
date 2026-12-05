@@ -606,6 +606,15 @@ func (e *AgentSessionEngine) ClearProgressNote() {
 	}
 }
 
+func (e *AgentSessionEngine) NoteBackgroundWakesPaused() {
+	e.buildMu.Lock()
+	session := e.session
+	e.buildMu.Unlock()
+	if engine, ok := session.(*core.SessionEngine); ok && engine.Telemetry != nil {
+		engine.Telemetry.NoteBackgroundWakesPaused()
+	}
+}
+
 // SetTurnLifecycleHooks installs worker-specific child wake and reply signals.
 func (e *AgentSessionEngine) SetTurnLifecycleHooks(start, done func(), markReply func(string)) {
 	e.wiringMu.Lock()

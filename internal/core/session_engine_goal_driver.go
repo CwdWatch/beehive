@@ -55,7 +55,14 @@ func CreationElapsedSeconds(createdAt *uint64, now uint64) uint64 {
 	return (now - *createdAt) / 1000
 }
 func LatestPersistedGoalState(session *SessionManager) types.GoalState {
-	return session.ActiveGoalState()
+	if session == nil {
+		return types.EmptyGoalState()
+	}
+	state := session.ActiveGoalState()
+	if state == nil {
+		return types.EmptyGoalState()
+	}
+	return *state
 }
 func LoadPersistedGoalDriver(session *SessionManager) *GoalDriver {
 	s := LatestPersistedGoalState(session)
@@ -130,11 +137,7 @@ func (d *GoalDriver) SetState(session *SessionManager, next types.GoalState) err
 	if e != nil {
 		return e
 	}
-	var v any
-	if e = json.Unmarshal(b, &v); e != nil {
-		return e
-	}
-	if e = session.AppendCustomEntry(GoalStateCustomType, &v); e != nil {
+	if _, e = session.AppendCustomEntry(GoalStateCustomType, b); e != nil {
 		return e
 	}
 	if e = session.FlushNow(); e != nil {

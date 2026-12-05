@@ -134,7 +134,7 @@ func (w *Worker) Start(ctx context.Context) error {
 	}
 	runCtx, cancel := context.WithCancel(ctx)
 	w.cancel = cancel
-	runner := &TurnRunner{Core: w.Core, Mu: &w.Mu, Work: w.Work, BeforeExecute: func(_ Lane, batch []QueuedItem) {
+	runner := &TurnRunner{Worker: w, Core: w.Core, Mu: &w.Mu, Work: w.Work, BeforeExecute: func(_ Lane, batch []QueuedItem) {
 		w.Mu.Lock()
 		for _, item := range batch {
 			if item.AdmissionID != nil {
@@ -170,21 +170,17 @@ func (w *Worker) Start(ctx context.Context) error {
 		w.turnCancel = turnCancel
 		w.Mu.Unlock()
 		defer func() { turnCancel(); w.Mu.Lock(); w.turnCancel = nil; w.Mu.Unlock() }()
+		sink := newWorkerTurnEventSink(w, batch, lane)
 		err := w.Engine.RunPrompt(turnCtx, promptRequest(batch[0], batch, lane), func(event EngineEvent) bool {
-			payload, marshalErr := json.Marshal(event)
-			if marshalErr != nil {
-				return false
-			}
-			w.Events.Send(SessionEventFrame(payload))
-			return turnCtx.Err() == nil
+			return turnCtx.Err() == nil && sink.Emit(event)
 		})
-		if err != nil {
-			if turnCtx.Err() != nil {
-				return TurnSettle{Kind: TurnAborted, Text: AbortedTurnSettleError}
-			}
-			return TurnSettle{Kind: TurnFailed, Text: err.Error()}
+		if turnCtx.Err() != nil {
+			w.Mu.Lock()
+			w.Core.TurnCancelled = true
+			w.Mu.Unlock()
+			err = nil
 		}
-		return TurnSettle{Kind: TurnCompleted}
+		return sink.Finish(err)
 	}}
 	go runner.Run(runCtx)
 	if engine, ok := w.Engine.(*AgentSessionEngine); ok {

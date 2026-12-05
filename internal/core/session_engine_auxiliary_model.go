@@ -24,7 +24,7 @@ type auxiliaryCatalog struct {
 }
 
 func readAuxiliaryCatalog(context AuxiliaryModelContext) auxiliaryCatalog {
-	catalog := auxiliaryCatalog{models: append([]types.Model(nil), Catalog().Models...), providers: map[string]ProviderConfig{}}
+	catalog := auxiliaryCatalog{models: append([]types.Model(nil), Catalog().Models()...), providers: map[string]ProviderConfig{}}
 	content, err := os.ReadFile(context.AgentDir + string(os.PathSeparator) + "models.json")
 	if err != nil {
 		return catalog

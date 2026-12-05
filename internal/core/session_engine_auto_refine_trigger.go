@@ -38,7 +38,7 @@ type AutoRefineRound struct {
 }
 
 func (s *AgentSession) compactAutoRefineState() *CompactAutoRefineState {
-	return s.CompactAutoRefine.(*CompactAutoRefineState)
+	return s.CompactAutoRefine
 }
 
 func (s *AgentSession) MarkCompactAutoRefinePending() {
@@ -129,7 +129,7 @@ func (s *AgentSession) ConsumeCompactAutoRefine(ctx context.Context, model *type
 			runErr = err
 		} else if review == nil {
 			outcome.Kind = AutoRefineRoundDeclined
-		} else if s.AgentState().IsStreaming {
+		} else if s.Agent.State().IsStreaming {
 			outcome = AutoRefineRound{Kind: AutoRefineRoundDeferred, Review: review}
 		} else if !s.CompactAutoRefineBranchVersionUnchanged(version) {
 			outcome.Kind = AutoRefineRoundDeclined

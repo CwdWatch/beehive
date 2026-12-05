@@ -61,3 +61,15 @@ func TestTrackProviderStatusViewedCountsOnlyExpiredAndError(t *testing.T) {
 		t.Fatalf("tracked event = %q %#v, want %q %#v", record.name, record.properties, "provider status viewed", want)
 	}
 }
+
+func TestSessionTelemetryNoteBackgroundWakesPaused(t *testing.T) {
+	telemetry := &SessionTelemetry{}
+	telemetry.NoteBackgroundWakesPaused()
+	telemetry.NoteBackgroundWakesPaused()
+	telemetry.mu.Lock()
+	got := telemetry.State["background_wake_pause_count"]
+	telemetry.mu.Unlock()
+	if got != uint64(2) {
+		t.Fatalf("background_wake_pause_count = %v, want 2", got)
+	}
+}

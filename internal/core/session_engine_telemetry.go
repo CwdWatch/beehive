@@ -81,3 +81,19 @@ func (s *SessionTelemetry) NoteChildUsageAttributed(usage types.Usage) {
 }
 
 func (s *SessionTelemetry) End() bool { return s != nil && s.ended.CompareAndSwap(false, true) }
+
+func (s *SessionTelemetry) NoteBackgroundWakesPaused() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.State == nil {
+		s.State = make(map[string]any)
+	}
+	count, _ := s.State["background_wake_pause_count"].(uint64)
+	if count < ^uint64(0) {
+		count++
+	}
+	s.State["background_wake_pause_count"] = count
+}

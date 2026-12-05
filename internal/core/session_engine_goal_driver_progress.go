@@ -2,7 +2,6 @@ package core
 
 import (
 	"github.com/csmoke66/beehive/internal/agent"
-	"github.com/csmoke66/beehive/internal/types"
 	"math"
 	"strings"
 )
