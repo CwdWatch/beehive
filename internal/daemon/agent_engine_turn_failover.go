@@ -225,7 +225,7 @@ func (s *FailoverState) TakePendingModelChanges() []types.ModelChangeEntry {
 }
 
 // RunWithProviderFailover wraps a turn with backup switching and primary restoration.
-func (e *AgentSessionEngine) RunWithProviderFailover(ctx context.Context, state *FailoverState, quick core.ProviderRetryPolicy, policy core.ProviderFailoverPolicy, candidates []agent.Model, attempt func() (*agent.AssistantMessage, error), emitRetry func(core.AutoRetryEvent), emitEngineEvent func(EngineEvent) bool, wait func(context.Context, time.Duration) bool) (*agent.AssistantMessage, error) {
+func (e *AgentSessionEngine) RunWithProviderFailover(ctx context.Context, state *FailoverState, quick core.ProviderRetryPolicy, policy core.ProviderFailoverPolicy, candidates []agent.Model, attempt func() (*agent.AssistantMessage, error), emitRetry func(core.AutoRetryEvent), emitEngineEvent func(EngineEvent) bool, wait func(context.Context, time.Duration) bool, hooks ...core.ProviderFailoverHooks) (*agent.AssistantMessage, error) {
 	if err := state.CapturePrimarySession(e); err != nil {
 		return nil, err
 	}
@@ -260,7 +260,7 @@ func (e *AgentSessionEngine) RunWithProviderFailover(ctx context.Context, state 
 		state.mu.Unlock()
 		return &name, nil
 	}
-	message, err := core.RunTurnWithProviderFailover(ctx, quick, policy, candidates, model.ContextWindow, attempt, emitRetry, wait, switchTo, restore)
+	message, err := core.RunTurnWithProviderFailover(ctx, quick, policy, candidates, model.ContextWindow, attempt, emitRetry, wait, switchTo, restore, hooks...)
 	if subscription != nil {
 		subscription.Unsubscribe()
 	}

@@ -1,6 +1,17 @@
 package daemon
 
-import "sync"
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"sync"
+	"time"
+	"weak"
+
+	"github.com/csmoke66/beehive/internal/core"
+)
 
 // EngineCallbacks are the worker-owned hooks installed on a session engine.
 type EngineCallbacks struct {
@@ -12,9 +23,9 @@ type EngineCallbacks struct {
 	LateAgentMessage     func(string, string)
 	RegisteredJobsProbe  func() bool
 	SummaryDelta         func(string)
-	RefinementCompletion func()
-	KernelNotice         func(any)
-	BashConsumed         func(any)
+	RefinementCompletion func(RefinementPending)
+	KernelNotice         func(core.KernelNotice)
+	BashConsumed         func(core.BashConsumedNotice)
 	ProgressNote         func(string, uint64)
 }
 
@@ -29,18 +40,22 @@ type EngineWiring struct {
 	LateAgentMessage     func(string, string)
 	RegisteredJobsProbe  func() bool
 	SummaryDelta         func(string)
-	RefinementCompletion func()
+	RefinementCompletion func(RefinementPending)
 	SessionClosed        func() bool
 	InboxEnabled         func() bool
-	AdmitInboxNotice     func(any) bool
-	AdmitKernelNotice    func(any)
-	WithdrawBashNotice   func(any)
+	AdmitInboxNotice     func(core.KernelNotice) bool
+	AdmitKernelNotice    func(core.KernelNotice)
+	WithdrawBashNotice   func(core.BashConsumedNotice)
 	ProgressNote         func(string, uint64)
 }
 
 // WireAgentEngine installs the worker-owned routing seams on a newly built engine.
 // Inbox notices fall back to a full kernel notice if inbox admission races retirement.
-func WireAgentEngine(engine *WiredAgentEngine, wiring EngineWiring) {
+type workerCallbackRegistrar interface {
+	SetWorkerCallbacks(EngineCallbacks)
+}
+
+func WireAgentEngine(engine workerCallbackRegistrar, wiring EngineWiring) {
 	callbacks := EngineCallbacks{
 		AutonomousAdmission:  wiring.AutonomousAdmission,
 		AutonomousQueuePurge: wiring.AutonomousQueuePurge,
@@ -53,7 +68,7 @@ func WireAgentEngine(engine *WiredAgentEngine, wiring EngineWiring) {
 		RefinementCompletion: wiring.RefinementCompletion,
 		ProgressNote:         wiring.ProgressNote,
 	}
-	callbacks.KernelNotice = func(notice any) {
+	callbacks.KernelNotice = func(notice core.KernelNotice) {
 		if wiring.SessionClosed != nil && wiring.SessionClosed() {
 			return
 		}
@@ -66,7 +81,7 @@ func WireAgentEngine(engine *WiredAgentEngine, wiring EngineWiring) {
 			}
 		}
 	}
-	callbacks.BashConsumed = func(notice any) {
+	callbacks.BashConsumed = func(notice core.BashConsumedNotice) {
 		if wiring.WithdrawBashNotice != nil {
 			wiring.WithdrawBashNotice(notice)
 		}
@@ -91,4 +106,321 @@ func (e *WiredAgentEngine) WorkerCallbacks() EngineCallbacks {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 	return e.callbacks
+}
+
+// workerEngineWiring binds Rust's worker-owned callback seams to the existing
+// worker queue, recovery journal, event pump, inbox, and scheduled-job store.
+func (w *Worker) workerEngineWiring(engine *AgentSessionEngine) EngineWiring {
+	engineRef := weak.Make(engine)
+	workerRef := weak.Make(w)
+	refineCore := &RefinementCore{}
+	return EngineWiring{
+		AutonomousAdmission: func(text string) {
+			if worker := workerRef.Value(); worker != nil {
+				worker.AdmitAutonomousFollowUp(text)
+			}
+		},
+		AutonomousQueuePurge: func() {
+			worker := workerRef.Value()
+			if worker == nil {
+				return
+			}
+			worker.Mu.Lock()
+			if worker.Core != nil {
+				worker.Core.Steering = removeQueueKey(worker.Core.Steering, AutonomousQueueKey)
+				worker.Core.FollowUp = removeQueueKey(worker.Core.FollowUp, AutonomousQueueKey)
+			}
+			worker.Mu.Unlock()
+			worker.clearWithdrawnProgressNote()
+			worker.checkpointQueueRecovery(QueueCheckpoint{Operation: "queue_purged"})
+		},
+		GoalAdmissionProbe: func() bool {
+			worker := workerRef.Value()
+			if worker == nil {
+				return false
+			}
+			worker.Mu.Lock()
+			defer worker.Mu.Unlock()
+			return worker.Core != nil && (worker.Core.QueuedInputSuspended || len(worker.Core.Steering) != 0 || len(worker.Core.FollowUp) != 0)
+		},
+		GoalAdmission: func(value any) {
+			work, ok := value.(GoalTurnEndWork)
+			if !ok {
+				return
+			}
+			worker := workerRef.Value()
+			if worker == nil {
+				return
+			}
+			worker.AdmitGoalFollowUp(work)
+			if live := engineRef.Value(); live != nil && !live.SessionIsClosed() {
+				live.ReleaseGoalWorkContinuation(work)
+			}
+		},
+		GoalQueuePurge: func() {
+			worker := workerRef.Value()
+			if worker == nil {
+				return
+			}
+			worker.Mu.Lock()
+			if worker.Core != nil {
+				worker.Core.Steering = removeGoalContextItems(worker.Core.Steering)
+				worker.Core.FollowUp = removeGoalContextItems(worker.Core.FollowUp)
+			}
+			worker.Mu.Unlock()
+			worker.clearWithdrawnProgressNote()
+			worker.checkpointQueueRecovery(QueueCheckpoint{Operation: "queue_purged"})
+		},
+		LateAgentMessage: func(toolCallID, message string) {
+			var payload any
+			var raw json.RawMessage
+			if json.Valid([]byte(message)) {
+				raw = json.RawMessage(message)
+				payload = raw
+			} else {
+				payload = message
+			}
+			if worker := workerRef.Value(); worker != nil {
+				worker.emitEngineWorkerEvent(map[string]any{"type": "ipython_sent_agent_message", "toolCallId": toolCallID, "message": payload})
+			}
+		},
+		RegisteredJobsProbe: func() bool {
+			worker := workerRef.Value()
+			if worker == nil {
+				return true
+			}
+			activeID := ""
+			worker.Mu.Lock()
+			if worker.Core != nil {
+				activeID = worker.Core.ActiveSessionID
+			}
+			worker.Mu.Unlock()
+			live := engineRef.Value()
+			if live == nil {
+				return true
+			}
+			jobs, err := listEngineScheduledJobs(live.config.CronStore)
+			if err != nil {
+				return true
+			}
+			for _, job := range jobs {
+				if job.ActiveSessionID == activeID && (job.Status == core.JobStatusActive || job.Status == core.JobStatusPaused) {
+					return true
+				}
+			}
+			return false
+		},
+		SummaryDelta: func(delta string) {
+			if worker := workerRef.Value(); worker != nil {
+				worker.emitEngineWorkerEvent(CompactionSummaryDeltaEvent(delta))
+			}
+		},
+		RefinementCompletion: func(pending RefinementPending) {
+			worker := workerRef.Value()
+			if worker == nil {
+				return
+			}
+			var origin *RefinementOrigin
+			worker.Mu.Lock()
+			if worker.Core != nil && worker.Core.Store != nil {
+				origin = &RefinementOrigin{SessionID: worker.Core.Store.Header.ID, Generation: worker.Core.Generation}
+			}
+			worker.Mu.Unlock()
+			if origin == nil {
+				return
+			}
+			refineCore.mu.Lock()
+			refineCore.Origin = origin
+			refineCore.mu.Unlock()
+			CompletionSink(context.Background(), refineCore, worker, pending)
+		},
+		SessionClosed: func() bool {
+			live := engineRef.Value()
+			return live == nil || live.SessionIsClosed()
+		},
+		InboxEnabled: func() bool {
+			live := engineRef.Value()
+			return live != nil && inbox_enabled(live.CWD(), live.config.AgentDir)
+		},
+		AdmitInboxNotice: func(notice core.KernelNotice) bool {
+			live := engineRef.Value()
+			if live == nil {
+				return false
+			}
+			inbox := live.Inbox()
+			fields, ok := core.InboxNoticeFields(notice)
+			if inbox == nil || !ok {
+				return false
+			}
+			worker := workerRef.Value()
+			if worker == nil {
+				return false
+			}
+			_, err := worker.AdmitInboxNotice(inbox, live, fields, LaneSteering, live.SessionIsClosed)
+			return err == nil
+		},
+		AdmitKernelNotice: func(notice core.KernelNotice) {
+			if live, worker := engineRef.Value(), workerRef.Value(); live != nil && worker != nil {
+				worker.AdmitKernelNotice(notice, live.SessionIsClosed)
+			}
+		},
+		WithdrawBashNotice: func(notice core.BashConsumedNotice) {
+			if live, worker := engineRef.Value(), workerRef.Value(); live != nil && worker != nil {
+				worker.WithdrawBashCompletion(live.Inbox(), live, notice)
+			}
+		},
+		ProgressNote: func(message string, timestamp uint64) {
+			if worker := workerRef.Value(); worker != nil {
+				worker.emitEngineWorkerEvent(map[string]any{"type": "rlm_progress_note", "message": message, "timestamp": timestamp})
+			}
+		},
+	}
+}
+
+func removeQueueKey(items []QueuedItem, key string) []QueuedItem {
+	kept := items[:0]
+	for _, item := range items {
+		if item.QueueKey == nil || *item.QueueKey != key {
+			kept = append(kept, item)
+		}
+	}
+	return kept
+}
+
+func removeGoalContextItems(items []QueuedItem) []QueuedItem {
+	kept := items[:0]
+	for _, item := range items {
+		if !isGoalContextItem(item) {
+			kept = append(kept, item)
+		}
+	}
+	return kept
+}
+
+func (w *Worker) emitEngineWorkerEvent(value any) {
+	if w == nil {
+		return
+	}
+	frame, err := json.Marshal(value)
+	if err != nil {
+		log.Printf("encode worker engine event: %v", err)
+		return
+	}
+	w.Mu.Lock()
+	if w.Events == nil || w.Core == nil {
+		w.Mu.Unlock()
+		return
+	}
+	events, coreState := w.Events, w.Core
+	sequenced, err := coreState.SessionEventPayload(frame)
+	w.Mu.Unlock()
+	if err != nil {
+		log.Printf("sequence worker engine event: %v", err)
+		return
+	}
+	events.Send(SessionEventFrame(sequenced))
+}
+
+func (w *Worker) EmitRefinementRow(ctx context.Context, sessionID, generation string, row json.RawMessage) {
+	if err := ctx.Err(); err != nil {
+		return
+	}
+	var entry SessionStoreEntry
+	if json.Unmarshal(row, &entry) != nil || entry.Type == "" {
+		return
+	}
+	w.Mu.Lock()
+	defer w.Mu.Unlock()
+	if w.Core == nil || w.Core.Store == nil || w.Core.Store.Header.ID != sessionID || w.Core.Generation != generation {
+		return
+	}
+	start := len(w.Core.Store.Entries)
+	fields := entry.Fields
+	if fields == nil {
+		fields = make(map[string]json.RawMessage)
+	}
+	timestamp := entry.Timestamp
+	if timestamp == "" {
+		timestamp = NowISO()
+	}
+	w.Core.Store.AppendEntry(entry.Type, fields, timestamp)
+	if err := w.Core.Store.PersistAppended(start); err != nil {
+		log.Printf("persist refinement row for session %s: %v", sessionID, err)
+	}
+}
+
+func (w *Worker) EmitRefinementEvent(ctx context.Context, sessionID, generation string, event json.RawMessage) {
+	if err := ctx.Err(); err != nil {
+		return
+	}
+	w.Mu.Lock()
+	valid := w.Core != nil && w.Core.Store != nil && w.Core.Store.Header.ID == sessionID && w.Core.Generation == generation
+	w.Mu.Unlock()
+	if !valid {
+		return
+	}
+	var payload any
+	if err := json.Unmarshal(event, &payload); err != nil {
+		log.Printf("decode refinement event for session %s: %v", sessionID, err)
+		return
+	}
+	w.emitEngineWorkerEvent(payload)
+}
+
+func listEngineScheduledJobs(configured any) ([]core.AgentCronJob, error) {
+	switch jobs := configured.(type) {
+	case *ScheduledJobs:
+		return jobs.List()
+	case KernelCronWiring:
+		return jobs.Store.List()
+	case *KernelCronWiring:
+		if jobs != nil {
+			return jobs.Store.List()
+		}
+	case ScheduledJobStore:
+		return jobs.List()
+	}
+	return nil, nil
+}
+
+func (w *Worker) installWorkerEngineWiring(engine *AgentSessionEngine) {
+	WireAgentEngine(engine, w.workerEngineWiring(engine))
+}
+
+// PushRosterDelta publishes the current worker summary to the supervisor.
+func (w *Worker) PushRosterDelta() error {
+	if w == nil {
+		return errors.New("worker is unavailable")
+	}
+	w.Mu.Lock()
+	if w.Core == nil {
+		w.Mu.Unlock()
+		return errors.New("worker session core is unavailable")
+	}
+	coreState := *w.Core
+	summary := attachSessionSummary(w, coreState)
+	token, instance, socket := w.Config.Token, w.Config.WorkerInstanceID, w.Config.SupervisorSocketPath
+	w.Mu.Unlock()
+	if token == "" {
+		return errors.New("worker roster delta requires a worker token")
+	}
+	if socket == "" {
+		return errors.New("worker roster delta requires a supervisor socket")
+	}
+	encoded, err := json.Marshal(summary)
+	if err != nil {
+		return fmt.Errorf("encode worker roster summary: %w", err)
+	}
+	command := map[string]any{"type": "worker_roster_delta", "workerToken": token, "summary": json.RawMessage(encoded)}
+	if instance != "" {
+		command["workerInstanceId"] = instance
+	}
+	if source, ok := w.Engine.(interface{ NextRosterDeltaSequence() uint64 }); ok {
+		sequence := source.NextRosterDeltaSequence()
+		command["sequence"] = sequence
+	}
+	if _, err := NewSupervisorLink(socket).RequestSuccess(command, 30*time.Second); err != nil {
+		return fmt.Errorf("publish worker roster delta: %w", err)
+	}
+	return nil
 }

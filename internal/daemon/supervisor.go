@@ -47,6 +47,9 @@ type Supervisor struct {
 	rlmLedger             *RLMChildLedger
 	lastPublishedRosterMu sync.Mutex
 	lastPublishedRoster   map[string]json.RawMessage
+	rosterMu              sync.Mutex
+	roster                *AgentRoster
+	passiveCatalog        *PassiveCatalog
 	compactionJournal     *TerminalCompactionJournal
 }
 
@@ -94,7 +97,7 @@ func NewSupervisor(options SupervisorOptions) (*Supervisor, error) {
 	if err := os.Rename(temporaryPath, filepath.Join(descriptorDir, "supervisor-config")); err != nil {
 		return nil, fmt.Errorf("persist supervisor config: %w", err)
 	}
-	return &Supervisor{
+	s := &Supervisor{
 		options: options, descriptorDir: descriptorDir,
 		registry: NewSessionRegistry(), events: make(chan json.RawMessage, 256),
 		subscribers: NewSessionSubscribers(), clientConnections: make(map[string]string),
@@ -104,7 +107,10 @@ func NewSupervisor(options SupervisorOptions) (*Supervisor, error) {
 		log:                 NewRotatingLog(DaemonLogPath(options.SocketPath, options.AgentDir)),
 		daemonEventCounts:   NewDaemonEventCounts(),
 		lastPublishedRoster: make(map[string]json.RawMessage),
-	}, nil
+		roster:              NewAgentRoster(),
+	}
+	s.passiveCatalog = &PassiveCatalog{AgentDir: options.AgentDir, IsOwned: func(path, canonicalPath string) bool { return s.registry.FindBySessionFile(path) != nil }}
+	return s, nil
 }
 
 // Run binds the client socket, recovers persisted workers, accepts clients, and

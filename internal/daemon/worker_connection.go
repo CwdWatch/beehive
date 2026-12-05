@@ -6,6 +6,7 @@ import (
 	"errors"
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
 type AuthOutcome uint8
@@ -140,6 +141,21 @@ func (s *ConnectionSink) MarkClosed() {
 	s.cond.Broadcast()
 	s.mu.Unlock()
 }
+func (s *ConnectionSink) WaitFlushedFor(gate uint64, timeout time.Duration) bool {
+	if gate < s.entrySeq {
+		return true
+	}
+	deadline := time.Now().Add(timeout)
+	timer := time.AfterFunc(timeout, func() { s.mu.Lock(); s.cond.Broadcast(); s.mu.Unlock() })
+	defer timer.Stop()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for !s.closed && s.flushed < gate && time.Now().Before(deadline) {
+		s.cond.Wait()
+	}
+	return s.flushed >= gate
+}
+
 func (s *ConnectionSink) WaitFlushed(gate uint64) {
 	if gate < s.entrySeq {
 		return

@@ -5,6 +5,9 @@ import (
 	"github.com/csmoke66/beehive/internal/types"
 )
 
+// AgentRosterEntry is the daemon-facing wire summary maintained by AgentRoster.
+type AgentRosterEntry = types.AgentRosterEntry
+
 // AgentRoster owns worker summaries, their convergent indexes, and delta watermarks.
 type AgentRoster struct {
 	entries                               map[string]*types.AgentRosterEntry

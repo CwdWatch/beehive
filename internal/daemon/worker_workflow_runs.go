@@ -27,6 +27,14 @@ func NewWorkflowRunRegistry() *WorkflowRunRegistry {
 }
 func (r *WorkflowRunRegistry) Begin(generation, name string, input json.RawMessage) (string, bool) {
 	canonical := strings.TrimSpace(string(input))
+	var value any
+	decoder := json.NewDecoder(strings.NewReader(string(input)))
+	decoder.UseNumber()
+	if json.Valid(input) && decoder.Decode(&value) == nil {
+		if encoded, err := json.Marshal(value); err == nil {
+			canonical = string(encoded)
+		}
+	}
 	key := generation + "\x00" + name + "\x00" + canonical
 	r.mu.Lock()
 	defer r.mu.Unlock()

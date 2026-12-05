@@ -80,6 +80,8 @@ type AgentSessionEngine struct {
 	staleGoalMu             sync.Mutex
 	staleGoalTerminal       error
 	wiringMu                sync.RWMutex
+	workerCallbacks         EngineCallbacks
+	rlmProgressNoteEmit     core.RlmProgressNoteEmit
 	compactionSummarySink   func(string) bool
 	refinementSinkMu        sync.RWMutex
 	backgroundRefinement    func(core.PendingRefine)
@@ -90,6 +92,10 @@ type AgentSessionEngine struct {
 	sessionFile             *string
 	link                    *SupervisorLink
 	children                *SupervisorChildSessions
+	childStateMu            sync.Mutex
+	childStateChanged       chan struct{}
+	manualCompactionAbort   *autoCompactionAbortController
+	rosterDeltaSequence     atomic.Uint64
 	rlmDepth                atomic.Uint32
 	rlmMaxDepth             atomic.Uint32
 	rlmMaxDepthSource       string
@@ -138,7 +144,7 @@ type sessionBuild struct {
 // NewAgentSessionEngine returns an engine ready for its first lazy build.
 func NewAgentSessionEngine(config AgentEngineConfig) (*AgentSessionEngine, error) {
 	selection := EngineModelSelection{Provider: config.Provider, Model: config.Model, APIKey: config.APIKey, Thinking: config.Thinking}
-	engine := &AgentSessionEngine{operations: &AgentEngineSessionImpl{}, config: config, lifecycle: NewEngineLifecycle(config.CWD), modelSelection: NewModelSelectionState(selection), turnBoundary: &TurnBoundary{}, goalContinuation: &GoalContinuationGate{}, autonomousContinuation: &AutonomousContinuationGate{}}
+	engine := &AgentSessionEngine{operations: &AgentEngineSessionImpl{}, config: config, lifecycle: NewEngineLifecycle(config.CWD), modelSelection: NewModelSelectionState(selection), turnBoundary: &TurnBoundary{}, goalContinuation: &GoalContinuationGate{}, autonomousContinuation: &AutonomousContinuationGate{}, childStateChanged: make(chan struct{})}
 	engine.autonomousDriver = core.NewShellAutonomousDriver(config.CWD)
 	engine.autonomousState = core.CreateAutonomousRuntimeState(nil, nil)
 	engine.autonomousDriverDefault.Store(true)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"sync/atomic"
+	"time"
 )
 
 // DaemonClosingShutdownEvent is the broadcast frame sent before supervisor shutdown.
@@ -141,10 +142,16 @@ func (s *Supervisor) ShutdownResidents() []ShutdownResident {
 	}
 	return out
 }
-func (s *Supervisor) LogShutdown(message string)              { s.logLine(message) }
-func (s *Supervisor) BroadcastShutdown(frame json.RawMessage) { s.events.Send(BroadcastClients, frame) }
-func (s *Supervisor) ClearShutdownRegistry()                  { s.registry.Clear() }
-func (s *Supervisor) PublishAcceptExit()                      { s.acceptExit.Store(true) }
+func (s *Supervisor) LogShutdown(message string) { s.logLine(message) }
+func (s *Supervisor) BroadcastShutdown(frame json.RawMessage) {
+	select {
+	case s.events <- frame:
+	default:
+		s.logLine("shutdown event was dropped because the supervisor event queue is full")
+	}
+}
+func (s *Supervisor) ClearShutdownRegistry() { s.registry.Clear() }
+func (s *Supervisor) PublishAcceptExit()     { s.acceptExit.Store(true) }
 func (s *Supervisor) NotifyShutdownDone() {
 	select {
 	case s.shutdownNotify <- struct{}{}:
@@ -159,7 +166,7 @@ type supervisorShutdownResident struct {
 
 func (row supervisorShutdownResident) RetireStopped() { row.resident.Transition(RetireStopped) }
 func (row supervisorShutdownResident) PersistStopTombstone(ctx context.Context) error {
-	return row.supervisor.persistStopTombstoneStop(ctx, row.resident)
+	return row.supervisor.persistStopTombstoneStop(ctx, row.resident, false)
 }
 func (row supervisorShutdownResident) RouteShutdown(ctx context.Context) error {
 	_, err := row.supervisor.routeCommandTyped(ctx, row.resident, "shutdown", json.RawMessage(`{"daemonShutdown":true}`), time.Duration(RouteTimeoutMS)*time.Millisecond, SupervisorInternal)

@@ -29,3 +29,15 @@ func TestWorkflowRunsCoalesceOnlyWhileActive(t *testing.T) {
 		t.Fatal("completed run incorrectly coalesced")
 	}
 }
+
+func TestWorkflowRunsCanonicalizeJSONInputForActiveDeduplication(t *testing.T) {
+	registry := NewWorkflowRunRegistry()
+	first, duplicate := registry.Begin("g", "repair", json.RawMessage(`{"b":2, "a":1}`))
+	if duplicate {
+		t.Fatal("first run marked duplicate")
+	}
+	second, duplicate := registry.Begin("g", "repair", json.RawMessage(`{"a":1,"b":2}`))
+	if !duplicate || second != first {
+		t.Fatalf("equivalent JSON did not coalesce: first=%q second=%q duplicate=%v", first, second, duplicate)
+	}
+}

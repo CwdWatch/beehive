@@ -245,7 +245,11 @@ func (e *AgentSessionEngine) RunCompaction(ctx context.Context, request Compacti
 		run := e.operations.runCompaction
 		e.operations.mu.RUnlock()
 		if run != nil {
-			return run(ctx, request)
+			manualCtx, cancel := context.WithCancel(ctx)
+			controller := e.SetManualCompactionAbort(cancel)
+			defer cancel()
+			defer e.clearManualCompactionAbort(controller)
+			return run(manualCtx, request)
 		}
 	}
 	var model types.Model
@@ -260,6 +264,11 @@ func (e *AgentSessionEngine) RunCompaction(ctx context.Context, request Compacti
 		}
 		model, apiKey = e.ResolveRequestTarget(model)
 	}
+	manualCtx, manualCancel := context.WithCancel(ctx)
+	manualController := e.SetManualCompactionAbort(manualCancel)
+	defer manualCancel()
+	defer e.clearManualCompactionAbort(manualController)
+	ctx = manualCtx
 	handles := e.BuiltHandles()
 	if handles == nil || handles.Session == nil || handles.Session.Session == nil || handles.Session.Session.Session == nil || handles.TurnAgent == nil {
 		return CompactionOutcome{Kind: "failed", Error: "session not built"}, nil
@@ -614,6 +623,7 @@ func (e *AgentSessionEngine) MarkChildReply(activeSessionID string) {
 	if mark != nil {
 		mark(activeSessionID)
 	}
+	e.RetryGoalContinuation()
 }
 
 // WorkflowHost returns the daemon-backed child host used for local workflow execution.
@@ -636,6 +646,7 @@ func (e *AgentSessionEngine) OnTurnStart() {
 
 // OnTurnDone clears admission-bound state and releases children waiting at the boundary.
 func (e *AgentSessionEngine) OnTurnDone() {
+	e.RetryGoalContinuation()
 	e.FinishPromptContextAdoption(e.PromptContextBoundary())
 	e.turnBoundary.Clear()
 	e.wiringMu.RLock()
@@ -893,7 +904,7 @@ func (e *AgentSessionEngine) PurgeQueuedGoalContexts() {
 
 // CanPassivateWorker is true only when no turn or continuation work can be lost.
 func (e *AgentSessionEngine) CanPassivateWorker() bool {
-	if e.ActiveTurns() != 0 || !e.goalContinuation.SettledPassivationGates() || e.autonomousContinuation.Held() {
+	if e.ActiveTurns() != 0 || !e.goalContinuation.SettledPassivationGates() || e.autonomousContinuation.Held() || e.HasRegisteredJobs() {
 		return false
 	}
 	return e.children == nil || len(e.children.List()) == 0
@@ -901,7 +912,7 @@ func (e *AgentSessionEngine) CanPassivateWorker() bool {
 
 // ReleaseSettledChildKernel releases the core kernel only after passivation gates settle.
 func (e *AgentSessionEngine) ReleaseSettledChildKernel(ctx context.Context) error {
-	if e.ActiveTurns() != 0 || !e.goalContinuation.SettledPassivationGates() || e.autonomousContinuation.Held() {
+	if e.ActiveTurns() != 0 || !e.goalContinuation.SettledPassivationGates() || e.autonomousContinuation.Held() || e.HasRegisteredJobs() {
 		return nil
 	}
 	e.buildMu.Lock()

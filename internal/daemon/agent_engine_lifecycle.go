@@ -280,6 +280,8 @@ type SessionBuildWiring struct {
 	CompactionSummarySink func(string) bool
 	RLMUsageStore         any
 	ProgressNoteEmit      func(string) error
+	RLMProgressNoteEmit   core.RlmProgressNoteEmit
+	HostRequestHandlers   *core.HostRequestHandlers
 	RLMDepth              uint32
 	RLMMaxDepth           uint32
 	FactoryChild          bool
@@ -385,6 +387,13 @@ func (e *AgentSessionEngine) SetProgressNoteEmit(emit func(string) error) {
 	e.wiringMu.Unlock()
 }
 
+// SetRLMProgressNoteEmit installs the timestamp-preserving RLM host event sink.
+func (e *AgentSessionEngine) SetRLMProgressNoteEmit(emit core.RlmProgressNoteEmit) {
+	e.wiringMu.Lock()
+	e.rlmProgressNoteEmit = emit
+	e.wiringMu.Unlock()
+}
+
 // BuildWiring snapshots worker sinks for adoption by a new core session.
 func (e *AgentSessionEngine) BuildWiring() SessionBuildWiring {
 	e.wiringMu.Lock()
@@ -405,7 +414,7 @@ func (e *AgentSessionEngine) BuildWiring() SessionBuildWiring {
 	e.hasPendingBranch = false
 	resources := e.CreateResources()
 	scope := e.StartupScope()
-	return SessionBuildWiring{CompactionSummarySink: e.compactionSummarySink, RLMUsageStore: e.rlmUsageStore, ProgressNoteEmit: e.progressNoteEmit, RLMDepth: e.rlmDepth.Load(), RLMMaxDepth: e.rlmMaxDepth.Load(), FactoryChild: e.factoryChild.Load(), ChildScript: script, SemanticSpawn: semantic, PendingBranch: pending, HasPendingBranch: hasPending, Resources: resources, StartupScope: scope}
+	return SessionBuildWiring{CompactionSummarySink: e.compactionSummarySink, RLMUsageStore: e.rlmUsageStore, ProgressNoteEmit: e.progressNoteEmit, RLMProgressNoteEmit: e.rlmProgressNoteEmit, HostRequestHandlers: e.ExtraHostHandlers(), RLMDepth: e.rlmDepth.Load(), RLMMaxDepth: e.rlmMaxDepth.Load(), FactoryChild: e.factoryChild.Load(), ChildScript: script, SemanticSpawn: semantic, PendingBranch: pending, HasPendingBranch: hasPending, Resources: resources, StartupScope: scope}
 }
 
 // SessionFile returns the current durable session path snapshot.
@@ -447,6 +456,9 @@ type CoreSessionLifecycle interface {
 func (e *AgentSessionEngine) AdoptBuiltSession(ctx context.Context, built any) error {
 	e.AdoptHandles(built)
 	if handles := e.BuiltHandles(); handles != nil {
+		if handles.Goal.Session != nil {
+			e.SetRLMUsageStore(core.NewSessionUsageStore(handles.Goal.Session))
+		}
 		e.FlushPendingMaxDepth(handles.Goal.Session)
 		if handles.Goal.Session != nil {
 			if err := e.RestoreQuotaParkAfterAdoption(ctx); err != nil {
@@ -672,10 +684,20 @@ func (e *AgentSessionEngine) FinishPromptContextAdoption(adopted *PromptContextB
 
 // ExtraHostHandlers installs worker operations which must be routed through the supervisor.
 func (e *AgentSessionEngine) ExtraHostHandlers() *core.HostRequestHandlers {
-	if e.config.SupervisorLink == nil || e.link == nil {
-		return nil
-	}
 	handlers := &core.HostRequestHandlers{}
+	e.registerExtraHostHandlers(handlers)
+	return handlers
+}
+
+func (e *AgentSessionEngine) registerExtraHostHandlers(handlers *core.HostRequestHandlers) {
+	core.RegisterKernelNoticeHostHandlers(
+		func(notice core.KernelNotice) { e.DispatchKernelNotice(notice) },
+		func(notice core.BashConsumedNotice) { e.DispatchBashConsumed(notice) },
+		handlers,
+	)
+	if e.config.SupervisorLink == nil || e.link == nil {
+		return
+	}
 	active := e.config.SupervisorLink.ActiveSessionID
 	handlers.Register("goal.control", func(request core.HostRequestPayload) (json.RawMessage, error) {
 		var data map[string]any
@@ -814,6 +836,11 @@ func (e *AgentSessionEngine) ExtraHostHandlers() *core.HostRequestHandlers {
 			if err != nil {
 				return nil, err
 			}
+			receiptJSON, err := json.Marshal(receipt)
+			if err != nil {
+				return nil, err
+			}
+			e.EmitLateAgentMessage(receipt.ID, string(receiptJSON))
 			return json.RawMessage(marshalReceipt(receipt)), nil
 		}
 		if data.Target == "all" {
@@ -881,5 +908,4 @@ func (e *AgentSessionEngine) ExtraHostHandlers() *core.HostRequestHandlers {
 		}
 		return raw, nil
 	})
-	return handlers
 }

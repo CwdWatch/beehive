@@ -80,16 +80,50 @@ type Worker struct {
 	releasedTokens          map[string]struct{}
 	connectionSinks         map[string]*ConnectionSink
 	peerGrants              *PeerGrantStore
+	sideQuestions           SideQuestionManager
+	inputPauses             InputPauseTable
 	promptAdmissions        WorkerAdmissions
 	recoveryMu              sync.Mutex
+	recoveryJournal         *WorkerRecoveryJournal
+	recoveryJournalReady    bool
 	createMu                sync.Mutex
 	sessionLease            *SessionLease
 	userBash                *UserBash
 	agentMessages           *AgentMessageIngest
+	contextTree             *ContextTreeCache
+	herdr                   HerdrReporter
+	herdrGeneration         atomic.Uint64
+}
+
+func (w *Worker) recoveryJournalLocked() (*WorkerRecoveryJournal, error) {
+	if w.Config.RecoveryJournalPath == "" {
+		return nil, nil
+	}
+	if w.recoveryJournal != nil {
+		return w.recoveryJournal, nil
+	}
+	journal, err := OpenWorkerRecoveryJournal(w.Config.RecoveryJournalPath)
+	if err != nil {
+		return nil, err
+	}
+	w.recoveryJournal = journal
+	return journal, nil
+}
+
+func (w *Worker) closeRecoveryJournal() error {
+	w.recoveryMu.Lock()
+	defer w.recoveryMu.Unlock()
+	w.recoveryJournalReady = false
+	if w.recoveryJournal == nil {
+		return nil
+	}
+	journal := w.recoveryJournal
+	w.recoveryJournal = nil
+	return journal.Close()
 }
 
 func NewWorker(config WorkerConfig, engine SessionEngine) *Worker {
-	w := &Worker{Config: config, Core: NewSessionCore(config.ActiveSessionID), Events: NewEventPump(), Work: make(chan struct{}, 1), Engine: engine, stateChanged: make(chan struct{}), attachments: make(map[string][]string), releasedTokens: make(map[string]struct{}), connectionSinks: make(map[string]*ConnectionSink), peerGrants: NewPeerGrantStore(), connectionServeClosed: make(chan struct{}), userBash: NewUserBash(), agentMessages: NewAgentMessageIngest()}
+	w := &Worker{Config: config, Core: NewSessionCore(config.ActiveSessionID), Events: NewEventPump(), Work: make(chan struct{}, 1), Engine: engine, stateChanged: make(chan struct{}), attachments: make(map[string][]string), releasedTokens: make(map[string]struct{}), connectionSinks: make(map[string]*ConnectionSink), peerGrants: NewPeerGrantStore(), connectionServeClosed: make(chan struct{}), userBash: NewUserBash(), agentMessages: NewAgentMessageIngest(), contextTree: NewContextTreeCache()}
 	return w
 }
 

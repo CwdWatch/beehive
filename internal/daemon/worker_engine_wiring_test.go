@@ -1,15 +1,19 @@
 package daemon
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/csmoke66/beehive/internal/core"
+)
 
 func TestWireAgentEngineFallsBackWhenInboxAdmissionRejects(t *testing.T) {
 	engine := &WiredAgentEngine{}
 	kernel := 0
 	bash := 0
-	WireAgentEngine(engine, EngineWiring{InboxEnabled: func() bool { return true }, AdmitInboxNotice: func(any) bool { return false }, AdmitKernelNotice: func(any) { kernel++ }, WithdrawBashNotice: func(any) { bash++ }})
+	WireAgentEngine(engine, EngineWiring{InboxEnabled: func() bool { return true }, AdmitInboxNotice: func(core.KernelNotice) bool { return false }, AdmitKernelNotice: func(core.KernelNotice) { kernel++ }, WithdrawBashNotice: func(core.BashConsumedNotice) { bash++ }})
 	callbacks := engine.WorkerCallbacks()
-	callbacks.KernelNotice("wake")
-	callbacks.BashConsumed("done")
+	callbacks.KernelNotice(core.KernelNotice{})
+	callbacks.BashConsumed(core.BashConsumedNotice{})
 	if kernel != 1 || bash != 1 {
 		t.Fatalf("kernel=%d bash=%d", kernel, bash)
 	}
@@ -17,9 +21,81 @@ func TestWireAgentEngineFallsBackWhenInboxAdmissionRejects(t *testing.T) {
 func TestWireAgentEngineDropsNoticesForClosedSession(t *testing.T) {
 	engine := &WiredAgentEngine{}
 	kernel := 0
-	WireAgentEngine(engine, EngineWiring{SessionClosed: func() bool { return true }, AdmitKernelNotice: func(any) { kernel++ }})
-	engine.WorkerCallbacks().KernelNotice("wake")
+	WireAgentEngine(engine, EngineWiring{SessionClosed: func() bool { return true }, AdmitKernelNotice: func(core.KernelNotice) { kernel++ }})
+	engine.WorkerCallbacks().KernelNotice(core.KernelNotice{})
 	if kernel != 0 {
 		t.Fatalf("closed session received %d notices", kernel)
+	}
+}
+
+func TestWireAgentEngineRechecksClosedAfterInboxRejects(t *testing.T) {
+	engine := &WiredAgentEngine{}
+	closedChecks, kernel := 0, 0
+	WireAgentEngine(engine, EngineWiring{
+		SessionClosed:     func() bool { closedChecks++; return closedChecks > 1 },
+		InboxEnabled:      func() bool { return true },
+		AdmitInboxNotice:  func(core.KernelNotice) bool { return false },
+		AdmitKernelNotice: func(core.KernelNotice) { kernel++ },
+	})
+	engine.WorkerCallbacks().KernelNotice(core.KernelNotice{})
+	if closedChecks != 2 || kernel != 0 {
+		t.Fatalf("closed checks=%d kernel admissions=%d", closedChecks, kernel)
+	}
+}
+
+func TestWireAgentEngineForwardsWorkerCallbacks(t *testing.T) {
+	engine := &WiredAgentEngine{}
+	calls := 0
+	wiring := EngineWiring{
+		AutonomousAdmission: func(string) { calls++ }, AutonomousQueuePurge: func() { calls++ },
+		GoalAdmissionProbe: func() bool { calls++; return true }, GoalAdmission: func(any) { calls++ }, GoalQueuePurge: func() { calls++ },
+		LateAgentMessage: func(string, string) { calls++ }, RegisteredJobsProbe: func() bool { calls++; return true },
+		SummaryDelta: func(string) { calls++ }, RefinementCompletion: func(RefinementPending) { calls++ }, ProgressNote: func(string, uint64) { calls++ },
+	}
+	WireAgentEngine(engine, wiring)
+	c := engine.WorkerCallbacks()
+	c.AutonomousAdmission("")
+	c.AutonomousQueuePurge()
+	c.GoalAdmissionProbe()
+	c.GoalAdmission(nil)
+	c.GoalQueuePurge()
+	c.LateAgentMessage("", "")
+	c.RegisteredJobsProbe()
+	c.SummaryDelta("")
+	c.RefinementCompletion(nil)
+	c.ProgressNote("", 0)
+	if calls != 10 {
+		t.Fatalf("callbacks invoked=%d, want 10", calls)
+	}
+}
+
+func TestWireAgentEngineInstallsCallbacksOnAgentSessionEngine(t *testing.T) {
+	engine := &AgentSessionEngine{}
+	calls := 0
+	WireAgentEngine(engine, EngineWiring{
+		AutonomousAdmission: func(string) { calls++ }, AutonomousQueuePurge: func() { calls++ },
+		GoalAdmissionProbe: func() bool { calls++; return true }, GoalAdmission: func(any) { calls++ }, GoalQueuePurge: func() { calls++ },
+		LateAgentMessage: func(string, string) { calls++ }, RegisteredJobsProbe: func() bool { calls++; return true },
+		SummaryDelta: func(string) { calls++ }, RefinementCompletion: func(RefinementPending) { calls++ },
+		AdmitKernelNotice: func(core.KernelNotice) { calls++ }, WithdrawBashNotice: func(core.BashConsumedNotice) { calls++ }, ProgressNote: func(string, uint64) { calls++ },
+	})
+	engine.AdmitAutonomous("")
+	engine.PurgeAutonomousQueue()
+	if !engine.ProbeGoalAdmission() {
+		t.Fatal("goal probe returned false")
+	}
+	engine.AdmitGoal(nil)
+	engine.PurgeGoalQueue()
+	engine.EmitLateAgentMessage("", "")
+	if !engine.HasRegisteredJobs() {
+		t.Fatal("registered-jobs probe returned false")
+	}
+	engine.EmitSummaryDelta("")
+	engine.EmitRefinementCompletion(nil)
+	engine.DispatchKernelNotice(core.KernelNotice{})
+	engine.DispatchBashConsumed(core.BashConsumedNotice{})
+	engine.EmitWorkerProgressNote("", 0)
+	if calls != 12 {
+		t.Fatalf("callbacks invoked=%d, want 12", calls)
 	}
 }

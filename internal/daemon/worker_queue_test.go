@@ -3,6 +3,8 @@ package daemon
 import (
 	"encoding/json"
 	"testing"
+
+	"github.com/csmoke66/beehive/internal/core"
 )
 
 func TestQueuePriorityPreservesEqualFIFOAndExistingOrder(t *testing.T) {
@@ -36,6 +38,101 @@ func TestGatherDeliveryBatchRespectsClassAndCustomBoundary(t *testing.T) {
 	next := gatherDeliveryBatch(core, LaneSteering)
 	if len(next) != 1 || next[0].Message != "custom" {
 		t.Fatalf("custom item should be solo: %#v", next)
+	}
+}
+
+func TestGatherDeliveryBatchStopsAtSessionCommand(t *testing.T) {
+	core := NewSessionCore("s")
+	core.SteeringMode = "all"
+	core.Steering = []QueuedItem{
+		{Message: "before", Policy: TurnQueued},
+		{Message: "/goal status", Policy: TurnQueued},
+		{Message: "after", Policy: TurnQueued},
+	}
+	got := gatherDeliveryBatch(core, LaneSteering)
+	if len(got) != 1 || got[0].Message != "before" {
+		t.Fatalf("command must terminate same-class batch: %#v", got)
+	}
+	got = gatherDeliveryBatch(core, LaneSteering)
+	if len(got) != 1 || got[0].Message != "/goal status" {
+		t.Fatalf("session command must run solo: %#v", got)
+	}
+}
+
+func TestParsePromptImagesKeepsPresentEmptyPayloadFields(t *testing.T) {
+	got := parsePromptImages(json.RawMessage(`{"images":[{"type":"image","data":"","mimeType":""},{"type":"image","mimeType":"x"},{"type":"text","data":"x","mimeType":"y"}]}`))
+	if len(got) != 1 || got[0] != (PromptImage{}) {
+		t.Fatalf("unexpected parsed images: %#v", got)
+	}
+}
+
+func TestGoalFollowUpPreservesRequestPayloadAndBudgetLane(t *testing.T) {
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "session"}, nil)
+	goal := json.RawMessage(`{"status":"active"}`)
+	custom := json.RawMessage(`{"role":"custom","customType":"goal"}`)
+	image := json.RawMessage(`{"type":"image","data":"abc","mimeType":"image/png"}`)
+	worker.AdmitGoalFollowUp(GoalTurnEndWork{
+		Request:    PromptRequest{Message: "continue", CustomMessage: custom, Images: []json.RawMessage{image}},
+		GoalUpdate: &goal, BudgetLimit: true,
+	})
+	if len(worker.Core.Steering) != 1 || len(worker.Core.FollowUp) != 0 {
+		t.Fatalf("budget follow-up lane: steering=%d follow-up=%d", len(worker.Core.Steering), len(worker.Core.FollowUp))
+	}
+	item := worker.Core.Steering[0]
+	if item.Message != "continue" || string(item.CustomMessage) != string(custom) || len(item.Images) != 1 || item.Images[0].Data != "abc" {
+		t.Fatalf("goal follow-up payload was not preserved: %#v", item)
+	}
+}
+
+func TestInboxNoticeWithoutWakePersistsWithoutQueueRow(t *testing.T) {
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "session"}, nil)
+	inbox := core.NewMemorySessionInbox()
+	engine := &AgentSessionEngine{inbox: inbox}
+	_, err := worker.AdmitInboxNoticeWithoutWake(inbox, engine, core.InboxNotice{Class: core.InboxClassAgentMessage, Text: "advisory"}, LaneSteering, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(inbox.WaitingMessages()) != 1 || len(worker.Core.Steering) != 0 || len(worker.Core.FollowUp) != 0 {
+		t.Fatalf("no-wake admission changed wrong state: inbox=%d steering=%d follow-up=%d", len(inbox.WaitingMessages()), len(worker.Core.Steering), len(worker.Core.FollowUp))
+	}
+}
+
+func TestInboxReminderAdmissionCoalescesAndPreservesUnreadMail(t *testing.T) {
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "session"}, nil)
+	inbox := core.NewMemorySessionInbox()
+	inbox.Push(core.InboxNotice{Class: core.InboxClassAgentMessage, Text: "urgent", Meta: map[string]any{"priority": "high"}}, 1)
+	engine := &AgentSessionEngine{inbox: inbox}
+	worker.AdmitInboxReminder(inbox, engine)
+	worker.AdmitInboxReminder(inbox, engine)
+	if len(worker.Core.Steering) != 1 || worker.Core.Steering[0].QueueKey == nil || *worker.Core.Steering[0].QueueKey != InboxReminderQueueKey {
+		t.Fatalf("reminder rows did not coalesce: %#v", worker.Core.Steering)
+	}
+	if got := len(inbox.WaitingMessages()); got != 1 {
+		t.Fatalf("reminder admission consumed unread inbox messages: %d", got)
+	}
+}
+
+func TestQueuedBashCompletionNoticeCount(t *testing.T) {
+	core := NewSessionCore("s")
+	core.Steering = []QueuedItem{{CustomMessage: []byte(`{"customType":"async_bash_completion"}`)}, {CustomMessage: []byte(`{"customType":"other"}`)}}
+	core.FollowUp = []QueuedItem{{CustomMessage: []byte(`{"customType":"async_bash_completion"}`)}}
+	if got := QueuedBashCompletionNotices(core); got != 2 {
+		t.Fatalf("got %d queued bash completions, want 2", got)
+	}
+}
+
+func TestTakeHeldLowNoticeRequiresLowInbox(t *testing.T) {
+	if got := TakeHeldLowNotice(nil, TurnQueued); got != nil {
+		t.Fatalf("nil inbox produced notice: %#v", got)
+	}
+	inbox := core.NewMemorySessionInbox()
+	inbox.Push(core.InboxNotice{Class: core.InboxClassAgentMessage, Text: "low", Meta: map[string]any{"priority": "low"}}, 1)
+	got := TakeHeldLowNotice(inbox, TurnQueued)
+	if got == nil || got.QueueKey == nil || *got.QueueKey != InboxLowPiggybackQueueKey {
+		t.Fatalf("low inbox notice not attached: %#v", got)
+	}
+	if got.Priority != PriorityBackground || got.Policy != TurnQueued {
+		t.Fatalf("low inbox notice metadata: %#v", got)
 	}
 }
 

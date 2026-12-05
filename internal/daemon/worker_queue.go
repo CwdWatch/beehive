@@ -3,6 +3,10 @@ package daemon
 import (
 	"encoding/json"
 	"fmt"
+	"time"
+
+	"github.com/csmoke66/beehive/internal/core"
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 type Lane uint8
@@ -116,6 +120,48 @@ func EnqueuePriority(queue []QueuedItem, item QueuedItem) []QueuedItem {
 	return queue
 }
 
+const (
+	AutonomousQueueKey        = "autonomous"
+	InboxArrivalQueueKey      = "inbox:arrival"
+	InboxReminderQueueKey     = "inbox:reminder"
+	InboxLowPiggybackQueueKey = "inbox:low-piggyback"
+)
+
+// TakeHeldLowNotice attaches a low-only inbox count to unrelated work without consuming mail.
+func TakeHeldLowNotice(inbox *core.SessionInbox, policy TurnPolicy) *QueuedItem {
+	if inbox == nil {
+		return nil
+	}
+	messages := inbox.WaitingMessages()
+	if len(messages) == 0 || core.EffectiveInboxPriority(messages) != core.InboxPriorityLow {
+		return nil
+	}
+	preview, text := core.ArrivalNotice(messages, len(messages))
+	text = core.AppendInboxPriorityDetails(text, messages)
+	text = inbox.WithPersistenceErrorClause(text)
+	row, _ := json.Marshal(core.CreateInboxNoticeRow(text, types.InboxNoticeClassArrival, uint64(time.Now().UnixMilli())))
+	return &QueuedItem{Message: text, Priority: PriorityBackground, Preview: &preview, CustomMessage: row, QueueKey: inboxStringPtr(InboxLowPiggybackQueueKey), Policy: policy}
+}
+
+// QueuedBashCompletionNotices counts pending completion rows across both lanes.
+func QueuedBashCompletionNotices(coreState *SessionCore) int {
+	if coreState == nil {
+		return 0
+	}
+	count := 0
+	for _, lane := range [][]QueuedItem{coreState.Steering, coreState.FollowUp} {
+		for _, item := range lane {
+			var row struct {
+				CustomType string `json:"customType"`
+			}
+			if json.Unmarshal(item.CustomMessage, &row) == nil && row.CustomType == core.ASYNC_BASH_COMPLETION_CUSTOM_TYPE {
+				count++
+			}
+		}
+	}
+	return count
+}
+
 type TurnSettleKind uint8
 
 const (
@@ -144,6 +190,7 @@ func (s TurnSettle) WireError() (string, bool) {
 }
 
 const (
+	SideQuestionSettleTimeout   = 3 * time.Second
 	AbortedTurnSettleError      = "No response produced."
 	PromptAbortedBeforeDelivery = "Prompt aborted before delivery."
 	QueuedPromptDeleted         = "Queued prompt was deleted before delivery."
@@ -153,9 +200,9 @@ const (
 func parsePromptImages(payload json.RawMessage) []PromptImage {
 	var input struct {
 		Images []struct {
-			Type     string `json:"type"`
-			Data     string `json:"data"`
-			MIMEType string `json:"mimeType"`
+			Type     string  `json:"type"`
+			Data     *string `json:"data"`
+			MIMEType *string `json:"mimeType"`
 		} `json:"images"`
 	}
 	if json.Unmarshal(payload, &input) != nil {
@@ -163,8 +210,8 @@ func parsePromptImages(payload json.RawMessage) []PromptImage {
 	}
 	images := make([]PromptImage, 0, len(input.Images))
 	for _, image := range input.Images {
-		if image.Type == "image" && image.Data != "" && image.MIMEType != "" {
-			images = append(images, PromptImage{Data: image.Data, MIMEType: image.MIMEType})
+		if image.Type == "image" && image.Data != nil && image.MIMEType != nil {
+			images = append(images, PromptImage{Data: *image.Data, MIMEType: *image.MIMEType})
 		}
 	}
 	return images
@@ -210,7 +257,7 @@ func gatherDeliveryBatch(core *SessionCore, lane Lane) []QueuedItem {
 			core.ForcedAllSteering = false
 		}
 	}
-	batchable := len(first.CustomMessage) == 0 && first.Policy != TurnDirect
+	batchable := len(first.CustomMessage) == 0 && first.Policy != TurnDirect && parsePromptSessionCommand(first.Message) == nil
 	batch := []QueuedItem{first}
 	*items = (*items)[1:]
 	if !batchable || (!forced && mode != "all") {
@@ -218,7 +265,7 @@ func gatherDeliveryBatch(core *SessionCore, lane Lane) []QueuedItem {
 	}
 	for len(*items) > 0 {
 		next := (*items)[0]
-		if next.Policy != first.Policy || len(next.CustomMessage) > 0 || (forced && !next.ForcedBatch) {
+		if next.Policy != first.Policy || len(next.CustomMessage) > 0 || (forced && !next.ForcedBatch) || parsePromptSessionCommand(next.Message) != nil {
 			break
 		}
 		batch = append(batch, next)

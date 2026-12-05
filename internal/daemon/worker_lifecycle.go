@@ -2,8 +2,11 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"sync"
+	"sync/atomic"
+	"time"
 )
 
 func (w *Worker) HandleAbortBash() DaemonResponse {
@@ -124,24 +127,222 @@ func (w *Worker) WaitForIdle(ctx context.Context) error {
 	for {
 		w.Mu.Lock()
 		core := w.Core
-		idle := !core.Busy && (len(core.Steering) == 0 && len(core.FollowUp) == 0 || core.QueuedInputSuspended)
+		idle := !core.Busy && (len(core.Steering) == 0 && len(core.FollowUp) == 0 || core.QueuedInputSuspended || w.inputPauses.Paused())
 		changed := w.stateChanged
 		w.Mu.Unlock()
 		if idle {
 			return nil
 		}
+		timer := time.NewTimer(50 * time.Millisecond)
 		select {
 		case <-ctx.Done():
+			timer.Stop()
 			return ctx.Err()
 		case <-changed:
+			timer.Stop()
+		case <-timer.C:
+		}
+	}
+}
+
+// WaitUntilQuiescent extends worker idleness to tracked descendant work when
+// the engine exposes a child-settlement observer. It rechecks idleness after
+// child settlement because settling a child may enqueue terminal notices.
+func (w *Worker) WaitUntilQuiescent(ctx context.Context, waitForChildren bool) error {
+	for {
+		if err := w.WaitForIdle(ctx); err != nil {
+			return err
+		}
+		if !waitForChildren {
+			return nil
+		}
+		children, ok := w.Engine.(interface {
+			WaitForChildSettle(context.Context) error
+			HasRunningSubagents() bool
+		})
+		if !ok {
+			return errors.New("child quiescence is unavailable")
+		}
+		if err := children.WaitForChildSettle(ctx); err != nil {
+			return err
+		}
+		if err := w.WaitForIdle(ctx); err != nil {
+			return err
+		}
+		if !children.HasRunningSubagents() {
+			return nil
 		}
 	}
 }
 
 // HandleWaitForIdle waits for active and queued worker input to settle.
 func (w *Worker) HandleWaitForIdle(ctx context.Context) DaemonResponse {
-	if err := w.WaitForIdle(ctx); err != nil {
+	if err := w.WaitUntilQuiescent(ctx, false); err != nil {
 		return responseFailure(nil, "wait_for_idle", err.Error(), nil)
 	}
 	return responseSuccess(nil, "wait_for_idle", nil)
+}
+
+// HandleCompaction runs one explicit compaction and preserves the wire result
+// shape used by the worker command protocol.
+func (w *Worker) HandleCompaction(ctx context.Context, payload json.RawMessage) DaemonResponse {
+	const command = "compact"
+	if err := w.requireCreated(command); err != nil {
+		return responseFailure(nil, command, err.Error(), nil)
+	}
+	var requestFields map[string]json.RawMessage
+	if err := json.Unmarshal(payload, &requestFields); err != nil {
+		return responseFailure(nil, command, err.Error(), nil)
+	}
+	var customInstructions *string
+	if raw, ok := requestFields["customInstructions"]; ok {
+		var value string
+		if json.Unmarshal(raw, &value) == nil {
+			customInstructions = &value
+		}
+	}
+	var whenBusy string
+	if raw, ok := requestFields["whenBusy"]; ok {
+		_ = json.Unmarshal(raw, &whenBusy)
+	}
+	w.Mu.Lock()
+	busy, compacting := w.Core.Busy, w.Core.Compacting
+	w.Mu.Unlock()
+	if busy && whenBusy == "boundary" {
+		engine, ok := w.Engine.(interface{ ScheduleBoundaryCompaction(*string) bool })
+		if !ok {
+			return responseSuccess(nil, command, map[string]any{"scheduled": false})
+		}
+		return responseSuccess(nil, command, map[string]any{"scheduled": engine.ScheduleBoundaryCompaction(customInstructions)})
+	}
+	w.Mu.Lock()
+	w.Core.QueuedInputSuspended = true
+	w.Mu.Unlock()
+	if busy || compacting {
+		if engine, ok := w.Engine.(interface{ AbortCompaction() bool }); ok {
+			engine.AbortCompaction()
+		}
+		if busy && w.Engine != nil {
+			w.Engine.AbortInFlightTurn()
+		}
+		if err := w.WaitForIdle(ctx); err != nil {
+			return responseFailure(nil, command, err.Error(), nil)
+		}
+		if compacting {
+			if err := w.WaitForSettled(ctx); err != nil {
+				return responseFailure(nil, command, err.Error(), nil)
+			}
+		}
+	}
+	w.Mu.Lock()
+	w.Core.Compacting = true
+	close(w.stateChanged)
+	w.stateChanged = make(chan struct{})
+	w.Mu.Unlock()
+	ownsCompactionState := true
+	clearCompactionState := func() {
+		if !ownsCompactionState {
+			return
+		}
+		w.Mu.Lock()
+		w.Core.Compacting = false
+		close(w.stateChanged)
+		w.stateChanged = make(chan struct{})
+		w.Mu.Unlock()
+		ownsCompactionState = false
+	}
+	defer clearCompactionState()
+	outcome, err := w.Engine.RunCompaction(ctx, CompactionRequest{CustomInstructions: customInstructions})
+	if err != nil {
+		return responseFailure(nil, command, err.Error(), nil)
+	}
+	clearCompactionState()
+	if err := w.PushRosterDelta(); err != nil {
+		eprintln("beehive: publish compaction roster update:", err)
+	}
+	select {
+	case w.Work <- struct{}{}:
+	default:
+	}
+	goalContinueScheduled := false
+	if outcome.Kind == "compacted" && outcome.Run != nil {
+		if engine, ok := w.Engine.(interface {
+			GoalStateValue() any
+			MintPostCompactionGoalContinuation(context.Context) (*GoalContinuation, error)
+			ReleaseGoalContinuationHandle(*atomic.Bool)
+		}); ok && isActiveGoal(engine.GoalStateValue()) {
+			w.Mu.Lock()
+			hasQueued := len(w.Core.Steering) != 0 || len(w.Core.FollowUp) != 0
+			w.Mu.Unlock()
+			if !hasQueued {
+				continuation, mintErr := engine.MintPostCompactionGoalContinuation(ctx)
+				if mintErr != nil {
+					w.emitEngineWorkerEvent(map[string]any{"type": "goal_continuation_failed", "error": mintErr.Error()})
+				}
+				if continuation != nil {
+					if len(continuation.GoalUpdate) != 0 {
+						var goal any
+						if json.Unmarshal(continuation.GoalUpdate, &goal) == nil {
+							w.Mu.Lock()
+							w.Core.PersistGoalState(goal)
+							w.Mu.Unlock()
+							w.emitEngineWorkerEvent(map[string]any{"type": "goal_update", "goal": goal})
+						}
+					}
+					images := make([]PromptImage, 0, len(continuation.Request.Images))
+					for _, raw := range continuation.Request.Images {
+						var image PromptImage
+						if json.Unmarshal(raw, &image) == nil {
+							images = append(images, image)
+						}
+					}
+					w.Mu.Lock()
+					w.Core.Enqueue(LaneFollowUp, QueuedItem{Priority: PriorityBackground, Message: continuation.Request.Message, CustomMessage: continuation.Request.CustomMessage, Policy: TurnInjected, Images: images})
+					w.Mu.Unlock()
+					w.checkpointQueueRecovery(QueueCheckpoint{Admitted: true, Operation: "follow_up_queued"})
+					engine.ReleaseGoalContinuationHandle(continuation.PendingHandle)
+				}
+			}
+			w.resumeQueuedInput()
+			goalContinueScheduled = true
+		}
+	}
+	if outcome.Kind == "compacted" && !goalContinueScheduled {
+		if engine, ok := w.Engine.(*AgentSessionEngine); ok {
+			result, refineErr := engine.consumeCompactAutoRefineRound(ctx)
+			if refineErr != nil {
+				w.emitEngineWorkerEvent(map[string]any{"type": "refine_failed", "error": refineErr.Error()})
+			} else if result != nil && result.Commit != nil {
+				for _, row := range result.Commit.Rows {
+					var message any
+					if json.Unmarshal(row, &message) != nil {
+						message = json.RawMessage(row)
+					}
+					w.emitEngineWorkerEvent(map[string]any{"type": "custom_message", "message": message})
+				}
+				var payload any
+				if json.Unmarshal(result.Commit.Result, &payload) != nil {
+					payload = json.RawMessage(result.Commit.Result)
+				}
+				w.emitEngineWorkerEvent(map[string]any{"type": "refine_complete", "result": payload})
+			}
+		}
+	}
+	switch outcome.Kind {
+	case "compacted":
+		if outcome.Run == nil {
+			return responseFailure(nil, command, "Compaction completed without a result", nil)
+		}
+		return responseSuccess(nil, command, outcome.Run.Result)
+	case "skipped":
+		return responseFailure(nil, command, outcome.Message, nil)
+	case "aborted":
+		return responseFailure(nil, command, "Compaction cancelled", nil)
+	case "cancelled":
+		return responseFailure(nil, command, "Compaction cancelled", nil)
+	case "failed":
+		return responseFailure(nil, command, outcome.Error, nil)
+	default:
+		return responseFailure(nil, command, "Unknown compaction outcome: "+outcome.Kind, nil)
+	}
 }

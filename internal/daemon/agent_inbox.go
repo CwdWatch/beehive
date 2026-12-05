@@ -141,34 +141,21 @@ func (w *Worker) AdmitInboxReminder(inbox *core.SessionInbox, engine *AgentSessi
 	w.recoveryMu.Lock()
 	defer w.recoveryMu.Unlock()
 	var journal *WorkerRecoveryJournal
-	if w.Config.RecoveryJournalPath != "" {
-		opened, err := OpenWorkerRecoveryJournal(w.Config.RecoveryJournalPath)
-		if err == nil {
-			journal = opened
-			defer journal.Close()
-		}
+	if w.recoveryJournalReady {
+		journal, _ = w.recoveryJournalLocked()
 	}
 	w.Mu.Lock()
 	defer w.Mu.Unlock()
-	if engine.SessionIsClosed() || !engine.IsLiveInbox(inbox) || w.Core.Busy || w.Core.BackgroundWakesPaused() {
+	if engine.SessionIsClosed() || w.Core.Busy || w.Core.BackgroundWakesPaused() {
 		return
 	}
-	if journal != nil && inbox.DeliverFullMailbox(func(text string) bool {
-		row := inboxNoticeRow(text, types.InboxNoticeClassArrival, uint64(time.Now().UnixMilli()))
-		item := QueuedItem{Message: text, Priority: PriorityPinned, Preview: inboxStringPtr("Full inbox: all messages"), CustomMessage: row, QueueVisible: w.Core.Busy, Policy: TurnInjected}
-		if w.Core.Busy {
-			item.Policy = TurnQueued
-		}
-		steering := append([]QueuedItem{item}, w.Core.Steering...)
-		steering = removeInboxWakeRows(steering)
-		followUp := removeInboxWakeRows(w.Core.FollowUp)
-		if err := w.recordInboxQueue(journal, "steer_queued", true, steering, followUp); err != nil {
-			return false
-		}
-		w.Core.Steering = steering
-		w.Core.FollowUp = followUp
-		return true
-	}) {
+	engine.inboxMu.Lock()
+	defer engine.inboxMu.Unlock()
+	if engine.inbox != inbox || engine.SessionIsClosed() {
+		return
+	}
+	if journal != nil && flushFullInbox(w, journal, inbox) {
+		engine.inboxArrivals = nil
 		w.notifyInboxWork()
 		return
 	}
@@ -177,12 +164,16 @@ func (w *Worker) AdmitInboxReminder(inbox *core.SessionInbox, engine *AgentSessi
 		return
 	}
 	message = inbox.WithPersistenceErrorClause(message)
-	w.Core.Steering = removeInboxReminderRows(w.Core.Steering)
-	w.Core.FollowUp = removeInboxReminderRows(w.Core.FollowUp)
-	w.Core.Steering = append(w.Core.Steering, QueuedItem{Priority: PriorityBackground, Preview: inboxStringPtr("Inbox reminder"), Message: message, CustomMessage: inboxNoticeRow(message, types.InboxNoticeClassReminder, uint64(time.Now().UnixMilli())), QueueKey: inboxStringPtr("inbox:reminder"), Policy: TurnInjected})
+	steering := removeInboxReminderRows(append([]QueuedItem(nil), w.Core.Steering...))
+	followUp := removeInboxReminderRows(append([]QueuedItem(nil), w.Core.FollowUp...))
+	steering = append(steering, QueuedItem{Priority: PriorityBackground, Preview: inboxStringPtr("Inbox reminder"), Message: message, CustomMessage: inboxNoticeRow(message, types.InboxNoticeClassReminder, uint64(time.Now().UnixMilli())), QueueKey: inboxStringPtr(InboxReminderQueueKey), Policy: TurnInjected})
 	if journal != nil {
-		_ = w.checkpointInboxQueue(journal, "steer_queued", false)
+		busy := w.Core.Busy || len(steering) != 0 || len(followUp) != 0
+		if err := w.recordInboxQueue(journal, "steer_queued", busy, steering, followUp); err != nil {
+			return
+		}
 	}
+	w.Core.Steering, w.Core.FollowUp = steering, followUp
 	w.notifyInboxWork()
 }
 
@@ -239,11 +230,8 @@ func (w *Worker) refreshInboxReminderRows(engine *AgentSessionEngine, inbox *cor
 	w.recoveryMu.Lock()
 	defer w.recoveryMu.Unlock()
 	var journal *WorkerRecoveryJournal
-	if w.Config.RecoveryJournalPath != "" {
-		if opened, err := OpenWorkerRecoveryJournal(w.Config.RecoveryJournalPath); err == nil {
-			journal = opened
-			defer journal.Close()
-		}
+	if w.recoveryJournalReady {
+		journal, _ = w.recoveryJournalLocked()
 	}
 	w.Mu.Lock()
 	if !engine.IsLiveInbox(inbox) {

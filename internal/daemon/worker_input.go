@@ -34,7 +34,7 @@ func ParseAgentDeliveryInput(payload json.RawMessage, paused, suspended bool) (A
 	}
 	result.Message = normalized
 	if paused {
-		return result, fmt.Errorf("Agent messages are paused.")
+		return result, fmt.Errorf("Agent messaging is paused")
 	}
 	if suspended {
 		return result, fmt.Errorf("%s", QueuedInputSuspended)
@@ -55,11 +55,14 @@ func ParseAgentDeliveryInput(payload json.RawMessage, paused, suspended bool) (A
 		result.DeliveryMode = mode
 	}
 	result.Sender = append(json.RawMessage(nil), fields["sender"]...)
+	if len(result.Sender) == 0 {
+		result.Sender = json.RawMessage("null")
+	}
 	var sender map[string]json.RawMessage
 	_ = json.Unmarshal(result.Sender, &sender)
 	for _, key := range []string{"sessionName", "sessionId", "activeSessionId", "clientId"} {
 		var name string
-		if json.Unmarshal(sender[key], &name) == nil && name != "" {
+		if json.Unmarshal(sender[key], &name) == nil {
 			result.SenderName = name
 			break
 		}
@@ -134,6 +137,63 @@ func receivingTarget(summary ReceivingSessionSummary) json.RawMessage {
 	return encoded
 }
 
+// HandleAcquireSessionInputPause installs a client-owned lease that parks queued work.
+func (w *Worker) HandleAcquireSessionInputPause(payload json.RawMessage) DaemonResponse {
+	if err := w.requireCreated("acquire_session_input_pause"); err != nil {
+		return *err
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(payload, &fields); err != nil {
+		return responseFailure(nil, "acquire_session_input_pause", "invalid payload", nil)
+	}
+	var activeSessionID, clientID string
+	var leaseKey *string
+	_ = json.Unmarshal(fields["activeSessionId"], &activeSessionID)
+	_ = json.Unmarshal(fields["leaseKey"], &leaseKey)
+	_ = json.Unmarshal(fields["clientId"], &clientID)
+	if activeSessionID == "" {
+		activeSessionID = w.Config.ActiveSessionID
+	}
+	if leaseKey == nil {
+		return responseFailure(nil, "acquire_session_input_pause", "acquire_session_input_pause requires a leaseKey", nil)
+	}
+	pauseID := w.inputPauses.Acquire(activeSessionID, clientID, *leaseKey)
+	w.notifyInboxWork()
+	return responseSuccess(nil, "acquire_session_input_pause", map[string]string{"pauseId": pauseID})
+}
+
+// HandleReleaseSessionInputPause releases only the matching owner/session lease.
+func (w *Worker) HandleReleaseSessionInputPause(payload json.RawMessage) DaemonResponse {
+	if err := w.requireCreated("release_session_input_pause"); err != nil {
+		return *err
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(payload, &fields); err != nil {
+		return responseFailure(nil, "release_session_input_pause", "invalid payload", nil)
+	}
+	var activeSessionID, pauseID, clientID string
+	_ = json.Unmarshal(fields["activeSessionId"], &activeSessionID)
+	_ = json.Unmarshal(fields["pauseId"], &pauseID)
+	_ = json.Unmarshal(fields["clientId"], &clientID)
+	if activeSessionID == "" {
+		activeSessionID = w.Config.ActiveSessionID
+	}
+	switch w.inputPauses.Release(pauseID, clientID, activeSessionID) {
+	case PauseReleased:
+		w.notifyInboxWork()
+		return responseSuccess(nil, "release_session_input_pause", nil)
+	case PauseUnknown:
+		return responseSuccess(nil, "release_session_input_pause", nil)
+	case PauseOwnedByAnotherClient:
+		return responseFailure(nil, "release_session_input_pause", fmt.Sprintf("Session input pause is owned by another client: %s", pauseID), nil)
+	case PauseOwnedByAnotherSession:
+		return responseFailure(nil, "release_session_input_pause", fmt.Sprintf("Session input pause belongs to another session: %s", pauseID), nil)
+	default:
+		panic("unreachable pause release outcome")
+	}
+}
+
+// HandleCancelPromptAdmission removes a waiting prompt or aborts its owned turn when requested.
 func (w *Worker) HandleCancelPromptAdmission(payload json.RawMessage) DaemonResponse {
 	if err := w.requireCreated("cancel_prompt_admission"); err != nil {
 		return *err
@@ -200,6 +260,127 @@ func (w *Worker) HandleCancelPromptAdmission(payload json.RawMessage) DaemonResp
 		w.Engine.AbortInFlightTurn()
 	}
 	return responseSuccess(nil, "cancel_prompt_admission", map[string]string{"status": status})
+}
+
+// HandleWorkerDeliverMessage validates a peer delivery and admits it to the inbox or turn queue.
+func (w *Worker) HandleWorkerDeliverMessage(payload json.RawMessage) DaemonResponse {
+	const command = "worker_deliver_message"
+	if err := w.requireCreated(command); err != nil {
+		return responseFailure(nil, command, err.Error(), nil)
+	}
+	w.Mu.Lock()
+	suspended := w.Core.QueuedInputSuspended && !w.Core.Busy && !w.Core.Compacting
+	w.Mu.Unlock()
+	delivery, err := ParseAgentDeliveryInput(payload, w.agentMessages.Paused(), suspended)
+	if err != nil {
+		return responseFailure(nil, command, err.Error(), nil)
+	}
+	lane := LaneSteering
+	if delivery.DeliveryMode == "follow_up" {
+		lane = LaneFollowUp
+	}
+	engine, hasEngine := w.Engine.(*AgentSessionEngine)
+	inboxOn := hasEngine && inbox_enabled(engine.config.CWD, w.Config.AgentDir)
+	var inbox *core.SessionInbox
+	if inboxOn {
+		inbox = engine.Inbox()
+	}
+	if delivery.InboxOnly && !inboxOn {
+		return responseFailure(nil, command, "Target session inbox is disabled", nil)
+	}
+	if inboxOn && inbox == nil {
+		if delivery.InboxOnly {
+			return responseFailure(nil, command, "Target session inbox is unavailable", nil)
+		}
+		if engine.SessionIsClosed() {
+			return responseFailure(nil, command, "Target session is closed", nil)
+		}
+	}
+	var senderMap map[string]json.RawMessage
+	_ = json.Unmarshal(delivery.Sender, &senderMap)
+	var senderActive, senderParentActive, senderParent string
+	_ = json.Unmarshal(senderMap["activeSessionId"], &senderActive)
+	_ = json.Unmarshal(senderMap["parentActiveSessionId"], &senderParentActive)
+	_ = json.Unmarshal(senderMap["parentSessionId"], &senderParent)
+	var relationship *core.AgentFamilyRelationship
+	w.Mu.Lock()
+	if (senderParentActive != "" && senderParentActive == w.Core.ActiveSessionID) || (senderParent != "" && w.Core.Store != nil && senderParent == w.Core.Store.Header.ID) {
+		child := core.AgentFamilyChild
+		relationship = &child
+	}
+	queued := w.Core.Busy
+	activeSessionID := w.Core.ActiveSessionID
+	sessionID := activeSessionID
+	if w.Core.Store != nil {
+		sessionID = w.Core.Store.Header.ID
+	}
+	runtimeKind := w.Core.RuntimeKind
+	w.Mu.Unlock()
+	if senderActive != "" && hasEngine {
+		engine.MarkChildReply(senderActive)
+	}
+	target, _ := json.Marshal(receivingTarget(ReceivingSessionSummary{ActiveSessionID: &activeSessionID, SessionID: sessionID, RuntimeKind: &runtimeKind}))
+	id := core.CreateAgentSessionMessageID()
+	prompt := core.CreateAgentSessionMessagePrompt(core.AgentMessagePromptPayload{Message: delivery.Message, SenderName: delivery.SenderName, FromRelationship: relationship})
+	if inbox != nil {
+		meta := map[string]any{"id": id, "from": json.RawMessage(delivery.Sender), "priority": delivery.Priority}
+		if relationship != nil {
+			meta["relationship"] = relationship.String()
+		}
+		senderName := delivery.SenderName
+		notice := core.InboxNotice{Class: core.InboxClassAgentMessage, Sender: &senderName, Text: prompt, Meta: meta}
+		var admissionErr error
+		admissionQueued := queued
+		closed := engine.SessionIsClosed()
+		if closed {
+			if delivery.InboxOnly {
+				return responseFailure(nil, command, "Target session is closed", nil)
+			}
+			admissionQueued, admissionErr = w.AdmitClosedSessionInboxNotice(inbox, engine, notice)
+		} else if delivery.InboxOnly {
+			admissionQueued, admissionErr = w.AdmitInboxNoticeWithoutWake(inbox, engine, notice, lane, engine.SessionIsClosed)
+		} else {
+			admissionQueued, admissionErr = w.AdmitInboxNotice(inbox, engine, notice, lane, engine.SessionIsClosed)
+		}
+		if admissionErr != nil {
+			return responseFailure(nil, command, admissionErr.Error(), nil)
+		}
+		if !delivery.InboxOnly && !closed {
+			w.emitQueueActionUpdate()
+		}
+		return responseSuccess(nil, command, agentMessageReceipt(id, target, delivery.Message, lane, admissionQueued, delivery.Sender))
+	}
+	if delivery.InboxOnly {
+		return responseFailure(nil, command, "Target session inbox is unavailable", nil)
+	}
+	if inboxOn && engine.SessionIsClosed() {
+		return responseFailure(nil, command, "Target session is closed", nil)
+	}
+	row, err := core.CreateAgentSessionMessageRow(core.AgentSessionMessageRowPayload{ID: id, Prompt: prompt, Message: delivery.Message, From: delivery.Sender, FromRelationship: relationship, Target: target, Timestamp: uint64(time.Now().UnixMilli())})
+	if err != nil {
+		return responseFailure(nil, command, err.Error(), nil)
+	}
+	custom, err := json.Marshal(row)
+	if err != nil {
+		return responseFailure(nil, command, err.Error(), nil)
+	}
+	w.Mu.Lock()
+	queued = w.Core.Busy
+	if err := core.AssertAgentMessageQueueCapacity(pendingAgentMessages(0, w.Core.Steering, w.Core.FollowUp), core.DefaultAgentMessageMaxPendingPerSession); err != nil {
+		w.Mu.Unlock()
+		return responseFailure(nil, command, err.Error(), nil)
+	}
+	preview := core.AgentMessageReceivedPreviewLabel + ": " + delivery.Message
+	w.Core.Enqueue(lane, QueuedItem{Message: prompt, Priority: PriorityBackground, Preview: &preview, CustomMessage: custom, AgentMessage: &delivery.Message, QueueVisible: true, Policy: TurnInjected})
+	w.Mu.Unlock()
+	operation := "steer_queued"
+	if lane == LaneFollowUp {
+		operation = "follow_up_queued"
+	}
+	w.checkpointQueueRecovery(QueueCheckpoint{Admitted: true, Operation: operation})
+	w.emitQueueActionUpdate()
+	w.notifyInboxWork()
+	return responseSuccess(nil, command, agentMessageReceipt(id, target, delivery.Message, lane, queued, delivery.Sender))
 }
 
 // HandlePrompt validates and admits one prompt into the worker's ordered turn lanes.
@@ -285,6 +466,11 @@ func (w *Worker) HandlePrompt(payload json.RawMessage, wait bool) DaemonResponse
 	close(w.stateChanged)
 	w.stateChanged = make(chan struct{})
 	w.Mu.Unlock()
+	operation := "steer_queued"
+	if lane == LaneFollowUp {
+		operation = "follow_up_queued"
+	}
+	w.checkpointQueueRecovery(QueueCheckpoint{Admitted: true, Operation: operation})
 	select {
 	case w.Work <- struct{}{}:
 	default:
@@ -340,6 +526,7 @@ func (w *Worker) HandleQueue(payload json.RawMessage, lane Lane) DaemonResponse 
 	close(w.stateChanged)
 	w.stateChanged = make(chan struct{})
 	w.Mu.Unlock()
+	w.checkpointQueueRecovery(QueueCheckpoint{Admitted: true, Operation: command + "_queued"})
 	select {
 	case w.Work <- struct{}{}:
 	default:
@@ -405,6 +592,8 @@ func (w *Worker) requestAbort(sendQueued bool) {
 	close(w.stateChanged)
 	w.stateChanged = make(chan struct{})
 	w.Mu.Unlock()
+	w.clearWithdrawnProgressNote()
+	w.checkpointQueueRecovery(QueueCheckpoint{Operation: "queue_purged"})
 	if cancel != nil {
 		cancel()
 	}
@@ -452,6 +641,9 @@ func (w *Worker) HandleClearQueue() DaemonResponse {
 	close(w.stateChanged)
 	w.stateChanged = make(chan struct{})
 	w.Mu.Unlock()
+	w.clearWithdrawnProgressNote()
+	w.checkpointQueueRecovery(QueueCheckpoint{Operation: "queue_purged"})
+	w.notifyInboxWork()
 	data := map[string]any{"steering": steeringText, "followUp": followText}
 	return responseSuccess(nil, command, data)
 }
@@ -589,21 +781,35 @@ func (w *Worker) HandleShutdown(ctx context.Context, payload json.RawMessage) Da
 		DaemonShutdown bool `json:"daemonShutdown"`
 	}
 	_ = json.Unmarshal(payload, &request)
+	if engine, ok := w.Engine.(*AgentSessionEngine); ok {
+		engine.MarkSessionClosed()
+	}
+	if w.Events != nil {
+		w.Events.Send(SessionEventFrame([]byte(`{"type":"session_closed"}`)))
+	}
+	w.sideQuestions.AbortAll()
 	w.Mu.Lock()
 	core := w.Core
 	interrupted := core.Busy && !core.AbortRequested && !core.TurnCompleted
 	core.ShutdownRequested = true
 	core.AbortRequested = true
-	core.QueuedInputSuspended = true
-	if request.DaemonShutdown && interrupted && !core.TurnCancelled && !core.TurnCompleted {
-		core.Steering = append([]QueuedItem{{Message: restartContinuationPrompt, Priority: PriorityHuman, Policy: TurnDirect}}, core.Steering...)
-	}
 	cancel := w.turnCancel
 	close(w.stateChanged)
 	w.stateChanged = make(chan struct{})
 	w.Mu.Unlock()
 	if cancel != nil {
 		cancel()
+	}
+	if w.userBash != nil {
+		settleCtx, settleCancel := context.WithTimeout(ctx, 3*time.Second)
+		settled := w.userBash.AbortAndSettle(settleCtx)
+		settleCancel()
+		if !settled {
+			slogDaemonError("user bash did not settle before shutdown", fmt.Errorf("settle budget expired"))
+		}
+	}
+	if engine, ok := w.Engine.(*AgentSessionEngine); ok {
+		engine.AbortAutoCompaction()
 	}
 	if w.Engine != nil {
 		w.Engine.AbortInFlightTurn()
@@ -614,6 +820,29 @@ func (w *Worker) HandleShutdown(ctx context.Context, payload json.RawMessage) Da
 	}
 	if err := w.WaitForIdle(ctx); err != nil {
 		return fail(err.Error())
+	}
+	if request.DaemonShutdown && interrupted {
+		w.Mu.Lock()
+		if !w.Core.TurnCancelled && !w.Core.TurnCompleted {
+			w.Core.Steering = append([]QueuedItem{{Message: restartContinuationPrompt, Priority: PriorityHuman, Policy: TurnDirect}}, w.Core.Steering...)
+		}
+		w.Mu.Unlock()
+	}
+	if engine, ok := w.Engine.(*AgentSessionEngine); ok {
+		if err := engine.DisposeKernel(ctx); err != nil {
+			slogDaemonError("dispose worker kernel during shutdown", err)
+		}
+		engine.EndTelemetry()
+	}
+	if w.sessionLease != nil {
+		w.sessionLease.Release()
+		w.sessionLease = nil
+	}
+	if err := w.RecordShutdownRecovery(); err != nil {
+		return fail(err.Error())
+	}
+	if !w.waitConnectionFlush(w.Events.CurrentSeq(), 2*time.Second) {
+		slogDaemonError("shutdown proceeded with an unflushed connection frame", nil)
 	}
 	return responseSuccess(nil, command, nil)
 }
@@ -632,17 +861,22 @@ func (w *Worker) HandleUpdateSnapshot() DaemonResponse {
 		sessionFile = core.Store.Path
 	}
 	if w.Config.RecoveryJournalPath != "" {
-		journal, err := OpenWorkerRecoveryJournal(w.Config.RecoveryJournalPath)
+		w.recoveryMu.Lock()
+		journal, err := w.recoveryJournalLocked()
+		ephemeral := !w.recoveryJournalReady && journal != nil
+		if err == nil && journal != nil {
+			err = journal.RecordQueueSnapshot(core.ActiveSessionID, queueLaneRecords(core.Steering), queueLaneRecords(core.FollowUp), core.QueuedInputSuspended)
+		}
+		if ephemeral {
+			closeErr := journal.Close()
+			w.recoveryJournal = nil
+			if err == nil {
+				err = closeErr
+			}
+		}
+		w.recoveryMu.Unlock()
 		if err != nil {
 			return responseFailure(nil, command, err.Error(), nil)
-		}
-		err = journal.RecordQueueSnapshot(core.ActiveSessionID, queueLaneRecords(core.Steering), queueLaneRecords(core.FollowUp), core.QueuedInputSuspended)
-		closeErr := journal.Close()
-		if err != nil {
-			return responseFailure(nil, command, err.Error(), nil)
-		}
-		if closeErr != nil {
-			return responseFailure(nil, command, closeErr.Error(), nil)
 		}
 	}
 	messages := func(items []QueuedItem) []string {

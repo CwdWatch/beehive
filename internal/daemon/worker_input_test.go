@@ -6,8 +6,42 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
+
+func TestWorkerInputPauseLeaseOwnershipAndCancellation(t *testing.T) {
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "s1"}, nil)
+	worker.Core.Created = true
+	acquired := worker.HandleAcquireSessionInputPause(json.RawMessage(`{"leaseKey":"editor","clientId":"client"}`))
+	if !acquired.Success {
+		t.Fatalf("acquire failed: %#v", acquired)
+	}
+	var lease struct {
+		PauseID string `json:"pauseId"`
+	}
+	encodedLease, _ := json.Marshal(acquired.Data)
+	if err := json.Unmarshal(encodedLease, &lease); err != nil || lease.PauseID == "" {
+		t.Fatalf("lease = %#v, err=%v", lease, err)
+	}
+	wrongOwner := worker.HandleReleaseSessionInputPause(json.RawMessage(`{"pauseId":"` + lease.PauseID + `","clientId":"other"}`))
+	if wrongOwner.Success {
+		t.Fatalf("wrong owner released lease: %#v", wrongOwner)
+	}
+	released := worker.HandleReleaseSessionInputPause(json.RawMessage(`{"pauseId":"` + lease.PauseID + `","clientId":"client"}`))
+	if !released.Success || worker.inputPauses.Paused() {
+		t.Fatalf("release failed: %#v", released)
+	}
+
+	admission := "admission-1"
+	worker.Core.Enqueue(LaneSteering, QueuedItem{Message: "pending", AdmissionID: &admission})
+	cancelled := worker.HandleCancelPromptAdmission(json.RawMessage(`{"admissionId":"admission-1"}`))
+	var status map[string]string
+	encodedStatus, _ := json.Marshal(cancelled.Data)
+	if err := json.Unmarshal(encodedStatus, &status); err != nil || status["status"] != "cancelled" || len(worker.Core.Steering) != 0 {
+		t.Fatalf("queued admission not cancelled: response=%#v queue=%#v err=%v", cancelled, worker.Core.Steering, err)
+	}
+}
 
 func TestReceivingTargetDefaultsAndOptionalName(t *testing.T) {
 	target := receivingTarget(ReceivingSessionSummary{SessionID: "session"})
@@ -81,6 +115,22 @@ func TestParseAgentDeliveryInputValidationAndSenderPrecedence(t *testing.T) {
 	}
 	if _, err := ParseAgentDeliveryInput(json.RawMessage(`{"message":"x","inboxOnly":true}`), false, false); err == nil {
 		t.Fatal("non-low inbox-only accepted")
+	}
+}
+
+func TestWorkerDeliverMessageAdmitsDirectAgentRow(t *testing.T) {
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "s1"}, nil)
+	worker.Core.Created = true
+	payload := json.RawMessage(`{"message":"hello from child","sender":{"sessionName":"child","activeSessionId":"child-1","parentActiveSessionId":"s1"},"deliveryMode":"follow_up"}`)
+	response := worker.HandleWorkerDeliverMessage(payload)
+	if !response.Success {
+		t.Fatalf("delivery rejected: %#v", response)
+	}
+	if len(worker.Core.FollowUp) != 1 || worker.Core.FollowUp[0].AgentMessage == nil || *worker.Core.FollowUp[0].AgentMessage != "hello from child" {
+		t.Fatalf("direct delivery row missing: %#v", worker.Core.FollowUp)
+	}
+	if !strings.Contains(worker.Core.FollowUp[0].Message, "[agent-message from child]") || len(worker.Core.FollowUp[0].CustomMessage) == 0 {
+		t.Fatalf("direct message rendering lost: %#v", worker.Core.FollowUp[0])
 	}
 }
 

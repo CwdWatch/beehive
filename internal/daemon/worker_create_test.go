@@ -7,7 +7,94 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+
+	"github.com/csmoke66/beehive/internal/types"
 )
+
+func TestReseedCreateRLMChildrenFromLiveLedger(t *testing.T) {
+	agentDir, sessionsDir := t.TempDir(), t.TempDir()
+	socket := filepath.Join(agentDir, "supervisor.sock")
+	if err := os.MkdirAll(DescriptorDir(agentDir, socket), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := PersistSupervisorConfig(filepath.Join(DescriptorDir(agentDir, socket), SupervisorConfigFileName), PersistedSupervisorConfig{Version: 1, SocketPath: socket, DefaultSessionDir: &sessionsDir}); err != nil {
+		t.Fatal(err)
+	}
+	parentFile, childFile := filepath.Join(sessionsDir, "parent.jsonl"), filepath.Join(sessionsDir, "child-a.jsonl")
+	ledger := NewRLMChildLedger(agentDir, sessionsDir)
+	if err := ledger.Append(map[string]any{"op": "spawn", "childId": "sub-a", "parent": parentFile, "child": childFile, "depth": 1, "name": "worker", "at": "now"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := ledger.Append(map[string]any{"op": "spawn", "childId": "sub-b", "parent": parentFile, "child": filepath.Join(sessionsDir, "child-b.jsonl"), "depth": 1, "name": "finished", "at": "now"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := WriteRLMSubagentDisplay(RLMSubagentDisplayEntry{Type: "rlm_subagent", ChildID: "sub-a", SessionName: "worker", SessionDir: sessionsDir, SessionFile: childFile, Status: "running"}); err != nil {
+		t.Fatal(err)
+	}
+	engine := &AgentSessionEngine{config: AgentEngineConfig{AgentDir: agentDir, SupervisorLink: &SupervisorLinkConfig{SocketPath: socket}}, children: NewSupervisorChildSessions()}
+	reseedCreateRLMChildren(engine, parentFile)
+	children := engine.children.List()
+	if len(children) != 2 || children[0].ChildID != "sub-a" || children[0].SessionName != "worker" || children[0].State.Status() != "error" || children[1].ChildID != "sub-b" || children[1].State.Status() != "done" {
+		t.Fatalf("reseeded children = %#v", children)
+	}
+}
+
+func TestCreateModelPatternsFiltersNonStringEntries(t *testing.T) {
+	got := createModelPatterns(map[string]json.RawMessage{"models": json.RawMessage(`["provider/one",4,null,"provider/two"]`)}, nil)
+	if !slices.Equal(got, []string{"provider/one", "provider/two"}) {
+		t.Fatalf("patterns = %#v", got)
+	}
+}
+
+func TestCreateContextTreeChildSnapshotsUseLiveRoster(t *testing.T) {
+	childFile := filepath.Join(t.TempDir(), "session.jsonl")
+	snapshots := createContextTreeChildSnapshots("/agent", []ChildRecord{{ChildID: "sub-a", SessionName: "worker", State: RunningRunState(), SessionFile: &childFile}})
+	if len(snapshots) != 1 || snapshots[0]["id"] != "sub-a" || snapshots[0]["label"] != "worker" || snapshots[0]["status"] != "running" || snapshots[0]["sessionDir"] != filepath.Dir(childFile) {
+		t.Fatalf("unexpected child snapshot: %#v", snapshots)
+	}
+}
+
+func TestInterruptedCompactionDisclosureIsIdempotent(t *testing.T) {
+	store := NewSessionFile("/tmp", nil, 0)
+	raw := json.RawMessage(`{"reason":"requested","declaredAt":"2026-01-01T00:00:00Z"}`)
+	requested, persisted := persistInterruptedCompaction(store, raw)
+	if !requested || !persisted || len(store.LoadedEntries()) != 1 {
+		t.Fatalf("first disclosure: requested=%v persisted=%v entries=%d", requested, persisted, len(store.LoadedEntries()))
+	}
+	requested, persisted = persistInterruptedCompaction(store, raw)
+	if !requested || !persisted || len(store.LoadedEntries()) != 1 {
+		t.Fatalf("duplicate disclosure: requested=%v persisted=%v entries=%d", requested, persisted, len(store.LoadedEntries()))
+	}
+	requested, persisted = persistInterruptedCompaction(store, json.RawMessage(`{"reason":"unknown"}`))
+	if !requested || !persisted || len(store.LoadedEntries()) != 1 {
+		t.Fatalf("invalid disclosure: requested=%v persisted=%v entries=%d", requested, persisted, len(store.LoadedEntries()))
+	}
+}
+
+func TestPrepareCreateRequestServiceTier(t *testing.T) {
+	request, err := PrepareCreateRequest(json.RawMessage(`{"serviceTier":"flex"}`), t.TempDir())
+	if err != nil || request.ServiceTier == nil || *request.ServiceTier != types.ServiceTierFlex {
+		t.Fatalf("service tier request = %#v, err=%v", request.ServiceTier, err)
+	}
+	if _, err := PrepareCreateRequest(json.RawMessage(`{"serviceTier":"unknown"}`), t.TempDir()); err == nil {
+		t.Fatal("unknown service tier was accepted")
+	}
+}
+
+func TestEffectiveCreateServiceTierRestorePrecedence(t *testing.T) {
+	configured := types.ServiceTierPriority
+	if got := effectiveCreateServiceTier(configured, nil, nil); got != configured {
+		t.Fatalf("configured tier = %q", got)
+	}
+	restored := types.ServiceTierDefault
+	if got := effectiveCreateServiceTier(configured, &restored, nil); got != restored {
+		t.Fatalf("restored tier = %q", got)
+	}
+	requested := types.ServiceTierFlex
+	if got := effectiveCreateServiceTier(configured, &restored, &requested); got != requested {
+		t.Fatalf("requested tier = %q", got)
+	}
+}
 
 func TestCreatePayloadRLMDepth(t *testing.T) {
 	depth, max, err := CreatePayloadRLMDepth([]byte(`{"rlmDepth":2,"rlmMaxDepth":8}`))
@@ -29,6 +116,13 @@ func TestPrepareCreateRequestValidationAndRuntimeIdentity(t *testing.T) {
 	}
 	if req.CWD != "/work" || req.SessionDir != "/sessions" || req.RLMChildID == nil || *req.RLMChildID != "sub-x" || req.ParentSessionID == nil || *req.ParentSessionID != "parent" || !req.FactoryChild || req.RLMDepth == nil || *req.RLMDepth != 2 {
 		t.Fatalf("unexpected request: %+v", req)
+	}
+	if req.SemanticSpawn == nil || req.SemanticSpawn.ParentSessionID == nil || *req.SemanticSpawn.ParentSessionID != "parent" {
+		t.Fatalf("subagent semantic spawn origin missing: %+v", req.SemanticSpawn)
+	}
+	nullFactory, err := PrepareCreateRequest([]byte(`{"runtimeMetadata":{"factory":null}}`), "/agent")
+	if err != nil || !nullFactory.FactoryChild {
+		t.Fatalf("factory presence was not preserved: request=%+v err=%v", nullFactory, err)
 	}
 	for _, payload := range []string{`{"thinking":"bogus"}`, `{"thinking":4}`, `{"noSession":true,"sessionPath":"/tmp/session"}`, `{"rlmDepth":-1}`} {
 		if _, err := PrepareCreateRequest([]byte(payload), "/agent"); err == nil {

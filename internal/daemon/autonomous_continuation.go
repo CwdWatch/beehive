@@ -119,8 +119,15 @@ func (e *AgentSessionEngine) InstallAutonomousContinuationHook(a *agent.Agent) {
 		return
 	}
 	e.autonomousContinuation.SetHooks(func(text string) {
+		if e.WorkerCallbacks().AutonomousAdmission != nil {
+			e.AdmitAutonomous(text)
+			return
+		}
 		a.FollowUp(agent.AgentMessageBatch{Messages: []agent.AgentMessage{autonomousContinuationRow(text)}})
 	}, func() {
+		if e.WorkerCallbacks().AutonomousQueuePurge != nil {
+			e.PurgeAutonomousQueue()
+		}
 		a.RemoveQueuedMessages(func(message agent.AgentMessage) bool {
 			return message.User != nil && strings.HasPrefix(message.User.Content, "[autonomous-continuation]")
 		})

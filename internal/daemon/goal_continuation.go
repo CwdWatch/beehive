@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"encoding/json"
 	"sync"
 	"sync/atomic"
 )
@@ -19,6 +20,8 @@ type GoalContinuationGate struct {
 // GoalTurnEndWork is either a continuation or a budget-limit steering item.
 type GoalTurnEndWork struct {
 	Text          string
+	Request       PromptRequest
+	GoalUpdate    *json.RawMessage
 	BudgetLimit   bool
 	PendingHandle *atomic.Bool
 }

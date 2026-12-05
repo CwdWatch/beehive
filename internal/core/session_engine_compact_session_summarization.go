@@ -8,7 +8,9 @@ import (
 
 // HistorySummaryCompletionBudget reserves 80% of the configured output budget.
 func HistorySummaryCompletionBudget(reserveTokens uint64) uint64 {
-	if reserveTokens > math.MaxUint64/4 { return math.MaxUint64/5*4 + (math.MaxUint64%5)*4/5 }
+	if reserveTokens > math.MaxUint64/4 {
+		return math.MaxUint64/5*4 + (math.MaxUint64%5)*4/5
+	}
 	return reserveTokens * 4 / 5
 }
 
@@ -19,12 +21,16 @@ func TurnPrefixSummaryCompletionBudget(reserveTokens uint64) uint64 { return res
 func SummarizerRequestTokens(request []AgentMessage) uint64 {
 	var chars uint64
 	for _, message := range request {
-		if message.RoleName() != "user" { continue }
+		if message.RoleName() != "user" {
+			continue
+		}
 		raw := message.Content
 		if message.User != nil {
 			var err error
 			raw, err = json.Marshal(message.User.Content)
-			if err != nil { continue }
+			if err != nil {
+				continue
+			}
 		}
 		chars += uint64(utf8.RuneCountInString(UserText(raw)))
 	}

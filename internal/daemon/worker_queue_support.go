@@ -1,0 +1,471 @@
+package daemon
+
+import (
+	"encoding/json"
+	"fmt"
+	"time"
+
+	"github.com/csmoke66/beehive/internal/types"
+
+	"github.com/csmoke66/beehive/internal/core"
+)
+
+// QueueCheckpoint describes whether a queue journal update is admitting live
+// work or settling a mutation against the current lane state.
+type QueueCheckpoint struct {
+	Admitted  bool
+	Operation string
+}
+
+// checkpointQueueRecovery records the lane snapshot and its busy verdict from
+// the same core-lock read, under the journal-before-core lock order.
+func (w *Worker) checkpointQueueRecovery(checkpoint QueueCheckpoint) {
+	w.recoveryMu.Lock()
+	defer w.recoveryMu.Unlock()
+	journal := w.recoveryJournal
+	if journal == nil {
+		return
+	}
+	w.Mu.Lock()
+	core := w.Core
+	if core == nil {
+		w.Mu.Unlock()
+		return
+	}
+	lanes := queueLanes(core)
+	busy := checkpoint.Admitted || core.Busy || len(lanes.Steering) != 0 || len(lanes.FollowUp) != 0
+	activeID := core.ActiveSessionID
+	sessionID := ""
+	var sessionFile *string
+	if core.Store != nil {
+		sessionID = core.Store.Header.ID
+		path := core.Store.Path
+		sessionFile = &path
+	}
+	suspended := core.QueuedInputSuspended
+	w.Mu.Unlock()
+	_ = journal.RecordQueueCheckpoint(activeID, sessionID, sessionFile, busy, checkpoint.Operation, lanes.Steering, lanes.FollowUp, suspended)
+}
+
+// clearWithdrawnProgressNoteLocked removes a note only after its reported queue is empty.
+func (w *Worker) clearWithdrawnProgressNoteLocked() {
+	if w.Core == nil || w.Core.Busy || len(w.Core.Steering) != 0 || len(w.Core.FollowUp) != 0 {
+		return
+	}
+	if engine, ok := w.Engine.(*AgentSessionEngine); ok {
+		engine.ClearProgressNote()
+	}
+}
+
+func (w *Worker) clearWithdrawnProgressNote() {
+	if w == nil {
+		return
+	}
+	w.Mu.Lock()
+	w.clearWithdrawnProgressNoteLocked()
+	w.Mu.Unlock()
+}
+
+// WithdrawDrainedInboxNotice reconciles arrival/reminder rows after a read hook.
+func (w *Worker) WithdrawDrainedInboxNotice(engine *AgentSessionEngine, inbox *core.SessionInbox) bool {
+	if w == nil || w.Core == nil || engine == nil || inbox == nil {
+		return false
+	}
+	w.recoveryMu.Lock()
+	defer w.recoveryMu.Unlock()
+	var journal *WorkerRecoveryJournal
+	if w.recoveryJournalReady {
+		journal, _ = w.recoveryJournalLocked()
+	}
+	w.Mu.Lock()
+	if !engine.IsLiveInbox(inbox) {
+		w.Mu.Unlock()
+		return false
+	}
+	w.Core.IgnoredBackgroundWakes = 0
+	w.Core.InboxReadSincePickup = true
+	changed := refreshAgentInboxRows(engine, inbox, w.Core)
+	w.clearWithdrawnProgressNoteLocked()
+	if changed && journal != nil {
+		busy := w.Core.Busy || len(w.Core.Steering) != 0 || len(w.Core.FollowUp) != 0
+		_ = w.recordInboxQueue(journal, "queue_mutated", busy, w.Core.Steering, w.Core.FollowUp)
+	}
+	w.Mu.Unlock()
+	if changed {
+		w.notifyInboxWork()
+		w.signalStateChanged()
+	}
+	return changed
+}
+
+// AdmitAutonomousFollowUp admits a held autonomous continuation behind the
+// current turn and journals it before waking the serial runner.
+func (w *Worker) AdmitAutonomousFollowUp(text string) {
+	if w == nil || w.Core == nil {
+		return
+	}
+	w.Mu.Lock()
+	w.Core.FollowUp = append(w.Core.FollowUp, QueuedItem{Message: text, Priority: PriorityBackground, QueueKey: inboxStringPtr(AutonomousQueueKey), Policy: TurnInjected})
+	w.Mu.Unlock()
+	w.checkpointQueueRecovery(QueueCheckpoint{Admitted: true, Operation: "follow_up_queued"})
+	w.notifyInboxWork()
+}
+
+// AdmitKernelNotice routes detached completion rows through steering. Busy
+// sessions expose the row; an idle session receives an injected turn.
+func (w *Worker) AdmitKernelNotice(notice core.KernelNotice, closed func() bool) {
+	if w == nil || w.Core == nil || closed != nil && closed() {
+		return
+	}
+	content := notice.Row.Content.Text
+	custom, _ := json.Marshal(map[string]any{"role": "custom", "customType": notice.Row.CustomType, "content": notice.Row.Content, "display": notice.Row.Display, "details": json.RawMessage(notice.Row.Details), "timestamp": notice.Row.Timestamp})
+	w.Mu.Lock()
+	if closed != nil && closed() {
+		w.Mu.Unlock()
+		return
+	}
+	policy, visible := TurnInjected, false
+	if w.Core.Busy {
+		policy, visible = TurnQueued, true
+	}
+	preview := notice.PreviewLabel + ": " + content
+	w.Core.Steering = append(w.Core.Steering, QueuedItem{Message: content, Priority: PriorityBackground, Preview: &preview, CustomMessage: custom, QueueVisible: visible, Policy: policy})
+	w.Mu.Unlock()
+	w.checkpointQueueRecovery(QueueCheckpoint{Admitted: true, Operation: "steer_queued"})
+	w.notifyInboxWork()
+}
+
+// AdmitGoalFollowUp queues a goal continuation. Budget-limit work is steering;
+// ordinary continuation work follows the current turn.
+func (w *Worker) AdmitGoalFollowUp(work GoalTurnEndWork) {
+	if w == nil || w.Core == nil {
+		return
+	}
+	lane, operation := LaneFollowUp, "follow_up_queued"
+	if work.BudgetLimit {
+		lane, operation = LaneSteering, "steer_queued"
+	}
+	if work.GoalUpdate != nil {
+		w.Mu.Lock()
+		w.Core.PersistGoalState(json.RawMessage(*work.GoalUpdate))
+		w.Mu.Unlock()
+		w.emitEngineWorkerEvent(map[string]any{"type": "goal_update", "goal": json.RawMessage(*work.GoalUpdate)})
+	}
+	message := work.Request.Message
+	if message == "" {
+		message = work.Text
+	}
+	imagePayload, _ := json.Marshal(map[string]any{"images": work.Request.Images})
+	item := QueuedItem{Message: message, Priority: PriorityBackground, CustomMessage: cloneRaw(work.Request.CustomMessage), Images: parsePromptImages(imagePayload), Policy: TurnInjected}
+	w.Mu.Lock()
+	w.Core.Enqueue(lane, item)
+	w.Mu.Unlock()
+	w.checkpointQueueRecovery(QueueCheckpoint{Admitted: true, Operation: operation})
+	w.notifyInboxWork()
+}
+
+// flushFullInbox checkpoints the complete handoff before acknowledging inbox records.
+func flushFullInbox(w *Worker, journal *WorkerRecoveryJournal, inbox *core.SessionInbox) bool {
+	accepted := false
+	if inbox == nil || journal == nil {
+		return false
+	}
+	return inbox.DeliverFullMailbox(func(text string) bool {
+		row, _ := json.Marshal(core.CreateInboxNoticeRow(text, types.InboxNoticeClassArrival, uint64(time.Now().UnixMilli())))
+		item := QueuedItem{Message: text, Priority: PriorityPinned, Preview: inboxStringPtr("Full inbox: all messages"), CustomMessage: row, QueueVisible: w.Core.Busy, Policy: TurnInjected}
+		if w.Core.Busy {
+			item.Policy = TurnQueued
+		}
+		steering := append([]QueuedItem{item}, w.Core.Steering...)
+		steering = removeInboxRows(steering, InboxArrivalQueueKey, InboxReminderQueueKey)
+		follow := removeInboxRows(append([]QueuedItem(nil), w.Core.FollowUp...), InboxArrivalQueueKey, InboxReminderQueueKey)
+		if w.recordInboxQueue(journal, "steer_queued", true, steering, follow) != nil {
+			return false
+		}
+		w.Core.Steering, w.Core.FollowUp = steering, follow
+		accepted = true
+		return true
+	}) && accepted
+}
+
+// flushHighInbox checkpoints and delivers only high-priority unread bodies.
+func flushHighInbox(w *Worker, journal *WorkerRecoveryJournal, inbox *core.SessionInbox) bool {
+	accepted := false
+	if inbox == nil || journal == nil {
+		return false
+	}
+	return inbox.DeliverHighMessages(func(text string) bool {
+		row, _ := json.Marshal(core.CreateInboxNoticeRow(text, types.InboxNoticeClassArrival, uint64(time.Now().UnixMilli())))
+		item := QueuedItem{Message: text, Priority: PriorityPinned, Preview: inboxStringPtr("High-priority inbox message"), CustomMessage: row, QueueVisible: w.Core.Busy, Policy: TurnInjected}
+		if w.Core.Busy {
+			item.Policy = TurnQueued
+		}
+		steering := append([]QueuedItem{item}, w.Core.Steering...)
+		if w.recordInboxQueue(journal, "steer_queued", true, steering, w.Core.FollowUp) != nil {
+			return false
+		}
+		w.Core.Steering = steering
+		accepted = true
+		return true
+	}) && accepted
+}
+
+// AdmitInboxNotice stores the arrival and coalesces its visible wake row. A low
+// priority arrival is retained silently; medium/high arrivals wake the runner.
+func (w *Worker) AdmitInboxNotice(inbox *core.SessionInbox, engine *AgentSessionEngine, notice core.InboxNotice, lane Lane, closed func() bool) (bool, error) {
+	return w.admitInboxNotice(engine, inbox, notice, lane, closed, false)
+}
+
+func (w *Worker) admitInboxNotice(engine *AgentSessionEngine, inbox *core.SessionInbox, notice core.InboxNotice, lane Lane, closed func() bool, withoutWake bool) (bool, error) {
+	if w == nil || w.Core == nil || inbox == nil || engine == nil {
+		return false, fmt.Errorf("Target session is closed")
+	}
+	w.recoveryMu.Lock()
+	defer w.recoveryMu.Unlock()
+	var journal *WorkerRecoveryJournal
+	if w.recoveryJournalReady {
+		journal, _ = w.recoveryJournalLocked()
+	}
+	w.Mu.Lock()
+	defer w.Mu.Unlock()
+	if closed != nil && closed() {
+		return false, fmt.Errorf("Target session is closed")
+	}
+	if !engine.IsLiveInbox(inbox) {
+		return false, fmt.Errorf("Target session is closed")
+	}
+	priority := notice.Priority()
+	engine.inboxMu.Lock()
+	if closed != nil && closed() {
+		engine.inboxMu.Unlock()
+		return false, fmt.Errorf("Target session is closed")
+	}
+	if engine.inbox != inbox {
+		engine.inboxMu.Unlock()
+		return false, fmt.Errorf("Target session is closed")
+	}
+	_, _, classes := inbox.Count()
+	count := int(classes[core.InboxClassAgentMessage])
+	if pendingAgentMessages(count, w.Core.Steering, w.Core.FollowUp) >= core.DefaultAgentMessageMaxPendingPerSession {
+		engine.inboxMu.Unlock()
+		if withoutWake || journal == nil || !flushFullInbox(w, journal, inbox) {
+			return false, core.AssertAgentMessageQueueCapacity(pendingAgentMessages(count, w.Core.Steering, w.Core.FollowUp), core.DefaultAgentMessageMaxPendingPerSession)
+		}
+		engine.inboxMu.Lock()
+		if engine.inbox != inbox {
+			engine.inboxMu.Unlock()
+			return false, fmt.Errorf("Target session is closed")
+		}
+		engine.inboxArrivals = nil
+		_, _, classes = inbox.Count()
+		count = int(classes[core.InboxClassAgentMessage])
+		if pendingAgentMessages(count, w.Core.Steering, w.Core.FollowUp) >= core.DefaultAgentMessageMaxPendingPerSession {
+			engine.inboxMu.Unlock()
+			return false, core.AssertAgentMessageQueueCapacity(pendingAgentMessages(count, w.Core.Steering, w.Core.FollowUp), core.DefaultAgentMessageMaxPendingPerSession)
+		}
+	}
+	message := inbox.Push(notice, uint64(time.Now().UnixMilli()))
+	engine.inboxArrivals = append(engine.inboxArrivals, message)
+	engine.inboxMu.Unlock()
+	queued := w.Core.Busy
+	if journal != nil && !withoutWake {
+		if flushFullInbox(w, journal, inbox) {
+			engine.setInboxArrivalBatch(inbox, nil)
+			w.notifyInboxWork()
+			return queued, nil
+		}
+		if priority == core.InboxPriorityHigh && flushHighInbox(w, journal, inbox) {
+			refreshAgentInboxRows(engine, inbox, w.Core)
+			_ = w.recordInboxQueue(journal, "queue_mutated", true, w.Core.Steering, w.Core.FollowUp)
+			w.notifyInboxWork()
+			return queued, nil
+		}
+	}
+	batch, _ := engine.inboxArrivalBatch(inbox)
+	coalescing := false
+	for _, item := range append(append([]QueuedItem{}, w.Core.Steering...), w.Core.FollowUp...) {
+		if item.QueueKey != nil && *item.QueueKey == "inbox:arrival" {
+			coalescing = true
+			break
+		}
+	}
+	if !coalescing && len(batch) == 1 { /* the just-arrived message begins a new wake batch */
+	}
+	if !coalescing && len(batch) > 1 && core.EffectiveInboxPriority(batch) != core.InboxPriorityLow {
+		batch = []core.InboxMessage{message}
+	}
+	engine.setInboxArrivalBatch(inbox, batch)
+	if priority == core.InboxPriorityLow && !coalescing {
+		return queued, nil
+	}
+	_, _, classes := inbox.Count()
+	count := int(classes[core.InboxClassAgentMessage])
+	preview, text := core.ArrivalNotice(batch, count)
+	text = core.AppendInboxPriorityDetails(text, batch)
+	text = inbox.WithPersistenceErrorClause(text)
+	custom, _ := json.Marshal(core.CreateInboxNoticeRow(text, types.InboxNoticeClassArrival, uint64(time.Now().UnixMilli())))
+	policy, visible := TurnInjected, false
+	if queued {
+		policy, visible = TurnQueued, true
+	}
+	if coalescing {
+		for _, item := range w.Core.Steering {
+			if item.QueueKey != nil && *item.QueueKey == "inbox:arrival" {
+				lane = LaneSteering
+			}
+		}
+	}
+	w.Core.Steering = removeInboxRows(w.Core.Steering, "inbox:arrival")
+	w.Core.FollowUp = removeInboxRows(w.Core.FollowUp, "inbox:arrival")
+	w.Core.Enqueue(lane, QueuedItem{Message: text, Priority: PriorityBackground, Preview: &preview, CustomMessage: custom, QueueKey: inboxStringPtr("inbox:arrival"), QueueVisible: visible, Policy: policy})
+	if journal != nil {
+		_ = w.recordInboxQueue(journal, "steer_queued", true, w.Core.Steering, w.Core.FollowUp)
+	}
+	if priority != core.InboxPriorityLow {
+		w.notifyInboxWork()
+	}
+	return queued, nil
+}
+
+// AdmitClosedSessionInboxNotice durably appends to the still-live inbox without queuing a wake.
+func (w *Worker) AdmitClosedSessionInboxNotice(inbox *core.SessionInbox, engine *AgentSessionEngine, notice core.InboxNotice) (bool, error) {
+	if w == nil || w.Core == nil || inbox == nil || engine == nil {
+		return false, fmt.Errorf("Target session is closed")
+	}
+	w.recoveryMu.Lock()
+	defer w.recoveryMu.Unlock()
+	w.Mu.Lock()
+	defer w.Mu.Unlock()
+	engine.inboxMu.Lock()
+	defer engine.inboxMu.Unlock()
+	if engine.inbox != inbox || !engine.SessionIsClosed() {
+		return false, fmt.Errorf("Target session is closed")
+	}
+	_, _, classes := inbox.Count()
+	count := int(classes[core.InboxClassAgentMessage])
+	if pendingAgentMessages(count, w.Core.Steering, w.Core.FollowUp) >= core.DefaultAgentMessageMaxPendingPerSession {
+		return false, core.AssertAgentMessageQueueCapacity(pendingAgentMessages(count, w.Core.Steering, w.Core.FollowUp), core.DefaultAgentMessageMaxPendingPerSession)
+	}
+	queued := w.Core.Busy
+	inbox.Push(notice, uint64(time.Now().UnixMilli()))
+	return queued, nil
+}
+
+// AdmitInboxNoticeWithoutWake stores an advisory without creating a queue row or waking the runner.
+func (w *Worker) AdmitInboxNoticeWithoutWake(inbox *core.SessionInbox, engine *AgentSessionEngine, notice core.InboxNotice, lane Lane, closed func() bool) (bool, error) {
+	return w.admitInboxNotice(engine, inbox, notice, lane, closed, true)
+}
+
+// WithdrawBashCompletion retracts only the matching queued completion and its
+// durable inbox record; pid alone is insufficient because processes are reused.
+func (w *Worker) WithdrawBashCompletion(inbox *core.SessionInbox, engine *AgentSessionEngine, notice core.BashConsumedNotice) {
+	if w == nil || w.Core == nil {
+		return
+	}
+	w.recoveryMu.Lock()
+	defer w.recoveryMu.Unlock()
+	var journal *WorkerRecoveryJournal
+	if w.recoveryJournalReady {
+		journal, _ = w.recoveryJournalLocked()
+	}
+	w.Mu.Lock()
+	removed := false
+	remove := func(items []QueuedItem) []QueuedItem {
+		keep := items[:0]
+		for _, item := range items {
+			var row struct {
+				CustomType string `json:"customType"`
+				Details    struct {
+					PID     uint32 `json:"pid"`
+					Command string `json:"command"`
+				} `json:"details"`
+			}
+			match := json.Unmarshal(item.CustomMessage, &row) == nil && row.CustomType == core.ASYNC_BASH_COMPLETION_CUSTOM_TYPE && row.Details.PID == notice.PID && row.Details.Command == notice.Command
+			if match && !removed {
+				removed = true
+				continue
+			}
+			keep = append(keep, item)
+		}
+		return keep
+	}
+	w.Core.Steering = remove(w.Core.Steering)
+	w.Core.FollowUp = remove(w.Core.FollowUp)
+	rowsChanged := false
+	if inbox != nil && engine != nil && engine.IsLiveInbox(inbox) {
+		if inbox.WithdrawBashCompletion(notice.PID, notice.Command) != nil {
+			rowsChanged = refreshAgentInboxRows(engine, inbox, w.Core)
+		}
+	}
+	if (removed || rowsChanged) && journal != nil {
+		busy := w.Core.Busy || len(w.Core.Steering) != 0 || len(w.Core.FollowUp) != 0
+		_ = w.recordInboxQueue(journal, "queue_purged", busy, w.Core.Steering, w.Core.FollowUp)
+	}
+	w.Mu.Unlock()
+}
+
+func refreshAgentInboxRows(engine *AgentSessionEngine, inbox *core.SessionInbox, state *SessionCore) bool {
+	batch, live := engine.inboxArrivalBatch(inbox)
+	if !live {
+		return false
+	}
+	waiting := map[string]bool{}
+	for _, id := range inbox.WaitingIDs() {
+		waiting[id] = true
+	}
+	recovered := len(batch) == 0
+	kept := batch[:0]
+	for _, m := range batch {
+		if waiting[m.ID] {
+			kept = append(kept, m)
+		}
+	}
+	batch = kept
+	count, _, _ := inbox.Count()
+	if recovered && count > 0 {
+		batch = inbox.WaitingMessages()
+	}
+	engine.setInboxArrivalBatch(inbox, batch)
+	changed := false
+	if len(batch) == 0 || core.EffectiveInboxPriority(batch) == core.InboxPriorityLow {
+		before := len(state.Steering) + len(state.FollowUp)
+		state.Steering = removeInboxRows(state.Steering, "inbox:arrival")
+		state.FollowUp = removeInboxRows(state.FollowUp, "inbox:arrival")
+		changed = before != len(state.Steering)+len(state.FollowUp)
+	} else {
+		preview, text := core.ArrivalNotice(batch, count)
+		text = core.AppendInboxPriorityDetails(text, batch)
+		text = inbox.WithPersistenceErrorClause(text)
+		for _, lane := range []*[]QueuedItem{&state.Steering, &state.FollowUp} {
+			for i := range *lane {
+				item := &(*lane)[i]
+				if item.QueueKey != nil && *item.QueueKey == "inbox:arrival" && (item.Message != text || item.Preview == nil || *item.Preview != preview) {
+					changed = rerenderInboxNotice(item, text) || changed
+					item.Preview = &preview
+				}
+			}
+		}
+	}
+	if count == 0 {
+		before := len(state.Steering) + len(state.FollowUp)
+		state.Steering = removeInboxRows(state.Steering, InboxReminderQueueKey)
+		state.FollowUp = removeInboxRows(state.FollowUp, InboxReminderQueueKey)
+		changed = changed || before != len(state.Steering)+len(state.FollowUp)
+	} else if _, reminder, ok := core.UnreadInboxReminder(inbox.WaitingMessages()); ok {
+		reminder = inbox.WithPersistenceErrorClause(reminder)
+		for _, lane := range []*[]QueuedItem{&state.Steering, &state.FollowUp} {
+			for i := range *lane {
+				item := &(*lane)[i]
+				if item.QueueKey != nil && *item.QueueKey == InboxReminderQueueKey && rerenderInboxNotice(item, reminder) {
+					changed = true
+				}
+			}
+		}
+	} else {
+		before := len(state.Steering) + len(state.FollowUp)
+		state.Steering = removeInboxRows(state.Steering, InboxReminderQueueKey)
+		state.FollowUp = removeInboxRows(state.FollowUp, InboxReminderQueueKey)
+		changed = changed || before != len(state.Steering)+len(state.FollowUp)
+	}
+	return changed
+}

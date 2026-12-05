@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+
+	"github.com/csmoke66/beehive/internal/core"
 )
 
 type WorkflowDescription struct {
@@ -112,4 +114,63 @@ func workflowResultCustomRow(name string, description WorkflowDescription, times
 	}{"custom", customType, description.Text, true, timestamp, description.Details}
 	encoded, _ := json.Marshal(row)
 	return encoded
+}
+
+// workflowRunRegistry returns the per-worker registry owned by the daemon child host.
+func (w *Worker) workflowRunRegistry() (*WorkflowRunRegistry, error) {
+	engine, ok := w.Engine.(*AgentSessionEngine)
+	if !ok {
+		return nil, fmt.Errorf("named workflows require a daemon-backed agent session")
+	}
+	host, err := engine.WorkflowHost()
+	if err != nil {
+		return nil, err
+	}
+	host.init()
+	return host.workflows, nil
+}
+
+// HandleWorkflowRunStatus reports the status of a locally admitted workflow run.
+func (w *Worker) HandleWorkflowRunStatus(payload json.RawMessage) DaemonResponse {
+	const command = "get_workflow_run"
+	var request struct {
+		RunID string `json:"runId"`
+	}
+	if err := json.Unmarshal(payload, &request); err != nil {
+		return responseFailure(nil, command, "invalid workflow run request", nil)
+	}
+	registry, err := w.workflowRunRegistry()
+	if err != nil {
+		return responseFailure(nil, command, err.Error(), nil)
+	}
+	status, ok := registry.Status(request.RunID)
+	if !ok {
+		return responseFailure(nil, command, "Unknown workflow run", nil)
+	}
+	var value any
+	if err := json.Unmarshal(status, &value); err != nil {
+		return responseFailure(nil, command, "failed to encode workflow run status", nil)
+	}
+	return responseSuccess(nil, command, value)
+}
+
+// HandleListWorkflows returns workflow names, definitions, and per-definition errors.
+func (w *Worker) HandleListWorkflows() DaemonResponse {
+	const command = "list_workflows"
+	coreSnapshot := w.Snapshot()
+	names, err := core.ListWorkflows(coreSnapshot.CWD, w.Config.AgentDir)
+	if err != nil {
+		return responseFailure(nil, command, err.Error(), nil)
+	}
+	definitions := make(map[string]any, len(names))
+	errorsByName := make(map[string]string)
+	for _, name := range names {
+		definition, err := core.LoadWorkflow(coreSnapshot.CWD, w.Config.AgentDir, name)
+		if err != nil {
+			errorsByName[name] = err.Error()
+			continue
+		}
+		definitions[name] = definition
+	}
+	return responseSuccess(nil, command, map[string]any{"names": names, "definitions": definitions, "errors": errorsByName})
 }

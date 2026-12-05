@@ -2,9 +2,14 @@ package daemon
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"math"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
 
 	"github.com/csmoke66/beehive/internal/core"
 	"github.com/csmoke66/beehive/internal/types"
@@ -79,10 +84,12 @@ type CreateRequest struct {
 	RLMChildID            *string
 	ParentActiveSessionID *string
 	ParentSessionID       *string
+	SemanticSpawn         *SemanticSpawnOrigin
 	FactoryChild          bool
 	Thinking              *string
 	ChildScript           *string
 	SpawnedByRequestID    *string
+	ServiceTier           *types.ServiceTier
 }
 
 // PrepareCreateRequest validates the payload's paths, thinking level, recursion
@@ -156,7 +163,21 @@ func PrepareCreateRequest(payload json.RawMessage, agentDir string) (CreateReque
 	if err != nil {
 		return CreateRequest{}, err
 	}
-	req := CreateRequest{SessionPath: sessionPath, NoSession: boolField("noSession"), Name: stringField("name"), FlaggedModel: stringField("model") != nil, RequestedThinking: thinking, CWD: cwd, SessionDir: *sessionDir, RLMDepth: depth, RLMMaxDepth: maxDepth, ParentSessionPath: stringField("parentSessionPath"), Thinking: thinking, ChildScript: stringField("childScript"), SpawnedByRequestID: stringField("spawnedByRequestId")}
+	var serviceTier *types.ServiceTier
+	if raw, ok := fields["serviceTier"]; ok && string(raw) != "null" {
+		var value string
+		if json.Unmarshal(raw, &value) != nil {
+			return CreateRequest{}, fmt.Errorf("create serviceTier must be a string")
+		}
+		tier := types.ServiceTier(value)
+		switch tier {
+		case types.ServiceTierAuto, types.ServiceTierDefault, types.ServiceTierFlex, types.ServiceTierScale, types.ServiceTierPriority:
+			serviceTier = &tier
+		default:
+			return CreateRequest{}, fmt.Errorf("invalid service tier %q", value)
+		}
+	}
+	req := CreateRequest{SessionPath: sessionPath, NoSession: boolField("noSession"), Name: stringField("name"), FlaggedModel: stringField("model") != nil, RequestedThinking: thinking, CWD: cwd, SessionDir: *sessionDir, RLMDepth: depth, RLMMaxDepth: maxDepth, ParentSessionPath: stringField("parentSessionPath"), Thinking: thinking, ChildScript: stringField("childScript"), SpawnedByRequestID: stringField("spawnedByRequestId"), ServiceTier: serviceTier}
 	if req.NoSession && req.SessionPath != nil {
 		return CreateRequest{}, fmt.Errorf("Session cannot be both no-session and session-pathed")
 	}
@@ -164,7 +185,7 @@ func PrepareCreateRequest(payload json.RawMessage, agentDir string) (CreateReque
 	if raw := fields["runtimeMetadata"]; len(raw) != 0 {
 		_ = json.Unmarshal(raw, &metadata)
 	}
-	if raw, ok := metadata["factory"]; ok && string(raw) != "null" {
+	if _, ok := metadata["factory"]; ok {
 		req.FactoryChild = true
 	}
 	var kind string
@@ -173,6 +194,10 @@ func PrepareCreateRequest(payload json.RawMessage, agentDir string) (CreateReque
 		req.RLMChildID = rawString(metadata["rlmChildId"])
 		req.ParentActiveSessionID = rawString(metadata["parentActiveSessionId"])
 		req.ParentSessionID = rawString(metadata["parentSessionId"])
+		req.SemanticSpawn = &SemanticSpawnOrigin{
+			ParentSessionID:    req.ParentSessionID,
+			SpawnedByRequestID: req.SpawnedByRequestID,
+		}
 	}
 	return req, nil
 }
@@ -186,4 +211,637 @@ func rawString(raw json.RawMessage) *string {
 		return nil
 	}
 	return &value
+}
+
+// HandleCreate opens or initializes the worker-owned transcript and installs the
+// create-time identity before this worker accepts prompts.
+func (w *Worker) HandleCreate(ctx context.Context, payload json.RawMessage) DaemonResponse {
+	const command = "create"
+	if w == nil {
+		return responseFailure(nil, command, "Session core is unavailable", nil)
+	}
+	w.createMu.Lock()
+	defer w.createMu.Unlock()
+	if w.Core == nil {
+		return responseFailure(nil, command, "Session core is unavailable", nil)
+	}
+	if current := w.Snapshot(); current.Created && current.Store != nil {
+		return responseSuccess(nil, command, map[string]any{"sessionId": current.Store.SessionID(), "activeSessionId": current.ActiveSessionID, "cwd": current.CWD, "sessionFile": current.Store.Path})
+	}
+	request, err := PrepareCreateRequest(payload, w.Config.AgentDir)
+	if err != nil {
+		return responseFailure(nil, command, err.Error(), nil)
+	}
+	var lease *SessionLease
+	newID := ""
+	leaseOwned := false
+	defer func() {
+		if lease != nil && !leaseOwned {
+			lease.Release()
+		}
+	}()
+	if !request.NoSession {
+		path := ""
+		if request.SessionPath != nil {
+			path = *request.SessionPath
+		} else {
+			newID = newSessionID()
+			path = filepath.Join(request.SessionDir, SessionFileName(newID))
+		}
+		lease, err = AcquireRuntimeSessionLease(path, w.Config.AgentDir)
+		if err != nil {
+			return responseFailure(nil, command, err.Error(), nil)
+		}
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(payload, &fields); err != nil {
+		return responseFailure(nil, command, err.Error(), nil)
+	}
+	if engine, ok := w.Engine.(*AgentSessionEngine); ok {
+		selection := EngineModelSelection{Provider: rawString(fields["provider"]), Model: rawString(fields["model"]), APIKey: rawString(fields["apiKey"]), Thinking: request.RequestedThinking}
+		engine.ConfigureCreateModel(selection)
+		var resources CreateSessionResources
+		resourceBytes, _ := json.Marshal(fields)
+		if err := json.Unmarshal(resourceBytes, &resources); err != nil {
+			return responseFailure(nil, command, "Invalid create config: "+err.Error(), nil)
+		}
+		engine.ConfigureCreateResources(resources)
+		if resources.Autonomous != nil {
+			engine.ConfigureAutonomousRuntime(resources.Autonomous, nil)
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return responseFailure(nil, command, err.Error(), nil)
+	}
+	var store *SessionFile
+	opened := false
+	if request.SessionPath != nil && !request.NoSession {
+		if _, err := os.Stat(*request.SessionPath); err == nil {
+			store, err = OpenSessionFileWindowed(*request.SessionPath)
+			if err != nil {
+				return responseFailure(nil, command, err.Error(), nil)
+			}
+			opened = true
+		} else if !os.IsNotExist(err) {
+			return responseFailure(nil, command, err.Error(), nil)
+		}
+	}
+	if store == nil {
+		store = NewSessionFile(request.CWD, request.ParentSessionPath, valueOrZero(request.RLMDepth))
+		if newID != "" {
+			store.Header.ID = newID
+		}
+		if !request.NoSession {
+			path := ""
+			if request.SessionPath != nil {
+				path = *request.SessionPath
+			} else {
+				path = filepath.Join(request.SessionDir, SessionFileName(store.SessionID()))
+			}
+			store.Path = path
+			if err := store.Rewrite(); err != nil {
+				return responseFailure(nil, command, err.Error(), nil)
+			}
+		}
+	}
+	effectiveDepth := request.RLMDepth
+	if effectiveDepth == nil {
+		effectiveDepth = store.RLMDepth()
+	}
+	childID := request.RLMChildID
+	if childID == nil && store.Header.ParentSession != nil && store.Path != "" {
+		parentDir := filepath.Base(filepath.Dir(store.Path))
+		if strings.HasPrefix(parentDir, "sub-") {
+			childID = &parentDir
+		}
+	}
+	var interruptedCompactionRequested, interruptedCompactionPersisted bool
+	var restoredTier *types.ServiceTier
+	if opened {
+		settings := store.RestoredSettings()
+		if store.HasServiceTier() && len(settings.ServiceTier) != 0 {
+			var tier *types.ServiceTier
+			if json.Unmarshal(settings.ServiceTier, &tier) == nil {
+				restoredTier = tier
+			}
+		}
+	}
+	settings := core.NewSettingsManager(core.NewFileSettingsStorage(request.CWD, w.Config.AgentDir))
+	configuredTier := effectiveCreateServiceTier(settings.GetDefaultServiceTier(), restoredTier, request.ServiceTier)
+	patterns := createModelPatterns(fields, settings)
+	scoped := []ScopedModel{}
+	if engine, ok := w.Engine.(*AgentSessionEngine); ok {
+		if len(patterns) > 0 {
+			engine.modelRegistryMu.RLock()
+			registry := engine.modelRegistry
+			engine.modelRegistryMu.RUnlock()
+			if registry != nil {
+				for _, item := range core.ResolveModelScopeFromModels(patterns, registry.GetAvailable()) {
+					var level *types.ThinkingLevel
+					if item.ThinkingLevel != nil {
+						value := types.ThinkingLevel(*item.ThinkingLevel)
+						level = &value
+					}
+					scoped = append(scoped, ScopedModel{Model: item.Model, ThinkingLevel: level})
+				}
+			}
+		}
+		engine.ConfigureStartupScope(StartupScope{ScopedModels: scoped, Patterns: patterns, IsContinuing: opened})
+		if !opened {
+			if provider, model, ok := engine.CreationModel(); ok {
+				store.AppendModelChange(provider, model)
+			}
+			store.AppendThinkingLevelChange(engine.EffectiveThinkingLevel())
+		}
+		if store.Path != "" {
+			path := store.Path
+			engine.SetSessionFile(&path)
+			if opened {
+				if err := engine.RestoreSessionModel(path); err != nil {
+					return responseFailure(nil, command, err.Error(), nil)
+				}
+			}
+			if opened && !store.HasThinkingLevel() {
+				if _, err := store.PersistEntry("thinking_level_change", sessionEntryFields(map[string]string{"thinkingLevel": engine.EffectiveThinkingLevel()}), NowISO()); err != nil {
+					return responseFailure(nil, command, err.Error(), nil)
+				}
+			}
+		}
+		activeTier := configuredTier
+		if model, modelErr := engine.ResolveModel(); modelErr == nil && !types.SupportsServiceTier(&model, configuredTier) {
+			activeTier = types.ServiceTierDefault
+		}
+		engine.ConfigureServiceTier(&activeTier)
+		identity := RlmSessionIdentity{RLMDepth: valueOrZero(effectiveDepth), RLMMaxDepth: request.RLMMaxDepth, CWD: &request.CWD, SessionID: stringPointer(store.SessionID()), Thinking: request.Thinking, ChildScript: request.ChildScript, SemanticSpawn: request.SemanticSpawn, FactoryChild: request.FactoryChild}
+		if store.Path != "" {
+			identity.SessionFile = &store.Path
+		}
+		if err := engine.ConfigureRLMIdentity(identity); err != nil {
+			return responseFailure(nil, command, err.Error(), nil)
+		}
+		w.installWorkerEngineWiring(engine)
+		if model, err := engine.ResolveModel(); err == nil {
+			go func() { _ = engine.EnsureCoreSessionAsync(context.Background(), model) }()
+		}
+	}
+	if !store.HasServiceTier() || request.ServiceTier != nil {
+		if _, err := store.PersistEntry("service_tier_change", sessionEntryFields(map[string]any{"serviceTier": configuredTier}), NowISO()); err != nil {
+			return responseFailure(nil, command, err.Error(), nil)
+		}
+	}
+	if opened {
+		if _, err := store.PersistEntry("session_state", sessionEntryFields(map[string]any{"state": map[string]string{"status": "active"}}), NowISO()); err != nil {
+			return responseFailure(nil, command, err.Error(), nil)
+		}
+	} else {
+		store.AppendSessionState("active")
+	}
+	if request.Name != nil && strings.TrimSpace(*request.Name) != "" {
+		name := strings.TrimSpace(*request.Name)
+		if opened {
+			if _, err := store.PersistEntry("session_info", sessionEntryFields(map[string]string{"name": name}), NowISO()); err != nil {
+				return responseFailure(nil, command, err.Error(), nil)
+			}
+		} else {
+			store.AppendSessionInfo(name)
+		}
+	}
+	if !opened && store.Path != "" {
+		if err := store.Rewrite(); err != nil {
+			return responseFailure(nil, command, err.Error(), nil)
+		}
+	}
+	var steering, followUp []QueuedItem
+	var suspended bool
+	if opened && w.Config.RecoveryJournalPath != "" {
+		journal, journalErr := OpenWorkerRecoveryJournal(w.Config.RecoveryJournalPath)
+		if journalErr != nil {
+			return responseFailure(nil, command, journalErr.Error(), nil)
+		}
+		steering, followUp, suspended, journalErr = restoreQueueSnapshot(journal, w.Config.ActiveSessionID)
+		closeErr := journal.Close()
+		if journalErr != nil {
+			return responseFailure(nil, command, journalErr.Error(), nil)
+		}
+		if closeErr != nil {
+			return responseFailure(nil, command, closeErr.Error(), nil)
+		}
+	}
+	interruptedCompactionRequested, interruptedCompactionPersisted = persistInterruptedCompaction(store, fields["interruptedCompaction"])
+	if w.Config.RecoveryJournalPath != "" {
+		journal, journalErr := OpenWorkerRecoveryJournal(w.Config.RecoveryJournalPath)
+		if journalErr != nil {
+			return responseFailure(nil, command, journalErr.Error(), nil)
+		}
+		var path *string
+		if store.Path != "" {
+			path = &store.Path
+		}
+		journalErr = journal.Record(w.Config.ActiveSessionID, store.SessionID(), path, false, "create")
+		closeErr := journal.Close()
+		if journalErr != nil {
+			return responseFailure(nil, command, journalErr.Error(), nil)
+		}
+		if closeErr != nil {
+			return responseFailure(nil, command, closeErr.Error(), nil)
+		}
+	}
+	if engine, ok := w.Engine.(*AgentSessionEngine); ok && store.Path != "" {
+		binding := SessionJobBinding{ActiveSessionID: w.Config.ActiveSessionID, SessionID: store.SessionID(), SessionFile: store.Path, Cwd: request.CWD}
+		if err := bindCreateScheduledJobs(ctx, engine.config.CronStore, binding); err != nil {
+			return responseFailure(nil, command, err.Error(), nil)
+		}
+	}
+	w.Mu.Lock()
+	w.Core.CWD, w.Core.Store, w.Core.Created = request.CWD, store, true
+	w.Core.Steering, w.Core.FollowUp, w.Core.QueuedInputSuspended = steering, followUp, suspended
+	w.Core.AutoCompactionEnabled = true
+	steeringMode, followUpMode := settings.GetSteeringMode(), settings.GetFollowUpMode()
+	w.Core.SteeringMode, w.Core.FollowUpMode = string(steeringMode), string(followUpMode)
+	w.Core.ForcedAllSteering = false
+	for _, item := range steering {
+		if item.ForcedBatch {
+			w.Core.ForcedAllSteering = true
+			break
+		}
+	}
+	w.Core.ScopedModels = make([]json.RawMessage, 0, len(scoped))
+	for _, model := range scoped {
+		if raw, e := json.Marshal(model); e == nil {
+			w.Core.ScopedModels = append(w.Core.ScopedModels, raw)
+		}
+	}
+	tierText, activeTierText := string(configuredTier), string(configuredTier)
+	if modelEngine, ok := w.Engine.(*AgentSessionEngine); ok {
+		if model, modelErr := modelEngine.ResolveModel(); modelErr == nil && !types.SupportsServiceTier(&model, configuredTier) {
+			activeTierText = string(types.ServiceTierDefault)
+		}
+	}
+	w.Core.ServiceTier, w.Core.ActiveServiceTier = &tierText, &activeTierText
+	activeMS, epoch := store.CompactionClockState()
+	w.Core.RestoreCompactionClock(activeMS, epoch)
+	w.Core.RLMDepth = valueOrZero(effectiveDepth)
+	w.Core.RLMChildID, w.Core.ParentActiveSessionID, w.Core.ParentSessionID = childID, request.ParentActiveSessionID, request.ParentSessionID
+	if childID != nil {
+		w.Core.RuntimeKind = "subagent"
+	}
+	w.Core.ToolUseCount = store.ToolCallCount()
+	w.Mu.Unlock()
+	w.Engine.SetQueueModes(string(steeringMode), string(followUpMode))
+	w.sessionLease = lease
+	leaseOwned = true
+	if w.Config.RecoveryJournalPath != "" {
+		journal, journalErr := OpenWorkerRecoveryJournal(w.Config.RecoveryJournalPath)
+		if journalErr != nil {
+			return responseFailure(nil, command, journalErr.Error(), nil)
+		}
+		var path *string
+		if store.Path != "" {
+			path = &store.Path
+		}
+		journalErr = journal.Record(w.Config.ActiveSessionID, store.SessionID(), path, false, "create")
+		closeErr := journal.Close()
+		if journalErr != nil {
+			return responseFailure(nil, command, journalErr.Error(), nil)
+		}
+		if closeErr != nil {
+			return responseFailure(nil, command, closeErr.Error(), nil)
+		}
+	}
+	if engine, ok := w.Engine.(*AgentSessionEngine); ok {
+		engine.SetSessionSummary(map[string]any{"sessionId": store.SessionID(), "activeSessionId": w.Config.ActiveSessionID, "sessionFile": store.Path, "cwd": request.CWD, "runtimeKind": w.Snapshot().RuntimeKind, "parentSessionId": request.ParentSessionID, "rlmChildId": childID})
+	}
+	w.SessionCreated(store.SessionID())
+	w.rebindCreateHerdrReporter(fields, request, store)
+	var engine *AgentSessionEngine
+	if activeEngine, ok := w.Engine.(*AgentSessionEngine); ok {
+		engine = activeEngine
+	}
+	go refreshCreateModelCatalog(w.Config.AgentDir)
+	select {
+	case w.Work <- struct{}{}:
+	default:
+	}
+	if engine != nil {
+		if opened {
+			reseedCreateRLMChildren(engine, store.Path)
+		}
+		engine.modelRegistryMu.RLock()
+		registry := engine.modelRegistry
+		engine.modelRegistryMu.RUnlock()
+		sessionID := store.SessionID()
+		var childRecords []ChildRecord
+		if engine.children != nil {
+			childRecords = engine.children.List()
+		}
+		snapshots := createContextTreeChildSnapshots(w.Config.AgentDir, childRecords)
+		w.contextTree.PokeRefresh(context.Background(), &sessionID, store.Path, func(ctx context.Context, id, file string) (*CachedContextTreeWalk, error) {
+			return walkContextTreeChildren(w.Config.AgentDir, id, snapshots, file, registry)
+		})
+	}
+	w.wireCreateChildNotifiers()
+	data := map[string]any{"sessionId": store.SessionID(), "activeSessionId": w.Config.ActiveSessionID, "sessionFile": optionalString(store.Path), "cwd": request.CWD, "rlmDepth": w.Snapshot().RLMDepth}
+	if interruptedCompactionRequested {
+		data["interruptedCompactionPersisted"] = interruptedCompactionPersisted
+	}
+	return responseSuccess(nil, command, data)
+}
+
+func valueOrZero(value *uint32) uint32 {
+	if value == nil {
+		return 0
+	}
+	return *value
+}
+func stringPointer(value string) *string { return &value }
+func optionalString(value string) *string {
+	if value == "" {
+		return nil
+	}
+	return &value
+}
+
+func rebindCreateScheduledJobs(store ScheduledJobStore, binding SessionJobBinding, mutationHook func(core.RlmHeartbeatMutation)) error {
+	identity, ok := BindSessionJobArtifact(store, binding)
+	if !ok {
+		return nil
+	}
+	jobs, err := store.RebindSessionJobs(identity)
+	if err != nil {
+		return err
+	}
+	if mutationHook != nil {
+		for _, job := range jobs {
+			mutationHook(core.RlmHeartbeatMutation{Job: job})
+		}
+	}
+	return nil
+}
+
+func bindCreateScheduledJobs(ctx context.Context, configured any, binding SessionJobBinding) error {
+	switch jobs := configured.(type) {
+	case *ScheduledJobs:
+		_, err := jobs.BindSession(ctx, binding)
+		return err
+	case KernelCronWiring:
+		if store, ok := any(jobs.Store).(ScheduledJobStore); ok {
+			return rebindCreateScheduledJobs(store, binding, jobs.MutationHook)
+		}
+	case *KernelCronWiring:
+		if jobs != nil {
+			if store, ok := any(jobs.Store).(ScheduledJobStore); ok {
+				return rebindCreateScheduledJobs(store, binding, jobs.MutationHook)
+			}
+		}
+	case ScheduledJobStore:
+		return rebindCreateScheduledJobs(jobs, binding, nil)
+	}
+	return nil
+}
+func persistInterruptedCompaction(store *SessionFile, raw json.RawMessage) (requested, persisted bool) {
+	if len(raw) == 0 {
+		return false, false
+	}
+	requested = true
+	var record struct {
+		Reason     string `json:"reason"`
+		DeclaredAt string `json:"declaredAt"`
+	}
+	if json.Unmarshal(raw, &record) != nil {
+		return requested, true
+	}
+	if record.Reason != "threshold" && record.Reason != "overflow" && record.Reason != "requested" {
+		return requested, true
+	}
+	if record.DeclaredAt == "" {
+		record.DeclaredAt = NowISO()
+	}
+	details, _ := json.Marshal(map[string]string{"reason": record.Reason, "outcome": string(CompactionCancelled)})
+	fields := map[string]json.RawMessage{}
+	fields["customType"] = json.RawMessage(`"compaction_outcome"`)
+	fields["content"] = json.RawMessage(`"Compaction cancelled"`)
+	fields["display"] = json.RawMessage(`true`)
+	fields["details"] = details
+	for _, entry := range store.LoadedEntries() {
+		if entry.Type == "custom_message" && reflect.DeepEqual(entry.Fields, fields) {
+			return requested, true
+		}
+	}
+	_, err := store.PersistEntry("custom_message", fields, record.DeclaredAt)
+	return requested, err == nil
+}
+
+func effectiveCreateServiceTier(configured types.ServiceTier, restored, requested *types.ServiceTier) types.ServiceTier {
+	if requested != nil {
+		return *requested
+	}
+	if restored != nil {
+		return *restored
+	}
+	return configured
+}
+
+func refreshCreateModelCatalog(agentDir string) {
+	auth := core.NewFileAuthStorage(agentDir, nil)
+	registry := core.NewFileModelRegistry(auth, filepath.Join(agentDir, "models.json"))
+	_ = registry.RefreshAvailableModels()
+}
+
+func reseedCreateRLMChildren(engine *AgentSessionEngine, parentFile string) {
+	if engine.children == nil || engine.config.SupervisorLink == nil || parentFile == "" {
+		return
+	}
+	link := engine.config.SupervisorLink
+	configPath := filepath.Join(DescriptorDir(engine.config.AgentDir, link.SocketPath), SupervisorConfigFileName)
+	supervisor := LoadSupervisorConfig(configPath, link.SocketPath)
+	if supervisor == nil || supervisor.DefaultSessionDir == nil {
+		return
+	}
+	ledger := NewRLMChildLedger(engine.config.AgentDir, *supervisor.DefaultSessionDir)
+	edges, _, err := ledger.EdgesWithDeletedChildren()
+	if err != nil {
+		return
+	}
+	parent, err := filepath.Abs(parentFile)
+	if err != nil {
+		return
+	}
+	for _, edge := range edges {
+		if edge.Deleted != nil {
+			continue
+		}
+		edgeParent, parentErr := filepath.Abs(edge.Parent)
+		if parentErr != nil || edgeParent != parent {
+			continue
+		}
+		childFile := edge.Child
+		sessionID := strings.TrimSuffix(filepath.Base(childFile), filepath.Ext(childFile))
+		if sessionID == "" {
+			continue
+		}
+		display := ReadRLMSubagentDisplay(filepath.Dir(childFile))
+		if display != nil && display.ChildID != edge.ChildID {
+			display = nil
+		}
+		verdict := RunVerdict{Kind: "done"}
+		if display != nil && display.Status == "running" {
+			verdict.Kind = "error"
+		}
+		state := ReseededRunState(verdict)
+		child := ChildRecord{ChildID: edge.ChildID, ActiveSessionID: sessionID, SessionID: &sessionID, SessionFile: &childFile, SessionName: edge.Name, SessionDir: filepath.Dir(childFile), State: state}
+		if display != nil {
+			if display.Prompt != nil {
+				child.Label = RLMChildLabel(*display.Prompt)
+			}
+			child.StartedAtMS = display.CreatedAt
+			if len(display.Model) != 0 {
+				var model struct {
+					Provider string `json:"provider"`
+					ModelID  string `json:"modelId"`
+				}
+				if json.Unmarshal(display.Model, &model) == nil && model.Provider != "" && model.ModelID != "" {
+					child.Model = model.Provider + "/" + model.ModelID
+				}
+			}
+		}
+		if child.Label == "" {
+			child.Label = RLMChildLabel("")
+		}
+		engine.children.Register(child)
+	}
+}
+
+func createModelPatterns(fields map[string]json.RawMessage, settings *core.SettingsManager) []string {
+	if raw, ok := fields["models"]; ok {
+		var values []json.RawMessage
+		if json.Unmarshal(raw, &values) == nil {
+			patterns := make([]string, 0, len(values))
+			for _, value := range values {
+				var pattern string
+				if json.Unmarshal(value, &pattern) == nil {
+					patterns = append(patterns, pattern)
+				}
+			}
+			return patterns
+		}
+	}
+	if configured := settings.GetEnabledModels(); configured != nil {
+		return append([]string(nil), (*configured)...)
+	}
+	return nil
+}
+
+func createContextTreeChildSnapshots(agentDir string, children []ChildRecord) []map[string]any {
+	artifactsRoot := SessionArtifactsDir(agentDir)
+	snapshots := make([]map[string]any, 0, len(children))
+	for _, child := range children {
+		dir := child.SessionDir
+		if dir == "" && child.SessionFile != nil && *child.SessionFile != "" {
+			dir = filepath.Dir(*child.SessionFile)
+		}
+		if dir == "" {
+			dir = filepath.Join(artifactsRoot, child.ChildID)
+		}
+		status := child.State.Status()
+		if status == "done" {
+			status = "completed"
+		}
+		label := child.Label
+		if label == "" {
+			label = child.SessionName
+		}
+		duration := uint64(0)
+		if now := NowMillis(); now > child.StartedAtMS {
+			duration = now - child.StartedAtMS
+		}
+		row := map[string]any{"id": child.ChildID, "activeSessionId": child.ActiveSessionID, "sessionName": child.SessionName, "label": label, "status": status, "durationMs": duration, "sessionDir": dir}
+		if child.Model != "" {
+			row["model"] = child.Model
+		}
+		if child.AnswerPreview != nil {
+			row["answerPreview"] = *child.AnswerPreview
+		}
+		if childError := child.State.Error(); childError != nil {
+			row["error"] = *childError
+		}
+		snapshots = append(snapshots, row)
+	}
+	return snapshots
+}
+
+func (w *Worker) rebindCreateHerdrReporter(fields map[string]json.RawMessage, request CreateRequest, store *SessionFile) {
+	var env map[string]string
+	_ = json.Unmarshal(fields["env"], &env)
+	filtered := FilterHerdrClientEnv(env)
+	var reporter HerdrReporter
+	spawnedAsChild := request.RLMDepth != nil && *request.RLMDepth > 0
+	config, configured := HerdrConfigFromEnv(filtered)
+	w.Mu.Lock()
+	active := w.Core.Busy
+	w.Mu.Unlock()
+	if configured && !spawnedAsChild {
+		generation := w.herdrGeneration.Add(1)
+		ref := NewHerdrSessionRef(optionalString(store.Path), stringPointer(store.SessionID()))
+		reporter = StartHerdrReporter(config, ref, generation, &w.herdrGeneration)
+	} else if !spawnedAsChild && w.herdr.Enabled() {
+		return
+	}
+	ref := NewHerdrSessionRef(optionalString(store.Path), stringPointer(store.SessionID()))
+	reporter.SessionStarted(active, ref)
+	w.herdr = reporter
+}
+
+func (w *Worker) wireCreateChildNotifiers() {
+	engine, ok := w.Engine.(*AgentSessionEngine)
+	if !ok || engine.children == nil {
+		return
+	}
+	engine.children.SetDeleteNotifier(func(id string) {
+		engine.NotifyChildStateChanged()
+		if w.contextTree != nil {
+			w.contextTree.InvalidateChild(id)
+		}
+	})
+	engine.children.SetChildUpdateSink(func(child ChildRecord) {
+		engine.NotifyChildStateChanged()
+		status := child.State.Status()
+		if status == "done" {
+			status = "completed"
+		}
+		dir := child.SessionDir
+		if dir == "" && child.SessionFile != nil {
+			dir = filepath.Dir(*child.SessionFile)
+		}
+		if dir == "" {
+			dir = filepath.Join(SessionArtifactsDir(w.Config.AgentDir), child.ChildID)
+		}
+		label := child.Label
+		if label == "" {
+			label = child.SessionName
+		}
+		duration := uint64(0)
+		if now := NowMillis(); now > child.StartedAtMS {
+			duration = now - child.StartedAtMS
+		}
+		row := map[string]any{"id": child.ChildID, "activeSessionId": child.ActiveSessionID, "sessionName": child.SessionName, "label": label, "status": status, "durationMs": duration, "sessionDir": dir}
+		if child.Model != "" {
+			row["model"] = child.Model
+		}
+		if child.AnswerPreview != nil {
+			row["answerPreview"] = *child.AnswerPreview
+		}
+		if childError := child.State.Error(); childError != nil {
+			row["error"] = *childError
+		}
+		w.Mu.Lock()
+		parentID := w.Core.RLMChildID
+		w.Mu.Unlock()
+		if parentID != nil {
+			row["parentId"] = *parentID
+		}
+		frame, err := json.Marshal(map[string]any{"type": "rlm_child_update", "child": row})
+		if err == nil {
+			w.Events.Send(SessionEventFrame(frame))
+		}
+	})
 }
