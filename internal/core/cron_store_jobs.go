@@ -422,6 +422,9 @@ func (s *AgentCronJobStore) readStates() []CronJobsState {
 	return states
 }
 func (s *AgentCronJobStore) writeJobs(jobs []AgentCronJob) error {
+	if s.sessionArtifactMode {
+		return s.WriteJobsSessionArtifacts(jobs)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	paths := s.statePathsLocked()
@@ -431,17 +434,7 @@ func (s *AgentCronJobStore) writeJobs(jobs []AgentCronJob) error {
 			if err != nil {
 				return err
 			}
-			next := make([]AgentCronJob, 0)
-			for _, job := range jobs {
-				if !s.sessionArtifactMode || job.SessionID == filepath.Base(filepath.Dir(path)) {
-					next = append(next, job)
-				}
-			}
-			if !s.sessionArtifactMode {
-				state.Jobs = mergeFreshCronJobs(state.Jobs, next)
-			} else {
-				state.Jobs = next
-			}
+			state.Jobs = mergeFreshCronJobs(state.Jobs, jobs)
 			if err = WriteJobsState(path, state); err != nil {
 				return err
 			}
@@ -514,18 +507,7 @@ func (s *AgentCronJobStore) withFileLocks(paths []string, fn func() error) error
 	return fn()
 }
 func readCronState(path string) (CronJobsState, error) {
-	raw, err := os.ReadFile(path)
-	if os.IsNotExist(err) {
-		return CronJobsState{}, nil
-	}
-	if err != nil {
-		return CronJobsState{}, err
-	}
-	var state CronJobsState
-	if err = json.Unmarshal(raw, &state); err != nil {
-		return CronJobsState{}, err
-	}
-	return state, nil
+	return ReadJobsState(path), nil
 }
 func mergeFreshCronJobs(current, next []AgentCronJob) []AgentCronJob {
 	byID := make(map[string]AgentCronJob, len(current)+len(next))
@@ -533,7 +515,7 @@ func mergeFreshCronJobs(current, next []AgentCronJob) []AgentCronJob {
 		byID[job.ID] = job
 	}
 	for _, job := range next {
-		if old, ok := byID[job.ID]; !ok || compareOptionalISO(&job.UpdatedAt, &old.UpdatedAt) >= 0 {
+		if old, ok := byID[job.ID]; !ok || isAtLeastAsFresh(job, old) {
 			byID[job.ID] = job
 		}
 	}
@@ -563,11 +545,4 @@ func compareOptionalISO(left, right *string) int {
 		return 1
 	}
 	return 0
-}
-func resolveCronPath(path string) string {
-	abs, err := filepath.Abs(path)
-	if err != nil {
-		return filepath.Clean(path)
-	}
-	return filepath.Clean(abs)
 }
