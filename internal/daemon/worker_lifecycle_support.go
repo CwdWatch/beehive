@@ -99,11 +99,19 @@ func (w *Worker) ReseedRlmChildren(ctx context.Context) error {
 
 // BindScheduledJobs rebinds the schedule catalog to the worker's current session.
 func (w *Worker) BindScheduledJobs(ctx context.Context) error {
-	engine, ok := w.Engine.(interface{ BindScheduledJobs(context.Context) error })
+	engine, ok := w.Engine.(*AgentSessionEngine)
 	if !ok {
-		return errors.New("session engine does not support scheduled jobs")
+		return nil
 	}
-	return engine.BindScheduledJobs(ctx)
+	w.Mu.Lock()
+	store := w.Core.Store
+	if store == nil || store.Path == "" {
+		w.Mu.Unlock()
+		return nil
+	}
+	binding := SessionJobBinding{ActiveSessionID: w.Core.ActiveSessionID, SessionID: store.SessionID(), SessionFile: store.Path, Cwd: w.Core.CWD}
+	w.Mu.Unlock()
+	return engine.BindScheduledJobs(ctx, binding)
 }
 
 // PrewarmReplacementSession starts a deduplicated asynchronous runtime build.

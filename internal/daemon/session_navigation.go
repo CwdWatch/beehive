@@ -1,8 +1,6 @@
 package daemon
 
 import (
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -49,33 +47,14 @@ func (n *sessionNavigation) prepareNewSession(parentSession *string) (*preparedR
 	if err := os.MkdirAll(n.SessionDir, 0700); err != nil {
 		return nil, fmt.Errorf("create session directory: %w", err)
 	}
-	idBytes := make([]byte, 16)
-	if _, err := rand.Read(idBytes); err != nil {
-		return nil, fmt.Errorf("create session id: %w", err)
-	}
-	idBytes[6] = (idBytes[6] & 0x0f) | 0x40
-	idBytes[8] = (idBytes[8] & 0x3f) | 0x80
-	encoded := hex.EncodeToString(idBytes)
-	id := encoded[:8] + "-" + encoded[8:12] + "-" + encoded[12:16] + "-" + encoded[16:20] + "-" + encoded[20:]
-	version := uint32(3)
-	h := SessionHeader{Version: &version, ID: id, Timestamp: time.Now().UTC().Format(time.RFC3339Nano), CWD: n.CurrentCWD, ParentSession: parentSession, RLMDepth: &n.RLMDepth}
-	header, err := SessionHeaderLine(h)
-	if err != nil {
-		return nil, err
-	}
-	path := filepath.Join(n.SessionDir, SessionFileName(id))
+	f := NewSessionFile(n.CurrentCWD, parentSession, uint32(n.RLMDepth))
+	path := filepath.Join(n.SessionDir, SessionFileName(f.SessionID()))
+	f.Path = path
 	lease, acquired, err := n.targetLease(path)
 	if err != nil {
 		return nil, fmt.Errorf("acquire session lease: %w", err)
 	}
-	if err := os.WriteFile(path, append(header, '\n'), 0600); err != nil {
-		if acquired {
-			lease.Release()
-		}
-		return nil, fmt.Errorf("create session file: %w", err)
-	}
-	f, err := OpenSessionFile(path)
-	if err != nil {
+	if err := f.Rewrite(); err != nil {
 		if acquired {
 			lease.Release()
 		}

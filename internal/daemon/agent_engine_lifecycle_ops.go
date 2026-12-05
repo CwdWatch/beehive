@@ -173,24 +173,14 @@ func (e *AgentSessionEngine) ReseedRlmChildren(ctx context.Context) error {
 	return ctx.Err()
 }
 
-// BindScheduledJobs rebinds persisted job artifacts to the active session identity.
-func (e *AgentSessionEngine) BindScheduledJobs(ctx context.Context) error {
+// BindScheduledJobs rebinds persisted job artifacts to the given live session identity.
+func (e *AgentSessionEngine) BindScheduledJobs(ctx context.Context, binding SessionJobBinding) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	if e.config.CronStore == nil {
 		return nil
 	}
-	handles := e.BuiltHandles()
-	if handles == nil || handles.Goal.Session == nil {
-		return errors.New("scheduled jobs require a built session")
-	}
-	session := handles.Goal.Session
-	active := ""
-	if e.config.SupervisorLink != nil {
-		active = e.config.SupervisorLink.ActiveSessionID
-	}
-	binding := SessionJobBinding{ActiveSessionID: active, SessionID: session.GetSessionID(), SessionFile: session.SessionFile(), Cwd: e.CWD()}
 	return bindCreateScheduledJobs(ctx, e.config.CronStore, binding)
 }
 

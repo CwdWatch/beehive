@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/csmoke66/beehive/internal/types"
 	"strings"
 	"time"
 
@@ -1208,6 +1209,10 @@ func (w *Worker) HandleGetSessionContext() DaemonResponse {
 	if sessionContext.Model != nil {
 		model = map[string]string{"provider": sessionContext.Model[0], "modelId": sessionContext.Model[1]}
 	}
-	data := map[string]any{"context": map[string]any{"messages": sessionContext.Messages, "thinkingLevel": sessionContext.ThinkingLevel, "serviceTier": sessionContext.ServiceTier, "model": model}}
+	messages := sessionContext.Messages
+	if messages == nil {
+		messages = []types.AgentMessage{}
+	}
+	data := map[string]any{"context": map[string]any{"messages": messages, "thinkingLevel": sessionContext.ThinkingLevel, "serviceTier": sessionContext.ServiceTier, "model": model}}
 	return responseSuccess(nil, command, data)
 }

@@ -1,8 +1,6 @@
 package daemon
 
 import (
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"path/filepath"
 
@@ -335,16 +333,7 @@ func EntryJSON(entry SessionStoreEntry) json.RawMessage {
 	return data
 }
 
-func newBranchedSessionID() string {
-	var bytes [16]byte
-	if _, err := rand.Read(bytes[:]); err != nil {
-		return NewDisplayID()
-	}
-	bytes[6] = bytes[6]&0x0f | 0x40
-	bytes[8] = bytes[8]&0x3f | 0x80
-	hexValue := hex.EncodeToString(bytes[:])
-	return hexValue[:8] + "-" + hexValue[8:12] + "-" + hexValue[12:16] + "-" + hexValue[16:20] + "-" + hexValue[20:]
-}
+func newBranchedSessionID() string { return newSessionID() }
 
 // CreateBranchedFile writes a fork containing the root-to-leaf path and carried labels.
 func (s *SessionFile) CreateBranchedFile(leafID, sessionDir string) (*SessionFile, error) {
