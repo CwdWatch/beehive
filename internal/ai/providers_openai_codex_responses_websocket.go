@@ -1,10 +1,18 @@
 package ai
 
 import (
+	"bufio"
 	"context"
+	"crypto/rand"
+	"crypto/sha1"
+	"crypto/tls"
+	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"reflect"
@@ -12,8 +20,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
-
-	"golang.org/x/net/websocket"
 )
 
 const SessionWebsocketCacheTTLMS uint64 = 300000
@@ -135,7 +141,14 @@ type websocketCommand struct {
 type codexWebsocketWorker struct {
 	commands     chan websocketCommand
 	connectionID uint64
-	conn         *websocket.Conn
+	conn         *codexWebsocketConn
+}
+
+type codexWebsocketConn struct {
+	net.Conn
+	reader    *bufio.Reader
+	writeMu   sync.Mutex
+	closeOnce sync.Once
 }
 type websocketCacheEntry struct {
 	worker       *codexWebsocketWorker
@@ -157,29 +170,245 @@ type AcquiredConnection struct {
 	continuation   *ContinuationState
 }
 
-func websocketConnect(ctx context.Context, rawURL string, headers http.Header) (*websocket.Conn, error) {
+func websocketConnect(ctx context.Context, rawURL string, headers http.Header) (*codexWebsocketConn, error) {
 	parsed, err := url.Parse(rawURL)
 	if err != nil {
 		return nil, err
 	}
-	originScheme := "http"
+	if parsed.Scheme != "ws" && parsed.Scheme != "wss" {
+		return nil, fmt.Errorf("unsupported websocket scheme %q", parsed.Scheme)
+	}
+	if parsed.Host == "" {
+		return nil, fmt.Errorf("missing websocket host")
+	}
+	dialAddress := parsed.Host
+	if _, _, err := net.SplitHostPort(dialAddress); err != nil {
+		if parsed.Scheme == "wss" {
+			dialAddress = net.JoinHostPort(parsed.Hostname(), "443")
+		} else {
+			dialAddress = net.JoinHostPort(parsed.Hostname(), "80")
+		}
+	}
+	rawConn, err := (&net.Dialer{}).DialContext(ctx, "tcp", dialAddress)
+	if err != nil {
+		return nil, err
+	}
+	connected := false
+	defer func() {
+		if !connected {
+			_ = rawConn.Close()
+		}
+	}()
 	if parsed.Scheme == "wss" {
-		originScheme = "https"
+		tlsConfig := WebSocketTLSConfig().Clone()
+		tlsConfig.ServerName = parsed.Hostname()
+		tlsConn := tls.Client(rawConn, tlsConfig)
+		if err := tlsConn.HandshakeContext(ctx); err != nil {
+			return nil, err
+		}
+		rawConn = tlsConn
 	}
-	origin := originScheme + "://" + parsed.Host + "/"
-	config, err := websocket.NewConfig(rawURL, origin)
+	stopCancel := context.AfterFunc(ctx, func() { _ = rawConn.Close() })
+	defer stopCancel()
+	var nonce [16]byte
+	if _, err := rand.Read(nonce[:]); err != nil {
+		return nil, err
+	}
+	key := base64.StdEncoding.EncodeToString(nonce[:])
+	requestURL := *parsed
+	if requestURL.Path == "" {
+		requestURL.Path = "/"
+	}
+	request := &http.Request{Method: http.MethodGet, URL: &requestURL, Host: parsed.Host, Header: headers.Clone()}
+	if request.Header == nil {
+		request.Header = make(http.Header)
+	}
+	request.Header.Set("Upgrade", "websocket")
+	request.Header.Set("Connection", "Upgrade")
+	request.Header.Set("Sec-WebSocket-Key", key)
+	request.Header.Set("Sec-WebSocket-Version", "13")
+	if err := request.Write(rawConn); err != nil {
+		return nil, err
+	}
+	reader := bufio.NewReader(rawConn)
+	response, err := http.ReadResponse(reader, request)
 	if err != nil {
 		return nil, err
 	}
-	config.Header = headers.Clone()
-	conn, err := config.DialContext(ctx)
-	if err != nil {
-		return nil, err
+	if response.StatusCode != http.StatusSwitchingProtocols {
+		return nil, fmt.Errorf("Expected 101 status code")
 	}
-	return conn, nil
+	acceptHash := sha1.Sum([]byte(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"))
+	wantAccept := base64.StdEncoding.EncodeToString(acceptHash[:])
+	if response.Header.Get("Sec-WebSocket-Accept") != wantAccept {
+		return nil, fmt.Errorf("Mismatch websocket accept header")
+	}
+	if !strings.EqualFold(response.Header.Get("Upgrade"), "websocket") || !headerHasToken(response.Header.Get("Connection"), "upgrade") {
+		return nil, fmt.Errorf("Invalid WebSocket upgrade response")
+	}
+	connected = true
+	return &codexWebsocketConn{Conn: rawConn, reader: reader}, nil
 }
 
-func websocketWorker(conn *websocket.Conn, id uint64) *codexWebsocketWorker {
+func headerHasToken(value, token string) bool {
+	for _, item := range strings.Split(value, ",") {
+		if strings.EqualFold(strings.TrimSpace(item), token) {
+			return true
+		}
+	}
+	return false
+}
+
+func (conn *codexWebsocketConn) writeMessage(opcode byte, payload []byte) error {
+	conn.writeMu.Lock()
+	defer conn.writeMu.Unlock()
+	var header []byte
+	header = append(header, 0x80|opcode)
+	switch length := len(payload); {
+	case length < 126:
+		header = append(header, 0x80|byte(length))
+	case uint64(length) <= 0xffff:
+		header = append(header, 0x80|126, byte(length>>8), byte(length))
+	default:
+		header = append(header, 0x80|127)
+		var extended [8]byte
+		binary.BigEndian.PutUint64(extended[:], uint64(length))
+		header = append(header, extended[:]...)
+	}
+	var mask [4]byte
+	if _, err := rand.Read(mask[:]); err != nil {
+		return err
+	}
+	header = append(header, mask[:]...)
+	masked := make([]byte, len(payload))
+	for i, value := range payload {
+		masked[i] = value ^ mask[i%4]
+	}
+	if _, err := conn.Write(header); err != nil {
+		return err
+	}
+	_, err := conn.Write(masked)
+	return err
+}
+
+func (conn *codexWebsocketConn) Close() error {
+	var err error
+	conn.closeOnce.Do(func() {
+		_ = conn.SetWriteDeadline(time.Now().Add(time.Second))
+		_ = conn.writeMessage(0x8, []byte{0x03, 0xe8})
+		err = conn.Conn.Close()
+	})
+	return err
+}
+
+func (conn *codexWebsocketConn) readFrame() (byte, bool, []byte, *WebSocketTransportError) {
+	var header [2]byte
+	if _, err := io.ReadFull(conn.reader, header[:]); err != nil {
+		if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || strings.Contains(strings.ToLower(err.Error()), "closed network connection") {
+			failure := WebsocketCloseError(WebsocketCloseCodeAbnormal, WebsocketConnectionEndedReason)
+			return 0, false, nil, &failure
+		}
+		failure := WebsocketCloseError(WebsocketCloseCodeAbnormal, WebsocketConnectionEndedReason)
+		return 0, false, nil, &failure
+	}
+	fin, reserved, opcode := header[0]&0x80 != 0, header[0]&0x70, header[0]&0x0f
+	if reserved != 0 {
+		failure := WebsocketCloseError(1011, "Compression not implemented yet")
+		return 0, false, nil, &failure
+	}
+	masked, length := header[1]&0x80 != 0, uint64(header[1]&0x7f)
+	if masked {
+		failure := WebsocketCloseError(WebsocketCloseCodeProtocol, "Protocol error - masked server frame")
+		return 0, false, nil, &failure
+	}
+	if length == 126 {
+		var extended [2]byte
+		if _, err := io.ReadFull(conn.reader, extended[:]); err != nil {
+			failure := WebsocketCloseError(WebsocketCloseCodeAbnormal, WebsocketConnectionEndedReason)
+			return 0, false, nil, &failure
+		}
+		length = uint64(binary.BigEndian.Uint16(extended[:]))
+	} else if length == 127 {
+		var extended [8]byte
+		if _, err := io.ReadFull(conn.reader, extended[:]); err != nil {
+			failure := WebsocketCloseError(WebsocketCloseCodeAbnormal, WebsocketConnectionEndedReason)
+			return 0, false, nil, &failure
+		}
+		length = binary.BigEndian.Uint64(extended[:])
+	}
+	if length > 64*1024*1024 {
+		failure := WebsocketCloseError(WebsocketCloseCodeTooBig, "")
+		return 0, false, nil, &failure
+	}
+	if opcode >= 8 && (!fin || length > 125) {
+		failure := WebsocketCloseError(WebsocketCloseCodeProtocol, "Protocol error - invalid control frame")
+		return 0, false, nil, &failure
+	}
+	payload := make([]byte, int(length))
+	if _, err := io.ReadFull(conn.reader, payload); err != nil {
+		failure := WebsocketCloseError(WebsocketCloseCodeAbnormal, WebsocketConnectionEndedReason)
+		return 0, false, nil, &failure
+	}
+	return opcode, fin, payload, nil
+}
+
+func (conn *codexWebsocketConn) readMessage() ([]byte, *WebSocketTransportError) {
+	var message []byte
+	var messageOpcode byte
+	for {
+		opcode, fin, payload, failure := conn.readFrame()
+		if failure != nil {
+			return nil, failure
+		}
+		switch opcode {
+		case 0x8:
+			code, reason := WebsocketCloseCodeStatus, ""
+			if len(payload) == 1 {
+				failure := WebsocketCloseError(WebsocketCloseCodeProtocol, "Protocol error - invalid close payload")
+				return nil, &failure
+			}
+			if len(payload) >= 2 {
+				code = binary.BigEndian.Uint16(payload)
+				reason = string(payload[2:])
+			}
+			closeFailure := WebsocketCloseError(code, reason)
+			return nil, &closeFailure
+		case 0x9:
+			if err := conn.writeMessage(0xA, payload); err != nil {
+				failure := WebsocketCloseError(WebsocketCloseCodeAbnormal, WebsocketConnectionEndedReason)
+				return nil, &failure
+			}
+			continue
+		case 0xA:
+			continue
+		case 0x1, 0x2:
+			if messageOpcode != 0 {
+				failure := WebsocketCloseError(WebsocketCloseCodeProtocol, "Protocol error - unexpected data frame")
+				return nil, &failure
+			}
+			messageOpcode = opcode
+			message = append(message, payload...)
+		case 0x0:
+			if messageOpcode == 0 {
+				failure := WebsocketCloseError(WebsocketCloseCodeProtocol, "Protocol error - unexpected continuation frame")
+				return nil, &failure
+			}
+			message = append(message, payload...)
+		default:
+			failure := WebsocketCloseError(WebsocketCloseCodeProtocol, "Protocol error - unsupported control frame")
+			return nil, &failure
+		}
+		if len(message) > 64*1024*1024 {
+			failure := WebsocketCloseError(WebsocketCloseCodeTooBig, "")
+			return nil, &failure
+		}
+		if fin {
+			return message, nil
+		}
+	}
+}
+
+func websocketWorker(conn *codexWebsocketConn, id uint64) *codexWebsocketWorker {
 	worker := &codexWebsocketWorker{commands: make(chan websocketCommand, 1), connectionID: id, conn: conn}
 	go func() {
 		defer conn.Close()
@@ -189,39 +418,29 @@ func websocketWorker(conn *websocket.Conn, id uint64) *codexWebsocketWorker {
 				return
 			}
 			var request map[string]any
-			if json.Unmarshal(command.body, &request) != nil {
+			if json.Unmarshal(command.body, &request) != nil || request == nil {
 				sendWebsocketTerminal(command.events, CodexStreamError{Protocol: ptr(CodexProtocolError{Message: "Invalid Codex WebSocket request JSON"})})
 				continue
 			}
 			request["type"] = "response.create"
 			encoded, err := json.Marshal(request)
-			if err == nil {
-				err = websocket.Message.Send(conn, string(encoded))
-			}
-			if err != nil {
-				sendWebsocketTerminal(command.events, CodexStreamError{Transport: ptr(WebsocketCloseError(WebsocketCloseCodeAbnormal, WebsocketConnectionEndedReason))})
+			if err != nil || conn.writeMessage(0x1, encoded) != nil {
+				failure := WebsocketCloseError(WebsocketCloseCodeAbnormal, WebsocketConnectionEndedReason)
+				sendWebsocketTerminal(command.events, CodexStreamError{Transport: &failure})
 				return
 			}
-			cancelRead := make(chan struct{})
-			if command.ctx != nil {
-				go func() {
-					select {
-					case <-command.ctx.Done():
-						_ = conn.SetReadDeadline(time.Now())
-					case <-cancelRead:
-					}
-				}()
-			}
+			stopCancellation := context.AfterFunc(command.ctx, func() { _ = conn.SetReadDeadline(time.Now()) })
 			terminal := readWebsocketEvents(conn, command.events, command.ctx)
-			close(cancelRead)
-			if command.ctx != nil && command.ctx.Err() != nil {
+			stopCancellation()
+			if command.ctx.Err() != nil {
 				terminal = CodexStreamError{Aborted: true}
+			} else {
+				_ = conn.SetReadDeadline(time.Time{})
 			}
 			sendWebsocketTerminal(command.events, terminal)
 			if terminal.Transport != nil || terminal.Protocol != nil || terminal.Aborted {
 				return
 			}
-			_ = conn.SetReadDeadline(time.Time{})
 		}
 	}()
 	return worker
@@ -235,18 +454,14 @@ func sendWebsocketTerminal(events chan WorkerEvent, terminal CodexStreamError) {
 	}
 }
 
-func readWebsocketEvents(conn *websocket.Conn, events chan WorkerEvent, ctx context.Context) CodexStreamError {
+func readWebsocketEvents(conn *codexWebsocketConn, events chan WorkerEvent, ctx context.Context) CodexStreamError {
 	for {
-		var text string
-		err := websocket.Message.Receive(conn, &text)
-		if err != nil {
-			if errors.Is(err, io.EOF) || strings.Contains(strings.ToLower(err.Error()), "closed network connection") {
-				return CodexStreamError{Transport: ptr(WebsocketCloseError(WebsocketCloseCodeAbnormal, WebsocketConnectionEndedReason))}
-			}
-			return CodexStreamError{Transport: ptr(WebsocketCloseError(WebsocketCloseCodeProtocol, "Protocol error - "+err.Error()))}
+		payload, failure := conn.readMessage()
+		if failure != nil {
+			return CodexStreamError{Transport: failure}
 		}
 		var event map[string]any
-		if err := json.Unmarshal([]byte(text), &event); err != nil {
+		if err := json.Unmarshal(payload, &event); err != nil {
 			return CodexStreamError{Protocol: ptr(CodexProtocolError{Message: "Invalid Codex WebSocket JSON: " + err.Error()})}
 		}
 		select {
@@ -280,11 +495,16 @@ func AcquireWebsocket(ctx context.Context, rawURL string, headers http.Header, s
 	conn, err := websocketConnect(ctx, rawURL, headers)
 	if err != nil {
 		cause := err.Error()
-		if strings.Contains(cause, "TLS") {
+		switch {
+		case strings.Contains(cause, "TLS"):
 			cause = "TLS handshake failed"
-		} else if strings.Contains(cause, "status") || strings.Contains(cause, "handshake") {
+		case strings.Contains(cause, "Expected 101 status code"):
 			cause = "Expected 101 status code"
-		} else {
+		case strings.Contains(cause, "Mismatch websocket accept header"):
+			cause = "Mismatch websocket accept header"
+		case strings.Contains(cause, "Invalid WebSocket header"):
+			cause = strings.TrimPrefix(cause, "WebSocket connection failed: ")
+		default:
 			cause = "Failed to connect"
 		}
 		return nil, BunWebsocketConnectFailure(rawURL, cause)
