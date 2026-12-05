@@ -3,8 +3,6 @@ package daemon
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"log"
 	"sync"
 	"time"
@@ -387,40 +385,25 @@ func (w *Worker) installWorkerEngineWiring(engine *AgentSessionEngine) {
 	WireAgentEngine(engine, w.workerEngineWiring(engine))
 }
 
-// PushRosterDelta publishes the current worker summary to the supervisor.
-func (w *Worker) PushRosterDelta() error {
-	if w == nil {
-		return errors.New("worker is unavailable")
+// PushRosterDelta requests one coalesced worker_roster_delta publication.
+func (w *Worker) PushRosterDelta() {
+	w.rosterPushes.Push()
+}
+
+// publishRosterDelta sends the current summary to the supervisor; the embedded counter is the
+// pre-stamp value, so every sequence stamped before the snapshot is at or below it.
+func (w *Worker) publishRosterDelta() {
+	token, instance, socket := w.Config.Token, w.Config.WorkerInstanceID, w.Config.SupervisorSocketPath
+	if token == "" || socket == "" {
+		return
 	}
 	w.Mu.Lock()
-	if w.Core == nil {
-		w.Mu.Unlock()
-		return errors.New("worker session core is unavailable")
-	}
-	coreState := *w.Core
-	summary := attachSessionSummary(w, coreState)
-	token, instance, socket := w.Config.Token, w.Config.WorkerInstanceID, w.Config.SupervisorSocketPath
+	summary := attachSessionSummary(w, *w.Core)
+	sequence := w.rosterDeltaSequence.Load()
+	summary.RosterDeltaSequence = &sequence
+	summary.WorkerInstanceID = &instance
+	stamped := w.rosterDeltaSequence.Add(1)
 	w.Mu.Unlock()
-	if token == "" {
-		return errors.New("worker roster delta requires a worker token")
-	}
-	if socket == "" {
-		return errors.New("worker roster delta requires a supervisor socket")
-	}
-	encoded, err := json.Marshal(summary)
-	if err != nil {
-		return fmt.Errorf("encode worker roster summary: %w", err)
-	}
-	command := map[string]any{"type": "worker_roster_delta", "workerToken": token, "summary": json.RawMessage(encoded)}
-	if instance != "" {
-		command["workerInstanceId"] = instance
-	}
-	if source, ok := w.Engine.(interface{ NextRosterDeltaSequence() uint64 }); ok {
-		sequence := source.NextRosterDeltaSequence()
-		command["sequence"] = sequence
-	}
-	if _, err := NewSupervisorLink(socket).RequestSuccess(command, 30*time.Second); err != nil {
-		return fmt.Errorf("publish worker roster delta: %w", err)
-	}
-	return nil
+	command := map[string]any{"type": "worker_roster_delta", "workerToken": token, "summary": summary, "sequence": stamped, "workerInstanceId": instance}
+	_, _ = NewSupervisorLink(socket).Request(command, 10*time.Second)
 }

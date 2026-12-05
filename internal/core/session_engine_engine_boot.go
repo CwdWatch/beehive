@@ -86,9 +86,7 @@ func ChargeBilledRowsTo(ctx context.Context, store RlmChildUsageStore, goalDrive
 	charge := goalDriver.BilledRowRecorder()
 	return store.ObserveBilledRows(ctx, func(row BilledRow) {
 		charge(&row.Usage)
-		if telemetry != nil {
-			telemetry.NoteChildUsageAttributed(row.Usage)
-		}
+		telemetry.NoteBilledCall(row.Usage)
 	})
 }
 

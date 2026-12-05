@@ -59,7 +59,7 @@ func SpawnWorkerRosterPushQueue(worker *Worker, done <-chan struct{}) *RosterPus
 	if worker == nil || disabled || worker.Config.Token == "" || worker.Config.SupervisorSocketPath == "" {
 		return DisabledRosterPushQueue()
 	}
-	return spawnRosterPushConsumer(func() error { return worker.PushRosterDelta() }, done)
+	return spawnRosterPushConsumer(func() error { worker.publishRosterDelta(); return nil }, done)
 }
 
 func spawnRosterPushConsumer(publish func() error, done <-chan struct{}) *RosterPushQueue {

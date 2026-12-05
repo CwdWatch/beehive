@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log"
 	"strings"
 	"time"
 
@@ -254,9 +253,7 @@ func (w *Worker) HandleCancelPromptAdmission(payload json.RawMessage) DaemonResp
 		w.checkpointQueueRecovery(QueueCheckpoint{Operation: "queue_dropped"})
 		w.notifyInboxWork()
 		w.signalStateChanged()
-		if err := w.PushRosterDelta(); err != nil {
-			log.Printf("unable to push roster delta after prompt admission cancellation: %v", err)
-		}
+		w.PushRosterDelta()
 	}
 	if abortRunning && w.Engine != nil {
 		w.Engine.AbortInFlightTurn()
@@ -393,7 +390,7 @@ func (w *Worker) HandlePrompt(payload json.RawMessage, wait bool) DaemonResponse
 	}
 	failure := func(message string) DaemonResponse { return responseFailure(nil, command, message, nil) }
 	if w == nil || w.Core == nil {
-		return failure("Session is not available")
+		return failure("Session is still initializing")
 	}
 	var fields map[string]json.RawMessage
 	if json.Unmarshal(payload, &fields) != nil {
@@ -429,7 +426,7 @@ func (w *Worker) HandlePrompt(payload json.RawMessage, wait bool) DaemonResponse
 	w.Mu.Lock()
 	if !w.Core.Created {
 		w.Mu.Unlock()
-		return failure("Session is not available")
+		return failure("Session is still initializing")
 	}
 	if w.Core.QueuedInputSuspended && !w.Core.Busy {
 		if _, hasStreaming := fields["streamingBehavior"]; !hasStreaming {
@@ -495,7 +492,7 @@ func (w *Worker) HandleQueue(payload json.RawMessage, lane Lane) DaemonResponse 
 	}
 	failure := func(message string) DaemonResponse { return responseFailure(nil, command, message, nil) }
 	if w == nil || w.Core == nil {
-		return failure("Session is not available")
+		return failure("Session is still initializing")
 	}
 	var fields map[string]json.RawMessage
 	if json.Unmarshal(payload, &fields) != nil {
@@ -517,7 +514,7 @@ func (w *Worker) HandleQueue(payload json.RawMessage, lane Lane) DaemonResponse 
 	w.Mu.Lock()
 	if !w.Core.Created {
 		w.Mu.Unlock()
-		return failure("Session is not available")
+		return failure("Session is still initializing")
 	}
 	w.Core.QueuedInputSuspended = false
 	item := QueuedItem{Message: message, Priority: PriorityHuman, CustomMessage: custom, Images: images, QueueVisible: true, Policy: TurnQueued}
@@ -615,12 +612,12 @@ func (w *Worker) HandleClearQueue() DaemonResponse {
 	const command = "clear_queue"
 	fail := func(text string) DaemonResponse { return responseFailure(nil, command, text, nil) }
 	if w == nil || w.Core == nil {
-		return fail("Session is not available")
+		return fail("Session is still initializing")
 	}
 	w.Mu.Lock()
 	if !w.Core.Created {
 		w.Mu.Unlock()
-		return fail("Session is not available")
+		return fail("Session is still initializing")
 	}
 	drain := func(lane []QueuedItem) ([]QueuedItem, []string) {
 		messages := make([]string, 0, len(lane))
@@ -688,12 +685,12 @@ func (w *Worker) HandleResumeQueue() DaemonResponse {
 	const command = "resume_queue"
 	fail := func(text string) DaemonResponse { return responseFailure(nil, command, text, nil) }
 	if w == nil || w.Core == nil {
-		return fail("Session is not available")
+		return fail("Session is still initializing")
 	}
 	w.Mu.Lock()
 	if !w.Core.Created {
 		w.Mu.Unlock()
-		return fail("Session is not available")
+		return fail("Session is still initializing")
 	}
 	hasWork := len(w.Core.Steering) > 0 || len(w.Core.FollowUp) > 0
 	w.Core.QueuedInputSuspended = false
@@ -715,7 +712,7 @@ func (w *Worker) HandleResumeQueue() DaemonResponse {
 func (w *Worker) HandleSetQueueMode(command string, payload json.RawMessage) DaemonResponse {
 	fail := func(text string) DaemonResponse { return responseFailure(nil, command, text, nil) }
 	if w == nil || w.Core == nil || (command != "set_steering_mode" && command != "set_follow_up_mode") {
-		return fail("Session is not available")
+		return fail("Session is still initializing")
 	}
 	var request struct {
 		Mode string `json:"mode"`
@@ -726,7 +723,7 @@ func (w *Worker) HandleSetQueueMode(command string, payload json.RawMessage) Dae
 	w.Mu.Lock()
 	if !w.Core.Created {
 		w.Mu.Unlock()
-		return fail("Session is not available")
+		return fail("Session is still initializing")
 	}
 	if command == "set_steering_mode" {
 		w.Core.SteeringMode = request.Mode
@@ -777,7 +774,7 @@ func (w *Worker) HandleShutdown(ctx context.Context, payload json.RawMessage) Da
 	const command = "shutdown"
 	fail := func(text string) DaemonResponse { return responseFailure(nil, command, text, nil) }
 	if w == nil || w.Core == nil {
-		return fail("Session is not available")
+		return fail("Session is still initializing")
 	}
 	var request struct {
 		DaemonShutdown bool `json:"daemonShutdown"`
@@ -897,57 +894,61 @@ const sessionRenamedCustomType = "session_renamed"
 
 // HandleRename persists the session name and announces the change to listeners.
 func (w *Worker) HandleRename(command string, payload json.RawMessage) DaemonResponse {
-	fail := func(text string) DaemonResponse { return responseFailure(nil, command, text, nil) }
-	if w == nil || w.Core == nil {
-		return fail("Session is not available")
+	if err := w.requireCreated(command); err != nil {
+		return responseFailure(nil, command, err.Error(), nil)
 	}
 	var request struct {
 		Name      string `json:"name"`
 		RenamedBy string `json:"renamedBy"`
 	}
-	if json.Unmarshal(payload, &request) != nil {
-		return fail("Invalid session name")
-	}
-	if strings.TrimSpace(request.Name) == "" {
-		return fail("Session name cannot be empty")
+	_ = json.Unmarshal(payload, &request)
+	name := request.Name
+	if strings.TrimSpace(name) == "" {
+		return responseFailure(nil, command, "Session name cannot be empty", nil)
 	}
 	w.Mu.Lock()
-	if !w.Core.Created || w.Core.Store == nil {
-		w.Mu.Unlock()
-		return fail("Session is not available")
-	}
-	store := w.Core.Store
-	var previous string
-	for i := len(store.Entries) - 1; i >= 0; i-- {
-		entry := store.Entries[i]
-		if entry.Type == "session_info" {
-			if raw, ok := entry.Fields["name"]; ok {
-				_ = json.Unmarshal(raw, &previous)
-				break
-			}
+	var previous *string
+	if store := w.Core.Store; store != nil {
+		previous = store.SessionName()
+		if _, err := store.PersistEntry("session_info", sessionEntryFields(map[string]any{"name": name}), NowISO()); err != nil {
+			w.Mu.Unlock()
+			return responseFailure(nil, command, err.Error(), nil)
 		}
 	}
-	nameRaw, _ := json.Marshal(request.Name)
-	if _, err := store.PersistEntry("session_info", map[string]json.RawMessage{"name": nameRaw}, NowISO()); err != nil {
-		w.Mu.Unlock()
-		return fail(err.Error())
-	}
-	if previous != "" && previous != request.Name {
-		content := fmt.Sprintf("Session renamed `%s` -> `%s`", previous, request.Name)
+	summary := attachSessionSummary(w, *w.Core)
+	var notice map[string]any
+	if previous != nil && *previous != name {
+		content := fmt.Sprintf("Session renamed `%s` -> `%s`", *previous, name)
 		if request.RenamedBy == "parent" {
 			content += " by parent"
 		}
-		customType, _ := json.Marshal(sessionRenamedCustomType)
-		data, _ := json.Marshal(map[string]any{"content": content, "display": true})
-		if _, err := store.PersistEntry("custom", map[string]json.RawMessage{"customType": customType, "data": data}, NowISO()); err != nil {
-			w.Mu.Unlock()
-			return fail(err.Error())
+		notice = map[string]any{"customType": sessionRenamedCustomType, "content": content, "display": true}
+		if store := w.Core.Store; store != nil {
+			_, _ = store.PersistEntry("custom_message", sessionEntryFields(map[string]any{"customType": sessionRenamedCustomType, "content": content, "display": true, "details": nil}), NowISO())
+		}
+	}
+	if event, err := json.Marshal(map[string]any{"type": "session_info_changed", "name": name}); err == nil {
+		if framed, err := w.Core.SessionEventPayload(event); err == nil && w.Events != nil {
+			w.Events.Send(OutboundFrame{Payload: framed, OutboundType: "session_event"})
+		}
+	}
+	if notice != nil {
+		for _, eventType := range []string{"message_start", "message_end"} {
+			if event, err := json.Marshal(map[string]any{"type": eventType, "message": notice}); err == nil {
+				if framed, err := w.Core.SessionEventPayload(event); err == nil && w.Events != nil {
+					w.Events.Send(OutboundFrame{Payload: framed, OutboundType: "session_event"})
+				}
+			}
 		}
 	}
 	w.Mu.Unlock()
-	event, _ := json.Marshal(map[string]any{"type": "session_info_changed", "name": request.Name})
-	w.Events.Send(SessionEventFrame(event))
-	return responseSuccess(nil, command, map[string]any{"name": request.Name})
+	if engine, ok := w.Engine.(*AgentSessionEngine); ok {
+		var value map[string]any
+		if raw, err := json.Marshal(summary); err == nil && json.Unmarshal(raw, &value) == nil {
+			engine.SetSessionSummary(value)
+		}
+	}
+	return responseSuccess(nil, command, summary)
 }
 
 // HandleGetLastAssistantText returns the newest non-empty assistant message text.
@@ -958,7 +959,7 @@ func (w *Worker) HandleGetLastAssistantText() DaemonResponse {
 	}
 	core := w.Snapshot()
 	if core.Store == nil {
-		return responseFailure(nil, command, "Session is not available", nil)
+		return responseFailure(nil, command, "Session is still initializing", nil)
 	}
 	var text any
 	messages := core.Store.Messages()
@@ -1079,13 +1080,10 @@ func (w *Worker) HandleGetSessionMessages(payload json.RawMessage) DaemonRespons
 // HandleGetState returns the live session summary used by session-state callers.
 func (w *Worker) HandleGetState() DaemonResponse {
 	const command = "get_state"
-	if w == nil || w.Core == nil {
-		return responseFailure(nil, command, "Session is not available", nil)
+	if err := w.requireCreated(command); err != nil {
+		return responseFailure(nil, command, err.Error(), nil)
 	}
 	core := w.Snapshot()
-	if !core.Created {
-		return responseFailure(nil, command, "Session is not available", nil)
-	}
 	data := struct {
 		SessionSummary
 		DaybreakBlue bool `json:"daybreakBlue"`
@@ -1100,7 +1098,7 @@ func (w *Worker) HandleGetState() DaemonResponse {
 func (w *Worker) HandleSetAutoCompaction(payload json.RawMessage) DaemonResponse {
 	const command = "set_auto_compaction"
 	if w == nil || w.Core == nil {
-		return responseFailure(nil, command, "Session is not available", nil)
+		return responseFailure(nil, command, "Session is still initializing", nil)
 	}
 	var request struct {
 		Enabled bool `json:"enabled"`
@@ -1109,7 +1107,7 @@ func (w *Worker) HandleSetAutoCompaction(payload json.RawMessage) DaemonResponse
 	w.Mu.Lock()
 	if !w.Core.Created {
 		w.Mu.Unlock()
-		return responseFailure(nil, command, "Session is not available", nil)
+		return responseFailure(nil, command, "Session is still initializing", nil)
 	}
 	w.Core.AutoCompactionEnabled = request.Enabled
 	w.Mu.Unlock()
@@ -1123,12 +1121,12 @@ func (w *Worker) HandleSetAutoCompaction(payload json.RawMessage) DaemonResponse
 func (w *Worker) HandleAbortRetry() DaemonResponse {
 	const command = "abort_retry"
 	if w == nil || w.Core == nil {
-		return responseFailure(nil, command, "Session is not available", nil)
+		return responseFailure(nil, command, "Session is still initializing", nil)
 	}
 	w.Mu.Lock()
 	if !w.Core.Created {
 		w.Mu.Unlock()
-		return responseFailure(nil, command, "Session is not available", nil)
+		return responseFailure(nil, command, "Session is still initializing", nil)
 	}
 	w.Core.RetryAbortRequested = true
 	close(w.stateChanged)
@@ -1141,13 +1139,13 @@ func (w *Worker) HandleAbortRetry() DaemonResponse {
 func (w *Worker) HandleWaitForHeadlessCompletion(ctx context.Context) DaemonResponse {
 	const command = "wait_for_headless_completion"
 	if w == nil || w.Core == nil {
-		return responseFailure(nil, command, "Session is not available", nil)
+		return responseFailure(nil, command, "Session is still initializing", nil)
 	}
 	w.Mu.Lock()
 	created := w.Core.Created
 	w.Mu.Unlock()
 	if !created {
-		return responseFailure(nil, command, "Session is not available", nil)
+		return responseFailure(nil, command, "Session is still initializing", nil)
 	}
 	if err := w.WaitForIdle(ctx); err != nil {
 		return responseFailure(nil, command, err.Error(), nil)
@@ -1174,12 +1172,12 @@ func (w *Worker) HandleWaitForHeadlessCompletion(ctx context.Context) DaemonResp
 func (w *Worker) HandleMarkAnthropicWarningShown() DaemonResponse {
 	const command = "mark_anthropic_warning_shown"
 	if w == nil || w.Core == nil {
-		return responseFailure(nil, command, "Session is not available", nil)
+		return responseFailure(nil, command, "Session is still initializing", nil)
 	}
 	w.Mu.Lock()
 	defer w.Mu.Unlock()
 	if !w.Core.Created {
-		return responseFailure(nil, command, "Session is not available", nil)
+		return responseFailure(nil, command, "Session is still initializing", nil)
 	}
 	store := w.Core.Store
 	if store == nil {

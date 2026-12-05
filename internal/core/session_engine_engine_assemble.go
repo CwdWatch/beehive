@@ -9,7 +9,6 @@ import (
 	"weak"
 
 	"github.com/csmoke66/beehive/internal/agent"
-	telemetryclient "github.com/csmoke66/beehive/internal/telemetry"
 	"github.com/csmoke66/beehive/internal/types"
 )
 
@@ -105,13 +104,13 @@ func registerHostHandlers(ctx context.Context, c *SessionEngineConfig, w *Sessio
 	}
 	counters := &SessionCounters{}
 	if c.Telemetry != nil && c.Telemetry.TelemetryEnabled != nil {
-		counters.enabled = c.Telemetry.TelemetryEnabled.Enabled
+		counters.SetTelemetryEnabled(c.Telemetry.TelemetryEnabled.Enabled)
 	}
 	if c.Telemetry != nil {
-		m.SetUsageReport(func(string, string) { counters.Add("mcp_connector_use", 1) })
+		m.SetUsageReport(func(string, string) { counters.NoteMCPConnectorUse() })
 	}
 	handlers.Register("harness.group_entry_created", func(HostRequestPayload) (json.RawMessage, error) {
-		counters.Add("group_harness_entries_created", 1)
+		counters.NoteGroupHarnessEntriesCreated(1)
 		return json.RawMessage("{}"), nil
 	})
 	m.RegisterHostHandlers(&handlers)
@@ -185,15 +184,7 @@ func startKernel(ctx context.Context, c *SessionEngineConfig, h *HostSetup, s Se
 	var onBootstrapResult KernelBootstrapResultHandler
 	if c.Telemetry != nil {
 		onBootstrapResult = func(stats KernelBootstrapStats) {
-			if h.SessionCounters != nil {
-				if stats.Cold {
-					h.SessionCounters.Add("kernel_bootstrap_cold", 1)
-				}
-				if stats.Outcome == KernelBootstrapReady {
-					h.SessionCounters.Add("kernel_bootstrap_ready", 1)
-				}
-				h.SessionCounters.Add("kernel_bootstrap_duration_ms", stats.DurationMS)
-			}
+			h.SessionCounters.NoteKernelBootstrap(stats.Cold, stats.Outcome == KernelBootstrapReady, stats.DurationMS)
 		}
 	}
 	provisioner := NewIpythonKernelProvisioner(KernelProvisionerOptions{
@@ -422,51 +413,14 @@ func positiveWindow(v uint64) *uint64 {
 	}
 	return &v
 }
-func installTelemetry(ctx context.Context, c *SessionEngineConfig, w *SessionKernelWiring, h HostSetup, k KernelSetup, session *AgentSession, telemetryAgent *agent.Agent) (*SessionTelemetry, error) {
-	telemetryConfig := c.Telemetry
+func installTelemetry(c *SessionEngineConfig, w *SessionKernelWiring, h HostSetup, k KernelSetup, session *AgentSession, telemetryAgent *agent.Agent) *SessionTelemetry {
+	wiring := c.Telemetry
 	c.Telemetry = nil
-	var telemetry *SessionTelemetry
-	if telemetryConfig != nil && valueOrZero(c.RlmDepth) == 0 {
-		counts := SkillCounts{SkillCount: len(k.ModelVisibleSkills), PythonSkillCount: len(k.PythonSkills)}
-		installed, err := installSessionTelemetry(ctx, telemetryAgent, telemetryConfig, counts, h.SessionCounters)
-		if err != nil {
-			return nil, err
-		}
-		telemetry = installed
-	}
-	if telemetry != nil {
-		session.SetSkillTelemetry(telemetry)
-		w.RlmUsage.SetTelemetry(telemetry)
-	}
-	return telemetry, nil
-}
-
-func installSessionTelemetry(_ context.Context, loop *agent.Agent, wiring *TelemetryWiring, counts SkillCounts, counters *SessionCounters) (*SessionTelemetry, error) {
-	if wiring.TelemetryEnabled != nil && !wiring.TelemetryEnabled.Enabled() {
-		return nil, nil
-	}
-	client, ok := wiring.Client.(*telemetryclient.TelemetryClient)
-	if !ok || client == nil {
-		return nil, fmt.Errorf("session telemetry requires a telemetry client")
-	}
-	id := loop.SessionID()
-	if id == nil || *id == "" {
-		return nil, fmt.Errorf("session telemetry requires a session ID")
-	}
-	started := telemetryclient.Properties{"session_id": *id, "skill_count": counts.SkillCount, "python_skill_count": counts.PythonSkillCount}
-	client.Track("agent started", started)
-	loop.Subscribe(func(event agent.AgentEvent, _ agent.AbortSignal) error {
-		if event.Kind != "agent_end" {
-			return nil
-		}
-		outcome := "success"
-		if event.Aborted {
-			outcome = "aborted"
-		} else if event.IsError {
-			outcome = "error"
-		}
-		client.Track("agent run completed", telemetryclient.Properties{"session_id": *id, "outcome": outcome, "duration_ms": event.ElapsedMS})
+	if wiring == nil || valueOrZero(c.RlmDepth) != 0 {
 		return nil
-	})
-	return &SessionTelemetry{State: map[string]any{"execution_mode": wiring.ExecutionMode, "skill_count": counts.SkillCount, "python_skill_count": counts.PythonSkillCount}, counters: counters, trackPromptSegmentEdit: func() { client.Track("session prompt segments changed", telemetryclient.Properties{}) }}, nil
+	}
+	telemetry := InstallSessionTelemetry(telemetryAgent, wiring, &SkillCounts{SkillCount: len(k.ModelVisibleSkills), PythonSkillCount: len(k.PythonSkills)}, h.SessionCounters)
+	session.SetSkillTelemetry(telemetry)
+	w.RlmUsage.SetTelemetry(telemetry)
+	return telemetry
 }

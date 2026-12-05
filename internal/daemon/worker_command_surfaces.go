@@ -152,7 +152,7 @@ func (w *Worker) workerModelSwitch(e *AgentSessionEngine) *ModelSwitchController
 			return settings().SetDefaultModelAndProvider(provider, id)
 		},
 		ClampServiceTier: w.clampServiceTierForModel,
-		PushRoster:       func() { _ = w.PushRosterDelta() },
+		PushRoster:       func() { w.PushRosterDelta() },
 		PersistThinkingChange: func(level string) error {
 			persistEntry("thinking_level_change", map[string]any{"thinkingLevel": level})
 			return nil

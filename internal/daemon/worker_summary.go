@@ -227,7 +227,7 @@ func readConnectionModelDetails(engine SessionEngine) connectionModelDetails {
 	}); ok {
 		details.modelContextWindow = resolvedEngine.ModelContextWindow()
 		if model, err := resolvedEngine.SessionModel(); err == nil {
-			details.model = rawJSON(model)
+			details.model = rawJSON(map[string]any{"id": model.ID, "name": model.Name, "api": model.Api, "provider": model.Provider, "reasoning": model.Reasoning, "contextWindow": model.ContextWindow})
 			if model.Reasoning {
 				details.availableThinkingLevels = make([]string, 0)
 				for _, level := range types.GetSupportedThinkingLevels(&model) {

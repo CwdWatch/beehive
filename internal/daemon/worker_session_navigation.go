@@ -83,7 +83,7 @@ func (w *Worker) runSessionReplacement(ctx context.Context, command string, targ
 		return responseFailure(nil, command, err.Error(), nil)
 	}
 	w.PrewarmReplacementSession()
-	_ = w.PushRosterDelta()
+	w.PushRosterDelta()
 	w.Mu.Lock()
 	active := w.Core.Busy
 	ref := NewHerdrSessionRef(optionalString(file.Path), workerCreateStringPointer(file.SessionID()))

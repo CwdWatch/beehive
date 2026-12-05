@@ -889,12 +889,20 @@ func (e *AgentSessionEngine) EndTelemetry() {
 	session := e.session
 	e.buildMu.Unlock()
 	if engine, ok := session.(*core.SessionEngine); ok && engine.Telemetry != nil {
-		engine.Telemetry.End()
+		_ = engine.Telemetry.End(context.Background())
 	}
 }
 
-// ArchiveSessionTelemetry finalizes telemetry after a worker archive event.
-func (e *AgentSessionEngine) ArchiveSessionTelemetry() { e.EndTelemetry() }
+// ArchiveSessionTelemetry reports `session archived`, then finalizes the telemetry.
+func (e *AgentSessionEngine) ArchiveSessionTelemetry() {
+	e.buildMu.Lock()
+	session := e.session
+	e.buildMu.Unlock()
+	if engine, ok := session.(*core.SessionEngine); ok && engine.Telemetry != nil {
+		engine.Telemetry.NoteArchived()
+		_ = engine.Telemetry.End(context.Background())
+	}
+}
 
 // TeardownForReplacement retires the current runtime so its next use rebuilds cold.
 func (e *AgentSessionEngine) TeardownForReplacement(ctx context.Context) error {
@@ -1056,11 +1064,8 @@ func (e *AgentSessionEngine) ReleaseSettledChildKernel(ctx context.Context) erro
 	if e.ActiveTurns() != 0 || !e.settledPassivationGatesPass() || e.autonomousContinuation.Held() || e.HasRegisteredJobs() {
 		return nil
 	}
-	e.buildMu.Lock()
-	session := e.session
-	e.buildMu.Unlock()
-	if engine, ok := session.(CoreKernelSession); ok {
-		return engine.ReleaseKernel(ctx)
+	if handles := e.LiveHandles(); handles != nil && handles.KernelRelease != nil {
+		_ = handles.KernelRelease(ctx)
 	}
 	return nil
 }

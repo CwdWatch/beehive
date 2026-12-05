@@ -383,7 +383,7 @@ func TestWorkerRenamePersistsAndEmitsSessionNameChanges(t *testing.T) {
 	if !response.Success {
 		t.Fatalf("rename: %+v", response)
 	}
-	if len(store.Entries) != 3 || store.Entries[1].Type != "session_info" || store.Entries[2].Type != "custom" {
+	if len(store.Entries) != 3 || store.Entries[1].Type != "session_info" || store.Entries[2].Type != "custom_message" {
 		t.Fatalf("rename entries: %+v", store.Entries)
 	}
 	for range 2 {
@@ -484,8 +484,8 @@ func TestWorkerGetStateProjectsRustSessionSummary(t *testing.T) {
 		t.Fatal(err)
 	}
 	engine := &AgentSessionEngine{modelSelection: NewModelSelectionState(EngineModelSelection{})}
-	engine.rosterDeltaSequence.Store(4)
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "active", WorkerInstanceID: "worker-instance"}, engine)
+	worker.rosterDeltaSequence.Store(4)
 	worker.Core.Created = true
 	worker.Core.Store = store
 	worker.Core.Steering = []QueuedItem{{Message: "next"}}

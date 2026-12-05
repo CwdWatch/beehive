@@ -189,6 +189,9 @@ func (e *AgentSessionEngine) RunModelTurn(ctx context.Context, options ModelTurn
 		if options.OnRetryEvent != nil {
 			options.OnRetryEvent(event)
 		}
+		if handles := e.BuiltHandles(); handles != nil && handles.Session != nil {
+			handles.Session.Telemetry.NoteAutoRetryEvent(event)
+		}
 		value, eventErr := RetryEventToEngineEvent(event)
 		if eventErr == nil && options.Emit != nil {
 			options.Emit(value)

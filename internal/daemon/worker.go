@@ -91,6 +91,8 @@ type Worker struct {
 	createMu                sync.Mutex
 	sessionLease            *SessionLease
 	replacementGate         sync.Mutex
+	rosterPushes            *RosterPushQueue
+	rosterDeltaSequence     atomic.Uint64
 	userBash                *UserBash
 	agentMessages           *AgentMessageIngest
 	contextTree             *ContextTreeCache
@@ -154,6 +156,11 @@ func (w *Worker) Start(ctx context.Context) error {
 	}
 	runCtx, cancel := context.WithCancel(ctx)
 	w.cancel = cancel
+	w.rosterPushes = SpawnWorkerRosterPushQueue(w, runCtx.Done())
+	SpawnRosterActivityWatch(w.Events, w.rosterPushes, runCtx.Done())
+	if engine, ok := w.Engine.(*AgentSessionEngine); ok && engine.children != nil {
+		SpawnRunningChildrenWatch(engine.children, w.rosterPushes, runCtx.Done())
+	}
 	var activeTurnSink *WorkerTurnEventSink
 	runner := &TurnRunner{Worker: w, Core: w.Core, Mu: &w.Mu, Work: w.Work, BeforeExecute: func(_ Lane, batch []QueuedItem) {
 		w.Mu.Lock()

@@ -330,7 +330,7 @@ func (w *Worker) HandleCycleModel(payload json.RawMessage) DaemonResponse {
 			return responseFailure(nil, command, thinkingResult.Error, thinkingResult.ErrorInfo)
 		}
 	}
-	_ = w.PushRosterDelta()
+	w.PushRosterDelta()
 	data, _ := json.Marshal(map[string]any{"model": next, "thinkingLevel": e.EffectiveThinkingLevel(), "serviceTier": func() string {
 		if e.ServiceTier() == nil {
 			return "auto"

@@ -99,7 +99,6 @@ type AgentSessionEngine struct {
 	childStateMu            sync.Mutex
 	childStateChanged       chan struct{}
 	manualCompactionAbort   *autoCompactionAbortController
-	rosterDeltaSequence     atomic.Uint64
 	rlmDepth                atomic.Uint32
 	rlmMaxDepth             atomic.Uint32
 	rlmMaxDepthSource       string

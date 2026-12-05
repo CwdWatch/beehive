@@ -506,15 +506,6 @@ func (e *AgentSessionEngine) SetSessionAdoptionHooks(usage func(any) error, dura
 	e.wiringMu.Unlock()
 }
 
-// CoreKernelSession provides session-owned terminal and cleanup operations.
-type CoreKernelSession interface {
-	DisposeKernel(context.Context) error
-	BashActivity(context.Context, string, *string, uint64) (any, error)
-	FactoryActivity(context.Context, string, *string, *string, *uint64) (any, error)
-	RetireSession(context.Context) error
-	ReleaseKernel(context.Context) error
-}
-
 // RetireSessionRuntime clears adopted per-session state without retiring the worker itself.
 func (e *AgentSessionEngine) RetireSessionRuntime(ctx context.Context) error {
 	e.sessionBuildMu.Lock()
@@ -529,8 +520,12 @@ func (e *AgentSessionEngine) RetireSessionRuntime(ctx context.Context) error {
 	if e.operations != nil {
 		e.operations.AbortInFlightTurn()
 	}
-	if engine, ok := session.(CoreKernelSession); ok {
-		return engine.RetireSession(ctx)
+	if engine, ok := session.(*core.SessionEngine); ok {
+		engine.Session.DiscardCompactAutoRefine()
+		if engine.Telemetry != nil {
+			_ = engine.Telemetry.End(ctx)
+		}
+		return engine.DisposeKernel(ctx)
 	}
 	return nil
 }
@@ -540,7 +535,7 @@ func (e *AgentSessionEngine) DisposeKernel(ctx context.Context) error {
 	e.buildMu.Lock()
 	session := e.session
 	e.buildMu.Unlock()
-	if engine, ok := session.(CoreKernelSession); ok {
+	if engine, ok := session.(*core.SessionEngine); ok {
 		return engine.DisposeKernel(ctx)
 	}
 	return nil
@@ -551,8 +546,8 @@ func (e *AgentSessionEngine) BashActivity(ctx context.Context, action string, ac
 	e.buildMu.Lock()
 	session := e.session
 	e.buildMu.Unlock()
-	if engine, ok := session.(CoreKernelSession); ok {
-		return engine.BashActivity(ctx, action, activityID, lines)
+	if engine, ok := session.(*core.SessionEngine); ok {
+		return engine.BashActivity(ctx, action, activityID, int(lines))
 	}
 	return nil, errors.New("Kernel is not running")
 }
@@ -562,7 +557,7 @@ func (e *AgentSessionEngine) FactoryActivity(ctx context.Context, action string,
 	e.buildMu.Lock()
 	session := e.session
 	e.buildMu.Unlock()
-	if engine, ok := session.(CoreKernelSession); ok {
+	if engine, ok := session.(*core.SessionEngine); ok {
 		return engine.FactoryActivity(ctx, action, runID, specID, timeoutMS)
 	}
 	return nil, errors.New("Kernel is not running")

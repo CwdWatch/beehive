@@ -17,7 +17,7 @@ const EnvDaemonSocket = "BEEHIVE_DAEMON_SOCKET"
 const EnvLegacySessionDir = "BEEHIVE_CODING_AGENT_SESSION_DIR"
 const EnvOffline = "BEEHIVE_OFFLINE"
 const EnvStartupBenchmark = "BEEHIVE_STARTUP_BENCHMARK"
-const Version = "0.0.0"
+const Version = "0.10.5"
 
 func ExpandTildePath(s string) string {
 	if s == "~" {

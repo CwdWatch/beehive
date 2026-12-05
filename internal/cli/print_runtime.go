@@ -554,8 +554,10 @@ func buildHeadlessEngineWith(ctx context.Context, options *RunOptions, manager *
 	if options.Config.ExecutionMode != nil {
 		mode = string(*options.Config.ExecutionMode)
 	}
-	telemetryEnabled := &core.RecordingSwitch{Enabled: func() bool { return !options.Config.TelemetryDisabled }}
-	telemetry := &core.TelemetryWiring{ExecutionMode: &mode, TelemetryEnabled: telemetryEnabled}
+	var telemetry *core.TelemetryWiring
+	if !options.Config.TelemetryDisabled && (embedding.Kind == HeadlessEmbeddingRoot || embedding.Kind == HeadlessEmbeddingRPC) {
+		telemetry = &core.TelemetryWiring{Client: core.BuildTelemetryClient(settings, agentDir), ExecutionMode: &mode, TelemetryEnabled: core.TelemetryEnabledSwitch(cwd, agentDir)}
+	}
 	steering := agent.QueueAll
 	if settings.GetSteeringMode() == core.QueueModeOneAtATime {
 		steering = agent.QueueOneAtATime

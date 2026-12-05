@@ -404,11 +404,8 @@ func attachSessionSummaryWithInputs(w *Worker, core SessionCore, inputs summaryI
 	if w.Config.WorkerInstanceID != "" {
 		workerInstanceID = &w.Config.WorkerInstanceID
 	}
-	var rosterDeltaSequence *uint64
-	if engine, ok := w.Engine.(*AgentSessionEngine); ok {
-		sequence := engine.rosterDeltaSequence.Load()
-		rosterDeltaSequence = &sequence
-	}
+	sequence := w.rosterDeltaSequence.Load()
+	rosterDeltaSequence := &sequence
 	return SessionSummary{
 		ID: core.ActiveSessionID, Lifecycle: lifecycle, Activity: activity, IsSessionActive: active,
 		HasRegisteredCronJob: &registeredCron, RlmDepth: &rlfDepth, ActiveSessionID: &activeSessionID,

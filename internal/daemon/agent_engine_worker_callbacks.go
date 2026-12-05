@@ -149,8 +149,3 @@ func (e *AgentSessionEngine) EmitWorkerProgressNote(message string, timestamp ui
 		callback(message, timestamp)
 	}
 }
-
-// NextRosterDeltaSequence returns the next worker-local roster update sequence.
-func (e *AgentSessionEngine) NextRosterDeltaSequence() uint64 {
-	return e.rosterDeltaSequence.Add(1)
-}

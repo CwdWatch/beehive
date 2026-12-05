@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/csmoke66/beehive/internal/core"
+	"github.com/google/uuid"
 	"io"
 	"net"
 	"os"
@@ -255,7 +257,7 @@ func (s *Supervisor) ServeClientConnection(ctx context.Context, conn net.Conn) e
 		s.releaseClientPauses(state.pause, state.effectiveClientID())
 		state.pause.PromptAdmissions.CancelAllWaiting()
 	}()
-	if err := writeClientJSON(conn, daemonHelloFrame(s.options.SocketPath, connectionID)); err != nil {
+	if err := writeClientJSON(conn, daemonHelloFrame(s.options.SocketPath, connectionID, s.options.AgentDir)); err != nil {
 		return err
 	}
 	ctx, cancel := context.WithCancel(ctx)
@@ -329,21 +331,31 @@ func (s *Supervisor) ServeClientConnection(ctx context.Context, conn net.Conn) e
 	}
 }
 
-func daemonHelloFrame(socketPath, clientID string) json.RawMessage {
+func daemonHelloFrame(socketPath, clientID, agentDir string) json.RawMessage {
 	executable, _ := os.Executable()
-	startID := GetProcessStartID(uint32(os.Getpid()))
-	frame := map[string]any{
-		"type": "daemon_hello", "socketPath": socketPath, "protocol": CurrentProtocolInfo(),
-		"schemaId": types.DaemonSchemaID, "schemaRevision": types.DaemonSchemaRevision,
-		"appVersion": AppVersion(), "clientId": clientID,
-		"runtime":              map[string]any{"buildId": "beehive-go", "executablePath": executable},
-		"supervisorGeneration": fmt.Sprintf("sup:%d", os.Getpid()), "supervisorPid": os.Getpid(),
-		"supervisorOwnerToken": NewDisplayID(), "supervisorSocketPath": socketPath,
-		"serverCapabilities": DefaultServerCapabilities(),
+	cwd, _ := os.Getwd()
+	factoryEnabled := core.NewSettingsManager(core.NewFileSettingsStorage(cwd, agentDir)).GetFactoryEnabled()
+	frame := types.NewOrderedObject()
+	put := func(key string, value any) {
+		raw, _ := json.Marshal(value)
+		frame.Set(key, raw)
 	}
-	if startID != nil {
-		frame["supervisorProcessStartId"] = *startID
+	put("type", "daemon_hello")
+	put("socketPath", socketPath)
+	put("protocol", CurrentProtocolInfo())
+	put("schemaId", types.DaemonSchemaID)
+	put("schemaRevision", types.DaemonSchemaRevision)
+	put("appVersion", AppVersion())
+	put("runtime", map[string]any{"buildId": "beehive-go", "executablePath": executable})
+	put("supervisorGeneration", fmt.Sprintf("sup:%d", os.Getpid()))
+	put("supervisorPid", os.Getpid())
+	put("supervisorOwnerToken", uuid.NewString())
+	if startID := GetProcessStartID(uint32(os.Getpid())); startID != nil {
+		put("supervisorProcessStartId", *startID)
 	}
+	put("supervisorSocketPath", socketPath)
+	put("clientId", clientID)
+	put("serverCapabilities", AdvertisedFactoryCapabilities(DefaultServerCapabilities(), factoryEnabled))
 	encoded, _ := json.Marshal(frame)
 	return encoded
 }

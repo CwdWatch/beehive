@@ -164,10 +164,7 @@ func CreateSession(ctx context.Context, config *SessionEngineConfig) (*SessionEn
 	if err != nil {
 		return nil, err
 	}
-	telemetry, err := installTelemetry(ctx, config, wiring, host, kernel, session, telemetryAgent)
-	if err != nil {
-		return nil, err
-	}
+	telemetry := installTelemetry(config, wiring, host, kernel, session, telemetryAgent)
 	goal := wiring.Runtime.GoalDriver()
 	if err := ChargeBilledRowsTo(ctx, wiring.RlmUsage.Store(), goal, telemetry); err != nil {
 		return nil, err

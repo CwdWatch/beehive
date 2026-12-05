@@ -331,9 +331,7 @@ func (w *Worker) HandleCompaction(ctx context.Context, payload json.RawMessage) 
 		emitEnd(outcome)
 	}
 	clearCompactionState()
-	if err := w.PushRosterDelta(); err != nil {
-		log.Printf("beehive: publish compaction roster update: %v", err)
-	}
+	w.PushRosterDelta()
 	select {
 	case w.Work <- struct{}{}:
 	default:

@@ -31,7 +31,7 @@ func AppVersion() string {
 	if daemonProductVersion.value != "" {
 		return daemonProductVersion.value
 	}
-	return "0.1.0"
+	return "0.10.5"
 }
 
 var KnownCommandTypes = []string{

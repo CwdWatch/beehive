@@ -205,9 +205,7 @@ func (r *TurnRunner) countIgnoredWake() {
 		return
 	}
 	engine.NoteBackgroundWakesPaused()
-	if err := r.Worker.PushRosterDelta(); err != nil {
-		log.Printf("unable to push roster delta after background wake pause: %v", err)
-	}
+	r.Worker.PushRosterDelta()
 }
 
 func (r *TurnRunner) settleIdle(lane Lane, items []QueuedItem, settle TurnSettle) bool {

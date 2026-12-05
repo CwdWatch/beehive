@@ -36,11 +36,8 @@ func ParseFauxScript(raw json.RawMessage) (FauxScript, error) {
 		return def
 	}
 	modelID := str("modelId", "faux-1")
-	var modelName *string
-	if rawName := root["modelName"]; len(rawName) > 0 && rawName[0] == '"' {
-		modelName = fauxStringPtr(str("modelName", ""))
-	}
-	model := FauxModelDefinition{ID: modelID, Name: modelName, Reasoning: fauxBoolPtr(boolean("reasoning")), Input: nil, ContextWindow: fauxU64Ptr(uint("contextWindow", 128000)), MaxTokens: fauxU64Ptr(uint("maxTokens", 16384))}
+	modelName := fauxStringPtr(str("modelName", fauxModelName))
+	model := FauxModelDefinition{ID: modelID, Name: modelName, Reasoning: fauxBoolPtr(boolean("reasoning")), Input: []types.ModelInput{types.ModelInputText, types.ModelInputImage}, ContextWindow: fauxU64Ptr(uint("contextWindow", 128000)), MaxTokens: fauxU64Ptr(uint("maxTokens", 16384))}
 	var rate *float64
 	var r float64
 	if json.Unmarshal(root["tokensPerSecond"], &r) == nil && r > 0 {
