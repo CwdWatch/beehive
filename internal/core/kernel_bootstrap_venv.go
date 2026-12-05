@@ -99,7 +99,7 @@ func SyncPythonSkills(uv UvCommand, project *string, venv, python, sourceDir, ru
 					continue
 				}
 				oldProject := ReadPythonSkillProjectName(old)
-				if normalizeProjectName(oldProject) != normalizeProjectName(ReadPythonSkillProjectName(s)) && !containsString(shadowing, oldProject) {
+				if normalizeProjectName(oldProject) != normalizeProjectName(ReadPythonSkillProjectName(s)) && !sliceContainsString(shadowing, oldProject) {
 					shadowing = append(shadowing, oldProject)
 				}
 				delete(installed, key)

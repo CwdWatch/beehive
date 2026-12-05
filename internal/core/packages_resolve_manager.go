@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 )
 
@@ -21,7 +20,7 @@ func (m *PackageManager) ResolveWithOnMissing(policy func(string) MissingSourceA
 			root := ResolveLocalPackagePath(parsed.Local.Path, base)
 			if stat, err := os.Stat(root); err == nil && stat.IsDir() {
 				meta.BaseDir = root
-				collectPackageResources(root, &accumulator, packageFilter(pkg), meta)
+				collectPackageResources(root, &accumulator, m.packageFilter(pkg), meta)
 			}
 		case parsed.Npm != nil:
 			root := NpmInstallPath(*parsed.Npm, SourceScope(pkg.Scope), m.cwd, m.GlobalNpmRoot())
@@ -39,7 +38,7 @@ func (m *PackageManager) ResolveWithOnMissing(policy func(string) MissingSourceA
 				}
 			}
 			meta.BaseDir = root
-			collectPackageResources(root, &accumulator, packageFilter(pkg), meta)
+			collectPackageResources(root, &accumulator, m.packageFilter(pkg), meta)
 		case parsed.Git != nil:
 			root := GitInstallPath(*parsed.Git, SourceScope(pkg.Scope), m.cwd, m.agentDir)
 			if !pathExists(root) {
@@ -54,7 +53,7 @@ func (m *PackageManager) ResolveWithOnMissing(policy func(string) MissingSourceA
 				m.refreshTemporaryGitSource(*parsed.Git, pkg.Source)
 			}
 			meta.BaseDir = root
-			collectPackageResources(root, &accumulator, packageFilter(pkg), meta)
+			collectPackageResources(root, &accumulator, m.packageFilter(pkg), meta)
 		}
 	}
 	for _, scope := range []UserOrProject{Project, User} {
@@ -78,7 +77,7 @@ func (m *PackageManager) ResolveWithOnMissing(policy func(string) MissingSourceA
 			meta := PathMetadata{Source: LocalResourceSource, Scope: SourceScope(scope), Origin: TopLevelOrigin, BaseDir: base}
 			for _, path := range paths {
 				var disabled *DisabledBy
-				if !containsString(enabled, path) {
+				if !sliceContainsString(enabled, path) {
 					reason := DisabledBySettings
 					disabled = &reason
 				}

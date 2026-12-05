@@ -8,3 +8,6 @@ var ModelCatalogJSON string
 
 //go:embed crates/bh-models/catalog/mcp-services.json
 var MCPServiceCatalogJSON string
+
+//go:embed crates/bh-core/src/prompts/layers/model_prompts.json
+var ModelPromptsJSON string

@@ -148,7 +148,12 @@ func (d *workflowDirectory) publish(name string, contents []byte) error {
 }
 
 func (d *workflowDirectory) forEachFile(visit func(string)) error {
-	entries, err := d.root.ReadDir(".")
+	dir, err := d.root.Open(".")
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	entries, err := dir.ReadDir(-1)
 	if err != nil {
 		return err
 	}

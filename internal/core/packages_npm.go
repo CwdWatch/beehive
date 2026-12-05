@@ -139,7 +139,7 @@ func temporaryPackageDir(prefix, suffix string) string {
 
 // InstallNpm installs an npm dependency into the configured scope.
 func InstallNpm(source NpmSource, scope SourceScope, cwd, globalRoot string, configured []string) error {
-	if scope == UserScope {
+	if scope == ScopeUser {
 		if globalRoot == "" {
 			cmd, args := NpmCommand(configured)
 			root, e := DiscoverGlobalNpmRoot(cmd, args)
@@ -162,7 +162,7 @@ func InstallNpm(source NpmSource, scope SourceScope, cwd, globalRoot string, con
 }
 func RemoveNpm(source NpmSource, scope SourceScope, cwd, globalRoot string, configured []string) error {
 	cmd, args := NpmCommand(configured)
-	if scope == UserScope {
+	if scope == ScopeUser {
 		args = append(args, "uninstall", "-g", source.Name)
 		return RunCommand(cmd, args, "")
 	}

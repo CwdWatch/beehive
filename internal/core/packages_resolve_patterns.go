@@ -184,7 +184,7 @@ func applyPatterns(paths []string, patterns []string, base string) []string {
 		result = kept
 	}
 	for _, p := range paths {
-		if !containsString(result, p) && matchesAnyExactPattern(p, forceIncludes, base) {
+		if !sliceContainsString(result, p) && matchesAnyExactPattern(p, forceIncludes, base) {
 			result = append(result, p)
 		}
 	}
