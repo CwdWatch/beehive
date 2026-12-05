@@ -81,7 +81,7 @@ func PrepareSocketPath(path string) error {
 	if CanConnectWorker(path, 250*time.Millisecond) {
 		return fmt.Errorf("daemon socket already in use: %s", path)
 	}
-	deadline = time.Now().Add(time.Second)
+	deadline := time.Now().Add(time.Second)
 	for time.Now().Before(deadline) {
 		time.Sleep(25 * time.Millisecond)
 		now, e := os.Lstat(path)
