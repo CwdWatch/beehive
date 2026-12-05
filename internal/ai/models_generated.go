@@ -75,7 +75,7 @@ var generatedModelCatalog = makeModelCatalog()
 func makeModelCatalog() map[string]map[string]*types.Model {
 	out := map[string]map[string]*types.Model{}
 	for _, r := range fallbackModels {
-		m := &types.Model{ID: r.id, Name: r.name, Api: r.api, Provider: r.provider, BaseURL: r.baseURL, Reasoning: r.reasoning, Input: r.inputs, Cost: types.ModelCost{Input: r.input, Output: r.output, CacheRead: r.cacheRead, CacheWrite: r.cacheWrite}, ContextWindow: r.contextWindow, MaxTokens: r.maxTokens, ThinkingLevelMap: r.thinking, Headers: r.headers, Featured: r.featured}
+		m := &types.Model{ID: r.id, Name: r.name, Api: r.api, Provider: r.provider, BaseURL: r.baseURL, Reasoning: r.reasoning, Input: r.inputs, Cost: types.ModelCost{Input: types.JsNumber(r.input), Output: types.JsNumber(r.output), CacheRead: types.JsNumber(r.cacheRead), CacheWrite: types.JsNumber(r.cacheWrite)}, ContextWindow: r.contextWindow, MaxTokens: r.maxTokens, ThinkingLevelMap: r.thinking, Headers: r.headers, Featured: r.featured}
 		if len(r.compat) > 0 {
 			o := types.NewOrderedObject()
 			for k, v := range r.compat {
