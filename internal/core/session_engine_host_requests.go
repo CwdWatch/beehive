@@ -29,7 +29,7 @@ func RlmHeartbeatHostResponse(job AgentCronJob) map[string]any {
 func HandleGoalHostRequest(requestType string, payload map[string]any, driver *GoalDriver, session *SessionManager) (GoalHostResponse, error) {
 	switch requestType {
 	case "goal.get":
-		return GoalHostResponseForState(driver.StateWithCreationElapsed(), false), nil
+		return GoalHostResult(driver.StateWithCreationElapsed(), false), nil
 	case "goal.create":
 		objective, ok := payload["objective"].(string)
 		if !ok {
@@ -66,7 +66,7 @@ func HandleGoalHostRequest(requestType string, payload map[string]any, driver *G
 		if e != nil {
 			return GoalHostResponse{}, e
 		}
-		return GoalHostResponseForState(state, false), nil
+		return GoalHostResult(state, false), nil
 	case "goal.complete":
 		if driver.State().Objective == nil || driver.State().Status == types.GoalStatusIdle {
 			return GoalHostResponse{}, fmt.Errorf("cannot complete goal because this thread has no goal")
@@ -74,7 +74,7 @@ func HandleGoalHostRequest(requestType string, payload map[string]any, driver *G
 		if e := driver.Complete(session); e != nil {
 			return GoalHostResponse{}, e
 		}
-		return GoalHostResponseForState(driver.StateWithCreationElapsed(), true), nil
+		return GoalHostResult(driver.StateWithCreationElapsed(), true), nil
 	default:
 		return GoalHostResponse{}, fmt.Errorf("unknown goal request type %q", requestType)
 	}
@@ -127,7 +127,8 @@ func HandleRlmHeartbeatHostRequest(requestType string, payload map[string]any, s
 		if e != nil {
 			return RlmHeartbeatHostOutcome{}, e
 		}
-		input := CreateAgentCronJobInput{ActiveSessionID: activeSessionID, SessionID: binding.SessionID, SessionFile: binding.SessionFile, Cwd: binding.Cwd, Prompt: instruction, ScheduleText: *interval, Label: label, Source: hostRequestString("rlm_heartbeat"), DeliveryMode: mode, Now: &now}
+		source := "rlm_heartbeat"
+		input := CreateAgentCronJobInput{ActiveSessionID: activeSessionID, SessionID: binding.SessionID, SessionFile: binding.SessionFile, Cwd: binding.Cwd, Prompt: instruction, ScheduleText: *interval, Label: label, Source: &source, DeliveryMode: mode, Now: &now}
 		job, e := store.Create(input)
 		if e != nil {
 			return RlmHeartbeatHostOutcome{}, e

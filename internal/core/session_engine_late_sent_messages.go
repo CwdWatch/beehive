@@ -76,7 +76,7 @@ func RecordLateSentAgentMessage(ctx context.Context, session *SessionManager, a 
 			goto patch
 		}
 	}
-	if err := session.AppendCustomEntry(IpythonSentAgentMessageCustomType, SentAgentMessageEntry(toolCallID, message)); err != nil {
+	if _, err := session.AppendCustomEntry(IpythonSentAgentMessageCustomType, SentAgentMessageEntry(toolCallID, message)); err != nil {
 		return fmt.Errorf("late agent-message receipt not persisted: %w", err)
 	}
 patch:
