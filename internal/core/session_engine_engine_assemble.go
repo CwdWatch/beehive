@@ -18,7 +18,7 @@ type SettingsSnapshot struct {
 	KernelCommandPrefix   *string
 	RefinementSettings    *SettingsManager
 	ServiceTierPreference types.ServiceTier
-	Compaction            CompactionSettings
+	Compaction            CompactionRuntimeSettings
 	CompactAgentCallable  bool
 	AutoRefineGates       AutoRefineGates
 	RequestTiming         bool
@@ -52,7 +52,7 @@ func snapshotSettings(settings *SettingsManager) (SettingsSnapshot, error) {
 	if compact.AgentCallable != nil {
 		callable = *compact.AgentCallable
 	}
-	return SettingsSnapshot{KernelShellPath: shell, KernelCommandPrefix: prefix, RefinementSettings: settings.Reopen(), ServiceTierPreference: settings.GetDefaultServiceTier(), Compaction: CompactionSettings{Enabled: true, ReserveTokens: *reserve, KeepRecentTokens: *keep}, CompactAgentCallable: callable, AutoRefineGates: NewAutoRefineGates(settings.Settings().AutoRefine), RequestTiming: settings.GetRequestTiming(), FactoryAllowedModels: settings.GetAllowedModels(), PythonCellTimeoutMS: settings.GetPythonCellTimeoutMS(), WebSearchProvider: settings.GetWebSearchProvider()}, nil
+	return SettingsSnapshot{KernelShellPath: shell, KernelCommandPrefix: prefix, RefinementSettings: settings.Reopen(), ServiceTierPreference: settings.GetDefaultServiceTier(), Compaction: CompactionRuntimeSettings{Enabled: true, ReserveTokens: *reserve, KeepRecentTokens: *keep}, CompactAgentCallable: callable, AutoRefineGates: NewAutoRefineGates(settings.Settings().AutoRefine), RequestTiming: settings.GetRequestTiming(), FactoryAllowedModels: settings.GetAllowedModels(), PythonCellTimeoutMS: settings.GetPythonCellTimeoutMS(), WebSearchProvider: settings.GetWebSearchProvider()}, nil
 }
 func ptrU64(v uint64) *uint64 { return &v }
 

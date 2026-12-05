@@ -120,7 +120,7 @@ type promptSegmentsLock struct {
 }
 type compactionSettingsLock struct {
 	mu       sync.RWMutex
-	settings CompactionSettings
+	settings CompactionRuntimeSettings
 }
 type compactAutoRefineLock struct {
 	mu    sync.Mutex
@@ -144,7 +144,7 @@ type AgentSession struct {
 	SlashCommands         SlashCommandRegistry
 	HarnessDigest         *HarnessDigestContext
 	DigestPending         atomic.Bool
-	Compaction            CompactionSettings
+	Compaction            CompactionRuntimeSettings
 	Plugins               *SessionPlugins
 	PluginsOnce           sync.Once
 	AuxiliaryModel        *AuxiliaryModelContext

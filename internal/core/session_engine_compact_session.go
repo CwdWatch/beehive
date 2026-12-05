@@ -11,7 +11,7 @@ type CompactOptions struct {
 	Model              types.Model
 	APIKey             *string
 	CustomInstructions *string
-	Settings           CompactionSettings
+	Settings           CompactionRuntimeSettings
 	Abort              *agent.AbortSignal
 	HarnessDigest      *HarnessDigestInputs
 	Auxiliary          *AuxiliaryModelContext
@@ -152,12 +152,6 @@ func addUsage(total *types.Usage, usage types.Usage) {
 	total.CacheRead = saturatingAdd(total.CacheRead, usage.CacheRead)
 	total.CacheWrite = saturatingAdd(total.CacheWrite, usage.CacheWrite)
 	total.TotalTokens = saturatingAdd(total.TotalTokens, usage.TotalTokens)
-}
-func saturatingAdd(left, right uint64) uint64 {
-	if ^uint64(0)-left < right {
-		return ^uint64(0)
-	}
-	return left + right
 }
 
 // CommitAttempt verifies that the active branch still contains the captured leaf before appending its compaction row.

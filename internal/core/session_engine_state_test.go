@@ -119,3 +119,37 @@ func TestBashNoticeHostValidationAndFactoryProgress(t *testing.T) {
 		t.Fatal("non-integer exit code accepted")
 	}
 }
+
+func TestFindCutPointKeepsNewestValidBoundary(t *testing.T) {
+	decode := func(raw string) FileEntry {
+		var entry FileEntry
+		if err := json.Unmarshal([]byte(raw), &entry); err != nil {
+			t.Fatal(err)
+		}
+		return entry
+	}
+	entries := []FileEntry{decode(`{"type":"session","id":"s"}`), decode(`{"type":"message","id":"u1","message":{"role":"user","content":"text","timestamp":0}}`), decode(`{"type":"message","id":"tool","message":{"role":"toolResult","content":"text","timestamp":0}}`), decode(`{"type":"message","id":"a1","message":{"role":"assistant","content":[],"timestamp":0}}`), decode(`{"type":"message","id":"u2","message":{"role":"user","content":"text","timestamp":0}}`)}
+	got := FindValidCutPoints(entries, 1, len(entries))
+	want := []int{1, 3, 4}
+	if len(got) != len(want) {
+		t.Fatalf("valid cut points = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("valid cut points = %v, want %v", got, want)
+		}
+	}
+	cut := FindCutPoint(entries, 1, len(entries), 0)
+	if cut.FirstKeptEntryIndex != 4 || cut.IsSplitTurn || cut.TurnStartIndex != nil {
+		t.Fatalf("cut = %#v, want newest user boundary", cut)
+	}
+}
+
+func TestEstimateContextTokensUsesLatestAssistantUsage(t *testing.T) {
+	messages := []AgentMessage{{Role: "assistant", Assistant: &agent.AssistantMessage{Usage: agent.Usage{Input: 80, TotalTokens: 100}}}, {Role: "user", Content: json.RawMessage(`"abcd"`)}}
+	trailing := estimateProjectedTokens(messages[1])
+	got := EstimateContextTokens(messages)
+	if got.Tokens != 100+trailing || got.LastUsageIndex == nil || *got.LastUsageIndex != 0 {
+		t.Fatalf("estimate = %#v, want tokens %d anchored at 0", got, 100+trailing)
+	}
+}
