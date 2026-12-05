@@ -224,11 +224,15 @@ func (w *Worker) QueueScheduledFire(ctx context.Context, job core.AgentCronJob) 
 		}
 	}
 	jobID := job.ID
+	queueKey := jobID
+	if core.IsHeartbeatCronJob(job) {
+		queueKey = "heartbeat:" + jobID
+	}
 	item := QueuedItem{
 		Message:       message,
 		Priority:      PriorityBackground,
 		CustomMessage: customMessage,
-		QueueKey:      &jobID,
+		QueueKey:      &queueKey,
 		AdmissionID:   &jobID,
 		QueueVisible:  true,
 		Policy:        TurnInjected,
@@ -237,8 +241,35 @@ func (w *Worker) QueueScheduledFire(ctx context.Context, job core.AgentCronJob) 
 	if job.Label != nil {
 		item.Preview = job.Label
 	}
-	if err := w.Enqueue(lane, item); err != nil {
-		return ScheduledJobSkipped, err
+	w.Mu.Lock()
+	if !w.Core.Created || w.Core.ShutdownRequested {
+		w.Mu.Unlock()
+		return ScheduledJobSkipped, nil
+	}
+	if core.IsHeartbeatCronJob(job) {
+		remove := func(queue []QueuedItem) []QueuedItem {
+			kept := queue[:0]
+			for _, queued := range queue {
+				if queued.QueueKey != nil && *queued.QueueKey == queueKey {
+					if queued.Done != nil {
+						queued.Done <- TurnSettle{Kind: TurnWithdrawn, Text: QueuedPromptDeleted}
+						close(queued.Done)
+					}
+					continue
+				}
+				kept = append(kept, queued)
+			}
+			return kept
+		}
+		w.Core.Steering = remove(w.Core.Steering)
+		w.Core.FollowUp = remove(w.Core.FollowUp)
+	}
+	w.Core.Enqueue(lane, item)
+	w.Mu.Unlock()
+	w.signalStateChanged()
+	select {
+	case w.Work <- struct{}{}:
+	default:
 	}
 	w.checkpointQueueRecovery(QueueCheckpoint{Admitted: true, Operation: "scheduled_job_fire"})
 	select {
@@ -254,7 +285,10 @@ func (w *Worker) QueueScheduledFire(ctx context.Context, job core.AgentCronJob) 
 			return ScheduledJobSkipped, fmt.Errorf("unknown turn settle: %d", settle.Kind)
 		}
 	case <-ctx.Done():
-		if w.withdrawScheduledItem(jobID) {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return ScheduledJobSkipped, nil
+		}
+		if w.withdrawScheduledItem(queueKey) {
 			return ScheduledJobSkipped, ctx.Err()
 		}
 		w.Mu.Lock()
@@ -310,7 +344,7 @@ func (w *Worker) RemoveQueuedHeartbeat(job core.AgentCronJob, route HeartbeatInb
 	if route != nil {
 		route.WithdrawHeartbeat(job.ID)
 	}
-	if !w.withdrawScheduledItem(job.ID) {
+	if !w.withdrawScheduledItem("heartbeat:" + job.ID) {
 		return
 	}
 	w.checkpointQueueRecovery(QueueCheckpoint{Operation: "remove_queued_heartbeat"})
