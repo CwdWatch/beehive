@@ -287,8 +287,6 @@ type SessionBuildWiring struct {
 	FactoryChild          bool
 	ChildScript           *string
 	SemanticSpawn         *SemanticSpawnOrigin
-	PendingBranch         []types.FileEntry
-	HasPendingBranch      bool
 	Resources             CreateSessionResources
 	StartupScope          *StartupScope
 }
@@ -408,13 +406,9 @@ func (e *AgentSessionEngine) BuildWiring() SessionBuildWiring {
 		v := *e.childScript
 		script = &v
 	}
-	pending := e.pendingBranch
-	hasPending := e.hasPendingBranch
-	e.pendingBranch = nil
-	e.hasPendingBranch = false
 	resources := e.CreateResources()
 	scope := e.StartupScope()
-	return SessionBuildWiring{CompactionSummarySink: e.compactionSummarySink, RLMUsageStore: e.rlmUsageStore, ProgressNoteEmit: e.progressNoteEmit, RLMProgressNoteEmit: e.rlmProgressNoteEmit, HostRequestHandlers: e.ExtraHostHandlers(), RLMDepth: e.rlmDepth.Load(), RLMMaxDepth: e.rlmMaxDepth.Load(), FactoryChild: e.factoryChild.Load(), ChildScript: script, SemanticSpawn: semantic, PendingBranch: pending, HasPendingBranch: hasPending, Resources: resources, StartupScope: scope}
+	return SessionBuildWiring{CompactionSummarySink: e.compactionSummarySink, RLMUsageStore: e.rlmUsageStore, ProgressNoteEmit: e.progressNoteEmit, RLMProgressNoteEmit: e.rlmProgressNoteEmit, HostRequestHandlers: e.ExtraHostHandlers(), RLMDepth: e.rlmDepth.Load(), RLMMaxDepth: e.rlmMaxDepth.Load(), FactoryChild: e.factoryChild.Load(), ChildScript: script, SemanticSpawn: semantic, Resources: resources, StartupScope: scope}
 }
 
 // SessionFile returns the current durable session path snapshot.

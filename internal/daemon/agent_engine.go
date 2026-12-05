@@ -118,11 +118,7 @@ type AgentSessionEngine struct {
 	autonomousContinuation  *AutonomousContinuationGate
 	goalQueuePurge          func()
 	goalStateSnapshot       func() any
-	rebuildSessionContext   func([]types.FileEntry, core.GoalBranchReload) error
-	goalUpdateAfterRebuild  func() any
-	pendingBranch           []types.FileEntry
-	hasPendingBranch        bool
-	reloadedGoalUpdate      any
+	pendingBranch           *sessionBranchRebuild
 	ownSummary              map[string]any
 	ownSummaryMu            sync.Mutex
 	goalControl             func(context.Context, GoalControlRequest) (GoalControlOutcome, error)
@@ -137,6 +133,11 @@ type AgentSessionEngine struct {
 	durableSessionAdopter   func(context.Context, any) error
 	promptContextBoundaryMu sync.Mutex
 	promptContextBoundary   *PromptContextBoundary
+}
+
+type sessionBranchRebuild struct {
+	entries []types.FileEntry
+	reload  core.GoalBranchReload
 }
 
 type sessionBuild struct {
@@ -202,6 +203,14 @@ func (e *AgentSessionEngine) Session(ctx context.Context, build func(context.Con
 		e.sessionInboxForDir(dir)
 	}
 	e.buildMu.Lock()
+	if err == nil && e.pendingBranch != nil {
+		if live, ok := session.(*core.SessionEngine); ok {
+			err = live.RebuildBranchContext(e.pendingBranch.entries, e.pendingBranch.reload)
+			if err == nil {
+				e.pendingBranch = nil
+			}
+		}
+	}
 	flight.session, flight.err = session, err
 	if err == nil {
 		e.session = session
