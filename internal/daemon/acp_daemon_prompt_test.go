@@ -1,8 +1,10 @@
 package daemon
 
 import (
-	"github.com/csmoke66/beehive/internal/core"
+	"errors"
 	"testing"
+
+	"github.com/csmoke66/beehive/internal/core"
 )
 
 type promptBackend struct{}
@@ -71,5 +73,27 @@ func TestAcpPromptPublishesCompletionAndQuiescenceBeforeReply(t *testing.T) {
 	}
 	if s.AcpFinishPrompt("turn") {
 		t.Fatal("turn should have been released")
+	}
+}
+
+type failedSettlementBackend struct{ promptBackend }
+
+func (failedSettlementBackend) WaitForIdle(string) error { return errors.New("barrier failed") }
+
+func TestAcpPromptFailureSealsTurnAndPublishesErrorBoundary(t *testing.T) {
+	sink := make(AcpFrameSink, 8)
+	producer := NewAcpUpdateProducer("s", sink)
+	state := NewAcpDaemonState(AcpDaemonBinding{})
+	state.AcpReserveSessionSlot()
+	state.AcpAdmitHostedSession(&AcpHostedSession{AcpSessionID: "s", DaemonActiveSessionID: "active", Producer: producer})
+	producer.CommitSessionNewResponse()
+	reply := AcpRunPrompt(1, map[string]any{"sessionId": "s", "prompt": []any{map[string]any{"type": "text", "text": "hello"}}}, "turn", state, failedSettlementBackend{})
+	if reply["error"] == nil || producer.ActivePromptTurn() != 0 || state.AcpFinishPrompt("turn") {
+		t.Fatalf("reply=%v active=%d", reply, producer.ActivePromptTurn())
+	}
+	last := sink[len(sink)-1]["params"].(map[string]any)["update"].(map[string]any)
+	meta := last["_meta"].(map[string]any)[BeehiveMetaNamespace].(map[string]any)
+	if meta["terminalQuiescenceExpected"] != false || meta["outcome"] != BeehiveError {
+		t.Fatalf("meta=%#v", meta)
 	}
 }

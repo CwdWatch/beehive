@@ -38,9 +38,6 @@ type AcpPromptResult struct {
 	Cancelled  bool
 	Failure    string
 }
-type AcpPromptStatusBackend interface {
-	PromptAutonomousStatus(sessionID string, waitForRLMQuiescence bool) (*core.AgentAutonomousStatus, uint64, error)
-}
 
 func AcpPromptQuiescence(status *core.AgentAutonomousStatus, subagents, backgroundJobs uint64) BeehiveQuiescenceMeta {
 	remaining := uint64(0)
@@ -149,35 +146,24 @@ func AcpRunPrompt(id any, params map[string]any, admissionID string, state *AcpD
 		state.AcpFinishPrompt(admissionID)
 		return AcpCancelledResponse(id)
 	}
-	var initialStatus *core.AgentAutonomousStatus
-	var initialJobs uint64
-	if statusBackend, ok := backend.(AcpPromptStatusBackend); ok {
-		initialStatus, initialJobs, err = statusBackend.PromptAutonomousStatus(sessionID, false)
-		if err != nil {
-			initialStatus = nil
-			initialJobs = 0
-		}
+	initialStatus, initialJobs, err := backend.PromptAutonomousStatus(sessionID, false)
+	if err != nil {
+		initialStatus = nil
+		initialJobs = 0
 	}
 	initialChildren, err := backend.OutstandingSubagents(sessionID)
 	if err != nil {
-		AcpPromptErrorBoundary(producer, turnID)
-		producer.FinishPrompt(turnID)
-		state.AcpFinishPrompt(admissionID)
-		return AcpTurnFailure(id, "RLM child roster", err.Error())
+		return AcpPromptFailure(id, err.Error(), err.Error(), producer, state, admissionID)
 	}
 	boundary := AcpUpdate("session_info_update", map[string]any{"_meta": map[string]any{BeehiveMetaNamespace: map[string]any{"terminalQuiescenceExpected": true}}})
-	if !producer.Publish(boundary, turnID, BeehiveResponseBoundary, ptrOutcome(BeehiveResult)) {
-		return AcpPromptFailure(id, "publish", "response boundary could not be queued", producer, state, admissionID)
-	}
+	boundaryPublished := producer.Publish(boundary, turnID, BeehiveResponseBoundary, ptrOutcome(BeehiveResult))
 	initialMeta := BeehiveSessionMeta{Quiescence: ptrQuiescence(AcpPromptQuiescence(initialStatus, initialChildren, initialJobs))}
 	if initialStatus != nil && initialStatus.Enabled {
 		meta := AutonomousMeta(initialStatus)
 		initialMeta.Autonomous = &meta
 	}
 	completion := AcpUpdate("session_info_update", map[string]any{"_meta": BeehiveMeta(initialMeta)})
-	if !producer.Publish(completion, turnID, BeehiveEvent, nil) {
-		return AcpTurnFailure(id, "publish", "completion observation could not be queued")
-	}
+	completionPublished := producer.Publish(completion, turnID, BeehiveEvent, nil)
 	var settledStatus *core.AgentAutonomousStatus
 	var settledChildren uint64
 	var settledJobs uint64
@@ -189,17 +175,15 @@ func AcpRunPrompt(id any, params map[string]any, admissionID string, state *AcpD
 			return AcpCancelledResponse(id)
 		}
 		if err = backend.WaitForIdle(sessionID); err != nil {
-			return AcpTurnFailure(id, "settlement", err.Error())
+			return AcpPromptFailure(id, err.Error(), "ACP lifecycle reconciliation failed: "+err.Error(), producer, state, admissionID)
 		}
-		if statusBackend, ok := backend.(AcpPromptStatusBackend); ok {
-			settledStatus, settledJobs, err = statusBackend.PromptAutonomousStatus(sessionID, true)
-			if err != nil {
-				return AcpTurnFailure(id, "lifecycle reconciliation", err.Error())
-			}
+		settledStatus, settledJobs, err = backend.PromptAutonomousStatus(sessionID, true)
+		if err != nil {
+			return AcpPromptFailure(id, err.Error(), "ACP lifecycle reconciliation failed: "+err.Error(), producer, state, admissionID)
 		}
 		settledChildren, err = backend.OutstandingSubagents(sessionID)
 		if err != nil {
-			return AcpTurnFailure(id, "lifecycle reconciliation", err.Error())
+			return AcpPromptFailure(id, err.Error(), "ACP lifecycle reconciliation failed: "+err.Error(), producer, state, admissionID)
 		}
 		if settledChildren == 0 {
 			break
@@ -213,9 +197,10 @@ func AcpRunPrompt(id any, params map[string]any, admissionID string, state *AcpD
 	}
 	terminal := AcpUpdate("session_info_update", map[string]any{"_meta": BeehiveMeta(terminalMeta)})
 	outcome := BeehiveResult
-	if !producer.Publish(terminal, turnID, BeehiveTerminalQuiescence, &outcome) {
+	terminalPublished := producer.Publish(terminal, turnID, BeehiveTerminalQuiescence, &outcome)
+	if !boundaryPublished || !completionPublished || !terminalPublished {
 		state.AcpFinishPrompt(admissionID)
-		return AcpTurnFailure(id, "publish", "terminal quiescence could not be queued")
+		return AcpTurnFailure(id, "Failed to publish ACP completion", "Failed to publish ACP completion")
 	}
 	stop := AcpStopReasonForStatus(state.AcpTurnCancelled(admissionID), settledStatus, assistantStop)
 	state.AcpFinishPrompt(admissionID)
