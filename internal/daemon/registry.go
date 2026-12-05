@@ -15,6 +15,7 @@ import (
 // Fields mirror the daemon worker descriptor where Go has no bh-types crate.
 type WorkerCreateCommand struct {
 	SessionPath *string
+	NoSession   *bool
 	Rest        map[string]json.RawMessage
 }
 type WorkerDescriptor struct {

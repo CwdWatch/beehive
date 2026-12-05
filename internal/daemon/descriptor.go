@@ -1,0 +1,289 @@
+package daemon
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/csmoke66/beehive/internal/core"
+	"github.com/csmoke66/beehive/internal/types"
+)
+
+const SupervisorConfigFileName = "supervisor-config"
+
+type PersistedSupervisorConfig struct {
+	Version           uint32  `json:"version"`
+	SocketPath        string  `json:"socketPath"`
+	DefaultSessionDir *string `json:"defaultSessionDir,omitempty"`
+}
+type TempSync uint8
+
+const (
+	TempSynced TempSync = iota
+	TempUnsynced
+)
+
+func WorkerLaunchEnv(agentDir, supervisorSocket, instanceID string, d WorkerDescriptor) map[string]string {
+	cwd := "/"
+	var script *string
+	if raw := d.CreateCommand.Rest["cwd"]; len(raw) > 0 {
+		_ = json.Unmarshal(raw, &cwd)
+	}
+	if raw := d.CreateCommand.Rest["script"]; len(raw) > 0 {
+		_ = json.Unmarshal(raw, &script)
+	}
+	env := map[string]string{WorkerRoleEnv: "1", WorkerTokenEnv: d.AuthenticationToken, WorkerInstanceIDEnv: instanceID, WorkerActiveSessionIDEnv: d.RootActiveSessionID, SessionLeaseOwnerIDEnv: d.RootActiveSessionID, WorkerSupervisorSocketEnv: supervisorSocket, WorkerSocketEnv: d.SocketPath, WorkerRecoveryJournalEnv: d.RecoveryJournalPath, WorkerCwdEnv: cwd, AgentDirEnv: agentDir}
+	if script != nil {
+		env[WorkerScriptEnv] = *script
+	}
+	if d.OrphanProcessJournalPath != nil {
+		env[core.OrphanProcessJournalEnv] = *d.OrphanProcessJournalPath
+	}
+	if d.SessionDir != "" {
+		env[SessionDirEnv] = d.SessionDir
+	}
+	if d.TelemetryDisabled != nil && *d.TelemetryDisabled {
+		env[WorkerTelemetryDisabledEnv] = "1"
+	}
+	return env
+}
+func CreateCommandPayload(d WorkerCreateCommand) map[string]any {
+	out := map[string]any{"type": "create"}
+	if d.SessionPath != nil {
+		out["sessionPath"] = *d.SessionPath
+	}
+	if d.NoSession != nil {
+		out["noSession"] = *d.NoSession
+	}
+	for k, v := range d.Rest {
+		out[k] = json.RawMessage(v)
+	}
+	return out
+}
+func ValidateDescriptor(d WorkerDescriptor, socketPath string) error {
+	if d.Version != 2 {
+		return fmt.Errorf("unsupported worker descriptor version %d", d.Version)
+	}
+	if normalizeDescriptorPath(d.SupervisorSocketPath) != normalizeDescriptorPath(socketPath) {
+		return errors.New("worker descriptor belongs to another supervisor socket")
+	}
+	if d.WorkerID == "" || d.PID == 0 || d.SocketPath == "" || d.AuthenticationToken == "" || d.RootActiveSessionID == "" {
+		return errors.New("worker descriptor is missing required fields")
+	}
+	return nil
+}
+func normalizeDescriptorPath(s string) string {
+	if s == "" {
+		return ""
+	}
+	return strings.TrimRight(filepath.Clean(s), string(os.PathSeparator))
+}
+func DescriptorDir(agentDir, socketPath string) string {
+	return filepath.Join(agentDir, "daemon-workers", HashKey(socketPath, 12))
+}
+func WriteFileAtomic(path string, content []byte) error {
+	return writeFileAtomic(path, content, TempSynced)
+}
+func WriteFileAtomicUnsynced(path string, content []byte) error {
+	return writeFileAtomic(path, content, TempUnsynced)
+}
+func writeFileAtomic(path string, content []byte, syncMode TempSync) error {
+	parent := filepath.Dir(path)
+	if err := os.MkdirAll(parent, 0700); err != nil {
+		return err
+	}
+	temp := strings.TrimSuffix(path, filepath.Ext(path)) + fmt.Sprintf(".tmp-%d", os.Getpid())
+	f, err := os.OpenFile(temp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0600)
+	if err != nil {
+		return fmt.Errorf("create %s: %w", temp, err)
+	}
+	_, err = f.Write(content)
+	if err == nil && syncMode == TempSynced {
+		err = f.Sync()
+	}
+	closeErr := f.Close()
+	if err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		_ = os.Remove(temp)
+		return err
+	}
+	_ = os.Chmod(temp, 0600)
+	if err = os.Rename(temp, path); err != nil {
+		_ = os.Remove(temp)
+		return fmt.Errorf("persist %s: %w", path, err)
+	}
+	return nil
+}
+func PersistWorker(path string, d WorkerDescriptor) error {
+	d.UpdatedAt = time.Now().UTC().Format("2006-01-02T15:04:05.000Z")
+	data, err := json.MarshalIndent(workerProcessDescriptor(d), "", "  ")
+	if err != nil {
+		return err
+	}
+	return WriteFileAtomic(path, data)
+}
+func workerProcessDescriptor(d WorkerDescriptor) WorkerProcessDescriptor {
+	ccMap := map[string]any{}
+	if d.CreateCommand.SessionPath != nil {
+		ccMap["sessionPath"] = *d.CreateCommand.SessionPath
+	}
+	if d.CreateCommand.NoSession != nil {
+		ccMap["noSession"] = *d.CreateCommand.NoSession
+	}
+	for k, v := range d.CreateCommand.Rest {
+		ccMap[k] = json.RawMessage(v)
+	}
+	cc, _ := json.Marshal(ccMap)
+	var sessFile, sessDir *string
+	if d.SessionFile != "" {
+		v := d.SessionFile
+		sessFile = &v
+	}
+	if d.SessionDir != "" {
+		v := d.SessionDir
+		sessDir = &v
+	}
+	return WorkerProcessDescriptor{Version: d.Version, WorkerID: d.WorkerID, PID: d.PID, ProcessStartID: d.ProcessStartID, SocketPath: d.SocketPath, RecoveryJournalPath: d.RecoveryJournalPath, OrphanProcessJournalPath: d.OrphanProcessJournalPath, SupervisorSocketPath: d.SupervisorSocketPath, AuthenticationToken: d.AuthenticationToken, WorkerInstanceID: d.WorkerInstanceID, RootActiveSessionID: d.RootActiveSessionID, OwnerClientID: d.OwnerClientID, RootSessionID: d.RootSessionID, SessionFile: sessFile, SessionDir: sessDir, TelemetryDisabled: d.TelemetryDisabled, CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt, Lifecycle: d.Lifecycle, CreateCommand: cc, ConsecutiveFailures: d.ConsecutiveFailures, StopRequestedAt: d.StopRequestedAt, ArchiveOnStop: d.ArchiveOnStop, LastFailureAt: d.LastFailureAt, LastError: d.LastError, Rest: types.OrderedObject{Keys: orderedKeys(d.Rest), Values: d.Rest}}
+}
+func orderedKeys(m map[string]json.RawMessage) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}
+func (d *WorkerProcessDescriptor) UnmarshalJSON(data []byte) error {
+	type plain WorkerProcessDescriptor
+	var parsed plain
+	if err := json.Unmarshal(data, &parsed); err != nil {
+		return err
+	}
+	*d = WorkerProcessDescriptor(parsed)
+	var object types.OrderedObject
+	if err := json.Unmarshal(data, &object); err != nil {
+		return err
+	}
+	known := map[string]bool{"version": true, "workerId": true, "pid": true, "processStartId": true, "socketPath": true, "recoveryJournalPath": true, "orphanProcessJournalPath": true, "supervisorSocketPath": true, "authenticationToken": true, "workerInstanceId": true, "rootActiveSessionId": true, "ownerClientId": true, "rootSessionId": true, "sessionFile": true, "sessionDir": true, "telemetryDisabled": true, "createdAt": true, "updatedAt": true, "lifecycle": true, "createCommand": true, "consecutiveFailures": true, "stopRequestedAt": true, "archiveOnStop": true, "lastFailureAt": true, "lastError": true}
+	d.Rest = types.NewOrderedObject()
+	for _, k := range object.Keys {
+		if !known[k] {
+			d.Rest.Set(k, object.Values[k])
+		}
+	}
+	return nil
+}
+func LoadDescriptors(dir, socketPath string) ([]WorkerDescriptor, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, nil
+	}
+	out := make([]WorkerDescriptor, 0)
+	for _, entry := range entries {
+		name := entry.Name()
+		if name == SupervisorConfigFileName || filepath.Ext(name) != ".json" {
+			continue
+		}
+		data, e := os.ReadFile(filepath.Join(dir, name))
+		if e != nil {
+			continue
+		}
+		var p WorkerProcessDescriptor
+		if json.Unmarshal(data, &p) != nil {
+			continue
+		}
+		var cc WorkerCreateCommand
+		if len(p.CreateCommand) > 0 {
+			var create types.OrderedObject
+			if json.Unmarshal(p.CreateCommand, &create) == nil {
+				cc.Rest = map[string]json.RawMessage{}
+				for _, k := range create.Keys {
+					switch k {
+					case "sessionPath":
+						_ = json.Unmarshal(create.Values[k], &cc.SessionPath)
+					case "noSession":
+						_ = json.Unmarshal(create.Values[k], &cc.NoSession)
+					default:
+						cc.Rest[k] = create.Values[k]
+					}
+				}
+			}
+		}
+		d := WorkerDescriptor{Version: p.Version, WorkerID: p.WorkerID, PID: p.PID, ProcessStartID: p.ProcessStartID, SocketPath: p.SocketPath, RecoveryJournalPath: p.RecoveryJournalPath, OrphanProcessJournalPath: p.OrphanProcessJournalPath, SupervisorSocketPath: p.SupervisorSocketPath, AuthenticationToken: p.AuthenticationToken, WorkerInstanceID: p.WorkerInstanceID, RootActiveSessionID: p.RootActiveSessionID, OwnerClientID: p.OwnerClientID, RootSessionID: p.RootSessionID, SessionFile: valueString(p.SessionFile), SessionDir: valueString(p.SessionDir), TelemetryDisabled: p.TelemetryDisabled, CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt, Lifecycle: p.Lifecycle, CreateCommand: cc, ConsecutiveFailures: p.ConsecutiveFailures, StopRequestedAt: p.StopRequestedAt, ArchiveOnStop: p.ArchiveOnStop, LastFailureAt: p.LastFailureAt, LastError: p.LastError, Rest: p.Rest.Values}
+		if ValidateDescriptor(d, socketPath) != nil {
+			continue
+		}
+		BackfillOrphanJournalPath(dir, &d)
+		out = append(out, d)
+	}
+	return out, nil
+}
+func valueString(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return *p
+}
+func BackfillOrphanJournalPath(dir string, d *WorkerDescriptor) {
+	if d.OrphanProcessJournalPath == nil {
+		p := orphanJournalPath(dir, d.WorkerID)
+		d.OrphanProcessJournalPath = &p
+	}
+}
+func LoadSupervisorConfig(path, socketPath string) *PersistedSupervisorConfig {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	var c PersistedSupervisorConfig
+	if json.Unmarshal(data, &c) != nil || c.Version != 1 || normalizeDescriptorPath(c.SocketPath) != normalizeDescriptorPath(socketPath) {
+		return nil
+	}
+	return &c
+}
+func PersistSupervisorConfig(path string, c PersistedSupervisorConfig) error {
+	data, err := json.MarshalIndent(c, "", "  ")
+	if err != nil {
+		return err
+	}
+	return WriteFileAtomicUnsynced(path, data)
+}
+func identityPendingPath(path string) string {
+	return strings.TrimSuffix(path, filepath.Ext(path)) + ".identity-pending"
+}
+func WriteIdentityPending(path, sessionID, sessionFile, movedAt string) error {
+	data, err := json.Marshal(map[string]string{"sessionId": sessionID, "sessionFile": sessionFile, "movedAt": movedAt})
+	if err != nil {
+		return err
+	}
+	return WriteFileAtomic(identityPendingPath(path), data)
+}
+func ReadIdentityPending(path string) (string, string, string, bool) {
+	data, err := os.ReadFile(identityPendingPath(path))
+	if err != nil {
+		return "", "", "", false
+	}
+	var v struct {
+		SessionID   string `json:"sessionId"`
+		SessionFile string `json:"sessionFile"`
+		MovedAt     string `json:"movedAt"`
+	}
+	if json.Unmarshal(data, &v) != nil || v.SessionID == "" || v.SessionFile == "" || v.MovedAt == "" {
+		return "", "", "", false
+	}
+	return v.SessionID, v.SessionFile, v.MovedAt, true
+}
+func ClearIdentityPending(path string) error {
+	err := os.Remove(identityPendingPath(path))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
+}
