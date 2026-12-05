@@ -227,6 +227,165 @@ func rpcEngineFactory(options *RunOptions) daemon.RPCEngineFactory {
 	}
 }
 
+func runAcpMode(options *RunOptions) (int, error) {
+	socketPath := ResolveSocketPath(options.DaemonSocket)
+	if err := EnsureDaemonRunning(context.Background(), socketPath, options.Config.Cwd); err != nil {
+		return 1, err
+	}
+	actualCWD, createCommand, err := daemonAcpCreate(options)
+	if err != nil {
+		return 1, err
+	}
+	return daemon.RunDaemonAttachedACPMode(daemon.DaemonAcpOptions{
+		SocketPath:     socketPath,
+		ActualCwd:      actualCWD,
+		ProductVersion: PackagedVersion(),
+		CreateCommand:  createCommand,
+		ClientOwned:    options.Session.NoSession,
+	})
+}
+
+func daemonAcpCreate(options *RunOptions) (string, types.DaemonCommand, error) {
+	config := options.Config
+	sessionDir := replacementSessionDir(options)
+	cwd := config.Cwd
+	var sessionPath *string
+	lifecycle := types.DaemonSessionLifecycleResident
+	if options.Session.NoSession {
+		lifecycle = types.DaemonSessionLifecycleClientOwned
+	} else {
+		selected, err := selectHeadlessSession(options)
+		if err != nil {
+			return "", types.DaemonCommand{}, err
+		}
+		switch selected.kind {
+		case headlessSessionFork:
+			manager, err := core.ForkFrom(selected.path, config.Cwd, sessionDir)
+			if err != nil {
+				return "", types.DaemonCommand{}, err
+			}
+			sessionPath = manager.GetSessionFile()
+		case headlessSessionOpen:
+			openedCWD, err := storedSessionCWD(selected.path, config.Cwd, options.Session.CwdFromFlag)
+			if err != nil {
+				return "", types.DaemonCommand{}, err
+			}
+			cwd = openedCWD
+			sessionPath = &selected.path
+		case headlessSessionFresh:
+		default:
+			return "", types.DaemonCommand{}, fmt.Errorf("unknown headless session selection")
+		}
+	}
+	createConfig := types.NewOrderedObject()
+	put := func(object *types.OrderedObject, key string, value any) error {
+		encoded, err := json.Marshal(value)
+		if err != nil {
+			return err
+		}
+		object.Set(key, encoded)
+		return nil
+	}
+	putConfig := func(key string, value any) error { return put(&createConfig, key, value) }
+	for _, field := range []struct {
+		key   string
+		value any
+	}{{"cwd", cwd}, {"sessionDir", sessionDir}, {"executionMode", "acp"}} {
+		if err := putConfig(field.key, field.value); err != nil {
+			return "", types.DaemonCommand{}, fmt.Errorf("encode ACP create config: %w", err)
+		}
+	}
+	for _, field := range []struct {
+		key   string
+		value *string
+	}{{"provider", config.Provider}, {"model", config.Model}} {
+		if field.value != nil {
+			if err := putConfig(field.key, *field.value); err != nil {
+				return "", types.DaemonCommand{}, fmt.Errorf("encode ACP create config: %w", err)
+			}
+		}
+	}
+	if config.Thinking != nil {
+		if err := putConfig("thinking", *config.Thinking); err != nil {
+			return "", types.DaemonCommand{}, fmt.Errorf("encode ACP create config: %w", err)
+		}
+	}
+	if config.SystemPrompt != nil {
+		if err := putConfig("systemPrompt", *config.SystemPrompt); err != nil {
+			return "", types.DaemonCommand{}, fmt.Errorf("encode ACP create config: %w", err)
+		}
+	}
+	if len(config.AppendSystemPrompt) > 0 {
+		if err := putConfig("appendSystemPrompt", config.AppendSystemPrompt); err != nil {
+			return "", types.DaemonCommand{}, fmt.Errorf("encode ACP create config: %w", err)
+		}
+	}
+	for _, field := range []struct {
+		key   string
+		paths []string
+	}{{"skills", config.Skills}, {"promptTemplates", config.PromptTemplates}} {
+		if len(field.paths) > 0 {
+			if err := putConfig(field.key, field.paths); err != nil {
+				return "", types.DaemonCommand{}, fmt.Errorf("encode ACP create config: %w", err)
+			}
+		}
+	}
+	if config.Autonomous != nil {
+		if err := putConfig("autonomous", AutonomousRuntimeConfig(*config.Autonomous)); err != nil {
+			return "", types.DaemonCommand{}, fmt.Errorf("encode ACP create config: %w", err)
+		}
+	}
+	if script, ok := os.LookupEnv("BEEHIVE_FAUX_SCRIPT"); ok {
+		if err := putConfig("script", script); err != nil {
+			return "", types.DaemonCommand{}, fmt.Errorf("encode ACP create config: %w", err)
+		}
+	}
+	if childScript, ok := os.LookupEnv("BEEHIVE_FAUX_CHILD_SCRIPT"); ok {
+		if err := putConfig("childScript", childScript); err != nil {
+			return "", types.DaemonCommand{}, fmt.Errorf("encode ACP create config: %w", err)
+		}
+	}
+	configRaw, err := json.Marshal(createConfig)
+	if err != nil {
+		return "", types.DaemonCommand{}, fmt.Errorf("encode ACP create config: %w", err)
+	}
+	command := types.NewOrderedObject()
+	if err := put(&command, "type", "create"); err != nil {
+		return "", types.DaemonCommand{}, fmt.Errorf("encode ACP create command: %w", err)
+	}
+	if sessionPath != nil {
+		if err := put(&command, "sessionPath", *sessionPath); err != nil {
+			return "", types.DaemonCommand{}, fmt.Errorf("encode ACP create command: %w", err)
+		}
+	}
+	if options.Session.NoSession {
+		if err := put(&command, "noSession", true); err != nil {
+			return "", types.DaemonCommand{}, fmt.Errorf("encode ACP create command: %w", err)
+		}
+	}
+	if err := put(&command, "config", json.RawMessage(configRaw)); err != nil {
+		return "", types.DaemonCommand{}, fmt.Errorf("encode ACP create command: %w", err)
+	}
+	if disabled := CreateTelemetryDisabled(config); disabled != nil {
+		if err := put(&command, "telemetryDisabled", *disabled); err != nil {
+			return "", types.DaemonCommand{}, fmt.Errorf("encode ACP create command: %w", err)
+		}
+	}
+	if err := put(&command, "lifecycle", lifecycle); err != nil {
+		return "", types.DaemonCommand{}, fmt.Errorf("encode ACP create command: %w", err)
+	}
+	if launchEnv := types.CollectProcessLaunchEnv(); len(launchEnv) > 0 {
+		if err := put(&command, "launchEnv", launchEnv); err != nil {
+			return "", types.DaemonCommand{}, fmt.Errorf("encode ACP create command: %w", err)
+		}
+	}
+	commandRaw, err := json.Marshal(command)
+	if err != nil {
+		return "", types.DaemonCommand{}, fmt.Errorf("encode ACP create command: %w", err)
+	}
+	return cwd, types.DaemonCommand{Type: "create", Raw: commandRaw}, nil
+}
+
 func runRPCMode(options *RunOptions) (int, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -591,9 +750,170 @@ func headlessImageModelRouter(providerTarget, armedTarget *core.ProviderTargetSl
 		},
 	}
 }
+func sessionHeaderJSON(engine *core.SessionEngine) (string, bool) {
+	header := engine.Session.Session.GetHeader()
+	if header == nil {
+		return "", false
+	}
+	object := types.NewOrderedObject()
+	put := func(key string, value any) bool {
+		encoded, err := json.Marshal(value)
+		if err != nil {
+			return false
+		}
+		object.Set(key, encoded)
+		return true
+	}
+	if !put("type", "session") {
+		return "", false
+	}
+	if header.Version != nil && !put("version", header.Version) {
+		return "", false
+	}
+	if !put("id", header.ID) || !put("timestamp", header.Timestamp) || !put("cwd", header.Cwd) {
+		return "", false
+	}
+	if header.ParentSession != nil && !put("parentSession", header.ParentSession) {
+		return "", false
+	}
+	if header.RlmDepth != nil && !put("rlmDepth", header.RlmDepth) {
+		return "", false
+	}
+	if header.Git != nil && !put("git", header.Git) {
+		return "", false
+	}
+	encoded, err := json.Marshal(object)
+	if err != nil {
+		return "", false
+	}
+	return string(encoded), true
+}
+
+func slimAssistantMessageEvent(event *agent.AssistantMessageEvent) (map[string]any, bool) {
+	if event == nil {
+		return nil, false
+	}
+	value := map[string]any{"contentIndex": event.ContentIndex}
+	switch event.Kind {
+	case "textStart":
+		value["type"] = "text_start"
+	case "textDelta":
+		value["type"] = "text_delta"
+		value["delta"] = event.Delta
+	case "textEnd":
+		value["type"] = "text_end"
+		value["content"] = event.Content
+	case "thinkingStart":
+		value["type"] = "thinking_start"
+	case "thinkingDelta":
+		value["type"] = "thinking_delta"
+		value["delta"] = event.Delta
+	case "thinkingEnd":
+		value["type"] = "thinking_end"
+		content := ""
+		if event.Partial != nil && event.ContentIndex >= 0 && event.ContentIndex < len(event.Partial.Content) {
+			block := event.Partial.Content[event.ContentIndex]
+			if block.Thinking != nil {
+				content = block.Thinking.Thinking
+			}
+		}
+		value["content"] = content
+	case "toolCallStart":
+		value["type"] = "toolcall_start"
+	case "toolCallDelta":
+		value["type"] = "toolcall_delta"
+		value["delta"] = event.Delta
+	case "toolCallEnd":
+		if event.ToolCall == nil {
+			return nil, false
+		}
+		toolCall := map[string]any{"type": "toolCall", "id": event.ToolCall.ID, "name": event.ToolCall.Name, "arguments": json.RawMessage(event.ToolCall.Arguments)}
+		if event.ToolCall.ThoughtSignature != nil {
+			toolCall["thoughtSignature"] = *event.ToolCall.ThoughtSignature
+		}
+		value["type"] = "toolcall_end"
+		value["toolCall"] = toolCall
+	default:
+		return nil, false
+	}
+	return value, true
+}
+
+func agentEventJSON(event agent.AgentEvent) (string, bool) {
+	var value map[string]any
+	switch event.Kind {
+	case "agentStart":
+		value = map[string]any{"type": "agent_start"}
+	case "agentEnd":
+		messages := event.Messages
+		if messages == nil {
+			messages = []agent.AgentMessage{}
+		}
+		value = map[string]any{"type": "agent_end", "messages": messages}
+		if event.Aborted {
+			value["aborted"] = true
+		}
+	case "turnStart":
+		value = map[string]any{"type": "turn_start"}
+	case "turnEnd":
+		if event.Message == nil {
+			return "", false
+		}
+		results := event.ToolResults
+		if results == nil {
+			results = []agent.ToolResultMessage{}
+		}
+		value = map[string]any{"type": "turn_end", "message": event.Message, "toolResults": results}
+	case "messageStart":
+		if event.Message == nil {
+			return "", false
+		}
+		value = map[string]any{"type": "message_start", "message": event.Message}
+	case "messageUpdate":
+		delta, ok := slimAssistantMessageEvent(event.AssistantEvent)
+		if !ok || event.Message == nil {
+			return "", false
+		}
+		value = map[string]any{"type": "message_update", "message": event.Message, "assistantMessageEvent": delta}
+	case "messageEnd":
+		if event.Message == nil {
+			return "", false
+		}
+		value = map[string]any{"type": "message_end", "message": event.Message}
+	case "toolExecutionStart":
+		value = map[string]any{"type": "tool_execution_start", "toolCallId": event.ToolCallID, "toolName": event.ToolName, "args": event.Args}
+	case "toolExecutionProgress":
+		value = map[string]any{"type": "tool_execution_progress", "toolCallId": event.ToolCallID, "toolName": event.ToolName, "elapsedMs": event.ElapsedMS}
+	case "toolExecutionUpdate":
+		value = map[string]any{"type": "tool_execution_update", "toolCallId": event.ToolCallID, "toolName": event.ToolName, "args": event.Args, "partialResult": event.PartialResult}
+	case "toolExecutionEnd":
+		value = map[string]any{"type": "tool_execution_end", "toolCallId": event.ToolCallID, "toolName": event.ToolName, "result": event.Result, "isError": event.IsError}
+	default:
+		return "", false
+	}
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		return "", false
+	}
+	return string(encoded), true
+}
+
 func runPromptsAndEmit(ctx context.Context, engine *core.SessionEngine, model types.Model, apiKey *string, options *RunOptions, root *InlineSessionNode) (int, error) {
 	jsonMode := options.AppMode == AppModeJson
 	boundary := newTurnBoundary(jsonMode)
+	var subscription *agent.Subscription
+	if jsonMode {
+		if header, ok := sessionHeaderJSON(engine); ok {
+			fmt.Println(header)
+		}
+		subscription = engine.Session.Agent.Subscribe(func(event agent.AgentEvent, _ agent.AbortSignal) error {
+			if row, ok := agentEventJSON(event); ok {
+				fmt.Println(row)
+			}
+			return nil
+		})
+		defer subscription.Unsubscribe()
+	}
 	goal := NewPrintGoalSurface(jsonMode, boundary.emitJSON)
 	goal.SeedPublishBaseline(engine)
 	goalAccounting := goal.WireAccounting(engine, engine.Session.Agent)
@@ -606,20 +926,6 @@ func runPromptsAndEmit(ctx context.Context, engine *core.SessionEngine, model ty
 	}, func(context.Context) bool {
 		return hasUnsettledRLMWork(root)
 	})
-	var subscription *agent.Subscription
-	if jsonMode {
-		subscription = engine.Session.Agent.Subscribe(func(event agent.AgentEvent, _ agent.AbortSignal) error {
-			if event.Kind != "messageEnd" || event.Message == nil {
-				return nil
-			}
-			row, err := json.Marshal(map[string]any{"type": "message", "message": event.Message})
-			if err == nil {
-				fmt.Println(string(row))
-			}
-			return nil
-		})
-		defer subscription.Unsubscribe()
-	}
 	prompts := make([]struct {
 		text   string
 		images []core.ImageContent
@@ -644,10 +950,26 @@ func runPromptsAndEmit(ctx context.Context, engine *core.SessionEngine, model ty
 			images []core.ImageContent
 		}{text, nil})
 	}
+	autonomousMu, autonomousState := autonomous.StateHandle()
 	var runErr error
+	commandFailed := false
 	for _, prompt := range prompts {
-		if engine.Session.ClassifySessionCommand(prompt.text) != nil {
-			if _, err := engine.Session.PromptWithImages(prompt.text, prompt.images, core.PromptOptions{}); err != nil {
+		if command := engine.Session.ClassifySessionCommand(prompt.text); command != nil {
+			autonomousMu.Lock()
+			execution := executePromptSessionCommand(ctx, engine, goal, model, apiKey, autonomousState, boundary, *command, prompt.images)
+			autonomousMu.Unlock()
+			if execution.Error != nil {
+				fmt.Fprintln(os.Stderr, *execution.Error)
+				commandFailed = true
+				break
+			}
+			if execution.ContinuationMessage != nil {
+				if err := goal.runQueuedTurn(ctx, engine, boundary, model, apiKey, execution.ContinuationMessage); err != nil {
+					runErr = err
+					break
+				}
+			}
+			if err := goal.DriveBoundary(ctx, engine, boundary, model, apiKey); err != nil {
 				runErr = err
 				break
 			}
@@ -680,7 +1002,7 @@ func runPromptsAndEmit(ctx context.Context, engine *core.SessionEngine, model ty
 			}
 		}
 	}
-	if runErr == nil {
+	if runErr == nil && !commandFailed {
 		for {
 			drained, err := driveToQuiescence(ctx, root, engine, boundary, model, apiKey)
 			if err != nil {
@@ -690,9 +1012,27 @@ func runPromptsAndEmit(ctx context.Context, engine *core.SessionEngine, model ty
 			if drained {
 				continue
 			}
-			if err := goal.DriveBoundary(ctx, engine, boundary, model, apiKey); err != nil {
-				runErr = err
+			decision := engine.ConsultGoalContinuation(core.ContinuationTriggerOwedRetry, false)
+			switch decision.Kind {
+			case "minted":
+				goal.publishGoal(engine, false)
+				if decision.Message == nil {
+					runErr = fmt.Errorf("goal continuation minted without a message")
+					break
+				}
+				if err := goal.runQueuedTurn(ctx, engine, boundary, model, apiKey, decision.Message); err != nil {
+					runErr = err
+					break
+				}
+			case "not_minted":
+				goal.publishGoal(engine, false)
+			case "not_owned", "nothing_owed", "owed":
+			}
+			if runErr != nil {
 				break
+			}
+			if decision.Kind == "minted" {
+				continue
 			}
 			ran, err := autonomous.DeliverRLMContinuation(ctx, engine, boundary, model, apiKey)
 			if err != nil {
@@ -702,19 +1042,34 @@ func runPromptsAndEmit(ctx context.Context, engine *core.SessionEngine, model ty
 			if ran {
 				continue
 			}
-			ran, err = autonomous.DriveBoundary(ctx, engine, boundary, model, apiKey)
-			if err != nil {
+			goal.mu.Lock()
+			goalContinuationQueued := goal.queued != nil
+			goal.mu.Unlock()
+			if err := goal.DriveBoundary(ctx, engine, boundary, model, apiKey); err != nil {
 				runErr = err
 				break
 			}
-			if ran {
+			boundaryRan := goalContinuationQueued
+			if !engine.GoalOwnsContinuationWakeup() {
+				ran, err = autonomous.DriveBoundary(ctx, engine, boundary, model, apiKey)
+				if err != nil {
+					runErr = err
+					break
+				}
+				boundaryRan = boundaryRan || ran
+			}
+			if boundaryRan {
 				continue
 			}
 			break
 		}
 	}
-	boundary.dispose(ctx, engine, model, apiKey)
+	if commandFailed {
+		boundary.dispose(ctx, engine, model, apiKey)
+		return 1, nil
+	}
 	if runErr != nil {
+		boundary.dispose(ctx, engine, model, apiKey)
 		return 1, runErr
 	}
 	exitCode := 0
@@ -740,6 +1095,10 @@ func runPromptsAndEmit(ctx context.Context, engine *core.SessionEngine, model ty
 	}
 	if message := autonomous.ExitStderr(); message != "" {
 		fmt.Fprintln(os.Stderr, message)
+		exitCode = 1
+	}
+	boundary.dispose(ctx, engine, model, apiKey)
+	if boundary.refineCommandFailedValue() {
 		exitCode = 1
 	}
 	return exitCode, nil

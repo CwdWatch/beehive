@@ -1,0 +1,44 @@
+package cli
+
+import (
+	"encoding/json"
+	"testing"
+
+	"github.com/csmoke66/beehive/internal/agent"
+)
+
+func TestAgentEventJSONUsesSlimStreamingDelta(t *testing.T) {
+	partial := &agent.AssistantMessage{Content: []agent.AssistantContent{{Type: "text", Text: &agent.TextContent{Text: "partial"}}}}
+	message := &agent.AgentMessage{Role: "assistant", Assistant: partial}
+	event := agent.AgentEvent{
+		Kind:           "messageUpdate",
+		Message:        message,
+		AssistantEvent: &agent.AssistantMessageEvent{Kind: "textDelta", ContentIndex: 0, Delta: "delta", Partial: partial},
+	}
+	encoded, ok := agentEventJSON(event)
+	if !ok {
+		t.Fatal("agentEventJSON omitted a text delta")
+	}
+	var row map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(encoded), &row); err != nil {
+		t.Fatalf("decode event: %v", err)
+	}
+	var eventType string
+	if err := json.Unmarshal(row["type"], &eventType); err != nil || eventType != "message_update" {
+		t.Fatalf("event type = %q, err = %v", eventType, err)
+	}
+	var delta map[string]json.RawMessage
+	if err := json.Unmarshal(row["assistantMessageEvent"], &delta); err != nil {
+		t.Fatalf("decode streaming delta: %v", err)
+	}
+	var deltaType, content string
+	if err := json.Unmarshal(delta["type"], &deltaType); err != nil || deltaType != "text_delta" {
+		t.Fatalf("delta type = %q, err = %v", deltaType, err)
+	}
+	if err := json.Unmarshal(delta["delta"], &content); err != nil || content != "delta" {
+		t.Fatalf("delta text = %q, err = %v", content, err)
+	}
+	if _, ok := delta["partial"]; ok {
+		t.Fatal("streaming delta contains the redundant partial message")
+	}
+}
