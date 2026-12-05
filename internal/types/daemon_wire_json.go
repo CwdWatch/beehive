@@ -46,7 +46,7 @@ func marshalRaw(raw json.RawMessage) ([]byte, error) {
 	return raw, nil
 }
 func (v *DaemonCommand) UnmarshalJSON(b []byte) error {
-	typ, e := validateTaggedRequired(b, "type", knownDaemonCommandTypes, daemonCommandRequiredFields)
+	typ, e := validateTaggedPresentFields(b, "type", knownDaemonCommandTypes, daemonCommandRequiredFields)
 	if e != nil {
 		return e
 	}

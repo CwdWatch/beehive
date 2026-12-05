@@ -80,6 +80,9 @@ func TestDaemonCommandValidatesTypedFields(t *testing.T) {
 		}
 	}
 	var command DaemonCommand
+	if err := json.Unmarshal([]byte(`{"type":"append_custom_message","activeSessionId":"s","message":null}`), &command); err != nil {
+		t.Fatalf("rejected null JSON value field: %v", err)
+	}
 	if err := json.Unmarshal([]byte(`{"type":"list","all":null,"cwd":null}`), &command); err != nil {
 		t.Fatalf("rejected nullable optional fields: %v", err)
 	}

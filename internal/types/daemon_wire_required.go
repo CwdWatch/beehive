@@ -171,6 +171,24 @@ var daemonWorkerCommandRequiredFields = map[string][]string{
 	"worker_unsubscribe":             {"activeSessionId"},
 }
 
+func validateTaggedPresentFields(raw json.RawMessage, tag string, allowed map[string]bool, required map[string][]string) (string, error) {
+	if err := taggedRaw(raw, tag, allowed); err != nil {
+		return "", err
+	}
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &object); err != nil {
+		return "", err
+	}
+	var typ string
+	_ = json.Unmarshal(object[tag], &typ)
+	for _, field := range required[typ] {
+		if len(object[field]) == 0 {
+			return typ, fmt.Errorf("%s command missing required field %s", typ, field)
+		}
+	}
+	return typ, nil
+}
+
 func validateTaggedRequired(raw json.RawMessage, tag string, allowed map[string]bool, required map[string][]string) (string, error) {
 	if err := taggedRaw(raw, tag, allowed); err != nil {
 		return "", err
