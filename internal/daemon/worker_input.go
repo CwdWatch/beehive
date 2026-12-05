@@ -907,13 +907,10 @@ func (w *Worker) HandleMarkAnthropicWarningShown() DaemonResponse {
 // HandleGetSessionContext projects the active branch into the engine context shape.
 func (w *Worker) HandleGetSessionContext() DaemonResponse {
 	const command = "get_session_context"
-	if w == nil || w.Core == nil {
-		return responseFailure(nil, command, "Session is not available", nil)
+	if err := w.requireCreated(command); err != nil {
+		return responseFailure(nil, command, err.Error(), nil)
 	}
 	snapshot := w.Snapshot()
-	if !snapshot.Created {
-		return responseFailure(nil, command, "Session is not available", nil)
-	}
 	if snapshot.Store == nil {
 		return responseFailure(nil, command, "Session is still initializing", nil)
 	}
