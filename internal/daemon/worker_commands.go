@@ -635,6 +635,28 @@ func (w *Worker) DispatchCommand(ctx context.Context, command string, payload js
 		return w.HandleRemoveMCPConnection(payload)
 	case WorkerHandlerHandleKill:
 		return w.HandleKill(ctx, payload)
+	case WorkerHandlerHandleSetScopedModels:
+		return w.HandleSetScopedModels(payload)
+	case WorkerHandlerHandleSetTransport:
+		return w.HandleSetTransport(payload)
+	case WorkerHandlerHandleCycleThinkingLevel:
+		return w.HandleCycleThinkingLevel()
+	case WorkerHandlerHandleSetServiceTier:
+		return w.HandleSetServiceTier(payload)
+	case WorkerHandlerHandleCycleModel:
+		return w.HandleCycleModel(payload)
+	case WorkerHandlerHandleExecuteBash:
+		return w.HandleExecuteBash(payload)
+	case WorkerHandlerHandleExecuteBashAndWait:
+		return w.HandleExecuteBashAndWait(payload)
+	case WorkerHandlerHandleAcquireSessionInputPause:
+		return w.HandleAcquireSessionInputPause(payload)
+	case WorkerHandlerHandleReleaseSessionInputPause:
+		return w.HandleReleaseSessionInputPause(payload)
+	case WorkerHandlerHandleCancelPromptAdmission:
+		return w.HandleCancelPromptAdmission(payload)
+	case WorkerHandlerHandleWorkerDeliverMessage:
+		return w.HandleWorkerDeliverMessage(payload)
 	default:
 		return responseFailure(nil, command, fmt.Sprintf("worker command %q has no Go handler", command), nil)
 	}
