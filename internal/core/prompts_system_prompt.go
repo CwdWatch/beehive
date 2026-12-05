@@ -35,10 +35,6 @@ func (s PromptSegment) NamedParts() [][3]string {
 }
 
 type ModelPromptPart struct{ Name, Body string }
-type PromptSkill struct {
-	Name, Description string
-	Disabled          bool
-}
 type BuildSystemPromptOptions struct {
 	CustomPrompt                       *string
 	ModelPromptExtras                  *string
@@ -49,7 +45,7 @@ type BuildSystemPromptOptions struct {
 	Cwd                                string
 	MessagesPath                       *string
 	ContextFiles                       [][2]string
-	Skills                             []PromptSkill
+	Skills                             []Skill
 	AllowRecursion                     *bool
 	RlmDepth                           *uint32
 	RlmParentAgent                     *string
@@ -121,16 +117,8 @@ func SystemPromptBreakdownFor(o BuildSystemPromptOptions) SystemPromptBreakdown 
 		}
 		add("project-context", "AGENTS.md discovery", Dynamic, strings.Join(ls, "\n"), nil)
 	}
-	if (haspy || hasbash) && len(o.Skills) > 0 {
-		ls := []string{}
-		for _, sk := range o.Skills {
-			if !sk.Disabled {
-				ls = append(ls, fmt.Sprintf("- %s: %s", sk.Name, sk.Description))
-			}
-		}
-		if len(ls) > 0 {
-			add("skills-inventory", "skill discovery", Dynamic, "<available_skills>\n"+strings.Join(ls, "\n")+"\n</available_skills>", nil)
-		}
+	if inventory := strings.TrimSpace(FormatSkillsForPrompt(o.Skills)); (haspy || hasbash) && inventory != "" {
+		add("skills-inventory", "skill discovery", Dynamic, inventory, nil)
 	}
 	if haspy && len(o.GenericMCPServers) > 0 {
 		seen := map[string]bool{}

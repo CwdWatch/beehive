@@ -257,16 +257,12 @@ func buildSessionPrompt(_ context.Context, c *SessionEngineConfig, r *LoadedReso
 	for _, file := range r.AgentsFiles {
 		files = append(files, [2]string{file.Path, file.Content})
 	}
-	skills := make([]PromptSkill, 0, len(k.ModelVisibleSkills))
-	for _, skill := range k.ModelVisibleSkills {
-		skills = append(skills, PromptSkill{Name: skill.Name, Description: skill.Description, Disabled: skill.DisableModelInvocation})
-	}
 	var appendPrompt *string
 	if len(r.AppendSystemPrompt) > 0 {
 		value := strings.Join(r.AppendSystemPrompt, "\n\n")
 		appendPrompt = &value
 	}
-	opts := BuildSystemPromptOptions{CustomPrompt: r.SystemPrompt, ModelPromptExtras: prompts.Extras, ModelPromptParts: prompts.Parts, VisionCapable: &vision, Cwd: c.CWD, MessagesPath: log, ContextFiles: files, Skills: skills, SelectedTools: k.ActiveToolNames, AllowRecursion: c.AllowRecursion, RlmDepth: c.RlmDepth, FactoryChild: c.FactoryChild, Daemonless: c.Daemonless, CanSpawn: c.RlmSubagentHost != nil, GenericMCPServers: m.GenericServers, AppendSystemPrompt: appendPrompt}
+	opts := BuildSystemPromptOptions{CustomPrompt: r.SystemPrompt, ModelPromptExtras: prompts.Extras, ModelPromptParts: prompts.Parts, VisionCapable: &vision, Cwd: c.CWD, MessagesPath: log, ContextFiles: files, Skills: k.ModelVisibleSkills, SelectedTools: k.ActiveToolNames, AllowRecursion: c.AllowRecursion, RlmDepth: c.RlmDepth, FactoryChild: c.FactoryChild, Daemonless: c.Daemonless, CanSpawn: c.RlmSubagentHost != nil, GenericMCPServers: m.GenericServers, AppendSystemPrompt: appendPrompt}
 	breakdown := SystemPromptBreakdownFor(opts)
 	artifactDir := ""
 	if artifact != nil {

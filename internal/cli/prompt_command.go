@@ -101,7 +101,7 @@ func printPromptText(w *os.File, b core.SystemPromptBreakdown) {
 			fmt.Fprintf(w, "  %-20s %-38s %7d chars\n", s.Name, s.Source, utf8.RuneCountInString(s.Text))
 		}
 	}
-	fmt.Fprintf(w, "\ncached prefix: %d of %d total chars; dynamic tail follows\n\n%s\n", b.CachedPrefixLen, utf8.RuneCountInString(b.Assembled), b.Assembled)
+	fmt.Fprintf(w, "\ncached prefix: %d of %d total chars; dynamic tail follows\n\n%s\n", b.CachedPrefixLen, len(b.Assembled), b.Assembled)
 }
 func AssemblePromptBreakdown(cwd string, model *string, agentDir string) (core.SystemPromptBreakdown, []string, error) {
 	prompts := core.LoadModelPrompts(model, agentDir)
@@ -116,13 +116,9 @@ func AssemblePromptBreakdown(cwd string, model *string, agentDir string) (core.S
 	for _, f := range r.AgentsFiles {
 		contexts = append(contexts, [2]string{f.Path, f.Content})
 	}
-	skills := []core.PromptSkill{}
-	for _, s := range r.Skills {
-		skills = append(skills, core.PromptSkill{Name: s.Name, Description: s.Description, Disabled: s.DisableModelInvocation})
-	}
 	_ = settings
 	depth := uint32(0)
 	allow := true
-	b := core.SystemPromptBreakdownFor(core.BuildSystemPromptOptions{Cwd: cwd, ContextFiles: contexts, Skills: skills, SelectedTools: []string{"python_repl"}, AllowRecursion: &allow, RlmDepth: &depth, GenericMCPServers: generic, ModelPromptExtras: prompts.Extras, ModelPromptParts: prompts.Parts})
+	b := core.SystemPromptBreakdownFor(core.BuildSystemPromptOptions{Cwd: cwd, ContextFiles: contexts, Skills: r.Skills, SelectedTools: []string{"python_repl"}, AllowRecursion: &allow, RlmDepth: &depth, GenericMCPServers: generic, ModelPromptExtras: prompts.Extras, ModelPromptParts: prompts.Parts})
 	return b, prompts.Errors, nil
 }
