@@ -86,12 +86,23 @@ type DeletedModelUsage struct {
 	Cost       float64
 }
 type RLMChildLedger struct {
-	mu            sync.Mutex
-	seedMu        sync.Mutex
-	seedAttempted bool
-	path          string
-	agentDir      string
-	sessionsDir   string
+	mu                       sync.Mutex
+	seedMu                   sync.Mutex
+	seedAttempted            bool
+	cacheMu                  sync.Mutex
+	cacheInfo                os.FileInfo
+	cacheEdges               []ReplayLedgerEdge
+	cacheErrors              []error
+	deletedCacheKey          string
+	deletedCache             map[string][]DeletedChildUsage
+	deletedCacheValid        bool
+	artifactIndex            map[string]string
+	artifactDirectories      map[string]os.FileInfo
+	artifactDirectoryMissing map[string]bool
+	artifactIndexReady       bool
+	path                     string
+	agentDir                 string
+	sessionsDir              string
 }
 
 func rlmLedgerPath(agentDir, sessionsDir string) string {
@@ -99,12 +110,21 @@ func rlmLedgerPath(agentDir, sessionsDir string) string {
 	return filepath.Join(agentDir, RLM_LEDGER_DIR, HashKey(canonicalSessionsDir, 16)+".jsonl")
 }
 
+func RlmLedgerPath(agentDir, sessionsDir string) string {
+	return rlmLedgerPath(CanonicalSessionPath(agentDir), CanonicalSessionPath(sessionsDir))
+}
+
 func NewRLMChildLedger(agentDir, sessionsDir string) *RLMChildLedger {
-	return &RLMChildLedger{
-		path:        rlmLedgerPath(agentDir, sessionsDir),
-		agentDir:    agentDir,
-		sessionsDir: sessionsDir,
-	}
+	canonicalAgentDir := CanonicalSessionPath(agentDir)
+	canonicalSessionsDir := CanonicalSessionPath(sessionsDir)
+	return &RLMChildLedger{path: rlmLedgerPath(canonicalAgentDir, canonicalSessionsDir), agentDir: canonicalAgentDir, sessionsDir: canonicalSessionsDir}
+}
+
+func (l *RLMChildLedger) LedgerPath() string { return l.path }
+
+func (l *RLMChildLedger) Warm() {
+	l.seedOnce()
+	_, _, _ = l.Read()
 }
 
 // ResolveLiveSessionPath resolves a ledger path by current path or durable session ID.
@@ -121,30 +141,98 @@ func (l *RLMChildLedger) ResolveLiveSessionPath(recorded string) (string, bool) 
 	if info, err := os.Stat(candidate); err == nil && info.Mode().IsRegular() {
 		return CanonicalSessionPath(candidate), true
 	}
-	root := filepath.Join(l.agentDir, RlmSessionArtifactsDir)
-	parents, err := os.ReadDir(root)
-	if err != nil {
+	path, ok := l.resolveArtifactSessionPath(stem)
+	if !ok {
 		return "", false
 	}
-	for _, parent := range parents {
-		if !parent.IsDir() {
-			continue
-		}
-		subs, err := os.ReadDir(filepath.Join(root, parent.Name()))
-		if err != nil {
-			continue
-		}
-		for _, sub := range subs {
-			if !sub.IsDir() {
-				continue
+	return CanonicalSessionPath(path), true
+}
+
+func sameDirectoryIdentity(before os.FileInfo, wasMissing bool, current os.FileInfo, err error) bool {
+	if wasMissing {
+		return os.IsNotExist(err)
+	}
+	return err == nil && before != nil && os.SameFile(before, current) && before.Size() == current.Size() && before.ModTime() == current.ModTime()
+}
+
+func (l *RLMChildLedger) resolveArtifactSessionPath(stem string) (string, bool) {
+	l.cacheMu.Lock()
+	defer l.cacheMu.Unlock()
+	if l.artifactIndexReady {
+		unchanged := true
+		for path, info := range l.artifactDirectories {
+			current, err := os.Stat(path)
+			if !sameDirectoryIdentity(info, false, current, err) {
+				unchanged = false
+				break
 			}
-			path := filepath.Join(root, parent.Name(), sub.Name(), stem+".jsonl")
-			if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
-				return CanonicalSessionPath(path), true
+		}
+		if unchanged {
+			for path := range l.artifactDirectoryMissing {
+				current, err := os.Stat(path)
+				if !sameDirectoryIdentity(nil, true, current, err) {
+					unchanged = false
+					break
+				}
 			}
+		}
+		if !unchanged {
+			l.artifactIndexReady = false
 		}
 	}
-	return "", false
+	if !l.artifactIndexReady {
+		l.artifactIndex = map[string]string{}
+		l.artifactDirectories = map[string]os.FileInfo{}
+		l.artifactDirectoryMissing = map[string]bool{}
+		root := filepath.Join(l.agentDir, RlmSessionArtifactsDir)
+		dirs := []string{root}
+		parents, err := os.ReadDir(root)
+		if err == nil {
+			for _, parent := range parents {
+				if !parent.IsDir() {
+					continue
+				}
+				parentPath := filepath.Join(root, parent.Name())
+				dirs = append(dirs, parentPath)
+				subs, readErr := os.ReadDir(parentPath)
+				if readErr != nil {
+					continue
+				}
+				for _, sub := range subs {
+					if !sub.IsDir() {
+						continue
+					}
+					subPath := filepath.Join(parentPath, sub.Name())
+					dirs = append(dirs, subPath)
+					files, filesErr := os.ReadDir(subPath)
+					if filesErr != nil {
+						continue
+					}
+					for _, file := range files {
+						path := filepath.Join(subPath, file.Name())
+						if !file.IsDir() && filepath.Ext(path) == ".jsonl" {
+							l.artifactIndex[strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))] = path
+						}
+					}
+				}
+			}
+		}
+		for _, dir := range dirs {
+			info, statErr := os.Stat(dir)
+			if statErr == nil {
+				l.artifactDirectories[dir] = info
+			} else if os.IsNotExist(statErr) {
+				l.artifactDirectoryMissing[dir] = true
+			}
+		}
+		l.artifactIndexReady = true
+	}
+	path, ok := l.artifactIndex[stem]
+	if !ok {
+		return "", false
+	}
+	info, err := os.Stat(path)
+	return path, err == nil && info.Mode().IsRegular()
 }
 
 // EdgeIsLive reports whether an edge's child still resolves to a live session file.
@@ -158,10 +246,9 @@ func (l *RLMChildLedger) EdgeIsLive(childID string, child string) bool {
 		if edge.ChildID != childID || edge.Deleted || CanonicalSessionPath(edge.Child) != canonical {
 			continue
 		}
-		if _, childOK := l.ResolveLiveSessionPath(edge.Child); !childOK {
-			continue
-		}
-		if _, parentOK := l.ResolveLiveSessionPath(edge.Parent); parentOK {
+		childInfo, childErr := os.Stat(edge.Child)
+		parentInfo, parentErr := os.Stat(edge.Parent)
+		if childErr == nil && parentErr == nil && childInfo.Mode().IsRegular() && parentInfo.Mode().IsRegular() {
 			return true
 		}
 	}
@@ -231,6 +318,16 @@ func (l *RLMChildLedger) FamilyEdges(roots []string) ([]RlmLedgerEdge, error) {
 	if err != nil {
 		return nil, err
 	}
+	parentRows := make(map[string][]int)
+	for i, row := range rows {
+		if row.Deleted {
+			continue
+		}
+		id := strings.TrimSuffix(filepath.Base(row.Parent), filepath.Ext(row.Parent))
+		if id != "" {
+			parentRows[id] = append(parentRows[id], i)
+		}
+	}
 	type node struct{ canonical, reachedBy string }
 	queue := make([]node, 0, len(roots))
 	visited := make(map[string]struct{})
@@ -243,12 +340,26 @@ func (l *RLMChildLedger) FamilyEdges(roots []string) ([]RlmLedgerEdge, error) {
 	}
 	var edges []RlmLedgerEdge
 	for len(queue) > 0 {
-		current := queue[0]
-		queue = queue[1:]
-		for _, row := range rows {
-			if row.Deleted {
-				continue
+		current := queue[len(queue)-1]
+		queue = queue[:len(queue)-1]
+		ids := []string{strings.TrimSuffix(filepath.Base(current.canonical), filepath.Ext(current.canonical))}
+		reachedID := strings.TrimSuffix(filepath.Base(current.reachedBy), filepath.Ext(current.reachedBy))
+		if reachedID != "" && reachedID != ids[0] {
+			ids = append(ids, reachedID)
+		}
+		candidateRows := make([]int, 0)
+		seenRows := make(map[int]struct{})
+		for _, id := range ids {
+			for _, index := range parentRows[id] {
+				if _, seen := seenRows[index]; !seen {
+					seenRows[index] = struct{}{}
+					candidateRows = append(candidateRows, index)
+				}
 			}
+		}
+		sort.Ints(candidateRows)
+		for _, index := range candidateRows {
+			row := rows[index]
 			parent, ok := l.ResolveLiveSessionPath(row.Parent)
 			if !ok || CanonicalSessionPath(parent) != current.canonical {
 				continue
@@ -262,7 +373,7 @@ func (l *RLMChildLedger) FamilyEdges(roots []string) ([]RlmLedgerEdge, error) {
 				continue
 			}
 			visited[child] = struct{}{}
-			edges = append(edges, RlmLedgerEdge{ChildID: row.ChildID, Parent: current.canonical, Child: child, Depth: row.Depth, Name: row.Name})
+			edges = append(edges, RlmLedgerEdge{ChildID: row.ChildID, Parent: current.canonical, Child: child, Depth: row.Depth, Name: row.Name, Factory: row.Factory})
 			queue = append(queue, node{canonical: child, reachedBy: row.Child})
 		}
 	}
@@ -335,9 +446,14 @@ func (l *RLMChildLedger) Append(record map[string]any) error {
 			_ = f.Close()
 			return marshalErr
 		}
-		if _, err = f.Write(append(header, '\n')); err != nil {
+		header = append(header, '\n')
+		headerN, headerErr := f.Write(header)
+		if headerErr != nil || headerN != len(header) {
 			_ = f.Close()
-			return err
+			if headerErr != nil {
+				return headerErr
+			}
+			return fmt.Errorf("short RLM ledger header append")
 		}
 	} else {
 		last := []byte{0}
@@ -360,6 +476,13 @@ func (l *RLMChildLedger) Append(record map[string]any) error {
 	if writeErr != nil {
 		return writeErr
 	}
+	l.cacheMu.Lock()
+	l.cacheInfo = nil
+	l.cacheEdges = nil
+	l.cacheErrors = nil
+	l.deletedCacheValid = false
+	l.deletedCache = nil
+	l.cacheMu.Unlock()
 	return closeErr
 }
 
@@ -400,8 +523,8 @@ func (l *RLMChildLedger) seedOnce() {
 	}
 	var records []any
 	for len(queue) > 0 {
-		item := queue[0]
-		queue = queue[1:]
+		item := queue[len(queue)-1]
+		queue = queue[:len(queue)-1]
 		for _, entry := range ReadLegacyRLMSubagentRegistry(item.path) {
 			if entry.Status == "deleted" || entry.ChildID == "" {
 				continue
@@ -462,6 +585,27 @@ func (l *RLMChildLedger) seedOnce() {
 }
 
 // Read replays bounded ledger records, skipping malformed lines but failing closed on size/count limits.
+func cloneReplayEdges(edges []ReplayLedgerEdge) []ReplayLedgerEdge {
+	out := make([]ReplayLedgerEdge, len(edges))
+	copy(out, edges)
+	for i := range out {
+		if edges[i].Factory != nil {
+			factory := *edges[i].Factory
+			out[i].Factory = &factory
+		}
+		if edges[i].Usage != nil {
+			usage := *edges[i].Usage
+			if usage.CostBreakdown != nil {
+				cost := *usage.CostBreakdown
+				usage.CostBreakdown = &cost
+			}
+			out[i].Usage = &usage
+		}
+		out[i].ByModel = append([]ModelUsageSummary(nil), edges[i].ByModel...)
+	}
+	return out
+}
+
 func (l *RLMChildLedger) Read() ([]ReplayLedgerEdge, []error, error) {
 	l.seedOnce()
 	stat, err := os.Stat(l.path)
@@ -471,6 +615,13 @@ func (l *RLMChildLedger) Read() ([]ReplayLedgerEdge, []error, error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	l.cacheMu.Lock()
+	if l.cacheInfo != nil && os.SameFile(l.cacheInfo, stat) && l.cacheInfo.Size() == stat.Size() && l.cacheInfo.ModTime() == stat.ModTime() {
+		edges, errs := cloneReplayEdges(l.cacheEdges), append([]error(nil), l.cacheErrors...)
+		l.cacheMu.Unlock()
+		return edges, errs, nil
+	}
+	l.cacheMu.Unlock()
 	if stat.Size() > RLM_LEDGER_MAX_BYTES {
 		return nil, nil, fmt.Errorf("RLM ledger exceeds size limit")
 	}
@@ -484,17 +635,25 @@ func (l *RLMChildLedger) Read() ([]ReplayLedgerEdge, []error, error) {
 	data := make([]byte, 0, stat.Size())
 	count := 0
 	for scanner.Scan() {
-		count++
-		if count > RLM_LEDGER_MAX_RECORDS {
-			return nil, nil, fmt.Errorf("RLM ledger exceeds record limit")
+		line := scanner.Bytes()
+		if strings.TrimSpace(string(line)) != "" {
+			count++
+			if count > RLM_LEDGER_MAX_RECORDS {
+				return nil, nil, fmt.Errorf("RLM ledger exceeds record limit")
+			}
 		}
-		data = append(data, scanner.Bytes()...)
+		data = append(data, line...)
 		data = append(data, '\n')
 	}
 	if err := scanner.Err(); err != nil {
 		return nil, nil, err
 	}
 	edges, errs := ReplayLedger(data)
+	l.cacheMu.Lock()
+	l.cacheInfo = stat
+	l.cacheEdges = cloneReplayEdges(edges)
+	l.cacheErrors = append([]error(nil), errs...)
+	l.cacheMu.Unlock()
 	return edges, errs, nil
 }
 
@@ -505,7 +664,6 @@ func (l *RLMChildLedger) EdgesWithDeletedChildren() ([]RlmLedgerEdge, map[string
 		return nil, nil, err
 	}
 	out := make([]RlmLedgerEdge, 0, len(edges))
-	deleted := map[string][]DeletedChildUsage{}
 	for _, edge := range edges {
 		row := RlmLedgerEdge{ChildID: edge.ChildID, Parent: edge.Parent, Child: edge.Child, Depth: edge.Depth, Name: edge.Name, Factory: edge.Factory}
 		if edge.Deleted {
@@ -515,18 +673,208 @@ func (l *RLMChildLedger) EdgesWithDeletedChildren() ([]RlmLedgerEdge, map[string
 			if edge.Usage != nil && edge.ByModel != nil {
 				row.DeletedUsageByModel = edge.ByModel
 			}
-			if edge.Usage != nil {
-				usage := DeletedSessionUsage{InputTokens: edge.Usage.InputTokens, OutputTokens: edge.Usage.OutputTokens, Cost: edge.Usage.Cost}
-				byModel := make([]DeletedModelUsage, 0, len(edge.ByModel))
-				for _, model := range edge.ByModel {
-					byModel = append(byModel, DeletedModelUsage{Provider: model.Provider, ID: model.ID, Input: model.Input, Output: model.Output, CacheRead: model.CacheRead, CacheWrite: model.CacheWrite, Cost: model.Cost})
-				}
-				deleted[CanonicalSessionPath(edge.Parent)] = append(deleted[CanonicalSessionPath(edge.Parent)], DeletedChildUsage{ChildID: edge.ChildID, ChildFile: edge.Child, Name: edge.Name, Usage: usage, ByModel: byModel, Factory: edge.Factory})
-			}
 		}
 		out = append(out, row)
 	}
-	return out, deleted, nil
+	deleted, err := l.foldDeletedChildren(edges)
+	return out, deleted, err
+}
+
+type deletedUsageContribution struct {
+	usage      SessionUsageSummary
+	byModel    []ModelUsageSummary
+	modelKnown bool
+}
+
+func mergeDeletedModels(left, right []ModelUsageSummary) []ModelUsageSummary {
+	for _, model := range right {
+		found := false
+		for i := range left {
+			if left[i].Provider == model.Provider && left[i].ID == model.ID {
+				left[i].Input = saturatingAdd(left[i].Input, model.Input)
+				left[i].Output = saturatingAdd(left[i].Output, model.Output)
+				left[i].CacheRead = saturatingAdd(left[i].CacheRead, model.CacheRead)
+				left[i].CacheWrite = saturatingAdd(left[i].CacheWrite, model.CacheWrite)
+				left[i].Cost += model.Cost
+				found = true
+				break
+			}
+		}
+		if !found {
+			left = append(left, model)
+		}
+	}
+	return left
+}
+
+func (l *RLMChildLedger) foldDeletedChildren(edges []ReplayLedgerEdge) (map[string][]DeletedChildUsage, error) {
+	var key strings.Builder
+	ledgerInfo, ledgerErr := os.Stat(l.path)
+	if ledgerErr != nil && !os.IsNotExist(ledgerErr) {
+		return nil, ledgerErr
+	}
+	fmt.Fprintf(&key, "ledger|%v\n", ledgerInfo)
+	for _, edge := range edges {
+		if !edge.Deleted {
+			continue
+		}
+		path := CanonicalSessionPath(edge.Child)
+		info, err := os.Stat(path)
+		if err != nil && !os.IsNotExist(err) {
+			return nil, err
+		}
+		fmt.Fprintf(&key, "%s|%v\n", path, info)
+	}
+	cacheKey := key.String()
+	l.cacheMu.Lock()
+	if l.deletedCacheValid && l.deletedCacheKey == cacheKey {
+		cached := cloneDeletedChildren(l.deletedCache)
+		l.cacheMu.Unlock()
+		return cached, nil
+	}
+	l.cacheMu.Unlock()
+	result, err := l.foldDeletedChildrenUncached(edges)
+	if err != nil {
+		return nil, err
+	}
+	l.cacheMu.Lock()
+	l.deletedCacheKey = cacheKey
+	l.deletedCache = cloneDeletedChildren(result)
+	l.deletedCacheValid = true
+	l.cacheMu.Unlock()
+	return result, nil
+}
+
+func cloneDeletedChildren(children map[string][]DeletedChildUsage) map[string][]DeletedChildUsage {
+	out := make(map[string][]DeletedChildUsage, len(children))
+	for parent, rows := range children {
+		cloned := make([]DeletedChildUsage, len(rows))
+		copy(cloned, rows)
+		for i := range cloned {
+			if rows[i].Factory != nil {
+				factory := *rows[i].Factory
+				cloned[i].Factory = &factory
+			}
+			if rows[i].Usage.CostBreakdown != nil {
+				cost := *rows[i].Usage.CostBreakdown
+				cloned[i].Usage.CostBreakdown = &cost
+			}
+			cloned[i].ByModel = append([]DeletedModelUsage(nil), rows[i].ByModel...)
+		}
+		out[parent] = cloned
+	}
+	return out
+}
+
+func (l *RLMChildLedger) foldDeletedChildrenUncached(edges []ReplayLedgerEdge) (map[string][]DeletedChildUsage, error) {
+	canonical := CanonicalSessionPath
+	live := map[string]bool{}
+	for _, edge := range edges {
+		if !edge.Deleted {
+			live[canonical(edge.Child)] = true
+		}
+	}
+	claimed := map[string]bool{}
+	children := map[string][]string{}
+	edgeByPath := map[string]ReplayLedgerEdge{}
+	for _, edge := range edges {
+		if !edge.Deleted {
+			continue
+		}
+		child := canonical(edge.Child)
+		if live[child] || claimed[child] {
+			continue
+		}
+		info, err := os.Stat(child)
+		if err == nil && info.Mode().IsRegular() && filepath.Dir(child) == CanonicalSessionPath(l.sessionsDir) {
+			continue
+		}
+		if err != nil && !os.IsNotExist(err) {
+			return nil, err
+		}
+		claimed[child] = true
+		parent := canonical(edge.Parent)
+		children[parent] = append(children[parent], child)
+		edgeByPath[child] = edge
+	}
+	contribution := map[string]deletedUsageContribution{}
+	onStack := map[string]bool{}
+	for _, roots := range children {
+		for _, root := range roots {
+			if _, done := contribution[root]; done {
+				continue
+			}
+			stack := []string{root}
+			onStack[root] = true
+			for len(stack) > 0 {
+				current := stack[len(stack)-1]
+				if _, done := contribution[current]; done {
+					stack = stack[:len(stack)-1]
+					delete(onStack, current)
+					continue
+				}
+				pending := []string{}
+				for _, child := range children[current] {
+					if _, done := contribution[child]; !done && !onStack[child] {
+						pending = append(pending, child)
+					}
+				}
+				if len(pending) > 0 {
+					for _, child := range pending {
+						onStack[child] = true
+						stack = append(stack, child)
+					}
+					continue
+				}
+				stack = stack[:len(stack)-1]
+				delete(onStack, current)
+				edge := edgeByPath[current]
+				value := deletedUsageContribution{}
+				if edge.Usage != nil {
+					value.usage = *edge.Usage
+					value.byModel = edge.ByModel
+					value.modelKnown = edge.ByModel != nil
+				} else if info, ok := ReadSessionInfo(current); ok && info.Usage != nil {
+					value.usage = *info.Usage
+				} else {
+					value.modelKnown = true
+					value.byModel = []ModelUsageSummary{}
+				}
+				for _, child := range children[current] {
+					if folded, ok := contribution[child]; ok {
+						value.usage = addDeletedUsage(value.usage, folded.usage)
+						if value.modelKnown && folded.modelKnown {
+							value.byModel = mergeDeletedModels(value.byModel, folded.byModel)
+						} else {
+							value.modelKnown = false
+							value.byModel = nil
+						}
+					}
+				}
+				contribution[current] = value
+			}
+		}
+	}
+	result := map[string][]DeletedChildUsage{}
+	for parent, paths := range children {
+		for _, path := range paths {
+			value := contribution[path]
+			if value.usage.InputTokens == 0 && value.usage.OutputTokens == 0 && value.usage.Cost <= 0 {
+				continue
+			}
+			edge := edgeByPath[path]
+			byModel := []DeletedModelUsage(nil)
+			if value.modelKnown {
+				byModel = make([]DeletedModelUsage, 0, len(value.byModel))
+				for _, model := range value.byModel {
+					byModel = append(byModel, DeletedModelUsage{Provider: model.Provider, ID: model.ID, Input: model.Input, Output: model.Output, CacheRead: model.CacheRead, CacheWrite: model.CacheWrite, Cost: model.Cost})
+				}
+			}
+			usage := DeletedSessionUsage{InputTokens: value.usage.InputTokens, OutputTokens: value.usage.OutputTokens, Cost: value.usage.Cost, CostBreakdown: value.usage.CostBreakdown}
+			result[parent] = append(result[parent], DeletedChildUsage{ChildID: edge.ChildID, ChildFile: path, Name: edge.Name, Usage: usage, ByModel: byModel, Factory: edge.Factory})
+		}
+	}
+	return result, nil
 }
 
 func (l *RLMChildLedger) AppendSpawn(input RlmSpawnInput) error {
@@ -637,91 +985,18 @@ func (l *RLMChildLedger) DeletedDescendantUsageByParent() (map[string]SessionUsa
 	if err != nil {
 		return nil, err
 	}
-	livePaths := make(map[string]struct{})
-	for _, edge := range edges {
-		if !edge.Deleted {
-			livePaths[CanonicalSessionPath(edge.Child)] = struct{}{}
-		}
+	children, err := l.foldDeletedChildren(edges)
+	if err != nil {
+		return nil, err
 	}
-	claimed := make(map[string]struct{})
-	childrenByParent := make(map[string][]string)
-	edgeByPath := make(map[string]ReplayLedgerEdge)
-	for _, edge := range edges {
-		if !edge.Deleted {
-			continue
+	result := make(map[string]SessionUsageSummary, len(children))
+	for parent, rows := range children {
+		total := SessionUsageSummary{}
+		for _, row := range rows {
+			child := SessionUsageSummary{InputTokens: row.Usage.InputTokens, OutputTokens: row.Usage.OutputTokens, Cost: row.Usage.Cost, CostBreakdown: row.Usage.CostBreakdown}
+			total = addDeletedUsage(total, child)
 		}
-		child := CanonicalSessionPath(edge.Child)
-		if _, live := livePaths[child]; live {
-			continue
-		}
-		if _, alreadyClaimed := claimed[child]; alreadyClaimed {
-			continue
-		}
-		if info, statErr := os.Stat(child); statErr == nil && info.Mode().IsRegular() && filepath.Dir(child) == CanonicalSessionPath(l.sessionsDir) {
-			continue
-		}
-		claimed[child] = struct{}{}
-		parent := CanonicalSessionPath(edge.Parent)
-		childrenByParent[parent] = append(childrenByParent[parent], child)
-		edgeByPath[child] = edge
+		result[parent] = total
 	}
-	contribution := make(map[string]SessionUsageSummary)
-	onStack := make(map[string]struct{})
-	for _, children := range childrenByParent {
-		for _, root := range children {
-			if _, done := contribution[root]; done {
-				continue
-			}
-			stack := []string{root}
-			onStack[root] = struct{}{}
-			for len(stack) > 0 {
-				current := stack[len(stack)-1]
-				if _, done := contribution[current]; done {
-					stack = stack[:len(stack)-1]
-					delete(onStack, current)
-					continue
-				}
-				var pending []string
-				for _, child := range childrenByParent[current] {
-					if _, done := contribution[child]; done {
-						continue
-					}
-					if _, visiting := onStack[child]; !visiting {
-						pending = append(pending, child)
-					}
-				}
-				if len(pending) > 0 {
-					for _, child := range pending {
-						onStack[child] = struct{}{}
-						stack = append(stack, child)
-					}
-					continue
-				}
-				usage := SessionUsageSummary{}
-				edge := edgeByPath[current]
-				if edge.Usage != nil {
-					usage = *edge.Usage
-				} else if info, ok := ReadSessionInfo(current); ok && info.Usage != nil {
-					usage = *info.Usage
-				}
-				for _, child := range childrenByParent[current] {
-					if folded, ok := contribution[child]; ok {
-						usage = addDeletedUsage(usage, folded)
-					}
-				}
-				contribution[current] = usage
-			}
-		}
-	}
-	bucket := make(map[string]SessionUsageSummary)
-	for parent, children := range childrenByParent {
-		for _, child := range children {
-			usage := contribution[child]
-			if usage.InputTokens == 0 && usage.OutputTokens == 0 && usage.Cost <= 0 {
-				continue
-			}
-			bucket[parent] = addDeletedUsage(bucket[parent], usage)
-		}
-	}
-	return bucket, nil
+	return result, nil
 }

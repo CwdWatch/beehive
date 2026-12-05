@@ -119,8 +119,21 @@ func ReplayLedger(data []byte) ([]ReplayLedgerEdge, []error) {
 		if rec == nil {
 			continue
 		}
-		key := rec.ChildID + "\x00" + rec.Child
-		if ix, ok := indices[key]; ok {
+		key := rec.ChildID + "\x00" + CanonicalSessionPath(rec.Child)
+		ix, ok := indices[key]
+		if !ok && rec.Op != "spawn" {
+			for candidate, edge := range edges {
+				if edge.ChildID != rec.ChildID {
+					continue
+				}
+				if ok {
+					ix, ok = 0, false
+					break
+				}
+				ix, ok = candidate, true
+			}
+		}
+		if ok {
 			if rec.Op == "spawn" {
 				var factory *RlmFactoryTag
 				if len(rec.Factory) > 0 {
