@@ -2,6 +2,7 @@ package core
 
 import (
 	"fmt"
+	"os"
 	"sort"
 	"strings"
 )
@@ -80,4 +81,85 @@ func McpBuiltinSkillOverrides(integrations map[string]ResolvedIntegration, isAut
 		}
 	}
 	return result
+}
+
+// MCPManagerPromptGating constructs the manager used by prompt and generic-resource authorization.
+func MCPManagerPromptGating(userServers map[string]McpServerConfig, agentDir string) ([]string, []string, *MCPManager) {
+	servers := make(map[string]McpServerConfig, len(userServers))
+	for name, config := range userServers {
+		servers[name] = config
+	}
+	getServers := func() map[string]McpServerConfig {
+		copy := make(map[string]McpServerConfig, len(servers))
+		for name, config := range servers {
+			copy[name] = config
+		}
+		return copy
+	}
+	manager := NewMCPManager(MCPManagerOptions{
+		AuthStorage:    NewFileAuthStorage(agentDir, NewMcpOAuth(getServers)),
+		GetUserServers: getServers,
+		AgentDir:       agentDir,
+	})
+	return manager.disabledBuiltinSkillOverrides(), manager.enabledPersistentGenericServers(), manager
+}
+
+func (m *MCPManager) disabledBuiltinSkillOverrides() []string {
+	return McpBuiltinSkillOverrides(m.integrations, m.isAuthed)
+}
+
+func (m *MCPManager) enabledPersistentGenericServers() []string {
+	servers := make([]string, 0)
+	for _, integration := range m.integrations {
+		if !IsGenericServerName(integration.Server) {
+			continue
+		}
+		if integration.UserDeclared {
+			if _, builtin := GetCatalogEntry(integration.Server); builtin {
+				continue
+			}
+		} else {
+			service := m.ServiceDescriptor(integration.Server)
+			if integration.CatalogServiceID == nil || service == nil || service.LegacyBuiltin {
+				continue
+			}
+		}
+		if m.isAuthed(integration) {
+			servers = append(servers, integration.Server)
+		}
+	}
+	sort.Strings(servers)
+	return servers
+}
+
+func (m *MCPManager) isAuthed(integration ResolvedIntegration) bool {
+	if integration.BlockedReason != nil || !integration.Config.IsEnabled() {
+		return false
+	}
+	if integration.UserDeclared && m.IsReservedServerName(integration.Server) {
+		return false
+	}
+	if integration.Config.Type == "stdio" {
+		return true
+	}
+	if integration.Config.Type != "http" {
+		return false
+	}
+	all := m.authStorage.GetAll()
+	credential, hasCredential := all.Credential(McpProviderID(integration.Server))
+	var credentialPtr *AuthCredential
+	if hasCredential {
+		credentialPtr = &credential
+	}
+	if !integration.UserDeclared && !integration.UsesOAuth {
+		if integration.CredentialFreeEligible {
+			return true
+		}
+		return integration.StaticTokenEligible && mcpStaticTokenUsable(credentialPtr, integration.Config.URL) == nil
+	}
+	if integration.Config.BearerTokenEnvVar != nil {
+		value, ok := os.LookupEnv(*integration.Config.BearerTokenEnvVar)
+		return ok && strings.TrimSpace(value) != ""
+	}
+	return oauthGrantUsable(credentialPtr, integration.Config.URL) == nil
 }
