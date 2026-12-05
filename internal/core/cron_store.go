@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"sort"
 	"sync"
 	"time"
 )
@@ -70,12 +71,9 @@ func (s *AgentCronJobStore) save() error {
 	return os.Rename(tmp, s.FilePath)
 }
 func (s *AgentCronJobStore) List() ([]AgentCronJob, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if e := s.load(); e != nil {
-		return nil, e
-	}
-	return append([]AgentCronJob(nil), s.jobs...), nil
+	jobs := s.readJobs()
+	sort.SliceStable(jobs, func(i, j int) bool { return compareOptionalISO(jobs[i].NextRunAt, jobs[j].NextRunAt) < 0 })
+	return jobs, nil
 }
 
 type CreateAgentCronJobInput struct {
