@@ -153,7 +153,7 @@ func streamAnthropic(model Model, input Context, options *AnthropicOptions) *Ass
 		emitAnthropicEvent(writer, "start", map[string]any{"partial": output})
 		state := anthropicBlockState{}
 		if cache != nil && HasStandardAnthropicCachePricing(&model) {
-			cost := GetAnthropicCacheWriteCost(model.Cost.Input, AnthropicCacheDuration(cache.Duration()), nil)
+			cost := GetAnthropicCacheWriteCost(float64(model.Cost.Input), AnthropicCacheDuration(cache.Duration()), nil)
 			state.cacheWriteCost = &cost
 		}
 		sawStart, sawStop := false, false
@@ -442,7 +442,7 @@ func handleAnthropicEvent(event map[string]json.RawMessage, out *AssistantMessag
 				One  uint64 `json:"ephemeral_1h_input_tokens"`
 			}
 			if json.Unmarshal(usage["cache_creation"], &creation) == nil {
-				cost := GetAnthropicCacheWriteCost(model.Cost.Input, AnthropicCacheDuration(cache.Duration()), &AnthropicCacheCreationUsage{Ephemeral5mInputTokens: creation.Five, Ephemeral1hInputTokens: creation.One})
+				cost := GetAnthropicCacheWriteCost(float64(model.Cost.Input), AnthropicCacheDuration(cache.Duration()), &AnthropicCacheCreationUsage{Ephemeral5mInputTokens: creation.Five, Ephemeral1hInputTokens: creation.One})
 				state.cacheWriteCost = &cost
 			}
 		}
