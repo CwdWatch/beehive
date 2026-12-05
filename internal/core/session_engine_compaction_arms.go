@@ -281,8 +281,7 @@ func (s *AgentSession) RecordCompactionOutcome(reason CompactionOutcomeReason, o
 		flight.Lock()
 		defer flight.Unlock()
 	}
-	detail, _ := json.Marshal(map[string]any{"reason": string(reason), "outcome": string(outcome)})
-	row := types.CustomMessage{CustomType: COMPACTION_OUTCOME_CUSTOM_TYPE, Content: types.UserContent{Text: content}, Display: true, Details: detail, Timestamp: NowMillis()}
+	row := CreateCompactionOutcomeMessage(content, reason, outcome)
 	if s.Session != nil {
 		if _, err := s.Session.AppendCustomMessageRetained(row.CustomType, row.Content, row.Display, row.Details); err != nil {
 			log.Printf("bh-core: compaction outcome row not persisted: %v", err)

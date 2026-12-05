@@ -66,6 +66,6 @@ func RefinementConvertToLLM(settings *SettingsManager) agent.ConvertToLlmFn {
 		if !enabled {
 			messages = WithoutRefinements(messages)
 		}
-		return agent.DefaultConvertToLlm()(ctx, messages)
+		return LoopConvertToLLM(messages), nil
 	}
 }
