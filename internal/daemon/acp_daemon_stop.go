@@ -28,15 +28,13 @@ const (
 )
 
 type AcpCancelState struct {
-	Order           AcpCancelOrder
-	AcpSessionID    string
-	DaemonSessionID string
-	AdmissionID     string
+	Order                                      AcpCancelOrder
+	AcpSessionID, DaemonSessionID, AdmissionID string
+	Done                                       <-chan struct{}
 }
 
-// AcpCancelTarget selects whether a cancel targets the current prompt, waits
-// for a matching session close, or has no work to stop.
-func AcpCancelTarget(sessionID, activeSessionID, admissionID string, active bool, closing bool) AcpCancelState {
+// AcpCancelTarget selects a stop action for the matching active ACP session.
+func AcpCancelTarget(sessionID, activeSessionID, admissionID string, active, closing bool) AcpCancelState {
 	if sessionID == "" || sessionID != activeSessionID {
 		return AcpCancelState{Order: AcpCancelNone}
 	}
@@ -49,53 +47,89 @@ func AcpCancelTarget(sessionID, activeSessionID, admissionID string, active bool
 	return AcpCancelState{Order: AcpCancelArmed, AcpSessionID: sessionID, AdmissionID: admissionID}
 }
 
-// AcpStopBackend exposes ordered worker stop operations required by cancel/close.
+// AcpStopBackend maps the daemon stop protocol without collapsing command ordering.
 type AcpStopBackend interface {
-	AcquireInputPause(sessionID string) (key, pauseID string, err error)
-	StopSessionWork(sessionID string) error
-	CancelOutstandingChildren(sessionID string) error
+	AcquireInputPause(sessionID, leaseKey string) (pauseID string, err error)
+	AbortAndClearQueue(sessionID string) error
 	CancelOwnedAdmission(sessionID, admissionID string) error
-	ReleaseInputPause(sessionID, key, pauseID string) error
-	WaitSessionClose(sessionID string) error
+	WaitForIdle(sessionID string) error
+	RlmChildren(sessionID string) ([]map[string]any, error)
+	CancelRlmChild(sessionID, childID string) error
+	ReleaseInputPause(sessionID, pauseID string) error
 }
 
-// AcpFrameOrderPrefix preserves input order while admitting prompt, close and cancel.
+// AcpFrameOrderPrefix admits prompt/close/cancel decisions synchronously in wire order.
 func AcpFrameOrderPrefix(method string, id any, params map[string]any, state *AcpDaemonState, admissionID string) AcpOrderedFrame {
 	sessionID, _ := params["sessionId"].(string)
 	switch method {
 	case "session/prompt":
-		if state.AcpAdmitPrompt(sessionID, admissionID) {
-			return AcpOrderedFrame{Order: AcpFrameAdmitPrompt, ID: id, Params: params, AdmissionID: admissionID, SessionID: sessionID}
+		state.mu.Lock()
+		var message string
+		if state.Session == nil || state.Session.AcpSessionID != sessionID {
+			message = "Unknown ACP session: " + sessionID
+		} else if state.SessionCloseDone {
+			message = "ACP session is closing: " + sessionID
+		} else if state.Session.Cancelling {
+			message = "ACP session is cancelling: " + sessionID
+		} else if state.Session.StopFailure != "" {
+			message = "ACP session stop failed: " + state.Session.StopFailure
+		} else if state.Session.Turn != nil {
+			message = "A prompt turn is already running for this ACP session"
 		}
-		return AcpOrderedFrame{Order: AcpFrameRefused, ID: id, Message: "ACP session is busy, closing, or unknown", SessionID: sessionID}
+		state.mu.Unlock()
+		if message != "" {
+			return AcpOrderedFrame{Order: AcpFrameRefused, ID: id, Message: message, SessionID: sessionID}
+		}
+		if !state.AcpAdmitPrompt(sessionID, admissionID) {
+			return AcpOrderedFrame{Order: AcpFrameRefused, ID: id, Message: "ACP session admission changed", SessionID: sessionID}
+		}
+		return AcpOrderedFrame{Order: AcpFrameAdmitPrompt, ID: id, Params: params, AdmissionID: admissionID, SessionID: sessionID}
 	case "session/close":
 		if state.AcpCloseHostedSession(sessionID) {
 			return AcpOrderedFrame{Order: AcpFrameClose, ID: id, Params: params, SessionID: sessionID}
 		}
-		return AcpOrderedFrame{Order: AcpFrameRefused, ID: id, Message: "Unknown ACP session", SessionID: sessionID}
+		return AcpOrderedFrame{Order: AcpFrameRefused, ID: id, Message: "Unknown ACP session: " + sessionID, SessionID: sessionID}
 	case "session/cancel":
-		state.mu.Lock()
-		daemonID := ""
-		active := false
-		closing := state.SessionCloseDone
-		if state.Session != nil && state.Session.AcpSessionID == sessionID {
-			daemonID = state.Session.DaemonActiveSessionID
-			active = state.Session.Turn != nil
-		}
-		state.mu.Unlock()
-		order := AcpCancelTarget(sessionID, sessionID, admissionID, active, closing)
-		order.DaemonSessionID = daemonID
-		if order.Order == AcpCancelArmed {
-			state.AcpCancelPrompt(sessionID, admissionID)
-		}
-		return AcpOrderedFrame{Order: AcpFrameCancel, ID: id, Params: order, AdmissionID: admissionID, SessionID: sessionID}
+		order := AcpArmCancel(state, sessionID)
+		return AcpOrderedFrame{Order: AcpFrameCancel, ID: id, Params: order, AdmissionID: order.AdmissionID, SessionID: sessionID}
 	default:
 		return AcpOrderedFrame{Order: AcpFrameSpawn, ID: id, Params: params}
 	}
 }
 
-// AcpRunCancelStop performs the stop sequence in frame-admission order and
-// releases the input-pause lease on every exit path.
+// AcpArmCancel marks only the turn present at the input-order boundary.
+func AcpArmCancel(state *AcpDaemonState, sessionID string) AcpCancelState {
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	if state.SessionCloseDone {
+		return AcpCancelState{Order: AcpCancelWaitForClose, AcpSessionID: sessionID, Done: state.CloseDone}
+	}
+	hosted := state.Session
+	if hosted == nil || hosted.AcpSessionID != sessionID || hosted.Cancelling {
+		return AcpCancelState{Order: AcpCancelNone}
+	}
+	var admission string
+	if hosted.Turn != nil {
+		hosted.Turn.Cancelled = true
+		admission = hosted.Turn.AdmissionID
+	} else if hosted.StopFailure == "" {
+		return AcpCancelState{Order: AcpCancelNone}
+	}
+	hosted.Cancelling = true
+	state.CancelDone = make(chan struct{})
+	return AcpCancelState{Order: AcpCancelArmed, AcpSessionID: hosted.AcpSessionID, DaemonSessionID: hosted.DaemonActiveSessionID, AdmissionID: admission, Done: state.CancelDone}
+}
+
+// AcpWaitForSessionClose waits for the close operation admitted earlier in the input stream.
+func AcpWaitForSessionClose(state *AcpDaemonState) {
+	state.mu.Lock()
+	done := state.CloseDone
+	state.mu.Unlock()
+	if done != nil {
+		<-done
+	}
+}
+
 func AcpRunCancelStop(state *AcpDaemonState, backend AcpStopBackend, sessionID, admissionID string) error {
 	state.mu.Lock()
 	hosted := state.Session
@@ -103,46 +137,76 @@ func AcpRunCancelStop(state *AcpDaemonState, backend AcpStopBackend, sessionID, 
 		state.mu.Unlock()
 		return nil
 	}
-	hosted.Cancelling = true
 	daemonID := hosted.DaemonActiveSessionID
+	if admissionID == "" && hosted.Turn != nil {
+		admissionID = hosted.Turn.AdmissionID
+	}
+	if hosted.InputPauseKey == "" {
+		hosted.InputPauseKey = sessionID + "/stop"
+	}
+	key := hosted.InputPauseKey
 	state.mu.Unlock()
-	key, pauseID, err := backend.AcquireInputPause(daemonID)
+	pauseID, err := backend.AcquireInputPause(daemonID, key)
 	if err != nil {
-		return err
+		return finishAcpStop(state, sessionID, key, "", err)
 	}
 	state.mu.Lock()
 	if state.Session != nil && state.Session.AcpSessionID == sessionID {
-		state.Session.InputPauseKey = key
 		state.Session.InputPauseID = pauseID
 	}
 	state.mu.Unlock()
-	stopErr := backend.StopSessionWork(daemonID)
-	childErr := backend.CancelOutstandingChildren(daemonID)
-	if admissionID != "" {
-		if e := backend.CancelOwnedAdmission(daemonID, admissionID); stopErr == nil {
-			stopErr = e
+	if err = backend.AbortAndClearQueue(daemonID); err == nil && admissionID != "" {
+		_ = backend.CancelOwnedAdmission(daemonID, admissionID)
+	}
+	if err == nil {
+		err = backend.WaitForIdle(daemonID)
+	}
+	if err == nil {
+		var children []map[string]any
+		children, err = backend.RlmChildren(daemonID)
+		if err == nil {
+			var first error
+			for _, child := range children {
+				childID := strValue(child["id"])
+				if e := backend.CancelRlmChild(daemonID, childID); e != nil && first == nil {
+					first = e
+				}
+			}
+			err = first
 		}
 	}
-	if stopErr == nil {
-		stopErr = childErr
+	if err != nil {
+		return finishAcpStop(state, sessionID, key, pauseID, err)
 	}
-	if stopErr == nil {
-		stopErr = backend.WaitSessionClose(sessionID)
+	if err = backend.ReleaseInputPause(daemonID, pauseID); err != nil {
+		return finishAcpStop(state, sessionID, key, pauseID, err)
 	}
-	releaseErr := backend.ReleaseInputPause(daemonID, key, pauseID)
+	return finishAcpStop(state, sessionID, key, pauseID, nil)
+}
+func finishAcpStop(state *AcpDaemonState, sessionID, key, pauseID string, err error) error {
 	state.mu.Lock()
-	if state.Session != nil && state.Session.AcpSessionID == sessionID {
-		state.Session.Cancelling = false
-		state.Session.InputPauseKey = ""
-		state.Session.InputPauseID = ""
+	defer state.mu.Unlock()
+	if hosted := state.Session; hosted != nil && hosted.AcpSessionID == sessionID {
+		hosted.Cancelling = false
+		if err != nil {
+			hosted.StopFailure = err.Error()
+		} else {
+			hosted.StopFailure = ""
+			if hosted.InputPauseKey == key {
+				hosted.InputPauseKey = ""
+			}
+			if hosted.InputPauseID == pauseID {
+				hosted.InputPauseID = ""
+			}
+		}
 	}
-	state.mu.Unlock()
-	if stopErr != nil {
-		return stopErr
+	done := state.CancelDone
+	state.CancelDone = nil
+	if done != nil {
+		close(done)
 	}
-	if releaseErr != nil {
-		return releaseErr
+	if err == nil && state.ClosingSessionID == sessionID {
+		state.AcpDetachClosedSessionLocked(sessionID)
 	}
-	state.AcpDetachClosedSession(sessionID)
-	return nil
+	return err
 }

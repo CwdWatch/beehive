@@ -1,6 +1,10 @@
 package daemon
 
-import "testing"
+import (
+	"fmt"
+	"reflect"
+	"testing"
+)
 
 func TestAcpFrameOrderPrefixAdmitsAndRefusesPrompt(t *testing.T) {
 	state := NewAcpDaemonState(AcpDaemonBinding{})
@@ -13,5 +17,74 @@ func TestAcpFrameOrderPrefixAdmitsAndRefusesPrompt(t *testing.T) {
 	b := AcpFrameOrderPrefix("session/prompt", 2, map[string]any{"sessionId": "s"}, state, "next")
 	if b.Order != AcpFrameRefused {
 		t.Fatalf("%+v", b)
+	}
+}
+
+type stopBackend struct {
+	calls         []string
+	cancelFailure bool
+}
+
+func (b *stopBackend) AcquireInputPause(_, key string) (string, error) {
+	b.calls = append(b.calls, "pause:"+key)
+	return "pause-1", nil
+}
+func (b *stopBackend) AbortAndClearQueue(string) error {
+	b.calls = append(b.calls, "abort")
+	return nil
+}
+func (b *stopBackend) CancelOwnedAdmission(_, id string) error {
+	b.calls = append(b.calls, "admission:"+id)
+	return nil
+}
+func (b *stopBackend) WaitForIdle(string) error { b.calls = append(b.calls, "idle"); return nil }
+func (b *stopBackend) RlmChildren(string) ([]map[string]any, error) {
+	b.calls = append(b.calls, "children")
+	return []map[string]any{{"id": "a"}, {"id": "b"}}, nil
+}
+func (b *stopBackend) CancelRlmChild(_, id string) error {
+	b.calls = append(b.calls, "child:"+id)
+	if b.cancelFailure && id == "a" {
+		return fmt.Errorf("cancel failed")
+	}
+	return nil
+}
+func (b *stopBackend) ReleaseInputPause(_, id string) error {
+	b.calls = append(b.calls, "release:"+id)
+	return nil
+}
+func TestAcpCancelStopOrdersWorkAndKeepsLeaseOnFailure(t *testing.T) {
+	s := NewAcpDaemonState(AcpDaemonBinding{})
+	s.AcpReserveSessionSlot()
+	s.AcpAdmitHostedSession(&AcpHostedSession{AcpSessionID: "s", DaemonActiveSessionID: "active"})
+	if !s.AcpAdmitPrompt("s", "turn") {
+		t.Fatal("prompt")
+	}
+	order := AcpArmCancel(s, "s")
+	if order.Order != AcpCancelArmed || order.AdmissionID != "turn" {
+		t.Fatalf("%+v", order)
+	}
+	backend := &stopBackend{cancelFailure: true}
+	if AcpRunCancelStop(s, backend, "s", "turn") == nil {
+		t.Fatal("missing child failure")
+	}
+	want := []string{"pause:s/stop", "abort", "admission:turn", "idle", "children", "child:a", "child:b"}
+	if !reflect.DeepEqual(backend.calls, want) {
+		t.Fatalf("%v", backend.calls)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.Session.StopFailure == "" || s.Session.InputPauseID != "pause-1" {
+		t.Fatalf("%+v", s.Session)
+	}
+}
+func TestAcpCancelWaitsForAdmittedClose(t *testing.T) {
+	s := NewAcpDaemonState(AcpDaemonBinding{})
+	s.AcpReserveSessionSlot()
+	s.AcpAdmitHostedSession(&AcpHostedSession{AcpSessionID: "s"})
+	s.AcpCloseHostedSession("s")
+	order := AcpArmCancel(s, "s")
+	if order.Order != AcpCancelWaitForClose || order.Done == nil {
+		t.Fatalf("%+v", order)
 	}
 }
