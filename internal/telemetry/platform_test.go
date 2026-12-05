@@ -12,7 +12,7 @@ func TestBuildChannel(t *testing.T) {
 		debug         bool
 		version, want string
 	}{
-		{true, "1.2.3", "development"}, {false, "unknown", "development"}, {false, "1.2.3-beta.1", "prerelease"}, {false, "1.2.3", "release"},
+		{true, "1.2.3", "development"}, {false, "unknown", "development"}, {false, "0.0.0", "development"}, {false, "1.2.3-beta.1", "prerelease"}, {false, "1.2.3", "release"},
 	}
 	for _, c := range cases {
 		if got := buildChannel(c.debug, c.version); got != c.want {
@@ -27,6 +27,24 @@ func TestLibcDetection(t *testing.T) {
 		}
 	}
 }
+func TestInferLibcTargetEnv(t *testing.T) {
+	cases := []struct {
+		maps, interpreter string
+		alpine            bool
+		want              string
+	}{
+		{"/lib/x86_64-linux-gnu/libc.so.6", "", false, "gnu"},
+		{"", "/lib/ld-musl-x86_64.so.1", false, "musl"},
+		{"", "", true, "musl"},
+		{"", "", false, "gnu"},
+	}
+	for _, test := range cases {
+		if got := inferLibcTargetEnv(test.maps, test.interpreter, test.alpine); got != test.want {
+			t.Errorf("inferLibcTargetEnv(%q, %q, %v) = %q, want %q", test.maps, test.interpreter, test.alpine, got, test.want)
+		}
+	}
+}
+
 func TestPrefixReadsToLimit(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "data")
 	want := strings.Repeat("x", 10000)

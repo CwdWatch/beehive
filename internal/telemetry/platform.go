@@ -1,6 +1,7 @@
 package telemetry
 
 import (
+	"debug/elf"
 	"io"
 	"os"
 	"os/exec"
@@ -66,9 +67,13 @@ func BaseProperties(executionMode string) Properties {
 }
 
 func detectFidelity() {
-	platformFidelity.libc = detectLibc(runtime.GOOS, "gnu")
+	targetEnv := "gnu"
+	if runtime.GOOS == "linux" {
+		targetEnv = detectLibcTargetEnv()
+	}
+	platformFidelity.libc = detectLibc(runtime.GOOS, targetEnv)
 	platformFidelity.libcVersion = unknown
-	if runtime.GOOS == "linux" && platformFidelity.libc == "glibc" {
+	if platformFidelity.libc == "glibc" {
 		if maps, err := readPrefix("/proc/self/maps", 1<<20); err == nil {
 			for _, line := range strings.Split(maps, "\n") {
 				fields := strings.Fields(line)
@@ -170,7 +175,7 @@ func sanitizeVersion(value string) string {
 func buildVersion() string { return Version() }
 
 func buildChannel(debug bool, version string) string {
-	if debug || version == "" || version == unknown {
+	if debug || version == "" || version == unknown || version == "0.0.0" {
 		return "development"
 	}
 	if strings.Contains(version, "-") && strings.Contains(version, "beta") {
@@ -187,6 +192,46 @@ func detectLibc(goos, targetEnv string) string {
 		return "musl"
 	}
 	return "glibc"
+}
+
+func detectLibcTargetEnv() string {
+	maps, _ := readPrefix("/proc/self/maps", 1<<20)
+	interpreter := executableInterpreter()
+	_, alpine := os.Stat("/etc/alpine-release")
+	return inferLibcTargetEnv(maps, interpreter, alpine == nil)
+}
+
+func inferLibcTargetEnv(maps, interpreter string, alpine bool) string {
+	loaded := strings.ToLower(maps + "\n" + interpreter)
+	if alpine || strings.Contains(loaded, "ld-musl-") || strings.Contains(loaded, "libc.musl") {
+		return "musl"
+	}
+	if strings.Contains(loaded, "libc.so.6") || strings.Contains(loaded, "ld-linux") {
+		return "gnu"
+	}
+	return "gnu"
+}
+
+func executableInterpreter() string {
+	path, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	binary, err := elf.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer binary.Close()
+	for _, program := range binary.Progs {
+		if program.Type != elf.PT_INTERP {
+			continue
+		}
+		interpreter, err := io.ReadAll(program.Open())
+		if err == nil {
+			return strings.TrimRight(string(interpreter), "\x00")
+		}
+	}
+	return ""
 }
 
 func detectOSRelease() string {
