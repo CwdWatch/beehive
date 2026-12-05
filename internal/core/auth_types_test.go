@@ -22,6 +22,27 @@ func TestAuthStorageDataPreservesKeyOrder(t *testing.T) {
 	}
 }
 
+func TestAuthStoragePreservesUnknownCredentialFields(t *testing.T) {
+	content := `{"custom":{"type":"future","extra":[1,2]},"known":{"type":"api_key","key":"synthetic","access":42}}`
+	data, err := ParseStorageData(&content)
+	if err != nil {
+		t.Fatal(err)
+	}
+	credential, ok := data.Credential("known")
+	if !ok || credential.Key != "synthetic" {
+		t.Fatalf("known credential = %#v, %v", credential, ok)
+	}
+	data.Insert("another", AuthCredential{Type: "api_key", Key: "other"})
+	encoded, err := json.Marshal(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"custom":{"type":"future","extra":[1,2]},"known":{"type":"api_key","key":"synthetic","access":42},"another":{"type":"api_key","key":"other"}}`
+	if string(encoded) != want {
+		t.Fatalf("got %s, want %s", encoded, want)
+	}
+}
+
 func TestAuthCredentialTaggedFormats(t *testing.T) {
 	cases := []struct{ input, want string }{
 		{`{"type":"api_key","key":"sk"}`, `{"type":"api_key","key":"sk"}`},

@@ -64,43 +64,59 @@ func (a AuthCredential) MarshalJSON() ([]byte, error) {
 	}
 }
 func (a *AuthCredential) UnmarshalJSON(data []byte) error {
-	var raw struct {
-		Type          string  `json:"type"`
-		Key           *string `json:"key"`
-		Bearer        *string `json:"bearer"`
-		Access        *string `json:"access"`
-		Refresh       *string `json:"refresh"`
-		Expires       *int64  `json:"expires"`
-		Endpoint      *string `json:"endpoint"`
-		AccountID     *string `json:"accountId"`
-		EnterpriseURL *string `json:"enterpriseUrl"`
-		TokenEndpoint *string `json:"tokenEndpoint"`
-		ClientID      *string `json:"clientId"`
-		Resource      *string `json:"resource"`
-		Issuer        *string `json:"issuer"`
-		AudienceMode  *string `json:"audienceMode"`
+	var tag struct {
+		Type string `json:"type"`
 	}
-	if err := json.Unmarshal(data, &raw); err != nil {
+	if err := json.Unmarshal(data, &tag); err != nil {
 		return err
 	}
-	switch raw.Type {
+	switch tag.Type {
 	case "api_key":
+		var raw struct {
+			Key *string `json:"key"`
+		}
+		if err := json.Unmarshal(data, &raw); err != nil {
+			return err
+		}
 		if raw.Key == nil {
 			return fmt.Errorf("api_key credential requires key")
 		}
-		*a = AuthCredential{Type: raw.Type, Key: *raw.Key}
+		*a = AuthCredential{Type: tag.Type, Key: *raw.Key}
 	case "mcp_static_token":
+		var raw struct {
+			Bearer   *string `json:"bearer"`
+			Endpoint *string `json:"endpoint"`
+		}
+		if err := json.Unmarshal(data, &raw); err != nil {
+			return err
+		}
 		if raw.Bearer == nil {
 			return fmt.Errorf("mcp_static_token credential requires bearer")
 		}
-		*a = AuthCredential{Type: raw.Type, Bearer: *raw.Bearer, Endpoint: raw.Endpoint}
+		*a = AuthCredential{Type: tag.Type, Bearer: *raw.Bearer, Endpoint: raw.Endpoint}
 	case "oauth":
+		var raw struct {
+			Access        *string `json:"access"`
+			Refresh       *string `json:"refresh"`
+			Expires       *int64  `json:"expires"`
+			Endpoint      *string `json:"endpoint"`
+			AccountID     *string `json:"accountId"`
+			EnterpriseURL *string `json:"enterpriseUrl"`
+			TokenEndpoint *string `json:"tokenEndpoint"`
+			ClientID      *string `json:"clientId"`
+			Resource      *string `json:"resource"`
+			Issuer        *string `json:"issuer"`
+			AudienceMode  *string `json:"audienceMode"`
+		}
+		if err := json.Unmarshal(data, &raw); err != nil {
+			return err
+		}
 		if raw.Access == nil || raw.Expires == nil {
 			return fmt.Errorf("oauth credential requires access and expires")
 		}
-		*a = AuthCredential{Type: raw.Type, Access: *raw.Access, Refresh: raw.Refresh, Expires: *raw.Expires, Endpoint: raw.Endpoint, AccountID: raw.AccountID, EnterpriseURL: raw.EnterpriseURL, TokenEndpoint: raw.TokenEndpoint, ClientID: raw.ClientID, Resource: raw.Resource, Issuer: raw.Issuer, AudienceMode: raw.AudienceMode}
+		*a = AuthCredential{Type: tag.Type, Access: *raw.Access, Refresh: raw.Refresh, Expires: *raw.Expires, Endpoint: raw.Endpoint, AccountID: raw.AccountID, EnterpriseURL: raw.EnterpriseURL, TokenEndpoint: raw.TokenEndpoint, ClientID: raw.ClientID, Resource: raw.Resource, Issuer: raw.Issuer, AudienceMode: raw.AudienceMode}
 	default:
-		return fmt.Errorf("unknown auth credential type %q", raw.Type)
+		return fmt.Errorf("unknown auth credential type %q", tag.Type)
 	}
 	return nil
 }
