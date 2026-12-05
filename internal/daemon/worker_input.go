@@ -3,6 +3,7 @@ package daemon
 import (
 	"encoding/json"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -768,4 +769,41 @@ func (w *Worker) HandleGetSessionMessages(payload json.RawMessage) DaemonRespons
 		return responseFailure(nil, command, err.Error(), nil)
 	}
 	return responseSuccess(nil, command, reply)
+}
+
+// HandleGetState returns the live session summary used by session-state callers.
+func (w *Worker) HandleGetState() DaemonResponse {
+	const command = "get_state"
+	if w == nil || w.Core == nil {
+		return responseFailure(nil, command, "Session is not available", nil)
+	}
+	core := w.Snapshot()
+	if !core.Created {
+		return responseFailure(nil, command, "Session is not available", nil)
+	}
+	var sessionID, sessionFile, created, modified, firstMessage, sessionName any
+	messageCount := 0
+	if core.Store != nil {
+		sessionID = core.Store.Header.ID
+		created = core.Store.Header.Timestamp
+		messageCount = len(core.Store.Messages())
+		if core.Store.Path != "" {
+			sessionFile = core.Store.Path
+			if info, err := os.Stat(core.Store.Path); err == nil {
+				modified = info.ModTime().UTC().Format(time.RFC3339Nano)
+			}
+		}
+		if view, ok := core.Store.windowView(); ok {
+			messageCount = view.MessageCount
+			firstMessage = view.FirstMessage
+			if view.Name != nil {
+				sessionName = *view.Name
+			}
+		} else if messages := core.Store.Messages(); len(messages) > 0 {
+			firstMessage = messageText(messages[0])
+		}
+	}
+	lifecycle, activity, active := projectSummaryStatus(summaryProjection{Busy: core.Busy, Compacting: core.Compacting, HasQueued: len(core.Steering)+len(core.FollowUp) > 0, MessageCount: messageCount, RuntimeKind: core.RuntimeKind})
+	data := map[string]any{"id": core.ActiveSessionID, "activeSessionId": core.ActiveSessionID, "sessionId": sessionID, "sessionFile": sessionFile, "sessionName": sessionName, "cwd": core.CWD, "runtimeKind": core.RuntimeKind, "lifecycle": lifecycle, "activity": activity, "isSessionActive": active, "isStreaming": core.Busy, "isCompacting": core.Compacting, "isRunningTools": core.Busy && len(core.RunningToolCalls) > 0, "hasRunningSubagents": false, "attachedClients": len(core.AttachedClientIDs), "messageCount": messageCount, "sessionActions": sessionSnapshot(&core), "created": created, "modified": modified, "firstMessage": firstMessage, "toolUseCount": core.ToolUseCount, "daybreakBlue": false}
+	return responseSuccess(nil, command, data)
 }

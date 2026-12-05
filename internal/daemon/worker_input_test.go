@@ -362,3 +362,22 @@ func TestWorkerGetSessionMessagesAppliesRoleFilter(t *testing.T) {
 		t.Fatalf("filtered messages: %+v", messages)
 	}
 }
+
+func TestWorkerGetStateProjectsSessionSummary(t *testing.T) {
+	store := &SessionFile{Header: SessionHeader{ID: "s1", Timestamp: "2024-01-01T00:00:00Z"}, byID: map[string]int{}}
+	if _, err := store.PersistEntry("message", map[string]json.RawMessage{"message": json.RawMessage(`{"role":"user","content":"hello"}`)}, "2024-01-01T00:00:00Z"); err != nil {
+		t.Fatal(err)
+	}
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
+	worker.Core.Created = true
+	worker.Core.Store = store
+	worker.Core.Steering = []QueuedItem{{Message: "next"}}
+	response := worker.DispatchCommand(context.Background(), "get_state", nil)
+	if !response.Success {
+		t.Fatalf("get state: %+v", response)
+	}
+	data := response.Data.(map[string]any)
+	if data["id"] != "active" || data["lifecycle"] != "live" || data["messageCount"] != 1 {
+		t.Fatalf("summary: %#v", data)
+	}
+}
