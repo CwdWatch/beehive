@@ -6,7 +6,7 @@ import (
 	"github.com/csmoke66/beehive/internal/types"
 )
 
-//go:embed export_html_assets/template.html export_html_assets/template.css export_html_assets/template.js export_html_assets/vendor/marked.min.js export_html_assets/vendor/highlight.min.js
+//go:embed export_html_assets/template.html export_html_assets/template.css export_html_assets/template.js export_html_assets/vendor/marked.min.js export_html_assets/vendor/highlight.min.js export_html_assets/NOTICE.md
 var exportHTMLAssets embed.FS
 
 // ExportSessionToHTML writes a standalone viewer using the bundled viewer assets and Beehive theme.
