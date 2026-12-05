@@ -232,6 +232,29 @@ func TestWorkerHandleQueueAdmitsVisibleItemsAndResumes(t *testing.T) {
 	}
 }
 
+func TestWorkerQueueRequiresSingleUseCapabilityForChildStatus(t *testing.T) {
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "s1"}, nil)
+	worker.Core.Created = true
+	payload := map[string]any{
+		"message":       "child finished",
+		"customMessage": json.RawMessage(`{"role":"custom","customType":"rlm_child_terminal_notice","content":"child finished"}`),
+	}
+	if got := worker.HandleQueue(json.RawMessage(`{"message":"child finished","customMessage":{"role":"custom","customType":"rlm_child_terminal_notice"}}`), LaneFollowUp); got.Success {
+		t.Fatal("accepted a client-supplied child status notice")
+	}
+	payload["rlmNoticeNonce"] = MintChildStatusNoticeCapability()
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := worker.HandleQueue(raw, LaneFollowUp); !got.Success {
+		t.Fatalf("rejected a minted child status notice: %+v", got)
+	}
+	if got := worker.HandleQueue(raw, LaneFollowUp); got.Success || len(worker.Snapshot().FollowUp) != 1 {
+		t.Fatalf("replayed child status notice: %+v", got)
+	}
+}
+
 func TestWorkerAbortParksQueueVisibleInputsThenResumesThem(t *testing.T) {
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "s1"}, nil)
 	worker.Core.Created = true

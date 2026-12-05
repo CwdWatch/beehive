@@ -506,7 +506,11 @@ func (w *Worker) HandleQueue(payload json.RawMessage, lane Lane) DaemonResponse 
 		return failure(err.Error())
 	}
 	if IsReservedChildStatusJSON(custom) {
-		return failure("Reserved child status custom messages cannot be supplied by clients")
+		var nonce string
+		_ = json.Unmarshal(fields["rlmNoticeNonce"], &nonce)
+		if !ConsumeChildStatusNoticeCapability(nonce) {
+			return failure(ReservedIntakeError())
+		}
 	}
 	if isInboxNoticeCustomType(custom) {
 		return failure(inboxNoticeIntakeError())
