@@ -291,15 +291,19 @@ func (w *Worker) RegisterConnection(token string, sink *ConnectionSink) bool {
 
 // RetainSessionClients binds attached client IDs to a connection token.
 func (w *Worker) RetainSessionClients(token string, clientIDs []string) bool {
-	if token == "" {
-		return false
-	}
 	w.Mu.Lock()
 	defer w.Mu.Unlock()
 	if _, released := w.releasedTokens[token]; released {
 		return false
 	}
-	w.attachments[token] = append([]string(nil), clientIDs...)
+	for _, id := range clientIDs {
+		if !containsString(w.attachments[token], id) {
+			w.attachments[token] = append(w.attachments[token], id)
+		}
+		if w.Core != nil && !containsString(w.Core.AttachedClientIDs, id) {
+			w.Core.AttachedClientIDs = append(w.Core.AttachedClientIDs, id)
+		}
+	}
 	return true
 }
 

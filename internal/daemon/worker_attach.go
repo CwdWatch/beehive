@@ -86,14 +86,13 @@ func (w *Worker) HandleAttach(payload json.RawMessage) DaemonResponse {
 		Capabilities       json.RawMessage `json:"capabilities"`
 		ClientCapabilities json.RawMessage `json:"clientCapabilities"`
 		ResumeCursor       json.RawMessage `json:"resumeCursor"`
-		ConnectionToken    string          `json:"connectionToken"`
+		ConnectionToken    json.RawMessage `json:"connectionToken"`
 	}
 	if json.Unmarshal(payload, &request) != nil {
 		return responseFailure(nil, command, "invalid attach payload", nil)
 	}
 	clientID := "anonymous"
-	var requestedClientID *string
-	if json.Unmarshal(request.ClientID, &requestedClientID) == nil && requestedClientID != nil {
+	if requestedClientID := attachString(request.ClientID); requestedClientID != nil {
 		clientID = *requestedClientID
 	}
 	decodeCaps := func(raw json.RawMessage) ([]string, bool) {
@@ -116,15 +115,15 @@ func (w *Worker) HandleAttach(payload json.RawMessage) DaemonResponse {
 	if echoed, present := decodeCaps(request.ClientCapabilities); present {
 		clientCaps = echoed
 	}
-	retained := true
-	if request.ConnectionToken != "" {
-		retained = w.RetainSessionClients(request.ConnectionToken, []string{clientID})
+	if token := attachString(request.ConnectionToken); token != nil {
+		w.RetainSessionClients(*token, []string{clientID})
+	} else {
+		w.Mu.Lock()
+		if w.Core != nil && !containsString(w.Core.AttachedClientIDs, clientID) {
+			w.Core.AttachedClientIDs = append(w.Core.AttachedClientIDs, clientID)
+		}
+		w.Mu.Unlock()
 	}
-	w.Mu.Lock()
-	if retained && w.Core != nil && !containsString(w.Core.AttachedClientIDs, clientID) {
-		w.Core.AttachedClientIDs = append(w.Core.AttachedClientIDs, clientID)
-	}
-	w.Mu.Unlock()
 	captured := w.attachInputsCapture(clientCaps)
 	core := captured.core
 	messages := captured.messages
@@ -221,31 +220,32 @@ func attachConnectionState(captured attachInputSnapshot) any {
 func (w *Worker) HandleDetach(payload json.RawMessage) DaemonResponse {
 	const command = "detach"
 	var request struct {
-		ClientID        string `json:"clientId"`
-		ConnectionToken string `json:"connectionToken"`
+		ClientID        json.RawMessage `json:"clientId"`
+		ConnectionToken json.RawMessage `json:"connectionToken"`
 	}
 	if json.Unmarshal(payload, &request) != nil {
 		return responseFailure(nil, command, "invalid detach payload", nil)
 	}
-	if request.ClientID == "" {
-		request.ClientID = "anonymous"
+	clientID := "anonymous"
+	if id := attachString(request.ClientID); id != nil {
+		clientID = *id
 	}
-	w.sideQuestions.AbortForClient(request.ClientID)
-	w.inputPauses.ReleaseAllForOwner(request.ClientID)
-	if request.ConnectionToken != "" {
-		w.ReleaseSessionClients(request.ConnectionToken)
+	w.sideQuestions.AbortForClient(clientID)
+	w.inputPauses.ReleaseAllForOwner(clientID)
+	if token := attachString(request.ConnectionToken); token != nil {
+		w.ReleaseSessionClients(*token)
 	}
 	w.Mu.Lock()
 	if w.Core != nil {
 		stillHeld := false
 		for _, ids := range w.attachments {
-			if containsString(ids, request.ClientID) {
+			if containsString(ids, clientID) {
 				stillHeld = true
 				break
 			}
 		}
 		if !stillHeld {
-			w.Core.AttachedClientIDs = removeString(w.Core.AttachedClientIDs, request.ClientID)
+			w.Core.AttachedClientIDs = removeString(w.Core.AttachedClientIDs, clientID)
 		}
 	}
 	w.Mu.Unlock()
@@ -254,6 +254,14 @@ func (w *Worker) HandleDetach(payload json.RawMessage) DaemonResponse {
 	default:
 	}
 	return responseSuccess(nil, command, nil)
+}
+
+func attachString(raw json.RawMessage) *string {
+	var value *string
+	if json.Unmarshal(raw, &value) != nil {
+		return nil
+	}
+	return value
 }
 
 func containsString(rows []string, value string) bool {

@@ -35,6 +35,23 @@ func TestHandleAttachFiltersRoutedClientCapabilities(t *testing.T) {
 	}
 }
 
+func TestConnectionReleaseDropsAllItsAttaches(t *testing.T) {
+	for _, token := range []string{"token", ""} {
+		w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
+		w.Core.Created = true
+		for _, client := range []string{"first", "second"} {
+			payload, _ := json.Marshal(map[string]string{"connectionToken": token, "clientId": client})
+			if response := w.HandleAttach(payload); !response.Success {
+				t.Fatal(responseError(response))
+			}
+		}
+		w.ReleaseConnection(token)
+		if len(w.Core.AttachedClientIDs) != 0 {
+			t.Errorf("token %q left attached clients: %v", token, w.Core.AttachedClientIDs)
+		}
+	}
+}
+
 func TestAttachInputsCaptureSharesCoreAndLiveEngineValues(t *testing.T) {
 	w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
 	w.Core.CWD = "/workspace"
