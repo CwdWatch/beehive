@@ -209,3 +209,93 @@ func ConvertOpenAICompletionMessages(model *Model, context *Context, compat Open
 	}
 	return out
 }
+
+// ParseOpenAICompletionUsage normalizes provider token counts and reported billing.
+func ParseOpenAICompletionUsage(raw map[string]any, model *Model, cacheWriteCost *float64) Usage {
+	number := func(v any) uint64 {
+		switch n := v.(type) {
+		case float64:
+			if n > 0 {
+				return uint64(n)
+			}
+		case json.Number:
+			x, _ := n.Int64()
+			if x > 0 {
+				return uint64(x)
+			}
+		case uint64:
+			return n
+		case int:
+			if n > 0 {
+				return uint64(n)
+			}
+		}
+		return 0
+	}
+	nested, _ := raw["prompt_tokens_details"].(map[string]any)
+	prompt := number(raw["prompt_tokens"])
+	cached, ok := nested["cached_tokens"]
+	if !ok {
+		cached = raw["prompt_cache_hit_tokens"]
+	}
+	cacheRead := number(cached)
+	writes := number(nested["cache_write_tokens"])
+	if writes > 0 {
+		if cacheRead > writes {
+			cacheRead -= writes
+		} else {
+			cacheRead = 0
+		}
+	}
+	input := prompt
+	if input > cacheRead {
+		input -= cacheRead
+	} else {
+		input = 0
+	}
+	if input > writes {
+		input -= writes
+	} else {
+		input = 0
+	}
+	output := number(raw["completion_tokens"])
+	usage := Usage{Input: input, Output: output, CacheRead: cacheRead, CacheWrite: writes, TotalTokens: input + output + cacheRead + writes}
+	var override *CostOverrides
+	if cacheWriteCost != nil {
+		override = &CostOverrides{CacheWrite: cacheWriteCost}
+	}
+	CalculateCost(model, &usage, override)
+	credits, _ := raw["cost"].(float64)
+	byok, _ := raw["is_byok"].(bool)
+	reported := 0.0
+	if byok {
+		details, _ := raw["cost_details"].(map[string]any)
+		upstream, _ := details["upstream_inference_cost"].(float64)
+		if upstream > 0 {
+			reported = upstream
+			if credits > 0 {
+				reported += credits
+			}
+		}
+	} else if credits > 0 {
+		reported = credits
+	}
+	if reported > 0 {
+		total := float64(usage.Cost.Total)
+		if total > 0 {
+			scale := reported / total
+			usage.Cost.Input = JsNumber(float64(usage.Cost.Input) * scale)
+			usage.Cost.Output = JsNumber(float64(usage.Cost.Output) * scale)
+			usage.Cost.CacheRead = JsNumber(float64(usage.Cost.CacheRead) * scale)
+			usage.Cost.CacheWrite = JsNumber(float64(usage.Cost.CacheWrite) * scale)
+		} else if usage.TotalTokens > 0 {
+			den := float64(usage.TotalTokens)
+			usage.Cost.Input = JsNumber(reported * float64(input) / den)
+			usage.Cost.Output = JsNumber(reported * float64(output) / den)
+			usage.Cost.CacheRead = JsNumber(reported * float64(cacheRead) / den)
+			usage.Cost.CacheWrite = JsNumber(reported * float64(writes) / den)
+		}
+		usage.Cost.Total = JsNumber(reported)
+	}
+	return usage
+}
