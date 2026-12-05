@@ -112,3 +112,23 @@ func (s *SessionTelemetry) NoteBackgroundWakesPaused() {
 	}
 	s.State["background_wake_pause_count"] = count
 }
+
+// NoteCompaction records completed compactions and their aggregate duration.
+// A nil duration contributes a count but no elapsed milliseconds.
+func (s *SessionTelemetry) NoteCompaction(durationMS *uint64) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.State == nil {
+		s.State = make(map[string]any)
+	}
+	count, _ := s.State["compaction_count"].(uint64)
+	s.State["compaction_count"] = saturatingAdd(count, 1)
+	duration, _ := s.State["compaction_duration_ms"].(uint64)
+	if durationMS != nil {
+		duration = saturatingAdd(duration, *durationMS)
+	}
+	s.State["compaction_duration_ms"] = duration
+}

@@ -74,6 +74,23 @@ func TestSessionTelemetryNoteBackgroundWakesPaused(t *testing.T) {
 	}
 }
 
+func TestSessionTelemetryNoteCompactionAccumulatesCountAndDuration(t *testing.T) {
+	telemetry := &SessionTelemetry{}
+	duration := uint64(45)
+	telemetry.NoteCompaction(&duration)
+	telemetry.NoteCompaction(nil)
+	telemetry.mu.Lock()
+	got := map[string]any{
+		"compaction_count":       telemetry.State["compaction_count"],
+		"compaction_duration_ms": telemetry.State["compaction_duration_ms"],
+	}
+	telemetry.mu.Unlock()
+	want := map[string]any{"compaction_count": uint64(2), "compaction_duration_ms": uint64(45)}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("compaction telemetry = %#v, want %#v", got, want)
+	}
+}
+
 func TestSessionTelemetryNoteGroupHarnessEntriesCreatedUsesSessionCounters(t *testing.T) {
 	counters := &SessionCounters{}
 	telemetry := &SessionTelemetry{counters: counters}
