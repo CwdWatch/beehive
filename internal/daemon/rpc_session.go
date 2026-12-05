@@ -140,7 +140,7 @@ func (s *RPCSession) ReplaceLocked(ctx context.Context, request RPCEngineRequest
 	agentLoop := live.Engine.Session.Agent
 	settleCtx, cancel := context.WithCancel(ctx)
 	stop := context.AfterFunc(s.shutdown, cancel)
-	err := agentLoop.WaitForIdle(settleCtx)
+	releaseAdmission, err := agentLoop.ReserveIdle(settleCtx)
 	stop()
 	cancel()
 	if err != nil {
@@ -149,6 +149,7 @@ func (s *RPCSession) ReplaceLocked(ctx context.Context, request RPCEngineRequest
 		}
 		return err
 	}
+	defer releaseAdmission()
 	if s.shutdown.Err() != nil {
 		return errors.New("A signal exit is in progress")
 	}
