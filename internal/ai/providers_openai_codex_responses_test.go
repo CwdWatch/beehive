@@ -1,8 +1,16 @@
 package ai
 
 import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"testing"
+	"time"
+
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 func TestBuildCodexRequestBodyMatchesProviderGuidanceAndTailShape(t *testing.T) {
@@ -33,5 +41,98 @@ func TestCodexVisibleEventClassifier(t *testing.T) {
 		if IsCodexVisibleResponseEvent(typ) {
 			t.Errorf("%s should be internal", typ)
 		}
+	}
+}
+
+func TestCodexFollowupToolCallIDsStayValidOnWire(t *testing.T) {
+	cases := []struct {
+		name, recordedID, wantItemID string
+	}{
+		{name: "item id preserved", recordedID: "call_abc|fc_123", wantItemID: "fc_123"},
+		{name: "missing item id omitted", recordedID: "call_abc|"},
+	}
+	token := openAICodexTestToken("acct")
+	transport := Transport("sse")
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			requestBodies := make(chan []byte, 1)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				body, err := io.ReadAll(r.Body)
+				if err != nil {
+					t.Errorf("read request body: %v", err)
+					return
+				}
+				requestBodies <- body
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = io.WriteString(w, "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"status\":\"completed\",\"output\":[]}}\n\n")
+				_, _ = io.WriteString(w, "data: [DONE]\n\n")
+			}))
+			defer server.Close()
+			model := Model{ID: "gpt-5.1-codex", Api: APIOpenAICodexResponses, Provider: "openai-codex", BaseURL: server.URL}
+			var arguments types.OrderedObject
+			if err := json.Unmarshal([]byte(`{"cmd":"ls"}`), &arguments); err != nil {
+				t.Fatal(err)
+			}
+			assistant := &types.AssistantMessage{
+				Api: string(APIOpenAICodexResponses), Provider: "openai-codex", Model: model.ID,
+				Content: []types.AssistantContentBlock{{Type: "toolCall", ToolCall: &types.ToolCall{ID: tc.recordedID, Name: "bash", Arguments: arguments}}},
+			}
+			input := Context{Messages: []types.Message{
+				{Role: "user", User: &types.UserMessage{Content: types.UserContent{Text: "run ls"}}},
+				{Role: "assistant", Assistant: assistant},
+				{Role: "toolResult", ToolResult: &types.ToolResultMessage{ToolCallID: tc.recordedID, ToolName: "bash", Content: []types.UserContentBlock{{Type: "text", Text: "ok"}}}},
+			}}
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			options := &StreamOptions{Signal: ctx, APIKey: &token, Transport: &transport}
+			_, message := streamEvents(t, (OpenAICodexResponsesProvider{}).Stream(model, input, options))
+			if message == nil || message.ErrorMessage != nil {
+				t.Fatalf("Codex stream failed: %#v", message)
+			}
+			var request map[string]any
+			select {
+			case body := <-requestBodies:
+				if err := json.Unmarshal(body, &request); err != nil {
+					t.Fatal(err)
+				}
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+			items, ok := request["input"].([]any)
+			if !ok {
+				t.Fatalf("request input = %#v", request["input"])
+			}
+			var functionCall, functionOutput map[string]any
+			for _, raw := range items {
+				item, ok := raw.(map[string]any)
+				if !ok {
+					continue
+				}
+				if item["type"] == "function_call" {
+					functionCall = item
+				}
+				if item["type"] == "function_call_output" {
+					functionOutput = item
+				}
+				for _, key := range []string{"id", "call_id"} {
+					if value, ok := item[key].(string); ok && value == "" {
+						t.Fatalf("empty %s in request item: %#v", key, item)
+					}
+				}
+			}
+			if functionCall == nil || functionCall["call_id"] != "call_abc" {
+				t.Fatalf("function_call item = %#v", functionCall)
+			}
+			if tc.wantItemID == "" {
+				if _, exists := functionCall["id"]; exists {
+					t.Fatalf("missing item id should be omitted: %#v", functionCall)
+				}
+			} else if functionCall["id"] != tc.wantItemID {
+				t.Fatalf("function_call id = %#v, want %q", functionCall["id"], tc.wantItemID)
+			}
+			if functionOutput == nil || functionOutput["call_id"] != "call_abc" {
+				t.Fatalf("function_call_output item = %#v", functionOutput)
+			}
+		})
 	}
 }

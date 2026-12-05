@@ -252,7 +252,7 @@ func runCodexSSE(model Model, input Context, options StreamOptions, reasoning *M
 	if options.ServiceTier != nil {
 		paramsOpts["service_tier"] = string(*options.ServiceTier)
 	}
-	requestInput := ConvertResponsesMessages(input, cacheableGuidance)
+	requestInput := ConvertResponsesMessagesForModel(model, input, openAIResponsesToolCallProviders(), cacheableGuidance)
 	if cacheableGuidance && len(requestInput) > 0 {
 		if first, ok := requestInput[0].(map[string]any); ok && first["role"] == "system" {
 			first["role"] = "developer"

@@ -121,7 +121,7 @@ func BuildOpenAIResponsesParams(modelID, provider string, input []any, options m
 // BuildOpenAIResponsesParamsForModel applies model-aware request defaults used by Responses
 // streaming and remote compaction, including reasoning and converted context tools.
 func BuildOpenAIResponsesParamsForModel(model Model, context Context, options map[string]any, retention CacheRetentionMode, compat OpenAIResponsesCompatibility) map[string]any {
-	input := ConvertResponsesMessagesForModel(model, context, []string{"openai", "openai-codex", "opencode"}, true)
+	input := ConvertResponsesMessagesForModel(model, context, openAIResponsesToolCallProviders(), true)
 	apiOptions := make(map[string]any, len(options)+1)
 	for key, value := range options {
 		apiOptions[key] = value

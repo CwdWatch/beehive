@@ -120,6 +120,10 @@ func ConvertResponsesMessages(input Context, includeSystemPrompt bool) []any {
 	return ConvertResponsesMessagesForModel(Model{}, input, nil, includeSystemPrompt)
 }
 
+func openAIResponsesToolCallProviders() []string {
+	return []string{"openai", "openai-codex", "opencode"}
+}
+
 // ConvertResponsesMessagesForModel reconstructs Responses API input items, including replayable
 // reasoning, provider-specific function IDs, remote compaction, and multimodal tool outputs.
 func ConvertResponsesMessagesForModel(model Model, input Context, allowedToolCallProviders []string, includeSystemPrompt bool) []any {
@@ -172,7 +176,8 @@ func ConvertResponsesMessagesForModel(model Model, input Context, allowedToolCal
 			if msg.Assistant == nil {
 				continue
 			}
-			different := msg.Assistant.Model != model.ID && msg.Assistant.Provider == model.Provider && msg.Assistant.Api == model.Api
+			sameModel := msg.Assistant.Model == model.ID && msg.Assistant.Provider == model.Provider && msg.Assistant.Api == model.Api
+			different := !sameModel && msg.Assistant.Provider == model.Provider && msg.Assistant.Api == model.Api
 			items := make([]any, 0, len(msg.Assistant.Content))
 			for _, b := range msg.Assistant.Content {
 				if b.Thinking != nil && b.Thinking.ThinkingSignature != nil {
@@ -203,14 +208,19 @@ func ConvertResponsesMessagesForModel(model Model, input Context, allowedToolCal
 					callID, itemID := b.ToolCall.ID, ""
 					if containsString(allowedToolCallProviders, model.Provider) && strings.Contains(callID, "|") {
 						parts := strings.SplitN(callID, "|", 2)
-						callID = NormalizeResponsesIDPart(parts[0])
-						itemID = NormalizeResponsesIDPart(parts[1])
-						if msg.Assistant.Provider != model.Provider || msg.Assistant.Api != model.Api {
-							itemID = buildForeignResponsesItemID(parts[1])
-						} else if !strings.HasPrefix(itemID, "fc_") {
-							itemID = NormalizeResponsesIDPart("fc_" + itemID)
+						callID, itemID = parts[0], parts[1]
+						if !sameModel {
+							callID = NormalizeResponsesIDPart(callID)
+							if msg.Assistant.Provider != model.Provider || msg.Assistant.Api != model.Api {
+								itemID = buildForeignResponsesItemID(itemID)
+							} else {
+								itemID = NormalizeResponsesIDPart(itemID)
+								if !strings.HasPrefix(itemID, "fc_") {
+									itemID = NormalizeResponsesIDPart("fc_" + itemID)
+								}
+							}
 						}
-					} else {
+					} else if !sameModel {
 						callID = NormalizeResponsesIDPart(callID)
 					}
 					args, _ := json.Marshal(b.ToolCall.Arguments)
