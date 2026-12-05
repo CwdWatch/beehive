@@ -158,7 +158,14 @@ func (s *Supervisor) executeScheduleClientCommand(request clientCommandContext) 
 		for _, item := range passive {
 			job := item.Job
 			if core.IsHeartbeatCronJob(job) && !s.jobHasResidentOwner(job) {
-				row, _ := json.Marshal(map[string]any{"job": job})
+				entry := map[string]any{"job": job}
+				if item.Info.Name != nil {
+					entry["sessionName"] = *item.Info.Name
+				}
+				if item.Info.FirstMessage != "" {
+					entry["firstMessage"] = item.Info.FirstMessage
+				}
+				row, _ := json.Marshal(entry)
 				rows = append(rows, row)
 			}
 		}

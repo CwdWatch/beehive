@@ -385,7 +385,9 @@ func TestScheduleCatalogReadsSharedPassiveSnapshot(t *testing.T) {
 	// The job exists only in the warmed snapshot, not in the artifact directory.
 	source := "heartbeat"
 	job := core.AgentCronJob{ID: "cached-job", Source: &source, Status: core.JobStatusActive}
-	catalog := &PassiveCatalog{AgentDir: root, snapshot: &passiveCatalogSnapshot{rows: []PassiveScheduledJob{{Job: job}}, scannedAt: time.Now()}}
+	name := "Daily check"
+	info := SessionInfo{Name: &name, FirstMessage: "Check open work"}
+	catalog := &PassiveCatalog{AgentDir: root, snapshot: &passiveCatalogSnapshot{rows: []PassiveScheduledJob{{Job: job, Info: info}}, scannedAt: time.Now()}}
 	supervisor := &Supervisor{options: SupervisorOptions{AgentDir: root}, registry: NewSessionRegistry(), passiveCatalog: catalog}
 	for command, field := range map[string]string{"cron_list": "jobs", "heartbeats_list": "heartbeats"} {
 		request := clientCommandContext{ctx: context.Background(), envelope: ParsedDaemonCommand{ID: "id", Type: command, Command: json.RawMessage(`{}`)}}
@@ -402,6 +404,18 @@ func TestScheduleCatalogReadsSharedPassiveSnapshot(t *testing.T) {
 		}
 		if !response.Success || len(response.Data[field]) != 1 {
 			t.Fatalf("%s did not serve cached row: %s", command, result.Frames[0])
+		}
+		if command == "heartbeats_list" {
+			var row struct {
+				SessionName  string `json:"sessionName"`
+				FirstMessage string `json:"firstMessage"`
+			}
+			if err := json.Unmarshal(response.Data[field][0], &row); err != nil {
+				t.Fatal(err)
+			}
+			if row.SessionName != name || row.FirstMessage != info.FirstMessage {
+				t.Fatalf("passive heartbeat lost session metadata: %s", response.Data[field][0])
+			}
 		}
 	}
 }
