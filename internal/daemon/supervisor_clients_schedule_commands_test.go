@@ -180,7 +180,7 @@ func TestScheduleCommandManagesPassiveHeartbeat(t *testing.T) {
 	}
 }
 
-func TestPassiveHeartbeatManageLeavesLiveOwnedJobToWorker(t *testing.T) {
+func TestSupervisorCatalogLeavesLiveOwnedJobToWorker(t *testing.T) {
 	agentDir := t.TempDir()
 	sessionFile := filepath.Join(agentDir, "session.jsonl")
 	if err := os.WriteFile(sessionFile, []byte("session"), 0600); err != nil {
@@ -204,6 +204,29 @@ func TestPassiveHeartbeatManageLeavesLiveOwnedJobToWorker(t *testing.T) {
 	request := clientCommandContext{ctx: context.Background(), envelope: ParsedDaemonCommand{ID: "id", Type: "heartbeat_manage", Command: payload}}
 	if _, handled := supervisor.executePassiveHeartbeatManage(request); handled {
 		t.Fatal("live-owned heartbeat was handled by passive store")
+	}
+	for command, field := range map[string]string{"cron_list": "jobs", "heartbeats_list": "heartbeats"} {
+		request.envelope.Type = command
+		request.envelope.Command = json.RawMessage(`{}`)
+		result, handled := supervisor.executeScheduleClientCommand(request)
+		if !handled || len(result.Frames) != 1 {
+			t.Fatalf("%s: missing response", command)
+		}
+		var response struct {
+			Success bool                         `json:"success"`
+			Data    map[string][]json.RawMessage `json:"data"`
+		}
+		if err := json.Unmarshal(result.Frames[0], &response); err != nil {
+			t.Fatal(err)
+		}
+		if !response.Success || len(response.Data[field]) != 0 {
+			t.Fatalf("%s returned a live-owned job from disk: %s", command, result.Frames[0])
+		}
+	}
+	request.envelope.Type = "cron_cancel"
+	request.envelope.Command, _ = json.Marshal(map[string]any{"jobId": job.ID})
+	if _, handled := supervisor.executeScheduleClientCommand(request); !handled {
+		t.Fatal("cron_cancel was not handled")
 	}
 	jobs := ScanScheduledJobs(agentDir)
 	if len(jobs) != 1 || jobs[0].Status != core.JobStatusActive {

@@ -67,7 +67,6 @@ func (s *Supervisor) executeScheduleClientCommand(request clientCommandContext) 
 	}
 	switch command {
 	case "cron_list":
-		passive := ScanScheduledJobs(s.options.AgentDir)
 		jobs := make([]core.AgentCronJob, 0)
 		for _, worker := range s.LiveWorkersInCreationOrder() {
 			payload, _ := json.Marshal(map[string]any{"type": "cron_list", "activeSessionId": worker.Descriptor.RootActiveSessionID, "includeInactive": true})
@@ -87,7 +86,11 @@ func (s *Supervisor) executeScheduleClientCommand(request clientCommandContext) 
 				jobs = append(jobs, data.Jobs...)
 			}
 		}
-		jobs = append(jobs, passive...)
+		for _, job := range ScanScheduledJobs(s.options.AgentDir) {
+			if !s.jobHasResidentOwner(job) {
+				jobs = append(jobs, job)
+			}
+		}
 		seen := make(map[string]struct{}, len(jobs))
 		unique := jobs[:0]
 		for _, job := range jobs {
@@ -127,7 +130,7 @@ func (s *Supervisor) executeScheduleClientCommand(request clientCommandContext) 
 			}
 		}
 		for _, job := range ScanScheduledJobs(s.options.AgentDir) {
-			if core.IsHeartbeatCronJob(job) && (job.Status == core.JobStatusActive || job.Status == core.JobStatusPaused) {
+			if core.IsHeartbeatCronJob(job) && (job.Status == core.JobStatusActive || job.Status == core.JobStatusPaused) && !s.jobHasResidentOwner(job) {
 				row, _ := json.Marshal(map[string]any{"job": job})
 				rows = append(rows, row)
 			}
@@ -199,7 +202,7 @@ func (s *Supervisor) executeScheduleClientCommand(request clientCommandContext) 
 		store, jobs := s.passiveCronStore()
 		found := false
 		for _, job := range jobs {
-			if job.ID == cancel.JobID {
+			if job.ID == cancel.JobID && !s.jobHasResidentOwner(job) {
 				found = true
 				break
 			}
@@ -275,6 +278,10 @@ func scheduleClientResponse(request clientCommandContext, data any) ClientDispat
 	return ClientDispatchResult{Frames: [][]byte{marshalClientResponse(request.envelope.ID, request.envelope.Type, true, data, "")}}
 }
 
+func (s *Supervisor) jobHasResidentOwner(job core.AgentCronJob) bool {
+	return job.SessionFile != "" && s.registry != nil && s.registry.FindBySessionFile(job.SessionFile) != nil
+}
+
 func (s *Supervisor) passiveCronStore() (*core.AgentCronJobStore, []core.AgentCronJob) {
 	store := core.NewSessionArtifactCronJobStore()
 	jobs := make([]core.AgentCronJob, 0)
@@ -314,7 +321,7 @@ func (s *Supervisor) executePassiveHeartbeatManage(request clientCommandContext)
 	found := false
 	for _, job := range jobs {
 		if job.ID == command.JobID && core.IsHeartbeatCronJob(job) && job.ActiveSessionID == command.ActiveSessionID {
-			if job.SessionFile != "" && s.registry != nil && s.registry.FindBySessionFile(job.SessionFile) != nil {
+			if s.jobHasResidentOwner(job) {
 				return ClientDispatchResult{}, false
 			}
 			found = true
