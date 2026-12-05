@@ -6,7 +6,6 @@ import (
 	"strings"
 )
 
-
 type LoadSkillsOptions struct {
 	Cwd             string
 	AgentDir        string
@@ -60,7 +59,7 @@ func LoadSkills(options LoadSkillsOptions) LoadSkillsResult {
 		names[s.Name] = s.FilePath
 		if s.Python != nil {
 			if n, ok := imports[s.Python.ImportName]; ok {
-				out.Diagnostics = append(out.Diagnostics, WarningDiagnostic("python import name \""+s.Python.ImportName+"\" is shared by skills \""+n+"\" and \""+s.Name+"\"", strPtr(s.FilePath)))
+				out.Diagnostics = append(out.Diagnostics, WarningDiagnostic("python import name \""+s.Python.ImportName+"\" is shared by skills \""+n+"\" and \""+s.Name+"\"", strptr(s.FilePath)))
 			} else {
 				imports[s.Python.ImportName] = s.Name
 			}
@@ -85,7 +84,7 @@ func LoadSkills(options LoadSkillsOptions) LoadSkillsResult {
 		}
 		st, e := os.Stat(resolved)
 		if e != nil {
-			out.Diagnostics = append(out.Diagnostics, WarningDiagnostic("skill path does not exist", strPtr(resolved)))
+			out.Diagnostics = append(out.Diagnostics, WarningDiagnostic("skill path does not exist", strptr(resolved)))
 			continue
 		}
 		src := "path"
@@ -111,7 +110,7 @@ func LoadSkills(options LoadSkillsOptions) LoadSkillsResult {
 				out.Diagnostics = append(out.Diagnostics, d...)
 			}
 		} else {
-			out.Diagnostics = append(out.Diagnostics, WarningDiagnostic("skill path is not a markdown file", strPtr(resolved)))
+			out.Diagnostics = append(out.Diagnostics, WarningDiagnostic("skill path is not a markdown file", strptr(resolved)))
 		}
 	}
 	return out

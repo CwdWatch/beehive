@@ -183,7 +183,7 @@ func (h *FactoryHost) specModelSelectors(specID string) []string {
 			model = resolveFactorySubagentModel(subagents, reference)
 		}
 		model = strings.TrimSpace(model)
-		if model != "" && !containsString(selectors, model) {
+		if model != "" && !sliceContainsString(selectors, model) {
 			selectors = append(selectors, model)
 		}
 	}
