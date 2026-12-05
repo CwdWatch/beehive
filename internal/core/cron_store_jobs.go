@@ -52,8 +52,11 @@ func (s *AgentCronJobStore) insertJob(input CreateAgentCronJobInput, newJob newC
 	job := AgentCronJob{ID: id, Status: JobStatusActive, Source: stringPtr(newJob.Source), RuntimeKind: input.RuntimeKind, DeliveryMode: newJob.DeliveryMode, ActiveSessionID: input.ActiveSessionID, SessionID: input.SessionID, SessionFile: input.SessionFile, Cwd: input.Cwd, Label: label, Prompt: prompt, Schedule: schedule, CreatedAt: created, UpdatedAt: created, NextRunAt: stringPtr(IsoFromMillis(next))}
 	inserted := false
 	_, err = s.mutateStatesForPath(func(path string, state *CronJobsState) []AgentCronDispatch {
-		if s.sessionArtifactMode && filepath.Base(filepath.Dir(path)) != input.SessionID {
-			return nil
+		if s.sessionArtifactMode {
+			sessionID, registered := s.sessionIDForArtifactPathLocked(path)
+			if !registered || sessionID != input.SessionID {
+				return nil
+			}
 		}
 		state.Jobs = append(state.Jobs, job)
 		inserted = true
@@ -85,11 +88,6 @@ func normalizeCronLabel(label *string) *string {
 		return nil
 	}
 	return &v
-}
-func (s *AgentCronJobStore) List() ([]AgentCronJob, error) {
-	jobs := s.readJobs()
-	sort.SliceStable(jobs, func(i, j int) bool { return compareOptionalISO(jobs[i].NextRunAt, jobs[j].NextRunAt) < 0 })
-	return jobs, nil
 }
 func (s *AgentCronJobStore) Due(now uint64) ([]AgentCronJob, error) {
 	jobs := s.readJobs()
@@ -529,32 +527,6 @@ func readCronState(path string) (CronJobsState, error) {
 	}
 	return state, nil
 }
-func (s *AgentCronJobStore) writeJobs(jobs []AgentCronJob) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	paths := s.statePathsLocked()
-	for _, path := range paths {
-		state, err := readCronState(path)
-		if err != nil {
-			return err
-		}
-		next := make([]AgentCronJob, 0)
-		for _, job := range jobs {
-			if !s.sessionArtifactMode || job.SessionID == filepath.Base(filepath.Dir(path)) {
-				next = append(next, job)
-			}
-		}
-		if !s.sessionArtifactMode {
-			state.Jobs = mergeFreshCronJobs(state.Jobs, next)
-		} else {
-			state.Jobs = next
-		}
-		if err = WriteJobsState(path, state); err != nil {
-			return err
-		}
-	}
-	return nil
-}
 func mergeFreshCronJobs(current, next []AgentCronJob) []AgentCronJob {
 	byID := make(map[string]AgentCronJob, len(current)+len(next))
 	for _, job := range current {
@@ -598,51 +570,4 @@ func resolveCronPath(path string) string {
 		return filepath.Clean(path)
 	}
 	return filepath.Clean(abs)
-}
-func (s *AgentCronJobStore) mutateStates(mutator func(*CronJobsState) []AgentCronDispatch) ([]AgentCronDispatch, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	paths := s.statePathsLocked()
-	result := make([]AgentCronDispatch, 0)
-	for _, path := range paths {
-		state, err := readCronState(path)
-		if err != nil {
-			return nil, err
-		}
-		before, _ := json.Marshal(state)
-		result = append(result, mutator(&state)...)
-		after, _ := json.Marshal(state)
-		if string(before) != string(after) {
-			if err = WriteJobsState(path, state); err != nil {
-				return nil, err
-			}
-		}
-	}
-	return result, nil
-}
-
-func (s *AgentCronJobStore) withFileLocks(paths []string, fn func() error) error {
-	paths = append([]string(nil), paths...)
-	sort.Strings(paths)
-	files := make([]*os.File, 0, len(paths))
-	defer func() {
-		for i := len(files) - 1; i >= 0; i-- {
-			_ = syscall.Flock(int(files[i].Fd()), syscall.LOCK_UN)
-			_ = files[i].Close()
-		}
-	}()
-	for _, path := range paths {
-		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-			return err
-		}
-		f, err := os.OpenFile(path+".lock", os.O_CREATE|os.O_RDWR, 0600)
-		if err != nil {
-			return err
-		}
-		files = append(files, f)
-		if err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
-			return err
-		}
-	}
-	return fn()
 }

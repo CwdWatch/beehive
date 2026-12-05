@@ -2,43 +2,110 @@ package core
 
 import (
 	"encoding/json"
-	"os"
+	"fmt"
 	"path/filepath"
 )
 
+func (s *AgentCronJobStore) sessionIDForArtifactPathLocked(path string) (string, bool) {
+	for session, artifactPath := range s.artifactFiles {
+		if filepath.Clean(artifactPath) == filepath.Clean(path) {
+			return session, true
+		}
+	}
+	return "", false
+}
+
 func (s *AgentCronJobStore) WriteJobsSessionArtifacts(jobs []AgentCronJob) error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	for _, j := range jobs {
-		if _, ok := s.artifactFiles[j.SessionID]; !ok {
-			return os.ErrNotExist
+	artifactFiles := make(map[string]string, len(s.artifactFiles))
+	for session, path := range s.artifactFiles {
+		artifactFiles[session] = path
+	}
+	s.mu.Unlock()
+	registered := make(map[string]struct{}, len(artifactFiles))
+	paths := make([]string, 0, len(artifactFiles))
+	for session, path := range artifactFiles {
+		registered[session] = struct{}{}
+		paths = append(paths, path)
+	}
+	for _, job := range jobs {
+		if _, ok := registered[job.SessionID]; !ok {
+			return fmt.Errorf("cron job session artifact not registered: %s", job.SessionID)
 		}
 	}
-	for session, path := range s.artifactFiles {
-		state := CronJobsState{}
-		b, e := os.ReadFile(path)
-		if e == nil {
-			_ = json.Unmarshal(b, &state)
-		} else if !os.IsNotExist(e) {
-			return e
+	return s.withFileLocks(paths, func() error {
+		currentBySession := make(map[string]CronJobsState, len(artifactFiles))
+		for session, path := range artifactFiles {
+			state, err := readCronState(path)
+			if err != nil {
+				return err
+			}
+			currentBySession[session] = state
 		}
-		next := []AgentCronJob{}
-		for _, j := range jobs {
-			if j.SessionID == session {
-				next = append(next, j)
+		incomingByID := make(map[string]AgentCronJob, len(jobs))
+		for _, job := range jobs {
+			incomingByID[job.ID] = job
+		}
+		mergedBySession := make(map[string][]AgentCronJob, len(artifactFiles))
+		for session, current := range currentBySession {
+			retained := make([]AgentCronJob, 0, len(current.Jobs))
+			for _, job := range current.Jobs {
+				incoming, exists := incomingByID[job.ID]
+				if !exists || incoming.SessionID != session {
+					retained = append(retained, job)
+				}
+			}
+			sessionJobs := make([]AgentCronJob, 0)
+			for _, job := range jobs {
+				if job.SessionID == session {
+					sessionJobs = append(sessionJobs, job)
+				}
+			}
+			merged := MergeFreshJobs(retained, sessionJobs)
+			if merged == nil {
+				merged = []AgentCronJob{}
+			}
+			mergedBySession[session] = merged
+		}
+		sessionByJobID := make(map[string]string)
+		for session, sessionJobs := range mergedBySession {
+			for _, job := range sessionJobs {
+				sessionByJobID[job.ID] = session
 			}
 		}
-		state.Jobs = next
-		if e = os.MkdirAll(filepath.Dir(path), 0700); e != nil {
-			return e
+		allDispatches := make([]AgentCronDispatchRecord, 0)
+		for _, state := range currentBySession {
+			allDispatches = append(allDispatches, state.Dispatches...)
 		}
-		raw, e := json.Marshal(state)
-		if e != nil {
-			return e
+		for session, path := range artifactFiles {
+			current := currentBySession[session]
+			if current.Jobs == nil {
+				current.Jobs = []AgentCronJob{}
+			}
+			if current.Dispatches == nil {
+				current.Dispatches = []AgentCronDispatchRecord{}
+			}
+			dispatches := make([]AgentCronDispatchRecord, 0)
+			for _, dispatch := range allDispatches {
+				if sessionByJobID[dispatch.JobID] == session {
+					dispatches = append(dispatches, dispatch)
+				}
+			}
+			next := CronJobsState{Jobs: mergedBySession[session], Dispatches: dispatches}
+			before, err := json.Marshal(current)
+			if err != nil {
+				return err
+			}
+			after, err := json.Marshal(next)
+			if err != nil {
+				return err
+			}
+			if string(before) != string(after) {
+				if err = WriteJobsState(filepath.Clean(path), next); err != nil {
+					return err
+				}
+			}
 		}
-		if e = os.WriteFile(path, raw, 0600); e != nil {
-			return e
-		}
-	}
-	return nil
+		return nil
+	})
 }
