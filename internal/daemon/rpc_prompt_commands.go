@@ -85,6 +85,9 @@ func publishRPCGoalUpdate(state *RPCState, engine *core.SessionEngine) {
 }
 
 func runRPCSessionCommand(ctx context.Context, state *RPCState, handle *RPCEngineHandle, command core.SessionSlashCommand, images []agent.ImageContent) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	engine := handle.Engine
 	isCompact := command.Name == "compact"
 	var instructions *string

@@ -4,10 +4,29 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 
+	"github.com/csmoke66/beehive/internal/core"
 	"github.com/csmoke66/beehive/internal/types"
 )
+
+func TestRPCSessionCommandCancelledBeforeExecutionEmitsNothing(t *testing.T) {
+	var output bytes.Buffer
+	writer := NewLineWriter(&output)
+	defer writer.Close()
+	state := &RPCState{Session: NewRPCSession(nil, nil, writer)}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	err := runRPCSessionCommand(ctx, state, &RPCEngineHandle{Engine: &core.SessionEngine{}}, core.SessionSlashCommand{Name: "compact"}, nil)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("error = %v, want context.Canceled", err)
+	}
+	writer.Drain()
+	if output.Len() != 0 {
+		t.Fatalf("cancelled command emitted %q", output.String())
+	}
+}
 
 func TestWriteRPCCommandRowEmitsOrderedCustomMessagePair(t *testing.T) {
 	var output bytes.Buffer

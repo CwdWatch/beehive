@@ -131,6 +131,9 @@ func (s *AgentSession) PromptWithImagesContext(ctx context.Context, text string,
 // PromptWithImages admits a normalized prompt and its co-delivered batch as one
 // unit, preserving the complete delivery when busy or when admission races.
 func (s *AgentSession) PromptWithImages(ctx context.Context, text string, images []ImageContent, options PromptOptions) (PromptOutcome, error) {
+	if err := ctx.Err(); err != nil {
+		return PromptOutcome{}, err
+	}
 	expand := true
 	if options.ExpandPromptTemplates != nil {
 		expand = *options.ExpandPromptTemplates
