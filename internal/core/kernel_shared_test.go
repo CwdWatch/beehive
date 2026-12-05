@@ -28,3 +28,19 @@ func TestHostRequestHandlersCloneAndMerge(t *testing.T) {
 		t.Fatalf("merged handler=%s", got)
 	}
 }
+
+func TestParseAttachmentDisplayRejectsNullStrings(t *testing.T) {
+	for _, payload := range []string{
+		`{"mime_type":null,"data":"abc"}`,
+		`{"mime_type":"image/png","data":null}`,
+	} {
+		attachment, oversized := ParseAttachmentDisplay(json.RawMessage(payload))
+		if attachment != nil || oversized != nil {
+			t.Errorf("ParseAttachmentDisplay(%s) = %#v, %#v; want nil, nil", payload, attachment, oversized)
+		}
+	}
+	attachment, oversized := ParseAttachmentDisplay(json.RawMessage(`{"mime_type":"image/png","data":"abc","path":null}`))
+	if oversized != nil || attachment == nil || attachment.Path != nil {
+		t.Fatalf("null path: attachment=%#v oversized=%#v", attachment, oversized)
+	}
+}

@@ -199,9 +199,11 @@ func rawObject(raw json.RawMessage) map[string]json.RawMessage {
 	return o
 }
 func kernelRawString(o map[string]json.RawMessage, key string) (string, bool) {
-	var v string
-	e := json.Unmarshal(o[key], &v)
-	return v, e == nil
+	var v *string
+	if err := json.Unmarshal(o[key], &v); err != nil || v == nil {
+		return "", false
+	}
+	return *v, true
 }
 func ParseDiffDisplay(payload json.RawMessage) (*KernelDiffDisplay, bool) {
 	o := rawObject(payload)
