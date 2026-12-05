@@ -226,12 +226,12 @@ func validUserContent(raw json.RawMessage) bool {
 		switch typ {
 		case "text":
 			var s string
-			if json.Unmarshal(b["text"], &s) != nil {
+			if !jsonStringValue(b["text"], &s) {
 				return false
 			}
 		case "image":
 			var data, mime string
-			if json.Unmarshal(b["data"], &data) != nil || json.Unmarshal(b["mimeType"], &mime) != nil {
+			if !jsonStringValue(b["data"], &data) || !jsonStringValue(b["mimeType"], &mime) {
 				return false
 			}
 		case "video":
