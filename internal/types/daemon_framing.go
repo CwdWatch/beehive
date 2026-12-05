@@ -157,6 +157,7 @@ type PrivateFrameReader struct {
 func NewPrivateFrameReader(r io.Reader, l PrivateFrameLimits) *PrivateFrameReader {
 	return &PrivateFrameReader{Reader: r, Decoder: NewPrivateFrameDecoder(l)}
 }
+func (r *PrivateFrameReader) BufferedBytes() int { return r.Decoder.BufferedBytes() }
 func (r *PrivateFrameReader) ReadFrame() (PrivateFrame, bool, error) {
 	for len(r.Queue) == 0 {
 		b := make([]byte, 32*1024)
