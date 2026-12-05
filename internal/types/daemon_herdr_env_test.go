@@ -22,3 +22,11 @@ func TestFilterClientEnvReappliesUntrustedInputAllowlist(t *testing.T) {
 		}
 	}
 }
+
+func TestHerdrAllowlistCannotBeModifiedByCallers(t *testing.T) {
+	keys := HerdrClientEnvKeys()
+	keys[0] = "UNSAFE"
+	if got := FilterClientEnv(map[string]string{"HERDR_ENV": "1", "UNSAFE": "x"}); len(got) != 1 || got["HERDR_ENV"] != "1" {
+		t.Fatalf("mutable allowlist exposed: %v", got)
+	}
+}
