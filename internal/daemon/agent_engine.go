@@ -94,7 +94,7 @@ type AgentSessionEngine struct {
 	goalBackoffWakeJobID    *string
 	globalMaxDepthWriter    func(uint64) error
 	autoCompactionEnabled   atomic.Bool
-	autoCompactionAbort     func()
+	autoCompactionAbort     *autoCompactionAbortController
 	turnBoundary            *TurnBoundary
 	goalContinuation        *GoalContinuationGate
 	autonomousContinuation  *AutonomousContinuationGate

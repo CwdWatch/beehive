@@ -56,3 +56,24 @@ func (b *TurnBoundary) ScheduleCompactionIfAbsent(instructions *string) bool {
 	b.request.CompactionPending = true
 	return true
 }
+
+// autoCompactionAbortController owns one compaction run's cancellation callback.
+type autoCompactionAbortController struct {
+	cancel func()
+	once   sync.Once
+}
+
+func (c *autoCompactionAbortController) abort() {
+	if c != nil && c.cancel != nil {
+		c.once.Do(c.cancel)
+	}
+}
+
+// ClearAutoCompactionAbort clears only the controller installed by this run.
+func (e *AgentSessionEngine) clearAutoCompactionAbort(controller *autoCompactionAbortController) {
+	e.wiringMu.Lock()
+	if e.autoCompactionAbort == controller {
+		e.autoCompactionAbort = nil
+	}
+	e.wiringMu.Unlock()
+}

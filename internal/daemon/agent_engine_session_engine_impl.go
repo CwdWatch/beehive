@@ -551,21 +551,21 @@ func (e *AgentSessionEngine) ACPMCPManager() *core.MCPManager {
 	return nil
 }
 
-// SetAutoCompactionAbort installs the current run's cancellation callback.
-func (e *AgentSessionEngine) SetAutoCompactionAbort(abort func()) {
+// SetAutoCompactionAbort installs and returns the controller for one compaction run.
+func (e *AgentSessionEngine) SetAutoCompactionAbort(cancel func()) *autoCompactionAbortController {
+	controller := &autoCompactionAbortController{cancel: cancel}
 	e.wiringMu.Lock()
-	e.autoCompactionAbort = abort
+	e.autoCompactionAbort = controller
 	e.wiringMu.Unlock()
+	return controller
 }
 
 // AbortAutoCompaction cancels only the currently active automatic compaction.
 func (e *AgentSessionEngine) AbortAutoCompaction() {
 	e.wiringMu.RLock()
-	abort := e.autoCompactionAbort
+	controller := e.autoCompactionAbort
 	e.wiringMu.RUnlock()
-	if abort != nil {
-		abort()
-	}
+	controller.abort()
 }
 
 // IsQuotaParked reports whether a future quota wake currently blocks calls.
