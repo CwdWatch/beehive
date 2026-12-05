@@ -8,8 +8,16 @@ import (
 	"sync/atomic"
 	"weak"
 
+	"github.com/csmoke66/beehive/internal/agent"
 	"github.com/csmoke66/beehive/internal/types"
 )
+
+type Model = agent.Model
+type ThinkingLevel = agent.ThinkingLevel
+type StreamFn = agent.StreamFn
+type AgentTool = agent.AgentTool
+type QueueMode = agent.QueueMode
+type Agent = agent.Agent
 
 type SessionEngineConfig struct {
 	CWD, AgentDir                                                           string
