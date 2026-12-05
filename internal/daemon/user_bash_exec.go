@@ -253,7 +253,6 @@ func (w *Worker) runUserBash(ctx context.Context, command string, stream bool) (
 		_ = capture.spill.Close()
 	}
 	tail := capture.tail.String()
-	total := capture.total
 	spillPath := capture.spillPath
 	text, trunc := truncateBashTail(tail)
 	result := bashOutcome{Output: text, Cancelled: ctx.Err() != nil, Truncated: trunc}
