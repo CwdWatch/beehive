@@ -43,7 +43,7 @@ func (m *PackageManager) addAutoDiscoveredPackageResources(a *ResourceAccumulato
 		entries := collectSkillEntries(bundle, beehiveSkillDiscovery)
 		if len(entries) == 0 {
 			message := "built-in skills directory contains no skills; this build may be packaged incorrectly"
-			if _, err := os.Stat(bundle); os.IsNotExist(err) {
+			if _, err := os.Stat(bundle); err != nil {
 				message = "built-in skills directory not found; this build may be packaged incorrectly"
 			}
 			a.Diagnostics = append(a.Diagnostics, WarningDiagnostic(message, &bundle))
