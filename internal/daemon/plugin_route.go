@@ -117,7 +117,10 @@ func (e *AgentSessionEngine) routeWithPlugin(handles *BuiltHandles, router types
 			break
 		}
 	}
-	messageTokens := core.EstimateContextTokens(handles.TurnAgent.State().Messages).Tokens
+	var messageTokens uint64
+	if router.ContextWindow > 0 {
+		messageTokens = core.EstimateContextTokens(handles.TurnAgent.State().Messages).Tokens
+	}
 	turn := core.RouteTurn{EstimatedInputTokens: messageTokens + uint64(len(request.Message))/4, HasImages: hasImages}
 	activeID := ""
 	if e.config.SupervisorLink != nil {
