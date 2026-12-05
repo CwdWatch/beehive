@@ -28,6 +28,9 @@ func NewAgentRoster() *AgentRoster {
 
 // NoteWorkerGeneration resets ordering when a worker process is replaced.
 func (r *AgentRoster) NoteWorkerGeneration(workerID, instance string) {
+	if current, ok := r.watermarks[workerID]; ok && current.instance == instance {
+		return
+	}
 	r.watermarks[workerID] = deltaWatermark{instance: instance}
 }
 
