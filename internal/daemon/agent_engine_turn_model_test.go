@@ -67,3 +67,56 @@ func TestResolveModelTurnCandidatesFiltersByAllowlistAndPreservesConfiguredOrder
 		t.Fatalf("explicit candidate chain = %#v, want %#v", got, configured)
 	}
 }
+
+func TestRunModelTurnResumesQuotaParkAfterSuccess(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		prompt     string
+		wantMarker bool
+	}{
+		{name: "early success", prompt: "continue", wantMarker: true},
+		{name: "wake probe", prompt: core.QuotaResumeMarkerText},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			provider, modelID, apiKey := "provider", "model", "token"
+			model := types.Model{ID: modelID, Name: "Model", Provider: provider, Api: "openai-completions"}
+			engine := &AgentSessionEngine{
+				config:           AgentEngineConfig{CWD: t.TempDir(), AgentDir: t.TempDir()},
+				modelSelection:   NewModelSelectionState(EngineModelSelection{Provider: &provider, Model: &modelID, APIKey: &apiKey}),
+				modelRegistry:    core.NewModelRegistry([]types.Model{model}, []string{provider}),
+				goalContinuation: &GoalContinuationGate{},
+			}
+			engine.SetQuotaPark(&QuotaParkState{ParkCount: 1, ResumeAtMS: core.NowMillis() + 60_000})
+			var admitted []GoalTurnEndWork
+			engine.SetWorkerCallbacks(EngineCallbacks{GoalAdmission: func(work any) {
+				if continuation, ok := work.(GoalTurnEndWork); ok {
+					admitted = append(admitted, continuation)
+				}
+			}})
+			result := engine.RunModelTurn(context.Background(), ModelTurnOptions{
+				Admission:  FreshPrompt,
+				Prompt:     TurnPrompt{Kind: TurnPromptUser, Text: test.prompt},
+				QuickRetry: core.ProviderRetryPolicy{Enabled: false}, QuickRetryConfigured: true,
+				Failover: core.ProviderFailoverPolicy{Enabled: false}, FailoverConfigured: true,
+				QuotaPark: core.ProviderParkPolicy{PauseUntilReset: false}, QuotaParkConfigured: true,
+				Candidates: []agent.Model{{Provider: provider, ID: modelID}},
+				RunOnce: func(bool, []types.ModelChangeEntry) (TurnOnce, error) {
+					return TurnOnce{Kind: TurnOnceMessage, Assistant: &agent.AssistantMessage{}}, nil
+				},
+			})
+			if result.Kind != AgentTurnSettled {
+				t.Fatalf("turn result = %+v, want settled", result)
+			}
+			if engine.QuotaPark() != nil {
+				t.Fatal("successful model call retained the quota park")
+			}
+			if test.wantMarker {
+				if len(admitted) != 1 || admitted[0].Request.Message != core.QuotaResumeMarkerText || admitted[0].PendingHandle != nil {
+					t.Fatalf("early resume admission = %+v, want one unguarded quota marker", admitted)
+				}
+			} else if len(admitted) != 0 {
+				t.Fatalf("wake probe admitted a duplicate marker: %+v", admitted)
+			}
+		})
+	}
+}

@@ -207,7 +207,21 @@ func (e *AgentSessionEngine) RunModelTurn(ctx context.Context, options ModelTurn
 	if _, queued := err.(QueuedDeliveryConsumed); queued {
 		return TurnResult{Kind: AgentTurnQueued}
 	}
-	return ClassifyTurnAttempt(TurnAttemptResult{Message: result, Err: err})
+	turn := ClassifyTurnAttempt(TurnAttemptResult{Message: result, Err: err})
+	if turn.Kind != AgentTurnSettled {
+		return turn
+	}
+	wakeProbe := options.Prompt.Text == core.QuotaResumeMarkerText
+	if marker := e.ResumeQuotaParkAfterModelCall(wakeProbe); marker != "" {
+		callbacks := e.WorkerCallbacks()
+		if callbacks.GoalAdmission != nil {
+			callbacks.GoalAdmission(GoalTurnEndWork{
+				Text:    marker,
+				Request: PromptRequest{Message: marker, Source: "user"},
+			})
+		}
+	}
+	return turn
 }
 
 // ClassifyTurnAttempt selects the queue-facing result classification.
