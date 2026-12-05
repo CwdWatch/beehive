@@ -331,8 +331,14 @@ func (w *Worker) HandleRefine(payload map[string]any) map[string]any {
 		Group: parsed.Group, Global: parsed.Global,
 		Instructions: parsed.Instructions, RollbackID: parsed.RollbackID,
 	}
+	runner, ok := w.Engine.(interface {
+		RunRefinement(core.RefineOptions) (core.RefinementResult, error)
+	})
+	if !ok {
+		return failureResponse(command, "session refinement is unavailable")
+	}
 	origin := w.refinementOrigin()
-	result, err := w.engine.RunRefinement(options)
+	result, err := runner.RunRefinement(options)
 	if err != nil {
 		if origin != nil {
 			w.emitRefinementEventForGeneration(origin, map[string]any{
@@ -402,10 +408,12 @@ func (w *Worker) HandleReload() map[string]any {
 	if err := w.requireCreated(command); err != nil {
 		return failureResponse(command, err.Error())
 	}
-	if w.agentEngine != nil {
-		if err := ReloadLiveInputs(w.agentEngine); err != nil {
-			return failureResponse(command, fmt.Sprintf("session reload failed: %s", err))
-		}
+	reloader, ok := w.Engine.(LiveInputReloader)
+	if !ok {
+		return failureResponse(command, "session reload is unavailable")
+	}
+	if err := ReloadLiveInputs(reloader); err != nil {
+		return failureResponse(command, fmt.Sprintf("session reload failed: %s", err))
 	}
 	return successResponse(command, nil)
 }

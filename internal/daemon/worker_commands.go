@@ -300,6 +300,13 @@ func workflowContextCompaction(summary, name string) json.RawMessage {
 }
 
 // DispatchCommand executes the worker commands whose Go handlers are ported.
+func workerHandlerResponse(command string, result map[string]any) DaemonResponse {
+	if success, _ := result["success"].(bool); !success {
+		return responseFailure(nil, command, fmt.Sprint(result["error"]), nil)
+	}
+	return responseSuccess(nil, command, result["data"])
+}
+
 func (w *Worker) DispatchCommand(ctx context.Context, command string, payload json.RawMessage) DaemonResponse {
 	handler, ok := RouteWorkerCommand(command)
 	if !ok {
@@ -361,31 +368,21 @@ func (w *Worker) DispatchCommand(ctx context.Context, command string, payload js
 		if err := json.Unmarshal(payload, &message); err != nil {
 			return responseFailure(nil, command, "invalid custom message payload", nil)
 		}
-		result := w.HandleAppendCustomMessage(message)
-		if success, _ := result["success"].(bool); !success {
-			return responseFailure(nil, command, fmt.Sprint(result["error"]), nil)
-		}
-		return responseSuccess(nil, command, result["data"])
+		return workerHandlerResponse(command, w.HandleAppendCustomMessage(message))
 	case WorkerHandlerHandleRestoreNextTurn:
 		var message map[string]any
 		if err := json.Unmarshal(payload, &message); err != nil {
 			return responseFailure(nil, command, "invalid restore next turn payload", nil)
 		}
-		result := w.HandleRestoreNextTurn(message)
-		if success, _ := result["success"].(bool); !success {
-			return responseFailure(nil, command, fmt.Sprint(result["error"]), nil)
-		}
-		return responseSuccess(nil, command, result["data"])
+		return workerHandlerResponse(command, w.HandleRestoreNextTurn(message))
 	case WorkerHandlerHandleRestoreActions:
 		var message map[string]any
 		if err := json.Unmarshal(payload, &message); err != nil {
 			return responseFailure(nil, command, "invalid restore actions payload", nil)
 		}
-		result := w.HandleRestoreActions(message)
-		if success, _ := result["success"].(bool); !success {
-			return responseFailure(nil, command, fmt.Sprint(result["error"]), nil)
-		}
-		return responseSuccess(nil, command, result["data"])
+		return workerHandlerResponse(command, w.HandleRestoreActions(message))
+	case WorkerHandlerHandleReload:
+		return workerHandlerResponse(command, w.HandleReload())
 	case WorkerHandlerHandleAbortAndClearQueue:
 		return w.HandleAbortAndClearQueue()
 	default:

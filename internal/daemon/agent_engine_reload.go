@@ -1,5 +1,7 @@
 package daemon
 
+import "fmt"
+
 // LiveInputReloader refreshes credentials and server settings for a running session.
 type LiveInputReloader interface {
 	ReloadAuthStorage() error
@@ -12,4 +14,22 @@ func ReloadLiveInputs(manager LiveInputReloader) error {
 	err := manager.ReloadAuthStorage()
 	manager.Refresh()
 	return err
+}
+
+func (e *AgentSessionEngine) ReloadAuthStorage() error {
+	auth := e.requestAuthStore()
+	auth.Reload()
+	if message := auth.LoadError(); message != nil {
+		return fmt.Errorf("reload auth storage: %s", *message)
+	}
+	return nil
+}
+
+func (e *AgentSessionEngine) Refresh() {
+	e.modelRegistryMu.RLock()
+	registry := e.modelRegistry
+	e.modelRegistryMu.RUnlock()
+	if registry != nil {
+		registry.Refresh()
+	}
 }
