@@ -76,8 +76,8 @@ func boolValue(v any, path string) (bool, bool) {
 	if !ok {
 		return false, false
 	}
-	v, ok := x.(bool)
-	return v, ok
+	value, ok := x.(bool)
+	return value, ok
 }
 func numberAt(v any, path string) (uint64, bool) {
 	x, ok := mapAt(v, path)

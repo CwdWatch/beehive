@@ -22,7 +22,7 @@ func RunShutdown(args []string) int {
 	}
 	var stopped, failed []string
 	for _, d := range ScanListeningDaemons(AppName) {
-		if d.PID == os.Getpid() {
+		if d.PID == uint32(os.Getpid()) {
 			continue
 		}
 		if !force {

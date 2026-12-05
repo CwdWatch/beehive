@@ -243,7 +243,7 @@ func runDaemonSessions(client *DaemonClient, args []string, jsonFlag bool) error
 			rows = append(rows, m)
 		}
 	}
-	fmt.Println(FormatSessionsTableValues(rows, uint64(time.Now().UnixMilli())))
+	fmt.Println(FormatSessionsTableValues(rows, time.Now().UnixMilli()))
 	return nil
 }
 func IsSessionSummaryResponse(data any) bool { _, ok := ValidatedSessionValues(data); return ok }

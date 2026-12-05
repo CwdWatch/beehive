@@ -139,7 +139,11 @@ func (c *DaemonClient) RequestWithTimeout(command any, timeout time.Duration) (j
 }
 func (c *DaemonClient) readLine(deadline time.Time, timeout time.Duration, what string) (json.RawMessage, error) {
 	for {
-		_ = c.conn.SetReadDeadline(min(deadline, time.Now().Add(50*time.Millisecond)))
+		readDeadline := time.Now().Add(50 * time.Millisecond)
+		if deadline.Before(readDeadline) {
+			readDeadline = deadline
+		}
+		_ = c.conn.SetReadDeadline(readDeadline)
 		line, e := c.reader.ReadBytes('\n')
 		if e == nil {
 			if strings.TrimSpace(string(line)) != "" {
@@ -148,12 +152,12 @@ func (c *DaemonClient) readLine(deadline time.Time, timeout time.Duration, what 
 			continue
 		}
 		if errors.Is(e, os.ErrDeadlineExceeded) || errors.Is(e, context.DeadlineExceeded) {
-			if time.Now() >= deadline {
+			if !time.Now().Before(deadline) {
 				reason := ""
 				if c.closingReason != "" {
 					reason = " Reason: " + c.closingReason + "."
 				}
-				return nil, fmt.Errorf("Timed out after %dms %s. %s", timeout.Milliseconds(), what, daemonEndpointDetails(c.socket))
+				return nil, fmt.Errorf("Timed out after %dms %s.%s %s", timeout.Milliseconds(), what, reason, daemonEndpointDetails(c.socket))
 			}
 			continue
 		}
