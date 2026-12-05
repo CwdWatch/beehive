@@ -71,13 +71,18 @@ func (v *DaemonCommandEnvelope) UnmarshalJSON(b []byte) error {
 	if len(m["command"]) == 0 {
 		return fmt.Errorf("command envelope missing command")
 	}
-	if len(m["id"]) == 0 || json.Unmarshal(m["id"], &v.ID) != nil {
+	if len(m["id"]) == 0 || string(m["id"]) == "null" || json.Unmarshal(m["id"], &v.ID) != nil {
 		return fmt.Errorf("command envelope missing id")
 	}
-	if len(m["protocol"]) == 0 || json.Unmarshal(m["protocol"], &v.Protocol) != nil || v.Protocol.Name == "" || v.Protocol.Version == 0 {
+	var protocol map[string]json.RawMessage
+	if json.Unmarshal(m["protocol"], &protocol) != nil || protocol == nil ||
+		len(protocol["name"]) == 0 || string(protocol["name"]) == "null" ||
+		len(protocol["version"]) == 0 || string(protocol["version"]) == "null" ||
+		json.Unmarshal(m["protocol"], &v.Protocol) != nil {
 		return fmt.Errorf("command envelope has invalid protocol")
 	}
 	v.Type = DaemonCommandFrameTypeCommand
+	v.ClientID = nil
 	if raw := m["clientId"]; len(raw) > 0 && string(raw) != "null" {
 		var id string
 		if e := json.Unmarshal(raw, &id); e != nil {

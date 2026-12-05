@@ -56,3 +56,27 @@ func TestDaemonUnionRejectsUnknownTagsAndMissingRequiredFields(t *testing.T) {
 		}
 	}
 }
+
+func TestDaemonEnvelopeProtocolZeroAndOptionalReset(t *testing.T) {
+	var v DaemonCommandEnvelope
+	for _, line := range []string{
+		`{"type":"command","id":"","protocol":{"name":"","version":0},"clientId":"client","command":{"type":"list"}}`,
+		`{"type":"command","id":"","protocol":{"name":"","version":0},"command":{"type":"list"}}`,
+	} {
+		if err := json.Unmarshal([]byte(line), &v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if v.ClientID != nil {
+		t.Fatalf("clientId not reset: %v", *v.ClientID)
+	}
+	for _, line := range []string{
+		`{"type":"command","id":null,"protocol":{"name":"","version":0},"command":{"type":"list"}}`,
+		`{"type":"command","id":"x","protocol":{"name":""},"command":{"type":"list"}}`,
+		`{"type":"command","id":"x","protocol":{"name":"","version":null},"command":{"type":"list"}}`,
+	} {
+		if err := json.Unmarshal([]byte(line), &v); err == nil {
+			t.Fatalf("accepted %s", line)
+		}
+	}
+}

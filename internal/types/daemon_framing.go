@@ -81,7 +81,7 @@ func WriteFrame(w io.Writer, header json.RawMessage, payload []byte, limits Priv
 	if err != nil {
 		return err
 	}
-	if _, err = w.Write(frame); err != nil {
+	if err = writeFramePart(w, frame); err != nil {
 		return err
 	}
 	if flusher, ok := w.(interface{ Flush() error }); ok {
@@ -152,6 +152,7 @@ type PrivateFrameReader struct {
 	Reader  io.Reader
 	Decoder *PrivateFrameDecoder
 	Queue   []PrivateFrame
+	readErr error
 }
 
 func NewPrivateFrameReader(r io.Reader, l PrivateFrameLimits) *PrivateFrameReader {
@@ -160,6 +161,12 @@ func NewPrivateFrameReader(r io.Reader, l PrivateFrameLimits) *PrivateFrameReade
 func (r *PrivateFrameReader) BufferedBytes() int { return r.Decoder.BufferedBytes() }
 func (r *PrivateFrameReader) ReadFrame() (PrivateFrame, bool, error) {
 	for len(r.Queue) == 0 {
+		if r.readErr != nil {
+			if r.readErr == io.EOF {
+				return PrivateFrame{}, false, r.Decoder.Finish()
+			}
+			return PrivateFrame{}, false, r.readErr
+		}
 		b := make([]byte, 32*1024)
 		n, e := r.Reader.Read(b)
 		if n > 0 {
@@ -169,14 +176,8 @@ func (r *PrivateFrameReader) ReadFrame() (PrivateFrame, bool, error) {
 			}
 			r.Queue = append(r.Queue, frames...)
 		}
-		if e == io.EOF {
-			if x := r.Decoder.Finish(); x != nil {
-				return PrivateFrame{}, false, x
-			}
-			return PrivateFrame{}, false, nil
-		}
 		if e != nil {
-			return PrivateFrame{}, false, e
+			r.readErr = e
 		}
 	}
 	f := r.Queue[0]
