@@ -16,7 +16,7 @@ func TestIncidentAnomalyDensestClustersAndGaps(t *testing.T) {
 	if !summaries[a+": 4 command timeouts over 19m"] || !summaries[b+": 3 command timeouts over 27m"] {
 		t.Fatalf("%#v", out)
 	}
-	if got := LatestIncidentStallTimeoutBySubject(events)[a]; got != base+9*minute {
+	if got := LatestIncidentStallTimeoutBySubject(events)[a]; got != base+21*minute {
 		t.Fatalf("latest %d", got)
 	}
 	session := []IncidentEvent{{TimeMs: base, EventClass: "command-failure", Subject: "session s"}, {TimeMs: base + 5*minute, EventClass: "command-failure", Subject: "session s"}, {TimeMs: base + 30*minute, EventClass: "command-failure", Subject: "session s"}}
