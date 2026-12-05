@@ -8,6 +8,39 @@ import (
 	"testing"
 )
 
+func TestLoadHarnessStateSkipsInvalidRecordsIndependently(t *testing.T) {
+	dir := t.TempDir()
+	state := EmptyHarnessState()
+	state.Entries[RefinementKindMemory]["valid"] = testStoreEntry("valid", nil)
+	data, err := json.Marshal(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var document map[string]any
+	if err := json.Unmarshal(data, &document); err != nil {
+		t.Fatal(err)
+	}
+	entries := document["entries"].(map[string]any)
+	entries["prompt"] = "invalid kind collection"
+	memories := entries["memory"].(map[string]any)
+	memories["missing"] = map[string]any{"id": "missing"}
+	invalid := testStoreEntry("invalid", nil)
+	invalid.Kind = "unknown"
+	memories["invalid"] = invalid
+	document["refinements"] = []any{map[string]any{"id": "incomplete"}}
+	data, err = json.Marshal(document)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(GetHarnessStatePath(dir), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	loaded := LoadHarnessState(dir, HarnessScopeLocal)
+	if len(loaded.Entries[RefinementKindMemory]) != 1 || loaded.Entries[RefinementKindMemory]["valid"].ID != "valid" || len(loaded.Refinements) != 0 {
+		t.Fatalf("unexpected loaded state: %+v", loaded)
+	}
+}
+
 func TestWorkflowMemoryReadAndVersionedRewrite(t *testing.T) {
 	dir := t.TempDir()
 	state := EmptyHarnessState()

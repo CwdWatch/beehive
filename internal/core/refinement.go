@@ -148,15 +148,25 @@ func LoadHarnessState(dir string, scope HarnessScope) HarnessState {
 			state.Schema = schema
 		}
 	}
-	var entries map[RefinementKind]map[string]json.RawMessage
+	var entries map[RefinementKind]json.RawMessage
 	if json.Unmarshal(document["entries"], &entries) == nil {
-		for kind, rows := range entries {
+		for kind, records := range entries {
 			if _, known := state.Entries[kind]; !known {
+				continue
+			}
+			var rows map[string]json.RawMessage
+			if json.Unmarshal(records, &rows) != nil {
 				continue
 			}
 			for id, raw := range rows {
 				var entry HarnessEntry
-				if json.Unmarshal(raw, &entry) != nil {
+				if !harnessRequiredFields(raw, "id", "kind", "title", "content", "path", "reference", "arguments", "metadata", "source", "created_at", "updated_at", "version") || json.Unmarshal(raw, &entry) != nil {
+					continue
+				}
+				if _, valid := state.Entries[entry.Kind]; !valid {
+					continue
+				}
+				if entry.Scope != nil && *entry.Scope != HarnessScopeLocal && *entry.Scope != HarnessScopeGroup && *entry.Scope != HarnessScopeGlobal {
 					continue
 				}
 				if entry.Scope == nil {
@@ -170,12 +180,27 @@ func LoadHarnessState(dir string, scope HarnessScope) HarnessState {
 	if json.Unmarshal(document["refinements"], &refinements) == nil {
 		for _, raw := range refinements {
 			var event HarnessRefinementEvent
-			if json.Unmarshal(raw, &event) == nil {
+			if harnessRequiredFields(raw, "id", "trigger", "changes", "evidence", "outcome", "created_at") && json.Unmarshal(raw, &event) == nil {
 				state.Refinements = append(state.Refinements, event)
 			}
 		}
 	}
 	return state
+}
+
+// harnessRequiredFields matches serde's rejection of missing or null required fields.
+func harnessRequiredFields(raw json.RawMessage, fields ...string) bool {
+	var object map[string]json.RawMessage
+	if json.Unmarshal(raw, &object) != nil || object == nil {
+		return false
+	}
+	for _, field := range fields {
+		value, ok := object[field]
+		if !ok || bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
+			return false
+		}
+	}
+	return true
 }
 
 func SaveHarnessState(dir string, state HarnessState) (string, error) {
