@@ -484,15 +484,31 @@ func (p *ResponsesStreamProcessor) HandleEvent(event map[string]any) error {
 }
 
 func (p *ResponsesStreamProcessor) setToolArgs(index int, raw string) {
-	var values map[string]json.RawMessage
-	if json.Unmarshal([]byte(raw), &values) != nil {
+	if p.output.Content[index].ToolCall == nil {
 		return
 	}
-	ordered := shared.NewOrderedObject()
-	for k, v := range values {
-		ordered.Set(k, v)
+	parsed := ParseStreamingJSON(&raw)
+	values, ok := parsed.(map[string]any)
+	if !ok {
+		return
+	}
+	encoded, err := json.Marshal(values)
+	if err != nil {
+		return
+	}
+	var ordered shared.OrderedObject
+	if json.Unmarshal(encoded, &ordered) != nil {
+		return
 	}
 	p.output.Content[index].ToolCall.Arguments = ordered
+}
+func (p *ResponsesStreamProcessor) settlePartialToolCalls() {
+	for outputIndex, raw := range p.state.arguments {
+		contentIndex, ok := p.state.outputContent[outputIndex]
+		if ok && contentIndex < len(p.output.Content) && p.output.Content[contentIndex].ToolCall != nil {
+			p.setToolArgs(contentIndex, raw)
+		}
+	}
 }
 func responsesMessageText(item map[string]any) string {
 	parts, _ := item["content"].([]any)
@@ -768,6 +784,7 @@ func (p *ResponsesStreamProcessor) abort(err error) {
 	p.writer.End(p.output)
 }
 func (p *ResponsesStreamProcessor) fail(err error) {
+	p.settlePartialToolCalls()
 	msg := err.Error()
 	p.output.StopReason = shared.StopReasonError
 	p.output.ErrorMessage = &msg
