@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"unicode/utf8"
+
+	"github.com/csmoke66/beehive/internal/core"
 )
 
 func TestWorkerAbortBashCancelsCurrentRun(t *testing.T) {
@@ -25,6 +27,31 @@ func TestWorkerAbortBashCancelsCurrentRun(t *testing.T) {
 	case <-runCtx.Done():
 	default:
 		t.Fatal("abort_bash did not cancel the active run")
+	}
+}
+
+func TestWorkerSetAutoRetryPersistsGlobalSetting(t *testing.T) {
+	cwd := t.TempDir()
+	agentDir := t.TempDir()
+	worker := NewWorker(WorkerConfig{AgentDir: agentDir, ActiveSessionID: "active"}, nil)
+	worker.Core.Created = true
+	worker.Core.CWD = cwd
+
+	response := worker.DispatchCommand(context.Background(), "set_auto_retry", json.RawMessage(`{"enabled":true}`))
+	if !response.Success {
+		t.Fatalf("set_auto_retry failed: %v", response.Error)
+	}
+	stored, err := core.NewFileSettingsStorage(cwd, agentDir).Read(core.SettingsScopeGlobal)
+	if err != nil || stored == nil {
+		t.Fatalf("read global settings = %v, %v", stored, err)
+	}
+	var document map[string]any
+	if err := json.Unmarshal([]byte(*stored), &document); err != nil {
+		t.Fatal(err)
+	}
+	retry, ok := document["retry"].(map[string]any)
+	if !ok || retry["enabled"] != true {
+		t.Fatalf("persisted retry settings = %#v", document["retry"])
 	}
 }
 

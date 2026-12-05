@@ -143,6 +143,14 @@ func (m *SettingsManager) SetDefaultServiceTier(tier string) error {
 	m.merged = DeepMerge(m.global, m.project)
 	return m.save("defaultServiceTier")
 }
+func (m *SettingsManager) SetRetryEnabled(enabled bool) error {
+	if m.global.retry == nil {
+		m.global.retry = &RetrySettings{}
+	}
+	m.global.retry.Enabled = &enabled
+	m.merged = DeepMerge(m.global, m.project)
+	return m.save("retry.enabled")
+}
 func (m *SettingsManager) GetSteeringMode() QueueModeSetting {
 	if m.merged.steeringMode != nil {
 		return *m.merged.steeringMode

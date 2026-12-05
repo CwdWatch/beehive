@@ -361,6 +361,8 @@ func (w *Worker) DispatchCommand(ctx context.Context, command string, payload js
 		return w.HandleGetConnectionState()
 	case WorkerHandlerHandleSetAutoCompaction:
 		return w.HandleSetAutoCompaction(payload)
+	case WorkerHandlerHandleSetAutoRetry:
+		return w.HandleSetAutoRetry(payload)
 	case WorkerHandlerHandleAbortRetry:
 		return w.HandleAbortRetry()
 	case WorkerHandlerHandleAbortBash:
