@@ -75,31 +75,29 @@ type GoalRuntimeHandles struct {
 	Session *core.SessionManager
 }
 
-// RlmChildUsageReport is one frozen, per-origin attribution batch from a child.
-type RlmChildUsageReport struct {
-	ReportID   string            `json:"reportId"`
-	RLMChildID string            `json:"rlmChildId"`
-	Batches    []ChildUsageBatch `json:"batches"`
+// ProducerUsageSink adapts the core session's attribution producer to child reports.
+type ProducerUsageSink struct {
+	Producer *core.RlmChildUsageAttributions
 }
 
-// ChildUsageAttributionProducer is the worker-side usage producer contract.
-type ChildUsageAttributionProducer interface {
-	RecordChildUsage(context.Context, RlmChildUsageReport) bool
-	ForgetChild(context.Context, string)
+func (s ProducerUsageSink) Record(report RLMChildUsageReport) bool {
+	if s.Producer == nil {
+		return false
+	}
+	converted := core.RlmChildUsageReport{ReportID: report.ReportID, RLMChildID: report.ChildID}
+	for _, batch := range report.Batches {
+		usage, ok := usageFromValue(batch.Usage)
+		if !ok {
+			return false
+		}
+		converted.Batches = append(converted.Batches, core.RlmChildUsageBatch{Origin: types.ChildUsageOrigin(batch.Origin), Usage: usage})
+	}
+	return s.Producer.RecordChildUsage(context.Background(), converted)
 }
 
-// ProducerUsageSink adapts the session's child-usage producer to the daemon-owned sink contract.
-type ProducerUsageSink struct{ Producer ChildUsageAttributionProducer }
-
-// Record forwards one child-usage report to the producer; a missing producer rejects it.
-func (s ProducerUsageSink) Record(ctx context.Context, report RlmChildUsageReport) bool {
-	return s.Producer != nil && s.Producer.RecordChildUsage(ctx, report)
-}
-
-// Forget removes an attribution when its child is removed.
 func (s ProducerUsageSink) Forget(childID string) {
 	if s.Producer != nil {
-		s.Producer.ForgetChild(context.Background(), childID)
+		s.Producer.ForgetChild(childID)
 	}
 }
 

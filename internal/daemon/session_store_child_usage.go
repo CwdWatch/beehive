@@ -58,7 +58,15 @@ func childUsageFromWire(w childUsageWire) Usage {
 		TotalTokens: w.TotalTokens, Cost: UsageCost{Input: w.Cost.Input, Output: w.Cost.Output,
 			CacheRead: w.Cost.CacheRead, CacheWrite: w.Cost.CacheWrite, Total: w.Cost.Total}}
 }
-func addChildUsage(target, child Usage) Usage { addSessionUsage(&target, child); return target }
+func addChildUsage(target, child Usage) Usage {
+	contextTokens := target.TotalTokens
+	if contextTokens == 0 {
+		contextTokens = target.Input + target.Output + target.CacheRead + target.CacheWrite
+	}
+	addSessionUsage(&target, child)
+	target.TotalTokens = contextTokens
+	return target
+}
 
 // AppendChildUsageOnce records a child usage row under its stable report ID.
 // A retry is idempotent, and an ambiguous failed write is resolved only against
