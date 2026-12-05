@@ -395,7 +395,7 @@ func TestWorkerRenamePersistsAndEmitsSessionNameChanges(t *testing.T) {
 
 func TestWorkerGetLastAssistantTextSkipsNewerEmptyRows(t *testing.T) {
 	store := &SessionFile{byID: map[string]int{}}
-	for _, message := range []string{`{"role":"assistant","content":"answer"}`, `{"role":"user","content":"question"}`, `{"role":"assistant","content":[]}`} {
+	for _, message := range []string{`{"role":"assistant","content":[{"type":"text","text":"first"},{"type":"text","text":"answer"}]}`, `{"role":"user","content":"question"}`, `{"role":"assistant","content":[]}`} {
 		if _, err := store.PersistEntry("message", map[string]json.RawMessage{"message": json.RawMessage(message)}, "2024-01-01T00:00:00Z"); err != nil {
 			t.Fatal(err)
 		}
@@ -404,7 +404,7 @@ func TestWorkerGetLastAssistantTextSkipsNewerEmptyRows(t *testing.T) {
 	worker.Core.Created = true
 	worker.Core.Store = store
 	response := worker.DispatchCommand(context.Background(), "get_last_assistant_text", nil)
-	if !response.Success || response.Data.(map[string]any)["text"] != "answer" {
+	if !response.Success || response.Data.(map[string]any)["text"] != "first answer" {
 		t.Fatalf("assistant text: %+v", response)
 	}
 }

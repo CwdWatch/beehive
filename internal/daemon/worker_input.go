@@ -973,7 +973,7 @@ func (w *Worker) HandleGetLastAssistantText() DaemonResponse {
 		if json.Unmarshal(message["role"], &role) != nil || role != "assistant" {
 			continue
 		}
-		value := messageText(messages[i])
+		value := ContentToText(message["content"])
 		if value != "" {
 			text = value
 			break
