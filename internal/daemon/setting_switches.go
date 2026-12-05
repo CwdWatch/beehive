@@ -182,9 +182,11 @@ func (w *Worker) HandleSetServiceTier(payload json.RawMessage) DaemonResponse {
 	if !ok {
 		return responseFailure(nil, command, "service tier unavailable", nil)
 	}
-	supported := false
-	if model, err := e.SessionModel(); err == nil {
-		supported = types.SupportsServiceTier(&model, *req.ServiceTier)
+	supported := *req.ServiceTier == types.ServiceTierDefault
+	if !supported {
+		if model, err := e.SessionModel(); err == nil {
+			supported = types.SupportsServiceTier(&model, *req.ServiceTier)
+		}
 	}
 	effective := *req.ServiceTier
 	if effective != types.ServiceTierDefault && !supported {
@@ -276,10 +278,7 @@ func (w *Worker) HandleCycleModel(payload json.RawMessage) DaemonResponse {
 			}
 		}
 	}
-	index := (currentIndex + 1) % len(selected)
-	if req.Direction == "backward" {
-		index = (currentIndex + len(selected) - 1) % len(selected)
-	}
+	index := cycleModelIndex(currentIndex, len(selected), req.Direction)
 	next := selected[index]
 	provider, id := next.Provider, next.ID
 	body, _ := json.Marshal(map[string]string{"provider": provider, "modelId": id})
@@ -301,4 +300,11 @@ func (w *Worker) HandleCycleModel(payload json.RawMessage) DaemonResponse {
 		return string(*e.ServiceTier())
 	}(), "isScoped": len(scoped) > 0})
 	return responseSuccess(nil, command, data)
+}
+
+func cycleModelIndex(current, count int, direction string) int {
+	if direction == "backward" {
+		return (current + count - 1) % count
+	}
+	return (current + 1) % count
 }

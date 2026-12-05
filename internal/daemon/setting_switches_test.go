@@ -35,6 +35,15 @@ func TestCycleModelOnUnsupportedEngineFails(t *testing.T) {
 	}
 }
 
+func TestCycleModelIndexUsesFirstCandidateWhenCurrentIsMissing(t *testing.T) {
+	if got := cycleModelIndex(0, 3, "forward"); got != 1 {
+		t.Fatalf("forward index = %d, want 1", got)
+	}
+	if got := cycleModelIndex(0, 3, "backward"); got != 2 {
+		t.Fatalf("backward index = %d, want 2", got)
+	}
+}
+
 func TestSetServiceTierRejectsInvalidTier(t *testing.T) {
 	w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
 	w.Core.Created = true
