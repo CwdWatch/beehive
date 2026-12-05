@@ -106,55 +106,28 @@ func (s *Supervisor) executeSavedSessionClientCommand(request clientCommandConte
 		if err := json.Unmarshal(request.command.Payload, &input); err != nil {
 			return fail(err), true
 		}
-		if input.ActiveSessionID != nil {
-			name := strings.TrimSpace(input.Name)
-			if name == "" {
-				return ClientDispatchResult{Frames: [][]byte{marshalClientFailure(id, kind, "Session name must not be empty")}}, true
-			}
-			info, ok := ReadSessionInfo(input.SessionPath)
-			if !ok {
-				return ClientDispatchResult{Frames: [][]byte{marshalClientFailure(id, kind, "Saved session not found")}}, true
-			}
-			scope := NameScope{Name: name, Depth: info.RLMDepth, ParentSessionPath: info.ParentSessionPath}
-			key := ReservationKey(scope)
-			s.mu.Lock()
-			if _, exists := s.pendingSessionNames[key]; exists {
-				s.mu.Unlock()
-				return ClientDispatchResult{Frames: [][]byte{marshalClientFailure(id, kind, NameUnavailableError(name, info.RLMDepth))}}, true
-			}
-			s.pendingSessionNames[key] = struct{}{}
+		name := strings.TrimSpace(input.Name)
+		if name == "" {
+			return ClientDispatchResult{Frames: [][]byte{marshalClientFailure(id, kind, "Session name must not be empty")}}, true
+		}
+		scope, err := s.savedSessionNameScope(input.SessionPath, name)
+		if err != nil {
+			return ClientDispatchResult{Frames: [][]byte{marshalClientFailure(id, kind, err.Error())}}, true
+		}
+		key := ReservationKey(scope)
+		s.mu.Lock()
+		if _, exists := s.pendingSessionNames[key]; exists {
 			s.mu.Unlock()
-			reservation := &SessionNameReservation{supervisor: s, key: key}
-			defer reservation.Release()
-			s.rosterMu.Lock()
-			for _, entry := range s.roster.Entries() {
-				var sibling struct {
-					Name   string  `json:"sessionName"`
-					Path   string  `json:"sessionFile"`
-					Depth  uint32  `json:"rlmDepth"`
-					Parent *string `json:"parentSessionPath"`
-				}
-				if json.Unmarshal(entry.Summary, &sibling) != nil || sibling.Name != name || sibling.Depth != info.RLMDepth || CanonicalSessionPath(sibling.Path) == CanonicalSessionPath(input.SessionPath) {
-					continue
-				}
-				sameParent := (sibling.Parent == nil && info.ParentSessionPath == nil) || (sibling.Parent != nil && info.ParentSessionPath != nil && CanonicalSessionPath(*sibling.Parent) == CanonicalSessionPath(*info.ParentSessionPath))
-				if sameParent {
-					s.rosterMu.Unlock()
-					return ClientDispatchResult{Frames: [][]byte{marshalClientFailure(id, kind, NameUnavailableError(name, info.RLMDepth))}}, true
-				}
-			}
-			s.rosterMu.Unlock()
-			matches, _ := filepath.Glob(filepath.Join(filepath.Dir(input.SessionPath), "*.jsonl"))
-			for _, path := range matches {
-				other, valid := ReadSessionInfo(path)
-				if !valid || CanonicalSessionPath(path) == CanonicalSessionPath(input.SessionPath) || other.Name == nil || *other.Name != name || other.RLMDepth != info.RLMDepth {
-					continue
-				}
-				sameParent := (other.ParentSessionPath == nil && info.ParentSessionPath == nil) || (other.ParentSessionPath != nil && info.ParentSessionPath != nil && CanonicalSessionPath(*other.ParentSessionPath) == CanonicalSessionPath(*info.ParentSessionPath))
-				if sameParent {
-					return ClientDispatchResult{Frames: [][]byte{marshalClientFailure(id, kind, NameUnavailableError(name, info.RLMDepth))}}, true
-				}
-			}
+			return ClientDispatchResult{Frames: [][]byte{marshalClientFailure(id, kind, NameUnavailableError(name, scope.Depth))}}, true
+		}
+		s.pendingSessionNames[key] = struct{}{}
+		s.mu.Unlock()
+		reservation := &SessionNameReservation{supervisor: s, key: key}
+		defer reservation.Release()
+		if err := s.assertFamilyNameAvailable(scope); err != nil {
+			return ClientDispatchResult{Frames: [][]byte{marshalClientFailure(id, kind, err.Error())}}, true
+		}
+		if input.ActiveSessionID != nil {
 			worker := s.registry.Get(*input.ActiveSessionID)
 			if worker == nil {
 				return ClientDispatchResult{Frames: [][]byte{marshalClientFailure(id, kind, unknownActiveSession(*input.ActiveSessionID))}}, true
@@ -169,69 +142,11 @@ func (s *Supervisor) executeSavedSessionClientCommand(request clientCommandConte
 			}
 			return ClientDispatchResult{Frames: [][]byte{stampClientResponse(reply.RelayedPayload(), id, kind)}}, true
 		}
-		name := strings.TrimSpace(input.Name)
-		if name == "" {
-			return ClientDispatchResult{Frames: [][]byte{marshalClientFailure(id, kind, "Session name must not be empty")}}, true
-		}
-		info, ok := ReadSessionInfo(input.SessionPath)
-		if !ok {
-			return ClientDispatchResult{Frames: [][]byte{marshalClientFailure(id, kind, "Saved session not found")}}, true
-		}
-		scope := NameScope{Name: name, Depth: info.RLMDepth, ParentSessionPath: info.ParentSessionPath}
-		key := ReservationKey(scope)
-		s.mu.Lock()
-		if _, exists := s.pendingSessionNames[key]; exists {
-			s.mu.Unlock()
-			return ClientDispatchResult{Frames: [][]byte{marshalClientFailure(id, kind, NameUnavailableError(name, info.RLMDepth))}}, true
-		}
-		s.pendingSessionNames[key] = struct{}{}
-		s.mu.Unlock()
-		reservation := &SessionNameReservation{supervisor: s, key: key}
-		defer reservation.Release()
-		// Check resident as well as catalog siblings in the same RLM family.
-		s.rosterMu.Lock()
-		for _, entry := range s.roster.Entries() {
-			var sibling struct {
-				Name   string  `json:"sessionName"`
-				Path   string  `json:"sessionFile"`
-				Depth  uint32  `json:"rlmDepth"`
-				Parent *string `json:"parentSessionPath"`
-			}
-			if json.Unmarshal(entry.Summary, &sibling) != nil || sibling.Name != name || CanonicalSessionPath(sibling.Path) == CanonicalSessionPath(input.SessionPath) || sibling.Depth != info.RLMDepth {
-				continue
-			}
-			sameParent := (sibling.Parent == nil && info.ParentSessionPath == nil) || (sibling.Parent != nil && info.ParentSessionPath != nil && CanonicalSessionPath(*sibling.Parent) == CanonicalSessionPath(*info.ParentSessionPath))
-			if sameParent {
-				s.rosterMu.Unlock()
-				return ClientDispatchResult{Frames: [][]byte{marshalClientFailure(id, kind, NameUnavailableError(name, info.RLMDepth))}}, true
-			}
-		}
-		s.rosterMu.Unlock()
-		// Ensure no saved sibling acquired the name since the reservation was made.
-		matches, _ := filepath.Glob(filepath.Join(filepath.Dir(input.SessionPath), "*.jsonl"))
-		for _, path := range matches {
-			other, valid := ReadSessionInfo(path)
-			if !valid || CanonicalSessionPath(path) == CanonicalSessionPath(input.SessionPath) || other.Name == nil || *other.Name != name || other.RLMDepth != info.RLMDepth {
-				continue
-			}
-			sameParent := (other.ParentSessionPath == nil && info.ParentSessionPath == nil) || (other.ParentSessionPath != nil && info.ParentSessionPath != nil && CanonicalSessionPath(*other.ParentSessionPath) == CanonicalSessionPath(*info.ParentSessionPath))
-			if sameParent {
-				return ClientDispatchResult{Frames: [][]byte{marshalClientFailure(id, kind, NameUnavailableError(name, info.RLMDepth))}}, true
-			}
-		}
 		if err := AppendSavedSessionName(input.SessionPath, name); err != nil {
 			return fail(err), true
 		}
-		ledger, err := s.rlmSpawnLedgerFor(nil)
-		if err == nil {
-			edges, _, readErr := ledger.Read()
-			if readErr == nil {
-				for _, edge := range edges {
-					if CanonicalSessionPath(edge.Child) == CanonicalSessionPath(input.SessionPath) && !edge.Deleted {
-						_ = ledger.AppendRename(edge.ChildID, edge.Child, name)
-					}
-				}
-			}
+		if ledger, err := s.rlmSpawnLedgerFor(nil); err == nil {
+			_ = ledger.AppendRenameByChildPath(input.SessionPath, name)
 		}
 		s.rosterMu.Lock()
 		row := s.roster.BySessionFile(input.SessionPath)
@@ -260,6 +175,19 @@ func (s *Supervisor) executeSavedSessionClientCommand(request clientCommandConte
 		if err := json.Unmarshal(request.command.Payload, &input); err != nil {
 			return fail(err), true
 		}
+		canonical := CanonicalSessionPath(input.SessionPath)
+		s.rosterMu.Lock()
+		row := s.roster.BySessionFile(canonical)
+		s.rosterMu.Unlock()
+		if row != nil {
+			var summary struct {
+				ActiveSessionID *string `json:"activeSessionId"`
+				RuntimeKind     *string `json:"runtimeKind"`
+			}
+			if json.Unmarshal(row.Summary, &summary) == nil && summary.ActiveSessionID != nil && *summary.ActiveSessionID != "" {
+				return ClientDispatchResult{Frames: [][]byte{marshalClientFailure(id, kind, "Cannot delete the currently active session")}}, true
+			}
+		}
 		if worker := s.registry.FindBySessionFile(input.SessionPath); worker != nil {
 			if worker.DescriptorSnapshot().OwnerClientID != nil && *worker.DescriptorSnapshot().OwnerClientID != request.clientID {
 				return ClientDispatchResult{Frames: [][]byte{marshalClientFailure(id, kind, unknownActiveSession(input.SessionPath))}}, true
@@ -274,42 +202,22 @@ func (s *Supervisor) executeSavedSessionClientCommand(request clientCommandConte
 			}
 			return ClientDispatchResult{Frames: [][]byte{stampClientResponse(reply.RelayedPayload(), id, kind)}}, true
 		}
-		canonical := CanonicalSessionPath(input.SessionPath)
-		s.rosterMu.Lock()
-		row := s.roster.BySessionFile(input.SessionPath)
-		s.rosterMu.Unlock()
-		var deleteUsage *SessionUsageSummary
-		var deleteByModel []ModelUsageSummary
-		childSession, infoFound, runtimeKindKnown := false, false, false
-		if info, ok := ReadSessionInfo(input.SessionPath); ok {
-			infoFound = true
-			childSession = info.ParentSessionPath != nil || info.RLMDepth > 0
-			if childSession && info.Usage != nil {
-				copy := *info.Usage
-				deleteUsage = &copy
-				deleteByModel, _ = OwnUsageByModelOf(input.SessionPath, *info.Usage)
-			}
-		}
+		var runtimeKind *string
 		if row != nil {
-			var runtime struct {
-				Kind *string `json:"runtimeKind"`
+			var summary struct {
+				RuntimeKind *string `json:"runtimeKind"`
 			}
-			if json.Unmarshal(row.Summary, &runtime) == nil && runtime.Kind != nil {
-				runtimeKindKnown = true
-				if *runtime.Kind == "subagent" {
-					childSession = true
-				}
+			if json.Unmarshal(row.Summary, &summary) == nil {
+				runtimeKind = summary.RuntimeKind
 			}
 		}
-		if !infoFound && !runtimeKindKnown {
-			childSession = true
-		}
-		result := DeleteSessionFileAfterRemoved(input.SessionPath, func(path string) {
+		capture := captureSavedSessionDelete(input.SessionPath, runtimeKind)
+		result := DeleteSessionFile(input.SessionPath)
+		if result.OK {
 			s.invalidatePassiveCatalog()
-			if childSession {
-				ledger, err := s.rlmSpawnLedgerFor(nil)
-				if err == nil {
-					captured, tombstoneErr := ledger.TombstoneChildPathWithUsage(canonical, "user", deleteUsage, deleteByModel)
+			if capture.child {
+				if ledger, err := s.rlmSpawnLedgerFor(nil); err == nil {
+					captured, tombstoneErr := ledger.TombstoneChildPathWithUsage(capture.canonicalPath, "user", capture.usage, capture.usageByModel)
 					if tombstoneErr == nil && captured > 0 {
 						s.noteDeletedChildUsageCaptured("saved_delete", captured)
 					}
@@ -325,7 +233,7 @@ func (s *Supervisor) executeSavedSessionClientCommand(request clientCommandConte
 				removed = append(removed, row.AgentID)
 			}
 			s.PushRosterUpdate(changed, removed)
-		})
+		}
 		if !result.OK {
 			return ClientDispatchResult{Frames: [][]byte{marshalClientFailure(id, kind, result.Error)}}, true
 		}

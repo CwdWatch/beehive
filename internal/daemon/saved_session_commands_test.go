@@ -1,6 +1,8 @@
 package daemon
 
 import (
+	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -70,5 +72,45 @@ func TestContextHealthProjectUsesInclusiveThresholds(t *testing.T) {
 	query.minActiveSeconds = nil
 	if got := query.project(summary); got != nil {
 		t.Fatalf("tool threshold should reject the row, got %#v", got)
+	}
+}
+
+func TestSavedDeleteRejectsActiveRosterSession(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "active.jsonl")
+	if err := os.WriteFile(path, []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	roster := NewAgentRoster()
+	summary, err := json.Marshal(map[string]any{
+		"sessionId": "durable", "activeSessionId": "active", "sessionFile": path,
+		"runtimeKind": "top-level",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	roster.WriteSummary(summary, nil, nil)
+	s := &Supervisor{registry: NewSessionRegistry(), roster: roster}
+	payload, err := json.Marshal(map[string]any{"sessionPath": path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := clientCommandContext{
+		ctx:      context.Background(),
+		envelope: ParsedDaemonCommand{ID: "delete", Type: "delete_saved_session"},
+		command:  DaemonCommand{Type: "delete_saved_session", Payload: payload},
+	}
+	result, handled := s.executeSavedSessionClientCommand(request)
+	if !handled || len(result.Frames) != 1 {
+		t.Fatalf("delete result = %#v, handled=%v", result, handled)
+	}
+	var response map[string]any
+	if err := json.Unmarshal(result.Frames[0], &response); err != nil {
+		t.Fatal(err)
+	}
+	if response["success"] != false || response["error"] != "Cannot delete the currently active session" {
+		t.Fatalf("active-session delete response = %#v", response)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("active session file was removed: %v", err)
 	}
 }
