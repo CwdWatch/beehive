@@ -155,3 +155,15 @@ func (v AgentStartupStage) Track(c *TelemetryClient) {
 	}
 	c.Track("agent startup stage", p)
 }
+
+// WebCredentialFlowFinished records one completed web credential flow.
+type WebCredentialFlowFinished struct {
+	Flow, Outcome string
+}
+
+func (v WebCredentialFlowFinished) Track(c *TelemetryClient) {
+	p := NewProperties()
+	p.Set("flow", v.Flow)
+	p.Set("outcome", v.Outcome)
+	c.Track("web credential flow finished", p)
+}

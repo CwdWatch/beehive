@@ -2,7 +2,9 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"strings"
 
@@ -20,11 +22,12 @@ const (
 // probeGhAuth distinguishes an absent GitHub CLI from an installed CLI that is
 // not authenticated. A non-zero auth status is treated as not logged in.
 func probeGhAuth(ctx context.Context) ghAuthStatus {
-	if _, err := exec.LookPath("gh"); err != nil {
-		return ghAuthNotInstalled
-	}
 	if err := exec.CommandContext(ctx, "gh", "auth", "status").Run(); err != nil {
-		return ghAuthNotLoggedIn
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			return ghAuthNotLoggedIn
+		}
+		return ghAuthNotInstalled
 	}
 	return ghAuthOK
 }
@@ -51,5 +54,9 @@ func gistOutcome(ctx context.Context, file string) (web.ShareLinks, error) {
 	if id == "" {
 		return web.ShareLinks{}, fmt.Errorf("Failed to parse gist ID from gh output")
 	}
-	return web.ShareLinks{GistURL: gistURL, PreviewURL: "https://pi.dev/session/#" + id}, nil
+	viewer := os.Getenv("BEEHIVE_SHARE_VIEWER_URL")
+	if viewer == "" {
+		viewer = "https://pi.dev/session/"
+	}
+	return web.ShareLinks{GistURL: gistURL, PreviewURL: viewer + "#" + id}, nil
 }

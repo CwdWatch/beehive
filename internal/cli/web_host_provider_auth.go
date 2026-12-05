@@ -8,7 +8,7 @@ import (
 type panelCodexOAuth struct{ http ai.CodexHttp }
 
 func (o panelCodexOAuth) Login(ctx context.Context, ui CodexLoginUI, originator string) (CodexCredentials, error) {
-	c, err := ai.LoginOpenAICodex(ctx, o.http, codexOAuthUI{ui}, originator)
+	c, err := ai.LoginOpenAICodex(ctx, o.http, codexOAuthUI{ui: ui, ctx: ctx}, originator)
 	if err != nil {
 		return CodexCredentials{}, err
 	}
@@ -16,7 +16,10 @@ func (o panelCodexOAuth) Login(ctx context.Context, ui CodexLoginUI, originator 
 	return CodexCredentials{Access: c.Access, Refresh: c.Refresh, AccountID: c.AccountID, Expires: &expires}, nil
 }
 
-type codexOAuthUI struct{ ui CodexLoginUI }
+type codexOAuthUI struct {
+	ui  CodexLoginUI
+	ctx context.Context
+}
 
 func (u codexOAuthUI) OnAuth(url string, instructions *string) {
 	text := ""
@@ -30,7 +33,7 @@ func (u codexOAuthUI) IsCancelled() bool { return u.ui.IsCancelled() }
 func (u codexOAuthUI) ManualCodeInput() <-chan *string {
 	c := make(chan *string, 1)
 	go func() {
-		v, e := u.ui.ManualCode(context.Background())
+		v, e := u.ui.ManualCode(u.ctx)
 		if e != nil {
 			c <- nil
 		} else {
@@ -43,7 +46,7 @@ func (u codexOAuthUI) ManualCodeInput() <-chan *string {
 func (u codexOAuthUI) Prompt(p ai.OAuthPrompt) <-chan *string {
 	c := make(chan *string, 1)
 	go func() {
-		v, e := u.ui.Prompt(context.Background(), p.Message)
+		v, e := u.ui.Prompt(u.ctx, p.Message)
 		if e != nil {
 			c <- nil
 		} else {

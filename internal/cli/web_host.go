@@ -6,20 +6,24 @@ import (
 	"fmt"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 
-	"github.com/csmoke66/beehive/internal/ai"
 	"github.com/csmoke66/beehive/internal/core"
+	"github.com/csmoke66/beehive/internal/telemetry"
 	"github.com/csmoke66/beehive/internal/types"
 	"github.com/csmoke66/beehive/internal/web"
 )
 
-type CliWebHost struct{ CWD, AgentDir string }
+type CliWebHost struct {
+	CWD, AgentDir          string
+	telemetryClientFactory func(cwd, agentDir string) *telemetry.TelemetryClient
+}
 
-func NewCliWebHost(cwd, agentDir string) *CliWebHost { return &CliWebHost{cwd, agentDir} }
-func (h *CliWebHost) SettingsPath() string           { return filepath.Join(h.AgentDir, "settings.json") }
+func NewCliWebHost(cwd, agentDir string) *CliWebHost {
+	return &CliWebHost{CWD: cwd, AgentDir: agentDir, telemetryClientFactory: core.CliBridgeWebTelemetryClient}
+}
+func (h *CliWebHost) SettingsPath() string { return filepath.Join(h.AgentDir, "settings.json") }
 func (h *CliWebHost) LoginURL(base, flow string) string {
 	u, e := url.Parse(base)
 	if e != nil {
@@ -38,6 +42,12 @@ func (h *CliWebHost) ProviderRows(_ context.Context, mode web.AuthMode) []web.Pr
 	return ProviderLoginRows(h.AgentDir)
 }
 func (h *CliWebHost) RunFlow(ctx context.Context, req web.FlowRequest, ui web.FlowUI) web.FlowOutcome {
+	outcome := h.runFlow(ctx, req, ui)
+	h.trackWebCredentialFlow(req.Kind, outcome)
+	return outcome
+}
+
+func (h *CliWebHost) runFlow(ctx context.Context, req web.FlowRequest, ui web.FlowUI) web.FlowOutcome {
 	var result ProviderAuthResult
 	switch req.Kind {
 	case "providerKey":
@@ -96,26 +106,45 @@ func (h *CliWebHost) RunFlow(ctx context.Context, req web.FlowRequest, ui web.Fl
 		if row.AuthType != web.AuthOauth {
 			return web.FlowOutcome{Kind: "error", Message: "Provider requires an API key."}
 		}
-		panel := &PanelSubscriptionLoginUI{Cancelled: ui.Cancelled, AuthURL: func(u string, instructions *string) { ui.AuthURL(u, instructions) }, Progress: ui.Progress, Waiting: ui.Waiting, PastePrompt: func(c context.Context, prompt string, allowEmpty, masked bool) (string, error) {
-			value, err := ui.Prompt(c, prompt, web.PromptInput{Masked: masked, AllowEmpty: allowEmpty})
-			if err != nil {
-				return "", err
-			}
-			if value == nil {
-				return "", context.Canceled
-			}
-			return *value, nil
-		}}
-		switch req.Provider {
-		case "anthropic":
-			result = RunAnthropicSubscriptionLogin(ctx, h.AgentDir, row.Name, ai.NewHTTPClient(), panel)
-		case "github-copilot":
-			result = RunGitHubCopilotSubscriptionLogin(ctx, h.AgentDir, row.Name, ai.NewReqwestProviderHttp(), panel)
-		case "xai":
-			result = RunXaiSubscriptionLogin(ctx, h.AgentDir, row.Name, ai.NewReqwestProviderHttp(), panel)
-		default:
-			return web.FlowOutcome{Kind: "error", Message: "OAuth login for this provider is unavailable in the Go host."}
+		panel := &PanelSubscriptionLoginUI{
+			Cancelled: ui.Cancelled,
+			AuthURL:   func(u string, instructions *string) { ui.AuthURL(u, instructions) },
+			Progress:  ui.Progress,
+			Waiting:   ui.Waiting,
+			PastePrompt: func(c context.Context, prompt string, allowEmpty, masked bool) (string, error) {
+				value, err := ui.Prompt(c, prompt, web.PromptInput{Masked: masked, AllowEmpty: allowEmpty})
+				if err != nil {
+					return "", err
+				}
+				if value == nil {
+					return "", context.Canceled
+				}
+				return *value, nil
+			},
+			ProviderID: req.Provider,
+			Context:    ctx,
 		}
+		codexUI := &PanelCodexLoginUI{
+			Cancelled: panel.Cancelled,
+			AuthURL: func(u, instructions string) {
+				var value *string
+				if instructions != "" {
+					value = &instructions
+				}
+				panel.OnAuth(u, value)
+			},
+			Paste: func(c context.Context, prompt string) (string, error) {
+				value, err := ui.Prompt(c, prompt, web.PromptInput{Masked: true})
+				if err != nil {
+					return "", err
+				}
+				if value == nil {
+					return "", context.Canceled
+				}
+				return *value, nil
+			},
+		}
+		result = RunWebProviderLogin(ctx, h.AgentDir, row.Name, req.Provider, panel, codexUI)
 	case "mcpPaste":
 		value, err := ui.Prompt(ctx, "Paste token", web.PromptInput{Masked: true})
 		if err != nil {
@@ -141,10 +170,55 @@ func (h *CliWebHost) RunFlow(ctx context.Context, req web.FlowRequest, ui web.Fl
 	default:
 		return web.FlowOutcome{Kind: "error", Message: "Unknown flow request."}
 	}
-	_ = ctx
-	_ = ui
 	return providerWebOutcome(result)
 }
+func webFlowTelemetryName(kind string) string {
+	switch kind {
+	case "providerKey":
+		return "provider_key"
+	case "providerLogin":
+		return "provider_login"
+	case "providerLogout":
+		return "provider_logout"
+	case "mcpLogin":
+		return "mcp_login"
+	case "mcpPaste":
+		return "mcp_paste"
+	case "mcpKey":
+		return "mcp_key"
+	case "mcpLogout":
+		return "mcp_logout"
+	default:
+		return ""
+	}
+}
+
+func (h *CliWebHost) trackWebCredentialFlow(kind string, outcome web.FlowOutcome) {
+	flow := webFlowTelemetryName(kind)
+	outcomeName := outcome.Kind
+	if flow == "" {
+		return
+	}
+	switch outcomeName {
+	case "status", "error", "cancelled":
+	default:
+		return
+	}
+	cwd, agentDir := h.CWD, h.AgentDir
+	factory := h.telemetryClientFactory
+	if factory == nil {
+		factory = core.CliBridgeWebTelemetryClient
+	}
+	go func() {
+		if !core.CliBridgeTelemetryEnabled(cwd, agentDir) {
+			return
+		}
+		client := factory(cwd, agentDir)
+		telemetry.WebCredentialFlowFinished{Flow: flow, Outcome: outcomeName}.Track(client)
+		_ = client.Shutdown(context.Background())
+	}()
+}
+
 func providerWebOutcome(r ProviderAuthResult) web.FlowOutcome {
 	return web.FlowOutcome{Kind: r.Kind, Message: r.Message}
 }
@@ -239,23 +313,15 @@ func (h *CliWebHost) SetGlobalModels(models []string) error {
 	return h.settings().SetGlobalModels(models)
 }
 func (h *CliWebHost) ShareGist(ctx context.Context, file *os.File) (web.ShareLinks, error) {
-	if _, err := exec.LookPath("gh"); err != nil {
+	switch probeGhAuth(ctx) {
+	case ghAuthOK:
+		return gistOutcome(ctx, file.Name())
+	case ghAuthNotLoggedIn:
+		return web.ShareLinks{}, fmt.Errorf("GitHub CLI is not logged in. Run 'gh auth login' first.")
+	case ghAuthNotInstalled:
 		return web.ShareLinks{}, fmt.Errorf("GitHub CLI (gh) is not installed. Install it from https://cli.github.com/")
 	}
-	status := exec.CommandContext(ctx, "gh", "auth", "status")
-	if err := status.Run(); err != nil {
-		return web.ShareLinks{}, fmt.Errorf("GitHub CLI is not logged in. Run 'gh auth login' first.")
-	}
-	out, err := exec.CommandContext(ctx, "gh", "gist", "create", "--public=false", file.Name()).CombinedOutput()
-	if err != nil {
-		return web.ShareLinks{}, fmt.Errorf("%s", strings.TrimSpace(string(out)))
-	}
-	gist := strings.TrimSpace(string(out))
-	id := filepath.Base(gist)
-	if !strings.Contains(gist, "gist.github.com/") || id == "" {
-		return web.ShareLinks{}, fmt.Errorf("Failed to parse gist ID from gh output")
-	}
-	return web.ShareLinks{GistURL: gist, PreviewURL: "https://pi.dev/session/#" + id}, nil
+	return web.ShareLinks{}, fmt.Errorf("unknown GitHub CLI authentication status")
 }
 
 type cliMcpLoginUI struct {
