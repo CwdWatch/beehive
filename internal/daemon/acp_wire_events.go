@@ -1,7 +1,6 @@
 package daemon
 
 import (
-	"encoding/base64"
 	"fmt"
 	"strings"
 )
@@ -275,7 +274,13 @@ func acpIpythonRichOutput(v any) any {
 				} else if strings.HasSuffix(s, "=") {
 					padding = 1
 				}
-				row["bytes"] = uint64(len(s))*3/4 - padding
+				decodedLength := uint64(len(s)) * 3 / 4
+				if padding > decodedLength {
+					decodedLength = 0
+				} else {
+					decodedLength -= padding
+				}
+				row["bytes"] = decodedLength
 			}
 			attachments = append(attachments, row)
 		}

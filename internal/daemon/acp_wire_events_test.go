@@ -20,6 +20,16 @@ func TestAcpToolResultText(t *testing.T) {
 	}
 }
 
+func TestAcpIpythonRichOutputHandlesInvalidBase64Padding(t *testing.T) {
+	got := acpIpythonRichOutput(map[string]any{"details": map[string]any{
+		"attachments": []any{map[string]any{"data": "="}},
+	}}).(map[string]any)
+	attachments := got["attachments"].([]any)
+	if bytes := attachments[0].(map[string]any)["bytes"]; bytes != uint64(0) {
+		t.Fatalf("decoded byte length = %#v, want 0", bytes)
+	}
+}
+
 func TestAcpWireUpdatesPreservePythonAndRichToolContract(t *testing.T) {
 	start := AcpWireUpdates(map[string]any{"type": "tool_execution_start", "toolCallId": "p", "toolName": "ipython", "args": map[string]any{"code": "x=1", "hidden": true}}, &AcpWireMappingState{})
 	if start[0]["title"] != "Python cell" || start[0]["rawInput"].(map[string]any)["code"] != "x=1" {
