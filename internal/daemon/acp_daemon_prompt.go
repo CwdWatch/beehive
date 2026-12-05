@@ -1,7 +1,6 @@
 package daemon
 
 import (
-	"fmt"
 	"github.com/csmoke66/beehive/internal/core"
 	"github.com/csmoke66/beehive/internal/types"
 )
@@ -22,8 +21,8 @@ func AcpPromptBlockError(id any, reason error) map[string]any {
 }
 
 // AcpTurnFailure renders a daemon prompt failure using the ACP error frame.
-func AcpTurnFailure(id any, failure, message string) map[string]any {
-	return ErrorResponse(id, INTERNAL_ERROR, fmt.Sprintf("%s: %s", failure, message), nil)
+func AcpTurnFailure(id any, failure, details string) map[string]any {
+	return AcpTurnFailureError(id, failure, details)
 }
 
 // AcpPromptBackend is the daemon boundary used by one ACP prompt turn.
@@ -62,7 +61,9 @@ func AcpPromptErrorBoundary(producer *AcpUpdateProducer, turnID uint64) {
 }
 func AcpPromptFailure(id any, failure, message string, producer *AcpUpdateProducer, state *AcpDaemonState, admissionID string) map[string]any {
 	if producer != nil {
-		AcpPromptErrorBoundary(producer, producer.ActivePromptTurn())
+		turnID := producer.ActivePromptTurn()
+		AcpPromptErrorBoundary(producer, turnID)
+		producer.FinishPrompt(turnID)
 	}
 	state.AcpFinishPrompt(admissionID)
 	return AcpTurnFailure(id, failure, message)
@@ -92,12 +93,12 @@ func AcpRunPrompt(id any, params map[string]any, admissionID string, state *AcpD
 	}
 	state.mu.Unlock()
 	if producer == nil {
-		return AcpPromptFailure(id, "session", "hosted producer is unavailable", nil, state, admissionID)
+		return AcpPromptFailure(id, "hosted session is unavailable", "hosted producer is unavailable", nil, state, admissionID)
 	}
 	turnID := producer.ActivePromptTurn()
 	events, err := backend.Prompt(sessionID, admissionID, text, images)
 	if err != nil {
-		return AcpPromptFailure(id, "prompt", err.Error(), producer, state, admissionID)
+		return AcpPromptFailure(id, err.Error(), err.Error(), producer, state, admissionID)
 	}
 	var assistantStop *types.StopReason
 	mapping := AcpWireMappingState{}
