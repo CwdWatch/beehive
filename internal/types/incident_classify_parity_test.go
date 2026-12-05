@@ -58,6 +58,17 @@ func TestCrashDiagnosticWithoutWorkerID(t *testing.T) {
 	}
 }
 
+func TestProviderFailureNullFieldsMatchRustDefaults(t *testing.T) {
+	entry := IncidentLogEntry{TimeMs: 43, Level: "error", Component: "ai.provider", Msg: "provider stream failure", Fields: NewOrderedObject()}
+	entry.Fields.Set("kind", []byte("null"))
+	entry.Fields.Set("status", []byte("null"))
+	got := ClassifyIncidentEntry(entry, WorkerPidMap{})
+	want := &IncidentEvent{TimeMs: 43, Severity: IncidentSeverityError, Category: IncidentCategoryAnomaly, EventClass: "provider", Subject: "provider", Summary: "provider stream failure (unknown) for provider"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("event = %#v, want %#v", got, want)
+	}
+}
+
 func TestCrashForwardDuplicateOnlyCrossComponent(t *testing.T) {
 	socket := "/tmp/worker-abc-5b1d3aeb91ee.sock"
 	pid := int64(15)

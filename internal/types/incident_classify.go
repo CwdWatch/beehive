@@ -107,13 +107,16 @@ func ClassifyIncidentEntry(e IncidentLogEntry, pids WorkerPidMap) *IncidentEvent
 		if m == "provider stream failure" {
 			kind := "unknown"
 			if raw, ok := e.Fields.Values["kind"]; ok {
-				_ = json.Unmarshal(raw, &kind)
+				var value *string
+				if json.Unmarshal(raw, &value) == nil && value != nil {
+					kind = *value
+				}
 			}
 			status := ""
 			if raw, ok := e.Fields.Values["status"]; ok {
-				var n int64
-				if json.Unmarshal(raw, &n) == nil {
-					status = fmt.Sprintf(" %d", n)
+				var value *int64
+				if json.Unmarshal(raw, &value) == nil && value != nil {
+					status = fmt.Sprintf(" %d", *value)
 				}
 			}
 			summary = fmt.Sprintf("provider stream failure (%s%s) for %s", kind, status, sub)
