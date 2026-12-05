@@ -6,7 +6,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	agent "github.com/csmoke66/beehive/internal/agent"
 )
@@ -49,14 +48,16 @@ func TestSideQuestionRunClonesStateAndEmitsPartial(t *testing.T) {
 	stream := func(ctx context.Context, m agent.Model, l agent.LlmContext, o agent.StreamRequestOptions) (agent.ModelStream, error) {
 		return provider.Stream(ctx, m, l, o)
 	}
-	parent := agent.NewAgent(agent.AgentOptions{InitialState: agent.AgentInitialState{Model: &model, SystemPrompt: ptrSide("main"), Messages: []agent.AgentMessage{agent.User("main context")}}, StreamFn: stream})
+	historyChanges := 0
+	parent := agent.NewAgent(agent.AgentOptions{InitialState: agent.AgentInitialState{Model: &model, SystemPrompt: ptrSide("main"), Messages: []agent.AgentMessage{agent.User("main context")}}, StreamFn: stream, MessageHistoryChanged: func([]agent.AgentMessage) { historyChanges++ }})
+	historyChanges = 0
 	seen := ""
 	result := RunSideQuestion(context.Background(), parent, stream, "question", nil, ProviderRetryPolicy{}, agent.Never(), func(s string) bool { seen = s; return true })
 	if result.Status != SideQuestionComplete || result.Answer != "answer" || seen != "answer" {
 		t.Fatalf("result=%+v partial=%q", result, seen)
 	}
-	if len(parent.State().Messages) != 1 {
-		t.Fatal("side thread mutated parent history")
+	if len(parent.State().Messages) != 1 || historyChanges != 0 {
+		t.Fatalf("side thread mutated parent history or invoked its hook: rows=%d hook=%d", len(parent.State().Messages), historyChanges)
 	}
 	if len(provider.Calls()) != 1 || len(provider.Calls()[0].Messages) < 2 {
 		t.Fatal("side prompt did not include cloned context")
@@ -121,32 +122,21 @@ func TestSideQuestionExternalAbortStopsStalledStream(t *testing.T) {
 	}
 	parent := agent.NewAgent(agent.AgentOptions{InitialState: agent.AgentInitialState{Model: &model}, StreamFn: stream})
 	controller := agent.NewAbortController()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	resultCh := make(chan SideQuestionResult, 1)
 	partialDelivered := make(chan struct{})
-	var once sync.Once
+	resultCh := make(chan SideQuestionResult, 1)
 	go func() {
-		resultCh <- RunSideQuestion(ctx, parent, stream, "question", nil, ProviderRetryPolicy{}, controller.Signal(), func(text string) bool {
+		resultCh <- RunSideQuestion(context.Background(), parent, stream, "question", nil, ProviderRetryPolicy{}, controller.Signal(), func(text string) bool {
 			if text == "partial answer" {
-				once.Do(func() { close(partialDelivered) })
+				close(partialDelivered)
 			}
 			return true
 		})
 	}()
-	select {
-	case <-partialDelivered:
-	case <-ctx.Done():
-		t.Fatalf("partial answer was not delivered before timeout: %v", ctx.Err())
-	}
+	<-partialDelivered
 	controller.Abort()
-	select {
-	case result := <-resultCh:
-		if result.Status != SideQuestionCancelled || result.Answer != "partial answer" {
-			t.Fatalf("result=%+v", result)
-		}
-	case <-ctx.Done():
-		t.Fatalf("side question did not stop after abort: %v", ctx.Err())
+	result := <-resultCh
+	if result.Status != SideQuestionCancelled || result.Answer != "partial answer" {
+		t.Fatalf("result=%+v", result)
 	}
 }
 
