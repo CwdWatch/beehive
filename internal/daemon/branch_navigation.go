@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"strings"
 
 	"github.com/csmoke66/beehive/internal/core"
 	"github.com/csmoke66/beehive/internal/types"
@@ -20,28 +21,7 @@ type SessionTreeEntry struct {
 
 // CustomMessageText returns string content or concatenated text blocks for custom entries.
 func CustomMessageText(entry SessionTreeEntry) *string {
-	raw := entry.Fields["content"]
-	var text string
-	if json.Unmarshal(raw, &text) == nil {
-		return &text
-	}
-	var blocks []struct {
-		Type string `json:"type"`
-		Text string `json:"text"`
-	}
-	if json.Unmarshal(raw, &blocks) != nil {
-		return nil
-	}
-	out := ""
-	for _, block := range blocks {
-		if block.Type == "text" {
-			out += block.Text
-		}
-	}
-	if out == "" {
-		return nil
-	}
-	return &out
+	return customMessageContentText(entry.Fields["content"])
 }
 
 // NavigationPoint selects the parent of user/custom-message entries, and the entry itself otherwise.
@@ -62,38 +42,28 @@ func SessionNavigationPoint(target SessionStoreEntry) (*string, *string) {
 		return target.ParentID, &text
 	}
 	if target.Type == "custom_message" {
-		text := customMessageEntryText(target)
-		return target.ParentID, text
+		return target.ParentID, customMessageContentText(target.Fields["content"])
 	}
 	id := target.ID
 	return &id, nil
 }
-func customMessageEntryText(entry SessionStoreEntry) *string {
-	raw, ok := entry.Fields["content"]
-	if !ok {
-		return nil
-	}
-	var text string
+func customMessageContentText(raw json.RawMessage) *string {
+	var text *string
 	if json.Unmarshal(raw, &text) == nil {
-		return &text
+		return text
 	}
-	var blocks []struct {
-		Type string `json:"type"`
-		Text string `json:"text"`
-	}
+	var blocks []json.RawMessage
 	if json.Unmarshal(raw, &blocks) != nil {
 		return nil
 	}
-	out := ""
-	for _, b := range blocks {
-		if b.Type == "text" {
-			out += b.Text
+	var out strings.Builder
+	for _, block := range blocks {
+		fields := rawObject(block)
+		if rawStringValue(fields["type"]) == "text" {
+			out.WriteString(rawStringValue(fields["text"]))
 		}
 	}
-	if out == "" {
-		return nil
-	}
-	return &out
+	return optionalString(out.String())
 }
 
 type BranchSummaryResult struct {

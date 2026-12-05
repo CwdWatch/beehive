@@ -72,6 +72,24 @@ func TestPrepareSessionForkRejectsNonUserReplayTarget(t *testing.T) {
 	}
 }
 
+func TestCustomNavigationRestoresOnlyValidText(t *testing.T) {
+	for _, tc := range []struct {
+		name, content string
+		want          *string
+	}{
+		{name: "null", content: `null`},
+		{name: "empty string", content: `""`, want: new("")},
+		{name: "mixed blocks", content: `[{"type":"text","text":"kept"},42,{"type":"text","text":false}]`, want: new("kept")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, text := SessionNavigationPoint(SessionStoreEntry{Type: "custom_message", Fields: map[string]json.RawMessage{"content": json.RawMessage(tc.content)}})
+			if (text == nil) != (tc.want == nil) || text != nil && *text != *tc.want {
+				t.Fatalf("editor text: got %v, want %v", text, tc.want)
+			}
+		})
+	}
+}
+
 func TestNavigateTreeRestoresSelectedBranchCompactionClock(t *testing.T) {
 	store := NewSessionFile(t.TempDir(), nil, 0)
 	selectedEpoch, abandonedEpoch := "selected", "abandoned"
