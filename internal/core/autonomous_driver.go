@@ -27,6 +27,7 @@ func NewShellAutonomousDriver(cwd string) ShellAutonomousDriver {
 }
 func (d ShellAutonomousDriver) AccountMessage(s *AutonomousRuntimeState, input, output uint64, errored bool) {
 	if s.Enabled && !errored {
+		s.TurnsUsed++
 		s.TokensUsed += input + output
 	}
 }
@@ -34,7 +35,6 @@ func (d ShellAutonomousDriver) AfterTurn(ctx context.Context, s *AutonomousRunti
 	if !s.Enabled || stopReason == "error" || stopReason == "aborted" {
 		return AutonomousFollowUp{Kind: AutonomousInactive}
 	}
-	s.TurnsUsed++
 	if len(s.Gates.Commands) > 0 {
 		allPassed := true
 		for _, command := range s.Gates.Commands {
