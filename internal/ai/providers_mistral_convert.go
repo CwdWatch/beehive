@@ -11,7 +11,7 @@ import (
 func buildMistralChatPayload(model *Model, context *Context, transformed []shared.Message, options MistralOptions) map[string]any {
 	supportsImages := false
 	for _, input := range model.Input {
-		if input == ModelInputImage {
+		if input == shared.ModelInputImage {
 			supportsImages = true
 		}
 	}
@@ -71,7 +71,7 @@ func mistralChatMessages(messages []shared.Message, supportsImages bool) []any {
 						content = append(content, map[string]any{"type": "image_url", "image_url": fmt.Sprintf("data:%s;base64,%s", b.MimeType, b.Data)})
 					}
 				case "video":
-					content = append(content, map[string]any{"type": "text", "text": unsupportedVideoPlaceholder})
+					content = append(content, map[string]any{"type": "text", "text": UnsupportedVideoPlaceholder})
 				case "opaque":
 					content = append(content, map[string]any{"type": "text", "text": SanitizeSurrogates(string(b.Raw))})
 				}
@@ -124,7 +124,7 @@ func mistralChatMessages(messages []shared.Message, supportsImages bool) []any {
 				case "text":
 					texts = append(texts, SanitizeSurrogates(b.Text))
 				case "video":
-					texts = append(texts, unsupportedVideoPlaceholder)
+					texts = append(texts, UnsupportedVideoPlaceholder)
 				case "image":
 					hasImage = true
 					if supportsImages {
