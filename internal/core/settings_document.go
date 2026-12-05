@@ -1,6 +1,10 @@
 package core
 
-import "encoding/json"
+import (
+	"encoding/json"
+
+	"github.com/csmoke66/beehive/internal/types"
+)
 
 // Settings contains optional settings values, preserving explicit absence.
 type Settings struct {
@@ -46,8 +50,8 @@ type Settings struct {
 	enableBuiltinSkills    *bool                      `json:"enableBuiltinSkills,omitempty"`
 	terminal               *TerminalSettings          `json:"terminal,omitempty"`
 	images                 *ImageSettings             `json:"images,omitempty"`
-	enabledModels          []string                   `json:"enabledModels,omitempty"`
-	allowedModels          []string                   `json:"allowedModels,omitempty"`
+	enabledModels          *[]string                  `json:"enabledModels,omitempty"`
+	allowedModels          *[]string                  `json:"allowedModels,omitempty"`
 	treeFilterMode         *string                    `json:"treeFilterMode,omitempty"`
 	chatDetail             *string                    `json:"chatDetail,omitempty"`
 	thinkingBudgets        *ThinkingBudgetsSettings   `json:"thinkingBudgets,omitempty"`
@@ -60,4 +64,5 @@ type Settings struct {
 	sessionDir             *string                    `json:"sessionDir,omitempty"`
 	requestTiming          *bool                      `json:"requestTiming,omitempty"`
 	Extra                  map[string]json.RawMessage `json:"-"`
+	ordered                types.OrderedObject
 }

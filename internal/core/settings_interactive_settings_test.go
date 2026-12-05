@@ -1,0 +1,126 @@
+package core
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+)
+
+func newInteractiveSettings(t *testing.T, global, project string) (*SettingsManager, *InMemorySettingsStorage) {
+	t.Helper()
+	storage := &InMemorySettingsStorage{}
+	if err := storage.WithLock(SettingsScopeGlobal, func(*string) *string { return &global }); err != nil {
+		t.Fatal(err)
+	}
+	if err := storage.WithLock(SettingsScopeProject, func(*string) *string { return &project }); err != nil {
+		t.Fatal(err)
+	}
+	return NewSettingsManager(storage), storage
+}
+
+func TestHarnessRefinementsSettingIsGlobalOnly(t *testing.T) {
+	settings, _ := newInteractiveSettings(t, `{"harnessRefinements":false}`, `{"harnessRefinements":true}`)
+	if settings.GetHarnessRefinements() {
+		t.Fatal("project setting overrode the global harness switch")
+	}
+	settings, _ = newInteractiveSettings(t, `{"harnessRefinements":true}`, `{"harnessRefinements":false}`)
+	if !settings.GetHarnessRefinements() {
+		t.Fatal("project setting disabled the global harness switch")
+	}
+}
+
+func TestInteractiveSettingsPreserveOptionalModelLists(t *testing.T) {
+	settings, storage := newInteractiveSettings(t, `{}`, `{"enabledModels":["project/model"]}`)
+	models := settings.GetEnabledModels()
+	if models == nil || len(*models) != 1 || (*models)[0] != "project/model" {
+		t.Fatalf("project enabled models were not merged: %v", models)
+	}
+	settings, storage = newInteractiveSettings(t, `{}`, `{}`)
+	empty := []string{}
+	if err := settings.SetEnabledModels(&empty); err != nil {
+		t.Fatal(err)
+	}
+	models = settings.GetEnabledModels()
+	if models == nil || len(*models) != 0 {
+		t.Fatalf("explicit empty enabled-model filter was lost: %v", models)
+	}
+	stored, err := storage.Read(SettingsScopeGlobal)
+	if err != nil || stored == nil || !strings.Contains(*stored, `"enabledModels": []`) {
+		t.Fatalf("explicit empty list was not persisted: %v, %v", stored, err)
+	}
+	if err := settings.SetEnabledModels(nil); err != nil {
+		t.Fatal(err)
+	}
+	if models = settings.GetEnabledModels(); models != nil {
+		t.Fatalf("cleared enabled-model filter was not absent: %v", models)
+	}
+	if err := settings.SetAllowedModels([]string{}); err != nil {
+		t.Fatal(err)
+	}
+	allowed := settings.GetAllowedModels()
+	if allowed == nil || len(allowed) != 0 {
+		t.Fatalf("explicit empty allowlist was lost: %#v", allowed)
+	}
+}
+
+func TestInteractiveSettingsIdleEvictionAndMermaidParity(t *testing.T) {
+	settings, storage := newInteractiveSettings(t, `{"idleEvictionMinutes":2.5,"markdown":{"mermaid":"invalid"}}`, `{}`)
+	if got := settings.GetIdleEvictionMinutes(); got != "2.5" {
+		t.Fatalf("idle eviction value=%q", got)
+	}
+	if got := settings.GetMermaidRenderingMode(); got != "streaming" {
+		t.Fatalf("unknown Mermaid mode should default to streaming: %q", got)
+	}
+	if err := settings.SetIdleEvictionMinutes("off"); err != nil {
+		t.Fatal(err)
+	}
+	if got := settings.GetIdleEvictionMinutes(); got != "off" {
+		t.Fatalf("idle eviction mode=%q", got)
+	}
+	if err := settings.SetIdleEvictionMinutes("NaN"); err == nil {
+		t.Fatal("non-finite idle eviction value was accepted")
+	}
+	if err := settings.SetMermaidRenderingMode("final"); err != nil {
+		t.Fatal(err)
+	}
+	if got := settings.GetMermaidRenderingMode(); got != "final" {
+		t.Fatalf("Mermaid mode=%q", got)
+	}
+	if err := settings.SetMermaidRenderingMode("unknown"); err == nil {
+		t.Fatal("unknown Mermaid mode was accepted")
+	}
+	if err := settings.SetShowImages(true); err != nil {
+		t.Fatal(err)
+	}
+	if settings.global.terminal == nil || settings.global.terminal.ShowImages == nil || !*settings.global.terminal.ShowImages {
+		t.Fatal("show-images setting was not written globally")
+	}
+	stored, err := storage.Read(SettingsScopeGlobal)
+	if err != nil || stored == nil {
+		t.Fatalf("global settings were not stored: %v", err)
+	}
+	var document map[string]any
+	if err := json.Unmarshal([]byte(*stored), &document); err != nil || document["idleEvictionMinutes"] != "off" {
+		t.Fatalf("stored settings=%v err=%v", document, err)
+	}
+}
+func TestRetryEnabledPersistsInGlobalSettings(t *testing.T) {
+	settings, storage := newInteractiveSettings(t, `{}`, `{}`)
+	if err := settings.SetRetryEnabled(true); err != nil {
+		t.Fatal(err)
+	}
+	if retry := settings.Settings().retry; retry == nil || retry.Enabled == nil || !*retry.Enabled {
+		t.Fatalf("merged retry settings = %#v", retry)
+	}
+	stored, err := storage.Read(SettingsScopeGlobal)
+	if err != nil || stored == nil {
+		t.Fatalf("read global settings = %v, %v", stored, err)
+	}
+	var saved Settings
+	if err := json.Unmarshal([]byte(*stored), &saved); err != nil {
+		t.Fatal(err)
+	}
+	if saved.retry == nil || saved.retry.Enabled == nil || !*saved.retry.Enabled {
+		t.Fatalf("persisted retry settings = %#v", saved.retry)
+	}
+}

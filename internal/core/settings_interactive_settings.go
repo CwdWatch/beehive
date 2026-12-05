@@ -1,5 +1,12 @@
 package core
 
+import (
+	"encoding/json"
+	"fmt"
+	"math"
+	"strconv"
+)
+
 func (m *SettingsManager) GetQuietStartup() bool {
 	return m.merged.quietStartup != nil && *m.merged.quietStartup
 }
@@ -163,14 +170,117 @@ func (m *SettingsManager) GetWebServerPort() *uint16 {
 	v := uint16(7878)
 	return &v
 }
-func (m *SettingsManager) GetEnabledModels() []string {
-	return append([]string(nil), m.global.enabledModels...)
+func (m *SettingsManager) SetShowImages(v bool) error {
+	m.global.terminal = getTerminal(m.global.terminal)
+	m.global.terminal.ShowImages = &v
+	m.merged = DeepMerge(m.global, m.project)
+	return m.save("terminal.showImages")
 }
-func (m *SettingsManager) SetEnabledModels(v []string) error {
-	m.global.enabledModels = v
+
+func (m *SettingsManager) GetIdleEvictionMinutes() string {
+	if m.merged.idleEvictionMinutes != nil {
+		var value any
+		if json.Unmarshal(*m.merged.idleEvictionMinutes, &value) == nil {
+			if text, ok := value.(string); ok && (text == "off" || text == "none") {
+				return "off"
+			}
+			if number, ok := value.(float64); ok && !math.IsInf(number, 0) && !math.IsNaN(number) && number > 0 {
+				rounded := math.Round(number)
+				if math.Abs(number-rounded) < math.Nextafter(1, 2)-1 {
+					return strconv.FormatFloat(rounded, 'f', 0, 64)
+				}
+				return strconv.FormatFloat(number, 'f', -1, 64)
+			}
+		}
+	}
+	return strconv.FormatUint(DefaultIdleEvictionMinutes, 10)
+}
+
+func (m *SettingsManager) SetIdleEvictionMinutes(value string) error {
+	var raw json.RawMessage
+	if value == "off" {
+		raw = json.RawMessage(`"off"`)
+	} else {
+		number, err := strconv.ParseFloat(value, 64)
+		if err != nil || math.IsNaN(number) || math.IsInf(number, 0) || number <= 0 {
+			return fmt.Errorf("Idle eviction minutes must be a positive number or off")
+		}
+		encoded, err := json.Marshal(number)
+		if err != nil {
+			return err
+		}
+		raw = encoded
+	}
+	m.global.idleEvictionMinutes = &raw
+	m.merged = DeepMerge(m.global, m.project)
+	return m.save("idleEvictionMinutes")
+}
+
+func (m *SettingsManager) GetMermaidRenderingMode() string {
+	if m.merged.markdown == nil || m.merged.markdown.Mermaid == nil {
+		return "streaming"
+	}
+	switch *m.merged.markdown.Mermaid {
+	case MermaidRenderingModeOff:
+		return "off"
+	case MermaidRenderingModeFinal:
+		return "final"
+	default:
+		return "streaming"
+	}
+}
+
+func (m *SettingsManager) SetMermaidRenderingMode(mode string) error {
+	var parsed MermaidRenderingMode
+	switch mode {
+	case "off":
+		parsed = MermaidRenderingModeOff
+	case "final":
+		parsed = MermaidRenderingModeFinal
+	case "streaming":
+		parsed = MermaidRenderingModeStreaming
+	default:
+		return fmt.Errorf("Unknown mermaid rendering mode: %s", mode)
+	}
+	if m.global.markdown == nil {
+		m.global.markdown = &MarkdownSettings{}
+	}
+	m.global.markdown.Mermaid = &parsed
+	m.merged = DeepMerge(m.global, m.project)
+	return m.save("markdown.mermaid")
+}
+
+func (m *SettingsManager) SetAllowedModels(models []string) error {
+	for _, err := range m.errors {
+		if err.Scope == SettingsScopeGlobal {
+			return fmt.Errorf("%s", err.Message)
+		}
+	}
+	copy := append([]string{}, models...)
+	m.global.allowedModels = &copy
+	m.merged = DeepMerge(m.global, m.project)
+	return m.save("allowedModels")
+}
+
+func (m *SettingsManager) GetEnabledModels() *[]string {
+	if m.merged.enabledModels == nil {
+		return nil
+	}
+	copy := append([]string{}, (*m.merged.enabledModels)...)
+	return &copy
+}
+
+func (m *SettingsManager) SetEnabledModels(models *[]string) error {
+	if models == nil {
+		m.global.enabledModels = nil
+	} else {
+		copy := append([]string{}, (*models)...)
+		m.global.enabledModels = &copy
+	}
 	m.merged = DeepMerge(m.global, m.project)
 	return m.save("enabledModels")
 }
+
 func getTerminal(v *TerminalSettings) *TerminalSettings {
 	if v == nil {
 		return &TerminalSettings{}

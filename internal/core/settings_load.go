@@ -1,6 +1,10 @@
 package core
 
-import "encoding/json"
+import (
+	"encoding/json"
+
+	"github.com/csmoke66/beehive/internal/types"
+)
 
 var settingsKnownFields = map[string]bool{}
 
@@ -12,19 +16,20 @@ func init() {
 
 // FromValueLenient parses valid fields independently and drops malformed known fields.
 func FromValueLenient(raw json.RawMessage) Settings {
-	var obj map[string]json.RawMessage
-	if json.Unmarshal(raw, &obj) != nil || obj == nil {
+	var obj types.OrderedObject
+	if json.Unmarshal(raw, &obj) != nil {
 		return Settings{}
 	}
-	filtered := make(map[string]json.RawMessage)
-	for key, value := range obj {
+	filtered := types.NewOrderedObject()
+	for _, key := range obj.Keys {
+		value := obj.Values[key]
 		if !settingsKnownFields[key] {
-			filtered[key] = value
+			filtered.Set(key, value)
 			continue
 		}
 		var candidate Settings
 		if json.Unmarshal(mustObject(key, value), &candidate) == nil {
-			filtered[key] = value
+			filtered.Set(key, value)
 		}
 	}
 	data, _ := json.Marshal(filtered)

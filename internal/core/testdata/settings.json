@@ -1,0 +1,14 @@
+{
+  "defaultProvider": "openai",
+  "defaultModel": "gpt-5",
+  "recentModels": ["openai/gpt-5"],
+  "terminal": {"showImages": true, "clearOnShrink": false},
+  "compaction": {"remote": true},
+  "harnessRefinements": false,
+  "enabledModels": [],
+  "npmCommand": [],
+  "mcpCatalogSources": [],
+  "skills": [],
+  "prompts": [],
+  "futureSetting": {"kept": true, "mode": "preserve"}
+}

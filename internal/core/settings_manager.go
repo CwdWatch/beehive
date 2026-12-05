@@ -94,7 +94,7 @@ func (m *SettingsManager) SetChatDetail(v string) error {
 	return m.save("chatDetail")
 }
 func (m *SettingsManager) GetHarnessRefinements() bool {
-	return m.merged.harnessRefinements == nil || *m.merged.harnessRefinements
+	return m.global.harnessRefinements == nil || *m.global.harnessRefinements
 }
 func (m *SettingsManager) SetHarnessRefinements(v bool) error {
 	m.global.harnessRefinements = &v
@@ -119,7 +119,10 @@ func (m *SettingsManager) GetImageModel() *string {
 	return &value
 }
 func (m *SettingsManager) GetAllowedModels() []string {
-	return append([]string(nil), m.merged.allowedModels...)
+	if m.merged.allowedModels == nil {
+		return nil
+	}
+	return append([]string{}, (*m.merged.allowedModels)...)
 }
 func (m *SettingsManager) GetRecentModels() []string {
 	return append([]string(nil), m.global.recentModels...)

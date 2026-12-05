@@ -1,0 +1,77 @@
+package core
+
+import (
+	"encoding/json"
+	"os"
+	"testing"
+
+	"github.com/csmoke66/beehive/internal/types"
+)
+
+func TestSettingsFixtureRoundTripsUnknownKeysAndOrder(t *testing.T) {
+	original, err := os.ReadFile("testdata/settings.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	storage := &InMemorySettingsStorage{}
+	content := string(original)
+	if err := storage.WithLock(SettingsScopeGlobal, func(*string) *string { return &content }); err != nil {
+		t.Fatal(err)
+	}
+	settings := NewSettingsManager(storage)
+	if settings.GetHarnessRefinements() {
+		t.Fatal("global harness-refinement setting was not loaded")
+	}
+	if err := settings.SetQuietStartup(true); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := storage.Read(SettingsScopeGlobal)
+	if err != nil || saved == nil {
+		t.Fatalf("settings were not saved: %v", err)
+	}
+	var before, after types.OrderedObject
+	if err := json.Unmarshal(original, &before); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal([]byte(*saved), &after); err != nil {
+		t.Fatal(err)
+	}
+	if len(after.Keys) != len(before.Keys)+1 {
+		t.Fatalf("keys after write: %v", after.Keys)
+	}
+	for i, key := range before.Keys {
+		if after.Keys[i] != key {
+			t.Fatalf("settings key order changed: before=%v after=%v", before.Keys, after.Keys)
+		}
+	}
+	if after.Keys[len(after.Keys)-1] != "quietStartup" {
+		t.Fatalf("new setting was not appended: %v", after.Keys)
+	}
+	for _, key := range []string{"npmCommand", "mcpCatalogSources", "skills", "prompts"} {
+		if string(after.Values[key]) != "[]" {
+			t.Fatalf("empty optional list %q was not preserved: %s", key, after.Values[key])
+		}
+	}
+	var beforeFuture, afterFuture types.OrderedObject
+	if err := json.Unmarshal(before.Values["futureSetting"], &beforeFuture); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(after.Values["futureSetting"], &afterFuture); err != nil {
+		t.Fatal(err)
+	}
+	if len(beforeFuture.Keys) != len(afterFuture.Keys) || beforeFuture.Keys[0] != afterFuture.Keys[0] || beforeFuture.Keys[1] != afterFuture.Keys[1] {
+		t.Fatalf("unknown nested keys changed: before=%v after=%v", beforeFuture.Keys, afterFuture.Keys)
+	}
+	for _, key := range beforeFuture.Keys {
+		if string(beforeFuture.Values[key]) != string(afterFuture.Values[key]) {
+			t.Fatalf("unknown value %q changed: %s", key, afterFuture.Values[key])
+		}
+	}
+	var output map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(*saved), &output); err != nil {
+		t.Fatal(err)
+	}
+	if string(output["quietStartup"]) != "true" {
+		t.Fatalf("updated setting was not written: %s", output["quietStartup"])
+	}
+}
