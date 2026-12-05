@@ -1,18 +1,20 @@
 package core
 
 import (
-	"github.com/csmoke66/beehive/internal/types"
 	"sync"
-)
 
-type ModelCatalog struct{ Models []types.Model }
+	"github.com/csmoke66/beehive/internal/models"
+)
 
 var processModelCatalog struct {
 	sync.Once
-	catalog *ModelCatalog
+	catalog *models.ModelCatalog
 }
 
-func Catalog() *ModelCatalog {
-	processModelCatalog.Do(func() { processModelCatalog.catalog = &ModelCatalog{Models: []types.Model{}} })
+func Catalog() *models.ModelCatalog {
+	processModelCatalog.Do(func() {
+		catalog := models.DefaultModelCatalog()
+		processModelCatalog.catalog = &catalog
+	})
 	return processModelCatalog.catalog
 }
