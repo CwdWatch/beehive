@@ -71,9 +71,10 @@ func (w *Worker) runSessionReplacement(ctx context.Context, command string, targ
 	}
 	engine, ok := w.Engine.(*AgentSessionEngine)
 	if ok {
-		path := file.Path
-		engine.SetSessionFile(&path)
-		_ = engine.RestoreSessionModel(path)
+		engine.SetSessionFile(optionalString(file.Path))
+		if file.Path != "" {
+			_ = engine.RestoreSessionModel(file.Path)
+		}
 	}
 	if rebuilder, ok := w.Engine.(branchContextRebuilder); ok {
 		if err := rebuilder.RebuildSessionContext(branch, core.GoalBranchReloadFaithfulBranch); err != nil {

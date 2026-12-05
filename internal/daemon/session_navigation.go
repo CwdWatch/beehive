@@ -39,15 +39,15 @@ func (n *sessionNavigation) targetLease(path string) (*SessionLease, bool, error
 	return lease, lease != nil, err
 }
 
-// prepareNewSession creates a fresh durable transcript in the configured session directory.
+// prepareNewSession keeps the current persistence mode for the new transcript.
 func (n *sessionNavigation) prepareNewSession(parentSession *string) (*preparedReplacement, error) {
+	f := NewSessionFile(n.CurrentCWD, parentSession, uint32(n.RLMDepth))
 	if n.SessionDir == "" {
-		return nil, fmt.Errorf("session directory is empty")
+		return &preparedReplacement{File: f}, nil
 	}
 	if err := os.MkdirAll(n.SessionDir, 0700); err != nil {
 		return nil, fmt.Errorf("create session directory: %w", err)
 	}
-	f := NewSessionFile(n.CurrentCWD, parentSession, uint32(n.RLMDepth))
 	path := filepath.Join(n.SessionDir, SessionFileName(f.SessionID()))
 	f.Path = path
 	lease, acquired, err := n.targetLease(path)

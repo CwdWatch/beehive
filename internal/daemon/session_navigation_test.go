@@ -106,6 +106,22 @@ func (h *replacementHooks) InstallSession(*SessionFile, *SessionLease) error {
 func (h *replacementHooks) RestoreSessionModel(string) error           { return h.step("model") }
 func (h *replacementHooks) RebuildSessionContext([]SessionEntry) error { return h.step("rebuild") }
 func (h *replacementHooks) RefreshSessionState() error                 { return h.step("refresh") }
+func TestPrepareNewSessionKeepsMemoryOnlySession(t *testing.T) {
+	cwd := t.TempDir()
+	parent := filepath.Join(cwd, "parent.jsonl")
+	navigation := sessionNavigation{CurrentCWD: cwd, RLMDepth: 2}
+	target, err := navigation.prepareNewSession(&parent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if target.File.Path != "" || target.Lease != nil || target.File.SessionID() == "" {
+		t.Fatalf("expected a fresh memory-only session, got %+v", target)
+	}
+	if target.File.Header.CWD != cwd || target.File.Header.RLMDepth == nil || *target.File.Header.RLMDepth != 2 || target.File.Header.ParentSession == nil || *target.File.Header.ParentSession != parent {
+		t.Fatalf("wrong memory-only session header: %+v", target.File.Header)
+	}
+}
+
 func TestFailedWorkerReplacementReleasesTargetLease(t *testing.T) {
 	dir := t.TempDir()
 	engine := &ScriptedEngine{} // This engine cannot tear down for replacement.
