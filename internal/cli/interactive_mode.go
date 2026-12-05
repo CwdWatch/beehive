@@ -1,12 +1,15 @@
 package cli
 
 import (
-	"context"
-	"fmt"
 	"os"
 	"os/exec"
 	"runtime"
 )
+
+// ResolveSocketPath applies the CLI flag, environment, and per-user default precedence.
+func ResolveSocketPath(daemonSocket *string) string {
+	return ResolveDaemonSocketPath(daemonSocket)
+}
 
 func RunInteractiveMode() int { return runWeb([]string{"--open"}) }
 func openBrowser(url string) {
