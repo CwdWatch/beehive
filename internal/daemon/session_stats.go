@@ -3,6 +3,7 @@ package daemon
 import (
 	"encoding/json"
 
+	"github.com/csmoke66/beehive/internal/core"
 	"github.com/csmoke66/beehive/internal/types"
 )
 
@@ -56,7 +57,29 @@ func SessionStats(store *SessionFile, contextWindow *uint64) map[string]any {
 	}
 	counts["totalMessages"] = countedMessages
 	_, spend := ComputeOwnAndTotalUsage(runtimeEntries(branch), runtimeEntries(store.Entries))
-	result := map[string]any{"sessionFile": store.Path, "sessionId": store.Header.ID, "userMessages": counts["userMessages"], "assistantMessages": counts["assistantMessages"], "toolCalls": counts["toolCalls"], "toolResults": counts["toolResults"], "totalMessages": counts["totalMessages"], "tokens": map[string]uint64{"input": spend.Input, "output": spend.Output, "cacheRead": spend.CacheRead, "cacheWrite": spend.CacheWrite, "total": spend.Input + spend.Output + spend.CacheRead + spend.CacheWrite}, "cost": spend.Cost.Total}
+	tokenTotals := map[string]uint64{"input": spend.Input, "output": spend.Output, "cacheRead": spend.CacheRead, "cacheWrite": spend.CacheWrite}
+	cost := spend.Cost.Total
+	olderMessages := uint64(0)
+	if view, ok := store.windowView(); ok && len(view.OlderPathStats) > 0 {
+		var older core.WindowStats
+		if json.Unmarshal(view.OlderPathStats, &older) == nil {
+			tokenTotals["input"] += older.Input
+			tokenTotals["output"] += older.Output
+			tokenTotals["cacheRead"] += older.CacheRead
+			tokenTotals["cacheWrite"] += older.CacheWrite
+			cost += older.Cost
+			if boundary < 0 {
+				counts["userMessages"] += older.UserMessages
+				counts["assistantMessages"] += older.AssistantMessages
+				counts["toolCalls"] += older.ToolCalls
+				counts["toolResults"] += older.ToolResults
+				olderMessages = older.TotalMessages
+			}
+		}
+	}
+	tokenTotals["total"] = tokenTotals["input"] + tokenTotals["output"] + tokenTotals["cacheRead"] + tokenTotals["cacheWrite"]
+	counts["totalMessages"] += olderMessages
+	result := map[string]any{"sessionFile": store.Path, "sessionId": store.Header.ID, "userMessages": counts["userMessages"], "assistantMessages": counts["assistantMessages"], "toolCalls": counts["toolCalls"], "toolResults": counts["toolResults"], "totalMessages": counts["totalMessages"], "tokens": tokenTotals, "cost": cost}
 	if contextWindow != nil && *contextWindow > 0 {
 		// After compaction, an estimate is unavailable until a valid assistant usage anchors it.
 		lastCompact := -1
