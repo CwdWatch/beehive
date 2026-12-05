@@ -9,11 +9,15 @@ import (
 func generateDiffString(oldContent, newContent string, contextLines, startLine int) string {
 	parts := diffLines(oldContent, newContent)
 	oldLines, newLines := strings.Split(oldContent, "\n"), strings.Split(newContent, "\n")
-	max := startLine - 1 + len(oldLines)
-	if len(newLines) > len(oldLines) {
-		max = startLine - 1 + len(newLines)
+	baseLine := 0
+	if startLine > 1 {
+		baseLine = startLine - 1
 	}
-	width := len(strconv.Itoa(max))
+	maxLines := len(oldLines)
+	if len(newLines) > maxLines {
+		maxLines = len(newLines)
+	}
+	width := len(strconv.Itoa(baseLine + maxLines))
 	oldNum, newNum := startLine, startLine
 	lastChange := false
 	var out []string
