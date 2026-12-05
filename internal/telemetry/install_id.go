@@ -165,7 +165,7 @@ func validUUID(s string) bool {
 		return false
 	}
 	version := s[14]
-	if version < '1' || version > '8' {
+	if version == '0' || version == '9' {
 		return false
 	}
 	variant := s[19]

@@ -3,6 +3,7 @@ package telemetry
 import (
 	"encoding/json"
 	"math"
+	"reflect"
 	"testing"
 )
 
@@ -44,5 +45,20 @@ func TestPropertiesRejectNonJSONNumbers(t *testing.T) {
 	properties.Set("invalid-number", json.Number("not a number"))
 	if !properties.IsEmpty() {
 		t.Fatalf("accepted non-JSON numbers: %#v", properties)
+	}
+}
+
+func TestSanitizeCountsBaseDropsButNotBaseNormalization(t *testing.T) {
+	properties := Properties{
+		"build_channel":  "private-value",
+		"schema_version": "invalid",
+		"setting":        "private-value",
+	}
+	if got := Sanitize("child settings changed", properties); got != 2 {
+		t.Fatalf("adjusted = %d, want 2", got)
+	}
+	want := Properties{"build_channel": "unknown", "setting": "models"}
+	if !reflect.DeepEqual(properties, want) {
+		t.Fatalf("properties = %#v, want %#v", properties, want)
 	}
 }

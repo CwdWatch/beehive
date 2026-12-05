@@ -50,3 +50,14 @@ func TestInstallIDConcurrentCreationConvergesAndRepairsInvalidState(t *testing.T
 		t.Fatalf("stored state = %+v", state)
 	}
 }
+
+func TestExistingInstallIDPreservesRustAcceptedVersionNibble(t *testing.T) {
+	dir := t.TempDir()
+	const id = "550e8400-e29b-A1d4-a716-446655440000"
+	if err := os.WriteFile(filepath.Join(dir, stateFile), []byte(`{"version":1,"installationId":"`+id+`"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got := ExistingInstallID(dir); got != id {
+		t.Fatalf("ExistingInstallID = %q, want %q", got, id)
+	}
+}

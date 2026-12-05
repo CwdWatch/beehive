@@ -544,7 +544,8 @@ func Sanitize(name string, properties Properties) int {
 	adjusted := 0
 	normalized := make(Properties, len(properties))
 	for key, value := range properties {
-		property, known := baseProperties[key]
+		property, base := baseProperties[key]
+		known := base
 		if !known {
 			property, known = rule.Properties[key]
 		}
@@ -557,7 +558,7 @@ func Sanitize(name string, properties Properties) int {
 			adjusted++
 			continue
 		}
-		if !sameValue(properties[key], value) {
+		if !base && !sameValue(properties[key], value) {
 			adjusted++
 		}
 		normalized[key] = value
