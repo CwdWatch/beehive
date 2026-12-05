@@ -2,6 +2,8 @@ package types
 
 import (
 	"encoding/json"
+	"fmt"
+	"strings"
 )
 
 type Api = string
@@ -117,6 +119,38 @@ func UserContentText(c UserContent) string {
 	return s
 }
 
+// TextValue returns provider-conversion text from modeled blocks or raw blocks carrying text.
+func (b UserContentBlock) TextValue() (string, bool) {
+	if b.Type == "text" {
+		return b.Text, true
+	}
+	var raw map[string]json.RawMessage
+	if json.Unmarshal(b.Raw, &raw) != nil {
+		return "", false
+	}
+	var text string
+	if json.Unmarshal(raw["text"], &text) != nil {
+		return "", false
+	}
+	return text, true
+}
+
+// ImageValue returns image bytes and MIME type from modeled or raw image-shaped blocks.
+func (b UserContentBlock) ImageValue() (string, string, bool) {
+	if b.Type == "image" {
+		return b.Data, b.MimeType, true
+	}
+	var raw map[string]json.RawMessage
+	if json.Unmarshal(b.Raw, &raw) != nil {
+		return "", "", false
+	}
+	var data, mime string
+	if json.Unmarshal(raw["data"], &data) != nil || json.Unmarshal(raw["mimeType"], &mime) != nil {
+		return "", "", false
+	}
+	return data, mime, true
+}
+
 type UsageCost struct {
 	Input      JsNumber `json:"input"`
 	Output     JsNumber `json:"output"`
@@ -157,8 +191,8 @@ type UserMessage struct {
 	Rest      OrderedObject `json:"-"`
 }
 type RemoteCompactionReplay struct {
-	Remote    json.RawMessage `json:"remote"`
-	ExtraText *string         `json:"extraText,omitempty"`
+	Remote    RemoteCompaction `json:"remote"`
+	ExtraText *string          `json:"extraText,omitempty"`
 }
 
 const RemoteCompactionKey = "remoteCompaction"
@@ -170,26 +204,10 @@ func (m UserMessage) RemoteCompactionFor(provider, model string) *RemoteCompacti
 	if !ok {
 		return nil
 	}
-	var value struct {
-		Remote struct {
-			Provider string          `json:"provider"`
-			Model    string          `json:"model"`
-			Payload  json.RawMessage `json:"payload"`
-		} `json:"remote"`
-		ExtraText *string `json:"extraText,omitempty"`
-	}
-	if json.Unmarshal(raw, &value) != nil || value.Remote.Payload == nil || value.Remote.Provider != provider || value.Remote.Model != model {
-		return nil
-	}
-	var object map[string]json.RawMessage
-	if json.Unmarshal(raw, &object) != nil {
-		return nil
-	}
 	var replay RemoteCompactionReplay
-	if remote, ok := object["remote"]; ok {
-		replay.Remote = remote
+	if json.Unmarshal(raw, &replay) != nil || len(replay.Remote.Payload) == 0 || replay.Remote.Provider != provider || replay.Remote.Model != model {
+		return nil
 	}
-	replay.ExtraText = value.ExtraText
 	return &replay
 }
 
@@ -203,10 +221,42 @@ type DiagnosticErrorInfo struct {
 	Name    *string         `json:"name,omitempty"`
 	Message string          `json:"message"`
 	Stack   *string         `json:"stack,omitempty"`
-	Code    json.RawMessage `json:"code,omitempty"`
+	Code    *DiagnosticCode `json:"code,omitempty"`
 	Rest    OrderedObject   `json:"-"`
 }
-type DiagnosticCode interface{}
+type DiagnosticCode struct {
+	String *string
+	Number *JsNumber
+}
+
+func (v DiagnosticCode) MarshalJSON() ([]byte, error) {
+	if v.String != nil && v.Number == nil {
+		return json.Marshal(*v.String)
+	}
+	if v.Number != nil && v.String == nil {
+		return json.Marshal(*v.Number)
+	}
+	return nil, fmt.Errorf("diagnostic code must contain exactly one value")
+}
+func (v *DiagnosticCode) UnmarshalJSON(raw []byte) error {
+	if len(raw) > 0 && raw[0] == '"' {
+		var text string
+		if err := json.Unmarshal(raw, &text); err != nil {
+			return err
+		}
+		v.String = &text
+		v.Number = nil
+		return nil
+	}
+	var number JsNumber
+	if err := json.Unmarshal(raw, &number); err != nil {
+		return fmt.Errorf("diagnostic code must be a string or number: %w", err)
+	}
+	v.Number = &number
+	v.String = nil
+	return nil
+}
+
 type AssistantMessage struct {
 	Content       []AssistantContentBlock      `json:"content"`
 	Api           string                       `json:"api"`
@@ -284,7 +334,7 @@ func SupportsServiceTierFields(provider, api, model string, t ServiceTier) bool 
 	if provider == "openrouter" && api == "openai-completions" {
 		return t == ServiceTierFlex || t == ServiceTierPriority
 	}
-	eligible := model == "gpt-5.4" || model == "gpt-5.5" || model == "gpt-5.6" || model == "gpt-6-astra" || len(model) > 7 && model[:7] == "gpt-5.6"
+	eligible := model == "gpt-5.4" || model == "gpt-5.5" || model == "gpt-5.6" || model == "gpt-6-astra" || strings.HasPrefix(model, "gpt-5.6-")
 	if provider == "openai" && api == "openai-responses" || provider == "openai-codex" && api == "openai-codex-responses" {
 		if t == ServiceTierAuto || t == ServiceTierScale {
 			return true

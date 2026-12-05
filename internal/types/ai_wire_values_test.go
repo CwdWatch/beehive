@@ -1,0 +1,65 @@
+package types
+
+import (
+	"encoding/json"
+	"testing"
+)
+
+func TestAIEnumWireValues(t *testing.T) {
+	var reason StopReason
+	if err := json.Unmarshal([]byte(`"tool_calls"`), &reason); err != nil || reason != StopReasonToolUse {
+		t.Fatalf("reason=%q err=%v", reason, err)
+	}
+	encoded, err := json.Marshal(reason)
+	if err != nil || string(encoded) != `"toolUse"` {
+		t.Fatalf("encoded=%s err=%v", encoded, err)
+	}
+	var input ModelInput
+	if err = json.Unmarshal([]byte(`"audio"`), &input); err == nil {
+		t.Fatal("accepted unknown model input")
+	}
+	var provider KnownProvider
+	if err = json.Unmarshal([]byte(`"cloudflare-ai-gateway"`), &provider); err != nil || provider != KnownProviderCloudflareAiGateway {
+		t.Fatalf("provider=%q err=%v", provider, err)
+	}
+	var levels map[ModelThinkingLevel]*string
+	if err = json.Unmarshal([]byte(`{"high":"high"}`), &levels); err != nil || levels[ThinkingLevelHigh] == nil {
+		t.Fatalf("levels=%v err=%v", levels, err)
+	}
+	if err = json.Unmarshal([]byte(`{"ultra":"x"}`), &levels); err == nil {
+		t.Fatal("accepted unknown thinking level map key")
+	}
+}
+
+func TestDiagnosticCodeRestrictsStringOrNumber(t *testing.T) {
+	for _, raw := range []string{`"E42"`, `42`} {
+		var code DiagnosticCode
+		if err := json.Unmarshal([]byte(raw), &code); err != nil {
+			t.Fatalf("decode %s: %v", raw, err)
+		}
+		encoded, err := json.Marshal(code)
+		if err != nil || string(encoded) != raw {
+			t.Fatalf("round trip %s -> %s (%v)", raw, encoded, err)
+		}
+	}
+	var code DiagnosticCode
+	if err := json.Unmarshal([]byte(`true`), &code); err == nil {
+		t.Fatal("accepted bool diagnostic code")
+	}
+}
+
+func TestUserContentHelpersReadRawBlocks(t *testing.T) {
+	var text, image UserContentBlock
+	if err := json.Unmarshal([]byte(`{"type":"future","text":"hello"}`), &text); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := text.TextValue(); !ok || got != "hello" {
+		t.Fatalf("text=(%q,%v)", got, ok)
+	}
+	if err := json.Unmarshal([]byte(`{"type":"future","data":"eA==","mimeType":"image/png"}`), &image); err != nil {
+		t.Fatal(err)
+	}
+	if data, mime, ok := image.ImageValue(); !ok || data != "eA==" || mime != "image/png" {
+		t.Fatalf("image=(%q,%q,%v)", data, mime, ok)
+	}
+}
