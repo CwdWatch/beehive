@@ -92,8 +92,7 @@ func (e *AgentSessionEngine) RunTurnBoundary(ctx context.Context, emit func(Engi
 		return BoundaryRun{Disposition: BoundaryProceed}
 	}
 	boundary := handles.AutonomousBoundary.TurnBoundary
-	if !boundary.CompactionScheduled() {
-		e.startPendingRefinement(boundary)
+	if !boundary.CompactionScheduled() && !boundary.RefinePending() {
 		return BoundaryRun{Disposition: BoundaryProceed}
 	}
 	model, err := e.SessionModel()
@@ -104,6 +103,7 @@ func (e *AgentSessionEngine) RunTurnBoundary(ctx context.Context, emit func(Engi
 	model, apiKey := e.ResolveRequestTarget(model)
 	pending := boundary.ScheduledCompaction()
 	if pending == nil {
+		e.startPendingRefinement(boundary)
 		return BoundaryRun{Disposition: BoundaryProceed}
 	}
 	start, err := EngineEventValue("compaction_start", CompactionStartEvent("requested", pending.Instructions))
