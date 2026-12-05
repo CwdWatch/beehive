@@ -33,3 +33,40 @@ func TestReadJobsStateSkipsMalformedRowsAndMergeUsesParsedTimestamps(t *testing.
 		t.Fatalf("resolveCronPath = %q", got)
 	}
 }
+
+func TestWriteJobsStateUsesDurablePrivateJSON(t *testing.T) {
+	path := t.TempDir() + "/nested/jobs.json"
+	state := CronJobsState{Jobs: []AgentCronJob{}, Dispatches: []AgentCronDispatchRecord{}}
+	if err := WriteJobsState(path, state); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expected, err := json.MarshalIndent(state, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	expected = append(expected, '\n')
+	if string(raw) != string(expected) {
+		t.Fatalf("written jobs state differs from pretty JSON plus newline: %q", raw)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0600 {
+		t.Fatalf("jobs state permissions = %#o, want 0600", info.Mode().Perm())
+	}
+}
+
+func TestWriteJobsStatePropagatesRenameFailure(t *testing.T) {
+	path := t.TempDir() + "/jobs.json"
+	if err := os.Mkdir(path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteJobsState(path, CronJobsState{}); err == nil {
+		t.Fatal("expected failure when replacing a directory with a file")
+	}
+}

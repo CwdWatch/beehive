@@ -90,9 +90,6 @@ func ReadJobsState(path string) CronJobsState {
 	return state
 }
 func WriteJobsState(path string, state CronJobsState) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-		return err
-	}
 	if state.Jobs == nil {
 		state.Jobs = []AgentCronJob{}
 	}
@@ -106,24 +103,7 @@ func WriteJobsState(path string, state CronJobsState) error {
 	if err := encoder.Encode(state); err != nil {
 		return err
 	}
-	raw := buffer.Bytes()
-	tmp := path + ".tmp"
-	file, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0600)
-	if err != nil {
-		return err
-	}
-	if _, err = file.Write(raw); err != nil {
-		_ = file.Close()
-		return err
-	}
-	if err = file.Sync(); err != nil {
-		_ = file.Close()
-		return err
-	}
-	if err = file.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	return AtomicWrite(path, buffer.Bytes())
 }
 func MergeFreshJobs(current, next []AgentCronJob) []AgentCronJob {
 	out := append([]AgentCronJob(nil), current...)
