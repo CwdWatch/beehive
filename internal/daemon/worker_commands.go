@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 )
@@ -296,4 +297,34 @@ func workflowContextCompaction(summary, name string) json.RawMessage {
 	value.Details.ModifiedFiles = []string{}
 	encoded, _ := json.Marshal(value)
 	return encoded
+}
+
+// DispatchCommand executes the worker commands whose Go handlers are ported.
+func (w *Worker) DispatchCommand(ctx context.Context, command string, payload json.RawMessage) DaemonResponse {
+	handler, ok := RouteWorkerCommand(command)
+	if !ok {
+		return responseFailure(nil, command, "unknown worker command", nil)
+	}
+	switch handler {
+	case WorkerHandlerHandlePrompt:
+		return w.HandlePrompt(payload, command == "prompt_and_wait")
+	case WorkerHandlerHandleQueue:
+		lane := LaneSteering
+		if command == "follow_up" {
+			lane = LaneFollowUp
+		}
+		return w.HandleQueue(payload, lane)
+	case WorkerHandlerHandleAbort:
+		return w.HandleAbort()
+	case WorkerHandlerHandleAbortAndSendQueued:
+		return w.HandleAbortAndSendQueued()
+	case WorkerHandlerHandleWaitForIdle:
+		return w.HandleWaitForIdle(ctx)
+	case WorkerHandlerHandleClearQueue:
+		return w.HandleClearQueue()
+	case WorkerHandlerHandleAbortAndClearQueue:
+		return w.HandleAbortAndClearQueue()
+	default:
+		return responseFailure(nil, command, fmt.Sprintf("worker command %q has no Go handler", command), nil)
+	}
 }

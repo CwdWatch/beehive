@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
 	"testing"
 )
@@ -128,5 +129,30 @@ func TestWorkerAbortParksQueueVisibleInputsThenResumesThem(t *testing.T) {
 	worker.HandleAbortAndSendQueued()
 	if worker.Core.QueuedInputSuspended || !worker.Core.ForcedAllSteering || !worker.Core.Steering[0].ForcedBatch {
 		t.Fatalf("abort-and-send did not resume preserved inputs: %+v", worker.Core)
+	}
+}
+
+func TestWorkerDispatchRoutesQueueCommands(t *testing.T) {
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "s1"}, nil)
+	worker.Core.Created = true
+	if got := worker.DispatchCommand(context.Background(), "steer", json.RawMessage(`{"message":"one"}`)); !got.Success {
+		t.Fatalf("steer: %+v", got)
+	}
+	if got := worker.DispatchCommand(context.Background(), "follow_up", json.RawMessage(`{"message":"two"}`)); !got.Success {
+		t.Fatalf("follow-up: %+v", got)
+	}
+	cleared := worker.DispatchCommand(context.Background(), "clear_queue", nil)
+	if !cleared.Success {
+		t.Fatalf("clear: %+v", cleared)
+	}
+	data, ok := cleared.Data.(map[string]any)
+	if !ok {
+		t.Fatalf("clear data: %#v", cleared.Data)
+	}
+	if len(data["steering"].([]string)) != 1 || len(data["followUp"].([]string)) != 1 {
+		t.Fatalf("cleared lanes: %#v", data)
+	}
+	if response := worker.DispatchCommand(context.Background(), "unknown", nil); response.Success || response.Error == nil {
+		t.Fatalf("unknown command accepted: %+v", response)
 	}
 }

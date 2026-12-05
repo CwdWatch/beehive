@@ -330,3 +330,50 @@ func (w *Worker) requestAbort(sendQueued bool) {
 		}
 	}
 }
+
+// HandleClearQueue removes pending inputs and settles their synchronous waiters.
+func (w *Worker) HandleClearQueue() DaemonResponse {
+	const command = "clear_queue"
+	fail := func(text string) DaemonResponse { return responseFailure(nil, command, text, nil) }
+	if w == nil || w.Core == nil {
+		return fail("Session is not available")
+	}
+	w.Mu.Lock()
+	if !w.Core.Created {
+		w.Mu.Unlock()
+		return fail("Session is not available")
+	}
+	drain := func(lane []QueuedItem) ([]QueuedItem, []string) {
+		messages := make([]string, 0, len(lane))
+		for _, item := range lane {
+			messages = append(messages, item.Message)
+			if item.Done != nil {
+				select {
+				case item.Done <- TurnSettle{Kind: TurnWithdrawn, Text: QueuedPromptDeleted}:
+				default:
+				}
+			}
+		}
+		return nil, messages
+	}
+	steering, steeringText := drain(w.Core.Steering)
+	follow, followText := drain(w.Core.FollowUp)
+	w.Core.Steering = steering
+	w.Core.FollowUp = follow
+	w.Core.ForcedAllSteering = false
+	close(w.stateChanged)
+	w.stateChanged = make(chan struct{})
+	w.Mu.Unlock()
+	data := map[string]any{"steering": steeringText, "followUp": followText}
+	return responseSuccess(nil, command, data)
+}
+
+// HandleAbortAndClearQueue withdraws queued input and cancels the active turn.
+func (w *Worker) HandleAbortAndClearQueue() DaemonResponse {
+	cleared := w.HandleClearQueue()
+	if !cleared.Success {
+		return cleared
+	}
+	w.requestAbort(false)
+	return responseSuccess(nil, "abort_and_clear_queue", cleared.Data)
+}
