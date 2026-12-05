@@ -56,14 +56,14 @@ type ProviderHttp interface {
 type ReqwestProviderHttp struct{ Client *http.Client }
 
 func NewReqwestProviderHttp() *ReqwestProviderHttp {
-	return &ReqwestProviderHttp{Client: &http.Client{}}
+	return &ReqwestProviderHttp{Client: NewHTTPClient()}
 }
 func (h *ReqwestProviderHttp) Request(parent context.Context, r ProviderHttpRequest, timeout uint64) (ProviderHttpResponse, error) {
 	ctx, cancel := context.WithTimeout(parent, time.Duration(timeout)*time.Millisecond)
 	defer cancel()
 	client := h.Client
 	if client == nil {
-		client = http.DefaultClient
+		client = NewHTTPClient()
 	}
 	copyClient := *client
 	copyClient.CheckRedirect = func(req *http.Request, via []*http.Request) error {
