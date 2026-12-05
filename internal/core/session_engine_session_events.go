@@ -43,6 +43,62 @@ func AssistantMessageEventJSON(e agent.AssistantMessageEvent) map[string]any {
 	}
 	return v
 }
+
+// AgentEventJSON serializes one agent-loop event to the session_event wire shape.
+func AgentEventJSON(e agent.AgentEvent) map[string]any {
+	messageValue := func(m *agent.AgentMessage) any {
+		if m == nil {
+			return nil
+		}
+		raw, err := json.Marshal(m)
+		if err != nil {
+			return nil
+		}
+		var value any
+		if json.Unmarshal(raw, &value) != nil {
+			return nil
+		}
+		return value
+	}
+	switch e.Kind {
+	case "agentStart":
+		return map[string]any{"type": "agent_start"}
+	case "agentEnd":
+		v := map[string]any{"type": "agent_end", "messages": e.Messages}
+		if e.Aborted {
+			v["aborted"] = true
+		}
+		return v
+	case "turnStart":
+		return map[string]any{"type": "turn_start"}
+	case "turnEnd":
+		return map[string]any{"type": "turn_end", "message": messageValue(e.Message), "toolResults": e.ToolResults}
+	case "messageStart":
+		return map[string]any{"type": "message_start", "message": messageValue(e.Message)}
+	case "messageUpdate":
+		if e.AssistantEvent == nil {
+			return nil
+		}
+		delta := AssistantMessageEventJSON(*e.AssistantEvent)
+		if delta == nil {
+			return nil
+		}
+		return map[string]any{"type": "message_update", "message": messageValue(e.Message), "assistantMessageEvent": delta}
+	case "messageEnd":
+		return map[string]any{"type": "message_end", "message": messageValue(e.Message)}
+	case "toolExecutionStart":
+		return map[string]any{"type": "tool_execution_start", "toolCallId": e.ToolCallID, "toolName": e.ToolName, "args": e.Args}
+	case "toolExecutionProgress":
+		return map[string]any{"type": "tool_execution_progress", "toolCallId": e.ToolCallID, "toolName": e.ToolName, "elapsedMs": e.ElapsedMS}
+	case "toolExecutionUpdate":
+		return map[string]any{"type": "tool_execution_update", "toolCallId": e.ToolCallID, "toolName": e.ToolName, "args": e.Args, "partialResult": e.PartialResult}
+	case "toolExecutionEnd":
+		return map[string]any{"type": "tool_execution_end", "toolCallId": e.ToolCallID, "toolName": e.ToolName, "result": e.Result, "isError": e.IsError}
+	default:
+		return nil
+	}
+}
+
 func thinkingBlockText(m *agent.AssistantMessage, index int) string {
 	if m == nil || index < 0 || index >= len(m.Content) {
 		return ""
