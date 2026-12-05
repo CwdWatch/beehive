@@ -18,3 +18,10 @@ func TestMapNestedCodexAPIError(t *testing.T) {
 		t.Fatalf("unexpected error %#v", err)
 	}
 }
+
+func TestMapNestedCodexErrorFallsBackToCodeWhenMessageMissing(t *testing.T) {
+	_, err := MapCodexEvent(map[string]any{"type": "error", "error": map[string]any{"code": "bad_request"}})
+	if err == nil || err.API == nil || err.API.Message != "Codex error: bad_request" {
+		t.Fatalf("unexpected error %#v", err)
+	}
+}

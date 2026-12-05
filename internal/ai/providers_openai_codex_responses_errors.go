@@ -120,6 +120,14 @@ func MapCodexEvent(event map[string]any) (MappedCodexEvent, *CodexStreamError) {
 			friendly, retry, usage = CodexUsageLimitMessage(c, plan, resets, status, time.Now().UnixMilli())
 			if !usage {
 				friendly = "Codex error: " + message
+				if message == "" {
+					if code != "" {
+						friendly = "Codex error: " + code
+					} else {
+						raw, _ := json.Marshal(event)
+						friendly = "Codex error: " + string(raw)
+					}
+				}
 			}
 		}
 		api := CodexAPIError{Message: friendly, Code: codePtr, Status: status, RetryAfterMS: retry}
