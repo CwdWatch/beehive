@@ -71,61 +71,94 @@ func descriptorFromEntry(e McpServiceEntry, local bool) McpServiceDescriptor {
 	case "stdio":
 		t.Kind = "stdio"
 	}
-	scopes := e.Auth.ReviewedScopes
-	fields := e.Setup.Fields
+	scopes := append([]string{}, e.Auth.ReviewedScopes...)
+	fields := append([]McpSetupField{}, e.Setup.Fields...)
 	reviewed := e.Verification.Status == VerificationStatus("metadata-reviewed")
-	return McpServiceDescriptor{ServiceID: e.Server, Label: e.Label, Aliases: e.Aliases, Description: e.Description, Category: e.Category, Publisher: e.Publisher, Brand: brand, DocsURL: e.DocsURL, Homepage: e.Homepage, Transport: t, AuthStrategy: e.Auth.Strategy, ClientRegistration: &e.Auth.ClientRegistration, ReviewedScopes: scopes, Setup: DescriptorSetup{Status: e.Setup.Status, Reason: e.Setup.Reason, Fields: fields}, MetadataReviewed: reviewed, LegacyBuiltin: e.LegacyBuiltin, LocalSource: local}
+	return McpServiceDescriptor{ServiceID: e.Server, Label: e.Label, Aliases: append([]string{}, e.Aliases...), Description: e.Description, Category: e.Category, Publisher: e.Publisher, Brand: brand, DocsURL: e.DocsURL, Homepage: e.Homepage, Transport: t, AuthStrategy: e.Auth.Strategy, ClientRegistration: &e.Auth.ClientRegistration, ReviewedScopes: scopes, Setup: DescriptorSetup{Status: e.Setup.Status, Reason: e.Setup.Reason, Fields: fields}, MetadataReviewed: reviewed, LegacyBuiltin: e.LegacyBuiltin, LocalSource: local}
 }
 func strptr(s string) *string { return &s }
 func ResolveMcpServiceCatalog(sources []LocalCatalogSource, remote []McpServiceEntry, records []McpConnectionRecord) McpCatalogResolution {
-	result := McpCatalogResolution{}
+	result := McpCatalogResolution{Descriptors: make([]McpServiceDescriptor, 0), Diagnostics: make([]string, 0)}
 	byID := map[string]McpServiceDescriptor{}
 	add := func(e McpServiceEntry, local bool) {
 		if _, ok := byID[e.Server]; ok {
 			result.Diagnostics = append(result.Diagnostics, fmt.Sprintf("Duplicate MCP service id %q; the first source wins.", e.Server))
 			return
 		}
-		byID[e.Server] = descriptorFromEntry(e, local)
-		result.Descriptors = append(result.Descriptors, byID[e.Server])
+		descriptor := descriptorFromEntry(e, local)
+		byID[e.Server] = descriptor
+		result.Descriptors = append(result.Descriptors, descriptor)
 	}
 	builtins := CompiledBuiltinServices()
 	reserved := map[string]string{}
-	for _, e := range builtins {
-		reserved[e.Server] = e.Label
-		add(e, false)
+	for _, entry := range builtins {
+		reserved[entry.Server] = entry.Label
+		add(entry, false)
 	}
-	for _, s := range sources {
-		loaded, err := LoadLocalServiceCatalog(s.Path, reserved)
+	for _, source := range sources {
+		loaded, err := LoadLocalServiceCatalog(source.Path, reserved)
 		if err != nil {
-			msg := err.Error()
-			if len(msg) > 200 {
-				msg = msg[:200]
+			message := []rune(err.Error())
+			if len(message) == 0 {
+				message = []rune("unknown error")
+			} else if len(message) > 200 {
+				message = message[:200]
 			}
-			result.Diagnostics = append(result.Diagnostics, fmt.Sprintf("MCP catalog source failed to load: %s: %s", s.Path, msg))
+			result.Diagnostics = append(result.Diagnostics, fmt.Sprintf("MCP catalog source failed to load: %s: %s", source.Path, string(message)))
 			continue
 		}
 		if loaded.Path == nil {
-			if s.Declared {
-				result.Diagnostics = append(result.Diagnostics, "Declared MCP catalog source not found: "+s.Path)
+			if source.Declared {
+				result.Diagnostics = append(result.Diagnostics, "Declared MCP catalog source not found: "+source.Path)
 			}
 			continue
 		}
-		for _, e := range loaded.Entries {
-			add(e, true)
+		for _, entry := range loaded.Entries {
+			add(entry, true)
 		}
 	}
-	for _, e := range remote {
-		add(e, false)
+	for _, entry := range remote {
+		add(entry, false)
 	}
-	for _, r := range records {
-		if _, ok := byID[r.ServiceID]; ok {
+	for _, record := range records {
+		if _, exists := byID[record.ServiceID]; exists {
 			continue
 		}
-		d := McpServiceDescriptor{ServiceID: r.ServiceID, Label: r.Label, Transport: DescriptorTransport{Kind: "http", URL: r.Endpoint}, AuthStrategy: AuthStrategy("oauth"), LegacyBuiltin: false, PinnedFromRecord: true, Setup: DescriptorSetup{Status: SetupStatus("ready")}}
-		byID[r.ServiceID] = d
-		result.Descriptors = append(result.Descriptors, d)
+		registration := ClientRegistrationUnknown
+		descriptor := McpServiceDescriptor{
+			ServiceID: record.ServiceID, Label: record.Label, Aliases: []string{},
+			Transport: DescriptorTransport{Kind: "http", URL: record.Endpoint}, AuthStrategy: AuthStrategy("oauth"),
+			ClientRegistration: &registration, ReviewedScopes: []string{},
+			Setup: DescriptorSetup{Status: SetupReady, Fields: []McpSetupField{}}, PinnedFromRecord: true,
+		}
+		byID[record.ServiceID] = descriptor
+		result.Descriptors = append(result.Descriptors, descriptor)
 	}
-	_ = filepath.Join
+	if len(result.Descriptors) > MaxTotalCatalogEntries {
+		installed := make(map[string]struct{}, len(records))
+		for _, record := range records {
+			installed[record.ServiceID] = struct{}{}
+		}
+		kept := make([]McpServiceDescriptor, 0)
+		fill := make([]McpServiceDescriptor, 0)
+		ignored := 0
+		for _, descriptor := range result.Descriptors {
+			_, isInstalled := installed[descriptor.ServiceID]
+			if isInstalled || descriptor.LegacyBuiltin {
+				kept = append(kept, descriptor)
+			} else if len(kept)+len(fill) < MaxTotalCatalogEntries {
+				fill = append(fill, descriptor)
+			} else {
+				ignored++
+			}
+		}
+		suffix := ""
+		if len(kept) > MaxTotalCatalogEntries {
+			suffix = fmt.Sprintf(" (retained inventory alone exceeded the cap: %d kept)", len(kept))
+		}
+		result.Diagnostics = append(result.Diagnostics, fmt.Sprintf("MCP service catalog discovery capped at %d entries; %d entries were ignored. Installed connections and built-in services are always kept%s.", MaxTotalCatalogEntries, ignored, suffix))
+		result.Descriptors = append(kept, fill...)
+	}
 	return result
 }
 func DefaultLocalCatalogSource(agentDir string) LocalCatalogSource {
