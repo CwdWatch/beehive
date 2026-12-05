@@ -206,7 +206,7 @@ func (s *Supervisor) executeScheduleClientCommand(request clientCommandContext) 
 			if err != nil {
 				return ClientDispatchResult{Frames: [][]byte{marshalClientFailure(request.envelope.ID, command, err.Error())}}, true
 			}
-			return ClientDispatchResult{Frames: [][]byte{marshalDaemonResponse(response)}}, true
+			return ClientDispatchResult{Frames: [][]byte{stampClientResponse(marshalDaemonResponse(response), request.envelope.ID, command)}}, true
 		}
 		store, jobs := s.passiveCronStore()
 		found := false
@@ -223,7 +223,10 @@ func (s *Supervisor) executeScheduleClientCommand(request clientCommandContext) 
 		if err != nil {
 			return ClientDispatchResult{Frames: [][]byte{marshalClientFailure(request.envelope.ID, command, err.Error())}}, true
 		}
-		s.invalidatePassiveCatalog()
+		if row == nil {
+			return ClientDispatchResult{Frames: [][]byte{marshalClientFailure(request.envelope.ID, command, "No cron job found: "+cancel.JobID)}}, true
+		}
+		s.BroadcastHeartbeatsChanged()
 		return scheduleClientResponse(request, map[string]any{"job": row}), true
 	default:
 		return ClientDispatchResult{}, false
@@ -363,7 +366,7 @@ func (s *Supervisor) executePassiveHeartbeatManage(request clientCommandContext)
 	if row == nil {
 		return ClientDispatchResult{Frames: [][]byte{marshalClientFailure(request.envelope.ID, request.envelope.Type, "No heartbeat found")}}, true
 	}
-	s.invalidatePassiveCatalog()
+	s.BroadcastHeartbeatsChanged()
 	return scheduleClientResponse(request, map[string]any{"heartbeat": row}), true
 }
 

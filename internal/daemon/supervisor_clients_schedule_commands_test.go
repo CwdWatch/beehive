@@ -161,7 +161,10 @@ func TestScheduleCommandManagesPassiveHeartbeat(t *testing.T) {
 		t.Fatal(err)
 	}
 	payload, _ := json.Marshal(map[string]any{"type": "heartbeat_manage", "activeSessionId": "active-id", "jobId": job.ID, "action": "pause"})
-	supervisor := &Supervisor{options: SupervisorOptions{AgentDir: agentDir}}
+	supervisor := &Supervisor{
+		options: SupervisorOptions{AgentDir: agentDir},
+		events:  make(chan json.RawMessage, 1),
+	}
 	request := clientCommandContext{ctx: context.Background(), envelope: ParsedDaemonCommand{ID: "request-id", Type: "heartbeat_manage", Command: payload}}
 	result, handled := supervisor.executePassiveHeartbeatManage(request)
 	if !handled || len(result.Frames) != 1 {
@@ -178,6 +181,14 @@ func TestScheduleCommandManagesPassiveHeartbeat(t *testing.T) {
 	}
 	if !response.Success || response.Data.Heartbeat.ID != job.ID || response.Data.Heartbeat.Status != core.JobStatusPaused {
 		t.Fatalf("unexpected response: %+v", response)
+	}
+	select {
+	case event := <-supervisor.events:
+		if string(event) != `{"type":"heartbeats_changed"}` {
+			t.Fatalf("unexpected catalog event: %s", event)
+		}
+	default:
+		t.Fatal("passive heartbeat mutation did not notify connected clients")
 	}
 }
 

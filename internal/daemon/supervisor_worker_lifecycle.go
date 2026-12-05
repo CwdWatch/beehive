@@ -523,7 +523,7 @@ func (o stopOps) RemoveWorker(ctx context.Context, w *ResidentWorker) {
 	o.registry.Forget(w.WorkerID)
 }
 func (o stopOps) BroadcastHeartbeatsChanged() {
-	o.publishSupervisorEvent(json.RawMessage(`{"type":"heartbeats_changed"}`))
+	o.Supervisor.BroadcastHeartbeatsChanged()
 }
 func (o stopOps) PassivateRosterWorkerForStop(ctx context.Context, w *ResidentWorker, ephemeral bool) {
 	o.Supervisor.PassivateRosterWorker(ctx, w.WorkerID, ephemeral)
@@ -534,6 +534,7 @@ func (s *Supervisor) RemoveWorker(_ context.Context, w *ResidentWorker) {
 	s.registry.Forget(w.WorkerID)
 }
 func (s *Supervisor) BroadcastHeartbeatsChanged() {
+	s.invalidatePassiveCatalog()
 	s.publishSupervisorEvent(json.RawMessage(`{"type":"heartbeats_changed"}`))
 }
 func (s *Supervisor) PassivateRosterWorkerForStop(ctx context.Context, w *ResidentWorker, ephemeral bool) {
