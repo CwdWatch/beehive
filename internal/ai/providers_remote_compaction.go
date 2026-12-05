@@ -89,11 +89,13 @@ func compactAnthropicRemote(model *Model, input *Context, options StreamOptions,
 }
 
 func compactOpenAIRemote(model *Model, input *Context, options StreamOptions) (RemoteCompactionOutput, error) {
-	messages := ConvertResponsesMessages(*input, true)
-	if options.TailContext != nil {
-		messages = append(messages, map[string]any{"role": "developer", "content": SanitizeSurrogates(*options.TailContext)})
-	}
 	apiOptions := map[string]any{}
+	if options.TailContext != nil {
+		apiOptions["tail_context"] = *options.TailContext
+	}
+	if options.MaxTokens != nil {
+		apiOptions["max_tokens"] = *options.MaxTokens
+	}
 	if options.SessionID != nil {
 		apiOptions["session_id"] = *options.SessionID
 	}
@@ -111,23 +113,7 @@ func compactOpenAIRemote(model *Model, input *Context, options StreamOptions) (R
 		}
 	}
 	compat := GetOpenAIResponsesCompatibility(modelCompat.SendSessionIDHeader, modelCompat.SupportsLongCacheRetention)
-	body := BuildOpenAIResponsesParams(model.ID, model.Provider, messages, apiOptions, retention, compat)
-	body["store"] = false
-	if model.Provider == "openai" && SupportsMessageCacheBreakpoints(model.ID) {
-		delete(body, "prompt_cache_retention")
-		switch {
-		case retention == openaiResponsesRetentionNone:
-			body["prompt_cache_options"] = map[string]any{"mode": "explicit"}
-		case retention == openaiResponsesRetentionLong && compat.SupportsLongCacheRetention:
-			body["prompt_cache_options"] = map[string]any{"ttl": "12h"}
-		}
-	}
-	if options.MaxTokens != nil {
-		body["max_output_tokens"] = *options.MaxTokens
-	}
-	if len(input.Tools) > 0 {
-		body["tools"] = ConvertResponsesTools(input.Tools)
-	}
+	body := BuildOpenAIResponsesParamsForModel(*model, *input, apiOptions, retention, compat)
 	AppendCompactionTrigger(body)
 	apiKey := GetEnvAPIKey(model.Provider)
 	if options.APIKey != nil {
@@ -182,10 +168,15 @@ func compactCodexRemote(model *Model, input *Context, options StreamOptions) (Re
 		params["service_tier"] = string(*options.ServiceTier)
 	}
 	var systemPrompt string
-	if input.SystemPrompt != nil {
+	includeGuidance := input.SystemPrompt != nil && SupportsMessageCacheBreakpoints(model.ID)
+	if input.SystemPrompt != nil && !includeGuidance {
 		systemPrompt = *input.SystemPrompt
 	}
-	body := BuildCodexRequestBody(model.ID, systemPrompt, ConvertResponsesMessages(*input, true), params)
+	if includeGuidance {
+		params["cacheable_guidance"] = true
+	}
+	messages := ConvertResponsesMessagesForModel(*model, *input, []string{"openai", "openai-codex", "opencode"}, includeGuidance)
+	body := BuildCodexRequestBody(model.ID, systemPrompt, messages, params)
 	if len(input.Tools) > 0 {
 		body["tools"] = ConvertResponsesTools(input.Tools)
 	}

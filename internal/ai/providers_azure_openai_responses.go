@@ -183,7 +183,7 @@ func runAzureResponses(model Model, input Context, options StreamOptions, reason
 		emitAzureFailure(writer, model, err.Error())
 		return
 	}
-	messages := ConvertResponsesMessages(input, true)
+	messages := ConvertResponsesMessagesForModel(model, input, []string{"openai", "openai-codex", "opencode", "azure-openai-responses"}, true)
 	paramsOptions := azureParamsOptions(azure, effort, model.Reasoning)
 	if len(input.Tools) > 0 {
 		paramsOptions["tools"] = ConvertResponsesTools(input.Tools)

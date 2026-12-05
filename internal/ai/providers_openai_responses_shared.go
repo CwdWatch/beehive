@@ -3,6 +3,7 @@ package ai
 import (
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 )
 
@@ -50,21 +51,33 @@ func SupportsMessageCacheBreakpoints(id string) bool {
 	if !strings.HasPrefix(id, "gpt-") {
 		return false
 	}
-	version := strings.TrimPrefix(id, "gpt-")
-	parts := strings.Split(version, "-")
-	v := parts[0]
-	major, minor := 0, 0
-	pair := strings.SplitN(v, ".", 2)
-	if _, err := fmt.Sscan(pair[0], &major); err != nil {
+	parts := strings.Split(strings.TrimPrefix(id, "gpt-"), "-")
+	version := strings.Split(parts[0], ".")
+	if len(version) > 2 {
 		return false
 	}
-	if len(pair) == 2 {
-		if _, err := fmt.Sscan(pair[1], &minor); err != nil {
+	parse := func(part string) (uint64, bool) {
+		if part == "" || len(part) > 1 && part[0] == '0' {
+			return 0, false
+		}
+		for _, r := range part {
+			if r < '0' || r > '9' {
+				return 0, false
+			}
+		}
+		v, err := strconv.ParseUint(part, 10, 32)
+		return v, err == nil
+	}
+	major, ok := parse(version[0])
+	if !ok {
+		return false
+	}
+	minor := uint64(0)
+	if len(version) == 2 {
+		minor, ok = parse(version[1])
+		if !ok {
 			return false
 		}
-	}
-	if major < 5 || major == 5 && minor < 6 {
-		return false
 	}
 	for _, p := range parts[1:] {
 		if p == "" {
@@ -76,8 +89,17 @@ func SupportsMessageCacheBreakpoints(id string) bool {
 			}
 		}
 	}
-	return true
+	return major > 5 || major == 5 && minor >= 6
 }
+
+func buildForeignResponsesItemID(itemID string) string {
+	id := "fc_" + ShortHash(itemID)
+	if len(id) > 64 {
+		return id[:64]
+	}
+	return id
+}
+
 func NormalizeResponsesIDPart(part string) string {
 	var b strings.Builder
 	for _, r := range part {
@@ -95,32 +117,51 @@ func NormalizeResponsesIDPart(part string) string {
 }
 
 func ConvertResponsesMessages(input Context, includeSystemPrompt bool) []any {
+	return ConvertResponsesMessagesForModel(Model{}, input, nil, includeSystemPrompt)
+}
+
+// ConvertResponsesMessagesForModel reconstructs Responses API input items, including replayable
+// reasoning, provider-specific function IDs, remote compaction, and multimodal tool outputs.
+func ConvertResponsesMessagesForModel(model Model, input Context, allowedToolCallProviders []string, includeSystemPrompt bool) []any {
 	out := make([]any, 0, len(input.Messages)+1)
-	if includeSystemPrompt && input.SystemPrompt != nil && *input.SystemPrompt != "" {
-		out = append(out, map[string]any{"role": "system", "content": *input.SystemPrompt})
+	if includeSystemPrompt && input.SystemPrompt != nil {
+		role := "system"
+		if model.Reasoning || ((model.Provider == "openai" || model.Provider == "openai-codex") && SupportsMessageCacheBreakpoints(model.ID)) {
+			role = "developer"
+		}
+		out = append(out, map[string]any{"role": role, "content": SanitizeSurrogates(*input.SystemPrompt)})
 	}
-	for i, message := range input.Messages {
-		switch message.Role {
+	for i, msg := range input.Messages {
+		if msg.Role == "user" && msg.User != nil {
+			if replay := msg.User.RemoteCompactionFor(model.Provider, model.ID); replay != nil {
+				var items []any
+				if json.Unmarshal(replay.Remote.Payload, &items) == nil {
+					out = append(out, items...)
+				}
+				if replay.ExtraText != nil {
+					out = append(out, map[string]any{"role": "user", "content": []any{map[string]any{"type": "input_text", "text": SanitizeSurrogates(*replay.ExtraText)}}})
+				}
+				continue
+			}
+		}
+		switch msg.Role {
 		case "user":
-			if message.User == nil {
+			if msg.User == nil {
 				continue
 			}
 			content := []any{}
-			if message.User.Content.Text != "" {
-				content = append(content, map[string]any{"type": "input_text", "text": message.User.Content.Text})
+			if msg.User.Content.Blocks == nil {
+				content = append(content, map[string]any{"type": "input_text", "text": SanitizeSurrogates(msg.User.Content.Text)})
 			} else {
-				for _, b := range message.User.Content.Blocks {
-					switch b.Type {
-					case "text":
-						content = append(content, map[string]any{"type": "input_text", "text": b.Text})
-					case "image":
-						content = append(content, map[string]any{"type": "input_image", "detail": "auto", "image_url": fmt.Sprintf("data:%s;base64,%s", b.MimeType, b.Data)})
-					case "video":
+				for _, b := range msg.User.Content.Blocks {
+					if text, ok := b.TextValue(); ok {
+						content = append(content, map[string]any{"type": "input_text", "text": SanitizeSurrogates(text)})
+					} else if data, mime, ok := b.ImageValue(); ok {
+						content = append(content, map[string]any{"type": "input_image", "detail": "auto", "image_url": fmt.Sprintf("data:%s;base64,%s", mime, data)})
+					} else if b.Type == "video" {
 						content = append(content, map[string]any{"type": "input_text", "text": UnsupportedVideoPlaceholder})
-					default:
-						if len(b.Raw) > 0 {
-							content = append(content, map[string]any{"type": "input_text", "text": string(b.Raw)})
-						}
+					} else if len(b.Raw) > 0 {
+						content = append(content, map[string]any{"type": "input_text", "text": SanitizeSurrogates(string(b.Raw))})
 					}
 				}
 			}
@@ -128,62 +169,132 @@ func ConvertResponsesMessages(input Context, includeSystemPrompt bool) []any {
 				out = append(out, map[string]any{"role": "user", "content": content})
 			}
 		case "assistant":
-			if message.Assistant == nil {
+			if msg.Assistant == nil {
 				continue
 			}
-			for _, b := range message.Assistant.Content {
-				if b.Text != nil {
-					id := fmt.Sprintf("msg_%d", i)
-					phase := (*TextSignaturePhase)(nil)
-					if parsed := ParseTextSignature(b.Text.TextSignature); parsed != nil {
-						if parsed.ID != "" {
-							id = parsed.ID
+			different := msg.Assistant.Model != model.ID && msg.Assistant.Provider == model.Provider && msg.Assistant.Api == model.Api
+			items := make([]any, 0, len(msg.Assistant.Content))
+			for _, b := range msg.Assistant.Content {
+				if b.Thinking != nil && b.Thinking.ThinkingSignature != nil {
+					var item map[string]any
+					if json.Unmarshal([]byte(*b.Thinking.ThinkingSignature), &item) == nil {
+						if model.Provider == "xai" {
+							delete(item, "status")
 						}
-						phase = parsed.Phase
+						items = append(items, item)
 					}
-					item := map[string]any{"type": "message", "role": "assistant", "id": id, "status": "completed", "content": []any{map[string]any{"type": "output_text", "text": b.Text.Text, "annotations": []any{}}}}
-					if phase != nil {
-						item["phase"] = string(*phase)
+				}
+				if b.Text != nil {
+					parsed := ParseTextSignature(b.Text.TextSignature)
+					id := fmt.Sprintf("msg_%d", i)
+					if parsed != nil && parsed.ID != "" {
+						id = parsed.ID
+						if len(id) > 64 {
+							id = "msg_" + ShortHash(id)
+						}
 					}
-					out = append(out, item)
+					item := map[string]any{"type": "message", "role": "assistant", "id": id, "status": "completed", "content": []any{map[string]any{"type": "output_text", "text": SanitizeSurrogates(b.Text.Text), "annotations": []any{}}}}
+					if parsed != nil && parsed.Phase != nil {
+						item["phase"] = string(*parsed.Phase)
+					}
+					items = append(items, item)
 				}
 				if b.ToolCall != nil {
-					args, _ := json.Marshal(b.ToolCall.Arguments)
-					call, itemID := b.ToolCall.ID, ""
-					if strings.Contains(call, "|") {
-						parts := strings.SplitN(call, "|", 2)
-						call, itemID = parts[0], parts[1]
+					callID, itemID := b.ToolCall.ID, ""
+					if containsString(allowedToolCallProviders, model.Provider) && strings.Contains(callID, "|") {
+						parts := strings.SplitN(callID, "|", 2)
+						callID = NormalizeResponsesIDPart(parts[0])
+						itemID = NormalizeResponsesIDPart(parts[1])
+						if msg.Assistant.Provider != model.Provider || msg.Assistant.Api != model.Api {
+							itemID = buildForeignResponsesItemID(parts[1])
+						} else if !strings.HasPrefix(itemID, "fc_") {
+							itemID = NormalizeResponsesIDPart("fc_" + itemID)
+						}
+					} else {
+						callID = NormalizeResponsesIDPart(callID)
 					}
-					item := map[string]any{"type": "function_call", "call_id": call, "name": b.ToolCall.Name, "arguments": string(args)}
-					if itemID != "" {
+					args, _ := json.Marshal(b.ToolCall.Arguments)
+					item := map[string]any{"type": "function_call", "call_id": callID, "name": b.ToolCall.Name, "arguments": string(args)}
+					if itemID != "" && !(different && strings.HasPrefix(itemID, "fc_")) {
 						item["id"] = itemID
 					}
-					out = append(out, item)
+					items = append(items, item)
 				}
 			}
+			out = append(out, items...)
 		case "toolResult":
-			if message.ToolResult != nil {
-				var text strings.Builder
-				for _, p := range message.ToolResult.Content {
-					if p.Type == "text" {
-						text.WriteString(p.Text)
-					}
-				}
-				id := strings.SplitN(message.ToolResult.ToolCallID, "|", 2)[0]
-				out = append(out, map[string]any{"type": "function_call_output", "call_id": id, "output": text.String()})
+			if msg.ToolResult == nil {
+				continue
 			}
+			textParts := []string{}
+			hasImage := false
+			images := []any{}
+			for _, p := range msg.ToolResult.Content {
+				if p.Type == "text" {
+					textParts = append(textParts, p.Text)
+				} else if p.Type == "video" {
+					textParts = append(textParts, UnsupportedVideoPlaceholder)
+				} else if data, mime, ok := p.ImageValue(); ok {
+					hasImage = true
+					images = append(images, map[string]any{"type": "input_image", "detail": "auto", "image_url": fmt.Sprintf("data:%s;base64,%s", mime, data)})
+				}
+			}
+			text := strings.Join(textParts, "\n")
+			var output any
+			if hasImage && SupportsImageInput(&model) {
+				parts := []any{}
+				if text != "" {
+					parts = append(parts, map[string]any{"type": "input_text", "text": SanitizeSurrogates(text)})
+				}
+				parts = append(parts, images...)
+				output = parts
+			} else if text != "" {
+				output = SanitizeSurrogates(text)
+			} else if hasImage {
+				output = "(see attached image)"
+			} else {
+				output = ""
+			}
+			callID := msg.ToolResult.ToolCallID
+			if containsString(allowedToolCallProviders, model.Provider) && strings.Contains(callID, "|") {
+				callID = strings.SplitN(callID, "|", 2)[0]
+			}
+			id := NormalizeResponsesIDPart(callID)
+			out = append(out, map[string]any{"type": "function_call_output", "call_id": id, "output": output})
 		}
 	}
 	return out
 }
-func ConvertResponsesTools(tools []Tool) []any {
+func containsString(values []string, value string) bool {
+	for _, v := range values {
+		if v == value {
+			return true
+		}
+	}
+	return false
+}
+func ConvertResponsesTools(tools []Tool) []any { return ConvertResponsesToolsWithStrict(tools, nil) }
+
+func ConvertResponsesToolsWithStrict(tools []Tool, strict *bool) []any {
+	strictValue := false
+	if strict != nil {
+		strictValue = *strict
+	}
 	out := make([]any, 0, len(tools))
 	for _, tool := range tools {
 		var params any
 		if json.Unmarshal(tool.Parameters, &params) != nil {
 			params = map[string]any{}
 		}
-		out = append(out, map[string]any{"type": "function", "name": tool.Name, "description": tool.Description, "parameters": params})
+		out = append(out, map[string]any{"type": "function", "name": tool.Name, "description": tool.Description, "parameters": params, "strict": strictValue})
 	}
 	return out
+}
+
+// AppendResponsesTailContext places optional developer guidance after the cached history.
+func AppendResponsesTailContext(messages []any, context *string) []any {
+	if context != nil {
+		messages = append(messages, map[string]any{"role": "developer", "content": SanitizeSurrogates(*context)})
+	}
+	return messages
 }
