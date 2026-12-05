@@ -114,17 +114,20 @@ func ParseWorkflowSessionResult(log []byte, fields core.Fields) (any, error) {
 }
 
 func workflowMessageText(message map[string]any) string {
+	if text, ok := message["content"].(string); ok {
+		return text
+	}
 	content, _ := message["content"].([]any)
-	var text strings.Builder
+	var parts []string
 	for _, item := range content {
 		part, _ := item.(map[string]any)
 		if part["type"] == "text" {
 			if value, ok := part["text"].(string); ok {
-				text.WriteString(value)
+				parts = append(parts, value)
 			}
 		}
 	}
-	return text.String()
+	return strings.Join(parts, " ")
 }
 
 type workflowRunSet struct {

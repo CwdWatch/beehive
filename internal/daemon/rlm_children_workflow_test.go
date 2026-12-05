@@ -28,6 +28,8 @@ func TestParseWorkflowSessionResultUsesFinalAnswerAndValidatesContract(t *testin
 		wantErr   string
 	}{
 		{name: "success", log: `{"type":"message","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"{\"ok\":true}"}]}}`},
+		{name: "string content", log: `{"type":"message","message":{"role":"assistant","stopReason":"stop","content":"{\"ok\":true}"}}`},
+		{name: "multiple text blocks", log: `{"type":"message","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"{\"ok\":"},{"type":"text","text":"true}"}]}}`},
 		{name: "wrong role", log: `{"type":"message","message":{"role":"user"}}`, wantErr: "no final assistant"},
 		{name: "non-final stop", log: `{"type":"message","message":{"role":"assistant","stopReason":"length"}}`, wantErr: "did not finish"},
 		{name: "invalid contract", log: `{"type":"message","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"{}"}]}}`, wantErr: "missing required"},
@@ -45,6 +47,16 @@ func TestParseWorkflowSessionResultUsesFinalAnswerAndValidatesContract(t *testin
 				t.Fatalf("result = %#v, %v", got, err)
 			}
 		})
+	}
+}
+
+func TestWorkflowMessageTextJoinsTextBlocks(t *testing.T) {
+	message := map[string]any{"content": []any{
+		map[string]any{"type": "text", "text": "first"},
+		map[string]any{"type": "text", "text": "second"},
+	}}
+	if got := workflowMessageText(message); got != "first second" {
+		t.Fatalf("text = %q, want %q", got, "first second")
 	}
 }
 
