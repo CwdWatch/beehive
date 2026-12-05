@@ -14,7 +14,7 @@ func TestConvertGoogleMessagesPreservesValidSignaturesAndGroupsFunctionResponses
 	model := &Model{ID: "gemini-3-pro", Provider: APIGoogleGenerativeAI}
 	context := &Context{Messages: []types.Message{
 		{User: &types.UserMessage{Content: types.UserContent{Text: "hello"}}},
-		{Assistant: &types.AssistantMessage{Provider: APIGoogleGenerativeAI, Model: "gemini-3-pro", Content: []types.AssistantContentBlock{{Type: "thinking", Thinking: &types.ThinkingContent{Thinking: "plan", ThinkingSignature: &signature}}, {Type: "toolCall", ToolCall: &types.ToolCall{ID: "call-1", Name: "lookup", Arguments: args, ThoughtSignature: &signature}}}}},
+		{Assistant: &types.AssistantMessage{Provider: APIGoogleGenerativeAI, Model: "gemini-3-pro", Content: []types.AssistantContentBlock{{Type: "thinking", Thinking: &types.ThinkingContent{Thinking: "plan", ThinkingSignature: &signature}}, {Type: "toolCall", ToolCall: &types.ToolCall{ID: "call-1", Name: "lookup", Arguments: args, ThoughtSignature: &signature}}, {Type: "toolCall", ToolCall: &types.ToolCall{ID: "call-2", Name: "lookup", Arguments: args}}}}},
 		{ToolResult: &types.ToolResultMessage{ToolCallID: "call-1", ToolName: "lookup", Content: []types.UserContentBlock{{Type: "text", Text: "first"}}}},
 		{ToolResult: &types.ToolResultMessage{ToolCallID: "call-2", ToolName: "lookup", Content: []types.UserContentBlock{{Type: "text", Text: "second"}}}},
 	}}
@@ -35,7 +35,7 @@ func TestConvertGoogleMessagesPreservesValidSignaturesAndGroupsFunctionResponses
 	last := got[2].(map[string]any)
 	functionParts := last["parts"].([]any)
 	if len(functionParts) != 2 {
-		t.Fatalf("function responses = %#v", functionParts)
+		t.Fatalf("function responses = %#v; full content = %#v", functionParts, got)
 	}
 	for i, expected := range []string{"first", "second"} {
 		response := functionParts[i].(map[string]any)["functionResponse"].(map[string]any)

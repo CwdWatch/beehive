@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strconv"
+	"time"
 
 	"github.com/csmoke66/beehive/internal/types"
 )
@@ -166,7 +167,7 @@ func (state *GoogleStreamState) HandleChunk(chunk any, model *Model, output *Ass
 						id := providedID
 						if needsNewID {
 							state.toolCallCounter++
-							id = fmt.Sprintf("%s_%d_%d", name, NowMS(), state.toolCallCounter)
+							id = fmt.Sprintf("%s_%d_%d", name, time.Now().UnixMilli(), state.toolCallCounter)
 						}
 						arguments := types.NewOrderedObject()
 						if args, ok := call["args"].(map[string]any); ok {

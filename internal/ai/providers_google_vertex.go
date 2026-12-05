@@ -1,10 +1,19 @@
 package ai
 
 import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
 	"fmt"
+	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"strings"
+	"time"
+
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 type GoogleVertexOptions struct {
@@ -62,7 +71,10 @@ func resolveGoogleVertexADCToken() (string, error) {
 	}
 	out, err := exec.Command("gcloud", "auth", "print-access-token").Output()
 	if err != nil {
-		return "", fmt.Errorf("gcloud auth print-access-token failed: %w", err)
+		if exit, ok := err.(*exec.ExitError); ok {
+			return "", fmt.Errorf("gcloud auth print-access-token failed: %s", strings.TrimSpace(string(exit.Stderr)))
+		}
+		return "", fmt.Errorf("Failed to run gcloud for ADC access token: %w", err)
 	}
 	token := strings.TrimSpace(string(out))
 	if token == "" {
@@ -78,6 +90,7 @@ func resolveGoogleVertexCustomBaseURL(base string) *string {
 	return &trimmed
 }
 func baseURLIncludesGoogleAPIVersion(base string) bool {
+
 	path := base
 	if i := strings.Index(path, "://"); i >= 0 {
 		rest := path[i+3:]
@@ -105,4 +118,208 @@ func baseURLIncludesGoogleAPIVersion(base string) bool {
 		}
 	}
 	return false
+}
+
+func buildGoogleVertexParams(model Model, input Context, options GoogleVertexOptions) map[string]any {
+	return buildGenerateContentParams(model, input, options.Base, options.Thinking, options.ToolChoice)
+}
+
+func buildGoogleVertexStreamURL(model Model, options GoogleVertexOptions) (string, error) {
+	if custom := resolveGoogleVertexCustomBaseURL(model.BaseURL); custom != nil {
+		version := "/" + VertexAPIVersion
+		if baseURLIncludesGoogleAPIVersion(*custom) {
+			version = ""
+		}
+		return strings.TrimRight(*custom, "/") + version + "/models/" + model.ID + ":streamGenerateContent?alt=sse", nil
+	}
+	project, err := resolveGoogleVertexProject(options)
+	if err != nil {
+		return "", err
+	}
+	location, err := resolveGoogleVertexLocation(options)
+	if err != nil {
+		return "", err
+	}
+	return "https://aiplatform.googleapis.com/" + VertexAPIVersion + "/projects/" + project + "/locations/" + location + "/publishers/google/models/" + model.ID + ":streamGenerateContent?alt=sse", nil
+}
+
+func streamGoogleVertex(model Model, input Context, options *GoogleVertexOptions) *AssistantMessageEventStream {
+	writer, reader := NewAssistantMessageEventStream()
+	go func() {
+		output := InitialAssistantMessage(APIGoogleVertex, model.Provider, model.ID)
+		var opts GoogleVertexOptions
+		if options != nil {
+			opts = *options
+		}
+		base := opts.Base
+		fail := func(err error) {
+			if base.Signal != nil && base.Signal.Err() != nil {
+				output.StopReason = types.StopReasonAborted
+			} else {
+				output.StopReason = types.StopReasonError
+			}
+			if err != nil {
+				output.ErrorMessage = stringPointer(err.Error())
+			}
+			googleStreamEvent(writer, "error", map[string]any{"reason": ErrorReason(output.StopReason), "error": output})
+			writer.End(&output)
+		}
+		ctx := base.Signal
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		cancel := func() {}
+		if base.TimeoutMS != nil && *base.TimeoutMS > 0 {
+			ctx, cancel = context.WithTimeout(ctx, time.Duration(*base.TimeoutMS)*time.Millisecond)
+		}
+		defer cancel()
+		if ctx.Err() != nil {
+			fail(ctx.Err())
+			return
+		}
+		payload, err := json.Marshal(buildGoogleVertexParams(model, input, opts))
+		if err != nil {
+			fail(err)
+			return
+		}
+		if base.OnPayload != nil {
+			if patched := base.OnPayload(payload, &model); patched != nil {
+				payload = *patched
+			}
+		}
+		url, err := buildGoogleVertexStreamURL(model, opts)
+		if err != nil {
+			fail(err)
+			return
+		}
+		headers := make([][2]string, 0, len(model.Headers)+len(base.Headers)+2)
+		for name, value := range model.Headers {
+			headers = append(headers, [2]string{name, value})
+		}
+		for name, value := range base.Headers {
+			replaced := false
+			for i := range headers {
+				if strings.EqualFold(headers[i][0], name) {
+					headers[i][1] = value
+					replaced = true
+					break
+				}
+			}
+			if !replaced {
+				headers = append(headers, [2]string{name, value})
+			}
+		}
+		if apiKey := resolveGoogleVertexAPIKey(opts); apiKey != nil {
+			headers = append(headers, [2]string{"x-goog-api-key", *apiKey})
+		} else {
+			token, e := resolveGoogleVertexADCToken()
+			if e != nil {
+				fail(e)
+				return
+			}
+			headers = append(headers, [2]string{"Authorization", "Bearer " + token})
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(payload))
+		if err != nil {
+			fail(err)
+			return
+		}
+		req.Header.Set("Content-Type", "application/json")
+		for _, header := range headers {
+			req.Header.Set(header[0], header[1])
+		}
+		response, err := http.DefaultClient.Do(req)
+		if err != nil {
+			fail(err)
+			return
+		}
+		defer response.Body.Close()
+		if base.OnResponse != nil {
+			responseHeaders := map[string]string{}
+			for name, values := range response.Header {
+				responseHeaders[name] = strings.Join(values, ",")
+			}
+			base.OnResponse(types.ProviderResponse{Status: uint16(response.StatusCode), Headers: responseHeaders}, &model)
+		}
+		if response.StatusCode >= 400 {
+			body, _ := io.ReadAll(response.Body)
+			fail(fmt.Errorf("Google Vertex API error (%d): %s", response.StatusCode, strings.TrimSpace(string(body))))
+			return
+		}
+		googleStreamEvent(writer, "start", map[string]any{"partial": output})
+		state := NewGoogleStreamState()
+		decoder := NewSseDecoder()
+		process := func(event ServerSentEvent) error {
+			if strings.TrimSpace(event.Data) == "" {
+				return nil
+			}
+			parsed, e := parseJSONWithRepair(event.Data)
+			if e != nil {
+				return fmt.Errorf("Could not parse Vertex SSE chunk: %w", e)
+			}
+			return state.HandleChunk(parsed, &model, &output, writer)
+		}
+		buffer := make([]byte, 4096)
+		bodyReader := bufio.NewReader(response.Body)
+		for {
+			n, readErr := bodyReader.Read(buffer)
+			if n > 0 {
+				for _, event := range decoder.PushText(string(buffer[:n])) {
+					if e := process(event); e != nil {
+						fail(e)
+						return
+					}
+				}
+			}
+			if readErr != nil {
+				if readErr != io.EOF {
+					fail(readErr)
+					return
+				}
+				break
+			}
+		}
+		for _, event := range decoder.Finish() {
+			if e := process(event); e != nil {
+				fail(e)
+				return
+			}
+		}
+		state.Finish(&output, writer)
+		if ctx.Err() != nil {
+			fail(ctx.Err())
+			return
+		}
+		if output.StopReason == types.StopReasonError || output.StopReason == types.StopReasonAborted {
+			fail(fmt.Errorf("Google Vertex stream ended with stop reason %q", output.StopReason))
+			return
+		}
+		googleStreamEvent(writer, "done", map[string]any{"reason": DoneReason(output.StopReason), "message": output})
+		writer.End(nil)
+	}()
+	return reader
+}
+func StreamGoogleVertex(model Model, input Context, options *GoogleVertexOptions) *AssistantMessageEventStream {
+	return streamGoogleVertex(model, input, options)
+}
+func streamSimpleGoogleVertex(model Model, input Context, options *SimpleStreamOptions) *AssistantMessageEventStream {
+	base := buildBaseOptions(model, options, nil)
+	thinking := resolveSimpleGoogleThinking(&model, options)
+	opts := GoogleVertexOptions{Base: base, Thinking: &thinking}
+	return streamGoogleVertex(model, input, &opts)
+}
+
+type GoogleVertexProvider struct{}
+
+func (GoogleVertexProvider) API() string { return APIGoogleVertex }
+func (GoogleVertexProvider) Stream(model Model, input Context, options *StreamOptions) *AssistantMessageEventStream {
+	var opts *GoogleVertexOptions
+	if options != nil {
+		value := GoogleVertexOptionsFromBase(*options)
+		opts = &value
+	}
+	return streamGoogleVertex(model, input, opts)
+}
+func (GoogleVertexProvider) StreamSimple(model Model, input Context, options *SimpleStreamOptions) *AssistantMessageEventStream {
+	return streamSimpleGoogleVertex(model, input, options)
 }
