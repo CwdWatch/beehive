@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/csmoke66/beehive/internal/agent"
+	"github.com/csmoke66/beehive/internal/core"
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 func TestRetryDelayCancellation(t *testing.T) {
@@ -37,5 +39,31 @@ func TestClassifyTurnAttemptUsesAssistantStopReason(t *testing.T) {
 	aborted := agent.AssistantMessage{StopReason: agent.StopReasonAborted}
 	if got := ClassifyTurnAttempt(TurnAttemptResult{Message: &aborted}); got.Kind != AgentTurnAborted {
 		t.Fatalf("aborted classification = %#v", got)
+	}
+}
+
+func TestResolveModelTurnCandidatesFiltersByAllowlistAndPreservesConfiguredOrder(t *testing.T) {
+	models := []types.Model{
+		{ID: "same", Provider: "current"},
+		{ID: "same", Provider: "backup-a"},
+		{ID: "same", Provider: "backup-b"},
+		{ID: "different", Provider: "backup-c"},
+	}
+	registry := core.NewModelRegistry(models, []string{"current", "backup-a", "backup-b", "backup-c"})
+	allowlist := DaemonAllowlist{Kind: AllowlistSelected, Values: []string{"backup-b/same"}}
+	got, err := resolveModelTurnCandidates(models[0], registry, allowlist, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Provider != "backup-b" || got[0].ID != "same" {
+		t.Fatalf("derived candidates = %#v", got)
+	}
+	configured := []agent.Model{{Provider: "backup-a", ID: "same"}, {Provider: "backup-b", ID: "same"}}
+	got, err = resolveModelTurnCandidates(models[0], registry, allowlist, configured)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, configured) {
+		t.Fatalf("explicit candidate chain = %#v, want %#v", got, configured)
 	}
 }

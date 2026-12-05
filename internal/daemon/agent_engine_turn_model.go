@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"time"
@@ -32,21 +33,50 @@ type TurnAttemptResult struct {
 
 // ModelTurnOptions supplies the retry-driver policy and model targets for one turn.
 type ModelTurnOptions struct {
-	Admission         TurnAdmission
-	Prompt            TurnPrompt
-	QuickRetry        core.ProviderRetryPolicy
-	Failover          core.ProviderFailoverPolicy
-	QuotaPark         core.ProviderParkPolicy
-	Candidates        []agent.Model
-	PreflightModel    *types.Model
-	Emit              func(EngineEvent) bool
-	OnRetryEvent      func(core.AutoRetryEvent)
-	RunOnce           func(first bool, pendingModelChanges []types.ModelChangeEntry) (TurnOnce, error)
-	ThresholdYielded  func() bool
-	PendingBoundary   func() bool
-	SteeringPending   func() bool
-	Aborted           func() bool
-	RunAutoCompaction func(emit func(EngineEvent) bool) AutoCompactionRun
+	Admission            TurnAdmission
+	Prompt               TurnPrompt
+	QuickRetry           core.ProviderRetryPolicy
+	QuickRetryConfigured bool
+	Failover             core.ProviderFailoverPolicy
+	FailoverConfigured   bool
+	QuotaPark            core.ProviderParkPolicy
+	QuotaParkConfigured  bool
+	Candidates           []agent.Model
+	PreflightModel       *types.Model
+	Emit                 func(EngineEvent) bool
+	OnRetryEvent         func(core.AutoRetryEvent)
+	RunOnce              func(first bool, pendingModelChanges []types.ModelChangeEntry) (TurnOnce, error)
+	ThresholdYielded     func() bool
+	PendingBoundary      func() bool
+	SteeringPending      func() bool
+	Aborted              func() bool
+	RunAutoCompaction    func(emit func(EngineEvent) bool) AutoCompactionRun
+}
+
+// resolveModelTurnCandidates derives the same-model cross-provider chain under the worker allowlist.
+func resolveModelTurnCandidates(current types.Model, registry *core.ModelRegistry, allowlist DaemonAllowlist, configured []agent.Model) ([]agent.Model, error) {
+	if configured != nil {
+		return configured, nil
+	}
+	if registry == nil {
+		return nil, nil
+	}
+	var candidates []agent.Model
+	for _, candidate := range core.FailoverCandidates(&current, registry.GetAvailable()) {
+		if !allowlist.Allows(candidate.Provider + "/" + candidate.ID) {
+			continue
+		}
+		encoded, err := json.Marshal(candidate)
+		if err != nil {
+			return nil, err
+		}
+		var target agent.Model
+		if err := json.Unmarshal(encoded, &target); err != nil {
+			return nil, err
+		}
+		candidates = append(candidates, target)
+	}
+	return candidates, nil
 }
 
 // RunModelTurn applies auth recovery, provider retries/failover and quota parking
@@ -56,6 +86,69 @@ func (e *AgentSessionEngine) RunModelTurn(ctx context.Context, options ModelTurn
 		return TurnResult{Kind: AgentTurnFailed, Err: "model turn runner is unavailable"}
 	}
 	model, err := e.ResolveModel()
+	if err != nil {
+		return TurnResult{Kind: AgentTurnFailed, Err: err.Error()}
+	}
+	settings := core.NewSettingsManager(core.NewFileSettingsStorage(e.config.CWD, e.config.AgentDir))
+	settingsJSON, err := json.Marshal(settings.Settings())
+	if err != nil {
+		return TurnResult{Kind: AgentTurnFailed, Err: err.Error()}
+	}
+	var settingsValues struct {
+		Retry *core.RetrySettings `json:"retry"`
+	}
+	if err := json.Unmarshal(settingsJSON, &settingsValues); err != nil {
+		return TurnResult{Kind: AgentTurnFailed, Err: err.Error()}
+	}
+	quickRetry := options.QuickRetry
+	if !options.QuickRetryConfigured && quickRetry == (core.ProviderRetryPolicy{}) {
+		quickRetry = core.DefaultProviderRetryPolicy
+		if retry := settingsValues.Retry; retry != nil {
+			if retry.Enabled != nil {
+				quickRetry.Enabled = *retry.Enabled
+			}
+			if retry.MaxRetries != nil {
+				quickRetry.MaxRetries = uint32(min(*retry.MaxRetries, uint64(^uint32(0))))
+			}
+			if retry.BaseDelayMs != nil {
+				quickRetry.BaseDelayMS = *retry.BaseDelayMs
+			}
+			if retry.Provider != nil && retry.Provider.MaxRetryDelayMs != nil {
+				quickRetry.MaxRetryDelayMS = *retry.Provider.MaxRetryDelayMs
+			}
+		}
+	}
+	failoverPolicy := options.Failover
+	if !options.FailoverConfigured && failoverPolicy == (core.ProviderFailoverPolicy{}) {
+		failoverPolicy = core.DefaultProviderFailoverPolicy
+		if retry := settingsValues.Retry; retry != nil && retry.Failover != nil {
+			failover := retry.Failover
+			if failover.Enabled != nil {
+				failoverPolicy.Enabled = *failover.Enabled
+			}
+			if failover.MaxRetries != nil {
+				failoverPolicy.MaxRetries = uint32(min(*failover.MaxRetries, uint64(^uint32(0))))
+			}
+			if failover.BaseDelayMs != nil {
+				failoverPolicy.BaseDelayMS = *failover.BaseDelayMs
+			}
+			if failover.MaxDelayMs != nil {
+				failoverPolicy.MaxDelayMS = *failover.MaxDelayMs
+			}
+		}
+	}
+	quotaPark := options.QuotaPark
+	if !options.QuotaParkConfigured && quotaPark == (core.ProviderParkPolicy{}) {
+		quotaPark = settings.GetProviderParkPolicy()
+	}
+	e.modelRegistryMu.RLock()
+	registry := e.modelRegistry
+	e.modelRegistryMu.RUnlock()
+	candidateModel := model
+	if options.PreflightModel != nil {
+		candidateModel = *options.PreflightModel
+	}
+	candidates, err := resolveModelTurnCandidates(candidateModel, registry, e.modelSelectionPolicy(), options.Candidates)
 	if err != nil {
 		return TurnResult{Kind: AgentTurnFailed, Err: err.Error()}
 	}
@@ -146,10 +239,10 @@ func (e *AgentSessionEngine) RunModelTurn(ctx context.Context, options ModelTurn
 		}
 		return core.AuthRecovery{Retry: true}
 	})
-	result, err := e.RunWithProviderFailover(ctx, state, options.QuickRetry, options.Failover,
-		options.Candidates, attempt, emitRetry, options.Emit,
+	result, err := e.RunWithProviderFailover(ctx, state, quickRetry, failoverPolicy,
+		candidates, attempt, emitRetry, options.Emit,
 		func(ctx context.Context, delay time.Duration) bool { return RetryDelay(ctx, delay) == nil },
-		core.ProviderFailoverHooks{Park: e.QuotaParkCallback(options.QuotaPark), AuthRecovery: authRecovery})
+		core.ProviderFailoverHooks{Park: e.QuotaParkCallback(quotaPark), AuthRecovery: authRecovery})
 	if _, queued := err.(QueuedDeliveryConsumed); queued {
 		return TurnResult{Kind: AgentTurnQueued}
 	}
