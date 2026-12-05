@@ -22,6 +22,7 @@ type ResponsesStreamState struct {
 	Content       []map[string]any
 	Terminal      bool
 	Failure       string
+	ErrorCode     string
 	StopReason    string
 	Usage         map[string]any
 	outputContent map[int]int
@@ -128,6 +129,21 @@ func (s *ResponsesStreamState) HandleResponsesEvent(event map[string]any) error 
 	case "response.failed", "error":
 		s.Terminal = true
 		s.Failure = responsesFailureMessage(event)
+		if code, ok := event["code"].(string); ok && code != "" {
+			s.ErrorCode = code
+		}
+		if response, ok := event["response"].(map[string]any); ok {
+			if failure, ok := response["error"].(map[string]any); ok {
+				if code, ok := failure["code"].(string); ok {
+					s.ErrorCode = code
+				}
+			}
+			if details, ok := response["incomplete_details"].(map[string]any); ok {
+				if reason, ok := details["reason"].(string); ok && s.ErrorCode == "" {
+					s.ErrorCode = reason
+				}
+			}
+		}
 	}
 	return nil
 }
@@ -181,10 +197,21 @@ func responsesStopReason(v any) string {
 	}
 }
 func responsesFailureMessage(event map[string]any) string {
+	typ, _ := event["type"].(string)
+	if typ == "error" {
+		code, _ := event["code"].(string)
+		message, _ := event["message"].(string)
+		return fmt.Sprintf("Error Code %s: %s", code, message)
+	}
 	if resp, ok := event["response"].(map[string]any); ok {
 		if errObj, ok := resp["error"].(map[string]any); ok {
-			if msg, ok := errObj["message"].(string); ok && msg != "" {
-				return msg
+			code := responsesStringValue(errObj["code"])
+			message := responsesStringValue(errObj["message"])
+			return fmt.Sprintf("%s: %s", defaultString(code, "unknown"), defaultString(message, "no message"))
+		}
+		if details, ok := resp["incomplete_details"].(map[string]any); ok {
+			if reason, ok := details["reason"].(string); ok {
+				return "incomplete: " + reason
 			}
 		}
 	}
@@ -196,8 +223,23 @@ func responsesFailureMessage(event map[string]any) string {
 	if msg, ok := event["message"].(string); ok && msg != "" {
 		return msg
 	}
-	return "OpenAI Responses request failed"
+	return "Unknown error (no error details in response)"
 }
+func defaultString(v, fallback string) string {
+	if v == "" {
+		return fallback
+	}
+	return v
+}
+
+// Finish enforces the xAI Responses protocol requirement for a terminal response event.
+func (s *ResponsesStreamState) Finish(provider string) error {
+	if provider == "xai" && !s.Terminal {
+		return fmt.Errorf("xAI Responses stream ended before a terminal response event")
+	}
+	return nil
+}
+
 func (s *ResponsesStreamState) ConsumeJSON(data []byte) error {
 	var event map[string]any
 	if err := json.Unmarshal(data, &event); err != nil {
