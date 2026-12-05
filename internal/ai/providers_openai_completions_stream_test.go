@@ -75,6 +75,30 @@ func TestStreamOpenAICompletionsMakesRequestAndReturnsFinalMessage(t *testing.T)
 	}
 }
 
+func TestCompletionStreamMergesReasoningDetailsAndBindsToolSignature(t *testing.T) {
+	s := NewOpenAICompletionStreamState()
+	chunks := []string{
+		`{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_x","function":{"name":"run","arguments":"{\"x\":"}}],"reasoning_details":[{"index":2,"type":"reasoning.encrypted","id":"call_x","data":"cipher","summary":"first"}]}}]}`,
+		`{"choices":[{"delta":{"reasoning_details":[{"index":2,"type":"reasoning.encrypted","id":"call_x","data":"cipher","summary":"second"}]}}]}`,
+	}
+	for _, chunk := range chunks {
+		if _, err := s.HandleChunk(json.RawMessage(chunk)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := s.ReasoningDetails[2]["summary"]; got != "firstsecond" {
+		t.Fatalf("merged summary = %#v", got)
+	}
+	calls := s.ToolCalls()
+	if len(calls) != 1 || calls[0].ThoughtSignature == "" {
+		t.Fatalf("encrypted reasoning was not bound to the tool call: %#v", calls)
+	}
+	content := completionOutputContent(s)
+	if len(content) != 2 || content[1].Thinking == nil || content[1].Thinking.Redacted == nil || !*content[1].Thinking.Redacted {
+		t.Fatalf("reasoning-details block was not preserved: %#v", content)
+	}
+}
+
 func TestStreamOpenAICompletionsReportsDroppedResponse(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
@@ -84,7 +108,7 @@ func TestStreamOpenAICompletionsReportsDroppedResponse(t *testing.T) {
 	key := "test-key"
 	model := Model{ID: "test", Name: "test", Api: APIOpenAICompletions, Provider: "openai", BaseURL: server.URL, Input: []types.ModelInput{types.ModelInputText}, Cost: types.ModelCost{Input: 1, Output: 2}, MaxTokens: 1024}
 	message := StreamOpenAICompletions(&model, &Context{}, &OpenAICompletionOptions{Base: StreamOptions{APIKey: &key}}).Result()
-	if message == nil || message.StopReason != types.StopReasonError || ProviderStreamFailureKind(message) != "stream_drop" {
+	if message == nil || message.StopReason != types.StopReasonError || message.ErrorMessage == nil || !strings.Contains(*message.ErrorMessage, "stream_drop") {
 		t.Fatalf("expected stream-drop error, got %#v", message)
 	}
 }

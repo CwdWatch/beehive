@@ -15,7 +15,7 @@ import (
 	"github.com/csmoke66/beehive/internal/types"
 )
 
-type CompletionToolCall struct{ ID, Type, Name, Arguments string }
+type CompletionToolCall struct{ ID, Type, Name, Arguments, ThoughtSignature string }
 type OpenAICompletionStreamState struct {
 	Text, Thinking                         string
 	Tools                                  map[int]*CompletionToolCall
@@ -24,12 +24,15 @@ type OpenAICompletionStreamState struct {
 	SawFinishReason, SawDoneMarker         bool
 	Usage                                  map[string]any
 	ResponseID, ResponseModel, ServiceTier string
+	ThinkingField                          string
 	ReasoningDetails                       map[uint64]map[string]any
 	NextReasoningDetailIndex               uint64
+	StartedBlocks                          map[string]bool
+	StartedTools                           map[int]bool
 }
 
 func NewOpenAICompletionStreamState() *OpenAICompletionStreamState {
-	return &OpenAICompletionStreamState{Tools: map[int]*CompletionToolCall{}, Usage: map[string]any{}}
+	return &OpenAICompletionStreamState{Tools: map[int]*CompletionToolCall{}, Usage: map[string]any{}, ReasoningDetails: map[uint64]map[string]any{}, StartedBlocks: map[string]bool{}, StartedTools: map[int]bool{}}
 }
 func (s *OpenAICompletionStreamState) HandleChunk(raw json.RawMessage) ([]map[string]any, error) {
 	var chunk map[string]any
@@ -67,6 +70,9 @@ func (s *OpenAICompletionStreamState) HandleChunk(raw json.RawMessage) ([]map[st
 	}
 	for _, field := range []string{"reasoning_content", "reasoning", "reasoning_text"} {
 		if text, ok := delta[field].(string); ok && text != "" {
+			if s.ThinkingField == "" {
+				s.ThinkingField = field
+			}
 			s.ContentOrder = append(s.ContentOrder, "thinking")
 			s.Thinking += text
 			out = append(out, map[string]any{"type": "thinking_delta", "text": text})
@@ -91,17 +97,62 @@ func (s *OpenAICompletionStreamState) HandleChunk(raw json.RawMessage) ([]map[st
 			if name, ok := fn["name"].(string); ok && state.Name == "" {
 				state.Name = name
 			}
-			if args, ok := fn["arguments"].(string); ok {
-				state.Arguments += args
+			argumentDelta, _ := fn["arguments"].(string)
+			state.Arguments += argumentDelta
+			out = append(out, map[string]any{"type": "toolcall_delta", "index": index, "id": state.ID, "name": state.Name, "arguments": argumentDelta})
+		}
+	}
+	if details, ok := delta["reasoning_details"].([]any); ok {
+		if len(details) > 0 {
+			s.ContentOrder = append(s.ContentOrder, "thinking")
+		}
+		for _, item := range details {
+			detail, ok := item.(map[string]any)
+			if !ok {
+				continue
 			}
-			out = append(out, map[string]any{"type": "tool_call_delta", "index": index, "id": state.ID, "name": state.Name, "arguments": state.Arguments})
+			index, indexed := detail["index"].(float64)
+			detailIndex := s.NextReasoningDetailIndex
+			if indexed && index >= 0 {
+				detailIndex = uint64(index)
+			}
+			if s.NextReasoningDetailIndex <= detailIndex {
+				s.NextReasoningDetailIndex = detailIndex + 1
+			}
+			merged := s.ReasoningDetails[detailIndex]
+			if merged == nil {
+				merged = map[string]any{}
+				s.ReasoningDetails[detailIndex] = merged
+			}
+			for key, value := range detail {
+				if fragment, ok := value.(string); ok && (key == "text" || key == "summary") {
+					if previous, ok := merged[key].(string); ok {
+						merged[key] = previous + fragment
+					} else {
+						merged[key] = fragment
+					}
+				} else {
+					merged[key] = value
+				}
+			}
+			detailType, _ := detail["type"].(string)
+			if detailType == "reasoning.encrypted" {
+				if id, ok := detail["id"].(string); ok {
+					if data, exists := detail["data"]; exists && data != nil {
+						raw, _ := json.Marshal(detail)
+						for _, tool := range s.Tools {
+							if tool.ID == id {
+								tool.ThoughtSignature = string(raw)
+							}
+						}
+					}
+				}
+			}
 		}
 	}
 	if reason, ok := choice["finish_reason"].(string); ok {
 		s.FinishReason = reason
 		s.SawFinishReason = true
-		stop, errMessage := MapCompletionsStopReason(reason)
-		out = append(out, map[string]any{"type": "finish", "reason": string(stop), "rawReason": reason, "error": errMessage})
 	}
 	return out, nil
 }
@@ -152,7 +203,8 @@ func emitOpenAICompletionStreamEvent(writer *AssistantMessageEventWriter, event 
 // for provider retry and failure diagnostics.
 func StreamOpenAICompletions(model *Model, ctxInput *Context, options *OpenAICompletionOptions) *AssistantMessageEventStream {
 	if model == nil {
-		return MissingAPIKeyEventStream(APIOpenAICompletions, nil)
+		missingModel := Model{Provider: "openai", Api: APIOpenAICompletions}
+		return MissingAPIKeyEventStream(APIOpenAICompletions, &missingModel)
 	}
 	opt := OpenAICompletionOptions{}
 	if options != nil {
@@ -244,7 +296,7 @@ func StreamOpenAICompletions(model *Model, ctxInput *Context, options *OpenAICom
 			n, readErr := response.Body.Read(buf)
 			if n > 0 {
 				for _, event := range decoder.PushText(string(buf[:n])) {
-					if err := processOpenAICompletionSSE(writer, state, event, &output); err != nil {
+					if err := processOpenAICompletionSSE(writer, state, event, &output, model); err != nil {
 						failOpenAICompletionStream(writer, &output, model, err, nil)
 						return
 					}
@@ -259,7 +311,7 @@ func StreamOpenAICompletions(model *Model, ctxInput *Context, options *OpenAICom
 			}
 		}
 		for _, event := range decoder.Finish() {
-			if err := processOpenAICompletionSSE(writer, state, event, &output); err != nil {
+			if err := processOpenAICompletionSSE(writer, state, event, &output, model); err != nil {
 				failOpenAICompletionStream(writer, &output, model, err, nil)
 				return
 			}
@@ -270,7 +322,15 @@ func StreamOpenAICompletions(model *Model, ctxInput *Context, options *OpenAICom
 		}
 		output.Content = completionOutputContent(state)
 		output.Usage = ParseOpenAICompletionUsage(state.Usage, model, nil)
-		output.StopReasonRaw = stringPointer(state.FinishReason)
+		if model.Provider == "openai" && state.ServiceTier != "" {
+			cost := map[string]float64{"input": float64(output.Usage.Cost.Input), "output": float64(output.Usage.Cost.Output), "cache_read": float64(output.Usage.Cost.CacheRead), "cache_write": float64(output.Usage.Cost.CacheWrite), "total": float64(output.Usage.Cost.Total)}
+			ApplyServiceTierPricing(cost, model.ID, &state.ServiceTier)
+			output.Usage.Cost.Input = types.JsNumber(cost["input"])
+			output.Usage.Cost.Output = types.JsNumber(cost["output"])
+			output.Usage.Cost.CacheRead = types.JsNumber(cost["cache_read"])
+			output.Usage.Cost.CacheWrite = types.JsNumber(cost["cache_write"])
+			output.Usage.Cost.Total = types.JsNumber(cost["total"])
+		}
 		stop, message := MapCompletionsStopReason(state.FinishReason)
 		switch stop {
 		case CompletionsLength:
@@ -283,13 +343,18 @@ func StreamOpenAICompletions(model *Model, ctxInput *Context, options *OpenAICom
 		default:
 			output.StopReason = types.StopReasonStop
 		}
+		if stop == CompletionsError {
+			failOpenAICompletionStream(writer, &output, model, errors.New(message), nil)
+			return
+		}
+		finishOpenAICompletionBlocks(writer, &output)
 		emitOpenAICompletionStreamEvent(writer, "done", map[string]any{"reason": DoneReason(output.StopReason), "message": output})
 		writer.End(&output)
 	}()
 	return reader
 }
 
-func processOpenAICompletionSSE(writer *AssistantMessageEventWriter, state *OpenAICompletionStreamState, event ServerSentEvent, output *types.AssistantMessage) error {
+func processOpenAICompletionSSE(writer *AssistantMessageEventWriter, state *OpenAICompletionStreamState, event ServerSentEvent, output *types.AssistantMessage, model *Model) error {
 	deltas, err := state.HandleSSE(event)
 	if err != nil {
 		return err
@@ -298,14 +363,107 @@ func processOpenAICompletionSSE(writer *AssistantMessageEventWriter, state *Open
 	if state.ResponseID != "" {
 		output.ResponseID = stringPointer(state.ResponseID)
 	}
-	if state.ResponseModel != "" {
+	if state.ResponseModel != "" && state.ResponseModel != model.ID {
 		output.ResponseModel = stringPointer(state.ResponseModel)
+	}
+	if len(state.Usage) > 0 {
+		output.Usage = ParseOpenAICompletionUsage(state.Usage, model, nil)
+	}
+	if state.SawFinishReason {
+		stop, message := MapCompletionsStopReason(state.FinishReason)
+		switch stop {
+		case CompletionsLength:
+			output.StopReason = types.StopReasonLength
+		case CompletionsToolUse:
+			output.StopReason = types.StopReasonToolUse
+		case CompletionsError:
+			output.StopReason = types.StopReasonError
+			output.ErrorMessage = stringPointer(message)
+		default:
+			output.StopReason = types.StopReasonStop
+		}
 	}
 	for _, delta := range deltas {
 		kind, _ := delta["type"].(string)
+		blockKind := map[string]string{"text_delta": "text", "thinking_delta": "thinking", "toolcall_delta": "tool_call"}[kind]
+		blockIndex := completionStreamBlockIndex(state, blockKind, intFromAny(delta["index"]))
+		if blockKind != "" && blockKind != "tool_call" && !state.StartedBlocks[blockKind] {
+			state.StartedBlocks[blockKind] = true
+			startKind := blockKind + "_start"
+			if blockKind == "tool_call" {
+				startKind = "toolcall_start"
+			}
+			emitOpenAICompletionStreamEvent(writer, startKind, map[string]any{"contentIndex": blockIndex, "partial": output})
+		}
+		if blockKind == "tool_call" {
+			index := intFromAny(delta["index"])
+			if !state.StartedTools[index] {
+				state.StartedTools[index] = true
+				emitOpenAICompletionStreamEvent(writer, "toolcall_start", map[string]any{"contentIndex": blockIndex, "partial": output})
+			}
+		}
+		delta["contentIndex"] = blockIndex
 		emitOpenAICompletionStreamEvent(writer, kind, delta)
 	}
+	if state.SawFinishReason {
+		stop, message := MapCompletionsStopReason(state.FinishReason)
+		switch stop {
+		case CompletionsLength:
+			output.StopReason = types.StopReasonLength
+		case CompletionsToolUse:
+			output.StopReason = types.StopReasonToolUse
+		case CompletionsError:
+			output.StopReason = types.StopReasonError
+			output.ErrorMessage = stringPointer(message)
+		default:
+			output.StopReason = types.StopReasonStop
+		}
+	}
 	return nil
+}
+
+func intFromAny(value any) int {
+	if number, ok := value.(float64); ok {
+		return int(number)
+	}
+	if number, ok := value.(int); ok {
+		return number
+	}
+	return 0
+}
+
+func completionStreamBlockIndex(state *OpenAICompletionStreamState, kind string, toolIndex int) int {
+	seen := map[string]bool{}
+	index, toolBase, targetIndex := 0, -1, -1
+	for _, block := range state.ContentOrder {
+		if seen[block] {
+			continue
+		}
+		seen[block] = true
+		if block == "tool_call" {
+			toolBase = index
+		}
+		if block == kind {
+			targetIndex = index
+		}
+		index++
+	}
+	if kind == "tool_call" && toolBase >= 0 {
+		toolIndices := make([]int, 0, len(state.Tools))
+		for i := range state.Tools {
+			toolIndices = append(toolIndices, i)
+		}
+		sort.Ints(toolIndices)
+		for rank, i := range toolIndices {
+			if i == toolIndex {
+				return toolBase + rank
+			}
+		}
+	}
+	if targetIndex >= 0 {
+		return targetIndex
+	}
+	return index
 }
 
 func completionOutputContent(state *OpenAICompletionStreamState) []types.AssistantContentBlock {
@@ -320,29 +478,65 @@ func completionOutputContent(state *OpenAICompletionStreamState) []types.Assista
 		case "text":
 			content = append(content, types.AssistantContentBlock{Type: "text", Text: &types.TextContent{Text: state.Text, Rest: types.NewOrderedObject()}})
 		case "thinking":
-			content = append(content, types.AssistantContentBlock{Type: "thinking", Thinking: &types.ThinkingContent{Thinking: state.Thinking, Rest: types.NewOrderedObject()}})
+			if len(state.ReasoningDetails) > 0 && state.Thinking == "" && state.ThinkingField == "" {
+				continue
+			}
+			var signature *string
+			if state.ThinkingField != "" {
+				signature = stringPointer(state.ThinkingField)
+			}
+			content = append(content, types.AssistantContentBlock{Type: "thinking", Thinking: &types.ThinkingContent{Thinking: state.Thinking, ThinkingSignature: signature, Rest: types.NewOrderedObject()}})
 		case "tool_call":
 			for _, call := range state.ToolCalls() {
 				args := types.NewOrderedObject()
-				parsed, parseErr := ParseJSONWithRepair(call.Arguments)
-				if parseErr == nil {
-					if values, ok := parsed.(map[string]any); ok {
-						keys := make([]string, 0, len(values))
-						for key := range values {
-							keys = append(keys, key)
-						}
-						sort.Strings(keys)
-						for _, key := range keys {
-							raw, _ := json.Marshal(values[key])
-							args.Set(key, raw)
-						}
+				parsed := ParseStreamingJSON(&call.Arguments)
+				if values, ok := parsed.(map[string]any); ok {
+					keys := make([]string, 0, len(values))
+					for key := range values {
+						keys = append(keys, key)
+					}
+					sort.Strings(keys)
+					for _, key := range keys {
+						raw, _ := json.Marshal(values[key])
+						args.Set(key, raw)
 					}
 				}
-				content = append(content, types.AssistantContentBlock{Type: "toolCall", ToolCall: &types.ToolCall{ID: call.ID, Name: call.Name, Arguments: args, Rest: types.NewOrderedObject()}})
+				var thoughtSignature *string
+				if call.ThoughtSignature != "" {
+					thoughtSignature = stringPointer(call.ThoughtSignature)
+				}
+				content = append(content, types.AssistantContentBlock{Type: "toolCall", ToolCall: &types.ToolCall{ID: call.ID, Name: call.Name, Arguments: args, ThoughtSignature: thoughtSignature, Rest: types.NewOrderedObject()}})
 			}
 		}
 	}
+	if len(state.ReasoningDetails) > 0 {
+		indices := make([]uint64, 0, len(state.ReasoningDetails))
+		for index := range state.ReasoningDetails {
+			indices = append(indices, index)
+		}
+		sort.Slice(indices, func(i, j int) bool { return indices[i] < indices[j] })
+		details := make([]any, 0, len(indices))
+		for _, index := range indices {
+			details = append(details, state.ReasoningDetails[index])
+		}
+		redacted := true
+		signature := EncodeOpenAIReasoningDetails(details)
+		content = append(content, types.AssistantContentBlock{Type: "thinking", Thinking: &types.ThinkingContent{Thinking: "", ThinkingSignature: &signature, Redacted: &redacted, Rest: types.NewOrderedObject()}})
+	}
 	return content
+}
+
+func finishOpenAICompletionBlocks(writer *AssistantMessageEventWriter, output *types.AssistantMessage) {
+	for index, block := range output.Content {
+		switch block.Type {
+		case "text":
+			emitOpenAICompletionStreamEvent(writer, "text_end", map[string]any{"contentIndex": index, "content": block.Text.Text, "partial": output})
+		case "thinking":
+			emitOpenAICompletionStreamEvent(writer, "thinking_end", map[string]any{"contentIndex": index, "content": block.Thinking.Thinking, "partial": output})
+		case "toolCall":
+			emitOpenAICompletionStreamEvent(writer, "toolcall_end", map[string]any{"contentIndex": index, "toolCall": block.ToolCall, "partial": output})
+		}
+	}
 }
 
 func failOpenAICompletionStream(writer *AssistantMessageEventWriter, output *types.AssistantMessage, model *Model, cause error, contextErr error) {
@@ -362,6 +556,7 @@ func failOpenAICompletionStream(writer *AssistantMessageEventWriter, output *typ
 	if providerError != nil {
 		RecordStreamFailure(model.Provider, model.ID, model.Api, output, providerError)
 	}
+	finishOpenAICompletionBlocks(writer, output)
 	emitOpenAICompletionStreamEvent(writer, "error", map[string]any{"reason": ErrorReason(output.StopReason), "error": output})
 	writer.End(output)
 }
