@@ -199,9 +199,7 @@ func ApplyEditedContext(store *SessionFile, messages []json.RawMessage, current 
 		}
 		summary, tokensBefore = v.Summary, v.TokensBefore
 		customInstructions, harnessDigest, harnessFingerprint = v.CustomInstructions, v.HarnessDigest, v.HarnessStateFingerprint
-		if v.Timestamp > 0 {
-			stamp = time.UnixMilli(int64(v.Timestamp)).UTC().Format("2006-01-02T15:04:05.000Z")
-		}
+		stamp = time.UnixMilli(int64(v.Timestamp)).UTC().Format("2006-01-02T15:04:05.000Z")
 		rest = messages[1:]
 	}
 	details, _ := json.Marshal(struct {

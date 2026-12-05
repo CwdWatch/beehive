@@ -22,6 +22,17 @@ func TestApplyEditedContextKeepsExactNumbersInMemory(t *testing.T) {
 	}
 }
 
+func TestApplyEditedContextPreservesEpochSummaryTimestamp(t *testing.T) {
+	store := NewSessionFile(t.TempDir(), nil, 0)
+	summary := json.RawMessage(`{"role":"compactionSummary","summary":"earlier context","tokensBefore":22,"timestamp":0}`)
+	if _, err := ApplyEditedContext(store, []json.RawMessage{summary}, nil, time.UnixMilli(42), nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := store.Branch()[0].Timestamp; got != "1970-01-01T00:00:00.000Z" {
+		t.Fatalf("summary timestamp: %s", got)
+	}
+}
+
 func TestContextMessageDefaultsPreserveFieldOrderAndToolState(t *testing.T) {
 	raw := json.RawMessage(`{"role":"assistant","content":[{"type":"toolCall"}],"custom":"kept"}`)
 	got := string(ContextMessageDefaults(raw, map[string]any{"api": "openai-completions", "provider": "openai", "id": "gpt-test"}, 42))
