@@ -249,11 +249,18 @@ func latestTypedDigestDetails(messages []types.AgentMessage) *LatestContextDiges
 }
 
 func SessionArtifactDirForLog(log string) *string {
-	if log == "" {
+	base := filepath.Base(log)
+	parent := filepath.Dir(log)
+	trimmed := strings.TrimRight(log, string(filepath.Separator))
+	if log == "" || base == "." || base == ".." || base == string(filepath.Separator) || !strings.ContainsRune(trimmed, filepath.Separator) || (parent != "." && filepath.Dir(parent) == parent) {
 		return nil
 	}
-	id := strings.TrimSuffix(filepath.Base(log), filepath.Ext(log))
-	path := filepath.Join(filepath.Dir(filepath.Dir(log)), "session-artifacts", id)
+	ext := filepath.Ext(base)
+	if ext == base {
+		ext = ""
+	}
+	id := strings.TrimSuffix(base, ext)
+	path := filepath.Join(filepath.Dir(parent), "session-artifacts", id)
 	return &path
 }
 

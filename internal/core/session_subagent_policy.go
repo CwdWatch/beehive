@@ -83,14 +83,11 @@ func (p *WorkflowRunPolicy) UnmarshalJSON(data []byte) error {
 }
 
 func sessionArtifactDirForLog(log string) (string, error) {
-	if filepath.Base(log) == "." || filepath.Dir(log) == log {
+	dir := SessionArtifactDirForLog(log)
+	if dir == nil {
 		return "", fmt.Errorf("session log has no artifact directory")
 	}
-	parent := filepath.Dir(filepath.Dir(log))
-	if parent == "." && !filepath.IsAbs(log) {
-		parent = ""
-	}
-	return filepath.Join(parent, "session-artifacts", strings.TrimSuffix(filepath.Base(log), filepath.Ext(log))), nil
+	return *dir, nil
 }
 
 func policyFile(log string) (string, error) {
