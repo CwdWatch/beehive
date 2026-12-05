@@ -1,9 +1,12 @@
 package daemon
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/csmoke66/beehive/internal/core"
 )
 
 func TestSessionStatsCountsAndContextUsage(t *testing.T) {
@@ -32,5 +35,43 @@ func TestSessionStatsCountsAndContextUsage(t *testing.T) {
 	context := stats["contextUsage"].(map[string]any)
 	if context["tokens"] != uint64(30) || context["percent"] != 30.0 {
 		t.Fatalf("context = %#v", context)
+	}
+}
+
+func TestSessionStatsIncludesWindowedOlderPath(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "stats-window.jsonl")
+	data := `{"type":"session","id":"window-id","timestamp":"t","cwd":"/tmp"}` + "\n"
+	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	store, err := OpenSessionFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	older := core.WindowStats{TotalMessages: 4, UserMessages: 2, AssistantMessages: 1, ToolResults: 1, ToolCalls: 3, Input: 10, Output: 4, CacheRead: 2, CacheWrite: 1, Cost: 0.5}
+	raw, err := json.Marshal(older)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.SetWindowView(SessionWindowView{OlderPathStats: raw})
+	window := uint64(100)
+	stats := SessionStats(store, &window)
+	if stats["userMessages"] != uint64(2) || stats["assistantMessages"] != uint64(1) || stats["totalMessages"] != uint64(4) {
+		t.Fatalf("window counts = %#v", stats)
+	}
+	tokens := stats["tokens"].(map[string]uint64)
+	if tokens["input"] != 10 || tokens["output"] != 4 || tokens["total"] != 17 || stats["cost"] != 0.5 {
+		t.Fatalf("window usage = %#v cost=%v", tokens, stats["cost"])
+	}
+
+	store.AppendEntry("compaction", map[string]json.RawMessage{"firstKeptEntryId": json.RawMessage(`"kept"`)}, "t")
+	store.AppendEntry("message", map[string]json.RawMessage{"message": json.RawMessage(`{"role":"user","content":"kept"}`)}, "t")
+	boundaryStats := SessionStats(store, &window)
+	if boundaryStats["userMessages"] != uint64(1) || boundaryStats["totalMessages"] != uint64(1) {
+		t.Fatalf("compaction counts = %#v", boundaryStats)
+	}
+	boundaryTokens := boundaryStats["tokens"].(map[string]uint64)
+	if boundaryTokens["input"] != 10 || boundaryTokens["total"] != 17 || boundaryStats["cost"] != 0.5 {
+		t.Fatalf("compaction usage = %#v cost=%v", boundaryTokens, boundaryStats["cost"])
 	}
 }
