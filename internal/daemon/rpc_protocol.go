@@ -4,6 +4,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+
+	"github.com/csmoke66/beehive/internal/agent"
+	"github.com/csmoke66/beehive/internal/core"
 )
 
 type RPCResponseData struct {
@@ -39,9 +42,13 @@ func RPCError(id any, hasID bool, command, message string) map[string]any {
 	return out
 }
 func RPCParseLine(line string) RPCParsedLine {
-	var payload map[string]any
-	if err := json.Unmarshal([]byte(strings.TrimSpace(line)), &payload); err != nil {
+	var decoded any
+	if err := json.Unmarshal([]byte(strings.TrimSpace(line)), &decoded); err != nil {
 		return RPCParsedLine{ParseError: RPCError(nil, false, "parse", fmt.Sprintf("Failed to parse command: %v", err))}
+	}
+	payload, ok := decoded.(map[string]any)
+	if !ok {
+		return RPCParsedLine{ParseError: RPCError(nil, false, "parse", "Invalid command: expected an object with a string type")}
 	}
 	cmd, ok := payload["type"].(string)
 	if !ok {
@@ -52,4 +59,46 @@ func RPCParseLine(line string) RPCParsedLine {
 		has = false
 	}
 	return RPCParsedLine{Command: &RPCCommand{ID: id, HasID: has, Command: cmd, Payload: payload}}
+}
+
+// RPCCommandImages mirrors the RPC prompt parser: incomplete or non-image entries are ignored.
+func RPCCommandImages(payload map[string]any) []agent.ImageContent {
+	items, ok := payload["images"].([]any)
+	if !ok {
+		return []agent.ImageContent{}
+	}
+	images := make([]agent.ImageContent, 0, len(items))
+	for _, item := range items {
+		image, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		if kind, ok := image["type"].(string); !ok || kind != "image" {
+			continue
+		}
+		data, dataOK := image["data"].(string)
+		mimeType, mimeOK := image["mimeType"].(string)
+		if dataOK && mimeOK {
+			images = append(images, agent.ImageContent{Data: data, MimeType: mimeType})
+		}
+	}
+	return images
+}
+
+// RPCCommandStreamingBehavior accepts only the two values understood by the RPC prompt path.
+func RPCCommandStreamingBehavior(payload map[string]any) *core.StreamingBehavior {
+	value, ok := payload["streamingBehavior"].(string)
+	if !ok {
+		return nil
+	}
+	var behavior core.StreamingBehavior
+	switch value {
+	case "steer":
+		behavior = core.StreamingSteer
+	case "followUp":
+		behavior = core.StreamingFollowUp
+	default:
+		return nil
+	}
+	return &behavior
 }
