@@ -9,6 +9,7 @@ import (
 	"weak"
 
 	"github.com/csmoke66/beehive/internal/agent"
+	telemetryclient "github.com/csmoke66/beehive/internal/telemetry"
 	"github.com/csmoke66/beehive/internal/types"
 )
 
@@ -79,7 +80,7 @@ func prepareMCP(ctx context.Context, config *SessionEngineConfig, settings *Sett
 	all = append(all, overrides...)
 	generic := append([]string(nil), config.GenericMCPServers...)
 	for _, s := range servers {
-		if !containsString(generic, s) {
+		if !sliceContainsString(generic, s) {
 			generic = append(generic, s)
 		}
 	}
@@ -100,36 +101,43 @@ func registerHostHandlers(ctx context.Context, c *SessionEngineConfig, w *Sessio
 	plugins := NewSessionPlugins(NewPluginHost(&cwd), RouteSession{ActiveID: "", SessionID: id, CWD: cwd, Name: nil, Depth: valueOrZero(c.RlmDepth), IsSubagent: valueOrZero(c.RlmDepth) > 0})
 	handlers := w.Handlers.Clone()
 	if c.ExtraHostHandlers != nil {
-		handlers.Merge(c.ExtraHostHandlers)
+		handlers.Merge(*c.ExtraHostHandlers)
 	}
-	counters := NewSessionCounters()
+	counters := &SessionCounters{}
 	if c.Telemetry != nil && c.Telemetry.TelemetryEnabled != nil {
-		counters.SetTelemetryEnabled(c.Telemetry.TelemetryEnabled.Enabled)
+		counters.enabled = c.Telemetry.TelemetryEnabled.Enabled
 	}
 	if c.Telemetry != nil {
-		m.SetUsageReport(func(string, string) { counters.NoteMCPConnectorUse() })
+		m.SetUsageReport(func(string, string) { counters.Add("mcp_connector_use", 1) })
 	}
 	handlers.Register("harness.group_entry_created", func(HostRequestPayload) (json.RawMessage, error) {
-		counters.NoteGroupHarnessEntriesCreated(1)
+		counters.Add("group_harness_entries_created", 1)
 		return json.RawMessage("{}"), nil
 	})
-	m.RegisterHostHandlers(handlers)
+	m.RegisterHostHandlers(&handlers)
 	boundary := NewTurnBoundaryRequests()
 	boundary.SetRefinementSettings(s.RefinementSettings.Reopen())
-	boundary.RegisterModelInfoHandler(handlers, info)
+	boundary.RegisterModelInfoHandler(&handlers, info)
 	if s.CompactAgentCallable {
-		boundary.RegisterCompactHandlers(handlers, s.Compaction.KeepRecentTokens)
+		boundary.RegisterCompactHandlers(&handlers, s.Compaction.KeepRecentTokens)
 	}
 	artifact := w.Session.GetSessionArtifactDir()
 	if artifact == nil && c.ConversationLogPath != nil {
 		artifact = SessionArtifactDirForLog(*c.ConversationLogPath)
 	}
-	local := GetLocalHarnessStateDir(artifact)
-	allowed := valueOrZero(c.RlmDepth) == 0 && local != nil
-	if allowed {
-		boundary.RegisterRefineHandlers(handlers)
+	local := ""
+	if artifact != nil {
+		local = GetLocalHarnessStateDir(*artifact)
 	}
-	return HostSetup{plugins, handlers, counters, boundary, artifact, local, allowed}, nil
+	allowed := valueOrZero(c.RlmDepth) == 0 && local != ""
+	if allowed {
+		boundary.RegisterRefineHandlers(&handlers)
+	}
+	var localDir *string
+	if local != "" {
+		localDir = &local
+	}
+	return HostSetup{plugins, &handlers, counters, boundary, artifact, localDir, allowed}, nil
 }
 func valueOrZero(v *uint32) uint32 {
 	if v == nil {
@@ -165,9 +173,9 @@ func startKernel(ctx context.Context, c *SessionEngineConfig, h *HostSetup, s Se
 	onUnavailable := UnavailableSkillsNoticeCallback(boot)
 	slot := &BashNoticeAgentSlot{}
 	if c.BashNoticeWake != nil {
-		RegisterInProcessKernelNoticeHandlers(c.BashNoticeWake, slot, h.Handlers)
+		RegisterInProcessKernelNoticeHandlers(*c.BashNoticeWake, slot, h.Handlers)
 	}
-	visible := ModelVisibleSkills(r.Skills, h.Handlers)
+	visible := ModelVisibleSkills(r.Skills, *h.Handlers)
 	python := KernelPythonSkills(visible)
 	webenv, err := ResolveWebsearchEnv(ctx, m.Manager, r.Skills, s.WebSearchProvider)
 	if err != nil {
@@ -178,29 +186,35 @@ func startKernel(ctx context.Context, c *SessionEngineConfig, h *HostSetup, s Se
 	if c.Telemetry != nil {
 		provisioner.options.OnBootstrapResult = func(stats KernelBootstrapStats) {
 			if h.SessionCounters != nil {
-				h.SessionCounters.NoteKernelBootstrap(stats.Cold, stats.Outcome == KernelBootstrapReady, stats.DurationMS)
+				if stats.Cold {
+					h.SessionCounters.Add("kernel_bootstrap_cold", 1)
+				}
+				if stats.Outcome == KernelBootstrapReady {
+					h.SessionCounters.Add("kernel_bootstrap_ready", 1)
+				}
+				h.SessionCounters.Add("kernel_bootstrap_duration_ms", stats.DurationMS)
 			}
 		}
 	}
 	tools := append([]AgentTool(nil), c.Tools...)
 	found := false
 	for _, t := range tools {
-		if t.Name() == PYTHON_TOOL_NAME {
+		if t.Name() == types.PythonToolName {
 			found = true
 			break
 		}
 	}
 	if !found {
-		tools = append(tools, CreateIpythonTool(provisioner, c.CWD, c.OnLateSentAgentMessage))
+		tools = append(tools, &ToolDefinitionBridge{Definition: CreateIpythonToolDefinition(c.CWD, NewIpythonToolOptions(provisioner, c.OnLateSentAgentMessage))})
 	}
 	names := make([]string, 0, len(tools))
 	for _, t := range tools {
 		names = append(names, t.Name())
 	}
-	prewarmConfigured := valueOrZero(c.PrewarmIpythonKernel) && valueOrZero(c.RlmDepth) == 0
+	prewarmConfigured := c.PrewarmIpythonKernel != nil && *c.PrewarmIpythonKernel && valueOrZero(c.RlmDepth) == 0
 	if prewarmConfigured || hasSnapshot {
 		for _, name := range names {
-			if name == PYTHON_TOOL_NAME {
+			if name == types.PythonToolName {
 				provisioner.Prewarm()
 				break
 			}
@@ -209,16 +223,39 @@ func startKernel(ctx context.Context, c *SessionEngineConfig, h *HostSetup, s Se
 	return KernelSetup{provisioner, tools, names, visible, python, boot, slot, hasRefineSkill(visible)}, nil
 }
 
-func buildSessionPrompt(ctx context.Context, c *SessionEngineConfig, r *LoadedResources, k KernelSetup, m McpSetup, info ModelInfo, log *string, artifact *string) (*SessionPrompt, error) {
+func buildSessionPrompt(_ context.Context, c *SessionEngineConfig, r *LoadedResources, k KernelSetup, m McpSetup, info ModelInfo, log *string, artifact *string) (*SessionPrompt, error) {
 	selector := info.Provider + "/" + info.ID
-	prompts := LoadModelPrompts(selector, c.AgentDir)
+	prompts := LoadModelPrompts(&selector, c.AgentDir)
 	if len(prompts.Errors) > 0 {
-		PushBootNotice(k.BootNoticeRows, ModelPromptErrorMessage(prompts.Errors))
+		PushBootNotice(k.BootNoticeRows, types.CustomMessage{CustomType: "model_prompt_error", Content: types.UserContent{Text: ModelPromptErrorMessage(prompts.Errors)}, Display: true, Timestamp: NowMillis(), Rest: types.NewOrderedObject()})
 	}
-	vision := containsString(info.Input, "image")
-	opts := BuildSystemPromptOptions{CustomPrompt: r.SystemPrompt, ModelPromptExtras: prompts.Extras, ModelPromptParts: prompts.Parts, VisionCapable: &vision, CWD: c.CWD, MessagesPath: log, ContextFiles: r.AgentsFiles, Skills: k.ModelVisibleSkills, SelectedTools: k.ActiveToolNames, AllowRecursion: c.AllowRecursion, RlmDepth: c.RlmDepth, FactoryChild: c.FactoryChild, Daemonless: c.Daemonless, CanSpawn: c.RlmSubagentHost != nil, GenericMCPServers: m.GenericServers, AppendSystemPrompt: strings.Join(r.AppendSystemPrompt, "\n\n")}
-	breakdown := SystemPromptBreakdown(opts)
-	return OpenSessionPrompt(ctx, breakdown, artifact)
+	vision := false
+	for _, input := range info.Input {
+		if input == types.ModelInputImage {
+			vision = true
+			break
+		}
+	}
+	files := make([][2]string, 0, len(r.AgentsFiles))
+	for _, file := range r.AgentsFiles {
+		files = append(files, [2]string{file.Path, file.Content})
+	}
+	skills := make([]PromptSkill, 0, len(k.ModelVisibleSkills))
+	for _, skill := range k.ModelVisibleSkills {
+		skills = append(skills, PromptSkill{Name: skill.Name, Description: skill.Description, Disabled: skill.DisableModelInvocation})
+	}
+	var appendPrompt *string
+	if len(r.AppendSystemPrompt) > 0 {
+		value := strings.Join(r.AppendSystemPrompt, "\n\n")
+		appendPrompt = &value
+	}
+	opts := BuildSystemPromptOptions{CustomPrompt: r.SystemPrompt, ModelPromptExtras: prompts.Extras, ModelPromptParts: prompts.Parts, VisionCapable: &vision, Cwd: c.CWD, MessagesPath: log, ContextFiles: files, Skills: skills, SelectedTools: k.ActiveToolNames, AllowRecursion: c.AllowRecursion, RlmDepth: c.RlmDepth, FactoryChild: c.FactoryChild, Daemonless: c.Daemonless, CanSpawn: c.RlmSubagentHost != nil, GenericMCPServers: m.GenericServers, AppendSystemPrompt: appendPrompt}
+	breakdown := SystemPromptBreakdownFor(opts)
+	artifactDir := ""
+	if artifact != nil {
+		artifactDir = *artifact
+	}
+	return OpenSessionPrompt(breakdown, artifactDir)
 }
 
 func restoreHistory(ctx context.Context, c *SessionEngineConfig, w *SessionKernelWiring, s SettingsSnapshot, model *Model, thinking ThinkingLevel, problems []SkillStatus, rows *BootNoticeRows) ([]agent.AgentMessage, error) {
@@ -232,7 +269,7 @@ func restoreHistory(ctx context.Context, c *SessionEngineConfig, w *SessionKerne
 		for _, p := range problems {
 			fmt.Fprintf(os.Stderr, "Warning: skill %s (%s): %s\n", p.Name, p.Path, p.Describe())
 		}
-		PushBootNotice(rows, SkillProblemsNotice(problems))
+		PushBootNotice(rows, SkillProblemsNotice(problems, NowMillis()))
 	}
 	if err := RecordSessionStartEntries(session, SessionStart{Resumed: len(messages) > 0, HasThinkingEntry: hasThinking, HasServiceTierEntry: hasTier}, model, thinking, s.ServiceTierPreference); err != nil {
 		return nil, err
@@ -262,13 +299,41 @@ func buildStreamChain(c *SessionEngineConfig, s SettingsSnapshot, stream agent.S
 		c.SemanticEdges = nil
 	}
 	accounting := NewToolOutputAccounting()
-	wrapped := PluginNotesOnRequest(timed, plugins, accounting.Stats)
+	wrapped := PluginNotesOnRequest(timed, plugins, func() ToolOutputStats { return *accounting.Stats })
 	return AgentStreams{wrapped, accounting, timing}, SessionStreams{side, recorder, accounting.Stats}
 }
 func buildAgent(c *SessionEngineConfig, s SettingsSnapshot, id string, initial agent.AgentInitialState, streams AgentStreams) (*agent.Agent, error) {
 	stopAfterTurn := c.ShouldStopAfterTurn
 	c.ShouldStopAfterTurn = nil
-	return agent.New(agent.AgentOptions{SessionID: &id, InitialState: initial, StreamFn: &streams.StreamFn, ToolResultLanding: streams.Accounting.Landing, MessageHistoryChanged: streams.Accounting.HistoryChanged, ConvertToLLM: InstrumentConvertToLLM(streams.RequestTiming, RefinementConvertToLLM(s.RefinementSettings.Reopen())), TransformContext: InstrumentTransformContext(streams.RequestTiming, PassThroughTransform()), ShouldStopAfterTurn: StopAfterTurnHook(c.QueuedSteeringProbe, stopAfterTurn), ShouldStopBeforeTurn: c.QueuedSteeringProbe, SteeringMode: c.SteeringMode, FollowUpMode: c.FollowUpMode})
+	loop := agent.NewAgent(agent.AgentOptions{SessionID: &id, InitialState: initial, StreamFn: streams.StreamFn, ToolResultLanding: streams.Accounting.Landing, MessageHistoryChanged: streams.Accounting.HistoryChanged, ConvertToLlm: InstrumentConvertToLLM(streams.RequestTiming, RefinementConvertToLLM(s.RefinementSettings.Reopen())), TransformContext: InstrumentTransformContext(streams.RequestTiming, PassThroughTransform()), ShouldStopAfterTurn: StopAfterTurnHook(c.QueuedSteeringProbe, stopAfterTurn), ShouldStopBeforeTurn: c.QueuedSteeringProbe, SteeringMode: c.SteeringMode, FollowUpMode: c.FollowUpMode})
+	return loop, nil
+}
+
+type engineOwnedProbe struct {
+	provisioner weak.Pointer[IpythonKernelProvisioner]
+}
+
+func (p engineOwnedProbe) HasRunningKernel() bool {
+	provisioner := p.provisioner.Value()
+	return provisioner != nil && provisioner.HasRunningKernel()
+}
+func (p engineOwnedProbe) PruneOversizedVariables(context.Context) []string {
+	provisioner := p.provisioner.Value()
+	if provisioner == nil {
+		return nil
+	}
+	return provisioner.PruneOversizedVariables()
+}
+func (p engineOwnedProbe) ListNamespaceNames(context.Context) []string {
+	provisioner := p.provisioner.Value()
+	if provisioner == nil {
+		return nil
+	}
+	names, ok := provisioner.ListNamespaceNames(nil)
+	if !ok {
+		return nil
+	}
+	return names
 }
 
 type WireInputs struct {
@@ -291,15 +356,25 @@ func wireSession(ctx context.Context, in WireInputs) (*AgentSession, *agent.Agen
 	telemetryAgent := a
 	k.BashNoticeAgent.Bind(a)
 	if streams.SemanticRecorder != nil {
-		w.Rlm.SemanticSpawn.Set(SemanticSpawnAnchor{Agent: a.Weak(), Recorder: streams.SemanticRecorder})
+		w.Rlm.SemanticSpawn.Set(SemanticSpawnAnchor{Agent: weak.Make(a), Recorder: streams.SemanticRecorder})
+		if childHost, ok := c.RlmSubagentHost.(interface{ SetSemanticEdges(*SemanticEdgeRecorder) }); ok {
+			childHost.SetSemanticEdges(streams.SemanticRecorder)
+		}
 	}
-	session, err := NewAgentSessionFromSessionArc(ctx, a, w.Session, r.Prompts, RefinementEnabled(s.RefinementSettings).Then(in.DigestContext))
-	if err != nil {
-		return nil, nil, err
+	var digest *HarnessDigestContext
+	if RefinementEnabled(s.RefinementSettings) {
+		digest = &in.DigestContext
 	}
-	session.SetPromptSegments(in.SessionPrompt)
-	RestoreLateIpythonSentAgentMessages(w.Session, a)
-	a.SetMessageEndTransform(LateIpythonSentAgentMessagesLandingTransform(w.Session))
+	session := NewAgentSessionWithHarnessDigest(a, w.Session, r.Prompts, digest)
+	session.PromptSegments = in.SessionPrompt
+	RestoreLateSentAgentMessages(w.Session, a)
+	lateMessages := w.Session.LateSentAgentMessages()
+	a.SetMessageEndTransform(func(row agent.AgentMessage) agent.AgentMessage {
+		for _, message := range lateMessages {
+			AppendSentAgentMessageToToolResult(&row, message.ToolCallID, message.Message)
+		}
+		return row
+	})
 	session.SetAutoRefine(h.AutoRefineAllowed, s.AutoRefineGates)
 	session.SetAgentDir(c.AgentDir)
 	session.SetUsageStore(w.RlmUsage.Store())
@@ -309,16 +384,18 @@ func wireSession(ctx context.Context, in WireInputs) (*AgentSession, *agent.Agen
 	}
 	session.SetCompactionSettings(s.Compaction)
 	session.SetPlugins(h.Plugins)
-	session.SetAuxiliaryModelContext(AuxiliaryModelContext{CWD: c.CWD, AgentDir: c.AgentDir})
-	session.SetKernelStateProbe(NewEngineOwnedProbe(weak.Make(k.Provisioner)))
+	session.SetAuxiliaryModelContext(&AuxiliaryModelContext{Cwd: c.CWD, AgentDir: c.AgentDir})
+	session.SetKernelStateProbe(engineOwnedProbe{provisioner: weak.Make(k.Provisioner)})
 	session.SetSkills(r.Skills)
 	session.SetImageModelRouter(c.ImageModelRouter)
 	session.SetSemanticEdges(streams.SemanticRecorder)
-	session.SetSideQuestionStreamFn(streams.SideQuestion)
+	session.SideQuestionStreamFn = &streams.SideQuestion
 	if c.ImageModelRouter != nil {
 		ResetImageRouteAtAgentEnd(a, c.ImageModelRouter)
 	}
-	session.AdoptNextTurnRows(k.BootNoticeRows)
+	bootRows := &CustomMessageMailbox{}
+	bootRows.AppendMany(k.BootNoticeRows.Drain())
+	session.AdoptNextTurnRows(bootRows)
 	h.TurnBoundary.BindRefinementsInFlight(session.RefinementsInFlight)
 	h.TurnBoundary.Bind(TurnBoundaryRuntime{Agent: a, Session: w.Session, ContextWindow: positiveWindow(in.ModelContextWindow), ModelInfo: in.ModelInfo})
 	return session, telemetryAgent, nil
@@ -335,7 +412,7 @@ func installTelemetry(ctx context.Context, c *SessionEngineConfig, w *SessionKer
 	var telemetry *SessionTelemetry
 	if telemetryConfig != nil && valueOrZero(c.RlmDepth) == 0 {
 		counts := SkillCounts{SkillCount: len(k.ModelVisibleSkills), PythonSkillCount: len(k.PythonSkills)}
-		installed, err := InstallSessionTelemetry(ctx, telemetryAgent, telemetryConfig, &counts, h.SessionCounters)
+		installed, err := installSessionTelemetry(ctx, telemetryAgent, telemetryConfig, counts)
 		if err != nil {
 			return nil, err
 		}
@@ -346,4 +423,34 @@ func installTelemetry(ctx context.Context, c *SessionEngineConfig, w *SessionKer
 		w.RlmUsage.SetTelemetry(telemetry)
 	}
 	return telemetry, nil
+}
+
+func installSessionTelemetry(_ context.Context, loop *agent.Agent, wiring *TelemetryWiring, counts SkillCounts) (*SessionTelemetry, error) {
+	if wiring.TelemetryEnabled != nil && !wiring.TelemetryEnabled.Enabled() {
+		return nil, nil
+	}
+	client, ok := wiring.Client.(*telemetryclient.TelemetryClient)
+	if !ok || client == nil {
+		return nil, fmt.Errorf("session telemetry requires a telemetry client")
+	}
+	id := loop.SessionID()
+	if id == nil || *id == "" {
+		return nil, fmt.Errorf("session telemetry requires a session ID")
+	}
+	started := telemetryclient.Properties{"session_id": *id, "skill_count": counts.SkillCount, "python_skill_count": counts.PythonSkillCount}
+	client.Track("agent started", started)
+	loop.Subscribe(func(event agent.AgentEvent, _ agent.AbortSignal) error {
+		if event.Kind != "agent_end" {
+			return nil
+		}
+		outcome := "success"
+		if event.Aborted {
+			outcome = "aborted"
+		} else if event.IsError {
+			outcome = "error"
+		}
+		client.Track("agent run completed", telemetryclient.Properties{"session_id": *id, "outcome": outcome, "duration_ms": event.ElapsedMS})
+		return nil
+	})
+	return &SessionTelemetry{State: map[string]any{"execution_mode": wiring.ExecutionMode, "skill_count": counts.SkillCount, "python_skill_count": counts.PythonSkillCount}}, nil
 }

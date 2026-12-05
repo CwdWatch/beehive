@@ -8,10 +8,12 @@ import (
 	"weak"
 
 	"github.com/csmoke66/beehive/internal/agent"
+	"github.com/csmoke66/beehive/internal/ai"
 	"github.com/csmoke66/beehive/internal/types"
 )
 
 type Model = agent.Model
+type AgentInitialState = agent.AgentInitialState
 type ThinkingLevel = agent.ThinkingLevel
 type StreamFn = agent.StreamFn
 type AgentTool = agent.AgentTool
@@ -86,10 +88,11 @@ func CreateSession(ctx context.Context, config *SessionEngineConfig) (*SessionEn
 	if conversationLog == "" && config.ConversationLogPath != nil {
 		conversationLog = *config.ConversationLogPath
 	}
-	settings, err := NewSettingsManager(cwd, config.AgentDir)
-	if err != nil {
-		return nil, err
+	var conversationLogPath *string
+	if conversationLog != "" {
+		conversationLogPath = &conversationLog
 	}
+	settings := CreateSettingsManager(cwd, config.AgentDir)
 	snap, err := snapshotSettings(settings)
 	if err != nil {
 		return nil, err
@@ -108,7 +111,7 @@ func CreateSession(ctx context.Context, config *SessionEngineConfig) (*SessionEn
 	}
 	skillProblems := make([]SkillStatus, 0)
 	for _, status := range resources.SkillStatuses {
-		if status.State.IsProblem() {
+		if status.IsProblem() {
 			skillProblems = append(skillProblems, status)
 		}
 	}
@@ -130,14 +133,19 @@ func CreateSession(ctx context.Context, config *SessionEngineConfig) (*SessionEn
 	if err != nil {
 		return nil, err
 	}
-	sessionPrompt, err := buildSessionPrompt(ctx, config, resources, kernel, mcp, modelInfo, conversationLog, host.SessionArtifactDir)
+	sessionPrompt, err := buildSessionPrompt(ctx, config, resources, kernel, mcp, modelInfo, conversationLogPath, host.SessionArtifactDir)
 	if err != nil {
 		return nil, err
 	}
 	systemPrompt := sessionPrompt.Effective()
-	group := GroupForArtifactDir(config.AgentDir, host.SessionArtifactDir)
-	digest := HarnessDigestContext{GlobalDir: GlobalHarnessStateDir(config.AgentDir), LocalDir: host.LocalHarnessDir, Group: group, IncludeIPython: activeToolNamesContain(kernel.ActiveToolNames, PYTHON_TOOL_NAME), IncludeShellExamples: activeToolNamesContain(kernel.ActiveToolNames, "bash"), IncludeRefine: kernel.HasRefineSkill()}
-	thinking := ThinkingOff
+	var group *GroupLookup
+	if host.SessionArtifactDir != nil {
+		if lookup, ok := GroupLookupForArtifactDir(config.AgentDir, *host.SessionArtifactDir); ok {
+			group = &lookup
+		}
+	}
+	digest := HarnessDigestContext{GlobalDir: GetGlobalHarnessStateDir(config.AgentDir), LocalDir: host.LocalHarnessDir, Group: group, IncludeIPython: activeToolNamesContain(kernel.ActiveToolNames, "python_repl"), IncludeShellExamples: activeToolNamesContain(kernel.ActiveToolNames, "bash"), IncludeRefine: kernel.HasRefineSkill}
+	thinking := agent.ThinkingOff
 	if config.ThinkingLevel != nil {
 		thinking = *config.ThinkingLevel
 	}
@@ -148,7 +156,7 @@ func CreateSession(ctx context.Context, config *SessionEngineConfig) (*SessionEn
 	factoryModel := model
 	agentStreams, sessionStreams := buildStreamChain(config, snap, stream, host.Plugins)
 	toolStats := sessionStreams.ToolOutputStats
-	agent, err := buildAgent(config, snap, sessionID, AgentInitialState{SystemPrompt: systemPrompt, Model: model, ThinkingLevel: thinking, Tools: kernel.Tools, Messages: history}, agentStreams)
+	agent, err := buildAgent(config, snap, sessionID, AgentInitialState{SystemPrompt: &systemPrompt, Model: &model, ThinkingLevel: &thinking, Tools: kernel.Tools, Messages: history}, agentStreams)
 	if err != nil {
 		return nil, err
 	}
@@ -161,8 +169,10 @@ func CreateSession(ctx context.Context, config *SessionEngineConfig) (*SessionEn
 		return nil, err
 	}
 	goal := wiring.Runtime.GoalDriver()
-	chargeBilledRowsTo(wiring.RlmUsage.Store(), goal, telemetry)
-	factory := NewFactoryHost(FactoryHostConfig{AgentDir: config.AgentDir, GlobalHarnessDir: GlobalHarnessStateDir(config.AgentDir), LocalHarnessDir: host.LocalHarnessDir, Group: group, SessionModel: &factoryModel, AllowedModels: snap.FactoryAllowedModels})
+	if err := ChargeBilledRowsTo(ctx, wiring.RlmUsage.Store(), goal, telemetry); err != nil {
+		return nil, err
+	}
+	factory := NewFactoryHost(FactoryHostConfig{AgentDir: config.AgentDir, GlobalHarnessDir: GetGlobalHarnessStateDir(config.AgentDir), LocalHarnessDir: host.LocalHarnessDir, Group: group, SessionModel: &factoryModel, AllowedModels: snap.FactoryAllowedModels})
 	return &SessionEngine{Session: session, Skills: resources.Skills, SkillDiagnostics: resources.SkillDiagnostics, PromptTemplates: resources.Prompts, AgentsFiles: resources.AgentsFiles, SystemPrompt: systemPrompt, GoalDriver: goal, QueuedGoalContextPurge: config.QueuedGoalContextPurge, MCPManager: mcp.Manager, TurnBoundary: host.TurnBoundary, Telemetry: telemetry, RlmUsage: wiring.RlmUsage, FactoryHost: factory, RlmProgressNotes: wiring.Rlm.Notes, Provisioner: kernel.Provisioner, ToolOutputStats: toolStats}, nil
 }
 func activeToolNamesContain(values []string, want string) bool {
@@ -190,13 +200,14 @@ func (e *SessionEngine) HasBackgroundBash() bool {
 		return false
 	}
 	manager := provisioner.Manager()
-	return manager != nil && manager.HasBackgroundWork()
+	return manager != nil && manager.hasBackgroundWork()
 }
 func (e *SessionEngine) ExpandSkillSubmission(text string) string {
-	return ExpandSkillCommand(text, e.Skills).Text
+	expanded, _ := ExpandSkillCommand(text, e.Skills)
+	return expanded
 }
 func (e *SessionEngine) RecordLateSentAgentMessage(ctx context.Context, toolCallID string, message KernelSentAgentMessage) error {
-	return RecordLateSentAgentMessage(ctx, e.Session, toolCallID, message)
+	return RecordLateSentAgentMessage(ctx, e.Session.Session, e.Session.Agent, toolCallID, message)
 }
 func (e *SessionEngine) PurgeQueuedGoalContexts() {
 	if e.QueuedGoalContextPurge != nil {
@@ -208,10 +219,9 @@ func (e *SessionEngine) Prompt(ctx context.Context, text string, options PromptO
 }
 func (e *SessionEngine) DisposeKernel(ctx context.Context) error {
 	e.Session.CancelRefinement()
-	if id := e.Session.Agent.SessionID(); id != "" {
-		CloseCodexWebsocketSessions(id)
-	}
-	return e.Provisioner.Dispose(ctx, nil)
+	ai.CloseWebSocketSessions(e.Session.Agent.SessionID())
+	e.Provisioner.Dispose(nil)
+	return nil
 }
 func (e *SessionEngine) FactoryActivity(ctx context.Context, action string, runID, specID *string, timeoutMS *uint64) (json.RawMessage, error) {
 	request, err := ParseFactoryActivityRequest(action, runID, specID, timeoutMS)
@@ -230,14 +240,14 @@ func (e *SessionEngine) FactoryActivity(ctx context.Context, action string, runI
 	if manager == nil {
 		return nil, fmt.Errorf("Kernel is not running")
 	}
-	return manager.FactoryActivity(ctx, request)
+	return manager.factoryActivity(action, runID, specID, timeoutMS)
 }
 func (e *SessionEngine) BashActivity(ctx context.Context, action string, activityID *string, lines int) (json.RawMessage, error) {
 	manager := e.Provisioner.Manager()
 	if manager == nil {
 		return nil, fmt.Errorf("Kernel is not running")
 	}
-	return manager.BashActivity(ctx, action, activityID, lines)
+	return manager.bashActivity(action, activityID, lines)
 }
 
 func mcpGating(_ context.Context, settings *SettingsManager, agentDir string) ([]string, []string, *MCPManager, error) {

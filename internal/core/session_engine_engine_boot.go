@@ -3,7 +3,9 @@ package core
 import (
 	"context"
 	"sync"
+	"weak"
 
+	"github.com/csmoke66/beehive/internal/agent"
 	"github.com/csmoke66/beehive/internal/types"
 )
 
@@ -28,7 +30,13 @@ func RestoreNoticeCallback(rows *BootNoticeRows) RestoreCallback {
 	return func(result *RestoreResult) { PushBootNotice(rows, StateRestoreNoticeMessage(result)) }
 }
 func UnavailableSkillsNoticeCallback(rows *BootNoticeRows) UnavailableSkillsCallback {
-	return func(errors []SkillImportError) { PushBootNotice(rows, SkillsUnavailableNoticeMessage(errors)) }
+	return func(errors []SkillImportError) {
+		pairs := make([][2]string, 0, len(errors))
+		for _, issue := range errors {
+			pairs = append(pairs, [2]string{issue.ImportName, issue.Error})
+		}
+		PushBootNotice(rows, types.CustomMessage{CustomType: PythonSkillsUnavailableCustomType, Content: types.UserContent{Text: SkillsUnavailableNoticeContent(pairs)}, Display: true, Timestamp: NowMillis(), Rest: types.NewOrderedObject()})
+	}
 }
 
 type SessionStart struct {
@@ -61,33 +69,33 @@ func RecordSessionStartEntries(session *SessionManager, start SessionStart, mode
 
 // AgentEndListener reset callbacks must capture the agent weakly to avoid a
 // listener-owned reference cycle keeping the session alive.
-func ResetImageRouteAtAgentEnd(agent *Agent, router ImageModelRouter) {
-	weak := agent.Weak()
-	agent.Subscribe(func(ctx context.Context, event AgentEvent) error {
+func ResetImageRouteAtAgentEnd(loop *agent.Agent, router *ImageModelRouter) {
+	weakLoop := weak.Make(loop)
+	loop.Subscribe(func(event agent.AgentEvent, _ agent.AbortSignal) error {
 		if event.Kind != "agent_end" {
 			return nil
 		}
 		router.SwapTarget(nil)
-		if current := weak.Upgrade(); current != nil {
+		if current := weakLoop.Value(); current != nil {
 			current.SetModelOverride(nil)
 		}
 		return nil
 	})
 }
-func ChargeBilledRowsTo(store RlmChildUsageStore, goalDriver *GoalDriver, telemetry *SessionTelemetry) {
+func ChargeBilledRowsTo(ctx context.Context, store RlmChildUsageStore, goalDriver *GoalDriver, telemetry *SessionTelemetry) error {
 	charge := goalDriver.BilledRowRecorder()
-	store.ObserveBilledRows(func(row BilledRow) {
-		charge(row.Usage)
+	return store.ObserveBilledRows(ctx, func(row BilledRow) {
+		charge(&row.Usage)
 		if telemetry != nil {
-			telemetry.NoteBilledCall(row.Usage)
+			telemetry.NoteChildUsageAttributed(row.Usage)
 		}
 	})
 }
 
 type ShouldStopAfterTurnFunc func(context.Context) (bool, error)
 
-func StopAfterTurnHook(steering func() bool, boundary ShouldStopAfterTurnFunc) ShouldStopAfterTurnFunc {
-	return func(ctx context.Context) (bool, error) {
+func StopAfterTurnHook(steering func() bool, boundary ShouldStopAfterTurnFunc) agent.ShouldStopAfterTurnFn {
+	return func(ctx context.Context, _ agent.ShouldStopAfterTurnContext) (bool, error) {
 		if steering != nil && steering() {
 			return true, nil
 		}
