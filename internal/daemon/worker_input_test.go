@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 )
 
@@ -430,5 +431,19 @@ func TestWorkerMarkAnthropicWarningShownPersistsOnce(t *testing.T) {
 	}
 	if !store.AnthropicWarningShown() || len(store.Entries) != 1 {
 		t.Fatalf("warning marker state: shown=%t entries=%d", store.AnthropicWarningShown(), len(store.Entries))
+	}
+}
+
+func TestWorkerGetSessionContextReturnsActiveBranchContext(t *testing.T) {
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "s1"}, nil)
+	worker.Core.Created = true
+	worker.Core.Store = &SessionFile{byID: map[string]int{}}
+	response := worker.DispatchCommand(context.Background(), "get_session_context", nil)
+	if !response.Success {
+		t.Fatalf("get session context: %+v", response)
+	}
+	data := response.Data.(map[string]any)["context"].(map[string]any)
+	if data["thinkingLevel"] != "off" || reflect.ValueOf(data["messages"]).Len() != 0 || data["model"] != nil {
+		t.Fatalf("context: %#v", data)
 	}
 }

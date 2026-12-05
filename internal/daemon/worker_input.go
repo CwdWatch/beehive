@@ -906,3 +906,25 @@ func (w *Worker) HandleMarkAnthropicWarningShown() DaemonResponse {
 	store.RecordAnthropicWarningShown()
 	return responseSuccess(nil, command, nil)
 }
+
+// HandleGetSessionContext projects the active branch into the engine context shape.
+func (w *Worker) HandleGetSessionContext() DaemonResponse {
+	const command = "get_session_context"
+	if w == nil || w.Core == nil {
+		return responseFailure(nil, command, "Session is not available", nil)
+	}
+	snapshot := w.Snapshot()
+	if !snapshot.Created {
+		return responseFailure(nil, command, "Session is not available", nil)
+	}
+	if snapshot.Store == nil {
+		return responseFailure(nil, command, "Session is still initializing", nil)
+	}
+	sessionContext := core.BuildSessionContext(snapshot.Store.BranchFileEntries(), snapshot.Store.ActiveLeafID())
+	var model any
+	if sessionContext.Model != nil {
+		model = map[string]string{"provider": sessionContext.Model[0], "modelId": sessionContext.Model[1]}
+	}
+	data := map[string]any{"context": map[string]any{"messages": sessionContext.Messages, "thinkingLevel": sessionContext.ThinkingLevel, "serviceTier": sessionContext.ServiceTier, "model": model}}
+	return responseSuccess(nil, command, data)
+}
