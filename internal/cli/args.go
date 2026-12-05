@@ -89,9 +89,9 @@ func ParseThinkingLevel(s string) (string, bool) {
 func parsePositive(s, flag string, bits int, ds *[]Diagnostic) uint64 {
 	n, e := strconv.ParseUint(strings.TrimSpace(s), 10, bits)
 	if e != nil || n == 0 {
-		max := "u32.MAX (4294967295)"
+		max := "u32::MAX (4294967295)"
 		if bits == 64 {
-			max = "u64.MAX (18446744073709551615)"
+			max = "u64::MAX (18446744073709551615)"
 		}
 		*ds = append(*ds, Diagnostic{true, fmt.Sprintf("%s must be a positive integer between 1 and %s", flag, max)})
 		return 0
@@ -172,6 +172,9 @@ func ParseArgs(argv []string) Args {
 		case "--autonomous":
 			a.Autonomous = true
 		case "--mode", "--daemon-socket", "--provider", "--model", "--api-key", "--cwd", "--system-prompt", "--append-system-prompt", "--fork", "--session-dir", "--models", "--thinking", "--skill", "--prompt-template", "--goal", "--goal-token-budget", "--autonomous-gate", "--autonomous-gate-retries", "--autonomous-gate-timeout-ms", "--autonomous-max-continuations", "--autonomous-max-turns", "--autonomous-max-tokens", "--autonomous-timeout-ms":
+			if strings.HasPrefix(x, "--autonomous-") {
+				a.Autonomous = true
+			}
 			v, ok := take(x)
 			if !ok {
 				break
@@ -299,6 +302,9 @@ func ParseArgs(argv []string) Args {
 				a.ListModels = &v
 			} else {
 				a.Diagnostics = append(a.Diagnostics, Diagnostic{true, "--list-models was removed. Use \"beehive model list [search]\"."})
+				if i+1 < len(argv) && !strings.HasPrefix(argv[i+1], "-") && !strings.HasPrefix(argv[i+1], "@") {
+					i++
+				}
 			}
 		default:
 			if strings.HasPrefix(x, "--resume=") {

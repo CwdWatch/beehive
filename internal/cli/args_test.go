@@ -14,7 +14,7 @@ func TestParseArgsPreservesResumeAndEndOfOptionsRules(t *testing.T) {
 }
 func TestParseArgsValidatesAutonomousIntegers(t *testing.T) {
 	a := ParseArgs([]string{"--autonomous-max-turns", "0"})
-	if len(a.Diagnostics) != 1 || a.Diagnostics[0].Message != "--autonomous-max-turns must be a positive integer between 1 and u32.MAX (4294967295)" {
+	if len(a.Diagnostics) != 1 || a.Diagnostics[0].Message != "--autonomous-max-turns must be a positive integer between 1 and u32::MAX (4294967295)" {
 		t.Fatalf("diagnostics: %#v", a.Diagnostics)
 	}
 }
@@ -22,6 +22,20 @@ func TestParseArgsValidatesAutonomousIntegers(t *testing.T) {
 func TestParseArgsMissingRequiredValueContinues(t *testing.T) {
 	a := ParseArgs([]string{"--mode", "--verbose", "--provider"})
 	if !a.Verbose || len(a.Diagnostics) != 2 || a.Diagnostics[0].Message != "--mode requires a value" || a.Diagnostics[1].Message != "--provider requires a value" {
+		t.Fatalf("unexpected parse: %#v", a)
+	}
+}
+
+func TestParseArgsRemovedListModelsConsumesSearch(t *testing.T) {
+	a := ParseArgs([]string{"--list-models", "search", "message"})
+	if len(a.Messages) != 1 || a.Messages[0] != "message" || len(a.Diagnostics) != 1 {
+		t.Fatalf("unexpected parse: %#v", a)
+	}
+}
+
+func TestParseArgsMissingAutonomousValueEnablesAutonomous(t *testing.T) {
+	a := ParseArgs([]string{"--autonomous-max-turns"})
+	if !a.Autonomous || len(a.Diagnostics) != 1 {
 		t.Fatalf("unexpected parse: %#v", a)
 	}
 }
