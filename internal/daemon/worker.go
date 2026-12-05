@@ -255,7 +255,6 @@ func cloneQueuedItem(item QueuedItem) QueuedItem {
 	item.AdmissionID = cloneString(item.AdmissionID)
 	item.CustomMessage = append(json.RawMessage(nil), item.CustomMessage...)
 	item.Images = append([]PromptImage(nil), item.Images...)
-	item.Done = nil
 	return item
 }
 
@@ -326,10 +325,12 @@ func (w *Worker) Snapshot() SessionCore {
 	copy.Steering = make([]QueuedItem, len(w.Core.Steering))
 	for i, item := range w.Core.Steering {
 		copy.Steering[i] = cloneQueuedItem(item)
+		copy.Steering[i].Done = nil
 	}
 	copy.FollowUp = make([]QueuedItem, len(w.Core.FollowUp))
 	for i, item := range w.Core.FollowUp {
 		copy.FollowUp[i] = cloneQueuedItem(item)
+		copy.FollowUp[i].Done = nil
 	}
 	return copy
 }
