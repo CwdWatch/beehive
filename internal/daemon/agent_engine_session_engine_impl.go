@@ -407,6 +407,31 @@ func (e *AgentSessionEngine) RunCompaction(ctx context.Context, request Compacti
 	return CompactionOutcome{Kind: "compacted", Run: run}, nil
 }
 
+// RunRefinement implements the worker refinement command without reserving a user turn.
+func (e *AgentSessionEngine) RunRefinement(options core.RefineOptions) (core.RefinementResult, error) {
+	model, err := e.SessionModel()
+	if err != nil {
+		return core.RefinementResult{}, err
+	}
+	model, apiKey := e.ResolveRequestTarget(model)
+	if err := e.EnsureCoreSessionAsync(context.Background(), model); err != nil {
+		return core.RefinementResult{}, err
+	}
+	handles := e.LiveHandles()
+	if handles == nil || handles.Session == nil || handles.Session.Session == nil {
+		return core.RefinementResult{}, errors.New("session not built")
+	}
+	pending := handles.Session.Session.StartRPCRefinement(options, model, apiKey)
+	result, ok := <-pending
+	if !ok {
+		return core.RefinementResult{}, errors.New("refinement task returned no result")
+	}
+	if result.Err != nil {
+		return core.RefinementResult{}, fmt.Errorf("refinement task failed: %w", result.Err)
+	}
+	return result.Value.Result, nil
+}
+
 // RunSideQuestion implements SessionEngine for detached question turns.
 func (e *AgentSessionEngine) RunSideQuestion(ctx context.Context, request SideQuestionRequest, emit func(string) bool) (string, error) {
 	return e.operations.RunSideQuestion(ctx, request, emit)
