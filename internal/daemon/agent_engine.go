@@ -67,7 +67,7 @@ type AgentSessionEngine struct {
 	compactionSummarySink   func(string) bool
 	rlmUsageStore           any
 	progressNoteEmit        func(string) error
-	skillSubmissionExpand func(string)string
+	skillSubmissionExpand   func(string) string
 	sessionFileMu           sync.RWMutex
 	sessionFile             *string
 	link                    *SupervisorLink
@@ -78,6 +78,11 @@ type AgentSessionEngine struct {
 	factoryChild            atomic.Bool
 	semanticIdentity        *SemanticSpawnOrigin
 	childScript             *string
+	pendingMaxDepthMu       sync.Mutex
+	pendingMaxDepth         *uint64
+	goalBackoffWakeMu       sync.Mutex
+	goalBackoffWakeJobID    *string
+	globalMaxDepthWriter    func(uint64) error
 	autoCompactionEnabled   atomic.Bool
 	autoCompactionAbort     func()
 	turnBoundary            *TurnBoundary
@@ -91,6 +96,7 @@ type AgentSessionEngine struct {
 	hasPendingBranch        bool
 	reloadedGoalUpdate      any
 	ownSummary              map[string]any
+	ownSummaryMu            sync.Mutex
 	goalControl             func(context.Context, GoalControlRequest) (GoalControlOutcome, error)
 	goalContinuationMint    func(context.Context) (*GoalContinuation, error)
 	goalContinuationClear   func()
