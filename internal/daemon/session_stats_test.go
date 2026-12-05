@@ -99,3 +99,27 @@ func TestSessionStatsSkipsZeroPostCompactionUsage(t *testing.T) {
 		t.Fatalf("helper context = %#v", context)
 	}
 }
+
+func TestSessionStatsContextUsesStrictBranchAcrossMissingParent(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "gap.jsonl")
+	data := `{"type":"session","id":"gap","timestamp":"t","cwd":"/tmp"}
+{"type":"message","id":"old","timestamp":"t","message":{"role":"assistant","content":"","usage":{"input":80,"output":0,"totalTokens":80}}}
+{"type":"message","id":"new","parentId":"missing","timestamp":"t","message":{"role":"user","content":"12345678"}}
+`
+	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	store, err := OpenSessionFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	window := uint64(100)
+	stats := SessionStats(store, &window)
+	context := stats["contextUsage"].(map[string]any)
+	if context["tokens"] != uint64(2) || context["percent"] != 2.0 {
+		t.Fatalf("context = %#v", context)
+	}
+	if stats["totalMessages"] != uint64(2) {
+		t.Fatalf("bridged message count = %v", stats["totalMessages"])
+	}
+}

@@ -11,7 +11,6 @@ import (
 // A missing or zero context window omits contextUsage.
 func SessionStats(store *SessionFile, contextWindow *uint64) map[string]any {
 	branch := store.BranchBridged()
-	messages := make([]json.RawMessage, 0)
 	counts := map[string]uint64{"userMessages": 0, "assistantMessages": 0, "toolCalls": 0, "toolResults": 0}
 	boundary := -1
 	for i, entry := range branch {
@@ -33,7 +32,6 @@ func SessionStats(store *SessionFile, contextWindow *uint64) map[string]any {
 			continue
 		}
 		raw := entry.Fields["message"]
-		messages = append(messages, raw)
 		var m map[string]any
 		if json.Unmarshal(raw, &m) != nil || i < boundary {
 			continue
@@ -80,45 +78,8 @@ func SessionStats(store *SessionFile, contextWindow *uint64) map[string]any {
 	tokenTotals["total"] = tokenTotals["input"] + tokenTotals["output"] + tokenTotals["cacheRead"] + tokenTotals["cacheWrite"]
 	counts["totalMessages"] += olderMessages
 	result := map[string]any{"sessionFile": store.Path, "sessionId": store.Header.ID, "userMessages": counts["userMessages"], "assistantMessages": counts["assistantMessages"], "toolCalls": counts["toolCalls"], "toolResults": counts["toolResults"], "totalMessages": counts["totalMessages"], "tokens": tokenTotals, "cost": cost}
-	if contextWindow != nil && *contextWindow > 0 {
-		// After compaction, an estimate is unavailable until a valid assistant usage anchors it.
-		lastCompact := -1
-		for i, e := range branch {
-			if e.Type == "compaction" {
-				lastCompact = i
-			}
-		}
-		anchor := -1
-		for i := range messages {
-			if len(types.ValidAssistantUsage(messages[i])) > 0 {
-				anchor = i
-			}
-		}
-		var tokenValue any
-		if lastCompact >= 0 {
-			var latestPostUsage json.RawMessage
-			for i := len(branch) - 1; i > lastCompact; i-- {
-				if branch[i].Type == "message" {
-					latestPostUsage = types.ValidAssistantUsage(branch[i].Fields["message"])
-					if len(latestPostUsage) > 0 {
-						break
-					}
-				}
-			}
-			hasPost := types.CalculateContextTokens(latestPostUsage) > 0
-			if !hasPost {
-				tokenValue = nil
-			} else {
-				tokenValue = estimateContext(messages, anchor)
-			}
-		} else {
-			tokenValue = estimateContext(messages, anchor)
-		}
-		var percent any
-		if n, ok := tokenValue.(uint64); ok {
-			percent = float64(n) / float64(*contextWindow) * 100
-		}
-		result["contextUsage"] = map[string]any{"tokens": tokenValue, "contextWindow": *contextWindow, "percent": percent}
+	if usage := ContextUsage(store.Branch(), contextWindow); usage != nil {
+		result["contextUsage"] = usage
 	}
 	return result
 }
