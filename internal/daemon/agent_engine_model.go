@@ -253,6 +253,30 @@ func (e *AgentSessionEngine) modelSelectionPolicy() DaemonAllowlist {
 
 // ResolveModel chooses the explicit model, restored model, startup scope, or registry default.
 func (e *AgentSessionEngine) ResolveModel() (types.Model, error) {
+	if e.config.FauxScript == nil {
+		return e.resolveRegistryModel()
+	}
+	scriptModel, err := e.fauxScriptModel()
+	if err != nil {
+		return types.Model{}, err
+	}
+	selection := e.modelSelection.Current()
+	namesScriptModel := (selection.Provider == nil || *selection.Provider == scriptModel.Provider) &&
+		(selection.Model == nil || *selection.Model == scriptModel.ID)
+	if namesScriptModel {
+		return scriptModel, nil
+	}
+	resolved, err := e.resolveRegistryModel()
+	if err != nil {
+		return types.Model{}, err
+	}
+	if resolved.Api == "faux" {
+		resolved.Api = scriptModel.Api
+	}
+	return resolved, nil
+}
+
+func (e *AgentSessionEngine) resolveRegistryModel() (types.Model, error) {
 	e.modelRegistryMu.RLock()
 	registry := e.modelRegistry
 	e.modelRegistryMu.RUnlock()
@@ -370,13 +394,43 @@ func (e *AgentSessionEngine) recordStartupDefaultFallback(model types.Model, pro
 // SetProviderTargetModel records the model currently serving provider calls.
 func (e *AgentSessionEngine) SetProviderTargetModel(model *types.Model) {
 	e.liveModelMu.Lock()
-	defer e.liveModelMu.Unlock()
-	if model == nil {
-		e.providerTargetModel = nil
+	var copy *types.Model
+	if model != nil {
+		value := *model
+		copy = &value
+	}
+	e.providerTargetModel = copy
+	slot := e.providerTargetSlot
+	e.liveModelMu.Unlock()
+	if slot == nil {
 		return
 	}
-	copy := *model
-	e.providerTargetModel = &copy
+	slot.Lock()
+	if copy == nil {
+		slot.Value = nil
+	} else {
+		target := e.RestoredPrimaryTarget(*copy)
+		slot.Value = &target
+	}
+	slot.Unlock()
+}
+
+func (e *AgentSessionEngine) setProviderTargetSlot(slot *core.ProviderTargetSlot) {
+	e.liveModelMu.Lock()
+	e.providerTargetSlot = slot
+	var model *types.Model
+	if e.providerTargetModel != nil {
+		copy := *e.providerTargetModel
+		model = &copy
+	}
+	e.liveModelMu.Unlock()
+	if slot == nil || model == nil {
+		return
+	}
+	slot.Lock()
+	target := e.RestoredPrimaryTarget(*model)
+	slot.Value = &target
+	slot.Unlock()
 }
 
 // SetPluginLastTarget records the model most recently selected by a router plugin.
@@ -577,6 +631,23 @@ func (e *AgentSessionEngine) ResolveRequestAuth(model types.Model) core.Resolved
 		auth.SetRuntimeAPIKey(model.Provider, *selection.APIKey)
 	} else {
 		auth.RemoveRuntimeAPIKey(model.Provider)
+	}
+	e.modelRegistryMu.RLock()
+	registry := e.modelRegistry
+	e.modelRegistryMu.RUnlock()
+	if registry != nil {
+		resolved := registry.GetAPIKeyAndHeaders(&model, nil)
+		if resolved.APIKey == nil && selection.APIKey == nil {
+			if value := ai.GetEnvAPIKey(model.Provider); value != "" {
+				auth.SetRuntimeAPIKey(model.Provider, value)
+				resolved = registry.GetAPIKeyAndHeaders(&model, nil)
+			}
+		}
+		if resolved.RequestModel == nil {
+			copy := model
+			resolved.RequestModel = &copy
+		}
+		return resolved
 	}
 	key := auth.GetAPIKey(model.Provider)
 	if key == nil {

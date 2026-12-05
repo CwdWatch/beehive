@@ -52,10 +52,14 @@ type AgentSessionEngine struct {
 	modelSelection          *ModelSelectionState
 	modelRegistryMu         sync.RWMutex
 	modelRegistry           *core.ModelRegistry
+	fauxModelOnce           sync.Once
+	fauxModel               *types.Model
+	fauxModelErr            error
 	modelApply              func(types.Model, string) error
 	modelRefusalTelemetry   core.TelemetryEventSink
 	liveModelMu             sync.RWMutex
 	providerTargetModel     *types.Model
+	providerTargetSlot      *core.ProviderTargetSlot
 	pluginLastTarget        *types.Model
 	pluginHostMu            sync.Mutex
 	pluginHost              *core.PluginHost
@@ -159,6 +163,9 @@ func NewAgentSessionEngine(config AgentEngineConfig) (*AgentSessionEngine, error
 		engine.children = NewSupervisorChildSessions()
 	}
 	engine.link = NewSupervisorLink(socketPath)
+	if err := engine.configureCoreSessionFactory(); err != nil {
+		return nil, err
+	}
 	return engine, nil
 }
 
@@ -191,11 +198,7 @@ func (e *AgentSessionEngine) Session(ctx context.Context, build func(context.Con
 				dir = *artifactDir
 			}
 		}
-		inbox := core.OpenSessionInbox(dir)
-		if hook := e.InboxReadHook(); hook != nil {
-			inbox.SetReadHook(hook)
-		}
-		e.SetInbox(inbox)
+		e.sessionInboxForDir(dir)
 	}
 	e.buildMu.Lock()
 	flight.session, flight.err = session, err
