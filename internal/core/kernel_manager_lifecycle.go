@@ -71,3 +71,7 @@ func lifecycleShuttingDownValue(generation uint64) Lifecycle {
 }
 func lifecycleDiscardingValue() Lifecycle { return Lifecycle{kind: lifecycleDiscarding} }
 func lifecycleDefunctValue() Lifecycle    { return Lifecycle{kind: lifecycleDefunct} }
+
+func lifecycleShuttingDownWith(generation uint64) Lifecycle {
+	return Lifecycle{kind: lifecycleShuttingDown, shutdownGeneration: generation}
+}
