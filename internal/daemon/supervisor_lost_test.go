@@ -2,10 +2,11 @@ package daemon
 
 import (
 	"context"
-	"net"
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 func TestLostExitMSMatchesRustFiniteNonNegativeContract(t *testing.T) {
@@ -43,7 +44,7 @@ func TestSupervisorReachableRequiresSocketAcceptingConnections(t *testing.T) {
 	if SupervisorReachable(context.Background(), path, time.Second) {
 		t.Fatal("missing socket was reachable")
 	}
-	listener, err := net.Listen("unix", path)
+	listener, err := types.BindTransport(path)
 	if err != nil {
 		t.Fatal(err)
 	}

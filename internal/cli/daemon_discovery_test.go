@@ -1,10 +1,11 @@
 package cli
 
 import (
-	"net"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 func fixtureDaemonRoot(dir string) DaemonStateRoot {
@@ -43,11 +44,15 @@ func TestDiscoveryReportsOrphanSocketInFixtureRoot(t *testing.T) {
 		t.Fatal(err)
 	}
 	path := filepath.Join(*root.SocketDir, "leftover.sock")
-	listener, err := net.Listen("unix", path)
+	boundPath := filepath.Join(*root.SocketDir, "bound.sock")
+	listener, err := types.BindTransport(boundPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	listener.(*net.UnixListener).SetUnlinkOnClose(false)
+	if err = os.Rename(boundPath, path); err != nil {
+		listener.Close()
+		t.Fatal(err)
+	}
 	if err = listener.Close(); err != nil {
 		t.Fatal(err)
 	}
