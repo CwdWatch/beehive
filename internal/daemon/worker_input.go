@@ -661,3 +661,43 @@ func (w *Worker) HandleGetLastAssistantText() DaemonResponse {
 	}
 	return responseSuccess(nil, command, map[string]any{"text": text})
 }
+
+// HandleGetSessionHeader returns the persisted session header line.
+func (w *Worker) HandleGetSessionHeader() DaemonResponse {
+	const command = "get_session_header"
+	if w == nil || w.Core == nil {
+		return responseFailure(nil, command, "Session is not available", nil)
+	}
+	core := w.Snapshot()
+	if !core.Created {
+		return responseFailure(nil, command, "Session is not available", nil)
+	}
+	if core.Store == nil {
+		return responseFailure(nil, command, "Session is still initializing", nil)
+	}
+	header, err := SessionHeaderLine(core.Store.Header)
+	if err != nil {
+		return responseFailure(nil, command, err.Error(), nil)
+	}
+	return responseSuccess(nil, command, map[string]any{"header": json.RawMessage(header)})
+}
+
+// HandleGetSessionStats computes transcript counts and context usage.
+func (w *Worker) HandleGetSessionStats() DaemonResponse {
+	const command = "get_session_stats"
+	if w == nil || w.Core == nil {
+		return responseFailure(nil, command, "Session is not available", nil)
+	}
+	core := w.Snapshot()
+	if !core.Created {
+		return responseFailure(nil, command, "Session is not available", nil)
+	}
+	if core.Store == nil {
+		return responseFailure(nil, command, "Session is still initializing", nil)
+	}
+	var window *uint64
+	if engine, ok := w.Engine.(interface{ ModelContextWindow() *uint64 }); ok {
+		window = engine.ModelContextWindow()
+	}
+	return responseSuccess(nil, command, SessionStats(core.Store, window))
+}

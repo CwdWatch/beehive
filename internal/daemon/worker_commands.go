@@ -336,6 +336,10 @@ func (w *Worker) DispatchCommand(ctx context.Context, command string, payload js
 		return w.HandleRename(command, payload)
 	case WorkerHandlerHandleGetLastAssistantText:
 		return w.HandleGetLastAssistantText()
+	case WorkerHandlerHandleGetSessionHeader:
+		return w.HandleGetSessionHeader()
+	case WorkerHandlerHandleGetSessionStats:
+		return w.HandleGetSessionStats()
 	case WorkerHandlerHandleAbortAndClearQueue:
 		return w.HandleAbortAndClearQueue()
 	default:

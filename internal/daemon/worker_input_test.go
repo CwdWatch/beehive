@@ -296,3 +296,26 @@ func TestWorkerGetLastAssistantTextSkipsNewerEmptyRows(t *testing.T) {
 		t.Fatalf("assistant text: %+v", response)
 	}
 }
+
+func TestWorkerGetSessionHeaderAndStats(t *testing.T) {
+	store := &SessionFile{Header: SessionHeader{ID: "s1", Timestamp: "2024-01-01T00:00:00Z", CWD: "/tmp"}, byID: map[string]int{}}
+	if _, err := store.PersistEntry("message", map[string]json.RawMessage{"message": json.RawMessage(`{"role":"user","content":"hello"}`)}, "2024-01-01T00:00:00Z"); err != nil {
+		t.Fatal(err)
+	}
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
+	worker.Core.Created = true
+	worker.Core.Store = store
+	header := worker.DispatchCommand(context.Background(), "get_session_header", nil)
+	if !header.Success {
+		t.Fatalf("session header: %+v", header)
+	}
+	data := header.Data.(map[string]any)
+	var parsed SessionHeader
+	if err := json.Unmarshal(data["header"].(json.RawMessage), &parsed); err != nil || parsed.ID != "s1" {
+		t.Fatalf("header: %+v, %v", parsed, err)
+	}
+	stats := worker.DispatchCommand(context.Background(), "get_session_stats", nil)
+	if !stats.Success {
+		t.Fatalf("session stats: %+v", stats)
+	}
+}
