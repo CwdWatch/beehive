@@ -1,0 +1,60 @@
+package types
+
+import (
+	"fmt"
+	"testing"
+)
+
+func TestWorkerPIDOwnerTimeline(t *testing.T) {
+	p1, p2 := int64(4), int64(4)
+	s1 := "/tmp/worker-abc-111111111111.sock"
+	s2 := "/tmp/worker-def-222222222222.sock"
+	entries := []IncidentLogEntry{{TimeMs: 10, SocketPath: &s1, Pid: &p1}, {TimeMs: 20, SocketPath: &s2, Pid: &p2}}
+	owners := CollectWorkerPidMap(entries)
+	before := IncidentLogEntry{TimeMs: 9, Pid: &p1}
+	if workerForPid(owners, before.Pid, before.TimeMs) != nil {
+		t.Fatal("later sighting owns earlier failure")
+	}
+	at := IncidentLogEntry{TimeMs: 15, Pid: &p1}
+	if id := workerForPid(owners, at.Pid, at.TimeMs); id == nil || *id != "111111111111" {
+		t.Fatalf("owner at time 15 = %v", id)
+	}
+	at.TimeMs = 25
+	if id := workerForPid(owners, at.Pid, at.TimeMs); id == nil || *id != "222222222222" {
+		t.Fatalf("owner at time 25 = %v", id)
+	}
+}
+func TestUnknownWorkerDiagnosticsFeedAnomalySubject(t *testing.T) {
+	socket := "/tmp/worker-abc-aaaaaaaaaaaa.sock"
+	pid := int64(10)
+	entries := []IncidentLogEntry{}
+	for i := 1; i <= 3; i++ {
+		entries = append(entries, IncidentLogEntry{TimeMs: int64(i) * 60000, Level: "warn", Component: "coding-agent.daemon", Msg: fmt.Sprintf("unrecognized worker diagnostic %d", i), SocketPath: &socket, Pid: &pid})
+	}
+	events := CollectIncidentEvents(entries, CollectWorkerPidMap(entries))
+	for _, e := range events {
+		if e.Subject != "worker aaaaaaaaaaaa" {
+			t.Fatalf("subject %q", e.Subject)
+		}
+	}
+	anomalies := ComputeIncidentAnomalies(events)
+	found := false
+	for _, e := range anomalies {
+		if e.Subject == "worker aaaaaaaaaaaa" && e.Summary == "worker aaaaaaaaaaaa: 3 warnings/errors over 2m" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("anomalies %#v", anomalies)
+	}
+}
+func TestCrashForwardDuplicateOnlyCrossComponent(t *testing.T) {
+	socket := "/tmp/worker-abc-5b1d3aeb91ee.sock"
+	pid := int64(15)
+	worker := IncidentLogEntry{TimeMs: 100, Level: "warn", Component: "coding-agent.daemon", Msg: "uncaught exception: Error: write EPIPE", SocketPath: &socket, Pid: &pid}
+	forward := IncidentLogEntry{TimeMs: 100, Level: "warn", Component: "coding-agent.daemon-supervisor", Msg: "Session worker 5b1d3aeb91ee stderr: uncaught exception: Error: write EPIPE", SocketPath: &socket, Pid: &pid}
+	got := CollectIncidentEvents([]IncidentLogEntry{worker, forward}, CollectWorkerPidMap([]IncidentLogEntry{worker, forward}))
+	if len(got) != 1 || got[0].EventClass != "worker-crash" || got[0].Severity != IncidentSeverityCritical {
+		t.Fatalf("%#v", got)
+	}
+}
