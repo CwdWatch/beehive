@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 const repairSuspicionWindowBytes = 1024 * 1024
@@ -65,7 +67,11 @@ func lastLineIsJSON(f *os.File, start, end int64) bool {
 	if _, err := f.Seek(start, io.SeekStart); err != nil {
 		return false
 	}
-	return json.NewDecoder(io.LimitReader(f, end-start)).Decode(new(json.RawMessage)) == nil
+	decoder := json.NewDecoder(io.LimitReader(f, end-start))
+	if decoder.Decode(new(json.RawMessage)) != nil {
+		return false
+	}
+	return decoder.Decode(new(json.RawMessage)) == io.EOF
 }
 
 func firstLineIsSessionHeader(path string) bool {
@@ -78,10 +84,8 @@ func firstLineIsSessionHeader(path string) bool {
 	if err != nil && err != io.EOF {
 		return false
 	}
-	var row struct {
-		Type string `json:"type"`
-	}
-	return json.Unmarshal(bytes.TrimSpace(line), &row) == nil && row.Type == "session"
+	var row types.FileEntry
+	return json.Unmarshal(bytes.TrimSpace(line), &row) == nil && row.Type == "session" && !row.Unknown
 }
 
 // RepairSessionJSONLDamage removes corrupt crash-tail data and recovers valid rows
@@ -118,7 +122,11 @@ func RepairSessionJSONLDamage(path string) {
 			if terminated {
 				end--
 			}
-			last := readErr == io.EOF
+			_, peekErr := input.Peek(1)
+			if peekErr != nil && peekErr != io.EOF {
+				return
+			}
+			last := peekErr == io.EOF
 			prefix := 0
 			for prefix < end && line[prefix] == 0 {
 				prefix++
@@ -194,10 +202,8 @@ func LoadSessionJSONLEntries(path string, repair bool) []json.RawMessage {
 	if len(entries) == 0 {
 		return nil
 	}
-	var header struct {
-		Type string `json:"type"`
-	}
-	if json.Unmarshal(entries[0], &header) != nil || header.Type != "session" {
+	var header types.FileEntry
+	if json.Unmarshal(entries[0], &header) != nil || header.Type != "session" || header.Unknown {
 		return nil
 	}
 	return entries

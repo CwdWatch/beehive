@@ -81,6 +81,9 @@ func loadEntriesFromFile(path string, repair bool) ([]types.FileEntry, error) {
 		return nil, err
 	}
 	entries := parseSessionEntries(string(data))
+	if len(entries) > 0 && (entries[0].Type != "session" || entries[0].Unknown) {
+		return nil, nil
+	}
 	return entries, nil
 }
 func forkedBranchEntries(entries []types.FileEntry) []types.FileEntry {
