@@ -121,8 +121,11 @@ func UserContentText(c UserContent) string {
 
 // TextValue returns provider-conversion text from modeled blocks or raw blocks carrying text.
 func (b UserContentBlock) TextValue() (string, bool) {
-	if b.Type == "text" {
+	switch b.Type {
+	case "text":
 		return b.Text, true
+	case "image", "video":
+		return "", false
 	}
 	var raw map[string]json.RawMessage
 	if json.Unmarshal(b.Raw, &raw) != nil {
@@ -137,8 +140,11 @@ func (b UserContentBlock) TextValue() (string, bool) {
 
 // ImageValue returns image bytes and MIME type from modeled or raw image-shaped blocks.
 func (b UserContentBlock) ImageValue() (string, string, bool) {
-	if b.Type == "image" {
+	switch b.Type {
+	case "image":
 		return b.Data, b.MimeType, true
+	case "text", "video":
+		return "", "", false
 	}
 	var raw map[string]json.RawMessage
 	if json.Unmarshal(b.Raw, &raw) != nil {

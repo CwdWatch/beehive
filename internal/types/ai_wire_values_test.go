@@ -63,3 +63,16 @@ func TestUserContentHelpersReadRawBlocks(t *testing.T) {
 		t.Fatalf("image=(%q,%q,%v)", data, mime, ok)
 	}
 }
+
+func TestKnownVideoBlocksAreNotRawTextOrImageBlocks(t *testing.T) {
+	var video UserContentBlock
+	if err := json.Unmarshal([]byte(`{"type":"video","text":"hidden","data":"eA==","mimeType":"video/mp4"}`), &video); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := video.TextValue(); ok {
+		t.Fatal("video block exposed text as a raw block")
+	}
+	if _, _, ok := video.ImageValue(); ok {
+		t.Fatal("video block exposed image data as an image block")
+	}
+}
