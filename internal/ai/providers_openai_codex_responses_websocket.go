@@ -572,6 +572,26 @@ func (connection *AcquiredConnection) BuildRequestBody(body json.RawMessage) jso
 	return BuildCachedWebsocketContinuationBody(body, connection.continuation, connection.ConnectionID)
 }
 
+func CloseCodexWebsocketSession(sessionID string) {
+	codexWebsocketCache.Lock()
+	entry := codexWebsocketCache.entries[sessionID]
+	delete(codexWebsocketCache.entries, sessionID)
+	codexWebsocketCache.Unlock()
+	if entry != nil {
+		entry.worker.Close()
+	}
+}
+
+func CloseAllCodexWebsocketSessions() {
+	codexWebsocketCache.Lock()
+	entries := codexWebsocketCache.entries
+	codexWebsocketCache.entries = map[string]*websocketCacheEntry{}
+	codexWebsocketCache.Unlock()
+	for _, entry := range entries {
+		entry.worker.Close()
+	}
+}
+
 func ReleaseWebsocket(connection *AcquiredConnection, keep bool, continuation *ContinuationState) {
 	if connection == nil {
 		return
