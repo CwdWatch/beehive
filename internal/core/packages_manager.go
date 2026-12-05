@@ -74,6 +74,62 @@ func NewPackageManagerWithOptions(options PackageManagerOptions) *PackageManager
 func (m *PackageManager) Settings() *SettingsManager                { return m.settings }
 func (m *PackageManager) ReloadSettings() error                     { return m.settings.Reload() }
 func (m *PackageManager) SetProgressCallback(f func(ProgressEvent)) { m.progress = f }
+func (m *PackageManager) CWD() string                               { return m.cwd }
+func (m *PackageManager) AgentDir() string                          { return m.agentDir }
+func (m *PackageManager) SettingsNpmCommand() []string {
+	return append([]string(nil), m.settings.Settings().npmCommand...)
+}
+func (m *PackageManager) BundledSkillsDir() *string {
+	if m.bundledSkillsDir == "" {
+		return nil
+	}
+	return stringPointer(m.bundledSkillsDir)
+}
+func (m *PackageManager) EnableBuiltinSkills() bool { return m.settings.GetEnableBuiltinSkills() }
+func (m *PackageManager) ExtraBuiltinSkillOverrides() []string {
+	return append([]string(nil), m.extraBuiltinSkillOverrides...)
+}
+func (m *PackageManager) BundledWebsearchEnabled() bool {
+	settings := m.settings.Settings()
+	if settings.bundledSkills != nil && settings.bundledSkills.Websearch != nil {
+		return *settings.bundledSkills.Websearch
+	}
+	provider := m.settings.GetWebSearchProvider()
+	var ambient *string
+	if key := provider.APIKeyEnv(); key != nil {
+		if value, ok := os.LookupEnv(*key); ok && strings.TrimSpace(value) != "" {
+			ambient = &value
+		}
+	}
+	return websearchEnabledByCredential(m.agentDir, provider, ambient)
+}
+func websearchEnabledByCredential(agentDir string, provider WebSearchProvider, ambient *string) bool {
+	if ambient != nil && strings.TrimSpace(*ambient) != "" {
+		return true
+	}
+	data, err := os.ReadFile(filepath.Join(agentDir, "auth.json"))
+	if err != nil {
+		return false
+	}
+	var credentials AuthStorageData
+	if json.Unmarshal(data, &credentials) != nil {
+		return false
+	}
+	if provider.APIKeyEnv() != nil {
+		if _, ok := credentials.Credential(string(provider)); ok {
+			return true
+		}
+	}
+	if provider == WebSearchProviderClaude {
+		if c, ok := credentials.Credential("anthropic"); ok && c.Type == "oauth" {
+			return true
+		}
+	}
+	if c, ok := credentials.Credential(OPENAI_CODEX_PROVIDER_ID); ok && c.Type == "oauth" {
+		return true
+	}
+	return false
+}
 func (m *PackageManager) emitPackageProgress(e ProgressEvent) {
 	if m.progress != nil {
 		m.progress(e)
@@ -141,9 +197,6 @@ func (m *PackageManager) ListConfiguredPackages() []ConfiguredPackage {
 	for _, scope := range []UserOrProject{User, Project} {
 		for _, raw := range m.PackagesForScope(scope) {
 			src, filtered := packageEntrySource(raw)
-			if src == "" {
-				continue
-			}
 			path := m.GetInstalledPath(src, scope)
 			out = append(out, ConfiguredPackage{Source: src, Scope: scope, Filtered: filtered, InstalledPath: path})
 		}
@@ -188,7 +241,7 @@ func (m *PackageManager) GetInstalledPath(source string, scope UserOrProject) *s
 	return &path
 }
 func (m *PackageManager) Install(source string, scope UserOrProject) error {
-	return m.withPackageProgress(InstallAction, source, func() error {
+	return m.withPackageProgressMessage(InstallAction, source, "Installing "+source+"...", func() error {
 		parsed := ParsePackageSource(source)
 		configured := m.settings.Settings().npmCommand
 		switch {
@@ -208,7 +261,7 @@ func (m *PackageManager) Install(source string, scope UserOrProject) error {
 	})
 }
 func (m *PackageManager) Remove(source string, scope UserOrProject) error {
-	return m.withPackageProgress(RemoveAction, source, func() error {
+	return m.withPackageProgressMessage(RemoveAction, source, "Removing "+source+"...", func() error {
 		p := ParsePackageSource(source)
 		switch {
 		case p.Git != nil:
@@ -224,13 +277,13 @@ func (m *PackageManager) AddSourceToSettings(source string, scope UserOrProject)
 	items := m.PackagesForScope(scope)
 	for _, raw := range items {
 		existing, _ := packageEntrySource(raw)
-		if m.packageIdentity(existing, scope) == m.packageIdentity(source, scope) {
+		if m.packageIdentity(existing, scope) == m.packageIdentityForInput(source) {
 			return false, nil
 		}
 	}
 	stored := source
-	if ParsePackageSource(source).Local != nil {
-		stored = PathRelative(m.baseDir(scope), ResolveLocalPackagePath(source, m.cwd))
+	if parsed := ParsePackageSource(source); parsed.Local != nil {
+		stored = PathRelative(m.baseDir(scope), ResolveLocalPackagePath(parsed.Local.Path, m.cwd))
 	}
 	raw, err := json.Marshal(stored)
 	if err != nil {
@@ -244,7 +297,7 @@ func (m *PackageManager) RemoveSourceFromSettings(source string, scope UserOrPro
 	out := make([]json.RawMessage, 0, len(items))
 	for _, raw := range items {
 		existing, _ := packageEntrySource(raw)
-		if m.packageIdentity(existing, scope) != m.packageIdentity(source, scope) {
+		if m.packageIdentity(existing, scope) != m.packageIdentityForInput(source) {
 			out = append(out, raw)
 		}
 	}
@@ -267,18 +320,26 @@ func (m *PackageManager) RemoveAndPersist(source string, scope UserOrProject) (b
 	return m.RemoveSourceFromSettings(source, scope)
 }
 
-func (m *PackageManager) packageFilter(pkg ConfiguredPackage) *PackageFilter {
-	for _, raw := range m.PackagesForScope(pkg.Scope) {
-		source, _ := packageEntrySource(raw)
-		if source == pkg.Source {
-			return packageFilterForEntry(raw)
-		}
+func (m *PackageManager) packageIdentityForInput(source string) string {
+	parsed := ParsePackageSource(source)
+	switch {
+	case parsed.Npm != nil:
+		return "npm:" + parsed.Npm.Name
+	case parsed.Git != nil:
+		return "git:" + parsed.Git.Host + "/" + parsed.Git.Path
+	case parsed.Local != nil:
+		return "local:" + ResolveLocalPackagePath(parsed.Local.Path, m.cwd)
+	default:
+		return source
 	}
-	return nil
 }
 
 func (m *PackageManager) withPackageProgress(action ProgressAction, source string, operation func() error) error {
-	m.emitPackageProgress(ProgressEvent{Kind: ProgressStart, Action: action, Source: source, Message: stringPointer("Working on " + source + "...")})
+	return m.withPackageProgressMessage(action, source, "Working on "+source+"...", operation)
+}
+
+func (m *PackageManager) withPackageProgressMessage(action ProgressAction, source, message string, operation func() error) error {
+	m.emitPackageProgress(ProgressEvent{Kind: ProgressStart, Action: action, Source: source, Message: stringPointer(message)})
 	if err := operation(); err != nil {
 		m.emitPackageProgress(ProgressEvent{Kind: ProgressError, Action: action, Source: source, Message: stringPointer(err.Error())})
 		return err
