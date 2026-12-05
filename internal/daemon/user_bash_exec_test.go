@@ -23,3 +23,13 @@ func TestTruncateBashTail(t *testing.T) {
 		t.Fatalf("plain = %q, %v", got, truncated)
 	}
 }
+func TestBashStreamWriterPreservesSplitUTF8(t *testing.T) {
+	capture := &bashCapture{}
+	writer := &bashStreamWriter{capture: capture}
+	_, _ = writer.Write([]byte{0xe2, 0x82})
+	_, _ = writer.Write([]byte{0xac})
+	writer.Flush()
+	if got := capture.tail.String(); got != "€" {
+		t.Fatalf("decoded output = %q", got)
+	}
+}
