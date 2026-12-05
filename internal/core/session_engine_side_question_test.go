@@ -4,8 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
-	"sync"
 	"testing"
+	"time"
 
 	agent "github.com/csmoke66/beehive/internal/agent"
 )
@@ -122,21 +122,31 @@ func TestSideQuestionExternalAbortStopsStalledStream(t *testing.T) {
 	}
 	parent := agent.NewAgent(agent.AgentOptions{InitialState: agent.AgentInitialState{Model: &model}, StreamFn: stream})
 	controller := agent.NewAbortController()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
 	partialDelivered := make(chan struct{})
 	resultCh := make(chan SideQuestionResult, 1)
 	go func() {
-		resultCh <- RunSideQuestion(context.Background(), parent, stream, "question", nil, ProviderRetryPolicy{}, controller.Signal(), func(text string) bool {
+		resultCh <- RunSideQuestion(ctx, parent, stream, "question", nil, ProviderRetryPolicy{}, controller.Signal(), func(text string) bool {
 			if text == "partial answer" {
 				close(partialDelivered)
 			}
 			return true
 		})
 	}()
-	<-partialDelivered
+	select {
+	case <-partialDelivered:
+	case <-ctx.Done():
+		t.Fatalf("partial answer was not delivered: %v", ctx.Err())
+	}
 	controller.Abort()
-	result := <-resultCh
-	if result.Status != SideQuestionCancelled || result.Answer != "partial answer" {
-		t.Fatalf("result=%+v", result)
+	select {
+	case result := <-resultCh:
+		if result.Status != SideQuestionCancelled || result.Answer != "partial answer" {
+			t.Fatalf("result=%+v", result)
+		}
+	case <-ctx.Done():
+		t.Fatalf("side question did not stop after abort: %v", ctx.Err())
 	}
 }
 
