@@ -2,20 +2,13 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"sync"
 )
 
 type ExecutedToolCallBatch struct {
 	Messages  []ToolResultMessage
 	Terminate bool
-}
-type toolOutcome struct {
-	complete bool
-	call     ToolCall
-	result   AgentToolResult
-	isError  bool
-	message  ToolResultMessage
-	err      error
 }
 
 func FindTool(tools []AgentTool, name string) AgentTool {
@@ -31,6 +24,9 @@ func FindTool(tools []AgentTool, name string) AgentTool {
 	}
 	return nil
 }
+func AgentToolErrorResult(message string) AgentToolResult {
+	return AgentToolResult{Content: []ToolResultContent{ToolResultText(message)}, Details: map[string]any{}}
+}
 
 func ExecuteToolCalls(ctx context.Context, current AgentContext, assistant AssistantMessage, config *AgentLoopConfig, calls []ToolCall, signal AbortSignal, emit AgentEventSink) (ExecutedToolCallBatch, error) {
 	sequential := config.ToolExecution == ToolExecutionSequential
@@ -41,59 +37,131 @@ func ExecuteToolCalls(ctx context.Context, current AgentContext, assistant Assis
 			}
 		}
 	}
-	results := make([]toolOutcome, len(calls))
 	if sequential {
-		for i, call := range calls {
-			if signal.IsAborted() {
-				break
-			}
-			results[i] = executeOneTool(ctx, current, assistant, config, call, signal, emit)
-		}
-	} else {
-		var wg sync.WaitGroup
-		for i, call := range calls {
-			if signal.IsAborted() {
-				break
-			}
-			wg.Add(1)
-			go func(i int, c ToolCall) {
-				defer wg.Done()
-				results[i] = executeOneTool(ctx, current, assistant, config, c, signal, emit)
-			}(i, call)
-		}
-		wg.Wait()
+		return executeToolCallsSequential(ctx, current, assistant, config, calls, signal, emit)
 	}
-	out := ExecutedToolCallBatch{Messages: []ToolResultMessage{}}
-	for _, outcome := range results {
-		if !outcome.complete {
-			continue
+	return executeToolCallsParallel(ctx, current, assistant, config, calls, signal, emit)
+}
+func executeToolCallsSequential(ctx context.Context, current AgentContext, assistant AssistantMessage, config *AgentLoopConfig, calls []ToolCall, signal AbortSignal, emit AgentEventSink) (ExecutedToolCallBatch, error) {
+	batch := ExecutedToolCallBatch{Messages: []ToolResultMessage{}}
+	finalized := make([]FinalizedToolCallOutcome, 0, len(calls))
+	for _, call := range calls {
+		if signal.IsAborted() {
+			break
 		}
-		if outcome.err != nil {
-			return out, outcome.err
-		}
-		if outcome.message.ToolCallID == "" {
-			continue
-		}
-		if config.ToolResultLanding != nil {
-			config.ToolResultLanding(&outcome.message, current.Messages, out.Messages, config.Model)
+		var args any = map[string]any{}
+		if len(call.Arguments) > 0 {
+			if err := json.Unmarshal(call.Arguments, &args); err != nil {
+				args = string(call.Arguments)
+			}
 		}
 		if emit != nil {
-			m := AgentMessage{Role: "toolResult", ToolResult: &outcome.message, Timestamp: outcome.message.Timestamp}
-			if err := emit(AgentEvent{Kind: "messageStart", Message: &m}); err != nil {
-				return out, err
-			}
-			if err := emit(AgentEvent{Kind: "messageEnd", Message: &m}); err != nil {
-				return out, err
+			if err := emit(AgentEvent{Kind: "toolExecutionStart", ToolCallID: call.ID, ToolName: call.Name, Args: args}); err != nil {
+				return batch, err
 			}
 		}
-		out.Messages = append(out.Messages, outcome.message)
-		if outcome.result.Terminate != nil && *outcome.result.Terminate {
-			out.Terminate = true
+		prep := prepareToolCall(ctx, current, assistant, call, config, signal)
+		var outcome FinalizedToolCallOutcome
+		if prep.Prepared == nil {
+			outcome = FinalizedToolCallOutcome{ToolCall: call, Result: prep.Result, IsError: prep.IsError}
+		} else {
+			executed := executePreparedToolCall(ctx, *prep.Prepared, config.ToolProgress, signal, emit)
+			outcome = finalizeExecutedToolCall(ctx, current, assistant, *prep.Prepared, executed, config, signal)
+		}
+		if err := emitToolExecutionEnd(outcome, emit); err != nil {
+			return batch, err
+		}
+		message := createToolResultMessage(outcome)
+		landToolResult(&message, current, batch.Messages, config)
+		if err := emitToolResultMessage(message, emit); err != nil {
+			return batch, err
+		}
+		batch.Messages = append(batch.Messages, message)
+		finalized = append(finalized, outcome)
+		if signal.IsAborted() {
+			break
 		}
 	}
-	return out, nil
+	batch.Terminate = shouldTerminateToolBatch(finalized)
+	return batch, nil
 }
-
-func AgentToolErrorResult(message string) AgentToolResult {
-	return AgentToolResult{Content: []ToolResultContent{ToolResultText(message)}, Details: map[string]any{}}
+func executeToolCallsParallel(ctx context.Context, current AgentContext, assistant AssistantMessage, config *AgentLoopConfig, calls []ToolCall, signal AbortSignal, emit AgentEventSink) (ExecutedToolCallBatch, error) {
+	type taskResult struct {
+		outcome FinalizedToolCallOutcome
+		err     error
+	}
+	entries := make([]taskResult, len(calls))
+	tasks := make([]<-chan taskResult, len(calls))
+	var wg sync.WaitGroup
+	for i, call := range calls {
+		var args any = map[string]any{}
+		if len(call.Arguments) > 0 {
+			if err := json.Unmarshal(call.Arguments, &args); err != nil {
+				args = string(call.Arguments)
+			}
+		}
+		if emit != nil {
+			if err := emit(AgentEvent{Kind: "toolExecutionStart", ToolCallID: call.ID, ToolName: call.Name, Args: args}); err != nil {
+				return ExecutedToolCallBatch{}, err
+			}
+		}
+		prep := prepareToolCall(ctx, current, assistant, call, config, signal)
+		if prep.Prepared == nil {
+			outcome := FinalizedToolCallOutcome{ToolCall: call, Result: prep.Result, IsError: prep.IsError}
+			if err := emitToolExecutionEnd(outcome, emit); err != nil {
+				return ExecutedToolCallBatch{}, err
+			}
+			entries[i] = taskResult{outcome: outcome}
+			continue
+		}
+		channel := make(chan taskResult, 1)
+		tasks[i] = channel
+		prepared := *prep.Prepared
+		currentCopy := cloneAgentContext(current)
+		assistantCopy := assistant
+		configCopy := *config
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			executed := executePreparedToolCall(ctx, prepared, configCopy.ToolProgress, signal, emit)
+			outcome := finalizeExecutedToolCall(ctx, currentCopy, assistantCopy, prepared, executed, &configCopy, signal)
+			err := emitToolExecutionEnd(outcome, emit)
+			channel <- taskResult{outcome: outcome, err: err}
+		}()
+	}
+	wg.Wait()
+	for i, task := range tasks {
+		if task != nil {
+			entries[i] = <-task
+		}
+	}
+	batch := ExecutedToolCallBatch{Messages: []ToolResultMessage{}}
+	finalized := make([]FinalizedToolCallOutcome, 0, len(entries))
+	for _, entry := range entries {
+		if entry.err != nil {
+			return batch, entry.err
+		}
+		finalized = append(finalized, entry.outcome)
+		message := createToolResultMessage(entry.outcome)
+		landToolResult(&message, current, batch.Messages, config)
+		if err := emitToolResultMessage(message, emit); err != nil {
+			return batch, err
+		}
+		batch.Messages = append(batch.Messages, message)
+	}
+	batch.Terminate = shouldTerminateToolBatch(finalized)
+	return batch, nil
+}
+func landToolResult(message *ToolResultMessage, current AgentContext, batchPrefix []ToolResultMessage, config *AgentLoopConfig) {
+	if config.ToolResultLanding != nil {
+		config.ToolResultLanding(message, current.Messages, batchPrefix, config.Model)
+	}
+}
+func shouldTerminateToolBatch(finalized []FinalizedToolCallOutcome) bool {
+	for _, outcome := range finalized {
+		if outcome.Result.Terminate != nil && *outcome.Result.Terminate {
+			return true
+		}
+	}
+	return false
 }

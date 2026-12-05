@@ -93,12 +93,7 @@ func executePreparedToolCall(ctx context.Context, prepared PreparedToolCall, cad
 					return
 				case <-timer.C:
 					elapsed := uint64(time.Since(started).Milliseconds())
-					if err := emit(AgentEvent{Kind: "toolExecutionProgress", ToolCallID: prepared.ToolCall.ID, ToolName: prepared.Tool.Name(), ElapsedMS: elapsed}); err != nil {
-						select {
-						case updatesErr <- err:
-						default:
-						}
-					}
+					_ = emit(AgentEvent{Kind: "toolExecutionProgress", ToolCallID: prepared.ToolCall.ID, ToolName: prepared.Tool.Name(), ElapsedMS: elapsed})
 					timer.Reset(every)
 				}
 			}
@@ -142,6 +137,7 @@ func executePreparedToolCall(ctx context.Context, prepared PreparedToolCall, cad
 	accepting.Store(false)
 	close(heartbeatDone)
 	isError := execErr != nil
+	toolFailed := execErr != nil
 	if execErr != nil {
 		result = AgentToolErrorResult(execErr.Error())
 		status := "error"
@@ -151,11 +147,13 @@ func executePreparedToolCall(ctx context.Context, prepared PreparedToolCall, cad
 		}
 		result.Details = map[string]any{"status": status, "durationMs": uint64(time.Since(started).Milliseconds())}
 	}
-	select {
-	case updateErr := <-updatesErr:
-		result = AgentToolErrorResult(updateErr.Error())
-		isError = true
-	default:
+	if !toolFailed {
+		select {
+		case updateErr := <-updatesErr:
+			result = AgentToolErrorResult(updateErr.Error())
+			isError = true
+		default:
+		}
 	}
 	return ExecutedToolCallOutcome{Result: result, IsError: isError}
 }
@@ -193,9 +191,6 @@ func emitToolExecutionEnd(outcome FinalizedToolCallOutcome, emit AgentEventSink)
 	result := outcome.Result
 	return emit(AgentEvent{Kind: "toolExecutionEnd", ToolCallID: outcome.ToolCall.ID, ToolName: outcome.ToolCall.Name, Result: &result, IsError: outcome.IsError})
 }
-func createToolResultMessage(outcome FinalizedToolCallOutcome) ToolResultMessage {
-	return CreateToolResultMessage(outcome.ToolCall, outcome.Result, outcome.IsError)
-}
 func emitToolResultMessage(message ToolResultMessage, emit AgentEventSink) error {
 	if emit == nil {
 		return nil
@@ -207,32 +202,8 @@ func emitToolResultMessage(message ToolResultMessage, emit AgentEventSink) error
 	return emit(AgentEvent{Kind: "messageEnd", Message: &row})
 }
 
-// Compatibility adapter used by the batch dispatcher; preparation failures are ordinary tool results.
-func executeOneTool(ctx context.Context, current AgentContext, assistant AssistantMessage, config *AgentLoopConfig, call ToolCall, signal AbortSignal, emit AgentEventSink) toolOutcome {
-	prep := prepareToolCall(ctx, current, assistant, call, config, signal)
-	var finalized FinalizedToolCallOutcome
-	if prep.Prepared == nil {
-		finalized = FinalizedToolCallOutcome{ToolCall: call, Result: prep.Result, IsError: prep.IsError}
-	} else {
-		executed := executePreparedToolCall(ctx, *prep.Prepared, config.ToolProgress, signal, emit)
-		finalized = finalizeExecutedToolCall(ctx, current, assistant, *prep.Prepared, executed, config, signal)
-	}
-	if err := emitToolExecutionEnd(finalized, emit); err != nil {
-		return toolOutcome{err: err}
-	}
-	return toolOutcome{complete: true, call: call, result: finalized.Result, isError: finalized.IsError, message: createToolResultMessage(finalized)}
-}
-func finishTool(call ToolCall, result AgentToolResult, isError bool, emit AgentEventSink, args any) toolOutcome {
-	if len(result.Content) == 0 {
-		result.Content = []ToolResultContent{ToolResultText("")}
-	}
-	outcome := FinalizedToolCallOutcome{ToolCall: call, Result: result, IsError: isError}
-	if err := emitToolExecutionEnd(outcome, emit); err != nil {
-		return toolOutcome{err: err}
-	}
-	return toolOutcome{complete: true, call: call, result: result, isError: isError, message: createToolResultMessage(outcome)}
-}
-func CreateToolResultMessage(call ToolCall, result AgentToolResult, isError bool) ToolResultMessage {
+func createToolResultMessage(outcome FinalizedToolCallOutcome) ToolResultMessage {
+	call, result, isError := outcome.ToolCall, outcome.Result, outcome.IsError
 	content := result.Content
 	if content == nil {
 		content = []ToolResultContent{ToolResultText("")}
