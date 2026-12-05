@@ -347,6 +347,7 @@ func (d *GoalDriver) RecordFailedTurn(session *SessionManager, errorMessage, pro
 	if d.state.Status != types.GoalStatusActive {
 		return nil
 	}
+	retryAlreadyArmed := d.noProgressBackoffUntilMS > uint64(time.Now().UnixMilli()) && d.state.LastError != nil
 	reason := "Assistant response failed"
 	if errorMessage != nil && *errorMessage != "" {
 		reason = *errorMessage
@@ -357,9 +358,11 @@ func (d *GoalDriver) RecordFailedTurn(session *SessionManager, errorMessage, pro
 	if e := d.SetState(session, next); e != nil {
 		return e
 	}
-	if providerFailureKind != nil && (*providerFailureKind == "refusal" || *providerFailureKind == "safety") {
+	safetyBlock := (providerFailureKind != nil && (*providerFailureKind == "refusal" || *providerFailureKind == "safety")) ||
+		ClassifyErrorMessage(reason).Subtype == "refusal"
+	if safetyBlock {
 		d.noProgressBackoffUntilMS = 0
-	} else {
+	} else if !retryAlreadyArmed {
 		d.noProgressBackoffUntilMS = uint64(time.Now().UnixMilli() + 300000)
 	}
 	return nil

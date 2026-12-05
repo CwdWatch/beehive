@@ -89,3 +89,37 @@ func TestTryGoalStateDoesNotWaitForMutation(t *testing.T) {
 		t.Fatal("goal snapshot waited for an active mutation")
 	}
 }
+
+func TestFailGoalForTerminalErrorPreservesArmedBackoff(t *testing.T) {
+	manager := NewSessionManager(t.TempDir())
+	engine := &SessionEngine{Session: &AgentSession{Session: manager}, GoalDriver: NewGoalDriver()}
+	if seeded, err := engine.SeedInitialGoal("finish the task", nil); err != nil || !seeded {
+		t.Fatalf("seed active goal: seeded=%t err=%v", seeded, err)
+	}
+	previousError := "previous provider failure"
+	engine.GoalDriver.state.LastError = &previousError
+	deadline := ^uint64(0)
+	engine.GoalDriver.noProgressBackoffUntilMS = deadline
+	failure, kind := "provider failure", "transport"
+	if err := engine.FailGoalForTerminalError(&failure, &kind); err != nil {
+		t.Fatal(err)
+	}
+	if got := engine.GoalBackoffWakeAt(); got == nil || *got != deadline {
+		t.Fatalf("existing backoff deadline = %v, want %d", got, deadline)
+	}
+}
+
+func TestFailGoalForTerminalErrorClearsBackoffForClassifiedRefusal(t *testing.T) {
+	manager := NewSessionManager(t.TempDir())
+	engine := &SessionEngine{Session: &AgentSession{Session: manager}, GoalDriver: NewGoalDriver()}
+	if seeded, err := engine.SeedInitialGoal("finish the task", nil); err != nil || !seeded {
+		t.Fatalf("seed active goal: seeded=%t err=%v", seeded, err)
+	}
+	failure := "Model refused to respond"
+	if err := engine.FailGoalForTerminalError(&failure, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := engine.GoalBackoffWakeAt(); got != nil {
+		t.Fatalf("refusal message armed backoff at %d", *got)
+	}
+}
