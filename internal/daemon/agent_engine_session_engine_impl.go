@@ -856,7 +856,7 @@ func (e *AgentSessionEngine) EndTelemetry() {
 	session := e.session
 	e.buildMu.Unlock()
 	if engine, ok := session.(*core.SessionEngine); ok && engine.Telemetry != nil {
-		_ = engine.Telemetry.End(context.Background())
+		engine.Telemetry.EndWithoutWaiting()
 	}
 }
 

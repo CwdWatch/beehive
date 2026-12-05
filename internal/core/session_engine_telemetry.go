@@ -416,8 +416,22 @@ func (t *SessionTelemetry) NoteArchived() {
 
 // End finalizes any active run, emits `agent session ended` once, and flushes.
 func (t *SessionTelemetry) End(ctx context.Context) error {
-	if t == nil || !t.ended.CompareAndSwap(false, true) {
+	if !t.finalize() {
 		return nil
+	}
+	return t.client.Flush(ctx)
+}
+
+// EndWithoutWaiting finalizes telemetry and asks the delivery worker to flush.
+func (t *SessionTelemetry) EndWithoutWaiting() {
+	if t.finalize() {
+		t.client.FlushWithoutWaiting()
+	}
+}
+
+func (t *SessionTelemetry) finalize() bool {
+	if t == nil || !t.ended.CompareAndSwap(false, true) {
+		return false
 	}
 	t.mu.Lock()
 	if !t.state.recording {
@@ -448,7 +462,7 @@ func (t *SessionTelemetry) End(ctx context.Context) error {
 	t.mu.Unlock()
 	t.counters.writeInto(properties)
 	t.client.Track("agent session ended", properties)
-	return t.client.Flush(ctx)
+	return true
 }
 
 func saturatingSub(a, b uint64) uint64 {

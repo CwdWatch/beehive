@@ -218,6 +218,13 @@ func (c *TelemetryClient) Flush(ctx context.Context) error {
 	return c.request(ctx, commandFlush)
 }
 
+// FlushWithoutWaiting asks the worker to flush events already queued.
+func (c *TelemetryClient) FlushWithoutWaiting() {
+	if c != nil && c.commands != nil {
+		c.commands.push(clientCommand{kind: commandFlush, done: make(chan struct{})})
+	}
+}
+
 // Shutdown performs one best-effort final drain and stops the worker.
 func (c *TelemetryClient) Shutdown(ctx context.Context) error {
 	if c == nil || c.commands == nil {
