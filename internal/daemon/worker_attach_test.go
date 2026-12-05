@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
 	"testing"
 )
@@ -10,6 +11,26 @@ func TestHandleAttachRejectsUncreatedSession(t *testing.T) {
 	response := w.HandleAttach(json.RawMessage(`{"clientId":"client"}`))
 	if response.Success || response.Type != "attach" || response.Error == nil || *response.Error != "Session is still initializing" {
 		t.Fatalf("unexpected attach response: %#v", response)
+	}
+}
+
+func TestAttachInputsCaptureSharesCoreAndLiveEngineValues(t *testing.T) {
+	w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
+	w.Core.CWD = "/workspace"
+	if _, ok := w.userBash.Claim(); !ok {
+		t.Fatal("user bash claim failed")
+	}
+	defer w.userBash.Release()
+
+	captured := w.attachInputsCapture(nil)
+	if captured.core.ActiveSessionID != captured.summary.Core.ActiveSessionID || captured.core.CWD != captured.summary.Core.CWD {
+		t.Fatalf("summary and connection core snapshots differ: %#v %#v", captured.core, captured.summary.Core)
+	}
+	if !captured.connection.isBashRunning || !captured.summary.BashRunning {
+		t.Fatalf("bash state was not captured consistently: %#v", captured)
+	}
+	if captured.connection.thinkingLevel != captured.summary.ThinkingLevel {
+		t.Fatalf("thinking level differs between captures: %q %q", captured.connection.thinkingLevel, captured.summary.ThinkingLevel)
 	}
 }
 
