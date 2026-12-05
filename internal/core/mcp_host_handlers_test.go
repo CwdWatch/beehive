@@ -1,0 +1,49 @@
+package core
+
+import (
+	"encoding/json"
+	"testing"
+)
+
+func TestBoundedMcpLimit(t *testing.T) {
+	tests := []struct {
+		name                   string
+		value                  string
+		defaultLimit, maxLimit int
+		want                   int
+		wantErr                bool
+	}{
+		{name: "default", defaultLimit: 50, maxLimit: 200, want: 50},
+		{name: "integer", value: "7", defaultLimit: 50, maxLimit: 200, want: 7},
+		{name: "integral float", value: "7.0", defaultLimit: 50, maxLimit: 200, want: 7},
+		{name: "clamped", value: "201", defaultLimit: 50, maxLimit: 200, want: 200},
+		{name: "too large float", value: "1e100", defaultLimit: 50, maxLimit: 200, want: 200},
+		{name: "zero", value: "0", defaultLimit: 50, maxLimit: 200, wantErr: true},
+		{name: "fraction", value: "1.5", defaultLimit: 50, maxLimit: 200, wantErr: true},
+		{name: "negative", value: "-1", defaultLimit: 50, maxLimit: 200, wantErr: true},
+		{name: "string", value: `"5"`, defaultLimit: 50, maxLimit: 200, wantErr: true},
+		{name: "null", value: "null", defaultLimit: 50, maxLimit: 200, wantErr: true},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			var raw json.RawMessage
+			if test.value != "" {
+				raw = json.RawMessage(test.value)
+			}
+			want, err := boundedMcpLimit(raw, test.defaultLimit, test.maxLimit)
+			if (err != nil) != test.wantErr {
+				t.Fatalf("boundedMcpLimit() error = %v, wantErr %t", err, test.wantErr)
+			}
+			if err == nil && want != test.want {
+				t.Fatalf("boundedMcpLimit() = %d, want %d", want, test.want)
+			}
+		})
+	}
+}
+
+func TestHostRequestStringValueRejectsNull(t *testing.T) {
+	value, ok := hostRequestStringValue(json.RawMessage(`null`))
+	if ok || value != "" {
+		t.Fatalf("hostRequestStringValue(null) = %q, %t", value, ok)
+	}
+}
