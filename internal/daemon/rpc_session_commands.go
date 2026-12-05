@@ -359,8 +359,8 @@ func rpcExportSession(ctx context.Context, state *RPCState, command RPCCommand) 
 		}
 		tools = append(tools, raw)
 	}
-	systemPrompt := handle.Engine.SystemPrompt
-	data := core.SessionExportData{Header: header, Entries: entries, LeafID: manager.GetLeafID(), SystemPrompt: &systemPrompt, Tools: tools}
+	systemPrompt := handle.Engine.Session.TryEditedSystemPrompt()
+	data := core.SessionExportData{Header: header, Entries: entries, LeafID: manager.GetLeafID(), SystemPrompt: systemPrompt, Tools: tools}
 	var outputPath *string
 	if output, ok := command.Payload["outputPath"].(string); ok {
 		if !filepath.IsAbs(output) {
