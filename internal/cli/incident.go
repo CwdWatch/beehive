@@ -2,13 +2,13 @@ package cli
 
 import (
 	"bufio"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"time"
+
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 type IncidentCommandOptions struct{ Since, Until, Session string }
@@ -65,30 +65,30 @@ func ResolveIncidentWindow(o IncidentCommandOptions, now int64) (IncidentWindow,
 }
 
 type IncidentLogEntry struct {
-	TimeMS   int64  `json:"timeMs"`
-	Severity string `json:"severity"`
-	Category string `json:"category"`
-	Subject  string `json:"subject"`
-	Summary  string `json:"summary"`
-	Session  string `json:"sessionId"`
+	TimeMS   int64                   `json:"timeMs"`
+	Severity string                  `json:"severity"`
+	Category string                  `json:"category"`
+	Subject  string                  `json:"subject"`
+	Summary  string                  `json:"summary"`
+	Session  string                  `json:"sessionId"`
+	Raw      *types.IncidentLogEntry `json:"-"`
 }
 
 func ReadIncidentLogEntries(path string) []IncidentLogEntry {
-	f, e := os.Open(path)
-	if e != nil {
+	f, err := os.Open(path)
+	if err != nil {
 		return nil
 	}
 	defer f.Close()
-	var out []IncidentLogEntry
-	s := bufio.NewScanner(f)
-	s.Buffer(make([]byte, 4096), 4*1024*1024)
-	for s.Scan() {
-		var r IncidentLogEntry
-		if json.Unmarshal(s.Bytes(), &r) == nil && r.Summary != "" {
-			out = append(out, r)
+	var entries []IncidentLogEntry
+	scanner := bufio.NewScanner(f)
+	scanner.Buffer(make([]byte, 4096), 4*1024*1024)
+	for scanner.Scan() {
+		if entry, ok := parseIncidentJSONLine(scanner.Text()); ok {
+			entries = append(entries, entry)
 		}
 	}
-	return out
+	return entries
 }
 
 type incidentLogSource struct {
@@ -182,87 +182,24 @@ func scanIncidentFiles(paths []string, daemon bool) incidentLogSource {
 	return out
 }
 func parseIncidentJSONLine(line string) (IncidentLogEntry, bool) {
-	var r map[string]any
-	if json.Unmarshal([]byte(line), &r) != nil {
+	entry := types.ParseIncidentLogLine(line)
+	if entry == nil {
 		return IncidentLogEntry{}, false
 	}
-	ts, ok := r["ts"].(string)
-	if !ok {
-		return IncidentLogEntry{}, false
-	}
-	msg, ok := r["msg"].(string)
-	if !ok {
-		return IncidentLogEntry{}, false
-	}
-	ms, ok := incidentTimestamp(ts)
-	if !ok {
-		return IncidentLogEntry{}, false
-	}
-	level, _ := r["level"].(string)
-	if level == "" {
-		level = "warn"
-	}
-	component, _ := r["component"].(string)
-	if component == "" {
-		component = "unknown"
-	}
-	return IncidentLogEntry{TimeMS: ms, Severity: level, Category: component, Subject: component, Summary: msg}, true
+	return incidentLogEntryFromTypes(entry), true
 }
 func parseIncidentDaemonLine(line string) (IncidentLogEntry, bool) {
-	line = strings.TrimSpace(line)
-	if len(line) < 4 || line[0] != '[' {
+	entry := types.ParseIncidentDaemonLogLine(line)
+	if entry == nil {
 		return IncidentLogEntry{}, false
 	}
-	i := strings.IndexByte(line, ']')
-	if i < 0 {
-		return IncidentLogEntry{}, false
-	}
-	ms, ok := incidentTimestamp(line[1:i])
-	if !ok {
-		return IncidentLogEntry{}, false
-	}
-	msg := strings.TrimSpace(line[i+1:])
-	if msg == "" {
-		return IncidentLogEntry{}, false
-	}
-	component := "coding-agent.daemon"
-	if strings.HasPrefix(msg, "supervisor:") {
-		component = "coding-agent.daemon-supervisor"
-		msg = strings.TrimSpace(strings.TrimPrefix(msg, "supervisor:"))
-	}
-	return IncidentLogEntry{TimeMS: ms, Severity: "warn", Category: component, Subject: component, Summary: msg}, true
+	return incidentLogEntryFromTypes(entry), true
 }
-func incidentTimestamp(s string) (int64, bool) {
-	layouts := []string{time.RFC3339Nano, "2006-01-02 15:04:05.999999999Z07:00", "2006-01-02T15:04", "2006-01-02 15:04", "2006-01-02"}
-	for _, l := range layouts {
-		if t, e := time.Parse(l, strings.TrimSpace(s)); e == nil {
-			return t.UnixMilli(), true
-		}
-	}
-	return 0, false
+func incidentLogEntryFromTypes(entry *types.IncidentLogEntry) IncidentLogEntry {
+	return IncidentLogEntry{TimeMS: entry.TimeMs, Severity: entry.Level, Category: entry.Component, Subject: entry.Component, Summary: entry.Msg, Raw: entry}
 }
-
-func IncidentReportText(o IncidentCommandOptions, w IncidentWindow, entries []IncidentLogEntry) string {
-	filtered := []IncidentLogEntry{}
-	for _, e := range entries {
-		if e.TimeMS < w.SinceMS || e.TimeMS > w.UntilMS {
-			continue
-		}
-		if o.Session != "" && !strings.Contains(e.Session, o.Session) && !strings.Contains(e.Subject, o.Session) {
-			continue
-		}
-		filtered = append(filtered, e)
-	}
-	sort.SliceStable(filtered, func(i, j int) bool { return filtered[i].TimeMS < filtered[j].TimeMS })
-	var b strings.Builder
-	fmt.Fprintf(&b, "Incident timeline (%s — %s)\n", FormatIncidentTime(w.SinceMS), FormatIncidentTime(w.UntilMS))
-	for _, e := range filtered {
-		fmt.Fprintf(&b, "%s  %-8s %-12s %s\n", FormatIncidentTime(e.TimeMS), e.Severity, e.Category, e.Summary)
-	}
-	if len(filtered) == 0 {
-		b.WriteString("No incident events found in this window.\n")
-	}
-	return strings.TrimRight(b.String(), "\n")
+func IncidentReportText(options IncidentCommandOptions, window IncidentWindow, entries []IncidentLogEntry) string {
+	return BuildIncidentReport(entries, IncidentReportOptions{SinceMS: window.SinceMS, UntilMS: window.UntilMS, Session: options.Session})
 }
 func timeNowMS() int64 { return time.Now().UnixMilli() }
 func RunIncident(args []string) int {
@@ -284,6 +221,6 @@ func RunIncident(args []string) int {
 		fmt.Printf("No daemon logs found under %s.\n", filepath.Dir(path))
 		return 0
 	}
-	fmt.Println(IncidentReportText(o, w, entries))
+	fmt.Println(BuildIncidentReport(entries, IncidentReportOptions{SinceMS: w.SinceMS, UntilMS: w.UntilMS, Session: o.Session, Source: &source.Source, ScannedCount: &source.Scanned, SkippedCount: &source.Skipped}))
 	return 0
 }
