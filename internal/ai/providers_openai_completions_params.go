@@ -127,6 +127,9 @@ func BuildOpenAICompletionParams(model *Model, context *Context, options *OpenAI
 	}
 	if context != nil && len(context.Tools) > 0 {
 		p["tools"] = ConvertOpenAICompletionTools(context.Tools, compat)
+		if compat.ZAIToolStream {
+			p["tool_stream"] = true
+		}
 	} else if context != nil && hasCompletionsToolHistory(context.Messages) {
 		p["tools"] = []any{}
 	}
@@ -138,11 +141,46 @@ func BuildOpenAICompletionParams(model *Model, context *Context, options *OpenAI
 	}
 	effort := ""
 	if opt.ReasoningEffort != nil {
-		effort = string(*opt.ReasoningEffort)
+		effort = mappedCompletionEffort(model, *opt.ReasoningEffort)
 	}
 	if model.Reasoning {
 		for k, v := range OpenAICompletionReasoningParams(compat.ThinkingFormat, effort, opt.ReasoningEnabled, compat.SupportsReasoningEffort) {
 			p[k] = v
+		}
+		if opt.ReasoningEnabled != nil && !*opt.ReasoningEnabled && effort == "" {
+			off, exists := model.ThinkingLevelMap[ThinkingLevelOff]
+			if !(exists && off == nil) {
+				value := "none"
+				if off != nil {
+					value = *off
+				}
+				if compat.ThinkingFormat == "openrouter" {
+					if compat.SupportsReasoningEffort {
+						p["reasoning"] = map[string]any{"effort": value}
+					} else {
+						p["reasoning"] = map[string]any{"enabled": false}
+					}
+				} else if compat.SupportsReasoningEffort {
+					p["reasoning_effort"] = value
+				}
+			}
+		}
+	}
+	if strings.Contains(model.BaseURL, "openrouter.ai") && compat.OpenRouterRouting != nil {
+		p["provider"] = compat.OpenRouterRouting
+	}
+	if strings.Contains(model.BaseURL, "ai-gateway.vercel.sh") && compat.VercelGatewayRouting != nil {
+		b, _ := json.Marshal(compat.VercelGatewayRouting)
+		var route map[string]any
+		_ = json.Unmarshal(b, &route)
+		gateway := map[string]any{}
+		for _, k := range []string{"only", "order"} {
+			if v, ok := route[k]; ok {
+				gateway[k] = v
+			}
+		}
+		if len(gateway) > 0 {
+			p["providerOptions"] = map[string]any{"gateway": gateway}
 		}
 	}
 	if opt.Base.ServiceTier != nil && (model.Provider == "openai" || model.Provider == "openrouter") {
@@ -211,4 +249,11 @@ func addCompletionCacheControl(m map[string]any, cc map[string]any) bool {
 		}
 	}
 	return false
+}
+
+func mappedCompletionEffort(model *Model, level ModelThinkingLevel) string {
+	if v, ok := model.ThinkingLevelMap[level]; ok && v != nil {
+		return *v
+	}
+	return string(level)
 }
