@@ -1,8 +1,10 @@
 package daemon
 
 import (
+	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/csmoke66/beehive/internal/core"
 )
@@ -56,3 +58,31 @@ func TestWorkflowTurnErrorSanitizesRefusal(t *testing.T) {
 type coreError string
 
 func (e coreError) Error() string { return string(e) }
+
+func TestWorkflowRunLifecycleCancelsAndWaitsPerHost(t *testing.T) {
+	host := NewSupervisorChildSessions()
+	runCtx, finish, err := host.registerWorkflow(context.Background(), "active")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !host.hasActiveWorkflows() {
+		t.Fatal("active workflow was not recorded")
+	}
+	waited := make(chan error, 1)
+	go func() { waited <- host.cancelAndWaitWorkflows(context.Background()) }()
+	select {
+	case <-runCtx.Done():
+	case <-time.After(time.Second):
+		t.Fatal("workflow was not cancelled")
+	}
+	finish()
+	if err := <-waited; err != nil {
+		t.Fatal(err)
+	}
+	if host.hasActiveWorkflows() {
+		t.Fatal("finished workflow remains active")
+	}
+	if _, _, err := host.registerWorkflow(context.Background(), "closed"); err == nil {
+		t.Fatal("closed workflow host accepted a new run")
+	}
+}
