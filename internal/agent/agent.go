@@ -546,25 +546,33 @@ func (a *Agent) start(ctx context.Context, messages []AgentMessage, skipSteering
 func (a *Agent) startMode(ctx context.Context, messages []AgentMessage, skipSteering bool, accepted chan<- struct{}, continuation bool) (*agentRun, error) {
 	a.admission.Lock()
 	a.mu.Lock()
+	run, err := a.claimRunLocked()
+	a.mu.Unlock()
+	a.admission.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	if accepted != nil {
+		close(accepted)
+	}
+	a.launchRun(ctx, run, messages, skipSteering, continuation)
+	return run, nil
+}
+func (a *Agent) claimRunLocked() (*agentRun, error) {
 	if a.run != nil {
-		a.mu.Unlock()
-		a.admission.Unlock()
 		return nil, BusyContinueError("Agent is already processing.")
 	}
 	model := a.state.Model
 	if a.override != nil {
 		model = a.override.Model
 	}
-	controller := NewAbortController()
-	run := &agentRun{controller: controller, done: make(chan struct{}), model: model}
+	run := &agentRun{controller: NewAbortController(), done: make(chan struct{}), model: model}
 	a.run = run
 	a.state.IsStreaming = true
 	a.state.ErrorMessage = nil
-	a.mu.Unlock()
-	a.admission.Unlock()
-	if accepted != nil {
-		close(accepted)
-	}
+	return run, nil
+}
+func (a *Agent) launchRun(ctx context.Context, run *agentRun, messages []AgentMessage, skipSteering, continuation bool) {
 	go func() {
 		defer func() {
 			a.mu.Lock()
@@ -582,34 +590,60 @@ func (a *Agent) startMode(ctx context.Context, messages []AgentMessage, skipStee
 		emit := func(e AgentEvent) error { return a.event(e) }
 		var err error
 		if continuation {
-			_, err = RunAgentLoopContinue(ctx, contextSnapshot, &cfg, emit, ptrSignal(controller.Signal()), a.options.StreamFn)
+			_, err = RunAgentLoopContinue(ctx, contextSnapshot, &cfg, emit, ptrSignal(run.controller.Signal()), a.options.StreamFn)
 		} else {
-			_, err = RunAgentLoop(ctx, messages, contextSnapshot, &cfg, emit, ptrSignal(controller.Signal()), a.options.StreamFn)
+			_, err = RunAgentLoop(ctx, messages, contextSnapshot, &cfg, emit, ptrSignal(run.controller.Signal()), a.options.StreamFn)
 		}
 		a.mu.Lock()
 		run.err = err
 		a.mu.Unlock()
-		if err != nil {
-			aborted := controller.IsAborted()
-			msg := err.Error()
-			stop := StopReasonError
-			var diagnostics []AssistantMessageDiagnostic
-			if aborted {
-				stop = StopReasonAborted
-				msg = ABORT_ERROR_MESSAGE
-			} else {
-				diagnostics = []AssistantMessageDiagnostic{{Kind: "agent_lifecycle_failure", Timestamp: NowMs(), Error: err.Error(), Details: map[string]any{"source": "run_with_lifecycle"}}}
-			}
-			a.mu.Lock()
-			a.state.ErrorMessage = &msg
-			a.mu.Unlock()
-			fallback := AgentMessage{Role: "assistant", Assistant: &AssistantMessage{Content: []AssistantContent{{Type: "text", Text: &TextContent{Text: ""}}}, API: run.model.API, Provider: run.model.Provider, Model: run.model.ID, Diagnostics: diagnostics, Usage: Usage{}, StopReason: stop, ErrorMessage: &msg, Timestamp: NowMs()}}
-			_ = a.event(AgentEvent{Kind: "messageStart", Message: &fallback})
-			_ = a.event(AgentEvent{Kind: "messageEnd", Message: &fallback})
-			_ = a.event(AgentEvent{Kind: "agentEnd", Messages: []AgentMessage{fallback}, Aborted: aborted})
+		if err == nil {
+			return
 		}
+		aborted := run.controller.IsAborted()
+		message := err.Error()
+		stop := StopReasonError
+		var diagnostics []AssistantMessageDiagnostic
+		if aborted {
+			stop = StopReasonAborted
+			message = ABORT_ERROR_MESSAGE
+		} else {
+			diagnostics = []AssistantMessageDiagnostic{{Kind: "agent_lifecycle_failure", Timestamp: NowMs(), Error: err.Error(), Details: map[string]any{"source": "run_with_lifecycle"}}}
+		}
+		a.mu.Lock()
+		a.state.ErrorMessage = &message
+		a.mu.Unlock()
+		fallback := AgentMessage{Role: "assistant", Assistant: &AssistantMessage{Content: []AssistantContent{{Type: "text", Text: &TextContent{Text: ""}}}, API: run.model.API, Provider: run.model.Provider, Model: run.model.ID, Diagnostics: diagnostics, Usage: Usage{}, StopReason: stop, ErrorMessage: &message, Timestamp: NowMs()}}
+		_ = a.event(AgentEvent{Kind: "messageStart", Message: &fallback})
+		_ = a.event(AgentEvent{Kind: "messageEnd", Message: &fallback})
+		_ = a.event(AgentEvent{Kind: "agentEnd", Messages: []AgentMessage{fallback}, Aborted: aborted})
 	}()
-	return run, nil
+}
+func (a *Agent) startQueued(ctx context.Context) (*agentRun, bool, error) {
+	a.admission.Lock()
+	a.mu.Lock()
+	if a.run != nil {
+		a.mu.Unlock()
+		a.admission.Unlock()
+		return nil, false, BusyContinueError("Agent is already processing.")
+	}
+	messages := a.steering.drain()
+	if len(messages) == 0 {
+		messages = a.followUp.drain()
+	}
+	if len(messages) == 0 {
+		a.mu.Unlock()
+		a.admission.Unlock()
+		return nil, false, nil
+	}
+	run, err := a.claimRunLocked()
+	a.mu.Unlock()
+	a.admission.Unlock()
+	if err != nil {
+		return nil, false, err
+	}
+	a.launchRun(ctx, run, messages, true, false)
+	return run, true, nil
 }
 func ptrSignal(s AbortSignal) *AbortSignal { return &s }
 
@@ -689,18 +723,12 @@ func (a *Agent) ContinueRun(ctx context.Context) error {
 	return waitAgentRun(ctx, run)
 }
 func (a *Agent) runQueued(ctx context.Context) (bool, error) {
-	a.mu.Lock()
-	msgs := a.steering.drain()
-	if len(msgs) == 0 {
-		msgs = a.followUp.drain()
-	}
-	a.mu.Unlock()
-	if len(msgs) == 0 {
-		return false, nil
-	}
-	run, err := a.start(ctx, msgs, true, nil)
+	run, started, err := a.startQueued(ctx)
 	if err != nil {
 		return false, err
+	}
+	if !started {
+		return false, nil
 	}
 	return true, waitAgentRun(ctx, run)
 }
