@@ -2,6 +2,7 @@ package core
 
 import (
 	"encoding/json"
+	"github.com/csmoke66/beehive/internal/agent"
 	"github.com/csmoke66/beehive/internal/types"
 )
 
@@ -55,14 +56,17 @@ func messageFromEntry(entry FileEntry) *compactSessionMessage {
 			}
 		}
 		compact := &compactSessionMessage{Role: message.RoleName(), Loop: message}
-		if message.Assistant != nil {
-			for _, part := range message.Assistant.Content {
-				if part.Text != nil && part.Text.Text != "" {
-					compact.TextBlocks = append(compact.TextBlocks, part.Text.Text)
+		if compact.Role == "assistant" {
+			var parts []agent.AssistantContent
+			if json.Unmarshal(message.Content, &parts) == nil {
+				for _, part := range parts {
+					if part.Text != nil && part.Text.Text != "" {
+						compact.TextBlocks = append(compact.TextBlocks, part.Text.Text)
+					}
 				}
 			}
 		}
-		if message.User != nil {
+		if compact.Role == "user" {
 			compact.TextBlocks = append(compact.TextBlocks, UserText(message.Content))
 		}
 		return compact
