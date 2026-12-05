@@ -18,7 +18,8 @@ func (s *AgentSession) ApplyImageModelRouting(images []agent.ImageContent, batch
 	if router == nil {
 		return nil
 	}
-	if !s.Agent.State().IsStreaming {
+	state := s.Agent.State()
+	if !state.IsStreaming {
 		router.SwapTarget(nil)
 		s.Agent.SetModelOverride(nil)
 	}
@@ -29,39 +30,47 @@ func (s *AgentSession) ApplyImageModelRouting(images []agent.ImageContent, batch
 			break
 		}
 	}
-	decision, err := router.Decide(hasImages, string(s.Agent.State().ThinkingLevel))
+	decision, err := router.Decide(hasImages, string(state.ThinkingLevel))
 	if err != nil {
 		return err
 	}
-	if decision == nil {
+	var model types.Model
+	thinkingLevel := state.ThinkingLevel
+	switch value := decision.(type) {
+	case nil:
 		router.SwapTarget(nil)
 		s.Agent.SetModelOverride(nil)
 		return nil
-	}
-	router.SwapTarget(decision)
-	var model types.Model
-	thinkingLevel := s.Agent.State().ThinkingLevel
-	switch value := decision.(type) {
 	case types.Model:
 		model = value
 	case *types.Model:
 		if value == nil {
 			router.SwapTarget(nil)
-			return fmt.Errorf("model conversion failed")
+			s.Agent.SetModelOverride(nil)
+			return nil
 		}
 		model = *value
 	case *ResolvedImageModel:
 		if value == nil {
 			router.SwapTarget(nil)
-			return fmt.Errorf("model conversion failed")
+			s.Agent.SetModelOverride(nil)
+			return nil
 		}
 		model = value.Model
 		thinkingLevel = MapThinkingLevel(value.ThinkingLevel)
 	default:
 		router.SwapTarget(nil)
+		s.Agent.SetModelOverride(nil)
 		return fmt.Errorf("model conversion failed")
 	}
-	s.Agent.SetModelOverride(&agent.AgentModelOverride{Model: model, ThinkingLevel: thinkingLevel})
+	router.SwapTarget(decision)
+	agentModel, err := modelForAgent(&model)
+	if err != nil {
+		router.SwapTarget(nil)
+		s.Agent.SetModelOverride(nil)
+		return fmt.Errorf("model conversion failed")
+	}
+	s.Agent.SetModelOverride(&agent.AgentModelOverride{Model: agentModel, ThinkingLevel: thinkingLevel})
 	return nil
 }
 func (s *AgentSession) SetCompactionSummarySink(sink *SummaryDeltaSink) {
