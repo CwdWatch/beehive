@@ -2,11 +2,13 @@ package core
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"runtime"
 	"syscall"
 	"time"
+	"unsafe"
 )
 
 type Signal int
@@ -178,6 +180,22 @@ func RaiseOpenFileLimit() (uint64, error) {
 	return limit.Cur, nil
 }
 func WaitForExit(ctx context.Context, pid int) error {
+	if pid <= 0 {
+		return nil
+	}
+	if runtime.GOOS == "linux" && (runtime.GOARCH == "amd64" || runtime.GOARCH == "arm64") {
+		fd, err := OpenPIDFD(uint32(pid))
+		if err == nil {
+			defer ClosePIDFD(fd)
+			return waitPIDFD(ctx, fd)
+		}
+		if errors.Is(err, syscall.ESRCH) {
+			return nil
+		}
+		if !errors.Is(err, syscall.EOPNOTSUPP) && !errors.Is(err, syscall.ENOSYS) {
+			return err
+		}
+	}
 	ticker := time.NewTicker(20 * time.Millisecond)
 	defer ticker.Stop()
 	for {
@@ -188,6 +206,28 @@ func WaitForExit(ctx context.Context, pid int) error {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-ticker.C:
+		}
+	}
+}
+
+type pollFD struct {
+	fd      int32
+	events  int16
+	revents int16
+}
+
+func waitPIDFD(ctx context.Context, fd int) error {
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		poll := pollFD{fd: int32(fd), events: 1}
+		_, _, errno := syscall.Syscall(syscall.SYS_POLL, uintptr(unsafe.Pointer(&poll)), 1, 20)
+		if errno == 0 && poll.revents != 0 {
+			return nil
+		}
+		if errno != 0 && errno != syscall.EINTR {
+			return errno
 		}
 	}
 }
