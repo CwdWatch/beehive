@@ -120,11 +120,9 @@ func (s *RPCSession) resubscribe(handle *RPCEngineHandle) {
 		return
 	}
 	s.sub = handle.Engine.Session.Agent.Subscribe(func(event agent.AgentEvent, _ agent.AbortSignal) error {
-		value, ok, err := agentEventValue(event)
-		if err != nil || !ok {
-			return err
+		if value := core.AgentEventJSON(event); value != nil {
+			s.WriteConnectionOutput(value)
 		}
-		s.WriteConnectionOutput(value)
 		return nil
 	})
 }
@@ -209,11 +207,9 @@ func (s *RPCSession) ReplaceLocked(ctx context.Context, request RPCEngineRequest
 		_ = agentLoop.WaitForIdle(ctx)
 	}
 	newSub := replacement.Engine.Session.Agent.Subscribe(func(event agent.AgentEvent, _ agent.AbortSignal) error {
-		value, ok, err := agentEventValue(event)
-		if err != nil || !ok {
-			return err
+		if value := core.AgentEventJSON(event); value != nil {
+			s.WriteConnectionOutput(value)
 		}
-		s.WriteConnectionOutput(value)
 		return nil
 	})
 	oldSub := s.sub

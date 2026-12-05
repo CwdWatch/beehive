@@ -72,7 +72,11 @@ func AgentEventJSON(e agent.AgentEvent) map[string]any {
 	case "turnStart":
 		return map[string]any{"type": "turn_start"}
 	case "turnEnd":
-		return map[string]any{"type": "turn_end", "message": messageValue(e.Message), "toolResults": e.ToolResults}
+		toolResults := e.ToolResults
+		if toolResults == nil {
+			toolResults = []agent.ToolResultMessage{}
+		}
+		return map[string]any{"type": "turn_end", "message": messageValue(e.Message), "toolResults": toolResults}
 	case "messageStart":
 		return map[string]any{"type": "message_start", "message": messageValue(e.Message)}
 	case "messageUpdate":

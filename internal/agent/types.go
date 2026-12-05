@@ -368,6 +368,15 @@ func (m AgentMessage) MarshalJSON() ([]byte, error) {
 		return json.Marshal(agentToolResultWire{Role: "toolResult", ToolResultMessage: *m.ToolResult})
 	}
 	fields := make(map[string]json.RawMessage, len(m.Payload)+3)
+	// A custom row keeps its whole persisted message in Content; the wire shape is flat.
+	if m.Role == "custom" && len(m.Content) > 0 && m.Content[0] == '{' {
+		var body map[string]json.RawMessage
+		if err := json.Unmarshal(m.Content, &body); err != nil {
+			return nil, err
+		}
+		body["role"] = json.RawMessage(`"custom"`)
+		return json.Marshal(body)
+	}
 	for key, value := range m.Payload {
 		raw, err := json.Marshal(value)
 		if err != nil {
@@ -427,6 +436,19 @@ func (m *AgentMessage) UnmarshalJSON(data []byte) error {
 		m.ToolResult = &wire.ToolResultMessage
 		m.Timestamp = wire.Timestamp
 	default:
+		if role == "custom" {
+			body := make(map[string]json.RawMessage, len(fields)-1)
+			for key, raw := range fields {
+				if key != "role" {
+					body[key] = raw
+				}
+			}
+			content, err := json.Marshal(body)
+			if err != nil {
+				return err
+			}
+			m.Content = content
+		}
 		m.Payload = make(map[string]any, len(fields)-1)
 		for key, raw := range fields {
 			if key == "role" {

@@ -93,7 +93,7 @@ func sessionWireValue(message agent.AgentMessage) (map[string]any, error) {
 	case message.ToolResult != nil:
 		encoded, err = json.Marshal(message.ToolResult)
 	default:
-		encoded, err = json.Marshal(map[string]any{"content": message.Content, "timestamp": message.Timestamp})
+		encoded, err = json.Marshal(message)
 	}
 	if err != nil {
 		return nil, err

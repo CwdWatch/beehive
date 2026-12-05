@@ -383,6 +383,9 @@ func wireSession(ctx context.Context, in WireInputs) (*AgentSession, *agent.Agen
 		digest = &in.DigestContext
 	}
 	session := NewAgentSessionWithHarnessDigest(a, w.Session, r.Prompts, digest)
+	if err := session.EnsureHarnessDigestContext(); err != nil {
+		return nil, nil, err
+	}
 	session.PromptSegments = in.SessionPrompt
 	RestoreLateSentAgentMessages(w.Session, a)
 	lateMessages := w.Session.LateSentAgentMessages()

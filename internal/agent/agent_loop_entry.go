@@ -32,14 +32,6 @@ func RunAgentLoop(ctx context.Context, prompts []AgentMessage, agentContext Agen
 	if streamFn == nil {
 		return messages, errors.New("agent loop stream function is nil")
 	}
-	if emit != nil {
-		if err := emit(AgentEvent{Kind: "agentStart"}); err != nil {
-			return nil, err
-		}
-		if err := emit(AgentEvent{Kind: "turnStart"}); err != nil {
-			return nil, err
-		}
-	}
 	if err := runAgentLoop(ctx, &current, &messages, config, signal, emit, streamFn); err != nil {
 		return nil, err
 	}
