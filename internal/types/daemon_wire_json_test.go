@@ -41,3 +41,18 @@ func TestDaemonWorkerTaggedUnions(t *testing.T) {
 		}
 	}
 }
+
+func TestDaemonUnionRejectsUnknownTagsAndMissingRequiredFields(t *testing.T) {
+	for _, line := range []string{`{"type":"future_command"}`, `{"type":"prompt","activeSessionId":"s"}`, `{"type":"command","id":"x","protocol":{"name":"beehive.daemon","version":7},"command":{"type":"prompt","activeSessionId":"s"}}`, `{"type":"worker_auth"}`} {
+		var err error
+		switch line {
+		case `{"type":"worker_auth"}`:
+			err = json.Unmarshal([]byte(line), &DaemonWorkerCommand{})
+		default:
+			err = json.Unmarshal([]byte(line), &DaemonCommand{})
+		}
+		if err == nil {
+			t.Fatalf("accepted invalid union %s", line)
+		}
+	}
+}
