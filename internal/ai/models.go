@@ -9,15 +9,15 @@ func CalculateCost(model *Model, usage *Usage, overrides *CostOverrides) {
 type CostOverrides struct{ CacheWrite *float64 }
 
 func CalculateCostValues(model *Model, usage *Usage, overrides *CostOverrides) UsageCost {
-	cw := model.Cost.CacheWrite
+	cw := float64(model.Cost.CacheWrite)
 	if overrides != nil && overrides.CacheWrite != nil {
 		cw = *overrides.CacheWrite
 	}
-	input := model.Cost.Input / 1e6 * float64(usage.Input)
-	output := model.Cost.Output / 1e6 * float64(usage.Output)
-	read := model.Cost.CacheRead / 1e6 * float64(usage.CacheRead)
+	input := float64(model.Cost.Input) / 1e6 * float64(usage.Input)
+	output := float64(model.Cost.Output) / 1e6 * float64(usage.Output)
+	read := float64(model.Cost.CacheRead) / 1e6 * float64(usage.CacheRead)
 	write := cw / 1e6 * float64(usage.CacheWrite)
-	return UsageCost{Input: input, Output: output, CacheRead: read, CacheWrite: write, Total: input + output + read + write}
+	return UsageCost{Input: types.JsNumber(input), Output: types.JsNumber(output), CacheRead: types.JsNumber(read), CacheWrite: types.JsNumber(write), Total: types.JsNumber(input + output + read + write)}
 }
 
 func ClampThinkingLevel(model *types.Model, level types.ModelThinkingLevel) types.ModelThinkingLevel {
