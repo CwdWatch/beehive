@@ -1,0 +1,135 @@
+package daemon
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+)
+
+// RunWorker starts the process-local worker selected by the supervisor environment.
+func RunWorker(ctx context.Context) error {
+	if os.Getenv(WorkerRoleEnv) != "1" {
+		return fmt.Errorf("worker mode requires %s=1", WorkerRoleEnv)
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	config, err := WorkerConfigFromEnv()
+	if err != nil {
+		return err
+	}
+	registration := StartRegistration(config)
+	if registration != nil {
+		defer registration.stop()
+	}
+
+	var worker *Worker
+	queuedSteeringProbe := func() bool {
+		if worker == nil {
+			return false
+		}
+		worker.Mu.Lock()
+		defer worker.Mu.Unlock()
+		return worker.Core != nil && len(worker.Core.Steering) != 0
+	}
+	engine := workerEngineFromConfig(config, queuedSteeringProbe)
+	worker = NewWorker(config, engine)
+	worker.SetRegistration(registration)
+	if agentEngine, ok := engine.(*AgentSessionEngine); ok {
+		worker.installWorkerEngineWiring(agentEngine)
+	}
+
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	if registration != nil {
+		go func() {
+			select {
+			case <-registration.Retired():
+				slogDaemonError("worker registration refused", fmt.Errorf("the supervisor no longer owns this identity"))
+				_ = worker.HandleShutdown(runCtx, json.RawMessage(`{}`))
+				if err := worker.CloseListenerThenCleanupSocket(runCtx); err != nil {
+					slogDaemonError("close refused worker listener", err)
+				}
+				cancel()
+			case <-runCtx.Done():
+			}
+		}()
+	}
+	return worker.serve(runCtx)
+}
+
+func workerEngineFromConfig(config WorkerConfig, queuedSteeringProbe func() bool) SessionEngine {
+	var scriptConfig struct {
+		Engine string `json:"engine"`
+	}
+	scriptPresent := len(config.Script) != 0
+	if scriptPresent {
+		_ = json.Unmarshal(config.Script, &scriptConfig)
+	}
+	faux := scriptPresent && scriptConfig.Engine == "faux"
+	fallbackScriptedEngine := func() SessionEngine {
+		engine, _ := NewScriptedEngine(json.RawMessage(`{}`))
+		return engine
+	}
+	if scriptPresent && !faux {
+		engine, err := NewScriptedEngine(config.Script)
+		if err == nil {
+			return engine
+		}
+		return fallbackScriptedEngine()
+	}
+
+	cwd, err := os.Getwd()
+	if err != nil {
+		cwd = "."
+	}
+	var provider, model *string
+	if !scriptPresent {
+		if value, ok := os.LookupEnv("BEEHIVE_MODEL_PROVIDER"); ok {
+			provider = &value
+		}
+		if value, ok := os.LookupEnv("BEEHIVE_MODEL"); ok {
+			model = &value
+		}
+	}
+	var fauxScript *string
+	if faux {
+		value := string(config.Script)
+		fauxScript = &value
+	}
+	agentEngine, err := NewAgentSessionEngine(AgentEngineConfig{
+		CWD:                 cwd,
+		AgentDir:            config.AgentDir,
+		Provider:            provider,
+		Model:               model,
+		FauxScript:          fauxScript,
+		SupervisorLink:      &SupervisorLinkConfig{SocketPath: config.SupervisorSocketPath, ActiveSessionID: config.ActiveSessionID, WorkerToken: config.Token},
+		TelemetryDisabled:   config.TelemetryDisabled,
+		QueuedSteeringProbe: queuedSteeringProbe,
+	})
+	if err == nil {
+		return agentEngine
+	}
+	return fallbackScriptedEngine()
+}
+
+func (w *Worker) serve(ctx context.Context) error {
+	if w == nil {
+		return fmt.Errorf("worker is unavailable")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if ctx.Err() != nil {
+		return nil
+	}
+	if err := w.Start(ctx); err != nil {
+		return err
+	}
+	defer w.Stop()
+	if ctx.Err() != nil {
+		return nil
+	}
+	return w.ServeConnections(ctx)
+}

@@ -1,0 +1,1 @@
+- Enabled Go daemon workers so spawned sessions can start and handle prompts.

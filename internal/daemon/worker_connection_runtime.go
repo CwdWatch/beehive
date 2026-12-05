@@ -43,18 +43,23 @@ type workerConnection struct {
 // Context cancellation or a successful shutdown closes the listener; accepted
 // connections remain alive until their peers disconnect or the process exits.
 func (w *Worker) ServeConnections(ctx context.Context) error {
+	w.connectionLifecycleMu.Lock()
+	if w.connectionClosing {
+		w.connectionLifecycleMu.Unlock()
+		return nil
+	}
 	if err := PrepareSocketPath(w.Config.SocketPath); err != nil {
+		w.connectionLifecycleMu.Unlock()
 		return err
 	}
 	listener, err := net.Listen("unix", w.Config.SocketPath)
 	if err != nil {
+		w.connectionLifecycleMu.Unlock()
 		_ = w.closeRecoveryJournal()
 		return fmt.Errorf("bind worker socket %s: %w", w.Config.SocketPath, err)
 	}
-	w.connectionLifecycleMu.Lock()
 	w.connectionListenerClose = listener.Close
 	w.connectionServeClosed = make(chan struct{})
-	w.connectionClosing = false
 	w.connectionLifecycleMu.Unlock()
 	socketIdentity, err := os.Lstat(w.Config.SocketPath)
 	if err != nil {
@@ -275,13 +280,13 @@ func readWorkerFrame(r io.Reader) (PrivateFrame, error) {
 
 func (w *Worker) closeWorkerListener(_ context.Context) error {
 	w.connectionLifecycleMu.Lock()
+	w.connectionClosing = true
 	closeListener := w.connectionListenerClose
 	closed := w.connectionServeClosed
 	if closeListener == nil {
 		w.connectionLifecycleMu.Unlock()
 		return nil
 	}
-	w.connectionClosing = true
 	w.connectionLifecycleMu.Unlock()
 	err := closeListener()
 	<-closed

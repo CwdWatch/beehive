@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -103,7 +104,7 @@ func mainImplWithRuntime(args []string, runtime Runtime) (int, error) {
 		return 0, fmt.Errorf("@file arguments are not supported in RPC, daemon, or ACP mode")
 	}
 	if os.Getenv(daemon.WorkerRoleEnv) == "1" && len(args) > 0 && args[0] == "worker" {
-		return 0, fmt.Errorf("daemon worker runtime is not available in this Go CLI build")
+		return 0, daemon.RunWorker(context.Background())
 	}
 	if parsed.Fork != nil {
 		var conflicts []string

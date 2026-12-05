@@ -30,6 +30,7 @@ type RegistrationHandle struct {
 	signals   chan RegistrationSignal
 	retired   chan struct{}
 	once      sync.Once
+	cancel    context.CancelFunc
 }
 
 // NotifySessionCreated records the durable session ID and requests an in-place registration update.
@@ -45,6 +46,12 @@ func (h *RegistrationHandle) NotifySessionCreated(sessionID string) {
 
 // Retired blocks until the supervisor definitively rejects this worker identity.
 func (h *RegistrationHandle) Retired() <-chan struct{} { return h.retired }
+
+func (h *RegistrationHandle) stop() {
+	if h != nil && h.cancel != nil {
+		h.cancel()
+	}
+}
 func (h *RegistrationHandle) currentSessionID() *string {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -60,8 +67,9 @@ func StartRegistration(config WorkerConfig) *RegistrationHandle {
 	if config.SupervisorSocketPath == "" {
 		return nil
 	}
-	h := &RegistrationHandle{signals: make(chan RegistrationSignal, 1), retired: make(chan struct{})}
-	go (&registrationTask{config: config, handle: h}).run(context.Background())
+	ctx, cancel := context.WithCancel(context.Background())
+	h := &RegistrationHandle{signals: make(chan RegistrationSignal, 1), retired: make(chan struct{}), cancel: cancel}
+	go (&registrationTask{config: config, handle: h}).run(ctx)
 	return h
 }
 
