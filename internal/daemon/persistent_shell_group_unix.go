@@ -8,7 +8,8 @@ import (
 )
 
 func processGroupExists(pgid int) bool {
-	if pgid <= 0 {
+	pgid = int(int32(pgid))
+	if pgid <= 1 {
 		return false
 	}
 	err := syscall.Kill(-pgid, 0)
@@ -16,7 +17,8 @@ func processGroupExists(pgid int) bool {
 }
 
 func signalProcessGroup(pgid int, force bool) bool {
-	if pgid <= 0 {
+	pgid = int(int32(pgid))
+	if pgid <= 1 {
 		return false
 	}
 	signal := syscall.SIGTERM
