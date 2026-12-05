@@ -297,6 +297,12 @@ func runCodexSSE(model Model, input Context, options StreamOptions, reasoning *M
 	}
 	response, err := http.DefaultClient.Do(request)
 	if err != nil {
+		if options.SessionID != nil && (options.Transport == nil || *options.Transport != Transport("sse")) {
+			ClearFailedFallback(*options.SessionID)
+		}
+		if ctx.Err() != nil {
+			err = errors.New("Request was aborted")
+		}
 		emitCodexFailure(writer, model, err.Error())
 		return
 	}
@@ -449,6 +455,7 @@ func runCodexWebsocketAttempt(ctx context.Context, model Model, options StreamOp
 	if err != nil {
 		var transportErr WebSocketTransportError
 		if errors.As(err, &transportErr) {
+			RecordWebsocketFailure(options.SessionID, err)
 			return false
 		}
 		emitCodexFailure(writer, model, err.Error())
@@ -470,6 +477,7 @@ func runCodexWebsocketAttempt(ctx context.Context, model Model, options StreamOp
 			emitCodexFailure(writer, model, "Request was aborted")
 			return true
 		}
+		RecordWebsocketFailure(options.SessionID, err)
 		return false
 	}
 	message := InitialAssistantMessage(APIOpenAICodexResponses, model.Provider, model.ID)
@@ -499,8 +507,10 @@ func runCodexWebsocketAttempt(ctx context.Context, model Model, options StreamOp
 				return true
 			}
 			ReleaseWebsocket(connection, false, nil)
+			transportFailure := errors.New(codexTransportFailureMessage(failure))
+			RecordWebsocketFailure(options.SessionID, transportFailure)
 			if visible {
-				emitCodexFailure(writer, model, codexTransportFailureMessage(failure))
+				emitCodexFailure(writer, model, transportFailure.Error())
 				return true
 			}
 			return false

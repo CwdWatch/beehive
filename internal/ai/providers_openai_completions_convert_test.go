@@ -65,7 +65,7 @@ func TestOpenAICompletionToolChoiceJSON(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(got) != `{"type":"function","function":{"name":"lookup"}}` {
+	if string(got) != `{"function":{"name":"lookup"},"type":"function"}` {
 		t.Fatalf("choice=%s", got)
 	}
 }
