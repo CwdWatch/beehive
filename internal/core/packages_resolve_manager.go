@@ -8,92 +8,88 @@ import (
 	"strings"
 )
 
-// Resolve resolves configured and discovered resources, installing missing packages by default.
 func (m *PackageManager) Resolve() (ResolvedPaths, error) { return m.ResolveWithOnMissing(nil) }
+
 func (m *PackageManager) ResolveWithOnMissing(policy func(string) MissingSourceAction) (ResolvedPaths, error) {
-	a := ResourceAccumulator{}
-	sources := m.configuredSources()
-	for _, pkg := range sources {
+	accumulator := ResourceAccumulator{}
+	for _, pkg := range m.configuredSources() {
 		parsed := ParsePackageSource(pkg.Source)
-		root := ""
+		meta := PathMetadata{Source: PackageResourceSource(pkg.Source), Scope: SourceScope(pkg.Scope), Origin: PackageOrigin}
 		switch {
 		case parsed.Local != nil:
-			root = ResolveLocalPackagePath(parsed.Local.Path, m.baseDir(pkg.Scope))
-		case parsed.Git != nil:
-			root = GitInstallPath(*parsed.Git, SourceScope(pkg.Scope), m.cwd, m.agentDir)
-		case parsed.Npm != nil:
-			if pkg.Scope == User {
-				m.GlobalNpmRoot()
+			base := m.baseDir(pkg.Scope)
+			root := ResolveLocalPackagePath(parsed.Local.Path, base)
+			if stat, err := os.Stat(root); err == nil && stat.IsDir() {
+				meta.BaseDir = root
+				collectPackageResources(root, &accumulator, packageFilter(pkg), meta)
 			}
-			root = NpmInstallPath(*parsed.Npm, SourceScope(pkg.Scope), m.cwd, m.globalNpmRoot)
-		}
-		if parsed.Local == nil {
-			_, statErr := os.Stat(root)
-			needsInstall := statErr != nil
-			if parsed.Npm != nil && parsed.Npm.Pinned {
-				installed := InstalledNpmVersion(root)
-				if installed == nil || pinnedNpmVersion(parsed.Npm.Spec) != *installed {
-					needsInstall = true
-				}
+		case parsed.Npm != nil:
+			root := NpmInstallPath(*parsed.Npm, SourceScope(pkg.Scope), m.cwd, m.GlobalNpmRoot())
+			needsInstall := !pathExists(root)
+			if parsed.Npm.Pinned && !installedNpmMatchesPinnedVersion(*parsed.Npm, root) {
+				needsInstall = true
 			}
 			if needsInstall {
-				action := InstallMissingSource
-				if PackagesOffline() {
-					action = SkipMissingSource
-				} else if policy != nil {
-					action = policy(pkg.Source)
+				installed, err := m.installMissing(pkg.Source, SourceScope(pkg.Scope), policy)
+				if err != nil {
+					return ResolvedPaths{}, err
 				}
-				switch action {
-				case SkipMissingSource:
+				if !installed {
 					continue
-				case ErrorMissingSource:
-					return ResolvedPaths{}, fmt.Errorf("missing package source: %s", pkg.Source)
-				case InstallMissingSource:
-					if err := m.Install(pkg.Source, pkg.Scope); err != nil {
-						return ResolvedPaths{}, err
-					}
 				}
 			}
+			meta.BaseDir = root
+			collectPackageResources(root, &accumulator, packageFilter(pkg), meta)
+		case parsed.Git != nil:
+			root := GitInstallPath(*parsed.Git, SourceScope(pkg.Scope), m.cwd, m.agentDir)
+			if !pathExists(root) {
+				installed, err := m.installMissing(pkg.Source, SourceScope(pkg.Scope), policy)
+				if err != nil {
+					return ResolvedPaths{}, err
+				}
+				if !installed {
+					continue
+				}
+			} else if SourceScope(pkg.Scope) == ScopeTemporary && !parsed.Git.Pinned && !PackagesOffline() {
+				m.refreshTemporaryGitSource(*parsed.Git, pkg.Source)
+			}
+			meta.BaseDir = root
+			collectPackageResources(root, &accumulator, packageFilter(pkg), meta)
 		}
-		st, e := os.Stat(root)
-		if e != nil || !st.IsDir() {
-			continue
-		}
-		meta := PathMetadata{Source: PackageResourceSource(pkg.Source), Scope: SourceScope(pkg.Scope), Origin: PackageOrigin, BaseDir: root}
-		collectPackageResources(root, &a, m.packageFilter(pkg), meta)
 	}
 	for _, scope := range []UserOrProject{Project, User} {
 		settings := m.settings.project
-		base := m.baseDir(scope)
 		if scope == User {
 			settings = m.settings.global
 		}
+		base := m.baseDir(scope)
 		for _, typ := range []ResourceType{SkillsResource, PromptsResource} {
 			entries := settingsResourceArray(&settings, typ)
-			plain, patterns := splitPatterns(entries)
-			var paths []string
-			for _, entry := range plain {
-				p := entry
-				if !filepath.IsAbs(p) {
-					p = filepath.Join(base, p)
-				}
-				paths = append(paths, collectPackageResourceFiles(p, typ)...)
+			if len(entries) == 0 {
+				continue
 			}
-			meta := PathMetadata{Source: LocalResourceSource, Scope: SourceScope(scope), Origin: TopLevelOrigin, BaseDir: base}
+			plain, patterns := splitPatterns(entries)
+			resolved := make([]string, 0, len(plain))
+			for _, entry := range plain {
+				resolved = append(resolved, ResolveLocalPackagePath(entry, base))
+			}
+			paths := collectFilesFromPaths(resolved, typ)
 			enabled := applyPatterns(paths, patterns, base)
-			for _, p := range paths {
+			meta := PathMetadata{Source: LocalResourceSource, Scope: SourceScope(scope), Origin: TopLevelOrigin, BaseDir: base}
+			for _, path := range paths {
 				var disabled *DisabledBy
-				if !containsString(enabled, p) {
-					d := DisabledBySettings
-					disabled = &d
+				if !containsString(enabled, path) {
+					reason := DisabledBySettings
+					disabled = &reason
 				}
-				a.mapFor(typ).Add(p, meta, disabled)
+				accumulator.mapFor(typ).Add(path, meta, disabled)
 			}
 		}
 	}
-	m.addAutoDiscoveredPackageResources(&a)
-	return ToResolvedPaths(a), nil
+	m.addAutoDiscoveredPackageResources(&accumulator)
+	return ToResolvedPaths(accumulator), nil
 }
+
 func pinnedNpmVersion(spec string) string {
 	_, version := ParseNpmSpec(spec)
 	if version == nil {
@@ -102,17 +98,23 @@ func pinnedNpmVersion(spec string) string {
 	return *version
 }
 
+func installedNpmMatchesPinnedVersion(source NpmSource, installedPath string) bool {
+	installed := InstalledNpmVersion(installedPath)
+	if installed == nil {
+		return false
+	}
+	version := pinnedNpmVersion(source.Spec)
+	return version != "" && version == *installed
+}
+
 func (m *PackageManager) configuredSources() []ConfiguredPackage {
 	var out []ConfiguredPackage
-	seen := map[string]int{}
+	seen := make(map[string]int)
 	for _, scope := range []UserOrProject{Project, User} {
 		for _, raw := range m.PackagesForScope(scope) {
-			source, _ := packageEntrySource(raw)
-			if source == "" {
-				continue
-			}
+			source, object := packageEntrySource(raw)
 			identity := m.packageIdentity(source, scope)
-			pkg := ConfiguredPackage{Source: source, Scope: scope, Filtered: packageFilterForEntry(raw) != nil}
+			pkg := ConfiguredPackage{Source: source, Scope: scope, Filtered: object}
 			if i, ok := seen[identity]; ok {
 				if scope == Project {
 					out[i] = pkg
@@ -125,31 +127,72 @@ func (m *PackageManager) configuredSources() []ConfiguredPackage {
 	}
 	return out
 }
+
 func (m *PackageManager) packageIdentity(source string, scope UserOrProject) string {
-	p := ParsePackageSource(source)
+	parsed := ParsePackageSource(source)
 	switch {
-	case p.Npm != nil:
-		return "npm:" + p.Npm.Name
-	case p.Git != nil:
-		return "git:" + p.Git.Host + "/" + p.Git.Path
-	case p.Local != nil:
-		return "local:" + ResolveLocalPackagePath(p.Local.Path, m.baseDir(scope))
+	case parsed.Npm != nil:
+		return "npm:" + parsed.Npm.Name
+	case parsed.Git != nil:
+		return "git:" + parsed.Git.Host + "/" + parsed.Git.Path
+	case parsed.Local != nil:
+		return "local:" + ResolveLocalPackagePath(parsed.Local.Path, m.baseDir(scope))
+	default:
+		return source
 	}
-	return source
 }
+
+func collectFilesFromPaths(paths []string, typ ResourceType) []string {
+	var files []string
+	for _, path := range paths {
+		stat, err := os.Stat(path)
+		if err != nil {
+			continue
+		}
+		if stat.IsDir() {
+			files = append(files, collectResourceFiles(path, typ)...)
+		} else if stat.Mode().IsRegular() {
+			files = append(files, path)
+		}
+	}
+	return files
+}
+
 func collectPackageResourceFiles(path string, typ ResourceType) []string {
-	st, e := os.Stat(path)
-	if e != nil {
-		return nil
-	}
-	if st.IsDir() {
-		return collectResourceFiles(path, typ)
-	}
-	if st.Mode().IsRegular() && filepath.Ext(path) == ".md" {
-		return []string{path}
-	}
-	return nil
+	return collectFilesFromPaths([]string{path}, typ)
 }
+
+func (m *PackageManager) installMissing(source string, scope SourceScope, policy func(string) MissingSourceAction) (bool, error) {
+	if PackagesOffline() {
+		return false, nil
+	}
+	if policy != nil {
+		switch policy(source) {
+		case SkipMissingSource:
+			return false, nil
+		case ErrorMissingSource:
+			return false, fmt.Errorf("Missing source: %s", source)
+		case InstallMissingSource:
+		}
+	}
+	parsed := ParsePackageSource(source)
+	switch {
+	case parsed.Npm != nil:
+		return true, InstallNpm(*parsed.Npm, scope, m.cwd, m.GlobalNpmRoot(), m.settings.Settings().npmCommand)
+	case parsed.Git != nil:
+		return true, InstallGit(*parsed.Git, scope, m.cwd, m.agentDir, m.settings.Settings().npmCommand)
+	default:
+		return true, nil
+	}
+}
+
+func (m *PackageManager) refreshTemporaryGitSource(source GitSource, sourceText string) {
+	command := m.settings.Settings().npmCommand
+	_ = m.withPackageProgressMessage(PullAction, sourceText, "Refreshing "+sourceText+"...", func() error {
+		return UpdateGit(source, ScopeTemporary, m.cwd, m.agentDir, command)
+	})
+}
+
 func (m *PackageManager) packageFilter(pkg ConfiguredPackage) *PackageFilter {
 	for _, raw := range m.PackagesForScope(pkg.Scope) {
 		source, _ := packageEntrySource(raw)
@@ -159,5 +202,6 @@ func (m *PackageManager) packageFilter(pkg ConfiguredPackage) *PackageFilter {
 	}
 	return nil
 }
+
 func packageEntryFilter(raw json.RawMessage) *PackageFilter       { return packageFilterForEntry(raw) }
 func (m *PackageManager) packageDescription(source string) string { return strings.TrimSpace(source) }

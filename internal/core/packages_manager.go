@@ -347,4 +347,3 @@ func (m *PackageManager) withPackageProgressMessage(action ProgressAction, sourc
 	m.emitPackageProgress(ProgressEvent{Kind: ProgressComplete, Action: action, Source: source})
 	return nil
 }
-func stringPointer(value string) *string { return &value }
