@@ -10,6 +10,9 @@ const (
 	ClientDispatchConcurrency  = 64
 )
 
+// Keep outbound buffering larger than a single worker's admitted request bound.
+var _ [ClientOutboundCapacity - WorkerInflightCapacity - 1]struct{}
+
 type RouteAdmission uint8
 
 const (
