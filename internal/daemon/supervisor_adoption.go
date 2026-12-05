@@ -247,7 +247,7 @@ func (s *Supervisor) HandleWorkerRegister(ctx context.Context, commandID, typeNa
 	if registration.WorkerInstanceID != nil && *registration.WorkerInstanceID == "" {
 		registration.WorkerInstanceID = nil
 	}
-	guard := s.registry.AdoptionGuard(registration.ActiveSessionID)
+	guard := sync.OnceFunc(s.registry.AdoptionGuard(registration.ActiveSessionID))
 	defer guard()
 	resident := s.registry.Get(registration.ActiveSessionID)
 	rearmMonitor := false
@@ -288,9 +288,6 @@ func (s *Supervisor) HandleWorkerRegister(ctx context.Context, commandID, typeNa
 		descriptor.RootSessionID = &value
 	}
 	descriptor.Lifecycle = "ready"
-	resident.Descriptor = descriptor
-	resident.mu.Unlock()
-
 	instanceChanged := previousInstance == nil && descriptor.WorkerInstanceID != nil
 	if previousInstance != nil && descriptor.WorkerInstanceID == nil {
 		instanceChanged = true
@@ -298,8 +295,12 @@ func (s *Supervisor) HandleWorkerRegister(ctx context.Context, commandID, typeNa
 		instanceChanged = *previousInstance != *descriptor.WorkerInstanceID
 	}
 	if instanceChanged {
+		// Reject predecessor updates before readers can see the replacement descriptor.
 		s.noteWorkerGeneration(resident, descriptor.WorkerInstanceID)
 	}
+	resident.Descriptor = descriptor
+	resident.mu.Unlock()
+
 	sessionID := descriptor.RootSessionID
 	var sessionFile *string
 	if descriptor.SessionFile != "" {
@@ -316,6 +317,7 @@ func (s *Supervisor) HandleWorkerRegister(ctx context.Context, commandID, typeNa
 		verb = "re-registered"
 	}
 	s.logLine(fmt.Sprintf("session worker %s %s (epoch %d, pid %d)", registration.ActiveSessionID, verb, record.Epoch, registration.PID))
+	guard()
 	if record.Epoch == 1 && !resident.RosterFamilySeedOwnedByCreate() {
 		root := descriptor.SessionFile
 		if root == "" && descriptor.CreateCommand.SessionPath != nil {

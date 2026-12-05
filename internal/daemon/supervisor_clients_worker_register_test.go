@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
+	"time"
 )
 
 func TestWorkerRegisterUsesRustTokenField(t *testing.T) {
@@ -58,6 +60,58 @@ func TestWorkerRegisterUsesRustTokenField(t *testing.T) {
 	}
 	if !response.Success {
 		t.Fatalf("worker register failed with Rust token field: %s", response.Error)
+	}
+}
+
+func TestWorkerRegisterPublishesReplacementBeforeRosterPullFinishes(t *testing.T) {
+	dir := t.TempDir()
+	supervisor, err := NewSupervisor(SupervisorOptions{AgentDir: dir, SocketPath: filepath.Join(dir, "daemon.sock")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const workerID, token, socketPath = "worker-1", "secret", "/worker.sock"
+	pid := os.Getpid()
+	resident := NewResidentWorker(workerID, WorkerDescriptor{
+		WorkerID: workerID, PID: uint64(pid), SocketPath: socketPath, AuthenticationToken: token,
+	}, "")
+	queue := newWorkerRequestQueue(2)
+	resident.commandChannel = queue
+	supervisor.registry.Insert(resident)
+	ctx, cancel := context.WithCancel(context.Background())
+	var registrations sync.WaitGroup
+	defer registrations.Wait()
+	defer cancel()
+	results := make(chan DaemonResponse, 2)
+	register := func(instance string) {
+		registrations.Go(func() {
+			results <- supervisor.HandleWorkerRegister(ctx, instance, "worker_register", WorkerRegistration{
+				ActiveSessionID: workerID, SocketPath: socketPath, PID: pid, WorkerInstanceID: &instance,
+			}, token)
+		})
+	}
+	readCtx, cancelRead := context.WithTimeout(ctx, time.Second)
+	defer cancelRead()
+	register("old")
+	first, err := queue.receive(readCtx)
+	if err != nil || first.CommandType != "get_state" {
+		t.Fatalf("first roster pull: %+v, %v", first, err)
+	}
+	register("new")
+	second, err := queue.receive(readCtx)
+	if err != nil || second.CommandType != "get_state" {
+		t.Fatalf("replacement did not reach its roster pull while the predecessor was pending: %+v, %v", second, err)
+	}
+	supervisor.rosterMu.Lock()
+	generation := supervisor.roster.watermarks[workerID].instance
+	supervisor.rosterMu.Unlock()
+	if descriptor := resident.DescriptorSnapshot(); descriptor.WorkerInstanceID == nil || *descriptor.WorkerInstanceID != "new" || generation != "new" {
+		t.Fatalf("replacement identity and roster disagree: descriptor=%v roster=%s", descriptor.WorkerInstanceID, generation)
+	}
+	for _, request := range []WorkerRequest{first, second} {
+		resident.ResolvePending(request.RequestID, WorkerReply{Typed: &DaemonResponse{Type: "get_state"}})
+		if reply := <-results; !reply.Success {
+			t.Fatalf("registration failed: %+v", reply)
+		}
 	}
 }
 
