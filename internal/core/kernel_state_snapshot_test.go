@@ -1,9 +1,18 @@
 package core
 
 import (
+	"encoding/json"
 	"path/filepath"
+	"reflect"
 	"testing"
 )
+
+func TestSnapshotStringArrayIgnoresNonStrings(t *testing.T) {
+	fields := json.RawMessage(`{"restored":["a",null,42,"",false,"b"]}`)
+	if got, want := asStringArray(fields, "restored"), []string{"a", "", "b"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("restored names = %#v, want %#v", got, want)
+	}
+}
 
 func TestKernelStatePathsMatchLayout(t *testing.T) {
 	dir := t.TempDir()

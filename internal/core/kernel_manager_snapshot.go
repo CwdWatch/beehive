@@ -370,9 +370,9 @@ func asStringArray(fields json.RawMessage, key string) []string {
 	}
 	out := []string{}
 	for _, raw := range values {
-		var value string
-		if json.Unmarshal(raw, &value) == nil {
-			out = append(out, value)
+		var value *string
+		if json.Unmarshal(raw, &value) == nil && value != nil {
+			out = append(out, *value)
 		}
 	}
 	return out
