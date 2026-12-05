@@ -4,8 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
-
-	shared "github.com/csmoke66/beehive/internal/types"
 )
 
 type TextSignaturePhase string
@@ -99,39 +97,80 @@ func NormalizeResponsesIDPart(part string) string {
 func ConvertResponsesMessages(input Context, includeSystemPrompt bool) []any {
 	out := make([]any, 0, len(input.Messages)+1)
 	if includeSystemPrompt && input.SystemPrompt != nil && *input.SystemPrompt != "" {
-		out = append(out, map[string]any{"role": "system", "content": []any{map[string]any{"type": "input_text", "text": *input.SystemPrompt}}})
+		out = append(out, map[string]any{"role": "system", "content": *input.SystemPrompt})
 	}
-	for _, message := range input.Messages {
+	for i, message := range input.Messages {
 		switch message.Role {
 		case "user":
-			if message.User != nil {
-				text := shared.UserContentText(message.User.Content)
-				out = append(out, map[string]any{"role": "user", "content": []any{map[string]any{"type": "input_text", "text": text}}})
+			if message.User == nil {
+				continue
+			}
+			content := []any{}
+			if message.User.Content.Text != "" {
+				content = append(content, map[string]any{"type": "input_text", "text": message.User.Content.Text})
+			} else {
+				for _, b := range message.User.Content.Blocks {
+					switch b.Type {
+					case "text":
+						content = append(content, map[string]any{"type": "input_text", "text": b.Text})
+					case "image":
+						content = append(content, map[string]any{"type": "input_image", "detail": "auto", "image_url": fmt.Sprintf("data:%s;base64,%s", b.MimeType, b.Data)})
+					case "video":
+						content = append(content, map[string]any{"type": "input_text", "text": UnsupportedVideoPlaceholder})
+					default:
+						if len(b.Raw) > 0 {
+							content = append(content, map[string]any{"type": "input_text", "text": string(b.Raw)})
+						}
+					}
+				}
+			}
+			if len(content) > 0 {
+				out = append(out, map[string]any{"role": "user", "content": content})
 			}
 		case "assistant":
 			if message.Assistant == nil {
 				continue
 			}
-			for _, block := range message.Assistant.Content {
-				if block.Text != nil {
-					out = append(out, map[string]any{"role": "assistant", "content": []any{map[string]any{"type": "output_text", "text": block.Text.Text}}})
+			for _, b := range message.Assistant.Content {
+				if b.Text != nil {
+					id := fmt.Sprintf("msg_%d", i)
+					phase := (*TextSignaturePhase)(nil)
+					if parsed := ParseTextSignature(b.Text.TextSignature); parsed != nil {
+						if parsed.ID != "" {
+							id = parsed.ID
+						}
+						phase = parsed.Phase
+					}
+					item := map[string]any{"type": "message", "role": "assistant", "id": id, "status": "completed", "content": []any{map[string]any{"type": "output_text", "text": b.Text.Text, "annotations": []any{}}}}
+					if phase != nil {
+						item["phase"] = string(*phase)
+					}
+					out = append(out, item)
 				}
-				if block.ToolCall != nil {
-					call := block.ToolCall
-					args, _ := json.Marshal(call.Arguments)
-					item := map[string]any{"type": "function_call", "call_id": call.ID, "name": call.Name, "arguments": string(args)}
+				if b.ToolCall != nil {
+					args, _ := json.Marshal(b.ToolCall.Arguments)
+					call, itemID := b.ToolCall.ID, ""
+					if strings.Contains(call, "|") {
+						parts := strings.SplitN(call, "|", 2)
+						call, itemID = parts[0], parts[1]
+					}
+					item := map[string]any{"type": "function_call", "call_id": call, "name": b.ToolCall.Name, "arguments": string(args)}
+					if itemID != "" {
+						item["id"] = itemID
+					}
 					out = append(out, item)
 				}
 			}
 		case "toolResult":
 			if message.ToolResult != nil {
 				var text strings.Builder
-				for _, part := range message.ToolResult.Content {
-					if part.Type == "text" {
-						text.WriteString(part.Text)
+				for _, p := range message.ToolResult.Content {
+					if p.Type == "text" {
+						text.WriteString(p.Text)
 					}
 				}
-				out = append(out, map[string]any{"type": "function_call_output", "call_id": message.ToolResult.ToolCallID, "output": text.String()})
+				id := strings.SplitN(message.ToolResult.ToolCallID, "|", 2)[0]
+				out = append(out, map[string]any{"type": "function_call_output", "call_id": id, "output": text.String()})
 			}
 		}
 	}
