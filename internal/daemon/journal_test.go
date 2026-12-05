@@ -67,3 +67,38 @@ func TestQueueSnapshotsSurviveCheckpointCompaction(t *testing.T) {
 		t.Fatalf("wrong queue record schema: %s", data)
 	}
 }
+
+func TestRecoveryJournalSerdeAndTornTail(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "recovery.jsonl")
+	fixture := `{"activeSessionId":"a","sessionId":"s","busy":true,"operation":"prompt","recordedAt":"now"}
+{"activeSessionId":"a","busy":false,"recordedAt":"later"}
+{"type":"queue_snapshot","version":2,"active_session_id":"a","steering":[{"message":"visible"},{"message":"hidden","queue_visible":false},{"queue_visible":true}],"follow_up":[],"recorded_at":"now"}
+{"activeSessionId":"a"`
+	if err := os.WriteFile(path, []byte(fixture), 0600); err != nil {
+		t.Fatal(err)
+	}
+	journal, err := OpenWorkerRecoveryJournal(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer journal.Close()
+	records := journal.GetLatest()
+	if len(records) != 1 || !records[0].Busy || records[0].SessionID != "s" {
+		t.Fatalf("records: %+v", records)
+	}
+	snapshots, err := journal.ReadQueueSnapshots()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := snapshots["a"].Steering
+	if len(rows) != 2 || !rows[0].QueueVisible || rows[1].QueueVisible || rows[0].Policy != "queued" {
+		t.Fatalf("rows: %+v", rows)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(data) == 0 || data[len(data)-1] != '\n' {
+		t.Fatalf("tail not healed: %q", data)
+	}
+}

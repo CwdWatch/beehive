@@ -161,8 +161,20 @@ func parseWorkerRecords(path string) (map[string]WorkerRecoveryRecord, error) {
 		if len(line) == 0 || string(line) == "null" {
 			continue
 		}
+		var fields map[string]json.RawMessage
+		if json.Unmarshal(line, &fields) != nil {
+			continue
+		}
+		valid := true
+		for _, name := range []string{"activeSessionId", "sessionId", "busy", "operation", "recordedAt"} {
+			value, ok := fields[name]
+			if !ok || bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
+				valid = false
+				break
+			}
+		}
 		var record WorkerRecoveryRecord
-		if json.Unmarshal(line, &record) == nil && record.ActiveSessionID != "" && record.RecordedAt != nil {
+		if valid && json.Unmarshal(line, &record) == nil {
 			latest[record.ActiveSessionID] = record
 		}
 	}
@@ -433,16 +445,34 @@ func parseSnapshotLane(raw json.RawMessage) []WorkerQueueItemRecord {
 			out = append(out, WorkerQueueItemRecord{Message: message, QueueVisible: true, Policy: queuePolicyDefault(), Images: []json.RawMessage{}})
 			continue
 		}
-		var item WorkerQueueItemRecord
-		if json.Unmarshal(entry, &item) == nil && len(entry) > 0 && entry[0] == '{' {
-			if item.Policy == "" {
-				item.Policy = queuePolicyDefault()
-			}
-			if item.Images == nil {
-				item.Images = []json.RawMessage{}
-			}
-			out = append(out, item)
+		var fields map[string]json.RawMessage
+		if json.Unmarshal(entry, &fields) != nil || fields == nil {
+			continue
 		}
+		messageRaw, ok := fields["message"]
+		if !ok || bytes.Equal(bytes.TrimSpace(messageRaw), []byte("null")) {
+			continue
+		}
+		valid := true
+		for _, name := range []string{"queue_visible", "policy", "forced_batch", "images"} {
+			if value, exists := fields[name]; exists && bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
+				valid = false
+			}
+		}
+		var item = WorkerQueueItemRecord{QueueVisible: true, Policy: queuePolicyDefault(), Images: []json.RawMessage{}}
+		if !valid || json.Unmarshal(entry, &item) != nil {
+			continue
+		}
+		if len(item.Priority) > 0 && string(item.Priority) != "null" {
+			var priority QueuePriority
+			if json.Unmarshal(item.Priority, &priority) != nil {
+				continue
+			}
+			item.Priority, _ = json.Marshal(priority)
+		} else {
+			item.Priority = nil
+		}
+		out = append(out, item)
 	}
 	return out
 }
@@ -477,7 +507,7 @@ func readQueueSnapshots(path string) (map[string]WorkerQueueSnapshotRecord, erro
 		}
 		var id string
 		_ = json.Unmarshal(raw["active_session_id"], &id)
-		if id == "" {
+		if value, ok := raw["active_session_id"]; !ok || string(value) == "null" || json.Unmarshal(value, &id) != nil {
 			continue
 		}
 		var suspended bool
