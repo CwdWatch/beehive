@@ -89,3 +89,33 @@ func activeLifecycle(runtimeKind string, messageless, busy bool) string {
 	}
 	return "draft"
 }
+
+// WaitForIdle waits until no turn is active and the input lanes are empty or parked.
+func (w *Worker) WaitForIdle(ctx context.Context) error {
+	if w == nil || w.Core == nil {
+		return nil
+	}
+	for {
+		w.Mu.Lock()
+		core := w.Core
+		idle := !core.Busy && (len(core.Steering) == 0 && len(core.FollowUp) == 0 || core.QueuedInputSuspended)
+		changed := w.stateChanged
+		w.Mu.Unlock()
+		if idle {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-changed:
+		}
+	}
+}
+
+// HandleWaitForIdle waits for active and queued worker input to settle.
+func (w *Worker) HandleWaitForIdle(ctx context.Context) DaemonResponse {
+	if err := w.WaitForIdle(ctx); err != nil {
+		return responseFailure(nil, "wait_for_idle", err.Error(), nil)
+	}
+	return responseSuccess(nil, "wait_for_idle", nil)
+}
