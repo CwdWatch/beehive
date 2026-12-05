@@ -27,7 +27,7 @@ func ShutdownLogFields(clientID, commandID string) (string, string) {
 func DaemonCommandHandledLocally(commandType string) bool {
 	switch commandType {
 	case "ack_result", "shutdown", "restart", "roster_subscribe", "roster_unsubscribe",
-		"worker_register", "worker_event", "worker_request", "worker_response":
+		"worker_idle_passivation", "worker_register", "worker_event", "worker_request", "worker_response":
 		return true
 	default:
 		return false
@@ -56,6 +56,18 @@ func (s *Supervisor) executeDaemonClientCommand(request clientCommandContext) (C
 		request.connection.roster = false
 		request.connection.rosterMu.Unlock()
 		return ClientDispatchResult{Frames: [][]byte{marshalDaemonResponse(s.HandleRosterUnsubscribe(envelope.ID, envelope.Type))}}, true
+	case "worker_idle_passivation":
+		var input struct {
+			WorkerToken string  `json:"workerToken"`
+			IdleMinutes *uint64 `json:"idleMinutes"`
+		}
+		if err := json.Unmarshal(envelope.Command, &input); err != nil {
+			return ClientDispatchResult{Frames: [][]byte{marshalClientFailure(envelope.ID, envelope.Type, err.Error())}}, true
+		}
+		if _, err := HandleWorkerIdlePassivation(request.ctx, s, input.WorkerToken, input.IdleMinutes); err != nil {
+			return ClientDispatchResult{Frames: [][]byte{marshalClientFailure(envelope.ID, envelope.Type, err.Error())}}, true
+		}
+		return ClientDispatchResult{Frames: [][]byte{marshalClientResponse(envelope.ID, envelope.Type, true, nil, "")}}, true
 	case "worker_register":
 		var input struct {
 			ActiveSessionID  string  `json:"activeSessionId"`

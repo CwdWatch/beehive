@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	core "github.com/csmoke66/beehive/internal/core"
@@ -278,7 +279,7 @@ func (s *Supervisor) WorkerConnectSpec(_ context.Context, resident *ResidentWork
 	if d.SocketPath == "" || d.AuthenticationToken == "" {
 		return WorkerConnectSpec{}, fmt.Errorf("worker descriptor is missing socket or authentication token")
 	}
-	return WorkerConnectSpec{SocketPath: d.SocketPath, Token: d.AuthenticationToken, SupervisorGeneration: WorkerSupervisorPID(os.Getpid()), SupervisorSocketPath: s.options.SocketPath, WorkerInstanceID: d.WorkerInstanceID}, nil
+	return WorkerConnectSpec{SocketPath: d.SocketPath, Token: d.AuthenticationToken, SupervisorGeneration: WorkerSupervisorPID(os.Getpid()), SupervisorSocketPath: s.options.SocketPath}, nil
 }
 func (s *Supervisor) BeginWorkerConnection(resident *ResidentWorker) uint64 {
 	return resident.BeginConnection()
@@ -412,6 +413,67 @@ func (s *Supervisor) publishSupervisorEvent(data json.RawMessage) {
 	default:
 		s.logLine("supervisor event queue is full; dropped worker event")
 	}
+}
+
+func (s *Supervisor) FindWorkerByToken(ctx context.Context, token string) (*ResidentWorker, bool) {
+	if err := ctx.Err(); err != nil {
+		return nil, false
+	}
+	resident := s.registry.FindByToken(token)
+	return resident, resident != nil
+}
+
+func (s *Supervisor) IdleEvictionMinutes(context.Context) (uint64, bool, error) {
+	cwd, err := os.Getwd()
+	if err != nil {
+		cwd = "/"
+	}
+	settings := core.CreateSettingsManager(cwd, s.options.AgentDir).GetIdleEviction()
+	if settings.Kind == core.IdleEvictionKindOff {
+		return 0, false, nil
+	}
+	return settings.Minutes, true, nil
+}
+
+func (s *Supervisor) TryAcquireWorkerEvictionFence(resident *ResidentWorker) (func(), bool) {
+	if resident == nil {
+		return nil, false
+	}
+	acquired := 0
+	for acquired < WorkerInflightCapacity {
+		select {
+		case resident.inflight <- struct{}{}:
+			acquired++
+		default:
+			for range acquired {
+				<-resident.inflight
+			}
+			return nil, false
+		}
+	}
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			for range acquired {
+				<-resident.inflight
+			}
+		})
+	}, true
+}
+
+func (s *Supervisor) StopWorkerWithEvictionFence(ctx context.Context, resident *ResidentWorker, release func()) error {
+	defer release()
+	return StopWorker(ctx, workerEvictionStopOps{stopOps: stopOps{s}, release: release}, resident)
+}
+
+type workerEvictionStopOps struct {
+	stopOps
+	release func()
+}
+
+func (ops workerEvictionStopOps) RouteWorkerCommand(ctx context.Context, resident *ResidentWorker, command string, timeout uint64) error {
+	ops.release()
+	return ops.stopOps.RouteWorkerCommand(ctx, resident, command, timeout)
 }
 
 type stopOps struct{ *Supervisor }
