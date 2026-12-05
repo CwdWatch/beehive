@@ -21,7 +21,7 @@ func FrameTriggersRosterFlush(frame RosterOutboundFrame) bool {
 	}
 	var envelope struct {
 		Type  string `json:"type"`
-		Event struct {
+		Event *struct {
 			Type string `json:"type"`
 		} `json:"event"`
 	}
@@ -31,6 +31,9 @@ func FrameTriggersRosterFlush(frame RosterOutboundFrame) bool {
 	if envelope.Type == "session_closed" || envelope.Type == "session_replaced" {
 		return true
 	}
+	if envelope.Event == nil {
+		return false
+	}
 	for _, kind := range RosterSessionEventTriggers {
 		if envelope.Event.Type == kind {
 			return true
@@ -39,7 +42,7 @@ func FrameTriggersRosterFlush(frame RosterOutboundFrame) bool {
 	return false
 }
 
-// RosterPushQueue coalesces activity updates into a single pending flush.
+// RosterPushQueue bounds queued work to one request while one consumer serializes flushes.
 type RosterPushQueue struct {
 	pending atomic.Bool
 	notify  chan struct{}
@@ -52,14 +55,11 @@ func (q *RosterPushQueue) Push() {
 		return
 	}
 	if q.pending.CompareAndSwap(false, true) {
-		select {
-		case q.notify <- struct{}{}:
-		default:
-		}
+		q.notify <- struct{}{}
 	}
 }
 
-// Next waits for work and clears the pending bit immediately before flush.
+// Next waits for work and clears the pending bit immediately before the consumer flushes.
 func (q *RosterPushQueue) Next(done <-chan struct{}) bool {
 	if q == nil || q.notify == nil {
 		return false
@@ -73,3 +73,47 @@ func (q *RosterPushQueue) Next(done <-chan struct{}) bool {
 	}
 }
 func (q *RosterPushQueue) Pending() bool { return q != nil && q.pending.Load() }
+
+// SpawnRunningChildrenWatch enqueues roster updates when the running verdict changes.
+// done owns watcher lifecycle; closing it terminates the goroutine.
+func SpawnRunningChildrenWatch(children *SupervisorChildSessions, queue *RosterPushQueue, done <-chan struct{}) {
+	if children == nil || queue == nil || queue.notify == nil {
+		return
+	}
+	changes := children.SubscribeRunning()
+	go func() {
+		for {
+			select {
+			case _, ok := <-changes:
+				if !ok {
+					return
+				}
+				queue.Push()
+			case <-done:
+				return
+			}
+		}
+	}()
+}
+
+// SpawnRosterActivityWatch observes pump frames until done is closed. EventPump drops frames
+// when its buffered subscriber is full; a single catch-up flush is enqueued on overflow.
+func SpawnRosterActivityWatch(events *EventPump, queue *RosterPushQueue, done <-chan struct{}) {
+	if events == nil || queue == nil || queue.notify == nil {
+		return
+	}
+	frames, _, unsubscribe := events.SubscribeFrom()
+	go func() {
+		defer unsubscribe()
+		for {
+			select {
+			case frame := <-frames:
+				if FrameTriggersRosterFlush(RosterOutboundFrame{OutboundType: frame.OutboundType, Payload: frame.Payload}) {
+					queue.Push()
+				}
+			case <-done:
+				return
+			}
+		}
+	}()
+}
