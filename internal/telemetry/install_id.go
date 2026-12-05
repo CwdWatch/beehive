@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 
 	"github.com/google/uuid"
@@ -23,6 +24,8 @@ type installState struct {
 	InstallationID string `json:"installationId"`
 }
 
+var installMu sync.Mutex
+
 // ExistingInstallID reads a valid installation ID without creating state.
 func ExistingInstallID(agentDir string) string {
 	id, err := readInstallID(filepath.Join(agentDir, stateFile))
@@ -36,6 +39,8 @@ func ExistingInstallID(agentDir string) string {
 // on the ID published in telemetry.json; candidate writes are never exposed
 // partially when hard links are supported.
 func InstallID(agentDir string) (string, error) {
+	installMu.Lock()
+	defer installMu.Unlock()
 	path := filepath.Join(agentDir, stateFile)
 	if id, err := readInstallID(path); err != nil {
 		return "", err
