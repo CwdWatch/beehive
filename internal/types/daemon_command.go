@@ -3,9 +3,23 @@ package types
 import "encoding/json"
 
 type PromptSegmentState string
-type SessionPromptSegment struct{ Raw json.RawMessage }
-type PromptSegmentEdit string
-type TranscriptPage struct{ Raw json.RawMessage }
+type SessionPromptSegment struct {
+	Name  string             `json:"name"`
+	Body  string             `json:"body"`
+	State PromptSegmentState `json:"state"`
+}
+type PromptSegmentEdit struct {
+	Op   string `json:"-"`
+	Name string `json:"-"`
+	Body string `json:"-"`
+}
+type TranscriptPage struct {
+	From   string  `json:"-"`
+	Before *string `json:"-"`
+	After  *string `json:"-"`
+	Until  *string `json:"-"`
+	Limit  uint64  `json:"-"`
+}
 type DaemonCommandEnvelope struct {
 	Type     DaemonCommandFrameType `json:"type"`
 	ID       DaemonCommandID        `json:"id"`
