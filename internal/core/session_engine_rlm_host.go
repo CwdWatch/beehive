@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 	"unicode/utf16"
+	"weak"
 
 	"github.com/csmoke66/beehive/internal/agent"
 )
@@ -281,30 +282,47 @@ func UTF16Length(message string) int { return len(utf16.Encode([]rune(message)))
 type RlmProgressNoteEmit func(string, uint64)
 
 type semanticSpawnRecorder interface{ LastTurnRequestID() *string }
+
 type SemanticSpawnAnchor struct {
-	Agent    *agent.Agent
+	Agent    weak.Pointer[agent.Agent]
 	Recorder semanticSpawnRecorder
 }
 
+type SemanticSpawnAnchors struct {
+	mu     sync.Mutex
+	anchor *SemanticSpawnAnchor
+}
+
+func (anchors *SemanticSpawnAnchors) Set(anchor SemanticSpawnAnchor) {
+	anchors.mu.Lock()
+	if anchors.anchor == nil {
+		copy := anchor
+		anchors.anchor = &copy
+	}
+	anchors.mu.Unlock()
+}
+
+func (anchors *SemanticSpawnAnchors) Load() *SemanticSpawnAnchor {
+	anchors.mu.Lock()
+	defer anchors.mu.Unlock()
+	if anchors.anchor == nil {
+		return nil
+	}
+	copy := *anchors.anchor
+	return &copy
+}
+
 type RlmHostBridge struct {
-	registry *ModelRegistry
-	Notes    *RlmProgressNotes
-	Usage    *RlmChildUsageAttributions
-	noteEmit RlmProgressNoteEmit
-	host     RlmSubagentHost
-	anchorMu sync.RWMutex
-	anchor   *SemanticSpawnAnchor
+	registry      *ModelRegistry
+	Notes         *RlmProgressNotes
+	Usage         *RlmChildUsageAttributions
+	SemanticSpawn *SemanticSpawnAnchors
+	noteEmit      RlmProgressNoteEmit
+	host          RlmSubagentHost
 }
 
 func NewRlmHostBridge(registry *ModelRegistry, host RlmSubagentHost, usage *RlmChildUsageAttributions, noteEmit RlmProgressNoteEmit) *RlmHostBridge {
-	return &RlmHostBridge{registry: registry, Notes: &RlmProgressNotes{}, Usage: usage, noteEmit: noteEmit, host: host}
-}
-func (b *RlmHostBridge) SetSemanticSpawnAnchor(agent *agent.Agent, recorder semanticSpawnRecorder) {
-	b.anchorMu.Lock()
-	if b.anchor == nil {
-		b.anchor = &SemanticSpawnAnchor{Agent: agent, Recorder: recorder}
-	}
-	b.anchorMu.Unlock()
+	return &RlmHostBridge{registry: registry, Notes: &RlmProgressNotes{}, Usage: usage, SemanticSpawn: &SemanticSpawnAnchors{}, noteEmit: noteEmit, host: host}
 }
 func RegisterRlmHostHandlers(handlers *HostRequestHandlers, bridge *RlmHostBridge) {
 	if handlers == nil || bridge == nil {
@@ -393,11 +411,12 @@ func registerRlmRun(handlers *HostRequestHandlers, bridge *RlmHostBridge) {
 		if err != nil {
 			return nil, err
 		}
-		bridge.anchorMu.RLock()
-		anchor := bridge.anchor
-		bridge.anchorMu.RUnlock()
-		if anchor != nil && anchor.Agent != nil && anchor.Agent.State().IsStreaming && anchor.Recorder != nil {
-			request.SpawnedByRequestID = anchor.Recorder.LastTurnRequestID()
+		anchor := bridge.SemanticSpawn.Load()
+		if anchor != nil {
+			spawnAgent := anchor.Agent.Value()
+			if spawnAgent != nil && spawnAgent.State().IsStreaming && anchor.Recorder != nil {
+				request.SpawnedByRequestID = anchor.Recorder.LastTurnRequestID()
+			}
 		}
 		handle, err := bridge.host.Spawn(request)
 		if err != nil {
