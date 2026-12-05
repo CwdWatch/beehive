@@ -143,7 +143,17 @@ type KernelSetup struct {
 	HasRefineSkill     bool
 }
 
+func hasRefineSkill(skills []Skill) bool {
+	for _, skill := range skills {
+		if skill.Name == "refine" && !skill.DisableModelInvocation {
+			return true
+		}
+	}
+	return false
+}
+
 func startKernel(ctx context.Context, c *SessionEngineConfig, h *HostSetup, s SettingsSnapshot, r *LoadedResources, m McpSetup, id string) (KernelSetup, error) {
+	hasSnapshot := h.SessionArtifactDir != nil && fileExists(SnapshotPathIn(*h.SessionArtifactDir))
 	boot := &BootNoticeRows{}
 	onRestore := RestoreNoticeCallback(boot)
 	onUnavailable := UnavailableSkillsNoticeCallback(boot)
@@ -159,6 +169,13 @@ func startKernel(ctx context.Context, c *SessionEngineConfig, h *HostSetup, s Se
 	}
 	timeout := ArmCellTimeoutMS(c.Daemonless, s.PythonCellTimeoutMS)
 	provisioner := NewIpythonKernelProvisioner(KernelProvisionerOptions{SessionID: id, Handlers: h.Handlers.Clone(), PythonSkills: python, CWD: c.CWD, AgentDir: c.AgentDir, ShellPath: s.KernelShellPath, CommandPrefix: s.KernelCommandPrefix, WebsearchEnv: webenv, SessionArtifactDir: h.SessionArtifactDir, CellTimeoutMS: timeout, OnRestore: onRestore, OnBackgroundWorkSettled: c.OnBackgroundWorkSettled, OnUnavailableSkills: onUnavailable, KernelReadyGate: c.KernelReadyGate})
+	if c.Telemetry != nil {
+		provisioner.options.OnBootstrapResult = func(stats KernelBootstrapStats) {
+			if h.SessionCounters != nil {
+				h.SessionCounters.NoteKernelBootstrap(stats.Cold, stats.Outcome == KernelBootstrapReady, stats.DurationMS)
+			}
+		}
+	}
 	tools := append([]AgentTool(nil), c.Tools...)
 	found := false
 	for _, t := range tools {
@@ -173,6 +190,15 @@ func startKernel(ctx context.Context, c *SessionEngineConfig, h *HostSetup, s Se
 	names := make([]string, 0, len(tools))
 	for _, t := range tools {
 		names = append(names, t.Name())
+	}
+	prewarmConfigured := valueOrZero(c.PrewarmIpythonKernel) && valueOrZero(c.RlmDepth) == 0
+	if prewarmConfigured || hasSnapshot {
+		for _, name := range names {
+			if name == PYTHON_TOOL_NAME {
+				provisioner.Prewarm()
+				break
+			}
+		}
 	}
 	return KernelSetup{provisioner, tools, names, visible, python, boot, slot, hasRefineSkill(visible)}, nil
 }
