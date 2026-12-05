@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"encoding/json"
 	"reflect"
 	"testing"
 
@@ -12,6 +13,22 @@ func TestRPCParseLineUsesShapeErrorForValidNonObjectJSON(t *testing.T) {
 	got := RPCParseLine(`[1,2]`)
 	if got.ParseError == nil || got.ParseError["error"] != "Invalid command: expected an object with a string type" {
 		t.Fatalf("parse result = %#v", got)
+	}
+}
+
+func TestRPCResponseEchoesLargeNumericIDs(t *testing.T) {
+	parsed := RPCParseLine(`{"id":{"sequence":9007199254740993},"type":"test"}`)
+	if parsed.Command == nil {
+		t.Fatalf("parse result = %#v", parsed)
+	}
+	command := parsed.Command
+	response, err := json.Marshal(RPCSuccess(command.ID, command.HasID, command.Command, RPCResponseData{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"command":"test","id":{"sequence":9007199254740993},"success":true,"type":"response"}`
+	if string(response) != want {
+		t.Fatalf("response = %s, want %s", response, want)
 	}
 }
 

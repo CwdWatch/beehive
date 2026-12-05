@@ -54,8 +54,14 @@ func RPCParseLine(line string) RPCParsedLine {
 	if !ok {
 		return RPCParsedLine{ParseError: RPCError(nil, false, "parse", "Invalid command: expected an object with a string type")}
 	}
-	id, has := payload["id"]
-	if id == nil {
+	// Keep the opaque ID in its original JSON form. Decoding through float64
+	// would change large integers, including those nested in an object ID.
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(line), &raw); err != nil {
+		return RPCParsedLine{ParseError: RPCError(nil, false, "parse", fmt.Sprintf("Failed to parse command: %v", err))}
+	}
+	id, has := raw["id"]
+	if string(id) == "null" {
 		has = false
 	}
 	return RPCParsedLine{Command: &RPCCommand{ID: id, HasID: has, Command: cmd, Payload: payload}}
