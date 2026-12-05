@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sync"
 	"sync/atomic"
+	"weak"
 
 	"github.com/csmoke66/beehive/internal/types"
 )
@@ -171,11 +172,17 @@ func (e *SessionEngine) RetainedToolOutput() ToolOutputStats {
 	return *e.ToolOutputStats
 }
 func (e *SessionEngine) UpdateModelFacts(model *types.Model) {
-	e.TurnBoundary.RebindModelFacts(ModelInfo{ID: model.ID, Provider: model.Provider, Input: model.Input}, model.ContextWindow)
+	e.TurnBoundary.RebindModelFacts(ModelInfo{ID: model.ID, Provider: model.Provider, Input: model.Input}, positiveWindow(model.ContextWindow))
 }
-func (e *SessionEngine) KernelProvisionerWeak() *sync.Pool { return e.Provisioner.Weak() }
+func (e *SessionEngine) KernelProvisionerWeak() weak.Pointer[IpythonKernelProvisioner] {
+	return weak.Make(e.Provisioner)
+}
 func (e *SessionEngine) HasBackgroundBash() bool {
-	manager := e.Provisioner.Manager()
+	provisioner := e.KernelProvisionerWeak().Value()
+	if provisioner == nil {
+		return false
+	}
+	manager := provisioner.Manager()
 	return manager != nil && manager.HasBackgroundWork()
 }
 func (e *SessionEngine) ExpandSkillSubmission(text string) string {
