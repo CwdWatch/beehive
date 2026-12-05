@@ -1002,15 +1002,22 @@ func (e *AgentSessionEngine) PurgeQueuedGoalContexts() {
 
 // CanPassivateWorker is true only when no turn or continuation work can be lost.
 func (e *AgentSessionEngine) CanPassivateWorker() bool {
-	if e.ActiveTurns() != 0 || !e.goalContinuation.SettledPassivationGates() || e.autonomousContinuation.Held() || e.HasRegisteredJobs() {
+	if e.ActiveTurns() != 0 || !e.settledPassivationGatesPass() || e.autonomousContinuation.Held() || e.HasRegisteredJobs() {
 		return false
 	}
 	return e.children == nil || len(e.children.List()) == 0
 }
 
+func (e *AgentSessionEngine) settledPassivationGatesPass() bool {
+	if e.children != nil && e.children.hasActiveWorkflows() {
+		return false
+	}
+	return e.goalContinuation.SettledPassivationGates()
+}
+
 // ReleaseSettledChildKernel releases the core kernel only after passivation gates settle.
 func (e *AgentSessionEngine) ReleaseSettledChildKernel(ctx context.Context) error {
-	if e.ActiveTurns() != 0 || !e.goalContinuation.SettledPassivationGates() || e.autonomousContinuation.Held() || e.HasRegisteredJobs() {
+	if e.ActiveTurns() != 0 || !e.settledPassivationGatesPass() || e.autonomousContinuation.Held() || e.HasRegisteredJobs() {
 		return nil
 	}
 	e.buildMu.Lock()

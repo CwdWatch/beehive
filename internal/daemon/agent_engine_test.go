@@ -174,6 +174,27 @@ func TestGoalContinuationWaitsForChildReplyAfterRunSettles(t *testing.T) {
 	}
 }
 
+func TestCanPassivateWorkerWaitsForActiveWorkflow(t *testing.T) {
+	dir := t.TempDir()
+	engine, err := NewAgentSessionEngine(AgentEngineConfig{CWD: dir, AgentDir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	host := NewSupervisorChildSessions()
+	_, finish, err := host.registerWorkflow(context.Background(), "active")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer finish()
+	engine.children = host
+	if len(host.List()) != 0 {
+		t.Fatal("workflow unexpectedly registered as an RLM child")
+	}
+	if engine.CanPassivateWorker() {
+		t.Fatal("worker passivated with an active workflow and no child or bash work")
+	}
+}
+
 func TestArtifactReferenceUsesRelativeLogicalPath(t *testing.T) {
 	ref := ArtifactReference("session-1", "/work/project", "image", "/work/project/tmp/plot.png")
 	if ref == nil {
