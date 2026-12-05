@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 )
 
@@ -115,7 +116,7 @@ func TestRoutedSessionNameReservationFindsSavedSiblingOnDisk(t *testing.T) {
 	peer := filepath.Join(dir, "peer.jsonl")
 	writeSession := func(path string) {
 		t.Helper()
-		contents := "{\"type\":\"session\",\"id\":\"id\",\"timestamp\":\"now\",\"cwd\":\"/\"}\n{\"type\":\"session_info\",\"name\":\"taken\"}\n"
+		contents := "{\"type\":\"session\",\"id\":\"id\",\"timestamp\":\"now\",\"cwd\":\"/\"}\n{\"type\":\"session_info\",\"id\":\"info\",\"timestamp\":\"now\",\"name\":\"taken\"}\n"
 		if err := os.WriteFile(path, []byte(contents), 0600); err != nil {
 			t.Fatal(err)
 		}
@@ -165,7 +166,14 @@ func TestClientAttachPayloadDefaultsCapabilitiesWhenAbsentOrNull(t *testing.T) {
 			t.Fatal(err)
 		}
 		want := `{"type":"attach","clientId":"client","capabilities":["attach_snapshot","event_sequence","slim_attach"],"clientCapabilities":["attach_snapshot","event_sequence"]}`
-		if string(payload) != want {
+		var gotFields, wantFields map[string]json.RawMessage
+		if err := json.Unmarshal(payload, &gotFields); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal([]byte(want), &wantFields); err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(gotFields, wantFields) {
 			t.Errorf("payload for %s = %s, want %s", command, payload, want)
 		}
 	}
