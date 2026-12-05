@@ -490,3 +490,45 @@ func (w *Worker) HandleSetQueueMode(command string, payload json.RawMessage) Dae
 	}
 	return responseSuccess(nil, command, nil)
 }
+
+const restartContinuationPrompt = "The daemon restarted. Continue the interrupted task from the saved transcript and restored tool/kernel state. Inspect current state before retrying commands when needed."
+
+// HandleShutdown closes worker admission and settles the active turn before replying.
+func (w *Worker) HandleShutdown(ctx context.Context, payload json.RawMessage) DaemonResponse {
+	const command = "shutdown"
+	fail := func(text string) DaemonResponse { return responseFailure(nil, command, text, nil) }
+	if w == nil || w.Core == nil {
+		return fail("Session is not available")
+	}
+	var request struct {
+		DaemonShutdown bool `json:"daemonShutdown"`
+	}
+	_ = json.Unmarshal(payload, &request)
+	w.Mu.Lock()
+	core := w.Core
+	interrupted := core.Busy && !core.AbortRequested && !core.TurnCompleted
+	core.ShutdownRequested = true
+	core.AbortRequested = true
+	core.QueuedInputSuspended = true
+	if request.DaemonShutdown && interrupted && !core.TurnCancelled && !core.TurnCompleted {
+		core.Steering = append([]QueuedItem{{Message: restartContinuationPrompt, Priority: PriorityHuman, Policy: TurnDirect}}, core.Steering...)
+	}
+	cancel := w.turnCancel
+	close(w.stateChanged)
+	w.stateChanged = make(chan struct{})
+	w.Mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	if w.Engine != nil {
+		w.Engine.AbortInFlightTurn()
+	}
+	select {
+	case w.Work <- struct{}{}:
+	default:
+	}
+	if err := w.WaitForIdle(ctx); err != nil {
+		return fail(err.Error())
+	}
+	return responseSuccess(nil, command, nil)
+}

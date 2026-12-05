@@ -328,6 +328,8 @@ func (w *Worker) DispatchCommand(ctx context.Context, command string, payload js
 		return w.HandleResumeQueue()
 	case WorkerHandlerHandleSetQueueMode:
 		return w.HandleSetQueueMode(command, payload)
+	case WorkerHandlerHandleShutdown:
+		return w.HandleShutdown(ctx, payload)
 	case WorkerHandlerHandleAbortAndClearQueue:
 		return w.HandleAbortAndClearQueue()
 	default:
