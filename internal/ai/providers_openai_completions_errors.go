@@ -1,42 +1,119 @@
 package ai
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
 )
 
-func OpenAISDKErrorMessage(status uint16, body string) string {
-	var value any
-	parsed := json.Unmarshal([]byte(body), &value) == nil && jsTruthy(value)
-	var root any
-	if parsed {
-		root = value
-	}
-	var msg string
-	if m, ok := root.(map[string]any); ok {
-		if e, ok := m["error"]; ok && jsTruthy(e) {
-			switch x := e.(type) {
-			case map[string]any:
-				if v, ok := x["message"]; ok && jsTruthy(v) {
-					msg = jsString(v)
-				} else {
-					b, _ := json.Marshal(x)
-					msg = string(b)
-				}
-			default:
-				msg = jsString(e)
-			}
-		}
-	} else if !parsed {
-		msg = body
-	}
-	if msg != "" {
-		return fmt.Sprintf("%d %s", status, msg)
-	}
-	return fmt.Sprintf("%d status code (no body)", status)
+type openAICompletionHTTPError struct {
+	Message           string
+	Status            uint16
+	Body              string
+	Headers           map[string]string
+	RequestID         *string
+	SDKName           *string
+	RetryAfterMS      *uint64
+	ProviderErrorType *string
 }
+
+func (e *openAICompletionHTTPError) Error() string { return e.Message }
+
+func openaiHTTPError(status uint16, body string, headers map[string]string) error {
+	copiedHeaders := make(map[string]string, len(headers))
+	for key, value := range headers {
+		copiedHeaders[key] = value
+	}
+	return &openAICompletionHTTPError{
+		Message: OpenAISDKErrorMessage(status, body),
+		Status:  status,
+		Body:    body,
+		Headers: copiedHeaders,
+	}
+}
+
+func openrouterRawMetadata(err error) *string {
+	httpErr, ok := err.(*openAICompletionHTTPError)
+	if !ok {
+		return nil
+	}
+	var body any
+	decoder := json.NewDecoder(strings.NewReader(httpErr.Body))
+	if err := decoder.Decode(&body); err != nil {
+		return nil
+	}
+	root, ok := body.(map[string]any)
+	if !ok {
+		return nil
+	}
+	apiError, ok := root["error"].(map[string]any)
+	if !ok {
+		return nil
+	}
+	metadata, ok := apiError["metadata"].(map[string]any)
+	if !ok {
+		return nil
+	}
+	raw, ok := metadata["raw"]
+	if !ok || !jsTruthy(raw) {
+		return nil
+	}
+	value := jsString(raw)
+	return &value
+}
+
+func OpenAISDKErrorMessage(status uint16, body string) string {
+	var parsed json.RawMessage
+	if json.Unmarshal([]byte(body), &parsed) != nil || !jsonValueTruthy(parsed) {
+		if body != "" {
+			return fmt.Sprintf("%d %s", status, body)
+		}
+		return fmt.Sprintf("%d status code (no body)", status)
+	}
+	errorValue, ok := jsonObjectField(parsed, "error")
+	if !ok || !jsonValueTruthy(errorValue) {
+		return fmt.Sprintf("%d status code (no body)", status)
+	}
+	message, hasMessage := jsonObjectField(errorValue, "message")
+	if hasMessage && jsonValueTruthy(message) {
+		var text string
+		if json.Unmarshal(message, &text) == nil {
+			return fmt.Sprintf("%d %s", status, text)
+		}
+		return fmt.Sprintf("%d %s", status, compactJSON(message))
+	}
+	return fmt.Sprintf("%d %s", status, compactJSON(errorValue))
+}
+
+func jsonObjectField(raw json.RawMessage, name string) (json.RawMessage, bool) {
+	var object map[string]json.RawMessage
+	if json.Unmarshal(raw, &object) != nil {
+		return nil, false
+	}
+	value, ok := object[name]
+	return value, ok
+}
+
+func jsonValueTruthy(raw json.RawMessage) bool {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	var value any
+	if decoder.Decode(&value) != nil {
+		return false
+	}
+	return jsTruthy(value)
+}
+
+func compactJSON(raw json.RawMessage) string {
+	var compact bytes.Buffer
+	if json.Compact(&compact, raw) != nil {
+		return string(raw)
+	}
+	return compact.String()
+}
+
 func jsTruthy(v any) bool {
 	switch x := v.(type) {
 	case nil:
@@ -45,12 +122,16 @@ func jsTruthy(v any) bool {
 		return x
 	case string:
 		return x != ""
+	case json.Number:
+		n, err := x.Float64()
+		return err != nil || n != 0
 	case float64:
 		return x != 0
 	default:
 		return true
 	}
 }
+
 func jsString(v any) string {
 	switch x := v.(type) {
 	case string:
@@ -67,6 +148,12 @@ func jsString(v any) string {
 			}
 		}
 		return strings.Join(a, ",")
+	case json.Number:
+		f, err := x.Float64()
+		if err != nil {
+			return x.String()
+		}
+		return strconv.FormatFloat(f, 'f', -1, 64)
 	case float64:
 		return strconv.FormatFloat(x, 'f', -1, 64)
 	default:
