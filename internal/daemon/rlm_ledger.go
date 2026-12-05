@@ -57,8 +57,13 @@ type RLMChildLedger struct {
 	path string
 }
 
+func rlmLedgerPath(agentDir, sessionsDir string) string {
+	canonicalSessionsDir := CanonicalSessionPath(sessionsDir)
+	return filepath.Join(agentDir, RLM_LEDGER_DIR, HashKey(canonicalSessionsDir, 16)+".jsonl")
+}
+
 func NewRLMChildLedger(agentDir, sessionsDir string) *RLMChildLedger {
-	return &RLMChildLedger{path: filepath.Join(agentDir, RLM_LEDGER_DIR, filepath.Base(sessionsDir)+".jsonl")}
+	return &RLMChildLedger{path: rlmLedgerPath(agentDir, sessionsDir)}
 }
 
 // Append writes one v1 record as a single O_APPEND write.
