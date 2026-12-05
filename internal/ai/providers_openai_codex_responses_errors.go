@@ -293,7 +293,8 @@ func AppendCodexTransportFailureDiagnostic(output *AssistantMessage, err WebSock
 	name := err.ErrorName()
 	errorInfo := shared.DiagnosticErrorInfo{Name: &name, Message: err.Message}
 	if err.Code != nil {
-		errorInfo.Code, _ = json.Marshal(*err.Code)
+		code := shared.JsNumber(*err.Code)
+		errorInfo.Code = &shared.DiagnosticCode{Number: &code}
 	}
 	diagnostic := shared.AssistantMessageDiagnostic{Type: "provider_transport_failure", Timestamp: uint64(time.Now().UnixMilli()), Error: &errorInfo, Details: shared.NewOrderedObject()}
 	for key, value := range CodexTransportFailureDetails(configured, eventsEmitted, requestBytes) {

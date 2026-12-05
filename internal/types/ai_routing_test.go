@@ -27,3 +27,45 @@ func TestOpenRouterUntaggedRoutingWireShapes(t *testing.T) {
 		}
 	}
 }
+
+func TestRoutingPreservesExplicitEmptyListsAndRejectsInvalidVariants(t *testing.T) {
+	var routing OpenRouterRouting
+	if err := json.Unmarshal([]byte(`{"order":[],"only":[]}`), &routing); err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := json.Marshal(routing)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]json.RawMessage
+	if err = json.Unmarshal(encoded, &got); err != nil {
+		t.Fatal(err)
+	}
+	if string(got["order"]) != "[]" || string(got["only"]) != "[]" {
+		t.Fatalf("empty lists not preserved: %s", encoded)
+	}
+	var absent OpenRouterRouting
+	encoded, err = json.Marshal(absent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(encoded) != "{}" {
+		t.Fatalf("absent lists encoded: %s", encoded)
+	}
+	var sort OpenRouterSort
+	if err = json.Unmarshal([]byte(`null`), &sort); err == nil {
+		t.Fatal("accepted null sort")
+	}
+	var threshold OpenRouterThreshold
+	if err = json.Unmarshal([]byte(`null`), &threshold); err == nil {
+		t.Fatal("accepted null threshold")
+	}
+	var collection DataCollection
+	if err = json.Unmarshal([]byte(`"unknown"`), &collection); err == nil {
+		t.Fatal("accepted unknown data-collection value")
+	}
+	var number JsNumber
+	if err = json.Unmarshal([]byte(`null`), &number); err == nil {
+		t.Fatal("accepted null number")
+	}
+}

@@ -6,10 +6,10 @@ type OpenRouterRouting struct {
 	DataCollection         *DataCollection      `json:"dataCollection,omitempty"`
 	Zdr                    *bool                `json:"zdr,omitempty"`
 	EnforceDistillableText *bool                `json:"enforceDistillableText,omitempty"`
-	Order                  []string             `json:"order,omitempty"`
-	Only                   []string             `json:"only,omitempty"`
-	Ignore                 []string             `json:"ignore,omitempty"`
-	Quantizations          []string             `json:"quantizations,omitempty"`
+	Order                  *[]string            `json:"order,omitempty"`
+	Only                   *[]string            `json:"only,omitempty"`
+	Ignore                 *[]string            `json:"ignore,omitempty"`
+	Quantizations          *[]string            `json:"quantizations,omitempty"`
 	Sort                   *OpenRouterSort      `json:"sort,omitempty"`
 	MaxPrice               *OpenRouterMaxPrice  `json:"maxPrice,omitempty"`
 	PreferredMinThroughput *OpenRouterThreshold `json:"preferredMinThroughput,omitempty"`
@@ -46,6 +46,6 @@ type OpenRouterThreshold struct {
 	P99    *JsNumber `json:"p99,omitempty"`
 }
 type VercelGatewayRouting struct {
-	Only  []string `json:"only,omitempty"`
-	Order []string `json:"order,omitempty"`
+	Only  *[]string `json:"only,omitempty"`
+	Order *[]string `json:"order,omitempty"`
 }

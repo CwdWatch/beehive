@@ -1,12 +1,25 @@
 package types
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 )
 
+func (v DataCollection) MarshalJSON() ([]byte, error) {
+	return encodeAIEnum(string(v), string(DataCollectionDeny), string(DataCollectionAllow))
+}
+func (v *DataCollection) UnmarshalJSON(raw []byte) error {
+	x, e := decodeAIEnum(raw, string(DataCollectionDeny), string(DataCollectionAllow))
+	*v = DataCollection(x)
+	return e
+}
+
 func (v OpenRouterSort) MarshalJSON() ([]byte, error) {
 	if v.Metric != nil {
+		if v.By != nil || v.Partition != nil {
+			return nil, fmt.Errorf("OpenRouter sort cannot combine metric and detail fields")
+		}
 		return json.Marshal(*v.Metric)
 	}
 	m := map[string]string{}
@@ -18,46 +31,54 @@ func (v OpenRouterSort) MarshalJSON() ([]byte, error) {
 	}
 	return json.Marshal(m)
 }
-func (v *OpenRouterSort) UnmarshalJSON(b []byte) error {
-	var s string
-	if json.Unmarshal(b, &s) == nil {
-		v.Metric = &s
+func (v *OpenRouterSort) UnmarshalJSON(raw []byte) error {
+	if len(raw) > 0 && raw[0] == '"' {
+		var metric string
+		if err := json.Unmarshal(raw, &metric); err != nil {
+			return err
+		}
+		v.Metric = &metric
+		v.By = nil
+		v.Partition = nil
 		return nil
 	}
-	var m struct {
+	if len(raw) == 0 || raw[0] != '{' {
+		return fmt.Errorf("OpenRouter sort must be a string or object")
+	}
+	var detail struct {
 		By        *string `json:"by"`
 		Partition *string `json:"partition"`
 	}
-	if e := json.Unmarshal(b, &m); e != nil {
-		return e
+	if err := json.Unmarshal(raw, &detail); err != nil {
+		return err
 	}
 	v.Metric = nil
-	v.By = m.By
-	v.Partition = m.Partition
+	v.By = detail.By
+	v.Partition = detail.Partition
 	return nil
 }
 func (v NumOrString) MarshalJSON() ([]byte, error) {
+	if (v.Number == nil) == (v.String == nil) {
+		return nil, fmt.Errorf("NumOrString must contain exactly one value")
+	}
 	if v.Number != nil {
 		return json.Marshal(*v.Number)
 	}
-	if v.String != nil {
-		return json.Marshal(*v.String)
-	}
-	return nil, fmt.Errorf("NumOrString has no value")
+	return json.Marshal(*v.String)
 }
-func (v *NumOrString) UnmarshalJSON(b []byte) error {
-	var s string
-	if len(b) > 0 && b[0] == '"' {
-		if e := json.Unmarshal(b, &s); e != nil {
-			return e
+func (v *NumOrString) UnmarshalJSON(raw []byte) error {
+	if len(raw) > 0 && raw[0] == '"' {
+		var s string
+		if err := json.Unmarshal(raw, &s); err != nil {
+			return err
 		}
 		v.String = &s
 		v.Number = nil
 		return nil
 	}
 	var n JsNumber
-	if e := json.Unmarshal(b, &n); e != nil {
-		return e
+	if err := json.Unmarshal(raw, &n); err != nil {
+		return err
 	}
 	v.Number = &n
 	v.String = nil
@@ -65,6 +86,9 @@ func (v *NumOrString) UnmarshalJSON(b []byte) error {
 }
 func (v OpenRouterThreshold) MarshalJSON() ([]byte, error) {
 	if v.Scalar != nil {
+		if v.P50 != nil || v.P75 != nil || v.P90 != nil || v.P99 != nil {
+			return nil, fmt.Errorf("OpenRouter threshold cannot combine scalar and percentiles")
+		}
 		return json.Marshal(*v.Scalar)
 	}
 	m := map[string]*JsNumber{}
@@ -82,25 +106,35 @@ func (v OpenRouterThreshold) MarshalJSON() ([]byte, error) {
 	}
 	return json.Marshal(m)
 }
-func (v *OpenRouterThreshold) UnmarshalJSON(b []byte) error {
-	var n JsNumber
-	if json.Unmarshal(b, &n) == nil {
+func (v *OpenRouterThreshold) UnmarshalJSON(raw []byte) error {
+	if len(raw) > 0 && bytes.ContainsRune([]byte("-0123456789"), rune(raw[0])) {
+		var n JsNumber
+		if err := json.Unmarshal(raw, &n); err != nil {
+			return err
+		}
 		v.Scalar = &n
+		v.P50 = nil
+		v.P75 = nil
+		v.P90 = nil
+		v.P99 = nil
 		return nil
 	}
-	var m struct {
+	if len(raw) == 0 || raw[0] != '{' {
+		return fmt.Errorf("OpenRouter threshold must be a number or object")
+	}
+	var p struct {
 		P50 *JsNumber `json:"p50"`
 		P75 *JsNumber `json:"p75"`
 		P90 *JsNumber `json:"p90"`
 		P99 *JsNumber `json:"p99"`
 	}
-	if e := json.Unmarshal(b, &m); e != nil {
-		return e
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return err
 	}
 	v.Scalar = nil
-	v.P50 = m.P50
-	v.P75 = m.P75
-	v.P90 = m.P90
-	v.P99 = m.P99
+	v.P50 = p.P50
+	v.P75 = p.P75
+	v.P90 = p.P90
+	v.P99 = p.P99
 	return nil
 }
