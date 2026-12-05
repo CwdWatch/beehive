@@ -12,6 +12,7 @@ type ChildUsageRecord struct {
 	Rows           []SessionEntry
 	AttributedRows int
 	Pending        *RLMChildUsageReport
+	pendingNext    int
 	mu             sync.Mutex
 }
 type ChildUsageSink interface {
@@ -25,22 +26,30 @@ func EmitChildUsage(record *ChildUsageRecord, reportID string, sink ChildUsageSi
 	}
 	record.mu.Lock()
 	defer record.mu.Unlock()
-	report := record.Pending
-	if report == nil {
-		batches, next := ChildUsageBatches(record.Rows, record.AttributedRows)
-		if len(batches) == 0 {
-			record.AttributedRows = next
+	drainFreshInterval := record.Pending != nil
+	for {
+		report := record.Pending
+		next := record.pendingNext
+		if report == nil {
+			batches, cursor := ChildUsageBatches(record.Rows, record.AttributedRows)
+			if len(batches) == 0 {
+				record.AttributedRows = cursor
+				return true
+			}
+			report = &RLMChildUsageReport{ReportID: reportID, ChildID: record.ChildID, Batches: batches}
+			next = cursor
+			record.Pending, record.pendingNext = report, next
+		}
+		if !sink.Record(*report) {
+			return false
+		}
+		record.AttributedRows = next
+		record.Pending = nil
+		if !drainFreshInterval {
 			return true
 		}
-		report = &RLMChildUsageReport{ReportID: reportID, ChildID: record.ChildID, Batches: batches}
-		record.Pending = report
+		drainFreshInterval = false
 	}
-	if !sink.Record(*report) {
-		return false
-	}
-	record.AttributedRows = len(record.Rows)
-	record.Pending = nil
-	return true
 }
 
 // ReplayRetiredUsage retries pending intervals without advancing failed cursors.
