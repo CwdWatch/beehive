@@ -24,6 +24,13 @@ func NewSettingsManager(storage SettingsStorage) *SettingsManager {
 	_ = m.Reload()
 	return m
 }
+
+// Reopen returns a fresh view of the same store while preserving runtime overrides.
+func (m *SettingsManager) Reopen() *SettingsManager {
+	fresh := NewSettingsManager(m.storage)
+	fresh.ApplyOverrides(m.runtimeOverrides)
+	return fresh
+}
 func (m *SettingsManager) Reload() error {
 	var loaded [2]Settings
 	for i, scope := range []SettingsScope{SettingsScopeGlobal, SettingsScopeProject} {
