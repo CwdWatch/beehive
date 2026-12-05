@@ -699,6 +699,7 @@ func (e *AgentSessionEngine) registerExtraHostHandlers(handlers *core.HostReques
 		return
 	}
 	active := e.config.SupervisorLink.ActiveSessionID
+	e.registerWorkflowHostHandlers(handlers, active)
 	handlers.Register("goal.control", func(request core.HostRequestPayload) (json.RawMessage, error) {
 		var data map[string]any
 		if err := json.Unmarshal(request.Data, &data); err != nil {

@@ -307,6 +307,9 @@ func TimestampToMillis(timestamp string) uint64 {
 	return uint64(millis)
 }
 
+// ParseSessionEntries parses session JSONL content into file entries.
+func ParseSessionEntries(content string) []types.FileEntry { return parseSessionEntries(content) }
+
 func parseSessionEntries(content string) []types.FileEntry {
 	var entries []types.FileEntry
 	for _, line := range strings.Split(strings.TrimSpace(content), "\n") {

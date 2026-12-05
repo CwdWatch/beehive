@@ -3,6 +3,7 @@ package daemon
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/csmoke66/beehive/internal/types"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,16 +11,8 @@ import (
 	"github.com/csmoke66/beehive/internal/core"
 )
 
-// export_html renders the supplied session snapshot to the standalone viewer.
-func export_html(data core.SessionExportData, sessionFile string, outputPath *string) (string, error) {
-	return core.ExportSessionToHTML(data, sessionFile, outputPath)
-}
-
-// export_html_impl snapshots a persisted session for HTML export.
-func export_html_impl(store *SessionFile, systemPrompt *string, tools []json.RawMessage, outputPath *string) (string, error) {
-	if store == nil {
-		return "", fmt.Errorf("Session is still initializing")
-	}
+// exportHTMLSnapshot snapshots a persisted session for HTML export.
+func exportHTMLSnapshot(store *SessionFile, systemPrompt *string, tools []json.RawMessage, rendered any, outputPath *string) (string, error) {
 	header, err := json.Marshal(store.Header)
 	if err != nil {
 		return "", err
@@ -29,7 +22,24 @@ func export_html_impl(store *SessionFile, systemPrompt *string, tools []json.Raw
 		return "", err
 	}
 	fields["type"] = json.RawMessage(`"session"`)
-	header, err = json.Marshal(fields)
+	ordered := types.NewOrderedObject()
+	ordered.Set("type", fields["type"])
+	var keys []string
+	dec := json.NewDecoder(strings.NewReader(string(header)))
+	_, _ = dec.Token()
+	for dec.More() {
+		tok, _ := dec.Token()
+		key, _ := tok.(string)
+		var skip json.RawMessage
+		_ = dec.Decode(&skip)
+		keys = append(keys, key)
+	}
+	for _, key := range keys {
+		if key != "type" {
+			ordered.Set(key, fields[key])
+		}
+	}
+	header, err = json.Marshal(ordered)
 	if err != nil {
 		return "", err
 	}
@@ -45,7 +55,7 @@ func export_html_impl(store *SessionFile, systemPrompt *string, tools []json.Raw
 	if store.LeafID != "" {
 		leaf = &store.LeafID
 	}
-	return export_html(core.SessionExportData{Header: header, Entries: entries, LeafID: leaf, SystemPrompt: systemPrompt, Tools: tools}, store.Path, outputPath)
+	return core.ExportSessionToHTML(core.SessionExportData{Header: header, Entries: entries, LeafID: leaf, SystemPrompt: systemPrompt, Tools: tools, RenderedTools: rendered}, store.Path, outputPath)
 }
 
 // export_jsonl writes the active branch as a standalone, linear session file.
@@ -113,30 +123,4 @@ func export_jsonl(store *SessionFile, cwd string, outputPath *string) (string, e
 		return "", err
 	}
 	return target, nil
-}
-
-// export_jsonl_impl is the synchronous preparation and write operation.
-func export_jsonl_impl(store *SessionFile, cwd string, outputPath *string) (string, error) {
-	return export_jsonl(store, cwd, outputPath)
-}
-
-// render_call has no custom renderer in the Rust tool surface.
-func render_call(registered bool, toolCallID, toolName string, args json.RawMessage) *string {
-	_ = toolCallID
-	_ = args
-	if !registered || toolName == "" {
-		return nil
-	}
-	return nil
-}
-
-// render_result has no custom renderer in the Rust tool surface.
-func render_result(registered bool, toolCallID, toolName string, result []json.RawMessage, details json.RawMessage, isError bool) any {
-	_ = registered
-	_ = toolCallID
-	_ = toolName
-	_ = result
-	_ = details
-	_ = isError
-	return nil
 }

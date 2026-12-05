@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"time"
 
 	"github.com/csmoke66/beehive/internal/ai"
@@ -93,16 +94,27 @@ func (w *Worker) HandleGetAvailableModels() DaemonResponse {
 
 // workerModelSwitch builds the switch transaction directly from the live worker and engine.
 func (w *Worker) workerModelSwitch(e *AgentSessionEngine) *ModelSwitchController {
+	persistEntry := func(kind string, fields map[string]any) (cwd string) {
+		w.Mu.Lock()
+		defer w.Mu.Unlock()
+		if w.Core == nil {
+			return ""
+		}
+		if w.Core.Store != nil {
+			if _, err := w.Core.Store.PersistEntry(kind, sessionEntryFields(fields), NowISO()); err != nil {
+				slogDaemonError("persist "+kind, err)
+			}
+		}
+		return w.Core.CWD
+	}
+	settings := func() *core.SettingsManager {
+		return core.NewSettingsManager(core.NewFileSettingsStorage(w.Snapshot().CWD, w.Config.AgentDir))
+	}
 	return &ModelSwitchController{
+		Gate:           &w.replacementGate,
 		RequireCreated: w.requireCreated,
 		ResolveModel: func(provider, id string) (json.RawMessage, string, error) {
-			e.modelRegistryMu.RLock()
-			r := e.modelRegistry
-			e.modelRegistryMu.RUnlock()
-			if r == nil {
-				return nil, "", fmt.Errorf("model registry is unavailable")
-			}
-			m, err := r.ResolveSetModelSelection(provider, id)
+			m, err := core.NewFileModelRegistry(core.NewFileAuthStorage(w.Config.AgentDir, nil), filepath.Join(w.Config.AgentDir, "models.json")).ResolveSetModelSelection(provider, id)
 			if err != nil {
 				var selection *core.SetModelSelectionError
 				if errors.As(err, &selection) && selection.Unauthenticated {
@@ -113,26 +125,44 @@ func (w *Worker) workerModelSwitch(e *AgentSessionEngine) *ModelSwitchController
 			raw, err := json.Marshal(m)
 			return raw, "", err
 		},
+		RefuseModel: func(command, provider, id string) (string, bool) {
+			policy := e.modelSelectionPolicy()
+			if policy.Kind == AllowlistUnrestricted {
+				return "", false
+			}
+			selector := provider + "/" + id
+			err := AssertModelAllowed(policy, selector)
+			if err == nil {
+				return "", false
+			}
+			var refusal *core.ModelAllowlistRefusal
+			if errors.As(err, &refusal) {
+				e.noteModelRefused(command, selector)
+			}
+			return err.Error(), true
+		},
 		SwitchModel: func(provider, id string) bool {
 			return e.SwitchModel(EngineModelSelection{Provider: &provider, Model: &id})
 		},
 		PersistModelChange: func(provider, id string) error {
-			w.Mu.Lock()
-			defer w.Mu.Unlock()
-			if w.Core == nil || w.Core.Store == nil {
-				return fmt.Errorf("session store unavailable")
-			}
-			w.Core.Store.AppendModelChange(provider, id)
+			persistEntry("model_change", map[string]any{"provider": provider, "modelId": id})
 			return nil
 		},
+		PersistModelDefaults: func(provider, id string) error {
+			return settings().SetDefaultModelAndProvider(provider, id)
+		},
+		ClampServiceTier: w.clampServiceTierForModel,
+		PushRoster:       func() { _ = w.PushRosterDelta() },
 		PersistThinkingChange: func(level string) error {
-			w.Mu.Lock()
-			defer w.Mu.Unlock()
-			if w.Core == nil || w.Core.Store == nil {
-				return fmt.Errorf("session store unavailable")
-			}
-			w.Core.Store.AppendThinkingLevelChange(level)
+			persistEntry("thinking_level_change", map[string]any{"thinkingLevel": level})
 			return nil
+		},
+		PersistThinkingDefault: func(level string) error {
+			parsed := types.ThinkingLevelFromStr(level)
+			if parsed == nil {
+				return fmt.Errorf("invalid thinking level %q", level)
+			}
+			return settings().SetDefaultThinkingLevel(core.ThinkingLevelSettingFromModelLevel(*parsed))
 		},
 		SwitchThinking: func(level string) (string, bool) {
 			if !e.SwitchThinkingLevel(level) {
@@ -143,6 +173,69 @@ func (w *Worker) workerModelSwitch(e *AgentSessionEngine) *ModelSwitchController
 		CurrentThinking:        e.EffectiveThinkingLevel,
 		ModelSupportsReasoning: func() bool { m, err := e.SessionModel(); return err == nil && m.Reasoning },
 	}
+}
+
+// clampServiceTierForModel degrades an unsupported tier preference for the live model and
+// moves the active tier and the engine's request slot together.
+func (w *Worker) clampServiceTierForModel() {
+	e, ok := w.Engine.(*AgentSessionEngine)
+	if !ok {
+		return
+	}
+	w.Mu.Lock()
+	var clamped *types.ServiceTier
+	if w.Core.ServiceTier != nil {
+		tier := types.ServiceTier(*w.Core.ServiceTier)
+		clamped = &tier
+		if tier != types.ServiceTierDefault {
+			model, err := e.SessionModel()
+			if err != nil || !types.SupportsServiceTier(&model, tier) {
+				fallback := types.ServiceTierDefault
+				clamped = &fallback
+			}
+		}
+	}
+	previous := w.Core.ActiveServiceTier
+	w.Core.ActiveServiceTier = nil
+	if clamped != nil {
+		value := string(*clamped)
+		w.Core.ActiveServiceTier = &value
+	}
+	e.ConfigureServiceTier(clamped)
+	changed := (previous == nil) != (clamped == nil) || previous != nil && clamped != nil && *previous != string(*clamped)
+	w.Mu.Unlock()
+	if changed {
+		wire := "auto"
+		if clamped != nil {
+			wire = string(*clamped)
+		}
+		w.emitEngineWorkerEvent(map[string]any{"type": "service_tier_changed", "serviceTier": wire})
+	}
+}
+
+// reseedServiceTierForReplacement re-seeds the tier like a create: the file's service-tier row,
+// else the settings default, then re-clamps for the replacement's model.
+func (w *Worker) reseedServiceTierForReplacement() {
+	w.Mu.Lock()
+	cwd := w.Core.CWD
+	var restored *string
+	hasRestored := false
+	if store := w.Core.Store; store != nil && store.HasServiceTier() {
+		hasRestored = true
+		var tier *string
+		if json.Unmarshal(store.RestoredSettings().ServiceTier, &tier) == nil {
+			restored = tier
+		}
+	}
+	w.Mu.Unlock()
+	if !hasRestored {
+		value := string(core.NewSettingsManager(core.NewFileSettingsStorage(cwd, w.Config.AgentDir)).GetDefaultServiceTier())
+		restored = &value
+	}
+	w.Mu.Lock()
+	w.Core.ServiceTier = restored
+	w.Mu.Unlock()
+	w.clampServiceTierForModel()
 }
 func (w *Worker) HandleSetModel(payload json.RawMessage) DaemonResponse {
 	const c = "set_model"

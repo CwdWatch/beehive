@@ -2,9 +2,13 @@ package daemon
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/csmoke66/beehive/internal/types"
+	"os"
 	"strings"
+	"time"
 
 	"github.com/csmoke66/beehive/internal/core"
 )
@@ -173,4 +177,228 @@ func (w *Worker) HandleListWorkflows() DaemonResponse {
 		definitions[name] = definition
 	}
 	return responseSuccess(nil, command, map[string]any{"names": names, "definitions": definitions, "errors": errorsByName})
+}
+
+type workflowMemoryApply struct {
+	field string
+	dir   string
+	scope core.HarnessScope
+}
+
+// workflowMemoryTarget resolves where a memory-rewriting workflow's output lands.
+func (w *Worker) workflowMemoryTarget(memory core.WorkflowHarnessMemory, input any) (*workflowMemoryApply, error) {
+	data, ok := input.(map[string]any)
+	if !ok {
+		return nil, fmt.Errorf("Workflow input must be an object")
+	}
+	scope, err := WorkflowMemoryScopeFromValue(data[memory.ScopeInputField])
+	if err != nil {
+		return nil, err
+	}
+	if scope == WorkflowMemoryGlobal {
+		return &workflowMemoryApply{memory.InteractiveApplyOutputField, core.GetGlobalHarnessStateDir(w.Config.AgentDir), core.HarnessScopeGlobal}, nil
+	}
+	w.Mu.Lock()
+	store := w.Core.Store
+	w.Mu.Unlock()
+	if store == nil {
+		return nil, fmt.Errorf("A saved session is required to rewrite local memory")
+	}
+	dir := core.LocalHarnessDirForLog(store.Path)
+	if dir == nil {
+		return nil, fmt.Errorf("Cannot resolve the local harness directory")
+	}
+	return &workflowMemoryApply{memory.InteractiveApplyOutputField, *dir, core.HarnessScopeLocal}, nil
+}
+
+// StartWorkflow admits a named workflow run and runs it in the background.
+func (w *Worker) StartWorkflow(payload json.RawMessage) DaemonResponse {
+	const command = "run_workflow"
+	if failure := w.requireCreatedResponse(command); failure != nil {
+		return *failure
+	}
+	var request struct {
+		Name         string          `json:"name"`
+		Input        json.RawMessage `json:"input"`
+		Interrupt    bool            `json:"interrupt"`
+		ContinueTurn bool            `json:"continueTurn"`
+	}
+	_ = json.Unmarshal(payload, &request)
+	if strings.TrimSpace(request.Name) == "" {
+		return responseFailure(nil, command, "Workflow name is required", nil)
+	}
+	engine, ok := w.Engine.(*AgentSessionEngine)
+	if !ok {
+		return responseFailure(nil, command, "named workflows require a daemon-backed agent session", nil)
+	}
+	host, err := engine.WorkflowHost()
+	if err != nil {
+		return responseFailure(nil, command, err.Error(), nil)
+	}
+	host.init()
+	definition, err := core.LoadWorkflow(w.Snapshot().CWD, w.Config.AgentDir, request.Name)
+	if err != nil {
+		return responseFailure(nil, command, err.Error(), nil)
+	}
+	if len(request.Input) == 0 {
+		request.Input = json.RawMessage("null")
+	}
+	var input any
+	_ = json.Unmarshal(request.Input, &input)
+	var memoryApply *workflowMemoryApply
+	if definition.HarnessMemory != nil {
+		memoryApply, err = w.workflowMemoryTarget(*definition.HarnessMemory, input)
+		if err != nil {
+			return responseFailure(nil, command, err.Error(), nil)
+		}
+	}
+	contextField := ""
+	if definition.InteractiveApplyContextField != nil {
+		contextField = *definition.InteractiveApplyContextField
+	}
+	appliesState := definition.InteractiveApplyContextField != nil || memoryApply != nil
+	runs := host.workflows
+	w.Mu.Lock()
+	session := w.Core.Generation
+	queued := appliesState && (w.Core.Busy || w.Core.Compacting)
+	runID, deduplicated := runs.Begin(session, request.Name, request.Input)
+	if appliesState && !queued && !deduplicated {
+		w.Core.Compacting = true
+	}
+	w.Mu.Unlock()
+	if deduplicated {
+		return responseSuccess(nil, command, map[string]any{"started": false, "queued": queued, "deduplicated": true, "runId": runID})
+	}
+	if request.Interrupt {
+		w.requestAbort(false)
+	}
+	task := workflowTask{w: w, host: host, runs: runs, session: session, runID: runID, name: request.Name, input: input, queuedForIdle: queued, appliesState: appliesState, continueTurn: request.ContinueTurn, contextField: contextField, memoryApply: memoryApply}
+	go task.run()
+	return responseSuccess(nil, command, map[string]any{"started": true, "queued": queued, "deduplicated": false, "runId": runID})
+}
+
+type workflowTask struct {
+	w             *Worker
+	host          *SupervisorChildSessions
+	runs          *WorkflowRunRegistry
+	session       string
+	runID         string
+	name          string
+	input         any
+	queuedForIdle bool
+	appliesState  bool
+	continueTurn  bool
+	contextField  string
+	memoryApply   *workflowMemoryApply
+}
+
+func (t workflowTask) run() {
+	w := t.w
+	if t.queuedForIdle && !t.awaitIdleAdmission() {
+		return
+	}
+	t.runs.MarkRunning(t.runID)
+	value, runErr := t.host.RunWorkflow(context.Background(), t.name, t.input)
+	var output json.RawMessage
+	if runErr == nil {
+		output, runErr = json.Marshal(value)
+	}
+	memoryBackup := ""
+	if runErr == nil && t.memoryApply != nil {
+		memoryBackup, runErr = workflowMemoryRewrite(output, t.memoryApply.field, func(memories json.RawMessage) (string, error) {
+			var decoded any
+			_ = json.Unmarshal(memories, &decoded)
+			return core.ApplyWorkflowMemories(t.memoryApply.dir, t.memoryApply.scope, decoded)
+		})
+	}
+	description := describeWorkflowResult(t.name, output, runErr, t.contextField, memoryBackup)
+	var details any
+	_ = json.Unmarshal(description.Details, &details)
+	row := map[string]any{"role": "custom", "customType": types.SessionSlashCommandResultCustomType, "content": description.Text, "display": true, "timestamp": uint64(time.Now().UnixMilli()), "details": details}
+	w.Mu.Lock()
+	if w.Core.Generation != t.session {
+		w.Mu.Unlock()
+		t.runs.Fail(t.runID, "target session changed while workflow was running")
+		return
+	}
+	var branch []types.FileEntry
+	rebuild := false
+	if store := w.Core.Store; store != nil {
+		fields := make(map[string]json.RawMessage, 4)
+		for _, key := range []string{"customType", "content", "display", "details"} {
+			fields[key], _ = json.Marshal(row[key])
+		}
+		_, _ = store.PersistEntry("custom_message", fields, NowISO())
+		if description.Summary != nil {
+			var compaction map[string]json.RawMessage
+			if json.Unmarshal(workflowContextCompaction(*description.Summary, t.name), &compaction) == nil {
+				if _, err := store.PersistEntry("compaction", compaction, NowISO()); err == nil {
+					branch = store.BranchFileEntries()
+					rebuild = true
+				}
+			}
+		}
+	}
+	for _, eventType := range []string{"message_start", "message_end"} {
+		if event, err := json.Marshal(map[string]any{"type": eventType, "message": row}); err == nil {
+			if payload, err := w.Core.SessionEventPayload(event); err == nil && w.Events != nil {
+				w.Events.Send(OutboundFrame{Payload: payload, OutboundType: "session_event"})
+			}
+		}
+	}
+	w.Mu.Unlock()
+	if rebuild {
+		if rebuilder, ok := w.Engine.(branchContextRebuilder); ok {
+			if err := rebuilder.RebuildSessionContext(branch, core.GoalBranchReloadSameTimeline); err != nil {
+				fmt.Fprintf(os.Stderr, "bh-daemon: workflow context rebuild failed: %v\n", err)
+			}
+		}
+	}
+	if t.appliesState {
+		w.Mu.Lock()
+		if w.Core.Generation == t.session {
+			w.Core.Compacting = false
+		}
+		w.Mu.Unlock()
+		w.signalStateChanged()
+	}
+	if t.continueTurn && runErr == nil {
+		w.Mu.Lock()
+		queued := w.Core.Generation == t.session && !w.Core.ShutdownRequested
+		if queued {
+			w.Core.QueuedInputSuspended = false
+			enqueueWorkflowContinuation(w.Core, t.runID)
+		}
+		w.Mu.Unlock()
+		if queued {
+			w.checkpointQueueRecovery(QueueCheckpoint{Admitted: true, Operation: "workflow_continuation"})
+			select {
+			case w.Work <- struct{}{}:
+			default:
+			}
+		}
+	}
+	t.runs.Finish(t.runID, output, runErr)
+}
+
+// awaitIdleAdmission waits for an idle session and takes the compaction gate; it fails the run
+// when the target session changed first.
+func (t workflowTask) awaitIdleAdmission() bool {
+	w := t.w
+	for {
+		w.Mu.Lock()
+		if w.Core.Generation != t.session || w.Core.ShutdownRequested {
+			w.Mu.Unlock()
+			t.runs.Fail(t.runID, "target session changed before workflow admission")
+			return false
+		}
+		if !w.Core.Busy && !w.Core.Compacting {
+			w.Core.Compacting = true
+			w.Mu.Unlock()
+			return true
+		}
+		changed := w.stateChanged
+		w.Mu.Unlock()
+		<-changed
+	}
 }

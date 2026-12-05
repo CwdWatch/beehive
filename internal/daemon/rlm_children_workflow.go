@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/csmoke66/beehive/internal/ai"
@@ -214,8 +215,7 @@ type WorkflowAdmission struct {
 }
 
 // PrepareWorkflowAdmission validates all workflow inputs and writes its immutable worker policy before creation.
-// buildParentContext should return the caller's active context when the workflow requests it.
-func PrepareWorkflowAdmission(host *SupervisorChildSessions, name string, data any, buildParentContext func(core.WorkflowContext) (any, error)) (WorkflowAdmission, error) {
+func PrepareWorkflowAdmission(host *SupervisorChildSessions, name string, data any) (WorkflowAdmission, error) {
 	identity := host.Identity()
 	if identity.RLMDepth >= identity.RLMMaxDepth {
 		return WorkflowAdmission{}, core.RlmDepthLimitError(identity.RLMDepth, identity.RLMMaxDepth)
@@ -236,10 +236,11 @@ func PrepareWorkflowAdmission(host *SupervisorChildSessions, name string, data a
 		return WorkflowAdmission{}, err
 	}
 	if workflow.Context != nil && workflow.Context.IncludeParentSession {
-		if buildParentContext == nil {
-			return WorkflowAdmission{}, fmt.Errorf("parent session context is unavailable")
+		maxCharacters := 120_000
+		if workflow.Context.MaxCharacters != nil {
+			maxCharacters = *workflow.Context.MaxCharacters
 		}
-		input.ParentContext, err = buildParentContext(*workflow.Context)
+		input.ParentContext, err = workflowParentContext(*identity.SessionFile, maxCharacters)
 		if err != nil {
 			return WorkflowAdmission{}, err
 		}
@@ -392,13 +393,13 @@ func (s *SupervisorChildSessions) workflowCommand(ctx context.Context, command D
 	}
 }
 
-func (s *SupervisorChildSessions) RunWorkflow(ctx context.Context, name string, data any, buildParentContext func(core.WorkflowContext) (any, error)) (any, error) {
+func (s *SupervisorChildSessions) RunWorkflow(ctx context.Context, name string, data any) (any, error) {
 	runCtx, finish, err := s.registerWorkflow(ctx, uuid.NewString())
 	if err != nil {
 		return nil, err
 	}
 	defer finish()
-	admission, err := PrepareWorkflowAdmission(s, name, data, buildParentContext)
+	admission, err := PrepareWorkflowAdmission(s, name, data)
 	if err != nil {
 		return nil, err
 	}
@@ -457,4 +458,39 @@ func (s *SupervisorChildSessions) RunWorkflow(ctx context.Context, name string, 
 		return nil, runErr
 	}
 	return result, nil
+}
+
+// workflowParentContext reads the calling session's active context and keeps the newest
+// messages that fit in maxCharacters of serialized JSON.
+func workflowParentContext(path string, maxCharacters int) (map[string]any, error) {
+	var context core.SessionContext
+	window, err := core.OpenWindow(path)
+	if err != nil {
+		return nil, fmt.Errorf("read parent session context %s: %w", path, err)
+	}
+	if window != nil {
+		context = window.Context()
+	} else {
+		content, err := os.ReadFile(path)
+		if err != nil {
+			return nil, fmt.Errorf("read parent session %s: %w", path, err)
+		}
+		context = core.BuildSessionContext(core.ParseSessionEntries(string(content)), nil)
+	}
+	messages := []json.RawMessage{}
+	characters, truncated := 0, false
+	for i := len(context.Messages) - 1; i >= 0; i-- {
+		encoded, err := json.Marshal(context.Messages[i])
+		if err != nil {
+			return nil, err
+		}
+		if characters+len(encoded) > maxCharacters {
+			truncated = true
+			break
+		}
+		characters += len(encoded)
+		messages = append(messages, encoded)
+	}
+	slices.Reverse(messages)
+	return map[string]any{"source": "calling-session-active-context", "truncated": truncated, "messages": messages}, nil
 }

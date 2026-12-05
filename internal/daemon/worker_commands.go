@@ -661,6 +661,28 @@ func (w *Worker) DispatchCommand(ctx context.Context, command string, payload js
 		return w.HandleCancelPromptAdmission(payload)
 	case WorkerHandlerHandleWorkerDeliverMessage:
 		return w.HandleWorkerDeliverMessage(payload)
+	case WorkerHandlerHandleNewSession:
+		return w.HandleNewSession(ctx, payload)
+	case WorkerHandlerHandleSwitchSession:
+		return w.HandleSwitchSession(ctx, payload)
+	case WorkerHandlerHandleImportJSONL:
+		return w.HandleImportJSONL(ctx, payload)
+	case WorkerHandlerHandleSetSessionCwd:
+		return w.HandleSetSessionCWD(ctx, payload)
+	case WorkerHandlerHandleFork:
+		return w.HandleFork(ctx, payload)
+	case WorkerHandlerExportsExportHTML:
+		return w.HandleExportHTML(ctx, payload)
+	case WorkerHandlerExportsExportJSONL:
+		return w.HandleExportJSONL(payload)
+	case WorkerHandlerHandleGetContextTree:
+		return w.HandleGetContextTree()
+	case WorkerHandlerWorkflowRunsStatus:
+		return w.HandleWorkflowRunStatus(payload)
+	case WorkerHandlerWorkflowsList:
+		return w.HandleListWorkflows()
+	case WorkerHandlerStartWorkflow:
+		return w.StartWorkflow(payload)
 	default:
 		return responseFailure(nil, command, fmt.Sprintf("worker command %q has no Go handler", command), nil)
 	}

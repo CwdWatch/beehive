@@ -1,0 +1,440 @@
+package daemon
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/csmoke66/beehive/internal/core"
+)
+
+// sessionNavigationFor snapshots the live session's directory, cwd, depth and lease for a
+// replacement's prepare phase.
+func (w *Worker) sessionNavigationFor(command string) (*sessionNavigation, error) {
+	w.Mu.Lock()
+	defer w.Mu.Unlock()
+	store := w.Core.Store
+	if store == nil {
+		return nil, fmt.Errorf("Session is still initializing")
+	}
+	depth := uint64(0)
+	if persisted := store.RLMDepth(); persisted != nil {
+		depth = uint64(*persisted)
+	}
+	n := &sessionNavigation{CurrentCWD: w.Core.CWD, RLMDepth: depth, AgentDir: w.Config.AgentDir, CurrentSessionPath: store.Path, CurrentLease: w.sessionLease}
+	if store.Path != "" {
+		n.SessionDir = filepath.Dir(store.Path)
+	}
+	return n, nil
+}
+
+func (w *Worker) requireCreatedResponse(command string) *DaemonResponse {
+	if err := w.requireCreated(command); err != nil {
+		response := responseFailure(nil, command, err.Error(), nil)
+		return &response
+	}
+	return nil
+}
+
+// runSessionReplacement retires the live runtime, installs the prepared session, rebuilds the
+// engine context from its branch and refreshes every derived surface.
+func (w *Worker) runSessionReplacement(ctx context.Context, command string, target *preparedReplacement) DaemonResponse {
+	w.replacementGate.Lock()
+	defer w.replacementGate.Unlock()
+	if err := w.TeardownForReplacement(ctx); err != nil {
+		return responseFailure(nil, command, err.Error(), nil)
+	}
+	if target.CWD != nil {
+		w.RebindWorkerCWD(*target.CWD)
+	}
+	file := target.File
+	ReadSessionInfo(file.Path)
+	activeMS, epoch := file.CompactionClockState()
+	branch := file.BranchFileEntries()
+	w.Mu.Lock()
+	w.Core.RestoreCompactionClock(activeMS, epoch)
+	w.Core.Store = file
+	previousLease := w.sessionLease
+	w.sessionLease = target.Lease
+	w.Mu.Unlock()
+	if previousLease != nil && previousLease != target.Lease {
+		previousLease.Release()
+	}
+	engine, ok := w.Engine.(*AgentSessionEngine)
+	if ok {
+		path := file.Path
+		engine.SetSessionFile(&path)
+		_ = engine.RestoreSessionModel(path)
+	}
+	if rebuilder, ok := w.Engine.(branchContextRebuilder); ok {
+		if err := rebuilder.RebuildSessionContext(branch, core.GoalBranchReloadFaithfulBranch); err != nil {
+			w.herdr = HerdrReporter{}
+			return responseFailure(nil, command, err.Error(), nil)
+		}
+	}
+	if err := w.RefreshReplacedSessionState(ctx); err != nil {
+		return responseFailure(nil, command, err.Error(), nil)
+	}
+	w.reseedServiceTierForReplacement()
+	if err := w.BindScheduledJobs(ctx); err != nil {
+		return responseFailure(nil, command, err.Error(), nil)
+	}
+	w.PrewarmReplacementSession()
+	_ = w.PushRosterDelta()
+	w.Mu.Lock()
+	active := w.Core.Busy
+	ref := NewHerdrSessionRef(optionalString(file.Path), workerCreateStringPointer(file.SessionID()))
+	w.Mu.Unlock()
+	w.herdr.SessionStarted(active, ref)
+	return responseSuccess(nil, command, map[string]any{"cancelled": false})
+}
+
+func decodeNavigationPayload(payload json.RawMessage) map[string]any {
+	var data map[string]any
+	_ = json.Unmarshal(payload, &data)
+	if data == nil {
+		data = map[string]any{}
+	}
+	return data
+}
+
+// HandleNewSession replaces the live session with a fresh one in the same directory.
+func (w *Worker) HandleNewSession(ctx context.Context, payload json.RawMessage) DaemonResponse {
+	const command = "new_session"
+	if failure := w.requireCreatedResponse(command); failure != nil {
+		return *failure
+	}
+	n, err := w.sessionNavigationFor(command)
+	if err != nil {
+		return responseFailure(nil, command, err.Error(), nil)
+	}
+	target, err := n.prepareNewSessionPayload(decodeNavigationPayload(payload))
+	if err != nil {
+		return responseFailure(nil, command, err.Error(), nil)
+	}
+	return w.runSessionReplacement(ctx, command, target)
+}
+
+// HandleSwitchSession reopens the worker on another saved session file.
+func (w *Worker) HandleSwitchSession(ctx context.Context, payload json.RawMessage) DaemonResponse {
+	const command = "switch_session"
+	if failure := w.requireCreatedResponse(command); failure != nil {
+		return *failure
+	}
+	n, err := w.sessionNavigationFor(command)
+	if err != nil {
+		return responseFailure(nil, command, err.Error(), nil)
+	}
+	target, err := n.prepareSwitchSessionPayload(decodeNavigationPayload(payload))
+	if err != nil {
+		return responseFailure(nil, command, err.Error(), nil)
+	}
+	return w.runSessionReplacement(ctx, command, target)
+}
+
+// HandleImportJSONL copies a transcript into the session directory and switches to it.
+func (w *Worker) HandleImportJSONL(ctx context.Context, payload json.RawMessage) DaemonResponse {
+	const command = "import_jsonl"
+	if failure := w.requireCreatedResponse(command); failure != nil {
+		return *failure
+	}
+	n, err := w.sessionNavigationFor(command)
+	if err != nil {
+		return responseFailure(nil, command, err.Error(), nil)
+	}
+	target, err := n.prepareImportJSONLPayload(decodeNavigationPayload(payload))
+	if err != nil {
+		return responseFailure(nil, command, err.Error(), nil)
+	}
+	return w.runSessionReplacement(ctx, command, target)
+}
+
+// HandleSetSessionCWD records a cwd_change row and reopens the session in the new directory.
+func (w *Worker) HandleSetSessionCWD(ctx context.Context, payload json.RawMessage) DaemonResponse {
+	const command = "set_session_cwd"
+	if failure := w.requireCreatedResponse(command); failure != nil {
+		return *failure
+	}
+	var request struct {
+		CWD string `json:"cwd"`
+	}
+	_ = json.Unmarshal(payload, &request)
+	expanded, err := ExpandTilde(request.CWD)
+	resolved := ""
+	if err == nil {
+		resolved, err = filepath.EvalSymlinks(expanded)
+	}
+	if err == nil {
+		resolved, err = filepath.Abs(resolved)
+	}
+	if err != nil {
+		return responseFailure(nil, command, "Not a directory: "+request.CWD, nil)
+	}
+	if info, statErr := os.Stat(resolved); statErr != nil || !info.IsDir() {
+		return responseFailure(nil, command, "Not a directory: "+request.CWD, nil)
+	}
+	w.Mu.Lock()
+	if w.Core.Busy || w.Core.Compacting {
+		w.Mu.Unlock()
+		return responseFailure(nil, command, "Cannot change the working directory while a turn or compaction is running", nil)
+	}
+	store := w.Core.Store
+	if store == nil {
+		w.Mu.Unlock()
+		return responseFailure(nil, command, "Session is still initializing", nil)
+	}
+	if _, err := store.PersistEntry("cwd_change", sessionEntryFields(map[string]any{"cwd": resolved}), NowISO()); err != nil {
+		w.Mu.Unlock()
+		return responseFailure(nil, command, err.Error(), nil)
+	}
+	sessionPath := store.Path
+	w.Mu.Unlock()
+	reopen, _ := json.Marshal(map[string]any{"sessionPath": sessionPath, "cwdOverride": resolved})
+	response := w.HandleSwitchSession(ctx, reopen)
+	if !response.Success {
+		message := "reopen failed"
+		if response.Error != nil {
+			message = *response.Error
+		}
+		return responseFailure(nil, command, message, nil)
+	}
+	return responseSuccess(nil, command, map[string]any{"cwd": resolved})
+}
+
+// waitTurnEnd interrupts the running turn, if any, and waits for it to settle with its aborted
+// row suppressed.
+func (w *Worker) waitTurnEnd(ctx context.Context) error {
+	w.Mu.Lock()
+	busy := w.Core.Busy
+	if busy {
+		w.Core.AbortRequested = true
+		w.Core.TurnCancelled = true
+		w.Core.SuppressAbortedRow = true
+	}
+	w.Mu.Unlock()
+	if busy {
+		w.Engine.AbortInFlightTurn()
+	}
+	err := w.WaitForSettled(ctx)
+	w.Mu.Lock()
+	w.Core.SuppressAbortedRow = false
+	w.Mu.Unlock()
+	return err
+}
+
+// HandleFork replaces the live runtime with a fork of the current session at an entry.
+func (w *Worker) HandleFork(ctx context.Context, payload json.RawMessage) DaemonResponse {
+	const command = "fork"
+	pause := w.inputPauses.HoldQueuedWorkPause(command)
+	defer pause.Close()
+	var request struct {
+		EntryID  string `json:"entryId"`
+		Position string `json:"position"`
+	}
+	_ = json.Unmarshal(payload, &request)
+	if err := w.waitTurnEnd(ctx); err != nil {
+		return responseFailure(nil, command, err.Error(), nil)
+	}
+	w.Mu.Lock()
+	source := w.Core.Store
+	cwd := w.Core.CWD
+	currentLease := w.sessionLease
+	w.Mu.Unlock()
+	if source == nil {
+		return responseFailure(nil, command, "Session is still initializing", nil)
+	}
+	forked, selectedText, err := PrepareSessionFork(source, request.EntryID, request.Position, "")
+	if err != nil {
+		return responseFailure(nil, command, err.Error(), nil)
+	}
+	if forked.Header.ParentSession != nil && len(forked.Entries) == 0 {
+		forked.Header.CWD = cwd
+		if forked.Path != "" {
+			if err := forked.Rewrite(); err != nil {
+				return responseFailure(nil, command, err.Error(), nil)
+			}
+		}
+	}
+	var lease *SessionLease
+	if currentLease != nil && forked.Path != "" {
+		lease, err = AcquireSessionLease(forked.Path, w.Config.AgentDir)
+		if err != nil {
+			return responseFailure(nil, command, err.Error(), nil)
+		}
+	}
+	response := w.runSessionReplacement(ctx, command, &preparedReplacement{File: forked, Lease: lease})
+	if !response.Success {
+		return response
+	}
+	data := map[string]any{"cancelled": false}
+	if selectedText != nil {
+		data["selectedText"] = *selectedText
+	}
+	return responseSuccess(nil, command, data)
+}
+
+// exportToolRenderer resolves tools against the session's live registry; registered tools have
+// no render functions, so the template's generic rendering applies.
+type exportToolRenderer struct{ tools map[string]bool }
+
+func (r exportToolRenderer) RenderCall(_, _ string, _ any) *string { return nil }
+func (r exportToolRenderer) RenderResult(_, _ string, _ []any, _ any, _ bool) *core.RenderedToolResult {
+	return nil
+}
+
+func (e *AgentSessionEngine) exportSession(ctx context.Context) *core.AgentSession {
+	model, err := e.ResolveModel()
+	if err != nil {
+		return nil
+	}
+	if e.EnsureCoreSessionAsync(ctx, model) != nil {
+		return nil
+	}
+	handles := e.BuiltHandles()
+	if handles == nil || handles.Session == nil {
+		return nil
+	}
+	return handles.Session.Session
+}
+
+// HandleExportHTML renders the session to a standalone HTML file.
+func (w *Worker) HandleExportHTML(ctx context.Context, payload json.RawMessage) DaemonResponse {
+	const command = "export_html"
+	var request struct {
+		OutputPath *string `json:"outputPath"`
+	}
+	_ = json.Unmarshal(payload, &request)
+	w.Mu.Lock()
+	store := w.Core.Store
+	var snapshot *SessionFile
+	if store != nil {
+		copied := *store
+		copied.Entries = append([]SessionStoreEntry(nil), store.Entries...)
+		snapshot = &copied
+	}
+	w.Mu.Unlock()
+	if snapshot == nil {
+		return responseFailure(nil, command, "Session is still initializing", nil)
+	}
+	var tools []json.RawMessage
+	var rendered any
+	var systemPrompt *string
+	if e, ok := w.Engine.(*AgentSessionEngine); ok {
+		if session := e.exportSession(ctx); session != nil {
+			tools = session.ExportTools()
+			entries := make([]json.RawMessage, 0, len(snapshot.Entries))
+			for _, entry := range snapshot.Entries {
+				raw, _ := json.Marshal(entry)
+				entries = append(entries, raw)
+			}
+			if out := session.ExportRenderedTools(entries, exportToolRenderer{}); out != nil {
+				rendered = out
+			}
+			systemPrompt = session.TryEditedSystemPrompt()
+		}
+	}
+	path, err := exportHTMLSnapshot(snapshot, systemPrompt, tools, rendered, request.OutputPath)
+	if err != nil {
+		return responseFailure(nil, command, err.Error(), nil)
+	}
+	return responseSuccess(nil, command, map[string]any{"path": path})
+}
+
+// HandleExportJSONL writes the current branch re-chained into a linear JSONL file.
+func (w *Worker) HandleExportJSONL(payload json.RawMessage) DaemonResponse {
+	const command = "export_jsonl"
+	var request struct {
+		OutputPath *string `json:"outputPath"`
+	}
+	_ = json.Unmarshal(payload, &request)
+	w.Mu.Lock()
+	store, cwd := w.Core.Store, w.Core.CWD
+	w.Mu.Unlock()
+	path, err := export_jsonl(store, cwd, request.OutputPath)
+	if err != nil {
+		return responseFailure(nil, command, err.Error(), nil)
+	}
+	return responseSuccess(nil, command, map[string]any{"path": path})
+}
+
+// pokeContextTreeRefresh arms the background context-tree walk for the current store.
+func (w *Worker) pokeContextTreeRefresh() {
+	w.Mu.Lock()
+	store := w.Core.Store
+	var sessionID, file string
+	if store != nil {
+		sessionID, file = store.SessionID(), store.Path
+	}
+	w.Mu.Unlock()
+	engine, ok := w.Engine.(*AgentSessionEngine)
+	if store == nil || !ok {
+		return
+	}
+	engine.modelRegistryMu.RLock()
+	registry := engine.modelRegistry
+	engine.modelRegistryMu.RUnlock()
+	w.contextTree.PokeRefresh(context.Background(), &sessionID, file, func(ctx context.Context, id, file string) (*CachedContextTreeWalk, error) {
+		return walkContextTreeChildren(w.Config.AgentDir, id, nil, file, registry)
+	})
+}
+
+// HandleGetContextTree serves the session root's usage with cached child bodies.
+func (w *Worker) HandleGetContextTree() DaemonResponse {
+	const command = "get_context_tree"
+	if failure := w.requireCreatedResponse(command); failure != nil {
+		return *failure
+	}
+	engine, _ := w.Engine.(*AgentSessionEngine)
+	var contextWindow *uint64
+	if engine != nil {
+		contextWindow = engine.ModelContextWindow()
+	}
+	label := "main agent"
+	var sessionID *string
+	var contextUsage map[string]any
+	own, total := Usage{}, Usage{}
+	var byModel []usageModelBucket
+	w.Mu.Lock()
+	if store := w.Core.Store; store != nil {
+		if name := store.SessionName(); name != nil {
+			label = *name
+		}
+		contextUsage = StoreContextUsage(store, contextWindow)
+		id := store.SessionID()
+		sessionID = &id
+		branch := runtimeEntries(store.BranchBridged())
+		all := runtimeEntries(store.Entries)
+		own, total = ComputeOwnAndTotalUsage(branch, all)
+		var boundary *usageModelKey
+		if model := store.WindowBoundaryModel(); model != nil {
+			boundary = &usageModelKey{provider: model[0], id: model[1]}
+		}
+		byModel = ComputeOwnUsageByModel(branch, all, own, boundary)
+	}
+	w.Mu.Unlock()
+	var snapshots []map[string]any
+	if engine != nil && engine.children != nil {
+		nowMS := uint64(time.Now().UnixMilli())
+		for _, record := range engine.children.ChildSnapshots() {
+			snapshots = append(snapshots, record.SnapshotValue(nowMS))
+		}
+	}
+	children := w.contextTree.ServeChildren(sessionID, snapshots)
+	w.pokeContextTreeRefresh()
+	tree := map[string]any{"id": "root", "label": label, "status": "active", "ownUsage": own, "totalUsage": total, "children": children}
+	if engine != nil {
+		if model, err := engine.SessionModel(); err == nil {
+			tree["model"] = map[string]any{"provider": model.Provider, "id": model.ID}
+		}
+	}
+	if contextUsage != nil {
+		tree["contextUsage"] = contextUsage
+	}
+	if byModel != nil {
+		tree["ownUsageByModel"] = byModel
+	}
+	return responseSuccess(nil, command, tree)
+}

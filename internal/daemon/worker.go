@@ -90,6 +90,7 @@ type Worker struct {
 	recoveryJournalReady    bool
 	createMu                sync.Mutex
 	sessionLease            *SessionLease
+	replacementGate         sync.Mutex
 	userBash                *UserBash
 	agentMessages           *AgentMessageIngest
 	contextTree             *ContextTreeCache

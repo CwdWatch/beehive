@@ -42,7 +42,7 @@ func ParseModelSelectionPayload(payload json.RawMessage) (ModelSelectionPayload,
 // ModelSwitchController supplies the daemon worker's stateful seams while keeping
 // command ordering and wire behavior in this package.
 type ModelSwitchController struct {
-	replacementGate        sync.Mutex
+	Gate                   *sync.Mutex
 	RequireCreated         func(command string) error
 	ResolveModel           func(provider, modelID string) (json.RawMessage, string, error) // encoded model, refusal text
 	RefuseModel            func(command, provider, modelID string) (string, bool)
@@ -70,8 +70,10 @@ func (c *ModelSwitchController) SetModel(payload json.RawMessage) ModelSwitchRes
 			return ModelSwitchResult{Error: err.Error()}
 		}
 	}
-	c.replacementGate.Lock()
-	defer c.replacementGate.Unlock()
+	if c.Gate != nil {
+		c.Gate.Lock()
+		defer c.Gate.Unlock()
+	}
 	req, err := ParseModelSelectionPayload(payload)
 	if err != nil {
 		return ModelSwitchResult{Error: err.Error()}
@@ -139,11 +141,13 @@ func (c *ModelSwitchController) SetThinkingLevel(payload json.RawMessage) ModelS
 	if !supported {
 		return ModelSwitchResult{Error: "This session does not support thinking levels"}
 	}
-	if effective != previous && c.PersistThinkingChange != nil {
-		_ = c.PersistThinkingChange(effective)
-	}
-	if (c.ModelSupportsReasoning == nil || c.ModelSupportsReasoning() || effective != "off") && c.PersistThinkingDefault != nil {
-		_ = c.PersistThinkingDefault(effective)
+	if effective != previous {
+		if c.PersistThinkingChange != nil {
+			_ = c.PersistThinkingChange(effective)
+		}
+		if (c.ModelSupportsReasoning == nil || c.ModelSupportsReasoning() || effective != "off") && c.PersistThinkingDefault != nil {
+			_ = c.PersistThinkingDefault(effective)
+		}
 	}
 	if effective != previous && c.PushRoster != nil {
 		c.PushRoster()

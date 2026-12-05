@@ -836,3 +836,18 @@ func (s *rlmChildSessionsExtra) WaitForSettle(timeout time.Duration) bool {
 		return false
 	}
 }
+
+// SnapshotValue is the context-tree child snapshot of a retained record.
+func (r ChildRecord) SnapshotValue(nowMS uint64) map[string]any {
+	snapshot := map[string]any{"id": r.ChildID, "activeSessionId": r.ActiveSessionID, "sessionName": r.SessionName, "label": r.Label, "status": r.State.Status(), "durationMs": elapsedMS(nowMS, r.StartedAtMS), "sessionDir": r.SessionDir}
+	if r.Model != "" {
+		snapshot["model"] = r.Model
+	}
+	if r.AnswerPreview != nil {
+		snapshot["answerPreview"] = *r.AnswerPreview
+	}
+	if errText := r.State.Error(); errText != nil {
+		snapshot["error"] = *errText
+	}
+	return snapshot
+}
