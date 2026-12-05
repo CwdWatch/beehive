@@ -92,7 +92,7 @@ func (d *GoalDriver) RestoreFromPersisted(s types.GoalState) {
 func (d *GoalDriver) ReloadFromBranch(session *SessionManager, rule GoalBranchReload) {
 	prev := d.state
 	next := NormalizeGoalState(LatestPersistedGoalState(session))
-	if rule == GoalBranchReloadSameTimeline && next.GoalID != nil && next.GoalID == prev.GoalID {
+	if rule == GoalBranchReloadSameTimeline && next.GoalID != nil && prev.GoalID != nil && *next.GoalID == *prev.GoalID {
 		if next.TokensUsed < prev.TokensUsed {
 			next.TokensUsed = prev.TokensUsed
 		}

@@ -6,6 +6,21 @@ import (
 	"github.com/csmoke66/beehive/internal/types"
 )
 
+func TestGoalReloadSameTimelinePreservesInMemoryBudgetAndContinuation(t *testing.T) {
+	manager := NewSessionManager(t.TempDir())
+	driver := NewGoalDriver()
+	if _, err := driver.Start(manager, "finish the task", nil); err != nil {
+		t.Fatal(err)
+	}
+	driver.state.TokensUsed = 42
+	driver.state.ContinuationsUsed = 3
+	driver.pendingContinuation.Store(true)
+	driver.ReloadFromBranch(manager, GoalBranchReloadSameTimeline)
+	if driver.state.TokensUsed != 42 || driver.state.ContinuationsUsed != 3 || !driver.PendingContinuation() {
+		t.Fatalf("same-timeline reload lost in-memory accounting or pending continuation: %#v pending=%t", driver.state, driver.PendingContinuation())
+	}
+}
+
 func TestGoalBoundarySeedsThenAccountsBudget(t *testing.T) {
 	manager := NewSessionManager(t.TempDir())
 	session := &AgentSession{Session: manager, PendingNextTurnRows: &CustomMessageMailbox{}}
