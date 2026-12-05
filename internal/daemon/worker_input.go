@@ -431,3 +431,62 @@ func (w *Worker) HandleResumeQueue() DaemonResponse {
 	}
 	return responseSuccess(nil, command, nil)
 }
+
+// HandleSetQueueMode updates live queue delivery and persists the selected mode.
+func (w *Worker) HandleSetQueueMode(command string, payload json.RawMessage) DaemonResponse {
+	fail := func(text string) DaemonResponse { return responseFailure(nil, command, text, nil) }
+	if w == nil || w.Core == nil || (command != "set_steering_mode" && command != "set_follow_up_mode") {
+		return fail("Session is not available")
+	}
+	var request struct {
+		Mode string `json:"mode"`
+	}
+	if json.Unmarshal(payload, &request) != nil || (request.Mode != "all" && request.Mode != "one-at-a-time") {
+		return fail(command + " requires mode \"all\" or \"one-at-a-time\"")
+	}
+	w.Mu.Lock()
+	if !w.Core.Created {
+		w.Mu.Unlock()
+		return fail("Session is not available")
+	}
+	if command == "set_steering_mode" {
+		w.Core.SteeringMode = request.Mode
+	} else {
+		w.Core.FollowUpMode = request.Mode
+	}
+	steering, followUp, cwd := w.Core.SteeringMode, w.Core.FollowUpMode, w.Core.CWD
+	w.Mu.Unlock()
+	storage := core.NewFileSettingsStorage(cwd, w.Config.AgentDir)
+	key := "steeringMode"
+	if command == "set_follow_up_mode" {
+		key = "followUpMode"
+	}
+	var updateErr error
+	err := storage.WithLock(core.SettingsScopeGlobal, func(existing *string) *string {
+		settings := map[string]json.RawMessage{}
+		if existing != nil && *existing != "" {
+			if updateErr = json.Unmarshal([]byte(*existing), &settings); updateErr != nil {
+				return nil
+			}
+		}
+		encoded, _ := json.Marshal(request.Mode)
+		settings[key] = encoded
+		var data []byte
+		data, updateErr = json.MarshalIndent(settings, "", "  ")
+		if updateErr != nil {
+			return nil
+		}
+		content := string(data)
+		return &content
+	})
+	if err != nil {
+		return fail(err.Error())
+	}
+	if updateErr != nil {
+		return fail(updateErr.Error())
+	}
+	if w.Engine != nil {
+		w.Engine.SetQueueModes(steering, followUp)
+	}
+	return responseSuccess(nil, command, nil)
+}

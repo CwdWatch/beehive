@@ -3,6 +3,8 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -174,5 +176,35 @@ func TestWorkerGetQueueAndResumeQueue(t *testing.T) {
 	response = worker.DispatchCommand(context.Background(), "resume_queue", nil)
 	if !response.Success || worker.Core.QueuedInputSuspended {
 		t.Fatalf("resume queue: %+v", response)
+	}
+}
+
+func TestWorkerSetQueueModeUpdatesAndPersists(t *testing.T) {
+	agentDir := t.TempDir()
+	cwd := t.TempDir()
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "s1", AgentDir: agentDir}, nil)
+	worker.Core.Created = true
+	worker.Core.CWD = cwd
+	response := worker.DispatchCommand(context.Background(), "set_steering_mode", json.RawMessage(`{"mode":"one-at-a-time"}`))
+	if !response.Success {
+		t.Fatalf("set mode: %+v", response)
+	}
+	if worker.Core.SteeringMode != "one-at-a-time" {
+		t.Fatalf("live mode: %s", worker.Core.SteeringMode)
+	}
+	raw, err := os.ReadFile(filepath.Join(agentDir, "settings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var settings map[string]any
+	if err = json.Unmarshal(raw, &settings); err != nil {
+		t.Fatal(err)
+	}
+	if settings["steeringMode"] != "one-at-a-time" {
+		t.Fatalf("saved settings: %#v", settings)
+	}
+	response = worker.DispatchCommand(context.Background(), "set_follow_up_mode", json.RawMessage(`{"mode":"invalid"}`))
+	if response.Success || worker.Core.FollowUpMode != "one-at-a-time" {
+		t.Fatalf("invalid mode mutated state: %+v", response)
 	}
 }
