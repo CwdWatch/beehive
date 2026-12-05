@@ -2,8 +2,9 @@ package core
 
 import (
 	"context"
-	"fmt"
+	"errors"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	agent "github.com/csmoke66/beehive/internal/agent"
@@ -68,20 +69,21 @@ func assistantTurnsAfter(a *agent.Agent, n int) []agent.AssistantMessage {
 func sideFailure(answer, msg string) SideQuestionResult {
 	return SideQuestionResult{Status: SideQuestionError, Answer: answer, ErrorMessage: &msg}
 }
-func RunSideQuestion(ctx context.Context, parent *agent.Agent, stream agent.StreamFn, question string, previous []SideQuestionTurn, policy ProviderRetryPolicy, signal agent.AbortSignal, sink func(string) bool) SideQuestionResult {
+func RunSideQuestion(ctx context.Context, parent *agent.Agent, stream agent.StreamFn, question string, previous []SideQuestionTurn, policy ProviderRetryPolicy, signal agent.AbortSignal, sink func(string) bool) (result SideQuestionResult) {
 	state := parent.State()
 	if state.Model.ID == "unknown" {
 		return sideFailure("", "Select a model before asking a side question")
 	}
-	messages := append([]agent.AgentMessage(nil), state.Messages...)
+	messages := ProjectLoopHistoryToolOutputReleases(append([]agent.AgentMessage(nil), state.Messages...))
 	for i, t := range previous {
 		messages = append(messages, agent.User(SideQuestionPrompt(t.Question, i == 0)), agent.AgentMessage{Role: "assistant", Assistant: &agent.AssistantMessage{Content: []agent.AssistantContent{{Type: "text", Text: &agent.TextContent{Text: t.Answer}}}, API: state.Model.API, Provider: state.Model.Provider, Model: state.Model.ID, StopReason: agent.StopReasonStop}})
 	}
 	count := len(messages)
 	turns := uint32(0)
-	stop := func(_ context.Context, _ agent.ShouldStopAfterTurnContext) (bool, error) {
+	stop := func(_ context.Context, c agent.ShouldStopAfterTurnContext) (bool, error) {
 		turns++
-		return turns >= sideQuestionMaxTurns, nil
+		hasToolCall := len(c.Message.ToolCalls()) > 0
+		return turns >= sideQuestionMaxTurns || !hasToolCall, nil
 	}
 	block := func(_ context.Context, _ agent.BeforeToolCallContext, _ agent.AbortSignal) (*agent.BeforeToolCallResult, error) {
 		reason := sideQuestionToolBlocked
@@ -91,27 +93,36 @@ func RunSideQuestion(ctx context.Context, parent *agent.Agent, stream agent.Stre
 	clone := parent.CloneWithOptions(agent.AgentOptions{InitialState: agent.AgentInitialState{Messages: messages}, StreamFn: stream, ShouldStopAfterTurn: stop, BeforeToolCall: block, Transport: &transport})
 	var billed agent.Usage
 	partial := ""
+	var sinkCancelled atomic.Bool
 	sub := clone.Subscribe(func(e agent.AgentEvent, _ agent.AbortSignal) error {
-		if e.Message != nil && e.Message.Assistant != nil {
-			m := e.Message.Assistant
-			if e.Kind == "messageEnd" {
-				billed.Input += m.Usage.Input
-				billed.Output += m.Usage.Output
-				billed.CacheRead += m.Usage.CacheRead
-				billed.CacheWrite += m.Usage.CacheWrite
-				billed.TotalTokens += m.Usage.TotalTokens
-			}
-			text := assistantText(m)
-			if text != "" && text != partial {
-				partial = text
-				if sink != nil && !sink(text) {
-					clone.Abort()
-				}
+		if e.Message == nil || e.Message.Assistant == nil {
+			return nil
+		}
+		m := e.Message.Assistant
+		if e.Kind == "messageEnd" {
+			billed.Input += m.Usage.Input
+			billed.Output += m.Usage.Output
+			billed.CacheRead += m.Usage.CacheRead
+			billed.CacheWrite += m.Usage.CacheWrite
+			billed.TotalTokens += m.Usage.TotalTokens
+		}
+		if e.Kind != "messageUpdate" && e.Kind != "messageEnd" {
+			return nil
+		}
+		text := assistantText(m)
+		if text != "" && text != partial {
+			partial = text
+			if sink != nil && !sink(text) {
+				sinkCancelled.Store(true)
+				clone.Abort()
 			}
 		}
 		return nil
 	})
 	defer sub.Unsubscribe()
+	defer func() {
+		result.Usage = NewModelUsage("side_question", state.Model.Provider, state.Model.ID, ModelTokenUsage{InputTokens: billed.Input, OutputTokens: billed.Output, CacheRead: billed.CacheRead, CacheWrite: billed.CacheWrite, TotalTokens: billed.TotalTokens})
+	}()
 	answer := ""
 	retries := uint32(0)
 	max := uint32(0)
@@ -134,7 +145,15 @@ func RunSideQuestion(ctx context.Context, parent *agent.Agent, stream agent.Stre
 			}
 			err = clone.ContinueRun(ctx)
 		}
-		_ = err
+		if partial != "" {
+			answer = partial
+		}
+		if sinkCancelled.Load() {
+			return SideQuestionResult{Status: SideQuestionCancelled, Answer: answer}
+		}
+		if signal.IsAborted() || errors.Is(ctx.Err(), context.Canceled) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return SideQuestionResult{Status: SideQuestionCancelled, Answer: answer}
+		}
 		turnsAfter := assistantTurnsAfter(clone, count)
 		if len(turnsAfter) == 0 {
 			if signal.IsAborted() {
@@ -143,6 +162,8 @@ func RunSideQuestion(ctx context.Context, parent *agent.Agent, stream agent.Stre
 			msg := "Side question produced no assistant message"
 			if e := clone.State().ErrorMessage; e != nil {
 				msg = *e
+			} else if err != nil {
+				msg = err.Error()
 			}
 			return sideFailure(answer, msg)
 		}
@@ -157,10 +178,14 @@ func RunSideQuestion(ctx context.Context, parent *agent.Agent, stream agent.Stre
 					}
 				}
 			}
-			return SideQuestionResult{Status: SideQuestionComplete, Answer: ans, Usage: NewModelUsage("side_question", state.Model.Provider, state.Model.ID, ModelTokenUsage{InputTokens: billed.Input, OutputTokens: billed.Output, CacheRead: billed.CacheRead, CacheWrite: billed.CacheWrite, TotalTokens: billed.TotalTokens})}
+			return SideQuestionResult{Status: SideQuestionComplete, Answer: ans}
 		}
 		if retries >= max || IsAgentLifecycleFailure(&last) || IsPermanentProviderFailureKind(ProviderStreamFailureKind(&last), retries, ProviderStreamFailureStatus(&last)) {
-			return sideFailure(answer, fmt.Sprint(last.ErrorMessage))
+			msg := "Side question produced no assistant message"
+			if last.ErrorMessage != nil {
+				msg = *last.ErrorMessage
+			}
+			return sideFailure(answer, msg)
 		}
 		delay := ProviderRetryDelayFor(retries+1, ProviderStreamFailureRetryAfterMS(&last), HasProviderStreamFailure(&last), policy)
 		if delay.ExceedsCap {
@@ -174,7 +199,8 @@ func RunSideQuestion(ctx context.Context, parent *agent.Agent, stream agent.Stre
 			return SideQuestionResult{Status: SideQuestionCancelled, Answer: answer}
 		case <-ctx.Done():
 			timer.Stop()
-			return sideFailure(answer, ctx.Err().Error())
+			clone.Abort()
+			return SideQuestionResult{Status: SideQuestionCancelled, Answer: answer}
 		case <-timer.C:
 		}
 		retries++
