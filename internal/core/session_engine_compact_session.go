@@ -2,6 +2,8 @@ package core
 
 import (
 	"encoding/json"
+	"sync"
+
 	"github.com/csmoke66/beehive/internal/agent"
 	"github.com/csmoke66/beehive/internal/types"
 )
@@ -59,6 +61,112 @@ type PreparedCompaction struct {
 	Entry  types.CompactionEntry
 }
 
+const (
+	shorterSummaryInstruction = "Your previous summary was cut off at the output limit. Write a shorter summary that fits: keep every required section and compress the detail."
+	summaryTruncatedMarker    = "[summary truncated: earlier detail may be missing]"
+	noPriorHistory            = "No prior history."
+)
+
+// SummaryBill records summary-call spend even when the compaction does not commit.
+type SummaryBill struct {
+	mu    sync.Mutex
+	usage *ModelUsage
+}
+
+func (bill *SummaryBill) Add(model types.Model, usage *types.Usage) {
+	if usage == nil {
+		return
+	}
+	bill.mu.Lock()
+	defer bill.mu.Unlock()
+	accounting := ModelTokenUsage{InputTokens: usage.Input, OutputTokens: usage.Output, CacheRead: usage.CacheRead, CacheWrite: usage.CacheWrite, TotalTokens: usage.TotalTokens}
+	if bill.usage == nil {
+		bill.usage = NewModelUsage("compaction_discarded", model.Provider, model.ID, accounting)
+		return
+	}
+	bill.usage.Usage.InputTokens = saturatingAdd(bill.usage.Usage.InputTokens, accounting.InputTokens)
+	bill.usage.Usage.OutputTokens = saturatingAdd(bill.usage.Usage.OutputTokens, accounting.OutputTokens)
+	bill.usage.Usage.CacheRead = saturatingAdd(bill.usage.Usage.CacheRead, accounting.CacheRead)
+	bill.usage.Usage.CacheWrite = saturatingAdd(bill.usage.Usage.CacheWrite, accounting.CacheWrite)
+	bill.usage.Usage.TotalTokens = saturatingAdd(bill.usage.Usage.TotalTokens, accounting.TotalTokens)
+}
+
+func (bill *SummaryBill) Take() *ModelUsage {
+	bill.mu.Lock()
+	defer bill.mu.Unlock()
+	usage := bill.usage
+	bill.usage = nil
+	return usage
+}
+
+// SummaryCallWithRetry performs one summary request and retries once when the output was capped.
+func SummaryCallWithRetry(compaction *SemanticCompaction, bill *SummaryBill, model types.Model, sessionID string, apiKey *string, headers map[string]string, maxTokens uint64, request []AgentMessage, onDelta SummaryDeltaSink, abort *agent.AbortSignal, failure string) (SummarySlice, error) {
+	complete := func(request []AgentMessage, onDelta SummaryDeltaSink) (SummarySlice, error) {
+		callHeaders := make(map[string]string, len(headers)+2)
+		for key, value := range headers {
+			callHeaders[key] = value
+		}
+		requestID := ""
+		if compaction != nil {
+			requestID = compaction.StartSlice(sessionID)
+			if requestID != "" {
+				callHeaders["X-ACP-Model-Request-ID"] = requestID
+				callHeaders["Idempotency-Key"] = requestID
+			}
+		}
+		slice, err := CompleteSummaryCall(&model, sessionID, apiKey, callHeaders, maxTokens, request, onDelta, abort, failure)
+		if compaction != nil && requestID != "" {
+			if err != nil {
+				compaction.SliceFailed(requestID)
+			} else {
+				compaction.SliceResolved(requestID)
+			}
+		}
+		return slice, err
+	}
+	first, err := complete(request, onDelta)
+	if err != nil {
+		return SummarySlice{}, err
+	}
+	if bill != nil {
+		bill.Add(model, first.Usage)
+	}
+	if !first.Truncated {
+		return first, nil
+	}
+	request = append([]AgentMessage(nil), request...)
+	if len(request) > 0 && request[0].User != nil {
+		user := *request[0].User
+		request[0].User = &user
+		switch content := request[0].User.Content.(type) {
+		case string:
+			request[0].User.Content = content + "\n\n" + shorterSummaryInstruction
+		case []any:
+			blocks := append([]any(nil), content...)
+			request[0].User.Content = append(blocks, map[string]any{"type": "text", "text": shorterSummaryInstruction})
+		}
+	}
+	retry, err := complete(request, nil)
+	if err != nil {
+		return SummarySlice{}, err
+	}
+	if bill != nil {
+		bill.Add(model, retry.Usage)
+	}
+	usage := types.Usage{}
+	if first.Usage != nil {
+		usage = *first.Usage
+	}
+	if retry.Usage != nil {
+		addUsage(&usage, *retry.Usage)
+	}
+	summary := retry.Summary
+	if retry.Truncated {
+		summary = summaryTruncatedMarker + "\n\n" + summary
+	}
+	return SummarySlice{Summary: summary, Usage: &usage, Truncated: retry.Truncated}, nil
+}
+
 // PrepareAttempt resolves the cut and snapshots the messages that the summarizer needs.
 func PrepareAttempt(session *SessionManager, options CompactOptions) (CompactionAttempt, error) {
 	entries := session.RetainedEntries()
@@ -111,7 +219,100 @@ func PrepareAttempt(session *SessionManager, options CompactOptions) (Compaction
 		}
 	}
 	readFiles, modifiedFiles := ComputeFileLists(ops)
-	return CompactionAttempt{SessionID: session.GetSessionID(), PrefixLeaf: leaf, Cut: prep.Cut, PreviousSummary: prep.PreviousSummary, PreviousCompaction: prep.PreviousCompaction, RecentStateAnchor: prep.RecentStateAnchor, History: history, TurnPrefixMessages: turnPrefix, TokensBefore: EstimateContextTokens(context.Messages).Tokens, Details: CompactionDetails{ReadFiles: readFiles, ModifiedFiles: modifiedFiles}, FirstKeptEntry: firstKept}, nil
+	semantic := options.SemanticEdges.BeginCompaction()
+	return CompactionAttempt{SessionID: session.GetSessionID(), PrefixLeaf: leaf, Cut: prep.Cut, PreviousSummary: prep.PreviousSummary, PreviousCompaction: prep.PreviousCompaction, RecentStateAnchor: prep.RecentStateAnchor, History: history, TurnPrefixMessages: turnPrefix, TokensBefore: EstimateContextTokens(context.Messages).Tokens, Details: CompactionDetails{ReadFiles: readFiles, ModifiedFiles: modifiedFiles}, FirstKeptEntry: firstKept, SemanticCompaction: semantic}, nil
+}
+
+// SummarizeAttempt resolves the history and optional split-turn summaries without holding the session lock.
+func SummarizeAttempt(attempt CompactionAttempt, options CompactOptions, bill *SummaryBill) (prepared PreparedCompaction, returnErr error) {
+	completed := false
+	defer func() {
+		if attempt.SemanticCompaction != nil && !completed {
+			if options.Abort != nil && options.Abort.IsAborted() {
+				attempt.SemanticCompaction.Cancel()
+			} else {
+				attempt.SemanticCompaction.Fail()
+			}
+		}
+	}()
+	if err := agent.ThrowIfAbortedSignal(options.Abort); err != nil {
+		return PreparedCompaction{}, err
+	}
+	remote := AttemptRemote(attempt, options, bill)
+	if err := agent.ThrowIfAbortedSignal(options.Abort); err != nil {
+		return PreparedCompaction{}, err
+	}
+	var remoteRow *types.RemoteCompaction
+	if remote != nil {
+		remoteRow = &remote.Remote
+		if remote.Summary != nil {
+			if options.SummaryDelta != nil {
+				options.SummaryDelta(remote.Summary.Summary)
+			}
+			prepared = FinishAttempt(attempt, options, *remote.Summary, nil, remoteRow)
+			completed = true
+			return prepared, nil
+		}
+	}
+	model, apiKey, headers := options.Model, options.APIKey, map[string]string(nil)
+	if options.Auxiliary != nil {
+		required := EstimateSummaryRequestTokens(attempt.History, attempt.TurnPrefixMessages, attempt.Cut.IsSplitTurn, attempt.PreviousSummary, attempt.RecentStateAnchor, options.CustomInstructions, options.Settings.ReserveTokens)
+		routed := ResolveAuxiliaryModel(*options.Auxiliary, "compaction summary", options.Model, options.APIKey, &required)
+		model, apiKey, headers = routed.Model, routed.APIKey, routed.Headers
+	}
+	historyMax := HistorySummaryCompletionBudget(options.Settings.ReserveTokens)
+	turnMax := TurnPrefixSummaryCompletionBudget(options.Settings.ReserveTokens)
+	type callResult struct {
+		slice SummarySlice
+		err   error
+	}
+	var turnPrefix *SummarySlice
+	var turnCh chan callResult
+	if attempt.Cut.IsSplitTurn && len(attempt.TurnPrefixMessages) > 0 {
+		turnCh = make(chan callResult, 1)
+		go func() {
+			request := BuildTurnPrefixRequest(attempt.TurnPrefixMessages)
+			slice, err := SummaryCallWithRetry(attempt.SemanticCompaction, bill, model, attempt.SessionID, apiKey, headers, turnMax, request, nil, options.Abort, "Turn prefix summarization failed")
+			turnCh <- callResult{slice, err}
+		}()
+	}
+	var history SummarySlice
+	var err error
+	if attempt.Cut.IsSplitTurn && len(attempt.TurnPrefixMessages) > 0 && len(attempt.History) == 0 {
+		history.Summary = noPriorHistory
+		if options.SummaryDelta != nil {
+			options.SummaryDelta(noPriorHistory)
+		}
+	} else {
+		request := BuildSummarizationRequest(attempt.History, options.CustomInstructions, attempt.PreviousSummary, attempt.RecentStateAnchor)
+		history, err = SummaryCallWithRetry(attempt.SemanticCompaction, bill, model, attempt.SessionID, apiKey, headers, historyMax, request, options.SummaryDelta, options.Abort, "Summarization failed")
+		if err != nil {
+			return PreparedCompaction{}, err
+		}
+	}
+	if turnCh != nil {
+		result := <-turnCh
+		if result.err != nil {
+			return PreparedCompaction{}, result.err
+		}
+		turnPrefix = &result.slice
+	}
+	if err := agent.ThrowIfAbortedSignal(options.Abort); err != nil {
+		return PreparedCompaction{}, err
+	}
+	if options.SummaryDelta != nil {
+		remainder := ""
+		if turnPrefix != nil {
+			remainder = SplitSummary("", turnPrefix.Summary)
+		}
+		remainder += FileOpsBlock(attempt.Details.ReadFiles, attempt.Details.ModifiedFiles)
+		if remainder != "" {
+			options.SummaryDelta(remainder)
+		}
+	}
+	prepared = FinishAttempt(attempt, options, history, turnPrefix, remoteRow)
+	completed = true
+	return prepared, nil
 }
 
 // FinishAttempt assembles the summary, usage, and persisted compaction row.

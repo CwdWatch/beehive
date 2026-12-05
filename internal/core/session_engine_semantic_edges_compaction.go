@@ -8,6 +8,19 @@ import (
 
 var semanticCompactionSequence atomic.Uint64
 
+// SemanticEdgeRecorder emits the compaction lifecycle to the session ledger.
+type SemanticEdgeRecorder struct {
+	SessionID string
+	Record    func(SemanticEdgeLedgerEvent)
+}
+
+func (recorder *SemanticEdgeRecorder) BeginCompaction() *SemanticCompaction {
+	if recorder == nil {
+		return nil
+	}
+	return NewSemanticCompaction(recorder.SessionID, recorder.Record)
+}
+
 type SemanticCompaction struct {
 	ID       string
 	mu       sync.Mutex
