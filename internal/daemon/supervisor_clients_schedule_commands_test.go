@@ -77,6 +77,55 @@ func TestListAgentPeersExcludesStaleWorkerInstanceSnapshot(t *testing.T) {
 	}
 }
 
+func TestListAgentPeersUsesTypedPeerProjection(t *testing.T) {
+	requester := NewResidentWorker("requester", WorkerDescriptor{AuthenticationToken: "request-token", Lifecycle: "ready", RootActiveSessionID: "request-active"}, "")
+	requester.route.Connected = true
+	requester.route.SessionReady = true
+	peer := NewResidentWorker("peer", WorkerDescriptor{Lifecycle: "ready", RootActiveSessionID: "peer-active"}, "")
+	peer.route.Connected = true
+	peer.route.SessionReady = true
+	supervisor := &Supervisor{registry: NewSessionRegistry(), lastPublishedRoster: map[string]json.RawMessage{}}
+	supervisor.registry.Insert(requester)
+	supervisor.registry.Insert(peer)
+	row, err := json.Marshal(map[string]any{"workerId": "peer", "summary": map[string]any{
+		"activeSessionId": "peer-active", "sessionId": 12, "runtimeKind": 7, "cwd": false,
+		"isStreaming": "invalid", "unfinishedActionCount": -1, "sessionName": 4,
+		"sessionFile": 9, "rosterStatus": 12,
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	supervisor.lastPublishedRoster["peer-agent"] = row
+	payload := json.RawMessage(`{"workerToken":"request-token"}`)
+	request := clientCommandContext{ctx: context.Background(), envelope: ParsedDaemonCommand{ID: "id", Type: "list_agent_peers", Command: payload}}
+	result, handled := supervisor.listAgentPeers(request)
+	if !handled || len(result.Frames) != 1 {
+		t.Fatalf("expected one response; handled=%v frames=%d", handled, len(result.Frames))
+	}
+	var response struct {
+		Success bool `json:"success"`
+		Data    struct {
+			Peers []map[string]any `json:"peers"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(result.Frames[0], &response); err != nil {
+		t.Fatal(err)
+	}
+	if !response.Success || len(response.Data.Peers) != 1 {
+		t.Fatalf("unexpected peer response: %+v", response)
+	}
+	got := response.Data.Peers[0]
+	if got["activeSessionId"] != "peer-active" || got["sessionId"] != "" || got["runtimeKind"] != "top-level" || got["cwd"] != "" || got["isStreaming"] != false || got["unfinishedActionCount"] != float64(0) || got["status"] != "idle" {
+		t.Fatalf("malformed summary values escaped peer projection: %#v", got)
+	}
+	if _, ok := got["sessionName"]; ok {
+		t.Fatalf("non-string session name was projected: %#v", got)
+	}
+	if _, ok := got["sessionPath"]; ok {
+		t.Fatalf("non-string session file was projected: %#v", got)
+	}
+}
+
 func TestListAgentPeersRejectsNegativeThresholdOnCommandPath(t *testing.T) {
 	requester := NewResidentWorker("requester", WorkerDescriptor{AuthenticationToken: "request-token"}, "")
 	supervisor := &Supervisor{registry: NewSessionRegistry()}

@@ -437,36 +437,7 @@ func (s *Supervisor) listAgentPeers(request clientCommandContext) (ClientDispatc
 			}
 			continue
 		}
-		peer := map[string]any{"activeSessionId": summary["activeSessionId"], "sessionId": summary["sessionId"], "runtimeKind": summary["runtimeKind"], "cwd": summary["cwd"], "isStreaming": summary["isStreaming"], "unfinishedActionCount": summary["unfinishedActionCount"]}
-		if peer["activeSessionId"] == nil {
-			peer["activeSessionId"] = summary["id"]
-		}
-		if peer["runtimeKind"] == nil {
-			peer["runtimeKind"] = "top-level"
-		}
-		if peer["cwd"] == nil {
-			peer["cwd"] = ""
-		}
-		if peer["isStreaming"] == nil {
-			peer["isStreaming"] = false
-		}
-		if peer["unfinishedActionCount"] == nil {
-			peer["unfinishedActionCount"] = 0
-		}
-		for _, key := range []string{"sessionName", "parentActiveSessionId", "parentSessionId", "parentSessionPath", "progressNote", "toolUseCount", "workerInstanceId", "rosterDeltaSequence", "rlmDepth", "rlmChildId"} {
-			if value, ok := summary[key]; ok && value != nil {
-				peer[key] = value
-			}
-		}
-		if value, ok := summary["sessionFile"]; ok {
-			peer["sessionPath"] = value
-		}
-		if value, ok := summary["rosterStatus"]; ok {
-			peer["status"] = value
-		} else {
-			peer["status"] = "idle"
-		}
-		peers = append(peers, peer)
+		peers = append(peers, agentPeerSummary(summary))
 	}
 	key := "peers"
 	if contextHealth {
