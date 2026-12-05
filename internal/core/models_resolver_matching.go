@@ -114,7 +114,7 @@ func BuildFallbackModel(provider, id string, available []types.Model) *types.Mod
 	if src == nil {
 		src = first
 	}
-	m := *src
+	m := cloneModel(*src)
 	m.ID = id
 	m.Name = id
 	return &m
