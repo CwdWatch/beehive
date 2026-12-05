@@ -108,6 +108,15 @@ func TestFindMatchesSelectorsInCreationOrder(t *testing.T) {
 	}
 }
 
+func TestElapsedMSClampsFutureStart(t *testing.T) {
+	if got := elapsedMS(42, 50); got != 0 {
+		t.Fatalf("future start elapsed = %d", got)
+	}
+	if got := elapsedMS(50, 42); got != 8 {
+		t.Fatalf("elapsed = %d", got)
+	}
+}
+
 func TestReseedFromLedgerRestoresLiveChildMetadata(t *testing.T) {
 	root := t.TempDir()
 	agentDir := filepath.Join(root, "agent")

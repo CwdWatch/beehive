@@ -540,7 +540,7 @@ func (r ChildRecord) Entry(nowMS uint64) core.RlmSubagentEntry {
 	running := r.State.IsRunning() || r.followUpRunning
 	active := r.ActiveSessionID
 	replied := r.repliedSinceTask
-	duration := nowMS - r.StartedAtMS
+	duration := elapsedMS(nowMS, r.StartedAtMS)
 	label := r.Label
 	entry := core.RlmSubagentEntry{RlmChildID: r.ChildID, ActiveSessionID: &active, SessionID: r.SessionID, SessionName: r.SessionName, SessionDir: r.SessionDir, Status: r.State.Status(), ToolUseCount: r.toolUseCount, DurationMS: &duration, AnswerPreview: r.AnswerPreview, RepliedSinceTask: &replied, ProgressNote: r.progressNote, LastActivityAt: &r.StartedAtMS}
 	if running {
@@ -561,7 +561,7 @@ func (r ChildRecord) CollectResult(nowMS uint64) core.RlmChildResult {
 	if r.followUpRunning {
 		status = "running"
 	}
-	duration := nowMS - r.StartedAtMS
+	duration := elapsedMS(nowMS, r.StartedAtMS)
 	replied := r.repliedSinceTask
 	return core.RlmChildResult{RlmChildID: r.ChildID, SessionName: &name, SessionDir: &dir, Status: status, Settled: settled, AnswerPreview: r.AnswerPreview, AnswerText: r.answerText, Error: r.State.Error(), DurationMS: &duration, ToolUseCount: r.toolUseCount, RepliedSinceTask: &replied}
 }
@@ -569,7 +569,7 @@ func (r ChildRecord) CollectResult(nowMS uint64) core.RlmChildResult {
 // DeletedCollectResult turns a delete receipt into a terminal collect result.
 func (d deletedChild) CollectResult(nowMS uint64) core.RlmChildResult {
 	name, dir, errText := d.sessionName, d.sessionDir, d.error
-	duration := nowMS - d.startedAtMS
+	duration := elapsedMS(nowMS, d.startedAtMS)
 	return core.RlmChildResult{RlmChildID: string(d.rlmChildID), SessionName: &name, SessionDir: &dir, Status: "cancelled", Settled: true, AnswerPreview: d.answerPreview, Error: &errText, DurationMS: &duration}
 }
 

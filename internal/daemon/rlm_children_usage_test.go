@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"math"
 	"os"
 	"testing"
 )
@@ -9,8 +10,27 @@ type usageSinkFunc func(RLMChildUsageReport) bool
 
 func (f usageSinkFunc) Record(report RLMChildUsageReport) bool { return f(report) }
 
+func childUsageFixture(input, output, totalTokens uint64, totalCost float64) map[string]any {
+	return map[string]any{
+		"input": float64(input), "output": float64(output), "cacheRead": float64(0), "cacheWrite": float64(0), "totalTokens": float64(totalTokens),
+		"cost": map[string]any{"input": float64(0), "output": float64(0), "cacheRead": float64(0), "cacheWrite": float64(0), "total": totalCost},
+	}
+}
+
+func childAssistantRow(id, stopReason string, usage map[string]any) SessionEntry {
+	return SessionEntry{Type: "message", ID: id, Fields: map[string]any{"message": map[string]any{"role": "assistant", "stopReason": stopReason, "usage": usage}}}
+}
+
+func childSpawnRow() SessionEntry {
+	return SessionEntry{Type: "custom_message", ID: "spawn-row", Fields: map[string]any{"customType": AgentMessageCustomType, "details": map[string]any{"id": "spawn:sub-1"}}}
+}
+
+func childAttributionRow(id, target string, childUsage, aggregateUsage map[string]any) SessionEntry {
+	return SessionEntry{Type: "child_usage_attributed", ID: id, Fields: map[string]any{"targetId": target, "origin": string(ChildUsageSpawnTask), "childUsage": childUsage, "aggregateUsage": aggregateUsage}}
+}
+
 func TestEmitChildUsageRetriesFrozenReportAndAdvancesCursorAfterPersistence(t *testing.T) {
-	entries := []SessionEntry{{Type: "message", Fields: map[string]any{"message": map[string]any{"role": "assistant", "usage": map[string]any{"input": float64(3)}}}}}
+	entries := []SessionEntry{childAssistantRow("", "stop", childUsageFixture(3, 0, 3, 0))}
 	record := &ChildUsageRecord{ChildID: "child", Rows: entries}
 	var first RLMChildUsageReport
 	if EmitChildUsage(record, "attempt", usageSinkFunc(func(report RLMChildUsageReport) bool {
@@ -46,7 +66,7 @@ func TestForgetChildUsageRetainsRegistrationUntilReportPersists(t *testing.T) {
 		attempts++
 		return attempts > 1
 	}))
-	record := &ChildRecord{ChildID: "child", usage: &ChildUsageRecord{ChildID: "child", Rows: []SessionEntry{{Type: "message", Fields: map[string]any{"message": map[string]any{"role": "assistant", "usage": map[string]any{"input": float64(1)}}}}}}}
+	record := &ChildRecord{ChildID: "child", usage: &ChildUsageRecord{ChildID: "child", Rows: []SessionEntry{childAssistantRow("", "stop", childUsageFixture(1, 0, 1, 0))}}}
 	if s.forgetChildUsage(record) {
 		t.Fatal("forgot registration despite failed report")
 	}
@@ -63,7 +83,7 @@ func TestForgetChildUsageRetainsRegistrationUntilReportPersists(t *testing.T) {
 
 func TestPrimeChildUsageCursorSkipsExistingJournalRows(t *testing.T) {
 	path := t.TempDir() + "/session.jsonl"
-	journal := `{"type":"message","id":"old","message":{"role":"assistant","usage":{"input":5}}}` + "\n"
+	journal := `{"type":"message","id":"old","message":{"role":"assistant","usage":{"input":5,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":5,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}}}}` + "\n"
 	if err := os.WriteFile(path, []byte(journal), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -72,9 +92,66 @@ func TestPrimeChildUsageCursorSkipsExistingJournalRows(t *testing.T) {
 	if record.usage.AttributedRows != 1 || len(record.usage.Rows) != 1 {
 		t.Fatalf("cursor not primed at existing tail: %+v", record.usage)
 	}
-	record.usage.Rows = append(record.usage.Rows, SessionEntry{Type: "message", Fields: map[string]any{"message": map[string]any{"role": "assistant", "usage": map[string]any{"input": float64(2)}}}})
+	record.usage.Rows = append(record.usage.Rows, SessionEntry{Type: "message", Fields: map[string]any{"message": map[string]any{"role": "assistant", "usage": childUsageFixture(2, 0, 2, 0)}}})
 	batches, next := ChildUsageBatches(record.usage.Rows, record.usage.AttributedRows)
 	if next != 2 || len(batches) != 1 || batches[0].Usage["input"] != float64(2) {
 		t.Fatalf("pre-existing usage was not skipped: batches=%+v next=%d", batches, next)
+	}
+}
+
+func TestChildUsageBatchesFoldBilledStoreRows(t *testing.T) {
+	entries := []SessionEntry{
+		childSpawnRow(),
+		childAssistantRow("a1", "toolUse", childUsageFixture(10, 5, 15, 0.01)),
+		childAssistantRow("a2", "stop", childUsageFixture(20, 8, 28, 0.02)),
+		{Type: "compaction", ID: "k1", Fields: map[string]any{"usage": childUsageFixture(40, 4, 44, 0.04)}},
+		{Type: "custom", ID: "m1", Fields: map[string]any{"customType": "model_usage", "data": map[string]any{"provider": "p", "modelId": "m", "usage": childUsageFixture(7, 1, 8, 0.005)}}},
+	}
+	batches, cursor := ChildUsageBatches(entries, 0)
+	if cursor != len(entries) || len(batches) != 1 || batches[0].Origin != ChildUsageSpawnTask {
+		t.Fatalf("batches=%+v cursor=%d", batches, cursor)
+	}
+	usage := batches[0].Usage
+	cost := mapValue(usage["cost"])
+	costTotal, ok := cost["total"].(float64)
+	if usage["input"] != float64(77) || usage["output"] != float64(18) || usage["totalTokens"] != float64(95) || !ok || math.Abs(costTotal-0.075) > 1e-9 {
+		t.Fatalf("folded usage = %#v", usage)
+	}
+}
+
+func TestChildUsageBatchesAttributeLateRowsToTargetOnce(t *testing.T) {
+	entries := []SessionEntry{childSpawnRow(), childAssistantRow("a1", "toolUse", childUsageFixture(100, 10, 110, 0))}
+	first, cursor := ChildUsageBatches(entries, 0)
+	if len(first) != 1 || first[0].Usage["input"] != float64(100) {
+		t.Fatalf("first-window usage = %+v", first)
+	}
+	entries = append(entries,
+		childAttributionRow("g1", "a1", childUsageFixture(30, 3, 33, 0), childUsageFixture(130, 13, 143, 0)),
+		SessionEntry{Type: "message", ID: "u1", Fields: map[string]any{"message": map[string]any{"role": "user"}}},
+		childAssistantRow("a2", "toolUse", childUsageFixture(12, 3, 15, 0)),
+		childAttributionRow("g2", "a2", childUsageFixture(7, 2, 9, 0), childUsageFixture(19, 5, 24, 0)),
+	)
+	batches, next := ChildUsageBatches(entries, cursor)
+	if next != len(entries) || len(batches) != 2 {
+		t.Fatalf("late attribution batches=%+v next=%d", batches, next)
+	}
+	if batches[0].Origin != ChildUsageSpawnTask || batches[0].Usage["input"] != float64(30) || batches[1].Origin != ChildUsageDirectUser || batches[1].Usage["input"] != float64(12) {
+		t.Fatalf("late attribution batches=%+v", batches)
+	}
+}
+
+func TestChildUsageBatchesExcludeLateAttributionsForFailedTargets(t *testing.T) {
+	for _, stopReason := range []string{"error", "aborted"} {
+		entries := []SessionEntry{
+			childSpawnRow(),
+			childAssistantRow("a1", stopReason, childUsageFixture(130, 13, 143, 0.03)),
+			childAttributionRow("g1", "a1", childUsageFixture(30, 3, 33, 0.01), childUsageFixture(160, 16, 176, 0.04)),
+		}
+		for _, from := range []int{0, 2} {
+			batches, next := ChildUsageBatches(entries, from)
+			if len(batches) != 0 || next != len(entries) {
+				t.Fatalf("%s target cursor %d: batches=%+v next=%d", stopReason, from, batches, next)
+			}
+		}
 	}
 }

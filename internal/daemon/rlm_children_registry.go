@@ -238,6 +238,13 @@ func unknownSession(err error) bool {
 	return false
 }
 
+func elapsedMS(nowMS, startedAtMS uint64) uint64 {
+	if nowMS < startedAtMS {
+		return 0
+	}
+	return nowMS - startedAtMS
+}
+
 // ledgerChildRecords rebuilds the current parent's records from live ledger edges.
 func ledgerChildRecords(ledger *RLMChildLedger, parentFile string) []ChildRecord {
 	if ledger == nil || !ledger.sessionsDirConfigured || parentFile == "" {

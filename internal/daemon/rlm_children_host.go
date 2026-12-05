@@ -397,7 +397,7 @@ func (s *SupervisorChildSessions) DeleteSubagent(target string) (core.RlmDeleteS
 			return core.RlmDeleteSubagentResult{}, err
 		}
 		nowMS := uint64(time.Now().UnixMilli())
-		duration := nowMS - deleted.startedAtMS
+		duration := elapsedMS(nowMS, deleted.startedAtMS)
 		activeSessionID := deleted.activeSessionID
 		startedAt := deleted.startedAtMS
 		entry := core.RlmSubagentEntry{RlmChildID: string(deleted.rlmChildID), ActiveSessionID: &activeSessionID, SessionID: deleted.sessionID, SessionName: deleted.sessionName, SessionDir: deleted.sessionDir, Status: deleted.status, DurationMS: &duration, AnswerPreview: deleted.answerPreview, LastActivityAt: &startedAt}
