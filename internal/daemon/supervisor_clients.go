@@ -23,9 +23,20 @@ func ClientCommandPayload(command json.RawMessage, clientID string) (string, jso
 		return "", nil, fmt.Errorf("decode daemon command: %w", err)
 	}
 	payload := envelope
-	if nested, ok := envelope.Values["command"]; ok {
-		if err := json.Unmarshal(nested, &payload); err != nil {
-			return "", nil, fmt.Errorf("decode nested daemon command: %w", err)
+	var envelopeType string
+	_ = json.Unmarshal(envelope.Values["type"], &envelopeType)
+	if envelopeType == "" || envelopeType == "command" {
+		if nested, ok := envelope.Values["command"]; ok {
+			var nestedFields map[string]json.RawMessage
+			if err := json.Unmarshal(nested, &nestedFields); err == nil && nestedFields != nil {
+				if err := json.Unmarshal(nested, &payload); err != nil {
+					return "", nil, fmt.Errorf("decode nested daemon command: %w", err)
+				}
+			} else if envelopeType == "command" {
+				return "", nil, fmt.Errorf("decode nested daemon command: expected command object")
+			}
+		} else if envelopeType == "command" {
+			return "", nil, fmt.Errorf("decode nested daemon command: missing command object")
 		}
 	}
 	kind := ClientCommandType(command)
@@ -92,15 +103,7 @@ func ClientCommandDomain(command json.RawMessage) string {
 // hasNoActiveSessionSelector matches the Rust Option semantics: absent and null
 // selectors are catalog operations; an empty string is a present selector.
 func hasNoActiveSessionSelector(command json.RawMessage) bool {
-	var fields map[string]json.RawMessage
-	if json.Unmarshal(command, &fields) != nil {
-		return false
-	}
-	if nested, ok := fields["command"]; ok {
-		if json.Unmarshal(nested, &fields) != nil {
-			return false
-		}
-	}
+	fields := clientCommandFields(command)
 	selector, ok := fields["activeSessionId"]
 	return !ok || string(selector) == "null"
 }

@@ -22,19 +22,32 @@ type ClientCommandEnvelope struct {
 	Command json.RawMessage `json:"command"`
 }
 
+// clientCommandFields returns the command object from a bare command or command envelope.
+func clientCommandFields(command json.RawMessage) map[string]json.RawMessage {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(command, &fields) != nil || fields == nil {
+		return nil
+	}
+	var envelopeType string
+	_ = json.Unmarshal(fields["type"], &envelopeType)
+	if envelopeType != "" && envelopeType != "command" {
+		return fields
+	}
+	var nested map[string]json.RawMessage
+	if json.Unmarshal(fields["command"], &nested) == nil && nested != nil {
+		return nested
+	}
+	if envelopeType == "command" {
+		return nil
+	}
+	return fields
+}
+
 // ClientCommandType resolves the command type from a bare command or envelope.
 func ClientCommandType(command json.RawMessage) string {
-	var v map[string]json.RawMessage
-	if json.Unmarshal(command, &v) != nil {
-		return ""
-	}
-	if nested, ok := v["command"]; ok {
-		command = nested
-		v = nil
-		_ = json.Unmarshal(command, &v)
-	}
+	fields := clientCommandFields(command)
 	var kind string
-	_ = json.Unmarshal(v["type"], &kind)
+	_ = json.Unmarshal(fields["type"], &kind)
 	return kind
 }
 
@@ -42,15 +55,7 @@ func ClientCommandType(command json.RawMessage) string {
 // command envelope. The boolean preserves Rust Option semantics: null/absent is false,
 // while an explicitly empty string is present and will fail route resolution.
 func ClientActiveSessionSelector(command json.RawMessage) (string, bool) {
-	var fields map[string]json.RawMessage
-	if json.Unmarshal(command, &fields) != nil {
-		return "", false
-	}
-	if nested, ok := fields["command"]; ok {
-		if json.Unmarshal(nested, &fields) != nil {
-			return "", false
-		}
-	}
+	fields := clientCommandFields(command)
 	raw, ok := fields["activeSessionId"]
 	if !ok || string(raw) == "null" {
 		return "", false
@@ -67,12 +72,7 @@ func ClientActiveSessionSelector(command json.RawMessage) (string, bool) {
 func ClientResponseSpliceable(command, reply json.RawMessage, rebound bool) bool {
 	kind := ClientCommandType(command)
 	attachFamily := kind == "attach" || kind == "reattach"
-	var commandFields map[string]json.RawMessage
-	if json.Unmarshal(command, &commandFields) == nil {
-		if nested, ok := commandFields["command"]; ok {
-			_ = json.Unmarshal(nested, &commandFields)
-		}
-	}
+	commandFields := clientCommandFields(command)
 	clientWantsChunked := false
 	if attachFamily {
 		var capabilities []string

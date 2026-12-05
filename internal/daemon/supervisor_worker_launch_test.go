@@ -119,6 +119,22 @@ func (f *launchOpsFake) SpawnMonitor(*ResidentWorker, WorkerProcess) {
 	f.calls = append(f.calls, "monitor")
 }
 
+func TestNewResidentUsesDisplayIDForRootActiveSession(t *testing.T) {
+	supervisor := &Supervisor{options: SupervisorOptions{SocketPath: "/tmp/supervisor.sock"}, descriptorDir: t.TempDir()}
+	resident, err := (supervisorWorkerLaunchOperations{supervisor: supervisor}).NewResident(WorkerCreatePlan{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resident.WorkerID != resident.Descriptor.RootActiveSessionID || len(resident.WorkerID) != 12 {
+		t.Fatalf("worker/root active session ids = %q/%q", resident.WorkerID, resident.Descriptor.RootActiveSessionID)
+	}
+	for _, digit := range resident.WorkerID {
+		if !((digit >= '0' && digit <= '9') || (digit >= 'a' && digit <= 'f')) {
+			t.Fatalf("worker id is not lowercase hexadecimal: %q", resident.WorkerID)
+		}
+	}
+}
+
 func TestLaunchWorkerRegistersBeforeSpawnAndTransfersToMonitor(t *testing.T) {
 	f := &launchOpsFake{summary: json.RawMessage(`{"sessionFile":"/tmp/session"}`), process: &launchProcessFake{}}
 	resident, summary, err := LaunchWorker(context.Background(), f, WorkerCreateInput{}, nil)

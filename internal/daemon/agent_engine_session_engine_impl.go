@@ -636,6 +636,9 @@ func (e *AgentSessionEngine) SwitchModel(selection EngineModelSelection) bool {
 			return false
 		}
 	}
+	if e.children != nil {
+		e.children.SetModel(model.Provider + "/" + model.ID)
+	}
 	return true
 }
 
@@ -951,13 +954,15 @@ func (e *AgentSessionEngine) ConfigureRLMIdentity(identity RlmSessionIdentity) e
 	}
 	e.rlmDepth.Store(identity.RLMDepth)
 	e.factoryChild.Store(identity.FactoryChild)
-	if identity.RLMMaxDepth != nil {
-		e.rlmMaxDepth.Store(*identity.RLMMaxDepth)
-		e.rlmMaxDepthSource = "chat"
-	}
 	if identity.CWD != nil {
 		e.SetCWD(*identity.CWD)
 	}
+	maxDepth, source := core.ResolveRlmMaxDepth(identity.SessionFile, identity.RLMMaxDepth, e.CWD(), e.config.AgentDir)
+	runtimeDepth := uint32(min(maxDepth, uint64(^uint32(0))))
+	e.stateMu.Lock()
+	e.rlmMaxDepth.Store(runtimeDepth)
+	e.rlmMaxDepthSource = source
+	e.stateMu.Unlock()
 	if identity.SessionFile != nil {
 		e.SetSessionFile(identity.SessionFile)
 	}
@@ -973,6 +978,9 @@ func (e *AgentSessionEngine) ConfigureRLMIdentity(identity RlmSessionIdentity) e
 		e.semanticIdentity = nil
 	}
 	e.wiringMu.Unlock()
+	if e.children != nil {
+		e.children.SetIdentity(ParentIdentity{RLMDepth: identity.RLMDepth, RLMMaxDepth: runtimeDepth, CWD: identity.CWD, SessionID: identity.SessionID, SessionFile: identity.SessionFile, Thinking: identity.Thinking, ChildScript: identity.ChildScript})
+	}
 	if identity.Thinking != nil {
 		e.modelSelection.Configure(EngineModelSelection{Thinking: identity.Thinking})
 	}

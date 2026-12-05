@@ -36,6 +36,9 @@ func (e *AgentSessionEngine) buildCoreSession(ctx context.Context, model types.M
 	if !ok {
 		return nil, fmt.Errorf("model conversion failed")
 	}
+	if e.children != nil {
+		e.children.SetModel(model.Provider + "/" + model.ID)
+	}
 	if e.config.SessionDir != nil && *e.config.SessionDir != "" {
 		if err := os.MkdirAll(*e.config.SessionDir, 0700); err != nil {
 			return nil, fmt.Errorf("create session directory: %w", err)

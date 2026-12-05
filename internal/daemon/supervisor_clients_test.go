@@ -23,6 +23,37 @@ func TestClientCommandPayloadFlattensCreateConfigInOrder(t *testing.T) {
 	}
 }
 
+func TestExecuteBashAndWaitCommandFieldRemainsPayload(t *testing.T) {
+	command := json.RawMessage(`{"type":"execute_bash_and_wait","activeSessionId":"active","command":"printf ok"}`)
+	if got := ClientCommandType(command); got != "execute_bash_and_wait" {
+		t.Fatalf("command type = %q", got)
+	}
+	if got := SalvageCommandType(string(command)); got == nil || *got != "execute_bash_and_wait" {
+		t.Fatalf("salvaged command type = %v", got)
+	}
+	if selector, ok := ClientActiveSessionSelector(command); !ok || selector != "active" {
+		t.Fatalf("active session selector = %q, present = %t", selector, ok)
+	}
+	kind, payload, err := ClientCommandPayload(command, "client")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if kind != "execute_bash_and_wait" {
+		t.Fatalf("worker command type = %q", kind)
+	}
+	var got struct {
+		ActiveSessionID string `json:"activeSessionId"`
+		Command         string `json:"command"`
+		ClientID        string `json:"clientId"`
+	}
+	if err := json.Unmarshal(payload, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.ActiveSessionID != "active" || got.Command != "printf ok" || got.ClientID != "client" {
+		t.Fatalf("worker payload = %+v", got)
+	}
+}
+
 func TestClientAttachPayloadSeparatesClientAndWorkerCapabilities(t *testing.T) {
 	command := json.RawMessage(`{"type":"attach","activeSessionId":"a","capabilities":["chunked_snapshot","unknown","event_sequence"]}`)
 	kind, payload, err := ClientCommandPayload(command, "client")

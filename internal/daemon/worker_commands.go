@@ -570,6 +570,8 @@ func (w *Worker) DispatchCommand(ctx context.Context, command string, payload js
 		return w.HandleAbortRetry()
 	case WorkerHandlerHandleAbortBash:
 		return w.HandleAbortBash()
+	case WorkerHandlerHandleKernelBashActivity:
+		return w.HandleKernelBashActivity(ctx, command, payload)
 	case WorkerHandlerHandleWaitForHeadlessCompletion:
 		return w.HandleWaitForHeadlessCompletionWithPayload(ctx, payload)
 	case WorkerHandlerHandleMarkAnthropicWarningShown:
@@ -633,6 +635,8 @@ func (w *Worker) DispatchCommand(ctx context.Context, command string, payload js
 		return w.HandleSetMCPStaticToken(payload)
 	case WorkerHandlerHandleRemoveMcpConnection:
 		return w.HandleRemoveMCPConnection(payload)
+	case WorkerHandlerHandleReplaceAcpMcpServers:
+		return w.HandleReplaceAcpMcpServers(payload)
 	case WorkerHandlerHandleKill:
 		return w.HandleKill(ctx, payload)
 	case WorkerHandlerHandleSetScopedModels:

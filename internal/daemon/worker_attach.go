@@ -263,6 +263,9 @@ func attachSessionSummary(w *Worker, core SessionCore) SessionSummary {
 		details := readConnectionModelDetails(w.Engine)
 		connection := details.capture(w.Engine, w.userBash)
 		inputs := summaryInputSnapshot{Core: core, Model: details.model, ThinkingLevel: connection.thinkingLevel, BashRunning: connection.isBashRunning}
+		if core.Store != nil {
+			captureSessionSummaryInputs(&inputs, core.Store)
+		}
 		if engine, ok := w.Engine.(*AgentSessionEngine); ok {
 			inputs.ModelFallbackMessage = engine.ModelFallbackMessage()
 			inputs.QuotaParked = engine.IsQuotaParked(time.Now())
@@ -401,6 +404,11 @@ func attachSessionSummaryWithInputs(w *Worker, core SessionCore, inputs summaryI
 	if w.Config.WorkerInstanceID != "" {
 		workerInstanceID = &w.Config.WorkerInstanceID
 	}
+	var rosterDeltaSequence *uint64
+	if engine, ok := w.Engine.(*AgentSessionEngine); ok {
+		sequence := engine.rosterDeltaSequence.Load()
+		rosterDeltaSequence = &sequence
+	}
 	return SessionSummary{
 		ID: core.ActiveSessionID, Lifecycle: lifecycle, Activity: activity, IsSessionActive: active,
 		HasRegisteredCronJob: &registeredCron, RlmDepth: &rlfDepth, ActiveSessionID: &activeSessionID,
@@ -411,7 +419,7 @@ func attachSessionSummaryWithInputs(w *Worker, core SessionCore, inputs summaryI
 		SessionActions: sessionSnapshot(&core), Created: created, Modified: modified, LastActivityAt: lastActivityAt, FirstMessage: firstMessage,
 		ProgressNote: progress, ToolUseCount: toolCountPtr, ContextHealth: contextHealth, ParentSessionPath: parentSessionPath,
 		ParentActiveSessionID: core.ParentActiveSessionID, ParentSessionID: core.ParentSessionID, RlmChildID: core.RLMChildID,
-		Usage: usage, WorkerState: &workerState, WorkerPid: &workerPID, WorkerInstanceID: workerInstanceID,
+		Usage: usage, WorkerState: &workerState, WorkerPid: &workerPID, RosterDeltaSequence: rosterDeltaSequence, WorkerInstanceID: workerInstanceID,
 		Model: model, ModelFallbackMessage: fallback, RuntimeKind: &runtimeKind, UnfinishedActionCount: &unfinished,
 		AnthropicWarningShown: anthropicWarning,
 	}

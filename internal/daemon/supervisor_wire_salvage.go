@@ -17,15 +17,9 @@ func SalvageID(line string) *string {
 
 // SalvageCommandType extracts the command type from a bare command or envelope.
 func SalvageCommandType(line string) *string {
-	var value map[string]json.RawMessage
-	if json.Unmarshal([]byte(line), &value) != nil {
+	command := clientCommandFields(json.RawMessage(line))
+	if command == nil {
 		return nil
-	}
-	command := value
-	if raw, ok := value["command"]; ok {
-		if json.Unmarshal(raw, &command) != nil {
-			return nil
-		}
 	}
 	var commandType string
 	if json.Unmarshal(command["type"], &commandType) != nil {

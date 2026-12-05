@@ -79,7 +79,7 @@ func (operations supervisorWorkerLaunchOperations) ShuttingDown() bool {
 
 func (operations supervisorWorkerLaunchOperations) NewResident(plan WorkerCreatePlan, ownerClientID *string) (*ResidentWorker, error) {
 	supervisor := operations.supervisor
-	workerID := uuid.NewString()
+	workerID := NewDisplayID()
 	instanceID := uuid.NewString()
 	createdAt := time.Now().UTC().Format("2006-01-02T15:04:05.000Z")
 	var sessionPath *string

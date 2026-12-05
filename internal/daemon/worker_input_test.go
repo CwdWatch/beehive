@@ -478,12 +478,14 @@ func TestWorkerGetSessionMessagesAppliesRoleFilter(t *testing.T) {
 	}
 }
 
-func TestWorkerGetStateProjectsSessionSummary(t *testing.T) {
+func TestWorkerGetStateProjectsRustSessionSummary(t *testing.T) {
 	store := &SessionFile{Header: SessionHeader{ID: "s1", Timestamp: "2024-01-01T00:00:00Z"}, byID: map[string]int{}}
 	if _, err := store.PersistEntry("message", map[string]json.RawMessage{"message": json.RawMessage(`{"role":"user","content":"hello"}`)}, "2024-01-01T00:00:00Z"); err != nil {
 		t.Fatal(err)
 	}
-	worker := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
+	engine := &AgentSessionEngine{modelSelection: NewModelSelectionState(EngineModelSelection{})}
+	engine.rosterDeltaSequence.Store(4)
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "active", WorkerInstanceID: "worker-instance"}, engine)
 	worker.Core.Created = true
 	worker.Core.Store = store
 	worker.Core.Steering = []QueuedItem{{Message: "next"}}
@@ -491,12 +493,62 @@ func TestWorkerGetStateProjectsSessionSummary(t *testing.T) {
 	if !response.Success {
 		t.Fatalf("get state: %+v", response)
 	}
-	data := response.Data.(map[string]any)
-	if data["id"] != "active" || data["lifecycle"] != "live" || data["messageCount"] != 1 {
-		t.Fatalf("summary: %#v", data)
+	encoded, err := json.Marshal(response.Data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var data map[string]json.RawMessage
+	if err := json.Unmarshal(encoded, &data); err != nil {
+		t.Fatal(err)
+	}
+	for key, want := range map[string]string{
+		"id": `"active"`, "activeSessionId": `"active"`, "sessionId": `"s1"`,
+		"lifecycle": `"live"`, "messageCount": "1", "firstMessage": `"hello"`,
+		"hasRegisteredCronJob": "false", "thinkingLevel": `"off"`,
+		"isQuotaParked": "false", "isBashRunning": "false", "rosterDeltaSequence": "4",
+		"workerInstanceId": `"worker-instance"`, "anthropicWarningShown": "false", "daybreakBlue": "false",
+	} {
+		if got := string(data[key]); got != want {
+			t.Errorf("%s = %s, want %s", key, got, want)
+		}
+	}
+	for _, key := range []string{"lastActivityAt", "rlmDepth", "sessionActions", "contextHealth", "workerState", "workerPid"} {
+		if _, ok := data[key]; !ok {
+			t.Errorf("summary is missing %s: %s", key, encoded)
+		}
+	}
+	var health map[string]json.RawMessage
+	if err := json.Unmarshal(data["contextHealth"], &health); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := health["activeMsSinceCompaction"]; !ok {
+		t.Errorf("context health is missing activeMsSinceCompaction: %s", data["contextHealth"])
+	}
+	for _, key := range []string{"sessionName", "toolUseCount"} {
+		if _, ok := data[key]; ok {
+			t.Errorf("summary includes absent optional %s: %s", key, encoded)
+		}
+	}
+
+	empty := NewWorker(WorkerConfig{ActiveSessionID: "empty"}, nil)
+	empty.Core.Created = true
+	empty.Core.Store = &SessionFile{Header: SessionHeader{ID: "empty-session"}, byID: map[string]int{}}
+	response = empty.DispatchCommand(context.Background(), "get_state", nil)
+	if !response.Success {
+		t.Fatalf("empty get state: %+v", response)
+	}
+	encoded, err = json.Marshal(response.Data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data = nil
+	if err := json.Unmarshal(encoded, &data); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := data["firstMessage"]; ok {
+		t.Errorf("summary includes absent firstMessage: %s", encoded)
 	}
 }
-
 func TestWorkerSetAutoCompactionUpdatesState(t *testing.T) {
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "s1"}, nil)
 	worker.Core.Created = true
