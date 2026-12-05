@@ -613,13 +613,15 @@ func (e *AgentSessionEngine) RLMMaxDepthStatus() map[string]any {
 }
 
 // SetRLMMaxDepth updates the live bound and records whether it was globally configured.
-func (e *AgentSessionEngine) SetRLMMaxDepth(maxDepth uint32, global bool) {
+func (e *AgentSessionEngine) SetRLMMaxDepth(maxDepth uint32, global bool) *string {
 	e.rlmMaxDepth.Store(maxDepth)
 	if global {
 		e.rlmMaxDepthSource = "global"
-	} else {
-		e.rlmMaxDepthSource = "chat"
+		return e.WriteGlobalRLMMaxDepth(uint64(maxDepth))
 	}
+	e.rlmMaxDepthSource = "chat"
+	e.PersistMaxDepthState(uint64(maxDepth))
+	return nil
 }
 
 // RLMDepth returns this worker's recursion depth.
