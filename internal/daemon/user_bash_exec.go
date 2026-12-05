@@ -90,12 +90,23 @@ type bashCapture struct {
 	spillPath string
 }
 
-func (c *bashCapture) Write(data []byte) (int, error) {
-	text := sanitizeBashOutput(string(data))
+type bashStreamWriter struct {
+	capture *bashCapture
+	decoder StreamingUtf8
+}
+
+func (w *bashStreamWriter) Write(data []byte) (int, error) {
+	w.capture.addText(w.decoder.DecodeChunk(data))
+	return len(data), nil
+}
+func (w *bashStreamWriter) Flush() { w.capture.addText(w.decoder.Flush()) }
+
+func (c *bashCapture) addText(raw string) {
+	text := sanitizeBashOutput(raw)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if text == "" {
-		return len(data), nil
+		return
 	}
 	c.total += len(text)
 	if c.spill == nil && c.total > DefaultBashMaxBytes {
@@ -116,7 +127,6 @@ func (c *bashCapture) Write(data []byte) (int, error) {
 	if c.stream {
 		c.worker.emitEngineWorkerEvent(map[string]any{"type": "bash_output", "chunk": text})
 	}
-	return len(data), nil
 }
 
 func (w *Worker) HandleExecuteBash(payload json.RawMessage) DaemonResponse {
@@ -217,8 +227,10 @@ func (w *Worker) runUserBash(ctx context.Context, command string, stream bool) (
 	cmd.Dir = cwd
 	core.SetNewProcessGroup(cmd)
 	capture := &bashCapture{worker: w, stream: stream}
-	cmd.Stdout = capture
-	cmd.Stderr = capture
+	stdoutWriter := &bashStreamWriter{capture: capture}
+	stderrWriter := &bashStreamWriter{capture: capture}
+	cmd.Stdout = stdoutWriter
+	cmd.Stderr = stderrWriter
 	cmd.WaitDelay = 100 * time.Millisecond
 	if e = cmd.Start(); e != nil {
 		return bashOutcome{}, e
@@ -235,6 +247,8 @@ func (w *Worker) runUserBash(ctx context.Context, command string, stream bool) (
 		}
 		waitErr = <-wait
 	}
+	stdoutWriter.Flush()
+	stderrWriter.Flush()
 	if capture.spill != nil {
 		_ = capture.spill.Close()
 	}
