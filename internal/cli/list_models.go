@@ -3,6 +3,7 @@ package cli
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"sort"
@@ -48,30 +49,53 @@ func RunListModels(search string) int {
 		}
 		return rows[i].Provider < rows[j].Provider
 	})
-	fmt.Printf("%-16s  %-32s  %-8s  %-8s  %-8s  %s\n", "PROVIDER", "MODEL", "CONTEXT", "MAX OUT", "THINKING", "IMAGES")
+	data := make([][]string, 0, len(rows))
+	widths := []int{8, 5, 7, 7, 8, 6}
 	for _, m := range rows {
-		yes, no := "no", "no"
-		if m.Reasoning {
-			yes = "yes"
-		}
-		for _, x := range m.Input {
-			if x == "image" {
-				no = "yes"
+		images := "no"
+		for _, input := range m.Input {
+			if input == "image" {
+				images = "yes"
+				break
 			}
 		}
-		fmt.Printf("%-16s  %-32s  %-8s  %-8s  %-8s  %s\n", m.Provider, m.ID, tokenCount(m.Context), tokenCount(m.Max), yes, no)
+		reasoning := "no"
+		if m.Reasoning {
+			reasoning = "yes"
+		}
+		row := []string{m.Provider, m.ID, tokenCount(m.Context), tokenCount(m.Max), reasoning, images}
+		for i, cell := range row {
+			if displayWidth(cell) > widths[i] {
+				widths[i] = displayWidth(cell)
+			}
+		}
+		data = append(data, row)
+	}
+	headers := []string{"provider", "model", "context", "max-out", "thinking", "images"}
+	line := func(cells []string) string {
+		padded := make([]string, len(cells))
+		for i, cell := range cells {
+			padded[i] = cell + strings.Repeat(" ", widths[i]-displayWidth(cell))
+		}
+		return strings.Join(padded, "  ")
+	}
+	fmt.Println(line(headers))
+	for _, row := range data {
+		fmt.Println(line(row))
 	}
 	return 0
 }
 func tokenCount(n int64) string {
-	if n <= 0 {
-		return "?"
+	if n < 1000 {
+		return fmt.Sprint(n)
 	}
-	if n >= 1000000 {
-		return fmt.Sprintf("%.1fM", float64(n)/1e6)
+	divisor, suffix := int64(1000), "K"
+	if n >= 1_000_000 {
+		divisor, suffix = 1_000_000, "M"
 	}
-	if n >= 1000 {
-		return fmt.Sprintf("%.1fK", float64(n)/1e3)
+	value := float64(n) / float64(divisor)
+	if math.Mod(float64(n), float64(divisor)) == 0 {
+		return fmt.Sprintf("%.0f%s", value, suffix)
 	}
-	return fmt.Sprint(n)
+	return fmt.Sprintf("%.1f%s", value, suffix)
 }
