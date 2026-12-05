@@ -91,7 +91,9 @@ func (c *TurnStreamCoalescer) flushLocked(events *EventPump) {
 		event["assistantMessageEvent"] = stream
 	}
 	seq := p.sequence
-	payload, err := json.Marshal(map[string]any{"type": "session_event", "activeSessionId": c.activeSessionID, "event": event, "meta": map[string]any{"sequence": seq, "generation": c.generation}})
+	generation := c.generation
+	meta := CreateDaemonEventMeta(c.activeSessionID, seq, nil, &generation)
+	payload, err := json.Marshal(map[string]any{"type": "session_event", "activeSessionId": c.activeSessionID, "event": event, "meta": meta})
 	if err == nil {
 		events.Send(SessionEventFrame(payload))
 	}
