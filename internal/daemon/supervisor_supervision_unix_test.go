@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -119,14 +120,22 @@ func TestConnectWorkerReadsDaemonHelloBeforeAuth(t *testing.T) {
 	client, worker := net.Pipe()
 	ops := &workerAuthConnectOps{spec: WorkerConnectSpec{Token: "worker-secret", SupervisorGeneration: "sup:123", SupervisorSocketPath: "/tmp/supervisor.sock"}}
 	workerResult := make(chan error, 1)
+	serverReady := make(chan struct{})
+	allowWorkerClose := make(chan struct{})
+	workerDone := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseWorker := func() { releaseOnce.Do(func() { close(allowWorkerClose) }) }
 	go func() {
+		defer close(workerDone)
 		defer worker.Close()
 		helloHeader, _ := json.Marshal(map[string]any{"kind": "outbound", "outboundType": "daemon_hello"})
 		hello, err := types.EncodePrivateFrame(helloHeader, []byte(`{"type":"daemon_hello"}`), types.DefaultPrivateFrameLimits)
 		if err != nil {
 			workerResult <- err
+			close(serverReady)
 			return
 		}
+		close(serverReady)
 		if _, err := worker.Write(hello); err != nil {
 			workerResult <- err
 			return
@@ -160,14 +169,25 @@ func TestConnectWorkerReadsDaemonHelloBeforeAuth(t *testing.T) {
 			_, err = worker.Write(response)
 		}
 		workerResult <- err
+		if err == nil {
+			<-allowWorkerClose
+		}
 	}()
-
-	if err := connectWorkerOnConn(context.Background(), ops, &ResidentWorker{}, ops.spec, client, time.Now().Add(time.Second), false); err != nil {
-		t.Fatalf("connectWorkerOnConn() = %v", err)
+	t.Cleanup(func() {
+		_ = client.Close()
+		releaseWorker()
+		<-workerDone
+	})
+	<-serverReady
+	connectErr := connectWorkerOnConn(context.Background(), ops, &ResidentWorker{}, ops.spec, client, time.Now().Add(time.Second), false)
+	releaseWorker()
+	if connectErr != nil {
+		t.Fatalf("connectWorkerOnConn() = %v", connectErr)
 	}
 	if err := <-workerResult; err != nil {
 		t.Fatalf("fake worker handshake: %v", err)
 	}
+	<-workerDone
 	if !ops.installed || ops.failed != 0 || ops.conn != client {
 		t.Fatalf("connection state: installed=%v failed=%d conn=%v", ops.installed, ops.failed, ops.conn)
 	}

@@ -216,7 +216,7 @@ func (s *Supervisor) awaitRouteReady(ctx context.Context, resident *ResidentWork
 				return WorkerRouteNotConnected
 			}
 		case <-ctx.Done():
-			return WorkerRouteNotConnected
+			return ctx.Err()
 		case <-timer.C:
 			return WorkerRouteTimedOut
 		}

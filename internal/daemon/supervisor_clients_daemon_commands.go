@@ -75,7 +75,7 @@ func (s *Supervisor) executeDaemonClientCommand(request clientCommandContext) (C
 			SocketPath       string  `json:"socketPath"`
 			WorkerInstanceID *string `json:"workerInstanceId"`
 			PID              int     `json:"pid"`
-			WorkerToken      string  `json:"workerToken"`
+			WorkerToken      string  `json:"token"`
 		}
 		if err := json.Unmarshal(envelope.Command, &input); err != nil {
 			return ClientDispatchResult{Frames: [][]byte{marshalClientFailure(envelope.ID, envelope.Type, err.Error())}}, true
