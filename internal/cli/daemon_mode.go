@@ -17,6 +17,7 @@ func RunDaemonMode(socketPath *string) (int, error) {
 	if err != nil {
 		return 0, fmt.Errorf("create daemon supervisor: %w", err)
 	}
+	go serveWebForDaemon(socket, webDefaultPort)
 	if err = supervisor.Run(context.Background()); err != nil {
 		return 0, fmt.Errorf("run daemon supervisor: %w", err)
 	}
