@@ -53,10 +53,18 @@ func AcpPickerOptionsFromState(state map[string]any, models []PickerModelChoice)
 	}
 	levels := []string{}
 	if list, ok := state["availableThinkingLevels"].([]any); ok {
+		parsed := make([]string, 0, len(list))
+		valid := true
 		for _, v := range list {
-			if s, ok := v.(string); ok {
-				levels = append(levels, s)
+			s, ok := v.(string)
+			if !ok {
+				valid = false
+				break
 			}
+			parsed = append(parsed, s)
+		}
+		if valid {
+			levels = parsed
 		}
 	}
 	return SessionConfigOptions(model, level, levels, models)
