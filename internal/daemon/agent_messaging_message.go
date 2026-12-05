@@ -248,8 +248,9 @@ func (c *LinkAgentMessageController) senderBlock() map[string]any {
 	return sender
 }
 func (c *LinkAgentMessageController) deliverDirect(input core.AgentMessageSendInput) (*core.AgentMessageReceipt, error) {
-	if c.PeerDialer == nil {
-		return nil, nil
+	dialer := c.PeerDialer
+	if dialer == nil {
+		dialer = NewPeerDeliveryTransport
 	}
 	data, err := c.Link.RequestSuccess(map[string]any{"type": "get_worker_peer_transport", "workerToken": c.WorkerToken, "targetActiveSessionId": input.Target}, 5*time.Second)
 	if err != nil {
@@ -263,7 +264,7 @@ func (c *LinkAgentMessageController) deliverDirect(input core.AgentMessageSendIn
 	if json.Unmarshal(encoded, &ticket) != nil {
 		return nil, nil
 	}
-	transport, err := c.PeerDialer(ticket)
+	transport, err := dialer(ticket)
 	if err != nil {
 		return nil, nil
 	}
