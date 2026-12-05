@@ -40,6 +40,93 @@ func TestPassivatedSummaryRetainsDurableFieldsAndRegistrationMarks(t *testing.T)
 	}
 }
 
+func TestPassivatedSummaryKeepsOnlyTrueRegistrationMarks(t *testing.T) {
+	source := json.RawMessage(`{"sessionId":"persisted-id","activeSessionId":"active","activity":"working","hasRegisteredHeartbeat":true,"hasRegisteredCronJob":true,"hasActiveHeartbeat":true,"hasRunningRlmChildren":true,"isBashRunning":true,"isRunningTools":true,"workerState":"ready","workerPid":42,"model":{"provider":"p","modelId":"m"}}`)
+	result, err := PassivatedSummary(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]json.RawMessage
+	if err := json.Unmarshal(result, &got); err != nil {
+		t.Fatal(err)
+	}
+	for key, want := range map[string]string{"id": `"persisted-id"`, "activity": `"idle"`, "hasRegisteredHeartbeat": `true`, "hasRegisteredCronJob": `true`, "model": `{"provider":"p","modelId":"m"}`} {
+		if string(got[key]) != want {
+			t.Errorf("%s=%s, want %s", key, got[key], want)
+		}
+	}
+	for _, key := range []string{"activeSessionId", "hasActiveHeartbeat", "hasRunningRlmChildren", "isBashRunning", "isRunningTools", "workerState", "workerPid"} {
+		if _, ok := got[key]; ok {
+			t.Errorf("live field %s survived", key)
+		}
+	}
+}
+
+func TestReregistrationReplacesPassivatedRosterRow(t *testing.T) {
+	roster := NewAgentRoster()
+	worker := "w-old"
+	passive := json.RawMessage(`{"sessionId":"s1","sessionFile":"/tmp/s1.jsonl","activity":"idle","isStreaming":false,"isSessionActive":false,"model":{"provider":"old","modelId":"old-model"}}`)
+	roster.WriteSummary(passive, &worker, nil)
+	settled, err := PassivatedSummary(passive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	roster.WriteSummary(settled, nil, nil)
+	resumed := json.RawMessage(`{"sessionId":"s1","sessionFile":"/tmp/s1.jsonl","activeSessionId":"a2","activity":"idle","isStreaming":false,"isSessionActive":false,"model":{"provider":"resumed","modelId":"rm"}}`)
+	newWorker := "w-resumed"
+	entry := roster.WriteSummary(resumed, &newWorker, nil)
+	if entry.WorkerID == nil || *entry.WorkerID != newWorker || len(roster.Entries()) != 1 {
+		t.Fatalf("re-registration did not replace prior row: %+v; entries=%+v", entry, roster.Entries())
+	}
+	if got := string(entry.Summary); !strings.Contains(got, `"provider":"resumed"`) || strings.Contains(got, `"provider":"old"`) {
+		t.Fatalf("stale passive summary remained: %s", got)
+	}
+}
+
+func TestRosterSubscribeReturnsOnlyExistingInMemoryRows(t *testing.T) {
+	s := &Supervisor{roster: NewAgentRoster(), registry: NewSessionRegistry()}
+	s.roster.WriteSummary(json.RawMessage(`{"sessionId":"root","sessionFile":"/tmp/root.jsonl"}`), nil, nil)
+	first := s.HandleRosterSubscribe("one", "roster_subscribe")
+	second := s.HandleRosterSubscribe("two", "roster_subscribe")
+	firstData, err := json.Marshal(first.Data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secondData, err := json.Marshal(second.Data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(firstData) != string(secondData) {
+		t.Fatalf("pure in-memory snapshot changed between subscribes: %s / %s", firstData, secondData)
+	}
+	var data map[string]json.RawMessage
+	if err := json.Unmarshal(firstData, &data); err != nil {
+		t.Fatal(err)
+	}
+	var rows []json.RawMessage
+	if err := json.Unmarshal(data["roster"], &rows); err != nil || len(rows) != 1 {
+		t.Fatalf("snapshot should contain just the preexisting row: %s err=%v", data["roster"], err)
+	}
+}
+
+func TestRosterRewriteDiffSuppressesIdenticalAndRebasesChangedRows(t *testing.T) {
+	publication := &RosterPublication{}
+	initial := json.RawMessage(`{"id":"root","model":"one"}`)
+	if changed, _ := publication.Filter(map[string]json.RawMessage{"root": initial}, nil); len(changed) != 1 {
+		t.Fatalf("initial row not published: %v", changed)
+	}
+	if changed, _ := publication.Filter(map[string]json.RawMessage{"root": initial}, nil); len(changed) != 0 {
+		t.Fatalf("identical rewrite published: %v", changed)
+	}
+	updated := json.RawMessage(`{"id":"root","model":"two"}`)
+	if changed, _ := publication.Filter(map[string]json.RawMessage{"root": updated}, nil); len(changed) != 1 {
+		t.Fatalf("changed rewrite not published: %v", changed)
+	}
+	if changed, _ := publication.Filter(map[string]json.RawMessage{"root": updated}, nil); len(changed) != 0 {
+		t.Fatalf("new form was not installed as diff baseline: %v", changed)
+	}
+}
+
 func TestFamilyEdgesResolvesMovedEndpointsAndDropsStaleChildren(t *testing.T) {
 	root := t.TempDir()
 	agentDir := filepath.Join(root, "agent")
