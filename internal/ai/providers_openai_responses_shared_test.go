@@ -83,3 +83,16 @@ func TestResponsesCacheBreakpointModelIDs(t *testing.T) {
 		}
 	}
 }
+
+func TestConvertResponsesToolResultVideoUsesPlaceholder(t *testing.T) {
+	model := Model{ID: "gpt-5.6", Provider: "openai", Api: "openai-responses", Input: []ModelInput{ModelInput("video")}}
+	input := Context{Messages: []shared.Message{{
+		Role:       "toolResult",
+		ToolResult: &ToolResultMessage{ToolCallID: "call-1", Content: []UserContentBlock{{Type: "video", Data: "AAAA", MimeType: "video/mp4"}}},
+	}}}
+	got := ConvertResponsesMessagesForModel(model, input, []string{"openai"}, true)
+	result := got[0].(map[string]any)
+	if result["output"] != UnsupportedVideoPlaceholder {
+		t.Fatalf("video tool result was not replaced with placeholder: %#v", result)
+	}
+}

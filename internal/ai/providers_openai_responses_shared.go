@@ -161,7 +161,7 @@ func ConvertResponsesMessagesForModel(model Model, input Context, allowedToolCal
 					} else if b.Type == "video" {
 						content = append(content, map[string]any{"type": "input_text", "text": UnsupportedVideoPlaceholder})
 					} else if len(b.Raw) > 0 {
-						content = append(content, map[string]any{"type": "input_text", "text": SanitizeSurrogates(string(b.Raw))})
+						content = append(content, map[string]any{"type": "input_text", "text": SanitizeSurrogates(opaqueUserContentText(b.Raw))})
 					}
 				}
 			}

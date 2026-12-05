@@ -103,14 +103,7 @@ func ConvertOpenAICompletionMessages(model *Model, context *Context, compat Open
 						continue
 					}
 					if len(b.Raw) > 0 {
-						var value any
-						text := string(b.Raw)
-						if err := json.Unmarshal(b.Raw, &value); err == nil {
-							if encoded, err := json.Marshal(value); err == nil {
-								text = string(encoded)
-							}
-						}
-						blocks = append(blocks, map[string]any{"type": "text", "text": SanitizeSurrogates(text)})
+						blocks = append(blocks, map[string]any{"type": "text", "text": SanitizeSurrogates(opaqueUserContentText(b.Raw))})
 					}
 				}
 				if len(blocks) > 0 {

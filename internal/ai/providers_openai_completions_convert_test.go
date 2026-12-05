@@ -97,7 +97,7 @@ func TestConvertOpenAICompletionMessagesPreservesOpaqueUserBlock(t *testing.T) {
 	model := &Model{Provider: "openai", ID: "m"}
 	ctx := &Context{Messages: []types.Message{{
 		Role: "user",
-		User: &types.UserMessage{Content: types.UserContent{Blocks: []types.UserContentBlock{{Raw: json.RawMessage(`{"type":"custom","value":"x"}`)}}}},
+		User: &types.UserMessage{Content: types.UserContent{Blocks: []types.UserContentBlock{{Raw: json.RawMessage(`{ "value": "x", "type": "custom" }`)}}}},
 	}}}
 	got := ConvertOpenAICompletionMessages(model, ctx, OpenAICompatSettings{})
 	blocks, ok := got[0]["content"].([]map[string]any)

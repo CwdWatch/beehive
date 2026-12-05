@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 func TestOpenAIResponsesCacheAndParams(t *testing.T) {
@@ -122,5 +124,23 @@ func TestOpenAIResponsesMapAddressableModelGetsDefaultReasoningEffort(t *testing
 	reasoning, ok = params["reasoning"].(map[string]any)
 	if !ok || reasoning["effort"] != "xhigh" || reasoning["summary"] != "auto" || params["include"] == nil {
 		t.Fatalf("map-addressable model should preserve the requested effort: %#v", params)
+	}
+}
+
+func TestConvertResponsesMessagesCompactsOpaqueUserContent(t *testing.T) {
+	model := Model{ID: "m", Provider: "openai", Api: "openai-responses"}
+	context := Context{Messages: []types.Message{{
+		Role: "user",
+		User: &types.UserMessage{Content: types.UserContent{Blocks: []types.UserContentBlock{{Raw: json.RawMessage(`{ "value": "x", "type": "custom" }`)}}}},
+	}}}
+	got := ConvertResponsesMessagesForModel(model, context, []string{"openai"}, true)
+	if len(got) != 1 {
+		t.Fatalf("unexpected input messages: %#v", got)
+	}
+	message := got[0].(map[string]any)
+	content := message["content"].([]any)
+	block := content[0].(map[string]any)
+	if block["type"] != "input_text" || block["text"] != `{"type":"custom","value":"x"}` {
+		t.Fatalf("opaque block was not compacted: %#v", block)
 	}
 }
