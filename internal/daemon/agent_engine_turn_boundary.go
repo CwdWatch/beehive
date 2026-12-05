@@ -76,6 +76,14 @@ func (c *autoCompactionAbortController) abort() {
 }
 
 // ClearAutoCompactionAbort clears only the controller installed by this run.
+// DropTurnBoundaryRequests clears compaction and refinement requests on an aborted turn.
+func (e *AgentSessionEngine) DropTurnBoundaryRequests() {
+	handles := e.BuiltHandles()
+	if handles != nil && handles.AutonomousBoundary.TurnBoundary != nil {
+		handles.AutonomousBoundary.TurnBoundary.ClearPending()
+	}
+}
+
 func (e *AgentSessionEngine) clearAutoCompactionAbort(controller *autoCompactionAbortController) {
 	e.wiringMu.Lock()
 	if e.autoCompactionAbort == controller {
