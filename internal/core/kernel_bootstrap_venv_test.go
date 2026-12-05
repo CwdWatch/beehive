@@ -1,29 +1,31 @@
 package core
 
 import (
+	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
 func TestDisplacesInstallMatchesImportOrDistributionIdentity(t *testing.T) {
 	root := t.TempDir()
-	project := func(dir, name string) BootstrapPythonSkill {
+	project := func(dir, importName, distribution string) BootstrapPythonSkill {
 		t.Helper()
 		path := filepath.Join(root, dir)
 		if err := os.MkdirAll(path, 0700); err != nil {
 			t.Fatal(err)
 		}
 		file := filepath.Join(path, "pyproject.toml")
-		if err := os.WriteFile(file, []byte("[project]\nname = \""+name+"\"\n"), 0600); err != nil {
+		if err := os.WriteFile(file, []byte("[project]\nname = \""+distribution+"\"\n"), 0600); err != nil {
 			t.Fatal(err)
 		}
-		return BootstrapPythonSkill{ImportName: dir, PackagePath: path, PyprojectPath: file}
+		return BootstrapPythonSkill{ImportName: importName, PackagePath: path, PyprojectPath: file}
 	}
-	sameImportOld := project("old-import", "alpha")
-	sameImportNew := project("new-import", "beta")
-	sameProjectOld := project("old-project", "Example_Pkg")
-	sameProjectNew := project("new-project", "example-pkg")
+	sameImportOld := project("old-import", "shared_import", "alpha")
+	sameImportNew := project("new-import", "shared_import", "beta")
+	sameProjectOld := project("old-project", "old_import", "Example_Pkg")
+	sameProjectNew := project("new-project", "new_import", "example-pkg")
 	cases := []struct {
 		name            string
 		existing, skill BootstrapPythonSkill
@@ -40,5 +42,46 @@ func TestDisplacesInstallMatchesImportOrDistributionIdentity(t *testing.T) {
 				t.Fatalf("displacesInstall()=%v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestRunBootstrapCommandInheritsOutput(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a POSIX shell script")
+	}
+	script := filepath.Join(t.TempDir(), "uv")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\nprintf bootstrap-out\nprintf bootstrap-err >&2\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	stdoutReader, stdoutWriter, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stderrReader, stderrWriter, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	previousStdout, previousStderr := os.Stdout, os.Stderr
+	os.Stdout, os.Stderr = stdoutWriter, stderrWriter
+	defer func() { os.Stdout, os.Stderr = previousStdout, previousStderr }()
+	if err := runBootstrapCommand(UvCommand{Executable: script}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := stdoutWriter.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := stderrWriter.Close(); err != nil {
+		t.Fatal(err)
+	}
+	stdout, err := io.ReadAll(stdoutReader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stderr, err := io.ReadAll(stderrReader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(stdout) != "bootstrap-out" || string(stderr) != "bootstrap-err" {
+		t.Fatalf("bootstrap output = %q / %q", stdout, stderr)
 	}
 }

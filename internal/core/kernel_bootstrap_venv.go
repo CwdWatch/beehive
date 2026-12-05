@@ -24,6 +24,8 @@ func runBootstrapCommand(command UvCommand, args []string) error {
 	cmd := exec.Command(command.Executable, append([]string{"--no-config"}, args...)...)
 	hideKernelProcess(cmd)
 	cmd.Stdin = nil
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
 	env := InheritedPythonEnv()
 	SanitizeUVPath(env, command.Project)
 	if runtime.GOOS == "windows" {
