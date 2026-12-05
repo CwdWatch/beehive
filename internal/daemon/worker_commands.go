@@ -300,6 +300,87 @@ func workflowContextCompaction(summary, name string) json.RawMessage {
 }
 
 // DispatchCommand executes the worker commands whose Go handlers are ported.
+func (w *Worker) HandleGoalControl(ctx context.Context, payload json.RawMessage) DaemonResponse {
+	const command = "goal_control"
+	if err := w.requireCreated(command); err != nil {
+		return responseFailure(nil, command, err.Error(), nil)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(payload, &fields); err != nil {
+		return responseFailure(nil, command, "invalid goal control payload", nil)
+	}
+	var operation string
+	if err := json.Unmarshal(fields["op"], &operation); err != nil {
+		return responseFailure(nil, command, "goal_control op must be get, pause, resume, update, or stop", nil)
+	}
+	switch operation {
+	case "get", "pause", "resume", "update", "stop":
+	default:
+		return responseFailure(nil, command, "goal_control op must be get, pause, resume, update, or stop", nil)
+	}
+	engine, ok := w.Engine.(interface {
+		ControlGoal(context.Context, GoalControlRequest) (GoalControlOutcome, error)
+	})
+	if !ok {
+		return responseFailure(nil, command, "goal control is not available", nil)
+	}
+	request := GoalControlRequest{Operation: operation}
+	if operation == "update" {
+		if raw := fields["objective"]; len(raw) > 0 && string(raw) != "null" {
+			var objective string
+			if json.Unmarshal(raw, &objective) == nil {
+				request.Objective = &objective
+			}
+		}
+		if raw := fields["tokenBudget"]; len(raw) > 0 && string(raw) != "null" {
+			var tokenBudget uint64
+			if json.Unmarshal(raw, &tokenBudget) == nil {
+				request.TokenBudget = &tokenBudget
+			}
+		}
+	}
+	type result struct {
+		outcome GoalControlOutcome
+		err     error
+	}
+	completed := make(chan result, 1)
+	go func() {
+		outcome, err := engine.ControlGoal(ctx, request)
+		completed <- result{outcome: outcome, err: err}
+	}()
+	select {
+	case <-ctx.Done():
+		return responseFailure(nil, command, ctx.Err().Error(), nil)
+	case value := <-completed:
+		if value.err != nil {
+			return responseFailure(nil, command, value.err.Error(), nil)
+		}
+		if len(value.outcome.Response) == 0 {
+			return responseFailure(nil, command, "goal control returned no response", nil)
+		}
+		if value.outcome.GoalUpdate != nil {
+			event, err := json.Marshal(map[string]any{"type": "goal_update", "goal": *value.outcome.GoalUpdate})
+			if err != nil {
+				return responseFailure(nil, command, err.Error(), nil)
+			}
+			w.Events.Send(SessionEventFrame(event))
+		}
+		return responseSuccess(nil, command, value.outcome.Response)
+	}
+}
+
+func workerCommandObject(payload json.RawMessage, command, description string) (map[string]any, *DaemonResponse) {
+	var object map[string]any
+	if err := json.Unmarshal(payload, &object); err != nil {
+		failure := responseFailure(nil, command, fmt.Sprintf("invalid %s payload", description), nil)
+		return nil, &failure
+	}
+	if object == nil {
+		object = make(map[string]any)
+	}
+	return object, nil
+}
+
 func workerHandlerResponse(command string, result map[string]any) DaemonResponse {
 	if success, _ := result["success"].(bool); !success {
 		return responseFailure(nil, command, fmt.Sprint(result["error"]), nil)
@@ -313,6 +394,14 @@ func (w *Worker) DispatchCommand(ctx context.Context, command string, payload js
 		return responseFailure(nil, command, "unknown worker command", nil)
 	}
 	switch handler {
+	case WorkerHandlerHandleAttach:
+		return w.HandleAttach(payload)
+	case WorkerHandlerHandleDetach:
+		return w.HandleDetach(payload)
+	case WorkerHandlerHandleCreate:
+		return w.HandleCreate(ctx, payload)
+	case WorkerHandlerHandleGoalControl:
+		return w.HandleGoalControl(ctx, payload)
 	case WorkerHandlerHandlePrompt:
 		return w.HandlePrompt(payload, command == "prompt_and_wait")
 	case WorkerHandlerHandleQueue:
@@ -321,6 +410,62 @@ func (w *Worker) DispatchCommand(ctx context.Context, command string, payload js
 			lane = LaneFollowUp
 		}
 		return w.HandleQueue(payload, lane)
+	case WorkerHandlerHandleMutateQueuedMessage:
+		message, failure := workerCommandObject(payload, command, "queued message")
+		if failure != nil {
+			return *failure
+		}
+		return workerHandlerResponse(command, w.HandleMutateQueuedMessage(message))
+	case WorkerHandlerHandleRefine:
+		request, failure := workerCommandObject(payload, command, "refine")
+		if failure != nil {
+			return *failure
+		}
+		return workerHandlerResponse(command, w.HandleRefine(request))
+	case WorkerHandlerHandleCronList:
+		request, failure := workerCommandObject(payload, command, "cron list")
+		if failure != nil {
+			return *failure
+		}
+		return workerHandlerResponse(command, w.handleCronList(request))
+	case WorkerHandlerHandleHeartbeatsList:
+		return workerHandlerResponse(command, w.handleHeartbeatsList())
+	case WorkerHandlerHandleHeartbeatManage:
+		request, failure := workerCommandObject(payload, command, "heartbeat manage")
+		if failure != nil {
+			return *failure
+		}
+		return workerHandlerResponse(command, w.handleHeartbeatManage(request))
+	case WorkerHandlerHandleCronAdd:
+		request, failure := workerCommandObject(payload, command, "cron add")
+		if failure != nil {
+			return *failure
+		}
+		return workerHandlerResponse(command, w.handleCronAdd(request))
+	case WorkerHandlerHandleCronCancel:
+		request, failure := workerCommandObject(payload, command, "cron cancel")
+		if failure != nil {
+			return *failure
+		}
+		return workerHandlerResponse(command, w.handleCronCancel(request))
+	case WorkerHandlerHandleHeartbeatGet:
+		request, failure := workerCommandObject(payload, command, "heartbeat get")
+		if failure != nil {
+			return *failure
+		}
+		return workerHandlerResponse(command, w.handleHeartbeatGet(request))
+	case WorkerHandlerHandleHeartbeatSet:
+		request, failure := workerCommandObject(payload, command, "heartbeat set")
+		if failure != nil {
+			return *failure
+		}
+		return workerHandlerResponse(command, w.handleHeartbeatSet(request))
+	case WorkerHandlerHandleHeartbeatUpdate:
+		request, failure := workerCommandObject(payload, command, "heartbeat update")
+		if failure != nil {
+			return *failure
+		}
+		return workerHandlerResponse(command, w.handleHeartbeatUpdate(request))
 	case WorkerHandlerHandleAbort:
 		return w.HandleAbort()
 	case WorkerHandlerHandleAbortAndSendQueued:
@@ -377,6 +522,17 @@ func (w *Worker) DispatchCommand(ctx context.Context, command string, payload js
 		return w.HandleGetSessionContext()
 	case WorkerHandlerHandleSetSessionContext:
 		return w.HandleSetSessionContext(payload)
+	case WorkerHandlerTreeNavigationGetSessionTree:
+		return w.HandleGetSessionTree()
+	case WorkerHandlerTreeNavigationGetUserMessagesForForking:
+		return w.HandleGetUserMessagesForForking()
+	case WorkerHandlerTreeNavigationSetSessionEntryLabel:
+		return w.HandleSetSessionEntryLabel(payload)
+	case WorkerHandlerHandleNavigateTree:
+		return w.HandleNavigateTree(ctx, payload)
+	case WorkerHandlerTreeNavigationAbort:
+		w.AbortBranchSummary()
+		return responseSuccess(nil, command, nil)
 	case WorkerHandlerHandleAppendCustomMessage:
 		var message map[string]any
 		if err := json.Unmarshal(payload, &message); err != nil {

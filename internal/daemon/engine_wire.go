@@ -50,18 +50,17 @@ type GoalContinuation struct {
 	PendingHandle *atomic.Bool    `json:"-"`
 }
 
-// GoalControlRequest carries a goal operation from another session.
+// GoalControlRequest carries one goal operation to the session engine.
 type GoalControlRequest struct {
-	Operation string          `json:"operation"`
-	GoalID    string          `json:"goalId,omitempty"`
-	Payload   json.RawMessage `json:"payload,omitempty"`
+	Operation   string  `json:"operation"`
+	Objective   *string `json:"objective,omitempty"`
+	TokenBudget *uint64 `json:"tokenBudget,omitempty"`
 }
 
-// GoalControlOutcome is the result returned to the requesting session.
+// GoalControlOutcome contains the command response and optional updated goal.
 type GoalControlOutcome struct {
-	Applied bool            `json:"applied"`
-	State   json.RawMessage `json:"state,omitempty"`
-	Error   string          `json:"error,omitempty"`
+	Response   json.RawMessage  `json:"response"`
+	GoalUpdate *json.RawMessage `json:"goalUpdate,omitempty"`
 }
 
 // CompactionRequest specifies custom instructions for a compaction run.

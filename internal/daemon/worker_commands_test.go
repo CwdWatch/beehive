@@ -93,6 +93,34 @@ func TestWorkerRLMMaxDepthCommands(t *testing.T) {
 	}
 }
 
+type workerGoalControlEngine struct {
+	SessionEngine
+	request GoalControlRequest
+}
+
+func (e *workerGoalControlEngine) ControlGoal(_ context.Context, request GoalControlRequest) (GoalControlOutcome, error) {
+	e.request = request
+	updated := json.RawMessage(`{"id":"goal-1"}`)
+	return GoalControlOutcome{Response: json.RawMessage(`{"updated":true}`), GoalUpdate: &updated}, nil
+}
+
+func TestWorkerGoalControlDispatchPreservesUpdateFields(t *testing.T) {
+	engine := &workerGoalControlEngine{}
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "active"}, engine)
+	worker.Core.Created = true
+
+	response := worker.DispatchCommand(context.Background(), "goal_control", json.RawMessage(`{"op":"update","objective":"finish task","tokenBudget":42}`))
+	if !response.Success {
+		t.Fatalf("goal_control failed: %v", response.Error)
+	}
+	if engine.request.Operation != "update" || engine.request.Objective == nil || *engine.request.Objective != "finish task" || engine.request.TokenBudget == nil || *engine.request.TokenBudget != 42 {
+		t.Fatalf("goal control request = %#v", engine.request)
+	}
+	if string(response.Data.(json.RawMessage)) != `{"updated":true}` {
+		t.Fatalf("goal control response = %#v", response.Data)
+	}
+}
+
 func TestWorkerCommandRouting(t *testing.T) {
 	cases := map[string]WorkerCommandHandler{
 		"create":           WorkerHandlerHandleCreate,
