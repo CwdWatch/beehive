@@ -87,10 +87,11 @@ func (s *Supervisor) HandleWorkerRosterDelta(ctx context.Context, commandID, typ
 		}
 	}
 	s.rosterMu.Unlock()
-	if s.syncRootIdentityFromRoster(resident) {
+	synced := s.syncRootIdentityFromRoster(resident)
+	resident.mu.Unlock()
+	if synced {
 		resident.ClearIdentityQuarantine()
 	}
-	resident.mu.Unlock()
 	s.PushRosterUpdate(changed, removed)
 	return responseSuccess(&commandID, typeName, nil)
 }
@@ -138,10 +139,11 @@ func (s *Supervisor) WriteRosterSummaryForResident(resident *ResidentWorker, sum
 		s.roster.Delete(id)
 	}
 	s.rosterMu.Unlock()
-	if s.syncRootIdentityFromRoster(resident) {
+	synced := s.syncRootIdentityFromRoster(resident)
+	resident.mu.Unlock()
+	if synced {
 		resident.ClearIdentityQuarantine()
 	}
-	resident.mu.Unlock()
 	s.PushRosterUpdate([]AgentRosterEntry{entry}, swapped)
 	return &entry
 }
