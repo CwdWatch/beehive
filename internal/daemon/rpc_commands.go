@@ -1,6 +1,30 @@
 package daemon
 
-import "github.com/csmoke66/beehive/internal/agent"
+import (
+	"sync"
+	"sync/atomic"
+
+	"github.com/csmoke66/beehive/internal/agent"
+	"github.com/csmoke66/beehive/internal/core"
+	"github.com/csmoke66/beehive/internal/types"
+)
+
+// RPCState contains the connection-scoped state shared by concurrent command handlers.
+type RPCState struct {
+	Session       *RPCSession
+	Writer        *LineWriter
+	CWD           string
+	AgentDir      string
+	Compacting    atomic.Int64
+	AutonomousMu  sync.Mutex
+	Autonomous    core.AutonomousRuntimeState
+	LastGoalMu    sync.Mutex
+	LastGoal      types.GoalState
+	QueuePumpMu   sync.Mutex
+	PumpSuspended atomic.Bool
+	ModelOps      sync.Mutex
+	SessionOps    sync.Mutex
+}
 
 // RPCCompactionFrame builds the requested-compaction event, omitting optional
 // fields when their Rust RPC counterparts would omit them.
