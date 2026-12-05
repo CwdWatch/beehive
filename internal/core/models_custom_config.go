@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/csmoke66/beehive/internal/types"
-	"strings"
 )
 
 type ModelCostConfig struct {
@@ -53,10 +52,11 @@ type ModelsConfig struct {
 	Providers map[string]ProviderConfig `json:"providers"`
 }
 type CustomModelsResult struct {
-	Models            []types.Model
-	ProviderOverrides map[string]ProviderOverride
-	ModelOverrides    map[string]map[string]ModelOverride
-	Error             *string
+	Models                 []types.Model
+	ProviderOverrides      map[string]ProviderOverride
+	ProviderRequestConfigs map[string]ProviderRequestConfig
+	ModelOverrides         map[string]map[string]ModelOverride
+	Error                  *string
 }
 type ProviderOverride struct {
 	BaseURL *string

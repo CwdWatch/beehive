@@ -50,13 +50,17 @@ func TestLoadCustomModelsUsesProviderDefaultsAndExplicitLimits(t *testing.T) {
 }
 
 func TestLoadCustomModelsValidatesCustomProvidersAndCollectsOverrides(t *testing.T) {
-	content := `{"providers":{"custom":{"baseUrl":"http://localhost/v1","apiKey":"local","api":"openai-completions","compat":{"supportsStore":true},"modelOverrides":{"m":{"name":"Renamed"}},"models":[{"id":"m"}]}}}`
+	content := `{"providers":{"custom":{"baseUrl":"http://localhost/v1","apiKey":"local","api":"openai-completions","authHeader":false,"headers":{"X-Provider":"provider"},"compat":{"supportsStore":true},"modelOverrides":{"m":{"name":"Renamed"}},"models":[{"id":"m","headers":{"X-Model":"model"}}]}}}`
 	result := LoadCustomModels(content, func(string) bool { return false }, nil)
 	if result.Error != nil {
 		t.Fatal(*result.Error)
 	}
-	if len(result.Models) != 1 || result.Models[0].Name != "m" {
+	if len(result.Models) != 1 || result.Models[0].Name != "m" || result.Models[0].Headers["X-Model"] != "model" {
 		t.Fatalf("custom model not loaded: %+v", result.Models)
+	}
+	requestConfig := result.ProviderRequestConfigs["custom"]
+	if requestConfig.APIKey == nil || *requestConfig.APIKey != "local" || requestConfig.AuthHeader == nil || *requestConfig.AuthHeader || requestConfig.Headers["X-Provider"] != "provider" {
+		t.Fatalf("provider request auth config was not collected: %+v", requestConfig)
 	}
 	if result.ProviderOverrides["custom"].Compat == nil || result.ModelOverrides["custom"]["m"].Name == nil || *result.ModelOverrides["custom"]["m"].Name != "Renamed" {
 		t.Fatalf("provider/model overrides were lost: %+v", result)

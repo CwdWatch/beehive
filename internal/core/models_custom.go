@@ -285,8 +285,9 @@ func LoadCustomModels(content string, builtInProviders func(string) bool, builtI
 		return CustomModelsResult{Error: &message}
 	}
 	result := CustomModelsResult{
-		ProviderOverrides: make(map[string]ProviderOverride),
-		ModelOverrides:    make(map[string]map[string]ModelOverride),
+		ProviderOverrides:      make(map[string]ProviderOverride),
+		ProviderRequestConfigs: make(map[string]ProviderRequestConfig),
+		ModelOverrides:         make(map[string]map[string]ModelOverride),
 	}
 	providers := make([]string, 0, len(config.Providers))
 	for provider := range config.Providers {
@@ -295,6 +296,11 @@ func LoadCustomModels(content string, builtInProviders func(string) bool, builtI
 	sort.Strings(providers)
 	for _, providerName := range providers {
 		provider := config.Providers[providerName]
+		if provider.APIKey != nil || provider.Headers != nil || provider.AuthHeader != nil {
+			result.ProviderRequestConfigs[providerName] = ProviderRequestConfig{
+				APIKey: provider.APIKey, Headers: provider.Headers, AuthHeader: provider.AuthHeader,
+			}
+		}
 		providerCompat := compatFromConfig(provider.Compat)
 		if provider.BaseURL != nil || providerCompat != nil {
 			result.ProviderOverrides[providerName] = ProviderOverride{BaseURL: provider.BaseURL, Compat: MergeCompat(nil, providerCompat)}
@@ -354,6 +360,7 @@ func LoadCustomModels(content string, builtInProviders func(string) bool, builtI
 				Input: modelInputsFromConfig(definition.Input), Cost: modelCostFromConfig(definition.Cost),
 				ContextWindow: contextWindow, MaxTokens: maxTokens,
 				MaxTokensExplicit: definition.MaxTokens != nil, Compat: MergeCompat(nil, providerCompat),
+				Headers: definition.Headers,
 			})
 		}
 	}
