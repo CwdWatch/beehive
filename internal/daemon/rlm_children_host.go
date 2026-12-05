@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -48,13 +49,88 @@ func createSessionLaunchEnv(model string, readEnv func(string) (string, bool), p
 
 // ResolveThinking applies explicit model policy before the requested override and
 // inherits the parent's setting only when neither provides a value.
-func resolveThinking(configured, requested, inherited *string) (*string, error) {
-	selected := configured
-	if selected == nil {
-		selected = requested
+type rlmChildPolicy struct {
+	Registry           *core.ModelRegistry
+	Allowlist          DaemonAllowlist
+	ConfiguredThinking *core.ThinkingLevelSetting
+}
+
+func (s *SupervisorChildSessions) childPolicy(identity ParentIdentity) (rlmChildPolicy, error) {
+	registry, allowlist := s.ModelPolicy()
+	configuredThinking, err := configuredChildThinking(identity)
+	if err != nil {
+		return rlmChildPolicy{}, err
 	}
-	if selected != nil {
-		return selected, nil
+	return rlmChildPolicy{
+		Registry:           registry,
+		Allowlist:          allowlist,
+		ConfiguredThinking: configuredThinking,
+	}, nil
+}
+
+func configuredChildThinking(identity ParentIdentity) (*core.ThinkingLevelSetting, error) {
+	if identity.SessionFile == nil || *identity.SessionFile == "" {
+		if identity.RLMDepth == 0 {
+			return nil, nil
+		}
+		return nil, errors.New("sub-agent policy cannot be read without the child's session log")
+	}
+
+	var workflowEffort *core.ThinkingLevelSetting
+	rootSessionFile, err := core.VisitSessionAncestors(*identity.SessionFile, identity.RLMDepth, func(log string, _ uint32) error {
+		workflow, err := core.WorkflowPolicy(log)
+		if err != nil {
+			return err
+		}
+		if workflow == nil {
+			return nil
+		}
+		if workflow.OperatorWorkflow != nil {
+			grant, err := core.LoadWorkflowOverride(*workflow.OperatorWorkflow)
+			if err != nil {
+				return err
+			}
+			var allowedModels []string
+			if grant.Subagents != nil {
+				allowedModels = grant.Subagents.AllowedModels
+			}
+			if grant.Model != workflow.RunnerModel || (allowedModels == nil) != (workflow.AllowedModels == nil) || !slices.Equal(allowedModels, workflow.AllowedModels) {
+				return fmt.Errorf("operator workflow %q model grant no longer matches this run", *workflow.OperatorWorkflow)
+			}
+		}
+		if workflow.Effort != nil {
+			if workflowEffort != nil && *workflowEffort != *workflow.Effort {
+				return errors.New("conflicting nested workflow effort constraints")
+			}
+			workflowEffort = workflow.Effort
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	policy, err := core.LoadSessionSubagentPolicy(rootSessionFile)
+	if err != nil {
+		return nil, err
+	}
+	if workflowEffort != nil && policy.Effort != nil && *workflowEffort != *policy.Effort {
+		return nil, errors.New("workflow effort conflicts with the session's child effort policy")
+	}
+	if workflowEffort != nil {
+		return workflowEffort, nil
+	}
+	return policy.Effort, nil
+}
+
+// ResolveThinking applies configured child policy before the requested override
+// and inherits the parent's setting only when neither provides a value.
+func resolveThinking(configured *core.ThinkingLevelSetting, requested, inherited *string) (*string, error) {
+	if configured != nil {
+		selected := string(*configured)
+		return &selected, nil
+	}
+	if requested != nil {
+		return requested, nil
 	}
 	return inherited, nil
 }
@@ -102,16 +178,19 @@ func (s *SupervisorChildSessions) Spawn(request core.RlmSpawnRequest) (core.RlmS
 			return core.RlmSpawnHandle{}, core.SpawnNameUnavailableError(name, depth)
 		}
 	}
-	registry, allowlist := s.ModelPolicy()
-	model, err := ResolveChildModel(registry, request.Model, identity.Model, "subagent", allowlist)
+	policy, err := s.childPolicy(identity)
 	if err != nil {
 		return core.RlmSpawnHandle{}, err
 	}
-	thinking, err := resolveThinking(nil, request.Thinking, identity.Thinking)
+	model, err := ResolveChildModel(policy.Registry, request.Model, identity.Model, "subagent", policy.Allowlist)
 	if err != nil {
 		return core.RlmSpawnHandle{}, err
 	}
-	if err := AssertThinkingSupported(registry, thinking, model); err != nil {
+	thinking, err := resolveThinking(policy.ConfiguredThinking, request.Thinking, identity.Thinking)
+	if err != nil {
+		return core.RlmSpawnHandle{}, err
+	}
+	if err := AssertThinkingSupported(policy.Registry, thinking, model); err != nil {
 		return core.RlmSpawnHandle{}, err
 	}
 	cwd, err := ResolveChildCWD(valueOr(identity.CWD, "/"), valueOr(request.CWD, ""), "rlm.spawn")
@@ -194,16 +273,19 @@ func (s *SupervisorChildSessions) CreateSession(request core.RlmCreateSessionReq
 	if identity.RLMDepth != 0 {
 		return core.RlmCreateSessionHandle{}, errors.New("rlm.create_session is available only from a depth-0 session")
 	}
-	registry, allowlist := s.ModelPolicy()
-	model, err := ResolveChildModel(registry, request.Model, identity.Model, "top-level session", allowlist)
+	policy, err := s.childPolicy(identity)
 	if err != nil {
 		return core.RlmCreateSessionHandle{}, err
 	}
-	thinking, err := resolveThinking(nil, request.Thinking, identity.Thinking)
+	model, err := ResolveChildModel(policy.Registry, request.Model, identity.Model, "top-level session", policy.Allowlist)
 	if err != nil {
 		return core.RlmCreateSessionHandle{}, err
 	}
-	if err := AssertThinkingSupported(registry, thinking, model); err != nil {
+	thinking, err := resolveThinking(policy.ConfiguredThinking, request.Thinking, identity.Thinking)
+	if err != nil {
+		return core.RlmCreateSessionHandle{}, err
+	}
+	if err := AssertThinkingSupported(policy.Registry, thinking, model); err != nil {
 		return core.RlmCreateSessionHandle{}, err
 	}
 	cwd, err := ResolveChildCWD(valueOr(identity.CWD, "/"), valueOr(request.CWD, ""), "rlm.create_session")
