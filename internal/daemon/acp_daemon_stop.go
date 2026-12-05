@@ -85,6 +85,12 @@ func AcpFrameOrderPrefix(method string, id any, params map[string]any, state *Ac
 		}
 		return AcpOrderedFrame{Order: AcpFrameAdmitPrompt, ID: id, Params: params, AdmissionID: admissionID, SessionID: sessionID}
 	case "session/close":
+		state.mu.Lock()
+		closing := state.SessionCloseDone && state.ClosingSessionID == sessionID
+		state.mu.Unlock()
+		if closing {
+			return AcpOrderedFrame{Order: AcpFrameRefused, ID: id, Message: "ACP session is already closing: " + sessionID, SessionID: sessionID}
+		}
 		if state.AcpCloseHostedSession(sessionID) {
 			return AcpOrderedFrame{Order: AcpFrameClose, ID: id, Params: params, SessionID: sessionID}
 		}

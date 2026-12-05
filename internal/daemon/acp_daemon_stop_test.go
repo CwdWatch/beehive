@@ -78,6 +78,24 @@ func TestAcpCancelStopOrdersWorkAndKeepsLeaseOnFailure(t *testing.T) {
 		t.Fatalf("%+v", s.Session)
 	}
 }
+func TestAcpCloseRefusesDuplicateCloseWithoutReplacingCompletion(t *testing.T) {
+	s := NewAcpDaemonState(AcpDaemonBinding{})
+	s.AcpReserveSessionSlot()
+	s.AcpAdmitHostedSession(&AcpHostedSession{AcpSessionID: "s"})
+	first := AcpFrameOrderPrefix("session/close", 1, map[string]any{"sessionId": "s"}, s, "")
+	if first.Order != AcpFrameClose {
+		t.Fatalf("first close: %+v", first)
+	}
+	done := s.CloseDone
+	second := AcpFrameOrderPrefix("session/close", 2, map[string]any{"sessionId": "s"}, s, "")
+	if second.Order != AcpFrameRefused || second.Message != "ACP session is already closing: s" {
+		t.Fatalf("duplicate close: %+v", second)
+	}
+	if s.CloseDone != done {
+		t.Fatal("duplicate close replaced the completion channel")
+	}
+}
+
 func TestAcpCancelWaitsForAdmittedClose(t *testing.T) {
 	s := NewAcpDaemonState(AcpDaemonBinding{})
 	s.AcpReserveSessionSlot()

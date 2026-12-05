@@ -595,7 +595,7 @@ func (s *AcpDaemonState) AcpAdmitHostedSession(session *AcpHostedSession) bool {
 func (s *AcpDaemonState) AcpCloseHostedSession(sessionID string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.Session == nil || s.Session.AcpSessionID != sessionID {
+	if s.Session == nil || s.Session.AcpSessionID != sessionID || s.SessionCloseDone {
 		return false
 	}
 	s.SessionCloseDone = true
