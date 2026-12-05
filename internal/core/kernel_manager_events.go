@@ -77,6 +77,10 @@ type Guarded struct {
 	flushingSnapshotForDispose       bool
 }
 type Inner struct {
+	startMu                 sync.Mutex
+	childMu                 sync.Mutex
+	child                   *ChildHandle
+	resolvedPython          *string
 	guardedMu               sync.Mutex
 	guarded                 Guarded
 	options                 KernelManagerOptions
@@ -98,6 +102,7 @@ type Inner struct {
 	executionQueue          sync.Mutex
 	diagnosticsMu           sync.Mutex
 	diagnostics             strings.Builder
+	stderr                  HeadTailBuffer
 }
 type ReplKernelManager struct{ inner *Inner }
 
