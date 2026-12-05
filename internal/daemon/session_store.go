@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"strings"
 
+	"github.com/csmoke66/beehive/internal/core"
 	"github.com/csmoke66/beehive/internal/types"
 )
 
@@ -173,6 +175,89 @@ type SessionFile struct {
 	childUsageRecovery ChildUsageRecovery
 }
 
+// OpenSessionFileWindowed loads the retained transcript and summary for stopped sessions.
+func OpenSessionFileWindowed(path string) (*SessionFile, error) {
+	window, err := core.OpenWindow(path)
+	if err != nil {
+		return nil, err
+	}
+	if window == nil {
+		return OpenSessionFile(path)
+	}
+	header, ok := ReadSessionHeader(path)
+	if !ok {
+		return nil, fmt.Errorf("window has no session header")
+	}
+	store := &SessionFile{Path: path, Header: header, byID: make(map[string]int)}
+	var storeWindowName, storeWindowState *string
+	appendEntry := func(entry SessionStoreEntry) {
+		if entry.ID != "" {
+			store.byID[entry.ID] = len(store.Entries)
+			store.LeafID = entry.ID
+		}
+		store.Entries = append(store.Entries, entry)
+	}
+	updateNameState := func(entry SessionStoreEntry) {
+		if entry.Type == "session_info" {
+			name := strings.TrimSpace(rawStringValue(entry.Fields["name"]))
+			storeWindowName = nil
+			if name != "" {
+				storeWindowName = &name
+			}
+		}
+		if entry.Type == "session_state" {
+			status := rawStringValue(rawObject(entry.Fields["state"])["status"])
+			if status == "hidden" || status == "sleep" {
+				status = "archived"
+			}
+			storeWindowState = nil
+			if status != "" {
+				storeWindowState = &status
+			}
+		}
+	}
+	for _, line := range window.MetadataEntries() {
+		var entry SessionStoreEntry
+		if json.Unmarshal([]byte(line), &entry) != nil {
+			return OpenSessionFile(path)
+		}
+		appendEntry(entry)
+		updateNameState(entry)
+	}
+	retainedIDs := make(map[string]bool)
+	for _, line := range window.RawEntries() {
+		var entry SessionStoreEntry
+		if json.Unmarshal([]byte(line), &entry) != nil {
+			return OpenSessionFile(path)
+		}
+		if entry.ID != "" {
+			retainedIDs[entry.ID] = true
+		}
+		appendEntry(entry)
+		updateNameState(entry)
+	}
+	foldChildUsageAttributions(store.Entries)
+	if window.LeafID() != "" {
+		store.LeafID = window.LeafID()
+	}
+	settings := window.Context()
+	view := SessionWindowView{LoadedEntries: len(store.Entries), RetainedIDs: retainedIDs, MessageCount: int(window.MessageCount()), CompactionCount: int(window.CompactionCount()), HasThinkingLevel: window.HasThinkingLevel(), HasServiceTier: window.HasServiceTier(), Model: settings.Model, BoundaryModel: window.BoundaryModel(), ThinkingLevel: settings.ThinkingLevel, Name: storeWindowName, State: storeWindowState, AnthropicWarningShown: window.AnthropicWarningShown()}
+	if message := window.FirstUserMessage(); len(message) > 0 {
+		if text := messageContentText(rawObject(message)["content"]); text != "" {
+			view.FirstMessage = &text
+		}
+	}
+	stats := window.OlderPathStats()
+	view.OlderToolCalls = stats.ToolCalls
+	view.DisplayRows = make(map[string]int, len(stats.DisplayRows))
+	for role, count := range stats.DisplayRows {
+		view.DisplayRows[role] = int(count)
+	}
+	view.OlderPathStats, _ = json.Marshal(stats)
+	store.SetWindowView(view)
+	return store, nil
+}
+
 // SessionEntry is the runtime view of a persisted session row used by state and usage folds.
 type SessionEntry struct {
 	Type   string
@@ -219,7 +304,7 @@ func (q *SessionMessagesQuery) ReadFile(path string) (*SessionMessages, error) {
 	if q == nil {
 		return nil, fmt.Errorf("session messages query is nil")
 	}
-	store, err := OpenSessionFile(path)
+	store, err := OpenSessionFileWindowed(path)
 	if err != nil {
 		return nil, err
 	}

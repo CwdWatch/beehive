@@ -55,12 +55,18 @@ func TestSessionHeaderAndEntryPreserveUnknownFieldOrder(t *testing.T) {
 
 func TestSessionMessagesQueryReadsRoleFilteredSavedTranscript(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "messages.jsonl")
-	data := `{"type":"session","id":"messages","timestamp":"t","cwd":"/work"}` + "\n" +
-		`{"type":"message","id":"u1","timestamp":"t","message":{"role":"user","content":"one"}}` + "\n" +
-		`{"type":"message","id":"a1","parentId":"u1","timestamp":"t","message":{"role":"assistant","content":"reply"}}` + "\n" +
-		`{"type":"message","id":"u2","parentId":"a1","timestamp":"t","message":{"role":"user","content":"two"}}` + "\n"
+	data := `{"type":"session","version":3,"id":"messages","timestamp":"t","cwd":"/work"}` + "\n" +
+		`{"type":"message","id":"u1","timestamp":"t","message":{"role":"user","timestamp":1,"content":"one"}}` + "\n" +
+		`{"type":"message","id":"u2","parentId":"u1","timestamp":"t","message":{"role":"user","timestamp":2,"content":"two"}}` + "\n"
 	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
 		t.Fatal(err)
+	}
+	windowed, err := OpenSessionFileWindowed(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := windowed.windowView(); !ok || windowed.MessageCount() != 2 || windowed.FirstMessage() == nil || *windowed.FirstMessage() != "one" {
+		t.Fatalf("windowed session summary = %#v", windowed)
 	}
 	query, err := NewSessionMessagesQuery(-1, 2, []string{"user"})
 	if err != nil {
