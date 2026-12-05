@@ -1,6 +1,10 @@
 package daemon
 
-import "sync"
+import (
+	"sync"
+
+	"github.com/google/uuid"
+)
 
 type RLMChildUsageReport struct {
 	ReportID string
@@ -56,7 +60,7 @@ func EmitChildUsage(record *ChildUsageRecord, reportID string, sink ChildUsageSi
 func ReplayRetiredUsage(records []*ChildUsageRecord, sink ChildUsageSink) int {
 	persisted := 0
 	for _, record := range records {
-		if EmitChildUsage(record, "replay", sink) {
+		if EmitChildUsage(record, "replay:"+uuid.NewString(), sink) {
 			persisted++
 		}
 	}
