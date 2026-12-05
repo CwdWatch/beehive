@@ -58,20 +58,20 @@ func ParseIncidentTimeBound(value string, nowMS int64, flag string) (int64, erro
 	var millis int64
 	if len(rest) > 0 && (rest[0] == 'T' || rest[0] == ' ') {
 		rest = rest[1:]
-		parsed, ok := takeDigits(&rest, 2)
+		parsedHour, ok := takeDigits(&rest, 2)
 		if !ok {
 			return invalid()
 		}
-		hour = &parsed
+		hour = &parsedHour
 		if !strings.HasPrefix(rest, ":") {
 			return invalid()
 		}
 		rest = rest[1:]
-		parsed, ok = takeDigits(&rest, 2)
+		parsedMinute, ok := takeDigits(&rest, 2)
 		if !ok {
 			return invalid()
 		}
-		minute = &parsed
+		minute = &parsedMinute
 		if strings.HasPrefix(rest, ":") {
 			rest = rest[1:]
 			second, ok = takeDigits(&rest, 2)

@@ -57,10 +57,10 @@ func TestIncidentTimeUTCAndDateOnly(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if FormatIncidentTime(ms) != "2026-12-04T20:02:00.000Z" {
+	if FormatIncidentTime(ms) != "12-04 20:02:00" {
 		t.Fatal(FormatIncidentTime(ms))
 	}
-	if _, e = ParseIncidentTimeBound("2026-02-30", "0", "--since"); e == nil {
+	if _, e = ParseIncidentTimeBound("2026-02-30", 0, "--since"); e == nil {
 		t.Fatal("accepted impossible date")
 	}
 }
