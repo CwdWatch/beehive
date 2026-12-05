@@ -84,6 +84,56 @@ func TestSessionMessagesQueryReadsRoleFilteredSavedTranscript(t *testing.T) {
 	}
 }
 
+func TestSessionMessagesReadOlderThanWindow(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "history.jsonl")
+	data := `{"type":"session","version":3,"id":"history","timestamp":"t","cwd":"/work"}` + "\n" +
+		`{"type":"message","id":"old","timestamp":"t","message":{"role":"user","timestamp":1,"content":"old"}}` + "\n" +
+		`{"type":"message","id":"kept","parentId":"old","timestamp":"t","message":{"role":"user","timestamp":2,"content":"kept"}}` + "\n" +
+		`{"type":"compaction","id":"c","parentId":"kept","timestamp":"t","summary":"summary","firstKeptEntryId":"kept","tokensBefore":1}` + "\n"
+	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	query, err := NewSessionMessagesQuery(0, 1, []string{"user"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	windowed, err := OpenSessionFileWindowed(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if query.Read(windowed, nil) != nil {
+		view, ok := windowed.windowView()
+		t.Fatalf("fixture did not exclude the older prefix: window=%v view=%+v entries=%+v", ok, view, windowed.Entries)
+	}
+	result, err := query.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Total != 2 || len(result.Rows) != 1 || result.Rows[0].ID != "old" {
+		t.Fatalf("saved result = %#v", result)
+	}
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "history"}, nil)
+	worker.Core.Created = true
+	worker.Core.Store = windowed
+	response := worker.HandleGetSessionMessages(json.RawMessage(`{"start":0,"limit":1,"roles":["user"]}`))
+	if !response.Success {
+		t.Fatalf("live response = %#v", response)
+	}
+	var reply struct {
+		Messages []SessionMessageRow `json:"messages"`
+		Total    int                 `json:"total"`
+	}
+	if err := json.Unmarshal(response.Data.(json.RawMessage), &reply); err != nil {
+		t.Fatal(err)
+	}
+	if reply.Total != 2 || len(reply.Messages) != 1 || reply.Messages[0].ID != "old" {
+		t.Fatalf("live result = %#v", reply)
+	}
+	if _, ok := windowed.windowView(); !ok {
+		t.Fatal("read permanently hydrated the live session")
+	}
+}
+
 func TestSessionHeaderBoundedRejectsOverlongFirstLine(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "s.jsonl")
 	if err := os.WriteFile(path, append([]byte("{\"type\":\"session\",\"id\":\"abc\",\"timestamp\":\"t\",\"cwd\":\""), append(make([]byte, 520), '\n')...), 0600); err != nil {

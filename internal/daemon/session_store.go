@@ -310,6 +310,13 @@ func (q *SessionMessagesQuery) ReadFile(path string) (*SessionMessages, error) {
 	}
 	messages := q.Read(store, nil)
 	if messages == nil {
+		store, err = OpenSessionFile(path)
+		if err != nil {
+			return nil, err
+		}
+		messages = q.Read(store, nil)
+	}
+	if messages == nil {
 		return nil, fmt.Errorf("session history is unavailable")
 	}
 	return messages, nil

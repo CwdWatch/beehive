@@ -1075,6 +1075,26 @@ func (w *Worker) HandleGetSessionMessages(payload json.RawMessage) DaemonRespons
 	}
 	messages := query.Read(core.Store, core.RunningToolCalls)
 	if messages == nil {
+		store := core.Store
+		full, err := OpenSessionFile(store.Path)
+		if err != nil {
+			return responseFailure(nil, command, err.Error(), nil)
+		}
+		w.Mu.Lock()
+		if w.Core == nil || w.Core.Store != store {
+			w.Mu.Unlock()
+			return responseFailure(nil, command, "Session changed while reading history", nil)
+		}
+		if window, ok := store.windowView(); ok {
+			full.mergeWindowTail(store.Entries[window.LoadedEntries:])
+			full.LeafID = store.LeafID
+			messages = query.Read(full, w.Core.RunningToolCalls)
+		} else {
+			messages = query.Read(store, w.Core.RunningToolCalls)
+		}
+		w.Mu.Unlock()
+	}
+	if messages == nil {
 		return responseFailure(nil, command, "Session history is unavailable", nil)
 	}
 	reply, err := messages.IntoReply()
