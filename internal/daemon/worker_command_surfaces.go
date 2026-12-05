@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/csmoke66/beehive/internal/ai"
 	"github.com/csmoke66/beehive/internal/core"
@@ -311,13 +312,11 @@ func (w *Worker) workerStateGetters() StateGetterCallbacks {
 			if err != nil {
 				return nil, err
 			}
-			entries, err := host.ListSubagents()
-			if err != nil {
-				return nil, err
-			}
-			rows := make([]json.RawMessage, 0, len(entries))
-			for _, entry := range entries {
-				raw, err := json.Marshal(entry)
+			children := host.ChildSnapshots()
+			nowMS := uint64(time.Now().UnixMilli())
+			rows := make([]json.RawMessage, 0, len(children))
+			for _, child := range children {
+				raw, err := json.Marshal(child.Entry(nowMS))
 				if err != nil {
 					return nil, err
 				}
