@@ -49,7 +49,7 @@ func (g GroupLookup) Resolve() (SessionGroup, bool) {
 func GetGroupHarnessStateDir(agentDir, groupName string) string {
 	var b strings.Builder
 	for _, r := range groupName {
-		if unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' {
+		if unicode.IsLetter(r) || unicode.IsNumber(r) || r == '_' {
 			b.WriteRune(r)
 		} else if !strings.HasSuffix(b.String(), "-") {
 			b.WriteByte('-')
