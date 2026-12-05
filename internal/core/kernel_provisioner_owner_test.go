@@ -3,6 +3,7 @@ package core
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestProvisionerDisposeDuringSuccessfulBootUsesDisposeSnapshotPolicy(t *testing.T) {
@@ -43,4 +44,67 @@ func TestProvisionerFailedBootSnapshotHonorsGenerationBeforeDisposePolicy(t *tes
 	if snapshot := killed.failedBootSnapshot(boot); snapshot {
 		t.Fatal("a killed boot must not overwrite the snapshot after dispose")
 	}
+}
+
+func TestProvisionerManagerIsHiddenDuringStartupOrStop(t *testing.T) {
+	manager := &ReplKernelManager{}
+	p := &IpythonKernelProvisioner{state: &provisionerState{manager: manager, boot: &provisionerBoot{}}}
+	if got := p.Manager(); got != nil {
+		t.Fatal("manager should not be visible while a boot is active")
+	}
+	p.state.boot = nil
+	p.state.stopGate = make(chan struct{})
+	if got := p.Manager(); got != nil {
+		t.Fatal("manager should not be visible while a stop gate is active")
+	}
+}
+
+func TestEnsureKeepsBootAliveWhenWaiterCancelsBehindStopGate(t *testing.T) {
+	p := NewIpythonKernelProvisioner(KernelProvisionerOptions{})
+	signal := NewAbortSignal()
+	gate := make(chan struct{})
+	p.state.mu.Lock()
+	p.state.stopGate = gate
+	p.state.mu.Unlock()
+	gateClosed := false
+	defer func() {
+		signal.Abort()
+		p.state.mu.Lock()
+		if boot := p.state.boot; boot != nil {
+			boot.cancel.Abort()
+		}
+		p.state.mu.Unlock()
+		if !gateClosed {
+			close(gate)
+		}
+	}()
+	waiting := make(chan struct{}, 1)
+	result := make(chan error, 1)
+	go func() {
+		_, err := p.Ensure(func(message string) {
+			if message == "Waiting for the previous kernel to stop..." {
+				waiting <- struct{}{}
+			}
+		}, signal)
+		result <- err
+	}()
+	select {
+	case <-waiting:
+	case <-time.After(2 * time.Second):
+		t.Fatal("boot did not wait for the active stop gate")
+	}
+	signal.Abort()
+	if err := <-result; err == nil || !strings.Contains(err.Error(), "Python execution aborted") {
+		t.Fatalf("Ensure() error = %v, want canceled waiter", err)
+	}
+	p.state.mu.Lock()
+	boot := p.state.boot
+	p.state.mu.Unlock()
+	if boot == nil || boot.gate != gate {
+		t.Fatal("the canceled waiter must leave its shared boot armed behind the stop gate")
+	}
+	boot.cancel.Abort()
+	close(gate)
+	gateClosed = true
+	<-boot.done
 }

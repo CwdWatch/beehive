@@ -80,6 +80,9 @@ func NewIpythonKernelProvisioner(options KernelProvisionerOptions) *IpythonKerne
 func (p *IpythonKernelProvisioner) Manager() *ReplKernelManager {
 	p.state.mu.Lock()
 	defer p.state.mu.Unlock()
+	if p.state.boot != nil || p.state.stopGate != nil {
+		return nil
+	}
 	if p.state.manager != nil && !p.state.manager.isDefunct() {
 		return p.state.manager
 	}
@@ -106,33 +109,19 @@ func (p *IpythonKernelProvisioner) Ensure(progress KernelBootstrapProgressHandle
 	}
 	s := p.state
 	s.mu.Lock()
-	if s.stopGate != nil {
-		gate := s.stopGate
-		s.mu.Unlock()
-		if signal != nil {
-			select {
-			case <-gate:
-				return p.Ensure(progress, signal)
-			case <-signal.Cancelled():
-				return nil, fmt.Errorf("Python execution aborted")
-			}
-		}
-		<-gate
-		return p.Ensure(progress, signal)
-	}
 	if s.disposed {
 		s.mu.Unlock()
 		return nil, fmt.Errorf("Kernel provisioner disposed")
 	}
-	if s.manager != nil && !s.manager.isDefunct() {
+	boot := s.boot
+	if boot == nil && s.manager != nil && !s.manager.isDefunct() && s.stopGate == nil {
 		m := s.manager
 		s.mu.Unlock()
 		return m, nil
 	}
-	boot := s.boot
 	if boot == nil {
 		s.generation++
-		boot = &provisionerBoot{generation: s.generation, done: make(chan struct{}), cancel: NewAbortSignal(), progress: progress}
+		boot = &provisionerBoot{generation: s.generation, gate: s.stopGate, done: make(chan struct{}), cancel: NewAbortSignal(), progress: progress}
 		s.boot = boot
 		if s.pendingBoots == nil {
 			s.pendingBoots = make(map[*provisionerBoot]struct{})
@@ -179,6 +168,14 @@ func (p *IpythonKernelProvisioner) emit(boot *provisionerBoot, message string) {
 }
 func (p *IpythonKernelProvisioner) runBoot(boot *provisionerBoot) {
 	started := time.Now()
+	if boot.gate != nil {
+		select {
+		case <-boot.gate:
+		default:
+			p.emit(boot, "Waiting for the previous kernel to stop...")
+			<-boot.gate
+		}
+	}
 	cold := true
 	if p.options.SnapshotDir != nil {
 		cold = !fileExists(SnapshotPathIn(*p.options.SnapshotDir))

@@ -23,6 +23,7 @@ type provisionerState struct {
 }
 type provisionerBoot struct {
 	generation  uint64
+	gate        <-chan struct{}
 	done        chan struct{}
 	cancel      *AbortSignal
 	progress    KernelBootstrapProgressHandler
