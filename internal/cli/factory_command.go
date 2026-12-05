@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -93,7 +94,16 @@ print(json.dumps(cli_dispatch(json.loads(sys.stdin.read() or "{}"))))`
 	}
 	out, err := cmd.Output()
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			lines := strings.Split(strings.TrimSpace(string(exitErr.Stderr)), "\n")
+			if len(lines) > 3 {
+				lines = lines[len(lines)-3:]
+			}
+			fmt.Fprintf(os.Stderr, "Error: the kernel python failed (exit %d): %s\n", exitErr.ExitCode(), strings.Join(lines, " | "))
+		} else {
+			fmt.Fprintf(os.Stderr, "Error: failed to run the kernel python: %v\n", err)
+		}
 		return 1
 	}
 	var result map[string]any
