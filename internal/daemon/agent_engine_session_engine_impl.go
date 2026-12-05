@@ -221,11 +221,18 @@ func (e *AgentSessionEngine) RunCompaction(ctx context.Context, request Compacti
 			return run(ctx, request)
 		}
 	}
-	model, err := e.SessionModel()
-	if err != nil {
-		return CompactionOutcome{Kind: "failed", Error: err.Error()}, nil
+	var model types.Model
+	var apiKey *string
+	if request.Model != nil {
+		model, apiKey = *request.Model, request.APIKey
+	} else {
+		var err error
+		model, err = e.SessionModel()
+		if err != nil {
+			return CompactionOutcome{Kind: "failed", Error: err.Error()}, nil
+		}
+		model, apiKey = e.ResolveRequestTarget(model)
 	}
-	model, apiKey := e.ResolveRequestTarget(model)
 	handles := e.BuiltHandles()
 	if handles == nil || handles.Session == nil || handles.Session.Session == nil || handles.Session.Session.Session == nil || handles.TurnAgent == nil {
 		return CompactionOutcome{Kind: "failed", Error: "session not built"}, nil

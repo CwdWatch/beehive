@@ -75,6 +75,8 @@ type AgentSessionEngine struct {
 	staleGoalTerminal       error
 	wiringMu                sync.RWMutex
 	compactionSummarySink   func(string) bool
+	refinementSinkMu        sync.RWMutex
+	backgroundRefinement    func(core.PendingRefine)
 	rlmUsageStore           any
 	progressNoteEmit        func(string) error
 	skillSubmissionExpand   func(string) string

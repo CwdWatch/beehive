@@ -1,6 +1,12 @@
 package daemon
 
-import "sync"
+import (
+	"context"
+	"encoding/json"
+	"sync"
+
+	"github.com/csmoke66/beehive/internal/core"
+)
 
 // TurnBoundaryRequest holds requested compaction/refinement work until settle.
 type TurnBoundaryRequest struct {
@@ -76,4 +82,103 @@ func (e *AgentSessionEngine) clearAutoCompactionAbort(controller *autoCompaction
 		e.autoCompactionAbort = nil
 	}
 	e.wiringMu.Unlock()
+}
+
+// RunTurnBoundary consumes requested compaction after a settled turn. A successful or
+// unsuccessful compaction deliberately stops the run so the next prompt sees its result.
+func (e *AgentSessionEngine) RunTurnBoundary(ctx context.Context, emit func(EngineEvent) bool) BoundaryRun {
+	handles := e.BuiltHandles()
+	if handles == nil || handles.AutonomousBoundary.TurnBoundary == nil {
+		return BoundaryRun{Disposition: BoundaryProceed}
+	}
+	boundary := handles.AutonomousBoundary.TurnBoundary
+	if !boundary.CompactionScheduled() {
+		e.startPendingRefinement(boundary)
+		return BoundaryRun{Disposition: BoundaryProceed}
+	}
+	model, err := e.SessionModel()
+	if err != nil {
+		eprintln("bh-daemon: boundary request could not resolve a model:", err)
+		return BoundaryRun{Disposition: BoundaryProceed}
+	}
+	model, apiKey := e.ResolveRequestTarget(model)
+	pending := boundary.ScheduledCompaction()
+	if pending == nil {
+		return BoundaryRun{Disposition: BoundaryProceed}
+	}
+	start, err := EngineEventValue("compaction_start", CompactionStartEvent("requested", pending.Instructions))
+	if err != nil || emit != nil && !emit(start) {
+		return BoundaryRun{Disposition: BoundaryCancelled}
+	}
+	pending = boundary.TakeCompaction()
+	if pending == nil {
+		return BoundaryRun{Disposition: BoundaryProceed}
+	}
+	runCtx, cancel := context.WithCancel(ctx)
+	controller := e.SetAutoCompactionAbort(cancel)
+	outcome, err := e.RunCompaction(runCtx, CompactionRequest{CustomInstructions: pending.Instructions, Model: &model, APIKey: apiKey})
+	e.startPendingRefinement(boundary)
+	e.clearAutoCompactionAbort(controller)
+	cancel()
+	if err != nil {
+		outcome = CompactionOutcome{Kind: "failed", Error: err.Error()}
+	}
+	if outcome.Kind != "compacted" || outcome.Run == nil {
+		kind, message := CompactionFailed, "Requested compaction failed: "+outcome.Error
+		if outcome.Kind == "skipped" {
+			kind, message = CompactionSkipped, "Requested compaction skipped: "+outcome.Message
+		}
+		if outcome.Kind == "aborted" {
+			kind, message = CompactionCancelled, "Requested compaction cancelled"
+		}
+		if !e.emitUnsuccessfulCompaction(CompactionRequested, kind, message, emit) {
+			return BoundaryRun{Disposition: BoundaryCancelled}
+		}
+		return BoundaryRun{Disposition: BoundaryStoppedForCompaction}
+	}
+	if len(outcome.Run.IpythonState) > 0 {
+		var notice any
+		if json.Unmarshal(outcome.Run.IpythonState, &notice) != nil {
+			return BoundaryRun{Disposition: BoundaryProceed}
+		}
+		event, eventErr := EngineEventValue("custom_message", notice)
+		if eventErr != nil || emit != nil && !emit(event) {
+			return BoundaryRun{Disposition: BoundaryCancelled}
+		}
+	}
+	result, err := CompactionResultValue(outcome.Run.Result, outcome.Run.Entry)
+	if err != nil {
+		return BoundaryRun{Disposition: BoundaryProceed}
+	}
+	var resultValue, entryValue any
+	if json.Unmarshal(result, &resultValue) != nil || json.Unmarshal(outcome.Run.Entry, &entryValue) != nil {
+		return BoundaryRun{Disposition: BoundaryProceed}
+	}
+	end, err := EngineEventValue("compaction", map[string]any{"entry": entryValue, "event": CompactionEndSuccess("requested", resultValue, false, nil)})
+	if err != nil || emit != nil && !emit(end) {
+		return BoundaryRun{Disposition: BoundaryCancelled}
+	}
+	return BoundaryRun{Disposition: BoundaryStoppedForCompaction, Compacted: true}
+}
+
+// SetBackgroundRefinementSink hands requested refinements to the worker's background runner.
+func (e *AgentSessionEngine) SetBackgroundRefinementSink(sink func(core.PendingRefine)) {
+	e.refinementSinkMu.Lock()
+	e.backgroundRefinement = sink
+	e.refinementSinkMu.Unlock()
+}
+
+func (e *AgentSessionEngine) startPendingRefinement(boundary *core.TurnBoundaryRequests) bool {
+	e.refinementSinkMu.RLock()
+	sink := e.backgroundRefinement
+	e.refinementSinkMu.RUnlock()
+	if sink == nil {
+		return false
+	}
+	pending := boundary.TakeRefine()
+	if pending == nil {
+		return false
+	}
+	sink(*pending)
+	return true
 }

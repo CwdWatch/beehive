@@ -3,6 +3,8 @@ package daemon
 import (
 	"encoding/json"
 	"sync/atomic"
+
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 // PromptRequest is the admitted user input and its queue-lane metadata.
@@ -64,7 +66,9 @@ type GoalControlOutcome struct {
 
 // CompactionRequest specifies custom instructions for a compaction run.
 type CompactionRequest struct {
-	CustomInstructions *string `json:"customInstructions,omitempty"`
+	CustomInstructions *string      `json:"customInstructions,omitempty"`
+	Model              *types.Model `json:"-"`
+	APIKey             *string      `json:"-"`
 }
 
 // CompactionRun is the durable result and metadata of a completed compaction.
