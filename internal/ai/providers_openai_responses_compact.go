@@ -1,6 +1,9 @@
 package ai
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"strconv"
+)
 
 func AppendCompactionTrigger(body map[string]any) {
 	if input, ok := body["input"].([]any); ok {
@@ -33,14 +36,35 @@ func CompactionTokenUsage(events []map[string]any) (input, output uint64) {
 		if !ok {
 			continue
 		}
-		input, _ = usage["input_tokens"].(uint64)
-		output, _ = usage["output_tokens"].(uint64)
-		if n, ok := usage["input_tokens"].(float64); ok {
-			input = uint64(n)
-		}
-		if n, ok := usage["output_tokens"].(float64); ok {
-			output = uint64(n)
-		}
+		input = compactionTokenCount(usage["input_tokens"])
+		output = compactionTokenCount(usage["output_tokens"])
 	}
 	return
+}
+
+func compactionTokenCount(value any) uint64 {
+	switch n := value.(type) {
+	case uint64:
+		return n
+	case uint:
+		return uint64(n)
+	case int:
+		if n >= 0 {
+			return uint64(n)
+		}
+	case int64:
+		if n >= 0 {
+			return uint64(n)
+		}
+	case float64:
+		if n >= 0 && n == float64(uint64(n)) {
+			return uint64(n)
+		}
+	case json.Number:
+		v, err := strconv.ParseUint(string(n), 10, 64)
+		if err == nil {
+			return v
+		}
+	}
+	return 0
 }
