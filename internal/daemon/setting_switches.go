@@ -1,6 +1,10 @@
 package daemon
 
-import "fmt"
+import (
+	"encoding/json"
+	"fmt"
+	"github.com/csmoke66/beehive/internal/core"
+)
 
 const QueueModeAll = "all"
 const QueueModeOneAtATime = "one-at-a-time"
@@ -43,4 +47,114 @@ func ValidateQueueMode(mode string) error {
 		return fmt.Errorf("invalid queue mode: %s", mode)
 	}
 	return nil
+}
+
+// HandleSetScopedModels validates and stores the live picker scope.
+func (w *Worker) HandleSetScopedModels(payload json.RawMessage) DaemonResponse {
+	const command = "set_scoped_models"
+	if err := w.requireCreated(command); err != nil {
+		return responseFailure(nil, command, err.Error(), nil)
+	}
+	var input struct {
+		ScopedModels []json.RawMessage `json:"scopedModels"`
+	}
+	if err := json.Unmarshal(payload, &input); err != nil {
+		return responseFailure(nil, command, "set_scoped_models requires a scopedModels array", nil)
+	}
+	var raw map[string]json.RawMessage
+	_ = json.Unmarshal(payload, &raw)
+	if _, ok := raw["scopedModels"]; !ok {
+		return responseFailure(nil, command, "set_scoped_models requires a scopedModels array", nil)
+	}
+	for _, entry := range input.ScopedModels {
+		var v struct {
+			Model         json.RawMessage `json:"model"`
+			ThinkingLevel *string         `json:"thinkingLevel"`
+		}
+		if json.Unmarshal(entry, &v) != nil || len(v.Model) == 0 {
+			return responseFailure(nil, command, "set_scoped_models requires scopedModels entries with a model", nil)
+		}
+		var model struct {
+			Provider string `json:"provider"`
+			ID       string `json:"id"`
+		}
+		if json.Unmarshal(v.Model, &model) != nil || model.Provider == "" || model.ID == "" {
+			return responseFailure(nil, command, "set_scoped_models requires scopedModels entries with a model", nil)
+		}
+		if v.ThinkingLevel != nil {
+			if _, err := ParseThinkingLevel(*v.ThinkingLevel); err != nil {
+				return responseFailure(nil, command, "Invalid thinking level: expected one of off, minimal, low, medium, high, xhigh, max", nil)
+			}
+		}
+	}
+	w.Mu.Lock()
+	defer w.Mu.Unlock()
+	w.Core.ScopedModels = append([]json.RawMessage(nil), input.ScopedModels...)
+	return responseSuccess(nil, command, nil)
+}
+
+// HandleSetTransport persists the selected request transport.
+func (w *Worker) HandleSetTransport(payload json.RawMessage) DaemonResponse {
+	const command = "set_transport"
+	if err := w.requireCreated(command); err != nil {
+		return responseFailure(nil, command, err.Error(), nil)
+	}
+	var req struct {
+		Transport string `json:"transport"`
+	}
+	if json.Unmarshal(payload, &req) != nil {
+		req.Transport = ""
+	}
+	setting := core.TransportAuto
+	switch req.Transport {
+	case "auto":
+		setting = core.TransportAuto
+	case "sse":
+		setting = core.TransportSSE
+	case "websocket", "websocket-cached":
+		setting = core.TransportWebSocket
+	default:
+		return responseFailure(nil, command, "set_transport requires a transport", nil)
+	}
+	state := w.Snapshot()
+	settings := core.NewSettingsManager(core.NewFileSettingsStorage(state.CWD, w.Config.AgentDir))
+	if err := settings.SetTransport(setting); err != nil {
+		return responseFailure(nil, command, err.Error(), nil)
+	}
+	return responseSuccess(nil, command, nil)
+}
+
+// HandleCycleThinkingLevel advances through levels supported by the active model.
+func (w *Worker) HandleCycleThinkingLevel() DaemonResponse {
+	const command = "cycle_thinking_level"
+	if err := w.requireCreated(command); err != nil {
+		return responseFailure(nil, command, err.Error(), nil)
+	}
+	e, ok := w.Engine.(*AgentSessionEngine)
+	if !ok {
+		return responseSuccess(nil, command, json.RawMessage("null"))
+	}
+	model, err := e.SessionModel()
+	if err != nil || !model.Reasoning {
+		return responseSuccess(nil, command, json.RawMessage("null"))
+	}
+	levels := e.SupportedThinkingLevels()
+	if len(levels) == 0 {
+		return responseSuccess(nil, command, json.RawMessage("null"))
+	}
+	current := e.EffectiveThinkingLevel()
+	index := 0
+	for i, level := range levels {
+		if level == current {
+			index = (i + 1) % len(levels)
+			break
+		}
+	}
+	req, _ := json.Marshal(map[string]string{"level": levels[index]})
+	result := w.workerModelSwitch(e).SetThinkingLevel(req)
+	if !result.Success {
+		return responseFailure(nil, command, result.Error, result.ErrorInfo)
+	}
+	data, _ := json.Marshal(map[string]string{"level": levels[index]})
+	return responseSuccess(nil, command, data)
 }
