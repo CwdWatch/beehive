@@ -950,6 +950,7 @@ func (s *Supervisor) spawnMonitor(w *ResidentWorker, process WorkerProcess, adop
 		}
 		status := "unknown"
 		exited := false
+		processWaitSucceeded := false
 		if process != nil {
 			waiter, ok := process.(interface{ Wait() error })
 			if !ok {
@@ -959,6 +960,7 @@ func (s *Supervisor) spawnMonitor(w *ResidentWorker, process WorkerProcess, adop
 			if err := waiter.Wait(); err == nil {
 				status = "normal"
 				exited = true
+				processWaitSucceeded = true
 			} else {
 				status = "crash"
 				exited = true
@@ -992,11 +994,8 @@ func (s *Supervisor) spawnMonitor(w *ResidentWorker, process WorkerProcess, adop
 				}
 			}
 		}
-		if exited && orphan != nil {
-			d := w.DescriptorSnapshot()
-			if d.PID == uint64(orphan.PID) && d.OrphanProcessJournalPath != nil && *d.OrphanProcessJournalPath == orphan.Path {
-				s.reapDeadWorkerOrphans(ctx, w)
-			}
+		if processWaitSucceeded && orphan != nil {
+			core.ReapWorkerOrphanProcesses(orphan.Path, int(orphan.PID))
 		}
 		if process == nil && adoptedPID != 0 && w.DescriptorSnapshot().PID != adoptedPID {
 			return
