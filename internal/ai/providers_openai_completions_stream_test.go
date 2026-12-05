@@ -68,6 +68,20 @@ func TestStreamOpenAICompletionsMakesRequestAndReturnsFinalMessage(t *testing.T)
 	key := "test-key"
 	model := Model{ID: "test", Name: "test", Api: APIOpenAICompletions, Provider: "openai", BaseURL: server.URL, Input: []types.ModelInput{types.ModelInputText}, Cost: types.ModelCost{Input: 1, Output: 2}, MaxTokens: 1024}
 	stream := StreamOpenAICompletions(&model, &Context{}, &OpenAICompletionOptions{Base: StreamOptions{APIKey: &key}})
+	var update struct {
+		Delta   string                  `json:"delta"`
+		Partial *types.AssistantMessage `json:"partial"`
+	}
+	for _, event := range stream.Collect() {
+		if event.Type == "text_delta" {
+			if err := json.Unmarshal(event.Raw, &update); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if update.Delta != "hello" || update.Partial == nil {
+		t.Fatalf("incomplete streaming update: %+v", update)
+	}
 	message, err := stream.Wait()
 	if err != nil {
 		t.Fatal(err)

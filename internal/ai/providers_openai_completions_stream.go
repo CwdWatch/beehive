@@ -66,7 +66,7 @@ func (s *OpenAICompletionStreamState) HandleChunk(raw json.RawMessage) ([]map[st
 	if content, ok := delta["content"].(string); ok && content != "" {
 		s.ContentOrder = append(s.ContentOrder, "text")
 		s.Text += content
-		out = append(out, map[string]any{"type": "text_delta", "text": content})
+		out = append(out, map[string]any{"type": "text_delta", "delta": content})
 	}
 	for _, field := range []string{"reasoning_content", "reasoning", "reasoning_text"} {
 		if text, ok := delta[field].(string); ok && text != "" {
@@ -75,7 +75,7 @@ func (s *OpenAICompletionStreamState) HandleChunk(raw json.RawMessage) ([]map[st
 			}
 			s.ContentOrder = append(s.ContentOrder, "thinking")
 			s.Thinking += text
-			out = append(out, map[string]any{"type": "thinking_delta", "text": text})
+			out = append(out, map[string]any{"type": "thinking_delta", "delta": text})
 			break
 		}
 	}
@@ -99,7 +99,7 @@ func (s *OpenAICompletionStreamState) HandleChunk(raw json.RawMessage) ([]map[st
 			}
 			argumentDelta, _ := fn["arguments"].(string)
 			state.Arguments += argumentDelta
-			out = append(out, map[string]any{"type": "toolcall_delta", "index": index, "id": state.ID, "name": state.Name, "arguments": argumentDelta})
+			out = append(out, map[string]any{"type": "toolcall_delta", "index": index, "delta": argumentDelta})
 		}
 	}
 	if details, ok := delta["reasoning_details"].([]any); ok {
@@ -416,6 +416,7 @@ func processOpenAICompletionSSE(writer *AssistantMessageEventWriter, state *Open
 			}
 		}
 		delta["contentIndex"] = blockIndex
+		delta["partial"] = output
 		emitOpenAICompletionStreamEvent(writer, kind, delta)
 	}
 	if state.SawFinishReason {
