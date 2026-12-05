@@ -12,13 +12,10 @@ import (
 // HandleGetConnectionState assembles the session snapshot sent when a client attaches.
 func (w *Worker) HandleGetConnectionState() DaemonResponse {
 	const command = "get_connection_state"
-	if w == nil || w.Core == nil {
-		return responseFailure(nil, command, "Session is not available", nil)
+	if err := w.requireCreated(command); err != nil {
+		return responseFailure(nil, command, err.Error(), nil)
 	}
 	core := w.Snapshot()
-	if !core.Created {
-		return responseFailure(nil, command, "Session is not available", nil)
-	}
 
 	thinkingLevel := "off"
 	availableThinkingLevels := []string{"off"}
