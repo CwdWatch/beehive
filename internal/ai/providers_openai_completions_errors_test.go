@@ -63,4 +63,7 @@ func TestOpenRouterRawMetadataMatchesJavaScriptTruthyStringification(t *testing.
 	if got := openrouterRawMetadata(errors.New("boom")); got != nil {
 		t.Fatalf("metadata from non-HTTP error = %q, want nil", *got)
 	}
+	if got := openrouterRawMetadata(openaiHTTPError(400, `{"error":{"metadata":{"raw":"hidden"}}} trailing`, nil)); got != nil {
+		t.Fatalf("metadata from invalid JSON = %q, want nil", *got)
+	}
 }

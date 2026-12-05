@@ -40,8 +40,7 @@ func openrouterRawMetadata(err error) *string {
 		return nil
 	}
 	var body any
-	decoder := json.NewDecoder(strings.NewReader(httpErr.Body))
-	if err := decoder.Decode(&body); err != nil {
+	if json.Unmarshal([]byte(httpErr.Body), &body) != nil {
 		return nil
 	}
 	root, ok := body.(map[string]any)
