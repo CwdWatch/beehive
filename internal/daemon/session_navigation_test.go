@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -78,6 +79,36 @@ func (h *replacementHooks) InstallSession(*SessionFile, *SessionLease) error {
 func (h *replacementHooks) RestoreSessionModel(string) error           { return h.step("model") }
 func (h *replacementHooks) RebuildSessionContext([]SessionEntry) error { return h.step("rebuild") }
 func (h *replacementHooks) RefreshSessionState() error                 { return h.step("refresh") }
+func TestFailedWorkerReplacementReleasesTargetLease(t *testing.T) {
+	dir := t.TempDir()
+	engine := &ScriptedEngine{} // This engine cannot tear down for replacement.
+	worker := NewWorker(WorkerConfig{AgentDir: dir}, engine)
+	current, err := AcquireRuntimeSessionLease(filepath.Join(dir, "current.jsonl"), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(current.Release)
+	worker.sessionLease = current
+
+	file := NewSessionFile(dir, nil, 0)
+	file.Path = filepath.Join(dir, "target.jsonl")
+	lease, err := AcquireRuntimeSessionLease(file.Path, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(lease.Release)
+	response := worker.runSessionReplacement(context.Background(), "switch_session", &preparedReplacement{File: file, Lease: lease})
+	if response.Success {
+		t.Fatal("replacement succeeded without teardown support")
+	}
+	if _, err := os.Stat(lease.directory); !os.IsNotExist(err) {
+		t.Fatalf("target lease remained after failed replacement: %v", err)
+	}
+	if _, err := os.Stat(current.directory); err != nil {
+		t.Fatalf("current session lost its lease: %v", err)
+	}
+}
+
 func TestRunSessionReplacementOrder(t *testing.T) {
 	dir := t.TempDir()
 	n := sessionNavigation{SessionDir: dir}

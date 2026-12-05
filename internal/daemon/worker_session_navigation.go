@@ -45,6 +45,12 @@ func (w *Worker) runSessionReplacement(ctx context.Context, command string, targ
 	w.replacementGate.Lock()
 	defer w.replacementGate.Unlock()
 	if err := w.TeardownForReplacement(ctx); err != nil {
+		w.Mu.Lock()
+		currentLease := w.sessionLease
+		w.Mu.Unlock()
+		if target.Lease != currentLease {
+			target.Lease.Release()
+		}
 		return responseFailure(nil, command, err.Error(), nil)
 	}
 	if target.CWD != nil {
