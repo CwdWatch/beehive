@@ -21,7 +21,11 @@ type KernelNotice struct {
 func CreateAsyncBashCompletionMessage(pid uint32, command string, exitCode int64, timestamp uint64) CustomMessage {
 	encodedCommand, _ := json.Marshal(command)
 	content := fmt.Sprintf("[bash-done pid:%d exit:%d]\n\nCommand: %s", pid, exitCode, encodedCommand)
-	details, _ := json.Marshal(map[string]any{"pid": pid, "command": command, "exitCode": exitCode})
+	details, _ := json.Marshal(struct {
+		PID      uint32 `json:"pid"`
+		Command  string `json:"command"`
+		ExitCode int64  `json:"exitCode"`
+	}{PID: pid, Command: command, ExitCode: exitCode})
 	return CustomMessage{CustomType: ASYNC_BASH_COMPLETION_CUSTOM_TYPE, Content: types.UserContent{Text: content}, Display: true, Details: details, Timestamp: timestamp, Rest: types.NewOrderedObject()}
 }
 
