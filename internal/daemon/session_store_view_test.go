@@ -30,6 +30,28 @@ func TestCompactionProjectionSeparatesContextFromDisplay(t *testing.T) {
 	}
 }
 
+func TestTranscriptPageUsesExclusiveAnchorToKeepToolPairTogether(t *testing.T) {
+	store := NewSessionFile(t.TempDir(), nil, 0)
+	const stamp = "2026-01-01T00:00:00Z"
+	first := store.AppendMessage(viewTestMessage("user", "start"), stamp)
+	call := store.AppendMessage(json.RawMessage(`{"role":"assistant","content":[{"type":"toolCall","id":"c"}]}`), stamp)
+	note := store.AppendMessage(viewTestMessage("user", "while running"), stamp)
+	result := store.AppendMessage(json.RawMessage(`{"role":"toolResult","toolCallId":"c","content":"done"}`), stamp)
+	for _, tc := range []struct {
+		page        TranscriptPage
+		first, last string
+		length      int
+	}{
+		{TranscriptPage{From: "end", Before: &result, Limit: 1}, call, note, 2},
+		{TranscriptPage{From: "start", Until: &result, Limit: 2}, first, first, 1},
+	} {
+		page := store.TranscriptPage(tc.page)
+		if page == nil || len(page.Messages) != tc.length || *page.FirstEntryID != tc.first || *page.LastEntryID != tc.last || !page.More {
+			t.Errorf("%s anchor split a tool-call boundary: %#v", tc.page.From, page)
+		}
+	}
+}
+
 func TestTranscriptPageKeepsToolCallWithResult(t *testing.T) {
 	p1 := "u"
 	p2 := "a"

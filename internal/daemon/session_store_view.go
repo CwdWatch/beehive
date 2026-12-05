@@ -435,10 +435,7 @@ func continuesTranscriptRun(message json.RawMessage) bool {
 
 func (s *SessionFile) TranscriptPage(page TranscriptPage) *TranscriptPageRows {
 	rows := s.displayRows()
-	limit := page.Limit
-	if limit < 0 {
-		limit = 0
-	}
+	limit := min(max(page.Limit, 0), len(rows))
 	selected := []transcriptDisplayRow{}
 	more := false
 	if page.From == "start" {
@@ -458,7 +455,7 @@ func (s *SessionFile) TranscriptPage(page TranscriptPage) *TranscriptPageRows {
 		}
 		first := after + 1
 		if first > last {
-			return nil
+			return &TranscriptPageRows{Messages: []json.RawMessage{}}
 		}
 		available := last - first
 		if available <= limit {
@@ -470,11 +467,10 @@ func (s *SessionFile) TranscriptPage(page TranscriptPage) *TranscriptPageRows {
 			if contextStart < 0 {
 				contextStart = 0
 			}
-			sliceEnd := first + 2*limit + 1
-			if sliceEnd > last {
-				sliceEnd = last
-			}
-			slice := append([]transcriptDisplayRow(nil), rows[contextStart:sliceEnd]...)
+			// Include the exclusive until row for pairing, but never return it.
+			overhang := min(last-first-limit, limit)
+			sliceEnd := min(first+limit+overhang+1, len(rows))
+			slice := rows[contextStart:sliceEnd]
 			pageStart := first - contextStart
 			cut := settleTranscriptCut(slice, pageStart+limit)
 			if cut > pageStart {
@@ -496,23 +492,17 @@ func (s *SessionFile) TranscriptPage(page TranscriptPage) *TranscriptPageRows {
 		if pageStart < 0 {
 			pageStart = 0
 		}
-		for pageStart > 0 && pageStart < pageEnd && continuesTranscriptRun(rows[pageStart].message) {
+		// The exclusive before row can be the result paired with a call in the page.
+		sliceEnd := pageEnd
+		if page.Before != nil {
+			sliceEnd++
+		}
+		for pageStart > 0 && pageStart < sliceEnd && continuesTranscriptRun(rows[pageStart].message) {
 			pageStart--
 		}
-		contextStart := pageStart - limit
-		if contextStart < 0 {
-			contextStart = 0
-		}
-		slice := append([]transcriptDisplayRow(nil), rows[contextStart:pageEnd]...)
-		boundary := pageStart - contextStart
-		cut := settleTranscriptCut(slice, boundary)
-		if cut < 0 {
-			cut = 0
-		}
-		if cut > len(slice) {
-			cut = len(slice)
-		}
-		selected = append(selected, slice[cut:]...)
+		contextStart := max(0, pageStart-limit)
+		cut := settleTranscriptCut(rows[contextStart:sliceEnd], pageStart-contextStart)
+		selected = append(selected, rows[contextStart+cut:pageEnd]...)
 		more = contextStart+cut > 0
 		if _, ok := s.windowView(); ok {
 			more = true
