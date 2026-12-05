@@ -16,8 +16,8 @@ type SessionHeaderMetadata struct {
 	RLMDepth      *uint64 `json:"rlmDepth,omitempty"`
 }
 
-// ReadSessionHeaderMetadata reads a session header, returning false for invalid or absent files.
-func ReadSessionHeaderMetadata(path string) (SessionHeaderMetadata, bool) {
+// ReadSessionHeader reads a session header, returning false for invalid or absent files.
+func ReadSessionHeader(path string) (SessionHeaderMetadata, bool) {
 	f, e := os.Open(path)
 	if e != nil {
 		return SessionHeaderMetadata{}, false
