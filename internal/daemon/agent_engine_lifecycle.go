@@ -369,6 +369,9 @@ type CoreSessionLifecycle interface {
 // AdoptBuiltSession installs worker-level seams before publishing restored state.
 func (e *AgentSessionEngine) AdoptBuiltSession(ctx context.Context, built any) error {
 	e.AdoptHandles(built)
+	if handles := e.BuiltHandles(); handles != nil {
+		e.FlushPendingMaxDepth(handles.Goal.Session)
+	}
 	if lifecycle, ok := built.(CoreSessionLifecycle); ok {
 		wiring := e.BuildWiring()
 		lifecycle.SetCompactionSummarySink(wiring.CompactionSummarySink)
@@ -646,6 +649,154 @@ func (e *AgentSessionEngine) ExtraHostHandlers() *core.HostRequestHandlers {
 			RedactContextProviderBlockDetails(object)
 		}
 		return json.Marshal(result)
+	})
+	controller := NewLinkAgentMessageController(e.link, active, e.config.SupervisorLink.WorkerToken, &e.ownSummary, &e.ownSummaryMu, e.children)
+	marshalReceipt := func(receipt core.AgentMessageReceipt) json.RawMessage {
+		target := map[string]any{"activeSessionId": receipt.Target, "sessionId": ""}
+		if receipt.TargetSessionID != nil {
+			target["sessionId"] = *receipt.TargetSessionID
+		}
+		if receipt.TargetSessionName != nil && *receipt.TargetSessionName != "" {
+			target["sessionName"] = *receipt.TargetSessionName
+		}
+		if receipt.TargetRuntimeKind != nil && *receipt.TargetRuntimeKind != "" {
+			target["runtimeKind"] = *receipt.TargetRuntimeKind
+		}
+		var role any
+		if receipt.ReceiverRole != nil {
+			role = receipt.ReceiverRole.String()
+		}
+		raw, _ := json.Marshal(map[string]any{"id": receipt.ID, "source": "agent_message", "target": target, "message": receipt.Message, "deliveryStatus": receipt.DeliveryStatus.String(), "deliveredAt": receipt.DeliveredAt, "queuedAt": receipt.QueuedAt, "deliveryMode": receipt.DeliveryMode, "receiverRole": role})
+		return raw
+	}
+	handlers.Register("agent_message.list_agents", func(core.HostRequestPayload) (json.RawMessage, error) {
+		return nil, errors.New("agent_message.list_agents was removed; use agent_observe.list_agents")
+	})
+	handlers.Register("agent_message.remind_context", func(request core.HostRequestPayload) (json.RawMessage, error) {
+		var data struct {
+			Target string `json:"target"`
+			Reason string `json:"reason"`
+		}
+		if err := json.Unmarshal(request.Data, &data); err != nil {
+			return nil, err
+		}
+		if data.Target == "" || strings.TrimSpace(data.Target) != data.Target {
+			return nil, errors.New("agent_message.remind_context target must be an exact active session id")
+		}
+		var reason core.AgentContextReminderReason
+		switch data.Reason {
+		case "compact":
+			reason = core.AgentContextReminderCompact
+		case "release":
+			reason = core.AgentContextReminderRelease
+		default:
+			return nil, errors.New("agent_message.remind_context reason must be compact or release")
+		}
+		receipt, err := controller.RemindContext(data.Target, reason)
+		if err != nil {
+			return nil, err
+		}
+		return marshalReceipt(receipt), nil
+	})
+	handlers.Register("agent_message.send", func(request core.HostRequestPayload) (json.RawMessage, error) {
+		var data struct {
+			Target       string `json:"target"`
+			Message      string `json:"message"`
+			ReceiverRole string `json:"receiver_role"`
+			ReceiverName string `json:"receiver_name"`
+			Priority     string `json:"priority"`
+		}
+		if err := json.Unmarshal(request.Data, &data); err != nil {
+			return nil, err
+		}
+		message, err := core.NormalizeAgentSessionMessage(data.Message)
+		if err != nil {
+			return nil, err
+		}
+		if data.Priority == "" {
+			data.Priority = "default"
+		}
+		switch data.Priority {
+		case "low", "default", "medium", "high":
+		default:
+			return nil, errors.New("agent_message.send priority must be low, default, medium, or high")
+		}
+		family, err := controller.Family()
+		if err != nil {
+			return nil, err
+		}
+		send := func(member core.AgentFamilyMember) (any, error) {
+			role := member.Relationship
+			receipt, err := controller.SendAgentMessage(core.AgentMessageSendInput{Target: member.ID, Message: message, ReceiverRole: &role, Priority: data.Priority})
+			if err != nil {
+				return nil, err
+			}
+			return json.RawMessage(marshalReceipt(receipt)), nil
+		}
+		if data.Target == "all" {
+			if data.ReceiverRole != "" || data.ReceiverName != "" {
+				return nil, errors.New("broadcast cannot be combined with receiver_role/receiver_name")
+			}
+			receipts := make([]any, 0, len(family))
+			for _, member := range family {
+				value, err := send(member)
+				if err != nil {
+					receipts = append(receipts, map[string]any{"target": member.ID, "error": err.Error()})
+				} else {
+					receipts = append(receipts, value)
+				}
+			}
+			return json.Marshal(map[string]any{"receipts": receipts})
+		}
+		if data.Target != "" {
+			return nil, errors.New("positional agent_message.send targets are not supported; use receiver_role and receiver_name")
+		}
+		var relation core.AgentFamilyRelationship
+		switch data.ReceiverRole {
+		case "parent":
+			relation = core.AgentFamilyParent
+			if data.ReceiverName != "" {
+				return nil, errors.New("receiver_name must be omitted for parent messages")
+			}
+		case "sibling":
+			relation = core.AgentFamilySibling
+			if strings.TrimSpace(data.ReceiverName) == "" {
+				return nil, errors.New("receiver_name is required for sibling messages")
+			}
+		case "child":
+			relation = core.AgentFamilyChild
+			if strings.TrimSpace(data.ReceiverName) == "" {
+				return nil, errors.New("receiver_name is required for child messages")
+			}
+		default:
+			return nil, errors.New("receiver_role must be parent, sibling, or child")
+		}
+		var selected *core.AgentFamilyMember
+		for i := range family {
+			member := &family[i]
+			if member.Relationship != relation {
+				continue
+			}
+			if relation != core.AgentFamilyParent && !member.MatchesSelector(strings.TrimSpace(data.ReceiverName)) {
+				continue
+			}
+			if selected != nil {
+				return nil, fmt.Errorf("receiver %q is ambiguous", data.ReceiverName)
+			}
+			selected = member
+		}
+		if selected == nil {
+			return nil, fmt.Errorf("no %s agent matches receiver %q", data.ReceiverRole, data.ReceiverName)
+		}
+		value, err := send(*selected)
+		if err != nil {
+			return nil, err
+		}
+		raw, ok := value.(json.RawMessage)
+		if !ok {
+			return nil, errors.New("invalid agent message receipt")
+		}
+		return raw, nil
 	})
 	return handlers
 }
