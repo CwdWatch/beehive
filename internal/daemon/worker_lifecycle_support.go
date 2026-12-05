@@ -285,10 +285,7 @@ func (w *Worker) HandleKill(ctx context.Context, payload json.RawMessage) Daemon
 	if engine, ok := w.Engine.(interface{ MarkSessionClosed() }); ok {
 		engine.MarkSessionClosed()
 	}
-	w.sideQuestions.AbortAll()
-	if err := w.waitSideQuestionSettle(ctx); err != nil {
-		return responseFailure(nil, command, err.Error(), nil)
-	}
+	w.sideQuestions.AbortAllAndSettle(SideQuestionSettleTimeout)
 	if jobs, ok := w.Engine.(interface {
 		CancelKillJobs(context.Context, KillCloseReason) error
 	}); ok {
@@ -368,28 +365,4 @@ func (w *Worker) HandleKill(ctx context.Context, payload json.RawMessage) Daemon
 	}
 	w.herdr.Release()
 	return responseSuccess(nil, command, nil)
-}
-
-// waitSideQuestionSettle mirrors the bounded close wait: side-question work is
-// cancelled first, then the session close gives it a short window to finish.
-func (w *Worker) waitSideQuestionSettle(ctx context.Context) error {
-	deadline := time.NewTimer(SideQuestionSettleTimeout)
-	ticker := time.NewTicker(50 * time.Millisecond)
-	defer deadline.Stop()
-	defer ticker.Stop()
-	for {
-		w.sideQuestions.mu.Lock()
-		settled := len(w.sideQuestions.runs) == 0
-		w.sideQuestions.mu.Unlock()
-		if settled {
-			return nil
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-deadline.C:
-			return nil
-		case <-ticker.C:
-		}
-	}
 }

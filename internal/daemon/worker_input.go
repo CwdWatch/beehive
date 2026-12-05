@@ -789,10 +789,10 @@ func (w *Worker) HandleShutdown(ctx context.Context, payload json.RawMessage) Da
 	if engine, ok := w.Engine.(*AgentSessionEngine); ok {
 		engine.MarkSessionClosed()
 	}
+	w.sideQuestions.AbortAllAndSettle(SideQuestionSettleTimeout)
 	if w.Events != nil {
 		w.Events.Send(SessionEventFrame([]byte(`{"type":"session_closed"}`)))
 	}
-	w.sideQuestions.AbortAll()
 	w.Mu.Lock()
 	core := w.Core
 	interrupted := core.Busy && !core.AbortRequested && !core.TurnCompleted

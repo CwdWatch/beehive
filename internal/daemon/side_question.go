@@ -5,11 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"time"
 )
 
 type SideQuestionRun struct {
 	ClientID string
 	cancel   context.CancelFunc
+	done     chan struct{}
 }
 
 // SideQuestionManager owns concurrent question lifetimes and rejects new runs during shutdown.
@@ -43,7 +45,7 @@ func (m *SideQuestionManager) StartWithError(id, client, activeSessionID string)
 		}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	m.runs[id] = SideQuestionRun{ClientID: client, cancel: cancel}
+	m.runs[id] = SideQuestionRun{ClientID: client, cancel: cancel, done: make(chan struct{})}
 	return ctx, nil
 }
 func (m *SideQuestionManager) Abort(id, client string) bool {
@@ -62,6 +64,9 @@ func (m *SideQuestionManager) Finish(id string) {
 	m.mu.Lock()
 	run, ok := m.runs[id]
 	delete(m.runs, id)
+	if ok && run.done != nil {
+		close(run.done)
+	}
 	m.mu.Unlock()
 	if ok {
 		run.cancel()
@@ -97,6 +102,28 @@ func (m *SideQuestionManager) AbortForClient(client string) {
 
 // AbortAll closes admission and cancels every live side-question without dropping its settlement entry.
 func (m *SideQuestionManager) AbortAll() {
+	m.abortAllRuns()
+}
+
+// AbortAllAndSettle waits for each run to queue its terminal event, up to timeout.
+func (m *SideQuestionManager) AbortAllAndSettle(timeout time.Duration) bool {
+	runs := m.abortAllRuns()
+	if len(runs) == 0 {
+		return true
+	}
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	for _, run := range runs {
+		select {
+		case <-run.done:
+		case <-timer.C:
+			return false
+		}
+	}
+	return true
+}
+
+func (m *SideQuestionManager) abortAllRuns() []SideQuestionRun {
 	m.mu.Lock()
 	m.closing = true
 	runs := make([]SideQuestionRun, 0, len(m.runs))
@@ -107,4 +134,5 @@ func (m *SideQuestionManager) AbortAll() {
 	for _, run := range runs {
 		run.cancel()
 	}
+	return runs
 }
