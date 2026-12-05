@@ -12,6 +12,7 @@ func (ProviderRegistry) Get(api string) Provider    { return GetAPIProvider(api)
 func (ProviderRegistry) All() []Provider            { return GetAPIProviders() }
 func (ProviderRegistry) Unregister(sourceID string) { UnregisterAPIProviders(sourceID) }
 func (ProviderRegistry) Clear()                     { ClearAPIProviders() }
+func (ProviderRegistry) Reset()                     { ResetAPIProviders() }
 func GetAnthropicCachePricing(model *types.Model) bool {
 	return HasStandardAnthropicCachePricing(model)
 }
