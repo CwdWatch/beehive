@@ -1,0 +1,100 @@
+package core
+
+import (
+	"encoding/json"
+	"testing"
+)
+
+func TestSettingsManagerMergesChangedFieldsIntoFreshDocument(t *testing.T) {
+	manager, storage := newInteractiveSettings(t, `{
+		"defaultProvider": "first",
+		"future": {"kept": true},
+		"telemetry": {"vendorField": 7}
+	}`, `{}`)
+	if err := manager.SetTelemetryEnabled(false); err != nil {
+		t.Fatal(err)
+	}
+	if err := storage.WithLock(SettingsScopeGlobal, func(current *string) *string {
+		var document map[string]any
+		if err := json.Unmarshal([]byte(*current), &document); err != nil {
+			t.Fatal(err)
+		}
+		document["concurrentField"] = "preserved"
+		data, err := json.Marshal(document)
+		if err != nil {
+			t.Fatal(err)
+		}
+		content := string(data)
+		return &content
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.SetTransport(TransportSSE); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := storage.Read(SettingsScopeGlobal)
+	if err != nil || raw == nil {
+		t.Fatalf("read settings after setters: raw=%v err=%v", raw, err)
+	}
+	var document map[string]any
+	if err := json.Unmarshal([]byte(*raw), &document); err != nil {
+		t.Fatal(err)
+	}
+	if document["defaultProvider"] != "first" || document["concurrentField"] != "preserved" {
+		t.Fatalf("unmodified settings were lost: %s", *raw)
+	}
+	if document["future"].(map[string]any)["kept"] != true || document["telemetry"].(map[string]any)["vendorField"] != float64(7) {
+		t.Fatalf("unknown settings were lost: %s", *raw)
+	}
+	if document["transport"] != string(TransportSSE) || document["telemetry"].(map[string]any)["enabled"] != false {
+		t.Fatalf("changed settings were not merged: %s", *raw)
+	}
+}
+
+func TestSettingsManagerResourceAndProjectPackagePersistence(t *testing.T) {
+	manager, storage := newInteractiveSettings(t, `{"unknown": true}`, `{"packages": [{"name":"old"}]}`)
+	if packages := manager.ProjectPackagesForRemoval(); len(packages) != 1 || string(packages[0]) != `{"name":"old"}` {
+		t.Fatalf("project package removal list was not loaded: %s", packages)
+	}
+	manager.SetPackages([]json.RawMessage{json.RawMessage(`{"name":"global"}`)})
+	manager.SetGlobalResourceArray("skills", []string{"~/.beehive/skills"})
+	manager.SetProjectPackages([]json.RawMessage{json.RawMessage(`{"name":"new"}`)})
+	manager.SetProjectResourceArray("prompts", []string{"project-prompts"})
+	if len(manager.Settings().packages) != 1 || string(manager.Settings().packages[0]) != `{"name":"global"}` {
+		t.Fatalf("global packages not active: %s", manager.Settings().packages)
+	}
+	if len(manager.ProjectPackagesForRemoval()) != 1 || string(manager.ProjectPackagesForRemoval()[0]) != `{"name":"new"}` {
+		t.Fatalf("project package list not updated: %s", manager.ProjectPackagesForRemoval())
+	}
+	if len(manager.Settings().skills) != 1 || len(manager.Settings().prompts) != 1 {
+		t.Fatalf("resource arrays were not merged: %#v", manager.Settings())
+	}
+	global, err := storage.Read(SettingsScopeGlobal)
+	if err != nil || global == nil {
+		t.Fatalf("global read failed: raw=%v err=%v", global, err)
+	}
+	project, err := storage.Read(SettingsScopeProject)
+	if err != nil || project == nil {
+		t.Fatalf("project read failed: raw=%v err=%v", project, err)
+	}
+	if *global == "" || *project == "" {
+		t.Fatal("resource settings were not persisted")
+	}
+	if manager.GlobalRaw() == nil {
+		t.Fatal("global raw settings document was not retained")
+	}
+}
+
+func TestSettingsManagerDoesNotOverwriteInvalidSettingsForFieldUpdates(t *testing.T) {
+	manager, storage := newInteractiveSettings(t, `{`, `{}`)
+	if err := manager.SetTransport(TransportSSE); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := storage.Read(SettingsScopeGlobal)
+	if err != nil || raw == nil || *raw != `{` {
+		t.Fatalf("invalid document was overwritten: raw=%v err=%v", raw, err)
+	}
+	if len(manager.Errors()) < 2 {
+		t.Fatalf("field update did not report load and save warnings: %v", manager.Errors())
+	}
+}

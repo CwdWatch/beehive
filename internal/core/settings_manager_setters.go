@@ -1,5 +1,11 @@
 package core
 
+import (
+	"fmt"
+
+	"github.com/csmoke66/beehive/internal/types"
+)
+
 func (m *SettingsManager) SetSteeringMode(mode QueueModeSetting) error {
 	m.global.steeringMode = &mode
 	return m.save("steeringMode")
@@ -36,4 +42,25 @@ func (m *SettingsManager) SetTelemetryEnabled(enabled bool) error {
 func (m *SettingsManager) SetOnboardingShown(shown bool) error {
 	m.global.onboardingShown = &shown
 	return m.save("onboardingShown")
+}
+
+func (m *SettingsManager) SetDefaultServiceTierValue(tier types.ServiceTier) error {
+	var name string
+	switch tier {
+	case types.ServiceTierAuto:
+		name = "auto"
+	case types.ServiceTierDefault:
+		name = "default"
+	case types.ServiceTierFlex:
+		name = "flex"
+	case types.ServiceTierScale:
+		name = "scale"
+	case types.ServiceTierPriority:
+		name = "priority"
+	}
+	if name == "" {
+		return fmt.Errorf("unknown service tier: %q", tier)
+	}
+	m.global.defaultServiceTier = &name
+	return m.save("defaultServiceTier")
 }

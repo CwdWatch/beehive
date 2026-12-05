@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 const RecentModelsLimit = 20
@@ -16,6 +18,8 @@ type SettingsError struct {
 type SettingsManager struct {
 	storage                                   SettingsStorage
 	global, project, merged, runtimeOverrides Settings
+	globalRaw, projectRaw                     *types.OrderedObject
+	globalLoadError, projectLoadError         error
 	errors                                    []SettingsError
 }
 
@@ -23,6 +27,20 @@ func NewSettingsManager(storage SettingsStorage) *SettingsManager {
 	m := &SettingsManager{storage: storage}
 	_ = m.Reload()
 	return m
+}
+
+func CreateSettingsManager(cwd, agentDir string) *SettingsManager {
+	return NewSettingsManager(NewFileSettingsStorage(cwd, agentDir))
+}
+
+func NewInMemorySettingsManager(initial Settings) *SettingsManager {
+	storage := &InMemorySettingsStorage{}
+	content := ""
+	if data, err := json.MarshalIndent(initial, "", "  "); err == nil {
+		content = string(data)
+	}
+	_ = storage.WithLock(SettingsScopeGlobal, func(*string) *string { return &content })
+	return NewSettingsManager(storage)
 }
 
 // Reopen returns a fresh view of the same store while preserving runtime overrides.
@@ -33,19 +51,23 @@ func (m *SettingsManager) Reopen() *SettingsManager {
 }
 func (m *SettingsManager) Reload() error {
 	var loaded [2]Settings
+	var rawDocuments [2]*types.OrderedObject
+	loadErrors := [2]error{}
 	for i, scope := range []SettingsScope{SettingsScopeGlobal, SettingsScopeProject} {
-		raw, e := m.storage.Read(scope)
-		if e != nil {
-			m.errors = append(m.errors, SettingsError{scope, e.Error()})
+		raw, err := m.storage.Read(scope)
+		if err != nil {
+			loadErrors[i] = err
+			m.errors = append(m.errors, SettingsError{scope, err.Error()})
 			continue
 		}
 		if raw != nil {
-			settings, err := migrateAndLoadSettings(*raw)
+			settings, document, err := migrateAndLoadSettings(*raw)
 			if err != nil {
+				loadErrors[i] = err
 				m.errors = append(m.errors, SettingsError{scope, err.Error()})
 				continue
 			}
-			loaded[i] = settings
+			loaded[i], rawDocuments[i] = settings, document
 		}
 		if scope == SettingsScopeProject {
 			loaded[i].sessionDir = nil
@@ -58,6 +80,8 @@ func (m *SettingsManager) Reload() error {
 		}
 	}
 	m.global, m.project = loaded[0], loaded[1]
+	m.globalRaw, m.projectRaw = rawDocuments[0], rawDocuments[1]
+	m.globalLoadError, m.projectLoadError = loadErrors[0], loadErrors[1]
 	m.merged = DeepMerge(m.global, m.project)
 	m.merged = DeepMerge(m.merged, m.runtimeOverrides)
 	return nil
@@ -90,12 +114,7 @@ func (m *SettingsManager) ApplyOverrides(s Settings) {
 }
 func (m *SettingsManager) save(fields ...string) error {
 	m.refreshMerged()
-	data, e := json.MarshalIndent(m.global, "", "  ")
-	if e != nil {
-		return e
-	}
-	content := string(data)
-	return m.storage.WithLock(SettingsScopeGlobal, func(*string) *string { return &content })
+	return m.persistGlobalFields(fields)
 }
 func (m *SettingsManager) SetDefaultProvider(v string) error {
 	m.global.defaultProvider = &v

@@ -1,6 +1,7 @@
 package core
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -201,4 +202,30 @@ func (m *SettingsManager) GetSessionDir() *string {
 		directory = filepath.Join(home, filepath.FromSlash(strings.TrimPrefix(directory, "~/")))
 	}
 	return &directory
+}
+
+type IdleEvictionKind uint8
+
+const (
+	IdleEvictionKindMinutes IdleEvictionKind = iota
+	IdleEvictionKindOff
+)
+
+type IdleEviction struct {
+	Kind    IdleEvictionKind
+	Minutes uint64
+}
+
+func (m *SettingsManager) GetIdleEviction() IdleEviction {
+	if m.global.idleEvictionMinutes != nil {
+		var text string
+		if json.Unmarshal(*m.global.idleEvictionMinutes, &text) == nil && (text == "off" || text == "none") {
+			return IdleEviction{Kind: IdleEvictionKindOff}
+		}
+		var minutes uint64
+		if json.Unmarshal(*m.global.idleEvictionMinutes, &minutes) == nil && minutes > 0 {
+			return IdleEviction{Kind: IdleEvictionKindMinutes, Minutes: minutes}
+		}
+	}
+	return IdleEviction{Kind: IdleEvictionKindMinutes, Minutes: DefaultIdleEvictionMinutes}
 }
