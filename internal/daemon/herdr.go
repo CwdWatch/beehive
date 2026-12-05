@@ -514,6 +514,11 @@ func paneSocketOwnable(info os.FileInfo, uid uint64) bool {
 	return ok && owner == uid
 }
 func paneSocketAcceptable(target string) herdrFenceVerdict {
+	// Windows named pipes use their connect-time ACL model; filesystem
+	// ownership fencing applies only to Unix-domain sockets.
+	if runtime.GOOS == "windows" {
+		return fenceAccepted
+	}
 	result := make(chan bool, 1)
 	go func() {
 		info, err := os.Lstat(target)
