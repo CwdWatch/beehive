@@ -9,6 +9,7 @@ import (
 )
 
 func TestTelemetrySwitchPrecedence(t *testing.T) {
+	t.Setenv("DO_NOT_TRACK", "")
 	setting := false
 	t.Setenv("BEEHIVE_TELEMETRY", "1")
 	if got := ResolveTelemetrySwitch(&setting); !got.Enabled() || got.Reason() != "forced on by BEEHIVE_TELEMETRY=1" {
