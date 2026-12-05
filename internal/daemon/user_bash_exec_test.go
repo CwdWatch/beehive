@@ -1,7 +1,9 @@
 package daemon
 
 import (
+	"encoding/json"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -97,5 +99,16 @@ func TestBashCaptureSpillsFullOutputAndBoundsTail(t *testing.T) {
 	}
 	if got, want := capture.tail.String(), tailBashBytes(input, StreamBashMaxBytes); got != want {
 		t.Fatalf("tail = %d bytes, want %d", len(got), len(want))
+	}
+}
+
+func TestExecuteBashAndWaitRejectsMissingCWD(t *testing.T) {
+	worker := &Worker{Core: NewSessionCore("bash-session")}
+	worker.Core.Created = true
+	worker.Core.CWD = filepath.Join(t.TempDir(), "missing")
+	response := worker.HandleExecuteBashAndWait(json.RawMessage(`{"command":"pwd"}`))
+	wantError := "Working directory does not exist: " + worker.Core.CWD + "\nCannot execute bash commands."
+	if response.Success || response.Error == nil || *response.Error != wantError {
+		t.Fatalf("response = %+v", response)
 	}
 }

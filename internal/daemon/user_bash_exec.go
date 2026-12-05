@@ -210,7 +210,7 @@ func (w *Worker) HandleExecuteBashAndWait(payload json.RawMessage) DaemonRespons
 }
 func (w *Worker) runUserBash(ctx context.Context, command string, stream bool) (bashOutcome, error) {
 	cwd := w.Snapshot().CWD
-	if cwd == "" {
+	if _, err := os.Stat(cwd); err != nil {
 		return bashOutcome{}, fmt.Errorf("Working directory does not exist: %s\nCannot execute bash commands.", cwd)
 	}
 	settings := core.CreateSettingsManager(cwd, w.Config.AgentDir).Settings()
