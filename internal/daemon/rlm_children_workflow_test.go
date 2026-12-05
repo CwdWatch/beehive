@@ -1,6 +1,11 @@
 package daemon
 
-import "testing"
+import (
+	"strings"
+	"testing"
+
+	"github.com/csmoke66/beehive/internal/core"
+)
 
 func TestWorkflowEffortValidatesRequestedAndInherits(t *testing.T) {
 	low := "low"
@@ -13,3 +18,41 @@ func TestWorkflowEffortValidatesRequestedAndInherits(t *testing.T) {
 		t.Fatal("invalid requested effort was accepted")
 	}
 }
+
+func TestParseWorkflowSessionResultUsesFinalAnswerAndValidatesContract(t *testing.T) {
+	fields := core.Fields{"ok": {Kind: core.FieldBoolean, Required: true}}
+	cases := []struct {
+		name, log string
+		wantErr   string
+	}{
+		{name: "success", log: `{"type":"message","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"{\"ok\":true}"}]}}`},
+		{name: "wrong role", log: `{"type":"message","message":{"role":"user"}}`, wantErr: "no final assistant"},
+		{name: "non-final stop", log: `{"type":"message","message":{"role":"assistant","stopReason":"length"}}`, wantErr: "did not finish"},
+		{name: "invalid contract", log: `{"type":"message","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"{}"}]}}`, wantErr: "missing required"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := ParseWorkflowSessionResult([]byte(tc.log), fields)
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("error = %v, want %q", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil || got.(map[string]any)["ok"] != true {
+				t.Fatalf("result = %#v, %v", got, err)
+			}
+		})
+	}
+}
+
+func TestWorkflowTurnErrorSanitizesRefusal(t *testing.T) {
+	err := WorkflowTurnError(coreError("Response blocked by provider safety filters"))
+	if err == nil || err.Error() != "Workflow stopped by a safety guardrail; no result is available." {
+		t.Fatalf("refusal error = %v", err)
+	}
+}
+
+type coreError string
+
+func (e coreError) Error() string { return string(e) }
