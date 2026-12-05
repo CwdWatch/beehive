@@ -89,10 +89,7 @@ func SessionDataFromFile(path string) (SessionExportData, error) {
 			return SessionExportData{}, err
 		}
 		entries = append(entries, append(json.RawMessage(nil), raw...))
-		if entry.ID != nil {
-			value := *entry.ID
-			leaf = &value
-		}
+		leaf = entry.ID
 	}
 	return SessionExportData{Header: header, Entries: entries, LeafID: leaf}, nil
 }
