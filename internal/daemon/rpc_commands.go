@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"sync"
 	"sync/atomic"
 
@@ -62,8 +63,237 @@ func RPCCompactionFrame(kind string, instructions *string, result any) map[strin
 	}
 	frame["aborted"] = false
 	frame["willRetry"] = false
+
 	if instructions != nil {
 		frame["customInstructions"] = *instructions
 	}
 	return frame
+}
+
+// handleRPCCommand dispatches commands to their owning RPC handlers.
+func handleRPCCommand(ctx context.Context, state *RPCState, command RPCCommand) map[string]any {
+	switch command.Command {
+	case "prompt", "steer", "follow_up":
+		if response, handled := rpcPromptCommand(ctx, state, command); handled {
+			return response
+		}
+	case "abort":
+		handle, release := state.Session.HandleLease()
+		handle.Engine.Session.Agent.Abort()
+		release()
+		state.PumpSuspended.Store(true)
+		return RPCSuccess(command.ID, command.HasID, command.Command, RPCResponseData{})
+	case "new_session":
+		return rpcNewSession(ctx, state, command)
+	case "get_state":
+		return rpcGetState(state, command)
+	case "set_model", "cycle_model", "get_available_models", "set_thinking_level", "cycle_thinking_level", "set_steering_mode", "set_follow_up_mode":
+		if response, handled := rpcModelCommand(ctx, state, command); handled {
+			return response
+		}
+	case "compact":
+		return rpcCompact(ctx, state, command)
+	case "refine":
+		return rpcRefine(ctx, state, command)
+	case "set_auto_compaction":
+		return rpcSetAutoCompaction(state, command)
+	case "set_auto_retry":
+		return rpcSetAutoRetry(state, command)
+	case "abort_retry":
+		return RPCSuccess(command.ID, command.HasID, command.Command, RPCResponseData{})
+	default:
+		if response, handled := rpcSessionCommand(ctx, state, command); handled {
+			return response
+		}
+	}
+	return RPCError(command.ID, command.HasID, command.Command, "Unknown command")
+}
+
+func rpcNewSession(ctx context.Context, state *RPCState, command RPCCommand) map[string]any {
+	unlock := state.Session.ReplacementLease()
+	handle, release := state.Session.HandleLease()
+	cwd := handle.Engine.Session.Session.GetCWD()
+	release()
+	request := RPCEngineRequest{Kind: "new", CWD: &cwd}
+	if parent, ok := command.Payload["parentSession"].(string); ok {
+		request.ParentSession = &parent
+	}
+	err := state.Session.ReplaceLocked(ctx, request)
+	unlock()
+	if err != nil {
+		handle, release := state.Session.HandleLease()
+		engine := handle.Engine
+		release()
+		resumeRPCQueuePump(state)
+		kickRPCQueuePump(ctx, state, engine)
+		return RPCError(command.ID, command.HasID, command.Command, err.Error())
+	}
+	resumeRPCQueuePump(state)
+	return RPCSuccess(command.ID, command.HasID, command.Command, RPCResponseData{Present: true, Value: map[string]any{"cancelled": false}})
+}
+
+func rpcGetState(state *RPCState, command RPCCommand) map[string]any {
+	handle, release := state.Session.HandleLease()
+	defer release()
+	engine, instance, manager := handle.Engine, handle.Engine.Session.Agent, handle.Engine.Session.Session
+	stateSnapshot := instance.State()
+	mode, _ := rpcQueueModeWireName(instance.SteeringMode())
+	followMode, _ := rpcQueueModeWireName(instance.FollowUpMode())
+	data := map[string]any{"thinkingLevel": stateSnapshot.ThinkingLevel, "isStreaming": stateSnapshot.IsStreaming, "isCompacting": state.Compacting.Load() > 0, "steeringMode": mode, "followUpMode": followMode, "sessionId": manager.GetSessionID(), "autoCompactionEnabled": engine.Session.Compaction.Enabled, "messageCount": len(stateSnapshot.Messages), "sessionActions": rpcSessionActionsSnapshot(instance, stateSnapshot), "goal": engine.GoalDriver.StateWithCreationElapsed()}
+	if handle.Model.ID != "" {
+		data["model"] = handle.Model
+	}
+	if file := manager.GetSessionFile(); file != nil {
+		data["sessionFile"] = *file
+	}
+	if name := manager.GetSessionName(); name != nil {
+		data["sessionName"] = *name
+	}
+	return RPCSuccess(command.ID, command.HasID, command.Command, RPCResponseData{Present: true, Value: data})
+}
+
+func rpcCompact(ctx context.Context, state *RPCState, command RPCCommand) map[string]any {
+	handle, release := state.Session.HandleLease()
+	defer release()
+	var instructions *string
+	if value, ok := command.Payload["customInstructions"].(string); ok {
+		instructions = &value
+	}
+	state.Compacting.Add(1)
+	handle.Engine.Session.Agent.Abort()
+	_ = handle.Engine.Session.Agent.WaitForIdle(ctx)
+	state.SessionOps.Lock()
+	state.Session.WriteConnectionOutput(RPCCompactionFrame("compaction_start", instructions, nil))
+	state.Writer.DrainBounded()
+	outcome, err := handle.Engine.Session.Compact(instructions, handle.Model, handle.APIKey, nil)
+	state.SessionOps.Unlock()
+	state.Compacting.Add(-1)
+	resumeRPCQueuePump(state)
+	kickRPCQueuePump(ctx, state, handle.Engine)
+	if err != nil {
+		state.Session.WriteConnectionOutput(RPCCompactionFrame("compaction_end", instructions, nil))
+		return RPCError(command.ID, command.HasID, command.Command, err.Error())
+	}
+	if outcome.Run == nil {
+		state.Session.WriteConnectionOutput(RPCCompactionFrame("compaction_end", instructions, nil))
+		return RPCError(command.ID, command.HasID, command.Command, outcome.Skipped)
+	}
+	result := outcome.Run.Result
+	state.Session.WriteConnectionOutput(RPCCompactionFrame("compaction_end", instructions, result))
+	return RPCSuccess(command.ID, command.HasID, command.Command, RPCResponseData{Present: true, Value: result})
+}
+
+func rpcRefine(ctx context.Context, state *RPCState, command RPCCommand) map[string]any {
+	admit := state.Session.AdmissionLease()
+	handle, releaseHandle := state.Session.HandleLease()
+	options := core.RefineOptions{}
+	options.Global, _ = command.Payload["global"].(bool)
+	options.Group, _ = command.Payload["group"].(bool)
+	if value, ok := command.Payload["instructions"].(string); ok {
+		options.Instructions = &value
+	}
+	if value, ok := command.Payload["rollbackId"].(string); ok {
+		options.RollbackID = &value
+	}
+	pending := handle.Engine.Session.StartRPCRefinement(options, handle.Model, handle.APIKey)
+	releaseHandle()
+	admit()
+	select {
+	case <-ctx.Done():
+		return RPCError(command.ID, command.HasID, command.Command, ctx.Err().Error())
+	case result := <-pending:
+		if result.Err != nil {
+			return RPCError(command.ID, command.HasID, command.Command, result.Err.Error())
+		}
+		return RPCSuccess(command.ID, command.HasID, command.Command, RPCResponseData{Present: true, Value: result.Value.Result})
+	}
+}
+
+func rpcSetAutoCompaction(state *RPCState, command RPCCommand) map[string]any {
+	handle, release := state.Session.HandleLease()
+	defer release()
+	enabled, ok := command.Payload["enabled"].(bool)
+	if !ok {
+		return RPCError(command.ID, command.HasID, command.Command, "set_auto_compaction requires enabled")
+	}
+	handle.Engine.Session.Compaction.Enabled = enabled
+	return RPCSuccess(command.ID, command.HasID, command.Command, RPCResponseData{})
+}
+
+// resumeRPCQueuePump re-enables delivery after abort or a context rebuild.
+func resumeRPCQueuePump(state *RPCState) { state.PumpSuspended.Store(false) }
+
+// kickRPCQueuePump serializes delivery of queued input and drains one turn at a time.
+func kickRPCQueuePump(ctx context.Context, state *RPCState, engine *core.SessionEngine) {
+	generation := state.Session.PumpGeneration()
+	go func() {
+		state.QueuePumpMu.Lock()
+		defer state.QueuePumpMu.Unlock()
+		if state.Session.PumpGeneration() != generation || state.Session.ShutdownFired() || state.Session.IsReplacing() || !state.Session.EngineIsLive(engine) {
+			return
+		}
+		instance := engine.Session.Agent
+		for {
+			if ctx.Err() != nil || state.Session.PumpGeneration() != generation || state.Session.ShutdownFired() || state.Session.IsReplacing() || !state.Session.EngineIsLive(engine) {
+				return
+			}
+			if state.PumpSuspended.Load() || state.Compacting.Load() > 0 {
+				return
+			}
+			if err := instance.WaitForIdle(ctx); err != nil {
+				return
+			}
+			if state.Compacting.Load() > 0 || state.PumpSuspended.Load() {
+				return
+			}
+			if !instance.HasQueuedMessages() {
+				return
+			}
+			if err := instance.ContinueRun(ctx); err != nil {
+				return
+			}
+		}
+	}()
+}
+
+// serveBackgroundBashWakes routes asynchronous bash completions back through
+// the same queued-work pump used by client commands.
+func serveBackgroundBashWakes(ctx context.Context, state *RPCState) {
+	go func() {
+		for {
+			handle, release := state.Session.HandleLease()
+			if handle == nil {
+				release()
+				return
+			}
+			wake, engine := handle.BashWake, handle.Engine
+			release()
+			if wake == nil || engine == nil {
+				return
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-wake:
+				if engine.Session.Agent.HasQueuedMessages() {
+					kickRPCQueuePump(ctx, state, engine)
+				}
+			}
+		}
+	}()
+}
+
+func rpcSetAutoRetry(state *RPCState, command RPCCommand) map[string]any {
+	enabled, ok := command.Payload["enabled"].(bool)
+	if !ok {
+		return RPCError(command.ID, command.HasID, command.Command, "set_auto_retry requires enabled")
+	}
+	handle, release := state.Session.HandleLease()
+	cwd := handle.Engine.Session.Session.GetCWD()
+	release()
+	settings := core.NewSettingsManager(core.NewFileSettingsStorage(cwd, state.AgentDir))
+	if err := settings.SetRetryEnabled(enabled); err != nil {
+		return RPCError(command.ID, command.HasID, command.Command, err.Error())
+	}
+	return RPCSuccess(command.ID, command.HasID, command.Command, RPCResponseData{})
 }
