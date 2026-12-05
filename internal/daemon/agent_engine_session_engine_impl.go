@@ -228,6 +228,7 @@ func (e *AgentSessionEngine) runPromptInner(ctx context.Context, request PromptR
 		var budgetSteer *types.CustomMessage
 		if event.Kind == "messageEnd" && event.Message != nil && event.Message.Assistant != nil {
 			assistant := event.Message.Assistant
+			e.AccountAutonomousMessage(assistant.Usage.Input+assistant.Usage.CacheWrite, assistant.Usage.Output, assistant.StopReason == agent.StopReasonError)
 			settledAssistant.Store(true)
 			abortedAssistant.Store(assistant.StopReason == agent.StopReasonAborted)
 			terminalErrorAssistant.Store(assistant.StopReason == agent.StopReasonError)

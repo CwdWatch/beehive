@@ -163,6 +163,18 @@ func TestFauxModelFromScriptRegistersModel(t *testing.T) {
 	}
 }
 
+type recordingAutonomousDriver struct {
+	messages int
+}
+
+func (d *recordingAutonomousDriver) AccountMessage(_ *core.AutonomousRuntimeState, _, _ uint64, _ bool) {
+	d.messages++
+}
+
+func (d *recordingAutonomousDriver) AfterTurn(_ context.Context, _ *core.AutonomousRuntimeState, _ string) core.AutonomousFollowUp {
+	return core.AutonomousFollowUp{Kind: core.AutonomousInactive}
+}
+
 func TestWorkerFauxPromptPersistsAssistantText(t *testing.T) {
 	dir := t.TempDir()
 	script := json.RawMessage(`{"engine":"faux","modelId":"daemon-engine-e2e","responses":[{"content":[{"type":"text","text":"hello from faux"}]}]}`)
@@ -184,12 +196,17 @@ func TestWorkerFauxPromptPersistsAssistantText(t *testing.T) {
 	if !created.Success {
 		t.Fatalf("create session: %+v", created)
 	}
+	driver := &recordingAutonomousDriver{}
+	worker.Engine.(*AgentSessionEngine).SetAutonomousDriver(driver)
 	prompt := worker.HandlePrompt(json.RawMessage(`{"message":"test prompt"}`), true)
 	if !prompt.Success {
 		if prompt.Error != nil {
 			t.Fatalf("prompt session: %s", *prompt.Error)
 		}
 		t.Fatalf("prompt session: %+v", prompt)
+	}
+	if driver.messages != 1 {
+		t.Fatalf("autonomous accounting received %d assistant messages, want 1", driver.messages)
 	}
 	messages := worker.HandleGetMessages(json.RawMessage(`{}`))
 	if !messages.Success {
