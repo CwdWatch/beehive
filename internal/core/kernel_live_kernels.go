@@ -71,7 +71,7 @@ func ShutdownAllLiveKernels() {
 		wg.Add(1)
 		go func(i *Inner) {
 			defer wg.Done()
-			_ = i.shutdownForCleanup(KernelShutdownOptions{Snapshot: true, DrainHostRequests: false})
+			_, _ = i.shutdownForCleanup(KernelShutdownOptions{Snapshot: true, DrainHostRequests: false})
 		}(inner)
 	}
 	wg.Wait()
