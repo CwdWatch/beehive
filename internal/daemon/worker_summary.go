@@ -102,6 +102,10 @@ func (w *Worker) emitActionUpdate(snapshot *SessionActionSnapshot) {
 func (w *Worker) emitActionUpdateRaw(snapshot *SessionActionSnapshot) {
 	w.Mu.Lock()
 	defer w.Mu.Unlock()
+	w.emitActionUpdateLocked(snapshot)
+}
+
+func (w *Worker) emitActionUpdateLocked(snapshot *SessionActionSnapshot) {
 	if w.Core == nil || w.Events == nil {
 		return
 	}
@@ -121,9 +125,13 @@ func (w *Worker) emitActionUpdateRaw(snapshot *SessionActionSnapshot) {
 }
 
 func (w *Worker) emitActionUpdateFresh() {
-	core := w.Snapshot()
-	snapshot := sessionSnapshot(&core)
-	w.emitActionUpdateRaw(&snapshot)
+	w.Mu.Lock()
+	defer w.Mu.Unlock()
+	if w.Core == nil {
+		return
+	}
+	snapshot := sessionSnapshot(w.Core)
+	w.emitActionUpdateLocked(&snapshot)
 }
 
 func mustJSON(value any) []byte {
