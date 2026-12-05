@@ -1,14 +1,8 @@
 package core
 
-import (
-	"fmt"
-	"sync"
-	"sync/atomic"
-)
+import "sync"
 
-var semanticCompactionSequence atomic.Uint64
-
-// SemanticEdgeRecorder emits the compaction lifecycle to the session ledger.
+// SemanticEdgeRecorder emits semantic request and compaction events to the session ledger.
 type SemanticEdgeRecorder struct {
 	SessionID  string
 	Record     func(SemanticEdgeLedgerEvent)
@@ -17,83 +11,128 @@ type SemanticEdgeRecorder struct {
 	state      semanticEdgeRecorderState
 }
 
+// BeginCompaction starts a compaction and returns its lifecycle guard.
 func (recorder *SemanticEdgeRecorder) BeginCompaction() *SemanticCompaction {
 	if recorder == nil {
 		return nil
 	}
-	return NewSemanticCompaction(recorder.SessionID, recorder.Record)
+	return beginSemanticCompaction(recorder.SessionID, recorder, recorder.Record)
 }
 
 type SemanticCompaction struct {
-	ID       string
-	mu       sync.Mutex
-	open     []string
-	finished bool
-	record   func(SemanticEdgeLedgerEvent)
+	ID        string
+	mu        sync.Mutex
+	open      []string
+	finished  bool
+	sessionID string
+	recorder  *SemanticEdgeRecorder
+	record    func(SemanticEdgeLedgerEvent)
 }
 
+// NewSemanticCompaction creates a compaction guard for callers that provide an event sink.
 func NewSemanticCompaction(sessionID string, record func(SemanticEdgeLedgerEvent)) *SemanticCompaction {
-	id := fmt.Sprintf("semantic-%d", semanticCompactionSequence.Add(1))
-	if record != nil {
-		record(SemanticEdgeLedgerEvent{Type: "compaction_begun", CompactionID: id, SessionID: sessionID})
-	}
-	return &SemanticCompaction{ID: id, record: record}
+	return beginSemanticCompaction(sessionID, nil, record)
 }
-func (c *SemanticCompaction) StartSlice(sessionID string) string {
-	id := fmt.Sprintf("semantic-%d", semanticCompactionSequence.Add(1))
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.finished {
+
+func beginSemanticCompaction(sessionID string, recorder *SemanticEdgeRecorder, record func(SemanticEdgeLedgerEvent)) *SemanticCompaction {
+	compaction := &SemanticCompaction{ID: mintSemanticEdgeID(), sessionID: sessionID, recorder: recorder, record: record}
+	compaction.append(SemanticEdgeLedgerEvent{Type: semanticEventCompactionBegun, CompactionID: compaction.ID, SessionID: sessionID})
+	return compaction
+}
+
+// StartSlice records a summary request. An empty ID means ledger recording is disabled.
+func (compaction *SemanticCompaction) StartSlice(sessionID string) string {
+	if compaction == nil {
 		return ""
 	}
-	c.open = append(c.open, id)
-	if c.record != nil {
-		c.record(SemanticEdgeLedgerEvent{Type: "request_started", RequestID: id, SessionID: sessionID, CompactionID: c.ID})
+	compaction.mu.Lock()
+	defer compaction.mu.Unlock()
+	if compaction.finished {
+		return ""
 	}
-	return id
+	if sessionID == "" {
+		sessionID = compaction.sessionID
+	}
+	requestID := mintSemanticEdgeID()
+	if !compaction.append(SemanticEdgeLedgerEvent{Type: semanticEventRequestStarted, RequestID: requestID, SessionID: sessionID, CompactionID: compaction.ID}) {
+		return ""
+	}
+	compaction.open = append(compaction.open, requestID)
+	return requestID
 }
-func (c *SemanticCompaction) SliceFailed(id string) { c.settleSlice(id, "request_failed") }
-func (c *SemanticCompaction) SliceResolved(id string) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	for i, v := range c.open {
-		if v == id {
-			c.open = append(c.open[:i], c.open[i+1:]...)
-			c.open = append(c.open, id)
+
+// SliceFailed settles a failed summary request immediately.
+func (compaction *SemanticCompaction) SliceFailed(requestID string) {
+	if compaction == nil {
+		return
+	}
+	compaction.mu.Lock()
+	defer compaction.mu.Unlock()
+	compaction.removeOpen(requestID)
+	compaction.append(SemanticEdgeLedgerEvent{Type: semanticEventRequestFailed, RequestID: requestID})
+}
+
+// SliceResolved moves a completed request to the end of the commit order.
+func (compaction *SemanticCompaction) SliceResolved(requestID string) {
+	if compaction == nil {
+		return
+	}
+	compaction.mu.Lock()
+	defer compaction.mu.Unlock()
+	for i, openID := range compaction.open {
+		if openID == requestID {
+			compaction.open = append(compaction.open[:i], compaction.open[i+1:]...)
+			compaction.open = append(compaction.open, requestID)
 			return
 		}
 	}
 }
-func (c *SemanticCompaction) Commit() { c.finish("completed") }
-func (c *SemanticCompaction) Cancel() { c.finish("cancelled") }
-func (c *SemanticCompaction) Fail()   { c.finish("failed") }
-func (c *SemanticCompaction) settleSlice(id, kind string) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	for i, v := range c.open {
-		if v == id {
-			c.open = append(c.open[:i], c.open[i+1:]...)
-			break
-		}
-	}
-	if c.record != nil {
-		c.record(SemanticEdgeLedgerEvent{Type: kind, RequestID: id})
-	}
-}
-func (c *SemanticCompaction) finish(status string) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.finished {
+
+func (compaction *SemanticCompaction) Commit() { compaction.finish(CompactionCompleted) }
+func (compaction *SemanticCompaction) Cancel() { compaction.finish(CompactionCancelled) }
+func (compaction *SemanticCompaction) Fail()   { compaction.finish(CompactionFailed) }
+
+func (compaction *SemanticCompaction) finish(status CompactionStatus) {
+	if compaction == nil {
 		return
 	}
-	c.finished = true
-	for _, id := range c.open {
-		if c.record != nil {
-			c.record(SemanticEdgeLedgerEvent{Type: "request_finished", RequestID: id})
+	compaction.mu.Lock()
+	defer compaction.mu.Unlock()
+	if compaction.finished {
+		return
+	}
+	compaction.finished = true
+	for _, requestID := range compaction.open {
+		compaction.append(SemanticEdgeLedgerEvent{Type: semanticEventRequestFinished, RequestID: requestID})
+	}
+	compaction.open = nil
+	compaction.append(SemanticEdgeLedgerEvent{Type: semanticEventCompactionFinish, CompactionID: compaction.ID, Status: status})
+}
+
+func (compaction *SemanticCompaction) removeOpen(requestID string) {
+	open := compaction.open[:0]
+	for _, openID := range compaction.open {
+		if openID != requestID {
+			open = append(open, openID)
 		}
 	}
-	c.open = nil
-	if c.record != nil {
-		c.record(SemanticEdgeLedgerEvent{Type: "compaction_finished", CompactionID: c.ID, Status: CompactionStatus(status)})
+	compaction.open = open
+}
+
+func (compaction *SemanticCompaction) append(event SemanticEdgeLedgerEvent) bool {
+	if compaction.recorder != nil {
+		if compaction.recorder.IsDisabled() {
+			return false
+		}
+		if compaction.record == nil {
+			return false
+		}
+		compaction.record(event)
+		return !compaction.recorder.IsDisabled()
 	}
+	if compaction.record == nil {
+		return false
+	}
+	compaction.record(event)
+	return true
 }
