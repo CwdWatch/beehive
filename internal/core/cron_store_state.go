@@ -30,6 +30,21 @@ func (s *AgentCronJobStore) requireFilePath() string {
 	}
 	return s.FilePath
 }
+
+func hasRequiredJSONStringFields(fields map[string]json.RawMessage, keys ...string) bool {
+	for _, key := range keys {
+		raw, ok := fields[key]
+		if !ok || string(bytes.TrimSpace(raw)) == "null" {
+			return false
+		}
+		var value string
+		if json.Unmarshal(raw, &value) != nil {
+			return false
+		}
+	}
+	return true
+}
+
 func ReadJobsState(path string) CronJobsState {
 	empty := CronJobsState{Jobs: []AgentCronJob{}, Dispatches: []AgentCronDispatchRecord{}}
 	raw, err := os.ReadFile(path)
@@ -55,16 +70,14 @@ func ReadJobsState(path string) CronJobsState {
 		if json.Unmarshal(item, &object) != nil {
 			return
 		}
-		for _, key := range []string{"id", "status", "activeSessionId", "sessionId", "sessionFile", "cwd", "prompt", "schedule", "createdAt", "updatedAt"} {
-			if _, ok := object[key]; !ok {
-				return
-			}
+		if !hasRequiredJSONStringFields(object, "id", "status", "activeSessionId", "sessionId", "sessionFile", "cwd", "prompt", "createdAt", "updatedAt") {
+			return
 		}
 		var job AgentCronJob
 		if json.Unmarshal(item, &job) != nil {
 			return
 		}
-		if rawMode, ok := object["deliveryMode"]; ok && string(rawMode) != "null" {
+		if rawMode, ok := object["deliveryMode"]; ok && string(bytes.TrimSpace(rawMode)) != "null" {
 			var mode DeliveryMode
 			if json.Unmarshal(rawMode, &mode) != nil || (mode != DeliveryModeSteer && mode != DeliveryModeFollowUp) {
 				return
@@ -79,16 +92,19 @@ func ReadJobsState(path string) CronJobsState {
 		if json.Unmarshal(object["schedule"], &schedule) != nil {
 			return
 		}
-		if _, ok := schedule["kind"]; !ok {
-			return
-		}
-		if _, ok := schedule["expression"]; !ok {
+		if !hasRequiredJSONStringFields(schedule, "kind", "expression") {
 			return
 		}
 		switch job.Schedule.Kind {
 		case ScheduleKindOnce, ScheduleKindCron, ScheduleKindInterval:
 		default:
 			return
+		}
+		if rawRunCount, ok := object["runCount"]; ok {
+			var runCount uint64
+			if string(bytes.TrimSpace(rawRunCount)) == "null" || json.Unmarshal(rawRunCount, &runCount) != nil {
+				return
+			}
 		}
 		state.Jobs = append(state.Jobs, job)
 	})
@@ -97,10 +113,8 @@ func ReadJobsState(path string) CronJobsState {
 		if json.Unmarshal(item, &object) != nil {
 			return
 		}
-		for _, key := range []string{"id", "jobId", "claimedAt", "scheduledFor"} {
-			if _, ok := object[key]; !ok {
-				return
-			}
+		if !hasRequiredJSONStringFields(object, "id", "jobId", "claimedAt", "scheduledFor") {
+			return
 		}
 		var dispatch AgentCronDispatchRecord
 		if json.Unmarshal(item, &dispatch) == nil {
@@ -109,12 +123,9 @@ func ReadJobsState(path string) CronJobsState {
 	})
 	return state
 }
-func writeJobsFile(path string, jobs []AgentCronJob, mergeCurrent bool) error {
+func writeJobsFile(path string, jobs []AgentCronJob) error {
 	state := ReadJobsState(path)
-	if mergeCurrent {
-		jobs = mergeFreshCronJobs(state.Jobs, jobs)
-	}
-	state.Jobs = jobs
+	state.Jobs = mergeFreshCronJobs(state.Jobs, jobs)
 	return WriteJobsState(path, state)
 }
 

@@ -14,7 +14,12 @@ func TestReadJobsStateSkipsMalformedRowsAndMergeUsesParsedTimestamps(t *testing.
 		t.Fatal(err)
 	}
 	path := t.TempDir() + "/jobs.json"
-	if err = os.WriteFile(path, []byte(`{"jobs":[17,{"id":"incomplete"},`+string(encoded)+`],"dispatches":[false]}`), 0600); err != nil {
+	badRequiredString := `{"id":null,"status":"active","activeSessionId":"live","sessionId":"session","sessionFile":"/session.jsonl","cwd":"/","prompt":"run","schedule":{"kind":"once","expression":"once"},"createdAt":"now","updatedAt":"now"}`
+	badScheduleExpression := `{"id":"bad-schedule","status":"active","activeSessionId":"live","sessionId":"session","sessionFile":"/session.jsonl","cwd":"/","prompt":"run","schedule":{"kind":"once","expression":null},"createdAt":"now","updatedAt":"now"}`
+	badRunCount := `{"id":"bad-count","status":"active","activeSessionId":"live","sessionId":"session","sessionFile":"/session.jsonl","cwd":"/","prompt":"run","schedule":{"kind":"once","expression":"once"},"createdAt":"now","updatedAt":"now","runCount":null}`
+	badDispatch := `{"id":null,"jobId":"job","claimedAt":"now","scheduledFor":"now"}`
+	data := `{"jobs":[17,{"id":"incomplete"},` + badRequiredString + `,` + badScheduleExpression + `,` + badRunCount + `,` + string(encoded) + `],"dispatches":[false,` + badDispatch + `]}`
+	if err = os.WriteFile(path, []byte(data), 0600); err != nil {
 		t.Fatal(err)
 	}
 	state := ReadJobsState(path)

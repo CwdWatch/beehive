@@ -454,7 +454,7 @@ func (s *AgentCronJobStore) writeJobs(jobs []AgentCronJob) error {
 		paths := s.statePathsLocked()
 		err = s.withFileLocks(paths, func() error {
 			for _, path := range paths {
-				if err := writeJobsFile(path, jobs, true); err != nil {
+				if err := writeJobsFile(path, jobs); err != nil {
 					return err
 				}
 			}
