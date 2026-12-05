@@ -11,6 +11,37 @@ import (
 	"github.com/csmoke66/beehive/internal/types"
 )
 
+func TestWorkerCreatePublishesChildFamilyIdentity(t *testing.T) {
+	dir := t.TempDir()
+	engine, err := NewAgentSessionEngine(AgentEngineConfig{CWD: dir, AgentDir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(engine.Close)
+	worker := NewWorker(WorkerConfig{AgentDir: dir, ActiveSessionID: "child"}, engine)
+	parentPath := filepath.Join(dir, "parent.jsonl")
+	payload, err := json.Marshal(map[string]any{
+		"cwd": dir, "sessionDir": dir, "rlmDepth": 1, "parentSessionPath": parentPath,
+		"runtimeMetadata": map[string]string{
+			"kind": "subagent", "rlmChildId": "sub-child", "parentActiveSessionId": "parent", "parentSessionId": "parent-durable",
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result := worker.HandleCreate(context.Background(), payload); !result.Success {
+		t.Fatal(responseError(result))
+	}
+	got := FamilyIdentityFromSummary(engine.SessionSummary(), "child")
+	want := FamilyIdentity{
+		ActiveSessionID: "child", SessionID: got.SessionID, SessionFile: got.SessionFile,
+		ParentActiveSessionID: "parent", ParentSessionID: "parent-durable", ParentSessionPath: parentPath, RLMDepth: 1,
+	}
+	if got != want {
+		t.Fatalf("family identity = %+v, want %+v", got, want)
+	}
+}
+
 func TestReseedCreateRLMChildrenFromLiveLedger(t *testing.T) {
 	agentDir, sessionsDir := t.TempDir(), t.TempDir()
 	socket := filepath.Join(agentDir, "supervisor.sock")

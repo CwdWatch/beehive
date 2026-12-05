@@ -678,8 +678,8 @@ func (e *AgentSessionEngine) CreationModel() (string, string, bool) {
 
 // SetSessionSummary updates the live sender identity projection.
 func (e *AgentSessionEngine) SetSessionSummary(summary map[string]any) {
-	e.wiringMu.Lock()
-	defer e.wiringMu.Unlock()
+	e.ownSummaryMu.Lock()
+	defer e.ownSummaryMu.Unlock()
 	copy := make(map[string]any, len(summary))
 	for k, v := range summary {
 		copy[k] = v
@@ -689,8 +689,8 @@ func (e *AgentSessionEngine) SetSessionSummary(summary map[string]any) {
 
 // SessionSummary returns a defensive copy of the current sender identity projection.
 func (e *AgentSessionEngine) SessionSummary() map[string]any {
-	e.wiringMu.RLock()
-	defer e.wiringMu.RUnlock()
+	e.ownSummaryMu.Lock()
+	defer e.ownSummaryMu.Unlock()
 	if e.ownSummary == nil {
 		return nil
 	}
