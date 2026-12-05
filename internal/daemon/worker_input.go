@@ -210,3 +210,51 @@ func (w *Worker) HandlePrompt(payload json.RawMessage, wait bool) DaemonResponse
 	}
 	return responseSuccess(nil, command, nil)
 }
+
+// HandleQueue admits a visible steering or follow-up item.
+func (w *Worker) HandleQueue(payload json.RawMessage, lane Lane) DaemonResponse {
+	command := "steer"
+	if lane == LaneFollowUp {
+		command = "follow_up"
+	}
+	failure := func(message string) DaemonResponse { return responseFailure(nil, command, message, nil) }
+	if w == nil || w.Core == nil {
+		return failure("Session is not available")
+	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(payload, &fields) != nil {
+		return failure("Invalid queue payload")
+	}
+	var message string
+	_ = json.Unmarshal(fields["message"], &message)
+	custom, err := parseCustomMessage(fields["customMessage"])
+	if err != nil {
+		return failure(err.Error())
+	}
+	if IsReservedChildStatusJSON(custom) {
+		return failure("Reserved child status custom messages cannot be supplied by clients")
+	}
+	if isInboxNoticeCustomType(custom) {
+		return failure(inboxNoticeIntakeError())
+	}
+	images := parsePromptImages(payload)
+	w.Mu.Lock()
+	if !w.Core.Created {
+		w.Mu.Unlock()
+		return failure("Session is not available")
+	}
+	w.Core.QueuedInputSuspended = false
+	item := QueuedItem{Message: message, Priority: PriorityHuman, CustomMessage: custom, Images: images, QueueVisible: true, Policy: TurnQueued}
+	if custom != nil {
+		item.Priority = PriorityBackground
+	}
+	w.Core.Enqueue(lane, item)
+	close(w.stateChanged)
+	w.stateChanged = make(chan struct{})
+	w.Mu.Unlock()
+	select {
+	case w.Work <- struct{}{}:
+	default:
+	}
+	return responseSuccess(nil, command, map[string]any{"queued": true})
+}

@@ -102,3 +102,17 @@ func TestWorkerHandlePromptAdmitsAndRespectsSuspendedInput(t *testing.T) {
 		t.Fatalf("resume prompt response: %+v", response)
 	}
 }
+
+func TestWorkerHandleQueueAdmitsVisibleItemsAndResumes(t *testing.T) {
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "s1"}, nil)
+	worker.Core.Created = true
+	worker.Core.QueuedInputSuspended = true
+	response := worker.HandleQueue(json.RawMessage(`{"message":"later"}`), LaneFollowUp)
+	if !response.Success || worker.Core.QueuedInputSuspended {
+		t.Fatalf("queue response: %+v", response)
+	}
+	snapshot := worker.Snapshot()
+	if len(snapshot.FollowUp) != 1 || !snapshot.FollowUp[0].QueueVisible || snapshot.FollowUp[0].Policy != TurnQueued {
+		t.Fatalf("unexpected queue: %+v", snapshot.FollowUp)
+	}
+}
