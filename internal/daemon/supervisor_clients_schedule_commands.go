@@ -314,6 +314,9 @@ func (s *Supervisor) executePassiveHeartbeatManage(request clientCommandContext)
 	found := false
 	for _, job := range jobs {
 		if job.ID == command.JobID && core.IsHeartbeatCronJob(job) && job.ActiveSessionID == command.ActiveSessionID {
+			if job.SessionFile != "" && s.registry != nil && s.registry.FindBySessionFile(job.SessionFile) != nil {
+				return ClientDispatchResult{}, false
+			}
 			found = true
 			break
 		}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"math"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -176,6 +177,37 @@ func TestScheduleCommandManagesPassiveHeartbeat(t *testing.T) {
 	}
 	if !response.Success || response.Data.Heartbeat.ID != job.ID || response.Data.Heartbeat.Status != core.JobStatusPaused {
 		t.Fatalf("unexpected response: %+v", response)
+	}
+}
+
+func TestPassiveHeartbeatManageLeavesLiveOwnedJobToWorker(t *testing.T) {
+	agentDir := t.TempDir()
+	sessionFile := filepath.Join(agentDir, "session.jsonl")
+	if err := os.WriteFile(sessionFile, []byte("session"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(agentDir, "alias.jsonl")
+	if err := os.Symlink(sessionFile, alias); err != nil {
+		t.Fatal(err)
+	}
+	store := core.NewSessionArtifactCronJobStore()
+	store.RegisterSessionArtifact("session", filepath.Join(agentDir, "session-artifacts", "session"))
+	now := uint64(1_700_000_000_000)
+	job, err := store.CreateHeartbeat(core.CreateAgentCronJobInput{ActiveSessionID: "active", SessionID: "session", SessionFile: alias, Cwd: agentDir, Prompt: "work", ScheduleText: "every 5m", Now: &now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	registry := NewSessionRegistry()
+	registry.Insert(NewResidentWorker("worker", WorkerDescriptor{RootActiveSessionID: "active", SessionFile: sessionFile}, ""))
+	supervisor := &Supervisor{options: SupervisorOptions{AgentDir: agentDir}, registry: registry}
+	payload, _ := json.Marshal(map[string]any{"activeSessionId": "active", "jobId": job.ID, "action": "pause"})
+	request := clientCommandContext{ctx: context.Background(), envelope: ParsedDaemonCommand{ID: "id", Type: "heartbeat_manage", Command: payload}}
+	if _, handled := supervisor.executePassiveHeartbeatManage(request); handled {
+		t.Fatal("live-owned heartbeat was handled by passive store")
+	}
+	jobs := ScanScheduledJobs(agentDir)
+	if len(jobs) != 1 || jobs[0].Status != core.JobStatusActive {
+		t.Fatalf("passive store changed live-owned job: %+v", jobs)
 	}
 }
 
