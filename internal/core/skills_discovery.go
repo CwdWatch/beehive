@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode/utf8"
 )
 
 type LoadSkillsFromDirResult struct {
@@ -38,6 +39,9 @@ func loadSkillFromFile(file, source string) (*Skill, []ResourceDiagnostic) {
 	raw, e := os.ReadFile(file)
 	if e != nil {
 		return nil, []ResourceDiagnostic{WarningDiagnostic(e.Error(), skillStringPtr(file))}
+	}
+	if !utf8.Valid(raw) {
+		return nil, []ResourceDiagnostic{WarningDiagnostic("stream did not contain valid UTF-8", skillStringPtr(file))}
 	}
 	fm, _, e := ParseFrontmatter(string(raw))
 	if e != nil {
