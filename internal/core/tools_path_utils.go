@@ -3,7 +3,8 @@ package core
 import (
 	"os"
 	"strings"
-	"unicode"
+
+	"golang.org/x/text/unicode/norm"
 )
 
 func normalizeUnicodeSpaces(s string) string {
@@ -59,27 +60,30 @@ func ExpandPath(filePath string) string {
 	return expandPathPlatform(filePath, &home)
 }
 func NodePathResolve(base, path string) string {
-	cwd, _ := os.Getwd()
 	parts := []string{}
+	initialized := false
 	for _, part := range []string{base, path} {
 		if strings.HasPrefix(part, "/") {
 			parts = parts[:0]
-		} else if len(parts) == 0 && !strings.HasPrefix(base, "/") && part == base {
-			for _, s := range strings.Split(strings.TrimPrefix(cwd, "/"), "/") {
-				if s != "" {
-					parts = append(parts, s)
+			initialized = true
+		} else if !initialized {
+			cwd, _ := os.Getwd()
+			for _, segment := range strings.Split(strings.TrimPrefix(cwd, "/"), "/") {
+				if segment != "" {
+					parts = append(parts, segment)
 				}
 			}
+			initialized = true
 		}
-		for _, s := range strings.Split(part, "/") {
-			switch s {
+		for _, segment := range strings.Split(part, "/") {
+			switch segment {
 			case "", ".":
 			case "..":
 				if len(parts) > 0 {
 					parts = parts[:len(parts)-1]
 				}
 			default:
-				parts = append(parts, s)
+				parts = append(parts, segment)
 			}
 		}
 	}
@@ -92,14 +96,52 @@ func ResolveToCwd(filePath, cwd string) string {
 	}
 	return NodePathResolve(cwd, expanded)
 }
+func macOSScreenshotPath(filePath string) string {
+	chars := []rune(filePath)
+	var out strings.Builder
+	out.Grow(len(filePath))
+	for i := 0; i < len(chars); {
+		if i+3 < len(chars) && chars[i] == ' ' &&
+			(chars[i+1] == 'A' || chars[i+1] == 'a' || chars[i+1] == 'P' || chars[i+1] == 'p') &&
+			(chars[i+2] == 'M' || chars[i+2] == 'm') && chars[i+3] == '.' {
+			out.WriteRune(' ')
+			out.WriteRune(rune(strings.ToUpper(string(chars[i+1]))[0]))
+			out.WriteRune('M')
+			out.WriteRune('.')
+			i += 4
+			continue
+		}
+		out.WriteRune(chars[i])
+		i++
+	}
+	return out.String()
+}
+
+func fileExists(filePath string) bool {
+	_, err := os.Stat(filePath)
+	return err == nil
+}
+
 func ResolveReadPath(filePath, cwd string) string {
 	resolved := ResolveToCwd(filePath, cwd)
-	candidates := []string{strings.NewReplacer(" AM.", " AM.", " PM.", " PM.", " am.", " AM.", " pm.", " PM.").Replace(resolved)}
-	_ = unicode.IsSpace
-	for _, c := range candidates {
-		if _, e := os.Stat(c); e == nil {
-			return c
-		}
+	if fileExists(resolved) {
+		return resolved
+	}
+	amPM := macOSScreenshotPath(resolved)
+	if amPM != resolved && fileExists(amPM) {
+		return amPM
+	}
+	nfd := norm.NFD.String(resolved)
+	if nfd != resolved && fileExists(nfd) {
+		return nfd
+	}
+	curly := strings.ReplaceAll(resolved, "'", "’")
+	if curly != resolved && fileExists(curly) {
+		return curly
+	}
+	nfdCurly := strings.ReplaceAll(nfd, "'", "’")
+	if nfdCurly != resolved && fileExists(nfdCurly) {
+		return nfdCurly
 	}
 	return resolved
 }
