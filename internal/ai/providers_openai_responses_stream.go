@@ -860,11 +860,22 @@ func (p OpenAIResponsesProvider) Stream(model Model, input Context, options *Str
 	return p.stream(model, input, options, nil)
 }
 func (p OpenAIResponsesProvider) StreamSimple(model Model, input Context, options *SimpleStreamOptions) *AssistantMessageEventStream {
-	if options == nil {
-		return p.Stream(model, input, nil)
+	key := GetEnvAPIKey(model.Provider)
+	if options != nil && options.Base.APIKey != nil && *options.Base.APIKey != "" {
+		key = *options.Base.APIKey
 	}
-	base := options.Base
-	return p.stream(model, input, &base, options.Reasoning)
+	if key == "" {
+		return MissingAPIKeyEventStream(model.Api, &model)
+	}
+	base := BuildBaseOptions(model, options, &key)
+	var reasoning *ModelThinkingLevel
+	if options != nil && options.Reasoning != nil {
+		clamped := ClampThinkingLevel(&model, *options.Reasoning)
+		if clamped != ThinkingLevelOff {
+			reasoning = &clamped
+		}
+	}
+	return p.stream(model, input, &base, reasoning)
 }
 func (OpenAIResponsesProvider) stream(model Model, input Context, options *StreamOptions, reasoning *ModelThinkingLevel) *AssistantMessageEventStream {
 	writer, reader := CreateAssistantMessageEventStream()
@@ -885,13 +896,7 @@ func runOpenAIResponses(model Model, input Context, options StreamOptions, reaso
 		p.fail(fmt.Errorf("No API key for provider: %s", model.Provider))
 		return
 	}
-	apiCompat := OpenAIResponsesCompatibility{}
-	if model.Compat != nil {
-		kind, _ := model.Compat.Kind()
-		if kind.OpenAiResponses != nil {
-			apiCompat = GetOpenAIResponsesCompatibility(kind.OpenAiResponses.SendSessionIDHeader, kind.OpenAiResponses.SupportsLongCacheRetention)
-		}
-	}
+	apiCompat := GetOpenAIResponsesCompatibilityForModel(model)
 	apiOptions := map[string]any{}
 	if options.SessionID != nil {
 		apiOptions["session_id"] = *options.SessionID
@@ -919,8 +924,12 @@ func runOpenAIResponses(model Model, input Context, options StreamOptions, reaso
 	}
 	retention := ResolveResponsesCacheRetention(options.CacheRetention)
 	params := BuildOpenAIResponsesParamsForModel(model, input, apiOptions, retention, apiCompat)
+	cacheSessionID := options.SessionID
+	if retention == openaiResponsesRetentionNone {
+		cacheSessionID = nil
+	}
 	headers := map[string]string{}
-	for _, h := range BuildOpenAIResponsesHeaders(model.Provider, key, model.Headers, options.Headers, options.SessionID, apiCompat.SendSessionIDHeader) {
+	for _, h := range BuildOpenAIResponsesHeaders(model.Provider, key, model.Headers, options.Headers, cacheSessionID, options.SessionID, apiCompat.SendSessionIDHeader) {
 		headers[h[0]] = h[1]
 	}
 	req := ResponsesRequest{URL: ResponsesAPIBaseURL(model.BaseURL), Headers: headers, Params: params, Hooks: ResponsesStreamHooks{RequestServiceTier: requestTier}}

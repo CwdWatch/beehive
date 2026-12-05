@@ -106,20 +106,14 @@ func compactOpenAIRemote(model *Model, input *Context, options StreamOptions) (R
 		apiOptions["service_tier"] = string(*options.ServiceTier)
 	}
 	retention := ResolveResponsesCacheRetention(options.CacheRetention)
-	var modelCompat OpenAiResponsesCompat
-	if model.Compat != nil {
-		if raw, err := json.Marshal(model.Compat.Raw); err == nil {
-			_ = json.Unmarshal(raw, &modelCompat)
-		}
-	}
-	compat := GetOpenAIResponsesCompatibility(modelCompat.SendSessionIDHeader, modelCompat.SupportsLongCacheRetention)
+	compat := GetOpenAIResponsesCompatibilityForModel(*model)
 	body := BuildOpenAIResponsesParamsForModel(*model, *input, apiOptions, retention, compat)
 	AppendCompactionTrigger(body)
 	apiKey := GetEnvAPIKey(model.Provider)
 	if options.APIKey != nil {
 		apiKey = *options.APIKey
 	}
-	headers := BuildOpenAIResponsesHeaders(model.Provider, apiKey, model.Headers, options.Headers, options.SessionID, compat.SendSessionIDHeader)
+	headers := BuildOpenAIResponsesHeaders(model.Provider, apiKey, model.Headers, options.Headers, options.SessionID, options.SessionID, compat.SendSessionIDHeader)
 	url := strings.TrimRight(model.BaseURL, "/") + "/responses"
 	events, requestID, err := postCompactionEvents(model, url, headers, body, options)
 	if err != nil {

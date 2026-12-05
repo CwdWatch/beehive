@@ -1,6 +1,7 @@
 package ai
 
 import (
+	"encoding/json"
 	"os"
 	"strings"
 )
@@ -37,6 +38,16 @@ func GetOpenAIResponsesCompatibility(sendSessionIDHeader, supportsLongCacheReten
 	}
 	return result
 }
+
+func GetOpenAIResponsesCompatibilityForModel(model Model) OpenAIResponsesCompatibility {
+	var compat OpenAiResponsesCompat
+	if model.Compat != nil {
+		if raw, err := json.Marshal(model.Compat.Raw); err == nil {
+			_ = json.Unmarshal(raw, &compat)
+		}
+	}
+	return GetOpenAIResponsesCompatibility(compat.SendSessionIDHeader, compat.SupportsLongCacheRetention)
+}
 func GetPromptCacheRetention(compat OpenAIResponsesCompatibility, retention CacheRetentionMode) *string {
 	if retention == openaiResponsesRetentionLong && compat.SupportsLongCacheRetention {
 		s := "24h"
@@ -44,16 +55,16 @@ func GetPromptCacheRetention(compat OpenAIResponsesCompatibility, retention Cach
 	}
 	return nil
 }
-func BuildOpenAIResponsesHeaders(provider, apiKey string, modelHeaders, optionHeaders map[string]string, sessionID *string, sendSessionID bool) []Header {
+func BuildOpenAIResponsesHeaders(provider, apiKey string, modelHeaders, optionHeaders map[string]string, cacheSessionID, sessionID *string, sendSessionID bool) []Header {
 	h := []Header{{"Authorization", "Bearer " + apiKey}}
 	for k, v := range modelHeaders {
 		setCodexHeader(&h, k, v)
 	}
-	if sessionID != nil {
+	if cacheSessionID != nil {
 		if sendSessionID {
-			h = append(h, Header{"session_id", *sessionID})
+			h = append(h, Header{"session_id", *cacheSessionID})
 		}
-		h = append(h, Header{"x-client-request-id", *sessionID})
+		h = append(h, Header{"x-client-request-id", *cacheSessionID})
 	}
 	for k, v := range optionHeaders {
 		setCodexHeader(&h, k, v)
@@ -69,6 +80,8 @@ func AddOpenAIResponsesCacheParams(params map[string]any, provider, modelID stri
 		if duration := GetPromptCacheRetention(compat, retention); duration != nil {
 			params["prompt_cache_retention"] = *duration
 		}
+	} else if duration := GetPromptCacheRetention(compat, retention); duration != nil {
+		params["prompt_cache_retention"] = *duration
 	}
 }
 func ResponsesAPIBaseURL(baseURL string) string {
@@ -109,45 +122,52 @@ func BuildOpenAIResponsesParams(modelID, provider string, input []any, options m
 // streaming and remote compaction, including reasoning and converted context tools.
 func BuildOpenAIResponsesParamsForModel(model Model, context Context, options map[string]any, retention CacheRetentionMode, compat OpenAIResponsesCompatibility) map[string]any {
 	input := ConvertResponsesMessagesForModel(model, context, []string{"openai", "openai-codex", "opencode"}, true)
-	if options == nil {
-		options = map[string]any{}
+	apiOptions := make(map[string]any, len(options)+1)
+	for key, value := range options {
+		apiOptions[key] = value
 	}
-	if tail, ok := options["tail_context"].(string); ok {
+	if tail, ok := apiOptions["tail_context"].(string); ok {
 		input = AppendResponsesTailContext(input, &tail)
 	}
 	if len(context.Tools) > 0 {
-		options["tools"] = ConvertResponsesTools(context.Tools)
+		apiOptions["tools"] = ConvertResponsesTools(context.Tools)
 	}
-	params := BuildOpenAIResponsesParams(model.ID, model.Provider, input, options, retention, compat)
-	if _, exists := params["reasoning"]; !exists {
-		effort, hasEffort := options["reasoning_effort"].(string)
-		summary, hasSummary := options["reasoning_summary"].(string)
-		if hasEffort || hasSummary {
-			if !hasEffort || effort == "" {
-				effort = string(ModelThinkingLevel("medium"))
-			}
-			if mapped, exists := model.ThinkingLevelMap[ModelThinkingLevel(effort)]; exists && mapped != nil {
-				effort = *mapped
-			}
-			if !hasSummary || summary == "" {
-				summary = "auto"
-			}
-			params["reasoning"] = map[string]any{"effort": effort, "summary": summary}
-			params["include"] = []string{"reasoning.encrypted_content"}
-		} else if model.Reasoning && model.Provider != "github-copilot" {
-			off := "none"
-			if v, exists := model.ThinkingLevelMap[ModelThinkingLevel(ThinkingLevelOff)]; exists && v == nil {
-				off = ""
-			} else if exists && v != nil {
-				off = *v
-			}
-			if off != "" {
-				params["reasoning"] = map[string]any{"effort": off}
+	supportsThinking := SupportsThinking(&model)
+	if !supportsThinking {
+		delete(apiOptions, "reasoning")
+	}
+	params := BuildOpenAIResponsesParams(model.ID, model.Provider, input, apiOptions, retention, compat)
+	if supportsThinking {
+		if _, exists := params["reasoning"]; !exists {
+			effort, hasEffort := apiOptions["reasoning_effort"].(string)
+			summary, hasSummary := apiOptions["reasoning_summary"].(string)
+			if hasEffort || hasSummary {
+				if !hasEffort || effort == "" {
+					effort = string(ModelThinkingLevel("medium"))
+				}
+				if mapped, exists := model.ThinkingLevelMap[ModelThinkingLevel(effort)]; exists && mapped != nil {
+					effort = *mapped
+				}
+				if !hasSummary || summary == "" {
+					summary = "auto"
+				}
+				params["reasoning"] = map[string]any{"effort": effort, "summary": summary}
+				params["include"] = []string{"reasoning.encrypted_content"}
+			} else if model.Provider != "github-copilot" {
+				off := "none"
+				if v, exists := model.ThinkingLevelMap[ModelThinkingLevel(ThinkingLevelOff)]; exists && v == nil {
+					off = ""
+				} else if exists && v != nil {
+					off = *v
+				}
+				if off != "" {
+					params["reasoning"] = map[string]any{"effort": off}
+				}
 			}
 		}
-	}
-	if model.Provider == "xai" {
-		params["include"] = []string{"reasoning.encrypted_content"}
+		if model.Provider == "xai" {
+			params["include"] = []string{"reasoning.encrypted_content"}
+		}
 	}
 	return params
 }

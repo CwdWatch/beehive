@@ -1,6 +1,7 @@
 package ai
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -18,6 +19,14 @@ func TestOpenAIResponsesCacheAndParams(t *testing.T) {
 	if ResponsesAPIBaseURL("https://example.test/v1///") != "https://example.test/v1/responses" {
 		t.Fatal("base URL was not normalized")
 	}
+	legacy := BuildOpenAIResponsesParams("gpt-5.5", "openai", []any{}, nil, CacheRetentionLong, compat)
+	if legacy["prompt_cache_retention"] != "24h" || legacy["prompt_cache_options"] != nil {
+		t.Fatalf("legacy OpenAI model should use prompt_cache_retention: %#v", legacy)
+	}
+	proxy := BuildOpenAIResponsesParams("gpt-5.6-luna", "opencode-go", []any{}, nil, CacheRetentionLong, compat)
+	if proxy["prompt_cache_retention"] != "24h" {
+		t.Fatalf("non-OpenAI providers retain the legacy cache value: %#v", proxy)
+	}
 }
 
 func TestOpenAIResponsesHeaderOverridesAndCompatibility(t *testing.T) {
@@ -25,7 +34,7 @@ func TestOpenAIResponsesHeaderOverridesAndCompatibility(t *testing.T) {
 	long := false
 	compat := GetOpenAIResponsesCompatibility(&send, &long)
 	session := "s"
-	headers := BuildOpenAIResponsesHeaders("openai", "key", map[string]string{"authorization": "model"}, map[string]string{"AUTHORIZATION": "option"}, &session, compat.SendSessionIDHeader)
+	headers := BuildOpenAIResponsesHeaders("openai", "key", map[string]string{"authorization": "model"}, map[string]string{"AUTHORIZATION": "option"}, &session, &session, compat.SendSessionIDHeader)
 	authorizationCount := 0
 	for _, h := range headers {
 		if strings.EqualFold(h[0], "authorization") {
@@ -59,5 +68,59 @@ func TestOpenAIResponsesCacheNoneAndCopilotTier(t *testing.T) {
 	copilot := BuildOpenAIResponsesParams("gpt-5.6", "github-copilot", []any{}, map[string]any{"service_tier": "auto"}, CacheRetentionShort, compat)
 	if _, ok := copilot["service_tier"]; ok {
 		t.Fatalf("Copilot rejects service_tier field: %#v", copilot)
+	}
+}
+
+func TestOpenAIResponsesCompatibilityReadsRawModelFields(t *testing.T) {
+	var model Model
+	if err := json.Unmarshal([]byte(`{"id":"m","name":"m","api":"openai-responses","provider":"xai","baseUrl":"https://api.x.ai/v1","reasoning":true,"input":["text"],"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0},"contextWindow":1000,"maxTokens":100,"compat":{"supportsLongCacheRetention":false}}`), &model); err != nil {
+		t.Fatal(err)
+	}
+	compat := GetOpenAIResponsesCompatibilityForModel(model)
+	if !compat.SendSessionIDHeader || compat.SupportsLongCacheRetention {
+		t.Fatalf("shared-key compat was not read with Responses defaults: %#v", compat)
+	}
+	defaults := GetOpenAIResponsesCompatibilityForModel(Model{})
+	if !defaults.SendSessionIDHeader || !defaults.SupportsLongCacheRetention {
+		t.Fatalf("absent compat must enable both defaults: %#v", defaults)
+	}
+}
+
+func TestOpenAIResponsesCacheDisabledKeepsOnlyProviderSessionHeader(t *testing.T) {
+	sessionID := "session"
+	headers := BuildOpenAIResponsesHeaders("opencode", "key", nil, nil, nil, &sessionID, true)
+	var requestID, sessionHeader, opencodeSession bool
+	for _, header := range headers {
+		switch header[0] {
+		case "session_id":
+			sessionHeader = true
+		case "x-client-request-id":
+			requestID = true
+		case "x-opencode-session":
+			opencodeSession = header[1] == sessionID
+		}
+	}
+	if sessionHeader || requestID || !opencodeSession {
+		t.Fatalf("cache-disabled session headers do not match provider behavior: %#v", headers)
+	}
+}
+
+func TestOpenAIResponsesMapAddressableModelGetsDefaultReasoningEffort(t *testing.T) {
+	low := "low"
+	model := Model{
+		ID: "gpt-5.3-chat-latest", Provider: "openai", Reasoning: false,
+		ThinkingLevelMap: map[ModelThinkingLevel]*string{ModelThinkingLevel("low"): &low},
+	}
+	params := BuildOpenAIResponsesParamsForModel(model, Context{}, nil, CacheRetentionShort, GetOpenAIResponsesCompatibility(nil, nil))
+	reasoning, ok := params["reasoning"].(map[string]any)
+	if !ok || reasoning["effort"] != "none" {
+		t.Fatalf("map-addressable model should receive the default off effort: %#v", params)
+	}
+	xhigh := "xhigh"
+	model.ThinkingLevelMap[ModelThinkingLevel("xhigh")] = &xhigh
+	params = BuildOpenAIResponsesParamsForModel(model, Context{}, map[string]any{"reasoning_effort": "xhigh"}, CacheRetentionShort, GetOpenAIResponsesCompatibility(nil, nil))
+	reasoning, ok = params["reasoning"].(map[string]any)
+	if !ok || reasoning["effort"] != "xhigh" || reasoning["summary"] != "auto" || params["include"] == nil {
+		t.Fatalf("map-addressable model should preserve the requested effort: %#v", params)
 	}
 }
