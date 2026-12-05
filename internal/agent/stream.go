@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"sync"
 )
 
@@ -223,4 +224,18 @@ func cloneAssistantMessageEvent(event AssistantMessageEvent) AssistantMessageEve
 		event.ToolCall = &v
 	}
 	return event
+}
+
+func NewLlmContext() LlmContext {
+	return LlmContext{Messages: []AgentMessage{}, Tools: []ToolDefinition{}}
+}
+func DefaultStreamRequestOptions() StreamRequestOptions {
+	return StreamRequestOptions{Reasoning: ThinkingOff, Signal: Never()}
+}
+func (o StreamRequestOptions) String() string {
+	key := "<unset>"
+	if o.APIKey != nil {
+		key = "<set>"
+	}
+	return fmt.Sprintf("StreamRequestOptions{temperature:%v,max_tokens:%v,reasoning:%v,session_id:%v,transport:%v,service_tier:%v,api_key:%s,headers:%v,on_payload:%t,on_response:%t}", o.Temperature, o.MaxTokens, o.Reasoning, o.SessionID, o.Transport, o.ServiceTier, key, o.Headers, o.OnPayload != nil, o.OnResponse != nil)
 }

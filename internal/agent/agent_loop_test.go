@@ -22,8 +22,8 @@ func TestRunAgentLoopExecutesToolThenContinues(t *testing.T) {
 	first := AssistantMessage{Content: []AssistantContent{{Type: "toolCall", ToolCall: &toolCall}}, StopReason: StopReasonToolUse, Usage: Usage{}}
 	final := AssistantMessage{Content: []AssistantContent{{Type: "text", Text: &TextContent{Text: "done"}}}, StopReason: StopReasonStop, Usage: Usage{}}
 	provider := NewScriptedProvider(Model{ID: "model", API: "api", Provider: "provider"})
-	provider.PushTurn(ScriptedTurn{Message: &first})
-	provider.PushTurn(ScriptedTurn{Message: &final})
+	provider.PushTurn(ScriptedTurn{Kind: ScriptedEvents, Steps: []ScriptStep{{Event: &AssistantMessageEvent{Kind: "done", Reason: first.StopReason, Message: &first}}}})
+	provider.PushTurn(ScriptedTurn{Kind: ScriptedEvents, Steps: []ScriptStep{{Event: &AssistantMessageEvent{Kind: "done", Reason: final.StopReason, Message: &final}}}})
 	config := NewAgentLoopConfig(provider.model, DefaultConvertToLlm())
 	ctx := AgentContext{Tools: []AgentTool{testAgentTool{}}}
 	messages, err := RunAgentLoop(context.Background(), []AgentMessage{User("go")}, ctx, &config, nil, nil, provider.Stream)
