@@ -1,0 +1,110 @@
+package daemon
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"net"
+	"testing"
+	"time"
+)
+
+func TestAttachedDaemonLinkMultiplexesResponsesAndEvents(t *testing.T) {
+	client, server := net.Pipe()
+	link := newAttachedDaemonLink(client)
+	defer link.Close()
+	defer server.Close()
+
+	serverDone := make(chan error, 1)
+	go func() {
+		encoder := json.NewEncoder(server)
+		if err := encoder.Encode(map[string]any{
+			"type":     "daemon_hello",
+			"protocol": map[string]any{"name": "beehive.daemon", "version": 7},
+		}); err != nil {
+			serverDone <- err
+			return
+		}
+		scanner := bufio.NewScanner(server)
+		var responses []map[string]any
+		for scanner.Scan() {
+			var request map[string]any
+			if err := json.Unmarshal(scanner.Bytes(), &request); err != nil {
+				serverDone <- err
+				return
+			}
+			command, _ := request["command"].(map[string]any)
+			responses = append(responses, map[string]any{
+				"id":    request["id"],
+				"label": command["type"],
+			})
+			if len(responses) != 2 {
+				continue
+			}
+			if err := encoder.Encode(map[string]any{"type": "session_event", "activeSessionId": "s", "event": map[string]any{"type": "message_start"}}); err != nil {
+				serverDone <- err
+				return
+			}
+			for i := len(responses) - 1; i >= 0; i-- {
+				response := responses[i]
+				if err := encoder.Encode(map[string]any{"type": "response", "id": response["id"], "success": true, "data": map[string]any{"label": response["label"]}}); err != nil {
+					serverDone <- err
+					return
+				}
+			}
+			serverDone <- nil
+			return
+		}
+		serverDone <- scanner.Err()
+	}()
+
+	helloCtx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if err := link.awaitHello(helloCtx); err != nil {
+		t.Fatal(err)
+	}
+	eventFrame := make(chan map[string]any, 1)
+	go func() {
+		event, ok := <-link.events
+		if !ok {
+			return
+		}
+		close(event.ack)
+		eventFrame <- event.frame
+	}()
+
+	type result struct {
+		label string
+		data  any
+		err   error
+	}
+	results := make(chan result, 2)
+	for _, label := range []string{"first", "second"} {
+		label := label
+		go func() {
+			data, err := link.request(context.Background(), map[string]any{"type": label}, time.Second)
+			results <- result{label: label, data: data, err: err}
+		}()
+	}
+	for range 2 {
+		got := <-results
+		if got.err != nil {
+			t.Fatal(got.err)
+		}
+		data, ok := got.data.(map[string]any)
+		if !ok || data["label"] != got.label {
+			t.Fatalf("%s response = %#v", got.label, got.data)
+		}
+	}
+	select {
+	case frame := <-eventFrame:
+		if frame["type"] != "session_event" {
+			t.Fatalf("event = %#v", frame)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for daemon event")
+	}
+	if err := <-serverDone; err != nil {
+		t.Fatal(err)
+	}
+}

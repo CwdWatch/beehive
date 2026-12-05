@@ -37,7 +37,7 @@ type AcpPromptResponse struct {
 // AcpPromptBackend is the daemon boundary used by one ACP prompt turn.
 type AcpPromptBackend interface {
 	Prompt(sessionID, admissionID, text string, images []AcpImageBlock) (<-chan map[string]any, AcpPromptResponse, error)
-	RlmChildren(sessionID string) ([]any, error)
+	PromptRlmChildren(sessionID string) ([]any, error)
 	PromptAutonomousStatus(sessionID string, waitForRLMQuiescence bool) (*core.AgentAutonomousStatus, uint64, error)
 }
 
@@ -100,6 +100,11 @@ func AcpRunPrompt(id any, params map[string]any, admissionID string, state *AcpD
 	if !state.AcpAdmitPrompt(pp.SessionID, admissionID) {
 		return ErrorResponse(id, INVALID_PARAMS, "Invalid params", map[string]any{"reason": "Unknown, busy, or closing ACP session"})
 	}
+	return acpRunPromptAdmitted(id, params, admissionID, state, backend)
+}
+
+func acpRunPromptAdmitted(id any, params map[string]any, admissionID string, state *AcpDaemonState, backend AcpPromptBackend) map[string]any {
+	pp := AcpParsePromptParams(params)
 	raw := make([]any, len(pp.Prompt))
 	copy(raw, pp.Prompt)
 	text, images, err := AcpParsePromptBlocks(raw)
@@ -187,7 +192,7 @@ func AcpRunPrompt(id any, params map[string]any, admissionID string, state *AcpD
 		initialStatus = nil
 		initialJobs = 0
 	}
-	initialRoster, err := backend.RlmChildren(sessionID)
+	initialRoster, err := backend.PromptRlmChildren(sessionID)
 	if err != nil {
 		return AcpPromptFailure(id, err.Error(), err.Error(), turnID, producer, state, admissionID)
 	}
@@ -227,7 +232,7 @@ func AcpRunPrompt(id any, params map[string]any, admissionID string, state *AcpD
 			state.AcpFinishPrompt(admissionID)
 			return AcpCancelledResponse(id)
 		}
-		settledRoster, rosterErr := backend.RlmChildren(sessionID)
+		settledRoster, rosterErr := backend.PromptRlmChildren(sessionID)
 		if rosterErr != nil {
 			return AcpPromptFailure(id, rosterErr.Error(), "ACP lifecycle reconciliation failed: "+rosterErr.Error(), turnID, producer, state, admissionID)
 		}

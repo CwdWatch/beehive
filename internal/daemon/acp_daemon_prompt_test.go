@@ -15,7 +15,7 @@ func (promptBackend) Prompt(string, string, string, []AcpImageBlock) (<-chan map
 	close(events)
 	return events, AcpPromptResponse{Success: true}, nil
 }
-func (promptBackend) RlmChildren(string) ([]any, error) { return nil, nil }
+func (promptBackend) PromptRlmChildren(string) ([]any, error) { return nil, nil }
 func (promptBackend) PromptAutonomousStatus(string, bool) (*core.AgentAutonomousStatus, uint64, error) {
 	return &core.AgentAutonomousStatus{}, 0, nil
 }
@@ -28,7 +28,7 @@ func (b cancelDuringSettlement) Prompt(string, string, string, []AcpImageBlock) 
 	close(events)
 	return events, AcpPromptResponse{Success: true}, nil
 }
-func (cancelDuringSettlement) RlmChildren(string) ([]any, error) { return nil, nil }
+func (cancelDuringSettlement) PromptRlmChildren(string) ([]any, error) { return nil, nil }
 func (b cancelDuringSettlement) PromptAutonomousStatus(_ string, wait bool) (*core.AgentAutonomousStatus, uint64, error) {
 	if wait {
 		b.state.mu.Lock()
