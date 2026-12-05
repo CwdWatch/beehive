@@ -3,18 +3,25 @@
 package daemon
 
 import (
-	"net"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 func TestPrepareSocketPathRemovesStaleSocketAndPreservesLiveSocket(t *testing.T) {
 	dir := t.TempDir()
 	stalePath := filepath.Join(dir, "stale.sock")
-	stale, err := net.Listen("unix", stalePath)
+	boundPath := filepath.Join(dir, "bound.sock")
+	stale, err := types.BindTransport(boundPath)
 	if err != nil {
+		t.Fatal(err)
+	}
+	defer stale.Close()
+	// Leave the socket inode behind when the listener unlinks its original path.
+	if err := os.Rename(boundPath, stalePath); err != nil {
 		t.Fatal(err)
 	}
 	if err := stale.Close(); err != nil {
@@ -28,7 +35,7 @@ func TestPrepareSocketPathRemovesStaleSocketAndPreservesLiveSocket(t *testing.T)
 	}
 
 	livePath := filepath.Join(dir, "live.sock")
-	live, err := net.Listen("unix", livePath)
+	live, err := types.BindTransport(livePath)
 	if err != nil {
 		t.Fatal(err)
 	}
