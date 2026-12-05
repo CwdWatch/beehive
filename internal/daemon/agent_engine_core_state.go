@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"sync"
 	"sync/atomic"
+	"weak"
 
 	"github.com/csmoke66/beehive/internal/agent"
 	"github.com/csmoke66/beehive/internal/core"
@@ -43,7 +44,7 @@ func BuiltHandlesOf(built *core.SessionEngine) *BuiltHandles {
 	if built.GoalDriver != nil && built.Session != nil {
 		goal = GoalRuntimeHandles{Driver: built.GoalDriver, Session: built.Session.Session}
 	}
-	handles := &BuiltHandles{Goal: goal, Session: built, ProgressNotes: built.RlmProgressNotes, BackgroundBashProbe: func() int { return 0 }}
+	handles := &BuiltHandles{Goal: goal, Session: weak.Make(built), ProgressNotes: built.RlmProgressNotes, BackgroundBashProbe: func() int { return 0 }}
 	if built.GoalDriver != nil {
 		handles.PendingGoalContinuation = built.GoalDriver.PendingContinuationHandle()
 	}
