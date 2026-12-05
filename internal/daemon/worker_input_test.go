@@ -363,7 +363,7 @@ func TestWorkerUpdateSnapshotPersistsQueueLanes(t *testing.T) {
 
 func TestWorkerRenamePersistsAndEmitsSessionNameChanges(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "session.jsonl")
-	if err := os.WriteFile(path, []byte(`{"id":"s1","timestamp":"2024-01-01T00:00:00Z","cwd":"/tmp"}`+"\n"), 0600); err != nil {
+	if err := os.WriteFile(path, []byte(`{"type":"session","id":"s1","timestamp":"2024-01-01T00:00:00Z","cwd":"/tmp"}`+"\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	store, err := OpenSessionFileWindowed(path)
@@ -466,11 +466,14 @@ func TestWorkerGetSessionMessagesAppliesRoleFilter(t *testing.T) {
 	if !response.Success {
 		t.Fatalf("session messages: %+v", response)
 	}
-	var messages SessionMessages
+	var messages struct {
+		Messages []SessionMessageRow `json:"messages"`
+		Total    int                 `json:"total"`
+	}
 	if err := json.Unmarshal(response.Data.(json.RawMessage), &messages); err != nil {
 		t.Fatal(err)
 	}
-	if messages.Total != 1 || len(messages.Rows) != 1 || messageRoleValue(messages.Rows[0].Message) != "user" {
+	if messages.Total != 1 || len(messages.Messages) != 1 || messageRoleValue(messages.Messages[0].Message) != "user" {
 		t.Fatalf("filtered messages: %+v", messages)
 	}
 }
