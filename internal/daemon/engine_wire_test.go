@@ -42,3 +42,42 @@ func TestSideQuestionEventValueOmitsOptionalError(t *testing.T) {
 		t.Fatalf("event %#v", withError)
 	}
 }
+
+func TestAssistantSnapshotIntoWirePrefersWireAndCopiesPayload(t *testing.T) {
+	wire := json.RawMessage(`{"role":"assistant","text":"wire"}`)
+	snapshot := AssistantSnapshot{Wire: wire, Loop: json.RawMessage(`{"role":"assistant","text":"loop"}`)}
+	got := snapshot.IntoWire()
+	if string(got) != string(wire) {
+		t.Fatalf("wire payload %s", got)
+	}
+	got[0] = ' '
+	if string(wire) != `{"role":"assistant","text":"wire"}` {
+		t.Fatalf("returned payload aliases snapshot: %s", wire)
+	}
+}
+
+func TestAssistantSnapshotIntoWireUsesLoopAndRejectsInvalidJSON(t *testing.T) {
+	loop := json.RawMessage(`{"role":"assistant","text":"loop"}`)
+	if got := (AssistantSnapshot{Loop: loop}).IntoWire(); string(got) != string(loop) {
+		t.Fatalf("loop payload %s", got)
+	}
+	if got := (AssistantSnapshot{Loop: json.RawMessage(`{`)}).IntoWire(); got != nil {
+		t.Fatalf("invalid loop payload %s", got)
+	}
+}
+
+func TestSideQuestionOutcomeExposesTerminalWireValues(t *testing.T) {
+	complete := SideQuestionOutcome{Kind: SideQuestionOutcomeComplete, AnswerText: "answer"}
+	if complete.Answer() != "answer" || complete.StatusString() != SideQuestionStatusComplete || complete.ErrorMessage() != nil {
+		t.Fatalf("complete outcome %#v", complete)
+	}
+	aborted := SideQuestionOutcome{Kind: SideQuestionOutcomeAborted, AnswerText: "partial"}
+	if aborted.Answer() != "partial" || aborted.StatusString() != SideQuestionStatusCancelled || aborted.ErrorMessage() != nil {
+		t.Fatalf("aborted outcome %#v", aborted)
+	}
+	failed := SideQuestionOutcome{Kind: SideQuestionOutcomeFailed, AnswerText: "partial", FailureText: "provider failed"}
+	errorMessage := failed.ErrorMessage()
+	if failed.Answer() != "partial" || failed.StatusString() != SideQuestionStatusError || errorMessage == nil || *errorMessage != "provider failed" {
+		t.Fatalf("failed outcome %#v, error %v", failed, errorMessage)
+	}
+}

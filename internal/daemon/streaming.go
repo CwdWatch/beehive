@@ -31,12 +31,8 @@ func (c *TurnStreamCoalescer) ParkUpdate(message AssistantSnapshot, kind, delta 
 	if c.closed {
 		return false
 	}
-	var wire json.RawMessage
-	if len(message.Wire) != 0 {
-		wire = append(json.RawMessage(nil), message.Wire...)
-	} else if len(message.Loop) != 0 {
-		wire = append(json.RawMessage(nil), message.Loop...)
-	} else {
+	wire := message.IntoWire()
+	if len(wire) == 0 {
 		return false
 	}
 	if c.pending != nil && c.pending.kind == kind {

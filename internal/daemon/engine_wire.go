@@ -34,6 +34,20 @@ type AssistantSnapshot struct {
 	Loop json.RawMessage `json:"loop,omitempty"`
 }
 
+// IntoWire returns the already-serialized session message, or nil when the loop value cannot be serialized.
+func (s AssistantSnapshot) IntoWire() json.RawMessage {
+	if len(s.Wire) != 0 {
+		if !json.Valid(s.Wire) {
+			return nil
+		}
+		return append(json.RawMessage(nil), s.Wire...)
+	}
+	if len(s.Loop) == 0 || !json.Valid(s.Loop) {
+		return nil
+	}
+	return append(json.RawMessage(nil), s.Loop...)
+}
+
 // EngineEventValue encodes the event envelope while preserving nested wire values.
 func EngineEventValue(kind string, payload any) (EngineEvent, error) {
 	b, err := json.Marshal(payload)
@@ -126,6 +140,47 @@ const SideQuestionStatusRunning = "running"
 const SideQuestionStatusComplete = "complete"
 const SideQuestionStatusCancelled = "cancelled"
 const SideQuestionStatusError = "error"
+
+// SideQuestionOutcomeKind identifies how one side-question run ended.
+type SideQuestionOutcomeKind uint8
+
+const (
+	SideQuestionOutcomeComplete SideQuestionOutcomeKind = iota
+	SideQuestionOutcomeAborted
+	SideQuestionOutcomeFailed
+)
+
+// SideQuestionOutcome is the terminal state and partial answer of one side-question run.
+type SideQuestionOutcome struct {
+	Kind        SideQuestionOutcomeKind
+	AnswerText  string
+	FailureText string
+}
+
+// Answer returns the final or partial answer emitted by the run.
+func (o SideQuestionOutcome) Answer() string { return o.AnswerText }
+
+// ErrorMessage returns the failure text only for a failed run.
+func (o SideQuestionOutcome) ErrorMessage() *string {
+	if o.Kind != SideQuestionOutcomeFailed {
+		return nil
+	}
+	return &o.FailureText
+}
+
+// StatusString maps the terminal outcome to its wire status.
+func (o SideQuestionOutcome) StatusString() string {
+	switch o.Kind {
+	case SideQuestionOutcomeComplete:
+		return SideQuestionStatusComplete
+	case SideQuestionOutcomeAborted:
+		return SideQuestionStatusCancelled
+	case SideQuestionOutcomeFailed:
+		return SideQuestionStatusError
+	default:
+		return ""
+	}
+}
 
 // RlmSessionIdentity carries recursion and durable child provenance into a worker.
 type RlmSessionIdentity struct {
