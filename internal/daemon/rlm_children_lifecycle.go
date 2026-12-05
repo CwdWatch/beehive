@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/csmoke66/beehive/internal/core"
+	"github.com/csmoke66/beehive/internal/types"
+	"github.com/google/uuid"
 )
 
 // LastAssistantTextFromFile returns the newest non-empty assistant message text.
@@ -317,6 +319,7 @@ func (s *SupervisorChildSessions) refreshRecord(ctx context.Context, childID str
 	if r == nil || !r.promptAdmitted {
 		return false
 	}
+	wasRunning := r.State.IsRunning()
 	state, err := s.childState(ctx, r.ActiveSessionID)
 	if err != nil {
 		return false
