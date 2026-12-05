@@ -25,6 +25,43 @@ func TestAuthenticateWorkerPayloadRequiresSupervisorIdentity(t *testing.T) {
 	}
 }
 
+func TestWorkerEventPumpSequencesAndSubscriberEntry(t *testing.T) {
+	pump := NewEventPump()
+	first, entry, unsubscribe := pump.SubscribeFrom()
+	defer unsubscribe()
+	if entry != 1 {
+		t.Fatalf("first entry sequence = %d, want 1", entry)
+	}
+	pump.Send(SessionEventFrame([]byte(`{"type":"one"}`)))
+	frame := <-first
+	if frame.Seq != 1 || pump.CurrentSeq() != 1 {
+		t.Fatalf("frame/current sequence = %d/%d, want 1/1", frame.Seq, pump.CurrentSeq())
+	}
+	second, nextEntry, stop := pump.SubscribeFrom()
+	defer stop()
+	if nextEntry != 2 {
+		t.Fatalf("late subscriber entry sequence = %d, want 2", nextEntry)
+	}
+	pump.Send(HeartbeatsChangedFrame())
+	if got := (<-second).Seq; got != 2 {
+		t.Fatalf("late subscriber observed sequence %d, want 2", got)
+	}
+}
+
+func TestConnectionSinkWaitFlushedHandlesGateAndClose(t *testing.T) {
+	sink := NewConnectionSink(5)
+	if !sink.WaitFlushedFor(4, time.Second) {
+		t.Fatal("gate before entry sequence should already be satisfied")
+	}
+	if sink.WaitFlushedFor(5, time.Millisecond) {
+		t.Fatal("unflushed gate unexpectedly succeeded")
+	}
+	sink.MarkClosed()
+	if sink.WaitFlushedFor(5, time.Second) {
+		t.Fatal("closed fanout must not report an unflushed gate as complete")
+	}
+}
+
 func TestWorkerPeerGrantIsBoundAndSingleUse(t *testing.T) {
 	worker := NewWorker(WorkerConfig{WorkerInstanceID: "w1", ActiveSessionID: "s1"}, nil)
 	worker.Core.Created = true
