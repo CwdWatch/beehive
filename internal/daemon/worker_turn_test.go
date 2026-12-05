@@ -112,3 +112,27 @@ func TestPromptRequestPreservesBatchAndLane(t *testing.T) {
 		t.Fatalf("lost first-item metadata: %+v", request)
 	}
 }
+
+func TestIdlePassivationWindowStampsLastActivityAtPark(t *testing.T) {
+	cwd := t.TempDir()
+	agentDir := t.TempDir()
+	settings := core.CreateSettingsManager(cwd, agentDir)
+	if err := settings.SetIdleEvictionMinutes("2"); err != nil {
+		t.Fatal(err)
+	}
+	coreState := NewSessionCore("s")
+	coreState.CWD = cwd
+	worker := NewWorker(WorkerConfig{AgentDir: agentDir}, nil)
+	runner := TurnRunner{Core: coreState, Worker: worker, Mu: &sync.Mutex{}}
+	before := uint64(time.Now().UnixMilli())
+	window, armed := runner.idlePassivationWindow()
+	if !armed {
+		t.Fatal("idle passivation window was not armed")
+	}
+	if coreState.LastActivityMS < before {
+		t.Fatalf("last activity = %d, want park time at or after %d", coreState.LastActivityMS, before)
+	}
+	if window <= 0 || window > 2*time.Minute {
+		t.Fatalf("idle passivation window = %v, want a positive window within the configured two minutes", window)
+	}
+}

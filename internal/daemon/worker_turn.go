@@ -113,10 +113,18 @@ func idlePassivationThresholdMS(minutes uint64) uint64 {
 
 func (r *TurnRunner) idlePassivationWindow() (time.Duration, bool) {
 	snapshot := r.passivationSnapshot()
-	if !snapshot.valid || !snapshot.attached || snapshot.compacting || snapshot.shutdown || snapshot.queued {
+	if !snapshot.valid || snapshot.compacting || snapshot.shutdown || snapshot.queued {
 		return 0, false
 	}
-	if r.Worker.userBash != nil && r.Worker.userBash.IsRunning() {
+	// The Rust worker stamps activity at every park, initializing a new core's zero clock.
+	now := uint64(time.Now().UnixMilli())
+	r.Mu.Lock()
+	if r.Core != nil {
+		r.Core.LastActivityMS = now
+	}
+	r.Mu.Unlock()
+	snapshot.lastActivity = now
+	if !snapshot.attached || r.Worker.userBash != nil && r.Worker.userBash.IsRunning() {
 		return 0, false
 	}
 	settings := core.CreateSettingsManager(snapshot.cwd, r.Worker.Config.AgentDir).GetIdleEviction()
@@ -124,7 +132,6 @@ func (r *TurnRunner) idlePassivationWindow() (time.Duration, bool) {
 		return 0, false
 	}
 	threshold := idlePassivationThresholdMS(settings.Minutes)
-	now := uint64(time.Now().UnixMilli())
 	idleMS := uint64(0)
 	if now > snapshot.lastActivity {
 		idleMS = now - snapshot.lastActivity
