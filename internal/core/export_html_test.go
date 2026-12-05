@@ -8,6 +8,30 @@ import (
 	"testing"
 )
 
+func TestSessionDataFromFileMigratesAndSkipsDamagedTail(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "session.jsonl")
+	const body = `{"type":"session","version":2,"id":"s","timestamp":"2026-01-01T00:00:00.000Z","cwd":"/work"}
+{"type":"message","id":"e1","parentId":null,"timestamp":"2026-01-01T00:00:01.000Z","message":{"role":"user","content":"hello"}}
+{"type":"message","id":"interrupted`
+	if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+		t.Fatal(err)
+	}
+	data, err := SessionDataFromFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var header struct{ Version uint32 }
+	if err := json.Unmarshal(data.Header, &header); err != nil {
+		t.Fatal(err)
+	}
+	if header.Version != CurrentSessionVersion || len(data.Entries) != 1 || data.LeafID == nil || *data.LeafID != "e1" {
+		t.Fatalf("unexpected migrated export: %#v", data)
+	}
+	if got, err := os.ReadFile(path); err != nil || string(got) != body {
+		t.Fatalf("export modified source: %s (%v)", got, err)
+	}
+}
+
 func TestSessionDataFromFileLeafUsesLastEntry(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "session.jsonl")
 	body := `{"type":"session","version":3,"id":"s","timestamp":"2026-01-01T00:00:00.000Z","cwd":"/work"}` + "\n" + `{"type":"message","id":"e1","message":{"role":"user","content":"hello"}}` + "\n" + `{"type":"future_entry","payload":"preserved"}` + "\n"
@@ -25,7 +49,7 @@ func TestSessionDataFromFileLeafUsesLastEntry(t *testing.T) {
 
 func TestSessionDataFromFilePreservesOrderedWireEntries(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "session.jsonl")
-	body := `{"type":"session","id":"s","cwd":"/work"}` + "\n" + `{"type":"message","id":"e1","message":{"role":"user","content":"hello"}}` + "\n"
+	body := `{"type":"session","version":3,"id":"s","timestamp":"2026-01-01T00:00:00.000Z","cwd":"/work"}` + "\n" + `{"type":"message","id":"e1","message":{"role":"user","content":"hello"}}` + "\n"
 	if err := os.WriteFile(path, []byte(body), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -33,14 +57,14 @@ func TestSessionDataFromFilePreservesOrderedWireEntries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(data.Header) != `{"type":"session","id":"s","cwd":"/work"}` || len(data.Entries) != 1 || data.LeafID == nil || *data.LeafID != "e1" {
+	if string(data.Header) != `{"type":"session","version":3,"id":"s","timestamp":"2026-01-01T00:00:00.000Z","cwd":"/work"}` || len(data.Entries) != 1 || data.LeafID == nil || *data.LeafID != "e1" {
 		t.Fatalf("data: %#v", data)
 	}
 	raw, err := json.Marshal(data)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(raw), `"header":{"type":"session","id":"s","cwd":"/work"}`) {
+	if !strings.Contains(string(raw), `"header":{"type":"session","version":3,"id":"s","timestamp":"2026-01-01T00:00:00.000Z","cwd":"/work"}`) {
 		t.Fatalf("wire ordering: %s", raw)
 	}
 	if !strings.Contains(string(raw), `"entries":[{"type":"message","id":"e1","message":{"role":"user","content":"hello"}}]`) {

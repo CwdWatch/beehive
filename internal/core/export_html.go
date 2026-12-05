@@ -4,7 +4,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -55,43 +54,30 @@ func WriteSessionExport(html, sessionFile string, output *string) (string, error
 
 // SessionDataFromFile reads the header and ordered entries from session JSONL.
 func SessionDataFromFile(path string) (SessionExportData, error) {
-	file, err := os.Open(path)
-	if err != nil {
+	if _, err := os.Stat(path); err != nil {
 		return SessionExportData{}, err
 	}
-	defer file.Close()
-	decoder := json.NewDecoder(file)
-	var lines []json.RawMessage
-	for {
-		var row json.RawMessage
-		err := decoder.Decode(&row)
-		if err == io.EOF {
-			break
-		}
+	cwd, _ := os.Getwd()
+	// Load through the same migration path as session restore, without rewriting the source.
+	manager := InMemory(cwd)
+	manager.SetSessionFile(path, nil)
+	entries := manager.GetAllEntries()
+	data := SessionExportData{Header: json.RawMessage("null"), Entries: make([]json.RawMessage, 0, len(entries))}
+	for _, entry := range entries {
+		raw, err := json.Marshal(entry)
 		if err != nil {
-			return SessionExportData{}, fmt.Errorf("decode session JSONL: %w", err)
-		}
-		if len(strings.TrimSpace(string(row))) != 0 {
-			lines = append(lines, row)
-		}
-	}
-	if len(lines) == 0 {
-		return SessionExportData{}, fmt.Errorf("session file has no header")
-	}
-	header := append(json.RawMessage(nil), lines[0]...)
-	entries := make([]json.RawMessage, 0, len(lines)-1)
-	var leaf *string
-	for _, raw := range lines[1:] {
-		var entry struct {
-			ID *string `json:"id"`
-		}
-		if err := json.Unmarshal(raw, &entry); err != nil {
 			return SessionExportData{}, err
 		}
-		entries = append(entries, append(json.RawMessage(nil), raw...))
-		leaf = entry.ID
+		if entry.Type == "session" && !entry.Unknown {
+			if string(data.Header) == "null" {
+				data.Header = raw
+			}
+			continue
+		}
+		data.Entries = append(data.Entries, raw)
+		data.LeafID = entry.EntryID()
 	}
-	return SessionExportData{Header: header, Entries: entries, LeafID: leaf}, nil
+	return data, nil
 }
 
 // ExportFromFile renders a JSONL session using caller-supplied bundled assets.
