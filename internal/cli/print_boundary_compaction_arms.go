@@ -54,6 +54,9 @@ func (b *TurnBoundary) requestedAndThresholdArms(ctx context.Context, engine *co
 			return nil
 		}
 		if outcome.Run != nil {
+			if engine.Telemetry != nil {
+				engine.Telemetry.NoteCompaction(outcome.Run.DurationMS)
+			}
 			engine.Session.MarkCompactAutoRefinePending()
 			b.emitIPythonStateRow(*outcome.Run)
 			b.emitJSON(compactionEndSuccessEvent(string(core.CompactionOutcomeRequested), *outcome.Run, false, instructions))
@@ -72,6 +75,9 @@ func (b *TurnBoundary) requestedAndThresholdArms(ctx context.Context, engine *co
 		return nil
 	}
 	if outcome.Run != nil {
+		if engine.Telemetry != nil {
+			engine.Telemetry.NoteCompaction(outcome.Run.DurationMS)
+		}
 		engine.Session.MarkCompactAutoRefinePending()
 		b.emitIPythonStateRow(*outcome.Run)
 		b.emitJSON(compactionEndSuccessEvent(string(core.CompactionOutcomeThreshold), *outcome.Run, false, nil))
@@ -129,6 +135,9 @@ func (b *TurnBoundary) overflowRecoveryAttempt(ctx context.Context, engine *core
 		return overflowFinished, nil
 	}
 	run := *outcome.Run
+	if engine.Telemetry != nil {
+		engine.Telemetry.NoteCompaction(run.DurationMS)
+	}
 	engine.Session.MarkCompactAutoRefinePending()
 	b.emitIPythonStateRow(run)
 	b.emitJSON(compactionEndSuccessEvent(string(core.CompactionOutcomeOverflow), run, true, instructions))
