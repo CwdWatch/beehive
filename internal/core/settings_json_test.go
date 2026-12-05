@@ -75,3 +75,16 @@ func TestSettingsFixtureRoundTripsUnknownKeysAndOrder(t *testing.T) {
 		t.Fatalf("updated setting was not written: %s", output["quietStartup"])
 	}
 }
+
+func TestSettingsMcpServersRequiresObject(t *testing.T) {
+	for _, raw := range []string{`[]`, `"server"`, `42`, `true`} {
+		settings := FromValueLenient(json.RawMessage(`{"mcpServers":` + raw + `,"future":true}`))
+		if settings.mcpServers != nil || string(settings.Extra["future"]) != "true" {
+			t.Fatalf("invalid mcpServers %s was not dropped: %#v", raw, settings)
+		}
+	}
+	settings := FromValueLenient(json.RawMessage(`{"mcpServers":{"server":{"future":true}}}`))
+	if settings.mcpServers == nil || string(*settings.mcpServers) != `{"server":{"future":true}}` {
+		t.Fatalf("valid mcpServers was not retained: %#v", settings.mcpServers)
+	}
+}

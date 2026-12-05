@@ -174,6 +174,16 @@ func (s Settings) MarshalJSON() ([]byte, error) {
 }
 
 func (s *Settings) UnmarshalJSON(data []byte) error {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return err
+	}
+	if raw, ok := fields["mcpServers"]; ok {
+		var servers map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &servers); err != nil {
+			return err
+		}
+	}
 	var wire settingsWire
 	if err := json.Unmarshal(data, &wire); err != nil {
 		return err
