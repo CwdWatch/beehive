@@ -1,7 +1,6 @@
 package daemon
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -9,13 +8,11 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/csmoke66/beehive/internal/core"
-	"github.com/csmoke66/beehive/internal/types"
 )
 
 // Supervisor is the daemon process coordinator. Its durable state is kept under
@@ -214,7 +211,9 @@ func (s *Supervisor) Run(ctx context.Context) error {
 		s.SpawnPassiveCatalogWarmup(ctx)
 	}()
 	return ServeAcceptLoop(acceptCtx, listener, func(conn net.Conn) {
-		go s.serveConnection(acceptCtx, conn)
+		if err := s.ServeClientConnection(acceptCtx, conn); err != nil && acceptCtx.Err() == nil {
+			s.logLine("client connection failed: " + err.Error())
+		}
 	})
 }
 
@@ -259,211 +258,6 @@ func sameFileIdentity(a, b os.FileInfo) bool {
 
 func slogDaemonError(operation string, err error) {
 	slog.Error(operation, "error", err)
-}
-
-func (s *Supervisor) serveConnection(ctx context.Context, conn net.Conn) {
-	defer conn.Close()
-	connectionID := NewDisplayID()
-	s.mu.Lock()
-	s.clientConnections[connectionID] = connectionID
-	s.mu.Unlock()
-	attached := NewClientSubscriptions(connectionID, 64)
-	defer func() {
-		for _, sessionID := range attached.SessionIDs() {
-			attached.Detach(s.subscribers, sessionID)
-		}
-		s.mu.Lock()
-		delete(s.clientConnections, connectionID)
-		s.mu.Unlock()
-	}()
-	connectionDone := make(chan struct{})
-	defer close(connectionDone)
-	var writeMu sync.Mutex
-	write := func(value any) error {
-		writeMu.Lock()
-		defer writeMu.Unlock()
-		return writeSupervisorLine(conn, value)
-	}
-	go func() {
-		for {
-			select {
-			case <-ctx.Done():
-				_ = conn.Close()
-				return
-			case <-connectionDone:
-				return
-			case event, ok := <-attached.Queue:
-				if !ok {
-					return
-				}
-				if err := write(json.RawMessage(event)); err != nil {
-					_ = conn.Close()
-					return
-				}
-			}
-		}
-	}()
-	executable, _ := os.Executable()
-	hello := map[string]any{
-		"type": "daemon_hello", "socketPath": s.options.SocketPath,
-		"protocol": CurrentProtocolInfo(), "schemaId": types.DaemonSchemaID,
-		"schemaRevision": types.DaemonSchemaRevision, "appVersion": AppVersion(),
-		"runtime":              map[string]any{"buildId": "beehive-go", "executablePath": executable},
-		"supervisorGeneration": fmt.Sprintf("sup:%d", os.Getpid()),
-		"supervisorPid":        os.Getpid(), "supervisorOwnerToken": NewDisplayID(),
-		"supervisorSocketPath": s.options.SocketPath,
-		"clientId":             connectionID, "serverCapabilities": DefaultServerCapabilities(),
-	}
-	if err := write(hello); err != nil {
-		return
-	}
-	scanner := bufio.NewScanner(conn)
-	scanner.Buffer(make([]byte, 4096), 16<<20)
-	for scanner.Scan() {
-		if ctx.Err() != nil {
-			return
-		}
-		line := scanner.Text()
-		if strings.TrimSpace(line) == "" {
-			continue
-		}
-		parsed, err := ParseDaemonCommandLine(line)
-		if err != nil {
-			id := SalvageID(line)
-			kind := SalvageCommandType(line)
-			kindValue := "unknown"
-			if kind != nil && *kind != "" {
-				kindValue = *kind
-			}
-			response := DaemonResponse{Type: kindValue, ID: id, Success: false}
-			message := err.Error()
-			response.Error = &message
-			if write(response) != nil {
-				return
-			}
-			continue
-		}
-		clientID := connectionID
-		if parsed.ClientID != nil && *parsed.ClientID != "" {
-			clientID = *parsed.ClientID
-		}
-		response := s.dispatchClientCommand(ctx, parsed, clientID, attached)
-		if write(response) != nil {
-			return
-		}
-	}
-	if err := scanner.Err(); err != nil && ctx.Err() == nil {
-		s.logLine("client read failed: " + err.Error())
-	}
-}
-
-func writeSupervisorLine(conn net.Conn, value any) error {
-	encoded, err := json.Marshal(value)
-	if err != nil {
-		return fmt.Errorf("encode supervisor response: %w", err)
-	}
-	encoded = append(encoded, '\n')
-	if _, err := conn.Write(encoded); err != nil {
-		return fmt.Errorf("write supervisor response: %w", err)
-	}
-	return nil
-}
-
-// dispatchClientCommand handles supervisor-owned commands before forwarding the
-// remaining addressed commands to their resident worker.
-func (s *Supervisor) dispatchClientCommand(ctx context.Context, parsed ParsedDaemonCommand, clientID string, attached *ClientSubscriptions) DaemonResponse {
-	commandID, kind := parsed.ID, parsed.Type
-	fail := func(message string) DaemonResponse {
-		return DaemonResponse{Type: kind, ID: &commandID, Success: false, Error: &message}
-	}
-	if s.shuttingDown.Load() && kind != "shutdown" && kind != "worker_register" {
-		return fail("Supervisor is shutting down")
-	}
-	switch kind {
-	case "send_message":
-		return s.HandleSendMessage(ctx, commandID, clientID, parsed.Command)
-	case "agent_messages_status":
-		lines, _ := s.HandleAgentMessagesStatusBroadcast(ctx, parsed.Command, clientID, commandID)
-		var response DaemonResponse
-		if len(lines) == 0 || json.Unmarshal(lines[0], &response) != nil {
-			return fail("invalid agent message status response")
-		}
-		return response
-	case "agent_messages_pause", "agent_messages_resume":
-		lines, _ := s.HandleAgentMessagesPauseResumeBroadcast(ctx, parsed.Command, clientID, commandID)
-		var response DaemonResponse
-		if len(lines) == 0 || json.Unmarshal(lines[0], &response) != nil {
-			return fail("invalid agent message response")
-		}
-		return response
-	case "list_saved_sessions":
-		command := DaemonCommand{Type: kind, Payload: parsed.Command}
-		return s.HandleSavedSessionList(commandID, command, func(map[string]any) bool { return true })
-	case "roster_subscribe":
-		return s.HandleRosterSubscribe(commandID, kind)
-	case "roster_unsubscribe":
-		return s.HandleRosterUnsubscribe(commandID, kind)
-	case "list":
-		var request struct {
-			All        *bool   `json:"all"`
-			CWD        *string `json:"cwd"`
-			SessionDir *string `json:"sessionDir"`
-		}
-		if err := json.Unmarshal(parsed.Command, &request); err != nil {
-			return fail("invalid list command: " + err.Error())
-		}
-		return s.HandleList(ctx, commandID, kind, request.All, request.CWD, request.SessionDir)
-	case "worker_register":
-		var request struct {
-			ActiveSessionID  string  `json:"activeSessionId"`
-			SessionID        *string `json:"sessionId"`
-			SocketPath       string  `json:"socketPath"`
-			WorkerInstanceID *string `json:"workerInstanceId"`
-			PID              int     `json:"pid"`
-			Token            string  `json:"token"`
-		}
-		if err := json.Unmarshal(parsed.Command, &request); err != nil {
-			return fail("invalid worker registration: " + err.Error())
-		}
-		registration := WorkerRegistration{ActiveSessionID: request.ActiveSessionID, SessionID: request.SessionID, SocketPath: request.SocketPath, WorkerInstanceID: request.WorkerInstanceID, PID: request.PID}
-		return s.HandleWorkerRegister(ctx, commandID, kind, registration, request.Token)
-	case "worker_roster_delta":
-		var delta WorkerRosterDelta
-		if err := json.Unmarshal(parsed.Command, &delta); err != nil {
-			return fail("invalid roster delta: " + err.Error())
-		}
-		return s.HandleWorkerRosterDelta(ctx, commandID, kind, delta)
-	}
-	selector, present := ClientActiveSessionSelector(parsed.Command)
-	if !present {
-		return fail("Supervisor cannot route daemon command: " + kind)
-	}
-	resident, err := s.registry.Resolve(selector)
-	if err != nil {
-		wake := s.WakeSavedSession(ctx, selector)
-		if wake.Woken == nil {
-			return fail(wake.Fallthrough)
-		}
-		resident = wake.Woken
-	}
-	commandType, payload, err := ClientCommandPayload(parsed.Command, clientID)
-	if err != nil {
-		return fail(err.Error())
-	}
-	response, err := s.routeCommandTyped(ctx, resident, commandType, payload, time.Duration(ClientRouteTimeout(DaemonCommand{Type: commandType, Payload: payload}))*time.Millisecond, ClientRequest)
-	if err != nil {
-		return fail(err.Error())
-	}
-	response.ID = &commandID
-	if response.Success {
-		switch kind {
-		case "attach", "reattach":
-			attached.Attach(s.subscribers, resident.WorkerID)
-		case "detach":
-			attached.Detach(s.subscribers, selector)
-		}
-	}
-	return response
 }
 
 // RunSupervisor is the daemon process entry point.
