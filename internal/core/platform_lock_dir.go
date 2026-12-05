@@ -107,7 +107,7 @@ func lockHeld(path string) error {
 func probeLockMtime() time.Time {
 	now := time.Now().UnixMilli()
 	seconds := (now + 999) / 1000
-	return time.Unix(seconds, 5*time.Millisecond)
+	return time.Unix(seconds, int64(5*time.Millisecond))
 }
 
 func createLockDir(path, owner string) (time.Time, error) {
