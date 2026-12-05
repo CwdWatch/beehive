@@ -329,7 +329,11 @@ func readSessionInfoHandle(f *os.File, path string) (SessionInfo, bool) {
 		return SessionInfo{}, false
 	}
 	if state.acc.lastActivity == 0 {
-		if created,ok:=ISOToUnixMS(result.Created);ok {result.Modified=ISOFromUnixMS(created)} else if stat,err:=f.Stat();err==nil {result.Modified=stat.ModTime().UTC().Format("2006-01-02T15:04:05.000Z")}
+		if created, ok := ISOToUnixMS(result.Created); ok {
+			result.Modified = ISOFromUnixMS(created)
+		} else if stat, err := f.Stat(); err == nil {
+			result.Modified = stat.ModTime().UTC().Format("2006-01-02T15:04:05.000Z")
+		}
 	}
 	// Only cache a certified full-prefix state; an open message clock is the signal that this fold is complete.
 	if _, ok := state.acc.infoHeaderValid(); ok && state.acc.lastActivity > 0 {
@@ -387,13 +391,24 @@ func rawJSONString(raw json.RawMessage) (string, bool) {
 }
 
 func validOptionalString(raw json.RawMessage) bool {
- if len(raw)==0||bytes.Equal(bytes.TrimSpace(raw),[]byte("null")){return true}
- _,ok:=rawJSONString(raw);return ok
+	if len(raw) == 0 || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+		return true
+	}
+	_, ok := rawJSONString(raw)
+	return ok
 }
 
 func foldSessionInfoLine(a *sessionInfoAccumulator, line []byte) bool {
-	var envelope struct {Type *string `json:"type"`;ID *string `json:"id"`;Timestamp *string `json:"timestamp"`;ParentID json.RawMessage `json:"parentId"`;TargetID json.RawMessage `json:"targetId"`}
-	if json.Unmarshal(line,&envelope)!=nil||envelope.Type==nil||envelope.ID==nil||envelope.Timestamp==nil||!validOptionalString(envelope.ParentID)||!validOptionalString(envelope.TargetID) {return true}
+	var envelope struct {
+		Type      *string         `json:"type"`
+		ID        *string         `json:"id"`
+		Timestamp *string         `json:"timestamp"`
+		ParentID  json.RawMessage `json:"parentId"`
+		TargetID  json.RawMessage `json:"targetId"`
+	}
+	if json.Unmarshal(line, &envelope) != nil || envelope.Type == nil || envelope.ID == nil || envelope.Timestamp == nil || !validOptionalString(envelope.ParentID) || !validOptionalString(envelope.TargetID) {
+		return true
+	}
 	var row struct {
 		Type           string          `json:"type"`
 		ID             string          `json:"id"`
@@ -477,7 +492,13 @@ func foldSessionInfoLine(a *sessionInfoAccumulator, line []byte) bool {
 		}
 	case "message":
 		var messageUsage *Usage
-		if len(row.Message.Usage)>0&&!bytes.Equal(bytes.TrimSpace(row.Message.Usage),[]byte("null")) {var parsed Usage;if json.Unmarshal(row.Message.Usage,&parsed)!=nil {return true};messageUsage=&parsed}
+		if len(row.Message.Usage) > 0 && !bytes.Equal(bytes.TrimSpace(row.Message.Usage), []byte("null")) {
+			var parsed Usage
+			if json.Unmarshal(row.Message.Usage, &parsed) != nil {
+				return true
+			}
+			messageUsage = &parsed
+		}
 		a.info.MessageCount++
 		role, _ := rawJSONString(row.Message.Role)
 		provider, providerOK := rawJSONString(row.Message.Provider)
@@ -507,7 +528,7 @@ func foldSessionInfoLine(a *sessionInfoAccumulator, line []byte) bool {
 			}
 		}
 	case "child_usage_attributed":
-		targetID,targetOK:=rawJSONString(row.TargetID)
+		targetID, targetOK := rawJSONString(row.TargetID)
 		i, ok := a.usageIndex[targetID]
 		if !targetOK || !ok || len(row.ChildUsage) == 0 || len(row.AggregateUsage) == 0 || row.ChildUsage[0] != '{' || row.AggregateUsage[0] != '{' {
 			return true
@@ -574,23 +595,21 @@ func rawMessageText(raw json.RawMessage) string {
 }
 
 func sameSessionCWD(left, right string) bool {
-	resolve := func(value string) (string, bool) {
-		absolute, err := filepath.Abs(value)
-		if err != nil {
-			return "", false
-		}
-		resolved, err := filepath.EvalSymlinks(absolute)
-		if err != nil {
-			return "", false
-		}
-		return resolved, true
+	absolute, err := filepath.Abs(left)
+	if err != nil {
+		return left == right
 	}
-	a, okA := resolve(left)
-	b, okB := resolve(right)
-	if okA && okB {
-		return a == b
+	resolved, err := filepath.EvalSymlinks(absolute)
+	if err != nil {
+		return left == right
 	}
-	return left == right
+	rightAbsolute, err := filepath.Abs(right)
+	if err == nil {
+		if rightResolved, resolveErr := filepath.EvalSymlinks(rightAbsolute); resolveErr == nil {
+			return resolved == rightResolved
+		}
+	}
+	return resolved == right
 }
 
 // FindMostRecentSessionForCWD returns the first newest-first session file for cwd.

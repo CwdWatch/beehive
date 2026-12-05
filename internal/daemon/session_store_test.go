@@ -214,6 +214,28 @@ func TestReadSessionInfoInvalidatesSameSizeRewrite(t *testing.T) {
 	}
 }
 
+func TestSameSessionCWDCanonicalizesExistingPathsAndFallsBackToRaw(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "work")
+	if err := os.Mkdir(target, 0700); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(dir, "alias")
+	if err := os.Symlink(target, alias); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	if !sameSessionCWD(target, alias) {
+		t.Fatal("equivalent canonical paths did not match")
+	}
+	missing := filepath.Join(target, "not-created")
+	if sameSessionCWD(target, missing) {
+		t.Fatal("nonexistent cwd matched an existing canonical path")
+	}
+	if !sameSessionCWD(missing, missing) {
+		t.Fatal("equal raw paths did not match when canonicalization failed")
+	}
+}
+
 func TestReadSessionInfoRejectsMissingHeaderAndIncompleteModelChange(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "invalid-info.jsonl")
 	for _, data := range []string{
