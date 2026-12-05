@@ -73,3 +73,26 @@ func TestSessionTelemetryNoteBackgroundWakesPaused(t *testing.T) {
 		t.Fatalf("background_wake_pause_count = %v, want 2", got)
 	}
 }
+
+func TestSessionTelemetryNoteGroupHarnessEntriesCreatedUsesSessionCounters(t *testing.T) {
+	counters := &SessionCounters{}
+	telemetry := &SessionTelemetry{counters: counters}
+	telemetry.NoteGroupHarnessEntriesCreated(3)
+	counters.mu.Lock()
+	got := counters.values["group_harness_entries_created"]
+	counters.mu.Unlock()
+	if got != 3 {
+		t.Fatalf("group_harness_entries_created = %d, want 3", got)
+	}
+}
+
+func TestSessionTelemetryNotePromptSegmentEditTracksEvent(t *testing.T) {
+	record := &telemetryTrackRecord{}
+	telemetry := &SessionTelemetry{trackPromptSegmentEdit: func() {
+		record.Track("session prompt segments changed", map[string]any{})
+	}}
+	telemetry.NotePromptSegmentEdit()
+	if record.name != "session prompt segments changed" || len(record.properties) != 0 {
+		t.Fatalf("tracked event = %q %#v, want empty prompt-segment event", record.name, record.properties)
+	}
+}

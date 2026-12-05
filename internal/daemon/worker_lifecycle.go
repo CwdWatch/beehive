@@ -252,9 +252,66 @@ func (w *Worker) HandleCompaction(ctx context.Context, payload json.RawMessage) 
 		ownsCompactionState = false
 	}
 	defer clearCompactionState()
+	eventSink := newWorkerTurnEventSink(w, nil, LaneSteering)
+	defer eventSink.coalescer.Close()
+	emitEvent := func(kind string, payload any) bool {
+		event, err := EngineEventValue(kind, payload)
+		if err != nil {
+			eprintln("beehive: encode compaction event:", err)
+			return false
+		}
+		return eventSink.Emit(event)
+	}
+	emitEnd := func(outcome CompactionOutcome) {
+		end, err := CompactionEndEvent(outcome, customInstructions)
+		if err != nil {
+			message, severity := err.Error(), "error"
+			end = CompactionEndUnsuccessful("manual", false, &message, &severity, customInstructions)
+		}
+		if !emitEvent("compaction_end", end) {
+			eprintln("beehive: emit manual compaction end event failed")
+		}
+	}
+	if !emitEvent("compaction_start", CompactionStartEvent("manual", customInstructions)) {
+		eprintln("beehive: emit manual compaction start event failed")
+	}
 	outcome, err := w.Engine.RunCompaction(ctx, CompactionRequest{CustomInstructions: customInstructions})
 	if err != nil {
+		emitEnd(CompactionOutcome{Kind: "failed", Error: err.Error()})
 		return responseFailure(nil, command, err.Error(), nil)
+	}
+	if outcome.Kind == "compacted" {
+		if outcome.Run == nil {
+			message := "Compaction completed without a result"
+			emitEnd(CompactionOutcome{Kind: "failed", Error: message})
+			return responseFailure(nil, command, message, nil)
+		}
+		if len(outcome.Run.IpythonState) > 0 && !emitEvent("custom_message", map[string]any{"message": outcome.Run.IpythonState}) {
+			eprintln("beehive: emit post-compaction IPython state failed")
+		}
+		result, resultErr := CompactionResultValue(outcome.Run.Result, outcome.Run.Entry)
+		if resultErr != nil {
+			emitEnd(CompactionOutcome{Kind: "failed", Error: resultErr.Error()})
+			return responseFailure(nil, command, resultErr.Error(), nil)
+		}
+		var resultValue, entryValue any
+		if err := json.Unmarshal(result, &resultValue); err != nil {
+			emitEnd(CompactionOutcome{Kind: "failed", Error: err.Error()})
+			return responseFailure(nil, command, err.Error(), nil)
+		}
+		if err := json.Unmarshal(outcome.Run.Entry, &entryValue); err != nil {
+			emitEnd(CompactionOutcome{Kind: "failed", Error: err.Error()})
+			return responseFailure(nil, command, err.Error(), nil)
+		}
+		compaction := map[string]any{
+			"entry": entryValue,
+			"event": CompactionEndSuccess("manual", resultValue, false, customInstructions),
+		}
+		if !emitEvent("compaction", compaction) {
+			eprintln("beehive: emit manual compaction entry failed")
+		}
+	} else {
+		emitEnd(outcome)
 	}
 	clearCompactionState()
 	if err := w.PushRosterDelta(); err != nil {

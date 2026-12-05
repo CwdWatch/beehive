@@ -88,7 +88,7 @@ func (session *AgentSession) RestoreWindowedContext(window *WindowedSessionStore
 	messages := session.Session.ActiveContext().Messages
 	session.sessionMu.Unlock()
 	if session.Agent != nil {
-		session.Agent.SetMessages(RebuiltLoopMessages(messages))
+		session.Agent.SetMessages(sessionContextMessagesToLoop(messages))
 	}
 }
 
@@ -200,10 +200,15 @@ func persistEvent(session *AgentSession, event agent.AgentEvent) {
 		if event.Message == nil {
 			return
 		}
-		message, ok := LoopMessageToSession(*event.Message)
-		if !ok {
+		if _, ok := LoopMessageToSession(*event.Message); !ok {
 			return
 		}
+		raw, err := json.Marshal(*event.Message)
+		if err != nil {
+			log.Printf("beehive: message row not persisted: %v", err)
+			return
+		}
+		message := types.AgentMessage{Role: event.Message.RoleName(), Raw: raw}
 		if _, err := session.Session.AppendMessageRetained(message); err != nil {
 			log.Printf("beehive: message row not persisted: %v", err)
 		}

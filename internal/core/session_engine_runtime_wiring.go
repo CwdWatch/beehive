@@ -133,31 +133,45 @@ func ArmCellTimeoutMS(daemonless bool, settingsMS uint64) *uint64 {
 	return &settingsMS
 }
 
-func ResolveWebsearchEnv(ctx context.Context, manager *MCPManager, skills []Skill, provider WebSearchProvider) (map[string]string, error) {
+// websearchEnv exposes the selected provider and resolves a stored API key only when no ambient key is set.
+func websearchEnv(skills []Skill, provider WebSearchProvider, credential *AuthCredential) map[string]string {
 	env := map[string]string{}
 	if !containsSkillName(skills, "websearch") {
-		return env, nil
+		return env
 	}
-	env["BEEHIVE_WEBSEARCH_PROVIDER"] = string(provider)
+	env["BEEHIVE_WEBSEARCH_PROVIDER"] = provider.ID()
+	keyEnv := provider.APIKeyEnv()
+	if keyEnv == nil || strings.TrimSpace(os.Getenv(*keyEnv)) != "" || credential == nil || credential.Type != "api_key" {
+		return env
+	}
+	value := ResolveConfigValue(credential.Key)
+	if value != nil && strings.TrimSpace(*value) != "" {
+		env[*keyEnv] = strings.TrimSpace(*value)
+	}
+	return env
+}
+
+func ResolveWebsearchEnv(ctx context.Context, manager *MCPManager, skills []Skill, provider WebSearchProvider) (map[string]string, error) {
+	if !containsSkillName(skills, "websearch") {
+		return map[string]string{}, nil
+	}
 	keyEnv := provider.APIKeyEnv()
 	if keyEnv == nil || strings.TrimSpace(os.Getenv(*keyEnv)) != "" || manager == nil || manager.authStorage == nil {
-		return env, nil
+		return websearchEnv(skills, provider, nil), nil
 	}
-	credential, ok := manager.authStorage.GetAll().Credential(string(provider))
-	if !ok || credential.Type != "api_key" {
-		return env, nil
+	stored, ok := manager.authStorage.GetAll().Credential(provider.ID())
+	if !ok || stored.Type != "api_key" {
+		return websearchEnv(skills, provider, &stored), nil
 	}
-	resolved := make(chan *string, 1)
-	go func() { resolved <- ResolveConfigValue(credential.Key) }()
+	credential := &stored
+	resolved := make(chan map[string]string, 1)
+	go func() { resolved <- websearchEnv(skills, provider, credential) }()
 	select {
-	case value := <-resolved:
-		if value != nil && strings.TrimSpace(*value) != "" {
-			env[*keyEnv] = strings.TrimSpace(*value)
-		}
+	case env := <-resolved:
+		return env, nil
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
-	return env, nil
 }
 
 func containsSkillName(skills []Skill, name string) bool {

@@ -3,7 +3,11 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"log"
 	"sync"
+	"time"
+
+	"github.com/csmoke66/beehive/internal/core"
 )
 
 type TurnExecution func(context.Context, Lane, []QueuedItem) TurnSettle
@@ -36,6 +40,7 @@ func promptRequest(first QueuedItem, batched []QueuedItem, lane Lane) PromptRequ
 
 // TurnRunner executes admitted queue batches serially and settles every item's waiter.
 type TurnRunner struct {
+	Worker  *Worker
 	Core    *SessionCore
 	Mu      *sync.Mutex
 	Work    <-chan struct{}
@@ -47,17 +52,243 @@ type TurnRunner struct {
 	AfterExecute  func(Lane, []QueuedItem, TurnSettle)
 }
 
+func (r *TurnRunner) attachHeldLowNotice(batch []QueuedItem) []QueuedItem {
+	if r.Worker == nil || len(batch) == 0 {
+		return batch
+	}
+	engine, ok := r.Worker.Engine.(*AgentSessionEngine)
+	if !ok {
+		return batch
+	}
+	item := TakeHeldLowNotice(engine.Inbox(), batch[0].Policy)
+	if item == nil {
+		return batch
+	}
+	items := append([]QueuedItem(nil), batch...)
+	items = append(items, *item)
+	if items[0].CustomMessage == nil {
+		last := items[len(items)-1]
+		copy(items[1:], items[:len(items)-1])
+		items[0] = last
+	}
+	return items
+}
+
+type turnPassivationSnapshot struct {
+	valid        bool
+	attached     bool
+	compacting   bool
+	shutdown     bool
+	queued       bool
+	lastActivity uint64
+	cwd          string
+}
+
+func (r *TurnRunner) passivationSnapshot() turnPassivationSnapshot {
+	if r.Worker == nil || r.Core == nil || r.Mu == nil {
+		return turnPassivationSnapshot{}
+	}
+	r.Mu.Lock()
+	defer r.Mu.Unlock()
+	w := r.Worker
+	state := r.Core
+	return turnPassivationSnapshot{
+		valid:        true,
+		attached:     len(state.AttachedClientIDs) == 0,
+		compacting:   state.Compacting,
+		shutdown:     state.ShutdownRequested,
+		queued:       len(state.Steering) > 0 || len(state.FollowUp) > 0 || len(state.PendingNextTurn) > 0 || state.QueuedInputSuspended || w.inputPauses != nil && w.inputPauses.paused(),
+		lastActivity: state.LastActivityMS,
+		cwd:          state.CWD,
+	}
+}
+
+func idlePassivationThresholdMS(minutes uint64) uint64 {
+	const millisecondsPerMinute = uint64(60_000)
+	if minutes > ^uint64(0)/millisecondsPerMinute {
+		return ^uint64(0)
+	}
+	return minutes * millisecondsPerMinute
+}
+
+func (r *TurnRunner) idlePassivationWindow() (time.Duration, bool) {
+	snapshot := r.passivationSnapshot()
+	if !snapshot.valid || !snapshot.attached || snapshot.compacting || snapshot.shutdown || snapshot.queued {
+		return 0, false
+	}
+	if r.Worker.userBash != nil && r.Worker.userBash.IsRunning() {
+		return 0, false
+	}
+	settings := core.CreateSettingsManager(snapshot.cwd, r.Worker.Config.AgentDir).GetIdleEviction()
+	if settings.Kind == core.IdleEvictionKindOff {
+		return 0, false
+	}
+	threshold := idlePassivationThresholdMS(settings.Minutes)
+	now := uint64(time.Now().UnixMilli())
+	idleMS := uint64(0)
+	if now > snapshot.lastActivity {
+		idleMS = now - snapshot.lastActivity
+	}
+	remainingMS := uint64(0)
+	if threshold > idleMS {
+		remainingMS = threshold - idleMS
+	}
+	const maxDurationMS = uint64(1<<63-1) / uint64(time.Millisecond)
+	if remainingMS > maxDurationMS {
+		remainingMS = maxDurationMS
+	}
+	return time.Duration(remainingMS) * time.Millisecond, true
+}
+
+func (r *TurnRunner) maybeRequestIdlePassivation() {
+	w := r.Worker
+	snapshot := r.passivationSnapshot()
+	if !snapshot.valid || !snapshot.attached || snapshot.compacting || snapshot.shutdown || snapshot.queued || w == nil {
+		return
+	}
+	if w.userBash != nil && w.userBash.IsRunning() {
+		return
+	}
+	settings := core.CreateSettingsManager(snapshot.cwd, w.Config.AgentDir).GetIdleEviction()
+	if settings.Kind == core.IdleEvictionKindOff {
+		return
+	}
+	threshold := idlePassivationThresholdMS(settings.Minutes)
+	now := uint64(time.Now().UnixMilli())
+	idleMS := uint64(0)
+	if now > snapshot.lastActivity {
+		idleMS = now - snapshot.lastActivity
+	}
+	if idleMS < threshold {
+		return
+	}
+	engine, ok := w.Engine.(*AgentSessionEngine)
+	if !ok || !engine.CanPassivateWorker() {
+		return
+	}
+	snapshot = r.passivationSnapshot()
+	if !snapshot.valid || !snapshot.attached || snapshot.compacting || snapshot.shutdown || snapshot.queued || w.userBash != nil && w.userBash.IsRunning() {
+		return
+	}
+	if engine.link == nil {
+		return
+	}
+	command := map[string]any{"type": "worker_idle_passivation", "workerToken": w.Config.Token, "idleMinutes": settings.Minutes}
+	if _, err := engine.link.RequestSuccess(command, 30*time.Second); err != nil {
+		log.Printf("idle passivation request failed: %v", err)
+	}
+}
+
+func (r *TurnRunner) countIgnoredWake() {
+	if r.Worker == nil || r.Core == nil {
+		return
+	}
+	engine, ok := r.Worker.Engine.(*AgentSessionEngine)
+	if !ok {
+		return
+	}
+	unread := 0
+	if inbox := engine.Inbox(); inbox != nil {
+		unread, _, _ = inbox.Count()
+	}
+	r.Mu.Lock()
+	paused := r.Core.SettleBackgroundWake(unread)
+	r.Mu.Unlock()
+	if !paused {
+		return
+	}
+	engine.NoteBackgroundWakesPaused()
+	if err := r.Worker.PushRosterDelta(); err != nil {
+		log.Printf("unable to push roster delta after background wake pause: %v", err)
+	}
+}
+
+func (r *TurnRunner) settleIdle(lane Lane, items []QueuedItem, settle TurnSettle) bool {
+	if r.Core == nil || r.Mu == nil {
+		return false
+	}
+	r.Mu.Lock()
+	defer r.Mu.Unlock()
+	core := r.Core
+	if core.ShutdownRequested && !core.TurnCancelled {
+		var laneItems *[]QueuedItem
+		switch lane {
+		case LaneSteering:
+			laneItems = &core.Steering
+		case LaneFollowUp:
+			laneItems = &core.FollowUp
+		default:
+			return false
+		}
+		accepted := settle.acceptedRows
+		if accepted < 0 {
+			accepted = 0
+		}
+		if accepted > len(items) {
+			accepted = len(items)
+		}
+		restored := make([]QueuedItem, 0, len(items)-accepted)
+		for _, item := range items[accepted:] {
+			if item.QueueKey == nil || *item.QueueKey != INBOX_LOW_PIGGYBACK_QUEUE_KEY {
+				restored = append(restored, item)
+			}
+		}
+		*laneItems = append(restored, (*laneItems)...)
+	}
+	moreQueued := len(core.Steering) > 0 || len(core.FollowUp) > 0
+	if !moreQueued && r.Worker != nil {
+		if engine, ok := r.Worker.Engine.(interface{ ClearProgressNote() }); ok {
+			engine.ClearProgressNote()
+		}
+	}
+	if err := core.SettleCompactionClock(); err != nil {
+		log.Printf("compaction clock checkpoint failed: %v", err)
+	}
+	core.Busy = false
+	core.ActiveAction = nil
+	clear(core.RunningAdmissionIDs)
+	return moreQueued
+}
+
 func (r *TurnRunner) Run(ctx context.Context) {
 	if r.Mu == nil {
 		r.Mu = &sync.Mutex{}
 	}
 	for {
-		select {
-		case <-ctx.Done():
-			return
-		case _, ok := <-r.Work:
-			if !ok {
+		window, armed := r.idlePassivationWindow()
+		if armed {
+			timer := time.NewTimer(window)
+			select {
+			case <-ctx.Done():
+				if !timer.Stop() {
+					select {
+					case <-timer.C:
+					default:
+					}
+				}
 				return
+			case _, ok := <-r.Work:
+				if !timer.Stop() {
+					select {
+					case <-timer.C:
+					default:
+					}
+				}
+				if !ok {
+					return
+				}
+			case <-timer.C:
+				r.maybeRequestIdlePassivation()
+				continue
+			}
+		} else {
+			select {
+			case <-ctx.Done():
+				return
+			case _, ok := <-r.Work:
+				if !ok {
+					return
+				}
 			}
 		}
 		for {
@@ -77,6 +308,7 @@ func (r *TurnRunner) Run(ctx context.Context) {
 				r.Mu.Unlock()
 				break
 			}
+			batch = r.attachHeldLowNotice(batch)
 			core.Busy = true
 			core.AbortRequested = false
 			core.TurnCancelled = false
@@ -88,11 +320,17 @@ func (r *TurnRunner) Run(ctx context.Context) {
 			if r.Execute != nil {
 				settle = r.Execute(ctx, lane, batch)
 			}
-			r.Mu.Lock()
-			core.Busy = false
-			r.Mu.Unlock()
+			moreQueued := r.settleIdle(lane, batch, settle)
 			if r.AfterExecute != nil {
 				r.AfterExecute(lane, batch, settle)
+			}
+			r.countIgnoredWake()
+			if r.Worker != nil {
+				if engine, ok := r.Worker.Engine.(*AgentSessionEngine); ok && engine.CanPassivateWorker() {
+					if err := engine.ReleaseSettledChildKernel(ctx); err != nil {
+						log.Printf("unable to release settled child kernel: %v", err)
+					}
+				}
 			}
 			for _, item := range batch {
 				if item.Done != nil {
@@ -100,7 +338,7 @@ func (r *TurnRunner) Run(ctx context.Context) {
 					close(item.Done)
 				}
 			}
-			if settle.Kind == TurnAborted || settle.Kind == TurnFailed {
+			if settle.Kind == TurnAborted || settle.Kind == TurnFailed || !moreQueued {
 				break
 			}
 		}

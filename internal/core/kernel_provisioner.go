@@ -41,6 +41,7 @@ type KernelProvisionerOptions struct {
 	OnRestore               RestoreCallback
 	OnBackgroundWorkSettled BackgroundWorkSettledCallback
 	OnUnavailableSkills     UnavailableSkillsCallback
+	OnBootstrapResult       KernelBootstrapResultHandler
 	KernelReadyGate         *KernelReadyGate
 }
 type IpythonKernelProvisionerOptions struct {
@@ -92,7 +93,7 @@ func NewIpythonKernelProvisioner(options KernelProvisionerOptions) *IpythonKerne
 			env["RLM_HARNESS_STATE_DIR"] = harnessDir
 		}
 	}
-	internal := IpythonKernelProvisionerOptions{CellTimeoutMS: options.CellTimeoutMS, Env: env, CommandPrefix: options.CommandPrefix, ShellPath: options.ShellPath, SessionID: &sessionID, HostHandlers: options.Handlers, PythonSkills: options.PythonSkills, SnapshotDir: options.SessionArtifactDir, ReadyGate: readyGate, OnRestore: options.OnRestore, OnBackgroundWorkSettled: options.OnBackgroundWorkSettled, OnUnavailableSkills: options.OnUnavailableSkills}
+	internal := IpythonKernelProvisionerOptions{CellTimeoutMS: options.CellTimeoutMS, Env: env, CommandPrefix: options.CommandPrefix, ShellPath: options.ShellPath, SessionID: &sessionID, HostHandlers: options.Handlers, PythonSkills: options.PythonSkills, SnapshotDir: options.SessionArtifactDir, ReadyGate: readyGate, OnRestore: options.OnRestore, OnBackgroundWorkSettled: options.OnBackgroundWorkSettled, OnUnavailableSkills: options.OnUnavailableSkills, OnBootstrapResult: options.OnBootstrapResult}
 	return &IpythonKernelProvisioner{cwd: options.CWD, options: internal, state: &provisionerState{pendingBoots: make(map[*provisionerBoot]struct{})}, disposeSignal: NewAbortSignal()}
 }
 func (p *IpythonKernelProvisioner) Manager() *ReplKernelManager {

@@ -133,6 +133,10 @@ func parseSessionRefineOptions(payload map[string]any) sessionRefineOptions {
 func (w *Worker) emitCustomRow(row map[string]any) {
 	w.Mu.Lock()
 	defer w.Mu.Unlock()
+	w.emitCustomRowLocked(row)
+}
+
+func (w *Worker) emitCustomRowLocked(row map[string]any) {
 	if w.Core == nil {
 		return
 	}
@@ -155,7 +159,6 @@ func (w *Worker) emitCustomRow(row map[string]any) {
 		}
 	}
 }
-
 func (w *Worker) HandleAppendCustomMessage(payload map[string]any) map[string]any {
 	const command = "append_custom_message"
 	if err := w.requireCreated(command); err != nil {
@@ -321,6 +324,46 @@ func restoredActionToQueueItem(action, payload map[string]any) RestoredSessionAc
 // and model-facing notice rows for the captured session generation, then returns the
 // typed result. RunRefinement and the generation-scoped emitters are the expected worker
 // hooks corresponding to the Rust session engine and event pump.
+func (w *Worker) refinementOrigin() *RefinementOrigin {
+	w.Mu.Lock()
+	defer w.Mu.Unlock()
+	if w.Core == nil || w.Core.Store == nil {
+		return nil
+	}
+	return &RefinementOrigin{SessionID: w.Core.Store.SessionID(), Generation: w.Core.Generation}
+}
+
+func (w *Worker) emitRefinementRowForGeneration(origin *RefinementOrigin, row map[string]any) {
+	if origin == nil {
+		return
+	}
+	w.Mu.Lock()
+	defer w.Mu.Unlock()
+	if w.Core == nil || w.Core.Store == nil || w.Core.Store.SessionID() != origin.SessionID || w.Core.Generation != origin.Generation {
+		return
+	}
+	w.emitCustomRowLocked(row)
+}
+
+func (w *Worker) emitRefinementEventForGeneration(origin *RefinementOrigin, event map[string]any) {
+	if origin == nil {
+		return
+	}
+	w.Mu.Lock()
+	defer w.Mu.Unlock()
+	if w.Core == nil || w.Core.Store == nil || w.Core.Store.SessionID() != origin.SessionID || w.Core.Generation != origin.Generation || w.Events == nil {
+		return
+	}
+	frame, err := json.Marshal(event)
+	if err != nil {
+		return
+	}
+	payload, err := w.Core.SessionEventPayload(frame)
+	if err == nil {
+		w.Events.Send(SessionEventFrame(payload))
+	}
+}
+
 func (w *Worker) HandleRefine(payload map[string]any) map[string]any {
 	const command = "refine"
 	if err := w.requireCreated(command); err != nil {

@@ -72,7 +72,7 @@ func (e *AgentSessionEngine) RunAutoCompaction(ctx context.Context, emit func(En
 			if err := json.Unmarshal(outcome.Run.IpythonState, &notice); err != nil {
 				return AutoCompactionRan
 			}
-			event, err := EngineEventValue("custom_message", notice)
+			event, err := EngineEventValue("custom_message", map[string]any{"message": notice})
 			if err != nil || (emit != nil && !emit(event)) {
 				return AutoCompactionCancelled
 			}

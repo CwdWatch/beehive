@@ -172,8 +172,9 @@ const (
 )
 
 type TurnSettle struct {
-	Kind TurnSettleKind
-	Text string
+	Kind         TurnSettleKind
+	Text         string
+	acceptedRows int
 }
 
 func (s TurnSettle) WireError() (string, bool) {

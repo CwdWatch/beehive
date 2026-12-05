@@ -163,7 +163,11 @@ func (s *SessionUsageStore) ObserveBilledRows(ctx context.Context, sink func(Bil
 		return err
 	}
 	s.mu.Lock()
-	s.session.onBilledRow(func(usage types.Usage) { sink(BilledRow{Usage: usage}) })
+	s.session.onBilledRow(func(row *BilledRow) {
+		if row != nil {
+			sink(*row)
+		}
+	})
 	s.mu.Unlock()
 	return nil
 }

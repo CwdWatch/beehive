@@ -48,10 +48,12 @@ func (c *SessionCounters) Add(name string, n uint64) {
 
 // SessionTelemetry owns session-scoped state and idempotent finalization.
 type SessionTelemetry struct {
-	mu            sync.Mutex
-	State         map[string]any
-	RlmChildUsage RlmChildUsageCounters
-	ended         atomic.Bool
+	mu                     sync.Mutex
+	State                  map[string]any
+	RlmChildUsage          RlmChildUsageCounters
+	counters               *SessionCounters
+	trackPromptSegmentEdit func()
+	ended                  atomic.Bool
 }
 
 type RlmChildUsageCounters struct {
@@ -78,6 +80,19 @@ func (s *SessionTelemetry) NoteChildUsageAttributed(usage types.Usage) {
 		s.RlmChildUsage.Cost += cost
 	}
 	s.mu.Unlock()
+}
+
+func (s *SessionTelemetry) NoteGroupHarnessEntriesCreated(count uint64) {
+	if s == nil || s.counters == nil {
+		return
+	}
+	s.counters.Add("group_harness_entries_created", count)
+}
+
+func (s *SessionTelemetry) NotePromptSegmentEdit() {
+	if s != nil && s.trackPromptSegmentEdit != nil {
+		s.trackPromptSegmentEdit()
+	}
 }
 
 func (s *SessionTelemetry) End() bool { return s != nil && s.ended.CompareAndSwap(false, true) }

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"os"
+	"time"
 
 	"github.com/csmoke66/beehive/internal/core"
 )
@@ -28,8 +29,109 @@ func newWorkerTurnEventSink(w *Worker, batch []QueuedItem, lane Lane) *WorkerTur
 }
 
 // Emit applies one engine event atomically with its persistence and ordered wire frames.
+func (s *WorkerTurnEventSink) routeProviderBlock(target *string, diagnostic string) {
+	w := s.worker
+	if w == nil {
+		return
+	}
+	w.Mu.Lock()
+	if w.Core == nil {
+		w.Mu.Unlock()
+		return
+	}
+	generation := w.Core.Generation
+	source := w.Core.ActiveSessionID
+	var sessionID, sessionName, sessionFile any
+	if store := w.Core.Store; store != nil {
+		sessionID = store.SessionID()
+		if name := store.SessionName(); name != nil {
+			sessionName = *name
+		}
+		sessionFile = store.Path
+	}
+	sourceSession := map[string]any{
+		"activeSessionId": source,
+		"sessionId":       sessionID,
+		"sessionName":     sessionName,
+		"sessionFile":     sessionFile,
+		"cwd":             w.Core.CWD,
+	}
+	var link *SupervisorLink
+	if engine, ok := w.Engine.(*AgentSessionEngine); ok {
+		link = engine.link
+	}
+	w.Mu.Unlock()
+	go func() {
+		var targetSession any
+		if target != nil {
+			targetSession = *target
+		}
+		report := map[string]any{
+			"type":            "provider-rejection-report",
+			"diagnostic":      diagnostic,
+			"sourceSession":   sourceSession,
+			"notice":          "The provider declined a step without supplying a usable reason. This may be a false positive and is not, by itself, evidence that the originating task is disallowed.",
+			"requestedAction": "Review this report independently. Use the source session identity to inspect its saved context if needed; do not retry the rejected request verbatim.",
+		}
+		reportJSON, err := json.MarshalIndent(report, "", "  ")
+		if err != nil {
+			reportJSON, _ = json.Marshal(report)
+		}
+		content := ""
+		severity := "info"
+		switch {
+		case target == nil:
+			content = "Provider rejection report was not delivered because no target session is configured."
+		case *target == source:
+			content = "Provider rejection report was not delivered because the configured target is this session."
+		case link == nil:
+			content = "Provider rejection report was not delivered because the supervisor link is unavailable."
+			severity = "error"
+		default:
+			command := map[string]any{
+				"type":                  "send_message",
+				"targetActiveSessionId": *target,
+				"message":               string(reportJSON),
+				"fromActiveSessionId":   source,
+				"agentOrigin":           true,
+			}
+			if _, err := link.RequestSuccess(command, 30*time.Second); err != nil {
+				content = err.Error()
+				severity = "error"
+			} else {
+				content = "Provider rejection report delivered to session " + *target + "."
+			}
+		}
+		row := map[string]any{
+			"role":       "custom",
+			"customType": "provider-block-route-status",
+			"content":    content,
+			"display":    true,
+			"timestamp":  currentUnixMillis(),
+			"details":    map[string]any{"severity": severity, "targetSession": targetSession},
+		}
+		w.Mu.Lock()
+		defer w.Mu.Unlock()
+		if w.Core == nil || w.Core.Generation != generation {
+			return
+		}
+		w.emitCustomRowLocked(row)
+	}()
+}
+
 func (s *WorkerTurnEventSink) Emit(event EngineEvent) bool {
 	w := s.worker
+	if event.Type == "provider_block_route" {
+		var route struct {
+			Target     *string `json:"target"`
+			Diagnostic string  `json:"diagnostic"`
+		}
+		if json.Unmarshal(event.Payload, &route) != nil {
+			return false
+		}
+		s.routeProviderBlock(route.Target, route.Diagnostic)
+		return true
+	}
 	var payload map[string]json.RawMessage
 	if json.Unmarshal(event.Payload, &payload) != nil {
 		payload = map[string]json.RawMessage{}
@@ -44,7 +146,8 @@ func (s *WorkerTurnEventSink) Emit(event EngineEvent) bool {
 	if event.Type == "turn_end" {
 		s.engineTurnEnded = true
 	}
-	if c.AbortRequested && event.Type != "model_change" && event.Type != "compaction" && (c.SuppressAbortedRow || !(isAbortSettleProjection(projected) || isAbortedProjectedRow(projected))) {
+	compactionEmission := event.Type == "compaction" || c.Compacting && (event.Type == "compaction_start" || event.Type == "compaction_end" || event.Type == "custom_message")
+	if c.AbortRequested && event.Type != "model_change" && !compactionEmission && (c.SuppressAbortedRow || !(isAbortSettleProjection(projected) || isAbortedProjectedRow(projected))) {
 		w.Mu.Unlock()
 		return false
 	}
@@ -182,6 +285,7 @@ func (s *WorkerTurnEventSink) Finish(runErr error) TurnSettle {
 		s.outcome = &result
 	}
 	result := *s.outcome
+	result.acceptedRows = s.accepted
 	if !s.herdrRunEnd {
 		var hold *string
 		if result.Kind == TurnFailed {
@@ -457,7 +561,9 @@ func eventFrames(event engineEventProjection) []json.RawMessage {
 		return []json.RawMessage{frame("refine_complete", map[string]json.RawMessage{"result": event.Fields["result"]})}
 	case "refine_failed":
 		return []json.RawMessage{frame("refine_failed", map[string]json.RawMessage{"error": event.Fields["error"]})}
-	case "compaction_start", "compaction":
+	case "compaction_start", "compaction_end":
+		return []json.RawMessage{frame(event.Kind, event.Fields)}
+	case "compaction":
 		if len(event.Fields["event"]) > 0 {
 			return []json.RawMessage{event.Fields["event"]}
 		}

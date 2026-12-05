@@ -182,9 +182,9 @@ func startKernel(ctx context.Context, c *SessionEngineConfig, h *HostSetup, s Se
 		return KernelSetup{}, err
 	}
 	timeout := ArmCellTimeoutMS(c.Daemonless, s.PythonCellTimeoutMS)
-	provisioner := NewIpythonKernelProvisioner(KernelProvisionerOptions{SessionID: id, Handlers: h.Handlers.Clone(), PythonSkills: python, CWD: c.CWD, AgentDir: c.AgentDir, ShellPath: s.KernelShellPath, CommandPrefix: s.KernelCommandPrefix, WebsearchEnv: webenv, SessionArtifactDir: h.SessionArtifactDir, CellTimeoutMS: timeout, OnRestore: onRestore, OnBackgroundWorkSettled: c.OnBackgroundWorkSettled, OnUnavailableSkills: onUnavailable, KernelReadyGate: c.KernelReadyGate})
+	var onBootstrapResult KernelBootstrapResultHandler
 	if c.Telemetry != nil {
-		provisioner.options.OnBootstrapResult = func(stats KernelBootstrapStats) {
+		onBootstrapResult = func(stats KernelBootstrapStats) {
 			if h.SessionCounters != nil {
 				if stats.Cold {
 					h.SessionCounters.Add("kernel_bootstrap_cold", 1)
@@ -196,6 +196,23 @@ func startKernel(ctx context.Context, c *SessionEngineConfig, h *HostSetup, s Se
 			}
 		}
 	}
+	provisioner := NewIpythonKernelProvisioner(KernelProvisionerOptions{
+		SessionID:               id,
+		Handlers:                h.Handlers.Clone(),
+		PythonSkills:            python,
+		CWD:                     c.CWD,
+		AgentDir:                c.AgentDir,
+		ShellPath:               s.KernelShellPath,
+		CommandPrefix:           s.KernelCommandPrefix,
+		WebsearchEnv:            webenv,
+		SessionArtifactDir:      h.SessionArtifactDir,
+		CellTimeoutMS:           timeout,
+		OnRestore:               onRestore,
+		OnBackgroundWorkSettled: c.OnBackgroundWorkSettled,
+		OnUnavailableSkills:     onUnavailable,
+		OnBootstrapResult:       onBootstrapResult,
+		KernelReadyGate:         c.KernelReadyGate,
+	})
 	tools := append([]AgentTool(nil), c.Tools...)
 	found := false
 	for _, t := range tools {
@@ -412,7 +429,7 @@ func installTelemetry(ctx context.Context, c *SessionEngineConfig, w *SessionKer
 	var telemetry *SessionTelemetry
 	if telemetryConfig != nil && valueOrZero(c.RlmDepth) == 0 {
 		counts := SkillCounts{SkillCount: len(k.ModelVisibleSkills), PythonSkillCount: len(k.PythonSkills)}
-		installed, err := installSessionTelemetry(ctx, telemetryAgent, telemetryConfig, counts)
+		installed, err := installSessionTelemetry(ctx, telemetryAgent, telemetryConfig, counts, h.SessionCounters)
 		if err != nil {
 			return nil, err
 		}
@@ -425,7 +442,7 @@ func installTelemetry(ctx context.Context, c *SessionEngineConfig, w *SessionKer
 	return telemetry, nil
 }
 
-func installSessionTelemetry(_ context.Context, loop *agent.Agent, wiring *TelemetryWiring, counts SkillCounts) (*SessionTelemetry, error) {
+func installSessionTelemetry(_ context.Context, loop *agent.Agent, wiring *TelemetryWiring, counts SkillCounts, counters *SessionCounters) (*SessionTelemetry, error) {
 	if wiring.TelemetryEnabled != nil && !wiring.TelemetryEnabled.Enabled() {
 		return nil, nil
 	}
@@ -452,5 +469,5 @@ func installSessionTelemetry(_ context.Context, loop *agent.Agent, wiring *Telem
 		client.Track("agent run completed", telemetryclient.Properties{"session_id": *id, "outcome": outcome, "duration_ms": event.ElapsedMS})
 		return nil
 	})
-	return &SessionTelemetry{State: map[string]any{"execution_mode": wiring.ExecutionMode, "skill_count": counts.SkillCount, "python_skill_count": counts.PythonSkillCount}}, nil
+	return &SessionTelemetry{State: map[string]any{"execution_mode": wiring.ExecutionMode, "skill_count": counts.SkillCount, "python_skill_count": counts.PythonSkillCount}, counters: counters, trackPromptSegmentEdit: func() { client.Track("session prompt segments changed", telemetryclient.Properties{}) }}, nil
 }

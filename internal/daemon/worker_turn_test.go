@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"reflect"
 	"sync"
 	"testing"
 	"time"
@@ -27,6 +28,30 @@ func TestTurnRunnerPicksAndSettlesQueuedBatch(t *testing.T) {
 	}
 	cancel()
 	<-finished
+}
+
+func TestSettleIdleRequeuesUnacceptedShutdownTail(t *testing.T) {
+	core := NewSessionCore("s")
+	core.Busy = true
+	core.ShutdownRequested = true
+	core.Steering = []QueuedItem{{Message: "already queued"}}
+	queueKey := INBOX_LOW_PIGGYBACK_QUEUE_KEY
+	batch := []QueuedItem{
+		{Message: "accepted"},
+		{Message: "restore"},
+		{Message: "held notice", QueueKey: &queueKey},
+	}
+	runner := TurnRunner{Core: core, Mu: &sync.Mutex{}}
+	if !runner.settleIdle(LaneSteering, batch, TurnSettle{acceptedRows: 1}) {
+		t.Fatal("settled lane should remain queued")
+	}
+	if core.Busy {
+		t.Fatal("settled worker remains busy")
+	}
+	want := []QueuedItem{{Message: "restore"}, {Message: "already queued"}}
+	if !reflect.DeepEqual(core.Steering, want) {
+		t.Fatalf("requeued items = %#v, want %#v", core.Steering, want)
+	}
 }
 
 func TestPromptRequestPreservesBatchAndLane(t *testing.T) {
