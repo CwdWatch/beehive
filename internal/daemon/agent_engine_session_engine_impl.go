@@ -107,7 +107,105 @@ func (e *AgentSessionEngine) RunPrompt(ctx context.Context, request PromptReques
 			request.Batch[i].Text = e.ExpandSkillSubmission(ctx, request.Batch[i].Text)
 		}
 	}
-	return e.operations.RunPrompt(ctx, request, emit)
+	if e.operations != nil {
+		e.operations.mu.RLock()
+		run := e.operations.runPrompt
+		e.operations.mu.RUnlock()
+		if run != nil {
+			return run(ctx, request, emit)
+		}
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	handles := e.BuiltHandles()
+	if handles == nil || handles.Session == nil || handles.Session.Session == nil || handles.TurnAgent == nil {
+		return errors.New("session not built")
+	}
+	live := handles.Session.Session
+	model, err := e.ResolveModel()
+	if err != nil {
+		return err
+	}
+	encodedModel, err := json.Marshal(model)
+	if err != nil {
+		return err
+	}
+	var loopModel agent.Model
+	if err := json.Unmarshal(encodedModel, &loopModel); err != nil {
+		return err
+	}
+	handles.TurnAgent.SetModelAndThinkingLevel(loopModel, agent.ThinkingLevel(e.EffectiveThinkingLevel()))
+	var behavior *core.StreamingBehavior
+	if request.StreamingBehavior != nil {
+		switch strings.ToLower(strings.TrimSpace(*request.StreamingBehavior)) {
+		case "steer":
+			value := core.StreamingSteer
+			behavior = &value
+		case "followup", "follow_up":
+			value := core.StreamingFollowUp
+			behavior = &value
+		default:
+			return fmt.Errorf("unsupported streaming behavior %q", *request.StreamingBehavior)
+		}
+	}
+	images := make([]agent.ImageContent, 0, len(request.Images))
+	for _, raw := range request.Images {
+		var image agent.ImageContent
+		if err := json.Unmarshal(raw, &image); err != nil {
+			return err
+		}
+		images = append(images, image)
+	}
+	batch := make([]core.PromptBatchRow, 0, len(request.Batch))
+	for _, row := range request.Batch {
+		rowImages := make([]agent.ImageContent, 0, len(row.Images))
+		for _, raw := range row.Images {
+			var image agent.ImageContent
+			if err := json.Unmarshal(raw, &image); err != nil {
+				return err
+			}
+			rowImages = append(rowImages, image)
+		}
+		batch = append(batch, core.PromptBatchRow{Text: row.Text, Images: rowImages})
+	}
+	expandTemplates := true
+	options := core.PromptOptions{StreamingBehavior: behavior, ExpandPromptTemplates: &expandTemplates, QueueIfBusy: behavior != nil, Batch: batch}
+	var stopped atomic.Bool
+	subscription := handles.TurnAgent.Subscribe(func(event agent.AgentEvent, _ agent.AbortSignal) error {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		value, ok, err := agentEventValue(event)
+		if err != nil {
+			return err
+		}
+		if ok && emit != nil && !emit(value) {
+			stopped.Store(true)
+			return errors.New("engine event emission stopped")
+		}
+		return nil
+	})
+	defer subscription.Unsubscribe()
+	stopAbort := context.AfterFunc(ctx, handles.TurnAgent.Abort)
+	defer stopAbort()
+	var promptErr error
+	if len(request.CustomMessage) > 0 {
+		var message core.CustomMessage
+		if err := json.Unmarshal(request.CustomMessage, &message); err != nil {
+			return err
+		}
+		_, promptErr = live.PromptInjectedMessage(&message)
+	} else {
+		_, promptErr = live.PromptWithImages(request.Message, images, options)
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if stopped.Load() {
+		return context.Canceled
+	}
+	return promptErr
 }
 
 // RunCompaction implements SessionEngine for manual compact requests.

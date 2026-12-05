@@ -3,7 +3,29 @@ package daemon
 import (
 	"encoding/json"
 	"testing"
+
+	"github.com/csmoke66/beehive/internal/agent"
 )
+
+func TestAgentEventValueSerializesAssistantMessage(t *testing.T) {
+	message := agent.AgentMessage{Assistant: &agent.AssistantMessage{API: "test", Provider: "test", Model: "m", StopReason: agent.StopReasonStop}}
+	event, ok, err := agentEventValue(agent.AgentEvent{Kind: "messageStart", Message: &message})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !ok || event.Type != "message_start" {
+		t.Fatalf("event=(%+v,%v)", event, ok)
+	}
+	var payload struct {
+		Message map[string]any `json:"message"`
+	}
+	if err := json.Unmarshal(event.Payload, &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload.Message["role"] != "assistant" || payload.Message["model"] != "m" {
+		t.Fatalf("message=%v", payload.Message)
+	}
+}
 
 func TestOverflowRecoveryAllowsOnlyOneRetry(t *testing.T) {
 	var guard OverflowRecoveryGuard
