@@ -208,6 +208,9 @@ func (w *Worker) HandleSetServiceTier(payload json.RawMessage) DaemonResponse {
 		e.ConfigureServiceTier(&effective)
 	}
 	w.Mu.Unlock()
+	if effectiveChanged {
+		w.emitEngineWorkerEvent(map[string]any{"type": "service_tier_changed", "serviceTier": ServiceTierWireName(ServiceTier(effective))})
+	}
 	if preferenceChanged && supported {
 		settings := core.NewSettingsManager(core.NewFileSettingsStorage(cwd, w.Config.AgentDir))
 		_ = settings.SetDefaultServiceTierValue(*req.ServiceTier)
@@ -286,6 +289,28 @@ func (w *Worker) HandleCycleModel(payload json.RawMessage) DaemonResponse {
 	if !result.Success {
 		return responseFailure(nil, command, result.Error, result.ErrorInfo)
 	}
+	state := w.Snapshot()
+	settings := core.NewSettingsManager(core.NewFileSettingsStorage(state.CWD, w.Config.AgentDir))
+	_ = settings.SetDefaultModelAndProvider(next.Provider, next.ID)
+	requestedTier := types.ServiceTierDefault
+	if state.ServiceTier != nil {
+		requestedTier = types.ServiceTier(*state.ServiceTier)
+	}
+	activeTier := requestedTier
+	if requestedTier != types.ServiceTierDefault && !types.SupportsServiceTier(&next, requestedTier) {
+		activeTier = types.ServiceTierDefault
+	}
+	previousActive := state.ActiveServiceTier
+	e.ConfigureServiceTier(&activeTier)
+	w.Mu.Lock()
+	if w.Core != nil {
+		activeValue := string(activeTier)
+		w.Core.ActiveServiceTier = &activeValue
+	}
+	w.Mu.Unlock()
+	if previousActive == nil || *previousActive != string(activeTier) {
+		w.emitEngineWorkerEvent(map[string]any{"type": "service_tier_changed", "serviceTier": ServiceTierWireName(ServiceTier(activeTier))})
+	}
 	if thinking := thinkingByModel[next.Provider+"/"+next.ID]; thinking != nil {
 		thinkingPayload, _ := json.Marshal(map[string]string{"level": *thinking})
 		thinkingResult := w.workerModelSwitch(e).SetThinkingLevel(thinkingPayload)
@@ -293,6 +318,7 @@ func (w *Worker) HandleCycleModel(payload json.RawMessage) DaemonResponse {
 			return responseFailure(nil, command, thinkingResult.Error, thinkingResult.ErrorInfo)
 		}
 	}
+	_ = w.PushRosterDelta()
 	data, _ := json.Marshal(map[string]any{"model": next, "thinkingLevel": e.EffectiveThinkingLevel(), "serviceTier": func() string {
 		if e.ServiceTier() == nil {
 			return "auto"
