@@ -112,6 +112,28 @@ func TestProviderFailureWithTrailingLinesUsesGenericSummary(t *testing.T) {
 	}
 }
 
+func TestIncidentCommandErrorMessageStripsRustErrorPrefixWhitespace(t *testing.T) {
+	entry := IncidentLogEntry{
+		TimeMs:    48,
+		Level:     "warn",
+		Component: "coding-agent.daemon-supervisor",
+		Msg:       "Supervisor command status failed: Error:\tboom",
+	}
+	got := ClassifyIncidentEntry(entry, WorkerPidMap{})
+	want := &IncidentEvent{
+		TimeMs:     48,
+		Severity:   IncidentSeverityWarn,
+		Category:   IncidentCategorySupervisor,
+		EventClass: "command-failure",
+		Subject:    "daemon",
+		Summary:    "command status failed: boom",
+		Tokens:     []string{},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("event = %#v, want %#v", got, want)
+	}
+}
+
 func TestDaemonCommandFailureKeepsWorkerBeforeSessionTokens(t *testing.T) {
 	socket := "/tmp/worker-abc-aaaaaaaaaaaa.sock"
 	entry := IncidentLogEntry{
