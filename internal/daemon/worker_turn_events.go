@@ -4,7 +4,328 @@ import (
 	"bufio"
 	"encoding/json"
 	"os"
+
+	"github.com/csmoke66/beehive/internal/core"
 )
+
+type WorkerTurnEventSink struct {
+	worker          *Worker
+	batch           []QueuedItem
+	lane            Lane
+	coalescer       *TurnStreamCoalescer
+	accepted        int
+	activeRunning   bool
+	herdrRunEnd     bool
+	prefixRows      bool
+	engineTurnEnded bool
+	heldRunEnd      json.RawMessage
+	lastRetryError  string
+	outcome         *TurnSettle
+}
+
+func newWorkerTurnEventSink(w *Worker, batch []QueuedItem, lane Lane) *WorkerTurnEventSink {
+	return &WorkerTurnEventSink{worker: w, batch: append([]QueuedItem(nil), batch...), lane: lane, coalescer: NewTurnStreamCoalescer(w.Core.ActiveSessionID, w.Core.Generation)}
+}
+
+// Emit applies one engine event atomically with its persistence and ordered wire frames.
+func (s *WorkerTurnEventSink) Emit(event EngineEvent) bool {
+	w := s.worker
+	var payload map[string]json.RawMessage
+	if json.Unmarshal(event.Payload, &payload) != nil {
+		payload = map[string]json.RawMessage{}
+	}
+	projected := projectEngineEvent(event.Type, payload)
+	w.Mu.Lock()
+	c := w.Core
+	if c == nil || w.Events == nil {
+		w.Mu.Unlock()
+		return false
+	}
+	if event.Type == "turn_end" {
+		s.engineTurnEnded = true
+	}
+	if c.AbortRequested && event.Type != "model_change" && event.Type != "compaction" && (c.SuppressAbortedRow || !(isAbortSettleProjection(projected) || isAbortedProjectedRow(projected))) {
+		w.Mu.Unlock()
+		return false
+	}
+	moreQueued := event.Type == "agent_end" && (len(c.Steering) > 0 || len(c.FollowUp) > 0)
+	if event.Type == "agent_end" && !moreQueued {
+		if engine, ok := w.Engine.(interface{ ClearProgressNote() }); ok {
+			engine.ClearProgressNote()
+		}
+	}
+	if event.Type == "done" || event.Type == "done_aborted" {
+		if engine, ok := w.Engine.(interface{ OnTurnDone() }); ok {
+			engine.OnTurnDone()
+		}
+	}
+	switch event.Type {
+	case "agent_start":
+		w.herdr.RunStarted()
+		s.herdrRunEnd = false
+	case "agent_end":
+		var errText *string
+		if m := errorHoldMessage(projected.Messages); m != "" {
+			errText = &m
+		}
+		w.herdr.RunEnded(errText, moreQueued)
+		s.herdrRunEnd = true
+	case "auto_retry_start":
+		w.herdr.RetryStarted()
+		s.herdrRunEnd = false
+	}
+	if event.Type == "agent_start" {
+		c.TurnCompleted = false
+	}
+	if event.Type == "agent_end" { /* boundary intentionally persisted only as wire frame */
+	}
+	if !persistProjectedEvent(c, projected, w.Config.AgentDir) {
+		w.Mu.Unlock()
+		return false
+	}
+	action := false
+	if s.accepted < len(s.batch) && !s.prefixRows && (event.Type == "user_message" || event.Type == "custom_message") {
+		s.accepted++
+		if s.accepted == 1 && c.ActiveAction != nil {
+			action = true
+		}
+	}
+	if !s.activeRunning && (event.Type == "assistant_update" || event.Type == "assistant_message") {
+		s.activeRunning = true
+		action = true
+	}
+	if event.Type == "done" || event.Type == "done_aborted" {
+		result := TurnSettle{Kind: TurnCompleted}
+		if event.Type == "done_aborted" {
+			result = TurnSettle{Kind: TurnAborted, Text: AbortedTurnSettleError}
+		} else {
+			var done struct {
+				Error *string `json:"error"`
+				OK    *bool   `json:"ok"`
+			}
+			_ = json.Unmarshal(event.Payload, &done)
+			if done.Error != nil {
+				result = TurnSettle{Kind: TurnFailed, Text: *done.Error}
+			}
+		}
+		s.outcome = &result
+		if result.Kind == TurnCompleted {
+			c.TurnCompleted = true
+		}
+	}
+	if event.Type == "assistant_update" {
+		stream := payload["streamEvent"]
+		if len(stream) == 0 {
+			stream = payload["stream_event"]
+		}
+		kind := rawStringValue(rawObject(stream)["type"])
+		settles := kind == "text_end" || kind == "thinking_end" || kind == "toolcall_end"
+		if kind != "start" && !settles {
+			var snapshot AssistantSnapshot
+			_ = json.Unmarshal(payload["message"], &snapshot)
+			seq := c.NextEventSequence()
+			delta := rawStringValue(rawObject(stream)["delta"])
+			ok := s.coalescer.ParkUpdate(snapshot, kind, delta, seq)
+			w.Mu.Unlock()
+			return ok
+		}
+	}
+	frames := framesForEvent(projected)
+	if action {
+		snap := sessionSnapshot(c)
+		if !jsonEqual(c.LastActionSnapshot, mustJSON(snap)) {
+			c.LastActionSnapshot = mustJSON(snap)
+			frames = append(frames, mustJSON(map[string]any{"type": "session_action_update", "actions": snap}))
+		}
+	}
+	if len(frames) > 0 && len(s.heldRunEnd) > 0 {
+		frames = append(frames, s.heldRunEnd)
+		s.heldRunEnd = nil
+	}
+	if event.Type == "agent_end" && hasErrorMessage(projected.Messages) {
+		for i, f := range frames {
+			if rawStringValue(rawObject(f)["type"]) == "agent_end" {
+				s.heldRunEnd = f
+				frames = append(frames[:i], frames[i+1:]...)
+				break
+			}
+		}
+	}
+	appendEventLog(frames)
+	var direct [][]byte
+	for _, frame := range frames {
+		wrapped, err := c.SessionEventPayload(frame)
+		if err == nil {
+			direct = append(direct, wrapped)
+		}
+	}
+	w.Mu.Unlock()
+	if len(direct) > 0 {
+		s.coalescer.SendDirect(direct, w.Events)
+	}
+	return true
+}
+
+func (s *WorkerTurnEventSink) Finish(runErr error) TurnSettle {
+	w := s.worker
+	w.Mu.Lock()
+	if runErr != nil && s.outcome == nil {
+		result := TurnSettle{Kind: TurnFailed, Text: runErr.Error()}
+		s.outcome = &result
+	}
+	if s.outcome == nil && w.Core.TurnCancelled {
+		result := TurnSettle{Kind: TurnAborted, Text: AbortedTurnSettleError}
+		s.outcome = &result
+	}
+	if s.outcome == nil {
+		result := TurnSettle{Kind: TurnCompleted}
+		s.outcome = &result
+	}
+	result := *s.outcome
+	if !s.herdrRunEnd {
+		var hold *string
+		if result.Kind == TurnFailed {
+			hold = &result.Text
+		}
+		w.herdr.RunEnded(hold, len(w.Core.Steering) > 0 || len(w.Core.FollowUp) > 0)
+		s.herdrRunEnd = true
+	}
+	var frame json.RawMessage
+	if !s.engineTurnEnded {
+		if result.Kind == TurnFailed {
+			frame = mustJSON(map[string]any{"type": "turn_end", "error": result.Text})
+		} else if result.Kind == TurnAborted {
+			frame = mustJSON(map[string]any{"type": "turn_end", "error": AbortedTurnSettleError, "aborted": true})
+		} else {
+			frame = mustJSON(map[string]any{"type": "turn_end"})
+		}
+	}
+	var wrapped [][]byte
+	if len(frame) > 0 {
+		if payload, err := w.Core.SessionEventPayload(frame); err == nil {
+			wrapped = append(wrapped, payload)
+		}
+	}
+	w.Mu.Unlock()
+	if len(wrapped) > 0 {
+		s.coalescer.SendDirect(wrapped, w.Events)
+	} else {
+		s.coalescer.FlushPending(w.Events)
+	}
+	s.coalescer.Close()
+	return result
+}
+
+func projectEngineEvent(kind string, p map[string]json.RawMessage) engineEventProjection {
+	e := engineEventProjection{Kind: kind, Fields: p, Message: p["message"]}
+	_ = json.Unmarshal(p["messages"], &e.Messages)
+	_ = json.Unmarshal(p["aborted"], &e.Aborted)
+	return e
+}
+
+func jsonEqual(a, b []byte) bool {
+	var x, y any
+	return json.Unmarshal(a, &x) == nil && json.Unmarshal(b, &y) == nil && mustJSON(x) != nil && string(mustJSON(x)) == string(mustJSON(y))
+}
+
+func errorHoldMessage(messages []json.RawMessage) string {
+	for _, m := range messages {
+		f := rawObject(m)
+		if rawStringValue(f["role"]) == "assistant" {
+			var text string
+			_ = json.Unmarshal(f["error"], &text)
+			if text != "" {
+				return text
+			}
+		}
+	}
+	return ""
+}
+func hasErrorMessage(messages []json.RawMessage) bool { return errorHoldMessage(messages) != "" }
+func persistProjectedEvent(c *SessionCore, e engineEventProjection, agentDir string) bool {
+	switch e.Kind {
+	case "user_message", "assistant_message", "tool_result_message":
+		if c.Store != nil {
+			_, _ = c.Store.PersistEntry("message", map[string]json.RawMessage{"message": e.Message}, NowISO())
+		}
+	case "tool_execution_start":
+		id := rawStringValue(e.Fields["toolCallId"])
+		if id != "" {
+			c.RunningToolCalls[id] = struct{}{}
+			c.ToolUseCount++
+		}
+	case "tool_execution_end":
+		id := rawStringValue(e.Fields["toolCallId"])
+		delete(c.RunningToolCalls, id)
+	case "model_change":
+		if c.Store != nil {
+			_, err := c.Store.PersistEntry("model_change", map[string]json.RawMessage{"provider": e.Fields["provider"], "modelId": e.Fields["modelId"]}, NowISO())
+			if err != nil {
+				return false
+			}
+		}
+	case "compaction":
+		entry := e.Fields["entry"]
+		if len(entry) > 0 && string(entry) != "null" {
+			fields := rawObject(entry)
+			if c.Store != nil {
+				cut := c.Store.DurableFirstKeptEntry(workerKeepRecentTokens(c.CWD, agentDir))
+				if cut.FirstKeptEntryID != "" {
+					fields["firstKeptEntryId"] = mustJSON(cut.FirstKeptEntryID)
+					var payload, result map[string]json.RawMessage
+					_ = json.Unmarshal(e.Fields["event"], &payload)
+					_ = json.Unmarshal(payload["result"], &result)
+					if result != nil {
+						result["firstKeptEntryId"] = mustJSON(cut.FirstKeptEntryID)
+						payload["result"] = mustJSON(result)
+						e.Fields["event"] = mustJSON(payload)
+					}
+				}
+				id, err := c.Store.PersistEntry("compaction", fields, NowISO())
+				if err == nil {
+					c.ResetCompactionClock(&id)
+				}
+			}
+		}
+	case "custom_message":
+		if c.Store != nil {
+			_, _ = c.Store.PersistEntry("custom", rawObject(e.Message), NowISO())
+		}
+	case "goal_update":
+		c.PersistGoalState(e.Fields["goal"])
+	}
+	return true
+}
+
+func framesForEvent(e engineEventProjection) []json.RawMessage {
+	if e.Kind == "assistant_update" {
+		stream := e.Fields["streamEvent"]
+		if len(stream) == 0 {
+			stream = e.Fields["stream_event"]
+		}
+		var streamFields map[string]json.RawMessage
+		_ = json.Unmarshal(stream, &streamFields)
+		kind := rawStringValue(streamFields["type"])
+		frameType := "message_update"
+		if kind == "start" {
+			frameType = "message_start"
+		}
+		frame := map[string]json.RawMessage{"type": mustJSON(frameType), "message": e.Message}
+		if len(stream) > 0 {
+			frame["assistantMessageEvent"] = stream
+		}
+		return []json.RawMessage{mustJSON(frame)}
+	}
+	return eventFrames(e)
+}
+
+func workerKeepRecentTokens(cwd, agentDir string) uint64 {
+	settings := core.NewSettingsManager(core.NewFileSettingsStorage(cwd, agentDir)).Settings()
+	if settings.Compaction != nil && settings.Compaction.KeepRecentTokens != nil {
+		return *settings.Compaction.KeepRecentTokens
+	}
+	return core.DefaultKeepRecentTokens
+}
 
 type RetryStartReason struct{ BackupModel *string }
 
@@ -128,6 +449,20 @@ func eventFrames(event engineEventProjection) []json.RawMessage {
 		return []json.RawMessage{frame("message_start", messageFields), frame("message_end", messageFields)}
 	case "assistant_message":
 		return []json.RawMessage{frame("message_end", messageFields)}
+	case "tool_execution_start", "tool_execution_update", "tool_execution_end":
+		return []json.RawMessage{frame(event.Kind, event.Fields)}
+	case "goal_update":
+		return []json.RawMessage{frame("goal_update", map[string]json.RawMessage{"goal": event.Fields["goal"]})}
+	case "refine_complete":
+		return []json.RawMessage{frame("refine_complete", map[string]json.RawMessage{"result": event.Fields["result"]})}
+	case "refine_failed":
+		return []json.RawMessage{frame("refine_failed", map[string]json.RawMessage{"error": event.Fields["error"]})}
+	case "compaction_start", "compaction":
+		if len(event.Fields["event"]) > 0 {
+			return []json.RawMessage{event.Fields["event"]}
+		}
+	case "auto_retry_start", "auto_retry_end":
+		return []json.RawMessage{frame(event.Kind, event.Fields)}
 	case "agent_start", "turn_start":
 		return []json.RawMessage{frame(event.Kind, nil)}
 	case "agent_end":
