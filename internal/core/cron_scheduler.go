@@ -210,7 +210,7 @@ func (c *SchedulerCore) runDispatch(ctx context.Context, entry pendingCronDispat
 	dispatch := entry.dispatch
 	job := c.store.getClaimedJob(dispatch.Job.ID)
 	if job == nil {
-		if err := c.store.recordDispatchResult(dispatch.ID, DispatchResultOptions{Now: ptrUint64(c.now()), Outcome: "skipped"}); err != nil {
+		if _, err := c.store.recordDispatchResult(dispatch.ID, DispatchResultOptions{Now: ptrUint64(c.now()), Outcome: "skipped"}); err != nil {
 			slog.Warn("cron dispatch result not saved", "error", err)
 		}
 		skipped := "skipped"
@@ -229,7 +229,7 @@ func (c *SchedulerCore) runDispatch(ctx context.Context, entry pendingCronDispat
 	if runErr == nil && runResult != nil && *runResult == "skipped" {
 		outcome = "skipped"
 	}
-	if err := c.store.recordDispatchResult(dispatch.ID, DispatchResultOptions{Now: ptrUint64(c.now()), Outcome: outcome, Error: errText}); err != nil {
+	if _, err := c.store.recordDispatchResult(dispatch.ID, DispatchResultOptions{Now: ptrUint64(c.now()), Outcome: outcome, Error: errText}); err != nil {
 		slog.Warn("cron dispatch result not saved", "error", err)
 	}
 	if runErr != nil {

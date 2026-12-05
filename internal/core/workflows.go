@@ -138,8 +138,8 @@ func validateWorkflowChoices(name string, f Field) error {
 	return nil
 }
 func validateWorkflowModel(v, field string) error {
-	p, ok := strings.Cut(v, "/")
-	if !ok || p == "" || strings.TrimPrefix(v, p+"/") == "" || strings.ContainsAny(v, "*?[]") || strings.IndexFunc(v, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0 {
+	p, suffix, ok := strings.Cut(v, "/")
+	if !ok || p == "" || suffix == "" || strings.ContainsAny(v, "*?[]") || strings.IndexFunc(v, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0 {
 		return fmt.Errorf("%s requires a qualified provider/model selector, got %q", field, v)
 	}
 	return nil
