@@ -27,10 +27,8 @@ func (e SessionStoreEntry) MarshalJSON() ([]byte, error) {
 	if err := put("id", e.ID); err != nil {
 		return nil, err
 	}
-	if e.ParentID != nil {
-		if err := put("parentId", *e.ParentID); err != nil {
-			return nil, err
-		}
+	if err := put("parentId", e.ParentID); err != nil {
+		return nil, err
 	}
 	if err := put("timestamp", e.Timestamp); err != nil {
 		return nil, err

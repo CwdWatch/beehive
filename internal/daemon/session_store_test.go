@@ -48,8 +48,8 @@ func TestSessionHeaderAndEntryPreserveUnknownFieldOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Index(string(encoded), `"z"`) > strings.Index(string(encoded), `"a"`) {
-		t.Fatalf("entry order changed: %s", encoded)
+	if want := `{"type":"message","id":"m","parentId":null,"timestamp":"t","message":{},"z":1,"a":2}`; string(encoded) != want {
+		t.Fatalf("entry wire bytes = %s, want %s", encoded, want)
 	}
 }
 
