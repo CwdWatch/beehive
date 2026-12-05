@@ -220,3 +220,26 @@ func TombstoneRLMChild(ctx context.Context, ops RLMChildTombstoneOperations, res
 	}
 	return nil
 }
+
+// persistStopTombstoneStop durably records the stop variant before routing it.
+func (s *Supervisor) persistStopTombstoneStop(_ context.Context, resident *ResidentWorker) error {
+	resident.mu.Lock()
+	descriptor := resident.Descriptor
+	resident.mu.Unlock()
+	cleanup := &StopCleanupDescriptor{SessionFile: descriptor.SessionFile, StopRequestedAt: descriptor.StopRequestedAt, ArchiveOnStop: descriptor.ArchiveOnStop}
+	persist := func(value *StopCleanupDescriptor) error {
+		resident.mu.Lock()
+		defer resident.mu.Unlock()
+		oldAt, oldArchive := resident.Descriptor.StopRequestedAt, resident.Descriptor.ArchiveOnStop
+		resident.Descriptor.StopRequestedAt, resident.Descriptor.ArchiveOnStop = value.StopRequestedAt, value.ArchiveOnStop
+		if err := PersistWorker(resident.DescriptorPath, resident.Descriptor); err != nil {
+			if oldAt == nil {
+				resident.Descriptor.StopRequestedAt, resident.Descriptor.ArchiveOnStop = oldAt, oldArchive
+				return err
+			}
+		}
+		return nil
+	}
+	transition := func() { resident.Transition(RequestStop) }
+	return PersistSessionStopIntent(cleanup, time.Now().UTC().Format(time.RFC3339Nano), persist, transition)
+}
