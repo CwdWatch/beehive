@@ -10,6 +10,66 @@ import (
 
 const attachTailMessageBudget = 512
 
+type attachInputSnapshot struct {
+	core          SessionCore
+	summary       summaryInputSnapshot
+	connection    capturedConnectionState
+	messages      []json.RawMessage
+	historyBefore any
+	lastUser      any
+}
+
+// attachInputsCapture resolves model metadata before taking the worker lock,
+// then captures summary and connection values against one stable selection.
+func (w *Worker) attachInputsCapture(clientCaps []string) attachInputSnapshot {
+	for {
+		details := readConnectionModelDetails(w.Engine)
+		w.Mu.Lock()
+		if details.identity != workerModelIdentity(w.Engine) {
+			w.Mu.Unlock()
+			continue
+		}
+		var core SessionCore
+		var messages []json.RawMessage
+		var historyBefore, lastUser any
+		if w.Core != nil {
+			core = *w.Core
+			messages = []json.RawMessage{}
+			if core.Store != nil {
+				messages = core.Store.Messages()
+			}
+			if core.Store != nil && WantsWindowed(clientCaps) {
+				page := core.Store.TranscriptPage(TranscriptPage{From: "end", Limit: attachTailMessageBudget})
+				messages = page.Messages
+				if page.More {
+					historyBefore = page.FirstEntryID
+					lastUser = core.Store.LastUserPromptMS()
+				}
+			}
+		}
+		connection := details.capture(w.Engine, w.userBash)
+		summary := summaryInputSnapshot{
+			Core: core, Model: details.model, ThinkingLevel: connection.thinkingLevel,
+			BashRunning: connection.isBashRunning,
+		}
+		if engine, ok := w.Engine.(*AgentSessionEngine); ok {
+			summary.ModelFallbackMessage = engine.ModelFallbackMessage()
+			summary.QuotaParked = engine.IsQuotaParked(time.Now())
+			summary.SubagentsRunning = engine.HasRunningSubagents()
+			summary.ProgressNote = engine.ProgressNote()
+			summary.RetainedToolOutput = engine.RetainedToolOutput()
+		}
+		stable := details.identity == workerModelIdentity(w.Engine)
+		w.Mu.Unlock()
+		if stable {
+			return attachInputSnapshot{
+				core: core, summary: summary, connection: connection,
+				messages: messages, historyBefore: historyBefore, lastUser: lastUser,
+			}
+		}
+	}
+}
+
 // HandleAttach builds the connection snapshot. payload is the raw attach command body.
 func (w *Worker) HandleAttach(payload json.RawMessage) DaemonResponse {
 	const command = "attach"
@@ -43,23 +103,12 @@ func (w *Worker) HandleAttach(payload json.RawMessage) DaemonResponse {
 	if retained && w.Core != nil && !containsString(w.Core.AttachedClientIDs, clientID) {
 		w.Core.AttachedClientIDs = append(w.Core.AttachedClientIDs, clientID)
 	}
-	core := *w.Core
-	messages := []json.RawMessage{}
-	if core.Store != nil {
-		messages = core.Store.Messages()
-	}
-	var historyBefore any
-	var lastUser any
-	if core.Store != nil && WantsWindowed(clientCaps) {
-		page := core.Store.TranscriptPage(TranscriptPage{From: "end", Limit: attachTailMessageBudget})
-		messages = page.Messages
-		if page.More {
-			historyBefore = page.FirstEntryID
-			lastUser = core.Store.LastUserPromptMS()
-		}
-	}
-	summary := attachSessionSummary(w, core)
 	w.Mu.Unlock()
+	captured := w.attachInputsCapture(clientCaps)
+	core := captured.core
+	messages := captured.messages
+	historyBefore, lastUser := captured.historyBefore, captured.lastUser
+	summary := attachSessionSummaryWithInputs(w, core, captured.summary)
 	if core.Store != nil {
 		if engine, ok := w.Engine.(*AgentSessionEngine); ok {
 			engine.modelRegistryMu.RLock()
@@ -74,8 +123,7 @@ func (w *Worker) HandleAttach(payload json.RawMessage) DaemonResponse {
 	if WantsImageElision(clientCaps) {
 		ElideSnapshotImagePayloads(messages)
 	}
-	stateResp := w.HandleGetConnectionState()
-	state := stateResp.Data
+	state := attachConnectionState(captured)
 	seq := core.LastEventSequence
 	cursor := map[string]any{"generation": core.Generation, "sequence": seq}
 	var resume *types.DaemonResumeCursor
@@ -100,6 +148,52 @@ func (w *Worker) HandleAttach(payload json.RawMessage) DaemonResponse {
 		result["messages"] = messages
 	}
 	return responseSuccess(nil, command, result)
+}
+
+func attachConnectionState(captured attachInputSnapshot) any {
+	core, inputs := captured.core, captured.connection
+	serviceTier := "auto"
+	if core.ActiveServiceTier != nil {
+		serviceTier = *core.ActiveServiceTier
+	}
+	state := AgentConnectionState{
+		ActiveSessionID: &core.ActiveSessionID, Cwd: core.CWD, Model: inputs.model,
+		ThinkingLevel: inputs.thinkingLevel, ServiceTier: serviceTier,
+		AvailableThinkingLevels: inputs.availableThinkingLevels,
+		IsStreaming:             core.Busy, IsCompacting: core.Compacting,
+		IsBashRunning: inputs.isBashRunning, RetryAttempt: 0,
+		SteeringMode: core.SteeringMode, FollowUpMode: core.FollowUpMode,
+		AutoCompactionEnabled: core.AutoCompactionEnabled,
+		SessionActions:        sessionSnapshot(&core), Goal: inputs.goal,
+		ScopedModels: append([]json.RawMessage{}, core.ScopedModels...), ActiveToolNames: []string{},
+	}
+	if inputs.modelContextWindow != nil && core.Store != nil {
+		if usage := SessionStats(core.Store, inputs.modelContextWindow)["contextUsage"]; usage != nil {
+			state.ContextUsage = rawJSON(usage)
+		}
+	}
+	if core.Store != nil {
+		state.SessionID = core.Store.SessionID()
+		state.SessionName = core.Store.SessionName()
+		state.LeafID = core.Store.ActiveLeafID()
+		state.MessageCount = uint32(core.Store.MessageCount())
+		state.CompactionCount = uint32(core.Store.CompactionCount())
+		state.Goal = rawJSON(GoalStateInSessionStore(core.Store))
+		if core.Store.Path != "" {
+			state.SessionFile = &core.Store.Path
+			dir := filepath.Dir(core.Store.Path)
+			state.SessionDir = &dir
+		}
+	}
+	values := make(map[string]json.RawMessage)
+	if encoded, err := json.Marshal(state); err == nil {
+		_ = json.Unmarshal(encoded, &values)
+	}
+	return assembleConnectionState(ConnectionStateInputs{
+		Values: values, Model: state.Model, ThinkingLevel: state.ThinkingLevel,
+		AvailableThinkingLevels: state.AvailableThinkingLevels, IsBashRunning: state.IsBashRunning,
+		Goal: state.Goal, ContextUsage: state.ContextUsage,
+	})
 }
 
 // HandleDetach releases one client's connection-scoped retention and pause leases.
@@ -160,6 +254,24 @@ func removeString(rows []string, value string) []string {
 }
 
 func attachSessionSummary(w *Worker, core SessionCore) SessionSummary {
+	for {
+		details := readConnectionModelDetails(w.Engine)
+		connection := details.capture(w.Engine, w.userBash)
+		inputs := summaryInputSnapshot{Core: core, Model: details.model, ThinkingLevel: connection.thinkingLevel, BashRunning: connection.isBashRunning}
+		if engine, ok := w.Engine.(*AgentSessionEngine); ok {
+			inputs.ModelFallbackMessage = engine.ModelFallbackMessage()
+			inputs.QuotaParked = engine.IsQuotaParked(time.Now())
+			inputs.SubagentsRunning = engine.HasRunningSubagents()
+			inputs.ProgressNote = engine.ProgressNote()
+			inputs.RetainedToolOutput = engine.RetainedToolOutput()
+		}
+		if details.identity == workerModelIdentity(w.Engine) {
+			return attachSessionSummaryWithInputs(w, core, inputs)
+		}
+	}
+}
+
+func attachSessionSummaryWithInputs(w *Worker, core SessionCore, inputs summaryInputSnapshot) SessionSummary {
 	count := 0
 	sessionID := ""
 	var sessionFile, sessionName *string
@@ -187,18 +299,16 @@ func attachSessionSummary(w *Worker, core SessionCore) SessionSummary {
 		warning := core.Store.AnthropicWarningShown()
 		anthropicWarning = &warning
 	}
-	model := persistedModel
-	thinking := "default"
-	fallback, progress := (*string)(nil), (*string)(nil)
-	quotaParked, subagentsRunning := false, false
-	if engine, ok := w.Engine.(*AgentSessionEngine); ok {
-		thinking = engine.EffectiveThinkingLevel()
-		fallback, progress = engine.ModelFallbackMessage(), engine.ProgressNote()
-		quotaParked, subagentsRunning = engine.IsQuotaParked(time.Now()), engine.HasRunningSubagents()
-		if resolved, err := engine.SessionModel(); err == nil {
-			model = rawJSON(resolved)
-		}
+	model := inputs.Model
+	if model == nil {
+		model = persistedModel
 	}
+	thinking := inputs.ThinkingLevel
+	if thinking == "" {
+		thinking = "default"
+	}
+	fallback, progress := inputs.ModelFallbackMessage, inputs.ProgressNote
+	quotaParked, subagentsRunning := inputs.QuotaParked, inputs.SubagentsRunning
 	messageCount := uint32(count)
 	lifecycle := activeLifecycle(core.RuntimeKind, count == 0, core.Busy)
 	activity := "idle"
@@ -214,16 +324,14 @@ func attachSessionSummary(w *Worker, core SessionCore) SessionSummary {
 		toolCountPtr = &toolCount
 	}
 	workerPID, workerState, unfinished, registeredCron := uint32(os.Getpid()), "ready", uint32(0), false
-	bashRunning := w.userBash != nil && w.userBash.IsRunning()
+	bashRunning := inputs.BashRunning
 	var contextHealth *ContextHealthSnapshot
 	if core.Store != nil {
 		activeMS, accruingAsOf := core.CompactionClock()
 		health := &ContextHealthSnapshot{ActiveMsSinceCompaction: activeMS, AccruingAsOfMs: accruingAsOf, CompactionEpoch: core.CompactionEpochID()}
-		if engine, ok := w.Engine.(*AgentSessionEngine); ok {
-			if retained := engine.RetainedToolOutput(); retained != nil {
-				health.ToolOutputTokens, health.ToolResultsSinceRelease = &retained.Tokens, &retained.ResultsSinceRelease
-				health.LastReleaseKind = retained.LastRelease
-			}
+		if retained := inputs.RetainedToolOutput; retained != nil {
+			health.ToolOutputTokens, health.ToolResultsSinceRelease = &retained.Tokens, &retained.ResultsSinceRelease
+			health.LastReleaseKind = retained.LastRelease
 		}
 		contextHealth = health
 	}
