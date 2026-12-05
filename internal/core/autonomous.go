@@ -1,8 +1,12 @@
 package core
 
 import (
+	"fmt"
 	"strings"
 	"time"
+
+	"github.com/csmoke66/beehive/internal/agent"
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 const (
@@ -176,7 +180,113 @@ func AutonomousStatus(s *AutonomousRuntimeState) AgentAutonomousStatus {
 }
 func AddAutonomousUsage(s *AutonomousRuntimeState, input, output uint64) {
 	if s.Enabled {
+		s.TurnsUsed++
 		s.TokensUsed += input + output
+	}
+}
+
+// AddAutonomousMessageUsage accounts the token fields used by the Rust runtime; cache reads are repeated context and are excluded.
+func AddAutonomousMessageUsage(s *AutonomousRuntimeState, usage *types.Usage) {
+	if !s.Enabled {
+		return
+	}
+	s.TurnsUsed++
+	if usage != nil {
+		s.TokensUsed += usage.Input + usage.Output + usage.CacheWrite
+	}
+}
+
+func AddAutonomousContinuation(s *AutonomousRuntimeState) {
+	if s.Enabled {
+		s.ContinuationsUsed++
+	}
+}
+
+func AutonomousTokenDelta(usage *types.Usage) uint64 {
+	if usage == nil {
+		return 0
+	}
+	return usage.Input + usage.Output + usage.CacheWrite
+}
+
+func DisabledAutonomousStatus() AgentAutonomousStatus {
+	state := CreateAutonomousRuntimeState(nil, nil)
+	return AutonomousStatus(&state)
+}
+
+func AutonomousLimitReasonOfStatus(status AgentAutonomousStatus, now uint64) (AutonomousLimitReason, bool) {
+	return autonomousLimitReasonFor(status.ContinuationsUsed, status.TurnsUsed, status.TokensUsed, status.StartedAt, status.Limits, now)
+}
+
+func AutonomousLimitReasonForState(state *AutonomousRuntimeState, now uint64) (AutonomousLimitReason, bool) {
+	return autonomousLimitReasonFor(state.ContinuationsUsed, state.TurnsUsed, state.TokensUsed, state.StartedAt, state.Limits, now)
+}
+
+func autonomousLimitReasonFor(continuations, turns, tokens uint64, started *uint64, limits AutonomousLimits, now uint64) (AutonomousLimitReason, bool) {
+	switch {
+	case continuations >= limits.MaxContinuations:
+		return AutonomousMaxContinuations, true
+	case turns >= limits.MaxTurns:
+		return AutonomousMaxTurns, true
+	case tokens >= limits.MaxTokens:
+		return AutonomousMaxTokens, true
+	case started != nil && now >= *started && now-*started >= limits.TimeoutMS:
+		return AutonomousTimeout, true
+	default:
+		return "", false
+	}
+}
+
+func BuildAutonomousGateFailureContinuation(failure AgentAutonomousGateFailure, maxRetries, timestamp uint64) string {
+	output := ""
+	if failure.Output != "" {
+		output = "\nOutput:\n" + failure.Output + "\n"
+	}
+	return "[autonomous-continuation: gate-failed]\n\nAutonomous quality gate failed (attempt " + fmt.Sprint(failure.Attempt) + "/" + fmt.Sprint(maxRetries) + "): `" + failure.Command + "` " + failure.ExitText + ".\n" + output + "\nContinue working. Fix the failure, then produce terminal evidence. Timestamp: " + FormatISO(int64(timestamp)) + "."
+}
+
+func AutonomousContinuationText(state *AutonomousRuntimeState) string {
+	return "[autonomous-continuation]\n\n" + state.ContinuationPrompt
+}
+
+func AutonomousContinuationLoopRow(text string, timestamp uint64) agent.AgentMessage {
+	row := agent.User(text)
+	row.Timestamp = int64(timestamp)
+	if row.User != nil {
+		row.User.Timestamp = int64(timestamp)
+	}
+	return row
+}
+
+func LatestAutonomousGateAttempt(status AgentAutonomousStatus) uint64 {
+	latest := uint64(0)
+	if status.LastGateFailure != nil {
+		latest = status.LastGateFailure.Attempt
+	}
+	for _, attempt := range status.GateAttempts {
+		if attempt > latest {
+			latest = attempt
+		}
+	}
+	return latest
+}
+
+func DescribeAutonomousLimit(status AgentAutonomousStatus, reason AutonomousLimitReason, now uint64) string {
+	switch reason {
+	case AutonomousMaxContinuations:
+		return fmt.Sprintf("maxContinuations reached (%d/%d)", status.ContinuationsUsed, status.Limits.MaxContinuations)
+	case AutonomousMaxTurns:
+		return fmt.Sprintf("maxTurns reached (%d/%d)", status.TurnsUsed, status.Limits.MaxTurns)
+	case AutonomousMaxTokens:
+		return fmt.Sprintf("maxTokens reached (%d/%d)", status.TokensUsed, status.Limits.MaxTokens)
+	case AutonomousTimeout:
+		elapsed := uint64(0)
+		if status.StartedAt != nil && now >= *status.StartedAt {
+			elapsed = now - *status.StartedAt
+		}
+		return fmt.Sprintf("timeoutMs reached (%d/%d)", elapsed, status.Limits.TimeoutMS)
+	default:
+		return ""
 	}
 }
 
