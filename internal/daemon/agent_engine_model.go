@@ -111,6 +111,13 @@ func (s *ModelSelectionState) CacheEffectiveThinking(level string) {
 	s.effectiveThinking = &level
 }
 
+// InvalidateEffectiveThinking drops a model-specific resolution after scope changes.
+func (s *ModelSelectionState) InvalidateEffectiveThinking() {
+	s.mu.Lock()
+	s.effectiveThinking = nil
+	s.mu.Unlock()
+}
+
 // EffectiveThinking returns the cached resolved level, if any.
 func (s *ModelSelectionState) EffectiveThinking() (string, bool) {
 	s.mu.RLock()
