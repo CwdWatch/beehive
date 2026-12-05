@@ -22,10 +22,15 @@ func rpcSessionCommand(ctx context.Context, state *RPCState, command RPCCommand)
 	ok := func(data RPCResponseData) (map[string]any, bool) {
 		return RPCSuccess(command.ID, command.HasID, name, data), true
 	}
-	if state == nil || state.Session == nil || state.Session.Handle() == nil || state.Session.Handle().Engine == nil {
+	if state == nil || state.Session == nil {
 		return fail("RPC session has no live engine")
 	}
-	handle := state.Session.Handle()
+	handle, releaseHandle := state.Session.HandleLease()
+	if handle == nil || handle.Engine == nil {
+		releaseHandle()
+		return fail("RPC session has no live engine")
+	}
+	defer releaseHandle()
 	engine := handle.Engine
 	manager := engine.Session.Session
 	switch name {
@@ -34,16 +39,22 @@ func rpcSessionCommand(ctx context.Context, state *RPCState, command RPCCommand)
 		if !pathOK {
 			return fail("switch_session requires a sessionPath")
 		}
+		releaseHandle()
+		releaseHandle = func() {}
 		unlock := state.Session.ReplacementLease()
 		err := state.Session.ReplaceLocked(ctx, RPCEngineRequest{Kind: "open", SessionPath: path})
 		unlock()
 		if err != nil {
-			engine := state.Session.Handle().Engine
+			current, releaseCurrent := state.Session.HandleLease()
+			engine := current.Engine
+			releaseCurrent()
 			resumeRPCQueuePump(state)
 			kickRPCQueuePump(ctx, state, engine)
 			return fail(err.Error())
 		}
-		engine := state.Session.Handle().Engine
+		current, releaseCurrent := state.Session.HandleLease()
+		engine := current.Engine
+		releaseCurrent()
 		resumeRPCQueuePump(state)
 		kickRPCQueuePump(ctx, state, engine)
 		return ok(RPCResponseData{Present: true, Value: map[string]any{"cancelled": false}})
@@ -55,8 +66,12 @@ func rpcSessionCommand(ctx context.Context, state *RPCState, command RPCCommand)
 		if !entryOK {
 			return fail("fork requires an entryId")
 		}
+		releaseHandle()
+		releaseHandle = func() {}
 		return rpcForkSession(ctx, state, command, entryID, false)
 	case "clone":
+		releaseHandle()
+		releaseHandle = func() {}
 		return rpcForkSession(ctx, state, command, "", true)
 	case "set_session_name":
 		nameValue, ok := payload["name"].(string)
@@ -67,9 +82,12 @@ func rpcSessionCommand(ctx context.Context, state *RPCState, command RPCCommand)
 		if nameValue == "" {
 			return fail("Session name cannot be empty")
 		}
+		releaseHandle()
+		releaseHandle = func() {}
 		unlock := state.Session.ReplacementLease()
-		current := state.Session.Handle()
+		current, releaseCurrent := state.Session.HandleLease()
 		_, err := current.Engine.Session.Session.AppendSessionInfo(nameValue)
+		releaseCurrent()
 		if err != nil {
 			unlock()
 			return fail(err.Error())
@@ -200,7 +218,8 @@ func rpcForkSession(ctx context.Context, state *RPCState, command RPCCommand, en
 	name := command.Command
 	unlock := state.Session.ReplacementLease()
 	defer unlock()
-	handle := state.Session.Handle()
+	handle, releaseHandle := state.Session.HandleLease()
+	defer releaseHandle()
 	manager := handle.Engine.Session.Session
 	if clone {
 		leaf := manager.GetLeafID()
@@ -250,13 +269,19 @@ func rpcForkSession(ctx context.Context, state *RPCState, command RPCCommand, en
 			}
 			forkedPath = prepared.Path
 		}
+		releaseHandle()
+		releaseHandle = func() {}
 		if err := state.Session.ReplaceLocked(ctx, RPCEngineRequest{Kind: "open", SessionPath: forkedPath}); err != nil {
-			engine := state.Session.Handle().Engine
+			current, releaseCurrent := state.Session.HandleLease()
+			engine := current.Engine
+			releaseCurrent()
 			resumeRPCQueuePump(state)
 			kickRPCQueuePump(ctx, state, engine)
 			return RPCError(command.ID, command.HasID, name, err.Error()), true
 		}
-		engine := state.Session.Handle().Engine
+		current, releaseCurrent := state.Session.HandleLease()
+		engine := current.Engine
+		releaseCurrent()
 		resumeRPCQueuePump(state)
 		kickRPCQueuePump(ctx, state, engine)
 	} else {
@@ -289,7 +314,8 @@ func rpcForkSession(ctx context.Context, state *RPCState, command RPCCommand, en
 
 func rpcExportSession(ctx context.Context, state *RPCState, command RPCCommand) (map[string]any, bool) {
 	_ = ctx
-	handle := state.Session.Handle()
+	handle, releaseHandle := state.Session.HandleLease()
+	defer releaseHandle()
 	manager := handle.Engine.Session.Session
 	file := manager.GetSessionFile()
 	if file == nil {
