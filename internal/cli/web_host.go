@@ -7,7 +7,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/csmoke66/beehive/internal/core"
 	"github.com/csmoke66/beehive/internal/telemetry"
@@ -85,13 +84,14 @@ func (h *CliWebHost) runFlow(ctx context.Context, req web.FlowRequest, ui web.Fl
 		}
 		return web.FlowOutcome{Kind: "status", Message: "Saved API key."}
 	case "mcpLogout":
-		if err := NewTerminalMcpAuth(h.AgentDir).Logout(req.Server); err != nil && !os.IsNotExist(err) {
+		message, err := NewTerminalMcpAuth(h.AgentDir).Logout(req.Server)
+		if err != nil && !os.IsNotExist(err) {
 			return web.FlowOutcome{Kind: "error", Message: err.Error()}
 		}
 		if err := core.CliBridgeMcpOAuthLogout(h.AgentDir, req.Server); err != nil {
 			return web.FlowOutcome{Kind: "error", Message: err.Error()}
 		}
-		return web.FlowOutcome{Kind: "status", Message: "Logged out of " + req.Server}
+		return web.FlowOutcome{Kind: "status", Message: message}
 	case "providerLogin":
 		var row *web.ProviderRow
 		for _, candidate := range ProviderLoginRows(h.AgentDir) {
