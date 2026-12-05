@@ -51,7 +51,7 @@ func (s *AgentCronJobStore) WriteJobsSessionArtifacts(jobs []AgentCronJob) error
 			retained := make([]AgentCronJob, 0, len(current.Jobs))
 			for _, job := range current.Jobs {
 				incoming, exists := incomingByID[job.ID]
-				if !exists || incoming.SessionID != session {
+				if !exists || incoming.SessionID == session {
 					retained = append(retained, job)
 				}
 			}

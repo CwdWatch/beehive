@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"sort"
 	"sync"
-	"time"
 )
 
 const SessionScheduledJobsFilename = "scheduled-jobs.json"

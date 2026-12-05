@@ -473,6 +473,13 @@ func (s *AgentCronJobStore) mutateStatesForPath(mutator func(string, *CronJobsSt
 func (s *AgentCronJobStore) withFileLocks(paths []string, fn func() error) error {
 	paths = append([]string(nil), paths...)
 	sort.Strings(paths)
+	uniquePaths := paths[:0]
+	for _, path := range paths {
+		if len(uniquePaths) == 0 || uniquePaths[len(uniquePaths)-1] != path {
+			uniquePaths = append(uniquePaths, path)
+		}
+	}
+	paths = uniquePaths
 	files := make([]*os.File, 0, len(paths))
 	defer func() {
 		for i := len(files) - 1; i >= 0; i-- {

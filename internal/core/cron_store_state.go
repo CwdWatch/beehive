@@ -5,11 +5,24 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 )
 
 func IsoFromMillis(ms uint64) string { return time.UnixMilli(int64(ms)).UTC().Format(time.RFC3339Nano) }
+
+func (s *AgentCronJobStore) statePathsLocked() []string {
+	if !s.sessionArtifactMode {
+		return []string{s.FilePath}
+	}
+	paths := make([]string, 0, len(s.artifactFiles))
+	for _, path := range s.artifactFiles {
+		paths = append(paths, path)
+	}
+	sort.Strings(paths)
+	return paths
+}
 func ReadJobsState(path string) CronJobsState {
 	empty := CronJobsState{Jobs: []AgentCronJob{}, Dispatches: []AgentCronDispatchRecord{}}
 	raw, err := os.ReadFile(path)
