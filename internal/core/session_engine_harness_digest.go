@@ -27,16 +27,34 @@ func DigestQueryTerms(goalObjective *string, recentTextsNewestFirst []string) Ha
 }
 func HarnessDigestText(context *HarnessDigestContext, terms HarnessQueryTerms) string { return renderDigestWithFingerprint(context,terms).Digest }
 func renderDigestWithFingerprint(context *HarnessDigestContext, terms HarnessQueryTerms) HarnessDigestRender {
- global:=LoadHarnessState(context.GlobalDir,HarnessScopeGlobal)
- var local *HarnessState
- if context.LocalDir!=nil {s:=LoadHarnessState(*context.LocalDir,HarnessScopeLocal); local=&s}
- var groupState *HarnessState; groupName:=""
- if context.Group!=nil {if group,ok:=context.Group.Resolve(); ok {s:=LoadHarnessState(group.Dir,HarnessScopeGroup); groupState=&s; groupName=group.Name}}
- merged:=MergeHarnessStates(&global,groupState,local)
- ipython,shell,refine:=context.IncludeIPython,context.IncludeShellExamples,context.IncludeIPython&&context.IncludeRefine
- digest:=FormatHarnessStateForPrompt(&merged,HarnessStatePromptOptions{IncludeIPythonExamples:&ipython,IncludeShellExamples:&shell,IncludeRefineExamples:&refine,QueryTerms:terms})
- _=groupName
- return HarnessDigestRender{digest,HarnessDigestFingerprint(&merged,HarnessDigestRenderFlags{ipython,shell,refine})}
+	global := LoadHarnessState(context.GlobalDir, HarnessScopeGlobal)
+	var local *HarnessState
+	if context.LocalDir != nil {
+		state := LoadHarnessState(*context.LocalDir, HarnessScopeLocal)
+		local = &state
+	}
+	var groupState *HarnessState
+	groupName := ""
+	if context.Group != nil {
+		if group, ok := context.Group.Resolve(); ok {
+			state := LoadHarnessState(group.Dir, HarnessScopeGroup)
+			groupState = &state
+			groupName = group.Name
+		}
+	}
+	merged := MergeHarnessStates(&global, groupState, local)
+	ipython, shell, refine := context.IncludeIPython, context.IncludeShellExamples, context.IncludeRefine
+	options := HarnessStatePromptOptions{
+		IncludeIPythonExamples: &ipython,
+		IncludeShellExamples:   &shell,
+		IncludeRefineExamples:  &refine,
+		QueryTerms:             terms,
+	}
+	if groupName != "" {
+		options.GroupName = &groupName
+	}
+	digest := FormatHarnessStateForPrompt(&merged, options)
+	return HarnessDigestRender{digest, HarnessDigestFingerprint(&merged, HarnessDigestRenderFlags{ipython, shell, refine})}
 }
 func (i *HarnessDigestInputs) Render() string {return i.RenderWithFingerprint().Digest}
 func (i *HarnessDigestInputs) RenderWithFingerprint() HarnessDigestRender {return renderDigestWithFingerprint(&i.Context,i.Terms)}
