@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"strings"
+	"unicode/utf8"
 )
 
 type ImageDimensions struct {
@@ -13,55 +14,112 @@ type ImageDimensions struct {
 
 const ImageDimensionsPrefixBytes = 1024
 
+// GetImageDimensionsPrefix reads dimensions from a bounded base64 prefix so large tool outputs
+// do not need to be fully decoded just to render their metadata.
 func GetImageDimensionsPrefix(data, mimeType string, maxDecodedBytes int) *ImageDimensions {
-	s := strings.TrimSpace(data)
-	n := ((maxDecodedBytes + 2) / 3) * 4
-	if n < len(s) {
-		s = s[:n]
+	if maxDecodedBytes < 0 {
+		return nil
 	}
-	b, e := base64.StdEncoding.DecodeString(s)
-	if e != nil {
+	trimmed := strings.TrimSpace(data)
+	groups := maxDecodedBytes / 3
+	if maxDecodedBytes%3 != 0 {
+		groups++
+	}
+	take := len(trimmed)
+	if groups <= len(trimmed)/4 {
+		take = groups * 4
+	}
+	prefix := trimmed[:take]
+	if !utf8.ValidString(prefix) || strings.ContainsAny(prefix, "\r\n") {
+		return nil
+	}
+	bytes, err := base64.StdEncoding.Strict().DecodeString(prefix)
+	if err != nil {
 		return nil
 	}
 	switch mimeType {
 	case "image/png":
-		if len(b) >= 24 && string(b[12:16]) == "IHDR" {
-			return &ImageDimensions{binary.BigEndian.Uint32(b[16:20]), binary.BigEndian.Uint32(b[20:24])}
-		}
+		return pngDimensions(bytes)
 	case "image/gif":
-		if len(b) >= 10 && (string(b[:6]) == "GIF87a" || string(b[:6]) == "GIF89a") {
-			return &ImageDimensions{uint32(binary.LittleEndian.Uint16(b[6:8])), uint32(binary.LittleEndian.Uint16(b[8:10]))}
-		}
+		return gifDimensions(bytes)
 	case "image/jpeg":
-		for i := 2; i+9 < len(b); {
-			if b[i] != 255 {
-				return nil
-			}
-			m := b[i+1]
-			sof := m >= 0xc0 && m <= 0xcf && m != 0xc4 && m != 0xc8 && m != 0xcc
-			if sof {
-				return &ImageDimensions{uint32(binary.BigEndian.Uint16(b[i+7 : i+9])), uint32(binary.BigEndian.Uint16(b[i+5 : i+7]))}
-			}
-			l := int(binary.BigEndian.Uint16(b[i+2 : i+4]))
-			if m == 0xd8 || m == 1 || (m >= 0xd0 && m <= 0xd7) {
-				i += 2
-			} else {
-				i += 2 + l
-			}
-		}
+		return jpegDimensions(bytes)
 	case "image/webp":
-		if len(b) < 30 || string(b[:4]) != "RIFF" || string(b[8:12]) != "WEBP" {
+		return webpDimensions(bytes)
+	default:
+		return nil
+	}
+}
+
+func pngDimensions(data []byte) *ImageDimensions {
+	if len(data) < 24 || string(data[12:16]) != "IHDR" {
+		return nil
+	}
+	return &ImageDimensions{
+		WidthPx:  binary.BigEndian.Uint32(data[16:20]),
+		HeightPx: binary.BigEndian.Uint32(data[20:24]),
+	}
+}
+
+func gifDimensions(data []byte) *ImageDimensions {
+	if len(data) < 10 || (string(data[:6]) != "GIF87a" && string(data[:6]) != "GIF89a") {
+		return nil
+	}
+	return &ImageDimensions{
+		WidthPx:  uint32(binary.LittleEndian.Uint16(data[6:8])),
+		HeightPx: uint32(binary.LittleEndian.Uint16(data[8:10])),
+	}
+}
+
+func jpegDimensions(data []byte) *ImageDimensions {
+	for i := 2; i+9 < len(data); {
+		if data[i] != 0xff {
 			return nil
 		}
-		switch string(b[12:16]) {
-		case "VP8X":
-			return &ImageDimensions{uint32(b[24]) | uint32(b[25])<<8 | uint32(b[26])<<16 + 1, uint32(b[27]) | uint32(b[28])<<8 | uint32(b[29])<<16 + 1}
-		case "VP8 ":
-			return &ImageDimensions{uint32(binary.LittleEndian.Uint16(b[26:28])&0x3fff) + 1, uint32(binary.LittleEndian.Uint16(b[28:30])&0x3fff) + 1}
-		case "VP8L":
-			bits := uint32(binary.LittleEndian.Uint16(b[21:23])) | uint32(b[23])<<16
-			return &ImageDimensions{bits&0x3fff + 1, (bits>>14)&0x3fff + 1}
+		marker := data[i+1]
+		isSOF := marker >= 0xc0 && marker <= 0xcf && marker != 0xc4 && marker != 0xc8 && marker != 0xcc
+		length := int(binary.BigEndian.Uint16(data[i+2 : i+4]))
+		if isSOF {
+			return &ImageDimensions{
+				WidthPx:  uint32(binary.BigEndian.Uint16(data[i+7 : i+9])),
+				HeightPx: uint32(binary.BigEndian.Uint16(data[i+5 : i+7])),
+			}
+		}
+		if marker == 0xd8 || marker == 0x01 || marker >= 0xd0 && marker <= 0xd7 {
+			i += 2
+		} else {
+			i += 2 + length
 		}
 	}
 	return nil
+}
+
+func littleEndianUint24(data []byte, offset int) uint32 {
+	return uint32(data[offset]) | uint32(data[offset+1])<<8 | uint32(data[offset+2])<<16
+}
+
+func webpDimensions(data []byte) *ImageDimensions {
+	if len(data) < 30 || string(data[:4]) != "RIFF" || string(data[8:12]) != "WEBP" {
+		return nil
+	}
+	switch string(data[12:16]) {
+	case "VP8X":
+		return &ImageDimensions{
+			WidthPx:  littleEndianUint24(data, 24) + 1,
+			HeightPx: littleEndianUint24(data, 27) + 1,
+		}
+	case "VP8 ":
+		return &ImageDimensions{
+			WidthPx:  uint32(binary.LittleEndian.Uint16(data[26:28])&0x3fff) + 1,
+			HeightPx: uint32(binary.LittleEndian.Uint16(data[28:30])&0x3fff) + 1,
+		}
+	case "VP8L":
+		bits := uint32(binary.LittleEndian.Uint16(data[21:23])) | uint32(data[23])<<16
+		return &ImageDimensions{
+			WidthPx:  (bits & 0x3fff) + 1,
+			HeightPx: ((bits >> 14) & 0x3fff) + 1,
+		}
+	default:
+		return nil
+	}
 }
