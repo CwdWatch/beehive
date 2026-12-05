@@ -23,12 +23,25 @@ func rpcModelCommand(ctx context.Context, state *RPCState, command RPCCommand) (
 	if name != "set_model" && name != "cycle_model" && name != "get_available_models" && name != "set_thinking_level" && name != "cycle_thinking_level" && name != "set_steering_mode" && name != "set_follow_up_mode" {
 		return nil, false
 	}
-	if state == nil || state.Session == nil || state.Session.Handle() == nil || state.Session.Handle().Engine == nil {
+	if state == nil || state.Session == nil {
 		return fail("RPC session has no live engine")
 	}
 	state.ModelOps.Lock()
 	defer state.ModelOps.Unlock()
-	handle := state.Session.Handle()
+	var handle *RPCEngineHandle
+	var releaseHandle func()
+	if name == "set_model" || name == "cycle_model" || name == "set_thinking_level" || name == "cycle_thinking_level" {
+		releaseAdmission := state.Session.AdmissionLease()
+		defer releaseAdmission()
+		handle, releaseHandle = state.Session.HandleMutLease()
+	} else {
+		handle, releaseHandle = state.Session.HandleLease()
+	}
+	if handle == nil || handle.Engine == nil {
+		releaseHandle()
+		return fail("RPC session has no live engine")
+	}
+	defer releaseHandle()
 	engine := handle.Engine
 	agentLoop := engine.Session.Agent
 	if agentLoop == nil {
