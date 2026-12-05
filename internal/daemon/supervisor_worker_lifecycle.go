@@ -25,6 +25,18 @@ func RecoveryJournalOwnerIsGone(processAlive *bool, expectedStartID, currentStar
 	return expectedStartID != nil && currentStartID != nil && *expectedStartID != *currentStartID
 }
 
+// WorkerProcessGone requires positive process-liveness evidence before treating a worker as stopped.
+func WorkerProcessGone(ctx context.Context, pid uint64, expectedStartID *string) bool {
+	if ctx.Err() != nil || pid == 0 || pid > uint64(^uint32(0)) {
+		return false
+	}
+	alive, err := IsProcessAlive(uint32(pid))
+	if err != nil {
+		return false
+	}
+	return WorkerProcessIdentityGone(pid, &alive, expectedStartID, GetProcessStartID(uint32(pid)))
+}
+
 // WorkerProcessIdentityGone reports whether a known PID is dead or has been
 // reused by a different process. PID zero and out-of-range identities prove nothing.
 func WorkerProcessIdentityGone(pid uint64, processAlive *bool, expectedStartID, currentStartID *string) bool {
@@ -694,11 +706,41 @@ func (s *Supervisor) WorkerSpawnTime(w *ResidentWorker, at uint64) {
 	w.spawnedAtMillis = at
 	w.mu.Unlock()
 }
+func pendingCompactionDisclosure(journal *TerminalCompactionJournal, activeSessionID string, payload map[string]any) string {
+	if journal == nil {
+		return ""
+	}
+	record, ok := journal.Pending(activeSessionID)
+	if !ok {
+		return ""
+	}
+	payload["interruptedCompaction"] = map[string]any{
+		"reason": record.Reason, "sessionFile": record.SessionFile, "declaredAt": record.DeclaredAt,
+	}
+	return activeSessionID
+}
+
+func consumePersistedCompactionDisclosure(journal *TerminalCompactionJournal, activeSessionID string, persisted bool, log func(string)) {
+	if activeSessionID == "" {
+		return
+	}
+	if !persisted {
+		log(fmt.Sprintf("terminal compaction disclosure did not persist for %s; the record stays pending for the next replacement", activeSessionID))
+		return
+	}
+	if err := journal.Consume(activeSessionID); err != nil {
+		log(fmt.Sprintf("terminal compaction journal consume failed for %s: %v", activeSessionID, err))
+	}
+}
+
 func (s *Supervisor) relaunchWorker(ctx context.Context, w *ResidentWorker) (WorkerProcess, error) {
 	if w.RouteState().StopRequested() || s.shuttingDown.Load() {
 		return nil, fmt.Errorf("worker relaunch interrupted by stop")
 	}
 	w.Transition(SessionReplaying)
+	// The old worker is gone for good. Declare any unresolved aborted compaction
+	// before building the replacement create payload so the replay can disclose it.
+	s.DeclareWorkerCompactionTerminal(ctx, w)
 	deadline := time.Now().Add(time.Duration(WorkerConnectTimeout()) * time.Millisecond)
 	child, err := SpawnWorkerProcess(ctx, s, w, deadline, WorkerSpawnSynced)
 	if err != nil {
@@ -708,7 +750,10 @@ func (s *Supervisor) relaunchWorker(ctx context.Context, w *ResidentWorker) (Wor
 	if err = s.ConnectWorker(ctx, w, deadline); err != nil {
 		return fail(err)
 	}
-	payload, err := json.Marshal(CreateCommandPayload(w.DescriptorSnapshot().CreateCommand))
+	descriptor := w.DescriptorSnapshot()
+	createPayload := CreateCommandPayload(descriptor.CreateCommand)
+	interruptedCompactionSession := pendingCompactionDisclosure(s.compactionJournal, descriptor.RootActiveSessionID, createPayload)
+	payload, err := json.Marshal(createPayload)
 	if err != nil {
 		return fail(err)
 	}
@@ -722,6 +767,15 @@ func (s *Supervisor) relaunchWorker(ctx context.Context, w *ResidentWorker) (Wor
 			message = *response.Error
 		}
 		return fail(fmt.Errorf("replay worker create: %s", message))
+	}
+	if interruptedCompactionSession != "" {
+		var replay struct {
+			InterruptedCompactionPersisted bool `json:"interruptedCompactionPersisted"`
+		}
+		if data, marshalErr := json.Marshal(response.Data); marshalErr == nil {
+			_ = json.Unmarshal(data, &replay)
+		}
+		consumePersistedCompactionDisclosure(s.compactionJournal, interruptedCompactionSession, replay.InterruptedCompactionPersisted, s.logLine)
 	}
 	summary, err := json.Marshal(response.Data)
 	if err != nil {
@@ -772,9 +826,83 @@ func (s *Supervisor) PersistFailureCount(w *ResidentWorker, count uint32) {
 		return nil
 	}, PersistWorker)
 }
-func (s *Supervisor) GiveUpWorker(_ context.Context, w *ResidentWorker) {
+func settleGiveUpRecoveryJournal(path string, ownerGone bool) error {
+	if !ownerGone {
+		return nil
+	}
+	journal, err := OpenWorkerRecoveryJournal(path)
+	if err != nil {
+		return err
+	}
+	defer journal.Close()
+	for _, record := range journal.GetLatest() {
+		if record.Busy {
+			if err := journal.Record(record.ActiveSessionID, record.SessionID, record.SessionFile, false, "worker_gave_up"); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (s *Supervisor) GiveUpWorker(ctx context.Context, w *ResidentWorker) {
+	descriptor := w.DescriptorSnapshot()
+	if w.RouteState().StopRequested() || descriptor.StopRequestedAt != nil || s.shuttingDown.Load() || s.shutdownStarted.Load() {
+		return
+	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	if err := w.UpdateDescriptor(func(d *WorkerDescriptor) error {
+		d.Lifecycle = "failed"
+		d.LastFailureAt = &now
+		return nil
+	}, PersistWorker); err != nil {
+		s.logLine(fmt.Sprintf("session worker %s give-up descriptor persist failed: %v", w.WorkerID, err))
+	}
+	pid := uint32(descriptor.PID)
+	alive, aliveErr := IsProcessAlive(pid)
+	var aliveProof *bool
+	if aliveErr == nil && descriptor.PID <= uint64(^uint32(0)) {
+		aliveProof = &alive
+	}
+	ownerGone := RecoveryJournalOwnerIsGone(aliveProof, descriptor.ProcessStartID, GetProcessStartID(pid))
+	if ownerGone {
+		if err := settleGiveUpRecoveryJournal(descriptor.RecoveryJournalPath, ownerGone); err != nil {
+			s.logLine(fmt.Sprintf("session worker %s give-up journal settle failed: %v", w.WorkerID, err))
+		}
+	} else {
+		s.logLine(fmt.Sprintf("session worker %s give-up journal preserved: owner death is unproven", w.WorkerID))
+	}
 	w.Transition(GiveUp)
-	_ = w.UpdateDescriptor(func(d *WorkerDescriptor) error { d.Lifecycle = "gave_up"; return nil }, PersistWorker)
+	s.registry.Remove(w.WorkerID)
+	s.registry.Forget(w.WorkerID)
+	s.BroadcastHeartbeatsChanged()
+	s.PassivateRosterWorker(ctx, w.WorkerID, descriptor.OwnerClientID != nil)
+	s.reapAbandonedWorkers(ctx, w.WorkerID, descriptor.RootActiveSessionID)
+	s.logLine(fmt.Sprintf("session worker %s failed after %d consecutive failures", w.WorkerID, descriptor.ConsecutiveFailures))
+}
+
+func (s *Supervisor) reapAbandonedWorkers(ctx context.Context, workerID, activeSessionID string) {
+	protected := make(map[uint32]struct{})
+	for _, resident := range s.registry.List() {
+		pid := resident.DescriptorSnapshot().PID
+		if pid != 0 && pid <= uint64(^uint32(0)) {
+			protected[uint32(pid)] = struct{}{}
+		}
+	}
+	targets := DiscoverSameSocketWorkers(s.options.SocketPath, protected, activeSessionID)
+	if len(targets) == 0 {
+		return
+	}
+	s.logLine(fmt.Sprintf("give-up sweep: %d leftover process(es) of session worker %s", len(targets), workerID))
+	for _, target := range targets {
+		outcome := StopReapTarget(ctx, target, reapTermGrace, reapKillVerify)
+		s.logLine(fmt.Sprintf("give-up sweep: leftover worker pid %d (start id %s) of %s - %d", target.PID, target.StartID, workerID, outcome))
+		if (outcome == ReapTerm || outcome == ReapKill) && target.WorkerSocket != "" {
+			if info, err := os.Lstat(target.WorkerSocket); err == nil && info.Mode()&os.ModeSocket != 0 {
+				_ = os.Remove(target.WorkerSocket)
+			}
+		}
+	}
 }
 func (s *Supervisor) ArmWorkerMonitor(w *ResidentWorker, process WorkerProcess) {
 	pid := uint64(0)
@@ -799,6 +927,7 @@ func (s *Supervisor) spawnMonitor(w *ResidentWorker, process WorkerProcess, adop
 			return
 		}
 		status := "unknown"
+		exited := false
 		if process != nil {
 			waiter, ok := process.(interface{ Wait() error })
 			if !ok {
@@ -807,43 +936,48 @@ func (s *Supervisor) spawnMonitor(w *ResidentWorker, process WorkerProcess, adop
 			}
 			if err := waiter.Wait(); err == nil {
 				status = "normal"
+				exited = true
 			} else {
 				status = "crash"
+				exited = true
 			}
-		} else {
-			for {
-				if s.shutdownStarted.Load() || w.RouteState().StopRequested() || !w.monitorGeneration.IsCurrent(epoch) {
-					break
-				}
-				if adoptedPID == 0 || adoptedPID > uint64(^uint32(0)) {
-					status = "crash"
-					break
-				}
-				alive, err := IsProcessAlive(uint32(adoptedPID))
-				if err == nil && !alive {
-					status = "crash"
-					break
-				}
-				d := w.DescriptorSnapshot()
-				currentStart := GetProcessStartID(uint32(adoptedPID))
-				if d.ProcessStartID != nil && currentStart != nil && *currentStart != *d.ProcessStartID {
-					status = "crash"
-					break
-				}
-				timer := time.NewTimer(2 * time.Second)
-				select {
-				case <-ctx.Done():
-					timer.Stop()
-					return
-				case <-timer.C:
+		} else if adoptedPID != 0 {
+			if adoptedPID > uint64(^uint32(0)) {
+				status = "crash"
+				exited = true
+			} else if err := core.WaitForExit(ctx, int(adoptedPID)); err == nil {
+				status = "crash"
+				exited = true
+			} else {
+				s.logLine(fmt.Sprintf("session worker %s: kernel exit watch unavailable (%v); polling liveness every 30s", w.WorkerID, err))
+				for {
+					alive, aliveErr := IsProcessAlive(uint32(adoptedPID))
+					if aliveErr != nil {
+						break
+					}
+					if !alive {
+						status = "crash"
+						exited = true
+						break
+					}
+					timer := time.NewTimer(30 * time.Second)
+					select {
+					case <-ctx.Done():
+						timer.Stop()
+						return
+					case <-timer.C:
+					}
 				}
 			}
 		}
-		if orphan != nil {
+		if exited && orphan != nil {
 			d := w.DescriptorSnapshot()
 			if d.PID == uint64(orphan.PID) && d.OrphanProcessJournalPath != nil && *d.OrphanProcessJournalPath == orphan.Path {
 				s.reapDeadWorkerOrphans(ctx, w)
 			}
+		}
+		if process == nil && adoptedPID != 0 && w.DescriptorSnapshot().PID != adoptedPID {
+			return
 		}
 		d := w.DescriptorSnapshot()
 		state := w.RouteState()
@@ -922,15 +1056,3 @@ func (s *Supervisor) persistStopTombstoneStop(_ context.Context, resident *Resid
 	}
 	return PersistSessionStopIntent(cleanup, now, persist, transition)
 }
-// WorkerProcessGone requires positive process-liveness evidence before treating a worker as stopped.
-func WorkerProcessGone(ctx context.Context, pid uint64, expectedStartID *string) bool {
-	if ctx.Err() != nil || pid == 0 || pid > uint64(^uint32(0)) {
-		return false
-	}
-	alive, err := IsProcessAlive(uint32(pid))
-	if err != nil {
-		return false
-	}
-	return WorkerProcessIdentityGone(pid, &alive, expectedStartID, GetProcessStartID(uint32(pid)))
-}
-
