@@ -476,7 +476,7 @@ func handlePublicCommand(args []string) PublicCommandResult {
 		}
 		return handledWithExit(RunSkillsCommand(rest, GetAgentDir(), load, os.Stdout, os.Stderr))
 	case "web":
-		return handledWithExit(runWeb(rest))
+		return handledWithExit(RunWebCommand(rest))
 	case "factory":
 		return handledWithExit(RunFactoryCommand(rest))
 	case "config":
