@@ -44,6 +44,28 @@ func TestPrepareSessionForkRejectsNonUserReplayTarget(t *testing.T) {
 	}
 }
 
+func TestNavigateTreeRestoresSelectedBranchCompactionClock(t *testing.T) {
+	store := NewSessionFile(t.TempDir(), nil, 0)
+	selectedEpoch, abandonedEpoch := "selected", "abandoned"
+	if _, err := store.PersistCompactionClock(41, &selectedEpoch); err != nil {
+		t.Fatal(err)
+	}
+	target := store.AppendMessage(json.RawMessage(`{"role":"assistant","content":"target"}`), "2026-01-01T00:00:00.000Z")
+	if _, err := store.PersistCompactionClock(92, &abandonedEpoch); err != nil {
+		t.Fatal(err)
+	}
+	worker := NewWorker(WorkerConfig{}, nil)
+	worker.Core.Store = store
+	worker.Core.RestoreCompactionClock(92, &abandonedEpoch)
+	request, _ := json.Marshal(map[string]string{"targetId": target})
+	if response := worker.HandleNavigateTree(context.Background(), request); !response.Success {
+		t.Fatal(responseError(response))
+	}
+	if clock := worker.Core.CompactionEpochID(); worker.Core.CompactionActiveMS != 41 || clock == nil || *clock != selectedEpoch {
+		t.Fatalf("navigation retained abandoned branch clock: active=%d epoch=%v", worker.Core.CompactionActiveMS, clock)
+	}
+}
+
 func TestNavigateTreeAnnouncesReloadedGoal(t *testing.T) {
 	dir := t.TempDir()
 	manager := core.NewSessionManager(dir)

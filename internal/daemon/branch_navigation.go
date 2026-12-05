@@ -473,6 +473,8 @@ func (w *Worker) HandleNavigateTree(ctx context.Context, payload json.RawMessage
 		}
 	}
 	branch := store.BranchFileEntries()
+	activeMS, epoch := store.CompactionClockState()
+	w.Core.RestoreCompactionClock(activeMS, epoch)
 	w.Mu.Unlock()
 	if rebuilder, ok := w.Engine.(branchContextRebuilder); ok {
 		reload := core.GoalBranchReloadFaithfulBranch
