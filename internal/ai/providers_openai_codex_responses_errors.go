@@ -274,10 +274,10 @@ func ApplyCodexServiceTierPricing(usage *Usage, serviceTier *string, modelID str
 	if multiplier == 1 {
 		return
 	}
-	usage.Cost.Input *= multiplier
-	usage.Cost.Output *= multiplier
-	usage.Cost.CacheRead *= multiplier
-	usage.Cost.CacheWrite *= multiplier
+	usage.Cost.Input *= shared.JsNumber(multiplier)
+	usage.Cost.Output *= shared.JsNumber(multiplier)
+	usage.Cost.CacheRead *= shared.JsNumber(multiplier)
+	usage.Cost.CacheWrite *= shared.JsNumber(multiplier)
 	usage.Cost.Total = usage.Cost.Input + usage.Cost.Output + usage.Cost.CacheRead + usage.Cost.CacheWrite
 }
 func CodexTransportFailureDetails(configured string, eventsEmitted bool, requestBytes int) map[string]any {
