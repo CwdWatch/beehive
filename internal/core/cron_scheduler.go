@@ -219,6 +219,7 @@ func (c *SchedulerCore) runDispatch(ctx context.Context, entry pendingCronDispat
 	runResult, runErr := c.hooks.RunJob(ctx, &job)
 	var errText *string
 	if runErr != nil {
+		runResult = nil
 		message := runErr.Error()
 		errText = &message
 		if observer, ok := c.hooks.(agentCronErrorObserver); ok {

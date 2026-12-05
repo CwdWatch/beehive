@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
@@ -20,6 +21,32 @@ func (h *cronSchedulerTestHooks) RunJob(context.Context, *AgentCronJob) (*string
 func (h *cronSchedulerTestHooks) Now() uint64 { return h.now }
 func (h *cronSchedulerTestHooks) BeginDispatch(*AgentCronDispatch) func() {
 	return func() { h.finished.Add(1) }
+}
+
+type cronSchedulerErrorHooks struct{ now uint64 }
+
+func (h *cronSchedulerErrorHooks) Now() uint64 { return h.now }
+func (h *cronSchedulerErrorHooks) RunJob(context.Context, *AgentCronJob) (*string, error) {
+	skipped := "skipped"
+	return &skipped, errors.New("delivery failed")
+}
+
+func TestCronSchedulerCountsFailureEvenWhenHookReturnsSkipped(t *testing.T) {
+	const now uint64 = 1_700_000_000_000
+	createdAt := now - 60_000
+	store := NewAgentCronJobStore(filepath.Join(t.TempDir(), "jobs.json"))
+	_, err := store.Create(CreateAgentCronJobInput{
+		ActiveSessionID: "live-1", SessionID: "session-1", SessionFile: "/work/session.jsonl", Cwd: "/work",
+		Prompt: "tick", ScheduleText: "in 1m", Now: &createdAt,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	scheduler := NewAgentCronScheduler(store, &cronSchedulerErrorHooks{now: now})
+	ran, err := scheduler.RunDue(context.Background())
+	if err != nil || ran != 1 {
+		t.Fatalf("RunDue = %d, %v; want 1, nil", ran, err)
+	}
 }
 
 func TestFailureBackoffMsCapsExponentialDelay(t *testing.T) {
