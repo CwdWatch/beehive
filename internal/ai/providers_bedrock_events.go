@@ -4,205 +4,293 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"github.com/csmoke66/beehive/internal/types"
 	"strings"
+
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 type bedrockBlockSlot struct {
-	kind    string
-	index   int
-	partial strings.Builder
+	kind        string
+	index       int
+	partialJSON *StreamingJSONAccumulator
 }
 type BedrockStreamState struct{ slots map[uint64]*bedrockBlockSlot }
 
 func NewBedrockStreamState() *BedrockStreamState {
-	return &BedrockStreamState{slots: map[uint64]*bedrockBlockSlot{}}
+	return &BedrockStreamState{slots: make(map[uint64]*bedrockBlockSlot)}
 }
-func bedrockEvent(w *AssistantMessageEventWriter, typ string, fields map[string]any) {
-	fields["type"] = typ
-	b, e := json.Marshal(fields)
-	if e == nil {
-		w.Push(types.AssistantMessageEvent{Type: typ, Raw: b})
+func (state *BedrockStreamState) settlePartialToolCalls(output *AssistantMessage) {
+	for _, slot := range state.slots {
+		if slot.kind != "tool" || slot.partialJSON == nil {
+			continue
+		}
+		value, ok := slot.partialJSON.Flush()
+		if !ok {
+			continue
+		}
+		if object, ok := value.(map[string]any); ok && slot.index < len(output.Content) && output.Content[slot.index].ToolCall != nil {
+			output.Content[slot.index].ToolCall.Arguments = bedrockOrderedObject(object)
+		}
 	}
 }
-func bedrockBlock(t string, text *types.TextContent, thinking *types.ThinkingContent, call *types.ToolCall) types.AssistantContentBlock {
-	return types.AssistantContentBlock{Type: t, Text: text, Thinking: thinking, ToolCall: call}
-}
-func bedrockObject(v any) types.OrderedObject {
-	b, _ := json.Marshal(v)
-	o := types.NewOrderedObject()
-	var m map[string]json.RawMessage
-	_ = json.Unmarshal(b, &m)
-	for k, x := range m {
-		o.Set(k, x)
+func bedrockEvent(writer *AssistantMessageEventWriter, kind string, fields map[string]any) {
+	fields["type"] = kind
+	raw, err := json.Marshal(fields)
+	if err == nil {
+		writer.Push(types.AssistantMessageEvent{Type: kind, Raw: raw})
 	}
-	return o
 }
-func HandleBedrockEvent(msg EventStreamMessage, model Model, out *AssistantMessage, w *AssistantMessageEventWriter, state *BedrockStreamState, requestID *string) error {
-	var body map[string]any
-	_ = json.Unmarshal([]byte(strings.TrimSpace(string(msg.Payload))), &body)
+func bedrockBlock(kind string, text *types.TextContent, thinking *types.ThinkingContent, call *types.ToolCall) types.AssistantContentBlock {
+	return types.AssistantContentBlock{Type: kind, Text: text, Thinking: thinking, ToolCall: call}
+}
+func bedrockOrderedObject(value any) types.OrderedObject {
+	raw, err := json.Marshal(value)
+	if err != nil {
+		return types.NewOrderedObject()
+	}
+	result := types.NewOrderedObject()
+	var decoded map[string]json.RawMessage
+	if json.Unmarshal(raw, &decoded) != nil {
+		return result
+	}
+	for key, item := range decoded {
+		result.Set(key, item)
+	}
+	return result
+}
+
+func HandleBedrockEvent(msg EventStreamMessage, model Model, out *AssistantMessage, writer *AssistantMessageEventWriter, state *BedrockStreamState, requestID *string) error {
+	var body any
+	if json.Unmarshal([]byte(strings.TrimSpace(string(msg.Payload))), &body) != nil {
+		body = nil
+	}
 	if msg.ExceptionType != nil {
-		var m map[string]any
-		_ = json.Unmarshal(msg.Payload, &m)
-		detail, _ := m["message"].(string)
-		if detail == "" {
-			detail = "no detail"
+		detail := "no detail"
+		if value, ok := body.(map[string]any); ok {
+			if text, ok := value["message"].(string); ok && text != "" {
+				detail = text
+			}
 		}
 		return fmt.Errorf("%s", bedrockExceptionMessage(*msg.ExceptionType, detail))
 	}
-	get := func(v any, k string) any {
-		if m, ok := v.(map[string]any); ok {
-			return m[k]
+	root, ok := body.(map[string]any)
+	if !ok {
+		return nil
+	}
+	if msg.EventType != nil {
+		if _, wrapped := root[*msg.EventType]; !wrapped {
+			root = map[string]any{*msg.EventType: root}
+		}
+	}
+	get := func(object any, key string) any {
+		if value, ok := object.(map[string]any); ok {
+			return value[key]
 		}
 		return nil
 	}
-	str := func(v any) string { x, _ := v.(string); return x }
-	num := func(v any) uint64 {
-		x, _ := v.(float64)
-		if x > 0 {
-			return uint64(x)
+	str := func(object any, key string) (string, bool) {
+		value, exists := object.(map[string]any)
+		if !exists {
+			return "", false
 		}
-		return 0
+		text, ok := value[key].(string)
+		return text, ok
 	}
-	if _, ok := body["messageStart"]; ok {
-		if str(get(body["messageStart"], "role")) != "assistant" {
+	uintValue := func(object any, key string) uint64 {
+		value, exists := object.(map[string]any)
+		if !exists {
+			return 0
+		}
+		number, ok := value[key].(float64)
+		if !ok || number < 0 {
+			return 0
+		}
+		return uint64(number)
+	}
+	eventIndex := func(event any) uint64 { return uintValue(event, "contentBlockIndex") }
+	if event, exists := root["messageStart"]; exists {
+		role, _ := str(event, "role")
+		if role != "assistant" {
 			return fmt.Errorf("Unexpected assistant message start but got user message start instead")
 		}
-		bedrockEvent(w, "start", map[string]any{"partial": out})
+		bedrockEvent(writer, "start", map[string]any{"partial": out})
 		return nil
 	}
-	if _, ok := body["contentBlockStart"]; ok {
-		e := body["contentBlockStart"]
-		i := num(get(e, "contentBlockIndex"))
-		t := get(get(e, "start"), "toolUse")
-		if t != nil {
-			c := &types.ToolCall{ID: str(get(t, "toolUseId")), Name: str(get(t, "name")), Arguments: types.NewOrderedObject()}
-			out.Content = append(out.Content, bedrockBlock("toolCall", nil, nil, c))
-			n := len(out.Content) - 1
-			state.slots[i] = &bedrockBlockSlot{kind: "tool", index: n}
-			bedrockEvent(w, "toolcall_start", map[string]any{"contentIndex": n, "partial": out})
+	if event, exists := root["contentBlockStart"]; exists {
+		index := eventIndex(event)
+		tool := get(get(event, "start"), "toolUse")
+		if tool != nil {
+			call := &types.ToolCall{ID: func() string { v, _ := str(tool, "toolUseId"); return v }(), Name: func() string { v, _ := str(tool, "name"); return v }(), Arguments: types.NewOrderedObject()}
+			out.Content = append(out.Content, bedrockBlock("toolCall", nil, nil, call))
+			position := len(out.Content) - 1
+			state.slots[index] = &bedrockBlockSlot{kind: "tool", index: position, partialJSON: NewStreamingJSONAccumulator("")}
+			bedrockEvent(writer, "toolcall_start", map[string]any{"contentIndex": position, "partial": out})
 		}
 		return nil
 	}
-	if _, ok := body["contentBlockDelta"]; ok {
-		e := body["contentBlockDelta"]
-		i := num(get(e, "contentBlockIndex"))
-		d := get(e, "delta")
-		if text := str(get(d, "text")); text != "" {
-			s := state.slots[i]
-			if s == nil {
-				out.Content = append(out.Content, bedrockBlock("text", &types.TextContent{}, nil, nil))
-				s = &bedrockBlockSlot{kind: "text", index: len(out.Content) - 1}
-				state.slots[i] = s
-				bedrockEvent(w, "text_start", map[string]any{"contentIndex": s.index, "partial": out})
-			}
-			if s.kind == "text" {
-				out.Content[s.index].Text.Text += text
-				bedrockEvent(w, "text_delta", map[string]any{"contentIndex": s.index, "delta": text, "partial": out})
-			}
-			return nil
-		}
-		if ti := get(d, "toolUse"); ti != nil {
-			if s := state.slots[i]; s != nil && s.kind == "tool" {
-				x := str(get(ti, "input"))
-				s.partial.WriteString(x)
-				var a map[string]json.RawMessage
-				if json.Unmarshal([]byte(s.partial.String()), &a) == nil {
-					o := types.NewOrderedObject()
-					for k, v := range a {
-						o.Set(k, v)
-					}
-					out.Content[s.index].ToolCall.Arguments = o
-				}
-				bedrockEvent(w, "toolcall_delta", map[string]any{"contentIndex": s.index, "delta": x, "partial": out})
-			}
-			return nil
-		}
-		if r := get(d, "reasoningContent"); r != nil {
-			s := state.slots[i]
-			if s == nil {
-				sig := ""
-				out.Content = append(out.Content, bedrockBlock("thinking", nil, &types.ThinkingContent{ThinkingSignature: &sig}, nil))
-				s = &bedrockBlockSlot{kind: "thinking", index: len(out.Content) - 1}
-				state.slots[i] = s
-				bedrockEvent(w, "thinking_start", map[string]any{"contentIndex": s.index, "partial": out})
-			}
-			if s.kind != "thinking" {
-				return nil
-			}
-			b := out.Content[s.index].Thinking
-			if x := str(get(r, "text")); x != "" {
-				b.Thinking += x
-				bedrockEvent(w, "thinking_delta", map[string]any{"contentIndex": s.index, "delta": x, "partial": out})
-			}
-			if x := str(get(r, "signature")); x != "" {
-				*b.ThinkingSignature += x
-			}
-			if x := str(get(r, "redactedContent")); x != "" {
-				old, _ := base64.StdEncoding.DecodeString(*b.ThinkingSignature)
-				v, e := base64.StdEncoding.DecodeString(x)
-				if e != nil {
-					return e
-				}
-				*b.ThinkingSignature = base64.StdEncoding.EncodeToString(append(old, v...))
-				z := true
-				b.Redacted = &z
-			}
-			return nil
-		}
+	if event, exists := root["contentBlockDelta"]; exists {
+		return handleBedrockContentBlockDelta(event, &model, out, writer, state, eventIndex(event), get, str)
 	}
-	if _, ok := body["contentBlockStop"]; ok {
-		e := body["contentBlockStop"]
-		i := num(get(e, "contentBlockIndex"))
-		s := state.slots[i]
-		if s == nil {
+	if event, exists := root["contentBlockStop"]; exists {
+		index := eventIndex(event)
+		slot := state.slots[index]
+		if slot == nil {
 			return nil
 		}
-		delete(state.slots, i)
-		switch s.kind {
+		delete(state.slots, index)
+		switch slot.kind {
 		case "text":
-			b := out.Content[s.index].Text
-			bedrockEvent(w, "text_end", map[string]any{"contentIndex": s.index, "content": b.Text, "partial": out})
+			block := out.Content[slot.index].Text
+			bedrockEvent(writer, "text_end", map[string]any{"contentIndex": slot.index, "content": block.Text, "partial": out})
 		case "thinking":
-			b := out.Content[s.index].Thinking
-			bedrockEvent(w, "thinking_end", map[string]any{"contentIndex": s.index, "content": b.Thinking, "partial": out})
+			block := out.Content[slot.index].Thinking
+			bedrockEvent(writer, "thinking_end", map[string]any{"contentIndex": slot.index, "content": block.Thinking, "partial": out})
 		case "tool":
-			bedrockEvent(w, "toolcall_end", map[string]any{"contentIndex": s.index, "toolCall": out.Content[s.index].ToolCall, "partial": out})
-		}
-		return nil
-	}
-	if _, ok := body["messageStop"]; ok {
-		e := body["messageStop"]
-		reason := str(get(e, "stopReason"))
-		switch reason {
-		case "end_turn", "stop_sequence", "pause_turn":
-			out.StopReason = types.StopReasonStop
-		case "max_tokens":
-			out.StopReason = types.StopReasonLength
-		case "tool_use":
-			out.StopReason = types.StopReasonToolUse
-		case "refusal", "sensitive":
-			out.StopReason = types.StopReasonError
-			out.StopReasonRaw = &reason
-		default:
-			out.StopReason = types.StopReasonError
-			out.StopReasonRaw = &reason
-		}
-		return nil
-	}
-	if _, ok := body["metadata"]; ok {
-		u := get(body["metadata"], "usage")
-		if u != nil {
-			out.Usage.Input = num(get(u, "inputTokens"))
-			out.Usage.Output = num(get(u, "outputTokens"))
-			out.Usage.CacheRead = num(get(u, "cacheReadInputTokens"))
-			out.Usage.CacheWrite = num(get(u, "cacheWriteInputTokens"))
-			out.Usage.TotalTokens = num(get(u, "totalTokens"))
-			if out.Usage.TotalTokens == 0 {
-				out.Usage.TotalTokens = out.Usage.Input + out.Usage.Output
+			if slot.partialJSON != nil {
+				partial := slot.partialJSON.Text()
+				if parsed := ParseStreamingJSON(&partial); parsed != nil {
+					if object, ok := parsed.(map[string]any); ok {
+						out.Content[slot.index].ToolCall.Arguments = bedrockOrderedObject(object)
+					}
+				}
 			}
-			CalculateCost(&model, &out.Usage, nil)
+			bedrockEvent(writer, "toolcall_end", map[string]any{"contentIndex": slot.index, "toolCall": out.Content[slot.index].ToolCall, "partial": out})
 		}
+		return nil
+	}
+	if event, exists := root["messageStop"]; exists {
+		reason, _ := str(event, "stopReason")
+		if reason != "" {
+			out.StopReason = mapBedrockStopReason(&reason)
+			if out.StopReason == types.StopReasonError {
+				out.StopReasonRaw = &reason
+			}
+		} else {
+			out.StopReason = mapBedrockStopReason(nil)
+		}
+		return nil
+	}
+	if event, exists := root["metadata"]; exists {
+		handleBedrockMetadata(event, &model, out, requestID, get, uintValue)
+		return nil
 	}
 	return nil
+}
+
+type bedrockLookup func(any, string) any
+type bedrockString func(any, string) (string, bool)
+
+func handleBedrockContentBlockDelta(event any, model *Model, out *AssistantMessage, writer *AssistantMessageEventWriter, state *BedrockStreamState, index uint64, get bedrockLookup, str bedrockString) error {
+	delta := get(event, "delta")
+	if text, ok := str(delta, "text"); ok {
+		slot := state.slots[index]
+		if slot == nil {
+			out.Content = append(out.Content, bedrockBlock("text", &types.TextContent{}, nil, nil))
+			slot = &bedrockBlockSlot{kind: "text", index: len(out.Content) - 1}
+			state.slots[index] = slot
+			bedrockEvent(writer, "text_start", map[string]any{"contentIndex": slot.index, "partial": out})
+		}
+		if slot.kind != "text" {
+			return nil
+		}
+		out.Content[slot.index].Text.Text += text
+		bedrockEvent(writer, "text_delta", map[string]any{"contentIndex": slot.index, "delta": text, "partial": out})
+		return nil
+	}
+	if input, ok := str(get(delta, "toolUse"), "input"); ok {
+		if slot := state.slots[index]; slot != nil && slot.kind == "tool" && slot.partialJSON != nil {
+			parsed, _ := slot.partialJSON.Append(input)
+			if object, ok := parsed.(map[string]any); ok {
+				out.Content[slot.index].ToolCall.Arguments = bedrockOrderedObject(object)
+			}
+			bedrockEvent(writer, "toolcall_delta", map[string]any{"contentIndex": slot.index, "delta": input, "partial": out})
+		}
+		return nil
+	}
+	reasoning := get(delta, "reasoningContent")
+	if reasoning == nil {
+		return nil
+	}
+	text, textPresent := str(reasoning, "text")
+	redacted, redactedPresent := str(reasoning, "redactedContent")
+	if slot := state.slots[index]; slot != nil && slot.kind == "thinking" {
+		block := out.Content[slot.index].Thinking
+		signed := block.ThinkingSignature != nil && *block.ThinkingSignature != ""
+		isRedacted := block.Redacted != nil && *block.Redacted
+		closed := false
+		if redactedPresent {
+			closed = signed && !isRedacted
+		} else if textPresent {
+			closed = signed || isRedacted
+		}
+		if closed {
+			bedrockEvent(writer, "thinking_end", map[string]any{"contentIndex": slot.index, "content": block.Thinking, "partial": out})
+			startBedrockThinkingBlock(out, writer, state, index)
+		}
+	}
+	slot := state.slots[index]
+	if slot == nil {
+		startBedrockThinkingBlock(out, writer, state, index)
+		slot = state.slots[index]
+	}
+	if slot.kind != "thinking" {
+		return nil
+	}
+	block := out.Content[slot.index].Thinking
+	if textPresent {
+		block.Thinking += text
+	}
+	if signature, ok := str(reasoning, "signature"); ok {
+		if block.ThinkingSignature == nil {
+			block.ThinkingSignature = stringPointer("")
+		}
+		*block.ThinkingSignature += signature
+	}
+	if redactedPresent {
+		base64Encoding := base64.StdEncoding
+		current := []byte{}
+		var err error
+		if block.ThinkingSignature != nil {
+			current, err = base64Encoding.DecodeString(*block.ThinkingSignature)
+			if err != nil {
+				return err
+			}
+		}
+		decoded, err := base64Encoding.DecodeString(redacted)
+		if err != nil {
+			return err
+		}
+		current = append(current, decoded...)
+		encoded := base64Encoding.EncodeToString(current)
+		block.ThinkingSignature = &encoded
+		flag := true
+		block.Redacted = &flag
+	}
+	if textPresent {
+		bedrockEvent(writer, "thinking_delta", map[string]any{"contentIndex": slot.index, "delta": text, "partial": out})
+	}
+	return nil
+}
+func startBedrockThinkingBlock(out *AssistantMessage, writer *AssistantMessageEventWriter, state *BedrockStreamState, index uint64) {
+	signature := ""
+	out.Content = append(out.Content, bedrockBlock("thinking", nil, &types.ThinkingContent{ThinkingSignature: &signature}, nil))
+	position := len(out.Content) - 1
+	state.slots[index] = &bedrockBlockSlot{kind: "thinking", index: position}
+	bedrockEvent(writer, "thinking_start", map[string]any{"contentIndex": position, "partial": out})
+}
+func handleBedrockMetadata(event any, model *Model, out *AssistantMessage, requestID *string, get bedrockLookup, num func(any, string) uint64) {
+	_ = requestID
+	if usage := get(event, "usage"); usage != nil {
+		out.Usage.Input = num(usage, "inputTokens")
+		out.Usage.Output = num(usage, "outputTokens")
+		out.Usage.CacheRead = num(usage, "cacheReadInputTokens")
+		out.Usage.CacheWrite = num(usage, "cacheWriteInputTokens")
+		total := num(usage, "totalTokens")
+		if total > 0 {
+			out.Usage.TotalTokens = total
+		} else {
+			out.Usage.TotalTokens = out.Usage.Input + out.Usage.Output
+		}
+		CalculateCost(model, &out.Usage, nil)
+	}
 }
