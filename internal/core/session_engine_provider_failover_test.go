@@ -25,7 +25,7 @@ func TestProviderFailoverSwitchesAfterPerProviderBudget(t *testing.T) {
 			}
 			return &agent.AssistantMessage{StopReason: agent.StopReasonStop}, nil
 		},
-		func(e AutoRetryEvent) error { events = append(events, e); return nil },
+		func(e AutoRetryEvent) { events = append(events, e) },
 		func(context.Context, time.Duration) bool { return true },
 		func(m agent.Model) error { switched = m; return nil },
 		func() (*string, error) { return &primary, nil },

@@ -26,4 +26,3 @@ func TestAutoRetryEndsSuccessfullyAfterRetry(t *testing.T) {
 		t.Fatalf("events=%#v", events)
 	}
 }
-func ptrString(s string) *string { return &s }

@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"path/filepath"
 	"testing"
@@ -56,8 +57,15 @@ func TestWrapSemanticStreamFnFailsWhenProviderCallErrors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rows) != 3 || rows[2].Type != semanticEventRequestFailed {
+	if len(rows) != 3 {
 		t.Fatalf("ledger events = %+v, want registration, start, failure", rows)
+	}
+	var last SemanticEdgeLedgerEvent
+	if err := json.Unmarshal(rows[2], &last); err != nil {
+		t.Fatal(err)
+	}
+	if last.Type != semanticEventRequestFailed {
+		t.Fatalf("last event type = %q, want %q", last.Type, semanticEventRequestFailed)
 	}
 }
 
