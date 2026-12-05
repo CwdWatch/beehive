@@ -377,3 +377,57 @@ func (w *Worker) HandleAbortAndClearQueue() DaemonResponse {
 	w.requestAbort(false)
 	return responseSuccess(nil, "abort_and_clear_queue", cleared.Data)
 }
+
+// HandleGetQueue reports the current human-readable queue previews.
+func (w *Worker) HandleGetQueue() DaemonResponse {
+	const command = "get_queue"
+	fail := func(text string) DaemonResponse { return responseFailure(nil, command, text, nil) }
+	if w == nil || w.Core == nil {
+		return fail("Session is not available")
+	}
+	w.Mu.Lock()
+	defer w.Mu.Unlock()
+	if !w.Core.Created {
+		return fail("Session is not available")
+	}
+	project := func(items []QueuedItem) []string {
+		out := make([]string, 0, len(items))
+		for _, item := range items {
+			if item.Preview != nil {
+				out = append(out, *item.Preview)
+			} else {
+				out = append(out, item.Message)
+			}
+		}
+		return out
+	}
+	return responseSuccess(nil, command, map[string]any{"steering": project(w.Core.Steering), "followUp": project(w.Core.FollowUp)})
+}
+
+// HandleResumeQueue releases the parked input lanes and wakes the turn pump.
+func (w *Worker) HandleResumeQueue() DaemonResponse {
+	const command = "resume_queue"
+	fail := func(text string) DaemonResponse { return responseFailure(nil, command, text, nil) }
+	if w == nil || w.Core == nil {
+		return fail("Session is not available")
+	}
+	w.Mu.Lock()
+	if !w.Core.Created {
+		w.Mu.Unlock()
+		return fail("Session is not available")
+	}
+	hasWork := len(w.Core.Steering) > 0 || len(w.Core.FollowUp) > 0
+	w.Core.QueuedInputSuspended = false
+	w.Core.AbortRequested = false
+	w.Core.TurnCancelled = false
+	close(w.stateChanged)
+	w.stateChanged = make(chan struct{})
+	w.Mu.Unlock()
+	if hasWork {
+		select {
+		case w.Work <- struct{}{}:
+		default:
+		}
+	}
+	return responseSuccess(nil, command, nil)
+}

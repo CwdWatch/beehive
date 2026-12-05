@@ -156,3 +156,23 @@ func TestWorkerDispatchRoutesQueueCommands(t *testing.T) {
 		t.Fatalf("unknown command accepted: %+v", response)
 	}
 }
+
+func TestWorkerGetQueueAndResumeQueue(t *testing.T) {
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "s1"}, nil)
+	worker.Core.Created = true
+	worker.Core.QueuedInputSuspended = true
+	preview := "shown"
+	worker.Core.Steering = []QueuedItem{{Message: "raw", Preview: &preview}}
+	response := worker.DispatchCommand(context.Background(), "get_queue", nil)
+	if !response.Success {
+		t.Fatalf("get queue: %+v", response)
+	}
+	data := response.Data.(map[string]any)
+	if data["steering"].([]string)[0] != "shown" {
+		t.Fatalf("queue preview: %#v", data)
+	}
+	response = worker.DispatchCommand(context.Background(), "resume_queue", nil)
+	if !response.Success || worker.Core.QueuedInputSuspended {
+		t.Fatalf("resume queue: %+v", response)
+	}
+}
