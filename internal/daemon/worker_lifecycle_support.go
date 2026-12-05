@@ -373,7 +373,7 @@ func (w *Worker) HandleKill(ctx context.Context, payload json.RawMessage) Daemon
 // waitSideQuestionSettle mirrors the bounded close wait: side-question work is
 // cancelled first, then the session close gives it a short window to finish.
 func (w *Worker) waitSideQuestionSettle(ctx context.Context) error {
-	deadline := time.NewTimer(10 * time.Second)
+	deadline := time.NewTimer(SideQuestionSettleTimeout)
 	ticker := time.NewTicker(50 * time.Millisecond)
 	defer deadline.Stop()
 	defer ticker.Stop()

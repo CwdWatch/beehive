@@ -801,7 +801,7 @@ func (w *Worker) HandleShutdown(ctx context.Context, payload json.RawMessage) Da
 		cancel()
 	}
 	if w.userBash != nil {
-		settleCtx, settleCancel := context.WithTimeout(ctx, 3*time.Second)
+		settleCtx, settleCancel := context.WithTimeout(ctx, 5*time.Second)
 		settled := w.userBash.AbortAndSettle(settleCtx)
 		settleCancel()
 		if !settled {
