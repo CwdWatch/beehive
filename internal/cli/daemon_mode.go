@@ -3,6 +3,8 @@ package cli
 import (
 	"context"
 	"fmt"
+
+	"github.com/csmoke66/beehive/internal/core"
 	"github.com/csmoke66/beehive/internal/daemon"
 )
 
@@ -17,7 +19,9 @@ func RunDaemonMode(socketPath *string) (int, error) {
 	if err != nil {
 		return 0, fmt.Errorf("create daemon supervisor: %w", err)
 	}
-	go serveWebForDaemon(socket, webDefaultPort)
+	if port := core.CreateSettingsManager(agentDir, agentDir).GetWebServerPort(); port != nil {
+		go serveWebForDaemon(socket, *port)
+	}
 	if err = supervisor.Run(context.Background()); err != nil {
 		return 0, fmt.Errorf("run daemon supervisor: %w", err)
 	}

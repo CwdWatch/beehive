@@ -1,8 +1,16 @@
 package main
 
 import (
-	"github.com/csmoke66/beehive/internal/cli"
 	"os"
+
+	"github.com/csmoke66/beehive/internal/cli"
+	"github.com/csmoke66/beehive/internal/daemon"
 )
 
-func main() { os.Exit(cli.Main(os.Args[1:])) }
+func main() {
+	args := os.Args[1:]
+	if len(args) == 0 || args[0] != "worker" {
+		_ = os.Unsetenv(daemon.WorkerRoleEnv)
+	}
+	os.Exit(cli.MainWithRuntime(args, cli.PrintRuntime{}))
+}

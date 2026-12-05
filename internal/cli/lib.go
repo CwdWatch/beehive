@@ -56,10 +56,26 @@ func mainImplWithRuntime(args []string, runtime Runtime) (int, error) {
 		fmt.Printf("kernel python: %s\n", python)
 		return 0, nil
 	}
-	if len(args) > 0 && args[0] == "config" {
-		if err := RequireAgentDir(); err != nil {
-			return 0, err
+	if len(args) > 0 && args[0] == "version" {
+		fmt.Println(version)
+		return 0, nil
+	}
+	if len(args) > 0 && args[0] == "models" {
+		search := ""
+		if len(args) > 1 {
+			search = args[len(args)-1]
 		}
+		return RunListModels(search), nil
+	}
+	publicCommand := handlePublicCommand(args)
+	if publicCommand.Handled {
+		if publicCommand.ExitCode != nil {
+			return *publicCommand.ExitCode, nil
+		}
+		return 0, nil
+	}
+	args = publicCommand.Args
+	if len(args) > 0 && args[0] == "config" {
 		return RunConfig(), nil
 	}
 	parsed := ParseArgs(args)
@@ -177,7 +193,7 @@ func mainImplWithRuntime(args []string, runtime Runtime) (int, error) {
 	for i := range images {
 		imageValues[i] = images[i]
 	}
-	options := RunOptions{AppMode: appMode, Config: RuntimeConfigFromArgs(parsed, cwd, agentDir, sessionDir, appMode, telemetryDisabled), Session: SessionOptions{ContinueRecent: parsed.Continue, ResumeBare: parsed.ResumeBare, Resume: parsed.Resume, Fork: parsed.Fork, NoSession: parsed.NoSession, SessionDir: sessionDir, CwdFromFlag: parsed.Cwd != nil}, Messages: messages, InitialMessage: initial, InitialImages: imageValues, FileArgs: append([]string(nil), parsed.FileArgs...), DaemonSocket: parsed.DaemonSocket, ListModels: parsed.ListModels, Verbose: parsed.Verbose, Offline: parsed.Offline}
+	options := RunOptions{AppMode: appMode, Config: RuntimeConfigFromArgs(parsed, cwd, agentDir, sessionDir, appMode, telemetryDisabled), Session: SessionOptions{ContinueRecent: parsed.Continue, ResumeBare: parsed.ResumeBare, Resume: parsed.Resume, Fork: parsed.Fork, NoSession: parsed.NoSession, SessionDir: sessionDir, CwdFromFlag: parsed.Cwd != nil}, Messages: messages, InitialMessage: initial, InitialImages: imageValues, FileArgs: append([]string(nil), parsed.FileArgs...), DaemonSocket: parsed.DaemonSocket, ListModels: parsed.ListModels, Verbose: parsed.Verbose, Offline: parsed.Offline, AgentsViewRequested: publicCommand.ExplicitAgentsView, AttachAgent: publicCommand.AttachAgent}
 	return runtime.Run(options)
 }
 func nodeStyleError(err error, operation, from, to string) string {

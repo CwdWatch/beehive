@@ -81,6 +81,16 @@ func parseWebCommandArgs(args []string) (webCommandArgs, error) {
 	return parsed, nil
 }
 
+func resolveWebCommandPort(args webCommandArgs, cwd, agentDir string) uint16 {
+	if args.port != nil {
+		return *args.port
+	}
+	if configured := core.CreateSettingsManager(cwd, agentDir).GetWebServerPort(); configured != nil {
+		return *configured
+	}
+	return webDefaultPort
+}
+
 func webAllowedHosts(addr net.Addr) []string {
 	tcp, ok := addr.(*net.TCPAddr)
 	if !ok {
@@ -179,10 +189,7 @@ func runWebCommandWith(args webCommandArgs) error {
 	if err != nil {
 		return err
 	}
-	port := uint16(webDefaultPort)
-	if args.port != nil {
-		port = *args.port
-	}
+	port := resolveWebCommandPort(args, cwd, GetAgentDir())
 	listener, err := net.Listen("tcp", net.JoinHostPort(args.host.String(), strconv.Itoa(int(port))))
 	if err != nil {
 		var op *net.OpError
