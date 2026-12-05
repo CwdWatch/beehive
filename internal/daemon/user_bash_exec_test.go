@@ -33,3 +33,18 @@ func TestBashStreamWriterPreservesSplitUTF8(t *testing.T) {
 		t.Fatalf("decoded output = %q", got)
 	}
 }
+
+func TestBashAdmissionRejectsShutdown(t *testing.T) {
+	worker := &Worker{Core: NewSessionCore("test"), userBash: NewUserBash()}
+	worker.Core.Created = true
+	worker.Core.ShutdownRequested = true
+	if _, err := worker.admitStreamedBash(); err == nil || err.Error() != "Session is shutting down" {
+		t.Fatalf("streamed admission error = %v", err)
+	}
+	if _, err := worker.admitAwaitedBash(); err == nil || err.Error() != "Session is shutting down" {
+		t.Fatalf("awaited admission error = %v", err)
+	}
+	if worker.userBash.IsRunning() {
+		t.Fatal("rejected admission left bash running")
+	}
+}
