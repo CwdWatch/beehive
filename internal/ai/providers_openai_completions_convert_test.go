@@ -6,7 +6,7 @@ func TestNormalizeToolCallID(t *testing.T) {
 	if got := NormalizeToolCallID("foreign|call:1", "other"); got != "foreign" {
 		t.Fatalf("got %q", got)
 	}
-	if got := NormalizeToolCallID("abcdefghijklmnopqrstuvwxyz0123456789XYZ", "openai"); len(got) != 40 {
+	if got := NormalizeToolCallID("abcdefghijklmnopqrstuvwxyz0123456789XYZ123456789", "openai"); len(got) != 40 {
 		t.Fatalf("expected truncation, got %q", got)
 	}
 }
