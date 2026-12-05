@@ -214,6 +214,9 @@ func (s *Supervisor) executeSavedSessionClientCommand(request clientCommandConte
 			if err != nil {
 				return fail(err), true
 			}
+			if success := reply.RelayedSuccess(); success != nil && *success {
+				s.sessionBindings.forgetFile(canonical)
+			}
 			return ClientDispatchResult{Frames: [][]byte{stampClientResponse(reply.RelayedPayload(), id, kind)}}, true
 		}
 		var runtimeKind *string

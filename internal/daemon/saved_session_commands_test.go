@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+	"time"
 )
 
 func TestReservationKeyCanonicalizesParentPath(t *testing.T) {
@@ -188,5 +189,80 @@ func TestSavedDeleteRejectsRegisteredRecoveringWorker(t *testing.T) {
 	}
 	if response["success"] != false || response["error"] != "Session worker is recovering; retry the delete once it is reachable" {
 		t.Fatalf("recovering-worker delete response = %#v", response)
+	}
+}
+
+func TestSavedDeleteForgetsBindingOnlyAfterLiveWorkerSuccess(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		success bool
+	}{{name: "success", success: true}, {name: "failure"}} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "session.jsonl")
+			if err := os.WriteFile(path, []byte("{}\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			sessionID := "session"
+			bindings := newSessionBindingTable()
+			bindings.record("active", &sessionID, &path)
+			worker := NewResidentWorker("active", WorkerDescriptor{
+				WorkerID: "active", RootSessionID: &sessionID, RootActiveSessionID: "active", SessionFile: path, Lifecycle: "ready",
+			}, "")
+			worker.route.Connected = true
+			worker.route.SessionReady = true
+			worker.commandChannel = newWorkerRequestQueue(1)
+			registry := NewSessionRegistry()
+			registry.Insert(worker)
+			s := &Supervisor{registry: registry, sessionBindings: bindings, roster: NewAgentRoster()}
+			payload, err := json.Marshal(map[string]any{"type": "delete_saved_session", "sessionPath": path})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			request := clientCommandContext{
+				ctx: ctx, clientID: "client",
+				envelope: ParsedDaemonCommand{ID: "delete", Type: "delete_saved_session"},
+				command:  DaemonCommand{Type: "delete_saved_session", Payload: payload},
+			}
+			type dispatchResult struct {
+				result  ClientDispatchResult
+				handled bool
+			}
+			done := make(chan dispatchResult, 1)
+			go func() {
+				result, handled := s.executeSavedSessionClientCommand(request)
+				done <- dispatchResult{result: result, handled: handled}
+			}()
+			routed, err := worker.commandChannel.receive(ctx)
+			if err != nil {
+				t.Fatalf("receive delete request: %v", err)
+			}
+			replySuccess := tc.success
+			replyPayload, err := json.Marshal(map[string]any{
+				"id": "worker", "command": "delete_saved_session", "success": tc.success, "data": map[string]any{},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !worker.ResolvePending(routed.RequestID, WorkerReply{Relayed: &WorkerRelay{Success: &replySuccess, Payload: replyPayload}}) {
+				t.Fatal("worker request was no longer pending")
+			}
+			select {
+			case dispatch := <-done:
+				if !dispatch.handled || len(dispatch.result.Frames) != 1 {
+					t.Fatalf("delete result = %#v, handled=%v", dispatch.result, dispatch.handled)
+				}
+			case <-ctx.Done():
+				t.Fatalf("wait for delete result: %v", ctx.Err())
+			}
+			binding := bindings.bindingFor("active")
+			if tc.success && binding != nil {
+				t.Fatal("successful delete kept the session binding")
+			}
+			if !tc.success && binding == nil {
+				t.Fatal("failed delete removed the session binding")
+			}
+		})
 	}
 }
