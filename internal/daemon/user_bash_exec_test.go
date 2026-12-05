@@ -48,3 +48,19 @@ func TestBashAdmissionRejectsShutdown(t *testing.T) {
 		t.Fatal("rejected admission left bash running")
 	}
 }
+
+func TestUserBashDropsSettledCancellationHandles(t *testing.T) {
+	bash := NewUserBash()
+	if _, ok := bash.Claim(); !ok {
+		t.Fatal("claim failed")
+	}
+	bash.Release()
+	run := bash.BeginAwaited()
+	run.Close()
+	bash.mu.Lock()
+	count := len(bash.cancels)
+	bash.mu.Unlock()
+	if count != 0 {
+		t.Fatalf("retained %d settled cancellation handles", count)
+	}
+}
