@@ -47,6 +47,20 @@ func createSessionLaunchEnv(model string, readEnv func(string) (string, bool), p
 	return env
 }
 
+func (s *SupervisorChildSessions) noteModelAllowlistRefusal(surface string, err error, cwd string) {
+	var refusal core.ModelAllowlistRefusal
+	if !errors.As(err, &refusal) {
+		return
+	}
+	sink := s.ModelRefusalTelemetry()
+	if telemetry, ok := sink.(*ModelRefusalTelemetry); ok {
+		telemetry.noteRefused(surface, refusal.Selector, cwd)
+		return
+	}
+	provider, modelID, _ := strings.Cut(refusal.Selector, "/")
+	core.TrackModelRefused(sink, surface, provider, modelID)
+}
+
 // ResolveThinking applies explicit model policy before the requested override and
 // inherits the parent's setting only when neither provides a value.
 type rlmChildPolicy struct {
@@ -56,8 +70,8 @@ type rlmChildPolicy struct {
 }
 
 func (s *SupervisorChildSessions) childPolicy(identity ParentIdentity) (rlmChildPolicy, error) {
-	registry, allowlist := s.ModelPolicy()
-	configuredThinking, err := configuredChildThinking(identity)
+	registry, _ := s.ModelPolicy()
+	allowlist, configuredThinking, err := PolicyFor(valueOr(identity.CWD, "/"), s.AgentDir(), identity.SessionFile, identity.RLMDepth, false)
 	if err != nil {
 		return rlmChildPolicy{}, err
 	}
@@ -184,6 +198,7 @@ func (s *SupervisorChildSessions) Spawn(request core.RlmSpawnRequest) (core.RlmS
 	}
 	model, err := ResolveChildModel(policy.Registry, request.Model, identity.Model, "subagent", policy.Allowlist)
 	if err != nil {
+		s.noteModelAllowlistRefusal("spawn", err, valueOr(identity.CWD, "/"))
 		return core.RlmSpawnHandle{}, err
 	}
 	thinking, err := resolveThinking(policy.ConfiguredThinking, request.Thinking, identity.Thinking)
@@ -279,6 +294,7 @@ func (s *SupervisorChildSessions) CreateSession(request core.RlmCreateSessionReq
 	}
 	model, err := ResolveChildModel(policy.Registry, request.Model, identity.Model, "top-level session", policy.Allowlist)
 	if err != nil {
+		s.noteModelAllowlistRefusal("create_session", err, valueOr(identity.CWD, "/"))
 		return core.RlmCreateSessionHandle{}, err
 	}
 	thinking, err := resolveThinking(policy.ConfiguredThinking, request.Thinking, identity.Thinking)

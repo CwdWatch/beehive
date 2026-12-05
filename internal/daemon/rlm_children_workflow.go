@@ -226,7 +226,8 @@ func PrepareWorkflowAdmission(host *SupervisorChildSessions, name string, data a
 	if identity.CWD == nil || *identity.CWD == "" {
 		return WorkflowAdmission{}, fmt.Errorf("workflow requires a project directory")
 	}
-	workflow, err := core.LoadWorkflow(*identity.CWD, host.agentDir, name)
+	agentDir := host.AgentDir()
+	workflow, err := core.LoadWorkflow(*identity.CWD, agentDir, name)
 	if err != nil {
 		return WorkflowAdmission{}, err
 	}
@@ -256,7 +257,7 @@ func PrepareWorkflowAdmission(host *SupervisorChildSessions, name string, data a
 			}
 			dir = *local
 		} else {
-			dir = core.GetGlobalHarnessStateDir(host.agentDir)
+			dir = core.GetGlobalHarnessStateDir(agentDir)
 		}
 		harnessScope := core.HarnessScope(scope)
 		memories, err := core.ReadWorkflowMemories(dir, harnessScope)
@@ -292,13 +293,14 @@ func PrepareWorkflowAdmission(host *SupervisorChildSessions, name string, data a
 	if err != nil {
 		return WorkflowAdmission{}, err
 	}
-	if err := checkWorkflowModel(policy.Registry, allowlist, workflow.Model, effort, host.modelRefusalTelemetry); err != nil {
+	telemetry := host.ModelRefusalTelemetry()
+	if err := checkWorkflowModel(policy.Registry, allowlist, workflow.Model, effort, telemetry, *identity.CWD); err != nil {
 		return WorkflowAdmission{}, err
 	}
 	seen := map[string]bool{}
 	for _, selector := range descendantModels {
 		if !seen[selector] {
-			if err := checkWorkflowModel(policy.Registry, allowlist, selector, descendantEffort, host.modelRefusalTelemetry); err != nil {
+			if err := checkWorkflowModel(policy.Registry, allowlist, selector, descendantEffort, telemetry, *identity.CWD); err != nil {
 				return WorkflowAdmission{}, err
 			}
 			seen[selector] = true
@@ -336,13 +338,18 @@ func inheritedString(value *core.ThinkingLevelSetting) *string {
 	return &text
 }
 
-func checkWorkflowModel(registry *core.ModelRegistry, allowlist DaemonAllowlist, selector string, effort *string, telemetry core.TelemetryEventSink) error {
+func checkWorkflowModel(registry *core.ModelRegistry, allowlist DaemonAllowlist, selector string, effort *string, telemetry core.TelemetryEventSink, cwd string) error {
 	provider, id, ok := strings.Cut(selector, "/")
-	if !allowlist.Allows(selector) {
-		if ok {
-			core.TrackModelRefused(telemetry, "workflow", provider, id)
+	if err := AssertModelAllowed(allowlist, selector); err != nil {
+		var refusal core.ModelAllowlistRefusal
+		if errors.As(err, &refusal) {
+			if sink, ok := telemetry.(*ModelRefusalTelemetry); ok {
+				sink.noteRefused("workflow", refusal.Selector, cwd)
+			} else {
+				core.TrackModelRefused(telemetry, "workflow", provider, id)
+			}
 		}
-		return fmt.Errorf("model %q is not allowed by the caller's child model policy", selector)
+		return err
 	}
 	if !ok {
 		return fmt.Errorf("workflow model %q is not in the authenticated catalog", selector)

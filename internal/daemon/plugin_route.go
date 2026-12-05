@@ -82,11 +82,10 @@ func (e *AgentSessionEngine) armPluginTurnRoute(handles *BuiltHandles, router ty
 	}
 	resolved, err := e.routeWithPlugin(handles, router, request)
 	if err != nil {
-		core.TrackPluginRouterUsed(e.modelRefusalTelemetry, nil, nil)
+		e.notePluginRouter(nil)
 		return core.ResolvedImageModel{}, true, err
 	}
-	provider, modelID := resolved.Model.Provider, resolved.Model.ID
-	core.TrackPluginRouterUsed(e.modelRefusalTelemetry, &provider, &modelID)
+	e.notePluginRouter(&resolved.Model)
 	e.SetPluginLastTarget(&resolved.Model)
 	return *resolved, true, nil
 }

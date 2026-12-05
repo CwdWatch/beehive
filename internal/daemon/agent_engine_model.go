@@ -154,13 +154,25 @@ func (e *AgentSessionEngine) SetModelRefusalTelemetry(sink core.TelemetryEventSi
 	e.modelRegistryMu.Lock()
 	e.modelRefusalTelemetry = sink
 	e.modelRegistryMu.Unlock()
+	if e.children != nil {
+		e.children.SetModelRefusalTelemetry(sink)
+	}
+}
+
+func (e *AgentSessionEngine) modelRefusalTelemetrySink() core.TelemetryEventSink {
+	e.modelRegistryMu.Lock()
+	defer e.modelRegistryMu.Unlock()
+	if e.modelRefusalTelemetry == nil {
+		disabled := e.config.TelemetryDisabled != nil && *e.config.TelemetryDisabled
+		e.modelRefusalTelemetry = NewModelRefusalTelemetry(e.config.AgentDir, e.config.CWD, disabled)
+	}
+	return e.modelRefusalTelemetry
 }
 
 func (e *AgentSessionEngine) noteModelRefused(surface, selector string) {
-	e.modelRegistryMu.RLock()
-	sink := e.modelRefusalTelemetry
-	e.modelRegistryMu.RUnlock()
-	if sink == nil {
+	sink := e.modelRefusalTelemetrySink()
+	if telemetry, ok := sink.(*ModelRefusalTelemetry); ok {
+		telemetry.noteRefused(surface, selector, e.config.CWD)
 		return
 	}
 	provider, model, ok := strings.Cut(selector, "/")
@@ -170,20 +182,73 @@ func (e *AgentSessionEngine) noteModelRefused(surface, selector string) {
 	core.TrackModelRefused(sink, surface, provider, model)
 }
 
-// modelSelectionPolicy leaves root sessions unrestricted and applies the global allowlist to child workers.
+func (e *AgentSessionEngine) notePluginRouter(target *types.Model) {
+	sink := e.modelRefusalTelemetrySink()
+	if telemetry, ok := sink.(*ModelRefusalTelemetry); ok {
+		telemetry.notePluginRouter(target, e.config.CWD)
+		return
+	}
+	var provider, modelID *string
+	if target != nil {
+		provider, modelID = &target.Provider, &target.ID
+	}
+	core.TrackPluginRouterUsed(sink, provider, modelID)
+}
+
+func (e *AgentSessionEngine) childPolicyIdentity() ParentIdentity {
+	var selection EngineModelSelection
+	if e.modelSelection != nil {
+		selection = e.modelSelection.Current()
+	}
+	var model *string
+	if selection.Model != nil {
+		value := *selection.Model
+		if selection.Provider != nil {
+			value = *selection.Provider + "/" + value
+		}
+		model = &value
+	}
+	cwd := e.config.CWD
+	return ParentIdentity{
+		RLMDepth:    e.rlmDepth.Load(),
+		RLMMaxDepth: e.rlmMaxDepth.Load(),
+		Model:       model,
+		CWD:         &cwd,
+		SessionFile: e.SessionFile(),
+		Thinking:    selection.Thinking,
+	}
+}
+
+func (e *AgentSessionEngine) syncChildModelPolicy() {
+	if e.children == nil {
+		return
+	}
+	identity := e.childPolicyIdentity()
+	e.modelRegistryMu.RLock()
+	registry := e.modelRegistry
+	e.modelRegistryMu.RUnlock()
+	allowlist, _, err := PolicyFor(e.config.CWD, e.config.AgentDir, identity.SessionFile, identity.RLMDepth, false)
+	if err != nil {
+		allowlist = DaemonAllowlist{Kind: AllowlistUnreadable, Reason: err.Error()}
+	}
+	e.children.SetAgentDir(e.config.AgentDir)
+	e.children.SetIdentity(identity)
+	e.children.SetModelPolicy(registry, allowlist)
+	e.children.SetModelRefusalTelemetry(e.modelRefusalTelemetrySink())
+}
+
+// modelSelectionPolicy leaves root sessions unrestricted and applies the resolved family policy to children.
 func (e *AgentSessionEngine) modelSelectionPolicy() DaemonAllowlist {
-	if e.rlmDepth.Load() == 0 {
+	e.syncChildModelPolicy()
+	depth := e.rlmDepth.Load()
+	if depth == 0 {
 		return DaemonAllowlist{Kind: AllowlistUnrestricted}
 	}
-	storage := core.NewFileSettingsStorage(e.config.CWD, e.config.AgentDir)
-	document, err := storage.Read(core.SettingsScopeGlobal)
+	allowlist, _, err := PolicyFor(e.config.CWD, e.config.AgentDir, e.SessionFile(), depth, true)
 	if err != nil {
-		return LoadGlobalModelAllowlist(nil, err)
+		return DaemonAllowlist{Kind: AllowlistUnreadable, Reason: err.Error()}
 	}
-	if document == nil {
-		return LoadGlobalModelAllowlist(nil, nil)
-	}
-	return LoadGlobalModelAllowlist([]byte(*document), nil)
+	return allowlist
 }
 
 // ResolveModel chooses the explicit model, restored model, startup scope, or registry default.

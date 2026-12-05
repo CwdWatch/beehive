@@ -524,7 +524,10 @@ func (s *rlmChildSessionsExtra) WaitParentTurn(generation uint64, timeout time.D
 // ChildSessionDir creates and returns the artifact directory for this child.
 func (s *rlmChildSessionsExtra) ChildSessionDir(childID string) (string, error) {
 	identity := s.Identity()
-	return core.RlmChildSessionDir(s.agentDir, identity.SessionID, childID)
+	s.modelPolicyMu.RLock()
+	agentDir := s.agentDir
+	s.modelPolicyMu.RUnlock()
+	return core.RlmChildSessionDir(agentDir, identity.SessionID, childID)
 }
 
 // Command routes one daemon command through the supervisor link with a bounded timeout.
