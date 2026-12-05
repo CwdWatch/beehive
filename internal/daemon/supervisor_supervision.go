@@ -170,7 +170,7 @@ type OrphanGeneration struct {
 }
 
 func OrphanGenerationFromDescriptor(pid uint64, path *string) *OrphanGeneration {
-	if pid == 0 || pid > uint64(^uint32(0)) || path == nil {
+	if pid > uint64(^uint32(0)) || path == nil {
 		return nil
 	}
 	return &OrphanGeneration{PID: uint32(pid), Path: *path}

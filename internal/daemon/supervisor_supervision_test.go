@@ -89,7 +89,11 @@ func (p processFake) ID() uint32  { return 14 }
 func (p processFake) Kill() error { *p.calls = append(*p.calls, "kill"); return p.killErr }
 func TestSpawnedWorkerKeepsAndReapsItsProcessGeneration(t *testing.T) {
 	path := "/journal"
-	if OrphanGenerationFromDescriptor(0, &path) != nil || OrphanGenerationFromDescriptor(uint64(^uint32(0))+1, &path) != nil || OrphanGenerationFromDescriptor(1, nil) != nil {
+	zero := OrphanGenerationFromDescriptor(0, &path)
+	if zero == nil || zero.PID != 0 || zero.Path != path {
+		t.Fatalf("zero-pid descriptor generation = %#v, want preserved PID/path", zero)
+	}
+	if OrphanGenerationFromDescriptor(uint64(^uint32(0))+1, &path) != nil || OrphanGenerationFromDescriptor(1, nil) != nil {
 		t.Fatal("invalid process identity accepted")
 	}
 	generation := OrphanGenerationFromDescriptor(14, &path)
