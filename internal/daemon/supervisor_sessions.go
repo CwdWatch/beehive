@@ -431,11 +431,11 @@ func (s *Supervisor) HandleCreate(ctx context.Context, command DaemonCommand, cl
 			return nil, err
 		}
 	}
-	ownerClientID := ""
+	var ownerClientID *string
 	if fields.Lifecycle != nil && *fields.Lifecycle == "clientOwned" {
-		ownerClientID = clientID
+		ownerClientID = &clientID
 	}
-	resident, created, err := s.launchWorker(ctx, command, ownerClientID, RosterFamilySeedCreate)
+	resident, created, err := s.launchWorker(ctx, &command, ownerClientID, RosterFamilySeedCreate)
 	if err != nil {
 		return nil, err
 	}

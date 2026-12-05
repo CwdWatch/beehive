@@ -95,7 +95,7 @@ func (s *Supervisor) liveReuseOperations() ReuseOperations {
 			}
 			return w.Descriptor.Lifecycle
 		},
-		HolderAlive: func(w *ResidentWorker) (bool, error) { return w.routeState().Connected, nil },
+		HolderAlive: func(w *ResidentWorker) (bool, error) { return w.RouteState().Connected, nil },
 		Waitable:    func(w *ResidentWorker) bool { return !s.isStopping(w) },
 		OwnerClientID: func(w *ResidentWorker) string {
 			w.mu.Lock()

@@ -138,7 +138,7 @@ func (s *Supervisor) SeedRosterFamilyEdges(ctx context.Context, root string) []A
 		s.rosterMu.Lock()
 		existing := s.roster.Get(agentID)
 		if existing == nil {
-			existing = s.roster.GetBySessionFile(file)
+			existing = s.roster.BySessionFile(file)
 		}
 		if existing != nil {
 			if existing.SeededCwd != nil && *existing.SeededCwd {
@@ -251,7 +251,7 @@ func (s *Supervisor) SeedRosterLedger(ctx context.Context) {
 		s.rosterMu.Lock()
 		existing := s.roster.Get(agentID)
 		if existing == nil {
-			existing = s.roster.GetBySessionFile(file)
+			existing = s.roster.BySessionFile(file)
 		}
 		if existing != nil {
 			if existing.SeededCwd != nil && *existing.SeededCwd {
@@ -273,7 +273,7 @@ func (s *Supervisor) SeedRosterLedger(ctx context.Context) {
 		s.rosterMu.Lock()
 		existing = s.roster.Get(agentID)
 		if existing == nil {
-			existing = s.roster.GetBySessionFile(file)
+			existing = s.roster.BySessionFile(file)
 		}
 		if existing != nil {
 			s.rosterMu.Unlock()
@@ -289,6 +289,19 @@ func (s *Supervisor) SeedRosterLedger(ctx context.Context) {
 	}
 	updates := s.RefreshDeletedDescendantUsage(ctx)
 	s.PushRosterUpdate(updates, nil)
+}
+
+type supervisorTrackedTask struct {
+	Done <-chan struct{}
+}
+
+func (s *Supervisor) spawnTracked(run func()) supervisorTrackedTask {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		run()
+	}()
+	return supervisorTrackedTask{Done: done}
 }
 
 // SpawnRosterBootSeed runs the one boot ledger seed after worker adoption has settled.

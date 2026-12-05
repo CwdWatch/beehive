@@ -87,9 +87,18 @@ func normalizeDurableModel(object *types.JsonMap) {
 // registry reads happen outside the roster lock; the worker rows are revalidated before writes.
 func (s *Supervisor) PassivateRosterWorker(ctx context.Context, workerID string, ephemeral bool) {
 	s.rosterMu.Lock()
-	owned := s.roster.EntriesForWorker(workerID)
-	unownedAtStart := s.roster.UnownedEntries()
-	s.roster.ForgetWorkerSequences(workerID)
+	ownedRows := s.roster.EntriesForWorker(workerID)
+	owned := make([]AgentRosterEntry, 0, len(ownedRows))
+	for _, row := range ownedRows {
+		owned = append(owned, *row)
+	}
+	unownedAtStart := make([]AgentRosterEntry, 0)
+	for _, row := range s.roster.Entries() {
+		if row.WorkerID == nil {
+			unownedAtStart = append(unownedAtStart, row)
+		}
+	}
+	s.roster.RemoveWorkerGeneration(workerID)
 	s.rosterMu.Unlock()
 	rootSet := s.RosterSeedRoots(ctx)
 	roots := make([]string, 0, len(rootSet))
@@ -127,7 +136,7 @@ func (s *Supervisor) PassivateRosterWorker(ctx context.Context, workerID string,
 			}
 		}
 		if !found {
-			settle = append(settle, row)
+			settle = append(settle, *row)
 		}
 	}
 	for _, row := range settle {

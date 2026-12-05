@@ -316,10 +316,10 @@ func TestPassivationRemovesUnanchoredChildrenAndKeepsTopLevel(t *testing.T) {
 	queuedFields["rlmChildId"] = json.RawMessage(`"sub-queued"`)
 	queuedFields["queuedChild"] = json.RawMessage("true")
 	queuedFile := filepath.Join(sessionsDir, "sub-queued.jsonl")
-	queuedFields["sessionFile"] = mustJSON(t, queuedFile)
+	queuedFields["sessionFile"] = mustJSONForPassivation(t, queuedFile)
 	writePassivationTranscript(t, queuedFile, "queued-session", "/the/queued/cwd", &rootFile, 1)
 	appendPassivationSpawn(t, agentDir, sessionsDir, "sub-queued", rootFile, queuedFile)
-	queued := addPassivationRow(t, s, mustJSON(t, queuedFields), "w-queued")
+	queued := addPassivationRow(t, s, mustJSONForPassivation(t, queuedFields), "w-queued")
 	queue := subscribeDeltaTestClient(t, s, "roster", true)
 	s.PassivateRosterWorker(context.Background(), "w-deleted", false)
 	deletedPush := takeDeltaPush(t, queue)
@@ -460,7 +460,7 @@ func TestRosterSummaryRewritesBroadcastOnlyChangesAndRebaseBaseline(t *testing.T
 	assertNoDeltaPush(t, queue)
 }
 
-func mustJSON(t testing.TB, value any) json.RawMessage {
+func mustJSONForPassivation(t testing.TB, value any) json.RawMessage {
 	t.Helper()
 	encoded, err := json.Marshal(value)
 	if err != nil {

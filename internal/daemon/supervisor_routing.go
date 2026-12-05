@@ -249,7 +249,7 @@ type WakeRoute struct {
 // replay/create operation to the supervisor's saved-session launcher.
 func (s *Supervisor) WakeSavedSession(ctx context.Context, selector string) WakeRoute {
 	unknown := unknownActiveSession(selector)
-	outcome := s.wakeSavedTarget(ctx, unknown, selector, nil, nil)
+	outcome := s.wakeSavedTarget(ctx, errors.New(unknown), selector, nil, nil)
 	switch outcome.Kind {
 	case WakeOutcomeWoken:
 		return WakeRoute{Woken: outcome.Resident}
@@ -272,36 +272,32 @@ func (s *Supervisor) WakeSavedSession(ctx context.Context, selector string) Wake
 // wakeRosterSession revives a passive roster row using its durable transcript path and RLM
 // identity. Existing residents are reused; a concurrent launch joins the session-file owner.
 func (s *Supervisor) wakeRosterSession(ctx context.Context, selector string) (WakeOutcome, bool) {
-	rows := s.roster.ByActiveSessionID(selector)
-	files := make([]string, 0, len(rows))
-	for _, row := range rows {
-		if file, ok := row.Summary["sessionFile"].(string); ok && file != "" {
-			files = append(files, file)
+	s.rosterMu.Lock()
+	entries := s.roster.Entries()
+	s.rosterMu.Unlock()
+	type rosterCandidate struct {
+		file    string
+		summary map[string]any
+	}
+	candidates := make([]rosterCandidate, 0)
+	for _, row := range entries {
+		var summary map[string]any
+		if json.Unmarshal(row.Summary, &summary) != nil {
+			continue
+		}
+		active, _ := summary["activeSessionId"].(string)
+		file, _ := summary["sessionFile"].(string)
+		if active == selector && file != "" {
+			candidates = append(candidates, rosterCandidate{file: file, summary: summary})
 		}
 	}
-	sort.Strings(files)
-	uniqueFiles := files[:0]
-	for _, file := range files {
-		if len(uniqueFiles) == 0 || uniqueFiles[len(uniqueFiles)-1] != file {
-			uniqueFiles = append(uniqueFiles, file)
-		}
-	}
-	if len(uniqueFiles) == 0 {
+	sort.Slice(candidates, func(i, j int) bool { return candidates[i].file < candidates[j].file })
+	if len(candidates) == 0 {
 		return WakeOutcome{}, false
 	}
-	sessionFile := uniqueFiles[0]
-	// Use the matching row, not an arbitrary row sharing the selector, for its durable child
-	// identity. The selector is the active ID; the session path is the actual launch key.
-	var summary map[string]any
-	for _, row := range rows {
-		if row.Summary["sessionFile"] == sessionFile {
-			summary = row.Summary
-			break
-		}
-	}
-	if summary == nil {
-		return WakeOutcome{}, false
-	}
+	// Keep the durable child identity from the same row as the chosen launch path.
+	sessionFile := candidates[0].file
+	summary := candidates[0].summary
 	depth := uint64(0)
 	switch n := summary["rlmDepth"].(type) {
 	case uint64:
@@ -430,10 +426,7 @@ func revivedRuntimeMetadata(summary map[string]any) map[string]any {
 func FailUnsentRequest(resident *ResidentWorker, requestID string) {
 	id := requestID
 	response := responseFailure(&id, "route", WorkerNotConnected, nil)
-	payload, err := json.Marshal(response)
-	if err == nil {
-		resident.ResolvePending(requestID, WorkerReply{Typed: &response})
-	}
+	resident.ResolvePending(requestID, WorkerReply{Typed: &response})
 }
 
 func decodeTypedDaemonResponse(reply WorkerReply) (DaemonResponse, error) {
@@ -496,14 +489,18 @@ func (s *Supervisor) tombstoneSavedRLMChild(ctx context.Context, selector string
 			return fmt.Errorf("stopped RLM subagent %q is not in the spawn ledger", selector)
 		}
 		canonical := CanonicalSessionPath(sessionFile)
-		for _, descriptor := range LoadDescriptors(s.descriptorDir, s.options.SocketPath) {
+		descriptors, loadErr := LoadDescriptors(s.descriptorDir, s.options.SocketPath)
+		if loadErr != nil {
+			return fmt.Errorf("read worker descriptors before deleting RLM subagent: %w", loadErr)
+		}
+		for _, descriptor := range descriptors {
 			sameSession := descriptor.SessionFile != "" && CanonicalSessionPath(descriptor.SessionFile) == canonical
 			if sameSession && !WorkerProcessGone(ctx, descriptor.PID, descriptor.ProcessStartID) {
 				return fmt.Errorf("deleted RLM subagent %q: worker %s (pid %d) is still running; delete refused until it exits", selector, descriptor.WorkerID, descriptor.PID)
 			}
 		}
 	}
-	live := s.liveSessionFiles(ctx)
+	live := s.liveSessionFiles()
 	if s.registry.FindBySessionFile(sessionFile) != nil {
 		return nil
 	}
@@ -512,7 +509,7 @@ func (s *Supervisor) tombstoneSavedRLMChild(ctx context.Context, selector string
 	}
 	s.captureDeletedChildUsage(ctx, sessionFile, resolvedID, "rlm_delete")
 	RemoveSessionArtifacts(sessionFile)
-	changed := s.refreshDeletedDescendantUsage(ctx)
+	changed := s.RefreshDeletedDescendantUsage(ctx)
 	canonical := CanonicalSessionPath(sessionFile)
 	var removed []string
 	s.rosterMu.Lock()
@@ -521,6 +518,6 @@ func (s *Supervisor) tombstoneSavedRLMChild(ctx context.Context, selector string
 		s.roster.Delete(row.AgentID)
 	}
 	s.rosterMu.Unlock()
-	s.pushRosterUpdate(changed, removed)
+	s.PushRosterUpdate(changed, removed)
 	return nil
 }

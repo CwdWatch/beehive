@@ -122,7 +122,7 @@ func (s *Supervisor) adoptPersistedWorker(ctx context.Context, path string, desc
 	var child WorkerProcess
 	var err error
 	if alive {
-		err = s.connectWorker(ctx, resident, WorkerConnectDeadline())
+		err = s.connectWorker(ctx, resident, workerConnectDeadline())
 		if err == nil && !s.refreshRosterEntry(ctx, resident) {
 			resident.MarkIdentityQuarantined()
 			s.spawnIdentityReconciliationRetry(resident)
@@ -140,7 +140,18 @@ func (s *Supervisor) adoptPersistedWorker(ctx context.Context, path string, desc
 			s.logLine(fmt.Sprintf("could not read recovery journal for %s: %v", workerID, openErr))
 			return AdoptionFailed
 		}
-		if !journal.ReadInterrupted() {
+		interrupted := false
+		for _, record := range journal.GetLatest() {
+			if record.Busy {
+				interrupted = true
+				break
+			}
+		}
+		if closeErr := journal.Close(); closeErr != nil {
+			s.logLine(fmt.Sprintf("could not close recovery journal for %s: %v", workerID, closeErr))
+			return AdoptionFailed
+		}
+		if !interrupted {
 			s.logLine(fmt.Sprintf("session worker %s was idle at exit; not revived", workerID))
 			return AdoptionSkippedIdle
 		}
@@ -156,7 +167,7 @@ func (s *Supervisor) adoptPersistedWorker(ctx context.Context, path string, desc
 	}
 	s.registry.Insert(resident)
 	if child != nil {
-		s.spawnMonitor(resident, child, child.ID(), nil)
+		s.spawnMonitor(resident, child, uint64(child.ID()), nil)
 	} else {
 		s.spawnMonitor(resident, nil, pid, nil)
 	}
@@ -275,7 +286,8 @@ func (s *Supervisor) HandleWorkerRegister(ctx context.Context, commandID, typeNa
 	descriptor.SocketPath = registration.SocketPath
 	descriptor.WorkerInstanceID = registration.WorkerInstanceID
 	if registration.SessionID != nil {
-		descriptor.RootSessionID = *registration.SessionID
+		value := *registration.SessionID
+		descriptor.RootSessionID = &value
 	}
 	descriptor.Lifecycle = "ready"
 	resident.Descriptor = descriptor
@@ -290,11 +302,8 @@ func (s *Supervisor) HandleWorkerRegister(ctx context.Context, commandID, typeNa
 	if instanceChanged {
 		s.noteWorkerGeneration(resident, descriptor.WorkerInstanceID)
 	}
-	var sessionID, sessionFile *string
-	if descriptor.RootSessionID != "" {
-		value := descriptor.RootSessionID
-		sessionID = &value
-	}
+	sessionID := descriptor.RootSessionID
+	var sessionFile *string
 	if descriptor.SessionFile != "" {
 		value := descriptor.SessionFile
 		sessionFile = &value
@@ -341,7 +350,7 @@ func (s *Supervisor) adoptRegisteredWorker(ctx context.Context, registration Wor
 	if err := json.Unmarshal(raw, &descriptor); err != nil {
 		return nil, fmt.Errorf("invalid descriptor %s: %w", path, err)
 	}
-	if err := ValidateWorkerDescriptor(descriptor, s.options.SocketPath); err != nil {
+	if err := ValidateDescriptor(descriptor, s.options.SocketPath); err != nil {
 		return nil, err
 	}
 	if descriptor.AuthenticationToken != token {
@@ -369,7 +378,7 @@ func (s *Supervisor) adoptRegisteredWorker(ctx context.Context, registration Wor
 		s.finishTombstonedStop(ctx, resident, true)
 		return nil, fmt.Errorf("registration refused: worker stop is in progress")
 	}
-	if err := s.connectWorker(ctx, resident, WorkerConnectDeadline()); err != nil {
+	if err := s.connectWorker(ctx, resident, workerConnectDeadline()); err != nil {
 		return nil, err
 	}
 	if !s.refreshRosterEntry(ctx, resident) {

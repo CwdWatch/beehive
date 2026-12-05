@@ -35,8 +35,8 @@ func scheduledSessionHeartbeat(job core.AgentCronJob, activeSessionID string) bo
 }
 
 func (w *Worker) handleCronList(payload map[string]any) map[string]any {
-	if response := w.requireCreated("cron_list"); response != nil {
-		return response
+	if err := w.requireCreated("cron_list"); err != nil {
+		return RPCError(nil, false, "cron_list", err.Error())
 	}
 	includeInactive, _ := payload["includeInactive"].(bool)
 	selectorValue, selectorPresent := payload["activeSessionId"]
@@ -61,8 +61,8 @@ func (w *Worker) handleCronList(payload map[string]any) map[string]any {
 }
 
 func (w *Worker) handleHeartbeatsList() map[string]any {
-	if response := w.requireCreated("heartbeats_list"); response != nil {
-		return response
+	if err := w.requireCreated("heartbeats_list"); err != nil {
+		return RPCError(nil, false, "heartbeats_list", err.Error())
 	}
 	summary := w.summaryInputsAndSnapshot()
 	w.bindStoreArtifact(summary.Core)
@@ -88,8 +88,8 @@ func (w *Worker) handleHeartbeatsList() map[string]any {
 }
 
 func (w *Worker) handleHeartbeatManage(payload map[string]any) map[string]any {
-	if response := w.requireCreated("heartbeat_manage"); response != nil {
-		return response
+	if err := w.requireCreated("heartbeat_manage"); err != nil {
+		return RPCError(nil, false, "heartbeat_manage", err.Error())
 	}
 	active, _ := payload["activeSessionId"].(string)
 	id, _ := payload["jobId"].(string)
@@ -115,7 +115,7 @@ func (w *Worker) handleHeartbeatManage(payload map[string]any) map[string]any {
 		} else if action == "stop" {
 			mapped = core.HeartbeatManagementStop
 		}
-		job, err = w.scheduled.Store().ManageHeartbeatByID(active, id, mapped, core.NowMillis())
+		job, err = w.scheduled.Store().ManageHeartbeat(active, id, mapped, core.NowMillis())
 	}
 	if err != nil {
 		return RPCError(nil, false, "heartbeat_manage", err.Error())
@@ -131,8 +131,8 @@ func (w *Worker) handleHeartbeatManage(payload map[string]any) map[string]any {
 }
 
 func (w *Worker) handleCronAdd(payload map[string]any) map[string]any {
-	if response := w.requireCreated("cron_add"); response != nil {
-		return response
+	if err := w.requireCreated("cron_add"); err != nil {
+		return RPCError(nil, false, "cron_add", err.Error())
 	}
 	binding := w.sessionJobBinding()
 	if binding.SessionFile == "" {
@@ -150,8 +150,8 @@ func (w *Worker) handleCronAdd(payload map[string]any) map[string]any {
 }
 
 func (w *Worker) handleCronCancel(payload map[string]any) map[string]any {
-	if response := w.requireCreated("cron_cancel"); response != nil {
-		return response
+	if err := w.requireCreated("cron_cancel"); err != nil {
+		return RPCError(nil, false, "cron_cancel", err.Error())
 	}
 	id, _ := payload["jobId"].(string)
 	w.bindCurrentStoreArtifact()
@@ -168,15 +168,12 @@ func (w *Worker) handleCronCancel(payload map[string]any) map[string]any {
 }
 
 func (w *Worker) handleHeartbeatGet(payload map[string]any) map[string]any {
-	if response := w.requireCreated("heartbeat_get"); response != nil {
-		return response
+	if err := w.requireCreated("heartbeat_get"); err != nil {
+		return RPCError(nil, false, "heartbeat_get", err.Error())
 	}
 	active, _ := payload["activeSessionId"].(string)
 	w.bindCurrentStoreArtifact()
-	jobs, err := w.scheduled.Store().SessionHeartbeats()
-	if err != nil {
-		return RPCError(nil, false, "heartbeat_get", err.Error())
-	}
+	jobs := w.scheduled.Store().SessionHeartbeats(active)
 	matches := make([]core.AgentCronJob, 0)
 	for _, job := range jobs {
 		if scheduledSessionHeartbeat(job, active) {
@@ -193,8 +190,8 @@ func (w *Worker) handleHeartbeatGet(payload map[string]any) map[string]any {
 }
 
 func (w *Worker) handleHeartbeatSet(payload map[string]any) map[string]any {
-	if response := w.requireCreated("heartbeat_set"); response != nil {
-		return response
+	if err := w.requireCreated("heartbeat_set"); err != nil {
+		return RPCError(nil, false, "heartbeat_set", err.Error())
 	}
 	rawMode, modeIsString := payload["deliveryMode"].(string)
 	var modeInput *string
@@ -221,8 +218,8 @@ func (w *Worker) handleHeartbeatSet(payload map[string]any) map[string]any {
 }
 
 func (w *Worker) handleHeartbeatUpdate(payload map[string]any) map[string]any {
-	if response := w.requireCreated("heartbeat_update"); response != nil {
-		return response
+	if err := w.requireCreated("heartbeat_update"); err != nil {
+		return RPCError(nil, false, "heartbeat_update", err.Error())
 	}
 	active, _ := payload["activeSessionId"].(string)
 	action, _ := payload["action"].(string)

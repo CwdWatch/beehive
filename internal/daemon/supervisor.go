@@ -21,37 +21,39 @@ import (
 // Supervisor is the daemon process coordinator. Its durable state is kept under
 // descriptorDir; workers and clients are supervised for the lifetime of Run.
 type Supervisor struct {
-	options               SupervisorOptions
-	descriptorDir         string
-	mu                    sync.Mutex
-	listener              net.Listener
-	closed                bool
-	registry              *SessionRegistry
-	events                chan json.RawMessage
-	subscribers           *SessionSubscribers
-	clientConnections     map[string]string
-	shuttingDown          atomic.Bool
-	shutdownStarted       atomic.Bool
-	acceptExit            atomic.Bool
-	shutdownNotify        chan struct{}
-	openingFiles          map[string]*sync.Mutex
-	pendingSessionNames   map[string]struct{}
-	inputPauses           *SupervisorPauseTable
-	boundSocketIdentity   os.FileInfo
-	sessionBindings       *sessionBindingTable
-	log                   *RotatingLog
-	telemMu               sync.Mutex
-	telem                 *TelemetryClient
-	daemonEventCountsMu   sync.Mutex
-	daemonEventCounts     DaemonEventCounts
-	rlmLedgerMu           sync.Mutex
-	rlmLedger             *RLMChildLedger
-	lastPublishedRosterMu sync.Mutex
-	lastPublishedRoster   map[string]json.RawMessage
-	rosterMu              sync.Mutex
-	roster                *AgentRoster
-	passiveCatalog        *PassiveCatalog
-	compactionJournal     *TerminalCompactionJournal
+	options                    SupervisorOptions
+	descriptorDir              string
+	mu                         sync.Mutex
+	listener                   net.Listener
+	closed                     bool
+	registry                   *SessionRegistry
+	events                     chan json.RawMessage
+	subscribers                *SessionSubscribers
+	clientConnections          map[string]string
+	shuttingDown               atomic.Bool
+	shutdownStarted            atomic.Bool
+	acceptExit                 atomic.Bool
+	shutdownNotify             chan struct{}
+	openingFiles               map[string]*sync.Mutex
+	pendingSessionNames        map[string]struct{}
+	inputPauses                *SupervisorPauseTable
+	boundSocketIdentity        os.FileInfo
+	sessionBindings            *sessionBindingTable
+	log                        *RotatingLog
+	telemMu                    sync.Mutex
+	telem                      *TelemetryClient
+	daemonEventCountsMu        sync.Mutex
+	daemonEventCounts          DaemonEventCounts
+	rlmLedgerMu                sync.Mutex
+	rlmLedger                  *RLMChildLedger
+	lastPublishedRosterMu      sync.Mutex
+	lastPublishedRoster        map[string]json.RawMessage
+	rosterMu                   sync.Mutex
+	roster                     *AgentRoster
+	pendingRegistrationSeedsMu sync.Mutex
+	pendingRegistrationSeeds   []supervisorTrackedTask
+	passiveCatalog             *PassiveCatalog
+	compactionJournal          *TerminalCompactionJournal
 }
 
 // NewSupervisor prepares the descriptor and agent directories and persists

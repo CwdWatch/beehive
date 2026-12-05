@@ -228,7 +228,12 @@ func (s *Supervisor) ReportDormantScheduledJobs(ctx context.Context) {
 	}
 }
 func (s *Supervisor) publishSessionEvent(activeSessionID string, payload any) {
-	result := s.subscribers.Publish(activeSessionID, payload)
+	encoded, err := json.Marshal(payload)
+	if err != nil {
+		s.logLine("could not encode session event: " + err.Error())
+		return
+	}
+	result := s.subscribers.Publish(activeSessionID, encoded)
 	if len(result.Lagged) != 0 {
 		s.logLine("clients " + strings.Join(result.Lagged, ", ") + " lagged on the session event queue: frames dropped (session " + activeSessionID + ")")
 	}

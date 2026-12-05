@@ -23,7 +23,7 @@ type deltaWatermark struct {
 }
 
 func NewAgentRoster() *AgentRoster {
-	return &AgentRoster{entries: map[string]types.AgentRosterEntry{}, agentIDByActiveSessionID: map[string]string{}, agentIDBySessionFile: map[string]string{}, deletedDescendantUsage: map[string]SessionUsageSummary{}, watermarks: map[string]deltaWatermark{}}
+	return &AgentRoster{entries: map[string]*types.AgentRosterEntry{}, agentIDByActiveSessionID: map[string]string{}, agentIDBySessionFile: map[string]string{}, deletedDescendantUsage: map[string]SessionUsageSummary{}, watermarks: map[string]deltaWatermark{}}
 }
 
 // NoteWorkerGeneration resets ordering when a worker process is replaced.
@@ -80,7 +80,7 @@ func (r *AgentRoster) WriteSummary(raw json.RawMessage, workerID, statusLabel *s
 		value := true
 		queuedPtr = &value
 	}
-	return r.store(raw, queuedPtr, workerID, statusLabel, nil)
+	return r.store(raw, queuedPtr, nil, workerID, statusLabel)
 }
 func (r *AgentRoster) WriteSeeded(raw json.RawMessage, seededCwd bool) types.AgentRosterEntry {
 	var seeded *bool
@@ -88,7 +88,7 @@ func (r *AgentRoster) WriteSeeded(raw json.RawMessage, seededCwd bool) types.Age
 		value := true
 		seeded = &value
 	}
-	return r.store(raw, nil, nil, nil, seeded)
+	return r.store(raw, nil, seeded, nil, nil)
 }
 func (r *AgentRoster) store(raw json.RawMessage, queued, seeded *bool, workerID, statusLabel *string) types.AgentRosterEntry {
 	queuedValue := queued != nil && *queued
