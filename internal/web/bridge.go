@@ -2,10 +2,12 @@ package web
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/sha1"
 	"encoding/base64"
 	"encoding/binary"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -58,11 +60,13 @@ func (s *appState) bridge(w http.ResponseWriter, r *http.Request) {
 	}
 	go func() {
 		defer close(done)
+		defer client.Close()
 		br := bufio.NewReader(daemon)
 		for {
 			line, e := br.ReadString('\n')
+			line = strings.TrimRight(line, "\r\n")
 			if len(line) > 0 {
-				if writeMessage(1, []byte(strings.TrimSuffix(line, "\n"))) != nil {
+				if writeMessage(1, []byte(line)) != nil {
 					return
 				}
 			}
@@ -78,7 +82,12 @@ func (s *appState) bridge(w http.ResponseWriter, r *http.Request) {
 		}
 		switch op {
 		case 1:
-			if _, e = daemon.Write(append(p, '\n')); e != nil {
+			var compact bytes.Buffer
+			if json.Compact(&compact, p) != nil {
+				return
+			}
+			compact.WriteByte('\n')
+			if _, e = io.Copy(daemon, &compact); e != nil {
 				return
 			}
 		case 8:
