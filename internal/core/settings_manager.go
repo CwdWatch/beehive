@@ -55,8 +55,19 @@ func (m *SettingsManager) Reload() error {
 	m.merged = DeepMerge(m.merged, m.runtimeOverrides)
 	return nil
 }
-func (m *SettingsManager) Settings() Settings       { return m.merged }
-func (m *SettingsManager) GlobalSettings() Settings { return m.global }
+func (m *SettingsManager) Settings() Settings        { return m.merged }
+func (m *SettingsManager) GlobalSettings() Settings  { return m.global }
+func (m *SettingsManager) ProjectSettings() Settings { return m.project }
+func (m *SettingsManager) DrainErrors() []SettingsError {
+	errors := m.errors
+	m.errors = nil
+	return errors
+}
+
+func (m *SettingsManager) refreshMerged() {
+	m.merged = DeepMerge(m.global, m.project)
+	m.merged = DeepMerge(m.merged, m.runtimeOverrides)
+}
 
 // BranchSummarySettings returns the merged settings for branch-summary generation.
 func (m *SettingsManager) BranchSummarySettings() BranchSummarySettings {
@@ -71,6 +82,7 @@ func (m *SettingsManager) ApplyOverrides(s Settings) {
 	m.merged = DeepMerge(m.merged, s)
 }
 func (m *SettingsManager) save(fields ...string) error {
+	m.refreshMerged()
 	data, e := json.MarshalIndent(m.global, "", "  ")
 	if e != nil {
 		return e
@@ -150,7 +162,7 @@ func (m *SettingsManager) RecordModelUse(provider, model string) {
 		}
 	}
 	m.global.recentModels = recent
-	m.merged = DeepMerge(m.global, m.project)
+	m.refreshMerged()
 }
 func (m *SettingsManager) SetDefaultServiceTier(tier string) error {
 	m.global.defaultServiceTier = &tier

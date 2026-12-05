@@ -1,6 +1,10 @@
 package core
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/csmoke66/beehive/internal/types"
+)
 
 func TestSettingsLoadMigratesLegacyFields(t *testing.T) {
 	manager, _ := newInteractiveSettings(t, `{
@@ -38,10 +42,109 @@ func TestSettingsLoadMigratesLegacyFields(t *testing.T) {
 	}
 }
 
+func TestSettingsManagerSettersPersistAndReapplyRuntimeOverrides(t *testing.T) {
+	manager, storage := newInteractiveSettings(t, `{}`, `{}`)
+	runtimeProvider := "runtime"
+	manager.ApplyOverrides(Settings{defaultProvider: &runtimeProvider})
+	if err := manager.SetSteeringMode(QueueModeOneAtATime); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.SetFollowUpMode(QueueModeAll); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.SetDefaultThinkingLevel(ThinkingLevelHigh); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.SetTransport(TransportSSE); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.SetRlmMaxDepth(3); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.SetTelemetryEnabled(false); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.SetOnboardingShown(true); err != nil {
+		t.Fatal(err)
+	}
+	if manager.GetSteeringMode() != QueueModeOneAtATime || manager.GetFollowUpMode() != QueueModeAll || *manager.GetDefaultThinkingLevel() != ThinkingLevelHigh || manager.GetTransport() != TransportSSE {
+		t.Fatal("settings setters did not update merged values")
+	}
+	if provider := manager.GetDefaultProvider(); provider == nil || *provider != runtimeProvider {
+		t.Fatalf("settings setter discarded runtime overrides: %v", provider)
+	}
+	reloaded := NewSettingsManager(storage)
+	if reloaded.GetSteeringMode() != QueueModeOneAtATime || reloaded.GetFollowUpMode() != QueueModeAll || *reloaded.GetDefaultThinkingLevel() != ThinkingLevelHigh || reloaded.GetTransport() != TransportSSE || reloaded.GetTelemetryEnabled() || !reloaded.GetOnboardingShown() {
+		t.Fatal("settings setters did not persist all settings")
+	}
+	if depth := reloaded.GetRlmMaxDepth(); depth == nil || *depth != 3 {
+		t.Fatalf("settings setter did not persist RLM depth: %v", depth)
+	}
+}
+
+func TestSettingsManagerAccessors(t *testing.T) {
+	manager, _ := newInteractiveSettings(t, `{
+		"onboardingCompleted": true,
+		"defaultServiceTier": " FLEX ",
+		"pythonCellTimeoutMs": 0,
+		"agentInbox": {"enabled": false, "reminderIntervalMs": 0},
+		"transport": "sse",
+		"requestTiming": true,
+		"sessionDir": "~/custom",
+		"terminal": {"fullscreenMouse": false, "showImages": false},
+		"markdown": {"codeBlockIndent": "\t"},
+		"branchSummary": {"skipPrompt": true},
+		"treeFilterMode": "all",
+		"telemetry": {"enabled": true},
+		"rlmMaxDepth": 4
+	}`, `{"telemetry": {"enabled": false}}`)
+	if !manager.GetOnboardingShown() || manager.GetDefaultServiceTier() != types.ServiceTierFlex {
+		t.Fatal("onboarding fallback or service-tier parsing failed")
+	}
+	if manager.GetPythonCellTimeoutMs() != 0 || manager.GetAgentInboxEnabled() || manager.GetAgentInboxReminderIntervalMs() != 0 {
+		t.Fatal("explicit zero or disabled inbox settings were not preserved")
+	}
+	if manager.GetTransport() != TransportSSE || !manager.GetRequestTiming() || !manager.GetBranchSummarySkipPrompt() {
+		t.Fatal("settings manager accessors returned unexpected merged values")
+	}
+	if manager.GetCodeBlockIndent() != "\t" || manager.GetFullscreenMouse() || manager.GetShowImages() || manager.GetTreeFilterMode() != "all" {
+		t.Fatal("terminal, markdown, or tree accessors returned unexpected values")
+	}
+	if manager.GetTelemetryEnabled() || manager.TelemetryEnabledSetting() == nil || *manager.TelemetryEnabledSetting() {
+		t.Fatal("telemetry did not resolve conservatively across scopes")
+	}
+	if depth := manager.GetRlmMaxDepth(); depth == nil || *depth != 4 {
+		t.Fatalf("global RLM depth was not returned: %v", depth)
+	}
+	t.Setenv("HOME", "/tmp/beehive-home")
+	if directory := manager.GetSessionDir(); directory == nil || *directory != "/tmp/beehive-home/custom" {
+		t.Fatalf("home-relative session directory was not expanded: %v", directory)
+	}
+}
+
+func TestSettingsManagerAccessorDefaults(t *testing.T) {
+	manager, _ := newInteractiveSettings(t, `{}`, `{}`)
+	if manager.GetCodeBlockIndent() != "  " || !manager.GetFullscreenMouse() || !manager.GetShowImages() {
+		t.Fatal("markdown or terminal defaults changed")
+	}
+	if manager.GetTreeFilterMode() != "user-only" || manager.GetDefaultServiceTier() != types.ServiceTierDefault {
+		t.Fatal("tree-filter or service-tier defaults changed")
+	}
+	if manager.GetPythonCellTimeoutMs() != DefaultPythonCellTimeoutMS || !manager.GetAgentInboxEnabled() || manager.GetAgentInboxReminderIntervalMs() != DefaultAgentInboxReminderIntervalMS {
+		t.Fatal("Python timeout or inbox defaults changed")
+	}
+	if manager.GetTransport() != TransportAuto || !manager.GetTelemetryEnabled() || manager.TelemetryEnabledSetting() != nil {
+		t.Fatal("transport or telemetry defaults changed")
+	}
+}
+
 func TestInvalidSettingsJSONIsReportedOnLoad(t *testing.T) {
 	manager, _ := newInteractiveSettings(t, `{`, `{}`)
 	if len(manager.Errors()) != 1 || manager.Errors()[0].Scope != SettingsScopeGlobal {
 		t.Fatalf("invalid settings JSON was not reported: %v", manager.Errors())
+	}
+	if drained := manager.DrainErrors(); len(drained) != 1 || len(manager.Errors()) != 0 {
+		t.Fatalf("settings errors were not drained: drained=%v remaining=%v", drained, manager.Errors())
 	}
 }
 

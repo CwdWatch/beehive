@@ -50,6 +50,11 @@ const (
 	TransportWebSocketCached TransportSetting = "websocket-cached"
 )
 
+const (
+	DefaultPythonCellTimeoutMS          uint64 = 60_000
+	DefaultAgentInboxReminderIntervalMS uint64 = 600_000
+)
+
 type AutonomousLimitSetting json.RawMessage
 type CompactionSettings struct {
 	ReserveTokens    *uint64 `json:"reserveTokens,omitempty"`
