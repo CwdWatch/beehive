@@ -1,6 +1,10 @@
 package telemetry
 
-import "testing"
+import (
+	"encoding/json"
+	"math"
+	"testing"
+)
 
 func TestPropertiesMergeRejectsStructuredValues(t *testing.T) {
 	base := NewProperties()
@@ -30,5 +34,15 @@ func TestPropertiesMergeRetainsNestedPrimitiveMaps(t *testing.T) {
 	got, ok := value.(Properties)
 	if !ok || got["models"] != 120 {
 		t.Fatalf("merged nested map = %#v, want an independent map with models=120", value)
+	}
+}
+
+func TestPropertiesRejectNonJSONNumbers(t *testing.T) {
+	properties := NewProperties()
+	properties.Set("nan", math.NaN())
+	properties.Set("infinite", math.Inf(1))
+	properties.Set("invalid-number", json.Number("not a number"))
+	if !properties.IsEmpty() {
+		t.Fatalf("accepted non-JSON numbers: %#v", properties)
 	}
 }

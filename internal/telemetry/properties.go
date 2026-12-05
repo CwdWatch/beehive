@@ -1,6 +1,10 @@
 package telemetry
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"math"
+	"strings"
+)
 
 type Properties map[string]any
 
@@ -28,9 +32,18 @@ func (p Properties) Get(key string) (any, bool) { v, ok := p[key]; return v, ok 
 func (p Properties) Len() int                   { return len(p) }
 func (p Properties) IsEmpty() bool              { return len(p) == 0 }
 func isPrimitive(v any) bool {
-	switch v.(type) {
-	case nil, string, bool, float32, float64, int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64, json.Number:
+	switch value := v.(type) {
+	case nil, string, bool, int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64:
 		return true
+	case float32:
+		number := float64(value)
+		return !math.IsNaN(number) && !math.IsInf(number, 0)
+	case float64:
+		return !math.IsNaN(value) && !math.IsInf(value, 0)
+	case json.Number:
+		text := value.String()
+		return text != "" && strings.TrimSpace(text) == text && json.Valid([]byte(text)) && (text[0] == '-' || text[0] >= '0' && text[0] <= '9')
+	default:
+		return false
 	}
-	return false
 }
