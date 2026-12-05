@@ -2,6 +2,8 @@ package daemon
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -35,5 +37,38 @@ func TestPassivatedSummaryRetainsDurableFieldsAndRegistrationMarks(t *testing.T)
 	}
 	if model["provider"] != "p" || model["modelId"] != "m" {
 		t.Errorf("durable model=%v", model)
+	}
+}
+
+func TestFamilyEdgesResolvesMovedEndpointsAndDropsStaleChildren(t *testing.T) {
+	root := t.TempDir()
+	agentDir := filepath.Join(root, "agent")
+	sessionsDir := filepath.Join(root, "sessions")
+	if err := os.MkdirAll(sessionsDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"root.jsonl", "moved-child.jsonl"} {
+		if err := os.WriteFile(filepath.Join(sessionsDir, name), []byte("{}\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ledger := NewRLMChildLedger(agentDir, sessionsDir)
+	for _, record := range []map[string]any{
+		{"op": "spawn", "at": "now", "childId": "moved", "parent": "/old/root.jsonl", "child": "/old/moved-child.jsonl", "depth": 1, "name": "moved"},
+		{"op": "spawn", "at": "now", "childId": "stale", "parent": "/old/root.jsonl", "child": "/old/gone.jsonl", "depth": 1, "name": "stale"},
+	} {
+		if err := ledger.Append(record); err != nil {
+			t.Fatal(err)
+		}
+	}
+	edges, err := ledger.FamilyEdges([]string{filepath.Join(sessionsDir, "root.jsonl")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(edges) != 1 || edges[0].ChildID != "moved" || edges[0].Child != CanonicalSessionPath(filepath.Join(sessionsDir, "moved-child.jsonl")) {
+		t.Fatalf("live family edges=%+v", edges)
+	}
+	if ledger.EdgeIsLive("stale", "/old/gone.jsonl") {
+		t.Fatal("missing endpoint was considered live")
 	}
 }

@@ -42,7 +42,9 @@ func (s *Supervisor) HandleRosterUnsubscribe(commandID, typeName string) DaemonR
 func (s *Supervisor) RosterSeedRoots(ctx context.Context) map[string]struct{} {
 	roots := make(map[string]struct{})
 	for _, resident := range s.registry.List() {
+		resident.mu.Lock()
 		descriptor := resident.Descriptor
+		resident.mu.Unlock()
 		root := descriptor.SessionFile
 		if root == "" && descriptor.CreateCommand.SessionPath != nil {
 			root = *descriptor.CreateCommand.SessionPath
@@ -166,6 +168,9 @@ func (s *Supervisor) writeRosterSummaryForResident(_ context.Context, resident *
 func (s *Supervisor) PushRosterUpdate(changed []AgentRosterEntry, removed []string) {
 	s.lastPublishedRosterMu.Lock()
 	defer s.lastPublishedRosterMu.Unlock()
+	if s.lastPublishedRoster == nil {
+		s.lastPublishedRoster = make(map[string]json.RawMessage)
+	}
 	kept := changed[:0]
 	for _, entry := range changed {
 		data, err := json.Marshal(entry)
@@ -203,6 +208,9 @@ func (s *Supervisor) PushRosterUpdateUnguarded(changed []AgentRosterEntry, remov
 	}
 	s.lastPublishedRosterMu.Lock()
 	defer s.lastPublishedRosterMu.Unlock()
+	if s.lastPublishedRoster == nil {
+		s.lastPublishedRoster = make(map[string]json.RawMessage)
+	}
 	for _, entry := range changed {
 		if data, err := json.Marshal(entry); err == nil {
 			s.lastPublishedRoster[entry.AgentID] = data
@@ -219,8 +227,19 @@ func (s *Supervisor) PushRosterUpdateUnguarded(changed []AgentRosterEntry, remov
 
 // jsonValuesEqual follows serde_json Value equality: object key order is not semantic.
 func jsonValuesEqual(a, b []byte) bool {
-	var left, right any
-	if json.Unmarshal(a, &left) != nil || json.Unmarshal(b, &right) != nil {
+	decode := func(raw []byte) (any, error) {
+		decoder := json.NewDecoder(bytes.NewReader(raw))
+		decoder.UseNumber()
+		var value any
+		err := decoder.Decode(&value)
+		return value, err
+	}
+	left, err := decode(a)
+	if err != nil {
+		return bytes.Equal(a, b)
+	}
+	right, err := decode(b)
+	if err != nil {
 		return bytes.Equal(a, b)
 	}
 	return reflect.DeepEqual(left, right)

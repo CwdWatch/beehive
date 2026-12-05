@@ -91,23 +91,19 @@ func (s *Supervisor) PassivateRosterWorker(ctx context.Context, workerID string,
 	unownedAtStart := s.roster.UnownedEntries()
 	s.roster.ForgetWorkerSequences(workerID)
 	s.rosterMu.Unlock()
-	roots := s.RosterSeedRoots(ctx)
+	rootSet := s.RosterSeedRoots(ctx)
+	roots := make([]string, 0, len(rootSet))
+	for root := range rootSet {
+		roots = append(roots, root)
+	}
 	ledger, err := s.rlmSpawnLedgerFor(nil)
 	anchored := make(map[string]struct{})
 	if err == nil {
-		edges, _, readErr := ledger.Read()
-		err = readErr
+		var edges []RlmLedgerEdge
+		edges, err = ledger.FamilyEdges(roots)
 		if err == nil {
-			parentByChild := make(map[string]string, len(edges))
 			for _, edge := range edges {
-				if !edge.Deleted {
-					parentByChild[CanonicalSessionPath(edge.Child)] = CanonicalSessionPath(edge.Parent)
-				}
-			}
-			for _, edge := range edges {
-				if !edge.Deleted && FamilyDescendsFrom(parentByChild, CanonicalSessionPath(edge.Parent), roots) {
-					anchored[CanonicalSessionPath(edge.Child)] = struct{}{}
-				}
+				anchored[CanonicalSessionPath(edge.Child)] = struct{}{}
 			}
 		}
 	}

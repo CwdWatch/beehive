@@ -1,0 +1,72 @@
+package daemon
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestDeletedDescendantUsageFoldsTombstonesAndSkipsDuplicateOrLivePaths(t *testing.T) {
+	base := t.TempDir()
+	agentDir := filepath.Join(base, "agent")
+	sessionsDir := filepath.Join(base, "sessions")
+	artifactDir := filepath.Join(agentDir, RlmSessionArtifactsDir, "partition", "nested")
+	if err := os.MkdirAll(sessionsDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(artifactDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	ledger := NewRLMChildLedger(agentDir, sessionsDir)
+	root := filepath.Join(sessionsDir, "root.jsonl")
+	middle := filepath.Join(artifactDir, "middle.jsonl")
+	leaf := filepath.Join(artifactDir, "leaf.jsonl")
+	duplicate := filepath.Join(artifactDir, "duplicate.jsonl")
+	live := filepath.Join(artifactDir, "live.jsonl")
+	for _, file := range []string{middle, leaf, duplicate, live} {
+		if err := os.WriteFile(file, []byte(`{"type":"session","id":"x","timestamp":"t","cwd":"/"}`+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	leafTranscript := `{"type":"session","id":"leaf","timestamp":"t","cwd":"/"}` + "\n" +
+		`{"type":"message","id":"m","timestamp":"t","message":{"role":"assistant","usage":{"input":3,"output":4,"cacheRead":0,"cacheWrite":0,"totalTokens":7,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}}}}` + "\n"
+	if err := os.WriteFile(leaf, []byte(leafTranscript), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	appendDeleted := func(id, parent, child string, usage *SessionUsageSummary) {
+		t.Helper()
+		if err := ledger.Append(map[string]any{"op": "spawn", "at": "now", "childId": id, "parent": parent, "child": child, "depth": 1, "name": id}); err != nil {
+			t.Fatal(err)
+		}
+		if err := ledger.AppendDeleteWithUsage(id, child, "user", usage, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	appendDeleted("middle", root, middle, &SessionUsageSummary{InputTokens: 2, OutputTokens: 1, Cost: 1})
+	appendDeleted("leaf", middle, leaf, nil)
+	appendDeleted("duplicate-first", root, duplicate, &SessionUsageSummary{InputTokens: 5})
+	appendDeleted("duplicate-second", filepath.Join(sessionsDir, "other.jsonl"), duplicate, &SessionUsageSummary{InputTokens: 99})
+	appendDeleted("also-live", root, live, &SessionUsageSummary{InputTokens: 11})
+	if err := ledger.Append(map[string]any{"op": "spawn", "at": "now", "childId": "live-edge", "parent": root, "child": live, "depth": 1, "name": "live"}); err != nil {
+		t.Fatal(err)
+	}
+	catalog := filepath.Join(sessionsDir, "catalog-child.jsonl")
+	if err := os.WriteFile(catalog, []byte(`{"type":"session","id":"catalog","timestamp":"t","cwd":"/"}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	appendDeleted("catalog", root, catalog, &SessionUsageSummary{InputTokens: 13})
+
+	bucket, err := ledger.DeletedDescendantUsageByParent()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := bucket[CanonicalSessionPath(root)], (SessionUsageSummary{InputTokens: 10, OutputTokens: 5, Cost: 1}); got.InputTokens != want.InputTokens || got.OutputTokens != want.OutputTokens || got.Cost != want.Cost {
+		t.Fatalf("root bucket=%+v, want %+v", got, want)
+	}
+	if got, want := bucket[CanonicalSessionPath(middle)], (SessionUsageSummary{InputTokens: 3, OutputTokens: 4}); got.InputTokens != want.InputTokens || got.OutputTokens != want.OutputTokens {
+		t.Fatalf("middle bucket=%+v, want %+v", got, want)
+	}
+	if _, ok := bucket[CanonicalSessionPath(filepath.Join(sessionsDir, "other.jsonl"))]; ok {
+		t.Fatal("duplicate child billed to a second parent")
+	}
+}
