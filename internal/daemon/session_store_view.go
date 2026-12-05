@@ -318,7 +318,7 @@ func (s *SessionFile) CompactedMessages() []json.RawMessage {
 	}
 	compaction := branch[latest]
 	cut := rawStringValue(compaction.Fields["firstKeptEntryId"])
-	keeping := cut == ""
+	keeping := false
 	retained := 0
 	for _, e := range branch[:latest] {
 		if !keeping && e.ID == cut {
@@ -328,8 +328,8 @@ func (s *SessionFile) CompactedMessages() []json.RawMessage {
 			retained++
 		}
 	}
-	out = append(out, compactionSummary(compaction, retained))
-	keeping = cut == ""
+	out = append(out, compactionSummary(compaction, &retained))
+	keeping = false
 	for _, e := range branch[:latest] {
 		if !keeping && e.ID == cut {
 			keeping = true
@@ -372,54 +372,46 @@ func entryBearsMessage(e SessionStoreEntry) bool {
 	}
 	return e.Type == "custom_message"
 }
-func compactionSummary(e SessionStoreEntry, retained int) json.RawMessage {
-	var fields map[string]json.RawMessage
-	fields = map[string]json.RawMessage{}
-	fields["role"], _ = json.Marshal("compactionSummary")
-	fields["summary"] = e.Fields["summary"]
-	if len(fields["summary"]) == 0 {
-		fields["summary"] = json.RawMessage(`""`)
+func compactionSummary(e SessionStoreEntry, retained *int) json.RawMessage {
+	summary := e.Fields["summary"]
+	if len(summary) == 0 {
+		summary = json.RawMessage("null")
 	}
-	fields["tokensBefore"] = e.Fields["tokensBefore"]
-	if len(fields["tokensBefore"]) == 0 {
-		fields["tokensBefore"] = json.RawMessage("0")
+	tokens := e.Fields["tokensBefore"]
+	if len(tokens) == 0 {
+		tokens = json.RawMessage("0")
 	}
-	fields["retainedMessageCount"], _ = json.Marshal(retained)
-	for _, key := range []string{"customInstructions", "harnessDigest", "harnessStateFingerprint"} {
-		if v, ok := e.Fields[key]; ok {
-			fields[key] = v
-		}
+	digest := e.Fields["harnessDigest"]
+	var fingerprint json.RawMessage
+	if digest != nil {
+		fingerprint = e.Fields["harnessStateFingerprint"]
 	}
-	fields["timestamp"], _ = json.Marshal(isoTimestampMS(e.Timestamp))
-	b, _ := json.Marshal(fields)
+	var ms uint64
+	if timestamp, err := time.Parse(time.RFC3339Nano, e.Timestamp); err == nil {
+		ms = uint64(max(0, timestamp.UnixMilli()))
+	}
+	b, _ := json.Marshal(struct {
+		Role         string          `json:"role"`
+		Summary      json.RawMessage `json:"summary"`
+		Tokens       json.RawMessage `json:"tokensBefore"`
+		Retained     *int            `json:"retainedMessageCount,omitempty"`
+		Instructions json.RawMessage `json:"customInstructions,omitempty"`
+		Digest       json.RawMessage `json:"harnessDigest,omitempty"`
+		Fingerprint  json.RawMessage `json:"harnessStateFingerprint,omitempty"`
+		Timestamp    uint64          `json:"timestamp"`
+	}{
+		Role: "compactionSummary", Summary: summary, Tokens: tokens, Retained: retained,
+		Instructions: e.Fields["customInstructions"], Digest: digest, Fingerprint: fingerprint, Timestamp: ms,
+	})
 	return b
 }
-func isoTimestampMS(timestamp string) uint64 {
-	t, err := time.Parse(time.RFC3339Nano, timestamp)
-	if err != nil {
-		return 0
-	}
-	return uint64(t.UnixMilli())
-}
 
-// TranscriptPage returns a bounded display slice with compactions represented in place.
+// displayRows projects compactions as summary messages at their original positions.
 func (s *SessionFile) displayRows() []transcriptDisplayRow {
-	branch := s.BranchView()
 	rows := []transcriptDisplayRow{}
-	for i, e := range branch {
+	for _, e := range s.BranchView() {
 		if e.Type == "compaction" {
-			cut := rawStringValue(e.Fields["firstKeptEntryId"])
-			retained := 0
-			counting := cut == ""
-			for j := 0; j < i; j++ {
-				if !counting && branch[j].ID == cut {
-					counting = true
-				}
-				if counting && entryBearsMessage(branch[j]) {
-					retained++
-				}
-			}
-			rows = append(rows, transcriptDisplayRow{e.ID, compactionSummary(e, retained)})
+			rows = append(rows, transcriptDisplayRow{e.ID, compactionSummary(e, nil)})
 			continue
 		}
 		if m, ok := wireMessage(e); ok {
@@ -681,7 +673,7 @@ func (s *SessionFile) SessionMessages(start int64, limit int, keepRole func(stri
 		var m json.RawMessage
 		var ok bool
 		if e.Type == "compaction" {
-			m = compactionSummary(e, 0)
+			m = compactionSummary(e, nil)
 			ok = true
 		} else {
 			m, ok = wireMessage(e)
@@ -750,12 +742,8 @@ func (s *SessionFile) BranchRoleCounts() map[string]int {
 		var m json.RawMessage
 		var ok bool
 		if e.Type == "compaction" {
-			m = compactionSummary(e, 0)
-			ok = true
-		} else {
-			m, ok = wireMessage(e)
-		}
-		if ok {
+			counts["compactionSummary"]++
+		} else if m, ok = wireMessage(e); ok {
 			counts[messageRoleValue(m)]++
 		}
 	}

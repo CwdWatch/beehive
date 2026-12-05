@@ -12,6 +12,24 @@ func viewTestMessage(role string, content any) json.RawMessage {
 	b, _ := json.Marshal(map[string]any{"role": role, "content": content, "timestamp": uint64(1)})
 	return b
 }
+func TestCompactionProjectionSeparatesContextFromDisplay(t *testing.T) {
+	store := NewSessionFile(t.TempDir(), nil, 0)
+	const stamp = "2026-01-01T00:00:00Z"
+	store.AppendMessage(json.RawMessage(`{"role":"user","content":"older"}`), stamp)
+	store.AppendEntry("compaction", map[string]json.RawMessage{
+		"harnessStateFingerprint": json.RawMessage(`"without a digest"`),
+	}, stamp)
+	wantContext := `{"role":"compactionSummary","summary":null,"tokensBefore":0,"retainedMessageCount":0,"timestamp":1767225600000}`
+	if got := store.CompactedMessages(); len(got) != 1 || string(got[0]) != wantContext {
+		t.Errorf("model context = %s, want [%s]", got, wantContext)
+	}
+	wantDisplay := `{"role":"compactionSummary","summary":null,"tokensBefore":0,"timestamp":1767225600000}`
+	page := store.TranscriptPage(TranscriptPage{From: "end", Limit: 1})
+	if page == nil || len(page.Messages) != 1 || string(page.Messages[0]) != wantDisplay {
+		t.Errorf("display page = %#v, want %s", page, wantDisplay)
+	}
+}
+
 func TestTranscriptPageKeepsToolCallWithResult(t *testing.T) {
 	p1 := "u"
 	p2 := "a"
