@@ -1,65 +1,37 @@
 package cli
 
 import (
-	"bufio"
-	"encoding/json"
 	"fmt"
-	"html"
 	"os"
-	"path/filepath"
-	"strings"
+
+	"github.com/csmoke66/beehive/internal/core"
 )
 
-func ExportSession(input, output string) error {
-	f, e := os.Open(input)
-	if e != nil {
-		if os.IsNotExist(e) {
-			return fmt.Errorf("File not found: %s", input)
-		}
-		return e
+// ExportSession writes a standalone viewer of a saved session.
+func ExportSession(input string, output *string) (string, error) {
+	data, err := core.SessionDataFromFile(input)
+	if os.IsNotExist(err) {
+		return "", fmt.Errorf("File not found: %s", input)
 	}
-	defer f.Close()
-	if output == "" {
-		output = strings.TrimSuffix(input, filepath.Ext(input)) + ".html"
+	if err != nil {
+		return "", err
 	}
-	var b strings.Builder
-	b.WriteString("<!doctype html><meta charset=\"utf-8\"><title>Beehive session</title><main>")
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 4096), 16*1024*1024)
-	for sc.Scan() {
-		var row map[string]any
-		if json.Unmarshal(sc.Bytes(), &row) != nil {
-			continue
-		}
-		if row["type"] != "message" {
-			continue
-		}
-		raw, _ := json.Marshal(row["message"])
-		b.WriteString("<pre>")
-		b.WriteString(html.EscapeString(string(raw)))
-		b.WriteString("</pre>")
-	}
-	if e = sc.Err(); e != nil {
-		return e
-	}
-	b.WriteString("</main>")
-	return os.WriteFile(output, []byte(b.String()), 0600)
+	return core.ExportSessionToHTML(data, input, output)
 }
+
 func RunSessionExport(args []string) int {
 	if len(args) < 1 {
 		fmt.Fprintln(os.Stderr, "--export requires a value")
 		return 1
 	}
-	out := ""
+	var output *string
 	if len(args) > 1 {
-		out = args[1]
+		output = &args[1]
 	}
-	if e := ExportSession(args[0], out); e != nil {
-		fmt.Fprintln(os.Stderr, e)
+	out, err := ExportSession(args[0], output)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
 		return 1
-	}
-	if out == "" {
-		out = strings.TrimSuffix(args[0], filepath.Ext(args[0])) + ".html"
 	}
 	fmt.Println("Exported to:", out)
 	return 0

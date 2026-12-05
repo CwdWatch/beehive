@@ -107,13 +107,15 @@ func mainImplWithRuntime(args []string, runtime Runtime) (int, error) {
 		return 0, err
 	}
 	if parsed.Export != nil {
-		output := ""
+		var output *string
 		if len(parsed.Messages) > 0 {
-			output = parsed.Messages[0]
+			output = &parsed.Messages[0]
 		}
-		if err := ExportSession(*parsed.Export, output); err != nil {
+		out, err := ExportSession(*parsed.Export, output)
+		if err != nil {
 			return 1, err
 		}
+		fmt.Println("Exported to:", out)
 		return 0, nil
 	}
 	if parsed.Mode != nil && (*parsed.Mode == ModeRpc || *parsed.Mode == ModeDaemon || *parsed.Mode == ModeAcp) && len(parsed.FileArgs) > 0 {
