@@ -126,10 +126,14 @@ func (e *AgentSessionEngine) AdoptHandles(value any) {
 		}
 	}
 	e.stateMu.Lock()
-	defer e.stateMu.Unlock()
 	e.coreState.handles = handles
-	if e.coreState.state != coreClosed {
+	open := e.coreState.state != coreClosed
+	if open {
 		e.coreState.state = coreBuilt
+	}
+	e.stateMu.Unlock()
+	if open && handles != nil {
+		e.InstallAutonomousContinuationHook(handles.TurnAgent)
 	}
 }
 
