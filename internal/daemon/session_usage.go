@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"io"
 	"math"
 	"os"
 )
@@ -227,25 +228,25 @@ func scanFile(path string) (*UsageScan, error) {
 	}
 	defer f.Close()
 	s := &UsageScan{}
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 4096), 16*1024*1024)
-	for sc.Scan() {
-		line := bytes.TrimSpace(sc.Bytes())
-		if len(line) == 0 {
-			continue
+	reader := bufio.NewReader(f)
+	for {
+		line, readErr := reader.ReadBytes('\n')
+		line = bytes.TrimSpace(line)
+		if len(line) > 0 {
+			var raw map[string]json.RawMessage
+			if json.Unmarshal(line, &raw) == nil {
+				var e scanEntry
+				if json.Unmarshal(line, &e) == nil {
+					e.foldInto(s, billedLine(e.Type, raw))
+				}
+			}
 		}
-		var raw map[string]json.RawMessage
-		if json.Unmarshal(line, &raw) != nil {
-			continue
+		if readErr == io.EOF {
+			break
 		}
-		var e scanEntry
-		if json.Unmarshal(line, &e) != nil {
-			continue
+		if readErr != nil {
+			return nil, readErr
 		}
-		e.foldInto(s, billedLine(e.Type, raw))
-	}
-	if err := sc.Err(); err != nil {
-		return nil, err
 	}
 	return s, nil
 }
