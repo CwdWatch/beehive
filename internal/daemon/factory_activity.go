@@ -34,9 +34,15 @@ func ParseFactoryActivityInput(payload json.RawMessage) (FactoryActivityInput, e
 	}
 	var input FactoryActivityInput
 	_ = json.Unmarshal(fields["action"], &input.Action)
-	_ = json.Unmarshal(fields["runId"], &input.RunID)
-	_ = json.Unmarshal(fields["specId"], &input.SpecID)
-	_ = json.Unmarshal(fields["timeoutMs"], &input.TimeoutMS)
+	if raw := bytes.TrimSpace(fields["runId"]); len(raw) > 0 && raw[0] == '"' {
+		_ = json.Unmarshal(raw, &input.RunID)
+	}
+	if raw := bytes.TrimSpace(fields["specId"]); len(raw) > 0 && raw[0] == '"' {
+		_ = json.Unmarshal(raw, &input.SpecID)
+	}
+	if raw := bytes.TrimSpace(fields["timeoutMs"]); len(raw) > 0 && raw[0] >= '0' && raw[0] <= '9' {
+		_ = json.Unmarshal(raw, &input.TimeoutMS)
+	}
 	if input.Action == "" {
 		return input, requiredFieldError("action is required")
 	}

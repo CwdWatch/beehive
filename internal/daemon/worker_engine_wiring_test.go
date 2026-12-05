@@ -84,7 +84,7 @@ func TestWireAgentEngineInstallsCallbacksOnAgentSessionEngine(t *testing.T) {
 	if !engine.ProbeGoalAdmission() {
 		t.Fatal("goal probe returned false")
 	}
-	engine.AdmitGoal(nil)
+	engine.AdmitGoal(GoalTurnEndWork{Text: "goal continuation"})
 	engine.PurgeGoalQueue()
 	engine.EmitLateAgentMessage("", "")
 	if !engine.HasRegisteredJobs() {

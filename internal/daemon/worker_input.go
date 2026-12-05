@@ -797,6 +797,7 @@ func (w *Worker) HandleShutdown(ctx context.Context, payload json.RawMessage) Da
 	core := w.Core
 	interrupted := core.Busy && !core.AbortRequested && !core.TurnCompleted
 	core.ShutdownRequested = true
+	core.QueuedInputSuspended = true
 	core.AbortRequested = true
 	cancel := w.turnCancel
 	close(w.stateChanged)

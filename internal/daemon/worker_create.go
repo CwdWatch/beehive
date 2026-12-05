@@ -726,7 +726,7 @@ func createModelPatterns(fields map[string]json.RawMessage, settings *core.Setti
 			patterns := make([]string, 0, len(values))
 			for _, value := range values {
 				var pattern string
-				if json.Unmarshal(value, &pattern) == nil {
+				if json.Unmarshal(value, &pattern) == nil && pattern != "" {
 					patterns = append(patterns, pattern)
 				}
 			}

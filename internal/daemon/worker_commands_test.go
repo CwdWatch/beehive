@@ -204,9 +204,11 @@ func TestWorkerGetCommandsAndResourceSnapshot(t *testing.T) {
 	worker.Core.Created = true
 
 	systemPromptResponse := worker.DispatchCommand(context.Background(), "get_system_prompt", nil)
-	var gotSystemPrompt string
 	systemPromptJSON, err := json.Marshal(systemPromptResponse.Data)
-	if err != nil || !systemPromptResponse.Success || json.Unmarshal(systemPromptJSON, &gotSystemPrompt) != nil || gotSystemPrompt != systemPrompt {
+	var systemPromptData struct {
+		SystemPrompt string `json:"systemPrompt"`
+	}
+	if err != nil || !systemPromptResponse.Success || json.Unmarshal(systemPromptJSON, &systemPromptData) != nil || systemPromptData.SystemPrompt != systemPrompt {
 		t.Fatalf("get_system_prompt = %s, success %v, err %v", systemPromptJSON, systemPromptResponse.Success, err)
 	}
 

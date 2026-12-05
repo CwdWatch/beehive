@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"strings"
 	"testing"
 	"time"
 )
@@ -191,7 +190,7 @@ func TestWorkerDeliverMessageAdmitsDirectAgentRow(t *testing.T) {
 	if len(worker.Core.FollowUp) != 1 || worker.Core.FollowUp[0].AgentMessage == nil || *worker.Core.FollowUp[0].AgentMessage != "hello from child" {
 		t.Fatalf("direct delivery row missing: %#v", worker.Core.FollowUp)
 	}
-	if !strings.Contains(worker.Core.FollowUp[0].Message, "[agent-message from child]") || len(worker.Core.FollowUp[0].CustomMessage) == 0 {
+	if worker.Core.FollowUp[0].Message != "[agent-message from child:child]\n\nhello from child" || len(worker.Core.FollowUp[0].CustomMessage) == 0 {
 		t.Fatalf("direct message rendering lost: %#v", worker.Core.FollowUp[0])
 	}
 }
