@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -443,9 +444,19 @@ func (d *workflowDirectory) publish(name string, contents []byte) error {
 		return err
 	}
 	defer file.Close()
-	if _, err := file.Write(contents); err != nil {
-		_ = setInfo(file, new(byte), 13)
-		return err
+	for len(contents) > 0 {
+		n, writeErr := file.Write(contents)
+		if n > 0 {
+			contents = contents[n:]
+		}
+		if writeErr != nil {
+			_ = setInfo(file, new(byte), 13)
+			return writeErr
+		}
+		if n == 0 {
+			_ = setInfo(file, new(byte), 13)
+			return io.ErrShortWrite
+		}
 	}
 	if err := file.Sync(); err != nil {
 		_ = setInfo(file, new(byte), 13)
