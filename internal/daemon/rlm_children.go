@@ -183,6 +183,8 @@ type rlmChildSessionsExtra struct {
 	modelRegistry         *core.ModelRegistry
 	modelAllowlist        DaemonAllowlist
 	workflows             *WorkflowRunRegistry
+	workflowMu            sync.Mutex
+	workflowSet           *workflowRunSet
 }
 
 func (s *rlmChildSessionsExtra) init() {
@@ -708,6 +710,7 @@ func (s *SupervisorChildSessions) CloseChildren(reason ChildCloseReason, kill fu
 			if wasRunning && reason == ChildCloseKilled {
 				s.recordChildCancelled(record, core.ChildCancelledCloseKilled)
 			}
+			s.retainRetiredUsage(record)
 			s.emitChildUsage(record, true)
 		}
 		persisted := s.forgetChildUsage(record)
