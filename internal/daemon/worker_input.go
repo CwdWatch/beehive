@@ -806,9 +806,9 @@ func (w *Worker) HandleShutdown(ctx context.Context, payload json.RawMessage) Da
 	core := w.Core
 	interrupted := core.Busy && !core.AbortRequested && !core.TurnCompleted
 	core.ShutdownRequested = true
-	core.QueuedInputSuspended = true
 	core.AbortRequested = true
 	cancel := w.turnCancel
+	cancelNavigation := w.branchSummaryCancel
 	close(w.stateChanged)
 	w.stateChanged = make(chan struct{})
 	w.Mu.Unlock()
@@ -823,8 +823,11 @@ func (w *Worker) HandleShutdown(ctx context.Context, payload json.RawMessage) Da
 			slogDaemonError("user bash did not settle before shutdown", fmt.Errorf("settle budget expired"))
 		}
 	}
-	if engine, ok := w.Engine.(*AgentSessionEngine); ok {
-		engine.AbortAutoCompaction()
+	if engine, ok := w.Engine.(interface{ AbortCompaction() bool }); ok {
+		engine.AbortCompaction()
+	}
+	if cancelNavigation != nil {
+		cancelNavigation()
 	}
 	if w.Engine != nil {
 		w.Engine.AbortInFlightTurn()
@@ -833,15 +836,19 @@ func (w *Worker) HandleShutdown(ctx context.Context, payload json.RawMessage) Da
 	case w.Work <- struct{}{}:
 	default:
 	}
-	if err := w.WaitForIdle(ctx); err != nil {
+	if err := w.WaitForSettled(ctx); err != nil {
 		return fail(err.Error())
 	}
 	if request.DaemonShutdown && interrupted {
 		w.Mu.Lock()
-		if !w.Core.TurnCancelled && !w.Core.TurnCompleted {
+		continueTurn := !w.Core.TurnCancelled && !w.Core.TurnCompleted
+		if continueTurn {
 			w.Core.Steering = append([]QueuedItem{{Message: restartContinuationPrompt, Priority: PriorityHuman, Policy: TurnDirect}}, w.Core.Steering...)
 		}
 		w.Mu.Unlock()
+		if continueTurn {
+			w.checkpointQueueRecovery(QueueCheckpoint{Admitted: true, Operation: "prompt_accepted"})
+		}
 	}
 	if engine, ok := w.Engine.(*AgentSessionEngine); ok {
 		if err := engine.DisposeKernel(ctx); err != nil {

@@ -386,7 +386,7 @@ func TestWorkerSetQueueModeUpdatesAndPersists(t *testing.T) {
 	}
 }
 
-func TestWorkerShutdownStopsAdmissionAndParksQueuedInputs(t *testing.T) {
+func TestWorkerShutdownStopsAdmissionAndPreservesQueuedInputs(t *testing.T) {
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "s1"}, nil)
 	worker.Core.Created = true
 	if response := worker.DispatchCommand(context.Background(), "steer", json.RawMessage(`{"message":"queued"}`)); !response.Success {
@@ -396,7 +396,7 @@ func TestWorkerShutdownStopsAdmissionAndParksQueuedInputs(t *testing.T) {
 	if !response.Success {
 		t.Fatalf("shutdown: %+v", response)
 	}
-	if !worker.Core.ShutdownRequested || !worker.Core.QueuedInputSuspended || len(worker.Core.Steering) != 1 {
+	if !worker.Core.ShutdownRequested || worker.Core.QueuedInputSuspended || len(worker.Core.Steering) != 1 {
 		t.Fatalf("shutdown state: %+v", worker.Core)
 	}
 }
