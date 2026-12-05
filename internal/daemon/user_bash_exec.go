@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/csmoke66/beehive/internal/core"
@@ -78,6 +79,45 @@ func tailBashBytes(s string, n int) string {
 	return s[i:]
 }
 func isUTF8Boundary(s string, i int) bool { return i >= len(s) || s[i]&0xc0 != 0x80 }
+
+type bashCapture struct {
+	worker    *Worker
+	stream    bool
+	mu        sync.Mutex
+	tail      strings.Builder
+	total     int
+	spill     *os.File
+	spillPath string
+}
+
+func (c *bashCapture) Write(data []byte) (int, error) {
+	text := sanitizeBashOutput(string(data))
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if text == "" {
+		return len(data), nil
+	}
+	c.total += len(text)
+	if c.spill == nil && c.total > DefaultBashMaxBytes {
+		if f, err := os.CreateTemp("", "pa-bash-*.log"); err == nil {
+			c.spill, c.spillPath = f, f.Name()
+			_, _ = f.WriteString(c.tail.String())
+		}
+	}
+	if c.spill != nil {
+		_, _ = c.spill.WriteString(text)
+	}
+	c.tail.WriteString(text)
+	if c.tail.Len() > StreamBashMaxBytes {
+		kept := tailBashBytes(c.tail.String(), StreamBashMaxBytes)
+		c.tail.Reset()
+		c.tail.WriteString(kept)
+	}
+	if c.stream {
+		c.worker.emitEngineWorkerEvent(map[string]any{"type": "bash_output", "chunk": text})
+	}
+	return len(data), nil
+}
 
 func (w *Worker) HandleExecuteBash(payload json.RawMessage) DaemonResponse {
 	const c = "execute_bash"
@@ -176,110 +216,49 @@ func (w *Worker) runUserBash(ctx context.Context, command string, stream bool) (
 	cmd := exec.Command(shell.Shell, append(shell.Args, resolved)...)
 	cmd.Dir = cwd
 	core.SetNewProcessGroup(cmd)
-	out, e := cmd.StdoutPipe()
-	if e != nil {
-		return bashOutcome{}, e
-	}
-	er, e := cmd.StderrPipe()
-	if e != nil {
-		return bashOutcome{}, e
-	}
+	capture := &bashCapture{worker: w, stream: stream}
+	cmd.Stdout = capture
+	cmd.Stderr = capture
+	cmd.WaitDelay = 100 * time.Millisecond
 	if e = cmd.Start(); e != nil {
 		return bashOutcome{}, e
 	}
-	chunks := make(chan string, 16)
-	done := make(chan struct{}, 2)
-	read := func(r io.Reader) {
-		b := make([]byte, 8192)
-		for {
-			n, err := r.Read(b)
-			if n > 0 {
-				chunks <- sanitizeBashOutput(string(b[:n]))
-			}
-			if err != nil {
-				break
-			}
-		}
-		done <- struct{}{}
-	}
-	go read(out)
-	go read(er)
 	wait := make(chan error, 1)
 	go func() { wait <- cmd.Wait() }()
-	var tail strings.Builder
-	total := 0
-	var spill *os.File
-	var spillPath string
-	finished := 0
-	exited := false
 	var waitErr error
-	var grace <-chan time.Time
-	forceClose := func() { _ = out.Close(); _ = er.Close() }
-	for finished < 2 || !exited {
-		select {
-		case s := <-chunks:
-			if s == "" {
-				continue
-			}
-			total += len(s)
-			if spill == nil && total > DefaultBashMaxBytes {
-				f, err := os.CreateTemp("", "pa-bash-*.log")
-				if err == nil {
-					spill, spillPath = f, f.Name()
-					_, _ = f.WriteString(tail.String())
-				}
-			}
-			if spill != nil {
-				_, _ = spill.WriteString(s)
-			}
-			tail.WriteString(s)
-			if tail.Len() > StreamBashMaxBytes {
-				kept := tailBashBytes(tail.String(), StreamBashMaxBytes)
-				tail.Reset()
-				tail.WriteString(kept)
-			}
-			if stream {
-				w.emitEngineWorkerEvent(map[string]any{"type": "bash_output", "chunk": s})
-			}
-		case <-done:
-			finished++
-		case waitErr = <-wait:
-			exited = true
-			graceTimer := time.NewTimer(100 * time.Millisecond)
-			defer graceTimer.Stop()
-			grace = graceTimer.C
-		case <-ctx.Done():
-			if cmd.Process != nil {
-				_ = core.KillProcessGroupOrPID(cmd.Process.Pid, cmd.Process.Pid, core.SignalKill)
-				_ = cmd.Process.Kill()
-			}
-		case <-grace:
-			forceClose()
-			finished = 2
-			grace = nil
+	select {
+	case waitErr = <-wait:
+	case <-ctx.Done():
+		if cmd.Process != nil {
+			_ = core.KillProcessGroupOrPID(cmd.Process.Pid, cmd.Process.Pid, core.SignalKill)
+			_ = cmd.Process.Kill()
 		}
+		waitErr = <-wait
 	}
-	if spill != nil {
-		_ = spill.Close()
+	if capture.spill != nil {
+		_ = capture.spill.Close()
 	}
-	text, trunc := truncateBashTail(tail.String())
+	tail := capture.tail.String()
+	total := capture.total
+	spillPath := capture.spillPath
+	text, trunc := truncateBashTail(tail)
 	result := bashOutcome{Output: text, Cancelled: ctx.Err() != nil, Truncated: trunc}
 	if !result.Cancelled {
 		code := 0
 		if waitErr != nil {
 			if x, ok := waitErr.(*exec.ExitError); ok {
 				code = x.ExitCode()
-			} else {
+			} else if waitErr != exec.ErrWaitDelay {
 				return result, waitErr
 			}
 		}
 		result.ExitCode = &code
 	}
-	if trunc && spill == nil {
+	if trunc && spillPath == "" {
 		f, err := os.CreateTemp("", "pa-bash-*.log")
 		if err == nil {
-			spill, spillPath = f, f.Name()
-			_, _ = f.WriteString(tail.String())
+			spillPath = f.Name()
+			_, _ = f.WriteString(tail)
 			_ = f.Close()
 		}
 	}
