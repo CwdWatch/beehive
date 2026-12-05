@@ -60,7 +60,7 @@ func RunCommandCapture(program string, args []string, cwd string, timeout time.D
 	defer cancel()
 	cmd := exec.CommandContext(ctx, program, args...)
 	cmd.Dir = cwd
-	cmd.Env = append(cmd.Environ())
+	cmd.Env = cmd.Environ()
 	for k, v := range env {
 		cmd.Env = append(cmd.Env, k+"="+v)
 	}
