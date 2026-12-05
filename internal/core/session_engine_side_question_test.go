@@ -216,9 +216,35 @@ func TestSideQuestionBlocksToolsAndCapsAtThreeTurns(t *testing.T) {
 	stream := func(ctx context.Context, m agent.Model, l agent.LlmContext, o agent.StreamRequestOptions) (agent.ModelStream, error) {
 		return provider.Stream(ctx, m, l, o)
 	}
-	parent := agent.NewAgent(agent.AgentOptions{InitialState: agent.AgentInitialState{Model: &model, Tools: []agent.AgentTool{tool}}, StreamFn: stream})
+	var historyChanges, stopBeforeCalls, continuationCalls, toolLandingCalls, afterToolCalls int
+	parent := agent.NewAgent(agent.AgentOptions{
+		InitialState: agent.AgentInitialState{Model: &model, Tools: []agent.AgentTool{tool}},
+		StreamFn:     stream,
+		MessageHistoryChanged: func([]agent.AgentMessage) {
+			historyChanges++
+		},
+		ShouldStopBeforeTurn: func() bool {
+			stopBeforeCalls++
+			return true
+		},
+		GetContinuationMessages: func(context.Context, agent.ShouldStopAfterTurnContext, agent.AbortSignal) ([]agent.AgentMessage, error) {
+			continuationCalls++
+			return nil, nil
+		},
+		ToolResultLanding: func(*agent.ToolResultMessage, []agent.AgentMessage, []agent.ToolResultMessage, agent.Model) {
+			toolLandingCalls++
+		},
+		AfterToolCall: func(context.Context, agent.AfterToolCallContext, agent.AbortSignal) (*agent.AfterToolCallResult, error) {
+			afterToolCalls++
+			return nil, nil
+		},
+	})
+	initialHistoryChanges := historyChanges
 	result := RunSideQuestion(context.Background(), parent, stream, "q", nil, ProviderRetryPolicy{}, agent.Never(), nil)
 	if result.Status != SideQuestionComplete || len(provider.Calls()) != 3 || tool.executed {
 		t.Fatalf("result=%+v calls=%d executed=%v", result, len(provider.Calls()), tool.executed)
+	}
+	if historyChanges != initialHistoryChanges || stopBeforeCalls != 0 || continuationCalls != 0 || toolLandingCalls != 0 || afterToolCalls != 0 {
+		t.Fatalf("parent callbacks were run by side question: history=%d stopBefore=%d continuation=%d landing=%d afterTool=%d", historyChanges, stopBeforeCalls, continuationCalls, toolLandingCalls, afterToolCalls)
 	}
 }

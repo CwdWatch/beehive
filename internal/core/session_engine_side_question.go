@@ -90,7 +90,22 @@ func RunSideQuestion(ctx context.Context, parent *agent.Agent, stream agent.Stre
 		return &agent.BeforeToolCallResult{Block: true, Reason: &reason}, nil
 	}
 	transport := agent.TransportSSE
-	clone := parent.CloneWithOptions(agent.AgentOptions{InitialState: agent.AgentInitialState{Messages: messages}, StreamFn: stream, ShouldStopAfterTurn: stop, BeforeToolCall: block, Transport: &transport})
+	clone := parent.CloneWithOptions(agent.AgentOptions{
+		InitialState:         agent.AgentInitialState{Messages: messages},
+		StreamFn:             stream,
+		ShouldStopAfterTurn:  stop,
+		ShouldStopBeforeTurn: func() bool { return false },
+		GetContinuationMessages: func(context.Context, agent.ShouldStopAfterTurnContext, agent.AbortSignal) ([]agent.AgentMessage, error) {
+			return nil, nil
+		},
+		BeforeToolCall: block,
+		AfterToolCall: func(context.Context, agent.AfterToolCallContext, agent.AbortSignal) (*agent.AfterToolCallResult, error) {
+			return nil, nil
+		},
+		ToolResultLanding:     func(*agent.ToolResultMessage, []agent.AgentMessage, []agent.ToolResultMessage, agent.Model) {},
+		MessageHistoryChanged: func([]agent.AgentMessage) {},
+		Transport:             &transport,
+	})
 	var billed agent.Usage
 	partial := ""
 	var sinkCancelled atomic.Bool
