@@ -310,7 +310,9 @@ func descendantDepths(sessions []any, id FamilyIdentity) map[string]uint64 {
 				continue
 			}
 			for _, parent := range frontier {
-				if nonemptyString(row["parentActiveSessionId"]) == observeRowID(parent) || nonemptyString(row["parentSessionId"]) == nonemptyString(parent["sessionId"]) {
+				activeEdge := nonemptyString(row["parentActiveSessionId"])
+				sessionEdge := nonemptyString(row["parentSessionId"])
+				if activeEdge != "" && activeEdge == observeRowID(parent) || sessionEdge != "" && sessionEdge == nonemptyString(parent["sessionId"]) {
 					next = append(next, row)
 					break
 				}

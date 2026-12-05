@@ -21,6 +21,19 @@ func TestObserveRosterProjectsFamilyAndDescendantState(t *testing.T) {
 		t.Fatalf("family/depth rows: %#v", summaries)
 	}
 }
+func TestDescendantDepthsIgnoresMissingParentEdges(t *testing.T) {
+	identity := FamilyIdentity{ActiveSessionID: "self", SessionID: "self-id"}
+	rows := []any{
+		map[string]any{"activeSessionId": "child", "parentSessionId": "self-id"},
+		map[string]any{"activeSessionId": "grandchild", "parentActiveSessionId": "child"},
+		map[string]any{"activeSessionId": "unrelated"},
+	}
+	depths := descendantDepths(rows, identity)
+	if len(depths) != 2 || depths["child"] != 1 || depths["grandchild"] != 2 {
+		t.Fatalf("unexpected descendants: %#v", depths)
+	}
+}
+
 func TestObserveMessagePreviewAndTargetAmbiguity(t *testing.T) {
 	full := MessagePreviewText(map[string]any{"content": []any{map[string]any{"text": "ab"}, map[string]any{"text": "cd"}}})
 	if full != "abcd" || TruncateChars(full, 3) != "abc" {
