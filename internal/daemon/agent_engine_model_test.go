@@ -147,3 +147,13 @@ func TestRestoreSessionModelKeepsSavedChoiceOutOfExplicitSelection(t *testing.T)
 		t.Fatalf("resolved model = %q, want restored", got.ID)
 	}
 }
+
+func TestFauxModelFromScriptRegistersModel(t *testing.T) {
+	model, err := fauxModelFromScript(`{"modelId":"scripted","responses":["ok"]}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if model.ID != "scripted" || model.Provider != "faux" {
+		t.Fatalf("faux model = %s/%s", model.Provider, model.ID)
+	}
+}

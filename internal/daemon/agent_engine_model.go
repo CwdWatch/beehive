@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -436,6 +437,15 @@ func (e *AgentSessionEngine) EffectiveThinkingLevel() string {
 	resolved := types.ClampThinkingLevel(&model, *level).WireName()
 	e.modelSelection.CacheEffectiveThinking(resolved)
 	return resolved
+}
+
+// fauxModelFromScript registers the scripted verification provider and returns its model.
+func fauxModelFromScript(script string) (types.Model, error) {
+	parsed, err := ai.ParseFauxScript(json.RawMessage(script))
+	if err != nil {
+		return types.Model{}, err
+	}
+	return ai.RegisterFauxProviderFromScript(parsed).GetModel(), nil
 }
 
 // SavedSessionContext contains the pinned model and any explicitly saved thinking level.
