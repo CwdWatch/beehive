@@ -37,24 +37,24 @@ func loadSkillFromFile(file, source string) (*Skill, []ResourceDiagnostic) {
 	var ds []ResourceDiagnostic
 	raw, e := os.ReadFile(file)
 	if e != nil {
-		return nil, []ResourceDiagnostic{WarningDiagnostic(e.Error(), strPtr(file))}
+		return nil, []ResourceDiagnostic{WarningDiagnostic(e.Error(), skillStringPtr(file))}
 	}
 	fm, _, e := ParseFrontmatter(string(raw))
 	if e != nil {
-		return nil, []ResourceDiagnostic{WarningDiagnostic("invalid YAML frontmatter: "+e.Error(), strPtr(file))}
+		return nil, []ResourceDiagnostic{WarningDiagnostic("invalid YAML frontmatter: "+e.Error(), skillStringPtr(file))}
 	}
 	dir := filepath.Dir(file)
 	parent := filepath.Base(dir)
 	desc, _ := fm["description"].(string)
 	for _, msg := range ValidateSkillDescription(desc) {
-		ds = append(ds, WarningDiagnostic(msg, strPtr(file)))
+		ds = append(ds, WarningDiagnostic(msg, skillStringPtr(file)))
 	}
 	name, _ := fm["name"].(string)
 	if name == "" {
 		name = parent
 	}
 	for _, msg := range ValidateSkillName(name, parent) {
-		ds = append(ds, WarningDiagnostic(msg, strPtr(file)))
+		ds = append(ds, WarningDiagnostic(msg, skillStringPtr(file)))
 	}
 	if strings.TrimSpace(desc) == "" {
 		return nil, ds
@@ -65,11 +65,11 @@ func loadSkillFromFile(file, source string) (*Skill, []ResourceDiagnostic) {
 		if _, e := os.Stat(pp); e == nil {
 			imp := pythonImportName(name)
 			if !validPythonImportName(imp) {
-				ds = append(ds, WarningDiagnostic("python skill import name \""+imp+"\" is invalid", strPtr(pp)))
+				ds = append(ds, WarningDiagnostic("python skill import name \""+imp+"\" is invalid", skillStringPtr(pp)))
 			} else {
 				pkg := filepath.Join(dir, "src", imp, "__init__.py")
 				if _, e := os.Stat(pkg); e != nil {
-					ds = append(ds, WarningDiagnostic("python skill package src/"+imp+"/__init__.py not found", strPtr(pp)))
+					ds = append(ds, WarningDiagnostic("python skill package src/"+imp+"/__init__.py not found", skillStringPtr(pp)))
 				} else {
 					py = &SkillPythonMetadata{ImportName: imp, PackagePath: dir, PyprojectPath: pp}
 				}
@@ -88,98 +88,72 @@ func LoadSkillFromFile(file, source string) (*Skill, []ResourceDiagnostic) {
 	return loadSkillFromFile(file, source)
 }
 func LoadSkillsFromDir(dir, source string) LoadSkillsFromDirResult {
-	var result LoadSkillsFromDirResult
-	var walk func(string, bool)
-	walk = func(current string, root bool) {
-		entries, e := os.ReadDir(current)
-		if e != nil {
-			return
-		}
-		// A SKILL.md makes this directory a skill root and suppresses all
-		// direct markdown files and recursive children, even if it is ignored.
-		for _, entry := range entries {
-			if entry.Name() != "SKILL.md" {
-				continue
-			}
-			path := filepath.Join(current, entry.Name())
-			st, err := os.Stat(path)
-			if err == nil && st.Mode().IsRegular() && !ignored(path, dir) {
-				s, d := loadSkillFromFile(path, source)
-				if s != nil {
-					result.Skills = append(result.Skills, *s)
-				}
-				result.Diagnostics = append(result.Diagnostics, d...)
-			}
-			return
-		}
-		for _, entry := range entries {
-			name := entry.Name()
-			if strings.HasPrefix(name, ".") || name == "node_modules" {
-				continue
-			}
-			path := filepath.Join(current, name)
-			if ignored(path, dir) {
-				continue
-			}
-			if entry.IsDir() {
-				walk(path, false)
-				continue
-			}
-			if !root || !SkillMarkdownName(name) || !entry.Type().IsRegular() {
-				continue
-			}
-			s, d := loadSkillFromFile(path, source)
-			if s != nil {
-				result.Skills = append(result.Skills, *s)
-			}
-			result.Diagnostics = append(result.Diagnostics, d...)
-		}
-	}
-	if st, e := os.Stat(dir); e == nil && st.IsDir() {
-		walk(dir, true)
-	}
+	result, _ := loadSkillsFromDir(dir, source, true, newIgnoreMatcher(), dir)
 	return result
 }
-func ignored(path, root string) bool {
-	rel, e := filepath.Rel(root, path)
-	if e != nil {
-		return false
+
+func loadSkillsFromDir(dir, source string, includeRootFiles bool, matcher *IgnoreMatcher, root string) (LoadSkillsFromDirResult, *IgnoreMatcher) {
+	var result LoadSkillsFromDirResult
+	if st, err := os.Stat(dir); err != nil || !st.IsDir() {
+		return result, matcher
 	}
-	rel = filepath.ToSlash(rel)
-	for d := filepath.Dir(path); ; d = filepath.Dir(d) {
-		for _, f := range []string{".gitignore", ".ignore", ".fdignore"} {
-			b, e := os.ReadFile(filepath.Join(d, f))
-			if e != nil {
-				continue
-			}
-			for _, line := range strings.Split(string(b), "\n") {
-				p := strings.TrimSpace(line)
-				if p == "" || strings.HasPrefix(p, "#") {
-					continue
-				}
-				neg := strings.HasPrefix(p, "!")
-				p = strings.TrimPrefix(p, "!")
-				p = strings.TrimPrefix(p, "/")
-				candidate := filepath.ToSlash(strings.TrimPrefix(d+string(filepath.Separator), root+string(filepath.Separator)))
-				if candidate != "." && candidate != "" {
-					p = candidate + "/" + p
-				}
-				matched, _ := filepath.Match(p, rel)
-				if matched && !neg {
-					return true
-				}
-				if strings.HasSuffix(p, "/**") {
-					matched = strings.HasPrefix(rel, strings.TrimSuffix(p, "**"))
-					if matched && !neg {
-						return true
-					}
-				}
+	matcher.addRules(dir, root)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return result, matcher
+	}
+	for _, entry := range entries {
+		if entry.Name() != "SKILL.md" {
+			continue
+		}
+		path := filepath.Join(dir, entry.Name())
+		st, err := os.Stat(path)
+		rel := filepath.ToSlash(PathRelative(root, path))
+		if err == nil && st.Mode().IsRegular() && !matcher.ignores(rel, false) {
+			if skill, diagnostics := loadSkillFromFile(path, source); skill != nil {
+				result.Skills = append(result.Skills, *skill)
+				result.Diagnostics = append(result.Diagnostics, diagnostics...)
+			} else {
+				result.Diagnostics = append(result.Diagnostics, diagnostics...)
 			}
 		}
-		if d == root || filepath.Dir(d) == d {
-			break
+		return result, matcher
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if strings.HasPrefix(name, ".") || name == "node_modules" {
+			continue
+		}
+		path := filepath.Join(dir, name)
+		st, err := os.Stat(path)
+		if err != nil {
+			continue
+		}
+		isDir, isFile := st.IsDir(), st.Mode().IsRegular()
+		rel := filepath.ToSlash(PathRelative(root, path))
+		ignorePath := rel
+		if isDir {
+			ignorePath += "/"
+		}
+		if matcher.ignores(ignorePath, isDir) {
+			continue
+		}
+		if isDir {
+			sub, _ := loadSkillsFromDir(path, source, false, matcher, root)
+			result.Skills = append(result.Skills, sub.Skills...)
+			result.Diagnostics = append(result.Diagnostics, sub.Diagnostics...)
+			continue
+		}
+		if !isFile || !includeRootFiles || !SkillMarkdownName(name) {
+			continue
+		}
+		if skill, diagnostics := loadSkillFromFile(path, source); skill != nil {
+			result.Skills = append(result.Skills, *skill)
+			result.Diagnostics = append(result.Diagnostics, diagnostics...)
+		} else {
+			result.Diagnostics = append(result.Diagnostics, diagnostics...)
 		}
 	}
-	return false
+	return result, matcher
 }
-func strPtr(s string) *string { return &s }
+func skillStringPtr(s string) *string { return &s }
