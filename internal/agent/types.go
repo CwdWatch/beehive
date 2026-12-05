@@ -84,17 +84,19 @@ type AssistantContent struct {
 	ToolCall *ToolCall        `json:"toolCall,omitempty"`
 }
 type UsageCost struct {
-	Input, Output float64
-	CacheRead     float64 `json:"cacheRead"`
-	CacheWrite    float64 `json:"cacheWrite"`
-	Total         float64
+	Input      float64 `json:"input"`
+	Output     float64 `json:"output"`
+	CacheRead  float64 `json:"cacheRead"`
+	CacheWrite float64 `json:"cacheWrite"`
+	Total      float64 `json:"total"`
 }
 type Usage struct {
-	Input, Output uint64
-	CacheRead     uint64    `json:"cacheRead"`
-	CacheWrite    uint64    `json:"cacheWrite"`
-	TotalTokens   uint64    `json:"totalTokens"`
-	Cost          UsageCost `json:"cost"`
+	Input       uint64    `json:"input"`
+	Output      uint64    `json:"output"`
+	CacheRead   uint64    `json:"cacheRead"`
+	CacheWrite  uint64    `json:"cacheWrite"`
+	TotalTokens uint64    `json:"totalTokens"`
+	Cost        UsageCost `json:"cost"`
 }
 
 func ZeroUsage() Usage { return Usage{} }
@@ -108,6 +110,11 @@ type AssistantMessageDiagnostic struct {
 type UserMessage struct {
 	Content   any   `json:"content"`
 	Timestamp int64 `json:"timestamp"`
+}
+type UserPart struct {
+	Type  string        `json:"type"`
+	Text  *TextContent  `json:"text,omitempty"`
+	Image *ImageContent `json:"image,omitempty"`
 }
 type AssistantMessage struct {
 	Content       []AssistantContent           `json:"content"`
@@ -163,6 +170,106 @@ type AgentMessage struct {
 	Payload    map[string]any     `json:"-"`
 }
 
+type agentAssistantWire struct {
+	Role string `json:"role"`
+	AssistantMessage
+}
+type agentUserWire struct {
+	Role string `json:"role"`
+	UserMessage
+}
+type agentToolResultWire struct {
+	Role string `json:"role"`
+	ToolResultMessage
+}
+
+func (m AgentMessage) MarshalJSON() ([]byte, error) {
+	switch {
+	case m.Assistant != nil:
+		return json.Marshal(agentAssistantWire{Role: "assistant", AssistantMessage: *m.Assistant})
+	case m.User != nil:
+		return json.Marshal(agentUserWire{Role: "user", UserMessage: *m.User})
+	case m.ToolResult != nil:
+		return json.Marshal(agentToolResultWire{Role: "toolResult", ToolResultMessage: *m.ToolResult})
+	}
+	fields := make(map[string]json.RawMessage, len(m.Payload)+3)
+	for key, value := range m.Payload {
+		raw, err := json.Marshal(value)
+		if err != nil {
+			return nil, err
+		}
+		fields[key] = raw
+	}
+	role, err := json.Marshal(m.Role)
+	if err != nil {
+		return nil, err
+	}
+	fields["role"] = role
+	if len(m.Content) > 0 {
+		fields["content"] = m.Content
+	}
+	if m.Timestamp != 0 {
+		timestamp, err := json.Marshal(m.Timestamp)
+		if err != nil {
+			return nil, err
+		}
+		fields["timestamp"] = timestamp
+	}
+	return json.Marshal(fields)
+}
+
+func (m *AgentMessage) UnmarshalJSON(data []byte) error {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return err
+	}
+	var role string
+	if err := json.Unmarshal(fields["role"], &role); err != nil {
+		return err
+	}
+	m.Role, m.Assistant, m.User, m.ToolResult, m.Payload = role, nil, nil, nil, nil
+	m.Content = append(m.Content[:0], fields["content"]...)
+	switch role {
+	case "assistant":
+		var wire agentAssistantWire
+		if err := json.Unmarshal(data, &wire); err != nil {
+			return err
+		}
+		m.Assistant = &wire.AssistantMessage
+		m.Timestamp = wire.Timestamp
+	case "user":
+		var wire agentUserWire
+		if err := json.Unmarshal(data, &wire); err != nil {
+			return err
+		}
+		m.User = &wire.UserMessage
+		m.Timestamp = wire.Timestamp
+	case "toolResult":
+		var wire agentToolResultWire
+		if err := json.Unmarshal(data, &wire); err != nil {
+			return err
+		}
+		m.ToolResult = &wire.ToolResultMessage
+		m.Timestamp = wire.Timestamp
+	default:
+		m.Payload = make(map[string]any, len(fields)-1)
+		for key, raw := range fields {
+			if key == "role" {
+				continue
+			}
+			var value any
+			if err := json.Unmarshal(raw, &value); err != nil {
+				return err
+			}
+			m.Payload[key] = value
+		}
+		if raw := fields["timestamp"]; len(raw) != 0 {
+			_ = json.Unmarshal(raw, &m.Timestamp)
+		}
+	}
+	return nil
+}
+
 func (m AgentMessage) RoleName() string {
 	if m.Role != "" {
 		return m.Role
@@ -179,7 +286,8 @@ func (m AgentMessage) RoleName() string {
 	return ""
 }
 func User(content string) AgentMessage {
-	return AgentMessage{Role: "user", Content: json.RawMessage(strQuote(content)), Timestamp: time.Now().UnixMilli(), User: &UserMessage{Content: content, Timestamp: time.Now().UnixMilli()}}
+	timestamp := time.Now().UnixMilli()
+	return AgentMessage{Role: "user", Content: json.RawMessage(strQuote(content)), Timestamp: timestamp, User: &UserMessage{Content: content, Timestamp: timestamp}}
 }
 func strQuote(s string) string { b, _ := json.Marshal(s); return string(b) }
 
@@ -208,6 +316,10 @@ type AgentToolResult struct {
 
 func ToolResult(s string) AgentToolResult {
 	return AgentToolResult{Content: []ToolResultContent{ToolResultText(s)}}
+}
+
+func ToolErrorResult(s string) AgentToolResult {
+	return AgentToolResult{Content: []ToolResultContent{ToolResultText(s)}, Details: map[string]any{}}
 }
 
 type ToolProgressCadence struct{ AfterMS, EveryMS uint64 }

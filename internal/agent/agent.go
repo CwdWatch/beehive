@@ -405,9 +405,24 @@ func queuePreviews(batches [][]AgentMessage) []string {
 				var parts []string
 				for _, raw := range content {
 					if part, ok := raw.(map[string]any); ok && part["type"] == "text" {
-						if text, ok := part["text"].(string); ok {
+						switch text := part["text"].(type) {
+						case string:
 							parts = append(parts, text)
+						case map[string]any:
+							if value, ok := text["text"].(string); ok {
+								parts = append(parts, value)
+							}
 						}
+					}
+				}
+				if len(parts) > 0 {
+					batchText = append(batchText, strings.Join(parts, " "))
+				}
+			case []UserPart:
+				var parts []string
+				for _, part := range content {
+					if part.Type == "text" && part.Text != nil {
+						parts = append(parts, part.Text.Text)
 					}
 				}
 				if len(parts) > 0 {
