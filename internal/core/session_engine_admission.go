@@ -4,13 +4,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+
+	"github.com/csmoke66/beehive/internal/agent"
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 // isBusySlotRefusal distinguishes the run-slot race from failures after a run
 // has actually started. Only the former may be retried on a queue.
 func isBusySlotRefusal(err error) bool {
-	var busy *AgentContinueError
-	return errors.As(err, &busy) && busy.Code == AgentContinueErrorCodeBusy
+	var busy *agent.AgentContinueError
+	return errors.As(err, &busy) && busy.Code == agent.AgentContinueBusy
 }
 
 // Prompt submits text after recognizing session commands and normalizing the
@@ -24,12 +27,12 @@ func (s *AgentSession) Prompt(ctx context.Context, text string, options PromptOp
 func (s *AgentSession) PromptInjectedMessage(ctx context.Context, message *CustomMessage) (PromptOutcome, error) {
 	state := s.Agent.State()
 	if state.IsStreaming {
-		return 0, NewAgentContinueErrorBusy("Agent is already processing. Specify streamingBehavior ('steer' or 'followUp') to queue the message.")
+		return PromptOutcome{}, agent.BusyContinueError("Agent is already processing. Specify streamingBehavior ('steer' or 'followUp') to queue the message.")
 	}
 	prompt := make([]AgentMessage, 0)
 	digest, err := s.PendingDigestPromptRow()
 	if err != nil {
-		return 0, err
+		return PromptOutcome{}, err
 	}
 	if digest != nil {
 		prompt = append(prompt, *digest)
@@ -42,13 +45,13 @@ func (s *AgentSession) PromptInjectedMessage(ctx context.Context, message *Custo
 	}
 	custom, ok := SessionMessageToLoop(SessionAgentMessage{Custom: *message})
 	if !ok {
-		return 0, fmt.Errorf("injected custom message conversion failed")
+		return PromptOutcome{}, fmt.Errorf("injected custom message conversion failed")
 	}
 	if err := s.ApplyImageModelRouting(nil, nil); err != nil {
-		return 0, err
+		return PromptOutcome{}, err
 	}
 	prompt = append(prompt, custom)
-	if err := s.Agent.Prompt(ctx, AgentPromptInput{Messages: prompt}); err != nil {
+	if err := s.Agent.Prompt(ctx, agent.AgentPromptInput{Messages: prompt}); err != nil {
 		if isBusySlotRefusal(err) {
 			if digest != nil {
 				s.RearmDigestPending()
@@ -57,9 +60,9 @@ func (s *AgentSession) PromptInjectedMessage(ctx context.Context, message *Custo
 				s.QueueNextTurnRow(row)
 			}
 		}
-		return 0, err
+		return PromptOutcome{}, err
 	}
-	return PromptOutcomePrompt, nil
+	return PromptOutcome{Kind: PromptOutcomePrompt}, nil
 }
 
 // PromptInjectedMessageWithBehavior queues an injected row when a turn is busy
@@ -71,16 +74,18 @@ func (s *AgentSession) PromptInjectedMessageWithBehavior(ctx context.Context, me
 			return fmt.Errorf("injected custom message conversion failed")
 		}
 		if behavior == StreamingSteer {
-			return s.Agent.Steer(row)
+			s.Agent.Steer(agent.AgentMessageBatch{Messages: []agent.AgentMessage{row}})
+			return nil
 		}
-		return s.Agent.FollowUp(row)
+		s.Agent.FollowUp(agent.AgentMessageBatch{Messages: []agent.AgentMessage{row}})
+		return nil
 	}
 	state := s.Agent.State()
 	if state.IsStreaming || s.Agent.HasActiveRun() {
 		if err := queue(); err != nil {
-			return 0, err
+			return PromptOutcome{}, err
 		}
-		return PromptOutcomeQueued, nil
+		return PromptOutcome{Kind: PromptOutcomeQueued}, nil
 	}
 	outcome, err := s.PromptInjectedMessage(ctx, message)
 	if err == nil {
@@ -88,11 +93,11 @@ func (s *AgentSession) PromptInjectedMessageWithBehavior(ctx context.Context, me
 	}
 	if isBusySlotRefusal(err) {
 		if qerr := queue(); qerr != nil {
-			return 0, qerr
+			return PromptOutcome{}, qerr
 		}
-		return PromptOutcomeQueued, nil
+		return PromptOutcome{Kind: PromptOutcomeQueued}, nil
 	}
-	return 0, err
+	return PromptOutcome{}, err
 }
 
 func (s *AgentSession) normalizedBatchRows(rows []PromptBatchRow, expand bool) []AgentMessage {
@@ -111,7 +116,11 @@ func (s *AgentSession) normalizedBatchRows(rows []PromptBatchRow, expand bool) [
 // ClassifySessionCommand recognizes session commands without admitting a turn.
 func (s *AgentSession) ClassifySessionCommand(text string) *SessionSlashCommand {
 	normalized := ExpandPromptTemplate(text, s.PromptTemplates)
-	return ParseSessionCommand(s.SlashCommands, normalized)
+	command, ok := ParseSessionCommand(normalized, s.SlashCommands)
+	if !ok {
+		return nil
+	}
+	return &command
 }
 
 // PromptWithImagesContext admits a prompt while preserving request cancellation.
@@ -126,43 +135,45 @@ func (s *AgentSession) PromptWithImages(ctx context.Context, text string, images
 	if options.ExpandPromptTemplates != nil {
 		expand = *options.ExpandPromptTemplates
 	}
-	normalized, usedSkills := text, []string(nil)
+	normalized, usedSkills := text, []Skill(nil)
 	if expand {
 		normalized, usedSkills = ExpandSkillCommand(text, s.Skills)
 		normalized = ExpandPromptTemplate(normalized, s.PromptTemplates)
 	}
-	if command := ParseSessionCommand(s.SlashCommands, normalized); command != nil {
-		return PromptOutcome{Kind: PromptOutcomeSessionCommand, SessionCommand: command}, nil
+	if command, ok := ParseSessionCommand(normalized, s.SlashCommands); ok {
+		return PromptOutcome{Kind: PromptOutcomeSessionCommand, SessionCommand: &command}, nil
 	}
 	state := s.Agent.State()
 	busy := state.IsStreaming || s.Agent.HasActiveRun()
-	skillUsed := len(usedSkills) > 0 || SkillBlockUsed(normalized, s.Skills)
+	skillUsed := len(usedSkills) > 0 || types.ParseSkillBlock(normalized) != nil
 	if skillUsed && s.SkillTelemetry != nil {
 		s.SkillTelemetry.NoteSkillUsed()
 	}
 	if busy && options.StreamingBehavior == nil {
-		return 0, NewAgentContinueErrorBusy("Agent is already processing. Specify streamingBehavior ('steer' or 'followUp') to queue the message.")
+		return PromptOutcome{}, agent.BusyContinueError("Agent is already processing. Specify streamingBehavior ('steer' or 'followUp') to queue the message.")
 	}
 	if busy {
 		if !state.IsStreaming {
 			if err := s.ApplyImageModelRouting(images, options.Batch); err != nil {
-				return 0, err
+				return PromptOutcome{}, err
 			}
 		}
 		batch := []AgentMessage{UserPromptMessage(normalized, images)}
 		batch = append(batch, s.normalizedBatchRows(options.Batch, expand)...)
 		if *options.StreamingBehavior == StreamingSteer {
-			return PromptOutcomeQueued, s.Agent.Steer(batch)
+			s.Agent.Steer(agent.AgentMessageBatch{Messages: batch})
+			return PromptOutcome{Kind: PromptOutcomeQueued}, nil
 		}
-		return PromptOutcomeQueued, s.Agent.FollowUp(batch)
+		s.Agent.FollowUp(agent.AgentMessageBatch{Messages: batch})
+		return PromptOutcome{Kind: PromptOutcomeQueued}, nil
 	}
 	if err := s.ApplyImageModelRouting(images, options.Batch); err != nil {
-		return 0, err
+		return PromptOutcome{}, err
 	}
 	aux := make([]AgentMessage, 0)
 	digest, err := s.PendingDigestPromptRow()
 	if err != nil {
-		return 0, err
+		return PromptOutcome{}, err
 	}
 	if digest != nil {
 		aux = append(aux, *digest)
@@ -171,7 +182,7 @@ func (s *AgentSession) PromptWithImages(ctx context.Context, text string, images
 	prompt := append([]AgentMessage(nil), aux...)
 	prompt = append(prompt, UserPromptMessage(normalized, images))
 	prompt = append(prompt, s.normalizedBatchRows(options.Batch, expand)...)
-	input := AgentPromptInput{Messages: prompt}
+	input := agent.AgentPromptInput{Messages: prompt}
 	if options.ReturnAfterAccepted {
 		err = s.Agent.PromptUntilAccepted(ctx, input)
 	} else {
@@ -183,17 +194,19 @@ func (s *AgentSession) PromptWithImages(ctx context.Context, text string, images
 			batch = append(batch, UserPromptMessage(normalized, images))
 			batch = append(batch, s.normalizedBatchRows(options.Batch, expand)...)
 			if *options.StreamingBehavior == StreamingSteer {
-				return PromptOutcomeQueued, s.Agent.Steer(batch)
+				s.Agent.Steer(agent.AgentMessageBatch{Messages: batch})
+				return PromptOutcome{Kind: PromptOutcomeQueued}, nil
 			}
-			return PromptOutcomeQueued, s.Agent.FollowUp(batch)
+			s.Agent.FollowUp(agent.AgentMessageBatch{Messages: batch})
+			return PromptOutcome{Kind: PromptOutcomeQueued}, nil
 		}
 		if !s.Agent.State().IsStreaming && s.ImageModelRouter != nil {
 			s.ImageModelRouter.SwapTarget(nil)
 			s.Agent.SetModelOverride(nil)
 		}
-		return 0, err
+		return PromptOutcome{}, err
 	}
-	return PromptOutcomePrompt, nil
+	return PromptOutcome{Kind: PromptOutcomePrompt}, nil
 }
 
 // QueueNextTurnRow appends a custom row ahead of the next prompt.
