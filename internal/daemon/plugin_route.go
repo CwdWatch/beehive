@@ -1,6 +1,12 @@
 package daemon
 
-import "fmt"
+import (
+	"fmt"
+	"unicode/utf8"
+
+	"github.com/csmoke66/beehive/internal/core"
+	"github.com/csmoke66/beehive/internal/types"
+)
 
 const PluginProvider = "plugin"
 
@@ -59,4 +65,82 @@ func ResolvePluginTurnRoute(router RoutedModel, catalog []RoutedModel, policy Da
 		selected.MaxTokens = router.MaxTokens
 	}
 	return *selected, nil
+}
+
+func (e *AgentSessionEngine) pluginHostInstance() *core.PluginHost {
+	e.pluginHostMu.Lock()
+	defer e.pluginHostMu.Unlock()
+	if e.pluginHost == nil {
+		cwd := e.config.CWD
+		e.pluginHost = core.NewPluginHost(&cwd)
+	}
+	return e.pluginHost
+}
+
+func (e *AgentSessionEngine) armPluginTurnRoute(handles *BuiltHandles, router types.Model, request PromptRequest) (core.ResolvedImageModel, bool, error) {
+	if router.Provider != PluginProvider {
+		return core.ResolvedImageModel{}, false, nil
+	}
+	resolved, err := e.routeWithPlugin(handles, router, request)
+	if err != nil {
+		core.TrackPluginRouterUsed(e.modelRefusalTelemetry, nil, nil)
+		return core.ResolvedImageModel{}, true, err
+	}
+	provider, modelID := resolved.Model.Provider, resolved.Model.ID
+	core.TrackPluginRouterUsed(e.modelRefusalTelemetry, &provider, &modelID)
+	e.SetPluginLastTarget(&resolved.Model)
+	return *resolved, true, nil
+}
+
+func (e *AgentSessionEngine) routeWithPlugin(handles *BuiltHandles, router types.Model, request PromptRequest) (*core.ResolvedImageModel, error) {
+	e.modelRegistryMu.RLock()
+	registry := e.modelRegistry
+	e.modelRegistryMu.RUnlock()
+	if registry == nil {
+		return nil, fmt.Errorf("model registry is not configured")
+	}
+	policy := e.modelSelectionPolicy()
+	models := registry.GetAvailable()
+	available := make([]*types.Model, 0, len(models))
+	for i := range models {
+		model := &models[i]
+		if model.Provider != PluginProvider && policy.AllowsModel(model.Provider, model.ID) {
+			available = append(available, model)
+		}
+	}
+	var hasImages bool
+	if len(request.Images) != 0 {
+		hasImages = true
+	}
+	for _, row := range request.Batch {
+		if len(row.Images) != 0 {
+			hasImages = true
+			break
+		}
+	}
+	messageTokens := core.EstimateContextTokens(handles.TurnAgent.State().Messages).Tokens
+	turn := core.RouteTurn{EstimatedInputTokens: messageTokens + uint64(utf8.RuneCountInString(request.Message))/4, HasImages: hasImages}
+	activeID := ""
+	if e.config.SupervisorLink != nil {
+		activeID = e.config.SupervisorLink.ActiveSessionID
+	}
+	sessionID, sessionName := "", (*string)(nil)
+	if handles.Session != nil && handles.Session.Session != nil && handles.Session.Session.Session != nil {
+		session := handles.Session.Session.Session
+		sessionID, sessionName = session.SessionID(), session.GetSessionName()
+	}
+	e.serviceTierMu.RLock()
+	serviceTier := e.serviceTier
+	if serviceTier != nil {
+		value := *serviceTier
+		serviceTier = &value
+	}
+	e.serviceTierMu.RUnlock()
+	facts := core.RouteTurnFacts{
+		Session:       core.RouteSession{ActiveID: activeID, SessionID: sessionID, CWD: e.config.CWD, Name: sessionName, Depth: e.rlmDepth.Load(), IsSubagent: e.rlmDepth.Load() > 0},
+		Turn:          turn,
+		ThinkingLevel: types.ModelThinkingLevel(e.EffectiveThinkingLevel()),
+		ServiceTier:   serviceTier,
+	}
+	return core.ResolvePluginRoute(e.pluginHostInstance(), core.NewPlanUsageSource(e.config.AgentDir), &router, available, facts)
 }

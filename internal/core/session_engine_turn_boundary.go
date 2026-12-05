@@ -301,7 +301,7 @@ func (e *SessionEngine) StartPendingRefinement(model types.Model, apiKey *string
 	if pending == nil {
 		return nil
 	}
-	return e.Session.startRefinement(RefineOptions{Global: pending.Global, Group: pending.Group, Instructions: pending.Instructions}, RefinementSelf, model, apiKey)
+	return e.Session.startRefinement(RefineOptions{Global: pending.Global, Group: pending.Group, Instructions: pending.Instructions, RollbackID: nil}, RefinementSelf, model, apiKey)
 }
 
 func messageValue(entry types.FileEntry) json.RawMessage {
@@ -322,15 +322,17 @@ func ContextUsageForEntries(entries []types.FileEntry, window *uint64) *ContextU
 		}
 	}
 	if compacted {
-		usable := false
-		after := false
-		for _, entry := range entries {
+		lastCompaction := -1
+		for i, entry := range entries {
 			if entry.Type == "compaction" {
-				after = true
-				continue
+				lastCompaction = i
 			}
-			if after {
-				if raw := messageValue(entry); raw != nil && types.ValidAssistantUsage(raw) != nil {
+		}
+		usable := false
+		for _, entry := range entries[lastCompaction+1:] {
+			if raw := messageValue(entry); raw != nil {
+				usage := types.ValidAssistantUsage(raw)
+				if usage != nil && types.CalculateContextTokens(usage) > 0 {
 					usable = true
 					break
 				}

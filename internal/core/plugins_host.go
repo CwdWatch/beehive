@@ -149,6 +149,13 @@ func (h *PluginHost) stop() {
 		h.cmd = nil
 	}
 }
+
+// Close stops the persistent plugin host process owned by a session engine.
+func (h *PluginHost) Close() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.stop()
+}
 func (h *PluginHost) Route(req RouteRequest, usage *PlanUsageSource) (string, error) {
 	var r struct {
 		Model string `json:"model"`

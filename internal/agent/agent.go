@@ -72,6 +72,7 @@ type AgentOptions struct {
 	FollowUpMode            *QueueMode
 	SessionID               *string
 	Transport               *Transport
+	ServiceTier             *ServiceTier
 	ToolExecution           *ToolExecutionMode
 	ToolProgress            *ToolProgressCadence
 }
@@ -243,6 +244,16 @@ func (a *Agent) SetModelAndThinkingLevel(m Model, t ThinkingLevel) {
 	a.mu.Lock()
 	a.state.Model = m
 	a.state.ThinkingLevel = t
+	a.mu.Unlock()
+}
+func (a *Agent) SetServiceTier(tier *ServiceTier) {
+	a.mu.Lock()
+	if tier == nil {
+		a.options.ServiceTier = nil
+	} else {
+		value := *tier
+		a.options.ServiceTier = &value
+	}
 	a.mu.Unlock()
 }
 func (a *Agent) SetModelOverride(v *AgentModelOverride) {
@@ -536,6 +547,7 @@ func (a *Agent) runConfig(skipPoll bool) AgentLoopConfig {
 	cfg.Reasoning = reason
 	cfg.SessionID = a.options.SessionID
 	cfg.Transport = a.options.Transport
+	cfg.ServiceTier = a.options.ServiceTier
 	cfg.ToolExecution = *a.options.ToolExecution
 	cfg.ToolProgress = *a.options.ToolProgress
 	initialPoll := skipPoll

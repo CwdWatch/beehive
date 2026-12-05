@@ -57,6 +57,8 @@ type AgentSessionEngine struct {
 	liveModelMu             sync.RWMutex
 	providerTargetModel     *types.Model
 	pluginLastTarget        *types.Model
+	pluginHostMu            sync.Mutex
+	pluginHost              *core.PluginHost
 	requestAuthMu           sync.Mutex
 	requestAuth             *core.AuthStorage
 	startupScopeMu          sync.RWMutex
@@ -245,4 +247,11 @@ func (e *AgentSessionEngine) Close() {
 	e.MarkSessionClosed()
 	e.AbortInFlightTurn()
 	e.sessionBuildMu.Unlock()
+	e.pluginHostMu.Lock()
+	host := e.pluginHost
+	e.pluginHost = nil
+	e.pluginHostMu.Unlock()
+	if host != nil {
+		host.Close()
+	}
 }

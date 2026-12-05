@@ -127,6 +127,32 @@ func (e *AgentSessionEngine) RunPrompt(ctx context.Context, request PromptReques
 	if err != nil {
 		return err
 	}
+	effectiveThinking := e.EffectiveThinkingLevel()
+	e.serviceTierMu.RLock()
+	serviceTier := e.serviceTier
+	if serviceTier != nil {
+		value := *serviceTier
+		serviceTier = &value
+	}
+	e.serviceTierMu.RUnlock()
+	var agentServiceTier *agent.ServiceTier
+	if serviceTier != nil {
+		value := agent.ServiceTier(*serviceTier)
+		agentServiceTier = &value
+	}
+	pluginRoute, routed, err := e.armPluginTurnRoute(handles, model, request)
+	if err != nil {
+		return err
+	}
+	if routed {
+		model = pluginRoute.Model
+		effectiveThinking = string(pluginRoute.ThinkingLevel)
+		agentServiceTier = nil
+		if pluginRoute.ServiceTier != nil {
+			value := agent.ServiceTier(*pluginRoute.ServiceTier)
+			agentServiceTier = &value
+		}
+	}
 	if message := e.MissingCredentialMessage(model); message != nil {
 		return errors.New(*message)
 	}
@@ -138,7 +164,8 @@ func (e *AgentSessionEngine) RunPrompt(ctx context.Context, request PromptReques
 	if err := json.Unmarshal(encodedModel, &loopModel); err != nil {
 		return err
 	}
-	handles.TurnAgent.SetModelAndThinkingLevel(loopModel, agent.ThinkingLevel(e.EffectiveThinkingLevel()))
+	handles.TurnAgent.SetModelAndThinkingLevel(loopModel, agent.ThinkingLevel(effectiveThinking))
+	handles.TurnAgent.SetServiceTier(agentServiceTier)
 	var behavior *core.StreamingBehavior
 	if request.StreamingBehavior != nil {
 		switch strings.ToLower(strings.TrimSpace(*request.StreamingBehavior)) {
