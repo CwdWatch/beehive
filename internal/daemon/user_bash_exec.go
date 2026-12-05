@@ -7,7 +7,6 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -188,7 +187,8 @@ func (w *Worker) runUserBash(ctx context.Context, command string, stream bool) (
 	if e = cmd.Start(); e != nil {
 		return bashOutcome{}, e
 	}
-	chunks := make(chan string, 2)
+	chunks := make(chan string, 16)
+	done := make(chan struct{}, 2)
 	read := func(r io.Reader) {
 		b := make([]byte, 8192)
 		for {
@@ -197,54 +197,72 @@ func (w *Worker) runUserBash(ctx context.Context, command string, stream bool) (
 				chunks <- sanitizeBashOutput(string(b[:n]))
 			}
 			if err != nil {
-				return
+				break
 			}
 		}
+		done <- struct{}{}
 	}
-	done := make(chan struct{}, 2)
-	go func() { read(out); done <- struct{}{} }()
-	go func() { read(er); done <- struct{}{} }()
-	var full strings.Builder
+	go read(out)
+	go read(er)
+	wait := make(chan error, 1)
+	go func() { wait <- cmd.Wait() }()
+	var tail strings.Builder
+	total := 0
+	var spill *os.File
+	var spillPath string
 	finished := 0
 	exited := false
 	var waitErr error
-	grace := time.NewTimer(100 * time.Millisecond)
-	defer grace.Stop()
+	var grace <-chan time.Time
+	forceClose := func() { _ = out.Close(); _ = er.Close() }
 	for finished < 2 || !exited {
 		select {
 		case s := <-chunks:
-			full.WriteString(s)
-			if stream && s != "" {
+			if s == "" {
+				continue
+			}
+			total += len(s)
+			if spill == nil && total > DefaultBashMaxBytes {
+				f, err := os.CreateTemp("", "pa-bash-*.log")
+				if err == nil {
+					spill, spillPath = f, f.Name()
+					_, _ = f.WriteString(tail.String())
+				}
+			}
+			if spill != nil {
+				_, _ = spill.WriteString(s)
+			}
+			tail.WriteString(s)
+			if tail.Len() > StreamBashMaxBytes {
+				kept := tailBashBytes(tail.String(), StreamBashMaxBytes)
+				tail.Reset()
+				tail.WriteString(kept)
+			}
+			if stream {
 				w.emitEngineWorkerEvent(map[string]any{"type": "bash_output", "chunk": s})
 			}
 		case <-done:
 			finished++
+		case waitErr = <-wait:
+			exited = true
+			graceTimer := time.NewTimer(100 * time.Millisecond)
+			defer graceTimer.Stop()
+			grace = graceTimer.C
 		case <-ctx.Done():
 			if cmd.Process != nil {
 				_ = core.KillProcessGroupOrPID(cmd.Process.Pid, cmd.Process.Pid, core.SignalKill)
 				_ = cmd.Process.Kill()
 			}
-			waitErr = cmd.Wait()
-			exited = true
-		case <-grace.C:
-			if exited {
-				finished = 2
-			}
-		default:
-			if !exited {
-				if _, e := cmd.Process.Wait(); e == nil {
-					exited = true
-				}
-			}
-			if !exited {
-				time.Sleep(time.Millisecond)
-			}
+		case <-grace:
+			forceClose()
+			finished = 2
+			grace = nil
 		}
 	}
-	if !exited {
-		waitErr = cmd.Wait()
+	if spill != nil {
+		_ = spill.Close()
 	}
-	text, trunc := truncateBashTail(full.String())
+	text, trunc := truncateBashTail(tail.String())
 	result := bashOutcome{Output: text, Cancelled: ctx.Err() != nil, Truncated: trunc}
 	if !result.Cancelled {
 		code := 0
@@ -257,14 +275,16 @@ func (w *Worker) runUserBash(ctx context.Context, command string, stream bool) (
 		}
 		result.ExitCode = &code
 	}
-	if trunc || full.Len() > DefaultBashMaxBytes {
-		f, e := os.CreateTemp("", "pa-bash-*.log")
-		if e == nil {
-			_, _ = f.WriteString(full.String())
+	if trunc && spill == nil {
+		f, err := os.CreateTemp("", "pa-bash-*.log")
+		if err == nil {
+			spill, spillPath = f, f.Name()
+			_, _ = f.WriteString(tail.String())
 			_ = f.Close()
-			s := filepath.Clean(f.Name())
-			result.FullOutputPath = &s
 		}
+	}
+	if spillPath != "" {
+		result.FullOutputPath = &spillPath
 	}
 	return result, nil
 }
