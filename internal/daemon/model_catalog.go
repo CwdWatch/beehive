@@ -2,14 +2,17 @@ package daemon
 
 import (
 	"encoding/json"
+	"slices"
 	"sort"
-	"strings"
+
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 type CatalogModel struct {
 	Provider string          `json:"provider"`
 	ID       string          `json:"id"`
 	Raw      json.RawMessage `json:"-"`
+	model    types.Model
 }
 
 // CatalogPayload filters the catalog by policy and returns canonical provider/id order.
@@ -60,7 +63,7 @@ type ModelCatalogOperations interface {
 	AllModels() []CatalogModel
 	AvailableModels() []CatalogModel
 	DaybreakTarget(model CatalogModel) bool
-	DaybreakLogin(provider string) (token string, ok bool)
+	DaybreakLogin(model CatalogModel) (token string, ok bool)
 	DaybreakModelIDs(token string) []string
 }
 
@@ -91,51 +94,37 @@ func (h *ModelCatalogHandler) HandleGetModelCatalog() map[string]any {
 			allowed[key] = policy.AllowsModel(model.Provider, model.ID)
 		}
 	}
+	availableModels := h.Operations.AvailableModels()
 	available := make(map[string]bool)
-	for _, model := range h.Operations.AvailableModels() {
+	for _, model := range availableModels {
 		available[model.Provider+"/"+model.ID] = true
 	}
 	var payload map[string]any
 	if err := json.Unmarshal(catalogPayload(models, available, allowed), &payload); err != nil {
 		return map[string]any{"success": false, "command": command, "error": err.Error()}
 	}
-	badges, _ := h.daybreakBadges(available, policy)
-	payload["daybreakBlueModels"] = badges
+	payload["daybreakBlueModels"] = h.daybreakBadges(availableModels, policy)
 	return map[string]any{"success": true, "command": command, "data": payload}
 }
 
-func (h *ModelCatalogHandler) daybreakBadges(available map[string]bool, policy DaemonAllowlist) ([]string, bool) {
+func (h *ModelCatalogHandler) daybreakBadges(available []CatalogModel, policy DaemonAllowlist) []string {
 	byProvider := make(map[string][]string)
-	seenProvider := make(map[string]bool)
-	targets := make(map[string]bool)
-	for key := range available {
-		provider, id, ok := strings.Cut(key, "/")
-		if !ok || !policy.AllowsModel(provider, id) {
-			continue
-		}
-		model := CatalogModel{Provider: provider, ID: id}
-		if !h.Operations.DaybreakTarget(model) {
-			continue
-		}
-		targets[key] = true
-		if !seenProvider[provider] {
-			seenProvider[provider] = true
-			if token, ok := h.Operations.DaybreakLogin(provider); ok {
-				byProvider[provider] = h.Operations.DaybreakModelIDs(token)
-			}
-		}
-	}
-	if len(seenProvider) == 0 {
-		return []string{}, false
-	}
 	badges := []string{}
-	for provider, ids := range byProvider {
-		for _, id := range ids {
-			if targets[provider+"/"+id] && policy.AllowsModel(provider, id) {
-				badges = append(badges, provider+"/"+id)
+	for _, model := range available {
+		if !policy.AllowsModel(model.Provider, model.ID) || !h.Operations.DaybreakTarget(model) {
+			continue
+		}
+		ids, cached := byProvider[model.Provider]
+		if !cached {
+			if token, ok := h.Operations.DaybreakLogin(model); ok {
+				ids = h.Operations.DaybreakModelIDs(token)
 			}
+			byProvider[model.Provider] = ids
+		}
+		if slices.Contains(ids, model.ID) {
+			badges = append(badges, model.Provider+"/"+model.ID)
 		}
 	}
 	sort.Strings(badges)
-	return badges, true
+	return badges
 }

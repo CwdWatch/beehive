@@ -36,16 +36,19 @@ func catalogModels(models []types.Model) []CatalogModel {
 	out := make([]CatalogModel, 0, len(models))
 	for _, m := range models {
 		raw, _ := json.Marshal(m)
-		out = append(out, CatalogModel{Provider: m.Provider, ID: m.ID, Raw: raw})
+		out = append(out, CatalogModel{Provider: m.Provider, ID: m.ID, Raw: raw, model: m})
 	}
 	return out
 }
 func (o workerCatalogOperations) DaybreakTarget(m CatalogModel) bool {
-	return ai.IsCodexDaybreakTarget(types.Model{Provider: m.Provider, ID: m.ID})
+	return ai.IsCodexDaybreakTarget(m.model)
 }
-func (o workerCatalogOperations) DaybreakLogin(provider string) (string, bool) {
-	m, t, ok := o.engine.DaybreakLogin(context.Background())
-	return t, ok && m.Provider == provider
+func (o workerCatalogOperations) DaybreakLogin(model CatalogModel) (string, bool) {
+	auth := o.engine.ResolveRequestAuth(model.model)
+	if !auth.OK || auth.APIKey == nil || *auth.APIKey == "" {
+		return "", false
+	}
+	return *auth.APIKey, true
 }
 func (o workerCatalogOperations) DaybreakModelIDs(token string) []string {
 	return ai.CodexDaybreakModelIDs(context.Background(), token)

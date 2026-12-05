@@ -8,6 +8,9 @@ import (
 	"reflect"
 	"slices"
 	"testing"
+
+	"github.com/csmoke66/beehive/internal/ai"
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 func TestWorkerAvailableModelsUsesGlobalPolicyAndWireEnvelope(t *testing.T) {
@@ -93,9 +96,9 @@ func (o *catalogOps) AvailableModels() []CatalogModel { return o.available }
 func (o *catalogOps) DaybreakTarget(model CatalogModel) bool {
 	return model.ID == "one" || model.ID == "two"
 }
-func (o *catalogOps) DaybreakLogin(provider string) (string, bool) {
-	o.logins[provider]++
-	return provider + "-token", true
+func (o *catalogOps) DaybreakLogin(model CatalogModel) (string, bool) {
+	o.logins[model.Provider]++
+	return model.Provider + "-token", true
 }
 func (o *catalogOps) DaybreakModelIDs(token string) []string {
 	provider := token[:len(token)-6]
@@ -164,5 +167,26 @@ func TestHandleGetModelCatalogRequireCreatedAndEmptyAllowlist(t *testing.T) {
 	}
 	if badges := data["daybreakBlueModels"]; !reflect.DeepEqual(badges, []string{}) {
 		t.Fatalf("badges = %#v, want empty array", badges)
+	}
+}
+
+func TestCatalogDaybreakUsesCandidateModel(t *testing.T) {
+	t.Setenv("OPENAI_API_KEY", "candidate-key")
+	dir := t.TempDir()
+	engine, err := NewAgentSessionEngine(AgentEngineConfig{CWD: dir, AgentDir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ops := workerCatalogOperations{engine: engine}
+	candidate := catalogModels([]types.Model{{Provider: "openai", ID: "candidate", Api: ai.APIOpenAICodexResponses}})[0]
+	if !ops.DaybreakTarget(candidate) {
+		t.Fatal("Codex candidate was not recognized")
+	}
+	if token, ok := ops.DaybreakLogin(candidate); !ok || token != "candidate-key" {
+		t.Fatalf("candidate login = %q, %v", token, ok)
+	}
+	candidate.model.BaseURL = "https://example.invalid"
+	if ops.DaybreakTarget(candidate) {
+		t.Fatal("custom endpoint recognized as first-party Codex")
 	}
 }
