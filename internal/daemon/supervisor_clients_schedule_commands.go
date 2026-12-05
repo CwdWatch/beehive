@@ -67,16 +67,8 @@ func (s *Supervisor) executeScheduleClientCommand(request clientCommandContext) 
 	}
 	switch command {
 	case "cron_list":
-		jobs := ScanScheduledJobs(s.options.AgentDir)
-		if !selector.IncludeInactive {
-			active := jobs[:0]
-			for _, job := range jobs {
-				if job.Status == core.JobStatusActive || job.Status == core.JobStatusPaused {
-					active = append(active, job)
-				}
-			}
-			jobs = active
-		}
+		passive := ScanScheduledJobs(s.options.AgentDir)
+		jobs := make([]core.AgentCronJob, 0)
 		for _, worker := range s.LiveWorkersInCreationOrder() {
 			payload, _ := json.Marshal(map[string]any{"type": "cron_list", "activeSessionId": worker.Descriptor.RootActiveSessionID, "includeInactive": true})
 			reply, err := s.RouteCommandReady(request.ctx, worker, "cron_list", payload, 5*time.Second, ClientRequest)
@@ -95,9 +87,13 @@ func (s *Supervisor) executeScheduleClientCommand(request clientCommandContext) 
 				jobs = append(jobs, data.Jobs...)
 			}
 		}
+		jobs = append(jobs, passive...)
 		seen := make(map[string]struct{}, len(jobs))
 		unique := jobs[:0]
 		for _, job := range jobs {
+			if !selector.IncludeInactive && job.Status != core.JobStatusActive && job.Status != core.JobStatusPaused {
+				continue
+			}
 			if _, ok := seen[job.ID]; ok {
 				continue
 			}
@@ -109,21 +105,18 @@ func (s *Supervisor) executeScheduleClientCommand(request clientCommandContext) 
 		return scheduleClientResponse(request, map[string]any{"jobs": jobs}), true
 	case "heartbeats_list":
 		rows := make([]json.RawMessage, 0)
-		for _, job := range ScanScheduledJobs(s.options.AgentDir) {
-			if core.IsHeartbeatCronJob(job) {
-				row, _ := json.Marshal(map[string]any{"job": job})
-				rows = append(rows, row)
-			}
-		}
 		for _, worker := range s.LiveWorkersInCreationOrder() {
 			payload, _ := json.Marshal(map[string]any{"type": "heartbeats_list", "activeSessionId": worker.Descriptor.RootActiveSessionID})
 			reply, err := s.RouteCommandReady(request.ctx, worker, "heartbeats_list", payload, 5*time.Second, ClientRequest)
 			if err != nil {
-				continue
+				return ClientDispatchResult{Frames: [][]byte{marshalClientFailure(request.envelope.ID, command, err.Error())}}, true
 			}
 			response, err := reply.TypedResponse()
-			if err != nil || !response.Success {
-				continue
+			if err != nil {
+				return ClientDispatchResult{Frames: [][]byte{marshalClientFailure(request.envelope.ID, command, err.Error())}}, true
+			}
+			if !response.Success {
+				return ClientDispatchResult{Frames: [][]byte{stampClientResponse(marshalDaemonResponse(response), request.envelope.ID, command)}}, true
 			}
 			raw, _ := json.Marshal(response.Data)
 			var data struct {
@@ -131,6 +124,12 @@ func (s *Supervisor) executeScheduleClientCommand(request clientCommandContext) 
 			}
 			if json.Unmarshal(raw, &data) == nil {
 				rows = append(rows, data.Heartbeats...)
+			}
+		}
+		for _, job := range ScanScheduledJobs(s.options.AgentDir) {
+			if core.IsHeartbeatCronJob(job) && (job.Status == core.JobStatusActive || job.Status == core.JobStatusPaused) {
+				row, _ := json.Marshal(map[string]any{"job": job})
+				rows = append(rows, row)
 			}
 		}
 		seen := make(map[string]struct{}, len(rows))

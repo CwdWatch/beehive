@@ -202,3 +202,39 @@ func TestScheduleMutationCommandsAreHandled(t *testing.T) {
 		})
 	}
 }
+
+func TestScheduleCatalogFiltersInactivePassiveJobs(t *testing.T) {
+	agentDir := t.TempDir()
+	store := core.NewSessionArtifactCronJobStore()
+	store.RegisterSessionArtifact("session", filepath.Join(agentDir, "session-artifacts", "session"))
+	now := uint64(1_700_000_000_000)
+	job, err := store.CreateHeartbeat(core.CreateAgentCronJobInput{ActiveSessionID: "active", SessionID: "session", SessionFile: filepath.Join(agentDir, "session.jsonl"), Cwd: agentDir, Prompt: "work", ScheduleText: "every 5m", Now: &now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Cancel(job.ID, now); err != nil {
+		t.Fatal(err)
+	}
+	supervisor := &Supervisor{options: SupervisorOptions{AgentDir: agentDir}, registry: NewSessionRegistry()}
+	for _, command := range []string{"cron_list", "heartbeats_list"} {
+		request := clientCommandContext{ctx: context.Background(), envelope: ParsedDaemonCommand{ID: "id", Type: command, Command: json.RawMessage(`{}`)}}
+		result, handled := supervisor.executeScheduleClientCommand(request)
+		if !handled || len(result.Frames) != 1 {
+			t.Fatalf("%s: missing response", command)
+		}
+		var response struct {
+			Success bool                         `json:"success"`
+			Data    map[string][]json.RawMessage `json:"data"`
+		}
+		if err := json.Unmarshal(result.Frames[0], &response); err != nil {
+			t.Fatal(err)
+		}
+		key := "jobs"
+		if command == "heartbeats_list" {
+			key = "heartbeats"
+		}
+		if !response.Success || len(response.Data[key]) != 0 {
+			t.Fatalf("%s exposed inactive job: %s", command, result.Frames[0])
+		}
+	}
+}
