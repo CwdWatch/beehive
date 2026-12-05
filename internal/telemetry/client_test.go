@@ -36,10 +36,10 @@ func TestTelemetryClientFlushMergesBaseAndShutdownDrains(t *testing.T) {
 	if err := client.Flush(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if len(mock.Batches) != 1 || len(mock.Batches[0].Events) != 1 {
-		t.Fatalf("unexpected flush batches: %#v", mock.Batches)
+	if len(mock.Batches()) != 1 || len(mock.Batches()[0].Events) != 1 {
+		t.Fatalf("unexpected flush batches: %#v", mock.Batches())
 	}
-	event := mock.Batches[0].Events[0]
+	event := mock.Batches()[0].Events[0]
 	if event.Properties["version"] != "1.2.3" || event.Properties["shared"] != "event" || event.Properties["extra"] != true {
 		t.Fatalf("base/event property merge mismatch: %#v", event.Properties)
 	}
@@ -47,8 +47,8 @@ func TestTelemetryClientFlushMergesBaseAndShutdownDrains(t *testing.T) {
 	if err := client.Shutdown(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if len(mock.Batches) != 2 || mock.Batches[1].Events[0].Name != "last event" {
-		t.Fatalf("shutdown did not drain: %#v", mock.Batches)
+	if len(mock.Batches()) != 2 || mock.Batches()[1].Events[0].Name != "last event" {
+		t.Fatalf("shutdown did not drain: %#v", mock.Batches())
 	}
 	client.Track("after shutdown", NewProperties())
 	if got := client.DroppedCount(); got != 1 {
@@ -73,10 +73,10 @@ func TestTelemetryClientQueueDropsOldestPerSink(t *testing.T) {
 	if got := client.DroppedCount(); got != 6 {
 		t.Fatalf("dropped count = %d, want 6", got)
 	}
-	if len(mock.Batches) != 1 || len(mock.Batches[0].Events) != 4 {
-		t.Fatalf("unexpected retained batch: %#v", mock.Batches)
+	if len(mock.Batches()) != 1 || len(mock.Batches()[0].Events) != 4 {
+		t.Fatalf("unexpected retained batch: %#v", mock.Batches())
 	}
-	for i, event := range mock.Batches[0].Events {
+	for i, event := range mock.Batches()[0].Events {
 		if got := event.Properties["index"]; got != i+6 {
 			t.Errorf("event %d retained index %v, want %d", i, got, i+6)
 		}
@@ -106,8 +106,8 @@ func TestTelemetryClientDisabledSwitchDropsAndResumes(t *testing.T) {
 	if err := client.Flush(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if len(sink.Batches) != 1 || len(sink.Batches[0].Events) != 1 || sink.Batches[0].Events[0].Name != "enabled" {
-		t.Fatalf("live enable did not resume delivery: %#v", sink.Batches)
+	if len(sink.Batches()) != 1 || len(sink.Batches()[0].Events) != 1 || sink.Batches()[0].Events[0].Name != "enabled" {
+		t.Fatalf("live enable did not resume delivery: %#v", sink.Batches())
 	}
 	if err := client.Shutdown(context.Background()); err != nil {
 		t.Fatal(err)

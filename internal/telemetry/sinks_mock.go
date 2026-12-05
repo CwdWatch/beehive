@@ -12,7 +12,7 @@ type RecordedBatch struct {
 
 type MockSink struct {
 	mu          sync.Mutex
-	Batches     []RecordedBatch
+	batches     []RecordedBatch
 	failBatches bool
 }
 
@@ -26,24 +26,30 @@ func (m *MockSink) Send(_ context.Context, installID string, events []TelemetryE
 	if m.failBatches {
 		return SinkOutcome{Dropped: len(events)}, nil
 	}
-	copyEvents := append([]TelemetryEvent(nil), events...)
-	m.Batches = append(m.Batches, RecordedBatch{InstallID: installID, Events: copyEvents})
+	copyEvents := make([]TelemetryEvent, len(events))
+	for i := range events {
+		copyEvents[i] = cloneEvent(events[i])
+	}
+	m.batches = append(m.batches, RecordedBatch{InstallID: installID, Events: copyEvents})
 	return SinkOutcome{Delivered: len(events)}, nil
 }
 
-func (m *MockSink) BatchesSnapshot() []RecordedBatch {
+func (m *MockSink) Batches() []RecordedBatch {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	result := make([]RecordedBatch, len(m.Batches))
-	for i, batch := range m.Batches {
-		result[i] = RecordedBatch{InstallID: batch.InstallID, Events: append([]TelemetryEvent(nil), batch.Events...)}
+	result := make([]RecordedBatch, len(m.batches))
+	for i, batch := range m.batches {
+		result[i] = RecordedBatch{InstallID: batch.InstallID, Events: make([]TelemetryEvent, len(batch.Events))}
+		for j := range batch.Events {
+			result[i].Events[j] = cloneEvent(batch.Events[j])
+		}
 	}
 	return result
 }
 
 func (m *MockSink) Events() []TelemetryEvent {
 	var events []TelemetryEvent
-	for _, batch := range m.BatchesSnapshot() {
+	for _, batch := range m.Batches() {
 		events = append(events, batch.Events...)
 	}
 	return events
@@ -60,5 +66,5 @@ func (m *MockSink) EventNames() []string {
 func (m *MockSink) Clear() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.Batches = nil
+	m.batches = nil
 }
