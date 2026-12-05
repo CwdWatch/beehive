@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"os"
 	"strings"
 	"testing"
 )
@@ -70,5 +71,31 @@ func TestTruncateBashTailIgnoresTrailingNewlineForLineCount(t *testing.T) {
 	got, truncated := truncateBashTail(input)
 	if truncated || got != input {
 		t.Fatalf("tail = %q, truncated=%v", got, truncated)
+	}
+}
+
+func TestBashCaptureSpillsFullOutputAndBoundsTail(t *testing.T) {
+	input := strings.Repeat("x", DefaultBashMaxBytes+1)
+	capture := &bashCapture{}
+	capture.addText(input)
+	if capture.spill == nil || capture.spillPath == "" {
+		t.Fatal("large output did not spill")
+	}
+	defer func() {
+		_ = capture.spill.Close()
+		_ = os.Remove(capture.spillPath)
+	}()
+	if err := capture.spill.Close(); err != nil {
+		t.Fatal(err)
+	}
+	full, err := os.ReadFile(capture.spillPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(full) != input {
+		t.Fatal("spill did not preserve full output")
+	}
+	if got, want := capture.tail.String(), tailBashBytes(input, StreamBashMaxBytes); got != want {
+		t.Fatalf("tail = %d bytes, want %d", len(got), len(want))
 	}
 }
