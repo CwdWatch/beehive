@@ -24,10 +24,12 @@ const (
 	maxAnthropicSearchTitleChars    = 256
 )
 
-var anthropicSearchClient = &http.Client{
-	Timeout:       55 * time.Second,
-	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-}
+var anthropicSearchClient = func() *http.Client {
+	client := NewHTTPClient()
+	client.Timeout = 55 * time.Second
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return client
+}()
 
 // searchClaudeWeb returns only source links supplied by Anthropic's hosted search tool.
 func searchClaudeWeb(token, query string, numResults uint64) (string, error) {
