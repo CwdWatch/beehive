@@ -13,17 +13,22 @@ import (
 
 // RunOnceEventListener accounts and forwards events belonging to one run.
 type RunOnceEventListener struct {
-	Loop        *agent.Agent
-	Session     *core.AgentSession
-	Model       types.Model
-	Emit        func(EngineEvent) bool
-	OnAssistant func(*agent.AssistantMessage) error
-	claimed     atomic.Bool
-	actions     ProviderBlockActions
+	Loop                *agent.Agent
+	Session             *core.AgentSession
+	Model               types.Model
+	Emit                func(EngineEvent) bool
+	OnAssistant         func(*agent.AssistantMessage) error
+	PendingModelChanges []types.ModelChangeEntry
+	Parked              *atomic.Bool
+	claimed             atomic.Bool
+	actions             ProviderBlockActions
 }
 
 // Handle applies provider-block behavior and forwards an event in wire form.
 func (l *RunOnceEventListener) Handle(event agent.AgentEvent) error {
+	if l.Parked != nil && l.Parked.Load() {
+		return nil
+	}
 	if event.Kind == "messageEnd" && event.Message != nil && event.Message.Assistant != nil {
 		assistant := event.Message.Assistant
 		if kind := ProviderBlockDiagnostic(string(assistant.StopReason), assistant.ErrorMessage != nil, diagnosticMaps(assistant.Diagnostics)); kind != "" && ClaimProviderBlockRecovery(kind, &l.claimed) {
@@ -65,6 +70,18 @@ func (l *RunOnceEventListener) Handle(event agent.AgentEvent) error {
 	}
 	if !l.emit(value) {
 		return fmt.Errorf("event emission rejected")
+	}
+	if event.Kind == "messageEnd" && event.Message != nil && (event.Message.Assistant != nil || event.Message.ToolResult != nil) {
+		for _, change := range l.PendingModelChanges {
+			modelChange, err := EngineEventValue("model_change", map[string]any{"provider": change.Provider, "modelId": change.ModelID})
+			if err != nil {
+				return err
+			}
+			if !l.emit(modelChange) {
+				return fmt.Errorf("event emission rejected")
+			}
+		}
+		l.PendingModelChanges = nil
 	}
 	return nil
 }
