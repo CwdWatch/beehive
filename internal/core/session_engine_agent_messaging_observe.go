@@ -85,6 +85,7 @@ type AgentObserveSummary struct {
 
 func (s AgentObserveSummary) Value() map[string]any {
 	row := map[string]any{"activeSessionId": s.ActiveSessionID, "sessionId": s.SessionID, "sessionName": s.SessionName, "runtimeKind": s.RuntimeKind, "status": s.Status.String(), "isCurrent": s.IsCurrent, "isStreaming": s.IsStreaming, "isCompacting": s.IsCompacting, "attachedClients": s.AttachedClients, "queuedCount": s.QueuedCount, "isSessionActive": s.IsSessionActive}
+	row["relationship"] = nil
 	if s.Relationship != nil {
 		row["relationship"] = s.Relationship.String()
 	}
@@ -97,7 +98,6 @@ func (s AgentObserveSummary) Value() map[string]any {
 	putOptional(row, "parentSessionId", s.ParentSessionID)
 	putOptional(row, "rlmChildId", s.RLMChildID)
 	putOptional(row, "firstMessage", s.FirstMessage)
-	putOptional(row, "sessionFile", s.SessionFile)
 	putOptional(row, "depth", s.Depth)
 	return row
 }
@@ -137,6 +137,7 @@ type AgentContextHealth struct {
 
 func (h AgentContextHealth) Value() map[string]any {
 	row := map[string]any{"activeSessionId": h.ActiveSessionID, "sessionId": h.SessionID, "sessionName": h.SessionName, "parentActiveSessionId": h.ParentActiveSessionID, "isStreaming": h.IsStreaming, "isCompacting": h.IsCompacting, "toolOutputTokens": h.ToolOutputTokens, "contextWindow": h.ContextWindow, "toolOutputPercent": h.ToolOutputPercent, "lastReleaseKind": h.LastReleaseKind, "toolResultsSinceRelease": h.ToolResultsSinceRelease, "activeSecondsSinceCompaction": h.ActiveSecondsSinceCompaction, "compactionEpoch": h.CompactionEpoch}
+	row["relationship"] = nil
 	if h.Relationship != nil {
 		row["relationship"] = h.Relationship.String()
 	}

@@ -50,3 +50,22 @@ func TestCreateAgentObserveMessagePreviewUsesStructMessages(t *testing.T) {
 		t.Fatalf("tool call was nested instead of tagged: %s", encoded)
 	}
 }
+
+func TestObserveValuesHideSessionFileAndIncludeNullRelationship(t *testing.T) {
+	file := "/private/session.jsonl"
+	summary := AgentObserveSummary{SessionFile: &file}
+	got := summary.Value()
+	want := map[string]any{
+		"activeSessionId": (*string)(nil), "sessionId": "", "sessionName": (*string)(nil),
+		"relationship": nil, "runtimeKind": (*string)(nil), "status": "running",
+		"isCurrent": false, "isStreaming": false, "isCompacting": false,
+		"attachedClients": uint64(0), "queuedCount": uint64(0), "isSessionActive": false,
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("summary = %#v, want %#v", got, want)
+	}
+	health := AgentContextHealth{}.Value()
+	if relationship, ok := health["relationship"]; !ok || relationship != nil {
+		t.Fatalf("health relationship = %#v, present = %v", relationship, ok)
+	}
+}
