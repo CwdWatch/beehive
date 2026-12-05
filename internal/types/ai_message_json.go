@@ -38,13 +38,13 @@ func (b *UserContentBlock) UnmarshalJSON(raw []byte) error {
 	switch b.Type {
 	case "text":
 		var text string
-		if e := json.Unmarshal(m["text"], &text); e != nil {
+		if !jsonStringValue(m["text"], &text) {
 			return fmt.Errorf("invalid text content block")
 		}
 		b.Text = text
 	case "image":
 		var data, mime string
-		if json.Unmarshal(m["data"], &data) != nil || json.Unmarshal(m["mimeType"], &mime) != nil {
+		if !jsonStringValue(m["data"], &data) || !jsonStringValue(m["mimeType"], &mime) {
 			return fmt.Errorf("invalid image content block")
 		}
 		b.Data = data
@@ -195,4 +195,8 @@ func taggedRole(role string, v any) ([]byte, error) {
 	}
 	m["role"], _ = json.Marshal(role)
 	return json.Marshal(m)
+}
+
+func jsonStringValue(raw json.RawMessage, out *string) bool {
+	return len(raw) > 0 && string(raw) != "null" && json.Unmarshal(raw, out) == nil
 }
