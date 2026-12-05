@@ -10,6 +10,7 @@ type catalogOps struct {
 	models, available []CatalogModel
 	readyErr          error
 	logins, idLookups map[string]int
+	emptyIDs          bool
 }
 
 func (o *catalogOps) RequireCreated(command string) error {
@@ -20,7 +21,6 @@ func (o *catalogOps) RequireCreated(command string) error {
 }
 func (o *catalogOps) AllModels() []CatalogModel       { return o.models }
 func (o *catalogOps) AvailableModels() []CatalogModel { return o.available }
-func (o *catalogOps) DaybreakEnabled() bool           { return true }
 func (o *catalogOps) DaybreakTarget(model CatalogModel) bool {
 	return model.ID == "one" || model.ID == "two"
 }
@@ -31,6 +31,9 @@ func (o *catalogOps) DaybreakLogin(provider string) (string, bool) {
 func (o *catalogOps) DaybreakModelIDs(token string) []string {
 	provider := token[:len(token)-6]
 	o.idLookups[provider]++
+	if o.emptyIDs {
+		return nil
+	}
 	return []string{"one", "two", "hidden"}
 }
 
@@ -65,6 +68,16 @@ func TestHandleGetModelCatalogFiltersOrdersAndMemoizesBadges(t *testing.T) {
 	}
 }
 
+func TestHandleGetModelCatalogEmptyBadgeMatches(t *testing.T) {
+	models := []CatalogModel{{Provider: "p", ID: "one"}}
+	ops := &catalogOps{models: models, available: models, logins: map[string]int{}, idLookups: map[string]int{}, emptyIDs: true}
+	reply := (&ModelCatalogHandler{Operations: ops}).HandleGetModelCatalog()
+	data := reply["data"].(map[string]any)
+	if badges := data["daybreakBlueModels"]; !reflect.DeepEqual(badges, []string{}) {
+		t.Fatalf("badges = %#v, want empty array", badges)
+	}
+}
+
 func TestHandleGetModelCatalogRequireCreatedAndEmptyAllowlist(t *testing.T) {
 	ops := &catalogOps{models: []CatalogModel{{Provider: "p", ID: "m"}}, available: []CatalogModel{{Provider: "p", ID: "m"}}, readyErr: errors.New("not created"), logins: map[string]int{}, idLookups: map[string]int{}}
 	reply := (&ModelCatalogHandler{Operations: ops}).HandleGetModelCatalog()
@@ -79,5 +92,8 @@ func TestHandleGetModelCatalogRequireCreatedAndEmptyAllowlist(t *testing.T) {
 	}
 	if providers := data["configuredProviders"].([]any); len(providers) != 0 {
 		t.Fatalf("providers = %#v", providers)
+	}
+	if badges := data["daybreakBlueModels"]; !reflect.DeepEqual(badges, []string{}) {
+		t.Fatalf("badges = %#v, want empty array", badges)
 	}
 }

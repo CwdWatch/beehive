@@ -243,7 +243,7 @@ func readConnectionModelDetails(engine SessionEngine) connectionModelDetails {
 }
 
 func (d connectionModelDetails) capture(engine SessionEngine, userBash *UserBash) capturedConnectionState {
-	inputs := capturedConnectionState{model: d.model, thinkingLevel: "off", availableThinkingLevels: d.availableThinkingLevels, modelContextWindow: d.modelContextWindow, goal: json.RawMessage("null")}
+	inputs := capturedConnectionState{model: d.model, thinkingLevel: "default", availableThinkingLevels: d.availableThinkingLevels, modelContextWindow: d.modelContextWindow, goal: json.RawMessage("null")}
 	if thinker, ok := engine.(interface{ EffectiveThinkingLevel() string }); ok {
 		if level := thinker.EffectiveThinkingLevel(); level != "" {
 			inputs.thinkingLevel = level

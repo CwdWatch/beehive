@@ -46,9 +46,6 @@ func catalogModels(e *AgentSessionEngine, available bool) []CatalogModel {
 	}
 	return out
 }
-func (o workerCatalogOperations) DaybreakEnabled() bool {
-	return o.engine.DaybreakBlue(context.Background())
-}
 func (o workerCatalogOperations) DaybreakTarget(m CatalogModel) bool {
 	return ai.IsCodexDaybreakTarget(types.Model{Provider: m.Provider, ID: m.ID})
 }

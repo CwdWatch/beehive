@@ -10,6 +10,13 @@ import (
 	"github.com/csmoke66/beehive/internal/types"
 )
 
+func TestConnectionStateDefaultsThinkingLevel(t *testing.T) {
+	got := (connectionModelDetails{}).capture(nil, nil)
+	if got.thinkingLevel != "default" {
+		t.Fatalf("thinking level = %q, want default", got.thinkingLevel)
+	}
+}
+
 func TestCompactActionLabel(t *testing.T) {
 	if got := compactActionLabel("  alpha\t beta\n"); got != "alpha beta" {
 		t.Fatalf("got %q", got)

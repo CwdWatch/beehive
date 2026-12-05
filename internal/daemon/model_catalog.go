@@ -59,7 +59,6 @@ type ModelCatalogOperations interface {
 	RequireCreated(command string) error
 	AllModels() []CatalogModel
 	AvailableModels() []CatalogModel
-	DaybreakEnabled() bool
 	DaybreakTarget(model CatalogModel) bool
 	DaybreakLogin(provider string) (token string, ok bool)
 	DaybreakModelIDs(token string) []string
@@ -100,10 +99,8 @@ func (h *ModelCatalogHandler) HandleGetModelCatalog() map[string]any {
 	if err := json.Unmarshal(catalogPayload(models, available, allowed), &payload); err != nil {
 		return map[string]any{"success": false, "command": command, "error": err.Error()}
 	}
-	if h.Operations.DaybreakEnabled() {
-		badges, _ := h.daybreakBadges(available, policy)
-		payload["daybreakBlueModels"] = badges
-	}
+	badges, _ := h.daybreakBadges(available, policy)
+	payload["daybreakBlueModels"] = badges
 	return map[string]any{"success": true, "command": command, "data": payload}
 }
 
@@ -131,7 +128,7 @@ func (h *ModelCatalogHandler) daybreakBadges(available map[string]bool, policy D
 	if len(seenProvider) == 0 {
 		return []string{}, false
 	}
-	var badges []string
+	badges := []string{}
 	for provider, ids := range byProvider {
 		for _, id := range ids {
 			if targets[provider+"/"+id] && policy.AllowsModel(provider, id) {
