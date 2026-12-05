@@ -27,3 +27,42 @@ func TestAcpProducerCloseFencesUpdates(t *testing.T) {
 		t.Fatal("closed producer accepted update")
 	}
 }
+
+func TestAcpProducerOrdersAndCorrelatesEvents(t *testing.T) {
+	sink := make(AcpFrameSink, 3)
+	p := NewAcpUpdateProducer("s", sink)
+	original := map[string]any{"existing": "kept"}
+	update := map[string]any{"type": "text", "_meta": map[string]any{BeehiveMetaNamespace: original}}
+	turn := p.BeginPrompt()
+	if turn != 1 || p.ActivePromptTurn() != turn {
+		t.Fatalf("prompt turn = %d, active = %d", turn, p.ActivePromptTurn())
+	}
+	if !p.Publish(update, turn, BeehiveEvent, nil) || !p.Publish(map[string]any{"type": "done"}, turn, BeehiveResponseBoundary, nil) {
+		t.Fatal("publish rejected")
+	}
+	p.FinishPrompt(turn)
+	if p.ActivePromptTurn() != 0 {
+		t.Fatal("prompt turn remained active")
+	}
+	// The producer must detach nested caller-owned metadata before enqueueing.
+	original["existing"] = "mutated"
+	p.CommitSessionNewResponse()
+	for sequence, wantPhase := range []BeehiveEventPhase{BeehiveEvent, BeehiveResponseBoundary} {
+		frame := <-sink
+		params := frame["params"].(map[string]any)
+		gotUpdate := params["update"].(map[string]any)
+		meta := gotUpdate["_meta"].(map[string]any)[BeehiveMetaNamespace].(map[string]any)
+		if meta["eventSequence"] != uint64(sequence+1) && meta["eventSequence"] != float64(sequence+1) {
+			t.Fatalf("sequence %d: %v", sequence+1, meta)
+		}
+		if meta["promptTurnId"] != uint64(turn) && meta["promptTurnId"] != float64(turn) {
+			t.Fatalf("turn: %v", meta)
+		}
+		if meta["phase"] != wantPhase {
+			t.Fatalf("phase: got %v, want %v", meta["phase"], wantPhase)
+		}
+		if sequence == 0 && meta["existing"] != "kept" {
+			t.Fatalf("existing metadata not preserved: %v", meta)
+		}
+	}
+}
