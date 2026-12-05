@@ -74,6 +74,16 @@ func export_jsonl(store *SessionFile, cwd string, outputPath *string) (string, e
 	if err != nil {
 		return "", err
 	}
+	if _, windowed := store.windowView(); windowed {
+		var leaf *string
+		if store.LeafID != "" {
+			leaf = &store.LeafID
+		}
+		if err := StreamBranchExport(store.Path, leaf, header, target); err != nil {
+			return "", err
+		}
+		return target, nil
+	}
 	entries := store.Branch()
 	rows := make([]json.RawMessage, 0, len(entries))
 	var previous *string
