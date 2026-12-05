@@ -19,11 +19,34 @@ func TestCreateAgentObserveMessagePreviewUsesStructMessages(t *testing.T) {
 	}
 
 	var assistant agent.AgentMessage
-	if err := json.Unmarshal([]byte(`{"role":"assistant","timestamp":15,"content":[{"type":"text","text":"visible"},{"type":"toolCall","name":"private_tool","arguments":{"secret":"no"}}]}`), &assistant); err != nil {
+	if err := json.Unmarshal([]byte(`{"role":"assistant","timestamp":15,"content":[{"type":"text","text":"visible"},{"type":"toolCall","id":"call","name":"private_tool","arguments":{"secret":"no"}}]}`), &assistant); err != nil {
 		t.Fatal(err)
 	}
 	got = CreateAgentObserveMessagePreview(assistant, 4, 4)
 	if got.Role != "assistant" || got.Text != "visi" || !got.Truncated || !reflect.DeepEqual(got.ToolCalls, []string{"private_tool"}) {
 		t.Fatalf("assistant preview = %#v", got)
+	}
+	encoded, err := json.Marshal(assistant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wire struct {
+		Content []map[string]json.RawMessage `json:"content"`
+	}
+	if err := json.Unmarshal(encoded, &wire); err != nil {
+		t.Fatal(err)
+	}
+	var text, toolName string
+	if err := json.Unmarshal(wire.Content[0]["text"], &text); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(wire.Content[1]["name"], &toolName); err != nil {
+		t.Fatal(err)
+	}
+	if text != "visible" || toolName != "private_tool" {
+		t.Fatalf("assistant content did not use Rust tagged-enum wire shape: %s", encoded)
+	}
+	if _, nested := wire.Content[1]["toolCall"]; nested {
+		t.Fatalf("tool call was nested instead of tagged: %s", encoded)
 	}
 }

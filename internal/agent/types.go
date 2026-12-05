@@ -83,6 +83,132 @@ type AssistantContent struct {
 	Thinking *ThinkingContent `json:"thinking,omitempty"`
 	ToolCall *ToolCall        `json:"toolCall,omitempty"`
 }
+
+func (c AssistantContent) MarshalJSON() ([]byte, error) {
+	typeName := c.Type
+	if typeName == "" {
+		switch {
+		case c.Text != nil:
+			typeName = "text"
+		case c.Thinking != nil:
+			typeName = "thinking"
+		case c.ToolCall != nil:
+			typeName = "toolCall"
+		}
+	}
+	fields := map[string]any{"type": typeName}
+	switch typeName {
+	case "text":
+		if c.Text != nil {
+			fields["text"] = c.Text.Text
+			if c.Text.TextSignature != nil {
+				fields["textSignature"] = *c.Text.TextSignature
+			}
+		}
+	case "thinking":
+		if c.Thinking != nil {
+			fields["thinking"] = c.Thinking.Thinking
+			if c.Thinking.ThinkingSignature != nil {
+				fields["thinkingSignature"] = *c.Thinking.ThinkingSignature
+			}
+			if c.Thinking.Redacted != nil {
+				fields["redacted"] = *c.Thinking.Redacted
+			}
+		}
+	case "toolCall":
+		if c.ToolCall != nil {
+			fields["id"] = c.ToolCall.ID
+			fields["name"] = c.ToolCall.Name
+			arguments := c.ToolCall.Arguments
+			if len(arguments) == 0 {
+				arguments = json.RawMessage("{}")
+			}
+			fields["arguments"] = arguments
+			if c.ToolCall.ThoughtSignature != nil {
+				fields["thoughtSignature"] = *c.ToolCall.ThoughtSignature
+			}
+		}
+	default:
+		return json.Marshal(struct {
+			Type string `json:"type"`
+		}{Type: typeName})
+	}
+	return json.Marshal(fields)
+}
+
+func (c *AssistantContent) UnmarshalJSON(data []byte) error {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return err
+	}
+	var typeName string
+	if err := json.Unmarshal(fields["type"], &typeName); err != nil {
+		return err
+	}
+	*c = AssistantContent{Type: typeName}
+	switch typeName {
+	case "text":
+		raw := fields["text"]
+		if len(raw) == 0 {
+			return nil
+		}
+		var text string
+		if err := json.Unmarshal(raw, &text); err == nil {
+			var signature *string
+			if sig := fields["textSignature"]; len(sig) > 0 {
+				if err := json.Unmarshal(sig, &signature); err != nil {
+					return err
+				}
+			}
+			c.Text = &TextContent{Text: text, TextSignature: signature}
+			return nil
+		}
+		var nested TextContent
+		if err := json.Unmarshal(raw, &nested); err != nil {
+			return err
+		}
+		c.Text = &nested
+	case "thinking":
+		raw := fields["thinking"]
+		if len(raw) == 0 {
+			return nil
+		}
+		var thinking string
+		if err := json.Unmarshal(raw, &thinking); err == nil {
+			var signature *string
+			if sig := fields["thinkingSignature"]; len(sig) > 0 {
+				if err := json.Unmarshal(sig, &signature); err != nil {
+					return err
+				}
+			}
+			var redacted *bool
+			if value := fields["redacted"]; len(value) > 0 {
+				if err := json.Unmarshal(value, &redacted); err != nil {
+					return err
+				}
+			}
+			c.Thinking = &ThinkingContent{Thinking: thinking, ThinkingSignature: signature, Redacted: redacted}
+			return nil
+		}
+		var nested ThinkingContent
+		if err := json.Unmarshal(raw, &nested); err != nil {
+			return err
+		}
+		c.Thinking = &nested
+	case "toolCall":
+		var call ToolCall
+		if raw := fields["toolCall"]; len(raw) > 0 {
+			if err := json.Unmarshal(raw, &call); err != nil {
+				return err
+			}
+		} else if err := json.Unmarshal(data, &call); err != nil {
+			return err
+		}
+		c.ToolCall = &call
+	}
+	return nil
+}
+
 type UsageCost struct {
 	Input      float64 `json:"input"`
 	Output     float64 `json:"output"`
