@@ -30,6 +30,49 @@ type TurnAttemptResult struct {
 	Aborted bool
 }
 
+// ModelTurnOptions supplies the retry-driver policy and model targets for one turn.
+type ModelTurnOptions struct {
+	QuickRetry core.ProviderRetryPolicy
+	Failover   core.ProviderFailoverPolicy
+	QuotaPark  core.ProviderParkPolicy
+	Candidates []agent.Model
+	Emit       func(EngineEvent) bool
+	Attempt    func() (*agent.AssistantMessage, error)
+}
+
+// RunModelTurn applies auth recovery, provider retries/failover and quota parking
+// around the caller's single-attempt turn runner.
+func (e *AgentSessionEngine) RunModelTurn(ctx context.Context, options ModelTurnOptions) TurnResult {
+	if options.Attempt == nil {
+		return TurnResult{Kind: AgentTurnFailed, Err: "model turn attempt is unavailable"}
+	}
+	model, err := e.ResolveModel()
+	if err != nil {
+		return TurnResult{Kind: AgentTurnFailed, Err: err.Error()}
+	}
+	if message := e.MissingCredentialMessage(model); message != nil {
+		return TurnResult{Kind: AgentTurnFailed, Err: *message}
+	}
+	state := NewFailoverState(FailoverTarget{Provider: model.Provider, Model: model.ID}, nil)
+	emitRetry := func(event core.AutoRetryEvent) {
+		value, eventErr := RetryEventToEngineEvent(event)
+		if eventErr == nil && options.Emit != nil {
+			options.Emit(value)
+		}
+	}
+	authRecovery := core.AuthRecoveryCallback(func(message *agent.AssistantMessage) core.AuthRecovery {
+		if err := e.RefreshRejectedRequestAuth(message.Provider); err != nil {
+			return core.AuthRecovery{EndTurn: err.Error()}
+		}
+		return core.AuthRecovery{Retry: true}
+	})
+	result, err := e.RunWithProviderFailover(ctx, state, options.QuickRetry, options.Failover,
+		options.Candidates, options.Attempt, emitRetry, options.Emit,
+		func(ctx context.Context, delay time.Duration) bool { return RetryDelay(ctx, delay) == nil },
+		core.ProviderFailoverHooks{Park: e.QuotaParkCallback(options.QuotaPark), AuthRecovery: authRecovery})
+	return ClassifyTurnAttempt(TurnAttemptResult{Message: result, Err: err})
+}
+
 // ClassifyTurnAttempt selects the queue-facing result classification.
 func ClassifyTurnAttempt(result TurnAttemptResult) TurnResult {
 	if result.Aborted {
