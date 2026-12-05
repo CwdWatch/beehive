@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -208,5 +209,103 @@ func TestWorkerFauxPromptPersistsAssistantText(t *testing.T) {
 	}
 	if !strings.Contains(string(transcript), "test prompt") || !strings.Contains(string(transcript), "hello from faux") {
 		t.Fatalf("prompt/assistant text missing from session file: %s", transcript)
+	}
+}
+
+func TestWorkerFauxToolResultGetMessagesHasOneCorrectWireMessage(t *testing.T) {
+	dir := t.TempDir()
+	workingDir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BEEHIVE_PACKAGE_DIR", filepath.Clean(filepath.Join(workingDir, "../..")))
+	script := json.RawMessage(`{"engine":"faux","modelId":"daemon-engine-tool-result-e2e","responses":[{"content":[{"type":"toolCall","id":"t1","name":"python_repl","arguments":{"code":"print(6*7)"}}],"stopReason":"toolUse"},"done"]}`)
+	config := WorkerConfig{AgentDir: dir, Script: script}
+	worker := NewWorker(config, workerEngineFromConfig(config, nil))
+	if err := worker.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		worker.Stop()
+		if engine, ok := worker.Engine.(*AgentSessionEngine); ok {
+			engine.Close()
+			if handles := engine.BuiltHandles(); handles != nil && handles.Session != nil && handles.Session.Provisioner != nil {
+				handles.Session.Provisioner.KillAndWait()
+			}
+		}
+	}()
+	created := worker.HandleCreate(context.Background(), json.RawMessage(`{"cwd":"`+dir+`"}`))
+	if !created.Success {
+		t.Fatalf("create session: %+v", created)
+	}
+	prompt := worker.HandlePrompt(json.RawMessage(`{"message":"run it"}`), true)
+	if !prompt.Success {
+		if prompt.Error != nil {
+			t.Fatalf("prompt session: %s", *prompt.Error)
+		}
+		t.Fatalf("prompt session: %+v", prompt)
+	}
+	response := worker.HandleGetMessages(json.RawMessage(`{}`))
+	if !response.Success {
+		t.Fatalf("get messages: %+v", response)
+	}
+	messages, err := json.Marshal(response.Data.(map[string]any)["messages"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rows []map[string]any
+	if err := json.Unmarshal(messages, &rows); err != nil {
+		t.Fatal(err)
+	}
+	toolResults := make([]map[string]any, 0, 1)
+	for _, row := range rows {
+		if row["role"] == "toolResult" {
+			toolResults = append(toolResults, row)
+		}
+	}
+	if len(toolResults) != 1 {
+		t.Fatalf("get_messages toolResult count = %d, want 1; exact response: %s", len(toolResults), messages)
+	}
+	got := map[string]any{
+		"role": toolResults[0]["role"], "toolCallId": toolResults[0]["toolCallId"],
+		"toolName": toolResults[0]["toolName"], "content": toolResults[0]["content"],
+		"isError": toolResults[0]["isError"],
+	}
+	gotBytes, err := json.Marshal(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"content":[{"text":"42\n","type":"text"}],"isError":false,"role":"toolResult","toolCallId":"t1","toolName":"python_repl"}`
+	if string(gotBytes) != want {
+		t.Fatalf("get_messages toolResult = %s, want %s; exact response: %s", gotBytes, want, messages)
+	}
+
+	transcript, err := os.ReadFile(worker.Snapshot().Store.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fileToolResults := make([]map[string]any, 0, 1)
+	for _, line := range strings.Split(strings.TrimSpace(string(transcript)), "\n") {
+		var entry map[string]any
+		if err := json.Unmarshal([]byte(line), &entry); err != nil {
+			t.Fatal(err)
+		}
+		if entry["type"] != "message" {
+			continue
+		}
+		message, ok := entry["message"].(map[string]any)
+		if ok && message["role"] == "toolResult" {
+			fileToolResults = append(fileToolResults, message)
+		}
+	}
+	if len(fileToolResults) != 1 {
+		t.Fatalf("session JSONL toolResult count = %d, want 1; transcript: %s", len(fileToolResults), transcript)
+	}
+	fileContent, err := json.Marshal(fileToolResults[0]["content"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(fileContent) != `[{"text":"42\n","type":"text"}]` {
+		t.Fatalf("session JSONL toolResult content = %s, want plain text block", fileContent)
 	}
 }
