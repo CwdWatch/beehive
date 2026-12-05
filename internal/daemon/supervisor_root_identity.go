@@ -351,10 +351,6 @@ func clearIdentityPendingFile(path string) error {
 	return nil
 }
 
-type rootRosterSummaryProvider interface {
-	RootRosterSummary(activeSessionID string) (map[string]any, bool)
-}
-
 // applyIdentityPending repairs the durable identity before adoption can route or relaunch.
 func (s *Supervisor) applyIdentityPending(_ context.Context, resident *ResidentWorker) {
 	resident.mu.Lock()
@@ -372,10 +368,29 @@ func (s *Supervisor) spawnIdentityReconciliationRetry(resident *ResidentWorker) 
 	)
 }
 
+// RootRosterSummary resolves the roster row for an active session under rosterMu.
+func (s *Supervisor) RootRosterSummary(activeSessionID string) (map[string]any, bool) {
+	if s.roster == nil {
+		s.logLine("root identity roster lookup is unavailable")
+		return nil, false
+	}
+	s.rosterMu.Lock()
+	entry := s.roster.ByActiveSessionID(activeSessionID)
+	s.rosterMu.Unlock()
+	if entry == nil {
+		return nil, false
+	}
+	var summary map[string]any
+	if err := json.Unmarshal(entry.Summary, &summary); err != nil || summary == nil {
+		return nil, false
+	}
+	return summary, true
+}
+
 // syncRootIdentityFromRoster follows only this worker's root row; child rows and missing
 // rows cannot lift its identity quarantine. Caller holds resident.mu.
 func (s *Supervisor) syncRootIdentityFromRoster(resident *ResidentWorker) bool {
-	roster, ok := any(s).(rootRosterSummaryProvider)
+	roster, ok := any(s).(RootRosterLookup)
 	if !ok {
 		s.logLine("root identity roster lookup is unavailable")
 		return false

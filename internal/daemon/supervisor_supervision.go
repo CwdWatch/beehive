@@ -209,7 +209,6 @@ type WorkerConnectSpec struct {
 	Token                string
 	SupervisorGeneration string
 	SupervisorSocketPath string
-	WorkerInstanceID     *string
 }
 type WorkerConnectOperations interface {
 	WorkerConnectSpec(context.Context, *ResidentWorker) (WorkerConnectSpec, error)
@@ -266,7 +265,7 @@ func ConnectWorker(ctx context.Context, ops WorkerConnectOperations, resident *R
 		spec.SupervisorGeneration = WorkerSupervisorPID(pid)
 	}
 	startID := GetProcessStartID(uint32(pid))
-	command := map[string]any{"token": spec.Token, "supervisorGeneration": spec.SupervisorGeneration, "supervisorPid": pid, "supervisorProcessStartId": startID, "supervisorSocketPath": spec.SupervisorSocketPath, "workerInstanceId": spec.WorkerInstanceID}
+	command := map[string]any{"token": spec.Token, "supervisorGeneration": spec.SupervisorGeneration, "supervisorPid": pid, "supervisorProcessStartId": startID, "supervisorSocketPath": spec.SupervisorSocketPath, "workerInstanceId": nil}
 	payload, err := json.Marshal(command)
 	if err != nil {
 		ops.WorkerConnectionFailed(ctx, resident, epoch)
@@ -285,7 +284,6 @@ func ConnectWorker(ctx context.Context, ops WorkerConnectOperations, resident *R
 	reader := types.NewPrivateFrameReader(conn, types.DefaultPrivateFrameLimits)
 	stopCancel := context.AfterFunc(ctx, func() { _ = conn.SetDeadline(time.Now()) })
 	defer stopCancel()
-	var auth *WorkerFrameHeader
 	var responsePayload []byte
 	for {
 		received, ok, readErr := reader.ReadFrame()
@@ -302,29 +300,30 @@ func ConnectWorker(ctx context.Context, ops WorkerConnectOperations, resident *R
 			continue
 		}
 		if frameHeader.OutboundType == "response" && frameHeader.RequestID == requestID {
-			auth = &frameHeader
 			responsePayload = received.Payload
 			break
 		}
 	}
-	if auth.OK == nil || !*auth.OK {
-		ops.WorkerConnectionFailed(ctx, resident, epoch)
-		message := "authentication refused"
-		var body struct {
-			Error string `json:"error"`
-		}
-		_ = json.Unmarshal(responsePayload, &body)
-		if body.Error != "" {
-			message = body.Error
-		}
-		return fmt.Errorf("worker authentication failed: %s", message)
-	}
 	var body struct {
-		Data struct {
+		Command string `json:"command"`
+		Success bool   `json:"success"`
+		Error   string `json:"error"`
+		Data    struct {
 			Capabilities []string `json:"capabilities"`
 		} `json:"data"`
 	}
-	_ = json.Unmarshal(responsePayload, &body)
+	if err := json.Unmarshal(responsePayload, &body); err != nil {
+		ops.WorkerConnectionFailed(ctx, resident, epoch)
+		return fmt.Errorf("decode worker authentication response: %w", err)
+	}
+	if body.Command != "worker_auth" || !body.Success {
+		ops.WorkerConnectionFailed(ctx, resident, epoch)
+		message := body.Error
+		if message == "" {
+			message = "authentication refused"
+		}
+		return fmt.Errorf("worker authentication failed: %s", message)
+	}
 	capable := false
 	for _, capability := range body.Data.Capabilities {
 		if capability == "direct_peer_transport" {

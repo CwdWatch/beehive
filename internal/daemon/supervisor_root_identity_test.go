@@ -109,6 +109,23 @@ func TestSyncRootIdentityRequiresOwnRosterAddress(t *testing.T) {
 	}
 }
 
+func TestSupervisorRootRosterSummaryResolvesByActiveSession(t *testing.T) {
+	supervisor := &Supervisor{roster: NewAgentRoster()}
+	workerID := "worker-root"
+	supervisor.rosterMu.Lock()
+	supervisor.roster.WriteSummary(json.RawMessage(`{"activeSessionId":"root-active","sessionId":"root-session","sessionFile":"/sessions/root.jsonl"}`), &workerID, nil)
+	supervisor.rosterMu.Unlock()
+
+	var lookup RootRosterLookup = supervisor
+	summary, found := lookup.RootRosterSummary("root-active")
+	if !found || summary["sessionId"] != "root-session" || summary["sessionFile"] != "/sessions/root.jsonl" {
+		t.Fatalf("root roster summary = %#v, found=%v", summary, found)
+	}
+	if _, found = lookup.RootRosterSummary("child-active"); found {
+		t.Fatal("child address resolved as the root row")
+	}
+}
+
 func TestRootIdentityRetryBackoffCapsAtFiveSeconds(t *testing.T) {
 	for _, tc := range []struct {
 		attempt uint32
