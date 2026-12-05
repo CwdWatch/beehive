@@ -538,7 +538,8 @@ func (s *Supervisor) DispatchClientCommand(ctx context.Context, connection *clie
 			Command string          `json:"command"`
 			Success bool            `json:"success"`
 			Data    json.RawMessage `json:"data"`
-		}{ID: response.ID, Command: command.Type, Success: response.Success, Data: encodedData}
+			Error   *string         `json:"error,omitempty"`
+		}{ID: response.ID, Command: command.Type, Success: response.Success, Data: encodedData, Error: response.Error}
 		if typed.ID == nil {
 			typed.ID = &envelope.ID
 		}
