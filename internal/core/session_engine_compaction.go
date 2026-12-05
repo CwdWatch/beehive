@@ -120,9 +120,9 @@ func estimateProjectedTokens(message AgentMessage) uint64 {
 	case "user":
 		if message.User != nil {
 			raw, _ := json.Marshal(message.User.Content)
-			chars += uint64(len([]rune(UserText(raw))))
+			chars += estimateUserContentChars(raw)
 		} else {
-			chars += uint64(len([]rune(UserText(message.Content))))
+			chars += estimateUserContentChars(message.Content)
 		}
 	case "toolResult":
 		if message.ToolResult != nil {
@@ -131,6 +131,8 @@ func estimateProjectedTokens(message AgentMessage) uint64 {
 					chars += uint64(len([]rune(block.Text.Text)))
 				} else if block.Image != nil {
 					chars += 4800
+				} else if block.Video != nil {
+					chars += 32768 * 4
 				}
 			}
 		} else {
@@ -143,10 +145,54 @@ func estimateProjectedTokens(message AgentMessage) uint64 {
 		if output, ok := message.Payload["output"].(string); ok {
 			chars += uint64(len([]rune(output)))
 		}
+	case "branchSummary", "compactionSummary":
+		if summary, ok := message.Payload["summary"].(string); ok {
+			chars += uint64(len([]rune(summary)))
+		}
+	case "custom":
+		if content, ok := message.Payload["content"]; ok {
+			raw, _ := json.Marshal(content)
+			chars += estimateUserContentChars(raw)
+		}
 	default:
-		chars += uint64(len([]rune(UserText(message.Content))))
+		chars += estimateUserContentChars(message.Content)
 	}
 	return (chars + 3) / 4
+}
+
+func estimateUserContentChars(raw json.RawMessage) uint64 {
+	var text string
+	if json.Unmarshal(raw, &text) == nil {
+		return uint64(len([]rune(text)))
+	}
+	var blocks []map[string]json.RawMessage
+	if json.Unmarshal(raw, &blocks) != nil {
+		return 0
+	}
+	var chars uint64
+	for _, block := range blocks {
+		var kind string
+		_ = json.Unmarshal(block["type"], &kind)
+		switch kind {
+		case "text":
+			var value string
+			if json.Unmarshal(block["text"], &value) == nil {
+				chars += uint64(len([]rune(value)))
+				continue
+			}
+			var nested struct {
+				Text string `json:"text"`
+			}
+			if json.Unmarshal(block["text"], &nested) == nil {
+				chars += uint64(len([]rune(nested.Text)))
+			}
+		case "image":
+			chars += 4800
+		case "video":
+			chars += 32768 * 4
+		}
+	}
+	return chars
 }
 
 // FindValidCutPoints returns entries that can begin a retained suffix.
