@@ -1,8 +1,10 @@
 package ai
 
 import (
-	"github.com/csmoke66/beehive/internal/types"
+	"encoding/json"
 	"testing"
+
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 func TestNormalizeToolCallID(t *testing.T) {
@@ -44,5 +46,26 @@ func TestParseOpenAICompletionUsageReportedCost(t *testing.T) {
 	got := ParseOpenAICompletionUsage(map[string]any{"prompt_tokens": float64(10), "completion_tokens": float64(5), "prompt_tokens_details": map[string]any{"cached_tokens": float64(4), "cache_write_tokens": float64(2)}, "cost": float64(0.5)}, model, nil)
 	if got.Input != 4 || got.CacheRead != 2 || got.CacheWrite != 2 || got.Output != 5 || float64(got.Cost.Total) != 0.5 {
 		t.Fatalf("unexpected usage: %#v", got)
+	}
+}
+
+func TestOpenAICompletionProviderAndCacheDefaults(t *testing.T) {
+	var _ Provider = OpenAICompletionsProvider{}
+	t.Setenv("BEEHIVE_CACHE_RETENTION", "long")
+	if got := ResolveOpenAICompletionCacheRetention(nil); got != CacheRetentionLong {
+		t.Fatalf("retention=%q", got)
+	}
+	cache := GetOpenAICompletionCacheControl(OpenAICompatSettings{CacheControlFormat: "anthropic", SupportsLongCacheRetention: true}, CacheRetentionLong)
+	if cache == nil || cache.TTL != "1h" {
+		t.Fatalf("cache=%#v", cache)
+	}
+}
+func TestOpenAICompletionToolChoiceJSON(t *testing.T) {
+	got, err := json.Marshal(ToolChoice{Kind: ToolChoiceFunction, Name: "lookup"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != `{"type":"function","function":{"name":"lookup"}}` {
+		t.Fatalf("choice=%s", got)
 	}
 }

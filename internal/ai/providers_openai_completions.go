@@ -2,8 +2,11 @@ package ai
 
 import (
 	"encoding/json"
-	"github.com/csmoke66/beehive/internal/types"
+	"fmt"
+	"os"
 	"strings"
+
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 const APIOpenAICompletions = "openai-completions"
@@ -132,4 +135,91 @@ func DecodeOpenAIReasoningDetails(signature *string) []any {
 		}
 	}
 	return v.Details
+}
+
+// ToolChoice selects whether and which tool the completion request may call.
+type ToolChoiceKind string
+
+const (
+	ToolChoiceAuto     ToolChoiceKind = "auto"
+	ToolChoiceNone     ToolChoiceKind = "none"
+	ToolChoiceRequired ToolChoiceKind = "required"
+	ToolChoiceFunction ToolChoiceKind = "function"
+)
+
+type ToolChoice struct {
+	Kind ToolChoiceKind
+	Name string
+}
+
+func (c ToolChoice) MarshalJSON() ([]byte, error) {
+	switch c.Kind {
+	case ToolChoiceAuto:
+		return json.Marshal("auto")
+	case ToolChoiceNone:
+		return json.Marshal("none")
+	case ToolChoiceRequired:
+		return json.Marshal("required")
+	case ToolChoiceFunction:
+		return json.Marshal(map[string]any{"type": "function", "function": map[string]string{"name": c.Name}})
+	default:
+		return nil, fmt.Errorf("unknown OpenAI completion tool choice %q", c.Kind)
+	}
+}
+
+// OpenAICompletionsProvider serves the Chat Completions API.
+type OpenAICompletionsProvider struct{}
+
+func (OpenAICompletionsProvider) API() string { return APIOpenAICompletions }
+func (OpenAICompletionsProvider) Stream(model Model, context Context, options *StreamOptions) *AssistantMessageEventStream {
+	var completionOptions *OpenAICompletionOptions
+	if options != nil {
+		completionOptions = &OpenAICompletionOptions{Base: *options}
+	}
+	return StreamOpenAICompletions(&model, &context, completionOptions)
+}
+func (OpenAICompletionsProvider) StreamSimple(model Model, context Context, options *SimpleStreamOptions) *AssistantMessageEventStream {
+	key := GetEnvAPIKey(model.Provider)
+	if options != nil && options.Base.APIKey != nil && *options.Base.APIKey != "" {
+		key = *options.Base.APIKey
+	}
+	if key == "" {
+		return MissingAPIKeyEventStream(APIOpenAICompletions, &model)
+	}
+	base := BuildBaseOptions(model, options, &key)
+	var effort *ModelThinkingLevel
+	var enabled *bool
+	if options != nil && options.Reasoning != nil {
+		clamped := ClampThinkingLevel(&model, *options.Reasoning)
+		v := clamped != ThinkingLevelOff
+		enabled = &v
+		if v {
+			effort = &clamped
+		}
+	}
+	return StreamOpenAICompletions(&model, &context, &OpenAICompletionOptions{Base: base, ReasoningEffort: effort, ReasoningEnabled: enabled})
+}
+func init() { RegisterAPIProvider(OpenAICompletionsProvider{}, "builtin") }
+
+// ResolveOpenAICompletionCacheRetention applies the environment default when no per-request value is set.
+func ResolveOpenAICompletionCacheRetention(explicit *CacheRetention) CacheRetention {
+	if explicit != nil {
+		return *explicit
+	}
+	if os.Getenv("BEEHIVE_CACHE_RETENTION") == string(CacheRetentionLong) {
+		return CacheRetentionLong
+	}
+	return CacheRetentionShort
+}
+
+// GetOpenAICompletionCacheControl returns Anthropic-style cache markers for compatible proxies.
+func GetOpenAICompletionCacheControl(compat OpenAICompatSettings, retention CacheRetention) *OpenAICompletionCacheControl {
+	if compat.CacheControlFormat != "anthropic" || retention == CacheRetentionNone {
+		return nil
+	}
+	ttl := ""
+	if retention == CacheRetentionLong && compat.SupportsLongCacheRetention {
+		ttl = "1h"
+	}
+	return &OpenAICompletionCacheControl{TTL: ttl}
 }
