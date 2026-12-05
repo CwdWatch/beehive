@@ -60,6 +60,18 @@ func NewRPCSession(handle *RPCEngineHandle, factory RPCEngineFactory, writer *Li
 }
 
 func (s *RPCSession) Handle() *RPCEngineHandle { s.mu.RLock(); defer s.mu.RUnlock(); return s.handle }
+
+// HandleLease keeps the live handle published and its engine undisposed until release is called.
+func (s *RPCSession) HandleLease() (*RPCEngineHandle, func()) {
+	s.mu.RLock()
+	return s.handle, s.mu.RUnlock
+}
+
+// HandleMutLease keeps the published handle exclusively locked until release is called.
+func (s *RPCSession) HandleMutLease() (*RPCEngineHandle, func()) {
+	s.mu.Lock()
+	return s.handle, s.mu.Unlock
+}
 func (s *RPCSession) SetPromptResponsePending(pending bool) {
 	s.pendingMu.Lock()
 	defer s.pendingMu.Unlock()
