@@ -178,3 +178,15 @@ func TestSummaryInputsAndSnapshotCapturesLiveValuesWithCore(t *testing.T) {
 		t.Fatalf("live summary inputs = %#v", captured)
 	}
 }
+
+func TestFreshWorkerDoesNotEmitUnchangedEmptyActionSnapshot(t *testing.T) {
+	worker := NewWorker(WorkerConfig{}, nil)
+	before := worker.Events.CurrentSeq()
+	worker.Mu.Lock()
+	snapshot := sessionSnapshot(worker.Core)
+	worker.emitActionUpdateLocked(&snapshot)
+	worker.Mu.Unlock()
+	if after := worker.Events.CurrentSeq(); after != before {
+		t.Fatalf("unchanged empty action snapshot emitted an event: sequence %d -> %d", before, after)
+	}
+}
