@@ -291,7 +291,9 @@ func (s *Supervisor) ConnectWorkerForStop(ctx context.Context, resident *Residen
 	return ConnectWorker(ctx, s, resident, deadline, false)
 }
 func (s *Supervisor) InstallAuthenticatedWorkerConnection(ctx context.Context, resident *ResidentWorker, epoch uint64, conn net.Conn, reader *types.PrivateFrameReader, peerCapable bool) error {
-	pumpCtx, cancel := context.WithCancel(ctx)
+	// The connection outlives the request that opened it (create, wake, attach);
+	// it ends through connectionCancel or the socket closing.
+	pumpCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	if !resident.InstallCommandChannel(epoch, WorkerInflightCapacity) {
 		cancel()
 		return fmt.Errorf("worker connection superseded")
