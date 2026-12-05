@@ -145,7 +145,7 @@ func webToken(agentDir string) (string, error) {
 
 func serveWebOn(listener net.Listener, socketPath, cwd, token string) error {
 	host := NewCliWebHost(cwd, GetAgentDir())
-	return web.Serve(listener, web.WebOptions{SocketPath: socketPath, AgentDir: GetAgentDir(), Cwd: cwd, Token: token, AllowedHosts: webAllowedHosts(listener.Addr())}, host)
+	return web.Serve(listener, web.WebOptions{Version: Version, SocketPath: socketPath, AgentDir: GetAgentDir(), Cwd: cwd, Token: token, AllowedHosts: webAllowedHosts(listener.Addr())}, host)
 }
 
 func serveWebForDaemon(socketPath string, port uint16) {

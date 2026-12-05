@@ -13,6 +13,7 @@ import (
 
 // WebOptions configures the web server and paths shared with the daemon/browser.
 type WebOptions struct {
+	Version      string
 	SocketPath   string
 	AgentDir     string
 	Cwd          string

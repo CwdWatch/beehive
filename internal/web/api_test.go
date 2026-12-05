@@ -1,13 +1,46 @@
 package web
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
+
+func TestInfoReturnsConfiguredBootstrapMetadata(t *testing.T) {
+	dir := t.TempDir()
+	s := &appState{options: WebOptions{Version: "1.2.3", Cwd: dir, AgentDir: filepath.Join(dir, "agent"), SocketPath: filepath.Join(dir, "daemon.sock")}, scratch: filepath.Join(dir, "scratch")}
+	w := httptest.NewRecorder()
+	s.info(w, httptest.NewRequest(http.MethodGet, "/api/info", nil))
+	var got map[string]string
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"version": "1.2.3", "cwd": dir, "agentDir": filepath.Join(dir, "agent"), "socketPath": filepath.Join(dir, "daemon.sock"), "exportDir": filepath.Join(dir, "scratch", "exports"), "uploadDir": filepath.Join(dir, "scratch", "uploads")}
+	if w.Code != http.StatusOK || !reflect.DeepEqual(got, want) {
+		t.Fatalf("status %d, got %#v, want %#v", w.Code, got, want)
+	}
+}
+
+func TestSettingsRejectsNullPatchWithoutChangingFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "settings.json")
+	original := []byte(`{"theme":"dark"}`)
+	if err := os.WriteFile(path, original, 0600); err != nil {
+		t.Fatal(err)
+	}
+	s := &appState{options: WebOptions{AgentDir: dir}}
+	w := httptest.NewRecorder()
+	s.settings(w, httptest.NewRequest(http.MethodPut, "/api/settings", strings.NewReader("null")))
+	got, err := os.ReadFile(path)
+	if err != nil || w.Code != http.StatusBadRequest || string(got) != string(original) {
+		t.Fatalf("status %d, file %q, error %v", w.Code, got, err)
+	}
+}
 
 func TestGroupUpdateRequiresLabel(t *testing.T) {
 	dir := t.TempDir()

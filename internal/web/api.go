@@ -18,7 +18,7 @@ func (s *appState) info(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", 405)
 		return
 	}
-	writeJSON(w, map[string]any{"version": "0.1.0", "cwd": s.options.Cwd, "agentDir": s.options.AgentDir, "socketPath": s.options.SocketPath, "exportDir": filepath.Join(s.scratch, "exports"), "uploadDir": filepath.Join(s.scratch, "uploads")})
+	writeJSON(w, map[string]any{"version": s.options.Version, "cwd": s.options.Cwd, "agentDir": s.options.AgentDir, "socketPath": s.options.SocketPath, "exportDir": filepath.Join(s.scratch, "exports"), "uploadDir": filepath.Join(s.scratch, "uploads")})
 }
 func writeJSON(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json")
@@ -58,7 +58,7 @@ func (s *appState) settings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var patch map[string]json.RawMessage
-	if json.NewDecoder(r.Body).Decode(&patch) != nil {
+	if json.NewDecoder(r.Body).Decode(&patch) != nil || patch == nil {
 		http.Error(w, "invalid JSON", 400)
 		return
 	}
