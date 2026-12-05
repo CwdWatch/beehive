@@ -2,28 +2,268 @@ package daemon
 
 import (
 	"encoding/json"
+	"log"
+	"reflect"
 	"sync"
 	"sync/atomic"
+	"time"
+
+	"github.com/csmoke66/beehive/internal/core"
+	"github.com/csmoke66/beehive/internal/types"
 )
 
-// GoalStateSnapshot is the goal projection used by daemon event deduplication.
+const maxDepthStateEntry = "rlm_max_depth_state"
+
+type kernelCronBinding struct{ activeSessionID, sessionID, sessionFile, cwd string }
+
+// PersistMaxDepthState writes the durable setting or parks it for lazy adoption.
+func (e *AgentSessionEngine) PersistMaxDepthState(maxDepth uint64) {
+	if handles := e.LiveHandles(); handles != nil && handles.Goal.Session != nil {
+		payload, _ := json.Marshal(map[string]uint64{"maxDepth": maxDepth})
+		handles.Goal.mu.Lock()
+		_, err := handles.Goal.Session.AppendCustomEntry(maxDepthStateEntry, json.RawMessage(payload))
+		handles.Goal.mu.Unlock()
+		if err != nil {
+			log.Printf("beehive: failed to persist %s: %v", maxDepthStateEntry, err)
+		}
+		return
+	}
+	e.pendingMaxDepthMu.Lock()
+	value := maxDepth
+	e.pendingMaxDepth = &value
+	e.pendingMaxDepthMu.Unlock()
+}
+
+// SetGlobalRLMMaxDepthWriter installs the settings persistence boundary.
+func (e *AgentSessionEngine) SetGlobalRLMMaxDepthWriter(write func(uint64) error) {
+	e.wiringMu.Lock()
+	e.globalMaxDepthWriter = write
+	e.wiringMu.Unlock()
+}
+
+// WriteGlobalRLMMaxDepth persists the global default and returns a user-facing failure, if any.
+func (e *AgentSessionEngine) WriteGlobalRLMMaxDepth(maxDepth uint64) *string {
+	e.wiringMu.RLock()
+	write := e.globalMaxDepthWriter
+	e.wiringMu.RUnlock()
+	if write == nil {
+		message := "global RLM max-depth settings are unavailable"
+		return &message
+	}
+	if err := write(maxDepth); err != nil {
+		message := err.Error()
+		return &message
+	}
+	return nil
+}
+
+// FlushPendingMaxDepth appends the value parked before the core session was built.
+func (e *AgentSessionEngine) FlushPendingMaxDepth(manager *core.SessionManager) {
+	e.pendingMaxDepthMu.Lock()
+	pending := e.pendingMaxDepth
+	e.pendingMaxDepth = nil
+	e.pendingMaxDepthMu.Unlock()
+	if pending == nil || manager == nil {
+		return
+	}
+	payload, _ := json.Marshal(map[string]uint64{"maxDepth": *pending})
+	if _, err := manager.AppendCustomEntry(maxDepthStateEntry, json.RawMessage(payload)); err != nil {
+		log.Printf("beehive: failed to flush pending %s: %v", maxDepthStateEntry, err)
+	}
+}
+
+// armOneShotWakeJob creates the worker-bound durable wake for goal backoff.
+func (e *AgentSessionEngine) armOneShotWakeJob(atMS uint64, source, label, marker string) (string, bool) {
+	binding, ok := e.kernelCronBinding()
+	if !ok || e.config.CronStore == nil || e.config.CronStore.Store == nil {
+		return "", false
+	}
+	labelCopy := label
+	sourceCopy := source
+	now := core.NowMillis()
+	schedule := "at " + time.UnixMilli(int64(atMS)).UTC().Format(time.RFC3339Nano)
+	if e.config.CronStore.Store == nil {
+		return "", false
+	}
+	job, err := e.config.CronStore.Store.Create(core.CreateAgentCronJobInput{ActiveSessionID: binding.activeSessionID, SessionID: binding.sessionID, SessionFile: binding.sessionFile, Cwd: binding.cwd, Source: &sourceCopy, Label: &labelCopy, Prompt: marker, ScheduleText: schedule, Now: &now})
+	if err != nil {
+		return "", false
+	}
+	if hook := e.config.CronStore.MutationHook; hook != nil {
+		hook(core.RlmHeartbeatMutation{Job: job})
+	}
+	return job.ID, true
+}
+
+// kernelCronBinding binds cron operations to this worker's active and durable session IDs.
+func (e *AgentSessionEngine) kernelCronBinding() (kernelCronBinding, bool) {
+	if e.config.SupervisorLink == nil || e.config.SupervisorLink.ActiveSessionID == "" || e.config.CronStore == nil || e.config.CronStore.Store == nil {
+		return kernelCronBinding{}, false
+	}
+	path := e.SessionFile()
+	if path == nil || *path == "" {
+		return kernelCronBinding{}, false
+	}
+	header, ok := core.ReadSessionHeader(*path)
+	if !ok || header.ID == "" {
+		return kernelCronBinding{}, false
+	}
+	return kernelCronBinding{activeSessionID: e.config.SupervisorLink.ActiveSessionID, sessionID: header.ID, sessionFile: *path, cwd: e.lifecycle.CWD()}, true
+}
+
+// ScheduleGoalBackoffWake replaces the one-shot wake for the current no-progress window.
+func (e *AgentSessionEngine) ScheduleGoalBackoffWake(wakeAtMS uint64) (string, bool) {
+	e.CancelGoalBackoffWake()
+	label := core.GoalBackoffWakeCronLabel
+	marker := core.GoalBackoffWakeMarkerText
+	id, ok := e.armOneShotWakeJob(wakeAtMS, "goal_backoff_wake", label, marker)
+	if !ok {
+		return "", false
+	}
+	e.goalBackoffWakeMu.Lock()
+	e.goalBackoffWakeJobID = &id
+	e.goalBackoffWakeMu.Unlock()
+	return id, true
+}
+
+// CancelGoalBackoffWake cancels the tracked wake and recovers any durable active wake after rebuild.
+func (e *AgentSessionEngine) CancelGoalBackoffWake() {
+	e.goalBackoffWakeMu.Lock()
+	e.goalBackoffWakeJobID = nil
+	e.goalBackoffWakeMu.Unlock()
+	if e.config.CronStore == nil || e.config.CronStore.Store == nil {
+		return
+	}
+	binding, ok := e.kernelCronBinding()
+	if !ok {
+		return
+	}
+	jobs, err := e.config.CronStore.Store.List()
+	if err != nil {
+		log.Printf("failed to list goal wake jobs: %v", err)
+		return
+	}
+	for _, job := range jobs {
+		if job.Status != core.JobStatusActive || job.Label == nil || *job.Label != core.GoalBackoffWakeCronLabel || job.SessionID != binding.sessionID {
+			continue
+		}
+		if _, err := e.config.CronStore.Store.Cancel(job.ID, core.NowMillis()); err != nil {
+			log.Printf("failed to cancel goal wake job: %v", err)
+		}
+	}
+}
+
+// goalSnapshot reads the fresh, creation-based goal age under the driver guard.
+func goalSnapshot(handles *BuiltHandles, wait bool) (types.GoalState, bool) {
+	if handles == nil || handles.Goal.Driver == nil || handles.Goal.mu == nil {
+		return types.GoalState{}, false
+	}
+	if wait {
+		handles.Goal.mu.Lock()
+	} else if !handles.Goal.mu.TryLock() {
+		return types.GoalState{}, false
+	}
+	goal := handles.Goal.Driver.StateWithCreationElapsed()
+	handles.Goal.mu.Unlock()
+	return goal, true
+}
+
+// CurrentGoalState reads the current goal when the driver is not mid-mutation.
+func (e *AgentSessionEngine) CurrentGoalState() *types.GoalState {
+	goal, ok := goalSnapshot(e.LiveHandles(), false)
+	if !ok {
+		return nil
+	}
+	return &goal
+}
+
+// ClearPendingGoalContinuation releases the mirrored pending guard without locking the driver.
+func (e *AgentSessionEngine) ClearPendingGoalContinuation() {
+	if h := e.BuiltHandles(); h != nil && h.PendingGoalContinuation != nil {
+		h.PendingGoalContinuation.Store(false)
+	}
+}
+
+// ReleaseGoalWorkContinuation releases only the pending handle captured by the queued work.
+func (e *AgentSessionEngine) ReleaseGoalWorkContinuation(work GoalTurnEndWork) {
+	if work.PendingHandle != nil {
+		work.PendingHandle.Store(false)
+	}
+}
+
+// ReleaseGoalContinuationHandle releases an item-owned guard; nil deliberately does nothing.
+func ReleaseGoalContinuationHandle(handle *atomic.Bool) {
+	if handle != nil {
+		handle.Store(false)
+	}
+}
+
+// GoalPendingHandle snapshots the current guard for a mint task's spawn-time capture.
+func (e *AgentSessionEngine) GoalPendingHandle() *atomic.Bool {
+	if h := e.BuiltHandles(); h != nil {
+		return h.PendingGoalContinuation
+	}
+	return nil
+}
+
+// GoalUpdateIfChanged emits a changed goal state; wait controls lock contention behavior.
+func (e *AgentSessionEngine) GoalUpdateIfChanged(emit func(EngineEvent) bool, wait bool) bool {
+	h := e.LiveHandles()
+	if h == nil {
+		return true
+	}
+	goal, ok := goalSnapshot(h, wait)
+	if !ok {
+		return true
+	}
+	h.PublishedGoalMu.Lock()
+	last := h.PublishedGoal
+	if last != nil && reflect.DeepEqual(core.GoalUpdateDedupeProjection(*last), core.GoalUpdateDedupeProjection(goal)) {
+		h.PublishedGoalMu.Unlock()
+		return true
+	}
+	baselineOnly := last == nil && goal.Status == types.GoalStatusIdle
+	replaced := last != nil && last.GoalID != nil && goal.GoalID != nil && *last.GoalID != *goal.GoalID
+	copy := goal
+	h.PublishedGoal = &copy
+	h.PublishedGoalMu.Unlock()
+	if baselineOnly {
+		return true
+	}
+	if goal.Status != types.GoalStatusActive || replaced {
+		e.CancelGoalBackoffWake()
+	}
+	payload, err := json.Marshal(goal)
+	if err != nil {
+		payload = []byte("null")
+	}
+	return emit(EngineEvent{Type: "goal_update", Payload: payload})
+}
+
+// GoalTrackingEmit checks for state changes after each forwarded event.
+func (e *AgentSessionEngine) GoalTrackingEmit(emit func(EngineEvent) bool) func(EngineEvent) bool {
+	return func(event EngineEvent) bool {
+		terminal := event.Type == "done" || event.Type == "done_aborted"
+		if !emit(event) {
+			return false
+		}
+		return e.GoalUpdateIfChanged(emit, terminal)
+	}
+}
+
+// GoalUpdatePublisher remains a small reusable dedupe seam for event tests.
 type GoalStateSnapshot struct {
 	GoalID     string          `json:"goalId"`
 	Status     string          `json:"status"`
 	Projection string          `json:"-"`
 	Payload    json.RawMessage `json:"-"`
 }
-
-// GoalEventSink emits a goal-state update. Returning false stops forwarding.
 type GoalEventSink func(json.RawMessage) bool
-
-// GoalUpdatePublisher suppresses unchanged states and seeds an idle baseline silently.
 type GoalUpdatePublisher struct {
 	mu   sync.Mutex
 	last *GoalStateSnapshot
 }
 
-// Publish emits changed active/terminal states; an initial idle state only seeds dedupe.
 func (p *GoalUpdatePublisher) Publish(state GoalStateSnapshot, emit GoalEventSink) bool {
 	p.mu.Lock()
 	if p.last != nil && p.last.GoalID == state.GoalID && p.last.Status == state.Status && p.last.Projection == state.Projection {
@@ -31,18 +271,10 @@ func (p *GoalUpdatePublisher) Publish(state GoalStateSnapshot, emit GoalEventSin
 		return true
 	}
 	initialIdle := p.last == nil && state.Status == "idle"
-	replaced := p.last != nil && p.last.GoalID != state.GoalID
 	copy := state
 	p.last = &copy
 	p.mu.Unlock()
-	if initialIdle {
-		return true
-	}
-	if !emit(state.Payload) {
-		return false
-	}
-	_ = replaced // caller retires any old-goal wake when replacing its identity.
-	return true
+	return initialIdle || emit(state.Payload)
 }
 
 // PendingContinuation is a per-mint guard; stale queued work clears only its own handle.
