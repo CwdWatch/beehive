@@ -243,22 +243,49 @@ func (w *Worker) AbortBranchSummary() {
 
 // HandleGetSessionTree returns all stored nodes and the current leaf.
 func (w *Worker) HandleGetSessionTree() DaemonResponse {
+	const command = "get_session_tree"
 	w.Mu.Lock()
-	defer w.Mu.Unlock()
 	if w.Core == nil || w.Core.Store == nil {
-		return responseFailure(nil, "get_session_tree", "Session is still initializing", nil)
+		w.Mu.Unlock()
+		return responseFailure(nil, command, "Session is still initializing", nil)
 	}
-	return responseSuccess(nil, "get_session_tree", map[string]any{"flatNodes": w.Core.Store.FlatTree(), "leafId": w.Core.Store.LeafID})
+	store := w.Core.Store
+	leaf := optionalString(store.LeafID)
+	if _, windowed := store.windowView(); !windowed {
+		nodes := store.FlatTree()
+		w.Mu.Unlock()
+		return responseSuccess(nil, command, map[string]any{"flatNodes": nodes, "leafId": leaf})
+	}
+	path := store.Path
+	w.Mu.Unlock()
+	nodes, err := StreamFlatTree(path)
+	if err != nil {
+		return responseFailure(nil, command, err.Error(), nil)
+	}
+	return responseSuccess(nil, command, map[string]any{"flatNodes": nodes, "leafId": leaf})
 }
 
 // HandleGetUserMessagesForForking returns user messages with textual content.
 func (w *Worker) HandleGetUserMessagesForForking() DaemonResponse {
+	const command = "get_user_messages_for_forking"
 	w.Mu.Lock()
-	defer w.Mu.Unlock()
 	if w.Core == nil || w.Core.Store == nil {
-		return responseFailure(nil, "get_user_messages_for_forking", "Session is still initializing", nil)
+		w.Mu.Unlock()
+		return responseFailure(nil, command, "Session is still initializing", nil)
 	}
-	return responseSuccess(nil, "get_user_messages_for_forking", map[string]any{"messages": w.Core.Store.UserMessagesForForking()})
+	store := w.Core.Store
+	if _, windowed := store.windowView(); !windowed {
+		messages := store.UserMessagesForForking()
+		w.Mu.Unlock()
+		return responseSuccess(nil, command, map[string]any{"messages": messages})
+	}
+	path := store.Path
+	w.Mu.Unlock()
+	messages, err := StreamUserMessages(path)
+	if err != nil {
+		return responseFailure(nil, command, err.Error(), nil)
+	}
+	return responseSuccess(nil, command, map[string]any{"messages": messages})
 }
 
 // hydrateBranchHistory makes older entry IDs addressable without changing the selected branch.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -107,6 +108,38 @@ func TestNavigateTreeAnnouncesReloadedGoal(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("navigation did not announce the reloaded goal")
+	}
+}
+
+func TestBranchSelectorsStreamEarlierWindowedEntries(t *testing.T) {
+	dir := t.TempDir()
+	store := NewSessionFile(dir, nil, 0)
+	store.Path = filepath.Join(dir, "tree.jsonl")
+	const stamp = "2026-01-01T00:00:00.000Z"
+	older := store.AppendMessage(json.RawMessage(`{"role":"user","content":"older"}`), stamp)
+	latest := store.AppendMessage(json.RawMessage(`{"role":"user","content":"latest"}`), stamp)
+	if err := store.Rewrite(); err != nil {
+		t.Fatal(err)
+	}
+	store.Entries, store.byID = store.Entries[1:], map[string]int{latest: 0}
+	store.SetWindowView(SessionWindowView{LoadedEntries: 1, RetainedIDs: map[string]bool{latest: true}})
+	t.Cleanup(store.ClearWindowView)
+	worker := NewWorker(WorkerConfig{}, nil)
+	worker.Core.Store = store
+	for key, response := range map[string]DaemonResponse{
+		"flatNodes": worker.HandleGetSessionTree(),
+		"messages":  worker.HandleGetUserMessagesForForking(),
+	} {
+		if !response.Success {
+			t.Fatal(responseError(response))
+		}
+		rows := response.Data.(map[string]any)[key].([]json.RawMessage)
+		if len(rows) != 2 || !strings.Contains(string(rows[0]), older) {
+			t.Errorf("%s omitted earlier history: %s", key, rows)
+		}
+	}
+	if len(store.Entries) != 1 || store.LeafID != latest {
+		t.Fatal("branch selector expanded or changed the live history window")
 	}
 }
 
