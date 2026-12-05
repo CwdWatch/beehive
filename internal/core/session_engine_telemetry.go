@@ -1,8 +1,11 @@
 package core
 
 import (
+	"math"
 	"sync"
 	"sync/atomic"
+
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 const ExecutionModeUnknown = "unknown"
@@ -45,9 +48,36 @@ func (c *SessionCounters) Add(name string, n uint64) {
 
 // SessionTelemetry owns session-scoped state and idempotent finalization.
 type SessionTelemetry struct {
-	mu    sync.Mutex
-	State map[string]any
-	ended atomic.Bool
+	mu            sync.Mutex
+	State         map[string]any
+	RlmChildUsage RlmChildUsageCounters
+	ended         atomic.Bool
+}
+
+type RlmChildUsageCounters struct {
+	Count      uint64
+	Input      uint64
+	Output     uint64
+	CacheRead  uint64
+	CacheWrite uint64
+	Cost       float64
+}
+
+func (s *SessionTelemetry) NoteChildUsageAttributed(usage types.Usage) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.RlmChildUsage.Count = saturatingAdd(s.RlmChildUsage.Count, 1)
+	s.RlmChildUsage.Input = saturatingAdd(s.RlmChildUsage.Input, usage.Input)
+	s.RlmChildUsage.Output = saturatingAdd(s.RlmChildUsage.Output, usage.Output)
+	s.RlmChildUsage.CacheRead = saturatingAdd(s.RlmChildUsage.CacheRead, usage.CacheRead)
+	s.RlmChildUsage.CacheWrite = saturatingAdd(s.RlmChildUsage.CacheWrite, usage.CacheWrite)
+	cost := float64(usage.Cost.Total)
+	if cost > 0 && !math.IsInf(cost, 0) && !math.IsNaN(cost) {
+		s.RlmChildUsage.Cost += cost
+	}
+	s.mu.Unlock()
 }
 
 func (s *SessionTelemetry) End() bool { return s != nil && s.ended.CompareAndSwap(false, true) }

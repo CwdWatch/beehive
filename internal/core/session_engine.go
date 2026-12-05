@@ -57,6 +57,7 @@ const (
 
 // ToolOutputStats summarizes visible tool-result retention.
 type ToolOutputStats struct {
+	mu                  *sync.RWMutex
 	Tokens              uint64
 	ResultsSinceRelease uint64
 	LastRelease         *string
