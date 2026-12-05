@@ -76,6 +76,8 @@ type Worker struct {
 	connectionSinks  map[string]*ConnectionSink
 	peerGrants       *PeerGrantStore
 	recoveryMu       sync.Mutex
+	createMu         sync.Mutex
+	sessionLease     *SessionLease
 	userBash         *UserBash
 }
 
