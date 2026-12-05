@@ -369,3 +369,24 @@ func assertCompletionCost(t *testing.T, message *types.AssistantMessage, input, 
 		t.Fatalf("cost = %#v, want input=%v output=%v total=%v", message.Usage.Cost, input, output, total)
 	}
 }
+
+func TestOpenAICompletionsExplicitEmptyAPIKeyDoesNotFallBackToEnvironment(t *testing.T) {
+	t.Setenv("OPENAI_API_KEY", "ambient")
+	authorization := make(chan string, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		authorization <- r.Header.Get("Authorization")
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte(completionTextDelta + completionFinish + completionDone))
+	}))
+	defer server.Close()
+	empty := ""
+	model := Model{ID: "gpt-5.5", Api: APIOpenAICompletions, Provider: "openai", BaseURL: server.URL}
+	options := &SimpleStreamOptions{Base: StreamOptions{APIKey: &empty}}
+	_, message := streamEvents(t, (OpenAICompletionsProvider{}).StreamSimple(model, Context{}, options))
+	if message == nil || message.ErrorMessage != nil {
+		t.Fatalf("explicit empty API key should be sent rather than treated as missing: %#v", message)
+	}
+	if got := <-authorization; got != "Bearer" {
+		t.Fatalf("Authorization = %q, want the explicit empty key rather than the environment key", got)
+	}
+}

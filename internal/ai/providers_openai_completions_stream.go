@@ -211,13 +211,12 @@ func StreamOpenAICompletions(model *Model, ctxInput *Context, options *OpenAICom
 		opt = *options
 	}
 	apiKey := opt.Base.APIKey
-	if apiKey == nil || *apiKey == "" {
-		key := GetEnvAPIKey(model.Provider)
-		if key != "" {
+	if apiKey == nil {
+		if key := GetEnvAPIKey(model.Provider); key != "" {
 			apiKey = &key
 		}
 	}
-	if apiKey == nil || *apiKey == "" {
+	if apiKey == nil {
 		return MissingAPIKeyEventStream(model.Api, model)
 	}
 	writer, reader := NewAssistantMessageEventStream()

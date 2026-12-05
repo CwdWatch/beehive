@@ -179,14 +179,16 @@ func (OpenAICompletionsProvider) Stream(model Model, context Context, options *S
 	return StreamOpenAICompletions(&model, &context, completionOptions)
 }
 func (OpenAICompletionsProvider) StreamSimple(model Model, context Context, options *SimpleStreamOptions) *AssistantMessageEventStream {
-	key := GetEnvAPIKey(model.Provider)
-	if options != nil && options.Base.APIKey != nil && *options.Base.APIKey != "" {
-		key = *options.Base.APIKey
+	var apiKey *string
+	if options != nil && options.Base.APIKey != nil {
+		apiKey = options.Base.APIKey
+	} else if key := GetEnvAPIKey(model.Provider); key != "" {
+		apiKey = &key
 	}
-	if key == "" {
-		return MissingAPIKeyEventStream(APIOpenAICompletions, &model)
+	if apiKey == nil {
+		return MissingAPIKeyEventStream(model.Api, &model)
 	}
-	base := BuildBaseOptions(model, options, &key)
+	base := BuildBaseOptions(model, options, apiKey)
 	var effort *ModelThinkingLevel
 	var enabled *bool
 	if options != nil && options.Reasoning != nil {
@@ -199,6 +201,7 @@ func (OpenAICompletionsProvider) StreamSimple(model Model, context Context, opti
 	}
 	return StreamOpenAICompletions(&model, &context, &OpenAICompletionOptions{Base: base, ReasoningEffort: effort, ReasoningEnabled: enabled})
 }
+
 func init() { RegisterAPIProvider(OpenAICompletionsProvider{}, "builtin") }
 
 // ResolveOpenAICompletionCacheRetention applies the environment default when no per-request value is set.
