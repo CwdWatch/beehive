@@ -7,9 +7,9 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
 	"net/url"
-	"strings"
 	"time"
 )
 
@@ -119,30 +119,33 @@ func waitAnthropicCode(ctx context.Context, server *AnthropicCallbackServer, ui 
 			if c != nil {
 				return &oauthCallbackCode{c.Code, c.State}, nil
 			}
-		case ans, ok := <-manual:
-			if ok && ans != nil {
-				parsed, e := parseAnthropicPaste(*ans, verifier)
-				if e != nil {
-					return nil, e
-				}
-				if parsed != nil {
-					return parsed, nil
-				}
+		case answer, ok := <-manual:
+			if !ok || answer == nil {
+				return nil, fmt.Errorf(LoginCancelled)
 			}
+			parsed, err := parseAnthropicPaste(*answer, verifier)
+			if err != nil {
+				return nil, err
+			}
+			if parsed != nil {
+				return parsed, nil
+			}
+			server.Cancel()
 			placeholder := AnthropicRedirectURI
-			prompt := ui.Prompt(OAuthPrompt{Message: "Paste the authorization code or full redirect URL:", Placeholder: &placeholder})
+			prompt := ui.Prompt(OAuthPrompt{Message: "Paste the authorization code or full redirect URL:", Placeholder: &placeholder, AllowEmpty: false})
 			select {
-			case v, ok := <-prompt:
-				if !ok || v == nil {
+			case value, ok := <-prompt:
+				if !ok || value == nil {
 					return nil, fmt.Errorf(LoginCancelled)
 				}
-				parsed, e := parseAnthropicPaste(*v, verifier)
-				if e != nil {
-					return nil, e
+				parsed, err := parseAnthropicPaste(*value, verifier)
+				if err != nil {
+					return nil, err
 				}
-				if parsed != nil {
-					return parsed, nil
+				if parsed == nil {
+					return nil, fmt.Errorf("Missing authorization code")
 				}
+				return parsed, nil
 			case <-ctx.Done():
 				return nil, ctx.Err()
 			}
@@ -156,37 +159,46 @@ func RefreshAnthropicToken(ctx context.Context, client *http.Client, refresh str
 	return requestAnthropicToken(ctx, client, map[string]any{"grant_type": "refresh_token", "client_id": AnthropicClientID, "refresh_token": refresh}, "Anthropic token refresh", RefreshTimeoutMS, "")
 }
 func requestAnthropicToken(ctx context.Context, client *http.Client, body any, label string, timeout uint64, wireContext string) (AnthropicCredentials, error) {
-	b, _ := json.Marshal(body)
-	ctx, cancel := context.WithTimeout(ctx, time.Duration(timeout)*time.Millisecond)
-	defer cancel()
-	req, e := http.NewRequestWithContext(ctx, http.MethodPost, anthropicTokenURL, strings.NewReader(string(b)))
-	if e != nil {
-		return AnthropicCredentials{}, e
+	b, err := json.Marshal(body)
+	if err != nil {
+		return AnthropicCredentials{}, err
 	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/json")
-	res, e := client.Do(req)
-	if e != nil {
-		return AnthropicCredentials{}, fmt.Errorf("%s request failed. url=%s;%s details=%v", label, anthropicTokenURL, wireContext, e)
+	transport := &ReqwestProviderHttp{Client: client}
+	response, err := transport.Request(ctx, ProviderHttpRequest{Method: ProviderHttpPost, URL: anthropicTokenURL, Headers: [][2]string{{"Content-Type", "application/json"}, {"Accept", "application/json"}}, Body: ptrString(string(b)), FollowRedirects: true}, timeout)
+	if err != nil {
+		return AnthropicCredentials{}, fmt.Errorf("%s request failed. url=%s;%s details=%v", label, anthropicTokenURL, wireContext, err)
 	}
-	defer res.Body.Close()
-	var raw json.RawMessage
-	_ = json.NewDecoder(res.Body).Decode(&raw)
-	if res.StatusCode < 200 || res.StatusCode >= 300 {
-		return AnthropicCredentials{}, fmt.Errorf("%s request failed. url=%s;%s details=Error: HTTP request failed. status=%d; url=%s; body=%s", label, anthropicTokenURL, wireContext, res.StatusCode, anthropicTokenURL, raw)
+	if !response.OK() {
+		return AnthropicCredentials{}, fmt.Errorf("%s request failed. url=%s;%s details=Error: HTTP request failed. status=%d; url=%s; body=%s", label, anthropicTokenURL, wireContext, response.Status, anthropicTokenURL, response.Body)
 	}
-	var t anthropicToken
-	if e = json.Unmarshal(raw, &t); e != nil {
-		return AnthropicCredentials{}, fmt.Errorf("%s returned invalid JSON. url=%s; details=Error: %v", label, anthropicTokenURL, e)
+	var token map[string]json.RawMessage
+	if err = json.Unmarshal([]byte(response.Body), &token); err != nil {
+		return AnthropicCredentials{}, fmt.Errorf("%s returned invalid JSON. url=%s; details=Error: %v", label, anthropicTokenURL, err)
 	}
-	if t.Access == "" {
+	var value anthropicToken
+	if raw, ok := token["access_token"]; !ok || json.Unmarshal(raw, &value.Access) != nil || value.Access == "" {
 		return AnthropicCredentials{}, fmt.Errorf("%s response missing field: access_token", label)
 	}
-	if t.Refresh == "" {
+	if raw, ok := token["refresh_token"]; !ok || json.Unmarshal(raw, &value.Refresh) != nil || value.Refresh == "" {
 		return AnthropicCredentials{}, fmt.Errorf("%s response missing field: refresh_token", label)
 	}
-	if t.ExpiresIn <= 0 {
+	raw, ok := token["expires_in"]
+	var seconds float64
+	if !ok || json.Unmarshal(raw, &seconds) != nil || seconds <= 0 || math.IsNaN(seconds) || math.IsInf(seconds, 0) {
 		return AnthropicCredentials{}, fmt.Errorf("%s response missing field: expires_in", label)
 	}
-	return AnthropicCredentials{Access: t.Access, Refresh: t.Refresh, Expires: time.Now().UnixMilli() + int64(t.ExpiresIn)*1000 - anthropicExpirySkewMS}, nil
+	secs := int64(seconds)
+	now := time.Now().UnixMilli()
+	ms := int64(math.MaxInt64)
+	if secs <= math.MaxInt64/1000 {
+		ms = secs * 1000
+	}
+	expires := int64(math.MaxInt64)
+	if now <= math.MaxInt64-ms {
+		expires = now + ms
+	}
+	if expires >= math.MinInt64+anthropicExpirySkewMS {
+		expires -= anthropicExpirySkewMS
+	}
+	return AnthropicCredentials{Access: value.Access, Refresh: value.Refresh, Expires: expires}, nil
 }
