@@ -1,12 +1,98 @@
 package daemon
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"fmt"
 	"path/filepath"
 	"sync"
 
 	"github.com/csmoke66/beehive/internal/core"
 )
+
+// AcpDaemonLifecycleBackend is the connection-level daemon command surface.
+type AcpDaemonLifecycleBackend interface {
+	AcpSessionAdmissionBackend
+	CreateSession(command any) (map[string]any, error)
+	AttachSession(activeSessionID string) error
+	DetachSession(activeSessionID string) error
+	CompleteOwnedSession(activeSessionID string) error
+	CancelOwnedAdmission(activeSessionID, admissionID string) error
+}
+
+// AcpBindDaemonSession creates and attaches the per-connection daemon worker.
+func AcpBindDaemonSession(options AcpDaemonOptions, state *AcpDaemonState, backend AcpDaemonLifecycleBackend) error {
+	owner, err := acpRandomID()
+	if err != nil {
+		return err
+	}
+	summary, err := backend.CreateSession(options.CreateCommand)
+	if err != nil {
+		return err
+	}
+	active, _ := summary["activeSessionId"].(string)
+	session, _ := summary["sessionId"].(string)
+	binding := AcpDaemonBinding{ActiveSessionID: active, SessionID: session, Cwd: options.ActualCwd, ClientOwned: options.ClientOwned, MCPOwnerID: owner}
+	state.mu.Lock()
+	state.Binding = binding
+	state.mu.Unlock()
+	if err = backend.AttachSession(active); err != nil {
+		_ = AcpTeardownDaemon(state, binding, backend)
+		return err
+	}
+	return nil
+}
+func acpRandomID() (string, error) {
+	var value [16]byte
+	if _, err := rand.Read(value[:]); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(value[:]), nil
+}
+
+// AcpTeardownDaemon mirrors EOF teardown: cancel an admitted turn, release
+// both pause classes, clear wire MCP state, then end owned workers.
+func AcpTeardownDaemon(state *AcpDaemonState, binding AcpDaemonBinding, backend AcpDaemonLifecycleBackend) error {
+	state.mu.Lock()
+	hosted := state.Session
+	state.Session = nil
+	pauseID := state.ClosedInputPauseID
+	state.ClosedInputPauseID = ""
+	state.ClosedInputPauseKey = ""
+	state.mu.Unlock()
+	var first error
+	if hosted != nil {
+		if hosted.Turn != nil {
+			if err := backend.CancelOwnedAdmission(binding.ActiveSessionID, hosted.Turn.AdmissionID); err != nil && first == nil {
+				first = err
+			}
+		}
+		if hosted.InputPauseID != "" {
+			if err := backend.ReleaseInputPause(binding.ActiveSessionID, hosted.InputPauseID); err != nil && first == nil {
+				first = err
+			}
+		}
+	}
+	if pauseID != "" {
+		if err := backend.ReleaseInputPause(binding.ActiveSessionID, pauseID); err != nil && first == nil {
+			first = err
+		}
+	}
+	if err := backend.ClearAcpMcpServers(binding.ActiveSessionID, binding.MCPOwnerID); err != nil && first == nil {
+		first = err
+	}
+	if binding.ClientOwned {
+		if err := backend.CompleteOwnedSession(binding.ActiveSessionID); err != nil && first == nil {
+			first = err
+		}
+	}
+	if hosted != nil {
+		hosted.Config.Queue.Lock()
+		hosted.Config.Queue.Unlock()
+		hosted.Producer.Close()
+	}
+	return first
+}
 
 // ValidateInitialize enforces the ACP initialize protocolVersion number field.
 func ValidateInitialize(id any, params map[string]any) (map[string]any, bool) {
@@ -42,6 +128,7 @@ type AcpDaemonOptions struct {
 	ActualCwd      string
 	ProductVersion string
 	CreateCommand  any
+	ClientOwned    bool
 }
 
 // AcpDaemonBinding identifies the daemon worker and durable session hosted by ACP.
