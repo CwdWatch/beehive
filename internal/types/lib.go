@@ -1,6 +1,7 @@
 package types
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -22,7 +23,7 @@ func (n JsNumber) MarshalJSON() ([]byte, error) {
 }
 
 func (n *JsNumber) UnmarshalJSON(raw []byte) error {
-	if string(raw) == "null" {
+	if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
 		return fmt.Errorf("JavaScript number cannot be null")
 	}
 	var value float64
