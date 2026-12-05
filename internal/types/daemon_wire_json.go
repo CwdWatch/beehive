@@ -64,14 +64,60 @@ func (v *DaemonCommandEnvelope) UnmarshalJSON(b []byte) error {
 	if len(m["command"]) == 0 {
 		return fmt.Errorf("command envelope missing command")
 	}
-	var c DaemonCommand
-	if e := json.Unmarshal(m["command"], &c); e != nil {
+	if e := json.Unmarshal(m["id"], &v.ID); e != nil {
+		return e
+	}
+	if e := json.Unmarshal(m["protocol"], &v.Protocol); e != nil {
+		return e
+	}
+	v.Type = DaemonCommandFrameTypeCommand
+	if raw := m["clientId"]; len(raw) > 0 {
+		var id string
+		if e := json.Unmarshal(raw, &id); e != nil {
+			return e
+		}
+		v.ClientID = &id
+	}
+	v.Command = new(DaemonCommand)
+	if e := json.Unmarshal(m["command"], v.Command); e != nil {
 		return e
 	}
 	v.Raw = append(v.Raw[:0], b...)
 	return nil
 }
-func (v DaemonCommandEnvelope) MarshalJSON() ([]byte, error) { return marshalRaw(v.Raw) }
+func (v DaemonCommandEnvelope) MarshalJSON() ([]byte, error) {
+	if len(v.Raw) > 0 {
+		return marshalRaw(v.Raw)
+	}
+	o := NewOrderedObject()
+	o.Set("type", json.RawMessage(`"command"`))
+	id, e := json.Marshal(v.ID)
+	if e != nil {
+		return nil, e
+	}
+	o.Set("id", id)
+	pr, e := json.Marshal(v.Protocol)
+	if e != nil {
+		return nil, e
+	}
+	o.Set("protocol", pr)
+	if v.ClientID != nil {
+		ci, e := json.Marshal(v.ClientID)
+		if e != nil {
+			return nil, e
+		}
+		o.Set("clientId", ci)
+	}
+	if v.Command == nil {
+		return nil, fmt.Errorf("command envelope missing command")
+	}
+	c, e := json.Marshal(v.Command)
+	if e != nil {
+		return nil, e
+	}
+	o.Set("command", c)
+	return json.Marshal(o)
+}
 func (v *DaemonCommandWire) UnmarshalJSON(b []byte) error {
 	var m map[string]json.RawMessage
 	if json.Unmarshal(b, &m) != nil {
@@ -80,24 +126,38 @@ func (v *DaemonCommandWire) UnmarshalJSON(b []byte) error {
 	var typ string
 	_ = json.Unmarshal(m["type"], &typ)
 	if typ == "command" && len(m["command"]) > 0 {
-		var e DaemonCommandEnvelope
-		if err := json.Unmarshal(b, &e); err != nil {
+		v.Envelope = new(DaemonCommandEnvelope)
+		if err := json.Unmarshal(b, v.Envelope); err != nil {
 			return err
 		}
 	} else {
-		var c DaemonCommand
-		if err := json.Unmarshal(b, &c); err != nil {
+		v.Command = new(DaemonCommand)
+		if err := json.Unmarshal(b, v.Command); err != nil {
 			return err
 		}
 	}
 	v.Raw = append(v.Raw[:0], b...)
 	return nil
 }
-func (v DaemonCommandWire) MarshalJSON() ([]byte, error) { return marshalRaw(v.Raw) }
+func (v DaemonCommandWire) MarshalJSON() ([]byte, error) {
+	if len(v.Raw) > 0 {
+		return marshalRaw(v.Raw)
+	}
+	if v.Envelope != nil {
+		return json.Marshal(v.Envelope)
+	}
+	if v.Command != nil {
+		return json.Marshal(v.Command)
+	}
+	return nil, fmt.Errorf("command wire has no variant")
+}
 func (v *DaemonOutbound) UnmarshalJSON(b []byte) error {
 	if e := taggedRaw(b, "type", knownDaemonOutboundTypes); e != nil {
 		return e
 	}
+	var m map[string]json.RawMessage
+	_ = json.Unmarshal(b, &m)
+	_ = json.Unmarshal(m["type"], &v.Type)
 	v.Raw = append(v.Raw[:0], b...)
 	return nil
 }
@@ -106,6 +166,9 @@ func (v *DaemonWorkerRosterOutbound) UnmarshalJSON(b []byte) error {
 	if e := taggedRaw(b, "type", knownDaemonWorkerTypes); e != nil {
 		return e
 	}
+	var m map[string]json.RawMessage
+	_ = json.Unmarshal(b, &m)
+	_ = json.Unmarshal(m["type"], &v.Type)
 	v.Raw = append(v.Raw[:0], b...)
 	return nil
 }
@@ -114,6 +177,9 @@ func (v *DaemonWorkerFrameHeader) UnmarshalJSON(b []byte) error {
 	if e := taggedRaw(b, "kind", map[string]bool{"command": true, "outbound": true}); e != nil {
 		return e
 	}
+	var m map[string]json.RawMessage
+	_ = json.Unmarshal(b, &m)
+	_ = json.Unmarshal(m["kind"], &v.Kind)
 	v.Raw = append(v.Raw[:0], b...)
 	return nil
 }
@@ -121,6 +187,19 @@ func (v DaemonWorkerFrameHeader) MarshalJSON() ([]byte, error) { return marshalR
 func (v *DaemonPeerCommand) UnmarshalJSON(b []byte) error {
 	if e := taggedRaw(b, "type", map[string]bool{"peer_auth": true}); e != nil {
 		return e
+	}
+	var m map[string]json.RawMessage
+	_ = json.Unmarshal(b, &m)
+	v.Type = "peer_auth"
+	for k, dst := range map[string]any{"id": &v.ID, "grantId": &v.GrantID, "token": &v.Token, "workerInstanceId": &v.WorkerInstanceID, "purpose": &v.Purpose} {
+		if raw := m[k]; len(raw) > 0 {
+			if e := json.Unmarshal(raw, dst); e != nil {
+				return e
+			}
+		}
+	}
+	if v.GrantID == "" || v.Token == "" || v.WorkerInstanceID == "" || v.Purpose == "" {
+		return fmt.Errorf("peer_auth missing required fields")
 	}
 	v.Raw = append(v.Raw[:0], b...)
 	return nil
@@ -136,6 +215,7 @@ func (v *DaemonWorkerCommand) UnmarshalJSON(b []byte) error {
 	if !knownDaemonWorkerCommandTypes[typ] {
 		return fmt.Errorf("unknown worker command type %q", typ)
 	}
+	v.Type = typ
 	v.Raw = append(v.Raw[:0], b...)
 	return nil
 }
