@@ -1,6 +1,9 @@
 package daemon
 
-import "testing"
+import (
+	"github.com/csmoke66/beehive/internal/core"
+	"testing"
+)
 
 type promptBackend struct{}
 
@@ -13,6 +16,9 @@ func (promptBackend) Prompt(string, string, string, []AcpImageBlock) (<-chan map
 func (promptBackend) CancelPrompt(string, string) error           { return nil }
 func (promptBackend) WaitForIdle(string) error                    { return nil }
 func (promptBackend) OutstandingSubagents(string) (uint64, error) { return 0, nil }
+func (promptBackend) PromptAutonomousStatus(string, bool) (*core.AgentAutonomousStatus, uint64, error) {
+	return &core.AgentAutonomousStatus{}, 0, nil
+}
 
 type cancelDuringSettlement struct{ state *AcpDaemonState }
 
@@ -30,6 +36,9 @@ func (b cancelDuringSettlement) WaitForIdle(string) error {
 	return nil
 }
 func (cancelDuringSettlement) OutstandingSubagents(string) (uint64, error) { return 0, nil }
+func (cancelDuringSettlement) PromptAutonomousStatus(string, bool) (*core.AgentAutonomousStatus, uint64, error) {
+	return &core.AgentAutonomousStatus{}, 0, nil
+}
 func TestAcpPromptReflectsCancellationDuringTerminalSettlement(t *testing.T) {
 	sink := make(AcpFrameSink, 8)
 	producer := NewAcpUpdateProducer("s", sink)

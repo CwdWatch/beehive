@@ -31,6 +31,7 @@ type AcpPromptBackend interface {
 	CancelPrompt(sessionID, admissionID string) error
 	WaitForIdle(sessionID string) error
 	OutstandingSubagents(sessionID string) (uint64, error)
+	PromptAutonomousStatus(sessionID string, waitForRLMQuiescence bool) (*core.AgentAutonomousStatus, uint64, error)
 }
 type AcpPromptResult struct {
 	StopReason AcpStopReason
@@ -52,6 +53,16 @@ func AcpTurnIsCancelled(state *AcpDaemonState, admissionID string) bool {
 	return state.AcpTurnCancelled(admissionID)
 }
 func AcpReleaseTurnSlot(state *AcpDaemonState, admissionID string) bool {
+	state.mu.Lock()
+	if state.Session == nil || state.Session.Turn == nil || state.Session.Turn.AdmissionID != admissionID {
+		state.mu.Unlock()
+		return false
+	}
+	cancelDone := state.CancelDone
+	state.mu.Unlock()
+	if cancelDone != nil {
+		<-cancelDone
+	}
 	return state.AcpFinishPrompt(admissionID)
 }
 func AcpPromptErrorBoundary(producer *AcpUpdateProducer, turnID uint64) {
