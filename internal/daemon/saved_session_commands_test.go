@@ -192,11 +192,11 @@ func TestSavedDeleteRejectsRegisteredRecoveringWorker(t *testing.T) {
 	}
 }
 
-func TestSavedDeleteForgetsBindingOnlyAfterLiveWorkerSuccess(t *testing.T) {
+func TestSavedDeleteForgetsBindingOnlyAfterWorkerConfirmsDeletion(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
-		success bool
-	}{{name: "success", success: true}, {name: "failure"}} {
+		deleted bool
+	}{{name: "deleted", deleted: true}, {name: "not-deleted"}} {
 		t.Run(tc.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "session.jsonl")
 			if err := os.WriteFile(path, []byte("{}\n"), 0o600); err != nil {
@@ -238,9 +238,9 @@ func TestSavedDeleteForgetsBindingOnlyAfterLiveWorkerSuccess(t *testing.T) {
 			if err != nil {
 				t.Fatalf("receive delete request: %v", err)
 			}
-			replySuccess := tc.success
+			replySuccess := true
 			replyPayload, err := json.Marshal(map[string]any{
-				"id": "worker", "command": "delete_saved_session", "success": tc.success, "data": map[string]any{},
+				"id": "worker", "command": "delete_saved_session", "success": true, "data": map[string]any{"ok": tc.deleted},
 			})
 			if err != nil {
 				t.Fatal(err)
@@ -257,10 +257,10 @@ func TestSavedDeleteForgetsBindingOnlyAfterLiveWorkerSuccess(t *testing.T) {
 				t.Fatalf("wait for delete result: %v", ctx.Err())
 			}
 			binding := bindings.bindingFor("active")
-			if tc.success && binding != nil {
+			if tc.deleted && binding != nil {
 				t.Fatal("successful delete kept the session binding")
 			}
-			if !tc.success && binding == nil {
+			if !tc.deleted && binding == nil {
 				t.Fatal("failed delete removed the session binding")
 			}
 		})
