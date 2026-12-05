@@ -19,8 +19,19 @@ func TestHelpCommandRequestRecognition(t *testing.T) {
 			t.Errorf("not recognized: %v", p)
 		}
 	}
+	if !IsHelpCommandRequest([]string{"schedul"}) {
+		t.Fatal("a close top-level command typo should show command help")
+	}
 	if IsHelpCommandRequest([]string{"bogus"}) {
 		t.Fatal("unknown top-level command should not show command help")
+	}
+}
+func TestCommandRegistryPathMatchingUsesSegments(t *testing.T) {
+	if GetCommandSpec([]string{"schedule add"}) != nil {
+		t.Fatal("a single segment containing spaces must not match a multi-segment command")
+	}
+	if GetCommandSpec([]string{"schedule", "add"}) == nil {
+		t.Fatal("exact command path did not match")
 	}
 }
 func TestCommandRegistryMetadataAndFormatting(t *testing.T) {

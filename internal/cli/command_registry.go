@@ -69,7 +69,7 @@ func PublicCommandNames() []string {
 }
 func GetCommandSpec(path []string) *CommandSpec {
 	for i := range CommandSpecs {
-		if strings.Join(path, " ") == strings.Join(CommandSpecs[i].Path, " ") {
+		if commandPathsEqual(path, CommandSpecs[i].Path) {
 			return &CommandSpecs[i]
 		}
 	}
@@ -78,11 +78,22 @@ func GetCommandSpec(path []string) *CommandSpec {
 func GetChildCommandSpecs(path []string) []CommandSpec {
 	var out []CommandSpec
 	for _, s := range CommandSpecs {
-		if len(s.Path) == len(path)+1 && strings.Join(s.Path[:len(path)], " ") == strings.Join(path, " ") {
+		if len(s.Path) == len(path)+1 && commandPathsEqual(s.Path[:len(path)], path) {
 			out = append(out, s)
 		}
 	}
 	return out
+}
+func commandPathsEqual(left, right []string) bool {
+	if len(left) != len(right) {
+		return false
+	}
+	for i, segment := range left {
+		if segment != right[i] {
+			return false
+		}
+	}
+	return true
 }
 func FormatTopLevelHelp() string {
 	var b strings.Builder
@@ -232,12 +243,9 @@ func IsHelpCommandRequest(path []string) bool {
 	if GetCommandSpec(path[:1]) != nil {
 		return true
 	}
-	if len(path) > 1 {
-		var children []string
-		for _, s := range GetChildCommandSpecs(path[:len(path)-1]) {
-			children = append(children, s.Path[len(s.Path)-1])
-		}
-		return FindCommandSuggestion(path[len(path)-1], children) != ""
+	var children []string
+	for _, s := range GetChildCommandSpecs(path[:len(path)-1]) {
+		children = append(children, s.Path[len(s.Path)-1])
 	}
-	return false
+	return FindCommandSuggestion(path[len(path)-1], children) != ""
 }
