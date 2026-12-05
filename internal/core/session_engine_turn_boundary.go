@@ -3,10 +3,12 @@ package core
 import (
 	"encoding/json"
 	"fmt"
-	"github.com/csmoke66/beehive/internal/agent"
-	"github.com/csmoke66/beehive/internal/types"
 	"sync"
 	"sync/atomic"
+	"weak"
+
+	"github.com/csmoke66/beehive/internal/agent"
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 type PendingCompaction struct{ Instructions *string }
@@ -147,6 +149,132 @@ func optionalString(data map[string]json.RawMessage, key string) (*string, error
 	}
 	return &s, nil
 }
+func (r *TurnBoundaryRequests) registerLive(h *HostRequestHandlers, name string, fn func(*TurnBoundaryRequests, HostRequestPayload) (json.RawMessage, error)) {
+	ref := weak.Make(r)
+	h.Register(name, func(payload HostRequestPayload) (json.RawMessage, error) {
+		requests := ref.Value()
+		if requests == nil {
+			return nil, fmt.Errorf("the session ended before the request could be served")
+		}
+		return fn(requests, payload)
+	})
+}
+
+func (r *TurnBoundaryRequests) RegisterCompactHandlers(h *HostRequestHandlers, keepRecentTokens uint64) {
+	r.registerLive(h, "compact.status", func(r *TurnBoundaryRequests, _ HostRequestPayload) (json.RawMessage, error) {
+		var usage *ContextUsage
+		if runtime := r.Bound(); runtime != nil {
+			usage = ContextUsageForEntries(runtime.Session.RetainedEntries(), runtime.ContextWindow)
+		}
+		var tokens, window, percent any
+		if usage != nil {
+			tokens, window, percent = usage.Tokens, usage.ContextWindow, usage.Percent
+		}
+		return json.Marshal(map[string]any{"tokens": tokens, "context_window": window, "percent": percent, "scheduled": r.CompactionScheduled()})
+	})
+	r.registerLive(h, "compact.run", func(r *TurnBoundaryRequests, payload HostRequestPayload) (json.RawMessage, error) {
+		var data map[string]json.RawMessage
+		if err := json.Unmarshal(payload.Data, &data); err != nil {
+			return nil, err
+		}
+		instructions, err := optionalString(data, "instructions")
+		if err != nil {
+			return nil, err
+		}
+		runtime := r.Bound()
+		if runtime == nil || !runtime.Agent.State().IsStreaming {
+			return json.Marshal(map[string]any{"scheduled": false, "reason": "no active turn; compaction can only be requested while a turn is running"})
+		}
+		if reason := compactionRequestSkipReason(runtime.Session.RetainedEntries(), keepRecentTokens); reason != "" {
+			return json.Marshal(map[string]any{"scheduled": false, "reason": reason})
+		}
+		r.ScheduleCompaction(instructions)
+		return json.Marshal(map[string]any{"scheduled": true, "note": "Compaction runs when the current turn ends; you resume automatically afterwards. Continue working normally."})
+	})
+}
+
+func (r *TurnBoundaryRequests) RegisterRefineHandlers(h *HostRequestHandlers) {
+	r.registerLive(h, "refine.status", func(r *TurnBoundaryRequests, _ HostRequestPayload) (json.RawMessage, error) {
+		r.mu.RLock()
+		flight := r.refinementsInFlight
+		r.mu.RUnlock()
+		inFlight := flight != nil && flight.Load() > 0
+		return json.Marshal(map[string]bool{"pending": r.RefinePending(), "in_flight": inFlight})
+	})
+	r.registerLive(h, "refine.run", func(r *TurnBoundaryRequests, payload HostRequestPayload) (json.RawMessage, error) {
+		var data map[string]json.RawMessage
+		if err := json.Unmarshal(payload.Data, &data); err != nil {
+			return nil, err
+		}
+		instructions, err := optionalString(data, "instructions")
+		if err != nil {
+			return nil, err
+		}
+		boolField := func(key string) (*bool, error) {
+			raw, ok := data[key]
+			if !ok || string(raw) == "null" {
+				return nil, nil
+			}
+			var v bool
+			if err := json.Unmarshal(raw, &v); err != nil {
+				return nil, fmt.Errorf("refine.run %s must be a boolean when provided", key)
+			}
+			return &v, nil
+		}
+		global, err := boolField("global")
+		if err != nil {
+			return nil, err
+		}
+		group, err := boolField("group")
+		if err != nil {
+			return nil, err
+		}
+		if global != nil && *global && group != nil && *group {
+			return nil, fmt.Errorf("refine.run takes one scope: group_ and global_ are exclusive")
+		}
+		runtime := r.Bound()
+		if runtime == nil || !runtime.Agent.State().IsStreaming {
+			return json.Marshal(map[string]any{"scheduled": false, "reason": "no active turn; refine can only be requested while a turn is running"})
+		}
+		r.refineMu.Lock()
+		defer r.refineMu.Unlock()
+		current := r.refine
+		pending := PendingRefine{Instructions: instructions}
+		if current != nil {
+			if pending.Instructions == nil {
+				pending.Instructions = current.Instructions
+			}
+			pending.Global = current.Global
+			pending.Group = current.Group
+		}
+		if global != nil {
+			pending.Global = *global
+			if *global {
+				pending.Group = false
+			}
+		}
+		if group != nil {
+			pending.Group = *group
+			if *group {
+				pending.Global = false
+			}
+		}
+		r.refine = &pending
+		return json.Marshal(map[string]any{"scheduled": true, "note": "Refinement runs when the current turn ends; applied edits are appended to your context as a refinement notice and you resume automatically. Continue working normally."})
+	})
+}
+
+func compactionRequestSkipReason(entries []types.FileEntry, keepRecentTokens uint64) string {
+	_, err := PrepareCompaction(entries, keepRecentTokens)
+	if err == nil {
+		return ""
+	}
+	if skip, ok := err.(CompactSkip); ok {
+		return skip.RequestReason()
+	}
+	return err.Error()
+}
+
 func ContextUsageForEntries(entries []types.FileEntry, window *uint64) *ContextUsage {
 	if window == nil || *window == 0 {
 		return nil
