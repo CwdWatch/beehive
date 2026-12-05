@@ -12,7 +12,6 @@ type RepairHandle struct {
 	Owner *RepairOwner
 	Slot  *MemoSlot
 }
-type KernelStartOptions struct{ Python *string }
 
 func (i *Inner) startStale(generation uint64) bool {
 	i.guardedMu.Lock()
