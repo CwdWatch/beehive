@@ -76,19 +76,77 @@ func ResponsesAPIBaseURL(baseURL string) string {
 }
 
 func BuildOpenAIResponsesParams(modelID, provider string, input []any, options map[string]any, retention CacheRetentionMode, compat OpenAIResponsesCompatibility) map[string]any {
-	params := map[string]any{"model": modelID, "input": input, "stream": true}
+	params := map[string]any{"model": modelID, "input": input, "stream": true, "store": false}
 	AddOpenAIResponsesCacheParams(params, provider, modelID, retention, compat, stringPointerOption(options, "session_id"))
-	if tools, ok := options["tools"]; ok {
-		params["tools"] = tools
+	if provider == "openai" && SupportsMessageCacheBreakpoints(modelID) {
+		delete(params, "prompt_cache_retention")
+		switch {
+		case retention == openaiResponsesRetentionNone:
+			params["prompt_cache_options"] = map[string]any{"mode": "explicit"}
+		case retention == openaiResponsesRetentionLong && compat.SupportsLongCacheRetention:
+			params["prompt_cache_options"] = map[string]any{"ttl": "12h"}
+		}
 	}
-	if temperature, ok := options["temperature"]; ok {
-		params["temperature"] = temperature
+	if v, ok := options["max_tokens"]; ok {
+		params["max_output_tokens"] = v
 	}
-	if tier, ok := options["service_tier"]; ok {
+	for _, key := range []string{"temperature", "tools"} {
+		if v, ok := options[key]; ok {
+			params[key] = v
+		}
+	}
+	if tier, ok := options["service_tier"]; ok && provider != "github-copilot" {
 		params["service_tier"] = tier
 	}
 	if reasoning, ok := options["reasoning"].(map[string]any); ok {
 		params["reasoning"] = reasoning
+		params["include"] = []string{"reasoning.encrypted_content"}
+	}
+	return params
+}
+
+// BuildOpenAIResponsesParamsForModel applies model-aware request defaults used by Responses
+// streaming and remote compaction, including reasoning and converted context tools.
+func BuildOpenAIResponsesParamsForModel(model Model, context Context, options map[string]any, retention CacheRetentionMode, compat OpenAIResponsesCompatibility) map[string]any {
+	input := ConvertResponsesMessagesForModel(model, context, []string{"openai", "openai-codex", "opencode"}, true)
+	if options == nil {
+		options = map[string]any{}
+	}
+	if tail, ok := options["tail_context"].(string); ok {
+		input = AppendResponsesTailContext(input, &tail)
+	}
+	if len(context.Tools) > 0 {
+		options["tools"] = ConvertResponsesTools(context.Tools)
+	}
+	params := BuildOpenAIResponsesParams(model.ID, model.Provider, input, options, retention, compat)
+	if _, exists := params["reasoning"]; !exists {
+		effort, hasEffort := options["reasoning_effort"].(string)
+		summary, hasSummary := options["reasoning_summary"].(string)
+		if hasEffort || hasSummary {
+			if !hasEffort || effort == "" {
+				effort = string(ModelThinkingLevel("medium"))
+			}
+			if mapped, exists := model.ThinkingLevelMap[ModelThinkingLevel(effort)]; exists && mapped != nil {
+				effort = *mapped
+			}
+			if !hasSummary || summary == "" {
+				summary = "auto"
+			}
+			params["reasoning"] = map[string]any{"effort": effort, "summary": summary}
+			params["include"] = []string{"reasoning.encrypted_content"}
+		} else if model.Reasoning && model.Provider != "github-copilot" {
+			off := "none"
+			if v, exists := model.ThinkingLevelMap[ModelThinkingLevel(ThinkingLevelOff)]; exists && v == nil {
+				off = ""
+			} else if exists && v != nil {
+				off = *v
+			}
+			if off != "" {
+				params["reasoning"] = map[string]any{"effort": off}
+			}
+		}
+	}
+	if model.Provider == "xai" {
 		params["include"] = []string{"reasoning.encrypted_content"}
 	}
 	return params
