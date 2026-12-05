@@ -205,6 +205,103 @@ func (w *Worker) workerStateGetters() StateGetterCallbacks {
 		SessionContext:    func() (json.RawMessage, error) { return responseDataRaw(w.HandleGetSessionContext()) },
 		RLMMaxDepthStatus: func() (json.RawMessage, error) { return responseDataRaw(w.HandleGetRLMMaxDepthStatus()) },
 		AvailableModels:   func() (json.RawMessage, error) { return responseDataRaw(w.HandleGetAvailableModels()) },
+		Commands: func(ctx context.Context) (json.RawMessage, error) {
+			engine, ok := w.Engine.(*AgentSessionEngine)
+			if !ok {
+				return nil, fmt.Errorf("commands unavailable")
+			}
+			built := engine.BuiltHandles()
+			if built == nil || built.Session == nil {
+				model, err := engine.ResolveModel()
+				if err != nil {
+					return json.Marshal(map[string]any{"commands": []any{}})
+				}
+				if err := engine.EnsureCoreSessionAsync(ctx, model); err != nil {
+					return json.Marshal(map[string]any{"commands": []any{}})
+				}
+				built = engine.BuiltHandles()
+			}
+			if built == nil || built.Session == nil {
+				return json.Marshal(map[string]any{"commands": []any{}})
+			}
+			session := built.Session
+			commands := make([]map[string]any, 0, len(session.PromptTemplates)+len(session.Skills))
+			for _, template := range session.PromptTemplates {
+				command := map[string]any{"name": template.Name, "source": "prompt", "sourceInfo": template.SourceInfo}
+				if template.ArgumentHint != nil {
+					command["argumentHint"] = *template.ArgumentHint
+				}
+				if template.Description != "" {
+					command["description"] = template.Description
+				}
+				commands = append(commands, command)
+			}
+			for _, skill := range session.Skills {
+				command := map[string]any{"name": "skill:" + skill.Name, "source": "skill", "sourceInfo": skill.SourceInfo}
+				if skill.Description != "" {
+					command["description"] = skill.Description
+				}
+				commands = append(commands, command)
+			}
+			return json.Marshal(map[string]any{"commands": commands})
+		},
+		ResourceSnapshot: func(context.Context) (json.RawMessage, error) {
+			engine, ok := w.Engine.(*AgentSessionEngine)
+			if !ok {
+				return nil, fmt.Errorf("resource snapshot unavailable")
+			}
+			built := engine.BuiltHandles()
+			if built == nil || built.Session == nil || built.Session.Session == nil || built.Session.Session.Session == nil {
+				return json.Marshal(EmptyResourceSnapshot())
+			}
+			session := built.Session
+			sessionID := session.Session.Session.GetSessionID()
+			cwd := engine.CWD()
+			skills := make([]map[string]any, 0, len(session.Skills))
+			for _, skill := range session.Skills {
+				entry := map[string]any{"name": skill.Name, "filePath": skill.FilePath, "sourceInfo": skill.SourceInfo}
+				if skill.Description != "" {
+					entry["description"] = skill.Description
+				}
+				if artifact := ArtifactReference(sessionID, cwd, "skill", skill.FilePath); artifact != nil {
+					entry["artifact"] = artifact
+				}
+				skills = append(skills, entry)
+			}
+			prompts := make([]map[string]any, 0, len(session.PromptTemplates))
+			for _, template := range session.PromptTemplates {
+				entry := map[string]any{"name": template.Name, "filePath": template.FilePath, "sourceInfo": template.SourceInfo}
+				if template.Description != "" {
+					entry["description"] = template.Description
+				}
+				if template.ArgumentHint != nil {
+					entry["argumentHint"] = *template.ArgumentHint
+				}
+				if artifact := ArtifactReference(sessionID, cwd, "prompt", template.FilePath); artifact != nil {
+					entry["artifact"] = artifact
+				}
+				prompts = append(prompts, entry)
+			}
+			contextFiles := make([]map[string]any, 0, len(session.AgentsFiles))
+			for _, file := range session.AgentsFiles {
+				entry := map[string]any{"path": file.Path}
+				if artifact := ArtifactReference(sessionID, cwd, "context_file", file.Path); artifact != nil {
+					entry["artifact"] = artifact
+				}
+				contextFiles = append(contextFiles, entry)
+			}
+			skillDiagnostics := session.SkillDiagnostics
+			if skillDiagnostics == nil {
+				skillDiagnostics = []core.ResourceDiagnostic{}
+			}
+			snapshot := map[string]any{
+				"contextFiles": contextFiles,
+				"skills":       skills,
+				"prompts":      prompts,
+				"diagnostics":  map[string]any{"skills": skillDiagnostics, "prompts": []any{}},
+			}
+			return json.Marshal(snapshot)
+		},
 		RLMChildren: func(context.Context) ([]json.RawMessage, error) {
 			engine, ok := w.Engine.(*AgentSessionEngine)
 			if !ok {
@@ -228,12 +325,15 @@ func (w *Worker) workerStateGetters() StateGetterCallbacks {
 			}
 			return rows, nil
 		},
-		SystemPrompt: func(context.Context) (string, error) {
-			built := w.builtSessionEngine()
-			if built == nil || built.Session == nil {
+		SystemPrompt: func(ctx context.Context) (string, error) {
+			built, err := w.ensureBuiltSession(ctx)
+			if err != nil {
+				return "", err
+			}
+			if built == nil || built.Session == nil || built.Session.Session == nil || built.Session.Session.Agent == nil {
 				return "", fmt.Errorf("system prompt unavailable")
 			}
-			return built.Session.SystemPrompt, nil
+			return built.Session.Session.Agent.State().SystemPrompt, nil
 		},
 		ToolDefinition: func(_ context.Context, name string) (json.RawMessage, bool, error) {
 			built := w.builtSessionEngine()
@@ -241,15 +341,22 @@ func (w *Worker) workerStateGetters() StateGetterCallbacks {
 				return nil, false, fmt.Errorf("tool definitions unavailable")
 			}
 			for _, tool := range built.Session.Session.Agent.State().Tools {
-				if tool.Name() == name || tool.AcceptsAlias(name) {
-					raw, err := json.Marshal(map[string]any{"name": tool.Name(), "description": tool.Description(), "parameters": tool.Parameters()})
+				if tool.Name() == name {
+					label := tool.Name()
+					if labelled, ok := tool.(interface{ Label() string }); ok {
+						label = labelled.Label()
+					}
+					raw, err := json.Marshal(map[string]any{"name": tool.Name(), "label": label, "description": tool.Description(), "parameters": tool.Parameters()})
 					return raw, true, err
 				}
 			}
 			return nil, false, nil
 		},
-		PromptSegments: func(_ context.Context, edit json.RawMessage) (json.RawMessage, error) {
-			built := w.builtSessionEngine()
+		PromptSegments: func(ctx context.Context, edit json.RawMessage) (json.RawMessage, error) {
+			built, err := w.ensureBuiltSession(ctx)
+			if err != nil {
+				return nil, err
+			}
 			if built == nil || built.Session == nil || built.Session.Session == nil || built.Session.Session.PromptSegments == nil {
 				return nil, fmt.Errorf("prompt segments unavailable")
 			}
@@ -270,6 +377,35 @@ func (w *Worker) workerStateGetters() StateGetterCallbacks {
 		},
 	}
 }
+func (w *Worker) ensureBuiltSession(ctx context.Context) (*BuiltHandles, error) {
+	engine, ok := w.Engine.(*AgentSessionEngine)
+	if !ok {
+		return nil, fmt.Errorf("session engine unavailable")
+	}
+	if built := engine.BuiltHandles(); built != nil && built.Session != nil {
+		return built, nil
+	}
+	model, err := engine.ResolveModel()
+	if err != nil {
+		return nil, err
+	}
+	if err := engine.EnsureCoreSessionAsync(ctx, model); err != nil {
+		return nil, err
+	}
+	return engine.BuiltHandles(), nil
+}
+
+func workerStateGetterResponse(r StateGetterResponse) DaemonResponse {
+	switch r.Type {
+	case "success":
+		return responseSuccess(nil, r.Command, r.Data)
+	case "failure":
+		return responseFailure(nil, r.Command, r.Error, r.Data)
+	default:
+		return responseFailure(nil, r.Command, "invalid state getter response", nil)
+	}
+}
+
 func responseError(r DaemonResponse) error {
 	if r.Type == "success" {
 		return nil

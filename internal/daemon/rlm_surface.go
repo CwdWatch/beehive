@@ -21,16 +21,16 @@ type RLMMaxDepthInput struct {
 
 // ParseRLMChildID validates the required childId payload field.
 func ParseRLMChildID(payload json.RawMessage, command string) (string, error) {
-	var p struct {
-		ChildID string `json:"childId"`
+	message := command + " requires a childId"
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(payload, &object); err != nil {
+		return "", requiredFieldError(message)
 	}
-	if err := json.Unmarshal(payload, &p); err != nil {
-		return "", err
+	var childID string
+	if raw, ok := object["childId"]; !ok || json.Unmarshal(raw, &childID) != nil {
+		return "", requiredFieldError(message)
 	}
-	if p.ChildID == "" {
-		return "", requiredFieldError(command, "childId")
-	}
-	return p.ChildID, nil
+	return childID, nil
 }
 
 type requiredFieldError string
@@ -101,4 +101,40 @@ func DeleteRLMSubagentResult(outcome string) RLMChildDeleteResult {
 	default:
 		return RLMChildDeleteResult{}
 	}
+}
+
+func (w *Worker) HandleCancelRLMChild(payload json.RawMessage) DaemonResponse {
+	const command = "cancel_rlm_child"
+	if err := w.requireCreated(command); err != nil {
+		return responseFailure(nil, command, err.Error(), nil)
+	}
+	childID, err := ParseRLMChildID(payload, command)
+	if err != nil {
+		return responseFailure(nil, command, err.Error(), nil)
+	}
+	cancelled := false
+	if engine, ok := w.Engine.(interface{ CancelRlmChildRun(string) bool }); ok {
+		cancelled = engine.CancelRlmChildRun(childID)
+	}
+	return responseSuccess(nil, command, RLMChildCancelResult{Cancelled: cancelled})
+}
+
+func (w *Worker) HandleDeleteRLMSubagent(payload json.RawMessage) DaemonResponse {
+	const command = "delete_rlm_subagent"
+	if err := w.requireCreated(command); err != nil {
+		return responseFailure(nil, command, err.Error(), nil)
+	}
+	childID, err := ParseRLMChildID(payload, command)
+	if err != nil {
+		return responseFailure(nil, command, err.Error(), nil)
+	}
+	engine, ok := w.Engine.(interface{ DeleteRlmSubagent(string) (string, error) })
+	if !ok {
+		return responseSuccess(nil, command, DeleteRLMSubagentResult("not_found"))
+	}
+	outcome, err := engine.DeleteRlmSubagent(childID)
+	if err != nil {
+		return responseFailure(nil, command, err.Error(), nil)
+	}
+	return responseSuccess(nil, command, DeleteRLMSubagentResult(outcome))
 }

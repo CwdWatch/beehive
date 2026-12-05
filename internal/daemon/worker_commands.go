@@ -506,10 +506,54 @@ func (w *Worker) DispatchCommand(ctx context.Context, command string, payload js
 		return w.HandleGetState()
 	case WorkerHandlerHandleGetRlmMaxDepthStatus:
 		return w.HandleGetRLMMaxDepthStatus()
+	case WorkerHandlerHandleCancelRlmChild:
+		return w.HandleCancelRLMChild(payload)
+	case WorkerHandlerHandleDeleteRlmSubagent:
+		return w.HandleDeleteRLMSubagent(payload)
 	case WorkerHandlerHandleSetRlmMaxDepth:
 		return w.HandleSetRLMMaxDepth(payload)
 	case WorkerHandlerHandleGetConnectionState:
 		return w.HandleGetConnectionState()
+	case WorkerHandlerHandleGetRlmChildren:
+		w.Mu.Lock()
+		eventSequence := uint64(0)
+		var parentID *string
+		if w.Core != nil {
+			eventSequence = w.Core.LastEventSequence
+			if w.Core.RLMChildID != nil {
+				value := *w.Core.RLMChildID
+				parentID = &value
+			}
+		}
+		w.Mu.Unlock()
+		return workerStateGetterResponse(w.workerStateGetters().GetRLMChildren(ctx, eventSequence, parentID))
+	case WorkerHandlerHandleGetCommands:
+		return workerStateGetterResponse(w.workerStateGetters().GetCommands(ctx))
+	case WorkerHandlerHandleGetResourceSnapshot:
+		return workerStateGetterResponse(w.workerStateGetters().GetResourceSnapshot(ctx))
+	case WorkerHandlerHandleGetSystemPrompt:
+		return workerStateGetterResponse(w.workerStateGetters().GetSystemPrompt(ctx))
+	case WorkerHandlerHandlePromptSegments:
+		request, failure := workerCommandObject(payload, command, "prompt segments")
+		if failure != nil {
+			return *failure
+		}
+		var edit json.RawMessage
+		if value, ok := request["edit"]; ok {
+			rawEdit, err := json.Marshal(value)
+			if err != nil {
+				return responseFailure(nil, command, err.Error(), nil)
+			}
+			edit = rawEdit
+		}
+		return workerStateGetterResponse(w.workerStateGetters().PromptSegments(ctx, edit))
+	case WorkerHandlerHandleGetToolDefinition:
+		request, failure := workerCommandObject(payload, command, "tool definition")
+		if failure != nil {
+			return *failure
+		}
+		name, _ := request["name"].(string)
+		return workerStateGetterResponse(w.workerStateGetters().GetToolDefinition(ctx, name))
 	case WorkerHandlerHandleSetAutoCompaction:
 		return w.HandleSetAutoCompaction(payload)
 	case WorkerHandlerHandleCompaction:

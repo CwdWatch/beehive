@@ -56,6 +56,35 @@ func (e *AgentSessionEngine) CancelRlmChildRun(childID string) bool {
 	return true
 }
 
+// DeleteRlmSubagent deletes one inactive child, returning the TS outcome label.
+func (e *AgentSessionEngine) DeleteRlmSubagent(childID string) (string, error) {
+	if e.children == nil {
+		return "not_found", nil
+	}
+	children, err := e.children.ListSubagents()
+	if err != nil {
+		return "", err
+	}
+	found := false
+	for _, child := range children {
+		if child.RlmChildID == childID {
+			found = true
+			break
+		}
+	}
+	if !found {
+		return "not_found", nil
+	}
+	result, err := e.children.DeleteSubagent(childID)
+	if err != nil {
+		return "", err
+	}
+	if result.Outcome == nil {
+		return "not_found", nil
+	}
+	return *result.Outcome, nil
+}
+
 // CloseRlmChildren asks the supervisor to stop every active child worker.
 func (e *AgentSessionEngine) CloseRlmChildren(reason string) error {
 	if e.children == nil {

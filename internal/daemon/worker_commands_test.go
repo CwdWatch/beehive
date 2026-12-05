@@ -3,10 +3,12 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"path/filepath"
 	"strings"
 	"testing"
 	"unicode/utf8"
 
+	"github.com/csmoke66/beehive/internal/agent"
 	"github.com/csmoke66/beehive/internal/core"
 )
 
@@ -175,5 +177,166 @@ func TestWorkflowContextCompactionWire(t *testing.T) {
 	var v map[string]any
 	if json.Unmarshal(raw, &v) != nil || v["firstKeptEntryId"] != "" || v["customInstructions"] != "Context rewritten by workflow repair" {
 		t.Fatalf("unexpected record: %s", raw)
+	}
+}
+
+func TestWorkerGetCommandsAndResourceSnapshot(t *testing.T) {
+	cwd := t.TempDir()
+	source := core.SourceInfo{Path: filepath.Join(cwd, "resources.json"), Source: "user", Scope: core.ScopeUser, Origin: core.OriginTopLevel}
+	argumentHint := "<query>"
+	systemPrompt := "assembled system prompt"
+	built := &core.SessionEngine{
+		Session: &core.AgentSession{
+			Agent:   agent.NewAgent(agent.AgentOptions{InitialState: agent.AgentInitialState{SystemPrompt: &systemPrompt}}),
+			Session: core.NewSessionManager(cwd),
+		},
+		Skills:           []core.Skill{{Name: "search", Description: "search description", FilePath: filepath.Join(cwd, "skills", "search.md"), SourceInfo: source}},
+		SkillDiagnostics: []core.ResourceDiagnostic{},
+		PromptTemplates:  []core.PromptTemplate{{Name: "summarize", Description: "summary description", ArgumentHint: &argumentHint, FilePath: filepath.Join(cwd, "prompts", "summary.md"), SourceInfo: source}},
+		AgentsFiles:      []core.ContextFile{{Path: filepath.Join(cwd, "AGENTS.md")}},
+	}
+	engine, err := NewAgentSessionEngine(AgentEngineConfig{CWD: cwd, AgentDir: cwd})
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine.AdoptHandles(built)
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "active"}, engine)
+	worker.Core.Created = true
+
+	systemPromptResponse := worker.DispatchCommand(context.Background(), "get_system_prompt", nil)
+	var gotSystemPrompt string
+	systemPromptJSON, err := json.Marshal(systemPromptResponse.Data)
+	if err != nil || !systemPromptResponse.Success || json.Unmarshal(systemPromptJSON, &gotSystemPrompt) != nil || gotSystemPrompt != systemPrompt {
+		t.Fatalf("get_system_prompt = %s, success %v, err %v", systemPromptJSON, systemPromptResponse.Success, err)
+	}
+
+	commandsResponse := worker.DispatchCommand(context.Background(), "get_commands", nil)
+	if !commandsResponse.Success {
+		t.Fatalf("get_commands failed: %v", commandsResponse.Error)
+	}
+	commandsJSON, err := json.Marshal(commandsResponse.Data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var commandData struct {
+		Commands []map[string]any `json:"commands"`
+	}
+	if err := json.Unmarshal(commandsJSON, &commandData); err != nil {
+		t.Fatal(err)
+	}
+	commands := commandData.Commands
+	if len(commands) != 2 || commands[0]["name"] != "summarize" || commands[0]["source"] != "prompt" || commands[1]["name"] != "skill:search" || commands[1]["source"] != "skill" {
+		t.Fatalf("get_commands data = %s", commandsJSON)
+	}
+
+	snapshotResponse := worker.DispatchCommand(context.Background(), "get_resource_snapshot", nil)
+	if !snapshotResponse.Success {
+		t.Fatalf("get_resource_snapshot failed: %v", snapshotResponse.Error)
+	}
+	snapshotJSON, err := json.Marshal(snapshotResponse.Data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var snapshot struct {
+		ContextFiles []map[string]any `json:"contextFiles"`
+		Skills       []map[string]any `json:"skills"`
+		Prompts      []map[string]any `json:"prompts"`
+		Diagnostics  struct {
+			Skills  []json.RawMessage `json:"skills"`
+			Prompts []json.RawMessage `json:"prompts"`
+		} `json:"diagnostics"`
+	}
+	if err := json.Unmarshal(snapshotJSON, &snapshot); err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.ContextFiles) != 1 || len(snapshot.Skills) != 1 || len(snapshot.Prompts) != 1 || len(snapshot.Diagnostics.Skills) != 0 || len(snapshot.Diagnostics.Prompts) != 0 {
+		t.Fatalf("resource snapshot data = %s", snapshotJSON)
+	}
+	if snapshot.Skills[0]["filePath"] != filepath.Join(cwd, "skills", "search.md") || snapshot.Prompts[0]["argumentHint"] != argumentHint {
+		t.Fatalf("resource snapshot resources = %s", snapshotJSON)
+	}
+	for _, item := range []struct {
+		entry    map[string]any
+		wantType string
+	}{
+		{entry: snapshot.ContextFiles[0], wantType: "context_file"},
+		{entry: snapshot.Skills[0], wantType: "skill"},
+		{entry: snapshot.Prompts[0], wantType: "prompt"},
+	} {
+		artifact, ok := item.entry["artifact"].(map[string]any)
+		if !ok || artifact["type"] != item.wantType {
+			t.Fatalf("artifact reference = %#v, want type %q", item.entry["artifact"], item.wantType)
+		}
+	}
+}
+
+type workerRLMChildCommandEngine struct {
+	SessionEngine
+	cancelledID   string
+	deletedID     string
+	deleteOutcome string
+}
+
+func (e *workerRLMChildCommandEngine) CancelRlmChildRun(childID string) bool {
+	e.cancelledID = childID
+	return childID == "child-1"
+}
+
+func (e *workerRLMChildCommandEngine) DeleteRlmSubagent(childID string) (string, error) {
+	e.deletedID = childID
+	return e.deleteOutcome, nil
+}
+
+func TestWorkerRLMChildCommands(t *testing.T) {
+	engine := &workerRLMChildCommandEngine{deleteOutcome: "running"}
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "active"}, engine)
+	worker.Core.Created = true
+
+	cancel := worker.DispatchCommand(context.Background(), "cancel_rlm_child", json.RawMessage(`{"childId":"child-1"}`))
+	if !cancel.Success || engine.cancelledID != "child-1" {
+		t.Fatalf("cancel_rlm_child = %#v, child id %q", cancel, engine.cancelledID)
+	}
+	var cancelResult RLMChildCancelResult
+	cancelJSON, err := json.Marshal(cancel.Data)
+	if err != nil || json.Unmarshal(cancelJSON, &cancelResult) != nil || !cancelResult.Cancelled {
+		t.Fatalf("cancel_rlm_child data = %s, %v", cancelJSON, err)
+	}
+
+	delete := worker.DispatchCommand(context.Background(), "delete_rlm_subagent", json.RawMessage(`{"childId":"child-2"}`))
+	if !delete.Success || engine.deletedID != "child-2" {
+		t.Fatalf("delete_rlm_subagent = %#v, child id %q", delete, engine.deletedID)
+	}
+	var deleteResult RLMChildDeleteResult
+	deleteJSON, err := json.Marshal(delete.Data)
+	if err != nil || json.Unmarshal(deleteJSON, &deleteResult) != nil || deleteResult.Deleted || deleteResult.Reason != "running" {
+		t.Fatalf("delete_rlm_subagent data = %s, %v", deleteJSON, err)
+	}
+}
+
+func TestWorkerGetCommandsReturnsEmptyCommandsObject(t *testing.T) {
+	cwd := t.TempDir()
+	engine, err := NewAgentSessionEngine(AgentEngineConfig{CWD: cwd, AgentDir: cwd})
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "active"}, engine)
+	worker.Core.Created = true
+
+	response := worker.DispatchCommand(context.Background(), "get_commands", nil)
+	if !response.Success {
+		t.Fatalf("get_commands failed: %v", response.Error)
+	}
+	raw, err := json.Marshal(response.Data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var data struct {
+		Commands []json.RawMessage `json:"commands"`
+	}
+	if err := json.Unmarshal(raw, &data); err != nil {
+		t.Fatal(err)
+	}
+	if data.Commands == nil || len(data.Commands) != 0 {
+		t.Fatalf("get_commands data = %s, want empty commands object", raw)
 	}
 }
