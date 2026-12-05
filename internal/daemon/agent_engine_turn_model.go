@@ -90,52 +90,13 @@ func (e *AgentSessionEngine) RunModelTurn(ctx context.Context, options ModelTurn
 		return TurnResult{Kind: AgentTurnFailed, Err: err.Error()}
 	}
 	settings := core.NewSettingsManager(core.NewFileSettingsStorage(e.config.CWD, e.config.AgentDir))
-	settingsJSON, err := json.Marshal(settings.Settings())
-	if err != nil {
-		return TurnResult{Kind: AgentTurnFailed, Err: err.Error()}
-	}
-	var settingsValues struct {
-		Retry *core.RetrySettings `json:"retry"`
-	}
-	if err := json.Unmarshal(settingsJSON, &settingsValues); err != nil {
-		return TurnResult{Kind: AgentTurnFailed, Err: err.Error()}
-	}
 	quickRetry := options.QuickRetry
 	if !options.QuickRetryConfigured && quickRetry == (core.ProviderRetryPolicy{}) {
-		quickRetry = core.DefaultProviderRetryPolicy
-		if retry := settingsValues.Retry; retry != nil {
-			if retry.Enabled != nil {
-				quickRetry.Enabled = *retry.Enabled
-			}
-			if retry.MaxRetries != nil {
-				quickRetry.MaxRetries = uint32(min(*retry.MaxRetries, uint64(^uint32(0))))
-			}
-			if retry.BaseDelayMs != nil {
-				quickRetry.BaseDelayMS = *retry.BaseDelayMs
-			}
-			if retry.Provider != nil && retry.Provider.MaxRetryDelayMs != nil {
-				quickRetry.MaxRetryDelayMS = *retry.Provider.MaxRetryDelayMs
-			}
-		}
+		quickRetry = settings.GetProviderRetryPolicy()
 	}
 	failoverPolicy := options.Failover
 	if !options.FailoverConfigured && failoverPolicy == (core.ProviderFailoverPolicy{}) {
-		failoverPolicy = core.DefaultProviderFailoverPolicy
-		if retry := settingsValues.Retry; retry != nil && retry.Failover != nil {
-			failover := retry.Failover
-			if failover.Enabled != nil {
-				failoverPolicy.Enabled = *failover.Enabled
-			}
-			if failover.MaxRetries != nil {
-				failoverPolicy.MaxRetries = uint32(min(*failover.MaxRetries, uint64(^uint32(0))))
-			}
-			if failover.BaseDelayMs != nil {
-				failoverPolicy.BaseDelayMS = *failover.BaseDelayMs
-			}
-			if failover.MaxDelayMs != nil {
-				failoverPolicy.MaxDelayMS = *failover.MaxDelayMs
-			}
-		}
+		failoverPolicy = settings.GetProviderFailoverPolicy()
 	}
 	quotaPark := options.QuotaPark
 	if !options.QuotaParkConfigured && quotaPark == (core.ProviderParkPolicy{}) {
