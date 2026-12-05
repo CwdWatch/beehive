@@ -79,10 +79,11 @@ type Worker struct {
 	createMu         sync.Mutex
 	sessionLease     *SessionLease
 	userBash         *UserBash
+	agentMessages    *AgentMessageIngest
 }
 
 func NewWorker(config WorkerConfig, engine SessionEngine) *Worker {
-	w := &Worker{Config: config, Core: NewSessionCore(config.ActiveSessionID), Events: NewEventPump(), Work: make(chan struct{}, 1), Engine: engine, stateChanged: make(chan struct{}), attachments: make(map[string][]string), releasedTokens: make(map[string]struct{}), connectionSinks: make(map[string]*ConnectionSink), peerGrants: NewPeerGrantStore(), userBash: NewUserBash()}
+	w := &Worker{Config: config, Core: NewSessionCore(config.ActiveSessionID), Events: NewEventPump(), Work: make(chan struct{}, 1), Engine: engine, stateChanged: make(chan struct{}), attachments: make(map[string][]string), releasedTokens: make(map[string]struct{}), connectionSinks: make(map[string]*ConnectionSink), peerGrants: NewPeerGrantStore(), userBash: NewUserBash(), agentMessages: NewAgentMessageIngest()}
 	return w
 }
 
