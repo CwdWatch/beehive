@@ -3,41 +3,236 @@ package core
 import (
 	"encoding/json"
 	"fmt"
-	"time"
+	"strconv"
+	"sync"
+	"weak"
 
+	"github.com/csmoke66/beehive/internal/agent"
 	"github.com/csmoke66/beehive/internal/types"
 )
 
 // KernelNotice is a durable custom row admitted as steering input.
 type KernelNotice struct {
-	Row          types.CustomMessage
+	Row          CustomMessage
 	PreviewLabel string
 }
 
-// CreateAsyncBashCompletionMessage makes the durable notice for a finished detached command.
-func CreateAsyncBashCompletionMessage(pid uint32, command string, exitCode int64, timestamp uint64) types.CustomMessage {
-	encoded, _ := json.Marshal(command)
-	content := fmt.Sprintf("[bash-done pid:%d exit:%d]\n\nCommand: %s", pid, exitCode, encoded)
-	return types.CustomMessage{CustomType: ASYNC_BASH_COMPLETION_CUSTOM_TYPE, Content: types.UserContent{Text: content}, Display: true, Timestamp: timestamp, Rest: types.NewOrderedObject()}
+// CreateAsyncBashCompletionMessage makes the visible output and structured identity for a background completion.
+func CreateAsyncBashCompletionMessage(pid uint32, command string, exitCode int64, timestamp uint64) CustomMessage {
+	encodedCommand, _ := json.Marshal(command)
+	content := fmt.Sprintf("[bash-done pid:%d exit:%d]\n\nCommand: %s", pid, exitCode, encodedCommand)
+	details, _ := json.Marshal(map[string]any{"pid": pid, "command": command, "exitCode": exitCode})
+	return CustomMessage{CustomType: ASYNC_BASH_COMPLETION_CUSTOM_TYPE, Content: types.UserContent{Text: content}, Display: true, Details: details, Timestamp: timestamp, Rest: types.NewOrderedObject()}
 }
 
-// BashCompletionNotice wraps the durable row for steering admission.
+// BashCompletionNotice builds the durable row for one finished detached command.
 func BashCompletionNotice(pid uint32, command string, exitCode int64) KernelNotice {
-	row := CreateAsyncBashCompletionMessage(pid, command, exitCode, uint64(time.Now().UnixMilli()))
+	row := CreateAsyncBashCompletionMessage(pid, command, exitCode, NowMillis())
 	return KernelNotice{Row: row, PreviewLabel: ASYNC_BASH_COMPLETION_PREVIEW_LABEL}
 }
 
-// BashConsumedNotice identifies a result consumed before notice delivery.
+// KernelNoticeSink admits a validated custom row.
+type KernelNoticeSink func(KernelNotice)
+
+// BashConsumedNotice identifies a result read before its completion notice was delivered.
 type BashConsumedNotice struct {
 	PID     uint32
 	Command string
 }
 
-// KernelNoticeSink admits one kernel notice.
-type KernelNoticeSink func(KernelNotice)
-
-// BashConsumedSink withdraws a notice that was already consumed.
+// BashConsumedSink withdraws one stale queued completion row.
 type BashConsumedSink func(BashConsumedNotice)
 
-// BashNoticeWake wakes an idle in-process runner.
+// BashNoticeWake resumes an idle daemonless embedding after steering admission.
 type BashNoticeWake func()
+
+// RegisterKernelNoticeHostHandlers registers detached-command, consumed-result, and factory progress requests.
+func RegisterKernelNoticeHostHandlers(notice KernelNoticeSink, consumed BashConsumedSink, handlers *HostRequestHandlers) {
+	handlers.Register(BASH_COMPLETED_REQUEST_TYPE, func(payload HostRequestPayload) (json.RawMessage, error) {
+		n, err := validateBashCompletion(payload.Data)
+		if err != nil {
+			return nil, err
+		}
+		notice(n)
+		return json.RawMessage(`{}`), nil
+	})
+	handlers.Register("bash.consumed", func(payload HostRequestPayload) (json.RawMessage, error) {
+		n, err := validateBashConsumed(payload.Data)
+		if err != nil {
+			return nil, err
+		}
+		consumed(n)
+		return json.RawMessage(`{}`), nil
+	})
+	handlers.Register("factory.progress", func(payload HostRequestPayload) (json.RawMessage, error) {
+		n, err := validateFactoryProgress(payload.Data)
+		if err != nil {
+			return nil, err
+		}
+		notice(n)
+		return json.RawMessage(`{}`), nil
+	})
+}
+
+type bashConsumedPayload struct {
+	PID     json.RawMessage `json:"pid"`
+	Command json.RawMessage `json:"command"`
+}
+
+func validateBashConsumed(data json.RawMessage) (BashConsumedNotice, error) {
+	var raw bashConsumedPayload
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return BashConsumedNotice{}, err
+	}
+	var pid uint64
+	if len(raw.PID) == 0 || json.Unmarshal(raw.PID, &pid) != nil || pid == 0 || pid > uint64(^uint32(0)) {
+		return BashConsumedNotice{}, fmt.Errorf("bash.completed pid must be a positive integer")
+	}
+	var command string
+	if len(raw.Command) == 0 || json.Unmarshal(raw.Command, &command) != nil || command == "" {
+		return BashConsumedNotice{}, fmt.Errorf("bash.completed command must be a non-empty string")
+	}
+	return BashConsumedNotice{PID: uint32(pid), Command: command}, nil
+}
+func validateBashCompletion(data json.RawMessage) (KernelNotice, error) {
+	consumed, err := validateBashConsumed(data)
+	if err != nil {
+		return KernelNotice{}, err
+	}
+	var raw struct {
+		ExitCode json.RawMessage `json:"exitCode"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return KernelNotice{}, err
+	}
+	var exitCode int64
+	if len(raw.ExitCode) == 0 || json.Unmarshal(raw.ExitCode, &exitCode) != nil {
+		return KernelNotice{}, fmt.Errorf("bash.completed exitCode must be an integer")
+	}
+	return BashCompletionNotice(consumed.PID, consumed.Command, exitCode), nil
+}
+func validateFactoryProgress(data json.RawMessage) (KernelNotice, error) {
+	var raw struct {
+		RunID  json.RawMessage `json:"run_id"`
+		Kind   json.RawMessage `json:"kind"`
+		Node   json.RawMessage `json:"node"`
+		Detail json.RawMessage `json:"detail"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return KernelNotice{}, err
+	}
+	required := func(key string, value json.RawMessage) (string, error) {
+		var text string
+		if len(value) == 0 || json.Unmarshal(value, &text) != nil || text == "" {
+			return "", fmt.Errorf("factory.progress %s must be a non-empty string", key)
+		}
+		return text, nil
+	}
+	runID, err := required("run_id", raw.RunID)
+	if err != nil {
+		return KernelNotice{}, err
+	}
+	kind, err := required("kind", raw.Kind)
+	if err != nil {
+		return KernelNotice{}, err
+	}
+	detail, err := required("detail", raw.Detail)
+	if err != nil {
+		return KernelNotice{}, err
+	}
+	var node *string
+	if len(raw.Node) > 0 {
+		value, err := required("node", raw.Node)
+		if err != nil {
+			return KernelNotice{}, err
+		}
+		node = &value
+	}
+	return KernelNotice{Row: CreateFactoryProgressMessage(runID, kind, node, detail, NowMillis()), PreviewLabel: FACTORY_PROGRESS_PREVIEW_LABEL}, nil
+}
+
+// BashNoticeAgentSlot is a late-bound weak reference so registered handlers do not retain a session agent.
+type BashNoticeAgentSlot struct {
+	mu  sync.Mutex
+	ref weak.Pointer[agent.Agent]
+}
+
+func (slot *BashNoticeAgentSlot) Bind(a *agent.Agent) {
+	slot.mu.Lock()
+	slot.ref = weak.Make(a)
+	slot.mu.Unlock()
+}
+func boundBashNoticeAgent(slot *BashNoticeAgentSlot) *agent.Agent {
+	if slot == nil {
+		return nil
+	}
+	slot.mu.Lock()
+	defer slot.mu.Unlock()
+	return slot.ref.Value()
+}
+
+// RegisterInProcessKernelNoticeHandlers wires validated kernel notices to the live agent's steering queue.
+func RegisterInProcessKernelNoticeHandlers(wake BashNoticeWake, slot *BashNoticeAgentSlot, handlers *HostRequestHandlers) {
+	notice := func(n KernelNotice) {
+		a := boundBashNoticeAgent(slot)
+		if a == nil {
+			return
+		}
+		row, ok := SessionMessageToLoop(SessionAgentMessage{Custom: n.Row})
+		if !ok {
+			return
+		}
+		a.Steer(agent.SingleAgentMessage(row))
+		if wake != nil {
+			wake()
+		}
+	}
+	consumed := func(n BashConsumedNotice) {
+		a := boundBashNoticeAgent(slot)
+		if a == nil {
+			return
+		}
+		withdrawn := false
+		a.RemoveQueuedMessages(func(row agent.AgentMessage) bool {
+			if withdrawn || !isQueuedCompletionRow(row, n) {
+				return false
+			}
+			withdrawn = true
+			return true
+		})
+	}
+	RegisterKernelNoticeHostHandlers(notice, consumed, handlers)
+}
+
+func isQueuedCompletionRow(row agent.AgentMessage, notice BashConsumedNotice) bool {
+	if row.RoleName() != "custom" || row.Payload == nil || row.Payload["customType"] != ASYNC_BASH_COMPLETION_CUSTOM_TYPE {
+		return false
+	}
+	details, ok := row.Payload["details"].(map[string]any)
+	if !ok {
+		return false
+	}
+	var pid uint64
+	switch value := details["pid"].(type) {
+	case float64:
+		if value < 0 || value != float64(uint64(value)) {
+			return false
+		}
+		pid = uint64(value)
+	case json.Number:
+		parsed, err := strconv.ParseUint(string(value), 10, 32)
+		if err != nil {
+			return false
+		}
+		pid = parsed
+	case uint64:
+		pid = value
+	default:
+		return false
+	}
+	command, ok := details["command"].(string)
+	return ok && pid == uint64(notice.PID) && command == notice.Command
+}
+
+// KernelNoticeRow extracts the persisted custom row for tests and host integrations.
+func KernelNoticeRow(notice KernelNotice) types.CustomMessage { return notice.Row }

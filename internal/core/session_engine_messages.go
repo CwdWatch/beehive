@@ -2,7 +2,10 @@ package core
 
 import (
 	"encoding/json"
+	"fmt"
+	"strings"
 	"time"
+	"unicode"
 
 	"github.com/csmoke66/beehive/internal/agent"
 	"github.com/csmoke66/beehive/internal/types"
@@ -74,7 +77,14 @@ func SessionMessageToLoop(message SessionAgentMessage) (AgentMessage, bool) {
 		if err != nil {
 			return AgentMessage{}, false
 		}
-		return AgentMessage{Role: "custom", Content: body, Timestamp: int64(message.Custom.Timestamp), Payload: map[string]any{"customType": message.Custom.CustomType}}, true
+		payload := map[string]any{"customType": message.Custom.CustomType}
+		if len(message.Custom.Details) > 0 {
+			var details any
+			if json.Unmarshal(message.Custom.Details, &details) == nil {
+				payload["details"] = details
+			}
+		}
+		return AgentMessage{Role: "custom", Content: body, Timestamp: int64(message.Custom.Timestamp), Payload: payload}, true
 	}
 	if message.Standard != nil {
 		return *message.Standard, true
@@ -109,4 +119,35 @@ func NowMillis() uint64 {
 		return 0
 	}
 	return uint64(now.UnixMilli())
+}
+
+func sanitizeFactoryHeaderValue(value string) string {
+	var b strings.Builder
+	pendingSpace := false
+	for _, r := range value {
+		delimiter := unicode.IsSpace(r) || r == ',' || r == ':' || r == '[' || r == ']'
+		if delimiter {
+			pendingSpace = true
+			continue
+		}
+		if pendingSpace && b.Len() > 0 {
+			b.WriteByte(' ')
+		}
+		pendingSpace = false
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+// CreateFactoryProgressMessage builds the display-only factory milestone row.
+func CreateFactoryProgressMessage(runID, kind string, node *string, detail string, timestamp uint64) CustomMessage {
+	sanitizedKind := sanitizeFactoryHeaderValue(strings.ReplaceAll(kind, "_", "-"))
+	headerRun := sanitizeFactoryHeaderValue(runID)
+	content := fmt.Sprintf("[factory-progress run:%s] %s: %s", headerRun, sanitizedKind, detail)
+	fields := map[string]any{"runId": runID, "kind": kind, "detail": detail}
+	if node != nil {
+		fields["node"] = *node
+	}
+	details, _ := json.Marshal(fields)
+	return CustomMessage{CustomType: FACTORY_PROGRESS_NOTICE_CUSTOM_TYPE, Content: types.UserContent{Text: content}, Display: true, Details: details, Timestamp: timestamp, Rest: types.NewOrderedObject()}
 }

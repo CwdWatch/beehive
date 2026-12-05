@@ -2,7 +2,10 @@ package core
 
 import (
 	"encoding/json"
+	"sync/atomic"
 	"testing"
+
+	"github.com/csmoke66/beehive/internal/agent"
 )
 
 func TestTelemetrySwitchPrecedence(t *testing.T) {
@@ -59,5 +62,60 @@ func TestCustomMessageMailboxDrainPreservesOrderAndResets(t *testing.T) {
 	}
 	if got := mailbox.Drain(); len(got) != 0 {
 		t.Fatalf("mailbox should be empty after drain: %#v", got)
+	}
+}
+
+func TestBashNoticeHandlersSteerAndWithdrawCompletion(t *testing.T) {
+	a := agent.NewAgent(agent.AgentOptions{})
+	slot := &BashNoticeAgentSlot{}
+	slot.Bind(a)
+	var wakes atomic.Int32
+	handlers := &HostRequestHandlers{}
+	RegisterInProcessKernelNoticeHandlers(func() { wakes.Add(1) }, slot, handlers)
+	completed, ok := handlers.Get(BASH_COMPLETED_REQUEST_TYPE)
+	if !ok {
+		t.Fatal("missing completion handler")
+	}
+	if _, err := completed(HostRequestPayload{Data: json.RawMessage(`{"pid":7,"command":"echo ok","exitCode":0}`)}); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.SteeringPreviews(); len(got) != 1 {
+		t.Fatalf("completion previews = %#v", got)
+	}
+	consumed, ok := handlers.Get("bash.consumed")
+	if !ok {
+		t.Fatal("missing consumed handler")
+	}
+	if _, err := consumed(HostRequestPayload{Data: json.RawMessage(`{"pid":7,"command":"echo ok"}`)}); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.SteeringPreviews(); len(got) != 0 {
+		t.Fatalf("consumed notice remains queued: %#v", got)
+	}
+	if wakes.Load() != 1 {
+		t.Fatalf("wake count = %d", wakes.Load())
+	}
+}
+
+func TestBashNoticeHostValidationAndFactoryProgress(t *testing.T) {
+	var got KernelNotice
+	handlers := &HostRequestHandlers{}
+	RegisterKernelNoticeHostHandlers(func(n KernelNotice) { got = n }, func(BashConsumedNotice) {}, handlers)
+	factory, ok := handlers.Get("factory.progress")
+	if !ok {
+		t.Fatal("missing factory progress handler")
+	}
+	if _, err := factory(HostRequestPayload{Data: json.RawMessage(`{"run_id":"run 1","kind":"node_started","node":"step-1","detail":"started"}`)}); err != nil {
+		t.Fatal(err)
+	}
+	if got.PreviewLabel != FACTORY_PROGRESS_PREVIEW_LABEL || got.Row.CustomType != FACTORY_PROGRESS_NOTICE_CUSTOM_TYPE {
+		t.Fatalf("factory notice = %#v", got)
+	}
+	completed, _ := handlers.Get(BASH_COMPLETED_REQUEST_TYPE)
+	if _, err := completed(HostRequestPayload{Data: json.RawMessage(`{"pid":0,"command":"x","exitCode":0}`)}); err == nil {
+		t.Fatal("zero pid accepted")
+	}
+	if _, err := completed(HostRequestPayload{Data: json.RawMessage(`{"pid":1,"command":"x","exitCode":1.5}`)}); err == nil {
+		t.Fatal("non-integer exit code accepted")
 	}
 }
