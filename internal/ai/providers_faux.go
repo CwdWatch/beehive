@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"math/rand"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -48,7 +49,16 @@ func FauxToolCall(name string, args map[string]json.RawMessage, id *string) type
 	if id != nil {
 		callID = *id
 	}
-	return types.AssistantContentBlock{Type: "toolCall", ToolCall: &types.ToolCall{ID: callID, Name: name, Arguments: types.OrderedObject{Values: args}}}
+	arguments := types.NewOrderedObject()
+	keys := make([]string, 0, len(args))
+	for key := range args {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		arguments.Set(key, args[key])
+	}
+	return types.AssistantContentBlock{Type: "toolCall", ToolCall: &types.ToolCall{ID: callID, Name: name, Arguments: arguments}}
 }
 func RandomFauxID(prefix string) string {
 	return fmt.Sprintf("%s:%d:%x", prefix, time.Now().UnixMilli(), rand.Uint32())

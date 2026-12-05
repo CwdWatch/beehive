@@ -20,6 +20,9 @@ func TestParseFauxScriptResponsesAndToolUseInference(t *testing.T) {
 	if message == nil || message.StopReason != types.StopReasonToolUse || len(message.Content) != 2 || message.Content[0].Thinking == nil || message.Content[1].ToolCall == nil {
 		t.Fatalf("script response was not decoded: %#v", message)
 	}
+	if got := string(message.Content[1].ToolCall.Arguments.Values["q"]); got != `"x"` {
+		t.Fatalf("tool arguments were not preserved: %s", got)
+	}
 	if _, err := ParseFauxScript(json.RawMessage(`{"responses":[{"content":[{"type":"unknown"}]}]}`)); err == nil {
 		t.Fatal("unknown content type was accepted")
 	}
