@@ -1,0 +1,56 @@
+package core
+
+import (
+	"testing"
+
+	"github.com/csmoke66/beehive/internal/types"
+)
+
+func TestGoalBoundarySeedsThenAccountsBudget(t *testing.T) {
+	manager := NewSessionManager(t.TempDir())
+	session := &AgentSession{Session: manager, PendingNextTurnRows: &CustomMessageMailbox{}}
+	budget := uint64(1)
+	engine := &SessionEngine{Session: session, GoalDriver: NewGoalDriver()}
+
+	seeded, err := engine.SeedInitialGoal("finish the task", &budget)
+	if err != nil || !seeded {
+		t.Fatalf("seed initial goal: seeded=%t err=%v", seeded, err)
+	}
+	rows := session.TakeNextTurnRows()
+	if len(rows) != 1 || rows[0].RoleName() != "custom" {
+		t.Fatalf("goal seed should queue one custom continuation row, got %#v", rows)
+	}
+	converted, ok := CustomMessageToLoopRow(GoalContextMessage(engine.GoalState(), GoalContextContinuation))
+	if !ok || converted.RoleName() != "custom" {
+		t.Fatalf("custom goal row should convert into the agent wire shape: %#v", converted)
+	}
+
+	outcome, err := engine.RecordGoalUsage("assistant-turn", types.Usage{Input: 1})
+	if err != nil || outcome != UsageOutcomeBudgetReached {
+		t.Fatalf("account budget: outcome=%v err=%v", outcome, err)
+	}
+	if state := engine.GoalState(); state.Status != types.GoalStatusBudgetLimited {
+		t.Fatalf("budget crossing should limit the goal, got %q", state.Status)
+	}
+	if steer := engine.GoalBudgetLimitSteer(); steer == nil || steer.CustomType != GoalContextCustomType {
+		t.Fatalf("budget-limited goal should produce its wrap-up context, got %#v", steer)
+	}
+}
+
+func TestSeedInitialGoalDoesNotOverwriteNonBootstrapBranch(t *testing.T) {
+	manager := NewSessionManager(t.TempDir())
+	if _, err := manager.AppendCustomEntry("existing-row", nil); err != nil {
+		t.Fatal(err)
+	}
+	engine := &SessionEngine{
+		Session:    &AgentSession{Session: manager, PendingNextTurnRows: &CustomMessageMailbox{}},
+		GoalDriver: NewGoalDriver(),
+	}
+	seeded, err := engine.SeedInitialGoal("finish the task", nil)
+	if err != nil || seeded {
+		t.Fatalf("non-bootstrap branch must reject goal seeding: seeded=%t err=%v", seeded, err)
+	}
+	if state := engine.GoalState(); state.Status != types.GoalStatusIdle {
+		t.Fatalf("rejected seed must leave the goal idle, got %q", state.Status)
+	}
+}

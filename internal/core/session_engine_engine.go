@@ -53,6 +53,7 @@ type SessionEngine struct {
 	AgentsFiles            []ContextFile
 	SystemPrompt           string
 	GoalDriver             *GoalDriver
+	goalMu                 sync.Mutex
 	QueuedGoalContextPurge func()
 	MCPManager             *MCPManager
 	TurnBoundary           *TurnBoundaryRequests

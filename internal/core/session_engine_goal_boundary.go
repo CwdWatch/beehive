@@ -1,23 +1,135 @@
 package core
 
 import (
-	"encoding/json"
-	agent "github.com/csmoke66/beehive/internal/agent"
+	"errors"
+
+	"github.com/csmoke66/beehive/internal/agent"
+	"github.com/csmoke66/beehive/internal/types"
 )
 
-// CustomMessageToLoopRow converts a custom session row into the agent wire row.
-// Invalid or unsupported payloads return false.
-func CustomMessageToLoopRow(message agent.AgentMessage) (agent.AgentMessage, bool) {
-	if message.RoleName() != "custom" {
-		return agent.AgentMessage{}, false
+// CustomMessageToLoopRow converts one custom session row through the shared wire shape.
+func CustomMessageToLoopRow(message types.CustomMessage) (agent.AgentMessage, bool) {
+	return SessionMessageToLoop(SessionAgentMessage{Custom: message})
+}
+
+// SeedInitialGoal seeds a goal only on a branch with no non-bootstrap entries.
+func (s *SessionEngine) SeedInitialGoal(objective string, tokenBudget *uint64) (bool, error) {
+	s.goalMu.Lock()
+	defer s.goalMu.Unlock()
+	if s.Session == nil || s.Session.Session == nil || s.GoalDriver == nil {
+		return false, errors.New("session is unavailable")
 	}
-	b, err := json.Marshal(message.Payload)
+	persistence := s.Session.Session
+	if !IsBranchSeedable(persistence) {
+		return false, nil
+	}
+	state, err := s.GoalDriver.Start(persistence, objective, tokenBudget)
 	if err != nil {
-		return agent.AgentMessage{}, false
+		return false, err
 	}
-	var row agent.AgentMessage
-	if err = json.Unmarshal(b, &row); err != nil || row.RoleName() == "" {
-		return agent.AgentMessage{}, false
+	s.Session.QueueNextTurnRow(GoalContextMessage(state, GoalContextContinuation))
+	return true, nil
+}
+
+// RecordGoalUsage accounts one settled assistant turn against the active goal.
+func (s *SessionEngine) RecordGoalUsage(messageID string, usage types.Usage) (UsageOutcome, error) {
+	s.goalMu.Lock()
+	defer s.goalMu.Unlock()
+	if s.Session == nil || s.Session.Session == nil || s.GoalDriver == nil {
+		return UsageOutcomeIgnored, errors.New("session is unavailable")
 	}
-	return row, true
+	return s.GoalDriver.RecordAssistantUsage(s.Session.Session, messageID, usage)
+}
+
+// GoalBudgetLimitSteer builds the next-turn context for a budget-limited goal.
+func (s *SessionEngine) GoalBudgetLimitSteer() *types.CustomMessage {
+	s.goalMu.Lock()
+	defer s.goalMu.Unlock()
+	if s.GoalDriver == nil {
+		return nil
+	}
+	state := s.GoalDriver.StateWithCreationElapsed()
+	if state.Status != types.GoalStatusBudgetLimited {
+		return nil
+	}
+	message := GoalContextMessage(state, GoalContextBudgetLimit)
+	return &message
+}
+
+// LatestSettledAssistant returns the most recent assistant turn from the live loop.
+func (s *SessionEngine) LatestSettledAssistant() *agent.AssistantMessage {
+	if s.Session == nil {
+		return nil
+	}
+	wire := s.Session.LastAssistantMessage()
+	if wire == nil || wire.Standard == nil || wire.Standard.Assistant == nil {
+		return nil
+	}
+	assistant, ok := JSONRoundTrip[agent.AssistantMessage, agent.AssistantMessage](*wire.Standard.Assistant)
+	if !ok {
+		return nil
+	}
+	return &assistant
+}
+
+// ConsultGoalContinuation applies the settled-turn continuation state machine.
+func (s *SessionEngine) ConsultGoalContinuation(trigger ContinuationTrigger, workUnsettled bool) GoalContinuationDecision {
+	s.goalMu.Lock()
+	defer s.goalMu.Unlock()
+	if s.Session == nil || s.Session.Session == nil || s.GoalDriver == nil {
+		return GoalNotOwned()
+	}
+	lastTurn := s.LatestSettledAssistant()
+	runtime := &SessionRuntime{GoalDriver: s.GoalDriver}
+	decision := ConsultGoalContinuation(runtime, s.Session.Session, lastTurn, trigger, workUnsettled)
+	if decision.DropFailedPair {
+		s.Session.DropFailedGoalContinuation()
+	}
+	return decision
+}
+
+// FailGoalForTerminalError records an error stop without ending the goal.
+func (s *SessionEngine) FailGoalForTerminalError(errorMessage *string) error {
+	s.goalMu.Lock()
+	defer s.goalMu.Unlock()
+	if s.Session == nil || s.Session.Session == nil || s.GoalDriver == nil {
+		return errors.New("session is unavailable")
+	}
+	return s.GoalDriver.FinishForTerminalMessage(s.Session.Session, agent.StopReasonError, errorMessage)
+}
+
+// GoalState returns the current goal state with its live creation-based age.
+func (s *SessionEngine) GoalState() types.GoalState {
+	s.goalMu.Lock()
+	defer s.goalMu.Unlock()
+	if s.GoalDriver == nil {
+		return types.EmptyGoalState()
+	}
+	return s.GoalDriver.StateWithCreationElapsed()
+}
+
+// TakeGoalBackoffWakeAt consumes the pending no-progress deadline.
+func (s *SessionEngine) TakeGoalBackoffWakeAt() *uint64 {
+	s.goalMu.Lock()
+	defer s.goalMu.Unlock()
+	if s.GoalDriver == nil {
+		return nil
+	}
+	return s.GoalDriver.TakeBackoffWakeAt()
+}
+
+// ClearPendingGoalContinuation releases the one-shot continuation guard.
+func (s *SessionEngine) ClearPendingGoalContinuation() {
+	s.goalMu.Lock()
+	defer s.goalMu.Unlock()
+	if s.GoalDriver != nil {
+		s.GoalDriver.ContinuationConsumed()
+	}
+}
+
+// GoalOwnsContinuationWakeup reports whether an active goal controls wake timing.
+func (s *SessionEngine) GoalOwnsContinuationWakeup() bool {
+	s.goalMu.Lock()
+	defer s.goalMu.Unlock()
+	return s.GoalDriver != nil && s.GoalDriver.OwnsContinuationWakeup()
 }
