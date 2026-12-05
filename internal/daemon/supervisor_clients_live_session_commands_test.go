@@ -16,6 +16,26 @@ func TestLiveSessionStageLeavesOrdinaryPromptToGenericRouter(t *testing.T) {
 	}
 }
 
+func TestClientPromptAdmissionOnlyReadsPromptInput(t *testing.T) {
+	cases := []struct {
+		name, commandType, payload, wantID string
+		want                               bool
+	}{
+		{name: "prompt", commandType: "prompt", payload: `{"admissionId":"a1"}`, wantID: "a1", want: true},
+		{name: "prompt_and_wait", commandType: "prompt_and_wait", payload: `{"admissionId":"a2"}`, wantID: "a2", want: true},
+		{name: "other command", commandType: "steer", payload: `{"admissionId":"a3"}`},
+		{name: "null admission", commandType: "prompt", payload: `{"admissionId": null }`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			id, ok := clientPromptAdmission(tc.commandType, json.RawMessage(tc.payload))
+			if id != tc.wantID || ok != tc.want {
+				t.Fatalf("clientPromptAdmission(%q, %s) = (%q, %v), want (%q, %v)", tc.commandType, tc.payload, id, ok, tc.wantID, tc.want)
+			}
+		})
+	}
+}
+
 func TestCancelWaitingPromptAdmissionBeforeWorkerRoute(t *testing.T) {
 	connection := &clientConnection{pause: NewClientConnectionState()}
 	if err := connection.pause.PromptAdmissions.Register("session-1", "admission-1"); err != nil {

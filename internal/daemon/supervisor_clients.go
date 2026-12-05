@@ -390,7 +390,7 @@ func (s *Supervisor) DispatchClientCommand(ctx context.Context, connection *clie
 		s.clientConnections[connection.id] = *envelope.ClientID
 		s.mu.Unlock()
 	}
-	if admissionID, hasAdmission := clientPromptAdmission(envelope.Command); hasAdmission {
+	if admissionID, hasAdmission := clientPromptAdmission(envelope.Type, envelope.Command); hasAdmission {
 		selector, _ := ClientActiveSessionSelector(envelope.Command)
 		if err := connection.pause.PromptAdmissions.Register(selector, admissionID); err != nil {
 			return ClientDispatchResult{Frames: [][]byte{marshalClientFailure(envelope.ID, "parse", err.Error())}}
@@ -646,20 +646,23 @@ func stampClientResponse(response json.RawMessage, id, commandType string) []byt
 	return encoded
 }
 
-func clientPromptAdmission(command json.RawMessage) (string, bool) {
+func clientPromptAdmission(commandType string, command json.RawMessage) (string, bool) {
+	if commandType != "prompt" && commandType != "prompt_and_wait" {
+		return "", false
+	}
 	var fields map[string]json.RawMessage
 	if json.Unmarshal(command, &fields) != nil {
 		return "", false
 	}
 	raw, ok := fields["admissionId"]
-	if !ok || string(raw) == "null" {
+	if !ok {
 		return "", false
 	}
-	var id string
-	if json.Unmarshal(raw, &id) != nil {
+	var id *string
+	if json.Unmarshal(raw, &id) != nil || id == nil {
 		return "", false
 	}
-	return id, true
+	return *id, true
 }
 
 func (s *Supervisor) releaseClientPauses(connection *ClientConnectionState, clientID string) {
