@@ -5,10 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"weak"
 
 	"github.com/csmoke66/beehive/internal/agent"
@@ -31,31 +28,35 @@ type SettingsSnapshot struct {
 }
 
 func snapshotSettings(settings *SettingsManager) (SettingsSnapshot, error) {
-	shell, err := ResolveKernelBashShell(settings.Settings().ShellPath)
+	current := settings.Settings()
+	shell, err := ResolveKernelBashShell(current.shellPath)
 	if err != nil {
 		return SettingsSnapshot{}, err
 	}
-	prefix := settings.Settings().ShellCommandPrefix
+	prefix := current.shellCommandPrefix
 	if prefix != nil && *prefix == "" {
 		prefix = nil
 	}
-	compact := settings.Settings().Compaction
-	if compact == nil {
-		compact = &CompactionConfig{}
-	}
-	reserve := compact.ReserveTokens
-	if reserve == nil {
-		reserve = ptrU64(DEFAULT_RESERVE_TOKENS)
-	}
-	keep := compact.KeepRecentTokens
-	if keep == nil {
-		keep = ptrU64(DEFAULT_KEEP_RECENT_TOKENS)
-	}
+	compact := current.compaction
+	reserve := ptrU64(DefaultReserveTokens)
+	keep := ptrU64(DefaultKeepRecentTokens)
 	callable := true
-	if compact.AgentCallable != nil {
-		callable = *compact.AgentCallable
+	if compact != nil {
+		if compact.ReserveTokens != nil {
+			reserve = compact.ReserveTokens
+		}
+		if compact.KeepRecentTokens != nil {
+			keep = compact.KeepRecentTokens
+		}
+		if compact.AgentCallable != nil {
+			callable = *compact.AgentCallable
+		}
 	}
-	return SettingsSnapshot{KernelShellPath: shell, KernelCommandPrefix: prefix, RefinementSettings: settings.Reopen(), ServiceTierPreference: settings.GetDefaultServiceTier(), Compaction: CompactionRuntimeSettings{Enabled: true, ReserveTokens: *reserve, KeepRecentTokens: *keep}, CompactAgentCallable: callable, AutoRefineGates: NewAutoRefineGates(settings.Settings().AutoRefine), RequestTiming: settings.GetRequestTiming(), FactoryAllowedModels: settings.GetAllowedModels(), PythonCellTimeoutMS: settings.GetPythonCellTimeoutMS(), WebSearchProvider: settings.GetWebSearchProvider()}, nil
+	auto := &AutoRefineSettings{}
+	if current.autoRefine != nil {
+		auto = current.autoRefine
+	}
+	return SettingsSnapshot{KernelShellPath: shell, KernelCommandPrefix: prefix, RefinementSettings: settings.Reopen(), ServiceTierPreference: settings.GetDefaultServiceTier(), Compaction: CompactionRuntimeSettings{Enabled: true, ReserveTokens: *reserve, KeepRecentTokens: *keep}, CompactAgentCallable: callable, AutoRefineGates: NewAutoRefineGates(auto.Enabled, auto.TurnInterval, auto.Compact, auto.CooldownMs), RequestTiming: settings.GetRequestTiming(), FactoryAllowedModels: settings.GetAllowedModels(), PythonCellTimeoutMS: settings.GetPythonCellTimeoutMs(), WebSearchProvider: settings.GetWebSearchProvider()}, nil
 }
 func ptrU64(v uint64) *uint64 { return &v }
 

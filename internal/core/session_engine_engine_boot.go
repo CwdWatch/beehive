@@ -3,7 +3,6 @@ package core
 import (
 	"context"
 	"sync"
-	"sync/atomic"
 
 	"github.com/csmoke66/beehive/internal/types"
 )
@@ -39,21 +38,21 @@ type SessionStart struct {
 }
 
 func RecordSessionStartEntries(session *SessionManager, start SessionStart, model *Model, thinking ThinkingLevel, tier types.ServiceTier) error {
-	level := thinking.String()
+	level := string(thinking)
 	if !start.Resumed {
-		if err := session.AppendModelChange(model.Provider, model.ID); err != nil {
+		if _, err := session.AppendModelChange(model.Provider, model.ID); err != nil {
 			return err
 		}
-		if err := session.AppendThinkingLevelChange(level); err != nil {
+		if _, err := session.AppendThinkingLevelChange(level); err != nil {
 			return err
 		}
 	} else if !start.HasThinkingEntry {
-		if err := session.AppendThinkingLevelChange(level); err != nil {
+		if _, err := session.AppendThinkingLevelChange(level); err != nil {
 			return err
 		}
 	}
 	if !start.Resumed || !start.HasServiceTierEntry {
-		if err := session.AppendServiceTierChange(&tier); err != nil {
+		if _, err := session.AppendServiceTierChange(&tier); err != nil {
 			return err
 		}
 	}

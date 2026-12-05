@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"sync"
-	"sync/atomic"
 	"weak"
 
 	"github.com/csmoke66/beehive/internal/agent"
