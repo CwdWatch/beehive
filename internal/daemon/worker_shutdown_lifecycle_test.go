@@ -3,7 +3,9 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"path/filepath"
+	"reflect"
 	"testing"
 )
 
@@ -47,5 +49,37 @@ func TestShutdownWaitsForCompactionToSettle(t *testing.T) {
 	response := w.HandleShutdown(ctx, nil)
 	if response.Success {
 		t.Fatal("shutdown returned while compaction was active")
+	}
+}
+
+type shutdownOrderEngine struct {
+	*ScriptedEngine
+	calls []string
+}
+
+func (e *shutdownOrderEngine) CloseRlmChildren(reason string) error {
+	e.calls = append(e.calls, "children:"+reason)
+	return errors.New("unreachable child")
+}
+
+func (e *shutdownOrderEngine) DisposeKernel(context.Context) error {
+	e.calls = append(e.calls, "kernel")
+	return nil
+}
+
+func TestShutdownClosesChildrenBeforeDisposingKernel(t *testing.T) {
+	base, err := NewScriptedEngine(json.RawMessage(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine := &shutdownOrderEngine{ScriptedEngine: base}
+	w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, engine)
+	w.Core.Created = true
+	response := w.HandleShutdown(context.Background(), nil)
+	if !response.Success {
+		t.Fatalf("shutdown: %+v", response)
+	}
+	if want := []string{"children:shutdown", "kernel"}; !reflect.DeepEqual(engine.calls, want) {
+		t.Fatalf("shutdown order = %v, want %v", engine.calls, want)
 	}
 }

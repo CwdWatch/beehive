@@ -850,10 +850,17 @@ func (w *Worker) HandleShutdown(ctx context.Context, payload json.RawMessage) Da
 			w.checkpointQueueRecovery(QueueCheckpoint{Admitted: true, Operation: "prompt_accepted"})
 		}
 	}
-	if engine, ok := w.Engine.(*AgentSessionEngine); ok {
+	if engine, ok := w.Engine.(interface{ CloseRlmChildren(string) error }); ok {
+		if err := engine.CloseRlmChildren(string(ChildCloseShutdown)); err != nil {
+			slogDaemonError("close RLM children during shutdown", err)
+		}
+	}
+	if engine, ok := w.Engine.(interface{ DisposeKernel(context.Context) error }); ok {
 		if err := engine.DisposeKernel(ctx); err != nil {
 			slogDaemonError("dispose worker kernel during shutdown", err)
 		}
+	}
+	if engine, ok := w.Engine.(*AgentSessionEngine); ok {
 		engine.EndTelemetry()
 	}
 	if w.sessionLease != nil {
