@@ -134,6 +134,74 @@ func receivingTarget(summary ReceivingSessionSummary) json.RawMessage {
 	return encoded
 }
 
+func (w *Worker) HandleCancelPromptAdmission(payload json.RawMessage) DaemonResponse {
+	if err := w.requireCreated("cancel_prompt_admission"); err != nil {
+		return *err
+	}
+	var fields struct {
+		AdmissionID string `json:"admissionId"`
+		CancelOwned bool   `json:"cancelOwned"`
+	}
+	if err := json.Unmarshal(payload, &fields); err != nil {
+		return responseFailure(nil, "cancel_prompt_admission", "invalid payload", nil)
+	}
+	w.Mu.Lock()
+	admissionID := fields.AdmissionID
+	admissionStatus, admitted := w.promptAdmissions.cancel(admissionID)
+	_, running := w.Core.RunningAdmissionIDs[admissionID]
+	queued := false
+	for _, items := range [][]QueuedItem{w.Core.Steering, w.Core.FollowUp} {
+		for _, item := range items {
+			if item.AdmissionID != nil && *item.AdmissionID == admissionID {
+				queued = true
+				break
+			}
+		}
+	}
+	wasQueued := admitted && (admissionStatus == AdmissionCancelled || (fields.CancelOwned && admissionStatus == AdmissionOwned && queued))
+	if wasQueued {
+		remove := func(items []QueuedItem) []QueuedItem {
+			out := items[:0]
+			for _, item := range items {
+				if item.AdmissionID != nil && *item.AdmissionID == admissionID {
+					continue
+				}
+				out = append(out, item)
+			}
+			return out
+		}
+		w.Core.Steering = remove(w.Core.Steering)
+		w.Core.FollowUp = remove(w.Core.FollowUp)
+		w.promptAdmissions.clear(admissionID)
+	}
+	abortRunning := admitted && fields.CancelOwned && admissionStatus == AdmissionOwned && running
+	if abortRunning {
+		w.Core.AbortRequested, w.Core.TurnCancelled = true, true
+	}
+	status := "unknown"
+	if admitted {
+		switch admissionStatus {
+		case AdmissionWaiting, AdmissionCancelled:
+			status = "cancelled"
+		case AdmissionOwned:
+			status = "owned"
+		}
+	}
+	if wasQueued {
+		w.clearWithdrawnProgressNoteLocked()
+	}
+	w.Mu.Unlock()
+	if wasQueued {
+		w.checkpointQueueRecovery(QueueCheckpoint{Operation: "queue_dropped"})
+		w.notifyInboxWork()
+		w.signalStateChanged()
+	}
+	if abortRunning && w.Engine != nil {
+		w.Engine.AbortInFlightTurn()
+	}
+	return responseSuccess(nil, "cancel_prompt_admission", map[string]string{"status": status})
+}
+
 // HandlePrompt validates and admits one prompt into the worker's ordered turn lanes.
 func (w *Worker) HandlePrompt(payload json.RawMessage, wait bool) DaemonResponse {
 	command := "prompt"
@@ -148,9 +216,10 @@ func (w *Worker) HandlePrompt(payload json.RawMessage, wait bool) DaemonResponse
 	if json.Unmarshal(payload, &fields) != nil {
 		return failure("Invalid prompt payload")
 	}
-	var message, streaming string
+	var message, streaming, admissionID string
 	_ = json.Unmarshal(fields["message"], &message)
 	_ = json.Unmarshal(fields["streamingBehavior"], &streaming)
+	_ = json.Unmarshal(fields["admissionId"], &admissionID)
 	images := parsePromptImages(payload)
 	if message == "" && len(images) == 0 {
 		return failure("Prompt cannot be empty")
@@ -183,6 +252,14 @@ func (w *Worker) HandlePrompt(payload json.RawMessage, wait bool) DaemonResponse
 		lane = LaneFollowUp
 	}
 	item := QueuedItem{Message: message, Priority: PriorityHuman, CustomMessage: custom, Images: images, Policy: TurnDirect}
+	if admissionID != "" {
+		w.promptAdmissions.register(admissionID)
+		if !w.promptAdmissions.commit(admissionID) {
+			w.Mu.Unlock()
+			return failure("Prompt admission was cancelled.")
+		}
+		item.AdmissionID = &admissionID
+	}
 	if custom != nil {
 		item.Priority = PriorityBackground
 	}

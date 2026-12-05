@@ -150,6 +150,7 @@ func (s *Supervisor) routeLivePromptAdmission(req clientCommandContext, admissio
 	}
 	table := &req.connection.pause.PromptAdmissions
 	key := promptAdmissionKey(selector, admissionID)
+	reboundTo := ""
 	table.mu.Lock()
 	admission, found := table.admissions[key]
 	table.mu.Unlock()

@@ -80,6 +80,7 @@ type Worker struct {
 	releasedTokens          map[string]struct{}
 	connectionSinks         map[string]*ConnectionSink
 	peerGrants              *PeerGrantStore
+	promptAdmissions        WorkerAdmissions
 	recoveryMu              sync.Mutex
 	createMu                sync.Mutex
 	sessionLease            *SessionLease
@@ -99,7 +100,26 @@ func (w *Worker) Start(ctx context.Context) error {
 	}
 	runCtx, cancel := context.WithCancel(ctx)
 	w.cancel = cancel
-	runner := &TurnRunner{Core: w.Core, Mu: &w.Mu, Work: w.Work, BeforeExecute: func(Lane, []QueuedItem) { w.signalStateChanged() }, AfterExecute: func(Lane, []QueuedItem, TurnSettle) { w.signalStateChanged() }, Execute: func(ctx context.Context, lane Lane, batch []QueuedItem) TurnSettle {
+	runner := &TurnRunner{Core: w.Core, Mu: &w.Mu, Work: w.Work, BeforeExecute: func(_ Lane, batch []QueuedItem) {
+		w.Mu.Lock()
+		for _, item := range batch {
+			if item.AdmissionID != nil {
+				w.Core.RunningAdmissionIDs[*item.AdmissionID] = struct{}{}
+			}
+		}
+		w.Mu.Unlock()
+		w.signalStateChanged()
+	}, AfterExecute: func(_ Lane, batch []QueuedItem, _ TurnSettle) {
+		w.Mu.Lock()
+		for _, item := range batch {
+			if item.AdmissionID != nil {
+				delete(w.Core.RunningAdmissionIDs, *item.AdmissionID)
+				w.promptAdmissions.clear(*item.AdmissionID)
+			}
+		}
+		w.Mu.Unlock()
+		w.signalStateChanged()
+	}, Execute: func(ctx context.Context, lane Lane, batch []QueuedItem) TurnSettle {
 		if w.Engine == nil {
 			return TurnSettle{Kind: TurnFailed, Text: "session engine is unavailable"}
 		}
