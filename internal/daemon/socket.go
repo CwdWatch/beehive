@@ -3,6 +3,7 @@
 package daemon
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -11,23 +12,26 @@ import (
 	"runtime"
 	"syscall"
 	"time"
+
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 const socketLockStaleAfter = 5 * time.Second
 
 // CanConnectWorker reports whether a Unix-domain socket accepts a connection.
 func CanConnectWorker(path string, timeout time.Duration) bool {
-	c, err := net.DialTimeout("unix", path, timeout)
+	c, err := connectSocketWithin(path, timeout)
 	if err == nil {
 		_ = c.Close()
 		return true
 	}
-	if op, ok := err.(*net.OpError); ok {
-		if os.IsPermission(op.Err) {
-			return true
-		}
-	}
-	return false
+	return errors.Is(err, os.ErrPermission)
+}
+
+func connectSocketWithin(path string, timeout time.Duration) (net.Conn, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	return types.ConnectTransport(ctx, path)
 }
 
 // PrepareSocketPath creates a private parent and removes a stale Unix socket.
@@ -169,12 +173,7 @@ func CleanupSocketPathAfterClose(path string, expected os.FileInfo) {
 }
 
 func unixListenerDefinitelyClosed(path string) bool {
-	conn, err := net.DialTimeout("unix", path, time.Millisecond)
-	if err == nil {
-		_ = conn.Close()
-		return false
-	}
-	return errors.Is(err, syscall.ECONNREFUSED)
+	return types.UnixListenerDefinitelyClosed(path)
 }
 
 // RestrictSocketPath limits socket access to its owner.

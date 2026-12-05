@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"net"
 	"time"
+
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 type LinkTimeout struct{}
@@ -43,7 +45,7 @@ type linkClient struct {
 }
 
 func (s *SupervisorLink) connect(ctx context.Context) (*linkClient, error) {
-	conn, err := (&net.Dialer{}).DialContext(ctx, "unix", s.socketPath)
+	conn, err := types.ConnectTransport(ctx, s.socketPath)
 	if err != nil {
 		return nil, fmt.Errorf("connect supervisor %s: %w", s.socketPath, err)
 	}

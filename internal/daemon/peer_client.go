@@ -68,7 +68,7 @@ type peerSocketDeliveryTransport struct {
 
 func (t *peerSocketDeliveryTransport) Hello(ctx context.Context) error {
 	if t.conn == nil {
-		conn, err := (&net.Dialer{}).DialContext(ctx, "unix", t.ticket.SocketPath)
+		conn, err := types.ConnectTransport(ctx, t.ticket.SocketPath)
 		if err != nil {
 			return err
 		}

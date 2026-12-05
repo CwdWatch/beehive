@@ -78,7 +78,7 @@ func connectAttachedDaemonLink(ctx context.Context, socketPath string) (*attache
 		return nil, errors.New("daemon socket path is empty")
 	}
 	dialCtx, cancelDial := context.WithTimeout(ctx, attachedDaemonHandshakeTimeout)
-	conn, err := (&net.Dialer{Timeout: attachedDaemonHandshakeTimeout}).DialContext(dialCtx, "unix", socketPath)
+	conn, err := types.ConnectTransport(dialCtx, socketPath)
 	cancelDial()
 	if err != nil {
 		return nil, fmt.Errorf("connect to daemon: %w", err)

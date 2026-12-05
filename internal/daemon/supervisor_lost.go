@@ -3,11 +3,12 @@ package daemon
 import (
 	"context"
 	"math"
-	"net"
 	"os"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 const (
@@ -70,8 +71,9 @@ func SupervisorCheckCadence(raw *string) (first, interval time.Duration) {
 
 // SupervisorReachable probes a Unix supervisor socket with the bounded source timeout.
 func SupervisorReachable(ctx context.Context, socket string, timeout time.Duration) bool {
-	dialer := net.Dialer{Timeout: timeout}
-	conn, err := dialer.DialContext(ctx, "unix", socket)
+	dialCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	conn, err := types.ConnectTransport(dialCtx, socket)
 	if err != nil {
 		return false
 	}

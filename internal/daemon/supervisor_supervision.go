@@ -237,7 +237,7 @@ func ConnectWorker(ctx context.Context, ops WorkerConnectOperations, resident *R
 		dialCtx, cancel = context.WithCancel(ctx)
 	}
 	defer cancel()
-	conn, err := (&net.Dialer{}).DialContext(dialCtx, "unix", spec.SocketPath)
+	conn, err := types.ConnectTransport(dialCtx, spec.SocketPath)
 	if err != nil {
 		return fmt.Errorf("connect worker socket %s: %w", spec.SocketPath, err)
 	}

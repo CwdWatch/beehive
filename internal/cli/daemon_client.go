@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/csmoke66/beehive/internal/daemon"
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 const daemonRequestTimeout = 30 * time.Second
@@ -45,7 +46,9 @@ func ConnectDaemonClient(socket string) (*DaemonClient, error) {
 }
 func ConnectDaemonProbe(socket string) (*DaemonClient, error) { return connectDaemonRaw(socket) }
 func connectDaemonRaw(socket string) (*DaemonClient, error) {
-	c, e := net.DialTimeout("unix", socket, 3*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	c, e := types.ConnectTransport(ctx, socket)
 	if e != nil {
 		return nil, e
 	}

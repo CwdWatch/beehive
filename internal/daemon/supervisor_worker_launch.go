@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -553,7 +552,7 @@ func ProbeWorkerSocket(ctx context.Context, workerID, socketPath string, deadlin
 			attempt = remaining
 		}
 		dialCtx, cancel := context.WithTimeout(ctx, attempt)
-		conn, err := (&net.Dialer{}).DialContext(dialCtx, "unix", socketPath)
+		conn, err := types.ConnectTransport(dialCtx, socketPath)
 		cancel()
 		if err == nil {
 			_ = conn.Close()

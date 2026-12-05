@@ -2,15 +2,17 @@ package web
 
 import (
 	"bufio"
+	"context"
 	"crypto/sha1"
 	"encoding/base64"
 	"encoding/binary"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"strings"
 	"sync"
+
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 // bridge upgrades a browser connection and forwards its text frames as daemon JSONL.
@@ -39,7 +41,7 @@ func (s *appState) bridge(w http.ResponseWriter, r *http.Request) {
 	if rw.Flush() != nil {
 		return
 	}
-	daemon, e := net.Dial("unix", s.options.SocketPath)
+	daemon, e := types.ConnectTransport(context.Background(), s.options.SocketPath)
 	if e != nil {
 		return
 	}

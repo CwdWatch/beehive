@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -10,9 +11,11 @@ import (
 	"path/filepath"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/csmoke66/beehive/internal/core"
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 // Supervisor is the daemon process coordinator. Its durable state is kept under
@@ -144,7 +147,7 @@ func (s *Supervisor) Run(ctx context.Context) error {
 		s.mu.Unlock()
 		return err
 	}
-	listener, err := net.Listen("unix", s.options.SocketPath)
+	listener, err := types.BindTransport(s.options.SocketPath)
 	if err != nil {
 		s.mu.Unlock()
 		return fmt.Errorf("bind supervisor socket %s: %w", s.options.SocketPath, err)
@@ -228,9 +231,11 @@ func prepareSupervisorSocketPath(path string) error {
 	if metadata.Mode()&os.ModeSocket == 0 {
 		return fmt.Errorf("daemon socket path exists and is not a socket: %s", path)
 	}
-	if conn, dialErr := net.DialTimeout("unix", path, 250*time.Millisecond); dialErr == nil {
+	if conn, dialErr := connectSocketWithin(path, 250*time.Millisecond); dialErr == nil {
 		conn.Close()
 		return fmt.Errorf("daemon socket already in use: %s", path)
+	} else if !os.IsNotExist(dialErr) && !errors.Is(dialErr, syscall.ECONNREFUSED) {
+		return fmt.Errorf("could not verify daemon socket is stale: %w", dialErr)
 	}
 	current, err := os.Lstat(path)
 	if os.IsNotExist(err) {
@@ -242,9 +247,11 @@ func prepareSupervisorSocketPath(path string) error {
 	if !os.SameFile(metadata, current) {
 		return fmt.Errorf("daemon socket changed ownership while preparing: %s", path)
 	}
-	if conn, dialErr := net.DialTimeout("unix", path, 250*time.Millisecond); dialErr == nil {
+	if conn, dialErr := connectSocketWithin(path, 250*time.Millisecond); dialErr == nil {
 		conn.Close()
 		return fmt.Errorf("daemon socket already in use: %s", path)
+	} else if !os.IsNotExist(dialErr) && !errors.Is(dialErr, syscall.ECONNREFUSED) {
+		return fmt.Errorf("could not verify daemon socket is stale: %w", dialErr)
 	}
 	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 		return fmt.Errorf("remove stale supervisor socket: %w", err)

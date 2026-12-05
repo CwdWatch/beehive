@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -150,7 +149,9 @@ func shutdownStaleDaemon(client *DaemonClient, socket string) error {
 func waitForSocketGone(socket string) bool {
 	deadline := time.Now().Add(daemonShutdownWait)
 	for time.Now().Before(deadline) {
-		conn, err := net.DialTimeout("unix", socket, 250*time.Millisecond)
+		ctx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
+		conn, err := types.ConnectTransport(ctx, socket)
+		cancel()
 		if err != nil {
 			return true
 		}

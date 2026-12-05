@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 const UnknownSessionWorkerPrefix = "Unknown session worker"
@@ -108,8 +110,9 @@ func (t *registrationTask) run(ctx context.Context) {
 	}
 }
 func (t *registrationTask) connectAndRegister(ctx context.Context) (*bufio.Reader, net.Conn, error) {
-	dialer := net.Dialer{Timeout: registrationConnectTimeout}
-	conn, err := dialer.DialContext(ctx, "unix", t.config.SupervisorSocketPath)
+	dialCtx, cancel := context.WithTimeout(ctx, registrationConnectTimeout)
+	conn, err := types.ConnectTransport(dialCtx, t.config.SupervisorSocketPath)
+	cancel()
 	if err != nil {
 		return nil, nil, fmt.Errorf("registration connect: %w", err)
 	}

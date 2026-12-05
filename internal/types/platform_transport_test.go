@@ -89,4 +89,18 @@ func TestUnixTransportReanchorsLongSocketPaths(t *testing.T) {
 		t.Fatal(e)
 	}
 	_ = conn.Close()
+	conn, e = ConnectTransport(context.Background(), path)
+	if e != nil {
+		t.Fatal(e)
+	}
+	_ = conn.Close()
+	if UnixListenerDefinitelyClosed(path) {
+		t.Fatal("live deep-path listener reported closed")
+	}
+	if e := listener.Close(); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := os.Lstat(path); !os.IsNotExist(e) {
+		t.Fatalf("socket not removed on close: %v", e)
+	}
 }

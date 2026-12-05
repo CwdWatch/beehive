@@ -52,7 +52,7 @@ func (w *Worker) ServeConnections(ctx context.Context) error {
 		w.connectionLifecycleMu.Unlock()
 		return err
 	}
-	listener, err := net.Listen("unix", w.Config.SocketPath)
+	listener, err := types.BindTransport(w.Config.SocketPath)
 	if err != nil {
 		w.connectionLifecycleMu.Unlock()
 		_ = w.closeRecoveryJournal()
