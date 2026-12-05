@@ -42,6 +42,7 @@ func CanonicalizePath(path string) string {
 }
 func LoadSkills(options LoadSkillsOptions) LoadSkillsResult {
 	var out LoadSkillsResult
+	var collisions, importWarnings []ResourceDiagnostic
 	names := map[string]string{}
 	paths := map[string]bool{}
 	imports := map[string]string{}
@@ -52,14 +53,14 @@ func LoadSkills(options LoadSkillsOptions) LoadSkillsResult {
 		}
 		if winner, ok := names[s.Name]; ok {
 			c := ResourceCollision{ResourceType: "skill", Name: s.Name, WinnerPath: winner, LoserPath: s.FilePath}
-			out.Diagnostics = append(out.Diagnostics, CollisionDiagnostic("name \""+s.Name+"\" collision", s.FilePath, c))
+			collisions = append(collisions, CollisionDiagnostic("name \""+s.Name+"\" collision", s.FilePath, c))
 			return
 		}
 		paths[rp] = true
 		names[s.Name] = s.FilePath
 		if s.Python != nil {
 			if n, ok := imports[s.Python.ImportName]; ok {
-				out.Diagnostics = append(out.Diagnostics, WarningDiagnostic("python import name \""+s.Python.ImportName+"\" is shared by skills \""+n+"\" and \""+s.Name+"\"", strptr(s.FilePath)))
+				importWarnings = append(importWarnings, WarningDiagnostic("python import name \""+s.Python.ImportName+"\" is shared by skills \""+n+"\" and \""+s.Name+"\"", strptr(s.FilePath)))
 			} else {
 				imports[s.Python.ImportName] = s.Name
 			}
@@ -113,6 +114,8 @@ func LoadSkills(options LoadSkillsOptions) LoadSkillsResult {
 			out.Diagnostics = append(out.Diagnostics, WarningDiagnostic("skill path is not a markdown file", strptr(resolved)))
 		}
 	}
+	out.Diagnostics = append(out.Diagnostics, collisions...)
+	out.Diagnostics = append(out.Diagnostics, importWarnings...)
 	return out
 }
 func under(target, root string) bool {

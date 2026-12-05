@@ -60,3 +60,40 @@ func TestPythonSkillDetectionRequiresRegularFiles(t *testing.T) {
 		t.Fatalf("regular Python files not detected: skill=%#v diagnostics=%#v", skill, diagnostics)
 	}
 }
+
+func TestLoadSkillsDiagnosticsFollowDiscoveryThenCollisionThenImportOrder(t *testing.T) {
+	root := t.TempDir()
+	agent := filepath.Join(root, "agent")
+	project := filepath.Join(root, "project")
+	writeSkill := func(base, dir, name string, python bool) {
+		t.Helper()
+		path := filepath.Join(base, dir)
+		if err := os.MkdirAll(path, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(path, "SKILL.md"), []byte("---\nname: "+name+"\ndescription: demo\n---\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if python {
+			pkg := filepath.Join(path, "src", pythonImportName(name))
+			if err := os.MkdirAll(pkg, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(path, "pyproject.toml"), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(pkg, "__init__.py"), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	userSkills := filepath.Join(agent, "skills")
+	projectSkills := filepath.Join(project, ConfigDirName, "skills")
+	writeSkill(userSkills, "a-b", "a-b", true)
+	writeSkill(userSkills, "a_b", "a_b", true)
+	writeSkill(projectSkills, "a-b", "a-b", false)
+	result := LoadSkills(LoadSkillsOptions{Cwd: project, AgentDir: agent, IncludeDefaults: true, SkillPaths: []string{"missing"}})
+	if len(result.Diagnostics) != 4 || !strings.Contains(result.Diagnostics[0].Message, "invalid characters") || result.Diagnostics[1].Message != "skill path does not exist" || result.Diagnostics[2].Type != "collision" || !strings.Contains(result.Diagnostics[3].Message, "python import name") {
+		t.Fatalf("unexpected diagnostics order: %#v", result.Diagnostics)
+	}
+}
