@@ -11,7 +11,7 @@ func ResolveSocketPath(daemonSocket *string) string {
 	return ResolveDaemonSocketPath(daemonSocket)
 }
 
-func RunInteractiveMode() int { return runWeb([]string{"--open"}) }
+func RunInteractiveMode() int { return RunWebCommand([]string{"--open"}) }
 func openBrowser(url string) {
 	var c *exec.Cmd
 	switch runtime.GOOS {
