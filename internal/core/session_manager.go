@@ -106,19 +106,24 @@ func makeSessionFileEntry(kind string, base entryBase, payload any) (types.FileE
 func serializeSessionEntry(entry types.FileEntry) string {
 	data, err := json.Marshal(entry)
 	if err != nil {
-		return "{}"
+		panic(err)
 	}
 	return string(data)
 }
 func entryType(entry types.FileEntry) string { return entry.Type }
 func (m *SessionManager) currentEntries() []types.FileEntry {
-	if m.window != nil {
+	if m.window != nil && !m.window.RetainedDetached() {
 		return m.window.entries
 	}
 	return m.fileEntries
 }
 func (m *SessionManager) retainedEntries() []types.FileEntry { return m.currentEntries() }
-func (m *SessionManager) getEntries() []types.FileEntry      { return m.currentEntries() }
+func (m *SessionManager) getEntries() []types.FileEntry {
+	if m.window != nil {
+		panic("hydrate full session history before this operation")
+	}
+	return m.GetEntries()
+}
 func (m *SessionManager) getHeader() *types.SessionHeader {
 	for _, entry := range m.currentEntries() {
 		if entry.Type == "session" {
@@ -139,6 +144,9 @@ func (m *SessionManager) getLeafID() *string {
 	return &id
 }
 func (m *SessionManager) getEntryByID(id string) *types.FileEntry {
+	if m.window != nil {
+		panic("hydrate full session history before this operation")
+	}
 	if index, ok := m.byID[id]; ok && index >= 0 && index < len(m.fileEntries) {
 		return &m.fileEntries[index]
 	}
@@ -151,6 +159,9 @@ func (m *SessionManager) getEntryByID(id string) *types.FileEntry {
 	return nil
 }
 func (m *SessionManager) setLeafID(id *string) {
+	if m.window != nil {
+		panic("hydrate full session history before this operation")
+	}
 	if id == nil {
 		m.leafID = nil
 		return
@@ -189,11 +200,12 @@ func (m *SessionManager) appendEntry(entry types.FileEntry) error {
 		}
 	}
 	if m.window != nil {
-		m.window.appendEntry(entry)
+		m.window.AppendEntry(entry)
 	}
 	if entry.ID != "" {
 		m.byID[entry.ID] = index
-		m.setLeafID(&entry.ID)
+		id := entry.ID
+		m.leafID = &id
 	}
 	return nil
 }
@@ -212,4 +224,17 @@ func rawString(fields map[string]json.RawMessage, key string) string {
 	var value string
 	_ = json.Unmarshal(fields[key], &value)
 	return value
+}
+func (m *SessionManager) SessionFile() string {
+	if m.sessionFile == nil {
+		return ""
+	}
+	return *m.sessionFile
+}
+func (m *SessionManager) sessionFilePath() *string {
+	if m.sessionFile == nil {
+		return nil
+	}
+	path := *m.sessionFile
+	return &path
 }
