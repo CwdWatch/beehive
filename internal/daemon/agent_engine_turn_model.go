@@ -32,29 +32,109 @@ type TurnAttemptResult struct {
 
 // ModelTurnOptions supplies the retry-driver policy and model targets for one turn.
 type ModelTurnOptions struct {
-	QuickRetry core.ProviderRetryPolicy
-	Failover   core.ProviderFailoverPolicy
-	QuotaPark  core.ProviderParkPolicy
-	Candidates []agent.Model
-	Emit       func(EngineEvent) bool
-	Attempt    func() (*agent.AssistantMessage, error)
+	Admission         TurnAdmission
+	Prompt            TurnPrompt
+	QuickRetry        core.ProviderRetryPolicy
+	Failover          core.ProviderFailoverPolicy
+	QuotaPark         core.ProviderParkPolicy
+	Candidates        []agent.Model
+	PreflightModel    *types.Model
+	Emit              func(EngineEvent) bool
+	OnRetryEvent      func(core.AutoRetryEvent)
+	RunOnce           func(first bool, pendingModelChanges []types.ModelChangeEntry) (TurnOnce, error)
+	ThresholdYielded  func() bool
+	PendingBoundary   func() bool
+	SteeringPending   func() bool
+	Aborted           func() bool
+	RunAutoCompaction func(emit func(EngineEvent) bool) AutoCompactionRun
 }
 
 // RunModelTurn applies auth recovery, provider retries/failover and quota parking
 // around the caller's single-attempt turn runner.
 func (e *AgentSessionEngine) RunModelTurn(ctx context.Context, options ModelTurnOptions) TurnResult {
-	if options.Attempt == nil {
-		return TurnResult{Kind: AgentTurnFailed, Err: "model turn attempt is unavailable"}
+	if options.RunOnce == nil {
+		return TurnResult{Kind: AgentTurnFailed, Err: "model turn runner is unavailable"}
 	}
 	model, err := e.ResolveModel()
 	if err != nil {
 		return TurnResult{Kind: AgentTurnFailed, Err: err.Error()}
 	}
-	if message := e.MissingCredentialMessage(model); message != nil {
+	preflightModel := model
+	if options.PreflightModel != nil {
+		preflightModel = *options.PreflightModel
+	}
+	if message := e.MissingCredentialMessage(preflightModel); message != nil {
 		return TurnResult{Kind: AgentTurnFailed, Err: *message}
 	}
 	state := NewFailoverState(FailoverTarget{Provider: model.Provider, Model: model.ID}, nil)
+	firstAttempt := options.Admission == FreshPrompt
+	settle := func(message *agent.AssistantMessage) *agent.AssistantMessage {
+		if reason := core.IncompleteReplyReason(message, options.Prompt.Kind == TurnPromptUser, model.ContextWindow); reason != "" {
+			incomplete := core.IncompleteReplyFailure(*message, reason)
+			return &incomplete
+		}
+		return message
+	}
+	attempt := func() (*agent.AssistantMessage, error) {
+		if !firstAttempt {
+			handles := e.BuiltHandles()
+			if handles != nil && handles.TurnAgent != nil {
+				DropTrailingAssistant(handles.TurnAgent)
+			}
+		}
+		admitPrompt := firstAttempt
+		firstAttempt = false
+		for {
+			var pending []types.ModelChangeEntry
+			if changes := state.TakePendingModelChanges(); len(changes) > 0 {
+				pending = append(pending, changes...)
+			}
+			once, err := options.RunOnce(admitPrompt, pending)
+			if err != nil {
+				return nil, err
+			}
+			switch once.Kind {
+			case TurnOnceAborted:
+				return &agent.AssistantMessage{StopReason: agent.StopReasonAborted}, nil
+			case TurnOnceNone:
+				return nil, fmt.Errorf("No response produced.")
+			case TurnOnceQueued:
+				return nil, QueuedDeliveryConsumed{}
+			case TurnOnceMessage:
+				if once.Assistant == nil {
+					return nil, fmt.Errorf("turn runner returned no assistant message")
+				}
+				message := once.Assistant
+				if options.ThresholdYielded == nil || !options.ThresholdYielded() {
+					return settle(message), nil
+				}
+				if options.Aborted != nil && options.Aborted() {
+					return &agent.AssistantMessage{StopReason: agent.StopReasonAborted}, nil
+				}
+				if options.PendingBoundary != nil && options.PendingBoundary() || options.SteeringPending != nil && options.SteeringPending() {
+					return settle(message), nil
+				}
+				compact := options.RunAutoCompaction
+				if compact == nil {
+					compact = func(emit func(EngineEvent) bool) AutoCompactionRun { return e.RunAutoCompaction(ctx, emit) }
+				}
+				outcome := compact(options.Emit)
+				if outcome == AutoCompactionCancelled || ctx.Err() != nil || options.Aborted != nil && options.Aborted() {
+					return &agent.AssistantMessage{StopReason: agent.StopReasonAborted}, nil
+				}
+				if options.SteeringPending != nil && options.SteeringPending() {
+					return settle(message), nil
+				}
+				admitPrompt = false
+			default:
+				return nil, fmt.Errorf("unsupported turn attempt result")
+			}
+		}
+	}
 	emitRetry := func(event core.AutoRetryEvent) {
+		if options.OnRetryEvent != nil {
+			options.OnRetryEvent(event)
+		}
 		value, eventErr := RetryEventToEngineEvent(event)
 		if eventErr == nil && options.Emit != nil {
 			options.Emit(value)
@@ -67,9 +147,12 @@ func (e *AgentSessionEngine) RunModelTurn(ctx context.Context, options ModelTurn
 		return core.AuthRecovery{Retry: true}
 	})
 	result, err := e.RunWithProviderFailover(ctx, state, options.QuickRetry, options.Failover,
-		options.Candidates, options.Attempt, emitRetry, options.Emit,
+		options.Candidates, attempt, emitRetry, options.Emit,
 		func(ctx context.Context, delay time.Duration) bool { return RetryDelay(ctx, delay) == nil },
 		core.ProviderFailoverHooks{Park: e.QuotaParkCallback(options.QuotaPark), AuthRecovery: authRecovery})
+	if _, queued := err.(QueuedDeliveryConsumed); queued {
+		return TurnResult{Kind: AgentTurnQueued}
+	}
 	return ClassifyTurnAttempt(TurnAttemptResult{Message: result, Err: err})
 }
 
