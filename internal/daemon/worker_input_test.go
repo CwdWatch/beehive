@@ -381,3 +381,16 @@ func TestWorkerGetStateProjectsSessionSummary(t *testing.T) {
 		t.Fatalf("summary: %#v", data)
 	}
 }
+
+func TestWorkerSetAutoCompactionUpdatesState(t *testing.T) {
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "s1"}, nil)
+	worker.Core.Created = true
+	response := worker.DispatchCommand(context.Background(), "set_auto_compaction", json.RawMessage(`{"enabled":false}`))
+	if !response.Success || worker.Core.AutoCompactionEnabled {
+		t.Fatalf("disable auto compaction: %+v", response)
+	}
+	response = worker.DispatchCommand(context.Background(), "set_auto_compaction", json.RawMessage(`{"enabled":true}`))
+	if !response.Success || !worker.Core.AutoCompactionEnabled {
+		t.Fatalf("enable auto compaction: %+v", response)
+	}
+}

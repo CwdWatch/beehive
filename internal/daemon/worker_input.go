@@ -807,3 +807,26 @@ func (w *Worker) HandleGetState() DaemonResponse {
 	data := map[string]any{"id": core.ActiveSessionID, "activeSessionId": core.ActiveSessionID, "sessionId": sessionID, "sessionFile": sessionFile, "sessionName": sessionName, "cwd": core.CWD, "runtimeKind": core.RuntimeKind, "lifecycle": lifecycle, "activity": activity, "isSessionActive": active, "isStreaming": core.Busy, "isCompacting": core.Compacting, "isRunningTools": core.Busy && len(core.RunningToolCalls) > 0, "hasRunningSubagents": false, "attachedClients": len(core.AttachedClientIDs), "messageCount": messageCount, "sessionActions": sessionSnapshot(&core), "created": created, "modified": modified, "firstMessage": firstMessage, "toolUseCount": core.ToolUseCount, "daybreakBlue": false}
 	return responseSuccess(nil, command, data)
 }
+
+// HandleSetAutoCompaction updates the live worker and engine toggle.
+func (w *Worker) HandleSetAutoCompaction(payload json.RawMessage) DaemonResponse {
+	const command = "set_auto_compaction"
+	if w == nil || w.Core == nil {
+		return responseFailure(nil, command, "Session is not available", nil)
+	}
+	var request struct {
+		Enabled bool `json:"enabled"`
+	}
+	_ = json.Unmarshal(payload, &request)
+	w.Mu.Lock()
+	if !w.Core.Created {
+		w.Mu.Unlock()
+		return responseFailure(nil, command, "Session is not available", nil)
+	}
+	w.Core.AutoCompactionEnabled = request.Enabled
+	w.Mu.Unlock()
+	if engine, ok := w.Engine.(interface{ SetAutoCompactionEnabled(bool) }); ok {
+		engine.SetAutoCompactionEnabled(request.Enabled)
+	}
+	return responseSuccess(nil, command, nil)
+}
