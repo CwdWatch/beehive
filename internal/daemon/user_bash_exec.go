@@ -215,10 +215,10 @@ func (w *Worker) runUserBash(ctx context.Context, command string, stream bool) (
 	}
 	settings := core.CreateSettingsManager(cwd, w.Config.AgentDir).Settings()
 	resolved := command
-	if settings.ShellCommandPrefix != nil && *settings.ShellCommandPrefix != "" {
-		resolved = *settings.ShellCommandPrefix + "\n" + command
+	if prefix := settings.ShellCommandPrefixOverride(); prefix != nil && *prefix != "" {
+		resolved = *prefix + "\n" + command
 	}
-	shell, e := core.GetShellConfig(settings.ShellPath)
+	shell, e := core.GetShellConfig(settings.ShellPathOverride())
 	if e != nil {
 		return bashOutcome{}, e
 	}
