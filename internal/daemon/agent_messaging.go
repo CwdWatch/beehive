@@ -244,6 +244,11 @@ func (c *LinkAgentMessageController) Family() ([]core.AgentFamilyMember, error) 
 		}
 		relationship := identity.relationshipToRow(row)
 		aliases := []string{}
+		if relationship == "child" {
+			if alias := nonemptyString(row["rlmChildId"]); alias != "" {
+				aliases = append(aliases, alias)
+			}
+		}
 		if sessionID != "" {
 			aliases = append(aliases, sessionID)
 		}
@@ -254,9 +259,6 @@ func (c *LinkAgentMessageController) Family() ([]core.AgentFamilyMember, error) 
 			parent = &member
 		case "child":
 			member.Relationship = core.AgentFamilyChild
-			if alias := nonemptyString(row["rlmChildId"]); alias != "" {
-				member.Aliases = append(member.Aliases, alias)
-			}
 			childMembers = append(childMembers, member)
 		case "sibling":
 			member.Relationship = core.AgentFamilySibling
@@ -264,16 +266,14 @@ func (c *LinkAgentMessageController) Family() ([]core.AgentFamilyMember, error) 
 		}
 	}
 	for _, child := range children {
-		id := child.ActiveSessionID
+		id := child.ChildID
+		aliases := []string{child.ChildID}
 		if child.SessionID != nil && *child.SessionID != "" {
 			id = *child.SessionID
+			aliases = append(aliases, *child.SessionID)
 		}
-		aliases := []string{child.ChildID}
 		if child.ActiveSessionID != "" {
 			aliases = append(aliases, child.ActiveSessionID)
-		}
-		if child.SessionID != nil && *child.SessionID != "" {
-			aliases = append(aliases, *child.SessionID)
 		}
 		name := child.SessionName
 		var memberName *string
