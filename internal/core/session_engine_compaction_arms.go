@@ -417,7 +417,7 @@ func (s *AgentSession) startRefinement(options RefineOptions, source RefinementS
 }
 
 func (s *AgentSession) harnessDigestInputs() *HarnessDigestInputs {
-	if !s.AutoRefineAllowed || s.HarnessDigest == nil || s.Agent == nil {
+	if !s.HarnessRefinementsEnabled() || s.HarnessDigest == nil || s.Agent == nil {
 		return nil
 	}
 	var texts []string
