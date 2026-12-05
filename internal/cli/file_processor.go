@@ -4,8 +4,9 @@ import (
 	"encoding/base64"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
+
+	"github.com/csmoke66/beehive/internal/core"
 )
 
 const DefaultMaxBytes = 4500000
@@ -39,11 +40,7 @@ func sniffImage(b []byte) string {
 func ProcessFileArguments(args []string, cwd string, autoResize bool) (ProcessedFiles, error) {
 	var p ProcessedFiles
 	for _, arg := range args {
-		path := arg
-		if !filepath.IsAbs(path) {
-			path = filepath.Join(cwd, path)
-		}
-		path, _ = filepath.Abs(path)
+		path := core.ResolveReadPath(arg, cwd)
 		info, e := os.Stat(path)
 		if e != nil {
 			return p, FileProcessingError{"Error: File not found: " + path}
@@ -56,14 +53,15 @@ func ProcessFileArguments(args []string, cwd string, autoResize bool) (Processed
 			return p, FileProcessingError{fmt.Sprintf("Error: Could not read file %s: %v", path, e)}
 		}
 		if mime := sniffImage(b); mime != "" {
-			if autoResize && len(base64.StdEncoding.EncodeToString(b)) > DefaultMaxBytes {
-				p.Text += fmt.Sprintf(`<file name="%s">[Image omitted: could not be resized below the inline image size limit.]</file>\n`, path)
+			imageData := base64.StdEncoding.EncodeToString(b)
+			if autoResize && len(imageData) > DefaultMaxBytes {
+				p.Text += fmt.Sprintf("<file name=\"%s\">[Image omitted: could not be resized below the inline image size limit.]</file>\n", path)
 				continue
 			}
-			p.Images = append(p.Images, ImageContent{base64.StdEncoding.EncodeToString(b), mime})
-			p.Text += fmt.Sprintf(`<file name="%s"></file>\n`, path)
+			p.Images = append(p.Images, ImageContent{imageData, mime})
+			p.Text += fmt.Sprintf("<file name=\"%s\"></file>\n", path)
 		} else {
-			p.Text += fmt.Sprintf(`<file name="%s">\n%s\n</file>\n`, path, strings.ToValidUTF8(string(b), "�"))
+			p.Text += fmt.Sprintf("<file name=\"%s\">\n%s\n</file>\n", path, strings.ToValidUTF8(string(b), "�"))
 		}
 	}
 	return p, nil
