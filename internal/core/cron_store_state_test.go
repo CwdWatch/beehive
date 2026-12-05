@@ -1,6 +1,7 @@
 package core
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -85,6 +86,21 @@ func TestWriteJobsStateUsesDurablePrivateJSON(t *testing.T) {
 	}
 	if info.Mode().Perm() != 0600 {
 		t.Fatalf("jobs state permissions = %#o, want 0600", info.Mode().Perm())
+	}
+}
+
+func TestWriteJobsStatePreservesUnicodeSeparators(t *testing.T) {
+	path := t.TempDir() + "/jobs.json"
+	state := CronJobsState{Jobs: []AgentCronJob{{Prompt: "a\u2028b\u2029c \\u2028"}}}
+	if err := WriteJobsState(path, state); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(raw, []byte("a\u2028b\u2029c \\\\u2028")) {
+		t.Fatalf("unexpected JSON string encoding: %s", raw)
 	}
 }
 
