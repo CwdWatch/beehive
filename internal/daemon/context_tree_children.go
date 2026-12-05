@@ -137,7 +137,7 @@ func loadContextTreeChildWithPath(artifactsRoot, childDir string, registry *core
 	if store == nil {
 		return "", nil
 	}
-	branch := store.Branch()
+	branch := store.BranchBridged()
 	allEntries := runtimeEntries(store.Entries)
 	usageBranch := runtimeEntries(branch)
 	own, total := ComputeOwnAndTotalUsage(usageBranch, allEntries)
