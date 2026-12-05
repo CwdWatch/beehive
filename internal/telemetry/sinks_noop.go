@@ -4,6 +4,6 @@ import "context"
 
 type NoopSink struct{}
 
-func (NoopSink) Send(context.Context, []TelemetryEvent) (SinkOutcome, error) {
-	return SinkOutcome{}, nil
+func (NoopSink) Send(context.Context, string, []TelemetryEvent) (SinkOutcome, error) {
+	return SinkOutcome{Delivered: 0}, nil
 }
