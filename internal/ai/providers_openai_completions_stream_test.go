@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/csmoke66/beehive/internal/types"
 )
@@ -110,5 +111,167 @@ func TestStreamOpenAICompletionsReportsDroppedResponse(t *testing.T) {
 	message := StreamOpenAICompletions(&model, &Context{}, &OpenAICompletionOptions{Base: StreamOptions{APIKey: &key}}).Result()
 	if message == nil || message.StopReason != types.StopReasonError || message.ErrorMessage == nil || !strings.Contains(*message.ErrorMessage, "stream_drop") {
 		t.Fatalf("expected stream-drop error, got %#v", message)
+	}
+	if failureKind(message) != "stream_drop" || len(message.Content) != 1 || message.Content[0].Text == nil || message.Content[0].Text.Text != "partial" {
+		t.Fatalf("drop diagnostic or partial text missing: %#v", message)
+	}
+}
+
+const (
+	completionThinkingDelta = `data: {"choices":[{"delta":{"reasoning_content":"Let me work through this step by step. First I"},"finish_reason":null}]}
+
+`
+	completionTextDelta = `data: {"choices":[{"delta":{"role":"assistant","content":"Here is the first half of"},"finish_reason":null}]}
+
+`
+	completionFinish = `data: {"choices":[{"delta":{},"finish_reason":"stop"}]}
+
+`
+	completionDone          = "data: [DONE]\n\n"
+	completionToolCallDelta = `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"ipython","arguments":"{\"code\": \"print(17*23)\"}"}}]},"finish_reason":null}]}
+
+`
+	completionToolCallsFinish = `data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}
+
+`
+)
+
+func serveSSE(body string) *httptest.Server {
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte(body))
+	}))
+}
+
+func serveSSEHoldOpen(body string) *httptest.Server {
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte(body))
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	}))
+}
+
+func completionStream(t *testing.T, baseURL string, timeoutMS *uint64) *AssistantMessageEventStream {
+	t.Helper()
+	key := "test"
+	model := Model{
+		ID: "glm-test", Name: "GLM test", Api: APIOpenAICompletions, Provider: "test-provider",
+		BaseURL: baseURL, Reasoning: true, Input: []types.ModelInput{types.ModelInputText}, MaxTokens: 8192,
+	}
+	options := &OpenAICompletionOptions{Base: StreamOptions{APIKey: &key, TimeoutMS: timeoutMS}}
+	return StreamOpenAICompletions(&model, &Context{}, options)
+}
+
+func streamEvents(t *testing.T, stream *AssistantMessageEventStream) ([]string, *types.AssistantMessage) {
+	t.Helper()
+	var eventTypes []string
+	for {
+		event, ok := stream.NextEvent()
+		if !ok {
+			t.Fatal("stream ended without a terminal event")
+		}
+		if event.Type == "done" || event.Type == "error" {
+			return eventTypes, stream.Result()
+		}
+		eventTypes = append(eventTypes, event.Type)
+	}
+}
+
+func failureKind(message *types.AssistantMessage) string {
+	for _, diagnostic := range message.Diagnostics {
+		if diagnostic.Type != "provider_stream_failure" {
+			continue
+		}
+		var kind string
+		if json.Unmarshal(diagnostic.Details.Values["kind"], &kind) == nil {
+			return kind
+		}
+	}
+	return ""
+}
+
+func thinkingText(message *types.AssistantMessage) string {
+	if len(message.Content) > 0 && message.Content[0].Thinking != nil {
+		return message.Content[0].Thinking.Thinking
+	}
+	return ""
+}
+
+func TestStreamOpenAICompletionsDroppedMidThinkingClassifiesAsStreamDrop(t *testing.T) {
+	server := serveSSE(completionThinkingDelta)
+	defer server.Close()
+	eventTypes, message := streamEvents(t, completionStream(t, server.URL, nil))
+	if message == nil || message.StopReason != types.StopReasonError || message.ErrorMessage == nil {
+		t.Fatalf("dropped stream should end with an error: events=%v message=%#v", eventTypes, message)
+	}
+	if !strings.Contains(*message.ErrorMessage, "thinking block") || failureKind(message) != "stream_drop" {
+		t.Fatalf("unexpected drop classification: %#v", message)
+	}
+	if got := thinkingText(message); got != "Let me work through this step by step. First I" {
+		t.Fatalf("partial thinking = %q", got)
+	}
+}
+
+func TestStreamOpenAICompletionsEmptyBodyIsStreamDrop(t *testing.T) {
+	server := serveSSE("")
+	defer server.Close()
+	eventTypes, message := streamEvents(t, completionStream(t, server.URL, nil))
+	if message == nil || message.StopReason != types.StopReasonError || message.ErrorMessage == nil {
+		t.Fatalf("empty body should end with an error: events=%v message=%#v", eventTypes, message)
+	}
+	if !strings.Contains(*message.ErrorMessage, "before any response content") || failureKind(message) != "stream_drop" {
+		t.Fatalf("unexpected empty-stream classification: %#v", message)
+	}
+}
+
+func TestStreamOpenAICompletionsFinishReasonWithoutDoneCompletes(t *testing.T) {
+	server := serveSSE(completionTextDelta + completionFinish)
+	defer server.Close()
+	_, message := streamEvents(t, completionStream(t, server.URL, nil))
+	if message == nil || message.StopReason != types.StopReasonStop || message.ErrorMessage != nil {
+		t.Fatalf("finish_reason alone should complete: %#v", message)
+	}
+}
+
+func TestStreamOpenAICompletionsDoneWithoutFinishReasonCompletes(t *testing.T) {
+	server := serveSSE(completionTextDelta + completionDone)
+	defer server.Close()
+	_, message := streamEvents(t, completionStream(t, server.URL, nil))
+	if message == nil || message.StopReason != types.StopReasonStop || message.ErrorMessage != nil {
+		t.Fatalf("[DONE] alone should complete: %#v", message)
+	}
+}
+
+func TestStreamOpenAICompletionsHealthyThinkingStreamCompletesWithoutDrop(t *testing.T) {
+	server := serveSSE(completionThinkingDelta + completionFinish + completionDone)
+	defer server.Close()
+	_, message := streamEvents(t, completionStream(t, server.URL, nil))
+	if message == nil || message.StopReason != types.StopReasonStop || message.ErrorMessage != nil || len(message.Diagnostics) != 0 {
+		t.Fatalf("healthy stream should complete without a drop: %#v", message)
+	}
+	if got := thinkingText(message); got != "Let me work through this step by step. First I" {
+		t.Fatalf("thinking block = %q", got)
+	}
+}
+
+func TestCompletionDoneMarkerEndsOpenToolCallStream(t *testing.T) {
+	body := completionTextDelta + completionToolCallDelta + completionToolCallsFinish + completionDone
+	server := serveSSEHoldOpen(body)
+	defer server.Close()
+	timeoutMS := uint64(time.Second / time.Millisecond)
+	_, message := streamEvents(t, completionStream(t, server.URL, &timeoutMS))
+	if message == nil || message.StopReason != types.StopReasonToolUse || message.ErrorMessage != nil {
+		t.Fatalf("[DONE] should end the open stream as a tool turn: %#v", message)
+	}
+	found := false
+	for _, block := range message.Content {
+		if block.ToolCall != nil && block.ToolCall.Name == "ipython" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("tool call missing after [DONE]: %#v", message.Content)
 	}
 }

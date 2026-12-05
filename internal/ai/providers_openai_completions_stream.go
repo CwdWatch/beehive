@@ -300,6 +300,12 @@ func StreamOpenAICompletions(model *Model, ctxInput *Context, options *OpenAICom
 						failOpenAICompletionStream(writer, &output, model, err, nil)
 						return
 					}
+					if state.SawDoneMarker {
+						break
+					}
+				}
+				if state.SawDoneMarker {
+					break
 				}
 			}
 			if readErr != nil {
@@ -310,10 +316,15 @@ func StreamOpenAICompletions(model *Model, ctxInput *Context, options *OpenAICom
 				break
 			}
 		}
-		for _, event := range decoder.Finish() {
-			if err := processOpenAICompletionSSE(writer, state, event, &output, model); err != nil {
-				failOpenAICompletionStream(writer, &output, model, err, nil)
-				return
+		if !state.SawDoneMarker {
+			for _, event := range decoder.Finish() {
+				if err := processOpenAICompletionSSE(writer, state, event, &output, model); err != nil {
+					failOpenAICompletionStream(writer, &output, model, err, nil)
+					return
+				}
+				if state.SawDoneMarker {
+					break
+				}
 			}
 		}
 		if drop := OpenAICompletionStreamDropError(state); drop != nil {
@@ -331,7 +342,10 @@ func StreamOpenAICompletions(model *Model, ctxInput *Context, options *OpenAICom
 			output.Usage.Cost.CacheWrite = types.JsNumber(cost["cache_write"])
 			output.Usage.Cost.Total = types.JsNumber(cost["total"])
 		}
-		stop, message := MapCompletionsStopReason(state.FinishReason)
+		stop, message := CompletionsStop, ""
+		if state.SawFinishReason {
+			stop, message = MapCompletionsStopReason(state.FinishReason)
+		}
 		switch stop {
 		case CompletionsLength:
 			output.StopReason = types.StopReasonLength
