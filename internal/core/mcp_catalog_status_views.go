@@ -140,7 +140,7 @@ type McpAccountState struct {
 func accountStatesFor(service McpServiceDescriptor, creds SnapshotCredentials, records map[string]McpConnectionRecord) []McpAccountState {
 	catalogEndpoint := service.Transport.Endpoint()
 	if catalogEndpoint == nil {
-		return nil
+		return []McpAccountState{}
 	}
 	usesOAuth := service.AuthStrategy == AuthOauth || service.AuthStrategy == AuthUnknown
 	staticToken := isPasteableTokenService(service)

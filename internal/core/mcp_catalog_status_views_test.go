@@ -32,3 +32,11 @@ func TestAccountStatesUseInstalledEndpointForRepair(t *testing.T) {
 		t.Fatalf("account states = %#v", states)
 	}
 }
+
+func TestAccountStatesWithoutEndpointAreEmptySlice(t *testing.T) {
+	service := McpServiceDescriptor{ServiceID: "svc"}
+	states := accountStatesFor(service, EmptySnapshotCredentials(), map[string]McpConnectionRecord{})
+	if states == nil || len(states) != 0 {
+		t.Fatalf("account states = %#v, want non-nil empty slice", states)
+	}
+}
