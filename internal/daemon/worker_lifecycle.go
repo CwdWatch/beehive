@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -216,8 +217,22 @@ func (w *Worker) HandleCompaction(ctx context.Context, payload json.RawMessage) 
 		return responseSuccess(nil, command, map[string]any{"scheduled": engine.ScheduleBoundaryCompaction(customInstructions)})
 	}
 	w.Mu.Lock()
+	wasQueuedInputSuspended := w.Core.QueuedInputSuspended
+	wasSuppressAbortedRow := w.Core.SuppressAbortedRow
 	w.Core.QueuedInputSuspended = true
+	if busy {
+		w.Core.AbortRequested = true
+		w.Core.TurnCancelled = true
+		w.Core.SuppressAbortedRow = true
+	}
 	w.Mu.Unlock()
+	defer func() {
+		w.Mu.Lock()
+		w.Core.SuppressAbortedRow = wasSuppressAbortedRow
+		w.Core.QueuedInputSuspended = wasQueuedInputSuspended
+		w.Mu.Unlock()
+		w.signalStateChanged()
+	}()
 	if busy || compacting {
 		if engine, ok := w.Engine.(interface{ AbortCompaction() bool }); ok {
 			engine.AbortCompaction()
@@ -257,7 +272,7 @@ func (w *Worker) HandleCompaction(ctx context.Context, payload json.RawMessage) 
 	emitEvent := func(kind string, payload any) bool {
 		event, err := EngineEventValue(kind, payload)
 		if err != nil {
-			eprintln("beehive: encode compaction event:", err)
+			log.Printf("beehive: encode compaction event: %v", err)
 			return false
 		}
 		return eventSink.Emit(event)
@@ -269,11 +284,11 @@ func (w *Worker) HandleCompaction(ctx context.Context, payload json.RawMessage) 
 			end = CompactionEndUnsuccessful("manual", false, &message, &severity, customInstructions)
 		}
 		if !emitEvent("compaction_end", end) {
-			eprintln("beehive: emit manual compaction end event failed")
+			log.Print("beehive: emit manual compaction end event failed")
 		}
 	}
 	if !emitEvent("compaction_start", CompactionStartEvent("manual", customInstructions)) {
-		eprintln("beehive: emit manual compaction start event failed")
+		log.Print("beehive: emit manual compaction start event failed")
 	}
 	outcome, err := w.Engine.RunCompaction(ctx, CompactionRequest{CustomInstructions: customInstructions})
 	if err != nil {
@@ -287,7 +302,7 @@ func (w *Worker) HandleCompaction(ctx context.Context, payload json.RawMessage) 
 			return responseFailure(nil, command, message, nil)
 		}
 		if len(outcome.Run.IpythonState) > 0 && !emitEvent("custom_message", map[string]any{"message": outcome.Run.IpythonState}) {
-			eprintln("beehive: emit post-compaction IPython state failed")
+			log.Print("beehive: emit post-compaction IPython state failed")
 		}
 		result, resultErr := CompactionResultValue(outcome.Run.Result, outcome.Run.Entry)
 		if resultErr != nil {
@@ -308,14 +323,14 @@ func (w *Worker) HandleCompaction(ctx context.Context, payload json.RawMessage) 
 			"event": CompactionEndSuccess("manual", resultValue, false, customInstructions),
 		}
 		if !emitEvent("compaction", compaction) {
-			eprintln("beehive: emit manual compaction entry failed")
+			log.Print("beehive: emit manual compaction entry failed")
 		}
 	} else {
 		emitEnd(outcome)
 	}
 	clearCompactionState()
 	if err := w.PushRosterDelta(); err != nil {
-		eprintln("beehive: publish compaction roster update:", err)
+		log.Printf("beehive: publish compaction roster update: %v", err)
 	}
 	select {
 	case w.Work <- struct{}{}:
@@ -369,19 +384,8 @@ func (w *Worker) HandleCompaction(ctx context.Context, payload json.RawMessage) 
 			result, refineErr := engine.consumeCompactAutoRefineRound(ctx)
 			if refineErr != nil {
 				w.emitEngineWorkerEvent(map[string]any{"type": "refine_failed", "error": refineErr.Error()})
-			} else if result != nil && result.Commit != nil {
-				for _, row := range result.Commit.Rows {
-					var message any
-					if json.Unmarshal(row, &message) != nil {
-						message = json.RawMessage(row)
-					}
-					w.emitEngineWorkerEvent(map[string]any{"type": "custom_message", "message": message})
-				}
-				var payload any
-				if json.Unmarshal(result.Commit.Result, &payload) != nil {
-					payload = json.RawMessage(result.Commit.Result)
-				}
-				w.emitEngineWorkerEvent(map[string]any{"type": "refine_complete", "result": payload})
+			} else if result != nil {
+				w.emitEngineWorkerEvent(map[string]any{"type": "refine_complete", "result": *result})
 			}
 		}
 	}
