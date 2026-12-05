@@ -632,8 +632,13 @@ func marshalClientResponse(id, typeName string, success bool, data any, message 
 	return encoded
 }
 func marshalDaemonResponse(response DaemonResponse) []byte {
-	encoded, _ := json.Marshal(response)
-	return encoded
+	line := types.DaemonResponse{
+		ID: response.ID, Command: response.Type, Success: response.Success, Error: response.Error,
+	}
+	if response.Data != nil {
+		line.Data, _ = marshalProtocolValue(response.Data)
+	}
+	return ResponseLineBytes(line)
 }
 func stampClientResponse(response json.RawMessage, id, commandType string) []byte {
 	var ordered types.OrderedObject

@@ -204,3 +204,43 @@ func TestOwnerCleanupGenerationRejectsReplacedTimers(t *testing.T) {
 		t.Fatal("cancellation did not invalidate the current generation")
 	}
 }
+
+func TestMarshalDaemonResponseUsesProtocolEnvelope(t *testing.T) {
+	id := "request-1"
+	errorMessage := "not available"
+	tests := []struct {
+		name     string
+		response DaemonResponse
+		want     map[string]any
+	}{
+		{
+			name: "success",
+			response: DaemonResponse{
+				Type: "list_saved_sessions", ID: &id, Success: true,
+				Data: map[string]any{"sessions": []any{"saved-session"}},
+			},
+			want: map[string]any{
+				"type": "response", "command": "list_saved_sessions", "id": "request-1", "success": true,
+				"data": map[string]any{"sessions": []any{"saved-session"}},
+			},
+		},
+		{
+			name:     "failure",
+			response: DaemonResponse{Type: "roster_subscribe", Success: false, Error: &errorMessage},
+			want: map[string]any{
+				"type": "response", "command": "roster_subscribe", "success": false, "error": "not available",
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var got map[string]any
+			if err := json.Unmarshal(marshalDaemonResponse(tt.response), &got); err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Fatalf("response = %#v, want %#v", got, tt.want)
+			}
+		})
+	}
+}
