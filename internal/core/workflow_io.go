@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"strconv"
 	"strings"
 )
 
@@ -26,6 +27,32 @@ type Field struct {
 	Description *string   `json:"description,omitempty"`
 	Choices     []any     `json:"choices,omitempty"`
 }
+
+func (f *Field) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		Kind        *FieldType `json:"type"`
+		Required    *bool      `json:"required"`
+		Description *string    `json:"description"`
+		Choices     []any      `json:"choices"`
+	}
+	decoder := json.NewDecoder(strings.NewReader(string(data)))
+	decoder.DisallowUnknownFields()
+	decoder.UseNumber()
+	if err := decoder.Decode(&raw); err != nil {
+		return err
+	}
+	if raw.Kind == nil || raw.Required == nil {
+		return fmt.Errorf("workflow field requires type and required")
+	}
+	switch *raw.Kind {
+	case FieldString, FieldNumber, FieldInteger, FieldBoolean, FieldArray, FieldObject, FieldNull:
+	default:
+		return fmt.Errorf("invalid workflow field type %q", *raw.Kind)
+	}
+	*f = Field{Kind: *raw.Kind, Required: *raw.Required, Description: raw.Description, Choices: raw.Choices}
+	return nil
+}
+
 type Fields map[string]Field
 type WorkflowInput struct {
 	Data          map[string]any `json:"data"`
@@ -63,8 +90,11 @@ func valueMatchesType(kind FieldType, v any) bool {
 	case FieldInteger:
 		switch n := v.(type) {
 		case json.Number:
-			_, e := n.Int64()
-			return e == nil
+			if _, err := n.Int64(); err == nil {
+				return true
+			}
+			_, err := strconv.ParseUint(string(n), 10, 64)
+			return err == nil
 		case float64:
 			return math.Trunc(n) == n
 		case int, int64, uint64:
