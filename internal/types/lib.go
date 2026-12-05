@@ -9,17 +9,20 @@ import (
 
 type JsonMap = OrderedObject
 
-// JsNumber matches the JavaScript number wire contract. encoding/json emits integral
-// floating-point values without a decimal suffix and rejects non-finite values.
+// JsNumber preserves JavaScript's safe-integer wire form and rejects non-finite values.
 type JsNumber float64
 
 func (n JsNumber) AsFloat64() float64 { return float64(n) }
 
 func (n JsNumber) MarshalJSON() ([]byte, error) {
-	if math.IsNaN(float64(n)) || math.IsInf(float64(n), 0) {
+	value := float64(n)
+	if math.IsNaN(value) || math.IsInf(value, 0) {
 		return nil, fmt.Errorf("JavaScript number must be finite")
 	}
-	return json.Marshal(float64(n))
+	if math.Trunc(value) == value && math.Abs(value) < 9_007_199_254_740_992 {
+		return json.Marshal(int64(value))
+	}
+	return json.Marshal(value)
 }
 
 func (n *JsNumber) UnmarshalJSON(raw []byte) error {

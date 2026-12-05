@@ -31,3 +31,14 @@ func TestJsNumberRejectsNullWithWhitespace(t *testing.T) {
 		t.Fatal("accepted null as a JavaScript number")
 	}
 }
+
+func TestJsNumberNegativeZeroWireFormat(t *testing.T) {
+	var value JsNumber
+	if err := json.Unmarshal([]byte("-0"), &value); err != nil {
+		t.Fatal(err)
+	}
+	got, err := json.Marshal(value)
+	if err != nil || string(got) != "0" {
+		t.Fatalf("wire value=%s, err=%v", got, err)
+	}
+}
