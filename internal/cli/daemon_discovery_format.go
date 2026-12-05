@@ -16,13 +16,19 @@ const (
 )
 
 type DaemonInfo struct {
-	SocketPath    string
-	PID           *int
-	Version       string
-	SessionCount  *int
-	UptimeSeconds *uint64
-	Status        DaemonStatus
-	IsDefault     bool
+	SocketPath        string       `json:"socketPath"`
+	PID               *int         `json:"pid,omitempty"`
+	UptimeSeconds     *uint64      `json:"uptimeSeconds,omitempty"`
+	Version           string       `json:"version,omitempty"`
+	ProtocolVersion   *uint64      `json:"protocolVersion,omitempty"`
+	SchemaID          string       `json:"schemaId,omitempty"`
+	BuildID           string       `json:"buildId,omitempty"`
+	ExecutablePath    string       `json:"executablePath,omitempty"`
+	PidSource         *PidSource   `json:"pidSource,omitempty"`
+	SessionCount      *int         `json:"sessionCount,omitempty"`
+	Status            DaemonStatus `json:"status"`
+	IsDefault         bool         `json:"isDefault"`
+	HasTrackedWorkers *bool        `json:"hasTrackedWorkers,omitempty"`
 }
 
 func FormatUptime(s *uint64) string {
