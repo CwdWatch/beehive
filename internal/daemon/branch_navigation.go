@@ -3,6 +3,9 @@ package daemon
 import (
 	"encoding/json"
 	"fmt"
+	"path/filepath"
+
+	"github.com/csmoke66/beehive/internal/core"
 )
 
 // SessionTreeEntry carries the persisted branch row fields used for navigation anchors.
@@ -154,4 +157,74 @@ func NavigateSessionTree(store *SessionFile, targetID string, label *string, ses
 		}
 	}
 	return SessionNavigationResult{BranchEntries: store.Branch(), SummaryEntry: summaryEntry, EditorText: editorText, Summarized: summary != nil}, nil
+}
+
+// PrepareSessionFork copies the selected branch without mutating the live store.
+// position="at" forks after the selected entry; otherwise the selected user
+// message is replayed in the new session and the fork ends at its parent.
+func PrepareSessionFork(source *SessionFile, entryID, position, sessionDir string) (*SessionFile, *string, error) {
+	if source == nil {
+		return nil, nil, fmt.Errorf("session is still initializing")
+	}
+	store := *source
+	store.Entries = append([]SessionStoreEntry(nil), source.Entries...)
+	store.byID = make(map[string]int, len(source.byID))
+	for id, index := range source.byID {
+		store.byID[id] = index
+	}
+	target, ok := store.Entry(entryID)
+	if !ok {
+		return nil, nil, fmt.Errorf("Invalid entry ID for forking")
+	}
+	var leaf *string
+	var selectedText *string
+	if position == "at" {
+		leaf = &entryID
+	} else {
+		text, isUser := UserEntryText(target)
+		if !isUser {
+			return nil, nil, fmt.Errorf("Invalid entry ID for forking")
+		}
+		selectedText = &text
+		leaf = target.ParentID
+	}
+	if leaf != nil {
+		if store.Path == "" {
+			if err := store.ReplaceWithBranch(leaf); err != nil {
+				return nil, nil, err
+			}
+			return &store, selectedText, nil
+		}
+		if sessionDir == "" {
+			sessionDir = filepath.Dir(store.Path)
+		}
+		forked, err := store.CreateBranchedFile(*leaf, sessionDir)
+		if err != nil {
+			return nil, nil, err
+		}
+		return forked, selectedText, nil
+	}
+	depth := uint64(0)
+	if store.Header.RLMDepth != nil {
+		depth = *store.Header.RLMDepth
+	}
+	header := SessionHeader{ID: newBranchedSessionID(), Timestamp: NowISO(), CWD: store.Header.CWD, RLMDepth: &depth}
+	if store.Path != "" {
+		parent := store.Path
+		header.ParentSession = &parent
+		if git := core.CaptureGitContext(header.CWD); git != nil {
+			header.Git, _ = json.Marshal(git)
+		}
+	}
+	forked := &SessionFile{Header: header, byID: make(map[string]int)}
+	if store.Path != "" {
+		if sessionDir == "" {
+			sessionDir = filepath.Dir(store.Path)
+		}
+		forked.Path = SessionPath(sessionDir, header.ID)
+		if err := forked.Rewrite(); err != nil {
+			return nil, nil, err
+		}
+	}
+	return forked, selectedText, nil
 }
