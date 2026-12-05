@@ -6,6 +6,20 @@ import (
 	"testing"
 )
 
+func TestRPCSessionHandleLeaseBlocksReplacement(t *testing.T) {
+	session := NewRPCSession(nil, nil, nil)
+	_, release := session.HandleLease()
+	if session.mu.TryLock() {
+		session.mu.Unlock()
+		t.Fatal("replacement lock acquired while a handle lease was held")
+	}
+	release()
+	if !session.mu.TryLock() {
+		t.Fatal("replacement lock remained blocked after releasing the handle lease")
+	}
+	session.mu.Unlock()
+}
+
 func TestRPCSessionBuffersConnectionEventsUntilPromptResponseFlush(t *testing.T) {
 	var output bytes.Buffer
 	writer := NewLineWriter(&output)
