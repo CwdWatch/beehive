@@ -249,6 +249,13 @@ func addCompletionCacheControl(m map[string]any, cc map[string]any) bool {
 				return true
 			}
 		}
+	case []map[string]any:
+		for i := len(c) - 1; i >= 0; i-- {
+			if c[i]["type"] == "text" {
+				c[i]["cache_control"] = cc
+				return true
+			}
+		}
 	}
 	return false
 }

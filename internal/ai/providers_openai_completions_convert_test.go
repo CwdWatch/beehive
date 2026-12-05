@@ -41,6 +41,29 @@ func TestBuildOpenAICompletionParams(t *testing.T) {
 	}
 }
 
+func TestBuildOpenAICompletionParamsAddsCacheControlToConvertedBlocks(t *testing.T) {
+	model := &Model{ID: "m", Provider: "openai"}
+	ctx := &Context{Messages: []types.Message{{
+		Role: "user",
+		User: &types.UserMessage{Content: types.UserContent{Blocks: []types.UserContentBlock{{Type: "text", Text: "hello"}}}},
+	}}}
+	compat := OpenAICompatSettings{CacheControlFormat: "anthropic", SupportsLongCacheRetention: true}
+	cacheControl := GetOpenAICompletionCacheControl(compat, CacheRetentionLong)
+	params := BuildOpenAICompletionParams(model, ctx, nil, compat, CacheRetentionLong, cacheControl)
+	messages, ok := params["messages"].([]map[string]any)
+	if !ok || len(messages) != 1 {
+		t.Fatalf("unexpected messages: %#v", params["messages"])
+	}
+	blocks, ok := messages[0]["content"].([]map[string]any)
+	if !ok || len(blocks) != 1 {
+		t.Fatalf("unexpected user content: %#v", messages[0]["content"])
+	}
+	controlValue, ok := blocks[0]["cache_control"].(map[string]any)
+	if !ok || controlValue["type"] != "ephemeral" || controlValue["ttl"] != "1h" {
+		t.Fatalf("cache control missing from converted text block: %#v", messages[0])
+	}
+}
+
 func TestParseOpenAICompletionUsageReportedCost(t *testing.T) {
 	model := &Model{Cost: ModelCost{}}
 	got := ParseOpenAICompletionUsage(map[string]any{"prompt_tokens": float64(10), "completion_tokens": float64(5), "prompt_tokens_details": map[string]any{"cached_tokens": float64(4), "cache_write_tokens": float64(2)}, "cost": float64(0.5)}, model, nil)
