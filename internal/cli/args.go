@@ -134,7 +134,6 @@ func ParseArgs(argv []string) Args {
 			i++
 			continue
 		}
-		consumed := false
 		switch x {
 		case "--help", "-h":
 			a.Help = true
@@ -175,7 +174,6 @@ func ParseArgs(argv []string) Args {
 		case "--mode", "--daemon-socket", "--provider", "--model", "--api-key", "--cwd", "--system-prompt", "--append-system-prompt", "--fork", "--session-dir", "--models", "--thinking", "--skill", "--prompt-template", "--goal", "--goal-token-budget", "--autonomous-gate", "--autonomous-gate-retries", "--autonomous-gate-timeout-ms", "--autonomous-max-continuations", "--autonomous-max-turns", "--autonomous-max-tokens", "--autonomous-timeout-ms":
 			v, ok := take(x)
 			if !ok {
-				consumed = true
 				break
 			}
 			switch x {
@@ -322,9 +320,7 @@ func ParseArgs(argv []string) Args {
 				a.Messages = append(a.Messages, x)
 			}
 		}
-		if !consumed {
-			i++
-		}
+		i++
 	}
 	if a.GoalTokenBudget != nil && a.Goal == nil {
 		a.Diagnostics = append(a.Diagnostics, Diagnostic{true, "--goal-token-budget requires --goal"})

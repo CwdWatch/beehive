@@ -18,3 +18,10 @@ func TestParseArgsValidatesAutonomousIntegers(t *testing.T) {
 		t.Fatalf("diagnostics: %#v", a.Diagnostics)
 	}
 }
+
+func TestParseArgsMissingRequiredValueContinues(t *testing.T) {
+	a := ParseArgs([]string{"--mode", "--verbose", "--provider"})
+	if !a.Verbose || len(a.Diagnostics) != 2 || a.Diagnostics[0].Message != "--mode requires a value" || a.Diagnostics[1].Message != "--provider requires a value" {
+		t.Fatalf("unexpected parse: %#v", a)
+	}
+}
