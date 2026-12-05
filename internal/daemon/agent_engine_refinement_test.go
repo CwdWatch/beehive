@@ -9,7 +9,8 @@ import (
 )
 
 func TestHandleRefineBuildsSessionThroughAgentEngine(t *testing.T) {
-	engine, err := NewAgentSessionEngine(AgentEngineConfig{})
+	agentDir := t.TempDir()
+	engine, err := NewAgentSessionEngine(AgentEngineConfig{CWD: agentDir, AgentDir: agentDir})
 	if err != nil {
 		t.Fatal(err)
 	}
