@@ -1,6 +1,9 @@
 package daemon
 
-import "sync"
+import (
+	"sync"
+	"sync/atomic"
+)
 
 // GoalContinuationGate delays goal work until queued input, descendants, and shells settle.
 type GoalContinuationGate struct {
@@ -15,8 +18,9 @@ type GoalContinuationGate struct {
 
 // GoalTurnEndWork is either a continuation or a budget-limit steering item.
 type GoalTurnEndWork struct {
-	Text        string
-	BudgetLimit bool
+	Text          string
+	BudgetLimit   bool
+	PendingHandle *atomic.Bool
 }
 
 // SetCallbacks installs queue admission and purge behavior.
