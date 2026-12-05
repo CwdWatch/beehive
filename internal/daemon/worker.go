@@ -67,6 +67,7 @@ type Worker struct {
 	Work             chan struct{}
 	Engine           SessionEngine
 	cancel           context.CancelFunc
+	turnCancel       context.CancelFunc
 	stateChanged     chan struct{}
 	registration     *RegistrationHandle
 	supervisorClaims atomic.Int64
@@ -95,15 +96,23 @@ func (w *Worker) Start(ctx context.Context) error {
 		if len(batch) == 0 {
 			return TurnSettle{Kind: TurnCompleted}
 		}
-		err := w.Engine.RunPrompt(ctx, promptRequest(batch[0], batch, lane), func(event EngineEvent) bool {
+		turnCtx, turnCancel := context.WithCancel(ctx)
+		w.Mu.Lock()
+		w.turnCancel = turnCancel
+		w.Mu.Unlock()
+		defer func() { turnCancel(); w.Mu.Lock(); w.turnCancel = nil; w.Mu.Unlock() }()
+		err := w.Engine.RunPrompt(turnCtx, promptRequest(batch[0], batch, lane), func(event EngineEvent) bool {
 			payload, marshalErr := json.Marshal(event)
 			if marshalErr != nil {
 				return false
 			}
 			w.Events.Send(SessionEventFrame(payload))
-			return ctx.Err() == nil
+			return turnCtx.Err() == nil
 		})
 		if err != nil {
+			if turnCtx.Err() != nil {
+				return TurnSettle{Kind: TurnAborted, Text: AbortedTurnSettleError}
+			}
 			return TurnSettle{Kind: TurnFailed, Text: err.Error()}
 		}
 		return TurnSettle{Kind: TurnCompleted}

@@ -205,7 +205,7 @@ func (w *Worker) HandlePrompt(payload json.RawMessage, wait bool) DaemonResponse
 		return responseSuccess(nil, command, nil)
 	}
 	settle := <-done
-	if wireErr := settle.wireError(); wireErr != nil {
+	if wireErr := settle.WireError(); wireErr != nil {
 		return responseFailure(nil, command, wireErr, nil)
 	}
 	return responseSuccess(nil, command, nil)
@@ -257,4 +257,61 @@ func (w *Worker) HandleQueue(payload json.RawMessage, lane Lane) DaemonResponse 
 	default:
 	}
 	return responseSuccess(nil, command, map[string]any{"queued": true})
+}
+
+// HandleAbort cancels the active turn and parks queue-visible inputs.
+func (w *Worker) HandleAbort() DaemonResponse {
+	w.requestAbort(false)
+	return responseSuccess(nil, "abort", nil)
+}
+
+// HandleAbortAndSendQueued resumes preserved queue-visible work after aborting the active turn.
+func (w *Worker) HandleAbortAndSendQueued() DaemonResponse {
+	w.requestAbort(true)
+	return responseSuccess(nil, "abort_and_send_queued", nil)
+}
+
+func (w *Worker) requestAbort(sendQueued bool) {
+	if w == nil || w.Core == nil {
+		return
+	}
+	w.Mu.Lock()
+	core := w.Core
+	core.AbortRequested = true
+	core.TurnCancelled = true
+	core.QueuedInputSuspended = true
+	cancel := w.turnCancel
+	cancelInvisible := func(lane []QueuedItem) []QueuedItem {
+		kept := make([]QueuedItem, 0, len(lane))
+		for _, item := range lane {
+			if item.QueueVisible {
+				kept = append(kept, item)
+			} else if item.Done != nil {
+				select {
+				case item.Done <- TurnSettle{Kind: TurnWithdrawn, Text: PromptAbortedBeforeDelivery}:
+				default:
+				}
+			}
+		}
+		return kept
+	}
+	core.Steering = cancelInvisible(core.Steering)
+	core.FollowUp = cancelInvisible(core.FollowUp)
+	resume := sendQueued && !core.ShutdownRequested && (len(core.Steering) > 0 || len(core.FollowUp) > 0)
+	if resume {
+		core.ForcedAllSteering = true
+		core.QueuedInputSuspended = false
+	}
+	close(w.stateChanged)
+	w.stateChanged = make(chan struct{})
+	w.Mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	if resume {
+		select {
+		case w.Work <- struct{}{}:
+		default:
+		}
+	}
 }

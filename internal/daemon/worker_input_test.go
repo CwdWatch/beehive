@@ -116,3 +116,17 @@ func TestWorkerHandleQueueAdmitsVisibleItemsAndResumes(t *testing.T) {
 		t.Fatalf("unexpected queue: %+v", snapshot.FollowUp)
 	}
 }
+
+func TestWorkerAbortParksQueueVisibleInputsThenResumesThem(t *testing.T) {
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "s1"}, nil)
+	worker.Core.Created = true
+	worker.HandleQueue(json.RawMessage(`{"message":"keep"}`), LaneSteering)
+	worker.HandleAbort()
+	if !worker.Core.QueuedInputSuspended || len(worker.Core.Steering) != 1 {
+		t.Fatalf("abort did not park visible queue: %+v", worker.Core)
+	}
+	worker.HandleAbortAndSendQueued()
+	if worker.Core.QueuedInputSuspended || !worker.Core.ForcedAllSteering {
+		t.Fatalf("abort-and-send did not resume preserved inputs: %+v", worker.Core)
+	}
+}
