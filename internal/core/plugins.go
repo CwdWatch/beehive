@@ -4,12 +4,13 @@ import "os"
 
 const PluginProvider = "plugin"
 
-// PluginPython selects the configured plugin or kernel Python interpreter.
-func PluginPython(kernelPython string) string {
+// PluginPython selects the configured plugin interpreter, then the kernel
+// interpreter, then the Python in Beehive's kernel virtual environment.
+func PluginPython() string {
 	for _, key := range []string{"BEEHIVE_PLUGIN_PYTHON", "BEEHIVE_KERNEL_PYTHON"} {
-		if p := os.Getenv(key); p != "" {
-			return p
+		if python := os.Getenv(key); python != "" {
+			return python
 		}
 	}
-	return kernelPython
+	return KernelVenvPython(KernelVenvDir())
 }
