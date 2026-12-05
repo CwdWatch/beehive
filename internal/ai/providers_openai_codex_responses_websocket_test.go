@@ -3,6 +3,7 @@ package ai
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -59,7 +60,7 @@ func TestBuildCachedWebsocketContinuationRejectsMismatches(t *testing.T) {
 
 func TestAcquiredWebsocketSendsResponseCreateAndReadsCompletion(t *testing.T) {
 	requestSeen := make(chan map[string]any, 1)
-	server := httptest.NewServer(websocket.Handler(func(conn *websocket.Conn) {
+	server := httptest.NewServer(testCodexWebsocketHandler(func(conn *websocket.Conn) {
 		var payload string
 		if err := websocket.Message.Receive(conn, &payload); err != nil {
 			return
@@ -116,7 +117,7 @@ func TestAcquiredWebsocketSendsResponseCreateAndReadsCompletion(t *testing.T) {
 
 func TestWebsocketSessionReusesConnectionAndReplaysContinuation(t *testing.T) {
 	requests := make(chan map[string]any, 2)
-	server := httptest.NewServer(websocket.Handler(func(conn *websocket.Conn) {
+	server := httptest.NewServer(testCodexWebsocketHandler(func(conn *websocket.Conn) {
 		for i := 0; i < 2; i++ {
 			var payload string
 			if websocket.Message.Receive(conn, &payload) != nil {
@@ -179,7 +180,7 @@ func TestWebsocketSessionReusesConnectionAndReplaysContinuation(t *testing.T) {
 }
 
 func TestWebsocketInvalidEventIsProtocolError(t *testing.T) {
-	server := httptest.NewServer(websocket.Handler(func(conn *websocket.Conn) {
+	server := httptest.NewServer(testCodexWebsocketHandler(func(conn *websocket.Conn) {
 		var request string
 		if websocket.Message.Receive(conn, &request) != nil {
 			return
@@ -200,5 +201,12 @@ func TestWebsocketInvalidEventIsProtocolError(t *testing.T) {
 	terminal := <-events
 	if terminal.Terminal == nil || terminal.Terminal.Protocol == nil || !strings.HasPrefix(terminal.Terminal.Protocol.Message, "Invalid Codex WebSocket JSON:") {
 		t.Fatalf("expected JSON protocol failure, got %#v", terminal)
+	}
+}
+
+func testCodexWebsocketHandler(handler func(*websocket.Conn)) http.Handler {
+	return websocket.Server{
+		Handler:   websocket.Handler(handler),
+		Handshake: func(*websocket.Config, *http.Request) error { return nil },
 	}
 }
