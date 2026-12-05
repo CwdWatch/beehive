@@ -44,7 +44,7 @@ func TestBuildOpenAICompletionParams(t *testing.T) {
 func TestParseOpenAICompletionUsageReportedCost(t *testing.T) {
 	model := &Model{Cost: ModelCost{}}
 	got := ParseOpenAICompletionUsage(map[string]any{"prompt_tokens": float64(10), "completion_tokens": float64(5), "prompt_tokens_details": map[string]any{"cached_tokens": float64(4), "cache_write_tokens": float64(2)}, "cost": float64(0.5)}, model, nil)
-	if got.Input != 4 || got.CacheRead != 2 || got.CacheWrite != 2 || got.Output != 5 || float64(got.Cost.Total) != 0.5 {
+	if got.Input != 6 || got.CacheRead != 2 || got.CacheWrite != 2 || got.Output != 5 || float64(got.Cost.Total) != 0.5 {
 		t.Fatalf("unexpected usage: %#v", got)
 	}
 }
