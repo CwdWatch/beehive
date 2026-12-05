@@ -121,18 +121,21 @@ func (e *AgentSessionEngine) runPromptInner(ctx context.Context, request PromptR
 			return run(ctx, request, emit)
 		}
 	}
-	if ctx.Err() != nil {
-		return ctx.Err()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	model, err := e.ResolveModel()
+	if err != nil {
+		return err
+	}
+	if err := e.EnsureCoreSessionAsync(ctx, model); err != nil {
+		return err
 	}
 	handles := e.BuiltHandles()
 	if handles == nil || handles.Session == nil || handles.Session.Session == nil || handles.TurnAgent == nil {
 		return errors.New("session not built")
 	}
 	live := handles.Session.Session
-	model, err := e.ResolveModel()
-	if err != nil {
-		return err
-	}
 	effectiveThinking := e.EffectiveThinkingLevel()
 	e.serviceTierMu.RLock()
 	serviceTier := e.serviceTier
@@ -251,7 +254,32 @@ func (e *AgentSessionEngine) runPromptInner(ctx context.Context, request PromptR
 				}
 			}
 		}
-		value, ok, err := agentEventValue(event)
+		var value EngineEvent
+		var ok bool
+		var err error
+		if event.Kind == "messageEnd" && event.Message != nil {
+			kind := ""
+			switch {
+			case event.Message.Assistant != nil:
+				kind = "assistant_message"
+			case event.Message.ToolResult != nil:
+				kind = "tool_result_message"
+			case event.Message.User != nil:
+				kind = "user_message"
+			}
+			if kind != "" {
+				var message map[string]any
+				message, err = sessionWireValue(*event.Message)
+				if err == nil {
+					value, err = EngineEventValue(kind, map[string]any{"message": message})
+					ok = err == nil
+				}
+			} else {
+				value, ok, err = agentEventValue(event)
+			}
+		} else {
+			value, ok, err = agentEventValue(event)
+		}
 		if err != nil {
 			return err
 		}

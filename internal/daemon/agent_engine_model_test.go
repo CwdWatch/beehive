@@ -1,6 +1,10 @@
 package daemon
 
 import (
+	"context"
+	"encoding/json"
+	"os"
+	"strings"
 	"testing"
 
 	"github.com/csmoke66/beehive/internal/core"
@@ -155,5 +159,54 @@ func TestFauxModelFromScriptRegistersModel(t *testing.T) {
 	}
 	if model.ID != "scripted" || model.Provider != "faux" {
 		t.Fatalf("faux model = %s/%s", model.Provider, model.ID)
+	}
+}
+
+func TestWorkerFauxPromptPersistsAssistantText(t *testing.T) {
+	dir := t.TempDir()
+	script := json.RawMessage(`{"engine":"faux","modelId":"daemon-engine-e2e","responses":[{"content":[{"type":"text","text":"hello from faux"}]}]}`)
+	config := WorkerConfig{AgentDir: dir, Script: script}
+	worker := NewWorker(config, workerEngineFromConfig(config, nil))
+	if err := worker.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		worker.Stop()
+		if engine, ok := worker.Engine.(*AgentSessionEngine); ok {
+			engine.Close()
+			if handles := engine.BuiltHandles(); handles != nil && handles.Session != nil && handles.Session.Provisioner != nil {
+				handles.Session.Provisioner.KillAndWait()
+			}
+		}
+	}()
+	created := worker.HandleCreate(context.Background(), json.RawMessage(`{"cwd":"`+dir+`"}`))
+	if !created.Success {
+		t.Fatalf("create session: %+v", created)
+	}
+	prompt := worker.HandlePrompt(json.RawMessage(`{"message":"test prompt"}`), true)
+	if !prompt.Success {
+		if prompt.Error != nil {
+			t.Fatalf("prompt session: %s", *prompt.Error)
+		}
+		t.Fatalf("prompt session: %+v", prompt)
+	}
+	messages := worker.HandleGetMessages(json.RawMessage(`{}`))
+	if !messages.Success {
+		t.Fatalf("get messages: %+v", messages)
+	}
+	messageBytes, err := json.Marshal(messages.Data.(map[string]any)["messages"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(messageBytes), "test prompt") || !strings.Contains(string(messageBytes), "hello from faux") {
+		t.Fatalf("prompt/assistant text missing from get_messages: %s", messageBytes)
+	}
+	sessionFile := worker.Snapshot().Store.Path
+	transcript, err := os.ReadFile(sessionFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(transcript), "test prompt") || !strings.Contains(string(transcript), "hello from faux") {
+		t.Fatalf("prompt/assistant text missing from session file: %s", transcript)
 	}
 }
