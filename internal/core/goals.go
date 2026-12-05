@@ -204,7 +204,7 @@ func StaleActiveGoalFailure(entries []types.FileEntry) *string {
 			}
 			var state types.GoalState
 			if json.Unmarshal(raw, &state) != nil {
-				return nil
+				continue
 			}
 			if state.Status != types.GoalStatusActive {
 				return nil
