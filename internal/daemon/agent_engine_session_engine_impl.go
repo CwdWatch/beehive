@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -131,24 +132,31 @@ func (e *AgentSessionEngine) SetQueueModes(steering, followUp string) {
 	}
 }
 
-// RestoreSessionModel restores the persisted model/thinking choice unless create flags pin it.
-func (e *AgentSessionEngine) RestoreSessionModel(path string, preRead *RestoredSessionSettings) {
+// RestoreSessionModel reloads the active session's persisted model choice.
+func (e *AgentSessionEngine) RestoreSessionModel(path string) error {
+	e.SetSessionFile(path)
+	e.RestoreSessionModelWithContext(path, nil)
+	return nil
+}
+
+// RestoreSessionModelWithContext restores saved model/thinking values unless create flags pin them.
+func (e *AgentSessionEngine) RestoreSessionModelWithContext(path string, preRead *SavedSessionContext) {
 	if path == "" {
 		return
 	}
 	e.modelSelection.Restore()
-	var saved RestoredSessionSettings
+	var saved *SavedSessionContext
 	if preRead != nil {
-		saved = *preRead
+		saved = preRead
 	} else {
-		session, err := OpenSessionFile(path)
-		if err != nil {
-			return
-		}
-		saved = session.RestoredSettings()
+		saved = SavedSessionContextForFile(path)
 	}
-	if e.modelSelection.Current().Thinking == nil && saved.ThinkingLevel != "" {
-		level := saved.ThinkingLevel
+	if saved == nil {
+		return
+	}
+	selection := e.modelSelection.Current()
+	if selection.Thinking == nil && saved.Thinking != nil {
+		level := *saved.Thinking
 		e.modelSelection.Configure(EngineModelSelection{Thinking: &level})
 	}
 	if e.modelSelection.Current().Model != nil || saved.Model == nil {
@@ -164,20 +172,26 @@ func (e *AgentSessionEngine) RestoreSessionModel(path string, preRead *RestoredS
 	}
 	decision := RestoredSessionModel{SessionFile: path}
 	if restored != nil {
-		p, m := restored.Provider, restored.ID
-		decision.Provider = &p
-		decision.Model = &m
-		e.modelSelection.Configure(EngineModelSelection{Provider: &p, Model: &m})
+		p, id := restored.Provider, restored.ID
+		decision.Provider, decision.Model = &p, &id
 	} else {
+		e.restoredModelMu.Lock()
+		e.restoredModel = &RestoredSessionModel{SessionFile: path}
+		e.restoredModelMu.Unlock()
 		message := fmt.Sprintf("Could not restore model %s/%s", provider, modelID)
 		if fallback, err := e.ResolveModel(); err == nil {
 			message = fmt.Sprintf("%s. Using %s/%s", message, fallback.Provider, fallback.ID)
 		}
+		fmt.Fprintln(os.Stderr, message)
 		decision.FallbackMessage = &message
 	}
 	e.restoredModelMu.Lock()
 	e.restoredModel = &decision
 	e.restoredModelMu.Unlock()
+	e.modelSelection.mu.Lock()
+	e.modelSelection.effectiveThinking = nil
+	e.modelSelection.mu.Unlock()
+	_ = e.EffectiveThinkingLevel()
 }
 
 // ModelFallbackMessage returns the restore warning only for the current session file.

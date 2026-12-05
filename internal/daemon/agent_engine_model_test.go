@@ -121,3 +121,29 @@ func TestEffectiveThinkingUsesStartupScopeThinking(t *testing.T) {
 		t.Fatalf("thinking level = %q, want scoped high", got)
 	}
 }
+
+func TestRestoreSessionModelKeepsSavedChoiceOutOfExplicitSelection(t *testing.T) {
+	models := []types.Model{
+		{ID: "restored", Name: "Restored", Provider: "provider", Api: "openai-completions"},
+		{ID: "default", Name: "Default", Provider: "provider", Api: "openai-completions"},
+	}
+	engine := &AgentSessionEngine{
+		config:         AgentEngineConfig{CWD: t.TempDir(), AgentDir: t.TempDir()},
+		modelSelection: NewModelSelectionState(EngineModelSelection{}),
+		modelRegistry:  core.NewModelRegistry(models, []string{"provider"}),
+	}
+	path := "/sessions/restore.jsonl"
+	engine.SetSessionFile(path)
+	model := [2]string{"provider", "restored"}
+	engine.RestoreSessionModelWithContext(path, &SavedSessionContext{Model: &model})
+	if engine.CurrentSelection().Model != nil {
+		t.Fatal("saved model was promoted to an explicit create selection")
+	}
+	got, err := engine.ResolveModel()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ID != "restored" {
+		t.Fatalf("resolved model = %q, want restored", got.ID)
+	}
+}
