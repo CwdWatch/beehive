@@ -115,7 +115,7 @@ func TestEffectiveThinkingUsesStartupScopeThinking(t *testing.T) {
 		modelSelection: NewModelSelectionState(EngineModelSelection{}),
 		modelRegistry:  core.NewModelRegistry([]types.Model{model}, []string{"provider"}),
 	}
-	level := types.ThinkingLevelHigh
+	level := types.ThinkingHigh
 	engine.ConfigureStartupScope(StartupScope{ScopedModels: []ScopedModel{{Model: model, ThinkingLevel: &level}}})
 	if got := engine.EffectiveThinkingLevel(); got != "high" {
 		t.Fatalf("thinking level = %q, want scoped high", got)
@@ -133,7 +133,7 @@ func TestRestoreSessionModelKeepsSavedChoiceOutOfExplicitSelection(t *testing.T)
 		modelRegistry:  core.NewModelRegistry(models, []string{"provider"}),
 	}
 	path := "/sessions/restore.jsonl"
-	engine.SetSessionFile(path)
+	engine.SetSessionFile(&path)
 	model := [2]string{"provider", "restored"}
 	engine.RestoreSessionModelWithContext(path, &SavedSessionContext{Model: &model})
 	if engine.CurrentSelection().Model != nil {

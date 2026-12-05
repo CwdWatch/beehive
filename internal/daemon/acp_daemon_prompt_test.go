@@ -7,6 +7,14 @@ import (
 	"github.com/csmoke66/beehive/internal/core"
 )
 
+func drainAcpFrames(sink AcpFrameSink) []map[string]any {
+	frames := make([]map[string]any, 0, len(sink))
+	for len(sink) != 0 {
+		frames = append(frames, <-sink)
+	}
+	return frames
+}
+
 type promptBackend struct{}
 
 func (promptBackend) Prompt(string, string, string, []AcpImageBlock) (<-chan map[string]any, AcpPromptResponse, error) {
@@ -87,11 +95,12 @@ func TestAcpPromptPublishesCompletionAndQuiescenceBeforeReply(t *testing.T) {
 	if reply["result"].(map[string]any)["stopReason"] != "max_tokens" {
 		t.Fatalf("%v", reply)
 	}
-	if len(sink) != 3 {
-		t.Fatalf("frames=%d", len(sink))
+	frames := drainAcpFrames(sink)
+	if len(frames) != 3 {
+		t.Fatalf("frames=%d", len(frames))
 	}
-	if sink[0]["method"] != "session/update" || sink[2]["method"] != "session/update" {
-		t.Fatalf("%v", sink)
+	if frames[0]["method"] != "session/update" || frames[2]["method"] != "session/update" {
+		t.Fatalf("%v", frames)
 	}
 	if s.AcpFinishPrompt("turn") {
 		t.Fatal("turn should have been released")
@@ -118,7 +127,11 @@ func TestAcpPromptFailureSealsTurnAndPublishesErrorBoundary(t *testing.T) {
 	if reply["error"] == nil || producer.ActivePromptTurn() != 0 || state.AcpFinishPrompt("turn") {
 		t.Fatalf("reply=%v active=%d", reply, producer.ActivePromptTurn())
 	}
-	last := sink[len(sink)-1]["params"].(map[string]any)["update"].(map[string]any)
+	frames := drainAcpFrames(sink)
+	if len(frames) == 0 {
+		t.Fatal("no prompt frames")
+	}
+	last := frames[len(frames)-1]["params"].(map[string]any)["update"].(map[string]any)
 	meta := last["_meta"].(map[string]any)[BeehiveMetaNamespace].(map[string]any)
 	if meta["terminalQuiescenceExpected"] != false || meta["outcome"] != BeehiveError {
 		t.Fatalf("meta=%#v", meta)
@@ -143,7 +156,11 @@ func TestAcpPromptWorkerFailurePublishesErrorBoundary(t *testing.T) {
 	if reply["error"] == nil {
 		t.Fatalf("reply=%v", reply)
 	}
-	last := sink[len(sink)-1]["params"].(map[string]any)["update"].(map[string]any)
+	frames := drainAcpFrames(sink)
+	if len(frames) == 0 {
+		t.Fatal("no prompt frames")
+	}
+	last := frames[len(frames)-1]["params"].(map[string]any)["update"].(map[string]any)
 	meta := last["_meta"].(map[string]any)[BeehiveMetaNamespace].(map[string]any)
 	if meta["terminalQuiescenceExpected"] != false || meta["outcome"] != BeehiveError {
 		t.Fatalf("meta=%#v", meta)
