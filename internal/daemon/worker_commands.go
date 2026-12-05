@@ -340,6 +340,8 @@ func (w *Worker) DispatchCommand(ctx context.Context, command string, payload js
 		return w.HandleGetSessionHeader()
 	case WorkerHandlerHandleGetSessionStats:
 		return w.HandleGetSessionStats()
+	case WorkerHandlerHandleGetMessages:
+		return w.HandleGetMessages(payload)
 	case WorkerHandlerHandleAbortAndClearQueue:
 		return w.HandleAbortAndClearQueue()
 	default:

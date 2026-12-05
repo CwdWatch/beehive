@@ -319,3 +319,23 @@ func TestWorkerGetSessionHeaderAndStats(t *testing.T) {
 		t.Fatalf("session stats: %+v", stats)
 	}
 }
+
+func TestWorkerGetMessagesSupportsTranscriptPages(t *testing.T) {
+	store := &SessionFile{byID: map[string]int{}}
+	for _, message := range []string{`{"role":"user","content":"one"}`, `{"role":"assistant","content":"two"}`} {
+		if _, err := store.PersistEntry("message", map[string]json.RawMessage{"message": json.RawMessage(message)}, "2024-01-01T00:00:00Z"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "s1"}, nil)
+	worker.Core.Created = true
+	worker.Core.Store = store
+	response := worker.DispatchCommand(context.Background(), "get_messages", json.RawMessage(`{"page":{"from":"start","limit":1}}`))
+	if !response.Success {
+		t.Fatalf("messages: %+v", response)
+	}
+	data := response.Data.(map[string]any)
+	if len(data["messages"].([]json.RawMessage)) != 1 || !data["more"].(bool) {
+		t.Fatalf("page: %#v", data)
+	}
+}

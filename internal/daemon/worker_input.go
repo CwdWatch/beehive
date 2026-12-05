@@ -701,3 +701,35 @@ func (w *Worker) HandleGetSessionStats() DaemonResponse {
 	}
 	return responseSuccess(nil, command, SessionStats(core.Store, window))
 }
+
+// HandleGetMessages returns the persisted transcript or a bounded branch page.
+func (w *Worker) HandleGetMessages(payload json.RawMessage) DaemonResponse {
+	const command = "get_messages"
+	if w == nil || w.Core == nil {
+		return responseFailure(nil, command, "Session is not available", nil)
+	}
+	core := w.Snapshot()
+	if !core.Created {
+		return responseFailure(nil, command, "Session is not available", nil)
+	}
+	if core.Store == nil {
+		return responseFailure(nil, command, "History branch changed", nil)
+	}
+	page := transcriptPage(payload)
+	if page == nil {
+		return responseSuccess(nil, command, map[string]any{"messages": core.Store.Messages()})
+	}
+	historyLeaf := core.Store.LeafID
+	var request map[string]json.RawMessage
+	_ = json.Unmarshal(payload, &request)
+	if raw, ok := request["historyLeafId"]; ok {
+		if json.Unmarshal(raw, &historyLeaf) != nil || !core.Store.BranchContains(historyLeaf) {
+			return responseFailure(nil, command, "History branch changed", nil)
+		}
+	}
+	rows := core.Store.TranscriptPage(*page)
+	if rows == nil {
+		return responseFailure(nil, command, "History branch changed", nil)
+	}
+	return responseSuccess(nil, command, map[string]any{"messages": rows.Messages, "firstEntryId": rows.FirstEntryID, "lastEntryId": rows.LastEntryID, "more": rows.More, "historyLeafId": historyLeaf})
+}
