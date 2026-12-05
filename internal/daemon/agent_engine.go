@@ -109,6 +109,7 @@ type AgentSessionEngine struct {
 	globalMaxDepthWriter    func(uint64) error
 	autoCompactionEnabled   atomic.Bool
 	autoCompactionAbort     *autoCompactionAbortController
+	overflowRecovery        OverflowRecoveryGuard
 	turnBoundary            *TurnBoundary
 	goalContinuation        *GoalContinuationGate
 	autonomousContinuation  *AutonomousContinuationGate

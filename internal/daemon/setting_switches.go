@@ -200,7 +200,7 @@ func (w *Worker) HandleSetServiceTier(payload json.RawMessage) DaemonResponse {
 		w.Core.ActiveServiceTier = &active
 		cwd = w.Core.CWD
 		if preferenceChanged && w.Core.Store != nil {
-			_ = w.Core.Store.AppendServiceTierChange(req.ServiceTier)
+			_, _ = w.Core.Store.PersistEntry("service_tier_change", sessionEntryFields(map[string]any{"serviceTier": req.ServiceTier}), NowISO())
 		}
 		if e != nil {
 			e.ConfigureServiceTier(&effective)

@@ -89,13 +89,23 @@ func (s *SessionEngine) ConsultGoalContinuation(trigger ContinuationTrigger, wor
 }
 
 // FailGoalForTerminalError records an error stop without ending the goal.
-func (s *SessionEngine) FailGoalForTerminalError(errorMessage *string) error {
+func (s *SessionEngine) FailGoalForTerminalError(errorMessage, providerFailureKind *string) error {
 	s.goalMu.Lock()
 	defer s.goalMu.Unlock()
 	if s.Session == nil || s.Session.Session == nil || s.GoalDriver == nil {
 		return errors.New("session is unavailable")
 	}
-	return s.GoalDriver.FinishForTerminalMessage(s.Session.Session, agent.StopReasonError, errorMessage)
+	return s.GoalDriver.FinishForTerminalMessage(s.Session.Session, agent.StopReasonError, errorMessage, providerFailureKind)
+}
+
+// GoalBackoffWakeAt returns the active goal's pending no-progress deadline.
+func (s *SessionEngine) GoalBackoffWakeAt() *uint64 {
+	s.goalMu.Lock()
+	defer s.goalMu.Unlock()
+	if s.GoalDriver == nil {
+		return nil
+	}
+	return s.GoalDriver.BackoffWakeAt()
 }
 
 // GoalState returns the current goal state with its live creation-based age.

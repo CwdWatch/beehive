@@ -53,7 +53,7 @@ func PrepareSocketPath(path string) error {
 	} else if err := EnsureDir(parent); err != nil {
 		return err
 	}
-	st, err := os.Lstat(path)
+	_, err := os.Lstat(path)
 	if os.IsNotExist(err) {
 		return nil
 	}

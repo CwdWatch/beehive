@@ -68,7 +68,7 @@ func ConsultGoalContinuation(runtime *SessionRuntime, session *SessionManager, l
 	}
 	failure := err.Error()
 	log.Printf("beehive: goal continuation mint failed the persist: %s", failure)
-	if finishErr := driver.FinishForTerminalMessage(session, agent.StopReasonError, &failure); finishErr != nil {
+	if finishErr := driver.FinishForTerminalMessage(session, agent.StopReasonError, &failure, nil); finishErr != nil {
 		log.Printf("beehive: goal error finish also failed: %v", finishErr)
 	}
 	return GoalNotMinted(dropFailedPair)

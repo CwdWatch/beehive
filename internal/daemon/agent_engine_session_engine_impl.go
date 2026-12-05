@@ -205,6 +205,7 @@ func (e *AgentSessionEngine) RunPrompt(ctx context.Context, request PromptReques
 	var stopped atomic.Bool
 	var settledAssistant atomic.Bool
 	var abortedAssistant atomic.Bool
+	var terminalErrorAssistant atomic.Bool
 	var trackedEmit func(EngineEvent) bool
 	if emit != nil {
 		trackedEmit = e.GoalTrackingEmit(emit)
@@ -219,6 +220,7 @@ func (e *AgentSessionEngine) RunPrompt(ctx context.Context, request PromptReques
 			assistant := event.Message.Assistant
 			settledAssistant.Store(true)
 			abortedAssistant.Store(assistant.StopReason == agent.StopReasonAborted)
+			terminalErrorAssistant.Store(assistant.StopReason == agent.StopReasonError)
 			if assistant.StopReason != agent.StopReasonError && assistant.StopReason != agent.StopReasonAborted {
 				if session := handles.AutonomousBoundary.Session; session != nil {
 					usage := types.Usage{
@@ -286,7 +288,7 @@ func (e *AgentSessionEngine) RunPrompt(ctx context.Context, request PromptReques
 	if stopped.Load() {
 		return context.Canceled
 	}
-	if settledAssistant.Load() && !abortedAssistant.Load() && !errors.Is(promptErr, context.Canceled) {
+	if settledAssistant.Load() && !abortedAssistant.Load() && !terminalErrorAssistant.Load() && !errors.Is(promptErr, context.Canceled) {
 		workUnsettled := e.refreshGoalContinuationWork()
 		if _, err := e.admitGoalContinuation(ctx, core.ContinuationTriggerTurnEnd, workUnsettled); err != nil {
 			return errors.Join(promptErr, err)

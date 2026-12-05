@@ -337,11 +337,11 @@ func (d *GoalDriver) Complete(session *SessionManager) error {
 	next.LastError = nil
 	return d.SetState(session, next)
 }
-func (d *GoalDriver) FinishForTerminalMessage(session *SessionManager, stopReason agent.StopReason, errorMessage *string) error {
+func (d *GoalDriver) FinishForTerminalMessage(session *SessionManager, stopReason agent.StopReason, errorMessage, providerFailureKind *string) error {
 	if stopReason != agent.StopReasonError {
 		return nil
 	}
-	return d.RecordFailedTurn(session, errorMessage, nil)
+	return d.RecordFailedTurn(session, errorMessage, providerFailureKind)
 }
 func (d *GoalDriver) RecordFailedTurn(session *SessionManager, errorMessage, providerFailureKind *string) error {
 	if d.state.Status != types.GoalStatusActive {

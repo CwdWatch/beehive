@@ -269,7 +269,7 @@ func (s *PrintGoalSurface) DriveBoundary(ctx context.Context, engine *core.Sessi
 		}
 		last := engine.Session.LatestSettledAssistant()
 		if last != nil && last.StopReason == agent.StopReasonError {
-			if err := engine.FailGoalForTerminalError(last.ErrorMessage); err != nil {
+			if err := engine.FailGoalForTerminalError(last.ErrorMessage, nil); err != nil {
 				return err
 			}
 			s.publishGoal(engine, false)

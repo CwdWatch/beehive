@@ -97,24 +97,24 @@ type RotatingLog struct {
 }
 
 func NewRotatingLog(path string) *RotatingLog {
-	return &RotatingLog{path: path, maxBytes: 5 * 1024 * 1024}
+	return &RotatingLog{Path: path, maxBytes: 5 * 1024 * 1024}
 }
 func (l *RotatingLog) Append(line string) {
-	_ = os.MkdirAll(filepath.Dir(l.path), 0700)
+	_ = os.MkdirAll(filepath.Dir(l.Path), 0700)
 	max := l.maxBytes
 	if max == 0 {
 		max = 5 * 1024 * 1024
 	}
 	payload := []byte(line + "\n")
-	f, e := os.OpenFile(l.path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+	f, e := os.OpenFile(l.Path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
 	if e != nil {
 		return
 	}
 	st, e := f.Stat()
 	if e == nil && st.Size()+int64(len(payload)) > max {
 		_ = f.Close()
-		_ = os.Rename(l.path, strings.TrimSuffix(l.path, filepath.Ext(l.path))+".log.1")
-		f, e = os.OpenFile(l.path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+		_ = os.Rename(l.Path, strings.TrimSuffix(l.Path, filepath.Ext(l.Path))+".log.1")
+		f, e = os.OpenFile(l.Path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
 		if e != nil {
 			return
 		}
