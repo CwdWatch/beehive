@@ -23,30 +23,31 @@ type RemoteSlice struct {
 // AttemptRemote asks a supported provider to compact the attempt's message slice.
 func AttemptRemote(attempt CompactionAttempt, options CompactOptions, bill *SummaryBill) *RemoteSlice {
 	inputs := options.Remote
-	if inputs == nil || !ai.SupportsRemoteCompaction(options.Model) {
+	if inputs == nil || !ai.SupportsRemoteCompaction(&options.Model) {
 		return nil
 	}
-	messages := make([]types.Message, 0, len(attempt.History)+len(attempt.TurnPrefixMessages)+1)
+	all := append([]AgentMessage(nil), attempt.History...)
 	if previous := attempt.PreviousCompaction; previous != nil {
-		text := previous.Summary
-		messages = append(messages, types.Message{Role: "user", User: &types.UserMessage{Content: types.UserContent{Text: text}}})
+		prior := types.CompactionSummaryMessage{Summary: previous.Summary, TokensBefore: previous.TokensBefore, CustomInstructions: previous.CustomInstructions, HarnessDigest: previous.HarnessDigest, HarnessStateFingerprint: previous.HarnessStateFingerprint, Remote: previous.Remote}
+		raw, _ := json.Marshal(prior)
+		all = append([]AgentMessage{{Role: "compactionSummary", Content: raw}}, all...)
 	}
-	all := append(append([]AgentMessage(nil), attempt.History...), attempt.TurnPrefixMessages...)
-	for _, message := range all {
+	all = append(all, attempt.TurnPrefixMessages...)
+	messages := make([]types.Message, 0, len(all))
+	for _, message := range LoopConvertToLLM(all).Messages {
 		switch message.RoleName() {
 		case "user":
 			if message.User == nil {
 				continue
 			}
-			contentJSON, err := json.Marshal(message.User.Content)
+			raw, err := json.Marshal(message.User)
 			if err != nil {
 				continue
 			}
-			var content types.UserContent
-			if json.Unmarshal(contentJSON, &content) != nil {
-				continue
+			var user types.UserMessage
+			if json.Unmarshal(raw, &user) == nil {
+				messages = append(messages, types.Message{Role: "user", User: &user})
 			}
-			messages = append(messages, types.Message{Role: "user", User: &types.UserMessage{Content: content, Timestamp: uint64(message.User.Timestamp)}})
 		case "assistant":
 			if message.Assistant == nil {
 				continue
@@ -84,7 +85,11 @@ func AttemptRemote(attempt CompactionAttempt, options CompactOptions, bill *Summ
 	if options.Abort != nil {
 		signal = options.Abort.Context()
 	}
-	output, err := ai.CompactRemote(options.Model, aiContext, ai.StreamOptions{Signal: signal, MaxTokens: &maxTokens, SessionID: &sessionID, APIKey: options.APIKey}, &prompt)
+	signal, cancel := context.WithCancel(signal)
+	defer cancel()
+	streamOptions := ai.StreamOptions{Signal: signal, MaxTokens: &maxTokens, SessionID: &sessionID, APIKey: options.APIKey}
+	CompactionTrace("compact.remote_request", map[string]any{"provider": options.Model.Provider, "model": options.Model.ID})
+	output, err := ai.CompactRemote(&options.Model, &aiContext, &streamOptions, &prompt)
 	if err != nil {
 		CompactionTrace("compact.remote_failed", map[string]any{"error": err.Error()})
 		return nil
@@ -92,6 +97,7 @@ func AttemptRemote(attempt CompactionAttempt, options CompactOptions, bill *Summ
 	if bill != nil {
 		bill.Add(options.Model, &output.Usage)
 	}
+	CompactionTrace("compact.remote_resolved", map[string]any{"requestId": output.RequestID, "readableSummary": output.Summary != nil})
 	remote := types.RemoteCompaction{Provider: options.Model.Provider, Model: options.Model.ID, Payload: output.Payload}
 	result := &RemoteSlice{Remote: remote}
 	if output.Summary != nil {

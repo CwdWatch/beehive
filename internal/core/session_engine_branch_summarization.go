@@ -3,8 +3,11 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 
+	"github.com/csmoke66/beehive/internal/agent"
+	"github.com/csmoke66/beehive/internal/ai"
 	"github.com/csmoke66/beehive/internal/types"
 )
 
@@ -36,18 +39,20 @@ type branchEntryIdentity struct {
 }
 
 func branchEntryMeta(entry types.FileEntry) (branchEntryIdentity, bool) {
-	raw := entry.Data
-	if len(raw) == 0 {
-		raw = entry.Raw
+	meta := branchEntryIdentity{ID: entry.ID, ParentID: entry.ParentID, Type: entry.Type}
+	if raw, ok := entry.Fields.Values["id"]; ok {
+		_ = json.Unmarshal(raw, &meta.ID)
 	}
-	var meta branchEntryIdentity
-	if len(raw) > 0 && json.Unmarshal(raw, &meta) == nil && meta.ID != "" {
-		return meta, true
+	if raw, ok := entry.Fields.Values["parentId"]; ok && string(raw) != "null" {
+		var parent string
+		if json.Unmarshal(raw, &parent) == nil {
+			meta.ParentID = &parent
+		}
 	}
-	if entry.ID != "" {
-		return branchEntryIdentity{ID: entry.ID, ParentID: entry.ParentID, Type: entry.Type}, true
+	if raw, ok := entry.Fields.Values["type"]; ok {
+		_ = json.Unmarshal(raw, &meta.Type)
 	}
-	return meta, false
+	return meta, meta.ID != ""
 }
 func parentPath(entries []types.FileEntry, leafID string) []string {
 	path := make([]string, 0)
@@ -124,72 +129,45 @@ func CollectEntriesForBranchSummary(entries []types.FileEntry, oldLeafID *string
 	return CollectEntriesResult{Entries: collected, CommonAncestorID: common}
 }
 func branchSummaryMessage(entry types.FileEntry) (types.AgentMessage, bool) {
-	raw := entry.Data
-	if len(raw) == 0 {
-		raw = entry.Raw
-	}
-	var envelope struct {
-		Type string          `json:"type"`
-		Data json.RawMessage `json:"data"`
-	}
-	if len(raw) == 0 || json.Unmarshal(raw, &envelope) != nil {
+	fields := entry.Fields.Values
+	timestamp := TimestampToMillis(entry.Timestamp)
+	switch entry.Type {
+	case "message":
+		var message types.AgentMessage
+		if json.Unmarshal(fields["message"], &message) != nil || message.Role == "" {
+			return types.AgentMessage{}, false
+		}
+		return message, true
+	case "custom_message":
+		kind := rawString(fields, "customType")
+		if kind == "harness_digest" || kind == IPYTHON_STATE_CUSTOM_TYPE {
+			return types.AgentMessage{}, false
+		}
+		return customMessageAgentMessage(entry), true
+	case "branch_summary":
+		summary := rawString(fields, "summary")
+		if summary == "" {
+			return types.AgentMessage{}, false
+		}
+		return makeAgentMessage("branchSummary", map[string]any{"summary": summary, "fromId": rawString(fields, "fromId"), "timestamp": timestamp}), true
+	case "compaction":
+		summary := rawString(fields, "summary")
+		var tokens uint64
+		_ = json.Unmarshal(fields["tokensBefore"], &tokens)
+		payload := map[string]any{"summary": summary, "tokensBefore": tokens, "timestamp": timestamp}
+		for _, key := range []string{"customInstructions", "harnessDigest", "harnessStateFingerprint", "remote"} {
+			if raw := fields[key]; len(raw) > 0 && string(raw) != "null" {
+				payload[key] = json.RawMessage(raw)
+			}
+		}
+		return makeAgentMessage("compactionSummary", payload), true
+	default:
 		return types.AgentMessage{}, false
 	}
-	// The payload decoder is deliberately selected by entry kind; metadata and
-	// unknown fields remain in the source entry and are not rewritten.
-	var msg types.AgentMessage
-	switch strings.ToLower(envelope.Type) {
-	case "message":
-		var content map[string]json.RawMessage
-		if json.Unmarshal(envelope.Data, &content) != nil {
-			return msg, false
-		}
-		var role string
-		_ = json.Unmarshal(content["role"], &role)
-		msg.Role = role
-		msg.Raw = append(json.RawMessage(nil), envelope.Data...)
-		return msg, role != ""
-	case "custommessage", "custom_message":
-		var payload struct {
-			CustomType string          `json:"customType"`
-			Content    json.RawMessage `json:"content"`
-			Display    bool            `json:"display"`
-			Timestamp  uint64          `json:"timestamp"`
-		}
-		if json.Unmarshal(envelope.Data, &payload) != nil || payload.CustomType == "harness_digest" || payload.CustomType == IPYTHON_STATE_CUSTOM_TYPE {
-			return msg, false
-		}
-		msg.Role = "custom"
-		msg.Raw, _ = json.Marshal(map[string]any{"role": "custom", "customType": payload.CustomType, "content": payload.Content, "timestamp": payload.Timestamp})
-		return msg, true
-	case "branchsummary", "branch_summary":
-		var payload struct {
-			Summary   string `json:"summary"`
-			Timestamp uint64 `json:"timestamp"`
-		}
-		if json.Unmarshal(envelope.Data, &payload) != nil {
-			return msg, false
-		}
-		msg.Role = "branchSummary"
-		msg.Raw, _ = json.Marshal(map[string]any{"role": "branchSummary", "summary": payload.Summary, "timestamp": payload.Timestamp})
-		return msg, true
-	case "compaction", "compactionSummary", "compaction_summary":
-		var payload struct {
-			Summary   string `json:"summary"`
-			Timestamp uint64 `json:"timestamp"`
-		}
-		if json.Unmarshal(envelope.Data, &payload) != nil {
-			return msg, false
-		}
-		msg.Role = "compactionSummary"
-		msg.Raw, _ = json.Marshal(map[string]any{"role": "compactionSummary", "summary": payload.Summary, "timestamp": payload.Timestamp})
-		return msg, true
-	}
-	return msg, false
 }
 
 const branchSummaryPreamble = "The user explored a different conversation branch before returning here.\nSummary of that exploration:\n\n"
-const branchSummaryPrompt = "Create a structured summary of this conversation branch for context when returning later.\n\nUse this EXACT format:\n\n## Goal\n[What was the user trying to accomplish in this branch?]\n\n## Constraints & Preferences\n- [Any constraints, preferences, or requirements mentioned]\n- [Or \"(none)\" if none were mentioned]\n\n## Progress\n### Done\n- [x] [Completed tasks/changes]\n\n### In Progress\n- [ ] [Work that was started but not finished]\n\n### Blocked\n- [Issues preventing progress, if any]\n\n## Outstanding Work\n- [Running subagents: name / task / status (recovery pointer: rlm.list_subagents())]\n- [Background bash handles: command / status (recovery: the [bash-done] notification; a lost handle cannot be re-awaited)]\n- [Active heartbeats and the goal: schedule / objective (recovery pointers: rlm_heartbeat.list() and goal.get())]\n- [Or \"(none)\" if nothing is in flight]\n\n## Key Decisions\n- **[Decision]**: [Brief rationale]\n\n## Important Context\n- [Critical information needed when returning to this branch]"
+const branchSummaryPrompt = "Create a structured summary of this conversation branch for context when returning later.\n\nUse this EXACT format:\n\n## Goal\n[What was the user trying to accomplish in this branch?]\n\n## Constraints & Preferences\n- [Any constraints, preferences, or requirements mentioned]\n- [Or \"(none)\" if none were mentioned]\n\n## Progress\n### Done\n- [x] [Completed tasks/changes]\n\n### In Progress\n- [ ] [Work that was started but not finished]\n\n### Blocked\n- [Issues preventing progress, if any]\n\n## Outstanding Work\n- [Running subagents: name / task / status (recovery pointer: rlm.list_subagents())]\n- [Background bash handles: command / status (recovery: the [bash-done] notification; a lost handle cannot be re-awaited)]\n- [Active heartbeats and the goal: schedule / objective (recovery pointers: rlm_heartbeat.list() and goal.get())]\n- [Or \"(none)\" if nothing is in flight]\n\n## Key Decisions\n- **[Decision]**: [Brief rationale]\n\n## Next Steps\n1. [What should happen next to continue this work]\n\nKeep each section concise. Preserve exact file paths, function names, and error messages."
 const DefaultBranchReserveTokens uint64 = 16384
 const branchSummaryMaxTokens uint64 = 2048
 
@@ -207,19 +185,17 @@ func prepareBranchEntries(entries []types.FileEntry, budget uint64, enabled bool
 	prep := BranchPreparation{FileOps: FileOperations{Read: map[string]struct{}{}, Written: map[string]struct{}{}, Edited: map[string]struct{}{}}}
 	// Preserve cumulative path facts from prior non-hook summaries.
 	for _, entry := range entries {
-		raw := entry.Data
-		if len(raw) == 0 {
-			raw = entry.Raw
-		}
-		meta := branchEntryMeta(entry)
-		if meta.Type != "branchSummary" {
+		meta, ok := branchEntryMeta(entry)
+		if !ok || meta.Type != "branch_summary" {
 			continue
 		}
+		fields := entry.Fields.Values
 		var payload struct {
 			FromHook *bool           `json:"fromHook"`
 			Details  json.RawMessage `json:"details"`
 		}
-		_ = json.Unmarshal(raw, &payload)
+		_ = json.Unmarshal(fields["fromHook"], &payload.FromHook)
+		payload.Details = fields["details"]
 		if payload.FromHook != nil && *payload.FromHook {
 			continue
 		}
@@ -233,17 +209,44 @@ func prepareBranchEntries(entries []types.FileEntry, budget uint64, enabled bool
 			}
 		}
 	}
+	liveRows := make([]agent.AgentMessage, len(entries))
+	for i, entry := range entries {
+		if entry.Type == "message" {
+			_ = json.Unmarshal(entry.Fields.Values["message"], &liveRows[i])
+		}
+	}
+	releaseMask := LoopReleaseMask(liveRows)
 	total := uint64(0)
 	for i := len(entries) - 1; i >= 0; i-- {
 		message, ok := branchSummaryMessage(entries[i])
 		if !ok {
 			continue
 		}
+		var live agent.AgentMessage
+		if json.Unmarshal(message.Raw, &live) != nil {
+			continue
+		}
+		effect := releaseEffect(releaseMask, i)
+		if effect == ReleaseEffectOmit {
+			continue
+		}
+		if effect == ReleaseEffectBody && live.ToolResult != nil {
+			projected := cloneWithReleasedBody(*live.ToolResult)
+			live.ToolResult = &projected
+		}
+		if !enabled {
+			filtered := WithoutRefinements([]agent.AgentMessage{live})
+			if len(filtered) == 0 {
+				continue
+			}
+			live = filtered[0]
+		}
+		message.Raw, _ = json.Marshal(live)
 		ExtractFileOpsFromMessage(message, &prep.FileOps)
-		size := uint64(len(message.Raw)+3) / 4
+		size := estimateProjectedTokens(live)
 		if budget > 0 && total+size > budget {
-			meta := branchEntryMeta(entries[i])
-			if (meta.Type == "compactionSummary" || meta.Type == "branchSummary") && total < budget*9/10 {
+			meta, _ := branchEntryMeta(entries[i])
+			if (meta.Type == "compaction" || meta.Type == "branch_summary") && total < budget*9/10 {
 				prep.Messages = append([]types.AgentMessage{message}, prep.Messages...)
 				total += size
 			}
@@ -303,16 +306,24 @@ func EstimateBranchSummaryRequestTokens(entries []types.FileEntry, contextWindow
 	if len(request) == 0 {
 		return reserve + 1
 	}
-	tokens := uint64(0)
+	var promptChars uint64
 	for _, message := range request {
-		tokens += (uint64(len(message.Raw)) + 3) / 4
+		if message.Role != "user" {
+			continue
+		}
+		var user types.UserMessage
+		if json.Unmarshal(message.Raw, &user) != nil {
+			continue
+		}
+		content, err := json.Marshal(user.Content)
+		if err == nil {
+			promptChars += estimateUserContentChars(content)
+		}
 	}
+	tokens := (promptChars + 3) / 4
 	system := (uint64(len([]rune(SummarizationSystemPrompt))) + 3) / 4
-	estimate := system + tokens + branchSummaryMaxTokens
-	if reserve+tokens > estimate {
-		estimate = reserve + tokens
-	}
-	return estimate
+	estimate := saturatingAdd(saturatingAdd(system, tokens), branchSummaryMaxTokens)
+	return max(estimate, saturatingAdd(reserve, tokens))
 }
 func GenerateBranchSummary(ctx context.Context, entries []types.FileEntry, options GenerateBranchSummaryOptions) BranchSummaryResult {
 	window := uint64(128000)
@@ -329,26 +340,112 @@ func GenerateBranchSummary(ctx context.Context, entries []types.FileEntry, optio
 	} else {
 		budget -= reserve
 	}
-	request, prep := BuildBranchSummaryRequest(entries, budget, options.CustomInstructions, options.ReplaceInstructions)
+	enabled := true
+	if options.Auxiliary != nil {
+		settings := NewSettingsManager(NewFileSettingsStorage(options.Auxiliary.Cwd, options.Auxiliary.AgentDir))
+		enabled = settings.GetHarnessRefinements()
+	}
+	request, prep := BuildBranchSummaryRequestWithRefinements(entries, budget, options.CustomInstructions, options.ReplaceInstructions, enabled)
 	if len(request) == 0 {
 		read, modified := ComputeFileLists(prep.FileOps)
 		return BranchSummaryResult{Summary: stringPtr("No content to summarize"), ReadFiles: read, ModifiedFiles: modified}
 	}
-	// The provider adapter owns transport, auxiliary model routing, cancellation,
-	// diagnostics and usage attribution. Keep this request on that seam.
-	response, err := CompleteBranchSummary(ctx, request, options)
-	if err != nil {
-		return BranchSummaryResult{Error: stringPtr(err.Error())}
+	response := completeBranchSummary(ctx, entries, options, reserve, enabled)
+	if response.Error != nil {
+		return BranchSummaryResult{Error: response.Error}
 	}
 	if response.Aborted {
 		return BranchSummaryResult{Aborted: true}
 	}
-	if response.Error != nil {
-		return BranchSummaryResult{Error: response.Error}
+	if response.NoContent {
+		read, modified := ComputeFileLists(response.Preparation.FileOps)
+		return BranchSummaryResult{Summary: stringPtr("No content to summarize"), ReadFiles: read, ModifiedFiles: modified}
 	}
-	result := FinalizeBranchSummary(response.Text, prep)
-	result.Usage = response.Usage
-	result.Model = response.Model
+	result := FinalizeBranchSummary(response.Text, response.Preparation)
+	result.Usage, result.Model = response.Usage, response.Model
 	return result
 }
+
+type branchSummaryCompletion struct {
+	Text               string
+	Aborted, NoContent bool
+	Error              *string
+	Model              *[2]string
+	Usage              *types.Usage
+	Preparation        BranchPreparation
+}
+
+func completeBranchSummary(ctx context.Context, entries []types.FileEntry, options GenerateBranchSummaryOptions, reserve uint64, enabled bool) branchSummaryCompletion {
+	if options.Model == nil {
+		return branchSummaryCompletion{Error: stringPtr("branch summary requires a model")}
+	}
+	model := *options.Model
+	apiKey := options.APIKey
+	var headers map[string]string
+	if options.Auxiliary != nil {
+		required := EstimateBranchSummaryRequestTokens(entries, model.ContextWindow, reserve, options.CustomInstructions, options.ReplaceInstructions)
+		routed := ResolveAuxiliaryModel(*options.Auxiliary, "branch summary", model, apiKey, &required)
+		model, apiKey, headers = routed.Model, routed.APIKey, routed.Headers
+	}
+	window := model.ContextWindow
+	if window == 0 {
+		window = 128000
+	}
+	tokenBudget := uint64(0)
+	if reserve < window {
+		tokenBudget = window - reserve
+	}
+	request, preparation := BuildBranchSummaryRequestWithRefinements(entries, tokenBudget, options.CustomInstructions, options.ReplaceInstructions, enabled)
+	if len(request) == 0 {
+		return branchSummaryCompletion{NoContent: true, Preparation: preparation}
+	}
+	messages := make([]types.Message, 0, len(request))
+	for _, row := range request {
+		if row.Role != "user" {
+			continue
+		}
+		var user types.UserMessage
+		if json.Unmarshal(row.Raw, &user) == nil {
+			messages = append(messages, types.Message{Role: "user", User: &user})
+		}
+	}
+	if len(messages) == 0 {
+		return branchSummaryCompletion{Error: stringPtr("branch summary request has no provider messages")}
+	}
+	systemPrompt := SummarizationSystemPrompt
+	context := types.Context{SystemPrompt: &systemPrompt, Messages: messages}
+	maxTokens := branchSummaryMaxTokens
+	transport := types.TransportSse
+	streamOptions := ai.SimpleStreamOptionsFromBase(ai.StreamOptions{Signal: ctx, MaxTokens: &maxTokens, APIKey: apiKey, SessionID: options.SessionID, Transport: &transport, Headers: headers})
+	streamOptions.Reasoning = types.MinimumReasoning(&model)
+	response, err := ai.CompleteSimple(&model, &context, &streamOptions)
+	if err != nil {
+		return branchSummaryCompletion{Error: stringPtr(fmt.Sprintf("%+v", err))}
+	}
+	if response.StopReason == types.StopReasonAborted {
+		return branchSummaryCompletion{Aborted: true}
+	}
+	if response.StopReason == types.StopReasonError {
+		message := "Summarization failed"
+		if response.ErrorMessage != nil {
+			message = *response.ErrorMessage
+		}
+		return branchSummaryCompletion{Error: &message}
+	}
+	text := make([]string, 0, len(response.Content))
+	for _, block := range response.Content {
+		if block.Type == "text" && block.Text != nil {
+			text = append(text, block.Text.Text)
+		}
+	}
+	completion := branchSummaryCompletion{Text: strings.Join(text, "\n"), Preparation: preparation}
+	if response.Usage.TotalTokens > 0 {
+		usage := response.Usage
+		completion.Usage = &usage
+	}
+	modelRef := [2]string{model.Provider, model.ID}
+	completion.Model = &modelRef
+	return completion
+}
+
 func stringPtr(value string) *string { return &value }
