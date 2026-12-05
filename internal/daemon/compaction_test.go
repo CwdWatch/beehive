@@ -26,3 +26,13 @@ func TestInterruptedCompactionDisclosureFromPayload(t *testing.T) {
 		}
 	}
 }
+
+func TestCompactionResultValueOmitsNonWireResultFields(t *testing.T) {
+	got, err := CompactionResultValue(json.RawMessage(`{"summary":"s","firstKeptEntryId":"id","tokensBefore":42,"usage":{"input":3},"details":{"stale":true}}`), json.RawMessage(`{"details":{"readFiles":["a"]}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != `{"firstKeptEntryId":"id","summary":"s","tokensBefore":42,"details":{"readFiles":["a"]}}` {
+		t.Fatalf("result %s", got)
+	}
+}

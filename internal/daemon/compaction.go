@@ -42,9 +42,15 @@ func CompactionEndUnsuccessful(reason string, aborted bool, message, severity, i
 
 // CompactionResultValue builds the client-facing result and includes stored details when present.
 func CompactionResultValue(result, entry json.RawMessage) (json.RawMessage, error) {
-	var value map[string]json.RawMessage
-	if err := json.Unmarshal(result, &value); err != nil {
+	var source map[string]json.RawMessage
+	if err := json.Unmarshal(result, &source); err != nil {
 		return nil, err
+	}
+	value := make(map[string]json.RawMessage, 4)
+	for _, key := range []string{"summary", "firstKeptEntryId", "tokensBefore"} {
+		if field, ok := source[key]; ok {
+			value[key] = field
+		}
 	}
 	var stored struct {
 		Details json.RawMessage `json:"details"`
