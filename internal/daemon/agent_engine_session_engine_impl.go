@@ -797,9 +797,22 @@ func (e *AgentSessionEngine) RebuildSessionContext(entries []types.FileEntry, re
 		return nil
 	}
 	if live, ok := e.session.(*core.SessionEngine); ok {
-		return live.RebuildBranchContext(entries, reload)
+		handles := e.LiveHandles()
+		e.reloadedGoalUpdate = nil
+		return live.RebuildBranchContext(entries, reload, func(goal types.GoalState) {
+			e.reloadedGoalUpdate = handles.publishGoal(&goal)
+		})
 	}
 	return errors.New("session branch rebuild is unavailable")
+}
+
+// GoalUpdateAfterRebuild consumes the goal announcement published by the last rebuild.
+func (e *AgentSessionEngine) GoalUpdateAfterRebuild() json.RawMessage {
+	e.buildMu.Lock()
+	defer e.buildMu.Unlock()
+	update := e.reloadedGoalUpdate
+	e.reloadedGoalUpdate = nil
+	return update
 }
 
 // ConfigureAutonomousRuntime replaces worker autonomous state from create options.

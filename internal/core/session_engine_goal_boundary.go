@@ -119,7 +119,7 @@ func (s *SessionEngine) GoalState() types.GoalState {
 }
 
 // RebuildBranchContext adopts a persisted branch in the live model context and goal driver.
-func (s *SessionEngine) RebuildBranchContext(entries []types.FileEntry, reload GoalBranchReload) error {
+func (s *SessionEngine) RebuildBranchContext(entries []types.FileEntry, reload GoalBranchReload, publishGoal func(types.GoalState)) error {
 	s.Session.DiscardCompactAutoRefine()
 	if err := s.Session.RebuildBranchContext(entries); err != nil {
 		return err
@@ -130,6 +130,9 @@ func (s *SessionEngine) RebuildBranchContext(entries []types.FileEntry, reload G
 		s.Session.sessionMu.Lock()
 		s.GoalDriver.ReloadFromBranch(s.Session.Session, reload)
 		s.Session.sessionMu.Unlock()
+		if publishGoal != nil {
+			publishGoal(s.GoalDriver.StateWithCreationElapsed())
+		}
 	}
 	return nil
 }

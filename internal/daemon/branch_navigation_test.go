@@ -4,6 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"testing"
+	"time"
+
+	"github.com/csmoke66/beehive/internal/core"
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 func TestPrepareSessionForkAtMessageAndBeforeMessage(t *testing.T) {
@@ -36,6 +40,50 @@ func TestPrepareSessionForkRejectsNonUserReplayTarget(t *testing.T) {
 	store := &SessionFile{Header: SessionHeader{ID: "source"}, Entries: []SessionStoreEntry{{ID: "tool-1", Type: "tool_call"}}, byID: map[string]int{"tool-1": 0}, LeafID: "tool-1"}
 	if _, _, err := PrepareSessionFork(store, "tool-1", "before", ""); err == nil {
 		t.Fatal("a non-user entry cannot be forked by replaying its text")
+	}
+}
+
+func TestNavigateTreeAnnouncesReloadedGoal(t *testing.T) {
+	dir := t.TempDir()
+	manager := core.NewSessionManager(dir)
+	driver := core.NewGoalDriver()
+	previous, err := driver.Start(manager, "old branch goal", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	live := &core.SessionEngine{
+		Session:    &core.AgentSession{Session: manager, CompactAutoRefine: &core.CompactAutoRefineState{}},
+		GoalDriver: driver,
+	}
+	engine := &AgentSessionEngine{session: live, coreState: CoreSessionState{state: coreBuilt, handles: &BuiltHandles{PublishedGoal: &previous}}}
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "session"}, engine)
+	store := NewSessionFile(dir, nil, 0)
+	const stamp = "2026-01-01T00:00:00.000Z"
+	target := store.AppendMessage(json.RawMessage(`{"role":"assistant","content":"other branch"}`), stamp)
+	store.AppendMessage(json.RawMessage(`{"role":"user","content":"old branch"}`), stamp)
+	worker.Core.Store = store
+	events, _, unsubscribe := worker.Events.SubscribeFrom()
+	defer unsubscribe()
+	payload, _ := json.Marshal(map[string]string{"targetId": target})
+	if response := worker.HandleNavigateTree(context.Background(), payload); !response.Success {
+		t.Fatal(responseError(response))
+	}
+	select {
+	case frame := <-events:
+		var wire struct {
+			Event struct {
+				Type string          `json:"type"`
+				Goal types.GoalState `json:"goal"`
+			} `json:"event"`
+		}
+		if err := json.Unmarshal(frame.Payload, &wire); err != nil {
+			t.Fatal(err)
+		}
+		if wire.Event.Type != "goal_update" || wire.Event.Goal.Status != types.GoalStatusIdle {
+			t.Fatalf("expected the abandoned goal to clear: %s", frame.Payload)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("navigation did not announce the reloaded goal")
 	}
 }
 

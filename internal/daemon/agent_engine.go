@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"sync"
 	"sync/atomic"
@@ -119,6 +120,7 @@ type AgentSessionEngine struct {
 	goalQueuePurge          func()
 	goalStateSnapshot       func() any
 	pendingBranch           *sessionBranchRebuild
+	reloadedGoalUpdate      json.RawMessage
 	ownSummary              map[string]any
 	ownSummaryMu            sync.Mutex
 	goalControl             func(context.Context, GoalControlRequest) (GoalControlOutcome, error)
@@ -205,7 +207,7 @@ func (e *AgentSessionEngine) Session(ctx context.Context, build func(context.Con
 	e.buildMu.Lock()
 	if err == nil && e.pendingBranch != nil {
 		if live, ok := session.(*core.SessionEngine); ok {
-			err = live.RebuildBranchContext(e.pendingBranch.entries, e.pendingBranch.reload)
+			err = live.RebuildBranchContext(e.pendingBranch.entries, e.pendingBranch.reload /*publishGoal*/, nil)
 			if err == nil {
 				e.pendingBranch = nil
 			}

@@ -443,6 +443,11 @@ func (w *Worker) HandleNavigateTree(ctx context.Context, payload json.RawMessage
 		if err := rebuilder.RebuildSessionContext(branch, reload); err != nil {
 			return responseFailure(nil, "navigate_tree", err.Error(), nil)
 		}
+		if engine, ok := w.Engine.(*AgentSessionEngine); ok {
+			if goal := engine.GoalUpdateAfterRebuild(); len(goal) != 0 {
+				w.emitEngineWorkerEvent(map[string]any{"type": "goal_update", "goal": goal})
+			}
+		}
 	}
 	data := map[string]any{"cancelled": false}
 	if editorText != nil {
