@@ -35,3 +35,25 @@ func TestEmitChildUsageRetriesFrozenReportAndAdvancesCursorAfterPersistence(t *t
 		t.Fatalf("persisted report state: %+v", record)
 	}
 }
+
+func TestForgetChildUsageRetainsRegistrationUntilReportPersists(t *testing.T) {
+	s := NewSupervisorChildSessions()
+	var attempts int
+	s.SetUsageSink(usageSinkFunc(func(RLMChildUsageReport) bool {
+		attempts++
+		return attempts > 1
+	}))
+	record := &ChildRecord{ChildID: "child", usage: &ChildUsageRecord{ChildID: "child", Rows: []SessionEntry{{Type: "message", Fields: map[string]any{"message": map[string]any{"role": "assistant", "usage": map[string]any{"input": float64(1)}}}}}}}
+	if s.forgetChildUsage(record) {
+		t.Fatal("forgot registration despite failed report")
+	}
+	if record.usageRegistrationForgotten {
+		t.Fatal("registration marked forgotten before persistence")
+	}
+	if !s.forgetChildUsage(record) {
+		t.Fatal("forget failed after report persistence")
+	}
+	if !record.usageRegistrationForgotten || attempts != 2 {
+		t.Fatalf("unexpected completion: forgotten=%v attempts=%d", record.usageRegistrationForgotten, attempts)
+	}
+}

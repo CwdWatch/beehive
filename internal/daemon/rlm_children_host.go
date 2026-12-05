@@ -438,18 +438,9 @@ func (s *SupervisorChildSessions) DeleteSubagent(target string) (core.RlmDeleteS
 		record.Retirement.Apply(RetirementEvent{Kind: "kill_confirmed", Intent: RetirementIntent{Kind: "delete", WasRunning: wasRunning}})
 		s.emitChildUsage(record, true)
 	}
-	usagePersisted := true
-	if record.usage != nil {
-		record.usage.mu.Lock()
-		usagePersisted = record.usage.Pending == nil
-		record.usage.mu.Unlock()
-	}
+	usagePersisted := s.forgetChildUsage(record)
 	entry := record.Entry(uint64(time.Now().UnixMilli()))
-	if usagePersisted {
-		if sink := s.UsageSink(); sink != nil {
-			sink.Forget(record.ChildID)
-		}
-	} else {
+	if !usagePersisted {
 		s.retainRetiredUsage(record)
 	}
 	s.finishRetirement(record)
@@ -470,39 +461,6 @@ func (s *SupervisorChildSessions) retainRetiredUsage(record *ChildRecord) {
 		}
 	}
 	s.retiredUsage = append(s.retiredUsage, record)
-}
-
-func (s *SupervisorChildSessions) replayRetiredUsage(target string) bool {
-	sink := s.UsageSink()
-	s.retiredUsageMu.Lock()
-	rows := append([]*ChildRecord(nil), s.retiredUsage...)
-	s.retiredUsageMu.Unlock()
-	persisted := make(map[string]bool, len(rows))
-	for _, record := range rows {
-		if target != "" && !childRecordMatches(record, target) {
-			continue
-		}
-		if record.usage == nil || EmitChildUsage(record.usage, "replay:"+record.ChildID, sink) {
-			persisted[record.ChildID] = true
-			if sink != nil {
-				sink.Forget(record.ChildID)
-			}
-		} else {
-			return false
-		}
-	}
-	if len(persisted) > 0 {
-		s.retiredUsageMu.Lock()
-		kept := s.retiredUsage[:0]
-		for _, record := range s.retiredUsage {
-			if !persisted[record.ChildID] {
-				kept = append(kept, record)
-			}
-		}
-		s.retiredUsage = kept
-		s.retiredUsageMu.Unlock()
-	}
-	return true
 }
 
 func childRecordMatches(record *ChildRecord, target string) bool {
