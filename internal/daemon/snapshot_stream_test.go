@@ -73,3 +73,43 @@ func TestElideSnapshotImagePayloadsKeepsToolResultMetadata(t *testing.T) {
 		t.Fatalf("mime metadata=%#v", toolContent)
 	}
 }
+
+func TestStreamAttachSnapshotRejectsMissingSequenceAndCursor(t *testing.T) {
+	for _, raw := range []string{
+		`{"snapshot":{"messages":[]},"lastEventCursor":{"generation":"g1"}}`,
+		`{"snapshot":{"messages":[]},"lastEventSequence":5,"lastEventCursor":{}}`,
+	} {
+		if _, _, err := StreamAttachSnapshot(json.RawMessage(raw), "s1", SnapshotPurpose("attach")); err == nil {
+			t.Fatalf("expected invalid snapshot metadata to fail: %s", raw)
+		}
+	}
+}
+
+func TestStreamAttachSnapshotFailsTransferForMalformedTranscript(t *testing.T) {
+	raw := json.RawMessage(`{"snapshot":{"messages":"bad"},"lastEventSequence":5,"lastEventCursor":{"generation":"g1","sequence":5}}`)
+	response, events, err := StreamAttachSnapshot(raw, "s1", SnapshotPurpose("attach"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var result map[string]json.RawMessage
+	if err := json.Unmarshal(response, &result); err != nil {
+		t.Fatal(err)
+	}
+	var snap map[string]json.RawMessage
+	if err := json.Unmarshal(result["snapshot"], &snap); err != nil {
+		t.Fatal(err)
+	}
+	if string(snap["messages"]) != `[]` {
+		t.Fatalf("stream response retained transcript: %s", snap["messages"])
+	}
+	if len(events) != 1 {
+		t.Fatalf("events=%d, want one failure record", len(events))
+	}
+	var failure map[string]json.RawMessage
+	if err := json.Unmarshal(events[0], &failure); err != nil {
+		t.Fatal(err)
+	}
+	if string(failure["type"]) != `"session_snapshot_failed"` || string(failure["error"]) != `"Session snapshot has a malformed messages payload: string"` {
+		t.Fatalf("failure=%s", events[0])
+	}
+}
