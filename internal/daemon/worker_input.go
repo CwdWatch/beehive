@@ -131,3 +131,82 @@ func receivingTarget(summary ReceivingSessionSummary) json.RawMessage {
 	encoded, _ := json.Marshal(result)
 	return encoded
 }
+
+// HandlePrompt validates and admits one prompt into the worker's ordered turn lanes.
+func (w *Worker) HandlePrompt(payload json.RawMessage, wait bool) DaemonResponse {
+	command := "prompt"
+	if wait {
+		command = "prompt_and_wait"
+	}
+	failure := func(message string) DaemonResponse { return responseFailure(nil, command, message, nil) }
+	if w == nil || w.Core == nil {
+		return failure("Session is not available")
+	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(payload, &fields) != nil {
+		return failure("Invalid prompt payload")
+	}
+	var message, streaming string
+	_ = json.Unmarshal(fields["message"], &message)
+	_ = json.Unmarshal(fields["streamingBehavior"], &streaming)
+	images := parsePromptImages(payload)
+	if message == "" && len(images) == 0 {
+		return failure("Prompt cannot be empty")
+	}
+	custom, err := parseCustomMessage(fields["customMessage"])
+	if err != nil {
+		return failure(err.Error())
+	}
+	if IsReservedChildStatusJSON(custom) {
+		return failure("Reserved child status custom messages cannot be supplied by clients")
+	}
+	if isInboxNoticeCustomType(custom) {
+		return failure(inboxNoticeIntakeError())
+	}
+	w.Mu.Lock()
+	if !w.Core.Created {
+		w.Mu.Unlock()
+		return failure("Session is not available")
+	}
+	if w.Core.QueuedInputSuspended && !w.Core.Busy {
+		if _, hasStreaming := fields["streamingBehavior"]; !hasStreaming {
+			w.Mu.Unlock()
+			return failure(QueuedInputSuspended)
+		}
+		w.Core.QueuedInputSuspended = false
+	}
+	busy := w.Core.Busy
+	lane := LaneSteering
+	if streaming != "steer" && busy {
+		lane = LaneFollowUp
+	}
+	item := QueuedItem{Message: message, Priority: PriorityHuman, CustomMessage: custom, Images: images, Policy: TurnDirect}
+	if custom != nil {
+		item.Priority = PriorityBackground
+	}
+	if busy {
+		item.Policy = TurnQueued
+		item.QueueVisible = true
+	}
+	var done chan TurnSettle
+	if wait {
+		done = make(chan TurnSettle, 1)
+		item.Done = done
+	}
+	w.Core.Enqueue(lane, item)
+	close(w.stateChanged)
+	w.stateChanged = make(chan struct{})
+	w.Mu.Unlock()
+	select {
+	case w.Work <- struct{}{}:
+	default:
+	}
+	if !wait {
+		return responseSuccess(nil, command, nil)
+	}
+	settle := <-done
+	if wireErr := settle.wireError(); wireErr != nil {
+		return responseFailure(nil, command, wireErr, nil)
+	}
+	return responseSuccess(nil, command, nil)
+}

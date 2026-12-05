@@ -79,3 +79,26 @@ func TestParseAgentDeliveryInputValidationAndSenderPrecedence(t *testing.T) {
 		t.Fatal("non-low inbox-only accepted")
 	}
 }
+
+func TestWorkerHandlePromptAdmitsAndRespectsSuspendedInput(t *testing.T) {
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "s1"}, nil)
+	worker.Core.Created = true
+	response := worker.HandlePrompt(json.RawMessage(`{"message":"hello"}`), false)
+	if !response.Success {
+		t.Fatalf("prompt rejected: %+v", response)
+	}
+	snapshot := worker.Snapshot()
+	if len(snapshot.Steering) != 1 || snapshot.Steering[0].Message != "hello" || snapshot.Steering[0].Policy != TurnDirect {
+		t.Fatalf("unexpected queue: %+v", snapshot.Steering)
+	}
+	worker.Core.Steering = nil
+	worker.Core.QueuedInputSuspended = true
+	response = worker.HandlePrompt(json.RawMessage(`{"message":"next"}`), false)
+	if response.Success || response.Error == nil || *response.Error != QueuedInputSuspended {
+		t.Fatalf("suspended prompt response: %+v", response)
+	}
+	response = worker.HandlePrompt(json.RawMessage(`{"message":"next","streamingBehavior":"steer"}`), false)
+	if !response.Success || worker.Core.QueuedInputSuspended {
+		t.Fatalf("resume prompt response: %+v", response)
+	}
+}
