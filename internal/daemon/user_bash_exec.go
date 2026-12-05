@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"regexp"
@@ -143,12 +142,9 @@ func (w *Worker) HandleExecuteBash(payload json.RawMessage) DaemonResponse {
 	if json.Unmarshal(payload, &p) != nil || p.Command == "" {
 		return responseFailure(nil, c, "execute_bash requires a command", nil)
 	}
-	if w.userBash == nil {
-		w.userBash = NewUserBash()
-	}
-	ctx, ok := w.userBash.Claim()
-	if !ok {
-		return responseFailure(nil, c, "A bash command is already running", nil)
+	ctx, err := w.admitStreamedBash()
+	if err != nil {
+		return responseFailure(nil, c, err.Error(), nil)
 	}
 	identity := map[string]any{}
 	if p.Transient {
@@ -197,10 +193,10 @@ func (w *Worker) HandleExecuteBashAndWait(payload json.RawMessage) DaemonRespons
 	if json.Unmarshal(payload, &p) != nil || p.Command == "" {
 		return responseFailure(nil, c, "execute_bash_and_wait requires a command", nil)
 	}
-	if w.userBash == nil {
-		w.userBash = NewUserBash()
+	run, err := w.admitAwaitedBash()
+	if err != nil {
+		return responseFailure(nil, c, err.Error(), nil)
 	}
-	run := w.userBash.BeginAwaited()
 	defer run.Close()
 	result, err := w.runUserBash(run.Context, p.Command, false)
 	if err != nil {
@@ -301,4 +297,39 @@ func (w *Worker) recordBashResult(command string, r bashOutcome, exclude bool) {
 	}
 	b, _ := json.Marshal(row)
 	_, _ = w.Core.Store.PersistEntry("message", map[string]json.RawMessage{"message": b}, NowISO())
+}
+
+// Admission shares the shutdown lock with close: an accepted cancellation token
+// is either visible to AbortAndSettle or rejected after shutdown begins.
+func (w *Worker) admitStreamedBash() (context.Context, error) {
+	w.Mu.Lock()
+	defer w.Mu.Unlock()
+	if w.Core == nil || !w.Core.Created {
+		return nil, fmt.Errorf("Session is still initializing")
+	}
+	if w.Core.ShutdownRequested {
+		return nil, fmt.Errorf("Session is shutting down")
+	}
+	if w.userBash == nil {
+		w.userBash = NewUserBash()
+	}
+	ctx, ok := w.userBash.Claim()
+	if !ok {
+		return nil, fmt.Errorf("A bash command is already running")
+	}
+	return ctx, nil
+}
+func (w *Worker) admitAwaitedBash() (*AwaitedBashRun, error) {
+	w.Mu.Lock()
+	defer w.Mu.Unlock()
+	if w.Core == nil || !w.Core.Created {
+		return nil, fmt.Errorf("Session is still initializing")
+	}
+	if w.Core.ShutdownRequested {
+		return nil, fmt.Errorf("Session is shutting down")
+	}
+	if w.userBash == nil {
+		w.userBash = NewUserBash()
+	}
+	return w.userBash.BeginAwaited(), nil
 }
