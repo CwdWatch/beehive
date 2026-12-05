@@ -111,6 +111,17 @@ func acpContentText(value any) string {
 }
 
 // AcpSavedSessionBackend is the catalog/session portion of the daemon wire API.
+// OpenSavedSession resolves the catalog row by sessionID, uses its saved cwd,
+// and opens its saved path as a resident session. A nil createCommand means the
+// backend must construct that default resident Create command from the saved
+// row (including the saved path and cwd); a non-nil value, when supplied by a
+// caller, is the Create command to use instead. Opening must reuse the worker
+// already serving that path when possible. If the returned active session is
+// not already the connection's active session, the backend must attach it.
+// The returned binding and history must describe the opened session. If
+// history retrieval fails after attaching a different session, the backend
+// must detach it before returning the error. The caller only adopts the new
+// binding after admission succeeds.
 type AcpSavedSessionBackend interface {
 	ListSavedSessions(activeSessionID string, limit uint64, cursor *string) (map[string]any, error)
 	OpenSavedSession(sessionID, cwd string, createCommand any) (AcpDaemonBinding, []map[string]any, error)
