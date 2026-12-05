@@ -17,7 +17,7 @@ type SessionExportData struct {
 	Entries       []json.RawMessage `json:"entries"`
 	LeafID        *string           `json:"leafId"`
 	SystemPrompt  *string           `json:"systemPrompt,omitempty"`
-	Tools         []json.RawMessage `json:"tools"`
+	Tools         []json.RawMessage `json:"tools,omitzero"`
 	RenderedTools any               `json:"renderedTools,omitempty"`
 }
 

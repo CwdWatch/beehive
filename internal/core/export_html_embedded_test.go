@@ -8,6 +8,28 @@ import (
 	"testing"
 )
 
+func TestSessionExportToolsDistinguishesUnknownFromEmpty(t *testing.T) {
+	for _, tc := range []struct {
+		tools []json.RawMessage
+		want  string
+	}{
+		{nil, ""},
+		{[]json.RawMessage{}, "[]"},
+	} {
+		raw, err := json.Marshal(SessionExportData{Tools: tc.tools})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &fields); err != nil {
+			t.Fatal(err)
+		}
+		if got := string(fields["tools"]); got != tc.want {
+			t.Fatalf("tools field = %q, want %q", got, tc.want)
+		}
+	}
+}
+
 func TestExportSessionToHTMLUsesBundledAssetsAndOutputSemantics(t *testing.T) {
 	work := t.TempDir()
 	t.Chdir(work)
