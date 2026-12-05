@@ -100,6 +100,17 @@ func ConvertOpenAICompletionMessages(model *Model, context *Context, compat Open
 					}
 					if b.Type == "video" {
 						blocks = append(blocks, map[string]any{"type": "video_url", "video_url": map[string]any{"url": "data:" + b.MimeType + ";base64," + b.Data}})
+						continue
+					}
+					if len(b.Raw) > 0 {
+						var value any
+						text := string(b.Raw)
+						if err := json.Unmarshal(b.Raw, &value); err == nil {
+							if encoded, err := json.Marshal(value); err == nil {
+								text = string(encoded)
+							}
+						}
+						blocks = append(blocks, map[string]any{"type": "text", "text": SanitizeSurrogates(text)})
 					}
 				}
 				if len(blocks) > 0 {
@@ -194,27 +205,29 @@ func ConvertOpenAICompletionMessages(model *Model, context *Context, compat Open
 		}
 		if m.ToolResult != nil {
 			j := i
+			images := []map[string]any{}
+			videos := []map[string]any{}
 			for j < len(msgs) && msgs[j].ToolResult != nil {
 				tr := msgs[j].ToolResult
 				texts := []string{}
-				images := []map[string]any{}
-				videos := []map[string]any{}
+				resultImages := []map[string]any{}
+				resultVideos := []map[string]any{}
 				for _, b := range tr.Content {
 					if t, ok := b.TextValue(); ok {
 						texts = append(texts, t)
 					}
 					if d, mime, ok := b.ImageValue(); ok && SupportsImageInput(model) {
-						images = append(images, map[string]any{"type": "image_url", "image_url": map[string]any{"url": "data:" + mime + ";base64," + d}})
+						resultImages = append(resultImages, map[string]any{"type": "image_url", "image_url": map[string]any{"url": "data:" + mime + ";base64," + d}})
 					}
 					if b.Type == "video" && SupportsVideoInput(model) {
-						videos = append(videos, map[string]any{"type": "video_url", "video_url": map[string]any{"url": "data:" + b.MimeType + ";base64," + b.Data}})
+						resultVideos = append(resultVideos, map[string]any{"type": "video_url", "video_url": map[string]any{"url": "data:" + b.MimeType + ";base64," + b.Data}})
 					}
 				}
 				content := strings.Join(texts, "\n")
 				if content == "" {
-					if len(images) > 0 {
+					if len(resultImages) > 0 {
 						content = "(see attached image)"
-					} else if len(videos) > 0 {
+					} else if len(resultVideos) > 0 {
 						content = "(see attached video)"
 					}
 				}
@@ -223,21 +236,27 @@ func ConvertOpenAICompletionMessages(model *Model, context *Context, compat Open
 					tm["name"] = tr.ToolName
 				}
 				out = append(out, tm)
-				hasVideo := len(videos) > 0
-				images = append(images, videos...)
-				if len(images) > 0 {
-					caption := "Attached image(s) from tool result:"
-					if hasVideo {
-						caption = "Attached media from tool result:"
-					}
-					parts := []map[string]any{{"type": "text", "text": caption}}
-					parts = append(parts, images...)
-					out = append(out, map[string]any{"role": "user", "content": parts})
-				}
+				images = append(images, resultImages...)
+				videos = append(videos, resultVideos...)
 				j++
 			}
 			i = j
-			lastRole = "toolResult"
+			if len(images) > 0 || len(videos) > 0 {
+				if compat.RequiresAssistantAfterToolResult {
+					out = append(out, map[string]any{"role": "assistant", "content": "I have processed the tool results."})
+				}
+				caption := "Attached image(s) from tool result:"
+				if len(videos) > 0 {
+					caption = "Attached media from tool result:"
+				}
+				parts := []map[string]any{{"type": "text", "text": caption}}
+				parts = append(parts, images...)
+				parts = append(parts, videos...)
+				out = append(out, map[string]any{"role": "user", "content": parts})
+				lastRole = "user"
+			} else {
+				lastRole = "toolResult"
+			}
 			continue
 		}
 		i++

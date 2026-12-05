@@ -69,3 +69,42 @@ func TestOpenAICompletionToolChoiceJSON(t *testing.T) {
 		t.Fatalf("choice=%s", got)
 	}
 }
+
+func TestConvertOpenAICompletionMessagesPreservesOpaqueUserBlock(t *testing.T) {
+	model := &Model{Provider: "openai", ID: "m"}
+	ctx := &Context{Messages: []types.Message{{
+		Role: "user",
+		User: &types.UserMessage{Content: types.UserContent{Blocks: []types.UserContentBlock{{Raw: json.RawMessage(`{"type":"custom","value":"x"}`)}}}},
+	}}}
+	got := ConvertOpenAICompletionMessages(model, ctx, OpenAICompatSettings{})
+	blocks, ok := got[0]["content"].([]map[string]any)
+	if len(got) != 1 || !ok || len(blocks) != 1 || blocks[0]["text"] != `{"type":"custom","value":"x"}` {
+		t.Fatalf("opaque content was not serialized as text: %#v", got)
+	}
+}
+
+func TestConvertOpenAICompletionMessagesGroupsToolResultMedia(t *testing.T) {
+	first := types.ToolCall{ID: "call_1", Name: "one", Arguments: types.NewOrderedObject()}
+	second := types.ToolCall{ID: "call_2", Name: "two", Arguments: types.NewOrderedObject()}
+	model := &Model{Provider: "openai", Api: "openai-completions", ID: "m", Input: []types.ModelInput{types.ModelInputImage}}
+	ctx := &Context{Messages: []types.Message{
+		{Role: "assistant", Assistant: &types.AssistantMessage{Api: model.Api, Provider: model.Provider, Model: model.ID, Content: []types.AssistantContentBlock{{Type: "toolCall", ToolCall: &first}, {Type: "toolCall", ToolCall: &second}}}},
+		{Role: "toolResult", ToolResult: &types.ToolResultMessage{ToolCallID: first.ID, Content: []types.UserContentBlock{{Type: "image", Data: "AAAA", MimeType: "image/png"}}}},
+		{Role: "toolResult", ToolResult: &types.ToolResultMessage{ToolCallID: second.ID, Content: []types.UserContentBlock{{Type: "image", Data: "BBBB", MimeType: "image/png"}}}},
+		{Role: "user", User: &types.UserMessage{Content: types.UserContent{Text: "after"}}},
+	}}
+	got := ConvertOpenAICompletionMessages(model, ctx, OpenAICompatSettings{RequiresAssistantAfterToolResult: true})
+	if len(got) != 6 || got[0]["role"] != "assistant" || got[1]["role"] != "tool" || got[2]["role"] != "tool" {
+		t.Fatalf("tool results were not kept in order: %#v", got)
+	}
+	if got[3]["role"] != "assistant" || got[3]["content"] != "I have processed the tool results." {
+		t.Fatalf("assistant bridge missing before media: %#v", got)
+	}
+	media, ok := got[4]["content"].([]map[string]any)
+	if !ok || got[4]["role"] != "user" || len(media) != 3 {
+		t.Fatalf("tool media was not aggregated: %#v", got[4])
+	}
+	if got[5]["role"] != "user" || got[5]["content"] != "after" {
+		t.Fatalf("unexpected extra bridge after media: %#v", got)
+	}
+}
