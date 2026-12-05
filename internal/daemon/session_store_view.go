@@ -700,11 +700,15 @@ func (s *SessionFile) SessionMessages(start int64, limit int, keepRole func(stri
 
 // IntoReply encodes the protocol reply and omits image payload data.
 func (m SessionMessages) IntoReply() (json.RawMessage, error) {
-	b, err := json.Marshal(struct {
+	rows := make([]SessionMessageRow, len(m.Rows))
+	for i, row := range m.Rows {
+		row.Message = elideSnapshotImagePayload(row.Message)
+		rows[i] = row
+	}
+	return json.Marshal(struct {
 		Messages []SessionMessageRow `json:"messages"`
 		Total    int                 `json:"total"`
-	}{m.Rows, m.Total})
-	return b, err
+	}{rows, m.Total})
 }
 
 // CompileRoleFilter builds an OR matcher for glob role patterns.
@@ -1033,9 +1037,8 @@ func (s *SessionFile) SessionMessagesWindowed(start int64, limit int, keepRole f
 					}
 				}
 			}
-			if inFlight >= 0 {
-				break
-			}
+			// Only the newest assistant row can be in flight.
+			break
 		}
 	}
 	for i, row := range rows {

@@ -12,6 +12,36 @@ func viewTestMessage(role string, content any) json.RawMessage {
 	b, _ := json.Marshal(map[string]any{"role": role, "content": content, "timestamp": uint64(1)})
 	return b
 }
+func TestSessionMessagesKeepsOlderAssistantWithStaleRunningCall(t *testing.T) {
+	store := NewSessionFile(t.TempDir(), nil, 0)
+	const stamp = "2026-01-01T00:00:00Z"
+	older := store.AppendMessage(json.RawMessage(`{"role":"assistant","content":[{"type":"toolCall","id":"c"}]}`), stamp)
+	latest := store.AppendMessage(viewTestMessage("assistant", "later reply"), stamp)
+	page, needsPrefix := store.SessionMessagesWindowed(0, 2, nil, map[string]struct{}{"c": {}})
+	if needsPrefix || page == nil || page.Total != 2 || len(page.Rows) != 2 || page.Rows[0].ID != older || page.Rows[1].ID != latest {
+		t.Fatalf("older assistant row removed: %#v", page)
+	}
+}
+
+func TestSessionMessagesReplyElidesToolImagesWithoutEditingRows(t *testing.T) {
+	row := json.RawMessage(`{"role":"toolResult","content":[{"type":"image","mimeType":"image/png","data":"abc"}]}`)
+	messages := SessionMessages{Rows: []SessionMessageRow{{ID: "row", Message: row}}, Total: 1}
+	raw, err := messages.IntoReply()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var reply struct{ Messages []SessionMessageRow }
+	if err := json.Unmarshal(raw, &reply); err != nil {
+		t.Fatal(err)
+	}
+	if len(reply.Messages) != 1 || string(reply.Messages[0].Message) != `{"content":[{"data":"","elidedBytes":3,"mimeType":"image/png","type":"image"}],"role":"toolResult"}` {
+		t.Fatalf("tool image not elided: %s", raw)
+	}
+	if string(messages.Rows[0].Message) != string(row) {
+		t.Fatal("serializing the reply mutated the stored row")
+	}
+}
+
 func TestCompactionProjectionSeparatesContextFromDisplay(t *testing.T) {
 	store := NewSessionFile(t.TempDir(), nil, 0)
 	const stamp = "2026-01-01T00:00:00Z"

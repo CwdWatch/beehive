@@ -59,44 +59,49 @@ func hasSnapshotCapability(c []string, target string) bool {
 // with empty data while preserving byte counts and image dimensions.
 func ElideSnapshotImagePayloads(messages []json.RawMessage) {
 	for i, message := range messages {
-		var row map[string]json.RawMessage
-		if json.Unmarshal(message, &row) != nil {
-			continue
-		}
-		var role string
-		if json.Unmarshal(row["role"], &role) != nil || role != "toolResult" {
-			continue
-		}
-		var content []json.RawMessage
-		if json.Unmarshal(row["content"], &content) != nil {
-			continue
-		}
-		changed := false
-		for j, rawBlock := range content {
-			var block map[string]json.RawMessage
-			if json.Unmarshal(rawBlock, &block) != nil {
-				continue
-			}
-			var kind, data, mime string
-			if json.Unmarshal(block["type"], &kind) != nil || (kind != "image" && kind != "video") || json.Unmarshal(block["data"], &data) != nil || data == "" || json.Unmarshal(block["mimeType"], &mime) != nil {
-				continue
-			}
-			block["elidedBytes"], _ = json.Marshal(len(data))
-			if kind == "image" {
-				if dimensions := core.GetImageDimensionsPrefix(data, mime, core.ImageDimensionsPrefixBytes); dimensions != nil {
-					block["widthPx"], _ = json.Marshal(dimensions.WidthPx)
-					block["heightPx"], _ = json.Marshal(dimensions.HeightPx)
-				}
-			}
-			block["data"] = json.RawMessage(`""`)
-			content[j], _ = json.Marshal(block)
-			changed = true
-		}
-		if changed {
-			row["content"], _ = json.Marshal(content)
-			messages[i], _ = json.Marshal(row)
-		}
+		messages[i] = elideSnapshotImagePayload(message)
 	}
+}
+
+func elideSnapshotImagePayload(message json.RawMessage) json.RawMessage {
+	var row map[string]json.RawMessage
+	if json.Unmarshal(message, &row) != nil {
+		return message
+	}
+	var role string
+	if json.Unmarshal(row["role"], &role) != nil || role != "toolResult" {
+		return message
+	}
+	var content []json.RawMessage
+	if json.Unmarshal(row["content"], &content) != nil {
+		return message
+	}
+	changed := false
+	for j, rawBlock := range content {
+		var block map[string]json.RawMessage
+		if json.Unmarshal(rawBlock, &block) != nil {
+			continue
+		}
+		var kind, data, mime string
+		if json.Unmarshal(block["type"], &kind) != nil || (kind != "image" && kind != "video") || json.Unmarshal(block["data"], &data) != nil || data == "" || json.Unmarshal(block["mimeType"], &mime) != nil {
+			continue
+		}
+		block["elidedBytes"], _ = json.Marshal(len(data))
+		if kind == "image" {
+			if dimensions := core.GetImageDimensionsPrefix(data, mime, core.ImageDimensionsPrefixBytes); dimensions != nil {
+				block["widthPx"], _ = json.Marshal(dimensions.WidthPx)
+				block["heightPx"], _ = json.Marshal(dimensions.HeightPx)
+			}
+		}
+		block["data"] = json.RawMessage(`""`)
+		content[j], _ = json.Marshal(block)
+		changed = true
+	}
+	if changed {
+		row["content"], _ = json.Marshal(content)
+		message, _ = json.Marshal(row)
+	}
+	return message
 }
 
 func StreamAttachSnapshot(raw json.RawMessage, activeSessionID string, purpose SnapshotPurpose) (json.RawMessage, []json.RawMessage, error) {
