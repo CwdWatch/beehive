@@ -82,12 +82,13 @@ func TestContextHealthProjectUsesInclusiveThresholds(t *testing.T) {
 		},
 	}
 	got := query.project(summary)
+	wantPercent, wantActiveSeconds := 5.0, uint64(5)
 	want := map[string]any{
 		"activeSessionId": "active", "sessionId": "session", "sessionName": "worker",
 		"parentActiveSessionId": "parent", "relationship": nil, "isStreaming": true,
 		"isCompacting": false, "toolOutputTokens": uint64(50), "contextWindow": uint64(1000),
-		"toolOutputPercent": 5.0, "lastReleaseKind": "result", "toolResultsSinceRelease": uint64(2),
-		"activeSecondsSinceCompaction": uint64(5), "compactionEpoch": "epoch",
+		"toolOutputPercent": &wantPercent, "lastReleaseKind": "result", "toolResultsSinceRelease": uint64(2),
+		"activeSecondsSinceCompaction": &wantActiveSeconds, "compactionEpoch": "epoch",
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("context health = %#v, want %#v", got, want)
