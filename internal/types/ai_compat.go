@@ -84,14 +84,14 @@ func marshalRawObject(o OrderedObject) []byte { b, _ := json.Marshal(o); return 
 func ModelCompatFromKind(v CompatKind) (ModelCompat, error) {
 	var x any
 	switch {
-	case v.AnthropicMessages != nil:
+	case v.AnthropicMessages != nil && v.OpenAiResponses == nil && v.OpenAiCompletions == nil:
 		x = v.AnthropicMessages
-	case v.OpenAiResponses != nil:
+	case v.AnthropicMessages == nil && v.OpenAiResponses != nil && v.OpenAiCompletions == nil:
 		x = v.OpenAiResponses
-	case v.OpenAiCompletions != nil:
+	case v.AnthropicMessages == nil && v.OpenAiResponses == nil && v.OpenAiCompletions != nil:
 		x = v.OpenAiCompletions
 	default:
-		return ModelCompat{}, fmt.Errorf("compat kind has no variant")
+		return ModelCompat{}, fmt.Errorf("compat kind must have exactly one variant")
 	}
 	b, e := json.Marshal(x)
 	if e != nil {
