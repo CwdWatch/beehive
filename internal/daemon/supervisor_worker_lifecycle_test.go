@@ -2,12 +2,39 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"os"
 	"path/filepath"
 	"reflect"
 	"testing"
 	"time"
 )
+
+func TestPersistStopTombstoneStopPersistsArchiveVariant(t *testing.T) {
+	for _, archive := range []bool{false, true} {
+		t.Run(fmt.Sprintf("archive_%v", archive), func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "worker.json")
+			resident := &ResidentWorker{WorkerID: "worker", DescriptorPath: path, Descriptor: WorkerDescriptor{Version: 2, WorkerID: "worker", PID: 123, SocketPath: "/tmp/worker.sock", RecoveryJournalPath: "/tmp/recovery.jsonl", SupervisorSocketPath: "/tmp/daemon.sock", AuthenticationToken: "token", CreatedAt: "created", UpdatedAt: "updated", Lifecycle: "ready", CreateCommand: WorkerCreateCommand{Rest: map[string]json.RawMessage{}}}}
+			supervisor := &Supervisor{}
+			if err := supervisor.persistStopTombstoneStop(context.Background(), resident, archive); err != nil {
+				t.Fatal(err)
+			}
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var persisted WorkerDescriptor
+			if err := json.Unmarshal(data, &persisted); err != nil {
+				t.Fatal(err)
+			}
+			if persisted.StopRequestedAt == nil || persisted.ArchiveOnStop == nil || *persisted.ArchiveOnStop != archive {
+				t.Fatalf("persisted stop intent %+v", persisted)
+			}
+		})
+	}
+}
 
 func TestRecoveryJournalOwnerDeathRequiresEvidence(t *testing.T) {
 	dead, alive := false, true
@@ -66,7 +93,7 @@ func (f *stopOpsFake) RemoveWorker(context.Context, *ResidentWorker) {
 	f.calls = append(f.calls, "remove")
 }
 func (f *stopOpsFake) BroadcastHeartbeatsChanged() { f.calls = append(f.calls, "broadcast") }
-func (f *stopOpsFake) PassivateRosterWorker(context.Context, *ResidentWorker, bool) {
+func (f *stopOpsFake) PassivateRosterWorkerForStop(context.Context, *ResidentWorker, bool) {
 	f.calls = append(f.calls, "passivate")
 }
 func (f *stopOpsFake) LogWorkerStop(string) { f.calls = append(f.calls, "log") }

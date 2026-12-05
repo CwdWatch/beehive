@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	core "github.com/csmoke66/beehive/internal/core"
+	"net"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -183,6 +184,8 @@ type ResidentWorker struct {
 	launchEnv                                   map[string]string
 	routeWatchers                               map[chan WorkerRouteState]struct{}
 	commandChannel                              *workerRequestQueue
+	connection                                  net.Conn
+	connectionCancel                            context.CancelFunc
 	pending                                     map[string]chan WorkerReply
 	inflight                                    chan struct{}
 	consecutiveFailures                         uint32
@@ -190,9 +193,10 @@ type ResidentWorker struct {
 	peerTransportCapable                        bool
 	heartbeatGeneration                         uint64
 	rosterFamilySeedOwnedByCreate               bool
-	spawnedAtMillis                             uint64
 	ownerCleanup                                func()
+	ownerCleanupGeneration                      uint64
 	compaction                                  CompactionSupervision
+	monitorGeneration                           WorkerMonitorGeneration
 }
 type SessionRegistry struct {
 	mu            sync.RWMutex
@@ -452,6 +456,15 @@ func (w *ResidentWorker) SetLaunchEnv(env map[string]string) {
 	}
 }
 func (w *ResidentWorker) ClearLaunchEnv() { w.SetLaunchEnv(nil) }
+func (w *ResidentWorker) LaunchEnvironment() map[string]string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	out := make(map[string]string, len(w.launchEnv))
+	for k, v := range w.launchEnv {
+		out[k] = v
+	}
+	return out
+}
 func (w *ResidentWorker) Labels() (string, string, string) {
 	d := w.DescriptorSnapshot()
 	stem := strings.TrimSuffix(filepath.Base(d.SessionFile), filepath.Ext(d.SessionFile))
@@ -520,6 +533,22 @@ func (w *ResidentWorker) HeartbeatSnapshot() *WorkerHeartbeatSnapshot {
 	s := *w.heartbeatSnapshot
 	s.Rows = append([]json.RawMessage(nil), s.Rows...)
 	return &s
+}
+func (w *ResidentWorker) RejectPending(message string) {
+	w.mu.Lock()
+	pending := w.pending
+	w.pending = make(map[string]chan WorkerReply)
+	w.mu.Unlock()
+	for _, reply := range pending {
+		reply <- WorkerReply{Typed: &DaemonResponse{Success: false, Error: &message}}
+		close(reply)
+	}
+}
+func (w *ResidentWorker) InvalidateHeartbeatSnapshot() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.heartbeatSnapshot = nil
+	w.heartbeatSnapshotGeneration++
 }
 func (w *ResidentWorker) CronSnapshot() *WorkerCronSnapshot {
 	w.mu.Lock()
@@ -791,15 +820,37 @@ func (w *ResidentWorker) SpawnedAtMillis() uint64 {
 	defer w.mu.Unlock()
 	return w.spawnedAtMillis
 }
-func (w *ResidentWorker) SetOwnerCleanup(cancel func()) {
+func (w *ResidentWorker) SetOwnerCleanup(cancel func()) uint64 {
+	w.mu.Lock()
+	previous := w.ownerCleanup
+	w.ownerCleanupGeneration++
+	generation := w.ownerCleanupGeneration
+	w.ownerCleanup = cancel
+	w.mu.Unlock()
+	if previous != nil {
+		previous()
+	}
+	return generation
+}
+func (w *ResidentWorker) FinishOwnerCleanup(generation uint64) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.ownerCleanup = cancel
+	if w.ownerCleanupGeneration != generation {
+		return false
+	}
+	w.ownerCleanup = nil
+	return true
+}
+func (w *ResidentWorker) OwnerCleanupGenerationCurrent(generation uint64) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.ownerCleanupGeneration == generation
 }
 func (w *ResidentWorker) CancelOwnerCleanup() {
 	w.mu.Lock()
 	cancel := w.ownerCleanup
 	w.ownerCleanup = nil
+	w.ownerCleanupGeneration++
 	w.mu.Unlock()
 	if cancel != nil {
 		cancel()

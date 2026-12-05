@@ -79,7 +79,6 @@ type WorkerPumpReader interface {
 
 type WorkerWriterPumpOperations interface {
 	FailUnsentWorkerRequest(context.Context, *ResidentWorker, string)
-	CloseWorkerRequestQueue()
 	NoteWorkerConnectionLost(context.Context, *ResidentWorker, uint64)
 }
 
@@ -103,11 +102,17 @@ func RunWorkerWriterPump(ctx context.Context, writer WorkerPumpWriter, requests 
 				continue
 			}
 			ops.FailUnsentWorkerRequest(ctx, resident, request.RequestID)
-			ops.CloseWorkerRequestQueue()
-			for pending := range requests {
-				ops.FailUnsentWorkerRequest(ctx, resident, pending.RequestID)
+			for {
+				select {
+				case pending, ok := <-requests:
+					if !ok {
+						return
+					}
+					ops.FailUnsentWorkerRequest(ctx, resident, pending.RequestID)
+				default:
+					return
+				}
 			}
-			return
 		}
 	}
 }
