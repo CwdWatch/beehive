@@ -24,6 +24,11 @@ type SessionCommandParams struct {
 // RPCRefinementResult is the completed result of a background refinement.
 type RPCRefinementResult = refinementTaskResult
 
+// StartRPCRefinement schedules a user-requested refinement and exposes completion to the RPC host.
+func (s *AgentSession) StartRPCRefinement(options RefineOptions, model types.Model, apiKey *string) <-chan RPCRefinementResult {
+	return s.startRefinement(options, RefinementUser, model, apiKey)
+}
+
 // CompactionExecution is the durable compaction entry and its client-facing outcome.
 type CompactionExecution struct {
 	Entry        types.CompactionEntry
@@ -116,11 +121,17 @@ func goalStatusText(state types.GoalState) string {
 
 // ExecuteSessionCommand executes a slash command and returns its durable rows and follow-up work.
 func (engine *SessionEngine) ExecuteSessionCommand(ctx context.Context, params SessionCommandParams, command SessionSlashCommand, images []agent.ImageContent) (SessionCommandExecution, error) {
-	_ = ctx
-	return executeSessionCommand(engine, &params, command, images), nil
+	if err := ctx.Err(); err != nil {
+		return SessionCommandExecution{}, err
+	}
+	execution := executeSessionCommand(ctx, engine, &params, command, images)
+	if err := ctx.Err(); err != nil {
+		return execution, err
+	}
+	return execution, nil
 }
 
-func executeSessionCommand(engine *SessionEngine, params *SessionCommandParams, command SessionSlashCommand, images []agent.ImageContent) SessionCommandExecution {
+func executeSessionCommand(ctx context.Context, engine *SessionEngine, params *SessionCommandParams, command SessionSlashCommand, images []agent.ImageContent) SessionCommandExecution {
 	execution := SessionCommandExecution{Command: command}
 	echo := sessionCommandEchoRow(command)
 	execution.pushMessage(echo)
@@ -136,7 +147,7 @@ func executeSessionCommand(engine *SessionEngine, params *SessionCommandParams, 
 	var commandErr error
 	switch command.Name {
 	case "compact":
-		commandErr = executeCompact(engine, params, command, &execution)
+		commandErr = executeCompact(ctx, engine, params, command, &execution)
 	case "refine":
 		commandErr = executeRefine(engine, params, command, &execution)
 	case "goal":
@@ -178,7 +189,7 @@ func syncLiveContext(engine *SessionEngine) {
 	engine.Session.Agent.SetMessages(loopMessages)
 }
 
-func executeCompact(engine *SessionEngine, params *SessionCommandParams, command SessionSlashCommand, execution *SessionCommandExecution) error {
+func executeCompact(ctx context.Context, engine *SessionEngine, params *SessionCommandParams, command SessionSlashCommand, execution *SessionCommandExecution) error {
 	if engine == nil || engine.Session == nil {
 		return fmt.Errorf("session is unavailable")
 	}
@@ -186,7 +197,11 @@ func executeCompact(engine *SessionEngine, params *SessionCommandParams, command
 	if command.Args != "" {
 		instructions = &command.Args
 	}
-	outcome, err := engine.Session.Compact(instructions, params.Model, params.APIKey, nil)
+	controller := agent.NewAbortController()
+	stopAbort := context.AfterFunc(ctx, controller.Abort)
+	defer stopAbort()
+	abort := controller.Signal()
+	outcome, err := engine.Session.Compact(instructions, params.Model, params.APIKey, &abort)
 	if err != nil {
 		return err
 	}
@@ -209,7 +224,7 @@ func executeRefine(engine *SessionEngine, params *SessionCommandParams, command 
 	}
 	apiKey := params.APIKey
 	params.APIKey = nil
-	execution.PendingRefinement = engine.Session.startRefinement(RefineOptions{Global: options.Global, Instructions: options.Instructions, RollbackID: options.RollbackID}, RefinementUser, params.Model, apiKey)
+	execution.PendingRefinement = engine.Session.StartRPCRefinement(RefineOptions{Global: options.Global, Instructions: options.Instructions, RollbackID: options.RollbackID}, params.Model, apiKey)
 	return nil
 }
 

@@ -334,14 +334,14 @@ func admitRunOncePrompt(ctx context.Context, session *core.SessionEngine, loop *
 		if len(prompt.Images) != 0 {
 			// The image-bearing session API predates SessionEngine.Prompt's context wrapper.
 			// RunTurnOnce binds cancellation to Agent.Abort for this call.
-			return session.Session.PromptWithImages(prompt.Text, prompt.Images, options)
+			return session.Session.PromptWithImages(ctx, prompt.Text, prompt.Images, options)
 		}
 		return session.Prompt(ctx, prompt.Text, options)
 	case TurnPromptInjected:
 		if prompt.Message == nil {
 			return core.PromptOutcome{}, fmt.Errorf("injected turn prompt is missing its custom message")
 		}
-		return session.Session.PromptInjectedMessageWithBehavior(prompt.Message, prompt.Behavior)
+		return session.Session.PromptInjectedMessageWithBehavior(ctx, prompt.Message, prompt.Behavior)
 	default:
 		return core.PromptOutcome{}, fmt.Errorf("unknown turn prompt kind %d", prompt.Kind)
 	}

@@ -225,9 +225,9 @@ func (e *AgentSessionEngine) RunPrompt(ctx context.Context, request PromptReques
 		if err := json.Unmarshal(request.CustomMessage, &message); err != nil {
 			return err
 		}
-		_, promptErr = live.PromptInjectedMessage(&message)
+		_, promptErr = live.PromptInjectedMessage(ctx, &message)
 	} else {
-		_, promptErr = live.PromptWithImages(request.Message, images, options)
+		_, promptErr = live.PromptWithImages(ctx, request.Message, images, options)
 	}
 	if ctx.Err() != nil {
 		return ctx.Err()

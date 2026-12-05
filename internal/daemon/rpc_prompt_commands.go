@@ -44,7 +44,7 @@ func drainRPCSessionContinuation(ctx context.Context, state *RPCState, engine *c
 	if continuation == nil {
 		return nil
 	}
-	if _, err := engine.Session.PromptInjectedMessageWithBehavior(continuation, core.StreamingSteer); err != nil {
+	if _, err := engine.Session.PromptInjectedMessageWithBehavior(ctx, continuation, core.StreamingSteer); err != nil {
 		return err
 	}
 	instance := engine.Session.Agent

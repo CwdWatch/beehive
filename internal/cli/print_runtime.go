@@ -657,7 +657,7 @@ func runPromptsAndEmit(ctx context.Context, engine *core.SessionEngine, model ty
 			runErr = err
 			break
 		}
-		if _, err := engine.Session.PromptWithImages(prompt.text, prompt.images, core.PromptOptions{}); err != nil {
+		if _, err := engine.Session.PromptWithImages(ctx, prompt.text, prompt.images, core.PromptOptions{}); err != nil {
 			runErr = err
 			break
 		}

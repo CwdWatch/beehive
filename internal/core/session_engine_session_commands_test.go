@@ -1,7 +1,9 @@
 package core
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 
 	"github.com/csmoke66/beehive/internal/types"
@@ -28,6 +30,34 @@ func TestSessionCommandEchoAndFailureRowsCarryCommandDetails(t *testing.T) {
 	}
 	if failure.CustomType != sessionSlashCommandResultCustomType || failure.Content.Text != "Command failed: bad command" || failureDetails["success"] != false || failureDetails["severity"] != "error" || failureDetails["error"] != "bad command" {
 		t.Fatalf("unexpected failure row: %+v, details %#v", failure, failureDetails)
+	}
+}
+
+func TestExecuteSessionCommandHonorsCancelledContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	execution, err := (&SessionEngine{}).ExecuteSessionCommand(ctx, SessionCommandParams{}, SessionSlashCommand{Name: "autonomous"}, nil)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("ExecuteSessionCommand error = %v, want context.Canceled", err)
+	}
+	if len(execution.Messages) != 0 {
+		t.Fatalf("cancelled command unexpectedly produced messages: %+v", execution.Messages)
+	}
+}
+
+func TestExecuteRefineStartsRPCRefinement(t *testing.T) {
+	execution := SessionCommandExecution{}
+	err := executeRefine(&SessionEngine{Session: &AgentSession{}}, &SessionCommandParams{}, SessionSlashCommand{Name: "refine"}, &execution)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if execution.PendingRefinement == nil {
+		t.Fatal("executeRefine did not start a refinement")
+	}
+	result, ok := <-execution.PendingRefinement
+	if !ok || result.Err == nil {
+		t.Fatalf("RPC refinement result = %+v, open = %t; want a closed-result error for missing harness context", result, ok)
 	}
 }
 

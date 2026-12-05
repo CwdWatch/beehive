@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"errors"
 	"fmt"
 )
@@ -14,13 +15,13 @@ func isBusySlotRefusal(err error) bool {
 
 // Prompt submits text after recognizing session commands and normalizing the
 // prompt through the session's configured skill/template pipeline.
-func (s *AgentSession) Prompt(text string, options PromptOptions) (PromptOutcome, error) {
-	return s.PromptWithImages(text, nil, options)
+func (s *AgentSession) Prompt(ctx context.Context, text string, options PromptOptions) (PromptOutcome, error) {
+	return s.PromptWithImages(ctx, text, nil, options)
 }
 
 // PromptInjectedMessage admits a custom transcript message as the sole prompt
 // representation; it is not parsed or template-expanded.
-func (s *AgentSession) PromptInjectedMessage(message *CustomMessage) (PromptOutcome, error) {
+func (s *AgentSession) PromptInjectedMessage(ctx context.Context, message *CustomMessage) (PromptOutcome, error) {
 	state := s.Agent.State()
 	if state.IsStreaming {
 		return 0, NewAgentContinueErrorBusy("Agent is already processing. Specify streamingBehavior ('steer' or 'followUp') to queue the message.")
@@ -47,7 +48,7 @@ func (s *AgentSession) PromptInjectedMessage(message *CustomMessage) (PromptOutc
 		return 0, err
 	}
 	prompt = append(prompt, custom)
-	if err := s.Agent.Prompt(AgentPromptInput{Messages: prompt}); err != nil {
+	if err := s.Agent.Prompt(ctx, AgentPromptInput{Messages: prompt}); err != nil {
 		if isBusySlotRefusal(err) {
 			if digest != nil {
 				s.RearmDigestPending()
@@ -63,7 +64,7 @@ func (s *AgentSession) PromptInjectedMessage(message *CustomMessage) (PromptOutc
 
 // PromptInjectedMessageWithBehavior queues an injected row when a turn is busy
 // and otherwise admits it as an ordinary turn prompt.
-func (s *AgentSession) PromptInjectedMessageWithBehavior(message *CustomMessage, behavior StreamingBehavior) (PromptOutcome, error) {
+func (s *AgentSession) PromptInjectedMessageWithBehavior(ctx context.Context, message *CustomMessage, behavior StreamingBehavior) (PromptOutcome, error) {
 	queue := func() error {
 		row, ok := SessionMessageToLoop(SessionAgentMessage{Custom: *message})
 		if !ok {
@@ -81,7 +82,7 @@ func (s *AgentSession) PromptInjectedMessageWithBehavior(message *CustomMessage,
 		}
 		return PromptOutcomeQueued, nil
 	}
-	outcome, err := s.PromptInjectedMessage(message)
+	outcome, err := s.PromptInjectedMessage(ctx, message)
 	if err == nil {
 		return outcome, nil
 	}
@@ -115,7 +116,7 @@ func (s *AgentSession) ClassifySessionCommand(text string) *SessionSlashCommand 
 
 // PromptWithImages admits a normalized prompt and its co-delivered batch as one
 // unit, preserving the complete delivery when busy or when admission races.
-func (s *AgentSession) PromptWithImages(text string, images []ImageContent, options PromptOptions) (PromptOutcome, error) {
+func (s *AgentSession) PromptWithImages(ctx context.Context, text string, images []ImageContent, options PromptOptions) (PromptOutcome, error) {
 	expand := true
 	if options.ExpandPromptTemplates != nil {
 		expand = *options.ExpandPromptTemplates
@@ -167,9 +168,9 @@ func (s *AgentSession) PromptWithImages(text string, images []ImageContent, opti
 	prompt = append(prompt, s.normalizedBatchRows(options.Batch, expand)...)
 	input := AgentPromptInput{Messages: prompt}
 	if options.ReturnAfterAccepted {
-		err = s.Agent.PromptUntilAccepted(input)
+		err = s.Agent.PromptUntilAccepted(ctx, input)
 	} else {
-		err = s.Agent.Prompt(input)
+		err = s.Agent.Prompt(ctx, input)
 	}
 	if err != nil {
 		if isBusySlotRefusal(err) && options.StreamingBehavior != nil {

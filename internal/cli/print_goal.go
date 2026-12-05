@@ -302,7 +302,7 @@ func (s *PrintGoalSurface) runQueuedTurn(ctx context.Context, engine *core.Sessi
 	if err := boundary.runPreTurn(ctx, engine, model, apiKey); err != nil {
 		return err
 	}
-	if _, err := engine.Session.PromptInjectedMessage(row); err != nil {
+	if _, err := engine.Session.PromptInjectedMessage(ctx, row); err != nil {
 		return err
 	}
 	if err := engine.Session.Agent.WaitForIdle(ctx); err != nil {
