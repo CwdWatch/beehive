@@ -1,0 +1,40 @@
+package core
+
+import (
+	"encoding/json"
+	"testing"
+
+	"github.com/csmoke66/beehive/internal/types"
+)
+
+func TestBuildSessionContextKeepsNewestKernelNotice(t *testing.T) {
+	oldID, newID := "old-kernel", "new-kernel"
+	entry := func(id, content string, parent *string) types.FileEntry {
+		return types.FileEntry{
+			Type: "custom_message", ID: id, ParentID: parent,
+			Fields: types.OrderedObject{Values: map[string]json.RawMessage{
+				"customType": json.RawMessage(`"` + IPYTHON_STATE_CUSTOM_TYPE + `"`),
+				"content":    json.RawMessage(`"` + content + `"`),
+				"display":    json.RawMessage(`false`),
+			}},
+		}
+	}
+	context := buildSessionContext([]types.FileEntry{
+		entry(oldID, "old namespace", nil),
+		entry(newID, "new namespace", &oldID),
+	}, nil)
+	if len(context.Messages) != 1 {
+		t.Fatalf("messages=%d, want only newest kernel notice", len(context.Messages))
+	}
+	var message types.OrderedObject
+	if err := json.Unmarshal(context.Messages[0].Raw, &message); err != nil {
+		t.Fatal(err)
+	}
+	var content string
+	if err := json.Unmarshal(message.Values["content"], &content); err != nil {
+		t.Fatal(err)
+	}
+	if content != "new namespace" {
+		t.Fatalf("kernel notice content=%q, want newest namespace", content)
+	}
+}
