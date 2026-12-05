@@ -217,8 +217,11 @@ func validUserContent(raw json.RawMessage) bool {
 	}
 	for _, b := range blocks {
 		var typ string
+		if len(b["type"]) == 0 {
+			continue
+		}
 		if json.Unmarshal(b["type"], &typ) != nil {
-			return false
+			continue
 		}
 		switch typ {
 		case "text":
@@ -226,13 +229,15 @@ func validUserContent(raw json.RawMessage) bool {
 			if json.Unmarshal(b["text"], &s) != nil {
 				return false
 			}
-		case "image", "video":
+		case "image":
 			var data, mime string
 			if json.Unmarshal(b["data"], &data) != nil || json.Unmarshal(b["mimeType"], &mime) != nil {
 				return false
 			}
+		case "video":
+			continue // malformed video blocks fall back to raw content
 		default:
-			return false
+			continue // unknown block kinds are preserved verbatim
 		}
 	}
 	return true
