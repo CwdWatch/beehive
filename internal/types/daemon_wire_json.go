@@ -39,15 +39,12 @@ func marshalRaw(raw json.RawMessage) ([]byte, error) {
 	return raw, nil
 }
 func (v *DaemonCommand) UnmarshalJSON(b []byte) error {
-	if e := taggedRaw(b, "type", knownDaemonCommandTypes); e != nil {
+	typ, e := validateTaggedRequired(b, "type", knownDaemonCommandTypes, daemonCommandRequiredFields)
+	if e != nil {
 		return e
 	}
 	v.Raw = append(v.Raw[:0], b...)
-	var x struct {
-		Type string `json:"type"`
-	}
-	_ = json.Unmarshal(b, &x)
-	v.Type = x.Type
+	v.Type = typ
 	return nil
 }
 func (v DaemonCommand) MarshalJSON() ([]byte, error) { return marshalRaw(v.Raw) }
@@ -64,14 +61,14 @@ func (v *DaemonCommandEnvelope) UnmarshalJSON(b []byte) error {
 	if len(m["command"]) == 0 {
 		return fmt.Errorf("command envelope missing command")
 	}
-	if e := json.Unmarshal(m["id"], &v.ID); e != nil {
-		return e
+	if len(m["id"]) == 0 || json.Unmarshal(m["id"], &v.ID) != nil {
+		return fmt.Errorf("command envelope missing id")
 	}
-	if e := json.Unmarshal(m["protocol"], &v.Protocol); e != nil {
-		return e
+	if len(m["protocol"]) == 0 || json.Unmarshal(m["protocol"], &v.Protocol) != nil || v.Protocol.Name == "" || v.Protocol.Version == 0 {
+		return fmt.Errorf("command envelope has invalid protocol")
 	}
 	v.Type = DaemonCommandFrameTypeCommand
-	if raw := m["clientId"]; len(raw) > 0 {
+	if raw := m["clientId"]; len(raw) > 0 && string(raw) != "null" {
 		var id string
 		if e := json.Unmarshal(raw, &id); e != nil {
 			return e
@@ -152,34 +149,31 @@ func (v DaemonCommandWire) MarshalJSON() ([]byte, error) {
 	return nil, fmt.Errorf("command wire has no variant")
 }
 func (v *DaemonOutbound) UnmarshalJSON(b []byte) error {
-	if e := taggedRaw(b, "type", knownDaemonOutboundTypes); e != nil {
+	typ, e := validateTaggedRequired(b, "type", knownDaemonOutboundTypes, daemonOutboundRequiredFields)
+	if e != nil {
 		return e
 	}
-	var m map[string]json.RawMessage
-	_ = json.Unmarshal(b, &m)
-	_ = json.Unmarshal(m["type"], &v.Type)
+	v.Type = typ
 	v.Raw = append(v.Raw[:0], b...)
 	return nil
 }
 func (v DaemonOutbound) MarshalJSON() ([]byte, error) { return marshalRaw(v.Raw) }
 func (v *DaemonWorkerRosterOutbound) UnmarshalJSON(b []byte) error {
-	if e := taggedRaw(b, "type", knownDaemonWorkerTypes); e != nil {
+	typ, e := validateTaggedRequired(b, "type", knownDaemonWorkerTypes, map[string][]string{"roster_delta": {"entries"}})
+	if e != nil {
 		return e
 	}
-	var m map[string]json.RawMessage
-	_ = json.Unmarshal(b, &m)
-	_ = json.Unmarshal(m["type"], &v.Type)
+	v.Type = typ
 	v.Raw = append(v.Raw[:0], b...)
 	return nil
 }
 func (v DaemonWorkerRosterOutbound) MarshalJSON() ([]byte, error) { return marshalRaw(v.Raw) }
 func (v *DaemonWorkerFrameHeader) UnmarshalJSON(b []byte) error {
-	if e := taggedRaw(b, "kind", map[string]bool{"command": true, "outbound": true}); e != nil {
+	kind, e := validateTaggedRequired(b, "kind", map[string]bool{"command": true, "outbound": true}, map[string][]string{"command": {"requestId", "commandType"}, "outbound": {"outboundType"}})
+	if e != nil {
 		return e
 	}
-	var m map[string]json.RawMessage
-	_ = json.Unmarshal(b, &m)
-	_ = json.Unmarshal(m["kind"], &v.Kind)
+	v.Kind = kind
 	v.Raw = append(v.Raw[:0], b...)
 	return nil
 }
@@ -212,8 +206,10 @@ func (v *DaemonWorkerCommand) UnmarshalJSON(b []byte) error {
 	}
 	var typ string
 	_ = json.Unmarshal(m["type"], &typ)
-	if !knownDaemonWorkerCommandTypes[typ] {
-		return fmt.Errorf("unknown worker command type %q", typ)
+	var err error
+	typ, err = validateTaggedRequired(b, "type", knownDaemonWorkerCommandTypes, daemonWorkerCommandRequiredFields)
+	if err != nil {
+		return err
 	}
 	v.Type = typ
 	v.Raw = append(v.Raw[:0], b...)
