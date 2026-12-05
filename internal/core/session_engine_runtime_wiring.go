@@ -2,15 +2,10 @@ package core
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
-
-	"github.com/csmoke66/beehive/internal/ai"
 )
 
 type KernelPythonSkill struct {
@@ -172,74 +167,4 @@ func containsSkillName(skills []Skill, name string) bool {
 		}
 	}
 	return false
-}
-
-func registerSubscriptionWebSearch(handlers *HostRequestHandlers, agentDir string) {
-	for _, entry := range []struct{ request, provider, name string }{{"chatgpt_web_search", OPENAI_CODEX_PROVIDER_ID, "ChatGPT"}, {"claude_web_search", ANTHROPIC_PROVIDER_ID, "Claude"}} {
-		entry := entry
-		handlers.Register(entry.request, func(payload HostRequestPayload) (json.RawMessage, error) {
-			data, err := decodeRlmObject(payload.Data)
-			if err != nil {
-				return nil, err
-			}
-			query, ok, err := optionalRawString(data["query"])
-			if err != nil || !ok || strings.TrimSpace(query) == "" {
-				return nil, fmt.Errorf("%s web search requires a nonempty query", entry.name)
-			}
-			var count uint64
-			if json.Unmarshal(data["numResults"], &count) != nil || count == 0 {
-				return nil, fmt.Errorf("%s web search numResults must be a positive integer", entry.name)
-			}
-			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-			defer cancel()
-			result := make(chan struct {
-				text string
-				err  error
-			}, 1)
-			go func() {
-				token, err := loadSubscriptionSearchToken(agentDir, entry.provider, entry.name)
-				if err != nil {
-					result <- struct {
-						text string
-						err  error
-					}{err: err}
-					return
-				}
-				var text string
-				if entry.provider == OPENAI_CODEX_PROVIDER_ID {
-					text, err = ai.SearchChatGPTWeb(ctx, token, strings.TrimSpace(query), count)
-				} else {
-					text, err = ai.SearchClaudeWeb(token, strings.TrimSpace(query), count)
-				}
-				result <- struct {
-					text string
-					err  error
-				}{text: text, err: err}
-			}()
-			select {
-			case outcome := <-result:
-				if outcome.err != nil {
-					return nil, outcome.err
-				}
-				return json.Marshal(map[string]string{"text": outcome.text})
-			case <-ctx.Done():
-				return nil, fmt.Errorf("%s web search timed out", entry.name)
-			}
-		})
-	}
-}
-
-func loadSubscriptionSearchToken(agentDir, provider, name string) (string, error) {
-	auth := NewFileAuthStorage(agentDir, nil)
-	if auth.LoadError() != nil {
-		return "", fmt.Errorf("Unable to read the %s login", name)
-	}
-	token, err := auth.GetStoredOAuthAPIKey(provider)
-	if err != nil {
-		return "", fmt.Errorf("Unable to refresh the %s login", name)
-	}
-	if token == nil || strings.TrimSpace(*token) == "" {
-		return "", fmt.Errorf("%s web search requires a %s login", name, name)
-	}
-	return *token, nil
 }
