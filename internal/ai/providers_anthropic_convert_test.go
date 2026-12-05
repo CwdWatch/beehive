@@ -2,7 +2,7 @@ package ai
 
 import "testing"
 
-func TestNormalizeToolCallID(t *testing.T) {
+func TestNormalizeAnthropicToolCallID(t *testing.T) {
 	if got := normalizeToolCallID("abc:汉"); got != "abc__" {
 		t.Fatal(got)
 	}
