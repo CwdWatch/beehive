@@ -37,3 +37,32 @@ func TestTurnStreamCoalescerUsesCanonicalMetadataAndMergedDeltas(t *testing.T) {
 		t.Fatal("closed coalescer accepted flush")
 	}
 }
+
+func TestTurnStreamCoalescerFlushesBeforeDirectFramesAndReplacesOnKindSwitch(t *testing.T) {
+	pump := NewEventPump()
+	events, _, unsubscribe := pump.SubscribeFrom()
+	defer unsubscribe()
+	coalescer := NewTurnStreamCoalescer("session-a", "generation-b")
+	if !coalescer.ParkUpdate(AssistantSnapshot{Wire: json.RawMessage(`{"text":"think"}`)}, "thinking_delta", "think", 1) ||
+		!coalescer.ParkUpdate(AssistantSnapshot{Wire: json.RawMessage(`{"text":"answer"}`)}, "text_delta", "answer", 2) {
+		t.Fatal("park rejected")
+	}
+	coalescer.SendDirect([][]byte{[]byte(`{"event":{"type":"turn_end"}}`)}, pump)
+	for i, want := range []string{"message_update", "turn_end"} {
+		frame := <-events
+		var envelope map[string]any
+		if err := json.Unmarshal(frame.Payload, &envelope); err != nil {
+			t.Fatal(err)
+		}
+		event := envelope["event"].(map[string]any)
+		if event["type"] != want {
+			t.Fatalf("frame %d event type = %v, want %s", i, event["type"], want)
+		}
+		if i == 0 {
+			stream := event["assistantMessageEvent"].(map[string]any)
+			if stream["type"] != "text_delta" || stream["delta"] != "answer" {
+				t.Fatalf("stream = %#v", stream)
+			}
+		}
+	}
+}
