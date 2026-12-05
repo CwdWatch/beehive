@@ -63,11 +63,27 @@ func IsTruthyEnvFlag(s string) bool {
 	s = strings.ToLower(s)
 	return s == "1" || s == "true" || s == "yes"
 }
+func ResolveDaemonSocketPath(flag *string) string {
+	if flag != nil {
+		return ExpandTildePath(*flag)
+	}
+	if value := os.Getenv(EnvDaemonSocket); value != "" {
+		return ExpandTildePath(value)
+	}
+	return daemon.DefaultDaemonSocketPath()
+}
+
 func PackagedVersion() string {
 	dir := os.Getenv("BEEHIVE_PACKAGE_DIR")
 	if dir == "" {
-		dir, _ = os.Executable()
+		executable, err := os.Executable()
+		if err == nil {
+			dir = filepath.Dir(executable)
+		} else {
+			dir = "."
+		}
 	}
+	dir = ExpandTildePath(dir)
 	b, e := os.ReadFile(filepath.Join(dir, "package.json"))
 	if e != nil {
 		return Version
