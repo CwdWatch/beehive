@@ -1,18 +1,20 @@
 package core
 
 import (
-	"bufio"
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 )
 
 const (
 	HARNESS_STATE_DIR_NAME       = "harness"
 	REFINEMENT_HISTORY_FILE_NAME = "refinement_history.jsonl"
+	FACTORY_SETTINGS_FILE_NAME   = "settings.json"
 	FACTORY_DISABLED_MESSAGE     = "the factory is disabled; enable it in /settings"
 )
 
@@ -89,14 +91,15 @@ type AppliedRefinementEdit struct {
 	Reason    string           `json:"reason,omitempty"`
 }
 type RefinementResult struct {
-	ID              string                  `json:"id"`
-	Summary         string                  `json:"summary"`
-	Rationale       string                  `json:"rationale"`
-	ExpectedOutcome string                  `json:"expectedOutcome"`
-	AppliedEdits    []AppliedRefinementEdit `json:"appliedEdits"`
-	RollbackOf      *string                 `json:"rollbackOf,omitempty"`
-	Scope           *HarnessScope           `json:"scope,omitempty"`
-	CreatedAt       string                  `json:"createdAt"`
+	ID               string                  `json:"id"`
+	Summary          string                  `json:"summary"`
+	Rationale        string                  `json:"rationale"`
+	ExpectedOutcome  string                  `json:"expectedOutcome"`
+	AppliedEdits     []AppliedRefinementEdit `json:"appliedEdits"`
+	HarnessStatePath string                  `json:"harnessStatePath"`
+	RollbackOf       *string                 `json:"rollbackOf,omitempty"`
+	Scope            *HarnessScope           `json:"scope,omitempty"`
+	CreatedAt        string                  `json:"createdAt"`
 }
 
 func EmptyHarnessState() HarnessState {
@@ -117,7 +120,7 @@ func GetLocalHarnessStateDir(artifactDir string) string {
 }
 func GetHarnessStatePath(dir string) string { return filepath.Join(dir, "harness_state.json") }
 func FactoryEnabled(agentDir string) bool {
-	b, e := os.ReadFile(filepath.Join(agentDir, "settings.json"))
+	b, e := os.ReadFile(filepath.Join(agentDir, FACTORY_SETTINGS_FILE_NAME))
 	if e != nil {
 		return false
 	}
@@ -130,54 +133,94 @@ func FactoryEnabled(agentDir string) bool {
 	return v
 }
 func LoadHarnessState(dir string, scope HarnessScope) HarnessState {
-	s := EmptyHarnessState()
-	b, e := os.ReadFile(GetHarnessStatePath(dir))
-	if e != nil {
-		return s
+	state := EmptyHarnessState()
+	data, err := os.ReadFile(GetHarnessStatePath(dir))
+	if err != nil {
+		return state
 	}
-	var raw struct {
-		Schema      uint64                                        `json:"schema"`
-		Entries     map[RefinementKind]map[string]json.RawMessage `json:"entries"`
-		Refinements []HarnessRefinementEvent                      `json:"refinements"`
+	var document map[string]json.RawMessage
+	if json.Unmarshal(data, &document) != nil || document == nil {
+		return state
 	}
-	if json.Unmarshal(b, &raw) != nil {
-		return s
+	if raw, ok := document["schema"]; ok && !bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+		var schema uint64
+		if json.Unmarshal(raw, &schema) == nil {
+			state.Schema = schema
+		}
 	}
-	if raw.Schema > 0 {
-		s.Schema = raw.Schema
-	}
-	for k, rows := range raw.Entries {
-		for id, b := range rows {
-			var row HarnessEntry
-			if json.Unmarshal(b, &row) == nil {
-				if row.Scope == nil {
-					q := scope
-					row.Scope = &q
+	var entries map[RefinementKind]map[string]json.RawMessage
+	if json.Unmarshal(document["entries"], &entries) == nil {
+		for kind, rows := range entries {
+			if _, known := state.Entries[kind]; !known {
+				continue
+			}
+			for id, raw := range rows {
+				var entry HarnessEntry
+				if json.Unmarshal(raw, &entry) != nil {
+					continue
 				}
-				s.Entries[k][id] = row
+				if entry.Scope == nil {
+					entry.Scope = &scope
+				}
+				state.Entries[kind][id] = entry
 			}
 		}
 	}
-	s.Refinements = raw.Refinements
-	return s
+	var refinements []json.RawMessage
+	if json.Unmarshal(document["refinements"], &refinements) == nil {
+		for _, raw := range refinements {
+			var event HarnessRefinementEvent
+			if json.Unmarshal(raw, &event) == nil {
+				state.Refinements = append(state.Refinements, event)
+			}
+		}
+	}
+	return state
 }
-func SaveHarnessState(dir string, s HarnessState) (string, error) {
+
+func SaveHarnessState(dir string, state HarnessState) (string, error) {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return "", err
 	}
-	b, e := json.Marshal(s)
-	if e != nil {
-		return "", e
+	normalized := state
+	normalized.Entries = make(map[RefinementKind]map[string]HarnessEntry, len(state.Entries)+len(REFINEMENT_KINDS))
+	for kind, rows := range state.Entries {
+		if rows == nil {
+			rows = map[string]HarnessEntry{}
+		}
+		copied := make(map[string]HarnessEntry, len(rows))
+		for id, entry := range rows {
+			if entry.Reference == nil {
+				entry.Reference = map[string]any{}
+			}
+			if entry.Arguments == nil {
+				entry.Arguments = map[string]any{}
+			}
+			if entry.Metadata == nil {
+				entry.Metadata = map[string]any{}
+			}
+			copied[id] = entry
+		}
+		normalized.Entries[kind] = copied
 	}
-	p := GetHarnessStatePath(dir)
-	tmp := p + ".tmp"
-	if e = os.WriteFile(tmp, b, 0600); e != nil {
-		return "", e
+	for _, kind := range REFINEMENT_KINDS {
+		if normalized.Entries[RefinementKind(kind)] == nil {
+			normalized.Entries[RefinementKind(kind)] = map[string]HarnessEntry{}
+		}
 	}
-	if e = os.Rename(tmp, p); e != nil {
-		return "", e
+	if normalized.Refinements == nil {
+		normalized.Refinements = []HarnessRefinementEvent{}
 	}
-	return p, nil
+	for index := range normalized.Refinements {
+		if normalized.Refinements[index].Changes == nil {
+			normalized.Refinements[index].Changes = []string{}
+		}
+	}
+	path := resolvedStateFile(GetHarnessStatePath(dir))
+	if err := writeHarnessStateFile(path, normalized); err != nil {
+		return "", err
+	}
+	return path, nil
 }
 func MergeHarnessStates(global *HarnessState, group, local *HarnessState) HarnessState {
 	out := EmptyHarnessState()
@@ -210,53 +253,90 @@ func GetRefinementHistoryPath(dir string) string {
 	return filepath.Join(dir, REFINEMENT_HISTORY_FILE_NAME)
 }
 func LoadGlobalRefinementHistory(dir string) []RefinementResult {
-	f, e := os.Open(GetRefinementHistoryPath(dir))
-	if e != nil {
+	data, err := os.ReadFile(GetRefinementHistoryPath(dir))
+	if err != nil {
 		return nil
 	}
-	defer f.Close()
-	var out []RefinementResult
-	sc := bufio.NewScanner(f)
-	for sc.Scan() {
-		var r RefinementResult
-		if json.Unmarshal(sc.Bytes(), &r) == nil {
-			out = append(out, r)
+	var results []RefinementResult
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		var result RefinementResult
+		if json.Unmarshal([]byte(line), &result) == nil {
+			if result.Scope == nil {
+				scope := HarnessScopeGlobal
+				result.Scope = &scope
+			}
+			results = append(results, result)
 		}
 	}
-	return out
+	return results
 }
-func AppendGlobalRefinement(dir string, r RefinementResult) error {
+func AppendGlobalRefinement(dir string, result RefinementResult) error {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return err
 	}
-	f, e := os.OpenFile(GetRefinementHistoryPath(dir), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
-	if e != nil {
-		return e
+	file, err := os.OpenFile(GetRefinementHistoryPath(dir), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+	if err != nil {
+		return err
 	}
-	defer f.Close()
-	b, e := json.Marshal(r)
-	if e != nil {
-		return e
+	defer file.Close()
+	if err := file.Chmod(0600); err != nil {
+		return err
 	}
-	_, e = fmt.Fprintln(f, string(b))
-	return e
+	encoded, err := json.Marshal(result)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintln(file, string(encoded))
+	return err
 }
 func MergeRefinementHistory(histories ...[]RefinementResult) []RefinementResult {
-	var out []RefinementResult
-	seen := map[string]bool{}
-	for _, h := range histories {
-		for _, r := range h {
-			if !seen[r.ID] {
-				out = append(out, r)
-				seen[r.ID] = true
+	byID := make(map[string]RefinementResult)
+	for _, history := range histories {
+		for _, result := range history {
+			if existing, ok := byID[result.ID]; ok && result.Scope == nil && existing.Scope != nil {
+				result.Scope = existing.Scope
 			}
+			byID[result.ID] = result
 		}
 	}
-	sort.SliceStable(out, func(i, j int) bool { return out[i].CreatedAt < out[j].CreatedAt })
-	return out
+	ids := make([]string, 0, len(byID))
+	for id := range byID {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	merged := make([]RefinementResult, 0, len(ids))
+	for _, id := range ids {
+		merged = append(merged, byID[id])
+	}
+	return merged
 }
-func FormatRefinementNoticeBody(r RefinementResult) string {
-	return fmt.Sprintf("Refinement %s: %s", r.ID, r.Summary)
+func FormatRefinementNoticeBody(result RefinementResult) string {
+	lines := []string{compactHarnessText(result.Summary, DEFAULT_OVERVIEW_CONTENT_LIMIT)}
+	for _, edit := range result.AppliedEdits {
+		if !edit.Applied {
+			continue
+		}
+		entry := edit.After
+		if entry == nil {
+			entry = edit.Before
+		}
+		scope := HarnessScopeLocal
+		if entry != nil && entry.Scope != nil {
+			scope = *entry.Scope
+		} else if result.Scope != nil {
+			scope = *result.Scope
+		}
+		title, content := edit.ID, ""
+		if entry != nil {
+			title, content = entry.Title, entry.Content
+		}
+		lines = append(lines, fmt.Sprintf("- %s %s [%s:%s] %s: %s", edit.Action, edit.Kind, scope, edit.ID, title, compactHarnessText(content, DEFAULT_OVERVIEW_CONTENT_LIMIT)))
+	}
+	return strings.Join(lines, "\n")
 }
 func InferRefinementResultScope(result RefinementResult) *HarnessScope {
 	if result.Scope != nil {
