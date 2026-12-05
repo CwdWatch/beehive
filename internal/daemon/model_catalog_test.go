@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"testing"
 )
 
@@ -39,6 +40,38 @@ func TestWorkerAvailableModelsUsesGlobalPolicyAndWireEnvelope(t *testing.T) {
 	}
 	if len(choices.Models) != 1 || choices.Models[0].ID != "allowed" {
 		t.Fatalf("available models: %s", data)
+	}
+}
+
+func TestWorkerModelCatalogReadsModelsAddedAfterStartup(t *testing.T) {
+	dir := t.TempDir()
+	engine, err := NewAgentSessionEngine(AgentEngineConfig{CWD: dir, AgentDir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker := NewWorker(WorkerConfig{AgentDir: dir}, engine)
+	worker.Core.Created = true
+	worker.Core.CWD = dir
+	config := `{"providers":{"local":{"api":"openai-completions","baseUrl":"http://127.0.0.1:9/v1","apiKey":"test-key","models":[{"id":"added","name":"Added"}]}}}`
+	if err := os.WriteFile(filepath.Join(dir, "models.json"), []byte(config), 0600); err != nil {
+		t.Fatal(err)
+	}
+	response := worker.HandleGetModelCatalog()
+	if !response.Success {
+		t.Fatal(responseError(response))
+	}
+	data, err := json.Marshal(response.Data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var catalog struct {
+		ConfiguredProviders []string `json:"configuredProviders"`
+	}
+	if err := json.Unmarshal(data, &catalog); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(catalog.ConfiguredProviders, "local") {
+		t.Fatalf("newly configured provider not in picker: %v", catalog.ConfiguredProviders)
 	}
 }
 

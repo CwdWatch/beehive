@@ -13,32 +13,26 @@ import (
 	"github.com/csmoke66/beehive/internal/types"
 )
 
-// workerModelCatalog adapts the live engine registry to the picker command contract.
+// workerModelCatalog builds the picker's registry snapshot from current configuration.
 func (w *Worker) workerModelCatalog(engine *AgentSessionEngine) *ModelCatalogHandler {
-	return &ModelCatalogHandler{Policy: engine.modelSelectionPolicy(), Operations: workerCatalogOperations{w: w, engine: engine}}
+	operations := workerCatalogOperations{w: w, engine: engine, registry: workerModelRegistry(w.Config.AgentDir)}
+	return &ModelCatalogHandler{Policy: engine.modelSelectionPolicy(), Operations: operations}
 }
 
 type workerCatalogOperations struct {
-	w      *Worker
-	engine *AgentSessionEngine
+	w        *Worker
+	engine   *AgentSessionEngine
+	registry *core.ModelRegistry
 }
 
 func (o workerCatalogOperations) RequireCreated(c string) error { return o.w.requireCreated(c) }
-func (o workerCatalogOperations) AllModels() []CatalogModel     { return catalogModels(o.engine, false) }
-func (o workerCatalogOperations) AvailableModels() []CatalogModel {
-	return catalogModels(o.engine, true)
+func (o workerCatalogOperations) AllModels() []CatalogModel {
+	return catalogModels(o.registry.GetAll())
 }
-func catalogModels(e *AgentSessionEngine, available bool) []CatalogModel {
-	e.modelRegistryMu.RLock()
-	r := e.modelRegistry
-	e.modelRegistryMu.RUnlock()
-	if r == nil {
-		return nil
-	}
-	models := r.GetAll()
-	if available {
-		models = r.GetAvailable()
-	}
+func (o workerCatalogOperations) AvailableModels() []CatalogModel {
+	return catalogModels(o.registry.GetAvailable())
+}
+func catalogModels(models []types.Model) []CatalogModel {
 	out := make([]CatalogModel, 0, len(models))
 	for _, m := range models {
 		raw, _ := json.Marshal(m)
