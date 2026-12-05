@@ -299,29 +299,33 @@ func (w *Worker) HandleCompaction(ctx context.Context, payload json.RawMessage) 
 			emitEnd(CompactionOutcome{Kind: "failed", Error: message})
 			return responseFailure(nil, command, message, nil)
 		}
-		if len(outcome.Run.IpythonState) > 0 && !emitEvent("custom_message", map[string]any{"message": outcome.Run.IpythonState}) {
-			log.Print("beehive: emit post-compaction IPython state failed")
-		}
 		result, resultErr := CompactionResultValue(outcome.Run.Result, outcome.Run.Entry)
 		if resultErr != nil {
 			emitEnd(CompactionOutcome{Kind: "failed", Error: resultErr.Error()})
 			return responseFailure(nil, command, resultErr.Error(), nil)
 		}
-		var resultValue, entryValue any
-		if err := json.Unmarshal(result, &resultValue); err != nil {
-			emitEnd(CompactionOutcome{Kind: "failed", Error: err.Error()})
-			return responseFailure(nil, command, err.Error(), nil)
-		}
-		if err := json.Unmarshal(outcome.Run.Entry, &entryValue); err != nil {
-			emitEnd(CompactionOutcome{Kind: "failed", Error: err.Error()})
-			return responseFailure(nil, command, err.Error(), nil)
+		var entryValue any
+		if json.Valid(outcome.Run.Entry) {
+			entryValue = json.RawMessage(outcome.Run.Entry)
 		}
 		compaction := map[string]any{
-			"entry": entryValue,
-			"event": CompactionEndSuccess("manual", resultValue, false, customInstructions),
+			"entry":  entryValue,
+			"result": json.RawMessage(outcome.Run.Result),
+		}
+		if len(outcome.Run.Usage) > 0 && json.Valid(outcome.Run.Usage) {
+			compaction["usage"] = json.RawMessage(outcome.Run.Usage)
+		}
+		if customInstructions != nil {
+			compaction["customInstructions"] = *customInstructions
 		}
 		if !emitEvent("compaction", compaction) {
 			log.Print("beehive: emit manual compaction entry failed")
+		}
+		if len(outcome.Run.IpythonState) > 0 && !emitEvent("custom_message", map[string]any{"message": outcome.Run.IpythonState}) {
+			log.Print("beehive: emit post-compaction IPython state failed")
+		}
+		if !emitEvent("compaction_end", CompactionEndSuccess("manual", json.RawMessage(result), false, customInstructions)) {
+			log.Print("beehive: emit manual compaction end event failed")
 		}
 	} else {
 		emitEnd(outcome)

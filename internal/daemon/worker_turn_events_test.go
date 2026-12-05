@@ -2,6 +2,8 @@ package daemon
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -189,5 +191,54 @@ func TestWorkerTurnEventSinkAbortGateAndTurnSettle(t *testing.T) {
 		}
 	default:
 		t.Fatal("expected terminal session event")
+	}
+}
+
+func TestPersistCompactionFallbackAndClockReset(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "session.jsonl")
+	header := `{"type":"session","version":3,"id":"session","timestamp":"2026-01-01T00:00:00Z","cwd":"/tmp"}` + "\n"
+	if err := os.WriteFile(path, []byte(header), 0600); err != nil {
+		t.Fatal(err)
+	}
+	store, err := OpenSessionFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	firstMessageID, err := store.PersistEntry("message", map[string]json.RawMessage{"message": json.RawMessage(`{"role":"user","content":"hello"}`)}, NowISO())
+	if err != nil {
+		t.Fatal(err)
+	}
+	core := NewSessionCore("session")
+	core.Store = store
+	core.CWD = dir
+	core.CompactionActiveMS = 120
+	oldEpoch := "old"
+	core.CompactionEpoch = &oldEpoch
+	event := engineEventProjection{Kind: "compaction", Fields: map[string]json.RawMessage{
+		"entry":              json.RawMessage(`null`),
+		"result":             json.RawMessage(`{"summary":"short","tokensBefore":42,"details":{"readFiles":["a"]}}`),
+		"customInstructions": json.RawMessage(`"rewrite"`),
+		"usage":              json.RawMessage(`{"inputTokens":8}`),
+	}}
+	if !persistProjectedEvent(core, event, dir) {
+		t.Fatal("compaction persistence was rejected")
+	}
+	entry := store.Entries[len(store.Entries)-1]
+	if entry.Type != "compaction" || rawStringValue(entry.Fields["summary"]) != "short" || rawStringValue(entry.Fields["firstKeptEntryId"]) != firstMessageID {
+		t.Fatalf("unexpected fallback compaction entry: %#v", entry)
+	}
+	if string(entry.Fields["details"]) != `{"readFiles":["a"]}` || rawStringValue(entry.Fields["customInstructions"]) != "rewrite" || len(entry.Fields["usage"]) == 0 {
+		t.Fatalf("fallback fields were not preserved: %#v", entry.Fields)
+	}
+	if core.CompactionEpoch == nil || *core.CompactionEpoch != entry.ID || core.CompactionActiveMS != 0 {
+		t.Fatalf("compaction clock was not reset: epoch=%v activeMS=%d", core.CompactionEpoch, core.CompactionActiveMS)
+	}
+
+	noStore := NewSessionCore("session")
+	noStore.CompactionActiveMS = 55
+	noStore.CompactionEpoch = &oldEpoch
+	if !persistProjectedEvent(noStore, event, dir) || noStore.CompactionEpoch != nil || noStore.CompactionActiveMS != 0 {
+		t.Fatalf("missing store did not clear compaction clock: %#v", noStore)
 	}
 }

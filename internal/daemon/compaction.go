@@ -81,14 +81,23 @@ func CompactionResultValue(result, entry json.RawMessage) (json.RawMessage, erro
 			value[key] = field
 		}
 	}
-	var stored struct {
-		Details json.RawMessage `json:"details"`
+	var stored map[string]json.RawMessage
+	if len(entry) > 0 {
+		if err := json.Unmarshal(entry, &stored); err != nil {
+			if !json.Valid(entry) {
+				return nil, err
+			}
+			stored = nil
+		}
 	}
-	if err := json.Unmarshal(entry, &stored); err != nil {
-		return nil, err
+	details := json.RawMessage(nil)
+	if stored == nil {
+		details = source["details"]
+	} else {
+		details = stored["details"]
 	}
-	if len(stored.Details) > 0 && string(stored.Details) != "null" {
-		value["details"] = stored.Details
+	if len(details) > 0 && string(details) != "null" {
+		value["details"] = details
 	}
 	return json.Marshal(value)
 }

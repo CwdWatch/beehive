@@ -3,6 +3,7 @@ package daemon
 import (
 	"bufio"
 	"encoding/json"
+	"log"
 	"os"
 	"time"
 
@@ -397,27 +398,65 @@ func persistProjectedEvent(c *SessionCore, e engineEventProjection, agentDir str
 		}
 	case "compaction":
 		entry := e.Fields["entry"]
-		if len(entry) > 0 && string(entry) != "null" {
-			fields := rawObject(entry)
-			if c.Store != nil {
-				cut := c.Store.DurableFirstKeptEntry(workerKeepRecentTokens(c.CWD, agentDir))
-				if cut.FirstKeptEntryID != "" {
-					fields["firstKeptEntryId"] = mustJSON(cut.FirstKeptEntryID)
-					var payload, result map[string]json.RawMessage
-					_ = json.Unmarshal(e.Fields["event"], &payload)
-					_ = json.Unmarshal(payload["result"], &result)
-					if result != nil {
-						result["firstKeptEntryId"] = mustJSON(cut.FirstKeptEntryID)
-						payload["result"] = mustJSON(result)
-						e.Fields["event"] = mustJSON(payload)
-					}
-				}
-				id, err := c.Store.PersistEntry("compaction", fields, NowISO())
-				if err == nil {
-					c.ResetCompactionClock(&id)
-				}
+		var entryFields map[string]json.RawMessage
+		if len(entry) > 0 {
+			_ = json.Unmarshal(entry, &entryFields)
+		}
+		fields := entryFields
+		if fields == nil {
+			result := rawObject(e.Fields["result"])
+			summary, ok := result["summary"]
+			if !ok {
+				summary = mustJSON(nil)
+			}
+			tokensBefore, ok := result["tokensBefore"]
+			if !ok {
+				tokensBefore = mustJSON(uint64(0))
+			}
+			details, ok := result["details"]
+			if !ok {
+				details = mustJSON(map[string]any{"readFiles": []string{}, "modifiedFiles": []string{}})
+			}
+			fields = map[string]json.RawMessage{
+				"summary":          summary,
+				"firstKeptEntryId": mustJSON(""),
+				"tokensBefore":     tokensBefore,
+				"details":          details,
+				"fromHook":         mustJSON(false),
+			}
+			if instructions := e.Fields["customInstructions"]; len(instructions) > 0 && string(instructions) != "null" {
+				fields["customInstructions"] = instructions
+			}
+			if usage := e.Fields["usage"]; len(usage) > 0 {
+				fields["usage"] = usage
 			}
 		}
+		if c.Store == nil {
+			c.ResetCompactionClock(nil)
+			break
+		}
+		firstKeptEntryID := rawStringValue(fields["firstKeptEntryId"])
+		if firstKeptEntryID == "" {
+			for _, branchEntry := range c.Store.Branch() {
+				if branchEntry.Type == "message" {
+					firstKeptEntryID = branchEntry.ID
+					break
+				}
+			}
+		} else {
+			cut := c.Store.DurableFirstKeptEntry(workerKeepRecentTokens(c.CWD, agentDir))
+			if cut.FirstKeptEntryID != "" {
+				firstKeptEntryID = cut.FirstKeptEntryID
+			}
+		}
+		fields["firstKeptEntryId"] = mustJSON(firstKeptEntryID)
+		id, err := c.Store.PersistEntry("compaction", fields, NowISO())
+		if err != nil {
+			log.Printf("beehive: manual compaction persistence failed: %v", err)
+			c.ResetCompactionClock(nil)
+			break
+		}
+		c.ResetCompactionClock(&id)
 	case "custom_message":
 		if c.Store != nil {
 			_, _ = c.Store.PersistEntry("custom", rawObject(e.Message), NowISO())

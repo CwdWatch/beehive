@@ -2,6 +2,9 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -92,5 +95,57 @@ func TestWorkerWaitForIdleTracksBusyAndQueuedState(t *testing.T) {
 	worker.Core.QueuedInputSuspended = true
 	if err := worker.WaitForIdle(ctx); err != nil {
 		t.Fatal(err)
+	}
+}
+
+type compactionOutcomeEngineForTest struct {
+	*ScriptedEngine
+	outcome CompactionOutcome
+}
+
+func (e *compactionOutcomeEngineForTest) RunCompaction(context.Context, CompactionRequest) (CompactionOutcome, error) {
+	return e.outcome, nil
+}
+
+func TestHandleCompactionPersistsEntryBeforeIpythonState(t *testing.T) {
+	base, err := NewScriptedEngine(json.RawMessage(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "session.jsonl")
+	header := `{"type":"session","version":3,"id":"session","timestamp":"2026-01-01T00:00:00Z","cwd":"/tmp"}` + "\n"
+	if err := os.WriteFile(path, []byte(header), 0600); err != nil {
+		t.Fatal(err)
+	}
+	store, err := OpenSessionFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine := &compactionOutcomeEngineForTest{
+		ScriptedEngine: base,
+		outcome: CompactionOutcome{Kind: "compacted", Run: &CompactionRun{
+			Result:       json.RawMessage(`{"summary":"short","firstKeptEntryId":"first","tokensBefore":20}`),
+			Entry:        json.RawMessage(`{"summary":"short","firstKeptEntryId":"first","tokensBefore":20,"details":{"readFiles":["a"]},"fromHook":false}`),
+			IpythonState: json.RawMessage(`{"role":"custom","customType":"ipython_state","content":"state","display":true}`),
+		}},
+	}
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "session", AgentDir: dir}, engine)
+	worker.Core.Store = store
+	worker.Core.CWD = dir
+	worker.Core.Created = true
+	response := worker.HandleCompaction(context.Background(), json.RawMessage(`{"type":"compact","id":"compact-1"}`))
+	if !response.Success {
+		message := "unknown error"
+		if response.Error != nil {
+			message = *response.Error
+		}
+		t.Fatalf("manual compaction failed: %s", message)
+	}
+	if len(store.Entries) != 2 || store.Entries[0].Type != "compaction" || store.Entries[1].Type != "custom" {
+		t.Fatalf("persisted entries are not in Rust order: %#v", store.Entries)
+	}
+	if got := rawStringValue(store.Entries[1].Fields["customType"]); got != "ipython_state" {
+		t.Fatalf("custom row type = %q", got)
 	}
 }
