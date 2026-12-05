@@ -151,11 +151,7 @@ func (w *Worker) HandleWorkflowRunStatus(payload json.RawMessage) DaemonResponse
 	if !ok {
 		return responseFailure(nil, command, "Unknown workflow run", nil)
 	}
-	var value any
-	if err := json.Unmarshal(status, &value); err != nil {
-		return responseFailure(nil, command, "failed to encode workflow run status", nil)
-	}
-	return responseSuccess(nil, command, value)
+	return responseSuccess(nil, command, status)
 }
 
 // HandleListWorkflows returns workflow names, definitions, and per-definition errors.

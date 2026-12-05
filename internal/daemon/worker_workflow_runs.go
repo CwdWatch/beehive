@@ -106,10 +106,7 @@ func (r *WorkflowRunRegistry) Status(id string) (json.RawMessage, bool) {
 	}
 	value := map[string]any{"runId": id, "workflow": run.name, "state": run.state}
 	if run.output != nil {
-		var output any
-		if json.Unmarshal(run.output, &output) == nil {
-			value["output"] = output
-		}
+		value["output"] = run.output
 	}
 	if run.err != nil {
 		value["error"] = *run.err

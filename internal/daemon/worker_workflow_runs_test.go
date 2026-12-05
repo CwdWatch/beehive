@@ -30,6 +30,33 @@ func TestWorkflowRunsCoalesceOnlyWhileActive(t *testing.T) {
 	}
 }
 
+func TestWorkflowRunStatusPreservesOutputNumbers(t *testing.T) {
+	host := NewSupervisorChildSessions(nil, "", "", "")
+	host.init()
+	worker := &Worker{Engine: &AgentSessionEngine{children: host}}
+	id, _ := host.workflows.Begin("g", "repair", json.RawMessage(`{}`))
+	host.workflows.Finish(id, json.RawMessage(`{"count":9007199254740993}`), nil)
+	payload, err := json.Marshal(map[string]string{"runId": id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	response := worker.HandleWorkflowRunStatus(payload)
+	encoded, err := json.Marshal(response)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Data struct {
+			Output struct {
+				Count json.Number `json:"count"`
+			} `json:"output"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(encoded, &got); err != nil || got.Data.Output.Count != "9007199254740993" {
+		t.Fatalf("status response = %s, err = %v", encoded, err)
+	}
+}
+
 func TestWorkflowRunsCanonicalizeJSONInputForActiveDeduplication(t *testing.T) {
 	registry := NewWorkflowRunRegistry()
 	first, duplicate := registry.Begin("g", "repair", json.RawMessage(`{"b":2, "a":1}`))
