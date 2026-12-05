@@ -92,41 +92,130 @@ func daemonSubject(e IncidentLogEntry) string {
 	}
 	return "daemon"
 }
+
+type commandFailure struct {
+	severity   IncidentSeverity
+	eventClass string
+	summary    string
+	tokens     []string
+}
+
+type workerStderrEvent struct {
+	severity   IncidentSeverity
+	eventClass string
+	subject    string
+	summary    string
+	tokens     []string
+}
+
+func event(e IncidentLogEntry, sev IncidentSeverity, cat IncidentCategory, class, subject, summary string) IncidentEvent {
+	return incidentEvent(e, sev, cat, class, subject, summary)
+}
+
+func classifyCommandFailure(command, errorText string) commandFailure {
+	err := firstLine(errorText)
+	if strings.Contains(err, "Timed out waiting for daemon worker response") {
+		return commandFailure{severity: IncidentSeverityError, eventClass: "timeout", summary: fmt.Sprintf("command %s failed: timed out waiting for worker response", command)}
+	}
+	if incidentPatterns["authFailed"].MatchString(err) {
+		return commandFailure{severity: IncidentSeverityError, eventClass: "auth", summary: fmt.Sprintf("command %s failed: worker authentication failed", command)}
+	}
+	if strings.Contains(err, "Session worker is starting") {
+		return commandFailure{severity: IncidentSeverityWarn, eventClass: "command-failure", summary: fmt.Sprintf("command %s failed: session worker is starting", command)}
+	}
+	if strings.Contains(err, "preparing an update") {
+		return commandFailure{severity: IncidentSeverityInfo, eventClass: "command-failure", summary: fmt.Sprintf("command %s failed: update restart in preparation", command)}
+	}
+	if strings.Contains(err, "Session worker is recovering") {
+		return commandFailure{severity: IncidentSeverityWarn, eventClass: "command-failure", summary: fmt.Sprintf("command %s failed: session worker is recovering", command)}
+	}
+	if unknown := incidentPatterns["unknownSession"].FindStringSubmatch(err); len(unknown) > 1 {
+		id := unknown[1]
+		return commandFailure{severity: IncidentSeverityWarn, eventClass: "command-failure", summary: fmt.Sprintf("command %s failed: unknown active session %s", command, id), tokens: []string{id}}
+	}
+	return commandFailure{
+		severity:   IncidentSeverityWarn,
+		eventClass: "command-failure",
+		summary:    fmt.Sprintf("command %s failed: %s", command, truncateText(errorMessage(firstLine(err)), 100)),
+		tokens:     quotedTokens(err),
+	}
+}
+
+func classifyWorkerStderrBody(id, body string, includeGeneric bool) *workerStderrEvent {
+	tokens := []string{id}
+	if strings.TrimSpace(body) == "" || incidentPatterns["stackFrame"].MatchString(body) {
+		return nil
+	}
+	line := firstLine(body)
+	subject := "worker " + id
+	if incidentPatterns["workerListening"].MatchString(line) {
+		return &workerStderrEvent{severity: IncidentSeverityInfo, eventClass: "worker-start", subject: subject, summary: "worker " + id + " started", tokens: tokens}
+	}
+	if incidentPatterns["crash"].MatchString(line) {
+		return &workerStderrEvent{severity: IncidentSeverityCritical, eventClass: "worker-crash", subject: subject, summary: "worker " + id + " crashed: " + truncateText(line, 100), tokens: tokens}
+	}
+	if x := incidentPatterns["shutdownExit"].FindStringSubmatch(line); len(x) > 2 {
+		return &workerStderrEvent{severity: IncidentSeverityInfo, eventClass: "worker-stop", subject: subject, summary: fmt.Sprintf("worker %s stopped (exit %s, %s session(s) closed)", id, x[1], x[2]), tokens: tokens}
+	}
+	if x := incidentPatterns["signalShutdown"].FindStringSubmatch(line); len(x) > 1 {
+		return &workerStderrEvent{severity: IncidentSeverityInfo, eventClass: "worker-stop", subject: subject, summary: fmt.Sprintf("worker %s received %s; shutting down", id, x[1]), tokens: tokens}
+	}
+	if x := incidentPatterns["stopRequested"].FindStringSubmatch(line); len(x) > 1 {
+		return &workerStderrEvent{severity: IncidentSeverityInfo, eventClass: "worker-stop", subject: subject, summary: fmt.Sprintf("worker %s stop requested (%s active session(s))", id, x[1]), tokens: tokens}
+	}
+	if x := incidentPatterns["passivated"].FindStringSubmatch(line); len(x) > 3 {
+		passivatedTokens := []string{id, x[1]}
+		name := strings.Trim(x[2], `"`)
+		if name != "" {
+			passivatedTokens = append(passivatedTokens, name)
+		}
+		return &workerStderrEvent{severity: IncidentSeverityInfo, eventClass: "worker-passivation", subject: "session " + x[1], summary: fmt.Sprintf("passivated idle child session %s (idle %sm)", x[1], x[3]), tokens: passivatedTokens}
+	}
+	if !includeGeneric {
+		return nil
+	}
+	return &workerStderrEvent{severity: IncidentSeverityWarn, eventClass: "worker-stderr", subject: subject, summary: "worker " + id + " stderr: " + truncateText(line, 100), tokens: tokens}
+}
+
+func providerFailureEvent(e IncidentLogEntry, pids WorkerPidMap) IncidentEvent {
+	workerID := workerForPid(pids, e.Pid, e.TimeMs)
+	subject := "provider"
+	var tokens []string
+	if workerID != nil {
+		subject = "worker " + *workerID
+		tokens = []string{*workerID}
+	} else if e.Pid != nil {
+		subject = fmt.Sprintf("pid %d", *e.Pid)
+	}
+	if e.Msg != "provider stream failure" {
+		return event(e, IncidentSeverityError, IncidentCategoryAnomaly, "provider", subject, truncateText(firstLine(e.Msg), 120))
+	}
+	kind := "unknown"
+	if raw, ok := e.Fields.Values["kind"]; ok {
+		var value *string
+		if json.Unmarshal(raw, &value) == nil && value != nil {
+			kind = *value
+		}
+	}
+	status := ""
+	if raw, ok := e.Fields.Values["status"]; ok {
+		var value *int64
+		if json.Unmarshal(raw, &value) == nil && value != nil {
+			status = fmt.Sprintf(" %d", *value)
+		}
+	}
+	return IncidentEvent{TimeMs: e.TimeMs, Severity: IncidentSeverityError, Category: IncidentCategoryAnomaly, EventClass: "provider", Subject: subject, Summary: fmt.Sprintf("provider stream failure (%s%s) for %s", kind, status, subject), Tokens: tokens}
+}
+
 func ClassifyIncidentEntry(e IncidentLogEntry, pids WorkerPidMap) *IncidentEvent {
 	m := firstLine(e.Msg)
 	wid := workerIdFromSocket(e.SocketPath)
 	if e.Component == "ai.provider" {
-		sub := "provider"
-		var tok []string
-		if w := workerForPid(pids, e.Pid, e.TimeMs); w != nil {
-			sub = "worker " + *w
-			tok = append(tok, *w)
-		} else if e.Pid != nil {
-			sub = fmt.Sprintf("pid %d", *e.Pid)
-		}
-		summary := truncateText(m, 120)
-		if e.Msg == "provider stream failure" {
-			kind := "unknown"
-			if raw, ok := e.Fields.Values["kind"]; ok {
-				var value *string
-				if json.Unmarshal(raw, &value) == nil && value != nil {
-					kind = *value
-				}
-			}
-			status := ""
-			if raw, ok := e.Fields.Values["status"]; ok {
-				var value *int64
-				if json.Unmarshal(raw, &value) == nil && value != nil {
-					status = fmt.Sprintf(" %d", *value)
-				}
-			}
-			summary = fmt.Sprintf("provider stream failure (%s%s) for %s", kind, status, sub)
-		}
-		return ptrEvent(incidentEvent(e, IncidentSeverityError, IncidentCategoryAnomaly, "provider", sub, summary, tok...))
+		return ptrEvent(providerFailureEvent(e, pids))
 	}
 	if x := incidentPatterns["stderrForward"].FindStringSubmatch(e.Msg); len(x) > 0 {
-		if ev := workerStderr(e, x[1], x[2], true); ev != nil {
-			return ev
+		if body := classifyWorkerStderrBody(x[1], x[2], true); body != nil {
+			return ptrEvent(incidentEvent(e, body.severity, IncidentCategorySupervisor, body.eventClass, body.subject, body.summary, body.tokens...))
 		}
 	}
 	if incidentPatterns["supervisorListening"].MatchString(m) {
@@ -138,48 +227,19 @@ func ClassifyIncidentEntry(e IncidentLogEntry, pids WorkerPidMap) *IncidentEvent
 		}
 		return ptrEvent(incidentEvent(e, IncidentSeverityError, IncidentCategorySupervisor, "supervisor-start", daemonSubject(e), "supervisor startup failed: "+truncateText(errorMessage(firstLine(x[1])), 100)))
 	}
-	for _, name := range []string{"supervisorCommand", "daemonCommand"} {
-		if x := incidentPatterns[name].FindStringSubmatch(m); len(x) > 2 {
-			severity := IncidentSeverityWarn
-			class := "command-failure"
-			msg := firstLine(x[2])
-			tokens := []string{}
-			summary := fmt.Sprintf("command %s failed: %s", x[1], truncateText(msg, 100))
-			if strings.Contains(msg, "Timed out waiting for daemon worker response") {
-				severity = IncidentSeverityError
-				class = "timeout"
-				summary = fmt.Sprintf("command %s failed: timed out waiting for worker response", x[1])
-			} else if incidentPatterns["authFailed"].MatchString(msg) {
-				severity = IncidentSeverityError
-				class = "auth"
-				summary = fmt.Sprintf("command %s failed: worker authentication failed", x[1])
-			} else if strings.Contains(msg, "Session worker is starting") {
-				severity = IncidentSeverityWarn
-				summary = fmt.Sprintf("command %s failed: session worker is starting", x[1])
-			} else if strings.Contains(msg, "preparing an update") {
-				severity = IncidentSeverityInfo
-				summary = fmt.Sprintf("command %s failed: update restart in preparation", x[1])
-			} else if strings.Contains(msg, "Session worker is recovering") {
-				severity = IncidentSeverityWarn
-				summary = fmt.Sprintf("command %s failed: session worker is recovering", x[1])
-			} else if u := incidentPatterns["unknownSession"].FindStringSubmatch(msg); len(u) > 1 {
-				severity = IncidentSeverityWarn
-				summary = fmt.Sprintf("command %s failed: unknown active session %s", x[1], u[1])
-				tokens = append(tokens, u[1])
-			} else {
-				tokens = append(tokens, quotedTokens(msg)...)
-				summary = fmt.Sprintf("command %s failed: %s", x[1], truncateText(errorMessage(msg), 100))
-			}
-			sub := daemonSubject(e)
-			if name == "daemonCommand" {
-				sub = "worker"
-				if wid != nil {
-					sub = "worker " + *wid
-					tokens = append(tokens, *wid)
-				}
-			}
-			return ptrEvent(incidentEvent(e, severity, IncidentCategorySupervisor, class, sub, summary, tokens...))
+	if x := incidentPatterns["supervisorCommand"].FindStringSubmatch(m); len(x) > 2 {
+		classified := classifyCommandFailure(x[1], x[2])
+		return ptrEvent(incidentEvent(e, classified.severity, IncidentCategorySupervisor, classified.eventClass, daemonSubject(e), classified.summary, classified.tokens...))
+	}
+	if x := incidentPatterns["daemonCommand"].FindStringSubmatch(m); len(x) > 2 {
+		classified := classifyCommandFailure(x[1], x[2])
+		subject := "worker"
+		tokens := classified.tokens
+		if wid != nil {
+			subject = "worker " + *wid
+			tokens = append([]string{*wid}, tokens...)
 		}
+		return ptrEvent(incidentEvent(e, classified.severity, IncidentCategorySupervisor, classified.eventClass, subject, classified.summary, tokens...))
 	}
 	if x := incidentPatterns["catchUp"].FindStringSubmatch(m); len(x) > 0 {
 		sev := IncidentSeverityWarn
@@ -252,8 +312,8 @@ func ClassifyIncidentEntry(e IncidentLogEntry, pids WorkerPidMap) *IncidentEvent
 		return ptrEvent(incidentEvent(e, IncidentSeverityInfo, IncidentCategorySupervisor, "worker-stop", "worker "+x[1], "evicted empty session worker "+x[1]+" on last detach", x[1]))
 	}
 	if e.Component == "coding-agent.daemon" && wid != nil {
-		if ev := workerStderr(e, *wid, m, false); ev != nil {
-			return ev
+		if body := classifyWorkerStderrBody(*wid, m, false); body != nil {
+			return ptrEvent(incidentEvent(e, body.severity, IncidentCategorySupervisor, body.eventClass, body.subject, body.summary, body.tokens...))
 		}
 	}
 	if e.Component == "coding-agent.daemon" || e.Component == "coding-agent.daemon-supervisor" {
@@ -273,41 +333,6 @@ func ClassifyIncidentEntry(e IncidentLogEntry, pids WorkerPidMap) *IncidentEvent
 	return nil
 }
 func ptrEvent(e IncidentEvent) *IncidentEvent { return &e }
-func workerStderr(e IncidentLogEntry, id, body string, generic bool) *IncidentEvent {
-	if strings.TrimSpace(body) == "" || incidentPatterns["stackFrame"].MatchString(body) {
-		return nil
-	}
-	line := firstLine(body)
-	sub := "worker " + id
-	tok := []string{id}
-	if incidentPatterns["workerListening"].MatchString(line) {
-		return ptrEvent(incidentEvent(e, IncidentSeverityInfo, IncidentCategorySupervisor, "worker-start", sub, "worker "+id+" started", tok...))
-	}
-	if incidentPatterns["crash"].MatchString(line) {
-		return ptrEvent(incidentEvent(e, IncidentSeverityCritical, IncidentCategorySupervisor, "worker-crash", sub, "worker "+id+" crashed: "+truncateText(line, 100), tok...))
-	}
-	if x := incidentPatterns["shutdownExit"].FindStringSubmatch(line); len(x) > 2 {
-		return ptrEvent(incidentEvent(e, IncidentSeverityInfo, IncidentCategorySupervisor, "worker-stop", sub, fmt.Sprintf("worker %s stopped (exit %s, %s session(s) closed)", id, x[1], x[2]), tok...))
-	}
-	if x := incidentPatterns["signalShutdown"].FindStringSubmatch(line); len(x) > 1 {
-		return ptrEvent(incidentEvent(e, IncidentSeverityInfo, IncidentCategorySupervisor, "worker-stop", sub, fmt.Sprintf("worker %s received %s; shutting down", id, x[1]), tok...))
-	}
-	if x := incidentPatterns["stopRequested"].FindStringSubmatch(line); len(x) > 1 {
-		return ptrEvent(incidentEvent(e, IncidentSeverityInfo, IncidentCategorySupervisor, "worker-stop", sub, fmt.Sprintf("worker %s stop requested (%s active session(s))", id, x[1]), tok...))
-	}
-	if x := incidentPatterns["passivated"].FindStringSubmatch(line); len(x) > 3 {
-		tokens := []string{id, x[1]}
-		name := strings.Trim(x[2], `"`)
-		if name != "" {
-			tokens = append(tokens, name)
-		}
-		return ptrEvent(incidentEvent(e, IncidentSeverityInfo, IncidentCategorySupervisor, "worker-passivation", "session "+x[1], fmt.Sprintf("passivated idle child session %s (idle %sm)", x[1], x[3]), tokens...))
-	}
-	if generic {
-		return ptrEvent(incidentEvent(e, IncidentSeverityWarn, IncidentCategorySupervisor, "worker-stderr", sub, "worker "+id+" stderr: "+truncateText(line, 100), tok...))
-	}
-	return nil
-}
 func CollectIncidentEvents(entries []IncidentLogEntry, pids WorkerPidMap) []IncidentEvent {
 	out := []IncidentEvent{}
 	type seenLifecycle struct {
