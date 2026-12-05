@@ -96,6 +96,11 @@ func AcpRunPrompt(id any, params map[string]any, admissionID string, state *AcpD
 		return AcpPromptFailure(id, "hosted session is unavailable", "hosted producer is unavailable", nil, state, admissionID)
 	}
 	turnID := producer.ActivePromptTurn()
+	if state.AcpTurnCancelled(admissionID) {
+		producer.FinishPrompt(turnID)
+		state.AcpFinishPrompt(admissionID)
+		return AcpCancelledResponse(id)
+	}
 	events, err := backend.Prompt(sessionID, admissionID, text, images)
 	if err != nil {
 		return AcpPromptFailure(id, err.Error(), err.Error(), producer, state, admissionID)
@@ -201,7 +206,7 @@ func AcpRunPrompt(id any, params map[string]any, admissionID string, state *AcpD
 		state.AcpFinishPrompt(admissionID)
 		return AcpTurnFailure(id, "publish", "terminal quiescence could not be queued")
 	}
-	stop := AcpStopReasonForStatus(false, settledStatus, assistantStop)
+	stop := AcpStopReasonForStatus(state.AcpTurnCancelled(admissionID), settledStatus, assistantStop)
 	state.AcpFinishPrompt(admissionID)
 	return AcpJSONRPCResponse(id, map[string]any{"stopReason": stop})
 }
