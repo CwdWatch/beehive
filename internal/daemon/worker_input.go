@@ -384,14 +384,11 @@ func (w *Worker) HandleAbortAndClearQueue() DaemonResponse {
 func (w *Worker) HandleGetQueue() DaemonResponse {
 	const command = "get_queue"
 	fail := func(text string) DaemonResponse { return responseFailure(nil, command, text, nil) }
-	if w == nil || w.Core == nil {
-		return fail("Session is not available")
+	if err := w.requireCreated(command); err != nil {
+		return fail(err.Error())
 	}
 	w.Mu.Lock()
 	defer w.Mu.Unlock()
-	if !w.Core.Created {
-		return fail("Session is not available")
-	}
 	project := func(items []QueuedItem) []string {
 		out := make([]string, 0, len(items))
 		for _, item := range items {
