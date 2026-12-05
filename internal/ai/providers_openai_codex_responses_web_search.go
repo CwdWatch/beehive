@@ -1,14 +1,28 @@
 package ai
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
+	"io"
+	"net/http"
 	"net/url"
 	"strings"
 )
 
 func SearchBody(model, query string, numResults uint64) map[string]any {
-	return map[string]any{"model": model, "store": false, "input": []any{map[string]any{"type": "message", "role": "user", "content": []any{map[string]any{"type": "input_text", "text": query}}}}, "tools": []any{map[string]any{"type": "web_search", "external_web_access": true}}, "tool_choice": "required", "parallel_tool_calls": false, "include": []string{"web_search_call.action.sources"}}
+	return map[string]any{
+		"model":               model,
+		"store":               false,
+		"stream":              true,
+		"instructions":        fmt.Sprintf("Use live web search for the user's query. Return up to %d relevant results. Give a short description for each and cite it with a native URL citation. Do not invent sources or write bare URLs.", numResults),
+		"input":               []any{map[string]any{"type": "message", "role": "user", "content": []any{map[string]any{"type": "input_text", "text": query}}}},
+		"tools":               []any{map[string]any{"type": "web_search", "external_web_access": true}},
+		"tool_choice":         "required",
+		"parallel_tool_calls": false,
+		"include":             []string{"web_search_call.action.sources"},
+	}
 }
 func RenderCodexSearch(items []any, numResults uint64) (string, error) {
 	isObj := func(x any) map[string]any { m, _ := x.(map[string]any); return m }
@@ -107,6 +121,120 @@ func RenderCodexSearch(items []any, numResults uint64) (string, error) {
 }
 func MarshalSearchBody(model, query string, numResults uint64) ([]byte, error) {
 	return json.Marshal(SearchBody(model, query, numResults))
+}
+
+const maxChatGPTSearchResponseBytes = 2 * 1024 * 1024
+
+func searchChatGPTWeb(ctx context.Context, token, query string, numResults uint64) (string, error) {
+	return searchChatGPTWebAt(ctx, token, query, numResults, DefaultCodexBaseURL)
+}
+
+func searchChatGPTWebAt(ctx context.Context, token, query string, numResults uint64, baseURL string) (string, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	account, err := ExtractAccountID(token)
+	if err != nil {
+		return "", fmt.Errorf("ChatGPT web search requires a ChatGPT login")
+	}
+	models, err := CodexModels(ctx, account, token)
+	if err != nil {
+		return "", err
+	}
+	var selected *CatalogModel
+	for i := range models {
+		candidate := models[i]
+		if !candidate.Searchable {
+			continue
+		}
+		if selected == nil {
+			selected = &candidate
+			continue
+		}
+		candidateIsLuna := candidate.Slug == "gpt-6-luna"
+		selectedIsLuna := selected.Slug == "gpt-6-luna"
+		if candidateIsLuna && !selectedIsLuna || candidateIsLuna == selectedIsLuna && candidate.Priority < selected.Priority {
+			selected = &candidate
+		}
+	}
+	if selected == nil {
+		return "", fmt.Errorf("No ChatGPT web search model is available for this login")
+	}
+	body := SearchBody(selected.Slug, query, numResults)
+	ApplyDaybreak(body, selected.DaybreakBlue)
+	encoded, err := json.Marshal(body)
+	if err != nil {
+		return "", fmt.Errorf("Could not encode ChatGPT web search request")
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, ResolveCodexURL(baseURL), bytes.NewReader(encoded))
+	if err != nil {
+		return "", fmt.Errorf("Could not create ChatGPT web search request")
+	}
+	for _, header := range BuildSSEHeaders(nil, nil, account, token, nil) {
+		request.Header.Set(header[0], header[1])
+	}
+	response, err := NewHTTPClient().Do(request)
+	if err != nil {
+		return "", fmt.Errorf("Could not connect to ChatGPT web search")
+	}
+	defer response.Body.Close()
+	if response.StatusCode == http.StatusUnauthorized {
+		return "", fmt.Errorf("ChatGPT web search requires a ChatGPT login")
+	}
+	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
+		return "", fmt.Errorf("ChatGPT web search request failed (HTTP %d)", response.StatusCode)
+	}
+	decoder := NewSseDecoder()
+	search := &CodexSearchResponse{}
+	buffer := make([]byte, 16*1024)
+	received := 0
+	consume := func(events []ServerSentEvent) (string, bool, error) {
+		for _, event := range events {
+			text, err := search.HandleSearchEvent(event.Data, numResults)
+			if err != nil {
+				return "", false, err
+			}
+			if text != nil {
+				return *text, true, nil
+			}
+		}
+		return "", false, nil
+	}
+	for {
+		n, readErr := response.Body.Read(buffer)
+		if n > 0 {
+			received += n
+			if received > maxChatGPTSearchResponseBytes {
+				return "", fmt.Errorf("ChatGPT web search response was too large")
+			}
+			text, done, err := consume(decoder.PushText(string(buffer[:n])))
+			if err != nil {
+				return "", err
+			}
+			if done {
+				if strings.Contains(text, token) {
+					text = strings.ReplaceAll(text, token, "[redacted]")
+				}
+				return text, nil
+			}
+		}
+		if readErr != nil {
+			if readErr != io.EOF {
+				return "", fmt.Errorf("ChatGPT web search response was interrupted")
+			}
+			text, done, err := consume(decoder.Finish())
+			if err != nil {
+				return "", err
+			}
+			if done {
+				if strings.Contains(text, token) {
+					text = strings.ReplaceAll(text, token, "[redacted]")
+				}
+				return text, nil
+			}
+			return "", fmt.Errorf("ChatGPT web search ended before completing")
+		}
+	}
 }
 
 type CodexSearchResponse struct{ DoneItems []any }
