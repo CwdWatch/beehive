@@ -84,18 +84,19 @@ type AfterToolCallContext struct {
 	Context          AgentContext
 }
 type AgentEvent struct {
-	Kind          string
-	Message       *AgentMessage
-	Messages      []AgentMessage
-	Aborted       bool
-	ToolResults   []ToolResultMessage
-	ToolCallID    string
-	ToolName      string
-	Args          any
-	Result        *AgentToolResult
-	IsError       bool
-	PartialResult *AgentToolResult
-	ElapsedMS     uint64
+	Kind           string
+	Message        *AgentMessage
+	Messages       []AgentMessage
+	Aborted        bool
+	ToolResults    []ToolResultMessage
+	ToolCallID     string
+	ToolName       string
+	Args           any
+	Result         *AgentToolResult
+	IsError        bool
+	PartialResult  *AgentToolResult
+	AssistantEvent *AssistantMessageEvent
+	ElapsedMS      uint64
 }
 type ShouldStopAfterTurnContext struct {
 	Message     AssistantMessage

@@ -99,12 +99,16 @@ func (s *EventStream) End(message *AssistantMessage, err error) {
 	close(s.events)
 	close(s.done)
 }
-func (s *EventStream) NextEvent(context.Context) (*AssistantMessageEvent, error) {
-	e, ok := <-s.events
-	if !ok {
-		return nil, nil
+func (s *EventStream) NextEvent(ctx context.Context) (*AssistantMessageEvent, error) {
+	select {
+	case e, ok := <-s.events:
+		if !ok {
+			return nil, nil
+		}
+		return &e, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
 	}
-	return &e, nil
 }
 func (s *EventStream) Result() (AssistantMessage, error) {
 	<-s.done
