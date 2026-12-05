@@ -39,3 +39,37 @@ func TestSnapshotChunkBudgetKeepsOversizedMessagesWhole(t *testing.T) {
 		t.Fatalf("chunks=%d", len(chunks))
 	}
 }
+
+func TestSnapshotChunkBudgetUsesCompactMessageSerialization(t *testing.T) {
+	messages := []json.RawMessage{json.RawMessage(`{ "x" : 1 }`), json.RawMessage(`{ "y" : 2 }`)}
+	chunks := chunkSnapshotMessages(messages, 16)
+	if len(chunks) != 1 || len(chunks[0]) != 2 {
+		t.Fatalf("chunks=%d", len(chunks))
+	}
+}
+
+func TestElideSnapshotImagePayloadsKeepsToolResultMetadata(t *testing.T) {
+	messages := []json.RawMessage{json.RawMessage(`{"role":"user","content":[{"type":"image","data":"keep","mimeType":"image/png"}]}`), json.RawMessage(`{"role":"toolResult","content":[{"type":"image","data":"abc","mimeType":"image/png"},{"type":"video","data":"xyz","mimeType":"video/mp4"}]}`)}
+	ElideSnapshotImagePayloads(messages)
+	var user, tool map[string]json.RawMessage
+	_ = json.Unmarshal(messages[0], &user)
+	_ = json.Unmarshal(messages[1], &tool)
+	var userContent, toolContent []map[string]json.RawMessage
+	_ = json.Unmarshal(user["content"], &userContent)
+	_ = json.Unmarshal(tool["content"], &toolContent)
+	if string(userContent[0]["data"]) != `"keep"` {
+		t.Fatalf("user payload changed: %s", messages[0])
+	}
+	for i := range toolContent {
+		var data string
+		_ = json.Unmarshal(toolContent[i]["data"], &data)
+		var size int
+		_ = json.Unmarshal(toolContent[i]["elidedBytes"], &size)
+		if data != "" || size != 3 {
+			t.Fatalf("block=%s", toolContent[i])
+		}
+	}
+	if string(toolContent[0]["mimeType"]) != `"image/png"` || string(toolContent[1]["mimeType"]) != `"video/mp4"` {
+		t.Fatalf("mime metadata=%#v", toolContent)
+	}
+}

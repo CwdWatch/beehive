@@ -1,8 +1,11 @@
 package daemon
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+
+	"github.com/csmoke66/beehive/internal/core"
 )
 
 const SnapshotTargetChunkBytes = 512 * 1024
@@ -50,6 +53,50 @@ func hasSnapshotCapability(c []string, target string) bool {
 		}
 	}
 	return false
+}
+
+// ElideSnapshotImagePayloads replaces large tool-result image/video payloads
+// with empty data while preserving byte counts and image dimensions.
+func ElideSnapshotImagePayloads(messages []json.RawMessage) {
+	for i, message := range messages {
+		var row map[string]json.RawMessage
+		if json.Unmarshal(message, &row) != nil {
+			continue
+		}
+		var role string
+		if json.Unmarshal(row["role"], &role) != nil || role != "toolResult" {
+			continue
+		}
+		var content []json.RawMessage
+		if json.Unmarshal(row["content"], &content) != nil {
+			continue
+		}
+		changed := false
+		for j, rawBlock := range content {
+			var block map[string]json.RawMessage
+			if json.Unmarshal(rawBlock, &block) != nil {
+				continue
+			}
+			var kind, data, mime string
+			if json.Unmarshal(block["type"], &kind) != nil || (kind != "image" && kind != "video") || json.Unmarshal(block["data"], &data) != nil || data == "" || json.Unmarshal(block["mimeType"], &mime) != nil {
+				continue
+			}
+			block["elidedBytes"], _ = json.Marshal(len(data))
+			if kind == "image" {
+				if dimensions := core.GetImageDimensionsPrefix(data, mime, core.ImageDimensionsPrefixBytes); dimensions != nil {
+					block["widthPx"], _ = json.Marshal(dimensions.WidthPx)
+					block["heightPx"], _ = json.Marshal(dimensions.HeightPx)
+				}
+			}
+			block["data"] = json.RawMessage(`""`)
+			content[j], _ = json.Marshal(block)
+			changed = true
+		}
+		if changed {
+			row["content"], _ = json.Marshal(content)
+			messages[i], _ = json.Marshal(row)
+		}
+	}
 }
 
 func StreamAttachSnapshot(raw json.RawMessage, activeSessionID string, purpose SnapshotPurpose) (json.RawMessage, []json.RawMessage, error) {
@@ -138,7 +185,7 @@ func chunkSnapshotMessages(messages []json.RawMessage, budget int) [][]json.RawM
 	var current []json.RawMessage
 	size := 0
 	for _, m := range messages {
-		cost := len(m)
+		cost := compactSnapshotMessageSize(m)
 		if len(current) > 0 {
 			cost++
 		}
@@ -154,4 +201,20 @@ func chunkSnapshotMessages(messages []json.RawMessage, budget int) [][]json.RawM
 		chunks = append(chunks, current)
 	}
 	return chunks
+}
+
+func compactSnapshotMessageSize(message json.RawMessage) int {
+	var value any
+	decoder := json.NewDecoder(bytes.NewReader(message))
+	decoder.UseNumber()
+	if err := decoder.Decode(&value); err != nil {
+		return len(message)
+	}
+	var compact bytes.Buffer
+	encoder := json.NewEncoder(&compact)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(value); err != nil {
+		return len(message)
+	}
+	return len(bytes.TrimSpace(compact.Bytes()))
 }
