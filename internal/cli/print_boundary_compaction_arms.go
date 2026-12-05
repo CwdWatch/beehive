@@ -35,6 +35,9 @@ const (
 
 func (b *TurnBoundary) reset() { b.recovery = overflowIdle }
 func (b *TurnBoundary) requestedAndThresholdArms(ctx context.Context, engine *core.SessionEngine, model types.Model, apiKey *string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	scheduled := engine.TurnBoundary.ScheduledCompaction()
 	if scheduled != nil {
 		b.emitJSON(compactionStartEvent(string(core.CompactionOutcomeRequested), scheduled.Instructions))
