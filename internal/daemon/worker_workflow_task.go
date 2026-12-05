@@ -29,8 +29,6 @@ func describeWorkflowResult(name string, output json.RawMessage, runErr error, c
 		details["severity"] = "error"
 		details["error"] = runErr.Error()
 	} else {
-		var value any
-		_ = json.Unmarshal(output, &value)
 		var pretty bytes.Buffer
 		if json.Indent(&pretty, output, "", "  ") == nil {
 			output = pretty.Bytes()
@@ -38,7 +36,7 @@ func describeWorkflowResult(name string, output json.RawMessage, runErr error, c
 		formatted := strings.TrimSpace(string(output))
 		text = fmt.Sprintf("Workflow %s\n%s", name, formatted)
 		details["severity"] = "info"
-		details["output"] = value
+		details["output"] = output
 		if contextField != "" {
 			var fields map[string]json.RawMessage
 			_ = json.Unmarshal(output, &fields)

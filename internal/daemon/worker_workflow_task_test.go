@@ -38,7 +38,7 @@ func TestEnqueueWorkflowContinuationUsesBusyLane(t *testing.T) {
 }
 
 func TestWorkflowResultCustomRowShape(t *testing.T) {
-	description := describeWorkflowResult("review", json.RawMessage(`{"ok":true}`), nil, "", "")
+	description := describeWorkflowResult("review", json.RawMessage(`{"recordId":9007199254740993}`), nil, "", "")
 	row := workflowResultCustomRow("review", description, 123, "slash-command-result")
 	var got map[string]json.RawMessage
 	if err := json.Unmarshal(row, &got); err != nil {
@@ -53,5 +53,13 @@ func TestWorkflowResultCustomRowShape(t *testing.T) {
 	_ = json.Unmarshal(got["timestamp"], &timestamp)
 	if role != "custom" || !display || timestamp != 123 || !strings.HasPrefix(content, "Workflow review\n") {
 		t.Fatalf("row=%s", row)
+	}
+	var details struct {
+		Output struct {
+			RecordID uint64 `json:"recordId"`
+		} `json:"output"`
+	}
+	if err := json.Unmarshal(got["details"], &details); err != nil || details.Output.RecordID != 9007199254740993 {
+		t.Fatalf("persisted workflow output changed: %s (%v)", got["details"], err)
 	}
 }
