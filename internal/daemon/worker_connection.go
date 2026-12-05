@@ -1,7 +1,9 @@
 package daemon
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"sync"
 	"sync/atomic"
 )
@@ -12,6 +14,42 @@ const (
 	AuthAuthenticated AuthOutcome = iota
 	AuthFailed
 )
+
+var errWorkerAuthenticationFailed = errors.New("Worker authentication failed")
+
+// AuthenticateWorkerPayload validates the supervisor's first worker_auth request.
+func AuthenticateWorkerPayload(config WorkerConfig, payload json.RawMessage) error {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(payload, &fields) != nil {
+		return errWorkerAuthenticationFailed
+	}
+	var token string
+	if json.Unmarshal(fields["token"], &token) != nil || token == "" || token != config.Token {
+		return errWorkerAuthenticationFailed
+	}
+	var generation *string
+	if json.Unmarshal(fields["supervisorGeneration"], &generation) != nil || generation == nil {
+		return errWorkerAuthenticationFailed
+	}
+	var pid uint64
+	if json.Unmarshal(fields["supervisorPid"], &pid) != nil || pid == 0 {
+		return errWorkerAuthenticationFailed
+	}
+	var socket *string
+	if json.Unmarshal(fields["supervisorSocketPath"], &socket) != nil || socket == nil {
+		return errWorkerAuthenticationFailed
+	}
+	if raw, ok := fields["workerInstanceId"]; ok && !bytes.Equal(raw, []byte("null")) {
+		var instance string
+		if json.Unmarshal(raw, &instance) != nil {
+			return errWorkerAuthenticationFailed
+		}
+		if instance != "" && instance != config.WorkerInstanceID {
+			return errWorkerAuthenticationFailed
+		}
+	}
+	return nil
+}
 
 type OutboundFrame struct {
 	Payload      []byte

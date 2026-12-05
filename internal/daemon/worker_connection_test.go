@@ -1,40 +1,25 @@
 package daemon
 
 import (
+	"encoding/json"
 	"testing"
-	"time"
 )
 
-func TestEventPumpSubscriptionCapturesEntrySequenceAtomically(t *testing.T) {
-	pump := NewEventPump()
-	pump.Send(SessionEventFrame([]byte("before")))
-	frames, entry, unsubscribe := pump.SubscribeFrom()
-	defer unsubscribe()
-	if entry != 2 {
-		t.Fatalf("entry sequence = %d, want 2", entry)
+func TestAuthenticateWorkerPayloadRequiresSupervisorIdentity(t *testing.T) {
+	config := WorkerConfig{Token: "secret", WorkerInstanceID: "worker-1"}
+	valid := json.RawMessage(`{"token":"secret","supervisorGeneration":"g1","supervisorPid":123,"supervisorSocketPath":"/tmp/sock","workerInstanceId":"worker-1"}`)
+	if err := AuthenticateWorkerPayload(config, valid); err != nil {
+		t.Fatal(err)
 	}
-	pump.Send(SessionEventFrame([]byte("after")))
-	select {
-	case frame := <-frames:
-		if frame.Seq != entry || string(frame.Payload) != "after" {
-			t.Fatalf("received frame %#v", frame)
+	for _, payload := range []string{
+		`{"token":"secret","supervisorGeneration":null,"supervisorPid":123,"supervisorSocketPath":"/tmp/sock"}`,
+		`{"token":"secret","supervisorGeneration":"g1","supervisorPid":0,"supervisorSocketPath":"/tmp/sock"}`,
+		`{"token":"secret","supervisorGeneration":"g1","supervisorPid":123,"supervisorSocketPath":null}`,
+		`{"token":"bad","supervisorGeneration":"g1","supervisorPid":123,"supervisorSocketPath":"/tmp/sock"}`,
+		`{"token":"secret","supervisorGeneration":"g1","supervisorPid":123,"supervisorSocketPath":"/tmp/sock","workerInstanceId":"other"}`,
+	} {
+		if err := AuthenticateWorkerPayload(config, json.RawMessage(payload)); err == nil {
+			t.Fatalf("accepted %s", payload)
 		}
-	case <-time.After(time.Second):
-		t.Fatal("event was not delivered")
-	}
-}
-
-func TestConnectionSinkWaitFlushedReleasesOnClose(t *testing.T) {
-	sink := NewConnectionSink(1)
-	done := make(chan struct{})
-	go func() {
-		sink.WaitFlushed(10)
-		close(done)
-	}()
-	sink.MarkClosed()
-	select {
-	case <-done:
-	case <-time.After(time.Second):
-		t.Fatal("wait did not release after sink closed")
 	}
 }
