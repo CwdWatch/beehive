@@ -1,6 +1,9 @@
 package daemon
 
 import (
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -89,3 +92,92 @@ func TestFinishRetirementDeletesOnce(t *testing.T) {
 }
 
 func ptrString(s string) *string { return &s }
+
+func TestFindMatchesSelectorsInCreationOrder(t *testing.T) {
+	children := NewSupervisorChildSessions()
+	children.Register(ChildRecord{ChildID: "first", SessionName: "worker"})
+	children.Register(ChildRecord{ChildID: "worker", SessionName: "other"})
+	if record := children.Find("worker"); record == nil || record.ChildID != "worker" {
+		t.Fatalf("find by exact child ID = %#v", record)
+	}
+	if record := children.findRecord("worker"); record == nil || record.ChildID != "first" {
+		t.Fatalf("find_record by session name = %#v", record)
+	}
+	if _, err := children.resolveChild("worker", "child"); err == nil || err.Error() != `RLM child selector "worker" is ambiguous in the current parent session` {
+		t.Fatalf("ambiguous child selector error = %v", err)
+	}
+}
+
+func TestReseedFromLedgerRestoresLiveChildMetadata(t *testing.T) {
+	root := t.TempDir()
+	agentDir := filepath.Join(root, "agent")
+	sessionsDir := filepath.Join(root, "sessions")
+	parentFile := filepath.Join(sessionsDir, "parent.jsonl")
+	otherParent := filepath.Join(sessionsDir, "other-parent.jsonl")
+	childDir := filepath.Join(sessionsDir, "child")
+	childFile := filepath.Join(childDir, "session.jsonl")
+	legacyDir := filepath.Join(sessionsDir, "legacy-child")
+	legacyFile := filepath.Join(legacyDir, "legacy.jsonl")
+	otherChild := filepath.Join(sessionsDir, "other-child.jsonl")
+	deletedChild := filepath.Join(sessionsDir, "deleted-child.jsonl")
+	for _, path := range []string{parentFile, otherParent, childFile, legacyFile, otherChild, deletedChild} {
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("{}\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ledger := NewRLMChildLedger(agentDir, sessionsDir)
+	factory := &RlmFactoryTag{SpecID: "spec", RunID: "run"}
+	for _, input := range []RlmSpawnInput{
+		{ChildID: "factory-child", Parent: parentFile, Child: childFile, Depth: 1, Name: "worker", Factory: factory},
+		{ChildID: "legacy-child", Parent: parentFile, Child: legacyFile, Depth: 1, Name: "legacy"},
+		{ChildID: "other-child", Parent: otherParent, Child: otherChild, Depth: 1, Name: "other"},
+		{ChildID: "deleted-child", Parent: parentFile, Child: deletedChild, Depth: 1, Name: "deleted"},
+	} {
+		if err := ledger.AppendSpawn(input); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := ledger.AppendDelete("deleted-child", deletedChild, RlmLedgerDeleteUser); err != nil {
+		t.Fatal(err)
+	}
+	prompt := "run the child task"
+	if _, err := WriteRLMSubagentDisplay(RLMSubagentDisplayEntry{
+		Type: "rlm_subagent", ChildID: "factory-child", SessionName: "display-name",
+		SessionDir: childDir, SessionFile: childFile, Prompt: &prompt,
+		Model:  json.RawMessage(`{"provider":"provider","modelId":"model"}`),
+		Status: "running", CreatedAt: 123,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	children := NewSupervisorChildSessions()
+	children.SetIdentity(ParentIdentity{SessionFile: &parentFile})
+	if err := children.ReseedFromLedger(ledger); err != nil {
+		t.Fatal(err)
+	}
+	record := children.Find("factory-child")
+	if record == nil || len(children.List()) != 2 {
+		t.Fatalf("reseeded children = %#v", children.List())
+	}
+	if record.ActiveSessionID != "session" || record.SessionID == nil || *record.SessionID != "session" || record.SessionFile == nil || *record.SessionFile != childFile || record.SessionName != "worker" || record.SessionDir != childDir {
+		t.Fatalf("reseeded identity = %#v", record)
+	}
+	if record.Model != "provider/model" || record.Label != RLMChildLabel(prompt) || record.StartedAtMS != 123 || record.State.Status() != "error" {
+		t.Fatalf("reseeded display = %#v", record)
+	}
+	if !record.factory || !record.promptAdmitted || !record.noticeDelivered {
+		t.Fatalf("reseeded flags: factory=%v admitted=%v notice=%v", record.factory, record.promptAdmitted, record.noticeDelivered)
+	}
+	legacy := children.Find("legacy-child")
+	if legacy == nil || legacy.StartedAtMS != fileCreationTimeMS(legacyFile) || legacy.State.Status() != "done" {
+		t.Fatalf("legacy child metadata = %#v", legacy)
+	}
+	if children.Find("other-child") != nil || children.Find("deleted-child") != nil {
+		t.Fatal("reseed included a different-parent or deleted child")
+	}
+	if records := ledgerChildRecords(NewRLMChildLedger(agentDir, ""), parentFile); len(records) != 0 {
+		t.Fatalf("reseed without a configured sessions directory = %#v", records)
+	}
+}

@@ -2,6 +2,11 @@ package daemon
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"time"
@@ -127,7 +132,7 @@ func (s *SupervisorChildSessions) finishRetirement(record *ChildRecord) {
 			record.State.Apply(RunEvent{Kind: "delete_cancel"})
 		}
 		errorText := "Deleted by parent orchestrator"
-		if stateError := record.State.Error(); stateError != nil && *stateError != "" {
+		if stateError := record.State.Error(); stateError != nil {
 			errorText = *stateError
 		}
 		s.RecordDeletedChild(deletedChild{
@@ -204,12 +209,131 @@ func (s *SupervisorChildSessions) Find(target string) *ChildRecord {
 	if record := s.records[target]; record != nil {
 		return record
 	}
-	for _, record := range s.records {
-		if record.ActiveSessionID == target || record.SessionID != nil && *record.SessionID == target {
+	for _, childID := range s.order {
+		if record := s.records[childID]; childRecordMatches(record, target) {
 			return record
 		}
 	}
 	return nil
+}
+
+func (s *SupervisorChildSessions) findRecord(target string) *ChildRecord {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for _, childID := range s.order {
+		if record := s.records[childID]; childRecordMatches(record, target) {
+			return record
+		}
+	}
+	return nil
+}
+
+func unknownSession(err error) bool {
+	for err != nil {
+		if isUnknownActiveSession(err.Error()) {
+			return true
+		}
+		err = errors.Unwrap(err)
+	}
+	return false
+}
+
+// ledgerChildRecords rebuilds the current parent's records from live ledger edges.
+func ledgerChildRecords(ledger *RLMChildLedger, parentFile string) []ChildRecord {
+	if ledger == nil || !ledger.sessionsDirConfigured || parentFile == "" {
+		return nil
+	}
+	edges, err := ledger.LiveEdgesOfParent(parentFile)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "bh-daemon: RLM ledger reseed skipped: %v\n", err)
+		return nil
+	}
+	records := make([]ChildRecord, 0, len(edges))
+	for _, edge := range edges {
+		childFile := edge.Child
+		fileName := filepath.Base(childFile)
+		sessionID := strings.TrimSuffix(fileName, filepath.Ext(fileName))
+		var sessionIDValue *string
+		if sessionID != "" {
+			sessionIDValue = &sessionID
+		}
+		sessionDir := filepath.Dir(childFile)
+		if sessionDir == "." {
+			sessionDir = ""
+		}
+		display := ReadRLMSubagentDisplay(sessionDir)
+		if display != nil && display.ChildID != edge.ChildID {
+			display = nil
+		}
+		status := "done"
+		if display != nil && display.Status == "running" {
+			status = "error"
+		}
+		prompt := ""
+		record := ChildRecord{
+			ChildID: edge.ChildID, ActiveSessionID: sessionID, SessionID: sessionIDValue,
+			SessionFile: &childFile, SessionName: edge.Name, SessionDir: sessionDir,
+			State: ReseededRunState(RunVerdict{Kind: status}), Retirement: LiveRetirement(),
+		}
+		if display != nil {
+			record.StartedAtMS = display.CreatedAt
+			if display.Prompt != nil {
+				prompt = *display.Prompt
+			}
+			var model map[string]json.RawMessage
+			if json.Unmarshal(display.Model, &model) == nil {
+				var provider, modelID string
+				if json.Unmarshal(model["provider"], &provider) == nil && json.Unmarshal(model["modelId"], &modelID) == nil {
+					record.Model = provider + "/" + modelID
+				}
+			}
+		} else {
+			record.StartedAtMS = fileCreationTimeMS(childFile)
+		}
+		record.Label = RLMChildLabel(prompt)
+		record.noticeDelivered = true
+		record.factory = edge.Factory != nil
+		record.promptAdmitted = true
+		record.ensureRLMState()
+		records = append(records, record)
+	}
+	return records
+}
+
+// fileCreationTimeMS reads an OS-provided birth time, or returns zero when unavailable.
+func fileCreationTimeMS(path string) uint64 {
+	info, err := os.Stat(path)
+	if err != nil {
+		return 0
+	}
+	value := reflect.ValueOf(info.Sys())
+	for value.IsValid() && value.Kind() == reflect.Pointer {
+		if value.IsNil() {
+			return 0
+		}
+		value = value.Elem()
+	}
+	if !value.IsValid() || value.Kind() != reflect.Struct {
+		return 0
+	}
+	for _, name := range []string{"Birthtimespec", "Btim"} {
+		field := value.FieldByName(name)
+		if !field.IsValid() || field.Kind() != reflect.Struct {
+			continue
+		}
+		sec := field.FieldByName("Sec")
+		if !sec.IsValid() {
+			sec = field.FieldByName("Tv_sec")
+		}
+		nsec := field.FieldByName("Nsec")
+		if !nsec.IsValid() {
+			nsec = field.FieldByName("Tv_nsec")
+		}
+		if sec.IsValid() && nsec.IsValid() && sec.CanInt() && nsec.CanInt() && sec.Int() >= 0 && nsec.Int() >= 0 {
+			return uint64(sec.Int())*1_000 + uint64(nsec.Int())/1_000_000
+		}
+	}
+	return 0
 }
 func (s *SupervisorChildSessions) List() []ChildRecord {
 	s.mu.RLock()

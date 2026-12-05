@@ -103,6 +103,7 @@ type RLMChildLedger struct {
 	path                     string
 	agentDir                 string
 	sessionsDir              string
+	sessionsDirConfigured    bool
 }
 
 func rlmLedgerPath(agentDir, sessionsDir string) string {
@@ -117,7 +118,7 @@ func RlmLedgerPath(agentDir, sessionsDir string) string {
 func NewRLMChildLedger(agentDir, sessionsDir string) *RLMChildLedger {
 	canonicalAgentDir := CanonicalSessionPath(agentDir)
 	canonicalSessionsDir := CanonicalSessionPath(sessionsDir)
-	return &RLMChildLedger{path: rlmLedgerPath(canonicalAgentDir, canonicalSessionsDir), agentDir: canonicalAgentDir, sessionsDir: canonicalSessionsDir}
+	return &RLMChildLedger{path: rlmLedgerPath(canonicalAgentDir, canonicalSessionsDir), agentDir: canonicalAgentDir, sessionsDir: canonicalSessionsDir, sessionsDirConfigured: sessionsDir != ""}
 }
 
 func (l *RLMChildLedger) LedgerPath() string { return l.path }

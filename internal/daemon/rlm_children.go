@@ -1,10 +1,8 @@
 package daemon
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -578,59 +576,17 @@ func (d deletedChild) CollectResult(nowMS uint64) core.RlmChildResult {
 // ReseedFromLedger restores retained child topology for the current parent session.
 func (s *SupervisorChildSessions) ReseedFromLedger(ledger *RLMChildLedger) error {
 	if ledger == nil {
-		return fmt.Errorf("RLM child ledger is unavailable")
-	}
-	edges, _, err := ledger.Read()
-	if err != nil {
-		return err
+		return nil
 	}
 	identity := s.Identity()
 	parent := ""
 	if identity.SessionFile != nil {
-		parent = CanonicalSessionPath(*identity.SessionFile)
+		parent = *identity.SessionFile
 	}
 	if parent == "" && identity.SessionID != nil {
-		parent = *identity.SessionID
+		parent, _ = ledger.ResolveLiveSessionPath(*identity.SessionID)
 	}
-	for _, edge := range edges {
-		if edge.Deleted || (parent != "" && CanonicalSessionPath(edge.Parent) != parent) {
-			continue
-		}
-		childFile := edge.Child
-		sessionID := filepath.Base(childFile)
-		ext := filepath.Ext(sessionID)
-		sessionID = sessionID[:len(sessionID)-len(ext)]
-		if sessionID == "" {
-			continue
-		}
-		display := ReadRLMSubagentDisplay(filepath.Dir(childFile))
-		if display != nil && display.ChildID != edge.ChildID {
-			display = nil
-		}
-		status := "done"
-		if display != nil && display.Status == "running" {
-			status = "error"
-		}
-		record := ChildRecord{ChildID: edge.ChildID, ActiveSessionID: sessionID, SessionID: &sessionID, SessionName: edge.Name, SessionFile: &childFile, SessionDir: filepath.Dir(childFile), State: ReseededRunState(RunVerdict{Kind: status})}
-		if display != nil {
-			if display.Prompt != nil {
-				record.Label = RLMChildLabel(*display.Prompt)
-			}
-			record.StartedAtMS = display.CreatedAt
-			if len(display.Model) > 0 {
-				var model struct {
-					Provider string `json:"provider"`
-					ModelID  string `json:"modelId"`
-				}
-				if json.Unmarshal(display.Model, &model) == nil && model.Provider != "" && model.ModelID != "" {
-					record.Model = model.Provider + "/" + model.ModelID
-				}
-			}
-		}
-		if record.Label == "" {
-			record.Label = RLMChildLabel("")
-		}
-		record.ensureRLMState()
+	for _, record := range ledgerChildRecords(ledger, parent) {
 		s.Register(record)
 	}
 	return nil
@@ -638,12 +594,11 @@ func (s *SupervisorChildSessions) ReseedFromLedger(ledger *RLMChildLedger) error
 
 // ObserveChildUsage appends newly observed child rows to the child's usage cursor and attempts attribution.
 func (s *SupervisorChildSessions) ObserveChildUsage(childID string, rows []ChildUsageSessionEntry, sink ChildUsageSink, reportID string) bool {
-	s.mu.RLock()
-	record := s.records[childID]
-	s.mu.RUnlock()
+	record := s.findRecord(childID)
 	if record == nil {
 		return false
 	}
+	childID = record.ChildID
 	if record.usage == nil {
 		record.usage = &ChildUsageRecord{ChildID: childID}
 	}
@@ -748,14 +703,12 @@ func (s *SupervisorChildSessions) CloseChildren(reason ChildCloseReason, kill fu
 			if kill != nil {
 				err = kill(*record, reason)
 			}
-			if err != nil && !isUnknownActiveSession(err.Error()) {
+			if err != nil && !unknownSession(err) {
 				if wasRunning {
 					record.State.Apply(RunEvent{Kind: "cancel_refused"})
 				}
-				record.Retirement = LiveRetirement()
-				s.EmitChildUpdate(record.ChildID)
 				if closeErr == nil {
-					closeErr = fmt.Errorf("close child %s: %w", record.ChildID, err)
+					closeErr = err
 				}
 				record.renameLock.Unlock()
 				continue

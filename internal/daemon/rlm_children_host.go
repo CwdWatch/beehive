@@ -387,9 +387,9 @@ func (s *SupervisorChildSessions) DeleteSubagent(target string) (core.RlmDeleteS
 	if !s.replayRetiredUsage(target) {
 		return core.RlmDeleteSubagentResult{}, errors.New("RLM child usage remains owed after retirement; retry deletion")
 	}
-	record, err := s.resolveChild(target)
+	record, err := s.resolveChild(target, "subagent")
 	if err != nil {
-		deleted, found, deletedErr := s.resolveDeletedChild(target)
+		deleted, found, deletedErr := s.resolveDeletedChild(target, "subagent")
 		if deletedErr != nil {
 			return core.RlmDeleteSubagentResult{}, deletedErr
 		}
@@ -436,6 +436,7 @@ func (s *SupervisorChildSessions) DeleteSubagent(target string) (core.RlmDeleteS
 			return core.RlmDeleteSubagentResult{}, fmt.Errorf("kill RLM child %q: %w", target, err)
 		}
 		record.Retirement.Apply(RetirementEvent{Kind: "kill_confirmed", Intent: RetirementIntent{Kind: "delete", WasRunning: wasRunning}})
+		s.retainRetiredUsage(record)
 		s.emitChildUsage(record, true)
 	}
 	usagePersisted := s.forgetChildUsage(record)
@@ -467,24 +468,24 @@ func childRecordMatches(record *ChildRecord, target string) bool {
 	return record != nil && (record.ChildID == target || record.ActiveSessionID == target || record.SessionID != nil && *record.SessionID == target || record.SessionName == target)
 }
 
-func (s *SupervisorChildSessions) resolveChild(target string) (*ChildRecord, error) {
+func (s *SupervisorChildSessions) resolveChild(target, missKind string) (*ChildRecord, error) {
 	var match *ChildRecord
 	for _, row := range s.ChildSnapshots() {
 		if !childRecordMatches(&row, target) {
 			continue
 		}
 		if match != nil {
-			return nil, fmt.Errorf("RLM subagent selector %q is ambiguous in the current parent session", target)
+			return nil, fmt.Errorf("RLM %s selector %q is ambiguous in the current parent session", missKind, target)
 		}
 		match = s.Find(row.ChildID)
 	}
 	if match == nil {
-		return nil, fmt.Errorf("No direct RLM subagent matches %q in the current parent session", target)
+		return nil, fmt.Errorf("No direct RLM %s matches %q in the current parent session", missKind, target)
 	}
 	return match, nil
 }
 
-func (s *SupervisorChildSessions) resolveDeletedChild(target string) (deletedChild, bool, error) {
+func (s *SupervisorChildSessions) resolveDeletedChild(target, missKind string) (deletedChild, bool, error) {
 	s.deletedChildrenMu.Lock()
 	defer s.deletedChildrenMu.Unlock()
 	var match deletedChild
@@ -494,7 +495,7 @@ func (s *SupervisorChildSessions) resolveDeletedChild(target string) (deletedChi
 			continue
 		}
 		if found {
-			return deletedChild{}, false, fmt.Errorf("RLM subagent selector %q is ambiguous in the current parent session", target)
+			return deletedChild{}, false, fmt.Errorf("RLM %s selector %q is ambiguous in the current parent session", missKind, target)
 		}
 		match, found = row, true
 	}
@@ -518,12 +519,12 @@ func (s *SupervisorChildSessions) Collect(targets []string, timeoutMS uint64) ([
 		}
 	} else {
 		for _, target := range targets {
-			record, err := s.resolveChild(target)
+			record, err := s.resolveChild(target, "child")
 			if err == nil {
 				selected = append(selected, selectedChild{record: record})
 				continue
 			}
-			deleted, found, deletedErr := s.resolveDeletedChild(target)
+			deleted, found, deletedErr := s.resolveDeletedChild(target, "child")
 			if deletedErr != nil {
 				return nil, deletedErr
 			}
