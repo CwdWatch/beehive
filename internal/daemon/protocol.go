@@ -387,7 +387,10 @@ func ResponseLine(response types.DaemonResponse) map[string]any {
 		line["id"] = *response.ID
 	}
 	if len(response.Data) > 0 {
-		line["data"] = response.Data
+		var data any
+		if json.Unmarshal(response.Data, &data) == nil {
+			line["data"] = data
+		}
 	} else if response.Error != nil {
 		line["error"] = *response.Error
 	}

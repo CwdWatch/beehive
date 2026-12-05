@@ -29,6 +29,9 @@ func TestProtocolReplayInfoAndResponseWireParity(t *testing.T) {
 	if err := json.Unmarshal(ResponseLineBytes(response), &decoded); err != nil || decoded["type"] != "response" {
 		t.Fatalf("decoded=%v err=%v", decoded, err)
 	}
+	if lineData := ResponseLine(response)["data"]; lineData == nil || lineData.(map[string]any)["x"] != float64(1) {
+		t.Fatalf("response line data=%#v", lineData)
+	}
 }
 
 func TestProtocolParsersPreserveRustEnvelopeRules(t *testing.T) {
