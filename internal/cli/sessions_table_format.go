@@ -1,36 +1,169 @@
 package cli
 
 import (
+	"encoding/json"
 	"fmt"
+	"math"
+	"sort"
 	"strings"
 	"time"
+
+	"github.com/csmoke66/beehive/internal/types"
 )
 
+const sessionsMaxCellWidth = 60
+
+// FormatSessionsTableValues renders the one-line-per-agent `sessions` operator table.
 func FormatSessionsTableValues(sessions []map[string]any, nowMS int64) string {
-	headers := []string{"ID", "STATUS", "MODEL", "MESSAGES", "UPDATED", "NAME"}
-	rows := make([][]string, 0, len(sessions))
-	width := []int{len(headers[0]), len(headers[1]), len(headers[2]), len(headers[3]), len(headers[4]), len(headers[5])}
-	for _, s := range sessions {
-		row := []string{FormatSessionDisplayID(stringAt(s, "sessionId")), stringAt(s, "activity"), stringAt(s, "model.id"), fmt.Sprint(s["messageCount"]), sessionRelativeTime(s["modified"], nowMS), stringAt(s, "sessionName")}
-		for i, x := range row {
-			if len(x) > width[i] {
-				width[i] = len(x)
+	sorted := append([]map[string]any(nil), sessions...)
+	sort.SliceStable(sorted, func(i, j int) bool { return sessionsSortKey(sorted[i]) < sessionsSortKey(sorted[j]) })
+	rows := make([][]string, 0, len(sorted))
+	for _, s := range sorted {
+		name := compactSessionCell(stringAt(s, "sessionName"))
+		if name == "" {
+			name = FormatSessionDisplayID(stringAt(s, "id"))
+		}
+		activity := types.SessionActivityDetail(marshalSummary(s), types.SessionActivityOptions{HeartbeatLabel: "heartbeat"})
+		recap := compactSessionCell(stringAt(s, "summary"))
+		if recap != "" {
+			if activity != "" {
+				activity += " · "
 			}
+			activity += recap
 		}
-		rows = append(rows, row)
-	}
-	line := func(r []string) string {
-		c := make([]string, len(r))
-		for i, x := range r {
-			c[i] = fmt.Sprintf("%-*s", width[i], x)
+		status := stringAt(s, "statusLabel")
+		if status == "" {
+			status = sessionsRosterStatus(s)
 		}
-		return strings.Join(c, "  ")
+		errText := compactSessionCell(stringAt(s, "modelFallbackMessage"))
+		if stringAt(s, "statusLabel") == "failed" || stringAt(s, "workerState") == "failed" {
+			errText = "worker failed"
+		}
+		rows = append(rows, []string{truncateSessionCell(name), status, truncateSessionCell(activity), sessionAge(stringAt(s, "lastHeardFromAt"), nowMS), truncateSessionCell(errText), formatUsage(s["usage"])})
 	}
-	out := []string{line(headers)}
-	for _, r := range rows {
-		out = append(out, line(r))
+	return formatSessionTable([]string{"name", "status", "activity", "last heard", "error", "usage"}, rows)
+}
+
+func sessionsSortKey(s map[string]any) int {
+	label, worker := stringAt(s, "statusLabel"), stringAt(s, "workerState")
+	roster := sessionsRosterStatus(s)
+	switch {
+	case label == "failed" || worker == "failed":
+		return 0
+	case label == "recovering" || worker == "recovering":
+		return 1
+	case label == "queued" || roster == "running":
+		return 2
+	case roster == "idle":
+		return 3
+	default:
+		return 4
 	}
-	return strings.Join(out, "\n")
+}
+func sessionsRosterStatus(s map[string]any) string {
+	if v := stringAt(s, "rosterStatus"); v != "" {
+		return v
+	}
+	b, _ := json.Marshal(s)
+	switch types.ClassifySummaryValue(b, false) {
+	case types.AgentRosterStatusRunning:
+		return "running"
+	case types.AgentRosterStatusIdle:
+		return "idle"
+	default:
+		return "inactive"
+	}
+}
+func compactSessionCell(s string) string {
+	s = strings.ReplaceAll(s, "\x1b", "")
+	fields := strings.Fields(s)
+	return strings.Join(fields, " ")
+}
+func truncateSessionCell(s string) string {
+	if displayWidth(s) <= sessionsMaxCellWidth {
+		return s
+	}
+	var b strings.Builder
+	width := 0
+	for _, r := range s {
+		w := 1
+		if isWideRune(r) {
+			w = 2
+		}
+		if width+w > sessionsMaxCellWidth-1 {
+			break
+		}
+		b.WriteRune(r)
+		width += w
+	}
+	return b.String() + "…"
+}
+func sessionAge(s string, nowMS int64) string {
+	if s == "" {
+		return ""
+	}
+	ms, ok := ParseISOMs(s)
+	if !ok {
+		return ""
+	}
+	delta := nowMS - ms
+	if delta < 0 {
+		delta = 0
+	}
+	d := time.Duration(delta) * time.Millisecond
+	if d < time.Minute {
+		return fmt.Sprintf("%ds", int(d/time.Second))
+	}
+	if d < time.Hour {
+		return fmt.Sprintf("%dm", int(d/time.Minute))
+	}
+	if d < 24*time.Hour {
+		return fmt.Sprintf("%dh", int(d/time.Hour))
+	}
+	days := int(d / (24 * time.Hour))
+	if days < 7 {
+		return fmt.Sprintf("%dd", days)
+	}
+	weeks := days / 7
+	if weeks < 52 {
+		return fmt.Sprintf("%dw", weeks)
+	}
+	return fmt.Sprintf("%dy", weeks/52)
+}
+func formatUsage(v any) string {
+	u, ok := v.(map[string]any)
+	if !ok {
+		return ""
+	}
+	in := numberValue(u["inputTokens"])
+	out := numberValue(u["outputTokens"])
+	cost, _ := u["cost"].(float64)
+	return fmt.Sprintf("%s/%s $%.2f", formatUsageTokens(in), formatUsageTokens(out), cost)
+}
+func numberValue(v any) uint64 {
+	switch n := v.(type) {
+	case float64:
+		if n > 0 {
+			return uint64(n)
+		}
+	case uint64:
+		return n
+	case int:
+		return uint64(max(0, n))
+	}
+	return 0
+}
+func formatUsageTokens(n uint64) string {
+	if n < 1000 {
+		return fmt.Sprint(n)
+	}
+	divisor, suffix := float64(1000), "k"
+	if n >= 1_000_000_000 {
+		divisor, suffix = 1e9, "b"
+	} else if n >= 1_000_000 {
+		divisor, suffix = 1e6, "m"
+	}
+	return fmt.Sprintf("%.1f%s", math.Round(float64(n)/divisor*10)/10, suffix)
 }
 func sessionRelativeTime(v any, nowMS int64) string {
 	s, ok := v.(string)
