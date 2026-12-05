@@ -30,10 +30,13 @@ func TestSessionSnapshotUsesPreviewAndBothLanes(t *testing.T) {
 }
 
 func TestHandleGetConnectionStateIncludesSessionAndHeartbeat(t *testing.T) {
-	core := NewSessionCore("active-session")
-	core.Created = true
-	core.CWD = "/workspace"
-	worker := &Worker{Core: core, Engine: &ScriptedEngine{}}
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "active-session"}, nil)
+	worker.Core.Created = true
+	worker.Core.CWD = "/workspace"
+	if _, ok := worker.userBash.Claim(); !ok {
+		t.Fatal("user bash claim failed")
+	}
+	defer worker.userBash.Release()
 
 	response := worker.DispatchCommand(context.Background(), "get_connection_state", nil)
 	if !response.Success {
@@ -48,13 +51,17 @@ func TestHandleGetConnectionStateIncludesSessionAndHeartbeat(t *testing.T) {
 		t.Fatal(err)
 	}
 	var activeSessionID, cwd string
+	var bashRunning bool
 	if err := json.Unmarshal(state["activeSessionId"], &activeSessionID); err != nil {
 		t.Fatal(err)
 	}
 	if err := json.Unmarshal(state["cwd"], &cwd); err != nil {
 		t.Fatal(err)
 	}
-	if activeSessionID != "active-session" || cwd != "/workspace" || string(state["heartbeat"]) != "null" {
+	if err := json.Unmarshal(state["isBashRunning"], &bashRunning); err != nil {
+		t.Fatal(err)
+	}
+	if activeSessionID != "active-session" || cwd != "/workspace" || !bashRunning || string(state["heartbeat"]) != "null" {
 		t.Fatalf("unexpected connection state: %s", raw)
 	}
 }

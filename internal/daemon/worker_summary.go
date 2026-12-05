@@ -62,7 +62,7 @@ func (w *Worker) HandleGetConnectionState() DaemonResponse {
 		AvailableThinkingLevels: availableThinkingLevels,
 		IsStreaming:             core.Busy,
 		IsCompacting:            core.Compacting,
-		IsBashRunning:           w.UserBash != nil && w.UserBash.IsRunning(),
+		IsBashRunning:           w.userBash != nil && w.userBash.IsRunning(),
 		RetryAttempt:            0,
 		SteeringMode:            core.SteeringMode,
 		FollowUpMode:            core.FollowUpMode,
