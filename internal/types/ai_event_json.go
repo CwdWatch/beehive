@@ -62,11 +62,8 @@ func (e *AssistantMessageEvent) UnmarshalJSON(b []byte) error {
 	}
 	for _, k := range []string{"partial", "message", "error"} {
 		if _, ok := required[k]; ok {
-			var v map[string]json.RawMessage
-			if json.Unmarshal(m[k], &v) != nil || v == nil {
-				return fmt.Errorf("invalid %s object", k)
-			}
-			if !validAssistantMessageShape(v) {
+			var message AssistantMessage
+			if json.Unmarshal(m[k], &message) != nil {
 				return fmt.Errorf("invalid assistant message in %s", k)
 			}
 		}
@@ -84,31 +81,3 @@ func (e AssistantMessageEvent) MarshalJSON() ([]byte, error) {
 	return nil, fmt.Errorf("assistant event has no raw JSON")
 }
 func AssistantEventType(v string) bool { _, ok := assistantEventOrder[strings.ToLower(v)]; return ok }
-
-func validAssistantMessageShape(m map[string]json.RawMessage) bool {
-	for _, k := range []string{"api", "provider", "model", "stopReason"} {
-		var s string
-		if json.Unmarshal(m[k], &s) != nil {
-			return false
-		}
-	}
-	var content []json.RawMessage
-	if json.Unmarshal(m["content"], &content) != nil {
-		return false
-	}
-	var usage Usage
-	if json.Unmarshal(m["usage"], &usage) != nil {
-		return false
-	}
-	var ts uint64
-	if json.Unmarshal(m["timestamp"], &ts) != nil {
-		return false
-	}
-	for _, raw := range content {
-		var block AssistantContentBlock
-		if json.Unmarshal(raw, &block) != nil {
-			return false
-		}
-	}
-	return true
-}

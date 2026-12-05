@@ -218,10 +218,11 @@ func (m UserMessage) RemoteCompactionFor(provider, model string) *RemoteCompacti
 }
 
 type AssistantMessageDiagnostic struct {
-	Type      string               `json:"type"`
-	Timestamp uint64               `json:"timestamp"`
-	Error     *DiagnosticErrorInfo `json:"error,omitempty"`
-	Details   OrderedObject        `json:"details,omitempty"`
+	Type           string               `json:"type"`
+	Timestamp      uint64               `json:"timestamp"`
+	Error          *DiagnosticErrorInfo `json:"error,omitempty"`
+	Details        OrderedObject        `json:"-"`
+	DetailsPresent bool                 `json:"-"`
 }
 type DiagnosticErrorInfo struct {
 	Name    *string         `json:"name,omitempty"`

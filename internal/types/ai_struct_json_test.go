@@ -72,3 +72,33 @@ func TestUserContentRejectsNullAndNonUnionShapes(t *testing.T) {
 		}
 	}
 }
+
+func TestAssistantDiagnosticOptionalDetailsDistinguishesEmptyAndNull(t *testing.T) {
+	var present, absent AssistantMessageDiagnostic
+	if err := json.Unmarshal([]byte(`{"type":"runtime","timestamp":1,"details":{}}`), &present); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal([]byte(`{"type":"runtime","timestamp":1,"details":null}`), &absent); err != nil {
+		t.Fatal(err)
+	}
+	if !present.DetailsPresent {
+		t.Fatal("empty object presence was lost during decode")
+	}
+	presentJSON, err := json.Marshal(present)
+	if err != nil {
+		t.Fatal(err)
+	}
+	absentJSON, err := json.Marshal(absent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var presentFields, absentFields map[string]json.RawMessage
+	_ = json.Unmarshal(presentJSON, &presentFields)
+	_ = json.Unmarshal(absentJSON, &absentFields)
+	if string(presentFields["details"]) != `{}` {
+		t.Fatalf("empty details lost: %s", presentJSON)
+	}
+	if _, ok := absentFields["details"]; ok {
+		t.Fatalf("null details should map to none: %s", absentJSON)
+	}
+}

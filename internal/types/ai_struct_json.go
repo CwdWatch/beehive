@@ -122,20 +122,29 @@ func (v *AssistantMessageDiagnostic) UnmarshalJSON(raw []byte) error {
 	if err := requireAIObject(raw, "assistant diagnostic", "type", "timestamp"); err != nil {
 		return err
 	}
-	type alias AssistantMessageDiagnostic
-	var value alias
+	var value struct {
+		Type      string               `json:"type"`
+		Timestamp uint64               `json:"timestamp"`
+		Error     *DiagnosticErrorInfo `json:"error"`
+		Details   *OrderedObject       `json:"details"`
+	}
 	if err := json.Unmarshal(raw, &value); err != nil {
 		return err
 	}
-	*v = AssistantMessageDiagnostic(value)
+	v.Type, v.Timestamp, v.Error = value.Type, value.Timestamp, value.Error
+	v.Details = NewOrderedObject()
+	v.DetailsPresent = value.Details != nil
+	if value.Details != nil {
+		v.Details = *value.Details
+	}
 	return nil
 }
-func (v *AssistantMessageDiagnostic) MarshalJSON() ([]byte, error) {
+func (v AssistantMessageDiagnostic) MarshalJSON() ([]byte, error) {
 	fields := []struct {
 		k string
 		v any
 	}{{"type", v.Type}, {"timestamp", v.Timestamp}, {"error", v.Error}}
-	if len(v.Details.Keys) > 0 || len(v.Details.Values) > 0 {
+	if v.DetailsPresent || len(v.Details.Keys) > 0 || len(v.Details.Values) > 0 {
 		fields = append(fields, struct {
 			k string
 			v any
