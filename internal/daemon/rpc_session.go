@@ -44,6 +44,7 @@ type RPCSession struct {
 	pendingMu sync.Mutex
 	pending   *[]any
 	replaceMu sync.Mutex
+	admission sync.RWMutex
 	epoch     atomic.Uint64
 	replacing atomic.Bool
 	shutdown  context.Context
@@ -94,7 +95,10 @@ func (s *RPCSession) EngineIsLive(engine *core.SessionEngine) bool {
 	defer s.mu.RUnlock()
 	return s.handle != nil && s.handle.Engine == engine
 }
-func (s *RPCSession) RetirePumps()             { s.epoch.Add(1) }
+func (s *RPCSession) RetirePumps() { s.epoch.Add(1) }
+
+// AdmissionLease protects queue mutations (steer/follow-up) from a whole-session swap.
+func (s *RPCSession) AdmissionLease() func()   { s.admission.RLock(); return s.admission.RUnlock }
 func (s *RPCSession) ReplacementLease() func() { s.replaceMu.Lock(); return s.replaceMu.Unlock }
 func (s *RPCSession) FireShutdown()            { s.cancel() }
 func (s *RPCSession) ShutdownFired() bool      { return s.shutdown.Err() != nil }
@@ -138,6 +142,9 @@ func (s *RPCSession) ReplaceLocked(ctx context.Context, request RPCEngineRequest
 		return errors.New("RPC session has no live engine")
 	}
 	agentLoop := live.Engine.Session.Agent
+	// Fence prompts and queue mutations until the new engine is published.
+	s.admission.Lock()
+	defer s.admission.Unlock()
 	settleCtx, cancel := context.WithCancel(ctx)
 	stop := context.AfterFunc(s.shutdown, cancel)
 	releaseAdmission, err := agentLoop.ReserveIdle(settleCtx)
