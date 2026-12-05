@@ -631,3 +631,33 @@ func (w *Worker) HandleRename(command string, payload json.RawMessage) DaemonRes
 	w.Events.Send(SessionEventFrame(event))
 	return responseSuccess(nil, command, map[string]any{"name": request.Name})
 }
+
+// HandleGetLastAssistantText returns the newest non-empty assistant message text.
+func (w *Worker) HandleGetLastAssistantText() DaemonResponse {
+	const command = "get_last_assistant_text"
+	if w == nil || w.Core == nil {
+		return responseFailure(nil, command, "Session is not available", nil)
+	}
+	core := w.Snapshot()
+	if !core.Created || core.Store == nil {
+		return responseFailure(nil, command, "Session is not available", nil)
+	}
+	var text any
+	messages := core.Store.Messages()
+	for i := len(messages) - 1; i >= 0; i-- {
+		var message map[string]json.RawMessage
+		if json.Unmarshal(messages[i], &message) != nil {
+			continue
+		}
+		var role string
+		if json.Unmarshal(message["role"], &role) != nil || role != "assistant" {
+			continue
+		}
+		value := messageText(messages[i])
+		if value != "" {
+			text = value
+			break
+		}
+	}
+	return responseSuccess(nil, command, map[string]any{"text": text})
+}
