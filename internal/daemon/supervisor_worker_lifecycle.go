@@ -949,7 +949,6 @@ func (s *Supervisor) spawnMonitor(w *ResidentWorker, process WorkerProcess, adop
 			return
 		}
 		status := "unknown"
-		exited := false
 		processWaitSucceeded := false
 		if process != nil {
 			waiter, ok := process.(interface{ Wait() error })
@@ -959,19 +958,15 @@ func (s *Supervisor) spawnMonitor(w *ResidentWorker, process WorkerProcess, adop
 			}
 			if err := waiter.Wait(); err == nil {
 				status = "normal"
-				exited = true
 				processWaitSucceeded = true
 			} else {
 				status = "crash"
-				exited = true
 			}
 		} else if adoptedPID != 0 {
 			if adoptedPID > uint64(^uint32(0)) {
 				status = "crash"
-				exited = true
 			} else if err := core.WaitForExit(ctx, int(adoptedPID)); err == nil {
 				status = "crash"
-				exited = true
 			} else {
 				s.logLine(fmt.Sprintf("session worker %s: kernel exit watch unavailable (%v); polling liveness every 30s", w.WorkerID, err))
 				for {
@@ -981,7 +976,6 @@ func (s *Supervisor) spawnMonitor(w *ResidentWorker, process WorkerProcess, adop
 					}
 					if !alive {
 						status = "crash"
-						exited = true
 						break
 					}
 					timer := time.NewTimer(30 * time.Second)
@@ -1004,6 +998,9 @@ func (s *Supervisor) spawnMonitor(w *ResidentWorker, process WorkerProcess, adop
 		state := w.RouteState()
 		input := WorkerExitInput{StopRequested: state.StopRequested() || d.StopRequestedAt != nil, ShuttingDown: s.shuttingDown.Load() || s.shutdownStarted.Load(), MonitorSuperseded: !w.monitorGeneration.IsCurrent(epoch)}
 		decision := DecideWorkerExit(input, uint32(d.ConsecutiveFailures), w.SpawnedAtMillis(), uint64(time.Now().UnixMilli()), "")
+		if decision.Action == WorkerExitIntentional {
+			s.logLine(fmt.Sprintf("session worker %s stopped intentionally (status %s)", w.WorkerID, status))
+		}
 		HandleWorkerExit(ctx, s, w, decision)
 	}()
 }
