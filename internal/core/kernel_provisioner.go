@@ -201,18 +201,22 @@ func (p *IpythonKernelProvisioner) runBoot(boot *provisionerBoot) {
 			break
 		}
 	}
+	startupErr := err
+	startupDuration := time.Since(started)
 	p.state.mu.Lock()
-	live := p.state.boot == boot && p.state.generation == boot.generation && !p.state.disposed
-	if live && err == nil {
-		p.state.manager = manager
-		boot.manager = manager
-	} else if !live && manager != nil {
-		err = fmt.Errorf("Kernel provisioner disposed during startup")
-		manager.kill()
+	settlement := p.state.settleBootPublication(boot, manager, err)
+	p.state.mu.Unlock()
+	if settlement.shutdownManager != nil {
+		_, _ = settlement.shutdownManager.shutdown(KernelShutdownOptions{Snapshot: settlement.snapshot, DrainHostRequests: true})
 	}
+	if settlement.killManager != nil {
+		settlement.killManager.kill()
+	}
+	err = settlement.err
 	if err != nil {
-		err = fmt.Errorf("kernel startup failed after %dms: %w", time.Since(started).Milliseconds(), err)
+		err = fmt.Errorf("kernel startup failed after %dms: %w", startupDuration.Milliseconds(), err)
 	}
+	p.state.mu.Lock()
 	boot.err = err
 	delete(p.state.pendingBoots, boot)
 	if p.state.boot == boot {
@@ -222,10 +226,10 @@ func (p *IpythonKernelProvisioner) runBoot(boot *provisionerBoot) {
 	p.state.mu.Unlock()
 	if p.options.OnBootstrapResult != nil {
 		out := KernelBootstrapError
-		if err == nil {
+		if startupErr == nil {
 			out = KernelBootstrapReady
 		}
-		p.options.OnBootstrapResult(KernelBootstrapStats{Cold: cold, Outcome: out, DurationMS: uint64(time.Since(started).Milliseconds())})
+		p.options.OnBootstrapResult(KernelBootstrapStats{Cold: cold, Outcome: out, DurationMS: uint64(startupDuration.Milliseconds())})
 	}
 }
 func (p *IpythonKernelProvisioner) bootLive(boot *provisionerBoot) bool {
@@ -449,12 +453,7 @@ func (p *IpythonKernelProvisioner) killOwnedKernel() {
 func (p *IpythonKernelProvisioner) shutdownFailedBoot(m *ReplKernelManager, boot *provisionerBoot) {
 	s := p.state
 	s.mu.Lock()
-	snapshot := true
-	if s.disposed {
-		snapshot = s.disposeSnapshot
-	} else if s.generation != boot.generation {
-		snapshot = false
-	}
+	snapshot := s.failedBootSnapshot(boot)
 	s.mu.Unlock()
 	_, _ = m.shutdown(KernelShutdownOptions{Snapshot: snapshot, DrainHostRequests: true})
 }

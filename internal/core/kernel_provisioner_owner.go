@@ -1,6 +1,7 @@
 package core
 
 import (
+	"fmt"
 	"os"
 	"runtime"
 	"strconv"
@@ -29,6 +30,45 @@ type provisionerBoot struct {
 	lastMessage string
 	manager     *ReplKernelManager
 	err         error
+}
+
+type bootSettlement struct {
+	shutdownManager *ReplKernelManager
+	killManager     *ReplKernelManager
+	snapshot        bool
+	err             error
+}
+
+// settleBootPublication decides whether a completed boot may publish its kernel,
+// or must tear it down because dispose or kill invalidated that generation.
+func (s *provisionerState) failedBootSnapshot(boot *provisionerBoot) bool {
+	// Dispose also aborts boot.cancel; Kill is distinguished by its slot and generation changes.
+	if s.boot != boot || s.generation != boot.generation {
+		return false
+	}
+	if s.disposed {
+		return s.disposeSnapshot
+	}
+	return true
+}
+
+func (s *provisionerState) settleBootPublication(boot *provisionerBoot, manager *ReplKernelManager, err error) bootSettlement {
+	live := s.boot == boot && s.generation == boot.generation && !s.disposed
+	if live && err == nil {
+		s.manager = manager
+		boot.manager = manager
+		return bootSettlement{err: err}
+	}
+	if !live && manager != nil {
+		if s.boot != boot || s.generation != boot.generation {
+			return bootSettlement{killManager: manager, err: fmt.Errorf("Kernel provisioner killed during startup")}
+		}
+		if s.disposed {
+			return bootSettlement{shutdownManager: manager, snapshot: s.disposeSnapshot, err: fmt.Errorf("Kernel provisioner disposed during startup")}
+		}
+		return bootSettlement{killManager: manager, err: fmt.Errorf("Kernel provisioner killed during startup")}
+	}
+	return bootSettlement{err: err}
 }
 
 var kernelBootPermits struct {
