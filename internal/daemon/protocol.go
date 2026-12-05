@@ -180,6 +180,20 @@ func CurrentProtocolInfo() types.DaemonProtocolInfo {
 	return types.DaemonProtocolInfo{Name: types.DaemonProtocolName, Version: types.DaemonProtocolVersion}
 }
 
+func CreateDaemonEventMeta(activeSessionID string, sequence uint64, emittedAt *string, generation *string) types.DaemonEventMeta {
+	active := activeSessionID
+	seq := sequence
+	gen := activeSessionID
+	if generation != nil {
+		gen = *generation
+	}
+	at := NowISO()
+	if emittedAt != nil {
+		at = *emittedAt
+	}
+	return types.DaemonEventMeta{ID: fmt.Sprintf("%s:%d", activeSessionID, sequence), Protocol: CurrentProtocolInfo(), ActiveSessionID: &active, Sequence: &seq, Cursor: &types.DaemonEventCursor{Generation: gen, Sequence: sequence}, EmittedAt: at}
+}
+
 var SupportedClientCapabilities = []string{"attach_snapshot", "event_sequence", "slim_attach", "chunked_snapshot", "client_owned_sessions", "elide_snapshot_images", "windowed_snapshot"}
 
 func NormalizeClientCapabilities(input []string) []string {
