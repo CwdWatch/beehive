@@ -369,9 +369,13 @@ func (w *Worker) HandleExportJSONL(payload json.RawMessage) DaemonResponse {
 	}
 	_ = json.Unmarshal(payload, &request)
 	w.Mu.Lock()
-	store, cwd := w.Core.Store, w.Core.CWD
+	snapshot, err := snapshotJSONLExport(w.Core.Store)
+	cwd := w.Core.CWD
 	w.Mu.Unlock()
-	path, err := export_jsonl(store, cwd, request.OutputPath)
+	if err != nil {
+		return responseFailure(nil, command, err.Error(), nil)
+	}
+	path, err := writeJSONLExport(snapshot, cwd, request.OutputPath)
 	if err != nil {
 		return responseFailure(nil, command, err.Error(), nil)
 	}

@@ -26,7 +26,14 @@ func TestWindowedJSONLExportRechainsRootWithNullParent(t *testing.T) {
 	store.SetWindowView(SessionWindowView{LoadedEntries: 1, RetainedIDs: map[string]bool{leaf: true}})
 	t.Cleanup(store.ClearWindowView)
 	dest := filepath.Join(dir, "export.jsonl")
-	if _, err := export_jsonl(store, dir, &dest); err != nil {
+	snapshot, err := snapshotJSONLExport(store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.BranchTo(nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writeJSONLExport(snapshot, dir, &dest); err != nil {
 		t.Fatal(err)
 	}
 	body, err := os.ReadFile(dest)
@@ -37,13 +44,13 @@ func TestWindowedJSONLExportRechainsRootWithNullParent(t *testing.T) {
 	if len(lines) != 3 {
 		t.Fatalf("exported rows: %s", body)
 	}
-	for i, want := range []string{"null", `"` + first + `"`} {
-		var row map[string]json.RawMessage
-		if err := json.Unmarshal([]byte(lines[i+1]), &row); err != nil {
-			t.Fatal(err)
-		}
-		if got := string(row["parentId"]); got != want {
-			t.Errorf("row %d parent: got %q, want %q", i, got, want)
+	want := []string{
+		`{"type":"message","id":"` + first + `","parentId":null,"timestamp":"` + stamp + `","message":{"role":"user","content":"root"}}`,
+		`{"type":"message","id":"` + leaf + `","parentId":"` + first + `","timestamp":"` + stamp + `","message":{"role":"assistant","content":"reply"}}`,
+	}
+	for i := range want {
+		if lines[i+1] != want[i] {
+			t.Errorf("row %d: got %s, want %s", i, lines[i+1], want[i])
 		}
 	}
 }

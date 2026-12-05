@@ -3,12 +3,12 @@ package daemon
 import (
 	"encoding/json"
 	"fmt"
-	"github.com/csmoke66/beehive/internal/types"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/csmoke66/beehive/internal/core"
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 // exportHTMLSnapshot snapshots a persisted session for HTML export.
@@ -58,72 +58,81 @@ func exportHTMLSnapshot(store *SessionFile, systemPrompt *string, tools []json.R
 	return core.ExportSessionToHTML(core.SessionExportData{Header: header, Entries: entries, LeafID: leaf, SystemPrompt: systemPrompt, Tools: tools, RenderedTools: rendered}, store.Path, outputPath)
 }
 
-// encodeExportRow re-chains an exported row and writes an explicit null parent for the root.
+// encodeExportRow re-chains a copy of the row without changing its on-disk field order.
 func encodeExportRow(entry SessionStoreEntry, parent *string) ([]byte, error) {
-	raw, err := json.Marshal(entry)
-	if err != nil {
-		return nil, err
-	}
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &fields); err != nil {
-		return nil, err
-	}
-	fields["parentId"], _ = json.Marshal(parent)
-	return json.Marshal(fields)
+	entry.ParentID = parent
+	return json.Marshal(entry)
 }
 
-// export_jsonl writes the active branch as a standalone, linear session file.
-func export_jsonl(store *SessionFile, cwd string, outputPath *string) (string, error) {
+type jsonlExportSnapshot struct {
+	id         string
+	windowPath *string
+	leaf       *string
+	body       []byte
+}
+
+// snapshotJSONLExport captures the branch or stream cursor while the live store is locked.
+func snapshotJSONLExport(store *SessionFile) (jsonlExportSnapshot, error) {
 	if store == nil {
-		return "", fmt.Errorf("Session is still initializing")
+		return jsonlExportSnapshot{}, fmt.Errorf("Session is still initializing")
 	}
-	if cwd == "" {
-		cwd, _ = os.Getwd()
+	snapshot := jsonlExportSnapshot{id: store.SessionID()}
+	if _, windowed := store.windowView(); windowed {
+		path := store.Path
+		snapshot.windowPath = &path
+		snapshot.leaf = optionalString(store.LeafID)
+		return snapshot, nil
+	}
+	var previous *string
+	for _, entry := range store.Branch() {
+		raw, err := encodeExportRow(entry, previous)
+		if err != nil {
+			return jsonlExportSnapshot{}, err
+		}
+		snapshot.body = append(append(snapshot.body, raw...), '\n')
+		id := entry.ID
+		previous = &id
+	}
+	return snapshot, nil
+}
+
+// writeJSONLExport writes the captured branch without holding the live store lock.
+func writeJSONLExport(snapshot jsonlExportSnapshot, cwd string, outputPath *string) (string, error) {
+	dir := cwd
+	if dir == "" {
+		dir, _ = os.Getwd()
 	}
 	var target string
 	if outputPath != nil {
 		target = *outputPath
 		if !filepath.IsAbs(target) {
-			target = filepath.Join(cwd, target)
+			target = filepath.Join(dir, target)
 		}
 	} else {
-		target = filepath.Join(cwd, "session-"+strings.NewReplacer(":", "-", ".", "-").Replace(core.FormatISONow())+".jsonl")
+		target = filepath.Join(dir, "session-"+strings.NewReplacer(":", "-", ".", "-").Replace(core.FormatISONow())+".jsonl")
 	}
 	if parent := filepath.Dir(target); parent != "." {
 		if err := os.MkdirAll(parent, 0755); err != nil {
 			return "", fmt.Errorf("creating %s: %w", parent, err)
 		}
 	}
-	header, err := json.Marshal(map[string]any{"type": "session", "version": core.CurrentSessionVersion, "id": store.SessionID(), "timestamp": core.FormatISONow(), "cwd": cwd})
+	header, err := json.Marshal(struct {
+		Type      string `json:"type"`
+		Version   uint32 `json:"version"`
+		ID        string `json:"id"`
+		Timestamp string `json:"timestamp"`
+		CWD       string `json:"cwd"`
+	}{Type: "session", Version: core.CurrentSessionVersion, ID: snapshot.id, Timestamp: core.FormatISONow(), CWD: cwd})
 	if err != nil {
 		return "", err
 	}
-	if _, windowed := store.windowView(); windowed {
-		var leaf *string
-		if store.LeafID != "" {
-			leaf = &store.LeafID
-		}
-		if err := StreamBranchExport(store.Path, leaf, header, target); err != nil {
+	if snapshot.windowPath != nil {
+		if err := StreamBranchExport(*snapshot.windowPath, snapshot.leaf, header, target); err != nil {
 			return "", err
 		}
 		return target, nil
 	}
-	entries := store.Branch()
-	rows := make([]json.RawMessage, 0, len(entries))
-	var previous *string
-	for _, entry := range entries {
-		raw, err := encodeExportRow(entry, previous)
-		if err != nil {
-			return "", err
-		}
-		rows = append(rows, raw)
-		id := entry.ID
-		previous = &id
-	}
-	data := append(append([]byte(nil), header...), '\n')
-	for _, row := range rows {
-		data = append(append(data, row...), '\n')
-	}
+	data := append(append(header, '\n'), snapshot.body...)
 	if err := os.WriteFile(target, data, 0600); err != nil {
 		return "", err
 	}
