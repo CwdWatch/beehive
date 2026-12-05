@@ -5,8 +5,13 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
+	"io"
+	"os"
 	"os/exec"
+	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 )
@@ -24,64 +29,170 @@ type ChildProcessResult struct {
 type ShellGateRunner struct{ Cwd string }
 
 func NewShellGateRunner(cwd string) ShellGateRunner { return ShellGateRunner{Cwd: cwd} }
+
+const maxChildProcessOutputBytes = 1024 * 1024
+const snapshotTimeout = 10 * time.Second
+
+type cappedOutput struct {
+	bytes.Buffer
+	limit     int
+	truncated bool
+}
+
+func (b *cappedOutput) Write(p []byte) (int, error) {
+	n := len(p)
+	room := b.limit - b.Len()
+	if room > 0 {
+		if room > n {
+			room = n
+		}
+		_, _ = b.Buffer.Write(p[:room])
+	}
+	if room < n {
+		b.truncated = true
+	}
+	return n, nil
+}
+
 func (r ShellGateRunner) RunGate(ctx context.Context, command string, timeoutMS uint64) ChildProcessResult {
-	ctx, cancel := context.WithTimeout(ctx, time.Duration(timeoutMS)*time.Millisecond)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "/bin/bash", "-c", command)
-	cmd.Dir = r.Cwd
-	var out, errout bytes.Buffer
-	cmd.Stdout = &out
-	cmd.Stderr = &errout
-	err := cmd.Run()
-	result := ChildProcessResult{Stdout: out.String(), Stderr: errout.String()}
-	if err == nil {
-		code := int32(0)
-		result.Status = &code
-		return result
-	}
-	if ctx.Err() == context.DeadlineExceeded {
-		result.TimedOut = true
-		result.Error = "gate command timed out"
-		return result
-	}
-	if e, ok := err.(*exec.ExitError); ok {
-		code := int32(e.ExitCode())
-		result.Status = &code
-	} else {
-		result.Error = err.Error()
-	}
-	if len(result.Stdout) > maxGateOutputChars {
-		result.Stdout = result.Stdout[:maxGateOutputChars]
-		result.OutputTruncated = true
-	}
-	if len(result.Stderr) > maxGateOutputChars {
-		result.Stderr = result.Stderr[:maxGateOutputChars]
-		result.OutputTruncated = true
+	result, err := RunGateCommand(ctx, command, r.Cwd, timeoutMS)
+	if err != nil {
+		return ChildProcessResult{Error: err.Error()}
 	}
 	return result
 }
-func (r ShellGateRunner) CaptureSnapshot(ctx context.Context) *GitWorktreeSnapshot {
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+
+// RunGateCommand executes a configured gate, draining both capped output streams until exit.
+func RunGateCommand(ctx context.Context, command, cwd string, timeoutMS uint64) (ChildProcessResult, error) {
+	shell, err := GetShellConfig(nil)
+	if err != nil {
+		return ChildProcessResult{}, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, time.Duration(max(timeoutMS, uint64(1)))*time.Millisecond)
 	defer cancel()
-	status := runGit(ctx, r.Cwd, "status", "--porcelain=v1", "--untracked-files=all")
-	diff := runGit(ctx, r.Cwd, "diff", "--no-ext-diff", "--binary", "HEAD")
-	u := runGit(ctx, r.Cwd, "ls-files", "--others", "--exclude-standard")
-	if status == nil || diff == nil || u == nil {
+	args := append(append([]string(nil), shell.Args...), command)
+	cmd := exec.CommandContext(ctx, shell.Shell, args...)
+	cmd.Dir = cwd
+	SetNewProcessGroup(cmd)
+	cmd.Cancel = func() error {
+		if cmd.Process == nil {
+			return os.ErrProcessDone
+		}
+		if KillProcessGroupOrPID(cmd.Process.Pid, cmd.Process.Pid, SignalKill) {
+			return nil
+		}
+		return os.ErrProcessDone
+	}
+	stdout, stderr := &cappedOutput{limit: maxChildProcessOutputBytes}, &cappedOutput{limit: maxChildProcessOutputBytes}
+	cmd.Stdout = stdout
+	cmd.Stderr = stderr
+	err = cmd.Run()
+	result := ChildProcessResult{Stdout: stdout.String(), Stderr: stderr.String(), OutputTruncated: stdout.truncated || stderr.truncated}
+	if err == nil {
+		code := int32(0)
+		result.Status = &code
+		return result, nil
+	}
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		result.TimedOut = true
+		return result, nil
+	}
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		if code := exitErr.ExitCode(); code >= 0 {
+			n := int32(code)
+			result.Status = &n
+		}
+		return result, nil
+	}
+	return ChildProcessResult{}, err
+}
+
+var snapshotExcludes = []string{"verification", "target", ".vf-beehive", "Cargo.lock", "submission.tar.gz", "runner_args.log"}
+var snapshotGitOverrides = []string{"-c", "core.fsmonitor=false", "-c", "diff.autoRefreshIndex=false", "--no-optional-locks"}
+var snapshotStatusArgs = []string{"status", "--porcelain=v1", "-z", "-uall", "--no-renames", "--ignore-submodules=none"}
+var snapshotDiffArgs = []string{"diff", "--no-ext-diff", "--no-textconv", "--submodule=short", "--binary", "HEAD", "--ignore-submodules=none"}
+
+func (r ShellGateRunner) CaptureSnapshot(ctx context.Context) *GitWorktreeSnapshot {
+	return CaptureGitWorktreeSnapshot(ctx, r.Cwd)
+}
+func CaptureGitWorktreeSnapshot(ctx context.Context, cwd string) *GitWorktreeSnapshot {
+	if info, err := os.Stat(cwd); err != nil || !info.IsDir() {
 		return nil
 	}
-	sum := sha256.Sum256([]byte(*u))
-	return &GitWorktreeSnapshot{Status: *status, Diff: *diff, UntrackedHash: hex.EncodeToString(sum[:])}
+	ctx, cancel := context.WithTimeout(ctx, snapshotTimeout)
+	defer cancel()
+	pathspec := []string{"--", "."}
+	for _, exclude := range snapshotExcludes {
+		pathspec = append(pathspec, ":(exclude)"+exclude)
+	}
+	status := runGitSnapshot(ctx, cwd, snapshotStatusArgs, pathspec)
+	if status == nil {
+		return nil
+	}
+	diff := runGitSnapshot(ctx, cwd, snapshotDiffArgs, pathspec)
+	if diff == nil {
+		return nil
+	}
+	return &GitWorktreeSnapshot{Status: *status, Diff: *diff, UntrackedHash: hashUntrackedFiles(cwd, *status)}
 }
-func runGit(ctx context.Context, cwd string, args ...string) *string {
+func runGitSnapshot(ctx context.Context, cwd string, command, pathspec []string) *string {
+	args := append([]string(nil), snapshotGitOverrides...)
+	args = append(args, command...)
+	args = append(args, pathspec...)
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = cwd
-	cmd.Env = append(cmd.Environ(), "GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0")
-	b, e := cmd.Output()
-	if e != nil {
+	cmd.Env = append(cmd.Environ(), "GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0", "GIT_ALLOW_PROTOCOL=", "GIT_NO_LAZY_FETCH=1")
+	out, errout := &cappedOutput{limit: maxChildProcessOutputBytes}, &cappedOutput{limit: maxChildProcessOutputBytes}
+	cmd.Stdout = out
+	cmd.Stderr = errout
+	if err := cmd.Run(); err != nil || out.truncated || errout.truncated {
 		return nil
 	}
-	s := strings.TrimSpace(string(b))
+	s := out.String()
 	return &s
+}
+func untrackedPathsFromStatus(status string) []string {
+	var paths []string
+	for _, entry := range strings.Split(status, "\x00") {
+		if strings.HasPrefix(entry, "?? ") {
+			paths = append(paths, entry[3:])
+		}
+	}
+	sort.Strings(paths)
+	return paths
+}
+func hashUntrackedFiles(cwd, status string) string {
+	h := sha256.New()
+	for _, name := range untrackedPathsFromStatus(status) {
+		_, _ = io.WriteString(h, name)
+		_, _ = h.Write([]byte{0})
+		_, _ = io.WriteString(h, hashUntrackedPath(filepath.Join(cwd, name)))
+		_, _ = h.Write([]byte{0})
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+func hashUntrackedPath(path string) string {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return "missing"
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		target, e := os.Readlink(path)
+		if e != nil {
+			return "symlink:" + e.Error()
+		}
+		return "symlink:" + target
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Sprintf("other:%d:%d", info.Size(), info.ModTime().UnixMilli())
+	}
+	contents, e := os.ReadFile(path)
+	if e != nil {
+		return "error:" + e.Error()
+	}
+	digest := sha256.Sum256(contents)
+	return "file:" + hex.EncodeToString(digest[:])
 }
 
 func ShouldAutonomouslyContinue(ctx context.Context, state *AutonomousRuntimeState, stopReason string, runner ShellGateRunner) AutonomousDecision {
