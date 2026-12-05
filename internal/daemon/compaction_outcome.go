@@ -1,6 +1,12 @@
 package daemon
 
-import "time"
+import (
+	"encoding/json"
+	"time"
+
+	"github.com/csmoke66/beehive/internal/agent"
+	"github.com/csmoke66/beehive/internal/core"
+)
 
 // CompactionOutcomeKind classifies why an automatic compaction did not succeed.
 type CompactionOutcomeKind string
@@ -24,14 +30,14 @@ const (
 // in wire order. Cancellation records no user-facing error message.
 func UnsuccessfulCompactionEvents(reason CompactionOutcomeReason, kind CompactionOutcomeKind, message string) (map[string]any, map[string]any) {
 	aborted := kind == CompactionCancelled
-	var text, severity *string
+	var text, severity, errorMessage *string
 	if kind == CompactionSkipped {
-		text = &message
+		text, errorMessage = &message, &message
 		warning := "warning"
 		severity = &warning
 	}
 	if kind == CompactionFailed {
-		text = &message
+		text, errorMessage = &message, &message
 	}
 	row := map[string]any{
 		"customType": "compaction_outcome",
@@ -40,6 +46,42 @@ func UnsuccessfulCompactionEvents(reason CompactionOutcomeReason, kind Compactio
 		"details":    map[string]any{"reason": string(reason), "outcome": string(kind)},
 		"timestamp":  uint64(time.Now().UnixMilli()),
 	}
-	event := CompactionEndUnsuccessful(string(reason), aborted, text, severity, nil)
+	event := CompactionEndUnsuccessful(string(reason), aborted, text, severity, errorMessage)
 	return row, event
+}
+
+func (e *AgentSessionEngine) emitUnsuccessfulCompaction(reason CompactionOutcomeReason, kind CompactionOutcomeKind, message string, emit func(EngineEvent) bool) bool {
+	row, endPayload := UnsuccessfulCompactionEvents(reason, kind, message)
+	rowJSON, err := json.Marshal(row)
+	if err != nil {
+		return false
+	}
+	var customMessage core.CustomMessage
+	if err := json.Unmarshal(rowJSON, &customMessage); err != nil {
+		return false
+	}
+	handles := e.BuiltHandles()
+	if handles != nil && handles.Session != nil && handles.Session.Session != nil && handles.TurnAgent != nil {
+		live := handles.Session.Session
+		if live.CompactionFlight != nil {
+			live.CompactionFlight.Lock()
+		}
+		if live.Session != nil {
+			if _, err := live.Session.AppendCustomMessageRetained(customMessage.CustomType, customMessage.Content, customMessage.Display, customMessage.Details); err != nil {
+				eprintln("bh-daemon: compaction outcome persistence failed:", err)
+			}
+		}
+		if loopMessage, ok := core.SessionMessageToLoop(core.SessionAgentMessage{Custom: customMessage}); ok {
+			handles.TurnAgent.MutateMessages(func(messages *[]agent.AgentMessage) { *messages = append(*messages, loopMessage) })
+		}
+		if live.CompactionFlight != nil {
+			live.CompactionFlight.Unlock()
+		}
+	}
+	custom, err := EngineEventValue("custom_message", customMessage)
+	if err != nil || emit != nil && !emit(custom) {
+		return false
+	}
+	end, err := EngineEventValue("compaction_end", endPayload)
+	return err == nil && (emit == nil || emit(end))
 }
