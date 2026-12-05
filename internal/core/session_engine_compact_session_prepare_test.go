@@ -7,6 +7,21 @@ import (
 	"github.com/csmoke66/beehive/internal/types"
 )
 
+func TestBranchSummaryReachesCompactionHistory(t *testing.T) {
+	entry := FileEntry{Type: "branch_summary", Fields: types.OrderedObject{Values: map[string]json.RawMessage{
+		"summary": json.RawMessage(`"work on the other branch"`),
+		"fromId":  json.RawMessage(`"entry-1"`),
+	}}}
+	message := messageFromEntry(entry)
+	if message == nil {
+		t.Fatal("branch summary was omitted")
+	}
+	got := SerializeSummaryConversation([]AgentMessage{message.Loop})
+	if want := "[Branch summary]: work on the other branch"; got != want {
+		t.Fatalf("history = %q, want %q", got, want)
+	}
+}
+
 func TestSessionContextMessagesToLoopReadsWireMessages(t *testing.T) {
 	wire := json.RawMessage(`{"role":"user","content":[{"type":"text","text":"hello"}],"timestamp":7}`)
 	messages := sessionContextMessagesToLoop([]types.AgentMessage{{Raw: wire}})

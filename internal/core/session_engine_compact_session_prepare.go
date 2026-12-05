@@ -92,8 +92,8 @@ func messageFromEntry(entry FileEntry) *compactSessionMessage {
 		if summary == "" {
 			return nil
 		}
-		payload := map[string]any{"customType": "branch_summary", "summary": summary, "fromId": rawString(entry.Fields.Values, "fromId")}
-		row := AgentMessage{Role: "custom", Payload: payload}
+		payload, _ := json.Marshal(map[string]any{"summary": summary, "fromId": rawString(entry.Fields.Values, "fromId")})
+		row := AgentMessage{Role: "branchSummary", Content: payload}
 		return &compactSessionMessage{Role: "branchSummary", TextBlocks: []string{summary}, Loop: row}
 	default:
 		return nil

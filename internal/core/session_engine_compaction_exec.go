@@ -82,10 +82,17 @@ func SerializeSummaryConversation(messages []AgentMessage) string {
 		ToolCallID string          `json:"toolCallId,omitempty"`
 		ToolName   string          `json:"toolName,omitempty"`
 		IsError    bool            `json:"isError,omitempty"`
+		Summary    string          `json:"summary,omitempty"`
 	}
 	rows := make([]types.AgentMessage, 0, len(messages))
 	for _, message := range messages {
 		wire := messageWire{Role: message.RoleName(), Content: message.Content}
+		if wire.Role == "branchSummary" {
+			var summary types.BranchSummaryMessage
+			if json.Unmarshal(message.Content, &summary) == nil {
+				wire.Summary = summary.Summary
+			}
+		}
 		if message.User != nil {
 			wire.Content, _ = json.Marshal(message.User.Content)
 		}
