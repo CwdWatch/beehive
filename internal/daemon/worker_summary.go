@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"path/filepath"
 	"strings"
+	"time"
 	"unicode/utf8"
 
+	"github.com/csmoke66/beehive/internal/core"
 	"github.com/csmoke66/beehive/internal/types"
 )
 
@@ -83,27 +85,98 @@ type capturedConnectionState struct {
 	modelContextWindow      *uint64
 }
 
-func (w *Worker) connectionStateCapture() (SessionCore, capturedConnectionState) {
+// summaryInputSnapshot carries session-store metadata and live engine values
+// captured while the worker core lock is held and the selected model is stable.
+type summaryInputSnapshot struct {
+	Core                 SessionCore
+	SessionName          *string
+	FirstMessage         *string
+	ThinkingLevel        string
+	Model                json.RawMessage
+	ModelFallbackMessage *string
+	BashRunning          bool
+	QuotaParked          bool
+	SubagentsRunning     bool
+	ProgressNote         *string
+	RetainedToolOutput   *core.ToolOutputStats
+}
+
+// summaryInputsAndSnapshot mirrors Rust's SummaryInputs::lock: registry-backed
+// model details are resolved before the core lock, then checked against the
+// live selection both before and after engine values are captured.
+func (w *Worker) summaryInputsAndSnapshot() summaryInputSnapshot {
 	for {
-		identity := workerModelIdentity(w.Engine)
 		details := readConnectionModelDetails(w.Engine)
 		w.Mu.Lock()
-		if w.Core == nil {
+		if details.identity != workerModelIdentity(w.Engine) {
 			w.Mu.Unlock()
-			return SessionCore{}, details.capture(w.Engine, w.userBash)
+			continue
+		}
+		var snapshot summaryInputSnapshot
+		if w.Core != nil {
+			snapshot.Core = *w.Core
+			if store := w.Core.Store; store != nil {
+				snapshot.SessionName = store.SessionName()
+				if store.Path != "" {
+					if info, ok := ReadSessionInfo(store.Path); ok && info.FirstMessage != "" {
+						first := info.FirstMessage
+						snapshot.FirstMessage = &first
+					}
+				}
+			}
+		}
+		snapshot.Model = details.model
+		snapshot.ThinkingLevel = "default"
+		if thinker, ok := w.Engine.(interface{ EffectiveThinkingLevel() string }); ok {
+			if level := thinker.EffectiveThinkingLevel(); level != "" {
+				snapshot.ThinkingLevel = level
+			}
+		}
+		if w.userBash != nil {
+			snapshot.BashRunning = w.userBash.IsRunning()
+		}
+		if engine, ok := w.Engine.(*AgentSessionEngine); ok {
+			snapshot.ModelFallbackMessage = engine.ModelFallbackMessage()
+			snapshot.QuotaParked = engine.IsQuotaParked(time.Now())
+			snapshot.SubagentsRunning = engine.HasRunningSubagents()
+			snapshot.ProgressNote = engine.ProgressNote()
+			snapshot.RetainedToolOutput = engine.RetainedToolOutput()
+		}
+		stable := details.identity == workerModelIdentity(w.Engine)
+		w.Mu.Unlock()
+		if stable {
+			return snapshot
+		}
+	}
+}
+
+func (w *Worker) connectionStateCapture() (SessionCore, capturedConnectionState) {
+	for {
+		// Resolve registry-backed details before the core lock. Validate that
+		// they still describe the selected model after taking the lock and
+		// again after capturing the engine's live values.
+		details := readConnectionModelDetails(w.Engine)
+		w.Mu.Lock()
+		if details.identity != workerModelIdentity(w.Engine) {
+			w.Mu.Unlock()
+			continue
+		}
+		if w.Core == nil {
+			inputs := details.capture(w.Engine, w.userBash)
+			stable := details.identity == workerModelIdentity(w.Engine)
+			w.Mu.Unlock()
+			if stable {
+				return SessionCore{}, inputs
+			}
+			continue
 		}
 		core := *w.Core
-		if identity != workerModelIdentity(w.Engine) {
-			w.Mu.Unlock()
-			continue
-		}
 		inputs := details.capture(w.Engine, w.userBash)
-		if identity != workerModelIdentity(w.Engine) {
-			w.Mu.Unlock()
-			continue
-		}
+		stable := details.identity == workerModelIdentity(w.Engine)
 		w.Mu.Unlock()
-		return core, inputs
+		if stable {
+			return core, inputs
+		}
 	}
 }
 
