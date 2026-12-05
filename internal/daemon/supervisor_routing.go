@@ -175,12 +175,6 @@ func (s *Supervisor) routeCommandOn(ctx context.Context, resident *ResidentWorke
 	}
 }
 
-func workerOverloadedResponse(commandType, workerID string) WorkerReply {
-	response := responseFailure(nil, commandType, "Session worker "+workerID+" is overloaded; retry later", map[string]any{"code": "worker_overloaded"})
-	payload, _ := json.Marshal(response)
-	return WorkerReply{Typed: payload}
-}
-
 // RouteCommandReady waits out an in-flight replacement and retries only failures that prove
 // the command was never sent. Retired and stopping workers are never revived by this path.
 func (s *Supervisor) RouteCommandReady(ctx context.Context, resident *ResidentWorker, commandType string, payload json.RawMessage, timeout time.Duration, admission RouteAdmission) (WorkerReply, error) {
