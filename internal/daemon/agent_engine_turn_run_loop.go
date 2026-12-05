@@ -5,6 +5,19 @@ import "strings"
 // QueueMode is the delivery policy for steering or follow-up input.
 type QueueMode string
 
+// queueMode maps the wire/settings spelling accepted by the Rust turn loop.
+// Unknown values leave the agent default unchanged.
+func queueMode(value string) (QueueMode, bool) {
+	switch value {
+	case "all":
+		return QueueAll, true
+	case "one-at-a-time":
+		return QueueOneAtATime, true
+	default:
+		return "", false
+	}
+}
+
 const (
 	QueueOneAtATime QueueMode = "one-at-a-time"
 	QueueAll        QueueMode = "all"
