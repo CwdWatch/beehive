@@ -65,6 +65,7 @@ type AcpHostedSession struct {
 type AcpActiveTurn struct {
 	AdmissionID string
 	Cancelled   bool
+	Done        chan struct{}
 }
 
 // AcpDaemonState owns the one-session-per-connection state machine.
@@ -75,6 +76,8 @@ type AcpDaemonState struct {
 	SessionNewInFlight                      bool
 	SessionCloseDone                        bool
 	ClosingSessionID                        string
+	CloseDone                               chan struct{}
+	CancelDone                              chan struct{}
 	ClosedInputPauseID, ClosedInputPauseKey string
 	MCPServerNames                          []string
 }
@@ -244,6 +247,7 @@ func (s *AcpDaemonState) AcpCloseHostedSession(sessionID string) bool {
 	}
 	s.SessionCloseDone = true
 	s.ClosingSessionID = sessionID
+	s.CloseDone = make(chan struct{})
 	return true
 }
 
@@ -251,23 +255,31 @@ func (s *AcpDaemonState) AcpCloseHostedSession(sessionID string) bool {
 func (s *AcpDaemonState) AcpDetachClosedSession(sessionID string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.AcpDetachClosedSessionLocked(sessionID)
+}
+func (s *AcpDaemonState) AcpDetachClosedSessionLocked(sessionID string) bool {
 	if s.Session == nil || s.Session.AcpSessionID != sessionID || s.ClosingSessionID != sessionID {
 		return false
 	}
 	s.Session = nil
 	s.ClosingSessionID = ""
+	s.SessionCloseDone = false
+	if s.CloseDone != nil {
+		close(s.CloseDone)
+		s.CloseDone = nil
+	}
 	return true
 }
 
 // AcpAdmitPrompt reserves one active turn and clears previous cancellation state.
 func (s *AcpDaemonState) AcpAdmitPrompt(sessionID, admissionID string) bool {
 	s.mu.Lock()
-	if s.Session == nil || s.Session.AcpSessionID != sessionID || s.Session.Cancelling || s.Session.Turn != nil {
+	if s.Session == nil || s.Session.AcpSessionID != sessionID || s.SessionCloseDone || s.Session.Cancelling || s.Session.Turn != nil {
 		s.mu.Unlock()
 		return false
 	}
 	producer := s.Session.Producer
-	s.Session.Turn = &AcpActiveTurn{AdmissionID: admissionID}
+	s.Session.Turn = &AcpActiveTurn{AdmissionID: admissionID, Done: make(chan struct{})}
 	s.Session.AssistantStopReason = ""
 	s.mu.Unlock()
 	if producer != nil {
@@ -295,6 +307,7 @@ func (s *AcpDaemonState) AcpFinishPrompt(admissionID string) bool {
 		return false
 	}
 	producer := s.Session.Producer
+	close(s.Session.Turn.Done)
 	s.Session.Turn = nil
 	s.mu.Unlock()
 	if producer != nil {
