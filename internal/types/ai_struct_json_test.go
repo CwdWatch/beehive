@@ -2,6 +2,7 @@ package types
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -100,5 +101,34 @@ func TestAssistantDiagnosticOptionalDetailsDistinguishesEmptyAndNull(t *testing.
 	}
 	if _, ok := absentFields["details"]; ok {
 		t.Fatalf("null details should map to none: %s", absentJSON)
+	}
+}
+
+func TestUserContentTextJoinsOnlyTextBlocks(t *testing.T) {
+	content := UserContent{Blocks: []UserContentBlock{{Type: "image"}, {Type: "text", Text: "one"}, {Type: "", Raw: json.RawMessage(`{"future":true}`)}, {Type: "text", Text: "two"}}}
+	if got := UserContentText(content); got != "one two" {
+		t.Fatalf("text=%q", got)
+	}
+}
+
+func TestAIUnmarshalReplacesPreviousVariantAndOptionals(t *testing.T) {
+	var message Message
+	user := `{"role":"user","content":"hi","timestamp":1}`
+	assistant := `{"role":"assistant","content":[],"api":"a","provider":"p","model":"m","responseModel":"r","usage":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":0,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"stopReason":"stop","timestamp":2}`
+	if err := json.Unmarshal([]byte(user), &message); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal([]byte(assistant), &message); err != nil {
+		t.Fatal(err)
+	}
+	if message.User != nil || message.Assistant == nil || message.Assistant.ResponseModel == nil {
+		t.Fatalf("message variant=%+v", message)
+	}
+	assistantWithoutOptional := strings.Replace(assistant, `,"responseModel":"r"`, "", 1)
+	if err := json.Unmarshal([]byte(assistantWithoutOptional), &message); err != nil {
+		t.Fatal(err)
+	}
+	if message.Assistant.ResponseModel != nil {
+		t.Fatal("stale responseModel survived decoding")
 	}
 }

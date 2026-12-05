@@ -107,16 +107,13 @@ func UserContentText(c UserContent) string {
 	if c.Text != "" {
 		return c.Text
 	}
-	s := ""
-	for i, b := range c.Blocks {
-		if i > 0 {
-			s += " "
-		}
-		if b.Type == "text" {
-			s += b.Text
+	parts := make([]string, 0, len(c.Blocks))
+	for _, block := range c.Blocks {
+		if block.Type == "text" {
+			parts = append(parts, block.Text)
 		}
 	}
-	return s
+	return strings.Join(parts, " ")
 }
 
 // TextValue returns provider-conversion text from modeled blocks or raw blocks carrying text.

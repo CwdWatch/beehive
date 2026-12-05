@@ -153,6 +153,7 @@ func (v AssistantMessageDiagnostic) MarshalJSON() ([]byte, error) {
 	return encodeOrdered(fields, NewOrderedObject())
 }
 func (v *DiagnosticErrorInfo) UnmarshalJSON(raw []byte) error {
+	*v = DiagnosticErrorInfo{}
 	if err := requireAIObject(raw, "diagnostic error", "message"); err != nil {
 		return err
 	}
@@ -217,6 +218,7 @@ func (v *Model) UnmarshalJSON(raw []byte) error {
 }
 
 func (v *UserMessage) UnmarshalJSON(raw []byte) error {
+	*v = UserMessage{}
 	if err := requireAIObject(raw, "user message", "content", "timestamp"); err != nil {
 		return err
 	}
@@ -229,6 +231,7 @@ func (v UserMessage) MarshalJSON() ([]byte, error) {
 	}{{"content", v.Content}, {"timestamp", v.Timestamp}}, v.Rest)
 }
 func (v *AssistantMessage) UnmarshalJSON(raw []byte) error {
+	*v = AssistantMessage{}
 	if err := requireAIObject(raw, "assistant message", "content", "api", "provider", "model", "usage", "stopReason", "timestamp"); err != nil {
 		return err
 	}
@@ -268,6 +271,7 @@ func (v AssistantMessage) MarshalJSON() ([]byte, error) {
 	return encodeOrdered(fields, v.Rest)
 }
 func (v *ToolResultMessage) UnmarshalJSON(raw []byte) error {
+	*v = ToolResultMessage{}
 	if err := requireAIObject(raw, "tool result", "toolCallId", "content", "isError", "timestamp"); err != nil {
 		return err
 	}

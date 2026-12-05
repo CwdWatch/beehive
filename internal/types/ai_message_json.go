@@ -50,6 +50,7 @@ func (b UserContentBlock) MarshalJSON() ([]byte, error) {
 	return json.Marshal(m)
 }
 func (b *UserContentBlock) UnmarshalJSON(raw []byte) error {
+	*b = UserContentBlock{}
 	var m map[string]json.RawMessage
 	if e := json.Unmarshal(raw, &m); e != nil {
 		return e
@@ -138,6 +139,7 @@ func (b AssistantContentBlock) MarshalJSON() ([]byte, error) {
 	return json.Marshal(out)
 }
 func (b *AssistantContentBlock) UnmarshalJSON(raw []byte) error {
+	*b = AssistantContentBlock{}
 	var m map[string]json.RawMessage
 	if e := json.Unmarshal(raw, &m); e != nil {
 		return e
@@ -167,6 +169,7 @@ func (c UserContent) MarshalJSON() ([]byte, error) {
 	return json.Marshal(c.Blocks)
 }
 func (c *UserContent) UnmarshalJSON(raw []byte) error {
+	*c = UserContent{}
 	raw = bytes.TrimSpace(raw)
 	if len(raw) > 0 && raw[0] == '"' {
 		c.Blocks = nil
@@ -191,6 +194,7 @@ func (m Message) MarshalJSON() ([]byte, error) {
 	}
 }
 func (m *Message) UnmarshalJSON(raw []byte) error {
+	*m = Message{}
 	var h struct {
 		Role string `json:"role"`
 	}
