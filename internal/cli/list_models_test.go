@@ -1,6 +1,9 @@
 package cli
 
-import "testing"
+import (
+	"github.com/csmoke66/beehive/internal/types"
+	"testing"
+)
 
 func TestTokenCountMatchesModelCatalogFormatting(t *testing.T) {
 	for _, tc := range []struct {
@@ -10,5 +13,17 @@ func TestTokenCountMatchesModelCatalogFormatting(t *testing.T) {
 		if got := tokenCount(tc.n); got != tc.want {
 			t.Errorf("tokenCount(%d)=%q, want %q", tc.n, got, tc.want)
 		}
+	}
+}
+
+func TestFuzzyModelsUsesProviderAndIDWithBestMatchFirst(t *testing.T) {
+	models := []types.Model{{Provider: "openai", ID: "gpt-4o"}, {Provider: "anthropic", ID: "claude-sonnet"}, {Provider: "openai", ID: "gpt-4.1"}}
+	got := fuzzyModels(models, "gpt 41")
+	if len(got) != 1 || got[0].ID != "gpt-4.1" {
+		t.Fatalf("fuzzy result = %#v", got)
+	}
+	got = fuzzyModels(models, "openai")
+	if len(got) != 2 || got[0].Provider != "openai" {
+		t.Fatalf("provider fuzzy result = %#v", got)
 	}
 }
