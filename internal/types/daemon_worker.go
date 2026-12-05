@@ -4,12 +4,25 @@ import "encoding/json"
 
 type DaemonWorkerLifecycle string
 type DaemonWorkerRosterOutbound struct {
-	Type string          `json:"-"`
-	Raw  json.RawMessage `json:"-"`
+	Type            string                     `json:"type"`
+	Entries         json.RawMessage            `json:"entries,omitempty"`
+	RemovedAgentIDs []string                   `json:"removedAgentIds,omitempty"`
+	Snapshot        *bool                      `json:"snapshot,omitempty"`
+	Rest            map[string]json.RawMessage `json:"-"`
+	Raw             json.RawMessage            `json:"-"`
 }
 type DaemonWorkerFrameHeader struct {
-	Kind string          `json:"-"`
-	Raw  json.RawMessage `json:"-"`
+	Kind             string                     `json:"kind"`
+	RequestID        *string                    `json:"requestId,omitempty"`
+	CommandType      *string                    `json:"commandType,omitempty"`
+	OutboundType     *string                    `json:"outboundType,omitempty"`
+	ActiveSessionID  *string                    `json:"activeSessionId,omitempty"`
+	SnapshotID       *string                    `json:"snapshotId,omitempty"`
+	SessionEventType *string                    `json:"sessionEventType,omitempty"`
+	PayloadEncoding  *PayloadEncoding           `json:"payloadEncoding,omitempty"`
+	SnapshotPurpose  *SnapshotPurpose           `json:"snapshotPurpose,omitempty"`
+	Rest             map[string]json.RawMessage `json:"-"`
+	Raw              json.RawMessage            `json:"-"`
 }
 type PayloadEncoding string
 type DaemonWorkerPeerGrant struct {

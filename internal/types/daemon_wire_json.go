@@ -163,21 +163,59 @@ func (v *DaemonWorkerRosterOutbound) UnmarshalJSON(b []byte) error {
 	if e != nil {
 		return e
 	}
-	v.Type = typ
-	v.Raw = append(v.Raw[:0], b...)
-	return nil
-}
-func (v DaemonWorkerRosterOutbound) MarshalJSON() ([]byte, error) { return marshalRaw(v.Raw) }
-func (v *DaemonWorkerFrameHeader) UnmarshalJSON(b []byte) error {
-	kind, e := validateTaggedRequired(b, "kind", map[string]bool{"command": true, "outbound": true}, map[string][]string{"command": {"requestId", "commandType"}, "outbound": {"outboundType"}})
+	type alias DaemonWorkerRosterOutbound
+	var decoded alias
+	known := []string{"type"}
+	if typ == "roster_delta" {
+		known = append(known, "entries", "removedAgentIds", "snapshot")
+	}
+	rest, e := decodeFlattened(b, &decoded, known...)
 	if e != nil {
 		return e
 	}
-	v.Kind = kind
+	*v = DaemonWorkerRosterOutbound(decoded)
+	v.Type = typ
+	v.Rest = rest
 	v.Raw = append(v.Raw[:0], b...)
 	return nil
 }
-func (v DaemonWorkerFrameHeader) MarshalJSON() ([]byte, error) { return marshalRaw(v.Raw) }
+func (v DaemonWorkerRosterOutbound) MarshalJSON() ([]byte, error) {
+	type alias DaemonWorkerRosterOutbound
+	return marshalFlattened(alias(v), v.Rest)
+}
+func (v *DaemonWorkerFrameHeader) UnmarshalJSON(b []byte) error {
+	kind, err := validateTaggedRequired(b, "kind", map[string]bool{"command": true, "outbound": true}, map[string][]string{"command": {"requestId", "commandType"}, "outbound": {"outboundType"}})
+	if err != nil {
+		return err
+	}
+	type alias DaemonWorkerFrameHeader
+	var decoded alias
+	known := []string{"kind"}
+	if kind == "command" {
+		known = append(known, "requestId", "commandType")
+	} else {
+		known = append(known, "requestId", "outboundType", "activeSessionId", "snapshotId", "sessionEventType", "payloadEncoding", "snapshotPurpose")
+	}
+	rest, err := decodeFlattened(b, &decoded, known...)
+	if err != nil {
+		return err
+	}
+	if decoded.PayloadEncoding != nil && *decoded.PayloadEncoding != PayloadEncodingJsonl && *decoded.PayloadEncoding != PayloadEncodingAssistantDelta {
+		return fmt.Errorf("unknown payload encoding %q", *decoded.PayloadEncoding)
+	}
+	if decoded.SnapshotPurpose != nil && *decoded.SnapshotPurpose != SnapshotPurposeAttach && *decoded.SnapshotPurpose != SnapshotPurposeReplacement && *decoded.SnapshotPurpose != SnapshotPurposeCatchup {
+		return fmt.Errorf("unknown snapshot purpose %q", *decoded.SnapshotPurpose)
+	}
+	*v = DaemonWorkerFrameHeader(decoded)
+	v.Kind = kind
+	v.Rest = rest
+	v.Raw = append(v.Raw[:0], b...)
+	return nil
+}
+func (v DaemonWorkerFrameHeader) MarshalJSON() ([]byte, error) {
+	type alias DaemonWorkerFrameHeader
+	return marshalFlattened(alias(v), v.Rest)
+}
 func (v *DaemonPeerCommand) UnmarshalJSON(b []byte) error {
 	if e := taggedRaw(b, "type", map[string]bool{"peer_auth": true}); e != nil {
 		return e
