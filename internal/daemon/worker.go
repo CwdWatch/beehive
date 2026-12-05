@@ -75,6 +75,7 @@ type Worker struct {
 	releasedTokens   map[string]struct{}
 	connectionSinks  map[string]*ConnectionSink
 	peerGrants       *PeerGrantStore
+	recoveryMu       sync.Mutex
 	userBash         *UserBash
 }
 
@@ -124,6 +125,12 @@ func (w *Worker) Start(ctx context.Context) error {
 		return TurnSettle{Kind: TurnCompleted}
 	}}
 	go runner.Run(runCtx)
+	if engine, ok := w.Engine.(*AgentSessionEngine); ok {
+		engine.SetInboxReadHook(func(inbox *core.SessionInbox) {
+			w.refreshInboxReminderRows(engine, inbox)
+		})
+		spawn_inbox_reminder(runCtx, engine, w)
+	}
 	return nil
 }
 

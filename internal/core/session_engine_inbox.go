@@ -156,6 +156,7 @@ type SessionInbox struct {
 	state      inboxState
 	persistErr string
 	readable   bool
+	readHook   func(*SessionInbox)
 }
 
 func OpenSessionInbox(dir string) *SessionInbox {
@@ -175,6 +176,16 @@ func OpenSessionInbox(dir string) *SessionInbox {
 }
 func NewMemorySessionInbox() *SessionInbox  { return &SessionInbox{} }
 func (s *SessionInbox) JournalPath() string { return s.journal }
+func (s *SessionInbox) SetReadHook(hook func(*SessionInbox)) {
+	s.mu.Lock()
+	s.readHook = hook
+	s.mu.Unlock()
+}
+func (s *SessionInbox) ReadHook() func(*SessionInbox) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.readHook
+}
 func (s *SessionInbox) PersistenceError() *string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -216,21 +227,20 @@ func (s *SessionInbox) WithdrawBashCompletion(pid uint32, command string) *Inbox
 }
 func (s *SessionInbox) Drain() []InboxMessage {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	out := s.state.Messages
 	s.append(map[string]any{"kind": "drained"})
 	s.state.Messages = nil
+	s.mu.Unlock()
+	if hook := s.ReadHook(); hook != nil {
+		hook(s)
+	}
 	return out
 }
 func (s *SessionInbox) DrainMatching(f InboxReadFilter) []InboxMessage {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	if f.IsEmpty() {
-		out := s.state.Messages
-		s.append(map[string]any{"kind": "drained"})
-		s.state.Messages = nil
-		return out
+		return s.Drain()
 	}
+	s.mu.Lock()
 	var out, keep []InboxMessage
 	for _, m := range s.state.Messages {
 		if f.matches(m) {
@@ -247,6 +257,10 @@ func (s *SessionInbox) DrainMatching(f InboxReadFilter) []InboxMessage {
 		s.append(map[string]any{"kind": "read", "ids": ids})
 	}
 	s.state.Messages = keep
+	s.mu.Unlock()
+	if hook := s.ReadHook(); hook != nil {
+		hook(s)
+	}
 	return out
 }
 func (s *SessionInbox) WithdrawClass(class string) []InboxMessage {

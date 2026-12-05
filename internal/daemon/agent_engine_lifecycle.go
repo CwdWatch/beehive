@@ -507,6 +507,7 @@ func (e *AgentSessionEngine) RetireSessionRuntime(ctx context.Context) error {
 	e.session = nil
 	e.buildMu.Unlock()
 	e.RetireHandles()
+	e.ClearInbox()
 	e.SetQuotaPark(nil)
 	if e.operations != nil {
 		e.operations.AbortInFlightTurn()

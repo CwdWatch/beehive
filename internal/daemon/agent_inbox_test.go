@@ -1,28 +1,44 @@
 package daemon
 
 import (
-	"github.com/csmoke66/beehive/internal/core"
 	"testing"
+
+	"github.com/csmoke66/beehive/internal/core"
 )
 
-func TestAgentInboxSlotsIdentityAndPushRetirement(t *testing.T) {
+func TestAgentInboxIdentityAndPushRetirement(t *testing.T) {
 	first := core.OpenSessionInbox(t.TempDir())
 	second := core.OpenSessionInbox(t.TempDir())
-	slots := &AgentInboxSlots{}
-	slots.SetInbox(first)
+	engine := &AgentSessionEngine{}
+	engine.SetInbox(first)
 	notice := core.InboxNotice{Class: core.InboxClassHeartbeat, Text: "ping"}
-	if _, ok := slots.PushToLive(second, notice, 1); ok {
+	if _, ok := engine.PushToLiveInbox(second, notice, 1); ok {
 		t.Fatal("retired/unpublished inbox accepted push")
 	}
-	message, ok := slots.PushToLive(first, notice, 1)
+	message, ok := engine.PushToLiveInbox(first, notice, 1)
 	if !ok || message.Text != "ping" {
 		t.Fatalf("live inbox push failed: %#v, %v", message, ok)
 	}
-	slots.ClearInbox()
-	if slots.IsLive(first) {
+	engine.ClearInbox()
+	if engine.IsLiveInbox(first) {
 		t.Fatal("cleared inbox remains live")
 	}
-	if _, ok := slots.PushToLive(first, notice, 2); ok {
+	if _, ok := engine.PushToLiveInbox(first, notice, 2); ok {
 		t.Fatal("cleared inbox accepted push")
+	}
+}
+
+func TestSessionInboxDrainRunsHookAfterUnlock(t *testing.T) {
+	inbox := core.NewMemorySessionInbox()
+	called := false
+	inbox.SetReadHook(func(got *core.SessionInbox) {
+		called = true
+		if count, _, _ := got.Count(); count != 0 {
+			t.Error("hook observed drained messages")
+		}
+	})
+	inbox.Push(core.InboxNotice{Class: core.InboxClassHeartbeat, Text: "ping"}, 1)
+	if messages := inbox.Drain(); len(messages) != 1 || !called {
+		t.Fatalf("drain=%#v hook-called=%v", messages, called)
 	}
 }

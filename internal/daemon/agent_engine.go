@@ -32,6 +32,9 @@ type PromptContextBoundary struct {
 // AgentSessionEngine coordinates lazy session construction and turn seats.
 // Session construction is single-flight; callers share its result.
 type AgentSessionEngine struct {
+	inboxMu                 sync.Mutex
+	inbox                   *core.SessionInbox
+	inboxReadHook           func(*core.SessionInbox)
 	buildMu                 sync.Mutex
 	sessionBuildMu          sync.Mutex
 	session                 any
@@ -171,6 +174,17 @@ func (e *AgentSessionEngine) Session(ctx context.Context, build func(context.Con
 	e.building = flight
 	e.buildMu.Unlock()
 	session, err := build(ctx)
+	if err == nil {
+		dir := ""
+		if path := e.SessionFile(); path != nil {
+			dir = core.SessionArtifactDirForLog(*path)
+		}
+		inbox := core.OpenSessionInbox(dir)
+		if hook := e.InboxReadHook(); hook != nil {
+			inbox.SetReadHook(hook)
+		}
+		e.SetInbox(inbox)
+	}
 	e.buildMu.Lock()
 	flight.session, flight.err = session, err
 	if err == nil {
@@ -226,6 +240,7 @@ func (e *AgentSessionEngine) QuotaPark() *QuotaParkState {
 func (e *AgentSessionEngine) Close() {
 	e.sessionBuildMu.Lock()
 	e.closed.Store(true)
+	e.ClearInbox()
 	e.MarkSessionClosed()
 	e.AbortInFlightTurn()
 	e.sessionBuildMu.Unlock()
