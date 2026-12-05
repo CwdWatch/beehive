@@ -180,6 +180,56 @@ type SessionEntry struct {
 	Fields map[string]any
 }
 
+// SessionMessagesQuery slices the display transcript using start, limit, and a compiled role filter.
+type SessionMessagesQuery struct {
+	start    int64
+	limit    int
+	keepRole func(string) bool
+}
+
+// NewSessionMessagesQuery compiles the role-glob filter and clamps the wire limit to int range.
+func NewSessionMessagesQuery(start int64, limit uint64, roles []string) (*SessionMessagesQuery, error) {
+	keepRole, err := CompileRoleFilter(roles)
+	if err != nil {
+		return nil, err
+	}
+	maxInt := int(^uint(0) >> 1)
+	if limit > uint64(maxInt) {
+		maxInt = int(^uint(0) >> 1)
+	} else {
+		maxInt = int(limit)
+	}
+	return &SessionMessagesQuery{start: start, limit: maxInt, keepRole: keepRole}, nil
+}
+
+// Read returns the requested slice when the loaded session contains the necessary prefix.
+func (q *SessionMessagesQuery) Read(store *SessionFile, runningCalls map[string]struct{}) *SessionMessages {
+	if q == nil || store == nil {
+		return nil
+	}
+	messages, needsPrefix := store.SessionMessagesWindowed(q.start, q.limit, q.keepRole, runningCalls)
+	if needsPrefix {
+		return nil
+	}
+	return messages
+}
+
+// ReadFile loads a stopped session read-only and returns its requested transcript slice.
+func (q *SessionMessagesQuery) ReadFile(path string) (*SessionMessages, error) {
+	if q == nil {
+		return nil, fmt.Errorf("session messages query is nil")
+	}
+	store, err := OpenSessionFile(path)
+	if err != nil {
+		return nil, err
+	}
+	messages := q.Read(store, nil)
+	if messages == nil {
+		return nil, fmt.Errorf("session history is unavailable")
+	}
+	return messages, nil
+}
+
 // runtimeEntries adapts ordered persisted entries to the broader daemon usage APIs.
 func runtimeEntries(entries []SessionStoreEntry) []SessionEntry {
 	out := make([]SessionEntry, len(entries))

@@ -53,6 +53,31 @@ func TestSessionHeaderAndEntryPreserveUnknownFieldOrder(t *testing.T) {
 	}
 }
 
+func TestSessionMessagesQueryReadsRoleFilteredSavedTranscript(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "messages.jsonl")
+	data := `{"type":"session","id":"messages","timestamp":"t","cwd":"/work"}` + "\n" +
+		`{"type":"message","id":"u1","timestamp":"t","message":{"role":"user","content":"one"}}` + "\n" +
+		`{"type":"message","id":"a1","parentId":"u1","timestamp":"t","message":{"role":"assistant","content":"reply"}}` + "\n" +
+		`{"type":"message","id":"u2","parentId":"a1","timestamp":"t","message":{"role":"user","content":"two"}}` + "\n"
+	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	query, err := NewSessionMessagesQuery(-1, 2, []string{"user"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := query.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Total != 2 || len(result.Rows) != 1 || result.Rows[0].Index != 1 || result.Rows[0].ID != "u2" {
+		t.Fatalf("query result = %#v", result)
+	}
+	if _, err := NewSessionMessagesQuery(0, 1, []string{"["}); err == nil {
+		t.Fatal("accepted malformed role glob")
+	}
+}
+
 func TestSessionHeaderBoundedRejectsOverlongFirstLine(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "s.jsonl")
 	if err := os.WriteFile(path, append([]byte("{\"type\":\"session\",\"id\":\"abc\",\"timestamp\":\"t\",\"cwd\":\""), append(make([]byte, 520), '\n')...), 0600); err != nil {
