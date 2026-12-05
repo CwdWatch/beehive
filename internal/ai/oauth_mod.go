@@ -21,7 +21,7 @@ type CodexHttp interface {
 }
 type ReqwestCodexHttp struct{ Client *http.Client }
 
-func NewReqwestCodexHttp() *ReqwestCodexHttp { return &ReqwestCodexHttp{Client: &http.Client{}} }
+func NewReqwestCodexHttp() *ReqwestCodexHttp { return &ReqwestCodexHttp{Client: NewHTTPClient()} }
 func (h *ReqwestCodexHttp) PostForm(parent context.Context, url, body string, timeoutMS uint64) (CodexHttpResponse, error) {
 	ctx, cancel := context.WithTimeout(parent, time.Duration(timeoutMS)*time.Millisecond)
 	defer cancel()
