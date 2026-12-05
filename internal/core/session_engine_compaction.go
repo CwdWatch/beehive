@@ -65,11 +65,88 @@ func EstimateContextTokens(messages []AgentMessage) ContextTokensEstimate {
 }
 
 func estimateProjectedTokens(message AgentMessage) uint64 {
-	data, err := json.Marshal(message)
-	if err != nil {
-		return 0
+	chars := uint64(0)
+	switch message.RoleName() {
+	case "assistant":
+		if message.Assistant != nil {
+			for _, block := range message.Assistant.Content {
+				switch {
+				case block.Text != nil:
+					chars += uint64(len([]rune(block.Text.Text)))
+				case block.Thinking != nil:
+					chars += uint64(len([]rune(block.Thinking.Thinking)))
+				case block.ToolCall != nil:
+					chars += uint64(len([]rune(block.ToolCall.Name)))
+					var args any
+					if json.Unmarshal(block.ToolCall.Arguments, &args) == nil {
+						encoded, _ := json.Marshal(args)
+						chars += uint64(len([]rune(string(encoded))))
+					}
+				}
+			}
+		} else {
+			var blocks []map[string]json.RawMessage
+			if json.Unmarshal(message.Content, &blocks) == nil {
+				for _, block := range blocks {
+					var kind string
+					_ = json.Unmarshal(block["type"], &kind)
+					switch kind {
+					case "text":
+						var text struct {
+							Text string `json:"text"`
+						}
+						if json.Unmarshal(block["text"], &text) == nil {
+							chars += uint64(len([]rune(text.Text)))
+						}
+					case "thinking":
+						var thinking struct {
+							Thinking string `json:"thinking"`
+						}
+						if json.Unmarshal(block["thinking"], &thinking) == nil {
+							chars += uint64(len([]rune(thinking.Thinking)))
+						}
+					case "toolCall":
+						var call struct {
+							Name      string          `json:"name"`
+							Arguments json.RawMessage `json:"arguments"`
+						}
+						if json.Unmarshal(block["toolCall"], &call) == nil {
+							chars += uint64(len([]rune(call.Name))) + uint64(len(call.Arguments))
+						}
+					}
+				}
+			}
+		}
+	case "user":
+		if message.User != nil {
+			raw, _ := json.Marshal(message.User.Content)
+			chars += uint64(len([]rune(UserText(raw))))
+		} else {
+			chars += uint64(len([]rune(UserText(message.Content))))
+		}
+	case "toolResult":
+		if message.ToolResult != nil {
+			for _, block := range message.ToolResult.Content {
+				if block.Text != nil {
+					chars += uint64(len([]rune(block.Text.Text)))
+				} else if block.Image != nil {
+					chars += 4800
+				}
+			}
+		} else {
+			chars += uint64(len([]rune(UserText(message.Content))))
+		}
+	case "bashExecution":
+		if command, ok := message.Payload["command"].(string); ok {
+			chars += uint64(len([]rune(command)))
+		}
+		if output, ok := message.Payload["output"].(string); ok {
+			chars += uint64(len([]rune(output)))
+		}
+	default:
+		chars += uint64(len([]rune(UserText(message.Content))))
 	}
-	return uint64(len(data)) / 4
+	return (chars + 3) / 4
 }
 
 // FindValidCutPoints returns entries that can begin a retained suffix.
