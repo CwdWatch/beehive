@@ -283,72 +283,111 @@ func CreateAgentObserveMessagePreview(message AgentMessage, index, maxChars uint
 	text := observeMessageText(message)
 	text, truncated := truncateObserveText(text, maxChars)
 	preview := AgentObserveMessagePreview{Index: index, Text: text, Truncated: truncated, ToolCalls: []string{}}
-	switch row := message.(type) {
-	case UserMessage:
+	preview.Role = message.RoleName()
+	timestamp := message.Timestamp
+	if timestamp == 0 {
+		if value, ok := message.Payload["timestamp"].(float64); ok && value >= 0 {
+			timestamp = int64(value)
+		}
+	}
+	if timestamp >= 0 {
+		value := uint64(timestamp)
+		preview.Timestamp = &value
+	}
+	switch message.Role {
+	case "user":
 		preview.Role = "user"
-		preview.Timestamp = &row.Timestamp
-	case AssistantMessage:
+	case "assistant":
 		preview.Role = "assistant"
-		preview.Timestamp = &row.Timestamp
-		for _, block := range row.Content {
-			if call, ok := block.(ToolCall); ok {
-				preview.ToolCalls = append(preview.ToolCalls, call.Name)
+		if message.Assistant != nil {
+			for _, block := range message.Assistant.Content {
+				if block.ToolCall != nil {
+					preview.ToolCalls = append(preview.ToolCalls, block.ToolCall.Name)
+				}
 			}
 		}
-	case ToolResultMessage:
+	case "toolResult":
 		preview.Role = "toolResult"
-		preview.Timestamp = &row.Timestamp
-	case BashExecutionMessage:
+	case "bashExecution":
 		preview.Role = "bashExecution"
-		preview.Timestamp = &row.Timestamp
-	case CustomMessage:
-		preview.Role = "custom"
-		preview.Timestamp = &row.Timestamp
-		preview.CustomType = &row.CustomType
-	case BranchSummaryMessage:
+	case "branchSummary":
 		preview.Role = "branchSummary"
-		preview.Timestamp = &row.Timestamp
-	case CompactionSummaryMessage:
+	case "compactionSummary":
 		preview.Role = "compactionSummary"
-		preview.Timestamp = &row.Timestamp
+	default:
+		preview.Role = "custom"
+		if customType, ok := message.Payload["customType"].(string); ok {
+			preview.CustomType = &customType
+		}
 	}
 	return preview
 }
 func observeMessageText(message AgentMessage) string {
-	switch row := message.(type) {
-	case UserMessage:
-		return UserContentText(row.Content)
-	case AssistantMessage:
+	switch message.Role {
+	case "user":
+		if message.User != nil {
+			return observeUserContent(message.User.Content)
+		}
+		return UserText(message.Content)
+	case "assistant":
+		if message.Assistant == nil {
+			return ""
+		}
 		var text strings.Builder
-		for _, block := range row.Content {
-			switch part := block.(type) {
-			case TextContent:
-				text.WriteString(part.Text)
-			case ThinkingContent:
-				text.WriteString(part.Thinking)
+		for _, block := range message.Assistant.Content {
+			if block.Text != nil {
+				text.WriteString(block.Text.Text)
+			}
+			if block.Thinking != nil {
+				text.WriteString(block.Thinking.Thinking)
 			}
 		}
 		return text.String()
-	case ToolResultMessage:
-		return UserContentText(row.Content)
-	case BashExecutionMessage:
-		values := make([]string, 0, 2)
-		if row.Command != "" {
-			values = append(values, row.Command)
+	case "toolResult":
+		if message.ToolResult != nil {
+			raw, _ := json.Marshal(message.ToolResult.Content)
+			return UserText(raw)
 		}
-		if row.Output != "" {
-			values = append(values, row.Output)
+		return UserText(message.Content)
+	case "bashExecution":
+		command, _ := message.Payload["command"].(string)
+		output, _ := message.Payload["output"].(string)
+		values := make([]string, 0, 2)
+		if command != "" {
+			values = append(values, command)
+		}
+		if output != "" {
+			values = append(values, output)
 		}
 		return strings.Join(values, "\n")
-	case CustomMessage:
-		return UserContentText(row.Content)
-	case BranchSummaryMessage:
-		return row.Summary
-	case CompactionSummaryMessage:
-		return row.Summary
-	default:
+	case "branchSummary", "compactionSummary":
+		if summary, ok := message.Payload["summary"].(string); ok {
+			return summary
+		}
+	}
+	return UserText(message.Content)
+}
+func observeUserContent(content any) string {
+	if raw, ok := content.(json.RawMessage); ok {
+		return UserText(raw)
+	}
+	encoded, err := json.Marshal(content)
+	if err != nil {
 		return ""
 	}
+	var object map[string]json.RawMessage
+	if json.Unmarshal(encoded, &object) == nil {
+		var text string
+		if json.Unmarshal(object["text"], &text) == nil {
+			return text
+		}
+		for _, key := range []string{"blocks", "content"} {
+			if raw, ok := object[key]; ok {
+				return UserText(raw)
+			}
+		}
+	}
+	return UserText(encoded)
 }
 
 // AgentObserveHandlers exposes the host operations as named synchronous
