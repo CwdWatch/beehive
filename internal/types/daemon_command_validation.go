@@ -7,11 +7,15 @@ import (
 )
 
 func validateDaemonCommandFieldTypes(raw json.RawMessage, commandType string) error {
+	return validateDaemonTaggedFieldTypes(raw, "command", commandType, daemonCommandFieldKinds[commandType])
+}
+
+func validateDaemonTaggedFieldTypes(raw json.RawMessage, label, variant string, fields []daemonCommandFieldSchema) error {
 	var object map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &object); err != nil {
 		return err
 	}
-	for _, schema := range daemonCommandFieldKinds[commandType] {
+	for _, schema := range fields {
 		field, kind := schema.name, schema.kind
 		value, ok := object[field]
 		if !ok {
@@ -26,10 +30,10 @@ func validateDaemonCommandFieldTypes(raw json.RawMessage, commandType string) er
 			if optional || kind == "any" {
 				continue
 			}
-			return fmt.Errorf("%s command field %s cannot be null", commandType, field)
+			return fmt.Errorf("%s %s field %s cannot be null", label, variant, field)
 		}
 		if err := validateDaemonCommandFieldValue(value, kind); err != nil {
-			return fmt.Errorf("%s command field %s: %w", commandType, field, err)
+			return fmt.Errorf("%s %s field %s: %w", label, variant, field, err)
 		}
 	}
 	return nil
@@ -121,6 +125,22 @@ func validateDaemonCommandFieldValue(raw json.RawMessage, kind string) error {
 	case "object:DaemonResumeCursor":
 		var value DaemonResumeCursor
 		return json.Unmarshal(raw, &value)
+	case "object:DaemonWorkerPeerGrant":
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &fields); err != nil {
+			return err
+		}
+		for _, field := range []string{"grantId", "token", "expiresAt", "purpose", "workerInstanceId", "activeSessionId", "issuerGeneration"} {
+			value, ok := fields[field]
+			if !ok {
+				return fmt.Errorf("missing required field %s", field)
+			}
+			if err := validateDaemonCommandFieldValue(value, "string"); err != nil {
+				return fmt.Errorf("field %s: %w", field, err)
+			}
+		}
+		var value DaemonWorkerPeerGrant
+		return json.Unmarshal(raw, &value)
 	case "object:TranscriptPage":
 		var value TranscriptPage
 		return json.Unmarshal(raw, &value)
@@ -143,6 +163,6 @@ func validateDaemonCommandFieldValue(raw json.RawMessage, kind string) error {
 		var value Transport
 		return json.Unmarshal(raw, &value)
 	default:
-		return fmt.Errorf("unhandled command field kind %q", kind)
+		return fmt.Errorf("unhandled wire field kind %q", kind)
 	}
 }

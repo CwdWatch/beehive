@@ -173,6 +173,9 @@ func (v *DaemonWorkerRosterOutbound) UnmarshalJSON(b []byte) error {
 	if e != nil {
 		return e
 	}
+	if err := validateDaemonTaggedFieldTypes(b, "worker roster", typ, daemonWorkerRosterFieldKinds[typ]); err != nil {
+		return err
+	}
 	type alias DaemonWorkerRosterOutbound
 	var decoded alias
 	known := []string{"type"}
@@ -230,6 +233,9 @@ func (v *DaemonPeerCommand) UnmarshalJSON(b []byte) error {
 	if e := taggedRaw(b, "type", map[string]bool{"peer_auth": true}); e != nil {
 		return e
 	}
+	if e := validateDaemonTaggedFieldTypes(b, "peer command", "peer_auth", daemonPeerCommandFieldKinds["peer_auth"]); e != nil {
+		return e
+	}
 	var m map[string]json.RawMessage
 	_ = json.Unmarshal(b, &m)
 	v.Type = "peer_auth"
@@ -257,6 +263,9 @@ func (v *DaemonWorkerCommand) UnmarshalJSON(b []byte) error {
 	var err error
 	typ, err = validateTaggedRequired(b, "type", knownDaemonWorkerCommandTypes, daemonWorkerCommandRequiredFields)
 	if err != nil {
+		return err
+	}
+	if err = validateDaemonTaggedFieldTypes(b, "worker command", typ, daemonWorkerCommandFieldKinds[typ]); err != nil {
 		return err
 	}
 	v.Type = typ
