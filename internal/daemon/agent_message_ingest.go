@@ -3,13 +3,8 @@ package daemon
 import (
 	"errors"
 	"sync/atomic"
-)
 
-const (
-	DefaultAgentMessageMaxChars             = 16384
-	DefaultAgentMessageMaxPendingPerSession = 20
-	DefaultAgentMessageRateLimitCapacity    = 3
-	DefaultAgentMessageRateLimitRefillMs    = uint64(1000)
+	"github.com/csmoke66/beehive/internal/core"
 )
 
 type AgentMessageIngest struct{ paused atomic.Bool }
@@ -18,7 +13,7 @@ func NewAgentMessageIngest() *AgentMessageIngest    { return &AgentMessageIngest
 func (a *AgentMessageIngest) Paused() bool          { return a.paused.Load() }
 func (a *AgentMessageIngest) SetPaused(paused bool) { a.paused.Store(paused) }
 func (a *AgentMessageIngest) SafetyStatus() map[string]any {
-	return map[string]any{"paused": a.Paused(), "maxMessageChars": DefaultAgentMessageMaxChars, "maxPendingPerSession": DefaultAgentMessageMaxPendingPerSession, "rateLimitCapacity": DefaultAgentMessageRateLimitCapacity, "rateLimitRefillMs": DefaultAgentMessageRateLimitRefillMs}
+	return map[string]any{"paused": a.Paused(), "maxMessageChars": core.DefaultAgentMessageMaxChars, "maxPendingPerSession": core.DefaultAgentMessageMaxPendingPerSession, "rateLimitCapacity": core.DefaultAgentMessageRateLimitCapacity, "rateLimitRefillMs": core.DefaultAgentMessageRateLimitRefillMS}
 }
 func (a *AgentMessageIngest) RefuseDelivery() error {
 	if a.Paused() {
@@ -116,4 +111,58 @@ func (a *AgentMessageIngest) RefuseDeliveryResponse() *DaemonResponse {
 		return &DaemonResponse{Type: "worker_deliver_message", Success: false, Error: &message}
 	}
 	return nil
+}
+
+func (w *Worker) HandleAgentMessagesStatus() DaemonResponse {
+	const command = "agent_messages_status"
+	if err := w.requireCreated(command); err != nil {
+		return responseFailure(nil, command, err.Error(), nil)
+	}
+	return w.agentMessages.HandleStatus(true)
+}
+
+func (w *Worker) HandleAgentMessagesPause() DaemonResponse {
+	const command = "agent_messages_pause"
+	if err := w.requireCreated(command); err != nil {
+		return responseFailure(nil, command, err.Error(), nil)
+	}
+	w.Mu.Lock()
+	w.agentMessages.Pause(w.Core, nil, inboxArrivalQueueKey)
+	hasWork := len(w.Core.Steering) > 0 || len(w.Core.FollowUp) > 0
+	w.Mu.Unlock()
+	w.signalStateChanged()
+	if hasWork {
+		select {
+		case w.Work <- struct{}{}:
+		default:
+		}
+	}
+	return DaemonResponse{Type: command, Success: true, Data: w.agentMessages.SafetyStatus()}
+}
+
+func (w *Worker) HandleAgentMessagesResume() DaemonResponse {
+	const command = "agent_messages_resume"
+	if err := w.requireCreated(command); err != nil {
+		return responseFailure(nil, command, err.Error(), nil)
+	}
+	return w.agentMessages.HandleResume(true)
+}
+
+func (w *Worker) HandleAgentMessagesClear() DaemonResponse {
+	const command = "agent_messages_clear"
+	if err := w.requireCreated(command); err != nil {
+		return responseFailure(nil, command, err.Error(), nil)
+	}
+	w.Mu.Lock()
+	data := ClearQueuedAgentMessages(w.Core, nil, inboxArrivalQueueKey)
+	hasWork := len(w.Core.Steering) > 0 || len(w.Core.FollowUp) > 0
+	w.Mu.Unlock()
+	w.signalStateChanged()
+	if hasWork {
+		select {
+		case w.Work <- struct{}{}:
+		default:
+		}
+	}
+	return DaemonResponse{Type: command, Success: true, Data: data}
 }
