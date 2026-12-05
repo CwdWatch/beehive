@@ -2,21 +2,15 @@ package daemon
 
 import "path/filepath"
 
-type RLMChildMetadata struct {
-	SpawnCode       *string
-	RLMParentNodeID *string
-	ParentSessionID *string
-}
+type RLMChildMetadata struct{ SpawnCode, RLMParentNodeID, ParentSessionID *string }
 type RosterWalkRoot struct {
 	SessionFile     string
 	ActiveSessionID *string
 }
 type RLMChildLedgerEdge struct {
-	ChildID string
-	Parent  string
-	Child   string
-	Depth   uint32
-	Name    string
+	ChildID, Parent, Child string
+	Depth                  uint32
+	Name                   string
 }
 type PassiveRLMChild struct {
 	Edge                  RLMChildLedgerEdge
@@ -35,7 +29,85 @@ func InactiveLifecycle(state *string, messageCount int) string {
 	return "draft"
 }
 
-// PassiveChildSummary creates the common roster projection for an off-daemon child.
+// RLMChildMetadataForEdge hydrates display-only metadata without changing ledger topology.
+func RLMChildMetadataForEdge(edge RLMChildLedgerEdge, registryCache map[string][]LegacyRLMSubagentEntry) RLMChildMetadata {
+	if display := ReadRLMSubagentDisplay(filepath.Dir(edge.Child)); display != nil && display.ChildID == edge.ChildID {
+		return RLMChildMetadata{SpawnCode: display.SpawnCode, RLMParentNodeID: display.RLMParentNodeID}
+	}
+	parent := edge.Parent
+	registry, ok := registryCache[parent]
+	if !ok {
+		registry = ReadLegacyRLMSubagentRegistry(parent)
+		registryCache[parent] = registry
+	}
+	for _, entry := range registry {
+		if entry.ChildID == edge.ChildID {
+			metadata := RLMChildMetadata{SpawnCode: entry.SpawnCode, RLMParentNodeID: entry.RLMParentNodeID}
+			if entry.ParentSessionID != "" {
+				value := entry.ParentSessionID
+				metadata.ParentSessionID = &value
+			}
+			return metadata
+		}
+	}
+	return RLMChildMetadata{}
+}
+
+// WalkPassiveRLMChildren follows live ledger edges from saved and resident roots.
+func WalkPassiveRLMChildren(ledger *RLMChildLedger, roots []RosterWalkRoot) ([]PassiveRLMChild, error) {
+	edges, err := ledger.LiveEdges()
+	if err != nil {
+		return nil, err
+	}
+	byParent := map[string][]RlmLedgerEdge{}
+	for _, edge := range edges {
+		key := CanonicalSessionPath(edge.Parent)
+		byParent[key] = append(byParent[key], edge)
+	}
+	residents := map[string]string{}
+	visited := map[string]bool{}
+	queue := make([]string, 0, len(roots))
+	for _, root := range roots {
+		key := CanonicalSessionPath(root.SessionFile)
+		queue = append(queue, key)
+		visited[key] = true
+		if root.ActiveSessionID != nil {
+			residents[key] = *root.ActiveSessionID
+		}
+	}
+	cache := map[string][]LegacyRLMSubagentEntry{}
+	walked := []PassiveRLMChild{}
+	for len(queue) > 0 {
+		parent := queue[0]
+		queue = queue[1:]
+		for _, edge := range byParent[parent] {
+			childPath := CanonicalSessionPath(edge.Child)
+			if visited[childPath] {
+				continue
+			}
+			visited[childPath] = true
+			if _, resident := residents[childPath]; resident {
+				queue = append(queue, childPath)
+				continue
+			}
+			info, ok := ReadSessionInfo(childPath)
+			if !ok {
+				continue
+			}
+			edgeView := RLMChildLedgerEdge{ChildID: edge.ChildID, Parent: edge.Parent, Child: edge.Child, Depth: edge.Depth, Name: edge.Name}
+			metadata := RLMChildMetadataForEdge(edgeView, cache)
+			var parentActive *string
+			if id, ok := residents[CanonicalSessionPath(edge.Parent)]; ok {
+				value := id
+				parentActive = &value
+			}
+			walked = append(walked, PassiveRLMChild{Edge: edgeView, Info: sessionInfoMap(info), Metadata: metadata, ParentActiveSessionID: parentActive})
+			queue = append(queue, childPath)
+		}
+	}
+	return walked, nil
+}
+
 func PassiveChildSummary(child PassiveRLMChild) map[string]any {
 	info := child.Info
 	id := info["id"]
