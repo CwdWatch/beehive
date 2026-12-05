@@ -75,10 +75,11 @@ type Worker struct {
 	releasedTokens   map[string]struct{}
 	connectionSinks  map[string]*ConnectionSink
 	peerGrants       *PeerGrantStore
+	UserBash         *UserBash
 }
 
 func NewWorker(config WorkerConfig, engine SessionEngine) *Worker {
-	w := &Worker{Config: config, Core: NewSessionCore(config.ActiveSessionID), Events: NewEventPump(), Work: make(chan struct{}, 1), Engine: engine, stateChanged: make(chan struct{}), attachments: make(map[string][]string), releasedTokens: make(map[string]struct{}), connectionSinks: make(map[string]*ConnectionSink), peerGrants: NewPeerGrantStore()}
+	w := &Worker{Config: config, Core: NewSessionCore(config.ActiveSessionID), Events: NewEventPump(), Work: make(chan struct{}, 1), Engine: engine, stateChanged: make(chan struct{}), attachments: make(map[string][]string), releasedTokens: make(map[string]struct{}), connectionSinks: make(map[string]*ConnectionSink), peerGrants: NewPeerGrantStore(), UserBash: NewUserBash()}
 	return w
 }
 

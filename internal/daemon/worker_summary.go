@@ -1,9 +1,105 @@
 package daemon
 
 import (
+	"encoding/json"
+	"path/filepath"
+	"sort"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/csmoke66/beehive/internal/types"
 )
+
+// HandleGetConnectionState assembles the session snapshot sent when a client attaches.
+func (w *Worker) HandleGetConnectionState() DaemonResponse {
+	const command = "get_connection_state"
+	if w == nil || w.Core == nil {
+		return responseFailure(nil, command, "Session is not available", nil)
+	}
+	core := w.Snapshot()
+	if !core.Created {
+		return responseFailure(nil, command, "Session is not available", nil)
+	}
+
+	thinkingLevel := "off"
+	availableThinkingLevels := []string{"off"}
+	var model json.RawMessage
+	var contextWindow *uint64
+	if engine, ok := w.Engine.(interface {
+		SessionModel() (types.Model, error)
+		CurrentSelection() EngineModelSelection
+		ModelContextWindow() *uint64
+	}); ok {
+		selection := engine.CurrentSelection()
+		if selection.Thinking != nil && *selection.Thinking != "" {
+			thinkingLevel = *selection.Thinking
+		}
+		contextWindow = engine.ModelContextWindow()
+		if resolved, err := engine.SessionModel(); err == nil {
+			model = rawJSON(resolved)
+			if resolved.Reasoning {
+				availableThinkingLevels = make([]string, 0, len(resolved.ThinkingLevelMap))
+				for level := range resolved.ThinkingLevelMap {
+					availableThinkingLevels = append(availableThinkingLevels, string(level))
+				}
+				sort.Strings(availableThinkingLevels)
+			}
+		}
+	}
+
+	serviceTier := "auto"
+	if core.ActiveServiceTier != nil {
+		serviceTier = *core.ActiveServiceTier
+	} else if core.ServiceTier != nil {
+		serviceTier = *core.ServiceTier
+	}
+	state := AgentConnectionState{
+		ActiveSessionID:         &core.ActiveSessionID,
+		Cwd:                     core.CWD,
+		Model:                   model,
+		ThinkingLevel:           thinkingLevel,
+		ServiceTier:             serviceTier,
+		AvailableThinkingLevels: availableThinkingLevels,
+		IsStreaming:             core.Busy,
+		IsCompacting:            core.Compacting,
+		IsBashRunning:           w.UserBash != nil && w.UserBash.IsRunning(),
+		RetryAttempt:            0,
+		SteeringMode:            core.SteeringMode,
+		FollowUpMode:            core.FollowUpMode,
+		AutoCompactionEnabled:   core.AutoCompactionEnabled,
+		SessionActions:          sessionSnapshot(&core),
+		Goal:                    json.RawMessage("null"),
+		ScopedModels:            append([]json.RawMessage{}, core.ScopedModels...),
+		ActiveToolNames:         []string{},
+	}
+	if contextWindow != nil && core.Store != nil {
+		if usage := SessionStats(core.Store, contextWindow)["contextUsage"]; usage != nil {
+			state.ContextUsage = rawJSON(usage)
+		}
+	}
+	if core.Store != nil {
+		state.SessionID = core.Store.SessionID()
+		state.SessionName = core.Store.SessionName()
+		state.LeafID = core.Store.ActiveLeafID()
+		state.MessageCount = uint32(core.Store.MessageCount())
+		state.CompactionCount = uint32(core.Store.CompactionCount())
+		state.Goal = rawJSON(GoalStateInSessionStore(core.Store))
+		if core.Store.Path != "" {
+			state.SessionFile = &core.Store.Path
+			dir := filepath.Dir(core.Store.Path)
+			state.SessionDir = &dir
+		}
+	}
+	values := make(map[string]json.RawMessage)
+	if err := json.Unmarshal(rawJSON(state), &values); err != nil {
+		return responseFailure(nil, command, err.Error(), nil)
+	}
+	return responseSuccess(nil, command, assembleConnectionState(ConnectionStateInputs{
+		Values: values, Model: state.Model, ThinkingLevel: state.ThinkingLevel,
+		AvailableThinkingLevels: state.AvailableThinkingLevels, IsBashRunning: state.IsBashRunning,
+		Goal: state.Goal, ContextUsage: state.ContextUsage,
+	}))
+}
 
 // compactActionLabel collapses whitespace and limits an active queue label to 160 runes.
 func compactActionLabel(text string) string {
