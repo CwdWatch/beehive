@@ -215,7 +215,6 @@ func (w *Worker) HandleSetServiceTier(payload json.RawMessage) DaemonResponse {
 		settings := core.NewSettingsManager(core.NewFileSettingsStorage(cwd, w.Config.AgentDir))
 		_ = settings.SetDefaultServiceTierValue(*req.ServiceTier)
 	}
-	_ = effectiveChanged // Event publication is handled by the worker's state surface.
 	return responseSuccess(nil, command, nil)
 }
 
@@ -243,9 +242,12 @@ func (w *Worker) HandleCycleModel(payload json.RawMessage) DaemonResponse {
 	w.Mu.Lock()
 	scoped := append([]json.RawMessage(nil), w.Core.ScopedModels...)
 	w.Mu.Unlock()
+	type scopedCandidate struct {
+		model    types.Model
+		thinking *string
+	}
 	candidates := registry.GetAvailable()
-	selected := make([]types.Model, 0, len(candidates))
-	thinkingByModel := make(map[string]*string)
+	selected := make([]scopedCandidate, 0, len(candidates))
 	if len(scoped) > 0 {
 		for _, raw := range scoped {
 			var item struct {
@@ -260,29 +262,31 @@ func (w *Worker) HandleCycleModel(payload json.RawMessage) DaemonResponse {
 			}
 			for _, m := range candidates {
 				if m.Provider == item.Model.Provider && m.ID == item.Model.ID {
-					selected = append(selected, m)
-					thinkingByModel[m.Provider+"/"+m.ID] = item.ThinkingLevel
+					selected = append(selected, scopedCandidate{model: m, thinking: item.ThinkingLevel})
 					break
 				}
 			}
 		}
 	} else {
-		selected = candidates
+		for _, model := range candidates {
+			selected = append(selected, scopedCandidate{model: model})
+		}
 	}
 	if len(selected) < 2 {
 		return responseSuccess(nil, command, json.RawMessage("null"))
 	}
 	currentIndex := 0
 	if currentErr == nil {
-		for i, model := range selected {
-			if model.Provider == current.Provider && model.ID == current.ID {
+		for i, candidate := range selected {
+			if candidate.model.Provider == current.Provider && candidate.model.ID == current.ID {
 				currentIndex = i
 				break
 			}
 		}
 	}
 	index := cycleModelIndex(currentIndex, len(selected), req.Direction)
-	next := selected[index]
+	nextCandidate := selected[index]
+	next := nextCandidate.model
 	provider, id := next.Provider, next.ID
 	body, _ := json.Marshal(map[string]string{"provider": provider, "modelId": id})
 	result := w.workerModelSwitch(e).SetModel(body)
@@ -292,26 +296,35 @@ func (w *Worker) HandleCycleModel(payload json.RawMessage) DaemonResponse {
 	state := w.Snapshot()
 	settings := core.NewSettingsManager(core.NewFileSettingsStorage(state.CWD, w.Config.AgentDir))
 	_ = settings.SetDefaultModelAndProvider(next.Provider, next.ID)
-	requestedTier := types.ServiceTierDefault
+	var activeTier *types.ServiceTier
 	if state.ServiceTier != nil {
-		requestedTier = types.ServiceTier(*state.ServiceTier)
-	}
-	activeTier := requestedTier
-	if requestedTier != types.ServiceTierDefault && !types.SupportsServiceTier(&next, requestedTier) {
-		activeTier = types.ServiceTierDefault
+		requested := types.ServiceTier(*state.ServiceTier)
+		active := requested
+		if requested != types.ServiceTierDefault && !types.SupportsServiceTier(&next, requested) {
+			active = types.ServiceTierDefault
+		}
+		activeTier = &active
 	}
 	previousActive := state.ActiveServiceTier
-	e.ConfigureServiceTier(&activeTier)
 	w.Mu.Lock()
 	if w.Core != nil {
-		activeValue := string(activeTier)
-		w.Core.ActiveServiceTier = &activeValue
+		w.Core.ActiveServiceTier = nil
+		if activeTier != nil {
+			activeValue := string(*activeTier)
+			w.Core.ActiveServiceTier = &activeValue
+		}
+		e.ConfigureServiceTier(activeTier)
 	}
 	w.Mu.Unlock()
-	if previousActive == nil || *previousActive != string(activeTier) {
-		w.emitEngineWorkerEvent(map[string]any{"type": "service_tier_changed", "serviceTier": ServiceTierWireName(ServiceTier(activeTier))})
+	changedTier := previousActive == nil && activeTier != nil || previousActive != nil && (activeTier == nil || *previousActive != string(*activeTier))
+	if changedTier {
+		wire := "auto"
+		if activeTier != nil {
+			wire = string(*activeTier)
+		}
+		w.emitEngineWorkerEvent(map[string]any{"type": "service_tier_changed", "serviceTier": wire})
 	}
-	if thinking := thinkingByModel[next.Provider+"/"+next.ID]; thinking != nil {
+	if thinking := nextCandidate.thinking; thinking != nil {
 		thinkingPayload, _ := json.Marshal(map[string]string{"level": *thinking})
 		thinkingResult := w.workerModelSwitch(e).SetThinkingLevel(thinkingPayload)
 		if !thinkingResult.Success {

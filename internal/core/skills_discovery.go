@@ -66,13 +66,13 @@ func loadSkillFromFile(file, source string) (*Skill, []ResourceDiagnostic) {
 	var py *SkillPythonMetadata
 	if filepath.Base(file) == "SKILL.md" {
 		pp := filepath.Join(dir, "pyproject.toml")
-		if _, e := os.Stat(pp); e == nil {
+		if info, e := os.Stat(pp); e == nil && info.Mode().IsRegular() {
 			imp := pythonImportName(name)
 			if !validPythonImportName(imp) {
 				ds = append(ds, WarningDiagnostic("python skill import name \""+imp+"\" is invalid", skillStringPtr(pp)))
 			} else {
 				pkg := filepath.Join(dir, "src", imp, "__init__.py")
-				if _, e := os.Stat(pkg); e != nil {
+				if info, e := os.Stat(pkg); e != nil || !info.Mode().IsRegular() {
 					ds = append(ds, WarningDiagnostic("python skill package src/"+imp+"/__init__.py not found", skillStringPtr(pp)))
 				} else {
 					py = &SkillPythonMetadata{ImportName: imp, PackagePath: dir, PyprojectPath: pp}
