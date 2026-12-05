@@ -168,6 +168,7 @@ func FormatTopLevelHelp() string {
 			b.WriteByte('\n')
 		}
 	}
+	b.WriteByte('\n')
 	commands := make([]CommandSpec, 0)
 	width := 0
 	for _, spec := range CommandSpecs {

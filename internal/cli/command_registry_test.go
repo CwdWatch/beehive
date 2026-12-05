@@ -45,6 +45,9 @@ func TestCommandRegistryMetadataAndFormatting(t *testing.T) {
 			t.Fatalf("help missing %q: %s", want, text)
 		}
 	}
+	if !contains(FormatTopLevelHelp(), "\n\nCommands:\n") {
+		t.Fatal("top-level help must separate options from commands with a blank line")
+	}
 }
 func contains(s, part string) bool {
 	for i := 0; i+len(part) <= len(s); i++ {
