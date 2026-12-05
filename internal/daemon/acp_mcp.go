@@ -11,10 +11,14 @@ import (
 const acpMCPNameMax = 64
 
 func AcpMCPServerNameMatches(name string, max int) bool {
-	if len(name) == 0 || len(name) > max {
+	if len(name) == 0 || max <= 0 {
 		return false
 	}
-	for i, r := range name {
+	runes := []rune(name)
+	if len(runes) > max {
+		return false
+	}
+	for i, r := range runes {
 		if i == 0 {
 			if !(r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z' || r >= '0' && r <= '9') {
 				return false
@@ -38,7 +42,7 @@ func AcpMCPValidHeaderName(s string) bool {
 }
 func AcpMCPValidHeaderValue(s string) bool {
 	for _, r := range s {
-		if r == '\r' || r == '\n' || r == 0 {
+		if !(r == '\t' || r >= ' ' && r <= '~' || r >= 0x80) {
 			return false
 		}
 	}

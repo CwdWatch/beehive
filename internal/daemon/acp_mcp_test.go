@@ -1,6 +1,9 @@
 package daemon
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestResolveAcpMcpServersValidatesUnionAndDuplicates(t *testing.T) {
 	valid := map[string]any{"name": "demo", "type": "stdio", "command": "cat", "args": []any{"-u"}, "env": []any{map[string]any{"name": "A", "value": "1"}}}
@@ -12,6 +15,22 @@ func TestResolveAcpMcpServersValidatesUnionAndDuplicates(t *testing.T) {
 		t.Fatal("duplicate admitted")
 	}
 }
+func TestAcpMCPNameLengthUsesCharactersAndHeaderValuesMatchNodeValidation(t *testing.T) {
+	if !AcpMCPServerNameMatches("a"+strings.Repeat("é", 63), 64) || AcpMCPServerNameMatches("a"+strings.Repeat("é", 64), 64) {
+		t.Fatal("server name limit must count characters")
+	}
+	for _, value := range []string{"ok\tvalue", "café"} {
+		if !AcpMCPValidHeaderValue(value) {
+			t.Fatalf("valid header value rejected: %q", value)
+		}
+	}
+	for _, value := range []string{"bad\x00", "bad\rvalue", "bad\nvalue", "bad\x7f"} {
+		if AcpMCPValidHeaderValue(value) {
+			t.Fatalf("invalid header value accepted: %q", value)
+		}
+	}
+}
+
 func TestResolveAcpMcpServersRejectsHTTPCredentialsAndBadHeaders(t *testing.T) {
 	server := map[string]any{"name": "h", "type": "http", "url": "https://user:secret@example.test/mcp", "headers": []any{}}
 	if _, err := ResolveAcpMcpServers([]any{server}, "/"); err == nil {
