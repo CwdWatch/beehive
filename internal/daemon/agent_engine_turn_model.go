@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/csmoke66/beehive/internal/agent"
 	"github.com/csmoke66/beehive/internal/core"
 	"github.com/csmoke66/beehive/internal/types"
 )
@@ -40,7 +41,28 @@ func ClassifyTurnAttempt(result TurnAttemptResult) TurnResult {
 	if result.Message == nil {
 		return TurnResult{Kind: AgentTurnAborted}
 	}
-	return TurnResult{Kind: AgentTurnSettled, Assistant: result.Message}
+	var assistant *agent.AssistantMessage
+	switch message := result.Message.(type) {
+	case agent.AssistantMessage:
+		assistant = &message
+	case *agent.AssistantMessage:
+		assistant = message
+	}
+	if assistant == nil {
+		return TurnResult{Kind: AgentTurnSettled, Assistant: result.Message}
+	}
+	switch assistant.StopReason {
+	case agent.StopReasonAborted:
+		return TurnResult{Kind: AgentTurnAborted}
+	case agent.StopReasonError:
+		errorMessage := "Assistant response failed"
+		if assistant.ErrorMessage != nil && *assistant.ErrorMessage != "" {
+			errorMessage = *assistant.ErrorMessage
+		}
+		return TurnResult{Kind: AgentTurnFailed, Err: errorMessage, Assistant: result.Message}
+	default:
+		return TurnResult{Kind: AgentTurnSettled, Assistant: result.Message}
+	}
 }
 
 // MissingCredentialMessage reports a provider login hint before a turn starts.
