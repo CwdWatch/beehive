@@ -119,9 +119,6 @@ func validateDaemonCommandFieldValue(raw json.RawMessage, kind string) error {
 			}
 		}
 		return nil
-	case "object:PromptInput":
-		var value PromptInput
-		return json.Unmarshal(raw, &value)
 	case "object:DaemonResumeCursor":
 		var value DaemonResumeCursor
 		return json.Unmarshal(raw, &value)
@@ -141,6 +138,9 @@ func validateDaemonCommandFieldValue(raw json.RawMessage, kind string) error {
 		return validateDaemonObject[DaemonReplayInfo](raw)
 	case "object:DaemonEventCursor":
 		return validateDaemonObject[DaemonEventCursor](raw)
+	case "enum:StreamingBehavior":
+		var value StreamingBehavior
+		return json.Unmarshal(raw, &value)
 	case "enum:DaemonClosingReason":
 		var value string
 		if err := json.Unmarshal(raw, &value); err != nil {

@@ -71,8 +71,8 @@ func TestDaemonCommandValidatesTypedFields(t *testing.T) {
 		`{"type":"get_session_messages","activeSessionId":"s","start":0,"limit":-1,"roles":[]}`,
 		`{"type":"get_session_messages","activeSessionId":"s","start":0,"limit":1,"roles":[null]}`,
 		`{"type":"create","env":{"HERDR_ENV":null}}`,
-		`{"type":"prompt","activeSessionId":"s","message":"hello","input":{"queueIfBusy":"yes"}}`,
-		`{"type":"prompt","activeSessionId":"s","message":"hello","input":{"streamingBehavior":"queue"}}`,
+		`{"type":"prompt","activeSessionId":"s","message":"hello","queueIfBusy":"yes"}`,
+		`{"type":"prompt","activeSessionId":"s","message":"hello","streamingBehavior":"queue"}`,
 	} {
 		var command DaemonCommand
 		if err := json.Unmarshal([]byte(raw), &command); err == nil {
@@ -80,6 +80,9 @@ func TestDaemonCommandValidatesTypedFields(t *testing.T) {
 		}
 	}
 	var command DaemonCommand
+	if err := json.Unmarshal([]byte(`{"type":"prompt","activeSessionId":"s","message":"hello","input":{"queueIfBusy":"yes"}}`), &command); err != nil {
+		t.Fatalf("rejected unknown flattened field: %v", err)
+	}
 	if err := json.Unmarshal([]byte(`{"type":"append_custom_message","activeSessionId":"s","message":null}`), &command); err != nil {
 		t.Fatalf("rejected null JSON value field: %v", err)
 	}
