@@ -39,6 +39,20 @@ func TestCompactionUnsuccessfulWireOmissions(t *testing.T) {
 	}
 }
 
+func TestCompactionResultValueIncludesStoredDetails(t *testing.T) {
+	result, err := CompactionResultValue(json.RawMessage(`{"summary":"s","firstKeptEntryId":"entry-1","tokensBefore":42}`), json.RawMessage(`{"details":{"oldestKeptEntryId":"entry-1"}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]any
+	if err := json.Unmarshal(result, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got["summary"] != "s" || got["tokensBefore"] != float64(42) || got["details"].(map[string]any)["oldestKeptEntryId"] != "entry-1" {
+		t.Fatalf("result=%s", result)
+	}
+}
+
 func TestGoalContinuationWaitsForAllSettledGates(t *testing.T) {
 	var gate GoalContinuationGate
 	var admitted []GoalTurnEndWork
