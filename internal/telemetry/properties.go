@@ -11,9 +11,13 @@ func (p Properties) Set(key string, value any) {
 	}
 }
 func (p Properties) Merge(other Properties) {
-	for k, v := range other {
-		if isPrimitive(v) {
-			p[k] = v
+	for key, value := range other {
+		if isPrimitive(value) {
+			p[key] = cloneProperty(value)
+			continue
+		}
+		if nested, ok := value.(Properties); ok {
+			p[key] = cloneProperties(nested)
 		}
 	}
 }

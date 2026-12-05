@@ -13,3 +13,22 @@ func TestPropertiesMergeRejectsStructuredValues(t *testing.T) {
 		t.Fatal("Merge accepted a structured value")
 	}
 }
+
+func TestPropertiesMergeRetainsNestedPrimitiveMaps(t *testing.T) {
+	timings := NewProperties()
+	timings.Set("models", 120)
+	source := NewProperties()
+	source.SetMap("phase_timings", timings)
+	target := NewProperties()
+	target.Merge(source)
+	timings.Set("models", 200)
+
+	value, ok := target.Get("phase_timings")
+	if !ok {
+		t.Fatal("Merge dropped a nested primitive map")
+	}
+	got, ok := value.(Properties)
+	if !ok || got["models"] != 120 {
+		t.Fatalf("merged nested map = %#v, want an independent map with models=120", value)
+	}
+}
