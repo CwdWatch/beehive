@@ -9,38 +9,60 @@ import (
 
 type promptBackend struct{}
 
-func (promptBackend) Prompt(string, string, string, []AcpImageBlock) (<-chan map[string]any, error) {
+func (promptBackend) Prompt(string, string, string, []AcpImageBlock) (<-chan map[string]any, AcpPromptResponse, error) {
 	events := make(chan map[string]any, 1)
 	events <- map[string]any{"type": "message_end", "message": map[string]any{"stopReason": "length"}}
 	close(events)
-	return events, nil
+	return events, AcpPromptResponse{Success: true}, nil
 }
-func (promptBackend) CancelPrompt(string, string) error           { return nil }
-func (promptBackend) WaitForIdle(string) error                    { return nil }
-func (promptBackend) OutstandingSubagents(string) (uint64, error) { return 0, nil }
+func (promptBackend) RlmChildren(string) ([]any, error) { return nil, nil }
 func (promptBackend) PromptAutonomousStatus(string, bool) (*core.AgentAutonomousStatus, uint64, error) {
 	return &core.AgentAutonomousStatus{}, 0, nil
 }
 
 type cancelDuringSettlement struct{ state *AcpDaemonState }
 
-func (b cancelDuringSettlement) Prompt(string, string, string, []AcpImageBlock) (<-chan map[string]any, error) {
+func (b cancelDuringSettlement) Prompt(string, string, string, []AcpImageBlock) (<-chan map[string]any, AcpPromptResponse, error) {
 	events := make(chan map[string]any, 1)
 	events <- map[string]any{"type": "message_end", "message": map[string]any{"stopReason": "end_turn"}}
 	close(events)
-	return events, nil
+	return events, AcpPromptResponse{Success: true}, nil
 }
-func (b cancelDuringSettlement) CancelPrompt(string, string) error { return nil }
-func (b cancelDuringSettlement) WaitForIdle(string) error {
-	b.state.mu.Lock()
-	b.state.Session.Turn.Cancelled = true
-	b.state.mu.Unlock()
-	return nil
-}
-func (cancelDuringSettlement) OutstandingSubagents(string) (uint64, error) { return 0, nil }
-func (cancelDuringSettlement) PromptAutonomousStatus(string, bool) (*core.AgentAutonomousStatus, uint64, error) {
+func (cancelDuringSettlement) RlmChildren(string) ([]any, error) { return nil, nil }
+func (b cancelDuringSettlement) PromptAutonomousStatus(_ string, wait bool) (*core.AgentAutonomousStatus, uint64, error) {
+	if wait {
+		b.state.mu.Lock()
+		b.state.Session.Turn.Cancelled = true
+		b.state.mu.Unlock()
+	}
 	return &core.AgentAutonomousStatus{}, 0, nil
 }
+func TestAcpOutstandingSubagentsCountsOnlyQueuedAndRunning(t *testing.T) {
+	children := []any{
+		map[string]any{"status": "queued"},
+		map[string]any{"status": "running"},
+		map[string]any{"status": "completed"},
+		map[string]any{"status": "failed"},
+		"malformed",
+	}
+	if got := AcpOutstandingSubagents(children); got != 2 {
+		t.Fatalf("outstanding=%d", got)
+	}
+}
+
+func TestAcpPromptBlockFailureSealsProducerTurn(t *testing.T) {
+	sink := make(AcpFrameSink, 8)
+	producer := NewAcpUpdateProducer("s", sink)
+	state := NewAcpDaemonState(AcpDaemonBinding{})
+	state.AcpReserveSessionSlot()
+	state.AcpAdmitHostedSession(&AcpHostedSession{AcpSessionID: "s", DaemonActiveSessionID: "active", Producer: producer})
+	producer.CommitSessionNewResponse()
+	reply := AcpRunPrompt(1, map[string]any{"sessionId": "s", "prompt": []any{map[string]any{"type": "image"}}}, "turn", state, promptBackend{})
+	if reply["error"] == nil || producer.ActivePromptTurn() != 0 || state.AcpFinishPrompt("turn") {
+		t.Fatalf("reply=%v active=%d", reply, producer.ActivePromptTurn())
+	}
+}
+
 func TestAcpPromptReflectsCancellationDuringTerminalSettlement(t *testing.T) {
 	sink := make(AcpFrameSink, 8)
 	producer := NewAcpUpdateProducer("s", sink)
@@ -78,7 +100,12 @@ func TestAcpPromptPublishesCompletionAndQuiescenceBeforeReply(t *testing.T) {
 
 type failedSettlementBackend struct{ promptBackend }
 
-func (failedSettlementBackend) WaitForIdle(string) error { return errors.New("barrier failed") }
+func (failedSettlementBackend) PromptAutonomousStatus(_ string, wait bool) (*core.AgentAutonomousStatus, uint64, error) {
+	if wait {
+		return nil, 0, errors.New("barrier failed")
+	}
+	return &core.AgentAutonomousStatus{}, 0, nil
+}
 
 func TestAcpPromptFailureSealsTurnAndPublishesErrorBoundary(t *testing.T) {
 	sink := make(AcpFrameSink, 8)
@@ -90,6 +117,31 @@ func TestAcpPromptFailureSealsTurnAndPublishesErrorBoundary(t *testing.T) {
 	reply := AcpRunPrompt(1, map[string]any{"sessionId": "s", "prompt": []any{map[string]any{"type": "text", "text": "hello"}}}, "turn", state, failedSettlementBackend{})
 	if reply["error"] == nil || producer.ActivePromptTurn() != 0 || state.AcpFinishPrompt("turn") {
 		t.Fatalf("reply=%v active=%d", reply, producer.ActivePromptTurn())
+	}
+	last := sink[len(sink)-1]["params"].(map[string]any)["update"].(map[string]any)
+	meta := last["_meta"].(map[string]any)[BeehiveMetaNamespace].(map[string]any)
+	if meta["terminalQuiescenceExpected"] != false || meta["outcome"] != BeehiveError {
+		t.Fatalf("meta=%#v", meta)
+	}
+}
+
+type failedPromptResponseBackend struct{ promptBackend }
+
+func (failedPromptResponseBackend) Prompt(sessionID, admissionID, text string, images []AcpImageBlock) (<-chan map[string]any, AcpPromptResponse, error) {
+	events, _, err := promptBackend{}.Prompt(sessionID, admissionID, text, images)
+	return events, AcpPromptResponse{Error: "worker failed"}, err
+}
+
+func TestAcpPromptWorkerFailurePublishesErrorBoundary(t *testing.T) {
+	sink := make(AcpFrameSink, 8)
+	producer := NewAcpUpdateProducer("s", sink)
+	state := NewAcpDaemonState(AcpDaemonBinding{})
+	state.AcpReserveSessionSlot()
+	state.AcpAdmitHostedSession(&AcpHostedSession{AcpSessionID: "s", DaemonActiveSessionID: "active", Producer: producer})
+	producer.CommitSessionNewResponse()
+	reply := AcpRunPrompt(1, map[string]any{"sessionId": "s", "prompt": []any{map[string]any{"type": "text", "text": "hello"}}}, "turn", state, failedPromptResponseBackend{})
+	if reply["error"] == nil {
+		t.Fatalf("reply=%v", reply)
 	}
 	last := sink[len(sink)-1]["params"].(map[string]any)["update"].(map[string]any)
 	meta := last["_meta"].(map[string]any)[BeehiveMetaNamespace].(map[string]any)

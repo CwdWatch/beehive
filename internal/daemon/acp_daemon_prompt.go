@@ -1,6 +1,9 @@
 package daemon
 
 import (
+	"fmt"
+	"os"
+
 	"github.com/csmoke66/beehive/internal/core"
 	"github.com/csmoke66/beehive/internal/types"
 )
@@ -25,18 +28,32 @@ func AcpTurnFailure(id any, failure, details string) map[string]any {
 	return AcpTurnFailureError(id, failure, details)
 }
 
+// AcpPromptResponse is the worker's result for one ACP prompt.
+type AcpPromptResponse struct {
+	Success bool
+	Error   string
+}
+
 // AcpPromptBackend is the daemon boundary used by one ACP prompt turn.
 type AcpPromptBackend interface {
-	Prompt(sessionID, admissionID, text string, images []AcpImageBlock) (<-chan map[string]any, error)
-	CancelPrompt(sessionID, admissionID string) error
-	WaitForIdle(sessionID string) error
-	OutstandingSubagents(sessionID string) (uint64, error)
+	Prompt(sessionID, admissionID, text string, images []AcpImageBlock) (<-chan map[string]any, AcpPromptResponse, error)
+	RlmChildren(sessionID string) ([]any, error)
 	PromptAutonomousStatus(sessionID string, waitForRLMQuiescence bool) (*core.AgentAutonomousStatus, uint64, error)
 }
-type AcpPromptResult struct {
-	StopReason AcpStopReason
-	Cancelled  bool
-	Failure    string
+
+func AcpOutstandingSubagents(children []any) uint64 {
+	var outstanding uint64
+	for _, child := range children {
+		row, ok := child.(map[string]any)
+		if !ok {
+			continue
+		}
+		status, _ := row["status"].(string)
+		if status == "queued" || status == "running" {
+			outstanding++
+		}
+	}
+	return outstanding
 }
 
 func AcpPromptQuiescence(status *core.AgentAutonomousStatus, subagents, backgroundJobs uint64) BeehiveQuiescenceMeta {
@@ -67,9 +84,8 @@ func AcpPromptErrorBoundary(producer *AcpUpdateProducer, turnID uint64) {
 	update := AcpUpdate("session_info_update", map[string]any{"_meta": map[string]any{BeehiveMetaNamespace: map[string]any{"phase": BeehiveResponseBoundary, "outcome": outcome, "terminalQuiescenceExpected": false}}})
 	producer.Publish(update, turnID, BeehiveResponseBoundary, &outcome)
 }
-func AcpPromptFailure(id any, failure, message string, producer *AcpUpdateProducer, state *AcpDaemonState, admissionID string) map[string]any {
+func AcpPromptFailure(id any, failure, message string, turnID uint64, producer *AcpUpdateProducer, state *AcpDaemonState, admissionID string) map[string]any {
 	if producer != nil {
-		turnID := producer.ActivePromptTurn()
 		AcpPromptErrorBoundary(producer, turnID)
 		producer.FinishPrompt(turnID)
 	}
@@ -88,6 +104,12 @@ func AcpRunPrompt(id any, params map[string]any, admissionID string, state *AcpD
 	copy(raw, pp.Prompt)
 	text, images, err := AcpParsePromptBlocks(raw)
 	if err != nil {
+		state.mu.Lock()
+		hosted := state.Session
+		state.mu.Unlock()
+		if hosted != nil && hosted.AcpSessionID == pp.SessionID && hosted.Producer != nil {
+			hosted.Producer.FinishPrompt(hosted.Producer.ActivePromptTurn())
+		}
 		state.AcpFinishPrompt(admissionID)
 		return AcpPromptBlockError(id, err)
 	}
@@ -100,24 +122,26 @@ func AcpRunPrompt(id any, params map[string]any, admissionID string, state *AcpD
 		producer = hosted.Producer
 	}
 	state.mu.Unlock()
-	if producer == nil {
-		return AcpPromptFailure(id, "hosted session is unavailable", "hosted producer is unavailable", nil, state, admissionID)
+	turnID := uint64(0)
+	if producer != nil {
+		turnID = producer.ActivePromptTurn()
 	}
-	turnID := producer.ActivePromptTurn()
+	if producer == nil {
+		return AcpPromptFailure(id, "hosted session is unavailable", "hosted producer is unavailable", turnID, nil, state, admissionID)
+	}
 	if state.AcpTurnCancelled(admissionID) {
 		producer.FinishPrompt(turnID)
 		state.AcpFinishPrompt(admissionID)
 		return AcpCancelledResponse(id)
 	}
-	events, err := backend.Prompt(sessionID, admissionID, text, images)
+	events, response, err := backend.Prompt(sessionID, admissionID, text, images)
 	if err != nil {
-		return AcpPromptFailure(id, err.Error(), err.Error(), producer, state, admissionID)
+		return AcpPromptFailure(id, err.Error(), err.Error(), turnID, producer, state, admissionID)
 	}
 	var assistantStop *types.StopReason
 	mapping := AcpWireMappingState{}
 	for event := range events {
 		if state.AcpTurnCancelled(admissionID) {
-			_ = backend.CancelPrompt(sessionID, admissionID)
 			producer.FinishPrompt(turnID)
 			state.AcpFinishPrompt(admissionID)
 			return AcpCancelledResponse(id)
@@ -136,37 +160,43 @@ func AcpRunPrompt(id any, params map[string]any, admissionID string, state *AcpD
 		}
 		for _, update := range AcpWireUpdates(event, &mapping) {
 			if !producer.Publish(update, turnID, BeehiveEvent, nil) {
-				return AcpPromptFailure(id, "publish", "ACP update producer is closed", producer, state, admissionID)
+				return AcpPromptFailure(id, "publish", "ACP update producer is closed", turnID, producer, state, admissionID)
 			}
 		}
 	}
 	if state.AcpTurnCancelled(admissionID) {
-		_ = backend.CancelPrompt(sessionID, admissionID)
 		producer.FinishPrompt(turnID)
 		state.AcpFinishPrompt(admissionID)
 		return AcpCancelledResponse(id)
+	}
+	if !response.Success {
+		failure := response.Error
+		if failure == "" {
+			failure = "unknown error"
+		}
+		_, _ = fmt.Fprintf(os.Stderr, "bh-daemon: acp turn failed: %s\n", failure)
+		return AcpPromptFailure(id, failure, "beehive turn failed: "+failure, turnID, producer, state, admissionID)
 	}
 	initialStatus, initialJobs, err := backend.PromptAutonomousStatus(sessionID, false)
 	if state.AcpTurnCancelled(admissionID) {
-		_ = backend.CancelPrompt(sessionID, admissionID)
 		producer.FinishPrompt(turnID)
 		state.AcpFinishPrompt(admissionID)
 		return AcpCancelledResponse(id)
 	}
-	if err != nil {
+	if err != nil || initialStatus == nil {
 		initialStatus = nil
 		initialJobs = 0
 	}
-	initialChildren, err := backend.OutstandingSubagents(sessionID)
+	initialRoster, err := backend.RlmChildren(sessionID)
+	if err != nil {
+		return AcpPromptFailure(id, err.Error(), err.Error(), turnID, producer, state, admissionID)
+	}
 	if state.AcpTurnCancelled(admissionID) {
-		_ = backend.CancelPrompt(sessionID, admissionID)
 		producer.FinishPrompt(turnID)
 		state.AcpFinishPrompt(admissionID)
 		return AcpCancelledResponse(id)
 	}
-	if err != nil {
-		return AcpPromptFailure(id, err.Error(), err.Error(), producer, state, admissionID)
-	}
+	initialChildren := AcpOutstandingSubagents(initialRoster)
 	boundary := AcpUpdate("session_info_update", map[string]any{"_meta": map[string]any{BeehiveMetaNamespace: map[string]any{"terminalQuiescenceExpected": true}}})
 	boundaryPublished := producer.Publish(boundary, turnID, BeehiveResponseBoundary, ptrOutcome(BeehiveResult))
 	initialMeta := BeehiveSessionMeta{Quiescence: ptrQuiescence(AcpPromptQuiescence(initialStatus, initialChildren, initialJobs))}
@@ -181,34 +211,32 @@ func AcpRunPrompt(id any, params map[string]any, admissionID string, state *AcpD
 	var settledJobs uint64
 	for {
 		if state.AcpTurnCancelled(admissionID) {
-			_ = backend.CancelPrompt(sessionID, admissionID)
 			producer.FinishPrompt(turnID)
 			state.AcpFinishPrompt(admissionID)
 			return AcpCancelledResponse(id)
-		}
-		if err = backend.WaitForIdle(sessionID); err != nil {
-			return AcpPromptFailure(id, err.Error(), "ACP lifecycle reconciliation failed: "+err.Error(), producer, state, admissionID)
 		}
 		settledStatus, settledJobs, err = backend.PromptAutonomousStatus(sessionID, true)
+		if err != nil || settledStatus == nil {
+			if err == nil {
+				err = fmt.Errorf("missing autonomous status")
+			}
+			return AcpPromptFailure(id, err.Error(), "ACP lifecycle reconciliation failed: "+err.Error(), turnID, producer, state, admissionID)
+		}
 		if state.AcpTurnCancelled(admissionID) {
-			_ = backend.CancelPrompt(sessionID, admissionID)
 			producer.FinishPrompt(turnID)
 			state.AcpFinishPrompt(admissionID)
 			return AcpCancelledResponse(id)
 		}
-		if err != nil {
-			return AcpPromptFailure(id, err.Error(), "ACP lifecycle reconciliation failed: "+err.Error(), producer, state, admissionID)
+		settledRoster, rosterErr := backend.RlmChildren(sessionID)
+		if rosterErr != nil {
+			return AcpPromptFailure(id, rosterErr.Error(), "ACP lifecycle reconciliation failed: "+rosterErr.Error(), turnID, producer, state, admissionID)
 		}
-		settledChildren, err = backend.OutstandingSubagents(sessionID)
 		if state.AcpTurnCancelled(admissionID) {
-			_ = backend.CancelPrompt(sessionID, admissionID)
 			producer.FinishPrompt(turnID)
 			state.AcpFinishPrompt(admissionID)
 			return AcpCancelledResponse(id)
 		}
-		if err != nil {
-			return AcpPromptFailure(id, err.Error(), "ACP lifecycle reconciliation failed: "+err.Error(), producer, state, admissionID)
-		}
+		settledChildren = AcpOutstandingSubagents(settledRoster)
 		if settledChildren == 0 {
 			break
 		}
