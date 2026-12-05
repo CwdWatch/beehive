@@ -353,6 +353,10 @@ func (w *Worker) DispatchCommand(ctx context.Context, command string, payload js
 		return w.HandleGetSessionMessages(payload)
 	case WorkerHandlerHandleGetState:
 		return w.HandleGetState()
+	case WorkerHandlerHandleGetRlmMaxDepthStatus:
+		return w.HandleGetRLMMaxDepthStatus()
+	case WorkerHandlerHandleSetRlmMaxDepth:
+		return w.HandleSetRLMMaxDepth(payload)
 	case WorkerHandlerHandleGetConnectionState:
 		return w.HandleGetConnectionState()
 	case WorkerHandlerHandleSetAutoCompaction:

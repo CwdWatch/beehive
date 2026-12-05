@@ -28,6 +28,44 @@ func TestWorkerAbortBashCancelsCurrentRun(t *testing.T) {
 	}
 }
 
+type workerRLMDepthEngine struct {
+	SessionEngine
+	depth  uint64
+	global bool
+}
+
+func (e *workerRLMDepthEngine) RLMMaxDepthStatus() map[string]any {
+	return map[string]any{"maxDepth": e.depth, "source": "chat"}
+}
+
+func (e *workerRLMDepthEngine) SetRLMMaxDepth(depth uint64, global bool) *string {
+	e.depth, e.global = depth, global
+	return nil
+}
+
+func TestWorkerRLMMaxDepthCommands(t *testing.T) {
+	engine := &workerRLMDepthEngine{depth: 3}
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "active"}, engine)
+	worker.Core.Created = true
+
+	set := worker.DispatchCommand(context.Background(), "set_rlm_max_depth", json.RawMessage(`{"maxDepth":7,"global":true}`))
+	if !set.Success {
+		t.Fatalf("set_rlm_max_depth failed: %v", set.Error)
+	}
+	if engine.depth != 7 || !engine.global {
+		t.Fatalf("engine update = depth %d, global %v", engine.depth, engine.global)
+	}
+	result := set.Data.(map[string]any)
+	if result["source"] != "chat" || result["globalSaved"] != true {
+		t.Fatalf("unexpected set result: %#v", result)
+	}
+
+	get := worker.DispatchCommand(context.Background(), "get_rlm_max_depth_status", nil)
+	if !get.Success || get.Data.(map[string]any)["maxDepth"] != uint64(7) {
+		t.Fatalf("get_rlm_max_depth_status = %#v, error %v", get.Data, get.Error)
+	}
+}
+
 func TestWorkerCommandRouting(t *testing.T) {
 	cases := map[string]WorkerCommandHandler{
 		"create":           WorkerHandlerHandleCreate,

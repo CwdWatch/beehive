@@ -811,19 +811,18 @@ func (e *AgentSessionEngine) ConfigureRLMIdentity(identity RlmSessionIdentity) e
 // RLMMaxDepthStatus exposes the effective recursion budget and its source.
 func (e *AgentSessionEngine) RLMMaxDepthStatus() map[string]any {
 	e.stateMu.Lock()
-	source := e.rlmMaxDepthSource
-	e.stateMu.Unlock()
-	return map[string]any{"maxDepth": e.rlmMaxDepth.Load(), "source": source}
+	defer e.stateMu.Unlock()
+	return map[string]any{"maxDepth": e.rlmMaxDepth.Load(), "source": e.rlmMaxDepthSource}
 }
 
-// SetRLMMaxDepth updates the live bound and records whether it was globally configured.
+// SetRLMMaxDepth updates the live limit, persists session state, and optionally saves a global default.
 func (e *AgentSessionEngine) SetRLMMaxDepth(maxDepth uint64, global bool) *string {
-	runtimeDepth := uint32(maxDepth)
-	if maxDepth > uint64(^uint32(0)) {
-		runtimeDepth = ^uint32(0)
+	runtimeDepth := ^uint32(0)
+	if maxDepth <= uint64(runtimeDepth) {
+		runtimeDepth = uint32(maxDepth)
 	}
-	e.rlmMaxDepth.Store(runtimeDepth)
 	e.stateMu.Lock()
+	e.rlmMaxDepth.Store(runtimeDepth)
 	e.rlmMaxDepthSource = "chat"
 	e.stateMu.Unlock()
 	e.PersistMaxDepthState(maxDepth)

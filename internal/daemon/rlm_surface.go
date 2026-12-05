@@ -53,6 +53,44 @@ func ParseRLMMaxDepth(payload json.RawMessage) (RLMMaxDepthInput, error) {
 	return RLMMaxDepthInput{MaxDepth: depth, Global: p.Global}, nil
 }
 
+func (w *Worker) HandleGetRLMMaxDepthStatus() DaemonResponse {
+	const command = "get_rlm_max_depth_status"
+	if err := w.requireCreated(command); err != nil {
+		return responseFailure(nil, command, err.Error(), nil)
+	}
+	engine, ok := w.Engine.(interface{ RLMMaxDepthStatus() map[string]any })
+	if !ok {
+		return responseFailure(nil, command, "RLM max depth is unavailable", nil)
+	}
+	return responseSuccess(nil, command, engine.RLMMaxDepthStatus())
+}
+
+func (w *Worker) HandleSetRLMMaxDepth(payload json.RawMessage) DaemonResponse {
+	const command = "set_rlm_max_depth"
+	if err := w.requireCreated(command); err != nil {
+		return responseFailure(nil, command, err.Error(), nil)
+	}
+	input, err := ParseRLMMaxDepth(payload)
+	if err != nil {
+		return responseFailure(nil, command, err.Error(), nil)
+	}
+	engine, ok := w.Engine.(interface{ SetRLMMaxDepth(uint64, bool) *string })
+	if !ok {
+		return responseFailure(nil, command, "RLM max depth is unavailable", nil)
+	}
+	result := map[string]any{"maxDepth": input.MaxDepth, "source": "chat", "globalSaved": false}
+	if input.Global {
+		if globalError := engine.SetRLMMaxDepth(input.MaxDepth, true); globalError != nil {
+			result["globalError"] = *globalError
+		} else {
+			result["globalSaved"] = true
+		}
+	} else {
+		engine.SetRLMMaxDepth(input.MaxDepth, false)
+	}
+	return responseSuccess(nil, command, result)
+}
+
 // DeleteRLMSubagentResult maps the engine's three non-error outcomes onto wire data.
 func DeleteRLMSubagentResult(outcome string) RLMChildDeleteResult {
 	switch outcome {
