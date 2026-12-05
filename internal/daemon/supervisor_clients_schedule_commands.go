@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"encoding/json"
+	"math"
 	"os"
 	"path/filepath"
 	"time"
@@ -346,6 +347,20 @@ func (s *Supervisor) executePassiveHeartbeatManage(request clientCommandContext)
 	return scheduleClientResponse(request, map[string]any{"heartbeat": row}), true
 }
 
+func sameWorkerInstance(summary map[string]any, instance *string) bool {
+	value, ok := summary["workerInstanceId"].(string)
+	return !ok || instance != nil && value == *instance
+}
+
+func sameWorkerInstanceExact(summary map[string]any, instance *string) bool {
+	value, ok := summary["workerInstanceId"].(string)
+	return ok == (instance != nil) && (!ok || value == *instance)
+}
+
+func validContextHealthThreshold(value *float64) bool {
+	return value == nil || !math.IsNaN(*value) && !math.IsInf(*value, 0) && *value >= 0
+}
+
 func (s *Supervisor) listAgentPeers(request clientCommandContext) (ClientDispatchResult, bool) {
 	var cmd struct {
 		WorkerToken      string   `json:"workerToken"`
@@ -361,8 +376,11 @@ func (s *Supervisor) listAgentPeers(request clientCommandContext) (ClientDispatc
 		return ClientDispatchResult{Frames: [][]byte{marshalClientFailure(request.envelope.ID, request.envelope.Type, "Worker authentication failed")}}, true
 	}
 	contextHealth := cmd.View != nil && *cmd.View == "context_health"
-	if (cmd.View != nil && !contextHealth) || (!contextHealth && (cmd.MinToolPercent != nil || cmd.MinActiveSeconds != nil)) || (cmd.MinToolPercent != nil && (*cmd.MinToolPercent < 0 || *cmd.MinToolPercent != *cmd.MinToolPercent)) {
+	if cmd.View != nil && !contextHealth || !contextHealth && (cmd.MinToolPercent != nil || cmd.MinActiveSeconds != nil) {
 		return ClientDispatchResult{Frames: [][]byte{marshalClientFailure(request.envelope.ID, request.envelope.Type, "invalid list_agent_peers view or filters")}}, true
+	}
+	if !validContextHealthThreshold(cmd.MinToolPercent) {
+		return ClientDispatchResult{Frames: [][]byte{marshalClientFailure(request.envelope.ID, request.envelope.Type, "minToolPercent must be a finite nonnegative number")}}, true
 	}
 	s.lastPublishedRosterMu.Lock()
 	entries := make([]json.RawMessage, 0, len(s.lastPublishedRoster))
@@ -370,6 +388,26 @@ func (s *Supervisor) listAgentPeers(request clientCommandContext) (ClientDispatc
 		entries = append(entries, append(json.RawMessage(nil), raw...))
 	}
 	s.lastPublishedRosterMu.Unlock()
+	liveByID := make(map[string]*ResidentWorker)
+	for _, resident := range s.LiveWorkersInCreationOrder() {
+		liveByID[resident.WorkerID] = resident
+	}
+	var caller *FamilyIdentity
+	if contextHealth {
+		activeID := requester.Descriptor.RootActiveSessionID
+		for _, raw := range entries {
+			var entry struct {
+				WorkerID *string        `json:"workerId"`
+				Summary  map[string]any `json:"summary"`
+			}
+			if json.Unmarshal(raw, &entry) == nil && entry.WorkerID != nil && *entry.WorkerID == requester.WorkerID && entry.Summary != nil && summaryStringOr(entry.Summary, "activeSessionId", "") == activeID && sameWorkerInstanceExact(entry.Summary, requester.Descriptor.WorkerInstanceID) {
+				identity := FamilyIdentityFromSummary(entry.Summary, activeID)
+				caller = &identity
+				break
+			}
+		}
+	}
+	query := contextHealthQuery{caller: caller, minToolPercent: cmd.MinToolPercent, minActiveSeconds: cmd.MinActiveSeconds, nowMS: NowMillis()}
 	peers := make([]map[string]any, 0)
 	for _, raw := range entries {
 		var entry struct {
@@ -379,7 +417,24 @@ func (s *Supervisor) listAgentPeers(request clientCommandContext) (ClientDispatc
 		if json.Unmarshal(raw, &entry) != nil || entry.WorkerID == nil || *entry.WorkerID == requester.WorkerID || entry.Summary == nil {
 			continue
 		}
+		resident := liveByID[*entry.WorkerID]
+		if resident == nil {
+			continue
+		}
 		summary := entry.Summary
+		activeID := summaryStringOr(summary, "activeSessionId", summaryStringOr(summary, "id", ""))
+		if activeID == "" || activeID != resident.Descriptor.RootActiveSessionID || !sameWorkerInstance(summary, resident.Descriptor.WorkerInstanceID) {
+			continue
+		}
+		if contextHealth {
+			if entry.WorkerID == nil || *entry.WorkerID != resident.WorkerID {
+				continue
+			}
+			if projected := query.project(summary); projected != nil {
+				peers = append(peers, projected)
+			}
+			continue
+		}
 		peer := map[string]any{"activeSessionId": summary["activeSessionId"], "sessionId": summary["sessionId"], "runtimeKind": summary["runtimeKind"], "cwd": summary["cwd"], "isStreaming": summary["isStreaming"], "unfinishedActionCount": summary["unfinishedActionCount"]}
 		if peer["activeSessionId"] == nil {
 			peer["activeSessionId"] = summary["id"]
