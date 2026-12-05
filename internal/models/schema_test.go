@@ -1,6 +1,9 @@
 package models
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestParseModelCatalogPoliciesAndStrictSchema(t *testing.T) {
 	valid := `{"schemaVersion":1,"generatedAt":"now","models":[{"id":"model-a","name":"Model A","api":"openai-completions","provider":"openai","baseUrl":"https://example.test","reasoning":false,"input":["text"],"cost":{"input":1,"output":2,"cacheRead":0.1,"cacheWrite":1.25},"contextWindow":128000,"maxTokens":4096}]}`
@@ -26,5 +29,38 @@ func TestParseModelCatalogRejectsDuplicatesEvenWhenSkipping(t *testing.T) {
 	payload := `{"schemaVersion":1,"models":[` + entry + `,` + entry + `]}`
 	if _, err := ParseModelCatalog([]byte(payload), SkipInvalid); err == nil {
 		t.Fatal("duplicate accepted")
+	}
+}
+
+func TestCatalogFieldNamesAndOptionalThinkingMap(t *testing.T) {
+	entry := `{"id":"a","name":"A","api":"openai-completions","provider":"p","baseUrl":"","reasoning":false,"input":["text"],"cost":{"input":0,"output":0,"cacheRead":1,"cacheWrite":0},"contextWindow":1,"maxTokens":1}`
+	parse := func(entry string) (ModelCatalogV1, error) {
+		return ParseModelCatalog([]byte(`{"schemaVersion":1,"models":[`+entry+` ]}`), Reject)
+	}
+	for _, bad := range []string{
+		strings.Replace(entry, `"name":"A"`, `"name":"A","Name":"other"`, 1),
+		strings.Replace(entry, `"cacheRead":1`, `"CacheRead":1`, 1),
+	} {
+		if _, err := parse(bad); err == nil {
+			t.Fatalf("accepted %s", bad)
+		}
+	}
+	for _, tc := range []struct {
+		entry   string
+		present bool
+	}{
+		{entry, false},
+		{strings.Replace(entry, `"reasoning":false`, `"reasoning":false,"thinkingLevelMap":null`, 1), false},
+		{strings.Replace(entry, `"reasoning":false`, `"reasoning":false,"thinkingLevelMap":{}`, 1), true},
+	} {
+		parsed, err := parse(tc.entry)
+		if err != nil || (parsed.Models[0].ThinkingLevelMap != nil) != tc.present {
+			t.Fatalf("parsed=%+v err=%v", parsed, err)
+		}
+	}
+	withUnknownCost := strings.Replace(entry, `"cacheRead":1`, `"cacheRead":1,"CacheRead":"ignored"`, 1)
+	parsed, err := parse(withUnknownCost)
+	if err != nil || parsed.Models[0].Cost.CacheRead != 1 {
+		t.Fatalf("parsed=%+v err=%v", parsed, err)
 	}
 }

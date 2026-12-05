@@ -45,6 +45,21 @@ type catalogCost struct {
 	CacheWrite *float64 `json:"cacheWrite"`
 }
 
+func (cost *catalogCost) UnmarshalJSON(raw []byte) error {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return err
+	}
+	for key, target := range map[string]**float64{"input": &cost.Input, "output": &cost.Output, "cacheRead": &cost.CacheRead, "cacheWrite": &cost.CacheWrite} {
+		if value, ok := fields[key]; ok {
+			if err := json.Unmarshal(value, target); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 func ParseModelCatalog(value []byte, policy InvalidEntries) (ModelCatalogV1, error) {
 	var envelope map[string]json.RawMessage
 	if err := json.Unmarshal(value, &envelope); err != nil {
@@ -94,6 +109,12 @@ func parseCatalogEntry(raw json.RawMessage) (Model, error) {
 			return Model{}, invalidCatalogEntry()
 		}
 	}
+	allowed := map[string]bool{"id": true, "name": true, "api": true, "provider": true, "baseUrl": true, "reasoning": true, "thinkingLevelMap": true, "input": true, "cost": true, "contextWindow": true, "maxTokens": true, "featured": true, "compat": true}
+	for key := range fields {
+		if !allowed[key] {
+			return Model{}, invalidCatalogEntry()
+		}
+	}
 	var entry catalogEntry
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
@@ -115,7 +136,10 @@ func parseCatalogEntry(raw json.RawMessage) (Model, error) {
 		}
 		compat = &types.ModelCompat{Raw: rawCompat}
 	}
-	thinkingMap := make(map[types.ModelThinkingLevel]*string, len(entry.ThinkingLevelMap))
+	var thinkingMap map[types.ModelThinkingLevel]*string
+	if entry.ThinkingLevelMap != nil {
+		thinkingMap = make(map[types.ModelThinkingLevel]*string, len(entry.ThinkingLevelMap))
+	}
 	for key, value := range entry.ThinkingLevelMap {
 		thinkingMap[types.ModelThinkingLevel(key)] = value
 	}
