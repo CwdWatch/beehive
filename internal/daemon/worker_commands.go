@@ -492,6 +492,10 @@ func (w *Worker) DispatchCommand(ctx context.Context, command string, payload js
 		return w.HandleUpdateSnapshot()
 	case WorkerHandlerHandleRename:
 		return w.HandleRename(command, payload)
+	case WorkerHandlerHandleRenameSavedSession:
+		return w.HandleRenameSavedSession(payload)
+	case WorkerHandlerHandleDeleteSavedSession:
+		return w.HandleDeleteSavedSession(payload)
 	case WorkerHandlerHandleGetLastAssistantText:
 		return w.HandleGetLastAssistantText()
 	case WorkerHandlerHandleGetSessionHeader:

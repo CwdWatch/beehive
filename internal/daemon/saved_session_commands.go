@@ -396,6 +396,20 @@ func captureSavedSessionDelete(path string, knownRuntimeKind *string) savedSessi
 	return capture
 }
 
+func tombstoneSavedSessionDeleteCaptured(ledger *RlmSpawnLedger, capture savedSessionDeleteCapture) (int, error) {
+	if !capture.child {
+		return 0, nil
+	}
+	captured, err := ledger.TombstoneChildPathWithUsage(capture.canonicalPath, "user", capture.usage, capture.usageByModel)
+	if err != nil {
+		return 0, err
+	}
+	if capture.usage == nil {
+		return 0, nil
+	}
+	return captured, nil
+}
+
 // RemoveSessionArtifacts removes the durable per-session job-artifact partition.
 func RemoveSessionArtifacts(sessionPath string) {
 	stem := strings.TrimSuffix(filepath.Base(sessionPath), filepath.Ext(sessionPath))

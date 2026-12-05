@@ -168,7 +168,7 @@ func (s *Supervisor) executeSavedSessionClientCommand(request clientCommandConte
 				summary["sessionName"] = encoded
 				raw, _ := json.Marshal(summary)
 				s.rosterMu.Lock()
-				changed := s.roster.WriteSummary(raw, row.WorkerID, nil)
+				changed := s.roster.WriteSummary(raw, row.WorkerID, row.StatusLabel)
 				s.rosterMu.Unlock()
 				s.PushRosterUpdate([]AgentRosterEntry{changed}, nil)
 			}
@@ -241,7 +241,7 @@ func (s *Supervisor) executeSavedSessionClientCommand(request clientCommandConte
 				if err != nil {
 					s.logLine("failed to append RLM ledger delete tombstone: " + err.Error())
 				} else {
-					captured, err := ledger.TombstoneChildPathWithUsage(capture.canonicalPath, "user", capture.usage, capture.usageByModel)
+					captured, err := tombstoneSavedSessionDeleteCaptured(ledger, capture)
 					if err != nil {
 						s.logLine("failed to append RLM ledger delete tombstone: " + err.Error())
 					} else if captured > 0 {

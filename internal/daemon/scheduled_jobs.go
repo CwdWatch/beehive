@@ -585,9 +585,6 @@ func (s *ScheduledJobs) CancelDeletedSessionJobs(sessionFile string) {
 	for _, job := range cancelled {
 		s.Scheduler.hooks.RemoveQueuedHeartbeat(job)
 	}
-	if len(cancelled) != 0 {
-		s.Wake()
-	}
 }
 
 // HeartbeatMutation is called after a create/update/delete. A mutation that

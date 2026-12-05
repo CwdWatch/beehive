@@ -120,6 +120,69 @@ func TestSavedRenameResolvesStaleActiveSessionBinding(t *testing.T) {
 	}
 }
 
+func TestSavedRenamePreservesRosterStatusLabel(t *testing.T) {
+	agentDir := t.TempDir()
+	sessionsDir := filepath.Join(agentDir, "sessions")
+	if err := os.MkdirAll(sessionsDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	sessionPath := filepath.Join(sessionsDir, "saved.jsonl")
+	header := `{"type":"session","version":3,"id":"saved","timestamp":"2026-01-01T00:00:00.000Z","cwd":"/work"}` + "\n"
+	if err := os.WriteFile(sessionPath, []byte(header), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	workerID, statusLabel := "worker", "running"
+	summary, err := json.Marshal(map[string]any{
+		"sessionId": "saved", "sessionFile": sessionPath, "sessionName": "before",
+		"runtimeKind": "top-level", "rlmDepth": uint64(0),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	roster := NewAgentRoster()
+	roster.WriteSummary(summary, &workerID, &statusLabel)
+	events := make(chan json.RawMessage)
+	close(events)
+	s := &Supervisor{
+		registry:            NewSessionRegistry(),
+		roster:              roster,
+		options:             SupervisorOptions{AgentDir: agentDir},
+		pendingSessionNames: make(map[string]struct{}),
+		events:              events,
+	}
+	payload, err := json.Marshal(map[string]string{"sessionPath": sessionPath, "name": "after"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := clientCommandContext{
+		ctx:      context.Background(),
+		envelope: ParsedDaemonCommand{ID: "rename", Type: "rename_saved_session"},
+		command:  DaemonCommand{Type: "rename_saved_session", Payload: payload},
+	}
+	result, handled := s.executeSavedSessionClientCommand(request)
+	if !handled || len(result.Frames) != 1 {
+		t.Fatalf("rename result = %#v, handled=%v", result, handled)
+	}
+	var response map[string]any
+	if err := json.Unmarshal(result.Frames[0], &response); err != nil {
+		t.Fatal(err)
+	}
+	if response["success"] != true {
+		t.Fatalf("rename response = %#v", response)
+	}
+	entry := roster.BySessionFile(sessionPath)
+	if entry == nil || entry.StatusLabel == nil || *entry.StatusLabel != statusLabel {
+		t.Fatalf("roster status label after rename = %#v, want %q", entry, statusLabel)
+	}
+	var got map[string]any
+	if err := json.Unmarshal(entry.Summary, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got["sessionName"] != "after" {
+		t.Fatalf("roster session name = %v, want after", got["sessionName"])
+	}
+}
+
 func TestSavedDeleteRejectsActiveRosterSession(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "active.jsonl")
 	if err := os.WriteFile(path, []byte("{}\n"), 0o600); err != nil {
