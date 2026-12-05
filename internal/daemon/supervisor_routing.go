@@ -84,7 +84,7 @@ func (s *Supervisor) routeCommand(ctx context.Context, resident *ResidentWorker,
 
 // routeCommandOn routes over an explicit worker channel, used for the handshake's private
 // channel as well as a resident's installed channel.
-func (s *Supervisor) routeCommandOn(ctx context.Context, resident *ResidentWorker, commandChannel chan WorkerRequest, commandType string, payload json.RawMessage, timeout time.Duration, admission RouteAdmission) (WorkerReply, error) {
+func (s *Supervisor) routeCommandOn(ctx context.Context, resident *ResidentWorker, commandChannel *workerRequestQueue, commandType string, payload json.RawMessage, timeout time.Duration, admission RouteAdmission) (WorkerReply, error) {
 	deadline := time.Now().Add(timeout)
 	// Admission covers queued plus unresolved requests, independently of the channel depth.
 	acquire := func() bool {
@@ -127,10 +127,18 @@ func (s *Supervisor) routeCommandOn(ctx context.Context, resident *ResidentWorke
 	}
 	request := WorkerRequest{RequestID: requestID, CommandType: commandType, Payload: payload}
 	sent := false
-	select {
-	case commandChannel <- request:
+	if admission == ClientRequest {
+		commandChannel.mu.Lock()
+		if !commandChannel.closed {
+			select {
+			case commandChannel.items <- request:
+				sent = true
+			default:
+			}
+		}
+		commandChannel.mu.Unlock()
+	} else if err := commandChannel.send(ctx, request); err == nil {
 		sent = true
-	default:
 	}
 	if !sent {
 		if admission == ClientRequest {
@@ -317,8 +325,8 @@ func (s *Supervisor) wakeRosterSession(ctx context.Context, selector string) (Wa
 		}
 	}
 	cwd := "/"
-	if info, ok := ReadSessionInfo(sessionFile); ok && info.CWD != "" {
-		cwd = info.CWD
+	if info, ok := ReadSessionInfo(sessionFile); ok && info.Cwd != "" {
+		cwd = info.Cwd
 	}
 	payload, err := json.Marshal(map[string]any{
 		"id": nil, "sessionPath": sessionFile, "continueRecent": false, "noSession": nil,
@@ -378,7 +386,7 @@ func savedSessionMessages(sessionFile string, start int64, limit uint64, roles [
 	if err != nil {
 		return nil, err
 	}
-	return result.IntoReply(), nil
+	return result.IntoReply()
 }
 
 // resolveLedgerChild follows the Rust deletion precedence: matching stem and child id,
@@ -462,7 +470,7 @@ func (s *Supervisor) routeCommandReadyTyped(ctx context.Context, resident *Resid
 	return decodeTypedDaemonResponse(reply)
 }
 
-func (s *Supervisor) routeCommandOnTyped(ctx context.Context, resident *ResidentWorker, commandChannel chan WorkerRequest, commandType string, payload json.RawMessage, timeout time.Duration, admission RouteAdmission) (DaemonResponse, error) {
+func (s *Supervisor) routeCommandOnTyped(ctx context.Context, resident *ResidentWorker, commandChannel *workerRequestQueue, commandType string, payload json.RawMessage, timeout time.Duration, admission RouteAdmission) (DaemonResponse, error) {
 	reply, err := s.routeCommandOn(ctx, resident, commandChannel, commandType, payload, timeout, admission)
 	if err != nil {
 		return DaemonResponse{}, err
