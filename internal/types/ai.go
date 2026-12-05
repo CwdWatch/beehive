@@ -4,8 +4,6 @@ import (
 	"encoding/json"
 )
 
-type JsNumber = float64
-
 type Api = string
 type Provider = string
 type KnownApi string

@@ -4,22 +4,22 @@ var HerdrClientEnvKeys = []string{"HERDR_ENV", "HERDR_PANE_ID", "HERDR_SOCKET_PA
 
 func CollectClientEnv(source func(string) (string, bool)) map[string]string {
 	m := map[string]string{}
-	for _, k := range HerdrClientEnvKeys {
-		if v, ok := source(k); ok && v != "" {
-			m[k] = v
+	for _, key := range HerdrClientEnvKeys {
+		if value, ok := source(key); ok && value != "" {
+			m[key] = value
 		}
 	}
 	return m
 }
 func FilterClientEnv(env map[string]string) map[string]string {
-	allow := map[string]bool{}
-	for _, k := range HerdrClientEnvKeys {
-		allow[k] = true
+	allow := make(map[string]struct{}, len(HerdrClientEnvKeys))
+	for _, key := range HerdrClientEnvKeys {
+		allow[key] = struct{}{}
 	}
 	m := map[string]string{}
-	for k, v := range env {
-		if allow[k] && v != "" {
-			m[k] = v
+	for key, value := range env {
+		if _, ok := allow[key]; ok && value != "" {
+			m[key] = value
 		}
 	}
 	return m

@@ -8,12 +8,6 @@ import (
 	"strings"
 )
 
-type SocketIdentity struct {
-	Dev uint64 `json:"dev"`
-	Ino uint64 `json:"ino"`
-}
-
-func SocketIdentityAt(path string) *SocketIdentity { return socketIdentityAt(path) }
 func ProcessStartID(pid uint32) *string {
 	if pid == 0 {
 		return nil

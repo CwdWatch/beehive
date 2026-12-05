@@ -55,7 +55,7 @@ func (v *NumOrString) UnmarshalJSON(b []byte) error {
 		v.Number = nil
 		return nil
 	}
-	var n float64
+	var n JsNumber
 	if e := json.Unmarshal(b, &n); e != nil {
 		return e
 	}
@@ -67,7 +67,7 @@ func (v OpenRouterThreshold) MarshalJSON() ([]byte, error) {
 	if v.Scalar != nil {
 		return json.Marshal(*v.Scalar)
 	}
-	m := map[string]*float64{}
+	m := map[string]*JsNumber{}
 	if v.P50 != nil {
 		m["p50"] = v.P50
 	}
@@ -83,16 +83,16 @@ func (v OpenRouterThreshold) MarshalJSON() ([]byte, error) {
 	return json.Marshal(m)
 }
 func (v *OpenRouterThreshold) UnmarshalJSON(b []byte) error {
-	var n float64
+	var n JsNumber
 	if json.Unmarshal(b, &n) == nil {
 		v.Scalar = &n
 		return nil
 	}
 	var m struct {
-		P50 *float64 `json:"p50"`
-		P75 *float64 `json:"p75"`
-		P90 *float64 `json:"p90"`
-		P99 *float64 `json:"p99"`
+		P50 *JsNumber `json:"p50"`
+		P75 *JsNumber `json:"p75"`
+		P90 *JsNumber `json:"p90"`
+		P99 *JsNumber `json:"p99"`
 	}
 	if e := json.Unmarshal(b, &m); e != nil {
 		return e

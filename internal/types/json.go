@@ -6,8 +6,6 @@ import (
 	"fmt"
 )
 
-type JsonMap = OrderedObject
-
 // OrderedObject preserves insertion order and unknown JSON fields.
 type OrderedObject struct {
 	Keys   []string
@@ -27,14 +25,18 @@ func (o *OrderedObject) Set(k string, v json.RawMessage) {
 func (o OrderedObject) MarshalJSON() ([]byte, error) {
 	var b bytes.Buffer
 	b.WriteByte('{')
-	for i, k := range o.Keys {
+	first := true
+	seen := map[string]bool{}
+	for _, k := range o.Keys {
 		v, ok := o.Values[k]
-		if !ok {
+		if !ok || seen[k] {
 			continue
 		}
-		if i > 0 {
+		if !first {
 			b.WriteByte(',')
 		}
+		first = false
+		seen[k] = true
 		key, _ := json.Marshal(k)
 		b.Write(key)
 		b.WriteByte(':')
@@ -43,6 +45,7 @@ func (o OrderedObject) MarshalJSON() ([]byte, error) {
 	b.WriteByte('}')
 	return b.Bytes(), nil
 }
+
 func (o *OrderedObject) UnmarshalJSON(data []byte) error {
 	dec := json.NewDecoder(bytes.NewReader(data))
 	t, e := dec.Token()
