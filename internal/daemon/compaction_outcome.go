@@ -29,16 +29,16 @@ const (
 
 // UnsuccessfulCompactionEvents returns the durable disclosure and terminal event
 // in wire order. Cancellation records no user-facing error message.
-func UnsuccessfulCompactionEvents(reason CompactionOutcomeReason, kind CompactionOutcomeKind, message string) (map[string]any, map[string]any) {
+func UnsuccessfulCompactionEvents(reason CompactionOutcomeReason, kind CompactionOutcomeKind, message string, instructions *string) (map[string]any, map[string]any) {
 	aborted := kind == CompactionCancelled
-	var text, severity, errorMessage *string
+	var text, severity *string
 	if kind == CompactionSkipped {
-		text, errorMessage = &message, &message
+		text = &message
 		warning := "warning"
 		severity = &warning
 	}
 	if kind == CompactionFailed {
-		text, errorMessage = &message, &message
+		text = &message
 	}
 	row := map[string]any{
 		"customType": "compaction_outcome",
@@ -47,12 +47,12 @@ func UnsuccessfulCompactionEvents(reason CompactionOutcomeReason, kind Compactio
 		"details":    map[string]any{"reason": string(reason), "outcome": string(kind)},
 		"timestamp":  uint64(time.Now().UnixMilli()),
 	}
-	event := CompactionEndUnsuccessful(string(reason), aborted, text, severity, errorMessage)
+	event := CompactionEndUnsuccessful(string(reason), aborted, text, severity, instructions)
 	return row, event
 }
 
-func (e *AgentSessionEngine) emitUnsuccessfulCompaction(reason CompactionOutcomeReason, kind CompactionOutcomeKind, message string, emit func(EngineEvent) bool) bool {
-	row, endPayload := UnsuccessfulCompactionEvents(reason, kind, message)
+func (e *AgentSessionEngine) emitUnsuccessfulCompaction(reason CompactionOutcomeReason, kind CompactionOutcomeKind, message string, instructions *string, emit func(EngineEvent) bool) bool {
+	row, endPayload := UnsuccessfulCompactionEvents(reason, kind, message, instructions)
 	rowJSON, err := json.Marshal(row)
 	if err != nil {
 		return false

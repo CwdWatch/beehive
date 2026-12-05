@@ -3,7 +3,6 @@ package daemon
 import (
 	"context"
 	"path/filepath"
-	"sync"
 
 	"github.com/csmoke66/beehive/internal/core"
 	"github.com/csmoke66/beehive/internal/types"
@@ -74,7 +73,6 @@ type RestoredSessionModel struct {
 type GoalRuntimeHandles struct {
 	Driver  *core.GoalDriver
 	Session *core.SessionManager
-	mu      sync.Mutex
 }
 
 // RlmChildUsageReport is one frozen, per-origin attribution batch from a child.

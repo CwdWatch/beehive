@@ -175,6 +175,7 @@ func rpcEngineFactory(options *RunOptions) daemon.RPCEngineFactory {
 		}
 		replacement.Config.Cwd = cwd
 		sessionDir := replacementSessionDir(&replacement)
+		var err error
 		var manager *core.SessionManager
 		var lease *daemon.SessionLease
 		switch request.Kind {
@@ -555,8 +556,14 @@ func buildHeadlessEngineWith(ctx context.Context, options *RunOptions, manager *
 	}
 	telemetryEnabled := &core.RecordingSwitch{Enabled: func() bool { return !options.Config.TelemetryDisabled }}
 	telemetry := &core.TelemetryWiring{ExecutionMode: &mode, TelemetryEnabled: telemetryEnabled}
-	steering := core.QueueMode(settings.GetSteeringMode())
-	followUp := core.QueueMode(settings.GetFollowUpMode())
+	steering := agent.QueueAll
+	if settings.GetSteeringMode() == core.QueueModeOneAtATime {
+		steering = agent.QueueOneAtATime
+	}
+	followUp := agent.QueueAll
+	if settings.GetFollowUpMode() == core.QueueModeOneAtATime {
+		followUp = agent.QueueOneAtATime
+	}
 	engine, err := core.CreateSession(ctx, &core.SessionEngineConfig{
 		CWD: cwd, AgentDir: agentDir, Model: &agentModel, ThinkingLevel: &agentThinking,
 		StreamFn: streamFn, CustomSystemPrompt: options.Config.SystemPrompt, PromptGuidelines: options.Config.AppendSystemPrompt,

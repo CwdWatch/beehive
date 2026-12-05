@@ -49,6 +49,9 @@ func TestOverflowRecoveryAllowsOnlyOneRetry(t *testing.T) {
 	if got := guard.Begin(true); got != OverflowFinished {
 		t.Fatalf("second attempt=%v", got)
 	}
+	if got := guard.Begin(true); got != OverflowNotApplicable {
+		t.Fatalf("third attempt=%v", got)
+	}
 	guard.Reset()
 	if got := guard.Begin(false); got != OverflowNotApplicable {
 		t.Fatalf("non-overflow=%v", got)
@@ -56,7 +59,7 @@ func TestOverflowRecoveryAllowsOnlyOneRetry(t *testing.T) {
 }
 
 func TestCompactionUnsuccessfulWireOmissions(t *testing.T) {
-	_, event := UnsuccessfulCompactionEvents(CompactionThreshold, CompactionCancelled, "ignored")
+	_, event := UnsuccessfulCompactionEvents(CompactionThreshold, CompactionCancelled, "ignored", nil)
 	if event["aborted"] != true {
 		t.Fatalf("aborted event: %#v", event)
 	}
@@ -65,6 +68,11 @@ func TestCompactionUnsuccessfulWireOmissions(t *testing.T) {
 	}
 	if _, ok := event["errorSeverity"]; ok {
 		t.Fatalf("cancel included severity: %#v", event)
+	}
+	instructions := "summarize decisions"
+	_, event = UnsuccessfulCompactionEvents(CompactionOverflow, CompactionFailed, "failed", &instructions)
+	if event["customInstructions"] != instructions {
+		t.Fatalf("custom instructions omitted: %#v", event)
 	}
 	b, err := json.Marshal(CompactionStartEvent("requested", nil))
 	if err != nil {

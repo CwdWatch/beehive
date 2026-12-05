@@ -105,7 +105,7 @@ func (e *AgentSessionEngine) RunAutoCompaction(ctx context.Context, emit func(En
 		kind = CompactionCancelled
 		message = "Compaction cancelled"
 	}
-	if !e.emitUnsuccessfulCompaction(CompactionThreshold, kind, message, emit) {
+	if !e.emitUnsuccessfulCompaction(CompactionThreshold, kind, message, nil, emit) {
 		return AutoCompactionCancelled
 	}
 	return AutoCompactionRan

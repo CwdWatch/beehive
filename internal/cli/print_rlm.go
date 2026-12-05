@@ -377,9 +377,15 @@ func settleChild(child *InlineChild, runError string) {
 	state := child.Engine.Session.Agent.State()
 	var answer *string
 	if last := child.Engine.Session.LastAssistantMessage(); last != nil && last.Standard != nil && last.Standard.Assistant != nil {
-		text := last.Standard.Assistant.Text
-		if text != "" {
-			answer = &text
+		var text strings.Builder
+		for _, block := range last.Standard.Assistant.Content {
+			if block.Text != nil {
+				text.WriteString(block.Text.Text)
+			}
+		}
+		answerText := text.String()
+		if answerText != "" {
+			answer = &answerText
 		}
 	}
 	child.stateMu.Lock()
@@ -421,7 +427,7 @@ func deliverRow(node *InlineSessionNode, row map[string]any) error {
 	if node.isDisposed() {
 		return fmt.Errorf("RLM target session is disposed")
 	}
-	engine.Session.Agent.Steer(agent.AgentMessageBatch{loopRow})
+	engine.Session.Agent.Steer(agent.AgentMessageBatch{Messages: []agent.AgentMessage{loopRow}})
 	node.notifyActivity()
 	return nil
 }
@@ -578,13 +584,7 @@ func (h *inlineHost) Spawn(request core.RlmSpawnRequest) (core.RlmSpawnHandle, e
 	childNode := newInlineSessionNode(manager.SessionID(), childFile, childDir, node.Depth+1, node.MaxDepth, node, recipe)
 	childNode.setSessionName(&name)
 	childNode.setModelFacts(&selector, &thinking)
-	var model *types.Model
-	if lane.Real != nil {
-		model = lane.Real
-	} else {
-		model = &types.Model{Provider: "faux", ID: "faux-1"}
-	}
-	overrides := ChildEngineOverrides{Node: childNode, Lane: lane, Thinking: thinking, SemanticParentSessionID: &node.SessionID, SpawnedByRequestID: request.SpawnedByRequestID, FactoryChild: request.Factory != nil}
+	overrides := ChildEngineOverrides{Node: childNode, Lane: lane, Thinking: types.ModelThinkingLevel(thinking), SemanticParentSessionID: &node.SessionID, SpawnedByRequestID: request.SpawnedByRequestID, FactoryChild: request.Factory != nil}
 	headless, err := buildEngine(context.Background(), &recipe.Options, recipe.Faux, manager, "subagent", HeadlessEmbedding{Child: &overrides})
 	if err != nil {
 		return core.RlmSpawnHandle{}, err

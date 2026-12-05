@@ -37,6 +37,26 @@ func TestGoalBoundarySeedsThenAccountsBudget(t *testing.T) {
 	}
 }
 
+func TestFailGoalForTerminalErrorPreservesProviderFailureKind(t *testing.T) {
+	for _, test := range []struct {
+		kind        string
+		wantBackoff bool
+	}{{kind: "safety"}, {kind: "transport", wantBackoff: true}} {
+		manager := NewSessionManager(t.TempDir())
+		engine := &SessionEngine{Session: &AgentSession{Session: manager}, GoalDriver: NewGoalDriver()}
+		if seeded, err := engine.SeedInitialGoal("finish the task", nil); err != nil || !seeded {
+			t.Fatalf("seed active goal: seeded=%t err=%v", seeded, err)
+		}
+		failure := "provider failure"
+		if err := engine.FailGoalForTerminalError(&failure, &test.kind); err != nil {
+			t.Fatal(err)
+		}
+		if got := engine.GoalBackoffWakeAt() != nil; got != test.wantBackoff {
+			t.Errorf("failure kind %q backoff=%t; want %t", test.kind, got, test.wantBackoff)
+		}
+	}
+}
+
 func TestSeedInitialGoalDoesNotOverwriteNonBootstrapBranch(t *testing.T) {
 	manager := NewSessionManager(t.TempDir())
 	if _, err := manager.AppendCustomEntry("existing-row", nil); err != nil {

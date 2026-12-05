@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -177,7 +178,20 @@ func (s *PrintGoalSurface) WireAccounting(engine *core.SessionEngine, a *agent.A
 		if event.Kind == "messageEnd" && event.Message != nil && event.Message.Assistant != nil {
 			assistant := event.Message.Assistant
 			if assistant.StopReason != agent.StopReasonError && assistant.StopReason != agent.StopReasonAborted {
-				outcome, err := engine.RecordGoalUsage(fmt.Sprintf("a-%d", assistant.Timestamp), assistant.Usage)
+				outcome, err := engine.RecordGoalUsage(fmt.Sprintf("a-%d", assistant.Timestamp), types.Usage{
+					Input:       assistant.Usage.Input,
+					Output:      assistant.Usage.Output,
+					CacheRead:   assistant.Usage.CacheRead,
+					CacheWrite:  assistant.Usage.CacheWrite,
+					TotalTokens: assistant.Usage.TotalTokens,
+					Cost: types.UsageCost{
+						Input:      types.JsNumber(assistant.Usage.Cost.Input),
+						Output:     types.JsNumber(assistant.Usage.Cost.Output),
+						CacheRead:  types.JsNumber(assistant.Usage.Cost.CacheRead),
+						CacheWrite: types.JsNumber(assistant.Usage.Cost.CacheWrite),
+						Total:      types.JsNumber(assistant.Usage.Cost.Total),
+					},
+				})
 				if err != nil {
 					fmt.Fprintf(os.Stderr, "bh-cli: goal usage accounting persist failed: %v\n", err)
 				} else if outcome == core.UsageOutcomeBudgetReached {
@@ -267,7 +281,7 @@ func (s *PrintGoalSurface) DriveBoundary(ctx context.Context, engine *core.Sessi
 			}
 			continue
 		}
-		last := engine.Session.LatestSettledAssistant()
+		last := engine.LatestSettledAssistant()
 		if last != nil && last.StopReason == agent.StopReasonError {
 			if err := engine.FailGoalForTerminalError(last.ErrorMessage, nil); err != nil {
 				return err

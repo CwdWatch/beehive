@@ -103,7 +103,7 @@ func (h *HeadlessAutonomous) HoldRLMContinuation() bool {
 	h.stateMu.Lock()
 	defer h.stateMu.Unlock()
 	s := &h.state
-	if !s.Enabled || autonomousLimitReached(s, time.Now().UnixMilli()) {
+	if !s.Enabled || autonomousLimitReached(s, time.Now().UnixMilli()) != "" {
 		return false
 	}
 	h.awaitsRLM.Store(true)

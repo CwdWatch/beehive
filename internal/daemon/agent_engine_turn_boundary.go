@@ -140,7 +140,7 @@ func (e *AgentSessionEngine) RunTurnBoundary(ctx context.Context, emit func(Engi
 		if outcome.Kind == "aborted" {
 			kind, message = CompactionCancelled, "Requested compaction cancelled"
 		}
-		if !e.emitUnsuccessfulCompaction(CompactionRequested, kind, message, emit) {
+		if !e.emitUnsuccessfulCompaction(CompactionRequested, kind, message, pending.Instructions, emit) {
 			return BoundaryRun{Disposition: BoundaryCancelled}
 		}
 		return BoundaryRun{Disposition: BoundaryStoppedForCompaction}

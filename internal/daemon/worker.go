@@ -66,6 +66,8 @@ type Worker struct {
 	Events                  *EventPump
 	Work                    chan struct{}
 	Engine                  SessionEngine
+	scheduled               *workerScheduledJobs
+	scheduledDispatches     sync.Map
 	cancel                  context.CancelFunc
 	turnCancel              context.CancelFunc
 	branchSummaryCancel     context.CancelFunc
@@ -124,6 +126,20 @@ func (w *Worker) closeRecoveryJournal() error {
 
 func NewWorker(config WorkerConfig, engine SessionEngine) *Worker {
 	w := &Worker{Config: config, Core: NewSessionCore(config.ActiveSessionID), Events: NewEventPump(), Work: make(chan struct{}, 1), Engine: engine, stateChanged: make(chan struct{}), attachments: make(map[string][]string), releasedTokens: make(map[string]struct{}), connectionSinks: make(map[string]*ConnectionSink), peerGrants: NewPeerGrantStore(), connectionServeClosed: make(chan struct{}), userBash: NewUserBash(), agentMessages: NewAgentMessageIngest(), contextTree: NewContextTreeCache()}
+	if agentEngine, ok := engine.(*AgentSessionEngine); ok && agentEngine.config.CronStore != nil && agentEngine.config.CronStore.Store != nil {
+		hooks := NewQueueHooks(w)
+		store := &workerCronJobStore{AgentCronJobStore: agentEngine.config.CronStore.Store}
+		jobs := NewScheduledJobs(store, hooks)
+		agentEngine.config.CronStore.Scheduled = jobs
+		previousMutationHook := agentEngine.config.CronStore.MutationHook
+		agentEngine.config.CronStore.MutationHook = func(mutation core.RlmHeartbeatMutation) {
+			jobs.HeartbeatMutation(mutation.Job, mutation.DropQueued)
+			if previousMutationHook != nil {
+				previousMutationHook(mutation)
+			}
+		}
+		w.scheduled = &workerScheduledJobs{jobs: jobs, store: store, hooks: hooks}
+	}
 	return w
 }
 
@@ -134,6 +150,7 @@ func (w *Worker) Start(ctx context.Context) error {
 	}
 	runCtx, cancel := context.WithCancel(ctx)
 	w.cancel = cancel
+	var activeTurnSink *WorkerTurnEventSink
 	runner := &TurnRunner{Worker: w, Core: w.Core, Mu: &w.Mu, Work: w.Work, BeforeExecute: func(_ Lane, batch []QueuedItem) {
 		w.Mu.Lock()
 		for _, item := range batch {
@@ -143,7 +160,7 @@ func (w *Worker) Start(ctx context.Context) error {
 		}
 		w.Mu.Unlock()
 		w.signalStateChanged()
-	}, AfterExecute: func(_ Lane, batch []QueuedItem, _ TurnSettle) {
+	}, AfterExecute: func(_ Lane, batch []QueuedItem, settle TurnSettle, moreQueued bool) {
 		w.Mu.Lock()
 		for _, item := range batch {
 			if item.AdmissionID != nil {
@@ -153,24 +170,29 @@ func (w *Worker) Start(ctx context.Context) error {
 		}
 		w.Mu.Unlock()
 		w.signalStateChanged()
+		if activeTurnSink != nil {
+			activeTurnSink.CloseRunBoundary(settle, moreQueued)
+			activeTurnSink = nil
+		}
 	}, Execute: func(ctx context.Context, lane Lane, batch []QueuedItem) TurnSettle {
+		sink := newWorkerTurnEventSink(w, batch, lane)
+		activeTurnSink = sink
 		if w.Engine == nil {
-			return TurnSettle{Kind: TurnFailed, Text: "session engine is unavailable"}
+			return sink.Finish(fmt.Errorf("session engine is unavailable"))
 		}
 		if len(batch) == 0 {
-			return TurnSettle{Kind: TurnCompleted}
+			return sink.Finish(nil)
 		}
 		turnCtx, turnCancel := context.WithCancel(ctx)
 		w.Mu.Lock()
 		if w.Core.TurnCancelled {
 			w.Mu.Unlock()
 			turnCancel()
-			return TurnSettle{Kind: TurnAborted, Text: AbortedTurnSettleError}
+			return sink.Finish(nil)
 		}
 		w.turnCancel = turnCancel
 		w.Mu.Unlock()
 		defer func() { turnCancel(); w.Mu.Lock(); w.turnCancel = nil; w.Mu.Unlock() }()
-		sink := newWorkerTurnEventSink(w, batch, lane)
 		err := w.Engine.RunPrompt(turnCtx, promptRequest(batch[0], batch, lane), func(event EngineEvent) bool {
 			return turnCtx.Err() == nil && sink.Emit(event)
 		})
@@ -440,19 +462,3 @@ func (w *Worker) Snapshot() SessionCore {
 	}
 	return copy
 }
-	scheduled               *workerScheduledJobs
-	scheduledDispatches     sync.Map
-	if agentEngine, ok := engine.(*AgentSessionEngine); ok && agentEngine.config.CronStore != nil && agentEngine.config.CronStore.Store != nil {
-		hooks := NewQueueHooks(w)
-		store := &workerCronJobStore{AgentCronJobStore: agentEngine.config.CronStore.Store}
-		jobs := NewScheduledJobs(store, hooks)
-		agentEngine.config.CronStore.Scheduled = jobs
-		previousMutationHook := agentEngine.config.CronStore.MutationHook
-		agentEngine.config.CronStore.MutationHook = func(mutation core.RlmHeartbeatMutation) {
-			jobs.HeartbeatMutation(mutation.Job, mutation.DropQueued)
-			if previousMutationHook != nil {
-				previousMutationHook(mutation)
-			}
-		}
-		w.scheduled = &workerScheduledJobs{jobs: jobs, store: store, hooks: hooks}
-	}

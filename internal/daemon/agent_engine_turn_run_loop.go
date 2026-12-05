@@ -151,7 +151,7 @@ func (e *AgentSessionEngine) runOverflowCompaction(ctx context.Context, emit fun
 		if outcome.Kind == "aborted" {
 			kind, message = CompactionCancelled, "Overflow compaction cancelled"
 		}
-		return e.emitUnsuccessfulCompaction(CompactionOverflow, kind, message, emit) && kind != CompactionCancelled
+		return e.emitUnsuccessfulCompaction(CompactionOverflow, kind, message, nil, emit) && kind != CompactionCancelled
 	}
 	result, err := CompactionResultValue(outcome.Run.Result, outcome.Run.Entry)
 	if err != nil {

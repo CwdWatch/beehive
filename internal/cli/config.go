@@ -2,6 +2,8 @@ package cli
 
 import (
 	"encoding/json"
+
+	"github.com/csmoke66/beehive/internal/daemon"
 	"os"
 	"path/filepath"
 	"strings"

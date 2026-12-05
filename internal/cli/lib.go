@@ -179,15 +179,15 @@ func mainImplWithRuntime(args []string, runtime Runtime) (int, error) {
 	options := RunOptions{AppMode: appMode, Config: RuntimeConfigFromArgs(parsed, cwd, agentDir, sessionDir, appMode, telemetryDisabled), Session: SessionOptions{ContinueRecent: parsed.Continue, ResumeBare: parsed.ResumeBare, Resume: parsed.Resume, Fork: parsed.Fork, NoSession: parsed.NoSession, SessionDir: sessionDir, CwdFromFlag: parsed.Cwd != nil}, Messages: messages, InitialMessage: initial, InitialImages: imageValues, FileArgs: append([]string(nil), parsed.FileArgs...), DaemonSocket: parsed.DaemonSocket, ListModels: parsed.ListModels, Verbose: parsed.Verbose, Offline: parsed.Offline}
 	return runtime.Run(options)
 }
-func nodeStyleError(err error, syscall, from, to string) string {
+func nodeStyleError(err error, operation, from, to string) string {
 	if os.IsNotExist(err) {
-		return fmt.Sprintf("ENOENT: no such file or directory, %s '%s' -> '%s'", syscall, from, to)
+		return fmt.Sprintf("ENOENT: no such file or directory, %s '%s' -> '%s'", operation, from, to)
 	}
 	if errors.Is(err, syscall.ENOTDIR) {
-		return fmt.Sprintf("ENOTDIR: not a directory, %s '%s' -> '%s'", syscall, from, to)
+		return fmt.Sprintf("ENOTDIR: not a directory, %s '%s' -> '%s'", operation, from, to)
 	}
 	if os.IsPermission(err) {
-		return fmt.Sprintf("EACCES: permission denied, %s '%s' -> '%s'", syscall, from, to)
+		return fmt.Sprintf("EACCES: permission denied, %s '%s' -> '%s'", operation, from, to)
 	}
 	return err.Error()
 }

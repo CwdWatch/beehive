@@ -22,6 +22,7 @@ type AutonomousBoundaryMirror struct {
 // BuiltHandles snapshots the handles needed while a core session is blocked in a turn.
 type BuiltHandles struct {
 	Goal                    GoalRuntimeHandles
+	GoalPersistenceMu       sync.Mutex
 	PendingGoalContinuation *atomic.Bool
 	TurnAgent               *agent.Agent
 	AutonomousBoundary      AutonomousBoundaryMirror

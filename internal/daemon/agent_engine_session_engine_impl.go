@@ -98,8 +98,13 @@ func (e *AgentSessionEngine) BindSessionOperations(prompt func(context.Context, 
 	e.operations.Bind(prompt, compact, side, abort)
 }
 
-// RunPrompt implements SessionEngine by forwarding to the bound core session.
+// RunPrompt applies overflow recovery around a normal model turn.
 func (e *AgentSessionEngine) RunPrompt(ctx context.Context, request PromptRequest, emit func(EngineEvent) bool) error {
+	return e.RunPromptWithOverflow(ctx, request, emit)
+}
+
+// runPromptInner forwards one model turn to the bound core session.
+func (e *AgentSessionEngine) runPromptInner(ctx context.Context, request PromptRequest, emit func(EngineEvent) bool) error {
 	if strings.HasPrefix(request.Message, "/skill:") {
 		request.Message = e.ExpandSkillSubmission(ctx, request.Message)
 	}

@@ -82,8 +82,8 @@ func (s *Supervisor) AdoptPersistedWorkers(ctx context.Context) error {
 	}
 	wg.Wait()
 	total := uint64(0)
-	for _, count := range counts {
-		total += count.Load()
+	for i := range counts {
+		total += counts[i].Load()
 	}
 	if total > 0 {
 		s.noteWorkerAdoption(counts[AdoptionAdoptedLive].Load(), counts[AdoptionRevived].Load(), counts[AdoptionSkippedIdle].Load(), counts[AdoptionStopped].Load(), counts[AdoptionFailed].Load())

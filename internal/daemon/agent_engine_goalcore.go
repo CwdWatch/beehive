@@ -21,9 +21,9 @@ type kernelCronBinding struct{ activeSessionID, sessionID, sessionFile, cwd stri
 func (e *AgentSessionEngine) PersistMaxDepthState(maxDepth uint64) {
 	if handles := e.LiveHandles(); handles != nil && handles.Goal.Session != nil {
 		payload, _ := json.Marshal(map[string]uint64{"maxDepth": maxDepth})
-		handles.Goal.mu.Lock()
+		handles.GoalPersistenceMu.Lock()
 		_, err := handles.Goal.Session.AppendCustomEntry(maxDepthStateEntry, json.RawMessage(payload))
-		handles.Goal.mu.Unlock()
+		handles.GoalPersistenceMu.Unlock()
 		if err != nil {
 			log.Printf("beehive: failed to persist %s: %v", maxDepthStateEntry, err)
 		}
