@@ -1,6 +1,7 @@
 package types
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 )
@@ -9,9 +10,31 @@ func (b UserContentBlock) MarshalJSON() ([]byte, error) {
 	if len(b.Raw) > 0 {
 		switch b.Type {
 		case "text":
-			return reorderJSON(b.Raw, []string{"type", "text", "textSignature"}), nil
+			var object OrderedObject
+			if err := json.Unmarshal(b.Raw, &object); err != nil {
+				return nil, err
+			}
+			text, _ := json.Marshal(b.Text)
+			object.Set("text", text)
+			raw, err := json.Marshal(object)
+			if err != nil {
+				return nil, err
+			}
+			return reorderJSON(raw, []string{"type", "text", "textSignature"}), nil
 		case "image", "video":
-			return reorderJSON(b.Raw, []string{"type", "data", "mimeType"}), nil
+			var object OrderedObject
+			if err := json.Unmarshal(b.Raw, &object); err != nil {
+				return nil, err
+			}
+			data, _ := json.Marshal(b.Data)
+			mime, _ := json.Marshal(b.MimeType)
+			object.Set("data", data)
+			object.Set("mimeType", mime)
+			raw, err := json.Marshal(object)
+			if err != nil {
+				return nil, err
+			}
+			return reorderJSON(raw, []string{"type", "data", "mimeType"}), nil
 		default:
 			return b.Raw, nil
 		}
@@ -32,6 +55,8 @@ func (b *UserContentBlock) UnmarshalJSON(raw []byte) error {
 		return e
 	}
 	if m == nil {
+		b.Type = ""
+		b.Raw = append(b.Raw[:0], raw...)
 		return nil
 	}
 	_ = json.Unmarshal(m["type"], &b.Type)
@@ -64,7 +89,7 @@ func (b *UserContentBlock) UnmarshalJSON(raw []byte) error {
 	return nil
 }
 func (b AssistantContentBlock) MarshalJSON() ([]byte, error) {
-	if len(b.Raw) > 0 {
+	if len(b.Raw) > 0 && b.Text == nil && b.Thinking == nil && b.ToolCall == nil {
 		switch b.Type {
 		case "text":
 			return reorderJSON(b.Raw, []string{"type", "text", "textSignature"}), nil
@@ -142,15 +167,18 @@ func (c UserContent) MarshalJSON() ([]byte, error) {
 	return json.Marshal(c.Blocks)
 }
 func (c *UserContent) UnmarshalJSON(raw []byte) error {
+	raw = bytes.TrimSpace(raw)
 	if len(raw) > 0 && raw[0] == '"' {
+		c.Blocks = nil
 		return json.Unmarshal(raw, &c.Text)
 	}
-	return json.Unmarshal(raw, &c.Blocks)
+	if len(raw) > 0 && raw[0] == '[' {
+		c.Text = ""
+		return json.Unmarshal(raw, &c.Blocks)
+	}
+	return fmt.Errorf("user content must be a string or block array")
 }
 func (m Message) MarshalJSON() ([]byte, error) {
-	if len(m.Raw) > 0 {
-		return m.Raw, nil
-	}
 	switch {
 	case m.User != nil:
 		return taggedRole("user", m.User)
@@ -185,16 +213,23 @@ func (m *Message) UnmarshalJSON(raw []byte) error {
 	}
 }
 func taggedRole(role string, v any) ([]byte, error) {
-	b, e := json.Marshal(v)
-	if e != nil {
-		return nil, e
+	b, err := json.Marshal(v)
+	if err != nil {
+		return nil, err
 	}
-	var m map[string]json.RawMessage
-	if e = json.Unmarshal(b, &m); e != nil {
-		return nil, e
+	var object OrderedObject
+	if err = json.Unmarshal(b, &object); err != nil {
+		return nil, err
 	}
-	m["role"], _ = json.Marshal(role)
-	return json.Marshal(m)
+	out := NewOrderedObject()
+	encodedRole, _ := json.Marshal(role)
+	out.Set("role", encodedRole)
+	for _, key := range object.Keys {
+		if key != "role" {
+			out.Set(key, object.Values[key])
+		}
+	}
+	return json.Marshal(out)
 }
 
 func jsonStringValue(raw json.RawMessage, out *string) bool {

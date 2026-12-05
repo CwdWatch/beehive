@@ -3,6 +3,7 @@ package types
 import (
 	"encoding/json"
 	"fmt"
+	"reflect"
 )
 
 func encodeOrdered(fields []struct {
@@ -12,6 +13,10 @@ func encodeOrdered(fields []struct {
 	o := NewOrderedObject()
 	for _, f := range fields {
 		if f.v == nil {
+			continue
+		}
+		value := reflect.ValueOf(f.v)
+		if (value.Kind() == reflect.Ptr || value.Kind() == reflect.Map || value.Kind() == reflect.Slice || value.Kind() == reflect.Interface) && value.IsNil() {
 			continue
 		}
 		b, e := json.Marshal(f.v)
