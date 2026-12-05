@@ -37,7 +37,14 @@ func TestAdoptChildUsageRoutesAndTransfersRegistrations(t *testing.T) {
 	e := &AgentSessionEngine{children: NewSupervisorChildSessions(nil, "", "", "")}
 	e.adoptChildUsage(&core.SessionEngine{RlmUsage: first})
 	next := core.NewRlmChildUsageAttributions(store)
-	e.adoptChildUsage(&core.SessionEngine{RlmUsage: next})
+	if _, err := e.Session(context.Background(), func(context.Context) (any, error) {
+		return &core.SessionEngine{RlmUsage: next}, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if sink, ok := e.children.UsageSink().(ProducerUsageSink); !ok || sink.Producer != next {
+		t.Fatal("child usage sink still points at the old session")
+	}
 	report := RLMChildUsageReport{ReportID: "r", ChildID: "child", Batches: []ChildUsageBatch{{Origin: ChildUsageSpawnTask, Usage: childUsageFixture(3, 1, 4, 0)}}}
 	if !e.children.UsageSink().Record(report) {
 		t.Fatal("report rejected")

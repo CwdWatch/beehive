@@ -225,6 +225,7 @@ func (e *AgentSessionEngine) Session(ctx context.Context, build func(context.Con
 	}
 	flight.session, flight.err = session, err
 	if err == nil {
+		e.adoptChildUsage(session)
 		e.session = session
 	}
 	e.building = nil
