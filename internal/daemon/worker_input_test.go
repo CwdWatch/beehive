@@ -403,3 +403,16 @@ func TestWorkerAbortRetryMarksPendingCancellation(t *testing.T) {
 		t.Fatalf("abort retry: %+v", response)
 	}
 }
+
+func TestWorkerWaitForHeadlessCompletionReturnsDisabledStatus(t *testing.T) {
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "s1"}, nil)
+	worker.Core.Created = true
+	response := worker.DispatchCommand(context.Background(), "wait_for_headless_completion", nil)
+	if !response.Success {
+		t.Fatalf("headless completion: %+v", response)
+	}
+	data := response.Data.(map[string]any)
+	if data["enabled"] != false || data["outstandingBackgroundJobs"] != uint64(0) {
+		t.Fatalf("status: %#v", data)
+	}
+}

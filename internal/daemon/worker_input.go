@@ -848,3 +848,36 @@ func (w *Worker) HandleAbortRetry() DaemonResponse {
 	w.Mu.Unlock()
 	return responseSuccess(nil, command, nil)
 }
+
+// HandleWaitForHeadlessCompletion waits for a quiescent worker and returns autonomous status.
+func (w *Worker) HandleWaitForHeadlessCompletion(ctx context.Context) DaemonResponse {
+	const command = "wait_for_headless_completion"
+	if w == nil || w.Core == nil {
+		return responseFailure(nil, command, "Session is not available", nil)
+	}
+	w.Mu.Lock()
+	created := w.Core.Created
+	w.Mu.Unlock()
+	if !created {
+		return responseFailure(nil, command, "Session is not available", nil)
+	}
+	if err := w.WaitForIdle(ctx); err != nil {
+		return responseFailure(nil, command, err.Error(), nil)
+	}
+	status := core.AgentAutonomousStatus{}
+	if engine, ok := w.Engine.(interface {
+		AutonomousStatus() core.AgentAutonomousStatus
+	}); ok {
+		status = engine.AutonomousStatus()
+	}
+	raw, err := json.Marshal(status)
+	if err != nil {
+		return responseFailure(nil, command, err.Error(), nil)
+	}
+	data := map[string]any{}
+	if err = json.Unmarshal(raw, &data); err != nil {
+		return responseFailure(nil, command, err.Error(), nil)
+	}
+	data["outstandingBackgroundJobs"] = uint64(0)
+	return responseSuccess(nil, command, data)
+}
