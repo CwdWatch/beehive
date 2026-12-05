@@ -13,7 +13,7 @@ type clientTestSink struct {
 	fail     bool
 }
 
-func (s *clientTestSink) Send(_ context.Context, events []TelemetryEvent) (SinkOutcome, error) {
+func (s *clientTestSink) Send(_ context.Context, _ string, events []TelemetryEvent) (SinkOutcome, error) {
 	s.calls.Add(1)
 	if s.outcomes != nil {
 		s.outcomes <- append([]TelemetryEvent(nil), events...)

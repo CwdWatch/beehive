@@ -416,7 +416,7 @@ func (w *clientWorker) flushFinal() {
 }
 
 func (w *clientWorker) send(sink TelemetrySink, events []TelemetryEvent) bool {
-	outcome, err := sink.Send(context.Background(), events)
+	outcome, err := sink.Send(context.Background(), w.client.installID, events)
 	return err == nil && outcome.Dropped == 0
 }
 
