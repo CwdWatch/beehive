@@ -105,7 +105,7 @@ type ScheduledJobHooks interface {
 	HeartbeatActivity() core.HeartbeatSessionActivity
 	QueueScheduledFire(context.Context, core.AgentCronJob) (ScheduledJobOutcome, error)
 	BeginDispatch(core.AgentCronDispatch) func()
-	RemoveQueuedHeartbeat(core.AgentCronJob, HeartbeatInboxRoute)
+	RemoveQueuedHeartbeat(core.AgentCronJob)
 	OnScheduledJobError(core.AgentCronJob, error)
 	NowMillis() uint64
 	SetHeartbeatInboxRoute(HeartbeatInboxRoute)

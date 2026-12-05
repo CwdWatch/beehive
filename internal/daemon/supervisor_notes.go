@@ -2,6 +2,8 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"os"
 	"strings"
 	"time"
@@ -94,8 +96,45 @@ func (s *Supervisor) telemetryRecordingOn() bool {
 	if err != nil {
 		cwd = ""
 	}
-	switchValue := TelemetryEnabledSwitch(cwd, s.options.AgentDir)
-	return switchValue.Enabled()
+	settings := core.CreateSettingsManager(cwd, s.options.AgentDir)
+	return core.ResolveTelemetrySwitch(settings.TelemetryEnabledSetting()).Enabled()
+}
+
+func (s *Supervisor) initializeTelemetry() error {
+	installID, err := telemetry.InstallID(s.options.AgentDir)
+	if err != nil {
+		return err
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		cwd = ""
+	}
+	settings := core.CreateSettingsManager(cwd, s.options.AgentDir)
+	localMirror := true
+	if data, err := json.Marshal(settings.Settings()); err == nil {
+		var persisted struct {
+			Telemetry *struct {
+				LocalMirror *bool `json:"localMirror"`
+			} `json:"telemetry"`
+		}
+		if json.Unmarshal(data, &persisted) == nil && persisted.Telemetry != nil && persisted.Telemetry.LocalMirror != nil {
+			localMirror = *persisted.Telemetry.LocalMirror
+		}
+	}
+	config := telemetry.NewTelemetryClientConfig(installID)
+	config.BaseProperties = telemetry.BaseProperties("daemon")
+	config.Enabled = func() bool {
+		settings := core.CreateSettingsManager(cwd, s.options.AgentDir)
+		return core.ResolveTelemetrySwitch(settings.TelemetryEnabledSetting()).Enabled()
+	}
+	if localMirror {
+		config.Sinks = []telemetry.TelemetrySink{telemetry.NewFileSink(s.options.AgentDir)}
+	}
+	client := telemetry.NewTelemetryClient(config)
+	s.telemMu.Lock()
+	s.telem = client
+	s.telemMu.Unlock()
+	return nil
 }
 
 // noteDaemonEvent aggregates frequent supervision events; opted-out events are discarded so
@@ -120,10 +159,10 @@ func (s *Supervisor) countDaemonEvent(update func(*DaemonEventCounts)) {
 	}
 	s.daemonEventCountsMu.Lock()
 	defer s.daemonEventCountsMu.Unlock()
-	update(s.daemonEventCounts)
+	update(&s.daemonEventCounts)
 	if time.Since(s.daemonEventCounts.windowStarted) >= daemonEventSummaryWindow {
-		sendDaemonEventSummary(client, *s.daemonEventCounts)
-		*s.daemonEventCounts = NewDaemonEventCounts()
+		sendDaemonEventSummary(client, s.daemonEventCounts)
+		s.daemonEventCounts = NewDaemonEventCounts()
 	}
 }
 
@@ -173,8 +212,23 @@ func (s *Supervisor) flushTelemetryOnExit(ctx context.Context) {
 	}
 	_ = client.Shutdown(ctx)
 }
+
+// ReportDormantScheduledJobs logs due jobs on saved sessions that were not adopted.
+func (s *Supervisor) ReportDormantScheduledJobs(ctx context.Context) {
+	if ctx.Err() != nil {
+		return
+	}
+	_, jobs := s.passiveCronStore()
+	dormant := DormantScheduledJobs(jobs, NowMillis(), s.liveSessionFiles())
+	for _, job := range dormant {
+		s.logLine(fmt.Sprintf("scheduled job %s on %s is due but stays dormant: no session auto-boots on daemon start (resume the session to arm its schedule; the heartbeat catalog surfaces it)", job.ID, job.SessionFile))
+	}
+	if len(dormant) != 0 {
+		s.logLine(fmt.Sprintf("%d due scheduled job(s) stayed dormant on not-running sessions (no auto-resume)", len(dormant)))
+	}
+}
 func (s *Supervisor) publishSessionEvent(activeSessionID string, payload any) {
-	result := s.sessionSubscribers.Publish(activeSessionID, payload)
+	result := s.subscribers.Publish(activeSessionID, payload)
 	if len(result.Lagged) != 0 {
 		s.logLine("clients " + strings.Join(result.Lagged, ", ") + " lagged on the session event queue: frames dropped (session " + activeSessionID + ")")
 	}
@@ -195,8 +249,7 @@ func (s *Supervisor) rlmSpawnLedgerFor(sessionDir *string) (*RlmSpawnLedger, err
 		}
 	}
 	newLedger := func() *RlmSpawnLedger {
-		log := NewRotatingLog(DaemonLogPath(s.options.SocketPath, s.options.AgentDir))
-		return NewRLMChildLedger(s.options.AgentDir, requested, func(message string) { log.Append("[" + NowISO() + "] " + message) })
+		return NewRLMChildLedger(s.options.AgentDir, requested)
 	}
 	if requested != defaultDir {
 		return newLedger(), nil

@@ -149,8 +149,8 @@ func (w *Worker) HandleWorkerConnection(ctx context.Context, conn net.Conn) erro
 		if err := json.Unmarshal(frame.Header, &header); err != nil {
 			return fmt.Errorf("invalid worker frame header: %w", err)
 		}
-		var payload any
-		if err := json.Unmarshal(frame.Payload, &payload); err != nil {
+		var decodedPayload any
+		if err := json.Unmarshal(frame.Payload, &decodedPayload); err != nil {
 			return fmt.Errorf("invalid worker command JSON for %s: %w", header.CommandType, err)
 		}
 		role := c.getRole()
@@ -196,9 +196,9 @@ func (w *Worker) HandleWorkerConnection(ctx context.Context, conn net.Conn) erro
 			continue
 		}
 		requestID, command := header.RequestID, header.CommandType
-		payload := append(json.RawMessage(nil), frame.Payload...)
+		payloadRaw := append(json.RawMessage(nil), frame.Payload...)
 		if role == workerSupervisor && command == "worker_register_peer_transport" {
-			grant, err := parsePeerGrantRegistration(payload)
+			grant, err := parsePeerGrantRegistration(payloadRaw)
 			if err != nil {
 				c.writeFailure(requestID, command, err.Error())
 			} else if err := w.RegisterPeerGrant(grant, c.generation); err != nil {
@@ -210,13 +210,13 @@ func (w *Worker) HandleWorkerConnection(ctx context.Context, conn net.Conn) erro
 		}
 		if role == workerSessionClient && (command == "attach" || command == "detach") {
 			var fields map[string]json.RawMessage
-			if json.Unmarshal(payload, &fields) == nil {
+			if json.Unmarshal(payloadRaw, &fields) == nil {
 				fields["connectionToken"], _ = json.Marshal(token)
-				payload, _ = json.Marshal(fields)
+				payloadRaw, _ = json.Marshal(fields)
 			}
 		}
 		if role == workerSupervisor && command == "shutdown" {
-			response := w.DispatchCommand(ctx, command, payload)
+			response := w.DispatchCommand(ctx, command, payloadRaw)
 			c.writeResponse(requestID, response)
 			if response.Success {
 				if err := w.closeWorkerListener(ctx); err != nil {
@@ -227,7 +227,7 @@ func (w *Worker) HandleWorkerConnection(ctx context.Context, conn net.Conn) erro
 			continue
 		}
 		go func() {
-			response := w.DispatchCommand(ctx, command, payload)
+			response := w.DispatchCommand(ctx, command, payloadRaw)
 			if role == workerSupervisor && command == "create" && response.Success {
 				w.recoveryMu.Lock()
 				w.recoveryJournalReady = true

@@ -48,7 +48,16 @@ func (w *Worker) HandleSetSessionContext(payload json.RawMessage) DaemonResponse
 		return responseFailure(nil, command, "Session is still initializing", nil)
 	}
 	current := core.BuildSessionContext(store.BranchFileEntries(), store.ActiveLeafID())
-	changed, err := ApplyEditedContext(store, messages, current.Messages, time.Now(), nil)
+	currentMessages := make([]json.RawMessage, 0, len(current.Messages))
+	for _, message := range current.Messages {
+		encoded, err := json.Marshal(message)
+		if err != nil {
+			w.Mu.Unlock()
+			return responseFailure(nil, command, fmt.Sprintf("Could not encode current context: %v", err), nil)
+		}
+		currentMessages = append(currentMessages, encoded)
+	}
+	changed, err := ApplyEditedContext(store, messages, currentMessages, time.Now(), nil)
 	if err != nil {
 		w.Mu.Unlock()
 		return responseFailure(nil, command, err.Error(), nil)

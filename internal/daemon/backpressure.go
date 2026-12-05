@@ -1,7 +1,5 @@
 package daemon
 
-import "encoding/json"
-
 const (
 	WorkerInflightCapacity     = 128
 	EventRingCapacity          = 4096
@@ -22,6 +20,5 @@ const (
 
 func workerOverloadedResponse(commandType, workerID string) WorkerReply {
 	response := responseFailure(nil, commandType, "Session worker "+workerID+" is overloaded; retry later", map[string]any{"code": "worker_overloaded"})
-	payload, _ := json.Marshal(response)
-	return WorkerReply{Typed: payload}
+	return WorkerReply{Typed: &response}
 }

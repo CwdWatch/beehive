@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"strings"
 	"sync"
@@ -202,17 +203,67 @@ func (e *AgentSessionEngine) RunPrompt(ctx context.Context, request PromptReques
 	expandTemplates := true
 	options := core.PromptOptions{StreamingBehavior: behavior, ExpandPromptTemplates: &expandTemplates, QueueIfBusy: behavior != nil, Batch: batch}
 	var stopped atomic.Bool
+	var settledAssistant atomic.Bool
+	var abortedAssistant atomic.Bool
+	var trackedEmit func(EngineEvent) bool
+	if emit != nil {
+		trackedEmit = e.GoalTrackingEmit(emit)
+	}
 	subscription := handles.TurnAgent.Subscribe(func(event agent.AgentEvent, _ agent.AbortSignal) error {
 		if ctx.Err() != nil {
+			abortedAssistant.Store(true)
 			return ctx.Err()
+		}
+		var budgetSteer *types.CustomMessage
+		if event.Kind == "messageEnd" && event.Message != nil && event.Message.Assistant != nil {
+			assistant := event.Message.Assistant
+			settledAssistant.Store(true)
+			abortedAssistant.Store(assistant.StopReason == agent.StopReasonAborted)
+			if assistant.StopReason != agent.StopReasonError && assistant.StopReason != agent.StopReasonAborted {
+				if session := handles.AutonomousBoundary.Session; session != nil {
+					usage := types.Usage{
+						Input:       assistant.Usage.Input,
+						Output:      assistant.Usage.Output,
+						CacheRead:   assistant.Usage.CacheRead,
+						CacheWrite:  assistant.Usage.CacheWrite,
+						TotalTokens: assistant.Usage.TotalTokens,
+						Cost: types.UsageCost{
+							Input:      types.JsNumber(assistant.Usage.Cost.Input),
+							Output:     types.JsNumber(assistant.Usage.Cost.Output),
+							CacheRead:  types.JsNumber(assistant.Usage.Cost.CacheRead),
+							CacheWrite: types.JsNumber(assistant.Usage.Cost.CacheWrite),
+							Total:      types.JsNumber(assistant.Usage.Cost.Total),
+						},
+					}
+					outcome, err := session.RecordGoalUsage(fmt.Sprintf("a-%d", assistant.Timestamp), usage)
+					if err != nil {
+						log.Printf("beehive: failed to record goal usage: %v", err)
+					} else if outcome == core.UsageOutcomeBudgetReached {
+						budgetSteer = session.GoalBudgetLimitSteer()
+					}
+				}
+			}
 		}
 		value, ok, err := agentEventValue(event)
 		if err != nil {
 			return err
 		}
-		if ok && emit != nil && !emit(value) {
+		if ok && trackedEmit != nil && !trackedEmit(value) {
 			stopped.Store(true)
 			return errors.New("engine event emission stopped")
+		}
+		if budgetSteer != nil {
+			customMessage, err := json.Marshal(budgetSteer)
+			if err != nil {
+				log.Printf("beehive: failed to encode goal budget steering item: %v", err)
+			} else {
+				update := goalUpdateForHandles(handles)
+				var updatePtr *json.RawMessage
+				if len(update) > 0 {
+					updatePtr = &update
+				}
+				e.AdmitGoal(GoalTurnEndWork{Request: PromptRequest{Source: "user", CustomMessage: customMessage}, GoalUpdate: updatePtr, BudgetLimit: true})
+			}
 		}
 		return nil
 	})
@@ -234,6 +285,12 @@ func (e *AgentSessionEngine) RunPrompt(ctx context.Context, request PromptReques
 	}
 	if stopped.Load() {
 		return context.Canceled
+	}
+	if settledAssistant.Load() && !abortedAssistant.Load() && !errors.Is(promptErr, context.Canceled) {
+		workUnsettled := e.refreshGoalContinuationWork()
+		if _, err := e.admitGoalContinuation(ctx, core.ContinuationTriggerTurnEnd, workUnsettled); err != nil {
+			return errors.Join(promptErr, err)
+		}
 	}
 	return promptErr
 }
@@ -364,7 +421,7 @@ func (e *AgentSessionEngine) SetQueueModes(steering, followUp string) {
 
 // RestoreSessionModel reloads the active session's persisted model choice.
 func (e *AgentSessionEngine) RestoreSessionModel(path string) error {
-	e.SetSessionFile(path)
+	e.SetSessionFile(&path)
 	e.RestoreSessionModelWithContext(path, nil)
 	return nil
 }

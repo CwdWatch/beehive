@@ -126,10 +126,13 @@ func (s *Supervisor) routeCommandOn(ctx context.Context, resident *ResidentWorke
 		return WorkerReply{}, WorkerRouteTimedOut
 	}
 	request := WorkerRequest{RequestID: requestID, CommandType: commandType, Payload: payload}
-	sent := false
+	sendCtx, cancelSend := context.WithDeadline(ctx, deadline)
+	defer cancelSend()
 	if admission == ClientRequest {
 		commandChannel.mu.Lock()
-		if !commandChannel.closed {
+		closed := commandChannel.closed
+		sent := false
+		if !closed {
 			select {
 			case commandChannel.items <- request:
 				sent = true
@@ -137,29 +140,22 @@ func (s *Supervisor) routeCommandOn(ctx context.Context, resident *ResidentWorke
 			}
 		}
 		commandChannel.mu.Unlock()
-	} else if err := commandChannel.send(ctx, request); err == nil {
-		sent = true
-	}
-	if !sent {
-		if admission == ClientRequest {
+		if closed {
+			resident.CancelPending(requestID)
+			return WorkerReply{}, WorkerRouteNotConnected
+		}
+		if !sent {
 			resident.CancelPending(requestID)
 			s.noteDaemonEvent("worker_overloaded", "")
 			return workerOverloadedResponse(commandType, resident.WorkerID), nil
 		}
-		timer := time.NewTimer(time.Until(deadline))
-		defer timer.Stop()
-		select {
-		case commandChannel <- request:
-			sent = true
-		case <-ctx.Done():
-			resident.CancelPending(requestID)
-			return WorkerReply{}, WorkerRouteTimedOut
-		case <-timer.C:
-			resident.CancelPending(requestID)
+	} else if err := commandChannel.send(sendCtx, request); err != nil {
+		resident.CancelPending(requestID)
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return WorkerReply{}, WorkerRouteTimedOut
 		}
+		return WorkerReply{}, WorkerRouteNotConnected
 	}
-	_ = sent
 	timer := time.NewTimer(time.Until(deadline))
 	defer timer.Stop()
 	select {
@@ -167,11 +163,8 @@ func (s *Supervisor) routeCommandOn(ctx context.Context, resident *ResidentWorke
 		if !ok {
 			return WorkerReply{}, WorkerRouteSocketClosed
 		}
-		if response, err := result.TypedResponse(); err == nil {
-			var typed DaemonResponse
-			if json.Unmarshal(response, &typed) == nil && !typed.Success && typed.Error != nil && *typed.Error == WorkerNotConnected {
-				return WorkerReply{}, WorkerRouteNotConnected
-			}
+		if response, err := result.TypedResponse(); err == nil && !response.Success && response.Error != nil && *response.Error == WorkerNotConnected {
+			return WorkerReply{}, WorkerRouteNotConnected
 		}
 		return result, nil
 	case <-ctx.Done():
@@ -439,20 +432,12 @@ func FailUnsentRequest(resident *ResidentWorker, requestID string) {
 	response := responseFailure(&id, "route", WorkerNotConnected, nil)
 	payload, err := json.Marshal(response)
 	if err == nil {
-		resident.ResolvePending(requestID, WorkerReply{Typed: payload})
+		resident.ResolvePending(requestID, WorkerReply{Typed: &response})
 	}
 }
 
 func decodeTypedDaemonResponse(reply WorkerReply) (DaemonResponse, error) {
-	payload, err := reply.TypedResponse()
-	if err != nil {
-		return DaemonResponse{}, err
-	}
-	var response DaemonResponse
-	if err := json.Unmarshal(payload, &response); err != nil {
-		return DaemonResponse{}, err
-	}
-	return response, nil
+	return reply.TypedResponse()
 }
 
 func (s *Supervisor) routeCommandTyped(ctx context.Context, resident *ResidentWorker, commandType string, payload json.RawMessage, timeout time.Duration, admission RouteAdmission) (DaemonResponse, error) {

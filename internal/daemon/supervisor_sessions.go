@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -8,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/csmoke66/beehive/internal/core"
 )
 
 // SavedSessionSummary builds the inactive-session summary exposed by list --all.
@@ -78,6 +81,13 @@ func CountFactorySpecs(info SessionInfo) (int, error) {
 	return StoredFactorySpecCount(dir)
 }
 
+// StoredFactorySpecCount reads the local harness factory entries for a saved session.
+func StoredFactorySpecCount(sessionArtifactDir string) (int, error) {
+	localHarnessDir := core.GetLocalHarnessStateDir(sessionArtifactDir)
+	state := core.LoadHarnessState(localHarnessDir, core.HarnessScopeLocal)
+	return len(state.Entries[core.RefinementKindFactory]), nil
+}
+
 // StoredFactorySpecs collects factory counts off the serving path for one catalog page.
 func StoredFactorySpecs(infos []SessionInfo) (map[string]int, error) {
 	result := make(map[string]int)
@@ -91,6 +101,14 @@ func StoredFactorySpecs(infos []SessionInfo) (map[string]int, error) {
 		}
 	}
 	return result, nil
+}
+
+func (s *Supervisor) liveSessionFiles() map[string]struct{} {
+	files := make(map[string]struct{})
+	for _, file := range s.registry.SessionFiles() {
+		files[CanonicalSessionPath(file)] = struct{}{}
+	}
+	return files
 }
 
 // SessionListItemFrame creates one streamed saved-session catalog item.
@@ -509,7 +527,7 @@ func (s *Supervisor) recordRlmChildAdmission(ctx context.Context, command Daemon
 	if err := ledger.Append(record); err != nil {
 		return fmt.Errorf("append RLM ledger spawn: %w", err)
 	}
-	display := RlmSubagentDisplayEntry{Type: "rlm_subagent", ChildID: childID, SessionName: name, SessionDir: sessionDir, SessionFile: child, Status: "running", CreatedAt: NowMillis()}
+	display := RLMSubagentDisplayEntry{Type: "rlm_subagent", ChildID: childID, SessionName: name, SessionDir: sessionDir, SessionFile: child, Status: "running", CreatedAt: NowMillis()}
 	_ = json.Unmarshal(payload.RuntimeMetadata["rlmParentNodeId"], &display.RLMParentNodeID)
 	_ = json.Unmarshal(payload.RuntimeMetadata["prompt"], &display.Prompt)
 	_ = json.Unmarshal(payload.RuntimeMetadata["spawnCode"], &display.SpawnCode)
@@ -568,7 +586,7 @@ func (s *Supervisor) BindingTarget(selector string) *ResidentWorker {
 	if resident == nil {
 		return nil
 	}
-	if resident.Descriptor.RootSessionID != *binding.SessionID {
+	if resident.Descriptor.RootSessionID == nil || *resident.Descriptor.RootSessionID != *binding.SessionID {
 		return nil
 	}
 	if resident.RouteState().End != WorkerLive {

@@ -6,6 +6,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/csmoke66/beehive/internal/core"
 )
 
 func TestTurnRunnerPicksAndSettlesQueuedBatch(t *testing.T) {
@@ -30,12 +32,54 @@ func TestTurnRunnerPicksAndSettlesQueuedBatch(t *testing.T) {
 	<-finished
 }
 
+func TestTurnRunnerDoesNotCountForegroundTurnAsIgnoredWake(t *testing.T) {
+	coreState := NewSessionCore("s")
+	coreState.IgnoredBackgroundWakes = ignoredWakeLimit - 1
+	done := make(chan TurnSettle, 1)
+	coreState.Steering = []QueuedItem{{Message: "human", Priority: PriorityHuman, Done: done, Policy: TurnQueued}}
+	inbox := core.NewMemorySessionInbox()
+	inbox.Push(core.InboxNotice{Text: "unread"}, 1)
+	engine, err := NewAgentSessionEngine(AgentEngineConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine.SetInbox(inbox)
+	worker := &Worker{Core: coreState, Engine: engine}
+	work := make(chan struct{}, 1)
+	work <- struct{}{}
+	ctx, cancel := context.WithCancel(context.Background())
+	runner := TurnRunner{
+		Core:   coreState,
+		Mu:     &worker.Mu,
+		Work:   work,
+		Worker: worker,
+		Execute: func(context.Context, Lane, []QueuedItem) TurnSettle {
+			return TurnSettle{Kind: TurnCompleted}
+		},
+	}
+	finished := make(chan struct{})
+	go func() { runner.Run(ctx); close(finished) }()
+	select {
+	case result := <-done:
+		if result.Kind != TurnCompleted {
+			t.Fatalf("settle %v", result.Kind)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("turn did not settle")
+	}
+	cancel()
+	<-finished
+	if coreState.IgnoredBackgroundWakes != 0 {
+		t.Fatalf("foreground turn changed ignored wake count to %d", coreState.IgnoredBackgroundWakes)
+	}
+}
+
 func TestSettleIdleRequeuesUnacceptedShutdownTail(t *testing.T) {
 	core := NewSessionCore("s")
 	core.Busy = true
 	core.ShutdownRequested = true
 	core.Steering = []QueuedItem{{Message: "already queued"}}
-	queueKey := INBOX_LOW_PIGGYBACK_QUEUE_KEY
+	queueKey := InboxLowPiggybackQueueKey
 	batch := []QueuedItem{
 		{Message: "accepted"},
 		{Message: "restore"},

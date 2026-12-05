@@ -38,6 +38,13 @@ func (m *SettingsManager) GetBranchSummarySkipPrompt() bool {
 	return m.merged.branchSummary != nil && m.merged.branchSummary.SkipPrompt != nil && *m.merged.branchSummary.SkipPrompt
 }
 
+func (m *SettingsManager) GetCompactionKeepRecentTokens() uint64 {
+	if m.merged.compaction != nil && m.merged.compaction.KeepRecentTokens != nil {
+		return *m.merged.compaction.KeepRecentTokens
+	}
+	return DefaultKeepRecentTokens
+}
+
 func (m *SettingsManager) GetOnboardingShown() bool {
 	if m.merged.onboardingShown != nil {
 		return *m.merged.onboardingShown

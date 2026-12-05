@@ -88,7 +88,17 @@ func subtractFoldUsage(a *Usage, b Usage) {
 	a.Cost.CacheWrite = math.Max(0, a.Cost.CacheWrite-b.Cost.CacheWrite)
 	a.Cost.Total = math.Max(0, a.Cost.Total-b.Cost.Total)
 }
-func rawObject(raw json.RawMessage) map[string]json.RawMessage {
+func usageRawMessage(value any) json.RawMessage {
+	if raw, ok := value.(json.RawMessage); ok {
+		return raw
+	}
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		return nil
+	}
+	return encoded
+}
+func usageRawObject(raw json.RawMessage) map[string]json.RawMessage {
 	var m map[string]json.RawMessage
 	_ = json.Unmarshal(raw, &m)
 	return m
@@ -108,9 +118,9 @@ func usageAttributionRows(entries []SessionEntry, target string) []Usage {
 			}
 			seen[e.ID] = true
 		}
-		if usageRawString(e.Fields["targetId"]) == target {
+		if usageRawString(usageRawMessage(e.Fields["targetId"])) == target {
 			var u Usage
-			_ = json.Unmarshal(e.Fields["childUsage"], &u)
+			_ = json.Unmarshal(usageRawMessage(e.Fields["childUsage"]), &u)
 			out = append(out, u)
 		}
 	}
@@ -120,9 +130,9 @@ func billedUsageRow(e SessionEntry) (Usage, *usageModelKey, bool) {
 	fields := e.Fields
 	var raw json.RawMessage
 	if e.Type == "branch_summary" {
-		raw = fields["usage"]
-	} else if e.Type == "custom" && usageRawString(fields["customType"]) == "model_usage" {
-		data := rawObject(fields["data"])
+		raw = usageRawMessage(fields["usage"])
+	} else if e.Type == "custom" && usageRawString(usageRawMessage(fields["customType"])) == "model_usage" {
+		data := usageRawObject(usageRawMessage(fields["data"]))
 		raw = data["usage"]
 		p, m := usageRawString(data["provider"]), usageRawString(data["modelId"])
 		if p != "" && m != "" {
@@ -135,7 +145,7 @@ func billedUsageRow(e SessionEntry) (Usage, *usageModelKey, bool) {
 	if len(raw) == 0 {
 		return Usage{}, nil, false
 	}
-	p, m := usageRawString(fields["provider"]), usageRawString(fields["modelId"])
+	p, m := usageRawString(usageRawMessage(fields["provider"])), usageRawString(usageRawMessage(fields["modelId"]))
 	var key *usageModelKey
 	if p != "" && m != "" {
 		k := usageModelKey{p, m}
@@ -149,10 +159,10 @@ func ComputeOwnAndTotalUsage(branch []SessionEntry, allEntries []SessionEntry) (
 	ids := map[string]bool{}
 	for _, e := range branch {
 		if e.Type == "message" {
-			m := rawObject(e.Fields["message"])
+			m := usageRawObject(usageRawMessage(e.Fields["message"]))
 			if usageRawString(m["role"]) == "assistant" {
 				ids[e.ID] = true
-				var raw = json.RawMessage
+				var raw json.RawMessage
 				raw = m["usage"]
 				if len(raw) > 0 {
 					addFoldUsage(&total, rawUsage(raw))
@@ -197,14 +207,14 @@ func ComputeOwnUsageByModel(branch, allEntries []SessionEntry, own Usage, initia
 	for _, e := range branch {
 		switch e.Type {
 		case "model_change":
-			p, m := usageRawString(e.Fields["provider"]), usageRawString(e.Fields["modelId"])
+			p, m := usageRawString(usageRawMessage(e.Fields["provider"])), usageRawString(usageRawMessage(e.Fields["modelId"]))
 			if p != "" && m != "" {
 				current = &usageModelKey{p, m}
 			} else {
 				current = nil
 			}
 		case "message":
-			m := rawObject(e.Fields["message"])
+			m := usageRawObject(usageRawMessage(e.Fields["message"]))
 			if usageRawString(m["role"]) != "assistant" || len(m["usage"]) == 0 {
 				continue
 			}
@@ -250,13 +260,13 @@ func ComputeOwnUsageByModel(branch, allEntries []SessionEntry, own Usage, initia
 			}
 			seenAttributions[e.ID] = true
 		}
-		target := usageRawString(e.Fields["targetId"])
+		target := usageRawString(usageRawMessage(e.Fields["targetId"]))
 		i, ok := assistants[target]
 		if !ok {
 			continue
 		}
 		var u Usage
-		_ = json.Unmarshal(e.Fields["childUsage"], &u)
+		_ = json.Unmarshal(usageRawMessage(e.Fields["childUsage"]), &u)
 		subtractFoldUsage(&buckets[i].OwnUsage, u)
 	}
 	var sum Usage

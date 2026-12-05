@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"path/filepath"
@@ -298,9 +299,8 @@ func (s *Supervisor) noteClientAttached(commandType string, resident *ResidentWo
 	descriptor := resident.Descriptor
 	resident.mu.Unlock()
 	var sessionID, sessionFile *string
-	if descriptor.RootSessionID != "" {
-		id := descriptor.RootSessionID
-		sessionID = &id
+	if descriptor.RootSessionID != nil {
+		sessionID = descriptor.RootSessionID
 	}
 	if descriptor.SessionFile != "" {
 		file := descriptor.SessionFile

@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
 	"log"
 	"reflect"
@@ -153,19 +154,15 @@ func (e *AgentSessionEngine) CancelGoalBackoffWake() {
 	}
 }
 
-// goalSnapshot reads the fresh, creation-based goal age under the driver guard.
+// goalSnapshot reads the fresh, creation-based goal age under the session engine's goal lock.
 func goalSnapshot(handles *BuiltHandles, wait bool) (types.GoalState, bool) {
-	if handles == nil || handles.Goal.Driver == nil || handles.Goal.mu == nil {
+	if handles == nil || handles.AutonomousBoundary.Session == nil {
 		return types.GoalState{}, false
 	}
 	if wait {
-		handles.Goal.mu.Lock()
-	} else if !handles.Goal.mu.TryLock() {
-		return types.GoalState{}, false
+		return handles.AutonomousBoundary.Session.GoalState(), true
 	}
-	goal := handles.Goal.Driver.StateWithCreationElapsed()
-	handles.Goal.mu.Unlock()
-	return goal, true
+	return handles.AutonomousBoundary.Session.TryGoalState()
 }
 
 // CurrentGoalState reads the current goal when the driver is not mid-mutation.
@@ -175,13 +172,6 @@ func (e *AgentSessionEngine) CurrentGoalState() *types.GoalState {
 		return nil
 	}
 	return &goal
-}
-
-// ClearPendingGoalContinuation releases the mirrored pending guard without locking the driver.
-func (e *AgentSessionEngine) ClearPendingGoalContinuation() {
-	if h := e.BuiltHandles(); h != nil && h.PendingGoalContinuation != nil {
-		h.PendingGoalContinuation.Store(false)
-	}
 }
 
 // ReleaseGoalWorkContinuation releases only the pending handle captured by the queued work.
@@ -196,14 +186,6 @@ func ReleaseGoalContinuationHandle(handle *atomic.Bool) {
 	if handle != nil {
 		handle.Store(false)
 	}
-}
-
-// GoalPendingHandle snapshots the current guard for a mint task's spawn-time capture.
-func (e *AgentSessionEngine) GoalPendingHandle() *atomic.Bool {
-	if h := e.BuiltHandles(); h != nil {
-		return h.PendingGoalContinuation
-	}
-	return nil
 }
 
 // GoalUpdateIfChanged emits a changed goal state; wait controls lock contention behavior.
@@ -249,6 +231,91 @@ func (e *AgentSessionEngine) GoalTrackingEmit(emit func(EngineEvent) bool) func(
 		}
 		return e.GoalUpdateIfChanged(emit, terminal)
 	}
+}
+
+func goalUpdateForHandles(handles *BuiltHandles) json.RawMessage {
+	if handles == nil || handles.AutonomousBoundary.Session == nil {
+		return nil
+	}
+	goal := handles.AutonomousBoundary.Session.GoalState()
+	return handles.publishGoal(&goal)
+}
+
+func (e *AgentSessionEngine) mintGoalContinuation(ctx context.Context, trigger core.ContinuationTrigger, workUnsettled bool) (*GoalContinuation, error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+	}
+	handles := e.LiveHandles()
+	if handles == nil || handles.AutonomousBoundary.Session == nil {
+		return nil, nil
+	}
+	decision := handles.AutonomousBoundary.Session.ConsultGoalContinuation(trigger, workUnsettled)
+	if decision.Message == nil {
+		return nil, nil
+	}
+	customMessage, err := json.Marshal(decision.Message)
+	if err != nil {
+		handles.AutonomousBoundary.Session.ClearPendingGoalContinuation()
+		return nil, err
+	}
+	return &GoalContinuation{
+		Request:       PromptRequest{Source: "user", CustomMessage: customMessage},
+		GoalUpdate:    goalUpdateForHandles(handles),
+		PendingHandle: handles.PendingGoalContinuation,
+	}, nil
+}
+
+func (e *AgentSessionEngine) admitGoalContinuation(ctx context.Context, trigger core.ContinuationTrigger, workUnsettled bool) (bool, error) {
+	if e.goalContinuation == nil || e.WorkerCallbacks().GoalAdmission == nil {
+		return false, nil
+	}
+	continuation, err := e.mintGoalContinuation(ctx, trigger, workUnsettled)
+	if err != nil || continuation == nil {
+		return false, err
+	}
+	work := GoalTurnEndWork{Request: continuation.Request, PendingHandle: continuation.PendingHandle}
+	if len(continuation.GoalUpdate) > 0 {
+		update := continuation.GoalUpdate
+		work.GoalUpdate = &update
+	}
+	e.AdmitGoal(work)
+	return true, nil
+}
+
+func (e *AgentSessionEngine) retryOwedGoalContinuation(workUnsettled bool) bool {
+	minted, err := e.admitGoalContinuation(context.Background(), core.ContinuationTriggerOwedRetry, workUnsettled)
+	if err != nil {
+		log.Printf("beehive: failed to mint owed goal continuation: %v", err)
+	}
+	return minted
+}
+
+func (e *AgentSessionEngine) installGoalContinuationHooks() {
+	e.SetGoalContinuationHooks(
+		func(ctx context.Context) (*GoalContinuation, error) {
+			if ctx != nil {
+				if err := ctx.Err(); err != nil {
+					return nil, err
+				}
+			}
+			workUnsettled := e.refreshGoalContinuationWork()
+			return e.mintGoalContinuation(ctx, core.ContinuationTriggerTurnEnd, workUnsettled)
+		},
+		func() {
+			if handles := e.BuiltHandles(); handles != nil && handles.AutonomousBoundary.Session != nil {
+				handles.AutonomousBoundary.Session.ClearPendingGoalContinuation()
+			}
+		},
+		func() *atomic.Bool {
+			if handles := e.BuiltHandles(); handles != nil {
+				return handles.PendingGoalContinuation
+			}
+			return nil
+		},
+		ReleaseGoalContinuationHandle,
+	)
 }
 
 // GoalUpdatePublisher remains a small reusable dedupe seam for event tests.

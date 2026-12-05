@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/csmoke66/beehive/internal/ai"
 	"github.com/csmoke66/beehive/internal/types"
 )
 
@@ -53,7 +54,7 @@ func ResolveImageModelOverride(inputs ImageModelRoutingInputs) (*ResolvedImageMo
 	if inputs.SessionModel == nil {
 		return nil, errors.New("session model is unavailable")
 	}
-	if types.SupportsImageInput(inputs.SessionModel) || inputs.BlockImages {
+	if ai.SupportsImageInput(inputs.SessionModel) || inputs.BlockImages {
 		return nil, nil
 	}
 	if inputs.ImageModelReference == nil {
@@ -88,7 +89,7 @@ func ResolveImageModelOverride(inputs ImageModelRoutingInputs) (*ResolvedImageMo
 			}
 		}
 	}
-	if model == nil || !types.SupportsImageInput(model) || inputs.HasConfiguredAuth == nil || !inputs.HasConfiguredAuth(model) {
+	if model == nil || !ai.SupportsImageInput(model) || inputs.HasConfiguredAuth == nil || !inputs.HasConfiguredAuth(model) {
 		return nil, unusableImageModelError(*inputs.ImageModelReference)
 	}
 	thinking := types.ClampThinkingLevel(model, inputs.ThinkingLevel)

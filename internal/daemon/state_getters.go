@@ -94,18 +94,18 @@ func assembleContextTree(in ContextTreeInputs) (json.RawMessage, error) {
 // StateGetterCallbacks supplies worker/engine integrations while keeping the
 // response shaping and getter behavior independent of worker implementation.
 type StateGetterCallbacks struct {
-	RequireCreated    func(command string) error
-	ConnectionState   func() (ConnectionStateInputs, error)
-	ContextTreeInputs func(context.Context) (ContextTreeInputs, error)
-	RLMChildren       func(context.Context) ([]json.RawMessage, error)
-	Commands          func(context.Context) (json.RawMessage, error)
-	ResourceSnapshot  func(context.Context) (json.RawMessage, error)
-	SessionContext    func() (json.RawMessage, error)
-	SystemPrompt      func(context.Context) (string, error)
-	PromptSegments    func(context.Context, json.RawMessage) (json.RawMessage, error)
-	ToolDefinition    func(context.Context, string) (json.RawMessage, bool, error)
-	RLMMaxDepthStatus func() (json.RawMessage, error)
-	AvailableModels   func() (json.RawMessage, error)
+	RequireCreated      func(command string) error
+	ConnectionState     func() (ConnectionStateInputs, error)
+	ContextTreeInputs   func(context.Context) (ContextTreeInputs, error)
+	RLMChildren         func(context.Context) ([]json.RawMessage, error)
+	Commands            func(context.Context) (json.RawMessage, error)
+	ResourceSnapshot    func(context.Context) (json.RawMessage, error)
+	SessionContext      func() (json.RawMessage, error)
+	SystemPrompt        func(context.Context) (string, error)
+	PromptSegmentsQuery func(context.Context, json.RawMessage) (json.RawMessage, error)
+	ToolDefinition      func(context.Context, string) (json.RawMessage, bool, error)
+	RLMMaxDepthStatus   func() (json.RawMessage, error)
+	AvailableModels     func() (json.RawMessage, error)
 }
 
 // StateGetterResponse matches the daemon response envelope used by state reads.
@@ -239,10 +239,10 @@ func (g StateGetterCallbacks) PromptSegments(ctx context.Context, edit json.RawM
 	if e := g.ready(c); e != nil {
 		return getterResponse(c, nil, e)
 	}
-	if g.PromptSegments == nil {
+	if g.PromptSegmentsQuery == nil {
 		return getterResponse(c, nil, fmt.Errorf("prompt segments unavailable"))
 	}
-	r, e := g.PromptSegments(ctx, edit)
+	r, e := g.PromptSegmentsQuery(ctx, edit)
 	if e != nil {
 		return getterResponse(c, nil, e)
 	}

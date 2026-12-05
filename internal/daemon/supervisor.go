@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/csmoke66/beehive/internal/core"
 	"github.com/csmoke66/beehive/internal/types"
 )
 
@@ -42,7 +43,7 @@ type Supervisor struct {
 	telemMu               sync.Mutex
 	telem                 *TelemetryClient
 	daemonEventCountsMu   sync.Mutex
-	daemonEventCounts     *DaemonEventCounts
+	daemonEventCounts     DaemonEventCounts
 	rlmLedgerMu           sync.Mutex
 	rlmLedger             *RLMChildLedger
 	lastPublishedRosterMu sync.Mutex
@@ -116,7 +117,7 @@ func NewSupervisor(options SupervisorOptions) (*Supervisor, error) {
 // Run binds the client socket, recovers persisted workers, accepts clients, and
 // removes only the socket created by this run after the listener has closed.
 func (s *Supervisor) Run(ctx context.Context) error {
-	if err := s.RaiseOpenFileLimit(); err != nil {
+	if _, err := core.RaiseOpenFileLimit(); err != nil {
 		s.logLine("open file limit raise failed: " + err.Error())
 	}
 	if err := s.initializeTelemetry(); err != nil {
@@ -328,10 +329,11 @@ func (s *Supervisor) serveConnection(ctx context.Context, conn net.Conn) {
 		if err != nil {
 			id := SalvageID(line)
 			kind := SalvageCommandType(line)
-			if kind == "" {
-				kind = "unknown"
+			kindValue := "unknown"
+			if kind != nil && *kind != "" {
+				kindValue = *kind
 			}
-			response := DaemonResponse{Type: kind, ID: id, Success: false}
+			response := DaemonResponse{Type: kindValue, ID: id, Success: false}
 			message := err.Error()
 			response.Error = &message
 			if write(response) != nil {
@@ -446,7 +448,7 @@ func (s *Supervisor) dispatchClientCommand(ctx context.Context, parsed ParsedDae
 	if err != nil {
 		return fail(err.Error())
 	}
-	response, err := s.routeCommandTyped(ctx, resident, commandType, payload, time.Duration(ClientRouteTimeout(commandType))*time.Millisecond, ClientRequest)
+	response, err := s.routeCommandTyped(ctx, resident, commandType, payload, time.Duration(ClientRouteTimeout(DaemonCommand{Type: commandType, Payload: payload}))*time.Millisecond, ClientRequest)
 	if err != nil {
 		return fail(err.Error())
 	}

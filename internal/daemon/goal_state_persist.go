@@ -59,7 +59,6 @@ func validPersistedGoal(data json.RawMessage) bool {
 		if !ok || string(raw) == "null" {
 			return false
 		}
-		var number json.Number
 		dec := json.NewDecoder(bytes.NewReader(raw))
 		dec.UseNumber()
 		var value any

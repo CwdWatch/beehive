@@ -368,7 +368,16 @@ func (w *Worker) HandleNavigateTree(ctx context.Context, payload json.RawMessage
 			w.Mu.Lock()
 			w.branchSummaryCancel = cancel
 			w.Mu.Unlock()
-			outcome := engine.RunBranchSummary(summaryCtx, BranchSummaryRequest{Entries: collected.Entries, CustomInstructions: request.CustomInstructions, ReplaceInstructions: request.ReplaceInstructions, SessionID: sessionID})
+			summaryEntries := make([]json.RawMessage, 0, len(collected.Entries))
+			for _, entry := range collected.Entries {
+				encoded, err := json.Marshal(entry)
+				if err != nil {
+					cancel()
+					return responseFailure(nil, "navigate_tree", fmt.Sprintf("Could not encode branch-summary entry: %v", err), nil)
+				}
+				summaryEntries = append(summaryEntries, encoded)
+			}
+			outcome := engine.RunBranchSummary(summaryCtx, BranchSummaryRequest{Entries: summaryEntries, CustomInstructions: request.CustomInstructions, ReplaceInstructions: request.ReplaceInstructions, SessionID: sessionID})
 			cancel()
 			w.Mu.Lock()
 			w.branchSummaryCancel = nil

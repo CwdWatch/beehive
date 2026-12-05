@@ -10,8 +10,11 @@ import (
 func (w *Worker) SupervisorSocketPath() string { return w.Config.SupervisorSocketPath }
 func (w *Worker) ShutdownRequested() bool      { return w.Snapshot().ShutdownRequested }
 func (w *Worker) SupervisorClaimCount() int64  { return w.SupervisorClaims() }
-func (w *Worker) HasOngoingSessionWork() bool  { return w.Snapshot().HasOngoingWork() }
-func (w *Worker) UserBashRunning() bool        { return w.userBash != nil && w.userBash.IsRunning() }
+func (w *Worker) HasOngoingSessionWork() bool {
+	core := w.Snapshot()
+	return core.HasOngoingWork()
+}
+func (w *Worker) UserBashRunning() bool { return w.userBash != nil && w.userBash.IsRunning() }
 func (w *Worker) DisposeKernel(ctx context.Context) error {
 	if engine, ok := w.Engine.(interface{ DisposeKernel(context.Context) error }); ok {
 		return engine.DisposeKernel(ctx)

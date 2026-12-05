@@ -116,3 +116,53 @@ func TestAppendCustomMessageDispatchPersistsAndBroadcasts(t *testing.T) {
 		}
 	}
 }
+
+func TestRefinementCompletionIsGenerationScoped(t *testing.T) {
+	store := &SessionFile{Header: SessionHeader{ID: "s1"}, byID: map[string]int{}}
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
+	worker.Core.Store = store
+	worker.Core.Generation = "g1"
+	origin := worker.refinementOrigin()
+	if origin == nil || *origin != (RefinementOrigin{SessionID: "s1", Generation: "g1"}) {
+		t.Fatalf("refinement origin = %#v", origin)
+	}
+	frames := worker.Events.Subscribe()
+	row := map[string]any{"customType": "refinement_result", "content": "accepted", "display": true}
+	worker.emitRefinementRowForGeneration(origin, row)
+	if len(store.Entries) != 1 || store.Entries[0].Type != "custom_message" {
+		t.Fatalf("current-generation row was not persisted: %+v", store.Entries)
+	}
+	for _, want := range []string{"message_start", "message_end"} {
+		frame := <-frames
+		var event struct {
+			Event struct {
+				Type string `json:"type"`
+			} `json:"event"`
+		}
+		if json.Unmarshal(frame.Payload, &event) != nil || event.Event.Type != want {
+			t.Fatalf("event for %s: %+v", want, frame)
+		}
+	}
+	worker.emitRefinementEventForGeneration(origin, map[string]any{"type": "refine_complete"})
+	frame := <-frames
+	var completion struct {
+		Event struct {
+			Type string `json:"type"`
+		} `json:"event"`
+	}
+	if json.Unmarshal(frame.Payload, &completion) != nil || completion.Event.Type != "refine_complete" {
+		t.Fatalf("completion event = %+v", frame)
+	}
+
+	worker.Core.Generation = "g2"
+	worker.emitRefinementRowForGeneration(origin, row)
+	worker.emitRefinementEventForGeneration(origin, map[string]any{"type": "refine_complete"})
+	if len(store.Entries) != 1 {
+		t.Fatalf("stale-generation row was persisted: %+v", store.Entries)
+	}
+	select {
+	case frame := <-frames:
+		t.Fatalf("stale-generation event was emitted: %+v", frame)
+	default:
+	}
+}

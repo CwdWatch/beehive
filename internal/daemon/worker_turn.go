@@ -49,7 +49,7 @@ type TurnRunner struct {
 	// BeforeExecute and AfterExecute expose the same admission/settle boundaries
 	// used by the worker to publish action state and roster updates.
 	BeforeExecute func(Lane, []QueuedItem)
-	AfterExecute  func(Lane, []QueuedItem, TurnSettle)
+	AfterExecute  func(Lane, []QueuedItem, TurnSettle, bool)
 }
 
 func (r *TurnRunner) attachHeldLowNotice(batch []QueuedItem) []QueuedItem {
@@ -97,7 +97,7 @@ func (r *TurnRunner) passivationSnapshot() turnPassivationSnapshot {
 		attached:     len(state.AttachedClientIDs) == 0,
 		compacting:   state.Compacting,
 		shutdown:     state.ShutdownRequested,
-		queued:       len(state.Steering) > 0 || len(state.FollowUp) > 0 || len(state.PendingNextTurn) > 0 || state.QueuedInputSuspended || w.inputPauses != nil && w.inputPauses.paused(),
+		queued:       len(state.Steering) > 0 || len(state.FollowUp) > 0 || len(state.PendingNextTurn) > 0 || state.QueuedInputSuspended || w.inputPauses.Paused(),
 		lastActivity: state.LastActivityMS,
 		cwd:          state.CWD,
 	}
@@ -229,7 +229,7 @@ func (r *TurnRunner) settleIdle(lane Lane, items []QueuedItem, settle TurnSettle
 		}
 		restored := make([]QueuedItem, 0, len(items)-accepted)
 		for _, item := range items[accepted:] {
-			if item.QueueKey == nil || *item.QueueKey != INBOX_LOW_PIGGYBACK_QUEUE_KEY {
+			if item.QueueKey == nil || *item.QueueKey != InboxLowPiggybackQueueKey {
 				restored = append(restored, item)
 			}
 		}
@@ -248,6 +248,34 @@ func (r *TurnRunner) settleIdle(lane Lane, items []QueuedItem, settle TurnSettle
 	core.ActiveAction = nil
 	clear(core.RunningAdmissionIDs)
 	return moreQueued
+}
+
+func (r *TurnRunner) spawnCompactAutoRefine(ctx context.Context, engine *AgentSessionEngine, origin *RefinementOrigin) {
+	worker := r.Worker
+	if worker == nil || engine == nil || origin == nil {
+		return
+	}
+	go func() {
+		result, err := engine.consumeCompactAutoRefineRound(ctx)
+		if err != nil {
+			if ctx.Err() == nil {
+				log.Printf("auto-refinement after compaction failed: %v", err)
+				worker.emitRefinementEventForGeneration(origin, map[string]any{"type": "refine_failed", "error": err.Error()})
+			}
+			return
+		}
+		if result == nil {
+			return
+		}
+		worker.emitRefinementRowForGeneration(origin, refinementOutcomeRow(*result))
+		for _, edit := range result.AppliedEdits {
+			if edit.Applied {
+				worker.emitRefinementRowForGeneration(origin, refinementNoticeRow(*result))
+				break
+			}
+		}
+		worker.emitRefinementEventForGeneration(origin, map[string]any{"type": "refine_complete", "result": *result})
+	}()
 }
 
 func (r *TurnRunner) Run(ctx context.Context) {
@@ -309,10 +337,26 @@ func (r *TurnRunner) Run(ctx context.Context) {
 				break
 			}
 			batch = r.attachHeldLowNotice(batch)
+			backgroundOnly := true
+			for _, item := range batch {
+				if item.Priority != PriorityBackground {
+					backgroundOnly = false
+					break
+				}
+			}
+			if !backgroundOnly {
+				core.IgnoredBackgroundWakes = 0
+			}
 			core.Busy = true
 			core.AbortRequested = false
 			core.TurnCancelled = false
 			r.Mu.Unlock()
+			var autoRefineEngine *AgentSessionEngine
+			var reviewOrigin *RefinementOrigin
+			if r.Worker != nil {
+				autoRefineEngine, _ = r.Worker.Engine.(*AgentSessionEngine)
+				reviewOrigin = r.Worker.refinementOrigin()
+			}
 			if r.BeforeExecute != nil {
 				r.BeforeExecute(lane, batch)
 			}
@@ -321,10 +365,15 @@ func (r *TurnRunner) Run(ctx context.Context) {
 				settle = r.Execute(ctx, lane, batch)
 			}
 			moreQueued := r.settleIdle(lane, batch, settle)
-			if r.AfterExecute != nil {
-				r.AfterExecute(lane, batch, settle)
+			if settle.Kind == TurnCompleted && autoRefineEngine != nil {
+				autoRefineEngine.noteSettledTurnSinceAutoRefineReview()
 			}
-			r.countIgnoredWake()
+			if r.AfterExecute != nil {
+				r.AfterExecute(lane, batch, settle, moreQueued)
+			}
+			if backgroundOnly {
+				r.countIgnoredWake()
+			}
 			if r.Worker != nil {
 				if engine, ok := r.Worker.Engine.(*AgentSessionEngine); ok && engine.CanPassivateWorker() {
 					if err := engine.ReleaseSettledChildKernel(ctx); err != nil {
@@ -337,6 +386,9 @@ func (r *TurnRunner) Run(ctx context.Context) {
 					item.Done <- settle
 					close(item.Done)
 				}
+			}
+			if autoRefineEngine != nil && reviewOrigin != nil {
+				r.spawnCompactAutoRefine(ctx, autoRefineEngine, reviewOrigin)
 			}
 			if settle.Kind == TurnAborted || settle.Kind == TurnFailed || !moreQueued {
 				break
