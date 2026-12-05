@@ -94,7 +94,7 @@ func RotateGlobalFlagsBeforeCommand(a []string, commands, removed map[string]boo
 	return out
 }
 func ExtractHelpCommandPath(a []string, from int) []string {
-	var path []string
+	path := make([]string, 0)
 	for i := from; i < len(a); i++ {
 		x := a[i]
 		if x == "--" {
@@ -113,9 +113,6 @@ func ExtractHelpCommandPath(a []string, from int) []string {
 			continue
 		}
 		path = append(path, x)
-	}
-	if len(path) == 0 {
-		return nil
 	}
 	return path
 }
