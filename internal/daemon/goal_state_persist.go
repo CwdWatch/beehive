@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/csmoke66/beehive/internal/core"
 	"github.com/csmoke66/beehive/internal/types"
 )
 
@@ -98,6 +99,9 @@ func GoalStateInSessionStore(store *SessionFile) *types.GoalState {
 func PersistedGoalState(path string) (*types.GoalState, error) {
 	if path == "" {
 		return nil, nil
+	}
+	if window, err := core.OpenWindow(path); err == nil && window != nil {
+		return window.GoalState(), nil
 	}
 	store, err := OpenSessionFile(path)
 	if err != nil {
