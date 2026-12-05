@@ -2,20 +2,78 @@ package core
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/csmoke66/beehive/internal/agent"
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 // SessionEngine wiring setters keep optional runtime services owned by AgentSession.
 func (s *AgentSession) SetImageModelRouter(router *ImageModelRouter) { s.ImageModelRouter = router }
+
+// ApplyImageModelRouting selects a model for each admitted batch, and clears a
+// prior route when the batch no longer requires it.
+func (s *AgentSession) ApplyImageModelRouting(images []agent.ImageContent, batch []PromptBatchRow) error {
+	router := s.ImageModelRouter
+	if router == nil {
+		return nil
+	}
+	if !s.Agent.State().IsStreaming {
+		router.SwapTarget(nil)
+		s.Agent.SetModelOverride(nil)
+	}
+	hasImages := len(images) > 0
+	for _, row := range batch {
+		if len(row.Images) > 0 {
+			hasImages = true
+			break
+		}
+	}
+	decision, err := router.Decide(hasImages, string(s.Agent.State().ThinkingLevel))
+	if err != nil {
+		return err
+	}
+	if decision == nil {
+		router.SwapTarget(nil)
+		s.Agent.SetModelOverride(nil)
+		return nil
+	}
+	router.SwapTarget(decision)
+	var model types.Model
+	thinkingLevel := s.Agent.State().ThinkingLevel
+	switch value := decision.(type) {
+	case types.Model:
+		model = value
+	case *types.Model:
+		if value == nil {
+			router.SwapTarget(nil)
+			return fmt.Errorf("model conversion failed")
+		}
+		model = *value
+	case *ResolvedImageModel:
+		if value == nil {
+			router.SwapTarget(nil)
+			return fmt.Errorf("model conversion failed")
+		}
+		model = value.Model
+		thinkingLevel = MapThinkingLevel(value.ThinkingLevel)
+	default:
+		router.SwapTarget(nil)
+		return fmt.Errorf("model conversion failed")
+	}
+	s.Agent.SetModelOverride(&agent.AgentModelOverride{Model: model, ThinkingLevel: thinkingLevel})
+	return nil
+}
 func (s *AgentSession) SetCompactionSummarySink(sink *SummaryDeltaSink) {
 	s.CompactionSummarySink = sink
 }
 func (s *AgentSession) SetAuxiliaryModelContext(context *AuxiliaryModelContext) {
 	s.AuxiliaryModel = context
 }
-func (s *AgentSession) SetSkills(skills []Skill) { s.Skills = skills }
-func (s *AgentSession) SetAgentDir(dir string)   { s.AgentDir = &dir }
+func (s *AgentSession) SetSkills(skills []Skill)                        { s.Skills = skills }
+func (s *AgentSession) SetSkillTelemetry(telemetry *SessionTelemetry)   { s.SkillTelemetry = telemetry }
+func (s *AgentSession) SetKernelStateProbe(probe CompactionKernelProbe) { s.KernelState = probe }
+func (s *AgentSession) SetAgentDir(dir string)                          { s.AgentDir = &dir }
 func (s *AgentSession) SetAutoRefine(allowed bool, gates AutoRefineGates) {
 	s.AutoRefineAllowed = allowed
 	s.AutoRefine = gates
