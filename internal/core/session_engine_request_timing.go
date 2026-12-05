@@ -210,7 +210,7 @@ func InstrumentStreamFn(wiring *RequestTimingWiring, streamFn agent.StreamFn) ag
 		if promptBuild != nil {
 			requestSeq = promptBuild.requestSeq
 		}
-		timing := NewRequestTiming(model, options, requestSeq, promptBuild, wiring.log)
+		timing := newRequestTiming(model, options, requestSeq, promptBuild, wiring.log)
 		innerPayload := options.OnPayload
 		capture := wiring.payloadCapture
 		sessionID := options.SessionID
@@ -221,8 +221,8 @@ func InstrumentStreamFn(wiring *RequestTimingWiring, streamFn agent.StreamFn) ag
 					next = replacement
 				}
 			}
-			timing.RecordRequestBytes(measureRequestBytes(next))
-			timing.MarkRequestSent()
+			timing.recordRequestBytes(measureRequestBytes(next))
+			timing.markRequestSent()
 			if capture != nil {
 				capture.Record(next, payloadModel, sessionID, requestSeq)
 			}
@@ -230,7 +230,7 @@ func InstrumentStreamFn(wiring *RequestTimingWiring, streamFn agent.StreamFn) ag
 		}
 		innerResponse := options.OnResponse
 		options.OnResponse = func(response agent.ProviderResponse, responseModel agent.Model) {
-			timing.MarkFirstByte()
+			timing.markFirstByte()
 			if innerResponse != nil {
 				innerResponse(response, responseModel)
 			}
@@ -238,9 +238,9 @@ func InstrumentStreamFn(wiring *RequestTimingWiring, streamFn agent.StreamFn) ag
 		stream, err := streamFn(ctx, model, llmContext, options)
 		if err != nil {
 			if ctx.Err() != nil {
-				timing.EmitSummary(RequestTimingAborted)
+				timing.emitSummary(requestTimingAborted)
 			} else {
-				timing.EmitSummary(RequestTimingFailed)
+				timing.emitSummary(requestTimingFailed)
 			}
 			return nil, err
 		}
@@ -248,7 +248,7 @@ func InstrumentStreamFn(wiring *RequestTimingWiring, streamFn agent.StreamFn) ag
 			if stream != nil {
 				stream.Close()
 			}
-			timing.EmitSummary(RequestTimingAborted)
+			timing.emitSummary(requestTimingAborted)
 			return nil, ctx.Err()
 		}
 		return &requestTimingStream{inner: stream, timing: timing}, nil
@@ -257,44 +257,44 @@ func InstrumentStreamFn(wiring *RequestTimingWiring, streamFn agent.StreamFn) ag
 
 type requestTimingStream struct {
 	inner  agent.ModelStream
-	timing *RequestTiming
+	timing *requestTiming
 }
 
 func (s *requestTimingStream) NextEvent(ctx context.Context) (*agent.AssistantMessageEvent, error) {
 	event, err := s.inner.NextEvent(ctx)
 	if err != nil {
 		if ctx.Err() != nil {
-			s.timing.EmitSummary(RequestTimingAborted)
+			s.timing.emitSummary(requestTimingAborted)
 		} else {
-			s.timing.EmitSummary(RequestTimingFailed)
+			s.timing.emitSummary(requestTimingFailed)
 		}
 		return nil, err
 	}
 	if event == nil {
-		s.timing.EmitSummary(RequestTimingAborted)
+		s.timing.emitSummary(requestTimingAborted)
 		return nil, nil
 	}
 	if isRequestTimingFirstTokenEvent(event) {
-		s.timing.MarkFirstToken()
+		s.timing.markFirstToken()
 	}
 	switch event.Kind {
 	case "start":
-		s.timing.MarkFirstByte()
+		s.timing.markFirstByte()
 	case "done":
 		if event.Message != nil {
-			s.timing.MarkStreamDone(requestTimingStopReason(event.Reason), event.Message.ErrorMessage)
-			s.timing.MarkUsage(&event.Message.Usage)
+			s.timing.markStreamDone(requestTimingStopReason(event.Reason), event.Message.ErrorMessage)
+			s.timing.markUsage(&event.Message.Usage)
 		}
-		s.timing.EmitSummary(RequestTimingDone)
+		s.timing.emitSummary(requestTimingDone)
 	case "error":
 		if event.Error != nil {
-			s.timing.MarkStreamDone(requestTimingStopReason(event.Reason), event.Error.ErrorMessage)
-			s.timing.MarkUsage(&event.Error.Usage)
+			s.timing.markStreamDone(requestTimingStopReason(event.Reason), event.Error.ErrorMessage)
+			s.timing.markUsage(&event.Error.Usage)
 		}
 		if event.Reason == agent.StopReasonAborted {
-			s.timing.EmitSummary(RequestTimingAborted)
+			s.timing.emitSummary(requestTimingAborted)
 		} else {
-			s.timing.EmitSummary(RequestTimingFailed)
+			s.timing.emitSummary(requestTimingFailed)
 		}
 	}
 	return event, nil
@@ -302,7 +302,7 @@ func (s *requestTimingStream) NextEvent(ctx context.Context) (*agent.AssistantMe
 
 func (s *requestTimingStream) Result() (agent.AssistantMessage, error) { return s.inner.Result() }
 func (s *requestTimingStream) Close() {
-	s.timing.EmitSummary(RequestTimingAborted)
+	s.timing.emitSummary(requestTimingAborted)
 	s.inner.Close()
 }
 
