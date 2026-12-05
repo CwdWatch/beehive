@@ -1,6 +1,10 @@
 package types
 
-import "encoding/json"
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+)
 
 type PromptSegmentState string
 type SessionPromptSegment struct {
@@ -53,6 +57,42 @@ type PromptInput struct {
 	AdmissionID           *string            `json:"admissionId,omitempty"`
 	RLMNoticeNonce        *string            `json:"rlmNoticeNonce,omitempty"`
 }
+
+func (v *PromptInput) UnmarshalJSON(raw []byte) error {
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &object); err != nil {
+		return err
+	}
+	if object == nil {
+		return fmt.Errorf("expected prompt input object")
+	}
+	type alias PromptInput
+	var value alias
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return err
+	}
+	for _, field := range []*json.RawMessage{&value.Content, &value.Images, &value.Source, &value.CustomMessage, &value.PrefixMessages} {
+		normalizeOptionalRawMessage(field)
+	}
+	*v = PromptInput(value)
+	return nil
+}
+
+func (v PromptInput) MarshalJSON() ([]byte, error) {
+	type alias PromptInput
+	value := alias(v)
+	for _, field := range []*json.RawMessage{&value.Content, &value.Images, &value.Source, &value.CustomMessage, &value.PrefixMessages} {
+		normalizeOptionalRawMessage(field)
+	}
+	return json.Marshal(value)
+}
+
+func normalizeOptionalRawMessage(value *json.RawMessage) {
+	if bytes.Equal(bytes.TrimSpace(*value), []byte("null")) {
+		*value = nil
+	}
+}
+
 type DaemonCommand struct {
 	Type string          `json:"-"`
 	Raw  json.RawMessage `json:"-"`

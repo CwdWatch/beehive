@@ -26,3 +26,20 @@ func TestPromptInputPreservesOptionalPayloads(t *testing.T) {
 		t.Fatalf("fields=%v", got)
 	}
 }
+
+func TestPromptInputTreatsNullOptionsAsAbsent(t *testing.T) {
+	var input PromptInput
+	if err := json.Unmarshal([]byte(`{"content":null,"images":null,"source":null,"customMessage":null,"prefixMessages":null,"queueIfBusy":false}`), &input); err != nil {
+		t.Fatal(err)
+	}
+	out, err := json.Marshal(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(out) != `{"queueIfBusy":false}` {
+		t.Fatalf("serialized prompt input = %s", out)
+	}
+	if err := json.Unmarshal([]byte(`null`), &input); err == nil {
+		t.Fatal("accepted null prompt input")
+	}
+}
