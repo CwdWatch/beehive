@@ -41,6 +41,9 @@ func sanitizeBashOutput(s string) string {
 }
 func truncateBashTail(s string) (string, bool) {
 	lines := strings.Split(s, "\n")
+	if strings.HasSuffix(s, "\n") {
+		lines = lines[:len(lines)-1]
+	}
 	if len(lines) <= DefaultBashMaxLines && len(s) <= DefaultBashMaxBytes {
 		return s, false
 	}
