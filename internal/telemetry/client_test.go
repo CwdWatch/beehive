@@ -137,6 +137,29 @@ func TestTelemetryClientRetriesExpireAtAttemptLimit(t *testing.T) {
 	}
 }
 
+func TestTelemetryClientZeroRetryAttemptsDropBeforeSending(t *testing.T) {
+	sink := &clientTestSink{fail: true}
+	config := NewTelemetryClientConfig("install-1")
+	config.BatchSize = 1
+	config.FlushInterval = time.Hour
+	config.Retry.MaxAttempts = 0
+	config.Sinks = []TelemetrySink{sink}
+	client := NewTelemetryClient(config)
+	client.Track("expires immediately", NewProperties())
+	if err := client.Flush(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := sink.calls.Load(); got != 0 {
+		t.Fatalf("send calls = %d, want no attempts", got)
+	}
+	if got := client.DroppedCount(); got != 1 {
+		t.Fatalf("expired drop count = %d, want 1", got)
+	}
+	if err := client.Shutdown(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestTelemetryClientIntervalFlushesWithoutBatchFill(t *testing.T) {
 	sink := &clientTestSink{outcomes: make(chan []TelemetryEvent, 1)}
 	config := NewTelemetryClientConfig("install-1")

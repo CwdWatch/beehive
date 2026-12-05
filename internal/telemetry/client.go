@@ -160,11 +160,8 @@ func NewTelemetryClient(config TelemetryClientConfig) *TelemetryClient {
 	if config.MaxBatchBytes <= 0 {
 		config.MaxBatchBytes = DefaultMaxBatchBytes
 	}
-	if config.Retry.MaxAttempts == 0 {
-		config.Retry.MaxAttempts = DefaultMaxAttempts
-	}
-	if config.Retry.MaxBackoff <= 0 {
-		config.Retry.MaxBackoff = DefaultMaxBackoff
+	if config.Retry == (RetryPolicy{}) {
+		config.Retry = DefaultRetryPolicy()
 	}
 	config.BaseProperties = cloneProperties(config.BaseProperties)
 	config.Sinks = append([]TelemetrySink(nil), config.Sinks...)
