@@ -241,6 +241,12 @@ func ConnectWorker(ctx context.Context, ops WorkerConnectOperations, resident *R
 	if err != nil {
 		return fmt.Errorf("connect worker socket %s: %w", spec.SocketPath, err)
 	}
+	return connectWorkerOnConn(ctx, ops, resident, spec, conn, connectDeadline, authFloor)
+}
+
+// connectWorkerOnConn performs the worker greeting and authentication exchange
+// on an established stream. The greeting must be consumed before sending commands.
+func connectWorkerOnConn(ctx context.Context, ops WorkerConnectOperations, resident *ResidentWorker, spec WorkerConnectSpec, conn net.Conn, connectDeadline time.Time, authFloor bool) error {
 	installed := false
 	defer func() {
 		if !installed {
@@ -259,6 +265,38 @@ func ConnectWorker(ctx context.Context, ops WorkerConnectOperations, resident *R
 		return err
 	}
 	epoch := ops.BeginWorkerConnection(resident)
+	reader := types.NewPrivateFrameReader(conn, types.DefaultPrivateFrameLimits)
+	stopCancel := context.AfterFunc(ctx, func() { _ = conn.SetDeadline(time.Now()) })
+	defer stopCancel()
+	hello, ok, err := reader.ReadFrame()
+	if err != nil {
+		ops.WorkerConnectionFailed(ctx, resident, epoch)
+		return fmt.Errorf("read worker hello: %w", err)
+	}
+	if !ok {
+		ops.WorkerConnectionFailed(ctx, resident, epoch)
+		return errors.New("worker socket closed before daemon hello")
+	}
+	var helloHeader WorkerFrameHeader
+	if err := json.Unmarshal(hello.Header, &helloHeader); err != nil {
+		ops.WorkerConnectionFailed(ctx, resident, epoch)
+		return fmt.Errorf("decode worker hello header: %w", err)
+	}
+	if helloHeader.OutboundType != "daemon_hello" {
+		ops.WorkerConnectionFailed(ctx, resident, epoch)
+		return fmt.Errorf("unexpected worker greeting %q", helloHeader.OutboundType)
+	}
+	var helloPayload struct {
+		Type string `json:"type"`
+	}
+	if err := json.Unmarshal(hello.Payload, &helloPayload); err != nil {
+		ops.WorkerConnectionFailed(ctx, resident, epoch)
+		return fmt.Errorf("decode worker hello payload: %w", err)
+	}
+	if helloPayload.Type != "daemon_hello" {
+		ops.WorkerConnectionFailed(ctx, resident, epoch)
+		return fmt.Errorf("unexpected worker greeting payload %q", helloPayload.Type)
+	}
 	requestID := uuid.NewString()
 	pid := os.Getpid()
 	if spec.SupervisorGeneration == "" {
@@ -281,9 +319,6 @@ func ConnectWorker(ctx context.Context, ops WorkerConnectOperations, resident *R
 		ops.WorkerConnectionFailed(ctx, resident, epoch)
 		return fmt.Errorf("send worker authentication: %w", err)
 	}
-	reader := types.NewPrivateFrameReader(conn, types.DefaultPrivateFrameLimits)
-	stopCancel := context.AfterFunc(ctx, func() { _ = conn.SetDeadline(time.Now()) })
-	defer stopCancel()
 	var responsePayload []byte
 	for {
 		received, ok, readErr := reader.ReadFrame()

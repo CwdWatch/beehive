@@ -114,3 +114,62 @@ func TestConnectWorkerAcceptsPayloadSuccessWithoutHeaderOK(t *testing.T) {
 	}
 	_ = ops.conn.Close()
 }
+
+func TestConnectWorkerReadsDaemonHelloBeforeAuth(t *testing.T) {
+	client, worker := net.Pipe()
+	ops := &workerAuthConnectOps{spec: WorkerConnectSpec{Token: "worker-secret", SupervisorGeneration: "sup:123", SupervisorSocketPath: "/tmp/supervisor.sock"}}
+	workerResult := make(chan error, 1)
+	go func() {
+		defer worker.Close()
+		helloHeader, _ := json.Marshal(map[string]any{"kind": "outbound", "outboundType": "daemon_hello"})
+		hello, err := types.EncodePrivateFrame(helloHeader, []byte(`{"type":"daemon_hello"}`), types.DefaultPrivateFrameLimits)
+		if err != nil {
+			workerResult <- err
+			return
+		}
+		if _, err := worker.Write(hello); err != nil {
+			workerResult <- err
+			return
+		}
+		reader := types.NewPrivateFrameReader(worker, types.DefaultPrivateFrameLimits)
+		request, ok, err := reader.ReadFrame()
+		if err != nil {
+			workerResult <- err
+			return
+		}
+		if !ok {
+			workerResult <- fmt.Errorf("supervisor closed before worker_auth")
+			return
+		}
+		var requestHeader struct {
+			CommandType string `json:"commandType"`
+			RequestID   string `json:"requestId"`
+		}
+		if err := json.Unmarshal(request.Header, &requestHeader); err != nil {
+			workerResult <- err
+			return
+		}
+		if requestHeader.CommandType != "worker_auth" || requestHeader.RequestID == "" {
+			workerResult <- fmt.Errorf("unexpected supervisor command header: %s", request.Header)
+			return
+		}
+		responseHeader, _ := json.Marshal(map[string]any{"kind": "outbound", "outboundType": "response", "requestId": requestHeader.RequestID})
+		responsePayload, _ := json.Marshal(map[string]any{"id": requestHeader.RequestID, "command": "worker_auth", "success": true, "data": map[string]any{"capabilities": []string{"agent_roster"}}})
+		response, err := types.EncodePrivateFrame(responseHeader, responsePayload, types.DefaultPrivateFrameLimits)
+		if err == nil {
+			_, err = worker.Write(response)
+		}
+		workerResult <- err
+	}()
+
+	if err := connectWorkerOnConn(context.Background(), ops, &ResidentWorker{}, ops.spec, client, time.Now().Add(time.Second), false); err != nil {
+		t.Fatalf("connectWorkerOnConn() = %v", err)
+	}
+	if err := <-workerResult; err != nil {
+		t.Fatalf("fake worker handshake: %v", err)
+	}
+	if !ops.installed || ops.failed != 0 || ops.conn != client {
+		t.Fatalf("connection state: installed=%v failed=%d conn=%v", ops.installed, ops.failed, ops.conn)
+	}
+	_ = client.Close()
+}
