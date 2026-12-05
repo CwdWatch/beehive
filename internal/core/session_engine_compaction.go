@@ -55,20 +55,45 @@ func EstimateContextTokens(messages []AgentMessage) ContextTokensEstimate {
 			lastUsage = i
 		}
 	}
+	mask := LoopReleaseMask(messages)
 	if lastUsage >= 0 {
 		measured := messages[lastUsage].Assistant.Usage
 		usage := types.Usage{Input: measured.Input, Output: measured.Output, CacheRead: measured.CacheRead, CacheWrite: measured.CacheWrite, TotalTokens: measured.TotalTokens}
 		total := CalculateContextTokens(usage)
-		for _, message := range messages[lastUsage+1:] {
-			total += estimateProjectedTokens(message)
+		prior := LoopReleaseMask(messages[:lastUsage])
+		for i := 0; i < lastUsage; i++ {
+			before := estimateReleaseProjectedTokens(messages[i], releaseEffect(prior, i))
+			after := estimateReleaseProjectedTokens(messages[i], releaseEffect(mask, i))
+			if before > after {
+				delta := before - after
+				if delta > total {
+					total = 0
+				} else {
+					total -= delta
+				}
+			}
+		}
+		for i := lastUsage + 1; i < len(messages); i++ {
+			total = saturatingAdd(total, estimateReleaseProjectedTokens(messages[i], releaseEffect(mask, i)))
 		}
 		return ContextTokensEstimate{Tokens: total, LastUsageIndex: &lastUsage}
 	}
 	var total uint64
-	for _, message := range messages {
-		total += estimateProjectedTokens(message)
+	for i, message := range messages {
+		total = saturatingAdd(total, estimateReleaseProjectedTokens(message, releaseEffect(mask, i)))
 	}
 	return ContextTokensEstimate{Tokens: total}
+}
+
+func estimateReleaseProjectedTokens(message AgentMessage, effect ReleaseEffect) uint64 {
+	switch effect {
+	case ReleaseEffectOmit:
+		return 0
+	case ReleaseEffectBody:
+		return uint64((len(RELEASED_TOOL_OUTPUT_PLACEHOLDER) + 3) / 4)
+	default:
+		return estimateProjectedTokens(message)
+	}
 }
 
 func estimateProjectedTokens(message AgentMessage) uint64 {
@@ -237,6 +262,13 @@ func FindCutPoint(entries []FileEntry, startIndex, endIndex int, keepRecentToken
 	if len(points) == 0 {
 		return CutPointResult{FirstKeptEntryIndex: startIndex}
 	}
+	rows := make([]AgentMessage, len(entries))
+	for i, entry := range entries {
+		if entry.Type == "message" {
+			_ = json.Unmarshal(entry.Fields.Values["message"], &rows[i])
+		}
+	}
+	mask := LoopReleaseMask(rows)
 	accumulated := uint64(0)
 	cut := points[0]
 	for i := endIndex - 1; i >= startIndex; i-- {
@@ -247,7 +279,7 @@ func FindCutPoint(entries []FileEntry, startIndex, endIndex int, keepRecentToken
 		if message == nil {
 			continue
 		}
-		accumulated += estimateProjectedTokens(message.Loop)
+		accumulated = saturatingAdd(accumulated, estimateReleaseProjectedTokens(message.Loop, releaseEffect(mask, i)))
 		if accumulated >= keepRecentTokens {
 			cut = points[len(points)-1]
 			for _, point := range points {
