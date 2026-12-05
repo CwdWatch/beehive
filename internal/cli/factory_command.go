@@ -24,7 +24,11 @@ func RunFactoryCommand(args []string) int {
 	}
 	op := args[0]
 	if op != "list" && op != "import" && op != "export" {
-		fmt.Fprintf(os.Stderr, "Error: Unknown factory command: %s\n", op)
+		message := fmt.Sprintf("Error: Unknown factory command: %s", op)
+		if suggestion := FindCommandSuggestion(op, []string{"list", "import", "export"}); suggestion != "" {
+			message += fmt.Sprintf(" (did you mean \"%s\"?)", suggestion)
+		}
+		fmt.Fprintln(os.Stderr, message)
 		fmt.Fprintln(os.Stderr, "Run `beehive help factory` for usage.")
 		return 1
 	}

@@ -2,7 +2,9 @@ package cli
 
 import (
 	"bytes"
+	"io"
 	"os"
+	"strings"
 	"testing"
 )
 
@@ -44,5 +46,27 @@ func TestFactoryDispatchErrorsAndJSON(t *testing.T) {
 	})
 	if code != 1 {
 		t.Fatalf("error dispatch code=%d", code)
+	}
+}
+
+func TestFactoryCommandSuggestsUnknownSubcommands(t *testing.T) {
+	oldStderr := os.Stderr
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	os.Stderr = writer
+	defer func() { os.Stderr = oldStderr }()
+	code := RunFactoryCommand([]string{"lis"})
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	output, err := io.ReadAll(reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code != 1 || !strings.Contains(string(output), `did you mean "list"?`) {
+		t.Fatalf("code=%d output=%q", code, output)
 	}
 }
