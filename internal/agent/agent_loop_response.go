@@ -76,14 +76,22 @@ func streamAssistantResponse(ctx context.Context, current *AgentContext, config 
 		llm.Tools = append(llm.Tools, ToolDefinition{Name: tool.Name(), Description: tool.Description(), Parameters: tool.Parameters()})
 	}
 	options := StreamRequestOptions{Temperature: config.Temperature, MaxTokens: config.MaxTokens, Reasoning: config.Reasoning, SessionID: config.SessionID, Transport: config.Transport, ServiceTier: config.ServiceTier, APIKey: apiKey, Signal: signalOrNever(signal)}
-	stream, err := RaceWithOptionalAbort(ctx, func(c context.Context) (ModelStream, error) { return streamFn(c, config.Model, llm, options) }, signal)
+	streamCtx, cancelStream := context.WithCancel(ctx)
+	stream, err := RaceWithOptionalAbort(ctx, func(context.Context) (ModelStream, error) {
+		return streamFn(streamCtx, config.Model, llm, options)
+	}, signal)
 	if err != nil {
+		cancelStream()
 		return AssistantMessage{}, err
 	}
 	if stream == nil {
+		cancelStream()
 		return AssistantMessage{}, errors.New("stream function returned nil stream")
 	}
-	defer stream.Close()
+	defer func() {
+		stream.Close()
+		cancelStream()
+	}()
 	for {
 		event, e := nextAssistantEvent(ctx, stream, signal)
 		if e != nil {
