@@ -1,0 +1,291 @@
+package core
+
+import (
+	"encoding/json"
+	"fmt"
+	"github.com/google/uuid"
+	"io"
+	"os/exec"
+	"strings"
+	"time"
+)
+
+// KernelStartOptions carries cancellation and progress reporting into bootstrap.
+type KernelStartOptions struct {
+	Signal              *AbortSignal
+	OnBootstrapProgress func(string)
+	Python              *string
+}
+
+type ChildHandle struct {
+	cmd        *exec.Cmd
+	stdin      io.WriteCloser
+	pid        int
+	generation uint64
+}
+
+// NewReplKernelManager constructs a manager whose state and child are scoped to one session.
+func NewReplKernelManager(options KernelManagerOptions) *ReplKernelManager {
+	return &ReplKernelManager{inner: NewInner(options)}
+}
+func (m *ReplKernelManager) start(options KernelStartOptions) error {
+	i := m.inner
+	for {
+		i.guardedMu.Lock()
+		state := i.guarded.lifecycle.current()
+		if i.guarded.lifecycle.isRunning() {
+			i.guardedMu.Unlock()
+			return nil
+		}
+		if s := i.guarded.lifecycle.startingMut(); s != nil {
+			slot := s.start
+			i.guardedMu.Unlock()
+			if options.Signal != nil {
+				select {
+				case <-slot.done:
+					if err := slot.wait(); err != nil {
+						return err
+					}
+					return nil
+				case <-options.Signal.Cancelled():
+					return nil
+				}
+			}
+			return slot.wait()
+		}
+		if state.kind != lifecycleIdle {
+			i.guardedMu.Unlock()
+			return fmt.Errorf("kernel is shutting down")
+		}
+		slot := NewMemoSlot()
+		i.guarded.lifecycle.transition(lifecycleStartingWith(slot))
+		i.guardedMu.Unlock()
+		err := i.doStart(options)
+		if err != nil {
+			i.guardedMu.Lock()
+			if i.guarded.lifecycle.startingMut() != nil {
+				i.guarded.lifecycle.transition(lifecycleIdleValue())
+			}
+			i.guardedMu.Unlock()
+		}
+		slot.finish(err)
+		return err
+	}
+}
+func (m *ReplKernelManager) Start(options KernelStartOptions) error { return m.start(options) }
+func (m *ReplKernelManager) isRunning() bool {
+	m.inner.guardedMu.Lock()
+	defer m.inner.guardedMu.Unlock()
+	return m.inner.guarded.lifecycle.isRunning()
+}
+func (m *ReplKernelManager) IsRunning() bool { return m.isRunning() }
+func (m *ReplKernelManager) isDefunct() bool {
+	m.inner.guardedMu.Lock()
+	defer m.inner.guardedMu.Unlock()
+	return m.inner.guarded.lifecycle.current().kind == lifecycleDefunct
+}
+func (m *ReplKernelManager) IsDefunct() bool         { return m.isDefunct() }
+func (m *ReplKernelManager) ownerSessionID() *string { return m.inner.options.SessionID }
+func (m *ReplKernelManager) hasBackgroundWork() bool {
+	m.inner.guardedMu.Lock()
+	defer m.inner.guardedMu.Unlock()
+	return len(m.inner.guarded.backgroundBashHandles) > 0
+}
+func (m *ReplKernelManager) backgroundBashHandleCount() int {
+	m.inner.guardedMu.Lock()
+	defer m.inner.guardedMu.Unlock()
+	return len(m.inner.guarded.backgroundBashHandles)
+}
+func (m *ReplKernelManager) processID() *int {
+	m.inner.childMu.Lock()
+	defer m.inner.childMu.Unlock()
+	if m.inner.child == nil {
+		return nil
+	}
+	pid := m.inner.child.pid
+	return &pid
+}
+func (m *ReplKernelManager) kernelStderr() string { return m.inner.kernelStderr() }
+func (m *ReplKernelManager) Execute(code string, options ExecuteOptions) (ExecuteResult, error) {
+	return m.executeBounded(code, options, options.CellTimeoutMS)
+}
+func (m *ReplKernelManager) kill() {
+	m.inner.supersedeProtocolRepair()
+	m.inner.guardedMu.Lock()
+	m.inner.guarded.lifecycle.transition(lifecycleDefunctValue())
+	m.inner.guardedMu.Unlock()
+	remove(m.inner)
+	m.inner.cleanupResources(SignalKill)
+}
+func (m *ReplKernelManager) Kill() { m.kill() }
+func (m *ReplKernelManager) shutdown(options KernelShutdownOptions) (bool, error) {
+	return m.inner.shutdown(options)
+}
+func (m *ReplKernelManager) Shutdown(options KernelShutdownOptions) (bool, error) {
+	return m.shutdown(options)
+}
+func (m *ReplKernelManager) snapshotState() *SnapshotResult { return m.captureSnapshot(nil, false) }
+func (m *ReplKernelManager) pruneOversizedVariables() *SnapshotResult {
+	timeout := SNAPSHOT_EXECUTION_TIMEOUT_MS
+	return m.captureSnapshot(&timeout, true)
+}
+func (m *ReplKernelManager) restoreState() *RestoreResult { return m.performRestore(false) }
+func (m *ReplKernelManager) markRestoredNamespaceFresh()  { m.inner.markRestoredNamespaceFresh() }
+
+func (m *ReplKernelManager) executeBounded(code string, opts ExecuteOptions, timeout *uint64) (ExecuteResult, error) {
+	if err := m.waitForProtocolRepair(opts.Signal); err != nil {
+		return ExecuteResult{}, err
+	}
+	r, err := m.enqueueRequest(Request{Type: "execute", Code: code}, opts, timeout)
+	if err != nil {
+		return ExecuteResult{}, err
+	}
+	result := r.ResultValue()
+	if result.Status == ExecuteStatusOK {
+		m.scheduleSnapshot()
+	}
+	return result, nil
+}
+func (m *ReplKernelManager) bashActivity(action string, activityID *string, lines int) (json.RawMessage, error) {
+	if !m.isRunning() {
+		return nil, fmt.Errorf("Kernel is not running")
+	}
+	if action != "list" && action != "tail" && action != "kill" {
+		return nil, fmt.Errorf("unknown bash activity action")
+	}
+	if action != "list" && (activityID == nil || strings.TrimSpace(*activityID) == "") {
+		return nil, fmt.Errorf("bash activity tail/kill requires string activityId")
+	}
+	if action == "tail" && (lines < 1 || lines > 200) {
+		return nil, fmt.Errorf("lines must be an integer between 1 and 200")
+	}
+	id := uuid.NewString()
+	reply := make(chan json.RawMessage, 1)
+	m.inner.guardedMu.Lock()
+	m.inner.guarded.bashActivityWaiters[id] = reply
+	m.inner.guardedMu.Unlock()
+	frame, _ := json.Marshal(map[string]any{"type": "bash_activity", "id": id, "action": action, "activityId": activityID, "lines": lines})
+	if err := m.inner.writeLine(frame); err != nil {
+		m.inner.guardedMu.Lock()
+		delete(m.inner.guarded.bashActivityWaiters, id)
+		m.inner.guardedMu.Unlock()
+		return nil, err
+	}
+	select {
+	case result := <-reply:
+		var status struct {
+			Status string `json:"status"`
+			Reason string `json:"reason"`
+		}
+		_ = json.Unmarshal(result, &status)
+		if status.Status != "ok" {
+			if status.Reason == "" {
+				status.Reason = "Kernel bash activity failed"
+			}
+			return nil, fmt.Errorf("%s", status.Reason)
+		}
+		return result, nil
+	case <-time.After(3 * time.Second):
+		m.inner.guardedMu.Lock()
+		delete(m.inner.guarded.bashActivityWaiters, id)
+		m.inner.guardedMu.Unlock()
+		return nil, fmt.Errorf("Kernel bash activity request did not settle")
+	}
+}
+func (m *ReplKernelManager) factoryActivity(action string, runID, specID *string, timeoutMS *uint64) (json.RawMessage, error) {
+	if !m.isRunning() {
+		return nil, fmt.Errorf("Kernel is not running")
+	}
+	if !FactoryActivityActions[action] {
+		return nil, fmt.Errorf("unknown factory activity action")
+	}
+	timeout := uint64(0)
+	if timeoutMS != nil {
+		timeout = *timeoutMS
+	}
+	if timeout > FactoryActivityWatchTimeoutCap {
+		timeout = FactoryActivityWatchTimeoutCap
+	}
+	id := uuid.NewString()
+	reply := make(chan json.RawMessage, 1)
+	m.inner.guardedMu.Lock()
+	m.inner.guarded.factoryActivityWaiters[id] = reply
+	m.inner.guardedMu.Unlock()
+	frame, _ := json.Marshal(map[string]any{"type": "factory_activity", "id": id, "action": action, "runId": runID, "specId": specID, "timeoutMs": timeout})
+	if err := m.inner.writeLine(frame); err != nil {
+		m.inner.guardedMu.Lock()
+		delete(m.inner.guarded.factoryActivityWaiters, id)
+		m.inner.guardedMu.Unlock()
+		return nil, err
+	}
+	bound := time.Duration(FACTIVITY_SETTLE_TIMEOUT_MS) * time.Millisecond
+	if action == "watch" {
+		bound += time.Duration(timeout) * time.Millisecond
+		bound += time.Duration(FACTIVITY_SETTLE_TIMEOUT_MS) * time.Millisecond
+	}
+	select {
+	case result := <-reply:
+		return result, nil
+	case <-time.After(bound):
+		m.inner.guardedMu.Lock()
+		delete(m.inner.guarded.factoryActivityWaiters, id)
+		m.inner.guardedMu.Unlock()
+		return nil, fmt.Errorf("Kernel factory activity request did not settle")
+	}
+}
+func (m *ReplKernelManager) listNamespaceNames(signal *AbortSignal) ([]string, bool) {
+	if !m.isRunning() {
+		return nil, false
+	}
+	opts := ExecuteOptions{Internal: true, Signal: signal}
+	r, err := m.enqueueRequest(Request{Type: "list_names"}, opts, nil)
+	if err != nil {
+		return nil, false
+	}
+	value := r.doneFields
+	var obj map[string]json.RawMessage
+	if json.Unmarshal(value, &obj) != nil {
+		return []string{}, true
+	}
+	var names []string
+	_ = json.Unmarshal(obj["names"], &names)
+	return names, true
+}
+func (m *ReplKernelManager) mcpToolListing(servers []string, perServerTimeoutMS uint64) []json.RawMessage {
+	if !m.isRunning() {
+		return nil
+	}
+	if len(servers) == 0 {
+		return []json.RawMessage{}
+	}
+	id := uuid.NewString()
+	reply := make(chan json.RawMessage, 1)
+	m.inner.guardedMu.Lock()
+	m.inner.guarded.mcpStatusWaiters[id] = reply
+	m.inner.guardedMu.Unlock()
+	frame, _ := json.Marshal(map[string]any{"type": "mcp_status", "id": id, "servers": servers, "timeout_ms": perServerTimeoutMS})
+	if err := m.inner.writeLine(frame); err != nil {
+		m.inner.guardedMu.Lock()
+		delete(m.inner.guarded.mcpStatusWaiters, id)
+		m.inner.guardedMu.Unlock()
+		m.inner.appendDiagnostic("mcp tool listing error: " + err.Error())
+		return nil
+	}
+	select {
+	case result := <-reply:
+		var values []json.RawMessage
+		if json.Unmarshal(result, &values) != nil {
+			return nil
+		}
+		return values
+	case <-time.After(time.Duration(perServerTimeoutMS+1000) * time.Millisecond):
+		m.inner.guardedMu.Lock()
+		delete(m.inner.guarded.mcpStatusWaiters, id)
+		m.inner.guardedMu.Unlock()
+		return nil
+	}
+}
+
+var factoryActivityActions = map[string]bool{"graph": true, "status": true, "watch": true, "run": true, "stop": true, "resume": true}
+
+const factoryActivityWatchTimeoutCap uint64 = 60000
