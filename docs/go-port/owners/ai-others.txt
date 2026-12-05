@@ -19,3 +19,15 @@ crates/bh-ai/src/providers/google_vertex.rs
 crates/bh-ai/src/providers/mistral/convert.rs
 crates/bh-ai/src/providers/mistral/mod.rs
 crates/bh-ai/src/providers/mistral/stream.rs
+crates/bh-ai/src/providers/openai_codex_responses/mod.rs
+crates/bh-ai/src/providers/openai_codex_responses/websocket.rs
+crates/bh-ai/src/providers/openai_completions/convert.rs
+crates/bh-ai/src/providers/openai_completions/mod.rs
+crates/bh-ai/src/providers/openai_completions/params.rs
+crates/bh-ai/src/providers/openai_completions/stream.rs
+crates/bh-ai/src/providers/openai_completions/stream_bench.rs
+crates/bh-ai/src/providers/openai_completions/stream_drop.rs
+crates/bh-ai/src/providers/openai_responses.rs
+crates/bh-ai/src/providers/openai_responses_compact.rs
+crates/bh-ai/src/providers/openai_responses_shared.rs
+crates/bh-ai/src/providers/openai_responses_stream.rs
