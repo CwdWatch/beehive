@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/csmoke66/beehive/internal/core"
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 const QueueModeAll = "all"
@@ -63,7 +64,8 @@ func (w *Worker) HandleSetScopedModels(payload json.RawMessage) DaemonResponse {
 	}
 	var raw map[string]json.RawMessage
 	_ = json.Unmarshal(payload, &raw)
-	if _, ok := raw["scopedModels"]; !ok {
+	value, ok := raw["scopedModels"]
+	if !ok || len(value) == 0 || value[0] != '[' {
 		return responseFailure(nil, command, "set_scoped_models requires a scopedModels array", nil)
 	}
 	for _, entry := range input.ScopedModels {
@@ -111,7 +113,7 @@ func (w *Worker) HandleSetTransport(payload json.RawMessage) DaemonResponse {
 		setting = core.TransportAuto
 	case "sse":
 		setting = core.TransportSSE
-	case "websocket", "websocket-cached":
+	case "websocket", "websocket_cached", "websocket-cached":
 		setting = core.TransportWebSocket
 	default:
 		return responseFailure(nil, command, "set_transport requires a transport", nil)
@@ -156,5 +158,138 @@ func (w *Worker) HandleCycleThinkingLevel() DaemonResponse {
 		return responseFailure(nil, command, result.Error, result.ErrorInfo)
 	}
 	data, _ := json.Marshal(map[string]string{"level": levels[index]})
+	return responseSuccess(nil, command, data)
+}
+
+// HandleSetServiceTier records the requested tier and applies the model-supported effective tier.
+func (w *Worker) HandleSetServiceTier(payload json.RawMessage) DaemonResponse {
+	const command = "set_service_tier"
+	if err := w.requireCreated(command); err != nil {
+		return responseFailure(nil, command, err.Error(), nil)
+	}
+	var req struct {
+		ServiceTier *types.ServiceTier `json:"serviceTier"`
+	}
+	if json.Unmarshal(payload, &req) != nil || req.ServiceTier == nil {
+		return responseFailure(nil, command, "set_service_tier requires a serviceTier", nil)
+	}
+	switch *req.ServiceTier {
+	case types.ServiceTierAuto, types.ServiceTierDefault, types.ServiceTierFlex, types.ServiceTierScale, types.ServiceTierPriority:
+	default:
+		return responseFailure(nil, command, "set_service_tier requires a serviceTier", nil)
+	}
+	e, ok := w.Engine.(*AgentSessionEngine)
+	if !ok {
+		return responseFailure(nil, command, "service tier unavailable", nil)
+	}
+	supported := false
+	if model, err := e.SessionModel(); err == nil {
+		supported = types.SupportsServiceTier(&model, *req.ServiceTier)
+	}
+	effective := *req.ServiceTier
+	if effective != types.ServiceTierDefault && !supported {
+		effective = types.ServiceTierDefault
+	}
+	var cwd string
+	preferenceChanged, effectiveChanged := false, false
+	w.Mu.Lock()
+	if w.Core != nil {
+		preferenceChanged = w.Core.ServiceTier == nil || *w.Core.ServiceTier != string(*req.ServiceTier)
+		effectiveChanged = w.Core.ActiveServiceTier == nil || *w.Core.ActiveServiceTier != string(effective)
+		pref, active := string(*req.ServiceTier), string(effective)
+		w.Core.ServiceTier = &pref
+		w.Core.ActiveServiceTier = &active
+		cwd = w.Core.CWD
+		if preferenceChanged && w.Core.Store != nil {
+			_ = w.Core.Store.AppendServiceTierChange(req.ServiceTier)
+		}
+		e.ConfigureServiceTier(&effective)
+	}
+	w.Mu.Unlock()
+	if preferenceChanged && supported {
+		settings := core.NewSettingsManager(core.NewFileSettingsStorage(cwd, w.Config.AgentDir))
+		_ = settings.SetDefaultServiceTierValue(*req.ServiceTier)
+	}
+	_ = effectiveChanged // Event publication is handled by the worker's state surface.
+	return responseSuccess(nil, command, nil)
+}
+
+// HandleCycleModel rotates through the current scope or authenticated model catalog.
+func (w *Worker) HandleCycleModel(payload json.RawMessage) DaemonResponse {
+	const command = "cycle_model"
+	if err := w.requireCreated(command); err != nil {
+		return responseFailure(nil, command, err.Error(), nil)
+	}
+	e, ok := w.Engine.(*AgentSessionEngine)
+	if !ok {
+		return responseFailure(nil, command, "This session does not support model switching", nil)
+	}
+	var req struct {
+		Direction string `json:"direction"`
+	}
+	_ = json.Unmarshal(payload, &req)
+	e.modelRegistryMu.RLock()
+	registry := e.modelRegistry
+	e.modelRegistryMu.RUnlock()
+	if registry == nil {
+		return responseSuccess(nil, command, json.RawMessage("null"))
+	}
+	current, err := e.SessionModel()
+	if err != nil {
+		return responseSuccess(nil, command, json.RawMessage("null"))
+	}
+	w.Mu.Lock()
+	scoped := append([]json.RawMessage(nil), w.Core.ScopedModels...)
+	w.Mu.Unlock()
+	candidates := registry.GetAvailable()
+	selected := make([]types.Model, 0, len(candidates))
+	if len(scoped) > 0 {
+		for _, raw := range scoped {
+			var item struct {
+				Model struct {
+					Provider string `json:"provider"`
+					ID       string `json:"id"`
+				} `json:"model"`
+			}
+			if json.Unmarshal(raw, &item) != nil {
+				continue
+			}
+			for _, m := range candidates {
+				if m.Provider == item.Model.Provider && m.ID == item.Model.ID {
+					selected = append(selected, m)
+					break
+				}
+			}
+		}
+	} else {
+		selected = candidates
+	}
+	if len(selected) < 2 {
+		return responseSuccess(nil, command, json.RawMessage("null"))
+	}
+	index := 0
+	for i, m := range selected {
+		if m.Provider == current.Provider && m.ID == current.ID {
+			if req.Direction == "backward" {
+				index = (i + len(selected) - 1) % len(selected)
+			} else {
+				index = (i + 1) % len(selected)
+			}
+			break
+		}
+	}
+	next := selected[index]
+	provider, id := next.Provider, next.ID
+	body, _ := json.Marshal(map[string]string{"provider": provider, "modelId": id})
+	result := w.workerModelSwitch(e).SetModel(body)
+	if !result.Success {
+		return responseFailure(nil, command, result.Error, result.ErrorInfo)
+	}
+	data, _ := json.Marshal(map[string]any{"model": next, "thinkingLevel": e.EffectiveThinkingLevel(), "serviceTier": func() string {
+		if e.ServiceTier() == nil {
+			return "auto"
+		}
+		return string(*e.ServiceTier())
+	}(), "isScoped": len(scoped) > 0})
 	return responseSuccess(nil, command, data)
 }
