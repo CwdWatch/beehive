@@ -32,6 +32,7 @@ func TestParseGitURLPreservesRepositoryRefAndHost(t *testing.T) {
 		{"https://github.com/user/repo@feature/branch", "https://github.com/user/repo", "github.com", "user/repo", "feature/branch", true},
 		{"https://www.gitlab.com/user/repo.git", "https://www.gitlab.com/user/repo.git", "gitlab.com", "user/repo", "", false},
 		{"https://codeberg.org/user/repo.git", "https://codeberg.org/user/repo.git", "codeberg.org", "user/repo", "", false},
+		{"https://example.com/user/repo.git.git", "https://example.com/user/repo.git.git", "example.com", "user/repo", "", false},
 	}
 	for _, test := range cases {
 		got := ParseGitURL(test.source)

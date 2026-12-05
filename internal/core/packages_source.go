@@ -82,6 +82,13 @@ type hostedInfo struct {
 var hostedShortcuts = map[string]string{"github:": "github.com", "gitlab:": "gitlab.com", "bitbucket:": "bitbucket.org", "gist:": "gist.github.com"}
 var hostedDomains = map[string]string{"github.com": "github.com", "www.github.com": "github.com", "git.github.com": "github.com", "gist.github.com": "gist.github.com", "gitlab.com": "gitlab.com", "www.gitlab.com": "gitlab.com", "bitbucket.org": "bitbucket.org", "www.bitbucket.org": "bitbucket.org"}
 
+func trimGitSuffixes(value string) string {
+	for strings.HasSuffix(value, ".git") {
+		value = strings.TrimSuffix(value, ".git")
+	}
+	return value
+}
+
 func hostedFromURL(candidate string) *hostedInfo {
 	urlPart := candidate
 	var committish *string
@@ -95,7 +102,7 @@ func hostedFromURL(candidate string) *hostedInfo {
 			if !found || user == "" || project == "" {
 				return nil
 			}
-			return &hostedInfo{domain: domain, user: user, project: strings.TrimSuffix(project, ".git"), committish: committish}
+			return &hostedInfo{domain: domain, user: user, project: trimGitSuffixes(project), committish: committish}
 		}
 	}
 	url := strings.TrimPrefix(urlPart, "git+")
@@ -104,8 +111,8 @@ func hostedFromURL(candidate string) *hostedInfo {
 		return nil
 	}
 	authority := prefix[strings.Index(prefix, "://")+3:]
-	if _, host, found := strings.Cut(authority, "@"); found {
-		authority = host
+	if at := strings.LastIndexByte(authority, '@'); at >= 0 {
+		authority = authority[at+1:]
 	}
 	host, _, _ := strings.Cut(authority, ":")
 	domain, known := hostedDomains[host]
@@ -116,7 +123,7 @@ func hostedFromURL(candidate string) *hostedInfo {
 	if !found || user == "" || project == "" {
 		return nil
 	}
-	return &hostedInfo{domain: domain, user: user, project: strings.TrimSuffix(project, ".git"), committish: committish}
+	return &hostedInfo{domain: domain, user: user, project: trimGitSuffixes(project), committish: committish}
 }
 
 func isProtocolURL(url string) bool {
@@ -142,8 +149,8 @@ func parseGenericGitURL(url string) *GitSource {
 			return nil
 		}
 		authority := prefix[strings.Index(prefix, "://")+3:]
-		if _, value, found := strings.Cut(authority, "@"); found {
-			authority = value
+		if at := strings.LastIndexByte(authority, '@'); at >= 0 {
+			authority = authority[at+1:]
 		}
 		host, _, _ = strings.Cut(authority, ":")
 		path = strings.TrimLeft(urlPath, "/")
@@ -156,7 +163,7 @@ func parseGenericGitURL(url string) *GitSource {
 		}
 		cloneURL = "https://" + repo
 	}
-	path = strings.TrimLeft(strings.TrimSuffix(path, ".git"), "/")
+	path = strings.TrimLeft(trimGitSuffixes(path), "/")
 	if host == "" || path == "" || len(strings.Split(path, "/")) < 2 {
 		return nil
 	}
