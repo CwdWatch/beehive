@@ -95,7 +95,11 @@ func export_jsonl(store *SessionFile, cwd string, outputPath *string) (string, e
 		id := entry.ID
 		previous = &id
 	}
-	if err := WriteSessionJSONL(target, header, rows); err != nil {
+	data := append(append([]byte(nil), header...), '\n')
+	for _, row := range rows {
+		data = append(append(data, row...), '\n')
+	}
+	if err := os.WriteFile(target, data, 0600); err != nil {
 		return "", err
 	}
 	return target, nil

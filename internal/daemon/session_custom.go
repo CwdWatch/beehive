@@ -162,14 +162,14 @@ func (w *Worker) emitCustomRowLocked(row map[string]any) {
 func (w *Worker) HandleAppendCustomMessage(payload map[string]any) map[string]any {
 	const command = "append_custom_message"
 	if err := w.requireCreated(command); err != nil {
-		return failureResponse(command, err.Error())
+		return map[string]any{"success": false, "error": err.Error()}
 	}
 	row, err := parseAppendCustomMessage(payload, currentUnixMillis())
 	if err != nil {
-		return failureResponse(command, err.Error())
+		return map[string]any{"success": false, "error": err.Error()}
 	}
 	w.emitCustomRow(row)
-	return successResponse(command, nil)
+	return map[string]any{"success": true}
 }
 
 // HandleRestoreNextTurn validates the full batch before parking any rows. The pending
@@ -177,16 +177,22 @@ func (w *Worker) HandleAppendCustomMessage(payload map[string]any) map[string]an
 func (w *Worker) HandleRestoreNextTurn(payload map[string]any) map[string]any {
 	const command = "restore_next_turn"
 	if err := w.requireCreated(command); err != nil {
-		return failureResponse(command, err.Error())
+		return map[string]any{"success": false, "error": err.Error()}
 	}
 	rows, err := parseRestoreNextTurn(payload, currentUnixMillis())
 	if err != nil {
-		return failureResponse(command, err.Error())
+		return map[string]any{"success": false, "error": err.Error()}
 	}
-	w.coreMu.Lock()
-	w.core.PendingNextTurn = append(w.core.PendingNextTurn, rows...)
-	w.coreMu.Unlock()
-	return successResponse(command, nil)
+	w.Mu.Lock()
+	w.Core.PendingNextTurn = append(w.Core.PendingNextTurn, func() []json.RawMessage {
+		out := make([]json.RawMessage, 0, len(rows))
+		for _, row := range rows {
+			out = append(out, rawJSON(row))
+		}
+		return out
+	}()...)
+	w.Mu.Unlock()
+	return map[string]any{"success": true}
 }
 
 // HandleRestoreActions admits a crash-recovery snapshot only after every action has
@@ -195,28 +201,31 @@ func (w *Worker) HandleRestoreNextTurn(payload map[string]any) map[string]any {
 func (w *Worker) HandleRestoreActions(payload map[string]any) map[string]any {
 	const command = "restore_actions"
 	if err := w.requireCreated(command); err != nil {
-		return failureResponse(command, err.Error())
+		return map[string]any{"success": false, "error": err.Error()}
 	}
 	actions, err := parseRestoreActionsPayload(payload)
 	if err != nil {
-		return failureResponse(command, err.Error())
+		return map[string]any{"success": false, "error": err.Error()}
 	}
-	w.coreMu.Lock()
+	w.Mu.Lock()
 	for _, action := range actions {
 		item := action.Item
 		item.Images = action.Images
 		if action.FollowUp {
-			w.core.FollowUp = append(w.core.FollowUp, item)
+			w.Core.FollowUp = append(w.Core.FollowUp, item)
 		} else {
-			w.core.Steering = append(w.core.Steering, item)
+			w.Core.Steering = append(w.Core.Steering, item)
 		}
 	}
-	w.coreMu.Unlock()
+	w.Mu.Unlock()
 	if len(actions) > 0 {
-		w.checkpointQueue("actions_restored")
-		w.notifyWork()
+		w.checkpointQueueRecovery(QueueCheckpoint{Operation: "actions_restored"})
+		select {
+		case w.Work <- struct{}{}:
+		default:
+		}
 	}
-	return successResponse(command, map[string]any{"restored": len(actions)})
+	return map[string]any{"success": true, "data": map[string]any{"restored": len(actions)}}
 }
 
 // RestoredSessionAction is the validated action plus its queue placement. Parsing is
@@ -367,7 +376,7 @@ func (w *Worker) emitRefinementEventForGeneration(origin *RefinementOrigin, even
 func (w *Worker) HandleRefine(payload map[string]any) map[string]any {
 	const command = "refine"
 	if err := w.requireCreated(command); err != nil {
-		return failureResponse(command, err.Error())
+		return map[string]any{"success": false, "error": err.Error()}
 	}
 	parsed := parseSessionRefineOptions(payload)
 	options := core.RefineOptions{
@@ -378,7 +387,7 @@ func (w *Worker) HandleRefine(payload map[string]any) map[string]any {
 		RunRefinement(core.RefineOptions) (core.RefinementResult, error)
 	})
 	if !ok {
-		return failureResponse(command, "session refinement is unavailable")
+		return map[string]any{"success": false, "error": "session refinement is unavailable"}
 	}
 	origin := w.refinementOrigin()
 	result, err := runner.RunRefinement(options)
@@ -388,7 +397,7 @@ func (w *Worker) HandleRefine(payload map[string]any) map[string]any {
 				"type": "refine_failed", "error": err.Error(),
 			})
 		}
-		return failureResponse(command, err.Error())
+		return map[string]any{"success": false, "error": err.Error()}
 	}
 	if origin != nil {
 		w.emitRefinementRowForGeneration(origin, refinementOutcomeRow(result))
@@ -402,7 +411,7 @@ func (w *Worker) HandleRefine(payload map[string]any) map[string]any {
 			"type": "refine_complete", "result": result,
 		})
 	}
-	return successResponse(command, result)
+	return map[string]any{"success": true, "data": result}
 }
 
 func refinementOutcomeRow(result core.RefinementResult) map[string]any {
@@ -449,16 +458,16 @@ func refinementNoticeRow(result core.RefinementResult) map[string]any {
 func (w *Worker) HandleReload() map[string]any {
 	const command = "reload"
 	if err := w.requireCreated(command); err != nil {
-		return failureResponse(command, err.Error())
+		return map[string]any{"success": false, "error": err.Error()}
 	}
 	reloader, ok := w.Engine.(LiveInputReloader)
 	if !ok {
-		return failureResponse(command, "session reload is unavailable")
+		return map[string]any{"success": false, "error": "session reload is unavailable"}
 	}
 	if err := ReloadLiveInputs(reloader); err != nil {
-		return failureResponse(command, fmt.Sprintf("session reload failed: %s", err))
+		return map[string]any{"success": false, "error": fmt.Sprintf("session reload failed: %s", err)}
 	}
-	return successResponse(command, nil)
+	return map[string]any{"success": true}
 }
 
 func rawJSON(value any) json.RawMessage {
