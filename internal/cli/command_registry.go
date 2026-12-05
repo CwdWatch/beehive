@@ -3,6 +3,8 @@ package cli
 import (
 	"fmt"
 	"strings"
+
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 type CommandSpec struct {
@@ -212,39 +214,11 @@ func FormatCommandHelp(path []string) string {
 }
 
 func FindCommandSuggestion(input string, candidates []string) string {
-	best := ""
-	distance := 999
-	for _, v := range candidates {
-		d := editDistance(input, v)
-		limit := 1
-		if n := len([]rune(input)); n > 3 {
-			limit = max(2, n/3)
-		}
-		if d <= limit && d < distance {
-			best, distance = v, d
-		}
+	suggestion := types.FindSlashCommandSuggestion(input, candidates)
+	if suggestion == nil {
+		return ""
 	}
-	return best
-}
-func editDistance(a, b string) int {
-	x, y := []rune(a), []rune(b)
-	prev := make([]int, len(y)+1)
-	for j := range prev {
-		prev[j] = j
-	}
-	for i, r := range x {
-		cur := make([]int, len(y)+1)
-		cur[0] = i + 1
-		for j, c := range y {
-			cost := 0
-			if r != c {
-				cost = 1
-			}
-			cur[j+1] = min(cur[j]+1, prev[j+1]+1, prev[j]+cost)
-		}
-		prev = cur
-	}
-	return prev[len(y)]
+	return *suggestion
 }
 func IsHelpCommandRequest(path []string) bool {
 	if len(path) == 0 || GetCommandSpec(path) != nil {
