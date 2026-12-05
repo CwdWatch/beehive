@@ -268,7 +268,7 @@ type AssistantMessage struct {
 	Model         string                       `json:"model"`
 	ResponseModel *string                      `json:"responseModel,omitempty"`
 	ResponseID    *string                      `json:"responseId,omitempty"`
-	Diagnostics   []AssistantMessageDiagnostic `json:"diagnostics,omitempty"`
+	Diagnostics   []AssistantMessageDiagnostic `json:"diagnostics,omitzero"`
 	Usage         Usage                        `json:"usage"`
 	StopReason    StopReason                   `json:"stopReason"`
 	StopReasonRaw *string                      `json:"stopReasonRaw,omitempty"`

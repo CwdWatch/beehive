@@ -529,16 +529,20 @@ func (s *Supervisor) DispatchClientCommand(ctx context.Context, connection *clie
 		if responseErr != nil {
 			return ClientDispatchResult{Frames: [][]byte{marshalClientFailure(envelope.ID, envelope.Type, "invalid worker response")}}
 		}
-		encodedData, encodeErr := json.Marshal(response.Data)
-		if encodeErr != nil {
-			return ClientDispatchResult{Frames: [][]byte{marshalClientFailure(envelope.ID, envelope.Type, "invalid worker response")}}
+		var encodedData json.RawMessage
+		if response.Data != nil {
+			encoded, encodeErr := json.Marshal(response.Data)
+			if encodeErr != nil {
+				return ClientDispatchResult{Frames: [][]byte{marshalClientFailure(envelope.ID, envelope.Type, "invalid worker response")}}
+			}
+			encodedData = encoded
 		}
 		typed := struct {
 			Type    string          `json:"type"`
 			ID      *string         `json:"id"`
 			Command string          `json:"command"`
 			Success bool            `json:"success"`
-			Data    json.RawMessage `json:"data"`
+			Data    json.RawMessage `json:"data,omitempty"`
 			Error   *string         `json:"error,omitempty"`
 		}{Type: "response", ID: response.ID, Command: command.Type, Success: response.Success, Data: encodedData, Error: response.Error}
 		if typed.ID == nil {

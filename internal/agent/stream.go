@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 )
 
@@ -181,7 +182,7 @@ func (s *EventStream) Close() { s.End(nil, errors.New("stream closed")) }
 func cloneAssistantMessage(message AssistantMessage) AssistantMessage {
 	copyMessage := message
 	copyMessage.Content = cloneAssistantContent(message.Content)
-	copyMessage.Diagnostics = append([]AssistantMessageDiagnostic(nil), message.Diagnostics...)
+	copyMessage.Diagnostics = slices.Clone(message.Diagnostics)
 	if message.ResponseModel != nil {
 		v := *message.ResponseModel
 		copyMessage.ResponseModel = &v
