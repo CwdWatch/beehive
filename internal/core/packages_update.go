@@ -12,51 +12,62 @@ type npmUpdateTarget struct {
 }
 
 func (m *PackageManager) UpdatePackages(source string) error {
-	if PackagesOffline() {
-		return nil
+	var targets []ConfiguredPackage
+	for _, scope := range []UserOrProject{User, Project} {
+		for _, raw := range m.PackagesForScope(scope) {
+			configuredSource, _ := packageEntrySource(raw)
+			targets = append(targets, ConfiguredPackage{Source: configuredSource, Scope: scope})
+		}
 	}
-	targets := m.ListConfiguredPackages()
 	identity := ""
 	if source != "" {
-		identity = m.packageIdentity(source, User)
-		found := false
-		for _, p := range targets {
-			if m.packageIdentity(p.Source, p.Scope) == identity {
-				found = true
-				break
-			}
-		}
-		if !found {
-			return fmt.Errorf("No matching package found for %s", source)
-		}
+		identity = m.packageIdentityForInput(source)
 	}
-	var npmTargets []npmUpdateTarget
-	var gitTargets []ConfiguredPackage
-	for _, p := range targets {
-		if identity != "" && m.packageIdentity(p.Source, p.Scope) != identity {
+	var matching []ConfiguredPackage
+	for _, target := range targets {
+		if identity != "" && m.packageIdentity(target.Source, target.Scope) != identity {
 			continue
 		}
-		parsed := ParsePackageSource(p.Source)
+		matching = append(matching, target)
+	}
+	if source != "" && len(matching) == 0 {
+		return fmt.Errorf("%s", buildNoMatchingPackageMessage(source, targets))
+	}
+	if PackagesOffline() || len(matching) == 0 {
+		return nil
+	}
+
+	var npmTargets []npmUpdateTarget
+	var gitTargets []ConfiguredPackage
+	for _, target := range matching {
+		parsed := ParsePackageSource(target.Source)
 		switch {
 		case parsed.Npm != nil && !parsed.Npm.Pinned:
-			if m.shouldUpdateNpm(*parsed.Npm, p.Scope) {
-				npmTargets = append(npmTargets, npmUpdateTarget{p.Source, *parsed.Npm, p.Scope})
+			if m.shouldUpdateNpm(*parsed.Npm, target.Scope) {
+				npmTargets = append(npmTargets, npmUpdateTarget{target.Source, *parsed.Npm, target.Scope})
 			}
 		case parsed.Git != nil && !parsed.Git.Pinned:
-			gitTargets = append(gitTargets, p)
+			gitTargets = append(gitTargets, target)
 		}
 	}
 	for _, scope := range []UserOrProject{User, Project} {
 		var specList []string
+		var sources []string
 		for _, target := range npmTargets {
 			if target.scope == scope {
 				specList = append(specList, target.parsed.Name+"@latest")
+				sources = append(sources, target.source)
 			}
 		}
 		if len(specList) == 0 {
 			continue
 		}
-		if err := m.withPackageProgress(UpdateAction, strings.Join(specList, ", "), func() error {
+		label, message := sources[0], "Updating "+sources[0]+"..."
+		if len(sources) > 1 {
+			label = string(scope) + " npm packages"
+			message = "Updating " + label + "..."
+		}
+		if err := m.withPackageProgressMessage(UpdateAction, label, message, func() error {
 			cmd, args := NpmCommand(m.settings.Settings().npmCommand)
 			if scope == User {
 				args = append(args, "install", "-g")
@@ -71,18 +82,38 @@ func (m *PackageManager) UpdatePackages(source string) error {
 			return err
 		}
 	}
-	for _, p := range gitTargets {
-		parsed := ParsePackageSource(p.Source)
+	for _, target := range gitTargets {
+		parsed := ParsePackageSource(target.Source)
 		if parsed.Git == nil {
 			continue
 		}
-		if err := m.withPackageProgress(UpdateAction, p.Source, func() error {
-			return UpdateGit(*parsed.Git, SourceScope(p.Scope), m.cwd, m.agentDir, m.settings.Settings().npmCommand)
+		if err := m.withPackageProgressMessage(UpdateAction, target.Source, "Updating "+target.Source+"...", func() error {
+			return UpdateGit(*parsed.Git, SourceScope(target.Scope), m.cwd, m.agentDir, m.settings.Settings().npmCommand)
 		}); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func buildNoMatchingPackageMessage(source string, configured []ConfiguredPackage) string {
+	trimmed := strings.TrimSpace(source)
+	for _, target := range configured {
+		parsed := ParsePackageSource(target.Source)
+		switch {
+		case parsed.Npm != nil:
+			if trimmed == parsed.Npm.Name || trimmed == parsed.Npm.Spec {
+				return fmt.Sprintf("No matching package found for %s. Did you mean %s?", source, target.Source)
+			}
+		case parsed.Git != nil:
+			shorthand := parsed.Git.Host + "/" + parsed.Git.Path
+			withRef := parsed.Git.Ref != nil && trimmed == shorthand+"@"+*parsed.Git.Ref
+			if trimmed == shorthand || withRef {
+				return fmt.Sprintf("No matching package found for %s. Did you mean %s?", source, target.Source)
+			}
+		}
+	}
+	return fmt.Sprintf("No matching package found for %s", source)
 }
 func (m *PackageManager) shouldUpdateNpm(source NpmSource, scope UserOrProject) bool {
 	path := m.GetInstalledPath("npm:"+source.Spec, scope)
