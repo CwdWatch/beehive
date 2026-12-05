@@ -427,10 +427,16 @@ func headlessImageModelRouter(providerTarget *core.ProviderTargetSlot, cwd, agen
 func runPromptsAndEmit(ctx context.Context, engine *core.SessionEngine, model types.Model, apiKey *string, options *RunOptions, root *InlineSessionNode) (int, error) {
 	jsonMode := options.AppMode == AppModeJson
 	boundary := newTurnBoundary(jsonMode)
+	goal := NewPrintGoalSurface(jsonMode, boundary.emitJSON)
+	goal.SeedPublishBaseline(engine)
+	goalAccounting := goal.WireAccounting(engine, engine.Session.Agent)
+	defer goalAccounting.Unsubscribe()
 	autonomous := NewHeadlessAutonomous(options.Config.Autonomous, options.Config.Cwd)
 	accounting := autonomous.WireAccounting(engine.Session.Agent)
 	defer accounting.Unsubscribe()
-	WirePrintAutonomousContinuation(engine.Session.Agent, autonomous, nil, func(context.Context) bool {
+	WirePrintAutonomousContinuation(engine.Session.Agent, autonomous, func(ctx context.Context, turn agent.ShouldStopAfterTurnContext, unsettled bool) (GoalContinuationDecision, error) {
+		return goal.NaturalContinuation(ctx, engine, model, unsettled)
+	}, func(context.Context) bool {
 		return hasUnsettledRLMWork(root)
 	})
 	var subscription *agent.Subscription
@@ -496,6 +502,10 @@ func runPromptsAndEmit(ctx context.Context, engine *core.SessionEngine, model ty
 			runErr = err
 			break
 		}
+		if err := goal.DriveBoundary(ctx, engine, boundary, model, apiKey); err != nil {
+			runErr = err
+			break
+		}
 		if !engine.GoalOwnsContinuationWakeup() {
 			if _, err := autonomous.DriveBoundary(ctx, engine, boundary, model, apiKey); err != nil {
 				runErr = err
@@ -512,6 +522,10 @@ func runPromptsAndEmit(ctx context.Context, engine *core.SessionEngine, model ty
 			}
 			if drained {
 				continue
+			}
+			if err := goal.DriveBoundary(ctx, engine, boundary, model, apiKey); err != nil {
+				runErr = err
+				break
 			}
 			ran, err := autonomous.DeliverRLMContinuation(ctx, engine, boundary, model, apiKey)
 			if err != nil {

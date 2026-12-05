@@ -1,9 +1,13 @@
 package cli
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
+
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 func TestInitialMessageOrderAndConsumption(t *testing.T) {
@@ -58,5 +62,47 @@ func TestIncidentTimeUTCAndDateOnly(t *testing.T) {
 	}
 	if _, e = ParseIncidentTimeBound("2026-02-30", "0", "--since"); e == nil {
 		t.Fatal("accepted impossible date")
+	}
+}
+
+func TestPrintGoalQueueFramesAndLaneConsumption(t *testing.T) {
+	var events []map[string]any
+	surface := NewPrintGoalSurface(true, func(event map[string]any) { events = append(events, event) })
+	row := types.CustomMessage{Content: types.UserContent{Text: "continue this"}}
+	surface.queue(row, goalFollowUp)
+	surface.budgetCrossed.Store(true)
+	if got := surface.TakeBudgetSteer(); got != nil {
+		t.Fatalf("budget lane consumed follow-up: %#v", got)
+	}
+	got := surface.TakeThresholdContinuation()
+	if got == nil || types.UserContentText(got.Content) != "continue this" {
+		t.Fatalf("follow-up: %#v", got)
+	}
+	if len(events) != 1 || events[0]["type"] != "session_action_update" {
+		t.Fatalf("events: %#v", events)
+	}
+	actions := events[0]["actions"].(map[string]any)
+	if actions["queuedCount"] != 1 || !reflect.DeepEqual(actions["followUps"], []string{"continue this"}) {
+		t.Fatalf("actions: %#v", actions)
+	}
+}
+func TestPrintGoalActionSnapshotDeduplicatesAndCompactsLabel(t *testing.T) {
+	var events []map[string]any
+	surface := NewPrintGoalSurface(true, func(event map[string]any) { events = append(events, event) })
+	snapshot := map[string]any{"queuedCount": 0, "steering": []string{}, "followUps": []string{}}
+	surface.action(snapshot)
+	surface.action(snapshot)
+	surface.actionPhase("preparing", compactGoalText(" one  two "+string(make([]byte, 0)), 160))
+	if len(events) != 2 {
+		t.Fatalf("want deduplicated idle + preparing frames, got %d", len(events))
+	}
+	if got := compactGoalText(" a\n b ", 160); got != "a b" {
+		t.Fatalf("compaction: %q", got)
+	}
+	if got := compactGoalText("abcdefghijklmnopqrstuvwxyz", 10); got != "abcdefg..." {
+		t.Fatalf("truncated label: %q", got)
+	}
+	if _, err := json.Marshal(events); err != nil {
+		t.Fatal(err)
 	}
 }
