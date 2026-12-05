@@ -404,6 +404,10 @@ func (w *Worker) DispatchCommand(ctx context.Context, command string, payload js
 		return w.HandleGoalControl(ctx, payload)
 	case WorkerHandlerHandlePrompt:
 		return w.HandlePrompt(payload, command == "prompt_and_wait")
+	case WorkerHandlerSideQuestionsStart:
+		return w.HandleSideQuestionStart(payload)
+	case WorkerHandlerSideQuestionsAbort:
+		return w.HandleSideQuestionAbort(payload)
 	case WorkerHandlerHandleQueue:
 		lane := LaneSteering
 		if command == "follow_up" {
@@ -471,7 +475,7 @@ func (w *Worker) DispatchCommand(ctx context.Context, command string, payload js
 	case WorkerHandlerHandleAbortAndSendQueued:
 		return w.HandleAbortAndSendQueued()
 	case WorkerHandlerHandleWaitForIdle:
-		return w.HandleWaitForIdle(ctx)
+		return w.HandleWaitForIdleWithPayload(ctx, payload)
 	case WorkerHandlerHandleClearQueue:
 		return w.HandleClearQueue()
 	case WorkerHandlerHandleGetQueue:
@@ -508,6 +512,10 @@ func (w *Worker) DispatchCommand(ctx context.Context, command string, payload js
 		return w.HandleGetConnectionState()
 	case WorkerHandlerHandleSetAutoCompaction:
 		return w.HandleSetAutoCompaction(payload)
+	case WorkerHandlerHandleCompaction:
+		return w.HandleCompaction(ctx, payload)
+	case WorkerHandlerCompactionAbort:
+		return w.HandleAbortCompaction()
 	case WorkerHandlerHandleSetAutoRetry:
 		return w.HandleSetAutoRetry(payload)
 	case WorkerHandlerHandleAbortRetry:
@@ -515,7 +523,7 @@ func (w *Worker) DispatchCommand(ctx context.Context, command string, payload js
 	case WorkerHandlerHandleAbortBash:
 		return w.HandleAbortBash()
 	case WorkerHandlerHandleWaitForHeadlessCompletion:
-		return w.HandleWaitForHeadlessCompletion(ctx)
+		return w.HandleWaitForHeadlessCompletionWithPayload(ctx, payload)
 	case WorkerHandlerHandleMarkAnthropicWarningShown:
 		return w.HandleMarkAnthropicWarningShown()
 	case WorkerHandlerHandleGetSessionContext:
@@ -563,6 +571,22 @@ func (w *Worker) DispatchCommand(ctx context.Context, command string, payload js
 		return w.HandleAgentMessagesResume()
 	case WorkerHandlerHandleAgentMessagesClear:
 		return w.HandleAgentMessagesClear()
+	case WorkerHandlerHandleGetModelCatalog:
+		return w.HandleGetModelCatalog()
+	case WorkerHandlerHandleGetAvailableModels:
+		return w.HandleGetAvailableModels()
+	case WorkerHandlerHandleSetModel:
+		return w.HandleSetModel(payload)
+	case WorkerHandlerHandleSetThinkingLevel:
+		return w.HandleSetThinkingLevel(payload)
+	case WorkerHandlerHandleGetMcpConnections:
+		return w.HandleGetMCPConnections()
+	case WorkerHandlerHandleSetMcpStaticToken:
+		return w.HandleSetMCPStaticToken(payload)
+	case WorkerHandlerHandleRemoveMcpConnection:
+		return w.HandleRemoveMCPConnection(payload)
+	case WorkerHandlerHandleKill:
+		return w.HandleKill(ctx, payload)
 	default:
 		return responseFailure(nil, command, fmt.Sprintf("worker command %q has no Go handler", command), nil)
 	}
