@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 )
 
 const defaultAgentMessageMaxChars = 16384
@@ -268,8 +269,33 @@ func transcriptPage(payload json.RawMessage) *TranscriptPage {
 	if json.Unmarshal(payload, &envelope) != nil || len(envelope.Page) == 0 {
 		return nil
 	}
-	var page TranscriptPage
-	if json.Unmarshal(envelope.Page, &page) != nil {
+	var tag struct {
+		From  string  `json:"from"`
+		Limit *uint64 `json:"limit"`
+	}
+	if json.Unmarshal(envelope.Page, &tag) != nil || tag.Limit == nil {
+		return nil
+	}
+	page := TranscriptPage{From: tag.From, Limit: int(min(*tag.Limit, math.MaxInt))}
+	switch page.From {
+	case "start":
+		var bounds struct {
+			After *string `json:"after"`
+			Until *string `json:"until"`
+		}
+		if json.Unmarshal(envelope.Page, &bounds) != nil {
+			return nil
+		}
+		page.After, page.Until = bounds.After, bounds.Until
+	case "end":
+		var bounds struct {
+			Before *string `json:"before"`
+		}
+		if json.Unmarshal(envelope.Page, &bounds) != nil {
+			return nil
+		}
+		page.Before = bounds.Before
+	default:
 		return nil
 	}
 	return &page

@@ -172,6 +172,20 @@ func TestTranscriptPageReadsHistory(t *testing.T) {
 	}
 }
 
+func TestTranscriptPageRejectsInvalidWireVariants(t *testing.T) {
+	for _, raw := range []string{
+		`null`,
+		`{"from":"center","limit":1}`,
+		`{"limit":1}`,
+		`{"from":"start"}`,
+		`{"from":"end","limit":-1}`,
+	} {
+		if page := transcriptPage(json.RawMessage(`{"page":` + raw + `}`)); page != nil {
+			t.Errorf("accepted invalid page %s: %#v", raw, page)
+		}
+	}
+}
+
 func TestWorkflowContextCompactionWire(t *testing.T) {
 	raw := workflowContextCompaction("summary", "repair")
 	var v map[string]any
