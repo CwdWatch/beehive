@@ -185,6 +185,13 @@ func (s *RPCSession) ReplaceLocked(ctx context.Context, request RPCEngineRequest
 		}
 		return errors.New("engine factory returned no handle")
 	}
+	if replacement.Engine == nil || replacement.Engine.Session == nil || replacement.Engine.Session.Agent == nil {
+		if replacement.SessionLease != nil && replacement.SessionLease != adoptedLease {
+			replacement.SessionLease.Release()
+		}
+		live.SessionLease = adoptedLease
+		return errors.New("engine factory returned an incomplete handle")
+	}
 	if agentLoop.State().IsStreaming {
 		agentLoop.Abort()
 		_ = agentLoop.WaitForIdle(ctx)
@@ -208,6 +215,9 @@ func (s *RPCSession) ReplaceLocked(ctx context.Context, request RPCEngineRequest
 	disposeCancel()
 	if disposeErr != nil {
 		newSub.Unsubscribe()
+		if replacement.SessionLease != nil && replacement.SessionLease != adoptedLease {
+			replacement.SessionLease.Release()
+		}
 		live.SessionLease = adoptedLease
 		return disposeErr
 	}
