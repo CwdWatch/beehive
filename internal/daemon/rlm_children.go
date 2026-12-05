@@ -1,7 +1,9 @@
 package daemon
 
 import (
+	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -661,16 +663,60 @@ func (s *SupervisorChildSessions) CancelChildRun(childID string, reason *string)
 
 // CloseChildren applies the requested close reason to every retained child and invokes kill for each.
 func (s *SupervisorChildSessions) CloseChildren(reason ChildCloseReason, kill func(ChildRecord, ChildCloseReason) error) error {
-	for _, record := range s.List() {
+	var failures []error
+	for _, snapshot := range s.List() {
+		record := s.Find(snapshot.ChildID)
+		if record == nil {
+			continue
+		}
+		record.ensureRLMState()
+		record.renameLock.Lock()
+		if record.Retirement.Finished() || record.Retirement.ClosedByParent() {
+			record.renameLock.Unlock()
+			continue
+		}
+		wasRunning := record.State.IsRunning()
+		record.Retirement.Apply(RetirementEvent{Kind: "begin_close"})
+		if wasRunning {
+			record.State.Apply(RunEvent{Kind: "cancel"})
+		}
+		s.emitChildUsage(record, false)
+		err := error(nil)
 		if kill != nil {
-			if err := kill(record, reason); err != nil {
-				return err
+			err = kill(*record, reason)
+		}
+		unknown := err != nil && strings.Contains(strings.ToLower(err.Error()), "unknown active session")
+		if err != nil && !unknown {
+			record.Retirement = LiveRetirement()
+			if wasRunning {
+				record.State.Apply(RunEvent{Kind: "cancel_refused"})
+			}
+			s.EmitChildUpdate(record.ChildID)
+			failures = append(failures, fmt.Errorf("close child %s: %w", record.ChildID, err))
+			record.renameLock.Unlock()
+			continue
+		}
+		record.Retirement.Apply(RetirementEvent{Kind: "kill_confirmed", Intent: RetirementIntent{Kind: "close", WasRunning: wasRunning}})
+		if wasRunning && reason == ChildCloseKilled {
+			s.recordChildCancelled(record, core.ChildCancelledCloseKilled)
+		}
+		s.emitChildUsage(record, true)
+		if record.usage != nil {
+			record.usage.mu.Lock()
+			persisted := record.usage.Pending == nil
+			record.usage.mu.Unlock()
+			if !persisted {
+				s.retainRetiredUsage(record)
+			} else if sink := s.UsageSink(); sink != nil {
+				sink.Forget(record.ChildID)
 			}
 		}
-		s.NotifySettled()
+		s.finishRetirement(record)
+		record.renameLock.Unlock()
 	}
-	s.PublishRunning(false)
-	return nil
+	s.RefreshRunning()
+	s.NotifySettled()
+	return errors.Join(failures...)
 }
 
 // ObserveLiveState merges a worker summary by generation, sequence, and request order.

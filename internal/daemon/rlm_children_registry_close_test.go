@@ -1,0 +1,31 @@
+package daemon
+
+import (
+	"errors"
+	"testing"
+)
+
+func TestCloseChildrenContinuesAndRollsBackRefusedKill(t *testing.T) {
+	children := NewSupervisorChildSessions()
+	children.Register(ChildRecord{ChildID: "sub-a", ActiveSessionID: "active-a"})
+	children.Register(ChildRecord{ChildID: "sub-b", ActiveSessionID: "active-b"})
+	calls := 0
+	firstErr := errors.New("worker unavailable")
+	err := children.CloseChildren(ChildCloseKilled, func(row ChildRecord, _ ChildCloseReason) error {
+		calls++
+		if row.ChildID == "sub-a" {
+			return firstErr
+		}
+		return nil
+	})
+	if !errors.Is(err, firstErr) || calls != 2 {
+		t.Fatalf("close result err=%v calls=%d", err, calls)
+	}
+	first, second := children.Find("sub-a"), children.Find("sub-b")
+	if first == nil || !first.State.IsRunning() || first.Retirement.ClosedByParent() {
+		t.Fatalf("refused child was not restored: %#v", first)
+	}
+	if second != nil || children.AnyRunning() {
+		t.Fatalf("confirmed child was not retired: child=%v running=%v", second, children.AnyRunning())
+	}
+}
