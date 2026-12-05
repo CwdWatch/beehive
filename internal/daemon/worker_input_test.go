@@ -522,7 +522,7 @@ func TestWorkerAbortRetryMarksPendingCancellation(t *testing.T) {
 func TestWorkerWaitForHeadlessCompletionReturnsDisabledStatus(t *testing.T) {
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "s1"}, nil)
 	worker.Core.Created = true
-	response := worker.DispatchCommand(context.Background(), "wait_for_headless_completion", nil)
+	response := worker.DispatchCommand(context.Background(), "wait_for_headless_completion", json.RawMessage(`{}`))
 	if !response.Success {
 		t.Fatalf("headless completion: %+v", response)
 	}
