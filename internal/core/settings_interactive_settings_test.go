@@ -18,6 +18,27 @@ func newInteractiveSettings(t *testing.T, global, project string) (*SettingsMana
 	return NewSettingsManager(storage), storage
 }
 
+func TestProviderRetryAndFailoverPoliciesUseMergedSettings(t *testing.T) {
+	settings, _ := newInteractiveSettings(t,
+		`{"retry":{"enabled":false,"maxRetries":4294967297,"baseDelayMs":250,"provider":{"maxRetryDelayMs":9000},"failover":{"enabled":false,"maxRetries":2,"baseDelayMs":300,"maxDelayMs":5000}}}`,
+		`{"retry":{"maxRetries":4,"failover":{"baseDelayMs":700}}}`)
+	wantRetry := ProviderRetryPolicy{Enabled: false, MaxRetries: 4, BaseDelayMS: 250, MaxRetryDelayMS: 9000, MaxDelayMS: UnboundedBackoffMS}
+	if got := settings.GetProviderRetryPolicy(); got != wantRetry {
+		t.Fatalf("provider retry policy = %#v, want %#v", got, wantRetry)
+	}
+	wantFailover := ProviderFailoverPolicy{Enabled: false, MaxRetries: 2, BaseDelayMS: 700, MaxDelayMS: 5000}
+	if got := settings.GetProviderFailoverPolicy(); got != wantFailover {
+		t.Fatalf("provider failover policy = %#v, want %#v", got, wantFailover)
+	}
+	settings, _ = newInteractiveSettings(t, `{}`, `{}`)
+	if got := settings.GetProviderRetryPolicy(); got != DefaultProviderRetryPolicy {
+		t.Fatalf("provider retry default = %#v, want %#v", got, DefaultProviderRetryPolicy)
+	}
+	if got := settings.GetProviderFailoverPolicy(); got != DefaultProviderFailoverPolicy {
+		t.Fatalf("provider failover default = %#v, want %#v", got, DefaultProviderFailoverPolicy)
+	}
+}
+
 func TestProviderParkPolicyUsesMergedWaitForUsageSettings(t *testing.T) {
 	settings, _ := newInteractiveSettings(t, `{"retry":{"provider":{"waitForUsage":{"pauseUntilReset":false,"maxPauseMs":1234,"maxParks":5}}}}`, `{}`)
 	if got := settings.GetProviderParkPolicy(); got != (ProviderParkPolicy{PauseUntilReset: false, MaxPauseMS: 1234, MaxParks: 5}) {

@@ -80,6 +80,51 @@ func (m *SettingsManager) GetAgentInboxReminderIntervalMs() uint64 {
 	return DefaultAgentInboxReminderIntervalMS
 }
 
+// GetProviderRetryPolicy returns the merged provider retry settings.
+func (m *SettingsManager) GetProviderRetryPolicy() ProviderRetryPolicy {
+	policy := DefaultProviderRetryPolicy
+	retry := m.merged.retry
+	if retry == nil {
+		return policy
+	}
+	if retry.Enabled != nil {
+		policy.Enabled = *retry.Enabled
+	}
+	if retry.MaxRetries != nil {
+		policy.MaxRetries = uint32(min(*retry.MaxRetries, uint64(^uint32(0))))
+	}
+	if retry.BaseDelayMs != nil {
+		policy.BaseDelayMS = *retry.BaseDelayMs
+	}
+	if retry.Provider != nil && retry.Provider.MaxRetryDelayMs != nil {
+		policy.MaxRetryDelayMS = *retry.Provider.MaxRetryDelayMs
+	}
+	policy.MaxDelayMS = UnboundedBackoffMS
+	return policy
+}
+
+// GetProviderFailoverPolicy returns the merged retry.failover settings.
+func (m *SettingsManager) GetProviderFailoverPolicy() ProviderFailoverPolicy {
+	policy := DefaultProviderFailoverPolicy
+	if m.merged.retry == nil || m.merged.retry.Failover == nil {
+		return policy
+	}
+	failover := m.merged.retry.Failover
+	if failover.Enabled != nil {
+		policy.Enabled = *failover.Enabled
+	}
+	if failover.MaxRetries != nil {
+		policy.MaxRetries = uint32(min(*failover.MaxRetries, uint64(^uint32(0))))
+	}
+	if failover.BaseDelayMs != nil {
+		policy.BaseDelayMS = *failover.BaseDelayMs
+	}
+	if failover.MaxDelayMs != nil {
+		policy.MaxDelayMS = *failover.MaxDelayMs
+	}
+	return policy
+}
+
 // GetProviderParkPolicy returns the merged retry.provider.waitForUsage policy.
 func (m *SettingsManager) GetProviderParkPolicy() ProviderParkPolicy {
 	policy := DefaultProviderParkPolicy
