@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 
+	"github.com/csmoke66/beehive/internal/agent"
 	"github.com/csmoke66/beehive/internal/core"
 )
 
@@ -64,12 +65,7 @@ func (e *AgentSessionEngine) RunAutoCompaction(ctx context.Context, emit func(En
 	}()
 	outcome, runErr := e.RunCompaction(compactCtx, CompactionRequest{})
 	if runErr != nil {
-		message, severity := runErr.Error(), "error"
-		end, _ := EngineEventValue("compaction_end", CompactionEndUnsuccessful("threshold", false, &message, &severity, nil))
-		if emit != nil && !emit(end) {
-			return AutoCompactionCancelled
-		}
-		return AutoCompactionRan
+		outcome = CompactionOutcome{Kind: "failed", Error: runErr.Error()}
 	}
 	if outcome.Kind == "compacted" && outcome.Run != nil {
 		if len(outcome.Run.IpythonState) > 0 {
@@ -111,7 +107,25 @@ func (e *AgentSessionEngine) RunAutoCompaction(ctx context.Context, emit func(En
 		message = "Compaction cancelled"
 	}
 	row, endPayload := UnsuccessfulCompactionEvents(CompactionThreshold, kind, message)
-	custom, err := EngineEventValue("custom_message", row)
+	rowJSON, err := json.Marshal(row)
+	if err != nil {
+		return AutoCompactionRan
+	}
+	var customMessage core.CustomMessage
+	if err := json.Unmarshal(rowJSON, &customMessage); err != nil {
+		return AutoCompactionRan
+	}
+	if live.CompactionFlight != nil {
+		live.CompactionFlight.Lock()
+		defer live.CompactionFlight.Unlock()
+	}
+	if _, err := live.Session.AppendCustomMessageRetained(customMessage.CustomType, customMessage.Content, customMessage.Display, customMessage.Details); err != nil {
+		eprintln("bh-daemon: compaction outcome persistence failed:", err)
+	}
+	if loopMessage, ok := core.SessionMessageToLoop(core.SessionAgentMessage{Custom: customMessage}); ok {
+		handles.TurnAgent.MutateMessages(func(messages *[]agent.AgentMessage) { *messages = append(*messages, loopMessage) })
+	}
+	custom, err := EngineEventValue("custom_message", customMessage)
 	if err != nil || (emit != nil && !emit(custom)) {
 		return AutoCompactionCancelled
 	}

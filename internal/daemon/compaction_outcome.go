@@ -1,5 +1,7 @@
 package daemon
 
+import "time"
+
 // CompactionOutcomeKind classifies why an automatic compaction did not succeed.
 type CompactionOutcomeKind string
 
@@ -24,14 +26,20 @@ func UnsuccessfulCompactionEvents(reason CompactionOutcomeReason, kind Compactio
 	aborted := kind == CompactionCancelled
 	var text, severity *string
 	if kind == CompactionSkipped {
-		text, severity = &message, stringPointer("warning")
+		text = &message
+		warning := "warning"
+		severity = &warning
 	}
 	if kind == CompactionFailed {
 		text = &message
 	}
-	row := map[string]any{"customType": "compaction_outcome", "details": map[string]any{"reason": string(reason), "outcome": string(kind), "message": message}}
+	row := map[string]any{
+		"customType": "compaction_outcome",
+		"content":    message,
+		"display":    true,
+		"details":    map[string]any{"reason": string(reason), "outcome": string(kind)},
+		"timestamp":  uint64(time.Now().UnixMilli()),
+	}
 	event := CompactionEndUnsuccessful(string(reason), aborted, text, severity, nil)
 	return row, event
 }
-
-func stringPointer(value string) *string { return &value }
