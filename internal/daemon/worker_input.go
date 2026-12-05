@@ -532,3 +532,44 @@ func (w *Worker) HandleShutdown(ctx context.Context, payload json.RawMessage) Da
 	}
 	return responseSuccess(nil, command, nil)
 }
+
+// HandleUpdateSnapshot persists the current queue lanes and returns worker state.
+func (w *Worker) HandleUpdateSnapshot() DaemonResponse {
+	const command = "update_snapshot"
+	if w == nil || w.Core == nil {
+		return responseFailure(nil, command, "Session is not available", nil)
+	}
+	core := w.Snapshot()
+	if !core.Created {
+		return responseFailure(nil, command, "Session is not available", nil)
+	}
+	var sessionID any
+	var sessionFile any
+	if core.Store != nil {
+		sessionID = core.Store.Header.ID
+		sessionFile = core.Store.Path
+	}
+	if w.Config.RecoveryJournalPath != "" {
+		journal, err := OpenWorkerRecoveryJournal(w.Config.RecoveryJournalPath)
+		if err != nil {
+			return responseFailure(nil, command, err.Error(), nil)
+		}
+		err = journal.RecordQueueSnapshot(core.ActiveSessionID, queueLaneRecords(core.Steering), queueLaneRecords(core.FollowUp), core.QueuedInputSuspended)
+		closeErr := journal.Close()
+		if err != nil {
+			return responseFailure(nil, command, err.Error(), nil)
+		}
+		if closeErr != nil {
+			return responseFailure(nil, command, closeErr.Error(), nil)
+		}
+	}
+	messages := func(items []QueuedItem) []string {
+		out := make([]string, 0, len(items))
+		for _, item := range items {
+			out = append(out, item.Message)
+		}
+		return out
+	}
+	data := map[string]any{"activeSessionId": core.ActiveSessionID, "sessionId": sessionID, "sessionFile": sessionFile, "cwd": core.CWD, "generation": core.Generation, "runtimeMetadata": map[string]any{"kind": core.RuntimeKind, "rlmChildId": core.RLMChildID, "parentSessionId": core.ParentSessionID, "rlmDepth": core.RLMDepth}, "queue": map[string]any{"actions": core.LastActionSnapshot, "steering": messages(core.Steering), "followUps": messages(core.FollowUp)}, "busy": core.Busy, "compacting": core.Compacting}
+	return responseSuccess(nil, command, data)
+}

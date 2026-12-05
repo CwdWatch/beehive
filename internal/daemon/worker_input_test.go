@@ -223,3 +223,28 @@ func TestWorkerShutdownStopsAdmissionAndParksQueuedInputs(t *testing.T) {
 		t.Fatalf("shutdown state: %+v", worker.Core)
 	}
 }
+
+func TestWorkerUpdateSnapshotPersistsQueueLanes(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "worker-journal.jsonl")
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "active", RecoveryJournalPath: path}, nil)
+	worker.Core.Created = true
+	worker.Core.CWD = "/tmp/session"
+	worker.HandleQueue(json.RawMessage(`{"message":"saved"}`), LaneSteering)
+	response := worker.DispatchCommand(context.Background(), "update_snapshot", nil)
+	if !response.Success {
+		t.Fatalf("snapshot: %+v", response)
+	}
+	journal, err := OpenWorkerRecoveryJournal(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer journal.Close()
+	snapshots, err := journal.ReadQueueSnapshots()
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, ok := snapshots["active"]
+	if !ok || len(snapshot.Steering) != 1 {
+		t.Fatalf("persisted queue snapshot: %+v", snapshot)
+	}
+}
