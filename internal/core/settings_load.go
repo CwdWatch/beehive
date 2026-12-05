@@ -38,6 +38,23 @@ func FromValueLenient(raw json.RawMessage) Settings {
 	return result
 }
 
+func migrateAndLoadSettings(raw string) (Settings, error) {
+	var value any
+	if err := json.Unmarshal([]byte(raw), &value); err != nil {
+		return Settings{}, err
+	}
+	if _, isObject := value.(map[string]any); !isObject {
+		return FromValueLenient(json.RawMessage(raw)), nil
+	}
+	var document types.OrderedObject
+	if err := json.Unmarshal([]byte(raw), &document); err != nil {
+		return Settings{}, err
+	}
+	migrateSettingsDocument(&document)
+	data, _ := json.Marshal(document)
+	return FromValueLenient(data), nil
+}
+
 func mustObject(key string, value json.RawMessage) []byte {
 	b, _ := json.Marshal(map[string]json.RawMessage{key: value})
 	return b

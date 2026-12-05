@@ -33,7 +33,21 @@ func (m *SettingsManager) Reload() error {
 			continue
 		}
 		if raw != nil {
-			loaded[i] = FromValueLenient(json.RawMessage(*raw))
+			settings, err := migrateAndLoadSettings(*raw)
+			if err != nil {
+				m.errors = append(m.errors, SettingsError{scope, err.Error()})
+				continue
+			}
+			loaded[i] = settings
+		}
+		if scope == SettingsScopeProject {
+			loaded[i].sessionDir = nil
+			loaded[i].shellPath = nil
+			loaded[i].shellCommandPrefix = nil
+			loaded[i].npmCommand = nil
+			loaded[i].packages = nil
+			loaded[i].mcpServers = nil
+			loaded[i].mcpCatalogSources = nil
 		}
 	}
 	m.global, m.project = loaded[0], loaded[1]
