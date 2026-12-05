@@ -251,6 +251,53 @@ func TestReadSessionInfoRejectsMissingHeaderAndIncompleteModelChange(t *testing.
 	}
 }
 
+func TestInfoSidecarResumesAppendedSessionAcrossCacheRestart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "sidecar-append.jsonl")
+	header := `{"type":"session","id":"append","timestamp":"2026-01-01T00:00:00.000Z","cwd":"/work"}` + "\n"
+	first := `{"type":"message","id":"m1","timestamp":"t","message":{"role":"user","timestamp":1767225600000,"content":"first"}}` + "\n"
+	if err := os.WriteFile(path, []byte(header+first), 0600); err != nil {
+		t.Fatal(err)
+	}
+	info, ok := ReadSessionInfo(path)
+	if !ok || info.MessageCount != 1 {
+		t.Fatalf("initial info %#v %v", info, ok)
+	}
+	oldOffset := sessionInfoCache.states[path].offset
+	stat, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, ok := fileDeviceInode(stat); !ok {
+		t.Skip("filesystem does not expose file identity")
+	}
+	sessionInfoCache.Lock()
+	dropSessionInfoLocked(path)
+	sessionInfoCache.Unlock()
+	second := `{"type":"message","id":"m2","parentId":"m1","timestamp":"t","message":{"role":"assistant","timestamp":1767225601000,"content":"second"}}` + "\n"
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.WriteString(second); err != nil {
+		t.Fatal(err)
+	}
+	if err = f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	f, err = os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, behind := readSessionInfoHandle(f, path)
+	f.Close()
+	if info.MessageCount != 2 || info.Modified != "2026-01-01T00:00:01.000Z" || !behind {
+		t.Fatalf("resumed info %#v behind=%v", info, behind)
+	}
+	if sessionInfoCache.states[path].offset <= oldOffset {
+		t.Fatal("append was not folded from persisted offset")
+	}
+}
+
 func TestInfoSidecarRestoresCertifiedAccumulator(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "sidecar.jsonl")
 	data := `{"type":"session","id":"sidecar","timestamp":"2026-01-01T00:00:00.000Z","cwd":"/work"}` + "\n" +

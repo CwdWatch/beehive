@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -258,6 +259,88 @@ func cachedSessionInfoFor(path string, generation sessionInfoGeneration, f *os.F
 	}
 	return c.cloneForResume()
 }
+func sidecarIdentityNumber(identity, field string) (uint64, bool) {
+	marker := field + ":"
+	index := strings.Index(identity, marker)
+	if index < 0 {
+		return 0, false
+	}
+	value := identity[index+len(marker):]
+	if end := strings.IndexAny(value, ",}"); end >= 0 {
+		value = value[:end]
+	}
+	value = strings.TrimSpace(value)
+	number, err := strconv.ParseUint(value, 0, 64)
+	return number, err == nil
+}
+
+func fileDeviceInode(info os.FileInfo) (uint64, uint64, bool) {
+	if info == nil {
+		return 0, 0, false
+	}
+	value := reflect.ValueOf(info.Sys())
+	for value.IsValid() && value.Kind() == reflect.Pointer {
+		if value.IsNil() {
+			return 0, 0, false
+		}
+		value = value.Elem()
+	}
+	if !value.IsValid() || value.Kind() != reflect.Struct {
+		return 0, 0, false
+	}
+	number := func(name string) (uint64, bool) {
+		field := value.FieldByName(name)
+		if !field.IsValid() {
+			return 0, false
+		}
+		if field.CanUint() {
+			return field.Uint(), true
+		}
+		if field.CanInt() && field.Int() >= 0 {
+			return uint64(field.Int()), true
+		}
+		return 0, false
+	}
+	dev, okDev := number("Dev")
+	ino, okIno := number("Ino")
+	return dev, ino, okDev && okIno
+}
+
+// loadGrowingInfoSidecar resumes a persisted fold only when the same file grew and its consumed tail matches.
+func loadGrowingInfoSidecar(path string, generation sessionInfoGeneration, file *os.File) bool {
+	data, err := os.ReadFile(sessionInfoSidecarPath(path))
+	if err != nil {
+		return false
+	}
+	var sidecar sessionInfoSidecar
+	if json.Unmarshal(data, &sidecar) != nil || sidecar.Version != sessionInfoSidecarVersion {
+		return false
+	}
+	old := sidecar.State.Generation
+	currentSize := generation.file.Size()
+	state := sidecar.State
+	if currentSize <= old.Size || state.Offset < 0 || state.Offset > old.Size || state.Offset > currentSize || len(state.Tail) > sessionInfoTailBytes || len(state.Tail) != min(int(state.Offset), sessionInfoTailBytes) {
+		return false
+	}
+	oldDev, okOldDev := sidecarIdentityNumber(old.Identity, "Dev")
+	oldIno, okOldIno := sidecarIdentityNumber(old.Identity, "Ino")
+	dev, ino, okCurrent := fileDeviceInode(generation.file)
+	if !okOldDev || !okOldIno || !okCurrent || oldDev != dev || oldIno != ino {
+		return false
+	}
+	if len(state.Tail) > 0 {
+		actual := make([]byte, len(state.Tail))
+		if _, err = file.ReadAt(actual, state.Offset-int64(len(actual))); err != nil || !bytes.Equal(actual, state.Tail) {
+			return false
+		}
+	}
+	cached := &cachedSessionInfo{generation: generation, offset: state.Offset, tail: append([]byte(nil), state.Tail...), acc: sessionInfoAccumulatorFromWire(state.Accumulator)}
+	info := finishSessionInfo(cached.acc)
+	cached.info = &info
+	storeSessionInfo(path, cached)
+	return true
+}
+
 func readSessionInfoHandle(f *os.File, path string) (SessionInfo, bool) {
 	generation, ok := generationOf(f)
 	if !ok {
@@ -270,6 +353,9 @@ func readSessionInfoHandle(f *os.File, path string) (SessionInfo, bool) {
 	sidecarBehind := false
 	if state == nil {
 		loaded := LoadInfoSidecar(path)
+		if !loaded {
+			loaded = loadGrowingInfoSidecar(path, generation, f)
+		}
 		if loaded {
 			if info, ok := getCachedSessionInfo(path, generation); ok {
 				return info, false
