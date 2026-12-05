@@ -4,10 +4,10 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"github.com/csmoke66/beehive/internal/types"
-	"os"
-	"path/filepath"
+	"reflect"
 	"time"
+
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 type contextJSONField struct {
@@ -229,13 +229,13 @@ func ApplyEditedContext(store *SessionFile, messages []json.RawMessage, current 
 	if harnessFingerprint != nil {
 		putRaw("harnessStateFingerprint", harnessFingerprint)
 	}
-	if _, err := persistContextEntryOrdered(store, "compaction", fields, []string{"summary", "firstKeptEntryId", "tokensBefore", "details", "fromHook", "customInstructions", "harnessDigest", "harnessStateFingerprint"}, stamp); err != nil {
+	if _, err := store.persistEntryOrdered("compaction", fields, []string{"summary", "firstKeptEntryId", "tokensBefore", "details", "fromHook", "customInstructions", "harnessDigest", "harnessStateFingerprint"}, stamp); err != nil {
 		return false, err
 	}
 	for _, message := range rest {
 		v, _ := json.Marshal(message)
 		entry := map[string]json.RawMessage{"message": v}
-		if _, err := persistContextEntryOrdered(store, "message", entry, []string{"message"}, now.UTC().Format("2006-01-02T15:04:05.000Z")); err != nil {
+		if _, err := store.PersistEntry("message", entry, now.UTC().Format("2006-01-02T15:04:05.000Z")); err != nil {
 			return false, err
 		}
 	}
@@ -248,50 +248,14 @@ func ApplyEditedContext(store *SessionFile, messages []json.RawMessage, current 
 	return true, nil
 }
 func jsonEquivalent(a, b json.RawMessage) bool {
+	decode := func(raw json.RawMessage, value *any) error {
+		decoder := json.NewDecoder(bytes.NewReader(raw))
+		decoder.UseNumber()
+		return decoder.Decode(value)
+	}
 	var x, y any
-	if json.Unmarshal(a, &x) != nil || json.Unmarshal(b, &y) != nil {
+	if decode(a, &x) != nil || decode(b, &y) != nil {
 		return bytes.Equal(a, b)
 	}
-	left, _ := json.Marshal(x)
-	right, _ := json.Marshal(y)
-	return bytes.Equal(left, right)
-}
-
-func persistContextEntryOrdered(store *SessionFile, kind string, fields map[string]json.RawMessage, order []string, timestamp string) (string, error) {
-	if err := store.confirmChildUsageWrite(); err != nil {
-		return "", err
-	}
-	id := newSessionStoreEntryID(store.byID)
-	var parent *string
-	if store.LeafID != "" {
-		p := store.LeafID
-		parent = &p
-	}
-	entry := SessionStoreEntry{Type: kind, ID: id, ParentID: parent, Timestamp: timestamp, Fields: fields, fieldOrder: order}
-	if err := os.MkdirAll(filepath.Dir(store.Path), 0700); err != nil {
-		return "", fmt.Errorf("create session directory: %w", err)
-	}
-	file, err := os.OpenFile(store.Path, os.O_WRONLY|os.O_APPEND, 0600)
-	if err != nil {
-		return "", fmt.Errorf("append session: %w", err)
-	}
-	raw, err := json.Marshal(entry)
-	if err == nil {
-		raw = append(raw, '\n')
-		_, err = file.Write(raw)
-	}
-	if err == nil {
-		err = file.Sync()
-	}
-	closeErr := file.Close()
-	if err != nil {
-		return "", fmt.Errorf("persist session entry: %w", err)
-	}
-	if closeErr != nil {
-		return "", closeErr
-	}
-	store.byID[id] = len(store.Entries)
-	store.Entries = append(store.Entries, entry)
-	store.LeafID = id
-	return id, nil
+	return reflect.DeepEqual(x, y)
 }

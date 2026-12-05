@@ -115,6 +115,10 @@ func (s *SessionFile) MarkAnthropicWarningShown() error {
 
 // PersistEntry appends and syncs one new row before linking it into the store.
 func (s *SessionFile) PersistEntry(kind string, fields map[string]json.RawMessage, timestamp string) (string, error) {
+	return s.persistEntryOrdered(kind, fields, nil, timestamp)
+}
+
+func (s *SessionFile) persistEntryOrdered(kind string, fields map[string]json.RawMessage, order []string, timestamp string) (string, error) {
 	if err := s.confirmChildUsageWrite(); err != nil {
 		return "", err
 	}
@@ -124,7 +128,7 @@ func (s *SessionFile) PersistEntry(kind string, fields map[string]json.RawMessag
 		p := s.LeafID
 		parent = &p
 	}
-	e := SessionStoreEntry{Type: kind, ID: id, ParentID: parent, Timestamp: timestamp, Fields: fields}
+	e := SessionStoreEntry{Type: kind, ID: id, ParentID: parent, Timestamp: timestamp, Fields: fields, fieldOrder: order}
 	if s.Path == "" {
 		s.byID[id] = len(s.Entries)
 		s.Entries = append(s.Entries, e)

@@ -4,7 +4,23 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 )
+
+func TestApplyEditedContextKeepsExactNumbersInMemory(t *testing.T) {
+	store := NewSessionFile(t.TempDir(), nil, 0)
+	current := json.RawMessage(`{"role":"custom","customType":"record","content":"sample","display":true,"timestamp":42,"details":{"recordId":9007199254740992}}`)
+	edited := json.RawMessage(`{"role":"custom","customType":"record","content":"sample","display":true,"timestamp":42,"details":{"recordId":9007199254740993}}`)
+	store.AppendMessage(current, "2026-01-01T00:00:00.000Z")
+	changed, err := ApplyEditedContext(store, []json.RawMessage{edited}, []json.RawMessage{current}, time.UnixMilli(42), nil)
+	if err != nil || !changed {
+		t.Fatalf("context edit: changed=%v, err=%v", changed, err)
+	}
+	branch := store.Branch()
+	if row := branch[len(branch)-1]; row.Type != "message" || string(row.Fields["message"]) != string(edited) {
+		t.Fatalf("edited message not stored exactly: %+v", row)
+	}
+}
 
 func TestContextMessageDefaultsPreserveFieldOrderAndToolState(t *testing.T) {
 	raw := json.RawMessage(`{"role":"assistant","content":[{"type":"toolCall"}],"custom":"kept"}`)
