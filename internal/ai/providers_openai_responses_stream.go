@@ -712,7 +712,11 @@ func StreamResponsesRequest(model Model, options StreamOptions, request Response
 	if resp.StatusCode >= 400 {
 		payload, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 		status := uint16(resp.StatusCode)
-		err := &StreamFailureError{Message: fmt.Sprintf("Responses HTTP %d: %s", resp.StatusCode, string(payload)), Info: StreamFailureInfo{Kind: ClassifyStreamFailure(nil, &status), Status: &status, RequestID: requestID}}
+		providerError := ProviderErrorFromHTTPStatusBody(status, string(payload), headers)
+		if providerError.HTTP != nil {
+			providerError.HTTP.RequestID = requestID
+		}
+		err := &providerError
 		processor.fail(err)
 		return nil, err
 	}
