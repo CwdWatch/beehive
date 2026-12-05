@@ -181,6 +181,16 @@ func OpenSessionFile(path string) (*SessionFile, error) {
 	return store, nil
 }
 
+// mergeWindowTail retains rows appended after the window was loaded but absent from disk.
+func (s *SessionFile) mergeWindowTail(tail []SessionStoreEntry) {
+	for _, entry := range tail {
+		if _, exists := s.byID[entry.ID]; !exists {
+			s.byID[entry.ID] = len(s.Entries)
+			s.Entries = append(s.Entries, entry)
+		}
+	}
+}
+
 // SessionPath returns a session JSONL path under dir.
 func SessionPath(dir, id string) string { return filepath.Join(dir, SessionFileName(id)) }
 

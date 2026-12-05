@@ -22,9 +22,10 @@ func TestHTMLExportReadsCompleteWindowedHistory(t *testing.T) {
 	if err := file.Rewrite(); err != nil {
 		t.Fatal(err)
 	}
-	file.Entries = file.Entries[1:]
+	file.Entries, file.byID = file.Entries[1:], map[string]int{latest: 0}
 	file.SetWindowView(SessionWindowView{LoadedEntries: 1, RetainedIDs: map[string]bool{latest: true}})
-	t.Cleanup(func() { sessionWindowViews.Delete(file) })
+	t.Cleanup(file.ClearWindowView)
+	pending := file.AppendMessage(json.RawMessage(`{"role":"user","content":"in-memory tail"}`), stamp)
 	worker := NewWorker(WorkerConfig{}, nil)
 	worker.Core.Store = file
 	dest := filepath.Join(dir, "out.html")
@@ -49,7 +50,7 @@ func TestHTMLExportReadsCompleteWindowedHistory(t *testing.T) {
 	if err := json.Unmarshal(raw, &data); err != nil {
 		t.Fatal(err)
 	}
-	if len(data.Entries) != 2 || !strings.Contains(string(data.Entries[0]), first) || data.LeafID == nil || *data.LeafID != latest || len(file.Entries) != 1 {
+	if len(data.Entries) != 3 || !strings.Contains(string(data.Entries[0]), first) || !strings.Contains(string(data.Entries[2]), pending) || data.LeafID == nil || *data.LeafID != pending || len(file.Entries) != 2 {
 		t.Fatalf("exported incomplete history or changed the resident window: %s", raw)
 	}
 }

@@ -320,10 +320,9 @@ func (w *Worker) HandleExportHTML(ctx context.Context, payload json.RawMessage) 
 	var windowed bool
 	if store != nil {
 		snapshot = *store
-		_, windowed = store.windowView()
-		if !windowed {
-			snapshot.Entries = append([]SessionStoreEntry(nil), store.Entries...)
-		}
+		var window SessionWindowView
+		window, windowed = store.windowView()
+		snapshot.Entries = append([]SessionStoreEntry(nil), store.Entries[window.LoadedEntries:]...)
 	}
 	w.Mu.Unlock()
 	if store == nil {
@@ -335,6 +334,7 @@ func (w *Worker) HandleExportHTML(ctx context.Context, payload json.RawMessage) 
 		if err != nil {
 			return responseFailure(nil, command, err.Error(), nil)
 		}
+		full.mergeWindowTail(snapshot.Entries)
 		snapshot.Entries = full.Entries
 	}
 	var tools []json.RawMessage
@@ -395,7 +395,14 @@ func (w *Worker) pokeContextTreeRefresh() {
 	registry := engine.modelRegistry
 	engine.modelRegistryMu.RUnlock()
 	w.contextTree.PokeRefresh(context.Background(), &sessionID, file, func(ctx context.Context, id, file string) (*CachedContextTreeWalk, error) {
-		return walkContextTreeChildren(w.Config.AgentDir, id, nil, file, registry)
+		var snapshots []map[string]any
+		if engine.children != nil {
+			nowMS := uint64(time.Now().UnixMilli())
+			for _, record := range engine.children.ChildSnapshots() {
+				snapshots = append(snapshots, record.SnapshotValue(nowMS))
+			}
+		}
+		return walkContextTreeChildren(w.Config.AgentDir, id, snapshots, file, registry)
 	})
 }
 
@@ -416,7 +423,17 @@ func (w *Worker) HandleGetContextTree() DaemonResponse {
 	own, total := Usage{}, Usage{}
 	var byModel []usageModelBucket
 	w.Mu.Lock()
-	if store := w.Core.Store; store != nil {
+	store := w.Core.Store
+	if store != nil {
+		if _, windowed := store.windowView(); windowed {
+			full, err := OpenSessionFile(store.Path)
+			if err != nil {
+				w.Mu.Unlock()
+				return responseFailure(nil, command, err.Error(), nil)
+			}
+			full.LeafID = store.LeafID
+			store = full
+		}
 		if name := store.SessionName(); name != nil {
 			label = *name
 		}

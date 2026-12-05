@@ -288,12 +288,7 @@ func (w *Worker) hydrateBranchHistory() error {
 	if !windowed {
 		return nil
 	}
-	for _, entry := range store.Entries[window.LoadedEntries:] {
-		if _, exists := full.byID[entry.ID]; !exists {
-			full.byID[entry.ID] = len(full.Entries)
-			full.Entries = append(full.Entries, entry)
-		}
-	}
+	full.mergeWindowTail(store.Entries[window.LoadedEntries:])
 	store.Entries, store.byID = full.Entries, full.byID
 	store.ClearWindowView()
 	return nil
