@@ -18,8 +18,6 @@ crates/bh-cli/src/incident/time.rs
 crates/bh-cli/src/initial_message.rs
 crates/bh-cli/src/interactive_mode.rs
 crates/bh-cli/src/interactive_mode/daemon.rs
-crates/bh-cli/src/interactive_mode/onboarding.rs
-crates/bh-cli/src/interactive_mode/telemetry.rs
 crates/bh-cli/src/list_models.rs
 crates/bh-cli/src/main.rs
 crates/bh-cli/src/mcp_command.rs
