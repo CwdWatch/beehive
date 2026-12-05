@@ -1,6 +1,9 @@
 package ai
 
-import "testing"
+import (
+	"math"
+	"testing"
+)
 
 func TestMapCodexTerminalEvents(t *testing.T) {
 	event, err := MapCodexEvent(map[string]any{"type": "response.done", "response": map[string]any{"id": "resp", "status": "weird"}})
@@ -23,5 +26,14 @@ func TestMapNestedCodexErrorFallsBackToCodeWhenMessageMissing(t *testing.T) {
 	_, err := MapCodexEvent(map[string]any{"type": "error", "error": map[string]any{"code": "bad_request"}})
 	if err == nil || err.API == nil || err.API.Message != "Codex error: bad_request" {
 		t.Fatalf("unexpected error %#v", err)
+	}
+}
+
+func TestCodexUsageLimitRetrySaturatesEpochArithmetic(t *testing.T) {
+	resetsAt := int64(math.MaxInt64)
+	status := uint16(429)
+	_, retry, matched := CodexUsageLimitMessage("usage_limit_reached", "", &resetsAt, &status, 0)
+	if !matched || retry == nil || *retry != uint64(math.MaxInt64) {
+		t.Fatalf("retry = %v, matched=%v; want saturated max int64", retry, matched)
 	}
 }

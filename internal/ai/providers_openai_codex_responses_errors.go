@@ -3,6 +3,7 @@ package ai
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -217,7 +218,23 @@ func CodexUsageLimitMessage(code, plan string, resetsAt *int64, status *uint16, 
 	}
 	var retry *uint64
 	if resetsAt != nil {
-		ms := *resetsAt*1000 - nowMS
+		var ms int64
+		switch {
+		case *resetsAt > math.MaxInt64/1000:
+			ms = math.MaxInt64
+		case *resetsAt < math.MinInt64/1000:
+			ms = math.MinInt64
+		default:
+			ms = *resetsAt * 1000
+		}
+		switch {
+		case nowMS > 0 && ms < math.MinInt64+nowMS:
+			ms = math.MinInt64
+		case nowMS < 0 && ms > math.MaxInt64+nowMS:
+			ms = math.MaxInt64
+		default:
+			ms -= nowMS
+		}
 		if ms < 0 {
 			ms = 0
 		}
@@ -230,7 +247,7 @@ func CodexUsageLimitMessage(code, plan string, resetsAt *int64, status *uint16, 
 	}
 	when := ""
 	if retry != nil {
-		minutes := (*retry + 30000) / 60000
+		minutes := uint64(math.Round(float64(*retry) / 60000))
 		when = fmt.Sprintf(" Try again in ~%d min.", minutes)
 	}
 	return strings.TrimSpace("You have hit your ChatGPT usage limit" + suffix + "." + when), retry, true
