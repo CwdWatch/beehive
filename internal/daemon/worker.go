@@ -191,8 +191,19 @@ func (w *Worker) Start(ctx context.Context) error {
 			return sink.Finish(nil)
 		}
 		w.turnCancel = turnCancel
+		fileBacked := false
+		var promptContextLeaf *string
+		if store := w.Core.Store; store != nil {
+			fileBacked = store.Path != ""
+			promptContextLeaf = store.ActiveLeafID()
+		}
 		w.Mu.Unlock()
 		defer func() { turnCancel(); w.Mu.Lock(); w.turnCancel = nil; w.Mu.Unlock() }()
+		if fileBacked {
+			if agentEngine, ok := w.Engine.(*AgentSessionEngine); ok {
+				agentEngine.CapturePromptContextBoundary(promptContextLeaf)
+			}
+		}
 		err := w.Engine.RunPrompt(turnCtx, promptRequest(batch[0], batch, lane), func(event EngineEvent) bool {
 			return turnCtx.Err() == nil && sink.Emit(event)
 		})

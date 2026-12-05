@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestRunWorkerRequiresWorkerRole(t *testing.T) {
@@ -47,5 +48,61 @@ func TestWorkerCloseBeforeServePreventsSocketBinding(t *testing.T) {
 	}
 	if _, err := os.Lstat(socketPath); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("worker socket state = %v, want no socket", err)
+	}
+}
+
+func TestWorkerCapturesPromptContextBoundaryOnlyForFileBackedStore(t *testing.T) {
+	cases := []struct {
+		name     string
+		path     string
+		leaf     string
+		existing string
+		want     string
+	}{
+		{name: "file-backed", path: filepath.Join(t.TempDir(), "session.jsonl"), leaf: "durable-leaf", want: "durable-leaf"},
+		{name: "in-memory", leaf: "ephemeral-leaf", existing: "existing-leaf", want: "existing-leaf"},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			agentDir := t.TempDir()
+			engine, err := NewAgentSessionEngine(AgentEngineConfig{CWD: agentDir, AgentDir: agentDir})
+			if err != nil {
+				t.Fatal(err)
+			}
+			observed := make(chan *PromptContextBoundary, 1)
+			engine.operations.Bind(func(context.Context, PromptRequest, func(EngineEvent) bool) error {
+				observed <- engine.PromptContextBoundary()
+				return nil
+			}, nil, nil, nil)
+			if test.existing != "" {
+				previous := test.existing
+				engine.CapturePromptContextBoundary(&previous)
+			}
+			worker := NewWorker(WorkerConfig{ActiveSessionID: "active"}, engine)
+			done := make(chan TurnSettle, 1)
+			worker.Mu.Lock()
+			worker.Core.Store = &SessionFile{Path: test.path, LeafID: test.leaf, byID: make(map[string]int)}
+			worker.Core.Steering = []QueuedItem{{Message: "prompt", Priority: PriorityHuman, Policy: TurnQueued, Done: done}}
+			worker.Mu.Unlock()
+			if err := worker.Start(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			defer worker.Stop()
+			worker.Work <- struct{}{}
+			var boundary *PromptContextBoundary
+			select {
+			case boundary = <-observed:
+			case <-time.After(time.Second):
+				t.Fatal("worker did not call the engine")
+			}
+			select {
+			case <-done:
+			case <-time.After(time.Second):
+				t.Fatal("worker turn did not settle")
+			}
+			if boundary == nil || boundary.Empty || boundary.Leaf != test.want {
+				t.Fatalf("prompt context boundary = %#v, want leaf %q", boundary, test.want)
+			}
+		})
 	}
 }
