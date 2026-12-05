@@ -90,6 +90,158 @@ func ReadIncidentLogEntries(path string) []IncidentLogEntry {
 	}
 	return out
 }
+
+type incidentLogSource struct {
+	Entries          []IncidentLogEntry
+	Scanned, Skipped int
+	Source           string
+}
+
+func readIncidentLogEntries() incidentLogSource {
+	dir := filepath.Join(GetAgentDir(), "logs")
+	live := filepath.Join(dir, "agent.jsonl")
+	paths := []string{live + ".old", live}
+	structured := scanIncidentFiles(paths, false)
+	if len(structured.Entries) > 0 {
+		return structured
+	}
+	names, err := os.ReadDir(dir)
+	if err != nil {
+		return structured
+	}
+	var newest string
+	var newestTime time.Time
+	for _, ent := range names {
+		name := ent.Name()
+		if !isIncidentDaemonLog(name) {
+			continue
+		}
+		info, err := ent.Info()
+		if err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		if newest == "" || info.ModTime().After(newestTime) {
+			newest = filepath.Join(dir, name)
+			newestTime = info.ModTime()
+		}
+	}
+	if newest == "" {
+		return structured
+	}
+	fallback := scanIncidentFiles([]string{newest}, true)
+	if len(fallback.Entries) > 0 {
+		return fallback
+	}
+	return structured
+}
+func isIncidentDaemonLog(name string) bool {
+	if !strings.HasSuffix(name, ".log") {
+		return false
+	}
+	stem := strings.TrimSuffix(name, ".log")
+	i := strings.LastIndexByte(stem, '.')
+	if i < 0 || len(stem)-i != 9 {
+		return false
+	}
+	for _, c := range stem[i+1:] {
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+			return false
+		}
+	}
+	return true
+}
+func scanIncidentFiles(paths []string, daemon bool) incidentLogSource {
+	out := incidentLogSource{}
+	used := []string{}
+	for _, path := range paths {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		used = append(used, path)
+		for _, line := range strings.Split(strings.ToValidUTF8(string(data), "�"), "\n") {
+			if strings.TrimSpace(line) == "" {
+				continue
+			}
+			out.Scanned++
+			var e IncidentLogEntry
+			ok := false
+			if daemon {
+				e, ok = parseIncidentDaemonLine(line)
+			} else {
+				e, ok = parseIncidentJSONLine(line)
+			}
+			if ok {
+				out.Entries = append(out.Entries, e)
+			} else {
+				out.Skipped++
+			}
+		}
+	}
+	out.Source = strings.Join(used, ", ")
+	return out
+}
+func parseIncidentJSONLine(line string) (IncidentLogEntry, bool) {
+	var r map[string]any
+	if json.Unmarshal([]byte(line), &r) != nil {
+		return IncidentLogEntry{}, false
+	}
+	ts, ok := r["ts"].(string)
+	if !ok {
+		return IncidentLogEntry{}, false
+	}
+	msg, ok := r["msg"].(string)
+	if !ok {
+		return IncidentLogEntry{}, false
+	}
+	ms, ok := incidentTimestamp(ts)
+	if !ok {
+		return IncidentLogEntry{}, false
+	}
+	level, _ := r["level"].(string)
+	if level == "" {
+		level = "warn"
+	}
+	component, _ := r["component"].(string)
+	if component == "" {
+		component = "unknown"
+	}
+	return IncidentLogEntry{TimeMS: ms, Severity: level, Category: component, Subject: component, Summary: msg}, true
+}
+func parseIncidentDaemonLine(line string) (IncidentLogEntry, bool) {
+	line = strings.TrimSpace(line)
+	if len(line) < 4 || line[0] != '[' {
+		return IncidentLogEntry{}, false
+	}
+	i := strings.IndexByte(line, ']')
+	if i < 0 {
+		return IncidentLogEntry{}, false
+	}
+	ms, ok := incidentTimestamp(line[1:i])
+	if !ok {
+		return IncidentLogEntry{}, false
+	}
+	msg := strings.TrimSpace(line[i+1:])
+	if msg == "" {
+		return IncidentLogEntry{}, false
+	}
+	component := "coding-agent.daemon"
+	if strings.HasPrefix(msg, "supervisor:") {
+		component = "coding-agent.daemon-supervisor"
+		msg = strings.TrimSpace(strings.TrimPrefix(msg, "supervisor:"))
+	}
+	return IncidentLogEntry{TimeMS: ms, Severity: "warn", Category: component, Subject: component, Summary: msg}, true
+}
+func incidentTimestamp(s string) (int64, bool) {
+	layouts := []string{time.RFC3339Nano, "2006-01-02 15:04:05.999999999Z07:00", "2006-01-02T15:04", "2006-01-02 15:04", "2006-01-02"}
+	for _, l := range layouts {
+		if t, e := time.Parse(l, strings.TrimSpace(s)); e == nil {
+			return t.UnixMilli(), true
+		}
+	}
+	return 0, false
+}
+
 func IncidentReportText(o IncidentCommandOptions, w IncidentWindow, entries []IncidentLogEntry) string {
 	filtered := []IncidentLogEntry{}
 	for _, e := range entries {
@@ -126,7 +278,12 @@ func RunIncident(args []string) int {
 		return 2
 	}
 	path := filepath.Join(GetAgentDir(), "logs", "agent.jsonl")
-	entries := ReadIncidentLogEntries(path)
+	source := readIncidentLogEntries()
+	entries := source.Entries
+	if len(entries) == 0 && source.Scanned == 0 {
+		fmt.Printf("No daemon logs found under %s.\n", filepath.Dir(path))
+		return 0
+	}
 	fmt.Println(IncidentReportText(o, w, entries))
 	return 0
 }
