@@ -1,7 +1,9 @@
 package telemetry
 
 import (
+	"io"
 	"os"
+	"os/exec"
 	"runtime"
 	"strings"
 	"sync"
@@ -36,12 +38,7 @@ func BaseProperties(executionMode string) Properties {
 	case "loong64":
 		arch = "loong64"
 	}
-	build := "release"
-	if buildVersion() == "" || buildVersion() == "unknown" {
-		build = "development"
-	} else if strings.Contains(buildVersion(), "-") && strings.Contains(buildVersion(), "beta") {
-		build = "prerelease"
-	}
+	build := buildChannel(false, buildVersion())
 	origin := strings.TrimSpace(os.Getenv("BEEHIVE_TELEMETRY_ORIGIN"))
 	if origin != "internal" && origin != "test" {
 		if executionMode == "interactive" {
@@ -69,13 +66,7 @@ func BaseProperties(executionMode string) Properties {
 }
 
 func detectFidelity() {
-	platformFidelity.libc = "none"
-	if runtime.GOOS == "linux" {
-		platformFidelity.libc = "glibc"
-		if strings.Contains(strings.ToLower(runtime.Version()), "musl") {
-			platformFidelity.libc = "musl"
-		}
-	}
+	platformFidelity.libc = detectLibc(runtime.GOOS, "gnu")
 	platformFidelity.libcVersion = unknown
 	if runtime.GOOS == "linux" && platformFidelity.libc == "glibc" {
 		if maps, err := readPrefix("/proc/self/maps", 1<<20); err == nil {
@@ -115,10 +106,7 @@ func detectFidelity() {
 			platformFidelity.cpuBaseline = "avx2_assumed"
 		}
 	}
-	platformFidelity.osRelease = unknown
-	if data, err := readPrefix("/proc/sys/kernel/osrelease", 4096); err == nil {
-		platformFidelity.osRelease = sanitizeVersion(data)
-	}
+	platformFidelity.osRelease = sanitizeVersion(detectOSRelease())
 	if runtime.GOOS == "darwin" {
 		if data, err := readPrefix("/System/Library/CoreServices/SystemVersion.plist", 4096); err == nil {
 			if i := strings.Index(data, "<key>ProductVersion</key>"); i >= 0 {
@@ -145,15 +133,15 @@ func readPrefix(path string, limit int64) (string, error) {
 	}
 	defer f.Close()
 	b := make([]byte, limit)
-	n, err := f.Read(b)
-	if err != nil && n == 0 {
+	n, err := io.ReadFull(f, b)
+	if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
 		return "", err
 	}
 	return string(b[:n]), nil
 }
 func glibcBannerVersion(library []byte) string {
-	marker := []byte("release version ")
-	i := strings.Index(string(library), string(marker))
+	marker := "release version "
+	i := strings.Index(string(library), marker)
 	if i < 0 {
 		return unknown
 	}
@@ -166,16 +154,48 @@ func glibcBannerVersion(library []byte) string {
 			break
 		}
 	}
-	return strings.TrimRight(b.String(), ".")
+	version := strings.TrimRight(b.String(), ".")
+	if version == "" {
+		return unknown
+	}
+	return version
 }
 func sanitizeVersion(value string) string {
 	value = strings.TrimSpace(value)
 	if value == "" {
 		return unknown
 	}
-	if len(value) > maxVersionLength {
-		value = value[:maxVersionLength]
-	}
-	return value
+	return string([]rune(value)[:min(len([]rune(value)), maxVersionLength)])
 }
 func buildVersion() string { return Version() }
+
+func buildChannel(debug bool, version string) string {
+	if debug || version == "" || version == unknown {
+		return "development"
+	}
+	if strings.Contains(version, "-") && strings.Contains(version, "beta") {
+		return "prerelease"
+	}
+	return "release"
+}
+
+func detectLibc(goos, targetEnv string) string {
+	if goos != "linux" {
+		return "none"
+	}
+	if targetEnv == "musl" {
+		return "musl"
+	}
+	return "glibc"
+}
+
+func detectOSRelease() string {
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		return unknown
+	}
+	out, err := exec.Command("uname", "-r").Output()
+	if err != nil {
+		return unknown
+	}
+	return string(out)
+}
