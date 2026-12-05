@@ -3,76 +3,69 @@ package core
 import (
 	"os"
 	"path/filepath"
-	"strings"
 )
 
 func (m *PackageManager) addAutoDiscoveredPackageResources(a *ResourceAccumulator) {
 	global, project := m.settings.global, m.settings.project
 	globalBase := m.agentDir
 	projectBase := filepath.Join(m.cwd, ConfigDirName)
-	add := func(typ ResourceType, paths []string, scope SourceScope, base string, source MetadataSource, overrides []string) {
-		meta := PathMetadata{Source: source, Scope: scope, Origin: TopLevelOrigin, BaseDir: base}
-		for _, p := range paths {
+	userMeta := PathMetadata{Source: AutoResourceSource, Scope: ScopeUser, Origin: TopLevelOrigin, BaseDir: globalBase}
+	projectMeta := PathMetadata{Source: AutoResourceSource, Scope: ScopeProject, Origin: TopLevelOrigin, BaseDir: projectBase}
+	add := func(typ ResourceType, paths []string, meta PathMetadata, overrides []string, base string) {
+		for _, path := range paths {
 			var disabled *DisabledBy
-			if !isEnabledByOverrides(p, overrides, base) {
-				d := DisabledBySettings
-				disabled = &d
+			if !isEnabledByOverrides(path, overrides, base) {
+				reason := DisabledBySettings
+				disabled = &reason
 			}
-			a.mapFor(typ).Add(p, meta, disabled)
+			a.mapFor(typ).Add(path, meta, disabled)
 		}
 	}
-	for _, entry := range []struct {
-		scope SourceScope
-		base  string
-		s     Settings
-	}{{ScopeProject, projectBase, project}, {ScopeUser, globalBase, global}} {
-		for _, typ := range []ResourceType{SkillsResource, PromptsResource} {
-			dir := filepath.Join(entry.base, resourceTypeDirName(typ))
-			var entries []string
-			if typ == SkillsResource {
-				entries = collectSkillEntries(dir, beehiveSkillDiscovery)
-			} else {
-				entries = collectAutoPromptEntries(dir)
-			}
-			var overrides []string
-			if typ == SkillsResource {
-				overrides = entry.s.skills
-			} else {
-				overrides = entry.s.prompts
-			}
-			add(typ, entries, entry.scope, entry.base, AutoResourceSource, overrides)
-		}
+	projectSkills := collectSkillEntries(filepath.Join(projectBase, "skills"), beehiveSkillDiscovery)
+	home, err := os.UserHomeDir()
+	if err != nil {
+		home = "."
 	}
-	home, _ := os.UserHomeDir()
-	homeAgents := filepath.Join(home, ".agents", "skills")
+	userAgents := filepath.Join(home, ".agents", "skills")
 	for _, dir := range collectAncestorAgentsSkillDirs(m.cwd) {
-		if dir == homeAgents {
-			continue
+		if filepath.Clean(dir) != filepath.Clean(userAgents) {
+			projectSkills = append(projectSkills, collectSkillEntries(dir, agentsSkillDiscovery)...)
 		}
-		add(SkillsResource, collectSkillEntries(dir, agentsSkillDiscovery), ScopeProject, projectBase, AutoResourceSource, project.skills)
 	}
-	add(SkillsResource, collectSkillEntries(homeAgents, agentsSkillDiscovery), ScopeUser, globalBase, AutoResourceSource, global.skills)
-	if m.bundledSkillsDir != "" && (global.enableBuiltinSkills == nil || *global.enableBuiltinSkills) {
-		entries := collectSkillEntries(m.bundledSkillsDir, beehiveSkillDiscovery)
+	add(SkillsResource, projectSkills, projectMeta, project.skills, projectBase)
+	add(PromptsResource, collectAutoPromptEntries(filepath.Join(projectBase, "prompts")), projectMeta, project.prompts, projectBase)
+	userSkills := collectSkillEntries(filepath.Join(globalBase, "skills"), beehiveSkillDiscovery)
+	userSkills = append(userSkills, collectSkillEntries(userAgents, agentsSkillDiscovery)...)
+	add(SkillsResource, userSkills, userMeta, global.skills, globalBase)
+	if m.bundledSkillsDir != "" && m.EnableBuiltinSkills() {
+		bundle := m.bundledSkillsDir
+		builtinMeta := PathMetadata{Source: BuiltinResourceSource, Scope: ScopeUser, Origin: TopLevelOrigin, BaseDir: bundle}
+		entries := collectSkillEntries(bundle, beehiveSkillDiscovery)
 		if len(entries) == 0 {
-			p := m.bundledSkillsDir
-			a.Diagnostics = append(a.Diagnostics, WarningDiagnostic("built-in skills directory contains no skills; this build may be packaged incorrectly", &p))
-		}
-		overrides := append(append([]string{}, global.skills...), m.extraBuiltinSkillOverrides...)
-		websearchOff := global.bundledSkills != nil && global.bundledSkills.Websearch != nil && !*global.bundledSkills.Websearch
-		for _, p := range entries {
-			var d *DisabledBy
-			if !isEnabledByOverrides(p, global.skills, m.bundledSkillsDir) {
-				v := DisabledBySettings
-				d = &v
-			} else if websearchOff && strings.Contains(filepath.ToSlash(p), "/websearch/SKILL.md") {
-				v := DisabledByWebSearchOff
-				d = &v
-			} else if !isEnabledByOverrides(p, m.extraBuiltinSkillOverrides, m.bundledSkillsDir) {
-				v := DisabledByMcpLogin
-				d = &v
+			message := "built-in skills directory contains no skills; this build may be packaged incorrectly"
+			if _, err := os.Stat(bundle); os.IsNotExist(err) {
+				message = "built-in skills directory not found; this build may be packaged incorrectly"
 			}
-			a.mapFor(SkillsResource).Add(p, PathMetadata{Source: BuiltinResourceSource, Scope: ScopeUser, Origin: TopLevelOrigin, BaseDir: m.bundledSkillsDir}, d)
+			a.Diagnostics = append(a.Diagnostics, WarningDiagnostic(message, &bundle))
+		}
+		websearchGate := []string(nil)
+		if !m.BundledWebsearchEnabled() {
+			websearchGate = []string{"-websearch/SKILL.md"}
+		}
+		for _, path := range entries {
+			var disabled *DisabledBy
+			if !isEnabledByOverrides(path, global.skills, bundle) {
+				reason := DisabledBySettings
+				disabled = &reason
+			} else if !isEnabledByOverrides(path, websearchGate, bundle) {
+				reason := DisabledByWebSearchOff
+				disabled = &reason
+			} else if !isEnabledByOverrides(path, m.extraBuiltinSkillOverrides, bundle) {
+				reason := DisabledByMcpLogin
+				disabled = &reason
+			}
+			a.mapFor(SkillsResource).Add(path, builtinMeta, disabled)
 		}
 	}
+	add(PromptsResource, collectAutoPromptEntries(filepath.Join(globalBase, "prompts")), userMeta, global.prompts, globalBase)
 }
