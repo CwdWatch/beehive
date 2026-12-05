@@ -7,6 +7,7 @@ import (
 	"io"
 	"os/exec"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -22,6 +23,9 @@ type ChildHandle struct {
 	stdin      io.WriteCloser
 	pid        int
 	generation uint64
+	exited     chan error
+	exit       chan struct{}
+	stderrDone chan struct{}
 }
 
 // NewReplKernelManager constructs a manager whose state and child are scoped to one session.
@@ -30,47 +34,47 @@ func NewReplKernelManager(options KernelManagerOptions) *ReplKernelManager {
 }
 func (m *ReplKernelManager) start(options KernelStartOptions) error {
 	i := m.inner
-	for {
-		i.guardedMu.Lock()
-		state := i.guarded.lifecycle.current()
-		if i.guarded.lifecycle.isRunning() {
-			i.guardedMu.Unlock()
+	if options.Signal != nil && options.Signal.IsAborted() {
+		return fmt.Errorf("Kernel startup aborted")
+	}
+	i.guardedMu.Lock()
+	state := i.guarded.lifecycle.current()
+	if starting := i.guarded.lifecycle.startingMut(); starting != nil {
+		slot := starting.start
+		i.guardedMu.Unlock()
+		if slot == nil {
 			return nil
 		}
-		if s := i.guarded.lifecycle.startingMut(); s != nil {
-			slot := s.start
-			i.guardedMu.Unlock()
-			if options.Signal != nil {
-				select {
-				case <-slot.done:
-					if err := slot.wait(); err != nil {
-						return err
-					}
-					return nil
-				case <-options.Signal.Cancelled():
-					return nil
-				}
-			}
-			return slot.wait()
-		}
-		if state.kind != lifecycleIdle {
-			i.guardedMu.Unlock()
-			return fmt.Errorf("kernel is shutting down")
-		}
-		slot := NewMemoSlot()
-		i.guarded.lifecycle.transition(lifecycleStartingWith(slot))
+		return slot.waitOrAbort(options.Signal, "Kernel startup aborted")
+	}
+	if state.kind != lifecycleIdle {
 		i.guardedMu.Unlock()
-		err := i.doStart(options)
-		if err != nil {
-			i.guardedMu.Lock()
-			if i.guarded.lifecycle.startingMut() != nil {
+		return nil
+	}
+	slot := NewMemoSlot()
+	i.guarded.lifecycle.transition(lifecycleStartingWith(slot))
+	i.guardedMu.Unlock()
+	ownerOptions := KernelStartOptions{OnBootstrapProgress: options.OnBootstrapProgress, Python: options.Python}
+	go func() {
+		var startErr error
+		func() {
+			defer func() {
+				if recovered := recover(); recovered != nil {
+					startErr = fmt.Errorf("kernel startup panicked: %v", recovered)
+				}
+			}()
+			startErr = i.doStart(ownerOptions)
+		}()
+		i.guardedMu.Lock()
+		if startErr != nil {
+			if starting := i.guarded.lifecycle.startingMut(); starting != nil && starting.start == slot {
 				i.guarded.lifecycle.transition(lifecycleIdleValue())
 			}
-			i.guardedMu.Unlock()
 		}
-		slot.finish(err)
-		return err
-	}
+		i.guardedMu.Unlock()
+		slot.finish(startErr)
+	}()
+	return slot.waitOrAbort(options.Signal, "Kernel startup aborted")
 }
 func (m *ReplKernelManager) Start(options KernelStartOptions) error { return m.start(options) }
 func (m *ReplKernelManager) isRunning() bool {

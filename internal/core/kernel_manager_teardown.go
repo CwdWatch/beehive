@@ -81,7 +81,7 @@ func (i *Inner) performShutdown(opts KernelShutdownOptions) bool {
 			if sent {
 				select {
 				case <-done:
-				case <-i.kernelExit:
+				case <-child.exit:
 				case <-timer.C:
 					i.appendDiagnostic("graceful shutdown failed (killing instead): kernel did not shut down within timeout")
 				}

@@ -80,6 +80,7 @@ type Inner struct {
 	startMu                 sync.Mutex
 	childMu                 sync.Mutex
 	child                   *ChildHandle
+	pythonMu                sync.Mutex
 	resolvedPython          *string
 	guardedMu               sync.Mutex
 	guarded                 Guarded
@@ -88,7 +89,6 @@ type Inner struct {
 	handledHostRequestOrder []string
 	hostRequests            sync.WaitGroup
 	writeProtocolFrame      func(json.RawMessage) error
-	kernelExit              chan struct{}
 	idleMu                  sync.Mutex
 	idleNotify              chan struct{}
 	snapshotTimerMu         sync.Mutex
@@ -102,12 +102,11 @@ type Inner struct {
 	executionQueue          sync.Mutex
 	diagnosticsMu           sync.Mutex
 	diagnostics             strings.Builder
-	stderr                  HeadTailBuffer
 }
 type ReplKernelManager struct{ inner *Inner }
 
 func NewInner(options KernelManagerOptions) *Inner {
-	return &Inner{guarded: Guarded{lifecycle: *NewKernelLifecycle(), backgroundBashHandles: map[string]int32{}, bashActivityWaiters: map[string]chan json.RawMessage{}, factoryActivityWaiters: map[string]chan json.RawMessage{}, mcpStatusWaiters: map[string]chan json.RawMessage{}, pendingDoneWaiters: map[string]chan struct{}{}}, options: options, handledHostRequestIDs: map[string]struct{}{}, kernelExit: make(chan struct{}), idleNotify: make(chan struct{})}
+	return &Inner{guarded: Guarded{lifecycle: *NewKernelLifecycle(), backgroundBashHandles: map[string]int32{}, bashActivityWaiters: map[string]chan json.RawMessage{}, factoryActivityWaiters: map[string]chan json.RawMessage{}, mcpStatusWaiters: map[string]chan json.RawMessage{}, pendingDoneWaiters: map[string]chan struct{}{}}, options: options, handledHostRequestIDs: map[string]struct{}{}, idleNotify: make(chan struct{})}
 }
 func (m *ReplKernelManager) hasBackgroundWork() bool {
 	if m == nil || m.inner == nil {
@@ -130,11 +129,22 @@ func (i *Inner) notifyBackgroundWorkSettled() {
 	}()
 	callback()
 }
-func (i *Inner) appendDiagnostic(s string) {
+func (i *Inner) appendKernelStderrText(text string) {
 	i.diagnosticsMu.Lock()
 	defer i.diagnosticsMu.Unlock()
-	i.diagnostics.WriteString(s)
-	i.diagnostics.WriteByte('\n')
+	runes := []rune(i.diagnostics.String() + text)
+	if len(runes) > MaxKernelStderrChars {
+		runes = runes[len(runes)-MaxKernelStderrChars:]
+	}
+	i.diagnostics.Reset()
+	i.diagnostics.WriteString(string(runes))
+}
+func (i *Inner) appendDiagnostic(message string) {
+	line := "[kernel] " + message
+	if !strings.HasSuffix(line, "\n") {
+		line += "\n"
+	}
+	i.appendKernelStderrText(line)
 }
 func (i *Inner) kernelStderr() string {
 	i.diagnosticsMu.Lock()

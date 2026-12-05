@@ -87,7 +87,10 @@ func (i *Inner) waitForHostRequestsToSettle(timeoutMS uint64) {
 	}
 }
 func (i *Inner) waitForKernelExit() {
-	if i.kernelExit != nil {
-		<-i.kernelExit
+	i.childMu.Lock()
+	child := i.child
+	i.childMu.Unlock()
+	if child != nil {
+		<-child.exit
 	}
 }

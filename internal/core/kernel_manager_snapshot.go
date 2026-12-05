@@ -32,6 +32,20 @@ func (m *MemoSlot) wait() error {
 	<-m.done
 	return m.err
 }
+func (m *MemoSlot) waitOrAbort(signal *AbortSignal, message string) error {
+	if signal == nil {
+		return m.wait()
+	}
+	if signal.IsAborted() {
+		return fmt.Errorf("%s", message)
+	}
+	select {
+	case <-m.done:
+		return m.wait()
+	case <-signal.Cancelled():
+		return fmt.Errorf("%s", message)
+	}
+}
 func (i *Inner) captureSnapshot(executionTimeoutMS *uint64, pruneOversized bool) *SnapshotResult {
 	if i.options.Snapshot == nil {
 		return nil
