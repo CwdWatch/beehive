@@ -2,8 +2,12 @@ package ai
 
 import (
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 func TestCompletionStreamDropRequiresFinishOrDone(t *testing.T) {
@@ -44,5 +48,43 @@ func TestCompletionStreamDropClassificationByLastOpenBlock(t *testing.T) {
 	s.MarkDone()
 	if err := OpenAICompletionStreamDropError(s); err != nil {
 		t.Fatalf("[DONE] prevents drop: %v", err)
+	}
+}
+
+func TestStreamOpenAICompletionsMakesRequestAndReturnsFinalMessage(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/chat/completions" {
+			t.Errorf("path = %q", r.URL.Path)
+		}
+		if got := r.Header.Get("Authorization"); got != "Bearer test-key" {
+			t.Errorf("authorization = %q", got)
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"hello\"},\"finish_reason\":null}]}\n\ndata: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"))
+	}))
+	defer server.Close()
+	key := "test-key"
+	model := Model{ID: "test", Name: "test", Api: APIOpenAICompletions, Provider: "openai", BaseURL: server.URL, Input: []types.ModelInput{types.ModelInputText}, Cost: types.ModelCost{Input: 1, Output: 2}, MaxTokens: 1024}
+	stream := StreamOpenAICompletions(&model, &Context{}, &OpenAICompletionOptions{Base: StreamOptions{APIKey: &key}})
+	message, err := stream.Wait()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if message.StopReason != types.StopReasonStop || len(message.Content) != 1 || message.Content[0].Text == nil || message.Content[0].Text.Text != "hello" {
+		t.Fatalf("unexpected final message: %#v", message)
+	}
+}
+
+func TestStreamOpenAICompletionsReportsDroppedResponse(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"partial\"}}]}\n\n"))
+	}))
+	defer server.Close()
+	key := "test-key"
+	model := Model{ID: "test", Name: "test", Api: APIOpenAICompletions, Provider: "openai", BaseURL: server.URL, Input: []types.ModelInput{types.ModelInputText}, Cost: types.ModelCost{Input: 1, Output: 2}, MaxTokens: 1024}
+	message := StreamOpenAICompletions(&model, &Context{}, &OpenAICompletionOptions{Base: StreamOptions{APIKey: &key}}).Result()
+	if message == nil || message.StopReason != types.StopReasonError || ProviderStreamFailureKind(message) != "stream_drop" {
+		t.Fatalf("expected stream-drop error, got %#v", message)
 	}
 }
