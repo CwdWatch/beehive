@@ -92,6 +92,13 @@ type BranchSummaryRequest struct {
 	SessionID           string            `json:"sessionId"`
 }
 
+// BranchSummaryOutcome represents a completed, failed, or cancelled branch summary.
+type BranchSummaryOutcome struct {
+	Kind  string            `json:"kind"`
+	Run   *BranchSummaryRun `json:"run,omitempty"`
+	Error string            `json:"error,omitempty"`
+}
+
 // BranchSummaryRun represents one successful branch summary.
 type BranchSummaryRun struct {
 	Summary string          `json:"summary"`

@@ -43,7 +43,15 @@ func (m *SettingsManager) Reload() error {
 }
 func (m *SettingsManager) Settings() Settings       { return m.merged }
 func (m *SettingsManager) GlobalSettings() Settings { return m.global }
-func (m *SettingsManager) Errors() []SettingsError  { return append([]SettingsError(nil), m.errors...) }
+
+// BranchSummarySettings returns the merged settings for branch-summary generation.
+func (m *SettingsManager) BranchSummarySettings() BranchSummarySettings {
+	if m.merged.branchSummary == nil {
+		return BranchSummarySettings{}
+	}
+	return *m.merged.branchSummary
+}
+func (m *SettingsManager) Errors() []SettingsError { return append([]SettingsError(nil), m.errors...) }
 func (m *SettingsManager) ApplyOverrides(s Settings) {
 	m.runtimeOverrides = DeepMerge(m.runtimeOverrides, s)
 	m.merged = DeepMerge(m.merged, s)

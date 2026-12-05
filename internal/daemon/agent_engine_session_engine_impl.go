@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -781,3 +782,54 @@ func (e *AgentSessionEngine) GoalStateValue() any {
 }
 
 var _ SessionEngine = (*AgentSessionEngine)(nil)
+
+// RunBranchSummary generates a side-effect-free summary of the supplied branch entries.
+func (e *AgentSessionEngine) RunBranchSummary(ctx context.Context, request BranchSummaryRequest) BranchSummaryOutcome {
+	model, err := e.SessionModel()
+	if err != nil {
+		return BranchSummaryOutcome{Kind: "failed", Error: err.Error()}
+	}
+	model, apiKey := e.ResolveRequestTarget(model)
+	entries := make([]types.FileEntry, 0, len(request.Entries))
+	for _, raw := range request.Entries {
+		var entry types.FileEntry
+		if err := json.Unmarshal(raw, &entry); err != nil {
+			return BranchSummaryOutcome{Kind: "failed", Error: err.Error()}
+		}
+		entries = append(entries, entry)
+	}
+	reserveTokens := core.DefaultBranchReserveTokens
+	settings := core.NewSettingsManager(core.NewFileSettingsStorage(e.config.CWD, e.config.AgentDir)).BranchSummarySettings()
+	if settings.ReserveTokens != nil {
+		reserveTokens = *settings.ReserveTokens
+	}
+	sessionID := request.SessionID
+	result := core.GenerateBranchSummary(ctx, entries, core.GenerateBranchSummaryOptions{
+		Model: &model, APIKey: apiKey, CustomInstructions: request.CustomInstructions,
+		ReplaceInstructions: request.ReplaceInstructions, ReserveTokens: reserveTokens,
+		Auxiliary: &core.AuxiliaryModelContext{Cwd: e.config.CWD, AgentDir: e.config.AgentDir}, SessionID: &sessionID,
+	})
+	if result.Aborted {
+		return BranchSummaryOutcome{Kind: "aborted"}
+	}
+	if result.Error != nil {
+		return BranchSummaryOutcome{Kind: "failed", Error: *result.Error}
+	}
+	summary := "No summary generated"
+	if result.Summary != nil {
+		summary = *result.Summary
+	}
+	run := &BranchSummaryRun{Summary: summary}
+	if result.Usage != nil {
+		if usage, err := json.Marshal(result.Usage); err == nil {
+			run.Usage = usage
+		}
+	}
+	if details, err := json.Marshal(core.BranchSummaryDetails{ReadFiles: result.ReadFiles, ModifiedFiles: result.ModifiedFiles}); err == nil {
+		run.Details = details
+	}
+	if result.Model != nil {
+		run.Model = []string{result.Model[0], result.Model[1]}
+	}
+	return BranchSummaryOutcome{Kind: "complete", Run: run}
+}
