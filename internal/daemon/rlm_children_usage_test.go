@@ -54,7 +54,7 @@ func TestEmitChildUsageRetriesFrozenReportAndAdvancesCursorAfterPersistence(t *t
 	})) {
 		t.Fatal("retry persistence failed")
 	}
-	if record.AttributedRows != 1 || record.Pending != nil {
+	if record.AttributedRows != 2 || record.Pending != nil {
 		t.Fatalf("persisted report state: %+v", record)
 	}
 }

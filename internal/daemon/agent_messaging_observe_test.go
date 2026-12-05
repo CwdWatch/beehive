@@ -8,7 +8,7 @@ import (
 
 func TestObserveRosterProjectsFamilyAndDescendantState(t *testing.T) {
 	identity := FamilyIdentity{ActiveSessionID: "self", SessionID: "self-id", SessionFile: "/sessions/self.jsonl"}
-	rows := []any{map[string]any{"activeSessionId": "self", "sessionId": "self-id", "isSessionActive": true, "isStreaming": true, "isRunningTools": true, "firstMessage": "hello"}, map[string]any{"activeSessionId": "child", "sessionId": "child-id", "parentSessionId": "self-id", "isStreaming": true}, map[string]any{"activeSessionId": "grandchild", "sessionId": "grandchild-id", "parentSessionId": "child-id", "runtimeKind": "subagent"}, map[string]any{"activeSessionId": "outside", "sessionId": "outside-id"}}
+	rows := []any{map[string]any{"activeSessionId": "self", "sessionId": "self-id", "isSessionActive": true, "isStreaming": true, "isRunningTools": true, "firstMessage": "hello"}, map[string]any{"activeSessionId": "child", "sessionId": "child-id", "parentSessionId": "self-id", "isStreaming": true}, map[string]any{"activeSessionId": "grandchild", "sessionId": "grandchild-id", "parentSessionId": "child-id", "runtimeKind": "subagent"}, map[string]any{"activeSessionId": "outside", "sessionId": "outside-id", "runtimeKind": "subagent"}}
 	depths := descendantDepths(rows, identity)
 	summaries := summariesFromRoster(rows, identity, nil, depths)
 	if len(summaries) != 3 {

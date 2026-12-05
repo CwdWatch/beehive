@@ -38,7 +38,13 @@ func TestSessionInboxDrainRunsHookAfterUnlock(t *testing.T) {
 		}
 	})
 	inbox.Push(core.InboxNotice{Class: core.InboxClassHeartbeat, Text: "ping"}, 1)
-	if messages := inbox.Drain(); len(messages) != 1 || !called {
-		t.Fatalf("drain=%#v hook-called=%v", messages, called)
+	var handlers core.HostRequestHandlers
+	core.RegisterInboxHostHandlers(inbox, &handlers)
+	read, ok := handlers.Get(core.InboxReadRequestType)
+	if !ok {
+		t.Fatal("inbox read handler not registered")
+	}
+	if _, err := read(core.HostRequestPayload{}); err != nil || !called {
+		t.Fatalf("read err=%v hook-called=%v", err, called)
 	}
 }

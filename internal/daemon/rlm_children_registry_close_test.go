@@ -26,8 +26,8 @@ func TestCloseChildrenContinuesAfterRefusedKill(t *testing.T) {
 	if first == nil || !first.State.IsRunning() || !first.Retirement.ClosedByParent() {
 		t.Fatalf("refused child did not retain the close intent: %#v", first)
 	}
-	if second != nil || children.AnyRunning() {
-		t.Fatalf("confirmed child was not retired: child=%v running=%v", second, children.AnyRunning())
+	if second != nil || !children.AnyRunning() {
+		t.Fatalf("confirmed child was not retired or refused child lost its running state: child=%v running=%v", second, children.AnyRunning())
 	}
 }
 
