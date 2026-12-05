@@ -3,7 +3,8 @@ package core
 import (
 	"fmt"
 	"os"
-	"time"
+	"sort"
+	"strings"
 )
 
 type McpConnectionViewStatus string
@@ -47,84 +48,83 @@ type HttpStatusResult struct {
 
 func httpConnectionStatus(o HttpStatusOptions, creds SnapshotCredentials, records map[string]McpConnectionRecord) HttpStatusResult {
 	rec, exists := records[o.ConnectionID]
-	var rp *McpConnectionRecord
+	var record *McpConnectionRecord
 	if exists {
-		rp = &rec
+		record = &rec
 	}
-	result := HttpStatusResult{Status: McpStatusNotConnected, Record: rp}
-	if exists && rec.AttemptID != nil {
-		result.Status = McpStatusPending
-		result.LoginPending = true
-		result.SetupHint = strptr("Login in progress. Finish it or remove the account to cancel.")
-		return result
+	if record != nil && record.AttemptID != nil {
+		return HttpStatusResult{Status: McpStatusPending, LoginPending: true, SetupHint: strptr("Login in progress. Finish it or remove the account to cancel."), Record: record}
 	}
-	key := mcpCredentialKey(o.ConnectionID)
+	credential := creds.Get(mcpCredentialKey(o.ConnectionID))
 	if o.UsesOAuth && o.BearerTokenEnvVar == nil {
-		c := creds.Get(key)
-		if c == nil || c.Type != "oauth" || c.Access == "" {
-			if exists {
-				result.Status = McpStatusError
-				result.SetupHint = strptr("Stored credentials are missing. Reconnect required.")
+		if err := oauthGrantUsable(credential, o.Endpoint); err == nil {
+			switch {
+			case record == nil:
+				return HttpStatusResult{Status: McpStatusPending, SetupHint: strptr("Credentials stored; connection verification pending."), Record: record}
+			case record.Status == McpConnectionConnected:
+				return HttpStatusResult{Status: McpStatusConnected, Record: record}
+			case record.Status == McpConnectionPending:
+				return HttpStatusResult{Status: McpStatusPending, SetupHint: record.LastError, Record: record}
+			default:
+				return HttpStatusResult{Status: McpStatusError, SetupHint: record.LastError, Record: record}
 			}
-			return result
-		}
-		if c.Endpoint == nil || *c.Endpoint != o.Endpoint {
-			result.Status = McpStatusError
-			result.SetupHint = strptr("Stored credentials are not bound to this endpoint. Reconnect required.")
-			return result
-		}
-		if c.Expires > 0 && c.Expires <= time.Now().UnixMilli() && (c.Refresh == nil || *c.Refresh == "") {
-			result.Status = McpStatusError
-			result.SetupHint = strptr("Stored credentials expired without a refresh token. Reconnect required.")
-			return result
+		} else {
+			reason := OAuthGrantUsabilityReason(err.Error())
+			if reason == OAuthUnbound || reason == OAuthCrossEndpoint {
+				return HttpStatusResult{Status: McpStatusError, SetupHint: strptr("Stored credentials are not bound to this endpoint. Reconnect required."), Record: record}
+			}
+			if reason == OAuthExpiredNoRefresh {
+				return HttpStatusResult{Status: McpStatusError, SetupHint: strptr("Stored credentials expired without a refresh token. Reconnect required."), Record: record}
+			}
+			if record != nil && record.Status == McpConnectionPending {
+				return HttpStatusResult{Status: McpStatusNotConnected, SetupHint: strptr("Account settings kept. Connect to finish setup, or remove the account."), Record: record}
+			}
+			if record != nil {
+				return HttpStatusResult{Status: McpStatusError, SetupHint: strptr("Stored credentials are missing. Reconnect required."), Record: record}
+			}
+			return HttpStatusResult{Status: McpStatusNotConnected, Record: record}
 		}
 	}
 	if o.BearerTokenEnvVar != nil {
-		v := os.Getenv(*o.BearerTokenEnvVar)
-		if v == "" {
-			result.SetupHint = strptr(fmt.Sprintf("Set the %s environment variable to use this server.", *o.BearerTokenEnvVar))
-			if exists {
-				result.Status = McpStatusError
-				result.SetupHint = strptr(fmt.Sprintf("The %s environment variable is no longer set. Reconnect required.", *o.BearerTokenEnvVar))
+		name := *o.BearerTokenEnvVar
+		if strings.TrimSpace(os.Getenv(name)) == "" {
+			if record != nil {
+				return HttpStatusResult{Status: McpStatusError, SetupHint: strptr(fmt.Sprintf("The %s environment variable is no longer set. Reconnect required.", name)), Record: record}
 			}
-			return result
+			return HttpStatusResult{Status: McpStatusNotConnected, SetupHint: strptr(fmt.Sprintf("Set the %s environment variable to use this server.", name)), Record: record}
 		}
+		return recordDriven(record)
 	}
 	if o.StaticToken {
-		c := creds.Get(key)
-		if c == nil || c.Type != "mcp_static_token" || c.Bearer == "" {
-			if exists {
-				result.Status = McpStatusError
-				result.SetupHint = strptr("Stored credentials are missing. Reconnect required.")
+		if err := mcpStaticTokenUsable(credential, o.Endpoint); err != nil {
+			reason := McpStaticTokenUsabilityReason(err.Error())
+			if reason == McpStaticTokenUnbound || reason == McpStaticTokenCrossEndpoint {
+				return HttpStatusResult{Status: McpStatusError, SetupHint: strptr("Stored credentials are not bound to this endpoint. Reconnect required."), Record: record}
 			}
-			return result
+			if record != nil {
+				return HttpStatusResult{Status: McpStatusError, SetupHint: strptr("Stored credentials are missing. Reconnect required."), Record: record}
+			}
+			return HttpStatusResult{Status: McpStatusNotConnected, Record: record}
 		}
-		if c.Endpoint == nil || *c.Endpoint != o.Endpoint {
-			result.Status = McpStatusError
-			result.SetupHint = strptr("Stored credentials are not bound to this endpoint. Reconnect required.")
-			return result
-		}
-	}
-	if exists {
-		result.Status = McpConnectionViewStatus(rec.Status)
-		if rec.Status == McpConnectionConnected && (!o.UsesOAuth && !o.StaticToken && o.BearerTokenEnvVar == nil || o.UsesOAuth || o.StaticToken || o.BearerTokenEnvVar != nil) {
-			result.Status = McpStatusConnected
-		}
-		if rec.Status == McpConnectionPending {
-			result.Status = McpStatusPending
-		}
-		if rec.Status == McpConnectionError {
-			result.Status = McpStatusError
-		}
-		if rec.LastError != nil {
-			result.SetupHint = rec.LastError
-		}
-		return result
+		return recordDriven(record)
 	}
 	if o.DeclaredNoAuth {
-		result.Status = McpStatusNotConnected
+		return HttpStatusResult{Status: McpStatusConnected, Record: record}
 	}
-	return result
+	return HttpStatusResult{Status: McpStatusNotConnected, Record: record}
+}
+
+func recordDriven(record *McpConnectionRecord) HttpStatusResult {
+	switch {
+	case record == nil:
+		return HttpStatusResult{Status: McpStatusPending, SetupHint: strptr("Bearer token present; connection verification pending.")}
+	case record.Status == McpConnectionConnected:
+		return HttpStatusResult{Status: McpStatusConnected, Record: record}
+	case record.Status == McpConnectionPending:
+		return HttpStatusResult{Status: McpStatusPending, SetupHint: record.LastError, Record: record}
+	default:
+		return HttpStatusResult{Status: McpStatusError, SetupHint: record.LastError, Record: record}
+	}
 }
 
 type McpAccountState struct {
@@ -138,29 +138,45 @@ type McpAccountState struct {
 }
 
 func accountStatesFor(service McpServiceDescriptor, creds SnapshotCredentials, records map[string]McpConnectionRecord) []McpAccountState {
-	endpoint := service.Transport.Endpoint()
-	if endpoint == nil {
+	catalogEndpoint := service.Transport.Endpoint()
+	if catalogEndpoint == nil {
 		return nil
 	}
+	usesOAuth := service.AuthStrategy == AuthOauth || service.AuthStrategy == AuthUnknown
+	staticToken := isPasteableTokenService(service)
 	ids := []string{service.ServiceID}
-	for id, r := range records {
-		if r.ServiceID == service.ServiceID && id != service.ServiceID {
-			ids = append(ids, id)
+	aliases := make([]string, 0)
+	for id, record := range records {
+		if record.ServiceID == service.ServiceID && id != service.ServiceID {
+			aliases = append(aliases, id)
 		}
 	}
+	sort.Strings(aliases)
+	ids = append(ids, aliases...)
 	out := make([]McpAccountState, 0, len(ids))
 	for _, id := range ids {
-		res := httpConnectionStatus(HttpStatusOptions{ConnectionID: id, Endpoint: *endpoint, UsesOAuth: service.AuthStrategy == AuthStrategy("oauth") || service.AuthStrategy == AuthStrategy("unknown")}, creds, records)
-		if res.Status != McpStatusNotConnected || res.Record != nil {
-			var tc *int
-			var va *uint64
-			var le *string
-			if res.Record != nil {
-				tc = res.Record.ToolCount
-				va = res.Record.VerifiedAt
-				le = res.Record.LastError
+		record, hasRecord := records[id]
+		var recordPtr *McpConnectionRecord
+		if hasRecord {
+			recordPtr = &record
+		}
+		credential := creds.Get(mcpCredentialKey(id))
+		eligibility := mcpLoginEligibility(id, &service, nil, nil, recordPtr, credential, false, false)
+		endpoint := *catalogEndpoint
+		if eligibility.Repair && eligibility.Endpoint != nil && hasRecord {
+			endpoint = *eligibility.Endpoint
+		}
+		state := httpConnectionStatus(HttpStatusOptions{ConnectionID: id, Endpoint: endpoint, UsesOAuth: usesOAuth, StaticToken: staticToken}, creds, records)
+		if state.Status != McpStatusNotConnected || state.Record != nil {
+			var toolCount *int
+			var verifiedAt *uint64
+			var lastError *string
+			if state.Record != nil {
+				toolCount = state.Record.ToolCount
+				verifiedAt = state.Record.VerifiedAt
+				lastError = state.Record.LastError
 			}
-			out = append(out, McpAccountState{ConnectionID: id, LoginPending: res.LoginPending, Status: res.Status, SetupHint: res.SetupHint, ToolCount: tc, VerifiedAt: va, LastError: le})
+			out = append(out, McpAccountState{ConnectionID: id, LoginPending: state.LoginPending, Status: state.Status, SetupHint: state.SetupHint, ToolCount: toolCount, VerifiedAt: verifiedAt, LastError: lastError})
 		}
 	}
 	return out

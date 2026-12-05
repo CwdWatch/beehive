@@ -1,6 +1,9 @@
 package core
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 func TestMcpLoginEligibilityUsesApprovedEndpointForRepair(t *testing.T) {
 	endpoint := "https://approved.example/mcp"
@@ -26,7 +29,7 @@ func TestBuildPluginViewsUsesBoundCredentialForConnectedAccount(t *testing.T) {
 	service := McpServiceDescriptor{ServiceID: "service", Label: "Service", Transport: DescriptorTransport{Kind: "http", URL: endpoint}, AuthStrategy: AuthStrategy("oauth"), Setup: DescriptorSetup{Status: SetupStatus("ready")}, MetadataReviewed: true}
 	inputs := McpBuildViewsInputs{
 		Services:    []McpServiceDescriptor{service},
-		Credentials: SnapshotCredentials{Credentials: map[string]AuthCredential{"mcp:service": {Type: "oauth", Access: "secret", Endpoint: &endpoint}}},
+		Credentials: SnapshotCredentials{Credentials: map[string]AuthCredential{"mcp:service": {Type: "oauth", Access: "secret", Endpoint: &endpoint, Expires: time.Now().Add(time.Minute).UnixMilli()}}},
 		Records:     map[string]McpConnectionRecord{"service": {ConnectionID: "service", ServiceID: "service", Endpoint: endpoint, Status: McpConnectionConnected, VerifiedAt: &verifiedAt, ToolCount: &count}},
 	}
 	views := BuildPluginViews(inputs)
