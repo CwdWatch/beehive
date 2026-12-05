@@ -143,7 +143,10 @@ func WriteJobsState(path string, state CronJobsState) error {
 	if err := encoder.Encode(state); err != nil {
 		return err
 	}
-	return AtomicWrite(path, buffer.Bytes())
+	if err := AtomicWrite(path, buffer.Bytes()); err != nil {
+		return err
+	}
+	return SyncDirectory(filepath.Dir(path))
 }
 func MergeFreshJobs(current, next []AgentCronJob) []AgentCronJob {
 	out := append([]AgentCronJob(nil), current...)
