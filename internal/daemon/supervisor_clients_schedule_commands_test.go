@@ -192,6 +192,42 @@ func TestScheduleCommandManagesPassiveHeartbeat(t *testing.T) {
 	}
 }
 
+func TestHeartbeatCatalogServesCurrentWorkerSnapshot(t *testing.T) {
+	dir := t.TempDir()
+	registry := NewSessionRegistry()
+	worker := NewResidentWorker("worker", WorkerDescriptor{RootActiveSessionID: "active", Lifecycle: "ready"}, "")
+	worker.route.Connected = true
+	registry.Insert(worker)
+	worker.StoreHeartbeatSnapshot([]json.RawMessage{json.RawMessage(`{"job":{"id":"cached"}}`)}, 0)
+	supervisor := &Supervisor{registry: registry, passiveCatalog: &PassiveCatalog{AgentDir: dir}}
+	request := clientCommandContext{ctx: context.Background(), envelope: ParsedDaemonCommand{ID: "list", Type: "heartbeats_list", Command: json.RawMessage(`{}`)}}
+	result, handled := supervisor.executeScheduleClientCommand(request)
+	if !handled || len(result.Frames) != 1 {
+		t.Fatal("missing catalog response")
+	}
+	var response struct {
+		Success bool `json:"success"`
+		Data    struct {
+			Heartbeats []struct {
+				Job struct {
+					ID string `json:"id"`
+				} `json:"job"`
+			} `json:"heartbeats"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(result.Frames[0], &response); err != nil {
+		t.Fatal(err)
+	}
+	if !response.Success || len(response.Data.Heartbeats) != 1 || response.Data.Heartbeats[0].Job.ID != "cached" {
+		t.Fatalf("cached catalog not served without worker connection: %s", result.Frames[0])
+	}
+	worker.InvalidateHeartbeatSnapshot()
+	worker.StoreHeartbeatSnapshot([]json.RawMessage{json.RawMessage(`{"job":{"id":"old"}}`)}, 0)
+	if worker.HeartbeatSnapshot() != nil {
+		t.Fatal("in-flight stale reply resurrected the invalidated snapshot")
+	}
+}
+
 func TestSupervisorCatalogLeavesLiveOwnedJobToWorker(t *testing.T) {
 	agentDir := t.TempDir()
 	sessionFile := filepath.Join(agentDir, "session.jsonl")

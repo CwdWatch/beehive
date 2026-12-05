@@ -474,10 +474,16 @@ func (w *ResidentWorker) Labels() (string, string, string) {
 	}
 	return d.RootActiveSessionID, stem, name
 }
+func (w *ResidentWorker) HeartbeatSnapshotGeneration() uint64 {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.heartbeatSnapshotGeneration
+}
+
 func (w *ResidentWorker) StoreHeartbeatSnapshot(rows []json.RawMessage, generation uint64) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.heartbeatSnapshot == nil || generation >= w.heartbeatSnapshot.Generation {
+	if generation == w.heartbeatSnapshotGeneration {
 		cp := append([]json.RawMessage(nil), rows...)
 		w.heartbeatSnapshot = &WorkerHeartbeatSnapshot{Rows: cp, Generation: generation}
 	}

@@ -113,25 +113,36 @@ func (s *Supervisor) executeScheduleClientCommand(request clientCommandContext) 
 	case "heartbeats_list":
 		rows := make([]json.RawMessage, 0)
 		for _, worker := range s.LiveWorkersInCreationOrder() {
-			payload, _ := json.Marshal(map[string]any{"type": "heartbeats_list", "activeSessionId": worker.Descriptor.RootActiveSessionID})
+			generation := worker.HeartbeatSnapshotGeneration()
+			if snapshot := worker.HeartbeatSnapshot(); snapshot != nil {
+				rows = append(rows, snapshot.Rows...)
+				continue
+			}
+			payload, _ := json.Marshal(map[string]any{"type": "heartbeats_list", "activeSessionId": worker.DescriptorSnapshot().RootActiveSessionID})
 			reply, err := s.RouteCommandReady(request.ctx, worker, "heartbeats_list", payload, 5*time.Second, ClientRequest)
-			if err != nil {
-				return ClientDispatchResult{Frames: [][]byte{marshalClientFailure(request.envelope.ID, command, err.Error())}}, true
+			var response DaemonResponse
+			if err == nil {
+				response, err = reply.TypedResponse()
 			}
-			response, err := reply.TypedResponse()
-			if err != nil {
-				return ClientDispatchResult{Frames: [][]byte{marshalClientFailure(request.envelope.ID, command, err.Error())}}, true
-			}
-			if !response.Success {
+			if err != nil || !response.Success {
+				if snapshot := worker.HeartbeatSnapshot(); snapshot != nil {
+					rows = append(rows, snapshot.Rows...)
+					continue
+				}
+				if err != nil {
+					return ClientDispatchResult{Frames: [][]byte{marshalClientFailure(request.envelope.ID, command, err.Error())}}, true
+				}
 				return ClientDispatchResult{Frames: [][]byte{stampClientResponse(marshalDaemonResponse(response), request.envelope.ID, command)}}, true
 			}
-			raw, _ := json.Marshal(response.Data)
 			var data struct {
 				Heartbeats []json.RawMessage `json:"heartbeats"`
 			}
-			if json.Unmarshal(raw, &data) == nil {
-				rows = append(rows, data.Heartbeats...)
+			raw, _ := json.Marshal(response.Data)
+			if json.Unmarshal(raw, &data) != nil {
+				data.Heartbeats = nil
 			}
+			worker.StoreHeartbeatSnapshot(data.Heartbeats, generation)
+			rows = append(rows, data.Heartbeats...)
 		}
 		passive, err := s.passiveCatalog.Rows(request.ctx, false)
 		if err != nil {
