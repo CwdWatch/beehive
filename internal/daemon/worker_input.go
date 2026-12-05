@@ -633,11 +633,11 @@ func (w *Worker) HandleRename(command string, payload json.RawMessage) DaemonRes
 // HandleGetLastAssistantText returns the newest non-empty assistant message text.
 func (w *Worker) HandleGetLastAssistantText() DaemonResponse {
 	const command = "get_last_assistant_text"
-	if w == nil || w.Core == nil {
-		return responseFailure(nil, command, "Session is not available", nil)
+	if err := w.requireCreated(command); err != nil {
+		return responseFailure(nil, command, err.Error(), nil)
 	}
 	core := w.Snapshot()
-	if !core.Created || core.Store == nil {
+	if core.Store == nil {
 		return responseFailure(nil, command, "Session is not available", nil)
 	}
 	var text any
@@ -663,13 +663,10 @@ func (w *Worker) HandleGetLastAssistantText() DaemonResponse {
 // HandleGetSessionHeader returns the persisted session header line.
 func (w *Worker) HandleGetSessionHeader() DaemonResponse {
 	const command = "get_session_header"
-	if w == nil || w.Core == nil {
-		return responseFailure(nil, command, "Session is not available", nil)
+	if err := w.requireCreated(command); err != nil {
+		return responseFailure(nil, command, err.Error(), nil)
 	}
 	core := w.Snapshot()
-	if !core.Created {
-		return responseFailure(nil, command, "Session is not available", nil)
-	}
 	if core.Store == nil {
 		return responseFailure(nil, command, "Session is still initializing", nil)
 	}
@@ -683,13 +680,10 @@ func (w *Worker) HandleGetSessionHeader() DaemonResponse {
 // HandleGetSessionStats computes transcript counts and context usage.
 func (w *Worker) HandleGetSessionStats() DaemonResponse {
 	const command = "get_session_stats"
-	if w == nil || w.Core == nil {
-		return responseFailure(nil, command, "Session is not available", nil)
+	if err := w.requireCreated(command); err != nil {
+		return responseFailure(nil, command, err.Error(), nil)
 	}
 	core := w.Snapshot()
-	if !core.Created {
-		return responseFailure(nil, command, "Session is not available", nil)
-	}
 	if core.Store == nil {
 		return responseFailure(nil, command, "Session is still initializing", nil)
 	}
@@ -703,13 +697,10 @@ func (w *Worker) HandleGetSessionStats() DaemonResponse {
 // HandleGetMessages returns the persisted transcript or a bounded branch page.
 func (w *Worker) HandleGetMessages(payload json.RawMessage) DaemonResponse {
 	const command = "get_messages"
-	if w == nil || w.Core == nil {
-		return responseFailure(nil, command, "Session is not available", nil)
+	if err := w.requireCreated(command); err != nil {
+		return responseFailure(nil, command, err.Error(), nil)
 	}
 	core := w.Snapshot()
-	if !core.Created {
-		return responseFailure(nil, command, "Session is not available", nil)
-	}
 	if core.Store == nil {
 		return responseFailure(nil, command, "History branch changed", nil)
 	}
@@ -735,13 +726,10 @@ func (w *Worker) HandleGetMessages(payload json.RawMessage) DaemonResponse {
 // HandleGetSessionMessages returns a role-filtered transcript slice.
 func (w *Worker) HandleGetSessionMessages(payload json.RawMessage) DaemonResponse {
 	const command = "get_session_messages"
-	if w == nil || w.Core == nil {
-		return responseFailure(nil, command, "Session is not available", nil)
+	if err := w.requireCreated(command); err != nil {
+		return responseFailure(nil, command, err.Error(), nil)
 	}
 	core := w.Snapshot()
-	if !core.Created {
-		return responseFailure(nil, command, "Session is not available", nil)
-	}
 	if core.Store == nil {
 		return responseFailure(nil, command, "Session history is unavailable", nil)
 	}
