@@ -208,15 +208,15 @@ func (e *AgentSessionEngine) childPolicyIdentity() ParentIdentity {
 		}
 		model = &value
 	}
-	cwd := e.config.CWD
-	return ParentIdentity{
-		RLMDepth:    e.rlmDepth.Load(),
-		RLMMaxDepth: e.rlmMaxDepth.Load(),
-		Model:       model,
-		CWD:         &cwd,
-		SessionFile: e.SessionFile(),
-		Thinking:    selection.Thinking,
-	}
+	cwd := e.CWD()
+	identity := e.children.Identity()
+	identity.RLMDepth = e.rlmDepth.Load()
+	identity.RLMMaxDepth = e.rlmMaxDepth.Load()
+	identity.Model = model
+	identity.CWD = &cwd
+	identity.SessionFile = e.SessionFile()
+	identity.Thinking = selection.Thinking
+	return identity
 }
 
 func (e *AgentSessionEngine) syncChildModelPolicy() {

@@ -221,7 +221,7 @@ func policyForWithGrant(cwd, agentDir string, sessionFile *string, depth uint32,
 			}
 			workflowEffort = policy.Effort
 		}
-		if !inheritModels {
+		if !inheritModels || models == nil {
 			return nil
 		}
 		if !selectedSet {
@@ -280,7 +280,7 @@ func sameWorkflowGrant(policy *core.WorkflowRunPolicy, grant *core.Workflow) boo
 	if grant.Subagents != nil {
 		allowed = grant.Subagents.AllowedModels
 	}
-	if len(allowed) != len(policy.AllowedModels) {
+	if (allowed == nil) != (policy.AllowedModels == nil) || len(allowed) != len(policy.AllowedModels) {
 		return false
 	}
 	for i := range allowed {
