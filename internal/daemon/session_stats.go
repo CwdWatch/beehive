@@ -9,7 +9,7 @@ import (
 // SessionStats computes transcript counts, usage totals, and estimated context load.
 // A missing or zero context window omits contextUsage.
 func SessionStats(store *SessionFile, contextWindow *uint64) map[string]any {
-	branch, _ := store.BranchPath(store.LeafID)
+	branch := store.BranchBridged()
 	messages := make([]json.RawMessage, 0)
 	counts := map[string]uint64{"userMessages": 0, "assistantMessages": 0, "toolCalls": 0, "toolResults": 0}
 	boundary := -1
@@ -108,4 +108,77 @@ func estimateContext(messages []json.RawMessage, anchor int) uint64 {
 		tokens += types.EstimateTokens(message)
 	}
 	return tokens
+}
+
+// ContextUsage estimates the active branch context load; unknown windows omit it.
+func ContextUsage(branch []SessionStoreEntry, contextWindow *uint64) map[string]any {
+	if contextWindow == nil || *contextWindow == 0 {
+		return nil
+	}
+	messages := make([]json.RawMessage, 0)
+	compact := -1
+	for i, e := range branch {
+		if e.Type == "compaction" {
+			compact = i
+		}
+		if e.Type == "message" {
+			messages = append(messages, e.Fields["message"])
+		}
+	}
+	anchor := -1
+	for i, m := range messages {
+		if len(types.ValidAssistantUsage(m)) > 0 {
+			anchor = i
+		}
+	}
+	var tokens any = estimateContext(messages, anchor)
+	if compact >= 0 {
+		hasPost := false
+		for _, e := range branch[compact+1:] {
+			if e.Type == "message" && len(types.ValidAssistantUsage(e.Fields["message"])) > 0 {
+				hasPost = true
+			}
+		}
+		if !hasPost {
+			tokens = nil
+		}
+	}
+	var percent any
+	if n, ok := tokens.(uint64); ok {
+		percent = float64(n) / float64(*contextWindow) * 100
+	}
+	return map[string]any{"tokens": tokens, "contextWindow": *contextWindow, "percent": percent}
+}
+
+// KeptRegionMessages returns active-branch message payloads from the latest compaction boundary.
+func KeptRegionMessages(store *SessionFile) ([]json.RawMessage, int) {
+	chain := store.BranchBridged()
+	boundary := -1
+	for i := len(chain) - 1; i >= 0; i-- {
+		if chain[i].Type == "compaction" {
+			boundary = i
+			id := usageRawString(chain[i].Fields["firstKeptEntryId"])
+			if id != "" {
+				for j, e := range chain {
+					if e.ID == id {
+						boundary = j
+						break
+					}
+				}
+			}
+			break
+		}
+	}
+	out := make([]json.RawMessage, 0)
+	for i, e := range chain {
+		if i >= boundary && e.Type == "message" {
+			out = append(out, e.Fields["message"])
+		}
+	}
+	return out, boundary
+}
+
+// StoreContextUsage computes context usage for a whole store.
+func StoreContextUsage(store *SessionFile, contextWindow *uint64) map[string]any {
+	return ContextUsage(store.Branch(), contextWindow)
 }
