@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -92,7 +93,7 @@ func leanTreeValue(v any) any {
 				continue
 			}
 			switch value.(type) {
-			case string, bool, float64, nil:
+			case string, bool, json.Number, nil:
 				if text, ok := value.(string); ok {
 					value = boundedTreeText(text)
 				}
@@ -120,7 +121,9 @@ func StreamFlatTree(path string) ([]json.RawMessage, error) {
 			return err
 		}
 		var obj map[string]any
-		if err = json.Unmarshal(raw, &obj); err != nil {
+		decoder := json.NewDecoder(bytes.NewReader(raw))
+		decoder.UseNumber()
+		if err = decoder.Decode(&obj); err != nil {
 			return err
 		}
 		lean, _ := json.Marshal(leanTreeValue(obj))
