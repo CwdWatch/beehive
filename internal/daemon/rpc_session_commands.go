@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"strings"
 )
 
@@ -25,6 +26,48 @@ func rpcSessionCommand(ctx context.Context, state *RPCState, command RPCCommand)
 	engine := handle.Engine
 	manager := engine.Session.Session
 	switch name {
+	case "switch_session":
+		path, pathOK := payload["sessionPath"].(string)
+		if !pathOK {
+			return fail("switch_session requires a sessionPath")
+		}
+		unlock := state.Session.ReplacementLease()
+		err := state.Session.ReplaceLocked(ctx, RPCEngineRequest{Kind: "open", SessionPath: path})
+		unlock()
+		if err != nil {
+			return fail(err.Error())
+		}
+		return ok(RPCResponseData{Present: true, Value: map[string]any{"cancelled": false}})
+	case "fork":
+		entryID, entryOK := payload["entryId"].(string)
+		if !entryOK {
+			return fail("fork requires an entryId")
+		}
+		return rpcForkSession(ctx, state, command, entryID, false)
+	case "clone":
+		leaf := manager.GetLeafID()
+		if leaf == nil {
+			return fail("Cannot clone session: no current entry selected")
+		}
+		return rpcForkSession(ctx, state, command, *leaf, true)
+	case "set_session_name":
+		nameValue, ok := payload["name"].(string)
+		if !ok {
+			return fail("set_session_name requires a name")
+		}
+		nameValue = strings.TrimSpace(nameValue)
+		if nameValue == "" {
+			return fail("Session name cannot be empty")
+		}
+		unlock := state.Session.ReplacementLease()
+		_, err := manager.AppendSessionInfo(nameValue)
+		if err != nil {
+			unlock()
+			return fail(err.Error())
+		}
+		state.Session.WriteConnectionOutput(map[string]any{"type": "session_info_changed", "name": nameValue})
+		unlock()
+		return ok(RPCResponseData{})
 	case "get_fork_messages":
 		rows := []any{}
 		if err := manager.EnsureFullHistory(); err != nil {
@@ -64,6 +107,8 @@ func rpcSessionCommand(ctx context.Context, state *RPCState, command RPCCommand)
 			return ok(RPCResponseData{Present: true, Value: map[string]any{"text": text.String()}})
 		}
 		return ok(RPCResponseData{Present: true, Value: map[string]any{"text": nil}})
+	case "export_html":
+		return rpcExportSession(ctx, state, command)
 	case "get_session_stats":
 		file := manager.SessionFile()
 		if file == "" {
@@ -140,4 +185,86 @@ func rpcUserEntryText(message any) (string, bool) {
 		return out.String(), true
 	}
 	return "", true
+}
+
+func rpcForkSession(ctx context.Context, state *RPCState, command RPCCommand, entryID string, clone bool) (map[string]any, bool) {
+	name := command.Command
+	handle := state.Session.Handle()
+	manager := handle.Engine.Session.Session
+	unlock := state.Session.ReplacementLease()
+	defer unlock()
+	if err := manager.EnsureFullHistory(); err != nil {
+		return RPCError(command.ID, command.HasID, name, fmt.Sprintf("Cannot hydrate the session history: %v", err)), true
+	}
+	target := manager.GetEntryByID(entryID)
+	if target == nil {
+		return RPCError(command.ID, command.HasID, name, "Invalid entry ID for forking"), true
+	}
+	var leaf *string
+	var selected *string
+	if clone {
+		v := entryID
+		leaf = &v
+	} else {
+		text, isUser := rpcUserEntryText(target.Fields.Values["message"])
+		if target.Type != "message" || !isUser {
+			return RPCError(command.ID, command.HasID, name, "Invalid entry ID for forking"), true
+		}
+		selected = &text
+		leaf = target.ParentID
+	}
+	if manager.Persist() && manager.GetSessionFile() != nil {
+		path := *manager.GetSessionFile()
+		store, err := OpenSessionFile(path)
+		if err != nil {
+			return RPCError(command.ID, command.HasID, name, err.Error()), true
+		}
+		dir := manager.GetSessionDir()
+		var forkedPath string
+		if leaf != nil {
+			forked, err := store.CreateBranchedFile(*leaf, dir)
+			if err != nil {
+				return RPCError(command.ID, command.HasID, name, err.Error()), true
+			}
+			forkedPath = forked.Path
+		} else {
+			prepared, _, err := PrepareSessionFork(store, entryID, "before", dir)
+			if err != nil {
+				return RPCError(command.ID, command.HasID, name, err.Error()), true
+			}
+			forkedPath = prepared.Path
+		}
+		if err := state.Session.ReplaceLocked(ctx, RPCEngineRequest{Kind: "open", SessionPath: forkedPath}); err != nil {
+			return RPCError(command.ID, command.HasID, name, err.Error()), true
+		}
+	} else {
+		entries := manager.GetBranch(leaf)
+		if err := handle.Engine.Session.RebuildBranchContext(entries); err != nil {
+			return RPCError(command.ID, command.HasID, name, err.Error()), true
+		}
+	}
+	data := map[string]any{"cancelled": false}
+	if selected != nil && !clone {
+		data["text"] = *selected
+	}
+	return RPCSuccess(command.ID, command.HasID, name, RPCResponseData{Present: true, Value: data}), true
+}
+
+func rpcExportSession(ctx context.Context, state *RPCState, command RPCCommand) (map[string]any, bool) {
+	_ = ctx
+	manager := state.Session.Handle().Engine.Session.Session
+	file := manager.GetSessionFile()
+	if file == nil {
+		return RPCError(command.ID, command.HasID, command.Command, "Cannot export an in-memory session"), true
+	}
+	output, _ := command.Payload["outputPath"].(string)
+	var outputPath *string
+	if output != "" {
+		if !filepath.IsAbs(output) {
+			output = filepath.Join(manager.CWD(), output)
+		}
+		outputPath = &output
+	}
+	// The Go core renderer requires bundled assets and a resolved theme. This RPC transport has no asset/theme provider.
+	return RPCError(command.ID, command.HasID, command.Command, "Session HTML export assets and theme are not configured for the in-process RPC transport"), true
 }
