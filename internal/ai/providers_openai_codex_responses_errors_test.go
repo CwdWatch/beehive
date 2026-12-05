@@ -14,6 +14,14 @@ func TestMapCodexTerminalEvents(t *testing.T) {
 	if response["status"] != nil {
 		t.Fatalf("unknown status not nulled: %#v", response)
 	}
+	event, err = MapCodexEvent(map[string]any{"type": "response.completed", "response": map[string]any{"status": 42}})
+	if err != nil || !event.Done {
+		t.Fatalf("mapped=%#v err=%v", event, err)
+	}
+	response = event.Event["response"].(map[string]any)
+	if response["status"] != nil {
+		t.Fatalf("non-string status not nulled: %#v", response)
+	}
 }
 func TestMapNestedCodexAPIError(t *testing.T) {
 	_, err := MapCodexEvent(map[string]any{"type": "error", "error": map[string]any{"code": "bad_request", "message": "bad"}})

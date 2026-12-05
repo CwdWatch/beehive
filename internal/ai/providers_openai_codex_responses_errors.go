@@ -151,11 +151,17 @@ func MapCodexEvent(event map[string]any) (MappedCodexEvent, *CodexStreamError) {
 	done := typ == "response.done" || typ == "response.completed" || typ == "response.incomplete"
 	if done {
 		if resp, ok := event["response"].(map[string]any); ok {
-			if st, ok := resp["status"].(string); ok {
-				switch st {
-				case "completed", "incomplete", "failed", "cancelled", "queued", "in_progress":
-				default:
+			status, exists := resp["status"]
+			if exists {
+				st, ok := status.(string)
+				if !ok {
 					resp["status"] = nil
+				} else {
+					switch st {
+					case "completed", "incomplete", "failed", "cancelled", "queued", "in_progress":
+					default:
+						resp["status"] = nil
+					}
 				}
 			}
 		}
