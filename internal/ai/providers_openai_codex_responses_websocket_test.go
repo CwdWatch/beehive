@@ -1,12 +1,20 @@
 package ai
 
 import (
+	"bufio"
 	"context"
+	"crypto/sha1"
+	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
+	"fmt"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/net/websocket"
 )
@@ -34,14 +42,15 @@ func TestBuildCachedWebsocketContinuationBody(t *testing.T) {
 func TestBuildCachedWebsocketContinuationRejectsMismatches(t *testing.T) {
 	continuation := ContinuationState{
 		LastRequestBody: json.RawMessage(`{"model":"gpt","input":[{"type":"a"}]}`),
-		LastResponseID:  "resp_1", ConnectionID: 42,
+		LastResponseID:  "resp_1", LastResponseItems: []json.RawMessage{json.RawMessage(`{"type":"assistant_item"}`)}, ConnectionID: 42,
 	}
 	for _, tc := range []struct {
 		body       string
 		connection uint64
 	}{
 		{`{"model":"other","input":[{"type":"a"},{"type":"b"}]}`, 42},
-		{`{"model":"gpt","input":[{"type":"a"},{"type":"b"}]}`, 7},
+		{`{"model":"gpt","input":[{"type":"a"},{"type":"different"}]}`, 42},
+		{`{"model":"gpt","input":[{"type":"a"},{"type":"assistant_item"},{"type":"b"}]}`, 7},
 	} {
 		body := json.RawMessage(tc.body)
 		got := BuildCachedWebsocketContinuationBody(body, &continuation, tc.connection)
@@ -208,5 +217,239 @@ func testCodexWebsocketHandler(handler func(*websocket.Conn)) http.Handler {
 	return websocket.Server{
 		Handler:   websocket.Handler(handler),
 		Handshake: func(*websocket.Config, *http.Request) error { return nil },
+	}
+}
+
+func TestCodexWebsocketTransportFrameErrorsMatchRust(t *testing.T) {
+	cases := []struct {
+		name, message string
+		code          uint16
+		frame         []byte
+	}{
+		{name: "close with reason", code: 1011, message: "WebSocket closed 1011 mock server reason", frame: codexServerFrame(0x8, 0, true, codexClosePayload(1011, "mock server reason"))},
+		{name: "message too big without reason", code: 1009, message: "WebSocket closed 1009 message too big", frame: codexServerFrame(0x8, 0, true, codexClosePayload(1009, ""))},
+		{name: "close without code", code: 1005, message: "WebSocket closed 1005", frame: codexServerFrame(0x8, 0, true, nil)},
+		{name: "fin without close frame", code: 1006, message: "WebSocket closed 1006 Connection ended"},
+		{name: "reserved data opcode", code: 1002, message: "WebSocket closed 1002 Protocol error - unsupported control frame", frame: codexServerFrame(0x3, 0, true, nil)},
+		{name: "reserved control opcode", code: 1002, message: "WebSocket closed 1002 Protocol error - unsupported control frame", frame: codexServerFrame(0xb, 0, true, nil)},
+		{name: "reserved bits", code: 1011, message: "WebSocket closed 1011 Compression not implemented yet", frame: codexServerFrame(0x1, 0x40, true, nil)},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			terminal := requestCodexWebsocketTerminalError(t, tc.frame)
+			if terminal.Transport == nil || terminal.API != nil || terminal.Protocol != nil || terminal.Aborted {
+				t.Fatalf("terminal = %#v, want a transport failure", terminal)
+			}
+			if terminal.Transport.Error() != tc.message || terminal.Transport.ErrorName() != "WebSocketCloseError" || terminal.Transport.Code == nil || *terminal.Transport.Code != tc.code {
+				t.Fatalf("transport = %#v, want code %d and message %q", terminal.Transport, tc.code, tc.message)
+			}
+		})
+	}
+}
+
+func TestCodexWebsocketAcquireFailureTextMatchesRust(t *testing.T) {
+	t.Run("connection refused", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_, err := AcquireWebsocket(ctx, "ws://127.0.0.1:1/codex/responses", nil, "")
+		assertCodexConnectFailure(t, err, "WebSocket connection to 'ws://127.0.0.1:1/codex/responses' failed: Failed to connect")
+	})
+	for _, status := range []int{http.StatusUnauthorized, http.StatusInternalServerError} {
+		t.Run(fmt.Sprintf("HTTP %d", status), func(t *testing.T) {
+			url, serverDone := startRawCodexWebsocketMock(t, status, "", nil)
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			_, err := AcquireWebsocket(ctx, url, nil, "")
+			if err == nil || !strings.HasSuffix(err.Error(), "failed: Expected 101 status code") {
+				t.Fatalf("connection error = %v", err)
+			}
+			assertCodexConnectFailure(t, err, err.Error())
+			if serverErr := <-serverDone; serverErr != nil {
+				t.Fatal(serverErr)
+			}
+		})
+	}
+	t.Run("incorrect accept key", func(t *testing.T) {
+		url, serverDone := startRawCodexWebsocketMock(t, http.StatusSwitchingProtocols, "incorrect", nil)
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_, err := AcquireWebsocket(ctx, url, nil, "")
+		if err == nil || !strings.HasSuffix(err.Error(), "failed: Mismatch websocket accept header") {
+			t.Fatalf("connection error = %v", err)
+		}
+		assertCodexConnectFailure(t, err, err.Error())
+		if serverErr := <-serverDone; serverErr != nil {
+			t.Fatal(serverErr)
+		}
+	})
+	t.Run("plain HTTP peer for wss", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+		defer server.Close()
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		url := "wss" + strings.TrimPrefix(server.URL, "http") + "/codex/responses"
+		_, err := AcquireWebsocket(ctx, url, nil, "")
+		if err == nil || !strings.HasSuffix(err.Error(), "failed: TLS handshake failed") {
+			t.Fatalf("connection error = %v", err)
+		}
+		assertCodexConnectFailure(t, err, err.Error())
+	})
+}
+
+func requestCodexWebsocketTerminalError(t *testing.T, frame []byte) CodexStreamError {
+	t.Helper()
+	url, serverDone := startRawCodexWebsocketMock(t, http.StatusSwitchingProtocols, "", frame)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	connection, err := AcquireWebsocket(ctx, url, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer connection.Close()
+	events, err := connection.SendRequest(ctx, json.RawMessage(`{"model":"gpt"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for {
+		select {
+		case event := <-events:
+			if event.Terminal != nil {
+				if serverErr := <-serverDone; serverErr != nil {
+					t.Fatal(serverErr)
+				}
+				return *event.Terminal
+			}
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+	}
+}
+
+func startRawCodexWebsocketMock(t *testing.T, status int, acceptOverride string, frame []byte) (string, <-chan error) {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	done := make(chan error, 1)
+	go func() {
+		conn, err := listener.Accept()
+		if err != nil {
+			done <- err
+			return
+		}
+		defer conn.Close()
+		reader := bufio.NewReader(conn)
+		request, err := http.ReadRequest(reader)
+		if err != nil {
+			done <- err
+			return
+		}
+		key := request.Header.Get("Sec-WebSocket-Key")
+		acceptHash := sha1.Sum([]byte(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"))
+		accept := base64.StdEncoding.EncodeToString(acceptHash[:])
+		if acceptOverride != "" {
+			accept = acceptOverride
+		}
+		if status == http.StatusSwitchingProtocols {
+			_, err = fmt.Fprintf(conn, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: %s\r\n\r\n", accept)
+		} else {
+			_, err = fmt.Fprintf(conn, "HTTP/1.1 %d %s\r\nContent-Length: 0\r\n\r\n", status, http.StatusText(status))
+		}
+		if err != nil {
+			done <- err
+			return
+		}
+		if status != http.StatusSwitchingProtocols || acceptOverride != "" {
+			done <- nil
+			return
+		}
+		if err := consumeClientCodexWebsocketFrame(reader); err != nil {
+			done <- err
+			return
+		}
+		if err := writeAll(conn, frame); err != nil {
+			done <- err
+			return
+		}
+		done <- nil
+	}()
+	return "ws://" + listener.Addr().String() + "/codex/responses", done
+}
+
+func consumeClientCodexWebsocketFrame(reader *bufio.Reader) error {
+	var header [2]byte
+	if _, err := io.ReadFull(reader, header[:]); err != nil {
+		return err
+	}
+	if header[1]&0x80 == 0 {
+		return fmt.Errorf("client frame was not masked")
+	}
+	length := uint64(header[1] & 0x7f)
+	if length == 126 {
+		var extended [2]byte
+		if _, err := io.ReadFull(reader, extended[:]); err != nil {
+			return err
+		}
+		length = uint64(binary.BigEndian.Uint16(extended[:]))
+	} else if length == 127 {
+		var extended [8]byte
+		if _, err := io.ReadFull(reader, extended[:]); err != nil {
+			return err
+		}
+		length = binary.BigEndian.Uint64(extended[:])
+	}
+	var mask [4]byte
+	if _, err := io.ReadFull(reader, mask[:]); err != nil {
+		return err
+	}
+	_, err := io.CopyN(io.Discard, reader, int64(length))
+	return err
+}
+
+func codexServerFrame(opcode, reserved byte, fin bool, payload []byte) []byte {
+	first := opcode | reserved
+	if fin {
+		first |= 0x80
+	}
+	frame := []byte{first}
+	if len(payload) < 126 {
+		frame = append(frame, byte(len(payload)))
+	} else if len(payload) <= 0xffff {
+		frame = append(frame, 126, byte(len(payload)>>8), byte(len(payload)))
+	} else {
+		var extended [8]byte
+		binary.BigEndian.PutUint64(extended[:], uint64(len(payload)))
+		frame = append(frame, 127)
+		frame = append(frame, extended[:]...)
+	}
+	return append(frame, payload...)
+}
+
+func codexClosePayload(code uint16, reason string) []byte {
+	payload := []byte{byte(code >> 8), byte(code)}
+	return append(payload, reason...)
+}
+
+func writeAll(conn net.Conn, payload []byte) error {
+	for len(payload) > 0 {
+		n, err := conn.Write(payload)
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return io.ErrShortWrite
+		}
+		payload = payload[n:]
+	}
+	return nil
+}
+
+func assertCodexConnectFailure(t *testing.T, err error, want string) {
+	t.Helper()
+	transport, ok := err.(WebSocketTransportError)
+	if !ok || transport.Error() != want || transport.ErrorName() != "Error" || transport.Code != nil {
+		t.Fatalf("connection failure = %#v, want %q", err, want)
 	}
 }
