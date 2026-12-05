@@ -1,6 +1,10 @@
 package daemon
 
-import "time"
+import (
+	"time"
+
+	"github.com/csmoke66/beehive/internal/core"
+)
 
 // QuotaResumePlan schedules one durable wake for a provider quota reset.
 type QuotaResumePlan struct {
@@ -31,4 +35,14 @@ func QuotaWakeDelay(state QuotaParkState, now time.Time) time.Duration {
 		return 0
 	}
 	return d
+}
+
+// QuotaParkDecision applies the provider wait-for-usage policy to a reported reset.
+// The returned delay is relative to the current time and includes the provider reset grace.
+func QuotaParkDecision(parksUsed uint32, resetAtMS *uint64, policy core.ProviderParkPolicy) (time.Duration, bool) {
+	decision := core.ProviderParkDecisionFor(parksUsed, resetAtMS, policy)
+	if !decision.ShouldPark {
+		return 0, false
+	}
+	return time.Duration(decision.ResumeAfterMS) * time.Millisecond, true
 }
