@@ -49,6 +49,10 @@ type AgentSessionEngine struct {
 	modelRegistryMu         sync.RWMutex
 	modelRegistry           *core.ModelRegistry
 	modelApply              func(types.Model, string) error
+	startupScopeMu          sync.RWMutex
+	startupScope            *StartupScope
+	createResourcesMu       sync.RWMutex
+	createResources         CreateSessionResources
 	restoredModelMu         sync.RWMutex
 	restoredModel           *RestoredSessionModel
 	serviceTierMu           sync.RWMutex
