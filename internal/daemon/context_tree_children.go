@@ -141,7 +141,11 @@ func loadContextTreeChildWithPath(artifactsRoot, childDir string, registry *core
 	allEntries := runtimeEntries(store.Entries)
 	usageBranch := runtimeEntries(branch)
 	own, total := ComputeOwnAndTotalUsage(usageBranch, allEntries)
-	byModel := ComputeOwnUsageByModel(usageBranch, allEntries, own, store.WindowBoundaryModel())
+	var boundaryModel *usageModelKey
+	if model := store.WindowBoundaryModel(); model != nil {
+		boundaryModel = &usageModelKey{provider: model[0], id: model[1]}
+	}
+	byModel := ComputeOwnUsageByModel(usageBranch, allEntries, own, boundaryModel)
 	label := ""
 	for _, entry := range branch {
 		if value, ok := branchUserLabel(entry); ok && value != "" {
@@ -155,7 +159,7 @@ func loadContextTreeChildWithPath(artifactsRoot, childDir string, registry *core
 	node := map[string]any{"id": filepath.Base(childDir), "label": label, "status": statusFromBranch(branch), "ownUsage": own, "totalUsage": total, "children": []any{}}
 	if provider, model, ok := branchModel(branch); ok {
 		node["model"] = map[string]any{"provider": provider, "id": model}
-		if usage, ok := StoreContextUsage(store, ContextWindowOf(registry, provider, model)); ok {
+		if usage := StoreContextUsage(store, contextWindowOf(registry, provider, model)); usage != nil {
 			node["contextUsage"] = usage
 		}
 	}
@@ -295,11 +299,12 @@ func branchModel(branch []SessionStoreEntry) (string, string, bool) {
 	}
 	return "", "", false
 }
-func contextWindowOf(registry *core.ModelRegistry, provider, modelID string) uint64 {
+func contextWindowOf(registry *core.ModelRegistry, provider, modelID string) *uint64 {
 	for _, model := range registry.GetAll() {
 		if model.Provider == provider && model.ID == modelID && model.ContextWindow > 0 {
-			return model.ContextWindow
+			window := model.ContextWindow
+			return &window
 		}
 	}
-	return 0
+	return nil
 }
