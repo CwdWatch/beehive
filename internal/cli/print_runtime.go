@@ -145,6 +145,126 @@ func headlessEmbeddingFields(embedding HeadlessEmbedding) HeadlessEmbeddingField
 	return fields
 }
 
+func buildHeadlessEngineParts(ctx context.Context, options *RunOptions, executionMode string, lease **daemon.SessionLease) (*HeadlessEngine, error) {
+	manager, openedLease, err := selectSessionManagerWithLease(options)
+	if err != nil {
+		return nil, err
+	}
+	if lease != nil {
+		*lease = openedLease
+	}
+	faux, err := fauxScriptEnv()
+	if err != nil {
+		return nil, err
+	}
+	return buildEngine(ctx, options, faux, manager, executionMode, HeadlessEmbedding{Kind: HeadlessEmbeddingRPC})
+}
+
+func rpcEngineFactory(options *RunOptions) daemon.RPCEngineFactory {
+	return func(ctx context.Context, request daemon.RPCEngineRequest) (*daemon.RPCEngineHandle, error) {
+		replacement := *options
+		replacement.Config = options.Config
+		replacement.Session = options.Session
+		replacement.Session.ContinueRecent = false
+		replacement.Session.ResumeBare = false
+		replacement.Session.Resume = nil
+		replacement.Session.Fork = nil
+		cwd := options.Config.Cwd
+		if request.CWD != nil {
+			cwd = *request.CWD
+		}
+		replacement.Config.Cwd = cwd
+		sessionDir := replacementSessionDir(&replacement)
+		var manager *core.SessionManager
+		var lease *daemon.SessionLease
+		switch request.Kind {
+		case "new":
+			manager = core.Persisted(cwd, sessionDir)
+			if request.ParentSession != nil {
+				manager.NewSession(core.NewSessionOptions{ParentSession: request.ParentSession})
+			}
+			path := manager.GetSessionFile()
+			if path == nil {
+				return nil, fmt.Errorf("new RPC session has no session file")
+			}
+			lease, err = daemon.AcquireRuntimeSessionLease(*path, replacement.Config.AgentDir)
+		case "open":
+			if !request.ReuseLease {
+				lease, err = sessionOpenGuard(&replacement, request.SessionPath)
+			}
+			if err == nil {
+				var openedCWD string
+				openedCWD, err = storedSessionCWD(request.SessionPath, cwd, request.CWD != nil)
+				if err == nil {
+					replacement.Config.Cwd = openedCWD
+					manager = core.OpenSession(openedCWD, sessionDir, request.SessionPath)
+				}
+			}
+		default:
+			return nil, fmt.Errorf("unknown RPC engine request kind %q", request.Kind)
+		}
+		if err != nil {
+			if lease != nil {
+				lease.Release()
+			}
+			return nil, err
+		}
+		faux, err := fauxScriptEnv()
+		if err != nil {
+			if lease != nil {
+				lease.Release()
+			}
+			return nil, err
+		}
+		engine, err := buildEngine(ctx, &replacement, faux, manager, string(AppModeRpc), HeadlessEmbedding{Kind: HeadlessEmbeddingRPC, KernelReadyGate: request.ReadyGate})
+		if err != nil {
+			if lease != nil {
+				lease.Release()
+			}
+			return nil, err
+		}
+		return &daemon.RPCEngineHandle{Engine: engine.Engine, Model: engine.Model, APIKey: engine.APIKey, ProviderTarget: engine.ProviderTarget, BashWake: engine.RPCBashWake, SessionLease: lease}, nil
+	}
+}
+
+func runRPCMode(options *RunOptions) (int, error) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	return rpcModeMain(ctx, options)
+}
+
+func rpcModeMain(ctx context.Context, options *RunOptions) (int, error) {
+	var lease *daemon.SessionLease
+	defer func() {
+		if lease != nil {
+			lease.Release()
+		}
+	}()
+	engine, err := buildHeadlessEngineParts(ctx, options, string(AppModeRpc), &lease)
+	if err != nil {
+		return 0, err
+	}
+	if goal := options.Config.InitialGoal; goal != nil {
+		var budget *uint64
+		if goal.TokenBudget != nil {
+			value := uint64(*goal.TokenBudget)
+			budget = &value
+		}
+		if _, err := engine.Engine.SeedInitialGoal(goal.Objective, budget); err != nil {
+			return 0, err
+		}
+	}
+	var autonomous *core.AgentAutonomousConfig
+	if options.Config.Autonomous != nil {
+		value := AutonomousRuntimeConfig(*options.Config.Autonomous)
+		autonomous = &value
+	}
+	return daemon.RunRPCMode(ctx, daemon.RPCOptions{
+		Engine:        &daemon.RPCEngineHandle{Engine: engine.Engine, Model: engine.Model, APIKey: engine.APIKey, ProviderTarget: engine.ProviderTarget, BashWake: engine.RPCBashWake, SessionLease: lease},
+		EngineFactory: rpcEngineFactory(options), CWD: options.Config.Cwd, AgentDir: options.Config.AgentDir, AutonomousConfig: autonomous,
+	})
+}
+
 func runPrintMode(options *RunOptions) (int, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -208,13 +328,24 @@ func buildHeadlessEngineWith(ctx context.Context, options *RunOptions, manager *
 	registry := core.NewFileModelRegistry(authStorage, filepath.Join(agentDir, "models.json"))
 	settings := core.CreateSettingsManager(cwd, agentDir)
 	allModels := registry.GetAvailable()
-	model, selectedThinking, err := selectHeadlessModel(options, manager, registry, settings, allModels)
-	if err != nil {
-		return nil, err
-	}
-	if embedding.Kind == HeadlessEmbeddingChild && embedding.Child != nil && embedding.Child.Lane.Real != nil {
+	var model types.Model
+	if embedding.Kind == HeadlessEmbeddingChild {
+		if embedding.Child == nil {
+			return nil, fmt.Errorf("child engine overrides are missing")
+		}
+		if embedding.Child.Lane.Faux != nil {
+			return nil, fmt.Errorf("a scripted child builds through the faux engine")
+		}
+		if embedding.Child.Lane.Real == nil {
+			return nil, fmt.Errorf("child engine requires a real-model lane")
+		}
 		model = *embedding.Child.Lane.Real
-		selectedThinking = &embedding.Child.Thinking
+	} else {
+		var err error
+		model, _, err = selectHeadlessModel(options, manager, registry, settings, allModels)
+		if err != nil {
+			return nil, err
+		}
 	}
 	resolved := registry.GetAPIKeyAndHeaders(&model, model.Headers)
 	if resolved.Error != nil && options.Config.ApiKey == nil {
@@ -230,24 +361,25 @@ func buildHeadlessEngineWith(ctx context.Context, options *RunOptions, manager *
 		serviceTierPtr = &serviceTier
 	}
 	providerTarget := &core.ProviderTargetSlot{Value: &core.ProviderTarget{APIKey: apiKey, Model: model, ServiceTier: serviceTierPtr, Headers: resolved.Headers}}
-	streamFn := core.SwitchableStreamFnWithLiveAuth(providerTarget, func(requestModel *types.Model) core.ResolvedRequestAuth {
+	authResolver := func(requestModel *types.Model) core.ResolvedRequestAuth {
 		current := registry.GetAPIKeyAndHeaders(requestModel, requestModel.Headers)
 		if options.Config.ApiKey != nil {
 			current.APIKey = options.Config.ApiKey
 		}
 		return current
-	})
-	imageRouter := headlessImageModelRouter(providerTarget, cwd, agentDir, model, registry, settings)
-	requestedThinking := types.ModelThinkingLevel("medium")
-	if selectedThinking != nil {
-		requestedThinking = *selectedThinking
-	} else if level := settings.GetDefaultThinkingLevel(); level != nil {
-		requestedThinking = types.ModelThinkingLevel(*level)
 	}
-	if options.Config.Thinking != nil {
-		requestedThinking = types.ModelThinkingLevel(*options.Config.Thinking)
+	var streamFn agent.StreamFn
+	var imageRouter *core.ImageModelRouter
+	var thinking types.ModelThinkingLevel
+	if embedding.Kind == HeadlessEmbeddingChild {
+		streamFn = core.SwitchableStreamFn(providerTarget)
+		thinking = embedding.Child.Thinking
+	} else {
+		armedTarget := &core.ProviderTargetSlot{}
+		streamFn = routeAuthoritativeStreamFn(providerTarget, armedTarget, authResolver)
+		imageRouter = headlessImageModelRouter(providerTarget, armedTarget, cwd, agentDir, model, registry, settings)
+		thinking = resolveThinkingLevel(options, settings, &model)
 	}
-	thinking := ai.ClampThinkingLevel(&model, requestedThinking)
 	agentModel, ok := core.JSONRoundTrip[types.Model, agent.Model](model)
 	if !ok {
 		return nil, fmt.Errorf("failed to convert model registry entry to agent model")
@@ -335,7 +467,36 @@ func selectHeadlessModel(options *RunOptions, manager *core.SessionManager, regi
 	return *selected, selectedThinking, nil
 }
 
-func headlessImageModelRouter(providerTarget *core.ProviderTargetSlot, cwd, agentDir string, initialModel types.Model, registry *core.ModelRegistry, settings *core.SettingsManager) *core.ImageModelRouter {
+func resolveThinkingLevel(options *RunOptions, settings *core.SettingsManager, model *types.Model) types.ModelThinkingLevel {
+	requested := types.ModelThinkingLevel("medium")
+	if level := settings.GetDefaultThinkingLevel(); level != nil {
+		requested = types.ModelThinkingLevel(*level)
+	}
+	if options.Config.Thinking != nil {
+		requested = types.ModelThinkingLevel(*options.Config.Thinking)
+	}
+	return ai.ClampThinkingLevel(model, requested)
+}
+
+func routeAuthoritativeStreamFn(providerTarget, armedTarget *core.ProviderTargetSlot, resolver core.LiveAuthResolver) agent.StreamFn {
+	return func(ctx context.Context, model agent.Model, conversation agent.LlmContext, options agent.StreamRequestOptions) (agent.ModelStream, error) {
+		armedTarget.RLock()
+		target := armedTarget.Value
+		armedTarget.RUnlock()
+		if target == nil {
+			providerTarget.RLock()
+			target = providerTarget.Value
+			providerTarget.RUnlock()
+		}
+		if target == nil {
+			return nil, fmt.Errorf("provider target is unavailable")
+		}
+		snapshot := &core.ProviderTargetSlot{Value: target}
+		return core.SwitchableStreamFnWithLiveAuth(snapshot, resolver)(ctx, model, conversation, options)
+	}
+}
+
+func headlessImageModelRouter(providerTarget, armedTarget *core.ProviderTargetSlot, cwd, agentDir string, initialModel types.Model, registry *core.ModelRegistry, settings *core.SettingsManager) *core.ImageModelRouter {
 	type armedRouteState struct {
 		sync.Mutex
 		from, to *core.ProviderTarget
@@ -406,6 +567,9 @@ func headlessImageModelRouter(providerTarget *core.ProviderTargetSlot, cwd, agen
 				target := core.ProviderTarget{APIKey: auth.APIKey, Model: resolved.Model, ServiceTier: resolved.ServiceTier, Headers: auth.Headers}
 				state.to = &target
 				providerTarget.Value = &target
+				armedTarget.Lock()
+				armedTarget.Value = &target
+				armedTarget.Unlock()
 				return
 			}
 			from, routed := state.from, state.to
@@ -421,6 +585,9 @@ func headlessImageModelRouter(providerTarget *core.ProviderTargetSlot, cwd, agen
 					providerTarget.Value = current
 				}
 			}
+			armedTarget.Lock()
+			armedTarget.Value = nil
+			armedTarget.Unlock()
 		},
 	}
 }
