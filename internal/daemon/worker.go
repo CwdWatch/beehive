@@ -204,7 +204,7 @@ func (w *Worker) Start(ctx context.Context) error {
 				agentEngine.CapturePromptContextBoundary(promptContextLeaf)
 			}
 		}
-		err := w.Engine.RunPrompt(turnCtx, promptRequest(batch[0], batch, lane), func(event EngineEvent) bool {
+		err := w.Engine.RunPrompt(turnCtx, promptRequest(batch[0], batch[1:], lane), func(event EngineEvent) bool {
 			return turnCtx.Err() == nil && sink.Emit(event)
 		})
 		if turnCtx.Err() != nil {
