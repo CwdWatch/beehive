@@ -468,11 +468,7 @@ func handlePublicCommand(args []string) PublicCommandResult {
 			if err != nil {
 				return nil, err
 			}
-			rows := make([]SkillStatus, 0, len(resources.SkillStatuses))
-			for _, row := range resources.SkillStatuses {
-				rows = append(rows, SkillStatus{Name: row.Name, Description: row.Describe(), Path: row.Path})
-			}
-			return rows, nil
+			return resources.SkillStatuses, nil
 		}
 		return handledWithExit(RunSkillsCommand(rest, GetAgentDir(), load, os.Stdout, os.Stderr))
 	case "web":

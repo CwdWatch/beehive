@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+
+	"github.com/csmoke66/beehive/internal/core"
 )
 
 type SkillsCommandArgs struct {
@@ -32,11 +34,7 @@ func ParseSkillsCommandArgs(args []string) (SkillsCommandArgs, error) {
 	return out, nil
 }
 
-type SkillStatus struct {
-	Name        string `json:"name"`
-	Description string `json:"description"`
-	Path        string `json:"path"`
-}
+type SkillStatus = core.SkillStatus
 type SkillsResourceLoader func(cwd, agentDir string) ([]SkillStatus, error)
 
 func RunSkillsCommand(args []string, agentDir string, load SkillsResourceLoader, stdout, stderr *os.File) int {
@@ -58,6 +56,9 @@ func RunSkillsCommand(args []string, agentDir string, load SkillsResourceLoader,
 		return 1
 	}
 	if parsed.Json {
+		if statuses == nil {
+			statuses = []SkillStatus{}
+		}
 		b, e := json.Marshal(struct {
 			Skills []SkillStatus `json:"skills"`
 		}{statuses})
@@ -68,7 +69,7 @@ func RunSkillsCommand(args []string, agentDir string, load SkillsResourceLoader,
 		fmt.Fprintln(stdout, string(b))
 	} else {
 		for _, s := range statuses {
-			fmt.Fprintf(stdout, "%s  %s\n    %s\n", s.Name, s.Description, s.Path)
+			fmt.Fprintf(stdout, "%s  %s\n    %s\n", s.Name, s.Describe(), s.Path)
 		}
 	}
 	return 0
