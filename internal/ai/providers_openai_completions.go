@@ -10,7 +10,9 @@ var OpenAIReasoningFields = []string{"reasoning_content", "reasoning", "reasonin
 type OpenAICompatSettings struct {
 	SupportsStore, SupportsDeveloperRole, SupportsReasoningEffort, SupportsUsageInStreaming     bool
 	MaxTokensField                                                                              string
+	RequiresToolResultName, RequiresAssistantAfterToolResult, RequiresThinkingAsText            bool
 	RequiresReasoningContentOnAssistantMessages, SupportsStrictMode, SupportsLongCacheRetention bool
+	SendSessionAffinityHeaders, ZAIToolStream                                                   bool
 	ThinkingFormat                                                                              string
 }
 
