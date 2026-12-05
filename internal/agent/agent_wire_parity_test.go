@@ -50,3 +50,22 @@ func TestCustomAgentMessageWireShapeIsFlat(t *testing.T) {
 		t.Fatalf("round trip = %s, want %s", again, encoded)
 	}
 }
+
+func TestAssistantDiagnosticsKeepPresence(t *testing.T) {
+	for _, tc := range []struct {
+		diagnostics []AssistantMessageDiagnostic
+		want        bool
+	}{{nil, false}, {[]AssistantMessageDiagnostic{}, true}} {
+		encoded, err := json.Marshal(AssistantMessage{Diagnostics: tc.diagnostics})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(encoded, &fields); err != nil {
+			t.Fatal(err)
+		}
+		if _, got := fields["diagnostics"]; got != tc.want {
+			t.Fatalf("diagnostics %#v encoded as %s", tc.diagnostics, encoded)
+		}
+	}
+}
