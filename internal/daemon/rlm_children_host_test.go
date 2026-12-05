@@ -1,11 +1,72 @@
 package daemon
 
 import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net"
 	"path/filepath"
 	"testing"
 
 	"github.com/csmoke66/beehive/internal/core"
 )
+
+func TestChildWireFields(t *testing.T) {
+	listener, err := net.Listen("unix", filepath.Join(t.TempDir(), "supervisor.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	results := make(chan ParsedDaemonCommand, 2)
+	errors := make(chan error, 2)
+	go func() {
+		for range 2 {
+			conn, err := listener.Accept()
+			if err != nil {
+				errors <- err
+				return
+			}
+			fmt.Fprintln(conn, `{"type":"daemon_hello"}`)
+			line, err := bufio.NewReader(conn).ReadString('\n')
+			if err != nil {
+				errors <- err
+				conn.Close()
+				return
+			}
+			parsed, err := ParseDaemonCommandLine(line)
+			if err != nil {
+				errors <- err
+				reply, _ := json.Marshal(map[string]any{"id": "link-1", "success": false, "error": err.Error()})
+				fmt.Fprintln(conn, string(reply))
+			} else {
+				results <- parsed
+				fmt.Fprintln(conn, `{"id":"link-1","success":true}`)
+			}
+			conn.Close()
+		}
+	}()
+	host := NewSupervisorChildSessions(NewSupervisorLink(listener.Addr().String()), t.TempDir(), "parent", "token")
+	row := `{"role":"custom","customType":"agent_message","content":"task","display":true,"timestamp":1}`
+	if err := host.promptChild(context.Background(), "child", "task", &row); err != nil {
+		t.Fatal(err)
+	}
+	host.deliverTerminalNotice(&ChildRecord{ChildID: "child", SessionName: "kid"}, core.CreateRlmChildFailureMessage("child", "kid", "failed", 1))
+	for _, want := range []string{"prompt", "follow_up"} {
+		select {
+		case err := <-errors:
+			t.Fatal(err)
+		case got := <-results:
+			var fields map[string]json.RawMessage
+			if err := json.Unmarshal(got.Command, &fields); err != nil {
+				t.Fatal(err)
+			}
+			if got.Type != want || len(fields["customMessage"]) == 0 || (want == "follow_up" && len(fields["rlmNoticeNonce"]) == 0) {
+				t.Fatalf("unexpected %s command: %s", want, got.Command)
+			}
+		}
+	}
+}
 
 func TestConfiguredChildThinkingOverridesRequestAndParent(t *testing.T) {
 	log := filepath.Join(t.TempDir(), "sessions", "root.jsonl")

@@ -192,15 +192,15 @@ func (s *SupervisorChildSessions) launchChild(ctx context.Context, childID strin
 
 func (s *SupervisorChildSessions) promptChild(ctx context.Context, activeID, prompt string, spawnedByRequestID *string) error {
 	makeCommand := func(selector string) ([]byte, error) {
-		input := map[string]any{"source": "rpc"}
+		command := map[string]any{"activeSessionId": selector, "message": prompt, "source": "rpc"}
 		if spawnedByRequestID != nil {
 			var custom any
 			if err := json.Unmarshal([]byte(*spawnedByRequestID), &custom); err != nil {
 				return nil, fmt.Errorf("decode spawned task row: %w", err)
 			}
-			input["customMessage"] = custom
+			command["customMessage"] = custom
 		}
-		return json.Marshal(map[string]any{"activeSessionId": selector, "message": prompt, "input": input})
+		return json.Marshal(command)
 	}
 	payload, err := makeCommand(activeID)
 	if err != nil {
@@ -581,7 +581,7 @@ func (s *SupervisorChildSessions) deliverTerminalNotice(r *ChildRecord, message 
 		custom["details"] = details
 	}
 	nonce := MintChildStatusNoticeCapability()
-	payload, _ := json.Marshal(map[string]any{"activeSessionId": s.parentActiveSessionID, "message": content, "input": map[string]any{"customMessage": custom, "rlmNoticeNonce": nonce}})
+	payload, _ := json.Marshal(map[string]any{"activeSessionId": s.parentActiveSessionID, "message": content, "customMessage": custom, "rlmNoticeNonce": nonce})
 	if _, err := s.Command(DaemonCommand{Type: "follow_up", Payload: payload}, rlmChildNoticeTimeout); err != nil {
 		fmt.Fprintf(os.Stderr, "bh-daemon: RLM child terminal notice was not delivered to the parent session: %v\n", err)
 	}

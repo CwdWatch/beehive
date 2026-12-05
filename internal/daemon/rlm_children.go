@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sync"
@@ -534,6 +535,19 @@ func (s *rlmChildSessionsExtra) ChildSessionDir(childID string) (string, error) 
 func (s *rlmChildSessionsExtra) Command(command any, timeout time.Duration) (any, error) {
 	if s.link == nil {
 		return nil, fmt.Errorf("supervisor link is unavailable")
+	}
+	if cmd, ok := command.(DaemonCommand); ok {
+		var fields map[string]json.RawMessage
+		if len(cmd.Payload) > 0 {
+			if err := json.Unmarshal(cmd.Payload, &fields); err != nil {
+				return nil, fmt.Errorf("decode %s command: %w", cmd.Type, err)
+			}
+		}
+		if fields == nil {
+			fields = make(map[string]json.RawMessage, 1)
+		}
+		fields["type"], _ = json.Marshal(cmd.Type)
+		command = fields
 	}
 	return s.link.RequestSuccess(command, timeout)
 }
