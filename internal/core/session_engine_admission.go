@@ -114,6 +114,11 @@ func (s *AgentSession) ClassifySessionCommand(text string) *SessionSlashCommand 
 	return ParseSessionCommand(s.SlashCommands, normalized)
 }
 
+// PromptWithImagesContext admits a prompt while preserving request cancellation.
+func (s *AgentSession) PromptWithImagesContext(ctx context.Context, text string, images []ImageContent, options PromptOptions) (PromptOutcome, error) {
+	return s.PromptWithImages(ctx, text, images, options)
+}
+
 // PromptWithImages admits a normalized prompt and its co-delivered batch as one
 // unit, preserving the complete delivery when busy or when admission races.
 func (s *AgentSession) PromptWithImages(ctx context.Context, text string, images []ImageContent, options PromptOptions) (PromptOutcome, error) {
@@ -127,7 +132,7 @@ func (s *AgentSession) PromptWithImages(ctx context.Context, text string, images
 		normalized = ExpandPromptTemplate(normalized, s.PromptTemplates)
 	}
 	if command := ParseSessionCommand(s.SlashCommands, normalized); command != nil {
-		return PromptOutcomeSessionCommand, s.RunSessionCommand(command)
+		return PromptOutcome{Kind: PromptOutcomeSessionCommand, SessionCommand: command}, nil
 	}
 	state := s.Agent.State()
 	busy := state.IsStreaming || s.Agent.HasActiveRun()

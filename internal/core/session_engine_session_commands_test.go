@@ -33,6 +33,17 @@ func TestSessionCommandEchoAndFailureRowsCarryCommandDetails(t *testing.T) {
 	}
 }
 
+func TestPromptWithImagesReturnsSessionCommandForHostExecution(t *testing.T) {
+	session := &AgentSession{SlashCommands: SlashCommandRegistry{"compact": true}}
+	outcome, err := session.PromptWithImages(context.Background(), "/compact focus", nil, PromptOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if outcome.Kind != PromptOutcomeSessionCommand || outcome.SessionCommand == nil || outcome.SessionCommand.Name != "compact" {
+		t.Fatalf("session-command outcome = %+v", outcome)
+	}
+}
+
 func TestExecuteSessionCommandHonorsCancelledContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
