@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -141,7 +142,7 @@ func receivingTarget(summary ReceivingSessionSummary) json.RawMessage {
 // HandleAcquireSessionInputPause installs a client-owned lease that parks queued work.
 func (w *Worker) HandleAcquireSessionInputPause(payload json.RawMessage) DaemonResponse {
 	if err := w.requireCreated("acquire_session_input_pause"); err != nil {
-		return *err
+		return responseFailure(nil, "acquire_session_input_pause", err.Error(), nil)
 	}
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(payload, &fields); err != nil {
@@ -166,7 +167,7 @@ func (w *Worker) HandleAcquireSessionInputPause(payload json.RawMessage) DaemonR
 // HandleReleaseSessionInputPause releases only the matching owner/session lease.
 func (w *Worker) HandleReleaseSessionInputPause(payload json.RawMessage) DaemonResponse {
 	if err := w.requireCreated("release_session_input_pause"); err != nil {
-		return *err
+		return responseFailure(nil, "release_session_input_pause", err.Error(), nil)
 	}
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(payload, &fields); err != nil {
@@ -197,7 +198,7 @@ func (w *Worker) HandleReleaseSessionInputPause(payload json.RawMessage) DaemonR
 // HandleCancelPromptAdmission removes a waiting prompt or aborts its owned turn when requested.
 func (w *Worker) HandleCancelPromptAdmission(payload json.RawMessage) DaemonResponse {
 	if err := w.requireCreated("cancel_prompt_admission"); err != nil {
-		return *err
+		return responseFailure(nil, "cancel_prompt_admission", err.Error(), nil)
 	}
 	var fields struct {
 		AdmissionID string `json:"admissionId"`
@@ -350,7 +351,7 @@ func (w *Worker) HandleWorkerDeliverMessage(payload json.RawMessage) DaemonRespo
 			return responseFailure(nil, command, admissionErr.Error(), nil)
 		}
 		if !delivery.InboxOnly && !closed {
-			w.emitQueueActionUpdate()
+			w.emitActionUpdateFresh()
 		}
 		return responseSuccess(nil, command, agentMessageReceipt(id, target, delivery.Message, lane, admissionQueued, delivery.Sender))
 	}
@@ -382,7 +383,7 @@ func (w *Worker) HandleWorkerDeliverMessage(payload json.RawMessage) DaemonRespo
 		operation = "follow_up_queued"
 	}
 	w.checkpointQueueRecovery(QueueCheckpoint{Admitted: true, Operation: operation})
-	w.emitQueueActionUpdate()
+	w.emitActionUpdateFresh()
 	w.notifyInboxWork()
 	return responseSuccess(nil, command, agentMessageReceipt(id, target, delivery.Message, lane, queued, delivery.Sender))
 }
@@ -483,7 +484,7 @@ func (w *Worker) HandlePrompt(payload json.RawMessage, wait bool) DaemonResponse
 		return responseSuccess(nil, command, nil)
 	}
 	settle := <-done
-	if wireErr := settle.WireError(); wireErr != nil {
+	if wireErr, failed := settle.WireError(); failed {
 		return responseFailure(nil, command, wireErr, nil)
 	}
 	return responseSuccess(nil, command, nil)

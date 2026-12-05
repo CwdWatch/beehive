@@ -25,45 +25,45 @@ func queueWireLane(value any) (Lane, bool) {
 func (w *Worker) HandleMutateQueuedMessage(payload map[string]any) map[string]any {
 	const command = "mutate_queued_message"
 	if err := w.requireCreated(command); err != nil {
-		return failureResponse(command, err.Error())
+		return map[string]any{"success": false, "error": err.Error()}
 	}
 	lane, ok := queueWireLane(payload["lane"])
 	if !ok {
-		return failureResponse(command, `mutate_queued_message requires lane "steering" or "followUp"`)
+		return map[string]any{"success": false, "error": `mutate_queued_message requires lane "steering" or "followUp"`}
 	}
 	indexValue, ok := payload["index"].(float64)
 	if !ok || indexValue < 0 || indexValue != float64(uint64(indexValue)) {
-		return failureResponse(command, "mutate_queued_message requires an index")
+		return map[string]any{"success": false, "error": "mutate_queued_message requires an index"}
 	}
 	mutation, ok := payload["mutation"].(map[string]any)
 	if !ok {
-		return failureResponse(command, "mutate_queued_message requires a mutation")
+		return map[string]any{"success": false, "error": "mutate_queued_message requires a mutation"}
 	}
 	kind, _ := mutation["type"].(string)
 	if kind != "delete" && kind != "move" && kind != "replace" {
-		return failureResponse(command, `mutate_queued_message requires mutation.type "delete", "move", or "replace"`)
+		return map[string]any{"success": false, "error": `mutate_queued_message requires mutation.type "delete", "move", or "replace"`}
 	}
 	expected, _ := payload["expectedText"].(string)
 	index := int(indexValue)
 	status, changed := w.mutateQueueLane(lane, index, expected, mutation, kind)
 	if !changed {
-		return successResponse(command, map[string]any{"status": status})
+		return map[string]any{"success": true, "data": map[string]any{"status": status}}
 	}
 	w.resumeQueuedInput()
-	w.checkpointQueue("queue_mutated")
-	w.emitQueueActionUpdate()
+	w.checkpointQueueRecovery(QueueCheckpoint{Operation: "queue_mutated"})
+	w.emitActionUpdateFresh()
 	if kind != "move" {
-		w.notifyWork()
+		w.notifyInboxWork()
 	}
-	return successResponse(command, map[string]any{"status": status})
+	return map[string]any{"success": true, "data": map[string]any{"status": status}}
 }
 
 func (w *Worker) mutateQueueLane(lane Lane, index int, expected string, mutation map[string]any, kind string) (string, bool) {
-	w.coreMu.Lock()
-	defer w.coreMu.Unlock()
-	queue := &w.core.Steering
+	w.Mu.Lock()
+	defer w.Mu.Unlock()
+	queue := &w.Core.Steering
 	if lane == LaneFollowUp {
-		queue = &w.core.FollowUp
+		queue = &w.Core.FollowUp
 	}
 	status := mutateQueuedLane(queue, index, expected, mutation, kind, QueuedPromptDeleted)
 	if status != "applied" {
@@ -73,9 +73,9 @@ func (w *Worker) mutateQueueLane(lane Lane, index int, expected string, mutation
 		if target, ok := queueWireLane(mutation["lane"]); ok && target != lane {
 			item := (*queue)[index]
 			*queue = append((*queue)[:index], (*queue)[index+1:]...)
-			dest := &w.core.Steering
+			dest := &w.Core.Steering
 			if target == LaneFollowUp {
-				dest = &w.core.FollowUp
+				dest = &w.Core.FollowUp
 			}
 			*dest = EnqueuePriority(*dest, item)
 		}
@@ -144,30 +144,23 @@ func queueIntValue(value any) int {
 		return 0
 	}
 }
-func parseQueuedImages(value any) []json.RawMessage {
-	raw, ok := value.([]any)
-	if !ok {
+func parseQueuedImages(value any) []PromptImage {
+	payload, err := json.Marshal(map[string]any{"images": value})
+	if err != nil {
 		return nil
 	}
-	out := make([]json.RawMessage, 0, len(raw))
-	for _, image := range raw {
-		b, err := json.Marshal(image)
-		if err == nil {
-			out = append(out, b)
-		}
-	}
-	return out
+	return parsePromptImages(payload)
 }
 
 // ResumeQueue reports the wire failure when no queued work can be resumed.
 func (w *Worker) ResumeQueue() map[string]any {
-	w.coreMu.Lock()
-	hasQueue := len(w.core.Steering) > 0 || len(w.core.FollowUp) > 0
-	w.coreMu.Unlock()
+	w.Mu.Lock()
+	hasQueue := len(w.Core.Steering) > 0 || len(w.Core.FollowUp) > 0
+	w.Mu.Unlock()
 	if !hasQueue {
-		return failureResponse("resume_queue", "No queued work to resume")
+		return map[string]any{"success": false, "error": "No queued work to resume"}
 	}
 	w.resumeQueuedInput()
-	w.notifyWork()
-	return successResponse("resume_queue", map[string]any{})
+	w.notifyInboxWork()
+	return map[string]any{"success": true, "data": map[string]any{}}
 }
