@@ -3,8 +3,9 @@ package daemon
 import (
 	"encoding/json"
 	"fmt"
-	"path"
 	"strings"
+
+	"github.com/csmoke66/beehive/internal/core"
 )
 
 type DaemonAllowlistKind uint8
@@ -56,24 +57,7 @@ func (a DaemonAllowlist) Allows(selector string) bool {
 	return false
 }
 func modelPatternMatches(selector, pattern string) bool {
-	pattern = strings.ToLower(strings.TrimSpace(pattern))
-	selector = strings.ToLower(selector)
-	if pattern == "" {
-		return false
-	}
-	bare := ""
-	if _, id, ok := strings.Cut(selector, "/"); ok {
-		bare = id
-	}
-	if !strings.ContainsAny(pattern, "*?[") {
-		return pattern == selector || bare == pattern
-	}
-	match, err := path.Match(pattern, selector)
-	if err == nil && match {
-		return true
-	}
-	match, err = path.Match(pattern, bare)
-	return err == nil && bare != "" && match
+	return core.ModelAllowed(selector, []string{pattern})
 }
 
 func (a DaemonAllowlist) AllowsModel(provider, id string) bool {
@@ -117,13 +101,7 @@ func LoadGlobalModelAllowlist(document []byte, readErr error) DaemonAllowlist {
 		if err := json.Unmarshal(item, &value); err != nil {
 			return DaemonAllowlist{Kind: AllowlistUnreadable, Reason: "allowedModels is present but is not an array of strings"}
 		}
-		value = strings.TrimSpace(value)
-		if value != "" {
-			models = append(models, value)
-		}
-	}
-	if len(models) == 0 {
-		return DaemonAllowlist{Kind: AllowlistUnrestricted}
+		models = append(models, strings.TrimSpace(value))
 	}
 	return DaemonAllowlist{Kind: AllowlistPatterns, Values: models}
 }

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -147,6 +148,22 @@ func bootReapProcessAlive(pid uint32) bool {
 	err := syscall.Kill(int(pid), 0)
 	return err == nil || err == syscall.EPERM
 }
+
+func openReapPidfd(pid uint32) (int, error) {
+	if runtime.GOOS != "linux" || (runtime.GOARCH != "amd64" && runtime.GOARCH != "arm64") {
+		return -1, syscall.ENOSYS
+	}
+	fd, _, errno := syscall.Syscall(434, uintptr(pid), 0, 0)
+	if errno != 0 {
+		return -1, errno
+	}
+	return int(fd), nil
+}
+
+func signalReapPidfd(fd int, signal syscall.Signal) bool {
+	_, _, errno := syscall.Syscall6(424, uintptr(fd), uintptr(signal), 0, 0, 0, 0)
+	return errno == 0
+}
 func sameProcess(target ReapTarget) bool {
 	if target.StartID == "" {
 		return bootReapProcessAlive(target.PID)
@@ -251,7 +268,24 @@ func StopReapTarget(ctx context.Context, target ReapTarget, termGrace, verify ti
 		}
 		return syscall.Kill(int(pid), sig) == nil
 	}
-	return ReapProcess(ctx, target, identity, probe, signal, termGrace, verify)
+	pidfd, err := openReapPidfd(target.PID)
+	if err == nil {
+		defer syscall.Close(pidfd)
+		return ReapProcess(ctx, target, identity, probe, func(_ uint32, force bool) bool {
+			sig := syscall.SIGTERM
+			if force {
+				sig = syscall.SIGKILL
+			}
+			return signalReapPidfd(pidfd, sig)
+		}, termGrace, verify)
+	}
+	if err == syscall.ENOSYS {
+		return ReapProcess(ctx, target, identity, probe, signal, termGrace, verify)
+	}
+	if identity(target) && probe(target.PID) {
+		return ReapSurvived
+	}
+	return ReapAlreadyGone
 }
 
 // ReapPredecessorWorkers clears same-socket workers concurrently and removes their stale endpoints after exit.
