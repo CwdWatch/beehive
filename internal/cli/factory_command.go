@@ -6,6 +6,8 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+
+	"github.com/csmoke66/beehive/internal/core"
 )
 
 type factoryListing struct {
@@ -74,9 +76,17 @@ func RunFactoryCommand(args []string) int {
 	script := `import json,sys
 from rlm.factory import cli_dispatch
 print(json.dumps(cli_dispatch(json.loads(sys.stdin.read() or "{}"))))`
-	cmd := exec.Command("python3", "-P", "-s", "-c", script)
+	python, err := core.EnsureKernelPython(core.EnsureKernelPythonOptions{})
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Error: kernel python unavailable: %v\n", err)
+		return 1
+	}
+	cmd := exec.Command(python, "-P", "-s", "-c", script)
 	cmd.Stdin = strings.NewReader(string(input))
-	cmd.Env = append(os.Environ(), "PYTHONNOUSERSITE=1")
+	cmd.Env = make([]string, 0)
+	for k, v := range core.PythonProcessEnvironment() {
+		cmd.Env = append(cmd.Env, k+"="+v)
+	}
 	out, err := cmd.Output()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
