@@ -88,7 +88,7 @@ func TestInboxNoticeWithoutWakePersistsWithoutQueueRow(t *testing.T) {
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "session"}, nil)
 	inbox := core.NewMemorySessionInbox()
 	engine := &AgentSessionEngine{inbox: inbox}
-	_, err := worker.AdmitInboxNoticeWithoutWake(inbox, engine, core.InboxNotice{Class: core.InboxClassAgentMessage, Text: "advisory"}, LaneSteering, nil)
+	_, err := worker.AdmitInboxNoticeWithoutWake(inbox, engine, core.InboxNotice{Class: core.InboxClassAgentMessage, Text: "advisory", Meta: map[string]any{"priority": "low"}}, LaneSteering, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

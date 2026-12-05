@@ -217,7 +217,6 @@ func (w *Worker) HandleCompaction(ctx context.Context, payload json.RawMessage) 
 		return responseSuccess(nil, command, map[string]any{"scheduled": engine.ScheduleBoundaryCompaction(customInstructions)})
 	}
 	w.Mu.Lock()
-	wasQueuedInputSuspended := w.Core.QueuedInputSuspended
 	wasSuppressAbortedRow := w.Core.SuppressAbortedRow
 	w.Core.QueuedInputSuspended = true
 	if busy {
@@ -229,7 +228,6 @@ func (w *Worker) HandleCompaction(ctx context.Context, payload json.RawMessage) 
 	defer func() {
 		w.Mu.Lock()
 		w.Core.SuppressAbortedRow = wasSuppressAbortedRow
-		w.Core.QueuedInputSuspended = wasQueuedInputSuspended
 		w.Mu.Unlock()
 		w.signalStateChanged()
 	}()
