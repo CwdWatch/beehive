@@ -278,7 +278,9 @@ func (s *Supervisor) HandleWorkerRegister(ctx context.Context, commandID, typeNa
 		s.reserveUnusedOrphanJournal(&descriptor)
 	}
 	descriptor.PID = uint64(registration.PID)
-	descriptor.ProcessStartID = startID
+	if startID != nil {
+		descriptor.ProcessStartID = startID
+	}
 	descriptor.SocketPath = registration.SocketPath
 	descriptor.WorkerInstanceID = registration.WorkerInstanceID
 	if registration.SessionID != nil {

@@ -60,3 +60,30 @@ func TestWorkerRegisterUsesRustTokenField(t *testing.T) {
 		t.Fatalf("worker register failed with Rust token field: %s", response.Error)
 	}
 }
+
+func TestWorkerRegisterRetainsUnobservableProcessStartID(t *testing.T) {
+	agentDir := t.TempDir()
+	supervisor, err := NewSupervisor(SupervisorOptions{AgentDir: agentDir, SocketPath: filepath.Join(agentDir, "daemon.sock")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const pid = 1<<32 - 1
+	startID := "previous-start-id"
+	resident := NewResidentWorker("worker-1", WorkerDescriptor{
+		WorkerID: "worker-1", PID: pid, SocketPath: "/worker.sock",
+		AuthenticationToken: "secret", ProcessStartID: &startID,
+	}, "")
+	supervisor.registry.Insert(resident)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	response := supervisor.HandleWorkerRegister(ctx, "register-1", "worker_register", WorkerRegistration{
+		ActiveSessionID: "worker-1", SocketPath: "/worker.sock", PID: pid,
+	}, "secret")
+	if !response.Success {
+		t.Fatalf("registration failed: %+v", response)
+	}
+	got := resident.DescriptorSnapshot().ProcessStartID
+	if got == nil || *got != startID {
+		t.Fatalf("process start ID = %v, want %q", got, startID)
+	}
+}
