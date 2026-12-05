@@ -25,6 +25,8 @@ func TestCloneWithOptionsCopiesLiveStateAndAppliesOverrides(t *testing.T) {
 	parent.SetSystemPrompt(livePrompt)
 	parent.SetModel(liveModel)
 	parent.SetMessages([]AgentMessage{{}})
+	parent.SetSteeringMode(QueueAll)
+	parent.SetFollowUpMode(QueueAll)
 
 	cloneID := "side-thread"
 	transport := TransportSSE
@@ -35,6 +37,9 @@ func TestCloneWithOptionsCopiesLiveStateAndAppliesOverrides(t *testing.T) {
 	}
 	if clone.options.StreamFn == nil || clone.options.BeforeToolCall == nil {
 		t.Fatal("clone did not preserve parent callbacks")
+	}
+	if clone.SteeringMode() != QueueAll || clone.FollowUpMode() != QueueAll {
+		t.Fatalf("clone queue modes = (%v, %v)", clone.SteeringMode(), clone.FollowUpMode())
 	}
 	if clone.options.SessionID == nil || *clone.options.SessionID != cloneID || clone.options.Transport == nil || *clone.options.Transport != transport {
 		t.Fatalf("clone options = %+v", clone.options)
