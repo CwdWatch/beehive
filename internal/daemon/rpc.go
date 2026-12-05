@@ -235,9 +235,11 @@ func RunRPCMode(ctx context.Context, options RPCOptions) (int, error) {
 			session.FireShutdown()
 			unlock := session.ReplacementLease()
 			session.RetirePumps()
-			if handle := session.Handle(); handle != nil && handle.Engine != nil && handle.Engine.Session != nil && handle.Engine.Session.Agent != nil {
+			handle, releaseHandle := session.HandleLease()
+			if handle != nil && handle.Engine != nil && handle.Engine.Session != nil && handle.Engine.Session.Agent != nil {
 				handle.Engine.Session.Agent.Abort()
 			}
+			releaseHandle()
 			disposeErr := session.Dispose(context.Background())
 			unlock()
 			writer.DrainBounded()
@@ -258,9 +260,11 @@ func RunRPCMode(ctx context.Context, options RPCOptions) (int, error) {
 			session.FireShutdown()
 			unlock := session.ReplacementLease()
 			session.RetirePumps()
-			if handle := session.Handle(); handle != nil && handle.Engine != nil && handle.Engine.Session != nil && handle.Engine.Session.Agent != nil {
+			handle, releaseHandle := session.HandleLease()
+			if handle != nil && handle.Engine != nil && handle.Engine.Session != nil && handle.Engine.Session.Agent != nil {
 				handle.Engine.Session.Agent.Abort()
 			}
+			releaseHandle()
 			disposeErr := session.Dispose(context.Background())
 			unlock()
 			writer.DrainBounded()
