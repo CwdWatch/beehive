@@ -14,20 +14,24 @@ func TestCliWebHostLoginURLPreservesExistingQuery(t *testing.T) {
 	}
 }
 
-func TestCliWebHostMcpOAuthConfigReadsServerSettings(t *testing.T) {
-	dir := t.TempDir()
-	raw := `{"mcpServers":{"custom":{"type":"http","url":"https://mcp.example.test","clientId":"client"}}}`
-	if err := os.MkdirAll(filepath.Join(dir, ".beehive"), 0700); err != nil {
+func TestCliWebHostMcpOAuthConfigUsesGlobalSettings(t *testing.T) {
+	cwd, agentDir := t.TempDir(), t.TempDir()
+	global := `{"mcpServers":{"custom":{"type":"http","url":"https://global.example.test","clientId":"global"}}}`
+	project := `{"mcpServers":{"custom":{"type":"http","url":"https://project.example.test","clientId":"project"}}}`
+	if err := os.MkdirAll(filepath.Join(cwd, ".beehive"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, ".beehive", "settings.json"), []byte(raw), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(agentDir, "settings.json"), []byte(global), 0600); err != nil {
 		t.Fatal(err)
 	}
-	got, err := NewCliWebHost(dir, t.TempDir()).mcpOAuthConfig("custom")
+	if err := os.WriteFile(filepath.Join(cwd, ".beehive", "settings.json"), []byte(project), 0600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := NewCliWebHost(cwd, agentDir).mcpOAuthConfig("custom")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.URL != "https://mcp.example.test" || got.ClientID == nil || *got.ClientID != "client" {
+	if got.URL != "https://global.example.test" || got.ClientID == nil || *got.ClientID != "global" {
 		t.Fatalf("config=%+v", got)
 	}
 }

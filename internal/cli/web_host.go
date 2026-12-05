@@ -356,23 +356,19 @@ func (u cliMcpLoginUI) OnManualCodeInput() <-chan *string {
 }
 func (h *CliWebHost) mcpOAuthConfig(server string) (core.McpOAuthConfig, error) {
 	cfg := core.McpServerConfig{}
-	for _, path := range []string{filepath.Join(h.AgentDir, "settings.json"), filepath.Join(h.CWD, ".beehive", "settings.json")} {
-		data, err := os.ReadFile(path)
-		if os.IsNotExist(err) {
-			continue
-		}
-		if err != nil {
-			return core.McpOAuthConfig{}, err
-		}
+	path := filepath.Join(h.AgentDir, "settings.json")
+	data, err := os.ReadFile(path)
+	if err != nil && !os.IsNotExist(err) {
+		return core.McpOAuthConfig{}, err
+	}
+	if err == nil {
 		var doc struct {
 			McpServers map[string]core.McpServerConfig `json:"mcpServers"`
 		}
 		if err = json.Unmarshal(data, &doc); err != nil {
 			return core.McpOAuthConfig{}, fmt.Errorf("invalid MCP settings %s: %w", path, err)
 		}
-		if value, ok := doc.McpServers[server]; ok {
-			cfg = value
-		}
+		cfg = doc.McpServers[server]
 	}
 	label := server
 	if cfg.URL == "" {
