@@ -54,6 +54,9 @@ func (w *Worker) attachInputsCapture(clientCaps []string) attachInputSnapshot {
 			Core: core, Model: details.model, ThinkingLevel: connection.thinkingLevel,
 			BashRunning: connection.isBashRunning,
 		}
+		if core.Store != nil {
+			captureSessionSummaryInputs(&summary, core.Store)
+		}
 		if engine, ok := w.Engine.(*AgentSessionEngine); ok {
 			summary.ModelFallbackMessage = engine.ModelFallbackMessage()
 			summary.QuotaParked = engine.IsQuotaParked(time.Now())
@@ -273,6 +276,77 @@ func attachSessionSummary(w *Worker, core SessionCore) SessionSummary {
 	}
 }
 
+func captureSessionSummaryInputs(inputs *summaryInputSnapshot, store *SessionFile) {
+	if inputs == nil || store == nil {
+		return
+	}
+	stored := &inputs.StoreSummary
+	stored.MessageCount = store.MessageCount()
+	stored.SessionID = store.SessionID()
+	if name := store.SessionName(); name != nil {
+		value := *name
+		inputs.SessionName = &value
+	}
+	if first := store.FirstMessage(); first != nil {
+		value := *first
+		inputs.FirstMessage = &value
+	}
+	headerTimestamp := store.Header.Timestamp
+	if headerTimestamp != "" {
+		created, modified := headerTimestamp, headerTimestamp
+		stored.Created, stored.Modified = &created, &modified
+	}
+	if timestamp := store.ScanMessageScalars().LastTimestampMS; timestamp != nil {
+		lastActivity := sessionISOFromUnixMilliseconds(*timestamp)
+		stored.LastActivityAt = &lastActivity
+	}
+	if store.Path != "" {
+		path := store.Path
+		stored.SessionFile = &path
+		if info, ok := ReadSessionInfo(path); ok {
+			if info.Created != "" {
+				created := info.Created
+				stored.Created = &created
+			}
+			if info.ParentSessionPath != nil {
+				parent := *info.ParentSessionPath
+				stored.ParentSessionPath = &parent
+			}
+			if info.Model != nil {
+				stored.PersistedModel = rawJSON(map[string]string{"provider": info.Model[0], "id": info.Model[1]})
+			}
+			if info.Usage != nil {
+				stored.Usage = rawJSON(info.Usage)
+			}
+		}
+		if stat, err := os.Stat(path); err == nil {
+			modified := stat.ModTime().UTC().Format("2006-01-02T15:04:05.000Z")
+			stored.Modified = &modified
+			if stored.LastActivityAt == nil {
+				stored.LastActivityAt = &modified
+			}
+		}
+	}
+	if stored.LastActivityAt == nil {
+		stored.LastActivityAt = stored.Modified
+	}
+	if stored.Usage == nil {
+		entries := make([]SessionEntry, 0, len(store.Entries))
+		for _, row := range store.Entries {
+			fields := make(map[string]any, len(row.Fields))
+			for key, value := range row.Fields {
+				fields[key] = value
+			}
+			entries = append(entries, SessionEntry{Type: row.Type, ID: row.ID, Fields: fields})
+		}
+		if summary := ownUsageSummaryOf(entries); summary != nil {
+			stored.Usage = rawJSON(summary)
+		}
+	}
+	warning := store.AnthropicWarningShown()
+	stored.AnthropicWarning = &warning
+}
+
 func attachSessionSummaryWithInputs(w *Worker, core SessionCore, inputs summaryInputSnapshot) SessionSummary {
 	count := 0
 	sessionID := ""
@@ -280,60 +354,13 @@ func attachSessionSummaryWithInputs(w *Worker, core SessionCore, inputs summaryI
 	var created, modified, lastActivityAt, firstMessage, parentSessionPath *string
 	var usage, persistedModel json.RawMessage
 	var anthropicWarning *bool
-	if core.Store != nil {
-		count, sessionID = core.Store.MessageCount(), core.Store.SessionID()
-		sessionName = core.Store.SessionName()
-		firstMessage = core.Store.FirstMessage()
-		headerTimestamp := core.Store.Header.Timestamp
-		if headerTimestamp != "" {
-			created, modified = &headerTimestamp, &headerTimestamp
-		}
-		scalars := core.Store.ScanMessageScalars()
-		if scalars.LastTimestampMS != nil {
-			lastActivity := sessionISOFromUnixMilliseconds(*scalars.LastTimestampMS)
-			lastActivityAt = &lastActivity
-		}
-		if core.Store.Path != "" {
-			sessionFile = &core.Store.Path
-			if info, ok := ReadSessionInfo(core.Store.Path); ok {
-				if info.Created != "" {
-					created = &info.Created
-				}
-				parentSessionPath = info.ParentSessionPath
-				if info.Model != nil {
-					persistedModel = rawJSON(map[string]string{"provider": info.Model[0], "id": info.Model[1]})
-				}
-				if info.Usage != nil {
-					usage = rawJSON(info.Usage)
-				}
-			}
-			if stat, err := os.Stat(core.Store.Path); err == nil {
-				fileModified := stat.ModTime().UTC().Format("2006-01-02T15:04:05.000Z")
-				modified = &fileModified
-				if lastActivityAt == nil {
-					lastActivityAt = &fileModified
-				}
-			}
-		}
-		if lastActivityAt == nil {
-			lastActivityAt = modified
-		}
-		if usage == nil {
-			entries := make([]SessionEntry, 0, len(core.Store.Entries))
-			for _, row := range core.Store.Entries {
-				fields := make(map[string]any, len(row.Fields))
-				for key, value := range row.Fields {
-					fields[key] = value
-				}
-				entries = append(entries, SessionEntry{Type: row.Type, ID: row.ID, Fields: fields})
-			}
-			if summary := ownUsageSummaryOf(entries); summary != nil {
-				usage = rawJSON(summary)
-			}
-		}
-		warning := core.Store.AnthropicWarningShown()
-		anthropicWarning = &warning
-	}
+	stored := inputs.StoreSummary
+	count, sessionID = stored.MessageCount, stored.SessionID
+	sessionName = inputs.SessionName
+	created, modified, lastActivityAt, firstMessage = stored.Created, stored.Modified, stored.LastActivityAt, inputs.FirstMessage
+	parentSessionPath = stored.ParentSessionPath
+	usage, persistedModel, anthropicWarning = stored.Usage, stored.PersistedModel, stored.AnthropicWarning
+	sessionFile = stored.SessionFile
 	model := inputs.Model
 	if model == nil {
 		model = persistedModel

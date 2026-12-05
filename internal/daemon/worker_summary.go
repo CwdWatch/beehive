@@ -87,10 +87,24 @@ type capturedConnectionState struct {
 
 // summaryInputSnapshot carries session-store metadata and live engine values
 // captured while the worker core lock is held and the selected model is stable.
+type sessionSummaryStoreInputs struct {
+	MessageCount      int
+	SessionID         string
+	SessionFile       *string
+	Created           *string
+	Modified          *string
+	LastActivityAt    *string
+	ParentSessionPath *string
+	Usage             json.RawMessage
+	PersistedModel    json.RawMessage
+	AnthropicWarning  *bool
+}
+
 type summaryInputSnapshot struct {
 	Core                 SessionCore
 	SessionName          *string
 	FirstMessage         *string
+	StoreSummary         sessionSummaryStoreInputs
 	ThinkingLevel        string
 	Model                json.RawMessage
 	ModelFallbackMessage *string
@@ -116,13 +130,7 @@ func (w *Worker) summaryInputsAndSnapshot() summaryInputSnapshot {
 		if w.Core != nil {
 			snapshot.Core = *w.Core
 			if store := w.Core.Store; store != nil {
-				snapshot.SessionName = store.SessionName()
-				if store.Path != "" {
-					if info, ok := ReadSessionInfo(store.Path); ok && info.FirstMessage != "" {
-						first := info.FirstMessage
-						snapshot.FirstMessage = &first
-					}
-				}
+				captureSessionSummaryInputs(&snapshot, store)
 			}
 		}
 		snapshot.Model = details.model

@@ -101,9 +101,9 @@ func TestAttachSessionSummaryUsesStoreActivityAndInMemoryUsage(t *testing.T) {
 		LeafID: "assistant",
 	}
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
-	core := *NewSessionCore("active")
-	core.Store = store
-	summary := attachSessionSummaryWithInputs(worker, core, summaryInputSnapshot{})
+	worker.Core.Store = store
+	captured := worker.attachInputsCapture(nil)
+	summary := attachSessionSummaryWithInputs(worker, captured.core, captured.summary)
 
 	wantModified := modified.Format("2006-01-02T15:04:05.000Z")
 	if summary.Modified == nil || *summary.Modified != wantModified {
