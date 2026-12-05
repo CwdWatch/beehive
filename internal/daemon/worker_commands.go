@@ -399,6 +399,14 @@ func (w *Worker) DispatchCommand(ctx context.Context, command string, payload js
 		return workerHandlerResponse(command, w.HandleReload())
 	case WorkerHandlerHandleAbortAndClearQueue:
 		return w.HandleAbortAndClearQueue()
+	case WorkerHandlerHandleAgentMessagesStatus:
+		return w.HandleAgentMessagesStatus()
+	case WorkerHandlerHandleAgentMessagesPause:
+		return w.HandleAgentMessagesPause()
+	case WorkerHandlerHandleAgentMessagesResume:
+		return w.HandleAgentMessagesResume()
+	case WorkerHandlerHandleAgentMessagesClear:
+		return w.HandleAgentMessagesClear()
 	default:
 		return responseFailure(nil, command, fmt.Sprintf("worker command %q has no Go handler", command), nil)
 	}
