@@ -143,7 +143,7 @@ func BuildOpenAICompletionParams(model *Model, context *Context, options *OpenAI
 	if opt.ReasoningEffort != nil {
 		effort = mappedCompletionEffort(model, *opt.ReasoningEffort)
 	}
-	if model.Reasoning {
+	if SupportsThinking(model) {
 		for k, v := range OpenAICompletionReasoningParams(compat.ThinkingFormat, effort, opt.ReasoningEnabled, compat.SupportsReasoningEffort) {
 			p[k] = v
 		}
