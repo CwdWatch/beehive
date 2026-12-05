@@ -33,6 +33,30 @@ func TestDescriptorPersistReloadPreservesUnknownFieldsAndCommand(t *testing.T) {
 	}
 }
 
+func TestNormalizeDescriptorPathTrimsOnlyTrailingSlashes(t *testing.T) {
+	if got := normalizeDescriptorPath("/tmp/../var//"); got != "/tmp/../var" {
+		t.Fatalf("normalized path = %q", got)
+	}
+	if err := ValidateDescriptor(WorkerDescriptor{Version: 2, WorkerID: "w", PID: 1, SocketPath: "w.sock", AuthenticationToken: "token", RootActiveSessionID: "root", SupervisorSocketPath: "/tmp/../var//"}, "/tmp/../var"); err != nil {
+		t.Fatalf("equivalent trailing slashes should validate: %v", err)
+	}
+	if err := ValidateDescriptor(WorkerDescriptor{Version: 2, WorkerID: "w", PID: 1, SocketPath: "w.sock", AuthenticationToken: "token", RootActiveSessionID: "root", SupervisorSocketPath: "/tmp/../var"}, "/var"); err == nil {
+		t.Fatal("path components must not be cleaned")
+	}
+}
+
+func TestReadIdentityPendingAllowsEmptyValues(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "worker.json")
+	if err := os.WriteFile(identityPendingPath(path), []byte(`{"sessionId":"","sessionFile":"","movedAt":""}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	id, file, movedAt, ok := ReadIdentityPending(path)
+	if !ok || id != "" || file != "" || movedAt != "" {
+		t.Fatalf("pending = (%q, %q, %q, %v)", id, file, movedAt, ok)
+	}
+}
+
 func TestDescriptorConfigAndAtomicWrite(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "supervisor-config")

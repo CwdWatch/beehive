@@ -78,10 +78,7 @@ func ValidateDescriptor(d WorkerDescriptor, socketPath string) error {
 	return nil
 }
 func normalizeDescriptorPath(s string) string {
-	if s == "" {
-		return ""
-	}
-	return strings.TrimRight(filepath.Clean(s), string(os.PathSeparator))
+	return strings.TrimRight(s, "/")
 }
 func DescriptorDir(agentDir, socketPath string) string {
 	return filepath.Join(agentDir, "daemon-workers", HashKey(socketPath, 12))
@@ -275,7 +272,7 @@ func ReadIdentityPending(path string) (string, string, string, bool) {
 		SessionFile string `json:"sessionFile"`
 		MovedAt     string `json:"movedAt"`
 	}
-	if json.Unmarshal(data, &v) != nil || v.SessionID == "" || v.SessionFile == "" || v.MovedAt == "" {
+	if json.Unmarshal(data, &v) != nil {
 		return "", "", "", false
 	}
 	return v.SessionID, v.SessionFile, v.MovedAt, true
