@@ -13,6 +13,8 @@ type UnavailablePythonSkill struct {
 	Error      string
 }
 
+type SkillImportError = UnavailablePythonSkill
+
 func ParseUnavailablePythonSkills(stdout string) []UnavailablePythonSkill {
 	i := strings.Index(stdout, PythonSkillImportErrorReportMarker)
 	if i < 0 {
