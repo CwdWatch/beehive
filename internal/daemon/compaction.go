@@ -1,5 +1,7 @@
 package daemon
 
+import "encoding/json"
+
 // CompactionStartEvent creates the load-start event with optional instructions.
 func CompactionStartEvent(reason string, instructions *string) map[string]any {
 	event := map[string]any{"type": "compaction_start", "reason": reason}
@@ -36,4 +38,22 @@ func CompactionEndUnsuccessful(reason string, aborted bool, message, severity, i
 		event["customInstructions"] = *instructions
 	}
 	return event
+}
+
+// CompactionResultValue builds the client-facing result and includes stored details when present.
+func CompactionResultValue(result, entry json.RawMessage) (json.RawMessage, error) {
+	var value map[string]json.RawMessage
+	if err := json.Unmarshal(result, &value); err != nil {
+		return nil, err
+	}
+	var stored struct {
+		Details json.RawMessage `json:"details"`
+	}
+	if err := json.Unmarshal(entry, &stored); err != nil {
+		return nil, err
+	}
+	if len(stored.Details) > 0 && string(stored.Details) != "null" {
+		value["details"] = stored.Details
+	}
+	return json.Marshal(value)
 }

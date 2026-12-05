@@ -1,5 +1,12 @@
 package daemon
 
+import (
+	"context"
+	"encoding/json"
+
+	"github.com/csmoke66/beehive/internal/core"
+)
+
 // AutoCompactionRun records whether a threshold check ran or committed a summary.
 type AutoCompactionRun uint8
 
@@ -26,4 +33,91 @@ func AutoCompactionDecision(contextTokens, contextLimit, reserveTokens uint64) b
 		threshold = 0
 	}
 	return contextTokens >= threshold
+}
+
+// RunAutoCompaction checks context reserve and, when due, emits the threshold event pair around a compaction.
+func (e *AgentSessionEngine) RunAutoCompaction(ctx context.Context, emit func(EngineEvent) bool) AutoCompactionRun {
+	if !e.autoCompactionEnabled.Load() {
+		return AutoCompactionNotDue
+	}
+	model, err := e.SessionModel()
+	if err != nil {
+		return AutoCompactionNotDue
+	}
+	handles := e.BuiltHandles()
+	if handles == nil || handles.Session == nil || handles.Session.Session == nil || handles.TurnAgent == nil {
+		return AutoCompactionNotDue
+	}
+	live := handles.Session.Session
+	if !AutoCompactionDecision(core.EstimateContextTokens(handles.TurnAgent.State().Messages).Tokens, model.ContextWindow, live.Compaction.ReserveTokens) {
+		return AutoCompactionNotDue
+	}
+	start, err := EngineEventValue("compaction_start", CompactionStartEvent("threshold", nil))
+	if err != nil || (emit != nil && !emit(start)) {
+		return AutoCompactionCancelled
+	}
+	compactCtx, cancel := context.WithCancel(ctx)
+	controller := e.SetAutoCompactionAbort(cancel)
+	defer func() {
+		e.clearAutoCompactionAbort(controller)
+		cancel()
+	}()
+	outcome, runErr := e.RunCompaction(compactCtx, CompactionRequest{})
+	if runErr != nil {
+		message, severity := runErr.Error(), "error"
+		end, _ := EngineEventValue("compaction_end", CompactionEndUnsuccessful("threshold", false, &message, &severity, nil))
+		if emit != nil && !emit(end) {
+			return AutoCompactionCancelled
+		}
+		return AutoCompactionRan
+	}
+	if outcome.Kind == "compacted" && outcome.Run != nil {
+		if len(outcome.Run.IpythonState) > 0 {
+			var notice any
+			if err := json.Unmarshal(outcome.Run.IpythonState, &notice); err != nil {
+				return AutoCompactionRan
+			}
+			event, err := EngineEventValue("custom_message", notice)
+			if err != nil || (emit != nil && !emit(event)) {
+				return AutoCompactionCancelled
+			}
+		}
+		result, err := CompactionResultValue(outcome.Run.Result, outcome.Run.Entry)
+		if err != nil {
+			return AutoCompactionRan
+		}
+		var resultValue, entryValue any
+		if err := json.Unmarshal(result, &resultValue); err != nil {
+			return AutoCompactionRan
+		}
+		if err := json.Unmarshal(outcome.Run.Entry, &entryValue); err != nil {
+			return AutoCompactionRan
+		}
+		compaction := map[string]any{"entry": entryValue, "event": CompactionEndSuccess("threshold", resultValue, false, nil)}
+		end, err := EngineEventValue("compaction", compaction)
+		if err != nil || (emit != nil && !emit(end)) {
+			return AutoCompactionCancelled
+		}
+		return AutoCompactionCompacted
+	}
+	kind := CompactionFailed
+	message := "Auto-compaction failed: " + outcome.Error
+	if outcome.Kind == "skipped" {
+		kind = CompactionSkipped
+		message = "Auto-compaction skipped: " + outcome.Message
+	}
+	if outcome.Kind == "aborted" {
+		kind = CompactionCancelled
+		message = "Compaction cancelled"
+	}
+	row, endPayload := UnsuccessfulCompactionEvents(CompactionThreshold, kind, message)
+	custom, err := EngineEventValue("custom_message", row)
+	if err != nil || (emit != nil && !emit(custom)) {
+		return AutoCompactionCancelled
+	}
+	end, err := EngineEventValue("compaction", map[string]any{"entry": nil, "event": endPayload})
+	if err != nil || (emit != nil && !emit(end)) {
+		return AutoCompactionCancelled
+	}
+	return AutoCompactionRan
 }
