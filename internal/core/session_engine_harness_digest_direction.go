@@ -3,6 +3,9 @@ package core
 // recentMessageTextsNewestFirst selects the newest four user/assistant texts,
 // in reverse chronological order, for harness-digest relevance ranking.
 func recentMessageTextsNewestFirst(texts []string) []string {
+	if len(texts) == 0 {
+		return nil
+	}
 	start := len(texts) - 4
 	if start < 0 {
 		start = 0
