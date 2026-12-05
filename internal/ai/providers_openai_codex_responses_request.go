@@ -55,7 +55,7 @@ func ExtractAccountID(token string) (string, error) {
 	return account, nil
 }
 func CreateCodexRequestID() string {
-	return fmt.Sprintf("codex_%d_%d", time.Now().UnixMilli(), os.Getpid())
+	return fmt.Sprintf("codex_%d_%s", time.Now().UnixMilli(), ShortHash(fmt.Sprint(os.Getpid()))[:8])
 }
 
 type Header = [2]string
