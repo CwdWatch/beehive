@@ -183,6 +183,38 @@ func sessionPathIDs(parents map[string]*string, leaf string) map[string]bool {
 	return ids
 }
 
+// openPathTo reads only the selected ancestry and labels into a temporary fork source.
+func (s *SessionFile) openPathTo(target string) (*SessionFile, error) {
+	parents := make(map[string]*string)
+	var labels []string
+	err := forEachSessionRow[sessionRowLinks](s.Path, func(row sessionRowLinks) error {
+		parents[row.ID] = row.ParentID
+		if row.Type == "label" {
+			labels = append(labels, row.ID)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	wanted := sessionPathIDs(parents, target)
+	if len(wanted) == 0 {
+		return nil, nil
+	}
+	for _, id := range labels {
+		wanted[id] = true
+	}
+	path := &SessionFile{Path: s.Path, Header: s.Header, byID: make(map[string]int, len(wanted))}
+	err = forEachSessionRow[SessionStoreEntry](s.Path, func(entry SessionStoreEntry) error {
+		if wanted[entry.ID] {
+			path.byID[entry.ID] = len(path.Entries)
+			path.Entries = append(path.Entries, entry)
+		}
+		return nil
+	})
+	return path, err
+}
+
 // StreamBranchExport writes the selected branch as a linear parent chain.
 func StreamBranchExport(source string, leafID *string, header json.RawMessage, output string) error {
 	parents := map[string]*string{}

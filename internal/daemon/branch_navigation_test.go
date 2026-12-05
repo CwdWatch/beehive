@@ -38,6 +38,33 @@ func TestPrepareSessionForkAtMessageAndBeforeMessage(t *testing.T) {
 	}
 }
 
+func TestPrepareSessionForkStreamsOlderWindowedBranch(t *testing.T) {
+	dir := t.TempDir()
+	store := NewSessionFile(dir, nil, 0)
+	store.Path = filepath.Join(dir, "source.jsonl")
+	const stamp = "2026-01-01T00:00:00.000Z"
+	target := store.AppendMessage(json.RawMessage(`{"role":"user","content":"fork here"}`), stamp)
+	later := store.AppendMessage(json.RawMessage(`{"role":"assistant","content":"not in fork"}`), stamp)
+	if err := store.Rewrite(); err != nil {
+		t.Fatal(err)
+	}
+	label := "bookmark"
+	if _, err := store.AppendLabelChange(target, &label); err != nil {
+		t.Fatal(err)
+	}
+	store.Entries, store.byID = store.Entries[1:], map[string]int{later: 0, store.LeafID: 1}
+	store.SetWindowView(SessionWindowView{LoadedEntries: 2, RetainedIDs: map[string]bool{later: true, store.LeafID: true}})
+	t.Cleanup(store.ClearWindowView)
+	forked, _, err := PrepareSessionFork(store, target, "at", dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	labels := NewLabelState(forked.Entries)
+	if len(forked.Entries) != 2 || forked.Entries[0].ID != target || labels.Labels[target] != label || len(store.Entries) != 2 {
+		t.Fatalf("fork did not copy just the selected ancestry and its label: %#v", forked.Entries)
+	}
+}
+
 func TestPrepareSessionForkRejectsNonUserReplayTarget(t *testing.T) {
 	store := &SessionFile{Header: SessionHeader{ID: "source"}, Entries: []SessionStoreEntry{{ID: "tool-1", Type: "tool_call"}}, byID: map[string]int{"tool-1": 0}, LeafID: "tool-1"}
 	if _, _, err := PrepareSessionFork(store, "tool-1", "before", ""); err == nil {

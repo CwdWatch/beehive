@@ -168,11 +168,16 @@ func PrepareSessionFork(source *SessionFile, entryID, position, sessionDir strin
 	if source == nil {
 		return nil, nil, fmt.Errorf("session is still initializing")
 	}
-	store := *source
-	store.Entries = append([]SessionStoreEntry(nil), source.Entries...)
-	store.byID = make(map[string]int, len(source.byID))
-	for id, index := range source.byID {
-		store.byID[id] = index
+	store := source
+	if _, windowed := source.windowView(); windowed {
+		var err error
+		store, err = source.openPathTo(entryID)
+		if err != nil {
+			return nil, nil, err
+		}
+		if store == nil {
+			return nil, nil, fmt.Errorf("Invalid entry ID for forking")
+		}
 	}
 	target, ok := store.Entry(entryID)
 	if !ok {
@@ -192,10 +197,11 @@ func PrepareSessionFork(source *SessionFile, entryID, position, sessionDir strin
 	}
 	if leaf != nil {
 		if store.Path == "" {
-			if err := store.ReplaceWithBranch(leaf); err != nil {
+			forked := *store
+			if err := forked.ReplaceWithBranch(leaf); err != nil {
 				return nil, nil, err
 			}
-			return &store, selectedText, nil
+			return &forked, selectedText, nil
 		}
 		if sessionDir == "" {
 			sessionDir = filepath.Dir(store.Path)
