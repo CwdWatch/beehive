@@ -61,6 +61,9 @@ func TestWorkerInputPauseLeaseOwnershipAndCancellation(t *testing.T) {
 		serverResult <- rosterReply{command: envelope.Command}
 	}()
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "s1", SupervisorSocketPath: socketPath, Token: "token"}, nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	worker.rosterPushes = SpawnWorkerRosterPushQueue(worker, ctx.Done())
 	worker.Core.Created = true
 	acquired := worker.HandleAcquireSessionInputPause(json.RawMessage(`{"leaseKey":"editor","clientId":"client"}`))
 	if !acquired.Success {
