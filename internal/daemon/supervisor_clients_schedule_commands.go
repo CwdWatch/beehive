@@ -392,15 +392,16 @@ func (s *Supervisor) listAgentPeers(request clientCommandContext) (ClientDispatc
 	for _, resident := range s.LiveWorkersInCreationOrder() {
 		liveByID[resident.WorkerID] = resident
 	}
+	requesterDescriptor := requester.DescriptorSnapshot()
 	var caller *FamilyIdentity
 	if contextHealth {
-		activeID := requester.Descriptor.RootActiveSessionID
+		activeID := requesterDescriptor.RootActiveSessionID
 		for _, raw := range entries {
 			var entry struct {
 				WorkerID *string        `json:"workerId"`
 				Summary  map[string]any `json:"summary"`
 			}
-			if json.Unmarshal(raw, &entry) == nil && entry.WorkerID != nil && *entry.WorkerID == requester.WorkerID && entry.Summary != nil && summaryStringOr(entry.Summary, "activeSessionId", "") == activeID && sameWorkerInstanceExact(entry.Summary, requester.Descriptor.WorkerInstanceID) {
+			if json.Unmarshal(raw, &entry) == nil && entry.WorkerID != nil && *entry.WorkerID == requester.WorkerID && entry.Summary != nil && summaryStringOr(entry.Summary, "activeSessionId", "") == activeID && sameWorkerInstanceExact(entry.Summary, requesterDescriptor.WorkerInstanceID) {
 				identity := FamilyIdentityFromSummary(entry.Summary, activeID)
 				caller = &identity
 				break
@@ -422,8 +423,9 @@ func (s *Supervisor) listAgentPeers(request clientCommandContext) (ClientDispatc
 			continue
 		}
 		summary := entry.Summary
+		descriptor := resident.DescriptorSnapshot()
 		activeID := summaryStringOr(summary, "activeSessionId", summaryStringOr(summary, "id", ""))
-		if activeID == "" || activeID != resident.Descriptor.RootActiveSessionID || !sameWorkerInstance(summary, resident.Descriptor.WorkerInstanceID) {
+		if activeID == "" || activeID != descriptor.RootActiveSessionID || !sameWorkerInstance(summary, descriptor.WorkerInstanceID) {
 			continue
 		}
 		if contextHealth {

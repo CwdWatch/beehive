@@ -39,6 +39,66 @@ func TestPeerSnapshotMustMatchCurrentWorkerInstance(t *testing.T) {
 	}
 }
 
+func TestListAgentPeersExcludesStaleWorkerInstanceSnapshot(t *testing.T) {
+	currentInstance := "peer-current"
+	requester := NewResidentWorker("requester", WorkerDescriptor{AuthenticationToken: "request-token", Lifecycle: "ready", RootActiveSessionID: "request-active"}, "")
+	requester.route.Connected = true
+	requester.route.SessionReady = true
+	peer := NewResidentWorker("peer", WorkerDescriptor{Lifecycle: "ready", RootActiveSessionID: "peer-active", WorkerInstanceID: &currentInstance}, "")
+	peer.route.Connected = true
+	peer.route.SessionReady = true
+	supervisor := &Supervisor{registry: NewSessionRegistry(), lastPublishedRoster: map[string]json.RawMessage{}}
+	supervisor.registry.Insert(requester)
+	supervisor.registry.Insert(peer)
+	staleRow, err := json.Marshal(map[string]any{"workerId": "peer", "summary": map[string]any{
+		"activeSessionId": "peer-active", "sessionId": "peer-session", "workerInstanceId": "peer-old",
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	supervisor.lastPublishedRoster["peer-agent"] = staleRow
+	payload := json.RawMessage(`{"workerToken":"request-token"}`)
+	request := clientCommandContext{ctx: context.Background(), envelope: ParsedDaemonCommand{ID: "id", Type: "list_agent_peers", Command: payload}}
+	result, handled := supervisor.listAgentPeers(request)
+	if !handled || len(result.Frames) != 1 {
+		t.Fatalf("expected one response; handled=%v frames=%d", handled, len(result.Frames))
+	}
+	var response struct {
+		Success bool `json:"success"`
+		Data    struct {
+			Peers []map[string]any `json:"peers"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(result.Frames[0], &response); err != nil {
+		t.Fatal(err)
+	}
+	if !response.Success || len(response.Data.Peers) != 0 {
+		t.Fatalf("stale roster row was exposed: %+v", response)
+	}
+}
+
+func TestListAgentPeersRejectsNegativeThresholdOnCommandPath(t *testing.T) {
+	requester := NewResidentWorker("requester", WorkerDescriptor{AuthenticationToken: "request-token"}, "")
+	supervisor := &Supervisor{registry: NewSessionRegistry()}
+	supervisor.registry.Insert(requester)
+	payload := json.RawMessage(`{"workerToken":"request-token","view":"context_health","minToolPercent":-1}`)
+	request := clientCommandContext{ctx: context.Background(), envelope: ParsedDaemonCommand{ID: "id", Type: "list_agent_peers", Command: payload}}
+	result, handled := supervisor.listAgentPeers(request)
+	if !handled || len(result.Frames) != 1 {
+		t.Fatalf("expected one failure response; handled=%v frames=%d", handled, len(result.Frames))
+	}
+	var response struct {
+		Success bool   `json:"success"`
+		Error   string `json:"error"`
+	}
+	if err := json.Unmarshal(result.Frames[0], &response); err != nil {
+		t.Fatal(err)
+	}
+	if response.Success || response.Error != "minToolPercent must be a finite nonnegative number" {
+		t.Fatalf("unexpected response: %+v", response)
+	}
+}
+
 func TestScheduleCommandManagesPassiveHeartbeat(t *testing.T) {
 	agentDir := t.TempDir()
 	artifactDir := filepath.Join(agentDir, "session-artifacts", "session")
