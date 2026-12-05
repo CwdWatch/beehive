@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strings"
 	"time"
 )
 
@@ -74,11 +73,20 @@ type HarnessState struct {
 	Refinements []HarnessRefinementEvent                   `json:"refinements"`
 }
 type AppliedRefinementEdit struct {
-	Action  RefinementAction `json:"action"`
-	Kind    RefinementKind   `json:"kind"`
-	ID      string           `json:"id"`
-	Applied bool             `json:"applied"`
-	Reason  string           `json:"reason,omitempty"`
+	Action    RefinementAction `json:"action"`
+	Kind      RefinementKind   `json:"kind"`
+	ID        string           `json:"id"`
+	Title     *string          `json:"title,omitempty"`
+	Content   *string          `json:"content,omitempty"`
+	Path      *string          `json:"path,omitempty"`
+	Reference map[string]any   `json:"reference,omitempty"`
+	Arguments map[string]any   `json:"arguments,omitempty"`
+	Metadata  map[string]any   `json:"metadata,omitempty"`
+	Before    *HarnessEntry    `json:"before,omitempty"`
+	After     *HarnessEntry    `json:"after,omitempty"`
+	Applied   bool             `json:"applied"`
+	Error     *string          `json:"error,omitempty"`
+	Reason    string           `json:"reason,omitempty"`
 }
 type RefinementResult struct {
 	ID              string                  `json:"id"`
@@ -250,5 +258,28 @@ func MergeRefinementHistory(histories ...[]RefinementResult) []RefinementResult 
 func FormatRefinementNoticeBody(r RefinementResult) string {
 	return fmt.Sprintf("Refinement %s: %s", r.ID, r.Summary)
 }
-func InferRefinementResultScope(r RefinementResult) *HarnessScope { return r.Scope }
-func nowRefinementISO() string                                    { return time.Now().UTC().Format(time.RFC3339Nano) }
+func InferRefinementResultScope(result RefinementResult) *HarnessScope {
+	if result.Scope != nil {
+		scope := *result.Scope
+		return &scope
+	}
+	scopes := make(map[HarnessScope]bool)
+	for _, edit := range result.AppliedEdits {
+		entry := edit.After
+		if entry == nil {
+			entry = edit.Before
+		}
+		if entry != nil && entry.Scope != nil {
+			scopes[*entry.Scope] = true
+		}
+	}
+	if len(scopes) != 1 {
+		return nil
+	}
+	for scope := range scopes {
+		value := scope
+		return &value
+	}
+	return nil
+}
+func nowRefinementISO() string { return time.Now().UTC().Format(time.RFC3339Nano) }
