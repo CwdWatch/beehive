@@ -6,6 +6,9 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+
+	"github.com/csmoke66/beehive/internal/core"
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 // rpcSessionCommand handles commands whose state is owned by the live in-process session.
@@ -35,9 +38,18 @@ func rpcSessionCommand(ctx context.Context, state *RPCState, command RPCCommand)
 		err := state.Session.ReplaceLocked(ctx, RPCEngineRequest{Kind: "open", SessionPath: path})
 		unlock()
 		if err != nil {
+			engine := state.Session.Handle().Engine
+			resumeRPCQueuePump(state)
+			kickRPCQueuePump(ctx, state, engine)
 			return fail(err.Error())
 		}
+		engine := state.Session.Handle().Engine
+		resumeRPCQueuePump(state)
+		kickRPCQueuePump(ctx, state, engine)
 		return ok(RPCResponseData{Present: true, Value: map[string]any{"cancelled": false}})
+	case "observe":
+		activeSessionID, _ := payload["activeSessionId"].(string)
+		return fail("Unknown active session: " + activeSessionID)
 	case "fork":
 		entryID, entryOK := payload["entryId"].(string)
 		if !entryOK {
@@ -45,11 +57,7 @@ func rpcSessionCommand(ctx context.Context, state *RPCState, command RPCCommand)
 		}
 		return rpcForkSession(ctx, state, command, entryID, false)
 	case "clone":
-		leaf := manager.GetLeafID()
-		if leaf == nil {
-			return fail("Cannot clone session: no current entry selected")
-		}
-		return rpcForkSession(ctx, state, command, *leaf, true)
+		return rpcForkSession(ctx, state, command, "", true)
 	case "set_session_name":
 		nameValue, ok := payload["name"].(string)
 		if !ok {
@@ -60,7 +68,8 @@ func rpcSessionCommand(ctx context.Context, state *RPCState, command RPCCommand)
 			return fail("Session name cannot be empty")
 		}
 		unlock := state.Session.ReplacementLease()
-		_, err := manager.AppendSessionInfo(nameValue)
+		current := state.Session.Handle()
+		_, err := current.Engine.Session.Session.AppendSessionInfo(nameValue)
 		if err != nil {
 			unlock()
 			return fail(err.Error())
@@ -110,16 +119,16 @@ func rpcSessionCommand(ctx context.Context, state *RPCState, command RPCCommand)
 	case "export_html":
 		return rpcExportSession(ctx, state, command)
 	case "get_session_stats":
-		file := manager.SessionFile()
-		if file == "" {
-			return fail("Cannot get session stats for an in-memory session")
+		stateSnapshot := engine.Session.Agent.State()
+		messages := make([]json.RawMessage, 0, len(stateSnapshot.Messages))
+		for _, message := range stateSnapshot.Messages {
+			raw, err := json.Marshal(message)
+			if err != nil {
+				return fail(fmt.Sprintf("Cannot encode session message: %v", err))
+			}
+			messages = append(messages, raw)
 		}
-		store, err := OpenSessionFile(file)
-		if err != nil {
-			return fail(err.Error())
-		}
-		stats := SessionStats(store, &handle.Model.ContextWindow)
-		return ok(RPCResponseData{Present: true, Value: stats})
+		return ok(RPCResponseData{Present: true, Value: rpcLiveSessionStats(manager, messages, handle.Model.ContextWindow)})
 	case "get_commands":
 		entries := []any{}
 		for _, template := range engine.PromptTemplates {
@@ -157,7 +166,7 @@ func rpcSessionCommand(ctx context.Context, state *RPCState, command RPCCommand)
 	case "bash":
 		return fail("Bash execution requires the session bash executor, which is not linked into the in-process RPC transport yet; the daemon-attached RPC transport serves it")
 	default:
-		return nil, false
+		return fail("Unknown command: " + name)
 	}
 }
 
@@ -189,10 +198,17 @@ func rpcUserEntryText(message any) (string, bool) {
 
 func rpcForkSession(ctx context.Context, state *RPCState, command RPCCommand, entryID string, clone bool) (map[string]any, bool) {
 	name := command.Command
-	handle := state.Session.Handle()
-	manager := handle.Engine.Session.Session
 	unlock := state.Session.ReplacementLease()
 	defer unlock()
+	handle := state.Session.Handle()
+	manager := handle.Engine.Session.Session
+	if clone {
+		leaf := manager.GetLeafID()
+		if leaf == nil {
+			return RPCError(command.ID, command.HasID, name, "Cannot clone session: no current entry selected"), true
+		}
+		entryID = *leaf
+	}
 	if err := manager.EnsureFullHistory(); err != nil {
 		return RPCError(command.ID, command.HasID, name, fmt.Sprintf("Cannot hydrate the session history: %v", err)), true
 	}
@@ -235,11 +251,32 @@ func rpcForkSession(ctx context.Context, state *RPCState, command RPCCommand, en
 			forkedPath = prepared.Path
 		}
 		if err := state.Session.ReplaceLocked(ctx, RPCEngineRequest{Kind: "open", SessionPath: forkedPath}); err != nil {
+			engine := state.Session.Handle().Engine
+			resumeRPCQueuePump(state)
+			kickRPCQueuePump(ctx, state, engine)
 			return RPCError(command.ID, command.HasID, name, err.Error()), true
 		}
+		engine := state.Session.Handle().Engine
+		resumeRPCQueuePump(state)
+		kickRPCQueuePump(ctx, state, engine)
 	} else {
-		entries := manager.GetBranch(leaf)
-		if err := handle.Engine.Session.RebuildBranchContext(entries); err != nil {
+		state.SessionOps.Lock()
+		defer state.SessionOps.Unlock()
+		entries := []*types.FileEntry(nil)
+		if leaf != nil {
+			entries = manager.GetBranch(leaf)
+		}
+		if err := handle.Engine.Session.Agent.WaitForIdle(ctx); err != nil {
+			return RPCError(command.ID, command.HasID, name, err.Error()), true
+		}
+		handle.Engine.Session.DiscardCompactAutoRefine()
+		branch := make([]types.FileEntry, 0, len(entries))
+		for _, entry := range entries {
+			if entry != nil {
+				branch = append(branch, *entry)
+			}
+		}
+		if err := handle.Engine.Session.RebuildBranchContext(branch); err != nil {
 			return RPCError(command.ID, command.HasID, name, err.Error()), true
 		}
 	}
@@ -252,19 +289,147 @@ func rpcForkSession(ctx context.Context, state *RPCState, command RPCCommand, en
 
 func rpcExportSession(ctx context.Context, state *RPCState, command RPCCommand) (map[string]any, bool) {
 	_ = ctx
-	manager := state.Session.Handle().Engine.Session.Session
+	handle := state.Session.Handle()
+	manager := handle.Engine.Session.Session
 	file := manager.GetSessionFile()
 	if file == nil {
 		return RPCError(command.ID, command.HasID, command.Command, "Cannot export an in-memory session"), true
 	}
-	output, _ := command.Payload["outputPath"].(string)
+	if err := manager.EnsureFullHistory(); err != nil {
+		return RPCError(command.ID, command.HasID, command.Command, fmt.Sprintf("Cannot hydrate the session history: %v", err)), true
+	}
+	header := json.RawMessage("null")
+	var err error
+	if sessionHeader := manager.GetHeader(); sessionHeader != nil {
+		header, err = json.Marshal(sessionHeader)
+		if err != nil {
+			return RPCError(command.ID, command.HasID, command.Command, err.Error()), true
+		}
+		var headerFields map[string]json.RawMessage
+		if err := json.Unmarshal(header, &headerFields); err != nil {
+			return RPCError(command.ID, command.HasID, command.Command, err.Error()), true
+		}
+		headerFields["type"] = json.RawMessage(`"session"`)
+		header, err = json.Marshal(headerFields)
+		if err != nil {
+			return RPCError(command.ID, command.HasID, command.Command, err.Error()), true
+		}
+	}
+	allEntries := manager.GetAllEntries()
+	entries := make([]json.RawMessage, 0, len(allEntries))
+	for _, entry := range allEntries {
+		raw, err := json.Marshal(entry)
+		if err != nil {
+			return RPCError(command.ID, command.HasID, command.Command, err.Error()), true
+		}
+		entries = append(entries, raw)
+	}
+	stateSnapshot := handle.Engine.Session.Agent.State()
+	tools := make([]json.RawMessage, 0, len(stateSnapshot.Tools))
+	for _, tool := range stateSnapshot.Tools {
+		raw, err := json.Marshal(map[string]any{"name": tool.Name(), "description": tool.Description(), "parameters": tool.Parameters()})
+		if err != nil {
+			return RPCError(command.ID, command.HasID, command.Command, err.Error()), true
+		}
+		tools = append(tools, raw)
+	}
+	systemPrompt := handle.Engine.SystemPrompt
+	data := core.SessionExportData{Header: header, Entries: entries, LeafID: manager.GetLeafID(), SystemPrompt: &systemPrompt, Tools: tools}
 	var outputPath *string
-	if output != "" {
+	if output, ok := command.Payload["outputPath"].(string); ok {
 		if !filepath.IsAbs(output) {
 			output = filepath.Join(manager.CWD(), output)
 		}
 		outputPath = &output
 	}
-	// The Go core renderer requires bundled assets and a resolved theme. This RPC transport has no asset/theme provider.
-	return RPCError(command.ID, command.HasID, command.Command, "Session HTML export assets and theme are not configured for the in-process RPC transport"), true
+	path, err := core.ExportSessionToHTML(data, *file, outputPath)
+	if err != nil {
+		return RPCError(command.ID, command.HasID, command.Command, err.Error()), true
+	}
+	return RPCSuccess(command.ID, command.HasID, command.Command, RPCResponseData{Present: true, Value: map[string]any{"path": path}}), true
+}
+
+// rpcLiveSessionStats mirrors Rust's get_session_stats: role counts come from the
+// current agent context, while token/cost totals come from the active persisted branch.
+func rpcLiveSessionStats(manager *core.SessionManager, messages []json.RawMessage, contextWindow uint64) map[string]any {
+	counts := map[string]uint64{"userMessages": 0, "assistantMessages": 0, "toolCalls": 0, "toolResults": 0}
+	for _, raw := range messages {
+		var message map[string]json.RawMessage
+		if json.Unmarshal(raw, &message) != nil {
+			continue
+		}
+		var role string
+		_ = json.Unmarshal(message["role"], &role)
+		switch role {
+		case "user":
+			counts["userMessages"]++
+		case "assistant":
+			counts["assistantMessages"]++
+			var blocks []map[string]json.RawMessage
+			if json.Unmarshal(message["content"], &blocks) == nil {
+				for _, block := range blocks {
+					var typ string
+					_ = json.Unmarshal(block["type"], &typ)
+					if typ == "toolCall" {
+						counts["toolCalls"]++
+					}
+				}
+			}
+		case "toolResult":
+			counts["toolResults"]++
+		}
+	}
+	branch := rpcCoreEntriesPointers(manager.GetBranch(nil))
+	all := branch
+	if manager.ErrorIfWindowed() == nil {
+		all = rpcCoreEntries(manager.GetAllEntries())
+	}
+	_, spend := ComputeOwnAndTotalUsage(branch, all)
+	sessionFile := any(nil)
+	if file := manager.GetSessionFile(); file != nil {
+		sessionFile = *file
+	}
+	result := map[string]any{"sessionFile": sessionFile, "sessionId": manager.GetSessionID(), "userMessages": counts["userMessages"], "assistantMessages": counts["assistantMessages"], "toolCalls": counts["toolCalls"], "toolResults": counts["toolResults"], "totalMessages": counts["userMessages"] + counts["assistantMessages"], "tokens": map[string]uint64{"input": spend.Input, "output": spend.Output, "cacheRead": spend.CacheRead, "cacheWrite": spend.CacheWrite, "total": spend.Input + spend.Output + spend.CacheRead + spend.CacheWrite}, "cost": spend.Cost.Total}
+	if contextWindow > 0 {
+		anchor := -1
+		var usage json.RawMessage
+		for i, raw := range messages {
+			if valid := types.ValidAssistantUsage(raw); len(valid) > 0 {
+				anchor = i
+				usage = valid
+			}
+		}
+		var tokens uint64
+		start := 0
+		if anchor >= 0 {
+			tokens = types.CalculateContextTokens(usage)
+			start = anchor + 1
+		}
+		for _, raw := range messages[start:] {
+			tokens += types.EstimateTokens(raw)
+		}
+		result["contextUsage"] = map[string]any{"tokens": tokens, "contextWindow": contextWindow, "percent": float64(tokens) / float64(contextWindow) * 100}
+	}
+	return result
+}
+
+func rpcCoreEntries(entries []types.FileEntry) []SessionEntry {
+	out := make([]SessionEntry, 0, len(entries))
+	for _, entry := range entries {
+		fields := make(map[string]any, len(entry.Fields.Values))
+		for key, raw := range entry.Fields.Values {
+			fields[key] = json.RawMessage(append([]byte(nil), raw...))
+		}
+		out = append(out, SessionEntry{Type: entry.Type, ID: entry.ID, Fields: fields})
+	}
+	return out
+}
+func rpcCoreEntriesPointers(entries []*types.FileEntry) []SessionEntry {
+	out := make([]SessionEntry, 0, len(entries))
+	for _, entry := range entries {
+		if entry != nil {
+			out = append(out, rpcCoreEntries([]types.FileEntry{*entry})...)
+		}
+	}
+	return out
 }
