@@ -332,6 +332,8 @@ func (w *Worker) DispatchCommand(ctx context.Context, command string, payload js
 		return w.HandleShutdown(ctx, payload)
 	case WorkerHandlerHandleUpdateSnapshot:
 		return w.HandleUpdateSnapshot()
+	case WorkerHandlerHandleRename:
+		return w.HandleRename(command, payload)
 	case WorkerHandlerHandleAbortAndClearQueue:
 		return w.HandleAbortAndClearQueue()
 	default:

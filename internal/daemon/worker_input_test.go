@@ -248,3 +248,35 @@ func TestWorkerUpdateSnapshotPersistsQueueLanes(t *testing.T) {
 		t.Fatalf("persisted queue snapshot: %+v", snapshot)
 	}
 }
+
+func TestWorkerRenamePersistsAndEmitsSessionNameChanges(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "session.jsonl")
+	if err := os.WriteFile(path, []byte(`{"id":"s1","timestamp":"2024-01-01T00:00:00Z","cwd":"/tmp"}`+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	store, err := OpenSessionFileWindowed(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
+	worker.Core.Created = true
+	worker.Core.Store = store
+	events, _, unsubscribe := worker.Events.SubscribeFrom()
+	defer unsubscribe()
+	response := worker.DispatchCommand(context.Background(), "rename", json.RawMessage(`{"name":"first"}`))
+	if !response.Success {
+		t.Fatalf("rename: %+v", response)
+	}
+	response = worker.DispatchCommand(context.Background(), "set_session_name", json.RawMessage(`{"name":"second","renamedBy":"parent"}`))
+	if !response.Success {
+		t.Fatalf("rename: %+v", response)
+	}
+	if len(store.Entries) != 3 || store.Entries[1].Type != "session_info" || store.Entries[2].Type != "custom" {
+		t.Fatalf("rename entries: %+v", store.Entries)
+	}
+	for range 2 {
+		if frame := <-events; frame.OutboundType != "session_event" {
+			t.Fatalf("event frame: %+v", frame)
+		}
+	}
+}

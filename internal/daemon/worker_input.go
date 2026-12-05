@@ -3,6 +3,7 @@ package daemon
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/csmoke66/beehive/internal/core"
@@ -572,4 +573,61 @@ func (w *Worker) HandleUpdateSnapshot() DaemonResponse {
 	}
 	data := map[string]any{"activeSessionId": core.ActiveSessionID, "sessionId": sessionID, "sessionFile": sessionFile, "cwd": core.CWD, "generation": core.Generation, "runtimeMetadata": map[string]any{"kind": core.RuntimeKind, "rlmChildId": core.RLMChildID, "parentSessionId": core.ParentSessionID, "rlmDepth": core.RLMDepth}, "queue": map[string]any{"actions": core.LastActionSnapshot, "steering": messages(core.Steering), "followUps": messages(core.FollowUp)}, "busy": core.Busy, "compacting": core.Compacting}
 	return responseSuccess(nil, command, data)
+}
+
+const sessionRenamedCustomType = "session_renamed"
+
+// HandleRename persists the session name and announces the change to listeners.
+func (w *Worker) HandleRename(command string, payload json.RawMessage) DaemonResponse {
+	fail := func(text string) DaemonResponse { return responseFailure(nil, command, text, nil) }
+	if w == nil || w.Core == nil {
+		return fail("Session is not available")
+	}
+	var request struct {
+		Name      string `json:"name"`
+		RenamedBy string `json:"renamedBy"`
+	}
+	if json.Unmarshal(payload, &request) != nil {
+		return fail("Invalid session name")
+	}
+	if strings.TrimSpace(request.Name) == "" {
+		return fail("Session name cannot be empty")
+	}
+	w.Mu.Lock()
+	if !w.Core.Created || w.Core.Store == nil {
+		w.Mu.Unlock()
+		return fail("Session is not available")
+	}
+	store := w.Core.Store
+	var previous string
+	for i := len(store.Entries) - 1; i >= 0; i-- {
+		entry := store.Entries[i]
+		if entry.Type == "session_info" {
+			if raw, ok := entry.Fields["name"]; ok {
+				_ = json.Unmarshal(raw, &previous)
+				break
+			}
+		}
+	}
+	nameRaw, _ := json.Marshal(request.Name)
+	if _, err := store.PersistEntry("session_info", map[string]json.RawMessage{"name": nameRaw}, NowISO()); err != nil {
+		w.Mu.Unlock()
+		return fail(err.Error())
+	}
+	if previous != "" && previous != request.Name {
+		content := fmt.Sprintf("Session renamed `%s` -> `%s`", previous, request.Name)
+		if request.RenamedBy == "parent" {
+			content += " by parent"
+		}
+		customType, _ := json.Marshal(sessionRenamedCustomType)
+		data, _ := json.Marshal(map[string]any{"content": content, "display": true})
+		if _, err := store.PersistEntry("custom", map[string]json.RawMessage{"customType": customType, "data": data}, NowISO()); err != nil {
+			w.Mu.Unlock()
+			return fail(err.Error())
+		}
+	}
+	w.Mu.Unlock()
+	event, _ := json.Marshal(map[string]any{"type": "session_info_changed", "name": request.Name})
+	w.Events.Send(SessionEventFrame(event))
+	return responseSuccess(nil, command, map[string]any{"name": request.Name})
 }
