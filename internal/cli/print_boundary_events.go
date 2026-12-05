@@ -52,11 +52,6 @@ func (b *TurnBoundary) endUnsuccessfully(engine *core.SessionEngine, reason core
 	}
 	b.emitJSON(event)
 }
-func (b *TurnBoundary) emitJSON(event map[string]any) {
-	if b.jsonMode && b.sink != nil {
-		b.sink(event)
-	}
-}
 func customRowWireValue(row types.CustomMessage) json.RawMessage {
 	raw, err := json.Marshal(struct {
 		Type   string              `json:"type"`
