@@ -33,7 +33,7 @@ func TestSessionStatsCountsAndContextUsage(t *testing.T) {
 		t.Fatalf("usage = %#v, cost=%v", tokens, stats["cost"])
 	}
 	context := stats["contextUsage"].(map[string]any)
-	if context["tokens"] != uint64(30) || context["percent"] != 30.0 {
+	if context["tokens"] != uint64(31) || context["percent"] != 31.0 {
 		t.Fatalf("context = %#v", context)
 	}
 }

@@ -54,7 +54,7 @@ func TestHandleGetModelCatalogFiltersOrdersAndMemoizesBadges(t *testing.T) {
 	if want := []string{"a/one", "a/two", "z/hidden", "z/two"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("models = %v, want %v", got, want)
 	}
-	if want := []string{"a", "z"}; !reflect.DeepEqual(data["configuredProviders"], want) {
+	if want := []any{"a", "z"}; !reflect.DeepEqual(data["configuredProviders"], want) {
 		t.Fatalf("providers = %#v", data["configuredProviders"])
 	}
 	if want := []string{"a/one", "a/two", "z/two"}; !reflect.DeepEqual(data["daybreakBlueModels"], want) {

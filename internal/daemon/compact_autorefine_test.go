@@ -36,7 +36,11 @@ func TestCompactAutoRefineWaitsForSettledTurnAndPreservesPendingDuringCooldown(t
 	if !review.Pending() {
 		t.Fatal("cooldown should preserve pending for retry")
 	}
+	if review.Consume(now.Add(time.Minute)) {
+		t.Fatal("review should wait for a settled turn after cooldown")
+	}
+	review.NoteSettledTurn()
 	if !review.Consume(now.Add(time.Minute)) {
-		t.Fatal("review should consume when cooldown expires")
+		t.Fatal("review should consume after cooldown and a settled turn")
 	}
 }
