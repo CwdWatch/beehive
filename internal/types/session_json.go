@@ -109,7 +109,7 @@ func validFileEntry(kind string, m map[string]json.RawMessage) bool {
 	switch kind {
 	case "session":
 		var id, timestamp, cwd string
-		return json.Unmarshal(m["id"], &id) == nil && id != "" && !strings.ContainsAny(id, "/\\:") && id != "." && id != ".." && json.Unmarshal(m["timestamp"], &timestamp) == nil && json.Unmarshal(m["cwd"], &cwd) == nil
+		return jsonStringValue(m["id"], &id) && id != "" && !strings.ContainsAny(id, "/\\:") && id != "." && id != ".." && jsonStringValue(m["timestamp"], &timestamp) && jsonStringValue(m["cwd"], &cwd) && validOptionalUint32(m, "version") && validOptionalString(m, "parentSession") && validOptionalUint64(m, "rlmDepth") && validOptionalGit(m, "git")
 	case "message":
 		var msg map[string]json.RawMessage
 		if json.Unmarshal(m["message"], &msg) != nil || msg == nil {
@@ -121,27 +121,37 @@ func validFileEntry(kind string, m map[string]json.RawMessage) bool {
 		}
 		return validAgentMessage(role, msg)
 	case "tool_started":
-		return has("toolCallId") && has("toolName") && has("args")
+		return isStringObjectField(m, "toolCallId") && isStringObjectField(m, "toolName") && len(m["args"]) > 0
 	case "tool_progress":
-		return has("toolCallId") && has("toolName") && has("elapsedMs")
+		return isStringObjectField(m, "toolCallId") && isStringObjectField(m, "toolName") && isUintObjectField(m, "elapsedMs")
 	case "thinking_level_change":
-		return has("thinkingLevel")
+		return isStringObjectField(m, "thinkingLevel")
 	case "service_tier_change":
-		return true
+		if !has("serviceTier") {
+			return true
+		}
+		if string(m["serviceTier"]) == "null" {
+			return true
+		}
+		var v string
+		if json.Unmarshal(m["serviceTier"], &v) != nil {
+			return false
+		}
+		return v == "auto" || v == "default" || v == "flex" || v == "scale" || v == "priority"
 	case "model_change":
-		return has("provider") && has("modelId")
+		return isStringObjectField(m, "provider") && isStringObjectField(m, "modelId")
 	case "compaction":
-		return has("summary") && has("firstKeptEntryId") && has("tokensBefore")
+		return isStringObjectField(m, "summary") && isStringObjectField(m, "firstKeptEntryId") && isUintObjectField(m, "tokensBefore") && (len(m["usage"]) == 0 || string(m["usage"]) == "null" || validUsage(m["usage"]))
 	case "branch_summary":
-		return has("fromId") && has("summary")
+		return isStringObjectField(m, "fromId") && isStringObjectField(m, "summary") && (len(m["usage"]) == 0 || string(m["usage"]) == "null" || validUsage(m["usage"]))
 	case "custom":
-		return has("customType")
+		return isStringObjectField(m, "customType")
 	case "child_usage_attributed":
-		return has("targetId") && has("childUsage") && has("aggregateUsage")
+		return isStringObjectField(m, "targetId") && validUsage(m["childUsage"]) && validUsage(m["aggregateUsage"])
 	case "label":
-		return has("targetId")
+		return isStringObjectField(m, "targetId") && (len(m["label"]) == 0 || string(m["label"]) == "null" || isStringObjectField(m, "label"))
 	case "session_info":
-		return true
+		return len(m["name"]) == 0 || string(m["name"]) == "null" || isStringObjectField(m, "name")
 	case "session_state":
 		var s map[string]json.RawMessage
 		if json.Unmarshal(m["state"], &s) != nil {
@@ -153,9 +163,10 @@ func validFileEntry(kind string, m map[string]json.RawMessage) bool {
 		}
 		return status == "active" || status == "archived" || status == "crash"
 	case "git_state":
-		return has("git")
+		return validGitObject(m["git"])
 	case "custom_message":
-		return has("customType") && has("content") && has("display")
+		var display bool
+		return isStringObjectField(m, "customType") && len(m["content"]) > 0 && len(m["display"]) > 0 && string(m["display"]) != "null" && json.Unmarshal(m["display"], &display) == nil
 	default:
 		return false
 	}
@@ -308,4 +319,36 @@ func validUserBlocks(raw json.RawMessage) bool {
 		}
 	}
 	return true
+}
+
+func isStringObjectField(m map[string]json.RawMessage, key string) bool {
+	var s string
+	return jsonStringValue(m[key], &s)
+}
+func isUintObjectField(m map[string]json.RawMessage, key string) bool {
+	var n uint64
+	return len(m[key]) > 0 && string(m[key]) != "null" && json.Unmarshal(m[key], &n) == nil
+}
+func validOptionalString(m map[string]json.RawMessage, key string) bool {
+	return len(m[key]) == 0 || string(m[key]) == "null" || isStringObjectField(m, key)
+}
+func validOptionalUint32(m map[string]json.RawMessage, key string) bool {
+	if len(m[key]) == 0 || string(m[key]) == "null" {
+		return true
+	}
+	var n uint32
+	return json.Unmarshal(m[key], &n) == nil
+}
+func validOptionalUint64(m map[string]json.RawMessage, key string) bool {
+	return len(m[key]) == 0 || string(m[key]) == "null" || isUintObjectField(m, key)
+}
+func validOptionalGit(m map[string]json.RawMessage, key string) bool {
+	return len(m[key]) == 0 || string(m[key]) == "null" || validGitObject(m[key])
+}
+func validGitObject(raw json.RawMessage) bool {
+	var m map[string]json.RawMessage
+	if json.Unmarshal(raw, &m) != nil || m == nil {
+		return false
+	}
+	return validOptionalString(m, "repoUrl") && validOptionalString(m, "commit") && validOptionalString(m, "branch")
 }
