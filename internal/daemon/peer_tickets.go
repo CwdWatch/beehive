@@ -1,10 +1,11 @@
 package daemon
 
 import (
-	"crypto/rand"
-	"encoding/hex"
 	"fmt"
+	"strings"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 const PeerTransportGrantTTLMS uint64 = 10000
@@ -27,17 +28,15 @@ type PeerTransportTicket struct {
 	ExpiresAt        string `json:"expiresAt"`
 }
 
-func randomHex(bytes int) string {
-	data := make([]byte, bytes)
-	if _, err := rand.Read(data); err != nil {
-		panic(err)
-	}
-	return hex.EncodeToString(data)
-}
-
 // MintPeerGrant creates a grant with an expiry within the 10-second registration window.
 func MintPeerGrant(workerInstanceID, activeSessionID string, purpose PeerGrantPurpose, now time.Time, issuerGeneration string) PeerGrant {
-	return PeerGrant{GrantID: randomHex(16), Token: randomHex(16), ExpiresAt: now.Add(time.Duration(PeerTransportGrantTTLMS) * time.Millisecond).UTC().Format(time.RFC3339Nano), Purpose: string(purpose), WorkerInstanceID: workerInstanceID, ActiveSessionID: activeSessionID, IssuerGeneration: issuerGeneration}
+	return PeerGrant{
+		GrantID:   uuid.NewString(),
+		Token:     strings.ReplaceAll(uuid.NewString(), "-", ""),
+		ExpiresAt: time.UnixMilli(now.UnixMilli() + int64(PeerTransportGrantTTLMS)).UTC().Format("2006-01-02T15:04:05.000Z"),
+		Purpose:   string(purpose), WorkerInstanceID: workerInstanceID, ActiveSessionID: activeSessionID,
+		IssuerGeneration: issuerGeneration,
+	}
 }
 
 // EffectiveWorkerState matches the supervisor's externally reported availability state.
