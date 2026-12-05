@@ -11,7 +11,7 @@ func TestRLMChildrenGetterDoesNotBeginLiveObservation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	host := NewSupervisorChildSessions()
+	host := NewSupervisorChildSessions(nil, "", "", "")
 	engine.children = host
 	callbacks := (&Worker{Engine: engine}).workerStateGetters()
 	rows, err := callbacks.RLMChildren(context.Background())

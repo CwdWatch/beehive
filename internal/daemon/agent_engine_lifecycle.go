@@ -755,6 +755,33 @@ func (e *AgentSessionEngine) registerExtraHostHandlers(handlers *core.HostReques
 		}
 		return json.Marshal(result)
 	})
+	featureNote := func(feature, outcome string) {
+		e.buildMu.Lock()
+		live, _ := e.session.(*core.SessionEngine)
+		e.buildMu.Unlock()
+		if live != nil {
+			live.Telemetry.NoteFeatureOutcome(feature, outcome)
+		}
+	}
+	observer := NewLinkAgentObserveController(e.link, active, e.config.SupervisorLink.WorkerToken, &e.ownSummaryMu, &e.ownSummary, e.children, featureNote)
+	for name, handler := range core.RegisterAgentObserveHandlers(observer) {
+		handlers.Register(name, func(request core.HostRequestPayload) (json.RawMessage, error) {
+			var data map[string]any
+			if len(request.Data) > 0 {
+				if err := json.Unmarshal(request.Data, &data); err != nil {
+					return nil, err
+				}
+			}
+			if data == nil {
+				data = map[string]any{}
+			}
+			result, err := handler(data)
+			if err != nil {
+				return nil, err
+			}
+			return json.Marshal(result)
+		})
+	}
 	controller := NewLinkAgentMessageController(e.link, active, e.config.SupervisorLink.WorkerToken, &e.ownSummary, &e.ownSummaryMu, e.children)
 	marshalReceipt := func(receipt core.AgentMessageReceipt) json.RawMessage {
 		target := map[string]any{"activeSessionId": receipt.Target, "sessionId": ""}

@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+
+	"github.com/csmoke66/beehive/internal/core"
 )
 
 // RunWorker starts the process-local worker selected by the supervisor environment.
@@ -106,6 +108,7 @@ func workerEngineFromConfig(config WorkerConfig, queuedSteeringProbe func() bool
 		FauxScript:          fauxScript,
 		SupervisorLink:      &SupervisorLinkConfig{SocketPath: config.SupervisorSocketPath, ActiveSessionID: config.ActiveSessionID, WorkerToken: config.Token},
 		TelemetryDisabled:   config.TelemetryDisabled,
+		CronStore:           &KernelCronWiring{Store: core.NewSessionArtifactCronJobStore()},
 		QueuedSteeringProbe: queuedSteeringProbe,
 	})
 	if err == nil {

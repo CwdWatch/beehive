@@ -36,7 +36,7 @@ func TestRetirementClaimsFinishStepsOnce(t *testing.T) {
 	}
 }
 func TestSupervisorChildNotifications(t *testing.T) {
-	children := NewSupervisorChildSessions()
+	children := NewSupervisorChildSessions(nil, "", "", "")
 	var deleted string
 	var updated string
 	children.SetDeleteNotifier(func(id string) { deleted = id })
@@ -51,7 +51,7 @@ func TestSupervisorChildNotifications(t *testing.T) {
 }
 
 func TestFinishRetirementDeletesOnce(t *testing.T) {
-	children := NewSupervisorChildSessions()
+	children := NewSupervisorChildSessions(nil, "", "", "")
 	children.Register(ChildRecord{
 		ChildID:         "sub-a",
 		ActiveSessionID: "active-a",
@@ -94,7 +94,7 @@ func TestFinishRetirementDeletesOnce(t *testing.T) {
 func ptrString(s string) *string { return &s }
 
 func TestFindMatchesSelectorsInCreationOrder(t *testing.T) {
-	children := NewSupervisorChildSessions()
+	children := NewSupervisorChildSessions(nil, "", "", "")
 	children.Register(ChildRecord{ChildID: "first", SessionName: "worker"})
 	children.Register(ChildRecord{ChildID: "worker", SessionName: "other"})
 	if record := children.Find("worker"); record == nil || record.ChildID != "worker" {
@@ -161,7 +161,7 @@ func TestReseedFromLedgerRestoresLiveChildMetadata(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	children := NewSupervisorChildSessions()
+	children := NewSupervisorChildSessions(nil, "", "", "")
 	children.SetIdentity(ParentIdentity{SessionFile: &parentFile})
 	if err := children.ReseedFromLedger(ledger); err != nil {
 		t.Fatal(err)

@@ -99,7 +99,7 @@ func TestRosterFrameSequenceGap(t *testing.T) {
 
 func TestRosterWatchersEnqueueAndStop(t *testing.T) {
 	queue := NewRosterPushQueue()
-	children := NewSupervisorChildSessions()
+	children := NewSupervisorChildSessions(nil, "", "", "")
 	done := make(chan struct{})
 	SpawnRunningChildrenWatch(children, queue, done)
 	children.PublishRunning(true)

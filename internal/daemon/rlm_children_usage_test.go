@@ -60,7 +60,7 @@ func TestEmitChildUsageRetriesFrozenReportAndAdvancesCursorAfterPersistence(t *t
 }
 
 func TestForgetChildUsageRetainsRegistrationUntilReportPersists(t *testing.T) {
-	s := NewSupervisorChildSessions()
+	s := NewSupervisorChildSessions(nil, "", "", "")
 	var attempts int
 	s.SetUsageSink(usageSinkFunc(func(RLMChildUsageReport) bool {
 		attempts++

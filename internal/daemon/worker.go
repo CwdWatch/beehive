@@ -93,6 +93,7 @@ type Worker struct {
 	userBash                *UserBash
 	agentMessages           *AgentMessageIngest
 	contextTree             *ContextTreeCache
+	acpMCP                  *core.MCPManager
 	herdr                   HerdrReporter
 	herdrGeneration         atomic.Uint64
 }
@@ -128,6 +129,8 @@ func NewWorker(config WorkerConfig, engine SessionEngine) *Worker {
 	w := &Worker{Config: config, Core: NewSessionCore(config.ActiveSessionID), Events: NewEventPump(), Work: make(chan struct{}, 1), Engine: engine, stateChanged: make(chan struct{}), attachments: make(map[string][]string), releasedTokens: make(map[string]struct{}), connectionSinks: make(map[string]*ConnectionSink), peerGrants: NewPeerGrantStore(), connectionServeClosed: make(chan struct{}), userBash: NewUserBash(), agentMessages: NewAgentMessageIngest(), contextTree: NewContextTreeCache()}
 	if agentEngine, ok := engine.(*AgentSessionEngine); ok && agentEngine.config.CronStore != nil && agentEngine.config.CronStore.Store != nil {
 		hooks := NewQueueHooks(w)
+		events := w.Events
+		agentEngine.config.CronStore.Store.OnHeartbeatChange(func() { events.Send(HeartbeatsChangedFrame()) })
 		store := &workerCronJobStore{AgentCronJobStore: agentEngine.config.CronStore.Store}
 		jobs := NewScheduledJobs(store, hooks)
 		agentEngine.config.CronStore.Scheduled = jobs

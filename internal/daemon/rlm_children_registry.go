@@ -42,9 +42,10 @@ type SupervisorChildSessions struct {
 	lastNotifiedStatus map[string]string
 }
 
-func NewSupervisorChildSessions() *SupervisorChildSessions {
+func NewSupervisorChildSessions(link *SupervisorLink, agentDir, parentActiveSessionID, workerToken string) *SupervisorChildSessions {
 	s := &SupervisorChildSessions{records: map[string]*ChildRecord{}, lastNotifiedStatus: map[string]string{}}
 	s.rlmChildSessionsExtra.init()
+	s.link, s.agentDir, s.parentActiveSessionID, s.workerToken = link, agentDir, parentActiveSessionID, workerToken
 	return s
 }
 func (s *SupervisorChildSessions) Register(record ChildRecord) {

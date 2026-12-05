@@ -160,9 +160,11 @@ func NewAgentSessionEngine(config AgentEngineConfig) (*AgentSessionEngine, error
 	socketPath := ""
 	if config.SupervisorLink != nil {
 		socketPath = config.SupervisorLink.SocketPath
-		engine.children = NewSupervisorChildSessions()
 	}
 	engine.link = NewSupervisorLink(socketPath)
+	if link := config.SupervisorLink; link != nil {
+		engine.children = NewSupervisorChildSessions(engine.link, config.AgentDir, link.ActiveSessionID, link.WorkerToken)
+	}
 	if err := engine.configureCoreSessionFactory(); err != nil {
 		return nil, err
 	}

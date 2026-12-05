@@ -7,7 +7,7 @@ import (
 )
 
 func TestCloseChildrenContinuesAfterRefusedKill(t *testing.T) {
-	children := NewSupervisorChildSessions()
+	children := NewSupervisorChildSessions(nil, "", "", "")
 	children.Register(ChildRecord{ChildID: "sub-a", ActiveSessionID: "active-a"})
 	children.Register(ChildRecord{ChildID: "sub-b", ActiveSessionID: "active-b"})
 	calls := 0
@@ -32,7 +32,7 @@ func TestCloseChildrenContinuesAfterRefusedKill(t *testing.T) {
 }
 
 func TestCloseChildrenTreatsMissingSessionAsCompleted(t *testing.T) {
-	children := NewSupervisorChildSessions()
+	children := NewSupervisorChildSessions(nil, "", "", "")
 	children.Register(ChildRecord{ChildID: "sub-gone", ActiveSessionID: "gone"})
 	err := children.CloseChildren(ChildCloseShutdown, func(ChildRecord, ChildCloseReason) error {
 		return fmt.Errorf("kill request failed: %w", errors.New(unknownActiveSession("gone")))

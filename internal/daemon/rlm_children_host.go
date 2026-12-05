@@ -69,8 +69,12 @@ type rlmChildPolicy struct {
 	ConfiguredThinking *core.ThinkingLevelSetting
 }
 
+func workerModelRegistry(agentDir string) *core.ModelRegistry {
+	return core.NewFileModelRegistry(core.NewFileAuthStorage(agentDir, nil), filepath.Join(agentDir, "models.json"))
+}
+
 func (s *SupervisorChildSessions) childPolicy(identity ParentIdentity) (rlmChildPolicy, error) {
-	registry, _ := s.ModelPolicy()
+	registry := workerModelRegistry(s.AgentDir())
 	allowlist, configuredThinking, err := PolicyFor(valueOr(identity.CWD, "/"), s.AgentDir(), identity.SessionFile, identity.RLMDepth, false)
 	if err != nil {
 		return rlmChildPolicy{}, err
@@ -152,8 +156,11 @@ func resolveThinking(configured *core.ThinkingLevelSetting, requested, inherited
 // ModelDiscoveryCatalog returns the authenticated catalog filtered by this
 // parent's effective child model policy.
 func (s *SupervisorChildSessions) ModelDiscoveryCatalog() ([]core.RlmModelInfo, bool, error) {
-	registry, allowlist := s.ModelPolicy()
-	models, err := DiscoverableModels(registry, allowlist)
+	policy, err := s.childPolicy(s.Identity())
+	if err != nil {
+		return nil, true, err
+	}
+	models, err := DiscoverableModels(policy.Registry, policy.Allowlist)
 	if err != nil {
 		return nil, true, err
 	}
@@ -638,19 +645,17 @@ func (s *SupervisorChildSessions) Rename(name string, sessionID *string) (string
 }
 
 func (s *SupervisorChildSessions) SessionMessages(start int64, limit uint64, roles []string) (json.RawMessage, error) {
-	identity := s.Identity()
-	if identity.SessionFile == nil || *identity.SessionFile == "" {
-		return nil, errors.New("rlm.session.messages requires a saved parent session")
+	if roles == nil {
+		roles = []string{}
 	}
-	query, err := NewSessionMessagesQuery(start, limit, roles)
+	result, err := s.Command(map[string]any{"type": "get_session_messages", "activeSessionId": s.parentActiveSessionID, "start": start, "limit": limit, "roles": roles}, rlmChildStateTimeout)
 	if err != nil {
 		return nil, err
 	}
-	messages, err := query.ReadFile(*identity.SessionFile)
-	if err != nil {
-		return nil, err
+	if reply, ok := result.(map[string]any); ok {
+		RedactProviderBlockDetails(reply)
 	}
-	return messages.IntoReply()
+	return json.Marshal(result)
 }
 
 func valueOr(p *string, fallback string) string {

@@ -31,7 +31,7 @@ func TestReseedCreateRLMChildrenFromLiveLedger(t *testing.T) {
 	if _, err := WriteRLMSubagentDisplay(RLMSubagentDisplayEntry{Type: "rlm_subagent", ChildID: "sub-a", SessionName: "worker", SessionDir: sessionsDir, SessionFile: childFile, Status: "running"}); err != nil {
 		t.Fatal(err)
 	}
-	engine := &AgentSessionEngine{config: AgentEngineConfig{AgentDir: agentDir, SupervisorLink: &SupervisorLinkConfig{SocketPath: socket}}, children: NewSupervisorChildSessions()}
+	engine := &AgentSessionEngine{config: AgentEngineConfig{AgentDir: agentDir, SupervisorLink: &SupervisorLinkConfig{SocketPath: socket}}, children: NewSupervisorChildSessions(nil, "", "", "")}
 	reseedCreateRLMChildren(engine, parentFile)
 	children := engine.children.List()
 	if len(children) != 2 || children[0].ChildID != "sub-a" || children[0].SessionName != "worker" || children[0].State.Status() != "error" || children[1].ChildID != "sub-b" || children[1].State.Status() != "done" {

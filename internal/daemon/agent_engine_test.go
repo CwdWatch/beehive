@@ -180,7 +180,7 @@ func TestCanPassivateWorkerWaitsForActiveWorkflow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	host := NewSupervisorChildSessions()
+	host := NewSupervisorChildSessions(nil, "", "", "")
 	_, finish, err := host.registerWorkflow(context.Background(), "active")
 	if err != nil {
 		t.Fatal(err)

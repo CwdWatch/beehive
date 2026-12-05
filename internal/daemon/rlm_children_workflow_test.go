@@ -60,7 +60,7 @@ type coreError string
 func (e coreError) Error() string { return string(e) }
 
 func TestWorkflowRunLifecycleCancelsAndWaitsPerHost(t *testing.T) {
-	host := NewSupervisorChildSessions()
+	host := NewSupervisorChildSessions(nil, "", "", "")
 	runCtx, finish, err := host.registerWorkflow(context.Background(), "active")
 	if err != nil {
 		t.Fatal(err)
