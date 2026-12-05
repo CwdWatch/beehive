@@ -129,6 +129,74 @@ func TestWithdrawnPromptAdmissionIsCleared(t *testing.T) {
 	}
 }
 
+func TestClearQueueBouncesAgentMessageAndUpdatesActions(t *testing.T) {
+	socket := filepath.Join(t.TempDir(), "supervisor.sock")
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	commands := make(chan map[string]any, 1)
+	go func() {
+		conn, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		_, _ = conn.Write([]byte("{\"type\":\"daemon_hello\"}\n"))
+		line, err := bufio.NewReader(conn).ReadBytes('\n')
+		if err != nil {
+			return
+		}
+		var envelope struct {
+			ID      string         `json:"id"`
+			Command map[string]any `json:"command"`
+		}
+		if json.Unmarshal(line, &envelope) != nil {
+			return
+		}
+		commands <- envelope.Command
+		response, _ := json.Marshal(map[string]any{"type": "response", "id": envelope.ID, "success": true})
+		_, _ = conn.Write(append(response, '\n'))
+	}()
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "receiver", SupervisorSocketPath: socket}, nil)
+	worker.Core.Created = true
+	delivery := worker.HandleWorkerDeliverMessage(json.RawMessage(`{"message":"hello","sender":{"activeSessionId":"sender"}}`))
+	if !delivery.Success {
+		t.Fatalf("delivery: %+v", delivery)
+	}
+	events := worker.Events.Subscribe()
+	if response := worker.HandleClearQueue(); !response.Success {
+		t.Fatalf("clear: %+v", response)
+	}
+	select {
+	case command := <-commands:
+		want := map[string]any{"type": "send_message", "targetActiveSessionId": "sender", "message": "Your agent message was cleared from receiver's queue before delivery: hello", "fromActiveSessionId": "receiver", "agentOrigin": true}
+		if !reflect.DeepEqual(command, want) {
+			t.Fatalf("bounce = %#v, want %#v", command, want)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no bounce")
+	}
+	select {
+	case frame := <-events:
+		var envelope struct {
+			Event struct {
+				Type    string                `json:"type"`
+				Actions SessionActionSnapshot `json:"actions"`
+			} `json:"event"`
+		}
+		if err := json.Unmarshal(frame.Payload, &envelope); err != nil {
+			t.Fatal(err)
+		}
+		if envelope.Event.Type != "session_action_update" || envelope.Event.Actions.QueuedCount != 0 {
+			t.Fatalf("event = %s", frame.Payload)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no action update")
+	}
+}
+
 func TestReceivingTargetDefaultsAndOptionalName(t *testing.T) {
 	target := receivingTarget(ReceivingSessionSummary{SessionID: "session"})
 	var got map[string]any

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/csmoke66/beehive/internal/types"
+	"log"
 	"strings"
 	"time"
 
@@ -631,10 +632,14 @@ func (w *Worker) HandleClearQueue() DaemonResponse {
 		w.Mu.Unlock()
 		return fail("Session is still initializing")
 	}
+	var dropped []json.RawMessage
 	drain := func(lane []QueuedItem) ([]QueuedItem, []string) {
 		messages := make([]string, 0, len(lane))
 		for _, item := range lane {
 			messages = append(messages, item.Message)
+			if item.AgentMessage != nil {
+				dropped = append(dropped, item.CustomMessage)
+			}
 			if item.AdmissionID != nil {
 				w.promptAdmissions.clear(*item.AdmissionID)
 			}
@@ -652,12 +657,53 @@ func (w *Worker) HandleClearQueue() DaemonResponse {
 	w.Core.Steering = steering
 	w.Core.FollowUp = follow
 	w.Core.ForcedAllSteering = false
+	receiver := w.Config.ActiveSessionID
+	if store := w.Core.Store; store != nil {
+		if name := store.SessionName(); name != nil && *name != "" {
+			receiver = *name
+		}
+	}
+	snapshot := sessionSnapshot(w.Core)
+	w.emitActionUpdateLocked(&snapshot)
 	close(w.stateChanged)
 	w.stateChanged = make(chan struct{})
 	w.Mu.Unlock()
 	w.clearWithdrawnProgressNote()
 	w.checkpointQueueRecovery(QueueCheckpoint{Operation: "queue_purged"})
 	w.notifyInboxWork()
+	for _, row := range dropped {
+		var message struct {
+			Details struct {
+				From struct {
+					ActiveSessionID string `json:"activeSessionId"`
+				} `json:"from"`
+				Message string `json:"message"`
+			} `json:"details"`
+		}
+		if json.Unmarshal(row, &message) != nil || message.Details.From.ActiveSessionID == "" {
+			continue
+		}
+		const opening = "Your agent message was cleared from "
+		const ending = "'s queue before delivery: "
+		label := []rune(receiver)
+		budget := core.DefaultAgentMessageMaxChars - len([]rune(opening)) - len([]rune(ending))
+		if len(label) > budget {
+			label = label[:budget]
+		}
+		prefix := opening + string(label) + ending
+		body := []rune(message.Details.Message)
+		budget = core.DefaultAgentMessageMaxChars - len([]rune(prefix))
+		if len(body) > budget {
+			body = body[:budget]
+		}
+		target := message.Details.From.ActiveSessionID
+		command := map[string]any{"type": "send_message", "targetActiveSessionId": target, "message": prefix + string(body), "fromActiveSessionId": w.Config.ActiveSessionID, "agentOrigin": true}
+		go func() {
+			if _, err := NewSupervisorLink(w.Config.SupervisorSocketPath).RequestSuccess(command, time.Duration(SendMessageWorkerRequestTimeoutMS)*time.Millisecond); err != nil {
+				log.Printf("cleared agent-message bounce to %s failed: %v", target, err)
+			}
+		}()
+	}
 	data := map[string]any{"steering": steeringText, "followUp": followText}
 	return responseSuccess(nil, command, data)
 }
