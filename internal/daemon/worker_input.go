@@ -1028,25 +1028,60 @@ func (w *Worker) HandleGetMessages(payload json.RawMessage) DaemonResponse {
 	if err := w.requireCreated(command); err != nil {
 		return responseFailure(nil, command, err.Error(), nil)
 	}
-	core := w.Snapshot()
-	if core.Store == nil {
+	page := transcriptPage(payload)
+	var request struct {
+		Capabilities []string        `json:"capabilities"`
+		HistoryLeaf  json.RawMessage `json:"historyLeafId"`
+	}
+	_ = json.Unmarshal(payload, &request)
+	elide := WantsImageElision(request.Capabilities)
+	w.Mu.Lock()
+	defer w.Mu.Unlock()
+	store := w.Core.Store
+	if page == nil {
+		messages := []json.RawMessage{}
+		if store != nil {
+			messages = store.Messages()
+		}
+		if elide {
+			ElideSnapshotImagePayloads(messages)
+		}
+		return responseSuccess(nil, command, map[string]any{"messages": messages})
+	}
+	if store == nil {
 		return responseFailure(nil, command, "History branch changed", nil)
 	}
-	page := transcriptPage(payload)
-	if page == nil {
-		return responseSuccess(nil, command, map[string]any{"messages": core.Store.Messages()})
-	}
-	historyLeaf := core.Store.LeafID
-	var request map[string]json.RawMessage
-	_ = json.Unmarshal(payload, &request)
-	if raw, ok := request["historyLeafId"]; ok {
-		if json.Unmarshal(raw, &historyLeaf) != nil || !core.Store.BranchContains(historyLeaf) {
+	if _, windowed := store.windowView(); page.ReadsHistory() && windowed {
+		path := store.Path
+		w.Mu.Unlock()
+		full, err := OpenSessionFile(path)
+		w.Mu.Lock()
+		if err != nil {
+			return responseFailure(nil, command, err.Error(), nil)
+		}
+		if w.Core.Store != store || store.Path != path {
 			return responseFailure(nil, command, "History branch changed", nil)
 		}
+		if window, ok := store.windowView(); ok {
+			full.mergeWindowTail(store.Entries[window.LoadedEntries:])
+			full.LeafID = store.LeafID
+			store = full
+		}
 	}
-	rows := core.Store.TranscriptPage(*page)
+	historyLeaf := store.LeafID
+	if request.HistoryLeaf != nil {
+		var leaf *string
+		if json.Unmarshal(request.HistoryLeaf, &leaf) != nil || leaf == nil || !store.BranchContains(*leaf) {
+			return responseFailure(nil, command, "History branch changed", nil)
+		}
+		historyLeaf = *leaf
+	}
+	rows := store.TranscriptPage(*page)
 	if rows == nil {
 		return responseFailure(nil, command, "History branch changed", nil)
+	}
+	if elide {
+		ElideSnapshotImagePayloads(rows.Messages)
 	}
 	return responseSuccess(nil, command, map[string]any{"messages": rows.Messages, "firstEntryId": rows.FirstEntryID, "lastEntryId": rows.LastEntryID, "more": rows.More, "historyLeafId": historyLeaf})
 }

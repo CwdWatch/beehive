@@ -495,6 +495,53 @@ func TestWorkerGetMessagesSupportsTranscriptPages(t *testing.T) {
 	}
 }
 
+func TestWorkerGetMessagesPagesAcrossHistoryWindow(t *testing.T) {
+	dir := t.TempDir()
+	store := NewSessionFile(dir, nil, 0)
+	store.Path = filepath.Join(dir, "history.jsonl")
+	const stamp = "2026-01-01T00:00:00.000Z"
+	older := store.AppendMessage(json.RawMessage(`{"role":"user","content":"older"}`), stamp)
+	latest := store.AppendMessage(json.RawMessage(`{"role":"user","content":"latest"}`), stamp)
+	if err := store.Rewrite(); err != nil {
+		t.Fatal(err)
+	}
+	store.Entries, store.byID = store.Entries[1:], map[string]int{latest: 0}
+	store.SetWindowView(SessionWindowView{LoadedEntries: 1, RetainedIDs: map[string]bool{latest: true}})
+	t.Cleanup(store.ClearWindowView)
+	worker := NewWorker(WorkerConfig{}, nil)
+	worker.Core.Created, worker.Core.Store = true, store
+	payload, err := json.Marshal(map[string]any{
+		"page":          map[string]any{"from": "end", "before": latest, "limit": 1},
+		"historyLeafId": older,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	response := worker.HandleGetMessages(payload)
+	if !response.Success {
+		t.Fatal(responseError(response))
+	}
+	data := response.Data.(map[string]any)
+	if first, _ := data["firstEntryId"].(*string); first == nil || *first != older || data["more"] != false || len(store.Entries) != 1 {
+		t.Fatalf("page or resident window is incorrect: %#v", data)
+	}
+}
+
+func TestWorkerGetMessagesElidesImagesOnRequest(t *testing.T) {
+	store := NewSessionFile(t.TempDir(), nil, 0)
+	store.AppendMessage(json.RawMessage(`{"role":"toolResult","content":[{"type":"image","data":"abc","mimeType":"image/png"}]}`), "2026-01-01T00:00:00.000Z")
+	worker := NewWorker(WorkerConfig{}, nil)
+	worker.Core.Created, worker.Core.Store = true, store
+	response := worker.HandleGetMessages(json.RawMessage(`{"capabilities":["elide_snapshot_images"]}`))
+	if !response.Success {
+		t.Fatal(responseError(response))
+	}
+	rows := response.Data.(map[string]any)["messages"].([]json.RawMessage)
+	if len(rows) != 1 || string(rows[0]) != `{"content":[{"data":"","elidedBytes":3,"mimeType":"image/png","type":"image"}],"role":"toolResult"}` {
+		t.Fatalf("image not elided: %s", rows)
+	}
+}
+
 func TestWorkerGetSessionMessagesAppliesRoleFilter(t *testing.T) {
 	store := &SessionFile{byID: map[string]int{}}
 	for _, message := range []string{`{"role":"user","content":"question"}`, `{"role":"assistant","content":"answer"}`} {
