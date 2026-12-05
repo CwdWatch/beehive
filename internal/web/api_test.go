@@ -1,10 +1,37 @@
 package web
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
+
+func TestGroupUpdateRequiresLabel(t *testing.T) {
+	dir := t.TempDir()
+	groups := filepath.Join(dir, "agents-view-groups")
+	if err := os.MkdirAll(groups, 0700); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(groups, "session-1")
+	if err := os.WriteFile(file, []byte("existing"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s := &appState{options: WebOptions{AgentDir: dir}}
+	for _, body := range []string{`{"sessionId":"session-1"}`, `{"sessionId":"session-1","label":null}`} {
+		w := httptest.NewRecorder()
+		s.groups(w, httptest.NewRequest(http.MethodPut, "/api/groups", strings.NewReader(body)))
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("body %s: status %d", body, w.Code)
+		}
+		got, err := os.ReadFile(file)
+		if err != nil || string(got) != "existing" {
+			t.Fatalf("body %s changed group: %q, %v", body, got, err)
+		}
+	}
+}
 
 func TestPlainName(t *testing.T) {
 	for _, n := range []string{"x.txt", ".hidden"} {

@@ -132,17 +132,17 @@ func (s *appState) groups(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var q struct {
-		SessionID string `json:"sessionId"`
-		Label     string `json:"label"`
+		SessionID string  `json:"sessionId"`
+		Label     *string `json:"label"`
 	}
-	if r.Method != http.MethodPut || json.NewDecoder(r.Body).Decode(&q) != nil || !validID(q.SessionID) {
+	if r.Method != http.MethodPut || json.NewDecoder(r.Body).Decode(&q) != nil || !validID(q.SessionID) || q.Label == nil {
 		http.Error(w, "invalid session id", 400)
 		return
 	}
 	s.fileWrites.Lock()
 	defer s.fileWrites.Unlock()
 	target := filepath.Join(dir, q.SessionID)
-	if strings.TrimSpace(q.Label) == "" {
+	if strings.TrimSpace(*q.Label) == "" {
 		if e := os.Remove(target); e != nil && !os.IsNotExist(e) {
 			http.Error(w, e.Error(), 500)
 			return
@@ -153,7 +153,7 @@ func (s *appState) groups(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		tmp := filepath.Join(dir, fmt.Sprintf(".web-%d", os.Getpid()))
-		e := os.WriteFile(tmp, []byte(strings.TrimSpace(q.Label)), 0600)
+		e := os.WriteFile(tmp, []byte(strings.TrimSpace(*q.Label)), 0600)
 		if e == nil {
 			e = os.Rename(tmp, target)
 		}
