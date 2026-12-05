@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -82,7 +83,7 @@ func EnsureArchivedState(rootSessionFile string) error {
 	}
 	state := []byte(`{"status":"archived"}`)
 	// Session state rows are persisted in the transcript's normal ordered entry format.
-	session.AppendEntry("session_state", map[string]json.RawMessage{"state": state}, nowISO())
+	session.AppendEntry("session_state", map[string]json.RawMessage{"state": state}, NowISO())
 	return session.Rewrite()
 }
 
@@ -98,6 +99,12 @@ func finalizeArchivedStop(ledger *RlmSpawnLedger, rootSessionFile string, liveFi
 		return 0, cancelErr
 	}
 	return cancelled, archiveErr
+}
+
+// FinalizeArchivedStop applies schedule cancellation and transcript archival unless a live worker covers the tree.
+func FinalizeArchivedStop(ledger *RlmSpawnLedger, rootSessionFile string, liveFiles map[string]struct{}) error {
+	_, err := finalizeArchivedStop(ledger, rootSessionFile, liveFiles)
+	return err
 }
 
 // appendDeletedChildUsageAmendments snapshots the deleted transcript's own spend onto
@@ -117,8 +124,8 @@ func appendDeletedChildUsageAmendments(ledger *RlmSpawnLedger, sessionFile, chil
 	if len(tombstoned) == 0 {
 		return nil
 	}
-	totals, err := ReadSessionUsage(path)
-	if err != nil {
+	totals := readSessionUsage(path)
+	if totals == nil {
 		n := 0
 		return &n
 	}
@@ -198,6 +205,19 @@ func CaptureDeletedChildUsage(callbacks StopCleanupCallbacks, sessionFile, child
 	callbacks.NoteUsageCaptured(source, count)
 }
 
+func (s *Supervisor) captureDeletedChildUsage(ctx context.Context, sessionFile, childID, source string) {
+	if ctx.Err() != nil {
+		return
+	}
+	callbacks := StopCleanupCallbacks{
+		ResolveLedger:     func() (*RlmSpawnLedger, error) { return s.rlmSpawnLedgerFor(nil) },
+		CaptureUsage:      appendDeletedChildUsageAmendments,
+		NoteUsageCaptured: s.noteDeletedChildUsageCaptured,
+		Log:               s.logLine,
+	}
+	CaptureDeletedChildUsage(callbacks, sessionFile, childID, source)
+}
+
 // PersistRootStopIntent durably records archive intent before the worker receives stop.
 func PersistRootStopIntent(descriptor *StopCleanupDescriptor, now string, persist func(*StopCleanupDescriptor) error, transition func()) error {
 	if descriptor.StopRequestedAt == nil {
@@ -233,7 +253,7 @@ func PersistSessionStopIntent(descriptor *StopCleanupDescriptor, now string, per
 
 // FinalizeWorkerStop applies the post-stop archive/cancel, deleted-child capture, and sweep
 // in order. Capture precedes artifact removal; adoption recovers the child id from a tombstone.
-func FinalizeWorkerStop(callbacks StopCleanupCallbacks, sessionFile string, deletedChild *DeletedChild) bool {
+func FinalizeWorkerStop(callbacks StopCleanupCallbacks, sessionFile string, deletedChild *deletedChild) bool {
 	if sessionFile == "" {
 		return true
 	}
@@ -253,7 +273,7 @@ func FinalizeWorkerStop(callbacks StopCleanupCallbacks, sessionFile string, dele
 	}
 	childID, source := "", ""
 	if deletedChild != nil {
-		childID, source = deletedChild.ChildID, "rlm_delete"
+		childID, source = string(deletedChild.rlmChildID), "rlm_delete"
 	} else if tombstonedID, ok := TombstonedChildAt(ledger, sessionFile); ok {
 		childID, source = tombstonedID, "adoption"
 	}
