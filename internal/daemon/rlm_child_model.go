@@ -42,7 +42,10 @@ func ResolveChildCWD(sessionCWD, requested, operation string) (string, error) {
 	if requested == "" {
 		return sessionCWD, nil
 	}
-	joined := filepath.Join(sessionCWD, requested)
+	joined := requested
+	if !filepath.IsAbs(requested) {
+		joined = filepath.Join(sessionCWD, requested)
+	}
 	resolved, err := filepath.Abs(joined)
 	if err == nil {
 		resolved, err = filepath.EvalSymlinks(resolved)

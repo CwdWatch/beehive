@@ -1,12 +1,40 @@
 package daemon
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/csmoke66/beehive/internal/core"
 	"github.com/csmoke66/beehive/internal/types"
 )
+
+func TestResolveChildCWDAbsolutePath(t *testing.T) {
+	base := t.TempDir()
+	requested := t.TempDir()
+	got, err := ResolveChildCWD(base, requested, "rlm.spawn")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := filepath.EvalSymlinks(requested)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != want {
+		t.Fatalf("ResolveChildCWD() = %q, want %q", got, want)
+	}
+}
+
+func TestChildModelInheritanceAfterSetModel(t *testing.T) {
+	children := NewSupervisorChildSessions(nil, "", "", "")
+	children.SetIdentity(ParentIdentityWithDefaultDepth())
+	children.SetModel("provider/first")
+	children.SetModel("provider/second")
+	got, err := ResolveChildModelUnchecked(nil, nil, children.Identity().Model, "subagent")
+	if err != nil || got != "provider/second" {
+		t.Fatalf("inherited model = %q, error = %v", got, err)
+	}
+}
 
 func TestResolveChildModelResolvesShortNameWithinPolicy(t *testing.T) {
 	registry := core.NewModelRegistry([]types.Model{
