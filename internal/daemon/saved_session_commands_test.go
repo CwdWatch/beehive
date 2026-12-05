@@ -26,6 +26,28 @@ func TestReservationKeyCanonicalizesParentPath(t *testing.T) {
 	}
 }
 
+func TestDeleteSessionFileAfterRemovedMatchesTrashAndFileRemovalSemantics(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	missing := filepath.Join(t.TempDir(), "missing.jsonl")
+	afterRemoved := false
+	result := DeleteSessionFileAfterRemoved(missing, func(string) { afterRemoved = true })
+	if result.OK || result.Error == "" || afterRemoved {
+		t.Fatalf("missing path with unavailable trash command was treated as removed: result=%#v callback=%v", result, afterRemoved)
+	}
+
+	dir := filepath.Join(t.TempDir(), "directory")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	result = DeleteSessionFileAfterRemoved(dir, func(string) { afterRemoved = true })
+	if result.OK || result.Error == "" || afterRemoved {
+		t.Fatalf("directory was removed with file-only fallback: result=%#v callback=%v", result, afterRemoved)
+	}
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		t.Fatalf("directory changed during failed saved-session delete: info=%v err=%v", info, err)
+	}
+}
+
 func TestAgentPeerSummaryProjectsRosterFields(t *testing.T) {
 	summary := map[string]any{
 		"id": "active", "sessionId": "session", "runtimeKind": "subagent", "cwd": "/work",
@@ -134,5 +156,37 @@ func TestSavedDeleteRejectsActiveRosterSession(t *testing.T) {
 	}
 	if _, err := os.Stat(path); err != nil {
 		t.Fatalf("active session file was removed: %v", err)
+	}
+}
+
+func TestSavedDeleteRejectsRegisteredRecoveringWorker(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "recovering.jsonl")
+	clientID := "owner"
+	registry := NewSessionRegistry()
+	registry.Insert(NewResidentWorker("active", WorkerDescriptor{
+		WorkerID: "active", SessionFile: path, OwnerClientID: &clientID,
+	}, ""))
+	s := &Supervisor{registry: registry, roster: NewAgentRoster()}
+	payload, err := json.Marshal(map[string]any{"sessionPath": path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	request := clientCommandContext{
+		ctx: ctx, clientID: clientID,
+		envelope: ParsedDaemonCommand{ID: "delete", Type: "delete_saved_session"},
+		command:  DaemonCommand{Type: "delete_saved_session", Payload: payload},
+	}
+	result, handled := s.executeSavedSessionClientCommand(request)
+	if !handled || len(result.Frames) != 1 {
+		t.Fatalf("delete result = %#v, handled=%v", result, handled)
+	}
+	var response map[string]any
+	if err := json.Unmarshal(result.Frames[0], &response); err != nil {
+		t.Fatal(err)
+	}
+	if response["success"] != false || response["error"] != "Session worker is recovering; retry the delete once it is reachable" {
+		t.Fatalf("recovering-worker delete response = %#v", response)
 	}
 }

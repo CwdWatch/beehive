@@ -152,8 +152,11 @@ func (s *Supervisor) executeSavedSessionClientCommand(request clientCommandConte
 		if err := AppendSavedSessionName(input.SessionPath, name); err != nil {
 			return fail(err), true
 		}
-		if ledger, err := s.rlmSpawnLedgerFor(nil); err == nil {
-			_ = ledger.AppendRenameByChildPath(input.SessionPath, name)
+		ledger, err := s.rlmSpawnLedgerFor(nil)
+		if err != nil {
+			s.logLine("failed to append RLM ledger rename: " + err.Error())
+		} else if err := ledger.AppendRenameByChildPath(input.SessionPath, name); err != nil {
+			s.logLine("failed to append RLM ledger rename: " + err.Error())
 		}
 		s.rosterMu.Lock()
 		row := s.roster.BySessionFile(input.SessionPath)
@@ -196,8 +199,12 @@ func (s *Supervisor) executeSavedSessionClientCommand(request clientCommandConte
 			}
 		}
 		if worker := s.registry.FindBySessionFile(input.SessionPath); worker != nil {
-			if worker.DescriptorSnapshot().OwnerClientID != nil && *worker.DescriptorSnapshot().OwnerClientID != request.clientID {
+			descriptor := worker.DescriptorSnapshot()
+			if descriptor.OwnerClientID != nil && *descriptor.OwnerClientID != request.clientID {
 				return ClientDispatchResult{Frames: [][]byte{marshalClientFailure(id, kind, unknownActiveSession(input.SessionPath))}}, true
+			}
+			if !s.IsLiveConnectedWorker(worker) {
+				return ClientDispatchResult{Frames: [][]byte{marshalClientFailure(id, kind, "Session worker is recovering; retry the delete once it is reachable")}}, true
 			}
 			typeName, payload, err := ClientCommandPayload(request.command.Payload, request.clientID)
 			if err != nil {
@@ -223,9 +230,14 @@ func (s *Supervisor) executeSavedSessionClientCommand(request clientCommandConte
 		if result.OK {
 			s.invalidatePassiveCatalog()
 			if capture.child {
-				if ledger, err := s.rlmSpawnLedgerFor(nil); err == nil {
-					captured, tombstoneErr := ledger.TombstoneChildPathWithUsage(capture.canonicalPath, "user", capture.usage, capture.usageByModel)
-					if tombstoneErr == nil && captured > 0 {
+				ledger, err := s.rlmSpawnLedgerFor(nil)
+				if err != nil {
+					s.logLine("failed to append RLM ledger delete tombstone: " + err.Error())
+				} else {
+					captured, err := ledger.TombstoneChildPathWithUsage(capture.canonicalPath, "user", capture.usage, capture.usageByModel)
+					if err != nil {
+						s.logLine("failed to append RLM ledger delete tombstone: " + err.Error())
+					} else if captured > 0 {
 						s.noteDeletedChildUsageCaptured("saved_delete", captured)
 					}
 				}
