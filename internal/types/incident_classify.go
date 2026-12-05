@@ -46,9 +46,9 @@ func workerForPid(m WorkerPidMap, pid *int64, at int64) *string {
 }
 func firstLine(s string) string {
 	if i := strings.IndexByte(s, '\n'); i >= 0 {
-		return strings.TrimSuffix(s[:i], "\r")
+		s = s[:i]
 	}
-	return s
+	return strings.TrimSpace(s)
 }
 func errorMessage(s string) string {
 	s = strings.TrimSpace(s)
@@ -76,11 +76,12 @@ func quotedTokens(s string) []string {
 	return out
 }
 func truncateText(s string, n int) string {
+	s = strings.TrimSpace(s)
 	r := []rune(s)
 	if len(r) <= n {
 		return s
 	}
-	return string(r[:n]) + "…"
+	return string(r[:n]) + "..."
 }
 func incidentEvent(e IncidentLogEntry, sev IncidentSeverity, cat IncidentCategory, class, subject, summary string, tokens ...string) IncidentEvent {
 	return IncidentEvent{e.TimeMs, sev, cat, class, subject, summary, tokens}
@@ -104,7 +105,7 @@ func ClassifyIncidentEntry(e IncidentLogEntry, pids WorkerPidMap) *IncidentEvent
 			sub = fmt.Sprintf("pid %d", *e.Pid)
 		}
 		summary := truncateText(m, 120)
-		if m == "provider stream failure" {
+		if e.Msg == "provider stream failure" {
 			kind := "unknown"
 			if raw, ok := e.Fields.Values["kind"]; ok {
 				var value *string
@@ -226,7 +227,11 @@ func ClassifyIncidentEntry(e IncidentLogEntry, pids WorkerPidMap) *IncidentEvent
 					return "s"
 				}(), breakdown)
 			} else if r.pat == "adoptFailed" || r.pat == "recoverFailed" {
-				summary = fmt.Sprintf("%s worker %s: %s", r.verb, w, truncateText(firstLine(x[2]), 100))
+				summary = fmt.Sprintf("%s worker %s: %s", r.verb, w, truncateText(errorMessage(firstLine(x[2])), 100))
+			} else if r.pat == "unresponsive" {
+				summary = m
+			} else if r.pat == "reclaimed" {
+				summary = "reclaimed stale registration for stopped worker " + w
 			}
 			return ptrEvent(incidentEvent(e, r.sev, r.cat, r.class, "worker "+w, summary, w))
 		}
