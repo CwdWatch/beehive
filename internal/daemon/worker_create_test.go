@@ -1,6 +1,8 @@
 package daemon
 
 import (
+	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -47,5 +49,25 @@ func TestWorkerServerCapabilitiesGateFactoryLane(t *testing.T) {
 	enabled = workerServerCapabilities(dir)
 	if !slices.Contains(enabled, "factory_activity") {
 		t.Fatal("factory lane missing when enabled")
+	}
+}
+
+func TestFactoryActivityGraphFallbackWithoutKernel(t *testing.T) {
+	worker := NewWorker(WorkerConfig{}, nil)
+	worker.Core.Created = true
+	input, err := ParseFactoryActivityInput(json.RawMessage(`{"action":"graph","runId":false,"timeoutMs":"invalid"}`))
+	if err != nil || input.RunID != nil || input.TimeoutMS != nil {
+		t.Fatalf("optional wrong-typed fields should be ignored: input=%+v err=%v", input, err)
+	}
+	response := worker.HandleFactoryActivity(context.Background(), json.RawMessage(`{"action":"graph"}`))
+	if !response.Success {
+		t.Fatalf("kernel-less graph should succeed: %+v", response)
+	}
+	data, ok := response.Data.(map[string]any)
+	if !ok || data["factorySpecs"] != 0 {
+		t.Fatalf("unexpected graph fallback: %#v", response.Data)
+	}
+	if runs, ok := data["runs"].([]any); !ok || len(runs) != 0 {
+		t.Fatalf("expected empty runs: %#v", data["runs"])
 	}
 }
