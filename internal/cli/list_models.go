@@ -75,7 +75,7 @@ func RunListModels(search string) int {
 }
 
 func noModelsAvailableMessage() string {
-	docs := filepath.Join("docs")
+	docs := core.DocsPath()
 	return fmt.Sprintf("No models available. Use /login to log into a provider via OAuth or API key. See:\n  %s\n  %s", filepath.Join(docs, "providers.md"), filepath.Join(docs, "models.md"))
 }
 func fuzzyModels(models []types.Model, query string) []types.Model {
