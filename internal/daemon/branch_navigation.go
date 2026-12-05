@@ -261,6 +261,44 @@ func (w *Worker) HandleGetUserMessagesForForking() DaemonResponse {
 	return responseSuccess(nil, "get_user_messages_for_forking", map[string]any{"messages": w.Core.Store.UserMessagesForForking()})
 }
 
+// hydrateBranchHistory makes older entry IDs addressable without changing the selected branch.
+func (w *Worker) hydrateBranchHistory() error {
+	w.Mu.Lock()
+	if w.Core == nil || w.Core.Store == nil {
+		w.Mu.Unlock()
+		return nil
+	}
+	store := w.Core.Store
+	path := store.Path
+	_, windowed := store.windowView()
+	w.Mu.Unlock()
+	if !windowed {
+		return nil
+	}
+	full, err := OpenSessionFile(path)
+	if err != nil {
+		return err
+	}
+	w.Mu.Lock()
+	defer w.Mu.Unlock()
+	if w.Core.Store != store || store.Path != path {
+		return fmt.Errorf("Session changed while reading history")
+	}
+	window, windowed := store.windowView()
+	if !windowed {
+		return nil
+	}
+	for _, entry := range store.Entries[window.LoadedEntries:] {
+		if _, exists := full.byID[entry.ID]; !exists {
+			full.byID[entry.ID] = len(full.Entries)
+			full.Entries = append(full.Entries, entry)
+		}
+	}
+	store.Entries, store.byID = full.Entries, full.byID
+	store.ClearWindowView()
+	return nil
+}
+
 // HandleSetSessionEntryLabel persists a label update on an existing transcript entry.
 func (w *Worker) HandleSetSessionEntryLabel(payload json.RawMessage) DaemonResponse {
 	var request struct {
@@ -268,6 +306,9 @@ func (w *Worker) HandleSetSessionEntryLabel(payload json.RawMessage) DaemonRespo
 		Label   *string `json:"label"`
 	}
 	if err := json.Unmarshal(payload, &request); err != nil {
+		return responseFailure(nil, "set_session_entry_label", err.Error(), nil)
+	}
+	if err := w.hydrateBranchHistory(); err != nil {
 		return responseFailure(nil, "set_session_entry_label", err.Error(), nil)
 	}
 	w.Mu.Lock()
@@ -298,6 +339,9 @@ func (w *Worker) HandleNavigateTree(ctx context.Context, payload json.RawMessage
 		Label               *string `json:"label"`
 	}
 	if err := json.Unmarshal(payload, &request); err != nil {
+		return responseFailure(nil, "navigate_tree", err.Error(), nil)
+	}
+	if err := w.hydrateBranchHistory(); err != nil {
 		return responseFailure(nil, "navigate_tree", err.Error(), nil)
 	}
 	w.Mu.Lock()

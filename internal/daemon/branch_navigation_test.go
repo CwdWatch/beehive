@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -84,6 +85,44 @@ func TestNavigateTreeAnnouncesReloadedGoal(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("navigation did not announce the reloaded goal")
+	}
+}
+
+func TestBranchCommandsAddressEarlierWindowedEntries(t *testing.T) {
+	for _, command := range []string{"navigate", "label"} {
+		t.Run(command, func(t *testing.T) {
+			dir := t.TempDir()
+			full := NewSessionFile(dir, nil, 0)
+			full.Path = filepath.Join(dir, "window.jsonl")
+			const stamp = "2026-01-01T00:00:00.000Z"
+			earlier := full.AppendMessage(json.RawMessage(`{"role":"user","content":"early"}`), stamp)
+			later := full.AppendMessage(json.RawMessage(`{"role":"user","content":"late"}`), stamp)
+			if err := full.Rewrite(); err != nil {
+				t.Fatal(err)
+			}
+			window := NewSessionFile(dir, nil, 0)
+			window.Path, window.Header, window.LeafID = full.Path, full.Header, later
+			window.Entries, window.byID = full.Entries[1:], map[string]int{later: 0}
+			window.SetWindowView(SessionWindowView{LoadedEntries: 1, RetainedIDs: map[string]bool{later: true}})
+			t.Cleanup(window.ClearWindowView)
+			worker := NewWorker(WorkerConfig{}, nil)
+			worker.Core.Store = window
+			var response DaemonResponse
+			switch command {
+			case "navigate":
+				request, _ := json.Marshal(map[string]string{"targetId": earlier})
+				response = worker.HandleNavigateTree(context.Background(), request)
+			case "label":
+				request, _ := json.Marshal(map[string]string{"entryId": earlier, "label": "bookmark"})
+				response = worker.HandleSetSessionEntryLabel(request)
+			}
+			if !response.Success {
+				t.Fatal(responseError(response))
+			}
+			if _, ok := worker.Core.Store.Entry(earlier); !ok {
+				t.Fatal("older row missing after branch operation")
+			}
+		})
 	}
 }
 
