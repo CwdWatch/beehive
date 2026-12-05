@@ -538,13 +538,10 @@ func (w *Worker) HandleShutdown(ctx context.Context, payload json.RawMessage) Da
 // HandleUpdateSnapshot persists the current queue lanes and returns worker state.
 func (w *Worker) HandleUpdateSnapshot() DaemonResponse {
 	const command = "update_snapshot"
-	if w == nil || w.Core == nil {
-		return responseFailure(nil, command, "Session is not available", nil)
+	if err := w.requireCreated(command); err != nil {
+		return responseFailure(nil, command, err.Error(), nil)
 	}
 	core := w.Snapshot()
-	if !core.Created {
-		return responseFailure(nil, command, "Session is not available", nil)
-	}
 	var sessionID any
 	var sessionFile any
 	if core.Store != nil {
