@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 )
 
 type WorkerPidSighting struct {
@@ -51,9 +52,8 @@ func firstLine(s string) string {
 	return strings.TrimSpace(s)
 }
 func errorMessage(s string) string {
-	s = strings.TrimSpace(s)
-	if strings.HasPrefix(s, "Error: ") {
-		s = strings.TrimPrefix(s, "Error: ")
+	if strings.HasPrefix(s, "Error:") {
+		return strings.TrimLeftFunc(s[len("Error:"):], unicode.IsSpace)
 	}
 	return s
 }
