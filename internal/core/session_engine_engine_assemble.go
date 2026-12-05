@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -69,6 +70,7 @@ func prepareMCP(ctx context.Context, config *SessionEngineConfig, settings *Sett
 		return McpSetup{}, err
 	}
 	manager := config.MCPManager
+	config.MCPManager = nil
 	if manager == nil {
 		manager = built
 	}
@@ -106,9 +108,9 @@ func registerHostHandlers(ctx context.Context, c *SessionEngineConfig, w *Sessio
 	if c.Telemetry != nil {
 		m.SetUsageReport(func(string, string) { counters.NoteMCPConnectorUse() })
 	}
-	handlers.Register("harness.group_entry_created", func(context.Context, types.JSONValue) (types.JSONValue, error) {
+	handlers.Register("harness.group_entry_created", func(HostRequestPayload) (json.RawMessage, error) {
 		counters.NoteGroupHarnessEntriesCreated(1)
-		return types.JSONValue{}, nil
+		return json.RawMessage("{}"), nil
 	})
 	m.RegisterHostHandlers(handlers)
 	boundary := NewTurnBoundaryRequests()
@@ -263,10 +265,11 @@ func buildStreamChain(c *SessionEngineConfig, s SettingsSnapshot, stream agent.S
 	return AgentStreams{wrapped, accounting, timing}, SessionStreams{side, recorder, accounting.Stats}
 }
 func buildAgent(c *SessionEngineConfig, s SettingsSnapshot, id string, initial agent.AgentInitialState, streams AgentStreams) (*agent.Agent, error) {
-	return agent.New(agent.AgentOptions{SessionID: &id, InitialState: initial, StreamFn: &streams.StreamFn, ToolResultLanding: streams.Accounting.Landing, MessageHistoryChanged: streams.Accounting.HistoryChanged, ConvertToLLM: InstrumentConvertToLLM(streams.RequestTiming, RefinementConvertToLLM(s.RefinementSettings.Reopen())), TransformContext: InstrumentTransformContext(streams.RequestTiming, PassThroughTransform()), ShouldStopAfterTurn: StopAfterTurnHook(c.QueuedSteeringProbe, c.ShouldStopAfterTurn), ShouldStopBeforeTurn: c.QueuedSteeringProbe, SteeringMode: c.SteeringMode, FollowUpMode: c.FollowUpMode})
+	stopAfterTurn := c.ShouldStopAfterTurn
+	c.ShouldStopAfterTurn = nil
+	return agent.New(agent.AgentOptions{SessionID: &id, InitialState: initial, StreamFn: &streams.StreamFn, ToolResultLanding: streams.Accounting.Landing, MessageHistoryChanged: streams.Accounting.HistoryChanged, ConvertToLLM: InstrumentConvertToLLM(streams.RequestTiming, RefinementConvertToLLM(s.RefinementSettings.Reopen())), TransformContext: InstrumentTransformContext(streams.RequestTiming, PassThroughTransform()), ShouldStopAfterTurn: StopAfterTurnHook(c.QueuedSteeringProbe, stopAfterTurn), ShouldStopBeforeTurn: c.QueuedSteeringProbe, SteeringMode: c.SteeringMode, FollowUpMode: c.FollowUpMode})
 }
 
-// WireInputs contains the complete handoff between construction phases.
 type WireInputs struct {
 	Config             *SessionEngineConfig
 	Wiring             *SessionKernelWiring
@@ -299,7 +302,6 @@ func wireSession(ctx context.Context, in WireInputs) (*AgentSession, *agent.Agen
 	session.SetAutoRefine(h.AutoRefineAllowed, s.AutoRefineGates)
 	session.SetAgentDir(c.AgentDir)
 	session.SetUsageStore(w.RlmUsage.Store())
-	session.HarnessDigest = &in.DigestContext
 	session.RefinementSettings = s.RefinementSettings.Reopen()
 	if !session.HarnessRefinementsEnabled() {
 		session.DigestPending.Store(true)
@@ -327,10 +329,12 @@ func positiveWindow(v uint64) *uint64 {
 	return &v
 }
 func installTelemetry(ctx context.Context, c *SessionEngineConfig, w *SessionKernelWiring, h HostSetup, k KernelSetup, session *AgentSession, telemetryAgent *agent.Agent) (*SessionTelemetry, error) {
+	telemetryConfig := c.Telemetry
+	c.Telemetry = nil
 	var telemetry *SessionTelemetry
-	if c.Telemetry != nil && valueOrZero(c.RlmDepth) == 0 {
+	if telemetryConfig != nil && valueOrZero(c.RlmDepth) == 0 {
 		counts := SkillCounts{SkillCount: len(k.ModelVisibleSkills), PythonSkillCount: len(k.PythonSkills)}
-		installed, err := InstallSessionTelemetry(ctx, telemetryAgent, c.Telemetry, &counts, h.SessionCounters)
+		installed, err := InstallSessionTelemetry(ctx, telemetryAgent, telemetryConfig, &counts, h.SessionCounters)
 		if err != nil {
 			return nil, err
 		}
@@ -340,6 +344,5 @@ func installTelemetry(ctx context.Context, c *SessionEngineConfig, w *SessionKer
 		session.SetSkillTelemetry(telemetry)
 		w.RlmUsage.SetTelemetry(telemetry)
 	}
-	c.Telemetry = nil
 	return telemetry, nil
 }
