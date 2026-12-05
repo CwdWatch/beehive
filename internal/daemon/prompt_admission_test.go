@@ -45,3 +45,29 @@ func TestPromptAdmissionRegistryTransitions(t *testing.T) {
 		t.Fatal("cleared admission should be unknown")
 	}
 }
+
+func TestPromptAdmissionUpdateResolvedWorkerHandlesMissingAndCancelledEntries(t *testing.T) {
+	var table PromptAdmissionTable
+	if table.updateResolvedWorker("removed", "worker") {
+		t.Fatal("removed admission must not be treated as cancelled")
+	}
+	if err := table.Register("active", "admission"); err != nil {
+		t.Fatal(err)
+	}
+	key := promptAdmissionKey("active", "admission")
+	if table.updateResolvedWorker(key, "worker") {
+		t.Fatal("waiting admission must not be treated as cancelled")
+	}
+	row, ok := table.Status("active", "admission")
+	if !ok || row.WorkerID != "worker" || row.WorkerActiveSessionID != "worker" {
+		t.Fatalf("resolved worker admission = %#v, %t", row, ok)
+	}
+	table.update(key, func(row *PromptAdmission) { row.Status = AdmissionCancelled })
+	if !table.updateResolvedWorker(key, "other") {
+		t.Fatal("cancelled admission must be reported")
+	}
+	row, _ = table.Status("active", "admission")
+	if row.WorkerID != "worker" {
+		t.Fatalf("cancelled admission changed worker route: %#v", row)
+	}
+}

@@ -84,6 +84,18 @@ func (t *PromptAdmissionTable) update(key string, f func(*PromptAdmission)) bool
 	return true
 }
 
+func (t *PromptAdmissionTable) updateResolvedWorker(key, workerID string) (cancelled bool) {
+	t.update(key, func(current *PromptAdmission) {
+		if current.Status == AdmissionCancelled {
+			cancelled = true
+			return
+		}
+		current.WorkerID = workerID
+		current.WorkerActiveSessionID = workerID
+	})
+	return cancelled
+}
+
 func (t *PromptAdmissionTable) Rekey(from, to string) bool {
 	if from == to {
 		return true

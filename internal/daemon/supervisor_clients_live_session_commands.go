@@ -160,6 +160,10 @@ func (s *Supervisor) routeLivePromptAdmission(req clientCommandContext, admissio
 	if admission.Status == AdmissionCancelled {
 		return liveSessionFailure(req, "Prompt admission was cancelled."), true
 	}
+	workerAdmissionID, found := table.with(key, func(admission PromptAdmission) any { return admission.WorkerAdmissionID })
+	if !found {
+		return ClientDispatchResult{}, false
+	}
 	worker, err := s.registry.Resolve(selector)
 	if err != nil {
 		worker = s.BindingTarget(selector)
@@ -173,16 +177,7 @@ func (s *Supervisor) routeLivePromptAdmission(req clientCommandContext, admissio
 			key = rekey
 		}
 	}
-	cancelled := false
-	table.update(key, func(current *PromptAdmission) {
-		if current.Status == AdmissionCancelled {
-			cancelled = true
-			return
-		}
-		current.WorkerID = worker.WorkerID
-		current.WorkerActiveSessionID = worker.WorkerID
-	})
-	if cancelled {
+	if table.updateResolvedWorker(key, worker.WorkerID) {
 		return liveSessionFailure(req, "Prompt admission was cancelled."), true
 	}
 	commandType, payload, err := ClientCommandPayload(req.command.Payload, req.clientID)
@@ -193,7 +188,7 @@ func (s *Supervisor) routeLivePromptAdmission(req clientCommandContext, admissio
 	if err = json.Unmarshal(payload, &fields); err != nil {
 		return liveSessionFailure(req, err.Error()), true
 	}
-	admitted, _ := json.Marshal(admission.WorkerAdmissionID)
+	admitted, _ := json.Marshal(workerAdmissionID)
 	fields["admissionId"] = admitted
 	if reboundTo != "" {
 		fields["activeSessionId"], _ = json.Marshal(reboundTo)
