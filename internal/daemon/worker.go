@@ -60,30 +60,35 @@ func isInjectedPromptItem(item QueuedItem) bool {
 
 // Worker is the process-local owner of session state, event delivery, and queued turns.
 type Worker struct {
-	Config           WorkerConfig
-	Core             *SessionCore
-	Mu               sync.Mutex
-	Events           *EventPump
-	Work             chan struct{}
-	Engine           SessionEngine
-	cancel           context.CancelFunc
-	turnCancel       context.CancelFunc
-	stateChanged     chan struct{}
-	registration     *RegistrationHandle
-	supervisorClaims atomic.Int64
-	attachments      map[string][]string
-	releasedTokens   map[string]struct{}
-	connectionSinks  map[string]*ConnectionSink
-	peerGrants       *PeerGrantStore
-	recoveryMu       sync.Mutex
-	createMu         sync.Mutex
-	sessionLease     *SessionLease
-	userBash         *UserBash
-	agentMessages    *AgentMessageIngest
+	Config                  WorkerConfig
+	Core                    *SessionCore
+	Mu                      sync.Mutex
+	Events                  *EventPump
+	Work                    chan struct{}
+	Engine                  SessionEngine
+	cancel                  context.CancelFunc
+	turnCancel              context.CancelFunc
+	branchSummaryCancel     context.CancelFunc
+	stateChanged            chan struct{}
+	registration            *RegistrationHandle
+	supervisorClaims        atomic.Int64
+	connectionLifecycleMu   sync.Mutex
+	connectionListenerClose func() error
+	connectionServeClosed   chan struct{}
+	connectionClosing       bool
+	attachments             map[string][]string
+	releasedTokens          map[string]struct{}
+	connectionSinks         map[string]*ConnectionSink
+	peerGrants              *PeerGrantStore
+	recoveryMu              sync.Mutex
+	createMu                sync.Mutex
+	sessionLease            *SessionLease
+	userBash                *UserBash
+	agentMessages           *AgentMessageIngest
 }
 
 func NewWorker(config WorkerConfig, engine SessionEngine) *Worker {
-	w := &Worker{Config: config, Core: NewSessionCore(config.ActiveSessionID), Events: NewEventPump(), Work: make(chan struct{}, 1), Engine: engine, stateChanged: make(chan struct{}), attachments: make(map[string][]string), releasedTokens: make(map[string]struct{}), connectionSinks: make(map[string]*ConnectionSink), peerGrants: NewPeerGrantStore(), userBash: NewUserBash(), agentMessages: NewAgentMessageIngest()}
+	w := &Worker{Config: config, Core: NewSessionCore(config.ActiveSessionID), Events: NewEventPump(), Work: make(chan struct{}, 1), Engine: engine, stateChanged: make(chan struct{}), attachments: make(map[string][]string), releasedTokens: make(map[string]struct{}), connectionSinks: make(map[string]*ConnectionSink), peerGrants: NewPeerGrantStore(), connectionServeClosed: make(chan struct{}), userBash: NewUserBash(), agentMessages: NewAgentMessageIngest()}
 	return w
 }
 
@@ -202,6 +207,31 @@ func (w *Worker) RetainSessionClients(token string, clientIDs []string) bool {
 	}
 	w.attachments[token] = append([]string(nil), clientIDs...)
 	return true
+}
+
+// ReleaseSessionClients drops attach retention without retiring the connection token.
+func (w *Worker) ReleaseSessionClients(token string) {
+	w.Mu.Lock()
+	ids := w.attachments[token]
+	delete(w.attachments, token)
+	retained := make(map[string]struct{})
+	for _, other := range w.attachments {
+		for _, id := range other {
+			retained[id] = struct{}{}
+		}
+	}
+	if w.Core != nil {
+		for _, id := range ids {
+			if _, held := retained[id]; !held {
+				w.Core.AttachedClientIDs = removeString(w.Core.AttachedClientIDs, id)
+			}
+		}
+	}
+	w.Mu.Unlock()
+	select {
+	case w.Work <- struct{}{}:
+	default:
+	}
 }
 
 // ReleaseConnection retires its sink and removes only client attachments no other connection holds.
