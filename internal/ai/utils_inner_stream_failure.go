@@ -221,6 +221,29 @@ func StreamFailureMessage(info *StreamFailureInfo, detail *string) string {
 	}
 	return s
 }
+
+type OpenStreamBlock string
+
+const (
+	OpenStreamBlockThinking OpenStreamBlock = "thinking"
+	OpenStreamBlockText     OpenStreamBlock = "text"
+	OpenStreamBlockToolCall OpenStreamBlock = "tool_call"
+	OpenStreamBlockNone     OpenStreamBlock = "none"
+)
+
+func StreamDropFailure(block OpenStreamBlock) *StreamFailureError {
+	detail := "the stream ended before any response content or stop signal"
+	switch block {
+	case OpenStreamBlockThinking:
+		detail = "the stream ended inside a thinking block before the stop signal"
+	case OpenStreamBlockText:
+		detail = "the stream ended inside a text block before the stop signal"
+	case OpenStreamBlockToolCall:
+		detail = "the stream ended inside a tool-call block before the stop signal"
+	}
+	info := StreamFailureInfo{Kind: StreamFailureStreamDrop, ProviderErrorType: ptr("stream_drop")}
+	return &StreamFailureError{Message: StreamFailureMessage(&info, &detail), Info: info}
+}
 func StreamFailureFromStopReason(raw, requestID *string) *StreamFailureError {
 	info := UnknownStreamFailureInfo()
 	if raw != nil {
