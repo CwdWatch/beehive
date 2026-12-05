@@ -340,3 +340,24 @@ func (r InternalExecuteResult) DoneFields() json.RawMessage {
 }
 
 const MAX_HANDLED_HOST_REQUEST_IDS = 256
+
+type ManifestStat struct {
+	mtime time.Time
+	size  uint64
+}
+type CaptureFreshness struct {
+	userExecutions uint64
+	epoch          uint64
+	payloadStat    *ManifestStat
+	manifestStat   *ManifestStat
+	result         SnapshotResult
+	liveOverCap    bool
+}
+type RestoredNamespaceSkip struct {
+	manifestStat        *ManifestStat
+	completedExecutions uint64
+}
+
+const DEFAULT_SNAPSHOT_MAX_BYTES uint64 = 256 * 1024 * 1024
+const DEFAULT_SNAPSHOT_MAX_VARIABLE_BYTES uint64 = 16 * 1024 * 1024
+const REPAIR_STEP_TIMEOUT_MS uint64 = 30000
