@@ -69,7 +69,12 @@ func (s *Supervisor) executeScheduleClientCommand(request clientCommandContext) 
 	case "cron_list":
 		jobs := make([]core.AgentCronJob, 0)
 		for _, worker := range s.LiveWorkersInCreationOrder() {
-			payload, _ := json.Marshal(map[string]any{"type": "cron_list", "activeSessionId": worker.Descriptor.RootActiveSessionID, "includeInactive": true})
+			generation := worker.HeartbeatSnapshotGeneration()
+			if snapshot := worker.CronSnapshot(); snapshot != nil {
+				jobs = append(jobs, snapshot.Jobs...)
+				continue
+			}
+			payload, _ := json.Marshal(map[string]any{"type": "cron_list", "activeSessionId": worker.DescriptorSnapshot().RootActiveSessionID, "includeInactive": true})
 			reply, err := s.RouteCommandReady(request.ctx, worker, "cron_list", payload, 5*time.Second, ClientRequest)
 			if err != nil {
 				continue
@@ -82,9 +87,11 @@ func (s *Supervisor) executeScheduleClientCommand(request clientCommandContext) 
 				Jobs []core.AgentCronJob `json:"jobs"`
 			}
 			raw, _ := json.Marshal(response.Data)
-			if json.Unmarshal(raw, &data) == nil {
-				jobs = append(jobs, data.Jobs...)
+			if json.Unmarshal(raw, &data) != nil {
+				data.Jobs = nil
 			}
+			worker.StoreCronSnapshot(data.Jobs, generation)
+			jobs = append(jobs, data.Jobs...)
 		}
 		passive, err := s.passiveCatalog.Rows(request.ctx, selector.IncludeInactive)
 		if err != nil {

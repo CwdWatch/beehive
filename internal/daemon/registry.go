@@ -491,7 +491,7 @@ func (w *ResidentWorker) StoreHeartbeatSnapshot(rows []json.RawMessage, generati
 func (w *ResidentWorker) StoreCronSnapshot(jobs []core.AgentCronJob, generation uint64) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.cronSnapshot == nil || generation >= w.cronSnapshot.Generation {
+	if generation == w.heartbeatSnapshotGeneration {
 		cp := append([]core.AgentCronJob(nil), jobs...)
 		w.cronSnapshot = &WorkerCronSnapshot{Jobs: cp, Generation: generation}
 	}
@@ -554,6 +554,7 @@ func (w *ResidentWorker) InvalidateHeartbeatSnapshot() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.heartbeatSnapshot = nil
+	w.cronSnapshot = nil
 	w.heartbeatSnapshotGeneration++
 }
 func (w *ResidentWorker) CronSnapshot() *WorkerCronSnapshot {

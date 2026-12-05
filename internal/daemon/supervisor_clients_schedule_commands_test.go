@@ -228,6 +228,42 @@ func TestHeartbeatCatalogServesCurrentWorkerSnapshot(t *testing.T) {
 	}
 }
 
+func TestCronCatalogFiltersTheSameWorkerSnapshotForEachCaller(t *testing.T) {
+	registry := NewSessionRegistry()
+	worker := NewResidentWorker("worker", WorkerDescriptor{RootActiveSessionID: "active", Lifecycle: "ready"}, "")
+	worker.route.Connected = true
+	registry.Insert(worker)
+	worker.StoreCronSnapshot([]core.AgentCronJob{{ID: "active", Status: core.JobStatusActive}, {ID: "cancelled", Status: core.JobStatusCancelled}}, 0)
+	supervisor := &Supervisor{registry: registry, passiveCatalog: &PassiveCatalog{AgentDir: t.TempDir()}}
+	for _, tc := range []struct {
+		payload string
+		want    int
+	}{{`{}`, 1}, {`{"includeInactive":true}`, 2}} {
+		request := clientCommandContext{ctx: context.Background(), envelope: ParsedDaemonCommand{ID: "list", Type: "cron_list", Command: json.RawMessage(tc.payload)}}
+		result, handled := supervisor.executeScheduleClientCommand(request)
+		if !handled || len(result.Frames) != 1 {
+			t.Fatal("missing catalog response")
+		}
+		var response struct {
+			Success bool `json:"success"`
+			Data    struct {
+				Jobs []core.AgentCronJob `json:"jobs"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(result.Frames[0], &response); err != nil {
+			t.Fatal(err)
+		}
+		if !response.Success || len(response.Data.Jobs) != tc.want {
+			t.Fatalf("cron_list %s: expected %d jobs, got %s", tc.payload, tc.want, result.Frames[0])
+		}
+	}
+	worker.InvalidateHeartbeatSnapshot()
+	worker.StoreCronSnapshot([]core.AgentCronJob{{ID: "stale"}}, 0)
+	if worker.CronSnapshot() != nil {
+		t.Fatal("late cron response restored a stale snapshot")
+	}
+}
+
 func TestSupervisorCatalogLeavesLiveOwnedJobToWorker(t *testing.T) {
 	agentDir := t.TempDir()
 	sessionFile := filepath.Join(agentDir, "session.jsonl")
