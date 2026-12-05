@@ -78,9 +78,9 @@ func TestApplyModelOverrideMergesFieldsAndNestedCompatRouting(t *testing.T) {
 	outputCost := 9.0
 	maxTokens := uint64(200)
 	over := &ModelOverride{
-		Name: stringPointer("Renamed"), MaxTokens: &maxTokens,
+		Name: customModelStringPointer("Renamed"), MaxTokens: &maxTokens,
 		Cost: &ModelCostConfig{Output: &outputCost}, Input: []string{"text", "video"},
-		ThinkingLevelMap: map[string]*string{"xhigh": stringPointer("xhigh")},
+		ThinkingLevelMap: map[string]*string{"xhigh": customModelStringPointer("xhigh")},
 		Headers:          map[string]string{"base": "overridden", "extra": "added"},
 		Compat:           json.RawMessage(`{"supportsStore":true,"openRouterRouting":{"order":"override","onlyFree":true}}`),
 	}
@@ -107,10 +107,10 @@ func TestApplyModelOverrideMergesFieldsAndNestedCompatRouting(t *testing.T) {
 
 func TestModelOverrideDoesNotMarkUnconfiguredMaxTokens(t *testing.T) {
 	base := types.Model{MaxTokens: 65_536}
-	got := ApplyModelOverride(&base, &ModelOverride{Name: stringPointer("new")})
+	got := ApplyModelOverride(&base, &ModelOverride{Name: customModelStringPointer("new")})
 	if got.MaxTokens != 65_536 || got.MaxTokensExplicit {
 		t.Fatalf("unrelated override changed max-token explicitness: %+v", got)
 	}
 }
 
-func stringPointer(value string) *string { return &value }
+func customModelStringPointer(value string) *string { return &value }

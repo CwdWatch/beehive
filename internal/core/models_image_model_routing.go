@@ -2,8 +2,8 @@ package core
 
 import (
 	"fmt"
+
 	"github.com/csmoke66/beehive/internal/types"
-	"strings"
 )
 
 type ResolvedImageModel struct {
@@ -11,6 +11,7 @@ type ResolvedImageModel struct {
 	ThinkingLevel types.ModelThinkingLevel
 	ServiceTier   *types.ServiceTier
 }
+
 type ImageModelRoutingInputs struct {
 	SessionModel        *types.Model
 	ThinkingLevel       types.ModelThinkingLevel
@@ -33,44 +34,42 @@ func ResolveImageModelOverride(in ImageModelRoutingInputs) (*ResolvedImageModel,
 	if in.BlockImages {
 		return nil, nil
 	}
-	ref := ""
-	if in.ImageModelReference != nil {
-		ref = *in.ImageModelReference
+	if in.ImageModelReference == nil {
+		return nil, fmt.Errorf(`This turn attaches images, but the selected model (%s/%s) does not accept image input.
+
+Pick one:
+- Switch the session model to an image-capable one in /settings > Models > Primary model, or
+- Set imageModel in settings.json to an image-capable model ("provider/model-id" or a bare id), e.g. "anthropic/claude-sonnet-4-5"
+
+Then resend the message. Without it the request would silently drop the images.`, in.SessionModel.Provider, in.SessionModel.ID)
 	}
-	if ref == "" {
-		return nil, fmt.Errorf("This turn attaches images, but the selected model (%s/%s) does not accept image input.\n\nPick an image-capable model or set imageModel in settings.json, then resend the message.", in.SessionModel.Provider, in.SessionModel.ID)
+	reference := *in.ImageModelReference
+	model := FindExactModelReferenceMatch(reference, in.AvailableModels)
+	if model == nil || !takesImageInput(model) || in.HasConfiguredAuth == nil || !in.HasConfiguredAuth(model) {
+		return nil, fmt.Errorf(`imageModel "%s" could not be resolved to an available, image-capable, authenticated model.
+
+Fix the imageModel setting (settings.json) or authenticate the provider, then resend the message.`, reference)
 	}
-	var found *types.Model
-	for i := range in.AvailableModels {
-		m := &in.AvailableModels[i]
-		if ref == m.Provider+"/"+m.ID || ref == m.ID {
-			found = m
-			break
+	var serviceTier *types.ServiceTier
+	if in.ServiceTier != nil {
+		tier := *in.ServiceTier
+		if tier == types.ServiceTierPriority && !types.SupportsFastMode(model) {
+			tier = types.ServiceTierDefault
+		}
+		serviceTier = &tier
+	}
+	return &ResolvedImageModel{
+		Model:         cloneModel(*model),
+		ThinkingLevel: types.ClampThinkingLevel(model, in.ThinkingLevel),
+		ServiceTier:   serviceTier,
+	}, nil
+}
+
+func takesImageInput(model *types.Model) bool {
+	for _, input := range model.Input {
+		if input == types.ModelInputImage {
+			return true
 		}
 	}
-	usable := found != nil
-	if usable {
-		usable = false
-		for _, x := range found.Input {
-			if x == types.ModelInputImage {
-				usable = true
-			}
-		}
-		if in.HasConfiguredAuth != nil {
-			usable = usable && in.HasConfiguredAuth(found)
-		}
-	}
-	if !usable {
-		return nil, fmt.Errorf("imageModel %q could not be resolved to an available, image-capable, authenticated model.", ref)
-	}
-	level := in.ThinkingLevel
-	if supported, ok := found.ThinkingLevelMap[level]; ok && supported == nil {
-		level = types.ThinkingLevelMedium
-	}
-	tier := in.ServiceTier
-	if tier != nil && *tier == types.ServiceTierPriority && !strings.HasPrefix(found.Provider, "openai") && found.Provider != "xai" {
-		v := types.ServiceTierDefault
-		tier = &v
-	}
-	return &ResolvedImageModel{Model: *found, ThinkingLevel: level, ServiceTier: tier}, nil
+	return false
 }

@@ -185,34 +185,39 @@ func MergeCompat(base, over *types.ModelCompat) *types.ModelCompat {
 	return &types.ModelCompat{Raw: merged}
 }
 
-func ApplyModelOverride(model *types.Model, over *ModelOverride) types.Model {
-	result := *model
+func cloneModel(model types.Model) types.Model {
+	cloned := model
 	if model.Input != nil {
-		result.Input = append([]types.ModelInput{}, model.Input...)
+		cloned.Input = append([]types.ModelInput{}, model.Input...)
 	}
 	if model.ThinkingLevelMap != nil {
-		result.ThinkingLevelMap = make(map[types.ModelThinkingLevel]*string, len(model.ThinkingLevelMap))
+		cloned.ThinkingLevelMap = make(map[types.ModelThinkingLevel]*string, len(model.ThinkingLevelMap))
 		for level, value := range model.ThinkingLevelMap {
 			if value != nil {
 				copyValue := *value
 				value = &copyValue
 			}
-			result.ThinkingLevelMap[level] = value
+			cloned.ThinkingLevelMap[level] = value
 		}
 	}
 	if model.Featured != nil {
 		value := *model.Featured
-		result.Featured = &value
+		cloned.Featured = &value
 	}
 	if model.Headers != nil {
-		result.Headers = make(map[string]string, len(model.Headers))
+		cloned.Headers = make(map[string]string, len(model.Headers))
 		for key, value := range model.Headers {
-			result.Headers[key] = value
+			cloned.Headers[key] = value
 		}
 	}
 	if model.Compat != nil {
-		result.Compat = &types.ModelCompat{Raw: cloneOrderedObject(model.Compat.Raw)}
+		cloned.Compat = &types.ModelCompat{Raw: cloneOrderedObject(model.Compat.Raw)}
 	}
+	return cloned
+}
+
+func ApplyModelOverride(model *types.Model, over *ModelOverride) types.Model {
+	result := cloneModel(*model)
 	if over.Name != nil {
 		result.Name = *over.Name
 	}
