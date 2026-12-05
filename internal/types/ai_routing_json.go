@@ -6,6 +6,29 @@ import (
 	"fmt"
 )
 
+func unmarshalRoutingObject(raw []byte, value any) error {
+	raw = bytes.TrimSpace(raw)
+	if len(raw) == 0 || raw[0] != '{' {
+		return fmt.Errorf("routing value must be an object")
+	}
+	return json.Unmarshal(raw, value)
+}
+
+func (v *OpenRouterRouting) UnmarshalJSON(raw []byte) error {
+	type alias OpenRouterRouting
+	return unmarshalRoutingObject(raw, (*alias)(v))
+}
+
+func (v *OpenRouterMaxPrice) UnmarshalJSON(raw []byte) error {
+	type alias OpenRouterMaxPrice
+	return unmarshalRoutingObject(raw, (*alias)(v))
+}
+
+func (v *VercelGatewayRouting) UnmarshalJSON(raw []byte) error {
+	type alias VercelGatewayRouting
+	return unmarshalRoutingObject(raw, (*alias)(v))
+}
+
 func (v DataCollection) MarshalJSON() ([]byte, error) {
 	return encodeWireEnum(string(v), string(DataCollectionDeny), string(DataCollectionAllow))
 }
@@ -32,6 +55,7 @@ func (v OpenRouterSort) MarshalJSON() ([]byte, error) {
 	return json.Marshal(m)
 }
 func (v *OpenRouterSort) UnmarshalJSON(raw []byte) error {
+	raw = bytes.TrimSpace(raw)
 	if len(raw) > 0 && raw[0] == '"' {
 		var metric string
 		if err := json.Unmarshal(raw, &metric); err != nil {
@@ -67,6 +91,7 @@ func (v NumOrString) MarshalJSON() ([]byte, error) {
 	return json.Marshal(*v.String)
 }
 func (v *NumOrString) UnmarshalJSON(raw []byte) error {
+	raw = bytes.TrimSpace(raw)
 	if len(raw) > 0 && raw[0] == '"' {
 		var s string
 		if err := json.Unmarshal(raw, &s); err != nil {
@@ -107,6 +132,7 @@ func (v OpenRouterThreshold) MarshalJSON() ([]byte, error) {
 	return json.Marshal(m)
 }
 func (v *OpenRouterThreshold) UnmarshalJSON(raw []byte) error {
+	raw = bytes.TrimSpace(raw)
 	if len(raw) > 0 && bytes.ContainsRune([]byte("-0123456789"), rune(raw[0])) {
 		var n JsNumber
 		if err := json.Unmarshal(raw, &n); err != nil {

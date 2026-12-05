@@ -69,3 +69,18 @@ func TestRoutingPreservesExplicitEmptyListsAndRejectsInvalidVariants(t *testing.
 		t.Fatal("accepted null number")
 	}
 }
+
+func TestRoutingStructsRejectNullAndAcceptWhitespaceAroundVariants(t *testing.T) {
+	for _, target := range []any{&OpenRouterRouting{}, &OpenRouterMaxPrice{}, &VercelGatewayRouting{}} {
+		if err := json.Unmarshal([]byte("null"), target); err == nil {
+			t.Fatalf("accepted null routing object into %T", target)
+		}
+	}
+	var routing OpenRouterRouting
+	if err := json.Unmarshal([]byte(`{"sort":  "price", "preferredMinThroughput":  12.5}`), &routing); err != nil {
+		t.Fatal(err)
+	}
+	if routing.Sort == nil || routing.Sort.Metric == nil || *routing.Sort.Metric != "price" || routing.PreferredMinThroughput == nil || routing.PreferredMinThroughput.Scalar == nil {
+		t.Fatalf("decoded routing=%+v", routing)
+	}
+}
