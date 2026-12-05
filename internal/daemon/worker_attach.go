@@ -283,19 +283,52 @@ func attachSessionSummaryWithInputs(w *Worker, core SessionCore, inputs summaryI
 	if core.Store != nil {
 		count, sessionID = core.Store.MessageCount(), core.Store.SessionID()
 		sessionName = core.Store.SessionName()
+		firstMessage = core.Store.FirstMessage()
+		headerTimestamp := core.Store.Header.Timestamp
+		if headerTimestamp != "" {
+			created, modified = &headerTimestamp, &headerTimestamp
+		}
+		scalars := core.Store.ScanMessageScalars()
+		if scalars.LastTimestampMS != nil {
+			lastActivity := sessionISOFromUnixMilliseconds(*scalars.LastTimestampMS)
+			lastActivityAt = &lastActivity
+		}
 		if core.Store.Path != "" {
 			sessionFile = &core.Store.Path
 			if info, ok := ReadSessionInfo(core.Store.Path); ok {
-				created, modified, lastActivityAt, parentSessionPath = &info.Created, &info.Modified, &info.Modified, info.ParentSessionPath
+				if info.Created != "" {
+					created = &info.Created
+				}
+				parentSessionPath = info.ParentSessionPath
 				if info.Model != nil {
 					persistedModel = rawJSON(map[string]string{"provider": info.Model[0], "id": info.Model[1]})
-				}
-				if info.FirstMessage != "" {
-					firstMessage = &info.FirstMessage
 				}
 				if info.Usage != nil {
 					usage = rawJSON(info.Usage)
 				}
+			}
+			if stat, err := os.Stat(core.Store.Path); err == nil {
+				fileModified := stat.ModTime().UTC().Format("2006-01-02T15:04:05.000Z")
+				modified = &fileModified
+				if lastActivityAt == nil {
+					lastActivityAt = &fileModified
+				}
+			}
+		}
+		if lastActivityAt == nil {
+			lastActivityAt = modified
+		}
+		if usage == nil {
+			entries := make([]SessionEntry, 0, len(core.Store.Entries))
+			for _, row := range core.Store.Entries {
+				fields := make(map[string]any, len(row.Fields))
+				for key, value := range row.Fields {
+					fields[key] = value
+				}
+				entries = append(entries, SessionEntry{Type: row.Type, ID: row.ID, Fields: fields})
+			}
+			if summary := ownUsageSummaryOf(entries); summary != nil {
+				usage = rawJSON(summary)
 			}
 		}
 		warning := core.Store.AnthropicWarningShown()

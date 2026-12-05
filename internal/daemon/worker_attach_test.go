@@ -3,7 +3,10 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestHandleAttachRejectsUncreatedSession(t *testing.T) {
@@ -69,5 +72,55 @@ func TestHandleDetachReleasesClientLeases(t *testing.T) {
 	}
 	if w.inputPauses.Paused() {
 		t.Fatal("detach retained an input pause")
+	}
+}
+
+func TestAttachSessionSummaryUsesStoreActivityAndInMemoryUsage(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "session.jsonl")
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	modified := time.Date(2024, 6, 7, 8, 9, 10, 0, time.UTC)
+	if err := os.Chtimes(path, modified, modified); err != nil {
+		t.Fatal(err)
+	}
+	userID := "user"
+	assistantTimestamp := uint64(1_735_689_602_000)
+	store := &SessionFile{
+		Path:   path,
+		Header: SessionHeader{ID: "session", Timestamp: "2023-01-02T03:04:05.000Z"},
+		Entries: []SessionStoreEntry{
+			{Type: "message", ID: userID, Fields: map[string]json.RawMessage{"message": rawJSON(map[string]any{
+				"role": "user", "timestamp": assistantTimestamp - 2_000, "content": "first message",
+			})}},
+			{Type: "message", ID: "assistant", ParentID: &userID, Fields: map[string]json.RawMessage{"message": rawJSON(map[string]any{
+				"role": "assistant", "timestamp": assistantTimestamp, "usage": map[string]uint64{"input": 12, "output": 4},
+			})}},
+		},
+		byID:   map[string]int{userID: 0, "assistant": 1},
+		LeafID: "assistant",
+	}
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
+	core := *NewSessionCore("active")
+	core.Store = store
+	summary := attachSessionSummaryWithInputs(worker, core, summaryInputSnapshot{})
+
+	wantModified := modified.Format("2006-01-02T15:04:05.000Z")
+	if summary.Modified == nil || *summary.Modified != wantModified {
+		t.Fatalf("modified = %v, want %s", summary.Modified, wantModified)
+	}
+	wantActivity := sessionISOFromUnixMilliseconds(assistantTimestamp)
+	if summary.LastActivityAt == nil || *summary.LastActivityAt != wantActivity {
+		t.Fatalf("last activity = %v, want %s", summary.LastActivityAt, wantActivity)
+	}
+	if summary.FirstMessage == nil || *summary.FirstMessage != "first message" {
+		t.Fatalf("first message = %v", summary.FirstMessage)
+	}
+	var usage SessionUsageSummary
+	if err := json.Unmarshal(summary.Usage, &usage); err != nil {
+		t.Fatalf("decode usage %q: %v", summary.Usage, err)
+	}
+	if usage.InputTokens != 12 || usage.OutputTokens != 4 {
+		t.Fatalf("usage = %#v", usage)
 	}
 }
