@@ -1,8 +1,6 @@
 package telemetry
 
-import (
-	"strings"
-)
+import "strings"
 
 type RunTrigger uint8
 
@@ -41,12 +39,19 @@ const (
 )
 
 func ToolCategoryFromToolName(name string) ToolCategory {
-	n := strings.ToLower(name)
-	parts := strings.FieldsFunc(n, func(r rune) bool { return r == ':' || r == '_' })
-	c := ""
-	if len(parts) > 0 {
-		c = parts[0]
+	// Rust uses to_ascii_lowercase and split(...).next(): preserve non-ASCII
+	// bytes and treat only the first separator as a split, including an empty prefix.
+	b := []byte(name)
+	for i, c := range b {
+		if c >= 'A' && c <= 'Z' {
+			b[i] = c + ('a' - 'A')
+		}
 	}
+	n := string(b)
+	if i := strings.IndexAny(n, ":_"); i >= 0 {
+		n = n[:i]
+	}
+	c := n
 	switch c {
 	case "read":
 		return ToolCategoryRead
