@@ -110,11 +110,8 @@ func (e *AgentSessionEngine) lastLoopAssistantMessage() *agent.AssistantMessage 
 func (e *AgentSessionEngine) runPreTurnOverflowCompaction(ctx context.Context, emit func(EngineEvent) bool) bool {
 	assistant := e.lastLoopAssistantMessage()
 	switch e.overflowRecoveryAttempt(ctx, assistant, emit) {
-	case OverflowRetryTurn, OverflowNotApplicable:
+	case OverflowRetryTurn, OverflowFinished, OverflowNotApplicable:
 		return true
-	case OverflowFinished:
-		e.finishGoalForTerminalError(assistant)
-		return false
 	case OverflowCancelled:
 		return false
 	}

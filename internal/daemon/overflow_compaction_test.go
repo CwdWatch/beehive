@@ -1,9 +1,11 @@
 package daemon
 
 import (
+	"context"
 	"testing"
 
 	"github.com/csmoke66/beehive/internal/agent"
+	"github.com/csmoke66/beehive/internal/core"
 	"github.com/csmoke66/beehive/internal/types"
 )
 
@@ -39,5 +41,48 @@ func TestOverflowRecoveryGuardDeduplicatesFailureAndResets(t *testing.T) {
 	guard.Reset()
 	if guard.State() != OverflowIdle || guard.Begin(true) != OverflowRetryTurn {
 		t.Fatal("reset should permit a fresh recovery attempt")
+	}
+}
+
+func TestRunPreTurnOverflowCompactionContinuesAfterFinishedRecovery(t *testing.T) {
+	dir := t.TempDir()
+	engine, err := NewAgentSessionEngine(AgentEngineConfig{CWD: dir, AgentDir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	model := types.Model{Provider: "p", ID: "m", ContextWindow: 100}
+	engine.liveModelMu.Lock()
+	engine.providerTargetModel = &model
+	engine.liveModelMu.Unlock()
+	engine.autoCompactionEnabled.Store(true)
+	message := "context too long"
+	assistant := agent.AssistantMessage{
+		Provider:     "p",
+		Model:        "m",
+		Timestamp:    20,
+		StopReason:   agent.StopReasonError,
+		ErrorMessage: &message,
+	}
+	loopModel := agent.Model{Provider: "p", ID: "m", ContextWindow: 100}
+	loopAgent := agent.NewAgent(agent.AgentOptions{InitialState: agent.AgentInitialState{Model: &loopModel}})
+	loopAgent.SetMessages([]agent.AgentMessage{{Role: "assistant", Assistant: &assistant}})
+	engine.AdoptHandles(&core.SessionEngine{Session: &core.AgentSession{Agent: loopAgent}})
+	lastAssistant := engine.lastLoopAssistantMessage()
+	if lastAssistant == nil {
+		t.Fatal("loop assistant was not available for the pre-turn recovery")
+	}
+	if !OverflowGuards(lastAssistant, model, nil, true, false) {
+		t.Fatalf("fixture assistant does not qualify for overflow recovery: %#v", lastAssistant)
+	}
+	compactionAttempted := false
+	engine.BindSessionOperations(nil, func(context.Context, CompactionRequest) (CompactionOutcome, error) {
+		compactionAttempted = true
+		return CompactionOutcome{Kind: "failed", Error: "test failure"}, nil
+	}, nil, nil)
+	if !engine.runPreTurnOverflowCompaction(context.Background(), func(EngineEvent) bool { return true }) {
+		t.Fatal("pre-turn compaction failure must not prevent the newly admitted prompt")
+	}
+	if !compactionAttempted {
+		t.Fatal("test did not exercise a finished overflow recovery")
 	}
 }
