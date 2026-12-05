@@ -23,12 +23,11 @@ func (w *Worker) HandleGetConnectionState() DaemonResponse {
 	var contextWindow *uint64
 	if engine, ok := w.Engine.(interface {
 		SessionModel() (types.Model, error)
-		CurrentSelection() EngineModelSelection
+		EffectiveThinkingLevel() string
 		ModelContextWindow() *uint64
 	}); ok {
-		selection := engine.CurrentSelection()
-		if selection.Thinking != nil && *selection.Thinking != "" {
-			thinkingLevel = *selection.Thinking
+		if effective := engine.EffectiveThinkingLevel(); effective != "" {
+			thinkingLevel = effective
 		}
 		contextWindow = engine.ModelContextWindow()
 		if resolved, err := engine.SessionModel(); err == nil {
