@@ -163,6 +163,9 @@ func (v *DaemonOutbound) UnmarshalJSON(b []byte) error {
 	if e != nil {
 		return e
 	}
+	if e = validateDaemonTaggedFieldTypes(b, "outbound", typ, daemonOutboundFieldKinds[typ]); e != nil {
+		return e
+	}
 	v.Type = typ
 	v.Raw = append(v.Raw[:0], b...)
 	return nil

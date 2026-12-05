@@ -125,6 +125,53 @@ func validateDaemonCommandFieldValue(raw json.RawMessage, kind string) error {
 	case "object:DaemonResumeCursor":
 		var value DaemonResumeCursor
 		return json.Unmarshal(raw, &value)
+	case "object:DaemonErrorInfo":
+		return validateDaemonObject[DaemonErrorInfo](raw)
+	case "object:DaemonSavedSessionInfo":
+		return validateDaemonObject[DaemonSavedSessionInfo](raw)
+	case "object:DaemonProtocolInfo":
+		return validateDaemonObject[DaemonProtocolInfo](raw)
+	case "object:DaemonRuntimeIdentity":
+		return validateDaemonObject[DaemonRuntimeIdentity](raw)
+	case "object:DaemonEventMeta":
+		return validateDaemonObject[DaemonEventMeta](raw)
+	case "object:DaemonSessionSnapshot":
+		return validateDaemonObject[DaemonSessionSnapshot](raw)
+	case "object:DaemonReplayInfo":
+		return validateDaemonObject[DaemonReplayInfo](raw)
+	case "object:DaemonEventCursor":
+		return validateDaemonObject[DaemonEventCursor](raw)
+	case "enum:DaemonClosingReason":
+		var value string
+		if err := json.Unmarshal(raw, &value); err != nil {
+			return err
+		}
+		if DaemonClosingReason(value) != DaemonClosingReasonShutdown {
+			return fmt.Errorf("unknown daemon closing reason %q", value)
+		}
+		return nil
+	case "enum:DaemonSessionClosedReason":
+		var value string
+		if err := json.Unmarshal(raw, &value); err != nil {
+			return err
+		}
+		switch DaemonSessionClosedReason(value) {
+		case DaemonSessionClosedReasonKilled, DaemonSessionClosedReasonShutdown, DaemonSessionClosedReasonCompleted, DaemonSessionClosedReasonReplaced:
+			return nil
+		default:
+			return fmt.Errorf("unknown daemon session closed reason %q", value)
+		}
+	case "enum:SnapshotPurpose":
+		var value string
+		if err := json.Unmarshal(raw, &value); err != nil {
+			return err
+		}
+		switch SnapshotPurpose(value) {
+		case SnapshotPurposeAttach, SnapshotPurposeReplacement, SnapshotPurposeCatchup:
+			return nil
+		default:
+			return fmt.Errorf("unknown snapshot purpose %q", value)
+		}
 	case "object:DaemonWorkerPeerGrant":
 		var fields map[string]json.RawMessage
 		if err := json.Unmarshal(raw, &fields); err != nil {
@@ -165,4 +212,9 @@ func validateDaemonCommandFieldValue(raw json.RawMessage, kind string) error {
 	default:
 		return fmt.Errorf("unhandled wire field kind %q", kind)
 	}
+}
+
+func validateDaemonObject[T any](raw json.RawMessage) error {
+	var value T
+	return json.Unmarshal(raw, &value)
 }
