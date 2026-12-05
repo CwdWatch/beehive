@@ -359,6 +359,8 @@ func (w *Worker) DispatchCommand(ctx context.Context, command string, payload js
 		return w.HandleSetAutoCompaction(payload)
 	case WorkerHandlerHandleAbortRetry:
 		return w.HandleAbortRetry()
+	case WorkerHandlerHandleAbortBash:
+		return w.HandleAbortBash()
 	case WorkerHandlerHandleWaitForHeadlessCompletion:
 		return w.HandleWaitForHeadlessCompletion(ctx)
 	case WorkerHandlerHandleMarkAnthropicWarningShown:

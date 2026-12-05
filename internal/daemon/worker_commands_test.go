@@ -1,11 +1,32 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
 	"unicode/utf8"
 )
+
+func TestWorkerAbortBashCancelsCurrentRun(t *testing.T) {
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
+	worker.Core.Created = true
+	runCtx, ok := worker.userBash.Claim()
+	if !ok {
+		t.Fatal("could not claim user bash")
+	}
+	defer worker.userBash.Release()
+
+	response := worker.DispatchCommand(context.Background(), "abort_bash", nil)
+	if !response.Success {
+		t.Fatalf("abort_bash failed: %v", response.Error)
+	}
+	select {
+	case <-runCtx.Done():
+	default:
+		t.Fatal("abort_bash did not cancel the active run")
+	}
+}
 
 func TestWorkerCommandRouting(t *testing.T) {
 	cases := map[string]WorkerCommandHandler{

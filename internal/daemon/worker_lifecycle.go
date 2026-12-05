@@ -6,6 +6,17 @@ import (
 	"sync"
 )
 
+func (w *Worker) HandleAbortBash() DaemonResponse {
+	const command = "abort_bash"
+	if err := w.requireCreated(command); err != nil {
+		return responseFailure(nil, command, err.Error(), nil)
+	}
+	if w.userBash != nil {
+		w.userBash.Abort()
+	}
+	return responseSuccess(nil, command, nil)
+}
+
 func (w *Worker) requireCreated(command string) error {
 	if w == nil || w.Core == nil {
 		return errors.New("Session is still initializing")
