@@ -2,16 +2,14 @@ package core
 
 import (
 	"encoding/json"
-	agent "github.com/csmoke66/beehive/internal/agent"
 	"strings"
+
+	agent "github.com/csmoke66/beehive/internal/agent"
 )
 
 const (
-	CompactionOutcomeCustomType         = "compaction_outcome"
-	HarnessDigestCustomType             = "harness_digest"
-	RefinementOutcomeCustomType         = "refinement_outcome"
-	RefinementNoticeCustomType          = "refinement_notice"
-	SessionSlashCommandResultCustomType = "session_slash_command_result"
+	HARNESS_DIGEST_CUSTOM_TYPE               = "harness_digest"
+	SESSION_SLASH_COMMAND_RESULT_CUSTOM_TYPE = "session_slash_command_result"
 )
 
 type HeadlessPrimary struct {
@@ -77,18 +75,38 @@ func payloadString(m agent.AgentMessage, key string) string {
 }
 func customType(m agent.AgentMessage) string { return payloadString(m, "customType") }
 func customContent(m agent.AgentMessage) string {
-	if s := payloadString(m, "content"); s != "" {
-		return s
-	}
-	var c map[string]any
-	if b, ok := m.Payload["content"]; ok {
-		raw, _ := json.Marshal(b)
-		_ = json.Unmarshal(raw, &c)
-		if s, ok := c["text"].(string); ok {
-			return s
+	var raw json.RawMessage
+	if m.Payload != nil {
+		if content, ok := m.Payload["content"]; ok {
+			raw, _ = json.Marshal(content)
 		}
 	}
-	return ""
+	if len(raw) == 0 || string(raw) == "null" {
+		var row struct {
+			Content json.RawMessage `json:"content"`
+		}
+		if json.Unmarshal(m.Content, &row) == nil {
+			raw = row.Content
+		}
+	}
+	var text string
+	if json.Unmarshal(raw, &text) == nil {
+		return text
+	}
+	var blocks []struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	}
+	if json.Unmarshal(raw, &blocks) != nil {
+		return ""
+	}
+	texts := make([]string, 0, len(blocks))
+	for _, block := range blocks {
+		if block.Type == "text" {
+			texts = append(texts, block.Text)
+		}
+	}
+	return strings.Join(texts, " ")
 }
 func SelectHeadlessTerminalResult(messages []agent.AgentMessage) HeadlessTerminalResult {
 	out := HeadlessTerminalResult{}
@@ -97,7 +115,7 @@ func SelectHeadlessTerminalResult(messages []agent.AgentMessage) HeadlessTermina
 		m := messages[i]
 		if m.RoleName() == "custom" {
 			switch customType(m) {
-			case CompactionOutcomeCustomType:
+			case COMPACTION_OUTCOME_CUSTOM_TYPE:
 				outcome := ""
 				if d, ok := m.Payload["details"].(map[string]any); ok {
 					outcome, _ = d["outcome"].(string)
@@ -105,7 +123,7 @@ func SelectHeadlessTerminalResult(messages []agent.AgentMessage) HeadlessTermina
 				out.CompactionOutcomes = append([]CompactionOutcome{{Content: customContent(m), Outcome: outcome}}, out.CompactionOutcomes...)
 				i--
 				continue
-			case RefinementOutcomeCustomType, RefinementNoticeCustomType, HarnessDigestCustomType:
+			case REFINEMENT_OUTCOME_CUSTOM_TYPE, REFINEMENT_NOTICE_CUSTOM_TYPE, HARNESS_DIGEST_CUSTOM_TYPE:
 				i--
 				continue
 			}
@@ -135,8 +153,11 @@ func SelectHeadlessTerminalResult(messages []agent.AgentMessage) HeadlessTermina
 	if i >= 0 {
 		m := messages[i]
 		if m.Assistant != nil {
-			out.Primary = &HeadlessPrimary{Assistant: m.Assistant}
-		} else if m.RoleName() == "custom" && customType(m) == SessionSlashCommandResultCustomType {
+			assistant, ok := JSONRoundTrip[agent.AssistantMessage, agent.AssistantMessage](*m.Assistant)
+			if ok {
+				out.Primary = &HeadlessPrimary{Assistant: &assistant}
+			}
+		} else if m.RoleName() == "custom" && customType(m) == SESSION_SLASH_COMMAND_RESULT_CUSTOM_TYPE {
 			d, _ := m.Payload["details"].(map[string]any)
 			success, _ := d["success"].(bool)
 			var sev *string
