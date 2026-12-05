@@ -5,6 +5,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -54,11 +55,18 @@ func TestUnixTransportBindConnectAndStaleDetection(t *testing.T) {
 	if e = stale.Close(); e != nil {
 		t.Fatal(e)
 	}
-	if !UnixListenerDefinitelyClosed(stalePath) {
-		t.Fatal("refused stale socket not detected")
+	if runtime.GOOS == "linux" {
+		if !UnixListenerDefinitelyClosed(stalePath) {
+			t.Fatal("refused stale socket not detected")
+		}
+	} else if UnixListenerDefinitelyClosed(stalePath) {
+		t.Fatal("platform reported a definitive refusal where a full backlog can refuse")
 	}
 }
 func TestUnixTransportReanchorsLongSocketPaths(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("long AF_UNIX paths are re-anchored only on Linux")
+	}
 	root := t.TempDir()
 	dir := filepath.Join(root, strings.Repeat("d", 90), strings.Repeat("e", 40))
 	if e := os.MkdirAll(dir, 0700); e != nil {
