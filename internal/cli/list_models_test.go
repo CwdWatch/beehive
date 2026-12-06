@@ -1,9 +1,34 @@
 package cli
 
 import (
-	"github.com/csmoke66/beehive/internal/types"
+	"io"
+	"os"
 	"testing"
+
+	"github.com/csmoke66/beehive/internal/types"
 )
+
+func TestModelTablePadsUnicodeByCharacterCount(t *testing.T) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := os.Stdout
+	os.Stdout = w
+	printModelTable([]types.Model{{Provider: "界", ID: "e\u0301"}})
+	os.Stdout = old
+	w.Close()
+	got, err := io.ReadAll(r)
+	r.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "provider  model  context  max-out  thinking  images\n" +
+		"界         e\u0301     0        0        no        no    \n"
+	if string(got) != want {
+		t.Fatalf("table = %q, want %q", got, want)
+	}
+}
 
 func TestTokenCountMatchesModelCatalogFormatting(t *testing.T) {
 	for _, tc := range []struct {

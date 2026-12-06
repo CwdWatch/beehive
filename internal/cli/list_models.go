@@ -181,8 +181,8 @@ func printModelTable(models []types.Model) {
 		}
 		row := []string{m.Provider, m.ID, formatModelTokenCount(m.ContextWindow), formatModelTokenCount(m.MaxTokens), thinking, images}
 		for i, cell := range row {
-			if displayWidth(cell) > widths[i] {
-				widths[i] = displayWidth(cell)
+			if width := len([]rune(cell)); width > widths[i] {
+				widths[i] = width
 			}
 		}
 		rows = append(rows, row)
@@ -190,7 +190,7 @@ func printModelTable(models []types.Model) {
 	line := func(cells []string) string {
 		out := make([]string, len(cells))
 		for i, cell := range cells {
-			out[i] = cell + strings.Repeat(" ", widths[i]-displayWidth(cell))
+			out[i] = PadEnd(cell, widths[i])
 		}
 		return strings.Join(out, "  ")
 	}
