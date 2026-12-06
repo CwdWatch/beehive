@@ -127,7 +127,13 @@ func (w *Worker) HandleWorkerConnection(ctx context.Context, conn net.Conn) erro
 	if !w.RegisterConnection(token, sink) {
 		return fmt.Errorf("worker connection registration refused")
 	}
-	defer w.ReleaseConnection(token)
+	defer func() {
+		w.ReleaseConnection(token)
+		select {
+		case w.Work <- struct{}{}:
+		default:
+		}
+	}()
 	c := &workerConnection{worker: w, conn: conn, sink: sink, token: token, role: workerUnauthenticated, closed: make(chan struct{})}
 	hello, _ := json.Marshal(map[string]any{"kind": "outbound", "outboundType": "daemon_hello"})
 	data, err := json.Marshal(map[string]any{"type": "daemon_hello", "socketPath": w.Config.SocketPath, "protocol": CurrentProtocolInfo(), "schemaId": "beehive.daemon", "schemaRevision": 7, "appVersion": AppVersion(), "runtime": nil, "supervisorGeneration": nil, "supervisorPid": os.Getpid(), "supervisorOwnerToken": nil, "supervisorProcessStartId": nil, "supervisorSocketPath": nil, "clientId": NewDisplayID(), "serverCapabilities": workerServerCapabilities(w.Config.AgentDir)})

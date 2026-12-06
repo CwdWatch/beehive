@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
 	"net"
 	"testing"
@@ -145,6 +146,41 @@ func TestWorkerConnectionEventStreamFollowsRoleAndAttach(t *testing.T) {
 	connection.setRole(workerSupervisor)
 	if !connection.streamsEvents() {
 		t.Fatal("supervisor did not stream events")
+	}
+}
+
+func TestWorkerDisconnectReleasesAttachmentAndWakesRunner(t *testing.T) {
+	worker := NewWorker(WorkerConfig{}, nil)
+	worker.Core.Created = true
+	workerSide, clientSide := net.Pipe()
+	done := make(chan error, 1)
+	go func() { done <- worker.HandleWorkerConnection(context.Background(), workerSide) }()
+	if _, err := readWorkerFrame(clientSide); err != nil {
+		t.Fatal(err)
+	}
+	worker.Mu.Lock()
+	var token string
+	for id := range worker.connectionSinks {
+		token = id
+	}
+	worker.Mu.Unlock()
+	if token == "" || !worker.RetainSessionClients(token, []string{"client"}) {
+		t.Fatal("failed to retain connection attachment")
+	}
+	_ = clientSide.Close()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	worker.Mu.Lock()
+	attached := len(worker.Core.AttachedClientIDs)
+	worker.Mu.Unlock()
+	if attached != 0 {
+		t.Fatalf("disconnect left %d attached clients", attached)
+	}
+	select {
+	case <-worker.Work:
+	default:
+		t.Fatal("disconnect did not wake the runner")
 	}
 }
 
