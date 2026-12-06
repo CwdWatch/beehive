@@ -24,13 +24,20 @@ func TestWorkerModelUsageUsesDurableSessionWriter(t *testing.T) {
 	if persist == nil {
 		t.Fatal("worker did not provide a durable model usage sink")
 	}
-	sink := workerModelUsageStore{persist: persist}
+	sink := &workerModelUsageStore{RlmChildUsageStore: core.NewSessionUsageStore(core.InMemory(dir)), persist: persist}
+	var billed []core.BilledRow
+	if err := sink.ObserveBilledRows(context.Background(), func(row core.BilledRow) { billed = append(billed, row) }); err != nil {
+		t.Fatal(err)
+	}
 	usage := core.ModelUsage{Source: "refine_review", Provider: "local", ModelID: "fixture", Usage: core.ModelTokenUsage{InputTokens: 4, OutputTokens: 3, TotalTokens: 7}}
 	if err := sink.AppendModelUsage(context.Background(), "stale-session", usage); err == nil {
 		t.Fatal("persisted usage from the previous session")
 	}
 	if err := sink.AppendModelUsage(context.Background(), store.SessionID(), usage); err != nil {
 		t.Fatal(err)
+	}
+	if len(billed) != 1 || billed[0].Usage.TotalTokens != usage.Usage.TotalTokens || billed[0].Model == nil || *billed[0].Model != [2]string{usage.Provider, usage.ModelID} {
+		t.Fatalf("expected one billed notification after the accepted write: %+v", billed)
 	}
 	reopened, err := OpenSessionFile(store.Path)
 	if err != nil {
