@@ -67,7 +67,7 @@ func TestAgentMessageInboxRefreshesExistingWakeRows(t *testing.T) {
 	inbox := core.OpenSessionInbox(t.TempDir())
 	engine.SetInbox(inbox)
 	sender := "peer"
-	engine.PushToLiveInbox(inbox, core.InboxNotice{Class: core.InboxClassAgentMessage, Sender: &sender, Text: "urgent", Meta: map[string]any{"priority": "high"}}, 1)
+	engine.PushToLiveInbox(inbox, core.InboxNotice{Class: core.InboxClassAgentMessage, Sender: &sender, Text: "urgent\x1b", Meta: map[string]any{"priority": "high"}}, 1)
 	session := NewSessionCore("s")
 	arrivalKey, reminderKey := inboxArrivalQueueKey, inboxReminderQueueKey
 	session.FollowUp = []QueuedItem{{QueueKey: &arrivalKey, Preview: inboxStringPtr("old arrival"), Message: "old arrival", CustomMessage: inboxNoticeRow("old arrival", "arrival", 1)}}
@@ -77,8 +77,9 @@ func TestAgentMessageInboxRefreshesExistingWakeRows(t *testing.T) {
 	if got, want := *session.FollowUp[0].Preview, "Inbox: 1 new message (agent-message)"; got != want {
 		t.Fatalf("arrival preview = %q, want %q", got, want)
 	}
-	if !strings.Contains(session.FollowUp[0].Message, "urgent") || !strings.Contains(session.Steering[0].Message, "urgent") {
-		t.Fatalf("wake rows were not refreshed: %#v", session)
+	const detail = `urgent\u{1b}`
+	if !strings.Contains(session.FollowUp[0].Message, detail) || !strings.Contains(session.Steering[0].Message, detail) {
+		t.Fatalf("wake detail mismatch: arrival %q, reminder %q", session.FollowUp[0].Message, session.Steering[0].Message)
 	}
 }
 

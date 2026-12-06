@@ -2,12 +2,7 @@ package daemon
 
 import (
 	"errors"
-	"fmt"
-	"strconv"
-	"strings"
 	"sync/atomic"
-	"time"
-	"unicode"
 
 	"github.com/csmoke66/beehive/internal/core"
 )
@@ -76,7 +71,8 @@ func (i workerAgentMessageInbox) RefreshWakeRows(session *SessionCore) bool {
 		session.FollowUp = removeInboxRows(session.FollowUp, inboxArrivalQueueKey)
 		changed = changed || before != len(session.Steering)+len(session.FollowUp)
 	} else {
-		preview, text := inboxArrivalNotice(filtered, len(waiting))
+		preview, text := core.ArrivalNotice(filtered, len(waiting))
+		text = core.AppendInboxPriorityDetails(text, filtered)
 		text = i.inbox.WithPersistenceErrorClause(text)
 		for _, lane := range []*[]QueuedItem{&session.Steering, &session.FollowUp} {
 			for index := range *lane {
@@ -117,86 +113,6 @@ func allInboxMessagesLowPriority(messages []core.InboxMessage) bool {
 		}
 	}
 	return true
-}
-
-func inboxArrivalNotice(batch []core.InboxMessage, totalWaiting int) (string, string) {
-	last := batch[len(batch)-1]
-	classes := make([]string, 0, len(batch))
-	counts := make(map[string]int, len(batch))
-	for _, message := range batch {
-		if _, ok := counts[message.Class]; !ok {
-			classes = append(classes, message.Class)
-		}
-		counts[message.Class]++
-	}
-	count := len(batch)
-	summary := ""
-	switch {
-	case count == 1:
-		summary = fmt.Sprintf("1 new message (%s)", last.Class)
-	case len(classes) == 1:
-		summary = fmt.Sprintf("%d new %s messages", count, classes[0])
-	default:
-		breakdown := make([]string, len(classes))
-		for index, class := range classes {
-			breakdown[index] = fmt.Sprintf("%d %s", counts[class], class)
-		}
-		summary = fmt.Sprintf("%d new messages (%s)", count, strings.Join(breakdown, ", "))
-	}
-	windowStart := time.UnixMilli(int64(batch[0].ArrivedAtMS)).UTC().Format("15:04")
-	windowEnd := time.UnixMilli(int64(last.ArrivedAtMS)).UTC().Format("15:04")
-	window := windowEnd
-	if count > 1 {
-		window = windowStart + "-" + windowEnd
-	}
-	preview := "Inbox: " + summary
-	var text strings.Builder
-	fmt.Fprintf(&text, "[inbox %s UTC] %s; %d unread. rlm.inbox.read()", window, summary, totalWaiting)
-	shownMedium, omittedMedium := 0, 0
-	for _, message := range batch {
-		limit := -1
-		switch message.Priority() {
-		case core.InboxPriorityMedium:
-			if shownMedium >= 5 {
-				omittedMedium++
-				continue
-			}
-			shownMedium++
-			limit = 200
-		case core.InboxPriorityHigh:
-		default:
-			continue
-		}
-		text.WriteString("\n • ")
-		sender := message.Class
-		if message.Sender != nil {
-			sender = *message.Sender
-		}
-		appendInboxField(&text, sender, 64)
-		text.WriteString(": ")
-		appendInboxField(&text, message.Text, limit)
-	}
-	if omittedMedium > 0 {
-		fmt.Fprintf(&text, "\n … %d more medium-priority unread", omittedMedium)
-	}
-	return preview, text.String()
-}
-
-func appendInboxField(out *strings.Builder, value string, limit int) {
-	index := 0
-	for _, character := range value {
-		if index == limit {
-			out.WriteRune('…')
-			break
-		}
-		index++
-		if unicode.IsControl(character) || character >= '‪' && character <= '‮' || character >= '⁦' && character <= '⁩' {
-			quoted := strconv.QuoteRune(character)
-			out.WriteString(quoted[1 : len(quoted)-1])
-		} else {
-			out.WriteRune(character)
-		}
-	}
 }
 
 // ClearQueuedAgentMessages removes queued agent messages while preserving client prompts.
