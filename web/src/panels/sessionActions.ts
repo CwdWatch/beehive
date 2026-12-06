@@ -41,32 +41,36 @@ export async function openSession(activeSessionId: string): Promise<void> {
 }
 
 type ContinueLaunch = { config: Record<string, unknown>; prompt: CommandBody | null };
-let continueLaunch: { target: string; claim: Promise<ContinueLaunch> } | undefined;
-
+let continueLaunch: { target: string; claim: Promise<ContinueLaunch>; opening?: Promise<void> } | undefined;
+type SessionSelection = { path: string; cwd: string } | { activeSessionId: string };
 /** Resume a saved session file (its recorded cwd) and open it. */
 export async function resumeSaved(saved: { path: string; cwd: string; launch?: boolean }): Promise<void> {
   await openSelectedSession(saved, saved.launch === true);
 }
 
-export async function openSelectedSession(selection: { path: string; cwd: string } | { activeSessionId: string }, staged: boolean): Promise<void> {
+export async function openSelectedSession(selection: SessionSelection, staged: boolean): Promise<void> {
+  if (!staged) return openSelection(selection);
   const target = "path" in selection ? `saved:${selection.path}` : `live:${selection.activeSessionId}`;
+  if (continueLaunch && continueLaunch.target !== target) {
+    throw new Error("Launch options belong to another session");
+  }
+  continueLaunch ??= {
+    target,
+    claim: send<ContinueLaunch>("/initial-launch", { method: "POST" }).catch(error => {
+      continueLaunch = undefined;
+      throw error;
+    }),
+  };
+  const handoff = continueLaunch;
+  handoff.opening ??= openSelection(selection, handoff.claim).finally(() => { handoff.opening = undefined; });
+  return handoff.opening;
+}
+
+async function openSelection(selection: SessionSelection, claim?: Promise<ContinueLaunch>): Promise<void> {
   const initialHash = location.hash;
   let id: string;
   try {
-    let launch: ContinueLaunch | undefined;
-    if (staged) {
-      if (continueLaunch && continueLaunch.target !== target) {
-        throw new Error("Launch options belong to another session");
-      }
-      continueLaunch ??= {
-        target,
-        claim: send<ContinueLaunch>("/initial-launch", { method: "POST" }).catch(error => {
-          continueLaunch = undefined;
-          throw error;
-        }),
-      };
-      launch = await continueLaunch.claim;
-    }
+    const launch = claim ? await claim : undefined;
     if (location.hash !== initialHash) return;
     id = "activeSessionId" in selection ? selection.activeSessionId
       : await createSession({ cwd: selection.cwd, sessionPath: selection.path, launchConfig: launch?.config });
@@ -82,7 +86,7 @@ export async function openSelectedSession(selection: { path: string; cwd: string
     throw error;
   }
   if (location.hash !== initialHash) return;
-  if (staged) {
+  if (claim) {
     const [route, query] = initialHash.split("?", 2);
     const params = new URLSearchParams(query);
     params.delete("launch");
