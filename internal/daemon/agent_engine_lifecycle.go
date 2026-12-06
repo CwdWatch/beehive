@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -231,13 +232,12 @@ func (e *AgentSessionEngine) RestoreQuotaPark(ctx context.Context, persistence Q
 		}
 	}
 	created, err := scheduler.CreateQuotaWake(ctx, persisted.ResumeAtMS)
-	if err != nil {
-		return err
+	if err == nil {
+		jobID = &created
 	}
-	jobID = &created
-	if persisted.JobID == nil || *persisted.JobID != created {
+	if (persisted.JobID == nil) != (jobID == nil) || jobID != nil && *persisted.JobID != *jobID {
 		if err := persistence.UpdateQuotaParkJob(ctx, persisted.ResumeAtMS, persisted.ParkCount, jobID); err != nil {
-			return err
+			slog.Warn("restored quota park entry write failed", "error", err)
 		}
 	}
 	e.SetQuotaPark(&QuotaParkState{ParkCount: persisted.ParkCount, ResumeAtMS: persisted.ResumeAtMS, JobID: jobID})
