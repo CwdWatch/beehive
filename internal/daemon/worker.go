@@ -187,59 +187,7 @@ func (w *Worker) Start(ctx context.Context) error {
 			activeTurnSink = nil
 		}
 	}, Execute: func(ctx context.Context, lane Lane, batch []QueuedItem) TurnSettle {
-		sink := newWorkerTurnEventSink(w, batch, lane)
-		activeTurnSink = sink
-		if w.Engine == nil {
-			return sink.Finish(fmt.Errorf("session engine is unavailable"))
-		}
-		if len(batch) == 0 {
-			return sink.Finish(nil)
-		}
-		turnCtx, turnCancel := context.WithCancel(ctx)
-		w.Mu.Lock()
-		if w.Core.TurnCancelled {
-			w.Mu.Unlock()
-			turnCancel()
-			return sink.Finish(nil)
-		}
-		w.turnCancel = turnCancel
-		fileBacked := false
-		var promptContextLeaf *string
-		if store := w.Core.Store; store != nil {
-			fileBacked = store.Path != ""
-			promptContextLeaf = store.ActiveLeafID()
-		}
-		w.Mu.Unlock()
-		defer func() { turnCancel(); w.Mu.Lock(); w.turnCancel = nil; w.Mu.Unlock() }()
-		if fileBacked {
-			if agentEngine, ok := w.Engine.(*AgentSessionEngine); ok {
-				agentEngine.CapturePromptContextBoundary(promptContextLeaf)
-			}
-		}
-		go func() {
-			ticker := time.NewTicker(UpdateFlushInterval)
-			defer ticker.Stop()
-			for {
-				select {
-				case <-turnCtx.Done():
-					return
-				case <-ticker.C:
-					if !sink.coalescer.FlushPending(w.Events) {
-						return
-					}
-				}
-			}
-		}()
-		err := w.Engine.RunPrompt(turnCtx, promptRequest(batch[0], batch[1:], lane), func(event EngineEvent) bool {
-			return turnCtx.Err() == nil && sink.Emit(event)
-		})
-		if turnCtx.Err() != nil {
-			w.Mu.Lock()
-			w.Core.TurnCancelled = true
-			w.Mu.Unlock()
-			err = nil
-		}
-		return sink.Finish(err)
+		return w.executeTurn(ctx, lane, batch, &activeTurnSink)
 	}}
 	go runner.Run(runCtx)
 	if engine, ok := w.Engine.(*AgentSessionEngine); ok {
@@ -249,6 +197,62 @@ func (w *Worker) Start(ctx context.Context) error {
 		spawn_inbox_reminder(runCtx, engine, w)
 	}
 	return nil
+}
+
+func (w *Worker) executeTurn(ctx context.Context, lane Lane, batch []QueuedItem, activeTurnSink **WorkerTurnEventSink) TurnSettle {
+	sink := newWorkerTurnEventSink(w, batch, lane)
+	*activeTurnSink = sink
+	if w.Engine == nil {
+		return sink.Finish(fmt.Errorf("session engine is unavailable"))
+	}
+	if len(batch) == 0 {
+		return sink.Finish(nil)
+	}
+	turnCtx, turnCancel := context.WithCancel(ctx)
+	w.Mu.Lock()
+	if w.Core.TurnCancelled || w.Core.ShutdownRequested {
+		w.Mu.Unlock()
+		turnCancel()
+		return sink.Finish(nil)
+	}
+	w.turnCancel = turnCancel
+	fileBacked := false
+	var promptContextLeaf *string
+	if store := w.Core.Store; store != nil {
+		fileBacked = store.Path != ""
+		promptContextLeaf = store.ActiveLeafID()
+	}
+	w.Mu.Unlock()
+	defer func() { turnCancel(); w.Mu.Lock(); w.turnCancel = nil; w.Mu.Unlock() }()
+	if fileBacked {
+		if agentEngine, ok := w.Engine.(*AgentSessionEngine); ok {
+			agentEngine.CapturePromptContextBoundary(promptContextLeaf)
+		}
+	}
+	go func() {
+		ticker := time.NewTicker(UpdateFlushInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-turnCtx.Done():
+				return
+			case <-ticker.C:
+				if !sink.coalescer.FlushPending(w.Events) {
+					return
+				}
+			}
+		}
+	}()
+	err := w.Engine.RunPrompt(turnCtx, promptRequest(batch[0], batch[1:], lane), func(event EngineEvent) bool {
+		return turnCtx.Err() == nil && sink.Emit(event)
+	})
+	if turnCtx.Err() != nil {
+		w.Mu.Lock()
+		w.Core.TurnCancelled = true
+		w.Mu.Unlock()
+		err = nil
+	}
+	return sink.Finish(err)
 }
 
 func (w *Worker) Stop() {
