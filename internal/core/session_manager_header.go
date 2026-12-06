@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"strconv"
 )
@@ -23,8 +24,12 @@ func ReadSessionHeader(path string) (SessionHeaderMetadata, bool) {
 		return SessionHeaderMetadata{}, false
 	}
 	defer f.Close()
+	line, e := bufio.NewReader(f).ReadBytes('\n')
+	if e != nil && e != io.EOF {
+		return SessionHeaderMetadata{}, false
+	}
 	var h SessionHeaderMetadata
-	e = json.NewDecoder(bufio.NewReader(f)).Decode(&h)
+	e = json.Unmarshal(line, &h)
 	return h, e == nil
 }
 
