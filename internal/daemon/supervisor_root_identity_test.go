@@ -144,6 +144,29 @@ func TestRootIdentityRetryBackoffCapsAtFiveSeconds(t *testing.T) {
 	}
 }
 
+func TestSupervisorIdentityStateKeepsLiveIdentityOnPersistFailure(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "worker.json")
+	if err := os.WriteFile(path, []byte(`invalid`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	oldID, oldPath, noSession := "old", "old.jsonl", true
+	resident := NewResidentWorker("w", WorkerDescriptor{
+		RootSessionID: &oldID, SessionFile: oldPath,
+		CreateCommand: WorkerCreateCommand{SessionPath: &oldPath, NoSession: &noSession},
+	}, path)
+	state := &supervisorResidentIdentityState{resident: resident}
+	state.SetRootIdentity("new", "new.jsonl")
+	if err := state.PersistRootIdentity(); err == nil {
+		t.Fatal("expected descriptor persistence to fail")
+	}
+	descriptor := resident.Descriptor
+	if descriptor.RootSessionID == nil || *descriptor.RootSessionID != "new" ||
+		descriptor.SessionFile != "new.jsonl" || descriptor.CreateCommand.SessionPath == nil ||
+		*descriptor.CreateCommand.SessionPath != "new.jsonl" || descriptor.CreateCommand.NoSession != nil {
+		t.Fatalf("live descriptor did not follow identity: %+v", descriptor)
+	}
+}
+
 func TestSupervisorIdentityStatePersistsOrderedDescriptorAndSideRecord(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "worker.json")
 	original := `{"version":2,"workerId":"w","unknown":{"keep":true},"updatedAt":"1","rootSessionId":"old","sessionFile":"old.jsonl","createCommand":{"noSession":true,"cwd":"/work"}}`

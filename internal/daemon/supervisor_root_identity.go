@@ -201,6 +201,10 @@ func (state *supervisorResidentIdentityState) IdentityDescriptor() (string, stri
 }
 func (state *supervisorResidentIdentityState) SetRootIdentity(sessionID, sessionFile string) {
 	state.sessionID, state.sessionFile = sessionID, sessionFile
+	state.resident.Descriptor.RootSessionID = &sessionID
+	state.resident.Descriptor.SessionFile = sessionFile
+	state.resident.Descriptor.CreateCommand.SessionPath = &sessionFile
+	state.resident.Descriptor.CreateCommand.NoSession = nil
 }
 func (state *supervisorResidentIdentityState) PersistRootIdentity() error {
 	record, err := readOrderedDescriptor(state.resident.DescriptorPath)
@@ -230,7 +234,6 @@ func (state *supervisorResidentIdentityState) PersistRootIdentity() error {
 	if err := writeDescriptorAtomic(state.resident.DescriptorPath, encoded); err != nil {
 		return err
 	}
-	state.resident.Descriptor.SessionFile = state.sessionFile
 	return nil
 }
 func (state *supervisorResidentIdentityState) ReadIdentityPending() *PendingIdentity {
