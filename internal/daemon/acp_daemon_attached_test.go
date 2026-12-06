@@ -69,7 +69,7 @@ func TestOwnedAcpEOFStopsWorkerBeforeWaitingForConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := io.WriteString(input, `{"jsonrpc":"2.0","id":1,"method":"session/new","params":{"cwd":"/fixture","mcpServers":[]}}`+"\n"+
-		`{"jsonrpc":"2.0","id":2,"method":"session/set_config_option","params":{"sessionId":"saved","configId":"model","value":"fixture"}}`+"\n"); err != nil {
+		`{"jsonrpc":"2.0","id":2,"method":"session/set_config_option","params":{"sessionId":"saved","configId":"thought_level","value":"high"}}`+"\n"); err != nil {
 		t.Fatal(err)
 	}
 	var heldConfigID string
