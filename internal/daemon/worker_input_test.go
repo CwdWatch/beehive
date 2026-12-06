@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"testing"
 	"time"
 )
@@ -632,7 +633,7 @@ func TestWorkerGetMessagesElidesImagesOnRequest(t *testing.T) {
 	}
 }
 
-func TestWorkerSessionMessagesDuringTranscriptAppends(t *testing.T) {
+func TestWorkerTranscriptReadsDuringAppends(t *testing.T) {
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "s1"}, nil)
 	worker.Core.Created = true
 	store := NewSessionFile(t.TempDir(), nil, 0)
@@ -646,13 +647,22 @@ func TestWorkerSessionMessagesDuringTranscriptAppends(t *testing.T) {
 			worker.Mu.Lock()
 			store.AppendMessage(message, "")
 			worker.Mu.Unlock()
+			runtime.Gosched()
 		}
 	}()
 	defer func() { <-done }()
 	close(start)
 	for range 100 {
-		if reply := worker.HandleGetSessionMessages(json.RawMessage(`{"start":-1,"limit":1}`)); !reply.Success {
-			t.Fatalf("query during append failed: %+v", reply)
+		for _, read := range []func() DaemonResponse{
+			func() DaemonResponse {
+				return worker.HandleGetSessionMessages(json.RawMessage(`{"start":-1,"limit":1}`))
+			},
+			worker.HandleGetLastAssistantText,
+			worker.HandleGetSessionStats,
+		} {
+			if reply := read(); !reply.Success {
+				t.Fatalf("query during append failed: %+v", reply)
+			}
 		}
 	}
 }

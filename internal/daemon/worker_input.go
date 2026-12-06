@@ -1063,12 +1063,13 @@ func (w *Worker) HandleGetLastAssistantText() DaemonResponse {
 	if err := w.requireCreated(command); err != nil {
 		return responseFailure(nil, command, err.Error(), nil)
 	}
-	core := w.Snapshot()
-	if core.Store == nil {
+	w.Mu.Lock()
+	defer w.Mu.Unlock()
+	if w.Core == nil || w.Core.Store == nil {
 		return responseFailure(nil, command, "Session is still initializing", nil)
 	}
 	var text any
-	messages := core.Store.Messages()
+	messages := w.Core.Store.Messages()
 	for i := len(messages) - 1; i >= 0; i-- {
 		var message map[string]json.RawMessage
 		if json.Unmarshal(messages[i], &message) != nil {
@@ -1093,11 +1094,12 @@ func (w *Worker) HandleGetSessionHeader() DaemonResponse {
 	if err := w.requireCreated(command); err != nil {
 		return responseFailure(nil, command, err.Error(), nil)
 	}
-	core := w.Snapshot()
-	if core.Store == nil {
+	w.Mu.Lock()
+	defer w.Mu.Unlock()
+	if w.Core == nil || w.Core.Store == nil {
 		return responseFailure(nil, command, "Session is still initializing", nil)
 	}
-	header, err := SessionHeaderLine(core.Store.Header)
+	header, err := SessionHeaderLine(w.Core.Store.Header)
 	if err != nil {
 		return responseFailure(nil, command, err.Error(), nil)
 	}
@@ -1110,15 +1112,17 @@ func (w *Worker) HandleGetSessionStats() DaemonResponse {
 	if err := w.requireCreated(command); err != nil {
 		return responseFailure(nil, command, err.Error(), nil)
 	}
-	core := w.Snapshot()
-	if core.Store == nil {
-		return responseFailure(nil, command, "Session is still initializing", nil)
-	}
 	var window *uint64
 	if engine, ok := w.Engine.(interface{ ModelContextWindow() *uint64 }); ok {
 		window = engine.ModelContextWindow()
 	}
-	return responseSuccess(nil, command, SessionStats(core.Store, window))
+	w.Mu.Lock()
+	defer w.Mu.Unlock()
+	if w.Core == nil || w.Core.Store == nil {
+		return responseFailure(nil, command, "Session is still initializing", nil)
+	}
+
+	return responseSuccess(nil, command, SessionStats(w.Core.Store, window))
 }
 
 // HandleGetMessages returns the persisted transcript or a bounded branch page.
