@@ -112,6 +112,7 @@ type TombstonedStopOperations interface {
 	TransitionWorker(*ResidentWorker, WorkerTransition)
 	ConnectWorkerForStop(context.Context, *ResidentWorker, time.Time) error
 	RouteWorkerCommand(context.Context, *ResidentWorker, string, time.Duration) error
+	StopProcessBeforeArchive(context.Context, *ResidentWorker) bool
 	FinalizeArchivedWorkerStop(context.Context, *ResidentWorker) bool
 	FinalizeOwnedWorkerStop(context.Context, *ResidentWorker)
 	RetireWorkerAfterStop(context.Context, *ResidentWorker, stopRetirementPolicy) bool
@@ -138,7 +139,7 @@ func FinishTombstonedStop(ctx context.Context, ops TombstonedStopOperations, res
 		}
 	}
 	if kill {
-		if ops.FinalizeArchivedWorkerStop(ctx, resident) && ops.RetireWorkerAfterStop(ctx, resident, archiveCleanupComplete) {
+		if ops.StopProcessBeforeArchive(ctx, resident) && ops.FinalizeArchivedWorkerStop(ctx, resident) && ops.RetireWorkerAfterStop(ctx, resident, archiveCleanupComplete) {
 			ops.LogWorkerStop("finished tombstoned kill stop")
 		} else {
 			ops.LogWorkerStop("tombstoned kill stop unsettled; descriptor retained")
@@ -548,6 +549,10 @@ func (s *Supervisor) stopWorkerLifecycle(ctx context.Context, w *ResidentWorker)
 }
 
 type tombstonedOps struct{ stopOps }
+
+func (o tombstonedOps) StopProcessBeforeArchive(ctx context.Context, w *ResidentWorker) bool {
+	return o.stopProcessAfterStop(ctx, w)
+}
 
 func (o tombstonedOps) RetireWorkerAfterStop(ctx context.Context, w *ResidentWorker, policy stopRetirementPolicy) bool {
 	if !o.retireWorkerAfterStop(ctx, w, policy) {

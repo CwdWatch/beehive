@@ -384,6 +384,7 @@ func TestStopWorkerTombstoneFailureLeavesWorkerUntouched(t *testing.T) {
 type tombstoneOpsFake struct {
 	calls                         []string
 	kill, settled, retired, owned bool
+	processGone                   bool
 }
 
 func (f *tombstoneOpsFake) ArchiveOnStop(context.Context, *ResidentWorker) bool {
@@ -401,6 +402,20 @@ func (f *tombstoneOpsFake) RouteWorkerCommand(_ context.Context, _ *ResidentWork
 	f.calls = append(f.calls, command)
 	return nil
 }
+func (f *tombstoneOpsFake) StopProcessBeforeArchive(context.Context, *ResidentWorker) bool {
+	f.calls = append(f.calls, "stop-process")
+	return f.processGone
+}
+
+func TestTombstonedArchiveKeepsDescriptorWhenWorkerMayBeAlive(t *testing.T) {
+	ops := &tombstoneOpsFake{kill: true, settled: true, retired: true}
+	FinishTombstonedStop(t.Context(), ops, &ResidentWorker{}, true)
+	want := []string{"archive?", "transition", "connect", "kill", "stop-process", "log"}
+	if !reflect.DeepEqual(ops.calls, want) {
+		t.Fatalf("calls %v, want %v", ops.calls, want)
+	}
+}
+
 func (f *tombstoneOpsFake) FinalizeArchivedWorkerStop(context.Context, *ResidentWorker) bool {
 	f.calls = append(f.calls, "finalize")
 	return f.settled
@@ -419,9 +434,9 @@ func (f *tombstoneOpsFake) WorkerIsClientOwned(*ResidentWorker) bool {
 func (f *tombstoneOpsFake) LogWorkerStop(string) { f.calls = append(f.calls, "log") }
 
 func TestFinishTombstonedStopUsesOriginalIntent(t *testing.T) {
-	f := &tombstoneOpsFake{kill: true, settled: true, retired: true}
+	f := &tombstoneOpsFake{kill: true, processGone: true, settled: true, retired: true}
 	FinishTombstonedStop(context.Background(), f, &ResidentWorker{}, true)
-	want := []string{"archive?", "transition", "connect", "kill", "finalize", "retire", "log"}
+	want := []string{"archive?", "transition", "connect", "kill", "stop-process", "finalize", "retire", "log"}
 	if !reflect.DeepEqual(f.calls, want) {
 		t.Fatalf("calls %v want %v", f.calls, want)
 	}
