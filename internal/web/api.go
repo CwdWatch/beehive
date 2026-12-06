@@ -127,7 +127,7 @@ func (s *appState) groups(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if e != nil {
-			http.Error(w, e.Error(), 500)
+			writeIOError(w, e, http.StatusInternalServerError)
 			return
 		}
 		m := map[string]string{}
@@ -138,7 +138,7 @@ func (s *appState) groups(w http.ResponseWriter, r *http.Request) {
 			}
 			b, e := os.ReadFile(filepath.Join(dir, id))
 			if e != nil {
-				http.Error(w, e.Error(), 500)
+				writeIOError(w, e, http.StatusInternalServerError)
 				return
 			}
 			if !utf8.Valid(b) {
@@ -203,6 +203,10 @@ func validID(id string) bool {
 var uploadSeq atomic.Uint64
 
 func writeFileError(w http.ResponseWriter, err error) {
+	writeIOError(w, err, http.StatusNotFound)
+}
+
+func writeIOError(w http.ResponseWriter, err error, status int) {
 	var errno syscall.Errno
 	message := err.Error()
 	if errors.As(err, &errno) {
@@ -211,7 +215,7 @@ func writeFileError(w http.ResponseWriter, err error) {
 		message = fmt.Sprintf("%s (os error %d)", message, errno)
 	}
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	w.WriteHeader(http.StatusNotFound)
+	w.WriteHeader(status)
 	_, _ = io.WriteString(w, message)
 }
 
