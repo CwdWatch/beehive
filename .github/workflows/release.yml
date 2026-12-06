@@ -115,6 +115,31 @@ jobs:
           fi
           TMPDIR=/tmp python3 -B scripts/release/verify_packaged_kernel.py "$scratch/beehive"
 
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        if: matrix.alias == 'linux-x64'
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Install Chromium for browser smoke tests
+        if: matrix.alias == 'linux-x64'
+        working-directory: web
+        run: |
+          npm ci
+          ./node_modules/.bin/playwright install --with-deps --only-shell chromium
+      - name: Verify browser session lifecycle from the release archive
+        if: matrix.alias == 'linux-x64'
+        run: |
+          set -euo pipefail
+          archive="beehive-${RELEASE_VERSION#v}-linux-x64.tar.gz"
+          (cd incoming && shasum -a 256 -c "$archive.sha256")
+          scratch=$(mktemp -d)
+          trap 'rm -rf "$scratch"' EXIT
+          tar -xzf "incoming/$archive" -C "$scratch"
+          export BEEHIVE_BIN="$scratch/beehive"
+          node web/e2e/restart.mjs
+          node web/e2e/no-session.mjs
+
   promote:
     if: github.ref_type == 'tag'
     needs: [build, verify-native]
