@@ -1002,7 +1002,7 @@ func (s *Supervisor) spawnMonitor(w *ResidentWorker, process WorkerProcess, adop
 			d := w.DescriptorSnapshot()
 			input := WorkerExitInput{StopRequested: w.RouteState().StopRequested() || d.StopRequestedAt != nil, ShuttingDown: s.shuttingDown.Load() || s.shutdownStarted.Load(), MonitorSuperseded: !w.monitorGeneration.IsCurrent(epoch)}
 			decision := DecideWorkerExit(input, uint32(d.ConsecutiveFailures), w.SpawnedAtMillis(), uint64(time.Now().UnixMilli()), "")
-			HandleWorkerExit(ctx, s, w, decision)
+			HandleWorkerExit(ctx, s, w, epoch, decision)
 			return
 		}
 		status := "unknown"
@@ -1062,7 +1062,7 @@ func (s *Supervisor) spawnMonitor(w *ResidentWorker, process WorkerProcess, adop
 		if decision.Action == WorkerExitIntentional {
 			s.logLine(fmt.Sprintf("session worker %s stopped intentionally (status %s)", w.WorkerID, status))
 		}
-		HandleWorkerExit(ctx, s, w, decision)
+		HandleWorkerExit(ctx, s, w, epoch, decision)
 	}()
 }
 func (s *Supervisor) CloseChildrenOfDeadParent(ctx context.Context, w *ResidentWorker) {

@@ -129,7 +129,7 @@ type WorkerWatchOperations interface {
 
 // HandleWorkerExit executes crash recovery after the caller has observed the
 // process exit. Stopped and superseded generations return before crash bookkeeping.
-func HandleWorkerExit(ctx context.Context, ops WorkerWatchOperations, resident *ResidentWorker, decision WorkerExitDecision) {
+func HandleWorkerExit(ctx context.Context, ops WorkerWatchOperations, resident *ResidentWorker, epoch uint64, decision WorkerExitDecision) {
 	switch decision.Action {
 	case WorkerExitIntentional:
 		ops.NoteWorkerExited("normal")
@@ -152,6 +152,9 @@ func HandleWorkerExit(ctx context.Context, ops WorkerWatchOperations, resident *
 		case <-ctx.Done():
 			return
 		case <-timer.C:
+		}
+		if !resident.monitorGeneration.IsCurrent(epoch) {
+			return
 		}
 		child, err := ops.RelaunchWorker(ctx, resident)
 		if err != nil {

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"reflect"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -42,7 +43,10 @@ func TestDecideWorkerExitOrdersStopAndGenerationFencesBeforeRestart(t *testing.T
 	}
 }
 
-type watchOpsFake struct{ calls []string }
+type watchOpsFake struct {
+	calls []string
+	delay time.Duration
+}
 
 func (f *watchOpsFake) NoteWorkerExited(x string) { f.calls = append(f.calls, "exit:"+x) }
 func (f *watchOpsFake) CloseChildrenOfDeadParent(context.Context, *ResidentWorker) {
@@ -54,7 +58,7 @@ func (f *watchOpsFake) PersistFailureCount(_ *ResidentWorker, n uint32) {
 func (f *watchOpsFake) GiveUpWorker(context.Context, *ResidentWorker) {
 	f.calls = append(f.calls, "give-up")
 }
-func (f *watchOpsFake) RestartDelay(uint64) time.Duration { return 0 }
+func (f *watchOpsFake) RestartDelay(uint64) time.Duration { return f.delay }
 func (f *watchOpsFake) RelaunchWorker(context.Context, *ResidentWorker) (WorkerProcess, error) {
 	f.calls = append(f.calls, "relaunch")
 	return nil, nil
@@ -67,16 +71,35 @@ func (f *watchOpsFake) LogWorkerFailure(string) { f.calls = append(f.calls, "log
 func TestHandleWorkerExitFencesAndOrdersCrashRecovery(t *testing.T) {
 	f := &watchOpsFake{}
 	resident := &ResidentWorker{}
-	HandleWorkerExit(context.Background(), f, resident, WorkerExitDecision{Action: WorkerExitSuperseded})
+	epoch := resident.monitorGeneration.Claim()
+	HandleWorkerExit(context.Background(), f, resident, epoch, WorkerExitDecision{Action: WorkerExitSuperseded})
 	if len(f.calls) != 0 {
 		t.Fatalf("superseded monitor had effects: %v", f.calls)
 	}
 	decision := WorkerExitDecision{Action: WorkerExitRestart, Failure: SupervisionFailure{Consecutive: 2, BackoffMS: 500}}
-	HandleWorkerExit(context.Background(), f, resident, decision)
+	HandleWorkerExit(context.Background(), f, resident, epoch, decision)
 	want := []string{"exit:crash", "close-children", "failures:2", "relaunch", "monitor"}
 	if !reflect.DeepEqual(f.calls, want) {
 		t.Fatalf("calls %v want %v", f.calls, want)
 	}
+}
+
+func TestWorkerExitDoesNotRelaunchAfterMonitorIsSupersededDuringBackoff(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := &watchOpsFake{delay: time.Second}
+		worker := &ResidentWorker{}
+		epoch := worker.monitorGeneration.Claim()
+		decision := WorkerExitDecision{Action: WorkerExitRestart, Failure: SupervisionFailure{Consecutive: 1}}
+		go HandleWorkerExit(t.Context(), f, worker, epoch, decision)
+		synctest.Wait()
+		worker.monitorGeneration.Claim()
+		time.Sleep(f.delay)
+		synctest.Wait()
+		want := []string{"exit:crash", "close-children", "failures:1"}
+		if !reflect.DeepEqual(f.calls, want) {
+			t.Fatalf("calls %v, want %v", f.calls, want)
+		}
+	})
 }
 
 type processFake struct {
