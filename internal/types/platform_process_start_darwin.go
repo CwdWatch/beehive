@@ -6,6 +6,12 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+func processIsZombie(pid uint32) bool {
+	const szomb = 5 // Darwin <sys/proc.h>: exited and not yet reaped.
+	info, err := unix.SysctlKinfoProc("kern.proc.pid", int(pid))
+	return err == nil && info.Proc.P_stat == szomb
+}
+
 func platformProcessStartID(pid uint32) *string {
 	if pid == 0 || pid > 1<<31-1 {
 		return nil

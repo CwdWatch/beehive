@@ -120,6 +120,9 @@ func processAlive(pid uint32) bool {
 	if runtime.GOOS == "windows" {
 		return true
 	}
+	if runtime.GOOS == "darwin" {
+		return types.IsProcessAlive(pid)
+	}
 	err := syscall.Kill(int(pid), 0)
 	if err != nil && !errors.Is(err, syscall.EPERM) {
 		return false
