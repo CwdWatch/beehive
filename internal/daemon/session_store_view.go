@@ -3,7 +3,7 @@ package daemon
 import (
 	"encoding/json"
 	"fmt"
-	"path"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -708,15 +708,21 @@ func (m SessionMessages) IntoReply() (json.RawMessage, error) {
 
 // CompileRoleFilter builds an OR matcher for glob role patterns.
 func CompileRoleFilter(patterns []string) (func(string) bool, error) {
+	matchers := make([]*regexp.Regexp, 0, len(patterns))
 	for _, pattern := range patterns {
-		if _, err := path.Match(pattern, ""); err != nil {
+		body, err := types.GlobRegexp(pattern)
+		if err != nil {
 			return nil, fmt.Errorf("invalid role glob %q: %w", pattern, err)
 		}
+		matcher, err := regexp.Compile("^" + body + "$")
+		if err != nil {
+			return nil, fmt.Errorf("invalid role glob %q: %w", pattern, err)
+		}
+		matchers = append(matchers, matcher)
 	}
 	return func(role string) bool {
-		for _, pattern := range patterns {
-			matched, _ := path.Match(pattern, role)
-			if matched {
+		for _, matcher := range matchers {
+			if matcher.MatchString(role) {
 				return true
 			}
 		}

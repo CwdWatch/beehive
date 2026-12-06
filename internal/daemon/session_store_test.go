@@ -166,7 +166,7 @@ func TestSessionMessagesQueryReadsRoleFilteredSavedTranscript(t *testing.T) {
 	if _, ok := windowed.windowView(); !ok || windowed.MessageCount() != 2 || windowed.FirstMessage() == nil || *windowed.FirstMessage() != "one" {
 		t.Fatalf("windowed session summary = %#v", windowed)
 	}
-	query, err := NewSessionMessagesQuery(-1, 2, []string{"user"})
+	query, err := NewSessionMessagesQuery(-1, 2, []string{"{user,assistant}"})
 	if err != nil {
 		t.Fatal(err)
 	}
