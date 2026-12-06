@@ -280,8 +280,7 @@ func (w *Worker) HandleWorkerDeliverMessage(payload json.RawMessage) DaemonRespo
 	engine, hasEngine := w.Engine.(*AgentSessionEngine)
 	var senderMap map[string]json.RawMessage
 	_ = json.Unmarshal(delivery.Sender, &senderMap)
-	if senderActive, ok := rawJSONString(senderMap["activeSessionId"]); hasEngine && ok && senderActive != "" {
-		engine.MarkChildReply(senderActive)
+	if senderActive, ok := rawJSONString(senderMap["activeSessionId"]); hasEngine && ok && senderActive != "" && engine.MarkChildReply(senderActive) {
 		// Let delivery finish routing before the reply wakes an owed goal.
 		defer engine.RetryGoalContinuation()
 	}

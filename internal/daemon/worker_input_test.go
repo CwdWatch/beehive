@@ -326,7 +326,9 @@ func TestDirectAgentDeliveryCountsOrdinaryPromptsTowardCapacity(t *testing.T) {
 
 func TestChildReplyGoalRetryObservesQueuedDelivery(t *testing.T) {
 	dir := t.TempDir()
-	engine := &AgentSessionEngine{config: AgentEngineConfig{CWD: dir, AgentDir: dir}, goalContinuation: &GoalContinuationGate{}}
+	children := NewSupervisorChildSessions(nil, "", "", "")
+	children.Register(ChildRecord{ChildID: "child", ActiveSessionID: "child"})
+	engine := &AgentSessionEngine{config: AgentEngineConfig{CWD: dir, AgentDir: dir}, goalContinuation: &GoalContinuationGate{}, children: children}
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "parent", AgentDir: dir}, engine)
 	worker.Core.Created = true
 	var probes []bool
@@ -359,19 +361,28 @@ func TestChildReplyMarkerPrecedesInboxRefusal(t *testing.T) {
 		ChildID: "child", ActiveSessionID: "active", State: ReseededRunState(RunVerdict{Kind: "done"}),
 		rlmChildRecordExtra: rlmChildRecordExtra{promptAdmitted: true},
 	})
-	engine := &AgentSessionEngine{config: AgentEngineConfig{CWD: dir, AgentDir: dir}, children: children}
+	engine := &AgentSessionEngine{config: AgentEngineConfig{CWD: dir, AgentDir: dir}, children: children, goalContinuation: &GoalContinuationGate{}}
+	var probes int
+	engine.SetWorkerCallbacks(EngineCallbacks{
+		GoalAdmissionProbe: func() bool { probes++; return false },
+		GoalAdmission:      func(any) {},
+	})
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "parent", AgentDir: dir}, engine)
 	worker.Core.Created = true
 	worker.HandleWorkerDeliverMessage(json.RawMessage(`{"message":" ","sender":{"activeSessionId":"active"}}`))
 	if !children.AnyAwaitingReply() {
 		t.Fatal("invalid message marked as a reply")
 	}
+	other := worker.HandleWorkerDeliverMessage(json.RawMessage(`{"message":"hello","priority":"low","inboxOnly":true,"sender":{"activeSessionId":"other"}}`))
+	if other.Success || probes != 0 || !children.AnyAwaitingReply() {
+		t.Fatalf("untracked sender: reply = %+v, goal probes = %d, awaiting reply = %v", other, probes, children.AnyAwaitingReply())
+	}
 	reply := worker.HandleWorkerDeliverMessage(json.RawMessage(`{"message":"hello","priority":"low","inboxOnly":true,"sender":{"activeSessionId":"active"}}`))
 	if reply.Success || reply.Error == nil || *reply.Error != "Target session inbox is disabled" {
 		t.Fatalf("delivery response = %+v", reply)
 	}
-	if children.AnyAwaitingReply() {
-		t.Fatal("valid child reply did not clear the pending reply marker")
+	if children.AnyAwaitingReply() || probes != 1 {
+		t.Fatalf("tracked reply: awaiting reply = %v, goal probes = %d", children.AnyAwaitingReply(), probes)
 	}
 }
 

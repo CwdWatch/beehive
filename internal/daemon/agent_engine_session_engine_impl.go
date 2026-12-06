@@ -972,17 +972,16 @@ func (e *AgentSessionEngine) SetTurnLifecycleHooks(start, done func(), markReply
 	e.wiringMu.Unlock()
 }
 
-// MarkChildReply forwards a child's first reply to the parent-session notifier.
-func (e *AgentSessionEngine) MarkChildReply(activeSessionID string) {
-	if e.children != nil {
-		e.children.markReplied(activeSessionID)
-	}
+// MarkChildReply forwards the reply and reports whether it matched a tracked child.
+func (e *AgentSessionEngine) MarkChildReply(activeSessionID string) bool {
+	matched := e.children != nil && e.children.markReplied(activeSessionID)
 	e.wiringMu.RLock()
 	mark := e.markChildReply
 	e.wiringMu.RUnlock()
 	if mark != nil {
 		mark(activeSessionID)
 	}
+	return matched
 }
 
 // WorkflowHost returns the daemon-backed child host used for local workflow execution.

@@ -379,18 +379,19 @@ func (s *rlmChildSessionsExtra) ReleaseSpawnName(name string) {
 }
 
 // markReplied records a reply from a tracked child, addressed by its active session ID.
-func (s *SupervisorChildSessions) markReplied(activeSessionID string) {
+func (s *SupervisorChildSessions) markReplied(activeSessionID string) bool {
 	if activeSessionID == "" {
-		return
+		return false
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, record := range s.records {
 		if record.ActiveSessionID == activeSessionID {
 			record.repliedSinceTask = true
-			return
+			return true
 		}
 	}
+	return false
 }
 
 // AnyRunning reports children whose settle funnel has not completed.
