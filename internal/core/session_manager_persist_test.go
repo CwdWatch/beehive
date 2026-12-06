@@ -86,3 +86,28 @@ func TestBuildIndexRetainsExplicitEmptyLabel(t *testing.T) {
 		t.Fatalf("label timestamp=%q", manager.labelTimestampsByID["target"])
 	}
 }
+
+func TestForkFromNeverRewritesTornSource(t *testing.T) {
+	dir := t.TempDir()
+	source := filepath.Join(dir, "torn.jsonl")
+	content := "{\"type\":\"session\",\"version\":3,\"id\":\"torn-head\",\"timestamp\":\"2024-01-01T00:00:00.000Z\",\"cwd\":\"/tmp\"}\n" +
+		"{\"type\":\"custom\",\"customType\":\"kept\",\"data\":{},\"id\":\"keep1\",\"parentId\":null,\"timestamp\":\"2024-01-01T00:00:00.000Z\"}\n" +
+		"{\"type\":\"custo"
+	if err := os.WriteFile(source, []byte(content), 0600); err != nil {
+		t.Fatal(err)
+	}
+	fork, err := ForkFrom(source, dir, filepath.Join(dir, "fork-sessions"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(source)
+	if err != nil || string(got) != content {
+		t.Fatalf("source changed: %q, err=%v", got, err)
+	}
+	if fork.GetEntryByID("keep1") == nil {
+		t.Fatal("fork omitted the complete row before the torn tail")
+	}
+	if fork.GetSessionFile() == nil || *fork.GetSessionFile() == source {
+		t.Fatal("fork must use a separate session file")
+	}
+}
