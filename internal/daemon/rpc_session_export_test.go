@@ -37,7 +37,7 @@ func TestRPCExportSessionUsesEditedSystemPrompt(t *testing.T) {
 		Session:      &core.AgentSession{Agent: instance, Session: manager, PromptSegments: segments},
 		SystemPrompt: stalePrompt,
 	}
-	outputPath := filepath.Join(dir, "export.html")
+	outputPath := "export.html"
 	writer := NewLineWriter(&bytes.Buffer{})
 	defer writer.Close()
 	session := NewRPCSession(&RPCEngineHandle{Engine: engine}, nil, writer)
@@ -58,6 +58,9 @@ func TestRPCExportSessionUsesEditedSystemPrompt(t *testing.T) {
 	exportedPath, ok := data["path"].(string)
 	if !ok {
 		t.Fatalf("export path = %#v", data["path"])
+	}
+	if want := filepath.Join(dir, outputPath); exportedPath != want {
+		t.Fatalf("export path = %q, want session cwd path %q", exportedPath, want)
 	}
 	htmlBytes, err := os.ReadFile(exportedPath)
 	if err != nil {
