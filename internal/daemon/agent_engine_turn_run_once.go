@@ -130,7 +130,24 @@ func agentEventValue(event agent.AgentEvent) (EngineEvent, bool, error) {
 	case "turnStart":
 		kind = "turn_start"
 	case "turnEnd":
+		if event.Message == nil {
+			return EngineEvent{}, false, nil
+		}
 		kind = "turn_end"
+		message, err := sessionWireValue(*event.Message)
+		if err != nil {
+			return EngineEvent{}, false, err
+		}
+		payload["message"] = message
+		results := make([]map[string]any, 0, len(event.ToolResults))
+		for _, result := range event.ToolResults {
+			value, err := sessionWireValue(agent.AgentMessage{ToolResult: &result})
+			if err != nil {
+				return EngineEvent{}, false, err
+			}
+			results = append(results, value)
+		}
+		payload["toolResults"] = results
 	case "messageStart", "messageEnd":
 		kind = "message_start"
 		if event.Kind == "messageEnd" {
