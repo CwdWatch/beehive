@@ -44,6 +44,59 @@ func TestResumeQueueCheckpointsIdleSuspensionBeforeWake(t *testing.T) {
 	}
 }
 
+func TestResumeQueuePreservesRecoveryWhenCheckpointIsUnsafe(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		busy bool
+	}{
+		{name: "failed idle checkpoint"},
+		{name: "active turn", busy: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "recovery.jsonl")
+			w := NewWorker(WorkerConfig{ActiveSessionID: "active", RecoveryJournalPath: path}, nil)
+			w.Core.Created = true
+			w.Core.QueuedInputSuspended = true
+			w.Core.FollowUp = []QueuedItem{{Message: "saved admission"}}
+			w.recoveryMu.Lock()
+			journal, err := w.recoveryJournalLocked()
+			w.recoveryMu.Unlock()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer w.closeRecoveryJournal()
+			w.checkpointQueueRecovery(QueueCheckpoint{Admitted: true, Operation: "follow_up_queued"})
+			w.Core.Busy = tc.busy
+			w.Core.FollowUp = []QueuedItem{{Message: "remaining"}}
+			// A directory cannot be opened for append. Busy resume must not try.
+			journal.path = dir
+			reply := w.DispatchCommand(context.Background(), "resume_queue", nil)
+			journal.path = path
+			if reply.Success != tc.busy || w.Snapshot().QueuedInputSuspended == tc.busy {
+				t.Fatalf("resume success=%v, suspended=%v, reply=%+v", reply.Success, w.Snapshot().QueuedInputSuspended, reply)
+			}
+			if !tc.busy && (reply.Error == nil || *reply.Error != "Could not persist queue resume state") {
+				t.Fatalf("unexpected checkpoint error: %+v", reply)
+			}
+			select {
+			case <-w.Work:
+				if !tc.busy {
+					t.Fatal("failed checkpoint woke pickup")
+				}
+			default:
+				if tc.busy {
+					t.Fatal("busy resume did not wake pickup")
+				}
+			}
+			snapshots, err := journal.ReadQueueSnapshots()
+			if saved := snapshots["active"]; err != nil || !saved.Suspended || len(saved.FollowUp) != 1 || saved.FollowUp[0].Message != "saved admission" {
+				t.Fatalf("saved admission changed: %+v, %v", saved, err)
+			}
+		})
+	}
+}
+
 func TestWorkerSettleCheckpointsDrainedQueue(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "recovery.jsonl")
 	engine, err := NewScriptedEngine(json.RawMessage(`{}`))
