@@ -7,6 +7,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
+
+	"golang.org/x/term"
 )
 
 const StdinIdleTimeoutMsEnv = "BEEHIVE_STDIN_TIMEOUT_MS"
@@ -33,11 +36,13 @@ func ReadPipedStdin(idleTimeoutMs uint64) *string {
 	if idleTimeoutMs == 0 {
 		return nil
 	}
-	if info, err := os.Stdin.Stat(); err != nil || (info.Mode()&os.ModeCharDevice != 0) {
+	if term.IsTerminal(int(os.Stdin.Fd())) {
 		return nil
 	}
 	chunks := make(chan []byte)
 	done := make(chan struct{})
+	cancel := make(chan struct{})
+	defer close(cancel)
 	go func() {
 		defer close(done)
 		r := bufio.NewReader(os.Stdin)
@@ -48,7 +53,7 @@ func ReadPipedStdin(idleTimeoutMs uint64) *string {
 				part := append([]byte(nil), b[:n]...)
 				select {
 				case chunks <- part:
-				case <-done:
+				case <-cancel:
 					return
 				}
 			}
@@ -83,7 +88,29 @@ loop:
 	if expired {
 		_, _ = io.WriteString(os.Stderr, "stdin did not close within "+strconv.FormatUint(idleTimeoutMs, 10)+"ms; continuing without waiting for more piped input\n")
 	}
-	s := strings.TrimSpace(strings.ToValidUTF8(string(data), "�"))
+	var decoded strings.Builder
+	for len(data) > 0 {
+		r, size := utf8.DecodeRune(data)
+		if r == utf8.RuneError && size == 1 && data[0] >= 0xc2 && data[0] <= 0xf4 {
+			width := 2
+			if data[0] >= 0xe0 {
+				width = 3
+			}
+			if data[0] >= 0xf0 {
+				width = 4
+			}
+			for size < width && size < len(data) {
+				b := data[size]
+				if b < 0x80 || b > 0xbf || (size == 1 && ((data[0] == 0xe0 && b < 0xa0) || (data[0] == 0xed && b > 0x9f) || (data[0] == 0xf0 && b < 0x90) || (data[0] == 0xf4 && b > 0x8f))) {
+					break
+				}
+				size++
+			}
+		}
+		decoded.WriteRune(r)
+		data = data[size:]
+	}
+	s := strings.TrimSpace(decoded.String())
 	if s == "" {
 		return nil
 	}
