@@ -12,6 +12,52 @@ import (
 	"time"
 )
 
+func TestRetireWorkerReadsInterruptedWorkWithoutTakingWriterLock(t *testing.T) {
+	pid := uint32(os.Getpid())
+	current := GetProcessStartID(pid)
+	if current == nil {
+		t.Skip("process start identity is unavailable")
+	}
+	old := "retired:" + *current
+	dir := t.TempDir()
+	journalPath := filepath.Join(dir, "recovery.jsonl")
+	journal, err := OpenWorkerRecoveryJournal(journalPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = journal.Close() })
+	if err := journal.Record("active", "session", nil, true, "prompt"); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "worker.json")
+	stopAt, archive := "2026-12-04T00:00:00Z", true
+	worker := NewResidentWorker("worker", WorkerDescriptor{
+		PID: uint64(pid), ProcessStartID: &old, RecoveryJournalPath: journalPath,
+		StopRequestedAt: &stopAt, ArchiveOnStop: &archive,
+	}, path)
+	if err := PersistWorker(path, worker.DescriptorSnapshot()); err != nil {
+		t.Fatal(err)
+	}
+	supervisor := &Supervisor{log: NewRotatingLog(filepath.Join(dir, "daemon.log"))}
+	if supervisor.retireWorkerAfterStop(t.Context(), worker, true) {
+		t.Fatal("retired a worker with interrupted work while the journal was locked")
+	}
+	if !ReadInterrupted(journalPath) {
+		t.Fatal("interrupted work was not preserved")
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var persisted WorkerDescriptor
+	if err := json.Unmarshal(data, &persisted); err != nil {
+		t.Fatal(err)
+	}
+	if persisted.StopRequestedAt != nil || persisted.ArchiveOnStop != nil {
+		t.Fatalf("stop tombstone was not cleared for adoption: %+v", persisted)
+	}
+}
+
 func TestRetireWorkerPreservesPendingIdentityUntilDescriptorIsRemoved(t *testing.T) {
 	pid := uint32(os.Getpid())
 	current := GetProcessStartID(pid)

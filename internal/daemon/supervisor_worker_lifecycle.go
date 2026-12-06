@@ -690,22 +690,11 @@ func (s *Supervisor) retireWorkerAfterStop(ctx context.Context, w *ResidentWorke
 	}
 	d := w.DescriptorSnapshot()
 	noSession := d.CreateCommand.NoSession != nil && *d.CreateCommand.NoSession
-	if keepInterrupted && !noSession {
-		journal, openErr := OpenWorkerRecoveryJournal(d.RecoveryJournalPath)
-		if openErr == nil {
-			interrupted := false
-			for _, record := range journal.GetLatest() {
-				if record.Busy {
-					interrupted = true
-					break
-				}
-			}
-			_ = journal.Close()
-			if interrupted {
-				_ = w.UpdateDescriptor(func(d *WorkerDescriptor) error { d.StopRequestedAt = nil; d.ArchiveOnStop = nil; return nil }, PersistWorker)
-				return false
-			}
+	if keepInterrupted && !noSession && ReadInterrupted(d.RecoveryJournalPath) {
+		if err := w.UpdateDescriptor(func(d *WorkerDescriptor) error { d.StopRequestedAt = nil; d.ArchiveOnStop = nil; return nil }, PersistWorker); err != nil {
+			s.logLine(fmt.Sprintf("failed to clear worker stop intent for interrupted work: %v", err))
 		}
+		return false
 	}
 	if d.PID <= uint64(^uint32(0)) {
 		pid := uint32(d.PID)
