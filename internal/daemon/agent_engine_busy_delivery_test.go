@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -32,7 +33,8 @@ func TestBusyCustomFollowUpSettlesAfterActiveTurn(t *testing.T) {
 		fmt.Fprint(w, "data: {\"id\":\"fixture\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
 	}))
 	defer provider.Close()
-	defer cancel()
+	unblock := sync.OnceFunc(func() { close(release) })
+	defer unblock()
 	dir := t.TempDir()
 	models := fmt.Sprintf(`{"providers":{"local":{"api":"openai-completions","baseUrl":%q,"apiKey":"fixture","models":[{"id":"text","name":"Text"}]}}}`, provider.URL+"/v1")
 	if err := os.WriteFile(filepath.Join(dir, "models.json"), []byte(models), 0600); err != nil {
@@ -82,7 +84,7 @@ func TestBusyCustomFollowUpSettlesAfterActiveTurn(t *testing.T) {
 	if len(loop.FollowUpPreviews()) != 1 || len(loop.SteeringPreviews()) != 0 {
 		t.Fatal("custom prompt entered the wrong queue")
 	}
-	close(release)
+	unblock()
 	for _, done := range []<-chan error{primary, queued} {
 		select {
 		case err := <-done:
