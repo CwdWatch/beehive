@@ -213,7 +213,7 @@ func (s *SessionFile) AppendLabelChange(targetID string, label *string) (string,
 	} else {
 		fields["label"], _ = json.Marshal(*label)
 	}
-	return s.PersistEntry("label", fields, NowISO())
+	return s.persistEntryOrdered("label", fields, []string{"targetId", "label"}, NowISO())
 }
 
 func (s *SessionFile) branchPath(leafID string) ([]SessionStoreEntry, bool) {
@@ -277,7 +277,7 @@ func (s *SessionFile) ReplaceWithBranch(leafID *string) error {
 			if !ok {
 				ts = NowISO()
 			}
-			row := SessionStoreEntry{Type: "label", ID: id, ParentID: pp, Timestamp: ts, Fields: fields}
+			row := SessionStoreEntry{Type: "label", ID: id, ParentID: pp, Timestamp: ts, Fields: fields, fieldOrder: []string{"targetId", "label"}}
 			s.byID[id] = len(s.Entries)
 			s.Entries = append(s.Entries, row)
 			s.LeafID = id
@@ -355,17 +355,15 @@ func (s *SessionFile) CreateBranchedFile(leafID, sessionDir string) (*SessionFil
 	if s.Header.RLMDepth != nil {
 		depth = *s.Header.RLMDepth
 	}
-	depthPointer := depth
-	id := newBranchedSessionID()
-	header := SessionHeader{ID: id, Timestamp: NowISO(), CWD: s.Header.CWD, RLMDepth: &depthPointer}
+	var source *string
 	if s.Path != "" {
-		source := s.Path
-		header.ParentSession = &source
+		source = &s.Path
 	}
+	forked := NewSessionFile(s.Header.CWD, source, uint32(depth))
+	forked.Path = filepath.Join(sessionDir, SessionFileName(forked.Header.ID))
 	if git := core.CaptureGitContext(s.Header.CWD); git != nil {
-		header.Git, _ = json.Marshal(git)
+		forked.Header.Git, _ = json.Marshal(git)
 	}
-	forked := &SessionFile{Path: filepath.Join(sessionDir, SessionFileName(id)), Header: header, byID: make(map[string]int)}
 	for _, entry := range pathWithoutLabels {
 		forked.byID[entry.ID] = len(forked.Entries)
 		forked.Entries = append(forked.Entries, entry)
@@ -390,7 +388,7 @@ func (s *SessionFile) CreateBranchedFile(leafID, sessionDir string) (*SessionFil
 		if !ok {
 			timestamp = NowISO()
 		}
-		entry := SessionStoreEntry{Type: "label", ID: id, ParentID: parentID, Timestamp: timestamp, Fields: fields}
+		entry := SessionStoreEntry{Type: "label", ID: id, ParentID: parentID, Timestamp: timestamp, Fields: fields, fieldOrder: []string{"targetId", "label"}}
 		forked.byID[id] = len(forked.Entries)
 		forked.Entries = append(forked.Entries, entry)
 		forked.LeafID = id

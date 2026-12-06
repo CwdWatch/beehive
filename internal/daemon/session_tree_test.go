@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -18,12 +19,23 @@ func TestBranchCarriesLabelTimestampVerbatim(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if fork.Header.Version == nil || *fork.Header.Version != 3 {
+		t.Fatalf("fork header version = %v, want 3", fork.Header.Version)
+	}
 	if err := source.ReplaceWithBranch(&root); err != nil {
 		t.Fatal(err)
 	}
 	for name, store := range map[string]*SessionFile{"file": fork, "memory": source} {
 		if len(store.Entries) != 2 || store.Entries[1].Timestamp != "" {
 			t.Errorf("%s: carried entries = %#v; want original empty timestamp", name, store.Entries)
+			continue
+		}
+		encoded, err := json.Marshal(store.Entries[1])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(encoded), `"targetId":"root","label":"marked"`) {
+			t.Errorf("%s: carried label field order: %s", name, encoded)
 		}
 	}
 }
