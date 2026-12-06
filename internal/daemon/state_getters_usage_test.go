@@ -39,10 +39,13 @@ func TestUsageReadersAgreeOnModelUsageRows(t *testing.T) {
 
 func TestWorkerTypedReplyPreservesUsageIntegers(t *testing.T) {
 	const data = `{"tokens":{"input":9007199254740993,"total":9007199254741000}}`
-	reply := WorkerReply{Relayed: &WorkerRelay{Payload: []byte(`{"type":"response","success":true,"data":` + data + `}`)}}
+	reply := WorkerReply{Relayed: &WorkerRelay{Payload: []byte(`{"type":"response","command":"get_session_stats","success":true,"data":` + data + `}`)}}
 	response, err := reply.TypedResponse()
 	if err != nil {
 		t.Fatal(err)
+	}
+	if response.Type != "get_session_stats" {
+		t.Fatalf("decoded command = %q", response.Type)
 	}
 	encoded, err := json.Marshal(response.Data)
 	if err != nil || string(encoded) != data {

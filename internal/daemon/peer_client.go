@@ -151,8 +151,8 @@ func (t *peerSocketDeliveryTransport) request(ctx context.Context, command strin
 			OutboundType string `json:"outboundType"`
 		}
 		if json.Unmarshal(frame.Header, &routing) == nil && routing.RequestID == requestID && routing.OutboundType == "response" {
-			var response DaemonResponse
-			if err := json.Unmarshal(frame.Payload, &response); err != nil {
+			response, err := decodeWorkerResponse(frame.Payload)
+			if err != nil {
 				return DaemonResponse{}, fmt.Errorf("parse peer response: %w", err)
 			}
 			return response, nil

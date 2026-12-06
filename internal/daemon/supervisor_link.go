@@ -32,6 +32,26 @@ type DaemonResponse struct {
 	Error   *string `json:"error,omitempty"`
 }
 
+// decodeWorkerResponse maps the private command field to the internal response name.
+func decodeWorkerResponse(payload []byte) (DaemonResponse, error) {
+	var wire struct {
+		DaemonResponse
+		Command *string `json:"command"`
+	}
+	decoder := json.NewDecoder(bytes.NewReader(payload))
+	decoder.UseNumber()
+	if err := decoder.Decode(&wire); err != nil {
+		return DaemonResponse{}, err
+	}
+	if len(bytes.TrimSpace(payload[decoder.InputOffset():])) != 0 {
+		return DaemonResponse{}, errors.New("trailing data")
+	}
+	if wire.Command != nil {
+		wire.Type = *wire.Command
+	}
+	return wire.DaemonResponse, nil
+}
+
 type SupervisorLink struct{ socketPath string }
 
 func NewSupervisorLink(socketPath string) *SupervisorLink {

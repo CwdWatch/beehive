@@ -47,7 +47,7 @@ func TestPeerSocketDeliveryTransportRoundTripsPeerDelivery(t *testing.T) {
 				serverDone <- fmt.Errorf("invalid delivery payload: %#v", payload)
 				return
 			}
-			response, _ := json.Marshal(DaemonResponse{Success: true, Data: map[string]any{"accepted": true}})
+			response, _ := json.Marshal(workerPrivateResponse{Command: command, Success: true, Data: map[string]any{"accepted": true}})
 			responseHeader, _ := json.Marshal(map[string]any{"kind": "outbound", "outboundType": "response", "requestId": routing.RequestID})
 			if err := types.WriteFrame(server, responseHeader, response, types.DefaultPrivateFrameLimits); err != nil {
 				serverDone <- err
@@ -71,7 +71,7 @@ func TestPeerSocketDeliveryTransportRoundTripsPeerDelivery(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, ok := response.(DaemonResponse)
-	if !ok || !got.Success {
+	if !ok || !got.Success || got.Type != "worker_deliver_message" {
 		t.Fatalf("response = %#v", response)
 	}
 	if err := <-serverDone; err != nil {

@@ -1,7 +1,6 @@
 package daemon
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -500,14 +499,9 @@ func (w *ResidentWorker) StoreCronSnapshot(jobs []core.AgentCronJob, generation 
 
 func (r WorkerReply) TypedResponse() (DaemonResponse, error) {
 	if r.Relayed != nil {
-		var response DaemonResponse
-		decoder := json.NewDecoder(bytes.NewReader(r.Relayed.Payload))
-		decoder.UseNumber()
-		if err := decoder.Decode(&response); err != nil {
+		response, err := decodeWorkerResponse(r.Relayed.Payload)
+		if err != nil {
 			return DaemonResponse{}, fmt.Errorf("invalid worker response: %w", err)
-		}
-		if len(bytes.TrimSpace(r.Relayed.Payload[decoder.InputOffset():])) != 0 {
-			return DaemonResponse{}, errors.New("invalid worker response: trailing data")
 		}
 		return response, nil
 	}
