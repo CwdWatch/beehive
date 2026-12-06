@@ -35,7 +35,7 @@ func (PrintRuntime) Run(options RunOptions) (int, error) {
 	case AppModePrint, AppModeJson:
 		code, err = runPrintMode(&options)
 	case AppModeInteractive:
-		code = RunInteractiveMode()
+		err = runWebCommandWith(interactiveWebOptions(options))
 	case AppModeDaemon:
 		code, err = RunDaemonMode(options.DaemonSocket)
 	case AppModeRpc:

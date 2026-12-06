@@ -7,6 +7,18 @@ import (
 	"testing"
 )
 
+func TestInteractiveWebOptionsKeepExplicitLaunchTarget(t *testing.T) {
+	cwd, socket := t.TempDir(), "isolated.sock"
+	args := interactiveWebOptions(RunOptions{Config: RuntimeConfig{Cwd: cwd}, DaemonSocket: &socket})
+	if !args.open || !args.host.IsLoopback() || args.daemonSocket == nil || *args.daemonSocket != socket || args.cwd == nil || *args.cwd != cwd || args.port == nil || *args.port != 0 {
+		t.Fatalf("interactive explicit launch options: %+v", args)
+	}
+	args = interactiveWebOptions(RunOptions{Config: RuntimeConfig{Cwd: cwd}})
+	if args.port != nil {
+		t.Fatal("an implicit launch should keep the configured web port")
+	}
+}
+
 func TestResolveWebCommandPortUsesConfiguredDaemonPort(t *testing.T) {
 	agentDir := t.TempDir()
 	settings := filepath.Join(agentDir, "settings.json")
