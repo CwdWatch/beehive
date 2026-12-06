@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"github.com/csmoke66/beehive/internal/ai"
+	"github.com/csmoke66/beehive/internal/core"
 	"github.com/csmoke66/beehive/internal/types"
 )
 
@@ -110,6 +111,45 @@ func ResolveImageModelOverride(inputs ImageModelRoutingInputs) (*ResolvedImageMo
 
 func unusableImageModelError(reference string) error {
 	return fmt.Errorf("imageModel %q could not be resolved to an available, image-capable, authenticated model.\n\nFix the imageModel setting (settings.json) or authenticate the provider, then resend the message.", reference)
+}
+
+func (e *AgentSessionEngine) resolveImageEpisodeRoute(model types.Model, thinking types.ModelThinkingLevel, tier *types.ServiceTier) (*core.ResolvedImageModel, error) {
+	if ai.SupportsImageInput(&model) {
+		return nil, nil
+	}
+	cwd := e.CWD()
+	settings := core.NewSettingsManager(core.NewFileSettingsStorage(cwd, e.config.AgentDir))
+	if settings.GetBlockImages() {
+		return nil, nil
+	}
+	e.modelRegistryMu.RLock()
+	registry := e.modelRegistry
+	e.modelRegistryMu.RUnlock()
+	var available []*types.Model
+	if registry != nil {
+		models := registry.GetAvailable()
+		for i := range models {
+			available = append(available, &models[i])
+		}
+	}
+	route, err := ResolveImageModelOverride(ImageModelRoutingInputs{
+		SessionModel: &model, ThinkingLevel: thinking, ServiceTier: tier,
+		ImageModelReference: settings.GetImageModel(), AvailableModels: available,
+		HasConfiguredAuth: func(candidate *types.Model) bool { return e.ResolveRequestAuth(*candidate).OK },
+	})
+	if err != nil || route == nil {
+		return nil, err
+	}
+	selector := route.Model.Provider + "/" + route.Model.ID
+	if err := AssertModelAllowed(LoadModelAllowlist(cwd, e.config.AgentDir), selector); err != nil {
+		e.noteModelRefused("image_route", selector)
+		return nil, err
+	}
+	if err := AssertModelAllowed(e.modelSelectionPolicy(), selector); err != nil {
+		e.noteModelRefused("image_route", selector)
+		return nil, err
+	}
+	return &core.ResolvedImageModel{Model: *route.Model, ThinkingLevel: route.ThinkingLevel, ServiceTier: route.ServiceTier}, nil
 }
 
 // CustomMessageCarriesImages reports whether a custom message attaches image

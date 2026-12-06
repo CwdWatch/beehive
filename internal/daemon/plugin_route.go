@@ -81,7 +81,7 @@ func (e *AgentSessionEngine) pluginHostInstance() (*core.PluginHost, error) {
 	return e.pluginHost, nil
 }
 
-type pluginTurnRouteResolver func(context.Context, *BuiltHandles, types.Model, PromptRequest) (core.ResolvedImageModel, bool, error)
+type pluginTurnRouteResolver func(context.Context, *BuiltHandles, types.Model, core.RouteTurn) (core.ResolvedImageModel, bool, error)
 
 type promptEpisode struct {
 	resolve   pluginTurnRouteResolver
@@ -89,11 +89,11 @@ type promptEpisode struct {
 	attempted bool
 }
 
-func (e *AgentSessionEngine) armPluginTurnRoute(ctx context.Context, handles *BuiltHandles, router types.Model, request PromptRequest) (core.ResolvedImageModel, bool, error) {
+func (e *AgentSessionEngine) armPluginTurnRoute(ctx context.Context, handles *BuiltHandles, router types.Model, turn core.RouteTurn) (core.ResolvedImageModel, bool, error) {
 	if router.Provider != PluginProvider {
 		return core.ResolvedImageModel{}, false, nil
 	}
-	resolved, err := e.routeWithPlugin(ctx, handles, router, request)
+	resolved, err := e.routeWithPlugin(ctx, handles, router, turn)
 	if err != nil {
 		e.notePluginRouter(nil)
 		return core.ResolvedImageModel{}, true, err
@@ -103,7 +103,7 @@ func (e *AgentSessionEngine) armPluginTurnRoute(ctx context.Context, handles *Bu
 	return *resolved, true, nil
 }
 
-func (e *AgentSessionEngine) routeWithPlugin(ctx context.Context, handles *BuiltHandles, router types.Model, request PromptRequest) (*core.ResolvedImageModel, error) {
+func (e *AgentSessionEngine) routeWithPlugin(ctx context.Context, handles *BuiltHandles, router types.Model, turn core.RouteTurn) (*core.ResolvedImageModel, error) {
 	e.modelRegistryMu.RLock()
 	registry := e.modelRegistry
 	e.modelRegistryMu.RUnlock()
@@ -119,21 +119,9 @@ func (e *AgentSessionEngine) routeWithPlugin(ctx context.Context, handles *Built
 			available = append(available, model)
 		}
 	}
-	var hasImages bool
-	if len(request.Images) != 0 {
-		hasImages = true
-	}
-	for _, row := range request.Batch {
-		if len(row.Images) != 0 {
-			hasImages = true
-			break
-		}
-	}
-	var messageTokens uint64
 	if router.ContextWindow > 0 {
-		messageTokens = core.EstimateContextTokens(handles.TurnAgent.State().Messages).Tokens
+		turn.EstimatedInputTokens += core.EstimateContextTokens(handles.TurnAgent.State().Messages).Tokens
 	}
-	turn := core.RouteTurn{EstimatedInputTokens: messageTokens + uint64(len(request.Message))/4, HasImages: hasImages}
 	activeID := ""
 	if e.config.SupervisorLink != nil {
 		activeID = e.config.SupervisorLink.ActiveSessionID

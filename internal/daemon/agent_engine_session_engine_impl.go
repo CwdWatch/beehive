@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -151,13 +152,34 @@ func (e *AgentSessionEngine) runPromptInner(ctx context.Context, admission TurnA
 		value := agent.ServiceTier(*serviceTier)
 		agentServiceTier = &value
 	}
-	if episode.route == nil && model.Provider == PluginProvider {
-		route, resolved, err := episode.resolve(ctx, handles, model, request)
-		if err != nil {
+	var custom *core.CustomMessage
+	if admission == FreshPrompt && len(request.CustomMessage) > 0 {
+		custom = new(core.CustomMessage)
+		if err := json.Unmarshal(request.CustomMessage, custom); err != nil {
 			return err
 		}
-		if resolved {
-			episode.route = &route
+	}
+	busy := handles.TurnAgent.HasActiveRun()
+	if episode.route == nil && !busy {
+		carriesImages := CustomMessageCarriesImages(custom)
+		var promptTokens uint64
+		if custom == nil {
+			carriesImages = len(request.Images) > 0 || slices.ContainsFunc(request.Batch, func(row PromptBatchRow) bool { return len(row.Images) > 0 })
+			promptTokens = uint64(len(request.Message)) / 4
+		}
+		if model.Provider == PluginProvider {
+			route, resolved, err := episode.resolve(ctx, handles, model, core.RouteTurn{HasImages: carriesImages, EstimatedInputTokens: promptTokens})
+			if err != nil {
+				return err
+			}
+			if resolved {
+				episode.route = &route
+			}
+		} else if carriesImages {
+			episode.route, err = e.resolveImageEpisodeRoute(model, types.ModelThinkingLevel(effectiveThinking), serviceTier)
+			if err != nil {
+				return err
+			}
 		}
 	}
 	routed := episode.route != nil
@@ -165,8 +187,10 @@ func (e *AgentSessionEngine) runPromptInner(ctx context.Context, admission TurnA
 		model = episode.route.Model
 		effectiveThinking = string(episode.route.ThinkingLevel)
 	}
-	if message := e.MissingCredentialMessage(model); message != nil {
-		return errors.New(*message)
+	if !busy {
+		if message := e.MissingCredentialMessage(model); message != nil {
+			return errors.New(*message)
+		}
 	}
 	encodedModel, err := json.Marshal(model)
 	if err != nil {
@@ -179,11 +203,11 @@ func (e *AgentSessionEngine) runPromptInner(ctx context.Context, admission TurnA
 	if routed {
 		ctx = agent.WithTurnModel(ctx, agent.AgentModelOverride{Model: loopModel, ThinkingLevel: agent.ThinkingLevel(effectiveThinking)})
 		ctx = core.WithTurnProviderTarget(ctx, core.ProviderTarget{Model: model, ServiceTier: episode.route.ServiceTier})
-	} else {
+	} else if !busy {
 		handles.TurnAgent.SetModelAndThinkingLevel(loopModel, agent.ThinkingLevel(effectiveThinking))
 		handles.TurnAgent.SetServiceTier(agentServiceTier)
 	}
-	if admission == FreshPrompt && !e.runPreTurnOverflowCompaction(ctx, emit, episode.route) {
+	if admission == FreshPrompt && !busy && !e.runPreTurnOverflowCompaction(ctx, emit, episode.route) {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -325,12 +349,8 @@ func (e *AgentSessionEngine) runPromptInner(ctx context.Context, admission TurnA
 		var err error
 		if admission == ContinueTurn {
 			err = handles.TurnAgent.ContinueRun(ctx)
-		} else if len(request.CustomMessage) > 0 {
-			var message core.CustomMessage
-			if err := json.Unmarshal(request.CustomMessage, &message); err != nil {
-				return nil, err
-			}
-			_, err = live.PromptInjectedMessage(ctx, &message)
+		} else if custom != nil {
+			_, err = live.PromptInjectedMessage(ctx, custom)
 		} else {
 			_, err = live.PromptWithImages(ctx, request.Message, images, options)
 		}
