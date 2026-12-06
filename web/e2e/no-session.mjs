@@ -92,7 +92,9 @@ try {
   if (prompt.command.message !== sentinel) throw new Error("incorrect initial prompt");
   const receipt = await until(() => replies.find((f) => f.type === "response" && f.id === prompt.id), "prompt not acknowledged");
   if (!receipt.success) throw new Error(`prompt not admitted: ${receipt.error}`);
-  const active = prompt.command.activeSessionId;
+  const created = await until(() => replies.find(f => f.type === "response" && f.id === create.id), "create not acknowledged");
+  const active = created.data?.activeSessionId;
+  if (!created.success || !active || prompt.command.activeSessionId !== active) throw new Error("prompt targeted the wrong in-memory session");
   const row = await until(async () => (await list()).find((s) => s.activeSessionId === active), "worker not found");
   if (row.sessionFile || row.sessionPath || readdirSync(sessions).length) throw new Error("in-memory worker leaked a transcript");
 
@@ -122,37 +124,56 @@ try {
       message: { role: "user", content: transcript, timestamp: Date.parse(timestamp) } },
   ].map(row => JSON.stringify(row)).join("\n") + "\n");
   utimesSync(saved, new Date(timestamp), new Date(timestamp));
-  writeFileSync(join(sessions, "recent.jsonl"), JSON.stringify({
-    type: "session", version: 3, id: "more-recent", cwd, timestamp,
-  }) + "\n");
-  launch = launchInteractive(["--continue", "--thinking", "off", sentinel]);
-  const continueURL = await until(() => readFileSync(urlPath, "utf8").trim(), "continue URL not captured");
-  if (decodeURIComponent(continueURL).includes(sentinel)) throw new Error("continue URL exposed prompt");
-  const confirmation = await browser.newPage();
-  watch(confirmation);
-  let claims = 0;
-  confirmation.on("request", req => {
-    if (new URL(req.url()).pathname === "/api/initial-launch") claims++;
-  });
-  await confirmation.goto(continueURL);
-  await confirmation.getByText("Most recent session for this directory: more-recent", { exact: true }).waitFor();
-  await confirmation.getByRole("button", { name: "Pick another", exact: true }).click();
-  const alternate = confirmation.getByRole("tree", { name: "Agents" }).getByText(transcript, { exact: true });
-  await alternate.waitFor();
-  if (claims || frames.some(f => ["create", "prompt"].includes(f.command?.type)) || (await list()).some(s => s.activeSessionId)) {
-    throw new Error("continue started before confirmation");
+  const recent = join(sessions, "recent.jsonl");
+  const recentTranscript = "Transcript row preserved on direct continue.";
+  writeFileSync(recent, [
+    { type: "session", version: 3, id: "more-recent", cwd, timestamp },
+    { type: "message", id: "recent-user", parentId: null, timestamp,
+      message: { role: "user", content: recentTranscript, timestamp: Date.parse(timestamp) } },
+  ].map(row => JSON.stringify(row)).join("\n") + "\n");
+  const recentTime = new Date("2026-01-02T00:00:00Z");
+  utimesSync(recent, recentTime, recentTime);
+  // Open the suggested file first: a prompt can advance the opened file's mtime.
+  for (const mode of ["direct", "alternate"]) {
+    launch = launchInteractive(["--continue", "--thinking", "off", sentinel]);
+    const continueURL = await until(() => readFileSync(urlPath, "utf8").trim(), "continue URL not captured");
+    if (decodeURIComponent(continueURL).includes(sentinel)) throw new Error("continue URL exposed prompt");
+    const confirmation = await browser.newPage();
+    watch(confirmation);
+    let claims = 0;
+    confirmation.on("request", req => {
+      if (new URL(req.url()).pathname === "/api/initial-launch") claims++;
+    });
+    await confirmation.goto(continueURL);
+    await confirmation.getByText("Most recent session for this directory: more-recent", { exact: true }).waitFor();
+    let choice = confirmation.getByRole("button", { name: "Continue session", exact: true });
+    if (mode === "alternate") {
+      await confirmation.getByRole("button", { name: "Pick another", exact: true }).click();
+      choice = confirmation.getByRole("tree", { name: "Agents" }).getByText(transcript, { exact: true });
+    }
+    await choice.waitFor();
+    if (claims || frames.some(f => ["create", "prompt"].includes(f.command?.type))) {
+      throw new Error(`${mode} continue started before selection`);
+    }
+    await choice.click();
+    const expected = mode === "alternate" ? transcript : recentTranscript;
+    await confirmation.getByRole("log", { name: "Conversation" }).getByText(expected, { exact: true }).waitFor();
+    const sent = await until(() => frames.find(f => f.command?.type === "prompt"), "no confirmed initial prompt");
+    const accepted = await until(() => replies.find(f => f.type === "response" && f.id === sent.id), "no confirmed prompt response");
+    const creates = frames.filter(f => f.command?.type === "create");
+    const opened = replies.find(f => f.type === "response" && f.id === creates[0]?.id);
+    if (claims !== 1 || creates.length !== 1 || creates[0].command.sessionPath !== (mode === "alternate" ? saved : recent) ||
+        creates[0].command.config.thinking !== "off" || frames.filter(f => f.command?.type === "prompt").length !== 1 ||
+        !opened?.success || !opened.data?.activeSessionId || sent.command.activeSessionId !== opened.data.activeSessionId ||
+        sent.command.message !== sentinel || !accepted.success) {
+      throw new Error(`incorrect ${mode} continuation handoff`);
+    }
+    console.log(`browser continue: ${mode} transcript opened with one handoff and accepted prompt`);
+    await confirmation.close();
+    await stop(launch, true);
+    unlinkSync(urlPath);
+    frames.length = replies.length = 0;
   }
-  await alternate.click();
-  await confirmation.getByRole("log", { name: "Conversation" }).getByText(transcript, { exact: true }).waitFor();
-  const sent = await until(() => frames.find(f => f.command?.type === "prompt"), "no confirmed initial prompt");
-  const accepted = await until(() => replies.find(f => f.type === "response" && f.id === sent.id), "no confirmed prompt response");
-  const creates = frames.filter(f => f.command?.type === "create");
-  if (claims !== 1 || creates.length !== 1 || creates[0].command.sessionPath !== saved ||
-      creates[0].command.config.thinking !== "off" || frames.filter(f => f.command?.type === "prompt").length !== 1 ||
-      sent.command.message !== sentinel || !accepted.success) {
-    throw new Error("incorrect confirmed continuation handoff");
-  }
-  console.log("browser continue: alternate transcript opened with one handoff and accepted prompt");
 } catch (error) {
   console.error(error, log.slice(-3000));
   process.exitCode = 1;
