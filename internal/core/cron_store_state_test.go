@@ -24,6 +24,9 @@ func TestCronJobMetadataNullAndAbsent(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("decoded state = %#v, want %#v", got, want)
 	}
+	if artifact := ReadScheduledJobsArtifact(path); !reflect.DeepEqual(artifact, want.Jobs) {
+		t.Fatalf("artifact jobs = %#v, want %#v", artifact, want.Jobs)
+	}
 	if err := WriteJobsState(path, got); err != nil {
 		t.Fatal(err)
 	}

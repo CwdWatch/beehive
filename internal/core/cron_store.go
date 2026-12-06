@@ -198,15 +198,7 @@ func (s *AgentCronJobStore) RegisterSessionArtifact(sessionID, dir string) bool 
 	return true
 }
 func ReadScheduledJobsArtifact(path string) []AgentCronJob {
-	b, e := os.ReadFile(path)
-	if e != nil {
-		return nil
-	}
-	var st CronJobsState
-	if json.Unmarshal(b, &st) != nil {
-		return nil
-	}
-	return st.Jobs
+	return ReadJobsState(path).Jobs
 }
 func (s *AgentCronJobStore) SessionArtifacts() map[string]string {
 	s.mu.Lock()
