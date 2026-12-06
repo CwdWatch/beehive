@@ -130,6 +130,7 @@ func (e *AgentSessionEngine) buildCoreSession(ctx context.Context, model types.M
 		PrewarmIpythonKernel:      &prewarmKernel,
 		CronStore:                 cronWiring,
 		QueuedSteeringProbe:       e.config.QueuedSteeringProbe,
+		ShouldStopAfterTurn:       promptCompactionBoundary,
 		QueuedGoalContextPurge:    e.goalQueuePurge,
 		Inbox:                     e.sessionInboxForDir(inboxDir),
 		OnLateSentAgentMessage:    lateAgentMessage,

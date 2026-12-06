@@ -214,8 +214,14 @@ func (e *AgentSessionEngine) runPromptInner(ctx context.Context, admission TurnA
 		}
 		return errors.New(OverflowRecoveryFailedMessage)
 	}
-	if preTurnReady && !busy && e.RunAutoCompaction(ctx, episode.route, emit) == AutoCompactionCancelled {
-		return context.Canceled
+	var thresholdChecks atomic.Bool
+	thresholdChecks.Store(true)
+	if preTurnReady && !busy {
+		outcome := e.RunAutoCompaction(ctx, episode.route, emit)
+		if outcome == AutoCompactionCancelled {
+			return context.Canceled
+		}
+		thresholdChecks.Store(outcome.ContinuesThresholdChecks())
 	}
 	var behavior *core.StreamingBehavior
 	if request.StreamingBehavior != nil {
@@ -359,19 +365,45 @@ func (e *AgentSessionEngine) runPromptInner(ctx context.Context, admission TurnA
 		}
 	})
 	defer stopAbort()
+	var thresholdYielded atomic.Bool
+	promptCtx := context.WithValue(ctx, promptCompactionKey{}, agent.ShouldStopAfterTurnFn(func(_ context.Context, turn agent.ShouldStopAfterTurnContext) (bool, error) {
+		if len(turn.ToolResults) == 0 || !thresholdChecks.Load() || !e.autoCompactionEnabled.Load() || handles.TurnAgent.HasQueuedMessages() {
+			return false, nil
+		}
+		if boundary := handles.AutonomousBoundary.TurnBoundary; boundary != nil && (boundary.CompactionScheduled() || boundary.RefinePending()) {
+			return false, nil
+		}
+		thresholdModel, err := e.SessionModel()
+		if episode.route != nil {
+			thresholdModel, err = episode.route.Model, nil
+		}
+		if err != nil {
+			return false, nil
+		}
+		state := handles.TurnAgent.State()
+		messages := make([]core.SessionAgentMessage, 0, len(turn.Context.Messages))
+		for _, message := range turn.Context.Messages {
+			if row, ok := core.LoopMessageToSession(message); ok {
+				messages = append(messages, row)
+			}
+		}
+		due := live.CheckAutoCompaction(messages, thresholdModel, state.ThinkingLevel)
+		thresholdYielded.Store(due)
+		return due, nil
+	}))
 	attempt := func() (*agent.AssistantMessage, error) {
 		settledAssistant.Store(nil)
 		ownsRun.Store(!handles.TurnAgent.HasActiveRun())
 		var outcome core.PromptOutcome
 		var err error
 		if admission == ContinueTurn {
-			err = handles.TurnAgent.ContinueRun(ctx)
+			err = handles.TurnAgent.ContinueRun(promptCtx)
 		} else if custom != nil && behavior != nil {
-			outcome, err = live.PromptInjectedMessageWithBehavior(ctx, custom, *behavior)
+			outcome, err = live.PromptInjectedMessageWithBehavior(promptCtx, custom, *behavior)
 		} else if custom != nil {
-			outcome, err = live.PromptInjectedMessage(ctx, custom)
+			outcome, err = live.PromptInjectedMessage(promptCtx, custom)
 		} else {
-			outcome, err = live.PromptWithImages(ctx, request.Message, images, options)
+			outcome, err = live.PromptWithImages(promptCtx, request.Message, images, options)
 		}
 		if err != nil || outcome.Kind != core.PromptOutcomeQueued {
 			episode.attempted = settledAssistant.Load() != nil
@@ -400,7 +432,19 @@ func (e *AgentSessionEngine) runPromptInner(ctx context.Context, admission TurnA
 			admission = ContinueTurn
 		}
 		firstAttempt = false
-		return attempt()
+		for {
+			thresholdYielded.Store(false)
+			message, err := attempt()
+			if !thresholdYielded.Swap(false) || err != nil || ctx.Err() != nil || stopped.Load() {
+				return message, err
+			}
+			outcome := e.runDueAutoCompaction(ctx, trackedEmit)
+			if outcome == AutoCompactionCancelled {
+				return nil, context.Canceled
+			}
+			thresholdChecks.Store(outcome.ContinuesThresholdChecks())
+			admission = ContinueTurn
+		}
 	}
 	emitRetry := func(event core.AutoRetryEvent) error {
 		handles.Session.Telemetry.NoteAutoRetryEvent(event)
@@ -458,7 +502,7 @@ func (e *AgentSessionEngine) runPromptInner(ctx context.Context, admission TurnA
 	if settledAssistant.Load() != nil && !abortedAssistant.Load() && !terminalErrorAssistant.Load() && !errors.Is(promptErr, context.Canceled) {
 		if promptErr == nil {
 			e.resumeQuotaParkForPrompt(request.Message)
-			if !handles.TurnAgent.HasQueuedMessages() && e.RunAutoCompaction(ctx, episode.route, trackedEmit) == AutoCompactionCancelled {
+			if thresholdChecks.Load() && !handles.TurnAgent.HasQueuedMessages() && e.RunAutoCompaction(ctx, episode.route, trackedEmit) == AutoCompactionCancelled {
 				return context.Canceled
 			}
 		}

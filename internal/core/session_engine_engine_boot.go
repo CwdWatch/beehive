@@ -90,15 +90,15 @@ func ChargeBilledRowsTo(ctx context.Context, store RlmChildUsageStore, goalDrive
 	})
 }
 
-type ShouldStopAfterTurnFunc func(context.Context) (bool, error)
+type ShouldStopAfterTurnFunc = agent.ShouldStopAfterTurnFn
 
 func StopAfterTurnHook(steering func() bool, boundary ShouldStopAfterTurnFunc) agent.ShouldStopAfterTurnFn {
-	return func(ctx context.Context, _ agent.ShouldStopAfterTurnContext) (bool, error) {
+	return func(ctx context.Context, turn agent.ShouldStopAfterTurnContext) (bool, error) {
 		if steering != nil && steering() {
 			return true, nil
 		}
 		if boundary != nil {
-			return boundary(ctx)
+			return boundary(ctx, turn)
 		}
 		return false, nil
 	}

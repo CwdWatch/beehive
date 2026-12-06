@@ -4,8 +4,18 @@ import (
 	"context"
 	"encoding/json"
 
+	"github.com/csmoke66/beehive/internal/agent"
 	"github.com/csmoke66/beehive/internal/core"
 )
+
+type promptCompactionKey struct{}
+
+func promptCompactionBoundary(ctx context.Context, turn agent.ShouldStopAfterTurnContext) (bool, error) {
+	if check, ok := ctx.Value(promptCompactionKey{}).(agent.ShouldStopAfterTurnFn); ok {
+		return check(ctx, turn)
+	}
+	return false, nil
+}
 
 // AutoCompactionRun records whether a threshold check ran or committed a summary.
 type AutoCompactionRun uint8
@@ -40,6 +50,14 @@ func (e *AgentSessionEngine) RunAutoCompaction(ctx context.Context, route *core.
 		thresholdModel = route.Model
 	}
 	if !live.AutoCompactionDue(thresholdModel) {
+		return AutoCompactionNotDue
+	}
+	return e.runDueAutoCompaction(ctx, emit)
+}
+
+func (e *AgentSessionEngine) runDueAutoCompaction(ctx context.Context, emit func(EngineEvent) bool) AutoCompactionRun {
+	handles := e.BuiltHandles()
+	if handles == nil {
 		return AutoCompactionNotDue
 	}
 	start, err := EngineEventValue("compaction_start", CompactionStartEvent("threshold", nil))
