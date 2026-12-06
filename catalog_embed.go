@@ -3,11 +3,11 @@ package beehive
 
 import _ "embed"
 
-//go:embed crates/bh-models/catalog/models.json
+//go:embed catalog/models.json
 var ModelCatalogJSON string
 
-//go:embed crates/bh-models/catalog/mcp-services.json
+//go:embed catalog/mcp-services.json
 var MCPServiceCatalogJSON string
 
-//go:embed crates/bh-core/src/prompts/layers/model_prompts.json
+//go:embed catalog/model_prompts.json
 var ModelPromptsJSON string

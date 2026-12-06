@@ -1,4 +1,4 @@
-//! The compiled-in model catalog (`crates/bh-models/catalog/models.json`)
+//! The compiled-in model catalog (`catalog/models.json`)
 //! parses whole against the strict schema, and every entry pins to a
 //! compiled transport.
 

@@ -377,7 +377,7 @@ def main(argv=None):
             catalog_assets = Path(catalogs)
             for name in BUNDLED_CATALOG_FILES:
                 source = name.replace(".bundled.json", ".json")
-                shutil.copyfile(root / "crates" / "bh-models" / "catalog" / source, catalog_assets / name)
+                shutil.copyfile(root / "catalog" / source, catalog_assets / name)
             stage(root, binary, version, stage_dir, catalog_assets, binary_name, build="Go")
     else:
         catalog_assets = resolve_catalog_assets(args)

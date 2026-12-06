@@ -1,15 +1,15 @@
 //! The model and MCP service catalogs compiled into the binary. Edit the
-//! JSON files under `crates/bh-models/catalog/` to change them.
+//! JSON files under the workspace root `catalog/` to change them.
 
 use crate::pinning::{pin_catalog_models, PinnedTemplates};
 use crate::schema::{parse_model_catalog, InvalidEntries};
 use crate::Model;
 
 /// The model catalog document (`schemaVersion` 1).
-pub const MODEL_CATALOG: &str = include_str!("../catalog/models.json");
+pub const MODEL_CATALOG: &str = include_str!("../../../catalog/models.json");
 
 /// The MCP service catalog document (parsed by bh-core's MCP catalog).
-pub const MCP_SERVICE_CATALOG: &str = include_str!("../catalog/mcp-services.json");
+pub const MCP_SERVICE_CATALOG: &str = include_str!("../../../catalog/mcp-services.json");
 
 /// Load + pin a catalog document. `None` (damaged document) falls back to
 /// the compiled model definitions.

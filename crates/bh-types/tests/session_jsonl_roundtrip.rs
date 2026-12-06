@@ -6,7 +6,7 @@
 
 use bh_types::session::FileEntry;
 use serde_json::Value;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// PR #277: the raw `OpenAI` wire value `tool_calls` deserializes through
 /// `StopReason`'s serde alias to the canonical `toolUse`. The corpus keeps
@@ -54,7 +54,10 @@ fn roundtrip_file(path: &std::path::Path) -> usize {
 
 #[test]
 fn committed_fixture_roundtrips() {
-    let mut lines = 0usize;
+    let mut lines = roundtrip_file(Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../internal/types/testdata/captured-shapes.jsonl"
+    )));
     for entry in std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data")).unwrap() {
         let path = entry.unwrap().path();
         if path.extension().and_then(|e| e.to_str()) != Some("jsonl") {

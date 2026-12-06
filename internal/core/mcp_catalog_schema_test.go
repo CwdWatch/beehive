@@ -4,6 +4,8 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/csmoke66/beehive"
 )
 
 const validCatalog = `{"version":2,"counts":{},"entries":[{"server":"example","service":"example","label":"Example","url":"https://example.com/mcp","aliases":[],"transport":{"type":"http","url":"https://example.com/mcp"},"auth":{"strategy":"oauth","clientRegistration":"dynamic"},"setup":{"status":"ready","readiness":"prime-restricted"},"verification":{"status":"metadata-reviewed"},"legacyBuiltin":false,"provenance":[{"source":"prime"}]}]}`
@@ -28,7 +30,7 @@ func TestParsePluginsCatalogRejectsPrivateEndpointsWithoutEchoingURL(t *testing.
 }
 
 func TestParseShippedMcpCatalogFixture(t *testing.T) {
-	payload, err := os.ReadFile("../../crates/bh-core/tests/fixtures/mcp/plugins-catalog.v2.json")
+	payload, err := os.ReadFile("testdata/mcp/plugins-catalog.v2.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,11 +47,7 @@ func TestParseShippedMcpCatalogFixture(t *testing.T) {
 }
 
 func TestParseEmbeddedMcpCatalog(t *testing.T) {
-	payload, err := os.ReadFile("../../crates/bh-models/catalog/mcp-services.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	catalog, err := ParsePluginsCatalog(payload)
+	catalog, err := ParsePluginsCatalog([]byte(beehive.MCPServiceCatalogJSON))
 	if err != nil {
 		t.Fatal(err)
 	}

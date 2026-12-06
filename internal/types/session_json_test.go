@@ -9,7 +9,7 @@ import (
 )
 
 func TestCapturedSessionJSONLRoundTrips(t *testing.T) {
-	f, e := os.Open("../../crates/bh-types/tests/data/captured-shapes.jsonl")
+	f, e := os.Open("testdata/captured-shapes.jsonl")
 	if e != nil {
 		t.Fatal(e)
 	}

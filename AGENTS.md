@@ -133,8 +133,8 @@ launch path must keep that test red-first.
   direction) and classify the change: internals, new `pub` surface, or a new
   dependency/cross-crate re-export. The latter two are architectural changes — an innocent-looking
   `pub use` is a very simple way to break encapsulation.
-- The model catalog `crates/bh-models/catalog/models.json` and the MCP service catalog
-  `crates/bh-models/catalog/mcp-services.json` are hand-maintained data compiled into the
+- The model catalog `catalog/models.json` and the MCP service catalog
+  `catalog/mcp-services.json` are hand-maintained data compiled into the
   binary; edit them by hand. The compiled fallback model list
   `crates/bh-ai/src/models_generated.rs` is hand-maintained Rust (there is no generator).
   Bulk data files are exempt from the size guidance.

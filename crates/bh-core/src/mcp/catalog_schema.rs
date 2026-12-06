@@ -587,7 +587,8 @@ mod tests {
 
     /// The REAL shipped catalog payload projected to the v2 client contract: envelope {version,
     /// counts, entries}, 68 entries, provenance [{"source":"beehive"}]).
-    const REAL_PAYLOAD: &str = include_str!("../../tests/fixtures/mcp/plugins-catalog.v2.json");
+    const REAL_PAYLOAD: &str =
+        include_str!("../../../../internal/core/testdata/mcp/plugins-catalog.v2.json");
 
     fn parse(bytes: &[u8]) -> PluginsCatalog {
         parse_plugins_catalog(bytes).expect("catalog parses")

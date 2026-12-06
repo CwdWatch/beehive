@@ -27,11 +27,11 @@ fixture paths. With a scrubbed environment and short temp paths, `go build ./...
 `go test ./... -count=1`, `go vet ./...`, and `make package` passed. Both the
 worker and Python verifiers passed against the extracted Linux x64 archive.
 
-The moves were made only in the export. The shared checkout still uses the
-Rust-owned copies. This did not exercise the legacy Rust source archive or its
-Homebrew formula, or establish native ARM64 or macOS execution. At cutover,
-review the legacy packager mode, source assembly, dependency notices, and
-catalog maintenance instructions separately.
+The seven moves are now applied in the shared checkout. The retained Rust
+build and tests reference the same files as Go. The rehearsal did not exercise
+the legacy Rust source archive or its Homebrew formula, or establish native
+ARM64 or macOS execution. At cutover, review the legacy packager mode, source
+assembly, and dependency notices separately.
 
 ## Cutover checklist
 
@@ -40,7 +40,7 @@ catalog maintenance instructions separately.
 | Linux x64 package | Extracted archive booted the supervisor and a separate worker, ran bundled Python, and passed a Chromium daemon-restart smoke. | Run archive checks on the candidate build. |
 | Linux ARM64 and macOS | Cross-builds passed. Native worker checks are wired in CI for Linux ARM64 and both macOS architectures; hosted results are not yet verified. | Require green native runs on the candidate commit. |
 | Saved data and protocols | Focused Rust/Go comparisons covered saved sessions and restart, compaction, billing, and ACP; the Go suite and vet passed at `7c5ea429d`. | Treat these checks as coverage of those cases, not proof of every provider or wire variant. |
-| Rust source removal | The Go-only export above passed with seven assets relocated. | Move those assets on the cutover branch, update the legacy release paths still in use, then rerun build, tests, vet, and packaging without `crates/`. |
+| Rust source removal | The Go-only export above passed with seven assets relocated. | The seven assets have moved; verify the candidate without `crates/` and update any legacy release paths still in use. |
 
 Do not remove the Rust reference, publish a release, or mark the port complete
 based on the scratch rehearsal alone.

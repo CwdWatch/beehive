@@ -36,7 +36,7 @@ jobs:
               per_page: 100,
             });
             // Binary sources, web bundle inputs, and resources staged by the release packager.
-            const shippedDirs = ["cmd/", "internal/", "web/src/", "crates/", "vendor/", "beehive-runtime/", "skills/", "workflows/", "plugins/"];
+            const shippedDirs = ["cmd/", "internal/", "catalog/", "web/src/", "crates/", "vendor/", "beehive-runtime/", "skills/", "workflows/", "plugins/"];
             const shippedFiles = ["go.mod", "go.sum", "catalog_embed.go", "changelog_embed.go", "install-rust.sh", "web/index.html", "web/package.json", "web/package-lock.json", "web/tsconfig.json", "web/vite.config.ts"];
             const isShipped = (path) =>
               (shippedFiles.includes(path) || shippedDirs.some((prefix) => path.startsWith(prefix))) &&

@@ -5,7 +5,7 @@ strict schemas, and transport pinning.
 
 ## Scope
 
-- Catalog data: `catalog/models.json` and `catalog/mcp-services.json`,
+- Workspace catalog data: `catalog/models.json` and `catalog/mcp-services.json`,
   embedded with `include_str!` and edited by hand. The client never fetches
   a catalog over the network.
 - Resolution: the embedded catalog, pinned against the compiled transports;

@@ -9,7 +9,7 @@ use std::path::{Component, Path};
 use bh_types::session::CustomMessage;
 use serde::Deserialize;
 
-pub const MODEL_PROMPTS_JSON: &str = include_str!("layers/model_prompts.json");
+pub const MODEL_PROMPTS_JSON: &str = include_str!("../../../../catalog/model_prompts.json");
 
 const USER_MODEL_PROMPTS_TOML: &str = "model-prompts.toml";
 

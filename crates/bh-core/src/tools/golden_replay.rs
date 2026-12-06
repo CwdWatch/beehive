@@ -1,5 +1,5 @@
 //! Golden differential tests: replay the corpus recorded from the REAL
-//! TypeScript tools (frozen in `tests/golden/corpus/`) against the Rust port
+//! TypeScript tools (frozen in `internal/core/testdata/golden/`) against the Rust port
 //! and assert identical model-facing output.
 //!
 //! Corpus cases cover ipython result composition and the exact tool schema.
@@ -15,7 +15,10 @@ use crate::tools::ipython::{
 };
 use crate::tools::tool_definition::ToolDefinition;
 
-const CORPUS_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/golden/corpus");
+const CORPUS_DIR: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../internal/core/testdata/golden"
+);
 
 fn corpus(name: &str) -> serde_json::Value {
     let path = Path::new(CORPUS_DIR).join(format!("{name}.json"));

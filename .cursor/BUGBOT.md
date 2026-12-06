@@ -63,7 +63,7 @@ either changes.
 
 ## Generated files
 
-- The model catalog is hand-maintained data compiled into the binary: `crates/bh-models/catalog/models.json` and `crates/bh-models/catalog/mcp-services.json` (edit by hand), plus the compiled fallback list `crates/bh-ai/src/models_generated.rs` (hand-written Rust, no generator). Flag edits that would reintroduce a network catalog fetch or a generator.
+- The model catalog is hand-maintained data compiled into the binary: `catalog/models.json` and `catalog/mcp-services.json` (edit by hand), plus the compiled fallback list `crates/bh-ai/src/models_generated.rs` (hand-written Rust, no generator). Flag edits that would reintroduce a network catalog fetch or a generator.
 - Bulk data files are exempt from the size guidance.
 
 ## Naming

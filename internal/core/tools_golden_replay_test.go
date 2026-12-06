@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"runtime"
 	"testing"
 )
 
@@ -16,12 +15,7 @@ type goldenReplayCorpus struct {
 
 func readGoldenReplayCorpus(t *testing.T, name string) goldenReplayCorpus {
 	t.Helper()
-	_, source, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("locate golden replay test source")
-	}
-	repo := filepath.Clean(filepath.Join(filepath.Dir(source), "..", ".."))
-	path := filepath.Join(repo, "crates", "bh-core", "tests", "golden", "corpus", name+".json")
+	path := filepath.Join("testdata", "golden", name+".json")
 	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("read corpus %s: %v", path, err)
