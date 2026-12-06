@@ -5,9 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/csmoke66/beehive/internal/core"
 	"github.com/csmoke66/beehive/internal/types"
@@ -21,23 +23,26 @@ func LastAssistantTextFromFile(sessionFile string) string {
 		return ""
 	}
 	defer file.Close()
-	scanner := bufio.NewScanner(file)
-	scanner.Buffer(make([]byte, 4096), 16<<20)
+	reader := bufio.NewReader(file)
 	var last string
-	for scanner.Scan() {
+	for {
+		line, err := reader.ReadBytes('\n')
+		if (err != nil && err != io.EOF) || !utf8.Valid(line) {
+			return ""
+		}
 		var row struct {
 			Type    string          `json:"type"`
 			Message json.RawMessage `json:"message"`
 		}
-		if json.Unmarshal(scanner.Bytes(), &row) != nil || row.Type != "message" || MessageRole(row.Message) != "assistant" {
-			continue
+		if json.Unmarshal(line, &row) == nil && row.Type == "message" && MessageRole(row.Message) == "assistant" {
+			if text := MessageText(row.Message); text != "" {
+				last = text
+			}
 		}
-		text := MessageText(row.Message)
-		if text != "" {
-			last = text
+		if err == io.EOF {
+			return last
 		}
 	}
-	return last
 }
 
 // lastAssistantTextFromFile reads the final assistant answer from the replayable session journal.

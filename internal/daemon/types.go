@@ -19,17 +19,19 @@ func ContentToText(content json.RawMessage) string {
 	if json.Unmarshal(content, &s) == nil {
 		return s
 	}
-	var blocks []struct {
-		Type string `json:"type"`
-		Text string `json:"text"`
-	}
+	var blocks []json.RawMessage
 	if json.Unmarshal(content, &blocks) != nil {
 		return ""
 	}
 	var texts []string
-	for _, b := range blocks {
-		if b.Type == "text" {
-			texts = append(texts, b.Text)
+	for _, block := range blocks {
+		var fields map[string]json.RawMessage
+		if json.Unmarshal(block, &fields) != nil || rawStringValue(fields["type"]) != "text" {
+			continue
+		}
+		var text *string
+		if json.Unmarshal(fields["text"], &text) == nil && text != nil {
+			texts = append(texts, *text)
 		}
 	}
 	return strings.Join(texts, " ")

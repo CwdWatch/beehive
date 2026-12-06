@@ -72,12 +72,25 @@ func TestChildWireFields(t *testing.T) {
 
 func TestChildAnswerFallbackUsesOnlyTextBlocks(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "child.jsonl")
-	journal := `{"type":"message","message":{"role":"assistant","content":[{"type":"text","text":"first"},{"type":"thinking","text":"secret"},{"type":"text","text":"second"}]}}` + "\n"
+	journal := `{"type":"message","message":{"role":"assistant","content":[{"type":"text","text":"first"},{"type":"text","text":null},42,{"type":"text","text":19},{"Type":"text","text":"wrong key"},{"type":"thinking","text":"secret"},{"type":"text","text":"second"}]}}` + "\n"
 	if err := os.WriteFile(path, []byte(journal), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if got := LastAssistantTextFromFile(path); got != "first second" {
 		t.Fatalf("fallback answer = %q, want %q", got, "first second")
+	}
+}
+
+func TestChildAnswerFallbackContinuesPastLongJournalRow(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "child.jsonl")
+	const before = `{"type":"message","message":{"role":"assistant","content":"old"}}` + "\n"
+	const after = `{"type":"message","message":{"role":"assistant","content":"new"}}`
+	journal := before + `{"type":"custom","data":"` + strings.Repeat("x", 16<<20) + `"}` + "\n" + after
+	if err := os.WriteFile(path, []byte(journal), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got := LastAssistantTextFromFile(path); got != "new" {
+		t.Fatalf("fallback answer = %q, want newest answer", got)
 	}
 }
 
