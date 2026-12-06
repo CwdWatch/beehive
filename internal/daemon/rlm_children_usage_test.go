@@ -1,10 +1,55 @@
 package daemon
 
 import (
+	"bufio"
+	"fmt"
 	"math"
+	"net"
 	"os"
+	"path/filepath"
 	"testing"
 )
+
+func TestCollectArmsUsageWatchForBusySettledChild(t *testing.T) {
+	listener, err := net.Listen("unix", filepath.Join(t.TempDir(), "supervisor.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	served := make(chan error, 1)
+	go func() {
+		conn, err := listener.Accept()
+		if err != nil {
+			served <- err
+			return
+		}
+		defer conn.Close()
+		fmt.Fprintln(conn, `{"type":"daemon_hello"}`)
+		_, err = bufio.NewReader(conn).ReadString('\n')
+		if err == nil {
+			_, err = fmt.Fprintln(conn, `{"id":"link-1","success":true,"data":{"isStreaming":true}}`)
+		}
+		served <- err
+	}()
+	children := NewSupervisorChildSessions(NewSupervisorLink(listener.Addr().String()), "", "", "")
+	children.Register(ChildRecord{ChildID: "child", ActiveSessionID: "active", State: ReseededRunState(RunVerdict{Kind: "done"}), rlmChildRecordExtra: rlmChildRecordExtra{promptAdmitted: true}})
+	if _, err := children.Collect([]string{"child"}, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-served; err != nil {
+		t.Fatal(err)
+	}
+	record := children.Find("child")
+	if record.usage == nil {
+		t.Fatal("settled busy child has no usage watcher")
+	}
+	record.usage.mu.Lock()
+	watching := record.usageWatchLive
+	record.usage.mu.Unlock()
+	if !watching {
+		t.Fatal("settled busy child usage watcher not armed")
+	}
+}
 
 type usageSinkFunc func(RLMChildUsageReport) bool
 

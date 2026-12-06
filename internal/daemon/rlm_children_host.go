@@ -572,8 +572,11 @@ func (s *SupervisorChildSessions) Collect(targets []string, timeoutMS uint64) ([
 				s.waitForChild(context.Background(), record.ActiveSessionID, remaining)
 			}
 		}
-		s.refreshRecord(context.Background(), record.ChildID)
+		busy := s.refreshRecord(context.Background(), record.ChildID)
 		if live := s.Find(record.ChildID); live != nil {
+			if busy && !live.State.IsRunning() {
+				s.armUsageWatch(live)
+			}
 			record = *live
 		}
 		out = append(out, record.CollectResult(uint64(time.Now().UnixMilli())))
