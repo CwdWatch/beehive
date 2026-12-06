@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"encoding/json"
+	"math"
 	"strings"
 )
 
@@ -28,11 +29,17 @@ func AcpSessionInfo(row map[string]any) map[string]any {
 func number(v any) float64 {
 	switch n := v.(type) {
 	case float64:
-		return n
+		if n >= 0 && n < math.Exp2(64) && math.Trunc(n) == n {
+			return n
+		}
 	case int:
-		return float64(n)
+		if n >= 0 {
+			return float64(n)
+		}
 	case int64:
-		return float64(n)
+		if n >= 0 {
+			return float64(n)
+		}
 	case uint64:
 		return float64(n)
 	}
