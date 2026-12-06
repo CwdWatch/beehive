@@ -14,21 +14,21 @@ type McpPluginView struct {
 	Label             string                  `json:"label"`
 	ConnectionStatus  McpConnectionViewStatus `json:"connectionStatus"`
 	Connectable       bool                    `json:"connectable"`
-	AddAccountAllowed *bool                   `json:"addAccountAllowed,omitempty"`
-	LoginPending      *bool                   `json:"loginPending,omitempty"`
+	AddAccountAllowed *bool                   `json:"addAccountAllowed"`
+	LoginPending      *bool                   `json:"loginPending"`
 	UsesOAuth         bool                    `json:"usesOauth"`
 	Source            string                  `json:"source"`
 	ConnectionIDs     []string                `json:"connectionIds"`
-	PasteToken        *bool                   `json:"pasteToken,omitempty"`
-	Aliases           []string                `json:"aliases,omitempty"`
-	Description       *string                 `json:"description,omitempty"`
-	Category          *string                 `json:"category,omitempty"`
-	Publisher         *string                 `json:"publisher,omitempty"`
-	DocsURL           *string                 `json:"docsUrl,omitempty"`
-	SetupHint         *string                 `json:"setupHint,omitempty"`
-	Unverified        *bool                   `json:"unverified,omitempty"`
-	VerifiedAt        *uint64                 `json:"verifiedAt,omitempty"`
-	ToolCount         *int                    `json:"toolCount,omitempty"`
+	PasteToken        *bool                   `json:"pasteToken"`
+	Aliases           []string                `json:"aliases"`
+	Description       *string                 `json:"description"`
+	Category          *string                 `json:"category"`
+	Publisher         *string                 `json:"publisher"`
+	DocsURL           *string                 `json:"docsUrl"`
+	SetupHint         *string                 `json:"setupHint"`
+	Unverified        *bool                   `json:"unverified"`
+	VerifiedAt        *uint64                 `json:"verifiedAt"`
+	ToolCount         *int                    `json:"toolCount"`
 }
 type McpBuildViewsInputs struct {
 	Services         []McpServiceDescriptor

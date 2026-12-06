@@ -1,9 +1,33 @@
 package core
 
 import (
+	"encoding/json"
+	"reflect"
 	"testing"
 	"time"
 )
+
+func TestPluginViewJSONIncludesNullOptionalMetadata(t *testing.T) {
+	view := BuildPluginViews(McpBuildViewsInputs{UserServers: map[string]McpServerConfig{"local": {Type: "stdio"}}})[0]
+	data, err := json.Marshal(view)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]any
+	if err := json.Unmarshal(data, &got); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{
+		"serviceId": "local", "label": "local", "connectionStatus": "connected", "connectable": false,
+		"addAccountAllowed": nil, "loginPending": nil, "usesOauth": false, "source": "user",
+		"connectionIds": []any{"local"}, "pasteToken": nil, "aliases": nil, "description": nil,
+		"category": nil, "publisher": nil, "docsUrl": nil, "setupHint": nil, "unverified": nil,
+		"verifiedAt": nil, "toolCount": nil,
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("plugin JSON = %#v, want %#v", got, want)
+	}
+}
 
 func TestMcpLoginEligibilityUsesApprovedEndpointForRepair(t *testing.T) {
 	endpoint := "https://approved.example/mcp"
