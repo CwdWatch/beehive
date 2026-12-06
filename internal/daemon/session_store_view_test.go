@@ -70,6 +70,22 @@ func TestForwardTranscriptPageDoesNotProjectLaterHistory(t *testing.T) {
 	}
 }
 
+func TestBranchContainsStopsAtRecentAnchor(t *testing.T) {
+	store := NewSessionFile(t.TempDir(), nil, 0)
+	for range 1000 {
+		store.AppendEntry("model_change", nil, "")
+	}
+	anchor := store.LeafID
+	store.AppendEntry("model_change", nil, "")
+	if n := testing.AllocsPerRun(3, func() {
+		if !store.BranchContains(anchor) {
+			t.Fatal("recent anchor is missing")
+		}
+	}); n > 5 {
+		t.Fatalf("checking a recent anchor allocated across the branch: %v", n)
+	}
+}
+
 func TestNullMessageTimestampDoesNotOverwriteLastKnownTime(t *testing.T) {
 	store := NewSessionFile(t.TempDir(), nil, 0)
 	const stamp = "2026-01-01T00:00:00Z"

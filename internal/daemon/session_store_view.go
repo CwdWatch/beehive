@@ -51,7 +51,11 @@ func entryMessageRaw(e SessionStoreEntry) (json.RawMessage, bool) {
 
 // BranchContains reports whether an ID is on the active parent chain.
 func (s *SessionFile) BranchContains(id string) bool {
-	for _, e := range s.BranchView() {
+	if _, exists := s.byID[id]; !exists {
+		return false
+	}
+	window, windowed := s.windowView()
+	for e := range s.reversePageEntries(window, windowed) {
 		if e.ID == id {
 			return true
 		}
