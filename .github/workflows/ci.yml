@@ -136,3 +136,20 @@ jobs:
           npm run build
       - name: Committed bundle is current
         run: git diff --exit-code -- internal/web/assets
+      - uses: actions/setup-go@0a12ed9d6a96ab950c8f026ed9f722fe0da7ef32 # v5.0.2
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Install Chromium for the restart smoke test
+        run: ./node_modules/.bin/playwright install --with-deps --only-shell chromium
+        working-directory: web
+      - name: Verify browser session recovery from the extracted Go release
+        run: |
+          set -euo pipefail
+          scratch=$(mktemp -d)
+          trap 'rm -rf "$scratch"' EXIT
+          make package PACKAGE_OUT="$scratch/package"
+          (cd "$scratch/package" && sha256sum -c SHA256SUMS)
+          mkdir "$scratch/extracted"
+          tar -xzf "$scratch/package/"*.tar.gz -C "$scratch/extracted"
+          BEEHIVE_BIN="$scratch/extracted/beehive" node web/e2e/restart.mjs
