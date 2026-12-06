@@ -25,12 +25,13 @@ func interactiveWebOptions(options RunOptions) webCommandArgs {
 	if options.Config.Cwd != "" {
 		args.cwd = &options.Config.Cwd
 	}
-	if options.Session.Resume != nil {
-		args.resume = &options
-	} else if options.Session.ContinueRecent && !options.Session.NoSession {
+	if options.Session.ContinueRecent && options.Session.Resume == nil && !options.Session.NoSession {
 		args.continueSession = continueSessionFragment(&options)
 	}
-	if args.resume != nil || args.continueSession != "" || options.DaemonSocket != nil || options.Session.CwdFromFlag || os.Getenv(EnvDaemonSocket) != "" {
+	if options.Session.Resume != nil || (args.continueSession == "" && options.InitialMessage != nil) {
+		args.startup = &options
+	}
+	if args.startup != nil || args.continueSession != "" || options.DaemonSocket != nil || options.Session.CwdFromFlag || os.Getenv(EnvDaemonSocket) != "" {
 		// An existing listener on the default port may serve another daemon or cwd.
 		var port uint16
 		args.port = &port
@@ -57,37 +58,66 @@ func continueSessionFragment(options *RunOptions) string {
 	return "#/sessions?" + (url.Values{"continue": {header.ID}, "path": {file}, "cwd": {cwd}}).Encode()
 }
 
-func resumeInteractiveSession(socket string, options *RunOptions) (string, error) {
-	selector := *options.Session.Resume
-	cwd := options.Config.Cwd
-	sessionDir := replacementSessionDir(options)
-	selected, err := core.ResolveSessionPath(ExpandTildePath(selector), cwd, sessionDir)
-	if err != nil {
-		var selection *core.SessionSelectorError
-		if !errors.As(err, &selection) || selection.Kind != "NotFound" {
-			return "", renderSessionSelectorError(err)
+func startInteractiveSession(socket string, options *RunOptions) (string, error) {
+	cwd, sessionDir := options.Config.Cwd, replacementSessionDir(options)
+	var path, liveSelector string
+	if options.Session.Resume != nil {
+		selector := *options.Session.Resume
+		selected, err := core.ResolveSessionPath(ExpandTildePath(selector), cwd, sessionDir)
+		if err != nil {
+			var selection *core.SessionSelectorError
+			if !errors.As(err, &selection) || selection.Kind != "NotFound" {
+				return "", renderSessionSelectorError(err)
+			}
+			liveSelector = selector
+		} else {
+			path = selected.Path
+			if !filepath.IsAbs(path) {
+				path = filepath.Join(cwd, path)
+			}
+			cwd, err = storedSessionCWD(path, cwd, options.Session.CwdFromFlag)
+			if err != nil {
+				return "", err
+			}
 		}
 	}
-	client, connectErr := ConnectDaemonClient(socket)
-	if connectErr != nil {
-		return "", connectErr
-	}
-	defer client.Close()
-	if err != nil {
-		return resolveLiveSessionSelector(client, selector)
-	}
-	path := selected.Path
-	if !filepath.IsAbs(path) {
-		path = filepath.Join(cwd, path)
-	}
-	cwd, err = storedSessionCWD(path, cwd, options.Session.CwdFromFlag)
+	client, err := ConnectDaemonClient(socket)
 	if err != nil {
 		return "", err
 	}
-	raw, err := client.Request(map[string]any{
-		"type": "create", "sessionPath": path,
+	defer client.Close()
+	var active string
+	if liveSelector != "" {
+		active, err = resolveLiveSessionSelector(client, liveSelector)
+	} else {
+		active, err = createInteractiveSession(client, cwd, sessionDir, path)
+	}
+	if err != nil {
+		return "", err
+	}
+	if options.InitialMessage != nil {
+		images := make([]map[string]string, 0, len(options.InitialImages))
+		for _, raw := range options.InitialImages {
+			if image, ok := raw.(ImageContent); ok {
+				images = append(images, map[string]string{"type": "image", "data": image.Data, "mimeType": image.MimeType})
+			}
+		}
+		if _, err := daemonRequest(client, map[string]any{"type": "prompt", "activeSessionId": active, "message": *options.InitialMessage, "images": images}); err != nil {
+			return "", fmt.Errorf("send initial prompt: %w", err)
+		}
+	}
+	return active, nil
+}
+
+func createInteractiveSession(client *DaemonClient, cwd, sessionDir, path string) (string, error) {
+	command := map[string]any{
+		"type":   "create",
 		"config": map[string]any{"cwd": cwd, "sessionDir": sessionDir, "executionMode": "interactive"},
-	})
+	}
+	if path != "" {
+		command["sessionPath"] = path
+	}
+	raw, err := client.Request(command)
 	if err != nil {
 		return "", err
 	}
@@ -102,14 +132,14 @@ func resumeInteractiveSession(socket string, options *RunOptions) (string, error
 		if response.Error != nil {
 			return "", errors.New(*response.Error)
 		}
-		return "", fmt.Errorf("daemon refused to resume session %q", selector)
+		return "", errors.New("daemon refused to open the interactive session")
 	}
 	var data struct{ ActiveSessionID string }
 	if err := json.Unmarshal(response.Data, &data); err != nil {
 		return "", err
 	}
 	if data.ActiveSessionID == "" {
-		return "", errors.New("daemon did not report the resumed session ID")
+		return "", errors.New("daemon did not report the interactive session ID")
 	}
 	return data.ActiveSessionID, nil
 }

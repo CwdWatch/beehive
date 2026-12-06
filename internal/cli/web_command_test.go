@@ -39,11 +39,14 @@ func TestInteractiveResumeSendsSessionPathOutsideConfig(t *testing.T) {
 		var request struct {
 			ID      string
 			Command struct {
-				Type, SessionPath string
-				Config            map[string]string
+				Type, SessionPath        string
+				Config                   map[string]string
+				ActiveSessionID, Message string
+				Images                   []map[string]string
 			}
 		}
-		if err = json.NewDecoder(conn).Decode(&request); err != nil {
+		decoder := json.NewDecoder(conn)
+		if err = decoder.Decode(&request); err != nil {
 			server <- err
 			return
 		}
@@ -53,10 +56,24 @@ func TestInteractiveResumeSendsSessionPathOutsideConfig(t *testing.T) {
 			return
 		}
 		_, err = fmt.Fprintf(conn, `{"type":"response","id":%q,"command":"create","success":true,"data":{"activeSessionId":"resumed"}}`+"\n", request.ID)
+		if err != nil {
+			server <- err
+			return
+		}
+		if err = decoder.Decode(&request); err != nil {
+			server <- err
+			return
+		}
+		cmd = request.Command
+		if cmd.Type != "prompt" || cmd.ActiveSessionID != "resumed" || cmd.Message != "hello" || len(cmd.Images) != 1 || cmd.Images[0]["type"] != "image" || cmd.Images[0]["data"] != "fixture" || cmd.Images[0]["mimeType"] != "image/png" {
+			server <- fmt.Errorf("initial prompt request = %+v", request)
+			return
+		}
+		_, err = fmt.Fprintf(conn, `{"type":"response","id":%q,"command":"prompt","success":true}`+"\n", request.ID)
 		server <- err
 	}()
-	selector := "./saved.jsonl"
-	active, err := resumeInteractiveSession(socket, &RunOptions{Config: RuntimeConfig{Cwd: dir, AgentDir: dir}, Session: SessionOptions{Resume: &selector}})
+	selector, message := "./saved.jsonl", "hello"
+	active, err := startInteractiveSession(socket, &RunOptions{Config: RuntimeConfig{Cwd: dir, AgentDir: dir}, Session: SessionOptions{Resume: &selector}, InitialMessage: &message, InitialImages: []any{ImageContent{Data: "fixture", MimeType: "image/png"}}})
 	if serverErr := <-server; serverErr != nil {
 		t.Fatal(serverErr)
 	}
@@ -75,7 +92,7 @@ func TestInteractiveContinueOffersCandidateWithoutResuming(t *testing.T) {
 		t.Fatal(err)
 	}
 	args := interactiveWebOptions(RunOptions{Config: RuntimeConfig{Cwd: dir, AgentDir: dir}, Session: SessionOptions{ContinueRecent: true, SessionDir: &dir}})
-	if args.resume != nil || args.port == nil || *args.port != 0 || !strings.Contains(args.continueSession, "continue=candidate") {
+	if args.startup != nil || args.port == nil || *args.port != 0 || !strings.Contains(args.continueSession, "continue=candidate") {
 		t.Fatalf("expected a confirmation on a dedicated listener: %+v", args)
 	}
 }

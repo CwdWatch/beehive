@@ -26,7 +26,7 @@ type webCommandArgs struct {
 	open            bool
 	daemonSocket    *string
 	cwd             *string
-	resume          *RunOptions
+	startup         *RunOptions
 	continueSession string
 }
 
@@ -217,8 +217,8 @@ func runWebCommandWith(args webCommandArgs) error {
 	}
 	defer listener.Close()
 	browserURL := fmt.Sprintf("http://%s/?token=%s", listener.Addr().String(), token) + args.continueSession
-	if args.resume != nil {
-		active, err := resumeInteractiveSession(socket, args.resume)
+	if args.startup != nil {
+		active, err := startInteractiveSession(socket, args.startup)
 		if err != nil {
 			return err
 		}
