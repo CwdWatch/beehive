@@ -622,13 +622,9 @@ func (p *ResponsesStreamProcessor) applyUsage(usage map[string]any) {
 	if p.model.Api == "openai-codex-responses" {
 		write = 0
 	}
-	if cached > in {
-		cached = in
-	}
-	if write > in-cached {
-		write = in - cached
-	}
-	p.output.Usage.Input = in - cached - write
+	input := in - min(in, cached)
+	input -= min(input, write)
+	p.output.Usage.Input = input
 	p.output.Usage.Output = out
 	p.output.Usage.CacheRead = cached
 	p.output.Usage.CacheWrite = write

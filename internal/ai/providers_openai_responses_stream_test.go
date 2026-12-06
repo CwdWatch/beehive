@@ -1,6 +1,7 @@
 package ai
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -83,6 +84,22 @@ func TestResponsesProcessorPublishesTextToolAndCompletion(t *testing.T) {
 	}
 	if count < 5 {
 		t.Fatalf("got %d events", count)
+	}
+}
+
+func TestResponsesCompletedPreservesReportedCacheBuckets(t *testing.T) {
+	var event map[string]any
+	if err := json.Unmarshal([]byte(`{"type":"response.completed","response":{"status":"completed","usage":{"input_tokens":5,"output_tokens":2,"total_tokens":7,"input_tokens_details":{"cached_tokens":8,"cache_write_tokens":3}}}}`), &event); err != nil {
+		t.Fatal(err)
+	}
+	writer, _ := CreateAssistantMessageEventStream()
+	processor := NewResponsesStreamProcessor(Model{Api: APIOpenAIResponses}, writer)
+	if err := processor.HandleEvent(event); err != nil {
+		t.Fatal(err)
+	}
+	usage := processor.output.Usage
+	if usage.Input != 0 || usage.Output != 2 || usage.CacheRead != 8 || usage.CacheWrite != 3 || usage.TotalTokens != 7 {
+		t.Fatalf("usage = %#v", usage)
 	}
 }
 
