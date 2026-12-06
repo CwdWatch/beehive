@@ -42,6 +42,58 @@ func TestChangelogDoesNotReadWorkingDirectory(t *testing.T) {
 	}
 }
 
+func TestFilesQueryRejectsDuplicatesAndPreservesEmptyCwd(t *testing.T) {
+	s := &appState{options: WebOptions{Cwd: t.TempDir()}}
+	for _, target := range []string{
+		"/api/files?cwd=a&cwd=b", "/api/files?prefix=a&prefix=b",
+		"/api/files?search=a&search=b", "/api/files?cwd=",
+	} {
+		w := httptest.NewRecorder()
+		s.files(w, httptest.NewRequest(http.MethodGet, target, nil))
+		want := http.StatusBadRequest
+		if target == "/api/files?cwd=" {
+			want = http.StatusNotFound
+		}
+		if w.Code != want {
+			t.Errorf("%s: status %d, want %d", target, w.Code, want)
+		}
+	}
+}
+
+func TestLogsListIncludesSymlinksToFiles(t *testing.T) {
+	dir := t.TempDir()
+	logs := filepath.Join(dir, "logs")
+	if err := os.Mkdir(logs, 0700); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(dir, "target")
+	if err := os.WriteFile(target, []byte("abc"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(logs, "linked")); err != nil {
+		t.Fatal(err)
+	}
+	s := &appState{options: WebOptions{AgentDir: dir}}
+	w := httptest.NewRecorder()
+	s.logs(w, httptest.NewRequest(http.MethodGet, "/api/logs", nil))
+	var got struct {
+		Files []struct {
+			Name string
+			Size int
+		}
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	want := []struct {
+		Name string
+		Size int
+	}{{"linked", 3}}
+	if !reflect.DeepEqual(got.Files, want) {
+		t.Fatalf("got %+v, want %+v", got.Files, want)
+	}
+}
+
 func TestFileCompletionListsDirectoriesBeforeFiles(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "a-file"), nil, 0600); err != nil {

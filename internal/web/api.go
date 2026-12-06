@@ -186,11 +186,18 @@ func validID(id string) bool {
 var uploadSeq atomic.Uint64
 
 func (s *appState) files(w http.ResponseWriter, r *http.Request) {
-	base := r.URL.Query().Get("cwd")
-	if base == "" {
-		base = s.options.Cwd
+	params := r.URL.Query()
+	for _, key := range []string{"cwd", "prefix", "search"} {
+		if len(params[key]) > 1 {
+			http.Error(w, "duplicate query field", http.StatusBadRequest)
+			return
+		}
 	}
-	if query := r.URL.Query().Get("search"); query != "" {
+	base := s.options.Cwd
+	if values, ok := params["cwd"]; ok {
+		base = values[0]
+	}
+	if query := params.Get("search"); query != "" {
 		entries := searchMatches(base, query)
 		if len(entries) > 200 {
 			entries = entries[:200]
@@ -210,6 +217,8 @@ func (s *appState) files(w http.ResponseWriter, r *http.Request) {
 	} else if strings.HasPrefix(prefix, "~/") {
 		home, _ := os.UserHomeDir()
 		dir = filepath.Join(home, strings.TrimPrefix(dirpart, "~/"))
+	} else if base == "" && dirpart == "" {
+		dir = ""
 	} else {
 		dir = filepath.Join(base, dirpart)
 	}
@@ -337,7 +346,7 @@ func (s *appState) logs(w http.ResponseWriter, r *http.Request) {
 	ents, _ := os.ReadDir(dir)
 	files := []map[string]any{}
 	for _, x := range ents {
-		if i, e := x.Info(); e == nil && i.Mode().IsRegular() {
+		if i, e := os.Stat(filepath.Join(dir, x.Name())); e == nil && i.Mode().IsRegular() {
 			files = append(files, map[string]any{"name": x.Name(), "size": i.Size()})
 		}
 	}
