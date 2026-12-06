@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"errors"
 	"reflect"
 	"testing"
 )
@@ -52,6 +53,28 @@ func TestAcpSetConfigReturnsRefreshedOptionsAndRefusesClosingSession(t *testing.
 	AcpHandleIncoming(incoming, "fixture", state, backend, sink)
 	if got := <-sink; !reflect.DeepEqual(got, AcpInvalidConfig("ACP session is closed or closing").Response(1)) || backend.sets != 1 {
 		t.Fatalf("closing session was not refused: %#v (sets=%d)", got, backend.sets)
+	}
+}
+
+type acpStateFailureFixture struct {
+	acpConfigFixture
+}
+
+func (*acpStateFailureFixture) GetConnectionState(string) (map[string]any, error) {
+	return nil, errors.New("state unavailable")
+}
+
+func TestAcpModelSelectionDiscoversAfterStateFailure(t *testing.T) {
+	wire := &acpStateFailureFixture{}
+	config := &AcpHostedConfig{}
+	if err := AcpApplyWireConfig(wire, "active", config, "model", ModelValue("fixture", "new")); err != nil {
+		t.Fatal(err)
+	}
+	if wire.current != "new" || wire.sets != 1 || len(config.Models) != 2 {
+		t.Fatalf("discovery or model selection failed: wire=%+v models=%+v", wire, config.Models)
+	}
+	if err := AcpApplyWireConfig(wire, "active", config, "thought_level", "high"); err != AcpInternalConfig("the worker's live state could not be read; try again") {
+		t.Fatalf("thought level state error = %v", err)
 	}
 }
 

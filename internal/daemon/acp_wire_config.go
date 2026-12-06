@@ -130,7 +130,7 @@ func AcpApplyWireConfig(wire AcpConfigWire, sessionID string, config *AcpHostedC
 	case "model":
 		state, err := wire.GetConnectionState(sessionID)
 		if err != nil {
-			return AcpInternalConfig("the worker's live state could not be read; try again")
+			state = nil
 		}
 		raw, _ := state["model"].(map[string]any)
 		current := PickerModelFromConnectionState(raw)
