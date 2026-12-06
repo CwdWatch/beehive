@@ -22,14 +22,11 @@ const registrationMaxBackoff = 30 * time.Second
 const registrationConnectTimeout = time.Second
 const registrationResponseTimeout = 10 * time.Second
 
-// RegistrationSignal is a state change that requires a worker to re-register.
-type RegistrationSignal struct{ SessionID string }
-
 // RegistrationHandle lets the worker publish its persisted ID and observe terminal refusal.
 type RegistrationHandle struct {
 	mu        sync.Mutex
 	sessionID *string
-	signals   chan RegistrationSignal
+	signals   chan struct{}
 	retired   chan struct{}
 	once      sync.Once
 	cancel    context.CancelFunc
@@ -41,7 +38,7 @@ func (h *RegistrationHandle) NotifySessionCreated(sessionID string) {
 	h.sessionID = &sessionID
 	h.mu.Unlock()
 	select {
-	case h.signals <- RegistrationSignal{SessionID: sessionID}:
+	case h.signals <- struct{}{}:
 	default:
 	}
 }
@@ -70,7 +67,7 @@ func StartRegistration(config WorkerConfig) *RegistrationHandle {
 		return nil
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	h := &RegistrationHandle{signals: make(chan RegistrationSignal, 1), retired: make(chan struct{}), cancel: cancel}
+	h := &RegistrationHandle{signals: make(chan struct{}, 1), retired: make(chan struct{}), cancel: cancel}
 	go (&registrationTask{config: config, handle: h}).run(ctx)
 	return h
 }
@@ -204,12 +201,9 @@ func (t *registrationTask) hold(ctx context.Context, reader *bufio.Reader, conn 
 				return errors.New("supervisor closed the registration connection")
 			}
 			return fmt.Errorf("registration connection error: %w", result.err)
-		case signal := <-t.handle.signals:
-			id := signal.SessionID
-			t.handle.mu.Lock()
-			t.handle.sessionID = &id
-			t.handle.mu.Unlock()
-			if err := t.sendRegister(next, conn, &id); err != nil {
+		case <-t.handle.signals:
+			// Keep the latest durable ID authoritative even if updates coalesced.
+			if err := t.sendRegister(next, conn, t.handle.currentSessionID()); err != nil {
 				return err
 			}
 		case <-ctx.Done():
