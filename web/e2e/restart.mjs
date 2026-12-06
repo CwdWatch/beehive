@@ -21,6 +21,14 @@ mkdirSync(join(tmp, "agent"));
 const token = "e2etoken";
 writeFileSync(join(tmp, "agent/web-token"), token);
 writeFileSync(join(tmp, "agent/settings.json"), JSON.stringify({ webServer: { enabled: true, port } }));
+const sessionPath = join(tmp, "agent", "restart-fixture.jsonl");
+const sentinel = "Transcript row preserved across daemon restart.";
+const timestamp = "2026-01-01T00:00:00.000Z";
+writeFileSync(sessionPath, [
+  { type: "session", version: 3, id: "restart-fixture", cwd: tmp, timestamp },
+  { type: "message", id: "fixture-user", parentId: null, timestamp,
+    message: { role: "user", content: sentinel, timestamp: Date.parse(timestamp) } },
+].map((row) => JSON.stringify(row)).join("\n") + "\n");
 const base = `http://127.0.0.1:${port}`;
 let daemon = null;
 let log = "";
@@ -33,11 +41,12 @@ function startDaemon() {
   daemon.stderr.on("data", (d) => (log += d));
 }
 async function stopDaemon() {
-  if (!daemon) return;
-  const exited = new Promise((r) => daemon.once("exit", r));
-  daemon.kill("SIGTERM");
-  await exited;
+  const child = daemon;
   daemon = null;
+  if (!child || child.exitCode !== null || child.signalCode !== null) return;
+  const exited = new Promise((r) => child.once("exit", r));
+  child.kill("SIGTERM");
+  await exited;
 }
 async function waitUp() {
   for (let i = 0; i < 200; i++) {
@@ -51,7 +60,7 @@ async function waitUp() {
 /** Create a session over the page's own wire connection (what the UI's "new session" does). */
 const createSession = (page, cwd) =>
   page.evaluate(
-    (cwd) =>
+    ({ cwd, sessionPath }) =>
       new Promise((resolve, reject) => {
         const ws = new WebSocket(`ws://${location.host}/ws`);
         const timer = setTimeout(() => reject(new Error("create timed out")), 30000);
@@ -59,7 +68,7 @@ const createSession = (page, cwd) =>
           const frame = JSON.parse(e.data);
           if (frame.type === "daemon_hello") {
             const version = Math.min(frame.protocol?.version ?? 7, 7);
-            ws.send(JSON.stringify({ type: "command", id: "c1", protocol: { name: "beehive.daemon", version }, clientId: "e2e", command: { type: "create", config: { cwd, executionMode: "interactive" } } }));
+            ws.send(JSON.stringify({ type: "command", id: "c1", protocol: { name: "beehive.daemon", version }, clientId: "e2e", command: { type: "create", sessionPath, config: { cwd, executionMode: "interactive" } } }));
           } else if (frame.type === "response" && frame.id === "c1") {
             clearTimeout(timer);
             ws.close();
@@ -67,7 +76,7 @@ const createSession = (page, cwd) =>
           }
         };
       }),
-    cwd,
+    { cwd, sessionPath },
   );
 
 const BAD = /Unknown active session|Could not attach|kernel is not running|failed to render|not connected/i;
@@ -89,6 +98,7 @@ try {
   const ready = async (label) => {
     await kernel.getByText("Kernel bash").waitFor({ timeout: 30000 });
     await kernel.getByText("No bash activity").waitFor({ timeout: 30000 });
+    await page.getByRole("log", { name: "Conversation" }).getByText(sentinel, { exact: true }).waitFor({ timeout: 30000 });
     const body = await page.locator("body").innerText();
     if (BAD.test(body)) fail(`${label}: error text on page:\n${body.match(BAD)[0]}`);
   };
@@ -103,15 +113,15 @@ try {
   // The page reconnects with backoff, resumes the session under a new id and keeps working.
   await page.waitForFunction((old) => location.hash.startsWith("#/session/") && !location.hash.includes(encodeURIComponent(old)), id, { timeout: 60000 });
   await ready("after restart");
-  await page.waitForTimeout(4000); // let the 3s Kernel bash poll fire again on the live id
-  await ready("after restart + poll");
   const welcome = page.locator(".fixed.inset-0", { hasText: "Welcome to Beehive" });
   if (await welcome.isVisible()) await welcome.getByText("✕").click(); // first-run onboarding modal
   // Panels opened after the restart address the session too.
   await kernel.getByRole("button", { name: "Edit" }).click();
-  await page.getByRole("dialog").waitFor({ timeout: 15000 });
-  await page.waitForTimeout(1500);
-  const dialog = await page.getByRole("dialog").innerText();
+  const contextDialog = page.getByRole("dialog");
+  const editor = contextDialog.locator("textarea");
+  await editor.waitFor({ timeout: 15000 });
+  if (!(await editor.inputValue()).includes(sentinel)) fail("edit-context panel did not load the restored transcript");
+  const dialog = await contextDialog.innerText();
   if (BAD.test(dialog) || /error/i.test(dialog)) fail(`edit-context panel shows an error:\n${dialog}`);
   if (pageErrors.length) fail(`uncaught page errors:\n${pageErrors.join("\n")}`);
   console.log("web-e2e: ok");
