@@ -41,6 +41,29 @@ func (o *testAuthOAuth) Refresh(provider string, _ AuthStorageData) (AuthCredent
 	return AuthCredential{Type: "oauth", Access: "new-access", Refresh: authStringPointer("new-refresh"), Expires: time.Now().Add(time.Hour).UnixMilli()}, nil
 }
 
+type changingEnvOAuth struct {
+	store *AuthStorage
+}
+
+func (*changingEnvOAuth) APIKeyFor(_ string, credential AuthCredential) *string {
+	return authStringPointer(credential.Access)
+}
+func (o *changingEnvOAuth) Refresh(string, AuthStorageData) (AuthCredential, error) {
+	o.store.envCredentials = testAuthEnv{key: "environment"}
+	return AuthCredential{}, fmt.Errorf("refresh failed")
+}
+
+func TestFailedOAuthRefreshRechecksEnvironment(t *testing.T) {
+	oauth := &changingEnvOAuth{}
+	store := NewInMemoryAuthStorageWithoutEnv(AuthStorageData{}, oauth)
+	oauth.store = store
+	store.Set("provider", AuthCredential{Type: "oauth", Access: "old", Expires: 1})
+	result := store.GetAPIKeyWithSourceToken("provider", false)
+	if result.RefreshFailure != nil || result.APIKey != nil {
+		t.Fatalf("expected environment fallback to suppress refresh failure: %+v", result)
+	}
+}
+
 func TestAuthResolutionPriorityAndStaleSources(t *testing.T) {
 	store := NewInMemoryAuthStorageWithoutEnv(AuthStorageData{}, nil)
 	store.envCredentials = testAuthEnv{key: "environment"}

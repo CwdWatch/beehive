@@ -99,7 +99,7 @@ func (s *AuthStorage) GetAPIKeyWithSourceToken(provider string, includeFallback 
 					refreshed, err := s.refreshOAuth(provider)
 					if err != nil {
 						result := AuthApiKeyResult{}
-						if envKey == nil {
+						if s.envCredentials.apiKey(provider) == nil {
 							if failure, ok := err.(OAuthRefreshFailure); ok {
 								result.RefreshFailure = &failure
 							}
