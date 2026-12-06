@@ -40,6 +40,25 @@ func TestMistralUserBlocksUseSharedPayloadConversion(t *testing.T) {
 	}
 }
 
+func TestMistralImageWireShape(t *testing.T) {
+	messages := []types.Message{
+		{User: &types.UserMessage{Content: types.UserContent{Blocks: []types.UserContentBlock{
+			{Type: "image", Data: "AQID", MimeType: "image/png"},
+		}}}},
+		{ToolResult: &types.ToolResultMessage{ToolCallID: "call_1", ToolName: "view", Content: []types.UserContentBlock{
+			{Type: "image", Data: "BAUG", MimeType: "image/jpeg"},
+		}}},
+	}
+	got, err := json.Marshal(mistralChatMessages(messages, true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `[{"role":"user","content":[{"type":"image_url","image_url":"data:image/png;base64,AQID"}]},{"role":"tool","tool_call_id":"call_1","name":"view","content":[{"type":"text","text":"(see attached image)"},{"type":"image_url","image_url":"data:image/jpeg;base64,BAUG"}]}]`
+	if string(got) != want {
+		t.Fatalf("image messages = %s, want %s", got, want)
+	}
+}
+
 func TestMistralToolResultVideoBecomesPlaceholder(t *testing.T) {
 	model := &Model{Input: []types.ModelInput{types.ModelInputText, types.ModelInputVideo}}
 	context := &Context{Messages: []types.Message{{ToolResult: &types.ToolResultMessage{
