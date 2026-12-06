@@ -34,7 +34,9 @@ func mergeSettingsValue(base, override any) any {
 		if value == nil {
 			continue
 		}
-		if _, nested := value.(map[string]any); nested {
+		_, baseIsObject := left[key].(map[string]any)
+		_, overrideIsObject := value.(map[string]any)
+		if baseIsObject && overrideIsObject {
 			left[key] = mergeSettingsValue(left[key], value)
 		} else {
 			left[key] = value

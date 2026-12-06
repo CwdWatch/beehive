@@ -6,6 +6,14 @@ import (
 	"github.com/csmoke66/beehive/internal/types"
 )
 
+func TestProjectSettingsMergePreservesNullInReplacementObjects(t *testing.T) {
+	manager, _ := newInteractiveSettings(t, `{"futureSetting": "old"}`, `{"futureSetting": {"nested": null}}`)
+	got := string(manager.Settings().Extra["futureSetting"])
+	if got != `{"nested":null}` {
+		t.Fatalf("replacement object = %s, want nested null retained", got)
+	}
+}
+
 func TestSettingsLoadMigratesLegacyFields(t *testing.T) {
 	manager, _ := newInteractiveSettings(t, `{
 		"queueMode": "all",
