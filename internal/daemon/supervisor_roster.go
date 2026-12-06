@@ -79,6 +79,9 @@ func (s *Supervisor) HandleWorkerRosterDelta(ctx context.Context, commandID, typ
 	}
 	entry := s.roster.WriteSummary(delta.Summary, stringPointer(resident.WorkerID), nil)
 	removed := s.roster.SwappedOutRootRows(resident.WorkerID, entry)
+	for _, id := range removed {
+		s.roster.Delete(id)
+	}
 	changed := []AgentRosterEntry{entry}
 	for _, id := range delta.Removed {
 		if s.roster.Get(id) != nil {
@@ -187,6 +190,9 @@ func (s *Supervisor) PushRosterUpdate(changed []AgentRosterEntry, removed []stri
 		}
 	}
 	changed = kept
+	if changed == nil {
+		changed = []AgentRosterEntry{}
+	}
 	gone := removed[:0]
 	for _, id := range removed {
 		if _, ok := s.lastPublishedRoster[id]; ok {
@@ -207,6 +213,9 @@ func (s *Supervisor) PushRosterUpdate(changed []AgentRosterEntry, removed []stri
 func (s *Supervisor) PushRosterUpdateUnguarded(changed []AgentRosterEntry, removed []string) {
 	if len(changed) == 0 && len(removed) == 0 {
 		return
+	}
+	if changed == nil {
+		changed = []AgentRosterEntry{}
 	}
 	s.lastPublishedRosterMu.Lock()
 	defer s.lastPublishedRosterMu.Unlock()
