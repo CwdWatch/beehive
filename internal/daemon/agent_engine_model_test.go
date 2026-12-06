@@ -251,15 +251,15 @@ func TestWorkerFauxToolResultGetMessagesHasOneCorrectWireMessage(t *testing.T) {
 	if err := worker.Start(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	defer func() {
+	t.Cleanup(func() {
 		worker.Stop()
 		if engine, ok := worker.Engine.(*AgentSessionEngine); ok {
 			engine.Close()
-			if handles := engine.BuiltHandles(); handles != nil && handles.Session != nil && handles.Session.Provisioner != nil {
-				handles.Session.Provisioner.KillAndWait()
+			if err := engine.DisposeKernel(context.Background()); err != nil {
+				t.Errorf("dispose test kernel: %v", err)
 			}
 		}
-	}()
+	})
 	created := worker.HandleCreate(context.Background(), json.RawMessage(`{"cwd":"`+dir+`"}`))
 	if !created.Success {
 		t.Fatalf("create session: %+v", created)
