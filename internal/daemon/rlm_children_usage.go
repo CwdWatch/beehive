@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"io"
 	"os"
 	"sync"
 	"time"
@@ -134,23 +135,24 @@ func readChildUsageRows(path string) ([]SessionEntry, error) {
 	}
 	defer file.Close()
 	var rows []SessionEntry
-	scanner := bufio.NewScanner(file)
-	scanner.Buffer(make([]byte, 4096), 16<<20)
-	for scanner.Scan() {
-		var row map[string]any
-		if json.Unmarshal(scanner.Bytes(), &row) != nil {
-			continue
+	reader := bufio.NewReader(file)
+	for {
+		line, err := reader.ReadBytes('\n')
+		if err != nil && err != io.EOF {
+			return nil, err
 		}
-		kind, _ := row["type"].(string)
-		id, _ := row["id"].(string)
-		delete(row, "type")
-		delete(row, "id")
-		rows = append(rows, SessionEntry{Type: kind, ID: id, Fields: row})
+		var row map[string]any
+		if json.Unmarshal(line, &row) == nil && row != nil {
+			kind, _ := row["type"].(string)
+			id, _ := row["id"].(string)
+			delete(row, "type")
+			delete(row, "id")
+			rows = append(rows, SessionEntry{Type: kind, ID: id, Fields: row})
+		}
+		if err == io.EOF {
+			return rows, nil
+		}
 	}
-	if err := scanner.Err(); err != nil {
-		return nil, err
-	}
-	return rows, nil
 }
 
 func (s *SupervisorChildSessions) watchChildUsage(record *ChildRecord) {

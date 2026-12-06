@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -123,6 +124,43 @@ func TestForgetChildUsageRetainsRegistrationUntilReportPersists(t *testing.T) {
 	}
 	if !record.usageRegistrationForgotten || attempts != 2 {
 		t.Fatalf("unexpected completion: forgotten=%v attempts=%d", record.usageRegistrationForgotten, attempts)
+	}
+}
+
+func TestChildUsageEmissionContinuesPastLongJournalRow(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "child.jsonl")
+	const old = `{"type":"message","id":"old","message":{"role":"assistant","usage":{"input":5,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":5,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}}}}` + "\n"
+	const fresh = `{"type":"message","id":"fresh","message":{"role":"assistant","usage":{"input":7,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":7,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}}}}`
+	journal := `{"type":"custom","data":"` + strings.Repeat("x", 16<<20) + `"}` + "\n" + old
+	if err := os.WriteFile(path, []byte(journal), 0600); err != nil {
+		t.Fatal(err)
+	}
+	sessions := NewSupervisorChildSessions(nil, dir, "parent", "")
+	sessions.Register(ChildRecord{ChildID: "child", SessionFile: &path, usage: &ChildUsageRecord{ChildID: "child"}})
+	child := sessions.Find("child")
+	primeChildUsageCursor(child)
+	if child.usage.AttributedRows != 2 {
+		t.Errorf("primed at %d rows, want 2", child.usage.AttributedRows)
+	}
+	file, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, writeErr := file.WriteString(fresh)
+	closeErr := file.Close()
+	if writeErr != nil || closeErr != nil {
+		t.Fatalf("append usage: %v / %v", writeErr, closeErr)
+	}
+	var reports []RLMChildUsageReport
+	sessions.SetUsageSink(usageSinkFunc(func(report RLMChildUsageReport) bool {
+		reports = append(reports, report)
+		return true
+	}))
+	sessions.emitChildUsage(child, true)
+	sessions.emitChildUsage(child, true)
+	if len(reports) != 1 || len(reports[0].Batches) != 1 || reports[0].Batches[0].Usage["totalTokens"] != float64(7) {
+		t.Fatalf("expected exactly one report for the new usage: %+v", reports)
 	}
 }
 

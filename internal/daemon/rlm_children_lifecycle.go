@@ -476,25 +476,10 @@ func (s *SupervisorChildSessions) emitChildUsage(r *ChildRecord, final bool) {
 		attempts = 2
 	}
 	for attempt := 0; attempt < attempts; attempt++ {
-		file, err := os.Open(*r.SessionFile)
+		rows, err := readChildUsageRows(*r.SessionFile)
 		if err != nil {
 			return
 		}
-		scanner := bufio.NewScanner(file)
-		scanner.Buffer(make([]byte, 4096), 16<<20)
-		rows := make([]ChildUsageSessionEntry, 0)
-		for scanner.Scan() {
-			var row map[string]any
-			if json.Unmarshal(scanner.Bytes(), &row) != nil {
-				continue
-			}
-			kind, _ := row["type"].(string)
-			id, _ := row["id"].(string)
-			delete(row, "type")
-			delete(row, "id")
-			rows = append(rows, ChildUsageSessionEntry{Type: kind, ID: id, Fields: row})
-		}
-		_ = file.Close()
 		reportID := uuid.NewString()
 		if s.ObserveChildUsage(r.ChildID, rows, sink, reportID) {
 			return
