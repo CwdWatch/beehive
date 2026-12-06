@@ -35,11 +35,7 @@ func (PrintRuntime) Run(options RunOptions) (int, error) {
 	case AppModePrint, AppModeJson:
 		code, err = runPrintMode(&options)
 	case AppModeInteractive:
-		if options.Session.NoSession && options.InitialMessage != nil {
-			err = errors.New("interactive --no-session cannot send an initial prompt yet; use --print --no-session")
-		} else {
-			err = runWebCommandWith(interactiveWebOptions(options))
-		}
+		err = runWebCommandWith(interactiveWebOptions(options))
 	case AppModeDaemon:
 		code, err = RunDaemonMode(options.DaemonSocket)
 	case AppModeRpc:

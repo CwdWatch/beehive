@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -154,9 +155,9 @@ func webToken(agentDir string) (string, error) {
 	return token, nil
 }
 
-func serveWebOn(listener net.Listener, socketPath, cwd, token string) error {
+func serveWebOn(listener net.Listener, socketPath, cwd, token string, launch json.RawMessage) error {
 	host := NewCliWebHost(cwd, GetAgentDir())
-	return web.Serve(listener, web.WebOptions{Version: Version, SocketPath: socketPath, AgentDir: GetAgentDir(), Cwd: cwd, Token: token, AllowedHosts: webAllowedHosts(listener.Addr())}, host)
+	return web.Serve(listener, web.WebOptions{Version: Version, SocketPath: socketPath, AgentDir: GetAgentDir(), Cwd: cwd, Token: token, AllowedHosts: webAllowedHosts(listener.Addr()), InitialLaunch: launch}, host)
 }
 
 func serveWebForDaemon(socketPath string, port uint16) {
@@ -174,7 +175,7 @@ func serveWebForDaemon(socketPath string, port uint16) {
 		if err != nil {
 			home = "/"
 		}
-		return serveWebOn(listener, socketPath, home, token)
+		return serveWebOn(listener, socketPath, home, token, nil)
 	}
 	if err := serve(); err != nil {
 		fmt.Fprintf(os.Stderr, "beehive: web UI not served: %v\n", err)
@@ -217,7 +218,21 @@ func runWebCommandWith(args webCommandArgs) error {
 	}
 	defer listener.Close()
 	browserURL := fmt.Sprintf("http://%s/?token=%s", listener.Addr().String(), token) + args.continueSession
-	if args.startup != nil {
+	var launch json.RawMessage
+	if args.startup != nil && args.startup.Session.NoSession {
+		options := args.startup
+		if options.Session.Resume != nil || options.Session.Fork != nil {
+			return errors.New("interactive --no-session cannot reopen or fork a saved session")
+		}
+		launch, err = json.Marshal(map[string]any{
+			"config": interactiveCreateConfig(options.Config, cwd, replacementSessionDir(options)),
+			"prompt": interactivePrompt(options),
+		})
+		if err != nil {
+			return err
+		}
+		browserURL += "#/initial-launch"
+	} else if args.startup != nil {
 		active, err := startInteractiveSession(socket, args.startup)
 		if err != nil {
 			return err
@@ -229,7 +244,7 @@ func runWebCommandWith(args webCommandArgs) error {
 	if args.open {
 		openBrowser(browserURL)
 	}
-	return serveWebOn(listener, socket, cwd, token)
+	return serveWebOn(listener, socket, cwd, token, launch)
 }
 
 // RunWebCommand executes the web command and returns its process exit code.

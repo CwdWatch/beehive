@@ -29,8 +29,8 @@ func interactiveWebOptions(options RunOptions) webCommandArgs {
 		args.continueSession = continueSessionFragment(&options)
 	}
 	config := options.Config
-	if options.Session.Fork != nil || options.Session.Resume != nil || (args.continueSession == "" &&
-		(options.InitialMessage != nil || config.Provider != nil || config.Model != nil || config.Thinking != nil || config.Models != nil) && !options.Session.NoSession) {
+	if options.Session.NoSession || options.Session.Fork != nil || options.Session.Resume != nil || (args.continueSession == "" &&
+		(options.InitialMessage != nil || config.Provider != nil || config.Model != nil || config.Thinking != nil || config.Models != nil)) {
 		args.startup = &options
 	}
 	if args.startup != nil || args.continueSession != "" || options.DaemonSocket != nil || options.Session.CwdFromFlag || os.Getenv(EnvDaemonSocket) != "" {
@@ -119,20 +119,29 @@ func startInteractiveSession(socket string, options *RunOptions) (string, error)
 		return "", err
 	}
 	if options.InitialMessage != nil {
-		images := make([]map[string]string, 0, len(options.InitialImages))
-		for _, raw := range options.InitialImages {
-			if image, ok := raw.(ImageContent); ok {
-				images = append(images, map[string]string{"type": "image", "data": image.Data, "mimeType": image.MimeType})
-			}
-		}
-		if _, err := daemonRequest(client, map[string]any{"type": "prompt", "activeSessionId": active, "message": *options.InitialMessage, "images": images}); err != nil {
+		prompt := interactivePrompt(options)
+		prompt["activeSessionId"] = active
+		if _, err := daemonRequest(client, prompt); err != nil {
 			return "", fmt.Errorf("send initial prompt: %w", err)
 		}
 	}
 	return active, nil
 }
 
-func createInteractiveSession(client *DaemonClient, config RuntimeConfig, cwd, sessionDir, path string) (string, error) {
+func interactivePrompt(options *RunOptions) map[string]any {
+	if options.InitialMessage == nil {
+		return nil
+	}
+	images := make([]map[string]string, 0, len(options.InitialImages))
+	for _, raw := range options.InitialImages {
+		if image, ok := raw.(ImageContent); ok {
+			images = append(images, map[string]string{"type": "image", "data": image.Data, "mimeType": image.MimeType})
+		}
+	}
+	return map[string]any{"type": "prompt", "message": *options.InitialMessage, "images": images}
+}
+
+func interactiveCreateConfig(config RuntimeConfig, cwd, sessionDir string) map[string]any {
 	fields := map[string]any{"cwd": cwd, "sessionDir": sessionDir, "executionMode": "interactive"}
 	for key, value := range map[string]*string{"provider": config.Provider, "model": config.Model, "thinking": config.Thinking} {
 		if value != nil {
@@ -142,7 +151,11 @@ func createInteractiveSession(client *DaemonClient, config RuntimeConfig, cwd, s
 	if config.Models != nil {
 		fields["models"] = append([]string{}, (*config.Models)...)
 	}
-	command := map[string]any{"type": "create", "config": fields}
+	return fields
+}
+
+func createInteractiveSession(client *DaemonClient, config RuntimeConfig, cwd, sessionDir, path string) (string, error) {
+	command := map[string]any{"type": "create", "config": interactiveCreateConfig(config, cwd, sessionDir)}
 	if path != "" {
 		command["sessionPath"] = path
 	}

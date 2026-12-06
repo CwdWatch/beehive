@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { wire } from "../wire";
+import { wire, send, type CommandBody } from "../wire";
+import { errorText, toast } from "../panels/toasts";
 import { useConnectionStatus } from "../wire/useWire";
 import { useRoute, navigate } from "./router";
 import { SessionView } from "../chat/SessionView";
@@ -30,6 +31,7 @@ const useNarrow = () => {
 export function App() {
   const status = useConnectionStatus();
   const everReady = useRef(false);
+  const initialLaunchStarted = useRef(false);
   if (status === "ready") everReady.current = true;
   const route = useRoute();
   const layout = useLayout();
@@ -42,6 +44,22 @@ export function App() {
     wire.connect();
     return () => wire.close();
   }, []);
+  useEffect(() => {
+    if (status !== "ready" || location.hash !== "#/initial-launch" || initialLaunchStarted.current) return;
+    initialLaunchStarted.current = true;
+    void (async () => {
+      try {
+        const launch = await send<{ config: Record<string, unknown>; prompt: CommandBody | null }>("/initial-launch", { method: "POST" });
+        const data = await wire.call({ type: "create", noSession: true, lifecycle: "client_owned", config: launch.config });
+        const activeSessionId = data?.activeSessionId;
+        if (!activeSessionId) throw new Error("The daemon did not report the in-memory session ID");
+        if (location.hash === "#/initial-launch") navigate({ name: "session", activeSessionId });
+        if (launch.prompt) await wire.call({ ...launch.prompt, activeSessionId });
+      } catch (error) {
+        toast.error(errorText(error));
+      }
+    })();
+  }, [status]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (route.name === "session" && matches(e, "app.subagents.focus")) {

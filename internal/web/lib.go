@@ -1,6 +1,7 @@
 package web
 
 import (
+	"encoding/json"
 	"fmt"
 	"net"
 	"net/http"
@@ -13,12 +14,13 @@ import (
 
 // WebOptions configures the web server and paths shared with the daemon/browser.
 type WebOptions struct {
-	Version      string
-	SocketPath   string
-	AgentDir     string
-	Cwd          string
-	Token        string
-	AllowedHosts []string
+	Version       string
+	SocketPath    string
+	AgentDir      string
+	Cwd           string
+	Token         string
+	AllowedHosts  []string
+	InitialLaunch json.RawMessage
 }
 
 type appState struct {
@@ -43,6 +45,20 @@ func Router(options WebOptions, host WebHost) http.Handler {
 	getPut := []string{http.MethodGet, http.MethodPut}
 	register("/ws", get, http.HandlerFunc(s.bridge))
 	register("/api/info", get, http.HandlerFunc(s.info))
+	if len(options.InitialLaunch) != 0 {
+		register("/api/initial-launch", post, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			s.mu.Lock()
+			launch := s.options.InitialLaunch
+			s.options.InitialLaunch = nil
+			s.mu.Unlock()
+			w.Header().Set("Cache-Control", "no-store")
+			if len(launch) == 0 {
+				http.Error(w, "This in-memory session launch has already been used", http.StatusGone)
+				return
+			}
+			writeJSON(w, launch)
+		}))
+	}
 	register("/api/settings", getPut, http.HandlerFunc(s.settings))
 	register("/api/keybindings", get, http.HandlerFunc(s.keybindings))
 	register("/api/groups", getPut, http.HandlerFunc(s.groups))

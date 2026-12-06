@@ -152,6 +152,13 @@ func TestInteractiveContinueOffersCandidateWithoutResuming(t *testing.T) {
 	}
 }
 
+func TestInteractiveNoSessionUsesDedicatedBrowserStartup(t *testing.T) {
+	args := interactiveWebOptions(RunOptions{Session: SessionOptions{NoSession: true, ContinueRecent: true}})
+	if args.startup == nil || !args.startup.Session.NoSession || args.port == nil || *args.port != 0 || args.continueSession != "" {
+		t.Fatalf("in-memory launch did not request dedicated browser startup: %+v", args)
+	}
+}
+
 func TestInteractiveModelFlagsOpenFreshSession(t *testing.T) {
 	model := "example"
 	patterns := []string{"example*"}
