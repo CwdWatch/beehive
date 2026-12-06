@@ -111,13 +111,7 @@ func (i *Inner) doStart(options KernelStartOptions) error {
 		_ = stdoutWriter.Close()
 		_ = stderr.Close()
 		_ = stderrWriter.Close()
-		InvalidateRuntimeProbeCache()
-		i.appendDiagnostic("spawn error: " + err.Error())
-		i.guardedMu.Lock()
-		i.guarded.lifecycle.transition(lifecycleDefunctValue())
-		i.guardedMu.Unlock()
-		remove(i)
-		i.cleanupResources(SignalTerm)
+		i.recordKernelSpawnFailure(generation, err)
 		return fmt.Errorf("failed to spawn kernel python %s: %w", *python, err)
 	}
 	_ = stdoutWriter.Close()
@@ -184,6 +178,20 @@ func (i *Inner) doStart(options KernelStartOptions) error {
 		}
 		return i.failStart(child, fmt.Errorf("Kernel did not become ready within %dms. stderr tail:\n%s", protocolReadyTimeout.Milliseconds(), detail))
 	}
+}
+
+func (i *Inner) recordKernelSpawnFailure(generation uint64, err error) {
+	i.guardedMu.Lock()
+	defer i.guardedMu.Unlock()
+	if i.guarded.lifecycle.generation() != generation || i.guarded.lifecycle.isShutDown() {
+		return
+	}
+	InvalidateRuntimeProbeCache()
+	i.appendDiagnostic("spawn error: " + err.Error())
+	i.guarded.lifecycle.transition(lifecycleDefunctValue())
+	i.guarded.lifecycle.invalidateStarts()
+	// Start failed before publishing a child or a protocol writer.
+	remove(i)
 }
 
 func (i *Inner) publishStartingChild(child *ChildHandle) chan ProtocolReadyResult {
