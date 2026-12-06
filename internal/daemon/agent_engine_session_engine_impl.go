@@ -561,6 +561,10 @@ func (e *AgentSessionEngine) RunCompaction(ctx context.Context, request Compacti
 	if err != nil {
 		return CompactionOutcome{}, err
 	}
+	run.Result, err = CompactionResultValue(run.Result, run.Entry)
+	if err != nil {
+		return CompactionOutcome{}, err
+	}
 	if prepared.Result.Usage != nil {
 		run.Usage, err = json.Marshal(prepared.Result.Usage)
 		if err != nil {

@@ -299,11 +299,6 @@ func (w *Worker) HandleCompaction(ctx context.Context, payload json.RawMessage) 
 			emitEnd(CompactionOutcome{Kind: "failed", Error: message})
 			return responseFailure(nil, command, message, nil)
 		}
-		result, resultErr := CompactionResultValue(outcome.Run.Result, outcome.Run.Entry)
-		if resultErr != nil {
-			emitEnd(CompactionOutcome{Kind: "failed", Error: resultErr.Error()})
-			return responseFailure(nil, command, resultErr.Error(), nil)
-		}
 		var entryValue any
 		if json.Valid(outcome.Run.Entry) {
 			entryValue = json.RawMessage(outcome.Run.Entry)
@@ -324,7 +319,7 @@ func (w *Worker) HandleCompaction(ctx context.Context, payload json.RawMessage) 
 		if len(outcome.Run.IpythonState) > 0 && !emitEvent("custom_message", map[string]any{"message": outcome.Run.IpythonState}) {
 			log.Print("beehive: emit post-compaction IPython state failed")
 		}
-		if !emitEvent("compaction_end", CompactionEndSuccess("manual", json.RawMessage(result), false, customInstructions)) {
+		if !emitEvent("compaction_end", CompactionEndSuccess("manual", outcome.Run.Result, false, customInstructions)) {
 			log.Print("beehive: emit manual compaction end event failed")
 		}
 	} else {

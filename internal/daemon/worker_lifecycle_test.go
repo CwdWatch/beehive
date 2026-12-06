@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 )
@@ -125,7 +126,7 @@ func TestHandleCompactionPersistsEntryBeforeIpythonState(t *testing.T) {
 	engine := &compactionOutcomeEngineForTest{
 		ScriptedEngine: base,
 		outcome: CompactionOutcome{Kind: "compacted", Run: &CompactionRun{
-			Result:       json.RawMessage(`{"summary":"short","firstKeptEntryId":"first","tokensBefore":20}`),
+			Result:       json.RawMessage(`{"summary":"short","firstKeptEntryId":"first","tokensBefore":20,"details":{"readFiles":["result"]},"extra":true}`),
 			Entry:        json.RawMessage(`{"summary":"short","firstKeptEntryId":"first","tokensBefore":20,"details":{"readFiles":["a"]},"fromHook":false}`),
 			IpythonState: json.RawMessage(`{"role":"custom","customType":"ipython_state","content":"state","display":true}`),
 		}},
@@ -134,6 +135,7 @@ func TestHandleCompactionPersistsEntryBeforeIpythonState(t *testing.T) {
 	worker.Core.Store = store
 	worker.Core.CWD = dir
 	worker.Core.Created = true
+	events := worker.Events.Subscribe()
 	response := worker.HandleCompaction(context.Background(), json.RawMessage(`{"type":"compact","id":"compact-1"}`))
 	if !response.Success {
 		message := "unknown error"
@@ -145,6 +147,36 @@ func TestHandleCompactionPersistsEntryBeforeIpythonState(t *testing.T) {
 	want := `{"details":{"readFiles":["a"]},"firstKeptEntryId":"first","summary":"short","tokensBefore":20}`
 	if got, _ := json.Marshal(response.Data); string(got) != want {
 		t.Errorf("manual compaction reply = %s, want %s", got, want)
+	}
+	var end json.RawMessage
+	for len(events) > 0 {
+		var frame struct {
+			Event json.RawMessage `json:"event"`
+		}
+		outbound := <-events
+		if err := json.Unmarshal(outbound.Payload, &frame); err != nil {
+			t.Fatal(err)
+		}
+		var event struct {
+			Type   string          `json:"type"`
+			Result json.RawMessage `json:"result"`
+		}
+		if err := json.Unmarshal(frame.Event, &event); err != nil {
+			t.Fatal(err)
+		}
+		if event.Type == "compaction_end" {
+			end = event.Result
+		}
+	}
+	var gotResult, wantResult any
+	if err := json.Unmarshal(end, &gotResult); err != nil {
+		t.Fatalf("missing compaction end result: %v", err)
+	}
+	if err := json.Unmarshal(engine.outcome.Run.Result, &wantResult); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(gotResult, wantResult) {
+		t.Errorf("end result = %s, want %s", end, engine.outcome.Run.Result)
 	}
 	if len(store.Entries) != 2 || store.Entries[0].Type != "compaction" || store.Entries[1].Type != "custom" {
 		t.Fatalf("persisted entries are not in Rust order: %#v", store.Entries)

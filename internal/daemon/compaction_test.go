@@ -59,10 +59,10 @@ func TestCompactionEndEventMapsManualOutcomes(t *testing.T) {
 		{
 			name: "success",
 			outcome: CompactionOutcome{Kind: "compacted", Run: &CompactionRun{
-				Result: json.RawMessage(`{"summary":"s","firstKeptEntryId":"id","tokensBefore":42}`),
-				Entry:  json.RawMessage(`{"details":{"readFiles":["a"]}}`),
+				Result: json.RawMessage(`{"summary":"s","firstKeptEntryId":"id","tokensBefore":42,"details":{"readFiles":["a"]},"extra":true}`),
+				Entry:  json.RawMessage(`{"details":{"readFiles":["other"]}}`),
 			}},
-			want: map[string]any{"type": "compaction_end", "reason": "manual", "result": json.RawMessage(`{"firstKeptEntryId":"id","summary":"s","tokensBefore":42,"details":{"readFiles":["a"]}}`), "aborted": false, "willRetry": false, "customInstructions": "shorter"},
+			want: map[string]any{"type": "compaction_end", "reason": "manual", "result": json.RawMessage(`{"firstKeptEntryId":"id","summary":"s","tokensBefore":42,"details":{"readFiles":["a"]},"extra":true}`), "aborted": false, "willRetry": false, "customInstructions": "shorter"},
 		},
 		{name: "skipped", outcome: CompactionOutcome{Kind: "skipped", Message: "busy"}, want: map[string]any{"type": "compaction_end", "reason": "manual", "aborted": false, "willRetry": false, "errorMessage": "busy", "errorSeverity": "warning", "customInstructions": "shorter"}},
 		{name: "failed", outcome: CompactionOutcome{Kind: "failed", Error: "provider failed"}, want: map[string]any{"type": "compaction_end", "reason": "manual", "aborted": false, "willRetry": false, "errorMessage": "Compaction failed: provider failed", "errorSeverity": "error", "customInstructions": "shorter"}},

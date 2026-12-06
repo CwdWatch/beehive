@@ -50,11 +50,7 @@ func CompactionEndEvent(outcome CompactionOutcome, instructions *string) (map[st
 		if outcome.Run == nil {
 			return nil, fmt.Errorf("compaction completed without a result")
 		}
-		result, err := CompactionResultValue(outcome.Run.Result, outcome.Run.Entry)
-		if err != nil {
-			return nil, fmt.Errorf("build compaction result: %w", err)
-		}
-		return CompactionEndSuccess("manual", result, false, instructions), nil
+		return CompactionEndSuccess("manual", outcome.Run.Result, false, instructions), nil
 	case "skipped":
 		message, severity := outcome.Message, "warning"
 		return CompactionEndUnsuccessful("manual", false, &message, &severity, instructions), nil
