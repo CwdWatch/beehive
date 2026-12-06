@@ -205,6 +205,39 @@ func TestRetireWorkerPreservesPendingIdentityUntilDescriptorIsRemoved(t *testing
 	}
 }
 
+func TestOverlappingStopsPreserveArchiveIntent(t *testing.T) {
+	for range 40 {
+		path := filepath.Join(t.TempDir(), "worker.json")
+		worker := NewResidentWorker("worker", WorkerDescriptor{}, path)
+		s := &Supervisor{}
+		start := make(chan struct{})
+		results := make(chan error, 2)
+		for _, archive := range []bool{true, false} {
+			go func() {
+				<-start
+				results <- s.persistStopTombstoneStop(t.Context(), worker, archive)
+			}()
+		}
+		close(start)
+		for range 2 {
+			if err := <-results; err != nil {
+				t.Fatal(err)
+			}
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var persisted WorkerDescriptor
+		if err := json.Unmarshal(data, &persisted); err != nil {
+			t.Fatal(err)
+		}
+		if persisted.StopRequestedAt == nil || persisted.ArchiveOnStop == nil || !*persisted.ArchiveOnStop {
+			t.Fatal("overlapping stop requests lost durable archive intent")
+		}
+	}
+}
+
 func TestPersistStopTombstoneStopPersistsArchiveVariant(t *testing.T) {
 	for _, archive := range []bool{false, true} {
 		t.Run(fmt.Sprintf("archive_%v", archive), func(t *testing.T) {

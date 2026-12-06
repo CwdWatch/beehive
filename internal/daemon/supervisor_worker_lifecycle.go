@@ -1123,11 +1123,8 @@ func (s *Supervisor) finalizeArchivedWorkerStop(_ context.Context, w *ResidentWo
 func (s *Supervisor) persistStopTombstoneStop(_ context.Context, resident *ResidentWorker, archive bool) error {
 	resident.mu.Lock()
 	descriptor := resident.Descriptor
-	resident.mu.Unlock()
 	cleanup := &StopCleanupDescriptor{SessionFile: descriptor.SessionFile, StopRequestedAt: descriptor.StopRequestedAt, ArchiveOnStop: descriptor.ArchiveOnStop}
 	persist := func(value *StopCleanupDescriptor) error {
-		resident.mu.Lock()
-		defer resident.mu.Unlock()
 		oldAt, oldArchive := resident.Descriptor.StopRequestedAt, resident.Descriptor.ArchiveOnStop
 		resident.Descriptor.StopRequestedAt, resident.Descriptor.ArchiveOnStop = value.StopRequestedAt, value.ArchiveOnStop
 		if err := PersistWorker(resident.DescriptorPath, resident.Descriptor); err != nil {
@@ -1140,10 +1137,16 @@ func (s *Supervisor) persistStopTombstoneStop(_ context.Context, resident *Resid
 		}
 		return nil
 	}
-	transition := func() { resident.Transition(RequestStop) }
 	now := time.Now().UTC().Format(time.RFC3339Nano)
+	var err error
 	if archive {
-		return PersistRootStopIntent(cleanup, now, persist, transition)
+		err = PersistRootStopIntent(cleanup, now, persist)
+	} else {
+		err = PersistSessionStopIntent(cleanup, now, persist)
 	}
-	return PersistSessionStopIntent(cleanup, now, persist, transition)
+	resident.mu.Unlock()
+	if err == nil {
+		resident.Transition(RequestStop)
+	}
+	return err
 }

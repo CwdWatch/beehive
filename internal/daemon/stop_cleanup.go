@@ -219,7 +219,7 @@ func (s *Supervisor) captureDeletedChildUsage(ctx context.Context, sessionFile, 
 }
 
 // PersistRootStopIntent durably records archive intent before the worker receives stop.
-func PersistRootStopIntent(descriptor *StopCleanupDescriptor, now string, persist func(*StopCleanupDescriptor) error, transition func()) error {
+func PersistRootStopIntent(descriptor *StopCleanupDescriptor, now string, persist func(*StopCleanupDescriptor) error) error {
 	if descriptor.StopRequestedAt == nil {
 		descriptor.StopRequestedAt = &now
 	}
@@ -228,13 +228,12 @@ func PersistRootStopIntent(descriptor *StopCleanupDescriptor, now string, persis
 	if err := persist(descriptor); err != nil {
 		return err
 	}
-	transition()
 	return nil
 }
 
 // PersistSessionStopIntent leaves the session resumable. A failed rewrite is tolerated only
 // when a prior stop timestamp already proves that durable intent was previously recorded.
-func PersistSessionStopIntent(descriptor *StopCleanupDescriptor, now string, persist func(*StopCleanupDescriptor) error, transition func()) error {
+func PersistSessionStopIntent(descriptor *StopCleanupDescriptor, now string, persist func(*StopCleanupDescriptor) error) error {
 	oldAt, oldArchive := descriptor.StopRequestedAt, descriptor.ArchiveOnStop
 	if descriptor.StopRequestedAt == nil {
 		descriptor.StopRequestedAt = &now
@@ -247,7 +246,6 @@ func PersistSessionStopIntent(descriptor *StopCleanupDescriptor, now string, per
 		descriptor.StopRequestedAt, descriptor.ArchiveOnStop = oldAt, oldArchive
 		return err
 	}
-	transition()
 	return nil
 }
 
