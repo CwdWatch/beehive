@@ -15,6 +15,10 @@ func TestAbortCompactionAcknowledgesBeforeWorkerReply(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	s.compactionJournal, err = OpenTerminalCompactionJournal(filepath.Join(dir, "terminal-compactions.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	const id = "worker"
 	worker := NewResidentWorker(id, WorkerDescriptor{WorkerID: id, RootActiveSessionID: id}, "")
 	requests := newWorkerRequestQueue(1)
