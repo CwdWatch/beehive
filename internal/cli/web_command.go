@@ -233,8 +233,13 @@ func runWebCommandWith(args webCommandArgs) error {
 		if options.Session.NoSession && (options.Session.Resume != nil || options.Session.Fork != nil) {
 			return errors.New("interactive --no-session cannot reopen or fork a saved session")
 		}
+		config := interactiveCreateConfig(options.Config, cwd, replacementSessionDir(options))
+		if !options.Session.NoSession && !options.Session.CwdFromFlag {
+			// Let saved-session selection supply the transcript's working directory.
+			delete(config, "cwd")
+		}
 		launch, err = json.Marshal(map[string]any{
-			"config": interactiveCreateConfig(options.Config, cwd, replacementSessionDir(options)),
+			"config": config,
 			"prompt": interactivePrompt(options),
 		})
 		if err != nil {

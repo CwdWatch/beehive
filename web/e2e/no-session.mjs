@@ -116,10 +116,12 @@ try {
   unlinkSync(urlPath);
   frames.length = replies.length = 0;
   const saved = join(sessions, "saved.jsonl");
+  const savedCWD = join(cwd, "other-project");
+  mkdirSync(savedCWD);
   const transcript = "Transcript row preserved on continue.";
   const timestamp = "2026-01-01T00:00:00Z";
   writeFileSync(saved, [
-    { type: "session", version: 3, id: "continue-fixture", cwd, timestamp },
+    { type: "session", version: 3, id: "continue-fixture", cwd: savedCWD, timestamp },
     { type: "message", id: "fixture-user", parentId: null, timestamp,
       message: { role: "user", content: transcript, timestamp: Date.parse(timestamp) } },
   ].map(row => JSON.stringify(row)).join("\n") + "\n");
@@ -163,6 +165,7 @@ try {
     const creates = frames.filter(f => f.command?.type === "create");
     const opened = replies.find(f => f.type === "response" && f.id === creates[0]?.id);
     if (claims !== 1 || creates.length !== 1 || creates[0].command.sessionPath !== (mode === "alternate" ? saved : recent) ||
+        creates[0].command.config.cwd !== (mode === "alternate" ? savedCWD : cwd) ||
         creates[0].command.config.thinking !== "off" || frames.filter(f => f.command?.type === "prompt").length !== 1 ||
         !opened?.success || !opened.data?.activeSessionId || sent.command.activeSessionId !== opened.data.activeSessionId ||
         sent.command.message !== sentinel || !accepted.success) {
