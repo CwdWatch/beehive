@@ -28,7 +28,7 @@ type Workflow struct {
 	OutputFields                 Fields                 `json:"outputFields"`
 }
 type WorkflowSubagents struct {
-	AllowedModels []string `json:"allowedModels,omitempty"`
+	AllowedModels []string `json:"allowedModels,omitzero"`
 	Effort        *string  `json:"effort,omitempty"`
 }
 type WorkflowContext struct {
