@@ -64,6 +64,10 @@ func TestInteractiveLaunchSendsSessionPathOutsideConfig(t *testing.T) {
 					server <- fmt.Errorf("create request = %+v", request)
 					return
 				}
+				if cmd.Config["provider"] != "faux" || cmd.Config["model"] != "example" || cmd.Config["thinking"] != "off" {
+					server <- fmt.Errorf("missing session model overrides: %+v", cmd.Config)
+					return
+				}
 				if fork {
 					header, ok := core.ReadSessionHeader(cmd.SessionPath)
 					if !ok || !filepath.IsAbs(cmd.SessionPath) || cmd.SessionPath == path || header.ID == "saved" || header.CWD != launchCWD || header.ParentSession == nil || *header.ParentSession != path {
@@ -98,6 +102,8 @@ func TestInteractiveLaunchSendsSessionPathOutsideConfig(t *testing.T) {
 			if fork && interactiveWebOptions(options).startup == nil {
 				t.Fatal("interactive launch dropped --fork without an initial message")
 			}
+			provider, model, thinking := "faux", "example", "off"
+			options.Config.Provider, options.Config.Model, options.Config.Thinking = &provider, &model, &thinking
 			options.InitialMessage = &message
 			options.InitialImages = []any{ImageContent{Data: "fixture", MimeType: "image/png"}}
 			active, err := startInteractiveSession(socket, &options)
@@ -127,6 +133,14 @@ func TestInteractiveContinueOffersCandidateWithoutResuming(t *testing.T) {
 	args := interactiveWebOptions(RunOptions{Config: RuntimeConfig{Cwd: dir, AgentDir: dir}, Session: SessionOptions{ContinueRecent: true, SessionDir: &dir}})
 	if args.startup != nil || args.port == nil || *args.port != 0 || !strings.Contains(args.continueSession, "continue=candidate") {
 		t.Fatalf("expected a confirmation on a dedicated listener: %+v", args)
+	}
+}
+
+func TestInteractiveModelFlagOpensFreshSession(t *testing.T) {
+	model := "example"
+	args := interactiveWebOptions(RunOptions{Config: RuntimeConfig{Cwd: t.TempDir(), Model: &model}})
+	if args.startup == nil || args.port == nil || *args.port != 0 {
+		t.Fatalf("model override did not request a dedicated interactive session: %+v", args)
 	}
 }
 

@@ -28,7 +28,9 @@ func interactiveWebOptions(options RunOptions) webCommandArgs {
 	if options.Session.ContinueRecent && options.Session.Resume == nil && options.Session.Fork == nil && !options.Session.NoSession {
 		args.continueSession = continueSessionFragment(&options)
 	}
-	if options.Session.Fork != nil || options.Session.Resume != nil || (args.continueSession == "" && options.InitialMessage != nil) {
+	config := options.Config
+	if options.Session.Fork != nil || options.Session.Resume != nil || (args.continueSession == "" &&
+		(options.InitialMessage != nil || config.Provider != nil || config.Model != nil || config.Thinking != nil) && !options.Session.NoSession) {
 		args.startup = &options
 	}
 	if args.startup != nil || args.continueSession != "" || options.DaemonSocket != nil || options.Session.CwdFromFlag || os.Getenv(EnvDaemonSocket) != "" {
@@ -111,7 +113,7 @@ func startInteractiveSession(socket string, options *RunOptions) (string, error)
 	if liveSelector != "" {
 		active, err = resolveLiveSessionSelector(client, liveSelector)
 	} else {
-		active, err = createInteractiveSession(client, cwd, sessionDir, path)
+		active, err = createInteractiveSession(client, options.Config, cwd, sessionDir, path)
 	}
 	if err != nil {
 		return "", err
@@ -130,11 +132,14 @@ func startInteractiveSession(socket string, options *RunOptions) (string, error)
 	return active, nil
 }
 
-func createInteractiveSession(client *DaemonClient, cwd, sessionDir, path string) (string, error) {
-	command := map[string]any{
-		"type":   "create",
-		"config": map[string]any{"cwd": cwd, "sessionDir": sessionDir, "executionMode": "interactive"},
+func createInteractiveSession(client *DaemonClient, config RuntimeConfig, cwd, sessionDir, path string) (string, error) {
+	fields := map[string]any{"cwd": cwd, "sessionDir": sessionDir, "executionMode": "interactive"}
+	for key, value := range map[string]*string{"provider": config.Provider, "model": config.Model, "thinking": config.Thinking} {
+		if value != nil {
+			fields[key] = *value
+		}
 	}
+	command := map[string]any{"type": "create", "config": fields}
 	if path != "" {
 		command["sessionPath"] = path
 	}
