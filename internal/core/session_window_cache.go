@@ -193,7 +193,7 @@ func loadWindowSnapshot(path string, file *os.File, stats *WindowReadStats) *win
 	}
 	stats.CacheBytes += uint64(len(data))
 	var snapshot windowSnapshot
-	if !validSnapshotFields(data) || json.Unmarshal(data, &snapshot) != nil || snapshot.Version != windowSnapshotVersion || !validGeneration(snapshot.Generation, file, path) {
+	if !validSnapshotFields(data) || decodeWindowSnapshot(data, &snapshot) != nil || snapshot.Version != windowSnapshotVersion || !validGeneration(snapshot.Generation, file, path) {
 		return nil
 	}
 	if bytes.Equal(bytes.TrimSpace(snapshot.FirstUser), []byte("null")) {
@@ -203,6 +203,45 @@ func loadWindowSnapshot(path string, file *os.File, stats *WindowReadStats) *win
 	windowSnapshots.values[path] = snapshot
 	windowSnapshots.Unlock()
 	return &snapshot
+}
+
+// Ignore unknown field names exactly as serde does; encoding/json otherwise
+// treats differently cased names as aliases for known fields.
+func decodeWindowSnapshot(data []byte, snapshot *windowSnapshot) error {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return err
+	}
+	for _, nested := range []struct {
+		name string
+		keys string
+	}{
+		{"generation", "len dev ino mtime mtime_ns ctime ctime_ns"},
+		{"stats", "total_messages user_messages assistant_messages tool_results tool_calls input output cache_read cache_write cost display_rows"},
+	} {
+		var value map[string]json.RawMessage
+		if err := json.Unmarshal(fields[nested.name], &value); err != nil {
+			return err
+		}
+		allowed := " " + nested.keys + " "
+		for key := range value {
+			if !strings.Contains(allowed, " "+key+" ") {
+				delete(value, key)
+			}
+		}
+		fields[nested.name], _ = json.Marshal(value)
+	}
+	allowed := " version generation header start leaf thinking thinking_present tier tier_present model boundary_model metadata message_count compaction_count stats first_user goal anthropic_warning_shown non_bootstrap retained_whole_file "
+	for key := range fields {
+		if !strings.Contains(allowed, " "+key+" ") {
+			delete(fields, key)
+		}
+	}
+	data, err := json.Marshal(fields)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(data, snapshot)
 }
 
 // Serde rejects missing or null non-optional snapshot fields. encoding/json

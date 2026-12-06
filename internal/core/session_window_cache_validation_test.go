@@ -105,3 +105,14 @@ func TestWindowSnapshotNullFirstUserAfterRestart(t *testing.T) {
 		t.Fatalf("first user = %s", snapshot.FirstUser)
 	}
 }
+
+func TestWindowSnapshotIgnoresUnknownCaseVariants(t *testing.T) {
+	data := []byte(`{"version":9,"VERSION":8,"generation":{"mtime":-2,"MTIME":12},"stats":{"input":3,"INPUT":4}}`)
+	var snapshot windowSnapshot
+	if err := decodeWindowSnapshot(data, &snapshot); err != nil {
+		t.Fatal(err)
+	}
+	if snapshot.Version != 9 || snapshot.Generation.MTime != -2 || snapshot.Stats.Input != 3 {
+		t.Fatalf("unknown case variants changed snapshot: %+v", snapshot)
+	}
+}
