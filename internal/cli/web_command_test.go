@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -156,6 +157,28 @@ func TestInteractiveNoSessionUsesDedicatedBrowserStartup(t *testing.T) {
 	args := interactiveWebOptions(RunOptions{Session: SessionOptions{NoSession: true, ContinueRecent: true}})
 	if args.startup == nil || !args.startup.Session.NoSession || args.port == nil || *args.port != 0 || args.continueSession != "" {
 		t.Fatalf("in-memory launch did not request dedicated browser startup: %+v", args)
+	}
+}
+
+func TestInteractiveResourcesOpenFreshSessionWithOverrides(t *testing.T) {
+	prompt := ""
+	cwd := t.TempDir()
+	config := RuntimeConfig{
+		Cwd: cwd, SystemPrompt: &prompt, AppendSystemPrompt: []string{"one", "two"},
+		Skills: []string{"skill.md"}, PromptTemplates: []string{"template.md"},
+	}
+	args := interactiveWebOptions(RunOptions{Config: config})
+	if args.startup == nil || args.port == nil || *args.port != 0 {
+		t.Fatalf("resource flags did not request a dedicated session: %+v", args)
+	}
+	got := interactiveCreateConfig(args.startup.Config, cwd, "sessions")
+	want := map[string]any{
+		"cwd": cwd, "sessionDir": "sessions", "executionMode": "interactive",
+		"systemPrompt": "", "appendSystemPrompt": []string{"one", "two"},
+		"skills": []string{"skill.md"}, "promptTemplates": []string{"template.md"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("create config = %#v, want %#v", got, want)
 	}
 }
 

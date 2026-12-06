@@ -30,7 +30,8 @@ func interactiveWebOptions(options RunOptions) webCommandArgs {
 	}
 	config := options.Config
 	if options.Session.NoSession || options.Session.Fork != nil || options.Session.Resume != nil || (args.continueSession == "" &&
-		(options.InitialMessage != nil || config.Provider != nil || config.Model != nil || config.Thinking != nil || config.Models != nil)) {
+		(options.InitialMessage != nil || config.Provider != nil || config.Model != nil || config.Thinking != nil || config.Models != nil ||
+			config.SystemPrompt != nil || len(config.AppendSystemPrompt) > 0 || len(config.Skills) > 0 || len(config.PromptTemplates) > 0)) {
 		args.startup = &options
 	}
 	if args.startup != nil || args.continueSession != "" || options.DaemonSocket != nil || options.Session.CwdFromFlag || os.Getenv(EnvDaemonSocket) != "" {
@@ -143,13 +144,22 @@ func interactivePrompt(options *RunOptions) map[string]any {
 
 func interactiveCreateConfig(config RuntimeConfig, cwd, sessionDir string) map[string]any {
 	fields := map[string]any{"cwd": cwd, "sessionDir": sessionDir, "executionMode": "interactive"}
-	for key, value := range map[string]*string{"provider": config.Provider, "model": config.Model, "thinking": config.Thinking} {
+	for key, value := range map[string]*string{"provider": config.Provider, "model": config.Model, "thinking": config.Thinking, "systemPrompt": config.SystemPrompt} {
 		if value != nil {
 			fields[key] = *value
 		}
 	}
 	if config.Models != nil {
 		fields["models"] = append([]string{}, (*config.Models)...)
+	}
+	for key, values := range map[string][]string{
+		"appendSystemPrompt": config.AppendSystemPrompt,
+		"skills":             config.Skills,
+		"promptTemplates":    config.PromptTemplates,
+	} {
+		if len(values) != 0 {
+			fields[key] = values
+		}
 	}
 	return fields
 }
