@@ -391,10 +391,12 @@ func (s *Supervisor) DeclareWorkerCompactionTerminal(_ context.Context, resident
 func (s *Supervisor) ResolvePendingWorkerReply(_ context.Context, resident *ResidentWorker, id string, reply WorkerRelay) {
 	resident.ResolvePending(id, WorkerReply{Relayed: &reply})
 }
-func (s *Supervisor) ObserveWorkerCompactionEvent(_ context.Context, resident *ResidentWorker, active, kind string) error {
+func (s *Supervisor) ObserveWorkerCompactionEvent(_ context.Context, resident *ResidentWorker, active, kind, reason string) error {
 	switch kind {
 	case "compaction_start":
-		resident.Compaction().Arm(active, "worker compaction")
+		if epoch, carried := resident.Compaction().Arm(active, reason); carried {
+			go s.watchUnresolvedCompactionAbort(resident, epoch)
+		}
 	case "compaction_end":
 		resident.Compaction().ObserveEnd()
 	}

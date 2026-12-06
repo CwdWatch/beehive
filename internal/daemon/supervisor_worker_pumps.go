@@ -149,7 +149,7 @@ func RunWorkerReaderPump(ctx context.Context, reader WorkerPumpReader, resident 
 type WorkerFrameDispatchOperations interface {
 	ResolvePendingWorkerReply(context.Context, *ResidentWorker, string, WorkerRelay)
 	WorkerConnectionIsCurrent(*ResidentWorker, uint64) bool
-	ObserveWorkerCompactionEvent(context.Context, *ResidentWorker, string, string) error
+	ObserveWorkerCompactionEvent(context.Context, *ResidentWorker, string, string, string) error
 	PublishWorkerSessionEvent(context.Context, string, json.RawMessage)
 	InvalidateWorkerHeartbeats(*ResidentWorker)
 	BroadcastWorkerEvent(context.Context, json.RawMessage)
@@ -182,7 +182,7 @@ func DispatchWorkerFrame(ctx context.Context, ops WorkerFrameDispatchOperations,
 			if json.Unmarshal(event, &eventObject) == nil {
 				eventType := pumpJSONString(eventObject["type"])
 				if eventType == "compaction_start" || eventType == "compaction_end" {
-					_ = ops.ObserveWorkerCompactionEvent(ctx, resident, active, eventType)
+					_ = ops.ObserveWorkerCompactionEvent(ctx, resident, active, eventType, pumpJSONString(eventObject["reason"]))
 				}
 			}
 		}

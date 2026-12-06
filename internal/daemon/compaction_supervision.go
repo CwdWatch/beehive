@@ -23,6 +23,7 @@ type inFlightCompaction struct {
 	id                      uint64
 	activeSessionID, reason string
 	abortRequested          bool
+	synthetic, terminal     bool
 }
 
 // CompactionSupervision tracks a single live compaction and rejects stale watchers by epoch.
@@ -33,12 +34,13 @@ type CompactionSupervision struct {
 }
 
 // Arm starts a run, replacing the previous epoch.
-func (s *CompactionSupervision) Arm(activeSessionID, reason string) uint64 {
+func (s *CompactionSupervision) Arm(activeSessionID, reason string) (uint64, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	carry := s.current != nil && s.current.synthetic && !s.current.terminal
 	s.next++
-	s.current = &inFlightCompaction{id: s.next, activeSessionID: activeSessionID, reason: reason}
-	return s.next
+	s.current = &inFlightCompaction{id: s.next, activeSessionID: activeSessionID, reason: reason, abortRequested: carry}
+	return s.next, carry
 }
 
 // ArmAbortedFallback creates a pending manual-abort epoch only when no run exists.
@@ -46,11 +48,14 @@ func (s *CompactionSupervision) ArmAbortedFallback(activeSessionID string) uint6
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.current != nil {
+		if s.current.terminal {
+			return 0
+		}
 		s.current.abortRequested = true
 		return s.current.id
 	}
 	s.next++
-	s.current = &inFlightCompaction{id: s.next, activeSessionID: activeSessionID, reason: "manual", abortRequested: true}
+	s.current = &inFlightCompaction{id: s.next, activeSessionID: activeSessionID, reason: "manual", abortRequested: true, synthetic: true}
 	return s.next
 }
 
@@ -61,19 +66,19 @@ func (s *CompactionSupervision) ObserveEnd() { s.mu.Lock(); s.current = nil; s.m
 func (s *CompactionSupervision) ObserveWorkerGone() *TerminalCompaction {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.current == nil || !s.current.abortRequested {
+	run := s.current
+	s.current = nil
+	if run == nil || !run.abortRequested || run.terminal {
 		return nil
 	}
-	t := &TerminalCompaction{s.current.activeSessionID, s.current.reason}
-	s.current = nil
-	return t
+	return &TerminalCompaction{run.activeSessionID, run.reason}
 }
 
 // RequestAbort marks the current run and returns its epoch.
 func (s *CompactionSupervision) RequestAbort() (uint64, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.current == nil {
+	if s.current == nil || s.current.terminal {
 		return 0, false
 	}
 	s.current.abortRequested = true
@@ -84,12 +89,11 @@ func (s *CompactionSupervision) RequestAbort() (uint64, bool) {
 func (s *CompactionSupervision) DeclareTerminalIfUnresolved(epoch uint64) *TerminalCompaction {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.current == nil || s.current.id != epoch || !s.current.abortRequested {
+	if s.current == nil || s.current.id != epoch || !s.current.abortRequested || s.current.terminal {
 		return nil
 	}
-	t := &TerminalCompaction{s.current.activeSessionID, s.current.reason}
-	s.current = nil
-	return t
+	s.current.terminal = true
+	return &TerminalCompaction{s.current.activeSessionID, s.current.reason}
 }
 
 // TerminalCompactionRecord is the durable declaration written before recovery consumes it.

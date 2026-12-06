@@ -135,7 +135,7 @@ func (o *dispatchOpsFake) ResolvePendingWorkerReply(_ context.Context, _ *Reside
 	o.reply = r
 }
 func (o *dispatchOpsFake) WorkerConnectionIsCurrent(*ResidentWorker, uint64) bool { return o.current }
-func (o *dispatchOpsFake) ObserveWorkerCompactionEvent(_ context.Context, _ *ResidentWorker, active, kind string) error {
+func (o *dispatchOpsFake) ObserveWorkerCompactionEvent(_ context.Context, _ *ResidentWorker, active, kind, _ string) error {
 	o.calls = append(o.calls, "compaction:"+active+":"+kind)
 	return nil
 }
