@@ -79,7 +79,7 @@ func (e *AgentSessionEngine) emitUnsuccessfulCompaction(reason CompactionOutcome
 			live.CompactionFlight.Unlock()
 		}
 	}
-	custom, err := EngineEventValue("custom_message", customMessage)
+	custom, err := EngineEventValue("custom_message", map[string]any{"message": customMessage})
 	if err != nil || emit != nil && !emit(custom) {
 		return false
 	}
