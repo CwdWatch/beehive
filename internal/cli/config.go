@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/csmoke66/beehive/internal/daemon"
 )
@@ -91,11 +92,10 @@ func PackagedVersion() string {
 	if e != nil {
 		return Version
 	}
-	var v struct {
-		Version string `json:"version"`
-	}
-	if json.Unmarshal(b, &v) != nil || strings.TrimSpace(v.Version) == "" {
+	var manifest map[string]json.RawMessage
+	var version string
+	if !utf8.Valid(b) || json.Unmarshal(b, &manifest) != nil || json.Unmarshal(manifest["version"], &version) != nil || strings.TrimSpace(version) == "" {
 		return Version
 	}
-	return strings.TrimSpace(v.Version)
+	return strings.TrimSpace(version)
 }

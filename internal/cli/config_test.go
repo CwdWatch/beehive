@@ -42,6 +42,19 @@ func TestPackagedVersionReadsPackageDirectory(t *testing.T) {
 	}
 }
 
+func TestPackagedVersionFallsBackForInvalidManifest(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("BEEHIVE_PACKAGE_DIR", dir)
+	for _, manifest := range []string{`{"Version":"1.2.3"}`, "{\"version\":\"1.2.3\",\"other\":\"\xff\"}", `{"version":42}`} {
+		if err := os.WriteFile(filepath.Join(dir, "package.json"), []byte(manifest), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if got := PackagedVersion(); got != Version {
+			t.Fatalf("manifest %q: got %q, want %q", manifest, got, Version)
+		}
+	}
+}
+
 func TestRequireAgentDirDiagnostic(t *testing.T) {
 	t.Setenv("HOME", "")
 	t.Setenv(EnvAgentDir, "")
