@@ -1,7 +1,7 @@
 // Linux end-to-end test: enter interactive mode in a PTY and intercept the browser opener.
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { chromium } from "playwright";
 
@@ -13,7 +13,7 @@ const urlPath = join(cwd, "opened");
 const sessions = join(cwd, "sessions");
 const sentinel = "private initial prompt fixture";
 for (const dir of ["home", "agent", "bin", "sessions"]) mkdirSync(join(cwd, dir));
-writeFileSync(join(cwd, "agent/settings.json"), JSON.stringify({ onboardingCompleted: true, webServer: { enabled: false } }));
+writeFileSync(join(cwd, "agent/settings.json"), JSON.stringify({ onboardingCompleted: true, onboardingShown: true, webServer: { enabled: false } }));
 writeFileSync(join(cwd, "bin/xdg-open"), '#!/bin/sh\nprintf "%s\\n" "$1" > "$BH_OPEN_URL"\n', { mode: 0o700 });
 const env = {
   HOME: join(cwd, "home"), TMPDIR: cwd, PATH: `${join(cwd, "bin")}:/usr/bin:/bin`,
@@ -121,6 +121,10 @@ try {
     { type: "message", id: "fixture-user", parentId: null, timestamp,
       message: { role: "user", content: transcript, timestamp: Date.parse(timestamp) } },
   ].map(row => JSON.stringify(row)).join("\n") + "\n");
+  utimesSync(saved, new Date(timestamp), new Date(timestamp));
+  writeFileSync(join(sessions, "recent.jsonl"), JSON.stringify({
+    type: "session", version: 3, id: "more-recent", cwd, timestamp,
+  }) + "\n");
   launch = launchInteractive(["--continue", "--thinking", "off", sentinel]);
   const continueURL = await until(() => readFileSync(urlPath, "utf8").trim(), "continue URL not captured");
   if (decodeURIComponent(continueURL).includes(sentinel)) throw new Error("continue URL exposed prompt");
@@ -131,12 +135,14 @@ try {
     if (new URL(req.url()).pathname === "/api/initial-launch") claims++;
   });
   await confirmation.goto(continueURL);
-  const button = confirmation.getByRole("button", { name: "Continue session", exact: true });
-  await button.waitFor();
+  await confirmation.getByText("Most recent session for this directory: more-recent", { exact: true }).waitFor();
+  await confirmation.getByRole("button", { name: "Pick another", exact: true }).click();
+  const alternate = confirmation.getByRole("tree", { name: "Agents" }).getByText(transcript, { exact: true });
+  await alternate.waitFor();
   if (claims || frames.some(f => ["create", "prompt"].includes(f.command?.type)) || (await list()).some(s => s.activeSessionId)) {
     throw new Error("continue started before confirmation");
   }
-  await button.click();
+  await alternate.click();
   await confirmation.getByRole("log", { name: "Conversation" }).getByText(transcript, { exact: true }).waitFor();
   const sent = await until(() => frames.find(f => f.command?.type === "prompt"), "no confirmed initial prompt");
   const accepted = await until(() => replies.find(f => f.type === "response" && f.id === sent.id), "no confirmed prompt response");
@@ -146,7 +152,7 @@ try {
       sent.command.message !== sentinel || !accepted.success) {
     throw new Error("incorrect confirmed continuation handoff");
   }
-  console.log("browser continue: one confirmed handoff, thinking override and prompt accepted, transcript visible");
+  console.log("browser continue: alternate transcript opened with one handoff and accepted prompt");
 } catch (error) {
   console.error(error, log.slice(-3000));
   process.exitCode = 1;
