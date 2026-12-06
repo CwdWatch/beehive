@@ -25,15 +25,14 @@ func LastAssistantTextFromFile(sessionFile string) string {
 	scanner.Buffer(make([]byte, 4096), 16<<20)
 	var last string
 	for scanner.Scan() {
-		var row map[string]any
-		if json.Unmarshal(scanner.Bytes(), &row) != nil || row["type"] != "message" {
+		var row struct {
+			Type    string          `json:"type"`
+			Message json.RawMessage `json:"message"`
+		}
+		if json.Unmarshal(scanner.Bytes(), &row) != nil || row.Type != "message" || MessageRole(row.Message) != "assistant" {
 			continue
 		}
-		message, ok := row["message"].(map[string]any)
-		if !ok || message["role"] != "assistant" {
-			continue
-		}
-		text := MessagePreviewText(message)
+		text := MessageText(row.Message)
 		if text != "" {
 			last = text
 		}

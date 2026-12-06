@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -65,6 +66,17 @@ func TestChildWireFields(t *testing.T) {
 				t.Fatalf("unexpected %s command: %s", want, got.Command)
 			}
 		}
+	}
+}
+
+func TestChildAnswerFallbackUsesOnlyTextBlocks(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "child.jsonl")
+	journal := `{"type":"message","message":{"role":"assistant","content":[{"type":"text","text":"first"},{"type":"thinking","text":"secret"},{"type":"text","text":"second"}]}}` + "\n"
+	if err := os.WriteFile(path, []byte(journal), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got := LastAssistantTextFromFile(path); got != "first second" {
+		t.Fatalf("fallback answer = %q, want %q", got, "first second")
 	}
 }
 
