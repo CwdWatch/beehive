@@ -69,14 +69,11 @@ func AcpWireUpdates(event map[string]any, state *AcpWireMappingState) []AcpSessi
 		id := strValue(event["toolCallId"])
 		name := strValue(event["toolName"])
 		args := event["args"]
-		if args == nil {
-			args = map[string]any{}
-		}
 		title := name
 		if name == "python_repl" || name == "python" || name == "ipython" {
 			title = "Python cell"
 			if a, ok := args.(map[string]any); ok {
-				if code, ok := a["code"]; ok {
+				if code, ok := a["code"].(string); ok {
 					args = map[string]any{"code": code}
 				}
 			}

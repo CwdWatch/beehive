@@ -27,6 +27,21 @@ func TestAcpHistoryReplayOrder(t *testing.T) {
 	}
 }
 
+func TestAcpHistoryToolInputPreservesNullAndNonStringCode(t *testing.T) {
+	messages := []map[string]any{{"role": "assistant", "content": []any{
+		map[string]any{"type": "toolCall", "id": "a", "name": "bash"},
+		map[string]any{"type": "toolCall", "id": "b", "name": "python_repl", "arguments": map[string]any{"code": 1, "other": true}},
+	}}}
+	got := AcpHistoryUpdates(messages, &AcpWireMappingState{})
+	want := []map[string]any{
+		{"sessionUpdate": "tool_call", "toolCallId": "a", "title": "bash", "kind": AcpToolExecute, "status": AcpToolInProgress, "rawInput": nil},
+		{"sessionUpdate": "tool_call", "toolCallId": "b", "title": "Python cell", "kind": AcpToolExecute, "status": AcpToolInProgress, "rawInput": map[string]any{"code": 1, "other": true}},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %#v, want %#v", got, want)
+	}
+}
+
 func TestAcpHistoryProjectionUsesLiveMapping(t *testing.T) {
 	messages := []map[string]any{
 		{"role": "user", "content": "hello"},
