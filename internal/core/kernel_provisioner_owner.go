@@ -86,12 +86,12 @@ func kernelBootConcurrency() int {
 		n = 16
 	}
 	raw, ok := os.LookupEnv("BEEHIVE_MAX_CONCURRENT_KERNEL_BOOTS")
-	if ok && raw != "" {
-		if v, e := strconv.Atoi(raw); e == nil && v > 0 {
-			n = v
-			if n > 64 {
-				n = 64
+	if ok && raw != "" && strings.Trim(raw, "0123456789") == "" {
+		if v, e := strconv.ParseUint(raw, 10, strconv.IntSize); e == nil && v > 0 {
+			if v > 64 {
+				v = 64
 			}
+			n = int(v)
 		}
 	}
 	return n

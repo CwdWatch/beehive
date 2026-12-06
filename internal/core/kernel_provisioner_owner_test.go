@@ -2,10 +2,29 @@ package core
 
 import (
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 )
+
+func TestKernelBootConcurrencyOverride(t *testing.T) {
+	t.Setenv("BEEHIVE_MAX_CONCURRENT_KERNEL_BOOTS", "")
+	fallback := kernelBootConcurrency()
+	for _, tc := range []struct {
+		value string
+		want  int
+	}{
+		{"2", 2},
+		{"+2", fallback},
+		{strconv.FormatUint(uint64(^uint(0)), 10), 64},
+	} {
+		t.Setenv("BEEHIVE_MAX_CONCURRENT_KERNEL_BOOTS", tc.value)
+		if got := kernelBootConcurrency(); got != tc.want {
+			t.Errorf("override %q: got %d, want %d", tc.value, got, tc.want)
+		}
+	}
+}
 
 func TestProvisionerReportsFailedRestoreOnlyForExistingSnapshotOnLiveBoot(t *testing.T) {
 	for _, tc := range []struct {
