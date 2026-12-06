@@ -41,8 +41,9 @@ export async function openSession(activeSessionId: string): Promise<void> {
 
 /** Resume a saved session file (its recorded cwd) and open it. */
 export async function resumeSaved(saved: { path: string; cwd: string }): Promise<void> {
+  const initialHash = location.hash;
   const id = await createSession({ cwd: saved.cwd, sessionPath: saved.path });
-  await openSession(id);
+  if (location.hash === initialHash) await openSession(id);
 }
 
 export async function startNewSession(options: CreateOptions & { prompt?: string }): Promise<void> {
