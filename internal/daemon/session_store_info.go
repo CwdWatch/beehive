@@ -468,7 +468,7 @@ func sessionISOFromUnixMilliseconds(milliseconds uint64) string {
 
 func rawJSONString(raw json.RawMessage) (string, bool) {
 	var value string
-	if len(raw) == 0 || json.Unmarshal(raw, &value) != nil {
+	if len(raw) == 0 || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) || json.Unmarshal(raw, &value) != nil {
 		return "", false
 	}
 	return value, true
