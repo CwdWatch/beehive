@@ -41,7 +41,24 @@ func (e *SessionSelectorError) Suggestion() string {
 	return fmt.Sprintf(" Did you mean '%s'?", *e.SuggestedID)
 }
 func LooksLikeSessionPath(s string) bool {
-	return strings.ContainsAny(s, "/\\") || strings.EqualFold(filepath.Ext(s), ".jsonl")
+	if strings.ContainsAny(s, "/\\") {
+		return true
+	}
+	const suffix = ".jsonl"
+	if len(s) < len(suffix) {
+		return false
+	}
+	ext := s[len(s)-len(suffix):]
+	for i := range len(ext) {
+		c := ext[i]
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		if c != suffix[i] {
+			return false
+		}
+	}
+	return true
 }
 func normalizeSessionID(s string) string {
 	return cases.Lower(language.Und).String(strings.ReplaceAll(s, "-", ""))
@@ -54,7 +71,7 @@ func ScanSessionHeaders(dir string) []SessionHeaderInfo {
 	out := []SessionHeaderInfo{}
 	for _, entry := range entries {
 		p := filepath.Join(dir, entry.Name())
-		if filepath.Ext(p) != ".jsonl" {
+		if entry.Name() == ".jsonl" || filepath.Ext(entry.Name()) != ".jsonl" {
 			continue
 		}
 		h, ok := ReadSessionHeader(p)

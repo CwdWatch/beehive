@@ -8,6 +8,32 @@ import (
 	"testing"
 )
 
+func TestSessionDiscoveryDistinguishesSelectorAndFileExtensions(t *testing.T) {
+	dir := t.TempDir()
+	data, err := json.Marshal(map[string]string{"id": "saved.jſonl", "timestamp": "t", "cwd": dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "saved.jsonl")
+	for _, file := range []string{path, filepath.Join(dir, ".jsonl")} {
+		if err := os.WriteFile(file, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		selector string
+		want     ResolvedSession
+	}{
+		{"saved.jſonl", ResolvedSession{Kind: "Local", Path: path}},
+		{"missing.JsOnL", ResolvedSession{Kind: "Path", Path: "missing.JsOnL"}},
+		{".jsonl", ResolvedSession{Kind: "Path", Path: ".jsonl"}},
+	} {
+		if got, err := ResolveSessionPath(tc.selector, dir, dir); err != nil || got != tc.want {
+			t.Errorf("resolve %q = %+v (%v), want %+v", tc.selector, got, err, tc.want)
+		}
+	}
+}
+
 func TestSessionDiscoveryKeepsParentComponentsInCWD(t *testing.T) {
 	dir := t.TempDir()
 	headerCWD := dir + "/child/../project"
