@@ -44,6 +44,20 @@ func TestParseShippedMcpCatalogFixture(t *testing.T) {
 	}
 }
 
+func TestParseEmbeddedMcpCatalog(t *testing.T) {
+	payload, err := os.ReadFile("../../crates/bh-models/catalog/mcp-services.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog, err := ParsePluginsCatalog(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(catalog.Entries) == 0 || catalog.Counts.Total == nil || *catalog.Counts.Total != uint64(len(catalog.Entries)) {
+		t.Fatalf("catalog total = %v, entries = %d; want non-empty catalog with matching total", catalog.Counts.Total, len(catalog.Entries))
+	}
+}
+
 func TestParsePluginsCatalogAcceptsPrimeRestrictedCountAlias(t *testing.T) {
 	payload := strings.Replace(validCatalog, `"counts":{}`, `"counts":{"readinessPrimeRestricted":0}`, 1)
 	catalog, err := ParsePluginsCatalog([]byte(payload))
