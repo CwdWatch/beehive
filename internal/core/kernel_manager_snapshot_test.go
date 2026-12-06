@@ -1,11 +1,88 @@
 package core
 
 import (
+	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
 	"testing"
 )
+
+func TestRestoreDisposalPreservesSnapshotOnFailure(t *testing.T) {
+	cases := []struct {
+		name          string
+		restoreFields json.RawMessage
+		writeFailure  bool
+		wantSnapshot  bool
+	}{
+		{name: "partial", restoreFields: json.RawMessage(`{"status":"ok","restored":["a"],"failed":[{"name":"b","reason":"bad value"}]}`)},
+		{name: "failed", restoreFields: json.RawMessage(`{"status":"error","reason":"restore failed"}`)},
+		{name: "write failure", writeFailure: true},
+		{name: "complete", restoreFields: json.RawMessage(`{"status":"ok","restored":["a"],"failed":[]}`), wantSnapshot: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			cfg := KernelSnapshotConfig{Path: filepath.Join(dir, "state"), ManifestPath: filepath.Join(dir, "manifest")}
+			for _, path := range []string{cfg.Path, cfg.ManifestPath} {
+				if err := os.WriteFile(path, []byte("original"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			i := NewInner(KernelManagerOptions{Snapshot: &cfg})
+			i.guarded.lifecycle.transition(lifecycleRunningValue())
+			var requests []string
+			i.writeProtocolFrame = func(frame json.RawMessage) error {
+				var req struct {
+					Type string `json:"type"`
+					ID   string `json:"id"`
+				}
+				if err := json.Unmarshal(frame, &req); err != nil {
+					return err
+				}
+				requests = append(requests, req.Type)
+				switch req.Type {
+				case "restore":
+					if tc.writeFailure {
+						return fmt.Errorf("restore write failed")
+					}
+					i.handleDone(req.ID, tc.restoreFields)
+				case "snapshot":
+					for _, path := range []string{cfg.Path, cfg.ManifestPath} {
+						if err := os.WriteFile(path, []byte("replacement"), 0600); err != nil {
+							return err
+						}
+					}
+					i.handleDone(req.ID, json.RawMessage(`{"status":"ok","saved":["a"],"skipped":[],"bytes":11}`))
+				default:
+					return fmt.Errorf("unexpected request %q", req.Type)
+				}
+				return nil
+			}
+			i.performRestore(false)
+			if _, err := i.shutdown(KernelShutdownOptions{Snapshot: true}); err != nil {
+				t.Fatal(err)
+			}
+			wantRequests, wantContent := []string{"restore"}, "original"
+			if tc.wantSnapshot {
+				wantRequests, wantContent = []string{"restore", "snapshot"}, "replacement"
+			}
+			if !reflect.DeepEqual(requests, wantRequests) {
+				t.Fatalf("requests = %v, want %v", requests, wantRequests)
+			}
+			for _, path := range []string{cfg.Path, cfg.ManifestPath} {
+				got, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if string(got) != wantContent {
+					t.Errorf("%s = %q, want %q", path, got, wantContent)
+				}
+			}
+		})
+	}
+}
 
 func TestFreshCaptureDoesNotShareResultSlices(t *testing.T) {
 	dir := t.TempDir()
