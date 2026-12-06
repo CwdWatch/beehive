@@ -164,7 +164,7 @@ func (v DaemonCommandWire) MarshalJSON() ([]byte, error) {
 	return nil, fmt.Errorf("command wire has no variant")
 }
 func (v *DaemonOutbound) UnmarshalJSON(b []byte) error {
-	typ, e := validateTaggedRequired(b, "type", knownDaemonOutboundTypes, daemonOutboundRequiredFields)
+	typ, e := validateTaggedPresentFields(b, "type", knownDaemonOutboundTypes, daemonOutboundRequiredFields)
 	if e != nil {
 		return e
 	}

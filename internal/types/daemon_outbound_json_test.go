@@ -26,6 +26,35 @@ func TestDaemonSessionSnapshotUnknownFieldRoundTrip(t *testing.T) {
 	}
 }
 
+func TestDaemonOutboundRequiredValueFieldsAllowNull(t *testing.T) {
+	cases := []string{
+		`{"type":"session_event","activeSessionId":"s","event":null}`,
+		`{"type":"side_question_event","activeSessionId":"s","event":null}`,
+		`{"type":"roster_update","changed":null}`,
+		`{"type":"session_attached","activeSessionId":"s","state":null,"messages":[]}`,
+		`{"type":"session_replaced","activeSessionId":"s","state":null,"messages":[]}`,
+	}
+	for _, input := range cases {
+		var outbound DaemonOutbound
+		if err := json.Unmarshal([]byte(input), &outbound); err != nil {
+			t.Fatalf("decode %s: %v", input, err)
+		}
+		got, err := json.Marshal(outbound)
+		if err != nil || string(got) != input {
+			t.Errorf("round trip %s: got %s, %v", input, got, err)
+		}
+	}
+	for _, input := range []string{
+		`{"type":"session_event","activeSessionId":"s"}`,
+		`{"type":"session_event","activeSessionId":null,"event":null}`,
+	} {
+		var outbound DaemonOutbound
+		if err := json.Unmarshal([]byte(input), &outbound); err == nil {
+			t.Errorf("accepted invalid outbound %s", input)
+		}
+	}
+}
+
 func TestDaemonOutboundOptionalNullFieldsOmitted(t *testing.T) {
 	cases := []struct{ input, expected string }{
 		{`{"type":"response","command":"x","success":true,"id":null,"data":null,"error":null,"errorInfo":null,"future":null}`, `{"type":"response","command":"x","success":true,"future":null}`},
