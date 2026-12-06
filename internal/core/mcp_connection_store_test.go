@@ -1,6 +1,10 @@
 package core
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
 
 func TestMcpConnectionApplyVerificationHonorsPendingAttempt(t *testing.T) {
 	s := NewInMemoryMcpConnectionStore()
@@ -18,6 +22,39 @@ func TestMcpConnectionApplyVerificationHonorsPendingAttempt(t *testing.T) {
 	}
 	if got, _ := s.Get("conn"); got.AttemptID == nil || *got.AttemptID != "attempt" {
 		t.Fatalf("record=%+v", got)
+	}
+}
+
+func TestMcpConnectionStoreRejectsMalformedFileBeforeFiltering(t *testing.T) {
+	const valid = `"good":{"connectionId":"good","serviceId":"svc","endpoint":"https://example.test/mcp","label":"Example","status":"pending","createdAt":1,"updatedAt":1}`
+	cases := []struct {
+		name, document string
+		want           int
+	}{
+		{"valid", `{"version":1,"connections":{` + valid + `}}`, 1},
+		{"filtered mismatch", `{"version":1,"connections":{` + valid + `,"other":{"connectionId":"different","serviceId":"svc","endpoint":"e","label":"l","status":"pending","createdAt":1,"updatedAt":1}}}`, 1},
+		{"unknown file field", `{"version":1,"extra":true,"connections":{` + valid + `}}`, 0},
+		{"invalid status", `{"version":1,"connections":{` + valid + `,"bad":{"connectionId":"bad","serviceId":"svc","endpoint":"e","label":"l","status":"unknown","createdAt":1,"updatedAt":1}}}`, 0},
+		{"missing status", `{"version":1,"connections":{` + valid + `,"bad":{"connectionId":"bad","serviceId":"svc","endpoint":"e","label":"l","createdAt":1,"updatedAt":1}}}`, 0},
+		{"negative tool count", `{"version":1,"connections":{` + valid + `,"bad":{"connectionId":"bad","serviceId":"svc","endpoint":"e","label":"l","status":"pending","createdAt":1,"updatedAt":1,"toolCount":-1}}}`, 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "connections.json")
+			if err := os.WriteFile(path, []byte(tc.document), 0600); err != nil {
+				t.Fatal(err)
+			}
+			store := NewMcpConnectionStore(path)
+			if got := len(store.Records()); got != tc.want {
+				t.Fatalf("load: got %d records, want %d", got, tc.want)
+			}
+			if err := store.Remove("absent"); err != nil {
+				t.Fatal(err)
+			}
+			if got := len(NewMcpConnectionStore(path).Records()); got != tc.want {
+				t.Fatalf("mutation: got %d records, want %d", got, tc.want)
+			}
+		})
 	}
 }
 

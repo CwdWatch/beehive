@@ -53,25 +53,56 @@ func (s *McpConnectionStore) Load() {
 	if s.Path == "" {
 		return
 	}
-	s.records = map[string]McpConnectionRecord{}
-	data, e := os.ReadFile(s.Path)
-	if e != nil {
-		return
+	s.records = readMcpConnectionRecords(s.Path)
+}
+
+// readMcpConnectionRecords applies the file-level schema before filtering invalid records.
+func readMcpConnectionRecords(path string) map[string]McpConnectionRecord {
+	records := map[string]McpConnectionRecord{}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return records
 	}
-	var f struct {
-		Version     uint8                          `json:"version"`
-		Connections map[string]McpConnectionRecord `json:"connections"`
+	var root map[string]json.RawMessage
+	if json.Unmarshal(data, &root) != nil || root == nil {
+		return records
 	}
-	if json.Unmarshal(data, &f) != nil || f.Version != 1 {
-		return
-	}
-	s.records = map[string]McpConnectionRecord{}
-	for id, r := range f.Connections {
-		if id == r.ConnectionID && mcpConnectionRecordValid(r) {
-			s.records[id] = r
+	for key := range root {
+		if key != "version" && key != "connections" {
+			return records
 		}
 	}
+	var version uint8
+	if json.Unmarshal(root["version"], &version) != nil || version != 1 {
+		return records
+	}
+	var entries map[string]json.RawMessage
+	if raw, ok := root["connections"]; ok {
+		if json.Unmarshal(raw, &entries) != nil || entries == nil {
+			return records
+		}
+	}
+	for id, raw := range entries {
+		var fields map[string]json.RawMessage
+		var record McpConnectionRecord
+		if json.Unmarshal(raw, &fields) != nil || fields == nil || json.Unmarshal(raw, &record) != nil {
+			return map[string]McpConnectionRecord{}
+		}
+		for _, key := range []string{"connectionId", "serviceId", "endpoint", "label", "status", "createdAt", "updatedAt"} {
+			if value, ok := fields[key]; !ok || string(value) == "null" {
+				return map[string]McpConnectionRecord{}
+			}
+		}
+		if (record.Status != McpConnectionConnected && record.Status != McpConnectionPending && record.Status != McpConnectionError) || (record.ToolCount != nil && *record.ToolCount < 0) {
+			return map[string]McpConnectionRecord{}
+		}
+		if id == record.ConnectionID && mcpConnectionRecordValid(record) {
+			records[id] = record
+		}
+	}
+	return records
 }
+
 func mcpConnectionRecordValid(r McpConnectionRecord) bool {
 	return r.ConnectionID != "" && r.ServiceID != "" && r.Endpoint != "" && r.Label != "" && r.CreatedAt > 0 && r.UpdatedAt > 0
 }
@@ -126,21 +157,7 @@ func (s *McpConnectionStore) mutate(fn func(map[string]McpConnectionRecord)) err
 		next[k] = v
 	}
 	if s.Path != "" {
-		next = make(map[string]McpConnectionRecord)
-		if b, e := os.ReadFile(s.Path); e == nil {
-			var f struct {
-				Version     uint8                          `json:"version"`
-				Connections map[string]McpConnectionRecord `json:"connections"`
-			}
-			if json.Unmarshal(b, &f) == nil && f.Version == 1 {
-				next = make(map[string]McpConnectionRecord, len(f.Connections))
-				for id, record := range f.Connections {
-					if id == record.ConnectionID && mcpConnectionRecordValid(record) {
-						next[id] = record
-					}
-				}
-			}
-		}
+		next = readMcpConnectionRecords(s.Path)
 	}
 	fn(next)
 	if s.Path != "" {
