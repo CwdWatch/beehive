@@ -101,28 +101,35 @@ func snapshotSessionFiles(dir string, cursor *string) (string, []string, int) {
 		}
 	}
 	entries, err := os.ReadDir(dir)
-	files := make([]string, 0)
+	type fileKey struct {
+		path     string
+		modified time.Time
+	}
+	keys := make([]fileKey, 0)
 	if err == nil {
 		for _, entry := range entries {
 			path := filepath.Join(dir, entry.Name())
 			if filepath.Ext(path) == ".jsonl" {
-				if _, err := os.Stat(path); err == nil {
-					files = append(files, path)
+				if info, err := os.Stat(path); err == nil {
+					modified := info.ModTime()
+					if modified.Before(time.Unix(0, 0)) {
+						modified = time.Unix(0, 0)
+					}
+					keys = append(keys, fileKey{path, modified})
 				}
 			}
 		}
 	}
-	sort.Slice(files, func(i, j int) bool {
-		a, errA := os.Stat(files[i])
-		b, errB := os.Stat(files[j])
-		if errA != nil || errB != nil {
-			return files[i] < files[j]
+	sort.Slice(keys, func(i, j int) bool {
+		if keys[i].modified.Equal(keys[j].modified) {
+			return filepath.Base(keys[i].path) < filepath.Base(keys[j].path)
 		}
-		if a.ModTime().Equal(b.ModTime()) {
-			return filepath.Base(files[i]) < filepath.Base(files[j])
-		}
-		return a.ModTime().After(b.ModTime())
+		return keys[i].modified.After(keys[j].modified)
 	})
+	files := make([]string, len(keys))
+	for i, key := range keys {
+		files[i] = key.path
+	}
 	return uuid.NewString(), files, 0
 }
 
