@@ -81,11 +81,11 @@ export async function runRename(entry: RosterEntry, name: string): Promise<boole
   }
 }
 
-export async function openEntry(entry: RosterEntry, openLive: (id: string) => void): Promise<void> {
+export async function openEntry(entry: RosterEntry, openLive: (id: string) => void, launch = false): Promise<void> {
   const s = entry.summary;
   try {
     if (s.activeSessionId) openLive(s.activeSessionId);
-    else await resumeSaved({ path: str(s.sessionFile) || str(s.path), cwd: str(s.cwd) || "/" });
+    else await resumeSaved({ path: str(s.sessionFile) || str(s.path), cwd: str(s.cwd) || "/", launch });
   } catch (error) {
     toast.error(errorText(error));
   }

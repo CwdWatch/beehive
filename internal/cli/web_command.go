@@ -228,7 +228,7 @@ func runWebCommandWith(args webCommandArgs) error {
 		browserURL += "#/sessions?" + picker.Encode()
 	}
 	var launch json.RawMessage
-	if args.startup != nil && (args.startup.Session.NoSession || args.continueSession != "") {
+	if args.startup != nil && (args.startup.Session.NoSession || args.continueSession != "" || args.showSessionPicker) {
 		options := args.startup
 		if options.Session.NoSession && (options.Session.Resume != nil || options.Session.Fork != nil) {
 			return errors.New("interactive --no-session cannot reopen or fork a saved session")
@@ -240,7 +240,7 @@ func runWebCommandWith(args webCommandArgs) error {
 		if err != nil {
 			return err
 		}
-		if args.continueSession != "" {
+		if args.continueSession != "" || args.showSessionPicker {
 			browserURL += "&launch=1"
 		} else {
 			browserURL += "#/initial-launch"

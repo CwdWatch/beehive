@@ -83,6 +83,7 @@ function Row({ node, searching, active, focused, collapsed, renaming, group, onT
 
 export function Sidebar({ onNavigate, sessionDir }: { onNavigate?: () => void; sessionDir?: string }) {
   const route = useRoute();
+  const pickerLaunch = route.name === "sessions" && route.pickerLaunch;
   const roster = useRoster((s) => s.roster);
   const gone = useRoster((s) => s.gone);
   const ready = useRoster((s) => s.ready);
@@ -149,7 +150,7 @@ export function Sidebar({ onNavigate, sessionDir }: { onNavigate?: () => void; s
     const index = visible.findIndex((n) => n.entry.agentId === (cursor ?? visible.find((v) => Boolean(activeId) && v.entry.summary.activeSessionId === activeId)?.entry.agentId));
     const node = visible[index];
     const move = (to: number) => { const next = visible[Math.max(0, Math.min(visible.length - 1, to))]; if (next) { setCursor(next.entry.agentId); treeRef.current?.querySelector(`[data-agent-id="${CSS.escape(next.entry.agentId)}"]`)?.scrollIntoView({ block: "nearest" }); } };
-    const open = (reply: boolean) => node && void openEntry(node.entry, (sid) => navigate({ name: "session", activeSessionId: sid })).then(() => { onNavigate?.(); if (reply) window.setTimeout(() => window.dispatchEvent(new Event("bh:chat-focus")), 100); });
+    const open = (reply: boolean) => node && void openEntry(node.entry, (sid) => navigate({ name: "session", activeSessionId: sid }), pickerLaunch).then(() => { onNavigate?.(); if (reply) window.setTimeout(() => window.dispatchEvent(new Event("bh:chat-focus")), 100); });
     const handled = (): void => e.preventDefault();
     if (e.key === "ArrowDown") { handled(); move(index + 1); }
     else if (e.key === "ArrowUp") { handled(); move(index < 0 ? 0 : index - 1); }
@@ -188,7 +189,7 @@ export function Sidebar({ onNavigate, sessionDir }: { onNavigate?: () => void; s
         renaming={editing?.id === id ? editing.mode : null}
         group={groups[String(entry.summary.sessionId)]}
         onToggle={() => toggle(collapsed, id, setCollapsed)}
-        onOpen={() => void openEntry(entry, (sid) => navigate({ name: "session", activeSessionId: sid })).then(onNavigate)}
+        onOpen={() => void openEntry(entry, (sid) => navigate({ name: "session", activeSessionId: sid }), pickerLaunch).then(onNavigate)}
         onMode={(mode) => setEditing(mode ? { id, mode } : null)}
       />
     );
