@@ -278,6 +278,11 @@ func (w *Worker) HandleWorkerDeliverMessage(payload json.RawMessage) DaemonRespo
 		lane = LaneFollowUp
 	}
 	engine, hasEngine := w.Engine.(*AgentSessionEngine)
+	var senderMap map[string]json.RawMessage
+	_ = json.Unmarshal(delivery.Sender, &senderMap)
+	if senderActive, ok := rawJSONString(senderMap["activeSessionId"]); hasEngine && ok && senderActive != "" {
+		engine.MarkChildReply(senderActive)
+	}
 	inboxOn := hasEngine && inbox_enabled(engine.config.CWD, w.Config.AgentDir)
 	var inbox *core.SessionInbox
 	if inboxOn {
@@ -294,10 +299,7 @@ func (w *Worker) HandleWorkerDeliverMessage(payload json.RawMessage) DaemonRespo
 			return responseFailure(nil, command, "Target session is closed", nil)
 		}
 	}
-	var senderMap map[string]json.RawMessage
-	_ = json.Unmarshal(delivery.Sender, &senderMap)
-	var senderActive, senderParentActive, senderParent string
-	_ = json.Unmarshal(senderMap["activeSessionId"], &senderActive)
+	var senderParentActive, senderParent string
 	_ = json.Unmarshal(senderMap["parentActiveSessionId"], &senderParentActive)
 	_ = json.Unmarshal(senderMap["parentSessionId"], &senderParent)
 	var relationship *core.AgentFamilyRelationship
@@ -314,9 +316,6 @@ func (w *Worker) HandleWorkerDeliverMessage(payload json.RawMessage) DaemonRespo
 	}
 	runtimeKind := w.Core.RuntimeKind
 	w.Mu.Unlock()
-	if senderActive != "" && hasEngine {
-		engine.MarkChildReply(senderActive)
-	}
 	target, _ := json.Marshal(receivingTarget(ReceivingSessionSummary{ActiveSessionID: &activeSessionID, SessionID: sessionID, RuntimeKind: &runtimeKind}))
 	id := core.CreateAgentSessionMessageID()
 	prompt := core.CreateAgentSessionMessagePrompt(core.AgentMessagePromptPayload{Message: delivery.Message, SenderName: delivery.SenderName, FromRelationship: relationship})

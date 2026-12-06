@@ -324,6 +324,32 @@ func TestDirectAgentDeliveryCountsOrdinaryPromptsTowardCapacity(t *testing.T) {
 	}
 }
 
+func TestChildReplyMarkerPrecedesInboxRefusal(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(`{"agentInbox":{"enabled":false}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	children := NewSupervisorChildSessions(nil, "", "", "")
+	children.Register(ChildRecord{
+		ChildID: "child", ActiveSessionID: "active", State: ReseededRunState(RunVerdict{Kind: "done"}),
+		rlmChildRecordExtra: rlmChildRecordExtra{promptAdmitted: true},
+	})
+	engine := &AgentSessionEngine{config: AgentEngineConfig{CWD: dir, AgentDir: dir}, children: children}
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "parent", AgentDir: dir}, engine)
+	worker.Core.Created = true
+	worker.HandleWorkerDeliverMessage(json.RawMessage(`{"message":" ","sender":{"activeSessionId":"active"}}`))
+	if !children.AnyAwaitingReply() {
+		t.Fatal("invalid message marked as a reply")
+	}
+	reply := worker.HandleWorkerDeliverMessage(json.RawMessage(`{"message":"hello","priority":"low","inboxOnly":true,"sender":{"activeSessionId":"active"}}`))
+	if reply.Success || reply.Error == nil || *reply.Error != "Target session inbox is disabled" {
+		t.Fatalf("delivery response = %+v", reply)
+	}
+	if children.AnyAwaitingReply() {
+		t.Fatal("valid child reply did not clear the pending reply marker")
+	}
+}
+
 func TestWorkerDeliveryValidatesWithoutTrimmingMessage(t *testing.T) {
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "s1"}, nil)
 	worker.Core.Created = true
