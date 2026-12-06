@@ -283,6 +283,9 @@ func (w *Worker) wakeQueuedInput() {
 	case w.Work <- struct{}{}:
 	default:
 	}
+	if engine, ok := w.Engine.(interface{ RetryGoalContinuation() bool }); ok {
+		engine.RetryGoalContinuation()
+	}
 	if engine, ok := w.Engine.(interface{ RetryOwedAutonomousContinuation(context.Context) bool }); ok {
 		engine.RetryOwedAutonomousContinuation(context.Background())
 	}
