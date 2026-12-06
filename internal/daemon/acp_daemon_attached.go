@@ -904,6 +904,9 @@ func startAttachedAcpWriter(frames <-chan map[string]any, output io.Writer) <-ch
 }
 
 func handleAttachedAcpInput(line string, state *AcpDaemonState, backend AcpIncomingBackend, productVersion string, sink AcpFrameSink, handlers, promptHandlers *sync.WaitGroup, events *attachedAcpEventLoop) error {
+	if strings.TrimSpace(line) == "" {
+		return nil
+	}
 	incoming, parseError := ParseLine(line)
 	if parseError != nil {
 		sendAcpFrame(sink, parseError)

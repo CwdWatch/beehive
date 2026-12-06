@@ -10,6 +10,24 @@ import (
 	"time"
 )
 
+func TestAttachedAcpSkipsBlankInputLines(t *testing.T) {
+	state := NewAcpDaemonState(AcpDaemonBinding{})
+	sink := make(AcpFrameSink, 4)
+	var requests, prompts sync.WaitGroup
+	for _, line := range []string{"\n", " \t\r\n", "{invalid}\n"} {
+		if err := handleAttachedAcpInput(line, state, nil, "", sink, &requests, &prompts, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(sink) != 1 {
+		t.Fatalf("got %d responses, want one parse error for the nonblank line", len(sink))
+	}
+	response := <-sink
+	if rpcError, _ := response["error"].(map[string]any); rpcError["code"] != PARSE_ERROR {
+		t.Fatalf("invalid JSON should still return a parse error: %#v", response)
+	}
+}
+
 func TestAcpCancelIsNotificationOnly(t *testing.T) {
 	state := NewAcpDaemonState(AcpDaemonBinding{})
 	sink := make(AcpFrameSink, 1)
