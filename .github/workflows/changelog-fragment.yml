@@ -3,7 +3,7 @@ name: Changelog fragment
 on:
   pull_request:
     types: [opened, synchronize, reopened, labeled, unlabeled]
-    branches: [main]
+    branches: [main, go]
 
 permissions:
   contents: read
@@ -35,10 +35,14 @@ jobs:
               pull_number: pr.number,
               per_page: 100,
             });
-            // What the release ships: the binary's sources (vendor/ is a patched dependency,
-            // install-rust.sh is compiled in) and the payload assemble_artifacts.py stages.
-            const shipped = ["crates/", "vendor/", "install-rust.sh", "beehive-runtime/", "skills/", "workflows/", "plugins/"];
-            const isShipped = (path) => shipped.some((prefix) => path.startsWith(prefix)) && !/\/tests?\//.test(path);
+            // Binary sources, web bundle inputs, and resources staged by the release packager.
+            const shippedDirs = ["cmd/", "internal/", "web/src/", "crates/", "vendor/", "beehive-runtime/", "skills/", "workflows/", "plugins/"];
+            const shippedFiles = ["go.mod", "go.sum", "catalog_embed.go", "changelog_embed.go", "install-rust.sh", "web/index.html", "web/package.json", "web/package-lock.json", "web/tsconfig.json", "web/vite.config.ts"];
+            const isShipped = (path) =>
+              (shippedFiles.includes(path) || shippedDirs.some((prefix) => path.startsWith(prefix))) &&
+              !/\/tests?\//.test(path) &&
+              !path.endsWith("_test.go") &&
+              !/^web\/src\/.*\.test\.[jt]sx?$/.test(path);
             if (!files.some((f) => isShipped(f.filename) || (f.previous_filename !== undefined && isShipped(f.previous_filename)))) {
               core.info("No shipped paths changed; no changelog fragment needed.");
               return;
@@ -64,7 +68,7 @@ jobs:
               }
             }
             core.setFailed(
-              `Shipped paths (${shipped.join(", ")}) changed but no non-empty changelog fragment ` +
+              `Shipped paths (${[...shippedDirs, ...shippedFiles].join(", ")}) changed but no non-empty changelog fragment ` +
                 "was added or modified. Add .changes/<branch-slug>.md containing e.g. " +
                 "`- Fixed the frobnicator dropping input on resize.`, or apply the no-changelog label.",
             );
