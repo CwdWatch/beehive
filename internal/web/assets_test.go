@@ -2,16 +2,30 @@ package web
 
 import (
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 )
+
+func embeddedEntryScript(t *testing.T) string {
+	t.Helper()
+	index, err := bundle.ReadFile("assets/index.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	match := regexp.MustCompile(`src="(/assets/[^"/]+\.js)"`).FindSubmatch(index)
+	if len(match) != 2 {
+		t.Fatal("embedded index does not reference its entry script")
+	}
+	return string(match[1])
+}
 
 func TestAssetsSPAAndAPIHandling(t *testing.T) {
 	state := &appState{}
 	for _, tc := range []struct {
 		path, wantType, wantCache string
 		status                    int
-	}{{"/", "text/html; charset=utf-8", "no-cache", 200}, {"/missing/route", "text/html; charset=utf-8", "no-cache", 200}, {"/api/missing", "", "", 404}, {"/assets/index-Bq24tu4B.js", "text/javascript; charset=utf-8", "public, max-age=31536000, immutable", 200}} {
+	}{{"/", "text/html; charset=utf-8", "no-cache", 200}, {"/missing/route", "text/html; charset=utf-8", "no-cache", 200}, {"/api/missing", "", "", 404}, {embeddedEntryScript(t), "text/javascript; charset=utf-8", "public, max-age=31536000, immutable", 200}} {
 		req := httptest.NewRequest("GET", tc.path, nil)
 		w := httptest.NewRecorder()
 		state.serveAssets(w, req)
@@ -38,7 +52,7 @@ func TestAssetsPreserveURIPath(t *testing.T) {
 	state := &appState{}
 	index := httptest.NewRecorder()
 	state.serveAssets(index, httptest.NewRequest("GET", "/", nil))
-	for _, path := range []string{"/assets/../assets/index-Bq24tu4B.js", "/%61ssets/index-Bq24tu4B.js"} {
+	for _, path := range []string{"/assets/.." + embeddedEntryScript(t), strings.Replace(embeddedEntryScript(t), "/assets/", "/%61ssets/", 1)} {
 		w := httptest.NewRecorder()
 		state.serveAssets(w, httptest.NewRequest("GET", path, nil))
 		if w.Code != index.Code || w.Body.String() != index.Body.String() || w.Header().Get("Content-Type") != index.Header().Get("Content-Type") || w.Header().Get("Cache-Control") != index.Header().Get("Cache-Control") {
