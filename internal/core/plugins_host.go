@@ -42,15 +42,17 @@ type HookAnswer struct {
 	Errors  []string          `json:"errors"`
 }
 type PluginHost struct {
-	python   string
-	dirs     []string
-	env      []string
-	gateOnce sync.Once
-	gate     chan struct{}
-	cmd      *exec.Cmd
-	stdin    io.WriteCloser
-	lines    *bufio.Reader
-	next     uint64
+	python    string
+	dirs      []string
+	env       []string
+	gateOnce  sync.Once
+	gate      chan struct{}
+	closeOnce sync.Once
+	closed    chan struct{}
+	cmd       *exec.Cmd
+	stdin     io.WriteCloser
+	lines     *bufio.Reader
+	next      uint64
 }
 
 func NewPluginHost(projectCwd *string) *PluginHost {
@@ -84,7 +86,10 @@ func (h *PluginHost) start() error {
 	return nil
 }
 func (h *PluginHost) exchangeGate() chan struct{} {
-	h.gateOnce.Do(func() { h.gate = make(chan struct{}, 1) })
+	h.gateOnce.Do(func() {
+		h.gate = make(chan struct{}, 1)
+		h.closed = make(chan struct{})
+	})
 	return h.gate
 }
 
@@ -101,8 +106,15 @@ func (h *PluginHost) call(parent context.Context, method string, params any, lab
 	select {
 	case gate <- struct{}{}:
 		defer func() { <-gate }()
+	case <-h.closed:
+		return nil, os.ErrClosed
 	case <-ctx.Done():
 		return nil, contextError()
+	}
+	select {
+	case <-h.closed:
+		return nil, os.ErrClosed
+	default:
 	}
 	if ctx.Err() != nil {
 		return nil, contextError()
@@ -148,6 +160,12 @@ func (h *PluginHost) call(parent context.Context, method string, params any, lab
 	}()
 	select {
 	case reply := <-ch:
+		select {
+		case <-h.closed:
+			h.stop()
+			return nil, os.ErrClosed
+		default:
+		}
 		if ctx.Err() != nil {
 			h.stop()
 			return nil, contextError()
@@ -157,6 +175,9 @@ func (h *PluginHost) call(parent context.Context, method string, params any, lab
 			return nil, &PluginRouteError{fmt.Sprintf("plugin host failed: %v", reply.err)}
 		}
 		return reply.value, nil
+	case <-h.closed:
+		h.stop()
+		return nil, os.ErrClosed
 	case <-ctx.Done():
 		h.stop()
 		return nil, contextError()
@@ -175,6 +196,7 @@ func (h *PluginHost) stop() {
 // Close stops the persistent plugin host process owned by a session engine.
 func (h *PluginHost) Close() {
 	gate := h.exchangeGate()
+	h.closeOnce.Do(func() { close(h.closed) })
 	gate <- struct{}{}
 	defer func() { <-gate }()
 	h.stop()

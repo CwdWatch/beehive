@@ -276,4 +276,7 @@ func (session *AgentSession) Close() {
 	if session.RefinementCancel != nil {
 		session.RefinementCancel.Abort()
 	}
+	if session.Plugins != nil && session.Plugins.Host != nil {
+		session.Plugins.Host.Close()
+	}
 }

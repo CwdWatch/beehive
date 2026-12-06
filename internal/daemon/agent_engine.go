@@ -281,7 +281,11 @@ func (e *AgentSessionEngine) Close() {
 	e.ClearInbox()
 	e.MarkSessionClosed()
 	e.AbortInFlightTurn()
+	handles := e.BuiltHandles()
 	e.sessionBuildMu.Unlock()
+	if handles != nil && handles.Session != nil && handles.Session.Session != nil {
+		handles.Session.Session.Close()
+	}
 	e.pluginHostMu.Lock()
 	host := e.pluginHost
 	e.pluginHost = nil

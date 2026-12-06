@@ -10,6 +10,21 @@ import (
 	"github.com/csmoke66/beehive/internal/types"
 )
 
+func TestClosedEngineDoesNotStartNewPluginHosts(t *testing.T) {
+	engine := &AgentSessionEngine{}
+	engine.SetCoreSessionFactory(nil, func(context.Context, types.Model) (any, error) {
+		t.Fatal("closed engine started constructing a core session")
+		return nil, nil
+	})
+	engine.Close()
+	if err := engine.EnsureCoreSessionAsync(context.Background(), types.Model{}); err == nil {
+		t.Fatal("closed engine accepted a core session build")
+	}
+	if host, err := engine.pluginHostInstance(); host != nil || err == nil {
+		t.Fatal("closed engine allowed a routing plugin host")
+	}
+}
+
 func TestAgentEventValueSerializesAssistantMessage(t *testing.T) {
 	message := agent.AgentMessage{Assistant: &agent.AssistantMessage{API: "test", Provider: "test", Model: "m", StopReason: agent.StopReasonStop}}
 	event, ok, err := agentEventValue(agent.AgentEvent{Kind: "messageStart", Message: &message})

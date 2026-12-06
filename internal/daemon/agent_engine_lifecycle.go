@@ -136,6 +136,9 @@ func (e *AgentSessionEngine) SetCoreSessionAdopter(adopt func(any) error) {
 func (e *AgentSessionEngine) EnsureCoreSessionAsync(ctx context.Context, model types.Model) error {
 	e.sessionBuildMu.Lock()
 	defer e.sessionBuildMu.Unlock()
+	if e.closed.Load() {
+		return errors.New("session engine is closed")
+	}
 	e.buildMu.Lock()
 	build, adopt := e.coreSessionBuilder, e.adoptCoreSession
 	e.buildMu.Unlock()
@@ -516,6 +519,7 @@ func (e *AgentSessionEngine) RetireSessionRuntime(ctx context.Context) error {
 	}
 	if engine, ok := session.(*core.SessionEngine); ok {
 		engine.Session.DiscardCompactAutoRefine()
+		engine.Session.Close()
 		if engine.Telemetry != nil {
 			_ = engine.Telemetry.End(ctx)
 		}

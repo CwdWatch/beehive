@@ -908,6 +908,7 @@ func (w *Worker) HandleShutdown(ctx context.Context, payload json.RawMessage) Da
 	}
 	if engine, ok := w.Engine.(*AgentSessionEngine); ok {
 		engine.EndTelemetry()
+		engine.Close()
 	}
 	if w.sessionLease != nil {
 		w.sessionLease.Release()

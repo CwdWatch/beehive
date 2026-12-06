@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"fmt"
+	"os"
 
 	"github.com/csmoke66/beehive/internal/core"
 	"github.com/csmoke66/beehive/internal/types"
@@ -67,14 +68,17 @@ func ResolvePluginTurnRoute(router RoutedModel, catalog []RoutedModel, policy Da
 	return *selected, nil
 }
 
-func (e *AgentSessionEngine) pluginHostInstance() *core.PluginHost {
+func (e *AgentSessionEngine) pluginHostInstance() (*core.PluginHost, error) {
 	e.pluginHostMu.Lock()
 	defer e.pluginHostMu.Unlock()
+	if e.closed.Load() {
+		return nil, os.ErrClosed
+	}
 	if e.pluginHost == nil {
 		cwd := e.config.CWD
 		e.pluginHost = core.NewPluginHost(&cwd)
 	}
-	return e.pluginHost
+	return e.pluginHost, nil
 }
 
 type pluginTurnRouteResolver func(context.Context, *BuiltHandles, types.Model, PromptRequest) (core.ResolvedImageModel, bool, error)
@@ -152,5 +156,9 @@ func (e *AgentSessionEngine) routeWithPlugin(ctx context.Context, handles *Built
 		ThinkingLevel: types.ModelThinkingLevel(e.EffectiveThinkingLevel()),
 		ServiceTier:   serviceTier,
 	}
-	return core.ResolvePluginRoute(ctx, e.pluginHostInstance(), core.NewPlanUsageSource(e.config.AgentDir), &router, available, facts)
+	host, err := e.pluginHostInstance()
+	if err != nil {
+		return nil, err
+	}
+	return core.ResolvePluginRoute(ctx, host, core.NewPlanUsageSource(e.config.AgentDir), &router, available, facts)
 }
