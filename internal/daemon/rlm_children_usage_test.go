@@ -128,6 +128,43 @@ func TestForgetChildUsageRetainsRegistrationUntilReportPersists(t *testing.T) {
 	}
 }
 
+type retirementUsageSink struct {
+	reports   []RLMChildUsageReport
+	fail      bool
+	forgotten bool
+}
+
+func (s *retirementUsageSink) Record(report RLMChildUsageReport) bool {
+	s.reports = append(s.reports, report)
+	return !s.fail
+}
+func (s *retirementUsageSink) Forget(string) { s.forgotten = true }
+
+func TestForgetChildUsageReadsFinalJournalBeforeForgetting(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "child.jsonl")
+	sessions := NewSupervisorChildSessions(nil, "", "", "")
+	sink := &retirementUsageSink{fail: true}
+	sessions.SetUsageSink(sink)
+	record := &ChildRecord{ChildID: "child", SessionFile: &path}
+	if sessions.forgetChildUsage(record) || sink.forgotten {
+		t.Fatal("forgot registration after journal read failed")
+	}
+	journal := `{"type":"message","id":"final","message":{"role":"assistant","usage":{"input":7,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":7,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}}}}` + "\n"
+	if err := os.WriteFile(path, []byte(journal), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if sessions.forgetChildUsage(record) || sink.forgotten {
+		t.Fatal("forgot registration after sink failure")
+	}
+	sink.fail = false
+	if !sessions.forgetChildUsage(record) || !sink.forgotten {
+		t.Fatal("did not forget after final report persisted")
+	}
+	if len(sink.reports) != 2 || sink.reports[0].ReportID != sink.reports[1].ReportID || len(sink.reports[1].Batches) != 1 || sink.reports[1].Batches[0].Usage.TotalTokens != 7 {
+		t.Fatalf("unexpected final reports: %+v", sink.reports)
+	}
+}
+
 func TestChildUsageEmissionContinuesPastLongJournalRow(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "child.jsonl")

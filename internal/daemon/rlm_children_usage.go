@@ -256,15 +256,12 @@ func (s *SupervisorChildSessions) finishUsageWatch(record *ChildRecord, rearm bo
 
 // forgetChildUsage only drops the producer registration after its final report is persisted.
 func (s *SupervisorChildSessions) forgetChildUsage(record *ChildRecord) bool {
-	if record == nil || record.usageRegistrationForgotten {
+	if record == nil {
 		return true
 	}
 	sink := s.UsageSink()
 	if sink == nil {
 		return true
-	}
-	if record.usage != nil && !EmitChildUsage(record.usage, uuid.NewString(), sink) {
-		return false
 	}
 	record.ensureRLMState()
 	record.emitLock.Lock()
@@ -272,13 +269,27 @@ func (s *SupervisorChildSessions) forgetChildUsage(record *ChildRecord) bool {
 	if record.usageRegistrationForgotten {
 		return true
 	}
-	if record.usage != nil {
-		record.usage.mu.Lock()
-		pending := record.usage.Pending != nil
-		record.usage.mu.Unlock()
-		if pending {
+	if record.SessionFile != nil && *record.SessionFile != "" {
+		rows, err := readChildUsageRows(*record.SessionFile)
+		if err != nil {
 			return false
 		}
+		if record.usage == nil {
+			record.usage = &ChildUsageRecord{ChildID: record.ChildID}
+		}
+		usage := record.usage
+		usage.mu.Lock()
+		if usage.primePending {
+			usage.Rows = rows
+			usage.AttributedRows = len(rows)
+			usage.primePending = false
+		} else if len(rows) > len(usage.Rows) {
+			usage.Rows = append(usage.Rows, rows[len(usage.Rows):]...)
+		}
+		usage.mu.Unlock()
+	}
+	if record.usage != nil && !EmitChildUsage(record.usage, uuid.NewString(), sink) {
+		return false
 	}
 	if forgetter, ok := sink.(interface{ Forget(string) }); ok {
 		forgetter.Forget(record.ChildID)
