@@ -55,7 +55,7 @@ func TestCatalogCompatResolvesNestedRepeatedKeys(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := string(parsed.Models[0].Compat.Raw.Values["openRouterRouting"])
-	want := `{"max_price":{"prompt":9007199254740993},"sort":{"by":"last"}}`
+	want := `{"sort":{"by":"last"},"max_price":{"prompt":9007199254740993}}`
 	if got != want {
 		t.Fatalf("normalized compat = %s, want %s", got, want)
 	}

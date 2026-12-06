@@ -140,7 +140,7 @@ func parseCatalogEntry(raw json.RawMessage) (Model, error) {
 		}
 		// Rust parses through serde_json::Value, which resolves repeated keys at
 		// every depth before preserving compat for downstream consumers.
-		normalizedCompat, err := json.Marshal(compatRaw)
+		normalizedCompat, err := normalizeCatalogCompat(entry.Compat)
 		if err != nil {
 			return Model{}, invalidCatalogEntry()
 		}
@@ -159,6 +159,42 @@ func parseCatalogEntry(raw json.RawMessage) (Model, error) {
 	}
 	return Model{ID: entry.ID, Name: entry.Name, Api: entry.API, Provider: entry.Provider, BaseURL: entry.BaseURL, Reasoning: entry.Reasoning, ThinkingLevelMap: thinkingMap, Input: entry.Input, Cost: types.ModelCost{Input: types.JsNumber(*entry.Cost.Input), Output: types.JsNumber(*entry.Cost.Output), CacheRead: types.JsNumber(*entry.Cost.CacheRead), CacheWrite: types.JsNumber(*entry.Cost.CacheWrite)}, ContextWindow: entry.ContextWindow, MaxTokens: entry.MaxTokens, Featured: entry.Featured, Compat: compat}, nil
 }
+
+// normalizeCatalogCompat resolves duplicate keys without losing the insertion order
+// retained by the reference's serde_json::Map, including in nested objects.
+func normalizeCatalogCompat(raw json.RawMessage) (json.RawMessage, error) {
+	switch bytes.TrimSpace(raw)[0] {
+	case '{':
+		var object types.OrderedObject
+		if err := json.Unmarshal(raw, &object); err != nil {
+			return nil, err
+		}
+		for _, key := range object.Keys {
+			value, err := normalizeCatalogCompat(object.Values[key])
+			if err != nil {
+				return nil, err
+			}
+			object.Set(key, value)
+		}
+		return json.Marshal(object)
+	case '[':
+		var values []json.RawMessage
+		if err := json.Unmarshal(raw, &values); err != nil {
+			return nil, err
+		}
+		for i, value := range values {
+			normalized, err := normalizeCatalogCompat(value)
+			if err != nil {
+				return nil, err
+			}
+			values[i] = normalized
+		}
+		return json.Marshal(values)
+	default:
+		return raw, nil
+	}
+}
+
 func validateCatalogEntry(entry catalogEntry) error {
 	if noControlCharsNonempty(entry.ID, 1024) != nil || noControlCharsNonempty(entry.Name, 1024) != nil || bounded(entry.API, 1, 128) != nil || bounded(entry.Provider, 1, 128) != nil || bounded(entry.BaseURL, 0, 2048) != nil {
 		return invalidCatalogEntry()
