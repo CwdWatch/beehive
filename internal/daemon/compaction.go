@@ -110,25 +110,19 @@ type InterruptedCompactionDisclosure struct {
 
 // InterruptedCompactionDisclosureFromPayload rebuilds the supervisor-declared cancellation row.
 func InterruptedCompactionDisclosureFromPayload(payload json.RawMessage) (*InterruptedCompactionDisclosure, error) {
-	var outer struct {
-		Interrupted *struct {
-			Reason     string  `json:"reason"`
-			DeclaredAt *string `json:"declaredAt"`
-		} `json:"interruptedCompaction"`
-	}
+	var outer any
 	if err := json.Unmarshal(payload, &outer); err != nil {
 		return nil, err
 	}
-	if outer.Interrupted == nil {
-		return nil, nil
-	}
-	reason := outer.Interrupted.Reason
+	object, _ := outer.(map[string]any)
+	record, _ := object["interruptedCompaction"].(map[string]any)
+	reason, _ := record["reason"].(string)
 	if reason != string(CompactionThreshold) && reason != string(CompactionOverflow) && reason != string(CompactionRequested) {
 		return nil, nil
 	}
 	declared := NowISO()
-	if outer.Interrupted.DeclaredAt != nil {
-		declared = *outer.Interrupted.DeclaredAt
+	if value, ok := record["declaredAt"].(string); ok {
+		declared = value
 	}
 	return &InterruptedCompactionDisclosure{Row: map[string]any{"customType": "compaction_outcome", "content": "Compaction cancelled", "display": true, "details": map[string]any{"reason": reason, "outcome": "cancelled"}}, DeclaredAt: declared}, nil
 }

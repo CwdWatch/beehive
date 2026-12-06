@@ -20,11 +20,15 @@ func TestInterruptedCompactionDisclosureFromPayload(t *testing.T) {
 	if string(actual) != string(expected) {
 		t.Fatalf("row %s; want %s", actual, expected)
 	}
-	for _, payload := range []string{`{}`, `{"interruptedCompaction":{"reason":"manual"}}`, `{"interruptedCompaction":{"reason":"other"}}`} {
+	for _, payload := range []string{`{}`, `{"interruptedCompaction":{"reason":"manual"}}`, `{"interruptedCompaction":{"reason":"other"}}`, `{"interruptedCompaction":42}`, `{"interruptedCompaction":{"reason":42}}`} {
 		got, err := InterruptedCompactionDisclosureFromPayload(json.RawMessage(payload))
 		if err != nil || got != nil {
 			t.Fatalf("payload %s: got %#v err %v", payload, got, err)
 		}
+	}
+	got, err = InterruptedCompactionDisclosureFromPayload(json.RawMessage(`{"interruptedCompaction":{"reason":"threshold","declaredAt":42}}`))
+	if err != nil || got == nil || got.DeclaredAt == "" {
+		t.Fatalf("non-string declaredAt: got %#v err %v", got, err)
 	}
 }
 
