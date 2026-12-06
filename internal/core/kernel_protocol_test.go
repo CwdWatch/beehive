@@ -22,6 +22,25 @@ func TestParseKernelProtocolEventFrames(t *testing.T) {
 	}
 }
 
+func TestParseKernelProtocolMetadataFixtures(t *testing.T) {
+	id := "req-7"
+	cases := []struct {
+		line string
+		want Event
+	}{
+		{`{"event":"result","id":"req-7","text":"42","extra":true}`, Event{Kind: "result", ID: &id, Text: "42", Data: []byte("null")}},
+		{`{"event":"display","id":"req-7","data":{"mime":"text/plain","value":"hello"}}`, Event{Kind: "display", ID: &id, Data: []byte(`{"mime":"text/plain","value":"hello"}`)}},
+		{`{"event":"error","id":"req-7","ename":"ValueError","evalue":"bad","traceback":["frame",3,"next"]}`, Event{Kind: "error", ID: &id, Data: []byte("null"), Ename: "ValueError", Evalue: "bad", Traceback: []string{"frame", "next"}}},
+		{`{"event":"done","id":"req-7","status":"ok","saved":["x"],"bytes":12}`, Event{Kind: "done", ID: &id, Data: []byte("null"), Fields: []byte(`{"event":"done","id":"req-7","status":"ok","saved":["x"],"bytes":12}`)}},
+	}
+	for _, c := range cases {
+		got, err := ParseEvent(c.line)
+		if err != nil || !reflect.DeepEqual(got, c.want) {
+			t.Errorf("ParseEvent(%s) = %#v, %v; want %#v", c.line, got, err, c.want)
+		}
+	}
+}
+
 func TestParseKernelProtocolNullValues(t *testing.T) {
 	for _, kind := range []string{"result", "host_request", "done"} {
 		if _, err := ParseEvent(`{"event":"` + kind + `","id":null}`); err == nil {
