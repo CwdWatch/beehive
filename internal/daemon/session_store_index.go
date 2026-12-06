@@ -4,11 +4,13 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+
+	"github.com/google/uuid"
 )
 
 // AppendEntry adds an in-memory row to the active parent chain.
 func (s *SessionFile) AppendEntry(kind string, fields map[string]json.RawMessage, timestamp string) string {
-	id := newSessionStoreEntryID(s.byID)
+	id := s.nextEntryID()
 	var parent *string
 	if s.LeafID != "" {
 		p := s.LeafID
@@ -24,6 +26,14 @@ func (s *SessionFile) AppendEntry(kind string, fields map[string]json.RawMessage
 // AppendMessage appends a message envelope to the in-memory store.
 func (s *SessionFile) AppendMessage(message json.RawMessage, timestamp string) string {
 	return s.AppendEntry("message", map[string]json.RawMessage{"message": message}, timestamp)
+}
+
+func (s *SessionFile) nextEntryID() string {
+	// A retained window cannot check short IDs against the unloaded history.
+	if _, windowed := s.windowView(); windowed {
+		return uuid.NewString()
+	}
+	return newSessionStoreEntryID(s.byID)
 }
 
 // newSessionStoreEntryID produces an unused short entry identifier.

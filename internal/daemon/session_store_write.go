@@ -166,7 +166,7 @@ func (s *SessionFile) persistEntryOrdered(kind string, fields map[string]json.Ra
 	if err := s.confirmChildUsageWrite(); err != nil {
 		return "", err
 	}
-	id := newSessionStoreEntryID(s.byID)
+	id := s.nextEntryID()
 	var parent *string
 	if s.LeafID != "" {
 		p := s.LeafID

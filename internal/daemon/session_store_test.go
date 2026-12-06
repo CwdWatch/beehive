@@ -6,7 +6,52 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/google/uuid"
 )
+
+func TestWindowedSessionAppendsUUIDsWithoutChangingFullStoreIDs(t *testing.T) {
+	dir := t.TempDir()
+	full := NewSessionFile(dir, nil, 0)
+	full.Path = filepath.Join(dir, "session.jsonl")
+	root := full.AppendMessage(json.RawMessage(`{"role":"user","content":"hello","timestamp":1}`), NowISO())
+	if len(root) != 8 {
+		t.Fatalf("full store entry id = %q, want short id", root)
+	}
+	if err := full.Rewrite(); err != nil {
+		t.Fatal(err)
+	}
+	windowed, err := OpenSessionFileWindowed(full.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(windowed.ClearWindowView)
+	if _, ok := windowed.windowView(); !ok {
+		t.Fatal("fixture did not open a window")
+	}
+	start := len(windowed.Entries)
+	first := windowed.AppendThinkingLevelChange("off")
+	if err := windowed.PersistAppended(start); err != nil {
+		t.Fatal(err)
+	}
+	second, err := windowed.PersistEntry("session_state", sessionEntryFields(map[string]any{"state": map[string]string{"status": "active"}}), NowISO())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{first, second} {
+		parsed, err := uuid.Parse(id)
+		if err != nil || parsed.Version() != 4 || parsed.String() != id {
+			t.Fatalf("windowed entry id = %q, want canonical UUIDv4", id)
+		}
+	}
+	loaded, err := OpenSessionFile(full.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := loaded.Branch(); len(got) != 3 || got[0].ID != root || got[1].ID != first || got[2].ID != second {
+		t.Fatalf("reloaded branch does not retain both windowed appends: %+v", got)
+	}
+}
 
 func TestSessionHeaderBoundedAndEntryLoad(t *testing.T) {
 	dir := t.TempDir()
