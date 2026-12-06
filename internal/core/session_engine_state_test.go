@@ -121,6 +121,27 @@ func TestBashNoticeHostValidationAndFactoryProgress(t *testing.T) {
 	}
 }
 
+func TestKernelNoticeJSONCodec(t *testing.T) {
+	command := "echo <&> \u2028 \\u2028"
+	row := CreateAsyncBashCompletionMessage(1, command, 0, 42)
+	want := "[bash-done pid:1 exit:0]\n\nCommand: \"echo <&> \u2028 \\\\u2028\""
+	if row.Content.Text != want {
+		t.Fatalf("content = %q, want %q", row.Content.Text, want)
+	}
+	for _, data := range []string{
+		`{"pid":1,"command":"x","exitCode":null}`,
+		`{"PID":1,"command":"x","exitCode":0}`,
+		`{"pid":1,"command":"x","ExitCode":0}`,
+	} {
+		if _, err := validateBashCompletion(json.RawMessage(data)); err == nil {
+			t.Errorf("accepted %s", data)
+		}
+	}
+	if _, err := validateFactoryProgress(json.RawMessage(`{"RUN_ID":"x","kind":"x","detail":"x"}`)); err == nil {
+		t.Error("accepted case-insensitive factory field")
+	}
+}
+
 func TestFindCutPointKeepsNewestValidBoundary(t *testing.T) {
 	decode := func(raw string) FileEntry {
 		var entry FileEntry

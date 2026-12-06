@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strconv"
+	"strings"
 	"sync"
 	"weak"
 
@@ -20,7 +21,28 @@ type KernelNotice struct {
 // CreateAsyncBashCompletionMessage makes the visible output and structured identity for a background completion.
 func CreateAsyncBashCompletionMessage(pid uint32, command string, exitCode int64, timestamp uint64) CustomMessage {
 	encodedCommand, _ := json.Marshal(command)
-	content := fmt.Sprintf("[bash-done pid:%d exit:%d]\n\nCommand: %s", pid, exitCode, encodedCommand)
+	// encoding/json escapes HTML and line separators, unlike serde_json.
+	var quoted strings.Builder
+	for i := 0; i < len(encodedCommand); i++ {
+		if encodedCommand[i] == '\\' && i+1 < len(encodedCommand) {
+			if encodedCommand[i+1] == '\\' {
+				quoted.Write(encodedCommand[i : i+2])
+				i++
+				continue
+			}
+			if i+6 <= len(encodedCommand) {
+				switch string(encodedCommand[i : i+6]) {
+				case `\u003c`, `\u003e`, `\u0026`, `\u2028`, `\u2029`:
+					value, _ := strconv.ParseUint(string(encodedCommand[i+2:i+6]), 16, 16)
+					quoted.WriteRune(rune(value))
+					i += 5
+					continue
+				}
+			}
+		}
+		quoted.WriteByte(encodedCommand[i])
+	}
+	content := fmt.Sprintf("[bash-done pid:%d exit:%d]\n\nCommand: %s", pid, exitCode, quoted.String())
 	details, _ := json.Marshal(struct {
 		PID      uint32 `json:"pid"`
 		Command  string `json:"command"`
@@ -78,22 +100,17 @@ func RegisterKernelNoticeHostHandlers(notice KernelNoticeSink, consumed BashCons
 	})
 }
 
-type bashConsumedPayload struct {
-	PID     json.RawMessage `json:"pid"`
-	Command json.RawMessage `json:"command"`
-}
-
 func validateBashConsumed(data json.RawMessage) (BashConsumedNotice, error) {
-	var raw bashConsumedPayload
+	var raw map[string]json.RawMessage
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return BashConsumedNotice{}, err
 	}
 	var pid uint64
-	if len(raw.PID) == 0 || json.Unmarshal(raw.PID, &pid) != nil || pid == 0 || pid > uint64(^uint32(0)) {
+	if len(raw["pid"]) == 0 || json.Unmarshal(raw["pid"], &pid) != nil || pid == 0 || pid > uint64(^uint32(0)) {
 		return BashConsumedNotice{}, fmt.Errorf("bash.completed pid must be a positive integer")
 	}
 	var command string
-	if len(raw.Command) == 0 || json.Unmarshal(raw.Command, &command) != nil || command == "" {
+	if len(raw["command"]) == 0 || json.Unmarshal(raw["command"], &command) != nil || command == "" {
 		return BashConsumedNotice{}, fmt.Errorf("bash.completed command must be a non-empty string")
 	}
 	return BashConsumedNotice{PID: uint32(pid), Command: command}, nil
@@ -103,25 +120,18 @@ func validateBashCompletion(data json.RawMessage) (KernelNotice, error) {
 	if err != nil {
 		return KernelNotice{}, err
 	}
-	var raw struct {
-		ExitCode json.RawMessage `json:"exitCode"`
-	}
+	var raw map[string]json.RawMessage
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return KernelNotice{}, err
 	}
 	var exitCode int64
-	if len(raw.ExitCode) == 0 || json.Unmarshal(raw.ExitCode, &exitCode) != nil {
+	if len(raw["exitCode"]) == 0 || string(raw["exitCode"]) == "null" || json.Unmarshal(raw["exitCode"], &exitCode) != nil {
 		return KernelNotice{}, fmt.Errorf("bash.completed exitCode must be an integer")
 	}
 	return BashCompletionNotice(consumed.PID, consumed.Command, exitCode), nil
 }
 func validateFactoryProgress(data json.RawMessage) (KernelNotice, error) {
-	var raw struct {
-		RunID  json.RawMessage `json:"run_id"`
-		Kind   json.RawMessage `json:"kind"`
-		Node   json.RawMessage `json:"node"`
-		Detail json.RawMessage `json:"detail"`
-	}
+	var raw map[string]json.RawMessage
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return KernelNotice{}, err
 	}
@@ -132,21 +142,21 @@ func validateFactoryProgress(data json.RawMessage) (KernelNotice, error) {
 		}
 		return text, nil
 	}
-	runID, err := required("run_id", raw.RunID)
+	runID, err := required("run_id", raw["run_id"])
 	if err != nil {
 		return KernelNotice{}, err
 	}
-	kind, err := required("kind", raw.Kind)
+	kind, err := required("kind", raw["kind"])
 	if err != nil {
 		return KernelNotice{}, err
 	}
-	detail, err := required("detail", raw.Detail)
+	detail, err := required("detail", raw["detail"])
 	if err != nil {
 		return KernelNotice{}, err
 	}
 	var node *string
-	if len(raw.Node) > 0 {
-		value, err := required("node", raw.Node)
+	if len(raw["node"]) > 0 {
+		value, err := required("node", raw["node"])
 		if err != nil {
 			return KernelNotice{}, err
 		}
