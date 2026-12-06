@@ -72,6 +72,13 @@ func TestParseOpenAICompletionUsageReportedCost(t *testing.T) {
 	}
 }
 
+func TestParseOpenAICompletionUsageRejectsFractionalTokenCounts(t *testing.T) {
+	got := ParseOpenAICompletionUsage(map[string]any{"prompt_tokens": 10.5, "completion_tokens": 2.5}, &Model{}, nil)
+	if got != (Usage{}) {
+		t.Fatalf("fractional token counts must be ignored: %#v", got)
+	}
+}
+
 func TestOpenAICompletionProviderAndCacheDefaults(t *testing.T) {
 	var _ Provider = OpenAICompletionsProvider{}
 	t.Setenv("BEEHIVE_CACHE_RETENTION", "long")

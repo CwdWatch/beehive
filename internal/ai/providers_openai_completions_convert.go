@@ -2,6 +2,7 @@ package ai
 
 import (
 	"encoding/json"
+	"math"
 	"strings"
 
 	"github.com/csmoke66/beehive/internal/types"
@@ -262,7 +263,7 @@ func ParseOpenAICompletionUsage(raw map[string]any, model *Model, cacheWriteCost
 	number := func(v any) uint64 {
 		switch n := v.(type) {
 		case float64:
-			if n > 0 {
+			if n > 0 && n < math.Exp2(64) && math.Trunc(n) == n {
 				return uint64(n)
 			}
 		case json.Number:
