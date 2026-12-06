@@ -143,7 +143,9 @@ func (s *SessionPrompt) Edit(e PromptSegmentEdit) error {
 				return fmt.Errorf("Use 1–80 lowercase letters, digits, or underscores for a segment name")
 			}
 		}
-		if exists || next.Added[e.Name] != "" {
+		_, added := next.Added[e.Name]
+		_, persistedDefault := next.Defaults[e.Name]
+		if exists || added || persistedDefault {
 			return fmt.Errorf("Segment %s already exists", e.Name)
 		}
 		if strings.TrimSpace(e.Body) == "" {
