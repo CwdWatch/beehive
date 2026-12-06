@@ -153,11 +153,8 @@ func (w *Worker) HandleWorkerConnection(ctx context.Context, conn net.Conn) erro
 			}
 			return err
 		}
-		var header struct {
-			CommandType string `json:"commandType"`
-			RequestID   string `json:"requestId"`
-		}
-		if err := json.Unmarshal(frame.Header, &header); err != nil {
+		header, err := decodeWorkerCommandHeader(frame.Header)
+		if err != nil {
 			return fmt.Errorf("invalid worker frame header: %w", err)
 		}
 		var decodedPayload any
