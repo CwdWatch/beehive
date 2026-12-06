@@ -12,6 +12,18 @@ func TestMessageTextJoinsTextBlocks(t *testing.T) {
 	}
 }
 
+func TestMessageTimestampMSUsesExactKeyAndUnsignedInteger(t *testing.T) {
+	for _, raw := range []string{`{"Timestamp":1}`, `{"timestamp":null}`, `{"timestamp":-1}`, `{"timestamp":1.5}`} {
+		if got := MessageTimestampMS(json.RawMessage(raw)); got != nil {
+			t.Errorf("timestamp parsed from %s: %d", raw, *got)
+		}
+	}
+	const want = uint64(9007199254740993)
+	if got := MessageTimestampMS(json.RawMessage(`{"timestamp":9007199254740993}`)); got == nil || *got != want {
+		t.Fatalf("timestamp = %v, want %d", got, want)
+	}
+}
+
 func TestSessionActionOmitsEmptyProvenance(t *testing.T) {
 	data, err := json.Marshal(SessionActionSnapshot{Steering: []string{}, FollowUps: []string{}})
 	if err != nil {

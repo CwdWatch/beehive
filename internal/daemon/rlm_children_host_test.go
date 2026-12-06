@@ -81,6 +81,24 @@ func TestChildAnswerFallbackUsesOnlyTextBlocks(t *testing.T) {
 	}
 }
 
+func TestChildAnswerFallbackIgnoresCaseVariantJSONKeys(t *testing.T) {
+	for _, row := range []string{
+		`{"Type":"message","message":{"role":"assistant","content":"malformed"}}`,
+		`{"type":"message","Message":{"role":"assistant","content":"malformed"}}`,
+		`{"type":"message","message":{"Role":"assistant","content":"malformed"}}`,
+		`{"type":"message","message":{"role":"assistant","Content":"malformed"}}`,
+	} {
+		path := filepath.Join(t.TempDir(), "child.jsonl")
+		const valid = `{"type":"message","message":{"role":"assistant","content":"valid"}}` + "\n"
+		if err := os.WriteFile(path, []byte(valid+row), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if got := LastAssistantTextFromFile(path); got != "valid" {
+			t.Errorf("fallback answer = %q after %s, want valid", got, row)
+		}
+	}
+}
+
 func TestChildAnswerFallbackContinuesPastLongJournalRow(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "child.jsonl")
 	const before = `{"type":"message","message":{"role":"assistant","content":"old"}}` + "\n"

@@ -8,11 +8,7 @@ import (
 type AgentMessage = json.RawMessage
 
 func MessageText(message json.RawMessage) string {
-	var v struct {
-		Content json.RawMessage `json:"content"`
-	}
-	_ = json.Unmarshal(message, &v)
-	return ContentToText(v.Content)
+	return ContentToText(rawObject(message)["content"])
 }
 func ContentToText(content json.RawMessage) string {
 	var s string
@@ -37,21 +33,14 @@ func ContentToText(content json.RawMessage) string {
 	return strings.Join(texts, " ")
 }
 func MessageRole(message json.RawMessage) string {
-	var v struct {
-		Role string `json:"role"`
-	}
-	_ = json.Unmarshal(message, &v)
-	if v.Role == "" {
-		return ""
-	}
-	return v.Role
+	return rawStringValue(rawObject(message)["role"])
 }
 func MessageTimestampMS(message json.RawMessage) *uint64 {
-	var v struct {
-		Timestamp *uint64 `json:"timestamp"`
+	var timestamp *uint64
+	if err := json.Unmarshal(rawObject(message)["timestamp"], &timestamp); err != nil {
+		return nil
 	}
-	_ = json.Unmarshal(message, &v)
-	return v.Timestamp
+	return timestamp
 }
 
 type ContextHealthSnapshot struct {

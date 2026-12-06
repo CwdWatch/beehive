@@ -30,13 +30,13 @@ func LastAssistantTextFromFile(sessionFile string) string {
 		if (err != nil && err != io.EOF) || !utf8.Valid(line) {
 			return ""
 		}
-		var row struct {
-			Type    string          `json:"type"`
-			Message json.RawMessage `json:"message"`
-		}
-		if json.Unmarshal(line, &row) == nil && row.Type == "message" && MessageRole(row.Message) == "assistant" {
-			if text := MessageText(row.Message); text != "" {
-				last = text
+		row := rawObject(line)
+		if rawStringValue(row["type"]) == "message" {
+			message := rawObject(row["message"])
+			if rawStringValue(message["role"]) == "assistant" {
+				if text := ContentToText(message["content"]); text != "" {
+					last = text
+				}
 			}
 		}
 		if err == io.EOF {
