@@ -3,6 +3,7 @@ package core
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -24,16 +25,21 @@ func TestNormalizePythonSkillsIncludesSiblingDependencies(t *testing.T) {
 		}
 		return KernelPythonSkill{Name: name, ImportName: name, PackagePath: p, PyprojectPath: file}
 	}
-	main := writeSkill("main", "main-tool", "shared-lib>=1")
-	_ = writeSkill("shared_lib", "shared-lib", "")
-	got := NormalizePythonSkills([]KernelPythonSkill{main})
-	if len(got) != 2 {
-		t.Fatalf("skills=%#v", got)
-	}
-	if got[0].ImportName != "main" && got[1].ImportName != "main" {
-		t.Fatalf("main skill missing: %#v", got)
-	}
-	if got[0].ImportName != "shared_lib" && got[1].ImportName != "shared_lib" {
-		t.Fatalf("sibling missing: %#v", got)
+	for _, tc := range []struct {
+		name           string
+		backDependency string
+	}{
+		{name: "one way"},
+		{name: "cycle", backDependency: "main-tool"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			main := writeSkill("main", "main-tool", "shared-lib>=1")
+			shared := writeSkill("shared_lib", "shared-lib", tc.backDependency)
+			got := NormalizePythonSkills([]KernelPythonSkill{main})
+			want := []BootstrapPythonSkill{toBootstrapSkill(main), toBootstrapSkill(shared)}
+			if !slices.Equal(got, want) {
+				t.Fatalf("skills = %#v, want %#v", got, want)
+			}
+		})
 	}
 }

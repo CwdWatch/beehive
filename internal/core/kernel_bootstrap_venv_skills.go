@@ -116,12 +116,13 @@ func NormalizePythonSkills(skills []KernelPythonSkill) []BootstrapPythonSkill {
 		if _, ok := byKey[key]; ok {
 			return
 		}
+		// Record this skill before following dependencies that may lead back to it.
+		byKey[key] = skill
 		for _, dep := range readPythonSkillDependencyNames(skill) {
 			if sibling, ok := resolveSiblingPythonSkillDependency(skill, dep); ok {
 				add(sibling)
 			}
 		}
-		byKey[key] = skill
 	}
 	for _, skill := range skills {
 		add(toBootstrapSkill(skill))
