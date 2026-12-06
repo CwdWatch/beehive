@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"reflect"
 	"testing"
 
 	"github.com/csmoke66/beehive/internal/agent"
@@ -24,6 +25,22 @@ func TestRPCSetSessionNameReleasesHandleOnce(t *testing.T) {
 	})
 	if !handled || response["success"] != true {
 		t.Fatalf("rename response = %#v, handled = %v", response, handled)
+	}
+}
+
+func TestRPCLiveSessionStatsCountsCompactionSpend(t *testing.T) {
+	manager := core.NewSessionManager(t.TempDir())
+	_, err := manager.AppendCompaction(types.CompactionEntry{Summary: "summary", Usage: &types.Usage{Input: 17, Output: 3, Cost: types.UsageCost{Total: 0.25}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stats := rpcLiveSessionStats(manager, nil, 0)
+	want := map[string]uint64{"input": 17, "output": 3, "cacheRead": 0, "cacheWrite": 0, "total": 20}
+	if !reflect.DeepEqual(stats["tokens"], want) || stats["cost"] != 0.25 {
+		t.Fatalf("compaction spend = %#v, cost = %#v", stats["tokens"], stats["cost"])
+	}
+	if _, ok := stats["contextUsage"]; ok {
+		t.Fatal("contextUsage must be omitted when the model has no context window")
 	}
 }
 

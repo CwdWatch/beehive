@@ -411,6 +411,11 @@ func rpcLiveSessionStats(manager *core.SessionManager, messages []json.RawMessag
 		all = rpcCoreEntries(manager.GetAllEntries())
 	}
 	_, spend := ComputeOwnAndTotalUsage(branch, all)
+	for _, entry := range branch {
+		if entry.Type == "compaction" {
+			addFoldUsage(&spend, rawUsage(usageRawMessage(entry.Fields["usage"])))
+		}
+	}
 	sessionFile := any(nil)
 	if file := manager.GetSessionFile(); file != nil {
 		sessionFile = *file
