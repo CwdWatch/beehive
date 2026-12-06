@@ -394,7 +394,7 @@ func (s *Supervisor) detachClientFromWorker(selector, clientID string) {
 // DispatchClientCommand parses one envelope, updates sticky client identity, and returns its
 // ordered response frames without blocking the connection's event writer.
 func (s *Supervisor) DispatchClientCommand(ctx context.Context, connection *clientConnection, line string) ClientDispatchResult {
-	envelope, err := ParseDaemonCommandLine(line)
+	envelope, err := parseDaemonCommandLine(line /*requireEnvelope*/, true)
 	if err != nil {
 		id, commandType := salvageClientEnvelope(line, err)
 		response := ResponseFailure(id, commandType, err.Error(), nil)

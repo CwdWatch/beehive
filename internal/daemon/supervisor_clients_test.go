@@ -9,6 +9,24 @@ import (
 	"testing"
 )
 
+func TestDispatchRejectsBareSupervisorCommands(t *testing.T) {
+	s := &Supervisor{}
+	s.shuttingDown.Store(true)
+	result := s.DispatchClientCommand(context.Background(), &clientConnection{}, `{"id":"req","type":"list"}`)
+	if len(result.Frames) != 1 {
+		t.Fatalf("frames = %q", result.Frames)
+	}
+	var reply struct {
+		ID, Command, Error string
+	}
+	if err := json.Unmarshal(result.Frames[0], &reply); err != nil {
+		t.Fatal(err)
+	}
+	if reply.ID != "req" || reply.Command != "parse" || reply.Error != "Daemon commands require protocol 7 or newer" {
+		t.Fatalf("unexpected reply: %s", result.Frames[0])
+	}
+}
+
 func TestDispatchPreservesExplicitEmptyRequestID(t *testing.T) {
 	s := &Supervisor{}
 	s.shuttingDown.Store(true)

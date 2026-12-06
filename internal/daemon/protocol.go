@@ -240,20 +240,28 @@ type ParsedDaemonCommand struct {
 }
 
 func ParseDaemonCommandLine(line string) (ParsedDaemonCommand, error) {
+	return parseDaemonCommandLine(line /*requireEnvelope*/, false)
+}
+
+func parseDaemonCommandLine(line string, requireEnvelope bool) (ParsedDaemonCommand, error) {
 	var decoded any
 	if err := json.Unmarshal([]byte(line), &decoded); err != nil {
 		return ParsedDaemonCommand{}, DaemonEnvelopeParseError{Kind: "invalid", Message: fmt.Sprintf("invalid JSON: %v", err)}
 	}
 	var value map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(line), &value); err != nil || value == nil {
+	_ = json.Unmarshal([]byte(line), &value)
+	var typ string
+	_ = json.Unmarshal(value["type"], &typ)
+	if requireEnvelope && typ != "command" {
+		return ParsedDaemonCommand{}, DaemonEnvelopeParseError{Kind: "protocol_too_old", MinimumVersion: DaemonCommandEnvelopeMinProtocolVersion}
+	}
+	if value == nil {
 		return ParsedDaemonCommand{}, DaemonEnvelopeParseError{Kind: "unknown_command", Message: "unknown"}
 	}
 	var id *string
 	var protocol types.DaemonProtocolInfo
 	var clientID *string
 	var command json.RawMessage
-	var typ string
-	_ = json.Unmarshal(value["type"], &typ)
 	if typ == "command" {
 		if err := json.Unmarshal(value["id"], &id); err != nil || id == nil {
 			return ParsedDaemonCommand{}, DaemonEnvelopeParseError{Kind: "invalid", Message: "command envelope is missing id"}
@@ -315,16 +323,7 @@ func IsUnknownActiveSession(message string) bool {
 func ProcessStartID(pid uint32) *string { return types.ProcessStartID(pid) }
 
 func ParseSupervisorCommandLine(line string) (types.DaemonCommandEnvelope, error) {
-	var root any
-	if err := json.Unmarshal([]byte(line), &root); err != nil {
-		_, parseErr := ParseDaemonCommandLine(line)
-		return types.DaemonCommandEnvelope{}, parseErr
-	}
-	frame, ok := root.(map[string]any)
-	if !ok || frame["type"] != "command" {
-		return types.DaemonCommandEnvelope{}, DaemonEnvelopeParseError{Kind: "protocol_too_old", MinimumVersion: DaemonCommandEnvelopeMinProtocolVersion}
-	}
-	parsed, err := ParseDaemonCommandLine(line)
+	parsed, err := parseDaemonCommandLine(line /*requireEnvelope*/, true)
 	if err != nil {
 		return types.DaemonCommandEnvelope{}, err
 	}

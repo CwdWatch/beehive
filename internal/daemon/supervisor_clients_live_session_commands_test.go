@@ -35,7 +35,7 @@ func TestAbortCompactionAcknowledgesBeforeWorkerReply(t *testing.T) {
 	result := make(chan ClientDispatchResult, 1)
 	go func() {
 		connection := &clientConnection{id: "test", pause: NewClientConnectionState()}
-		result <- s.DispatchClientCommand(ctx, connection, `{"id":"abort","type":"abort_compaction","activeSessionId":"worker"}`)
+		result <- s.DispatchClientCommand(ctx, connection, `{"type":"command","id":"abort","protocol":{"name":"beehive.daemon","version":7},"command":{"type":"abort_compaction","activeSessionId":"worker"}}`)
 	}()
 	request, err := requests.receive(ctx)
 	if err != nil || request.CommandType != "abort_compaction" {
@@ -76,7 +76,7 @@ func TestLiveSessionStageLeavesOrdinaryPromptToGenericRouter(t *testing.T) {
 func TestDispatchClientCommandRejectsNonStringAdmissionID(t *testing.T) {
 	s := &Supervisor{}
 	connection := &clientConnection{id: "conn", pause: NewClientConnectionState()}
-	result := s.DispatchClientCommand(context.Background(), connection, `{"id":"prompt-1","type":"prompt","activeSessionId":"session-1","message":"hi","admissionId":3}`)
+	result := s.DispatchClientCommand(context.Background(), connection, `{"type":"command","id":"prompt-1","protocol":{"name":"beehive.daemon","version":7},"command":{"type":"prompt","activeSessionId":"session-1","message":"hi","admissionId":3}}`)
 	if len(result.Frames) != 1 {
 		t.Fatalf("malformed admission response = %#v", result)
 	}
