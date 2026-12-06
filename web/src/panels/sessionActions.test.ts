@@ -17,6 +17,11 @@ it("reuses claimed launch settings after a failed create", async () => {
   try {
     const saved = { path: "/saved.jsonl", cwd: "/project", launch: true };
     await expect(resumeSaved(saved)).rejects.toThrow("create refused");
+    const originalHash = location.hash;
+    location.hash = "#/sessions?continue=other&launch=1";
+    await expect(resumeSaved({ ...saved, path: "/other.jsonl" })).rejects.toThrow("Launch options belong to another saved session");
+    expect(wire.call).toHaveBeenCalledTimes(1);
+    location.hash = originalHash;
     await resumeSaved(saved);
     expect(fetch).toHaveBeenCalledTimes(1);
     expect(fetch).toHaveBeenCalledWith("/api/initial-launch", { method: "POST", credentials: "same-origin" });

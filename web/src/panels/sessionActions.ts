@@ -41,19 +41,27 @@ export async function openSession(activeSessionId: string): Promise<void> {
 }
 
 type ContinueLaunch = { config: Record<string, unknown>; prompt: CommandBody | null };
-let continueLaunch: Promise<ContinueLaunch> | undefined;
+let continueLaunch: { path: string; claim: Promise<ContinueLaunch> } | undefined;
 
 /** Resume a saved session file (its recorded cwd) and open it. */
 export async function resumeSaved(saved: { path: string; cwd: string; launch?: boolean }): Promise<void> {
   const initialHash = location.hash;
   let id: string;
   try {
-    const launch = saved.launch
-      ? await (continueLaunch ??= send<ContinueLaunch>("/initial-launch", { method: "POST" }).catch(error => {
+    let launch: ContinueLaunch | undefined;
+    if (saved.launch) {
+      if (continueLaunch && continueLaunch.path !== saved.path) {
+        throw new Error("Launch options belong to another saved session");
+      }
+      continueLaunch ??= {
+        path: saved.path,
+        claim: send<ContinueLaunch>("/initial-launch", { method: "POST" }).catch(error => {
           continueLaunch = undefined;
           throw error;
-        }))
-      : undefined;
+        }),
+      };
+      launch = await continueLaunch.claim;
+    }
     if (location.hash !== initialHash) return;
     id = await createSession({ cwd: saved.cwd, sessionPath: saved.path, launchConfig: launch?.config });
     if (launch && location.hash === initialHash) {
