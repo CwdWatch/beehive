@@ -242,7 +242,7 @@ func (operations supervisorWorkerLaunchOperations) RecordCreatedWorker(_ context
 			value := descriptor.SessionFile
 			sessionFile = &value
 		}
-		operations.supervisor.sessionBindings.record(descriptor.RootActiveSessionID, descriptor.RootSessionID, sessionFile)
+		operations.supervisor.RecordSessionBinding(descriptor.RootActiveSessionID, descriptor.RootSessionID, sessionFile)
 	}
 	return nil
 }

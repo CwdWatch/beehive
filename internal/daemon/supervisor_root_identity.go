@@ -250,7 +250,7 @@ func (state *supervisorResidentIdentityState) MarkIdentityPersistPending(value b
 }
 func (state *supervisorResidentIdentityState) RecordIdentityBinding(id, file string) {
 	active := state.resident.WorkerID
-	state.supervisor.sessionBindings.record(active, &id, &file)
+	state.supervisor.RecordSessionBinding(active, &id, &file)
 }
 func (state *supervisorResidentIdentityState) IdentityPersistPending() bool {
 	return state.resident.identityPersistPending
