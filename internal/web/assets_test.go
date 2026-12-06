@@ -26,6 +26,14 @@ func TestAssetsSPAAndAPIHandling(t *testing.T) {
 		}
 	}
 }
+func TestMissingAPIAssetHasEmptyBody(t *testing.T) {
+	w := httptest.NewRecorder()
+	(&appState{}).serveAssets(w, httptest.NewRequest("GET", "/api/missing", nil))
+	if w.Code != 404 || w.Body.Len() != 0 || w.Header().Get("Content-Type") != "" {
+		t.Fatalf("status=%d body=%q content type=%q", w.Code, w.Body.String(), w.Header().Get("Content-Type"))
+	}
+}
+
 func TestAssetContentTypes(t *testing.T) {
 	for ext, want := range map[string]string{"html": "text/html; charset=utf-8", "mjs": "text/javascript; charset=utf-8", "map": "application/json", "woff": "font/woff", "bin": "application/octet-stream"} {
 		if got := assetContentType("file." + ext); got != want {

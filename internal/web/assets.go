@@ -44,7 +44,7 @@ func assetContentType(name string) string {
 func (s *appState) serveAssets(w http.ResponseWriter, r *http.Request) {
 	name := strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/")
 	if strings.HasPrefix(name, "api/") {
-		http.NotFound(w, r)
+		w.WriteHeader(http.StatusNotFound)
 		return
 	}
 	if name != "" {
