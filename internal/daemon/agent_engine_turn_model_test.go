@@ -68,6 +68,50 @@ func TestResolveModelTurnCandidatesFiltersByAllowlistAndPreservesConfiguredOrder
 	}
 }
 
+func TestProductionPromptResumesQuotaParkAfterSuccess(t *testing.T) {
+	for _, tc := range []struct {
+		prompt     string
+		wantMarker bool
+	}{
+		{"try again", true},
+		{core.QuotaResumeMarkerText, false},
+	} {
+		t.Run(tc.prompt, func(t *testing.T) {
+			dir := t.TempDir()
+			engine, err := NewAgentSessionEngine(AgentEngineConfig{CWD: dir, AgentDir: dir,
+				FauxScript: new(`{"responses":["recovered"]}`), TelemetryDisabled: new(true)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer engine.Close()
+			ctx := context.Background()
+			model, err := engine.ResolveModel()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := engine.EnsureCoreSessionAsync(ctx, model); err != nil {
+				t.Fatal(err)
+			}
+			engine.SetQuotaPark(&QuotaParkState{ParkCount: 1, ResumeAtMS: uint64(time.Now().Add(time.Hour).UnixMilli())})
+			var markers []string
+			engine.SetWorkerCallbacks(EngineCallbacks{GoalAdmission: func(work any) {
+				if admitted, ok := work.(GoalTurnEndWork); ok {
+					markers = append(markers, admitted.Request.Message)
+				}
+			}})
+			if err := engine.RunPrompt(ctx, PromptRequest{Message: tc.prompt, Source: "user"}, func(EngineEvent) bool { return true }); err != nil {
+				t.Fatal(err)
+			}
+			if engine.QuotaPark() != nil {
+				t.Fatal("successful live turn retained the quota park")
+			}
+			if tc.wantMarker && !reflect.DeepEqual(markers, []string{core.QuotaResumeMarkerText}) || !tc.wantMarker && len(markers) != 0 {
+				t.Fatalf("unexpected resume markers: %q", markers)
+			}
+		})
+	}
+}
+
 func TestRunModelTurnResumesQuotaParkAfterSuccess(t *testing.T) {
 	for _, test := range []struct {
 		name       string

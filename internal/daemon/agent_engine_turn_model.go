@@ -214,16 +214,7 @@ func (e *AgentSessionEngine) RunModelTurn(ctx context.Context, options ModelTurn
 	if turn.Kind != AgentTurnSettled {
 		return turn
 	}
-	wakeProbe := options.Prompt.Text == core.QuotaResumeMarkerText
-	if marker := e.ResumeQuotaParkAfterModelCall(wakeProbe); marker != "" {
-		callbacks := e.WorkerCallbacks()
-		if callbacks.GoalAdmission != nil {
-			callbacks.GoalAdmission(GoalTurnEndWork{
-				Text:    marker,
-				Request: PromptRequest{Message: marker, Source: "user"},
-			})
-		}
-	}
+	e.resumeQuotaParkForPrompt(options.Prompt.Text)
 	return turn
 }
 

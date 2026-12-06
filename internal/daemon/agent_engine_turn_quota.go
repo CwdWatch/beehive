@@ -307,6 +307,17 @@ func (e *AgentSessionEngine) ResumeQuotaParkAfterModelCall(wakeProbe bool) strin
 	return core.QuotaResumeMarkerText
 }
 
+// resumeQuotaParkForPrompt schedules the marker only for early success, not a wake probe.
+func (e *AgentSessionEngine) resumeQuotaParkForPrompt(prompt string) {
+	marker := e.ResumeQuotaParkAfterModelCall(prompt == core.QuotaResumeMarkerText)
+	if marker == "" {
+		return
+	}
+	if admit := e.WorkerCallbacks().GoalAdmission; admit != nil {
+		admit(GoalTurnEndWork{Text: marker, Request: PromptRequest{Message: marker, Source: "user"}})
+	}
+}
+
 // CurrentQuotaParkPolicy resolves the live merged wait-for-usage settings.
 func (e *AgentSessionEngine) CurrentQuotaParkPolicy() core.ProviderParkPolicy {
 	settings := core.NewSettingsManager(core.NewFileSettingsStorage(e.lifecycle.CWD(), e.config.AgentDir))

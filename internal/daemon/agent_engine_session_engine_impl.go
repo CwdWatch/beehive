@@ -327,6 +327,9 @@ func (e *AgentSessionEngine) runPromptInner(ctx context.Context, admission TurnA
 		return context.Canceled
 	}
 	if settledAssistant.Load() && !abortedAssistant.Load() && !terminalErrorAssistant.Load() && !errors.Is(promptErr, context.Canceled) {
+		if promptErr == nil {
+			e.resumeQuotaParkForPrompt(request.Message)
+		}
 		workUnsettled := e.refreshGoalContinuationWork()
 		if _, err := e.admitGoalContinuation(ctx, core.ContinuationTriggerTurnEnd, workUnsettled); err != nil {
 			return errors.Join(promptErr, err)
