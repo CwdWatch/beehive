@@ -9,8 +9,33 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+	"testing/synctest"
 	"time"
 )
+
+func TestAdoptedWorkerExitReapsItsOrphanJournal(t *testing.T) {
+	// This positive PID is beyond the native allocation range. Use an empty
+	// journal so the test never signals any process.
+	const pid = 1 << 30
+	if alive, err := IsProcessAlive(pid); alive || err != nil {
+		t.Skipf("fixture PID is not known to be dead: alive=%t, error=%v", alive, err)
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "orphans.jsonl")
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	worker := NewResidentWorker("worker", WorkerDescriptor{PID: pid, OrphanProcessJournalPath: &path}, "")
+	supervisor := &Supervisor{log: NewRotatingLog(filepath.Join(dir, "daemon.log"))}
+	supervisor.shuttingDown.Store(true)
+	synctest.Test(t, func(t *testing.T) {
+		supervisor.spawnMonitor(worker, nil, pid, OrphanGenerationFromDescriptor(pid, &path))
+		synctest.Wait()
+	})
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("adopted worker's orphan journal was not reaped: %v", err)
+	}
+}
 
 func TestRetireWorkerReadsInterruptedWorkWithoutTakingWriterLock(t *testing.T) {
 	pid := uint32(os.Getpid())

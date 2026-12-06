@@ -1004,7 +1004,7 @@ func (s *Supervisor) spawnMonitor(w *ResidentWorker, process WorkerProcess, adop
 			return
 		}
 		status := "unknown"
-		processWaitSucceeded := false
+		exitObserved := false
 		if process != nil {
 			waiter, ok := process.(interface{ Wait() error })
 			if !ok {
@@ -1013,7 +1013,7 @@ func (s *Supervisor) spawnMonitor(w *ResidentWorker, process WorkerProcess, adop
 			}
 			if err := waiter.Wait(); err == nil {
 				status = "normal"
-				processWaitSucceeded = true
+				exitObserved = true
 			} else {
 				status = "crash"
 			}
@@ -1022,6 +1022,7 @@ func (s *Supervisor) spawnMonitor(w *ResidentWorker, process WorkerProcess, adop
 				status = "crash"
 			} else if err := core.WaitForExit(ctx, int(adoptedPID)); err == nil {
 				status = "crash"
+				exitObserved = true
 			} else {
 				s.logLine(fmt.Sprintf("session worker %s: kernel exit watch unavailable (%v); polling liveness every 30s", w.WorkerID, err))
 				for {
@@ -1031,6 +1032,7 @@ func (s *Supervisor) spawnMonitor(w *ResidentWorker, process WorkerProcess, adop
 					}
 					if !alive {
 						status = "crash"
+						exitObserved = true
 						break
 					}
 					timer := time.NewTimer(30 * time.Second)
@@ -1043,7 +1045,7 @@ func (s *Supervisor) spawnMonitor(w *ResidentWorker, process WorkerProcess, adop
 				}
 			}
 		}
-		if processWaitSucceeded && orphan != nil {
+		if exitObserved && orphan != nil {
 			core.ReapWorkerOrphanProcesses(orphan.Path, int(orphan.PID))
 		}
 		if process == nil && adoptedPID != 0 && w.DescriptorSnapshot().PID != adoptedPID {

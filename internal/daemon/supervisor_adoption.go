@@ -166,7 +166,7 @@ func (s *Supervisor) adoptPersistedWorker(ctx context.Context, path string, desc
 	if child != nil {
 		s.spawnMonitor(resident, child, uint64(child.ID()), nil)
 	} else {
-		s.spawnMonitor(resident, nil, pid, nil)
+		s.spawnMonitor(resident, nil, pid, OrphanGenerationFromDescriptor(pid, descriptor.OrphanProcessJournalPath))
 	}
 	s.refreshRosterEntry(ctx, resident)
 	s.logLine(fmt.Sprintf("adopted session worker %s (was alive: %t)", workerID, alive))
