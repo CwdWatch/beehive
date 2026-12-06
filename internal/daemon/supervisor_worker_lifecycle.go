@@ -372,21 +372,7 @@ func (s *Supervisor) WorkerConnectionIsCurrent(resident *ResidentWorker, epoch u
 	return resident.ConnectionIsCurrent(epoch)
 }
 func (s *Supervisor) DeclareWorkerCompactionTerminal(_ context.Context, resident *ResidentWorker) {
-	terminal := resident.Compaction().ObserveWorkerGone()
-	if terminal == nil || s.compactionJournal == nil {
-		return
-	}
-	descriptor := resident.DescriptorSnapshot()
-	var sessionFile *string
-	if descriptor.SessionFile != "" {
-		sessionFile = &descriptor.SessionFile
-	}
-	record := TerminalCompactionRecord{Version: 1, Type: "terminal_compaction", ActiveSessionID: terminal.ActiveSessionID, SessionFile: sessionFile, Reason: terminal.Reason, DeclaredAt: NowISO()}
-	if err := s.compactionJournal.Declare(record); err != nil {
-		s.logLine(fmt.Sprintf("failed to journal terminal compaction for %s: %v", terminal.ActiveSessionID, err))
-		return
-	}
-	s.noteCompactionAbortDeclared()
+	s.declareCompactionTerminal(resident, resident.Compaction().ObserveWorkerGone)
 }
 func (s *Supervisor) ResolvePendingWorkerReply(_ context.Context, resident *ResidentWorker, id string, reply WorkerRelay) {
 	resident.ResolvePending(id, WorkerReply{Relayed: &reply})
@@ -398,7 +384,19 @@ func (s *Supervisor) ObserveWorkerCompactionEvent(_ context.Context, resident *R
 			go s.watchUnresolvedCompactionAbort(resident, epoch)
 		}
 	case "compaction_end":
+		journal := s.compactionJournal
+		if journal == nil {
+			resident.Compaction().ObserveEnd()
+			return nil
+		}
+		journal.mu.Lock()
 		resident.Compaction().ObserveEnd()
+		err := journal.consumeLocked(active)
+		journal.mu.Unlock()
+		if err != nil {
+			s.logLine(fmt.Sprintf("terminal compaction journal clear failed for %q: %v", active, err))
+			return err
+		}
 	}
 	return nil
 }

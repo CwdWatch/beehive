@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -145,6 +146,10 @@ func OpenTerminalCompactionJournal(path string) (*TerminalCompactionJournal, err
 func (j *TerminalCompactionJournal) Declare(record TerminalCompactionRecord) error {
 	j.mu.Lock()
 	defer j.mu.Unlock()
+	return j.declareLocked(record)
+}
+
+func (j *TerminalCompactionJournal) declareLocked(record TerminalCompactionRecord) error {
 	if record.Reason == "manual" {
 		if _, ok := j.records[record.ActiveSessionID]; ok {
 			return nil
@@ -220,6 +225,10 @@ func (j *TerminalCompactionJournal) Pending(activeSessionID string) (TerminalCom
 func (j *TerminalCompactionJournal) Consume(activeSessionID string) error {
 	j.mu.Lock()
 	defer j.mu.Unlock()
+	return j.consumeLocked(activeSessionID)
+}
+
+func (j *TerminalCompactionJournal) consumeLocked(activeSessionID string) error {
 	delete(j.retryable, activeSessionID)
 	if _, ok := j.records[activeSessionID]; !ok {
 		return nil
@@ -256,6 +265,39 @@ func (j *TerminalCompactionJournal) Consume(activeSessionID string) error {
 	}
 	delete(j.records, activeSessionID)
 	return nil
+}
+
+// declareCompactionTerminal takes the run under the journal lock, so a real end
+// either settles it first or clears the resulting record.
+func (s *Supervisor) declareCompactionTerminal(resident *ResidentWorker, take func() *TerminalCompaction) {
+	journal := s.compactionJournal
+	if journal == nil {
+		return
+	}
+	sessionFile := optionalString(resident.DescriptorSnapshot().SessionFile)
+	journal.mu.Lock()
+	terminal := take()
+	var err error
+	if terminal != nil {
+		err = journal.declareLocked(TerminalCompactionRecord{
+			Version: 1, Type: "terminal_compaction", ActiveSessionID: terminal.ActiveSessionID,
+			SessionFile: sessionFile, Reason: terminal.Reason, DeclaredAt: NowISO(),
+		})
+	}
+	journal.mu.Unlock()
+	if terminal == nil {
+		return
+	}
+	if err != nil {
+		s.logLine(fmt.Sprintf("terminal compaction journal declare failed for %s (kept retryable for the replacement replay): %v", terminal.ActiveSessionID, err))
+	}
+	s.noteCompactionAbortDeclared()
+	var severity *string
+	if terminal.Reason == "manual" {
+		severity = new("error")
+	}
+	event, _ := json.Marshal(map[string]any{"type": "session_event", "activeSessionId": terminal.ActiveSessionID, "event": CompactionEndUnsuccessful(terminal.Reason, true, nil, severity, nil)})
+	s.PublishWorkerSessionEvent(context.Background(), terminal.ActiveSessionID, event)
 }
 
 // AbortGrace is the wait before the supervisor declares unresolved cancellation terminal.

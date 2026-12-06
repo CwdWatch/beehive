@@ -1,6 +1,81 @@
 package daemon
 
-import "testing"
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestCompactionAbortBroadcastsAndRetainsRetryWhenJournalWriteFails(t *testing.T) {
+	t.Setenv("BEEHIVE_DAEMON_COMPACTION_ABORT_GRACE_MS", "1")
+	dir := t.TempDir()
+	journal, err := OpenTerminalCompactionJournal(filepath.Join(dir, "compactions.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A directory at the journal path makes the append fail regardless of permissions.
+	if err := os.Mkdir(journal.path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	supervisor, err := NewSupervisor(SupervisorOptions{AgentDir: dir, SocketPath: filepath.Join(dir, "daemon.sock")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	supervisor.compactionJournal = journal
+	events := make(chan json.RawMessage, 1)
+	supervisor.subscribers.register("session", "test", events)
+	worker := NewResidentWorker("session", WorkerDescriptor{}, "")
+	epoch := worker.Compaction().ArmAbortedFallback("session")
+	supervisor.watchUnresolvedCompactionAbort(worker, epoch)
+	select {
+	case event := <-events:
+		var frame struct {
+			Event struct {
+				Type    string
+				Aborted bool
+			}
+		}
+		if json.Unmarshal(event, &frame) != nil || frame.Event.Type != "compaction_end" || !frame.Event.Aborted {
+			t.Fatalf("unexpected abort frame: %s", event)
+		}
+	default:
+		t.Fatal("failed journal append suppressed the terminal frame")
+	}
+	if err := os.Remove(journal.path); err != nil {
+		t.Fatal(err)
+	}
+	if record, ok := journal.Pending("session"); !ok || record.Reason != "manual" {
+		t.Fatalf("declaration was not retryable: %+v, %v", record, ok)
+	}
+}
+
+func TestRealCompactionEndRemovesTerminalJournalRecord(t *testing.T) {
+	journal, err := OpenTerminalCompactionJournal(filepath.Join(t.TempDir(), "compactions.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	supervisor := &Supervisor{compactionJournal: journal}
+	worker := NewResidentWorker("session", WorkerDescriptor{}, "")
+	epoch := worker.Compaction().ArmAbortedFallback("session")
+	if worker.Compaction().DeclareTerminalIfUnresolved(epoch) == nil {
+		t.Fatal("fixture did not declare terminal run")
+	}
+	if err := journal.Declare(TerminalCompactionRecord{ActiveSessionID: "session", Reason: "manual"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := supervisor.ObserveWorkerCompactionEvent(context.Background(), worker, "session", "compaction_end", "manual"); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := OpenTerminalCompactionJournal(journal.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if record, ok := reopened.Pending("session"); ok {
+		t.Fatalf("settled compaction still has a durable declaration: %+v", record)
+	}
+}
 
 func TestCompactionAbortFollowsDelayedStartWithoutRedeclaring(t *testing.T) {
 	var state CompactionSupervision

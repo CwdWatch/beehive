@@ -369,28 +369,9 @@ func (s *Supervisor) watchUnresolvedCompactionAbort(worker *ResidentWorker, epoc
 	timer := time.NewTimer(AbortGrace())
 	defer timer.Stop()
 	<-timer.C
-	terminal := worker.Compaction().DeclareTerminalIfUnresolved(epoch)
-	if terminal == nil || s.compactionJournal == nil {
-		return
-	}
-	descriptor := worker.DescriptorSnapshot()
-	var sessionFile *string
-	if descriptor.SessionFile != "" {
-		sessionFile = &descriptor.SessionFile
-	}
-	record := TerminalCompactionRecord{Version: 1, Type: "terminal_compaction", ActiveSessionID: terminal.ActiveSessionID, SessionFile: sessionFile, Reason: terminal.Reason, DeclaredAt: NowISO()}
-	if err := s.compactionJournal.Declare(record); err != nil {
-		s.logLine(fmt.Sprintf("failed to journal terminal compaction for %s: %v", terminal.ActiveSessionID, err))
-		return
-	}
-	s.noteCompactionAbortDeclared()
-	var severity *string
-	if terminal.Reason == "manual" {
-		value := "error"
-		severity = &value
-	}
-	event, _ := json.Marshal(map[string]any{"type": "session_event", "activeSessionId": terminal.ActiveSessionID, "event": CompactionEndUnsuccessful(terminal.Reason, true, nil, severity, nil)})
-	s.PublishWorkerSessionEvent(context.Background(), terminal.ActiveSessionID, event)
+	s.declareCompactionTerminal(worker, func() *TerminalCompaction {
+		return worker.Compaction().DeclareTerminalIfUnresolved(epoch)
+	})
 }
 
 func removeLiveAdmission(table *PromptAdmissionTable, key string) {
