@@ -454,6 +454,9 @@ func (e *AgentSessionEngine) runPromptInner(ctx context.Context, admission TurnA
 	if settledAssistant.Load() != nil && !abortedAssistant.Load() && !terminalErrorAssistant.Load() && !errors.Is(promptErr, context.Canceled) {
 		if promptErr == nil {
 			e.resumeQuotaParkForPrompt(request.Message)
+			if !handles.TurnAgent.HasQueuedMessages() && e.RunAutoCompaction(ctx, episode.route, trackedEmit) == AutoCompactionCancelled {
+				return context.Canceled
+			}
 		}
 		workUnsettled := e.refreshGoalContinuationWork()
 		if _, err := e.admitGoalContinuation(ctx, core.ContinuationTriggerTurnEnd, workUnsettled); err != nil {

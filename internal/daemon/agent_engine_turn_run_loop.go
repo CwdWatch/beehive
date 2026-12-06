@@ -67,7 +67,7 @@ type TurnLoopOptions struct {
 // RunTurnLoop executes a turn with the engine-owned threshold and boundary
 // work in Rust turn-loop order. Continuation policy remains with the caller.
 func (e *AgentSessionEngine) RunTurnLoop(ctx context.Context, executor TurnExecutor, admission TurnAdmission, request PromptRequest, options TurnLoopOptions, emit func(EngineEvent) bool) TurnResult {
-	if e.RunAutoCompaction(ctx, emit) == AutoCompactionCancelled {
+	if e.RunAutoCompaction(ctx /* route */, nil, emit) == AutoCompactionCancelled {
 		return TurnResult{Kind: AgentTurnAborted}
 	}
 	var overflow OverflowRecoveryGuard
@@ -120,7 +120,7 @@ func (e *AgentSessionEngine) RunTurnLoop(ctx context.Context, executor TurnExecu
 		emit(EngineEvent{Type: "done"})
 		return settled
 	}
-	if e.RunAutoCompaction(ctx, emit) == AutoCompactionCancelled {
+	if e.RunAutoCompaction(ctx /* route */, nil, emit) == AutoCompactionCancelled {
 		return TurnResult{Kind: AgentTurnAborted}
 	}
 	e.RetryOwedAutonomousContinuation(context.Background())

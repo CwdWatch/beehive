@@ -21,22 +21,8 @@ const (
 // A failed or skipped attempt suppresses subsequent checks for this turn.
 func (r AutoCompactionRun) ContinuesThresholdChecks() bool { return r != AutoCompactionRan }
 
-// AutoCompactionDecision reports whether usage crosses the configured reserve.
-func AutoCompactionDecision(contextTokens, contextLimit, reserveTokens uint64) bool {
-	if contextLimit == 0 {
-		return false
-	}
-	threshold := contextLimit
-	if reserveTokens < contextLimit {
-		threshold -= reserveTokens
-	} else {
-		threshold = 0
-	}
-	return contextTokens >= threshold
-}
-
-// RunAutoCompaction checks context reserve and, when due, emits the threshold event pair around a compaction.
-func (e *AgentSessionEngine) RunAutoCompaction(ctx context.Context, emit func(EngineEvent) bool) AutoCompactionRun {
+// RunAutoCompaction checks the session policy and emits events when it requests compaction.
+func (e *AgentSessionEngine) RunAutoCompaction(ctx context.Context, route *core.ResolvedImageModel, emit func(EngineEvent) bool) AutoCompactionRun {
 	if !e.autoCompactionEnabled.Load() {
 		return AutoCompactionNotDue
 	}
@@ -49,7 +35,11 @@ func (e *AgentSessionEngine) RunAutoCompaction(ctx context.Context, emit func(En
 		return AutoCompactionNotDue
 	}
 	live := handles.Session.Session
-	if !AutoCompactionDecision(core.EstimateContextTokens(handles.TurnAgent.State().Messages).Tokens, model.ContextWindow, live.Compaction.ReserveTokens) {
+	thresholdModel := model
+	if route != nil {
+		thresholdModel = route.Model
+	}
+	if !live.AutoCompactionDue(thresholdModel) {
 		return AutoCompactionNotDue
 	}
 	start, err := EngineEventValue("compaction_start", CompactionStartEvent("threshold", nil))

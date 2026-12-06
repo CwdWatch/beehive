@@ -157,7 +157,9 @@ func (e *AgentSessionEngine) RunModelTurn(ctx context.Context, options ModelTurn
 				}
 				compact := options.RunAutoCompaction
 				if compact == nil {
-					compact = func(emit func(EngineEvent) bool) AutoCompactionRun { return e.RunAutoCompaction(ctx, emit) }
+					compact = func(emit func(EngineEvent) bool) AutoCompactionRun {
+						return e.RunAutoCompaction(ctx /* route */, nil, emit)
+					}
 				}
 				outcome := compact(options.Emit)
 				if outcome == AutoCompactionCancelled || ctx.Err() != nil || options.Aborted != nil && options.Aborted() {
