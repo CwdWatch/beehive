@@ -18,3 +18,17 @@ func TestSessionInfoIgnoresUnrelatedCustomType(t *testing.T) {
 		t.Fatalf("info = %#v, ok = %v", got, ok)
 	}
 }
+
+func TestSessionInfoRejectsInvalidUTF8(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "session.jsonl")
+	rows := []byte(`{"type":"session","id":"s","timestamp":"2026-01-01T00:00:00.000Z","cwd":"/work"}` + "\n")
+	rows = append(rows, []byte(`{"type":"session_info","id":"i","timestamp":"t","name":"`)...)
+	rows = append(rows, 0xff)
+	rows = append(rows, []byte("\"}\n")...)
+	if err := os.WriteFile(path, rows, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if info, ok := ReadSessionInfo(path); ok {
+		t.Fatalf("invalid UTF-8 accepted: %#v", info)
+	}
+}

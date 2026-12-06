@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 // SessionInfo contains metadata used to list a persisted session.
@@ -379,6 +380,9 @@ func readSessionInfoHandle(f *os.File, path string) (SessionInfo, bool) {
 		}
 		if len(line) == 0 && err == io.EOF {
 			break
+		}
+		if !utf8.Valid(line) {
+			return SessionInfo{}, false
 		}
 		complete := len(line) > 0 && line[len(line)-1] == '\n'
 		raw := line
