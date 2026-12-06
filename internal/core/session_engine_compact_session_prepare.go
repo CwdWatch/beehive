@@ -63,7 +63,7 @@ func messageFromEntry(entry FileEntry) *compactSessionMessage {
 			var parts []agent.AssistantContent
 			if json.Unmarshal(message.Content, &parts) == nil {
 				for _, part := range parts {
-					if part.Text != nil && part.Text.Text != "" {
+					if part.Text != nil {
 						compact.TextBlocks = append(compact.TextBlocks, part.Text.Text)
 					}
 				}

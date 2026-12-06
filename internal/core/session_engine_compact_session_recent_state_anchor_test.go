@@ -35,12 +35,12 @@ func TestExtractRecentStateAnchorSelectsNewestKeptAssistantText(t *testing.T) {
 		recentAnchorEntry(t, "assistant", assistant("outside")),
 		recentAnchorEntry(t, "user", json.RawMessage(`"prompt"`)),
 		recentAnchorEntry(t, "assistant", assistant(" \t ")),
-		recentAnchorEntry(t, "assistant", assistant(" newest ", "state ")),
+		recentAnchorEntry(t, "assistant", assistant(" newest ", "", "state ")),
 		recentAnchorEntry(t, "assistant", assistant("after range")),
 	}
 
 	got := ExtractRecentStateAnchor(entries, 1, 4)
-	if got == nil || *got != "newest \nstate" {
+	if got == nil || *got != "newest \n\nstate" {
 		t.Fatalf("ExtractRecentStateAnchor() = %v, want newest kept assistant text", got)
 	}
 }
