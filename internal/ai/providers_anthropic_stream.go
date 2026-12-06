@@ -423,19 +423,20 @@ func handleAnthropicEvent(event map[string]json.RawMessage, out *AssistantMessag
 		}
 		var usage map[string]json.RawMessage
 		_ = json.Unmarshal(head.Usage, &usage)
-		read := func(key string) uint64 { var value uint64; _ = json.Unmarshal(usage[key], &value); return value }
-		if _, ok := usage["input_tokens"]; ok {
-			out.Usage.Input = read("input_tokens")
+		read := func(key string, target *uint64) {
+			raw, ok := usage[key]
+			if !ok || string(raw) == "null" {
+				return
+			}
+			var value uint64
+			if json.Unmarshal(raw, &value) == nil {
+				*target = value
+			}
 		}
-		if _, ok := usage["output_tokens"]; ok {
-			out.Usage.Output = read("output_tokens")
-		}
-		if _, ok := usage["cache_read_input_tokens"]; ok {
-			out.Usage.CacheRead = read("cache_read_input_tokens")
-		}
-		if _, ok := usage["cache_creation_input_tokens"]; ok {
-			out.Usage.CacheWrite = read("cache_creation_input_tokens")
-		}
+		read("input_tokens", &out.Usage.Input)
+		read("output_tokens", &out.Usage.Output)
+		read("cache_read_input_tokens", &out.Usage.CacheRead)
+		read("cache_creation_input_tokens", &out.Usage.CacheWrite)
 		if cache != nil && state.cacheWriteCost != nil {
 			var creation struct {
 				Five uint64 `json:"ephemeral_5m_input_tokens"`
