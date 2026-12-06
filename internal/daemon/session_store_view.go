@@ -455,6 +455,23 @@ func (s *SessionFile) reversePageEntries(window SessionWindowView, windowed bool
 	}
 }
 
+func (s *SessionFile) reverseIndexedEntries(position, floor int) func(func(SessionStoreEntry) bool) {
+	return func(yield func(SessionStoreEntry) bool) {
+		for position >= floor {
+			entry := s.Entries[position]
+			parent := s.chain[position].parent
+			if parent == position {
+				position = -1
+			} else {
+				position = parent
+			}
+			if !yield(entry) {
+				return
+			}
+		}
+	}
+}
+
 // transcriptTail walks backward from the active leaf, projecting only the page and pairing context.
 func (s *SessionFile) transcriptTail(limit int, before *string) *TranscriptPageRows {
 	window, windowed := s.windowView()
@@ -464,20 +481,7 @@ func (s *SessionFile) transcriptTail(limit int, before *string) *TranscriptPageR
 		if !ok || position < window.indexedFloor {
 			return nil
 		}
-		entries = func(yield func(SessionStoreEntry) bool) {
-			for position >= window.indexedFloor {
-				entry := s.Entries[position]
-				parent := s.chain[position].parent
-				if parent == position {
-					position = -1
-				} else {
-					position = parent
-				}
-				if !yield(entry) {
-					return
-				}
-			}
-		}
+		entries = s.reverseIndexedEntries(position, window.indexedFloor)
 	}
 	var reversed []transcriptDisplayRow
 	exclusive := 0
@@ -1224,7 +1228,6 @@ func (s *SessionFile) WindowBoundaryModel() *[2]string {
 
 // SessionMessagesWindowed selects the role-filtered active display transcript without hydrating an unloaded prefix.
 func (s *SessionFile) SessionMessagesWindowed(start int64, limit int, keepRole func(string) bool, runningCalls map[string]struct{}) (*SessionMessages, bool) {
-	rows := s.displayRows()
 	window, windowed := s.windowView()
 	prefix := 0
 	if windowed {
@@ -1234,88 +1237,78 @@ func (s *SessionFile) SessionMessagesWindowed(start int64, limit int, keepRole f
 			}
 		}
 	}
-	kept := make([]transcriptDisplayRow, 0, len(rows))
-	inFlight := -1
-	if len(runningCalls) > 0 {
-		for i := len(rows) - 1; i >= 0; i-- {
-			row := rows[i]
-			if messageRoleValue(row.message) != "assistant" {
+	var kept []SessionStoreEntry
+	checkRunning := len(runningCalls) > 0
+	entries := s.reversePageEntries(window, windowed)
+	if position, ok := s.byID[s.LeafID]; ok && window.indexedFloor >= 0 && len(s.chain) == len(s.Entries) {
+		entries = s.reverseIndexedEntries(position, window.indexedFloor)
+	}
+	for entry := range entries {
+		var role string
+		switch entry.Type {
+		case "compaction":
+			role = "compactionSummary"
+		case "custom_message":
+			valid := true
+			for key, value := range entry.Fields {
+				if key != "role" && key != "timestamp" && len(value) > 0 && !json.Valid(value) {
+					valid = false
+					break
+				}
+			}
+			if !valid {
 				continue
 			}
-			var m map[string]json.RawMessage
-			_ = json.Unmarshal(row.message, &m)
-			var blocks []map[string]json.RawMessage
-			_ = json.Unmarshal(m["content"], &blocks)
-			for _, block := range blocks {
-				id := rawStringValue(block["id"])
-				if rawStringValue(block["type"]) == "toolCall" {
-					if _, ok := runningCalls[id]; ok {
-						inFlight = i
+			role = "custom"
+		case "message":
+			raw, ok := entryMessageRaw(entry)
+			if !ok {
+				continue
+			}
+			var roleOnly struct {
+				Role string `json:"role"`
+			}
+			_ = json.Unmarshal(raw, &roleOnly)
+			role = roleOnly.Role
+			if checkRunning && role == "assistant" {
+				// Only the newest assistant can represent work still in flight.
+				checkRunning = false
+				var blocks []map[string]json.RawMessage
+				_ = json.Unmarshal(rawObject(raw)["content"], &blocks)
+				for _, block := range blocks {
+					if _, ok := runningCalls[rawStringValue(block["id"])]; ok && rawStringValue(block["type"]) == "toolCall" {
+						role = ""
 						break
 					}
 				}
+				if role == "" {
+					continue
+				}
 			}
-			// Only the newest assistant row can be in flight.
-			break
-		}
-	}
-	for i, row := range rows {
-		role := messageRoleValue(row.message)
-		if keepRole != nil && !keepRole(role) {
+		default:
 			continue
 		}
-		if i == inFlight {
-			continue
+		if keepRole == nil || keepRole(role) {
+			kept = append(kept, entry)
 		}
-		kept = append(kept, row)
 	}
 	total := prefix + len(kept)
-	var begin int
+	begin := int(min(start, int64(total)))
 	if start < 0 {
-		if start == (-1 << 63) {
-			begin = 0
-		} else {
-			back := int(-start)
-			if back > total {
-				begin = 0
-			} else {
-				begin = total - back
-			}
-		}
-	} else {
-		begin = int(start)
-		if begin > total {
-			begin = total
-		}
+		begin = int(max(0, int64(total)+start))
 	}
-	end := begin + limit
-	if limit < 0 {
-		end = total
-	}
-	if end < begin || end > total {
-		end = total
+	end := total
+	if limit >= 0 {
+		end = begin + min(limit, total-begin)
 	}
 	if begin < end && begin < prefix {
 		return nil, true
 	}
-	local := begin - prefix
-	if local < 0 {
-		local = 0
-	}
-	if local > len(kept) {
-		local = len(kept)
-	}
-	localEnd := end - prefix
-	if localEnd < local {
-		localEnd = local
-	}
-	if localEnd > len(kept) {
-		localEnd = len(kept)
-	}
-	result := &SessionMessages{Rows: make([]SessionMessageRow, 0, localEnd-local), Total: total}
-	for i := local; i < localEnd; i++ {
-		index := prefix + i
-		result.Rows = append(result.Rows, SessionMessageRow{Index: index, ID: kept[i].id, Message: kept[i].message})
+	result := &SessionMessages{Rows: make([]SessionMessageRow, 0, end-begin), Total: total}
+	for index := begin; index < end; index++ {
+		entry := kept[total-1-index]
+		message, _ := displayMessage(entry)
+		result.Rows = append(result.Rows, SessionMessageRow{Index: index, ID: entry.ID, Message: message})
 	}
 	return result, false
 }

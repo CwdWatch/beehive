@@ -236,6 +236,31 @@ func TestSessionNameUsesLatestSessionWideUpdateAfterBranchSwitch(t *testing.T) {
 	}
 }
 
+func TestSessionMessagesSmallSliceDoesNotProjectUnselectedRows(t *testing.T) {
+	store := NewSessionFile(t.TempDir(), nil, 0)
+	first := store.AppendEntry("custom_message", map[string]json.RawMessage{"content": json.RawMessage(`"first"`)}, "")
+	appendRows := func(count int) {
+		for range count {
+			store.AppendEntry("custom_message", map[string]json.RawMessage{"content": json.RawMessage(`"later"`)}, "")
+		}
+	}
+	appendRows(10)
+	allocations := func(total int) float64 {
+		return testing.AllocsPerRun(3, func() {
+			page, needsPrefix := store.SessionMessagesWindowed(0, 1, func(role string) bool { return role == "custom" }, nil)
+			if needsPrefix || page == nil || page.Total != total || len(page.Rows) != 1 || page.Rows[0].ID != first || page.Rows[0].Index != 0 {
+				t.Fatalf("unexpected slice: %+v, needsPrefix=%v", page, needsPrefix)
+			}
+		})
+	}
+	short := allocations(11)
+	appendRows(990)
+	// Validation still scans stored values, but must not marshal and decode every display row.
+	if long := allocations(1001); long > short+600 {
+		t.Fatalf("slice projected unselected rows: short=%v, long=%v", short, long)
+	}
+}
+
 func TestSessionMessagesKeepsOlderAssistantWithStaleRunningCall(t *testing.T) {
 	store := NewSessionFile(t.TempDir(), nil, 0)
 	const stamp = "2026-01-01T00:00:00Z"
