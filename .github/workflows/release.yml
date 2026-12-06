@@ -85,22 +85,12 @@ jobs:
       id-token: write
       attestations: write
     steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with: { persist-credentials: false }
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with: { path: incoming }
       - name: Verify and collect release assets
-        run: |
-          set -euo pipefail
-          mkdir release-out
-          find incoming -type f -name '*.tar.gz' -exec cp {} release-out/ \\;
-          find incoming -type f -name '*.tar.gz.sha256' -exec cp {} release-out/ \\;
-          (cd release-out && sha256sum -c *.sha256)
-          jq -es '
-            (map(.version) | unique) as $versions |
-            if ($versions | length) != 1 then error("release version mismatch") else
-              {version: ($versions[0] | ltrimstr("v")), binaries: (map(.binaries[]) | sort_by(.platform))}
-            end
-          ' incoming/artifacts-*/binaries.json > release-out/manifest.json
-          (cd release-out && sha256sum *.tar.gz > SHA256SUMS)
+        run: python3 -B scripts/release/go_assets.py --version "$RELEASE_VERSION" --incoming incoming --out-dir release-out
       - uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
         with:
           subject-path: release-out/*.tar.gz

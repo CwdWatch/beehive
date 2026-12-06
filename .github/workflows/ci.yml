@@ -39,6 +39,8 @@ jobs:
         run: GOFLAGS=-mod=mod go test ./...
       - name: Build
         run: GOFLAGS=-mod=mod go build ./...
+      - name: Test Go release promotion
+        run: python3 -B -m unittest scripts.release.test_go_assets scripts.release.test_catalog_assets
       - name: Verify the Go release archive
         run: |
           set -euo pipefail

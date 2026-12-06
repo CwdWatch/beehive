@@ -1,0 +1,85 @@
+"""Verify and collect the per-platform Go release artifacts."""
+
+import argparse
+import hashlib
+import json
+import shutil
+import tarfile
+from pathlib import Path
+
+
+GO_TARGETS = {
+    "darwin-arm64": "aarch64-apple-darwin",
+    "darwin-x64": "x86_64-apple-darwin",
+    "linux-arm64": "aarch64-unknown-linux-gnu",
+    "linux-x64": "x86_64-unknown-linux-gnu",
+}
+
+
+def collect(incoming: Path, output: Path, version: str) -> None:
+    if not version.startswith("v") or len(version) == 1:
+        raise ValueError(f"expected a v-prefixed release tag, got {version!r}")
+    expected = {f"artifacts-{platform}" for platform in GO_TARGETS}
+    directories = {path.name for path in incoming.iterdir() if path.is_dir()}
+    if directories != expected:
+        raise ValueError(
+            f"release matrix mismatch: missing {sorted(expected - directories)}, "
+            f"unexpected {sorted(directories - expected)}"
+        )
+
+    binaries, files, checksums = [], [], []
+    for platform, target in GO_TARGETS.items():
+        folder = incoming / f"artifacts-{platform}"
+        manifest = json.loads((folder / "binaries.json").read_text(encoding="utf-8"))
+        if not isinstance(manifest, dict):
+            raise ValueError(f"{platform}: expected a release manifest object")
+        entries = manifest.get("binaries")
+        if manifest.get("version") != version or not isinstance(entries, list) or len(entries) != 1:
+            raise ValueError(f"{platform}: expected one binary for {version}")
+        (entry,) = entries
+        name = f"beehive-{version[1:]}-{platform}.tar.gz"
+        if not isinstance(entry, dict) or any(entry.get(key) != value for key, value in {
+            "version": version, "platform": platform, "target": target, "file": name,
+        }.items()):
+            raise ValueError(f"{platform}: release manifest entry does not match expected target and tag")
+        archive, sidecar = folder / name, folder / f"{name}.sha256"
+        with archive.open("rb") as stream:
+            digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        checksum = f"{digest}  {name}\n"
+        if entry.get("sha256") != digest or sidecar.read_bytes() != checksum.encode("ascii"):
+            raise ValueError(f"{platform}: archive checksum mismatch")
+        with tarfile.open(archive, "r:gz") as tar:
+            executable = [member for member in tar if member.name == "beehive"]
+            if len(executable) != 1 or not executable[0].isfile() or not executable[0].mode & 0o111:
+                raise ValueError(f"{platform}: archive must contain one executable beehive")
+            with tar.extractfile(executable[0]) as stream:
+                executable_digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        if entry.get("executableSha256") != executable_digest:
+            raise ValueError(f"{platform}: executable checksum mismatch")
+        binaries.append(entry)
+        files.extend((archive, sidecar))
+        checksums.append(checksum)
+
+    output.mkdir()
+    for path in files:
+        shutil.copyfile(path, output / path.name)
+    (output / "manifest.json").write_text(
+        json.dumps({"version": version, "binaries": binaries}, indent=2) + "\n", encoding="utf-8"
+    )
+    (output / "SHA256SUMS").write_text("".join(checksums), encoding="ascii")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--incoming", type=Path, required=True)
+    parser.add_argument("--out-dir", type=Path, required=True)
+    parser.add_argument("--version", required=True)
+    args = parser.parse_args()
+    try:
+        collect(args.incoming, args.out_dir, args.version)
+    except (OSError, ValueError, tarfile.TarError) as error:
+        parser.exit(1, f"error: {error}\n")
+
+
+if __name__ == "__main__":
+    main()
