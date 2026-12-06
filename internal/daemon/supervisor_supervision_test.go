@@ -56,9 +56,10 @@ func TestDecideWorkerExitOrdersStopAndGenerationFencesBeforeRestart(t *testing.T
 }
 
 type watchOpsFake struct {
-	calls       []string
-	delay       time.Duration
-	relaunchErr error
+	calls                []string
+	delay                time.Duration
+	relaunchErr          error
+	beforeRelaunchReturn func()
 }
 
 func (f *watchOpsFake) NoteWorkerExited(x string) { f.calls = append(f.calls, "exit:"+x) }
@@ -74,9 +75,12 @@ func (f *watchOpsFake) GiveUpWorker(context.Context, *ResidentWorker) {
 func (f *watchOpsFake) RestartDelay(uint64) time.Duration { return f.delay }
 func (f *watchOpsFake) RelaunchWorker(context.Context, *ResidentWorker) (WorkerProcess, error) {
 	f.calls = append(f.calls, "relaunch")
+	if f.beforeRelaunchReturn != nil {
+		f.beforeRelaunchReturn()
+	}
 	return nil, f.relaunchErr
 }
-func (f *watchOpsFake) ArmWorkerMonitor(*ResidentWorker, WorkerProcess) {
+func (f *watchOpsFake) ContinueWorkerMonitor(*ResidentWorker, WorkerProcess, uint64) {
 	f.calls = append(f.calls, "monitor")
 }
 func (f *watchOpsFake) LogWorkerFailure(string) { f.calls = append(f.calls, "log") }
@@ -94,6 +98,24 @@ func TestHandleWorkerExitFencesAndOrdersCrashRecovery(t *testing.T) {
 	want := []string{"exit:crash", "close-children", "failures:2", "relaunch", "monitor"}
 	if !reflect.DeepEqual(f.calls, want) {
 		t.Fatalf("calls %v want %v", f.calls, want)
+	}
+}
+
+func TestSupersededRelaunchFailureLeavesReplacementMonitorAlone(t *testing.T) {
+	worker := &ResidentWorker{}
+	epoch := worker.monitorGeneration.Claim()
+	ops := &watchOpsFake{
+		relaunchErr: errors.New("spawn failed"),
+		beforeRelaunchReturn: func() {
+			worker.monitorGeneration.Claim()
+			worker.MarkSpawnedAt(123)
+		},
+	}
+	decision := WorkerExitDecision{Action: WorkerExitRestart, Failure: SupervisionFailure{Consecutive: 1}}
+	HandleWorkerExit(t.Context(), ops, worker, epoch, decision)
+	want := []string{"exit:crash", "close-children", "failures:1", "relaunch"}
+	if !reflect.DeepEqual(ops.calls, want) || worker.SpawnedAtMillis() != 123 {
+		t.Fatalf("obsolete relaunch touched its replacement: calls %v, spawn time %d", ops.calls, worker.SpawnedAtMillis())
 	}
 }
 

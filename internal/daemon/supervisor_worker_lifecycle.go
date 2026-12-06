@@ -984,18 +984,19 @@ func (s *Supervisor) reapAbandonedWorkers(ctx context.Context, workerID, activeS
 	}
 }
 func (s *Supervisor) ArmWorkerMonitor(w *ResidentWorker, process WorkerProcess) {
-	pid := uint64(0)
+	s.ContinueWorkerMonitor(w, process, w.monitorGeneration.Claim())
+}
+func (s *Supervisor) ContinueWorkerMonitor(w *ResidentWorker, process WorkerProcess, epoch uint64) {
 	var orphan *OrphanGeneration
-	if process != nil {
-		pid = uint64(process.ID())
-		if spawned, ok := process.(*SpawnedWorker); ok {
-			orphan = spawned.Orphan
-		}
+	if spawned, ok := process.(*SpawnedWorker); ok {
+		orphan = spawned.Orphan
 	}
-	s.spawnMonitor(w, process, pid, orphan)
+	s.watchWorker(w, process, 0, orphan, epoch)
 }
 func (s *Supervisor) spawnMonitor(w *ResidentWorker, process WorkerProcess, adoptedPID uint64, orphan *OrphanGeneration) {
-	epoch := w.monitorGeneration.Claim()
+	s.watchWorker(w, process, adoptedPID, orphan, w.monitorGeneration.Claim())
+}
+func (s *Supervisor) watchWorker(w *ResidentWorker, process WorkerProcess, adoptedPID uint64, orphan *OrphanGeneration, epoch uint64) {
 	go func() {
 		ctx := context.Background()
 		if process == nil && adoptedPID == 0 {

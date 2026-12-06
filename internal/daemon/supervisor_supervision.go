@@ -123,7 +123,7 @@ type WorkerWatchOperations interface {
 	GiveUpWorker(context.Context, *ResidentWorker)
 	RestartDelay(uint64) time.Duration
 	RelaunchWorker(context.Context, *ResidentWorker) (WorkerProcess, error)
-	ArmWorkerMonitor(*ResidentWorker, WorkerProcess)
+	ContinueWorkerMonitor(*ResidentWorker, WorkerProcess, uint64)
 	LogWorkerFailure(string)
 }
 
@@ -158,12 +158,15 @@ func HandleWorkerExit(ctx context.Context, ops WorkerWatchOperations, resident *
 		}
 		child, err := ops.RelaunchWorker(ctx, resident)
 		if err != nil {
+			if !resident.monitorGeneration.IsCurrent(epoch) {
+				return
+			}
 			ops.LogWorkerFailure(err.Error())
 			resident.MarkSpawnedAt(0)
-			ops.ArmWorkerMonitor(resident, nil)
+			ops.ContinueWorkerMonitor(resident, nil, epoch)
 			return
 		}
-		ops.ArmWorkerMonitor(resident, child)
+		ops.ContinueWorkerMonitor(resident, child, epoch)
 	}
 }
 
