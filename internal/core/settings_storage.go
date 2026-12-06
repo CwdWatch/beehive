@@ -91,6 +91,9 @@ func (s *FileSettingsStorage) WithLock(scope SettingsScope, update func(*string)
 	if e != nil {
 		return e
 	}
+	if scope == SettingsScopeProject && len(cur) > maxProjectSettingsBytes {
+		return fmt.Errorf("Project settings file exceeds %d bytes", maxProjectSettingsBytes)
+	}
 	var current *string
 	if cur != nil {
 		v := string(cur)
