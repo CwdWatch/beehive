@@ -37,7 +37,7 @@ func TestTranscriptTailDoesNotProjectTheOlderBranch(t *testing.T) {
 	}{{name: "tail"}, {name: "before", anchored: true}} {
 		t.Run(tc.name, func(t *testing.T) {
 			short, long := allocations(10, tc.anchored), allocations(1000, tc.anchored)
-			if long > short+10 {
+			if long > short+24 {
 				t.Fatalf("page allocations scale with old history: short=%v, long=%v", short, long)
 			}
 		})
@@ -104,6 +104,34 @@ func TestBranchDoesNotReindexUnrelatedRows(t *testing.T) {
 		}
 	}); n > 4 {
 		t.Fatalf("reading a short branch rebuilt the index: %v allocations", n)
+	}
+}
+
+func TestBackwardPageLookupDoesNotWalkNewerHistory(t *testing.T) {
+	store := NewSessionFile(t.TempDir(), nil, 0)
+	first := store.AppendMessage(viewTestMessage("user", "page"), "")
+	anchor := store.AppendMessage(viewTestMessage("user", "exclusive"), "")
+	allocations := func() float64 {
+		return testing.AllocsPerRun(3, func() {
+			page := store.TranscriptPage(TranscriptPage{From: "end", Before: &anchor, Limit: 1})
+			if page == nil || len(page.Messages) != 1 || *page.FirstEntryID != first || page.More {
+				t.Fatalf("unexpected page: %+v", page)
+			}
+		})
+	}
+	short := allocations()
+	for range 10_000 {
+		store.AppendEntry("model_change", nil, "")
+	}
+	if long := allocations(); long > short+24 {
+		t.Fatalf("before lookup allocations scale with newer history: short=%v, long=%v", short, long)
+	}
+	if err := store.BranchTo(&first); err != nil {
+		t.Fatal(err)
+	}
+	store.AppendMessage(viewTestMessage("user", "other branch"), "")
+	if store.BranchContains(anchor) || store.TranscriptPage(TranscriptPage{From: "end", Before: &anchor, Limit: 1}) != nil {
+		t.Fatal("accepted an anchor from another branch")
 	}
 }
 

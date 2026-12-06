@@ -145,14 +145,21 @@ func marshalRawMap(value map[string]json.RawMessage) []byte { b, _ := json.Marsh
 type sessionChainLink struct {
 	parent int
 	depth  int
+	jump   int
 }
 
 func appendChainLink(chain []sessionChainLink, byID map[string]int, entry SessionStoreEntry) []sessionChainLink {
-	link := sessionChainLink{parent: len(chain)}
+	link := sessionChainLink{parent: len(chain), jump: len(chain)}
 	if entry.ParentID != nil {
 		if parent, ok := byID[*entry.ParentID]; ok {
 			link.parent = parent
-			link.depth = chain[parent].depth + 1
+			up := chain[parent]
+			link.depth = up.depth + 1
+			link.jump = parent
+			jump := chain[up.jump]
+			if up.depth-jump.depth == jump.depth-chain[jump.jump].depth {
+				link.jump = jump.jump
+			}
 		}
 	}
 	return append(chain, link)
@@ -166,6 +173,22 @@ func indexSessionEntries(entries []SessionStoreEntry) (map[string]int, []session
 		byID[entry.ID] = position
 	}
 	return byID, chain
+}
+
+func (s *SessionFile) indexedAnchor(id string) (int, bool) {
+	leaf, hasLeaf := s.byID[s.LeafID]
+	anchor, hasAnchor := s.byID[id]
+	if s.LeafID == "" || !hasLeaf || !hasAnchor || s.chain[anchor].depth > s.chain[leaf].depth {
+		return 0, false
+	}
+	for s.chain[leaf].depth > s.chain[anchor].depth {
+		link := s.chain[leaf]
+		leaf = link.parent
+		if s.chain[link.jump].depth >= s.chain[anchor].depth {
+			leaf = link.jump
+		}
+	}
+	return anchor, leaf == anchor
 }
 
 // appendIndexedEntry links a row without changing the selected leaf.

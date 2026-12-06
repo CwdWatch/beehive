@@ -55,6 +55,10 @@ func (s *SessionFile) BranchContains(id string) bool {
 		return false
 	}
 	window, windowed := s.windowView()
+	if !windowed && len(s.chain) == len(s.Entries) {
+		_, ok := s.indexedAnchor(id)
+		return ok
+	}
 	for e := range s.reversePageEntries(window, windowed) {
 		if e.ID == id {
 			return true
@@ -455,6 +459,26 @@ func (s *SessionFile) reversePageEntries(window SessionWindowView, windowed bool
 func (s *SessionFile) transcriptTail(limit int, before *string) *TranscriptPageRows {
 	window, windowed := s.windowView()
 	entries := s.reversePageEntries(window, windowed)
+	if before != nil && !windowed && len(s.chain) == len(s.Entries) {
+		position, ok := s.indexedAnchor(*before)
+		if !ok {
+			return nil
+		}
+		entries = func(yield func(SessionStoreEntry) bool) {
+			for position >= 0 {
+				entry := s.Entries[position]
+				parent := s.chain[position].parent
+				if parent == position {
+					position = -1
+				} else {
+					position = parent
+				}
+				if !yield(entry) {
+					return
+				}
+			}
+		}
+	}
 	var reversed []transcriptDisplayRow
 	exclusive := 0
 	if before != nil {
