@@ -358,11 +358,8 @@ func (s *CliClientSettings) ChildModelChoices(sessionFile string) (ChildModelCho
 		v := daemon.SessionModelOverride(p.AllowedModels, p.ExactModelSelectors)
 		override = &v
 	}
-	registry, err := core.NewModelRegistryFromAgentDir(s.AgentDir)
-	if err != nil {
-		return ChildModelChoices{}, err
-	}
-	choices := childChoices(registry.GetAll(), global, override)
+	registry := core.NewFileModelRegistry(core.NewFileAuthStorage(s.AgentDir, nil), filepath.Join(s.AgentDir, "models.json"))
+	choices := childChoices(registry.GetRlmSearchableModels(), global, override)
 	summary, err := s.ChildPolicy(sessionFile)
 	if err != nil {
 		return ChildModelChoices{}, err
