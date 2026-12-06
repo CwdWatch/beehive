@@ -17,6 +17,52 @@ type turnEventHooks struct {
 func (e *turnEventHooks) ClearProgressNote() { e.progressClears++ }
 func (e *turnEventHooks) OnTurnDone()        { e.turnCompletions++ }
 
+func TestTurnEventsPublishActionPhasesWithRows(t *testing.T) {
+	w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
+	w.Core.ActiveAction = mustJSON(SessionActionActive{Kind: "prompt", Phase: "pending"})
+	events := w.Events.Subscribe()
+	sink := newWorkerTurnEventSink(w, []QueuedItem{{}}, LaneSteering)
+	defer sink.coalescer.Close()
+	for _, event := range []EngineEvent{
+		{Type: "user_message", Payload: json.RawMessage(`{"message":{"role":"user","content":"hello"}}`)},
+		{Type: "model_change", Payload: json.RawMessage(`{"provider":"p","modelId":"m"}`)},
+		{Type: "assistant_update", Payload: json.RawMessage(`{"message":{"wire":{"role":"assistant","content":[]}},"streamEvent":{"type":"text_delta","delta":"hi"}}`)},
+	} {
+		if !sink.Emit(event) {
+			t.Fatalf("%s rejected", event.Type)
+		}
+	}
+	want := []struct{ kind, phase string }{
+		{"message_start", ""}, {"message_end", ""}, {"session_action_update", "committing"},
+		{"message_update", ""}, {"session_action_update", "running"},
+	}
+	for _, expected := range want {
+		select {
+		case frame := <-events:
+			var envelope struct {
+				Event struct {
+					Type    string `json:"type"`
+					Actions struct {
+						Active *SessionActionActive `json:"active"`
+					} `json:"actions"`
+				} `json:"event"`
+			}
+			if err := json.Unmarshal(frame.Payload, &envelope); err != nil {
+				t.Fatal(err)
+			}
+			phase := ""
+			if envelope.Event.Actions.Active != nil {
+				phase = envelope.Event.Actions.Active.Phase
+			}
+			if envelope.Event.Type != expected.kind || phase != expected.phase {
+				t.Fatalf("got %s phase %q; want %s phase %q", envelope.Event.Type, phase, expected.kind, expected.phase)
+			}
+		default:
+			t.Fatalf("missing %s", expected.kind)
+		}
+	}
+}
+
 func TestTurnEndHooksRunBeforeAbortGate(t *testing.T) {
 	w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
 	w.Core.AbortRequested = true

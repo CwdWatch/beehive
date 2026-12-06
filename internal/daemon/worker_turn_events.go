@@ -195,12 +195,21 @@ func (s *WorkerTurnEventSink) Emit(event EngineEvent) bool {
 	action := false
 	if s.accepted < len(s.batch) && !s.prefixRows && (event.Type == "user_message" || event.Type == "custom_message") {
 		s.accepted++
-		if s.accepted == 1 && c.ActiveAction != nil {
+		if s.accepted == 1 {
+			if c.ActiveAction != nil {
+				active := rawObject(c.ActiveAction)
+				active["phase"] = mustJSON("committing")
+				c.ActiveAction = mustJSON(active)
+			}
 			action = true
 		}
-	}
-	if !s.activeRunning && (event.Type == "assistant_update" || event.Type == "assistant_message") {
+	} else if !s.activeRunning && (event.Type == "assistant_update" || event.Type == "assistant_message") {
 		s.activeRunning = true
+		if c.ActiveAction != nil {
+			active := rawObject(c.ActiveAction)
+			active["phase"] = mustJSON("running")
+			c.ActiveAction = mustJSON(active)
+		}
 		action = true
 	}
 	if event.Type == "done" || event.Type == "done_aborted" {
@@ -222,6 +231,7 @@ func (s *WorkerTurnEventSink) Emit(event EngineEvent) bool {
 			c.TurnCompleted = true
 		}
 	}
+	parked := false
 	if event.Type == "assistant_update" {
 		stream := payload["streamEvent"]
 		if len(stream) == 0 {
@@ -234,12 +244,17 @@ func (s *WorkerTurnEventSink) Emit(event EngineEvent) bool {
 			_ = json.Unmarshal(payload["message"], &snapshot)
 			seq := c.NextEventSequence()
 			delta := rawStringValue(rawObject(stream)["delta"])
-			ok := s.coalescer.ParkUpdate(snapshot, kind, delta, seq)
-			w.Mu.Unlock()
-			return ok
+			if !s.coalescer.ParkUpdate(snapshot, kind, delta, seq) {
+				w.Mu.Unlock()
+				return false
+			}
+			parked = true
 		}
 	}
-	frames := framesForEvent(projected)
+	var frames []json.RawMessage
+	if !parked {
+		frames = framesForEvent(projected)
+	}
 	if action {
 		snap := sessionSnapshot(c)
 		if !jsonEqual(c.LastActionSnapshot, mustJSON(snap)) {
@@ -268,10 +283,10 @@ func (s *WorkerTurnEventSink) Emit(event EngineEvent) bool {
 			direct = append(direct, wrapped)
 		}
 	}
-	w.Mu.Unlock()
 	if len(direct) > 0 {
 		s.coalescer.SendDirect(direct, w.Events)
 	}
+	w.Mu.Unlock()
 	return true
 }
 
