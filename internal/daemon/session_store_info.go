@@ -507,7 +507,7 @@ func foldSessionInfoLine(a *sessionInfoAccumulator, line []byte) bool {
 		ChildUsage     json.RawMessage `json:"childUsage"`
 		AggregateUsage json.RawMessage `json:"aggregateUsage"`
 		Usage          json.RawMessage `json:"usage"`
-		CustomType     string          `json:"customType"`
+		CustomType     json.RawMessage `json:"customType"`
 		Data           json.RawMessage `json:"data"`
 		Message        struct {
 			Role      json.RawMessage `json:"role"`
@@ -636,7 +636,7 @@ func foldSessionInfoLine(a *sessionInfoAccumulator, line []byte) bool {
 			addSessionUsage(&a.billed, usage)
 		}
 	case "custom":
-		if row.CustomType != "model_usage" {
+		if customType, ok := rawJSONString(row.CustomType); !ok || customType != "model_usage" {
 			break
 		}
 		var data struct {
