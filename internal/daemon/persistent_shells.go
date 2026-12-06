@@ -25,6 +25,49 @@ type persistentShell struct {
 	SessionID string `json:"sessionId"`
 }
 
+func (shell *persistentShell) UnmarshalJSON(data []byte) error {
+	decoder := json.NewDecoder(strings.NewReader(string(data)))
+	token, err := decoder.Token()
+	if err != nil || token != json.Delim('{') {
+		return fmt.Errorf("invalid persistent shell record")
+	}
+	fields := map[string]any{
+		"id": &shell.ID, "pid": &shell.PID, "startId": &shell.StartID,
+		"command": &shell.Command, "startedAt": &shell.StartedAt, "sessionId": &shell.SessionID,
+	}
+	seen := make(map[string]bool, len(fields))
+	for decoder.More() {
+		token, err = decoder.Token()
+		if err != nil {
+			return err
+		}
+		key, ok := token.(string)
+		if !ok {
+			return fmt.Errorf("invalid persistent shell field")
+		}
+		var value json.RawMessage
+		if err = decoder.Decode(&value); err != nil {
+			return err
+		}
+		if target, known := fields[key]; known {
+			if seen[key] || string(value) == "null" {
+				return fmt.Errorf("invalid persistent shell field %q", key)
+			}
+			seen[key] = true
+			if err = json.Unmarshal(value, target); err != nil {
+				return err
+			}
+		}
+	}
+	if _, err = decoder.Token(); err != nil {
+		return err
+	}
+	if len(seen) != len(fields) {
+		return fmt.Errorf("missing persistent shell field")
+	}
+	return nil
+}
+
 func persistentShellFile(agentDir, id, kind string) string {
 	return filepath.Join(agentDir, persistentShellHome, id+"."+kind)
 }
