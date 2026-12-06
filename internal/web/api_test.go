@@ -95,7 +95,7 @@ func TestReadOnlyMalformedQueryMatchesAxum(t *testing.T) {
 	}
 }
 
-func TestLogsListIncludesSymlinksToFiles(t *testing.T) {
+func TestLogsListExcludesSymlinksToFiles(t *testing.T) {
 	dir := t.TempDir()
 	logs := filepath.Join(dir, "logs")
 	if err := os.Mkdir(logs, 0700); err != nil {
@@ -103,6 +103,9 @@ func TestLogsListIncludesSymlinksToFiles(t *testing.T) {
 	}
 	target := filepath.Join(dir, "target")
 	if err := os.WriteFile(target, []byte("abc"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(logs, "real"), []byte("data"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Symlink(target, filepath.Join(logs, "linked")); err != nil {
@@ -123,7 +126,7 @@ func TestLogsListIncludesSymlinksToFiles(t *testing.T) {
 	want := []struct {
 		Name string
 		Size int
-	}{{"linked", 3}}
+	}{{"real", 4}}
 	if !reflect.DeepEqual(got.Files, want) {
 		t.Fatalf("got %+v, want %+v", got.Files, want)
 	}

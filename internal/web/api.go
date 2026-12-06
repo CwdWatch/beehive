@@ -440,7 +440,7 @@ func (s *appState) logs(w http.ResponseWriter, r *http.Request) {
 	ents, _ := os.ReadDir(dir)
 	files := []map[string]any{}
 	for _, x := range ents {
-		if i, e := os.Stat(filepath.Join(dir, x.Name())); e == nil && i.Mode().IsRegular() {
+		if i, e := x.Info(); e == nil && i.Mode().IsRegular() {
 			files = append(files, map[string]any{"name": x.Name(), "size": i.Size()})
 		}
 	}
