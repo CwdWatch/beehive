@@ -61,11 +61,27 @@ func ScanSessionHeaders(dir string) []SessionHeaderInfo {
 	return out
 }
 func normalizedPath(p string) string {
-	a, e := filepath.Abs(p)
-	if e == nil {
-		return filepath.Clean(a)
+	if p == "" {
+		return ""
 	}
-	return filepath.Clean(p)
+	if !filepath.IsAbs(p) {
+		if cwd, err := os.Getwd(); err == nil {
+			p = cwd + "/" + p
+		}
+	}
+	// Match Rust's Unix Path comparison without folding away parent components.
+	parts := strings.FieldsFunc(p, func(r rune) bool { return r == '/' })
+	normalized := parts[:0]
+	for _, part := range parts {
+		if part != "." {
+			normalized = append(normalized, part)
+		}
+	}
+	prefix := ""
+	if strings.HasPrefix(p, "/") {
+		prefix = "/"
+	}
+	return prefix + strings.Join(normalized, "/")
 }
 func sameSessionCWD(h SessionHeaderInfo, cwd string) bool {
 	return h.CWD != "" && normalizedPath(h.CWD) == normalizedPath(cwd)
