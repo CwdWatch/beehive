@@ -247,7 +247,8 @@ func (e *SessionEngine) BashActivity(ctx context.Context, action string, activit
 	return manager.bashActivity(action, activityID, lines)
 }
 
-func mcpGating(_ context.Context, settings *SettingsManager, agentDir string) ([]string, []string, *MCPManager, error) {
+// MCPResourceGating resolves prompt resources from global MCP settings.
+func MCPResourceGating(settings *SettingsManager, agentDir string) ([]string, []string, *MCPManager, error) {
 	globalSettings := settings.GlobalSettings()
 	userServers := make(map[string]McpServerConfig)
 	if globalSettings.mcpServers != nil {

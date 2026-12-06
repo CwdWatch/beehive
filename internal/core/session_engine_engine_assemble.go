@@ -66,7 +66,7 @@ type McpSetup struct {
 }
 
 func prepareMCP(ctx context.Context, config *SessionEngineConfig, settings *SettingsManager) (McpSetup, error) {
-	overrides, servers, built, err := mcpGating(ctx, settings, config.AgentDir)
+	overrides, servers, built, err := MCPResourceGating(settings, config.AgentDir)
 	if err != nil {
 		return McpSetup{}, err
 	}

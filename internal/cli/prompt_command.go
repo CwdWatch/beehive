@@ -104,7 +104,10 @@ func printPromptText(w *os.File, b core.SystemPromptBreakdown) {
 func AssemblePromptBreakdown(cwd string, model *string, agentDir string) (core.SystemPromptBreakdown, []string, error) {
 	prompts := core.LoadModelPrompts(model, agentDir)
 	settings := core.CreateSettingsManager(cwd, agentDir)
-	disabled, generic, _ := core.MCPManagerPromptGating(nil, agentDir)
+	disabled, generic, _, err := core.MCPResourceGating(settings, agentDir)
+	if err != nil {
+		return core.SystemPromptBreakdown{}, nil, err
+	}
 	options := core.NewResourceLoaderOptions(cwd, agentDir)
 	options.Settings = settings
 	options.ExtraBuiltinSkillOverrides = disabled
