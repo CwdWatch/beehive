@@ -32,3 +32,27 @@ func TestSessionHeaderValidationAndUnknownRoundTrip(t *testing.T) {
 		}
 	}
 }
+
+func TestHeaderAndLabelFileEntryCanonicalization(t *testing.T) {
+	cases := []struct {
+		input, want string
+		unknown     bool
+	}{
+		{`{"type":"session","id":"s","timestamp":"t","cwd":"/","version":null,"git":{"branch":null,"repoUrl":"url","extra":1},"future":1}`, `{"type":"session","id":"s","timestamp":"t","cwd":"/","git":{"repoUrl":"url"},"future":1}`, false},
+		{`{"type":"label","targetId":"node","label":null,"future":1}`, `{"type":"label","targetId":"node","id":null,"parentId":null,"timestamp":null,"future":1}`, false},
+		{`{"type":"label","targetId":"node","id":12}`, `{"type":"label","targetId":"node","id":12}`, true},
+	}
+	for _, tc := range cases {
+		var entry FileEntry
+		if err := json.Unmarshal([]byte(tc.input), &entry); err != nil {
+			t.Fatal(err)
+		}
+		got, err := json.Marshal(entry)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(got) != tc.want || entry.Unknown != tc.unknown {
+			t.Errorf("input %s: got %s unknown=%v, want %s unknown=%v", tc.input, got, entry.Unknown, tc.want, tc.unknown)
+		}
+	}
+}

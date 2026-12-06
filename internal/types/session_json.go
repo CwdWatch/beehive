@@ -156,7 +156,7 @@ func validFileEntry(kind string, m map[string]json.RawMessage) bool {
 	case "child_usage_attributed":
 		return isStringObjectField(m, "targetId") && validUsage(m["childUsage"]) && validUsage(m["aggregateUsage"])
 	case "label":
-		return isStringObjectField(m, "targetId") && (len(m["label"]) == 0 || string(m["label"]) == "null" || isStringObjectField(m, "label"))
+		return isStringObjectField(m, "targetId") && validOptionalString(m, "label") && validOptionalString(m, "id") && validOptionalString(m, "parentId") && validOptionalString(m, "timestamp")
 	case "session_info":
 		return len(m["name"]) == 0 || string(m["name"]) == "null" || isStringObjectField(m, "name")
 	case "session_state":

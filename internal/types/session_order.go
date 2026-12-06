@@ -67,6 +67,41 @@ func canonicalFileEntry(raw json.RawMessage) json.RawMessage {
 	if !ok {
 		return raw
 	}
+	if typ == "session" {
+		var header SessionHeader
+		if json.Unmarshal(raw, &header) == nil {
+			delete(header.Rest.Values, "type")
+			b, err := json.Marshal(header)
+			if err == nil {
+				var fields OrderedObject
+				if json.Unmarshal(b, &fields) == nil {
+					out := NewOrderedObject()
+					out.Set("type", json.RawMessage(`"session"`))
+					for _, key := range fields.Keys {
+						out.Set(key, fields.Values[key])
+					}
+					b, err = json.Marshal(out)
+					if err == nil {
+						return b
+					}
+				}
+			}
+		}
+	}
+	if typ == "label" {
+		if string(o.Values["label"]) == "null" {
+			delete(o.Values, "label")
+		}
+		for _, key := range []string{"id", "parentId", "timestamp"} {
+			if _, exists := o.Values[key]; !exists {
+				o.Set(key, json.RawMessage("null"))
+			}
+		}
+		b, err := json.Marshal(o)
+		if err == nil {
+			return reorderJSON(b, order)
+		}
+	}
 	if typ == "message" {
 		if v, ok := o.Values["message"]; ok {
 			var m map[string]json.RawMessage
