@@ -60,6 +60,18 @@ func (h *SessionHeader) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	if raw, ok := fields.Values["git"]; ok {
+		var git map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &git); err != nil {
+			return err
+		}
+		for _, key := range []string{"repoUrl", "commit", "branch"} {
+			if value, ok := git[key]; ok {
+				var field *string
+				if err := json.Unmarshal(value, &field); err != nil {
+					return err
+				}
+			}
+		}
 		h.Git = append(json.RawMessage(nil), raw...)
 	}
 	h.Rest = types.NewOrderedObject()
