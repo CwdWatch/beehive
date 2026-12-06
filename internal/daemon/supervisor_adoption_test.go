@@ -73,21 +73,20 @@ func TestAdoptionChecksArchiveStateOfRepairedIdentity(t *testing.T) {
 	descriptor := WorkerDescriptor{
 		WorkerID: "worker", PID: uint64(os.Getpid()), SocketPath: filepath.Join(dir, "missing.sock"),
 		SessionFile: filepath.Join(dir, "old.jsonl"), RecoveryJournalPath: journalPath,
+		UpdatedAt: "2026-12-04T00:00:00.000Z",
 	}
 	if err := PersistWorker(path, descriptor); err != nil {
 		t.Fatal(err)
 	}
-	if err := WriteIdentityPending(path, "moved", moved, NowISO()); err != nil {
+	if err := WriteIdentityPending(path, "moved", moved, "2026-12-04T00:00:01.000Z"); err != nil {
 		t.Fatal(err)
 	}
 	// Fence off actual spawning even if a regression bypasses the archive veto.
 	supervisor.shuttingDown.Store(true)
-	if got := supervisor.adoptPersistedWorker(t.Context(), path, descriptor); got != AdoptionSkippedIdle {
-		t.Fatalf("adoption = %v, want revival veto for the archived destination", got)
-	}
+	got := supervisor.adoptPersistedWorker(t.Context(), path, descriptor)
 	log, err := os.ReadFile(supervisor.log.Path)
-	if err != nil || !strings.Contains(string(log), (RevivalVeto{Kind: RevivalSessionArchived}).LogReason()) {
-		t.Fatalf("adoption did not check the moved session's archive state: %s (%v)", log, err)
+	if got != AdoptionSkippedIdle || err != nil || !strings.Contains(string(log), (RevivalVeto{Kind: RevivalSessionArchived}).LogReason()) {
+		t.Fatalf("adoption = %v, want archived destination veto: %s (%v)", got, log, err)
 	}
 }
 
