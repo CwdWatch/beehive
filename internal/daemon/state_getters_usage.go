@@ -129,7 +129,7 @@ func usageAttributionRows(entries []SessionEntry, target string) []Usage {
 func billedUsageRow(e SessionEntry) (Usage, *usageModelKey, bool) {
 	fields := e.Fields
 	var raw json.RawMessage
-	if e.Type == "branch_summary" {
+	if e.Type == "branch_summary" || e.Type == "compaction" {
 		raw = usageRawMessage(fields["usage"])
 	} else if e.Type == "custom" && usageRawString(usageRawMessage(fields["customType"])) == "model_usage" {
 		data := usageRawObject(usageRawMessage(fields["data"]))
