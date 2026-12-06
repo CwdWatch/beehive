@@ -87,7 +87,7 @@ func ParseThinkingLevel(s string) (string, bool) {
 	return "", false
 }
 func parsePositive(s, flag string, bits int, ds *[]Diagnostic) uint64 {
-	n, e := strconv.ParseUint(strings.TrimSpace(s), 10, bits)
+	n, e := strconv.ParseUint(strings.TrimPrefix(strings.TrimSpace(s), "+"), 10, bits)
 	if e != nil || n == 0 {
 		max := "u32::MAX (4294967295)"
 		if bits == 64 {
