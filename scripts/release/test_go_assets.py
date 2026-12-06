@@ -1,6 +1,10 @@
 import hashlib
 import io
 import json
+import os
+import subprocess
+import sys
+import textwrap
 import shutil
 import tarfile
 import tempfile
@@ -8,6 +12,33 @@ import unittest
 from pathlib import Path
 
 from scripts.release.go_assets import GO_TARGETS, collect
+
+
+class ReleaseTagValidation(unittest.TestCase):
+    def test_workflow_matches_go_packager_versions(self):
+        root = Path(__file__).resolve().parents[2]
+        workflow = (root / ".github/workflows/release.yml").read_text()
+        step = workflow.split("      - name: Validate release tag\n        run: |\n", 1)[1].split("\n\n", 1)[0]
+        script = textwrap.dedent(step)
+        cases = {
+            "v1.2.3": True, "v1.2.3-beta": True, "v1.2.3-beta.4": True,
+            "1.2.3": False, "v1.2.3-beta+bad": False,
+            "v1.2.3-beta_bad": False, "v1.2.3-rc1": False,
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            for tag, expected in cases.items():
+                with self.subTest(tag=tag):
+                    env = {**os.environ, "GITHUB_REF_TYPE": "tag", "GITHUB_REF_NAME": tag}
+                    checked = subprocess.run(["bash", "-c", script], cwd=root, env=env, capture_output=True)
+                    self.assertEqual(checked.returncode == 0, expected)
+                    if tag.startswith("v"):
+                        packed = subprocess.run(
+                            [sys.executable, str(root / "scripts/package_release.py"),
+                             "--go-binary", "--version", tag[1:], "--platform", "linux-x64",
+                             "--binary", str(Path(directory) / "missing"), "--out-dir", directory],
+                            capture_output=True, text=True,
+                        )
+                        self.assertEqual("binary not found" in packed.stderr, expected)
 
 
 class GoAssetPromotion(unittest.TestCase):

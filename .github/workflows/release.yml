@@ -31,7 +31,7 @@ jobs:
           set -euo pipefail
           tag_ver="${GITHUB_REF_NAME#v}"
           module_ver="$(sed -n 's/^module //p' go.mod)"
-          [[ "$GITHUB_REF_TYPE" == tag && "$tag_ver" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-beta.*)?$ ]] || exit 1
+          [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-beta[0-9A-Za-z.-]*)?$ ]] || exit 1
           echo "Building $module_ver at $tag_ver"
 
   build:
