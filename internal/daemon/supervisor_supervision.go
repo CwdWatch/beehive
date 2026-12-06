@@ -159,6 +159,7 @@ func HandleWorkerExit(ctx context.Context, ops WorkerWatchOperations, resident *
 		child, err := ops.RelaunchWorker(ctx, resident)
 		if err != nil {
 			ops.LogWorkerFailure(err.Error())
+			resident.MarkSpawnedAt(0)
 			ops.ArmWorkerMonitor(resident, nil)
 			return
 		}

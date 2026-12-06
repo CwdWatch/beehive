@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"reflect"
 	"testing"
@@ -44,8 +45,9 @@ func TestDecideWorkerExitOrdersStopAndGenerationFencesBeforeRestart(t *testing.T
 }
 
 type watchOpsFake struct {
-	calls []string
-	delay time.Duration
+	calls       []string
+	delay       time.Duration
+	relaunchErr error
 }
 
 func (f *watchOpsFake) NoteWorkerExited(x string) { f.calls = append(f.calls, "exit:"+x) }
@@ -61,7 +63,7 @@ func (f *watchOpsFake) GiveUpWorker(context.Context, *ResidentWorker) {
 func (f *watchOpsFake) RestartDelay(uint64) time.Duration { return f.delay }
 func (f *watchOpsFake) RelaunchWorker(context.Context, *ResidentWorker) (WorkerProcess, error) {
 	f.calls = append(f.calls, "relaunch")
-	return nil, nil
+	return nil, f.relaunchErr
 }
 func (f *watchOpsFake) ArmWorkerMonitor(*ResidentWorker, WorkerProcess) {
 	f.calls = append(f.calls, "monitor")
@@ -81,6 +83,19 @@ func TestHandleWorkerExitFencesAndOrdersCrashRecovery(t *testing.T) {
 	want := []string{"exit:crash", "close-children", "failures:2", "relaunch", "monitor"}
 	if !reflect.DeepEqual(f.calls, want) {
 		t.Fatalf("calls %v want %v", f.calls, want)
+	}
+}
+
+func TestFailedRelaunchDoesNotReuseStablePredecessorLifetime(t *testing.T) {
+	worker := &ResidentWorker{}
+	worker.MarkSpawnedAt(1)
+	epoch := worker.monitorGeneration.Claim()
+	ops := &watchOpsFake{relaunchErr: errors.New("spawn failed")}
+	first := DecideWorkerExit(WorkerExitInput{}, 0, worker.SpawnedAtMillis(), StableLifetimeMS+1, "")
+	HandleWorkerExit(t.Context(), ops, worker, epoch, first)
+	next := DecideWorkerExit(WorkerExitInput{}, first.Failure.Consecutive, worker.SpawnedAtMillis(), StableLifetimeMS+2, "")
+	if next.Failure.Consecutive != 2 {
+		t.Fatalf("failed replacement has %d consecutive failures, want 2", next.Failure.Consecutive)
 	}
 }
 
