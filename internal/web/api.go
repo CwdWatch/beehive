@@ -224,7 +224,7 @@ func queryPairs(raw string) [][2]string {
 			}
 		}
 		v, _ := url.QueryUnescape(escaped.String())
-		return strings.ToValidUTF8(v, "�")
+		return string([]rune(v))
 	}
 	var pairs [][2]string
 	for _, part := range strings.Split(raw, "&") {

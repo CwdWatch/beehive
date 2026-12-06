@@ -28,6 +28,7 @@ func TestHarnessQueryMatchesAxum(t *testing.T) {
 	}{
 		{"?sessionFile=a&sessionFile=b", 400, "Failed to deserialize query string: duplicate field `sessionFile`", "", false},
 		{"?sessionFile=a;foo=b", 200, "{\"entries\":[]}\n", "a;foo=b", true},
+		{"?sessionFile=%FF%FF", 200, "{\"entries\":[]}\n", "��", true},
 	} {
 		t.Run(tc.query, func(t *testing.T) {
 			host := &harnessQueryHost{}
