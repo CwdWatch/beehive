@@ -1,13 +1,75 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 )
+
+type stalledStreamFixture struct {
+	SessionEngine
+	resume <-chan struct{}
+}
+
+func (e stalledStreamFixture) RunPrompt(ctx context.Context, _ PromptRequest, emit func(EngineEvent) bool) error {
+	event := EngineEvent{Type: "assistant_update", Payload: json.RawMessage(`{"message":{"role":"assistant","content":[]},"streamEvent":{"type":"text_delta","delta":"first chunk"}}`)}
+	if !emit(event) {
+		return fmt.Errorf("stream update rejected")
+	}
+	select {
+	case <-e.resume:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func TestWorkerFlushesStreamWhileProviderIsWaiting(t *testing.T) {
+	resume := make(chan struct{})
+	w := NewWorker(WorkerConfig{AgentDir: t.TempDir(), ActiveSessionID: "stream"}, stalledStreamFixture{resume: resume})
+	w.Core.Created = true
+	if err := w.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	defer w.Stop()
+	defer close(resume)
+	events, _, unsubscribe := w.Events.SubscribeFrom()
+	defer unsubscribe()
+	if reply := w.HandlePrompt(json.RawMessage(`{"message":"fixture"}`), false); !reply.Success {
+		t.Fatal(responseError(reply))
+	}
+	deadline := time.NewTimer(time.Second)
+	defer deadline.Stop()
+	for {
+		select {
+		case frame := <-events:
+			var reply struct {
+				Event struct {
+					Type                  string `json:"type"`
+					AssistantMessageEvent struct {
+						Delta string `json:"delta"`
+					} `json:"assistantMessageEvent"`
+				} `json:"event"`
+			}
+			if err := json.Unmarshal(frame.Payload, &reply); err != nil {
+				t.Fatal(err)
+			}
+			if reply.Event.Type == "message_update" {
+				if got := reply.Event.AssistantMessageEvent.Delta; got != "first chunk" {
+					t.Fatalf("delta = %q", got)
+				}
+				return
+			}
+		case <-deadline.C:
+			t.Fatal("delta not delivered while provider was waiting")
+		}
+	}
+}
 
 type turnEventHooks struct {
 	SessionEngine

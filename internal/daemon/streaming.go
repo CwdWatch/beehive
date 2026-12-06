@@ -3,9 +3,10 @@ package daemon
 import (
 	"encoding/json"
 	"sync"
+	"time"
 )
 
-const UpdateFlushInterval = 50
+const UpdateFlushInterval = 50 * time.Millisecond
 
 type pendingStreamUpdate struct {
 	message     json.RawMessage

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/csmoke66/beehive/internal/core"
 	"github.com/csmoke66/beehive/internal/types"
@@ -215,6 +216,20 @@ func (w *Worker) Start(ctx context.Context) error {
 				agentEngine.CapturePromptContextBoundary(promptContextLeaf)
 			}
 		}
+		go func() {
+			ticker := time.NewTicker(UpdateFlushInterval)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-turnCtx.Done():
+					return
+				case <-ticker.C:
+					if !sink.coalescer.FlushPending(w.Events) {
+						return
+					}
+				}
+			}
+		}()
 		err := w.Engine.RunPrompt(turnCtx, promptRequest(batch[0], batch[1:], lane), func(event EngineEvent) bool {
 			return turnCtx.Err() == nil && sink.Emit(event)
 		})
