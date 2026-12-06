@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -191,6 +192,37 @@ func (s *appState) flowAPI(w http.ResponseWriter, r *http.Request) {
 	rest := strings.TrimPrefix(r.URL.Path, "/api/auth/flows/")
 	parts := strings.Split(rest, "/")
 	id := parts[0]
+	since := 0
+	if len(parts) == 1 && r.Method == http.MethodGet {
+		seen := false
+		for _, pair := range queryPairs(r.URL.RawQuery) {
+			if pair[0] != "since" {
+				continue
+			}
+			if seen {
+				w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = fmt.Fprint(w, "Failed to deserialize query string: duplicate field `since`")
+				return
+			}
+			seen = true
+			raw := pair[1]
+			value, err := strconv.ParseUint(strings.TrimPrefix(raw, "+"), 10, strconv.IntSize)
+			if err != nil {
+				reason := "invalid digit found in string"
+				if raw == "" {
+					reason = "cannot parse integer from empty string"
+				} else if errors.Is(err, strconv.ErrRange) {
+					reason = "number too large to fit in target type"
+				}
+				w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = fmt.Fprint(w, "Failed to deserialize query string: since: ", reason)
+				return
+			}
+			since = int(min(value, uint64(^uint(0)>>1)))
+		}
+	}
 	s.mu.Lock()
 	f := s.flows[id]
 	s.mu.Unlock()
@@ -223,15 +255,6 @@ func (s *appState) flowAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == http.MethodGet {
-		since := 0
-		if raw := r.URL.Query().Get("since"); raw != "" {
-			var err error
-			since, err = strconv.Atoi(raw)
-			if err != nil || since < 0 {
-				http.Error(w, "invalid since cursor", 400)
-				return
-			}
-		}
 		events, next := f.Poll(r.Context(), since)
 		writeJSON(w, map[string]any{"events": events, "next": next})
 		return

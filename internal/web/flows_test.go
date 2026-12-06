@@ -3,6 +3,8 @@ package web
 import (
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 )
 
@@ -20,6 +22,19 @@ func TestFlowEventSerdeShapes(t *testing.T) {
 		}
 	}
 }
+func TestFlowPollRejectsRepeatedSince(t *testing.T) {
+	for _, query := range []string{"since=0&since=1", "since=0&%73ince=1"} {
+		t.Run(query, func(t *testing.T) {
+			state := &appState{flows: map[string]*FlowShared{"1": NewFlowShared()}}
+			w := httptest.NewRecorder()
+			state.flowAPI(w, httptest.NewRequest(http.MethodGet, "/api/auth/flows/1?"+query, nil))
+			if w.Code != http.StatusBadRequest || w.Body.String() != "Failed to deserialize query string: duplicate field `since`" {
+				t.Fatalf("status=%d body=%q", w.Code, w.Body.String())
+			}
+		})
+	}
+}
+
 func TestFlowPollAndCancellationState(t *testing.T) {
 	flow := NewFlowShared()
 	flow.Progress("ready")
