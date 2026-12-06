@@ -10,6 +10,8 @@ vi.mock("../wire", async (importOriginal) => ({
 it("reuses claimed launch settings after a failed create", async () => {
   const location = { hash: "#/sessions?continue=recent&launch=1" };
   vi.stubGlobal("location", location);
+  const replaceState = vi.fn((_state, _title, hash: string) => { location.hash = hash; });
+  vi.stubGlobal("history", { state: null, replaceState });
   const fetch = vi.fn(async () => new Response(JSON.stringify({ config: { model: "example" }, prompt: { type: "prompt", message: "private fixture" } })));
   vi.stubGlobal("fetch", fetch);
   vi.mocked(wire.call).mockRejectedValueOnce(new Error("create refused"))
@@ -17,6 +19,7 @@ it("reuses claimed launch settings after a failed create", async () => {
   try {
     const saved = { path: "/saved.jsonl", cwd: "/project", launch: true };
     await expect(resumeSaved(saved)).rejects.toThrow("create refused");
+    expect(replaceState).not.toHaveBeenCalled();
     const originalHash = location.hash;
     location.hash = "#/sessions?continue=other&launch=1";
     await expect(resumeSaved({ ...saved, path: "/other.jsonl" })).rejects.toThrow("Launch options belong to another saved session");
@@ -27,6 +30,7 @@ it("reuses claimed launch settings after a failed create", async () => {
     expect(fetch).toHaveBeenCalledWith("/api/initial-launch", { method: "POST", credentials: "same-origin" });
     expect(wire.call).toHaveBeenNthCalledWith(2, { type: "create", sessionPath: "/saved.jsonl", name: undefined, config: { cwd: "/project", executionMode: "interactive", model: "example" } });
     expect(wire.call).toHaveBeenNthCalledWith(3, { type: "prompt", activeSessionId: "resumed", message: "private fixture" });
+    expect(replaceState).toHaveBeenCalledExactlyOnceWith(null, "", "#/sessions?continue=recent");
     expect(location.hash).toBe("#/session/resumed");
   } finally {
     vi.mocked(wire.call).mockReset();

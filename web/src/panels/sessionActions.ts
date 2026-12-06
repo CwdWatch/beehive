@@ -75,7 +75,15 @@ export async function resumeSaved(saved: { path: string; cwd: string; launch?: b
     if (location.hash !== initialHash) return;
     throw error;
   }
-  if (location.hash === initialHash) await openSession(id);
+  if (location.hash !== initialHash) return;
+  if (saved.launch) {
+    const [route, query] = initialHash.split("?", 2);
+    const params = new URLSearchParams(query);
+    params.delete("launch");
+    const remaining = params.toString();
+    history.replaceState(history.state, "", remaining ? `${route}?${remaining}` : route);
+  }
+  await openSession(id);
 }
 
 export async function startNewSession(options: CreateOptions & { prompt?: string }): Promise<void> {
