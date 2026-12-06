@@ -465,7 +465,10 @@ func persistProjectedEvent(c *SessionCore, e engineEventProjection, agentDir str
 			}
 		}
 		fields["firstKeptEntryId"] = mustJSON(firstKeptEntryID)
-		id, err := c.Store.PersistEntry("compaction", fields, NowISO())
+		id, err := c.Store.persistEntryOrdered("compaction", fields, []string{
+			"summary", "firstKeptEntryId", "tokensBefore", "details", "fromHook", "customInstructions",
+			"usage", "harnessDigest", "harnessStateFingerprint", "remote",
+		}, NowISO())
 		if err != nil {
 			log.Printf("beehive: manual compaction persistence failed: %v", err)
 			c.ResetCompactionClock(nil)

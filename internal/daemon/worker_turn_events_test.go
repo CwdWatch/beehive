@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -276,6 +277,14 @@ func TestPersistCompactionFallbackAndClockReset(t *testing.T) {
 	}
 	if string(entry.Fields["details"]) != `{"readFiles":["a"]}` || rawStringValue(entry.Fields["customInstructions"]) != "rewrite" || len(entry.Fields["usage"]) == 0 {
 		t.Fatalf("fallback fields were not preserved: %#v", entry.Fields)
+	}
+	disk, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantSuffix := `,"summary":"short","firstKeptEntryId":"` + firstMessageID + `","tokensBefore":42,"details":{"readFiles":["a"]},"fromHook":false,"customInstructions":"rewrite","usage":{"inputTokens":8}}` + "\n"
+	if !strings.HasSuffix(string(disk), wantSuffix) {
+		t.Fatalf("compaction fields not written in Rust order:\n%s", disk)
 	}
 	if core.CompactionEpoch == nil || *core.CompactionEpoch != entry.ID || core.CompactionActiveMS != 0 {
 		t.Fatalf("compaction clock was not reset: epoch=%v activeMS=%d", core.CompactionEpoch, core.CompactionActiveMS)
