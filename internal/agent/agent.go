@@ -755,6 +755,13 @@ func (a *Agent) ContinueRun(ctx context.Context) error {
 		}
 		return &AgentContinueError{AgentContinueNothingToContinue, "Cannot continue from message role: assistant"}
 	}
+	if last.RoleName() == "custom" {
+		if ran, err := a.runQueued(ctx); err != nil {
+			return err
+		} else if ran {
+			return nil
+		}
+	}
 	run, err := a.startMode(ctx, nil, false, nil, true)
 	if err != nil {
 		return err

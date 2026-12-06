@@ -1,9 +1,34 @@
 package agent
 
 import (
+	"context"
 	"reflect"
 	"testing"
 )
+
+func TestContinueFromCustomMessageRunsQueuedFollowUpFirst(t *testing.T) {
+	provider := NewScriptedProvider(Model{ID: "model", API: "api", Provider: "provider"})
+	message := AssistantMessage{StopReason: StopReasonStop}
+	provider.PushTurn(ScriptedTurn{Kind: ScriptedEvents, Steps: []ScriptStep{{Event: &AssistantMessageEvent{Kind: "done", Reason: message.StopReason, Message: &message}}}})
+	queued := User("queued")
+	a := NewAgent(AgentOptions{
+		InitialState: AgentInitialState{Model: &provider.model, Messages: []AgentMessage{{Role: "custom"}}},
+		StreamFn:     provider.Stream,
+		ShouldStopAfterTurn: func(_ context.Context, turn ShouldStopAfterTurnContext) (bool, error) {
+			if len(turn.NewMessages) != 2 || !reflect.DeepEqual(turn.NewMessages[0], queued) {
+				t.Errorf("turn messages = %#v, want queued follow-up then assistant", turn.NewMessages)
+			}
+			return true, nil
+		},
+	})
+	a.FollowUp(SingleAgentMessage(queued))
+	if err := a.ContinueRun(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if a.HasQueuedMessages() {
+		t.Fatal("follow-up remained queued")
+	}
+}
 
 func TestPendingMessageQueueModesKeepBatchBoundaries(t *testing.T) {
 	a, b, c := User("a"), User("b"), User("c")
