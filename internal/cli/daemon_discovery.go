@@ -167,55 +167,66 @@ func ProbeDaemon(socket string) ProbeResult {
 	probe := ProbeResult{Reachable: true}
 	hello, e := client.WaitForHello(daemonHelloTimeout)
 	if e == nil {
-		var h struct {
-			AppVersion *string `json:"appVersion"`
-			Protocol   struct {
-				Version *uint64 `json:"version"`
-			} `json:"protocol"`
-			SchemaID *string `json:"schemaId"`
-			Runtime  struct {
-				BuildID        *string `json:"buildId"`
-				LauncherPath   *string `json:"launcherPath"`
-				EntrypointPath *string `json:"entrypointPath"`
-				ExecutablePath *string `json:"executablePath"`
-			} `json:"runtime"`
-			SupervisorPID            *uint32 `json:"supervisorPid"`
-			SupervisorProcessStartID *string `json:"supervisorProcessStartId"`
-		}
-		if json.Unmarshal(hello, &h) == nil {
-			probe.Version = h.AppVersion
-			probe.ProtocolVersion = h.Protocol.Version
-			probe.SchemaID = h.SchemaID
-			probe.BuildID = h.Runtime.BuildID
-			probe.ExecutablePath = h.Runtime.LauncherPath
-			if probe.ExecutablePath == nil {
-				probe.ExecutablePath = h.Runtime.EntrypointPath
-			}
-			if probe.ExecutablePath == nil {
-				probe.ExecutablePath = h.Runtime.ExecutablePath
-			}
-			probe.SupervisorPID = h.SupervisorPID
-			probe.SupervisorProcessStartID = h.SupervisorProcessStartID
-		}
+		decodeProbeHello(&probe, hello)
 	}
 	if e != nil {
 		return probe
 	}
 	response, e := client.RequestWithTimeout(map[string]any{"type": "list"}, daemonRequestTimeout)
 	if e == nil {
-		var r struct {
-			Success bool `json:"success"`
-			Data    struct {
-				Sessions []json.RawMessage `json:"sessions"`
-			} `json:"data"`
-		}
-		if json.Unmarshal(response, &r) == nil && r.Success {
-			n := len(r.Data.Sessions)
-			probe.SessionCount = &n
-		}
+		probe.SessionCount = decodeProbeSessionCount(response)
 	}
 	return probe
 }
+func decodeProbeValue[T any](raw json.RawMessage) *T {
+	var value *T
+	if json.Unmarshal(raw, &value) != nil {
+		return nil
+	}
+	return value
+}
+
+func decodeProbeHello(probe *ProbeResult, hello json.RawMessage) {
+	var h map[string]json.RawMessage
+	if json.Unmarshal(hello, &h) != nil {
+		return
+	}
+	probe.Version = decodeProbeValue[string](h["appVersion"])
+	probe.SchemaID = decodeProbeValue[string](h["schemaId"])
+	probe.SupervisorPID = decodeProbeValue[uint32](h["supervisorPid"])
+	probe.SupervisorProcessStartID = decodeProbeValue[string](h["supervisorProcessStartId"])
+	var protocol map[string]json.RawMessage
+	_ = json.Unmarshal(h["protocol"], &protocol)
+	probe.ProtocolVersion = decodeProbeValue[uint64](protocol["version"])
+	var runtime map[string]json.RawMessage
+	_ = json.Unmarshal(h["runtime"], &runtime)
+	probe.BuildID = decodeProbeValue[string](runtime["buildId"])
+	for _, key := range []string{"launcherPath", "entrypointPath", "executablePath"} {
+		if path := decodeProbeValue[string](runtime[key]); path != nil {
+			probe.ExecutablePath = path
+			break
+		}
+	}
+}
+
+func decodeProbeSessionCount(response json.RawMessage) *int {
+	var r struct {
+		Success bool `json:"success"`
+		Data    struct {
+			Sessions json.RawMessage `json:"sessions"`
+		} `json:"data"`
+	}
+	if json.Unmarshal(response, &r) != nil || !r.Success {
+		return nil
+	}
+	var sessions []json.RawMessage
+	if json.Unmarshal(r.Data.Sessions, &sessions) != nil || sessions == nil {
+		return nil
+	}
+	n := len(sessions)
+	return &n
+}
+
 func classifyReachable(p ProbeResult) DaemonStatus {
 	if p.ProtocolVersion != nil && *p.ProtocolVersion == types.DaemonProtocolVersion && p.SchemaID != nil && *p.SchemaID == types.DaemonSchemaID && p.Version != nil && *p.Version == PackagedVersion() {
 		return DaemonCurrent
