@@ -1,6 +1,20 @@
 package cli
 
-import "testing"
+import (
+	"os"
+	"testing"
+)
+
+func TestNullStdinUsesPrintMode(t *testing.T) {
+	input, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer input.Close()
+	if got := ResolveAppMode(Args{}, isTerminal(input)); got != AppModePrint {
+		t.Fatalf("non-terminal stdin selected %q, want %q", got, AppModePrint)
+	}
+}
 
 func TestRuntimeConfigFromArgsResolvesSourcesAndCopiesCallerValues(t *testing.T) {
 	provider := "openai"

@@ -12,6 +12,7 @@ import (
 	"github.com/csmoke66/beehive/internal/core"
 	"github.com/csmoke66/beehive/internal/daemon"
 	"github.com/csmoke66/beehive/internal/telemetry"
+	"golang.org/x/term"
 )
 
 // MainWithRuntime is the injectable CLI entry point used by runtime integrations and tests.
@@ -212,8 +213,7 @@ func nodeStyleError(err error, operation, from, to string) string {
 }
 
 func isTerminal(f *os.File) bool {
-	info, err := f.Stat()
-	return err == nil && info.Mode()&os.ModeCharDevice != 0
+	return term.IsTerminal(int(f.Fd()))
 }
 func resolveCLIResourcePaths(paths []string, cwd string) []string {
 	out := make([]string, len(paths))
