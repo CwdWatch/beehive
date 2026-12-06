@@ -6,6 +6,27 @@ import (
 	"testing"
 )
 
+// TestAcpInitializePreservesRequestID covers the full parse-to-response framing path.
+func TestAcpInitializePreservesRequestID(t *testing.T) {
+	incoming, parseError := ParseLine(`{"jsonrpc":"2.0","id":9007199254740993,"method":"initialize","params":{"protocolVersion":1}}`)
+	if parseError != nil {
+		t.Fatal(parseError)
+	}
+	sink := make(AcpFrameSink, 1)
+	AcpHandleInitialize(incoming.ID, incoming.Params.(map[string]any), "test-version", sink)
+	encoded, err := json.Marshal(<-sink)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var frame map[string]json.RawMessage
+	if err := json.Unmarshal(encoded, &frame); err != nil {
+		t.Fatal(err)
+	}
+	if string(frame["id"]) != "9007199254740993" {
+		t.Fatalf("response id = %s", frame["id"])
+	}
+}
+
 // The fixtures follow validate_initialize and initialize_result in the Rust ACP daemon.
 func TestAcpInitializeFixtures(t *testing.T) {
 	const success = `{"id":"hello","jsonrpc":"2.0","result":{"_meta":{"ai.beehive":{}},"agentCapabilities":{"loadSession":true,"mcpCapabilities":{"http":true},"promptCapabilities":{"embeddedContext":true,"image":true},"sessionCapabilities":{"close":{},"list":{}}},"agentInfo":{"name":"beehive","title":"Beehive","version":"test-version"},"protocolVersion":1}}`

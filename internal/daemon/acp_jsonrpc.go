@@ -39,6 +39,17 @@ func ParseLine(line string) (Incoming, map[string]any) {
 		params = map[string]any{}
 	}
 	id, has := obj["id"]
+	if has && id != nil {
+		var raw map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(line), &raw); err != nil {
+			return Incoming{}, ErrorResponse(nil, PARSE_ERROR, "Parse error", nil)
+		}
+		decoder := json.NewDecoder(strings.NewReader(string(raw["id"])))
+		decoder.UseNumber()
+		if err := decoder.Decode(&id); err != nil {
+			return Incoming{}, ErrorResponse(nil, PARSE_ERROR, "Parse error", nil)
+		}
+	}
 	return Incoming{Request: has && id != nil, ID: id, Method: method, Params: params}, nil
 }
 func AcpJSONRPCResponse(id, result any) map[string]any {
