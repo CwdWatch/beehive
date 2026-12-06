@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
@@ -15,17 +16,29 @@ func PackagesOffline() bool {
 }
 func DocsPath() string { return filepath.Join(PackageDir(), "docs") }
 func GetBundledSkillsDir() string {
-	p := filepath.Join(PackageDir(), "skills")
-	if st, e := os.Stat(p); e == nil && st.IsDir() {
-		return p
+	packaged := filepath.Join(PackageDir(), "skills")
+	if st, err := os.Stat(packaged); err == nil && st.IsDir() {
+		return packaged
 	}
-	if root := os.Getenv("BEEHIVE_SOURCE_CHECKOUT"); root != "" {
-		p = filepath.Join(root, "skills")
-		if st, e := os.Stat(p); e == nil && st.IsDir() {
-			return p
+	if root := sourceCheckoutRoot(); root != "" {
+		dir := filepath.Join(root, "skills")
+		if st, err := os.Stat(dir); err == nil && st.IsDir() {
+			return dir
 		}
 	}
-	return filepath.Join(PackageDir(), "skills")
+	return packaged
+}
+
+func sourceCheckoutRoot() string {
+	if root := os.Getenv("BEEHIVE_SOURCE_CHECKOUT"); root != "" {
+		return root
+	}
+	// Release builds use -trimpath. Never resolve their module-relative paths
+	// against the working directory; only an untrimmed source build knows its checkout.
+	if _, filename, _, ok := runtime.Caller(0); ok && filepath.IsAbs(filename) {
+		return filepath.Join(filepath.Dir(filename), "..", "..")
+	}
+	return ""
 }
 func TemporaryPackageDir(prefix string, suffix *string) string {
 	s := ""

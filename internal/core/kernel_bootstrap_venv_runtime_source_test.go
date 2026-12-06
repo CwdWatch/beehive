@@ -3,6 +3,7 @@ package core
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -44,6 +45,25 @@ func TestResolveRuntimeSourceManifest(t *testing.T) {
 				t.Fatalf("got %q, want no runtime", got)
 			}
 		})
+	}
+}
+
+func TestUntrimmedBuildFindsBundledResourcesInSourceCheckout(t *testing.T) {
+	_, source, _, ok := runtime.Caller(0)
+	if !ok || !filepath.IsAbs(source) {
+		t.Skip("trimmed build does not embed the checkout path")
+	}
+	root, err := filepath.EvalSymlinks(filepath.Join(filepath.Dir(source), "..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BEEHIVE_PACKAGE_DIR", t.TempDir())
+	t.Setenv("BEEHIVE_SOURCE_CHECKOUT", "")
+	if got := GetBundledSkillsDir(); got != filepath.Join(root, "skills") {
+		t.Errorf("bundled skills = %q, want source checkout", got)
+	}
+	if got, err := RequireRuntimeSourceDir(); err != nil || got != filepath.Join(root, "beehive-runtime") {
+		t.Errorf("runtime = %q, %v; want source checkout", got, err)
 	}
 }
 

@@ -70,7 +70,7 @@ func resolveRuntimeSourceDir(pkg string, checkout *string) string {
 }
 func PackagedRuntimeDir() string { return resolveRuntimeSourceDir(PackageDir(), nil) }
 func RequireRuntimeSourceDir() (string, error) {
-	checkout := os.Getenv("BEEHIVE_SOURCE_CHECKOUT")
+	checkout := sourceCheckoutRoot()
 	var cp *string
 	if checkout != "" {
 		cp = &checkout
