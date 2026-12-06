@@ -128,16 +128,20 @@ func OpenTerminalCompactionJournal(path string) (*TerminalCompactionJournal, err
 	if err != nil {
 		return nil, err
 	}
-	start := 0
-	for i, c := range b {
-		if c != '\n' {
-			continue
+	lines, err := decodeJournalLines(b)
+	if err != nil {
+		return nil, fmt.Errorf("read terminal compaction journal %s: %w", path, err)
+	}
+	for _, line := range lines {
+		var record TerminalCompactionRecord
+		if json.Unmarshal(line, &record) == nil && record.ActiveSessionID != "" {
+			j.records[record.ActiveSessionID] = record
 		}
-		var rec TerminalCompactionRecord
-		if json.Unmarshal(b[start:i], &rec) == nil && rec.ActiveSessionID != "" {
-			j.records[rec.ActiveSessionID] = rec
+	}
+	if len(b) > 0 && b[len(b)-1] != '\n' {
+		if err := j.rewriteLocked(""); err != nil {
+			return nil, err
 		}
-		start = i + 1
 	}
 	return j, nil
 }
@@ -233,38 +237,21 @@ func (j *TerminalCompactionJournal) consumeLocked(activeSessionID string) error 
 	if _, ok := j.records[activeSessionID]; !ok {
 		return nil
 	}
-	var data []byte
-	for id, record := range j.records {
-		if id == activeSessionID {
-			continue
-		}
-		b, err := json.Marshal(record)
-		if err != nil {
-			return err
-		}
-		data = append(data, b...)
-		data = append(data, '\n')
-	}
-	tmp := j.path + ".tmp"
-	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0600)
-	if err != nil {
-		return err
-	}
-	if _, err = f.Write(data); err == nil {
-		err = f.Sync()
-	}
-	closeErr := f.Close()
-	if err == nil {
-		err = closeErr
-	}
-	if err != nil {
-		return err
-	}
-	if err = os.Rename(tmp, j.path); err != nil {
+	if err := j.rewriteLocked(activeSessionID); err != nil {
 		return err
 	}
 	delete(j.records, activeSessionID)
 	return nil
+}
+
+func (j *TerminalCompactionJournal) rewriteLocked(excludedID string) error {
+	records := make([]any, 0, len(j.records))
+	for id, record := range j.records {
+		if id != excludedID {
+			records = append(records, record)
+		}
+	}
+	return rewriteRecords(j.path, records)
 }
 
 // declareCompactionTerminal takes the run under the journal lock, so a real end

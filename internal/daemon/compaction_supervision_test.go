@@ -51,6 +51,30 @@ func TestCompactionAbortBroadcastsAndRetainsRetryWhenJournalWriteFails(t *testin
 	}
 }
 
+func TestTerminalCompactionJournalRepairsTailBeforeNextAppend(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "compactions.jsonl")
+	const first = `{"version":1,"type":"terminal_compaction","activeSessionId":"first","reason":"manual","declaredAt":"2026-01-01T00:00:00Z"}`
+	if err := os.WriteFile(path, []byte(first+"\n"+`{"activeSessionId":"interrupted`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	journal, err := OpenTerminalCompactionJournal(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.Declare(TerminalCompactionRecord{ActiveSessionID: "second", Reason: "threshold"}); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := OpenTerminalCompactionJournal(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"first", "second"} {
+		if _, ok := reopened.Pending(id); !ok {
+			t.Errorf("declaration %q lost after reopening", id)
+		}
+	}
+}
+
 func TestRealCompactionEndRemovesTerminalJournalRecord(t *testing.T) {
 	journal, err := OpenTerminalCompactionJournal(filepath.Join(t.TempDir(), "compactions.jsonl"))
 	if err != nil {
