@@ -66,9 +66,37 @@ jobs:
             "$scratch/uv/bin/python" -m pip install 'uv==0.12.23'
             export PATH="$scratch/uv/bin:$PATH"
           fi
+          TMPDIR=/tmp python3 -B scripts/release/verify_packaged_worker.py "$scratch/extracted/beehive"
           python3 -B scripts/release/verify_packaged_kernel.py "$scratch/extracted/beehive"
       - name: Vulnerability scan
         run: GOFLAGS=-mod=mod go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+
+  go-native-worker:
+    name: packaged Go worker (${{ matrix.runner }})
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04-arm, macos-15, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@0a12ed9d6a96ab950c8f026ed9f722fe0da7ef32 # v5.0.2
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Run the packaged supervisor and a real session worker
+        run: |
+          set -euo pipefail
+          scratch=$(mktemp -d)
+          trap 'rm -rf "$scratch"' EXIT
+          make package PACKAGE_OUT="$scratch/package"
+          (cd "$scratch/package" && shasum -a 256 -c SHA256SUMS)
+          mkdir "$scratch/extracted"
+          tar -xzf "$scratch/package/"*.tar.gz -C "$scratch/extracted"
+          TMPDIR=/tmp python3 -B scripts/release/verify_packaged_worker.py "$scratch/extracted/beehive"
 
   runtime:
     name: runtime suite (python 3.11)
