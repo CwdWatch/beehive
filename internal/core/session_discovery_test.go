@@ -2,6 +2,7 @@ package core
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -28,5 +29,21 @@ func TestSessionDiscoveryKeepsParentComponentsInCWD(t *testing.T) {
 	}
 	if got := FindMostRecentSessionForCWD(dir, dir+"//./child/../project/"); got == nil || *got != path {
 		t.Fatalf("did not find session with equivalent directory spelling")
+	}
+}
+
+func TestSavedSessionSelectorSuggestsForMultibyteInput(t *testing.T) {
+	dir := t.TempDir()
+	data, err := json.Marshal(map[string]string{"id": "éa", "timestamp": "t", "cwd": dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "saved.jsonl"), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err = ResolveSessionPath("éé", dir, dir)
+	var miss *SessionSelectorError
+	if !errors.As(err, &miss) || miss.Suggestion() != " Did you mean 'éa'?" {
+		t.Fatalf("expected suggestion for the multibyte selector, got %+v", miss)
 	}
 }

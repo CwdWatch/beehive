@@ -7,7 +7,6 @@ import (
 	"sort"
 	"strings"
 	"time"
-	"unicode/utf8"
 )
 
 type SessionHeaderInfo struct{ Path, ID, CWD string }
@@ -180,7 +179,7 @@ func resolvedFor(h SessionHeaderInfo, cwd string) ResolvedSession {
 }
 func closestID(selector string, local, all []SessionHeaderInfo) *string {
 	norm := normalizeSessionID(selector)
-	if utf8.RuneCountInString(norm) < 4 {
+	if len(norm) < 4 {
 		return nil
 	}
 	set := map[string]bool{}
