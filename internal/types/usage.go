@@ -6,18 +6,20 @@ import (
 )
 
 func CalculateContextTokens(v json.RawMessage) uint64 {
-	var m map[string]any
+	var m map[string]json.RawMessage
 	_ = json.Unmarshal(v, &m)
-	if n, ok := m["totalTokens"].(float64); ok && n > 0 {
-		return uint64(n)
+	var total uint64
+	if json.Unmarshal(m["totalTokens"], &total) == nil && total > 0 {
+		return total
 	}
-	var s uint64
+	var sum uint64
 	for _, k := range []string{"input", "output", "cacheRead", "cacheWrite"} {
-		if n, ok := m[k].(float64); ok && n > 0 {
-			s += uint64(n)
+		var n uint64
+		if json.Unmarshal(m[k], &n) == nil {
+			sum += n
 		}
 	}
-	return s
+	return sum
 }
 func ValidAssistantUsage(v json.RawMessage) json.RawMessage {
 	var m map[string]json.RawMessage

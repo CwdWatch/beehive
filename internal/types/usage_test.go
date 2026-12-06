@@ -22,3 +22,19 @@ func TestEstimateTokensToolCallArguments(t *testing.T) {
 		})
 	}
 }
+
+func TestCalculateContextTokensUsesUnsignedIntegerJSONValues(t *testing.T) {
+	for _, tt := range []struct {
+		usage string
+		want  uint64
+	}{
+		{`{"totalTokens":1.5,"input":7}`, 7},
+		{`{"totalTokens":1.0,"input":7}`, 7},
+		{`{"input":2.9,"output":3}`, 3},
+		{`{"totalTokens":9007199254740993}`, 9007199254740993},
+	} {
+		if got := CalculateContextTokens(json.RawMessage(tt.usage)); got != tt.want {
+			t.Errorf("CalculateContextTokens(%s) = %d, want %d", tt.usage, got, tt.want)
+		}
+	}
+}
