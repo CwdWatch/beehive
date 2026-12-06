@@ -33,6 +33,18 @@ Homebrew formula, or establish native ARM64 or macOS execution. At cutover,
 review the legacy packager mode, source assembly, dependency notices, and
 catalog maintenance instructions separately.
 
+## Cutover checklist
+
+| Gate | Evidence | Before switching |
+| --- | --- | --- |
+| Linux x64 package | Extracted archive booted the supervisor and a separate worker, ran bundled Python, and passed a Chromium daemon-restart smoke. | Run archive checks on the candidate build. |
+| Linux ARM64 and macOS | Cross-builds passed. Native worker checks are wired in CI for Linux ARM64 and both macOS architectures; hosted results are not yet verified. | Require green native runs on the candidate commit. |
+| Saved data and protocols | Focused Rust/Go comparisons covered saved sessions and restart, compaction, billing, and ACP; the Go suite and vet passed at `7c5ea429d`. | Treat these checks as coverage of those cases, not proof of every provider or wire variant. |
+| Rust source removal | The Go-only export above passed with seven assets relocated. | Move those assets on the cutover branch, update the legacy release paths still in use, then rerun build, tests, vet, and packaging without `crates/`. |
+
+Do not remove the Rust reference, publish a release, or mark the port complete
+based on the scratch rehearsal alone.
+
 ## Suspected Rust bugs
 
 - `crates/bh-daemon/src/revival_gate.rs::revival_veto` returns no veto when `busy_recorded_at` is absent, despite the comment saying missing evidence cannot prove freshness. Rust journal records with no `recordedAt` are skipped, so the boot can still revive without busy evidence; the Go port preserves that behavior. Verify the intended policy before changing Rust and Go together.
