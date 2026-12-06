@@ -59,6 +59,7 @@ func TestDaemonOutboundOptionalNullFieldsOmitted(t *testing.T) {
 	cases := []struct{ input, expected string }{
 		{`{"type":"response","command":"x","success":true,"id":null,"data":null,"error":null,"errorInfo":null,"future":null}`, `{"type":"response","command":"x","success":true,"future":null}`},
 		{`{"type":"roster_update","changed":[],"removed":null,"resync":null}`, `{"type":"roster_update","changed":[]}`},
+		{`{"type":"session_list_item","command":"list","session":{"path":"p","id":"i","cwd":"c","created":"a","modified":"b","messageCount":0,"firstMessage":"","state":null,"usage":null,"model":null,"future":null}}`, `{"type":"session_list_item","command":"list","session":{"path":"p","id":"i","cwd":"c","created":"a","modified":"b","messageCount":0,"firstMessage":"","future":null}}`},
 		{`{"type":"session_event","activeSessionId":"s","event":{},"meta":null}`, `{"type":"session_event","activeSessionId":"s","event":{}}`},
 		{`{"type":"session_binding","previousActiveSessionId":"a","activeSessionId":"b","sessionId":null,"sessionFile":"f"}`, `{"type":"session_binding","previousActiveSessionId":"a","activeSessionId":"b","sessionFile":"f"}`},
 	}

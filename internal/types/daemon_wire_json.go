@@ -188,6 +188,17 @@ func (v DaemonOutbound) MarshalJSON() ([]byte, error) {
 			delete(fields.Values, field.name)
 		}
 	}
+	if v.Type == "session_list_item" {
+		var session DaemonSavedSessionInfo
+		if err := json.Unmarshal(fields.Values["session"], &session); err != nil {
+			return nil, err
+		}
+		raw, err := json.Marshal(session)
+		if err != nil {
+			return nil, err
+		}
+		fields.Set("session", raw)
+	}
 	return json.Marshal(fields)
 }
 func (v *DaemonWorkerRosterOutbound) UnmarshalJSON(b []byte) error {

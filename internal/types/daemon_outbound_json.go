@@ -33,6 +33,11 @@ func (v *DaemonSavedSessionInfo) UnmarshalJSON(raw []byte) error {
 	if err = json.Unmarshal(encoded, &decoded); err != nil {
 		return err
 	}
+	for _, value := range []*json.RawMessage{&decoded.State, &decoded.Usage, &decoded.Model} {
+		if string(*value) == "null" {
+			*value = nil
+		}
+	}
 	known := map[string]bool{"path": true, "id": true, "cwd": true, "name": true, "state": true, "parentSessionPath": true, "rlmDepth": true, "created": true, "modified": true, "messageCount": true, "firstMessage": true, "usage": true, "model": true}
 	decoded.Rest = NewOrderedObject()
 	for _, key := range fields.Keys {
