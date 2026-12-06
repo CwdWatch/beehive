@@ -103,8 +103,10 @@ func ResolveWorkerCreateCWD(sessionPath *string, explicitCWD *string) (*string, 
 	}
 	savedCWD := ""
 	if explicitCWD == nil && resolved != nil {
-		if info, ok := ReadSessionInfo(*resolved); ok {
-			savedCWD = info.Cwd
+		if file, err := os.Stat(*resolved); err == nil && file.Mode().IsRegular() {
+			if info, ok := ReadSessionInfo(*resolved); ok {
+				savedCWD = info.Cwd
+			}
 		}
 	}
 	if savedCWD != "" {
