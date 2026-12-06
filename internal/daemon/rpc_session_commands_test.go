@@ -12,6 +12,14 @@ import (
 	"github.com/csmoke66/beehive/internal/types"
 )
 
+func TestRPCUserEntryTextJoinsTextBlocks(t *testing.T) {
+	message := json.RawMessage(`{"role":"user","content":[{"type":"text","text":"first"},{"type":"image","data":"ignored","mimeType":"image/png"},{"type":"text","text":"second"}],"timestamp":1}`)
+	text, user := rpcUserEntryText(message)
+	if !user || text != "first second" {
+		t.Fatalf("user entry text = %q, user = %v", text, user)
+	}
+}
+
 func TestRPCSetSessionNameReleasesHandleOnce(t *testing.T) {
 	manager := core.NewSessionManager(t.TempDir())
 	instance := agent.NewAgent(agent.AgentOptions{})

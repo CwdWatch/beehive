@@ -201,15 +201,15 @@ func rpcUserEntryText(message any) (string, bool) {
 	case string:
 		return content, true
 	case []any:
-		var out strings.Builder
+		var texts []string
 		for _, v := range content {
 			if block, ok := v.(map[string]any); ok && block["type"] == "text" {
 				if text, ok := block["text"].(string); ok {
-					out.WriteString(text)
+					texts = append(texts, text)
 				}
 			}
 		}
-		return out.String(), true
+		return strings.Join(texts, " "), true
 	}
 	return "", true
 }
