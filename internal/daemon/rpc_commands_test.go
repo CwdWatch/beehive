@@ -1,11 +1,42 @@
 package daemon
 
 import (
+	"bytes"
+	"encoding/json"
 	"reflect"
 	"testing"
 
 	"github.com/csmoke66/beehive/internal/agent"
+	"github.com/csmoke66/beehive/internal/core"
+	"github.com/csmoke66/beehive/internal/types"
 )
+
+func TestRPCGetStateUsesAgentSnapshotModel(t *testing.T) {
+	model := agent.Model{ID: "snapshot", Name: "Snapshot", API: "fixture", Provider: "test", ContextWindow: 100}
+	instance := agent.NewAgent(agent.AgentOptions{InitialState: agent.AgentInitialState{Model: &model}})
+	manager := core.NewSessionManager(t.TempDir())
+	engine := &core.SessionEngine{Session: &core.AgentSession{Agent: instance, Session: manager}, GoalDriver: core.NewGoalDriver()}
+	writer := NewLineWriter(&bytes.Buffer{})
+	defer writer.Close()
+	session := NewRPCSession(&RPCEngineHandle{Engine: engine, Model: types.Model{ID: "handle"}}, nil, writer)
+	defer session.FireShutdown()
+	response := rpcGetState(&RPCState{Session: session}, RPCCommand{Command: "get_state"})
+	wire, err := json.Marshal(response)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded struct {
+		Data struct {
+			Model agent.Model `json:"model"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(wire, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if decoded.Data.Model != model {
+		t.Fatalf("model = %#v, want %#v", decoded.Data.Model, model)
+	}
+}
 
 func TestRPCCompactionFrameOmitsAbsentOptionals(t *testing.T) {
 	start := RPCCompactionFrame("compaction_start", nil, nil)

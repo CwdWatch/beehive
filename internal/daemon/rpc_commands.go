@@ -140,9 +140,7 @@ func rpcGetState(state *RPCState, command RPCCommand) map[string]any {
 	mode, _ := rpcQueueModeWireName(instance.SteeringMode())
 	followMode, _ := rpcQueueModeWireName(instance.FollowUpMode())
 	data := map[string]any{"thinkingLevel": stateSnapshot.ThinkingLevel, "isStreaming": stateSnapshot.IsStreaming, "isCompacting": state.Compacting.Load() > 0, "steeringMode": mode, "followUpMode": followMode, "sessionId": manager.GetSessionID(), "autoCompactionEnabled": engine.Session.Compaction.Enabled, "messageCount": len(stateSnapshot.Messages), "sessionActions": rpcSessionActionsSnapshot(instance, stateSnapshot), "goal": engine.GoalDriver.StateWithCreationElapsed()}
-	if handle.Model.ID != "" {
-		data["model"] = handle.Model
-	}
+	data["model"] = stateSnapshot.Model
 	if file := manager.GetSessionFile(); file != nil {
 		data["sessionFile"] = *file
 	}
