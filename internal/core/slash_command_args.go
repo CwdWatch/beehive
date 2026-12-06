@@ -96,7 +96,7 @@ func parseBudgetValue(flag, value string, unlimited bool) (uint64, error) {
 	return n, nil
 }
 func ParseAutonomousCommand(args string) (ParsedAutonomousCommand, error) {
-	t := strings.Fields(args)
+	t := ParseCommandArgs(args)
 	if len(t) == 0 || strings.EqualFold(t[0], "status") {
 		if len(t) > 1 {
 			return ParsedAutonomousCommand{}, fmt.Errorf("Unexpected autonomous argument: %s. %s", t[1], AutonomousBudgetUsage)
