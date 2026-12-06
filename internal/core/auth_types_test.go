@@ -43,6 +43,22 @@ func TestAuthStoragePreservesUnknownCredentialFields(t *testing.T) {
 	}
 }
 
+func TestAuthCredentialFieldNamesAreCaseSensitive(t *testing.T) {
+	for _, input := range []string{
+		`{"Type":"api_key","key":"synthetic"}`,
+		`{"type":"api_key","Key":"synthetic"}`,
+	} {
+		var credential AuthCredential
+		if err := json.Unmarshal([]byte(input), &credential); err == nil {
+			t.Fatalf("accepted %s", input)
+		}
+	}
+	var credential AuthCredential
+	if err := json.Unmarshal([]byte(`{"type":"oauth","access":"a","expires":1,"AccountId":"wrong"}`), &credential); err != nil || credential.AccountID != nil {
+		t.Fatalf("credential = %#v, error = %v", credential, err)
+	}
+}
+
 func TestAuthCredentialTaggedFormats(t *testing.T) {
 	cases := []struct{ input, want string }{
 		{`{"type":"api_key","key":"sk"}`, `{"type":"api_key","key":"sk"}`},

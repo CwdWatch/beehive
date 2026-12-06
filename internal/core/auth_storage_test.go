@@ -56,6 +56,24 @@ func TestFileAuthStorageBackendObservesAtomicReplacement(t *testing.T) {
 	}
 }
 
+func TestFileAuthStorageBackendRejectsInvalidUTF8(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "auth.json")
+	if err := os.WriteFile(path, []byte{'{', '"', 0xff, '"', ':', '1', '}'}, 0600); err != nil {
+		t.Fatal(err)
+	}
+	backend := NewFileAuthStorageBackend(path)
+	if _, err := backend.Read(); err == nil {
+		t.Fatal("Read accepted invalid UTF-8")
+	}
+	called := false
+	if err := backend.WithLock(func(*string) (*string, error) {
+		called = true
+		return nil, nil
+	}); err == nil || called {
+		t.Fatalf("WithLock error = %v, callback called = %v", err, called)
+	}
+}
+
 func TestInMemoryAuthStorageBackendReadModifyWrite(t *testing.T) {
 	backend := &InMemoryAuthStorageBackend{}
 	if err := backend.WithLock(func(current *string) (*string, error) {

@@ -64,6 +64,23 @@ func (a AuthCredential) MarshalJSON() ([]byte, error) {
 	}
 }
 func (a *AuthCredential) UnmarshalJSON(data []byte) error {
+	// serde matches field names exactly; encoding/json otherwise accepts case variants.
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return err
+	}
+	for name := range fields {
+		switch name {
+		case "type", "key", "bearer", "access", "refresh", "expires", "endpoint", "accountId", "enterpriseUrl", "tokenEndpoint", "clientId", "resource", "issuer", "audienceMode":
+		default:
+			delete(fields, name)
+		}
+	}
+	var err error
+	data, err = json.Marshal(fields)
+	if err != nil {
+		return err
+	}
 	var tag struct {
 		Type string `json:"type"`
 	}

@@ -9,6 +9,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unicode/utf8"
 )
 
 type AuthStorageBackend interface {
@@ -163,6 +164,9 @@ func (b *FileAuthStorageBackend) withFileLock(fn func(string, *string) (*string,
 		data, readErr := os.ReadFile(b.AuthPath)
 		if readErr != nil {
 			return readErr
+		}
+		if !utf8.Valid(data) {
+			return fmt.Errorf("auth storage contains invalid UTF-8")
 		}
 		value := string(data)
 		current = &value
