@@ -109,7 +109,7 @@ func (e *AgentSessionEngine) lastLoopAssistantMessage() *agent.AssistantMessage 
 
 func (e *AgentSessionEngine) runPreTurnOverflowCompaction(ctx context.Context, emit func(EngineEvent) bool) bool {
 	assistant := e.lastLoopAssistantMessage()
-	switch e.overflowRecoveryAttempt(ctx, assistant, emit) {
+	switch e.overflowRecoveryAttempt(ctx, assistant, emit, nil) {
 	case OverflowRetryTurn, OverflowFinished, OverflowNotApplicable:
 		return true
 	case OverflowCancelled:
@@ -118,7 +118,7 @@ func (e *AgentSessionEngine) runPreTurnOverflowCompaction(ctx context.Context, e
 	return false
 }
 
-func (e *AgentSessionEngine) overflowRecoveryAttempt(ctx context.Context, assistant *agent.AssistantMessage, emit func(EngineEvent) bool) OverflowArmRun {
+func (e *AgentSessionEngine) overflowRecoveryAttempt(ctx context.Context, assistant *agent.AssistantMessage, emit func(EngineEvent) bool, route *core.ResolvedImageModel) OverflowArmRun {
 	if assistant == nil {
 		return OverflowNotApplicable
 	}
@@ -126,21 +126,27 @@ func (e *AgentSessionEngine) overflowRecoveryAttempt(ctx context.Context, assist
 	if handles == nil || handles.Session == nil || handles.Session.Session == nil || handles.TurnAgent == nil {
 		return OverflowNotApplicable
 	}
-	model, err := e.SessionModel()
-	if err != nil {
-		return OverflowNotApplicable
-	}
-	loopModel := handles.TurnAgent.State().Model
-	if loopModel.Provider != "" && loopModel.ID != "" {
-		model.ID = loopModel.ID
-		model.Name = loopModel.Name
-		model.Api = loopModel.API
-		model.Provider = loopModel.Provider
-		model.BaseURL = loopModel.BaseURL
-		model.Reasoning = loopModel.Reasoning
-		model.ContextWindow = loopModel.ContextWindow
-		model.MaxTokens = loopModel.MaxTokens
-		model.MaxTokensExplicit = loopModel.MaxTokensExplicit
+	var model types.Model
+	if route != nil {
+		model = route.Model
+	} else {
+		var err error
+		model, err = e.SessionModel()
+		if err != nil {
+			return OverflowNotApplicable
+		}
+		loopModel := handles.TurnAgent.State().Model
+		if loopModel.Provider != "" && loopModel.ID != "" {
+			model.ID = loopModel.ID
+			model.Name = loopModel.Name
+			model.Api = loopModel.API
+			model.Provider = loopModel.Provider
+			model.BaseURL = loopModel.BaseURL
+			model.Reasoning = loopModel.Reasoning
+			model.ContextWindow = loopModel.ContextWindow
+			model.MaxTokens = loopModel.MaxTokens
+			model.MaxTokensExplicit = loopModel.MaxTokensExplicit
+		}
 	}
 	live := handles.Session.Session
 	var latest *uint64
@@ -265,12 +271,17 @@ func (e *AgentSessionEngine) finishGoalForTerminalError(assistant *agent.Assista
 
 // RunPromptWithOverflow adds the one-compaction retry to the production prompt path.
 func (e *AgentSessionEngine) RunPromptWithOverflow(ctx context.Context, request PromptRequest, emit func(EngineEvent) bool) error {
+	return e.runPromptEpisode(ctx, request, emit, e.armPluginTurnRoute)
+}
+
+func (e *AgentSessionEngine) runPromptEpisode(ctx context.Context, request PromptRequest, emit func(EngineEvent) bool, resolve pluginTurnRouteResolver) error {
+	episode := promptEpisode{resolve: resolve}
 	if e.operations != nil {
 		e.operations.mu.RLock()
 		customRun := e.operations.runPrompt
 		e.operations.mu.RUnlock()
 		if customRun != nil {
-			return e.runPromptInner(ctx, FreshPrompt, request, emit)
+			return e.runPromptInner(ctx, FreshPrompt, request, emit, &episode)
 		}
 	}
 	e.resetOverflowRecovery()
@@ -283,7 +294,7 @@ func (e *AgentSessionEngine) RunPromptWithOverflow(ctx context.Context, request 
 	var promptErr error
 	admission := FreshPrompt
 	for {
-		promptErr = e.runPromptInner(ctx, admission, request, emit)
+		promptErr = e.runPromptInner(ctx, admission, request, emit, &episode)
 		if ctx.Err() != nil {
 			return promptErr
 		}
@@ -292,7 +303,7 @@ func (e *AgentSessionEngine) RunPromptWithOverflow(ctx context.Context, request 
 			e.resetOverflowRecovery()
 			return promptErr
 		}
-		switch e.overflowRecoveryAttempt(ctx, assistant, emit) {
+		switch e.overflowRecoveryAttempt(ctx, assistant, emit, episode.route) {
 		case OverflowRetryTurn:
 			admission = ContinueTurn
 			continue

@@ -72,14 +72,25 @@ func SwitchableStreamFnWithLiveAuth(slot *ProviderTargetSlot, resolver LiveAuthR
 	return switchableStreamFn(slot, resolver)
 }
 
+type turnProviderTargetKey struct{}
+
+// WithTurnProviderTarget sets the serving target for a turn without changing its session slot.
+func WithTurnProviderTarget(ctx context.Context, target ProviderTarget) context.Context {
+	return context.WithValue(ctx, turnProviderTargetKey{}, target)
+}
+
 func switchableStreamFn(slot *ProviderTargetSlot, resolver LiveAuthResolver) agent.StreamFn {
 	return func(ctx context.Context, _ agent.Model, c agent.LlmContext, o agent.StreamRequestOptions) (agent.ModelStream, error) {
 		if ctx == nil {
 			ctx = context.Background()
 		}
-		target, err := slot.get()
-		if err != nil {
-			return nil, err
+		target, routed := ctx.Value(turnProviderTargetKey{}).(ProviderTarget)
+		if !routed {
+			var err error
+			target, err = slot.get()
+			if err != nil {
+				return nil, err
+			}
 		}
 		if resolver != nil {
 			resolvedCh := make(chan ResolvedRequestAuth, 1)

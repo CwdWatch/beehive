@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -66,6 +67,68 @@ func TestResolveModelTurnCandidatesFiltersByAllowlistAndPreservesConfiguredOrder
 	got = resolveModelTurnCandidates(models[0], registry, allowlist, configured)
 	if !reflect.DeepEqual(got, configured) {
 		t.Fatalf("explicit candidate chain = %#v, want %#v", got, configured)
+	}
+}
+
+func TestPluginEpisodeKeepsProviderRouteThroughOverflow(t *testing.T) {
+	var calls atomic.Int32
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if calls.Add(1) == 1 {
+			http.Error(w, "context too long", http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"id\":\"test\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"recovered\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+	}))
+	defer provider.Close()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(`{"retry":{"enabled":false,"failover":{"enabled":false}}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	engine, err := NewAgentSessionEngine(AgentEngineConfig{CWD: dir, AgentDir: dir, Provider: new(PluginProvider), Model: new("router"), APIKey: new("fixture"), TelemetryDisabled: new(true)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		engine.Close()
+		if handles := engine.BuiltHandles(); handles != nil && handles.Session != nil && handles.Session.Provisioner != nil {
+			handles.Session.Provisioner.KillAndWait()
+		}
+	}()
+	target := types.Model{Provider: "local", ID: "resolved", Name: "Resolved", Api: "openai-completions", BaseURL: provider.URL + "/v1", Input: []types.ModelInput{"text"}, ContextWindow: 100000, MaxTokens: 1000}
+	router := target
+	router.Provider, router.ID, router.BaseURL = PluginProvider, "router", "http://127.0.0.1:9/v1"
+	engine.SetModelRegistry(core.NewModelRegistryWithAuth([]types.Model{router, target}, engine.requestAuthStore()))
+	engine.SetAutoCompactionEnabled(true)
+	var compactionModel string
+	engine.BindSessionOperations(nil, func(_ context.Context, request CompactionRequest) (CompactionOutcome, error) {
+		if request.Model != nil {
+			compactionModel = request.Model.ID
+		}
+		return CompactionOutcome{Kind: "compacted", Run: &CompactionRun{
+			Result: json.RawMessage(`{"summary":"shortened","tokensBefore":20}`),
+			Entry:  json.RawMessage(`{"type":"compaction","summary":"shortened"}`),
+		}}, nil
+	}, nil, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	routes, rows := 0, 0
+	err = engine.runPromptEpisode(ctx, PromptRequest{Message: "only once", Source: "user"}, func(event EngineEvent) bool {
+		if event.Type == "user_message" {
+			rows++
+		}
+		return true
+	}, func(_ *BuiltHandles, _ types.Model, _ PromptRequest) (core.ResolvedImageModel, bool, error) {
+		routes++
+		engine.SetPluginLastTarget(&target)
+		return core.ResolvedImageModel{Model: target, ThinkingLevel: types.ThinkingLevelOff}, true, nil
+	})
+	last := engine.lastLoopAssistantMessage()
+	if err != nil || routes != 1 || rows != 1 || calls.Load() != 2 || compactionModel != "resolved" || last == nil || last.StopReason != agent.StopReasonStop {
+		t.Fatalf("routes=%d rows=%d calls=%d compactionModel=%q assistant=%+v error=%v", routes, rows, calls.Load(), compactionModel, last, err)
+	}
+	if state := engine.BuiltHandles().TurnAgent.State(); state.Model.Provider != PluginProvider || state.Model.ID != "router" {
+		t.Fatalf("routed target leaked into session agent state: %+v", state.Model)
 	}
 }
 

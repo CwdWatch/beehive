@@ -104,7 +104,7 @@ func (e *AgentSessionEngine) RunPrompt(ctx context.Context, request PromptReques
 }
 
 // runPromptInner forwards one model turn to the bound core session.
-func (e *AgentSessionEngine) runPromptInner(ctx context.Context, admission TurnAdmission, request PromptRequest, emit func(EngineEvent) bool) error {
+func (e *AgentSessionEngine) runPromptInner(ctx context.Context, admission TurnAdmission, request PromptRequest, emit func(EngineEvent) bool, episode *promptEpisode) error {
 	if admission == FreshPrompt && !request.SkipPromptTemplates {
 		if strings.HasPrefix(request.Message, "/skill:") {
 			request.Message = e.ExpandSkillSubmission(ctx, request.Message)
@@ -151,18 +151,19 @@ func (e *AgentSessionEngine) runPromptInner(ctx context.Context, admission TurnA
 		value := agent.ServiceTier(*serviceTier)
 		agentServiceTier = &value
 	}
-	pluginRoute, routed, err := e.armPluginTurnRoute(handles, model, request)
-	if err != nil {
-		return err
-	}
-	if routed {
-		model = pluginRoute.Model
-		effectiveThinking = string(pluginRoute.ThinkingLevel)
-		agentServiceTier = nil
-		if pluginRoute.ServiceTier != nil {
-			value := agent.ServiceTier(*pluginRoute.ServiceTier)
-			agentServiceTier = &value
+	if episode.route == nil && model.Provider == PluginProvider {
+		route, resolved, err := episode.resolve(handles, model, request)
+		if err != nil {
+			return err
 		}
+		if resolved {
+			episode.route = &route
+		}
+	}
+	routed := episode.route != nil
+	if routed {
+		model = episode.route.Model
+		effectiveThinking = string(episode.route.ThinkingLevel)
 	}
 	if message := e.MissingCredentialMessage(model); message != nil {
 		return errors.New(*message)
@@ -175,8 +176,13 @@ func (e *AgentSessionEngine) runPromptInner(ctx context.Context, admission TurnA
 	if err := json.Unmarshal(encodedModel, &loopModel); err != nil {
 		return err
 	}
-	handles.TurnAgent.SetModelAndThinkingLevel(loopModel, agent.ThinkingLevel(effectiveThinking))
-	handles.TurnAgent.SetServiceTier(agentServiceTier)
+	if routed {
+		ctx = agent.WithTurnModel(ctx, agent.AgentModelOverride{Model: loopModel, ThinkingLevel: agent.ThinkingLevel(effectiveThinking)})
+		ctx = core.WithTurnProviderTarget(ctx, core.ProviderTarget{Model: model, ServiceTier: episode.route.ServiceTier})
+	} else {
+		handles.TurnAgent.SetModelAndThinkingLevel(loopModel, agent.ThinkingLevel(effectiveThinking))
+		handles.TurnAgent.SetServiceTier(agentServiceTier)
+	}
 	var behavior *core.StreamingBehavior
 	if request.StreamingBehavior != nil {
 		switch strings.ToLower(strings.TrimSpace(*request.StreamingBehavior)) {

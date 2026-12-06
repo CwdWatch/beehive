@@ -35,6 +35,25 @@ type AgentModelOverride struct {
 	Model         Model
 	ThinkingLevel ThinkingLevel
 }
+type turnModelKey struct{}
+
+// WithTurnModel selects a model for this run without changing the session model.
+func WithTurnModel(ctx context.Context, override AgentModelOverride) context.Context {
+	return context.WithValue(ctx, turnModelKey{}, override)
+}
+
+func (a *Agent) effectiveTurnModel(ctx context.Context) AgentModelOverride {
+	if ctx != nil {
+		if override, ok := ctx.Value(turnModelKey{}).(AgentModelOverride); ok {
+			return override
+		}
+	}
+	if a.override != nil {
+		return *a.override
+	}
+	return AgentModelOverride{Model: a.state.Model, ThinkingLevel: a.state.ThinkingLevel}
+}
+
 type AgentStateSnapshot struct {
 	SystemPrompt     string
 	Model            Model
@@ -528,14 +547,11 @@ func (a *Agent) Reset() {
 	a.followUp.clear()
 	a.mu.Unlock()
 }
-func (a *Agent) runConfig(skipPoll bool) AgentLoopConfig {
+func (a *Agent) runConfig(ctx context.Context, skipPoll bool) AgentLoopConfig {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	model, reason := a.state.Model, a.state.ThinkingLevel
-	if a.override != nil {
-		model, reason = a.override.Model, a.override.ThinkingLevel
-	}
-	cfg := NewAgentLoopConfig(model, a.options.ConvertToLlm)
+	turn := a.effectiveTurnModel(ctx)
+	cfg := NewAgentLoopConfig(turn.Model, a.options.ConvertToLlm)
 	cfg.TransformContext = a.options.TransformContext
 	cfg.GetApiKey = a.options.GetApiKey
 	cfg.ShouldStopAfterTurn = a.options.ShouldStopAfterTurn
@@ -544,7 +560,7 @@ func (a *Agent) runConfig(skipPoll bool) AgentLoopConfig {
 	cfg.BeforeToolCall = a.options.BeforeToolCall
 	cfg.AfterToolCall = a.options.AfterToolCall
 	cfg.ToolResultLanding = a.options.ToolResultLanding
-	cfg.Reasoning = reason
+	cfg.Reasoning = turn.ThinkingLevel
 	cfg.SessionID = a.options.SessionID
 	cfg.Transport = a.options.Transport
 	cfg.ServiceTier = a.options.ServiceTier
@@ -573,7 +589,7 @@ func (a *Agent) start(ctx context.Context, messages []AgentMessage, skipSteering
 func (a *Agent) startMode(ctx context.Context, messages []AgentMessage, skipSteering bool, accepted chan<- struct{}, continuation bool) (*agentRun, error) {
 	a.admission.Lock()
 	a.mu.Lock()
-	run, err := a.claimRunLocked()
+	run, err := a.claimRunLocked(ctx)
 	a.mu.Unlock()
 	a.admission.Unlock()
 	if err != nil {
@@ -585,15 +601,11 @@ func (a *Agent) startMode(ctx context.Context, messages []AgentMessage, skipStee
 	a.launchRun(ctx, run, messages, skipSteering, continuation)
 	return run, nil
 }
-func (a *Agent) claimRunLocked() (*agentRun, error) {
+func (a *Agent) claimRunLocked(ctx context.Context) (*agentRun, error) {
 	if a.run != nil {
 		return nil, BusyContinueError("Agent is already processing.")
 	}
-	model := a.state.Model
-	if a.override != nil {
-		model = a.override.Model
-	}
-	run := &agentRun{controller: NewAbortController(), done: make(chan struct{}), model: model}
+	run := &agentRun{controller: NewAbortController(), done: make(chan struct{}), model: a.effectiveTurnModel(ctx).Model}
 	a.run = run
 	a.state.IsStreaming = true
 	a.state.ErrorMessage = nil
@@ -610,7 +622,7 @@ func (a *Agent) launchRun(ctx context.Context, run *agentRun, messages []AgentMe
 			close(run.done)
 			a.mu.Unlock()
 		}()
-		cfg := a.runConfig(skipSteering)
+		cfg := a.runConfig(ctx, skipSteering)
 		a.mu.Lock()
 		contextSnapshot := AgentContext{SystemPrompt: a.state.SystemPrompt, Messages: append([]AgentMessage(nil), a.state.Messages...), Tools: append([]AgentTool(nil), a.state.Tools...)}
 		a.mu.Unlock()
@@ -663,7 +675,7 @@ func (a *Agent) startQueued(ctx context.Context) (*agentRun, bool, error) {
 		a.admission.Unlock()
 		return nil, false, nil
 	}
-	run, err := a.claimRunLocked()
+	run, err := a.claimRunLocked(ctx)
 	a.mu.Unlock()
 	a.admission.Unlock()
 	if err != nil {
