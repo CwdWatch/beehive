@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
@@ -26,5 +27,43 @@ func TestMCPAddUsesProvidedServerName(t *testing.T) {
 	want := map[string]MCPHTTPConfig{"example": {Type: "http", URL: "https://example.com/"}}
 	if len(settings.Servers) != 1 || settings.Servers["example"] != want["example"] {
 		t.Fatalf("servers = %#v, want %#v", settings.Servers, want)
+	}
+}
+
+func TestMCPManagementOutput(t *testing.T) {
+	t.Setenv(EnvAgentDir, t.TempDir())
+	cases := []struct {
+		args           []string
+		code           int
+		stdout, stderr string
+	}{
+		{nil, 1, "", "Error: Usage: mcp <add|list|get|remove>.\n"},
+		{[]string{"add"}, 1, "", "Error: MCP server names must be 1-64 letters, numbers, underscores, or hyphens and start with a letter or number.\n"},
+		{[]string{"get", "missing"}, 1, "", "Error: MCP server \"missing\" was not found.\n"},
+		{[]string{"add", "example", "--force", "--url", "https://example.com"}, 0, "Added MCP server \"example\".\n", ""},
+		{[]string{"add", "example", "--force", "--url", "https://example.com"}, 0, "Replaced MCP server \"example\".\n", ""},
+	}
+	for _, tc := range cases {
+		outR, outW, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		errR, errW, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		oldOut, oldErr := os.Stdout, os.Stderr
+		os.Stdout, os.Stderr = outW, errW
+		code := RunMCPManagementCommand(tc.args)
+		os.Stdout, os.Stderr = oldOut, oldErr
+		outW.Close()
+		errW.Close()
+		out, _ := io.ReadAll(outR)
+		stderr, _ := io.ReadAll(errR)
+		outR.Close()
+		errR.Close()
+		if code != tc.code || string(out) != tc.stdout || string(stderr) != tc.stderr {
+			t.Errorf("%q: got (%d, %q, %q), want (%d, %q, %q)", tc.args, code, out, stderr, tc.code, tc.stdout, tc.stderr)
+		}
 	}
 }

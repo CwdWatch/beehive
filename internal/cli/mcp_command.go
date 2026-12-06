@@ -132,23 +132,23 @@ func dropMCPCredentials(name string) error {
 }
 func RunMCPManagementCommand(args []string) int {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "Usage: beehive mcp <add|list|get|remove>")
-		return 2
+		fmt.Fprintln(os.Stderr, "Error: Usage: mcp <add|list|get|remove>.")
+		return 1
 	}
 	m, p, e := mcpSettings()
 	if e != nil {
-		fmt.Fprintln(os.Stderr, e)
+		fmt.Fprintln(os.Stderr, "Error:", e)
 		return 1
 	}
 	servers, e := loadMCPServers(m)
 	if e != nil {
-		fmt.Fprintln(os.Stderr, e)
+		fmt.Fprintln(os.Stderr, "Error:", e)
 		return 1
 	}
 	switch args[0] {
 	case "list":
 		if len(args) != 1 {
-			fmt.Fprintln(os.Stderr, "Usage: mcp list")
+			fmt.Fprintln(os.Stderr, "Error: Usage: mcp list")
 			return 1
 		}
 		keys := make([]string, 0, len(servers))
@@ -170,16 +170,16 @@ func RunMCPManagementCommand(args []string) int {
 		return 0
 	case "get":
 		if len(args) != 2 {
-			fmt.Fprintln(os.Stderr, "Usage: mcp get <name>")
+			fmt.Fprintln(os.Stderr, "Error: Usage: mcp get <name>")
 			return 1
 		}
 		if !validMCPName(args[1]) {
-			fmt.Fprintln(os.Stderr, "MCP server names must be 1-64 letters, numbers, underscores, or hyphens and start with a letter or number.")
+			fmt.Fprintln(os.Stderr, "Error: MCP server names must be 1-64 letters, numbers, underscores, or hyphens and start with a letter or number.")
 			return 1
 		}
 		b, ok := servers[args[1]]
 		if !ok {
-			fmt.Fprintf(os.Stderr, "MCP server %q was not found.\n", args[1])
+			fmt.Fprintf(os.Stderr, "Error: MCP server %q was not found.\n", args[1])
 			return 1
 		}
 		var v struct {
@@ -189,12 +189,16 @@ func RunMCPManagementCommand(args []string) int {
 		fmt.Printf("%s: %s\n", args[1], v.Type)
 		return 0
 	case "remove":
-		if len(args) != 2 || !validMCPName(args[1]) {
-			fmt.Fprintln(os.Stderr, "Usage: mcp remove <name>")
+		if len(args) != 2 {
+			fmt.Fprintln(os.Stderr, "Error: Usage: mcp remove <name>")
+			return 1
+		}
+		if !validMCPName(args[1]) {
+			fmt.Fprintln(os.Stderr, "Error: MCP server names must be 1-64 letters, numbers, underscores, or hyphens and start with a letter or number.")
 			return 1
 		}
 		if _, ok := servers[args[1]]; !ok {
-			fmt.Fprintf(os.Stderr, "MCP server %q was not found.\n", args[1])
+			fmt.Fprintf(os.Stderr, "Error: MCP server %q was not found.\n", args[1])
 			return 1
 		}
 		delete(servers, args[1])
@@ -204,7 +208,7 @@ func RunMCPManagementCommand(args []string) int {
 			e = dropMCPCredentials(args[1])
 		}
 		if e != nil {
-			fmt.Fprintln(os.Stderr, e)
+			fmt.Fprintln(os.Stderr, "Error:", e)
 			return 1
 		}
 		fmt.Printf("Removed MCP server %q.\n", args[1])
@@ -212,14 +216,14 @@ func RunMCPManagementCommand(args []string) int {
 	case "add":
 		return addMCP(args[1:], servers, m, p)
 	default:
-		fmt.Fprintln(os.Stderr, "Usage: mcp <add|list|get|remove>.")
+		fmt.Fprintln(os.Stderr, "Error: Usage: mcp <add|list|get|remove>.")
 		return 1
 	}
 }
 func addMCP(args []string, servers map[string]json.RawMessage, m map[string]json.RawMessage, p string) int {
-	fail := func(e string) int { fmt.Fprintln(os.Stderr, e); return 1 }
+	fail := func(e string) int { fmt.Fprintln(os.Stderr, "Error:", e); return 1 }
 	if len(args) < 1 || !validMCPName(args[0]) {
-		return fail("Invalid MCP server name")
+		return fail("MCP server names must be 1-64 letters, numbers, underscores, or hyphens and start with a letter or number.")
 	}
 	name := args[0]
 	if builtinMCP[name] {
@@ -283,7 +287,8 @@ func addMCP(args []string, servers map[string]json.RawMessage, m map[string]json
 			return fail("Unknown MCP add option: " + a)
 		}
 	}
-	if _, ok := servers[name]; ok && !force {
+	_, replaced := servers[name]
+	if replaced && !force {
 		return fail(fmt.Sprintf("MCP server %q already exists. Use --force to replace it.", name))
 	}
 	var value any
@@ -326,7 +331,7 @@ func addMCP(args []string, servers map[string]json.RawMessage, m map[string]json
 		return fail(e.Error())
 	}
 	verb := "Added"
-	if _, ok := servers[name]; ok && force {
+	if replaced {
 		verb = "Replaced"
 	}
 	fmt.Printf("%s MCP server %q.\n", verb, name)
