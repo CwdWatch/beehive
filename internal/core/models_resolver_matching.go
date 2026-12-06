@@ -95,6 +95,10 @@ func FuzzyMatchModel(pattern string, available []types.Model) *types.Model {
 	return best
 }
 func BuildFallbackModel(provider, id string, available []types.Model) *types.Model {
+	defaultID := DefaultModelPerProvider(provider)
+	if defaultID == nil {
+		return nil
+	}
 	var first, preferred *types.Model
 	for i := range available {
 		m := &available[i]
@@ -102,7 +106,7 @@ func BuildFallbackModel(provider, id string, available []types.Model) *types.Mod
 			if first == nil {
 				first = m
 			}
-			if d := DefaultModelPerProvider(provider); d != nil && m.ID == *d {
+			if m.ID == *defaultID {
 				preferred = m
 			}
 		}

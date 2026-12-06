@@ -85,3 +85,17 @@ func TestFindInitialModelUsesScopedSavedDefault(t *testing.T) {
 		t.Fatalf("saved in-scope default was not selected: %+v", got)
 	}
 }
+
+func TestFindInitialModelSkipsUnknownProviderTemplate(t *testing.T) {
+	models := []types.Model{
+		resolverTestModel("custom", "listed", "Listed"),
+		resolverTestModel("openai", "gpt-5.4", "GPT"),
+	}
+	provider, id := "custom", "missing"
+	got := FindInitialModel(InitialModelOptions{
+		DefaultProvider: &provider, DefaultModelID: &id, AvailableModels: models,
+	})
+	if got == nil || got.Provider != models[1].Provider || got.ID != models[1].ID {
+		t.Fatalf("expected preferred catalog default, got %+v", got)
+	}
+}
