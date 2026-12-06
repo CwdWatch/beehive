@@ -437,7 +437,11 @@ func (s *appState) logs(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, strings.Join(lines, "\n"))
 		return
 	}
-	ents, _ := os.ReadDir(dir)
+	var ents []os.DirEntry
+	if f, err := os.Open(dir); err == nil {
+		ents, _ = f.ReadDir(-1)
+		_ = f.Close()
+	}
 	files := []map[string]any{}
 	for _, x := range ents {
 		if i, e := x.Info(); e == nil && i.Mode().IsRegular() {
