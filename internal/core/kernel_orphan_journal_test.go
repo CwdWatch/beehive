@@ -7,6 +7,17 @@ import (
 	"testing"
 )
 
+func TestOrphanJournalPersistsCurrentProcessIdentity(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "journal")
+	t.Setenv(OrphanProcessJournalEnv, path)
+	pid := os.Getpid()
+	RecordOrphanProcessState(pid, true)
+	rows, err := ReadActiveOrphanProcesses(path, int64(pid))
+	if err != nil || len(rows) != 1 || rows[0].PID != pid || rows[0].ProcessStartID == nil {
+		t.Fatalf("active orphan rows = %+v (%v), want current process with identity", rows, err)
+	}
+}
+
 func TestReadActiveOrphanProcessesValidatesRequiredFieldsIndependently(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "journal")
 	journal := `{"version":1,"ownerPid":7,"pid":10,"active":true,"recordedAt":"" ,"kernelPid":"bad","processStartId":42}

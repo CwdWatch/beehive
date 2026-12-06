@@ -3,7 +3,6 @@ package types
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"strconv"
 	"strings"
 )
@@ -23,22 +22,9 @@ func ProcessStartID(pid uint32) *string {
 			}
 		}
 	}
-	if !processPIDExists(pid) {
-		return nil
-	}
-	cmd := exec.Command("ps", "-p", strconv.FormatUint(uint64(pid), 10), "-o", "lstart=")
-	cmd.Env = append(os.Environ(), "LC_ALL=C", "LC_TIME=C", "LANG=C", "TZ=UTC")
-	out, e := cmd.Output()
-	if e != nil {
-		return nil
-	}
-	v := strings.TrimSpace(string(out))
-	if v == "" {
-		return nil
-	}
-	x := "ps:" + v
-	return &x
+	return platformProcessStartID(pid)
 }
+
 func ProcessExecutablePath(pid uint32) string {
 	if pid == 0 {
 		return ""

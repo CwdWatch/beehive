@@ -14,6 +14,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 const SessionLeasesEnabledEnv = "BEEHIVE_INTERNAL_SESSION_LEASES"
@@ -137,26 +139,11 @@ func processAlive(pid uint32) bool {
 	return true
 }
 
-// leaseProcessStartID returns the persisted process identity used to detect PID reuse.
 func leaseProcessStartID(pid int) *string {
-	if runtime.GOOS != "linux" {
-		return platformLeaseProcessStartID(pid)
-	}
-	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
-	if err != nil {
+	if pid <= 0 || pid > 1<<31-1 {
 		return nil
 	}
-	// comm is parenthesized and may contain spaces; fields after its final ')' start at field 3.
-	end := strings.LastIndexByte(string(data), ')')
-	if end < 0 {
-		return nil
-	}
-	fields := strings.Fields(string(data[end+1:]))
-	if len(fields) <= 19 {
-		return nil
-	}
-	value := "proc:" + fields[19]
-	return &value
+	return types.ProcessStartID(uint32(pid))
 }
 func ownerAlive(o *leaseOwner) bool {
 	if o == nil || !processAlive(o.PID) {

@@ -3,14 +3,14 @@ package core
 import (
 	"bufio"
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
-	"strings"
 	"syscall"
 	"time"
+
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 const OrphanProcessJournalEnv = "BEEHIVE_INTERNAL_ORPHAN_PROCESS_JOURNAL"
@@ -32,20 +32,13 @@ type orphanJournalRecord struct {
 
 func orphanJournalPath() (string, bool) { p := os.Getenv(OrphanProcessJournalEnv); return p, p != "" }
 func GetProcessStartID(pid int) (string, bool) {
-	b, e := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
-	if e != nil {
+	if pid <= 0 || pid > 1<<31-1 {
 		return "", false
 	}
-	s := string(b)
-	i := strings.LastIndex(s, ") ")
-	if i < 0 {
-		return "", false
+	if id := types.ProcessStartID(uint32(pid)); id != nil {
+		return *id, true
 	}
-	fields := strings.Fields(s[i+2:])
-	if len(fields) < 20 {
-		return "", false
-	}
-	return "proc:" + fields[19], true
+	return "", false
 }
 func RecordOrphanProcessState(pid int, active bool) {
 	path, ok := orphanJournalPath()

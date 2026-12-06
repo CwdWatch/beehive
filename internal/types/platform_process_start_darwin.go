@@ -1,4 +1,4 @@
-package daemon
+package types
 
 import (
 	"time"
@@ -6,11 +6,11 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func platformLeaseProcessStartID(pid int) *string {
-	if pid <= 0 {
+func platformProcessStartID(pid uint32) *string {
+	if pid == 0 || pid > 1<<31-1 {
 		return nil
 	}
-	info, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
+	info, err := unix.SysctlKinfoProc("kern.proc.pid", int(pid))
 	if err != nil {
 		return nil
 	}
