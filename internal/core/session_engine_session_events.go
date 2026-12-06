@@ -64,7 +64,11 @@ func AgentEventJSON(e agent.AgentEvent) map[string]any {
 	case "agentStart":
 		return map[string]any{"type": "agent_start"}
 	case "agentEnd":
-		v := map[string]any{"type": "agent_end", "messages": e.Messages}
+		messages := e.Messages
+		if messages == nil {
+			messages = []agent.AgentMessage{}
+		}
+		v := map[string]any{"type": "agent_end", "messages": messages}
 		if e.Aborted {
 			v["aborted"] = true
 		}
