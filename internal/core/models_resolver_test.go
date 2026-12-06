@@ -1,6 +1,7 @@
 package core
 
 import (
+	"reflect"
 	"testing"
 
 	"github.com/csmoke66/beehive/internal/types"
@@ -67,6 +68,26 @@ func TestFailoverCandidatesRotateByCatalogOrder(t *testing.T) {
 	got := FailoverCandidates(&available[2], available)
 	if len(got) != 3 || got[0].Provider != "d" || got[1].Provider != "a" || got[2].Provider != "b" {
 		t.Fatalf("unexpected rotated candidates: %+v", got)
+	}
+}
+
+func TestFailoverCandidatesFilterAndRankAvailableProviders(t *testing.T) {
+	models := []types.Model{
+		resolverTestModel("before", "other", "Before other"),
+		resolverTestModel("current", "other", "Current other"),
+		resolverTestModel("after", "other", "After other"),
+		resolverTestModel("unavailable", "shared", "Unavailable"),
+		resolverTestModel("before", "shared", "Before"),
+		resolverTestModel("after", "shared", "After first"),
+		resolverTestModel("after", "shared", "After duplicate"),
+		resolverTestModel("current", "shared", "Current"),
+	}
+	registry := NewModelRegistry(models, []string{"before", "current", "after"})
+	current := resolverTestModel("current", "shared", "Current")
+	got := FailoverCandidates(&current, registry.GetAvailable())
+	want := []types.Model{models[5], models[4]}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("candidates = %+v, want %+v", got, want)
 	}
 }
 
