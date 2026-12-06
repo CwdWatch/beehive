@@ -99,6 +99,25 @@ func (e *AgentSessionEngine) BindSessionOperations(prompt func(context.Context, 
 	e.operations.Bind(prompt, compact, side, abort)
 }
 
+func decodeInjectedPromptMessage(raw json.RawMessage) (*core.CustomMessage, error) {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return nil, err
+	}
+	custom := new(core.CustomMessage)
+	if err := json.Unmarshal(raw, custom); err != nil {
+		return nil, err
+	}
+	if timestamp, ok := fields["timestamp"]; ok {
+		if string(timestamp) == "null" {
+			return nil, errors.New("injected prompt timestamp cannot be null")
+		}
+	} else {
+		custom.Timestamp = uint64(max(time.Now().UnixMilli(), 0))
+	}
+	return custom, nil
+}
+
 // RunPrompt applies overflow recovery around a normal model turn.
 func (e *AgentSessionEngine) RunPrompt(ctx context.Context, request PromptRequest, emit func(EngineEvent) bool) error {
 	return e.RunPromptWithOverflow(ctx, request, emit)
@@ -155,8 +174,9 @@ func (e *AgentSessionEngine) runPromptInner(ctx context.Context, admission TurnA
 	}
 	var custom *core.CustomMessage
 	if admission == FreshPrompt && len(request.CustomMessage) > 0 {
-		custom = new(core.CustomMessage)
-		if err := json.Unmarshal(request.CustomMessage, custom); err != nil {
+		var err error
+		custom, err = decodeInjectedPromptMessage(request.CustomMessage)
+		if err != nil {
 			return err
 		}
 	}
