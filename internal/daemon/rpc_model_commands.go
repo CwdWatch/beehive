@@ -65,16 +65,20 @@ func rpcModelCommand(ctx context.Context, state *RPCState, command RPCCommand) (
 		if name == "set_model" {
 			provider, pOk := payload["provider"].(string)
 			modelID, mOk := payload["modelId"].(string)
-			if !pOk || provider == "" {
+			if !pOk {
 				return fail("set_model requires a provider")
 			}
-			if !mOk || modelID == "" {
+			if !mOk {
 				return fail("set_model requires a modelId")
 			}
-			var err error
-			selected, err = reg.ResolveSetModelSelection(provider, modelID)
-			if err != nil {
-				return fail(err.Error())
+			for i := range available {
+				if available[i].Provider == provider && available[i].ID == modelID {
+					selected = &available[i]
+					break
+				}
+			}
+			if selected == nil {
+				return fail(fmt.Sprintf("Model not found: %s/%s", provider, modelID))
 			}
 		} else {
 			if len(available) <= 1 {
