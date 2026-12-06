@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/csmoke66/beehive/internal/core"
@@ -76,7 +77,7 @@ func (e *AgentSessionEngine) pluginHostInstance() *core.PluginHost {
 	return e.pluginHost
 }
 
-type pluginTurnRouteResolver func(*BuiltHandles, types.Model, PromptRequest) (core.ResolvedImageModel, bool, error)
+type pluginTurnRouteResolver func(context.Context, *BuiltHandles, types.Model, PromptRequest) (core.ResolvedImageModel, bool, error)
 
 type promptEpisode struct {
 	resolve   pluginTurnRouteResolver
@@ -84,11 +85,11 @@ type promptEpisode struct {
 	attempted bool
 }
 
-func (e *AgentSessionEngine) armPluginTurnRoute(handles *BuiltHandles, router types.Model, request PromptRequest) (core.ResolvedImageModel, bool, error) {
+func (e *AgentSessionEngine) armPluginTurnRoute(ctx context.Context, handles *BuiltHandles, router types.Model, request PromptRequest) (core.ResolvedImageModel, bool, error) {
 	if router.Provider != PluginProvider {
 		return core.ResolvedImageModel{}, false, nil
 	}
-	resolved, err := e.routeWithPlugin(handles, router, request)
+	resolved, err := e.routeWithPlugin(ctx, handles, router, request)
 	if err != nil {
 		e.notePluginRouter(nil)
 		return core.ResolvedImageModel{}, true, err
@@ -98,7 +99,7 @@ func (e *AgentSessionEngine) armPluginTurnRoute(handles *BuiltHandles, router ty
 	return *resolved, true, nil
 }
 
-func (e *AgentSessionEngine) routeWithPlugin(handles *BuiltHandles, router types.Model, request PromptRequest) (*core.ResolvedImageModel, error) {
+func (e *AgentSessionEngine) routeWithPlugin(ctx context.Context, handles *BuiltHandles, router types.Model, request PromptRequest) (*core.ResolvedImageModel, error) {
 	e.modelRegistryMu.RLock()
 	registry := e.modelRegistry
 	e.modelRegistryMu.RUnlock()
@@ -151,5 +152,5 @@ func (e *AgentSessionEngine) routeWithPlugin(handles *BuiltHandles, router types
 		ThinkingLevel: types.ModelThinkingLevel(e.EffectiveThinkingLevel()),
 		ServiceTier:   serviceTier,
 	}
-	return core.ResolvePluginRoute(e.pluginHostInstance(), core.NewPlanUsageSource(e.config.AgentDir), &router, available, facts)
+	return core.ResolvePluginRoute(ctx, e.pluginHostInstance(), core.NewPlanUsageSource(e.config.AgentDir), &router, available, facts)
 }

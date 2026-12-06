@@ -136,7 +136,7 @@ func checkPluginEpisodeOverflow(t *testing.T, priorOverflow bool) {
 			rows++
 		}
 		return true
-	}, func(_ *BuiltHandles, _ types.Model, _ PromptRequest) (core.ResolvedImageModel, bool, error) {
+	}, func(_ context.Context, _ *BuiltHandles, _ types.Model, _ PromptRequest) (core.ResolvedImageModel, bool, error) {
 		routes++
 		engine.SetPluginLastTarget(&target)
 		return core.ResolvedImageModel{Model: target, ThinkingLevel: types.ThinkingLevelOff}, true, nil

@@ -42,14 +42,15 @@ type HookAnswer struct {
 	Errors  []string          `json:"errors"`
 }
 type PluginHost struct {
-	python string
-	dirs   []string
-	env    []string
-	mu     sync.Mutex
-	cmd    *exec.Cmd
-	stdin  io.WriteCloser
-	lines  *bufio.Reader
-	next   uint64
+	python   string
+	dirs     []string
+	env      []string
+	gateOnce sync.Once
+	gate     chan struct{}
+	cmd      *exec.Cmd
+	stdin    io.WriteCloser
+	lines    *bufio.Reader
+	next     uint64
 }
 
 func NewPluginHost(projectCwd *string) *PluginHost {
@@ -82,85 +83,107 @@ func (h *PluginHost) start() error {
 	h.next = 0
 	return nil
 }
-func (h *PluginHost) call(method string, params any, label string, timeout time.Duration) (json.RawMessage, error) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
+func (h *PluginHost) exchangeGate() chan struct{} {
+	h.gateOnce.Do(func() { h.gate = make(chan struct{}, 1) })
+	return h.gate
+}
+
+func (h *PluginHost) call(parent context.Context, method string, params any, label string, timeout time.Duration) (json.RawMessage, error) {
+	ctx, cancel := context.WithTimeout(parent, timeout)
+	defer cancel()
+	contextError := func() error {
+		if err := parent.Err(); err != nil {
+			return err
+		}
+		return &PluginRouteError{fmt.Sprintf("%s timed out after %.1fs", label, timeout.Seconds())}
+	}
+	gate := h.exchangeGate()
+	select {
+	case gate <- struct{}{}:
+		defer func() { <-gate }()
+	case <-ctx.Done():
+		return nil, contextError()
+	}
+	if ctx.Err() != nil {
+		return nil, contextError()
+	}
 	if h.cmd == nil {
-		if e := h.start(); e != nil {
-			return nil, &PluginRouteError{e.Error()}
+		if err := h.start(); err != nil {
+			return nil, &PluginRouteError{err.Error()}
 		}
 	}
 	h.next++
-	id := h.next
-	b, _ := json.Marshal(map[string]any{"id": id, "method": method, "params": params})
-	_, e := fmt.Fprintln(h.stdin, string(b))
-	if e != nil {
-		h.stop()
-		return nil, &PluginRouteError{fmt.Sprintf("plugin host failed: %v", e)}
+	b, err := json.Marshal(map[string]any{"id": h.next, "method": method, "params": params})
+	if err != nil {
+		return nil, &PluginRouteError{fmt.Sprintf("plugin request could not be encoded: %v", err)}
 	}
-	ch := make(chan struct {
-		v json.RawMessage
-		e error
-	}, 1)
+	type result struct {
+		value json.RawMessage
+		err   error
+	}
+	ch := make(chan result, 1)
+	stdin, lines := h.stdin, h.lines
 	go func() {
-		line, e := h.lines.ReadBytes('\n')
-		if e != nil {
-			ch <- struct {
-				v json.RawMessage
-				e error
-			}{nil, e}
+		if _, err := stdin.Write(append(b, '\n')); err != nil {
+			ch <- result{err: err}
 			return
 		}
-		var m struct {
-			ID     uint64          `json:"id"`
+		line, err := lines.ReadBytes('\n')
+		if err != nil {
+			ch <- result{err: err}
+			return
+		}
+		var reply struct {
 			Result json.RawMessage `json:"result"`
 			Error  *struct {
 				Message string `json:"message"`
 				Plugin  string `json:"plugin"`
 			} `json:"error"`
 		}
-		e = json.Unmarshal(line, &m)
-		if e == nil && m.Error != nil {
-			e = fmt.Errorf("%s %s failed: %s", label, m.Error.Plugin, m.Error.Message)
+		err = json.Unmarshal(line, &reply)
+		if err == nil && reply.Error != nil {
+			err = fmt.Errorf("%s %s failed: %s", label, reply.Error.Plugin, reply.Error.Message)
 		}
-		ch <- struct {
-			v json.RawMessage
-			e error
-		}{m.Result, e}
+		ch <- result{value: reply.Result, err: err}
 	}()
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	defer cancel()
 	select {
-	case r := <-ch:
-		if r.e != nil {
+	case reply := <-ch:
+		if ctx.Err() != nil {
 			h.stop()
-			return nil, &PluginRouteError{fmt.Sprintf("plugin host failed: %v", r.e)}
+			return nil, contextError()
 		}
-		return r.v, nil
+		if reply.err != nil {
+			h.stop()
+			return nil, &PluginRouteError{fmt.Sprintf("plugin host failed: %v", reply.err)}
+		}
+		return reply.value, nil
 	case <-ctx.Done():
 		h.stop()
-		return nil, &PluginRouteError{fmt.Sprintf("%s timed out after %.1fs", label, timeout.Seconds())}
+		return nil, contextError()
 	}
 }
+
 func (h *PluginHost) stop() {
 	if h.cmd != nil {
+		_ = h.stdin.Close()
 		_ = h.cmd.Process.Kill()
-		_, _ = h.cmd.Process.Wait()
-		h.cmd = nil
+		_ = h.cmd.Wait()
+		h.cmd, h.stdin, h.lines = nil, nil, nil
 	}
 }
 
 // Close stops the persistent plugin host process owned by a session engine.
 func (h *PluginHost) Close() {
-	h.mu.Lock()
-	defer h.mu.Unlock()
+	gate := h.exchangeGate()
+	gate <- struct{}{}
+	defer func() { <-gate }()
 	h.stop()
 }
-func (h *PluginHost) Route(req RouteRequest, usage *PlanUsageSource) (string, error) {
+func (h *PluginHost) Route(ctx context.Context, req RouteRequest, usage *PlanUsageSource) (string, error) {
 	var r struct {
 		Model string `json:"model"`
 	}
-	b, e := h.call("route", req, "router plugin", ROUTE_TIMEOUT)
+	b, e := h.call(ctx, "route", req, "router plugin", ROUTE_TIMEOUT)
 	if e != nil {
 		return "", e
 	}
@@ -173,7 +196,7 @@ func (h *PluginHost) RunHook(hook string, contextValue any) (HookAnswer, error) 
 	if pluginFingerprint(h.dirs) == "[]" {
 		return HookAnswer{}, nil
 	}
-	b, e := h.call("hook", map[string]any{"hook": hook, "context": contextValue}, hook+" hook plugin", HOOK_TIMEOUT)
+	b, e := h.call(context.Background(), "hook", map[string]any{"hook": hook, "context": contextValue}, hook+" hook plugin", HOOK_TIMEOUT)
 	if e != nil {
 		return HookAnswer{}, e
 	}

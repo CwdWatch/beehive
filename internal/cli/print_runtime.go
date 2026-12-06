@@ -537,7 +537,7 @@ func buildHeadlessEngineWith(ctx context.Context, options *RunOptions, manager *
 	} else {
 		armedTarget := &core.ProviderTargetSlot{}
 		streamFn = routeAuthoritativeStreamFn(providerTarget, armedTarget, authResolver)
-		imageRouter = headlessImageModelRouter(providerTarget, armedTarget, cwd, agentDir, model, registry, settings)
+		imageRouter = headlessImageModelRouter(ctx, providerTarget, armedTarget, cwd, agentDir, model, registry, settings)
 		thinking = resolveThinkingLevel(options, settings, &model)
 	}
 	agentModel, ok := core.JSONRoundTrip[types.Model, agent.Model](model)
@@ -669,7 +669,7 @@ func routeAuthoritativeStreamFn(providerTarget, armedTarget *core.ProviderTarget
 	}
 }
 
-func headlessImageModelRouter(providerTarget, armedTarget *core.ProviderTargetSlot, cwd, agentDir string, initialModel types.Model, registry *core.ModelRegistry, settings *core.SettingsManager) *core.ImageModelRouter {
+func headlessImageModelRouter(ctx context.Context, providerTarget, armedTarget *core.ProviderTargetSlot, cwd, agentDir string, initialModel types.Model, registry *core.ModelRegistry, settings *core.SettingsManager) *core.ImageModelRouter {
 	type armedRouteState struct {
 		sync.Mutex
 		from, to *core.ProviderTarget
@@ -703,7 +703,7 @@ func headlessImageModelRouter(providerTarget, armedTarget *core.ProviderTargetSl
 					available = append(available, &model)
 				}
 				turn := core.RouteTurnFacts{Session: core.RouteSession{CWD: cwd}, Turn: core.RouteTurn{EstimatedInputTokens: 0, HasImages: hasImages}, ThinkingLevel: types.ModelThinkingLevel(thinking)}
-				return core.ResolvePluginRoute(pluginHost, usage, &sessionModel, available, turn)
+				return core.ResolvePluginRoute(ctx, pluginHost, usage, &sessionModel, available, turn)
 			}
 			if !hasImages {
 				return nil, nil

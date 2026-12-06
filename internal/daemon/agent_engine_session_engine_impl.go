@@ -152,7 +152,7 @@ func (e *AgentSessionEngine) runPromptInner(ctx context.Context, admission TurnA
 		agentServiceTier = &value
 	}
 	if episode.route == nil && model.Provider == PluginProvider {
-		route, resolved, err := episode.resolve(handles, model, request)
+		route, resolved, err := episode.resolve(ctx, handles, model, request)
 		if err != nil {
 			return err
 		}

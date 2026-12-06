@@ -1,9 +1,11 @@
 package core
 
 import (
+	"context"
 	"fmt"
-	"github.com/csmoke66/beehive/internal/types"
 	"strings"
+
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 type RouteTurnFacts struct {
@@ -13,13 +15,13 @@ type RouteTurnFacts struct {
 	ServiceTier   *types.ServiceTier
 }
 
-func ResolvePluginRoute(host *PluginHost, usage *PlanUsageSource, router *types.Model, available []*types.Model, turn RouteTurnFacts) (*ResolvedImageModel, error) {
+func ResolvePluginRoute(ctx context.Context, host *PluginHost, usage *PlanUsageSource, router *types.Model, available []*types.Model, turn RouteTurnFacts) (*ResolvedImageModel, error) {
 	names := make([]string, 0, len(available))
 	for _, m := range available {
 		names = append(names, m.Provider+"/"+m.ID)
 	}
 	req := RouteRequest{Model: router.ID, Session: turn.Session, Turn: turn.Turn, Available: names}
-	chosen, e := host.Route(req, usage)
+	chosen, e := host.Route(ctx, req, usage)
 	if e != nil {
 		return nil, e
 	}
