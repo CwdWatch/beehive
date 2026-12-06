@@ -24,6 +24,14 @@ func TestGlobalFlagRotationSkipsConsumedValues(t *testing.T) {
 	}
 }
 
+func TestPublicHelpPreservesPromptAfterSeparator(t *testing.T) {
+	t.Setenv(EnvAgentDir, t.TempDir())
+	args := []string{"help", "--", "explain the tradeoff"}
+	if got := handlePublicCommand(args); !reflect.DeepEqual(got, PublicCommandResult{Args: args}) {
+		t.Fatalf("public command result = %+v, want prompt arguments %q", got, args)
+	}
+}
+
 func TestExtractHelpCommandPathDistinguishesEmptyPath(t *testing.T) {
 	got := ExtractHelpCommandPath([]string{"help", "--resume", "status"}, 1)
 	if got == nil || len(got) != 0 {

@@ -381,7 +381,7 @@ func handlePublicCommand(args []string) PublicCommandResult {
 	args = RotateGlobalFlagsBeforeCommand(args, commands, removed)
 	if len(args) > 0 && args[0] == "help" {
 		path := ExtractHelpCommandPath(args, 1)
-		if IsHelpCommandRequest(path) {
+		if path != nil && IsHelpCommandRequest(path) {
 			return printRequestedHelp(path)
 		}
 	}
