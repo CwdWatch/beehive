@@ -85,27 +85,6 @@ func McpBuiltinSkillOverrides(integrations map[string]ResolvedIntegration, isAut
 	return result
 }
 
-// MCPManagerPromptGating constructs the manager used by prompt and generic-resource authorization.
-func MCPManagerPromptGating(userServers map[string]McpServerConfig, agentDir string) ([]string, []string, *MCPManager) {
-	servers := make(map[string]McpServerConfig, len(userServers))
-	for name, config := range userServers {
-		servers[name] = config
-	}
-	getServers := func() map[string]McpServerConfig {
-		copy := make(map[string]McpServerConfig, len(servers))
-		for name, config := range servers {
-			copy[name] = config
-		}
-		return copy
-	}
-	manager := NewMCPManager(MCPManagerOptions{
-		AuthStorage:    NewFileAuthStorage(agentDir, NewMcpOAuth(getServers)),
-		GetUserServers: getServers,
-		AgentDir:       agentDir,
-	})
-	return manager.disabledBuiltinSkillOverrides(), manager.enabledPersistentGenericServers(), manager
-}
-
 func (m *MCPManager) disabledBuiltinSkillOverrides() []string {
 	return McpBuiltinSkillOverrides(m.integrations, m.isAuthed)
 }

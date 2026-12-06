@@ -250,20 +250,48 @@ func (e *SessionEngine) BashActivity(ctx context.Context, action string, activit
 
 // MCPResourceGating resolves prompt resources from global MCP settings.
 func MCPResourceGating(settings *SettingsManager, agentDir string) ([]string, []string, *MCPManager, error) {
-	globalSettings := settings.GlobalSettings()
-	userServers := make(map[string]McpServerConfig)
-	if globalSettings.mcpServers != nil {
-		var rawServers map[string]json.RawMessage
-		if err := json.Unmarshal(*globalSettings.mcpServers, &rawServers); err != nil {
-			return nil, nil, nil, fmt.Errorf("decode MCP servers: %w", err)
+	readGlobal := func() Settings {
+		raw, err := settings.storage.Read(SettingsScopeGlobal)
+		if err != nil || raw == nil {
+			return Settings{}
 		}
-		for name, raw := range rawServers {
-			var server McpServerConfig
-			if err := json.Unmarshal(raw, &server); err == nil {
-				userServers[name] = server
-			}
+		fresh, _, err := migrateAndLoadSettings(*raw)
+		if err != nil {
+			return Settings{}
+		}
+		return fresh
+	}
+	getServers := func() map[string]McpServerConfig {
+		global := readGlobal()
+		servers, _ := decodeMCPServers(global.mcpServers)
+		return servers
+	}
+	if _, err := decodeMCPServers(settings.GlobalSettings().mcpServers); err != nil {
+		return nil, nil, nil, err
+	}
+	manager := NewMCPManager(MCPManagerOptions{
+		AuthStorage:       NewFileAuthStorage(agentDir, NewMcpOAuth(getServers)),
+		GetUserServers:    getServers,
+		GetCatalogSources: func() []string { return readGlobal().mcpCatalogSources },
+		AgentDir:          agentDir,
+	})
+	return manager.disabledBuiltinSkillOverrides(), manager.enabledPersistentGenericServers(), manager, nil
+}
+
+func decodeMCPServers(raw *json.RawMessage) (map[string]McpServerConfig, error) {
+	if raw == nil {
+		return nil, nil
+	}
+	var rows map[string]json.RawMessage
+	if err := json.Unmarshal(*raw, &rows); err != nil {
+		return nil, fmt.Errorf("decode MCP servers: %w", err)
+	}
+	servers := make(map[string]McpServerConfig, len(rows))
+	for name, row := range rows {
+		var server McpServerConfig
+		if err := json.Unmarshal(row, &server); err == nil {
+			servers[name] = server
 		}
 	}
-	disabledSkills, genericServers, manager := MCPManagerPromptGating(userServers, agentDir)
-	return disabledSkills, genericServers, manager, nil
+	return servers, nil
 }

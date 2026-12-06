@@ -17,6 +17,9 @@ func ReloadLiveInputs(manager LiveInputReloader) error {
 }
 
 func (e *AgentSessionEngine) ReloadAuthStorage() error {
+	if manager := e.ACPMCPManager(); manager != nil {
+		return manager.ReloadAuthStorage()
+	}
 	auth := e.requestAuthStore()
 	auth.Reload()
 	if message := auth.LoadError(); message != nil {
