@@ -114,7 +114,7 @@ type TombstonedStopOperations interface {
 	RouteWorkerCommand(context.Context, *ResidentWorker, string, time.Duration) error
 	FinalizeArchivedWorkerStop(context.Context, *ResidentWorker) bool
 	FinalizeOwnedWorkerStop(context.Context, *ResidentWorker)
-	RetireWorkerAfterStop(context.Context, *ResidentWorker, bool) bool
+	RetireWorkerAfterStop(context.Context, *ResidentWorker, stopRetirementPolicy) bool
 	WorkerIsClientOwned(*ResidentWorker) bool
 	LogWorkerStop(string)
 }
@@ -138,7 +138,7 @@ func FinishTombstonedStop(ctx context.Context, ops TombstonedStopOperations, res
 		}
 	}
 	if kill {
-		if ops.FinalizeArchivedWorkerStop(ctx, resident) && ops.RetireWorkerAfterStop(ctx, resident, false) {
+		if ops.FinalizeArchivedWorkerStop(ctx, resident) && ops.RetireWorkerAfterStop(ctx, resident, archiveCleanupComplete) {
 			ops.LogWorkerStop("finished tombstoned kill stop")
 		} else {
 			ops.LogWorkerStop("tombstoned kill stop unsettled; descriptor retained")
@@ -148,7 +148,7 @@ func FinishTombstonedStop(ctx context.Context, ops TombstonedStopOperations, res
 	if ops.WorkerIsClientOwned(resident) {
 		ops.FinalizeOwnedWorkerStop(ctx, resident)
 	}
-	if ops.RetireWorkerAfterStop(ctx, resident, false) {
+	if ops.RetireWorkerAfterStop(ctx, resident, retireGracefulStop) {
 		ops.LogWorkerStop("finished tombstoned per-session stop")
 	}
 }
@@ -511,7 +511,7 @@ func (o stopOps) RouteWorkerCommand(ctx context.Context, w *ResidentWorker, cmd 
 	return nil
 }
 func (o stopOps) RetireWorkerAfterStop(ctx context.Context, w *ResidentWorker, keep bool) bool {
-	return o.retireWorkerAfterStop(ctx, w, keep)
+	return o.retireWorkerAfterStop(ctx, w, stopRetirementPolicyForShutdown(keep))
 }
 func (o stopOps) WorkerIsClientOwned(w *ResidentWorker) bool {
 	return w.DescriptorSnapshot().OwnerClientID != nil
@@ -549,8 +549,8 @@ func (s *Supervisor) stopWorkerLifecycle(ctx context.Context, w *ResidentWorker)
 
 type tombstonedOps struct{ stopOps }
 
-func (o tombstonedOps) RetireWorkerAfterStop(ctx context.Context, w *ResidentWorker, keep bool) bool {
-	if !o.retireWorkerAfterStop(ctx, w, keep) {
+func (o tombstonedOps) RetireWorkerAfterStop(ctx context.Context, w *ResidentWorker, policy stopRetirementPolicy) bool {
+	if !o.retireWorkerAfterStop(ctx, w, policy) {
 		return false
 	}
 	ephemeral := o.WorkerIsClientOwned(w)
@@ -602,7 +602,7 @@ func (o plainKillOps) FinalizeArchivedWorkerStop(ctx context.Context, w *Residen
 		o.LogWorkerStop("archived worker cleanup failed; descriptor retained")
 		return
 	}
-	if !o.RetireWorkerAfterStop(ctx, w, false) {
+	if !o.retireWorkerAfterStop(ctx, w, archiveCleanupComplete) {
 		o.LogWorkerStop("worker process retirement failed after archive; descriptor retained")
 		return
 	}
@@ -624,7 +624,7 @@ func (s *Supervisor) FinalizeArchivedWorkerStop(ctx context.Context, w *Resident
 	return s.finalizeArchivedWorkerStop(ctx, w)
 }
 func (s *Supervisor) RetireWorkerAfterStop(ctx context.Context, w *ResidentWorker, keep bool) bool {
-	return s.retireWorkerAfterStop(ctx, w, keep)
+	return s.retireWorkerAfterStop(ctx, w, stopRetirementPolicyForShutdown(keep))
 }
 func (s *Supervisor) WorkerIsClientOwned(w *ResidentWorker) bool {
 	return w.DescriptorSnapshot().OwnerClientID != nil
@@ -686,14 +686,40 @@ func (s *Supervisor) stopProcessAfterStop(ctx context.Context, w *ResidentWorker
 	return !alive
 }
 
-func (s *Supervisor) retireWorkerAfterStop(ctx context.Context, w *ResidentWorker, keepInterrupted bool) bool {
+type stopRetirementPolicy uint8
+
+const (
+	retireGracefulStop stopRetirementPolicy = iota
+	preserveInterruptedStop
+	archiveCleanupComplete
+)
+
+func stopRetirementPolicyForShutdown(keepInterrupted bool) stopRetirementPolicy {
+	if keepInterrupted {
+		return preserveInterruptedStop
+	}
+	return retireGracefulStop
+}
+
+func (s *Supervisor) retireWorkerAfterStop(ctx context.Context, w *ResidentWorker, policy stopRetirementPolicy) bool {
 	if !s.stopProcessAfterStop(ctx, w) {
 		return false
 	}
-	d := w.DescriptorSnapshot()
+	w.mu.Lock()
+	d := w.Descriptor
+	if d.ArchiveOnStop != nil && *d.ArchiveOnStop && policy != archiveCleanupComplete {
+		w.mu.Unlock()
+		return false
+	}
 	noSession := d.CreateCommand.NoSession != nil && *d.CreateCommand.NoSession
-	if keepInterrupted && !noSession && ReadInterrupted(d.RecoveryJournalPath) {
-		if err := w.UpdateDescriptor(func(d *WorkerDescriptor) error { d.StopRequestedAt = nil; d.ArchiveOnStop = nil; return nil }, PersistWorker); err != nil {
+	if policy == preserveInterruptedStop && !noSession && ReadInterrupted(d.RecoveryJournalPath) {
+		d.StopRequestedAt, d.ArchiveOnStop = nil, nil
+		err := PersistWorker(w.DescriptorPath, d)
+		if err == nil {
+			w.Descriptor = d
+		}
+		w.mu.Unlock()
+		if err != nil {
 			s.logLine(fmt.Sprintf("failed to clear worker stop intent for interrupted work: %v", err))
 		}
 		return false
@@ -707,11 +733,15 @@ func (s *Supervisor) retireWorkerAfterStop(ctx context.Context, w *ResidentWorke
 		}
 	}
 	if err := os.Remove(w.DescriptorPath); err != nil && !os.IsNotExist(err) {
+		w.mu.Unlock()
 		s.logLine(fmt.Sprintf("failed to retire the descriptor of session worker %s: %v; descriptor kept", w.WorkerID, err))
 		return false
 	}
-	if err := ClearIdentityPending(w.DescriptorPath); err != nil {
-		s.logLine(fmt.Sprintf("failed to clear worker identity pending record: %v", err))
+	sidecarErr := ClearIdentityPending(w.DescriptorPath)
+	w.stopDescriptorRetired = true
+	w.mu.Unlock()
+	if sidecarErr != nil {
+		s.logLine(fmt.Sprintf("failed to clear worker identity pending record: %v", sidecarErr))
 	}
 	w.Transition(RetireStopped)
 	return true
@@ -1122,6 +1152,10 @@ func (s *Supervisor) finalizeArchivedWorkerStop(_ context.Context, w *ResidentWo
 // persistStopTombstoneStop durably records the stop variant before routing it.
 func (s *Supervisor) persistStopTombstoneStop(_ context.Context, resident *ResidentWorker, archive bool) error {
 	resident.mu.Lock()
+	if resident.stopDescriptorRetired {
+		resident.mu.Unlock()
+		return fmt.Errorf("session worker %s has already stopped", resident.WorkerID)
+	}
 	descriptor := resident.Descriptor
 	cleanup := &StopCleanupDescriptor{SessionFile: descriptor.SessionFile, StopRequestedAt: descriptor.StopRequestedAt, ArchiveOnStop: descriptor.ArchiveOnStop}
 	persist := func(value *StopCleanupDescriptor) error {

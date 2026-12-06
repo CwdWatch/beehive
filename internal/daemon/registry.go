@@ -170,6 +170,7 @@ type WorkerCronSnapshot struct {
 	Generation uint64
 }
 type ResidentWorker struct {
+	stopDescriptorRetired                       bool
 	WorkerID                                    string
 	Descriptor                                  WorkerDescriptor
 	DescriptorPath                              string

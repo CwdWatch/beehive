@@ -160,5 +160,5 @@ func (row supervisorShutdownResident) RouteShutdown(ctx context.Context) error {
 	return err
 }
 func (row supervisorShutdownResident) RetireAfterStop(ctx context.Context, resumable bool) {
-	row.supervisor.retireWorkerAfterStop(ctx, row.resident, resumable)
+	row.supervisor.retireWorkerAfterStop(ctx, row.resident, stopRetirementPolicyForShutdown(resumable))
 }

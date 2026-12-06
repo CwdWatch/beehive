@@ -115,6 +115,42 @@ func TestAdoptedWorkerExitReapsItsOrphanJournal(t *testing.T) {
 	}
 }
 
+func TestGracefulRetirementKeepsUnfinishedArchiveTombstone(t *testing.T) {
+	const pid = 1 << 30
+	if alive, err := IsProcessAlive(pid); alive || err != nil {
+		t.Skipf("fixture PID is not known to be dead: alive=%t, error=%v", alive, err)
+	}
+	for _, policy := range []stopRetirementPolicy{retireGracefulStop, preserveInterruptedStop} {
+		dir := t.TempDir()
+		path := filepath.Join(dir, "worker.json")
+		worker := NewResidentWorker("worker", WorkerDescriptor{PID: pid}, path)
+		s := &Supervisor{log: NewRotatingLog(filepath.Join(dir, "daemon.log"))}
+		if err := s.persistStopTombstoneStop(t.Context(), worker, true); err != nil {
+			t.Fatal(err)
+		}
+		before, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if s.retireWorkerAfterStop(t.Context(), worker, policy) {
+			t.Fatal("graceful retirement removed an unfinished archive stop")
+		}
+		after, err := os.ReadFile(path)
+		if err != nil || string(after) != string(before) {
+			t.Fatalf("archive tombstone changed or disappeared: %v", err)
+		}
+		if !s.retireWorkerAfterStop(t.Context(), worker, archiveCleanupComplete) {
+			t.Fatal("completed archive cleanup should permit retirement")
+		}
+		if err := s.persistStopTombstoneStop(t.Context(), worker, false); err == nil {
+			t.Fatal("late stop accepted after descriptor retirement")
+		}
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("retired descriptor still exists or was recreated: %v", err)
+		}
+	}
+}
+
 func TestRetireWorkerReadsInterruptedWorkWithoutTakingWriterLock(t *testing.T) {
 	pid := uint32(os.Getpid())
 	current := GetProcessStartID(pid)
@@ -133,7 +169,7 @@ func TestRetireWorkerReadsInterruptedWorkWithoutTakingWriterLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	path := filepath.Join(dir, "worker.json")
-	stopAt, archive := "2026-12-04T00:00:00Z", true
+	stopAt, archive := "2026-12-04T00:00:00Z", false
 	worker := NewResidentWorker("worker", WorkerDescriptor{
 		PID: uint64(pid), ProcessStartID: &old, RecoveryJournalPath: journalPath,
 		StopRequestedAt: &stopAt, ArchiveOnStop: &archive,
@@ -142,7 +178,7 @@ func TestRetireWorkerReadsInterruptedWorkWithoutTakingWriterLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	supervisor := &Supervisor{log: NewRotatingLog(filepath.Join(dir, "daemon.log"))}
-	if supervisor.retireWorkerAfterStop(t.Context(), worker, true) {
+	if supervisor.retireWorkerAfterStop(t.Context(), worker, preserveInterruptedStop) {
 		t.Fatal("retired a worker with interrupted work while the journal was locked")
 	}
 	if !ReadInterrupted(journalPath) {
@@ -182,7 +218,7 @@ func TestRetireWorkerPreservesPendingIdentityUntilDescriptorIsRemoved(t *testing
 	}
 	worker := NewResidentWorker("worker", WorkerDescriptor{PID: uint64(pid), ProcessStartID: &old}, path)
 	supervisor := &Supervisor{log: NewRotatingLog(filepath.Join(filepath.Dir(path), "daemon.log"))}
-	if supervisor.retireWorkerAfterStop(t.Context(), worker, false) {
+	if supervisor.retireWorkerAfterStop(t.Context(), worker, retireGracefulStop) {
 		t.Fatal("retirement succeeded without removing the descriptor")
 	}
 	if id, file, movedAt, ok := ReadIdentityPending(path); !ok || id != "moved" || file != "moved.jsonl" || movedAt != "now" {
@@ -197,7 +233,7 @@ func TestRetireWorkerPreservesPendingIdentityUntilDescriptorIsRemoved(t *testing
 	if err := os.WriteFile(path, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if !supervisor.retireWorkerAfterStop(t.Context(), worker, false) {
+	if !supervisor.retireWorkerAfterStop(t.Context(), worker, retireGracefulStop) {
 		t.Fatal("retirement retry failed")
 	}
 	if _, err := os.Stat(identityPendingPath(path)); !os.IsNotExist(err) {
@@ -372,7 +408,7 @@ func (f *tombstoneOpsFake) FinalizeArchivedWorkerStop(context.Context, *Resident
 func (f *tombstoneOpsFake) FinalizeOwnedWorkerStop(context.Context, *ResidentWorker) {
 	f.calls = append(f.calls, "finalize-owned")
 }
-func (f *tombstoneOpsFake) RetireWorkerAfterStop(context.Context, *ResidentWorker, bool) bool {
+func (f *tombstoneOpsFake) RetireWorkerAfterStop(context.Context, *ResidentWorker, stopRetirementPolicy) bool {
 	f.calls = append(f.calls, "retire")
 	return f.retired
 }
