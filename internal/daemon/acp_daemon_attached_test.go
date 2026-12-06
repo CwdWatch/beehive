@@ -245,6 +245,32 @@ func TestAttachedDaemonHelloProtocolVersion(t *testing.T) {
 	}
 }
 
+func TestAttachedDaemonCloseUnblocksUnacknowledgedEvent(t *testing.T) {
+	client, server := net.Pipe()
+	link := newAttachedDaemonLink(client)
+	defer link.Close()
+	defer server.Close()
+
+	go func() { _, _ = io.WriteString(server, "{\"type\":\"event\"}\n") }()
+	select {
+	case <-link.events:
+		// Leave the event unacknowledged so the reader is blocked in handleFrame.
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for event")
+	}
+	if err := link.Close(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case _, ok := <-link.events:
+		if ok {
+			t.Fatal("unexpected event after close")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("reader did not exit after close")
+	}
+}
+
 func TestAttachedDaemonLinkMultiplexesResponsesAndEvents(t *testing.T) {
 	client, server := net.Pipe()
 	link := newAttachedDaemonLink(client)

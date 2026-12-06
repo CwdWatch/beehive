@@ -126,6 +126,8 @@ func (l *attachedDaemonLink) awaitHello(ctx context.Context) error {
 }
 
 func (l *attachedDaemonLink) readLoop() {
+	// Only the reader sends events, so it must also close the channel.
+	defer close(l.events)
 	reader := bufio.NewReader(l.conn)
 	for {
 		line, err := reader.ReadBytes('\n')
@@ -210,7 +212,6 @@ func (l *attachedDaemonLink) fail(err error) {
 		pending := l.pending
 		l.pending = make(map[string]chan attachedDaemonResult)
 		close(l.done)
-		close(l.events)
 		l.mu.Unlock()
 		for _, response := range pending {
 			response <- attachedDaemonResult{err: err}
@@ -219,6 +220,7 @@ func (l *attachedDaemonLink) fail(err error) {
 }
 
 func (l *attachedDaemonLink) Close() error {
+	l.fail(net.ErrClosed)
 	return l.conn.Close()
 }
 
