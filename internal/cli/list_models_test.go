@@ -16,6 +16,14 @@ func TestTokenCountMatchesModelCatalogFormatting(t *testing.T) {
 	}
 }
 
+func TestFuzzyModelsMatchesSwappedDigitLetterGroups(t *testing.T) {
+	models := []types.Model{{Provider: "test", ID: "1m-model"}, {Provider: "test", ID: "other"}}
+	got := fuzzyModels(models, "m1")
+	if len(got) != 1 || got[0].ID != "1m-model" {
+		t.Fatalf("fuzzy result = %#v", got)
+	}
+}
+
 func TestFuzzyModelsUsesProviderAndIDWithBestMatchFirst(t *testing.T) {
 	models := []types.Model{{Provider: "openai", ID: "gpt-4o"}, {Provider: "anthropic", ID: "claude-sonnet"}, {Provider: "openai", ID: "gpt-4.1"}}
 	got := fuzzyModels(models, "gpt 41")

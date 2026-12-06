@@ -93,30 +93,62 @@ func fuzzyModels(models []types.Model, query string) []types.Model {
 		total := 0.0
 		ok := true
 		for _, token := range tokens {
-			pos := -1
-			prev := -1
-			score := 0.0
-			for _, r := range token {
-				i := strings.IndexRune(text[prev+1:], r)
-				if i < 0 {
-					ok = false
-					break
+			match := func(query string) (float64, bool) {
+				textRunes := []rune(text)
+				queryRunes := []rune(query)
+				index, last, consecutive := 0, -1, 0
+				score := 0.0
+				for i, r := range textRunes {
+					if index == len(queryRunes) || r != queryRunes[index] {
+						continue
+					}
+					if last >= 0 && last == i-1 {
+						consecutive++
+						score -= float64(consecutive * 5)
+					} else {
+						consecutive = 0
+						if last >= 0 {
+							score += float64(i-last-1) * 2
+						}
+					}
+					if i == 0 || strings.ContainsRune(" \t-_./:", textRunes[i-1]) {
+						score -= 10
+					}
+					score += float64(i) * .1
+					last = i
+					index++
 				}
-				pos = prev + 1 + i
-				if prev >= 0 {
-					score += float64(pos-prev-1) * 2
+				if index != len(queryRunes) {
+					return 0, false
 				}
-				if pos == 0 || strings.ContainsRune(" \t-_/.: ", rune(text[pos-1])) {
-					score -= 10
+				if query == text {
+					score -= 100
 				}
-				score += float64(pos) * .1
-				prev = pos
+				return score, true
 			}
-			if !ok {
+			score, matched := match(token)
+			if !matched {
+				var letters, digits strings.Builder
+				for _, r := range token {
+					switch {
+					case r >= 'a' && r <= 'z':
+						letters.WriteRune(r)
+					case r >= '0' && r <= '9':
+						digits.WriteRune(r)
+					}
+				}
+				if letters.Len() > 0 && digits.Len() > 0 && letters.Len()+digits.Len() == len(token) {
+					swapped := letters.String() + digits.String()
+					if token[0] >= 'a' && token[0] <= 'z' {
+						swapped = digits.String() + letters.String()
+					}
+					score, matched = match(swapped)
+					score += 5
+				}
+			}
+			if !matched {
+				ok = false
 				break
-			}
-			if token == text {
-				score -= 100
 			}
 			total += score
 		}
