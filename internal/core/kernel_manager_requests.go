@@ -131,7 +131,6 @@ func (m *ReplKernelManager) enqueueRequest(request Request, opts ExecuteOptions,
 	i.guardedMu.Lock()
 	shut := i.guarded.lifecycle.isShutDown()
 	flushing := i.guarded.flushingSnapshotForDispose
-	repairing := i.guarded.protocolRepair != nil
 	i.guardedMu.Unlock()
 	if shut {
 		return InternalExecuteResult{}, fmt.Errorf("Kernel has been shut down")
@@ -148,16 +147,17 @@ func (m *ReplKernelManager) enqueueRequest(request Request, opts ExecuteOptions,
 		return abortedExecuteResult(started), nil
 	}
 	i.executionQueue.Lock()
-	defer i.executionQueue.Unlock()
 	i.guardedMu.Lock()
-	repairing = i.guarded.protocolRepair != nil
+	repairing := i.guarded.protocolRepair != nil
 	i.guardedMu.Unlock()
 	if repairing && !opts.ProtocolRepair {
+		i.executionQueue.Unlock()
 		if err := m.waitForProtocolRepair(opts.Signal); err != nil {
 			return InternalExecuteResult{}, err
 		}
 		return m.enqueueRequest(request, opts, executionTimeoutMS)
 	}
+	defer i.executionQueue.Unlock()
 	if err := m.waitForActiveExecutionToClearForReuse(opts.Signal); err != nil {
 		return InternalExecuteResult{}, err
 	}

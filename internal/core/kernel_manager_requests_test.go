@@ -1,9 +1,42 @@
 package core
 
 import (
+	"errors"
 	"strings"
 	"testing"
+	"testing/synctest"
 )
+
+func TestKernelRequestReleasesExecutionQueueWhileWaitingForRepair(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := NewReplKernelManager(KernelManagerOptions{})
+		i := m.inner
+		handle := &RepairHandle{Owner: &RepairOwner{}, Slot: NewMemoSlot()}
+		i.guarded.lifecycle.transition(lifecycleRunningValue())
+		i.guarded.protocolRepair = handle
+		completed := make(chan error, 1)
+		go func() {
+			_, err := m.enqueueRequest(Request{Type: "execute"}, ExecuteOptions{}, nil)
+			completed <- err
+		}()
+		synctest.Wait()
+		if !i.executionQueue.TryLock() {
+			handle.Slot.finish(errors.New("test repair stopped"))
+			<-completed
+			t.Fatal("waiting request holds the execution queue needed by repair")
+		}
+		// End the fake kernel after acquiring the queue, so the retried request cannot go to a real child.
+		i.guardedMu.Lock()
+		i.guarded.protocolRepair = nil
+		i.guarded.lifecycle.transition(lifecycleDefunctValue())
+		i.guardedMu.Unlock()
+		i.executionQueue.Unlock()
+		handle.Slot.finish(nil)
+		if err := <-completed; err == nil || err.Error() != "Kernel has been shut down" {
+			t.Fatalf("retried request = %v, want shutdown error", err)
+		}
+	})
+}
 
 func TestHeadTailBufferKeepsHeadAndTail(t *testing.T) {
 	var b HeadTailBuffer
