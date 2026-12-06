@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"unicode/utf8"
+
+	"github.com/csmoke66/beehive"
 )
 
 func (s *appState) info(w http.ResponseWriter, r *http.Request) {
@@ -283,11 +285,7 @@ func (s *appState) download(w http.ResponseWriter, r *http.Request) {
 	http.ServeFile(w, r, path)
 }
 func (s *appState) changelog(w http.ResponseWriter, r *http.Request) {
-	b, e := os.ReadFile("CHANGELOG.md")
-	if e != nil {
-		b = []byte("")
-	}
-	writeJSON(w, map[string]string{"markdown": string(b)})
+	writeJSON(w, map[string]string{"markdown": beehive.Changelog})
 }
 func (s *appState) logs(w http.ResponseWriter, r *http.Request) {
 	dir := filepath.Join(s.options.AgentDir, "logs")

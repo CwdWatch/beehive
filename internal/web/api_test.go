@@ -26,6 +26,22 @@ func TestInfoReturnsConfiguredBootstrapMetadata(t *testing.T) {
 	}
 }
 
+func TestChangelogDoesNotReadWorkingDirectory(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if err := os.WriteFile("CHANGELOG.md", []byte("working directory file"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	new(appState).changelog(w, httptest.NewRequest(http.MethodGet, "/api/changelog", nil))
+	var got struct{ Markdown string }
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if w.Code != http.StatusOK || got.Markdown == "" || got.Markdown == "working directory file" {
+		t.Fatalf("status %d, changelog %q", w.Code, got.Markdown)
+	}
+}
+
 func TestFileCompletionListsDirectoriesBeforeFiles(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "a-file"), nil, 0600); err != nil {
