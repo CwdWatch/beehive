@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -87,12 +88,13 @@ func (c *linkClient) request(ctx context.Context, command any) (DaemonResponse, 
 	for {
 		raw, err := c.reader.ReadBytes('\n')
 		if err != nil {
-			if ctx.Err() != nil {
+			var netErr net.Error
+			if ctx.Err() != nil || (errors.As(err, &netErr) && netErr.Timeout()) {
 				return DaemonResponse{}, LinkTimeout{}
 			}
 			return DaemonResponse{}, fmt.Errorf("supervisor link closed: %w", err)
 		}
-		if len(raw) == 1 {
+		if len(bytes.TrimSpace(raw)) == 0 {
 			continue
 		}
 		var value map[string]json.RawMessage
@@ -116,7 +118,8 @@ func (s *SupervisorLink) Request(command any, timeout time.Duration) (DaemonResp
 	defer cancel()
 	c, err := s.connect(ctx)
 	if err != nil {
-		if ctx.Err() != nil {
+		var netErr net.Error
+		if ctx.Err() != nil || (errors.As(err, &netErr) && netErr.Timeout()) {
 			return DaemonResponse{}, LinkTimeout{}
 		}
 		return DaemonResponse{}, err
@@ -127,6 +130,10 @@ func (s *SupervisorLink) Request(command any, timeout time.Duration) (DaemonResp
 	if errors.As(err, &writeErr) {
 		c2, e := s.connect(ctx)
 		if e != nil {
+			var netErr net.Error
+			if ctx.Err() != nil || (errors.As(e, &netErr) && netErr.Timeout()) {
+				return DaemonResponse{}, LinkTimeout{}
+			}
 			return DaemonResponse{}, e
 		}
 		defer c2.conn.Close()
