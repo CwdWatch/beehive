@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+	"time"
 )
 
 func TestSessionDiscoveryReadsOnlyTheFirstJSONLLine(t *testing.T) {
@@ -31,5 +32,26 @@ func TestSessionDiscoveryReadsOnlyTheFirstJSONLLine(t *testing.T) {
 	want := []SessionHeaderInfo{{Path: filepath.Join(dir, "saved.jsonl"), ID: "saved", CWD: dir}}
 	if got := ScanSessionHeaders(dir); !reflect.DeepEqual(got, want) {
 		t.Fatalf("discovered %+v, want %+v", got, want)
+	}
+}
+
+func TestContinueFindsNewestSessionBeforeUnixEpoch(t *testing.T) {
+	dir := t.TempDir()
+	for i, id := range []string{"older", "newer"} {
+		path := filepath.Join(dir, id+".jsonl")
+		data, err := json.Marshal(map[string]string{"id": id, "timestamp": "1969-12-31T23:59:00Z", "cwd": dir})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		modified := time.Unix(-2+int64(i), 0)
+		if err := os.Chtimes(path, modified, modified); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := FindMostRecentSessionForCWD(dir, dir); got == nil || *got != filepath.Join(dir, "newer.jsonl") {
+		t.Fatalf("most recent session = %v, want newer.jsonl", got)
 	}
 }

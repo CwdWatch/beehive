@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -71,18 +72,18 @@ func sameSessionCWD(h SessionHeaderInfo, cwd string) bool {
 }
 func FindMostRecentSessionForCWD(dir, cwd string) *string {
 	var selected string
-	var newest int64 = -1
+	var newest time.Time
 	for _, h := range ScanSessionHeaders(dir) {
 		if !sameSessionCWD(h, cwd) {
 			continue
 		}
 		info, e := os.Stat(h.Path)
-		if e == nil && info.ModTime().UnixNano() > newest {
-			newest = info.ModTime().UnixNano()
+		if e == nil && (selected == "" || info.ModTime().After(newest)) {
+			newest = info.ModTime()
 			selected = h.Path
 		}
 	}
-	if newest < 0 {
+	if selected == "" {
 		return nil
 	}
 	return &selected
