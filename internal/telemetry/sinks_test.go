@@ -46,6 +46,14 @@ func TestFileSinkWritesDistinctIDAndRotatesPrivately(t *testing.T) {
 	}
 }
 
+func TestNoopSinkConsumesBatch(t *testing.T) {
+	events := []TelemetryEvent{NewEvent("one", NewProperties()), NewEvent("two", NewProperties())}
+	outcome, err := (NoopSink{}).Send(context.Background(), "id", events)
+	if err != nil || outcome != (SinkOutcome{Delivered: len(events)}) {
+		t.Fatalf("send: %#v %v", outcome, err)
+	}
+}
+
 func TestMockSinkRecordsIdentityAndSupportsFailureAndReset(t *testing.T) {
 	sink := NewMockSink()
 	events := []TelemetryEvent{NewEvent("one", NewProperties())}
