@@ -701,11 +701,10 @@ func reseedCreateRLMChildren(engine *AgentSessionEngine, parentFile string) {
 func createModelPatterns(fields map[string]json.RawMessage, settings *core.SettingsManager) []string {
 	if raw, ok := fields["models"]; ok {
 		var values []json.RawMessage
-		if json.Unmarshal(raw, &values) == nil {
+		if json.Unmarshal(raw, &values) == nil && values != nil {
 			patterns := make([]string, 0, len(values))
 			for _, value := range values {
-				var pattern string
-				if json.Unmarshal(value, &pattern) == nil && pattern != "" {
+				if pattern, ok := rawJSONString(value); ok {
 					patterns = append(patterns, pattern)
 				}
 			}

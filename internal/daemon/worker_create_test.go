@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/csmoke66/beehive/internal/core"
 	"github.com/csmoke66/beehive/internal/types"
 )
 
@@ -157,10 +158,30 @@ func TestReseedCreateRLMChildrenFromLiveLedger(t *testing.T) {
 	}
 }
 
-func TestCreateModelPatternsFiltersNonStringEntries(t *testing.T) {
-	got := createModelPatterns(map[string]json.RawMessage{"models": json.RawMessage(`["provider/one",4,null,"provider/two"]`)}, nil)
-	if !slices.Equal(got, []string{"provider/one", "provider/two"}) {
-		t.Fatalf("patterns = %#v", got)
+func TestCreateModelPatternsDistinguishesArrayFromFallback(t *testing.T) {
+	dir := t.TempDir()
+	settings := core.CreateSettingsManager(dir, dir)
+	configured := []string{"configured:model"}
+	if err := settings.SetEnabledModels(&configured); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		wire string
+		want []string
+	}{
+		{"", configured},
+		{`null`, configured},
+		{`{}`, configured},
+		{`[]`, []string{}},
+		{`["provider/one",4,null,"","provider/two"]`, []string{"provider/one", "", "provider/two"}},
+	} {
+		fields := map[string]json.RawMessage{}
+		if tc.wire != "" {
+			fields["models"] = json.RawMessage(tc.wire)
+		}
+		if got := createModelPatterns(fields, settings); !slices.Equal(got, tc.want) {
+			t.Errorf("models %q: patterns = %#v, want %#v", tc.wire, got, tc.want)
+		}
 	}
 }
 
