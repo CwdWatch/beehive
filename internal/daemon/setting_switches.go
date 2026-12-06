@@ -3,6 +3,7 @@ package daemon
 import (
 	"encoding/json"
 	"fmt"
+
 	"github.com/csmoke66/beehive/internal/core"
 	"github.com/csmoke66/beehive/internal/types"
 )
@@ -231,6 +232,8 @@ func (w *Worker) HandleCycleModel(payload json.RawMessage) DaemonResponse {
 	if !ok {
 		return responseFailure(nil, command, "This session does not support model switching", nil)
 	}
+	w.replacementGate.Lock()
+	defer w.replacementGate.Unlock()
 	var req struct {
 		Direction string `json:"direction"`
 	}
@@ -290,57 +293,15 @@ func (w *Worker) HandleCycleModel(payload json.RawMessage) DaemonResponse {
 	index := cycleModelIndex(currentIndex, len(selected), req.Direction)
 	nextCandidate := selected[index]
 	next := nextCandidate.model
-	provider, id := next.Provider, next.ID
-	body, _ := json.Marshal(map[string]string{"provider": provider, "modelId": id})
-	result := w.workerModelSwitch(e).SetModel(body)
+	result := w.workerModelSwitch(e).applyModel(command, ModelSelectionPayload{Provider: next.Provider, ModelID: next.ID}, nextCandidate.thinking)
 	if !result.Success {
 		return responseFailure(nil, command, result.Error, result.ErrorInfo)
 	}
-	state := w.Snapshot()
-	settings := core.NewSettingsManager(core.NewFileSettingsStorage(state.CWD, w.Config.AgentDir))
-	_ = settings.SetDefaultModelAndProvider(next.Provider, next.ID)
-	var activeTier *types.ServiceTier
-	if state.ServiceTier != nil {
-		requested := types.ServiceTier(*state.ServiceTier)
-		active := requested
-		if requested != types.ServiceTierDefault && !types.SupportsServiceTier(&next, requested) {
-			active = types.ServiceTierDefault
-		}
-		activeTier = &active
+	tier := "auto"
+	if active := e.ServiceTier(); active != nil {
+		tier = string(*active)
 	}
-	previousActive := state.ActiveServiceTier
-	w.Mu.Lock()
-	if w.Core != nil {
-		w.Core.ActiveServiceTier = nil
-		if activeTier != nil {
-			activeValue := string(*activeTier)
-			w.Core.ActiveServiceTier = &activeValue
-		}
-		e.ConfigureServiceTier(activeTier)
-	}
-	w.Mu.Unlock()
-	changedTier := previousActive == nil && activeTier != nil || previousActive != nil && (activeTier == nil || *previousActive != string(*activeTier))
-	if changedTier {
-		wire := "auto"
-		if activeTier != nil {
-			wire = string(*activeTier)
-		}
-		w.emitEngineWorkerEvent(map[string]any{"type": "service_tier_changed", "serviceTier": wire})
-	}
-	if thinking := nextCandidate.thinking; thinking != nil {
-		thinkingPayload, _ := json.Marshal(map[string]string{"level": *thinking})
-		thinkingResult := w.workerModelSwitch(e).SetThinkingLevel(thinkingPayload)
-		if !thinkingResult.Success {
-			return responseFailure(nil, command, thinkingResult.Error, thinkingResult.ErrorInfo)
-		}
-	}
-	w.PushRosterDelta()
-	data, _ := json.Marshal(map[string]any{"model": next, "thinkingLevel": e.EffectiveThinkingLevel(), "serviceTier": func() string {
-		if e.ServiceTier() == nil {
-			return "auto"
-		}
-		return string(*e.ServiceTier())
-	}(), "isScoped": len(scoped) > 0})
+	data, _ := json.Marshal(map[string]any{"model": next, "thinkingLevel": e.EffectiveThinkingLevel(), "serviceTier": tier, "isScoped": len(scoped) > 0})
 	return responseSuccess(nil, command, data)
 }
 

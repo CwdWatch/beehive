@@ -89,13 +89,33 @@ func (c *ModelSwitchController) SetModel(payload json.RawMessage) ModelSwitchRes
 		}
 		return result
 	}
+	result := c.applyModel("set_model", req, nil)
+	if result.Success {
+		result.Data = model
+	}
+	return result
+}
+
+// applyModel switches an already resolved model with the worker's replacement gate held.
+func (c *ModelSwitchController) applyModel(command string, req ModelSelectionPayload, scopedThinking *string) ModelSwitchResult {
 	if c.RefuseModel != nil {
-		if message, refused := c.RefuseModel("set_model", req.Provider, req.ModelID); refused {
+		if message, refused := c.RefuseModel(command, req.Provider, req.ModelID); refused {
 			return ModelSwitchResult{Error: message}
 		}
 	}
+	const unsupported = "This session does not support model switching"
 	if c.SwitchModel == nil || !c.SwitchModel(req.Provider, req.ModelID) {
-		return ModelSwitchResult{Error: "This session does not support model switching"}
+		return ModelSwitchResult{Error: unsupported}
+	}
+	if scopedThinking != nil {
+		if level, err := ParseThinkingLevel(*scopedThinking); err == nil {
+			if c.SwitchThinking == nil {
+				return ModelSwitchResult{Error: unsupported}
+			}
+			if _, ok := c.SwitchThinking(level); !ok {
+				return ModelSwitchResult{Error: unsupported}
+			}
+		}
 	}
 	if c.PersistModelChange != nil {
 		_ = c.PersistModelChange(req.Provider, req.ModelID)
@@ -109,8 +129,9 @@ func (c *ModelSwitchController) SetModel(payload json.RawMessage) ModelSwitchRes
 	if c.PushRoster != nil {
 		c.PushRoster()
 	}
-	return ModelSwitchResult{Success: true, Data: model}
+	return ModelSwitchResult{Success: true}
 }
+
 func (c *ModelSwitchController) SetThinkingLevel(payload json.RawMessage) ModelSwitchResult {
 	if c.RequireCreated != nil {
 		if err := c.RequireCreated("set_thinking_level"); err != nil {

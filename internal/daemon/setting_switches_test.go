@@ -2,6 +2,8 @@ package daemon
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -32,6 +34,61 @@ func TestSetTransportAcceptsSerdeCachedWireName(t *testing.T) {
 	response := w.HandleSetTransport(json.RawMessage(`{"transport":"websocket_cached"}`))
 	if !response.Success {
 		t.Fatalf("set transport failed: %v", response.Error)
+	}
+}
+
+func TestCycleScopedModelDoesNotPersistItsPinnedThinkingSeparately(t *testing.T) {
+	dir := t.TempDir()
+	for name, body := range map[string]string{
+		"models.json":   `{"providers":{"local":{"api":"openai-completions","baseUrl":"http://127.0.0.1:9/v1","apiKey":"test-key","models":[{"id":"first","name":"First","reasoning":true},{"id":"next","name":"Next","reasoning":true}]}}}`,
+		"settings.json": `{"defaultThinkingLevel":"low"}`,
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	engine, err := NewAgentSessionEngine(AgentEngineConfig{CWD: dir, AgentDir: dir, Provider: new("local"), Model: new("first"), Thinking: new("low")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer engine.Close()
+	worker := NewWorker(WorkerConfig{AgentDir: dir}, engine)
+	worker.Core.Created, worker.Core.CWD = true, dir
+	worker.Core.Store = NewSessionFile(dir, nil, 0)
+	worker.Core.ScopedModels = []json.RawMessage{
+		json.RawMessage(`{"model":{"provider":"local","id":"first"}}`),
+		json.RawMessage(`{"model":{"provider":"local","id":"next"},"thinkingLevel":"high"}`),
+	}
+	response := worker.HandleCycleModel(json.RawMessage(`{}`))
+	if !response.Success {
+		t.Fatal(responseError(response))
+	}
+	var reply struct {
+		Data struct {
+			Model         struct{ ID string }
+			ThinkingLevel string
+		}
+	}
+	if err := json.Unmarshal(marshalDaemonResponse(response), &reply); err != nil {
+		t.Fatal(err)
+	}
+	if reply.Data.Model.ID != "next" || reply.Data.ThinkingLevel != "high" {
+		t.Fatalf("unexpected cycle response: %+v", reply.Data)
+	}
+	rows := worker.Core.Store.Entries
+	if len(rows) != 1 || rows[0].Type != "model_change" {
+		t.Fatalf("cycle persisted extra rows: %+v", rows)
+	}
+	body, err := os.ReadFile(filepath.Join(dir, "settings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var settings struct{ DefaultModel, DefaultThinkingLevel string }
+	if err := json.Unmarshal(body, &settings); err != nil {
+		t.Fatal(err)
+	}
+	if settings.DefaultModel != "next" || settings.DefaultThinkingLevel != "low" {
+		t.Fatalf("unwanted default changes: %s", body)
 	}
 }
 
