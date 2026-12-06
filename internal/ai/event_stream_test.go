@@ -24,3 +24,23 @@ func TestEventStreamOrdersEventsAndResolvesTerminal(t *testing.T) {
 		t.Fatal("writer should remain done")
 	}
 }
+
+func TestEventStreamTerminalWakesAllWaiters(t *testing.T) {
+	w, s := NewAssistantMessageEventStream()
+	// Capture the notification while the stream is open, as concurrent readers do.
+	s.shared.mu.Lock()
+	notify := s.shared.state.notify
+	s.shared.mu.Unlock()
+	msg := InitialAssistantMessage("test", "test", "model")
+	w.End(&msg)
+	for i := 0; i < 2; i++ {
+		select {
+		case <-notify:
+		default:
+			t.Fatal("terminal event did not wake every waiter")
+		}
+	}
+	if s.Result() == nil {
+		t.Fatal("terminal message not resolved")
+	}
+}

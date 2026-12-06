@@ -74,17 +74,15 @@ type eventStreamShared struct {
 }
 
 func NewAssistantMessageEventStream() (*AssistantMessageEventWriter, *AssistantMessageEventStream) {
-	s := &eventStreamShared{state: eventStreamState{notify: make(chan struct{}, 1)}}
+	s := &eventStreamShared{state: eventStreamState{notify: make(chan struct{})}}
 	return &AssistantMessageEventWriter{s}, &AssistantMessageEventStream{s}
 }
 func CreateAssistantMessageEventStream() (*AssistantMessageEventWriter, *AssistantMessageEventStream) {
 	return NewAssistantMessageEventStream()
 }
 func (s *eventStreamShared) wake() {
-	select {
-	case s.state.notify <- struct{}{}:
-	default:
-	}
+	close(s.state.notify)
+	s.state.notify = make(chan struct{})
 }
 func (w *AssistantMessageEventWriter) Push(e types.AssistantMessageEvent) {
 	s := w.shared
@@ -128,11 +126,12 @@ func (s *AssistantMessageEventStream) NextEvent() (types.AssistantMessageEvent, 
 			return e, true
 		}
 		done := st.done
+		notify := st.notify
 		s.shared.mu.Unlock()
 		if done {
 			return types.AssistantMessageEvent{}, false
 		}
-		<-st.notify
+		<-notify
 	}
 }
 func (s *AssistantMessageEventStream) NextEventContext(ctx context.Context) (types.AssistantMessageEvent, bool) {
@@ -146,12 +145,13 @@ func (s *AssistantMessageEventStream) NextEventContext(ctx context.Context) (typ
 			return e, true
 		}
 		done := st.done
+		notify := st.notify
 		s.shared.mu.Unlock()
 		if done {
 			return types.AssistantMessageEvent{}, false
 		}
 		select {
-		case <-st.notify:
+		case <-notify:
 		case <-ctx.Done():
 			return types.AssistantMessageEvent{}, false
 		}
@@ -172,11 +172,12 @@ func (s *AssistantMessageEventStream) Result() *types.AssistantMessage {
 		s.shared.mu.Lock()
 		m := s.shared.state.resolved
 		done := s.shared.state.done
+		notify := s.shared.state.notify
 		s.shared.mu.Unlock()
 		if m != nil || done {
 			return m
 		}
-		<-s.shared.state.notify
+		<-notify
 	}
 }
 func (s *AssistantMessageEventStream) ResultContext(ctx context.Context) *types.AssistantMessage {
@@ -184,12 +185,13 @@ func (s *AssistantMessageEventStream) ResultContext(ctx context.Context) *types.
 		s.shared.mu.Lock()
 		m := s.shared.state.resolved
 		done := s.shared.state.done
+		notify := s.shared.state.notify
 		s.shared.mu.Unlock()
 		if m != nil || done {
 			return m
 		}
 		select {
-		case <-s.shared.state.notify:
+		case <-notify:
 		case <-ctx.Done():
 			return nil
 		}
@@ -222,12 +224,13 @@ func (s *AssistantMessageEventStream) Done() <-chan struct{} {
 		for {
 			s.shared.mu.Lock()
 			done := s.shared.state.done
+			notify := s.shared.state.notify
 			s.shared.mu.Unlock()
 			if done {
 				close(ch)
 				return
 			}
-			<-s.shared.state.notify
+			<-notify
 		}
 	}()
 	return ch
