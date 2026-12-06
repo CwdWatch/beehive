@@ -17,7 +17,13 @@ import (
 func TestRPCExportSessionUsesEditedSystemPrompt(t *testing.T) {
 	dir := t.TempDir()
 	manager := core.NewSessionManager(dir)
-	manager.SetSessionFile(filepath.Join(dir, "session.jsonl"), nil)
+	path := filepath.Join(dir, "session.jsonl")
+	const header = `{"type":"session","version":3,"id":"export-test","timestamp":"2026-01-01T00:00:00.000Z","cwd":"/fixture"}`
+	const message = `{"type":"message","id":"row","parentId":null,"timestamp":"2026-01-01T00:00:01.000Z","message":{"role":"user","content":"hello"}}`
+	if err := os.WriteFile(path, []byte(header+"\n"+message+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	manager.SetSessionFile(path, nil)
 	segments, err := core.OpenSessionPrompt(core.SystemPromptBreakdown{Assembled: "base prompt"}, dir)
 	if err != nil {
 		t.Fatal(err)
@@ -49,11 +55,11 @@ func TestRPCExportSessionUsesEditedSystemPrompt(t *testing.T) {
 	if !ok {
 		t.Fatalf("export response data = %#v", response["data"])
 	}
-	path, ok := data["path"].(string)
+	exportedPath, ok := data["path"].(string)
 	if !ok {
 		t.Fatalf("export path = %#v", data["path"])
 	}
-	htmlBytes, err := os.ReadFile(path)
+	htmlBytes, err := os.ReadFile(exportedPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,6 +81,9 @@ func TestRPCExportSessionUsesEditedSystemPrompt(t *testing.T) {
 	var exported core.SessionExportData
 	if err := json.Unmarshal(raw, &exported); err != nil {
 		t.Fatal(err)
+	}
+	if string(exported.Header) != header || len(exported.Entries) != 1 || string(exported.Entries[0]) != message {
+		t.Fatalf("unexpected export header or entries: %s", raw)
 	}
 	if exported.SystemPrompt == nil || *exported.SystemPrompt != "edited prompt" {
 		t.Fatalf("exported system prompt = %v, want edited prompt", exported.SystemPrompt)

@@ -325,22 +325,6 @@ func rpcExportSession(ctx context.Context, state *RPCState, command RPCCommand) 
 		return RPCError(command.ID, command.HasID, command.Command, fmt.Sprintf("Cannot hydrate the session history: %v", err)), true
 	}
 	header := json.RawMessage("null")
-	var err error
-	if sessionHeader := manager.GetHeader(); sessionHeader != nil {
-		header, err = json.Marshal(sessionHeader)
-		if err != nil {
-			return RPCError(command.ID, command.HasID, command.Command, err.Error()), true
-		}
-		var headerFields map[string]json.RawMessage
-		if err := json.Unmarshal(header, &headerFields); err != nil {
-			return RPCError(command.ID, command.HasID, command.Command, err.Error()), true
-		}
-		headerFields["type"] = json.RawMessage(`"session"`)
-		header, err = json.Marshal(headerFields)
-		if err != nil {
-			return RPCError(command.ID, command.HasID, command.Command, err.Error()), true
-		}
-	}
 	allEntries := manager.GetAllEntries()
 	entries := make([]json.RawMessage, 0, len(allEntries))
 	for _, entry := range allEntries {
@@ -348,17 +332,13 @@ func rpcExportSession(ctx context.Context, state *RPCState, command RPCCommand) 
 		if err != nil {
 			return RPCError(command.ID, command.HasID, command.Command, err.Error()), true
 		}
+		if entry.Type == "session" && !entry.Unknown {
+			header = raw
+			continue
+		}
 		entries = append(entries, raw)
 	}
-	stateSnapshot := handle.Engine.Session.Agent.State()
-	tools := make([]json.RawMessage, 0, len(stateSnapshot.Tools))
-	for _, tool := range stateSnapshot.Tools {
-		raw, err := json.Marshal(map[string]any{"name": tool.Name(), "description": tool.Description(), "parameters": tool.Parameters()})
-		if err != nil {
-			return RPCError(command.ID, command.HasID, command.Command, err.Error()), true
-		}
-		tools = append(tools, raw)
-	}
+	tools := handle.Engine.Session.ExportTools()
 	systemPrompt := handle.Engine.Session.TryEditedSystemPrompt()
 	data := core.SessionExportData{Header: header, Entries: entries, LeafID: manager.GetLeafID(), SystemPrompt: systemPrompt, Tools: tools}
 	var outputPath *string
