@@ -27,7 +27,7 @@ func TestOpenAIRemoteCompactionRequestAndReply(t *testing.T) {
 		}
 		w.Header().Set("request-id", "req-1")
 		w.Header().Set("Content-Type", "text/event-stream")
-		_, _ = io.WriteString(w, "data: {\"type\":\"response.output_item.done\",\"item\":{\"type\":\"compaction\",\"opaque\":\"x\"}}\n\n")
+		_, _ = io.WriteString(w, "data: {\"type\":\"response.output_item.done\",\"item\":{\"type\":\"compaction\",\"opaque\":\"x\",\"nested\":{\"number\":9007199254740993}}}\n\n")
 		_, _ = io.WriteString(w, "data: {\"type\":\"response.completed\",\"response\":{\"usage\":{\"input_tokens\":7,\"output_tokens\":3}}}\n\n")
 	}))
 	defer server.Close()
@@ -66,7 +66,7 @@ func TestOpenAIRemoteCompactionRequestAndReply(t *testing.T) {
 	if output.RequestID == nil || *output.RequestID != "req-1" || output.Usage.Input != 7 || output.Usage.Output != 3 {
 		t.Fatalf("output = %#v", output)
 	}
-	if !strings.Contains(string(output.Payload), `"opaque":"x"`) || output.Summary != nil {
+	if !strings.Contains(string(output.Payload), `"opaque":"x"`) || !strings.Contains(string(output.Payload), `"number":9007199254740993`) || output.Summary != nil {
 		t.Fatalf("payload/summary = %s / %#v", output.Payload, output.Summary)
 	}
 }

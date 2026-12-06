@@ -210,7 +210,12 @@ func postCompactionEvents(model *Model, url string, headers []Header, body any, 
 			continue
 		}
 		var value map[string]any
-		if json.Unmarshal([]byte(data), &value) == nil {
+		if !json.Valid([]byte(data)) {
+			continue
+		}
+		jsonDecoder := json.NewDecoder(strings.NewReader(data))
+		jsonDecoder.UseNumber()
+		if jsonDecoder.Decode(&value) == nil {
 			events = append(events, value)
 		}
 	}
