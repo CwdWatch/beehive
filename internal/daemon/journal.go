@@ -440,6 +440,9 @@ func parseSnapshotLane(raw json.RawMessage) []WorkerQueueItemRecord {
 	}
 	out := make([]WorkerQueueItemRecord, 0, len(entries))
 	for _, entry := range entries {
+		if bytes.Equal(bytes.TrimSpace(entry), []byte("null")) {
+			continue
+		}
 		var message string
 		if json.Unmarshal(entry, &message) == nil {
 			out = append(out, WorkerQueueItemRecord{Message: message, QueueVisible: true, Policy: queuePolicyDefault(), Images: []json.RawMessage{}})

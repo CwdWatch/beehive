@@ -8,6 +8,13 @@ import (
 	"testing"
 )
 
+func TestQueueSnapshotLaneSkipsNullEntries(t *testing.T) {
+	lane := parseSnapshotLane(json.RawMessage(`[null,"", "hello", null]`))
+	if len(lane) != 2 || lane[0].Message != "" || lane[1].Message != "hello" {
+		t.Fatalf("restored lane = %#v, want only the two string entries", lane)
+	}
+}
+
 func TestJournalAppendDecodeAndTornTail(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "worker.recovery.jsonl")
 	records := []any{map[string]any{"activeSessionId": "a", "busy": true}, map[string]any{"activeSessionId": "b", "busy": false}}
