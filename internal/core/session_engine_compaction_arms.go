@@ -82,9 +82,16 @@ func (s *AgentSession) AutoCompactionDue(model types.Model) bool {
 }
 
 // liveContextTokens offers only context from successful turns after the newest compaction.
-func liveContextTokens(messages []AgentMessage, latestCompaction func() (uint64, bool)) (uint64, bool) {
+func liveContextTokens(messages []AgentMessage) (uint64, bool) {
 	estimate := EstimateContextTokens(messages)
-	compactionAt, hasCompaction := latestCompaction()
+	var compactionAt uint64
+	hasCompaction := false
+	for i := len(messages) - 1; i >= 0; i-- {
+		if messages[i].RoleName() == "compactionSummary" {
+			compactionAt, hasCompaction = uint64(messages[i].Timestamp), true
+			break
+		}
+	}
 	if estimate.LastUsageIndex != nil {
 		anchor := messages[*estimate.LastUsageIndex]
 		if hasCompaction && uint64(anchor.Assistant.Timestamp) <= compactionAt {
@@ -114,7 +121,7 @@ func (s *AgentSession) CheckAutoCompaction(messages []SessionAgentMessage, model
 		return false
 	}
 	loop := RebuiltLoopMessages(messages)
-	contextTokens, ok := liveContextTokens(loop, s.LatestCompactionTimestamp)
+	contextTokens, ok := liveContextTokens(loop)
 	if !ok {
 		return false
 	}

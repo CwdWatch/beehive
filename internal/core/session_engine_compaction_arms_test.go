@@ -11,14 +11,14 @@ func TestLiveContextTokensUsesOnlyCurrentSuccessfulTurn(t *testing.T) {
 	assistant := func(timestamp int64, stop agent.StopReason, usage agent.Usage) AgentMessage {
 		return AgentMessage{Role: "assistant", Assistant: &agent.AssistantMessage{Timestamp: timestamp, StopReason: stop, Usage: usage}}
 	}
-	latest := func() (uint64, bool) { return 10, true }
-	if _, ok := liveContextTokens([]AgentMessage{assistant(9, agent.StopReasonStop, agent.Usage{Input: 80, TotalTokens: 80})}, latest); ok {
+	summary := AgentMessage{Role: "compactionSummary", Timestamp: 10}
+	if _, ok := liveContextTokens([]AgentMessage{assistant(9, agent.StopReasonStop, agent.Usage{Input: 80, TotalTokens: 80}), summary}); ok {
 		t.Fatal("usage before compaction must not trigger")
 	}
-	if _, ok := liveContextTokens([]AgentMessage{assistant(11, agent.StopReasonError, agent.Usage{})}, latest); ok {
+	if _, ok := liveContextTokens([]AgentMessage{summary, assistant(11, agent.StopReasonError, agent.Usage{})}); ok {
 		t.Fatal("failed unmeasured turn must not trigger")
 	}
-	got, ok := liveContextTokens([]AgentMessage{assistant(11, agent.StopReasonStop, agent.Usage{Input: 80, TotalTokens: 80})}, latest)
+	got, ok := liveContextTokens([]AgentMessage{summary, assistant(11, agent.StopReasonStop, agent.Usage{Input: 80, TotalTokens: 80})})
 	if !ok || got != 80 {
 		t.Fatalf("fresh successful usage = (%d, %v), want (80, true)", got, ok)
 	}
