@@ -767,13 +767,13 @@ func (s *SessionFile) CompactionClockState() (uint64, *string) {
 			return 0, &id
 		}
 		if e.Type == "session_work_clock" {
-			var ms uint64
-			_ = json.Unmarshal(e.Fields["activeMsSinceCompaction"], &ms)
-			epoch := rawStringValue(e.Fields["compactionEpoch"])
-			if epoch == "" {
-				return ms, nil
+			var ms *uint64
+			if json.Unmarshal(e.Fields["activeMsSinceCompaction"], &ms) != nil || ms == nil {
+				continue
 			}
-			return ms, &epoch
+			var epoch *string
+			_ = json.Unmarshal(e.Fields["compactionEpoch"], &epoch)
+			return *ms, epoch
 		}
 	}
 	return 0, nil
