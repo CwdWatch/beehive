@@ -27,6 +27,32 @@ func TestQueueSnapshotLaneValidatesAndProjectsImages(t *testing.T) {
 	}
 }
 
+func TestQueueSnapshotCompactionNormalizesMissingLanes(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "worker.jsonl")
+	fixture := `{"type":"queue_snapshot","version":2,"active_session_id":"a","follow_up":null}`
+	if err := os.WriteFile(path, []byte(fixture), 0600); err != nil {
+		t.Fatal(err)
+	}
+	journal, err := OpenWorkerRecoveryJournal(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer journal.Close()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var snapshot map[string]json.RawMessage
+	if err := json.Unmarshal(data, &snapshot); err != nil {
+		t.Fatal(err)
+	}
+	for _, lane := range []string{"steering", "follow_up"} {
+		if string(snapshot[lane]) != "[]" {
+			t.Fatalf("%s = %s, want []", lane, snapshot[lane])
+		}
+	}
+}
+
 func TestJournalAppendDecodeAndTornTail(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "worker.recovery.jsonl")
 	records := []any{map[string]any{"activeSessionId": "a", "busy": true}, map[string]any{"activeSessionId": "b", "busy": false}}

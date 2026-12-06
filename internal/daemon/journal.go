@@ -435,8 +435,8 @@ func queuePolicyDefault() string { return "queued" }
 
 func parseSnapshotLane(raw json.RawMessage) []WorkerQueueItemRecord {
 	var entries []json.RawMessage
-	if json.Unmarshal(raw, &entries) != nil {
-		return nil
+	if json.Unmarshal(raw, &entries) != nil || entries == nil {
+		return []WorkerQueueItemRecord{}
 	}
 	out := make([]WorkerQueueItemRecord, 0, len(entries))
 	for _, entry := range entries {
