@@ -588,7 +588,8 @@ func (s *Supervisor) BindingTarget(selector string) *ResidentWorker {
 	if resident == nil {
 		return nil
 	}
-	if resident.Descriptor.RootSessionID == nil || *resident.Descriptor.RootSessionID != *binding.SessionID {
+	descriptor := resident.DescriptorSnapshot()
+	if descriptor.RootSessionID == nil || *descriptor.RootSessionID != *binding.SessionID {
 		return nil
 	}
 	if resident.RouteState().End != WorkerLive {
@@ -606,7 +607,8 @@ func (s *Supervisor) RebindConnection(selector string, resident *ResidentWorker,
 	if !attached.Rebind(s.subscribers, selector, current) {
 		return current
 	}
-	payload, _ := json.Marshal(map[string]any{"type": "session_binding", "previousActiveSessionId": selector, "activeSessionId": current, "sessionId": resident.Descriptor.RootActiveSessionID, "sessionFile": resident.Descriptor.SessionFile})
+	descriptor := resident.DescriptorSnapshot()
+	payload, _ := json.Marshal(map[string]any{"type": "session_binding", "previousActiveSessionId": selector, "activeSessionId": current, "sessionId": descriptor.RootSessionID, "sessionFile": descriptor.SessionFile})
 	s.subscribers.Publish(current, payload)
 	return current
 }
