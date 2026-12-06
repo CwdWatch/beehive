@@ -42,7 +42,7 @@ func (w *Worker) HandleGetConnectionState() DaemonResponse {
 		SteeringMode:            core.SteeringMode,
 		FollowUpMode:            core.FollowUpMode,
 		AutoCompactionEnabled:   core.AutoCompactionEnabled,
-		SessionActions:          sessionSnapshot(&core),
+		SessionActions:          captured.sessionActions,
 		Goal:                    captured.goal,
 		ScopedModels:            append([]json.RawMessage{}, core.ScopedModels...),
 		ActiveToolNames:         []string{},
@@ -77,6 +77,7 @@ func (w *Worker) HandleGetConnectionState() DaemonResponse {
 }
 
 type capturedConnectionState struct {
+	sessionActions          SessionActionSnapshot
 	model                   json.RawMessage
 	thinkingLevel           string
 	availableThinkingLevels []string
@@ -180,6 +181,7 @@ func (w *Worker) connectionStateCapture() (SessionCore, capturedConnectionState)
 		}
 		core := *w.Core
 		inputs := details.capture(w.Engine, w.userBash)
+		inputs.sessionActions = sessionSnapshot(w.Core)
 		stable := details.identity == workerModelIdentity(w.Engine)
 		w.Mu.Unlock()
 		if stable {

@@ -77,6 +77,19 @@ func TestSessionSnapshotIncludesTypedQueueMetadataAndActiveAction(t *testing.T) 
 	}
 }
 
+func TestConnectionStateCaptureKeepsQueueProjectionAtCapture(t *testing.T) {
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
+	worker.Core.Steering = []QueuedItem{{Message: "first"}, {Message: "second"}}
+	_, captured := worker.connectionStateCapture()
+	worker.Mu.Lock()
+	worker.Core.Steering[0].Message = "changed"
+	worker.Core.Steering[0], worker.Core.Steering[1] = worker.Core.Steering[1], worker.Core.Steering[0]
+	worker.Mu.Unlock()
+	if want := []string{"first", "second"}; !reflect.DeepEqual(captured.sessionActions.Steering, want) {
+		t.Fatalf("captured steering = %v, want %v", captured.sessionActions.Steering, want)
+	}
+}
+
 func TestHandleGetConnectionStateIncludesSessionAndHeartbeat(t *testing.T) {
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "active-session"}, nil)
 	worker.Core.Created = true
