@@ -36,8 +36,15 @@ func TestProductionPromptConsumesRequestedCompaction(t *testing.T) {
 		return CompactionOutcome{Kind: "skipped", Message: "fixture"}, nil
 	}, nil, nil)
 	var events []string
+	var compactionStart, compactionEnd string
 	err = engine.RunPrompt(context.Background(), PromptRequest{Message: "hello", Source: "user"}, func(event EngineEvent) bool {
 		events = append(events, event.Type)
+		if event.Type == "compaction_start" {
+			compactionStart = string(event.Payload)
+		}
+		if event.Type == "compaction_end" {
+			compactionEnd = string(event.Payload)
+		}
 		if event.Type == "assistant_message" {
 			engine.BuiltHandles().AutonomousBoundary.TurnBoundary.ScheduleCompaction(new("retain detail"))
 		}
@@ -45,5 +52,11 @@ func TestProductionPromptConsumesRequestedCompaction(t *testing.T) {
 	})
 	if err != nil || instructions == nil || *instructions != "retain detail" || engine.BuiltHandles().AutonomousBoundary.TurnBoundary.CompactionScheduled() {
 		t.Fatalf("error=%v instructions=%v events=%v", err, instructions, events)
+	}
+	if want := `{"customInstructions":"retain detail","reason":"requested","type":"compaction_start"}`; compactionStart != want {
+		t.Errorf("start = %s, want %s", compactionStart, want)
+	}
+	if want := `{"aborted":false,"errorMessage":"Requested compaction skipped: fixture","errorSeverity":"warning","reason":"requested","type":"compaction_end","willRetry":false}`; compactionEnd != want {
+		t.Errorf("end = %s, want %s", compactionEnd, want)
 	}
 }
