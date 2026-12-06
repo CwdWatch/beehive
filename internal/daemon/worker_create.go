@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/csmoke66/beehive/internal/core"
@@ -208,6 +209,22 @@ func (w *Worker) HandleCreate(ctx context.Context, payload json.RawMessage) Daem
 	if err != nil {
 		return responseFailure(nil, command, err.Error(), nil)
 	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(payload, &fields); err != nil {
+		return responseFailure(nil, command, err.Error(), nil)
+	}
+	var resources CreateSessionResources
+	if err := json.Unmarshal(payload, &resources); err != nil {
+		return responseFailure(nil, command, "Invalid create config: "+err.Error(), nil)
+	}
+	for _, key := range []string{"appendSystemPrompt", "skills", "promptTemplates"} {
+		if raw, ok := fields[key]; ok {
+			var items []*string
+			if err := json.Unmarshal(raw, &items); err != nil || items == nil || slices.Contains(items, nil) {
+				return responseFailure(nil, command, "Invalid create config: "+key+" must be an array of strings", nil)
+			}
+		}
+	}
 	var lease *SessionLease
 	newID := ""
 	leaseOwned := false
@@ -229,18 +246,9 @@ func (w *Worker) HandleCreate(ctx context.Context, payload json.RawMessage) Daem
 			return responseFailure(nil, command, err.Error(), nil)
 		}
 	}
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(payload, &fields); err != nil {
-		return responseFailure(nil, command, err.Error(), nil)
-	}
 	if engine, ok := w.Engine.(*AgentSessionEngine); ok {
 		selection := EngineModelSelection{Provider: workerCreateRawString(fields["provider"]), Model: workerCreateRawString(fields["model"]), APIKey: workerCreateRawString(fields["apiKey"]), Thinking: request.RequestedThinking}
 		engine.ConfigureCreateModel(selection)
-		var resources CreateSessionResources
-		resourceBytes, _ := json.Marshal(fields)
-		if err := json.Unmarshal(resourceBytes, &resources); err != nil {
-			return responseFailure(nil, command, "Invalid create config: "+err.Error(), nil)
-		}
 		engine.ConfigureCreateResources(resources)
 		if resources.Autonomous != nil {
 			engine.ConfigureAutonomousRuntime(resources.Autonomous, nil)

@@ -49,6 +49,17 @@ func TestWorkerCreateRecordsBusyOnceWithoutRequiringJournal(t *testing.T) {
 	}
 }
 
+func TestWorkerCreateValidatesResourceListsBeforeOpening(t *testing.T) {
+	for _, field := range []string{`"skills":null`, `"appendSystemPrompt":[null]`, `"promptTemplates":false`} {
+		worker := NewWorker(WorkerConfig{AgentDir: t.TempDir(), ActiveSessionID: "resources"}, reopenFixtureEngine{})
+		payload := json.RawMessage(`{"noSession":true,` + field + `}`)
+		reply := worker.HandleCreate(context.Background(), payload)
+		if reply.Success || reply.Error == nil || !strings.HasPrefix(*reply.Error, "Invalid create config:") || worker.Snapshot().Created {
+			t.Errorf("create with %s: %+v", field, reply)
+		}
+	}
+}
+
 func TestWorkerCreateRepairsDamagedTranscriptBeforeOpening(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "resume.jsonl")
