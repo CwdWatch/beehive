@@ -7,6 +7,26 @@ import (
 	"strings"
 )
 
+func (g *GitContext) UnmarshalJSON(b []byte) error {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(b, &fields); err != nil {
+		return err
+	}
+	if fields == nil {
+		return fmt.Errorf("git context must be an object")
+	}
+	var result GitContext
+	for key, target := range map[string]**string{"repoUrl": &result.RepoURL, "commit": &result.Commit, "branch": &result.Branch} {
+		if raw, ok := fields[key]; ok {
+			if err := json.Unmarshal(raw, target); err != nil {
+				return err
+			}
+		}
+	}
+	*g = result
+	return nil
+}
+
 func (h SessionHeader) MarshalJSON() ([]byte, error) {
 	o := NewOrderedObject()
 	put := func(k string, v any) {

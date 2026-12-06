@@ -39,6 +39,7 @@ func TestHeaderAndLabelFileEntryCanonicalization(t *testing.T) {
 		unknown     bool
 	}{
 		{`{"type":"session","id":"s","timestamp":"t","cwd":"/","version":null,"git":{"branch":null,"repoUrl":"url","extra":1},"future":1}`, `{"type":"session","id":"s","timestamp":"t","cwd":"/","git":{"repoUrl":"url"},"future":1}`, false},
+		{`{"type":"session","id":"s","timestamp":"t","cwd":"/","git":{"Branch":"wrong","repoURL":"wrong","commit":"right"}}`, `{"type":"session","id":"s","timestamp":"t","cwd":"/","git":{"commit":"right"}}`, false},
 		{`{"type":"label","targetId":"node","label":null,"future":1}`, `{"type":"label","targetId":"node","id":null,"parentId":null,"timestamp":null,"future":1}`, false},
 		{`{"type":"label","targetId":"node","id":12}`, `{"type":"label","targetId":"node","id":12}`, true},
 	}
