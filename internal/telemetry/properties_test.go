@@ -1,6 +1,7 @@
 package telemetry
 
 import (
+	"context"
 	"encoding/json"
 	"math"
 	"reflect"
@@ -60,5 +61,31 @@ func TestSanitizeCountsBaseDropsButNotBaseNormalization(t *testing.T) {
 	want := Properties{"build_channel": "unknown", "setting": "models"}
 	if !reflect.DeepEqual(properties, want) {
 		t.Fatalf("properties = %#v, want %#v", properties, want)
+	}
+}
+
+func TestPropertiesSetMapRejectsStructuredValues(t *testing.T) {
+	nested := Properties{"safe": 42, "private": []any{"secret"}}
+	properties := NewProperties()
+	properties.SetMap("phase_timings", nested)
+	want := Properties{"phase_timings": Properties{"safe": 42}}
+	if !reflect.DeepEqual(properties, want) {
+		t.Fatalf("properties = %#v, want %#v", properties, want)
+	}
+}
+
+func TestClientRejectsStructuredBaseProperties(t *testing.T) {
+	sink := NewMockSink()
+	config := NewTelemetryClientConfig("install")
+	config.BaseProperties = Properties{"safe": true, "private": []any{"secret"}}
+	config.Sinks = []TelemetrySink{sink}
+	client := NewTelemetryClient(config)
+	client.Track("uncatalogued event", NewProperties())
+	if err := client.Shutdown(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	events := sink.Events()
+	if len(events) != 1 || !reflect.DeepEqual(events[0].Properties, Properties{"safe": true}) {
+		t.Fatalf("events = %#v", events)
 	}
 }

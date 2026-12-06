@@ -488,7 +488,11 @@ func cloneEvent(event TelemetryEvent) TelemetryEvent {
 func cloneProperties(properties Properties) Properties {
 	cloned := make(Properties, len(properties))
 	for key, value := range properties {
-		cloned[key] = cloneProperty(value)
+		if isPrimitive(value) {
+			cloned[key] = value
+		} else if nested, ok := value.(Properties); ok {
+			cloned[key] = cloneProperties(nested)
+		}
 	}
 	return cloned
 }
