@@ -194,10 +194,13 @@ func (e *CustomEntry) UnmarshalJSON(b []byte) error {
 	if err := json.Unmarshal(b, &o); err != nil {
 		return err
 	}
-	if raw := o.Values["customType"]; len(raw) == 0 || json.Unmarshal(raw, &e.CustomType) != nil {
+	if raw := o.Values["customType"]; !jsonStringValue(raw, &e.CustomType) {
 		return fmt.Errorf("customType required")
 	}
 	e.Data = o.Values["data"]
+	if string(e.Data) == "null" {
+		e.Data = nil
+	}
 	e.Rest = NewOrderedObject()
 	for _, k := range o.Keys {
 		if k != "customType" && k != "data" {

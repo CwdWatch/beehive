@@ -99,3 +99,41 @@ func TestUnknownSessionEntryPreservesVerbatimOrder(t *testing.T) {
 		t.Fatalf("%s %v", got, e)
 	}
 }
+
+func TestCustomRecordValidation(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		input   string
+		unknown bool
+	}{
+		{"invalid content", `{"type":"custom_message","customType":"x","content":{},"display":true}`, true},
+		{"raw content blocks", `{"type":"custom_message","customType":"x","content":[42,null],"display":true}`, false},
+		{"invalid text block", `{"type":"custom_message","customType":"x","content":[{"type":"text"}],"display":true}`, true},
+		{"custom message invalid content", `{"type":"message","message":{"role":"custom","customType":"x","content":{},"display":true,"timestamp":1}}`, true},
+		{"custom message negative timestamp", `{"type":"message","message":{"role":"custom","customType":"x","content":"ok","display":true,"timestamp":-1}}`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var entry FileEntry
+			if err := json.Unmarshal([]byte(tc.input), &entry); err != nil {
+				t.Fatal(err)
+			}
+			if entry.Unknown != tc.unknown {
+				t.Fatalf("Unknown = %v, want %v", entry.Unknown, tc.unknown)
+			}
+		})
+	}
+}
+
+func TestCustomEntryNullableFields(t *testing.T) {
+	var entry CustomEntry
+	if err := json.Unmarshal([]byte(`{"customType":null}`), &entry); err == nil {
+		t.Fatal("null customType accepted")
+	}
+	if err := json.Unmarshal([]byte(`{"customType":"x","data":null}`), &entry); err != nil {
+		t.Fatal(err)
+	}
+	got, err := json.Marshal(entry)
+	if err != nil || string(got) != `{"customType":"x"}` {
+		t.Fatalf("got %s, err %v", got, err)
+	}
+}

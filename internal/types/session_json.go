@@ -173,7 +173,7 @@ func validFileEntry(kind string, m map[string]json.RawMessage) bool {
 		return validGitObject(m["git"])
 	case "custom_message":
 		var display bool
-		return isStringObjectField(m, "customType") && len(m["content"]) > 0 && len(m["display"]) > 0 && string(m["display"]) != "null" && json.Unmarshal(m["display"], &display) == nil
+		return isStringObjectField(m, "customType") && validUserContent(m["content"]) && len(m["display"]) > 0 && string(m["display"]) != "null" && json.Unmarshal(m["display"], &display) == nil
 	default:
 		return false
 	}
@@ -203,7 +203,7 @@ func validAgentMessage(role string, m map[string]json.RawMessage) bool {
 	case "bashExecution":
 		return isString("command") && isString("output") && isBool("cancelled") && isBool("truncated") && isNumber("timestamp")
 	case "custom":
-		return isString("customType") && has("content") && isBool("display") && isNumber("timestamp")
+		return isString("customType") && validUserContent(m["content"]) && isBool("display") && isUintObjectField(m, "timestamp")
 	case "branchSummary":
 		return isString("summary") && isString("fromId") && isNumber("timestamp")
 	case "compactionSummary":
@@ -229,11 +229,15 @@ func validUserContent(raw json.RawMessage) bool {
 		var s string
 		return json.Unmarshal(raw, &s) == nil
 	}
-	var blocks []map[string]json.RawMessage
+	var blocks []json.RawMessage
 	if json.Unmarshal(raw, &blocks) != nil {
 		return false
 	}
-	for _, b := range blocks {
+	for _, block := range blocks {
+		var b map[string]json.RawMessage
+		if json.Unmarshal(block, &b) != nil {
+			continue
+		}
 		var typ string
 		if len(b["type"]) == 0 {
 			continue
