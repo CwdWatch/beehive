@@ -137,10 +137,10 @@ func processAlive(pid uint32) bool {
 	return true
 }
 
-// leaseProcessStartID reads Linux procfs starttime, which distinguishes a reused pid.
+// leaseProcessStartID returns the persisted process identity used to detect PID reuse.
 func leaseProcessStartID(pid int) *string {
 	if runtime.GOOS != "linux" {
-		return nil
+		return platformLeaseProcessStartID(pid)
 	}
 	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
 	if err != nil {
