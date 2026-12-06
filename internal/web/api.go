@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"unicode/utf8"
 )
 
 func (s *appState) info(w http.ResponseWriter, r *http.Request) {
@@ -288,19 +289,39 @@ func (s *appState) logs(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "invalid file name", 400)
 			return
 		}
-		b, e := os.ReadFile(filepath.Join(dir, n))
-		if e != nil {
-			http.Error(w, e.Error(), 404)
+		tail := uint64(200)
+		if raw, ok := r.URL.Query()["tail"]; ok {
+			var err error
+			tail, err = strconv.ParseUint(raw[0], 10, 64)
+			if err != nil || len(raw) != 1 {
+				http.Error(w, "invalid tail query", http.StatusBadRequest)
+				return
+			}
+		}
+		b, err := os.ReadFile(filepath.Join(dir, n))
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusNotFound)
 			return
 		}
-		lines := strings.Split(string(b), "\n")
-		tail := 200
-		if x, e := strconv.Atoi(r.URL.Query().Get("tail")); e == nil && x >= 0 {
-			tail = x
+		if !utf8.Valid(b) {
+			http.Error(w, "stream did not contain valid UTF-8", http.StatusNotFound)
+			return
 		}
-		if tail < len(lines) {
-			lines = lines[len(lines)-tail:]
+		text := string(b)
+		lines := strings.Split(text, "\n")
+		// A trailing LF terminates the preceding line. It doesn't add another line.
+		if text == "" || strings.HasSuffix(text, "\n") {
+			lines = lines[:len(lines)-1]
 		}
+		if tail < uint64(len(lines)) {
+			lines = lines[len(lines)-int(tail):]
+		}
+		for i := range lines {
+			if i < len(lines)-1 || strings.HasSuffix(text, "\n") {
+				lines[i] = strings.TrimSuffix(lines[i], "\r")
+			}
+		}
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		_, _ = io.WriteString(w, strings.Join(lines, "\n"))
 		return
 	}

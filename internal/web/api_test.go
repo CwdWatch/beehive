@@ -26,6 +26,36 @@ func TestInfoReturnsConfiguredBootstrapMetadata(t *testing.T) {
 	}
 }
 
+func TestReadLogTailsTextLinesAndRejectsInvalidInput(t *testing.T) {
+	dir := t.TempDir()
+	logs := filepath.Join(dir, "logs")
+	if err := os.Mkdir(logs, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string]string{"mixed.log": "first\r\n<html>last</html>\n", "invalid.log": "\xff"} {
+		if err := os.WriteFile(filepath.Join(logs, name), []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := &appState{options: WebOptions{AgentDir: dir}}
+	for _, tc := range []struct {
+		target string
+		status int
+		body   string
+	}{
+		{"mixed.log?tail=1", http.StatusOK, "<html>last</html>"},
+		{"mixed.log?tail=2", http.StatusOK, "first\n<html>last</html>"},
+		{"mixed.log?tail=-1", http.StatusBadRequest, ""},
+		{"invalid.log", http.StatusNotFound, ""},
+	} {
+		w := httptest.NewRecorder()
+		s.logs(w, httptest.NewRequest(http.MethodGet, "/api/logs/"+tc.target, nil))
+		if w.Code != tc.status || (tc.status == http.StatusOK && (w.Body.String() != tc.body || w.Header().Get("Content-Type") != "text/plain; charset=utf-8")) {
+			t.Errorf("%s: status %d, content type %q, body %q", tc.target, w.Code, w.Header().Get("Content-Type"), w.Body.String())
+		}
+	}
+}
+
 func TestSettingsRejectsNullPatchWithoutChangingFile(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "settings.json")
