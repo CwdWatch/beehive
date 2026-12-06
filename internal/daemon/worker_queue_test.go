@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/csmoke66/beehive/internal/core"
@@ -81,6 +82,19 @@ func TestGoalFollowUpPreservesRequestPayloadAndBudgetLane(t *testing.T) {
 	item := worker.Core.Steering[0]
 	if item.Message != "continue" || string(item.CustomMessage) != string(custom) || len(item.Images) != 1 || item.Images[0].Data != "abc" {
 		t.Fatalf("goal follow-up payload was not preserved: %#v", item)
+	}
+}
+
+func TestInboxArrivalCountsAllUnreadNotices(t *testing.T) {
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "session"}, nil)
+	inbox := core.NewMemorySessionInbox()
+	engine := &AgentSessionEngine{inbox: inbox}
+	inbox.Push(core.InboxNotice{Class: core.InboxClassHeartbeat, Text: "already waiting"}, 1)
+	if _, err := worker.AdmitInboxNotice(inbox, engine, core.InboxNotice{Class: core.InboxClassAgentMessage, Text: "new"}, LaneSteering, nil); err != nil {
+		t.Fatal(err)
+	}
+	if queue := worker.Core.Steering; len(queue) != 1 || !strings.Contains(queue[0].Message, "; 2 unread.") {
+		t.Fatalf("wake did not count the existing heartbeat: %+v", queue)
 	}
 }
 

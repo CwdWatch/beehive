@@ -298,9 +298,8 @@ func (w *Worker) admitInboxNotice(engine *AgentSessionEngine, inbox *core.Sessio
 	if priority == core.InboxPriorityLow && !coalescing {
 		return queued, nil
 	}
-	_, _, classes = inbox.Count()
-	count = int(classes[core.InboxClassAgentMessage])
-	preview, text := core.ArrivalNotice(batch, count)
+	unread, _, _ := inbox.Count()
+	preview, text := core.ArrivalNotice(batch, unread)
 	text = core.AppendInboxPriorityDetails(text, batch)
 	text = inbox.WithPersistenceErrorClause(text)
 	custom, _ := json.Marshal(core.CreateInboxNoticeRow(text, types.InboxNoticeClassArrival, uint64(time.Now().UnixMilli())))
