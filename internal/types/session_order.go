@@ -88,6 +88,22 @@ func canonicalFileEntry(raw json.RawMessage) json.RawMessage {
 			}
 		}
 	}
+	if typ == "compaction" {
+		for _, key := range []string{"details", "fromHook", "customInstructions", "usage", "harnessDigest", "harnessStateFingerprint", "remote"} {
+			if string(o.Values[key]) == "null" {
+				delete(o.Values, key)
+			}
+		}
+		for _, key := range []string{"id", "parentId", "timestamp"} {
+			if _, exists := o.Values[key]; !exists {
+				o.Set(key, json.RawMessage("null"))
+			}
+		}
+		b, err := json.Marshal(o)
+		if err == nil {
+			return reorderJSON(b, order)
+		}
+	}
 	if typ == "label" {
 		if string(o.Values["label"]) == "null" {
 			delete(o.Values, "label")

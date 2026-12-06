@@ -148,7 +148,15 @@ func validFileEntry(kind string, m map[string]json.RawMessage) bool {
 	case "model_change":
 		return isStringObjectField(m, "provider") && isStringObjectField(m, "modelId")
 	case "compaction":
-		return isStringObjectField(m, "summary") && isStringObjectField(m, "firstKeptEntryId") && isUintObjectField(m, "tokensBefore") && (len(m["usage"]) == 0 || string(m["usage"]) == "null" || validUsage(m["usage"]))
+		var fromHook *bool
+		var remote map[string]json.RawMessage
+		remoteValid := len(m["remote"]) == 0 || string(m["remote"]) == "null" ||
+			(json.Unmarshal(m["remote"], &remote) == nil && remote != nil && isStringObjectField(remote, "provider") && isStringObjectField(remote, "model") && len(remote["payload"]) > 0)
+		return isStringObjectField(m, "summary") && isStringObjectField(m, "firstKeptEntryId") && isUintObjectField(m, "tokensBefore") &&
+			(len(m["fromHook"]) == 0 || json.Unmarshal(m["fromHook"], &fromHook) == nil) &&
+			validOptionalString(m, "customInstructions") && validOptionalString(m, "harnessDigest") && validOptionalString(m, "harnessStateFingerprint") &&
+			validOptionalString(m, "id") && validOptionalString(m, "parentId") && validOptionalString(m, "timestamp") && remoteValid &&
+			(len(m["usage"]) == 0 || string(m["usage"]) == "null" || validUsage(m["usage"]))
 	case "branch_summary":
 		return isStringObjectField(m, "fromId") && isStringObjectField(m, "summary") && (len(m["usage"]) == 0 || string(m["usage"]) == "null" || validUsage(m["usage"]))
 	case "custom":
