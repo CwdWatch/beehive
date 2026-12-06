@@ -41,6 +41,9 @@ func TestRestoreDisposalPreservesSnapshotOnFailure(t *testing.T) {
 				if err := json.Unmarshal(frame, &req); err != nil {
 					return err
 				}
+				if req.Type == "interrupt" {
+					return nil
+				}
 				requests = append(requests, req.Type)
 				switch req.Type {
 				case "restore":
