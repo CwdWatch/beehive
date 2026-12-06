@@ -1,6 +1,43 @@
 package core
 
-import "testing"
+import (
+	"reflect"
+	"testing"
+)
+
+func TestRebindSessionJobsMovesPendingDispatchToDestination(t *testing.T) {
+	const now uint64 = 1_700_000_000_000
+	a, b := t.TempDir(), t.TempDir()
+	nowValue := now
+	store := NewSessionArtifactCronJobStore()
+	store.RegisterSessionArtifact("old", a)
+	store.RegisterSessionArtifact("new", b)
+	job, err := store.Create(CreateAgentCronJobInput{ActiveSessionID: "worker", SessionID: "old", SessionFile: "/work/old.jsonl", Cwd: "/work", Prompt: "check", ScheduleText: "every 10m", Now: &nowValue})
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := a + "/" + SessionScheduledJobsFilename
+	dispatch := AgentCronDispatchRecord{ID: "pending", JobID: job.ID, ClaimedAt: IsoFromMillis(now), ScheduledFor: IsoFromMillis(now)}
+	if err := WriteJobsState(source, CronJobsState{Jobs: []AgentCronJob{job}, Dispatches: []AgentCronDispatchRecord{dispatch}}); err != nil {
+		t.Fatal(err)
+	}
+	rebound, err := store.RebindSessionJobs(SessionBinding{ActiveSessionID: "worker", SessionID: "new", SessionFile: "/work/new.jsonl", Cwd: "/work"})
+	if err != nil || len(rebound) != 1 || rebound[0].SessionID != "new" {
+		t.Fatalf("rebound=%+v, err=%v", rebound, err)
+	}
+	reopened := NewSessionArtifactCronJobStore()
+	reopened.RegisterSessionArtifact("new", b)
+	jobs, err := reopened.List()
+	if err != nil || !reflect.DeepEqual(jobs, rebound) {
+		t.Fatalf("destination-only reopen found %+v, err=%v", jobs, err)
+	}
+	if dest := ReadJobsState(b + "/" + SessionScheduledJobsFilename); !reflect.DeepEqual(dest.Dispatches, []AgentCronDispatchRecord{dispatch}) {
+		t.Fatalf("destination dispatches: %+v", dest.Dispatches)
+	}
+	if old := ReadJobsState(source); len(old.Jobs) != 0 || len(old.Dispatches) != 0 {
+		t.Fatalf("source retains migrated work: %+v", old)
+	}
+}
 
 func TestSessionArtifactPartitioningAndDispatchMigration(t *testing.T) {
 	const now uint64 = 1_700_000_000_000

@@ -102,7 +102,7 @@ func (s *AgentCronJobStore) Due(now uint64) ([]AgentCronJob, error) {
 func (s *AgentCronJobStore) RebindSessionJobs(input SessionBinding) ([]AgentCronJob, error) {
 	target := resolveCronPath(input.SessionFile)
 	rebound := make([]AgentCronJob, 0)
-	_, err := s.mutateStates(func(state *CronJobsState) []AgentCronDispatch {
+	rebind := func(state *CronJobsState) []AgentCronDispatch {
 		for i := range state.Jobs {
 			job := &state.Jobs[i]
 			if job.ActiveSessionID != input.ActiveSessionID && job.SessionID != input.SessionID && resolveCronPath(job.SessionFile) != target {
@@ -118,7 +118,16 @@ func (s *AgentCronJobStore) RebindSessionJobs(input SessionBinding) ([]AgentCron
 			rebound = append(rebound, *job)
 		}
 		return nil
-	})
+	}
+	if s.sessionArtifactMode {
+		state := CronJobsState{Jobs: s.readJobs()}
+		rebind(&state)
+		if len(rebound) == 0 {
+			return rebound, nil
+		}
+		return rebound, s.WriteJobsSessionArtifacts(rebound)
+	}
+	_, err := s.mutateStates(rebind)
 	return rebound, err
 }
 func (s *AgentCronJobStore) CancelJobsForSession(filter CancelJobsFilter, now uint64) ([]AgentCronJob, error) {
