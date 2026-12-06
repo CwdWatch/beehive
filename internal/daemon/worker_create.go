@@ -516,12 +516,12 @@ func (w *Worker) HandleCreate(ctx context.Context, payload json.RawMessage) Daem
 	if activeEngine, ok := w.Engine.(*AgentSessionEngine); ok {
 		engine = activeEngine
 	}
-	go refreshCreateModelCatalog(w.Config.AgentDir)
 	select {
 	case w.Work <- struct{}{}:
 	default:
 	}
 	if engine != nil {
+		go refreshCreateModelCatalog(w.Config.AgentDir)
 		if opened {
 			reseedCreateRLMChildren(engine, store.Path)
 		}
