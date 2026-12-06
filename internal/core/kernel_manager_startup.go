@@ -124,19 +124,15 @@ func (i *Inner) doStart(options KernelStartOptions) error {
 	_ = stderrWriter.Close()
 	child := &ChildHandle{cmd: cmd, stdin: stdin, pid: cmd.Process.Pid, generation: generation,
 		exited: make(chan error, 1), exit: make(chan struct{}), stderrDone: make(chan struct{})}
-	i.childMu.Lock()
-	i.child = child
-	i.childMu.Unlock()
-	RecordOrphanProcessState(child.pid, true)
-	writer := &protocolFrameWriter{writer: stdin}
-	i.guardedMu.Lock()
-	i.writeProtocolFrame = func(frame json.RawMessage) error { return writer.write(frame) }
-	starting := i.guarded.lifecycle.startingMut()
-	ready := make(chan ProtocolReadyResult, 1)
-	if starting != nil {
-		starting.readyTx = ready
+	ready := i.publishStartingChild(child)
+	if ready == nil {
+		_ = stdin.Close()
+		_ = stdout.Close()
+		_ = stderr.Close()
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		return fmt.Errorf("kernel start superseded")
 	}
-	i.guardedMu.Unlock()
 	go i.readProtocol(stdout, generation, ready)
 	log := i.openStderrLog()
 	go i.readStderr(stderr, generation, child, log)
@@ -188,6 +184,25 @@ func (i *Inner) doStart(options KernelStartOptions) error {
 		}
 		return i.failStart(child, fmt.Errorf("Kernel did not become ready within %dms. stderr tail:\n%s", protocolReadyTimeout.Milliseconds(), detail))
 	}
+}
+
+func (i *Inner) publishStartingChild(child *ChildHandle) chan ProtocolReadyResult {
+	i.guardedMu.Lock()
+	defer i.guardedMu.Unlock()
+	if i.guarded.lifecycle.generation() != child.generation || i.guarded.lifecycle.isShutDown() {
+		return nil
+	}
+	RecordOrphanProcessState(child.pid, true)
+	i.childMu.Lock()
+	i.child = child
+	i.childMu.Unlock()
+	writer := &protocolFrameWriter{writer: child.stdin}
+	i.writeProtocolFrame = func(frame json.RawMessage) error { return writer.write(frame) }
+	ready := make(chan ProtocolReadyResult, 1)
+	if starting := i.guarded.lifecycle.startingMut(); starting != nil {
+		starting.readyTx = ready
+	}
+	return ready
 }
 
 func (i *Inner) resolveKernelPython(options KernelStartOptions) (*string, error) {
