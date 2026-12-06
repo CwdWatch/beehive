@@ -71,7 +71,7 @@ func (w *Worker) HandleSetScopedModels(payload json.RawMessage) DaemonResponse {
 	for _, entry := range input.ScopedModels {
 		var v struct {
 			Model         json.RawMessage `json:"model"`
-			ThinkingLevel *string         `json:"thinkingLevel"`
+			ThinkingLevel json.RawMessage `json:"thinkingLevel"`
 		}
 		if json.Unmarshal(entry, &v) != nil || len(v.Model) == 0 {
 			return responseFailure(nil, command, "set_scoped_models requires scopedModels entries with a model", nil)
@@ -84,7 +84,11 @@ func (w *Worker) HandleSetScopedModels(payload json.RawMessage) DaemonResponse {
 			return responseFailure(nil, command, "set_scoped_models requires scopedModels entries with a model", nil)
 		}
 		if v.ThinkingLevel != nil {
-			if _, err := ParseThinkingLevel(*v.ThinkingLevel); err != nil {
+			var level string
+			if json.Unmarshal(v.ThinkingLevel, &level) != nil {
+				return responseFailure(nil, command, "Invalid thinking level: expected one of off, minimal, low, medium, high, xhigh, max", nil)
+			}
+			if _, err := ParseThinkingLevel(level); err != nil {
 				return responseFailure(nil, command, "Invalid thinking level: expected one of off, minimal, low, medium, high, xhigh, max", nil)
 			}
 		}

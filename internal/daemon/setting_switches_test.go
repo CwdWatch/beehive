@@ -16,6 +16,15 @@ func TestSetScopedModelsRejectsNonArrays(t *testing.T) {
 	}
 }
 
+func TestSetScopedModelsRejectsNullThinkingLevel(t *testing.T) {
+	w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
+	w.Core.Created = true
+	response := w.HandleSetScopedModels(json.RawMessage(`{"scopedModels":[{"model":{"provider":"p","id":"m"},"thinkingLevel":null}]}`))
+	if response.Success {
+		t.Fatal("accepted null thinking level")
+	}
+}
+
 func TestSetTransportAcceptsSerdeCachedWireName(t *testing.T) {
 	w := NewWorker(WorkerConfig{AgentDir: t.TempDir(), ActiveSessionID: "active"}, nil)
 	w.Core.Created = true
