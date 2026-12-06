@@ -502,6 +502,18 @@ func (e *AgentSessionEngine) runPromptInner(ctx context.Context, admission TurnA
 	if settledAssistant.Load() != nil && !abortedAssistant.Load() && !terminalErrorAssistant.Load() && !errors.Is(promptErr, context.Canceled) {
 		if promptErr == nil {
 			e.resumeQuotaParkForPrompt(request.Message)
+			boundary := e.RunTurnBoundary(ctx, trackedEmit)
+			if boundary.Disposition == BoundaryCancelled {
+				return context.Canceled
+			}
+			if boundary.Disposition == BoundaryStoppedForCompaction {
+				if boundary.Compacted {
+					workUnsettled := e.refreshGoalContinuationWork()
+					_, err := e.admitGoalContinuation(ctx, core.ContinuationTriggerTurnEnd, workUnsettled)
+					return err
+				}
+				return nil
+			}
 			if thresholdChecks.Load() && !handles.TurnAgent.HasQueuedMessages() && e.RunAutoCompaction(ctx, episode.route, trackedEmit) == AutoCompactionCancelled {
 				return context.Canceled
 			}
