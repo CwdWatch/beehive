@@ -79,4 +79,4 @@ jobs:
           npm test
           npm run build
       - name: Committed bundle is current
-        run: git diff --exit-code -- crates/bh-web/assets
+        run: git diff --exit-code -- internal/web/assets
