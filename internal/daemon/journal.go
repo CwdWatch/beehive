@@ -213,12 +213,7 @@ func ReadInterrupted(path string) bool {
 	return false
 }
 
-// LatestBusyRecordedAt returns the newest recordedAt among busy recovery records.
-func LatestBusyRecordedAt(path string) *string {
-	records, err := ReadLatestWorkerRecords(path)
-	if err != nil {
-		return nil
-	}
+func latestBusyRecordedAt(records []WorkerRecoveryRecord) *string {
 	var latest *string
 	for i := range records {
 		r := &records[i]

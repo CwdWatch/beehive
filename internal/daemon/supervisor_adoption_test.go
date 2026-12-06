@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -46,6 +47,34 @@ func TestWorkerProcessIdentityGoneRequiresPositiveEvidence(t *testing.T) {
 	}
 }
 
+func TestAdoptionReadsBusyJournalWhileWriterLockIsHeld(t *testing.T) {
+	dir := t.TempDir()
+	journalPath := filepath.Join(dir, "worker.recovery.jsonl")
+	journal, err := OpenWorkerRecoveryJournal(journalPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = journal.Close() })
+	if err := journal.Record("active", "session", nil, true, "prompt"); err != nil {
+		t.Fatal(err)
+	}
+	supervisor, err := NewSupervisor(SupervisorOptions{AgentDir: dir, SocketPath: filepath.Join(dir, "daemon.sock")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	descriptor := WorkerDescriptor{
+		WorkerID: "worker", PID: uint64(os.Getpid()), SocketPath: filepath.Join(dir, "missing.sock"),
+		Lifecycle: "failed", RecoveryJournalPath: journalPath,
+	}
+	if got := supervisor.adoptPersistedWorker(t.Context(), filepath.Join(dir, "worker.json"), descriptor); got != AdoptionSkippedIdle {
+		t.Fatalf("adoption = %v, want a normal revival veto for the failed lifecycle", got)
+	}
+	log, err := os.ReadFile(supervisor.log.Path)
+	if err != nil || !strings.Contains(string(log), (RevivalVeto{Kind: RevivalGaveUp}).LogReason()) {
+		t.Fatalf("adoption did not reach the revival gate: %s (%v)", log, err)
+	}
+}
+
 func TestRevivalInputIncludesBusyEvidenceAndLifecycle(t *testing.T) {
 	journalPath := filepath.Join(t.TempDir(), "worker.recovery.jsonl")
 	journal, err := OpenWorkerRecoveryJournal(journalPath)
@@ -58,7 +87,7 @@ func TestRevivalInputIncludesBusyEvidenceAndLifecycle(t *testing.T) {
 	}
 	supervisor := &Supervisor{options: SupervisorOptions{AgentDir: t.TempDir()}}
 	descriptor := WorkerDescriptor{Lifecycle: "failed", RecoveryJournalPath: journalPath}
-	input := supervisor.revivalInput(descriptor, journal)
+	input := supervisor.revivalInput(descriptor, journal.GetLatest())
 	if input.Lifecycle != "failed" || input.BusyRecordedAt == nil {
 		t.Fatalf("revival input = %#v, want lifecycle and busy timestamp", input)
 	}
@@ -82,7 +111,11 @@ func TestRevivalGateMatchesRustBusyTimestampPresence(t *testing.T) {
 				t.Fatal(err)
 			}
 			supervisor := &Supervisor{options: SupervisorOptions{AgentDir: t.TempDir()}}
-			input := supervisor.revivalInput(WorkerDescriptor{RecoveryJournalPath: journalPath}, nil)
+			records, err := ReadLatestWorkerRecords(journalPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			input := supervisor.revivalInput(WorkerDescriptor{RecoveryJournalPath: journalPath}, records)
 			veto := CheckRevival(input)
 			if tc.wantVeto && (veto == nil || veto.Kind != RevivalStaleBusyEvidence) {
 				t.Fatalf("CheckRevival() = %#v, want stale-busy veto", veto)

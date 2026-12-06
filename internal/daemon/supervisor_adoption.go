@@ -136,27 +136,23 @@ func (s *Supervisor) adoptPersistedWorker(ctx context.Context, path string, desc
 		if s.recordedWorkerIsGone(ctx, descriptor) {
 			s.reapDeadWorkerOrphans(ctx, resident)
 		}
-		journal, openErr := OpenWorkerRecoveryJournal(descriptor.RecoveryJournalPath)
-		if openErr != nil {
-			s.logLine(fmt.Sprintf("could not read recovery journal for %s: %v", workerID, openErr))
+		records, readErr := ReadLatestWorkerRecords(descriptor.RecoveryJournalPath)
+		if readErr != nil {
+			s.logLine(fmt.Sprintf("could not read recovery journal for %s: %v", workerID, readErr))
 			return AdoptionFailed
 		}
 		interrupted := false
-		for _, record := range journal.GetLatest() {
+		for _, record := range records {
 			if record.Busy {
 				interrupted = true
 				break
 			}
 		}
-		if closeErr := journal.Close(); closeErr != nil {
-			s.logLine(fmt.Sprintf("could not close recovery journal for %s: %v", workerID, closeErr))
-			return AdoptionFailed
-		}
 		if !interrupted {
 			s.logLine(fmt.Sprintf("session worker %s was idle at exit; not revived", workerID))
 			return AdoptionSkippedIdle
 		}
-		if veto := CheckRevival(s.revivalInput(descriptor, journal)); veto != nil {
+		if veto := CheckRevival(s.revivalInput(descriptor, records)); veto != nil {
 			s.logLine(fmt.Sprintf("session worker %s not revived: %s", workerID, veto.LogReason()))
 			return AdoptionSkippedIdle
 		}
@@ -180,7 +176,7 @@ func (s *Supervisor) adoptPersistedWorker(ctx context.Context, path string, desc
 	return AdoptionRevived
 }
 
-func (s *Supervisor) revivalInput(descriptor WorkerDescriptor, _ *WorkerRecoveryJournal) RevivalInput {
+func (s *Supervisor) revivalInput(descriptor WorkerDescriptor, records []WorkerRecoveryRecord) RevivalInput {
 	input := RevivalInput{Lifecycle: descriptor.Lifecycle, Now: time.Now()}
 	if descriptor.SessionFile != "" {
 		if info, ok := ReadSessionInfo(descriptor.SessionFile); ok && info.State != nil && *info.State == "archived" {
@@ -190,7 +186,7 @@ func (s *Supervisor) revivalInput(descriptor WorkerDescriptor, _ *WorkerRecovery
 			input.LiveLeasePID = owner.PID
 		}
 	}
-	input.BusyRecordedAt = LatestBusyRecordedAt(descriptor.RecoveryJournalPath)
+	input.BusyRecordedAt = latestBusyRecordedAt(records)
 	return input
 }
 
