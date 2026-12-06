@@ -70,6 +70,23 @@ func TestForwardTranscriptPageDoesNotProjectLaterHistory(t *testing.T) {
 	}
 }
 
+func TestEmptyRetainedWindowHidesLoadedHistory(t *testing.T) {
+	store := NewSessionFile(t.TempDir(), nil, 0)
+	old := store.AppendMessage(viewTestMessage("user", "not retained"), "")
+	store.SetWindowView(SessionWindowView{LoadedEntries: 1, RetainedIDs: map[string]bool{}})
+	t.Cleanup(store.ClearWindowView)
+	fresh := store.AppendMessage(viewTestMessage("user", "new append"), "")
+	if branch := store.BranchView(); len(branch) != 1 || branch[0].ID != fresh || store.BranchContains(old) {
+		t.Errorf("empty retained window exposed old history: %+v", branch)
+	}
+	for _, from := range []string{"start", "end"} {
+		page := store.TranscriptPage(TranscriptPage{From: from, Limit: 10})
+		if page == nil || len(page.Messages) != 1 || page.FirstEntryID == nil || *page.FirstEntryID != fresh {
+			t.Errorf("%s page did not isolate the append: %+v", from, page)
+		}
+	}
+}
+
 func TestBranchContainsStopsAtRecentAnchor(t *testing.T) {
 	store := NewSessionFile(t.TempDir(), nil, 0)
 	for range 1000 {

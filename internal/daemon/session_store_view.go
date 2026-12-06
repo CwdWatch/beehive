@@ -435,7 +435,7 @@ func (s *SessionFile) reversePageEntries(window SessionWindowView, windowed bool
 	return func(yield func(SessionStoreEntry) bool) {
 		for current != "" && !seen[current] {
 			pos, ok := s.byID[current]
-			if !ok || (windowed && pos < window.LoadedEntries && len(window.RetainedIDs) > 0 && !window.RetainedIDs[current]) {
+			if !ok || (windowed && pos < window.LoadedEntries && window.RetainedIDs != nil && !window.RetainedIDs[current]) {
 				break
 			}
 			seen[current] = true
@@ -945,28 +945,11 @@ func (s *SessionFile) windowView() (SessionWindowView, bool) {
 // BranchView returns the active branch restricted to a retained window when one is installed.
 func (s *SessionFile) BranchView() []SessionStoreEntry {
 	window, windowed := s.windowView()
-	current := s.LeafID
-	seen := map[string]bool{}
 	out := []SessionStoreEntry{}
-	for current != "" && !seen[current] {
-		seen[current] = true
-		e, ok := s.Entry(current)
-		if !ok {
-			break
-		}
-		position := s.byID[current]
-		if windowed && position < window.LoadedEntries && len(window.RetainedIDs) > 0 && !window.RetainedIDs[current] {
-			break
-		}
-		out = append(out, e)
-		if e.ParentID == nil {
-			break
-		}
-		current = *e.ParentID
+	for entry := range s.reversePageEntries(window, windowed) {
+		out = append(out, entry)
 	}
-	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
-		out[i], out[j] = out[j], out[i]
-	}
+	slices.Reverse(out)
 	return out
 }
 
