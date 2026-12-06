@@ -147,7 +147,8 @@ func TestInboxJournalRustBytesAndMalformedReplay(t *testing.T) {
 	corrupt := `{"kind":"message","id":"other-9","class":"heartbeat","arrivedAtMs":1,"text":"keep","extra":true}` + "\n" +
 		`{"kind":"message","id":"inbox-100","class":null,"arrivedAtMs":1,"text":"bad"}` + "\n" +
 		`{"kind":"read","ids":null}` + "\n" + `{"kind":"withdrawn","id":null}` + "\n" +
-		`{"kind":"counter","nextId":null}` + "\n"
+		`{"kind":"counter","nextId":null}` + "\n" +
+		`{"Kind":"drained"}` + "\n"
 	if err := os.WriteFile(path, []byte(corrupt), 0600); err != nil {
 		t.Fatal(err)
 	}

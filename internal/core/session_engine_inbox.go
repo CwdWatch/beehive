@@ -439,18 +439,16 @@ func (s *SessionInbox) replay() {
 		if !utf8.Valid(line) {
 			continue
 		}
-		var record struct {
-			Kind string `json:"kind"`
-		}
-		if json.Unmarshal(line, &record) != nil {
-			continue
-		}
 		var fields map[string]json.RawMessage
 		if json.Unmarshal(line, &fields) != nil {
 			continue
 		}
+		var kind string
+		if json.Unmarshal(fields["kind"], &kind) != nil {
+			continue
+		}
 		required := []string{}
-		switch record.Kind {
+		switch kind {
 		case "message":
 			required = []string{"id", "class", "arrivedAtMs", "text"}
 		case "withdrawn":
@@ -469,7 +467,7 @@ func (s *SessionInbox) replay() {
 		if !valid {
 			continue
 		}
-		if record.Kind == "read" {
+		if kind == "read" {
 			var ids []json.RawMessage
 			if json.Unmarshal(fields["ids"], &ids) != nil {
 				continue
@@ -483,7 +481,7 @@ func (s *SessionInbox) replay() {
 				continue
 			}
 		}
-		switch record.Kind {
+		switch kind {
 		case "message":
 			messageFields := map[string]json.RawMessage{}
 			for _, key := range []string{"id", "class", "arrivedAtMs", "sender", "text", "meta"} {
