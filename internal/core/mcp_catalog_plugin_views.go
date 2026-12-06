@@ -39,14 +39,14 @@ type McpBuildViewsInputs struct {
 }
 type McpConnectionView struct {
 	ConnectionID string                  `json:"connectionId"`
-	ServiceID    *string                 `json:"serviceId,omitempty"`
+	ServiceID    *string                 `json:"serviceId"`
 	Label        string                  `json:"label"`
 	Status       McpConnectionViewStatus `json:"status"`
 	UsesOAuth    bool                    `json:"usesOauth"`
 	Transport    string                  `json:"transport"`
-	LoginPending *bool                   `json:"loginPending,omitempty"`
+	LoginPending *bool                   `json:"loginPending"`
 	Source       string                  `json:"source"`
-	SetupHint    *string                 `json:"setupHint,omitempty"`
+	SetupHint    *string                 `json:"setupHint"`
 }
 type McpCredentialView struct {
 	ID         string `json:"id"`
