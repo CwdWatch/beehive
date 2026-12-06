@@ -157,16 +157,12 @@ func PlanWorkerCreate(input WorkerCreateInput) (WorkerCreatePlan, error) {
 			rest[key] = append(json.RawMessage(nil), v...)
 		}
 	}
-	if raw, ok := config["thinking"]; ok {
-		var level string
-		if json.Unmarshal(raw, &level) != nil {
-			return WorkerCreatePlan{}, fmt.Errorf("Invalid thinking level: expected a string")
-		}
-		valid := map[string]bool{"off": true, "minimal": true, "low": true, "medium": true, "high": true, "xhigh": true, "max": true}
-		if !valid[level] {
-			return WorkerCreatePlan{}, fmt.Errorf("invalid thinking level %q; valid values: off, minimal, low, medium, high, xhigh, max", level)
-		}
-		rest["thinking"] = append(json.RawMessage(nil), raw...)
+	thinking, err := createThinkingLevel(config)
+	if err != nil {
+		return WorkerCreatePlan{}, err
+	}
+	if thinking != nil {
+		rest["thinking"] = append(json.RawMessage(nil), config["thinking"]...)
 	}
 	for _, key := range durableCreateConfigKeys {
 		if v, ok := config[key]; ok {
@@ -198,7 +194,7 @@ func PlanWorkerCreate(input WorkerCreateInput) (WorkerCreatePlan, error) {
 	plan.ModelSelection.Provider = optionalConfigString(config, "provider")
 	plan.ModelSelection.Model = optionalConfigString(config, "model")
 	plan.ModelSelection.APIKey = optionalConfigString(config, "apiKey")
-	plan.ModelSelection.Thinking = optionalConfigString(config, "thinking")
+	plan.ModelSelection.Thinking = thinking
 	clientEnv := types.FilterClientEnv(input.ClientEnv)
 	if len(clientEnv) > 0 {
 		encoded, err := json.Marshal(clientEnv)

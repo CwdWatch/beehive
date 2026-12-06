@@ -160,6 +160,24 @@ func TestLaunchWorkerCleansUpWhenSessionedCreateHasNoFile(t *testing.T) {
 	}
 }
 
+func TestCreateThinkingValidationMatchesAcrossBoundaries(t *testing.T) {
+	dir := t.TempDir()
+	for _, tc := range []struct{ raw, want string }{
+		{`null`, "Invalid thinking level: expected a string"},
+		{`"invalid"`, `Invalid thinking level "invalid". Valid values: off, minimal, low, medium, high, xhigh, max`},
+	} {
+		config := map[string]json.RawMessage{"thinking": json.RawMessage(tc.raw)}
+		payload := json.RawMessage(`{"thinking":` + tc.raw + `}`)
+		_, supervisorErr := PlanWorkerCreate(WorkerCreateInput{Config: config})
+		_, workerErr := PrepareCreateRequest(payload, dir)
+		for _, err := range []error{supervisorErr, workerErr} {
+			if err == nil || err.Error() != tc.want {
+				t.Errorf("thinking %s: got %v, want %q", tc.raw, err, tc.want)
+			}
+		}
+	}
+}
+
 func TestPlanWorkerCreateFiltersEnvironmentAndCarriesThinkingAndRuntimeIdentity(t *testing.T) {
 	input := WorkerCreateInput{
 		Config:          map[string]json.RawMessage{"cwd": json.RawMessage(`"/tmp"`), "thinking": json.RawMessage(`"high"`)},

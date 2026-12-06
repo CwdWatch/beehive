@@ -144,20 +144,9 @@ func PrepareCreateRequest(payload json.RawMessage, agentDir string) (CreateReque
 		}
 		sessionDir = &value
 	}
-	var thinking *string
-	if raw, ok := fields["thinking"]; ok {
-		if len(raw) == 0 || raw[0] != '"' {
-			return CreateRequest{}, fmt.Errorf("Invalid thinking level: expected a string")
-		}
-		thinking = stringField("thinking")
-		valid := map[string]bool{"off": true, "minimal": true, "low": true, "medium": true, "high": true, "xhigh": true, "max": true}
-		if thinking == nil || !valid[*thinking] {
-			value := ""
-			if thinking != nil {
-				value = *thinking
-			}
-			return CreateRequest{}, fmt.Errorf("Invalid thinking level %q. Valid values: off, minimal, low, medium, high, xhigh, max", value)
-		}
+	thinking, err := createThinkingLevel(fields)
+	if err != nil {
+		return CreateRequest{}, err
 	}
 	depth, maxDepth, err := CreatePayloadRLMDepth(payload)
 	if err != nil {
@@ -696,6 +685,21 @@ func reseedCreateRLMChildren(engine *AgentSessionEngine, parentFile string) {
 		child.usage = &ChildUsageRecord{ChildID: child.ChildID, primePending: true}
 		engine.children.Register(child)
 	}
+}
+
+func createThinkingLevel(fields map[string]json.RawMessage) (*string, error) {
+	raw, present := fields["thinking"]
+	if !present {
+		return nil, nil
+	}
+	level, ok := rawJSONString(raw)
+	if !ok {
+		return nil, fmt.Errorf("Invalid thinking level: expected a string")
+	}
+	if types.ThinkingLevelFromStr(level) == nil {
+		return nil, fmt.Errorf("Invalid thinking level \"%s\". Valid values: off, minimal, low, medium, high, xhigh, max", level)
+	}
+	return &level, nil
 }
 
 func createModelPatterns(fields map[string]json.RawMessage, settings *core.SettingsManager) []string {
