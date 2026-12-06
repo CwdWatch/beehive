@@ -288,13 +288,13 @@ func (e *AgentSessionEngine) resolveRegistryModel() (types.Model, error) {
 	selection := e.modelSelection.Current()
 	var selected *types.Model
 	if selection.Model != nil {
-		if selection.Provider != nil {
-			selected = core.FindExactModelReferenceMatch(*selection.Provider+"/"+*selection.Model, all)
-		} else {
-			selected = core.FindExactModelReferenceMatch(*selection.Model, all)
+		resolved := core.ResolveCLIModel(selection.Provider, *selection.Model, all)
+		if resolved.Error != nil {
+			return types.Model{}, errors.New(*resolved.Error)
 		}
+		selected = resolved.Model
 		if selected == nil {
-			return types.Model{}, errors.New("no matching model found")
+			return types.Model{}, errors.New("No matching model found.")
 		}
 	} else {
 		if restored := e.restoredModelResolution(registry); restored != nil {

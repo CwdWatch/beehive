@@ -12,6 +12,21 @@ import (
 	"github.com/csmoke66/beehive/internal/types"
 )
 
+func TestResolveModelAcceptsQualifiedSelectorWithExplicitProvider(t *testing.T) {
+	model := types.Model{ID: "example-v2", Name: "Example", Provider: "provider", Api: "openai-completions"}
+	engine := &AgentSessionEngine{
+		modelSelection: NewModelSelectionState(EngineModelSelection{
+			Provider: modelStringPtr("PROVIDER"),
+			Model:    modelStringPtr("Provider/example-v2"),
+		}),
+		modelRegistry: core.NewModelRegistry([]types.Model{model}, nil),
+	}
+	got, err := engine.ResolveModel()
+	if err != nil || got.Provider != model.Provider || got.ID != model.ID {
+		t.Fatalf("resolved %s/%s (%v), want %s/%s", got.Provider, got.ID, err, model.Provider, model.ID)
+	}
+}
+
 func TestResolveModelUsesConfiguredStartupScope(t *testing.T) {
 	models := []types.Model{
 		{ID: "first", Name: "First", Provider: "provider", Api: "openai-completions"},
