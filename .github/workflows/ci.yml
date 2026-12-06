@@ -89,6 +89,12 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+      - name: Verify macOS process identity and orphan journal records
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          GOFLAGS=-mod=mod go test ./internal/daemon -run '^TestDarwinLeaseIdentityMatchesPersistedPSFormat$' -count=1 -v
+          GOFLAGS=-mod=mod go test ./internal/core -run '^TestOrphanJournalPersistsCurrentProcessIdentity$' -count=1 -v
       - name: Run the packaged supervisor and a real session worker
         run: |
           set -euo pipefail
