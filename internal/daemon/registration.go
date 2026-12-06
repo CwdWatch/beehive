@@ -80,11 +80,9 @@ type registrationTask struct {
 func (t *registrationTask) run(ctx context.Context) {
 	backoff := registrationBaseBackoff
 	for {
-		reader, conn, err := t.connectAndRegister(ctx)
-		if err == nil {
+		registered, err := t.runConnection(ctx)
+		if registered {
 			backoff = registrationBaseBackoff
-			err = t.hold(ctx, reader, conn)
-			_ = conn.Close()
 		}
 		if err != nil && isDefinitiveRegistrationRejection(err.Error()) {
 			t.handle.once.Do(func() { close(t.handle.retired) })
@@ -106,29 +104,29 @@ func (t *registrationTask) run(ctx context.Context) {
 		}
 	}
 }
-func (t *registrationTask) connectAndRegister(ctx context.Context) (*bufio.Reader, net.Conn, error) {
+func (t *registrationTask) runConnection(ctx context.Context) (registered bool, err error) {
 	dialCtx, cancel := context.WithTimeout(ctx, registrationConnectTimeout)
 	conn, err := types.ConnectTransport(dialCtx, t.config.SupervisorSocketPath)
 	cancel()
 	if err != nil {
-		return nil, nil, fmt.Errorf("registration connect: %w", err)
+		return false, fmt.Errorf("registration connect: %w", err)
 	}
+	defer conn.Close()
+	stopClose := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stopClose()
 	reader := bufio.NewReader(conn)
 	hello, err := readRegistrationLine(reader)
 	if err != nil {
-		conn.Close()
-		return nil, nil, fmt.Errorf("read daemon hello: %w", err)
+		return false, fmt.Errorf("read daemon hello: %w", err)
 	}
 	var first map[string]any
 	if json.Unmarshal(hello, &first) != nil || first["type"] != "daemon_hello" {
-		conn.Close()
-		return nil, nil, errors.New("unexpected first line from supervisor")
+		return false, errors.New("unexpected first line from supervisor")
 	}
-	if err = t.sendRegister(func() ([]byte, error) { return readRegistrationLine(reader) }, conn, t.handle.currentSessionID()); err != nil {
-		conn.Close()
-		return nil, nil, err
+	if err := t.sendRegister(func() ([]byte, error) { return readRegistrationLine(reader) }, conn, t.handle.currentSessionID()); err != nil {
+		return false, err
 	}
-	return reader, conn, nil
+	return true, t.hold(ctx, reader, conn)
 }
 func (t *registrationTask) sendRegister(nextLine func() ([]byte, error), conn net.Conn, sessionID *string) error {
 	id := NewDisplayID()
@@ -190,7 +188,14 @@ func (t *registrationTask) hold(ctx context.Context, reader *bufio.Reader, conn 
 			}
 		}
 	}()
-	next := func() ([]byte, error) { result := <-lines; return result.line, result.err }
+	next := func() ([]byte, error) {
+		select {
+		case result := <-lines:
+			return result.line, result.err
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
 	for {
 		select {
 		case result := <-lines:
