@@ -8,6 +8,28 @@ import (
 	"github.com/csmoke66/beehive/internal/agent"
 )
 
+func TestAssistantDeltaReachesACP(t *testing.T) {
+	message := agent.AgentMessage{Assistant: &agent.AssistantMessage{Model: "fixture"}}
+	event, ok, err := agentEventValue(agent.AgentEvent{Kind: "messageUpdate", Message: &message,
+		AssistantEvent: &agent.AssistantMessageEvent{Kind: "textDelta", Delta: "fixture reply"}})
+	if err != nil || !ok || event.Type != "assistant_update" {
+		t.Fatalf("update = %+v, accepted = %v, error = %v", event, ok, err)
+	}
+	fields := rawObject(event.Payload)
+	frames := framesForEvent(engineEventProjection{Kind: event.Type, Message: fields["message"], Fields: fields})
+	if len(frames) != 1 {
+		t.Fatalf("message update produced %d frames", len(frames))
+	}
+	var frame map[string]any
+	if err := json.Unmarshal(frames[0], &frame); err != nil {
+		t.Fatal(err)
+	}
+	updates := AcpWireUpdates(frame, &AcpWireMappingState{})
+	if len(updates) != 1 || !reflect.DeepEqual(updates[0].ToBareValue(), AcpAgentMessageChunk("beehive-assistant-1", NewAcpTextBlock("fixture reply")).ToBareValue()) {
+		t.Fatalf("ACP updates = %+v", updates)
+	}
+}
+
 func TestTurnEndWirePayload(t *testing.T) {
 	message := agent.AgentMessage{Assistant: &agent.AssistantMessage{Model: "m", StopReason: agent.StopReasonStop}}
 	result := agent.ToolResultMessage{ToolCallID: "call", ToolName: "bash", Content: []agent.ToolResultContent{agent.ToolResultText("done")}}

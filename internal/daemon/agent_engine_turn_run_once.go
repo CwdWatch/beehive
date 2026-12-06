@@ -148,6 +148,25 @@ func agentEventValue(event agent.AgentEvent) (EngineEvent, bool, error) {
 			results = append(results, value)
 		}
 		payload["toolResults"] = results
+	case "messageUpdate":
+		if event.Message == nil || event.Message.Assistant == nil || event.AssistantEvent == nil {
+			return EngineEvent{}, false, nil
+		}
+		converted := core.AssistantMessageEventJSON(*event.AssistantEvent)
+		if converted == nil {
+			return EngineEvent{}, false, nil
+		}
+		stream := map[string]any{"type": converted["type"]}
+		if delta, ok := converted["delta"]; ok {
+			stream["delta"] = delta
+		}
+		message, err := sessionWireValue(*event.Message)
+		if err != nil {
+			return EngineEvent{}, false, err
+		}
+		kind = "assistant_update"
+		payload["message"] = message
+		payload["streamEvent"] = stream
 	case "messageStart", "messageEnd":
 		kind = "message_start"
 		if event.Kind == "messageEnd" {

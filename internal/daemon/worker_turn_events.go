@@ -240,8 +240,7 @@ func (s *WorkerTurnEventSink) Emit(event EngineEvent) bool {
 		kind := rawStringValue(rawObject(stream)["type"])
 		settles := kind == "text_end" || kind == "thinking_end" || kind == "toolcall_end"
 		if kind != "start" && !settles {
-			var snapshot AssistantSnapshot
-			_ = json.Unmarshal(payload["message"], &snapshot)
+			snapshot := AssistantSnapshot{Wire: projected.Message}
 			seq := c.NextEventSequence()
 			delta := rawStringValue(rawObject(stream)["delta"])
 			if !s.coalescer.ParkUpdate(snapshot, kind, delta, seq) {
