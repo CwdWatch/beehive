@@ -343,7 +343,7 @@ func AcpHandleIncoming(incoming Incoming, version string, state *AcpDaemonState,
 		}
 		sendAcpFrame(sink, AcpJSONRPCResponse(incoming.ID, map[string]any{}))
 	default:
-		sendAcpFrame(sink, ErrorResponse(incoming.ID, METHOD_NOT_FOUND, "Method not found", nil))
+		sendAcpFrame(sink, ErrorResponse(incoming.ID, METHOD_NOT_FOUND, fmt.Sprintf("\"Method not found\": %s", incoming.Method), map[string]any{"method": incoming.Method}))
 	}
 }
 
@@ -422,7 +422,7 @@ func AcpAdmitSession(id any, params map[string]any, binding AcpDaemonBinding, hi
 		state.mu.Unlock()
 	}
 	if !reserved && !state.AcpReserveSessionSlot() {
-		sendAcpFrame(sink, ErrorResponse(id, INTERNAL_ERROR, "Internal error", map[string]any{"details": "beehive ACP mode hosts one session per connection"}))
+		sendAcpFrame(sink, ErrorResponse(id, INTERNAL_ERROR, "Internal error", map[string]any{"details": "beehive ACP mode hosts one session per connection; start another beehive process for a second session"}))
 		return false
 	}
 	servers, err := ResolveAcpMcpServers(asAnySlice(params["mcpServers"]), binding.Cwd)

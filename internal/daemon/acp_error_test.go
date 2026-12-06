@@ -26,3 +26,19 @@ func TestAcpTurnFailureUsesClassifiedTransportOnly(t *testing.T) {
 		}
 	}
 }
+
+func TestAcpStaticErrorEnvelopesMatchRust(t *testing.T) {
+	state := NewAcpDaemonState(AcpDaemonBinding{})
+	state.AcpReserveSessionSlot()
+	sink := make(AcpFrameSink, 1)
+	AcpHandleIncoming(Incoming{Request: true, ID: 6, Method: "unknown/method"}, "", state, nil, sink)
+	want := map[string]any{"jsonrpc": "2.0", "id": 6, "error": map[string]any{"code": METHOD_NOT_FOUND, "message": "\"Method not found\": unknown/method", "data": map[string]any{"method": "unknown/method"}}}
+	if got := <-sink; !reflect.DeepEqual(got, want) {
+		t.Fatalf("unknown method: got %#v, want %#v", got, want)
+	}
+	AcpHandleSessionNew(5, nil, state, nil, sink)
+	want = map[string]any{"jsonrpc": "2.0", "id": 5, "error": map[string]any{"code": INTERNAL_ERROR, "message": "Internal error", "data": map[string]any{"details": "beehive ACP mode hosts one session per connection; start another beehive process for a second session"}}}
+	if got := <-sink; !reflect.DeepEqual(got, want) {
+		t.Fatalf("occupied session: got %#v, want %#v", got, want)
+	}
+}
