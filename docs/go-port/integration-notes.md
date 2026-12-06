@@ -24,6 +24,32 @@ RLM child integration points intentionally left to the engine wiring pass.
 - Saved-session command integration: `saved_session_commands.go` provides `nameScopeFromSummary`, `savedSessionNameScope`, `liveSessionNameScope`, `familyRows`, `assertFamilyNameAvailable`, `captureSavedSessionDelete`, `agentPeerSummary`, and `contextHealthQuery.project`. Wire the `rename_saved_session`, `delete_saved_session`, and `list_agent_peers` routes to these helpers; the live peer path must filter registry rows by connected worker and matching worker instance before projection. `DeleteSessionFileAfterRemoved` covers `delete_session_file_after_file_removed`; `RLMChildLedger.AppendRenameByChildPath` covers ledger rename by child path.
 - Prompt-context boundary integration: Rust `worker/turn.rs` (around lines 490–507) samples `(file_backed, store.leaf_id())` before accepted prefix rows persist, calls `engine.set_prompt_context_boundary(prompt_context_leaf)` only for file-backed stores, then calls `run_prompt`. Go `Worker` calls `Engine.RunPrompt` at `internal/daemon/worker.go:196` without calling the existing `AgentSessionEngine.CapturePromptContextBoundary`; wire the same ordering there (only for a file-backed `Core.Store`) so post-turn `ReplayPromptContext` adopts the correct durable cut. This is assigned to the daemon-worker port; do not duplicate the call in engine code.
 
+## Go-only source rehearsal
+
+A tracked-source export of `43be0a8d4` built and ran without `.cargo`, `Cargo.toml`,
+`Cargo.lock`, `crates/`, `deny.toml`, or `vendor/` after moving these files byte for byte:
+
+| From | To |
+| --- | --- |
+| `crates/bh-models/catalog/{models,mcp-services}.json` | `catalog/` |
+| `crates/bh-core/src/prompts/layers/model_prompts.json` | `catalog/model_prompts.json` |
+| `crates/bh-types/tests/data/captured-shapes.jsonl` | `internal/types/testdata/captured-shapes.jsonl` |
+| `crates/bh-core/tests/fixtures/mcp/plugins-catalog.v2.json` | `internal/core/testdata/mcp/plugins-catalog.v2.json` |
+| `crates/bh-core/tests/golden/corpus/{ipython,schema}.json` | `internal/core/testdata/golden/` |
+
+The rehearsal retargeted `catalog_embed.go`, the Go archive catalog staging
+in `scripts/package_release.py`, and the three Go fixture consumers. The MCP
+schema test used the embedded catalog; the golden replay used package-relative
+fixture paths. With a scrubbed environment and short temp paths, `go build ./...`,
+`go test ./... -count=1`, `go vet ./...`, and `make package` passed. Both the
+worker and Python verifiers passed against the extracted Linux x64 archive.
+
+The moves were made only in the export. The shared checkout still uses the
+Rust-owned copies. This did not exercise the legacy Rust source archive or its
+Homebrew formula, or establish native ARM64 or macOS execution. At cutover,
+review the legacy packager mode, source assembly, dependency notices, and
+catalog maintenance instructions separately.
+
 ## Suspected Rust bugs
 
 - `crates/bh-daemon/src/revival_gate.rs::revival_veto` returns no veto when `busy_recorded_at` is absent, despite the comment saying missing evidence cannot prove freshness. Rust journal records with no `recordedAt` are skipped, so the boot can still revive without busy evidence; the Go port preserves that behavior. Verify the intended policy before changing Rust and Go together.
