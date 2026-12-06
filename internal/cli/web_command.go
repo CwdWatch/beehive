@@ -22,13 +22,14 @@ import (
 const webDefaultPort = 7878
 
 type webCommandArgs struct {
-	host            net.IP
-	port            *uint16
-	open            bool
-	daemonSocket    *string
-	cwd             *string
-	startup         *RunOptions
-	continueSession string
+	host              net.IP
+	port              *uint16
+	open              bool
+	daemonSocket      *string
+	cwd               *string
+	startup           *RunOptions
+	continueSession   string
+	showSessionPicker bool
 }
 
 func parseWebCommandArgs(args []string) (webCommandArgs, error) {
@@ -218,6 +219,9 @@ func runWebCommandWith(args webCommandArgs) error {
 	}
 	defer listener.Close()
 	browserURL := fmt.Sprintf("http://%s/?token=%s", listener.Addr().String(), token) + args.continueSession
+	if args.showSessionPicker {
+		browserURL += "#/sessions?picker=1"
+	}
 	var launch json.RawMessage
 	if args.startup != nil && (args.startup.Session.NoSession || args.continueSession != "") {
 		options := args.startup

@@ -160,6 +160,14 @@ func TestInteractiveContinueOffersCandidateWithoutResuming(t *testing.T) {
 	}
 }
 
+func TestInteractiveBareResumeOpensPickerBeforeCreating(t *testing.T) {
+	prompt := "fixture"
+	args := interactiveWebOptions(RunOptions{Session: SessionOptions{ResumeBare: true}, InitialMessage: &prompt})
+	if !args.showSessionPicker || args.startup != nil || args.port == nil || *args.port != 0 {
+		t.Fatalf("bare resume did not open the picker before creation: %+v", args)
+	}
+}
+
 func TestInteractiveNoSessionUsesDedicatedBrowserStartup(t *testing.T) {
 	args := interactiveWebOptions(RunOptions{Session: SessionOptions{NoSession: true, ContinueRecent: true}})
 	if args.startup == nil || !args.startup.Session.NoSession || args.port == nil || *args.port != 0 || args.continueSession != "" {

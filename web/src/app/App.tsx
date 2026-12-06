@@ -38,6 +38,11 @@ export function App() {
   const narrow = useNarrow();
   const sessionName = useChat((s) => s.data.state.sessionName);
   const [drawer, setDrawer] = useState<"sidebar" | "inspector" | null>(null);
+  useEffect(() => {
+    if (route.name !== "sessions" || !route.picker) return;
+    if (narrow) setDrawer("sidebar");
+    else useLayout.setState({ sidebarOpen: true });
+  }, [route, narrow]);
   useGlobalShortcuts();
   useEffect(() => { void loadKeybindings(); }, []);
   useEffect(() => {
