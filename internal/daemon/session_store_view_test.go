@@ -12,6 +12,26 @@ func viewTestMessage(role string, content any) json.RawMessage {
 	b, _ := json.Marshal(map[string]any{"role": role, "content": content, "timestamp": uint64(1)})
 	return b
 }
+func TestTranscriptTailDoesNotProjectTheOlderBranch(t *testing.T) {
+	allocations := func(count int) float64 {
+		store := NewSessionFile(t.TempDir(), nil, 0)
+		for range count {
+			store.AppendEntry("custom_message", map[string]json.RawMessage{"content": json.RawMessage(`"older"`)}, "")
+		}
+		last := store.AppendMessage(viewTestMessage("user", "tail"), "")
+		return testing.AllocsPerRun(3, func() {
+			page := store.TranscriptPage(TranscriptPage{From: "end", Limit: 1})
+			if len(page.Messages) != 1 || page.LastEntryID == nil || *page.LastEntryID != last || !page.More {
+				t.Fatalf("unexpected tail: %+v", page)
+			}
+		})
+	}
+	short, long := allocations(10), allocations(1000)
+	if long > short+10 {
+		t.Fatalf("tail allocations scale with old history: short=%v, long=%v", short, long)
+	}
+}
+
 func TestNullMessageTimestampDoesNotOverwriteLastKnownTime(t *testing.T) {
 	store := NewSessionFile(t.TempDir(), nil, 0)
 	const stamp = "2026-01-01T00:00:00Z"

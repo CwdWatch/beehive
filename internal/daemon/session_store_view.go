@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -405,16 +406,19 @@ func compactionSummary(e SessionStoreEntry, retained *int) json.RawMessage {
 func (s *SessionFile) displayRows() []transcriptDisplayRow {
 	rows := []transcriptDisplayRow{}
 	for _, e := range s.BranchView() {
-		if e.Type == "compaction" {
-			rows = append(rows, transcriptDisplayRow{e.ID, compactionSummary(e, nil)})
-			continue
-		}
-		if m, ok := wireMessage(e); ok {
+		if m, ok := displayMessage(e); ok {
 			rows = append(rows, transcriptDisplayRow{e.ID, m})
 		}
 	}
 	return rows
 }
+func displayMessage(entry SessionStoreEntry) (json.RawMessage, bool) {
+	if entry.Type == "compaction" {
+		return compactionSummary(entry, nil), true
+	}
+	return wireMessage(entry)
+}
+
 func indexDisplayRow(rows []transcriptDisplayRow, id string) int {
 	for i, row := range rows {
 		if row.id == id {
@@ -428,7 +432,63 @@ func continuesTranscriptRun(message json.RawMessage) bool {
 	return role == "toolResult" || role == "custom"
 }
 
+// transcriptTail walks only the requested tail, the continued run, and pairing context.
+func (s *SessionFile) transcriptTail(limit int) *TranscriptPageRows {
+	window, windowed := s.windowView()
+	current := s.LeafID
+	seen := map[string]bool{}
+	next := func() (transcriptDisplayRow, bool) {
+		for current != "" && !seen[current] {
+			pos, ok := s.byID[current]
+			if !ok || (windowed && pos < window.LoadedEntries && len(window.RetainedIDs) > 0 && !window.RetainedIDs[current]) {
+				break
+			}
+			seen[current] = true
+			entry := s.Entries[pos]
+			current = ""
+			if entry.ParentID != nil {
+				current = *entry.ParentID
+			}
+			if message, ok := displayMessage(entry); ok {
+				return transcriptDisplayRow{entry.ID, message}, true
+			}
+		}
+		return transcriptDisplayRow{}, false
+	}
+	limit = min(max(limit, 0), len(s.Entries))
+	var reversed []transcriptDisplayRow
+	for len(reversed) < limit {
+		row, ok := next()
+		if !ok {
+			break
+		}
+		reversed = append(reversed, row)
+	}
+	for len(reversed) > 0 && continuesTranscriptRun(reversed[len(reversed)-1].message) {
+		row, ok := next()
+		if !ok {
+			break
+		}
+		reversed = append(reversed, row)
+	}
+	selected := len(reversed)
+	for range limit {
+		row, ok := next()
+		if !ok {
+			break
+		}
+		reversed = append(reversed, row)
+	}
+	_, older := next()
+	slices.Reverse(reversed)
+	cut := settleTranscriptCut(reversed, len(reversed)-selected)
+	return makeTranscriptPage(reversed[cut:], older || cut > 0 || windowed)
+}
+
 func (s *SessionFile) TranscriptPage(page TranscriptPage) *TranscriptPageRows {
+	if page.From != "start" && page.Before == nil {
+		return s.transcriptTail(page.Limit)
+	}
 	rows := s.displayRows()
 	limit := min(max(page.Limit, 0), len(rows))
 	selected := []transcriptDisplayRow{}
@@ -503,6 +563,10 @@ func (s *SessionFile) TranscriptPage(page TranscriptPage) *TranscriptPageRows {
 			more = true
 		}
 	}
+	return makeTranscriptPage(selected, more)
+}
+
+func makeTranscriptPage(selected []transcriptDisplayRow, more bool) *TranscriptPageRows {
 	out := &TranscriptPageRows{Messages: make([]json.RawMessage, 0, len(selected)), More: more}
 	if len(selected) > 0 {
 		first, last := selected[0].id, selected[len(selected)-1].id

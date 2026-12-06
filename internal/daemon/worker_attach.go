@@ -37,9 +37,6 @@ func (w *Worker) attachInputsCapture(clientCaps []string) attachInputSnapshot {
 		if w.Core != nil {
 			core = *w.Core
 			messages = []json.RawMessage{}
-			if core.Store != nil {
-				messages = core.Store.Messages()
-			}
 			if core.Store != nil && WantsWindowed(clientCaps) {
 				page := core.Store.TranscriptPage(TranscriptPage{From: "end", Limit: attachTailMessageBudget})
 				messages = page.Messages
@@ -47,6 +44,8 @@ func (w *Worker) attachInputsCapture(clientCaps []string) attachInputSnapshot {
 					historyBefore = page.FirstEntryID
 					lastUser = core.Store.LastUserPromptMS()
 				}
+			} else if core.Store != nil {
+				messages = core.Store.Messages()
 			}
 		}
 		connection := details.capture(w.Engine, w.userBash)
