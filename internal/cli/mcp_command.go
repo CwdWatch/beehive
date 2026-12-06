@@ -210,7 +210,7 @@ func RunMCPManagementCommand(args []string) int {
 		fmt.Printf("Removed MCP server %q.\n", args[1])
 		return 0
 	case "add":
-		return addMCP(args, servers, m, p)
+		return addMCP(args[1:], servers, m, p)
 	default:
 		fmt.Fprintln(os.Stderr, "Usage: mcp <add|list|get|remove>.")
 		return 1
