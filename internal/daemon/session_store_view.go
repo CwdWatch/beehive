@@ -772,7 +772,9 @@ func (s *SessionFile) CompactionClockState() (uint64, *string) {
 				continue
 			}
 			var epoch *string
-			_ = json.Unmarshal(e.Fields["compactionEpoch"], &epoch)
+			if json.Unmarshal(e.Fields["compactionEpoch"], &epoch) != nil {
+				epoch = nil
+			}
 			return *ms, epoch
 		}
 	}

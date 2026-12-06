@@ -37,3 +37,20 @@ func TestPersistedCompactionClockRecords(t *testing.T) {
 		})
 	}
 }
+
+func TestCompactionClockInvalidEpochIsAbsent(t *testing.T) {
+	rows := `{"type":"session","id":"s","timestamp":"2026-01-01T00:00:00.000Z","cwd":"/work"}` + "\n" +
+		`{"type":"session_work_clock","timestamp":"2026-01-01T00:00:00Z","id":"a","parentId":null,"activeMsSinceCompaction":23,"compactionEpoch":42}` + "\n"
+	path := filepath.Join(t.TempDir(), "session.jsonl")
+	if err := os.WriteFile(path, []byte(rows), 0600); err != nil {
+		t.Fatal(err)
+	}
+	store, err := OpenSessionFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ms, epoch := store.CompactionClockState()
+	if ms != 23 || epoch != nil {
+		t.Fatalf("clock = (%d, %v), want (23, nil)", ms, epoch)
+	}
+}
