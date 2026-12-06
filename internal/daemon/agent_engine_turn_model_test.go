@@ -3,6 +3,8 @@ package daemon
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
 	"time"
@@ -65,6 +67,37 @@ func TestResolveModelTurnCandidatesFiltersByAllowlistAndPreservesConfiguredOrder
 	}
 	if !reflect.DeepEqual(got, configured) {
 		t.Fatalf("explicit candidate chain = %#v, want %#v", got, configured)
+	}
+}
+
+func TestProductionPromptRetriesWithoutReadmittingUser(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(`{"retry":{"enabled":true,"maxRetries":1,"baseDelayMs":1}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	engine, err := NewAgentSessionEngine(AgentEngineConfig{CWD: dir, AgentDir: dir,
+		FauxScript: new(`{"responses":[{"stopReason":"error","errorMessage":"temporary provider failure"},"recovered"]}`), TelemetryDisabled: new(true)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		engine.Close()
+		if handles := engine.BuiltHandles(); handles != nil && handles.Session != nil && handles.Session.Provisioner != nil {
+			handles.Session.Provisioner.KillAndWait()
+		}
+	}()
+	var events []string
+	err = engine.RunPrompt(context.Background(), PromptRequest{Message: "only once", Source: "user"}, func(event EngineEvent) bool {
+		switch event.Type {
+		case "user_message", "auto_retry_start", "auto_retry_end":
+			events = append(events, event.Type)
+		}
+		return true
+	})
+	last := engine.lastLoopAssistantMessage()
+	want := []string{"user_message", "auto_retry_start", "auto_retry_end"}
+	if err != nil || last == nil || last.StopReason != agent.StopReasonStop || !reflect.DeepEqual(events, want) {
+		t.Fatalf("events=%v, final assistant=%+v, err=%v", events, last, err)
 	}
 }
 

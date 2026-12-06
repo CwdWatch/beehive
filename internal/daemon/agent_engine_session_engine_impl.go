@@ -213,7 +213,7 @@ func (e *AgentSessionEngine) runPromptInner(ctx context.Context, admission TurnA
 	expandTemplates := !request.SkipPromptTemplates
 	options := core.PromptOptions{StreamingBehavior: behavior, ExpandPromptTemplates: &expandTemplates, QueueIfBusy: behavior != nil, Batch: batch}
 	var stopped atomic.Bool
-	var settledAssistant atomic.Bool
+	var settledAssistant atomic.Pointer[agent.AssistantMessage]
 	var abortedAssistant atomic.Bool
 	var terminalErrorAssistant atomic.Bool
 	var trackedEmit func(EngineEvent) bool
@@ -229,7 +229,7 @@ func (e *AgentSessionEngine) runPromptInner(ctx context.Context, admission TurnA
 		if event.Kind == "messageEnd" && event.Message != nil && event.Message.Assistant != nil {
 			assistant := event.Message.Assistant
 			e.AccountAutonomousMessage(assistant.Usage.Input+assistant.Usage.CacheWrite, assistant.Usage.Output, assistant.StopReason == agent.StopReasonError)
-			settledAssistant.Store(true)
+			settledAssistant.Store(assistant)
 			abortedAssistant.Store(assistant.StopReason == agent.StopReasonAborted)
 			terminalErrorAssistant.Store(assistant.StopReason == agent.StopReasonError)
 			if assistant.StopReason != agent.StopReasonError && assistant.StopReason != agent.StopReasonAborted {
@@ -308,25 +308,53 @@ func (e *AgentSessionEngine) runPromptInner(ctx context.Context, admission TurnA
 	defer subscription.Unsubscribe()
 	stopAbort := context.AfterFunc(ctx, handles.TurnAgent.Abort)
 	defer stopAbort()
-	var promptErr error
-	if admission == ContinueTurn {
-		promptErr = handles.TurnAgent.ContinueRun(ctx)
-	} else if len(request.CustomMessage) > 0 {
-		var message core.CustomMessage
-		if err := json.Unmarshal(request.CustomMessage, &message); err != nil {
+	attempt := func() (*agent.AssistantMessage, error) {
+		settledAssistant.Store(nil)
+		var err error
+		if admission == ContinueTurn {
+			err = handles.TurnAgent.ContinueRun(ctx)
+		} else if len(request.CustomMessage) > 0 {
+			var message core.CustomMessage
+			if err := json.Unmarshal(request.CustomMessage, &message); err != nil {
+				return nil, err
+			}
+			_, err = live.PromptInjectedMessage(ctx, &message)
+		} else {
+			_, err = live.PromptWithImages(ctx, request.Message, images, options)
+		}
+		return settledAssistant.Load(), err
+	}
+	settings := core.NewSettingsManager(core.NewFileSettingsStorage(e.config.CWD, e.config.AgentDir))
+	retry := settings.GetProviderRetryPolicy()
+	firstAttempt := true
+	_, promptErr := core.RunTurnWithAutoRetry(ctx, retry, model.ContextWindow, func() (*agent.AssistantMessage, error) {
+		if !firstAttempt {
+			DropTrailingAssistant(handles.TurnAgent)
+			admission = ContinueTurn
+		}
+		firstAttempt = false
+		return attempt()
+	}, func(event core.AutoRetryEvent) error {
+		handles.Session.Telemetry.NoteAutoRetryEvent(event)
+		if trackedEmit == nil {
+			return nil
+		}
+		value, err := RetryEventToEngineEvent(event)
+		if err != nil {
 			return err
 		}
-		_, promptErr = live.PromptInjectedMessage(ctx, &message)
-	} else {
-		_, promptErr = live.PromptWithImages(ctx, request.Message, images, options)
-	}
+		if !trackedEmit(value) {
+			return context.Canceled
+		}
+		return nil
+	}, nil, nil, nil)
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
 	if stopped.Load() {
 		return context.Canceled
 	}
-	if settledAssistant.Load() && !abortedAssistant.Load() && !terminalErrorAssistant.Load() && !errors.Is(promptErr, context.Canceled) {
+	if settledAssistant.Load() != nil && !abortedAssistant.Load() && !terminalErrorAssistant.Load() && !errors.Is(promptErr, context.Canceled) {
 		if promptErr == nil {
 			e.resumeQuotaParkForPrompt(request.Message)
 		}
