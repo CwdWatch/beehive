@@ -1,6 +1,7 @@
 package core
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"sort"
@@ -236,7 +237,15 @@ func SerializeConversation(messages []types.AgentMessage) string {
 					sort.Strings(keys)
 					pairs := make([]string, 0, len(keys))
 					for _, key := range keys {
-						pairs = append(pairs, fmt.Sprintf("%s=%s", key, strings.TrimSpace(string(args[key]))))
+						var value any
+						decoder := json.NewDecoder(bytes.NewReader(args[key]))
+						decoder.UseNumber()
+						_ = decoder.Decode(&value)
+						var encoded bytes.Buffer
+						encoder := json.NewEncoder(&encoded)
+						encoder.SetEscapeHTML(false)
+						_ = encoder.Encode(value)
+						pairs = append(pairs, fmt.Sprintf("%s=%s", key, strings.TrimSuffix(encoded.String(), "\n")))
 					}
 					next++
 					indices[id] = next
