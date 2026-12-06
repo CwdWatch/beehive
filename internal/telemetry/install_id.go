@@ -97,8 +97,44 @@ func readInstallID(path string) (string, error) {
 	if closeErr != nil {
 		return "", fmt.Errorf("close %s: %w", path, closeErr)
 	}
+	// serde rejects duplicate known fields and matches field names exactly.
+	var fields map[string]json.RawMessage
+	decoder := json.NewDecoder(strings.NewReader(string(b)))
+	token, err := decoder.Token()
+	if err != nil || token != json.Delim('{') {
+		return "", nil
+	}
+	fields = make(map[string]json.RawMessage)
+	for decoder.More() {
+		key, err := decoder.Token()
+		if err != nil {
+			return "", nil
+		}
+		var value json.RawMessage
+		if decoder.Decode(&value) != nil {
+			return "", nil
+		}
+		name := key.(string)
+		if name == "version" || name == "installationId" {
+			if _, exists := fields[name]; exists {
+				return "", nil
+			}
+			fields[name] = value
+		}
+	}
+	if _, err := decoder.Token(); err != nil {
+		return "", nil
+	}
+	var extra json.RawMessage
+	if decoder.Decode(&extra) != io.EOF {
+		return "", nil
+	}
 	var state installState
-	if json.Unmarshal(b, &state) != nil || state.Version != stateVersion || !validUUID(state.InstallationID) {
+	version, hasVersion := fields["version"]
+	id, hasID := fields["installationId"]
+	if !hasVersion || !hasID || string(version) == "null" || string(id) == "null" ||
+		json.Unmarshal(version, &state.Version) != nil || json.Unmarshal(id, &state.InstallationID) != nil ||
+		state.Version != stateVersion || !validUUID(state.InstallationID) {
 		return "", nil
 	}
 	return state.InstallationID, nil

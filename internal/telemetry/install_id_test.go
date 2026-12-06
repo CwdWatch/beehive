@@ -61,3 +61,27 @@ func TestExistingInstallIDPreservesRustAcceptedVersionNibble(t *testing.T) {
 		t.Fatalf("ExistingInstallID = %q, want %q", got, id)
 	}
 }
+
+func TestExistingInstallIDUsesStrictStateFields(t *testing.T) {
+	const id = "550e8400-e29b-41d4-a716-446655440000"
+	cases := []struct {
+		name, state, want string
+	}{
+		{"valid with unknown fields", `{"version":1,"installationId":"` + id + `","extra":true}`, id},
+		{"wrong case", `{"Version":1,"installationId":"` + id + `"}`, ""},
+		{"duplicate version", `{"version":2,"version":1,"installationId":"` + id + `"}`, ""},
+		{"duplicate id", `{"version":1,"installationId":"bad","installationId":"` + id + `"}`, ""},
+		{"trailing value", `{"version":1,"installationId":"` + id + `"} {}`, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, stateFile), []byte(tc.state), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if got := ExistingInstallID(dir); got != tc.want {
+				t.Fatalf("ExistingInstallID = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
