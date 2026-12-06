@@ -30,11 +30,9 @@ func ParseAgentDeliveryInput(payload json.RawMessage, paused, suspended bool) (A
 	}
 	var result AgentDeliveryInput
 	_ = json.Unmarshal(fields["message"], &result.Message)
-	normalized, err := core.NormalizeAgentSessionMessage(result.Message)
-	if err != nil {
+	if _, err := core.NormalizeAgentSessionMessage(result.Message); err != nil {
 		return result, err
 	}
-	result.Message = normalized
 	if paused {
 		return result, fmt.Errorf("Agent messaging is paused")
 	}

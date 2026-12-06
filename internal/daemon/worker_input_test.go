@@ -324,6 +324,27 @@ func TestDirectAgentDeliveryCountsOrdinaryPromptsTowardCapacity(t *testing.T) {
 	}
 }
 
+func TestWorkerDeliveryValidatesWithoutTrimmingMessage(t *testing.T) {
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "s1"}, nil)
+	worker.Core.Created = true
+	if reply := worker.HandleWorkerDeliverMessage(json.RawMessage(`{"message":" \n\t "}`)); reply.Success {
+		t.Fatal("accepted whitespace-only delivery")
+	}
+	const message = " \thello\n "
+	reply := worker.HandleWorkerDeliverMessage(json.RawMessage(`{"message":" \thello\n "}`))
+	if !reply.Success {
+		t.Fatalf("delivery rejected: %+v", reply)
+	}
+	var receipt struct{ Message string }
+	if err := json.Unmarshal(reply.Data.(json.RawMessage), &receipt); err != nil || receipt.Message != message {
+		t.Fatalf("receipt message = %q (%v), want %q", receipt.Message, err, message)
+	}
+	row := worker.Core.Steering[0]
+	if row.Message != "[agent-message from unknown]\n\n"+message || row.AgentMessage == nil || *row.AgentMessage != message {
+		t.Fatalf("queued message = %q (%+v)", row.Message, row)
+	}
+}
+
 func TestWorkerDeliverMessageAdmitsDirectAgentRow(t *testing.T) {
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "s1"}, nil)
 	worker.Core.Created = true
