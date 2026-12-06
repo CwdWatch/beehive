@@ -24,9 +24,9 @@ type billedFields struct {
 	Provider   string     `json:"provider"`
 	ModelID    string     `json:"modelId"`
 	Data       *struct {
-		Usage    ScanUsage `json:"usage"`
-		Provider string    `json:"provider"`
-		ModelID  string    `json:"modelId"`
+		Usage    *ScanUsage `json:"usage"`
+		Provider *string    `json:"provider"`
+		ModelID  *string    `json:"modelId"`
 	} `json:"data"`
 }
 
@@ -63,11 +63,14 @@ func BilledFields(kind string, fields map[string]any) *BilledRow {
 	return billedFromFields(kind, f)
 }
 func billedFromFields(kind string, f billedFields) *BilledRow {
+	if f.Data != nil && (f.Data.Usage == nil || f.Data.Provider == nil || f.Data.ModelID == nil) {
+		return nil
+	}
 	if kind == "custom" {
 		if f.CustomType != ModelUsageCustomType || f.Data == nil {
 			return nil
 		}
-		return makeBilledRow(f.Data.Usage, f.Data.Provider, f.Data.ModelID)
+		return makeBilledRow(*f.Data.Usage, *f.Data.Provider, *f.Data.ModelID)
 	}
 	if f.Usage == nil {
 		return nil
