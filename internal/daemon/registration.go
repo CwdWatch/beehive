@@ -209,6 +209,9 @@ func (t *registrationTask) hold(ctx context.Context, reader *bufio.Reader, conn 
 		case <-t.handle.signals:
 			// Keep the latest durable ID authoritative even if updates coalesced.
 			if err := t.sendRegister(next, conn, t.handle.currentSessionID()); err != nil {
+				if ctx.Err() != nil {
+					return nil
+				}
 				return err
 			}
 		case <-ctx.Done():
