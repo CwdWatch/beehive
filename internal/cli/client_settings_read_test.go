@@ -14,7 +14,7 @@ func TestHarnessEntriesUsesSessionLogLocation(t *testing.T) {
 	if err := os.MkdirAll(store, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(store, "harness_state.json"), []byte(`{"entries":{"memory":{"one":{"id":"one","kind":"memory"}}}}`), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(store, "harness_state.json"), []byte(`{"entries":{"memory":{"one":{"id":"one","kind":"memory","title":"Fixture title","content":"Fixture content"}}}}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	rows, err := NewCliClientSettings(root, agent).HarnessEntries(&log)
