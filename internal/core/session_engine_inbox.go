@@ -93,17 +93,18 @@ func InboxNoticeFields(notice KernelNotice) (InboxNotice, bool) {
 }
 
 func ChildStatusNoticeFields(custom any) (InboxNotice, bool) {
-	var row struct {
-		CustomType string `json:"customType"`
-		Content    any    `json:"content"`
-		Details    any    `json:"details"`
-	}
+	var row map[string]any
 	encoded, err := json.Marshal(custom)
-	if err != nil || json.Unmarshal(encoded, &row) != nil {
+	if err != nil {
+		return InboxNotice{}, false
+	}
+	decoder := json.NewDecoder(bytes.NewReader(encoded))
+	decoder.UseNumber()
+	if decoder.Decode(&row) != nil {
 		return InboxNotice{}, false
 	}
 	class := ""
-	switch row.CustomType {
+	switch row["customType"] {
 	case RlmChildTerminalNoticeCustomType:
 		class = InboxClassChildExited
 	case RlmChildFailureCustomType:
@@ -111,17 +112,17 @@ func ChildStatusNoticeFields(custom any) (InboxNotice, bool) {
 	default:
 		return InboxNotice{}, false
 	}
-	text, ok := row.Content.(string)
+	text, ok := row["content"].(string)
 	if !ok {
 		return InboxNotice{}, false
 	}
 	var sender *string
-	if details, ok := row.Details.(map[string]any); ok {
+	if details, ok := row["details"].(map[string]any); ok {
 		if name, ok := details["sessionName"].(string); ok {
 			sender = &name
 		}
 	}
-	return InboxNotice{Class: class, Sender: sender, Text: text, Meta: row.Details}, true
+	return InboxNotice{Class: class, Sender: sender, Text: text, Meta: row["details"]}, true
 }
 
 func HeartbeatNoticeFields(jobID string, row CustomMessage) (InboxNotice, bool) {

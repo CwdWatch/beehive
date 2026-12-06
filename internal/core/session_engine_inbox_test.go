@@ -105,6 +105,32 @@ func TestInboxNoticeConversions(t *testing.T) {
 	}
 }
 
+func TestChildStatusNoticeFieldsUsesExactWireKeys(t *testing.T) {
+	for _, key := range []string{"CustomType", "Content"} {
+		row := map[string]any{"customType": RlmChildTerminalNoticeCustomType, "content": "done"}
+		if key == "CustomType" {
+			row[key] = row["customType"]
+			delete(row, "customType")
+		} else {
+			row[key] = row["content"]
+			delete(row, "content")
+		}
+		if notice, ok := ChildStatusNoticeFields(row); ok {
+			t.Fatalf("accepted %s: %#v", key, notice)
+		}
+	}
+	row := map[string]any{"customType": RlmChildFailureCustomType, "content": "failed", "Details": map[string]any{"sessionName": "worker"}}
+	notice, ok := ChildStatusNoticeFields(row)
+	if !ok || notice.Class != InboxClassChildFailed || notice.Sender != nil || notice.Meta != nil {
+		t.Fatalf("case-variant details: %#v, %v", notice, ok)
+	}
+	large := json.RawMessage(`{"customType":"rlm_child_failure","content":"failed","details":{"value":9007199254740993}}`)
+	notice, ok = ChildStatusNoticeFields(large)
+	if !ok || notice.Meta.(map[string]any)["value"] != json.Number("9007199254740993") {
+		t.Fatalf("large metadata number: %#v, %v", notice, ok)
+	}
+}
+
 func TestInboxJournalRustBytesAndMalformedReplay(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, InboxJournalFile)
