@@ -22,6 +22,7 @@ web-e2e:
 	mkdir -p target/debug
 	GOFLAGS=$(GOFLAGS) $(GO) build -o target/debug/beehive ./cmd/beehive
 	cd web && npm ci && npx playwright install chromium && BEEHIVE_BIN=$(abspath target/debug/beehive) node e2e/restart.mjs
+	cd web && BEEHIVE_BIN=$(abspath target/debug/beehive) node e2e/no-session.mjs
 
 desktop:
 	sh desktop/install.sh
