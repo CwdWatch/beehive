@@ -40,7 +40,7 @@ assembly, and dependency notices separately.
 | Linux x64 package | Extracted archive booted the supervisor and a separate worker, ran bundled Python, and passed a Chromium daemon-restart smoke. | CI runs worker, Python, and Chromium restart checks against extracted archives. |
 | Linux ARM64 and macOS | Cross-builds passed. Native worker checks are wired in CI for Linux ARM64 and both macOS architectures; hosted results are not yet verified. | Require green native runs on the candidate commit. Tag promotion now requires the matching native workers to pass against the exact release archives. |
 | Saved data and protocols | Focused Rust/Go comparisons covered saved sessions and restart, compaction, billing, and ACP; the Go suite and vet passed at `7c5ea429d`. | Treat these checks as coverage of those cases, not proof of every provider or wire variant. |
-| Rust source removal | The Go-only export above passed with seven assets relocated. | The seven assets have moved; verify the candidate without `crates/` and update any legacy release paths still in use. |
+| Rust source removal | The seven assets moved. CI now builds, tests, and packages an export without `crates/`, Cargo inputs, or `vendor/`. | Require a green export check and update any legacy release paths still in use. |
 
 Do not remove the Rust reference, publish a release, or mark the port complete
 based on the scratch rehearsal alone.

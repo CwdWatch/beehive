@@ -33,19 +33,21 @@ jobs:
             echo "$files"
             exit 1
           fi
-      - name: Vet
-        run: GOFLAGS=-mod=mod go vet ./...
-      - name: Test
-        run: GOFLAGS=-mod=mod go test ./...
-      - name: Build
-        run: GOFLAGS=-mod=mod go build ./...
       - name: Test Go release promotion
         run: python3 -B -m unittest scripts.release.test_go_assets scripts.release.test_catalog_assets
-      - name: Verify the Go release archive
+      - name: Build, test, and verify the Go release without the Rust tree
         run: |
           set -euo pipefail
           scratch=$(mktemp -d)
           trap 'rm -rf "$scratch"' EXIT
+          mkdir "$scratch/source"
+          git archive HEAD -- . \
+            ':(exclude).cargo' ':(exclude)Cargo.lock' ':(exclude)Cargo.toml' \
+            ':(exclude)crates' ':(exclude)deny.toml' ':(exclude)vendor' | tar -x -C "$scratch/source"
+          cd "$scratch/source"
+          GOFLAGS=-mod=mod go vet ./...
+          GOFLAGS=-mod=mod go test ./...
+          GOFLAGS=-mod=mod go build ./...
           make package PACKAGE_OUT="$scratch/package"
           (cd "$scratch/package" && sha256sum -c SHA256SUMS)
           mkdir "$scratch/extracted" "$scratch/home" "$scratch/agent"
