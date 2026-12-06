@@ -41,20 +41,25 @@ export async function openSession(activeSessionId: string): Promise<void> {
 }
 
 type ContinueLaunch = { config: Record<string, unknown>; prompt: CommandBody | null };
-let continueLaunch: { path: string; claim: Promise<ContinueLaunch> } | undefined;
+let continueLaunch: { target: string; claim: Promise<ContinueLaunch> } | undefined;
 
 /** Resume a saved session file (its recorded cwd) and open it. */
 export async function resumeSaved(saved: { path: string; cwd: string; launch?: boolean }): Promise<void> {
+  await openSelectedSession(saved, saved.launch === true);
+}
+
+export async function openSelectedSession(selection: { path: string; cwd: string } | { activeSessionId: string }, staged: boolean): Promise<void> {
+  const target = "path" in selection ? `saved:${selection.path}` : `live:${selection.activeSessionId}`;
   const initialHash = location.hash;
   let id: string;
   try {
     let launch: ContinueLaunch | undefined;
-    if (saved.launch) {
-      if (continueLaunch && continueLaunch.path !== saved.path) {
-        throw new Error("Launch options belong to another saved session");
+    if (staged) {
+      if (continueLaunch && continueLaunch.target !== target) {
+        throw new Error("Launch options belong to another session");
       }
       continueLaunch ??= {
-        path: saved.path,
+        target,
         claim: send<ContinueLaunch>("/initial-launch", { method: "POST" }).catch(error => {
           continueLaunch = undefined;
           throw error;
@@ -63,7 +68,8 @@ export async function resumeSaved(saved: { path: string; cwd: string; launch?: b
       launch = await continueLaunch.claim;
     }
     if (location.hash !== initialHash) return;
-    id = await createSession({ cwd: saved.cwd, sessionPath: saved.path, launchConfig: launch?.config });
+    id = "activeSessionId" in selection ? selection.activeSessionId
+      : await createSession({ cwd: selection.cwd, sessionPath: selection.path, launchConfig: launch?.config });
     if (launch && location.hash === initialHash) {
       // A failed response does not prove that the daemon missed the prompt.
       const prompt = launch.prompt;
@@ -76,7 +82,7 @@ export async function resumeSaved(saved: { path: string; cwd: string; launch?: b
     throw error;
   }
   if (location.hash !== initialHash) return;
-  if (saved.launch) {
+  if (staged) {
     const [route, query] = initialHash.split("?", 2);
     const params = new URLSearchParams(query);
     params.delete("launch");

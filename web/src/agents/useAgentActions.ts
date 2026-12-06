@@ -1,5 +1,5 @@
 import { wire } from "../wire";
-import { deleteSaved, killSession, renameLive, renameSaved, resumeSaved } from "../panels/sessionActions";
+import { deleteSaved, killSession, renameLive, renameSaved, openSelectedSession, resumeSaved } from "../panels/sessionActions";
 import { sessionTitle, isSubagent, type RosterEntry } from "./roster";
 import { toast, errorText } from "../panels/toasts";
 
@@ -84,7 +84,8 @@ export async function runRename(entry: RosterEntry, name: string): Promise<boole
 export async function openEntry(entry: RosterEntry, openLive: (id: string) => void, launch = false): Promise<void> {
   const s = entry.summary;
   try {
-    if (s.activeSessionId) openLive(s.activeSessionId);
+    if (s.activeSessionId && launch) await openSelectedSession({ activeSessionId: s.activeSessionId }, true);
+    else if (s.activeSessionId) openLive(s.activeSessionId);
     else await resumeSaved({ path: str(s.sessionFile) || str(s.path), cwd: str(s.cwd) || "/", launch });
   } catch (error) {
     toast.error(errorText(error));

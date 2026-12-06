@@ -1,5 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { wire } from "../wire";
+import { openEntry } from "../agents/useAgentActions";
 import { resumeSaved } from "./sessionActions";
 
 vi.mock("../wire", async (importOriginal) => ({
@@ -22,7 +23,7 @@ it("reuses claimed launch settings after a failed create", async () => {
     expect(replaceState).not.toHaveBeenCalled();
     const originalHash = location.hash;
     location.hash = "#/sessions?continue=other&launch=1";
-    await expect(resumeSaved({ ...saved, path: "/other.jsonl" })).rejects.toThrow("Launch options belong to another saved session");
+    await expect(resumeSaved({ ...saved, path: "/other.jsonl" })).rejects.toThrow("Launch options belong to another session");
     expect(wire.call).toHaveBeenCalledTimes(1);
     location.hash = originalHash;
     await resumeSaved(saved);
@@ -32,6 +33,28 @@ it("reuses claimed launch settings after a failed create", async () => {
     expect(wire.call).toHaveBeenNthCalledWith(3, { type: "prompt", activeSessionId: "resumed", message: "private fixture" });
     expect(replaceState).toHaveBeenCalledExactlyOnceWith(null, "", "#/sessions?continue=recent");
     expect(location.hash).toBe("#/session/resumed");
+  } finally {
+    vi.mocked(wire.call).mockReset();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("sends a staged picker prompt to a live session without creating it", async () => {
+  const location = { hash: "#/sessions?picker=1&launch=1" };
+  vi.stubGlobal("location", location);
+  const replaceState = vi.fn();
+  vi.stubGlobal("history", { state: null, replaceState });
+  const fetch = vi.fn(async () => new Response(JSON.stringify({ config: { cwd: "/unused" }, prompt: { type: "prompt", message: "fixture" } })));
+  vi.stubGlobal("fetch", fetch);
+  vi.mocked(wire.call).mockResolvedValueOnce({});
+  try {
+    const openLive = vi.fn();
+    await openEntry({ agentId: "live", status: "idle", summary: { activeSessionId: "live" } }, openLive, true);
+    expect(openLive).not.toHaveBeenCalled();
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(wire.call).toHaveBeenCalledExactlyOnceWith({ type: "prompt", message: "fixture", activeSessionId: "live" });
+    expect(replaceState).toHaveBeenCalledExactlyOnceWith(null, "", "#/sessions?picker=1");
+    expect(location.hash).toBe("#/session/live");
   } finally {
     vi.mocked(wire.call).mockReset();
     vi.unstubAllGlobals();
