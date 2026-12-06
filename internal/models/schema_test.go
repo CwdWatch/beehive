@@ -32,6 +32,22 @@ func TestParseModelCatalogRejectsDuplicatesEvenWhenSkipping(t *testing.T) {
 	}
 }
 
+func TestCatalogRepeatedKeysUseLastValue(t *testing.T) {
+	entry := `{"id":"a","name":"A","api":"openai-completions","provider":"p","baseUrl":"","reasoning":false,"input":["text"],"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0},"contextWindow":1,"maxTokens":1}`
+	parse := func(entry string) (ModelCatalogV1, error) {
+		return ParseModelCatalog([]byte(`{"schemaVersion":1,"models":[`+entry+`]}`), Reject)
+	}
+	incompleteCost := strings.Replace(entry, `"contextWindow":1`, `"cost":{},"contextWindow":1`, 1)
+	if _, err := parse(incompleteCost); err == nil {
+		t.Fatal("repeated cost merged with the earlier object")
+	}
+	lastThinkingMap := strings.Replace(entry, `"reasoning":false`, `"reasoning":false,"thinkingLevelMap":{"unknown":"x"},"thinkingLevelMap":{"high":null}`, 1)
+	parsed, err := parse(lastThinkingMap)
+	if err != nil || len(parsed.Models[0].ThinkingLevelMap) != 1 {
+		t.Fatalf("last thinking map: %+v, %v", parsed, err)
+	}
+}
+
 func TestCatalogFieldNamesAndOptionalThinkingMap(t *testing.T) {
 	entry := `{"id":"a","name":"A","api":"openai-completions","provider":"p","baseUrl":"","reasoning":false,"input":["text"],"cost":{"input":0,"output":0,"cacheRead":1,"cacheWrite":0},"contextWindow":1,"maxTokens":1}`
 	parse := func(entry string) (ModelCatalogV1, error) {

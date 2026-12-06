@@ -115,8 +115,14 @@ func parseCatalogEntry(raw json.RawMessage) (Model, error) {
 			return Model{}, invalidCatalogEntry()
 		}
 	}
+	// The reference parses JSON into a value before deserializing an entry, so
+	// repeated object keys use only their last value rather than merging maps.
+	normalized, err := json.Marshal(fields)
+	if err != nil {
+		return Model{}, invalidCatalogEntry()
+	}
 	var entry catalogEntry
-	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder := json.NewDecoder(bytes.NewReader(normalized))
 	decoder.DisallowUnknownFields()
 	if decoder.Decode(&entry) != nil {
 		return Model{}, invalidCatalogEntry()
