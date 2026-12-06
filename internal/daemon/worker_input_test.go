@@ -632,6 +632,31 @@ func TestWorkerGetMessagesElidesImagesOnRequest(t *testing.T) {
 	}
 }
 
+func TestWorkerSessionMessagesDuringTranscriptAppends(t *testing.T) {
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "s1"}, nil)
+	worker.Core.Created = true
+	store := NewSessionFile(t.TempDir(), nil, 0)
+	worker.Core.Store = store
+	message := json.RawMessage(`{"role":"user","content":"entry"}`)
+	start, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		<-start
+		for range 100 {
+			worker.Mu.Lock()
+			store.AppendMessage(message, "")
+			worker.Mu.Unlock()
+		}
+	}()
+	defer func() { <-done }()
+	close(start)
+	for range 100 {
+		if reply := worker.HandleGetSessionMessages(json.RawMessage(`{"start":-1,"limit":1}`)); !reply.Success {
+			t.Fatalf("query during append failed: %+v", reply)
+		}
+	}
+}
+
 func TestWorkerGetSessionMessagesAppliesRoleFilter(t *testing.T) {
 	store := &SessionFile{byID: map[string]int{}}
 	for _, message := range []string{`{"role":"user","content":"question"}`, `{"role":"assistant","content":"answer"}`} {

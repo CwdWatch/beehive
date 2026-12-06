@@ -1191,10 +1191,6 @@ func (w *Worker) HandleGetSessionMessages(payload json.RawMessage) DaemonRespons
 	if err := w.requireCreated(command); err != nil {
 		return responseFailure(nil, command, err.Error(), nil)
 	}
-	core := w.Snapshot()
-	if core.Store == nil {
-		return responseFailure(nil, command, "Session history is unavailable", nil)
-	}
 	var request struct {
 		Start int64    `json:"start"`
 		Limit uint64   `json:"limit"`
@@ -1207,10 +1203,21 @@ func (w *Worker) HandleGetSessionMessages(payload json.RawMessage) DaemonRespons
 	if err != nil {
 		return responseFailure(nil, command, err.Error(), nil)
 	}
-	messages := query.Read(core.Store, core.RunningToolCalls)
+	w.Mu.Lock()
+	if w.Core == nil || w.Core.Store == nil {
+		w.Mu.Unlock()
+		return responseFailure(nil, command, "Session history is unavailable", nil)
+	}
+	if w.Core.ShutdownRequested {
+		w.Mu.Unlock()
+		return responseFailure(nil, command, "Session is shutting down", nil)
+	}
+	store := w.Core.Store
+	path := store.Path
+	messages := query.Read(store, w.Core.RunningToolCalls)
+	w.Mu.Unlock()
 	if messages == nil {
-		store := core.Store
-		full, err := OpenSessionFile(store.Path)
+		full, err := OpenSessionFile(path)
 		if err != nil {
 			return responseFailure(nil, command, err.Error(), nil)
 		}
