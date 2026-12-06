@@ -171,13 +171,19 @@ func (m *SettingsManager) GetImageModel() *string {
 	return &value
 }
 func (m *SettingsManager) GetAllowedModels() []string {
-	if m.merged.allowedModels == nil {
+	if m.global.allowedModels == nil {
 		return nil
 	}
-	return append([]string{}, (*m.merged.allowedModels)...)
+	var patterns []string
+	for _, pattern := range *m.global.allowedModels {
+		if pattern = strings.TrimSpace(pattern); pattern != "" {
+			patterns = append(patterns, pattern)
+		}
+	}
+	return patterns
 }
 func (m *SettingsManager) GetRecentModels() []string {
-	return append([]string(nil), m.global.recentModels...)
+	return append([]string{}, m.merged.recentModels...)
 }
 func (m *SettingsManager) RecordModelUse(provider, model string) {
 	name := provider + "/" + model

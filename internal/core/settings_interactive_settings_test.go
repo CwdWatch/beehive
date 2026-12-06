@@ -90,8 +90,8 @@ func TestInteractiveSettingsPreserveOptionalModelLists(t *testing.T) {
 		t.Fatal(err)
 	}
 	allowed := settings.GetAllowedModels()
-	if allowed == nil || len(allowed) != 0 {
-		t.Fatalf("explicit empty allowlist was lost: %#v", allowed)
+	if allowed != nil {
+		t.Fatalf("empty allowlist should be unrestricted: %#v", allowed)
 	}
 }
 
