@@ -3,8 +3,59 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"path/filepath"
 	"testing"
+	"time"
 )
+
+func TestAbortCompactionAcknowledgesBeforeWorkerReply(t *testing.T) {
+	t.Setenv("BEEHIVE_DAEMON_COMPACTION_ABORT_GRACE_MS", " 1 ")
+	dir := t.TempDir()
+	s, err := NewSupervisor(SupervisorOptions{AgentDir: dir, SocketPath: filepath.Join(dir, "daemon.sock")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const id = "worker"
+	worker := NewResidentWorker(id, WorkerDescriptor{WorkerID: id, RootActiveSessionID: id}, "")
+	requests := newWorkerRequestQueue(1)
+	worker.commandChannel = requests
+	worker.Transition(ConnectionInstalled)
+	worker.Transition(SessionCreated)
+	s.registry.Insert(worker)
+	defer worker.RejectPending("test ended")
+	events := make(chan json.RawMessage, 1)
+	s.subscribers.register(id, "test", events)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	result := make(chan ClientDispatchResult, 1)
+	go func() {
+		connection := &clientConnection{id: "test", pause: NewClientConnectionState()}
+		result <- s.DispatchClientCommand(ctx, connection, `{"id":"abort","type":"abort_compaction","activeSessionId":"worker"}`)
+	}()
+	request, err := requests.receive(ctx)
+	if err != nil || request.CommandType != "abort_compaction" {
+		t.Fatalf("forwarded request = %+v, %v", request, err)
+	}
+	select {
+	case reply := <-result:
+		var response DaemonResponse
+		if len(reply.Frames) != 1 || json.Unmarshal(reply.Frames[0], &response) != nil || !response.Success {
+			t.Fatalf("unexpected abort response: %s", reply.Frames)
+		}
+	case <-ctx.Done():
+		t.Fatal("abort response waited for the worker reply")
+	}
+	worker.ResolvePending(request.RequestID, WorkerReply{Typed: &DaemonResponse{Type: "abort_compaction"}})
+	select {
+	case raw := <-events:
+		var frame struct{ Event struct{ Type, Reason string } }
+		if json.Unmarshal(raw, &frame) != nil || frame.Event.Type != "compaction_end" || frame.Event.Reason != "manual" {
+			t.Fatalf("unexpected fallback event: %s", raw)
+		}
+	case <-ctx.Done():
+		t.Fatal("supervisor ignored the compaction abort grace override")
+	}
+}
 
 func TestLiveSessionStageLeavesOrdinaryPromptToGenericRouter(t *testing.T) {
 	request := clientCommandContext{

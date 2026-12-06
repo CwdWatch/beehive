@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -44,10 +46,11 @@ func (s *CompactionSupervision) ArmAbortedFallback(activeSessionID string) uint6
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.current != nil {
+		s.current.abortRequested = true
 		return s.current.id
 	}
 	s.next++
-	s.current = &inFlightCompaction{id: s.next, activeSessionID: activeSessionID, reason: "requested", abortRequested: true}
+	s.current = &inFlightCompaction{id: s.next, activeSessionID: activeSessionID, reason: "manual", abortRequested: true}
 	return s.next
 }
 
@@ -252,7 +255,17 @@ func (j *TerminalCompactionJournal) Consume(activeSessionID string) error {
 }
 
 // AbortGrace is the wait before the supervisor declares unresolved cancellation terminal.
-func AbortGrace() time.Duration { return time.Duration(AbortGraceMS) * time.Millisecond }
+func AbortGrace() time.Duration {
+	const env = "BEEHIVE_DAEMON_COMPACTION_ABORT_GRACE_MS"
+	raw := strings.TrimPrefix(strings.TrimSpace(os.Getenv(env)), "+")
+	ms, err := strconv.ParseUint(raw, 10, 64)
+	if err != nil || ms == 0 {
+		ms = AbortGraceMS
+	}
+	// Keep very large valid overrides from wrapping into an immediate timer.
+	const maxDuration = time.Duration(1<<63 - 1)
+	return time.Duration(min(ms, uint64(maxDuration/time.Millisecond))) * time.Millisecond
+}
 
 // WatchUnresolvedAbort waits the grace interval, then declares the same aborted epoch
 // only if no end event or replacement run superseded it.

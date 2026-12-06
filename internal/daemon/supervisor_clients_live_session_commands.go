@@ -349,22 +349,16 @@ func (s *Supervisor) abortLiveCompaction(req clientCommandContext) ClientDispatc
 		response, responseErr := reply.TypedResponse()
 		return responseErr == nil && response.Success
 	}
-	if armed {
-		go func() { _ = forward() }()
-	} else {
-		done := make(chan bool, 1)
-		go func() { done <- forward() }()
-		select {
-		case succeeded := <-done:
-			if succeeded {
-				return liveSessionSuccess(req, nil)
-			}
-		case <-time.After(time.Duration(AbortForwardTimeoutMS) * time.Millisecond):
-		}
-		epoch = worker.Compaction().ArmAbortedFallback(worker.Descriptor.RootActiveSessionID)
-	}
 	go func() {
-		timer := time.NewTimer(time.Duration(AbortGraceMS) * time.Millisecond)
+		if armed {
+			go func() { _ = forward() }()
+		} else {
+			if forward() {
+				return
+			}
+			epoch = worker.Compaction().ArmAbortedFallback(worker.DescriptorSnapshot().RootActiveSessionID)
+		}
+		timer := time.NewTimer(AbortGrace())
 		defer timer.Stop()
 		<-timer.C
 		terminal := worker.Compaction().DeclareTerminalIfUnresolved(epoch)
