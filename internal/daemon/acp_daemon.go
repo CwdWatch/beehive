@@ -317,7 +317,21 @@ func AcpHandleIncoming(incoming Incoming, version string, state *AcpDaemonState,
 			sendAcpFrame(sink, ErrorResponse(incoming.ID, INVALID_PARAMS, "Invalid params", map[string]any{"reason": "Unknown ACP session: " + cp.SessionID}))
 			return
 		}
-		if err := AcpApplyWireConfig(backend, hosted.DaemonActiveSessionID, hosted.Config, cp.ConfigID, cp.Value); err != nil {
+		hosted.Config.Queue.Lock()
+		defer hosted.Config.Queue.Unlock()
+		state.mu.Lock()
+		live := state.Session == hosted && !state.SessionCloseDone
+		state.mu.Unlock()
+		if !live {
+			sendAcpFrame(sink, AcpInvalidConfig("ACP session is closed or closing").Response(incoming.ID))
+			return
+		}
+		var options []SessionConfigOption
+		err := AcpApplyWireConfig(backend, hosted.DaemonActiveSessionID, hosted.Config, cp.ConfigID, cp.Value)
+		if err == nil {
+			options, err = AcpRefreshWireConfig(backend, hosted.DaemonActiveSessionID, hosted.Config, hosted.Producer, 0)
+		}
+		if err != nil {
 			if wireErr, ok := err.(AcpWireConfigError); ok {
 				sendAcpFrame(sink, wireErr.Response(incoming.ID))
 			} else {
@@ -325,7 +339,7 @@ func AcpHandleIncoming(incoming Incoming, version string, state *AcpDaemonState,
 			}
 			return
 		}
-		sendAcpFrame(sink, AcpJSONRPCResponse(incoming.ID, map[string]any{}))
+		sendAcpFrame(sink, AcpJSONRPCResponse(incoming.ID, ConfigOptionsValue(options)))
 	default:
 		sendAcpFrame(sink, ErrorResponse(incoming.ID, METHOD_NOT_FOUND, fmt.Sprintf("\"Method not found\": %s", incoming.Method), map[string]any{"method": incoming.Method}))
 	}
