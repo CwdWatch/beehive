@@ -8,6 +8,7 @@ import (
 	"time"
 
 	agent "github.com/csmoke66/beehive/internal/agent"
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 const sideQuestionInstruction = "The user asked this via `/btw` — a temporary side thread cloned from the main conversation to answer a question without interrupting the main work. Tools (including `python_repl`) are deactivated in this side thread and return an error if called; answer using only the conversation context above. The user may send follow-up side questions. Nothing here is added to the main session, so don’t start or plan main-session work from this thread."
@@ -120,6 +121,11 @@ func RunSideQuestion(ctx context.Context, parent *agent.Agent, stream agent.Stre
 			billed.CacheRead += m.Usage.CacheRead
 			billed.CacheWrite += m.Usage.CacheWrite
 			billed.TotalTokens += m.Usage.TotalTokens
+			billed.Cost.Input += m.Usage.Cost.Input
+			billed.Cost.Output += m.Usage.Cost.Output
+			billed.Cost.CacheRead += m.Usage.Cost.CacheRead
+			billed.Cost.CacheWrite += m.Usage.Cost.CacheWrite
+			billed.Cost.Total += m.Usage.Cost.Total
 		}
 		if e.Kind != "messageUpdate" && e.Kind != "messageEnd" {
 			return nil
@@ -145,7 +151,7 @@ func RunSideQuestion(ctx context.Context, parent *agent.Agent, stream agent.Stre
 	}()
 	defer close(watchDone)
 	defer func() {
-		result.Usage = NewModelUsage("side_question", state.Model.Provider, state.Model.ID, ModelTokenUsage{InputTokens: billed.Input, OutputTokens: billed.Output, CacheRead: billed.CacheRead, CacheWrite: billed.CacheWrite, TotalTokens: billed.TotalTokens})
+		result.Usage = NewModelUsage("side_question", state.Model.Provider, state.Model.ID, ModelTokenUsage{InputTokens: billed.Input, OutputTokens: billed.Output, CacheRead: billed.CacheRead, CacheWrite: billed.CacheWrite, TotalTokens: billed.TotalTokens, Cost: types.UsageCost{Input: types.JsNumber(billed.Cost.Input), Output: types.JsNumber(billed.Cost.Output), CacheRead: types.JsNumber(billed.Cost.CacheRead), CacheWrite: types.JsNumber(billed.Cost.CacheWrite), Total: types.JsNumber(billed.Cost.Total)}})
 	}()
 	answer := ""
 	retries := uint32(0)

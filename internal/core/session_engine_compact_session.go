@@ -79,7 +79,7 @@ func (bill *SummaryBill) Add(model types.Model, usage *types.Usage) {
 	}
 	bill.mu.Lock()
 	defer bill.mu.Unlock()
-	accounting := ModelTokenUsage{InputTokens: usage.Input, OutputTokens: usage.Output, CacheRead: usage.CacheRead, CacheWrite: usage.CacheWrite, TotalTokens: usage.TotalTokens}
+	accounting := ModelTokenUsage{InputTokens: usage.Input, OutputTokens: usage.Output, CacheRead: usage.CacheRead, CacheWrite: usage.CacheWrite, TotalTokens: usage.TotalTokens, Cost: usage.Cost}
 	if bill.usage == nil {
 		bill.usage = NewModelUsage("compaction_discarded", model.Provider, model.ID, accounting)
 		return
@@ -89,6 +89,11 @@ func (bill *SummaryBill) Add(model types.Model, usage *types.Usage) {
 	bill.usage.Usage.CacheRead = saturatingAdd(bill.usage.Usage.CacheRead, accounting.CacheRead)
 	bill.usage.Usage.CacheWrite = saturatingAdd(bill.usage.Usage.CacheWrite, accounting.CacheWrite)
 	bill.usage.Usage.TotalTokens = saturatingAdd(bill.usage.Usage.TotalTokens, accounting.TotalTokens)
+	bill.usage.Usage.Cost.Input += accounting.Cost.Input
+	bill.usage.Usage.Cost.Output += accounting.Cost.Output
+	bill.usage.Usage.Cost.CacheRead += accounting.Cost.CacheRead
+	bill.usage.Usage.Cost.CacheWrite += accounting.Cost.CacheWrite
+	bill.usage.Usage.Cost.Total += accounting.Cost.Total
 }
 
 func (bill *SummaryBill) Take() *ModelUsage {

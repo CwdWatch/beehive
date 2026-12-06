@@ -1,5 +1,7 @@
 package core
 
+import "github.com/csmoke66/beehive/internal/types"
+
 // ModelUsageCustomType is the custom transcript entry for a billed model call.
 const ModelUsageCustomType = "model_usage"
 
@@ -13,11 +15,12 @@ type ModelUsage struct {
 
 // ModelTokenUsage is the provider-reported token accounting for a call.
 type ModelTokenUsage struct {
-	InputTokens  uint64 `json:"inputTokens"`
-	OutputTokens uint64 `json:"outputTokens"`
-	CacheRead    uint64 `json:"cacheRead"`
-	CacheWrite   uint64 `json:"cacheWrite"`
-	TotalTokens  uint64 `json:"totalTokens"`
+	InputTokens  uint64          `json:"input"`
+	OutputTokens uint64          `json:"output"`
+	CacheRead    uint64          `json:"cacheRead"`
+	CacheWrite   uint64          `json:"cacheWrite"`
+	TotalTokens  uint64          `json:"totalTokens"`
+	Cost         types.UsageCost `json:"cost"`
 }
 
 // NewModelUsage omits calls that billed no tokens.

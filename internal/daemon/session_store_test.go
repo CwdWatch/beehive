@@ -7,8 +7,26 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/csmoke66/beehive/internal/core"
+	"github.com/csmoke66/beehive/internal/types"
 	"github.com/google/uuid"
 )
+
+func TestReviewUsageSurvivesTranscriptScan(t *testing.T) {
+	row, err := json.Marshal(map[string]any{"type": "custom", "customType": "model_usage", "data": core.ModelUsage{Source: "refine_review", Provider: "openai", ModelID: "m", Usage: core.ModelTokenUsage{InputTokens: 7, OutputTokens: 5, CacheRead: 2, CacheWrite: 1, TotalTokens: 15, Cost: types.UsageCost{Total: 0.25}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "session.jsonl")
+	if err := os.WriteFile(path, append(row, '\n'), 0600); err != nil {
+		t.Fatal(err)
+	}
+	got := readSessionUsage(path)
+	want := SessionUsageTotals{Own: Usage{Input: 7, Output: 5, CacheRead: 2, CacheWrite: 1, TotalTokens: 15, Cost: UsageCost{Total: 0.25}}, Total: Usage{Input: 7, Output: 5, CacheRead: 2, CacheWrite: 1, TotalTokens: 15, Cost: UsageCost{Total: 0.25}}}
+	if got == nil || *got != want {
+		t.Fatalf("usage = %#v, want %#v", got, want)
+	}
+}
 
 func TestWindowedSessionAppendsUUIDsWithoutChangingFullStoreIDs(t *testing.T) {
 	dir := t.TempDir()
