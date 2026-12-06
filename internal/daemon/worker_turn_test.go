@@ -182,6 +182,29 @@ func TestTurnRunnerContinuesQueuedWorkAfterFailure(t *testing.T) {
 	}
 }
 
+func TestTurnRunnerParksBusyWhenQueuedInputIsSuspended(t *testing.T) {
+	state := NewSessionCore("s")
+	state.Busy = true
+	state.QueuedInputSuspended = true
+	state.Steering = []QueuedItem{{Message: "queued"}}
+	mu := &sync.Mutex{}
+	work := make(chan struct{})
+	ctx, cancel := context.WithCancel(context.Background())
+	runner := TurnRunner{Core: state, Mu: mu, Work: work}
+	finished := make(chan struct{})
+	go func() { runner.Run(ctx); close(finished) }()
+	work <- struct{}{}
+	work <- struct{}{} // The first wake has been processed.
+	mu.Lock()
+	busy, queued := state.Busy, len(state.Steering)
+	mu.Unlock()
+	cancel()
+	<-finished
+	if busy || queued != 1 {
+		t.Fatalf("busy = %v, queued = %d; want false and 1", busy, queued)
+	}
+}
+
 func TestTurnRunnerWaitsForCompactionBeforePickup(t *testing.T) {
 	state := NewSessionCore("s")
 	state.Compacting = true
