@@ -2,8 +2,10 @@ package core
 
 import (
 	"encoding/json"
-	"github.com/csmoke66/beehive/internal/types"
+	"fmt"
 	"strings"
+
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 type ScanUsage struct {
@@ -14,6 +16,43 @@ type ScanUsage struct {
 	TotalTokens uint64          `json:"totalTokens"`
 	Cost        types.UsageCost `json:"cost"`
 }
+
+func (u *ScanUsage) UnmarshalJSON(data []byte) error {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return err
+	}
+	var value ScanUsage
+	for key, dst := range map[string]*uint64{
+		"input": &value.Input, "output": &value.Output, "cacheRead": &value.CacheRead,
+		"cacheWrite": &value.CacheWrite, "totalTokens": &value.TotalTokens,
+	} {
+		if raw, ok := fields[key]; ok {
+			if string(raw) == "null" || json.Unmarshal(raw, dst) != nil {
+				return fmt.Errorf("invalid billed token count %s", key)
+			}
+		}
+	}
+	if raw, ok := fields["cost"]; ok {
+		var cost map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &cost); err != nil || cost == nil {
+			return fmt.Errorf("invalid billed usage cost")
+		}
+		for key, dst := range map[string]*types.JsNumber{
+			"input": &value.Cost.Input, "output": &value.Cost.Output, "cacheRead": &value.Cost.CacheRead,
+			"cacheWrite": &value.Cost.CacheWrite, "total": &value.Cost.Total,
+		} {
+			if raw, ok := cost[key]; ok {
+				if string(raw) == "null" || json.Unmarshal(raw, dst) != nil {
+					return fmt.Errorf("invalid billed cost %s", key)
+				}
+			}
+		}
+	}
+	*u = value
+	return nil
+}
+
 type BilledRow struct {
 	Usage types.Usage
 	Model *[2]string

@@ -15,7 +15,8 @@ import (
 	"github.com/csmoke66/beehive/internal/types"
 )
 
-const windowSnapshotVersion = 9
+// Version 10 changes older-path usage accounting, not the transcript format.
+const windowSnapshotVersion = 10
 
 type generation struct {
 	Length  uint64 `json:"len"`

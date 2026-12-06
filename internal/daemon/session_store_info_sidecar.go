@@ -11,7 +11,8 @@ import (
 	"strings"
 )
 
-const sessionInfoSidecarVersion = 3
+// Version 4 rejects malformed billed usage before caching totals.
+const sessionInfoSidecarVersion = 4
 
 type sessionInfoSidecar struct {
 	Version uint32                  `json:"version"`

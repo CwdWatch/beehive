@@ -341,7 +341,9 @@ func runtimeEntries(entries []SessionStoreEntry) []SessionEntry {
 		fields := make(map[string]any, len(entry.Fields))
 		for key, raw := range entry.Fields {
 			var value any
-			if err := json.Unmarshal(raw, &value); err != nil {
+			decoder := json.NewDecoder(bytes.NewReader(raw))
+			decoder.UseNumber()
+			if err := decoder.Decode(&value); err != nil {
 				value = json.RawMessage(append([]byte(nil), raw...))
 			}
 			fields[key] = value

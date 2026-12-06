@@ -3,6 +3,8 @@ package daemon
 import (
 	"encoding/json"
 	"math"
+
+	"github.com/csmoke66/beehive/internal/core"
 )
 
 type usageModelKey struct{ provider, id string }
@@ -127,31 +129,15 @@ func usageAttributionRows(entries []SessionEntry, target string) []Usage {
 	return out
 }
 func billedUsageRow(e SessionEntry) (Usage, *usageModelKey, bool) {
-	fields := e.Fields
-	var raw json.RawMessage
-	if e.Type == "branch_summary" || e.Type == "compaction" {
-		raw = usageRawMessage(fields["usage"])
-	} else if e.Type == "custom" && usageRawString(usageRawMessage(fields["customType"])) == "model_usage" {
-		data := usageRawObject(usageRawMessage(fields["data"]))
-		raw = data["usage"]
-		p, m := usageRawString(data["provider"]), usageRawString(data["modelId"])
-		if p != "" && m != "" {
-			k := usageModelKey{p, m}
-			return rawUsage(raw), &k, len(raw) > 0
-		}
-	} else {
+	row := core.BilledFields(e.Type, e.Fields)
+	if row == nil {
 		return Usage{}, nil, false
 	}
-	if len(raw) == 0 {
-		return Usage{}, nil, false
-	}
-	p, m := usageRawString(usageRawMessage(fields["provider"])), usageRawString(usageRawMessage(fields["modelId"]))
 	var key *usageModelKey
-	if p != "" && m != "" {
-		k := usageModelKey{p, m}
-		key = &k
+	if row.Model != nil {
+		key = &usageModelKey{row.Model[0], row.Model[1]}
 	}
-	return rawUsage(raw), key, true
+	return billedCoreUsage(row), key, true
 }
 
 // ComputeOwnAndTotalUsage folds the selected branch and removes child usage attributed to its assistant rows.

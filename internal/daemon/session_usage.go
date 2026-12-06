@@ -7,6 +7,8 @@ import (
 	"io"
 	"math"
 	"os"
+
+	"github.com/csmoke66/beehive/internal/core"
 )
 
 type UsageCost struct {
@@ -169,58 +171,13 @@ func (e scanEntry) foldInto(s *UsageScan, billed *billedRow) {
 		s.foldBilledRow(billed)
 	}
 }
-func billedStoreRow(e SessionEntry) *billedRow {
-	u, _, ok := billedUsageRow(e)
-	if !ok && e.Type != "compaction" {
-		return nil
-	}
-	if e.Type == "compaction" {
-		raw, _ := json.Marshal(e.Fields["usage"])
-		if len(raw) == 0 || string(raw) == "null" {
-			return nil
-		}
-		_ = json.Unmarshal(raw, &u)
-		return &billedRow{u}
-	}
-	return &billedRow{u}
+func billedCoreUsage(row *core.BilledRow) Usage {
+	u := row.Usage
+	return Usage{Input: u.Input, Output: u.Output, CacheRead: u.CacheRead, CacheWrite: u.CacheWrite,
+		TotalTokens: u.TotalTokens, Cost: UsageCost{Input: float64(u.Cost.Input), Output: float64(u.Cost.Output),
+			CacheRead: float64(u.Cost.CacheRead), CacheWrite: float64(u.Cost.CacheWrite), Total: float64(u.Cost.Total)}}
 }
-func billedLine(t string, fields map[string]json.RawMessage) *billedRow {
-	if t != "compaction" && t != "branch_summary" && t != "custom" {
-		return nil
-	}
-	var e SessionEntry
-	e.Type = t
-	e.Fields = map[string]any{}
-	for k, v := range fields {
-		var x any
-		_ = json.Unmarshal(v, &x)
-		e.Fields[k] = x
-	}
-	if t == "custom" {
-		if usageRawString(fields["customType"]) != "model_usage" {
-			return nil
-		}
-		var d map[string]json.RawMessage
-		_ = json.Unmarshal(fields["data"], &d)
-		var u Usage
-		if json.Unmarshal(d["usage"], &u) != nil {
-			return nil
-		}
-		var p, m string
-		_ = json.Unmarshal(d["provider"], &p)
-		_ = json.Unmarshal(d["modelId"], &m)
-		if p == "" || m == "" {
-			return nil
-		}
-		return &billedRow{u}
-	}
-	raw := fields["usage"]
-	var u Usage
-	if len(raw) == 0 || json.Unmarshal(raw, &u) != nil {
-		return nil
-	}
-	return &billedRow{u}
-}
+
 func scanFile(path string) (*UsageScan, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -233,12 +190,13 @@ func scanFile(path string) (*UsageScan, error) {
 		line, readErr := reader.ReadBytes('\n')
 		line = bytes.TrimSpace(line)
 		if len(line) > 0 {
-			var raw map[string]json.RawMessage
-			if json.Unmarshal(line, &raw) == nil {
-				var e scanEntry
-				if json.Unmarshal(line, &e) == nil {
-					e.foldInto(s, billedLine(e.Type, raw))
+			var e scanEntry
+			if json.Unmarshal(line, &e) == nil {
+				var billed *billedRow
+				if row := core.BilledLine(e.Type, string(line)); row != nil {
+					billed = &billedRow{billedCoreUsage(row)}
 				}
+				e.foldInto(s, billed)
 			}
 		}
 		if readErr == io.EOF {
@@ -275,12 +233,11 @@ func ownUsageSummaryOf(entries []SessionEntry) *SessionUsageSummary {
 		}
 		e.Type = entry.Type
 		e.ID = entry.ID
-		obj := map[string]json.RawMessage{}
-		for k, v := range entry.Fields {
-			b, _ := json.Marshal(v)
-			obj[k] = b
+		var billed *billedRow
+		if row := core.BilledLine(entry.Type, string(raw)); row != nil {
+			billed = &billedRow{billedCoreUsage(row)}
 		}
-		e.foldInto(s, billedStoreRow(entry))
+		e.foldInto(s, billed)
 	}
 	return SessionUsageSummaryFrom(s.totals().Own)
 }

@@ -13,6 +13,8 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"github.com/csmoke66/beehive/internal/core"
 )
 
 // SessionInfo contains metadata used to list a persisted session.
@@ -510,9 +512,6 @@ func foldSessionInfoLine(a *sessionInfoAccumulator, line []byte) bool {
 		TargetID       json.RawMessage `json:"targetId"`
 		ChildUsage     json.RawMessage `json:"childUsage"`
 		AggregateUsage json.RawMessage `json:"aggregateUsage"`
-		Usage          json.RawMessage `json:"usage"`
-		CustomType     json.RawMessage `json:"customType"`
-		Data           json.RawMessage `json:"data"`
 		Message        struct {
 			Role      json.RawMessage `json:"role"`
 			Provider  json.RawMessage `json:"provider"`
@@ -634,27 +633,9 @@ func foldSessionInfoLine(a *sessionInfoAccumulator, line []byte) bool {
 			a.attributedIDs[row.ID] = struct{}{}
 		}
 		a.usageRows[i].usage = aggregate
-	case "compaction", "branch_summary":
-		var usage Usage
-		if json.Unmarshal(row.Usage, &usage) == nil && len(row.Usage) > 0 && row.Usage[0] == '{' {
-			addSessionUsage(&a.billed, usage)
-		}
-	case "custom":
-		if customType, ok := rawJSONString(row.CustomType); !ok || customType != "model_usage" {
-			break
-		}
-		var data struct {
-			Usage    json.RawMessage `json:"usage"`
-			Provider json.RawMessage `json:"provider"`
-			ModelID  json.RawMessage `json:"modelId"`
-		}
-		if json.Unmarshal(row.Data, &data) == nil && len(data.Usage) > 0 && data.Usage[0] == '{' {
-			_, providerOK := rawJSONString(data.Provider)
-			_, modelOK := rawJSONString(data.ModelID)
-			var usage Usage
-			if providerOK && modelOK && json.Unmarshal(data.Usage, &usage) == nil {
-				addSessionUsage(&a.billed, usage)
-			}
+	case "compaction", "branch_summary", "custom":
+		if billed := core.BilledLine(row.Type, string(line)); billed != nil {
+			addSessionUsage(&a.billed, billedCoreUsage(billed))
 		}
 	}
 	return true

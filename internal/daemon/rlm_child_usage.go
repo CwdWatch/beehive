@@ -156,18 +156,8 @@ func ChildUsageBatches(entries []ChildUsageSessionEntry, from int) ([]ChildUsage
 					}
 				}
 				if _, valid := usageFromValue(raw); valid {
-					if row := billedStoreRow(SessionEntry{Type: entry.Type, ID: entry.ID, Fields: entry.Fields}); row != nil {
-						usage = types.Usage{
-							Input: row.usage.Input, Output: row.usage.Output,
-							CacheRead: row.usage.CacheRead, CacheWrite: row.usage.CacheWrite,
-							TotalTokens: row.usage.TotalTokens,
-							Cost: types.UsageCost{
-								Input: types.JsNumber(row.usage.Cost.Input), Output: types.JsNumber(row.usage.Cost.Output),
-								CacheRead: types.JsNumber(row.usage.Cost.CacheRead), CacheWrite: types.JsNumber(row.usage.Cost.CacheWrite),
-								Total: types.JsNumber(row.usage.Cost.Total),
-							},
-						}
-						billed = true
+					if row := core.BilledFields(entry.Type, entry.Fields); row != nil {
+						usage, billed = row.Usage, true
 					}
 				}
 			}
