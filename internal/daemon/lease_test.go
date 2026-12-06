@@ -7,6 +7,21 @@ import (
 	"testing"
 )
 
+func TestLeaseOwnerRejectsMissingOrNullRequiredFields(t *testing.T) {
+	for _, content := range []string{
+		`{"version":1,"token":"token","sessionPath":"session","createdAt":"now"}`,
+		`{"version":1,"token":"token","pid":null,"sessionPath":"session","createdAt":"now"}`,
+	} {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "owner.json"), []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if owner, err := readLeaseOwner(dir); err == nil {
+			t.Fatalf("accepted corrupt owner %s: %#v", content, owner)
+		}
+	}
+}
+
 func TestRuntimeSessionLeaseExcludesSecondOwner(t *testing.T) {
 	root := t.TempDir()
 	session := filepath.Join(root, "nested", "session.jsonl")

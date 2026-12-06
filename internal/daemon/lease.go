@@ -87,6 +87,15 @@ func readLeaseOwner(dir string) (*leaseOwner, error) {
 	if e != nil {
 		return nil, e
 	}
+	var fields map[string]json.RawMessage
+	if e = json.Unmarshal(b, &fields); e != nil {
+		return nil, fmt.Errorf("corrupt session lease owner file: %s: %w", filepath.Join(dir, "owner.json"), e)
+	}
+	for _, key := range []string{"version", "token", "pid", "sessionPath", "createdAt"} {
+		if value, ok := fields[key]; !ok || string(value) == "null" {
+			return nil, fmt.Errorf("corrupt session lease owner file: %s: missing or null %s", filepath.Join(dir, "owner.json"), key)
+		}
+	}
 	var o leaseOwner
 	if e = json.Unmarshal(b, &o); e != nil {
 		return nil, fmt.Errorf("corrupt session lease owner file: %s: %w", filepath.Join(dir, "owner.json"), e)
