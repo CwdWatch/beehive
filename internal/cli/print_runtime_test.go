@@ -4,13 +4,31 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/csmoke66/beehive/internal/core"
+	"github.com/csmoke66/beehive/internal/daemon"
 	"github.com/csmoke66/beehive/internal/types"
 
 	"github.com/csmoke66/beehive/internal/agent"
 )
+
+func TestInlineChildCapsAnswerAtSettlement(t *testing.T) {
+	prefix := strings.Repeat("x", daemon.AnswerTextMaxChars-3)
+	loop := agent.NewAgent(agent.AgentOptions{})
+	loop.SetMessages([]agent.AgentMessage{{Assistant: &agent.AssistantMessage{
+		Content: []agent.AssistantContent{{Text: &agent.TextContent{Text: prefix + "tail"}}},
+	}}})
+	child := &InlineChild{
+		Engine: &core.SessionEngine{Session: &core.AgentSession{Agent: loop}},
+		Node:   &InlineSessionNode{activity: make(chan struct{})},
+	}
+	settleChild(child, "")
+	if got := child.state.AnswerText; got == nil || *got != prefix+"..." {
+		t.Fatal("inline settlement did not cap the answer")
+	}
+}
 
 func TestPrintModeReportsMalformedFauxScriptOnce(t *testing.T) {
 	t.Setenv("BEEHIVE_FAUX_SCRIPT", "{")

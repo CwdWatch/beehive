@@ -250,7 +250,6 @@ const (
 	rlmChildSettleGrace      = 250 * time.Millisecond
 	rlmChildMaxUnreachable   = 150
 	rlmChildRuntimePromptMax = 4096
-	rlmChildAnswerTextMax    = 65536
 )
 
 func (s *SupervisorChildSessions) childState(ctx context.Context, activeID string) (map[string]any, error) {
@@ -351,7 +350,7 @@ func (s *SupervisorChildSessions) refreshRecord(ctx context.Context, childID str
 	if answer != nil && (!r.answerCaptured || r.AnswerPreview == nil) {
 		preview := CompactRLMText(*answer)
 		r.AnswerPreview = &preview
-		capped := TruncateChars(*answer, rlmChildAnswerTextMax)
+		capped := CapText(*answer, AnswerTextMaxChars)
 		r.answerText = &capped
 		r.answerCaptured = true
 	}
@@ -517,7 +516,7 @@ func (s *SupervisorChildSessions) settleFailed(childID, failure string) bool {
 	if exitText != nil && (!r.answerCaptured || r.AnswerPreview == nil) {
 		preview := CompactRLMText(*exitText)
 		r.AnswerPreview = &preview
-		capped := TruncateChars(*exitText, rlmChildAnswerTextMax)
+		capped := CapText(*exitText, AnswerTextMaxChars)
 		r.answerText = &capped
 		r.answerCaptured = true
 	}

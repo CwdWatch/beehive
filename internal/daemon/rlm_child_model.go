@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"unicode"
 
 	"github.com/csmoke66/beehive/internal/core"
 	"github.com/csmoke66/beehive/internal/types"
@@ -36,7 +37,7 @@ func CapText(text string, max int) string {
 	if max <= len([]rune(textEllipsis)) {
 		return string([]rune(textEllipsis)[:max])
 	}
-	return strings.TrimRight(string(runes[:max-len([]rune(textEllipsis))]), " \t\r\n") + textEllipsis
+	return strings.TrimRightFunc(string(runes[:max-len(textEllipsis)]), unicode.IsSpace) + textEllipsis
 }
 func ResolveChildCWD(sessionCWD, requested, operation string) (string, error) {
 	if requested == "" {

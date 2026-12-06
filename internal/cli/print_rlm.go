@@ -385,7 +385,8 @@ func settleChild(child *InlineChild, runError string) {
 		}
 		answerText := text.String()
 		if answerText != "" {
-			answer = &answerText
+			capped := daemon.CapText(answerText, daemon.AnswerTextMaxChars)
+			answer = &capped
 		}
 	}
 	child.stateMu.Lock()

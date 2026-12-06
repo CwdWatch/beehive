@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/csmoke66/beehive/internal/core"
@@ -77,6 +78,32 @@ func TestChildAnswerFallbackUsesOnlyTextBlocks(t *testing.T) {
 	}
 	if got := LastAssistantTextFromFile(path); got != "first second" {
 		t.Fatalf("fallback answer = %q, want %q", got, "first second")
+	}
+}
+
+func TestFailedChildCapsSavedAnswerLikeRust(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "child.jsonl")
+	prefix := strings.Repeat("界", AnswerTextMaxChars-4)
+	answer := prefix + "\u2003more text"
+	row := map[string]any{"type": "message", "message": map[string]any{
+		"role": "assistant", "content": []map[string]any{{"type": "text", "text": answer}},
+	}}
+	data, err := json.Marshal(row)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, append(data, '\n'), 0600); err != nil {
+		t.Fatal(err)
+	}
+	children := NewSupervisorChildSessions(nil, dir, "parent", "")
+	children.Register(ChildRecord{ChildID: "child", SessionFile: &path, rlmChildRecordExtra: rlmChildRecordExtra{factory: true}})
+	if !children.settleFailed("child", "fixture failure") {
+		t.Fatal("child did not settle")
+	}
+	got := children.Find("child").answerText
+	if got == nil || *got != prefix+"..." {
+		t.Fatal("saved answer did not preserve the Unicode prefix, trim the boundary space and append an ellipsis")
 	}
 }
 
