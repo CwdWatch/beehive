@@ -80,19 +80,39 @@ func ReadActiveOrphanProcesses(path string, ownerPID int64) ([]ActiveOrphanProce
 	scan := bufio.NewScanner(f)
 	scan.Buffer(make([]byte, 4096), 4*1024*1024)
 	for scan.Scan() {
-		var r orphanJournalRecord
-		if json.Unmarshal(scan.Bytes(), &r) != nil || r.Version != 1 || int64(r.OwnerPID) != ownerPID || r.PID <= 0 || r.RecordedAt == "" {
+		var fields map[string]json.RawMessage
+		if json.Unmarshal(scan.Bytes(), &fields) != nil || fields == nil {
 			continue
 		}
-		latest[r.PID] = r
+		var version, owner, pid int64
+		var active *bool
+		var recordedAt *string
+		if json.Unmarshal(fields["version"], &version) != nil || version != 1 ||
+			json.Unmarshal(fields["ownerPid"], &owner) != nil || owner != ownerPID ||
+			json.Unmarshal(fields["pid"], &pid) != nil || pid <= 0 ||
+			json.Unmarshal(fields["active"], &active) != nil || active == nil ||
+			json.Unmarshal(fields["recordedAt"], &recordedAt) != nil || recordedAt == nil {
+			continue
+		}
+		r := orphanJournalRecord{PID: int(int32(pid)), Active: *active}
+		var kernelPID *int64
+		if json.Unmarshal(fields["kernelPid"], &kernelPID) == nil && kernelPID != nil {
+			value := int(int32(*kernelPID))
+			r.KernelPID = &value
+		}
+		var startID *string
+		if json.Unmarshal(fields["processStartId"], &startID) == nil {
+			r.ProcessStartID = startID
+		}
+		latest[int(pid)] = r
 	}
 	if e = scan.Err(); e != nil {
 		return nil, e
 	}
 	out := []ActiveOrphanProcess{}
-	for pid, r := range latest {
+	for _, r := range latest {
 		if r.Active {
-			out = append(out, ActiveOrphanProcess{pid, r.KernelPID, r.ProcessStartID})
+			out = append(out, ActiveOrphanProcess{r.PID, r.KernelPID, r.ProcessStartID})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].PID < out[j].PID })
