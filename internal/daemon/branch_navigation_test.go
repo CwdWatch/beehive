@@ -65,6 +65,30 @@ func TestPrepareSessionForkStreamsOlderWindowedBranch(t *testing.T) {
 	}
 }
 
+func TestPrepareSessionForkBeforeRootWritesVersionedHeader(t *testing.T) {
+	dir := t.TempDir()
+	store := NewSessionFile(dir, nil, 2)
+	store.Path = filepath.Join(dir, "source.jsonl")
+	root := store.AppendMessage(json.RawMessage(`{"role":"user","content":"root"}`), NowISO())
+	if err := store.Rewrite(); err != nil {
+		t.Fatal(err)
+	}
+	fork, _, err := PrepareSessionFork(store, root, "before", dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opened, err := OpenSessionFile(fork.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	header := opened.Header
+	if header.Version == nil || *header.Version != *store.Header.Version ||
+		header.RLMDepth == nil || *header.RLMDepth != 2 ||
+		header.ParentSession == nil || *header.ParentSession != store.Path || len(opened.Entries) != 0 {
+		t.Fatalf("unexpected fork: header=%+v, entries=%v", header, opened.Entries)
+	}
+}
+
 func TestPrepareSessionForkRejectsNonUserReplayTarget(t *testing.T) {
 	store := &SessionFile{Header: SessionHeader{ID: "source"}, Entries: []SessionStoreEntry{{ID: "tool-1", Type: "tool_call"}}, byID: map[string]int{"tool-1": 0}, LeafID: "tool-1"}
 	if _, _, err := PrepareSessionFork(store, "tool-1", "before", ""); err == nil {

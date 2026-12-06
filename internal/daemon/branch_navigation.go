@@ -182,24 +182,16 @@ func PrepareSessionFork(source *SessionFile, entryID, position, sessionDir strin
 		}
 		return forked, selectedText, nil
 	}
-	depth := uint64(0)
+	depth := uint32(0)
 	if store.Header.RLMDepth != nil {
-		depth = *store.Header.RLMDepth
+		depth = uint32(*store.Header.RLMDepth)
 	}
-	header := SessionHeader{ID: newBranchedSessionID(), Timestamp: NowISO(), CWD: store.Header.CWD, RLMDepth: &depth}
-	if store.Path != "" {
-		parent := store.Path
-		header.ParentSession = &parent
-		if git := core.CaptureGitContext(header.CWD); git != nil {
-			header.Git, _ = json.Marshal(git)
-		}
-	}
-	forked := &SessionFile{Header: header, byID: make(map[string]int)}
+	forked := NewSessionFile(store.Header.CWD, optionalString(store.Path), depth)
 	if store.Path != "" {
 		if sessionDir == "" {
 			sessionDir = filepath.Dir(store.Path)
 		}
-		forked.Path = SessionPath(sessionDir, header.ID)
+		forked.Path = SessionPath(sessionDir, forked.Header.ID)
 		if err := forked.Rewrite(); err != nil {
 			return nil, nil, err
 		}
