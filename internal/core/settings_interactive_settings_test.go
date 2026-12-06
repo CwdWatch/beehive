@@ -18,6 +18,17 @@ func newInteractiveSettings(t *testing.T, global, project string) (*SettingsMana
 	return NewSettingsManager(storage), storage
 }
 
+func TestRetryPolicyPreservesLargeIntegerSettings(t *testing.T) {
+	settings, _ := newInteractiveSettings(t, `{"retry":{"baseDelayMs":9007199254740993,"provider":{"maxRetryDelayMs":18446744073709551615}}}`, `{}`)
+	got := settings.GetProviderRetryPolicy()
+	want := DefaultProviderRetryPolicy
+	want.BaseDelayMS = 9007199254740993
+	want.MaxRetryDelayMS = ^uint64(0)
+	if got != want {
+		t.Fatalf("provider retry policy = %#v, want %#v", got, want)
+	}
+}
+
 func TestProviderRetryAndFailoverPoliciesUseMergedSettings(t *testing.T) {
 	settings, _ := newInteractiveSettings(t,
 		`{"retry":{"enabled":false,"maxRetries":4294967297,"baseDelayMs":250,"provider":{"maxRetryDelayMs":9000},"failover":{"enabled":false,"maxRetries":2,"baseDelayMs":300,"maxDelayMs":5000}}}`,

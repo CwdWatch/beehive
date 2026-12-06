@@ -1,6 +1,7 @@
 package core
 
 import (
+	"bytes"
 	"encoding/json"
 
 	"github.com/csmoke66/beehive/internal/types"
@@ -11,8 +12,12 @@ func DeepMerge(base, overrides Settings) Settings {
 	a, _ := json.Marshal(base)
 	b, _ := json.Marshal(overrides)
 	var left, right any
-	_ = json.Unmarshal(a, &left)
-	_ = json.Unmarshal(b, &right)
+	leftDecoder := json.NewDecoder(bytes.NewReader(a))
+	leftDecoder.UseNumber()
+	_ = leftDecoder.Decode(&left)
+	rightDecoder := json.NewDecoder(bytes.NewReader(b))
+	rightDecoder.UseNumber()
+	_ = rightDecoder.Decode(&right)
 	merged := mergeSettingsValue(left, right)
 	data, _ := json.Marshal(merged)
 	return FromValueLenient(data)
