@@ -661,23 +661,22 @@ func rawMessageText(raw json.RawMessage) string {
 	if json.Unmarshal(raw, &text) == nil {
 		return text
 	}
-	var parts []struct {
-		Type string `json:"type"`
-		Text string `json:"text"`
-	}
+	var parts []json.RawMessage
 	if json.Unmarshal(raw, &parts) != nil {
 		return ""
 	}
-	var b strings.Builder
-	for _, p := range parts {
-		if p.Type == "text" {
-			if b.Len() > 0 {
-				b.WriteByte(' ')
-			}
-			b.WriteString(p.Text)
+	texts := make([]string, 0, len(parts))
+	for _, rawPart := range parts {
+		var part map[string]json.RawMessage
+		if json.Unmarshal(rawPart, &part) != nil {
+			continue
+		}
+		kind, _ := rawJSONString(part["type"])
+		if text, ok := rawJSONString(part["text"]); kind == "text" && ok {
+			texts = append(texts, text)
 		}
 	}
-	return b.String()
+	return strings.Join(texts, " ")
 }
 
 func sameSessionCWD(left, right string) bool {
