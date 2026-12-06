@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 func TestWindowSnapshotRejectsMalformedSidecar(t *testing.T) {
@@ -67,4 +69,39 @@ func TestWindowSnapshotRejectsMalformedSidecar(t *testing.T) {
 		t.Fatal("valid cache rejected")
 	}
 	evictLiveWindowSnapshot(path)
+}
+
+func TestWindowSnapshotNullFirstUserAfterRestart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "session.jsonl")
+	if err := os.WriteFile(path, []byte("{}\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	generation, err := generationForFile(file, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.Marshal(windowSnapshot{Version: windowSnapshotVersion, Generation: generation})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cachePath(path), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	snapshot := loadWindowSnapshot(path, file, &WindowReadStats{})
+	if snapshot == nil {
+		t.Fatal("valid cache rejected")
+	}
+	var entry types.FileEntry
+	if err := json.Unmarshal([]byte(`{"type":"message","id":"u","parentId":"p","message":{"role":"user","content":"hello"}}`), &entry); err != nil {
+		t.Fatal(err)
+	}
+	updateWindowSnapshot(snapshot, entry)
+	if string(snapshot.FirstUser) != `{"role":"user","content":"hello"}` {
+		t.Fatalf("first user = %s", snapshot.FirstUser)
+	}
 }

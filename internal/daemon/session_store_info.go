@@ -672,7 +672,7 @@ func rawMessageText(raw json.RawMessage) string {
 			continue
 		}
 		kind, _ := rawJSONString(part["type"])
-		if text, ok := rawJSONString(part["text"]); kind == "text" && ok {
+		if text, ok := rawJSONString(part["text"]); kind == "text" && ok && !bytes.Equal(bytes.TrimSpace(part["text"]), []byte("null")) {
 			texts = append(texts, text)
 		}
 	}

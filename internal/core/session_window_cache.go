@@ -196,6 +196,9 @@ func loadWindowSnapshot(path string, file *os.File, stats *WindowReadStats) *win
 	if !validSnapshotFields(data) || json.Unmarshal(data, &snapshot) != nil || snapshot.Version != windowSnapshotVersion || !validGeneration(snapshot.Generation, file, path) {
 		return nil
 	}
+	if bytes.Equal(bytes.TrimSpace(snapshot.FirstUser), []byte("null")) {
+		snapshot.FirstUser = nil
+	}
 	windowSnapshots.Lock()
 	windowSnapshots.values[path] = snapshot
 	windowSnapshots.Unlock()
