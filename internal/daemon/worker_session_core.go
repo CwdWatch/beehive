@@ -164,7 +164,7 @@ func (c *SessionCore) PersistGoalState(goal any) {
 func (c *SessionCore) NextEventSequence() uint64 { c.LastEventSequence++; return c.LastEventSequence }
 func (c *SessionCore) SessionEventPayload(event json.RawMessage) ([]byte, error) {
 	sequence := c.NextEventSequence()
-	meta := map[string]any{"activeSessionId": c.ActiveSessionID, "sequence": sequence, "generation": c.Generation}
+	meta := CreateDaemonEventMeta(c.ActiveSessionID, sequence, nil, &c.Generation)
 	return json.Marshal(map[string]any{"type": "session_event", "activeSessionId": c.ActiveSessionID, "event": event, "meta": meta})
 }
 

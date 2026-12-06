@@ -1,8 +1,11 @@
 package daemon
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
+
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 func TestBackgroundWakePauseAndPriorityOverride(t *testing.T) {
@@ -63,6 +66,35 @@ func TestCompactionClockSaturates(t *testing.T) {
 	core.stopCompactionClockAt(base.Add(2 * time.Millisecond))
 	if core.CompactionActiveMS != ^uint64(0) {
 		t.Fatalf("settled clock wrapped: %d", core.CompactionActiveMS)
+	}
+}
+
+func TestSessionEventPayloadUsesCanonicalMetadata(t *testing.T) {
+	core := NewSessionCore("session-a")
+	core.Generation = "generation-b"
+	payload, err := core.SessionEventPayload(json.RawMessage(`{"type":"agent_start"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var frame struct {
+		Meta struct {
+			ID              string                   `json:"id"`
+			Protocol        types.DaemonProtocolInfo `json:"protocol"`
+			ActiveSessionID string                   `json:"activeSessionId"`
+			Sequence        uint64                   `json:"sequence"`
+			Cursor          struct {
+				Generation string `json:"generation"`
+				Sequence   uint64 `json:"sequence"`
+			} `json:"cursor"`
+			EmittedAt string `json:"emittedAt"`
+		} `json:"meta"`
+	}
+	if err := json.Unmarshal(payload, &frame); err != nil {
+		t.Fatal(err)
+	}
+	m := frame.Meta
+	if m.ID != "session-a:1" || m.Protocol != CurrentProtocolInfo() || m.ActiveSessionID != "session-a" || m.Sequence != 1 || m.Cursor.Generation != "generation-b" || m.Cursor.Sequence != 1 || m.EmittedAt == "" {
+		t.Fatalf("metadata: %s", payload)
 	}
 }
 
