@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	agent "github.com/csmoke66/beehive/internal/agent"
+	"reflect"
 	"testing"
 	"time"
 )
@@ -24,5 +25,64 @@ func TestAutoRetryEndsSuccessfullyAfterRetry(t *testing.T) {
 	}
 	if len(events) != 2 || events[0].Kind != "start" || events[1].Kind != "end" || !events[1].Success {
 		t.Fatalf("events=%#v", events)
+	}
+}
+
+func TestAutoRetryCompletionEvents(t *testing.T) {
+	failure := &agent.AssistantMessage{StopReason: agent.StopReasonError, ErrorMessage: ptrString("down"), Diagnostics: []agent.AssistantMessageDiagnostic{{Kind: "provider_stream_failure", Details: map[string]any{"kind": "network"}}}}
+	cancelled := "Retry cancelled"
+	down := "down"
+	for _, tc := range []struct {
+		name         string
+		maxRetries   uint32
+		cancelBefore bool
+		waitOK       bool
+		wantCalls    int
+		wantStop     agent.StopReason
+		wantEvents   []AutoRetryEvent
+	}{
+		{name: "cancelled before retry", maxRetries: 1, cancelBefore: true, wantCalls: 1, wantStop: agent.StopReasonAborted, wantEvents: []AutoRetryEvent{{Kind: "end", Aborted: true, FinalError: &cancelled}}},
+		{name: "cancelled during wait", maxRetries: 1, wantCalls: 1, wantStop: agent.StopReasonAborted, wantEvents: []AutoRetryEvent{{Kind: "start", Attempt: 1, MaxAttempts: 1, ErrorMessage: "down", Reason: RetryStartReason{Quick: true}}, {Kind: "end", Attempt: 1, Aborted: true, FinalError: &cancelled}}},
+		{name: "zero budget", waitOK: true, wantCalls: 1, wantStop: agent.StopReasonError, wantEvents: []AutoRetryEvent{{Kind: "end", FinalError: &down}}},
+		{name: "budget exhausted", maxRetries: 1, waitOK: true, wantCalls: 2, wantStop: agent.StopReasonError, wantEvents: []AutoRetryEvent{{Kind: "start", Attempt: 1, MaxAttempts: 1, ErrorMessage: "down", Reason: RetryStartReason{Quick: true}}, {Kind: "end", Attempt: 1, FinalError: &down}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			if tc.cancelBefore {
+				cancel()
+			}
+			calls := 0
+			var events []AutoRetryEvent
+			got, err := RunTurnWithAutoRetry(ctx, ProviderRetryPolicy{Enabled: true, MaxRetries: tc.maxRetries}, 0,
+				func() (*agent.AssistantMessage, error) { calls++; return failure, nil },
+				func(event AutoRetryEvent) error { events = append(events, event); return nil },
+				func(context.Context, time.Duration) bool { return tc.waitOK }, nil, nil)
+			if err != nil || got == nil || got.StopReason != tc.wantStop || calls != tc.wantCalls || !reflect.DeepEqual(events, tc.wantEvents) {
+				t.Fatalf("got=%+v err=%v calls=%d events=%+v; want stop=%v calls=%d events=%+v", got, err, calls, events, tc.wantStop, tc.wantCalls, tc.wantEvents)
+			}
+		})
+	}
+}
+
+func TestAutoRetryParksOverCapBeforeBudgetExhaustion(t *testing.T) {
+	failure := &agent.AssistantMessage{StopReason: agent.StopReasonError, ErrorMessage: ptrString("quota"), Diagnostics: []agent.AssistantMessageDiagnostic{{Kind: "provider_stream_failure", Details: map[string]any{"kind": "rate_limit", "retryAfterMs": uint64(2000)}}}}
+	status := "parked"
+	abort := "Provider requested a 2s wait before retrying (above retry.provider.maxRetryDelayMs=1000ms)"
+	var events []AutoRetryEvent
+	parkCalls := 0
+	got, err := RunTurnWithAutoRetry(context.Background(), ProviderRetryPolicy{Enabled: true, MaxRetryDelayMS: 1000}, 0,
+		func() (*agent.AssistantMessage, error) { return failure, nil },
+		func(event AutoRetryEvent) error { events = append(events, event); return nil }, nil,
+		func(message *agent.AssistantMessage, reason string) *ProviderParkOutcome {
+			parkCalls++
+			if message != failure || reason != abort {
+				t.Fatalf("park message=%+v reason=%q", message, reason)
+			}
+			return &ProviderParkOutcome{StatusMessage: status}
+		}, nil)
+	want := []AutoRetryEvent{{Kind: "end", FinalError: &status}}
+	if err != nil || got != failure || parkCalls != 1 || !reflect.DeepEqual(events, want) {
+		t.Fatalf("got=%+v err=%v parkCalls=%d events=%+v", got, err, parkCalls, events)
 	}
 }
