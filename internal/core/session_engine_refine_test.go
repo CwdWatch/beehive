@@ -85,7 +85,7 @@ func (*refineUsageStore) ObserveBilledRows(context.Context, func(BilledRow)) err
 func TestRecordedRefinerCallPersistsUsageAndReturnsReply(t *testing.T) {
 	store := &refineUsageStore{}
 	session := &SessionManager{sessionID: "session-1"}
-	want := types.AssistantMessage{Provider: "served-provider", Model: "served-model", Usage: types.Usage{Input: 7, Output: 5, CacheRead: 2, CacheWrite: 1, TotalTokens: 15}}
+	want := types.AssistantMessage{Provider: "served-provider", Model: "served-model", Usage: types.Usage{Input: 7, Output: 5, CacheRead: 2, CacheWrite: 1, TotalTokens: 15, Cost: types.UsageCost{Input: 1, Output: 2, CacheRead: 3, CacheWrite: 4, Total: 10}}}
 	call := RecordedRefinerCall(func(types.Model, string, string) (types.AssistantMessage, error) {
 		return want, nil
 	}, "refine_review", session, store)
@@ -99,7 +99,7 @@ func TestRecordedRefinerCallPersistsUsageAndReturnsReply(t *testing.T) {
 	}
 	wantUsage := ModelUsage{
 		Source: "refine_review", Provider: "served-provider", ModelID: "served-model",
-		Usage: ModelTokenUsage{InputTokens: 7, OutputTokens: 5, CacheRead: 2, CacheWrite: 1, TotalTokens: 15},
+		Usage: ModelTokenUsage{InputTokens: 7, OutputTokens: 5, CacheRead: 2, CacheWrite: 1, TotalTokens: 15, Cost: types.UsageCost{Input: 1, Output: 2, CacheRead: 3, CacheWrite: 4, Total: 10}},
 	}
 	if len(store.modelUsage) != 1 || !reflect.DeepEqual(store.modelUsage[0], wantUsage) {
 		t.Fatalf("recorded usage = %#v, want %#v", store.modelUsage, wantUsage)

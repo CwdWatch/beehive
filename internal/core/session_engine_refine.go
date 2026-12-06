@@ -208,7 +208,7 @@ func RecordedRefinerCall(call RefinerFn, source string, session *SessionManager,
 			usage := NewModelUsage(source, reply.Provider, reply.Model, ModelTokenUsage{
 				InputTokens: reply.Usage.Input, OutputTokens: reply.Usage.Output,
 				CacheRead: reply.Usage.CacheRead, CacheWrite: reply.Usage.CacheWrite,
-				TotalTokens: reply.Usage.TotalTokens,
+				TotalTokens: reply.Usage.TotalTokens, Cost: reply.Usage.Cost,
 			})
 			if usage != nil {
 				sessionID := ""
