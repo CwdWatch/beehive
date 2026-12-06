@@ -2,7 +2,6 @@ package core
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"github.com/csmoke66/beehive/internal/types"
 	"os"
@@ -114,7 +113,7 @@ func RouterModels() *PluginListing {
 		l.Errors = []string{fmt.Sprintf("plugins could not be listed: %v", e)}
 	} else {
 		var w pluginListingWire
-		if e = json.Unmarshal(out, &w); e != nil {
+		if e = decodePluginListing(out, &w); e != nil {
 			l.Errors = []string{fmt.Sprintf("unreadable plugin listing: %v", e)}
 		} else {
 			for _, x := range w.Models {
