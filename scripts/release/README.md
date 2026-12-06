@@ -1,36 +1,34 @@
 # Release publication
 
-Eligible main commits still produce unique beta versions and tags through
-`nightly.yml`. `release.yml` retains the five-platform build/reuse routes and
-publishes versioned installer payloads to R2. Only stable tags create individual
-GitHub releases; beta tags refresh the single prerelease named `nightly`.
+`.github/workflows/release.yml` builds the Go binary on pushes to `main` and on
+stable (`vX.Y.Z`) and beta (`vX.Y.Z-beta*`) tags. A main push only builds; it
+does not create a tag or publish a release. On a tag, the workflow validates
+the tag, audits Go dependencies, and packages four targets: Linux and macOS,
+each for amd64 and arm64. Each package is an installer-compatible tarball with a
+per-archive SHA-256 sidecar and a `binaries.json` manifest.
 
-For future beta versions, the public R2 prefix
-`releases/v<version>/` retains the entire published payload: platform tarballs,
-Linux debug decoders, SHA256SUMS, merged manifest,
-beta.json, and per-target SPDX SBOMs. Audit files upload before channel pointers
-advance, even when a newer main commit has superseded the build. The existing
-provenance attestation step continues to cover tarballs and decoders. The rolling
-nightly release also carries the full current payload and checksums.
-After a successful nightly asset publication, the same serialized refresh moves
-`refs/tags/nightly` to `manifest.json`'s verified build commit and updates the
-release title/notes with the version, source commit, and refresh time. It never
-uses a newly read main HEAD. Failed uploads leave the existing tag unchanged;
-a failed tag/metadata update fails the job and can be repaired by rerunning the
-same version. GitHub's original release publication date is not rewritten.
+After all four builds succeed, `scripts/release/go_assets.py` verifies the
+complete matrix, tag and target metadata, archive and executable checksums,
+and executable presence. It collects the tarballs and sidecars and writes a
+merged `manifest.json` and `SHA256SUMS`. The workflow attests the tarballs and
+attaches those files to the GitHub release for the original tag. Beta tags are
+prereleases; stable tags are not. This workflow does not publish to R2 or move
+a rolling `nightly` tag.
 
-Installers keep using the R2 channel manifests and
-versioned payload paths anonymously; they do not require per-beta GitHub release
-objects. Consumers of `/releases/download/v<beta>/...` must use the public R2
-versioned prefix for future beta builds, or `nightly` for its current payload.
-Stable GitHub asset URLs retain their existing behavior.
+## Local validation
 
-No historical releases or assets are removed. Versioned nightly asset names
-continue to accumulate; retention and historical cleanup require a separate
-decision. The R2 channel comparator repair remains in PR #3452; this change only
-hardens the independent rolling GitHub newest-wins guard.
+Run the focused asset-promotion tests without publishing or network access:
 
-`python3 scripts/release/test_release_publication.py` executes the workflow shell
-against local GitHub/R2 fakes, including stale reruns, failed reads, complete
-payloads, interrupted bootstrap, and superseded beta archival. It performs no
-network requests or real publication.
+```sh
+python3 -B -m unittest scripts.release.test_go_assets
+```
+
+For a local Go build, use the workflow's module mode:
+
+```sh
+GOFLAGS=-mod=mod go build -o /dev/null ./cmd/beehive
+```
+
+The repository also contains Rust-era packaging and publication helpers. They
+are not the Go tag promotion path described above; in particular,
+`release-publish.yml` is not called by the current `release.yml`.
