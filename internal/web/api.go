@@ -44,11 +44,15 @@ func readObject(path string) (map[string]json.RawMessage, error) {
 	if strings.TrimSpace(string(b)) == "" {
 		return map[string]json.RawMessage{}, nil
 	}
-	var m map[string]json.RawMessage
-	e = json.Unmarshal(b, &m)
-	if e == nil && m == nil {
-		e = fmt.Errorf("%s is not a JSON object", path)
+	var value json.RawMessage
+	if e = json.Unmarshal(b, &value); e != nil {
+		return nil, e
 	}
+	if value[0] != '{' {
+		return nil, fmt.Errorf("%s is not a JSON object", path)
+	}
+	var m map[string]json.RawMessage
+	e = json.Unmarshal(value, &m)
 	return m, e
 }
 func (s *appState) settings(w http.ResponseWriter, r *http.Request) {
