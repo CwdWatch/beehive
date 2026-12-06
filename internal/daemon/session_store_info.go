@@ -553,13 +553,15 @@ func foldSessionInfoLine(a *sessionInfoAccumulator, line []byte) bool {
 		}
 	case "session_state":
 		var x struct {
-			Status string `json:"status"`
+			Status json.RawMessage `json:"status"`
 		}
-		if json.Unmarshal(row.State, &x) == nil && x.Status != "" {
-			if x.Status == "hidden" || x.Status == "sleep" {
-				x.Status = "archived"
+		if json.Unmarshal(row.State, &x) == nil {
+			if status, ok := rawJSONString(x.Status); ok && !bytes.Equal(bytes.TrimSpace(x.Status), []byte("null")) {
+				if status == "hidden" || status == "sleep" {
+					status = "archived"
+				}
+				a.info.State = &status
 			}
-			a.info.State = &x.Status
 		}
 	case "model_change":
 		provider, providerOK := rawJSONString(row.Provider)

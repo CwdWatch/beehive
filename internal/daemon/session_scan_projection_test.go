@@ -12,3 +12,19 @@ func TestSessionScanFirstMessageIgnoresNonTextBlocks(t *testing.T) {
 		t.Fatalf("first message = %q, count = %d", a.info.FirstMessage, a.info.MessageCount)
 	}
 }
+
+func TestSessionScanStateAcceptsEmptyString(t *testing.T) {
+	a := sessionInfoAccumulator{}
+	for _, line := range []string{
+		`{"type":"session_state","id":"a","timestamp":"t","state":{"status":"hidden"}}`,
+		`{"type":"session_state","id":"b","timestamp":"t","state":{"status":""}}`,
+		`{"type":"session_state","id":"c","timestamp":"t","state":{"status":null}}`,
+	} {
+		if !foldSessionInfoLine(&a, []byte(line)) {
+			t.Fatal("scan failed")
+		}
+	}
+	if a.info.State == nil || *a.info.State != "" {
+		t.Fatalf("state = %v, want empty string", a.info.State)
+	}
+}
