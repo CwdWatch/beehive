@@ -632,13 +632,15 @@ func settleTranscriptCut(rows []transcriptDisplayRow, cut int) int {
 			var blocks []map[string]json.RawMessage
 			_ = json.Unmarshal(m["content"], &blocks)
 			for _, b := range blocks {
-				if rawStringValue(b["type"]) == "toolCall" {
-					id := rawStringValue(b["id"])
+				if id, ok := rawJSONString(b["id"]); ok && rawStringValue(b["type"]) == "toolCall" {
 					pending[id] = append(pending[id], i)
 				}
 			}
 		case "toolResult":
-			id := rawStringValue(m["toolCallId"])
+			id, ok := rawJSONString(m["toolCallId"])
+			if !ok {
+				continue
+			}
 			stack := pending[id]
 			if len(stack) > 0 {
 				pairs = append(pairs, pair{stack[len(stack)-1], i})

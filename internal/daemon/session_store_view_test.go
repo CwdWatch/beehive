@@ -191,24 +191,39 @@ func TestCompactionProjectionSeparatesContextFromDisplay(t *testing.T) {
 }
 
 func TestTranscriptPageUsesExclusiveAnchorToKeepToolPairTogether(t *testing.T) {
-	store := NewSessionFile(t.TempDir(), nil, 0)
-	const stamp = "2026-01-01T00:00:00Z"
-	first := store.AppendMessage(viewTestMessage("user", "start"), stamp)
-	call := store.AppendMessage(json.RawMessage(`{"role":"assistant","content":[{"type":"toolCall","id":"c"}]}`), stamp)
-	note := store.AppendMessage(viewTestMessage("user", "while running"), stamp)
-	result := store.AppendMessage(json.RawMessage(`{"role":"toolResult","toolCallId":"c","content":"done"}`), stamp)
 	for _, tc := range []struct {
-		page        TranscriptPage
-		first, last string
-		length      int
+		name, callID, resultID string
+		paired                 bool
 	}{
-		{TranscriptPage{From: "end", Before: &result, Limit: 1}, call, note, 2},
-		{TranscriptPage{From: "start", Until: &result, Limit: 2}, first, first, 1},
+		{"valid", `,"id":"c"`, `,"toolCallId":"c"`, true},
+		{"empty strings", `,"id":""`, `,"toolCallId":""`, true},
+		{"invalid", "", `,"toolCallId":null`, false},
 	} {
-		page := store.TranscriptPage(tc.page)
-		if page == nil || len(page.Messages) != tc.length || *page.FirstEntryID != tc.first || *page.LastEntryID != tc.last || !page.More {
-			t.Errorf("%s anchor split a tool-call boundary: %#v", tc.page.From, page)
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			store := NewSessionFile(t.TempDir(), nil, 0)
+			const stamp = "2026-01-01T00:00:00Z"
+			first := store.AppendMessage(viewTestMessage("user", "start"), stamp)
+			call := store.AppendMessage(json.RawMessage(`{"role":"assistant","content":[{"type":"toolCall"`+tc.callID+`}]}`), stamp)
+			note := store.AppendMessage(viewTestMessage("user", "while running"), stamp)
+			result := store.AppendMessage(json.RawMessage(`{"role":"toolResult","content":"done"`+tc.resultID+`}`), stamp)
+			backFirst, backLength, forwardLast, forwardLength := call, 2, first, 1
+			if !tc.paired {
+				backFirst, backLength, forwardLast, forwardLength = note, 1, call, 2
+			}
+			for _, tc := range []struct {
+				page        TranscriptPage
+				first, last string
+				length      int
+			}{
+				{TranscriptPage{From: "end", Before: &result, Limit: 1}, backFirst, note, backLength},
+				{TranscriptPage{From: "start", Until: &result, Limit: 2}, first, forwardLast, forwardLength},
+			} {
+				page := store.TranscriptPage(tc.page)
+				if page == nil || len(page.Messages) != tc.length || *page.FirstEntryID != tc.first || *page.LastEntryID != tc.last || !page.More {
+					t.Errorf("%s anchor split a tool-call boundary: %#v", tc.page.From, page)
+				}
+			}
+		})
 	}
 }
 
