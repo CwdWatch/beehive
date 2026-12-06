@@ -2,8 +2,54 @@ package core
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
+	"runtime"
 	"testing"
+	"testing/synctest"
 )
+
+func TestProvisionerDisposalWaitsForBootstrapOwner(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a shell fixture for uv")
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "uv"), []byte("#!/bin/sh\nexit 1\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	t.Setenv("BEEHIVE_KERNEL_VENV", filepath.Join(dir, "venv"))
+	t.Setenv("BEEHIVE_KERNEL_PYTHON", "")
+	synctest.Test(t, func(t *testing.T) {
+		p := NewIpythonKernelProvisioner(KernelProvisionerOptions{CWD: t.TempDir()})
+		entered, release := make(chan struct{}), make(chan struct{})
+		go func() {
+			_, _ = p.Ensure(func(progress string) {
+				if progress == "› setting up python kernel (one-time, ~30s)…" {
+					close(entered)
+					<-release
+				}
+			}, nil)
+		}()
+		synctest.Wait()
+		select {
+		case <-entered:
+		default:
+			close(release)
+			t.Fatal("bootstrap never entered the fixture")
+		}
+		disposed := make(chan struct{})
+		go func() { p.Dispose(nil); close(disposed) }()
+		synctest.Wait()
+		select {
+		case <-disposed:
+			t.Error("disposal returned while startup still owned bootstrap work")
+		default:
+		}
+		close(release)
+		<-disposed
+	})
+}
 
 func TestRetiredSpawnFailureDoesNotInvalidateReplacementStart(t *testing.T) {
 	manager := NewReplKernelManager(KernelManagerOptions{})

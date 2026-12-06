@@ -15,6 +15,7 @@ type KernelStartOptions struct {
 	Signal              *AbortSignal
 	OnBootstrapProgress func(string)
 	Python              *string
+	waitForOwner        bool
 }
 
 type ChildHandle struct {
@@ -54,6 +55,9 @@ func (m *ReplKernelManager) start(options KernelStartOptions) error {
 	i.guarded.lifecycle.transition(lifecycleStartingWith(slot))
 	i.guardedMu.Unlock()
 	ownerOptions := KernelStartOptions{OnBootstrapProgress: options.OnBootstrapProgress, Python: options.Python}
+	if options.waitForOwner {
+		ownerOptions.Signal = options.Signal
+	}
 	go func() {
 		var startErr error
 		func() {
@@ -73,6 +77,9 @@ func (m *ReplKernelManager) start(options KernelStartOptions) error {
 		i.guardedMu.Unlock()
 		slot.finish(startErr)
 	}()
+	if options.waitForOwner {
+		return slot.wait()
+	}
 	return slot.waitOrAbort(options.Signal, "Kernel startup aborted")
 }
 func (m *ReplKernelManager) Start(options KernelStartOptions) error { return m.start(options) }

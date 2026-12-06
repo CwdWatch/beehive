@@ -60,6 +60,9 @@ func (i *Inner) doStart(options KernelStartOptions) error {
 		i.guardedMu.Unlock()
 		return err
 	}
+	if options.Signal != nil && options.Signal.IsAborted() {
+		return fmt.Errorf("Kernel startup aborted")
+	}
 	i.guardedMu.Lock()
 	stale := i.guarded.lifecycle.generation() != generation
 	disposed := i.guarded.lifecycle.isShutDown()
@@ -133,7 +136,13 @@ func (i *Inner) doStart(options KernelStartOptions) error {
 	go i.watchChild(child)
 	timer := time.NewTimer(protocolReadyTimeout)
 	defer timer.Stop()
+	var cancelled <-chan struct{}
+	if options.Signal != nil {
+		cancelled = options.Signal.Cancelled()
+	}
 	select {
+	case <-cancelled:
+		return i.failStart(child, fmt.Errorf("Kernel startup aborted"))
 	case result := <-ready:
 		if result.err != nil {
 			return i.failStart(child, result.err)

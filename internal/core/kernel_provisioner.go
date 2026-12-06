@@ -300,7 +300,7 @@ func (p *IpythonKernelProvisioner) startKernel(boot *provisionerBoot) (*ReplKern
 		p.shutdownFailedBoot(m, boot)
 		return nil, fmt.Errorf("Kernel provisioner killed before start")
 	}
-	startErr := m.start(KernelStartOptions{Signal: signal, OnBootstrapProgress: func(message string) { p.emit(boot, message) }})
+	startErr := m.start(KernelStartOptions{Signal: signal, waitForOwner: true, OnBootstrapProgress: func(message string) { p.emit(boot, message) }})
 	releaseKernelBootPermit()
 	if err := startErr; err != nil {
 		p.shutdownFailedBoot(m, boot)
@@ -453,9 +453,13 @@ func (p *IpythonKernelProvisioner) Dispose(options *KernelShutdownOptions) {
 	}
 }
 
-func (p *IpythonKernelProvisioner) Kill()        { p.killOwnedKernel() }
-func (p *IpythonKernelProvisioner) KillAndWait() { p.killOwnedKernel() }
-func (p *IpythonKernelProvisioner) killOwnedKernel() {
+func (p *IpythonKernelProvisioner) Kill() { p.killOwnedKernel() }
+func (p *IpythonKernelProvisioner) KillAndWait() {
+	for _, boot := range p.killOwnedKernel() {
+		<-boot.done
+	}
+}
+func (p *IpythonKernelProvisioner) killOwnedKernel() []*provisionerBoot {
 	p.notices.Lock()
 	s := p.state
 	s.mu.Lock()
@@ -466,6 +470,10 @@ func (p *IpythonKernelProvisioner) killOwnedKernel() {
 		s.generation++
 		s.boot = nil
 	}
+	boots := make([]*provisionerBoot, 0, len(s.pendingBoots))
+	for boot := range s.pendingBoots {
+		boots = append(boots, boot)
+	}
 	m := s.manager
 	s.manager = nil
 	s.mu.Unlock()
@@ -473,6 +481,7 @@ func (p *IpythonKernelProvisioner) killOwnedKernel() {
 	if m != nil {
 		m.kill()
 	}
+	return boots
 }
 
 func (p *IpythonKernelProvisioner) shutdownFailedBoot(m *ReplKernelManager, boot *provisionerBoot) {
