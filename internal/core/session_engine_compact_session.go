@@ -366,6 +366,11 @@ func addUsage(total *types.Usage, usage types.Usage) {
 	total.CacheRead = saturatingAdd(total.CacheRead, usage.CacheRead)
 	total.CacheWrite = saturatingAdd(total.CacheWrite, usage.CacheWrite)
 	total.TotalTokens = saturatingAdd(total.TotalTokens, usage.TotalTokens)
+	total.Cost.Input += usage.Cost.Input
+	total.Cost.Output += usage.Cost.Output
+	total.Cost.CacheRead += usage.Cost.CacheRead
+	total.Cost.CacheWrite += usage.Cost.CacheWrite
+	total.Cost.Total += usage.Cost.Total
 }
 
 // CommitAttempt verifies that the active branch still contains the captured leaf before appending its compaction row.
