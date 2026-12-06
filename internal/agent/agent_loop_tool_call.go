@@ -76,8 +76,10 @@ func executePreparedToolCall(ctx context.Context, prepared PreparedToolCall, cad
 	accepting := atomic.Bool{}
 	accepting.Store(true)
 	heartbeatDone := make(chan struct{})
+	heartbeatStopped := make(chan struct{})
 	if emit != nil {
 		go func() {
+			defer close(heartbeatStopped)
 			after := time.Duration(cadence.AfterMS) * time.Millisecond
 			every := time.Duration(cadence.EveryMS) * time.Millisecond
 			if every <= 0 {
@@ -92,6 +94,9 @@ func executePreparedToolCall(ctx context.Context, prepared PreparedToolCall, cad
 				case <-signal.Aborted():
 					return
 				case <-timer.C:
+					if !accepting.Load() || signal.IsAborted() || ctx.Err() != nil {
+						return
+					}
 					elapsed := uint64(time.Since(started).Milliseconds())
 					_ = emit(AgentEvent{Kind: "toolExecutionProgress", ToolCallID: prepared.ToolCall.ID, ToolName: prepared.Tool.Name(), ElapsedMS: elapsed})
 					timer.Reset(every)
@@ -136,6 +141,9 @@ func executePreparedToolCall(ctx context.Context, prepared PreparedToolCall, cad
 	cancel()
 	accepting.Store(false)
 	close(heartbeatDone)
+	if emit != nil {
+		<-heartbeatStopped
+	}
 	isError := execErr != nil
 	toolFailed := execErr != nil
 	if execErr != nil {

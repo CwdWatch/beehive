@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -27,6 +28,33 @@ func (delayedTool) Execute(ctx context.Context, id string, _ any, _ AbortSignal,
 	}
 	return AgentToolResult{Content: []ToolResultContent{ToolResultText(id)}}, nil
 }
+func TestToolCompletionWaitsForInFlightHeartbeat(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		started, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+		go func() {
+			defer close(done)
+			prepared := PreparedToolCall{ToolCall: ToolCall{ID: "slow", Name: "delay"}, Tool: delayedTool{}}
+			_ = executePreparedToolCall(ctx, prepared, ToolProgressCadence{AfterMS: 1}, Never(), func(AgentEvent) error {
+				close(started)
+				<-release
+				return nil
+			})
+		}()
+		<-started
+		cancel()
+		synctest.Wait()
+		select {
+		case <-done:
+			t.Error("tool finished before the in-flight heartbeat")
+		default:
+		}
+		close(release)
+		<-done
+	})
+}
+
 func TestParallelToolCompletionAndResultEventsHaveSeparateOrdering(t *testing.T) {
 	model := Model{ID: "m", API: "a", Provider: "p"}
 	config := NewAgentLoopConfig(model, DefaultConvertToLlm())
