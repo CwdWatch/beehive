@@ -77,6 +77,7 @@ func TestRegisteredPersistentShellsRequireRustRecordFields(t *testing.T) {
 		"case.json":      `{"id":"case","pid":12,"startId":"start","command":"echo","startedAt":"2026-01-01T00:00:00Z","SessionId":"s"}`,
 		"duplicate.json": `{"id":"a","id":"duplicate","pid":12,"startId":"start","command":"echo","startedAt":"2026-01-01T00:00:00Z","sessionId":"s"}`,
 	}
+	records["invalid-utf8.json"] = `{"id":"` + string([]byte{0xff}) + `","pid":12,"startId":"start","command":"echo","startedAt":"2026-01-01T00:00:00Z","sessionId":"s"}`
 	for name, record := range records {
 		if err := os.WriteFile(filepath.Join(home, name), []byte(record), 0o600); err != nil {
 			t.Fatal(err)

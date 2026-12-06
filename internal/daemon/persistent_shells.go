@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 const persistentShellHome = "persistent-shells"
@@ -50,7 +51,7 @@ func (shell *persistentShell) UnmarshalJSON(data []byte) error {
 			return err
 		}
 		if target, known := fields[key]; known {
-			if seen[key] || string(value) == "null" {
+			if seen[key] || string(value) == "null" || !utf8.Valid(value) {
 				return fmt.Errorf("invalid persistent shell field %q", key)
 			}
 			seen[key] = true
