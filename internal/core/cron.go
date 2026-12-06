@@ -84,7 +84,7 @@ func parseAmountUnit(s string) (uint64, string, bool) {
 	return n, strings.TrimSpace(s[i:]), e == nil
 }
 func unitMultiplier(unit string, seconds bool) uint64 {
-	switch strings.ToLower(strings.TrimSpace(unit)) {
+	switch strings.TrimSpace(unit) {
 	case "m", "min", "mins", "minute", "minutes":
 		return 60000
 	case "h", "hr", "hrs", "hour", "hours":
@@ -440,9 +440,6 @@ func parseISOMillis(text string) (uint64, bool) {
 		return 0, false
 	}
 	base := time.Date(int(year), time.Month(month), int(day), 0, 0, 0, 0, time.UTC)
-	if base.Year() != int(year) || int(base.Month()) != int(month) || base.Day() != int(day) {
-		return 0, false
-	}
 	tod, offset, ok := parseTimeWithOffset(clock)
 	if !ok {
 		return 0, false

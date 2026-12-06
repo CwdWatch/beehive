@@ -30,6 +30,26 @@ func TestCronScheduleParsingAndEvaluation(t *testing.T) {
 		}
 	}
 }
+func TestScheduleTimestampAndHeartbeatNormalizationParity(t *testing.T) {
+	for _, tc := range []struct {
+		input string
+		want  uint64
+	}{
+		{"2030-01-01T01:30:00+01:30", 1_893_456_000_000},
+		{"2030-01-01T00:00:00Z", 1_893_456_000_000},
+		{"2030-02-30T00:00:00Z", 1_898_640_000_000},
+	} {
+		got, ok := parseISOMillis(tc.input)
+		if !ok || got != tc.want {
+			t.Errorf("parseISOMillis(%q) = %d, %t; want %d", tc.input, got, ok, tc.want)
+		}
+	}
+	input := "10M"
+	if got := NormalizeHeartbeatSchedule(&input); got != input {
+		t.Errorf("NormalizeHeartbeatSchedule(%q) = %q", input, got)
+	}
+}
+
 func TestHeartbeatCommandOptions(t *testing.T) {
 	tests := []struct {
 		input, schedule, instruction string
