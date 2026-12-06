@@ -33,6 +33,19 @@ func TestSnapshotRejectsNegativeZeroOffset(t *testing.T) {
 	}
 }
 
+func TestSnapshotExcludesDotfileWithoutExtension(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{".jsonl", "valid.jsonl"} {
+		if err := os.WriteFile(filepath.Join(dir, name), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, files, _ := snapshotSessionFiles(dir, nil)
+	if len(files) != 1 || files[0] != filepath.Join(dir, "valid.jsonl") {
+		t.Fatalf("unexpected snapshot files: %v", files)
+	}
+}
+
 func TestSavedSessionScanRejectsInvalidUTF8Header(t *testing.T) {
 	dir := t.TempDir()
 	header := []byte("{\"type\":\"session\",\"id\":\"corrupt\",\"timestamp\":\"2026-01-01T00:00:00.000Z\",\"cwd\":\"/bad\xff\"}\n")

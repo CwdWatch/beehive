@@ -109,7 +109,7 @@ func snapshotSessionFiles(dir string, cursor *string) (string, []string, int) {
 	if err == nil {
 		for _, entry := range entries {
 			path := filepath.Join(dir, entry.Name())
-			if filepath.Ext(path) == ".jsonl" {
+			if entry.Name() != ".jsonl" && filepath.Ext(path) == ".jsonl" {
 				if info, err := os.Stat(path); err == nil {
 					modified := info.ModTime()
 					if modified.Before(time.Unix(0, 0)) {
