@@ -77,7 +77,7 @@ func (n *sessionNavigation) prepareSwitchSession(path string, cwdOverride *strin
 // prepareImportJSONL copies the requested transcript into SessionDir before opening it.
 func (n *sessionNavigation) prepareImportJSONL(input string, cwdOverride *string) (*preparedReplacement, error) {
 	info, err := os.Stat(input)
-	if err != nil || info.IsDir() {
+	if err != nil || !info.Mode().IsRegular() {
 		return nil, fmt.Errorf("File not found: %s", input)
 	}
 	if n.SessionDir == "" {
@@ -100,10 +100,13 @@ func (n *sessionNavigation) prepareImportJSONL(input string, cwdOverride *string
 	a, _ := filepath.Abs(input)
 	b, _ := filepath.Abs(target)
 	sameFile := false
-	if sourceInfo, e := os.Stat(input); e == nil {
-		if targetInfo, e := os.Stat(target); e == nil {
-			sameFile = os.SameFile(sourceInfo, targetInfo)
+	if targetInfo, err := os.Stat(target); err == nil {
+		if !targetInfo.Mode().IsRegular() {
+			return nil, fmt.Errorf("Saved session path is not a regular file: %s", target)
 		}
+		sameFile = os.SameFile(info, targetInfo)
+	} else if !os.IsNotExist(err) {
+		return nil, err
 	}
 	if a != b && !sameFile {
 		in, e := os.Open(input)
@@ -155,6 +158,13 @@ func (e missingSessionCWDError) Error() string {
 }
 
 func (n *sessionNavigation) openReplacementWithLease(path string, cwdOverride *string, lease *SessionLease) (*preparedReplacement, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("Saved session path is not a regular file: %s", path)
+	}
 	if lease != nil {
 		core.RepairSessionJSONLDamage(path)
 	}
