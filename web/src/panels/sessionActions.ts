@@ -68,32 +68,42 @@ export async function openSelectedSession(selection: SessionSelection, staged: b
 
 async function openSelection(selection: SessionSelection, claim?: Promise<ContinueLaunch>): Promise<void> {
   const initialHash = location.hash;
-  let id: string;
+  let leftRoute = false;
+  const markDeparture = (event: HashChangeEvent) => {
+    if (!event.newURL || new URL(event.newURL).hash !== initialHash) leftRoute = true;
+  };
+  const current = () => !leftRoute && location.hash === initialHash;
+  window.addEventListener("hashchange", markDeparture);
   try {
-    const launch = claim ? await claim : undefined;
-    if (location.hash !== initialHash) return;
-    id = "activeSessionId" in selection ? selection.activeSessionId
-      : await createSession({ cwd: selection.cwd, sessionPath: selection.path, launchConfig: launch?.config });
-    if (launch && location.hash === initialHash) {
-      // A failed response does not prove that the daemon missed the prompt.
-      const prompt = launch.prompt;
-      launch.prompt = null;
-      if (prompt) await wire.call({ ...prompt, activeSessionId: id });
-      continueLaunch = undefined;
+    let id: string;
+    try {
+      const launch = claim ? await claim : undefined;
+      if (!current()) return;
+      id = "activeSessionId" in selection ? selection.activeSessionId
+        : await createSession({ cwd: selection.cwd, sessionPath: selection.path, launchConfig: launch?.config });
+      if (launch && current()) {
+        // A failed response does not prove that the daemon missed the prompt.
+        const prompt = launch.prompt;
+        launch.prompt = null;
+        if (prompt) await wire.call({ ...prompt, activeSessionId: id });
+        if (current()) continueLaunch = undefined;
+      }
+    } catch (error) {
+      if (!current()) return;
+      throw error;
     }
-  } catch (error) {
-    if (location.hash !== initialHash) return;
-    throw error;
+    if (!current()) return;
+    if (claim) {
+      const [route, query] = initialHash.split("?", 2);
+      const params = new URLSearchParams(query);
+      params.delete("launch");
+      const remaining = params.toString();
+      history.replaceState(history.state, "", remaining ? `${route}?${remaining}` : route);
+    }
+    await openSession(id);
+  } finally {
+    window.removeEventListener("hashchange", markDeparture);
   }
-  if (location.hash !== initialHash) return;
-  if (claim) {
-    const [route, query] = initialHash.split("?", 2);
-    const params = new URLSearchParams(query);
-    params.delete("launch");
-    const remaining = params.toString();
-    history.replaceState(history.state, "", remaining ? `${route}?${remaining}` : route);
-  }
-  await openSession(id);
 }
 
 export async function startNewSession(options: CreateOptions & { prompt?: string }): Promise<void> {

@@ -1,4 +1,4 @@
-import { expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 import { wire } from "../wire";
 import { openEntry } from "../agents/useAgentActions";
 import { openSelectedSession, resumeSaved } from "./sessionActions";
@@ -7,6 +7,8 @@ vi.mock("../wire", async (importOriginal) => ({
   ...await importOriginal<typeof import("../wire")>(),
   wire: { call: vi.fn() },
 }));
+
+beforeEach(() => vi.stubGlobal("window", new EventTarget()));
 
 it("reuses claimed launch settings after a failed create", async () => {
   const location = { hash: "#/sessions?continue=recent&launch=1" };
@@ -91,6 +93,28 @@ it("joins a second live selection while the prompt is awaiting acknowledgment", 
     expect(location.hash).toBe("#/session/live");
   } finally {
     vi.mocked(wire.call).mockReset();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("does not navigate after leaving and returning to the same route", async () => {
+  const initial = "#/sessions";
+  const location = { hash: initial };
+  vi.stubGlobal("location", location);
+  let complete!: () => void;
+  vi.mocked(wire.call).mockReturnValueOnce(new Promise(resolve => {
+    complete = () => resolve({ activeSessionId: "resumed" });
+  }));
+  try {
+    const opening = resumeSaved({ path: "/saved.jsonl", cwd: "/project" });
+    location.hash = "#/session/elsewhere";
+    window.dispatchEvent(new Event("hashchange"));
+    location.hash = initial;
+    window.dispatchEvent(new Event("hashchange"));
+    complete();
+    await opening;
+    expect(location.hash).toBe(initial);
+  } finally {
     vi.unstubAllGlobals();
   }
 });
