@@ -120,7 +120,7 @@ func EffectiveRequestMaxTokens(model *Model, level ModelThinkingLevel) uint64 {
 	case APIAnthropicMessages:
 		fold = !supportsAdaptiveThinking(model.ID)
 	case "bedrock":
-		fold = isAnthropicClaudeModel(model) && !supportsAdaptiveThinking(model.ID)
+		fold = isAnthropicClaudeModel(model) && !supportsBedrockAdaptiveThinking(model.ID, &model.Name)
 	}
 	if !fold {
 		return *base
