@@ -419,25 +419,16 @@ func displayMessage(entry SessionStoreEntry) (json.RawMessage, bool) {
 	return wireMessage(entry)
 }
 
-func indexDisplayRow(rows []transcriptDisplayRow, id string) int {
-	for i, row := range rows {
-		if row.id == id {
-			return i
-		}
-	}
-	return -1
-}
 func continuesTranscriptRun(message json.RawMessage) bool {
 	role := messageRoleValue(message)
 	return role == "toolResult" || role == "custom"
 }
 
-// transcriptTail walks backward from the active leaf, projecting only the page and pairing context.
-func (s *SessionFile) transcriptTail(limit int, before *string) *TranscriptPageRows {
-	window, windowed := s.windowView()
+// reversePageEntries returns a cursor over retained active ancestry, newest first.
+func (s *SessionFile) reversePageEntries(window SessionWindowView, windowed bool) func(func(SessionStoreEntry) bool) {
 	current := s.LeafID
 	seen := map[string]bool{}
-	entries := func(yield func(SessionStoreEntry) bool) {
+	return func(yield func(SessionStoreEntry) bool) {
 		for current != "" && !seen[current] {
 			pos, ok := s.byID[current]
 			if !ok || (windowed && pos < window.LoadedEntries && len(window.RetainedIDs) > 0 && !window.RetainedIDs[current]) {
@@ -454,6 +445,12 @@ func (s *SessionFile) transcriptTail(limit int, before *string) *TranscriptPageR
 			}
 		}
 	}
+}
+
+// transcriptTail walks backward from the active leaf, projecting only the page and pairing context.
+func (s *SessionFile) transcriptTail(limit int, before *string) *TranscriptPageRows {
+	window, windowed := s.windowView()
+	entries := s.reversePageEntries(window, windowed)
 	var reversed []transcriptDisplayRow
 	exclusive := 0
 	if before != nil {
@@ -512,52 +509,86 @@ func (s *SessionFile) TranscriptPage(page TranscriptPage) *TranscriptPageRows {
 	if page.From != "start" {
 		return s.transcriptTail(page.Limit, page.Before)
 	}
-	rows := s.displayRows()
-	limit := min(max(page.Limit, 0), len(rows))
-	selected := []transcriptDisplayRow{}
-	more := false
-	after := -1
-	if page.After != nil {
-		after = indexDisplayRow(rows, *page.After)
-		if after < 0 {
-			return nil
+	window, windowed := s.windowView()
+	var branch []SessionStoreEntry
+	after, until := -1, -1
+	for entry := range s.reversePageEntries(window, windowed) {
+		if page.After != nil && entry.ID == *page.After {
+			if _, ok := displayMessage(entry); !ok {
+				return nil
+			}
+			after = len(branch)
+		}
+		if page.Until != nil && entry.ID == *page.Until {
+			if _, ok := displayMessage(entry); !ok {
+				return nil
+			}
+			until = len(branch)
+		}
+		branch = append(branch, entry)
+	}
+	if (page.After != nil && after < 0) || (page.Until != nil && until < 0) {
+		return nil
+	}
+	if after >= 0 && after <= until {
+		return makeTranscriptPage(nil, false)
+	}
+	limit := min(max(page.Limit, 0), len(branch))
+	first := len(branch) - 1
+	if after >= 0 {
+		first = after - 1
+	}
+	position := first
+	next := func() (transcriptDisplayRow, bool) {
+		for position >= max(0, until) {
+			entry := branch[position]
+			position--
+			if message, ok := displayMessage(entry); ok {
+				return transcriptDisplayRow{entry.ID, message}, true
+			}
+		}
+		return transcriptDisplayRow{}, false
+	}
+	var rows []transcriptDisplayRow
+	// Project the page, a probe, and at most one page of pairing context.
+	for _, count := range []int{limit, limit, 1} {
+		for range count {
+			row, ok := next()
+			if !ok {
+				break
+			}
+			rows = append(rows, row)
 		}
 	}
-	last := len(rows)
-	if page.Until != nil {
-		last = indexDisplayRow(rows, *page.Until)
-		if last < 0 {
-			return nil
-		}
+	available := len(rows)
+	if until >= 0 && available > 0 && rows[available-1].id == *page.Until {
+		available--
 	}
-	first := after + 1
-	if first > last {
-		return &TranscriptPageRows{Messages: []json.RawMessage{}}
-	}
-	available := last - first
 	if available <= limit {
-		selected = append(selected, rows[first:last]...)
-	} else if limit == 0 {
-		more = true
-	} else {
-		contextStart := first - limit
-		if contextStart < 0 {
-			contextStart = 0
-		}
-		// Include the exclusive until row for pairing, but never return it.
-		overhang := min(last-first-limit, limit)
-		sliceEnd := min(first+limit+overhang+1, len(rows))
-		slice := rows[contextStart:sliceEnd]
-		pageStart := first - contextStart
-		cut := settleTranscriptCut(slice, pageStart+limit)
-		if cut > pageStart {
-			selected = append(selected, slice[pageStart:cut]...)
-			more = true
-		} else {
-			selected = append(selected, rows[first:last]...)
+		return makeTranscriptPage(rows[:available], false)
+	}
+	if limit == 0 {
+		return makeTranscriptPage(nil, true)
+	}
+	var context []transcriptDisplayRow
+	for i := first + 1; i < len(branch) && len(context) < limit; i++ {
+		entry := branch[i]
+		if message, ok := displayMessage(entry); ok {
+			context = append(context, transcriptDisplayRow{entry.ID, message})
 		}
 	}
-	return makeTranscriptPage(selected, more)
+	slices.Reverse(context)
+	pageStart := len(context)
+	cut := settleTranscriptCut(append(context, rows...), pageStart+limit)
+	if cut > pageStart {
+		return makeTranscriptPage(rows[:cut-pageStart], true)
+	}
+	// If the first cut splits a run, return the remainder up to the exclusive anchor.
+	rows = rows[:available]
+	for row, ok := next(); ok && (page.Until == nil || row.id != *page.Until); row, ok = next() {
+		rows = append(rows, row)
+	}
+	return makeTranscriptPage(rows, false)
 }
 
 func makeTranscriptPage(selected []transcriptDisplayRow, more bool) *TranscriptPageRows {

@@ -44,6 +44,32 @@ func TestTranscriptTailDoesNotProjectTheOlderBranch(t *testing.T) {
 	}
 }
 
+func TestForwardTranscriptPageDoesNotProjectLaterHistory(t *testing.T) {
+	store := NewSessionFile(t.TempDir(), nil, 0)
+	after := store.AppendMessage(viewTestMessage("user", "exclusive"), "")
+	first := store.AppendMessage(viewTestMessage("user", "page"), "")
+	store.AppendMessage(viewTestMessage("user", "next page"), "")
+	appendLater := func(count int) {
+		for range count {
+			store.AppendEntry("custom_message", map[string]json.RawMessage{"content": json.RawMessage(`"later"`)}, "")
+		}
+	}
+	appendLater(10)
+	allocations := func() float64 {
+		return testing.AllocsPerRun(3, func() {
+			page := store.TranscriptPage(TranscriptPage{From: "start", After: &after, Limit: 1})
+			if page == nil || len(page.Messages) != 1 || page.FirstEntryID == nil || *page.FirstEntryID != first || !page.More {
+				t.Fatalf("unexpected forward page: %+v", page)
+			}
+		})
+	}
+	short := allocations()
+	appendLater(990)
+	if long := allocations(); long > short+60 {
+		t.Fatalf("page projected later history: short=%v, long=%v", short, long)
+	}
+}
+
 func TestNullMessageTimestampDoesNotOverwriteLastKnownTime(t *testing.T) {
 	store := NewSessionFile(t.TempDir(), nil, 0)
 	const stamp = "2026-01-01T00:00:00Z"
