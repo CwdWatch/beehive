@@ -97,6 +97,43 @@ it("joins a second live selection while the prompt is awaiting acknowledgment", 
   }
 });
 
+it("retries a fresh click after an invalidated create settles", async () => {
+  const initial = "#/sessions?picker=1&launch=1";
+  const location = { hash: initial };
+  vi.stubGlobal("location", location);
+  vi.stubGlobal("history", { replaceState: vi.fn() });
+  const fetch = vi.fn(async () => new Response(JSON.stringify({ config: {}, prompt: null })));
+  vi.stubGlobal("fetch", fetch);
+  let started!: () => void;
+  let complete!: () => void;
+  const creating = new Promise<void>(resolve => { started = resolve; });
+  vi.mocked(wire.call).mockImplementationOnce(() => {
+    started();
+    return new Promise(resolve => { complete = () => resolve({ activeSessionId: "old" }); });
+  }).mockResolvedValueOnce({ activeSessionId: "retried" });
+  try {
+    const saved = { path: "/saved.jsonl", cwd: "/project", launch: true };
+    const first = resumeSaved(saved);
+    await creating;
+    location.hash = "#/session/elsewhere";
+    window.dispatchEvent(new Event("hashchange"));
+    location.hash = initial;
+    window.dispatchEvent(new Event("hashchange"));
+    const second = resumeSaved(saved);
+    await Promise.resolve();
+    const callsBeforeSettlement = vi.mocked(wire.call).mock.calls.length;
+    complete();
+    await Promise.all([first, second]);
+    expect(callsBeforeSettlement).toBe(1);
+    expect(wire.call).toHaveBeenCalledTimes(2);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(location.hash).toBe("#/session/retried");
+  } finally {
+    vi.mocked(wire.call).mockReset();
+    vi.unstubAllGlobals();
+  }
+});
+
 it("does not navigate after leaving and returning to the same route", async () => {
   const initial = "#/sessions";
   const location = { hash: initial };
