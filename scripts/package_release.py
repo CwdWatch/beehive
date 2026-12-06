@@ -58,7 +58,7 @@ ROOT = Path(__file__).resolve().parent.parent
 # code the assemble_artifacts.py pipeline packs with).
 sys.path.insert(0, str(ROOT / "scripts" / "release"))
 from bundle_catalog import BUNDLED_CATALOG_FILES, validate_bundled_catalog_dir  # noqa: E402
-from release.go_assets import GO_TARGETS  # noqa: E402
+from release.go_assets import GO_TARGETS, REQUIRED_DIRS, REQUIRED_FILES  # noqa: E402
 # The shipped-content policy (runtime dev-only files, user-facing docs) lives
 # with the CI payload producer so the local dry-run and the published
 # tarball carry identical content; this packer imports it instead of
@@ -90,22 +90,6 @@ EXCLUDED_NAMES = {
     ".DS_Store",
 }
 EXCLUDED_SUFFIXES = (".pyc", ".egg-info")
-
-# Required assets after staging (TS validateBinaryAssets + the bundled
-# catalog assets the catalog spec §3.2 layer 2 requires): the kernel sidecar
-# must carry its manifest and the REPL entry point, and the bundled catalog
-# assets must sit beside the executable.
-REQUIRED_FILES = (
-    "beehive",
-    "package.json",
-    "README.md",
-    "LICENSE",
-    "models.bundled.json",
-    "mcp-services.bundled.json",
-    "beehive-runtime/pyproject.toml",
-    "beehive-runtime/src/rlm/repl.py",
-)
-REQUIRED_DIRS = ("beehive-runtime/src/rlm", "skills", "workflows", "plugins")
 
 # Tree assets copied with the exclusion filter; everything else is a single file.
 TREE_ASSETS = ("beehive-runtime", "skills", "workflows", "plugins")

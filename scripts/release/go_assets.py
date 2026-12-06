@@ -16,6 +16,51 @@ GO_TARGETS = {
 }
 
 
+# Required assets after staging (TS validateBinaryAssets + the bundled
+# catalog assets the catalog spec §3.2 layer 2 requires): the kernel sidecar
+# must carry its manifest and the REPL entry point, and the bundled catalog
+# assets must sit beside the executable.
+REQUIRED_FILES = (
+    "beehive",
+    "package.json",
+    "README.md",
+    "LICENSE",
+    "models.bundled.json",
+    "mcp-services.bundled.json",
+    "beehive-runtime/pyproject.toml",
+    "beehive-runtime/src/rlm/repl.py",
+)
+REQUIRED_DIRS = ("beehive-runtime/src/rlm", "skills", "workflows", "plugins")
+
+def verify_payload(archive: Path, version: str) -> str:
+    """Check the same installed layout as the packager without extracting files."""
+    required = set(REQUIRED_FILES) | set(REQUIRED_DIRS)
+    with tarfile.open(archive, "r:gz") as tar:
+        members = {}
+        for member in tar:
+            if member.name not in required:
+                continue
+            if member.name in members:
+                raise ValueError(f"{archive.name}: duplicate release member {member.name}")
+            members[member.name] = member
+        for name in REQUIRED_FILES:
+            if name not in members or not members[name].isfile():
+                raise ValueError(f"{archive.name}: missing release file {name}")
+        for name in REQUIRED_DIRS:
+            if name not in members or not members[name].isdir():
+                raise ValueError(f"{archive.name}: missing release directory {name}")
+        with tar.extractfile(members["package.json"]) as stream:
+            package = json.load(stream)
+        if (not isinstance(package, dict) or package.get("version") != version
+                or package.get("bin") != {"beehive": "beehive"}):
+            raise ValueError(f"{archive.name}: package.json does not match release version or executable")
+        executable = members["beehive"]
+        if not executable.mode & 0o111:
+            raise ValueError(f"{archive.name}: beehive is not executable")
+        with tar.extractfile(executable) as stream:
+            return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
 def collect(incoming: Path, output: Path, version: str) -> None:
     if not version.startswith("v") or len(version) == 1:
         raise ValueError(f"expected a v-prefixed release tag, got {version!r}")
@@ -48,13 +93,7 @@ def collect(incoming: Path, output: Path, version: str) -> None:
         checksum = f"{digest}  {name}\n"
         if entry.get("sha256") != digest or sidecar.read_bytes() != checksum.encode("ascii"):
             raise ValueError(f"{platform}: archive checksum mismatch")
-        with tarfile.open(archive, "r:gz") as tar:
-            executable = [member for member in tar if member.name == "beehive"]
-            if len(executable) != 1 or not executable[0].isfile() or not executable[0].mode & 0o111:
-                raise ValueError(f"{platform}: archive must contain one executable beehive")
-            with tar.extractfile(executable[0]) as stream:
-                executable_digest = hashlib.file_digest(stream, "sha256").hexdigest()
-        if entry.get("executableSha256") != executable_digest:
+        if entry.get("executableSha256") != verify_payload(archive, version[1:]):
             raise ValueError(f"{platform}: executable checksum mismatch")
         binaries.append(entry)
         files.extend((archive, sidecar))

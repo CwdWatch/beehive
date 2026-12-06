@@ -54,11 +54,7 @@ class GoAssetPromotion(unittest.TestCase):
             folder.mkdir(parents=True)
             binary = f"fixture for {target}".encode()
             name = f"beehive-1.2.3-beta.4-{platform}.tar.gz"
-            with tarfile.open(folder / name, "w:gz") as tar:
-                member = tarfile.TarInfo("beehive")
-                member.mode, member.size = 0o755, len(binary)
-                tar.addfile(member, io.BytesIO(binary))
-            digest = hashlib.sha256((folder / name).read_bytes()).hexdigest()
+            digest = self.write_archive(folder / name, binary)
             entry = {
                 "version": self.version, "platform": platform, "target": target,
                 "file": name, "sha256": digest,
@@ -67,6 +63,47 @@ class GoAssetPromotion(unittest.TestCase):
             (folder / f"{name}.sha256").write_text(f"{digest}  {name}\n")
             (folder / "binaries.json").write_text(json.dumps({"version": self.version, "binaries": [entry]}))
             self.entries.append(entry)
+
+    def write_archive(self, archive, binary, *, include_runtime=True, version=None):
+        with tarfile.open(archive, "w:gz") as tar:
+            for folder in ("beehive-runtime", "beehive-runtime/src", "beehive-runtime/src/rlm",
+                           "skills", "workflows", "plugins"):
+                member = tarfile.TarInfo(folder)
+                member.type = tarfile.DIRTYPE
+                tar.addfile(member)
+            files = {
+                "beehive": binary,
+                "package.json": json.dumps({"version": version or self.version[1:], "bin": {"beehive": "beehive"}}).encode(),
+                "LICENSE": b"fixture",
+                "README.md": b"fixture",
+                "models.bundled.json": b"{}",
+                "mcp-services.bundled.json": b"{}",
+                "beehive-runtime/pyproject.toml": b"[project]",
+            }
+            if include_runtime:
+                files["beehive-runtime/src/rlm/repl.py"] = b"# fixture runtime"
+            for name, data in files.items():
+                member = tarfile.TarInfo(name)
+                member.mode, member.size = (0o755 if name == "beehive" else 0o644), len(data)
+                tar.addfile(member, io.BytesIO(data))
+        return hashlib.sha256(archive.read_bytes()).hexdigest()
+
+    def test_rejects_invalid_payload_even_with_matching_checksums(self):
+        entry = self.entries[0]
+        folder = self.incoming / f"artifacts-{entry['platform']}"
+        name = entry["file"]
+        binary = f"fixture for {entry['target']}".encode()
+        cases = [({"include_runtime": False}, "missing release file.*repl.py"),
+                 ({"version": "1.2.2"}, "package.json does not match")]
+        for sequence, (changes, message) in enumerate(cases):
+            with self.subTest(changes=changes):
+                output = self.output.with_name(f"invalid-{sequence}")
+                digest = self.write_archive(folder / name, binary, **changes)
+                (folder / f"{name}.sha256").write_text(f"{digest}  {name}\n")
+                (folder / "binaries.json").write_text(json.dumps({"version": self.version, "binaries": [{**entry, "sha256": digest}]}))
+                with self.assertRaisesRegex(ValueError, message):
+                    collect(self.incoming, output, self.version)
+                self.assertFalse(output.exists())
 
     def test_promotes_complete_matrix_without_changing_tag(self):
         collect(self.incoming, self.output, self.version)
