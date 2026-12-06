@@ -37,7 +37,22 @@ func (s *appState) hostAPI(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]any{"providers": rows})
 	case "/api/harness":
 		if r.Method == http.MethodGet {
-			rows, e := s.host.HarnessEntries(r.URL.Query().Get("sessionFile"))
+			session := ""
+			seen := false
+			for _, pair := range queryPairs(r.URL.RawQuery) {
+				if pair[0] != "sessionFile" {
+					continue
+				}
+				if seen {
+					w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+					w.WriteHeader(http.StatusBadRequest)
+					_, _ = fmt.Fprint(w, "Failed to deserialize query string: duplicate field `sessionFile`")
+					return
+				}
+				seen = true
+				session = pair[1]
+			}
+			rows, e := s.host.HarnessEntries(session)
 			if e != nil {
 				http.Error(w, e.Error(), 500)
 				return
