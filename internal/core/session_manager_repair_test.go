@@ -49,6 +49,39 @@ func TestRepairTerminatedMalformedTail(t *testing.T) {
 	}
 }
 
+func TestOpenRepairsMalformedTailBeforeNextAction(t *testing.T) {
+	dir := t.TempDir()
+	manager := Persisted(dir, dir)
+	if _, err := manager.AppendSessionInfo("before"); err != nil {
+		t.Fatal(err)
+	}
+	path := *manager.GetSessionFile()
+	clean, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	original := string(clean) + "{broken\n"
+	if err := os.WriteFile(path, []byte(original), 0600); err != nil {
+		t.Fatal(err)
+	}
+	reopened := OpenSession(dir, dir, path)
+	if _, err := reopened.AppendSessionInfo("after"); err != nil {
+		t.Fatal(err)
+	}
+	backups, err := filepath.Glob(path + ".pre-rewrite-*")
+	if err != nil || len(backups) != 1 {
+		t.Fatalf("backups=%v err=%v", backups, err)
+	}
+	backup, err := os.ReadFile(backups[0])
+	if err != nil || string(backup) != original {
+		t.Fatalf("backup=%q err=%v", backup, err)
+	}
+	entries, err := loadEntriesFromFile(path, false)
+	if err != nil || len(entries) != 3 || entries[2].Type != "session_info" || string(entries[2].Fields.Values["name"]) != `"after"` {
+		t.Fatalf("entries=%v err=%v", entries, err)
+	}
+}
+
 func TestRepairRejectsInvalidHeader(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "session.jsonl")
 	original := "{\"type\":\"session\"}\n{broken\n"
