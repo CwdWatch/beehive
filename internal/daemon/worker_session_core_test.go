@@ -51,6 +51,21 @@ func TestCompactionClockCountsResidentSegmentOnly(t *testing.T) {
 	}
 }
 
+func TestCompactionClockSaturates(t *testing.T) {
+	base := time.Now()
+	core := NewSessionCore("s")
+	core.RestoreCompactionClock(^uint64(0)-1, nil)
+	core.StartCompactionClockAt(base)
+	active, _ := core.CompactionClockAt(base.Add(2*time.Millisecond), 1000)
+	if active != ^uint64(0) {
+		t.Fatalf("active clock wrapped: %d", active)
+	}
+	core.stopCompactionClockAt(base.Add(2 * time.Millisecond))
+	if core.CompactionActiveMS != ^uint64(0) {
+		t.Fatalf("settled clock wrapped: %d", core.CompactionActiveMS)
+	}
+}
+
 func TestSessionCoreSequenceAndEnqueue(t *testing.T) {
 	core := NewSessionCore("s")
 	if core.NextEventSequence() != 1 || core.NextEventSequence() != 2 {

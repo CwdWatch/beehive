@@ -108,11 +108,7 @@ func (c *SessionCore) CompactionClockAt(monotonicNow time.Time, wallNowMS uint64
 	if c.CompactionActiveSince.IsZero() {
 		return c.CompactionActiveMS, nil
 	}
-	elapsed := monotonicNow.Sub(c.CompactionActiveSince)
-	if elapsed < 0 {
-		elapsed = 0
-	}
-	return c.CompactionActiveMS + uint64(elapsed/time.Millisecond), &wallNowMS
+	return addCompactionElapsed(c.CompactionActiveMS, monotonicNow.Sub(c.CompactionActiveSince)), &wallNowMS
 }
 func (c *SessionCore) CompactionEpochID() *string { return c.CompactionEpoch }
 func (c *SessionCore) StartCompactionClock()      { c.StartCompactionClockAt(time.Now()) }
@@ -123,10 +119,7 @@ func (c *SessionCore) StartCompactionClockAt(now time.Time) {
 }
 func (c *SessionCore) stopCompactionClockAt(now time.Time) {
 	if !c.CompactionActiveSince.IsZero() {
-		elapsed := now.Sub(c.CompactionActiveSince)
-		if elapsed > 0 {
-			c.CompactionActiveMS += uint64(elapsed / time.Millisecond)
-		}
+		c.CompactionActiveMS = addCompactionElapsed(c.CompactionActiveMS, now.Sub(c.CompactionActiveSince))
 		c.CompactionActiveSince = time.Time{}
 	}
 }
@@ -175,14 +168,14 @@ func (c *SessionCore) SessionEventPayload(event json.RawMessage) ([]byte, error)
 	return json.Marshal(map[string]any{"type": "session_event", "activeSessionId": c.ActiveSessionID, "event": event, "meta": meta})
 }
 
-// Saturating duration conversion mirrors Rust's Duration::as_millis and saturating addition.
-func durationMillis(d time.Duration) uint64 {
-	if d <= 0 {
-		return 0
+// addCompactionElapsed saturates like the persisted Rust clock.
+func addCompactionElapsed(activeMS uint64, elapsed time.Duration) uint64 {
+	if elapsed <= 0 {
+		return activeMS
 	}
-	n := uint64(d / time.Millisecond)
-	if n > math.MaxUint64 {
+	ms := uint64(elapsed / time.Millisecond)
+	if math.MaxUint64-activeMS < ms {
 		return math.MaxUint64
 	}
-	return n
+	return activeMS + ms
 }
