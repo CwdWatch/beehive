@@ -219,9 +219,9 @@ func runWebCommandWith(args webCommandArgs) error {
 	defer listener.Close()
 	browserURL := fmt.Sprintf("http://%s/?token=%s", listener.Addr().String(), token) + args.continueSession
 	var launch json.RawMessage
-	if args.startup != nil && args.startup.Session.NoSession {
+	if args.startup != nil && (args.startup.Session.NoSession || args.continueSession != "") {
 		options := args.startup
-		if options.Session.Resume != nil || options.Session.Fork != nil {
+		if options.Session.NoSession && (options.Session.Resume != nil || options.Session.Fork != nil) {
 			return errors.New("interactive --no-session cannot reopen or fork a saved session")
 		}
 		launch, err = json.Marshal(map[string]any{
@@ -231,7 +231,11 @@ func runWebCommandWith(args webCommandArgs) error {
 		if err != nil {
 			return err
 		}
-		browserURL += "#/initial-launch"
+		if args.continueSession != "" {
+			browserURL += "&launch=1"
+		} else {
+			browserURL += "#/initial-launch"
+		}
 	} else if args.startup != nil {
 		active, err := startInteractiveSession(socket, args.startup)
 		if err != nil {

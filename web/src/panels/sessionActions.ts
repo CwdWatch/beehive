@@ -1,4 +1,4 @@
-import { wire, WireError } from "../wire";
+import { wire, WireError, send, type CommandBody } from "../wire";
 import { navigate } from "../app/router";
 
 export type CreateOptions = {
@@ -10,11 +10,12 @@ export type CreateOptions = {
   sessionPath?: string;
   parentSessionPath?: string;
   rlmDepth?: number;
+  launchConfig?: Record<string, unknown>;
 };
 
 /** Create (or resume with `sessionPath`) a session and return its active session id. */
 export async function createSession(options: CreateOptions): Promise<string> {
-  const config: Record<string, unknown> = { cwd: options.cwd, executionMode: "interactive" };
+  const config: Record<string, unknown> = { cwd: options.cwd, executionMode: "interactive", ...options.launchConfig };
   if (options.provider) config.provider = options.provider;
   if (options.model) config.model = options.model;
   if (options.thinking) config.thinking = options.thinking;
@@ -40,11 +41,16 @@ export async function openSession(activeSessionId: string): Promise<void> {
 }
 
 /** Resume a saved session file (its recorded cwd) and open it. */
-export async function resumeSaved(saved: { path: string; cwd: string }): Promise<void> {
+export async function resumeSaved(saved: { path: string; cwd: string; launch?: boolean }): Promise<void> {
   const initialHash = location.hash;
   let id: string;
   try {
-    id = await createSession({ cwd: saved.cwd, sessionPath: saved.path });
+    const launch = saved.launch
+      ? await send<{ config: Record<string, unknown>; prompt: CommandBody | null }>("/initial-launch", { method: "POST" })
+      : undefined;
+    if (location.hash !== initialHash) return;
+    id = await createSession({ cwd: saved.cwd, sessionPath: saved.path, launchConfig: launch?.config });
+    if (launch?.prompt && location.hash === initialHash) await wire.call({ ...launch.prompt, activeSessionId: id });
   } catch (error) {
     if (location.hash !== initialHash) return;
     throw error;

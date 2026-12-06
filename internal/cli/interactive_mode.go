@@ -29,9 +29,9 @@ func interactiveWebOptions(options RunOptions) webCommandArgs {
 		args.continueSession = continueSessionFragment(&options)
 	}
 	config := options.Config
-	if options.Session.NoSession || options.Session.Fork != nil || options.Session.Resume != nil || (args.continueSession == "" &&
-		(options.InitialMessage != nil || config.Provider != nil || config.Model != nil || config.Thinking != nil || config.Models != nil ||
-			config.SystemPrompt != nil || len(config.AppendSystemPrompt) > 0 || len(config.Skills) > 0 || len(config.PromptTemplates) > 0)) {
+	overrides := options.InitialMessage != nil || config.Provider != nil || config.Model != nil || config.Thinking != nil || config.Models != nil ||
+		config.SystemPrompt != nil || len(config.AppendSystemPrompt) > 0 || len(config.Skills) > 0 || len(config.PromptTemplates) > 0
+	if options.Session.NoSession || options.Session.Fork != nil || options.Session.Resume != nil || overrides {
 		args.startup = &options
 	}
 	if args.startup != nil || args.continueSession != "" || options.DaemonSocket != nil || options.Session.CwdFromFlag || os.Getenv(EnvDaemonSocket) != "" {

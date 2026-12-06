@@ -147,9 +147,16 @@ func TestInteractiveContinueOffersCandidateWithoutResuming(t *testing.T) {
 	if err := os.WriteFile(path, []byte(fmt.Sprintf(`{"type":"session","version":3,"id":"candidate","cwd":%q,"timestamp":"t"}`+"\n", dir)), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	args := interactiveWebOptions(RunOptions{Config: RuntimeConfig{Cwd: dir, AgentDir: dir}, Session: SessionOptions{ContinueRecent: true, SessionDir: &dir}})
+	options := RunOptions{Config: RuntimeConfig{Cwd: dir, AgentDir: dir}, Session: SessionOptions{ContinueRecent: true, SessionDir: &dir}}
+	args := interactiveWebOptions(options)
 	if args.startup != nil || args.port == nil || *args.port != 0 || !strings.Contains(args.continueSession, "continue=candidate") {
 		t.Fatalf("expected a confirmation on a dedicated listener: %+v", args)
+	}
+	prompt := "private continuation prompt"
+	options.InitialMessage = &prompt
+	withPrompt := interactiveWebOptions(options)
+	if withPrompt.startup == nil || withPrompt.continueSession != args.continueSession {
+		t.Fatalf("prompt changed saved-session selection instead of being staged for confirmation: %+v", withPrompt)
 	}
 }
 
