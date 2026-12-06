@@ -166,11 +166,11 @@ func (m *SessionManager) ActiveGoalState() *types.GoalState {
 		}
 		var data any
 		if json.Unmarshal(entry.Fields.Values["data"], &data) != nil || !IsPersistedGoalState(data) {
-			return nil
+			continue
 		}
 		var state types.GoalState
 		if json.Unmarshal(entry.Fields.Values["data"], &state) != nil {
-			return nil
+			continue
 		}
 		state = NormalizeGoalState(state)
 		return &state
