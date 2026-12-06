@@ -85,7 +85,7 @@ func (*refineUsageStore) ObserveBilledRows(context.Context, func(BilledRow)) err
 func TestRecordedRefinerCallPersistsUsageAndReturnsReply(t *testing.T) {
 	store := &refineUsageStore{}
 	session := &SessionManager{sessionID: "session-1"}
-	want := types.AssistantMessage{Usage: types.Usage{Input: 7, Output: 5, CacheRead: 2, CacheWrite: 1, TotalTokens: 15}}
+	want := types.AssistantMessage{Provider: "served-provider", Model: "served-model", Usage: types.Usage{Input: 7, Output: 5, CacheRead: 2, CacheWrite: 1, TotalTokens: 15}}
 	call := RecordedRefinerCall(func(types.Model, string, string) (types.AssistantMessage, error) {
 		return want, nil
 	}, "refine_review", session, store)
@@ -98,7 +98,7 @@ func TestRecordedRefinerCallPersistsUsageAndReturnsReply(t *testing.T) {
 		t.Fatalf("reply = %#v, want %#v", got, want)
 	}
 	wantUsage := ModelUsage{
-		Source: "refine_review", Provider: "openai", ModelID: "model-1",
+		Source: "refine_review", Provider: "served-provider", ModelID: "served-model",
 		Usage: ModelTokenUsage{InputTokens: 7, OutputTokens: 5, CacheRead: 2, CacheWrite: 1, TotalTokens: 15},
 	}
 	if len(store.modelUsage) != 1 || !reflect.DeepEqual(store.modelUsage[0], wantUsage) {

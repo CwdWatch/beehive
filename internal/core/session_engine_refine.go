@@ -205,7 +205,7 @@ func RecordedRefinerCall(call RefinerFn, source string, session *SessionManager,
 			return types.AssistantMessage{}, err
 		}
 		if usageStore != nil {
-			usage := NewModelUsage(source, model.Provider, model.ID, ModelTokenUsage{
+			usage := NewModelUsage(source, reply.Provider, reply.Model, ModelTokenUsage{
 				InputTokens: reply.Usage.Input, OutputTokens: reply.Usage.Output,
 				CacheRead: reply.Usage.CacheRead, CacheWrite: reply.Usage.CacheWrite,
 				TotalTokens: reply.Usage.TotalTokens,
