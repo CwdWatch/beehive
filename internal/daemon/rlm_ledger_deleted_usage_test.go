@@ -3,8 +3,41 @@ package daemon
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 )
+
+func TestDeletedChildUsageAmendmentSurvivesTranscriptRemoval(t *testing.T) {
+	dir := t.TempDir()
+	ledger := NewRLMChildLedger(filepath.Join(dir, "agent"), dir)
+	child := filepath.Join(dir, "child.jsonl")
+	const transcript = `{"type":"session","version":3,"id":"child","cwd":"/","timestamp":"t"}
+{"type":"custom","id":"usage","parentId":null,"timestamp":"t","customType":"model_usage","data":{"provider":"faux","modelId":"one","usage":{"input":3,"output":4,"totalTokens":7,"cost":{"total":0.5}}}}
+`
+	if err := os.WriteFile(child, []byte(transcript), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := ledger.Append(map[string]any{"op": "spawn", "at": "now", "childId": "child", "child": child, "parent": filepath.Join(dir, "parent.jsonl"), "depth": 1, "name": "child"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := ledger.AppendDelete("child", child, RlmLedgerDeleteUser); err != nil {
+		t.Fatal(err)
+	}
+	if captured := appendDeletedChildUsageAmendments(ledger, child, "child"); captured == nil || *captured != 1 {
+		t.Fatalf("expected one usage amendment, got %v", captured)
+	}
+	if err := os.Remove(child); err != nil {
+		t.Fatal(err)
+	}
+	edges, _, err := ledger.Read()
+	if err != nil || len(edges) != 1 {
+		t.Fatalf("replay = %v (%v), want one edge", edges, err)
+	}
+	want := []ModelUsageSummary{{Provider: "faux", ID: "one", Input: 3, Output: 4, Cost: 0.5}}
+	if !reflect.DeepEqual(edges[0].ByModel, want) {
+		t.Fatalf("amended model usage = %+v, want %+v", edges[0].ByModel, want)
+	}
+}
 
 func TestDeletedDescendantUsageFoldsTombstonesAndSkipsDuplicateOrLivePaths(t *testing.T) {
 	base := t.TempDir()

@@ -134,8 +134,9 @@ func appendDeletedChildUsageAmendments(ledger *RlmSpawnLedger, sessionFile, chil
 	if summary == nil {
 		return &captured
 	}
+	byModel, _ := OwnUsageByModelOf(path, *summary)
 	for _, edge := range tombstoned {
-		if err := ledger.AppendDeleteWithUsage(edge.ChildID, edge.Child, RlmLedgerDeleteReason(edge.DeleteReason), summary, nil); err == nil {
+		if err := ledger.AppendDeleteWithUsage(edge.ChildID, edge.Child, RlmLedgerDeleteReason(edge.DeleteReason), summary, byModel); err == nil {
 			captured++
 		}
 	}
