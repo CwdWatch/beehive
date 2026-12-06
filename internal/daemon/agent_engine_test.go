@@ -122,10 +122,14 @@ func TestTerminalCompactionJournalIsJSONLAndConsumable(t *testing.T) {
 	if err := j.Declare(record); err != nil {
 		t.Fatal(err)
 	}
+	if err := j.Close(); err != nil {
+		t.Fatal(err)
+	}
 	reopened, err := OpenTerminalCompactionJournal(path)
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer reopened.Close()
 	if got, ok := reopened.Pending("active-1"); !ok || got.Reason != "threshold" {
 		t.Fatalf("pending=(%+v,%v)", got, ok)
 	}
@@ -206,4 +210,3 @@ func TestArtifactReferenceUsesRelativeLogicalPath(t *testing.T) {
 		t.Fatalf("synthetic path=%q", got)
 	}
 }
-

@@ -178,6 +178,9 @@ func (s *Supervisor) Run(ctx context.Context) error {
 	s.logLine(fmt.Sprintf("supervisor started pid %d", os.Getpid()))
 	defer func() {
 		_ = listener.Close()
+		if err := journal.Close(); err != nil {
+			s.logLine(fmt.Sprintf("close terminal compaction journal: %v", err))
+		}
 		if current, err := os.Stat(s.options.SocketPath); err == nil && sameFileIdentity(identity, current) {
 			_ = os.Remove(s.options.SocketPath)
 		}

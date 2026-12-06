@@ -19,6 +19,7 @@ func TestAbortCompactionAcknowledgesBeforeWorkerReply(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer s.compactionJournal.Close()
 	const id = "worker"
 	worker := NewResidentWorker(id, WorkerDescriptor{WorkerID: id, RootActiveSessionID: id}, "")
 	requests := newWorkerRequestQueue(1)

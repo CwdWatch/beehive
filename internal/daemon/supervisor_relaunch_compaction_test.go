@@ -10,6 +10,7 @@ func TestRelaunchCompactionDisclosureConsumesOnlyAfterPersistence(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer journal.Close()
 	const active = "active-session"
 	if err := journal.Declare(TerminalCompactionRecord{ActiveSessionID: active, Reason: "requested", DeclaredAt: "declared"}); err != nil {
 		t.Fatal(err)

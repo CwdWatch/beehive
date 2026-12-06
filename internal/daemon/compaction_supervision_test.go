@@ -15,6 +15,7 @@ func TestCompactionAbortBroadcastsAndRetainsRetryWhenJournalWriteFails(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer journal.Close()
 	// A directory at the journal path makes the append fail regardless of permissions.
 	if err := os.Mkdir(journal.path, 0700); err != nil {
 		t.Fatal(err)
@@ -51,6 +52,30 @@ func TestCompactionAbortBroadcastsAndRetainsRetryWhenJournalWriteFails(t *testin
 	}
 }
 
+func TestTerminalCompactionJournalRejectsConcurrentWriter(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "compactions.jsonl")
+	first, err := OpenTerminalCompactionJournal(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first.Close()
+	if second, err := OpenTerminalCompactionJournal(path); err == nil {
+		_ = second.Close()
+		t.Fatal("a second writer acquired the terminal compaction journal")
+	}
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+	next, err := OpenTerminalCompactionJournal(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer next.Close()
+	if err := first.Declare(TerminalCompactionRecord{ActiveSessionID: "late"}); err == nil {
+		t.Fatal("closed writer could still append")
+	}
+}
+
 func TestTerminalCompactionJournalRepairsTailBeforeNextAppend(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "compactions.jsonl")
 	const first = `{"version":1,"type":"terminal_compaction","activeSessionId":"first","reason":"manual","declaredAt":"2026-01-01T00:00:00Z"}`
@@ -64,10 +89,14 @@ func TestTerminalCompactionJournalRepairsTailBeforeNextAppend(t *testing.T) {
 	if err := journal.Declare(TerminalCompactionRecord{ActiveSessionID: "second", Reason: "threshold"}); err != nil {
 		t.Fatal(err)
 	}
+	if err := journal.Close(); err != nil {
+		t.Fatal(err)
+	}
 	reopened, err := OpenTerminalCompactionJournal(path)
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer reopened.Close()
 	for _, id := range []string{"first", "second"} {
 		if _, ok := reopened.Pending(id); !ok {
 			t.Errorf("declaration %q lost after reopening", id)
@@ -92,10 +121,14 @@ func TestRealCompactionEndRemovesTerminalJournalRecord(t *testing.T) {
 	if err := supervisor.ObserveWorkerCompactionEvent(context.Background(), worker, "session", "compaction_end", "manual"); err != nil {
 		t.Fatal(err)
 	}
+	if err := journal.Close(); err != nil {
+		t.Fatal(err)
+	}
 	reopened, err := OpenTerminalCompactionJournal(journal.path)
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer reopened.Close()
 	if record, ok := reopened.Pending("session"); ok {
 		t.Fatalf("settled compaction still has a durable declaration: %+v", record)
 	}

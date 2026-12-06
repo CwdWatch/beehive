@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -110,17 +109,24 @@ type TerminalCompactionRecord struct {
 // TerminalCompactionJournal stores unresolved terminal declarations as JSONL.
 type TerminalCompactionJournal struct {
 	mu        sync.Mutex
+	owner     *JournalWriteOwner
 	path      string
 	records   map[string]TerminalCompactionRecord
 	retryable map[string]TerminalCompactionRecord
 }
 
 // OpenTerminalCompactionJournal reads complete JSONL records and ignores a torn tail.
-func OpenTerminalCompactionJournal(path string) (*TerminalCompactionJournal, error) {
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+func OpenTerminalCompactionJournal(path string) (_ *TerminalCompactionJournal, err error) {
+	owner, err := openJournalWriteOwner(path)
+	if err != nil {
 		return nil, err
 	}
-	j := &TerminalCompactionJournal{path: path, records: map[string]TerminalCompactionRecord{}, retryable: map[string]TerminalCompactionRecord{}}
+	defer func() {
+		if err != nil {
+			_ = owner.Close()
+		}
+	}()
+	j := &TerminalCompactionJournal{owner: owner, path: path, records: map[string]TerminalCompactionRecord{}, retryable: map[string]TerminalCompactionRecord{}}
 	b, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
 		return j, nil
@@ -146,6 +152,15 @@ func OpenTerminalCompactionJournal(path string) (*TerminalCompactionJournal, err
 	return j, nil
 }
 
+// Close releases the writer lock after any in-flight journal operation completes.
+func (j *TerminalCompactionJournal) Close() error {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	err := j.owner.Close()
+	j.owner = nil
+	return err
+}
+
 // Declare durably appends one declaration; manual aborts do not displace pending records.
 func (j *TerminalCompactionJournal) Declare(record TerminalCompactionRecord) error {
 	j.mu.Lock()
@@ -154,6 +169,9 @@ func (j *TerminalCompactionJournal) Declare(record TerminalCompactionRecord) err
 }
 
 func (j *TerminalCompactionJournal) declareLocked(record TerminalCompactionRecord) error {
+	if j.owner == nil {
+		return os.ErrClosed
+	}
 	if record.Reason == "manual" {
 		if _, ok := j.records[record.ActiveSessionID]; ok {
 			return nil
@@ -200,6 +218,9 @@ func (j *TerminalCompactionJournal) declareLocked(record TerminalCompactionRecor
 func (j *TerminalCompactionJournal) Pending(activeSessionID string) (TerminalCompactionRecord, bool) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
+	if j.owner == nil {
+		return TerminalCompactionRecord{}, false
+	}
 	if record, ok := j.retryable[activeSessionID]; ok {
 		b, err := json.Marshal(record)
 		if err == nil {
@@ -233,6 +254,9 @@ func (j *TerminalCompactionJournal) Consume(activeSessionID string) error {
 }
 
 func (j *TerminalCompactionJournal) consumeLocked(activeSessionID string) error {
+	if j.owner == nil {
+		return os.ErrClosed
+	}
 	delete(j.retryable, activeSessionID)
 	if _, ok := j.records[activeSessionID]; !ok {
 		return nil
@@ -263,6 +287,10 @@ func (s *Supervisor) declareCompactionTerminal(resident *ResidentWorker, take fu
 	}
 	sessionFile := optionalString(resident.DescriptorSnapshot().SessionFile)
 	journal.mu.Lock()
+	if journal.owner == nil {
+		journal.mu.Unlock()
+		return
+	}
 	terminal := take()
 	var err error
 	if terminal != nil {
