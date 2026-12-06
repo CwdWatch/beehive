@@ -21,6 +21,17 @@ func TestISOTimeRoundTripAndRejectsInvalidDates(t *testing.T) {
 		}
 	}
 }
+func TestISOToUnixMSStoredTimestampForms(t *testing.T) {
+	for _, value := range []string{"2024-02-29 23:59:59.999Z", "2024-02-29T23:59:59.999999Z"} {
+		if got, ok := ISOToUnixMS(value); !ok || got != 1709251199999 {
+			t.Errorf("ISOToUnixMS(%q) = (%d, %v)", value, got, ok)
+		}
+	}
+	if got, ok := ISOToUnixMS("1970-01-01T00:00:00."); !ok || got != 0 {
+		t.Errorf("ISOToUnixMS with trailing dot = (%d, %v)", got, ok)
+	}
+}
+
 func TestNewDisplayIDHasTwelveLowercaseHexDigits(t *testing.T) {
 	id := NewDisplayID()
 	if len(id) != 12 {

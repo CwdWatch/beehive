@@ -37,13 +37,16 @@ func ISOToUnixMS(value string) (uint64, bool) {
 		return 0, false
 	}
 	layout := "2006-01-02T15:04:05"
+	if value[10] == ' ' {
+		layout = "2006-01-02 15:04:05"
+	}
 	base := value[:19]
 	t, err := time.ParseInLocation(layout, base, time.UTC)
 	if err != nil {
 		return 0, false
 	}
 	var millis int64
-	if len(value) > 19 && value[19] == '.' {
+	if len(value) > 20 && value[19] == '.' {
 		i := 20
 		for i < len(value) && value[i] >= '0' && value[i] <= '9' {
 			i++

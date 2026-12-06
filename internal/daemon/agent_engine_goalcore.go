@@ -7,7 +7,6 @@ import (
 	"reflect"
 	"sync"
 	"sync/atomic"
-	"time"
 
 	"github.com/csmoke66/beehive/internal/core"
 	"github.com/csmoke66/beehive/internal/types"
@@ -82,7 +81,7 @@ func (e *AgentSessionEngine) armOneShotWakeJob(atMS uint64, source, label, marke
 	labelCopy := label
 	sourceCopy := source
 	now := core.NowMillis()
-	schedule := "at " + time.UnixMilli(int64(atMS)).UTC().Format(time.RFC3339Nano)
+	schedule := "at " + ISOFromUnixMS(atMS)
 	if e.config.CronStore.Store == nil {
 		return "", false
 	}
