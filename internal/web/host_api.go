@@ -54,7 +54,9 @@ func (s *appState) hostAPI(w http.ResponseWriter, r *http.Request) {
 			}
 			rows, e := s.host.HarnessEntries(session)
 			if e != nil {
-				http.Error(w, e.Error(), 500)
+				w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+				w.WriteHeader(http.StatusInternalServerError)
+				_, _ = fmt.Fprint(w, e.Error())
 				return
 			}
 			writeJSON(w, map[string]any{"entries": rows})
@@ -80,7 +82,9 @@ func (s *appState) hostAPI(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet {
 			v, e := s.host.GlobalModels()
 			if e != nil {
-				http.Error(w, e.Error(), 500)
+				w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+				w.WriteHeader(http.StatusInternalServerError)
+				_, _ = fmt.Fprint(w, e.Error())
 				return
 			}
 			w.Header().Set("Content-Type", "application/json")
@@ -100,19 +104,33 @@ func (s *appState) hostAPI(w http.ResponseWriter, r *http.Request) {
 		}
 		w.WriteHeader(204)
 	case "/api/child-policy":
-		session := r.URL.Query().Get("sessionFile")
-		if session == "" {
-			var q struct {
-				SessionFile string `json:"sessionFile"`
-			}
-			if json.NewDecoder(r.Body).Decode(&q) == nil {
-				session = q.SessionFile
-			}
-		}
 		if r.Method == http.MethodGet {
+			session := ""
+			seen := false
+			for _, pair := range queryPairs(r.URL.RawQuery) {
+				if pair[0] != "sessionFile" {
+					continue
+				}
+				if seen {
+					w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+					w.WriteHeader(http.StatusBadRequest)
+					_, _ = fmt.Fprint(w, "Failed to deserialize query string: duplicate field `sessionFile`")
+					return
+				}
+				seen = true
+				session = pair[1]
+			}
+			if !seen {
+				w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = fmt.Fprint(w, "Failed to deserialize query string: missing field `sessionFile`")
+				return
+			}
 			v, e := s.host.ChildPolicy(session)
 			if e != nil {
-				http.Error(w, e.Error(), 400)
+				w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+				w.WriteHeader(http.StatusInternalServerError)
+				_, _ = fmt.Fprint(w, e.Error())
 				return
 			}
 			w.Header().Set("Content-Type", "application/json")
