@@ -108,7 +108,7 @@ func (s *CliClientSettings) HarnessEntries(sessionFile *string) ([]map[string]an
 	if sessionFile == nil {
 		return rows, nil
 	}
-	artifact, err := sessionArtifactDirForLog(s.AgentDir, *sessionFile)
+	artifact, err := sessionArtifactDirForLog(*sessionFile)
 	if err != nil {
 		return nil, err
 	}
@@ -171,7 +171,7 @@ func (s *CliClientSettings) DeleteHarnessEntry(sessionFile *string, selected map
 		if sessionFile == nil {
 			return fmt.Errorf("A persisted session is required to delete a local entry")
 		}
-		artifact, e := sessionArtifactDirForLog(s.AgentDir, *sessionFile)
+		artifact, e := sessionArtifactDirForLog(*sessionFile)
 		if e != nil {
 			return e
 		}
@@ -180,7 +180,7 @@ func (s *CliClientSettings) DeleteHarnessEntry(sessionFile *string, selected map
 		if sessionFile == nil {
 			return fmt.Errorf("A persisted session is required to delete a group entry")
 		}
-		artifact, e := sessionArtifactDirForLog(s.AgentDir, *sessionFile)
+		artifact, e := sessionArtifactDirForLog(*sessionFile)
 		if e != nil {
 			return e
 		}
@@ -246,20 +246,13 @@ func canonicalJSON(raw []byte) []byte {
 	b, _ := json.Marshal(v)
 	return b
 }
-func sessionArtifactDirForLog(agentDir, sessionFile string) (string, error) {
-	abs, _ := filepath.Abs(sessionFile)
-	agent, _ := filepath.Abs(agentDir)
-	rel, err := filepath.Rel(filepath.Join(agent, "session-artifacts"), abs)
-	if err == nil && rel != ".." && !filepath.IsAbs(rel) && rel != "." && !startsParent(rel) {
-		base := strings.TrimSuffix(filepath.Base(abs), filepath.Ext(abs))
-		parent := filepath.Dir(abs)
-		return filepath.Join(parent, "session-artifacts", base), nil
+func sessionArtifactDirForLog(sessionFile string) (string, error) {
+	parent := filepath.Dir(sessionFile)
+	if parent == "." || parent == string(os.PathSeparator) {
+		return "", fmt.Errorf("Cannot locate the harness store for session %s", sessionFile)
 	}
-	base := strings.TrimSuffix(filepath.Base(abs), filepath.Ext(abs))
-	return filepath.Join(agent, "session-artifacts", base), nil
-}
-func startsParent(p string) bool {
-	return p == ".." || strings.HasPrefix(p, ".."+string(os.PathSeparator))
+	base := strings.TrimSuffix(filepath.Base(sessionFile), filepath.Ext(sessionFile))
+	return filepath.Join(filepath.Dir(parent), "session-artifacts", base), nil
 }
 
 func (s *CliClientSettings) WebSearchProvider() string {
