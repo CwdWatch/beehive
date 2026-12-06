@@ -135,29 +135,28 @@ func runAgentLoop(ctx context.Context, current *AgentContext, newMessages *[]Age
 			}
 			lastTurn = &ShouldStopAfterTurnContext{Message: *assistant, ToolResults: results, Context: cloneAgentContext(*current), NewMessages: append([]AgentMessage(nil), (*newMessages)...)}
 			if config.ShouldStopAfterTurn != nil {
-				stop, err := config.ShouldStopAfterTurn(ctx, *lastTurn)
+				hook, turn := config.ShouldStopAfterTurn, *lastTurn
+				stop, err := settlePostTurnCallback(ctx, signal, func(ctx context.Context) (bool, error) {
+					return hook(ctx, turn)
+				})
 				if err != nil {
-					if signal != nil && signal.IsAborted() {
-						return emitAgentEnd(emit, *newMessages, true)
-					}
 					return err
 				}
-				if stop {
-					return emitAgentEnd(emit, *newMessages, false)
+				if stop.Aborted || stop.Value {
+					return emitAgentEnd(emit, *newMessages, stop.Aborted)
 				}
 			}
 			if stopBefore() {
 				return emitAgentEnd(emit, *newMessages, false)
 			}
-			if config.GetSteeringMessages != nil {
-				pending, err = config.GetSteeringMessages(ctx)
-				if err != nil {
-					if signal != nil && signal.IsAborted() {
-						return emitAgentEnd(emit, *newMessages, true)
-					}
-					return err
-				}
+			steering, err := settlePostTurnQueue(ctx, signal, config.GetSteeringMessages)
+			if err != nil {
+				return err
 			}
+			if steering.Aborted {
+				return emitAgentEnd(emit, *newMessages, true)
+			}
+			pending = steering.Value
 			if len(pending) == 0 && stopBefore() {
 				return emitAgentEnd(emit, *newMessages, false)
 			}
@@ -165,28 +164,32 @@ func runAgentLoop(ctx context.Context, current *AgentContext, newMessages *[]Age
 		if stopBefore() {
 			break
 		}
-		var follow []AgentMessage
-		if config.GetFollowUpMessages != nil {
-			follow, err = config.GetFollowUpMessages(ctx)
-			if err != nil {
-				if signal != nil && signal.IsAborted() {
-					return emitAgentEnd(emit, *newMessages, true)
-				}
-				return err
-			}
+		follow, err := settlePostTurnQueue(ctx, signal, config.GetFollowUpMessages)
+		if err != nil {
+			return err
 		}
-		if len(follow) > 0 {
-			pending = follow
+		if follow.Aborted {
+			return emitAgentEnd(emit, *newMessages, true)
+		}
+		if len(follow.Value) > 0 {
+			pending = follow.Value
 			continue
 		}
+		if stopBefore() {
+			break
+		}
 		if config.GetContinuationMessages != nil && lastTurn != nil {
-			pending, err = config.GetContinuationMessages(ctx, *lastTurn, signalOrNever(signal))
+			hook, turn := config.GetContinuationMessages, *lastTurn
+			continuation, err := settlePostTurnCallback(ctx, signal, func(ctx context.Context) ([]AgentMessage, error) {
+				return hook(ctx, turn, signalOrNever(signal))
+			})
 			if err != nil {
-				if signal != nil && signal.IsAborted() {
-					return emitAgentEnd(emit, *newMessages, true)
-				}
 				return err
 			}
+			if continuation.Aborted {
+				return emitAgentEnd(emit, *newMessages, true)
+			}
+			pending = continuation.Value
 			if len(pending) > 0 {
 				continue
 			}

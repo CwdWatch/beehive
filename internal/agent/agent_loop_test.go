@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"testing"
+	"time"
 )
 
 type testAgentTool struct{}
@@ -35,6 +36,68 @@ func TestRunAgentLoopExecutesToolThenContinues(t *testing.T) {
 	}
 	if messages[2].ToolResult == nil || messages[2].ToolResult.ToolCallID != "call-1" {
 		t.Fatalf("tool result missing: %#v", messages[2])
+	}
+}
+
+func TestRunAgentLoopAbortsDuringBlockedFollowUp(t *testing.T) {
+	controller := NewAbortController()
+	provider := NewScriptedProvider(Model{ID: "model", API: "api", Provider: "provider"})
+	message := AssistantMessage{StopReason: StopReasonStop}
+	provider.PushTurn(ScriptedTurn{Kind: ScriptedEvents, Steps: []ScriptStep{{Event: &AssistantMessageEvent{Kind: "done", Reason: message.StopReason, Message: &message}}}})
+	config := NewAgentLoopConfig(provider.model, DefaultConvertToLlm())
+	started, release := make(chan struct{}), make(chan struct{})
+	defer close(release)
+	config.GetFollowUpMessages = func(context.Context) ([]AgentMessage, error) {
+		close(started)
+		<-release
+		return nil, nil
+	}
+	var ends []bool
+	result := make(chan error, 1)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	go func() {
+		_, err := RunAgentLoop(ctx, []AgentMessage{User("go")}, AgentContext{}, &config, func(event AgentEvent) error {
+			if event.Kind == "agentEnd" {
+				ends = append(ends, event.Aborted)
+			}
+			return nil
+		}, ptrSignal(controller.Signal()), provider.Stream)
+		result <- err
+	}()
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal("follow-up callback did not start")
+	}
+	controller.Abort()
+	select {
+	case err := <-result:
+		if err != nil || len(ends) != 1 || !ends[0] {
+			t.Fatalf("agent end abort states = %v, error = %v", ends, err)
+		}
+	case <-ctx.Done():
+		t.Fatal("abort waited for the blocked follow-up callback")
+	}
+}
+
+func TestRunAgentLoopChecksStopAfterEmptyFollowUp(t *testing.T) {
+	provider := NewScriptedProvider(Model{ID: "model", API: "api", Provider: "provider"})
+	message := AssistantMessage{StopReason: StopReasonStop}
+	provider.PushTurn(ScriptedTurn{Kind: ScriptedEvents, Steps: []ScriptStep{{Event: &AssistantMessageEvent{Kind: "done", Reason: message.StopReason, Message: &message}}}})
+	config := NewAgentLoopConfig(provider.model, DefaultConvertToLlm())
+	stop := false
+	config.ShouldStopBeforeTurn = func() bool { return stop }
+	config.GetFollowUpMessages = func(context.Context) ([]AgentMessage, error) {
+		stop = true
+		return nil, nil
+	}
+	config.GetContinuationMessages = func(context.Context, ShouldStopAfterTurnContext, AbortSignal) ([]AgentMessage, error) {
+		t.Error("continuation called after stop was requested")
+		return nil, nil
+	}
+	if _, err := RunAgentLoop(context.Background(), []AgentMessage{User("go")}, AgentContext{}, &config, nil, nil, provider.Stream); err != nil {
+		t.Fatal(err)
 	}
 }
 

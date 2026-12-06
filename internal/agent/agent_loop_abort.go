@@ -32,6 +32,19 @@ func SettlePostTurn[T any](operation func() (T, error), signal *AbortSignal) (Po
 	return PostTurnResult[T]{}, err
 }
 
+func settlePostTurnCallback[T any](ctx context.Context, signal *AbortSignal, callback func(context.Context) (T, error)) (PostTurnResult[T], error) {
+	return SettlePostTurn(func() (T, error) {
+		return RaceWithOptionalAbort(ctx, callback, signal)
+	}, signal)
+}
+
+func settlePostTurnQueue(ctx context.Context, signal *AbortSignal, poll func(context.Context) ([]AgentMessage, error)) (PostTurnResult[[]AgentMessage], error) {
+	if poll == nil || signal != nil && signal.IsAborted() {
+		return PostTurnResult[[]AgentMessage]{}, nil
+	}
+	return settlePostTurnCallback(ctx, signal, poll)
+}
+
 // PollMessagesUnlessAborted avoids calling the poller after cancellation and
 // suppresses cancellation errors only when the signal actually fired.
 func PollMessagesUnlessAborted[T any](signal *AbortSignal, poll func() ([]T, error)) ([]T, error) {
