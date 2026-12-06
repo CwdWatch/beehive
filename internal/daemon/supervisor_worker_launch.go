@@ -411,8 +411,7 @@ type WorkerSpawnSnapshot struct {
 }
 type WorkerSpawnOperations interface {
 	WorkerSpawnSnapshot(context.Context, *ResidentWorker) (WorkerSpawnSnapshot, error)
-	PublishSpawnedWorkerDescriptor(context.Context, *ResidentWorker, WorkerProcessDescriptor)
-	WorkerSpawnTime(*ResidentWorker, uint64)
+	PublishSpawnedWorkerDescriptor(context.Context, *ResidentWorker, WorkerProcessDescriptor, WorkerSpawnDurability) error
 }
 
 type operatingSystemWorker struct {
@@ -509,13 +508,13 @@ func SpawnWorkerProcess(ctx context.Context, ops WorkerSpawnOperations, resident
 	descriptor.ProcessStartID = GetProcessStartID(pid)
 	descriptor.OrphanProcessJournalPath = &path
 	descriptor.Lifecycle = "starting"
-	ops.WorkerSpawnTime(resident, uint64(time.Now().UnixMilli()))
-	ops.PublishSpawnedWorkerDescriptor(ctx, resident, descriptor)
-	if err := PersistWorkerProcessDescriptor(snapshot.DescriptorPath, descriptor, durability); err != nil {
-		_ = child.Kill()
-		return nil, fmt.Errorf("persist spawned worker identity: %w", err)
-	}
 	worker := &SpawnedWorker{Child: child, Orphan: &OrphanGeneration{PID: pid, Path: path}, Reap: func(path string, pid uint32) { core.ReapWorkerOrphanProcesses(path, int(pid)) }}
+	if err := ops.PublishSpawnedWorkerDescriptor(ctx, resident, descriptor, durability); err != nil {
+		if killErr := worker.Kill(); killErr != nil {
+			err = errors.Join(err, killErr)
+		}
+		return nil, fmt.Errorf("publish spawned worker identity: %w", err)
+	}
 	if err := ProbeWorkerSocket(ctx, descriptor.WorkerID, snapshot.WorkerSocketPath, connectDeadline); err != nil {
 		_ = worker.Kill()
 		tailErr := notReadyWorkerError(err, stderrPath)

@@ -16,6 +16,32 @@ import (
 	"github.com/csmoke66/beehive/internal/core"
 )
 
+func TestSpawnPublicationCannotOverwriteStopTombstone(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "worker.json")
+	worker := NewResidentWorker("worker", WorkerDescriptor{PID: 11, SessionFile: "saved.jsonl"}, path)
+	s := &Supervisor{}
+	spawn := workerProcessDescriptor(worker.DescriptorSnapshot())
+	spawn.PID = 22
+	spawn.Lifecycle = "starting"
+	if err := s.PersistStopTombstone(t.Context(), worker); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PublishSpawnedWorkerDescriptor(t.Context(), worker, spawn, WorkerSpawnSynced); err == nil {
+		t.Fatal("spawn publication accepted a stopped worker")
+	}
+	after, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(before) != string(after) || worker.DescriptorSnapshot().PID != 11 {
+		t.Fatal("spawn publication overwrote the stopped worker's identity")
+	}
+}
+
 func TestKillingSpawnedWorkerReapsItsOrphanJournal(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "orphans.jsonl")
 	if err := os.WriteFile(path, nil, 0o600); err != nil {

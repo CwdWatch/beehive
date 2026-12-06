@@ -757,16 +757,23 @@ func (s *Supervisor) WorkerSpawnSnapshot(ctx context.Context, w *ResidentWorker)
 	}
 	return WorkerSpawnSnapshot{Descriptor: workerProcessDescriptor(d), DescriptorPath: w.DescriptorPath, WorkerSocketPath: d.SocketPath, OrphanProcessJournalPath: orphanPath, WorkingDirectory: cwd, AgentDirectory: s.options.AgentDir, InternalEnvironment: WorkerLaunchEnv(s.options.AgentDir, s.options.SocketPath, valueOrEmpty(d.WorkerInstanceID), d), ClientEnvironment: clientEnv, Arguments: []string{"worker"}}, nil
 }
-func (s *Supervisor) PublishSpawnedWorkerDescriptor(_ context.Context, w *ResidentWorker, d WorkerProcessDescriptor) {
+func (s *Supervisor) PublishSpawnedWorkerDescriptor(ctx context.Context, w *ResidentWorker, d WorkerProcessDescriptor, durability WorkerSpawnDurability) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	current := &w.Descriptor
-	current.PID, current.ProcessStartID, current.OrphanProcessJournalPath, current.Lifecycle = d.PID, d.ProcessStartID, d.OrphanProcessJournalPath, d.Lifecycle
-}
-func (s *Supervisor) WorkerSpawnTime(w *ResidentWorker, at uint64) {
-	w.mu.Lock()
-	w.spawnedAtMillis = at
-	w.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if w.Descriptor.StopRequestedAt != nil || w.route.StopRequested() || w.route.Retired() {
+		return fmt.Errorf("session worker %s is stopping or retired", w.WorkerID)
+	}
+	next := w.Descriptor
+	next.PID, next.ProcessStartID, next.OrphanProcessJournalPath, next.Lifecycle = d.PID, d.ProcessStartID, d.OrphanProcessJournalPath, d.Lifecycle
+	if err := PersistWorkerProcessDescriptor(w.DescriptorPath, workerProcessDescriptor(next), durability); err != nil {
+		return err
+	}
+	w.Descriptor = next
+	w.spawnedAtMillis = uint64(time.Now().UnixMilli())
+	return nil
 }
 func pendingCompactionDisclosure(journal *TerminalCompactionJournal, activeSessionID string, payload map[string]any) string {
 	if journal == nil {
