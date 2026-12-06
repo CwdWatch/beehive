@@ -1,0 +1,70 @@
+package core
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestWindowSnapshotRejectsMalformedSidecar(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "session.jsonl")
+	if err := os.WriteFile(path, []byte("{}\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	generation, err := generationForFile(file, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	original, err := json.Marshal(windowSnapshot{Version: windowSnapshotVersion, Generation: generation})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := map[string]func(map[string]json.RawMessage){
+		"missing metadata":      func(m map[string]json.RawMessage) { delete(m, "metadata") },
+		"null metadata":         func(m map[string]json.RawMessage) { m["metadata"] = json.RawMessage(`null`) },
+		"null metadata element": func(m map[string]json.RawMessage) { m["metadata"] = json.RawMessage(`[null]`) },
+		"missing stats":         func(m map[string]json.RawMessage) { m["stats"] = json.RawMessage(`{}`) },
+		"missing generation field": func(m map[string]json.RawMessage) {
+			var g map[string]json.RawMessage
+			_ = json.Unmarshal(m["generation"], &g)
+			delete(g, "ino")
+			m["generation"], _ = json.Marshal(g)
+		},
+		"short model tuple":     func(m map[string]json.RawMessage) { m["model"] = json.RawMessage(`["provider"]`) },
+		"null required boolean": func(m map[string]json.RawMessage) { m["thinking_present"] = json.RawMessage(`null`) },
+	}
+	for name, mutate := range cases {
+		t.Run(name, func(t *testing.T) {
+			var value map[string]json.RawMessage
+			if err := json.Unmarshal(original, &value); err != nil {
+				t.Fatal(err)
+			}
+			mutate(value)
+			data, err := json.Marshal(value)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(cachePath(path), data, 0600); err != nil {
+				t.Fatal(err)
+			}
+			evictLiveWindowSnapshot(path)
+			if loadWindowSnapshot(path, file, &WindowReadStats{}) != nil {
+				t.Fatal("malformed cache served")
+			}
+		})
+	}
+	if err := os.WriteFile(cachePath(path), original, 0600); err != nil {
+		t.Fatal(err)
+	}
+	evictLiveWindowSnapshot(path)
+	if loadWindowSnapshot(path, file, &WindowReadStats{}) == nil {
+		t.Fatal("valid cache rejected")
+	}
+	evictLiveWindowSnapshot(path)
+}

@@ -41,6 +41,9 @@ type WindowStats struct {
 }
 
 func (s WindowStats) MarshalJSON() ([]byte, error) {
+	if s.DisplayRows == nil {
+		s.DisplayRows = make(map[string]uint64)
+	}
 	type statsAlias WindowStats
 	return json.Marshal(struct {
 		*statsAlias
@@ -89,6 +92,14 @@ type windowSnapshot struct {
 	AnthropicWarningShown bool               `json:"anthropic_warning_shown"`
 	NonBootstrap          bool               `json:"non_bootstrap"`
 	RetainedWholeFile     bool               `json:"retained_whole_file"`
+}
+
+func (s windowSnapshot) MarshalJSON() ([]byte, error) {
+	if s.Metadata == nil {
+		s.Metadata = []string{}
+	}
+	type snapshotAlias windowSnapshot
+	return json.Marshal(snapshotAlias(s))
 }
 
 type WindowReadStats struct {
@@ -182,7 +193,7 @@ func loadWindowSnapshot(path string, file *os.File, stats *WindowReadStats) *win
 	}
 	stats.CacheBytes += uint64(len(data))
 	var snapshot windowSnapshot
-	if json.Unmarshal(data, &snapshot) != nil || snapshot.Version != windowSnapshotVersion || !validGeneration(snapshot.Generation, file, path) {
+	if !validSnapshotFields(data) || json.Unmarshal(data, &snapshot) != nil || snapshot.Version != windowSnapshotVersion || !validGeneration(snapshot.Generation, file, path) {
 		return nil
 	}
 	windowSnapshots.Lock()
@@ -190,6 +201,74 @@ func loadWindowSnapshot(path string, file *os.File, stats *WindowReadStats) *win
 	windowSnapshots.Unlock()
 	return &snapshot
 }
+
+// Serde rejects missing or null non-optional snapshot fields. encoding/json
+// otherwise silently replaces them with zero values and can serve a truncated cache.
+func validSnapshotFields(data []byte) bool {
+	var snapshot map[string]json.RawMessage
+	if json.Unmarshal(data, &snapshot) != nil {
+		return false
+	}
+	required := func(fields map[string]json.RawMessage, names ...string) bool {
+		for _, name := range names {
+			value, ok := fields[name]
+			if !ok || bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
+				return false
+			}
+		}
+		return true
+	}
+	if !required(snapshot, "version", "generation", "header", "start", "leaf", "thinking", "thinking_present", "tier_present", "metadata", "message_count", "compaction_count", "stats", "non_bootstrap") {
+		return false
+	}
+	for _, name := range []string{"anthropic_warning_shown", "retained_whole_file"} {
+		if value, ok := snapshot[name]; ok && bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
+			return false
+		}
+	}
+	var generation, stats map[string]json.RawMessage
+	if json.Unmarshal(snapshot["generation"], &generation) != nil || !required(generation, "len", "dev", "ino", "mtime", "mtime_ns", "ctime", "ctime_ns") ||
+		json.Unmarshal(snapshot["stats"], &stats) != nil || !required(stats, "total_messages", "user_messages", "assistant_messages", "tool_results", "tool_calls", "input", "output", "cache_read", "cache_write", "cost", "display_rows") {
+		return false
+	}
+	var rows map[string]json.RawMessage
+	if json.Unmarshal(stats["display_rows"], &rows) != nil || rows == nil {
+		return false
+	}
+	for _, value := range rows {
+		if bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
+			return false
+		}
+	}
+	var metadata []json.RawMessage
+	if json.Unmarshal(snapshot["metadata"], &metadata) != nil || metadata == nil {
+		return false
+	}
+	for _, value := range metadata {
+		var s string
+		if bytes.Equal(bytes.TrimSpace(value), []byte("null")) || json.Unmarshal(value, &s) != nil {
+			return false
+		}
+	}
+	for _, name := range []string{"model", "boundary_model"} {
+		value := snapshot[name]
+		if len(value) == 0 || bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
+			continue
+		}
+		var pair []json.RawMessage
+		if json.Unmarshal(value, &pair) != nil || len(pair) != 2 {
+			return false
+		}
+		for _, item := range pair {
+			var s string
+			if bytes.Equal(bytes.TrimSpace(item), []byte("null")) || json.Unmarshal(item, &s) != nil {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 func evictLiveWindowSnapshot(path string) {
 	windowSnapshots.Lock()
 	delete(windowSnapshots.values, path)
