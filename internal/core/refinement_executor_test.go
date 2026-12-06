@@ -60,6 +60,30 @@ func TestRefinementConversationProjectsCompactionAndReleaseMetadata(t *testing.T
 	}
 }
 
+func TestRefinementConversationHonorsReleasedExchanges(t *testing.T) {
+	messages := []types.AgentMessage{
+		{Role: "assistant", Raw: json.RawMessage(`{"role":"assistant","timestamp":10,"content":[{"type":"toolCall","id":"a","name":"bash","arguments":{}}]}`)},
+		{Role: "toolResult", Raw: json.RawMessage(`{"role":"toolResult","timestamp":11,"toolCallId":"a","toolName":"bash","content":[{"type":"text","text":"secret output"}],"isError":false}`)},
+		{Role: "assistant", Raw: json.RawMessage(`{"role":"assistant","timestamp":12,"content":[{"type":"toolCall","id":"b","name":"python_repl","arguments":{}}]}`)},
+		{Role: "toolResult", Raw: json.RawMessage(`{"role":"toolResult","timestamp":13,"toolCallId":"b","toolName":"python_repl","content":[{"type":"text","text":"done"}],"isError":false,"details":{"releaseToolOutputs":{"exchanges":[["a",10,11]]}}}`)},
+	}
+	want := "[Assistant tool calls]: #1 python_repl()\n\n[Tool result (python_repl) #1]: done"
+	if got := conversationText(messages, 80_000); got != want {
+		t.Fatalf("released exchange projection: got %q, want %q", got, want)
+	}
+}
+
+func TestRefinementConversationHonorsReleasedBody(t *testing.T) {
+	messages := []types.AgentMessage{
+		{Role: "toolResult", Raw: json.RawMessage(`{"role":"toolResult","timestamp":1,"toolCallId":"a","toolName":"bash","content":[{"type":"text","text":"secret output"}],"isError":false}`)},
+		{Role: "toolResult", Raw: json.RawMessage(`{"role":"toolResult","timestamp":2,"toolCallId":"b","toolName":"python_repl","content":[{"type":"text","text":"done"}],"isError":false,"details":{"releaseToolOutputs":"last"}}`)},
+	}
+	want := "[Tool result (bash)]: [tool output released]\n\n[Tool result (python_repl)]: done"
+	if got := conversationText(messages, 80_000); got != want {
+		t.Fatalf("released body projection: got %q, want %q", got, want)
+	}
+}
+
 func TestReviewAutoRefineParsesGateResponse(t *testing.T) {
 	model := types.Model{ContextWindow: 20_000, MaxTokens: 3_000}
 	state := EmptyHarnessState()

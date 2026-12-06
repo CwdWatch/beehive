@@ -265,7 +265,26 @@ func RefinementRequest(model types.Model, systemPrompt, conversation string, bui
 }
 
 func conversationText(messages []types.AgentMessage, cap int) string {
-	serialized := SerializeConversation(messages)
+	rows := make([]AgentMessage, len(messages))
+	for i, message := range messages {
+		_ = json.Unmarshal(message.Raw, &rows[i])
+	}
+	mask := LoopReleaseMask(rows)
+	projected := make([]types.AgentMessage, 0, len(messages))
+	for i, message := range messages {
+		switch releaseEffect(mask, i) {
+		case ReleaseEffectOmit:
+			continue
+		case ReleaseEffectBody:
+			obj := decodeMessage(message)
+			obj["content"], _ = json.Marshal([]map[string]string{{"type": "text", "text": RELEASED_TOOL_OUTPUT_PLACEHOLDER}})
+			delete(obj, "details")
+			message.Raw, _ = json.Marshal(obj)
+		case ReleaseEffectKeep:
+		}
+		projected = append(projected, message)
+	}
+	serialized := SerializeConversation(projected)
 	runes := []rune(serialized)
 	if len(runes) > cap {
 		return string(runes[len(runes)-cap:])
