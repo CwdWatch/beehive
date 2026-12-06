@@ -279,9 +279,18 @@ func (m *ReplKernelManager) mcpToolListing(servers []string, perServerTimeoutMS 
 	}
 	select {
 	case result := <-reply:
-		var values []json.RawMessage
-		if json.Unmarshal(result, &values) != nil {
+		fields := rawObject(result)
+		status, ok := kernelRawString(fields, "status")
+		if !ok || status != "ok" {
+			if !ok {
+				status = "unset status"
+			}
+			m.inner.appendDiagnostic("mcp tool listing failed: " + status)
 			return nil
+		}
+		var values []json.RawMessage
+		if json.Unmarshal(fields["connections"], &values) != nil || values == nil {
+			return []json.RawMessage{}
 		}
 		return values
 	case <-time.After(time.Duration(perServerTimeoutMS+1000) * time.Millisecond):
