@@ -273,9 +273,12 @@ func isActiveGoal(value any) bool {
 func (w *Worker) resumeQueuedInput() {
 	w.Mu.Lock()
 	w.Core.QueuedInputSuspended = false
-	close(w.stateChanged)
-	w.stateChanged = make(chan struct{})
 	w.Mu.Unlock()
+	w.wakeQueuedInput()
+}
+
+func (w *Worker) wakeQueuedInput() {
+	w.signalStateChanged()
 	select {
 	case w.Work <- struct{}{}:
 	default:

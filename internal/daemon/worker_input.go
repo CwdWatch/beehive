@@ -774,27 +774,51 @@ func (w *Worker) HandleGetQueue() DaemonResponse {
 func (w *Worker) HandleResumeQueue() DaemonResponse {
 	const command = "resume_queue"
 	fail := func(text string) DaemonResponse { return responseFailure(nil, command, text, nil) }
-	if w == nil || w.Core == nil {
+	if w == nil {
 		return fail("Session is still initializing")
 	}
+	w.recoveryMu.Lock()
 	w.Mu.Lock()
-	if !w.Core.Created {
+	core := w.Core
+	if core == nil || !core.Created || core.ShutdownRequested {
+		shuttingDown := core != nil && core.Created
 		w.Mu.Unlock()
+		w.recoveryMu.Unlock()
+		if shuttingDown {
+			return fail("Session is shutting down")
+		}
 		return fail("Session is still initializing")
 	}
-	hasWork := len(w.Core.Steering) > 0 || len(w.Core.FollowUp) > 0
-	w.Core.QueuedInputSuspended = false
-	w.Core.AbortRequested = false
-	w.Core.TurnCancelled = false
-	close(w.stateChanged)
-	w.stateChanged = make(chan struct{})
-	w.Mu.Unlock()
-	if hasWork {
-		select {
-		case w.Work <- struct{}{}:
-		default:
+	hasQueue := len(core.Steering) > 0 || len(core.FollowUp) > 0
+	if journal := w.recoveryJournal; journal != nil && core.QueuedInputSuspended && !core.Busy {
+		lanes := queueLanes(core)
+		var sessionID string
+		var sessionFile *string
+		if core.Store != nil {
+			sessionID, sessionFile = core.Store.Header.ID, &core.Store.Path
+		}
+		if err := journal.RecordQueueCheckpoint(core.ActiveSessionID, sessionID, sessionFile, hasQueue, "queue_resumed", lanes.Steering, lanes.FollowUp, false); err != nil {
+			w.Mu.Unlock()
+			w.recoveryMu.Unlock()
+			log.Printf("beehive: queue resume checkpoint failed: %v", err)
+			return fail("Could not persist queue resume state")
 		}
 	}
+	core.QueuedInputSuspended = false
+	core.AbortRequested = false
+	core.TurnCancelled = false
+	w.Mu.Unlock()
+	w.recoveryMu.Unlock()
+	w.wakeQueuedInput()
+	if !hasQueue {
+		w.Mu.Lock()
+		hasQueue = len(w.Core.Steering) > 0 || len(w.Core.FollowUp) > 0
+		w.Mu.Unlock()
+		if !hasQueue {
+			return fail("No queued work to resume")
+		}
+	}
+	w.notifyInboxWork()
 	return responseSuccess(nil, command, nil)
 }
 

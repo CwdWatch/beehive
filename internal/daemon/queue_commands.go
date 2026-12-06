@@ -151,16 +151,3 @@ func parseQueuedImages(value any) []PromptImage {
 	}
 	return parsePromptImages(payload)
 }
-
-// ResumeQueue reports the wire failure when no queued work can be resumed.
-func (w *Worker) ResumeQueue() map[string]any {
-	w.Mu.Lock()
-	hasQueue := len(w.Core.Steering) > 0 || len(w.Core.FollowUp) > 0
-	w.Mu.Unlock()
-	if !hasQueue {
-		return map[string]any{"success": false, "error": "No queued work to resume"}
-	}
-	w.resumeQueuedInput()
-	w.notifyInboxWork()
-	return map[string]any{"success": true, "data": map[string]any{}}
-}
