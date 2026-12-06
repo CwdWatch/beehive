@@ -1,6 +1,43 @@
 package daemon
 
-import "testing"
+import (
+	"context"
+	"testing"
+
+	"github.com/csmoke66/beehive/internal/agent"
+	"github.com/csmoke66/beehive/internal/core"
+)
+
+func TestAutonomousContinuationRetriesWorkThatSettlesBeforeHold(t *testing.T) {
+	model := agent.Model{ID: "fixture", Provider: "fixture", API: "openai-completions"}
+	provider := agent.NewScriptedProvider(model)
+	provider.PushTextTurn("done")
+	loop := agent.NewAgent(agent.AgentOptions{InitialState: agent.AgentInitialState{Model: &model}, StreamFn: provider.Stream})
+	engine := &AgentSessionEngine{autonomousContinuation: &AutonomousContinuationGate{}}
+	engine.autonomousState = core.CreateAutonomousRuntimeState(nil, nil)
+	core.SetAutonomousEnabled(&engine.autonomousState, true)
+	engine.SetAutonomousDriver(core.NewShellAutonomousDriver(t.TempDir()))
+	admitted := 0
+	engine.SetWorkerCallbacks(EngineCallbacks{AutonomousAdmission: func(string) { admitted++ }})
+	first := true
+	engine.AdoptHandles(&BuiltHandles{TurnAgent: loop, BackgroundBashProbe: func() int {
+		if first {
+			first = false
+			// Settlement runs before the outer probe returns its stale observation.
+			if engine.RetryOwedAutonomousContinuation(context.Background()) {
+				t.Error("settlement retried before the continuation was held")
+			}
+			return 1
+		}
+		return 0
+	}})
+	if err := loop.Prompt(context.Background(), agent.PromptText("start")); err != nil {
+		t.Fatal(err)
+	}
+	if admitted != 1 || engine.autonomousContinuation.Held() {
+		t.Fatalf("settlement race: admitted %d, held %v", admitted, engine.autonomousContinuation.Held())
+	}
+}
 
 func TestAutonomousContinuationGateHoldsAndReleasesOnce(t *testing.T) {
 	live := 1

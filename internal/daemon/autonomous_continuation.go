@@ -157,6 +157,8 @@ func (e *AgentSessionEngine) InstallAutonomousContinuationHook(a *agent.Agent) {
 		bash := handles.BackgroundBashProbe != nil && handles.BackgroundBashProbe() > 0
 		if children || bash {
 			e.autonomousContinuation.HoldRLM(turn.Message)
+			// Settlement may have already retried before the hold was recorded.
+			e.RetryOwedAutonomousContinuation(ctx)
 			return nil, nil
 		}
 		if handles.AutonomousBoundary.Session != nil && handles.AutonomousBoundary.Session.Session != nil {
