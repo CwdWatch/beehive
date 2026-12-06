@@ -23,7 +23,7 @@ func TestScanScheduledJobsIncludesDirectChildPartitions(t *testing.T) {
 		}
 		data, err := json.Marshal(struct {
 			Jobs []core.AgentCronJob `json:"jobs"`
-		}{Jobs: []core.AgentCronJob{{ID: id}}})
+		}{Jobs: []core.AgentCronJob{{ID: id, Status: core.JobStatusActive, Schedule: core.AgentCronSchedule{Kind: core.ScheduleKindOnce}}}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -42,6 +42,22 @@ func TestScanScheduledJobsIncludesDirectChildPartitions(t *testing.T) {
 	page, next = PageCronJobs(got, 0, 0)
 	if len(page) != 2 || next != 2 {
 		t.Fatalf("unbounded page=%v next=%d", page, next)
+	}
+}
+
+func TestScanScheduledJobsSkipsInvalidRowsIndividually(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "session-artifacts", "partition", core.SessionScheduledJobsFilename)
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	data := `{"jobs":[{"id":"good","status":"active","activeSessionId":"a","sessionId":"s","sessionFile":"/s","cwd":"/","prompt":"p","schedule":{"kind":"interval","expression":"every 5m","intervalMs":300000},"createdAt":"2026-01-01T00:00:00.000Z","updatedAt":"2026-01-01T00:00:00.000Z","nextRunAt":"2026-01-01T00:05:00.000Z","runCount":2},{"id":"bad","status":"unknown"},{"id":17}]}`
+	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	jobs := ScanScheduledJobs(root)
+	if len(jobs) != 1 || jobs[0].ID != "good" || jobs[0].NextRunAt == nil || *jobs[0].NextRunAt != "2026-01-01T00:05:00.000Z" || jobs[0].RunCount != 2 {
+		t.Fatalf("jobs=%+v", jobs)
 	}
 }
 
@@ -153,7 +169,7 @@ func TestPassiveCatalogSnapshotRefreshAndInvalidate(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(artifact), 0700); err != nil {
 		t.Fatal(err)
 	}
-	job := core.AgentCronJob{ID: "passive-job", Status: core.JobStatusActive, SessionFile: session}
+	job := core.AgentCronJob{ID: "passive-job", Status: core.JobStatusActive, SessionFile: session, Schedule: core.AgentCronSchedule{Kind: core.ScheduleKindOnce}}
 	data, err := json.Marshal(struct {
 		Jobs []core.AgentCronJob `json:"jobs"`
 	}{[]core.AgentCronJob{job}})

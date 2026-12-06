@@ -59,17 +59,7 @@ func ScheduledJobFiles(partition string) []string {
 }
 
 func readScheduledJobsArtifact(path string) []core.AgentCronJob {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil
-	}
-	var artifact struct {
-		Jobs []core.AgentCronJob `json:"jobs"`
-	}
-	if json.Unmarshal(data, &artifact) != nil {
-		return nil
-	}
-	return artifact.Jobs
+	return core.ReadJobsState(path).Jobs
 }
 
 // SortCronJobs orders jobs by next run time, with jobs lacking a next run last.
