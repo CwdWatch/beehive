@@ -102,17 +102,7 @@ func PrepareCreateRequest(payload json.RawMessage, agentDir string) (CreateReque
 	if fields == nil {
 		fields = map[string]json.RawMessage{}
 	}
-	stringField := func(key string) *string {
-		raw, ok := fields[key]
-		if !ok {
-			return nil
-		}
-		var value string
-		if json.Unmarshal(raw, &value) != nil {
-			return nil
-		}
-		return &value
-	}
+	stringField := func(key string) *string { return workerCreateRawString(fields[key]) }
 	boolField := func(key string) bool { var v bool; _ = json.Unmarshal(fields[key], &v); return v }
 	expand := func(key string) (*string, error) {
 		value := stringField(key)
@@ -192,11 +182,8 @@ func PrepareCreateRequest(payload json.RawMessage, agentDir string) (CreateReque
 }
 
 func workerCreateRawString(raw json.RawMessage) *string {
-	if len(raw) == 0 || string(raw) == "null" {
-		return nil
-	}
-	var value string
-	if json.Unmarshal(raw, &value) != nil {
+	value, ok := rawJSONString(raw)
+	if !ok {
 		return nil
 	}
 	return &value

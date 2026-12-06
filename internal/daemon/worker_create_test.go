@@ -270,6 +270,19 @@ func TestPrepareCreateRequestValidationAndRuntimeIdentity(t *testing.T) {
 	}
 }
 
+func TestPrepareCreateDistinguishesNullFromEmptyStrings(t *testing.T) {
+	t.Setenv(SessionDirEnv, "")
+	dir := t.TempDir()
+	req, err := PrepareCreateRequest(json.RawMessage(`{"noSession":true,"cwd":null,"sessionPath":null,"sessionDir":null,"model":null,"name":null}`), dir)
+	if err != nil || req.CWD != "/" || req.SessionDir != filepath.Join(dir, "sessions") || req.SessionPath != nil || req.FlaggedModel || req.Name != nil {
+		t.Fatalf("create with null options = %+v (%v)", req, err)
+	}
+	req, err = PrepareCreateRequest(json.RawMessage(`{"cwd":"","model":"","name":""}`), dir)
+	if err != nil || req.CWD != "" || !req.FlaggedModel || req.Name == nil || *req.Name != "" {
+		t.Fatalf("create with empty strings = %+v (%v)", req, err)
+	}
+}
+
 func TestWorkerServerCapabilitiesGateFactoryLane(t *testing.T) {
 	dir := t.TempDir()
 	enabled := workerServerCapabilities(dir)
