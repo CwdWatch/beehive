@@ -324,6 +324,31 @@ func TestDirectAgentDeliveryCountsOrdinaryPromptsTowardCapacity(t *testing.T) {
 	}
 }
 
+func TestChildReplyGoalRetryObservesQueuedDelivery(t *testing.T) {
+	dir := t.TempDir()
+	engine := &AgentSessionEngine{config: AgentEngineConfig{CWD: dir, AgentDir: dir}, goalContinuation: &GoalContinuationGate{}}
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "parent", AgentDir: dir}, engine)
+	worker.Core.Created = true
+	var probes []bool
+	engine.SetWorkerCallbacks(EngineCallbacks{
+		GoalAdmissionProbe: func() bool {
+			queued := len(worker.Snapshot().Steering) != 0
+			probes = append(probes, queued)
+			return queued
+		},
+		GoalAdmission: func(any) {},
+	})
+	reply := worker.HandleWorkerDeliverMessage(json.RawMessage(`{"message":"hello","sender":{"activeSessionId":"child"}}`))
+	if !reply.Success || len(probes) == 0 {
+		t.Fatalf("reply = %+v, goal probes = %v", reply, probes)
+	}
+	for _, queued := range probes {
+		if !queued {
+			t.Fatalf("goal retried before the child delivery entered the queue: %v", probes)
+		}
+	}
+}
+
 func TestChildReplyMarkerPrecedesInboxRefusal(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(`{"agentInbox":{"enabled":false}}`), 0o600); err != nil {

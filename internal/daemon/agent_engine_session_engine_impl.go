@@ -983,7 +983,6 @@ func (e *AgentSessionEngine) MarkChildReply(activeSessionID string) {
 	if mark != nil {
 		mark(activeSessionID)
 	}
-	e.RetryGoalContinuation()
 }
 
 // WorkflowHost returns the daemon-backed child host used for local workflow execution.

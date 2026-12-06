@@ -282,6 +282,8 @@ func (w *Worker) HandleWorkerDeliverMessage(payload json.RawMessage) DaemonRespo
 	_ = json.Unmarshal(delivery.Sender, &senderMap)
 	if senderActive, ok := rawJSONString(senderMap["activeSessionId"]); hasEngine && ok && senderActive != "" {
 		engine.MarkChildReply(senderActive)
+		// Let delivery finish routing before the reply wakes an owed goal.
+		defer engine.RetryGoalContinuation()
 	}
 	inboxOn := hasEngine && inbox_enabled(engine.config.CWD, w.Config.AgentDir)
 	var inbox *core.SessionInbox
