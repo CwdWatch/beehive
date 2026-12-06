@@ -48,8 +48,11 @@ func TestInteractiveLaunchSendsSessionPathOutsideConfig(t *testing.T) {
 				var request struct {
 					ID      string
 					Command struct {
-						Type, SessionPath        string
-						Config                   map[string]string
+						Type, SessionPath string
+						Config            struct {
+							Cwd, SessionPath, Provider, Model, Thinking string
+							Models                                      json.RawMessage
+						}
 						ActiveSessionID, Message string
 						Images                   []map[string]string
 					}
@@ -60,12 +63,20 @@ func TestInteractiveLaunchSendsSessionPathOutsideConfig(t *testing.T) {
 					return
 				}
 				cmd := request.Command
-				if cmd.Type != "create" || cmd.Config["cwd"] != launchCWD || cmd.Config["sessionPath"] != "" || (!fork && cmd.SessionPath != path) {
+				if cmd.Type != "create" || cmd.Config.Cwd != launchCWD || cmd.Config.SessionPath != "" || (!fork && cmd.SessionPath != path) {
 					server <- fmt.Errorf("create request = %+v", request)
 					return
 				}
-				if cmd.Config["provider"] != "faux" || cmd.Config["model"] != "example" || cmd.Config["thinking"] != "off" {
+				if cmd.Config.Provider != "faux" || cmd.Config.Model != "example" || cmd.Config.Thinking != "off" {
 					server <- fmt.Errorf("missing session model overrides: %+v", cmd.Config)
+					return
+				}
+				wantModels := `["example*:low","fallback"]`
+				if fork {
+					wantModels = `[]`
+				}
+				if string(cmd.Config.Models) != wantModels {
+					server <- fmt.Errorf("models = %s, want %s", cmd.Config.Models, wantModels)
 					return
 				}
 				if fork {
@@ -104,6 +115,11 @@ func TestInteractiveLaunchSendsSessionPathOutsideConfig(t *testing.T) {
 			}
 			provider, model, thinking := "faux", "example", "off"
 			options.Config.Provider, options.Config.Model, options.Config.Thinking = &provider, &model, &thinking
+			patterns := []string{"example*:low", "fallback"}
+			if fork {
+				patterns = nil // A non-nil option with no entries clears the scope.
+			}
+			options.Config.Models = &patterns
 			options.InitialMessage = &message
 			options.InitialImages = []any{ImageContent{Data: "fixture", MimeType: "image/png"}}
 			active, err := startInteractiveSession(socket, &options)
@@ -136,11 +152,15 @@ func TestInteractiveContinueOffersCandidateWithoutResuming(t *testing.T) {
 	}
 }
 
-func TestInteractiveModelFlagOpensFreshSession(t *testing.T) {
+func TestInteractiveModelFlagsOpenFreshSession(t *testing.T) {
 	model := "example"
-	args := interactiveWebOptions(RunOptions{Config: RuntimeConfig{Cwd: t.TempDir(), Model: &model}})
-	if args.startup == nil || args.port == nil || *args.port != 0 {
-		t.Fatalf("model override did not request a dedicated interactive session: %+v", args)
+	patterns := []string{"example*"}
+	cwd := t.TempDir()
+	for _, config := range []RuntimeConfig{{Cwd: cwd, Model: &model}, {Cwd: cwd, Models: &patterns}} {
+		args := interactiveWebOptions(RunOptions{Config: config})
+		if args.startup == nil || args.port == nil || *args.port != 0 {
+			t.Fatalf("model flags did not request a dedicated interactive session: %+v", args)
+		}
 	}
 }
 

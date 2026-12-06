@@ -30,7 +30,7 @@ func interactiveWebOptions(options RunOptions) webCommandArgs {
 	}
 	config := options.Config
 	if options.Session.Fork != nil || options.Session.Resume != nil || (args.continueSession == "" &&
-		(options.InitialMessage != nil || config.Provider != nil || config.Model != nil || config.Thinking != nil) && !options.Session.NoSession) {
+		(options.InitialMessage != nil || config.Provider != nil || config.Model != nil || config.Thinking != nil || config.Models != nil) && !options.Session.NoSession) {
 		args.startup = &options
 	}
 	if args.startup != nil || args.continueSession != "" || options.DaemonSocket != nil || options.Session.CwdFromFlag || os.Getenv(EnvDaemonSocket) != "" {
@@ -138,6 +138,9 @@ func createInteractiveSession(client *DaemonClient, config RuntimeConfig, cwd, s
 		if value != nil {
 			fields[key] = *value
 		}
+	}
+	if config.Models != nil {
+		fields["models"] = append([]string{}, (*config.Models)...)
 	}
 	command := map[string]any{"type": "create", "config": fields}
 	if path != "" {
