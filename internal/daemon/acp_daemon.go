@@ -315,15 +315,6 @@ func AcpHandleIncoming(incoming Incoming, version string, state *AcpDaemonState,
 			return
 		}
 		sendAcpFrame(sink, AcpRunPrompt(incoming.ID, params, admission, state, backend))
-	case "session/cancel":
-		sessionID, _ := params["sessionId"].(string)
-		order := AcpArmCancel(state, sessionID)
-		if order.Order == AcpCancelWaitForClose {
-			AcpWaitForSessionClose(state)
-		} else if order.Order == AcpCancelArmed {
-			_ = AcpRunCancelStop(state, backend, sessionID, order.AdmissionID)
-		}
-		sendAcpFrame(sink, AcpJSONRPCResponse(incoming.ID, map[string]any{}))
 	case "session/set_config_option":
 		cp := AcpParseSetConfigOptionParams(params)
 		state.mu.Lock()

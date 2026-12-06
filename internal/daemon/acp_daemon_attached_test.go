@@ -5,9 +5,48 @@ import (
 	"context"
 	"encoding/json"
 	"net"
+	"sync"
 	"testing"
 	"time"
 )
+
+func TestAcpCancelIsNotificationOnly(t *testing.T) {
+	state := NewAcpDaemonState(AcpDaemonBinding{})
+	sink := make(AcpFrameSink, 1)
+	var handlers, prompts sync.WaitGroup
+	attached := func(frame string) {
+		t.Helper()
+		if err := handleAttachedAcpInput(frame, state, nil, "", sink, &handlers, &prompts, nil); err != nil {
+			t.Fatal(err)
+		}
+		handlers.Wait()
+	}
+	const request = `{"jsonrpc":"2.0","id":7,"method":"session/cancel","params":{"sessionId":"s"}}`
+	for _, dispatch := range []func(){
+		func() { attached(request) },
+		func() {
+			incoming, err := ParseLine(request)
+			if err != nil {
+				t.Fatal(err)
+			}
+			AcpHandleIncoming(incoming, "", state, nil, sink)
+		},
+	} {
+		dispatch()
+		select {
+		case reply := <-sink:
+			if rpcError, _ := reply["error"].(map[string]any); rpcError["code"] != METHOD_NOT_FOUND {
+				t.Errorf("cancel request should be rejected: %#v", reply)
+			}
+		default:
+			t.Error("missing error reply to cancel request")
+		}
+	}
+	attached(`{"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"s"}}`)
+	if len(sink) != 0 {
+		t.Fatal("cancel notification produced a reply")
+	}
+}
 
 func TestAttachedDaemonHelloProtocolVersion(t *testing.T) {
 	for _, tc := range []struct {

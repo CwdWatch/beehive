@@ -955,6 +955,10 @@ func handleAttachedAcpInput(line string, state *AcpDaemonState, backend AcpIncom
 			}()
 		}
 	case "session/cancel":
+		if incoming.Request {
+			AcpHandleIncoming(incoming, productVersion, state, backend, sink)
+			return nil
+		}
 		ordered := AcpFrameOrderPrefix(incoming.Method, incoming.ID, params, state, "")
 		cancel, _ := ordered.Params.(AcpCancelState)
 		handlers.Add(1)
@@ -969,9 +973,6 @@ func handleAttachedAcpInput(line string, state *AcpDaemonState, backend AcpIncom
 				} else {
 					AcpWaitForSessionClose(state)
 				}
-			}
-			if incoming.Request {
-				sendAcpFrame(sink, AcpJSONRPCResponse(incoming.ID, nil))
 			}
 		}()
 	case "session/new", "session/load":
