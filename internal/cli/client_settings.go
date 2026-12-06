@@ -140,18 +140,36 @@ func readHarnessEntries(dir string, scope core.HarnessScope) ([]map[string]any, 
 	if err != nil {
 		return nil, err
 	}
-	var doc struct {
-		Entries map[string]map[string]json.RawMessage `json:"entries"`
-	}
-	if json.Unmarshal(data, &doc) != nil || doc.Entries == nil {
-		return nil, fmt.Errorf("malformed harness state: %s", path)
+	var doc map[string]json.RawMessage
+	var entries map[string]json.RawMessage
+	if json.Unmarshal(data, &doc) != nil || doc == nil || json.Unmarshal(doc["entries"], &entries) != nil || entries == nil {
+		return nil, fmt.Errorf("malformed harness state at %s: expected an entries object", path)
 	}
 	rows := []map[string]any{}
-	for _, entries := range doc.Entries {
-		for _, raw := range entries {
+	for _, kind := range []string{"prompt", "memory", "skill", "subagent", "factory"} {
+		raw, ok := entries[kind]
+		if !ok {
+			continue
+		}
+		var records map[string]json.RawMessage
+		if json.Unmarshal(raw, &records) != nil || records == nil {
+			return nil, fmt.Errorf("malformed harness state at %s: expected an object for %s entries", path, kind)
+		}
+		ids := make([]string, 0, len(records))
+		for id := range records {
+			ids = append(ids, id)
+		}
+		sort.Strings(ids)
+		for _, id := range ids {
 			var row map[string]any
-			if json.Unmarshal(raw, &row) != nil || row["id"] == nil {
-				return nil, fmt.Errorf("malformed harness state: %s", path)
+			if json.Unmarshal(records[id], &row) != nil || row == nil || row["kind"] != any(kind) || row["id"] != any(id) {
+				return nil, fmt.Errorf("malformed harness state at %s: invalid %s entry %s", path, kind, id)
+			}
+			if _, ok := row["title"].(string); !ok {
+				return nil, fmt.Errorf("malformed harness state at %s: invalid %s entry %s", path, kind, id)
+			}
+			if _, ok := row["content"].(string); !ok {
+				return nil, fmt.Errorf("malformed harness state at %s: invalid %s entry %s", path, kind, id)
 			}
 			row["scope"] = string(scope)
 			rows = append(rows, row)
