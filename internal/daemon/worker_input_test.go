@@ -13,6 +13,16 @@ import (
 	"time"
 )
 
+func TestAgentDeliveryDistinguishesNullFromOmittedPriority(t *testing.T) {
+	if _, err := ParseAgentDeliveryInput(json.RawMessage(`{"message":"hello","priority":null}`), false, false); err == nil {
+		t.Fatal("accepted explicit null priority")
+	}
+	input, err := ParseAgentDeliveryInput(json.RawMessage(`{"message":"hello"}`), false, false)
+	if err != nil || input.Priority != "default" {
+		t.Fatalf("omitted priority = %q, %v", input.Priority, err)
+	}
+}
+
 func TestWorkerInputPauseLeaseOwnershipAndCancellation(t *testing.T) {
 	socketPath := filepath.Join(t.TempDir(), "supervisor.sock")
 	listener, err := net.Listen("unix", socketPath)

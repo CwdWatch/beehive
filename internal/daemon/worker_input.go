@@ -43,9 +43,11 @@ func ParseAgentDeliveryInput(payload json.RawMessage, paused, suspended bool) (A
 	}
 	result.Priority = "default"
 	if raw, ok := fields["priority"]; ok {
-		if json.Unmarshal(raw, &result.Priority) != nil || (result.Priority != "low" && result.Priority != "default" && result.Priority != "medium" && result.Priority != "high") {
+		priority, valid := rawJSONString(raw)
+		if !valid || (priority != "low" && priority != "default" && priority != "medium" && priority != "high") {
 			return result, fmt.Errorf("priority must be \"low\", \"default\", \"medium\", or \"high\"")
 		}
+		result.Priority = priority
 	}
 	_ = json.Unmarshal(fields["inboxOnly"], &result.InboxOnly)
 	if result.InboxOnly && result.Priority != "low" {
