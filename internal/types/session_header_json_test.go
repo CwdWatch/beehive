@@ -33,6 +33,26 @@ func TestSessionHeaderValidationAndUnknownRoundTrip(t *testing.T) {
 	}
 }
 
+func TestSessionHeaderReuseClearsOptionalFields(t *testing.T) {
+	var header SessionHeader
+	for _, input := range []string{
+		`{"id":"first","timestamp":"t","cwd":"/","version":2,"parentSession":"p","rlmDepth":3,"git":{"branch":"main"},"old":1}`,
+		`{"id":"second","timestamp":"u","cwd":"/new","z":{"n":1},"a":[true]}`,
+	} {
+		if err := json.Unmarshal([]byte(input), &header); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := json.Marshal(header)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"id":"second","timestamp":"u","cwd":"/new","z":{"n":1},"a":[true]}`
+	if string(got) != want {
+		t.Fatalf("got %s, want %s", got, want)
+	}
+}
+
 func TestHeaderAndLabelFileEntryCanonicalization(t *testing.T) {
 	cases := []struct {
 		input, want string

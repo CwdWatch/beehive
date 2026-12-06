@@ -71,6 +71,7 @@ func (h *SessionHeader) UnmarshalJSON(b []byte) error {
 	if o.Values == nil {
 		return fmt.Errorf("session header must be an object")
 	}
+	*h = SessionHeader{}
 	for _, key := range []string{"id", "timestamp", "cwd"} {
 		raw, ok := o.Values[key]
 		if !ok || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
