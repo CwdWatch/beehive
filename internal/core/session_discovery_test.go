@@ -32,6 +32,22 @@ func TestSessionDiscoveryKeepsParentComponentsInCWD(t *testing.T) {
 	}
 }
 
+func TestSavedSessionSelectorUsesUnicodeLowercase(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "saved.jsonl")
+	data, err := json.Marshal(map[string]string{"id": "ΟΣ", "timestamp": "t", "cwd": dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	want := ResolvedSession{Kind: "Local", Path: path}
+	if got, err := ResolveSessionPath("ος", dir, dir); err != nil || got != want {
+		t.Fatalf("resolved %+v (%v), want %+v", got, err, want)
+	}
+}
+
 func TestSavedSessionSelectorSuggestsForMultibyteInput(t *testing.T) {
 	dir := t.TempDir()
 	data, err := json.Marshal(map[string]string{"id": "éa", "timestamp": "t", "cwd": dir})

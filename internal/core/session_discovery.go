@@ -7,6 +7,9 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"golang.org/x/text/cases"
+	"golang.org/x/text/language"
 )
 
 type SessionHeaderInfo struct{ Path, ID, CWD string }
@@ -40,7 +43,9 @@ func (e *SessionSelectorError) Suggestion() string {
 func LooksLikeSessionPath(s string) bool {
 	return strings.ContainsAny(s, "/\\") || strings.EqualFold(filepath.Ext(s), ".jsonl")
 }
-func normalizeSessionID(s string) string { return strings.ToLower(strings.ReplaceAll(s, "-", "")) }
+func normalizeSessionID(s string) string {
+	return cases.Lower(language.Und).String(strings.ReplaceAll(s, "-", ""))
+}
 func ScanSessionHeaders(dir string) []SessionHeaderInfo {
 	entries, e := os.ReadDir(dir)
 	if e != nil {
