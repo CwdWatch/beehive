@@ -11,6 +11,46 @@ import (
 	"github.com/csmoke66/beehive/internal/types"
 )
 
+type peerHandshakeFailure struct {
+	PeerDeliveryTransport
+	helloErr error
+	authErr  error
+}
+
+func (t peerHandshakeFailure) Hello(context.Context) error { return t.helloErr }
+func (t peerHandshakeFailure) Authenticate(context.Context, PeerTransportTicket) error {
+	return t.authErr
+}
+func (t peerHandshakeFailure) Close() error { return nil }
+
+func TestPeerDeliveryDeadlinePreventsFallbackDuringHandshake(t *testing.T) {
+	refused := fmt.Errorf("peer refused handshake")
+	for _, tc := range []struct {
+		name      string
+		transport peerHandshakeFailure
+		expired   bool
+		want      PeerDeliveryOutcomeKind
+	}{
+		{"hello failure", peerHandshakeFailure{helloErr: refused}, false, PeerDeliveryNotEstablished},
+		{"hello deadline", peerHandshakeFailure{helloErr: refused}, true, PeerDeliveryLost},
+		{"auth failure", peerHandshakeFailure{authErr: refused}, false, PeerDeliveryNotEstablished},
+		{"auth deadline", peerHandshakeFailure{authErr: refused}, true, PeerDeliveryLost},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			if tc.expired {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithDeadline(ctx, time.Now().Add(-time.Second))
+				defer cancel()
+			}
+			got := DeliverMessageOverPeerTransport(ctx, PeerTransportTicket{}, "hello", nil, "steer", "default", tc.transport)
+			if got.Kind != tc.want {
+				t.Fatalf("delivery outcome = %v, want %v", got.Kind, tc.want)
+			}
+		})
+	}
+}
+
 func TestPeerSocketDeliveryTransportRoundTripsPeerDelivery(t *testing.T) {
 	client, server := net.Pipe()
 	transport := &peerSocketDeliveryTransport{conn: client, reader: types.NewPrivateFrameReader(client, types.DefaultPrivateFrameLimits)}

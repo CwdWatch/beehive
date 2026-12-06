@@ -39,10 +39,16 @@ func DeliverMessageOverPeerTransport(ctx context.Context, ticket PeerTransportTi
 	ctx, cancel := context.WithTimeout(ctx, PeerDeliveryTimeout)
 	defer cancel()
 	defer transport.Close()
-	if err := transport.Hello(ctx); err != nil {
-		return PeerDeliveryOutcome{Kind: PeerDeliveryNotEstablished}
+	err := transport.Hello(ctx)
+	if err == nil {
+		err = transport.Authenticate(ctx, ticket)
 	}
-	if err := transport.Authenticate(ctx, ticket); err != nil {
+	if err != nil {
+		// The socket deadline can fire before the context timer marks it expired.
+		deadline, _ := ctx.Deadline()
+		if ctx.Err() != nil || !time.Now().Before(deadline) {
+			return PeerDeliveryOutcome{Kind: PeerDeliveryLost}
+		}
 		return PeerDeliveryOutcome{Kind: PeerDeliveryNotEstablished}
 	}
 	response, err := transport.Deliver(ctx, ticket, message, sender, deliveryMode, priority)
