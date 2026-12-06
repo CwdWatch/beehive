@@ -76,7 +76,8 @@ class GoAssetPromotion(unittest.TestCase):
             (folder / "binaries.json").write_text(json.dumps({"version": self.version, "binaries": [entry]}))
             self.entries.append(entry)
 
-    def write_archive(self, archive, binary, *, include_runtime=True, version=None, model_catalog=b"{}"):
+    def write_archive(self, archive, binary, *, include_runtime=True, version=None,
+                      model_catalog=b"{}", mcp_catalog=b"{}"):
         with tarfile.open(archive, "w:gz") as tar:
             for folder in ("beehive-runtime", "beehive-runtime/src", "beehive-runtime/src/rlm",
                            "skills", "workflows", "plugins"):
@@ -89,7 +90,7 @@ class GoAssetPromotion(unittest.TestCase):
                 "LICENSE": b"fixture",
                 "README.md": b"fixture",
                 "models.bundled.json": model_catalog,
-                "mcp-services.bundled.json": b"{}",
+                "mcp-services.bundled.json": mcp_catalog,
                 "beehive-runtime/pyproject.toml": b"[project]",
             }
             if include_runtime:
@@ -122,10 +123,21 @@ class GoAssetPromotion(unittest.TestCase):
         folder = self.incoming / f"artifacts-{entry['platform']}"
         name = entry["file"]
         binary = fixture_binary(entry["target"])
-        digest = self.write_archive(folder / name, binary, model_catalog=b'{"models": []}')
-        (folder / f"{name}.sha256").write_text(f"{digest}  {name}\n")
-        (folder / "binaries.json").write_text(json.dumps({"version": self.version, "binaries": [{**entry, "sha256": digest}]}))
-        with self.assertRaisesRegex(ValueError, f"{entry['platform']}: models.bundled.json differs"):
+        for catalog, field in (("models", "model_catalog"), ("mcp-services", "mcp_catalog")):
+            with self.subTest(catalog=catalog):
+                digest = self.write_archive(folder / name, binary, **{field: b'{"changed": true}'})
+                (folder / f"{name}.sha256").write_text(f"{digest}  {name}\n")
+                (folder / "binaries.json").write_text(json.dumps({"version": self.version, "binaries": [{**entry, "sha256": digest}]}))
+                with self.assertRaisesRegex(ValueError, rf"{entry['platform']}: {catalog}\.bundled\.json differs"):
+                    collect(self.incoming, self.output, self.version)
+                self.assertFalse(self.output.exists())
+
+    def test_rejects_inconsistent_archive_sidecar(self):
+        entry = self.entries[0]
+        folder = self.incoming / f"artifacts-{entry['platform']}"
+        sidecar = folder / f"{entry['file']}.sha256"
+        sidecar.write_text(f"{'0' * 64}  {entry['file']}\n")
+        with self.assertRaisesRegex(ValueError, "archive checksum mismatch"):
             collect(self.incoming, self.output, self.version)
         self.assertFalse(self.output.exists())
 

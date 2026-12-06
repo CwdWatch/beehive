@@ -7,13 +7,26 @@ the tag, audits Go dependencies, and packages four targets: Linux and macOS,
 each for amd64 and arm64. Each package is an installer-compatible tarball with a
 per-archive SHA-256 sidecar and a `binaries.json` manifest.
 
-After all four builds succeed, `scripts/release/go_assets.py` verifies the
+Each archive must pass the supervised-worker and bundled-Python checks on its
+native platform before promotion. Then `scripts/release/go_assets.py` verifies the
 complete matrix, tag and target metadata, archive and executable checksums,
 and executable presence. It collects the tarballs and sidecars and writes a
 merged `manifest.json` and `SHA256SUMS`. The workflow attests the tarballs and
 attaches those files to the GitHub release for the original tag. Beta tags are
 prereleases; stable tags are not. This workflow does not publish to R2 or move
 a rolling `nightly` tag.
+
+## Installer handoff
+
+The supported `install-rust.sh` entry point keeps its historical name. It
+selects `beehive-<version>-<platform>.tar.gz` and checks the per-archive SHA-256
+sidecar for downloads; it does not need Cargo or the release manifest. A
+release mirror can set `BEEHIVE_DOWNLOAD_BASE_URL`.
+
+The Homebrew files under `packaging/homebrew/` are unpublished drafts. The Rust
+formula expects a source archive that the Go tag workflow does not produce.
+Do not use the formula or cask for Go releases. The optional desktop wrapper
+is installed from a checkout with `make desktop`, not from a binary tarball.
 
 ## Local validation
 
