@@ -133,11 +133,19 @@ func parseCatalogEntry(raw json.RawMessage) (Model, error) {
 	compatRaw := map[string]any(nil)
 	var compat *types.ModelCompat
 	if len(entry.Compat) > 0 && !bytes.Equal(bytes.TrimSpace(entry.Compat), []byte("null")) {
-		if json.Unmarshal(entry.Compat, &compatRaw) != nil || compatRaw == nil || !IsModelCompat(entry.API, compatRaw) {
+		compatDecoder := json.NewDecoder(bytes.NewReader(entry.Compat))
+		compatDecoder.UseNumber()
+		if compatDecoder.Decode(&compatRaw) != nil || compatRaw == nil || !IsModelCompat(entry.API, compatRaw) {
+			return Model{}, invalidCatalogEntry()
+		}
+		// Rust parses through serde_json::Value, which resolves repeated keys at
+		// every depth before preserving compat for downstream consumers.
+		normalizedCompat, err := json.Marshal(compatRaw)
+		if err != nil {
 			return Model{}, invalidCatalogEntry()
 		}
 		var rawCompat types.OrderedObject
-		if json.Unmarshal(entry.Compat, &rawCompat) != nil {
+		if json.Unmarshal(normalizedCompat, &rawCompat) != nil {
 			return Model{}, invalidCatalogEntry()
 		}
 		compat = &types.ModelCompat{Raw: rawCompat}

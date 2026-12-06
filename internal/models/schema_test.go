@@ -48,6 +48,19 @@ func TestCatalogRepeatedKeysUseLastValue(t *testing.T) {
 	}
 }
 
+func TestCatalogCompatResolvesNestedRepeatedKeys(t *testing.T) {
+	entry := `{"id":"a","name":"A","api":"openai-completions","provider":"p","baseUrl":"","reasoning":false,"input":["text"],"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0},"contextWindow":1,"maxTokens":1,"compat":{"openRouterRouting":{"sort":{"by":"first","by":"last"},"max_price":{"prompt":9007199254740993}}}}`
+	parsed, err := ParseModelCatalog([]byte(`{"schemaVersion":1,"models":[`+entry+`]}`), Reject)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(parsed.Models[0].Compat.Raw.Values["openRouterRouting"])
+	want := `{"max_price":{"prompt":9007199254740993},"sort":{"by":"last"}}`
+	if got != want {
+		t.Fatalf("normalized compat = %s, want %s", got, want)
+	}
+}
+
 func TestCatalogOptionalFieldsAndInvalidEntryPolicies(t *testing.T) {
 	good := `{"id":"good","name":"Good","api":"openai-completions","provider":"p","baseUrl":"","reasoning":false,"input":["text"],"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0},"contextWindow":1,"maxTokens":1,"featured":null,"compat":{"openRouterRouting":{"sort":{"partition":null}}}}`
 	bad := strings.Replace(good, `"id":"good"`, `"id":"bad"`, 1)
