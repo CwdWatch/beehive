@@ -7,6 +7,9 @@ import (
 	"io"
 	"os"
 	"strconv"
+	"unicode/utf8"
+
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 // SessionHeaderMetadata contains session metadata stored on the first JSONL line.
@@ -28,9 +31,11 @@ func ReadSessionHeader(path string) (SessionHeaderMetadata, bool) {
 	if e != nil && e != io.EOF {
 		return SessionHeaderMetadata{}, false
 	}
-	var h SessionHeaderMetadata
-	e = json.Unmarshal(line, &h)
-	return h, e == nil
+	var h types.SessionHeader
+	if !utf8.Valid(line) || json.Unmarshal(line, &h) != nil {
+		return SessionHeaderMetadata{}, false
+	}
+	return SessionHeaderMetadata{ID: h.ID, CWD: h.Cwd, ParentSession: h.ParentSession, RLMDepth: h.RlmDepth}, true
 }
 
 // ValidRLMDepth rejects the overflow sentinel used to represent invalid depth.
