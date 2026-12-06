@@ -26,6 +26,31 @@ func TestInfoReturnsConfiguredBootstrapMetadata(t *testing.T) {
 	}
 }
 
+func TestFileCompletionListsDirectoriesBeforeFiles(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "a-file"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "z-directory"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	s := &appState{options: WebOptions{Cwd: dir}}
+	w := httptest.NewRecorder()
+	s.files(w, httptest.NewRequest(http.MethodGet, "/api/files", nil))
+	var got struct {
+		Entries []struct {
+			Value string
+			IsDir bool
+		}
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if w.Code != http.StatusOK || len(got.Entries) != 2 || got.Entries[0].Value != "z-directory/" || !got.Entries[0].IsDir || got.Entries[1].Value != "a-file" {
+		t.Fatalf("status %d, entries: %+v", w.Code, got.Entries)
+	}
+}
+
 func TestReadLogTailsTextLinesAndRejectsInvalidInput(t *testing.T) {
 	dir := t.TempDir()
 	logs := filepath.Join(dir, "logs")

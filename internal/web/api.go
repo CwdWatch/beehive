@@ -213,21 +213,29 @@ func (s *appState) files(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, e.Error(), 404)
 		return
 	}
-	out := []map[string]any{}
+	directories, files := []map[string]any{}, []map[string]any{}
 	for _, x := range entries {
 		n := x.Name()
 		if !strings.HasPrefix(n, name) || (!strings.HasPrefix(name, ".") && strings.HasPrefix(n, ".")) {
 			continue
 		}
-		v := prefix[:len(prefix)-len(name)] + n
-		if x.IsDir() {
-			v += "/"
+		path := filepath.Join(dir, n)
+		isDir := x.IsDir()
+		if x.Type()&os.ModeSymlink != 0 {
+			info, err := os.Stat(path)
+			isDir = err == nil && info.IsDir()
 		}
-		out = append(out, map[string]any{"name": n, "value": v, "path": filepath.Join(dir, n), "isDir": x.IsDir()})
-		if len(out) >= 200 {
-			break
+		v := prefix[:len(prefix)-len(name)] + n
+		if isDir {
+			directories = append(directories, map[string]any{"name": n, "value": v + "/", "path": path, "isDir": true})
+			if len(directories) == 200 {
+				break
+			}
+		} else if len(files) < 200 {
+			files = append(files, map[string]any{"name": n, "value": v, "path": path, "isDir": false})
 		}
 	}
+	out := append(directories, files[:min(len(files), 200-len(directories))]...)
 	writeJSON(w, map[string]any{"dir": dir, "entries": out})
 }
 func (s *appState) upload(w http.ResponseWriter, r *http.Request) {
