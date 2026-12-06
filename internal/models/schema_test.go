@@ -48,6 +48,20 @@ func TestCatalogRepeatedKeysUseLastValue(t *testing.T) {
 	}
 }
 
+func TestCatalogOptionalFieldsAndInvalidEntryPolicies(t *testing.T) {
+	good := `{"id":"good","name":"Good","api":"openai-completions","provider":"p","baseUrl":"","reasoning":false,"input":["text"],"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0},"contextWindow":1,"maxTokens":1,"featured":null,"compat":{"openRouterRouting":{"sort":{"partition":null}}}}`
+	bad := strings.Replace(good, `"id":"good"`, `"id":"bad"`, 1)
+	bad = strings.Replace(bad, `"featured":null`, `"Featured":true`, 1)
+	payload := []byte(`{"schemaVersion":1,"models":[` + good + `,` + bad + `]}`)
+	if _, err := ParseModelCatalog(payload, Reject); err == nil {
+		t.Fatal("Reject accepted incorrectly cased optional field")
+	}
+	parsed, err := ParseModelCatalog(payload, SkipInvalid)
+	if err != nil || len(parsed.Models) != 1 || parsed.Models[0].ID != "good" || parsed.Models[0].Featured != nil || parsed.Models[0].Compat == nil {
+		t.Fatalf("SkipInvalid: %+v, %v", parsed, err)
+	}
+}
+
 func TestCatalogFieldNamesAndOptionalThinkingMap(t *testing.T) {
 	entry := `{"id":"a","name":"A","api":"openai-completions","provider":"p","baseUrl":"","reasoning":false,"input":["text"],"cost":{"input":0,"output":0,"cacheRead":1,"cacheWrite":0},"contextWindow":1,"maxTokens":1}`
 	parse := func(entry string) (ModelCatalogV1, error) {
