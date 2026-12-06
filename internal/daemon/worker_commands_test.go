@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -331,6 +332,11 @@ func TestWorkerRLMChildCommands(t *testing.T) {
 
 func TestWorkerGetCommandsReturnsEmptyCommandsObject(t *testing.T) {
 	cwd := t.TempDir()
+	packageDir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(packageDir, "skills"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BEEHIVE_PACKAGE_DIR", packageDir)
 	engine, err := NewAgentSessionEngine(AgentEngineConfig{CWD: cwd, AgentDir: cwd})
 	if err != nil {
 		t.Fatal(err)
