@@ -127,6 +127,17 @@ jobs:
           fi
           TMPDIR=/tmp python3 -B scripts/release/verify_packaged_kernel.py "$scratch/beehive"
 
+          mkdir "$scratch/installer-home"
+          installer_env=(env -i PATH="$PATH" HOME="$scratch/installer-home" TMPDIR="$scratch"
+            BEEHIVE_RUST_PREFIX="$scratch/prefix" BEEHIVE_DAEMON_SOCKET="$scratch/install.sock"
+            BEEHIVE_KERNEL_VENV="$scratch/installer-kernel" UV_CACHE_DIR="$scratch/installer-uv-cache"
+            UV_PYTHON_INSTALL_DIR="$scratch/installer-uv-python" DO_NOT_TRACK=1 BEEHIVE_OFFLINE=1)
+          "${installer_env[@]}" sh ./install-rust.sh --archive "$PWD/incoming/$archive" --no-daemon
+          launcher="$scratch/prefix/bin/beehive"
+          test "$("${installer_env[@]}" "$launcher" --version)" = "$expected"
+          "${installer_env[@]}" "$launcher" skills --json | python3 -B -c \
+            'import json, sys; sys.exit(not json.load(sys.stdin)["skills"])'
+
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         if: matrix.alias == 'linux-x64'
         with:
