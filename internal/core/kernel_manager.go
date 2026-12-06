@@ -246,15 +246,28 @@ func (m *ReplKernelManager) listNamespaceNames(signal *AbortSignal) ([]string, b
 	opts := ExecuteOptions{Internal: true, Signal: signal}
 	r, err := m.enqueueRequest(Request{Type: "list_names"}, opts, nil)
 	if err != nil {
+		m.inner.appendDiagnostic("namespace listing error: " + err.Error())
 		return nil, false
 	}
-	value := r.doneFields
-	var obj map[string]json.RawMessage
-	if json.Unmarshal(value, &obj) != nil {
-		return []string{}, true
+	return m.namespaceNamesResult(r)
+}
+
+func (m *ReplKernelManager) namespaceNamesResult(r InternalExecuteResult) ([]string, bool) {
+	if r.result.Status != ExecuteStatusOK {
+		m.inner.appendDiagnostic("namespace listing failed: " + DescribeFailure(r.result))
+		return nil, false
 	}
-	var names []string
-	_ = json.Unmarshal(obj["names"], &names)
+	var obj map[string]json.RawMessage
+	_ = json.Unmarshal(r.doneFields, &obj)
+	var values []json.RawMessage
+	_ = json.Unmarshal(obj["names"], &values)
+	names := []string{}
+	for _, value := range values {
+		var name string
+		if len(value) > 0 && value[0] == '"' && json.Unmarshal(value, &name) == nil {
+			names = append(names, name)
+		}
+	}
 	return names, true
 }
 func (m *ReplKernelManager) mcpToolListing(servers []string, perServerTimeoutMS uint64) []json.RawMessage {
