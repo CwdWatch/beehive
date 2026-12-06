@@ -26,3 +26,15 @@ func TestOpenAIResponsesCompactionHelpers(t *testing.T) {
 		t.Fatalf("usage %d/%d", inputTokens, outputTokens)
 	}
 }
+
+func TestCompactionTokenUsageUsesLastPresentUsage(t *testing.T) {
+	events := []map[string]any{
+		{"response": map[string]any{"usage": map[string]any{"input_tokens": float64(14), "output_tokens": float64(6)}}},
+		{"response": map[string]any{"usage": nil}},
+		{"response": map[string]any{}},
+	}
+	input, output := CompactionTokenUsage(events)
+	if input != 0 || output != 0 {
+		t.Fatalf("usage = %d/%d, want 0/0", input, output)
+	}
+}

@@ -32,10 +32,11 @@ func CompactionTokenUsage(events []map[string]any) (input, output uint64) {
 		if !ok {
 			continue
 		}
-		usage, ok := response["usage"].(map[string]any)
+		rawUsage, ok := response["usage"]
 		if !ok {
 			continue
 		}
+		usage, _ := rawUsage.(map[string]any)
 		input = compactionTokenCount(usage["input_tokens"])
 		output = compactionTokenCount(usage["output_tokens"])
 	}
