@@ -187,6 +187,9 @@ func (s *SessionFile) persistEntryOrdered(kind string, fields map[string]json.Ra
 		if !os.IsNotExist(err) {
 			return "", fmt.Errorf("append session: %w", err)
 		}
+		if _, windowed := s.windowView(); windowed {
+			return "", fmt.Errorf("window-backed session file is missing")
+		}
 		if err = s.Rewrite(); err != nil {
 			return "", err
 		}
@@ -227,10 +230,13 @@ func (s *SessionFile) persistEntryOrdered(kind string, fields map[string]json.Ra
 	return id, nil
 }
 
-// Rewrite atomically writes the session header and all loaded rows.
+// Rewrite atomically writes a complete session. A window omits older rows.
 func (s *SessionFile) Rewrite() error {
 	if err := s.confirmChildUsageWrite(); err != nil {
 		return err
+	}
+	if _, windowed := s.windowView(); windowed {
+		return fmt.Errorf("full history required before rewriting session")
 	}
 	if s.Path == "" {
 		return nil

@@ -53,6 +53,40 @@ func TestWindowedSessionAppendsUUIDsWithoutChangingFullStoreIDs(t *testing.T) {
 	}
 }
 
+func TestWindowedSessionDoesNotRewritePartialHistory(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "session.jsonl")
+	original := []byte(`{"type":"session","version":3,"id":"fixture","timestamp":"t","cwd":"/"}` + "\n" +
+		`{"type":"message","id":"root","parentId":null,"timestamp":"t","message":{"role":"user","content":"saved","timestamp":1}}` + "\n")
+	if err := os.WriteFile(path, original, 0600); err != nil {
+		t.Fatal(err)
+	}
+	store, err := OpenSessionFileWindowed(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(store.ClearWindowView)
+	if _, ok := store.windowView(); !ok {
+		t.Fatal("fixture did not open a window")
+	}
+	if err := store.Rewrite(); err == nil {
+		t.Fatal("rewrite accepted a windowed store")
+	}
+	got, err := os.ReadFile(path)
+	if err != nil || string(got) != string(original) {
+		t.Fatalf("refused rewrite changed transcript: %q, %v", got, err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.PersistEntry("session_state", nil, "t"); err == nil {
+		t.Fatal("append recreated a missing window-backed file")
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) || store.LeafID != "root" {
+		t.Fatalf("failed append changed state: stat error=%v, leaf=%q", err, store.LeafID)
+	}
+}
+
 func TestSessionHeaderBoundedAndEntryLoad(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "s.jsonl")
