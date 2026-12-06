@@ -373,9 +373,10 @@ type AcpHostedSession struct {
 	ObservedChildren                    map[string]bool
 }
 type AcpActiveTurn struct {
-	AdmissionID string
-	Cancelled   bool
-	Done        chan struct{}
+	AdmissionID    string
+	ProducerTurnID uint64
+	Cancelled      bool
+	Done           chan struct{}
 }
 
 // AcpDaemonState owns the one-session-per-connection state machine.
@@ -651,13 +652,13 @@ func (s *AcpDaemonState) AcpAdmitPrompt(sessionID, admissionID string) bool {
 		s.mu.Unlock()
 		return false
 	}
-	producer := s.Session.Producer
-	s.Session.Turn = &AcpActiveTurn{AdmissionID: admissionID, Done: make(chan struct{})}
+	turn := &AcpActiveTurn{AdmissionID: admissionID, Done: make(chan struct{})}
+	if producer := s.Session.Producer; producer != nil {
+		turn.ProducerTurnID = producer.BeginPrompt()
+	}
+	s.Session.Turn = turn
 	s.Session.AssistantStopReason = ""
 	s.mu.Unlock()
-	if producer != nil {
-		producer.BeginPrompt()
-	}
 	return true
 }
 
@@ -680,11 +681,12 @@ func (s *AcpDaemonState) AcpFinishPrompt(admissionID string) bool {
 		return false
 	}
 	producer := s.Session.Producer
+	turnID := s.Session.Turn.ProducerTurnID
 	close(s.Session.Turn.Done)
 	s.Session.Turn = nil
 	s.mu.Unlock()
 	if producer != nil {
-		producer.FinishPrompt(producer.ActivePromptTurn())
+		producer.FinishPrompt(turnID)
 	}
 	return true
 }

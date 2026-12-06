@@ -109,12 +109,6 @@ func acpRunPromptAdmitted(id any, params map[string]any, admissionID string, sta
 	copy(raw, pp.Prompt)
 	text, images, err := AcpParsePromptBlocks(raw)
 	if err != nil {
-		state.mu.Lock()
-		hosted := state.Session
-		state.mu.Unlock()
-		if hosted != nil && hosted.AcpSessionID == pp.SessionID && hosted.Producer != nil {
-			hosted.Producer.FinishPrompt(hosted.Producer.ActivePromptTurn())
-		}
 		state.AcpFinishPrompt(admissionID)
 		return AcpPromptBlockErrorFrame(id, err)
 	}
@@ -122,15 +116,13 @@ func acpRunPromptAdmitted(id any, params map[string]any, admissionID string, sta
 	hosted := state.Session
 	sessionID := ""
 	var producer *AcpUpdateProducer
-	if hosted != nil {
+	turnID := uint64(0)
+	if hosted != nil && hosted.AcpSessionID == pp.SessionID && hosted.Turn != nil && hosted.Turn.AdmissionID == admissionID {
 		sessionID = hosted.DaemonActiveSessionID
 		producer = hosted.Producer
+		turnID = hosted.Turn.ProducerTurnID
 	}
 	state.mu.Unlock()
-	turnID := uint64(0)
-	if producer != nil {
-		turnID = producer.ActivePromptTurn()
-	}
 	if producer == nil {
 		return AcpPromptFailure(id, "hosted session is unavailable", "hosted producer is unavailable", turnID, nil, state, admissionID)
 	}

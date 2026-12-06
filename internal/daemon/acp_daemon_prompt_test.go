@@ -7,6 +7,20 @@ import (
 	"github.com/csmoke66/beehive/internal/core"
 )
 
+func TestAcpFinishPromptOnlySealsItsProducerTurn(t *testing.T) {
+	producer := NewAcpUpdateProducer("s", nil)
+	state := NewAcpDaemonState(AcpDaemonBinding{})
+	state.Session = &AcpHostedSession{AcpSessionID: "s", Producer: producer}
+	if !state.AcpAdmitPrompt("s", "old") {
+		t.Fatal("old prompt was not admitted")
+	}
+	// Model the producer advancing before the older cleanup reaches it.
+	newTurn := producer.BeginPrompt()
+	if !state.AcpFinishPrompt("old") || producer.ActivePromptTurn() != newTurn {
+		t.Fatalf("older cleanup cleared producer turn %d", newTurn)
+	}
+}
+
 func drainAcpFrames(sink AcpFrameSink) []map[string]any {
 	frames := make([]map[string]any, 0, len(sink))
 	for len(sink) != 0 {
