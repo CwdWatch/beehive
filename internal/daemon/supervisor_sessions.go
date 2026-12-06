@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/csmoke66/beehive/internal/core"
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 // SavedSessionSummary builds the inactive-session summary exposed by list --all.
@@ -434,7 +435,7 @@ func (s *Supervisor) HandleCreate(ctx context.Context, command DaemonCommand, cl
 		}
 	}
 	var ownerClientID *string
-	if fields.Lifecycle != nil && *fields.Lifecycle == "clientOwned" {
+	if fields.Lifecycle != nil && *fields.Lifecycle == string(types.DaemonSessionLifecycleClientOwned) {
 		ownerClientID = &clientID
 	}
 	resident, created, err := s.launchWorker(ctx, &command, ownerClientID, RosterFamilySeedCreate)

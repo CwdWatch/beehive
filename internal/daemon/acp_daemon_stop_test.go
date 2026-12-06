@@ -198,6 +198,48 @@ func TestAcpReloadInheritsPauseBeforeReplyAndDoesNotClearNewClose(t *testing.T) 
 	}
 }
 
+type acpRebindFixture struct {
+	inheritedPauseFixture
+	completed, detached []string
+}
+
+func (b *acpRebindFixture) CompleteOwnedSession(id string) error {
+	b.completed = append(b.completed, id)
+	return nil
+}
+func (b *acpRebindFixture) DetachSession(id string) error {
+	b.detached = append(b.detached, id)
+	return nil
+}
+
+func TestAcpRebindRespectsPreviousWorkerOwnership(t *testing.T) {
+	for _, tc := range []struct {
+		name                string
+		owned               bool
+		completed, detached []string
+	}{
+		{name: "owned", owned: true, completed: []string{"old"}},
+		{name: "resident", detached: []string{"old"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			state := NewAcpDaemonState(AcpDaemonBinding{ActiveSessionID: "old", ClientOwned: tc.owned})
+			backend := &acpRebindFixture{}
+			binding := AcpDaemonBinding{ActiveSessionID: "new", SessionID: "saved"}
+			sink := make(AcpFrameSink, 1)
+			if !AcpAdmitSession(1, nil, binding, nil, true, state, backend, sink) {
+				t.Fatal("admission failed")
+			}
+			defer state.Session.Producer.Close()
+			if !reflect.DeepEqual(backend.completed, tc.completed) || !reflect.DeepEqual(backend.detached, tc.detached) {
+				t.Fatalf("completed = %v; detached = %v", backend.completed, backend.detached)
+			}
+			if state.Binding != binding {
+				t.Fatalf("binding = %+v", state.Binding)
+			}
+		})
+	}
+}
+
 func TestAcpCancelWaitsForAdmittedClose(t *testing.T) {
 	s := NewAcpDaemonState(AcpDaemonBinding{})
 	s.AcpReserveSessionSlot()

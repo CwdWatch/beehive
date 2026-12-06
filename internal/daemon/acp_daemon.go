@@ -16,8 +16,6 @@ type AcpDaemonLifecycleBackend interface {
 	AcpSessionAdmissionBackend
 	CreateSession(command any) (map[string]any, error)
 	AttachSession(activeSessionID string) error
-	DetachSession(activeSessionID string) error
-	CompleteOwnedSession(activeSessionID string) error
 	CancelOwnedAdmission(activeSessionID, admissionID string) error
 }
 
@@ -408,6 +406,8 @@ type AcpSessionAdmissionBackend interface {
 	ClearAcpMcpServers(activeSessionID, ownerID string) error
 	RlmChildren(activeSessionID string) ([]map[string]any, error)
 	ReleaseInputPause(activeSessionID, pauseID string) error
+	DetachSession(activeSessionID string) error
+	CompleteOwnedSession(activeSessionID string) error
 }
 
 // AcpAdmitSession installs one hosted session after applying its wire MCP list.
@@ -440,9 +440,7 @@ func AcpAdmitSession(id any, params map[string]any, binding AcpDaemonBinding, hi
 	admitted := false
 	defer func() {
 		if !admitted && attached {
-			if detacher, ok := backend.(interface{ DetachSession(string) error }); ok {
-				_ = detacher.DetachSession(binding.ActiveSessionID)
-			}
+			_ = backend.DetachSession(binding.ActiveSessionID)
 		}
 	}()
 	if len(oldNames) > 0 {
@@ -527,14 +525,18 @@ func AcpAdmitSession(id any, params map[string]any, binding AcpDaemonBinding, hi
 		pauseID := state.ClosedInputPauseID
 		state.ClosedInputPauseID = ""
 		state.ClosedInputPauseKey = ""
-		state.Binding = binding
 		state.mu.Unlock()
 		if pauseID != "" {
 			_ = backend.ReleaseInputPause(bound.ActiveSessionID, pauseID)
 		}
-		if detacher, ok := backend.(interface{ DetachSession(string) error }); ok {
-			_ = detacher.DetachSession(bound.ActiveSessionID)
+		if bound.ClientOwned {
+			_ = backend.CompleteOwnedSession(bound.ActiveSessionID)
+		} else {
+			_ = backend.DetachSession(bound.ActiveSessionID)
 		}
+		state.mu.Lock()
+		state.Binding = binding
+		state.mu.Unlock()
 	}
 	for _, child := range children {
 		childID := strValue(child["id"])

@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 const (
@@ -182,7 +184,7 @@ func ClassifyReuseCandidates(workers []*ResidentWorker, stopping func(*ResidentW
 
 // ClientOwnedCreateConflict preserves exclusivity only for explicitly client-owned creates.
 func ClientOwnedCreateConflict(lifecycle, ownerClientID, clientID, liveActiveSessionID, sessionPath string) error {
-	if lifecycle == "clientOwned" && ownerClientID != "" && ownerClientID != clientID {
+	if lifecycle == string(types.DaemonSessionLifecycleClientOwned) && ownerClientID != "" && ownerClientID != clientID {
 		return fmt.Errorf("Session is already active in %s: %s", liveActiveSessionID, sessionPath)
 	}
 	return nil
@@ -281,7 +283,7 @@ func (s *Supervisor) ReuseLiveWorkerForCreate(ctx context.Context, command Daemo
 				}
 				continue
 			}
-			if lifecycle == "clientOwned" {
+			if lifecycle == string(types.DaemonSessionLifecycleClientOwned) {
 				if ops.OwnerClientID == nil || ops.LiveActiveSessionID == nil {
 					return nil, false, fmt.Errorf("reuse ownership operations are incomplete")
 				}
