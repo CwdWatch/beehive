@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/csmoke66/beehive/internal/core"
 )
 
 // preparedReplacement is a validated session file and its selected working directory.
@@ -143,6 +145,9 @@ func (n *sessionNavigation) openReplacement(path string, cwdOverride *string) (*
 }
 
 func (n *sessionNavigation) openReplacementWithLease(path string, cwdOverride *string, lease *SessionLease) (*preparedReplacement, error) {
+	if lease != nil {
+		core.RepairSessionJSONLDamage(path)
+	}
 	f, err := OpenSessionFile(path)
 	if err != nil {
 		return nil, err

@@ -6,10 +6,65 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/csmoke66/beehive/internal/types"
 )
+
+type reopenFixtureEngine struct{ SessionEngine }
+
+func (reopenFixtureEngine) SetQueueModes(string, string) {}
+
+func TestWorkerCreateRepairsDamagedTranscriptBeforeOpening(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "resume.jsonl")
+	const header = `{"type":"session","version":3,"id":"fixture","cwd":"/","timestamp":"t"}` + "\n"
+	const root = `{"type":"message","id":"root","parentId":null,"timestamp":"t","message":{"role":"user","content":"first","timestamp":1}}` + "\n"
+	const salvaged = `{"type":"message","id":"salvaged","parentId":"root","timestamp":"t","message":{"role":"user","content":"second","timestamp":2}}` + "\n"
+	original := header + root + "\x00\x00" + salvaged + `{"type":"message","id":"torn`
+	if err := os.WriteFile(path, []byte(original), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0640); err != nil {
+		t.Fatal(err)
+	}
+	worker := NewWorker(WorkerConfig{AgentDir: dir, ActiveSessionID: "reopen"}, reopenFixtureEngine{})
+	encoded, err := json.Marshal(map[string]string{"cwd": dir, "sessionPath": path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reply := worker.HandleCreate(context.Background(), encoded); !reply.Success {
+		t.Fatal(responseError(reply))
+	}
+	t.Cleanup(worker.sessionLease.Release)
+	store := worker.Snapshot().Store
+	t.Cleanup(store.ClearWindowView)
+	if _, ok := store.Entry("salvaged"); !ok {
+		t.Fatal("reopen did not recover the valid message after the zero-filled prefix")
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || !strings.HasPrefix(string(data), header+root+salvaged) || strings.Contains(string(data), "torn") {
+		t.Fatalf("unexpected repaired data: %q (%v)", data, err)
+	}
+	backups, err := filepath.Glob(path + ".pre-rewrite-*")
+	if err != nil || len(backups) != 1 {
+		t.Fatalf("repair backups = %v (%v)", backups, err)
+	}
+	backup, err := os.ReadFile(backups[0])
+	if err != nil || string(backup) != original {
+		t.Fatalf("backup did not preserve original bytes: %q (%v)", backup, err)
+	}
+	for name, mode := range map[string]os.FileMode{path: 0600, backups[0]: 0640} {
+		info, err := os.Stat(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := info.Mode().Perm(); got != mode {
+			t.Fatalf("%s mode = %o, want %o", name, got, mode)
+		}
+	}
+}
 
 func TestWorkerCreatePublishesChildFamilyIdentity(t *testing.T) {
 	dir := t.TempDir()

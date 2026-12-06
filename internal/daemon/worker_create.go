@@ -277,6 +277,7 @@ func (w *Worker) HandleCreate(ctx context.Context, payload json.RawMessage) Daem
 	opened := false
 	if request.SessionPath != nil && !request.NoSession {
 		if _, err := os.Stat(*request.SessionPath); err == nil {
+			core.RepairSessionJSONLDamage(*request.SessionPath)
 			store, err = OpenSessionFileWindowed(*request.SessionPath)
 			if err != nil {
 				return responseFailure(nil, command, err.Error(), nil)

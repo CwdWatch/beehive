@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -46,12 +47,25 @@ func AtomicWrite(path string, data []byte) error {
 
 // BackupSessionFile saves an existing transcript before a rewrite.
 func BackupSessionFile(path string) error {
-	data, err := os.ReadFile(path)
+	source, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer source.Close()
+	info, err := source.Stat()
 	if err != nil {
 		return err
 	}
 	backup := fmt.Sprintf("%s.pre-rewrite-%d", path, time.Now().UnixMilli())
-	return os.WriteFile(backup, data, 0600)
+	target, err := os.OpenFile(backup, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0600)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(target, source)
+	if err == nil {
+		err = target.Chmod(info.Mode().Perm())
+	}
+	return errors.Join(err, target.Close())
 }
 
 func (m *SessionManager) persistEntry(index int) error {
