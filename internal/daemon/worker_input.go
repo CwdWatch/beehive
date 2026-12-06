@@ -606,6 +606,9 @@ func (w *Worker) requestAbort(sendQueued bool) {
 	w.Mu.Unlock()
 	w.clearWithdrawnProgressNote()
 	w.checkpointQueueRecovery(QueueCheckpoint{Operation: "queue_purged"})
+	if engine, ok := w.Engine.(interface{ AbortCompaction() bool }); ok {
+		engine.AbortCompaction()
+	}
 	if cancel != nil {
 		cancel()
 	}
