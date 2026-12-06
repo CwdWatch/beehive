@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 import shutil
+import struct
 import tarfile
 from pathlib import Path
 
@@ -35,7 +36,24 @@ REQUIRED_FILES = (
 REQUIRED_DIRS = ("beehive-runtime/src/rlm", "skills", "workflows", "plugins")
 
 
-def verify_payload(archive: Path, version: str) -> dict[str, str]:
+def matches_executable_target(header: bytes, platform: str) -> bool:
+    system, arch = platform.split("-")
+    if system == "linux":
+        # ELF64 little-endian (System V or Linux ABI); e_type, e_machine, e_version.
+        machine = {"x64": 62, "arm64": 183}[arch]
+        if len(header) < 64 or header[:7] != b"\x7fELF\x02\x01\x01" or header[7] not in (0, 3):
+            return False
+        kind, actual_machine, version = struct.unpack_from("<HHI", header, 16)
+        return kind in (2, 3) and actual_machine == machine and version == 1
+    # Thin 64-bit little-endian Mach-O; cputype and MH_EXECUTE filetype.
+    cpu = {"x64": 0x01000007, "arm64": 0x0100000C}[arch]
+    if len(header) < 32 or header[:4] != b"\xcf\xfa\xed\xfe":
+        return False
+    actual_cpu, _, kind = struct.unpack_from("<III", header, 4)
+    return actual_cpu == cpu and kind == 2
+
+
+def verify_payload(archive: Path, version: str, platform: str) -> dict[str, str]:
     """Check the same installed layout as the packager without extracting files."""
     required = set(REQUIRED_FILES) | set(REQUIRED_DIRS)
     with tarfile.open(archive, "r:gz") as tar:
@@ -63,6 +81,10 @@ def verify_payload(archive: Path, version: str) -> dict[str, str]:
         digests = {}
         for name in sorted(("beehive", *CATALOG_FILES), key=lambda name: members[name].offset):
             with tar.extractfile(members[name]) as stream:
+                if name == "beehive":
+                    if not matches_executable_target(stream.read(64), platform):
+                        raise ValueError(f"{archive.name}: executable does not match {platform}")
+                    stream.seek(0)
                 digests[name] = hashlib.file_digest(stream, "sha256").hexdigest()
         return digests
 
@@ -100,7 +122,7 @@ def collect(incoming: Path, output: Path, version: str) -> None:
         checksum = f"{digest}  {name}\n"
         if entry.get("sha256") != digest or sidecar.read_bytes() != checksum.encode("ascii"):
             raise ValueError(f"{platform}: archive checksum mismatch")
-        payload_digests = verify_payload(archive, version[1:])
+        payload_digests = verify_payload(archive, version[1:], platform)
         if entry.get("executableSha256") != payload_digests["beehive"]:
             raise ValueError(f"{platform}: executable checksum mismatch")
         for catalog in CATALOG_FILES:

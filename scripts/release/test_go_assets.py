@@ -6,6 +6,7 @@ import subprocess
 import sys
 import textwrap
 import shutil
+import struct
 import tarfile
 import tempfile
 import unittest
@@ -41,6 +42,17 @@ class ReleaseTagValidation(unittest.TestCase):
                         self.assertEqual("binary not found" in packed.stderr, expected)
 
 
+def fixture_binary(target):
+    # Sufficient headers for inspecting the target without running the fixture.
+    arm = target.startswith("aarch64-")
+    if target.endswith("-darwin"):
+        cpu = 0x0100000C if arm else 0x01000007
+        return struct.pack("<8I", 0xFEEDFACF, cpu, 0, 2, 0, 0, 0, 0)
+    machine = 183 if arm else 62
+    identity = b"\x7fELF\x02\x01\x01" + bytes(9)
+    return (identity + struct.pack("<HHI", 2, machine, 1)).ljust(64, b"\0")
+
+
 class GoAssetPromotion(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
@@ -52,7 +64,7 @@ class GoAssetPromotion(unittest.TestCase):
         for platform, target in GO_TARGETS.items():
             folder = self.incoming / f"artifacts-{platform}"
             folder.mkdir(parents=True)
-            binary = f"fixture for {target}".encode()
+            binary = fixture_binary(target)
             name = f"beehive-1.2.3-beta.4-{platform}.tar.gz"
             digest = self.write_archive(folder / name, binary)
             entry = {
@@ -92,7 +104,7 @@ class GoAssetPromotion(unittest.TestCase):
         entry = self.entries[0]
         folder = self.incoming / f"artifacts-{entry['platform']}"
         name = entry["file"]
-        binary = f"fixture for {entry['target']}".encode()
+        binary = fixture_binary(entry["target"])
         cases = [({"include_runtime": False}, "missing release file.*repl.py"),
                  ({"version": "1.2.2"}, "package.json does not match")]
         for sequence, (changes, message) in enumerate(cases):
@@ -109,13 +121,30 @@ class GoAssetPromotion(unittest.TestCase):
         entry = self.entries[-1]
         folder = self.incoming / f"artifacts-{entry['platform']}"
         name = entry["file"]
-        binary = f"fixture for {entry['target']}".encode()
+        binary = fixture_binary(entry["target"])
         digest = self.write_archive(folder / name, binary, model_catalog=b'{"models": []}')
         (folder / f"{name}.sha256").write_text(f"{digest}  {name}\n")
         (folder / "binaries.json").write_text(json.dumps({"version": self.version, "binaries": [{**entry, "sha256": digest}]}))
         with self.assertRaisesRegex(ValueError, f"{entry['platform']}: models.bundled.json differs"):
             collect(self.incoming, self.output, self.version)
         self.assertFalse(self.output.exists())
+
+    def test_rejects_wrong_executable_target_even_with_matching_checksums(self):
+        entry = self.entries[0]
+        folder = self.incoming / f"artifacts-{entry['platform']}"
+        name = entry["file"]
+        for wrong in ("x86_64-apple-darwin", "aarch64-unknown-linux-gnu"):
+            with self.subTest(wrong=wrong):
+                output = self.output.with_name(wrong)
+                binary = fixture_binary(wrong)
+                digest = self.write_archive(folder / name, binary)
+                manifest_entry = {**entry, "sha256": digest,
+                                  "executableSha256": hashlib.sha256(binary).hexdigest()}
+                (folder / f"{name}.sha256").write_text(f"{digest}  {name}\n")
+                (folder / "binaries.json").write_text(json.dumps({"version": self.version, "binaries": [manifest_entry]}))
+                with self.assertRaisesRegex(ValueError, "executable does not match darwin-arm64"):
+                    collect(self.incoming, output, self.version)
+                self.assertFalse(output.exists())
 
     def test_promotes_complete_matrix_without_changing_tag(self):
         collect(self.incoming, self.output, self.version)
