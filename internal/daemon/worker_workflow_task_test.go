@@ -37,6 +37,14 @@ func TestEnqueueWorkflowContinuationUsesBusyLane(t *testing.T) {
 	}
 }
 
+func TestWorkflowResultTextSortsObjectKeys(t *testing.T) {
+	description := describeWorkflowResult("review", json.RawMessage(`{"z":{"b":2,"a":"<tag>"},"a":9007199254740993}`), nil, "", "")
+	want := "Workflow review\n{\n  \"a\": 9007199254740993,\n  \"z\": {\n    \"a\": \"<tag>\",\n    \"b\": 2\n  }\n}"
+	if description.Text != want {
+		t.Fatalf("text = %q, want %q", description.Text, want)
+	}
+}
+
 func TestWorkflowResultCustomRowShape(t *testing.T) {
 	description := describeWorkflowResult("review", json.RawMessage(`{"recordId":9007199254740993}`), nil, "", "")
 	row := workflowResultCustomRow("review", description, 123, "slash-command-result")
