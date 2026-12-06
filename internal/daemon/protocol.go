@@ -232,6 +232,7 @@ func (e DaemonEnvelopeParseError) Error() string {
 
 type ParsedDaemonCommand struct {
 	ID       string
+	hasID    bool
 	Protocol types.DaemonProtocolInfo
 	ClientID *string
 	Command  json.RawMessage
@@ -247,18 +248,16 @@ func ParseDaemonCommandLine(line string) (ParsedDaemonCommand, error) {
 	if err := json.Unmarshal([]byte(line), &value); err != nil || value == nil {
 		return ParsedDaemonCommand{}, DaemonEnvelopeParseError{Kind: "unknown_command", Message: "unknown"}
 	}
-	var id string
+	var id *string
 	var protocol types.DaemonProtocolInfo
 	var clientID *string
 	var command json.RawMessage
 	var typ string
 	_ = json.Unmarshal(value["type"], &typ)
 	if typ == "command" {
-		var envelopeID *string
-		if err := json.Unmarshal(value["id"], &envelopeID); err != nil || envelopeID == nil {
+		if err := json.Unmarshal(value["id"], &id); err != nil || id == nil {
 			return ParsedDaemonCommand{}, DaemonEnvelopeParseError{Kind: "invalid", Message: "command envelope is missing id"}
 		}
-		id = *envelopeID
 		if raw, ok := value["protocol"]; !ok || json.Unmarshal(raw, &protocol) != nil {
 			return ParsedDaemonCommand{}, DaemonEnvelopeParseError{Kind: "protocol_too_old", Message: "command protocol is missing", MinimumVersion: DaemonCommandEnvelopeMinProtocolVersion}
 		}
@@ -299,7 +298,11 @@ func ParseDaemonCommandLine(line string) (ParsedDaemonCommand, error) {
 		}
 		return ParsedDaemonCommand{}, DaemonEnvelopeParseError{Kind: "invalid", Message: "malformed " + commandType + " command"}
 	}
-	return ParsedDaemonCommand{ID: id, Protocol: protocol, ClientID: clientID, Command: command, Type: commandType}, nil
+	parsed := ParsedDaemonCommand{Protocol: protocol, ClientID: clientID, Command: command, Type: commandType}
+	if id != nil {
+		parsed.ID, parsed.hasID = *id, true
+	}
+	return parsed, nil
 }
 
 const unknownActiveSessionPrefix = "Unknown active session:"

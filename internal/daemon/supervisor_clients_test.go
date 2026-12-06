@@ -1,12 +1,38 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
 	"testing"
 )
+
+func TestDispatchPreservesExplicitEmptyRequestID(t *testing.T) {
+	s := &Supervisor{}
+	s.shuttingDown.Store(true)
+	connection := &clientConnection{id: "test"}
+	for _, tc := range []struct {
+		name, line, wantID string
+	}{
+		{"valid envelope", `{"type":"command","id":"","protocol":{"name":"beehive.daemon","version":7},"command":{"type":"list"}}`, `""`},
+		{"invalid command", `{"type":"command","id":"","protocol":{"name":"beehive.daemon","version":7},"command":{"type":"prompt"}}`, `""`},
+		{"null ID", `{"type":"command","id":null,"protocol":{"name":"beehive.daemon","version":7},"command":{"type":"list"}}`, ""},
+		{"legacy without ID", `{"type":"list"}`, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			result := s.DispatchClientCommand(context.Background(), connection, tc.line)
+			if len(result.Frames) != 1 {
+				t.Fatalf("frames = %q", result.Frames)
+			}
+			var response struct{ ID json.RawMessage }
+			if err := json.Unmarshal(result.Frames[0], &response); err != nil || string(response.ID) != tc.wantID {
+				t.Fatalf("response = %s, want id %q (decode error: %v)", result.Frames[0], tc.wantID, err)
+			}
+		})
+	}
+}
 
 func TestStampClientResponseWrapsPrivateWorkerReply(t *testing.T) {
 	const private = `{"command":"detach","success":true}`

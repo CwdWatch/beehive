@@ -8,11 +8,11 @@ func SalvageID(line string) *string {
 	if json.Unmarshal([]byte(line), &value) != nil {
 		return nil
 	}
-	var id string
+	var id *string
 	if json.Unmarshal(value["id"], &id) != nil {
 		return nil
 	}
-	return &id
+	return id
 }
 
 // SalvageCommandType extracts the command type from a bare command or envelope.

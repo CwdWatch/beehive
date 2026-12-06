@@ -397,8 +397,25 @@ func (s *Supervisor) DispatchClientCommand(ctx context.Context, connection *clie
 	envelope, err := ParseDaemonCommandLine(line)
 	if err != nil {
 		id, commandType := salvageClientEnvelope(line, err)
-		return ClientDispatchResult{Frames: [][]byte{marshalClientFailure(id, commandType, err.Error())}}
+		response := ResponseFailure(id, commandType, err.Error(), nil)
+		return ClientDispatchResult{Frames: [][]byte{ResponseLineBytes(response)}}
 	}
+	result := s.dispatchParsedClientCommand(ctx, connection, envelope)
+	if envelope.hasID && envelope.ID == "" {
+		for index, frame := range result.Frames {
+			var object types.OrderedObject
+			if json.Unmarshal(frame, &object) == nil && string(object.Values["type"]) == `"response"` {
+				object.Set("id", json.RawMessage(`""`))
+				if encoded, err := json.Marshal(object); err == nil {
+					result.Frames[index] = encoded
+				}
+			}
+		}
+	}
+	return result
+}
+
+func (s *Supervisor) dispatchParsedClientCommand(ctx context.Context, connection *clientConnection, envelope ParsedDaemonCommand) ClientDispatchResult {
 	if envelope.ClientID != nil {
 		connection.updateClientID(*envelope.ClientID)
 		s.mu.Lock()
@@ -815,10 +832,11 @@ func (s *Supervisor) scheduleOwnedWorkerCleanup(resident *ResidentWorker) {
 	}()
 }
 
-func salvageClientEnvelope(line string, parseErr error) (string, string) {
+func salvageClientEnvelope(line string, parseErr error) (*string, string) {
 	var fields map[string]json.RawMessage
 	_ = json.Unmarshal([]byte(line), &fields)
-	var id, commandType string
+	var id *string
+	var commandType string
 	_ = json.Unmarshal(fields["id"], &id)
 	if parseErr == nil {
 		return id, "parse"
