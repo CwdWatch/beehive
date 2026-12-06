@@ -22,6 +22,32 @@ func decodeFlattened(raw []byte, dst any, known ...string) (map[string]json.RawM
 	}
 	return obj, nil
 }
+
+// Worker records use exact serde field names; encoding/json otherwise matches names case-insensitively.
+func decodeWorkerFlattened(raw []byte, dst any, known ...string) (map[string]json.RawMessage, error) {
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &obj); err != nil {
+		return nil, err
+	}
+	if obj == nil {
+		return nil, fmt.Errorf("expected JSON object")
+	}
+	fields := make(map[string]json.RawMessage)
+	for _, key := range known {
+		if value, ok := obj[key]; ok {
+			fields[key] = value
+			delete(obj, key)
+		}
+	}
+	encoded, err := json.Marshal(fields)
+	if err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal(encoded, dst); err != nil {
+		return nil, err
+	}
+	return obj, nil
+}
 func marshalFlattened(value any, rest map[string]json.RawMessage) ([]byte, error) {
 	raw, err := json.Marshal(value)
 	if err != nil {
@@ -75,7 +101,7 @@ func (v DaemonWorkerPeerGrant) MarshalJSON() ([]byte, error) {
 func (v *DurableDaemonCreateCommand) UnmarshalJSON(raw []byte) error {
 	type alias DurableDaemonCreateCommand
 	var decoded alias
-	rest, err := decodeFlattened(raw, &decoded, "sessionPath", "noSession")
+	rest, err := decodeWorkerFlattened(raw, &decoded, "sessionPath", "noSession")
 	if err != nil {
 		return err
 	}
@@ -92,7 +118,7 @@ func (v *DaemonWorkerDescriptor) UnmarshalJSON(raw []byte) error {
 	type alias DaemonWorkerDescriptor
 	var decoded alias
 	known := []string{"version", "workerId", "pid", "processStartId", "socketPath", "recoveryJournalPath", "orphanProcessJournalPath", "supervisorSocketPath", "authenticationToken", "workerInstanceId", "rootActiveSessionId", "ownerClientId", "rootSessionId", "sessionFile", "sessionDir", "telemetryDisabled", "createdAt", "updatedAt", "lifecycle", "createCommand", "consecutiveFailures", "stopRequestedAt", "archiveOnStop", "lastFailureAt", "lastError"}
-	rest, err := decodeFlattened(raw, &decoded, known...)
+	rest, err := decodeWorkerFlattened(raw, &decoded, known...)
 	if err != nil {
 		return err
 	}

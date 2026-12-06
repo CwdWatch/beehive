@@ -3,8 +3,34 @@ package types
 import (
 	"bytes"
 	"encoding/json"
+	"reflect"
 	"testing"
 )
+
+func TestWorkerDescriptorFieldsUseExactCase(t *testing.T) {
+	in := []byte(`{"version":2,"workerId":"w","pid":9,"socketPath":"/w","recoveryJournalPath":"/j","supervisorSocketPath":"/s","authenticationToken":"t","rootActiveSessionId":"a","createdAt":"c","updatedAt":"u","lifecycle":"ready","createCommand":{"SessionPath":42},"consecutiveFailures":0,"LastError":42}`)
+	var got DaemonWorkerDescriptor
+	if err := json.Unmarshal(in, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.LastError != nil || got.CreateCommand.SessionPath != nil || string(got.Rest["LastError"]) != "42" || string(got.CreateCommand.Rest["SessionPath"]) != "42" {
+		t.Fatalf("case-mismatched fields were not preserved as extensions: %+v", got)
+	}
+	out, err := json.Marshal(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var before, after map[string]any
+	if err := json.Unmarshal(in, &before); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(out, &after); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(before, after) {
+		t.Fatalf("round trip: %s", out)
+	}
+}
 
 func TestDaemonWorkerDescriptorTypedRoundTrip(t *testing.T) {
 	in := []byte(`{"version":2,"workerId":"w","pid":9,"socketPath":"/w.sock","recoveryJournalPath":"/j","supervisorSocketPath":"/s","authenticationToken":"t","rootActiveSessionId":"a","createdAt":"c","updatedAt":"u","lifecycle":"ready","createCommand":{"sessionPath":"/p","future":1},"consecutiveFailures":0,"future":true}`)
