@@ -475,6 +475,29 @@ func parseSnapshotLane(raw json.RawMessage) []WorkerQueueItemRecord {
 		} else {
 			item.Priority = nil
 		}
+		imagesValid := true
+		for i, image := range item.Images {
+			var fields map[string]json.RawMessage
+			if json.Unmarshal(image, &fields) != nil || fields == nil {
+				imagesValid = false
+				break
+			}
+			var data, mimeType string
+			for name, target := range map[string]*string{"data": &data, "mimeType": &mimeType} {
+				value, ok := fields[name]
+				if !ok || bytes.Equal(bytes.TrimSpace(value), []byte("null")) || json.Unmarshal(value, target) != nil {
+					imagesValid = false
+					break
+				}
+			}
+			if !imagesValid {
+				break
+			}
+			item.Images[i], _ = json.Marshal(PromptImage{Data: data, MIMEType: mimeType})
+		}
+		if !imagesValid {
+			continue
+		}
 		out = append(out, item)
 	}
 	return out

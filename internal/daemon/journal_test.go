@@ -15,6 +15,18 @@ func TestQueueSnapshotLaneSkipsNullEntries(t *testing.T) {
 	}
 }
 
+func TestQueueSnapshotLaneValidatesAndProjectsImages(t *testing.T) {
+	lane := parseSnapshotLane(json.RawMessage(`[
+		{"message":"valid","images":[{"data":"abc","mimeType":"image/png","extra":true}]},
+		{"message":"missing","images":[{"data":"abc"}]},
+		{"message":"null","images":[{"data":null,"mimeType":"image/png"}]},
+		{"message":"scalar","images":["bad"]}
+	]`))
+	if len(lane) != 1 || lane[0].Message != "valid" || len(lane[0].Images) != 1 || string(lane[0].Images[0]) != `{"data":"abc","mimeType":"image/png"}` {
+		t.Fatalf("restored lane = %#v", lane)
+	}
+}
+
 func TestJournalAppendDecodeAndTornTail(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "worker.recovery.jsonl")
 	records := []any{map[string]any{"activeSessionId": "a", "busy": true}, map[string]any{"activeSessionId": "b", "busy": false}}
