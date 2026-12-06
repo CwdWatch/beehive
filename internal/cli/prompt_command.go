@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"path/filepath"
 	"unicode/utf8"
 
 	"github.com/csmoke66/beehive/internal/core"
@@ -56,7 +55,6 @@ func RunPromptCommand(args []string, stdout, stderr *os.File) int {
 	} else if wd, e := os.Getwd(); e == nil {
 		cwd = wd
 	}
-	cwd, _ = filepath.Abs(cwd)
 	b, errs, err := AssemblePromptBreakdown(cwd, p.Model, GetAgentDir())
 	if err != nil {
 		fmt.Fprintf(stderr, "Error: %v\n", err)
@@ -107,8 +105,10 @@ func AssemblePromptBreakdown(cwd string, model *string, agentDir string) (core.S
 	prompts := core.LoadModelPrompts(model, agentDir)
 	settings := core.CreateSettingsManager(cwd, agentDir)
 	disabled, generic, _ := core.MCPManagerPromptGating(nil, agentDir)
-	_ = disabled
-	r, err := core.LoadResources(core.NewResourceLoaderOptions(cwd, agentDir))
+	options := core.NewResourceLoaderOptions(cwd, agentDir)
+	options.Settings = settings
+	options.ExtraBuiltinSkillOverrides = disabled
+	r, err := core.LoadResources(options)
 	if err != nil {
 		return core.SystemPromptBreakdown{}, nil, err
 	}
@@ -116,9 +116,8 @@ func AssemblePromptBreakdown(cwd string, model *string, agentDir string) (core.S
 	for _, f := range r.AgentsFiles {
 		contexts = append(contexts, [2]string{f.Path, f.Content})
 	}
-	_ = settings
 	depth := uint32(0)
 	allow := true
-	b := core.SystemPromptBreakdownFor(core.BuildSystemPromptOptions{Cwd: cwd, ContextFiles: contexts, Skills: r.Skills, SelectedTools: []string{"python_repl"}, AllowRecursion: &allow, RlmDepth: &depth, GenericMCPServers: generic, ModelPromptExtras: prompts.Extras, ModelPromptParts: prompts.Parts})
+	b := core.SystemPromptBreakdownFor(core.BuildSystemPromptOptions{Cwd: cwd, CustomPrompt: r.SystemPrompt, ContextFiles: contexts, Skills: r.Skills, SelectedTools: []string{"python_repl"}, AllowRecursion: &allow, RlmDepth: &depth, GenericMCPServers: generic, ModelPromptExtras: prompts.Extras, ModelPromptParts: prompts.Parts})
 	return b, prompts.Errors, nil
 }
