@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -75,7 +76,11 @@ func TestAdoptionChecksArchiveStateOfRepairedIdentity(t *testing.T) {
 		SessionFile: filepath.Join(dir, "old.jsonl"), RecoveryJournalPath: journalPath,
 		UpdatedAt: "2026-12-04T00:00:00.000Z",
 	}
-	if err := PersistWorker(path, descriptor); err != nil {
+	encoded, err := json.Marshal(workerProcessDescriptor(descriptor))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, encoded, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := WriteIdentityPending(path, "moved", moved, "2026-12-04T00:00:01.000Z"); err != nil {
