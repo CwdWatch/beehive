@@ -19,13 +19,13 @@ func EnsureUV(project *string) (UvCommand, error) {
 		if !SafeExecutablePath(path, project) {
 			continue
 		}
-		if st, e := os.Stat(path); e == nil && st.Mode().IsRegular() {
+		if st, e := os.Stat(path); e == nil && st.Mode().IsRegular() && (runtime.GOOS == "windows" || st.Mode().Perm()&0111 != 0) {
 			return UvCommand{Executable: path, Project: project}, nil
 		}
 	}
 	path := filepath.Join(userHomeDir(), ".local", "bin", name)
 	if SafeExecutablePath(path, project) || safeHomeUV(path, project) {
-		if st, e := os.Stat(path); e == nil && st.Mode().IsRegular() {
+		if st, e := os.Stat(path); e == nil && st.Mode().IsRegular() && (runtime.GOOS == "windows" || st.Mode().Perm()&0111 != 0) {
 			return UvCommand{Executable: path, Project: project}, nil
 		}
 	}
