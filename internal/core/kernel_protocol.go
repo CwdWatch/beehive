@@ -90,11 +90,11 @@ type Event struct {
 func (e Event) EventKind() string { return e.Kind }
 
 func ParseEvent(line string) (Event, error) {
-	var obj map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(line), &obj); err != nil {
+	if !json.Valid([]byte(line)) {
 		return Event{}, fmt.Errorf("unparseable protocol line: %s", clipProtocol(line))
 	}
-	if obj == nil {
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(line), &obj); err != nil || obj == nil {
 		return Event{}, fmt.Errorf("non-object protocol line: %s", clipProtocol(line))
 	}
 	var kind string
@@ -108,22 +108,25 @@ func ParseEvent(line string) (Event, error) {
 	}
 	e := Event{Kind: kind, Data: json.RawMessage("null")}
 	if raw, ok := obj["id"]; ok {
-		var id string
+		var id *string
 		if json.Unmarshal(raw, &id) == nil {
-			e.ID = &id
+			e.ID = id
 		}
 	}
 	readString := func(key string, fallback string) string {
-		var v string
-		if json.Unmarshal(obj[key], &v) != nil {
+		var v *string
+		if json.Unmarshal(obj[key], &v) != nil || v == nil {
 			return fallback
 		}
-		return v
+		return *v
 	}
 	switch kind {
 	case "ready":
 		e.Protocol = -1
-		_ = json.Unmarshal(obj["protocol"], &e.Protocol)
+		var protocol *int64
+		if json.Unmarshal(obj["protocol"], &protocol) == nil && protocol != nil {
+			e.Protocol = *protocol
+		}
 	case "stdout", "stderr", "result":
 		e.Text = readString("text", "")
 		if kind == "result" && e.ID == nil {
@@ -145,9 +148,9 @@ func ParseEvent(line string) (Event, error) {
 		var rawTraceback []json.RawMessage
 		if json.Unmarshal(obj["traceback"], &rawTraceback) == nil {
 			for _, raw := range rawTraceback {
-				var frame string
-				if json.Unmarshal(raw, &frame) == nil {
-					e.Traceback = append(e.Traceback, frame)
+				var frame *string
+				if json.Unmarshal(raw, &frame) == nil && frame != nil {
+					e.Traceback = append(e.Traceback, *frame)
 				}
 			}
 		}
