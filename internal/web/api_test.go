@@ -173,3 +173,35 @@ func TestSearchMatchesPrioritizesBasenamesAndSkipsBuildTrees(t *testing.T) {
 		}
 	}
 }
+
+func TestFileSearchFollowsDirectorySymlinksAndMatchesUnicodeSubsequence(t *testing.T) {
+	root := t.TempDir()
+	target := t.TempDir()
+	if err := os.WriteFile(filepath.Join(target, "éclair.txt"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(root, "linked")); err != nil {
+		t.Fatal(err)
+	}
+	s := &appState{options: WebOptions{Cwd: root}}
+	w := httptest.NewRecorder()
+	s.files(w, httptest.NewRequest(http.MethodGet, "/api/files?search=%C3%A9t", nil))
+	var got struct {
+		Entries []struct {
+			Value string
+			Path  string
+			IsDir bool
+		}
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	want := []struct {
+		Value string
+		Path  string
+		IsDir bool
+	}{{"linked/éclair.txt", filepath.Join(root, "linked", "éclair.txt"), false}}
+	if w.Code != http.StatusOK || !reflect.DeepEqual(got.Entries, want) {
+		t.Fatalf("status %d, got %+v, want %+v", w.Code, got.Entries, want)
+	}
+}

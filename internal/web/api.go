@@ -371,6 +371,10 @@ func searchMatches(root, query string) []fileMatch {
 			}
 			name := entry.Name()
 			isDir := entry.IsDir()
+			if entry.Type()&os.ModeSymlink != 0 {
+				info, err := os.Stat(filepath.Join(cur.dir, name))
+				isDir = err == nil && info.IsDir()
+			}
 			if !showHidden && strings.HasPrefix(name, ".") {
 				continue
 			}
@@ -393,13 +397,14 @@ func searchMatches(root, query string) []fileMatch {
 			} else if strings.Contains(lower, query) {
 				rank = 2
 			} else {
+				wanted := []rune(query)
 				pos := 0
 				for _, r := range lower {
-					if pos < len(query) && byte(r) == query[pos] {
+					if pos < len(wanted) && r == wanted[pos] {
 						pos++
 					}
 				}
-				if pos == len(query) {
+				if pos == len(wanted) {
 					rank = 3
 				}
 			}
