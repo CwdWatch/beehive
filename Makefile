@@ -1,6 +1,6 @@
 GO ?= go
 GOFLAGS ?= -mod=mod
-VERSION ?= $(shell sed -n 's/.*const Version = "\([^"]*\)".*/\1/p' internal/cli/config.go)
+VERSION ?= $(shell sed -n 's/^var Version = "\([^"]*\)".*/\1/p' internal/cli/config.go)
 GO_SOURCES := $(shell find cmd internal -type f -name '*.go' -not -path '*/vendor/*')
 
 check:
@@ -26,16 +26,16 @@ web-e2e:
 desktop:
 	sh desktop/install.sh
 
+PACKAGE_OUT ?= target/release-package
+PLATFORM = $(shell $(GO) env GOOS)-$(if $(filter amd64,$(shell $(GO) env GOARCH)),x64,$(shell $(GO) env GOARCH))
+
 package:
-	GOFLAGS=$(GOFLAGS) $(GO) run ./cmd/package-release --version "$(VERSION)" --out-dir target/release-package
+	mkdir -p "$(PACKAGE_OUT)"
+	GOFLAGS=$(GOFLAGS) $(GO) build -trimpath -ldflags "-X github.com/csmoke66/beehive/internal/cli.Version=$(VERSION)" -o "$(PACKAGE_OUT)/beehive" ./cmd/beehive
+	python3 -B scripts/package_release.py --go-binary --version "$(VERSION)" --platform "$(PLATFORM)" --binary "$(PACKAGE_OUT)/beehive" --out-dir "$(PACKAGE_OUT)"
 
-PLATFORM = $(shell go env GOOS)-$(if $(filter amd64,$(shell go env GOARCH)),x64,$(shell go env GOARCH))
-
-install-local:
-	mkdir -p target/fast-release
-	GOFLAGS=$(GOFLAGS) $(GO) build -o target/fast-release/beehive ./cmd/beehive
-	GOFLAGS=$(GOFLAGS) $(GO) run ./cmd/package-release --version "$(VERSION)" --binary target/fast-release/beehive --out-dir target/fast-release-package
-	sh install-rust.sh --archive target/fast-release-package/beehive-$(VERSION)-$(PLATFORM).tar.gz
+install-local: package
+	sh install-rust.sh --archive "$(PACKAGE_OUT)/beehive-$(VERSION)-$(PLATFORM).tar.gz"
 
 deny:
 	@command -v govulncheck >/dev/null 2>&1 || { echo "govulncheck not installed (see https://go.dev/doc/tutorial/govulncheck)"; exit 1; }

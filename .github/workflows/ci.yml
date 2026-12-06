@@ -39,6 +39,22 @@ jobs:
         run: GOFLAGS=-mod=mod go test ./...
       - name: Build
         run: GOFLAGS=-mod=mod go build ./...
+      - name: Verify the Go release archive
+        run: |
+          set -euo pipefail
+          scratch=$(mktemp -d)
+          trap 'rm -rf "$scratch"' EXIT
+          make package PACKAGE_OUT="$scratch/package"
+          (cd "$scratch/package" && sha256sum -c SHA256SUMS)
+          mkdir "$scratch/extracted" "$scratch/home" "$scratch/agent"
+          tar -xzf "$scratch/package/"*.tar.gz -C "$scratch/extracted"
+          test -x "$scratch/extracted/beehive"
+          test -f "$scratch/extracted/beehive-runtime/src/rlm/repl.py"
+          (
+            cd "$scratch"
+            env -i PATH="$PATH" HOME="$scratch/home" BEEHIVE_CODING_AGENT_DIR="$scratch/agent" DO_NOT_TRACK=1 \
+              "$scratch/extracted/beehive" skills --json | jq -e '.skills | length > 0'
+          )
       - name: Vulnerability scan
         run: GOFLAGS=-mod=mod go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 

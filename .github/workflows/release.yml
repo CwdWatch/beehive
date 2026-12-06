@@ -26,7 +26,7 @@ jobs:
         with: { persist-credentials: false }
       - uses: actions/setup-go@0a12ed9d6a96ab950c8f026ed9f722fe0da7ef32 # v5.0.2
         with: { go-version-file: go.mod, cache: false }
-      - name: Validate tag matches Go module version
+      - name: Validate release tag
         run: |
           set -euo pipefail
           tag_ver="${GITHUB_REF_NAME#v}"
@@ -61,29 +61,19 @@ jobs:
         run: |
           mkdir -p dist
           CGO_ENABLED=0 GOOS=${{ matrix.goos }} GOARCH=${{ matrix.goarch }} go build -trimpath -ldflags "-X github.com/csmoke66/beehive/internal/cli.Version=${RELEASE_VERSION#v}" -o dist/beehive ./cmd/beehive
-      - name: Livecheck
-        if: github.ref_type == 'tag' && matrix.goos == 'linux'
-        run: |
-          out="$(dist/beehive --version)"
-          [[ "$out" == "${RELEASE_VERSION#v}" ]] || { echo "unexpected version: $out"; exit 1; }
       - name: Assemble installer-compatible archive
         if: github.ref_type == 'tag'
         run: |
-          set -euo pipefail
-          version="${RELEASE_VERSION#v}"
-          name="beehive-${version}-${{ matrix.alias }}"
-          mkdir -p "stage/$name"
-          cp dist/beehive "stage/$name/beehive"
-          printf '{"version":"%s"}\n' "$version" > "stage/$name/package.json"
-          tar -C stage -czf "dist/$name.tar.gz" "$name"
-          (cd dist && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256")
-          python3 -c 'import hashlib,json,pathlib,sys; p=pathlib.Path(sys.argv[1]); f=pathlib.Path(sys.argv[2]); d={"version":sys.argv[3],"binaries":[{"file":f.name,"sha256":hashlib.sha256(f.read_bytes()).hexdigest()}]}; p.write_text(json.dumps(d,indent=2)+"\n")' dist/manifest.json "dist/$name.tar.gz" "$version"
-          cp dist/manifest.json dist/SHA256SUMS
+          python3 -B scripts/package_release.py --go-binary --version "${RELEASE_VERSION#v}" \
+            --platform '${{ matrix.alias }}' --binary dist/beehive --out-dir dist
       - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
         if: github.ref_type == 'tag'
         with:
           name: artifacts-${{ matrix.alias }}
-          path: dist/*
+          path: |
+            dist/*.tar.gz
+            dist/*.tar.gz.sha256
+            dist/binaries.json
           if-no-files-found: error
 
   promote:
@@ -104,7 +94,12 @@ jobs:
           find incoming -type f -name '*.tar.gz' -exec cp {} release-out/ \\;
           find incoming -type f -name '*.tar.gz.sha256' -exec cp {} release-out/ \\;
           (cd release-out && sha256sum -c *.sha256)
-          cp incoming/artifacts-linux-x64/manifest.json release-out/manifest.json
+          jq -es '
+            (map(.version) | unique) as $versions |
+            if ($versions | length) != 1 then error("release version mismatch") else
+              {version: ($versions[0] | ltrimstr("v")), binaries: (map(.binaries[]) | sort_by(.platform))}
+            end
+          ' incoming/artifacts-*/binaries.json > release-out/manifest.json
           (cd release-out && sha256sum *.tar.gz > SHA256SUMS)
       - uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
         with:
