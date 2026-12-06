@@ -35,45 +35,26 @@ func (d ShellAutonomousDriver) AfterTurn(ctx context.Context, s *AutonomousRunti
 	if !s.Enabled || stopReason == "error" || stopReason == "aborted" {
 		return AutonomousFollowUp{Kind: AutonomousInactive}
 	}
-	if len(s.Gates.Commands) > 0 {
-		allPassed := true
-		for _, command := range s.Gates.Commands {
-			attempt := s.GateAttempts[command] + 1
-			s.GateAttempts[command] = attempt
-			r := d.Gates.RunGate(ctx, command, s.Gates.TimeoutMS)
-			if r.Status == nil || *r.Status != 0 {
-				allPassed = false
-				if attempt >= s.Gates.MaxRetries {
-					return AutonomousFollowUp{Kind: AutonomousStop, Reason: string(AutonomousGateRetryExhausted), Status: statusFromRuntime(s)}
-				}
-				break
-			}
+	decision := ShouldAutonomouslyContinue(ctx, s, stopReason, d.Gates)
+	if decision.ShouldContinue {
+		s.ContinuationsUsed++
+		text := AutonomousContinuationText(s)
+		if decision.Reason == AutonomousDecisionGateFailed && s.LastGateFailure != nil {
+			text = BuildAutonomousGateFailureContinuation(*s.LastGateFailure, s.Gates.MaxRetries, nowMillis())
 		}
-		if allPassed {
-			return AutonomousFollowUp{Kind: AutonomousStop, Reason: string(AutonomousGatePassed), Status: statusFromRuntime(s)}
+		return AutonomousFollowUp{Kind: AutonomousContinue, Text: text}
+	}
+	reason := string(AutonomousGatePassed)
+	if decision.Reason == AutonomousDecisionLimitReached {
+		reason = string(AutonomousGateRetryExhausted)
+		if limit := autonomousLimitReached(s, nowMillis()); limit != "" {
+			reason = string(limit)
 		}
 	}
-	if limit := autonomousLimitReached(s, nowMillis()); limit != "" {
-		return AutonomousFollowUp{Kind: AutonomousStop, Reason: string(limit), Status: statusFromRuntime(s)}
-	}
-	s.ContinuationsUsed++
-	return AutonomousFollowUp{Kind: AutonomousContinue, Text: s.ContinuationPrompt}
-}
-func statusFromRuntime(s *AutonomousRuntimeState) *AgentAutonomousStatus {
-	return &AgentAutonomousStatus{Enabled: s.Enabled, ContinuationsUsed: s.ContinuationsUsed, TurnsUsed: s.TurnsUsed, TokensUsed: s.TokensUsed, StartedAt: s.StartedAt, Limits: s.Limits, Gates: s.Gates, GateAttempts: s.GateAttempts, LastGateFailure: s.LastGateFailure, SubagentKeepAliveMS: &s.SubagentKeepAliveMS}
+	status := AutonomousStatus(s)
+	return AutonomousFollowUp{Kind: AutonomousStop, Reason: reason, Status: &status}
 }
 func autonomousLimitReached(s *AutonomousRuntimeState, now uint64) AutonomousLimitReason {
-	if s.ContinuationsUsed >= s.Limits.MaxContinuations {
-		return AutonomousMaxContinuations
-	}
-	if s.TurnsUsed >= s.Limits.MaxTurns {
-		return AutonomousMaxTurns
-	}
-	if s.TokensUsed >= s.Limits.MaxTokens {
-		return AutonomousMaxTokens
-	}
-	if s.StartedAt != nil && now-*s.StartedAt >= s.Limits.TimeoutMS {
-		return AutonomousTimeout
-	}
-	return ""
+	reason, _ := AutonomousLimitReasonForState(s, now)
+	return reason
 }

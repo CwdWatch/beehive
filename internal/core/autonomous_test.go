@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"strings"
 	"testing"
 )
 
@@ -18,6 +19,23 @@ func TestAutonomousDriverAccountsEachAssistantMessage(t *testing.T) {
 	driver.AfterTurn(context.Background(), &state, "stop")
 	if state.TurnsUsed != 2 || state.TokensUsed != 37 {
 		t.Fatalf("after turn: turns=%d tokens=%d, want 2 and 37", state.TurnsUsed, state.TokensUsed)
+	}
+}
+
+func TestAutonomousDriverUsesGateFailureRetryWindow(t *testing.T) {
+	state := CreateAutonomousRuntimeState(nil, nil)
+	SetAutonomousEnabled(&state, true)
+	command := "echo gate-failed; exit 1"
+	state.Gates.Commands = []string{command}
+	state.Gates.MaxRetries = 1
+	driver := NewShellAutonomousDriver(t.TempDir())
+	first := driver.AfterTurn(context.Background(), &state, "stop")
+	if first.Kind != AutonomousContinue || !strings.Contains(first.Text, "[autonomous-continuation: gate-failed]") || !strings.Contains(first.Text, "Output:\ngate-failed") {
+		t.Fatalf("expected one continuation with gate output, got %+v", first)
+	}
+	final := driver.AfterTurn(context.Background(), &state, "stop")
+	if final.Kind != AutonomousStop || final.Reason != string(AutonomousGateRetryExhausted) || final.Status == nil || final.Status.LastGateFailure == nil || final.Status.LastGateFailure.Attempt != 2 || state.ContinuationsUsed != 1 {
+		t.Fatalf("expected exhaustion after the retry, got %+v, attempts=%v", final, state.GateAttempts)
 	}
 }
 

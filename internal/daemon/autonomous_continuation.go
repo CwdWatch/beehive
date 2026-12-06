@@ -133,7 +133,7 @@ func (e *AgentSessionEngine) InstallAutonomousContinuationHook(a *agent.Agent) {
 				return false
 			}
 			content, ok := message.User.Content.(string)
-			return ok && strings.HasPrefix(content, "[autonomous-continuation]")
+			return ok && (strings.HasPrefix(content, "[autonomous-continuation]") || strings.HasPrefix(content, "[autonomous-continuation: gate-failed]"))
 		})
 	})
 	a.SetContinuationHook(func(ctx context.Context, turn agent.ShouldStopAfterTurnContext, signal agent.AbortSignal) ([]agent.AgentMessage, error) {
@@ -207,7 +207,7 @@ func (e *AgentSessionEngine) RetryOwedAutonomousContinuation(ctx context.Context
 }
 
 func autonomousContinuationRow(text string) agent.AgentMessage {
-	return agent.AgentMessage{Role: "user", User: &agent.UserMessage{Content: "[autonomous-continuation]\n" + text, Timestamp: time.Now().UnixMilli()}}
+	return core.AutonomousContinuationLoopRow(text, uint64(time.Now().UnixMilli()))
 }
 
 func (e *AgentSessionEngine) autonomousFollowUp(ctx context.Context, message agent.AssistantMessage) string {
