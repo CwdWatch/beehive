@@ -158,20 +158,20 @@ func (s *Supervisor) executeSavedSessionClientCommand(request clientCommandConte
 		} else if err := ledger.AppendRenameByChildPath(input.SessionPath, name); err != nil {
 			s.logLine("failed to append RLM ledger rename: " + err.Error())
 		}
+		var changed []AgentRosterEntry
 		s.rosterMu.Lock()
-		row := s.roster.BySessionFile(input.SessionPath)
-		s.rosterMu.Unlock()
-		if row != nil {
+		if row := s.roster.BySessionFile(input.SessionPath); row != nil {
 			var summary map[string]json.RawMessage
 			if json.Unmarshal(row.Summary, &summary) == nil {
 				encoded, _ := json.Marshal(name)
 				summary["sessionName"] = encoded
 				raw, _ := json.Marshal(summary)
-				s.rosterMu.Lock()
-				changed := s.roster.WriteSummary(raw, row.WorkerID, row.StatusLabel)
-				s.rosterMu.Unlock()
-				s.PushRosterUpdate([]AgentRosterEntry{changed}, nil)
+				changed = append(changed, s.roster.WriteSummary(raw, row.WorkerID, row.StatusLabel))
 			}
+		}
+		s.rosterMu.Unlock()
+		if len(changed) != 0 {
+			s.PushRosterUpdate(changed, nil)
 		}
 		s.invalidatePassiveCatalog()
 		return ClientDispatchResult{Frames: [][]byte{marshalClientResponse(id, kind, true, nil, "")}}, true
