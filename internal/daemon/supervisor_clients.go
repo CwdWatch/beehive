@@ -666,6 +666,12 @@ func stampClientResponse(response json.RawMessage, id, commandType string) []byt
 	if json.Unmarshal(response, &ordered) != nil {
 		return marshalClientFailure(id, commandType, "invalid worker response")
 	}
+	if _, public := ordered.Values["type"]; !public {
+		// The private worker frame omits the public response discriminator.
+		ordered.Set("type", json.RawMessage(`"response"`))
+		copy(ordered.Keys[1:], ordered.Keys[:len(ordered.Keys)-1])
+		ordered.Keys[0] = "type"
+	}
 	if id != "" {
 		encoded, _ := json.Marshal(id)
 		ordered.Set("id", encoded)

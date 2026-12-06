@@ -8,6 +8,14 @@ import (
 	"testing"
 )
 
+func TestStampClientResponseWrapsPrivateWorkerReply(t *testing.T) {
+	const private = `{"command":"detach","success":true}`
+	const want = `{"type":"response","command":"detach","success":true,"id":"acp-13"}`
+	if got := stampClientResponse(json.RawMessage(private), "acp-13", "detach"); string(got) != want {
+		t.Fatalf("response = %s, want %s", got, want)
+	}
+}
+
 func TestClientCommandPayloadFlattensCreateConfigInOrder(t *testing.T) {
 	command := json.RawMessage(`{"command":{"type":"create","id":"s","config":{"model":"m","cwd":"/work"}}}`)
 	kind, payload, err := ClientCommandPayload(command, "client")
