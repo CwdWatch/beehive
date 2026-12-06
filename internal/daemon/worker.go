@@ -181,11 +181,12 @@ func (w *Worker) Start(ctx context.Context) error {
 			}
 		}
 		w.Mu.Unlock()
-		w.signalStateChanged()
 		if activeTurnSink != nil {
 			activeTurnSink.CloseRunBoundary(settle, moreQueued)
 			activeTurnSink = nil
 		}
+		w.checkpointQueueRecovery(QueueCheckpoint{Operation: "turn_end"})
+		w.signalStateChanged()
 	}, Execute: func(ctx context.Context, lane Lane, batch []QueuedItem) TurnSettle {
 		return w.executeTurn(ctx, lane, batch, &activeTurnSink)
 	}}
