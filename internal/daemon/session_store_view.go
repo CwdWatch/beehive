@@ -40,13 +40,6 @@ func rawObject(raw json.RawMessage) map[string]json.RawMessage {
 }
 func rawStringValue(raw json.RawMessage) string   { var s string; _ = json.Unmarshal(raw, &s); return s }
 func messageRoleValue(raw json.RawMessage) string { return rawStringValue(rawObject(raw)["role"]) }
-func messageTimestampValue(raw json.RawMessage) *uint64 {
-	var n uint64
-	if json.Unmarshal(rawObject(raw)["timestamp"], &n) != nil {
-		return nil
-	}
-	return &n
-}
 func entryMessageRaw(e SessionStoreEntry) (json.RawMessage, bool) {
 	if e.Type != "message" {
 		return nil, false
@@ -163,7 +156,7 @@ func (s *SessionFile) ScanMessageScalars() MessageWindowScalars {
 	result := MessageWindowScalars{}
 	for _, row := range s.displayRows() {
 		result.MessageCount++
-		if ts := messageTimestampValue(row.message); ts != nil {
+		if ts := MessageTimestampMS(row.message); ts != nil {
 			result.LastTimestampMS = ts
 		}
 	}
@@ -789,7 +782,7 @@ func (s *SessionFile) LastUserPromptTimestamp() *uint64 {
 		if !ok || messageRoleValue(raw) != "user" {
 			continue
 		}
-		if ts := messageTimestampValue(raw); ts != nil {
+		if ts := MessageTimestampMS(raw); ts != nil {
 			return ts
 		}
 		stamp := rawStringValue(rawObject(raw)["timestamp"])

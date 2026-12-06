@@ -12,6 +12,20 @@ func viewTestMessage(role string, content any) json.RawMessage {
 	b, _ := json.Marshal(map[string]any{"role": role, "content": content, "timestamp": uint64(1)})
 	return b
 }
+func TestNullMessageTimestampDoesNotOverwriteLastKnownTime(t *testing.T) {
+	store := NewSessionFile(t.TempDir(), nil, 0)
+	const stamp = "2026-01-01T00:00:00Z"
+	store.AppendMessage(json.RawMessage(`{"role":"assistant","content":[],"timestamp":42}`), stamp)
+	store.AppendMessage(json.RawMessage(`{"role":"user","content":"send","timestamp":null}`), stamp)
+	scalars := store.ScanMessageScalars()
+	if scalars.MessageCount != 2 || scalars.LastTimestampMS == nil || *scalars.LastTimestampMS != 42 {
+		t.Errorf("message scalars after null timestamp = %+v", scalars)
+	}
+	if got := store.LastUserPromptTimestamp(); got != nil {
+		t.Errorf("null prompt timestamp became %d", *got)
+	}
+}
+
 func TestSessionNameUsesLatestSessionWideUpdateAfterBranchSwitch(t *testing.T) {
 	store := NewSessionFile(t.TempDir(), nil, 0)
 	const stamp = "2026-01-01T00:00:00Z"
