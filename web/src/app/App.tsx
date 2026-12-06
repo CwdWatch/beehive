@@ -96,7 +96,7 @@ export function App() {
           ) : route.name === "session" ? (
             <SessionView activeSessionId={route.activeSessionId} />
           ) : (
-            <Home />
+            <Home continuation={route.name === "sessions" ? route.continuation : undefined} />
           )}
           </ErrorBoundary>
         </main>

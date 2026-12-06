@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/csmoke66/beehive/internal/types"
@@ -61,6 +62,21 @@ func TestInteractiveResumeSendsSessionPathOutsideConfig(t *testing.T) {
 	}
 	if err != nil || active != "resumed" {
 		t.Fatalf("resumed session = %q (%v)", active, err)
+	}
+}
+
+func TestInteractiveContinueOffersCandidateWithoutResuming(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(`{"onboardingCompleted":true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "saved.jsonl")
+	if err := os.WriteFile(path, []byte(fmt.Sprintf(`{"type":"session","version":3,"id":"candidate","cwd":%q,"timestamp":"t"}`+"\n", dir)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	args := interactiveWebOptions(RunOptions{Config: RuntimeConfig{Cwd: dir, AgentDir: dir}, Session: SessionOptions{ContinueRecent: true, SessionDir: &dir}})
+	if args.resume != nil || args.port == nil || *args.port != 0 || !strings.Contains(args.continueSession, "continue=candidate") {
+		t.Fatalf("expected a confirmation on a dedicated listener: %+v", args)
 	}
 }
 

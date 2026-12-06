@@ -1,3 +1,7 @@
+import { useState } from "react";
+import { resumeSaved } from "../panels/sessionActions";
+import { errorText, toast } from "../panels/toasts";
+import { navigate, type Route } from "./router";
 import { openPanel } from "../panels/store";
 import { ProviderPanel } from "../panels/ProviderPanel";
 import { IconPlus, Logo } from "./icons";
@@ -9,7 +13,15 @@ const TIPS: [string, string][] = [
   ["?", "All keyboard shortcuts"],
 ];
 
-export function Home() {
+export function Home({ continuation }: { continuation?: Extract<Route, { name: "sessions" }>["continuation"] }) {
+  const [opening, setOpening] = useState(false);
+  const continueRecent = async () => {
+    if (!continuation || opening) return;
+    setOpening(true);
+    try { await resumeSaved(continuation); }
+    catch (error) { toast.error(errorText(error)); }
+    finally { setOpening(false); }
+  };
   return (
     <div className="grid h-full grid-cols-2">
       <div className="grid place-items-center border-r border-line p-6">
@@ -22,6 +34,13 @@ export function Home() {
           <button className="bh-btn" onClick={() => openPanel("import")}>Import</button>
           <button className="bh-btn" onClick={() => openPanel("providers")}>Providers</button>
         </div>
+        {continuation ? (
+          <div className="mb-6 rounded-lg border border-line bg-surface p-3">
+            <p className="mb-2 text-[13px] text-muted">Most recent session for this directory: {continuation.id}</p>
+            <button className="bh-btn bh-btn-primary" disabled={opening} onClick={() => void continueRecent()}>Continue session</button>{" "}
+            <button className="bh-btn" onClick={() => navigate({ name: "sessions" })}>Pick another</button>
+          </div>
+        ) : null}
         <ul className="mx-auto max-w-xs divide-y divide-line rounded-lg border border-line bg-surface text-left text-[12px]">
           {TIPS.map(([key, label]) => (
             <li key={key} className="flex items-center justify-between px-3 py-2 text-muted"><span>{label}</span><kbd className="bh-kbd">{key}</kbd></li>

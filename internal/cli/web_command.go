@@ -21,12 +21,13 @@ import (
 const webDefaultPort = 7878
 
 type webCommandArgs struct {
-	host         net.IP
-	port         *uint16
-	open         bool
-	daemonSocket *string
-	cwd          *string
-	resume       *RunOptions
+	host            net.IP
+	port            *uint16
+	open            bool
+	daemonSocket    *string
+	cwd             *string
+	resume          *RunOptions
+	continueSession string
 }
 
 func parseWebCommandArgs(args []string) (webCommandArgs, error) {
@@ -215,7 +216,7 @@ func runWebCommandWith(args webCommandArgs) error {
 		return fmt.Errorf("could not listen on port %d: %w", port, err)
 	}
 	defer listener.Close()
-	browserURL := fmt.Sprintf("http://%s/?token=%s", listener.Addr().String(), token)
+	browserURL := fmt.Sprintf("http://%s/?token=%s", listener.Addr().String(), token) + args.continueSession
 	if args.resume != nil {
 		active, err := resumeInteractiveSession(socket, args.resume)
 		if err != nil {

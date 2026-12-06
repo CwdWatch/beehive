@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -26,14 +27,36 @@ func interactiveWebOptions(options RunOptions) webCommandArgs {
 	}
 	if options.Session.Resume != nil {
 		args.resume = &options
+	} else if options.Session.ContinueRecent && !options.Session.NoSession {
+		args.continueSession = continueSessionFragment(&options)
 	}
-	if args.resume != nil || options.DaemonSocket != nil || options.Session.CwdFromFlag || os.Getenv(EnvDaemonSocket) != "" {
+	if args.resume != nil || args.continueSession != "" || options.DaemonSocket != nil || options.Session.CwdFromFlag || os.Getenv(EnvDaemonSocket) != "" {
 		// An existing listener on the default port may serve another daemon or cwd.
 		var port uint16
 		args.port = &port
 	}
 	return args
 }
+func continueSessionFragment(options *RunOptions) string {
+	cwd := options.Config.Cwd
+	if !core.CreateSettingsManager(cwd, options.Config.AgentDir).GetOnboardingShown() {
+		return ""
+	}
+	path := core.FindMostRecentSessionForCWD(replacementSessionDir(options), cwd)
+	if path == nil {
+		return ""
+	}
+	file, err := filepath.Abs(*path)
+	if err != nil {
+		return ""
+	}
+	header, ok := core.ReadSessionHeader(file)
+	if !ok {
+		return ""
+	}
+	return "#/sessions?" + (url.Values{"continue": {header.ID}, "path": {file}, "cwd": {cwd}}).Encode()
+}
+
 func resumeInteractiveSession(socket string, options *RunOptions) (string, error) {
 	selector := *options.Session.Resume
 	cwd := options.Config.Cwd
