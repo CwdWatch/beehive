@@ -42,15 +42,26 @@ func inboxDetail(m InboxMessage, preview bool) string {
 }
 func inboxSafeField(s string, limit int) string {
 	var b strings.Builder
-	for i, r := range s {
+	i := 0
+	for _, r := range s {
 		if limit >= 0 && i >= limit {
 			b.WriteRune('…')
 			break
 		}
-		if unicode.IsControl(r) || r >= 0x202a && r <= 0x202e || r >= 0x2066 && r <= 0x2069 {
-			fmt.Fprintf(&b, "\\u{%x}", r)
-		} else {
-			b.WriteRune(r)
+		i++
+		switch r {
+		case '\t':
+			b.WriteString(`\t`)
+		case '\n':
+			b.WriteString(`\n`)
+		case '\r':
+			b.WriteString(`\r`)
+		default:
+			if unicode.IsControl(r) || r >= 0x202a && r <= 0x202e || r >= 0x2066 && r <= 0x2069 {
+				fmt.Fprintf(&b, "\\u{%x}", r)
+			} else {
+				b.WriteRune(r)
+			}
 		}
 	}
 	return b.String()
@@ -79,7 +90,6 @@ func FullInboxMessageText(messages []InboxMessage) string {
 	}
 	return b.String()
 }
-
 
 // DeliverFullMailbox transfers the complete waiting batch only after acceptance.
 func (s *SessionInbox) DeliverFullMailbox(accept func(string) bool) bool {
