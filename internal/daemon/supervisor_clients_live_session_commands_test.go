@@ -10,6 +10,7 @@ import (
 )
 
 func TestDisconnectedRetryRetiresPreviousMonitorBeforeRelaunch(t *testing.T) {
+	t.Setenv(RestartBackoffEnv, "1")
 	dir := t.TempDir()
 	s, err := NewSupervisor(SupervisorOptions{AgentDir: dir, SocketPath: filepath.Join(dir, "daemon.sock")})
 	if err != nil {
@@ -28,6 +29,8 @@ func TestDisconnectedRetryRetiresPreviousMonitorBeforeRelaunch(t *testing.T) {
 		// arms a monitor for crash recovery. Fence that monitor before leaving.
 		got := worker.monitorGeneration.Claim()
 		s.shuttingDown.Store(true)
+		synctest.Wait()
+		time.Sleep(time.Millisecond) // Advance the simulated restart timer before exiting the bubble.
 		if want := epoch + 3; got != want {
 			t.Fatalf("next epoch = %d, want %d after retry and failed-relaunch monitor", got, want)
 		}
