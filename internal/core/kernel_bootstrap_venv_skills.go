@@ -47,14 +47,12 @@ func ReadPythonSkillProjectName(skill BootstrapPythonSkill) string {
 	section, ok := readTomlProjectSection(skill.PyprojectPath)
 	if ok {
 		for _, line := range strings.Split(section, "\n") {
-			x := strings.TrimSpace(line)
-			if strings.HasPrefix(x, "name") {
-				if i := strings.Index(x, "="); i >= 0 {
-					v := strings.Trim(strings.TrimSpace(x[i+1:]), "\"'")
-					if v != "" {
-						return v
-					}
-				}
+			key, raw, ok := strings.Cut(line, "=")
+			if !ok || strings.TrimSpace(key) != "name" {
+				continue
+			}
+			if name := strings.Trim(strings.TrimSpace(raw), "\"'"); name != "" {
+				return name
 			}
 		}
 	}

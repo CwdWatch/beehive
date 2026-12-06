@@ -17,7 +17,7 @@ func TestNormalizePythonSkillsIncludesSiblingDependencies(t *testing.T) {
 		if dep != "" {
 			deps = "dependencies = [\n\"" + dep + "\",\n]"
 		}
-		body := "[project]\nname = \"" + project + "\"\n" + deps + "\n"
+		body := "[project]\nnamespace = \"unrelated\"\nname = \"" + project + "\"\n" + deps + "\n"
 		file := filepath.Join(p, "pyproject.toml")
 		if e := os.WriteFile(file, []byte(body), 0600); e != nil {
 			t.Fatal(e)
