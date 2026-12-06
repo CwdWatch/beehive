@@ -172,7 +172,7 @@ func baseCatalogServiceView(s McpServiceDescriptor, creds SnapshotCredentials, r
 		ids = append(ids, a.ConnectionID)
 	}
 	connectable := !pending && (status == McpStatusError || status == McpStatusNotConnected) && mcpLoginEligibility(s.ServiceID, &s, nil, nil, recordPtr(records, s.ServiceID), creds.Get(key), false, false).Allowed
-	v := McpPluginView{ServiceID: s.ServiceID, Label: s.Label, ConnectionStatus: status, Connectable: connectable, AddAccountAllowed: boolptr(freshMcpLoginAllowed(s) && !pending), UsesOAuth: s.AuthStrategy == AuthStrategy("oauth") || s.AuthStrategy == AuthStrategy("unknown"), Source: "catalog", ConnectionIDs: ids, Description: s.Description, Category: s.Category, Publisher: s.Publisher, DocsURL: s.DocsURL, SetupHint: hint}
+	v := McpPluginView{ServiceID: s.ServiceID, Label: s.Label, ConnectionStatus: status, Connectable: connectable, AddAccountAllowed: boolptr(freshMcpLoginAllowed(s) && !pending), LoginPending: truthy(pending), UsesOAuth: s.AuthStrategy == AuthStrategy("oauth") || s.AuthStrategy == AuthStrategy("unknown"), Source: "catalog", ConnectionIDs: ids, Description: s.Description, Category: s.Category, Publisher: s.Publisher, DocsURL: s.DocsURL, SetupHint: hint}
 	if len(s.Aliases) > 0 {
 		v.Aliases = s.Aliases
 	}

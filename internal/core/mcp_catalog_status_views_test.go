@@ -21,6 +21,16 @@ func TestHTTPConnectionStatusTreatsCredentialsAsUnverifiedAndStalePendingAsDisco
 	}
 }
 
+func TestCatalogPluginViewReportsPendingLogin(t *testing.T) {
+	endpoint := "https://service.example/mcp"
+	service := McpServiceDescriptor{ServiceID: "svc", Transport: DescriptorTransport{Kind: "http", URL: endpoint}, AuthStrategy: AuthOauth}
+	records := map[string]McpConnectionRecord{"svc": {ConnectionID: "svc", ServiceID: "svc", AttemptID: strptr("attempt")}}
+	view := baseCatalogServiceView(service, EmptySnapshotCredentials(), records, true)
+	if view.LoginPending == nil || !*view.LoginPending {
+		t.Fatalf("catalog view loginPending = %v, want true", view.LoginPending)
+	}
+}
+
 func TestAccountStatesUseInstalledEndpointForRepair(t *testing.T) {
 	oldEndpoint := "https://old.example/mcp"
 	credential := AuthCredential{Type: "oauth", Access: "token", Endpoint: &oldEndpoint, Expires: time.Now().Add(time.Minute).UnixMilli()}
