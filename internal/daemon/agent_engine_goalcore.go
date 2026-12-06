@@ -254,7 +254,7 @@ func (e *AgentSessionEngine) mintGoalContinuation(ctx context.Context, trigger c
 	if decision.Message == nil {
 		return nil, nil
 	}
-	if late := e.refreshGoalContinuationWork(); late.InputQueued {
+	if late := e.refreshGoalContinuationWork(); late.InputQueued || (trigger == core.ContinuationTriggerOwedRetry && e.SessionIsClosed()) {
 		if err := handles.AutonomousBoundary.Session.RollbackGoalContinuation(decision); err != nil {
 			log.Printf("beehive: goal mint rollback persist failed: %v", err)
 		}
@@ -279,6 +279,10 @@ func (e *AgentSessionEngine) admitGoalContinuation(ctx context.Context, trigger 
 	continuation, err := e.mintGoalContinuation(ctx, trigger, blockers)
 	if err != nil || continuation == nil {
 		return false, err
+	}
+	if trigger == core.ContinuationTriggerOwedRetry && e.SessionIsClosed() {
+		ReleaseGoalContinuationHandle(continuation.PendingHandle)
+		return false, nil
 	}
 	work := GoalTurnEndWork{Request: continuation.Request, PendingHandle: continuation.PendingHandle}
 	if len(continuation.GoalUpdate) > 0 {
