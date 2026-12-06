@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"net"
 	"path/filepath"
@@ -37,7 +38,7 @@ func TestHerdrConfigAndWireHelpers(t *testing.T) {
 	}
 }
 
-func TestHerdrReporterPublishesLifecycleAndRelease(t *testing.T) {
+func TestHerdrReporterPublishesLifecycleAndWorkerShutdownReleasesPane(t *testing.T) {
 	socket := filepath.Join(t.TempDir(), "herdr.sock")
 	listener, err := net.Listen("unix", socket)
 	if err != nil {
@@ -94,16 +95,37 @@ func TestHerdrReporterPublishesLifecycleAndRelease(t *testing.T) {
 	if got[0]["method"] != "pane.report_agent" || got[0]["params"].(map[string]any)["agent_session_path"] != path {
 		t.Fatalf("report=%#v", got[0])
 	}
-	reporter.Release()
+	worker := NewWorker(WorkerConfig{}, nil)
+	worker.herdr = reporter
+	if reply := worker.HandleShutdown(context.Background(), nil); !reply.Success {
+		t.Fatalf("worker shutdown: %+v", reply)
+	}
 	select {
 	case req := <-requests:
 		if req["method"] != "pane.release_agent" {
 			t.Fatalf("release=%#v", req)
 		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("release was not sent")
+	default:
+		t.Fatal("worker replied before releasing the pane")
 	}
-	reporter.Shutdown()
+}
+
+func TestStoppedHerdrReporterDoesNotBlockOnFullMailbox(t *testing.T) {
+	stopped := make(chan struct{})
+	close(stopped)
+	reporter := HerdrReporter{tx: make(chan herdrSignal, 1), stopped: stopped}
+	reporter.tx <- herdrSignal{kind: herdrRunStarted}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		reporter.RunEnded(nil, false)
+		reporter.Release()
+	}()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("stopped reporter blocked")
+	}
 }
 
 func TestFilterHerdrClientEnvIsAllowlisted(t *testing.T) {

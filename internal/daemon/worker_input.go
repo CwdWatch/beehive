@@ -943,6 +943,7 @@ func (w *Worker) HandleShutdown(ctx context.Context, payload json.RawMessage) Da
 		w.sessionLease.Release()
 		w.sessionLease = nil
 	}
+	w.herdr.Release()
 	if err := w.RecordShutdownRecovery(); err != nil {
 		return fail(err.Error())
 	}

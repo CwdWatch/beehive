@@ -108,7 +108,10 @@ type herdrSignal struct {
 	moreQueued   bool
 	done         chan struct{}
 }
-type HerdrReporter struct{ tx chan herdrSignal }
+type HerdrReporter struct {
+	tx      chan herdrSignal
+	stopped <-chan struct{}
+}
 
 var herdrReportSeq atomic.Uint64
 
@@ -134,8 +137,12 @@ func herdrNextSeq() uint64 {
 }
 func StartHerdrReporter(config HerdrConfig, sessionRef HerdrSessionRef, generation uint64, current *atomic.Uint64) HerdrReporter {
 	tx := make(chan herdrSignal, 128)
-	go runHerdrReporter(config, sessionRef, generation, current, tx)
-	return HerdrReporter{tx: tx}
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		runHerdrReporter(config, sessionRef, generation, current, tx)
+	}()
+	return HerdrReporter{tx: tx, stopped: stopped}
 }
 func StartHerdrReporterFromEnv(env map[string]string, sessionRef HerdrSessionRef, generation uint64, current *atomic.Uint64) HerdrReporter {
 	config, ok := HerdrConfigFromEnv(env)
@@ -147,7 +154,10 @@ func StartHerdrReporterFromEnv(env map[string]string, sessionRef HerdrSessionRef
 func (r HerdrReporter) Enabled() bool { return r.tx != nil }
 func (r HerdrReporter) send(signal herdrSignal) {
 	if r.tx != nil {
-		r.tx <- signal
+		select {
+		case r.tx <- signal:
+		case <-r.stopped:
+		}
 	}
 }
 func (r HerdrReporter) SessionStarted(active bool, ref HerdrSessionRef) {
@@ -163,11 +173,20 @@ func (r HerdrReporter) Release() {
 	if r.tx == nil {
 		return
 	}
+	timer := time.NewTimer(herdrReleaseTimeout)
+	defer timer.Stop()
 	done := make(chan struct{})
-	r.tx <- herdrSignal{kind: herdrRelease, done: done}
+	select {
+	case r.tx <- herdrSignal{kind: herdrRelease, done: done}:
+	case <-r.stopped:
+		return
+	case <-timer.C:
+		return
+	}
 	select {
 	case <-done:
-	case <-time.After(herdrReleaseTimeout):
+	case <-r.stopped:
+	case <-timer.C:
 	}
 }
 
