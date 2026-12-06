@@ -16,7 +16,6 @@ const (
 	FirstSupervisorCheck              = 1500 * time.Millisecond
 	SupervisorCheckInterval           = 5 * time.Second
 	SupervisorCheckIntervalEnv        = "BEEHIVE_WORKER_SUPERVISOR_CHECK_INTERVAL_MS"
-	SupervisorLostExitEnv             = "BEEHIVE_WORKER_SUPERVISOR_LOST_EXIT_MS"
 	SupervisorConnectTimeout          = time.Second
 )
 
@@ -41,7 +40,7 @@ func LostExitMSFrom(raw *string) uint64 {
 // controls both the initial delay and the repeating interval.
 // SupervisorLostExitWindow reads the worker orphan-exit window override.
 func SupervisorLostExitWindow() time.Duration {
-	raw, ok := os.LookupEnv(SupervisorLostExitEnv)
+	raw, ok := os.LookupEnv(WorkerSupervisorLostExitMsEnv)
 	if !ok {
 		return time.Duration(DefaultLostExitMS) * time.Millisecond
 	}

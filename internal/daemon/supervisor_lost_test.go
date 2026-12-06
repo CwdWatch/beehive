@@ -26,6 +26,13 @@ func TestLostExitMSMatchesRustFiniteNonNegativeContract(t *testing.T) {
 		t.Fatalf("infinite override=%d", got)
 	}
 }
+func TestSupervisorLostExitWindowReadsRustWorkerOverride(t *testing.T) {
+	t.Setenv("BEEHIVE_INTERNAL_WORKER_SUPERVISOR_LOST_EXIT_MS", "15000.5")
+	if got := SupervisorLostExitWindow(); got != 15*time.Second {
+		t.Fatalf("supervisor-loss window = %v, want 15s", got)
+	}
+}
+
 func TestSupervisorCheckCadenceOverrideControlsBothDelays(t *testing.T) {
 	raw := "125"
 	first, interval := SupervisorCheckCadence(&raw)
