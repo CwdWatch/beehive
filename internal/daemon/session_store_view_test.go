@@ -64,8 +64,8 @@ func TestForwardTranscriptPageDoesNotProjectLaterHistory(t *testing.T) {
 		})
 	}
 	short := allocations()
-	appendLater(990)
-	if long := allocations(); long > short+60 {
+	appendLater(9_990)
+	if long := allocations(); long > short+24 {
 		t.Fatalf("page projected later history: short=%v, long=%v", short, long)
 	}
 }

@@ -181,14 +181,18 @@ func (s *SessionFile) indexedAnchor(id string) (int, bool) {
 	if s.LeafID == "" || !hasLeaf || !hasAnchor || s.chain[anchor].depth > s.chain[leaf].depth {
 		return 0, false
 	}
-	for s.chain[leaf].depth > s.chain[anchor].depth {
-		link := s.chain[leaf]
-		leaf = link.parent
-		if s.chain[link.jump].depth >= s.chain[anchor].depth {
-			leaf = link.jump
+	return anchor, s.ancestorAt(leaf, s.chain[anchor].depth) == anchor
+}
+
+func (s *SessionFile) ancestorAt(position, depth int) int {
+	for s.chain[position].depth > depth {
+		link := s.chain[position]
+		position = link.parent
+		if s.chain[link.jump].depth >= depth {
+			position = link.jump
 		}
 	}
-	return anchor, leaf == anchor
+	return position
 }
 
 // appendIndexedEntry links a row without changing the selected leaf.

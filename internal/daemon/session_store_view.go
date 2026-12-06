@@ -538,6 +538,9 @@ func (s *SessionFile) TranscriptPage(page TranscriptPage) *TranscriptPageRows {
 		return s.transcriptTail(page.Limit, page.Before)
 	}
 	window, windowed := s.windowView()
+	if !windowed && len(s.chain) == len(s.Entries) {
+		return s.indexedForwardPage(page)
+	}
 	var branch []SessionStoreEntry
 	after, until := -1, -1
 	for entry := range s.reversePageEntries(window, windowed) {
@@ -577,6 +580,92 @@ func (s *SessionFile) TranscriptPage(page TranscriptPage) *TranscriptPageRows {
 		}
 		return transcriptDisplayRow{}, false
 	}
+	older := first + 1
+	previous := func() (transcriptDisplayRow, bool) {
+		for older < len(branch) {
+			entry := branch[older]
+			older++
+			if message, ok := displayMessage(entry); ok {
+				return transcriptDisplayRow{entry.ID, message}, true
+			}
+		}
+		return transcriptDisplayRow{}, false
+	}
+	return collectForwardPage(limit, page.Until, next, previous)
+}
+
+func (s *SessionFile) indexedForwardPage(page TranscriptPage) *TranscriptPageRows {
+	resolve := func(id *string, fallback int) (int, bool) {
+		if id == nil {
+			return fallback, true
+		}
+		position, ok := s.indexedAnchor(*id)
+		if !ok {
+			return 0, false
+		}
+		_, display := displayMessage(s.Entries[position])
+		return position, display
+	}
+	leaf := -1
+	if position, ok := s.byID[s.LeafID]; s.LeafID != "" && ok {
+		leaf = position
+	}
+	last, untilOK := resolve(page.Until, leaf)
+	after, afterOK := resolve(page.After, -1)
+	if !untilOK || !afterOK {
+		return nil
+	}
+	if last < 0 || (after >= 0 && s.chain[after].depth >= s.chain[last].depth) {
+		return makeTranscriptPage(nil, false)
+	}
+	low := 0
+	if after >= 0 {
+		low = s.chain[after].depth + 1
+	}
+	top := s.chain[last].depth
+	// Seek to the end of each chunk, then collect its positions in forward order.
+	var chunk [64]int
+	cursor, end := 0, 0
+	next := func() (transcriptDisplayRow, bool) {
+		for {
+			if cursor == end {
+				if low > top {
+					return transcriptDisplayRow{}, false
+				}
+				end = min(len(chunk), top-low+1)
+				position := s.ancestorAt(last, low+end-1)
+				for i := end - 1; i >= 0; i-- {
+					chunk[i] = position
+					position = s.chain[position].parent
+				}
+				cursor = 0
+				low += end
+			}
+			entry := s.Entries[chunk[cursor]]
+			cursor++
+			if message, ok := displayMessage(entry); ok {
+				return transcriptDisplayRow{entry.ID, message}, true
+			}
+		}
+	}
+	previous := func() (transcriptDisplayRow, bool) {
+		for after >= 0 {
+			position := after
+			after = s.chain[position].parent
+			if after == position {
+				after = -1
+			}
+			entry := s.Entries[position]
+			if message, ok := displayMessage(entry); ok {
+				return transcriptDisplayRow{entry.ID, message}, true
+			}
+		}
+		return transcriptDisplayRow{}, false
+	}
+	return collectForwardPage(min(max(page.Limit, 0), len(s.Entries)), page.Until, next, previous)
+}
+
+func collectForwardPage(limit int, until *string, next, previous func() (transcriptDisplayRow, bool)) *TranscriptPageRows {
 	var rows []transcriptDisplayRow
 	// Project the page, a probe, and at most one page of pairing context.
 	for _, count := range []int{limit, limit, 1} {
@@ -589,7 +678,7 @@ func (s *SessionFile) TranscriptPage(page TranscriptPage) *TranscriptPageRows {
 		}
 	}
 	available := len(rows)
-	if until >= 0 && available > 0 && rows[available-1].id == *page.Until {
+	if until != nil && available > 0 && rows[available-1].id == *until {
 		available--
 	}
 	if available <= limit {
@@ -599,11 +688,12 @@ func (s *SessionFile) TranscriptPage(page TranscriptPage) *TranscriptPageRows {
 		return makeTranscriptPage(nil, true)
 	}
 	var context []transcriptDisplayRow
-	for i := first + 1; i < len(branch) && len(context) < limit; i++ {
-		entry := branch[i]
-		if message, ok := displayMessage(entry); ok {
-			context = append(context, transcriptDisplayRow{entry.ID, message})
+	for range limit {
+		row, ok := previous()
+		if !ok {
+			break
 		}
+		context = append(context, row)
 	}
 	slices.Reverse(context)
 	pageStart := len(context)
@@ -613,7 +703,7 @@ func (s *SessionFile) TranscriptPage(page TranscriptPage) *TranscriptPageRows {
 	}
 	// If the first cut splits a run, return the remainder up to the exclusive anchor.
 	rows = rows[:available]
-	for row, ok := next(); ok && (page.Until == nil || row.id != *page.Until); row, ok = next() {
+	for row, ok := next(); ok && (until == nil || row.id != *until); row, ok = next() {
 		rows = append(rows, row)
 	}
 	return makeTranscriptPage(rows, false)
