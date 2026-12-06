@@ -19,6 +19,7 @@ const EnvDaemonSocket = "BEEHIVE_DAEMON_SOCKET"
 const EnvLegacySessionDir = "BEEHIVE_CODING_AGENT_SESSION_DIR"
 const EnvOffline = "BEEHIVE_OFFLINE"
 const EnvStartupBenchmark = "BEEHIVE_STARTUP_BENCHMARK"
+
 // Version is overridden by the linker for release builds.
 var Version = "0.10.5"
 
@@ -36,7 +37,7 @@ func ExpandTildePath(s string) string {
 	return s
 }
 func GetAgentDir() string {
-	if s := os.Getenv(EnvAgentDir); s != "" {
+	if s := os.Getenv(EnvAgentDir); s != "" && utf8.ValidString(s) {
 		return ExpandTildePath(s)
 	}
 	h, e := os.UserHomeDir()
@@ -46,7 +47,7 @@ func GetAgentDir() string {
 	return filepath.Join(h, ConfigDirName)
 }
 func RequireAgentDir() error {
-	if os.Getenv(EnvAgentDir) != "" {
+	if s := os.Getenv(EnvAgentDir); s != "" && utf8.ValidString(s) {
 		return nil
 	}
 	if _, e := os.UserHomeDir(); e != nil {
@@ -56,10 +57,10 @@ func RequireAgentDir() error {
 }
 func GetSessionDirEnvOverride() string {
 	s, set := os.LookupEnv(EnvSessionDir)
-	if !set {
+	if !set || !utf8.ValidString(s) {
 		s = os.Getenv(EnvLegacySessionDir)
 	}
-	if s != "" {
+	if s != "" && utf8.ValidString(s) {
 		return ExpandTildePath(s)
 	}
 	return ""
@@ -80,7 +81,7 @@ func ResolveDaemonSocketPath(flag *string) string {
 
 func PackagedVersion() string {
 	dir := os.Getenv("BEEHIVE_PACKAGE_DIR")
-	if dir == "" {
+	if dir == "" || !utf8.ValidString(dir) {
 		executable, err := os.Executable()
 		if err == nil {
 			dir = filepath.Dir(executable)

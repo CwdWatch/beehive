@@ -67,3 +67,35 @@ func TestRequireAgentDirDiagnostic(t *testing.T) {
 		t.Fatalf("agent directory override: %v", err)
 	}
 }
+
+func TestInvalidUTF8ConfigOverridesAreIgnored(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv(EnvAgentDir, "\xff")
+	if got, want := GetAgentDir(), filepath.Join(home, ConfigDirName); got != want {
+		t.Fatalf("agent directory = %q, want %q", got, want)
+	}
+	t.Setenv("HOME", "")
+	if err := RequireAgentDir(); err == nil {
+		t.Fatal("invalid agent directory override should not satisfy requirement")
+	}
+	t.Setenv(EnvSessionDir, "\xff")
+	t.Setenv(EnvLegacySessionDir, "/legacy")
+	if got := GetSessionDirEnvOverride(); got != "/legacy" {
+		t.Fatalf("session directory = %q, want legacy override", got)
+	}
+}
+
+func TestPackagedVersionIgnoresInvalidUTF8PackageDir(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "\xff")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "package.json"), []byte(`{"version":"from-invalid-path"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BEEHIVE_PACKAGE_DIR", dir)
+	if got := PackagedVersion(); got == "from-invalid-path" {
+		t.Fatalf("read manifest from invalid UTF-8 override: %q", got)
+	}
+}
