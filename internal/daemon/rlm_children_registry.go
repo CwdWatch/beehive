@@ -302,6 +302,7 @@ func ledgerChildRecords(ledger *RLMChildLedger, parentFile string) []ChildRecord
 		record.noticeDelivered = true
 		record.factory = edge.Factory != nil
 		record.promptAdmitted = true
+		record.usage = &ChildUsageRecord{ChildID: record.ChildID, primePending: true}
 		record.ensureRLMState()
 		records = append(records, record)
 	}

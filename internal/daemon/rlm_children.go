@@ -621,6 +621,10 @@ func (s *SupervisorChildSessions) ObserveChildUsage(childID string, rows []Child
 	}
 	usage := record.usage
 	usage.mu.Lock()
+	if usage.primePending {
+		usage.mu.Unlock()
+		return true
+	}
 	if len(rows) > len(usage.Rows) {
 		for _, row := range rows[len(usage.Rows):] {
 			usage.Rows = append(usage.Rows, SessionEntry{Type: row.Type, ID: row.ID, Fields: row.Fields})

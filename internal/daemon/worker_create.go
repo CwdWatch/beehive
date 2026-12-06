@@ -714,6 +714,7 @@ func reseedCreateRLMChildren(engine *AgentSessionEngine, parentFile string) {
 		if child.Label == "" {
 			child.Label = RLMChildLabel("")
 		}
+		child.usage = &ChildUsageRecord{ChildID: child.ChildID, primePending: true}
 		engine.children.Register(child)
 	}
 }

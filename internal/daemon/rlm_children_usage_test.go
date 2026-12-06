@@ -138,7 +138,7 @@ func TestChildUsageEmissionContinuesPastLongJournalRow(t *testing.T) {
 		t.Fatal(err)
 	}
 	sessions := NewSupervisorChildSessions(nil, dir, "parent", "")
-	sessions.Register(ChildRecord{ChildID: "child", SessionFile: &path, usage: &ChildUsageRecord{ChildID: "child"}})
+	sessions.Register(ChildRecord{ChildID: "child", SessionFile: &path, usage: &ChildUsageRecord{ChildID: "child", primePending: true}})
 	child := sessions.Find("child")
 	primeChildUsageCursor(child)
 	if child.usage.AttributedRows != 2 {
@@ -196,13 +196,60 @@ func TestChildUsageReportKeepsExactJournalTokens(t *testing.T) {
 	}
 }
 
+func TestReseededChildDoesNotBillHistoryAfterFailedCursorPrime(t *testing.T) {
+	dir := t.TempDir()
+	parent, path := filepath.Join(dir, "parent.jsonl"), filepath.Join(dir, "child.jsonl")
+	const old = `{"type":"message","id":"old","message":{"role":"assistant","usage":{"input":5,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":5,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}}}}` + "\n"
+	for _, file := range []string{parent, path} {
+		if err := os.WriteFile(file, []byte(old), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ledger := NewRLMChildLedger(dir, dir)
+	if err := ledger.AppendSpawn(RlmSpawnInput{ChildID: "child", Parent: parent, Child: path, Depth: 1, Name: "worker"}); err != nil {
+		t.Fatal(err)
+	}
+	sessions := NewSupervisorChildSessions(nil, dir, "parent", "")
+	sessions.SetIdentity(ParentIdentity{SessionFile: &parent})
+	if err := sessions.ReseedFromLedger(ledger); err != nil {
+		t.Fatal(err)
+	}
+	child := sessions.Find("child")
+	if child == nil {
+		t.Fatal("child not restored")
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	primeChildUsageCursor(child)
+	if err := os.WriteFile(path, []byte(old), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var reports []RLMChildUsageReport
+	sessions.SetUsageSink(usageSinkFunc(func(report RLMChildUsageReport) bool { reports = append(reports, report); return true }))
+	sessions.emitChildUsage(child, true)
+	if len(reports) != 0 {
+		t.Errorf("failed prime let old usage be reported: %+v", reports)
+	}
+	reports = nil
+	primeChildUsageCursor(child)
+	fresh := strings.NewReplacer(`"old"`, `"fresh"`, `:5`, `:7`).Replace(old)
+	if err := os.WriteFile(path, []byte(old+fresh), 0600); err != nil {
+		t.Fatal(err)
+	}
+	sessions.emitChildUsage(child, true)
+	if len(reports) != 1 || len(reports[0].Batches) != 1 || reports[0].Batches[0].Usage.TotalTokens != 7 {
+		t.Fatalf("expected exactly one report for the fresh work after successful prime: %+v", reports)
+	}
+}
+
 func TestPrimeChildUsageCursorSkipsExistingJournalRows(t *testing.T) {
 	path := t.TempDir() + "/session.jsonl"
 	journal := `{"type":"message","id":"old","message":{"role":"assistant","usage":{"input":5,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":5,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}}}}` + "\n"
 	if err := os.WriteFile(path, []byte(journal), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	record := &ChildRecord{ChildID: "child", SessionFile: &path, usage: &ChildUsageRecord{ChildID: "child"}}
+	record := &ChildRecord{ChildID: "child", SessionFile: &path, usage: &ChildUsageRecord{ChildID: "child", primePending: true}}
 	primeChildUsageCursor(record)
 	if record.usage.AttributedRows != 1 || len(record.usage.Rows) != 1 {
 		t.Fatalf("cursor not primed at existing tail: %+v", record.usage)

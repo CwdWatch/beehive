@@ -24,6 +24,7 @@ type ChildUsageRecord struct {
 	AttributedRows int
 	Pending        *RLMChildUsageReport
 	pendingNext    int
+	primePending   bool
 	mu             sync.Mutex
 }
 type ChildUsageSink interface {
@@ -37,6 +38,9 @@ func EmitChildUsage(record *ChildUsageRecord, reportID string, sink ChildUsageSi
 	}
 	record.mu.Lock()
 	defer record.mu.Unlock()
+	if record.primePending {
+		return true
+	}
 	drainFreshInterval := record.Pending != nil
 	for {
 		report := record.Pending
@@ -112,7 +116,7 @@ func primeChildUsageCursor(record *ChildRecord) {
 	}
 	usage := record.usage
 	usage.mu.Lock()
-	shouldPrime := len(usage.Rows) == 0
+	shouldPrime := usage.primePending
 	usage.mu.Unlock()
 	if !shouldPrime {
 		return
@@ -122,9 +126,10 @@ func primeChildUsageCursor(record *ChildRecord) {
 		return
 	}
 	usage.mu.Lock()
-	if len(usage.Rows) == 0 {
+	if usage.primePending {
 		usage.Rows = rows
 		usage.AttributedRows = len(rows)
+		usage.primePending = false
 	}
 	usage.mu.Unlock()
 }
