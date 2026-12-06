@@ -13,6 +13,25 @@ type ToolContentBlock struct {
 	MimeType string `json:"mimeType,omitempty"`
 }
 
+func (b ToolContentBlock) MarshalJSON() ([]byte, error) {
+	switch b.Type {
+	case "text":
+		return json.Marshal(struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		}{b.Type, b.Text})
+	case "image", "video":
+		return json.Marshal(struct {
+			Type     string `json:"type"`
+			Data     string `json:"data"`
+			MimeType string `json:"mimeType"`
+		}{b.Type, b.Data, b.MimeType})
+	default:
+		type block ToolContentBlock
+		return json.Marshal(block(b))
+	}
+}
+
 func TextBlock(text string) ToolContentBlock      { return ToolContentBlock{Type: "text", Text: text} }
 func (b ToolContentBlock) AsText() (string, bool) { return b.Text, b.Type == "text" }
 

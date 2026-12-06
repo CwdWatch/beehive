@@ -19,6 +19,16 @@ func PackageDir() string {
 	if e != nil {
 		return "."
 	}
+	return executablePackageDir(exe)
+}
+func executablePackageDir(exe string) string {
+	if info, err := os.Lstat(exe); err == nil && info.Mode()&os.ModeSymlink != 0 {
+		resolved, err := filepath.EvalSymlinks(exe)
+		if err != nil {
+			return "."
+		}
+		exe = resolved
+	}
 	return filepath.Dir(exe)
 }
 func resolveRuntimeSourceDir(pkg string, checkout *string) string {

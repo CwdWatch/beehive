@@ -46,3 +46,22 @@ func TestResolveRuntimeSourceManifest(t *testing.T) {
 		})
 	}
 }
+
+func TestExecutablePackageDirResolvesLauncherSymlink(t *testing.T) {
+	root := t.TempDir()
+	payload := filepath.Join(root, "payload")
+	if err := os.Mkdir(payload, 0755); err != nil {
+		t.Fatal(err)
+	}
+	exe := filepath.Join(payload, "beehive")
+	if err := os.WriteFile(exe, nil, 0755); err != nil {
+		t.Fatal(err)
+	}
+	launcher := filepath.Join(root, "beehive")
+	if err := os.Symlink(exe, launcher); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if got := executablePackageDir(launcher); got != payload {
+		t.Fatalf("got %q, want %q", got, payload)
+	}
+}
