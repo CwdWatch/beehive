@@ -41,7 +41,7 @@ func OfflineSessionSummary(workerID string) map[string]any {
 
 // SavedSessionRow builds the catalog row for a scanned session.
 func SavedSessionRow(info SessionInfo, persistentShells map[string][]any, factorySpecs map[string]int) map[string]any {
-	row := map[string]any{"path": info.Path, "id": info.ID, "cwd": info.Cwd, "rlmDepth": info.RLMDepth, "created": info.Created, "modified": info.Modified, "messageCount": info.MessageCount, "firstMessage": info.FirstMessage}
+	row := map[string]any{"path": info.Path, "id": info.ID, "cwd": info.Cwd, "rlmDepth": info.RLMDepth, "created": info.Created, "modified": info.Modified, "messageCount": info.MessageCount, "firstMessage": info.FirstMessage, "state": nil}
 	if info.State != nil {
 		row["state"] = map[string]any{"status": *info.State}
 	}

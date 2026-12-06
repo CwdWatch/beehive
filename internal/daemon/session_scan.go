@@ -106,7 +106,7 @@ func snapshotSessionFiles(dir string, cursor *string) (string, []string, int) {
 		for _, entry := range entries {
 			path := filepath.Join(dir, entry.Name())
 			if filepath.Ext(path) == ".jsonl" {
-				if _, err := entry.Info(); err == nil {
+				if _, err := os.Stat(path); err == nil {
 					files = append(files, path)
 				}
 			}
