@@ -401,20 +401,18 @@ func readSessionInfoHandle(f *os.File, path string) (SessionInfo, bool) {
 			state.tail = append([]byte(nil), state.tail[len(state.tail)-sessionInfoTailBytes:]...)
 		}
 	}
-	result := state.acc.info
+	snapshot := state.acc
 	if len(torn) > 0 {
-		snapshot := state.acc.clone()
+		snapshot = state.acc.clone()
 		if !foldSessionInfoLine(&snapshot, torn) {
 			return SessionInfo{}, false
 		}
-		result = finishSessionInfo(snapshot)
-	} else {
-		result = finishSessionInfo(state.acc)
 	}
+	result := finishSessionInfo(snapshot)
 	if result.ID == "" {
 		return SessionInfo{}, false
 	}
-	if state.acc.lastActivity == 0 {
+	if snapshot.lastActivity == 0 {
 		if created, ok := ISOToUnixMS(result.Created); ok {
 			result.Modified = ISOFromUnixMS(created)
 		} else if stat, err := f.Stat(); err == nil {
