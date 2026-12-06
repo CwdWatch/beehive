@@ -974,7 +974,7 @@ func runPromptsAndEmit(ctx context.Context, engine *core.SessionEngine, model ty
 					break
 				}
 			}
-			if err := goal.DriveBoundary(ctx, engine, boundary, model, apiKey); err != nil {
+			if _, err := goal.DriveBoundary(ctx, engine, boundary, model, apiKey); err != nil {
 				runErr = err
 				break
 			}
@@ -996,7 +996,7 @@ func runPromptsAndEmit(ctx context.Context, engine *core.SessionEngine, model ty
 			runErr = err
 			break
 		}
-		if err := goal.DriveBoundary(ctx, engine, boundary, model, apiKey); err != nil {
+		if _, err := goal.DriveBoundary(ctx, engine, boundary, model, apiKey); err != nil {
 			runErr = err
 			break
 		}
@@ -1047,14 +1047,11 @@ func runPromptsAndEmit(ctx context.Context, engine *core.SessionEngine, model ty
 			if ran {
 				continue
 			}
-			goal.mu.Lock()
-			goalContinuationQueued := goal.queued != nil
-			goal.mu.Unlock()
-			if err := goal.DriveBoundary(ctx, engine, boundary, model, apiKey); err != nil {
+			boundaryRan, err := goal.DriveBoundary(ctx, engine, boundary, model, apiKey)
+			if err != nil {
 				runErr = err
 				break
 			}
-			boundaryRan := goalContinuationQueued
 			if !engine.GoalOwnsContinuationWakeup() {
 				ran, err = autonomous.DriveBoundary(ctx, engine, boundary, model, apiKey)
 				if err != nil {

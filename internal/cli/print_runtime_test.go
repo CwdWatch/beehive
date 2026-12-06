@@ -1,11 +1,13 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"os"
 	"strings"
 	"testing"
+	"testing/synctest"
 
 	"github.com/csmoke66/beehive/internal/core"
 	"github.com/csmoke66/beehive/internal/daemon"
@@ -13,6 +15,41 @@ import (
 
 	"github.com/csmoke66/beehive/internal/agent"
 )
+
+func TestPrintGoalBoundaryReportsActualTurns(t *testing.T) {
+	t.Run("stale queued continuation", func(t *testing.T) {
+		surface := NewPrintGoalSurface(false, nil)
+		surface.queue(core.GoalContextMessage(types.EmptyGoalState(), core.GoalContextContinuation), goalFollowUp)
+		engine := &core.SessionEngine{GoalDriver: core.NewGoalDriver()}
+		if ran, err := surface.DriveBoundary(context.Background(), engine, newTurnBoundary(false), types.Model{}, nil); ran || err != nil {
+			t.Fatalf("discarded a stale continuation: ran=%v, err=%v", ran, err)
+		}
+	})
+	t.Run("backoff wake without queued continuation", func(t *testing.T) {
+		dir := t.TempDir()
+		synctest.Test(t, func(t *testing.T) {
+			model := agent.Model{ID: "test", Provider: "test", API: "openai-completions", ContextWindow: 100000, MaxTokens: 1000}
+			provider := agent.NewScriptedProvider(model)
+			provider.PushTextTurn("backoff turn ran")
+			manager := core.NewSessionManager(dir)
+			loop := agent.NewAgent(agent.AgentOptions{InitialState: agent.AgentInitialState{Model: &model}, StreamFn: provider.Stream})
+			driver := core.NewGoalDriver()
+			state, err := driver.Start(manager, "finish the task", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			emptyTurn := &agent.AssistantMessage{StopReason: agent.StopReasonStop, Timestamp: int64(*state.CreatedAt) + 1}
+			if row, err := driver.NextContinuationMessage(manager, emptyTurn); row != nil || err != nil || driver.BackoffWakeAt() == nil {
+				t.Fatalf("no-progress turn did not arm backoff: row=%v, err=%v", row, err)
+			}
+			engine := &core.SessionEngine{Session: core.NewAgentSession(loop, manager, nil), GoalDriver: driver, TurnBoundary: core.NewTurnBoundaryRequests()}
+			surface := NewPrintGoalSurface(false, nil)
+			if ran, err := surface.DriveBoundary(context.Background(), engine, newTurnBoundary(false), types.Model{ContextWindow: 100000}, nil); !ran || err != nil || len(provider.Calls()) != 1 {
+				t.Fatalf("backoff wake: ran=%v, err=%v, provider calls=%d", ran, err, len(provider.Calls()))
+			}
+		})
+	})
+}
 
 func TestInlineChildCapsAnswerAtSettlement(t *testing.T) {
 	prefix := strings.Repeat("x", daemon.AnswerTextMaxChars-3)

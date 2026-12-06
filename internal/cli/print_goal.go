@@ -263,36 +263,39 @@ func compactGoalText(text string, max int) string {
 	return strings.TrimRight(string(r[:keep]), " \t\n\r") + "..."
 }
 
-// DriveBoundary admits continuations held for threshold compaction and budget crossing.
-func (s *PrintGoalSurface) DriveBoundary(ctx context.Context, engine *core.SessionEngine, boundary *TurnBoundary, model types.Model, apiKey *string) error {
+// DriveBoundary admits pending goal turns and reports whether any ran.
+func (s *PrintGoalSurface) DriveBoundary(ctx context.Context, engine *core.SessionEngine, boundary *TurnBoundary, model types.Model, apiKey *string) (bool, error) {
+	ran := false
 	for {
 		row := s.TakeThresholdContinuation()
 		if row != nil {
 			if engine.GoalState().Status == types.GoalStatusActive {
 				if err := s.runQueuedTurn(ctx, engine, boundary, model, apiKey, row); err != nil {
-					return err
+					return ran, err
 				}
+				ran = true
 				continue
 			}
 		}
 		row = s.TakeBudgetSteer()
 		if row != nil {
 			if err := s.runQueuedTurn(ctx, engine, boundary, model, apiKey, row); err != nil {
-				return err
+				return ran, err
 			}
+			ran = true
 			continue
 		}
 		last := engine.LatestSettledAssistant()
 		if last != nil && last.StopReason == agent.StopReasonError {
 			if err := engine.FailGoalForTerminalError(last.ErrorMessage, nil); err != nil {
-				return err
+				return ran, err
 			}
 			s.publishGoal(engine, false)
-			return nil
+			return ran, nil
 		}
 		wake := engine.TakeGoalBackoffWakeAt()
 		if wake == nil {
-			return nil
+			return ran, nil
 		}
 		now := uint64(time.Now().UnixMilli())
 		if *wake > now {
@@ -300,13 +303,14 @@ func (s *PrintGoalSurface) DriveBoundary(ctx context.Context, engine *core.Sessi
 			select {
 			case <-ctx.Done():
 				timer.Stop()
-				return ctx.Err()
+				return ran, ctx.Err()
 			case <-timer.C:
 			}
 		}
 		if err := boundary.admitContinuation(ctx, engine, model, apiKey, core.GoalBackoffWakeMarkerText); err != nil {
-			return err
+			return ran, err
 		}
+		ran = true
 	}
 }
 func (s *PrintGoalSurface) runQueuedTurn(ctx context.Context, engine *core.SessionEngine, boundary *TurnBoundary, model types.Model, apiKey *string, row *types.CustomMessage) error {
