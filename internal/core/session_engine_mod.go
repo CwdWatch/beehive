@@ -231,7 +231,15 @@ func persistEvent(session *AgentSession, event agent.AgentEvent) {
 		if event.Message == nil {
 			return
 		}
-		if _, ok := LoopMessageToSession(*event.Message); !ok {
+		converted, ok := LoopMessageToSession(*event.Message)
+		if !ok {
+			return
+		}
+		if converted.Standard == nil {
+			custom := converted.Custom
+			if _, err := session.Session.AppendCustomMessageRetained(custom.CustomType, custom.Content, custom.Display, custom.Details); err != nil {
+				log.Printf("beehive: message row not persisted: %v", err)
+			}
 			return
 		}
 		raw, err := json.Marshal(*event.Message)
