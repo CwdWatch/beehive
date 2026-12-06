@@ -169,7 +169,7 @@ func (r *ModelRegistry) hasConfiguredProviderAuth(provider string) bool {
 	auth := r.auth
 	config, hasConfig := r.providerRequestConfigs[provider]
 	r.mu.RUnlock()
-	if static {
+	if provider == PluginProvider || static {
 		return true
 	}
 	if auth != nil && auth.HasAuth(provider) {

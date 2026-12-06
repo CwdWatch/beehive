@@ -37,6 +37,17 @@ func TestModelRegistryAuthFilteringAndSelection(t *testing.T) {
 	}
 }
 
+func TestPluginModelIsAvailableWithoutCredentials(t *testing.T) {
+	model := types.Model{Provider: PluginProvider, ID: "router"}
+	registry := NewModelRegistry([]types.Model{model}, nil)
+	if got := registry.GetRlmSearchableModels(); len(got) != 1 || got[0].ID != model.ID {
+		t.Fatalf("plugin model should be searchable without credentials: %+v", got)
+	}
+	if _, err := registry.ResolveSetModelSelection(model.Provider, model.ID); err != nil {
+		t.Fatalf("plugin model should be selectable: %v", err)
+	}
+}
+
 func TestModelRegistryResolvesAndMergesRequestAuth(t *testing.T) {
 	model := types.Model{Provider: "registry-test", ID: "model", Headers: map[string]string{"X-Model": "model"}}
 	registry := NewModelRegistry([]types.Model{model}, nil)
