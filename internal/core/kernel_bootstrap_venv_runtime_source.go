@@ -7,7 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strings"
+
+	"github.com/pelletier/go-toml/v2"
 )
 
 func PackageDir() string {
@@ -43,7 +44,15 @@ func resolveRuntimeSourceDir(pkg string, checkout *string) string {
 			}
 		}
 		b, e := os.ReadFile(filepath.Join(real, "pyproject.toml"))
-		if valid && e == nil && strings.Contains(string(b), "name = 'beehive-runtime'") || valid && e == nil && strings.Contains(string(b), `name = "beehive-runtime"`) {
+		if !valid || e != nil {
+			continue
+		}
+		var manifest map[string]any
+		if toml.Unmarshal(b, &manifest) != nil {
+			continue
+		}
+		project, ok := manifest["project"].(map[string]any)
+		if ok && project["name"] == "beehive-runtime" {
 			return real
 		}
 	}
