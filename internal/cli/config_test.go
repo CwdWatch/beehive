@@ -41,3 +41,16 @@ func TestPackagedVersionReadsPackageDirectory(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 }
+
+func TestRequireAgentDirDiagnostic(t *testing.T) {
+	t.Setenv("HOME", "")
+	t.Setenv(EnvAgentDir, "")
+	err := RequireAgentDir()
+	if err == nil || err.Error() != "HOME or BEEHIVE_CODING_AGENT_DIR is required for agent settings" {
+		t.Fatalf("unexpected diagnostic: %v", err)
+	}
+	t.Setenv(EnvAgentDir, t.TempDir())
+	if err := RequireAgentDir(); err != nil {
+		t.Fatalf("agent directory override: %v", err)
+	}
+}

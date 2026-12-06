@@ -2,11 +2,12 @@ package cli
 
 import (
 	"encoding/json"
-
-	"github.com/csmoke66/beehive/internal/daemon"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/csmoke66/beehive/internal/daemon"
 )
 
 const AppName = "beehive"
@@ -47,7 +48,7 @@ func RequireAgentDir() error {
 		return nil
 	}
 	if _, e := os.UserHomeDir(); e != nil {
-		return e
+		return fmt.Errorf("HOME or %s is required for agent settings", EnvAgentDir)
 	}
 	return nil
 }
