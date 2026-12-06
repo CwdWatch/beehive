@@ -131,6 +131,7 @@ func (e *AgentSessionEngine) runPromptInner(ctx context.Context, admission TurnA
 	if err != nil {
 		return err
 	}
+	preTurnReady := e.LiveHandles() != nil
 	if err := e.EnsureCoreSessionAsync(ctx, model); err != nil {
 		return err
 	}
@@ -212,6 +213,9 @@ func (e *AgentSessionEngine) runPromptInner(ctx context.Context, admission TurnA
 			return err
 		}
 		return errors.New(OverflowRecoveryFailedMessage)
+	}
+	if preTurnReady && !busy && e.RunAutoCompaction(ctx, episode.route, emit) == AutoCompactionCancelled {
+		return context.Canceled
 	}
 	var behavior *core.StreamingBehavior
 	if request.StreamingBehavior != nil {

@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"testing"
 
 	"github.com/csmoke66/beehive/internal/agent"
@@ -12,7 +13,21 @@ import (
 	"github.com/csmoke66/beehive/internal/types"
 )
 
-func TestSettledPromptRunsAutoCompactionPolicy(t *testing.T) {
+func TestPromptAutoCompactionPolicyOrder(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		warm bool
+		want []string
+	}{
+		{name: "cold", want: []string{"prompt", "compact"}},
+		{name: "warm", warm: true, want: []string{"compact", "prompt"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) { checkPromptAutoCompactionPolicyOrder(t, tc.warm, tc.want) })
+	}
+}
+
+func checkPromptAutoCompactionPolicyOrder(t *testing.T, warm bool, want []string) {
+	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("the fixture plugin host uses a POSIX shell")
 	}
@@ -45,16 +60,32 @@ done
 	}
 	t.Cleanup(engine.Close)
 	engine.SetAutoCompactionEnabled(true)
-	runs := 0
+	if warm {
+		loop, err := engine.SessionAgent(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		loop.SetMessages([]agent.AgentMessage{{Role: "assistant", Assistant: &agent.AssistantMessage{
+			Timestamp: 100, API: "faux", Provider: "faux", Model: "faux-1", StopReason: agent.StopReasonStop,
+			Usage: agent.Usage{Input: 100, TotalTokens: 100},
+		}}})
+	}
+	var order []string
 	engine.BindSessionOperations(nil, func(context.Context, CompactionRequest) (CompactionOutcome, error) {
-		runs++
+		order = append(order, "compact")
+		engine.autoCompactionEnabled.Store(false)
 		return CompactionOutcome{Kind: "skipped", Message: "fixture completed"}, nil
 	}, nil, nil)
-	if err := engine.RunPrompt(context.Background(), PromptRequest{Message: "plain fixture prompt", Source: "user"}, func(EngineEvent) bool { return true }); err != nil {
+	if err := engine.RunPrompt(context.Background(), PromptRequest{Message: "plain fixture prompt", Source: "user"}, func(event EngineEvent) bool {
+		if event.Type == "user_message" {
+			order = append(order, "prompt")
+		}
+		return true
+	}); err != nil {
 		t.Fatal(err)
 	}
-	if runs != 1 {
-		t.Fatalf("automatic compaction attempts = %d, want one after the successful prompt", runs)
+	if !slices.Equal(order, want) {
+		t.Fatalf("got %v, want %v", order, want)
 	}
 }
 
