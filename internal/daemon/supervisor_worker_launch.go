@@ -112,10 +112,10 @@ func ResolveWorkerCreateCWD(sessionPath *string, explicitCWD *string) (*string, 
 			return nil, "", fmt.Errorf("saved session directory is unavailable: %s; supply an explicit cwd to reopen elsewhere", savedCWD)
 		}
 	}
-	cwd := savedCWD
 	if explicitCWD != nil {
-		cwd = *explicitCWD
+		return resolved, *explicitCWD, nil
 	}
+	cwd := savedCWD
 	if cwd == "" {
 		cwd, _ = os.Getwd()
 	}
@@ -132,13 +132,7 @@ func PlanWorkerCreate(input WorkerCreateInput) (WorkerCreatePlan, error) {
 	if config == nil {
 		config = map[string]json.RawMessage{}
 	}
-	var explicitCWD *string
-	if raw, ok := config["cwd"]; ok {
-		var value string
-		if json.Unmarshal(raw, &value) == nil {
-			explicitCWD = &value
-		}
-	}
+	explicitCWD := optionalConfigString(config, "cwd")
 	sessionPath, cwd, err := ResolveWorkerCreateCWD(input.SessionPath, explicitCWD)
 	if err != nil {
 		return WorkerCreatePlan{}, err
@@ -294,8 +288,8 @@ func sessionFileFromSummary(summary json.RawMessage) string {
 }
 
 func optionalConfigString(config map[string]json.RawMessage, key string) *string {
-	var value string
-	if raw, ok := config[key]; !ok || json.Unmarshal(raw, &value) != nil {
+	value, ok := rawJSONString(config[key])
+	if !ok {
 		return nil
 	}
 	return &value

@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -32,6 +34,29 @@ func TestPlanWorkerCreateRejectsConflictingAndUnsupportedFlags(t *testing.T) {
 	continueRecent := true
 	if _, err := PlanWorkerCreate(WorkerCreateInput{ContinueRecent: &continueRecent}); err == nil || !strings.Contains(err.Error(), "continueRecent is not supported") {
 		t.Fatalf("continueRecent accepted: %v", err)
+	}
+}
+
+func TestPlanWorkerCreateUsesSavedCWDForNullOverride(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "saved.jsonl")
+	saved, err := json.Marshal(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	transcript := `{"type":"session","version":3,"id":"saved","cwd":` + string(saved) + `,"timestamp":"2026-01-01T00:00:00Z"}` + "\n"
+	if err := os.WriteFile(path, []byte(transcript), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ wire, want string }{
+		{`null`, string(saved)},
+		{`""`, `""`},
+		{`"relative"`, `"relative"`},
+	} {
+		plan, err := PlanWorkerCreate(WorkerCreateInput{SessionPath: &path, Config: map[string]json.RawMessage{"cwd": json.RawMessage(tc.wire)}})
+		if err != nil || string(plan.DurableRest["cwd"]) != tc.want {
+			t.Errorf("cwd %s: durable cwd %s (%v), want %s", tc.wire, plan.DurableRest["cwd"], err, tc.want)
+		}
 	}
 }
 
