@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/pelletier/go-toml/v2"
 )
 
 func fileContentHash(path string) string {
@@ -17,44 +19,29 @@ func fileContentHash(path string) string {
 	h := sha256.Sum256(b)
 	return "sha256:" + hex.EncodeToString(h[:])
 }
-func readTomlProjectSection(path string) (string, bool) {
-	b, e := os.ReadFile(path)
-	if e != nil {
-		return "", false
-	}
-	lines := strings.Split(string(b), "\n")
-	start := -1
-	for i, l := range lines {
-		if strings.TrimSpace(l) == "[project]" {
-			start = i + 1
-			break
-		}
-	}
-	if start < 0 {
-		return "", false
-	}
-	out := []string{}
-	for _, l := range lines[start:] {
-		trim := strings.TrimSpace(l)
-		if strings.HasPrefix(trim, "[") && strings.HasSuffix(trim, "]") {
-			break
-		}
-		out = append(out, l)
-	}
-	return strings.Join(out, "\n"), true
+
+type pythonSkillProject struct {
+	Name         string   `toml:"name"`
+	Dependencies []string `toml:"dependencies"`
 }
+
+func readPythonSkillProject(path string) pythonSkillProject {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return pythonSkillProject{}
+	}
+	var manifest struct {
+		Project pythonSkillProject `toml:"project"`
+	}
+	if err := toml.Unmarshal(data, &manifest); err != nil {
+		return pythonSkillProject{}
+	}
+	return manifest.Project
+}
+
 func ReadPythonSkillProjectName(skill BootstrapPythonSkill) string {
-	section, ok := readTomlProjectSection(skill.PyprojectPath)
-	if ok {
-		for _, line := range strings.Split(section, "\n") {
-			key, raw, ok := strings.Cut(line, "=")
-			if !ok || strings.TrimSpace(key) != "name" {
-				continue
-			}
-			if name := strings.Trim(strings.TrimSpace(raw), "\"'"); name != "" {
-				return name
-			}
-		}
+	if name := strings.TrimSpace(readPythonSkillProject(skill.PyprojectPath).Name); name != "" {
+		return name
 	}
 	return strings.ReplaceAll(skill.ImportName, "_", "-")
 }
@@ -78,32 +65,13 @@ func parseDependencyPackageName(dependency string) (string, bool) {
 	return normalizeProjectName(x[:i]), true
 }
 func readPythonSkillDependencyNames(skill BootstrapPythonSkill) []string {
-	section, ok := readTomlProjectSection(skill.PyprojectPath)
-	if !ok {
-		return nil
-	}
-	lines := strings.Split(section, "\n")
-	inside := false
-	out := []string{}
-	for _, line := range lines {
-		x := strings.TrimSpace(line)
-		if inside {
-			if strings.HasPrefix(x, "]") {
-				break
-			}
-			for _, raw := range strings.Split(x, ",") {
-				candidate := strings.Trim(strings.TrimSpace(raw), "\"'")
-				if candidate != "" {
-					if n, ok := parseDependencyPackageName(candidate); ok {
-						out = append(out, n)
-					}
-				}
-			}
-		} else if strings.HasPrefix(x, "dependencies") && strings.HasPrefix(strings.TrimSpace(strings.TrimPrefix(x, "dependencies")), "=") {
-			inside = true
+	var names []string
+	for _, dependency := range readPythonSkillProject(skill.PyprojectPath).Dependencies {
+		if name, ok := parseDependencyPackageName(dependency); ok {
+			names = append(names, name)
 		}
 	}
-	return out
+	return names
 }
 func toBootstrapSkill(skill KernelPythonSkill) BootstrapPythonSkill {
 	return BootstrapPythonSkill{ImportName: skill.ImportName, PackagePath: skill.PackagePath, PyprojectPath: skill.PyprojectPath, PyprojectHash: fileContentHash(skill.PyprojectPath)}
