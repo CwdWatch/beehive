@@ -283,6 +283,22 @@ func TestParseAgentDeliveryInputValidationAndSenderPrecedence(t *testing.T) {
 	}
 }
 
+func TestDirectAgentDeliveryCountsOrdinaryPromptsTowardCapacity(t *testing.T) {
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "s1"}, nil)
+	worker.Core.Created = true
+	for range 10 {
+		worker.Core.Steering = append(worker.Core.Steering, QueuedItem{Message: "prompt"})
+		worker.Core.FollowUp = append(worker.Core.FollowUp, QueuedItem{Message: "follow-up"})
+	}
+	response := worker.HandleWorkerDeliverMessage(json.RawMessage(`{"message":"hello"}`))
+	if response.Success || response.Error == nil || *response.Error != "Target session has too many pending messages: 20 unfinished, limit is 20" {
+		t.Fatalf("delivery at capacity: %+v", response)
+	}
+	if len(worker.Core.Steering) != 10 || len(worker.Core.FollowUp) != 10 {
+		t.Fatal("rejected delivery modified the queue")
+	}
+}
+
 func TestWorkerDeliverMessageAdmitsDirectAgentRow(t *testing.T) {
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "s1"}, nil)
 	worker.Core.Created = true

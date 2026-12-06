@@ -369,7 +369,7 @@ func (w *Worker) HandleWorkerDeliverMessage(payload json.RawMessage) DaemonRespo
 	}
 	w.Mu.Lock()
 	queued = w.Core.Busy
-	if err := core.AssertAgentMessageQueueCapacity(pendingAgentMessages(0, w.Core.Steering, w.Core.FollowUp), core.DefaultAgentMessageMaxPendingPerSession); err != nil {
+	if err := core.AssertAgentMessageQueueCapacity(len(w.Core.Steering)+len(w.Core.FollowUp), core.DefaultAgentMessageMaxPendingPerSession); err != nil {
 		w.Mu.Unlock()
 		return responseFailure(nil, command, err.Error(), nil)
 	}
