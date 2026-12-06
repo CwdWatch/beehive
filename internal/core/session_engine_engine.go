@@ -39,6 +39,7 @@ type SessionEngineConfig struct {
 	ProgressNoteEmit                                                        RlmProgressNoteEmit
 	RlmDepth                                                                *uint32
 	FactoryChild, Daemonless                                                bool
+	DeferInitialHarnessDigest                                               bool
 	ModelInfo                                                               *types.Model
 	Telemetry                                                               *TelemetryWiring
 	QueuedGoalContextPurge                                                  func()

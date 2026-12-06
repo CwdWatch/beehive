@@ -84,7 +84,7 @@ func (e *AgentSessionEngine) buildCoreSession(ctx context.Context, model types.M
 	}
 	callbacks := e.WorkerCallbacks()
 	if callbacks.PersistModelUsage != nil {
-		usageStore = workerModelUsageStore{RlmChildUsageStore: core.NewSessionUsageStore(manager), persist: callbacks.PersistModelUsage}
+		usageStore = &workerModelUsageStore{RlmChildUsageStore: core.NewSessionUsageStore(manager), persist: callbacks.PersistModelUsage}
 	}
 	var lateAgentMessage core.LateSentAgentMessageHandler
 	if callbacks.LateAgentMessage != nil {
@@ -109,32 +109,33 @@ func (e *AgentSessionEngine) buildCoreSession(ctx context.Context, model types.M
 		}
 	}
 	return core.CreateSession(ctx, &core.SessionEngineConfig{
-		CWD:                    e.config.CWD,
-		AgentDir:               e.config.AgentDir,
-		Model:                  &agentModel,
-		ThinkingLevel:          &thinking,
-		StreamFn:               stream,
-		CustomSystemPrompt:     resources.SystemPrompt,
-		PromptGuidelines:       resources.AppendSystemPrompt,
-		SessionManager:         manager,
-		ConversationLogPath:    sessionFile,
-		AdditionalSkillPaths:   resources.Skills,
-		AdditionalPromptPaths:  resources.PromptTemplates,
-		ExtraHostHandlers:      e.ExtraHostHandlers(),
-		RlmSubagentHost:        childHost,
-		RlmUsageStore:          usageStore,
-		ProgressNoteEmit:       e.rlmProgressNoteEmit,
-		RlmDepth:               &depth,
-		FactoryChild:           factoryChild,
-		ModelInfo:              &model,
-		PrewarmIpythonKernel:   &prewarmKernel,
-		CronStore:              cronWiring,
-		QueuedSteeringProbe:    e.config.QueuedSteeringProbe,
-		QueuedGoalContextPurge: e.goalQueuePurge,
-		Inbox:                  e.sessionInboxForDir(inboxDir),
-		OnLateSentAgentMessage: lateAgentMessage,
-		Daemonless:             false,
-		Telemetry:              e.sessionTelemetryWiring(resources),
+		CWD:                       e.config.CWD,
+		AgentDir:                  e.config.AgentDir,
+		Model:                     &agentModel,
+		ThinkingLevel:             &thinking,
+		StreamFn:                  stream,
+		CustomSystemPrompt:        resources.SystemPrompt,
+		PromptGuidelines:          resources.AppendSystemPrompt,
+		SessionManager:            manager,
+		ConversationLogPath:       sessionFile,
+		AdditionalSkillPaths:      resources.Skills,
+		AdditionalPromptPaths:     resources.PromptTemplates,
+		ExtraHostHandlers:         e.ExtraHostHandlers(),
+		RlmSubagentHost:           childHost,
+		RlmUsageStore:             usageStore,
+		ProgressNoteEmit:          e.rlmProgressNoteEmit,
+		RlmDepth:                  &depth,
+		FactoryChild:              factoryChild,
+		ModelInfo:                 &model,
+		PrewarmIpythonKernel:      &prewarmKernel,
+		CronStore:                 cronWiring,
+		QueuedSteeringProbe:       e.config.QueuedSteeringProbe,
+		QueuedGoalContextPurge:    e.goalQueuePurge,
+		Inbox:                     e.sessionInboxForDir(inboxDir),
+		OnLateSentAgentMessage:    lateAgentMessage,
+		Daemonless:                false,
+		DeferInitialHarnessDigest: true,
+		Telemetry:                 e.sessionTelemetryWiring(resources),
 	})
 }
 
