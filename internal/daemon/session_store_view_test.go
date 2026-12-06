@@ -70,6 +70,52 @@ func TestForwardTranscriptPageDoesNotProjectLaterHistory(t *testing.T) {
 	}
 }
 
+func TestIndexedWindowPagesStopAtExcludedPrefix(t *testing.T) {
+	store := NewSessionFile(t.TempDir(), nil, 0)
+	excluded := store.AppendMessage(viewTestMessage("user", "excluded"), "")
+	first := store.AppendMessage(viewTestMessage("user", "retained"), "")
+	anchor := store.AppendMessage(viewTestMessage("user", "anchor"), "")
+	store.SetWindowView(SessionWindowView{LoadedEntries: 3, RetainedIDs: map[string]bool{first: true, anchor: true}})
+	t.Cleanup(store.ClearWindowView)
+	for _, page := range []TranscriptPage{{From: "start", Until: &excluded, Limit: 1}, {From: "end", Before: &excluded, Limit: 1}} {
+		if store.TranscriptPage(page) != nil {
+			t.Fatalf("accepted excluded anchor: %+v", page)
+		}
+	}
+	allocs := func() float64 {
+		return testing.AllocsPerRun(3, func() {
+			for _, page := range []TranscriptPage{{From: "start", Until: &anchor, Limit: 1}, {From: "end", Before: &anchor, Limit: 1}} {
+				got := store.TranscriptPage(page)
+				if got == nil || len(got.Messages) != 1 || got.FirstEntryID == nil || *got.FirstEntryID != first {
+					t.Fatalf("wrong retained page: %+v", got)
+				}
+			}
+		})
+	}
+	short := allocs()
+	for range 10_000 {
+		store.AppendEntry("model_change", nil, "")
+	}
+	if long := allocs(); long > short+40 {
+		t.Fatalf("window lookup allocations scale with newer history: short=%v, long=%v", short, long)
+	}
+}
+
+func TestSparseRetainedWindowDoesNotJumpAcrossExcludedRow(t *testing.T) {
+	store := NewSessionFile(t.TempDir(), nil, 0)
+	old := store.AppendMessage(viewTestMessage("user", "older retained ID"), "")
+	store.AppendMessage(viewTestMessage("user", "excluded gap"), "")
+	leaf := store.AppendMessage(viewTestMessage("user", "visible"), "")
+	store.SetWindowView(SessionWindowView{LoadedEntries: 3, RetainedIDs: map[string]bool{old: true, leaf: true}})
+	t.Cleanup(store.ClearWindowView)
+	if store.BranchContains(old) || store.TranscriptPage(TranscriptPage{From: "end", Before: &old, Limit: 1}) != nil {
+		t.Fatal("accepted an anchor across the excluded gap")
+	}
+	if page := store.TranscriptPage(TranscriptPage{From: "start", Limit: 10}); page == nil || len(page.Messages) != 1 || *page.FirstEntryID != leaf {
+		t.Fatalf("wrong sparse window page: %+v", page)
+	}
+}
+
 func TestEmptyRetainedWindowHidesLoadedHistory(t *testing.T) {
 	store := NewSessionFile(t.TempDir(), nil, 0)
 	old := store.AppendMessage(viewTestMessage("user", "not retained"), "")

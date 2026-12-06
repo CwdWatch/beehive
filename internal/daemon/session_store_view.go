@@ -55,9 +55,9 @@ func (s *SessionFile) BranchContains(id string) bool {
 		return false
 	}
 	window, windowed := s.windowView()
-	if !windowed && len(s.chain) == len(s.Entries) {
-		_, ok := s.indexedAnchor(id)
-		return ok
+	if window.indexedFloor >= 0 && len(s.chain) == len(s.Entries) {
+		position, ok := s.indexedAnchor(id)
+		return ok && position >= window.indexedFloor
 	}
 	for e := range s.reversePageEntries(window, windowed) {
 		if e.ID == id {
@@ -459,13 +459,13 @@ func (s *SessionFile) reversePageEntries(window SessionWindowView, windowed bool
 func (s *SessionFile) transcriptTail(limit int, before *string) *TranscriptPageRows {
 	window, windowed := s.windowView()
 	entries := s.reversePageEntries(window, windowed)
-	if before != nil && !windowed && len(s.chain) == len(s.Entries) {
+	if before != nil && window.indexedFloor >= 0 && len(s.chain) == len(s.Entries) {
 		position, ok := s.indexedAnchor(*before)
-		if !ok {
+		if !ok || position < window.indexedFloor {
 			return nil
 		}
 		entries = func(yield func(SessionStoreEntry) bool) {
-			for position >= 0 {
+			for position >= window.indexedFloor {
 				entry := s.Entries[position]
 				parent := s.chain[position].parent
 				if parent == position {
@@ -538,8 +538,8 @@ func (s *SessionFile) TranscriptPage(page TranscriptPage) *TranscriptPageRows {
 		return s.transcriptTail(page.Limit, page.Before)
 	}
 	window, windowed := s.windowView()
-	if !windowed && len(s.chain) == len(s.Entries) {
-		return s.indexedForwardPage(page)
+	if window.indexedFloor >= 0 && len(s.chain) == len(s.Entries) {
+		return s.indexedForwardPage(page, window.indexedFloor)
 	}
 	var branch []SessionStoreEntry
 	after, until := -1, -1
@@ -594,20 +594,20 @@ func (s *SessionFile) TranscriptPage(page TranscriptPage) *TranscriptPageRows {
 	return collectForwardPage(limit, page.Until, next, previous)
 }
 
-func (s *SessionFile) indexedForwardPage(page TranscriptPage) *TranscriptPageRows {
+func (s *SessionFile) indexedForwardPage(page TranscriptPage, floor int) *TranscriptPageRows {
 	resolve := func(id *string, fallback int) (int, bool) {
 		if id == nil {
 			return fallback, true
 		}
 		position, ok := s.indexedAnchor(*id)
-		if !ok {
+		if !ok || position < floor {
 			return 0, false
 		}
 		_, display := displayMessage(s.Entries[position])
 		return position, display
 	}
 	leaf := -1
-	if position, ok := s.byID[s.LeafID]; s.LeafID != "" && ok {
+	if position, ok := s.byID[s.LeafID]; s.LeafID != "" && ok && position >= floor {
 		leaf = position
 	}
 	last, untilOK := resolve(page.Until, leaf)
@@ -623,6 +623,10 @@ func (s *SessionFile) indexedForwardPage(page TranscriptPage) *TranscriptPageRow
 		low = s.chain[after].depth + 1
 	}
 	top := s.chain[last].depth
+	// Find the first eligible depth without walking the excluded prefix.
+	if floor > 0 && after < 0 {
+		low = sort.Search(top+1, func(depth int) bool { return s.ancestorAt(last, depth) >= floor })
+	}
 	// Seek to the end of each chunk, then collect its positions in forward order.
 	var chunk [64]int
 	cursor, end := 0, 0
@@ -649,7 +653,7 @@ func (s *SessionFile) indexedForwardPage(page TranscriptPage) *TranscriptPageRow
 		}
 	}
 	previous := func() (transcriptDisplayRow, bool) {
-		for after >= 0 {
+		for after >= floor {
 			position := after
 			after = s.chain[position].parent
 			if after == position {
@@ -1020,6 +1024,7 @@ func (s *SessionFile) LastUserPromptTimestamp() *uint64 {
 type SessionWindowView struct {
 	LoadedEntries         int
 	RetainedIDs           map[string]bool
+	indexedFloor          int
 	MessageCount          int
 	FirstMessage          *string
 	CompactionCount       int
@@ -1042,7 +1047,25 @@ type SessionWindowView struct {
 var sessionWindowViews sync.Map // map[*SessionFile]SessionWindowView
 
 // SetWindowView installs validated retained-prefix metadata for a store.
-func (s *SessionFile) SetWindowView(window SessionWindowView) { sessionWindowViews.Store(s, window) }
+func (s *SessionFile) SetWindowView(window SessionWindowView) {
+	window.indexedFloor = 0
+	if window.RetainedIDs != nil && window.LoadedEntries > len(s.Entries) {
+		window.indexedFloor = -1
+	} else if window.RetainedIDs != nil {
+		// Indexed jumps are safe only when every excluded entry precedes every retained entry.
+		for i, entry := range s.Entries[:min(max(window.LoadedEntries, 0), len(s.Entries))] {
+			if window.RetainedIDs[entry.ID] {
+				continue
+			}
+			if i != window.indexedFloor {
+				window.indexedFloor = -1
+				break
+			}
+			window.indexedFloor++
+		}
+	}
+	sessionWindowViews.Store(s, window)
+}
 
 // ClearWindowView removes window metadata after the store is fully hydrated.
 func (s *SessionFile) ClearWindowView() {
