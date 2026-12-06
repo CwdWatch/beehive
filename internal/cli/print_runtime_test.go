@@ -4,8 +4,39 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/csmoke66/beehive/internal/core"
+	"github.com/csmoke66/beehive/internal/types"
+
 	"github.com/csmoke66/beehive/internal/agent"
 )
+
+func TestSelectHeadlessModelUsesAuthenticatedDefaults(t *testing.T) {
+	available := []types.Model{{Provider: "other", ID: "first"}, {Provider: "fixture", ID: "selected"}}
+	for _, tc := range []struct {
+		name, settings, wantModel, wantError string
+		provider                             *string
+	}{
+		{name: "provider flag only", provider: new("Fixture"), wantModel: "selected"},
+		{name: "saved ID without provider", settings: `{"defaultModel":"FIXTURE/SELECTED"}`, wantModel: "selected"},
+		{name: "unavailable saved ID", settings: `{"defaultProvider":"fixture","defaultModel":"unavailable"}`, wantError: `Configured default model "unavailable" is unavailable. Check settings.json, models.json, and provider authentication.`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			storage := &core.InMemorySettingsStorage{}
+			if err := storage.WithLock(core.SettingsScopeGlobal, func(*string) *string { return new(tc.settings) }); err != nil {
+				t.Fatal(err)
+			}
+			settings := core.NewSettingsManager(storage)
+			model, err := selectHeadlessModel(&RunOptions{Config: RuntimeConfig{Provider: tc.provider}}, nil, nil, settings, available)
+			if tc.wantError != "" {
+				if err == nil || err.Error() != tc.wantError {
+					t.Fatalf("error = %v, want %q", err, tc.wantError)
+				}
+			} else if err != nil || model.ID != tc.wantModel {
+				t.Fatalf("model = %q (%v), want %q", model.ID, err, tc.wantModel)
+			}
+		})
+	}
+}
 
 func TestAgentEventJSONUsesSlimStreamingDelta(t *testing.T) {
 	partial := &agent.AssistantMessage{Content: []agent.AssistantContent{{Type: "text", Text: &agent.TextContent{Text: "partial"}}}}

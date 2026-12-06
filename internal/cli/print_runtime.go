@@ -502,7 +502,7 @@ func buildHeadlessEngineWith(ctx context.Context, options *RunOptions, manager *
 		model = *embedding.Child.Lane.Real
 	} else {
 		var err error
-		model, _, err = selectHeadlessModel(options, manager, registry, settings, allModels)
+		model, err = selectHeadlessModel(options, manager, registry, settings, allModels)
 		if err != nil {
 			return nil, err
 		}
@@ -582,57 +582,62 @@ func buildHeadlessEngineWith(ctx context.Context, options *RunOptions, manager *
 	return &HeadlessEngine{Engine: engine, Model: model, APIKey: apiKey, ProviderTarget: providerTarget, RPCBashWake: fields.RPCBashWake}, nil
 }
 
-func selectHeadlessModel(options *RunOptions, manager *core.SessionManager, registry *core.ModelRegistry, settings *core.SettingsManager, allModels []types.Model) (types.Model, *types.ModelThinkingLevel, error) {
-	var selected *types.Model
-	var selectedThinking *types.ModelThinkingLevel
-	explicit := options.Config.Provider != nil || options.Config.Model != nil
-	if explicit {
-		modelRef := ""
-		if options.Config.Model != nil {
-			modelRef = *options.Config.Model
-		}
-		resolved := core.ResolveCLIModel(options.Config.Provider, modelRef, allModels)
+func selectHeadlessModel(options *RunOptions, manager *core.SessionManager, registry *core.ModelRegistry, settings *core.SettingsManager, available []types.Model) (types.Model, error) {
+	provider := options.Config.Provider
+	if model := options.Config.Model; model != nil {
+		resolved := core.ResolveCLIModel(provider, *model, available)
 		if resolved.Error != nil {
-			return types.Model{}, nil, fmt.Errorf("%s", *resolved.Error)
+			return types.Model{}, errors.New(*resolved.Error)
 		}
-		selected, selectedThinking = resolved.Model, resolved.ThinkingLevel
+		if resolved.Model != nil {
+			return *resolved.Model, nil
+		}
+		return types.Model{}, errors.New("No matching model found.")
 	}
-	continuing := options.Session.ContinueRecent || options.Session.Resume != nil || options.Session.Fork != nil
-	var contextModel *[2]string
-	var contextThinking string
 	if manager != nil {
 		active := manager.ActiveContext()
-		contextModel, contextThinking = active.Model, active.ThinkingLevel
-	}
-	if selected == nil && continuing && contextModel != nil {
-		selected = core.FindSessionModel(registry, contextModel[0], contextModel[1])
-		if selected != nil {
-			level := types.ModelThinkingLevel(contextThinking)
-			selectedThinking = &level
+		if active.Model != nil && len(active.Messages) > 0 {
+			priorProvider, priorID := active.Model[0], active.Model[1]
+			if model := core.FindSessionModel(registry, priorProvider, priorID); model != nil {
+				return *model, nil
+			}
+			fmt.Fprintf(os.Stderr, "Could not restore model %s/%s\n", priorProvider, priorID)
 		}
 	}
-	var scoped []core.ScopedModel
-	if options.Config.Models != nil {
-		scoped = core.ResolveModelScopeFromModels(*options.Config.Models, allModels)
+	savedProvider := settings.GetDefaultProvider()
+	savedModel := settings.GetDefaultModel()
+	if savedModel != nil && (provider == nil || savedProvider != nil && strings.EqualFold(*provider, *savedProvider)) {
+		scope := savedProvider
+		if provider != nil {
+			scope = provider
+		}
+		for _, model := range available {
+			if (scope == nil || strings.EqualFold(*scope, model.Provider)) &&
+				(strings.EqualFold(*savedModel, model.ID) || strings.EqualFold(*savedModel, model.Provider+"/"+model.ID)) {
+				return model, nil
+			}
+		}
+		return types.Model{}, fmt.Errorf("Configured default model %q is unavailable. Check settings.json, models.json, and provider authentication.", *savedModel)
 	}
-	if selected == nil {
-		selected = core.FindInitialModel(core.InitialModelOptions{
-			ScopedModels: scoped, DefaultProvider: settings.GetDefaultProvider(), DefaultModelID: settings.GetDefaultModel(),
-			IsContinuing: continuing, AllModels: allModels, AvailableModels: allModels,
-		})
-	}
-	if selected == nil {
-		return types.Model{}, nil, fmt.Errorf("no model is available; configure a provider or add models to models.json")
-	}
-	if selectedThinking == nil {
-		for _, scopedModel := range scoped {
-			if scopedModel.Model.Provider == selected.Provider && scopedModel.Model.ID == selected.ID {
-				selectedThinking = scopedModel.ThinkingLevel
-				break
+	candidates := available
+	if provider != nil {
+		candidates = nil
+		for _, model := range available {
+			if strings.EqualFold(*provider, model.Provider) {
+				candidates = append(candidates, model)
 			}
 		}
 	}
-	return *selected, selectedThinking, nil
+	if model := core.FindPreferredDefaultModel(candidates); model != nil {
+		return *model, nil
+	}
+	if len(candidates) > 0 {
+		return candidates[0], nil
+	}
+	if provider != nil {
+		return types.Model{}, fmt.Errorf("No available models for provider %q. Check models.json and provider authentication.", *provider)
+	}
+	return types.Model{}, errors.New("No authenticated models available. Configure a provider or select a model explicitly.")
 }
 
 func resolveThinkingLevel(options *RunOptions, settings *core.SettingsManager, model *types.Model) types.ModelThinkingLevel {
