@@ -6,12 +6,36 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"testing"
 	"testing/synctest"
 	"time"
 )
+
+func TestSpawnedWorkerCrashReapsItsOrphanJournal(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "orphans.jsonl")
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	command := exec.Command("sh", "-c", "exit 7")
+	if err := command.Start(); err != nil {
+		t.Fatal(err)
+	}
+	child := &operatingSystemWorker{command: command, pid: uint32(command.Process.Pid)}
+	process := &SpawnedWorker{Child: child, Orphan: OrphanGenerationFromDescriptor(uint64(child.pid), &path)}
+	worker := NewResidentWorker("worker", WorkerDescriptor{PID: uint64(child.pid)}, "")
+	supervisor := &Supervisor{log: NewRotatingLog(filepath.Join(dir, "daemon.log"))}
+	supervisor.shuttingDown.Store(true)
+	synctest.Test(t, func(t *testing.T) {
+		supervisor.ArmWorkerMonitor(worker, process)
+	})
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("crashed worker's orphan journal was not reaped: %v", err)
+	}
+}
 
 func TestAdoptedWorkerExitReapsItsOrphanJournal(t *testing.T) {
 	// This positive PID is beyond the native allocation range. Use an empty

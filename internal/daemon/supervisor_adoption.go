@@ -164,7 +164,7 @@ func (s *Supervisor) adoptPersistedWorker(ctx context.Context, path string, desc
 	}
 	s.registry.Insert(resident)
 	if child != nil {
-		s.spawnMonitor(resident, child, uint64(child.ID()), nil)
+		s.ArmWorkerMonitor(resident, child)
 	} else {
 		s.spawnMonitor(resident, nil, pid, OrphanGenerationFromDescriptor(pid, descriptor.OrphanProcessJournalPath))
 	}

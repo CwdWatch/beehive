@@ -3,9 +3,11 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sync"
 	"time"
@@ -880,7 +882,7 @@ func (s *Supervisor) RelaunchWorker(ctx context.Context, w *ResidentWorker) (Wor
 func (s *Supervisor) RelaunchSupervised(ctx context.Context, w *ResidentWorker) error {
 	process, err := s.relaunchWorker(ctx, w)
 	if err == nil {
-		s.spawnMonitor(w, process, 0, nil)
+		s.ArmWorkerMonitor(w, process)
 		return nil
 	}
 	if !s.isStopping(w) {
@@ -1016,6 +1018,8 @@ func (s *Supervisor) spawnMonitor(w *ResidentWorker, process WorkerProcess, adop
 				exitObserved = true
 			} else {
 				status = "crash"
+				var exitErr *exec.ExitError
+				exitObserved = errors.As(err, &exitErr)
 			}
 		} else if adoptedPID != 0 {
 			if adoptedPID > uint64(^uint32(0)) {
