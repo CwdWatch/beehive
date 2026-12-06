@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 )
@@ -44,6 +45,9 @@ func boundedRosterHeader(file *os.File) headerGate {
 	line, ok := readFirstLineBoundedFrom(file, SessionListHeaderReadMaxBytes)
 	if !ok {
 		return headerUnjudged
+	}
+	if !utf8.Valid(line) {
+		return headerNotSession
 	}
 	text := strings.TrimSpace(string(line))
 	if text == "" {
