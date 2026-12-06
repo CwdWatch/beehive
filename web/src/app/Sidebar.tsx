@@ -81,13 +81,13 @@ function Row({ node, searching, active, focused, collapsed, renaming, group, onT
   );
 }
 
-export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
+export function Sidebar({ onNavigate, sessionDir }: { onNavigate?: () => void; sessionDir?: string }) {
   const route = useRoute();
   const roster = useRoster((s) => s.roster);
   const gone = useRoster((s) => s.gone);
   const ready = useRoster((s) => s.ready);
   const groups = useGroups();
-  const saved = useSavedSessions();
+  const saved = useSavedSessions(sessionDir);
   const [query, setQuery] = useState("");
   const [content, setContent] = useState(false);
   const [contentIds, setContentIds] = useState<Set<string> | null>(null);

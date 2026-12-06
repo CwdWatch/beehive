@@ -84,7 +84,8 @@ export function App() {
   const inSession = route.name === "session";
   const showSidebar = narrow ? drawer === "sidebar" : layout.sidebarOpen;
   const showInspector = inSession && (narrow ? drawer === "inspector" : layout.inspectorOpen);
-  const sidebar = <Sidebar onNavigate={() => setDrawer(null)} />;
+  const sessionDir = route.name === "sessions" ? route.sessionDir : undefined;
+  const sidebar = <Sidebar key={sessionDir} sessionDir={sessionDir} onNavigate={() => setDrawer(null)} />;
   const iconBtn = "grid h-7 w-7 place-items-center rounded-md text-muted transition-colors hover:bg-selected hover:text-fg aria-pressed:text-fg";
 
   return (

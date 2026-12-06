@@ -30,6 +30,7 @@ type webCommandArgs struct {
 	startup           *RunOptions
 	continueSession   string
 	showSessionPicker bool
+	pickerSessionDir  *string
 }
 
 func parseWebCommandArgs(args []string) (webCommandArgs, error) {
@@ -220,7 +221,11 @@ func runWebCommandWith(args webCommandArgs) error {
 	defer listener.Close()
 	browserURL := fmt.Sprintf("http://%s/?token=%s", listener.Addr().String(), token) + args.continueSession
 	if args.showSessionPicker {
-		browserURL += "#/sessions?picker=1"
+		picker := url.Values{"picker": {"1"}}
+		if args.pickerSessionDir != nil {
+			picker.Set("sessionDir", *args.pickerSessionDir)
+		}
+		browserURL += "#/sessions?" + picker.Encode()
 	}
 	var launch json.RawMessage
 	if args.startup != nil && (args.startup.Session.NoSession || args.continueSession != "") {

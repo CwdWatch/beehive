@@ -107,7 +107,7 @@ export function createSavedLoader(dispatch: (action: SavedAction) => void, fetch
 }
 
 /** Saved-session catalog, streamed row by row while `list_saved_sessions` scans the store. */
-export function useSavedSessions() {
+export function useSavedSessions(sessionDir?: string) {
   const [state, dispatch] = useReducer(savedReducer, initialSaved);
   const cursor = useRef<string | null>(null);
   cursor.current = state.cursor;
@@ -115,10 +115,10 @@ export function useSavedSessions() {
     () =>
       createSavedLoader(
         dispatch,
-        (next) => wire.call<SavedPage>({ type: "list_saved_sessions", cwd: "/", scope: null, limit: PAGE, cursor: next }, 600_000),
+        (next) => wire.call<SavedPage>({ type: "list_saved_sessions", cwd: "/", sessionDir, scope: null, limit: PAGE, cursor: next }, 600_000),
         () => cursor.current,
       ),
-    [],
+    [sessionDir],
   );
 
   useEffect(

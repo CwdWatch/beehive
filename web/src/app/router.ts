@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 
 // Hash routes keep the embedded static server trivial: `#/sessions` (home) and `#/session/<activeSessionId>`.
 export type Route =
-  | { name: "sessions"; picker?: boolean; continuation?: { id: string; path: string; cwd: string; launch: boolean } }
+  | { name: "sessions"; picker?: boolean; sessionDir?: string; continuation?: { id: string; path: string; cwd: string; launch: boolean } }
   | { name: "session"; activeSessionId: string };
 
 export function parseRoute(hash: string): Route {
@@ -10,7 +10,7 @@ export function parseRoute(hash: string): Route {
   const parts = path.split("/").filter(Boolean);
   if (parts[0] === "sessions" && query) {
     const params = new URLSearchParams(query);
-    if (params.get("picker") === "1") return { name: "sessions", picker: true };
+    if (params.get("picker") === "1") return { name: "sessions", picker: true, sessionDir: params.get("sessionDir") ?? undefined };
     const id = params.get("continue"), file = params.get("path"), cwd = params.get("cwd");
     if (id && file && cwd) return { name: "sessions", continuation: { id, path: file, cwd, launch: params.get("launch") === "1" } };
   }

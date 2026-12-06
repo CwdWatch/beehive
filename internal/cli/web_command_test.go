@@ -168,6 +168,14 @@ func TestInteractiveBareResumeOpensPickerBeforeCreating(t *testing.T) {
 	}
 }
 
+func TestInteractivePickerResolvesSessionDirAgainstLaunchCWD(t *testing.T) {
+	cwd, dir, configured := t.TempDir(), "saved & old", "ignored"
+	args := interactiveWebOptions(RunOptions{Config: RuntimeConfig{Cwd: cwd, SessionDir: &configured}, Session: SessionOptions{ResumeBare: true, SessionDir: &dir}})
+	if !args.showSessionPicker || args.pickerSessionDir == nil || *args.pickerSessionDir != filepath.Join(cwd, dir) {
+		t.Fatalf("picker did not use the requested directory: %+v", args)
+	}
+}
+
 func TestInteractiveNoSessionUsesDedicatedBrowserStartup(t *testing.T) {
 	args := interactiveWebOptions(RunOptions{Session: SessionOptions{NoSession: true, ContinueRecent: true}})
 	if args.startup == nil || !args.startup.Session.NoSession || args.port == nil || *args.port != 0 || args.continueSession != "" {

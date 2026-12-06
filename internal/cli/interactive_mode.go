@@ -30,6 +30,19 @@ func interactiveWebOptions(options RunOptions) webCommandArgs {
 	}
 	args.showSessionPicker = !options.Session.NoSession && options.Session.Resume == nil && options.Session.Fork == nil && args.continueSession == "" &&
 		(options.Session.ResumeBare || (options.AgentsViewRequested && core.CreateSettingsManager(options.Config.Cwd, options.Config.AgentDir).GetOnboardingShown()))
+	if args.showSessionPicker {
+		args.pickerSessionDir = options.Session.SessionDir
+		if args.pickerSessionDir == nil {
+			args.pickerSessionDir = options.Config.SessionDir
+		}
+		if args.pickerSessionDir != nil {
+			dir := ExpandTildePath(*args.pickerSessionDir)
+			if !filepath.IsAbs(dir) {
+				dir = filepath.Join(options.Config.Cwd, dir)
+			}
+			args.pickerSessionDir = &dir
+		}
+	}
 	config := options.Config
 	overrides := options.InitialMessage != nil || config.Provider != nil || config.Model != nil || config.Thinking != nil || config.Models != nil ||
 		config.SystemPrompt != nil || len(config.AppendSystemPrompt) > 0 || len(config.Skills) > 0 || len(config.PromptTemplates) > 0
