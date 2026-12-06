@@ -66,6 +66,12 @@ func Router(options WebOptions, host WebHost) http.Handler {
 func allowMethods(methods []string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		for _, m := range methods {
+			if r.Method == http.MethodHead && m == http.MethodGet {
+				getRequest := r.Clone(r.Context())
+				getRequest.Method = http.MethodGet
+				next.ServeHTTP(headResponseWriter{w}, getRequest)
+				return
+			}
 			if r.Method == m {
 				next.ServeHTTP(w, r)
 				return
@@ -75,6 +81,10 @@ func allowMethods(methods []string, next http.Handler) http.Handler {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 	})
 }
+
+type headResponseWriter struct{ http.ResponseWriter }
+
+func (w headResponseWriter) Write(p []byte) (int, error) { return len(p), nil }
 
 // Serve runs the web application on listener until it closes.
 func Serve(listener net.Listener, options WebOptions, host WebHost) error {
