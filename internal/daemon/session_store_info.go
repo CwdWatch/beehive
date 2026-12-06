@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -262,21 +261,6 @@ func cachedSessionInfoFor(path string, generation sessionInfoGeneration, f *os.F
 	}
 	return c.cloneForResume()
 }
-func sidecarIdentityNumber(identity, field string) (uint64, bool) {
-	marker := field + ":"
-	index := strings.Index(identity, marker)
-	if index < 0 {
-		return 0, false
-	}
-	value := identity[index+len(marker):]
-	if end := strings.IndexAny(value, ",}"); end >= 0 {
-		value = value[:end]
-	}
-	value = strings.TrimSpace(value)
-	number, err := strconv.ParseUint(value, 0, 64)
-	return number, err == nil
-}
-
 func fileDeviceInode(info os.FileInfo) (uint64, uint64, bool) {
 	if info == nil {
 		return 0, 0, false
@@ -325,10 +309,8 @@ func loadGrowingInfoSidecar(path string, generation sessionInfoGeneration, file 
 	if currentSize <= old.Size || state.Offset < 0 || state.Offset > old.Size || state.Offset > currentSize || len(state.Tail) > sessionInfoTailBytes || len(state.Tail) != min(int(state.Offset), sessionInfoTailBytes) {
 		return false
 	}
-	oldDev, okOldDev := sidecarIdentityNumber(old.Identity, "Dev")
-	oldIno, okOldIno := sidecarIdentityNumber(old.Identity, "Ino")
-	dev, ino, okCurrent := fileDeviceInode(generation.file)
-	if !okOldDev || !okOldIno || !okCurrent || oldDev != dev || oldIno != ino {
+	current, ok := sidecarGeneration(generation)
+	if !ok || old.Device != current.Device || old.Inode != current.Inode {
 		return false
 	}
 	if len(state.Tail) > 0 {

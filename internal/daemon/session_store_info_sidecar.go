@@ -4,15 +4,15 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
-	"fmt"
+	"errors"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 )
 
-// Version 4 rejects malformed billed usage before caching totals.
-const sessionInfoSidecarVersion = 4
+// Version 5 certifies file identity without including access time.
+const sessionInfoSidecarVersion = 5
 
 type sessionInfoSidecar struct {
 	Version uint32                  `json:"version"`
@@ -25,10 +25,24 @@ type sessionInfoSidecarState struct {
 	Accumulator sessionInfoAccumulatorWire   `json:"acc"`
 }
 type sessionInfoSidecarGeneration struct {
-	Size     int64  `json:"size"`
-	ModTime  int64  `json:"modifiedNs"`
-	Identity string `json:"identity"`
+	Size       int64  `json:"size"`
+	ModTime    int64  `json:"modifiedNs"`
+	ChangeTime int64  `json:"changedNs"`
+	Device     uint64 `json:"device"`
+	Inode      uint64 `json:"inode"`
 }
+
+func sidecarGeneration(g sessionInfoGeneration) (sessionInfoSidecarGeneration, bool) {
+	dev, ino, ok := fileDeviceInode(g.file)
+	if !ok {
+		return sessionInfoSidecarGeneration{}, false
+	}
+	return sessionInfoSidecarGeneration{
+		Size: g.file.Size(), ModTime: g.file.ModTime().UnixNano(), ChangeTime: g.changeTime,
+		Device: dev, Inode: ino,
+	}, true
+}
+
 type sessionInfoAccumulatorWire struct {
 	Info          sessionInfoWire       `json:"info"`
 	LastActivity  uint64                `json:"lastActivityMs"`
@@ -156,10 +170,14 @@ func LoadInfoSidecar(path string) bool {
 	}
 	defer file.Close()
 	generation, ok := generationOf(file)
-	if !ok || generation.file.Size() != sidecar.State.Generation.Size || generation.file.ModTime().UnixNano() != sidecar.State.Generation.ModTime || fmt.Sprintf("%#v", generation.file.Sys()) != sidecar.State.Generation.Identity {
+	if !ok {
 		return false
 	}
+	current, ok := sidecarGeneration(generation)
 	state := sidecar.State
+	if !ok || current != state.Generation {
+		return false
+	}
 	if state.Offset < int64(len(state.Tail)) || state.Offset > generation.file.Size() {
 		return false
 	}
@@ -177,9 +195,11 @@ func LoadInfoSidecar(path string) bool {
 }
 
 func marshalSessionInfoSidecar(c *cachedSessionInfo) ([]byte, error) {
-	info := c.acc.info
-	state := sessionInfoSidecarState{Generation: sessionInfoSidecarGeneration{Size: c.generation.file.Size(), ModTime: c.generation.file.ModTime().UnixNano(), Identity: fmt.Sprintf("%#v", c.generation.file.Sys())}, Offset: c.offset, Tail: append([]byte(nil), c.tail...), Accumulator: sessionInfoAccumulatorToWire(c.acc)}
-	_ = info // Derived output is intentionally reconstructed from the accumulator.
+	generation, ok := sidecarGeneration(c.generation)
+	if !ok {
+		return nil, errors.New("session file identity is unavailable")
+	}
+	state := sessionInfoSidecarState{Generation: generation, Offset: c.offset, Tail: append([]byte(nil), c.tail...), Accumulator: sessionInfoAccumulatorToWire(c.acc)}
 	return json.Marshal(sessionInfoSidecar{Version: sessionInfoSidecarVersion, State: state})
 }
 

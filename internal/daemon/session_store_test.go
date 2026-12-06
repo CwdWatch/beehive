@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/csmoke66/beehive/internal/core"
 	"github.com/csmoke66/beehive/internal/types"
@@ -456,6 +457,10 @@ func TestInfoSidecarRestoresCertifiedAccumulator(t *testing.T) {
 	data := `{"type":"session","id":"sidecar","timestamp":"2026-01-01T00:00:00.000Z","cwd":"/work"}` + "\n" +
 		`{"type":"message","id":"m1","timestamp":"t","message":{"role":"user","timestamp":1767225600000,"content":"persisted"}}` + "\n"
 	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	// Let the first scan update access time without changing content or mtime.
+	if err := os.Chtimes(path, time.Unix(1, 0), time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	info, ok := ReadSessionInfo(path)
