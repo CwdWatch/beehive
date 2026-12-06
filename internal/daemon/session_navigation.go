@@ -37,7 +37,11 @@ func (n *sessionNavigation) targetLease(path string) (*SessionLease, bool, error
 	if n.AgentDir == "" {
 		return nil, false, nil
 	}
-	lease, err := AcquireSessionLease(path, n.AgentDir)
+	acquire := AcquireSessionLease
+	if n.CurrentLease != nil {
+		acquire = AcquireRuntimeSessionLease
+	}
+	lease, err := acquire(path, n.AgentDir)
 	return lease, lease != nil, err
 }
 

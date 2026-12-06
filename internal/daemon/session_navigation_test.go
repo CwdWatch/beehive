@@ -220,6 +220,31 @@ func (h *replacementHooks) PushRosterDelta()                 { h.calls = append(
 func (h *replacementHooks) SessionStarted()                  { h.calls = append(h.calls, "started") }
 func (h *replacementHooks) ReplacementFailed()               { h.calls = append(h.calls, "failed") }
 
+func TestSessionNavigationRetainsRuntimeLeaseWhenSwitching(t *testing.T) {
+	t.Setenv(SessionLeasesEnabledEnv, "")
+	dir := t.TempDir()
+	current := filepath.Join(dir, "current.jsonl")
+	lease, err := AcquireRuntimeSessionLease(current, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(lease.Release)
+	other := NewSessionFile(dir, nil, 0)
+	other.Path = filepath.Join(dir, "next.jsonl")
+	if err := other.Rewrite(); err != nil {
+		t.Fatal(err)
+	}
+	nav := sessionNavigation{AgentDir: dir, CurrentSessionPath: current, CurrentLease: lease}
+	target, err := nav.prepareSwitchSession(other.Path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if target.Lease == nil || target.Lease == lease || target.Lease.SessionPath != CanonicalSessionPath(other.Path) {
+		t.Fatalf("switched session has no distinct target lease: %v", target.Lease)
+	}
+	t.Cleanup(target.Lease.Release)
+}
+
 func TestSessionNavigationSharesLeaseForSameSession(t *testing.T) {
 	t.Setenv(SessionLeasesEnabledEnv, "1")
 	t.Setenv(SessionLeaseOwnerIDEnv, "navigation-test")

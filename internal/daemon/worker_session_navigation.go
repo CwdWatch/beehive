@@ -267,7 +267,7 @@ func (w *Worker) HandleFork(ctx context.Context, payload json.RawMessage) Daemon
 	}
 	var lease *SessionLease
 	if currentLease != nil && forked.Path != "" {
-		lease, err = AcquireSessionLease(forked.Path, w.Config.AgentDir)
+		lease, err = AcquireRuntimeSessionLease(forked.Path, w.Config.AgentDir)
 		if err != nil {
 			return responseFailure(nil, command, err.Error(), nil)
 		}
