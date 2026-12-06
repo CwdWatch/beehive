@@ -8,6 +8,39 @@ import (
 	"testing"
 )
 
+func TestRuntimeHashIncludesSymlinkedDirectories(t *testing.T) {
+	root := t.TempDir()
+	rlm := filepath.Join(root, "src", "rlm")
+	if err := os.MkdirAll(rlm, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "pyproject.toml"), []byte("[project]"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	target := t.TempDir()
+	file := filepath.Join(target, "machine.py")
+	if err := os.WriteFile(file, []byte("first"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(rlm, "linked")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	before, err := HashRuntimeSource(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, []byte("second"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	after, err := HashRuntimeSource(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if before == after {
+		t.Fatal("runtime hash did not change after a symlinked source changed")
+	}
+}
+
 func TestDisplacesInstallMatchesImportOrDistributionIdentity(t *testing.T) {
 	root := t.TempDir()
 	project := func(dir, importName, distribution string) BootstrapPythonSkill {

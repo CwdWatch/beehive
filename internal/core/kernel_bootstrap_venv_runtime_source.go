@@ -68,7 +68,8 @@ func CollectPythonFiles(dir string, files *[]string) error {
 	}
 	for _, entry := range entries {
 		p := filepath.Join(dir, entry.Name())
-		if entry.IsDir() {
+		info, statErr := os.Stat(p)
+		if statErr == nil && info.IsDir() {
 			if e = CollectPythonFiles(p, files); e != nil {
 				return e
 			}
@@ -88,7 +89,8 @@ func collectPackageFiles(dir string, files *[]string) error {
 	}
 	for _, entry := range entries {
 		p := filepath.Join(dir, entry.Name())
-		if entry.IsDir() {
+		info, statErr := os.Stat(p)
+		if statErr == nil && info.IsDir() {
 			if e = collectPackageFiles(p, files); e != nil {
 				return e
 			}
