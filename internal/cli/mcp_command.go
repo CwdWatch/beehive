@@ -96,6 +96,59 @@ func loadMCPServers(m map[string]json.RawMessage) (map[string]json.RawMessage, e
 	}
 	return out, nil
 }
+
+// validMCPServerListings mirrors the typed settings decode used by the Rust
+// read-only commands: one malformed server makes the whole listing empty.
+func validMCPServerListings(servers map[string]json.RawMessage) bool {
+	for _, raw := range servers {
+		var fields map[string]json.RawMessage
+		if json.Unmarshal(raw, &fields) != nil || fields == nil {
+			return false
+		}
+		var kind string
+		if json.Unmarshal(fields["type"], &kind) != nil {
+			return false
+		}
+		required := "url"
+		switch kind {
+		case "http":
+			var config struct {
+				Bearer *string `json:"bearerTokenEnvVar"`
+				OAuth  bool    `json:"oauth"`
+			}
+			if json.Unmarshal(raw, &config) != nil || string(fields["oauth"]) == "null" {
+				return false
+			}
+		case "stdio":
+			required = "command"
+			var config struct {
+				Args *[]string `json:"args"`
+				Cwd  *string   `json:"cwd"`
+				Env  *map[string]struct {
+					Env *string `json:"env"`
+				} `json:"env"`
+			}
+			if json.Unmarshal(raw, &config) != nil {
+				return false
+			}
+			if config.Env != nil {
+				for _, ref := range *config.Env {
+					if ref.Env == nil {
+						return false
+					}
+				}
+			}
+		default:
+			return false
+		}
+		var value *string
+		if json.Unmarshal(fields[required], &value) != nil || value == nil {
+			return false
+		}
+	}
+	return true
+}
+
 func saveMCPSettings(m map[string]json.RawMessage, p string) error {
 	b, e := json.MarshalIndent(m, "", "  ")
 	if e != nil {
@@ -135,15 +188,19 @@ func RunMCPManagementCommand(args []string) int {
 		fmt.Fprintln(os.Stderr, "Error: Usage: mcp <add|list|get|remove>.")
 		return 1
 	}
+	readOnly := args[0] == "list" || args[0] == "get"
 	m, p, e := mcpSettings()
-	if e != nil {
+	if e != nil && !readOnly {
 		fmt.Fprintln(os.Stderr, "Error:", e)
 		return 1
 	}
 	servers, e := loadMCPServers(m)
-	if e != nil {
+	if e != nil && !readOnly {
 		fmt.Fprintln(os.Stderr, "Error:", e)
 		return 1
+	}
+	if readOnly && (e != nil || !validMCPServerListings(servers)) {
+		servers = nil
 	}
 	switch args[0] {
 	case "list":
