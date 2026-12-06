@@ -329,13 +329,11 @@ func saveWindowSnapshot(path string, snapshot windowSnapshot) error {
 			_ = os.Remove(tempName)
 		}
 	}()
-	if err = temp.Chmod(0600); err != nil {
+	data, err := json.Marshal(snapshot)
+	if err != nil {
 		return err
 	}
-	if err = json.NewEncoder(temp).Encode(snapshot); err != nil {
-		return err
-	}
-	if err = temp.Sync(); err != nil {
+	if _, err = temp.Write(data); err != nil {
 		return err
 	}
 	if err = temp.Close(); err != nil {
