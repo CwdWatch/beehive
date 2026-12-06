@@ -184,7 +184,7 @@ func (s *SessionFile) newChildUsageReceipt(entry SessionStoreEntry) (*Unconfirme
 	if err != nil {
 		return nil, err
 	}
-	encoded, err := json.Marshal(entry)
+	encoded, err := marshalSessionLine(entry)
 	if err != nil {
 		return nil, err
 	}

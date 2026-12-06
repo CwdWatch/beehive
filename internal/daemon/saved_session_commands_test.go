@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"os"
@@ -9,6 +10,27 @@ import (
 	"testing"
 	"time"
 )
+
+func TestSavedRenamePreservesRustJSONLStringEncoding(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "fixture.jsonl")
+	const stamp = "2026-01-01T00:00:00.000Z"
+	original := `{"type":"session","version":3,"id":"fixture","timestamp":"` + stamp + `","cwd":"/<repo>"}` + "\n" +
+		`{"type":"message","id":"row","parentId":null,"timestamp":"` + stamp + `","message":{"role":"user","content":"<tag> & \u2028 \\u003c","timestamp":1767225600000},"<extension>":true}` + "\n"
+	if err := os.WriteFile(path, []byte(original), 0640); err != nil {
+		t.Fatal(err)
+	}
+	if err := AppendSavedSessionName(path, "Stored <label> & é"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantPrefix := bytes.ReplaceAll([]byte(original), []byte(`\u2028`), []byte("\u2028"))
+	if !bytes.HasPrefix(got, wantPrefix) || !bytes.HasSuffix(got, []byte(`,"name":"Stored <label> & é"}`+"\n")) {
+		t.Fatalf("unexpected renamed transcript:\n%s", got)
+	}
+}
 
 func TestReservationKeyCanonicalizesParentPath(t *testing.T) {
 	root := t.TempDir()

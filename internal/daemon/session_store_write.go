@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -57,6 +58,51 @@ func (e SessionStoreEntry) MarshalJSON() ([]byte, error) {
 	return json.Marshal(out)
 }
 
+// marshalSessionLine uses Rust's literal encoding for HTML characters and Unicode
+// separators, including in nested RawMessages already escaped by encoding/json.
+func marshalSessionLine(value any) ([]byte, error) {
+	data, err := json.Marshal(value)
+	if err != nil {
+		return nil, err
+	}
+	first := bytes.IndexByte(data, '\\')
+	if first == -1 {
+		return data, nil
+	}
+	out := data[:first]
+	for i := first; i < len(data); {
+		if data[i] != '\\' {
+			out = append(out, data[i])
+			i++
+			continue
+		}
+		if i+6 <= len(data) {
+			var literal string
+			switch string(data[i : i+6]) {
+			case `\u003c`, `\u003C`:
+				literal = "<"
+			case `\u003e`, `\u003E`:
+				literal = ">"
+			case `\u0026`:
+				literal = "&"
+			case `\u2028`:
+				literal = "\u2028"
+			case `\u2029`:
+				literal = "\u2029"
+			}
+			if literal != "" {
+				out = append(out, literal...)
+				i += 6
+				continue
+			}
+		}
+		// Copy the complete escape so a literal backslash never starts a match.
+		out = append(out, data[i:i+2]...)
+		i += 2
+	}
+	return out, nil
+}
+
 // SessionHeaderLine encodes a session header with its discriminating type tag.
 func SessionHeaderLine(h SessionHeader) ([]byte, error) {
 	raw, err := json.Marshal(h)
@@ -73,7 +119,7 @@ func SessionHeaderLine(h SessionHeader) ([]byte, error) {
 	for _, key := range header.Keys {
 		out.Set(key, header.Values[key])
 	}
-	return json.Marshal(out)
+	return marshalSessionLine(out)
 }
 
 const sessionWorkClockEntryType = "session_work_clock"
@@ -157,7 +203,7 @@ func (s *SessionFile) persistEntryOrdered(kind string, fields map[string]json.Ra
 			_, err = f.Write([]byte{'\n'})
 		}
 	}
-	b, marshalErr := json.Marshal(e)
+	b, marshalErr := marshalSessionLine(e)
 	if err == nil {
 		err = marshalErr
 	}
@@ -206,7 +252,7 @@ func (s *SessionFile) Rewrite() error {
 			break
 		}
 		var b []byte
-		b, err = json.Marshal(e)
+		b, err = marshalSessionLine(e)
 		if err == nil {
 			_, err = f.Write(append(b, '\n'))
 		}
@@ -249,7 +295,7 @@ func (s *SessionFile) PersistAppended(start int) error {
 		return fmt.Errorf("append session: %w", err)
 	}
 	for _, entry := range s.Entries[start:] {
-		line, marshalErr := json.Marshal(entry)
+		line, marshalErr := marshalSessionLine(entry)
 		if marshalErr != nil {
 			err = marshalErr
 			break

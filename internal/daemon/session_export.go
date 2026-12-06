@@ -61,7 +61,7 @@ func exportHTMLSnapshot(store *SessionFile, systemPrompt *string, tools []json.R
 // encodeExportRow re-chains a copy of the row without changing its on-disk field order.
 func encodeExportRow(entry SessionStoreEntry, parent *string) ([]byte, error) {
 	entry.ParentID = parent
-	return json.Marshal(entry)
+	return marshalSessionLine(entry)
 }
 
 type jsonlExportSnapshot struct {
