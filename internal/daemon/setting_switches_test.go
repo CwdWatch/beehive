@@ -92,6 +92,32 @@ func TestCycleScopedModelDoesNotPersistItsPinnedThinkingSeparately(t *testing.T)
 	}
 }
 
+func TestCycleThinkingLevelReturnsJSONLevel(t *testing.T) {
+	dir := t.TempDir()
+	models := `{"providers":{"local":{"api":"openai-completions","baseUrl":"http://127.0.0.1:9/v1","apiKey":"test-key","models":[{"id":"reasoner","name":"Reasoner","reasoning":true}]}}}`
+	if err := os.WriteFile(filepath.Join(dir, "models.json"), []byte(models), 0600); err != nil {
+		t.Fatal(err)
+	}
+	engine, err := NewAgentSessionEngine(AgentEngineConfig{CWD: dir, AgentDir: dir, Provider: new("local"), Model: new("reasoner"), Thinking: new("low")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer engine.Close()
+	worker := NewWorker(WorkerConfig{AgentDir: dir}, engine)
+	worker.Core.Created, worker.Core.CWD = true, dir
+	response := worker.HandleCycleThinkingLevel()
+	if !response.Success {
+		t.Fatal(responseError(response))
+	}
+	var reply struct{ Data struct{ Level string } }
+	if err := json.Unmarshal(marshalDaemonResponse(response), &reply); err != nil {
+		t.Fatal(err)
+	}
+	if reply.Data.Level == "" || reply.Data.Level != engine.EffectiveThinkingLevel() {
+		t.Fatalf("cycle returned the wrong level: %+v", reply)
+	}
+}
+
 func TestCycleModelOnUnsupportedEngineFails(t *testing.T) {
 	w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
 	w.Core.Created = true

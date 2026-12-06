@@ -162,8 +162,7 @@ func (w *Worker) HandleCycleThinkingLevel() DaemonResponse {
 	if !result.Success {
 		return responseFailure(nil, command, result.Error, result.ErrorInfo)
 	}
-	data, _ := json.Marshal(map[string]string{"level": levels[index]})
-	return responseSuccess(nil, command, data)
+	return responseSuccess(nil, command, map[string]string{"level": levels[index]})
 }
 
 // HandleSetServiceTier records the requested tier and applies the model-supported effective tier.
