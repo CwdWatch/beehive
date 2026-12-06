@@ -248,6 +248,10 @@ func (e *AgentSessionEngine) runPromptInner(ctx context.Context, admission TurnA
 	}
 	expandTemplates := !request.SkipPromptTemplates
 	options := core.PromptOptions{StreamingBehavior: behavior, ExpandPromptTemplates: &expandTemplates, QueueIfBusy: behavior != nil, Batch: batch}
+	seats, releaseSeats := acquireRunOnceSeatState(handles.TurnAgent)
+	defer releaseSeats()
+	defer seats.enter()()
+	var parked, ownsRun atomic.Bool
 	var stopped atomic.Bool
 	var settledAssistant atomic.Pointer[agent.AssistantMessage]
 	var abortedAssistant atomic.Bool
@@ -257,6 +261,9 @@ func (e *AgentSessionEngine) runPromptInner(ctx context.Context, admission TurnA
 		trackedEmit = e.GoalTrackingEmit(emit)
 	}
 	subscription := handles.TurnAgent.Subscribe(func(event agent.AgentEvent, _ agent.AbortSignal) error {
+		if !ownsRun.Load() || parked.Load() {
+			return nil
+		}
 		if ctx.Err() != nil {
 			abortedAssistant.Store(true)
 			return ctx.Err()
@@ -342,18 +349,39 @@ func (e *AgentSessionEngine) runPromptInner(ctx context.Context, admission TurnA
 		return nil
 	})
 	defer subscription.Unsubscribe()
-	stopAbort := context.AfterFunc(ctx, handles.TurnAgent.Abort)
+	stopAbort := context.AfterFunc(ctx, func() {
+		if ownsRun.Load() {
+			handles.TurnAgent.Abort()
+		}
+	})
 	defer stopAbort()
 	attempt := func() (*agent.AssistantMessage, error) {
 		settledAssistant.Store(nil)
+		ownsRun.Store(!handles.TurnAgent.HasActiveRun())
+		var outcome core.PromptOutcome
 		var err error
 		if admission == ContinueTurn {
 			err = handles.TurnAgent.ContinueRun(ctx)
+		} else if custom != nil && behavior != nil {
+			outcome, err = live.PromptInjectedMessageWithBehavior(ctx, custom, *behavior)
 		} else if custom != nil {
-			_, err = live.PromptInjectedMessage(ctx, custom)
+			outcome, err = live.PromptInjectedMessage(ctx, custom)
 		} else {
-			_, err = live.PromptWithImages(ctx, request.Message, images, options)
+			outcome, err = live.PromptWithImages(ctx, request.Message, images, options)
 		}
+		if err != nil || outcome.Kind != core.PromptOutcomeQueued {
+			episode.attempted = settledAssistant.Load() != nil
+			ownsRun.Store(false)
+			return settledAssistant.Load(), err
+		}
+		ownsRun.Store(false)
+		settledAssistant.Store(nil)
+		kind, err := drainRunOnceQueuedDelivery(ctx, handles.TurnAgent, seats, &parked, &ownsRun, stopped.Load)
+		ownsRun.Store(false)
+		if kind != TurnOnceMessage {
+			return nil, err
+		}
+		episode.attempted = settledAssistant.Load() != nil
 		return settledAssistant.Load(), err
 	}
 	settings := core.NewSettingsManager(core.NewFileSettingsStorage(e.config.CWD, e.config.AgentDir))
@@ -368,7 +396,6 @@ func (e *AgentSessionEngine) runPromptInner(ctx context.Context, admission TurnA
 			admission = ContinueTurn
 		}
 		firstAttempt = false
-		episode.attempted = true
 		return attempt()
 	}
 	emitRetry := func(event core.AutoRetryEvent) error {
