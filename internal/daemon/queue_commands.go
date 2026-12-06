@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"encoding/json"
+	"strconv"
 )
 
 // queueWireLane parses the lane spelling used by mutate_queued_message.
@@ -31,8 +32,9 @@ func (w *Worker) HandleMutateQueuedMessage(payload map[string]any) map[string]an
 	if !ok {
 		return map[string]any{"success": false, "error": `mutate_queued_message requires lane "steering" or "followUp"`}
 	}
-	indexValue, ok := payload["index"].(float64)
-	if !ok || indexValue < 0 || indexValue != float64(uint64(indexValue)) {
+	indexNumber, _ := payload["index"].(json.Number)
+	indexValue, err := strconv.ParseUint(indexNumber.String(), 10, 64)
+	if err != nil {
 		return map[string]any{"success": false, "error": "mutate_queued_message requires an index"}
 	}
 	mutation, ok := payload["mutation"].(map[string]any)
@@ -44,7 +46,10 @@ func (w *Worker) HandleMutateQueuedMessage(payload map[string]any) map[string]an
 		return map[string]any{"success": false, "error": `mutate_queued_message requires mutation.type "delete", "move", or "replace"`}
 	}
 	expected, _ := payload["expectedText"].(string)
-	index := int(indexValue)
+	index := -1
+	if indexValue <= uint64(^uint(0)>>1) {
+		index = int(indexValue)
+	}
 	status, changed := w.mutateQueueLane(lane, index, expected, mutation, kind)
 	if !changed {
 		return map[string]any{"success": true, "data": map[string]any{"status": status}}
@@ -80,7 +85,7 @@ func (w *Worker) mutateQueueLane(lane Lane, index int, expected string, mutation
 			*dest = EnqueuePriority(*dest, item)
 		}
 	}
-	w.clearWithdrawnProgressNote()
+	w.clearWithdrawnProgressNoteLocked()
 	return status, true
 }
 
@@ -106,10 +111,10 @@ func mutateQueuedLane(queue *[]QueuedItem, index int, expected string, mutation 
 		*queue = append(lane[:index], lane[index+1:]...)
 	case "move":
 		direction := queueIntValue(mutation["direction"])
-		target := index + direction
-		if direction == 0 || target < 0 || target >= len(lane) {
+		if direction == 0 || direction < -int64(index) || direction >= int64(len(lane)-index) {
 			return "rejected"
 		}
+		target := index + int(direction)
 		lane[index], lane[target] = lane[target], lane[index]
 	case "replace":
 		if len(item.CustomMessage) != 0 || item.AgentMessage != nil {
@@ -131,18 +136,13 @@ func mutateQueuedLane(queue *[]QueuedItem, index int, expected string, mutation 
 	return "applied"
 }
 
-func queueIntValue(value any) int {
-	switch n := value.(type) {
-	case float64:
-		return int(n)
-	case int:
-		return n
-	case json.Number:
-		i, _ := n.Int64()
-		return int(i)
-	default:
+func queueIntValue(value any) int64 {
+	number, _ := value.(json.Number)
+	result, err := number.Int64()
+	if err != nil {
 		return 0
 	}
+	return result
 }
 func parseQueuedImages(value any) []PromptImage {
 	payload, err := json.Marshal(map[string]any{"images": value})

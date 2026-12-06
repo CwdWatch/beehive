@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -441,9 +442,11 @@ func (w *Worker) DispatchCommand(ctx context.Context, command string, payload js
 		}
 		return w.HandleQueue(payload, lane)
 	case WorkerHandlerHandleMutateQueuedMessage:
-		message, failure := workerCommandObject(payload, command, "queued message")
-		if failure != nil {
-			return *failure
+		var message map[string]any
+		decoder := json.NewDecoder(bytes.NewReader(payload))
+		decoder.UseNumber()
+		if !json.Valid(payload) || decoder.Decode(&message) != nil {
+			return responseFailure(nil, command, "invalid queued message payload", nil)
 		}
 		return workerHandlerResponse(command, w.HandleMutateQueuedMessage(message))
 	case WorkerHandlerHandleRefine:

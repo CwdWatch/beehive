@@ -1,12 +1,27 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
 
 	"github.com/csmoke66/beehive/internal/core"
 )
+
+func TestQueueMoveRequiresAnIntegerDirection(t *testing.T) {
+	for _, tc := range []struct{ direction, want string }{{"1.9", "first"}, {"1.0", "first"}, {"1e0", "first"}, {"1", "second"}} {
+		t.Run(tc.direction, func(t *testing.T) {
+			worker := NewWorker(WorkerConfig{}, nil)
+			worker.Core.Created = true
+			worker.Core.Steering = []QueuedItem{{Message: "first"}, {Message: "second"}}
+			reply := worker.DispatchCommand(context.Background(), "mutate_queued_message", json.RawMessage(`{"lane":"steering","index":0,"expectedText":"first","mutation":{"type":"move","direction":`+tc.direction+`}}`))
+			if !reply.Success || worker.Snapshot().Steering[0].Message != tc.want {
+				t.Fatalf("direction %s: queue=%+v, response=%+v", tc.direction, worker.Snapshot().Steering, reply)
+			}
+		})
+	}
+}
 
 func TestQueuePriorityPreservesEqualFIFOAndExistingOrder(t *testing.T) {
 	queue := []QueuedItem{{Message: "a", Priority: PriorityPinned}, {Message: "b", Priority: PriorityBackground}, {Message: "c", Priority: PriorityBackground}}
