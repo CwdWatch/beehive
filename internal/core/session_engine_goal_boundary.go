@@ -73,7 +73,7 @@ func (s *SessionEngine) LatestSettledAssistant() *agent.AssistantMessage {
 }
 
 // ConsultGoalContinuation applies the settled-turn continuation state machine.
-func (s *SessionEngine) ConsultGoalContinuation(trigger ContinuationTrigger, workUnsettled bool) GoalContinuationDecision {
+func (s *SessionEngine) ConsultGoalContinuation(trigger ContinuationTrigger, blockers GoalContinuationBlockers) GoalContinuationDecision {
 	s.goalMu.Lock()
 	defer s.goalMu.Unlock()
 	if s.Session == nil || s.Session.Session == nil || s.GoalDriver == nil {
@@ -81,7 +81,7 @@ func (s *SessionEngine) ConsultGoalContinuation(trigger ContinuationTrigger, wor
 	}
 	lastTurn := s.LatestSettledAssistant()
 	runtime := &SessionRuntime{goalDriver: s.GoalDriver}
-	decision := ConsultGoalContinuation(runtime, s.Session.Session, lastTurn, trigger, workUnsettled)
+	decision := ConsultGoalContinuation(runtime, s.Session.Session, lastTurn, trigger, blockers)
 	if decision.DropFailedPair {
 		s.Session.DropFailedGoalContinuation()
 	}

@@ -224,7 +224,7 @@ func (s *PrintGoalSurface) NaturalContinuation(ctx context.Context, engine *core
 		return GoalContinuationDecision{Kind: GoalContinuationRequestedCompaction}, nil
 	}
 	threshold := engine.Session.AutoCompactionDue(model)
-	decision := engine.ConsultGoalContinuation(core.ContinuationTriggerTurnEnd, unsettled)
+	decision := engine.ConsultGoalContinuation(core.ContinuationTriggerTurnEnd, core.GoalContinuationBlockers{WorkUnsettled: unsettled})
 	switch decision.Kind {
 	case "owed":
 		return GoalContinuationDecision{Kind: GoalContinuationHeldForRLMWork}, nil

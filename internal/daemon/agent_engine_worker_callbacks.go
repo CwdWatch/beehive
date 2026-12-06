@@ -69,7 +69,7 @@ func (e *AgentSessionEngine) AdmitGoal(work any) {
 	}
 }
 
-func (e *AgentSessionEngine) refreshGoalContinuationWork() bool {
+func (e *AgentSessionEngine) refreshGoalContinuationWork() core.GoalContinuationBlockers {
 	callbacks := e.WorkerCallbacks()
 	inputQueued := callbacks.GoalAdmissionProbe != nil && callbacks.GoalAdmissionProbe()
 	var children uint64
@@ -94,7 +94,7 @@ func (e *AgentSessionEngine) refreshGoalContinuationWork() bool {
 		e.goalContinuation.UpdateWork(inputQueued, children, bash)
 		e.goalContinuation.UpdateAwaitingChildReplies(awaitingReply)
 	}
-	return inputQueued || children > 0 || awaitingReply > 0 || bash > 0
+	return core.GoalContinuationBlockers{InputQueued: inputQueued, WorkUnsettled: children > 0 || awaitingReply > 0 || bash > 0}
 }
 
 // RetryGoalContinuation reevaluates queued-input, child, and bash gates after a lifecycle event.
@@ -102,8 +102,8 @@ func (e *AgentSessionEngine) RetryGoalContinuation() bool {
 	if e.goalContinuation == nil || e.WorkerCallbacks().GoalAdmission == nil {
 		return false
 	}
-	workUnsettled := e.refreshGoalContinuationWork()
-	minted := e.retryOwedGoalContinuation(workUnsettled)
+	blockers := e.refreshGoalContinuationWork()
+	minted := e.retryOwedGoalContinuation(blockers)
 	held := e.goalContinuation.RetryHeld()
 	return minted || held
 }

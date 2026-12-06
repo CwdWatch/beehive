@@ -34,8 +34,14 @@ func GoalMinted(message *types.CustomMessage, drop bool) GoalContinuationDecisio
 	return GoalContinuationDecision{Kind: "minted", Message: message, DropFailedPair: drop}
 }
 
-// ConsultGoalContinuation applies goal ownership, unsettled-work, and mint gates in order.
-func ConsultGoalContinuation(runtime *SessionRuntime, session *SessionManager, lastTurn *agent.AssistantMessage, trigger ContinuationTrigger, workUnsettled bool) GoalContinuationDecision {
+// GoalContinuationBlockers distinguishes input that owns the next boundary from work that requires a retry.
+type GoalContinuationBlockers struct {
+	InputQueued   bool
+	WorkUnsettled bool
+}
+
+// ConsultGoalContinuation applies goal ownership, queued-input, unsettled-work, and mint gates in order.
+func ConsultGoalContinuation(runtime *SessionRuntime, session *SessionManager, lastTurn *agent.AssistantMessage, trigger ContinuationTrigger, blockers GoalContinuationBlockers) GoalContinuationDecision {
 	runtime.mu.Lock()
 	defer runtime.mu.Unlock()
 	driver := runtime.GoalDriver()
@@ -48,7 +54,10 @@ func ConsultGoalContinuation(runtime *SessionRuntime, session *SessionManager, l
 	if trigger == ContinuationTriggerOwedRetry && !driver.OwesContinuation() {
 		return GoalNothingOwed()
 	}
-	if workUnsettled {
+	if blockers.InputQueued {
+		return GoalNotMinted(false)
+	}
+	if blockers.WorkUnsettled {
 		driver.MarkContinuationOwed()
 		return GoalOwed()
 	}

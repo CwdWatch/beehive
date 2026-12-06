@@ -508,8 +508,8 @@ func (e *AgentSessionEngine) runPromptInner(ctx context.Context, admission TurnA
 			}
 			if boundary.Disposition == BoundaryStoppedForCompaction {
 				if boundary.Compacted {
-					workUnsettled := e.refreshGoalContinuationWork()
-					_, err := e.admitGoalContinuation(ctx, core.ContinuationTriggerTurnEnd, workUnsettled)
+					blockers := e.refreshGoalContinuationWork()
+					_, err := e.admitGoalContinuation(ctx, core.ContinuationTriggerTurnEnd, blockers)
 					return err
 				}
 				return nil
@@ -518,8 +518,8 @@ func (e *AgentSessionEngine) runPromptInner(ctx context.Context, admission TurnA
 				return context.Canceled
 			}
 		}
-		workUnsettled := e.refreshGoalContinuationWork()
-		if _, err := e.admitGoalContinuation(ctx, core.ContinuationTriggerTurnEnd, workUnsettled); err != nil {
+		blockers := e.refreshGoalContinuationWork()
+		if _, err := e.admitGoalContinuation(ctx, core.ContinuationTriggerTurnEnd, blockers); err != nil {
 			return errors.Join(promptErr, err)
 		}
 	}

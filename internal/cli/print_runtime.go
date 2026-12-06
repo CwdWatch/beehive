@@ -1017,7 +1017,7 @@ func runPromptsAndEmit(ctx context.Context, engine *core.SessionEngine, model ty
 			if drained {
 				continue
 			}
-			decision := engine.ConsultGoalContinuation(core.ContinuationTriggerOwedRetry, false)
+			decision := engine.ConsultGoalContinuation(core.ContinuationTriggerOwedRetry, core.GoalContinuationBlockers{})
 			switch decision.Kind {
 			case "minted":
 				goal.publishGoal(engine, false)

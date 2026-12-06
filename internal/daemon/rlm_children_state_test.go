@@ -45,7 +45,7 @@ func TestGoalContinuationWaitsForChildSettleAndNoReplyNotice(t *testing.T) {
 				t.Errorf("awaiting child reply = %v, want %v", got, tc.want)
 			}
 			engine := &AgentSessionEngine{children: children}
-			if got := engine.refreshGoalContinuationWork(); got != tc.want {
+			if got := engine.refreshGoalContinuationWork().WorkUnsettled; got != tc.want {
 				t.Errorf("goal waits for child = %v, want %v", got, tc.want)
 			}
 		})
@@ -60,11 +60,11 @@ func TestEngineMarksTheActiveChildReplyInGoalProbe(t *testing.T) {
 	})
 	engine := &AgentSessionEngine{children: children}
 	engine.MarkChildReply("unrelated")
-	if !engine.refreshGoalContinuationWork() {
+	if !engine.refreshGoalContinuationWork().WorkUnsettled {
 		t.Fatal("an unrelated sender released the child gate")
 	}
 	engine.MarkChildReply("active")
-	if engine.refreshGoalContinuationWork() {
+	if engine.refreshGoalContinuationWork().WorkUnsettled {
 		t.Fatal("the tracked child's reply did not release the child gate")
 	}
 }

@@ -240,7 +240,7 @@ func goalUpdateForHandles(handles *BuiltHandles) json.RawMessage {
 	return handles.publishGoal(&goal)
 }
 
-func (e *AgentSessionEngine) mintGoalContinuation(ctx context.Context, trigger core.ContinuationTrigger, workUnsettled bool) (*GoalContinuation, error) {
+func (e *AgentSessionEngine) mintGoalContinuation(ctx context.Context, trigger core.ContinuationTrigger, blockers core.GoalContinuationBlockers) (*GoalContinuation, error) {
 	if ctx != nil {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -250,7 +250,7 @@ func (e *AgentSessionEngine) mintGoalContinuation(ctx context.Context, trigger c
 	if handles == nil || handles.AutonomousBoundary.Session == nil {
 		return nil, nil
 	}
-	decision := handles.AutonomousBoundary.Session.ConsultGoalContinuation(trigger, workUnsettled)
+	decision := handles.AutonomousBoundary.Session.ConsultGoalContinuation(trigger, blockers)
 	if decision.Message == nil {
 		return nil, nil
 	}
@@ -266,11 +266,11 @@ func (e *AgentSessionEngine) mintGoalContinuation(ctx context.Context, trigger c
 	}, nil
 }
 
-func (e *AgentSessionEngine) admitGoalContinuation(ctx context.Context, trigger core.ContinuationTrigger, workUnsettled bool) (bool, error) {
+func (e *AgentSessionEngine) admitGoalContinuation(ctx context.Context, trigger core.ContinuationTrigger, blockers core.GoalContinuationBlockers) (bool, error) {
 	if e.goalContinuation == nil || e.WorkerCallbacks().GoalAdmission == nil {
 		return false, nil
 	}
-	continuation, err := e.mintGoalContinuation(ctx, trigger, workUnsettled)
+	continuation, err := e.mintGoalContinuation(ctx, trigger, blockers)
 	if err != nil || continuation == nil {
 		return false, err
 	}
@@ -283,8 +283,8 @@ func (e *AgentSessionEngine) admitGoalContinuation(ctx context.Context, trigger 
 	return true, nil
 }
 
-func (e *AgentSessionEngine) retryOwedGoalContinuation(workUnsettled bool) bool {
-	minted, err := e.admitGoalContinuation(context.Background(), core.ContinuationTriggerOwedRetry, workUnsettled)
+func (e *AgentSessionEngine) retryOwedGoalContinuation(blockers core.GoalContinuationBlockers) bool {
+	minted, err := e.admitGoalContinuation(context.Background(), core.ContinuationTriggerOwedRetry, blockers)
 	if err != nil {
 		log.Printf("beehive: failed to mint owed goal continuation: %v", err)
 	}
@@ -299,8 +299,8 @@ func (e *AgentSessionEngine) installGoalContinuationHooks() {
 					return nil, err
 				}
 			}
-			workUnsettled := e.refreshGoalContinuationWork()
-			return e.mintGoalContinuation(ctx, core.ContinuationTriggerTurnEnd, workUnsettled)
+			blockers := e.refreshGoalContinuationWork()
+			return e.mintGoalContinuation(ctx, core.ContinuationTriggerTurnEnd, blockers)
 		},
 		func() {
 			if handles := e.BuiltHandles(); handles != nil && handles.AutonomousBoundary.Session != nil {
