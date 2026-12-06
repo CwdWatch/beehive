@@ -1,6 +1,9 @@
 package daemon
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"strings"
+)
 
 const AcpListPageFiles uint64 = 100
 
@@ -68,46 +71,46 @@ func AcpAssistantEvents(message map[string]any) []map[string]any {
 	return events
 }
 
-// AcpHistoryUpdates replays the stored conversation as ACP update values.
-// It preserves user text, assistant text/thinking and tool-call/result order.
-func AcpHistoryUpdates(messages []map[string]any) []map[string]any {
+// AcpHistoryUpdates replays stored messages through the same mapping as live events.
+func AcpHistoryUpdates(messages []map[string]any, mapping *AcpWireMappingState) []map[string]any {
 	updates := []map[string]any{}
 	for _, message := range messages {
+		var events []map[string]any
 		switch message["role"] {
 		case "user":
 			if text := acpContentText(message["content"]); text != "" {
-				updates = append(updates, map[string]any{"sessionUpdate": "user_message_chunk", "content": map[string]any{"type": "text", "text": text}})
+				updates = append(updates, AcpUserMessageChunk(NewAcpTextBlock(text)).ToBareValue())
 			}
+			continue
 		case "assistant":
-			for _, event := range AcpAssistantEvents(message) {
-				switch event["type"] {
-				case "message_update":
-					delta := event["assistantMessageEvent"].(map[string]any)
-					kind := map[string]string{"text_delta": "agent_message_chunk", "thinking_delta": "agent_thought_chunk"}[delta["type"].(string)]
-					updates = append(updates, map[string]any{"sessionUpdate": kind, "content": map[string]any{"type": "text", "text": delta["delta"]}})
-				case "tool_execution_start":
-					updates = append(updates, map[string]any{"sessionUpdate": "tool_call", "toolCallId": event["toolCallId"], "title": event["toolName"], "rawInput": event["args"]})
-				}
-			}
+			events = AcpAssistantEvents(message)
 		case "toolResult":
-			updates = append(updates, map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": message["toolCallId"], "status": "completed", "content": message["content"], "isError": message["isError"]})
+			events = []map[string]any{{"type": "tool_execution_end", "toolCallId": message["toolCallId"], "result": map[string]any{"content": message["content"], "details": message["details"]}, "isError": message["isError"]}}
+		}
+		for _, event := range events {
+			for _, update := range AcpWireUpdates(event, mapping) {
+				updates = append(updates, update.ToBareValue())
+			}
 		}
 	}
 	return updates
 }
 func acpContentText(value any) string {
+	if text, ok := value.(string); ok {
+		return text
+	}
 	blocks, _ := value.([]any)
-	var text string
+	var texts []string
 	for _, raw := range blocks {
 		b, ok := raw.(map[string]any)
 		if !ok || b["type"] != "text" {
 			continue
 		}
-		if s, ok := b["text"].(string); ok {
-			text += s
+		if text, ok := b["text"].(string); ok {
+			texts = append(texts, text)
 		}
 	}
-	return text
+	return strings.Join(texts, " ")
 }
 
 // AcpSavedSessionBackend is the catalog/session portion of the daemon wire API.

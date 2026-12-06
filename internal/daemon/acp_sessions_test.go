@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"encoding/json"
 	"path/filepath"
 	"reflect"
 	"testing"
@@ -20,9 +21,32 @@ func TestAcpSessionInfoFiltersEmptyAndSubagentRows(t *testing.T) {
 }
 func TestAcpHistoryReplayOrder(t *testing.T) {
 	messages := []map[string]any{{"role": "user", "content": []any{map[string]any{"type": "text", "text": "x"}}}, {"role": "assistant", "content": []any{map[string]any{"type": "thinking", "thinking": "t"}, map[string]any{"type": "text", "text": "a"}, map[string]any{"type": "toolCall", "id": "c", "name": "bash", "arguments": map[string]any{}}}}, {"role": "toolResult", "toolCallId": "c"}}
-	got := AcpHistoryUpdates(messages)
+	got := AcpHistoryUpdates(messages, &AcpWireMappingState{})
 	if len(got) != 5 || got[0]["sessionUpdate"] != "user_message_chunk" || got[1]["sessionUpdate"] != "agent_thought_chunk" || got[2]["sessionUpdate"] != "agent_message_chunk" || got[3]["sessionUpdate"] != "tool_call" || got[4]["sessionUpdate"] != "tool_call_update" {
 		t.Fatalf("%v", got)
+	}
+}
+
+func TestAcpHistoryProjectionUsesLiveMapping(t *testing.T) {
+	messages := []map[string]any{
+		{"role": "user", "content": "hello"},
+		{"role": "user", "content": []any{map[string]any{"type": "text", "text": "one"}, map[string]any{"type": "text", "text": "two"}}},
+		{"role": "assistant", "content": []any{map[string]any{"type": "thinking", "thinking": "plan"}, map[string]any{"type": "text", "text": "running"}, map[string]any{"type": "toolCall", "id": "c", "name": "python_repl", "arguments": map[string]any{"code": "1/0", "hidden": true}}}},
+		{"role": "toolResult", "toolCallId": "c", "content": []any{map[string]any{"type": "text", "text": "error"}}, "isError": true},
+	}
+	mapping := &AcpWireMappingState{}
+	got := AcpHistoryUpdates(messages, mapping)
+	encoded, err := json.Marshal(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = `[{"content":{"type":"text","text":"hello"},"sessionUpdate":"user_message_chunk"},{"content":{"type":"text","text":"one two"},"sessionUpdate":"user_message_chunk"},{"content":{"type":"text","text":"plan"},"messageId":"beehive-assistant-1","sessionUpdate":"agent_thought_chunk"},{"content":{"type":"text","text":"running"},"messageId":"beehive-assistant-1","sessionUpdate":"agent_message_chunk"},{"kind":"execute","rawInput":{"code":"1/0"},"sessionUpdate":"tool_call","status":"in_progress","title":"Python cell","toolCallId":"c"},{"content":[{"type":"content","content":{"type":"text","text":"error"}}],"sessionUpdate":"tool_call_update","status":"failed","toolCallId":"c"}]`
+	if string(encoded) != want {
+		t.Fatalf("got %s, want %s", encoded, want)
+	}
+	next := AcpWireUpdates(map[string]any{"type": "message_update", "message": map[string]any{"role": "assistant"}, "assistantMessageEvent": map[string]any{"type": "text_delta", "delta": "next"}}, mapping)
+	if next[0]["messageId"] != "beehive-assistant-2" {
+		t.Fatalf("mapping was not retained: %#v", next)
 	}
 }
 

@@ -505,7 +505,7 @@ func AcpAdmitSession(id any, params map[string]any, binding AcpDaemonBinding, hi
 	if requested, ok := params["cwd"].(string); ok && requested != "" && !AcpSameCwd(requested, binding.Cwd) {
 		result["_meta"] = map[string]any{BeehiveMetaNamespace: map[string]any{"cwd": map[string]any{"requested": requested, "actual": binding.Cwd}}}
 	}
-	for _, update := range AcpHistoryUpdates(history) {
+	for _, update := range AcpHistoryUpdates(history, &hosted.Mapping) {
 		_ = producer.Publish(update, 0, BeehiveEvent, nil)
 	}
 	if !state.AcpAdmitHostedSession(hosted) {
