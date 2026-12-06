@@ -75,8 +75,21 @@ func ReadJobsState(path string) CronJobsState {
 		if !hasRequiredJSONStringFields(object, "id", "status", "activeSessionId", "sessionId", "sessionFile", "cwd", "prompt", "createdAt", "updatedAt") {
 			return
 		}
+		// serde accepts only the declared spelling of optional metadata fields.
+		// encoding/json otherwise also accepts case-insensitive aliases.
+		for key := range object {
+			for _, canonical := range []string{"source", "runtimeKind", "deliveryMode", "label", "nextRunAt", "lastRunAt", "lastSkippedAt", "lastError", "runCount"} {
+				if key != canonical && strings.EqualFold(key, canonical) {
+					delete(object, key)
+				}
+			}
+		}
+		canonicalItem, err := json.Marshal(object)
+		if err != nil {
+			return
+		}
 		var job AgentCronJob
-		if json.Unmarshal(item, &job) != nil {
+		if json.Unmarshal(canonicalItem, &job) != nil {
 			return
 		}
 		if rawMode, ok := object["deliveryMode"]; ok && string(bytes.TrimSpace(rawMode)) != "null" {

@@ -5,8 +5,22 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 )
+
+func TestReadJobsStateIgnoresNoncanonicalMetadataNames(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "jobs.json")
+	fixture := `{"jobs":[{"id":"job","status":"active","activeSessionId":"live","sessionId":"session","sessionFile":"/session","cwd":"/","prompt":"run","schedule":{"kind":"once","expression":"in 1m"},"createdAt":"2023-11-14T22:13:20.000Z","updatedAt":"2023-11-14T22:13:20.000Z","source":"cron","Source":"heartbeat","RuntimeKind":"agent","DeliveryMode":"invalid","Label":"alias","RunCount":99}],"dispatches":[]}`
+	if err := os.WriteFile(path, []byte(fixture), 0600); err != nil {
+		t.Fatal(err)
+	}
+	got := ReadJobsState(path)
+	want := CronJobsState{Jobs: []AgentCronJob{{ID: "job", Status: JobStatusActive, Source: stringPtr("cron"), ActiveSessionID: "live", SessionID: "session", SessionFile: "/session", Cwd: "/", Prompt: "run", Schedule: AgentCronSchedule{Kind: ScheduleKindOnce, Expression: "in 1m"}, CreatedAt: "2023-11-14T22:13:20.000Z", UpdatedAt: "2023-11-14T22:13:20.000Z"}}, Dispatches: []AgentCronDispatchRecord{}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("decoded state = %#v, want %#v", got, want)
+	}
+}
 
 func TestIsoFromMillisUsesFixedMillisecondPrecision(t *testing.T) {
 	if got := IsoFromMillis(0); got != "1970-01-01T00:00:00.000Z" {
