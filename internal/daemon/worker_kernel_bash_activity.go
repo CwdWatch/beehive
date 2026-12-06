@@ -48,9 +48,11 @@ func (w *Worker) HandleKernelBashActivity(ctx context.Context, command string, p
 	lines := uint64(50)
 	if action == "tail" {
 		if raw, ok := fields["lines"]; ok {
-			if err := json.Unmarshal(raw, &lines); err != nil || lines < 1 || lines > 200 {
+			var requested *uint64
+			if err := json.Unmarshal(raw, &requested); err != nil || requested == nil || *requested < 1 || *requested > 200 {
 				return responseFailure(nil, command, "lines must be between 1 and 200", nil)
 			}
+			lines = *requested
 		}
 	}
 	result, err := engine.BashActivity(ctx, action, activityID, lines)
