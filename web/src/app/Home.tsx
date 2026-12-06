@@ -38,7 +38,7 @@ export function Home({ continuation }: { continuation?: Extract<Route, { name: "
           <div className="mb-6 rounded-lg border border-line bg-surface p-3">
             <p className="mb-2 text-[13px] text-muted">Most recent session for this directory: {continuation.id}</p>
             <button className="bh-btn bh-btn-primary" disabled={opening} onClick={() => void continueRecent()}>Continue session</button>{" "}
-            <button className="bh-btn" onClick={() => navigate({ name: "sessions" })}>Pick another</button>
+            <button className="bh-btn" onClick={() => navigate({ name: "sessions", picker: true, pickerLaunch: continuation.launch, sessionDir: continuation.sessionDir })}>Pick another</button>
           </div>
         ) : null}
         <ul className="mx-auto max-w-xs divide-y divide-line rounded-lg border border-line bg-surface text-left text-[12px]">

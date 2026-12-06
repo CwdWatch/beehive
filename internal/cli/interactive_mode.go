@@ -73,7 +73,7 @@ func continueSessionFragment(options *RunOptions) string {
 	if !ok {
 		return ""
 	}
-	return "#/sessions?" + (url.Values{"continue": {header.ID}, "path": {file}, "cwd": {cwd}}).Encode()
+	return "#/sessions?" + (url.Values{"continue": {header.ID}, "path": {file}, "cwd": {cwd}, "sessionDir": {filepath.Dir(file)}}).Encode()
 }
 
 func startInteractiveSession(socket string, options *RunOptions) (string, error) {
