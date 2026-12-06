@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"sync"
 	"testing"
+	"time"
 )
 
 func TestAcpFrameOrderPrefixAdmitsAndRefusesPrompt(t *testing.T) {
@@ -134,6 +135,66 @@ func TestAttachedAcpCompletesReservedClose(t *testing.T) {
 	}
 	if !backend.paused || state.Session != nil || state.ClosedInputPauseID != "held" || !state.AcpReserveSessionSlot() {
 		t.Fatal("close did not retain its pause and release the hosted slot")
+	}
+}
+
+type inheritedPauseFixture struct {
+	AcpSessionAdmissionBackend
+	released chan string
+	resume   chan struct{}
+}
+
+func (*inheritedPauseFixture) ConnectionState(string) (map[string]any, error)      { return nil, nil }
+func (*inheritedPauseFixture) AvailableModels(string) ([]PickerModelChoice, error) { return nil, nil }
+func (*inheritedPauseFixture) RlmChildren(string) ([]map[string]any, error)        { return nil, nil }
+func (b *inheritedPauseFixture) ReleaseInputPause(_, id string) error {
+	b.released <- id
+	<-b.resume
+	return nil
+}
+
+func TestAcpReloadInheritsPauseBeforeReplyAndDoesNotClearNewClose(t *testing.T) {
+	binding := AcpDaemonBinding{SessionID: "saved", ActiveSessionID: "active"}
+	state := NewAcpDaemonState(binding)
+	state.ClosedInputPauseID, state.ClosedInputPauseKey = "old-pause", "old-key"
+	backend := &inheritedPauseFixture{released: make(chan string, 1), resume: make(chan struct{})}
+	sink := make(AcpFrameSink, 1)
+	admitted := make(chan bool, 1)
+	go func() { admitted <- AcpAdmitSession(1, nil, binding, nil, true, state, backend, sink) }()
+	defer close(backend.resume)
+	select {
+	case id := <-backend.released:
+		if id != "old-pause" {
+			t.Fatalf("released %q", id)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("admission did not release the previous pause")
+	}
+	select {
+	case reply := <-sink:
+		if _, ok := reply["result"]; !ok {
+			t.Fatalf("admission failed: %+v", reply)
+		}
+	default:
+		t.Fatal("admission did not acknowledge before release")
+	}
+	state.mu.Lock()
+	id, key := state.Session.InputPauseID, state.Session.InputPauseKey
+	// Simulate another close completing while the old release is in flight.
+	state.Session = nil
+	state.ClosedInputPauseID, state.ClosedInputPauseKey = "new-pause", "new-key"
+	state.mu.Unlock()
+	if id != "old-pause" || key != "old-key" {
+		t.Errorf("reloaded session inherited (%q, %q), want the old pause", id, key)
+	}
+	backend.resume <- struct{}{}
+	if !<-admitted {
+		t.Fatal("admission failed")
+	}
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	if state.ClosedInputPauseID != "new-pause" || state.ClosedInputPauseKey != "new-key" {
+		t.Fatalf("old release cleared newer pause: %q %q", state.ClosedInputPauseID, state.ClosedInputPauseKey)
 	}
 }
 

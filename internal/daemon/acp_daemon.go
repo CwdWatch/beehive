@@ -533,15 +533,29 @@ func AcpAdmitSession(id any, params map[string]any, binding AcpDaemonBinding, hi
 			_ = producer.Publish(update, 0, BeehiveEvent, nil)
 		}
 	}
+	state.mu.Lock()
+	pauseID, pauseKey := hosted.InputPauseID, hosted.InputPauseKey
+	state.mu.Unlock()
 	if isLoad {
 		producer.CommitSessionNewResponse()
 	}
 	sendAcpFrame(sink, AcpJSONRPCResponse(id, result))
-	if pauseID := state.ClosedInputPauseID; pauseID != "" {
-		if backend.ReleaseInputPause(binding.ActiveSessionID, pauseID) == nil {
+	if pauseID != "" {
+		releaseErr := backend.ReleaseInputPause(binding.ActiveSessionID, pauseID)
+		state.mu.Lock()
+		if releaseErr == nil && state.ClosedInputPauseID == pauseID && state.ClosedInputPauseKey == pauseKey {
 			state.ClosedInputPauseID = ""
 			state.ClosedInputPauseKey = ""
 		}
+		if state.Session == hosted && hosted.InputPauseID == pauseID && hosted.InputPauseKey == pauseKey {
+			if releaseErr == nil {
+				hosted.InputPauseID = ""
+				hosted.InputPauseKey = ""
+			} else {
+				hosted.StopFailure = releaseErr.Error()
+			}
+		}
+		state.mu.Unlock()
 	}
 	producer.CommitSessionNewResponse()
 	admitted = true
@@ -571,6 +585,10 @@ func (s *AcpDaemonState) AcpAdmitHostedSession(session *AcpHostedSession) bool {
 	defer s.mu.Unlock()
 	if !s.SessionNewInFlight || s.SessionCloseDone {
 		return false
+	}
+	if session.DaemonActiveSessionID == s.Binding.ActiveSessionID {
+		session.InputPauseID = s.ClosedInputPauseID
+		session.InputPauseKey = s.ClosedInputPauseKey
 	}
 	s.Session = session
 	s.SessionNewInFlight = false
