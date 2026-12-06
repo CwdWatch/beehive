@@ -7,6 +7,23 @@ import (
 	"github.com/csmoke66/beehive/internal/types"
 )
 
+func TestBuildSessionContextKeepsAncestryThroughMalformedCompaction(t *testing.T) {
+	entries := ParseSessionEntries(`{"type":"message","id":"a","parentId":null,"message":{"role":"user","content":"before","timestamp":1}}
+{"type":"compaction","id":"b","parentId":"a","summary":"malformed","firstKeptEntryId":""}
+{"type":"message","id":"c","parentId":"b","message":{"role":"user","content":"after","timestamp":2}}`)
+	if len(entries) != 3 || !entries[1].Unknown {
+		t.Fatalf("expected the malformed row to survive parsing as Unknown: %+v", entries)
+	}
+	got, err := json.Marshal(BuildSessionContext(entries, nil).Messages)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `[{"role":"user","content":"before","timestamp":1},{"role":"user","content":"after","timestamp":2}]`
+	if string(got) != want {
+		t.Fatalf("messages = %s, want %s", got, want)
+	}
+}
+
 func TestBuildSessionContextOmitsFingerprintWithoutDigest(t *testing.T) {
 	entries := ParseSessionEntries(`{"type":"compaction","id":"c","parentId":null,"timestamp":"2024-01-01T00:00:00Z","summary":"Résumé","firstKeptEntryId":"","tokensBefore":42,"harnessStateFingerprint":"orphan"}`)
 	context := BuildSessionContext(entries, nil)

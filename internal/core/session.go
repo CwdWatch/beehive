@@ -63,6 +63,9 @@ func buildSessionContext(entries []types.FileEntry, leafID *string) SessionConte
 	compactionPos := -1
 	for pos, index := range path {
 		entry := entries[index]
+		if entry.Unknown {
+			continue
+		}
 		switch entry.Type {
 		case "thinking_level_change":
 			context.ThinkingLevel = rawString(entry.Fields.Values, "thinkingLevel")
@@ -89,7 +92,7 @@ func buildSessionContext(entries []types.FileEntry, leafID *string) SessionConte
 	var newestDigestID, newestKernelID *string
 	for pos := len(path) - 1; pos >= 0; pos-- {
 		entry := entries[path[pos]]
-		if entry.Type != "custom_message" {
+		if entry.Unknown || entry.Type != "custom_message" {
 			continue
 		}
 		kind := rawString(entry.Fields.Values, "customType")
@@ -122,6 +125,9 @@ func buildSessionContext(entries []types.FileEntry, leafID *string) SessionConte
 	}
 	summaryYieldsSnapshot := newestDigestPos >= 0 && compactionPos >= 0 && newestDigestPos > compactionPos
 	appendMessage := func(entry types.FileEntry, target *[]types.AgentMessage) {
+		if entry.Unknown {
+			return
+		}
 		switch entry.Type {
 		case "message":
 			var message types.AgentMessage
