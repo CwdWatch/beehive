@@ -44,19 +44,10 @@ func (PrintRuntime) Run(options RunOptions) (int, error) {
 		code, err = runAcpMode(&options)
 	}
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error: %s\n", errorChainText(err))
+		fmt.Fprintf(os.Stderr, "Error: %s\n", err)
 		return 1, nil
 	}
 	return code, nil
-}
-
-func errorChainText(err error) string {
-	var chain []string
-	for err != nil {
-		chain = append(chain, err.Error())
-		err = errors.Unwrap(err)
-	}
-	return strings.Join(chain, ": ")
 }
 
 // HeadlessEmbedding identifies the owner of per-engine callbacks and resources.

@@ -2,6 +2,8 @@ package cli
 
 import (
 	"encoding/json"
+	"io"
+	"os"
 	"testing"
 
 	"github.com/csmoke66/beehive/internal/core"
@@ -9,6 +11,27 @@ import (
 
 	"github.com/csmoke66/beehive/internal/agent"
 )
+
+func TestPrintModeReportsMalformedFauxScriptOnce(t *testing.T) {
+	t.Setenv("BEEHIVE_FAUX_SCRIPT", "{")
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous := os.Stderr
+	os.Stderr = writer
+	defer func() { os.Stderr = previous }()
+	code, runErr := (PrintRuntime{}).Run(RunOptions{AppMode: AppModePrint, Session: SessionOptions{NoSession: true}})
+	writer.Close()
+	output, err := io.ReadAll(reader)
+	reader.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runErr != nil || code != 1 || string(output) != "Error: invalid BEEHIVE_FAUX_SCRIPT: unexpected end of JSON input\n" {
+		t.Fatalf("code = %d, error = %v, stderr = %q", code, runErr, output)
+	}
+}
 
 func TestSelectHeadlessModelUsesAuthenticatedDefaults(t *testing.T) {
 	available := []types.Model{{Provider: "other", ID: "first"}, {Provider: "fixture", ID: "selected"}}
