@@ -301,8 +301,12 @@ func (w *Worker) HandleCycleModel(payload json.RawMessage) DaemonResponse {
 	if active := e.ServiceTier(); active != nil {
 		tier = string(*active)
 	}
-	data, _ := json.Marshal(map[string]any{"model": next, "thinkingLevel": e.EffectiveThinkingLevel(), "serviceTier": tier, "isScoped": len(scoped) > 0})
-	return responseSuccess(nil, command, data)
+	return responseSuccess(nil, command, struct {
+		Model         types.Model `json:"model"`
+		ThinkingLevel string      `json:"thinkingLevel"`
+		ServiceTier   string      `json:"serviceTier"`
+		IsScoped      bool        `json:"isScoped"`
+	}{Model: next, ThinkingLevel: e.EffectiveThinkingLevel(), ServiceTier: tier, IsScoped: len(scoped) > 0})
 }
 
 func cycleModelIndex(current, count int, direction string) int {
