@@ -40,6 +40,31 @@ func TestPersistentShellDurationUsesStoredTimestampFormat(t *testing.T) {
 	}
 }
 
+func TestPersistentShellOutputTailNormalizesCRLF(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, persistentShellHome), 0700); err != nil {
+		t.Fatal(err)
+	}
+	shell := persistentShell{ID: "tail", PID: 12, StartID: "fixture", Command: "fixture", StartedAt: "2026-01-01T00:00:00Z", SessionID: "s"}
+	raw, err := json.Marshal(shell)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(persistentShellFile(dir, shell.ID, "json"), raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(persistentShellFile(dir, shell.ID, "out"), []byte("old\r\nnew\r\nlast\r"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := PersistentShellOutputTail(dir, shell.ID, 2)
+	if err != nil || got == nil {
+		t.Fatalf("missing tail: %v", err)
+	}
+	if *got != "new\nlast\r" {
+		t.Fatalf("tail = %q", *got)
+	}
+}
+
 func TestRegisteredPersistentShellsRequireRustRecordFields(t *testing.T) {
 	home := filepath.Join(t.TempDir(), persistentShellHome)
 	if err := os.Mkdir(home, 0o700); err != nil {

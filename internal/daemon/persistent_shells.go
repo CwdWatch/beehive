@@ -196,7 +196,8 @@ func PersistentShellOutputTail(agentDir, id string, lines int) (*string, error) 
 	if err != nil {
 		return nil, fmt.Errorf("could not read persistent shell output: %w", err)
 	}
-	all := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
+	text := strings.ReplaceAll(string(data), "\r\n", "\n")
+	all := strings.Split(strings.TrimSuffix(text, "\n"), "\n")
 	if len(data) == 0 {
 		all = nil
 	}
