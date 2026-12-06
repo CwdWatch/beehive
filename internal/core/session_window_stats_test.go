@@ -37,3 +37,28 @@ func TestWindowOlderPathStatsColdAndCached(t *testing.T) {
 		}
 	}
 }
+
+func TestWindowOlderUsageUsesExactFieldNames(t *testing.T) {
+	const fixture = `{"type":"session","id":"s","version":3,"cwd":"/tmp","timestamp":"2026-01-01T00:00:00Z"}
+{"type":"message","id":"a","parentId":null,"message":{"role":"assistant","provider":"p","model":"m","content":[],"usage":{"Input":10,"output":2,"cacheRead":3,"CacheWrite":4,"cost":{"Total":5}}}}
+{"type":"message","id":"keep","parentId":"a","message":{"role":"user","content":"kept"}}
+{"type":"compaction","id":"c","parentId":"keep","summary":"summary","firstKeptEntryId":"keep","tokensBefore":100}
+`
+	path := filepath.Join(t.TempDir(), "session.jsonl")
+	if err := os.WriteFile(path, []byte(fixture), 0600); err != nil {
+		t.Fatal(err)
+	}
+	want := WindowStats{TotalMessages: 1, AssistantMessages: 1, Output: 2, CacheRead: 3, DisplayRows: map[string]uint64{"assistant": 1}}
+	for _, cached := range []bool{false, true} {
+		window, err := openWindow(path)
+		if err != nil || window == nil {
+			t.Fatalf("cached=%v: window=%v err=%v", cached, window, err)
+		}
+		if window.ReadStats().CacheHit != cached {
+			t.Fatalf("cached=%v: cache hit=%v", cached, window.ReadStats().CacheHit)
+		}
+		if got := *window.OlderPathStats(); !reflect.DeepEqual(got, want) {
+			t.Errorf("cached=%v: got %+v, want %+v", cached, got, want)
+		}
+	}
+}

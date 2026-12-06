@@ -130,17 +130,17 @@ func DisplayRole(entryType string, messageRole *string) *string {
 	return displayRole(entryType, messageRole)
 }
 func usageFromRaw(raw json.RawMessage) olderPathUsage {
-	var value struct {
-		Input      uint64 `json:"input"`
-		Output     uint64 `json:"output"`
-		CacheRead  uint64 `json:"cacheRead"`
-		CacheWrite uint64 `json:"cacheWrite"`
-		Cost       struct {
-			Total float64 `json:"total"`
-		} `json:"cost"`
-	}
-	_ = json.Unmarshal(raw, &value)
-	return olderPathUsage{value.Input, value.Output, value.CacheRead, value.CacheWrite, value.Cost.Total}
+	var fields map[string]json.RawMessage
+	_ = json.Unmarshal(raw, &fields)
+	var value olderPathUsage
+	_ = json.Unmarshal(fields["input"], &value.input)
+	_ = json.Unmarshal(fields["output"], &value.output)
+	_ = json.Unmarshal(fields["cacheRead"], &value.cacheRead)
+	_ = json.Unmarshal(fields["cacheWrite"], &value.cacheWrite)
+	var cost map[string]json.RawMessage
+	_ = json.Unmarshal(fields["cost"], &cost)
+	_ = json.Unmarshal(cost["total"], &value.cost)
+	return value
 }
 func (w *backwardWalk) noteRow(meta windowEnvelope, line []byte, text string) {
 	if meta.Type != "model_change" && meta.Type != "thinking_level_change" && meta.Type != "service_tier_change" {
