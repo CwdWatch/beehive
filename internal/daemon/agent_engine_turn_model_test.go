@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -65,6 +66,61 @@ func TestResolveModelTurnCandidatesFiltersByAllowlistAndPreservesConfiguredOrder
 	got = resolveModelTurnCandidates(models[0], registry, allowlist, configured)
 	if !reflect.DeepEqual(got, configured) {
 		t.Fatalf("explicit candidate chain = %#v, want %#v", got, configured)
+	}
+}
+
+func TestProductionPromptParksOnOverCapRateLimit(t *testing.T) {
+	var requests atomic.Int32
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		w.Header().Set("Retry-After", "60")
+		http.Error(w, "fixture rate limit", http.StatusTooManyRequests)
+	}))
+	defer provider.Close()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "session.jsonl")
+	models := fmt.Sprintf(`{"providers":{"local":{"api":"openai-completions","baseUrl":%q,"apiKey":"fixture","models":[{"id":"shared","name":"Shared"}]}}}`, provider.URL+"/v1")
+	for name, body := range map[string]string{
+		"models.json":   models,
+		"settings.json": `{"retry":{"maxRetries":1,"provider":{"maxRetryDelayMs":10,"waitForUsage":{"pauseUntilReset":true,"maxParks":1}}}}`,
+		"session.jsonl": `{"type":"session","version":3,"id":"session-1","timestamp":"2026-01-01T00:00:00.000Z","cwd":"/tmp"}` + "\n",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	store := core.NewAgentCronJobStore(filepath.Join(dir, "jobs.json"))
+	engine, err := NewAgentSessionEngine(AgentEngineConfig{CWD: dir, AgentDir: dir, Provider: new("local"), Model: new("shared"), TelemetryDisabled: new(true),
+		SupervisorLink: &SupervisorLinkConfig{ActiveSessionID: "active-1"}, CronStore: &KernelCronWiring{Store: store}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine.SetSessionFile(&path)
+	defer func() {
+		engine.Close()
+		if handles := engine.BuiltHandles(); handles != nil && handles.Session != nil && handles.Session.Provisioner != nil {
+			handles.Session.Provisioner.KillAndWait()
+		}
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	var final string
+	if err := engine.RunPrompt(ctx, PromptRequest{Message: "test", Source: "user"}, func(event EngineEvent) bool {
+		if event.Type == "auto_retry_end" {
+			final = rawStringValue(rawObject(event.Payload)["finalError"])
+		}
+		return true
+	}); err != nil {
+		t.Fatal(err)
+	}
+	park := engine.QuotaPark()
+	jobs, err := store.List()
+	if err != nil || requests.Load() != 1 || !strings.Contains(final, "and will resume automatically") || park == nil || park.JobID == nil || len(jobs) != 1 || jobs[0].ID != *park.JobID || jobs[0].Prompt != core.QuotaResumeMarkerText {
+		t.Fatalf("request count=%d, final=%q, park=%+v, jobs=%+v, error=%v", requests.Load(), final, park, jobs, err)
+	}
+	record := core.ScanQuotaParkEntries(engine.quotaSessionManager().GetAllEntries()).Park
+	if record == nil || record.JobID == nil || *record.JobID != *park.JobID || record.ResumeAtMS != park.ResumeAtMS || record.ParkCount != park.ParkCount {
+		t.Fatalf("transcript park = %+v, live = %+v", record, park)
 	}
 }
 
