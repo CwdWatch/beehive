@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestDirLockAcquireAndHold(t *testing.T) {
@@ -11,6 +12,10 @@ func TestDirLockAcquireAndHold(t *testing.T) {
 	a, e := tryAcquireDirLock(p)
 	if e != nil || a != DirLockAcquired {
 		t.Fatalf("first acquire=%v err=%v", a, e)
+	}
+	old := time.Now().Add(-time.Minute)
+	if err := os.Chtimes(p, old, old); err != nil {
+		t.Fatal(err)
 	}
 	b, e := tryAcquireDirLock(p)
 	if e != nil || b != DirLockHeld {

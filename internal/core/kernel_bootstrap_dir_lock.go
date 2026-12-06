@@ -80,9 +80,9 @@ func tryAcquireDirLock(path string) (DirLockAttempt, error) {
 		if st, se := os.Stat(path); se == nil && st.IsDir() {
 			raw, re = os.ReadFile(filepath.Join(path, "pid"))
 		}
-		if re == nil {
-			pid, valid = strictPID(string(raw))
-		}
+	}
+	if re == nil {
+		pid, valid = strictPID(string(raw))
 	}
 	stale := false
 	if valid {
