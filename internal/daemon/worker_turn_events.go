@@ -477,7 +477,17 @@ func persistProjectedEvent(c *SessionCore, e engineEventProjection, agentDir str
 		c.ResetCompactionClock(&id)
 	case "custom_message":
 		if c.Store != nil {
-			_, _ = c.Store.PersistEntry("custom", rawObject(e.Message), NowISO())
+			fields := rawObject(e.Message)
+			if rawStringValue(fields["customType"]) == core.IPYTHON_STATE_CUSTOM_TYPE {
+				delete(fields, "timestamp")
+				delete(fields, "role")
+				if _, ok := fields["details"]; !ok {
+					fields["details"] = mustJSON(nil)
+				}
+				_, _ = c.Store.persistEntryOrdered("custom_message", fields, []string{"customType", "content", "display", "details"}, NowISO())
+			} else {
+				_, _ = c.Store.PersistEntry("custom", fields, NowISO())
+			}
 		}
 	case "goal_update":
 		c.PersistGoalState(e.Fields["goal"])

@@ -119,7 +119,10 @@ func SyncAfterCompaction(probe CompactionKernelProbe, session *SessionManager, l
 		}
 		messages = append(messages, message)
 	}
-	notice := agent.AgentMessage{Role: "custom", Payload: map[string]any{"customType": IPYTHON_STATE_CUSTOM_TYPE, "content": *content, "display": false}}
+	notice, ok := SessionMessageToLoop(SessionAgentMessage{Custom: row})
+	if !ok {
+		return nil, fmt.Errorf("encode post-compaction Python state notice")
+	}
 	if len(messages) > 0 {
 		last := messages[len(messages)-1]
 		if last.Assistant != nil && last.Assistant.StopReason == agent.StopReasonError {

@@ -178,10 +178,15 @@ func TestHandleCompactionPersistsEntryBeforeIpythonState(t *testing.T) {
 	if !reflect.DeepEqual(gotResult, wantResult) {
 		t.Errorf("end result = %s, want %s", end, engine.outcome.Run.Result)
 	}
-	if len(store.Entries) != 2 || store.Entries[0].Type != "compaction" || store.Entries[1].Type != "custom" {
+	if len(store.Entries) != 2 || store.Entries[0].Type != "compaction" || store.Entries[1].Type != "custom_message" {
 		t.Fatalf("persisted entries are not in Rust order: %#v", store.Entries)
 	}
-	if got := rawStringValue(store.Entries[1].Fields["customType"]); got != "ipython_state" {
-		t.Fatalf("custom row type = %q", got)
+	fields := store.Entries[1].Fields
+	wantFields := map[string]json.RawMessage{
+		"customType": json.RawMessage(`"ipython_state"`), "content": json.RawMessage(`"state"`),
+		"display": json.RawMessage(`true`), "details": json.RawMessage(`null`),
+	}
+	if !reflect.DeepEqual(fields, wantFields) {
+		t.Fatalf("state notice row = %v, want %v", fields, wantFields)
 	}
 }
