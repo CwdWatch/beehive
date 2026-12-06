@@ -45,7 +45,7 @@ func (s *FileSettingsStorage) path(scope SettingsScope) (string, error) {
 	}
 	rel, err := filepath.Rel(root, target)
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return "", fmt.Errorf("Project settings path %s resolves outside the project root %s", s.ProjectPath, s.ProjectRoot)
+		return "", fmt.Errorf("Project settings path %s resolves outside the project root %s", s.ProjectPath, root)
 	}
 	return target, nil
 }
