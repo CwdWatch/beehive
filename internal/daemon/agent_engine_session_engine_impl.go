@@ -104,8 +104,8 @@ func (e *AgentSessionEngine) RunPrompt(ctx context.Context, request PromptReques
 }
 
 // runPromptInner forwards one model turn to the bound core session.
-func (e *AgentSessionEngine) runPromptInner(ctx context.Context, request PromptRequest, emit func(EngineEvent) bool) error {
-	if !request.SkipPromptTemplates {
+func (e *AgentSessionEngine) runPromptInner(ctx context.Context, admission TurnAdmission, request PromptRequest, emit func(EngineEvent) bool) error {
+	if admission == FreshPrompt && !request.SkipPromptTemplates {
 		if strings.HasPrefix(request.Message, "/skill:") {
 			request.Message = e.ExpandSkillSubmission(ctx, request.Message)
 		}
@@ -309,7 +309,9 @@ func (e *AgentSessionEngine) runPromptInner(ctx context.Context, request PromptR
 	stopAbort := context.AfterFunc(ctx, handles.TurnAgent.Abort)
 	defer stopAbort()
 	var promptErr error
-	if len(request.CustomMessage) > 0 {
+	if admission == ContinueTurn {
+		promptErr = handles.TurnAgent.ContinueRun(ctx)
+	} else if len(request.CustomMessage) > 0 {
 		var message core.CustomMessage
 		if err := json.Unmarshal(request.CustomMessage, &message); err != nil {
 			return err

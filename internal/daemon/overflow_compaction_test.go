@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 
 	"github.com/csmoke66/beehive/internal/agent"
@@ -41,6 +42,41 @@ func TestOverflowRecoveryGuardDeduplicatesFailureAndResets(t *testing.T) {
 	guard.Reset()
 	if guard.State() != OverflowIdle || guard.Begin(true) != OverflowRetryTurn {
 		t.Fatal("reset should permit a fresh recovery attempt")
+	}
+}
+
+func TestOverflowRetryContinuesWithoutReadmittingUserPrompt(t *testing.T) {
+	dir := t.TempDir()
+	script := `{"responses":[{"stopReason":"error","errorMessage":"context too long"},"recovered"]}`
+	engine, err := NewAgentSessionEngine(AgentEngineConfig{CWD: dir, AgentDir: dir, FauxScript: &script, TelemetryDisabled: new(true)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		engine.Close()
+		if handles := engine.BuiltHandles(); handles != nil && handles.Session != nil && handles.Session.Provisioner != nil {
+			handles.Session.Provisioner.KillAndWait()
+		}
+	}()
+	engine.SetAutoCompactionEnabled(true)
+	compactions := 0
+	engine.BindSessionOperations(nil, func(context.Context, CompactionRequest) (CompactionOutcome, error) {
+		compactions++
+		return CompactionOutcome{Kind: "compacted", Run: &CompactionRun{
+			Result: json.RawMessage(`{"summary":"shortened","tokensBefore":20}`),
+			Entry:  json.RawMessage(`{"type":"compaction","summary":"shortened"}`),
+		}}, nil
+	}, nil, nil)
+	userRows := 0
+	err = engine.RunPrompt(context.Background(), PromptRequest{Message: "only once", Source: "user"}, func(event EngineEvent) bool {
+		if event.Type == "user_message" {
+			userRows++
+		}
+		return true
+	})
+	last := engine.lastLoopAssistantMessage()
+	if err != nil || compactions != 1 || userRows != 1 || last == nil || last.StopReason != agent.StopReasonStop {
+		t.Fatalf("compactions=%d user rows=%d assistant=%+v prompt error=%v", compactions, userRows, last, err)
 	}
 }
 

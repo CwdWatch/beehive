@@ -270,7 +270,7 @@ func (e *AgentSessionEngine) RunPromptWithOverflow(ctx context.Context, request 
 		customRun := e.operations.runPrompt
 		e.operations.mu.RUnlock()
 		if customRun != nil {
-			return e.runPromptInner(ctx, request, emit)
+			return e.runPromptInner(ctx, FreshPrompt, request, emit)
 		}
 	}
 	e.resetOverflowRecovery()
@@ -281,8 +281,9 @@ func (e *AgentSessionEngine) RunPromptWithOverflow(ctx context.Context, request 
 		return errors.New(OverflowRecoveryFailedMessage)
 	}
 	var promptErr error
+	admission := FreshPrompt
 	for {
-		promptErr = e.runPromptInner(ctx, request, emit)
+		promptErr = e.runPromptInner(ctx, admission, request, emit)
 		if ctx.Err() != nil {
 			return promptErr
 		}
@@ -293,6 +294,7 @@ func (e *AgentSessionEngine) RunPromptWithOverflow(ctx context.Context, request 
 		}
 		switch e.overflowRecoveryAttempt(ctx, assistant, emit) {
 		case OverflowRetryTurn:
+			admission = ContinueTurn
 			continue
 		case OverflowCancelled:
 			if err := ctx.Err(); err != nil {
