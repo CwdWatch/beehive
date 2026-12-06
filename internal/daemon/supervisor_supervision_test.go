@@ -21,6 +21,17 @@ func TestSupervisorIsShuttingDownReflectsTeardownFlag(t *testing.T) {
 	}
 }
 
+func TestMonitorExitDecisionUsesConfiguredRestartBackoff(t *testing.T) {
+	t.Setenv(RestartBackoffEnv, " 17 ")
+	worker := NewResidentWorker("worker", WorkerDescriptor{ConsecutiveFailures: 1}, "")
+	epoch := worker.monitorGeneration.Claim()
+	got := (&Supervisor{}).monitorExitDecision(worker, epoch)
+	want := WorkerExitDecision{Action: WorkerExitRestart, Failure: SupervisionFailure{Consecutive: 2, BackoffMS: 34}}
+	if got != want {
+		t.Fatalf("monitor exit decision = %+v, want %+v", got, want)
+	}
+}
+
 func TestRecordWorkerFailureResetsStableWorkerAndCapsCrashLoop(t *testing.T) {
 	stable := RecordWorkerFailure(4, 1_000, 31_000, "")
 	if stable.Consecutive != 1 || stable.GiveUp || stable.BackoffMS != BaseRestartBackoffMS {

@@ -999,9 +999,7 @@ func (s *Supervisor) spawnMonitor(w *ResidentWorker, process WorkerProcess, adop
 	go func() {
 		ctx := context.Background()
 		if process == nil && adoptedPID == 0 {
-			d := w.DescriptorSnapshot()
-			input := WorkerExitInput{StopRequested: w.RouteState().StopRequested() || d.StopRequestedAt != nil, ShuttingDown: s.shuttingDown.Load() || s.shutdownStarted.Load(), MonitorSuperseded: !w.monitorGeneration.IsCurrent(epoch)}
-			decision := DecideWorkerExit(input, uint32(d.ConsecutiveFailures), w.SpawnedAtMillis(), uint64(time.Now().UnixMilli()), "")
+			decision := s.monitorExitDecision(w, epoch)
 			HandleWorkerExit(ctx, s, w, epoch, decision)
 			return
 		}
@@ -1055,15 +1053,21 @@ func (s *Supervisor) spawnMonitor(w *ResidentWorker, process WorkerProcess, adop
 		if process == nil && adoptedPID != 0 && w.DescriptorSnapshot().PID != adoptedPID {
 			return
 		}
-		d := w.DescriptorSnapshot()
-		state := w.RouteState()
-		input := WorkerExitInput{StopRequested: state.StopRequested() || d.StopRequestedAt != nil, ShuttingDown: s.shuttingDown.Load() || s.shutdownStarted.Load(), MonitorSuperseded: !w.monitorGeneration.IsCurrent(epoch)}
-		decision := DecideWorkerExit(input, uint32(d.ConsecutiveFailures), w.SpawnedAtMillis(), uint64(time.Now().UnixMilli()), "")
+		decision := s.monitorExitDecision(w, epoch)
 		if decision.Action == WorkerExitIntentional {
 			s.logLine(fmt.Sprintf("session worker %s stopped intentionally (status %s)", w.WorkerID, status))
 		}
 		HandleWorkerExit(ctx, s, w, epoch, decision)
 	}()
+}
+func (s *Supervisor) monitorExitDecision(w *ResidentWorker, epoch uint64) WorkerExitDecision {
+	d := w.DescriptorSnapshot()
+	input := WorkerExitInput{
+		StopRequested:     w.RouteState().StopRequested() || d.StopRequestedAt != nil,
+		ShuttingDown:      s.shuttingDown.Load() || s.shutdownStarted.Load(),
+		MonitorSuperseded: !w.monitorGeneration.IsCurrent(epoch),
+	}
+	return DecideWorkerExit(input, uint32(d.ConsecutiveFailures), w.SpawnedAtMillis(), uint64(time.Now().UnixMilli()), os.Getenv(RestartBackoffEnv))
 }
 func (s *Supervisor) CloseChildrenOfDeadParent(ctx context.Context, w *ResidentWorker) {
 	s.closeChildrenOfDeadParent(ctx, w)
