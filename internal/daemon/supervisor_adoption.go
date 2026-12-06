@@ -152,7 +152,7 @@ func (s *Supervisor) adoptPersistedWorker(ctx context.Context, path string, desc
 			s.logLine(fmt.Sprintf("session worker %s was idle at exit; not revived", workerID))
 			return AdoptionSkippedIdle
 		}
-		if veto := CheckRevival(s.revivalInput(descriptor, records)); veto != nil {
+		if veto := CheckRevival(s.revivalInput(resident.DescriptorSnapshot(), records)); veto != nil {
 			s.logLine(fmt.Sprintf("session worker %s not revived: %s", workerID, veto.LogReason()))
 			return AdoptionSkippedIdle
 		}

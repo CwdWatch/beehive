@@ -47,6 +47,50 @@ func TestWorkerProcessIdentityGoneRequiresPositiveEvidence(t *testing.T) {
 	}
 }
 
+func TestAdoptionChecksArchiveStateOfRepairedIdentity(t *testing.T) {
+	dir := t.TempDir()
+	socket := filepath.Join(dir, "daemon.sock")
+	supervisor, err := NewSupervisor(SupervisorOptions{AgentDir: dir, SocketPath: socket})
+	if err != nil {
+		t.Fatal(err)
+	}
+	moved := filepath.Join(dir, "moved.jsonl")
+	if err := os.WriteFile(moved, []byte(`{"type":"session","version":3,"id":"moved","timestamp":"2026-12-04T00:00:00Z","cwd":"/"}
+{"type":"session_state","id":"mode","parentId":null,"timestamp":"2026-12-04T00:00:00Z","state":{"status":"archived"}}
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	journalPath := filepath.Join(dir, "recovery.jsonl")
+	journal, err := OpenWorkerRecoveryJournal(journalPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = journal.Close() })
+	if err := journal.Record("active", "moved", &moved, true, "prompt"); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "worker.json")
+	descriptor := WorkerDescriptor{
+		WorkerID: "worker", PID: uint64(os.Getpid()), SocketPath: filepath.Join(dir, "missing.sock"),
+		SessionFile: filepath.Join(dir, "old.jsonl"), RecoveryJournalPath: journalPath,
+	}
+	if err := PersistWorker(path, descriptor); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteIdentityPending(path, "moved", moved, NowISO()); err != nil {
+		t.Fatal(err)
+	}
+	// Fence off actual spawning even if a regression bypasses the archive veto.
+	supervisor.shuttingDown.Store(true)
+	if got := supervisor.adoptPersistedWorker(t.Context(), path, descriptor); got != AdoptionSkippedIdle {
+		t.Fatalf("adoption = %v, want revival veto for the archived destination", got)
+	}
+	log, err := os.ReadFile(supervisor.log.Path)
+	if err != nil || !strings.Contains(string(log), (RevivalVeto{Kind: RevivalSessionArchived}).LogReason()) {
+		t.Fatalf("adoption did not check the moved session's archive state: %s (%v)", log, err)
+	}
+}
+
 func TestAdoptionReadsBusyJournalWhileWriterLockIsHeld(t *testing.T) {
 	dir := t.TempDir()
 	journalPath := filepath.Join(dir, "worker.recovery.jsonl")
