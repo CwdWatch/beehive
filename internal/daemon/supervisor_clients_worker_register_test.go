@@ -10,6 +10,43 @@ import (
 	"time"
 )
 
+func TestWorkerRegisterReturnsTerminalRefusalForMissingOrStoppingWorker(t *testing.T) {
+	dir := t.TempDir()
+	socket := filepath.Join(dir, "daemon.sock")
+	supervisor, err := NewSupervisor(SupervisorOptions{AgentDir: dir, SocketPath: socket})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Use an unoccupied positive PID so the tombstone path has no process to stop.
+	const pid = 1 << 30
+	if alive, err := IsProcessAlive(pid); alive || err != nil {
+		t.Skipf("fixture PID is not known to be dead: alive=%t, error=%v", alive, err)
+	}
+	stopAt := NowISO()
+	const token = "worker-secret"
+	for _, id := range []string{"missing", "stopping"} {
+		t.Run(id, func(t *testing.T) {
+			workerSocket := filepath.Join(dir, id+".sock")
+			if id == "stopping" {
+				descriptor := WorkerDescriptor{
+					Version: 2, WorkerID: id, RootActiveSessionID: id, PID: pid,
+					SupervisorSocketPath: socket, SocketPath: workerSocket,
+					AuthenticationToken: token, StopRequestedAt: &stopAt,
+				}
+				if err := PersistWorker(filepath.Join(supervisor.descriptorDir, id+".json"), descriptor); err != nil {
+					t.Fatal(err)
+				}
+			}
+			response := supervisor.HandleWorkerRegister(t.Context(), "register", "worker_register", WorkerRegistration{
+				ActiveSessionID: id, SocketPath: workerSocket, PID: pid,
+			}, token)
+			if response.Success || response.Error == nil || !isDefinitiveRegistrationRejection(*response.Error) {
+				t.Fatalf("expected a terminal registration refusal: %+v", response)
+			}
+		})
+	}
+}
+
 func TestWorkerRegisterUsesRustTokenField(t *testing.T) {
 	agentDir := t.TempDir()
 	supervisor, err := NewSupervisor(SupervisorOptions{AgentDir: agentDir, SocketPath: filepath.Join(agentDir, "daemon.sock")})

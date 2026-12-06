@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -341,7 +342,7 @@ func (s *Supervisor) adoptRegisteredWorker(ctx context.Context, registration Wor
 	path := filepath.Join(s.descriptorDir, registration.ActiveSessionID+".json")
 	raw, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
-		return nil, fmt.Errorf("unknown session worker: %s", registration.ActiveSessionID)
+		return nil, fmt.Errorf("%s: %s", UnknownSessionWorkerPrefix, registration.ActiveSessionID)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("descriptor read failed for %s: %w", registration.ActiveSessionID, err)
@@ -376,7 +377,7 @@ func (s *Supervisor) adoptRegisteredWorker(ctx context.Context, registration Wor
 			s.logLine(fmt.Sprintf("could not persist tombstoned worker %s registration identity: %v", registration.ActiveSessionID, err))
 		}
 		s.finishTombstonedStop(ctx, resident, true)
-		return nil, fmt.Errorf("registration refused: worker stop is in progress")
+		return nil, errors.New(TombstonedRegistrationRefusal(registration.ActiveSessionID))
 	}
 	if err := s.connectWorker(ctx, resident, workerConnectDeadline()); err != nil {
 		return nil, err
