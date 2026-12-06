@@ -3,7 +3,6 @@ package daemon
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"log"
 	"sync"
 	"time"
@@ -107,9 +106,9 @@ func (e *AgentSessionEngine) lastLoopAssistantMessage() *agent.AssistantMessage 
 	return handles.AutonomousBoundary.Session.LatestSettledAssistant()
 }
 
-func (e *AgentSessionEngine) runPreTurnOverflowCompaction(ctx context.Context, emit func(EngineEvent) bool) bool {
+func (e *AgentSessionEngine) runPreTurnOverflowCompaction(ctx context.Context, emit func(EngineEvent) bool, route *core.ResolvedImageModel) bool {
 	assistant := e.lastLoopAssistantMessage()
-	switch e.overflowRecoveryAttempt(ctx, assistant, emit, nil) {
+	switch e.overflowRecoveryAttempt(ctx, assistant, emit, route) {
 	case OverflowRetryTurn, OverflowFinished, OverflowNotApplicable:
 		return true
 	case OverflowCancelled:
@@ -285,17 +284,12 @@ func (e *AgentSessionEngine) runPromptEpisode(ctx context.Context, request Promp
 		}
 	}
 	e.resetOverflowRecovery()
-	if !e.runPreTurnOverflowCompaction(ctx, emit) {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		return errors.New(OverflowRecoveryFailedMessage)
-	}
 	var promptErr error
 	admission := FreshPrompt
 	for {
+		episode.attempted = false
 		promptErr = e.runPromptInner(ctx, admission, request, emit, &episode)
-		if ctx.Err() != nil {
+		if !episode.attempted || ctx.Err() != nil {
 			return promptErr
 		}
 		assistant := e.lastLoopAssistantMessage()

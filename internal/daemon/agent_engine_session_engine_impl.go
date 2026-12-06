@@ -183,6 +183,12 @@ func (e *AgentSessionEngine) runPromptInner(ctx context.Context, admission TurnA
 		handles.TurnAgent.SetModelAndThinkingLevel(loopModel, agent.ThinkingLevel(effectiveThinking))
 		handles.TurnAgent.SetServiceTier(agentServiceTier)
 	}
+	if admission == FreshPrompt && !e.runPreTurnOverflowCompaction(ctx, emit, episode.route) {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return errors.New(OverflowRecoveryFailedMessage)
+	}
 	var behavior *core.StreamingBehavior
 	if request.StreamingBehavior != nil {
 		switch strings.ToLower(strings.TrimSpace(*request.StreamingBehavior)) {
@@ -342,6 +348,7 @@ func (e *AgentSessionEngine) runPromptInner(ctx context.Context, admission TurnA
 			admission = ContinueTurn
 		}
 		firstAttempt = false
+		episode.attempted = true
 		return attempt()
 	}
 	emitRetry := func(event core.AutoRetryEvent) error {

@@ -115,7 +115,7 @@ func TestRunPreTurnOverflowCompactionContinuesAfterFinishedRecovery(t *testing.T
 		compactionAttempted = true
 		return CompactionOutcome{Kind: "failed", Error: "test failure"}, nil
 	}, nil, nil)
-	if !engine.runPreTurnOverflowCompaction(context.Background(), func(EngineEvent) bool { return true }) {
+	if !engine.runPreTurnOverflowCompaction(context.Background(), func(EngineEvent) bool { return true }, nil) {
 		t.Fatal("pre-turn compaction failure must not prevent the newly admitted prompt")
 	}
 	if !compactionAttempted {

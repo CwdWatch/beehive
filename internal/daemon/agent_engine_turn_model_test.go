@@ -71,9 +71,15 @@ func TestResolveModelTurnCandidatesFiltersByAllowlistAndPreservesConfiguredOrder
 }
 
 func TestPluginEpisodeKeepsProviderRouteThroughOverflow(t *testing.T) {
+	t.Run("before admission", func(t *testing.T) { checkPluginEpisodeOverflow(t, true) })
+	t.Run("after admission", func(t *testing.T) { checkPluginEpisodeOverflow(t, false) })
+}
+
+func checkPluginEpisodeOverflow(t *testing.T, priorOverflow bool) {
+	t.Helper()
 	var calls atomic.Int32
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		if calls.Add(1) == 1 {
+		if calls.Add(1) == 1 && !priorOverflow {
 			http.Error(w, "context too long", http.StatusBadRequest)
 			return
 		}
@@ -101,7 +107,9 @@ func TestPluginEpisodeKeepsProviderRouteThroughOverflow(t *testing.T) {
 	engine.SetModelRegistry(core.NewModelRegistryWithAuth([]types.Model{router, target}, engine.requestAuthStore()))
 	engine.SetAutoCompactionEnabled(true)
 	var compactionModel string
+	var callsAtCompaction int32 = -1
 	engine.BindSessionOperations(nil, func(_ context.Context, request CompactionRequest) (CompactionOutcome, error) {
+		callsAtCompaction = calls.Load()
 		if request.Model != nil {
 			compactionModel = request.Model.ID
 		}
@@ -112,6 +120,16 @@ func TestPluginEpisodeKeepsProviderRouteThroughOverflow(t *testing.T) {
 	}, nil, nil)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
+	wantCalls, wantCallsAtCompaction := int32(2), int32(1)
+	if priorOverflow {
+		wantCalls, wantCallsAtCompaction = 1, 0
+		if err := engine.EnsureCoreSessionAsync(ctx, router); err != nil {
+			t.Fatal(err)
+		}
+		engine.BuiltHandles().TurnAgent.SetMessages([]agent.AgentMessage{{Assistant: &agent.AssistantMessage{
+			Provider: target.Provider, Model: target.ID, StopReason: agent.StopReasonError, ErrorMessage: new("context too long"), Timestamp: time.Now().UnixMilli(),
+		}}})
+	}
 	routes, rows := 0, 0
 	err = engine.runPromptEpisode(ctx, PromptRequest{Message: "only once", Source: "user"}, func(event EngineEvent) bool {
 		if event.Type == "user_message" {
@@ -124,8 +142,8 @@ func TestPluginEpisodeKeepsProviderRouteThroughOverflow(t *testing.T) {
 		return core.ResolvedImageModel{Model: target, ThinkingLevel: types.ThinkingLevelOff}, true, nil
 	})
 	last := engine.lastLoopAssistantMessage()
-	if err != nil || routes != 1 || rows != 1 || calls.Load() != 2 || compactionModel != "resolved" || last == nil || last.StopReason != agent.StopReasonStop {
-		t.Fatalf("routes=%d rows=%d calls=%d compactionModel=%q assistant=%+v error=%v", routes, rows, calls.Load(), compactionModel, last, err)
+	if err != nil || routes != 1 || rows != 1 || calls.Load() != wantCalls || callsAtCompaction != wantCallsAtCompaction || compactionModel != "resolved" || last == nil || last.StopReason != agent.StopReasonStop {
+		t.Fatalf("routes=%d rows=%d calls=%d callsAtCompaction=%d compactionModel=%q assistant=%+v error=%v", routes, rows, calls.Load(), callsAtCompaction, compactionModel, last, err)
 	}
 	if state := engine.BuiltHandles().TurnAgent.State(); state.Model.Provider != PluginProvider || state.Model.ID != "router" {
 		t.Fatalf("routed target leaked into session agent state: %+v", state.Model)

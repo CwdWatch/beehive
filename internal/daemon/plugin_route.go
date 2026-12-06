@@ -79,8 +79,9 @@ func (e *AgentSessionEngine) pluginHostInstance() *core.PluginHost {
 type pluginTurnRouteResolver func(*BuiltHandles, types.Model, PromptRequest) (core.ResolvedImageModel, bool, error)
 
 type promptEpisode struct {
-	resolve pluginTurnRouteResolver
-	route   *core.ResolvedImageModel
+	resolve   pluginTurnRouteResolver
+	route     *core.ResolvedImageModel
+	attempted bool
 }
 
 func (e *AgentSessionEngine) armPluginTurnRoute(handles *BuiltHandles, router types.Model, request PromptRequest) (core.ResolvedImageModel, bool, error) {
