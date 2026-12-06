@@ -152,11 +152,21 @@ func validFileEntry(kind string, m map[string]json.RawMessage) bool {
 		var remote map[string]json.RawMessage
 		remoteValid := len(m["remote"]) == 0 || string(m["remote"]) == "null" ||
 			(json.Unmarshal(m["remote"], &remote) == nil && remote != nil && isStringObjectField(remote, "provider") && isStringObjectField(remote, "model") && len(remote["payload"]) > 0)
+		usageValid := len(m["usage"]) == 0 || string(m["usage"]) == "null"
+		if !usageValid && validUsage(m["usage"]) {
+			var usage map[string]json.RawMessage
+			if json.Unmarshal(m["usage"], &usage) == nil {
+				usageValid = true
+				for _, key := range []string{"input", "output", "cacheRead", "cacheWrite", "totalTokens"} {
+					usageValid = usageValid && isUintObjectField(usage, key)
+				}
+			}
+		}
 		return isStringObjectField(m, "summary") && isStringObjectField(m, "firstKeptEntryId") && isUintObjectField(m, "tokensBefore") &&
 			(len(m["fromHook"]) == 0 || json.Unmarshal(m["fromHook"], &fromHook) == nil) &&
 			validOptionalString(m, "customInstructions") && validOptionalString(m, "harnessDigest") && validOptionalString(m, "harnessStateFingerprint") &&
 			validOptionalString(m, "id") && validOptionalString(m, "parentId") && validOptionalString(m, "timestamp") && remoteValid &&
-			(len(m["usage"]) == 0 || string(m["usage"]) == "null" || validUsage(m["usage"]))
+			usageValid
 	case "branch_summary":
 		return isStringObjectField(m, "fromId") && isStringObjectField(m, "summary") && (len(m["usage"]) == 0 || string(m["usage"]) == "null" || validUsage(m["usage"]))
 	case "custom":
