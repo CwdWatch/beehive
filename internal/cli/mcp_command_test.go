@@ -31,27 +31,35 @@ func TestMCPAddUsesProvidedServerName(t *testing.T) {
 }
 
 func TestMCPListMalformedServerMatchesEmptyListing(t *testing.T) {
-	dir := t.TempDir()
-	t.Setenv(EnvAgentDir, dir)
-	if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(`{"mcpServers":{"invalid":{"type":"http"}}}`), 0600); err != nil {
-		t.Fatal(err)
+	cases := []string{
+		`{"mcpServers":{"invalid":{"type":"http"}}}`,
+		`{"mcpServers":{"valid":{"type":"http","url":"https://example.com"},"invalid":{"type":"stdio","command":"server","args":[null]}}}`,
 	}
-	r, w, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	old := os.Stdout
-	os.Stdout = w
-	code := RunMCPManagementCommand([]string{"list"})
-	os.Stdout = old
-	w.Close()
-	output, err := io.ReadAll(r)
-	r.Close()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if code != 0 || string(output) != "No user-configured MCP servers.\n" {
-		t.Fatalf("got (%d, %q)", code, output)
+	for _, settings := range cases {
+		t.Run(settings, func(t *testing.T) {
+			dir := t.TempDir()
+			t.Setenv(EnvAgentDir, dir)
+			if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(settings), 0600); err != nil {
+				t.Fatal(err)
+			}
+			r, w, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			old := os.Stdout
+			os.Stdout = w
+			code := RunMCPManagementCommand([]string{"list"})
+			os.Stdout = old
+			w.Close()
+			output, err := io.ReadAll(r)
+			r.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if code != 0 || string(output) != "No user-configured MCP servers.\n" {
+				t.Fatalf("got (%d, %q)", code, output)
+			}
+		})
 	}
 }
 

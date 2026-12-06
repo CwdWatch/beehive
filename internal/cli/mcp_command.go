@@ -122,14 +122,21 @@ func validMCPServerListings(servers map[string]json.RawMessage) bool {
 		case "stdio":
 			required = "command"
 			var config struct {
-				Args *[]string `json:"args"`
-				Cwd  *string   `json:"cwd"`
+				Args *[]*string `json:"args"`
+				Cwd  *string    `json:"cwd"`
 				Env  *map[string]struct {
 					Env *string `json:"env"`
 				} `json:"env"`
 			}
 			if json.Unmarshal(raw, &config) != nil {
 				return false
+			}
+			if config.Args != nil {
+				for _, arg := range *config.Args {
+					if arg == nil {
+						return false
+					}
+				}
 			}
 			if config.Env != nil {
 				for _, ref := range *config.Env {
