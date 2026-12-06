@@ -35,9 +35,7 @@ func RunConfig() int {
 		return 1
 	}
 	settings := core.NewSettingsManager(core.NewFileSettingsStorage(cwd, agentDir))
-	for _, settingErr := range settings.Errors() {
-		fmt.Fprintf(os.Stderr, "Warning: %s\n", settingErr.Message)
-	}
+	ReportPackageSettingsErrors(settings, "config command")
 	manager := core.NewPackageManager(cwd, agentDir, settings)
 	resolved, e := manager.Resolve()
 	if e != nil {
