@@ -14,6 +14,9 @@ type TelemetryEvent struct {
 }
 
 func NewEvent(name string, p Properties) TelemetryEvent {
+	if p == nil {
+		p = NewProperties()
+	}
 	b := make([]byte, 16)
 	_, _ = rand.Read(b)
 	b[6] = (b[6] & 15) | 64

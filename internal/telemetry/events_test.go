@@ -9,6 +9,23 @@ import (
 	"testing"
 )
 
+func TestNewEventNilPropertiesSerializeAsObject(t *testing.T) {
+	event := NewEvent("test", nil)
+	data, err := json.Marshal(event)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded struct {
+		Properties json.RawMessage `json:"properties"`
+	}
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if string(decoded.Properties) != "{}" {
+		t.Fatalf("properties = %s, want {}", decoded.Properties)
+	}
+}
+
 func TestToolCategoryFromToolNameUsesASCIIFirstSeparator(t *testing.T) {
 	tests := []struct {
 		name string
