@@ -414,19 +414,25 @@ func (w *Worker) HandleCreate(ctx context.Context, payload json.RawMessage) Daem
 	}
 	var steering, followUp []QueuedItem
 	var suspended bool
-	if opened && w.Config.RecoveryJournalPath != "" {
-		journal, journalErr := OpenWorkerRecoveryJournal(w.Config.RecoveryJournalPath)
-		if journalErr != nil {
-			return responseFailure(nil, command, journalErr.Error(), nil)
+	w.recoveryMu.Lock()
+	var journalErr error
+	if w.recoveryJournalReady || opened {
+		var journal *WorkerRecoveryJournal
+		journal, journalErr = w.recoveryJournalLocked()
+		if journalErr == nil && journal != nil {
+			steering, followUp, suspended, journalErr = restoreQueueSnapshot(journal, w.Config.ActiveSessionID)
+			if !w.recoveryJournalReady {
+				closeErr := journal.Close()
+				w.recoveryJournal = nil
+				if journalErr == nil {
+					journalErr = closeErr
+				}
+			}
 		}
-		steering, followUp, suspended, journalErr = restoreQueueSnapshot(journal, w.Config.ActiveSessionID)
-		closeErr := journal.Close()
-		if journalErr != nil {
-			return responseFailure(nil, command, journalErr.Error(), nil)
-		}
-		if closeErr != nil {
-			return responseFailure(nil, command, closeErr.Error(), nil)
-		}
+	}
+	w.recoveryMu.Unlock()
+	if journalErr != nil {
+		return responseFailure(nil, command, journalErr.Error(), nil)
 	}
 	interruptedCompactionRequested, interruptedCompactionPersisted = persistInterruptedCompaction(store, fields["interruptedCompaction"])
 	if engine, ok := w.Engine.(*AgentSessionEngine); ok && store.Path != "" {

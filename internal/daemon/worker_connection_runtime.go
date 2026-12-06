@@ -82,14 +82,12 @@ func (w *Worker) ServeConnections(ctx context.Context) error {
 		close(closed)
 	}()
 	RestrictSocketPath(w.Config.SocketPath)
-	if w.Snapshot().Created {
-		w.recoveryMu.Lock()
-		w.recoveryJournalReady = true
-		_, recoveryErr := w.recoveryJournalLocked()
-		w.recoveryMu.Unlock()
-		if recoveryErr != nil {
-			return fmt.Errorf("open worker recovery journal: %w", recoveryErr)
-		}
+	w.recoveryMu.Lock()
+	_, recoveryErr := w.recoveryJournalLocked()
+	w.recoveryJournalReady = recoveryErr == nil
+	w.recoveryMu.Unlock()
+	if recoveryErr != nil {
+		return fmt.Errorf("open worker recovery journal: %w", recoveryErr)
 	}
 	if w.Config.SupervisorSocketPath != "" {
 		StartSupervisorMonitor(w)
@@ -236,15 +234,6 @@ func (w *Worker) HandleWorkerConnection(ctx context.Context, conn net.Conn) erro
 		}
 		go func() {
 			response := w.DispatchCommand(ctx, command, payloadRaw)
-			if role == workerSupervisor && command == "create" && response.Success {
-				w.recoveryMu.Lock()
-				w.recoveryJournalReady = true
-				_, err := w.recoveryJournalLocked()
-				w.recoveryMu.Unlock()
-				if err != nil {
-					response = responseFailure(&requestID, command, err.Error(), nil)
-				}
-			}
 			if role == workerSessionClient && response.Success {
 				switch command {
 				case "attach":
