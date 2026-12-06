@@ -67,6 +67,26 @@ func TestNamedPipeDiscoveryDoesNotReportAbsentEndpoint(t *testing.T) {
 		t.Fatalf("unexpected endpoint: %#v", got)
 	}
 }
+func TestDaemonTableIsPlainWhenStdoutIsPiped(t *testing.T) {
+	t.Setenv("NO_COLOR", "")
+	if err := os.Unsetenv("NO_COLOR"); err != nil {
+		t.Fatal(err)
+	}
+	read, write, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer read.Close()
+	defer write.Close()
+	stdout := os.Stdout
+	os.Stdout = write
+	t.Cleanup(func() { os.Stdout = stdout })
+	got := FormatDaemonListTable([]DaemonInfo{{SocketPath: "é.sock", Status: DaemonCurrent, IsDefault: true}})
+	want := "socket    pid  version  status   sessions  uptime\né.sock *                current                  \n\n* default background service"
+	if got != want {
+		t.Fatalf("table = %q, want %q", got, want)
+	}
+}
 func TestShutdownQuietPeriodRequiresFullInterval(t *testing.T) {
 	since := uint64(1000)
 	if evaluateShutdownQuietPeriod(1999, &since) || !evaluateShutdownQuietPeriod(2000, &since) || evaluateShutdownQuietPeriod(999, &since) {

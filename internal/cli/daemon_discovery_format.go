@@ -50,10 +50,14 @@ func FormatUptime(s *uint64) string {
 	}
 }
 func paintCLI(code, s string) string {
-	if os.Getenv("NO_COLOR") != "" {
+	if _, set := os.LookupEnv("NO_COLOR"); set || !isTerminal(os.Stdout) {
 		return s
 	}
-	return "\x1b[" + code + "m" + s + "\x1b[0m"
+	reset := "39"
+	if code == "2" {
+		reset = "22"
+	}
+	return "\x1b[" + code + "m" + s + "\x1b[" + reset + "m"
 }
 func FormatDaemonListTable(ds []DaemonInfo) string {
 	headers := []string{"socket", "pid", "version", "status", "sessions", "uptime"}
@@ -72,7 +76,7 @@ func FormatDaemonListTable(ds []DaemonInfo) string {
 			session = fmt.Sprint(*d.SessionCount)
 		}
 		status := string(d.Status)
-		code := "2"
+		code := "32"
 		if d.Status == DaemonStale {
 			code = "33"
 		}
@@ -85,10 +89,7 @@ func FormatDaemonListTable(ds []DaemonInfo) string {
 		status = paintCLI(code, status)
 		rows[i] = []string{sock, pid, d.Version, status, session, FormatUptime(d.UptimeSeconds)}
 		for j, x := range rows[i] {
-			visible := len(x)
-			if j == 3 && len(x) > 9 {
-				visible = len(string(d.Status))
-			}
+			visible := len([]rune(x))
 			if visible > widths[j] {
 				widths[j] = visible
 			}
@@ -109,7 +110,7 @@ func FormatDaemonListTable(ds []DaemonInfo) string {
 	result := strings.Join(out, "\n")
 	for _, d := range ds {
 		if d.IsDefault {
-			return result + "\n\n* default background service"
+			return result + "\n\n" + paintCLI("2", "* default background service")
 		}
 	}
 	return result
