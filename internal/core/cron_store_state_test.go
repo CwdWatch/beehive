@@ -22,6 +22,22 @@ func TestReadJobsStateIgnoresNoncanonicalMetadataNames(t *testing.T) {
 	}
 }
 
+func TestReadJobsStateIgnoresFieldAliasesAtEveryLevel(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "jobs.json")
+	fixture := `{"jobs":[{"id":"job","ID":7,"status":"active","Status":"invalid","activeSessionId":"live","sessionId":"session","sessionFile":"/session","cwd":"/","prompt":"run","schedule":{"kind":"interval","expression":"every 1m","IntervalMs":60,"Kind":"invalid"},"createdAt":"now","updatedAt":"now"}],"dispatches":[{"id":"dispatch","ID":7,"jobId":"job","JobId":false,"claimedAt":"now","scheduledFor":"later"}]}`
+	if err := os.WriteFile(path, []byte(fixture), 0600); err != nil {
+		t.Fatal(err)
+	}
+	got := ReadJobsState(path)
+	want := CronJobsState{
+		Jobs:       []AgentCronJob{{ID: "job", Status: JobStatusActive, ActiveSessionID: "live", SessionID: "session", SessionFile: "/session", Cwd: "/", Prompt: "run", Schedule: AgentCronSchedule{Kind: ScheduleKindInterval, Expression: "every 1m"}, CreatedAt: "now", UpdatedAt: "now"}},
+		Dispatches: []AgentCronDispatchRecord{{ID: "dispatch", JobID: "job", ClaimedAt: "now", ScheduledFor: "later"}},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("decoded state = %#v, want %#v", got, want)
+	}
+}
+
 func TestIsoFromMillisUsesFixedMillisecondPrecision(t *testing.T) {
 	if got := IsoFromMillis(0); got != "1970-01-01T00:00:00.000Z" {
 		t.Fatalf("IsoFromMillis(0) = %q, want fixed millisecond precision", got)

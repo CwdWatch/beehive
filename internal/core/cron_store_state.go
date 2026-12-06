@@ -47,6 +47,17 @@ func hasRequiredJSONStringFields(fields map[string]json.RawMessage, keys ...stri
 	return true
 }
 
+func removeJSONFieldAliases(fields map[string]json.RawMessage, canonicalNames ...string) {
+	for key := range fields {
+		for _, canonical := range canonicalNames {
+			if key != canonical && strings.EqualFold(key, canonical) {
+				delete(fields, key)
+				break
+			}
+		}
+	}
+}
+
 func ReadJobsState(path string) CronJobsState {
 	empty := CronJobsState{Jobs: []AgentCronJob{}, Dispatches: []AgentCronDispatchRecord{}}
 	raw, err := os.ReadFile(path)
@@ -75,15 +86,15 @@ func ReadJobsState(path string) CronJobsState {
 		if !hasRequiredJSONStringFields(object, "id", "status", "activeSessionId", "sessionId", "sessionFile", "cwd", "prompt", "createdAt", "updatedAt") {
 			return
 		}
-		// serde accepts only the declared spelling of optional metadata fields.
-		// encoding/json otherwise also accepts case-insensitive aliases.
-		for key := range object {
-			for _, canonical := range []string{"source", "runtimeKind", "deliveryMode", "label", "nextRunAt", "lastRunAt", "lastSkippedAt", "lastError", "runCount"} {
-				if key != canonical && strings.EqualFold(key, canonical) {
-					delete(object, key)
-				}
-			}
+		// serde ignores noncanonical field names, while encoding/json matches them
+		// case-insensitively, including on nested objects.
+		removeJSONFieldAliases(object, "id", "status", "source", "runtimeKind", "deliveryMode", "activeSessionId", "sessionId", "sessionFile", "cwd", "label", "prompt", "schedule", "createdAt", "updatedAt", "nextRunAt", "lastRunAt", "lastSkippedAt", "lastError", "runCount")
+		var schedule map[string]json.RawMessage
+		if json.Unmarshal(object["schedule"], &schedule) != nil || !hasRequiredJSONStringFields(schedule, "kind", "expression") {
+			return
 		}
+		removeJSONFieldAliases(schedule, "kind", "expression", "intervalMs")
+		object["schedule"], _ = json.Marshal(schedule)
 		canonicalItem, err := json.Marshal(object)
 		if err != nil {
 			return
@@ -101,13 +112,6 @@ func ReadJobsState(path string) CronJobsState {
 		switch job.Status {
 		case JobStatusActive, JobStatusPaused, JobStatusCompleted, JobStatusCancelled:
 		default:
-			return
-		}
-		var schedule map[string]json.RawMessage
-		if json.Unmarshal(object["schedule"], &schedule) != nil {
-			return
-		}
-		if !hasRequiredJSONStringFields(schedule, "kind", "expression") {
 			return
 		}
 		switch job.Schedule.Kind {
@@ -131,8 +135,13 @@ func ReadJobsState(path string) CronJobsState {
 		if !hasRequiredJSONStringFields(object, "id", "jobId", "claimedAt", "scheduledFor") {
 			return
 		}
+		removeJSONFieldAliases(object, "id", "jobId", "claimedAt", "scheduledFor")
+		canonicalItem, err := json.Marshal(object)
+		if err != nil {
+			return
+		}
 		var dispatch AgentCronDispatchRecord
-		if json.Unmarshal(item, &dispatch) == nil {
+		if json.Unmarshal(canonicalItem, &dispatch) == nil {
 			state.Dispatches = append(state.Dispatches, dispatch)
 		}
 	})
