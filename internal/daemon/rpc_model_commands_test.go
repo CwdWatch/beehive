@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -31,6 +32,20 @@ func TestRPCModelSelectionAndThinkingCycle(t *testing.T) {
 	plain := types.Model{Reasoning: false}
 	if got := types.GetSupportedThinkingLevels(&plain); len(got) != 1 || got[0] != types.ThinkingLevelOff {
 		t.Fatalf("non-reasoning model levels = %v", got)
+	}
+}
+
+func TestRPCGetAvailableModelsDoesNotRequireEngine(t *testing.T) {
+	state := &RPCState{AgentDir: t.TempDir()}
+	state.ModelOps.Lock()
+	defer state.ModelOps.Unlock()
+	response, handled := rpcModelCommand(context.Background(), state, RPCCommand{Command: "get_available_models"})
+	if !handled || response["success"] != true {
+		t.Fatalf("get_available_models response = %#v, handled = %v", response, handled)
+	}
+	data, ok := response["data"].(map[string]any)
+	if !ok || data["models"] == nil {
+		t.Fatalf("get_available_models data = %#v", response["data"])
 	}
 }
 

@@ -22,7 +22,14 @@ func rpcModelCommand(ctx context.Context, state *RPCState, command RPCCommand) (
 	if name != "set_model" && name != "cycle_model" && name != "get_available_models" && name != "set_thinking_level" && name != "cycle_thinking_level" && name != "set_steering_mode" && name != "set_follow_up_mode" {
 		return nil, false
 	}
-	if state == nil || state.Session == nil {
+	if state == nil {
+		return fail("RPC session has no live engine")
+	}
+	if name == "get_available_models" {
+		registry := core.NewFileModelRegistry(core.NewFileAuthStorage(state.AgentDir, nil), state.AgentDir+"/models.json")
+		return ok(RPCResponseData{Present: true, Value: map[string]any{"models": registry.RefreshAvailableModels()}})
+	}
+	if state.Session == nil {
 		return fail("RPC session has no live engine")
 	}
 	state.ModelOps.Lock()
@@ -51,9 +58,6 @@ func rpcModelCommand(ctx context.Context, state *RPCState, command RPCCommand) (
 	}
 	settings := func() *core.SettingsManager { return core.CreateSettingsManager(state.CWD, state.AgentDir) }
 	switch name {
-	case "get_available_models":
-		models := registry().RefreshAvailableModels()
-		return ok(RPCResponseData{Present: true, Value: map[string]any{"models": models}})
 	case "set_model", "cycle_model":
 		reg := registry()
 		available := reg.GetAvailable()
