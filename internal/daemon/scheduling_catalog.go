@@ -25,9 +25,6 @@ func ScanScheduledJobs(agentDir string) []core.AgentCronJob {
 	}
 	jobs := make([]core.AgentCronJob, 0)
 	for _, partition := range entries {
-		if !partition.IsDir() {
-			continue
-		}
 		for _, path := range ScheduledJobFiles(filepath.Join(agentDir, "session-artifacts", partition.Name())) {
 			jobs = append(jobs, readScheduledJobsArtifact(path)...)
 		}
@@ -43,9 +40,7 @@ func ScheduledJobFiles(partition string) []string {
 	children, err := os.ReadDir(partition)
 	if err == nil {
 		for _, child := range children {
-			if child.IsDir() {
-				paths = append(paths, filepath.Join(partition, child.Name(), core.SessionScheduledJobsFilename))
-			}
+			paths = append(paths, filepath.Join(partition, child.Name(), core.SessionScheduledJobsFilename))
 		}
 	}
 	out := paths[:0]

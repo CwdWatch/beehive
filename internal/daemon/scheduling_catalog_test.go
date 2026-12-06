@@ -45,6 +45,31 @@ func TestScanScheduledJobsIncludesDirectChildPartitions(t *testing.T) {
 	}
 }
 
+func TestScanScheduledJobsFollowsArtifactDirectorySymlinks(t *testing.T) {
+	root := t.TempDir()
+	target := filepath.Join(root, "target")
+	child := filepath.Join(root, "child")
+	for _, dir := range []string{target, child, filepath.Join(root, "session-artifacts")} {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	job := `{"jobs":[{"id":"linked","status":"active","activeSessionId":"a","sessionId":"s","sessionFile":"/s","cwd":"/","prompt":"p","schedule":{"kind":"once","expression":"at noon"},"createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z"}]}`
+	if err := os.WriteFile(filepath.Join(child, core.SessionScheduledJobsFilename), []byte(job), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(child, filepath.Join(target, "child-link")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(root, "session-artifacts", "partition-link")); err != nil {
+		t.Fatal(err)
+	}
+	jobs := ScanScheduledJobs(root)
+	if len(jobs) != 1 || jobs[0].ID != "linked" {
+		t.Fatalf("jobs=%+v", jobs)
+	}
+}
+
 func TestScanScheduledJobsSkipsInvalidRowsIndividually(t *testing.T) {
 	root := t.TempDir()
 	path := filepath.Join(root, "session-artifacts", "partition", core.SessionScheduledJobsFilename)
