@@ -1,9 +1,11 @@
 package daemon
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"strings"
 	"sync"
 
 	"github.com/csmoke66/beehive/internal/types"
@@ -46,8 +48,32 @@ func PickerModelFromConnectionState(value map[string]any) *PickerModel {
 	return &PickerModel{ID: id, Name: name, Provider: provider, Reasoning: reasoning}
 }
 func ModelValue(provider, modelID string) string {
-	b, _ := json.Marshal([]string{provider, modelID})
-	return string(b)
+	var buf bytes.Buffer
+	encoder := json.NewEncoder(&buf)
+	encoder.SetEscapeHTML(false)
+	_ = encoder.Encode([]string{provider, modelID})
+	value := strings.TrimSuffix(buf.String(), "\n")
+	var result strings.Builder
+	for i := 0; i < len(value); i++ {
+		if value[i] == '\\' && i+1 < len(value) {
+			if value[i+1] == '\\' {
+				result.WriteString(value[i : i+2])
+				i++
+				continue
+			}
+			if strings.HasPrefix(value[i:], `\u2028`) || strings.HasPrefix(value[i:], `\u2029`) {
+				if value[i+5] == '8' {
+					result.WriteRune('\u2028')
+				} else {
+					result.WriteRune('\u2029')
+				}
+				i += 5
+				continue
+			}
+		}
+		result.WriteByte(value[i])
+	}
+	return result.String()
 }
 
 // PickerModelChoice is a discovered model's display identity.
@@ -55,7 +81,7 @@ type PickerModelChoice struct{ ID, Name, Provider string }
 
 func SessionConfigOptions(model *PickerModel, thinkingLevel string, availableLevels []string, models []PickerModelChoice) []SessionConfigOption {
 	if model == nil {
-		return nil
+		return []SessionConfigOption{}
 	}
 	options := []SessionConfigSelectOption{}
 	slots := map[string]int{}
@@ -106,9 +132,9 @@ func ConfigOptionsValue(options []SessionConfigOption) map[string]any {
 func PublishConfigOptions(producer *AcpUpdateProducer, published *sync.Mutex, current *[]SessionConfigOption, options []SessionConfigOption) bool {
 	published.Lock()
 	defer published.Unlock()
-	if reflect.DeepEqual(*current, options) {
+	if (len(*current) == 0 && len(options) == 0) || reflect.DeepEqual(*current, options) {
 		return false
 	}
-	*current = append((*current)[:0], options...)
+	*current = append([]SessionConfigOption{}, options...)
 	return producer.Publish(map[string]any{"sessionUpdate": "config_option_update", "configOptions": options}, 0, BeehiveEvent, nil)
 }

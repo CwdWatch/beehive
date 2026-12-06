@@ -32,8 +32,8 @@ func TestSessionConfigOptionsMatchesPickerContract(t *testing.T) {
 }
 
 func TestConfigOptionDefaultsAndWireShape(t *testing.T) {
-	if got := SessionConfigOptions(nil, "off", nil, nil); got != nil {
-		t.Fatalf("no model options = %#v, want nil", got)
+	if got := SessionConfigOptions(nil, "off", nil, nil); !reflect.DeepEqual(got, []SessionConfigOption{}) {
+		t.Fatalf("no model options = %#v, want empty array", got)
 	}
 	model := PickerModelFromConnectionState(map[string]any{"id": "m", "provider": "p", "name": 4, "reasoning": "yes"})
 	if model == nil || *model != (PickerModel{ID: "m", Provider: "p"}) {
@@ -50,6 +50,21 @@ func TestConfigOptionDefaultsAndWireShape(t *testing.T) {
 	const want = `{"configOptions":[{"id":"model","name":"Model","type":"select","category":"model","currentValue":"[\"p\",\"m\"]","options":[{"value":"[\"p\",\"m\"]","name":" (p)"}]}]}`
 	if string(encoded) != want {
 		t.Fatalf("wire value = %s, want %s", encoded, want)
+	}
+}
+
+func TestPickerWireEdgeCases(t *testing.T) {
+	if got := ModelValue("p<&>\u2028", `m\u2029`); got != "[\"p<&>\u2028\",\"m\\\\u2029\"]" {
+		t.Fatalf("model value = %q", got)
+	}
+	encoded, err := json.Marshal(ConfigOptionsValue(AcpPickerOptionsFromState(nil, nil)))
+	if err != nil || string(encoded) != `{"configOptions":[]}` {
+		t.Fatalf("empty options = %s, %v", encoded, err)
+	}
+	state := map[string]any{"model": map[string]any{"id": "m", "provider": "p"}, "thinkingLevel": "", "availableThinkingLevels": []any{"high"}}
+	options := AcpPickerOptionsFromState(state, nil)
+	if options[1].CurrentValue != "" {
+		t.Fatalf("empty thinking level = %q", options[1].CurrentValue)
 	}
 }
 

@@ -41,14 +41,14 @@ func AcpInternalConfig(details string) AcpWireConfigError {
 func AcpPickerOptionsFromState(state map[string]any, models []PickerModelChoice) []SessionConfigOption {
 	raw, ok := state["model"].(map[string]any)
 	if !ok {
-		return nil
+		return []SessionConfigOption{}
 	}
 	model := PickerModelFromConnectionState(raw)
 	if model == nil {
-		return nil
+		return []SessionConfigOption{}
 	}
-	level, _ := state["thinkingLevel"].(string)
-	if level == "" {
+	level, ok := state["thinkingLevel"].(string)
+	if !ok {
 		level = "off"
 	}
 	levels := []string{}
@@ -103,10 +103,10 @@ func AcpValidateThinkingChoice(value string, levels []string) error {
 
 // AcpPublishConfigOptions emits only changed picker state and records it atomically.
 func AcpPublishConfigOptions(published *[]SessionConfigOption, options []SessionConfigOption, producer *AcpUpdateProducer, turn uint64) bool {
-	if reflect.DeepEqual(*published, options) {
+	if (len(*published) == 0 && len(options) == 0) || reflect.DeepEqual(*published, options) {
 		return false
 	}
-	*published = append((*published)[:0], options...)
+	*published = append([]SessionConfigOption{}, options...)
 	value := map[string]any{"sessionUpdate": "config_option_update", "configOptions": options}
 	return producer.Publish(value, turn, BeehiveEvent, nil)
 }
