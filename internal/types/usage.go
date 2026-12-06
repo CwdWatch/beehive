@@ -1,8 +1,8 @@
 package types
 
 import (
+	"bytes"
 	"encoding/json"
-	"strings"
 )
 
 func CalculateContextTokens(v json.RawMessage) uint64 {
@@ -61,8 +61,28 @@ func EstimateTokens(v json.RawMessage) uint64 {
 					chars += len([]rune(s))
 				}
 				if a, ok := q["arguments"]; ok {
-					z, _ := json.Marshal(a)
-					chars += len([]rune(string(z)))
+					var buf bytes.Buffer
+					encoder := json.NewEncoder(&buf)
+					encoder.SetEscapeHTML(false)
+					_ = encoder.Encode(a)
+					z := bytes.TrimSuffix(buf.Bytes(), []byte("\n"))
+					// encoding/json escapes these two Unicode characters even with
+					// HTML escaping disabled; serde_json writes them as characters.
+					for i := 0; i < len(z); i++ {
+						if z[i] == '\\' && i+1 < len(z) {
+							if bytes.HasPrefix(z[i:], []byte(`\u2028`)) || bytes.HasPrefix(z[i:], []byte(`\u2029`)) {
+								chars++
+								i += 5
+								continue
+							}
+							chars += 2
+							i++
+							continue
+						}
+						if z[i]&0xc0 != 0x80 {
+							chars++
+						}
+					}
 				}
 			case "image":
 				chars += 4800
@@ -71,6 +91,5 @@ func EstimateTokens(v json.RawMessage) uint64 {
 			}
 		}
 	}
-	_ = strings.Builder{}
 	return uint64((chars + 3) / 4)
 }
