@@ -42,8 +42,10 @@ func googleUint(value any, key string) uint64 {
 			return uint64(n)
 		}
 	case json.Number:
-		v, _ := strconv.ParseUint(string(n), 10, 64)
-		return v
+		v, err := strconv.ParseUint(string(n), 10, 64)
+		if err == nil {
+			return v
+		}
 	case int:
 		if n > 0 {
 			return uint64(n)

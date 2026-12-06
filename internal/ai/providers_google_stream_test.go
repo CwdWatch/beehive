@@ -33,3 +33,20 @@ func TestGoogleStreamKeepsSignedTextBoundaryAndToolUse(t *testing.T) {
 		t.Fatalf("stop=%q usage=%#v", output.StopReason, output.Usage)
 	}
 }
+
+func TestGoogleStreamRejectsOverflowingUsageCounts(t *testing.T) {
+	writer, _ := NewAssistantMessageEventStream()
+	state := NewGoogleStreamState()
+	output := AssistantMessage{}
+	model := Model{}
+	chunk, err := parseJSONWithRepair(`{"usageMetadata":{"totalTokenCount":18446744073709551616}}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := state.HandleChunk(chunk, &model, &output, writer); err != nil {
+		t.Fatal(err)
+	}
+	if output.Usage.TotalTokens != 0 {
+		t.Fatalf("overflowing count must be ignored: %#v", output.Usage)
+	}
+}
