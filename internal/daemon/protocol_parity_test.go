@@ -40,6 +40,9 @@ func TestProtocolParsersPreserveRustEnvelopeRules(t *testing.T) {
 	if err != nil || parsed.ID != "" {
 		t.Fatalf("parsed=%#v err=%v", parsed, err)
 	}
+	if _, err := ParseDaemonCommandLine(`{"type":"command","id":null,"protocol":{"name":"beehive.daemon","version":7},"command":{"type":"list"}}`); err == nil || err.Error() != "Invalid daemon command: command envelope is missing id" {
+		t.Fatalf("null envelope ID: %v", err)
+	}
 	if _, err := ParseSupervisorCommandLine(`{"type":"list"}`); err == nil || err.Error() != "Daemon commands require protocol 7 or newer" {
 		t.Fatalf("error=%v", err)
 	}

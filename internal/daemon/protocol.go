@@ -254,9 +254,11 @@ func ParseDaemonCommandLine(line string) (ParsedDaemonCommand, error) {
 	var typ string
 	_ = json.Unmarshal(value["type"], &typ)
 	if typ == "command" {
-		if err := json.Unmarshal(value["id"], &id); err != nil {
+		var envelopeID *string
+		if err := json.Unmarshal(value["id"], &envelopeID); err != nil || envelopeID == nil {
 			return ParsedDaemonCommand{}, DaemonEnvelopeParseError{Kind: "invalid", Message: "command envelope is missing id"}
 		}
+		id = *envelopeID
 		if raw, ok := value["protocol"]; !ok || json.Unmarshal(raw, &protocol) != nil {
 			return ParsedDaemonCommand{}, DaemonEnvelopeParseError{Kind: "protocol_too_old", Message: "command protocol is missing", MinimumVersion: DaemonCommandEnvelopeMinProtocolVersion}
 		}
