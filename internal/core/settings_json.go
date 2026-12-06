@@ -2,7 +2,9 @@ package core
 
 import (
 	"encoding/json"
+	"reflect"
 	"sort"
+	"strings"
 
 	"github.com/csmoke66/beehive/internal/types"
 )
@@ -173,6 +175,42 @@ func (s Settings) MarshalJSON() ([]byte, error) {
 	return json.Marshal(output)
 }
 
+// exactSettingsFields removes unknown struct fields before Go's case-insensitive
+// decoder can mistake them for known fields. Serde matches names exactly.
+func exactSettingsFields(data []byte, typ reflect.Type) ([]byte, error) {
+	for typ.Kind() == reflect.Pointer {
+		typ = typ.Elem()
+	}
+	if typ.Kind() != reflect.Struct {
+		return data, nil
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return data, nil // Let the regular decoder report a type mismatch.
+	}
+	known := make(map[string]reflect.Type, typ.NumField())
+	for i := 0; i < typ.NumField(); i++ {
+		field := typ.Field(i)
+		name := strings.Split(field.Tag.Get("json"), ",")[0]
+		if name != "" && name != "-" {
+			known[name] = field.Type
+		}
+	}
+	for name, value := range fields {
+		fieldType, ok := known[name]
+		if !ok {
+			delete(fields, name)
+			continue
+		}
+		filtered, err := exactSettingsFields(value, fieldType)
+		if err != nil {
+			return nil, err
+		}
+		fields[name] = filtered
+	}
+	return json.Marshal(fields)
+}
+
 func (s *Settings) UnmarshalJSON(data []byte) error {
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(data, &fields); err != nil {
@@ -185,7 +223,11 @@ func (s *Settings) UnmarshalJSON(data []byte) error {
 		}
 	}
 	var wire settingsWire
-	if err := json.Unmarshal(data, &wire); err != nil {
+	wireData, err := exactSettingsFields(data, reflect.TypeOf(wire))
+	if err != nil {
+		return err
+	}
+	if err := json.Unmarshal(wireData, &wire); err != nil {
 		return err
 	}
 	*s = Settings{

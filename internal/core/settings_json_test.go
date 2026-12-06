@@ -8,6 +8,27 @@ import (
 	"github.com/csmoke66/beehive/internal/types"
 )
 
+func TestSettingsDecodeMatchesFieldNamesExactly(t *testing.T) {
+	raw := json.RawMessage(`{"DefaultProvider":"wrong", "defaultProvider":"right", "compaction":{"ReserveTokens":"ignored", "reserveTokens":42, "REMOTE":true}, "futureSetting":{"x":1}}`)
+	settings := FromValueLenient(raw)
+	if settings.defaultProvider == nil || *settings.defaultProvider != "right" {
+		t.Fatalf("defaultProvider = %v", settings.defaultProvider)
+	}
+	if settings.compaction == nil || settings.compaction.ReserveTokens == nil || *settings.compaction.ReserveTokens != 42 || settings.compaction.Remote != nil {
+		t.Fatalf("compaction = %+v", settings.compaction)
+	}
+	if string(settings.Extra["DefaultProvider"]) != `"wrong"` || string(settings.Extra["futureSetting"]) != `{"x":1}` {
+		t.Fatalf("extra = %s", settings.Extra)
+	}
+	var direct Settings
+	if err := json.Unmarshal(raw, &direct); err != nil {
+		t.Fatal(err)
+	}
+	if direct.compaction == nil || direct.compaction.ReserveTokens == nil || *direct.compaction.ReserveTokens != 42 || direct.compaction.Remote != nil {
+		t.Fatalf("direct compaction = %+v", direct.compaction)
+	}
+}
+
 func TestSettingsFixtureRoundTripsUnknownKeysAndOrder(t *testing.T) {
 	original, err := os.ReadFile("testdata/settings.json")
 	if err != nil {
