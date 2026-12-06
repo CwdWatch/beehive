@@ -6,6 +6,19 @@ import (
 	"testing"
 )
 
+func TestDaemonHelloOmitsNullOptionalFields(t *testing.T) {
+	input := `{"type":"daemon_hello","socketPath":"/sock","protocol":{"name":"beehive.daemon","version":7},"schemaId":null,"runtime":null,"clientId":"c","serverCapabilities":[],"future":null}`
+	want := `{"type":"daemon_hello","socketPath":"/sock","protocol":{"name":"beehive.daemon","version":7},"clientId":"c","serverCapabilities":[],"future":null}`
+	var hello DaemonOutbound
+	if err := json.Unmarshal([]byte(input), &hello); err != nil {
+		t.Fatal(err)
+	}
+	got, err := json.Marshal(hello)
+	if err != nil || string(got) != want {
+		t.Fatalf("got %s, err %v; want %s", got, err, want)
+	}
+}
+
 func TestDaemonCommandBareEnvelopeRoundTrip(t *testing.T) {
 	for _, line := range []string{`{"type":"list","id":"c1","cwd":"/w","future":1}`, `{"type":"command","id":"e1","protocol":{"name":"beehive.daemon","version":7},"clientId":"cl","command":{"type":"prompt","activeSessionId":"s1","message":"hi","queueIfBusy":true,"extra":"kept"}}`} {
 		var c DaemonCommandWire

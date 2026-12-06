@@ -175,7 +175,21 @@ func (v *DaemonOutbound) UnmarshalJSON(b []byte) error {
 	v.Raw = append(v.Raw[:0], b...)
 	return nil
 }
-func (v DaemonOutbound) MarshalJSON() ([]byte, error) { return marshalRaw(v.Raw) }
+func (v DaemonOutbound) MarshalJSON() ([]byte, error) {
+	if v.Type != "daemon_hello" {
+		return marshalRaw(v.Raw)
+	}
+	var fields OrderedObject
+	if err := json.Unmarshal(v.Raw, &fields); err != nil {
+		return nil, err
+	}
+	for _, field := range daemonOutboundFieldKinds["daemon_hello"] {
+		if len(field.kind) > 0 && field.kind[0] == '?' && string(fields.Values[field.name]) == "null" {
+			delete(fields.Values, field.name)
+		}
+	}
+	return json.Marshal(fields)
+}
 func (v *DaemonWorkerRosterOutbound) UnmarshalJSON(b []byte) error {
 	typ, e := validateTaggedRequired(b, "type", knownDaemonWorkerTypes, map[string][]string{"roster_delta": {"entries"}})
 	if e != nil {
