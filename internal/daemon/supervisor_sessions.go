@@ -209,15 +209,15 @@ type SavedSessionListResult struct {
 // ScanSavedSessions scans a stable saved-session page, emitting item/progress frames as rows
 // are read. A false emit result stops the scan when the client stream has closed.
 func ScanSavedSessions(dir string, cursor *string, limit *int, scopeCWD *string, commandID string, activeSessionID *string, emit func(map[string]any) bool) (SavedSessionListResult, error) {
-	return scanSavedSessions(dir, cursor, limit, scopeCWD, commandID, activeSessionID, nil, emit)
+	return scanSavedSessions(dir, cursor, limit, scopeCWD, commandID, activeSessionID, nil /*factoryEnabled*/, false, emit)
 }
 
 // ScanSavedSessionsForAgent adds the live persistent-shell ledger to saved catalog rows.
 func ScanSavedSessionsForAgent(dir, agentDir string, cursor *string, limit *int, scopeCWD *string, commandID string, activeSessionID *string, emit func(map[string]any) bool) (SavedSessionListResult, error) {
-	return scanSavedSessions(dir, cursor, limit, scopeCWD, commandID, activeSessionID, LivePersistentShellRowsBySession(agentDir), emit)
+	return scanSavedSessions(dir, cursor, limit, scopeCWD, commandID, activeSessionID, LivePersistentShellRowsBySession(agentDir), core.FactoryEnabled(agentDir), emit)
 }
 
-func scanSavedSessions(dir string, cursor *string, limit *int, scopeCWD *string, commandID string, activeSessionID *string, persistentShells map[string][]any, emit func(map[string]any) bool) (SavedSessionListResult, error) {
+func scanSavedSessions(dir string, cursor *string, limit *int, scopeCWD *string, commandID string, activeSessionID *string, persistentShells map[string][]any, factoryEnabled bool, emit func(map[string]any) bool) (SavedSessionListResult, error) {
 	factorySpecs := make(map[string]int)
 	var result SavedSessionListResult
 	var scanErr error
@@ -227,13 +227,15 @@ func scanSavedSessions(dir string, cursor *string, limit *int, scopeCWD *string,
 		if scopeCWD != nil && info.Cwd != *scopeCWD {
 			return true
 		}
-		count, err := CountFactorySpecs(info)
-		if err != nil {
-			scanErr = err
-			return false
-		}
-		if count > 0 {
-			factorySpecs[info.ID] = count
+		if factoryEnabled {
+			count, err := CountFactorySpecs(info)
+			if err != nil {
+				scanErr = err
+				return false
+			}
+			if count > 0 {
+				factorySpecs[info.ID] = count
+			}
 		}
 		row := SavedSessionRow(info, persistentShells, factorySpecs)
 		if emit != nil && !emit(SessionListItemFrame(commandID, row, activeSessionID)) {
