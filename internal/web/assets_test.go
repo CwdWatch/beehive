@@ -34,6 +34,19 @@ func TestMissingAPIAssetHasEmptyBody(t *testing.T) {
 	}
 }
 
+func TestAssetsPreserveURIPath(t *testing.T) {
+	state := &appState{}
+	index := httptest.NewRecorder()
+	state.serveAssets(index, httptest.NewRequest("GET", "/", nil))
+	for _, path := range []string{"/assets/../assets/index-Bq24tu4B.js", "/%61ssets/index-Bq24tu4B.js"} {
+		w := httptest.NewRecorder()
+		state.serveAssets(w, httptest.NewRequest("GET", path, nil))
+		if w.Code != index.Code || w.Body.String() != index.Body.String() || w.Header().Get("Content-Type") != index.Header().Get("Content-Type") || w.Header().Get("Cache-Control") != index.Header().Get("Cache-Control") {
+			t.Errorf("%s: status=%d content-type=%q cache=%q", path, w.Code, w.Header().Get("Content-Type"), w.Header().Get("Cache-Control"))
+		}
+	}
+}
+
 func TestAssetContentTypes(t *testing.T) {
 	for ext, want := range map[string]string{"html": "text/html; charset=utf-8", "mjs": "text/javascript; charset=utf-8", "map": "application/json", "woff": "font/woff", "bin": "application/octet-stream"} {
 		if got := assetContentType("file." + ext); got != want {

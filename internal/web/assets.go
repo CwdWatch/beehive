@@ -3,7 +3,6 @@ package web
 import (
 	"embed"
 	"net/http"
-	"path"
 	"path/filepath"
 	"strings"
 )
@@ -42,7 +41,7 @@ func assetContentType(name string) string {
 // serveAssets returns embedded files and applies the SPA index fallback. API paths never fall
 // through to the frontend, while fingerprinted asset paths can be cached forever.
 func (s *appState) serveAssets(w http.ResponseWriter, r *http.Request) {
-	name := strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/")
+	name := strings.TrimLeft(r.URL.EscapedPath(), "/")
 	if strings.HasPrefix(name, "api/") {
 		w.WriteHeader(http.StatusNotFound)
 		return
