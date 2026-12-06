@@ -353,11 +353,12 @@ func (c *workerConnection) writeSuccess(id, command string, data any) {
 }
 
 type workerPrivateResponse struct {
-	ID      *string `json:"id,omitempty"`
-	Command string  `json:"command"`
-	Success bool    `json:"success"`
-	Data    any     `json:"data,omitempty"`
-	Error   *string `json:"error,omitempty"`
+	ID        *string                `json:"id,omitempty"`
+	Command   string                 `json:"command"`
+	Success   bool                   `json:"success"`
+	Data      any                    `json:"data,omitempty"`
+	Error     *string                `json:"error,omitempty"`
+	ErrorInfo *types.DaemonErrorInfo `json:"errorInfo,omitempty"`
 }
 
 func (c *workerConnection) writeResponse(id string, response DaemonResponse) {
@@ -374,7 +375,7 @@ func (c *workerConnection) writeResponse(id string, response DaemonResponse) {
 	header, _ := json.Marshal(headerFields)
 	payload, err := json.Marshal(workerPrivateResponse{
 		ID: response.ID, Command: response.Type, Success: response.Success,
-		Data: response.Data, Error: response.Error,
+		Data: response.Data, Error: response.Error, ErrorInfo: response.ErrorInfo,
 	})
 	if err != nil {
 		payload = []byte(`{}`)

@@ -2,10 +2,47 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
 )
+
+func TestSwitchSessionReportsMissingStoredDirectory(t *testing.T) {
+	dir := t.TempDir()
+	missing := filepath.Join(dir, "missing")
+	target := NewSessionFile(missing, nil, 0)
+	target.Path = filepath.Join(dir, "saved.jsonl")
+	if err := target.Rewrite(); err != nil {
+		t.Fatal(err)
+	}
+	worker := NewWorker(WorkerConfig{AgentDir: dir}, nil)
+	current := NewSessionFile(dir, nil, 0)
+	worker.Core.Created, worker.Core.Store, worker.Core.CWD = true, current, dir
+	payload, err := json.Marshal(map[string]string{"sessionPath": target.Path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reply := worker.HandleSwitchSession(context.Background(), payload)
+	var wire struct {
+		Success   bool
+		ErrorInfo struct {
+			Code  string
+			Issue map[string]string
+		}
+	}
+	line := marshalDaemonResponse(reply)
+	if err := json.Unmarshal(line, &wire); err != nil || wire.Success || wire.ErrorInfo.Code != "missing_session_cwd" {
+		t.Fatalf("missing directory response = %s (%v)", line, err)
+	}
+	issue := wire.ErrorInfo.Issue
+	if issue["sessionFile"] != target.Path || issue["sessionCwd"] != missing || issue["fallbackCwd"] != dir {
+		t.Fatalf("recovery issue = %v", issue)
+	}
+	if worker.Core.Store != current || worker.Core.CWD != dir {
+		t.Fatal("failed switch changed the active session")
+	}
+}
 
 func TestSessionNavigationPrepareNewAndSwitch(t *testing.T) {
 	dir := t.TempDir()

@@ -148,6 +148,12 @@ func (n *sessionNavigation) openReplacement(path string, cwdOverride *string) (*
 	return result, err
 }
 
+type missingSessionCWDError struct{ file, cwd, fallback string }
+
+func (e missingSessionCWDError) Error() string {
+	return fmt.Sprintf("Stored session working directory does not exist: %s\nSession file: %s\nCurrent working directory: %s", e.cwd, e.file, e.fallback)
+}
+
 func (n *sessionNavigation) openReplacementWithLease(path string, cwdOverride *string, lease *SessionLease) (*preparedReplacement, error) {
 	if lease != nil {
 		core.RepairSessionJSONLDamage(path)
@@ -166,7 +172,7 @@ func (n *sessionNavigation) openReplacementWithLease(path string, cwdOverride *s
 	if cwd != nil {
 		st, e := os.Stat(*cwd)
 		if e != nil || !st.IsDir() {
-			return nil, fmt.Errorf("Stored session working directory does not exist: %s\nSession file: %s\nCurrent working directory: %s", *cwd, path, n.CurrentCWD)
+			return nil, missingSessionCWDError{file: path, cwd: *cwd, fallback: n.CurrentCWD}
 		}
 	}
 	return &preparedReplacement{File: f, CWD: cwd, Lease: lease}, nil

@@ -3,12 +3,14 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"time"
 
 	"github.com/csmoke66/beehive/internal/core"
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 // sessionNavigationFor snapshots the live session's directory, cwd, depth and lease for a
@@ -125,6 +127,16 @@ func (w *Worker) HandleNewSession(ctx context.Context, payload json.RawMessage) 
 	return w.runSessionReplacement(ctx, command, target)
 }
 
+func replacementPreparationFailure(command string, err error) DaemonResponse {
+	response := responseFailure(nil, command, err.Error(), nil)
+	var missing missingSessionCWDError
+	if errors.As(err, &missing) {
+		issue, _ := json.Marshal(map[string]string{"sessionFile": missing.file, "sessionCwd": missing.cwd, "fallbackCwd": missing.fallback})
+		response.ErrorInfo = &types.DaemonErrorInfo{Code: "missing_session_cwd", Issue: issue}
+	}
+	return response
+}
+
 // HandleSwitchSession reopens the worker on another saved session file.
 func (w *Worker) HandleSwitchSession(ctx context.Context, payload json.RawMessage) DaemonResponse {
 	const command = "switch_session"
@@ -137,7 +149,7 @@ func (w *Worker) HandleSwitchSession(ctx context.Context, payload json.RawMessag
 	}
 	target, err := n.prepareSwitchSessionPayload(decodeNavigationPayload(payload))
 	if err != nil {
-		return responseFailure(nil, command, err.Error(), nil)
+		return replacementPreparationFailure(command, err)
 	}
 	return w.runSessionReplacement(ctx, command, target)
 }
@@ -154,7 +166,7 @@ func (w *Worker) HandleImportJSONL(ctx context.Context, payload json.RawMessage)
 	}
 	target, err := n.prepareImportJSONLPayload(decodeNavigationPayload(payload))
 	if err != nil {
-		return responseFailure(nil, command, err.Error(), nil)
+		return replacementPreparationFailure(command, err)
 	}
 	return w.runSessionReplacement(ctx, command, target)
 }

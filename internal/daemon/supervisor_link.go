@@ -25,11 +25,12 @@ func (e LinkWriteFailed) Error() string {
 func (e LinkWriteFailed) Unwrap() error { return e.Err }
 
 type DaemonResponse struct {
-	Type    string  `json:"type"`
-	ID      *string `json:"id,omitempty"`
-	Success bool    `json:"success"`
-	Data    any     `json:"data,omitempty"`
-	Error   *string `json:"error,omitempty"`
+	Type      string                 `json:"type"`
+	ID        *string                `json:"id,omitempty"`
+	Success   bool                   `json:"success"`
+	Data      any                    `json:"data,omitempty"`
+	Error     *string                `json:"error,omitempty"`
+	ErrorInfo *types.DaemonErrorInfo `json:"errorInfo,omitempty"`
 }
 
 // decodeWorkerResponse maps the private command field to the internal response name.

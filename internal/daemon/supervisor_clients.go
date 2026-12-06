@@ -570,13 +570,14 @@ func (s *Supervisor) dispatchParsedClientCommand(ctx context.Context, connection
 			encodedData = encoded
 		}
 		typed := struct {
-			Type    string          `json:"type"`
-			ID      *string         `json:"id"`
-			Command string          `json:"command"`
-			Success bool            `json:"success"`
-			Data    json.RawMessage `json:"data,omitempty"`
-			Error   *string         `json:"error,omitempty"`
-		}{Type: "response", ID: response.ID, Command: command.Type, Success: response.Success, Data: encodedData, Error: response.Error}
+			Type      string                 `json:"type"`
+			ID        *string                `json:"id"`
+			Command   string                 `json:"command"`
+			Success   bool                   `json:"success"`
+			Data      json.RawMessage        `json:"data,omitempty"`
+			Error     *string                `json:"error,omitempty"`
+			ErrorInfo *types.DaemonErrorInfo `json:"errorInfo,omitempty"`
+		}{Type: "response", ID: response.ID, Command: command.Type, Success: response.Success, Data: encodedData, Error: response.Error, ErrorInfo: response.ErrorInfo}
 		if typed.ID == nil {
 			typed.ID = &envelope.ID
 		}
@@ -671,7 +672,7 @@ func marshalClientResponse(id, typeName string, success bool, data any, message 
 }
 func marshalDaemonResponse(response DaemonResponse) []byte {
 	line := types.DaemonResponse{
-		ID: response.ID, Command: response.Type, Success: response.Success, Error: response.Error,
+		ID: response.ID, Command: response.Type, Success: response.Success, Error: response.Error, ErrorInfo: response.ErrorInfo,
 	}
 	if response.Data != nil {
 		line.Data, _ = marshalProtocolValue(response.Data)
