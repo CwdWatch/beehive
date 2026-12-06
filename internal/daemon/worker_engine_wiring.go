@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log"
 	"sync"
 	"time"
@@ -25,6 +26,7 @@ type EngineCallbacks struct {
 	KernelNotice         func(core.KernelNotice)
 	BashConsumed         func(core.BashConsumedNotice)
 	ProgressNote         func(string, uint64)
+	PersistQuotaEntry    func(string, string, json.RawMessage) error
 }
 
 // EngineWiring contains the worker-owned operations captured by engine callbacks.
@@ -45,6 +47,7 @@ type EngineWiring struct {
 	AdmitKernelNotice    func(core.KernelNotice)
 	WithdrawBashNotice   func(core.BashConsumedNotice)
 	ProgressNote         func(string, uint64)
+	PersistQuotaEntry    func(string, string, json.RawMessage) error
 }
 
 // WireAgentEngine installs the worker-owned routing seams on a newly built engine.
@@ -65,6 +68,7 @@ func WireAgentEngine(engine workerCallbackRegistrar, wiring EngineWiring) {
 		SummaryDelta:         wiring.SummaryDelta,
 		RefinementCompletion: wiring.RefinementCompletion,
 		ProgressNote:         wiring.ProgressNote,
+		PersistQuotaEntry:    wiring.PersistQuotaEntry,
 	}
 	callbacks.KernelNotice = func(notice core.KernelNotice) {
 		if wiring.SessionClosed != nil && wiring.SessionClosed() {
@@ -113,6 +117,21 @@ func (w *Worker) workerEngineWiring(engine *AgentSessionEngine) EngineWiring {
 	workerRef := weak.Make(w)
 	refineCore := &RefinementCore{}
 	return EngineWiring{
+		PersistQuotaEntry: func(path, kind string, data json.RawMessage) error {
+			worker := workerRef.Value()
+			if worker == nil {
+				return errors.New("worker is unavailable while recording quota state")
+			}
+			worker.Mu.Lock()
+			defer worker.Mu.Unlock()
+			if worker.Core == nil || worker.Core.Store == nil || worker.Core.Store.Path != path {
+				return errors.New("session changed while recording quota state")
+			}
+			_, err := worker.Core.Store.persistEntryOrdered("custom", map[string]json.RawMessage{
+				"customType": mustJSON(kind), "data": data,
+			}, []string{"customType", "data"}, NowISO())
+			return err
+		},
 		AutonomousAdmission: func(text string) {
 			if worker := workerRef.Value(); worker != nil {
 				worker.AdmitAutonomousFollowUp(text)

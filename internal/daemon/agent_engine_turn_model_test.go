@@ -89,19 +89,30 @@ func TestProductionPromptParksOnOverCapRateLimit(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	store := core.NewAgentCronJobStore(filepath.Join(dir, "jobs.json"))
-	engine, err := NewAgentSessionEngine(AgentEngineConfig{CWD: dir, AgentDir: dir, Provider: new("local"), Model: new("shared"), TelemetryDisabled: new(true),
-		SupervisorLink: &SupervisorLinkConfig{ActiveSessionID: "active-1"}, CronStore: &KernelCronWiring{Store: store}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	engine.SetSessionFile(&path)
-	defer func() {
-		engine.Close()
-		if handles := engine.BuiltHandles(); handles != nil && handles.Session != nil && handles.Session.Provisioner != nil {
-			handles.Session.Provisioner.KillAndWait()
+	jobsPath := filepath.Join(dir, "jobs.json")
+	openWorker := func(store *core.AgentCronJobStore) (*Worker, *AgentSessionEngine) {
+		engine, err := NewAgentSessionEngine(AgentEngineConfig{CWD: dir, AgentDir: dir, Provider: new("local"), Model: new("shared"), TelemetryDisabled: new(true),
+			SupervisorLink: &SupervisorLinkConfig{ActiveSessionID: "active-1"}, CronStore: &KernelCronWiring{Store: store}})
+		if err != nil {
+			t.Fatal(err)
 		}
-	}()
+		t.Cleanup(func() {
+			engine.Close()
+			if handles := engine.BuiltHandles(); handles != nil && handles.Session != nil && handles.Session.Provisioner != nil {
+				handles.Session.Provisioner.KillAndWait()
+			}
+		})
+		engine.SetSessionFile(&path)
+		worker := NewWorker(WorkerConfig{ActiveSessionID: "active-1"}, engine)
+		worker.Core.Store, err = OpenSessionFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		worker.installWorkerEngineWiring(engine)
+		return worker, engine
+	}
+	store := core.NewAgentCronJobStore(jobsPath)
+	worker, engine := openWorker(store)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	var final string
@@ -118,9 +129,33 @@ func TestProductionPromptParksOnOverCapRateLimit(t *testing.T) {
 	if err != nil || requests.Load() != 1 || !strings.Contains(final, "and will resume automatically") || park == nil || park.JobID == nil || len(jobs) != 1 || jobs[0].ID != *park.JobID || jobs[0].Prompt != core.QuotaResumeMarkerText {
 		t.Fatalf("request count=%d, final=%q, park=%+v, jobs=%+v, error=%v", requests.Load(), final, park, jobs, err)
 	}
-	record := core.ScanQuotaParkEntries(engine.quotaSessionManager().GetAllEntries()).Park
+	reopened := core.InMemory(dir)
+	reopened.SetSessionFile(path, nil)
+	record := reopened.LatestQuotaPark()
 	if record == nil || record.JobID == nil || *record.JobID != *park.JobID || record.ResumeAtMS != park.ResumeAtMS || record.ParkCount != park.ParkCount {
-		t.Fatalf("transcript park = %+v, live = %+v", record, park)
+		t.Fatalf("durable park = %+v, live = %+v", record, park)
+	}
+	if got := worker.Core.Store.Entries[len(worker.Core.Store.Entries)-1]; got.Type != "custom" {
+		t.Fatalf("worker store did not receive the quota record: %+v", got)
+	}
+	restartedWorker, restarted := openWorker(core.NewAgentCronJobStore(jobsPath))
+	model, err := restarted.ResolveModel()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := restarted.EnsureCoreSessionAsync(ctx, model); err != nil {
+		t.Fatal(err)
+	}
+	if got := restarted.QuotaPark(); !reflect.DeepEqual(got, park) {
+		t.Fatalf("quota park after restart = %+v, want %+v", got, park)
+	}
+	restarted.ResumeQuotaParkAfterModelCall(true)
+	if got := restartedWorker.Core.Store.Entries[len(restartedWorker.Core.Store.Entries)-1]; rawStringValue(got.Fields["customType"]) != core.ProviderQuotaResumeEntry {
+		t.Fatalf("worker store did not receive the quota resume: %+v", got)
+	}
+	reopened.SetSessionFile(path, nil)
+	if got := core.ScanQuotaParkEntries(reopened.GetAllEntries()); !got.Resumed || got.Park != nil {
+		t.Fatalf("durable quota state after waking = %+v", got)
 	}
 }
 

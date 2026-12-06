@@ -190,8 +190,7 @@ func (e *AgentSessionEngine) appendQuotaParkEntry(resumeAt uint64, parkCount uin
 	if err != nil {
 		return err
 	}
-	_, err = manager.AppendCustomEntry(core.ProviderQuotaParkEntry, data)
-	return err
+	return e.appendQuotaEntry(manager, core.ProviderQuotaParkEntry, data)
 }
 
 func (e *AgentSessionEngine) appendQuotaResumeEntry(outcome string) {
@@ -200,9 +199,22 @@ func (e *AgentSessionEngine) appendQuotaResumeEntry(outcome string) {
 		return
 	}
 	data, _ := json.Marshal(map[string]string{"outcome": outcome})
-	if _, err := manager.AppendCustomEntry(core.ProviderQuotaResumeEntry, data); err != nil {
+	if err := e.appendQuotaEntry(manager, core.ProviderQuotaResumeEntry, data); err != nil {
 		log.Printf("beehive: quota resume entry write failed (outcome %s): %v", outcome, err)
 	}
+}
+
+// appendQuotaEntry uses the worker's writer, then updates the engine's in-memory view.
+func (e *AgentSessionEngine) appendQuotaEntry(manager *core.SessionManager, kind string, data json.RawMessage) error {
+	if path := manager.SessionFile(); path != "" {
+		if persist := e.WorkerCallbacks().PersistQuotaEntry; persist != nil {
+			if err := persist(path, kind, data); err != nil {
+				return err
+			}
+		}
+	}
+	_, err := manager.AppendCustomEntry(kind, data)
+	return err
 }
 
 func (e *AgentSessionEngine) cancelQuotaWake(jobID string) {
@@ -225,7 +237,10 @@ func (e *AgentSessionEngine) cancelQuotaWake(jobID string) {
 }
 
 // quotaParkSession persists quota state in the currently adopted session manager.
-type quotaParkSession struct{ manager *core.SessionManager }
+type quotaParkSession struct {
+	manager *core.SessionManager
+	engine  *AgentSessionEngine
+}
 
 func (p quotaParkSession) LatestQuotaPark(context.Context) (*QuotaParkState, error) {
 	park := p.manager.LatestQuotaPark()
@@ -240,8 +255,7 @@ func (p quotaParkSession) UpdateQuotaParkJob(_ context.Context, resumeAt uint64,
 	if err != nil {
 		return err
 	}
-	_, err = p.manager.AppendCustomEntry(core.ProviderQuotaParkEntry, data)
-	return err
+	return p.engine.appendQuotaEntry(p.manager, core.ProviderQuotaParkEntry, data)
 }
 
 func (e *AgentSessionEngine) QuotaWakeActive(jobID string) bool {
@@ -282,7 +296,7 @@ func (e *AgentSessionEngine) RestoreQuotaParkAfterAdoption(ctx context.Context) 
 	if manager == nil {
 		return nil
 	}
-	return e.RestoreQuotaPark(ctx, quotaParkSession{manager: manager}, e)
+	return e.RestoreQuotaPark(ctx, quotaParkSession{manager: manager, engine: e}, e)
 }
 
 // ResumeQuotaParkAfterModelCall clears a recovered park. The returned marker is
