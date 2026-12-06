@@ -79,11 +79,16 @@ func TestWorkerConnectionLifecycleAndRegistration(t *testing.T) {
 	if len(w.Core.AttachedClientIDs) != 0 {
 		t.Fatalf("attachments remain after final release: %v", w.Core.AttachedClientIDs)
 	}
-	h := &RegistrationHandle{signals: make(chan RegistrationSignal, 1), retired: make(chan struct{})}
+	h := &RegistrationHandle{signals: make(chan struct{}, 1), retired: make(chan struct{})}
 	w.SetRegistration(h)
 	w.SessionCreated("durable")
-	if got := <-h.signals; got.SessionID != "durable" {
-		t.Fatalf("unexpected registration signal: %#v", got)
+	select {
+	case <-h.signals:
+	default:
+		t.Fatal("session creation did not signal registration")
+	}
+	if id := h.currentSessionID(); id == nil || *id != "durable" {
+		t.Fatalf("unexpected durable session ID: %v", id)
 	}
 	w.ClaimSupervisor()
 	w.ClaimSupervisor()
