@@ -3,6 +3,7 @@ package core
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/csmoke66/beehive/internal/types"
@@ -18,98 +19,15 @@ type ResolvedAuxiliaryModel struct {
 	Headers map[string]string
 }
 
-type auxiliaryCatalog struct {
-	models    []types.Model
-	providers map[string]ProviderConfig
+func auxiliaryModelRegistry(context AuxiliaryModelContext) *ModelRegistry {
+	return NewFileModelRegistry(NewFileAuthStorage(context.AgentDir, NewProviderOAuth()), filepath.Join(context.AgentDir, "models.json"))
 }
 
-func readAuxiliaryCatalog(context AuxiliaryModelContext) auxiliaryCatalog {
-	catalog := auxiliaryCatalog{models: append([]types.Model(nil), Catalog().Models()...), providers: map[string]ProviderConfig{}}
-	content, err := os.ReadFile(context.AgentDir + string(os.PathSeparator) + "models.json")
-	if err != nil {
-		return catalog
-	}
-	config, err := ParseModelsConfig(string(content))
-	if err != nil {
-		return catalog
-	}
-	catalog.providers = config.Providers
-	for provider, definition := range config.Providers {
-		for _, configured := range definition.Models {
-			api := definition.API
-			if configured.API != nil {
-				api = configured.API
-			}
-			if api == nil {
-				continue
-			}
-			baseURL := definition.BaseURL
-			if configured.BaseURL != nil {
-				baseURL = configured.BaseURL
-			}
-			if baseURL == nil {
-				continue
-			}
-			name := configured.ID
-			if configured.Name != nil {
-				name = *configured.Name
-			}
-			model := types.Model{ID: configured.ID, Name: name, Api: *api, Provider: provider, BaseURL: *baseURL, Input: make([]types.ModelInput, 0, len(configured.Input)), Headers: mergeAuxiliaryHeaders(definition.Headers, configured.Headers)}
-			if configured.Reasoning != nil {
-				model.Reasoning = *configured.Reasoning
-			}
-			for _, input := range configured.Input {
-				model.Input = append(model.Input, types.ModelInput(input))
-			}
-			if configured.ContextWindow != nil {
-				model.ContextWindow = *configured.ContextWindow
-			}
-			if configured.MaxTokens != nil {
-				model.MaxTokens = *configured.MaxTokens
-				model.MaxTokensExplicit = true
-			}
-			if configured.Cost != nil {
-				if configured.Cost.Input != nil {
-					model.Cost.Input = types.JsNumber(*configured.Cost.Input)
-				}
-				if configured.Cost.Output != nil {
-					model.Cost.Output = types.JsNumber(*configured.Cost.Output)
-				}
-				if configured.Cost.CacheRead != nil {
-					model.Cost.CacheRead = types.JsNumber(*configured.Cost.CacheRead)
-				}
-				if configured.Cost.CacheWrite != nil {
-					model.Cost.CacheWrite = types.JsNumber(*configured.Cost.CacheWrite)
-				}
-			}
-			catalog.models = append(catalog.models, model)
-		}
-	}
-	return catalog
-}
-
-func mergeAuxiliaryHeaders(providerHeaders, modelHeaders map[string]string) map[string]string {
-	if len(providerHeaders)+len(modelHeaders) == 0 {
-		return nil
-	}
-	merged := make(map[string]string, len(providerHeaders)+len(modelHeaders))
-	for key, value := range providerHeaders {
-		merged[key] = value
-	}
-	for key, value := range modelHeaders {
-		merged[key] = value
-	}
-	return merged
-}
-
-func auxiliaryHeaders(model types.Model, providers map[string]ProviderConfig) map[string]string {
-	return mergeAuxiliaryHeaders(providers[model.Provider].Headers, model.Headers)
-}
-
-// SessionFallbackWithHeaders resolves the original model's provider headers while retaining the session key.
+// SessionFallbackWithHeaders resolves the original model's request headers while retaining the session key.
 func SessionFallbackWithHeaders(context AuxiliaryModelContext, sessionModel types.Model, sessionAPIKey *string) ResolvedAuxiliaryModel {
-	catalog := readAuxiliaryCatalog(context)
-	return ResolvedAuxiliaryModel{Model: sessionModel, APIKey: sessionAPIKey, Headers: auxiliaryHeaders(sessionModel, catalog.providers)}
+	registry := auxiliaryModelRegistry(context)
+	resolved := registry.GetAPIKeyAndHeaders(&sessionModel, sessionModel.Headers)
+	return ResolvedAuxiliaryModel{Model: sessionModel, APIKey: sessionAPIKey, Headers: resolved.Headers}
 }
 
 func warnAuxiliaryFallback(selector, purpose string) {
@@ -136,28 +54,21 @@ func ResolveAuxiliaryModel(context AuxiliaryModelContext, purpose string, sessio
 		warnAuxiliaryFallback(selector, purpose)
 		return fallback()
 	}
-	storage := NewFileAuthStorage(context.AgentDir, NewProviderOAuth())
-	catalog := readAuxiliaryCatalog(context)
+	registry := auxiliaryModelRegistry(context)
 	var selected *types.Model
-	for i := range catalog.models {
-		model := &catalog.models[i]
+	for _, model := range registry.GetRlmSearchableModels() {
 		if strings.ToLower(model.Provider+"/"+model.ID) != selector {
 			continue
 		}
-		selected = model
+		selected = &model
 		break
 	}
 	if selected == nil {
 		warnAuxiliaryFallback(selector, purpose)
 		return fallback()
 	}
-	key := storage.GetAPIKey(selected.Provider)
-	if key == nil {
-		if configured := catalog.providers[selected.Provider].APIKey; configured != nil && strings.TrimSpace(*configured) != "" {
-			key = configured
-		}
-	}
-	if key == nil || strings.TrimSpace(*key) == "" {
+	resolved := registry.GetAPIKeyAndHeaders(selected, selected.Headers)
+	if !resolved.OK {
 		warnAuxiliaryFallback(selector, purpose)
 		return fallback()
 	}
@@ -165,6 +76,5 @@ func ResolveAuxiliaryModel(context AuxiliaryModelContext, purpose string, sessio
 		warnAuxiliaryFallback(selector, purpose)
 		return fallback()
 	}
-	model := *selected
-	return ResolvedAuxiliaryModel{Model: model, APIKey: key, Headers: auxiliaryHeaders(model, catalog.providers)}
+	return ResolvedAuxiliaryModel{Model: *selected, APIKey: resolved.APIKey, Headers: resolved.Headers}
 }

@@ -1,10 +1,12 @@
 package core
 
 import (
-	"github.com/csmoke66/beehive/internal/types"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 const testAuxiliaryModels = `{"providers":{"testaux":{"baseUrl":"http://localhost:9","apiKey":"aux-key","api":"openai-completions","models":[{"id":"aux-model","name":"Aux Model","contextWindow":128000,"maxTokens":100}]}}}`
@@ -28,6 +30,16 @@ func TestResolveAuxiliaryModelRoutesAuthenticatedCustomModel(t *testing.T) {
 		t.Fatalf("resolved target %#v", r)
 	}
 }
+func TestResolveAuxiliaryModelUsesRegistryRequestAuth(t *testing.T) {
+	t.Setenv("BEEHIVE_TEST_AUX_KEY", "fixture-key")
+	models := strings.Replace(testAuxiliaryModels, `"apiKey":"aux-key"`, `"apiKey":"BEEHIVE_TEST_AUX_KEY","authHeader":true`, 1)
+	ctx := auxiliaryTestContext(t, `{"auxiliaryModel":"testaux/aux-model"}`, models)
+	r := ResolveAuxiliaryModel(ctx, "compaction", types.Model{ID: "session"}, nil, nil)
+	if r.Model.ID != "aux-model" || r.APIKey == nil || *r.APIKey != "fixture-key" || r.Headers["Authorization"] != "Bearer fixture-key" {
+		t.Fatal("auxiliary model did not use the registry's resolved request auth")
+	}
+}
+
 func TestResolveAuxiliaryModelFallbackConditions(t *testing.T) {
 	session := types.Model{ID: "session", Provider: "session-provider", ContextWindow: 64000}
 	tests := []struct {
