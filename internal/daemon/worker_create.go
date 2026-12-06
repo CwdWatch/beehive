@@ -429,24 +429,6 @@ func (w *Worker) HandleCreate(ctx context.Context, payload json.RawMessage) Daem
 		}
 	}
 	interruptedCompactionRequested, interruptedCompactionPersisted = persistInterruptedCompaction(store, fields["interruptedCompaction"])
-	if w.Config.RecoveryJournalPath != "" {
-		journal, journalErr := OpenWorkerRecoveryJournal(w.Config.RecoveryJournalPath)
-		if journalErr != nil {
-			return responseFailure(nil, command, journalErr.Error(), nil)
-		}
-		var path *string
-		if store.Path != "" {
-			path = &store.Path
-		}
-		journalErr = journal.Record(w.Config.ActiveSessionID, store.SessionID(), path, false, "create")
-		closeErr := journal.Close()
-		if journalErr != nil {
-			return responseFailure(nil, command, journalErr.Error(), nil)
-		}
-		if closeErr != nil {
-			return responseFailure(nil, command, closeErr.Error(), nil)
-		}
-	}
 	if engine, ok := w.Engine.(*AgentSessionEngine); ok && store.Path != "" {
 		binding := SessionJobBinding{ActiveSessionID: w.Config.ActiveSessionID, SessionID: store.SessionID(), SessionFile: store.Path, Cwd: request.CWD}
 		if err := bindCreateScheduledJobs(ctx, engine.config.CronStore, binding); err != nil {
@@ -491,24 +473,15 @@ func (w *Worker) HandleCreate(ctx context.Context, payload json.RawMessage) Daem
 	w.Engine.SetQueueModes(string(steeringMode), string(followUpMode))
 	w.sessionLease = lease
 	leaseOwned = true
-	if w.Config.RecoveryJournalPath != "" {
-		journal, journalErr := OpenWorkerRecoveryJournal(w.Config.RecoveryJournalPath)
-		if journalErr != nil {
-			return responseFailure(nil, command, journalErr.Error(), nil)
-		}
-		var path *string
-		if store.Path != "" {
-			path = &store.Path
-		}
-		journalErr = journal.Record(w.Config.ActiveSessionID, store.SessionID(), path, false, "create")
-		closeErr := journal.Close()
-		if journalErr != nil {
-			return responseFailure(nil, command, journalErr.Error(), nil)
-		}
-		if closeErr != nil {
-			return responseFailure(nil, command, closeErr.Error(), nil)
+	w.recoveryMu.Lock()
+	if journal, err := w.recoveryJournalLocked(); err == nil && journal != nil {
+		_ = journal.Record(w.Config.ActiveSessionID, store.SessionID(), optionalString(store.Path), true, "create")
+		if !w.recoveryJournalReady {
+			_ = journal.Close()
+			w.recoveryJournal = nil
 		}
 	}
+	w.recoveryMu.Unlock()
 	w.refreshAgentMessageIdentity()
 	w.SessionCreated(store.SessionID())
 	w.rebindCreateHerdrReporter(fields, request, store)

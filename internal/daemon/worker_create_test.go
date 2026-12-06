@@ -16,6 +16,38 @@ type reopenFixtureEngine struct{ SessionEngine }
 
 func (reopenFixtureEngine) SetQueueModes(string, string) {}
 
+func TestWorkerCreateRecordsBusyOnceWithoutRequiringJournal(t *testing.T) {
+	for _, blocked := range []bool{false, true} {
+		dir := t.TempDir()
+		path := filepath.Join(dir, "recovery.jsonl")
+		if blocked {
+			if err := os.Mkdir(path, 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		worker := NewWorker(WorkerConfig{AgentDir: dir, ActiveSessionID: "create", RecoveryJournalPath: path}, reopenFixtureEngine{})
+		payload, err := json.Marshal(map[string]any{"cwd": dir, "noSession": true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if reply := worker.HandleCreate(context.Background(), payload); !reply.Success {
+			t.Errorf("create with journal blocked=%v: %s", blocked, responseError(reply))
+			continue
+		}
+		if blocked {
+			continue
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var record WorkerRecoveryRecord
+		if err := json.Unmarshal(data, &record); err != nil || !record.Busy || record.Operation != "create" || record.ActiveSessionID != "create" {
+			t.Errorf("expected one busy create record, got %s (%v)", data, err)
+		}
+	}
+}
+
 func TestWorkerCreateRepairsDamagedTranscriptBeforeOpening(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "resume.jsonl")
