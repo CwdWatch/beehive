@@ -8,7 +8,8 @@ import (
 	"runtime"
 	"syscall"
 	"time"
-	"unsafe"
+
+	"golang.org/x/sys/unix"
 )
 
 type Signal int
@@ -210,24 +211,16 @@ func WaitForExit(ctx context.Context, pid int) error {
 	}
 }
 
-type pollFD struct {
-	fd      int32
-	events  int16
-	revents int16
-}
-
 func waitPIDFD(ctx context.Context, fd int) error {
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		poll := pollFD{fd: int32(fd), events: 1}
-		_, _, errno := syscall.Syscall(syscall.SYS_POLL, uintptr(unsafe.Pointer(&poll)), 1, 20)
-		if errno == 0 && poll.revents != 0 {
+		poll := []unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}
+		if ready, err := unix.Poll(poll, 20); ready > 0 {
 			return nil
-		}
-		if errno != 0 && errno != syscall.EINTR {
-			return errno
+		} else if err != nil && !errors.Is(err, syscall.EINTR) {
+			return err
 		}
 	}
 }
