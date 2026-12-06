@@ -45,7 +45,7 @@ func TestAdoptChildUsageRoutesAndTransfersRegistrations(t *testing.T) {
 	if sink, ok := e.children.UsageSink().(ProducerUsageSink); !ok || sink.Producer != next {
 		t.Fatal("child usage sink still points at the old session")
 	}
-	report := RLMChildUsageReport{ReportID: "r", ChildID: "child", Batches: []ChildUsageBatch{{Origin: ChildUsageSpawnTask, Usage: childUsageFixture(3, 1, 4, 0)}}}
+	report := RLMChildUsageReport{ReportID: "r", ChildID: "child", Batches: []ChildUsageBatch{{Origin: ChildUsageSpawnTask, Usage: types.Usage{Input: 3, Output: 1, TotalTokens: 4}}}}
 	if !e.children.UsageSink().Record(report) {
 		t.Fatal("report rejected")
 	}

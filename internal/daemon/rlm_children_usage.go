@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -142,7 +143,9 @@ func readChildUsageRows(path string) ([]SessionEntry, error) {
 			return nil, err
 		}
 		var row map[string]any
-		if json.Unmarshal(line, &row) == nil && row != nil {
+		decoder := json.NewDecoder(bytes.NewReader(line))
+		decoder.UseNumber()
+		if decoder.Decode(&row) == nil && row != nil && len(bytes.TrimSpace(line[decoder.InputOffset():])) == 0 {
 			kind, _ := row["type"].(string)
 			id, _ := row["id"].(string)
 			delete(row, "type")

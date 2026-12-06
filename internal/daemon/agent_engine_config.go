@@ -86,11 +86,7 @@ func (s ProducerUsageSink) Record(report RLMChildUsageReport) bool {
 	}
 	converted := core.RlmChildUsageReport{ReportID: report.ReportID, RLMChildID: report.ChildID}
 	for _, batch := range report.Batches {
-		usage, ok := usageFromValue(batch.Usage)
-		if !ok {
-			return false
-		}
-		converted.Batches = append(converted.Batches, core.RlmChildUsageBatch{Origin: types.ChildUsageOrigin(batch.Origin), Usage: usage})
+		converted.Batches = append(converted.Batches, core.RlmChildUsageBatch{Origin: types.ChildUsageOrigin(batch.Origin), Usage: batch.Usage})
 	}
 	return s.Producer.RecordChildUsage(context.Background(), converted)
 }

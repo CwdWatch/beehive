@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"bufio"
+	"encoding/json"
 	"fmt"
 	"math"
 	"net"
@@ -159,8 +160,39 @@ func TestChildUsageEmissionContinuesPastLongJournalRow(t *testing.T) {
 	}))
 	sessions.emitChildUsage(child, true)
 	sessions.emitChildUsage(child, true)
-	if len(reports) != 1 || len(reports[0].Batches) != 1 || reports[0].Batches[0].Usage["totalTokens"] != float64(7) {
+	if len(reports) != 1 || len(reports[0].Batches) != 1 || reports[0].Batches[0].Usage.TotalTokens != 7 {
 		t.Fatalf("expected exactly one report for the new usage: %+v", reports)
+	}
+}
+
+func TestChildUsageReportKeepsExactJournalTokens(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "child.jsonl")
+	const journal = `{"type":"message","id":"a","message":{"role":"assistant","usage":{"input":9007199254740993,"output":1,"cacheRead":0,"cacheWrite":0,"totalTokens":9007199254740994,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}}}}`
+	if err := os.WriteFile(path, []byte(journal), 0600); err != nil {
+		t.Fatal(err)
+	}
+	sessions := NewSupervisorChildSessions(nil, dir, "parent", "")
+	sessions.Register(ChildRecord{ChildID: "child", SessionFile: &path})
+	var reports []RLMChildUsageReport
+	sessions.SetUsageSink(usageSinkFunc(func(report RLMChildUsageReport) bool {
+		reports = append(reports, report)
+		return true
+	}))
+	sessions.emitChildUsage(sessions.Find("child"), true)
+	if len(reports) != 1 || len(reports[0].Batches) != 1 {
+		t.Fatalf("want one usage batch: %+v", reports)
+	}
+	wire, err := json.Marshal(reports[0].Batches[0].Usage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var usage struct {
+		Input uint64 `json:"input"`
+		Total uint64 `json:"totalTokens"`
+	}
+	if err := json.Unmarshal(wire, &usage); err != nil || usage.Input != 9007199254740993 || usage.Total != 9007199254740994 {
+		t.Fatalf("usage lost exact token counts: %s (%v)", wire, err)
 	}
 }
 
@@ -177,7 +209,7 @@ func TestPrimeChildUsageCursorSkipsExistingJournalRows(t *testing.T) {
 	}
 	record.usage.Rows = append(record.usage.Rows, SessionEntry{Type: "message", Fields: map[string]any{"message": map[string]any{"role": "assistant", "usage": childUsageFixture(2, 0, 2, 0)}}})
 	batches, next := ChildUsageBatches(record.usage.Rows, record.usage.AttributedRows)
-	if next != 2 || len(batches) != 1 || batches[0].Usage["input"] != float64(2) {
+	if next != 2 || len(batches) != 1 || batches[0].Usage.Input != 2 {
 		t.Fatalf("pre-existing usage was not skipped: batches=%+v next=%d", batches, next)
 	}
 }
@@ -195,9 +227,7 @@ func TestChildUsageBatchesFoldBilledStoreRows(t *testing.T) {
 		t.Fatalf("batches=%+v cursor=%d", batches, cursor)
 	}
 	usage := batches[0].Usage
-	cost := mapValue(usage["cost"])
-	costTotal, ok := cost["total"].(float64)
-	if usage["input"] != float64(77) || usage["output"] != float64(18) || usage["totalTokens"] != float64(95) || !ok || math.Abs(costTotal-0.075) > 1e-9 {
+	if usage.Input != 77 || usage.Output != 18 || usage.TotalTokens != 95 || math.Abs(float64(usage.Cost.Total)-0.075) > 1e-9 {
 		t.Fatalf("folded usage = %#v", usage)
 	}
 }
@@ -205,7 +235,7 @@ func TestChildUsageBatchesFoldBilledStoreRows(t *testing.T) {
 func TestChildUsageBatchesAttributeLateRowsToTargetOnce(t *testing.T) {
 	entries := []SessionEntry{childSpawnRow(), childAssistantRow("a1", "toolUse", childUsageFixture(100, 10, 110, 0))}
 	first, cursor := ChildUsageBatches(entries, 0)
-	if len(first) != 1 || first[0].Usage["input"] != float64(100) {
+	if len(first) != 1 || first[0].Usage.Input != 100 {
 		t.Fatalf("first-window usage = %+v", first)
 	}
 	entries = append(entries,
@@ -218,7 +248,7 @@ func TestChildUsageBatchesAttributeLateRowsToTargetOnce(t *testing.T) {
 	if next != len(entries) || len(batches) != 2 {
 		t.Fatalf("late attribution batches=%+v next=%d", batches, next)
 	}
-	if batches[0].Origin != ChildUsageSpawnTask || batches[0].Usage["input"] != float64(30) || batches[1].Origin != ChildUsageDirectUser || batches[1].Usage["input"] != float64(12) {
+	if batches[0].Origin != ChildUsageSpawnTask || batches[0].Usage.Input != 30 || batches[1].Origin != ChildUsageDirectUser || batches[1].Usage.Input != 12 {
 		t.Fatalf("late attribution batches=%+v", batches)
 	}
 }

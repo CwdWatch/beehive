@@ -21,7 +21,7 @@ type ChildUsageSessionEntry = SessionEntry
 
 type ChildUsageBatch struct {
 	Origin ChildUsageOrigin `json:"origin"`
-	Usage  map[string]any   `json:"usage"`
+	Usage  types.Usage      `json:"usage"`
 }
 
 func mapValue(v any) map[string]any { m, _ := v.(map[string]any); return m }
@@ -94,13 +94,6 @@ func usageFromValue(value any) (types.Usage, bool) {
 	return usage, true
 }
 
-func usageFields(usage types.Usage) map[string]any {
-	raw, _ := json.Marshal(usage)
-	var fields map[string]any
-	_ = json.Unmarshal(raw, &fields)
-	return fields
-}
-
 func lateAttribution(entries []ChildUsageSessionEntry, from int, entry ChildUsageSessionEntry) (types.Usage, int, bool) {
 	if entry.Type != "child_usage_attributed" {
 		return types.Usage{}, 0, false
@@ -135,7 +128,6 @@ func ChildUsageBatches(entries []ChildUsageSessionEntry, from int) ([]ChildUsage
 		from = len(entries)
 	}
 	batches := []ChildUsageBatch{}
-	totals := []types.Usage{}
 	batchByOrigin := map[ChildUsageOrigin]int{}
 	for i := from; i < len(entries); i++ {
 		entry := entries[i]
@@ -167,13 +159,11 @@ func ChildUsageBatches(entries []ChildUsageSessionEntry, from int) ([]ChildUsage
 		}
 		origin := childUsageOrigin(entries, originRow)
 		if index, ok := batchByOrigin[origin]; ok {
-			core.AddAssistantUsage(&totals[index], usage)
-			batches[index].Usage = usageFields(totals[index])
+			core.AddAssistantUsage(&batches[index].Usage, usage)
 			continue
 		}
 		batchByOrigin[origin] = len(batches)
-		totals = append(totals, usage)
-		batches = append(batches, ChildUsageBatch{Origin: origin, Usage: usageFields(usage)})
+		batches = append(batches, ChildUsageBatch{Origin: origin, Usage: usage})
 	}
 	return batches, len(entries)
 }
