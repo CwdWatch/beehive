@@ -328,7 +328,7 @@ func (r *TurnRunner) Run(ctx context.Context) {
 		for {
 			r.Mu.Lock()
 			core := r.Core
-			if core == nil || core.ShutdownRequested || core.QueuedInputSuspended || core.HoldsBackgroundWakes() || (r.Paused != nil && r.Paused()) {
+			if core == nil || core.ShutdownRequested || core.QueuedInputSuspended || core.Compacting || core.HoldsBackgroundWakes() || (r.Paused != nil && r.Paused()) {
 				r.Mu.Unlock()
 				break
 			}
@@ -354,8 +354,19 @@ func (r *TurnRunner) Run(ctx context.Context) {
 				core.IgnoredBackgroundWakes = 0
 			}
 			core.Busy = true
+			core.InboxReadSincePickup = false
+			core.ToolUsesAtPickup = core.ToolUseCount
+			core.StartCompactionClock()
 			core.AbortRequested = false
+			core.RetryAbortRequested = false
 			core.TurnCancelled = false
+			clear(core.RunningToolCalls)
+			clear(core.RunningAdmissionIDs)
+			for _, item := range batch {
+				if item.AdmissionID != nil {
+					core.RunningAdmissionIDs[*item.AdmissionID] = struct{}{}
+				}
+			}
 			r.Mu.Unlock()
 			var autoRefineEngine *AgentSessionEngine
 			var reviewOrigin *RefinementOrigin
@@ -396,7 +407,7 @@ func (r *TurnRunner) Run(ctx context.Context) {
 			if autoRefineEngine != nil && reviewOrigin != nil {
 				r.spawnCompactAutoRefine(ctx, autoRefineEngine, reviewOrigin)
 			}
-			if settle.Kind == TurnAborted || settle.Kind == TurnFailed || !moreQueued {
+			if !moreQueued {
 				break
 			}
 		}

@@ -136,3 +136,84 @@ func TestIdlePassivationWindowStampsLastActivityAtPark(t *testing.T) {
 		t.Fatalf("idle passivation window = %v, want a positive window within the configured two minutes", window)
 	}
 }
+
+func TestTurnRunnerContinuesQueuedWorkAfterFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		kind TurnSettleKind
+	}{{"failed", TurnFailed}, {"aborted", TurnAborted}} {
+		t.Run(tc.name, func(t *testing.T) {
+			state := NewSessionCore("s")
+			state.RetryAbortRequested = true
+			state.InboxReadSincePickup = true
+			state.ToolUseCount = 3
+			state.RunningToolCalls["old"] = struct{}{}
+			id := "admitted"
+			done := make(chan TurnSettle, 1)
+			state.Steering = []QueuedItem{{Message: "first", AdmissionID: &id}, {Message: "second", Done: done}}
+			state.SteeringMode = "one-at-a-time"
+			work := make(chan struct{}, 1)
+			work <- struct{}{}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			runner := TurnRunner{Core: state, Mu: &sync.Mutex{}, Work: work}
+			runner.Execute = func(_ context.Context, _ Lane, items []QueuedItem) TurnSettle {
+				if items[0].Message == "first" {
+					if state.RetryAbortRequested || state.InboxReadSincePickup || state.ToolUsesAtPickup != 3 || len(state.RunningToolCalls) != 0 || state.CompactionActiveSince.IsZero() {
+						t.Error("turn pickup did not reset bookkeeping or start the compaction clock")
+					}
+					if _, ok := state.RunningAdmissionIDs[id]; !ok {
+						t.Error("admission is not registered at pickup")
+					}
+					return TurnSettle{Kind: tc.kind}
+				}
+				return TurnSettle{Kind: TurnCompleted}
+			}
+			finished := make(chan struct{})
+			go func() { runner.Run(ctx); close(finished) }()
+			select {
+			case <-done:
+			case <-time.After(time.Second):
+				t.Error("queued turn did not run after the previous turn settled")
+			}
+			cancel()
+			<-finished
+		})
+	}
+}
+
+func TestTurnRunnerWaitsForCompactionBeforePickup(t *testing.T) {
+	state := NewSessionCore("s")
+	state.Compacting = true
+	state.Steering = []QueuedItem{{Message: "queued"}}
+	mu := &sync.Mutex{}
+	work := make(chan struct{})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	pickedDuringCompaction := make(chan bool, 1)
+	runner := TurnRunner{Core: state, Mu: mu, Work: work, Execute: func(context.Context, Lane, []QueuedItem) TurnSettle {
+		mu.Lock()
+		compacting := state.Compacting
+		mu.Unlock()
+		pickedDuringCompaction <- compacting
+		return TurnSettle{Kind: TurnCompleted}
+	}}
+	finished := make(chan struct{})
+	go func() { runner.Run(ctx); close(finished) }()
+	work <- struct{}{}
+	work <- struct{}{} // Receiving the second wake proves the first was processed.
+	mu.Lock()
+	state.Compacting = false
+	mu.Unlock()
+	work <- struct{}{}
+	select {
+	case compacting := <-pickedDuringCompaction:
+		if compacting {
+			t.Error("picked queued input during compaction")
+		}
+	case <-time.After(time.Second):
+		t.Error("queued input did not run after compaction")
+	}
+	cancel()
+	<-finished
+}
