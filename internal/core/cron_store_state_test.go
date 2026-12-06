@@ -9,6 +9,53 @@ import (
 	"testing"
 )
 
+func TestCronJobMetadataNullAndAbsent(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "jobs.json")
+	base := `"status":"active","activeSessionId":"live","sessionId":"session","sessionFile":"/session","cwd":"/","prompt":"run","schedule":{"kind":"once","expression":"in 1m","intervalMs":null},"createdAt":"now","updatedAt":"now"`
+	fixture := `{"jobs":[{"id":"absent",` + base + `},{"id":"null",` + base + `,"source":null,"runtimeKind":null,"deliveryMode":null,"label":null,"nextRunAt":null,"lastRunAt":null,"lastSkippedAt":null,"lastError":null},{"id":"invalid",` + base + `,"runCount":null}],"dispatches":[]}`
+	if err := os.WriteFile(path, []byte(fixture), 0600); err != nil {
+		t.Fatal(err)
+	}
+	job := AgentCronJob{Status: JobStatusActive, ActiveSessionID: "live", SessionID: "session", SessionFile: "/session", Cwd: "/", Prompt: "run", Schedule: AgentCronSchedule{Kind: ScheduleKindOnce, Expression: "in 1m"}, CreatedAt: "now", UpdatedAt: "now"}
+	absent, null := job, job
+	absent.ID, null.ID = "absent", "null"
+	want := CronJobsState{Jobs: []AgentCronJob{absent, null}, Dispatches: []AgentCronDispatchRecord{}}
+	got := ReadJobsState(path)
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("decoded state = %#v, want %#v", got, want)
+	}
+	if err := WriteJobsState(path, got); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var written struct {
+		Jobs []map[string]json.RawMessage `json:"jobs"`
+	}
+	if err := json.Unmarshal(raw, &written); err != nil {
+		t.Fatal(err)
+	}
+	for _, job := range written.Jobs {
+		for _, key := range []string{"source", "runtimeKind", "deliveryMode", "label", "nextRunAt", "lastRunAt", "lastSkippedAt", "lastError"} {
+			if _, ok := job[key]; ok {
+				t.Errorf("nil metadata %s was serialized", key)
+			}
+		}
+		if string(job["runCount"]) != "0" {
+			t.Errorf("runCount = %s, want 0", job["runCount"])
+		}
+		var schedule map[string]json.RawMessage
+		if err := json.Unmarshal(job["schedule"], &schedule); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := schedule["intervalMs"]; ok {
+			t.Error("nil intervalMs was serialized")
+		}
+	}
+}
+
 func TestReadJobsStateIgnoresNoncanonicalMetadataNames(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "jobs.json")
 	fixture := `{"jobs":[{"id":"job","status":"active","activeSessionId":"live","sessionId":"session","sessionFile":"/session","cwd":"/","prompt":"run","schedule":{"kind":"once","expression":"in 1m"},"createdAt":"2023-11-14T22:13:20.000Z","updatedAt":"2023-11-14T22:13:20.000Z","source":"cron","Source":"heartbeat","RuntimeKind":"agent","DeliveryMode":"invalid","Label":"alias","RunCount":99}],"dispatches":[]}`
