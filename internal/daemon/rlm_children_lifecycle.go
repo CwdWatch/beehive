@@ -404,6 +404,7 @@ func (s *SupervisorChildSessions) watchChildSettle(ctx context.Context, childID 
 				s.recordChildReturn(r)
 			}
 			s.EmitChildUpdate(childID)
+			s.completeChildDisplay(r)
 			s.deliverSettleNotice(r)
 			s.SettleChild(childID)
 			return
