@@ -5,8 +5,34 @@ import (
 	"encoding/json"
 	"path/filepath"
 	"testing"
+	"testing/synctest"
 	"time"
 )
+
+func TestDisconnectedRetryRetiresPreviousMonitorBeforeRelaunch(t *testing.T) {
+	dir := t.TempDir()
+	s, err := NewSupervisor(SupervisorOptions{AgentDir: dir, SocketPath: filepath.Join(dir, "daemon.sock")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker := NewResidentWorker("worker", WorkerDescriptor{WorkerID: "worker", RootActiveSessionID: "worker"}, filepath.Join(dir, "worker.json"))
+	s.registry.Insert(worker)
+	synctest.Test(t, func(t *testing.T) {
+		epoch := worker.monitorGeneration.Claim()
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel() // Fail replacement before spawning a process.
+		_ = s.retryLiveWorker(clientCommandContext{
+			ctx: ctx, command: DaemonCommand{Type: "retry_worker", Payload: json.RawMessage(`{"activeSessionId":"worker"}`)},
+		})
+		// Retry itself retires the predecessor, then the failed replacement
+		// arms a monitor for crash recovery. Fence that monitor before leaving.
+		got := worker.monitorGeneration.Claim()
+		s.shuttingDown.Store(true)
+		if want := epoch + 3; got != want {
+			t.Fatalf("next epoch = %d, want %d after retry and failed-relaunch monitor", got, want)
+		}
+	})
+}
 
 func TestAbortCompactionAcknowledgesBeforeWorkerReply(t *testing.T) {
 	t.Setenv("BEEHIVE_DAEMON_COMPACTION_ABORT_GRACE_MS", " 1 ")

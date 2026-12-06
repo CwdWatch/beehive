@@ -174,11 +174,11 @@ func (s *Supervisor) retryLiveWorker(req clientCommandContext) ClientDispatchRes
 		worker.mu.Unlock()
 		return liveSessionFailure(req, err.Error())
 	}
+	if !connected {
+		worker.monitorGeneration.Claim()
+	}
 	worker.mu.Unlock()
 	if !connected {
-		worker.mu.Lock()
-		worker.monitorEpoch++
-		worker.mu.Unlock()
 		s.CloseChildrenOfDeadParent(req.ctx, worker)
 		if err := s.RelaunchSupervised(req.ctx, worker); err != nil {
 			if lastError != nil {

@@ -189,7 +189,7 @@ type ResidentWorker struct {
 	pending                                     map[string]chan WorkerReply
 	inflight                                    chan struct{}
 	consecutiveFailures                         uint32
-	spawnedAtMillis, monitorEpoch               uint64
+	spawnedAtMillis                             uint64
 	peerTransportCapable                        bool
 	heartbeatGeneration                         uint64
 	rosterFamilySeedOwnedByCreate               bool
@@ -716,16 +716,6 @@ func (w *ResidentWorker) ConsecutiveFailures() uint32 {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return w.consecutiveFailures
-}
-func (w *ResidentWorker) SetMonitorEpoch(epoch uint64) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	w.monitorEpoch = epoch
-}
-func (w *ResidentWorker) MonitorEpoch() uint64 {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return w.monitorEpoch
 }
 func (w *ResidentWorker) SetPeerTransportCapable(v bool) {
 	w.mu.Lock()
