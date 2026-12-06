@@ -146,7 +146,7 @@ func PersistentShellRows(agentDir string) []any {
 		}
 		row := persistentShellActivityRow(shell, status)
 		row["sessionId"] = shell.SessionID
-		var ended *int64
+		var ended *uint64
 		if status == "finished" {
 			rc, _ := os.ReadFile(persistentShellFile(agentDir, shell.ID, "rc"))
 			if code, err := strconv.ParseInt(strings.TrimSpace(string(rc)), 10, 64); err == nil {
@@ -155,16 +155,17 @@ func PersistentShellRows(agentDir string) []any {
 				row["exitCode"] = nil
 			}
 			if stat, err := os.Stat(persistentShellFile(agentDir, shell.ID, "rc")); err == nil {
-				if ms, ok := stat.ModTime().UnixMilli(), true; ok {
-					ended = &ms
+				if ms := stat.ModTime().UnixMilli(); ms >= 0 {
+					ended = new(uint64(ms))
 				}
 			}
 		} else {
-			now := time.Now().UnixMilli()
-			ended = &now
+			if now := time.Now().UnixMilli(); now >= 0 {
+				ended = new(uint64(now))
+			}
 		}
-		if start, err := time.Parse(time.RFC3339Nano, shell.StartedAt); err == nil && ended != nil {
-			row["durationMs"] = max(int64(0), *ended-start.UnixMilli())
+		if start, ok := ISOToUnixMS(shell.StartedAt); ok && ended != nil {
+			row["durationMs"] = *ended - min(*ended, start)
 		} else {
 			row["durationMs"] = nil
 		}
