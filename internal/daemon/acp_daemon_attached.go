@@ -954,7 +954,7 @@ func handleAttachedAcpInput(line string, state *AcpDaemonState, backend AcpIncom
 			handlers.Add(1)
 			go func() {
 				defer handlers.Done()
-				AcpHandleSessionClose(ordered.ID, params, state, backend, sink)
+				acpCompleteReservedClose(ordered.ID, ordered.SessionID, state, backend, sink)
 				events.notifySessionChanged()
 			}()
 		}

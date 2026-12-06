@@ -3,6 +3,7 @@ package daemon
 import (
 	"fmt"
 	"reflect"
+	"sync"
 	"testing"
 )
 
@@ -93,6 +94,46 @@ func TestAcpCloseRefusesDuplicateCloseWithoutReplacingCompletion(t *testing.T) {
 	}
 	if s.CloseDone != done {
 		t.Fatal("duplicate close replaced the completion channel")
+	}
+}
+
+type attachedCloseFixture struct {
+	AcpIncomingBackend
+	paused bool
+}
+
+func (b *attachedCloseFixture) AcquireInputPause(string, string) (string, error) {
+	b.paused = true
+	return "held", nil
+}
+func (*attachedCloseFixture) AbortAndClearQueue(string) error              { return nil }
+func (*attachedCloseFixture) WaitForIdle(string) error                     { return nil }
+func (*attachedCloseFixture) RlmChildren(string) ([]map[string]any, error) { return nil, nil }
+func (*attachedCloseFixture) ClearAcpMcpServers(string, string) error      { return nil }
+
+func TestAttachedAcpCompletesReservedClose(t *testing.T) {
+	state := NewAcpDaemonState(AcpDaemonBinding{})
+	state.AcpReserveSessionSlot()
+	state.AcpAdmitHostedSession(&AcpHostedSession{AcpSessionID: "saved", DaemonActiveSessionID: "active"})
+	backend := &attachedCloseFixture{}
+	sink := make(AcpFrameSink, 1)
+	var handlers, prompts sync.WaitGroup
+	events := &attachedAcpEventLoop{}
+	line := `{"jsonrpc":"2.0","id":1,"method":"session/close","params":{"sessionId":"saved"}}`
+	if err := handleAttachedAcpInput(line, state, backend, "fixture", sink, &handlers, &prompts, events); err != nil {
+		t.Fatal(err)
+	}
+	handlers.Wait()
+	select {
+	case reply := <-sink:
+		if _, ok := reply["result"]; !ok {
+			t.Fatalf("close failed: %+v", reply)
+		}
+	default:
+		t.Fatal("missing close reply")
+	}
+	if !backend.paused || state.Session != nil || state.ClosedInputPauseID != "held" || !state.AcpReserveSessionSlot() {
+		t.Fatal("close did not retain its pause and release the hosted slot")
 	}
 }
 

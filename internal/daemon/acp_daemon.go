@@ -159,28 +159,21 @@ type AcpCloseBackend interface {
 // input pause until the next hosted session or connection teardown.
 func AcpHandleSessionClose(id any, params map[string]any, state *AcpDaemonState, backend AcpCloseBackend, sink AcpFrameSink) {
 	sessionID, _ := params["sessionId"].(string)
+	if !state.AcpCloseHostedSession(sessionID) {
+		sendAcpFrame(sink, ErrorResponse(id, INTERNAL_ERROR, "Internal error", map[string]any{"details": "Unknown ACP session: " + sessionID}))
+		return
+	}
+	acpCompleteReservedClose(id, sessionID, state, backend, sink)
+}
+
+func acpCompleteReservedClose(id any, sessionID string, state *AcpDaemonState, backend AcpCloseBackend, sink AcpFrameSink) {
 	state.mu.Lock()
 	cancelDone := state.CancelDone
 	state.mu.Unlock()
 	if cancelDone != nil {
 		<-cancelDone
 	}
-	if !state.AcpCloseHostedSession(sessionID) {
-		sendAcpFrame(sink, ErrorResponse(id, INTERNAL_ERROR, "Internal error", map[string]any{"details": "Unknown ACP session: " + sessionID}))
-		return
-	}
-	admission := ""
-	state.mu.Lock()
-	if state.Session != nil && state.Session.AcpSessionID == sessionID {
-		state.Session.Cancelling = true
-		if state.Session.Turn != nil {
-			state.Session.Turn.Cancelled = true
-			admission = state.Session.Turn.AdmissionID
-		}
-	}
-	state.mu.Unlock()
-	err := AcpRunClose(state, backend, sessionID, admission)
-	if err != nil {
+	if err := AcpRunClose(state, backend, sessionID, ""); err != nil {
 		sendAcpFrame(sink, AcpInternalError(id, err.Error()))
 		return
 	}
