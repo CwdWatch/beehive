@@ -93,6 +93,9 @@ func mainImplWithRuntime(args []string, runtime Runtime) (int, error) {
 		}
 	}
 	appMode := ResolveAppMode(parsed, isTerminal(os.Stdin))
+	if publicCommand.AttachAgent != nil && appMode != AppModeInteractive {
+		return 0, fmt.Errorf("attach requires an interactive terminal")
+	}
 	if parsed.ResumeBare && appMode != AppModeInteractive {
 		return 0, fmt.Errorf("--resume without a session selector requires an interactive terminal")
 	}
