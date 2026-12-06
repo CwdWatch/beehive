@@ -1,12 +1,23 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
+func TestUserBashReportsSignalExitCode(t *testing.T) {
+	dir := t.TempDir()
+	w := NewWorker(WorkerConfig{AgentDir: dir}, nil)
+	w.Core.CWD = dir
+	result, err := w.runUserBash(context.Background(), "kill -TERM $$", false)
+	if err != nil || result.ExitCode == nil || *result.ExitCode != 143 || result.Cancelled {
+		t.Fatalf("signaled shell: %+v, %v", result, err)
+	}
+}
 
 func TestSanitizeBashOutput(t *testing.T) {
 	got := sanitizeBashOutput("\x1b[31mred\x1b[0m\r\x00ok\n")

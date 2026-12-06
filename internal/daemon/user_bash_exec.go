@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/csmoke66/beehive/internal/core"
@@ -262,6 +263,9 @@ func (w *Worker) runUserBash(ctx context.Context, command string, stream bool) (
 		if waitErr != nil {
 			if x, ok := waitErr.(*exec.ExitError); ok {
 				code = x.ExitCode()
+				if status, ok := x.Sys().(syscall.WaitStatus); ok && status.Signaled() {
+					code = 128 + int(status.Signal())
+				}
 			} else if waitErr != exec.ErrWaitDelay {
 				return result, waitErr
 			}
