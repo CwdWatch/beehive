@@ -61,6 +61,40 @@ func TestFilesQueryRejectsDuplicatesAndPreservesEmptyCwd(t *testing.T) {
 	}
 }
 
+func TestReadOnlyMalformedQueryMatchesAxum(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "logs"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "logs", "test"), []byte("line"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s := &appState{options: WebOptions{Cwd: dir, AgentDir: dir}}
+	for _, tc := range []struct {
+		target  string
+		handler http.HandlerFunc
+		status  int
+		body    string
+	}{
+		{"/api/files?search=a&search=b", s.files, 400, "Failed to deserialize query string: duplicate field `search`"},
+		{"/api/files?prefix=a&cwd=a&cwd=b&prefix=b", s.files, 400, "Failed to deserialize query string: duplicate field `cwd`"},
+		{"/api/logs/test?tail=bad&tail=1", s.logs, 400, "Failed to deserialize query string: tail: invalid digit found in string"},
+		{"/api/logs/test?tail=1&tail=bad", s.logs, 400, "Failed to deserialize query string: duplicate field `tail`"},
+		{"/api/logs/test?tail=", s.logs, 400, "Failed to deserialize query string: tail: cannot parse integer from empty string"},
+		{"/api/logs/test?tail=18446744073709551616", s.logs, 400, "Failed to deserialize query string: tail: number too large to fit in target type"},
+		{"/api/logs/test?tail=1;foo=2", s.logs, 400, "Failed to deserialize query string: tail: invalid digit found in string"},
+		{"/api/logs/test?tail=%2B1", s.logs, 200, "line"},
+	} {
+		t.Run(tc.target, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			tc.handler(w, httptest.NewRequest(http.MethodGet, tc.target, nil))
+			if w.Code != tc.status || w.Body.String() != tc.body || w.Header().Get("Content-Type") != "text/plain; charset=utf-8" {
+				t.Fatalf("status %d, headers %v, body %q", w.Code, w.Header(), w.Body.String())
+			}
+		})
+	}
+}
+
 func TestLogsListIncludesSymlinksToFiles(t *testing.T) {
 	dir := t.TempDir()
 	logs := filepath.Join(dir, "logs")

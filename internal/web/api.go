@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -200,13 +201,50 @@ func writeFileError(w http.ResponseWriter, err error) {
 	_, _ = io.WriteString(w, message)
 }
 
+// queryPairs decodes form data like Axum's query extractor, including malformed
+// percent escapes and invalid UTF-8, which are decoded lossily.
+func queryPairs(raw string) [][2]string {
+	decode := func(s string) string {
+		var escaped strings.Builder
+		for i := 0; i < len(s); i++ {
+			if s[i] == '%' && (i+2 >= len(s) || !isHex(s[i+1]) || !isHex(s[i+2])) {
+				escaped.WriteString("%25")
+			} else {
+				escaped.WriteByte(s[i])
+			}
+		}
+		v, _ := url.QueryUnescape(escaped.String())
+		return strings.ToValidUTF8(v, "�")
+	}
+	var pairs [][2]string
+	for _, part := range strings.Split(raw, "&") {
+		if part == "" {
+			continue
+		}
+		key, value, _ := strings.Cut(part, "=")
+		pairs = append(pairs, [2]string{decode(key), decode(value)})
+	}
+	return pairs
+}
+
+func isHex(c byte) bool {
+	return c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F'
+}
+
 func (s *appState) files(w http.ResponseWriter, r *http.Request) {
-	params := r.URL.Query()
-	for _, key := range []string{"cwd", "prefix", "search"} {
-		if len(params[key]) > 1 {
-			http.Error(w, "duplicate query field", http.StatusBadRequest)
+	params := url.Values{}
+	for _, pair := range queryPairs(r.URL.RawQuery) {
+		key := pair[0]
+		if key != "cwd" && key != "prefix" && key != "search" {
+			continue
+		}
+		if _, ok := params[key]; ok {
+			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = fmt.Fprintf(w, "Failed to deserialize query string: duplicate field `%s`", key)
 			return
 		}
+		params[key] = []string{pair[1]}
 	}
 	base := s.options.Cwd
 	if values, ok := params["cwd"]; ok {
@@ -224,7 +262,7 @@ func (s *appState) files(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]any{"dir": base, "entries": out})
 		return
 	}
-	prefix := r.URL.Query().Get("prefix")
+	prefix := params.Get("prefix")
 	dirpart, name := filepath.Split(prefix)
 	dir := base
 	if filepath.IsAbs(prefix) {
@@ -329,11 +367,34 @@ func (s *appState) logs(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		tail := uint64(200)
-		if raw, ok := r.URL.Query()["tail"]; ok {
-			var err error
-			tail, err = strconv.ParseUint(raw[0], 10, 64)
-			if err != nil || len(raw) != 1 {
-				http.Error(w, "invalid tail query", http.StatusBadRequest)
+		seenTail := false
+		for _, pair := range queryPairs(r.URL.RawQuery) {
+			if pair[0] != "tail" {
+				continue
+			}
+			message := ""
+			if seenTail {
+				message = "duplicate field `tail`"
+			} else {
+				seenTail = true
+				raw := pair[1]
+				digits := strings.TrimPrefix(raw, "+")
+				var err error
+				tail, err = strconv.ParseUint(digits, 10, 64)
+				if err != nil {
+					reason := "invalid digit found in string"
+					if raw == "" {
+						reason = "cannot parse integer from empty string"
+					} else if errors.Is(err, strconv.ErrRange) {
+						reason = "number too large to fit in target type"
+					}
+					message = "tail: " + reason
+				}
+			}
+			if message != "" {
+				w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = fmt.Fprint(w, "Failed to deserialize query string: ", message)
 				return
 			}
 		}
