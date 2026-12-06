@@ -498,6 +498,19 @@ class PackerGates(unittest.TestCase):
         self.assertTrue((staged / "models.bundled.json").is_file())
         self.assertTrue((staged / "mcp-services.bundled.json").is_file())
 
+    def test_go_packer_records_version_and_target_for_each_platform(self):
+        for target, platform in TARGET_ALIASES.items():
+            with self.subTest(platform=platform):
+                out = self.tmp / f"go-{platform}"
+                result = run_cli(PACKER, ["--root", str(self.repo.root), "--version", "9.9.9",
+                                          "--binary", str(self.repo.binary), "--go-binary",
+                                          "--platform", platform, "--out-dir", str(out),
+                                          "--catalog-assets", str(self.assets)])
+                self.assertEqual(result.returncode, 0, result.stderr)
+                entry, = json.loads((out / "binaries.json").read_text())["binaries"]
+                self.assertEqual((entry["version"], entry["platform"], entry["target"]),
+                                 ("v9.9.9", platform, target))
+
     def test_kernel_packer_rejects_decoder_leak(self):
         leaked = self.repo.root / "beehive-runtime" / "leak.debug.gz"
         leaked.write_bytes(b"decoder-like payload")

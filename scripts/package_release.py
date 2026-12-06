@@ -58,6 +58,7 @@ ROOT = Path(__file__).resolve().parent.parent
 # code the assemble_artifacts.py pipeline packs with).
 sys.path.insert(0, str(ROOT / "scripts" / "release"))
 from bundle_catalog import BUNDLED_CATALOG_FILES, validate_bundled_catalog_dir  # noqa: E402
+from release.go_assets import GO_TARGETS  # noqa: E402
 # The shipped-content policy (runtime dev-only files, user-facing docs) lives
 # with the CI payload producer so the local dry-run and the published
 # tarball carry identical content; this packer imports it instead of
@@ -422,6 +423,8 @@ def main(argv=None):
             }
         ],
     }
+    if args.go_binary:
+        manifest["binaries"][0].update(version=f"v{version}", target=GO_TARGETS[tag])
     (out_dir / "binaries.json").write_text(json.dumps(manifest, indent=2) + "\n")
     checksum = f"{archive_sha}  {archive.name}\n"
     (out_dir / "SHA256SUMS").write_text(checksum)
