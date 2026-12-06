@@ -351,11 +351,7 @@ func (s *SessionFile) confirmChildUsageWrite() error {
 	return s.recoverChildUsageWrite(childUsageConfirm)
 }
 func (s *SessionFile) pushChildUsageEntry(entry SessionStoreEntry) {
-	if s.byID == nil {
-		s.byID = make(map[string]int)
-	}
-	s.byID[entry.ID] = len(s.Entries)
-	s.Entries = append(s.Entries, entry)
+	s.appendIndexedEntry(entry)
 	s.LeafID = entry.ID
 	foldChildUsageAttributions(s.Entries)
 }

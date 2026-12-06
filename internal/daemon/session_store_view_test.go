@@ -87,6 +87,26 @@ func TestEmptyRetainedWindowHidesLoadedHistory(t *testing.T) {
 	}
 }
 
+func TestBranchDoesNotReindexUnrelatedRows(t *testing.T) {
+	store := NewSessionFile(t.TempDir(), nil, 0)
+	root := store.AppendEntry("model_change", nil, "")
+	for range 1000 {
+		store.AppendEntry("model_change", nil, "")
+	}
+	if err := store.BranchTo(&root); err != nil {
+		t.Fatal(err)
+	}
+	child := store.AppendEntry("model_change", nil, "")
+	if n := testing.AllocsPerRun(3, func() {
+		branch := store.Branch()
+		if len(branch) != 2 || branch[0].ID != root || branch[1].ID != child {
+			t.Fatalf("unexpected branch: %+v", branch)
+		}
+	}); n > 4 {
+		t.Fatalf("reading a short branch rebuilt the index: %v allocations", n)
+	}
+}
+
 func TestBranchContainsStopsAtRecentAnchor(t *testing.T) {
 	store := NewSessionFile(t.TempDir(), nil, 0)
 	for range 1000 {

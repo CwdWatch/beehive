@@ -284,7 +284,7 @@ func (w *Worker) hydrateBranchHistory() error {
 		return nil
 	}
 	full.mergeWindowTail(store.Entries[window.LoadedEntries:])
-	store.Entries, store.byID = full.Entries, full.byID
+	store.Entries, store.byID, store.chain = full.Entries, full.byID, full.chain
 	store.ClearWindowView()
 	return nil
 }

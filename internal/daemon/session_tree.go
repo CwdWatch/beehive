@@ -151,11 +151,10 @@ func UserEntryText(e SessionStoreEntry) (string, bool) {
 }
 
 func (s *SessionFile) rebuildIndex() {
-	s.byID = make(map[string]int, len(s.Entries))
+	s.byID, s.chain = indexSessionEntries(s.Entries)
 	s.LeafID = ""
-	for i := range s.Entries {
-		s.byID[s.Entries[i].ID] = i
-		s.LeafID = s.Entries[i].ID
+	if len(s.Entries) > 0 {
+		s.LeafID = s.Entries[len(s.Entries)-1].ID
 	}
 }
 
@@ -278,8 +277,7 @@ func (s *SessionFile) ReplaceWithBranch(leafID *string) error {
 				ts = NowISO()
 			}
 			row := SessionStoreEntry{Type: "label", ID: id, ParentID: pp, Timestamp: ts, Fields: fields, fieldOrder: []string{"targetId", "label"}}
-			s.byID[id] = len(s.Entries)
-			s.Entries = append(s.Entries, row)
+			s.appendIndexedEntry(row)
 			s.LeafID = id
 			parent = id
 		}
@@ -365,8 +363,7 @@ func (s *SessionFile) CreateBranchedFile(leafID, sessionDir string) (*SessionFil
 		forked.Header.Git, _ = json.Marshal(git)
 	}
 	for _, entry := range pathWithoutLabels {
-		forked.byID[entry.ID] = len(forked.Entries)
-		forked.Entries = append(forked.Entries, entry)
+		forked.appendIndexedEntry(entry)
 		forked.LeafID = entry.ID
 	}
 	parent := forked.LeafID
@@ -389,8 +386,7 @@ func (s *SessionFile) CreateBranchedFile(leafID, sessionDir string) (*SessionFil
 			timestamp = NowISO()
 		}
 		entry := SessionStoreEntry{Type: "label", ID: id, ParentID: parentID, Timestamp: timestamp, Fields: fields, fieldOrder: []string{"targetId", "label"}}
-		forked.byID[id] = len(forked.Entries)
-		forked.Entries = append(forked.Entries, entry)
+		forked.appendIndexedEntry(entry)
 		forked.LeafID = id
 		parent = id
 	}

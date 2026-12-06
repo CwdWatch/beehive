@@ -161,9 +161,8 @@ func OpenSessionFile(path string) (*SessionFile, error) {
 			} else {
 				var entry SessionStoreEntry
 				if json.Unmarshal(trimmed, &entry) == nil && entry.ID != "" && entry.Type != "" {
-					store.byID[entry.ID] = len(store.Entries)
+					store.appendIndexedEntry(entry)
 					store.LeafID = entry.ID
-					store.Entries = append(store.Entries, entry)
 				}
 			}
 		}
@@ -185,8 +184,7 @@ func OpenSessionFile(path string) (*SessionFile, error) {
 func (s *SessionFile) mergeWindowTail(tail []SessionStoreEntry) {
 	for _, entry := range tail {
 		if _, exists := s.byID[entry.ID]; !exists {
-			s.byID[entry.ID] = len(s.Entries)
-			s.Entries = append(s.Entries, entry)
+			s.appendIndexedEntry(entry)
 		}
 	}
 }

@@ -323,6 +323,9 @@ func (w *Worker) HandleExportHTML(ctx context.Context, payload json.RawMessage) 
 		var window SessionWindowView
 		window, windowed = store.windowView()
 		snapshot.Entries = append([]SessionStoreEntry(nil), store.Entries[window.LoadedEntries:]...)
+		// The snapshot is read outside the lock; the resident ID map is mutable.
+		snapshot.byID = nil
+		snapshot.chain = nil
 	}
 	w.Mu.Unlock()
 	if store == nil {
@@ -335,7 +338,7 @@ func (w *Worker) HandleExportHTML(ctx context.Context, payload json.RawMessage) 
 			return responseFailure(nil, command, err.Error(), nil)
 		}
 		full.mergeWindowTail(snapshot.Entries)
-		snapshot.Entries = full.Entries
+		snapshot.Entries, snapshot.byID, snapshot.chain = full.Entries, full.byID, full.chain
 	}
 	var tools []json.RawMessage
 	var rendered any

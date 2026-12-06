@@ -174,8 +174,7 @@ func (s *SessionFile) persistEntryOrdered(kind string, fields map[string]json.Ra
 	}
 	e := SessionStoreEntry{Type: kind, ID: id, ParentID: parent, Timestamp: timestamp, Fields: fields, fieldOrder: order}
 	if s.Path == "" {
-		s.byID[id] = len(s.Entries)
-		s.Entries = append(s.Entries, e)
+		s.appendIndexedEntry(e)
 		s.LeafID = id
 		return id, nil
 	}
@@ -224,8 +223,7 @@ func (s *SessionFile) persistEntryOrdered(kind string, fields map[string]json.Ra
 	if closeErr != nil {
 		return "", closeErr
 	}
-	s.byID[id] = len(s.Entries)
-	s.Entries = append(s.Entries, e)
+	s.appendIndexedEntry(e)
 	s.LeafID = id
 	return id, nil
 }

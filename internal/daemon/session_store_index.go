@@ -17,8 +17,7 @@ func (s *SessionFile) AppendEntry(kind string, fields map[string]json.RawMessage
 		parent = &p
 	}
 	e := SessionStoreEntry{Type: kind, ID: id, ParentID: parent, Timestamp: timestamp, Fields: fields}
-	s.byID[id] = len(s.Entries)
-	s.Entries = append(s.Entries, e)
+	s.appendIndexedEntry(e)
 	s.LeafID = id
 	return id
 }
@@ -57,9 +56,23 @@ func newSessionStoreEntryID(used map[string]int) string {
 
 // Branch returns the active ancestry in oldest-first order.
 func (s *SessionFile) Branch() []SessionStoreEntry {
-	index := newSessionStoreEntryIndex(s.Entries)
-	index.setLeaf(s.LeafID)
-	return index.branch()
+	if s.LeafID == "" {
+		return nil
+	}
+	byID, chain := s.byID, s.chain
+	if byID == nil || len(chain) != len(s.Entries) {
+		byID, chain = indexSessionEntries(s.Entries)
+	}
+	position, ok := byID[s.LeafID]
+	if !ok {
+		return nil
+	}
+	branch := make([]SessionStoreEntry, chain[position].depth+1)
+	for i := len(branch) - 1; i >= 0; i-- {
+		branch[i] = s.Entries[position]
+		position = chain[position].parent
+	}
+	return branch
 }
 
 // Messages returns message payloads on the active ancestry.
@@ -128,90 +141,41 @@ func foldChildUsageAttributions(entries []SessionStoreEntry) {
 
 func marshalRawMap(value map[string]json.RawMessage) []byte { b, _ := json.Marshal(value); return b }
 
-// sessionEntryIndex keeps append-only parent links and the active leaf in a
-// compact form. Parent and jump positions are fixed when an entry is added.
-type sessionEntryIndex struct {
-	entries []SessionStoreEntry
-	byID    map[string]int
-	chain   []sessionChainLink
-	leafID  string
-}
-
+// sessionChainLink records an earlier parent and the row's depth.
 type sessionChainLink struct {
 	parent int
 	depth  int
-	jump   int
 }
 
-func newSessionStoreEntryIndex(entries []SessionStoreEntry) *sessionEntryIndex {
-	index := &sessionEntryIndex{byID: make(map[string]int, len(entries))}
-	for _, entry := range entries {
-		index.append(entry)
-	}
-	return index
-}
-
-func (index *sessionEntryIndex) append(entry SessionStoreEntry) {
-	position := len(index.entries)
-	link := sessionChainLink{parent: position, jump: position}
+func appendChainLink(chain []sessionChainLink, byID map[string]int, entry SessionStoreEntry) []sessionChainLink {
+	link := sessionChainLink{parent: len(chain)}
 	if entry.ParentID != nil {
-		if parent, ok := index.byID[*entry.ParentID]; ok {
-			up := index.chain[parent]
-			jump := index.chain[up.jump]
-			if up.depth-jump.depth == jump.depth-index.chain[jump.jump].depth {
-				link.jump = jump.jump
-			} else {
-				link.jump = parent
-			}
+		if parent, ok := byID[*entry.ParentID]; ok {
 			link.parent = parent
-			link.depth = up.depth + 1
+			link.depth = chain[parent].depth + 1
 		}
 	}
-	index.entries = append(index.entries, entry)
-	index.chain = append(index.chain, link)
-	index.byID[entry.ID] = position
-	index.leafID = entry.ID
+	return append(chain, link)
 }
 
-func (index *sessionEntryIndex) ancestorAt(position, depth int) int {
-	for index.chain[position].depth > depth {
-		link := index.chain[position]
-		if index.chain[link.jump].depth >= depth {
-			position = link.jump
-		} else {
-			position = link.parent
-		}
+func indexSessionEntries(entries []SessionStoreEntry) (map[string]int, []sessionChainLink) {
+	byID := make(map[string]int, len(entries))
+	chain := make([]sessionChainLink, 0, len(entries))
+	for position, entry := range entries {
+		chain = appendChainLink(chain, byID, entry)
+		byID[entry.ID] = position
 	}
-	return position
+	return byID, chain
 }
 
-func (index *sessionEntryIndex) branch() []SessionStoreEntry {
-	if index.leafID == "" {
-		return nil
+// appendIndexedEntry links a row without changing the selected leaf.
+func (s *SessionFile) appendIndexedEntry(entry SessionStoreEntry) {
+	if s.byID == nil || len(s.chain) != len(s.Entries) {
+		s.byID, s.chain = indexSessionEntries(s.Entries)
 	}
-	position, ok := index.byID[index.leafID]
-	if !ok {
-		return nil
+	s.chain = appendChainLink(s.chain, s.byID, entry)
+	if entry.ID != "" {
+		s.byID[entry.ID] = len(s.Entries)
 	}
-	depth := index.chain[position].depth
-	branch := make([]SessionStoreEntry, depth+1)
-	for depth >= 0 {
-		branch[depth] = index.entries[position]
-		if depth == 0 {
-			break
-		}
-		position = index.ancestorAt(position, depth-1)
-		depth--
-	}
-	return branch
-}
-
-func (index *sessionEntryIndex) setLeaf(id string) {
-	if id == "" {
-		index.leafID = ""
-		return
-	}
-	if _, ok := index.byID[id]; ok {
-		index.leafID = id
-	}
+	s.Entries = append(s.Entries, entry)
 }

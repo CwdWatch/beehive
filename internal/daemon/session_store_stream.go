@@ -210,8 +210,7 @@ func (s *SessionFile) openPathTo(target string) (*SessionFile, error) {
 	path := &SessionFile{Path: s.Path, Header: s.Header, byID: make(map[string]int, len(wanted))}
 	err = forEachSessionRow[SessionStoreEntry](s.Path, func(entry SessionStoreEntry) error {
 		if wanted[entry.ID] {
-			path.byID[entry.ID] = len(path.Entries)
-			path.Entries = append(path.Entries, entry)
+			path.appendIndexedEntry(entry)
 		}
 		return nil
 	})

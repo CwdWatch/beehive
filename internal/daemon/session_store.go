@@ -183,6 +183,7 @@ type SessionFile struct {
 	Header             SessionHeader
 	Entries            []SessionStoreEntry
 	byID               map[string]int
+	chain              []sessionChainLink
 	LeafID             string
 	childUsageRecovery ChildUsageRecovery
 }
@@ -203,11 +204,10 @@ func OpenSessionFileWindowed(path string) (*SessionFile, error) {
 	store := &SessionFile{Path: path, Header: header, byID: make(map[string]int)}
 	var storeWindowName, storeWindowState *string
 	appendEntry := func(entry SessionStoreEntry) {
+		store.appendIndexedEntry(entry)
 		if entry.ID != "" {
-			store.byID[entry.ID] = len(store.Entries)
 			store.LeafID = entry.ID
 		}
-		store.Entries = append(store.Entries, entry)
 	}
 	updateNameState := func(entry SessionStoreEntry) {
 		if entry.Type == "session_info" {
