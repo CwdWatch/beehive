@@ -394,7 +394,11 @@ func (w *Worker) HandleCompaction(ctx context.Context, payload json.RawMessage) 
 		if outcome.Run == nil {
 			return responseFailure(nil, command, "Compaction completed without a result", nil)
 		}
-		return responseSuccess(nil, command, outcome.Run.Result)
+		result, err := CompactionResultValue(outcome.Run.Result, outcome.Run.Entry)
+		if err != nil {
+			return responseFailure(nil, command, err.Error(), nil)
+		}
+		return responseSuccess(nil, command, result)
 	case "skipped":
 		return responseFailure(nil, command, outcome.Message, nil)
 	case "aborted":

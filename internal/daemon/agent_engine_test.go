@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
@@ -22,6 +23,21 @@ func TestClosedEngineDoesNotStartNewPluginHosts(t *testing.T) {
 	}
 	if host, err := engine.pluginHostInstance(); host != nil || err == nil {
 		t.Fatal("closed engine allowed a routing plugin host")
+	}
+}
+
+func TestManualCompactionBuildsColdSession(t *testing.T) {
+	engine := &AgentSessionEngine{}
+	model := types.Model{Provider: "fixture", ID: "cold"}
+	engine.SetCoreSessionFactory(nil, func(_ context.Context, got types.Model) (any, error) {
+		if got.ID != model.ID || got.Provider != model.Provider {
+			t.Fatalf("unexpected model: %+v", got)
+		}
+		return nil, errors.New("fixture build failed")
+	})
+	outcome, err := engine.RunCompaction(context.Background(), CompactionRequest{Model: &model})
+	if err != nil || outcome.Kind != "failed" || !strings.Contains(outcome.Error, "fixture build failed") {
+		t.Fatalf("outcome = %+v, error = %v", outcome, err)
 	}
 }
 

@@ -142,6 +142,10 @@ func TestHandleCompactionPersistsEntryBeforeIpythonState(t *testing.T) {
 		}
 		t.Fatalf("manual compaction failed: %s", message)
 	}
+	want := `{"details":{"readFiles":["a"]},"firstKeptEntryId":"first","summary":"short","tokensBefore":20}`
+	if got, _ := json.Marshal(response.Data); string(got) != want {
+		t.Errorf("manual compaction reply = %s, want %s", got, want)
+	}
 	if len(store.Entries) != 2 || store.Entries[0].Type != "compaction" || store.Entries[1].Type != "custom" {
 		t.Fatalf("persisted entries are not in Rust order: %#v", store.Entries)
 	}

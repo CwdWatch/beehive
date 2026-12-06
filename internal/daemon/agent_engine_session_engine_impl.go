@@ -494,6 +494,12 @@ func (e *AgentSessionEngine) RunCompaction(ctx context.Context, request Compacti
 	defer manualCancel()
 	defer e.clearManualCompactionAbort(manualController)
 	ctx = manualCtx
+	if err := e.EnsureCoreSessionAsync(ctx, model); err != nil {
+		if ctx.Err() != nil || agent.IsAbortError(err) {
+			return CompactionOutcome{Kind: "aborted"}, nil
+		}
+		return CompactionOutcome{Kind: "failed", Error: err.Error()}, nil
+	}
 	handles := e.BuiltHandles()
 	if handles == nil || handles.Session == nil || handles.Session.Session == nil || handles.Session.Session.Session == nil || handles.TurnAgent == nil {
 		return CompactionOutcome{Kind: "failed", Error: "session not built"}, nil
@@ -545,7 +551,9 @@ func (e *AgentSessionEngine) RunCompaction(ctx context.Context, request Compacti
 	}
 	live.MarkCompactAutoRefinePending()
 	run := &CompactionRun{DurationMS: uint64(time.Since(started).Milliseconds())}
-	run.Result, err = json.Marshal(prepared.Result)
+	run.Result, err = json.Marshal(map[string]any{
+		"summary": prepared.Result.Summary, "firstKeptEntryId": prepared.Result.FirstKeptEntryID, "tokensBefore": prepared.Result.TokensBefore,
+	})
 	if err != nil {
 		return CompactionOutcome{}, err
 	}
