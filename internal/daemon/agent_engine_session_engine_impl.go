@@ -327,14 +327,18 @@ func (e *AgentSessionEngine) runPromptInner(ctx context.Context, admission TurnA
 	settings := core.NewSettingsManager(core.NewFileSettingsStorage(e.config.CWD, e.config.AgentDir))
 	retry := settings.GetProviderRetryPolicy()
 	firstAttempt := true
-	_, promptErr := core.RunTurnWithAutoRetry(ctx, retry, model.ContextWindow, func() (*agent.AssistantMessage, error) {
+	runAttempt := func() (*agent.AssistantMessage, error) {
+		if stopped.Load() {
+			return nil, context.Canceled
+		}
 		if !firstAttempt {
 			DropTrailingAssistant(handles.TurnAgent)
 			admission = ContinueTurn
 		}
 		firstAttempt = false
 		return attempt()
-	}, func(event core.AutoRetryEvent) error {
+	}
+	emitRetry := func(event core.AutoRetryEvent) error {
 		handles.Session.Telemetry.NoteAutoRetryEvent(event)
 		if trackedEmit == nil {
 			return nil
@@ -347,7 +351,39 @@ func (e *AgentSessionEngine) runPromptInner(ctx context.Context, admission TurnA
 			return context.Canceled
 		}
 		return nil
-	}, nil, nil, nil)
+	}
+	failover := settings.GetProviderFailoverPolicy()
+	var candidates []types.Model
+	if failover.Enabled && !routed {
+		e.modelRegistryMu.RLock()
+		registry := e.modelRegistry
+		e.modelRegistryMu.RUnlock()
+		candidates = resolveModelTurnCandidates(model, registry, e.modelSelectionPolicy(), nil)
+	}
+	var promptErr error
+	if len(candidates) == 0 {
+		_, promptErr = core.RunTurnWithAutoRetry(ctx, retry, model.ContextWindow, runAttempt, emitRetry, nil, nil, nil)
+	} else {
+		retryCtx, cancelRetry := context.WithCancel(ctx)
+		defer cancelRetry()
+		state := NewFailoverState(FailoverTarget{Provider: model.Provider, Model: model.ID}, nil)
+		_, promptErr = e.RunWithProviderFailover(retryCtx, state, retry, failover, candidates, func() (*agent.AssistantMessage, error) {
+			message, err := runAttempt()
+			if message == nil && err == nil {
+				return nil, QueuedDeliveryConsumed{}
+			}
+			return message, err
+		}, func(event core.AutoRetryEvent) {
+			if err := emitRetry(event); err != nil {
+				stopped.Store(true)
+				cancelRetry()
+			}
+		}, trackedEmit, nil)
+		var queued QueuedDeliveryConsumed
+		if errors.As(promptErr, &queued) {
+			promptErr = nil
+		}
+	}
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}

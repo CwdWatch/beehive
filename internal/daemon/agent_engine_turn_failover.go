@@ -137,7 +137,7 @@ func (s *FailoverState) SubscribePrimaryRestore(engine *AgentSessionEngine, emit
 		return nil
 	}
 	return handles.TurnAgent.Subscribe(func(event agent.AgentEvent, _ agent.AbortSignal) error {
-		if event.Kind != "messageEnd" || event.Message == nil || event.Message.RoleName() != "assistant" || event.Message.Assistant == nil || event.Message.Assistant.StopReason == agent.StopReasonError {
+		if event.Kind != "messageEnd" || event.Message == nil || event.Message.RoleName() != "assistant" || event.Message.Assistant == nil || event.Message.Assistant.StopReason == agent.StopReasonError || event.Message.Assistant.StopReason == agent.StopReasonAborted {
 			return nil
 		}
 		return s.RestorePrimarySession(engine, emit)
@@ -225,7 +225,7 @@ func (s *FailoverState) TakePendingModelChanges() []types.ModelChangeEntry {
 }
 
 // RunWithProviderFailover wraps a turn with backup switching and primary restoration.
-func (e *AgentSessionEngine) RunWithProviderFailover(ctx context.Context, state *FailoverState, quick core.ProviderRetryPolicy, policy core.ProviderFailoverPolicy, candidates []agent.Model, attempt func() (*agent.AssistantMessage, error), emitRetry func(core.AutoRetryEvent), emitEngineEvent func(EngineEvent) bool, wait func(context.Context, time.Duration) bool, hooks ...core.ProviderFailoverHooks) (*agent.AssistantMessage, error) {
+func (e *AgentSessionEngine) RunWithProviderFailover(ctx context.Context, state *FailoverState, quick core.ProviderRetryPolicy, policy core.ProviderFailoverPolicy, candidates []types.Model, attempt func() (*agent.AssistantMessage, error), emitRetry func(core.AutoRetryEvent), emitEngineEvent func(EngineEvent) bool, wait func(context.Context, time.Duration) bool, hooks ...core.ProviderFailoverHooks) (*agent.AssistantMessage, error) {
 	if err := state.CapturePrimarySession(e); err != nil {
 		return nil, err
 	}
@@ -234,15 +234,16 @@ func (e *AgentSessionEngine) RunWithProviderFailover(ctx context.Context, state 
 		return nil, err
 	}
 	var subscription *agent.Subscription
+	var switchAttempted bool
+	targets := make([]agent.Model, 0, len(candidates))
+	models := make(map[[2]string]types.Model, len(candidates))
+	for _, candidate := range candidates {
+		targets = append(targets, agent.Model{Provider: candidate.Provider, ID: candidate.ID})
+		models[[2]string{candidate.Provider, candidate.ID}] = candidate
+	}
 	switchTo := func(candidate agent.Model) error {
-		encoded, err := json.Marshal(candidate)
-		if err != nil {
-			return err
-		}
-		var backup types.Model
-		if err := json.Unmarshal(encoded, &backup); err != nil {
-			return err
-		}
+		backup := models[[2]string{candidate.Provider, candidate.ID}]
+		switchAttempted = true
 		if err := state.SwitchToBackupModel(e, backup, emitEngineEvent); err != nil {
 			return err
 		}
@@ -260,9 +261,14 @@ func (e *AgentSessionEngine) RunWithProviderFailover(ctx context.Context, state 
 		state.mu.Unlock()
 		return &name, nil
 	}
-	message, err := core.RunTurnWithProviderFailover(ctx, quick, policy, candidates, model.ContextWindow, attempt, emitRetry, wait, switchTo, restore, hooks...)
+	message, err := core.RunTurnWithProviderFailover(ctx, quick, policy, targets, model.ContextWindow, attempt, emitRetry, wait, switchTo, restore, hooks...)
 	if subscription != nil {
 		subscription.Unsubscribe()
+	}
+	if err != nil && switchAttempted {
+		if _, restoreErr := restore(); restoreErr != nil {
+			err = errors.Join(err, restoreErr)
+		}
 	}
 	return message, err
 }

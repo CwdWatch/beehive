@@ -2,7 +2,6 @@ package daemon
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"time"
@@ -41,7 +40,7 @@ type ModelTurnOptions struct {
 	FailoverConfigured   bool
 	QuotaPark            core.ProviderParkPolicy
 	QuotaParkConfigured  bool
-	Candidates           []agent.Model
+	Candidates           []types.Model
 	PreflightModel       *types.Model
 	Emit                 func(EngineEvent) bool
 	OnRetryEvent         func(core.AutoRetryEvent)
@@ -54,29 +53,20 @@ type ModelTurnOptions struct {
 }
 
 // resolveModelTurnCandidates derives the same-model cross-provider chain under the worker allowlist.
-func resolveModelTurnCandidates(current types.Model, registry *core.ModelRegistry, allowlist DaemonAllowlist, configured []agent.Model) ([]agent.Model, error) {
+func resolveModelTurnCandidates(current types.Model, registry *core.ModelRegistry, allowlist DaemonAllowlist, configured []types.Model) []types.Model {
 	if configured != nil {
-		return configured, nil
+		return configured
 	}
 	if registry == nil {
-		return nil, nil
+		return nil
 	}
-	var candidates []agent.Model
+	var candidates []types.Model
 	for _, candidate := range core.FailoverCandidates(&current, registry.GetAvailable()) {
-		if !allowlist.Allows(candidate.Provider + "/" + candidate.ID) {
-			continue
+		if allowlist.Allows(candidate.Provider + "/" + candidate.ID) {
+			candidates = append(candidates, candidate)
 		}
-		encoded, err := json.Marshal(candidate)
-		if err != nil {
-			return nil, err
-		}
-		var target agent.Model
-		if err := json.Unmarshal(encoded, &target); err != nil {
-			return nil, err
-		}
-		candidates = append(candidates, target)
 	}
-	return candidates, nil
+	return candidates
 }
 
 // RunModelTurn applies auth recovery, provider retries/failover and quota parking
@@ -109,10 +99,7 @@ func (e *AgentSessionEngine) RunModelTurn(ctx context.Context, options ModelTurn
 	if options.PreflightModel != nil {
 		candidateModel = *options.PreflightModel
 	}
-	candidates, err := resolveModelTurnCandidates(candidateModel, registry, e.modelSelectionPolicy(), options.Candidates)
-	if err != nil {
-		return TurnResult{Kind: AgentTurnFailed, Err: err.Error()}
-	}
+	candidates := resolveModelTurnCandidates(candidateModel, registry, e.modelSelectionPolicy(), options.Candidates)
 	preflightModel := model
 	if options.PreflightModel != nil {
 		preflightModel = *options.PreflightModel

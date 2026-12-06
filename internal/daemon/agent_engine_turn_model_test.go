@@ -3,9 +3,13 @@ package daemon
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -53,20 +57,61 @@ func TestResolveModelTurnCandidatesFiltersByAllowlistAndPreservesConfiguredOrder
 	}
 	registry := core.NewModelRegistry(models, []string{"current", "backup-a", "backup-b", "backup-c"})
 	allowlist := DaemonAllowlist{Kind: AllowlistSelected, Values: []string{"backup-b/same"}}
-	got, err := resolveModelTurnCandidates(models[0], registry, allowlist, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	got := resolveModelTurnCandidates(models[0], registry, allowlist, nil)
 	if len(got) != 1 || got[0].Provider != "backup-b" || got[0].ID != "same" {
 		t.Fatalf("derived candidates = %#v", got)
 	}
-	configured := []agent.Model{{Provider: "backup-a", ID: "same"}, {Provider: "backup-b", ID: "same"}}
-	got, err = resolveModelTurnCandidates(models[0], registry, allowlist, configured)
+	configured := []types.Model{{Provider: "backup-a", ID: "same"}, {Provider: "backup-b", ID: "same"}}
+	got = resolveModelTurnCandidates(models[0], registry, allowlist, configured)
+	if !reflect.DeepEqual(got, configured) {
+		t.Fatalf("explicit candidate chain = %#v, want %#v", got, configured)
+	}
+}
+
+func TestProductionPromptFailsOverAndRestoresPrimary(t *testing.T) {
+	var primaryRequests, backupRequests atomic.Int32
+	primary := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		primaryRequests.Add(1)
+		http.Error(w, "temporary failure", http.StatusServiceUnavailable)
+	}))
+	defer primary.Close()
+	backup := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		backupRequests.Add(1)
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"id\":\"test\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"recovered\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+	}))
+	defer backup.Close()
+	dir := t.TempDir()
+	models := fmt.Sprintf(`{"providers":{"primary":{"api":"openai-completions","baseUrl":%q,"apiKey":"fixture","models":[{"id":"shared","name":"Shared"}]},"backup":{"api":"openai-completions","baseUrl":%q,"apiKey":"fixture","models":[{"id":"shared","name":"Shared"}]}}}`, primary.URL+"/v1", backup.URL+"/v1")
+	for name, body := range map[string]string{"models.json": models, "settings.json": `{"retry":{"maxRetries":0,"failover":{"enabled":true,"maxRetries":0}}}`} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	engine, err := NewAgentSessionEngine(AgentEngineConfig{CWD: dir, AgentDir: dir, Provider: new("primary"), Model: new("shared"), TelemetryDisabled: new(true)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(got, configured) {
-		t.Fatalf("explicit candidate chain = %#v, want %#v", got, configured)
+	defer func() {
+		engine.Close()
+		if handles := engine.BuiltHandles(); handles != nil && handles.Session != nil && handles.Session.Provisioner != nil {
+			handles.Session.Provisioner.KillAndWait()
+		}
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	var events []string
+	err = engine.RunPrompt(ctx, PromptRequest{Message: "only once", Source: "user"}, func(event EngineEvent) bool {
+		switch event.Type {
+		case "user_message", "auto_retry_start", "auto_retry_end":
+			events = append(events, event.Type)
+		}
+		return true
+	})
+	model, modelErr := engine.SessionModel()
+	last := engine.lastLoopAssistantMessage()
+	if err != nil || modelErr != nil || primaryRequests.Load() != 1 || backupRequests.Load() != 1 || last == nil || last.StopReason != agent.StopReasonStop || model.Provider != "primary" || !reflect.DeepEqual(events, []string{"user_message", "auto_retry_start", "auto_retry_end"}) {
+		t.Fatalf("events=%v, primary calls=%d, backup calls=%d, assistant=%+v, model=%s, errors=%v/%v", events, primaryRequests.Load(), backupRequests.Load(), last, model.Provider, err, modelErr)
 	}
 }
 
@@ -181,7 +226,7 @@ func TestRunModelTurnResumesQuotaParkAfterSuccess(t *testing.T) {
 				QuickRetry: core.ProviderRetryPolicy{Enabled: false}, QuickRetryConfigured: true,
 				Failover: core.ProviderFailoverPolicy{Enabled: false}, FailoverConfigured: true,
 				QuotaPark: core.ProviderParkPolicy{PauseUntilReset: false}, QuotaParkConfigured: true,
-				Candidates: []agent.Model{{Provider: provider, ID: modelID}},
+				Candidates: []types.Model{{Provider: provider, ID: modelID}},
 				RunOnce: func(bool, []types.ModelChangeEntry) (TurnOnce, error) {
 					return TurnOnce{Kind: TurnOnceMessage, Assistant: &agent.AssistantMessage{}}, nil
 				},
