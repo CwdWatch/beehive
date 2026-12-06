@@ -107,6 +107,18 @@ jobs:
           scratch=$(mktemp -d /tmp/bh-release.XXXXXX)
           trap 'rm -rf "$scratch"' EXIT
           tar -xzf "incoming/$archive" -C "$scratch"
+          expected="${RELEASE_VERSION#v}"
+          # An empty package directory bypasses the staged manifest and checks the linker version.
+          mkdir "$scratch/empty-package"
+          for package_dir in "$scratch" "$scratch/empty-package"; do
+            reported=$(env -i PATH="$PATH" HOME="$scratch" DO_NOT_TRACK=1 \
+              BEEHIVE_PACKAGE_DIR="$package_dir" "$scratch/beehive" --version)
+            if [ "$reported" != "$expected" ]; then
+              printf 'Expected %s to report version %s with package directory %s, got %s\n' \
+                "$archive" "$expected" "$package_dir" "$reported" >&2
+              exit 1
+            fi
+          done
           TMPDIR=/tmp python3 -B scripts/release/verify_packaged_worker.py "$scratch/beehive"
           if ! command -v uv >/dev/null; then
             python3 -m venv "$scratch/uv"

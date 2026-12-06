@@ -149,7 +149,12 @@ jobs:
           npm test
           npm run build
       - name: Committed bundle is current
-        run: git diff --exit-code -- internal/web/assets
+        run: |
+          changes=$(git status --porcelain --untracked-files=all -- internal/web/assets)
+          if [ -n "$changes" ]; then
+            printf '%s\n' "$changes"
+            exit 1
+          fi
       - uses: actions/setup-go@0a12ed9d6a96ab950c8f026ed9f722fe0da7ef32 # v5.0.2
         with:
           go-version-file: go.mod
