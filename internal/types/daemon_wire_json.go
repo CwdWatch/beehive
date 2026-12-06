@@ -176,14 +176,14 @@ func (v *DaemonOutbound) UnmarshalJSON(b []byte) error {
 	return nil
 }
 func (v DaemonOutbound) MarshalJSON() ([]byte, error) {
-	if v.Type != "daemon_hello" {
+	if _, ok := daemonOutboundFieldKinds[v.Type]; !ok {
 		return marshalRaw(v.Raw)
 	}
 	var fields OrderedObject
 	if err := json.Unmarshal(v.Raw, &fields); err != nil {
 		return nil, err
 	}
-	for _, field := range daemonOutboundFieldKinds["daemon_hello"] {
+	for _, field := range daemonOutboundFieldKinds[v.Type] {
 		if len(field.kind) > 0 && field.kind[0] == '?' && string(fields.Values[field.name]) == "null" {
 			delete(fields.Values, field.name)
 		}
