@@ -32,7 +32,8 @@ func TestWindowedContextByteIdenticalToColdParse(t *testing.T) {
 	}
 	body.WriteString(fmt.Sprintf(`{"type":"compaction","id":"compact","parentId":%q,"summary":"summary","firstKeptEntryId":"u210","tokensBefore":999}`+"\n", parent))
 	body.WriteString(`{"type":"compaction","id":"sibling","parentId":"u0","summary":"wrong","firstKeptEntryId":"u0","tokensBefore":999}` + "\n")
-	body.WriteString(`{"type":"message","id":"leaf","parentId":"compact","message":{"role":"user","content":"latest","timestamp":0}}` + "\n")
+	body.WriteString(`{"type":"session_work_clock","id":"clock","parentId":"compact","activeMsSinceCompaction":2400,"compactionEpoch":"1"}` + "\n")
+	body.WriteString(`{"type":"message","id":"leaf","parentId":"clock","message":{"role":"user","content":"latest","timestamp":0}}` + "\n")
 	body.WriteString(`{"type":"model_change","id":"model","parentId":"leaf","provider":"openai","modelId":"gpt-5"}` + "\n")
 	body.WriteString(`{"type":"message","id":"leaf2","parentId":"model","message":{"role":"user","content":"after the switch","timestamp":0}}` + "\n")
 	path := filepath.Join(t.TempDir(), "session.jsonl")
@@ -67,5 +68,19 @@ func TestWindowedContextByteIdenticalToColdParse(t *testing.T) {
 		if !bytes.Equal(got, want) {
 			t.Errorf("%s: context mismatch\ngot: %s\nwant: %s", phase.name, got, want)
 		}
+	}
+	clock := []byte(`{"type":"session_work_clock","id":"latest-clock","parentId":"leaf2","activeMsSinceCompaction":2500}` + "\n")
+	if err := AppendCached(path, clock, SessionLeaseHeld); err != nil {
+		t.Fatal(err)
+	}
+	window, err := openWindow(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if window == nil || !window.ReadStats().CacheHit || window.LeafID() != "latest-clock" {
+		t.Fatalf("appended clock invalidated the window snapshot: %+v", window)
+	}
+	if got := encode(window.Context()); !bytes.Equal(got, want) {
+		t.Errorf("appended clock changed context\ngot: %s\nwant: %s", got, want)
 	}
 }

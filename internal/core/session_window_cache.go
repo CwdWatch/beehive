@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/csmoke66/beehive/internal/types"
 )
@@ -416,7 +417,7 @@ func AppendCached(path string, payload []byte, ownership AppendOwnership) error 
 	if err = file.Sync(); err != nil {
 		return err
 	}
-	if ownership != SessionLeaseHeld || !bytes.HasSuffix(payload, []byte{'\n'}) {
+	if ownership != SessionLeaseHeld || !bytes.HasSuffix(payload, []byte{'\n'}) || !utf8.Valid(payload) {
 		windowSnapshots.Lock()
 		delete(windowSnapshots.values, path)
 		windowSnapshots.Unlock()
@@ -435,11 +436,11 @@ func AppendCached(path string, payload []byte, ownership AppendOwnership) error 
 	}
 	for _, line := range strings.Split(strings.TrimSuffix(text, "\n"), "\n") {
 		var entry types.FileEntry
-		if json.Unmarshal([]byte(line), &entry) != nil || entry.Unknown {
+		if json.Unmarshal([]byte(line), &entry) != nil {
 			delete(windowSnapshots.values, path)
 			return nil
 		}
-		if entry.ParentID == nil || *entry.ParentID != snapshot.Leaf || entry.Type == "compaction" || entry.Type == "child_usage_attributed" || entry.ID == "" || entry.ID == snapshot.Leaf {
+		if entry.ParentID == nil || *entry.ParentID != snapshot.Leaf || (!entry.Unknown && (entry.Type == "compaction" || entry.Type == "child_usage_attributed")) || entry.ID == "" || entry.ID == snapshot.Leaf {
 			delete(windowSnapshots.values, path)
 			return nil
 		}
@@ -462,6 +463,10 @@ func entryBool(fields map[string]json.RawMessage, key string) bool {
 	return b
 }
 func updateWindowSnapshot(snapshot *windowSnapshot, entry types.FileEntry) {
+	if entry.Unknown {
+		snapshot.NonBootstrap = true
+		return
+	}
 	fields := entry.Fields.Values
 	if entry.Type != "session" && entry.Type != "model_change" && entry.Type != "thinking_level_change" && entry.Type != "service_tier_change" {
 		snapshot.NonBootstrap = true

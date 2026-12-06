@@ -98,11 +98,11 @@ func TestWindowSnapshotNullFirstUserAfterRestart(t *testing.T) {
 		t.Fatal("valid cache rejected")
 	}
 	var entry types.FileEntry
-	if err := json.Unmarshal([]byte(`{"type":"message","id":"u","parentId":"p","message":{"role":"user","content":"hello"}}`), &entry); err != nil {
+	if err := json.Unmarshal([]byte(`{"type":"message","id":"u","parentId":"p","message":{"role":"user","content":"hello","timestamp":1}}`), &entry); err != nil {
 		t.Fatal(err)
 	}
 	updateWindowSnapshot(snapshot, entry)
-	if string(snapshot.FirstUser) != `{"role":"user","content":"hello"}` {
+	if string(snapshot.FirstUser) != `{"role":"user","content":"hello","timestamp":1}` {
 		t.Fatalf("first user = %s", snapshot.FirstUser)
 	}
 }

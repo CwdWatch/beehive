@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"unicode/utf8"
 
 	"github.com/csmoke66/beehive/internal/types"
 )
@@ -214,8 +215,8 @@ func (w *backwardWalk) recordOlderPath(meta windowEnvelope, id, text string) boo
 	}
 	return true
 }
-func (w *backwardWalk) absorbPathEntry(entry *types.FileEntry, id string) {
-	if entry == nil {
+func (w *backwardWalk) absorbPathEntry(entry *types.FileEntry) {
+	if entry == nil || entry.Unknown {
 		return
 	}
 	fields := entry.Fields.Values
@@ -267,13 +268,10 @@ func (w *backwardWalk) absorbPathEntry(entry *types.FileEntry, id string) {
 			}
 		}
 	}
-	if w.firstKept != nil && *w.firstKept == id {
-		w.foundBoundary = true
-	}
 }
 func (w *backwardWalk) visit(line []byte, reader *reverseLines) (bool, bool, error) {
 	var meta windowEnvelope
-	if json.Unmarshal(line, &meta) != nil || meta.Type == "" {
+	if !utf8.Valid(line) || json.Unmarshal(line, &meta) != nil || meta.Type == "" {
 		return false, false, nil
 	}
 	if meta.Type == "session" {
@@ -309,13 +307,16 @@ func (w *backwardWalk) visit(line []byte, reader *reverseLines) (bool, bool, err
 	var entry *types.FileEntry
 	if needEntry {
 		var parsed types.FileEntry
-		if json.Unmarshal(line, &parsed) != nil || parsed.Unknown {
+		if json.Unmarshal(line, &parsed) != nil {
 			return false, false, nil
 		}
 		entry = &parsed
 	}
 	if onPath {
-		w.absorbPathEntry(entry, id)
+		w.absorbPathEntry(entry)
+		if w.firstKept != nil && *w.firstKept == id {
+			w.foundBoundary = true
+		}
 	}
 	if !w.windowDone {
 		w.retainedStart = reader.lineStart
@@ -554,7 +555,7 @@ func windowFromSnapshot(path string, file *os.File, snapshot windowSnapshot, rea
 		trim := bytes.TrimSuffix(line, []byte{'\n'})
 		if len(trim) > 0 {
 			var entry types.FileEntry
-			if json.Unmarshal(trim, &entry) != nil || entry.Unknown {
+			if !utf8.Valid(trim) || json.Unmarshal(trim, &entry) != nil {
 				return nil, nil
 			}
 			entries = append(entries, entry)
