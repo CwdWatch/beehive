@@ -108,14 +108,12 @@ jobs:
           trap 'rm -rf "$scratch"' EXIT
           tar -xzf "incoming/$archive" -C "$scratch"
           TMPDIR=/tmp python3 -B scripts/release/verify_packaged_worker.py "$scratch/beehive"
-          if [[ "$PLATFORM" == linux-x64 ]]; then
-            if ! command -v uv >/dev/null; then
-              python3 -m venv "$scratch/uv"
-              "$scratch/uv/bin/python" -m pip install 'uv==0.12.23'
-              export PATH="$scratch/uv/bin:$PATH"
-            fi
-            TMPDIR=/tmp python3 -B scripts/release/verify_packaged_kernel.py "$scratch/beehive"
+          if ! command -v uv >/dev/null; then
+            python3 -m venv "$scratch/uv"
+            "$scratch/uv/bin/python" -m pip install 'uv==0.12.23'
+            export PATH="$scratch/uv/bin:$PATH"
           fi
+          TMPDIR=/tmp python3 -B scripts/release/verify_packaged_kernel.py "$scratch/beehive"
 
   promote:
     if: github.ref_type == 'tag'

@@ -74,7 +74,7 @@ jobs:
         run: GOFLAGS=-mod=mod go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 
   go-native-worker:
-    name: packaged Go worker (${{ matrix.runner }})
+    name: packaged Go worker and Python (${{ matrix.runner }})
     strategy:
       fail-fast: false
       matrix:
@@ -99,6 +99,12 @@ jobs:
           mkdir "$scratch/extracted"
           tar -xzf "$scratch/package/"*.tar.gz -C "$scratch/extracted"
           TMPDIR=/tmp python3 -B scripts/release/verify_packaged_worker.py "$scratch/extracted/beehive"
+          if ! command -v uv >/dev/null; then
+            python3 -m venv "$scratch/uv"
+            "$scratch/uv/bin/python" -m pip install 'uv==0.12.23'
+            export PATH="$scratch/uv/bin:$PATH"
+          fi
+          TMPDIR=/tmp python3 -B scripts/release/verify_packaged_kernel.py "$scratch/extracted/beehive"
 
   runtime:
     name: runtime suite (python 3.11)
