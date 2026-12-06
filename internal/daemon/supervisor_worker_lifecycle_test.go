@@ -32,7 +32,7 @@ func TestRetireWorkerPreservesPendingIdentityUntilDescriptorIsRemoved(t *testing
 		t.Fatal(err)
 	}
 	worker := NewResidentWorker("worker", WorkerDescriptor{PID: uint64(pid), ProcessStartID: &old}, path)
-	supervisor := &Supervisor{}
+	supervisor := &Supervisor{log: NewRotatingLog(filepath.Join(filepath.Dir(path), "daemon.log"))}
 	if supervisor.retireWorkerAfterStop(t.Context(), worker, false) {
 		t.Fatal("retirement succeeded without removing the descriptor")
 	}
