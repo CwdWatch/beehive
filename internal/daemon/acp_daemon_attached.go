@@ -968,14 +968,20 @@ func handleAttachedAcpInput(line string, state *AcpDaemonState, backend AcpIncom
 		handlers.Add(1)
 		go func() {
 			defer handlers.Done()
-			switch cancel.Order {
-			case AcpCancelArmed:
-				_ = AcpRunCancelStop(state, backend, cancel.AcpSessionID, cancel.AdmissionID)
-			case AcpCancelWaitForClose:
-				if cancel.Done != nil {
-					<-cancel.Done
-				} else {
-					AcpWaitForSessionClose(state)
+			for {
+				switch cancel.Order {
+				case AcpCancelNone:
+					return
+				case AcpCancelArmed:
+					_ = AcpRunCancelStop(state, backend, cancel.AcpSessionID, cancel.AdmissionID)
+					return
+				case AcpCancelWaitForClose:
+					if cancel.Done != nil {
+						<-cancel.Done
+					} else {
+						AcpWaitForSessionClose(state)
+					}
+					cancel = AcpArmCancel(state, cancel.AcpSessionID)
 				}
 			}
 		}()

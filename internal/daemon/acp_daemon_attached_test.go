@@ -66,6 +66,46 @@ func TestAcpCancelIsNotificationOnly(t *testing.T) {
 	}
 }
 
+type retryCancelBackend struct {
+	AcpIncomingBackend
+	retried chan struct{}
+}
+
+func (b *retryCancelBackend) AcquireInputPause(string, string) (string, error) {
+	close(b.retried)
+	return "pause", nil
+}
+func (*retryCancelBackend) AbortAndClearQueue(string) error              { return nil }
+func (*retryCancelBackend) WaitForIdle(string) error                     { return nil }
+func (*retryCancelBackend) RlmChildren(string) ([]map[string]any, error) { return nil, nil }
+func (*retryCancelBackend) ReleaseInputPause(string, string) error       { return nil }
+
+func TestAttachedCancelRetriesAfterCloseFailure(t *testing.T) {
+	state := NewAcpDaemonState(AcpDaemonBinding{})
+	state.AcpReserveSessionSlot()
+	state.AcpAdmitHostedSession(&AcpHostedSession{AcpSessionID: "s", DaemonActiveSessionID: "active"})
+	state.AcpCloseHostedSession("s")
+	backend := &retryCancelBackend{retried: make(chan struct{})}
+	var handlers, prompts sync.WaitGroup
+	line := `{"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"s"}}`
+	if err := handleAttachedAcpInput(line, state, backend, "", make(AcpFrameSink, 1), &handlers, &prompts, nil); err != nil {
+		t.Fatal(err)
+	}
+	state.mu.Lock()
+	state.Session.StopFailure = "close failed"
+	state.SessionCloseDone = false
+	done := state.CloseDone
+	state.CloseDone = nil
+	close(done)
+	state.mu.Unlock()
+	handlers.Wait()
+	select {
+	case <-backend.retried:
+	default:
+		t.Fatal("cancel did not retry the failed stop")
+	}
+}
+
 func TestAttachedDaemonHelloProtocolVersion(t *testing.T) {
 	for _, tc := range []struct {
 		protocol string
