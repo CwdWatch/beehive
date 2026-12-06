@@ -363,7 +363,7 @@ func (e *AgentSessionEngine) runPromptInner(ctx context.Context, admission TurnA
 	var promptErr error
 	park := e.QuotaParkCallback(settings.GetProviderParkPolicy())
 	if len(candidates) == 0 {
-		_, promptErr = core.RunTurnWithAutoRetry(ctx, retry, model.ContextWindow, runAttempt, emitRetry, nil, park, nil)
+		_, promptErr = core.RunTurnWithAutoRetry(ctx, retry, model.ContextWindow, runAttempt, emitRetry, nil, park, e.recoverRejectedProviderAuth)
 	} else {
 		retryCtx, cancelRetry := context.WithCancel(ctx)
 		defer cancelRetry()
@@ -379,7 +379,7 @@ func (e *AgentSessionEngine) runPromptInner(ctx context.Context, admission TurnA
 				stopped.Store(true)
 				cancelRetry()
 			}
-		}, trackedEmit, nil, core.ProviderFailoverHooks{Park: park})
+		}, trackedEmit, nil, core.ProviderFailoverHooks{Park: park, AuthRecovery: e.recoverRejectedProviderAuth})
 		var queued QueuedDeliveryConsumed
 		if errors.As(promptErr, &queued) {
 			promptErr = nil

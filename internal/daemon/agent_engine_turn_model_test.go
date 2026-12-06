@@ -69,6 +69,61 @@ func TestResolveModelTurnCandidatesFiltersByAllowlistAndPreservesConfiguredOrder
 	}
 }
 
+func TestProductionPromptRefreshesRejectedUnexpiredOAuth(t *testing.T) {
+	var oldRequests, newRequests atomic.Int32
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Header.Get("Authorization") {
+		case "Bearer old":
+			oldRequests.Add(1)
+			http.Error(w, "fixture token rejected", http.StatusUnauthorized)
+		case "Bearer new":
+			newRequests.Add(1)
+			w.Header().Set("Content-Type", "text/event-stream")
+			fmt.Fprint(w, "data: {\"id\":\"test\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"recovered\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+		default:
+			http.Error(w, "missing fixture token", http.StatusBadRequest)
+		}
+	}))
+	defer provider.Close()
+	dir := t.TempDir()
+	modelPath := filepath.Join(dir, "models.json")
+	t.Setenv("BEEHIVE_TEST_REJECTED_AUTH_KEY", "")
+	models := fmt.Sprintf(`{"providers":{"local":{"api":"openai-completions","baseUrl":%q,"apiKey":"BEEHIVE_TEST_REJECTED_AUTH_KEY","models":[{"id":"shared","name":"Shared"}]}}}`, provider.URL+"/v1")
+	for path, body := range map[string]string{modelPath: models, filepath.Join(dir, "settings.json"): `{"retry":{"maxRetries":1,"baseDelayMs":1}}`} {
+		if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	engine, err := NewAgentSessionEngine(AgentEngineConfig{CWD: dir, AgentDir: dir, Provider: new("local"), Model: new("shared"), TelemetryDisabled: new(true)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		engine.Close()
+		if handles := engine.BuiltHandles(); handles != nil && handles.Session != nil && handles.Session.Provisioner != nil {
+			handles.Session.Provisioner.KillAndWait()
+		}
+	}()
+	oauth := &rejectedTestOAuth{}
+	auth := core.NewInMemoryAuthStorageWithoutEnv(core.AuthStorageData{}, oauth)
+	auth.Set("local", core.AuthCredential{Type: "oauth", Access: "old", Refresh: new("fixture-refresh"), Expires: time.Now().Add(time.Hour).UnixMilli()})
+	engine.requestAuth = auth
+	engine.SetModelRegistry(core.NewFileModelRegistry(auth, modelPath))
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	rows := 0
+	err = engine.RunPrompt(ctx, PromptRequest{Message: "only once", Source: "user"}, func(event EngineEvent) bool {
+		if event.Type == "user_message" {
+			rows++
+		}
+		return true
+	})
+	last := engine.lastLoopAssistantMessage()
+	if err != nil || rows != 1 || oauth.refreshes != 1 || oldRequests.Load() != 1 || newRequests.Load() != 1 || last == nil || last.StopReason != agent.StopReasonStop {
+		t.Fatalf("old requests=%d, new requests=%d, refreshes=%d, rows=%d, assistant=%+v, err=%v", oldRequests.Load(), newRequests.Load(), oauth.refreshes, rows, last, err)
+	}
+}
+
 func TestProductionPromptParksOnOverCapRateLimit(t *testing.T) {
 	var requests atomic.Int32
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

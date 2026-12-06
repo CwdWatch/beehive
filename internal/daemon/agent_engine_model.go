@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/csmoke66/beehive/internal/agent"
 	"github.com/csmoke66/beehive/internal/ai"
 	"github.com/csmoke66/beehive/internal/core"
 	"github.com/csmoke66/beehive/internal/types"
@@ -661,6 +662,13 @@ func (e *AgentSessionEngine) ResolveRequestAuth(model types.Model) core.Resolved
 // RefreshRejectedRequestAuth refreshes the rejected provider's stored OAuth credential.
 func (e *AgentSessionEngine) RefreshRejectedRequestAuth(provider string) error {
 	return e.requestAuthStore().RefreshRejectedOAuth(provider)
+}
+
+func (e *AgentSessionEngine) recoverRejectedProviderAuth(message *agent.AssistantMessage) core.AuthRecovery {
+	if err := e.RefreshRejectedRequestAuth(message.Provider); err != nil {
+		return core.AuthRecovery{EndTurn: err.Error()}
+	}
+	return core.AuthRecovery{Retry: true}
 }
 
 // ResolveRequestTarget returns the live model and credential for an out-of-turn model call.

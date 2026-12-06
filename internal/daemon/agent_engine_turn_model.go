@@ -184,16 +184,10 @@ func (e *AgentSessionEngine) RunModelTurn(ctx context.Context, options ModelTurn
 			options.Emit(value)
 		}
 	}
-	authRecovery := core.AuthRecoveryCallback(func(message *agent.AssistantMessage) core.AuthRecovery {
-		if err := e.RefreshRejectedRequestAuth(message.Provider); err != nil {
-			return core.AuthRecovery{EndTurn: err.Error()}
-		}
-		return core.AuthRecovery{Retry: true}
-	})
 	result, err := e.RunWithProviderFailover(ctx, state, quickRetry, failoverPolicy,
 		candidates, attempt, emitRetry, options.Emit,
 		func(ctx context.Context, delay time.Duration) bool { return RetryDelay(ctx, delay) == nil },
-		core.ProviderFailoverHooks{Park: e.QuotaParkCallback(quotaPark), AuthRecovery: authRecovery})
+		core.ProviderFailoverHooks{Park: e.QuotaParkCallback(quotaPark), AuthRecovery: e.recoverRejectedProviderAuth})
 	if _, queued := err.(QueuedDeliveryConsumed); queued {
 		return TurnResult{Kind: AgentTurnQueued}
 	}
