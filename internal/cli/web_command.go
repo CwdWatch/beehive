@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -25,6 +26,7 @@ type webCommandArgs struct {
 	open         bool
 	daemonSocket *string
 	cwd          *string
+	resume       *RunOptions
 }
 
 func parseWebCommandArgs(args []string) (webCommandArgs, error) {
@@ -212,11 +214,19 @@ func runWebCommandWith(args webCommandArgs) error {
 		}
 		return fmt.Errorf("could not listen on port %d: %w", port, err)
 	}
-	url := fmt.Sprintf("http://%s/?token=%s", listener.Addr().String(), token)
-	fmt.Printf("Beehive web UI: %s\nPress Ctrl+C to stop.\n", url)
+	defer listener.Close()
+	browserURL := fmt.Sprintf("http://%s/?token=%s", listener.Addr().String(), token)
+	if args.resume != nil {
+		active, err := resumeInteractiveSession(socket, args.resume)
+		if err != nil {
+			return err
+		}
+		browserURL += "#/session/" + url.PathEscape(active)
+	}
+	fmt.Printf("Beehive web UI: %s\nPress Ctrl+C to stop.\n", browserURL)
 	trackWebStarted(cwd, args.open)
 	if args.open {
-		openBrowser(url)
+		openBrowser(browserURL)
 	}
 	return serveWebOn(listener, socket, cwd, token)
 }

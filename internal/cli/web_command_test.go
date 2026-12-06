@@ -2,12 +2,70 @@ package cli
 
 import (
 	"encoding/hex"
+	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/csmoke66/beehive/internal/types"
 )
 
+func TestInteractiveResumeSendsSessionPathOutsideConfig(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "saved.jsonl")
+	if err := os.WriteFile(path, []byte(fmt.Sprintf(`{"type":"session","version":3,"id":"saved","cwd":%q,"timestamp":"t"}`+"\n", dir)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	socket := filepath.Join(dir, "resume.sock")
+	listener, err := types.BindTransport(socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	server := make(chan error, 1)
+	go func() {
+		conn, err := listener.Accept()
+		if err != nil {
+			server <- err
+			return
+		}
+		defer conn.Close()
+		if _, err = fmt.Fprintln(conn, `{"type":"daemon_hello","protocol":{"name":"beehive.daemon","version":7}}`); err != nil {
+			server <- err
+			return
+		}
+		var request struct {
+			ID      string
+			Command struct {
+				Type, SessionPath string
+				Config            map[string]string
+			}
+		}
+		if err = json.NewDecoder(conn).Decode(&request); err != nil {
+			server <- err
+			return
+		}
+		cmd := request.Command
+		if cmd.Type != "create" || cmd.SessionPath != path || cmd.Config["cwd"] != dir || cmd.Config["sessionPath"] != "" {
+			server <- fmt.Errorf("resume request = %+v", request)
+			return
+		}
+		_, err = fmt.Fprintf(conn, `{"type":"response","id":%q,"command":"create","success":true,"data":{"activeSessionId":"resumed"}}`+"\n", request.ID)
+		server <- err
+	}()
+	selector := "./saved.jsonl"
+	active, err := resumeInteractiveSession(socket, &RunOptions{Config: RuntimeConfig{Cwd: dir, AgentDir: dir}, Session: SessionOptions{Resume: &selector}})
+	if serverErr := <-server; serverErr != nil {
+		t.Fatal(serverErr)
+	}
+	if err != nil || active != "resumed" {
+		t.Fatalf("resumed session = %q (%v)", active, err)
+	}
+}
+
 func TestInteractiveWebOptionsKeepExplicitLaunchTarget(t *testing.T) {
+	t.Setenv(EnvDaemonSocket, "")
 	cwd, socket := t.TempDir(), "isolated.sock"
 	args := interactiveWebOptions(RunOptions{Config: RuntimeConfig{Cwd: cwd}, DaemonSocket: &socket})
 	if !args.open || !args.host.IsLoopback() || args.daemonSocket == nil || *args.daemonSocket != socket || args.cwd == nil || *args.cwd != cwd || args.port == nil || *args.port != 0 {
