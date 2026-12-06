@@ -254,6 +254,12 @@ func (e *AgentSessionEngine) mintGoalContinuation(ctx context.Context, trigger c
 	if decision.Message == nil {
 		return nil, nil
 	}
+	if late := e.refreshGoalContinuationWork(); late.InputQueued {
+		if err := handles.AutonomousBoundary.Session.RollbackGoalContinuation(decision); err != nil {
+			log.Printf("beehive: goal mint rollback persist failed: %v", err)
+		}
+		return nil, nil
+	}
 	customMessage, err := json.Marshal(decision.Message)
 	if err != nil {
 		handles.AutonomousBoundary.Session.ClearPendingGoalContinuation()
@@ -279,7 +285,7 @@ func (e *AgentSessionEngine) admitGoalContinuation(ctx context.Context, trigger 
 		update := continuation.GoalUpdate
 		work.GoalUpdate = &update
 	}
-	e.AdmitGoal(work)
+	e.goalContinuation.Deliver(work)
 	return true, nil
 }
 

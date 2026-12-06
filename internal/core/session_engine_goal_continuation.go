@@ -20,6 +20,15 @@ type GoalContinuationDecision struct {
 	Kind           string
 	Message        *types.CustomMessage
 	DropFailedPair bool
+	mint           *goalContinuationMint
+}
+
+// A pending continuation can be rolled back only on the driver and goal that minted it.
+type goalContinuationMint struct {
+	driver *GoalDriver
+	goalID *string
+	used   uint64
+	owed   bool
 }
 
 func GoalNotOwned() GoalContinuationDecision { return GoalContinuationDecision{Kind: "not_owned"} }
@@ -29,9 +38,6 @@ func GoalNothingOwed() GoalContinuationDecision {
 func GoalOwed() GoalContinuationDecision { return GoalContinuationDecision{Kind: "owed"} }
 func GoalNotMinted(drop bool) GoalContinuationDecision {
 	return GoalContinuationDecision{Kind: "not_minted", DropFailedPair: drop}
-}
-func GoalMinted(message *types.CustomMessage, drop bool) GoalContinuationDecision {
-	return GoalContinuationDecision{Kind: "minted", Message: message, DropFailedPair: drop}
 }
 
 // GoalContinuationBlockers distinguishes input that owns the next boundary from work that requires a retry.
@@ -64,7 +70,8 @@ func ConsultGoalContinuation(runtime *SessionRuntime, session *SessionManager, l
 	dropFailedPair := lastTurn != nil && (lastTurn.StopReason == agent.StopReasonError || TurnProducedNoOutput(lastTurn))
 	var message *types.CustomMessage
 	var err error
-	if driver.OwesContinuation() {
+	wasOwed := driver.OwesContinuation()
+	if wasOwed {
 		message, err = driver.TakeOwedContinuation(session, lastTurn)
 	} else {
 		message, err = driver.NextContinuationMessage(session, lastTurn)
@@ -73,7 +80,10 @@ func ConsultGoalContinuation(runtime *SessionRuntime, session *SessionManager, l
 		if message == nil {
 			return GoalNotMinted(dropFailedPair)
 		}
-		return GoalMinted(message, dropFailedPair)
+		return GoalContinuationDecision{
+			Kind: "minted", Message: message, DropFailedPair: dropFailedPair,
+			mint: &goalContinuationMint{driver: driver, goalID: driver.state.GoalID, used: driver.state.ContinuationsUsed, owed: wasOwed},
+		}
 	}
 	failure := err.Error()
 	log.Printf("beehive: goal continuation mint failed the persist: %s", failure)

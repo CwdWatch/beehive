@@ -166,6 +166,7 @@ func NewAgentSessionEngine(config AgentEngineConfig) (*AgentSessionEngine, error
 	engine.link = NewSupervisorLink(socketPath)
 	if link := config.SupervisorLink; link != nil {
 		engine.children = NewSupervisorChildSessions(engine.link, config.AgentDir, link.ActiveSessionID, link.WorkerToken)
+		engine.children.SetSettleHook(func() { engine.RetryGoalContinuation() })
 	}
 	if err := engine.configureCoreSessionFactory(); err != nil {
 		return nil, err

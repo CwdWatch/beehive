@@ -88,6 +88,27 @@ func (s *SessionEngine) ConsultGoalContinuation(trigger ContinuationTrigger, blo
 	return decision
 }
 
+// RollbackGoalContinuation returns a slot withdrawn before admission and restores any prior deferral.
+func (s *SessionEngine) RollbackGoalContinuation(decision GoalContinuationDecision) error {
+	s.goalMu.Lock()
+	defer s.goalMu.Unlock()
+	mint := decision.mint
+	driver := s.GoalDriver
+	if mint == nil || driver == nil || mint.driver != driver || !driver.PendingContinuation() || s.Session == nil || s.Session.Session == nil {
+		return nil
+	}
+	if current := driver.state.GoalID; current == nil || mint.goalID == nil || *current != *mint.goalID || driver.state.ContinuationsUsed != mint.used {
+		return nil
+	}
+	if err := driver.RollbackContinuationMint(s.Session.Session); err != nil {
+		return err
+	}
+	if mint.owed {
+		driver.MarkContinuationOwed()
+	}
+	return nil
+}
+
 // FailGoalForTerminalError records an error stop without ending the goal.
 func (s *SessionEngine) FailGoalForTerminalError(errorMessage, providerFailureKind *string) error {
 	s.goalMu.Lock()

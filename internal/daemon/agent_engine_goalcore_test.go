@@ -46,6 +46,50 @@ func TestQueuedGoalInputWaitsForNextBoundaryWithoutOwingContinuation(t *testing.
 	}
 }
 
+func TestLateQueuedGoalInputRollsBackMint(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		wasOwed bool
+		trigger core.ContinuationTrigger
+	}{
+		{name: "natural", trigger: core.ContinuationTriggerTurnEnd},
+		{name: "natural consumes owed", wasOwed: true, trigger: core.ContinuationTriggerTurnEnd},
+		{name: "owed retry", wasOwed: true, trigger: core.ContinuationTriggerOwedRetry},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			manager := core.Persisted(dir, dir)
+			session := &core.SessionEngine{Session: &core.AgentSession{Session: manager}, GoalDriver: core.NewGoalDriver()}
+			if seeded, err := session.SeedInitialGoal("finish the task", nil); err != nil || !seeded {
+				t.Fatalf("seed goal = %v, %v", seeded, err)
+			}
+			if tc.wasOwed {
+				session.ConsultGoalContinuation(core.ContinuationTriggerTurnEnd, core.GoalContinuationBlockers{WorkUnsettled: true})
+			}
+			engine := &AgentSessionEngine{goalContinuation: &GoalContinuationGate{}}
+			engine.AdoptHandles(session)
+			probes, delivered := 0, 0
+			engine.SetWorkerCallbacks(EngineCallbacks{
+				GoalAdmissionProbe: func() bool { probes++; return probes == 2 },
+				GoalAdmission:      func(any) { delivered++ },
+			})
+			minted, err := engine.admitGoalContinuation(context.Background(), tc.trigger, engine.refreshGoalContinuationWork())
+			if err != nil || minted || delivered != 0 {
+				t.Errorf("late input admitted work: minted=%v, delivered=%d, err=%v", minted, delivered, err)
+			}
+			if state := session.GoalState(); state.ContinuationsUsed != 0 || session.GoalDriver.PendingContinuation() {
+				t.Errorf("late input spent a slot or left a guard: used=%d, pending=%v", state.ContinuationsUsed, session.GoalDriver.PendingContinuation())
+			}
+			if saved := core.LatestPersistedGoalState(core.OpenSession(dir, dir, manager.SessionFile())); saved.ContinuationsUsed != 0 || saved.Status != types.GoalStatusActive {
+				t.Errorf("rollback was not persisted: used=%d, status=%s", saved.ContinuationsUsed, saved.Status)
+			}
+			if engine.RetryGoalContinuation() != tc.wasOwed || (delivered == 1) != tc.wasOwed {
+				t.Errorf("rollback did not preserve owed=%v: delivered=%d", tc.wasOwed, delivered)
+			}
+		})
+	}
+}
+
 func TestBuiltHandlesGoalPublicationIgnoresElapsedAge(t *testing.T) {
 	id := "goal-1"
 	goal := types.GoalState{Status: types.GoalStatusActive, GoalID: &id, TimeUsedSeconds: 3}
