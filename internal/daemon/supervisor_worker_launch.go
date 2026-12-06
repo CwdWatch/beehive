@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -427,10 +428,15 @@ func (p *operatingSystemWorker) Wait() error {
 	return p.waitErr
 }
 func (p *operatingSystemWorker) Kill() error {
-	if err := p.command.Process.Kill(); err != nil {
+	if err := p.command.Process.Kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
 		return err
 	}
-	return p.Wait()
+	waitErr := p.Wait()
+	var exitErr *exec.ExitError
+	if errors.As(waitErr, &exitErr) {
+		return nil
+	}
+	return waitErr
 }
 
 // SpawnWorkerProcess starts the daemon's own image as a detached worker, writes

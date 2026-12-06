@@ -12,7 +12,35 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/csmoke66/beehive/internal/core"
 )
+
+func TestKillingSpawnedWorkerReapsItsOrphanJournal(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "orphans.jsonl")
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	command := exec.Command("sleep", "60")
+	if err := command.Start(); err != nil {
+		t.Fatal(err)
+	}
+	child := &operatingSystemWorker{command: command, pid: uint32(command.Process.Pid)}
+	t.Cleanup(func() {
+		_ = command.Process.Kill()
+		_ = child.Wait()
+	})
+	process := &SpawnedWorker{
+		Child: child, Orphan: OrphanGenerationFromDescriptor(uint64(child.pid), &path),
+		Reap: func(path string, pid uint32) { core.ReapWorkerOrphanProcesses(path, int(pid)) },
+	}
+	if err := process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("killed worker's orphan journal was not reaped: %v", err)
+	}
+}
 
 func TestSpawnedWorkerCrashReapsItsOrphanJournal(t *testing.T) {
 	dir := t.TempDir()
