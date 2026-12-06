@@ -2,6 +2,7 @@
 """Verify an extracted native release can start, route to, and reap a session worker."""
 
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -33,13 +34,17 @@ def connect(path, daemon):
     raise RuntimeError(f"daemon did not accept a connection (exit {daemon.poll()})")
 
 
-def request(conn, frames, protocol, request_id, command):
+def request(conn, frames, protocol, request_id, command, *, expected_error_info=None):
     envelope = {"type": "command", "id": request_id, "protocol": protocol, "command": command}
     conn.sendall((json.dumps(envelope) + "\n").encode())
     for line in frames:
         frame = json.loads(line)
         if frame.get("type") != "response" or frame.get("id") != request_id:
             continue
+        if expected_error_info is not None:
+            if frame.get("success") is not False or frame.get("errorInfo") != expected_error_info:
+                raise RuntimeError(f"unexpected {command['type']} refusal: {frame!r}")
+            return None
         if not frame.get("success"):
             raise RuntimeError(f"{command['type']} failed: {frame.get('error')}")
         return frame.get("data")
@@ -55,6 +60,19 @@ def verify(binary: Path):
         agent = root / "agent"
         agent.mkdir()
         (agent / "settings.json").write_text('{"webServer":{"enabled":false}}')
+        held = root.resolve() / "held.jsonl"
+        timestamp = "2026-01-01T00:00:00Z"
+        held.write_text(json.dumps({
+            "type": "session", "version": 3, "id": "held", "cwd": str(root), "timestamp": timestamp,
+        }) + "\n")
+        digest = hashlib.sha256(os.fsencode(held)).hexdigest()
+        lease = agent / "session-leases" / f"{digest}.lock"
+        lease.mkdir(parents=True)
+        # This process stays alive through create, but the supervisor has no resident for it.
+        (lease / "owner.json").write_text(json.dumps({
+            "version": 1, "token": "packaged-verifier", "pid": os.getpid(),
+            "sessionPath": str(held), "activeSessionId": "held-active", "createdAt": timestamp,
+        }))
         with (root / "daemon.log").open("w+") as log:
             daemon = subprocess.Popen(
                 [str(binary.resolve()), "--mode", "daemon", "--daemon-socket", str(endpoint)],
@@ -70,6 +88,11 @@ def verify(binary: Path):
                     def call(kind, **fields):
                         return request(conn, frames, hello["protocol"], kind, {"type": kind, **fields})
 
+                    request(conn, frames, hello["protocol"], "held-create", {
+                        "type": "create", "sessionPath": str(held), "config": {"cwd": str(root)},
+                    }, expected_error_info={
+                        "code": "session_already_active", "sessionPath": str(held), "activeSessionId": "held-active",
+                    })
                     created = call("create", config={"cwd": str(root), "script": str(script)})
                     active = created["activeSessionId"]
                     state = call("get_state", activeSessionId=active)
