@@ -12,6 +12,7 @@ import (
 )
 
 var safetyContentFilterPattern = regexp.MustCompile(`content.?filter`)
+var permissionAccessDeniedPattern = regexp.MustCompile(`access.?denied`)
 
 type StreamFailureKind string
 
@@ -163,7 +164,7 @@ func ClassifyStreamFailure(errorType *string, status *uint16) StreamFailureKind 
 	if classifyContains(t, "authentication", "unauthorized") || (status != nil && *status == 401) {
 		return StreamFailureAuth
 	}
-	if classifyContains(t, "permission", "forbidden", "accessdenied", "access_denied") || (status != nil && *status == 403) {
+	if (classifyContains(t, "permission", "forbidden") || permissionAccessDeniedPattern.MatchString(t)) || (status != nil && *status == 403) {
 		return StreamFailurePermission
 	}
 	if classifyContains(t, "invalid_request", "not_found_error") || (status != nil && (*status == 400 || *status == 404)) {
@@ -320,7 +321,11 @@ func extractHTTP(e *StreamFailureProviderHttpError) (StreamFailureInfo, *string)
 	if typ == nil {
 		typ = e.SDKName
 	}
-	kind := ClassifyStreamFailure(typ, e.Status)
+	classificationType := typ
+	if classificationType == nil {
+		classificationType = &e.Message
+	}
+	kind := ClassifyStreamFailure(classificationType, e.Status)
 	if (kind == StreamFailureAuth || kind == StreamFailurePermission) && typ == nil {
 		kind = ClassifyStreamFailure(nil, e.Status)
 	}

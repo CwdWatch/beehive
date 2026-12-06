@@ -54,6 +54,28 @@ func TestStopReasonAndTruncate(t *testing.T) {
 		t.Fatalf("bad truncation (%d)", len([]rune(got)))
 	}
 }
+func TestHTTPFailureMessageClassification(t *testing.T) {
+	cases := []struct {
+		message string
+		want    StreamFailureKind
+	}{
+		{"upstream overloaded", StreamFailureOverloaded},
+		{"rate_limit reached", StreamFailureRateLimit},
+		{"authentication failed", StreamFailureUnknown},
+		{"access denied", StreamFailureUnknown},
+	}
+	for _, tc := range cases {
+		e := &ProviderError{Kind: "http", HTTP: &StreamFailureProviderHttpError{Message: tc.message}}
+		if got := ExtractStreamFailureInfo(e).Kind; got != tc.want {
+			t.Errorf("%q: got %s, want %s", tc.message, got, tc.want)
+		}
+	}
+	accessDenied := "access denied"
+	if got := ClassifyStreamFailure(&accessDenied, nil); got != StreamFailurePermission {
+		t.Errorf("structured access denied: got %s, want %s", got, StreamFailurePermission)
+	}
+}
+
 func TestHTTPFailureExtraction(t *testing.T) {
 	status := uint16(429)
 	body := `{"error":{"type":"rate_limit_error","message":"slow"}}`
