@@ -64,6 +64,36 @@ func TestUserContentHelpersReadRawBlocks(t *testing.T) {
 	}
 }
 
+func TestRawImageFieldsRequireStrings(t *testing.T) {
+	for _, raw := range []string{
+		`{"type":"future","data":null,"mimeType":"image/png"}`,
+		`{"type":"future","data":"eA==","mimeType":null}`,
+	} {
+		var block UserContentBlock
+		if err := json.Unmarshal([]byte(raw), &block); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, ok := block.ImageValue(); ok {
+			t.Fatalf("accepted non-string image field: %s", raw)
+		}
+	}
+}
+
+func TestMalformedVideoRemainsRaw(t *testing.T) {
+	const raw = `{"type":"video","data":null,"mimeType":"video/mp4","text":"fallback"}`
+	var block UserContentBlock
+	if err := json.Unmarshal([]byte(raw), &block); err != nil {
+		t.Fatal(err)
+	}
+	if text, ok := block.TextValue(); !ok || text != "fallback" {
+		t.Fatalf("raw text=(%q,%v)", text, ok)
+	}
+	encoded, err := json.Marshal(block)
+	if err != nil || string(encoded) != raw {
+		t.Fatalf("round trip=%s err=%v", encoded, err)
+	}
+}
+
 func TestKnownVideoBlocksAreNotRawTextOrImageBlocks(t *testing.T) {
 	var video UserContentBlock
 	if err := json.Unmarshal([]byte(`{"type":"video","text":"hidden","data":"eA==","mimeType":"video/mp4"}`), &video); err != nil {

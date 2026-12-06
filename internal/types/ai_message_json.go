@@ -77,7 +77,7 @@ func (b *UserContentBlock) UnmarshalJSON(raw []byte) error {
 		b.MimeType = mime
 	case "video":
 		var data, mime string
-		if json.Unmarshal(m["data"], &data) == nil && json.Unmarshal(m["mimeType"], &mime) == nil {
+		if jsonStringValue(m["data"], &data) && jsonStringValue(m["mimeType"], &mime) {
 			b.Data = data
 			b.MimeType = mime
 		} else {

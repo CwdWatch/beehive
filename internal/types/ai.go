@@ -148,7 +148,7 @@ func (b UserContentBlock) ImageValue() (string, string, bool) {
 		return "", "", false
 	}
 	var data, mime string
-	if json.Unmarshal(raw["data"], &data) != nil || json.Unmarshal(raw["mimeType"], &mime) != nil {
+	if !jsonStringValue(raw["data"], &data) || !jsonStringValue(raw["mimeType"], &mime) {
 		return "", "", false
 	}
 	return data, mime, true
