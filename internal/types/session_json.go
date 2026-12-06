@@ -314,7 +314,7 @@ func validUsage(raw json.RawMessage) bool {
 	}
 	for _, k := range []string{"input", "output", "cacheRead", "cacheWrite", "total"} {
 		var x float64
-		if json.Unmarshal(cost[k], &x) != nil {
+		if strings.TrimSpace(string(cost[k])) == "null" || json.Unmarshal(cost[k], &x) != nil {
 			return false
 		}
 	}
