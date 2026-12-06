@@ -9,76 +9,109 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/csmoke66/beehive/internal/core"
 	"github.com/csmoke66/beehive/internal/types"
 )
 
-func TestInteractiveResumeSendsSessionPathOutsideConfig(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "saved.jsonl")
-	if err := os.WriteFile(path, []byte(fmt.Sprintf(`{"type":"session","version":3,"id":"saved","cwd":%q,"timestamp":"t"}`+"\n", dir)), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	socket := filepath.Join(dir, "resume.sock")
-	listener, err := types.BindTransport(socket)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer listener.Close()
-	server := make(chan error, 1)
-	go func() {
-		conn, err := listener.Accept()
-		if err != nil {
-			server <- err
-			return
-		}
-		defer conn.Close()
-		if _, err = fmt.Fprintln(conn, `{"type":"daemon_hello","protocol":{"name":"beehive.daemon","version":7}}`); err != nil {
-			server <- err
-			return
-		}
-		var request struct {
-			ID      string
-			Command struct {
-				Type, SessionPath        string
-				Config                   map[string]string
-				ActiveSessionID, Message string
-				Images                   []map[string]string
+func TestInteractiveLaunchSendsSessionPathOutsideConfig(t *testing.T) {
+	for _, name := range []string{"resume", "fork"} {
+		t.Run(name, func(t *testing.T) {
+			fork := name == "fork"
+			dir := t.TempDir()
+			launchCWD := dir
+			if fork {
+				launchCWD = t.TempDir()
 			}
-		}
-		decoder := json.NewDecoder(conn)
-		if err = decoder.Decode(&request); err != nil {
-			server <- err
-			return
-		}
-		cmd := request.Command
-		if cmd.Type != "create" || cmd.SessionPath != path || cmd.Config["cwd"] != dir || cmd.Config["sessionPath"] != "" {
-			server <- fmt.Errorf("resume request = %+v", request)
-			return
-		}
-		_, err = fmt.Fprintf(conn, `{"type":"response","id":%q,"command":"create","success":true,"data":{"activeSessionId":"resumed"}}`+"\n", request.ID)
-		if err != nil {
-			server <- err
-			return
-		}
-		if err = decoder.Decode(&request); err != nil {
-			server <- err
-			return
-		}
-		cmd = request.Command
-		if cmd.Type != "prompt" || cmd.ActiveSessionID != "resumed" || cmd.Message != "hello" || len(cmd.Images) != 1 || cmd.Images[0]["type"] != "image" || cmd.Images[0]["data"] != "fixture" || cmd.Images[0]["mimeType"] != "image/png" {
-			server <- fmt.Errorf("initial prompt request = %+v", request)
-			return
-		}
-		_, err = fmt.Fprintf(conn, `{"type":"response","id":%q,"command":"prompt","success":true}`+"\n", request.ID)
-		server <- err
-	}()
-	selector, message := "./saved.jsonl", "hello"
-	active, err := startInteractiveSession(socket, &RunOptions{Config: RuntimeConfig{Cwd: dir, AgentDir: dir}, Session: SessionOptions{Resume: &selector}, InitialMessage: &message, InitialImages: []any{ImageContent{Data: "fixture", MimeType: "image/png"}}})
-	if serverErr := <-server; serverErr != nil {
-		t.Fatal(serverErr)
-	}
-	if err != nil || active != "resumed" {
-		t.Fatalf("resumed session = %q (%v)", active, err)
+			path := filepath.Join(dir, "saved.jsonl")
+			source := fmt.Sprintf(`{"type":"session","version":3,"id":"saved","cwd":%q,"timestamp":"t"}`+"\n", dir)
+			if err := os.WriteFile(path, []byte(source), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			socket := filepath.Join(dir, "resume.sock")
+			listener, err := types.BindTransport(socket)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer listener.Close()
+			server := make(chan error, 1)
+			go func() {
+				conn, err := listener.Accept()
+				if err != nil {
+					server <- err
+					return
+				}
+				defer conn.Close()
+				if _, err = fmt.Fprintln(conn, `{"type":"daemon_hello","protocol":{"name":"beehive.daemon","version":7}}`); err != nil {
+					server <- err
+					return
+				}
+				var request struct {
+					ID      string
+					Command struct {
+						Type, SessionPath        string
+						Config                   map[string]string
+						ActiveSessionID, Message string
+						Images                   []map[string]string
+					}
+				}
+				decoder := json.NewDecoder(conn)
+				if err = decoder.Decode(&request); err != nil {
+					server <- err
+					return
+				}
+				cmd := request.Command
+				if cmd.Type != "create" || cmd.Config["cwd"] != launchCWD || cmd.Config["sessionPath"] != "" || (!fork && cmd.SessionPath != path) {
+					server <- fmt.Errorf("create request = %+v", request)
+					return
+				}
+				if fork {
+					header, ok := core.ReadSessionHeader(cmd.SessionPath)
+					if !ok || !filepath.IsAbs(cmd.SessionPath) || cmd.SessionPath == path || header.ID == "saved" || header.CWD != launchCWD || header.ParentSession == nil || *header.ParentSession != path {
+						server <- fmt.Errorf("invalid fork at %q: %+v", cmd.SessionPath, header)
+						return
+					}
+				}
+				_, err = fmt.Fprintf(conn, `{"type":"response","id":%q,"command":"create","success":true,"data":{"activeSessionId":"resumed"}}`+"\n", request.ID)
+				if err != nil {
+					server <- err
+					return
+				}
+				if err = decoder.Decode(&request); err != nil {
+					server <- err
+					return
+				}
+				cmd = request.Command
+				if cmd.Type != "prompt" || cmd.ActiveSessionID != "resumed" || cmd.Message != "hello" || len(cmd.Images) != 1 || cmd.Images[0]["type"] != "image" || cmd.Images[0]["data"] != "fixture" || cmd.Images[0]["mimeType"] != "image/png" {
+					server <- fmt.Errorf("initial prompt request = %+v", request)
+					return
+				}
+				_, err = fmt.Fprintf(conn, `{"type":"response","id":%q,"command":"prompt","success":true}`+"\n", request.ID)
+				server <- err
+			}()
+			selector, message := "./saved.jsonl", "hello"
+			session := SessionOptions{Resume: &selector}
+			if fork {
+				selector = path
+				session = SessionOptions{Fork: &selector, SessionDir: &dir}
+			}
+			options := RunOptions{Config: RuntimeConfig{Cwd: launchCWD, AgentDir: dir}, Session: session}
+			if fork && interactiveWebOptions(options).startup == nil {
+				t.Fatal("interactive launch dropped --fork without an initial message")
+			}
+			options.InitialMessage = &message
+			options.InitialImages = []any{ImageContent{Data: "fixture", MimeType: "image/png"}}
+			active, err := startInteractiveSession(socket, &options)
+			_ = listener.Close() // Unblock Accept if startup failed before dialing.
+			if serverErr := <-server; serverErr != nil {
+				t.Fatal(serverErr)
+			}
+			if err != nil || active != "resumed" {
+				t.Fatalf("opened session = %q (%v)", active, err)
+			}
+			if after, err := os.ReadFile(path); err != nil || string(after) != source {
+				t.Fatalf("source transcript changed: %q (%v)", after, err)
+			}
+		})
 	}
 }
 

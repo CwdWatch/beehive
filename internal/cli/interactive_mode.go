@@ -25,10 +25,10 @@ func interactiveWebOptions(options RunOptions) webCommandArgs {
 	if options.Config.Cwd != "" {
 		args.cwd = &options.Config.Cwd
 	}
-	if options.Session.ContinueRecent && options.Session.Resume == nil && !options.Session.NoSession {
+	if options.Session.ContinueRecent && options.Session.Resume == nil && options.Session.Fork == nil && !options.Session.NoSession {
 		args.continueSession = continueSessionFragment(&options)
 	}
-	if options.Session.Resume != nil || (args.continueSession == "" && options.InitialMessage != nil) {
+	if options.Session.Fork != nil || options.Session.Resume != nil || (args.continueSession == "" && options.InitialMessage != nil) {
 		args.startup = &options
 	}
 	if args.startup != nil || args.continueSession != "" || options.DaemonSocket != nil || options.Session.CwdFromFlag || os.Getenv(EnvDaemonSocket) != "" {
@@ -61,7 +61,28 @@ func continueSessionFragment(options *RunOptions) string {
 func startInteractiveSession(socket string, options *RunOptions) (string, error) {
 	cwd, sessionDir := options.Config.Cwd, replacementSessionDir(options)
 	var path, liveSelector string
-	if options.Session.Resume != nil {
+	if options.Session.Fork != nil {
+		selected, err := selectHeadlessSession(options)
+		if err != nil {
+			return "", err
+		}
+		source := selected.path
+		if !filepath.IsAbs(source) {
+			source = filepath.Join(cwd, source)
+		}
+		fork, err := core.ForkFrom(source, cwd, sessionDir)
+		if err != nil {
+			return "", err
+		}
+		file := fork.GetSessionFile()
+		if file == nil {
+			return "", errors.New("fork did not report a saved session path")
+		}
+		path = *file
+		if !filepath.IsAbs(path) {
+			path = filepath.Join(cwd, path)
+		}
+	} else if options.Session.Resume != nil {
 		selector := *options.Session.Resume
 		selected, err := core.ResolveSessionPath(ExpandTildePath(selector), cwd, sessionDir)
 		if err != nil {
