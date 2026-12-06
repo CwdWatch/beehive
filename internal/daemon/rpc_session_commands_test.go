@@ -86,6 +86,33 @@ func TestRPCSetSessionNameReleasesHandleOnce(t *testing.T) {
 	}
 }
 
+func TestRPCSessionStatsCompactedResponse(t *testing.T) {
+	manager := core.NewSessionManager(t.TempDir())
+	if _, err := manager.AppendCompaction(types.CompactionEntry{Summary: "older history", Usage: &types.Usage{Input: 17, Output: 3, Cost: types.UsageCost{Total: 0.25}}}); err != nil {
+		t.Fatal(err)
+	}
+	instance := agent.NewAgent(agent.AgentOptions{})
+	instance.SetMessages([]agent.AgentMessage{
+		{Role: "compactionSummary", Payload: map[string]any{"summary": "older history", "tokensBefore": 40}},
+		{Role: "user", Content: json.RawMessage(`"hello world"`)},
+	})
+	engine := &core.SessionEngine{Session: &core.AgentSession{Agent: instance, Session: manager}}
+	writer := NewLineWriter(&bytes.Buffer{})
+	defer writer.Close()
+	session := NewRPCSession(&RPCEngineHandle{Engine: engine, Model: types.Model{ContextWindow: 100}}, nil, writer)
+	defer session.FireShutdown()
+	got, handled := rpcSessionCommand(context.Background(), &RPCState{Session: session}, RPCCommand{Command: "get_session_stats"})
+	want := map[string]any{"type": "response", "command": "get_session_stats", "success": true, "data": map[string]any{
+		"sessionFile": nil, "sessionId": manager.GetSessionID(), "userMessages": uint64(1), "assistantMessages": uint64(0),
+		"toolCalls": uint64(0), "toolResults": uint64(0), "totalMessages": uint64(1),
+		"tokens": map[string]uint64{"input": 17, "output": 3, "cacheRead": 0, "cacheWrite": 0, "total": 20}, "cost": 0.25,
+		"contextUsage": map[string]any{"tokens": uint64(3), "contextWindow": uint64(100), "percent": float64(3)},
+	}}
+	if !handled || !reflect.DeepEqual(got, want) {
+		t.Fatalf("compacted stats response = %#v, want %#v", got, want)
+	}
+}
+
 func TestRPCLiveSessionStatsCountsCompactionSpend(t *testing.T) {
 	manager := core.NewSessionManager(t.TempDir())
 	_, err := manager.AppendCompaction(types.CompactionEntry{Summary: "summary", Usage: &types.Usage{Input: 17, Output: 3, Cost: types.UsageCost{Total: 0.25}}})
