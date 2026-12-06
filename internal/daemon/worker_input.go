@@ -25,7 +25,7 @@ type AgentDeliveryInput struct {
 // ParseAgentDeliveryInput validates fields whose refusal order is part of the wire contract.
 func ParseAgentDeliveryInput(payload json.RawMessage, paused, suspended bool) (AgentDeliveryInput, error) {
 	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(payload, &fields); err != nil {
+	if err := json.Unmarshal(payload, &fields); err != nil && !json.Valid(payload) {
 		return AgentDeliveryInput{}, fmt.Errorf("invalid payload: %w", err)
 	}
 	var result AgentDeliveryInput

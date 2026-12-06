@@ -283,6 +283,17 @@ func TestParseAgentDeliveryInputValidationAndSenderPrecedence(t *testing.T) {
 	}
 }
 
+func TestWorkerDeliveryTreatsNonObjectPayloadAsMissingMessage(t *testing.T) {
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "s1"}, nil)
+	worker.Core.Created = true
+	for _, payload := range []string{`[]`, `null`, `true`, `17`, `"message"`} {
+		reply := worker.HandleWorkerDeliverMessage(json.RawMessage(payload))
+		if reply.Success || reply.Error == nil || *reply.Error != "Agent session message cannot be empty" {
+			t.Errorf("delivery %s: %+v", payload, reply)
+		}
+	}
+}
+
 func TestAgentDeliveryUsesFirstStringSenderLabel(t *testing.T) {
 	for _, tc := range []struct{ name, sender, label, promptLabel string }{
 		{"null falls through", `{"sessionName":null,"sessionId":"durable","activeSessionId":"active"}`, "durable", "durable"},
