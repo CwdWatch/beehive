@@ -60,7 +60,7 @@ type windowContent struct {
 	Type string `json:"type"`
 }
 type windowMessageMeta struct {
-	Role     string          `json:"role"`
+	Role     json.RawMessage `json:"role"`
 	Provider *string         `json:"provider"`
 	Model    *string         `json:"model"`
 	Usage    json.RawMessage `json:"usage"`
@@ -151,8 +151,11 @@ func (w *backwardWalk) noteRow(meta windowEnvelope, line []byte, text string) {
 	}
 	if meta.Type == "message" {
 		w.messageCount++
-		if meta.Message != nil && meta.Message.Role == "user" {
-			w.firstUserLine = append(w.firstUserLine[:0], line...)
+		if meta.Message != nil {
+			var role string
+			if json.Unmarshal(meta.Message.Role, &role) == nil && role == "user" {
+				w.firstUserLine = append(w.firstUserLine[:0], line...)
+			}
 		}
 	}
 	if w.windowDone && (meta.Type == "session_info" || meta.Type == "session_state" || meta.Type == "agent_status" || meta.Type == "git_state" || meta.Type == "child_usage_attributed" || (meta.Type == "custom" && meta.CustomType != nil && (*meta.CustomType == "provider_quota_park" || *meta.CustomType == "provider_quota_resume"))) {
@@ -173,7 +176,9 @@ func (w *backwardWalk) noteRow(meta windowEnvelope, line []byte, text string) {
 func (w *backwardWalk) recordOlderPath(meta windowEnvelope, id, text string) bool {
 	var messageRole *string
 	if meta.Message != nil {
-		messageRole = &meta.Message.Role
+		if err := json.Unmarshal(meta.Message.Role, &messageRole); err != nil {
+			messageRole = nil
+		}
 	}
 	if role := displayRole(meta.Type, messageRole); role != nil && w.windowDone {
 		if w.olderPathStats.DisplayRows == nil {
@@ -183,7 +188,11 @@ func (w *backwardWalk) recordOlderPath(meta windowEnvelope, id, text string) boo
 	}
 	if w.windowDone && meta.Type == "message" && meta.Message != nil {
 		w.olderPathStats.TotalMessages++
-		switch meta.Message.Role {
+		var role string
+		if messageRole != nil {
+			role = *messageRole
+		}
+		switch role {
 		case "user":
 			w.olderPathStats.UserMessages++
 		case "toolResult":
@@ -207,7 +216,7 @@ func (w *backwardWalk) recordOlderPath(meta windowEnvelope, id, text string) boo
 		}
 	}
 	w.expected = meta.ParentID
-	if meta.Message != nil && meta.Message.Role == "assistant" && w.model == nil {
+	if meta.Message != nil && messageRole != nil && *messageRole == "assistant" && w.model == nil {
 		if meta.Message.Provider == nil || meta.Message.Model == nil {
 			return false
 		}

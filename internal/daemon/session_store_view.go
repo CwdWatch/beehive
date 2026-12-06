@@ -1266,10 +1266,12 @@ func (s *SessionFile) SessionMessagesWindowed(start int64, limit int, keepRole f
 				continue
 			}
 			var roleOnly struct {
-				Role string `json:"role"`
+				Role *string `json:"role"`
 			}
-			_ = json.Unmarshal(raw, &roleOnly)
-			role = roleOnly.Role
+			if json.Unmarshal(raw, &roleOnly) != nil || roleOnly.Role == nil {
+				continue
+			}
+			role = *roleOnly.Role
 			if checkRunning && role == "assistant" {
 				// Only the newest assistant can represent work still in flight.
 				checkRunning = false

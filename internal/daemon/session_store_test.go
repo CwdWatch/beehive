@@ -182,6 +182,38 @@ func TestSessionMessagesQueryReadsRoleFilteredSavedTranscript(t *testing.T) {
 	}
 }
 
+func TestSessionMessagesRoleCountsAgreeAcrossWindowAndFullHistory(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "history.jsonl")
+	data := `{"type":"session","version":3,"id":"history","timestamp":"t","cwd":"/work"}` + "\n" +
+		`{"type":"message","id":"missing","timestamp":"t","message":{"content":"skip"}}` + "\n" +
+		`{"type":"message","id":"null","parentId":"missing","timestamp":"t","message":{"role":null}}` + "\n" +
+		`{"type":"message","id":"number","parentId":"null","timestamp":"t","message":{"role":7}}` + "\n" +
+		`{"type":"message","id":"empty","parentId":"number","timestamp":"t","message":{"role":""}}` + "\n" +
+		`{"type":"message","id":"kept","parentId":"empty","timestamp":"t","message":{"role":"user"}}` + "\n" +
+		`{"type":"compaction","id":"cut","parentId":"kept","timestamp":"t","summary":"summary","firstKeptEntryId":"kept","tokensBefore":1}` + "\n"
+	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	window, err := OpenSessionFileWindowed(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(window.ClearWindowView)
+	if _, ok := window.windowView(); !ok {
+		t.Fatal("fixture did not open windowed")
+	}
+	full, err := OpenSessionFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, store := range []*SessionFile{window, full} {
+		got, needsPrefix := store.SessionMessagesWindowed(-2, 2, nil, nil)
+		if needsPrefix || got == nil || got.Total != 3 || len(got.Rows) != 2 || got.Rows[0].ID != "kept" || got.Rows[0].Index != 1 || got.Rows[1].ID != "cut" {
+			t.Errorf("invalid role changed slice accounting: %+v, needsPrefix=%v", got, needsPrefix)
+		}
+	}
+}
+
 func TestSessionMessagesReadOlderThanWindow(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "history.jsonl")
 	data := `{"type":"session","version":3,"id":"history","timestamp":"t","cwd":"/work"}` + "\n" +
