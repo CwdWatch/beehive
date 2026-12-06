@@ -273,8 +273,8 @@ func (s *SessionFile) ReplaceWithBranch(leafID *string) error {
 			if p != "" {
 				pp = &p
 			}
-			ts := labels.Timestamps[e.ID]
-			if ts == "" {
+			ts, ok := labels.Timestamps[e.ID]
+			if !ok {
 				ts = NowISO()
 			}
 			row := SessionStoreEntry{Type: "label", ID: id, ParentID: pp, Timestamp: ts, Fields: fields}
@@ -386,8 +386,8 @@ func (s *SessionFile) CreateBranchedFile(leafID, sessionDir string) (*SessionFil
 			value := parent
 			parentID = &value
 		}
-		timestamp := labels.Timestamps[targetID]
-		if timestamp == "" {
+		timestamp, ok := labels.Timestamps[targetID]
+		if !ok {
 			timestamp = NowISO()
 		}
 		entry := SessionStoreEntry{Type: "label", ID: id, ParentID: parentID, Timestamp: timestamp, Fields: fields}
