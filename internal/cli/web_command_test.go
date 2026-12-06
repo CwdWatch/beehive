@@ -168,6 +168,19 @@ func TestInteractiveBareResumeOpensPickerBeforeCreating(t *testing.T) {
 	}
 }
 
+func TestInteractivePickerStagesExplicitCWDWithoutOtherOverrides(t *testing.T) {
+	cwd := t.TempDir()
+	options := RunOptions{Config: RuntimeConfig{Cwd: cwd}, Session: SessionOptions{CwdFromFlag: true}}
+	if args := interactiveWebOptions(options); args.startup != nil {
+		t.Fatal("plain --cwd should not create a session on launch")
+	}
+	options.Session.ResumeBare = true
+	args := interactiveWebOptions(options)
+	if !args.showSessionPicker || args.startup == nil || !args.startup.Session.CwdFromFlag || args.startup.Config.Cwd != cwd {
+		t.Fatalf("picker lost explicit cwd: %+v", args)
+	}
+}
+
 func TestInteractivePickerResolvesSessionDirAgainstLaunchCWD(t *testing.T) {
 	cwd, dir, configured := t.TempDir(), "saved & old", "ignored"
 	args := interactiveWebOptions(RunOptions{Config: RuntimeConfig{Cwd: cwd, SessionDir: &configured}, Session: SessionOptions{ResumeBare: true, SessionDir: &dir}})
