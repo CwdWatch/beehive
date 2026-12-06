@@ -35,3 +35,15 @@ func TestPackageResourceDiscoveryHonorsIgnoreRulesAndSkillBoundary(t *testing.T)
 		t.Fatalf("collectSkillEntries()=%v, want %v", skills, want)
 	}
 }
+
+func TestReadBeehiveManifestNullResourceArrays(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "package.json"), []byte(`{"beehive":{"skills":null,"prompts":["a",null,42]}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	prompts := []string{"a"}
+	want := &BeehiveManifest{Prompts: &prompts}
+	if got := readBeehiveManifest(root); !reflect.DeepEqual(got, want) {
+		t.Fatalf("readBeehiveManifest() = %#v, want %#v", got, want)
+	}
+}

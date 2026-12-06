@@ -249,7 +249,7 @@ func readBeehiveManifest(root string) *BeehiveManifest {
 }
 func stringArray(raw json.RawMessage) *[]string {
 	var values []any
-	if json.Unmarshal(raw, &values) != nil {
+	if json.Unmarshal(raw, &values) != nil || values == nil {
 		return nil
 	}
 	out := make([]string, 0, len(values))
