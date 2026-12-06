@@ -39,7 +39,7 @@ func readObject(path string) (map[string]json.RawMessage, error) {
 		return nil, e
 	}
 	if !utf8.Valid(b) {
-		return nil, fmt.Errorf("%s is not valid UTF-8", path)
+		return nil, errors.New("stream did not contain valid UTF-8")
 	}
 	if strings.TrimSpace(string(b)) == "" {
 		return map[string]json.RawMessage{}, nil
@@ -56,7 +56,9 @@ func (s *appState) settings(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
 		m, e := readObject(p)
 		if e != nil {
-			http.Error(w, e.Error(), 500)
+			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = io.WriteString(w, e.Error())
 			return
 		}
 		writeJSON(w, m)
@@ -105,7 +107,9 @@ func (s *appState) settings(w http.ResponseWriter, r *http.Request) {
 func (s *appState) keybindings(w http.ResponseWriter, r *http.Request) {
 	m, e := readObject(filepath.Join(s.options.AgentDir, "keybindings.json"))
 	if e != nil {
-		http.Error(w, e.Error(), 500)
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = io.WriteString(w, e.Error())
 		return
 	}
 	writeJSON(w, m)
@@ -131,6 +135,12 @@ func (s *appState) groups(w http.ResponseWriter, r *http.Request) {
 			b, e := os.ReadFile(filepath.Join(dir, id))
 			if e != nil {
 				http.Error(w, e.Error(), 500)
+				return
+			}
+			if !utf8.Valid(b) {
+				w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+				w.WriteHeader(http.StatusInternalServerError)
+				_, _ = io.WriteString(w, "stream did not contain valid UTF-8")
 				return
 			}
 			if len(b) > 0 {
