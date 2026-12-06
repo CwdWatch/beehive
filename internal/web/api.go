@@ -35,6 +35,9 @@ func readObject(path string) (map[string]json.RawMessage, error) {
 	if e != nil {
 		return nil, e
 	}
+	if !utf8.Valid(b) {
+		return nil, fmt.Errorf("%s is not valid UTF-8", path)
+	}
 	if strings.TrimSpace(string(b)) == "" {
 		return map[string]json.RawMessage{}, nil
 	}
