@@ -2,6 +2,7 @@ package core
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -49,6 +50,28 @@ func TestProvisionerDisposalWaitsForBootstrapOwner(t *testing.T) {
 		close(release)
 		<-disposed
 	})
+}
+
+func TestProtocolRepairStartsReplacementThroughReadyHandshake(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a shell fixture as the kernel executable")
+	}
+	t.Setenv(OrphanProcessJournalEnv, filepath.Join(t.TempDir(), "orphan-journal.jsonl"))
+	python := filepath.Join(t.TempDir(), "kernel")
+	script := fmt.Sprintf("#!/bin/sh\nprintf '%%s\\n' '{\"event\":\"ready\",\"protocol\":%d}'\nwhile read -r line; do :; done\n", REPLProtocolVersion)
+	if err := os.WriteFile(python, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	manager := NewReplKernelManager(KernelManagerOptions{Python: &python})
+	t.Cleanup(manager.Kill)
+	i := manager.inner
+	owner := &RepairOwner{}
+	i.guarded.lifecycle.transition(lifecycleRunningValue())
+	i.guarded.protocolRepair = &RepairHandle{Owner: owner, Slot: NewMemoSlot()}
+	i.repairProtocolChild(i.currentGeneration(), owner)
+	if !manager.IsRunning() || manager.processID() == nil {
+		t.Fatal("protocol repair did not bring the replacement kernel online")
+	}
 }
 
 func TestRetiredSpawnFailureDoesNotInvalidateReplacementStart(t *testing.T) {

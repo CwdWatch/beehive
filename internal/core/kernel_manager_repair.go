@@ -103,7 +103,7 @@ func (i *Inner) repairProtocolChild(generation uint64, owner *RepairOwner) {
 		return
 	}
 	i.killChildToIdle()
-	if e := i.doStart(KernelStartOptions{}); e != nil {
+	if e := (&ReplKernelManager{inner: i}).start(KernelStartOptions{}); e != nil {
 		i.finishFailedProtocolRepair(owner, e.Error())
 		return
 	}
