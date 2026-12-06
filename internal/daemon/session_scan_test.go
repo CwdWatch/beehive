@@ -4,7 +4,34 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
+
+func TestSnapshotRejectsNegativeZeroOffset(t *testing.T) {
+	dir := t.TempDir()
+	oldPath := filepath.Join(dir, "old.jsonl")
+	if err := os.WriteFile(oldPath, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	id, files, _ := snapshotSessionFiles(dir, nil)
+	rosterSnapshots.Lock()
+	rosterSnapshots.entries[id] = rosterSnapshot{dir: dir, files: files, last: time.Now()}
+	rosterSnapshots.Unlock()
+	t.Cleanup(func() {
+		rosterSnapshots.Lock()
+		delete(rosterSnapshots.entries, id)
+		rosterSnapshots.Unlock()
+	})
+	newPath := filepath.Join(dir, "new.jsonl")
+	if err := os.WriteFile(newPath, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	cursor := "snapshot:" + id + ":-0"
+	_, got, offset := snapshotSessionFiles(dir, &cursor)
+	if len(got) != 2 || offset != 0 {
+		t.Fatalf("invalid offset must restart discovery: files=%v offset=%d", got, offset)
+	}
+}
 
 func TestSavedSessionScanRejectsInvalidUTF8Header(t *testing.T) {
 	dir := t.TempDir()

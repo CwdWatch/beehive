@@ -93,7 +93,7 @@ func snapshotSessionFiles(dir string, cursor *string) (string, []string, int) {
 		if len(parts) == 2 {
 			offset, err := strconv.Atoi(parts[1])
 			snapshot, found := rosterSnapshots.entries[parts[0]]
-			if err == nil && found && snapshot.dir == dir && offset >= 0 && offset <= len(snapshot.files) {
+			if err == nil && !strings.HasPrefix(parts[1], "-") && found && snapshot.dir == dir && offset >= 0 && offset <= len(snapshot.files) {
 				snapshot.last = now
 				rosterSnapshots.entries[parts[0]] = snapshot
 				return parts[0], snapshot.files, offset
