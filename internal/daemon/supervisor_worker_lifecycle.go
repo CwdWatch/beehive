@@ -715,11 +715,12 @@ func (s *Supervisor) retireWorkerAfterStop(ctx context.Context, w *ResidentWorke
 			_ = os.Remove(d.RecoveryJournalPath)
 		}
 	}
+	if err := os.Remove(w.DescriptorPath); err != nil && !os.IsNotExist(err) {
+		s.logLine(fmt.Sprintf("failed to retire the descriptor of session worker %s: %v; descriptor kept", w.WorkerID, err))
+		return false
+	}
 	if err := ClearIdentityPending(w.DescriptorPath); err != nil {
 		s.logLine(fmt.Sprintf("failed to clear worker identity pending record: %v", err))
-	}
-	if err := os.Remove(w.DescriptorPath); err != nil && !os.IsNotExist(err) {
-		return false
 	}
 	w.Transition(RetireStopped)
 	return true

@@ -12,6 +12,50 @@ import (
 	"time"
 )
 
+func TestRetireWorkerPreservesPendingIdentityUntilDescriptorIsRemoved(t *testing.T) {
+	pid := uint32(os.Getpid())
+	current := GetProcessStartID(pid)
+	if current == nil {
+		t.Skip("process start identity is unavailable")
+	}
+	// A mismatched start identity proves this descriptor does not own our PID.
+	old := "retired:" + *current
+	path := filepath.Join(t.TempDir(), "worker.json")
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	obstruction := filepath.Join(path, "nonempty")
+	if err := os.WriteFile(obstruction, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteIdentityPending(path, "moved", "moved.jsonl", "now"); err != nil {
+		t.Fatal(err)
+	}
+	worker := NewResidentWorker("worker", WorkerDescriptor{PID: uint64(pid), ProcessStartID: &old}, path)
+	supervisor := &Supervisor{}
+	if supervisor.retireWorkerAfterStop(t.Context(), worker, false) {
+		t.Fatal("retirement succeeded without removing the descriptor")
+	}
+	if id, file, movedAt, ok := ReadIdentityPending(path); !ok || id != "moved" || file != "moved.jsonl" || movedAt != "now" {
+		t.Fatalf("pending identity lost after failed retirement: %q %q %q %v", id, file, movedAt, ok)
+	}
+	if err := os.Remove(obstruction); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !supervisor.retireWorkerAfterStop(t.Context(), worker, false) {
+		t.Fatal("retirement retry failed")
+	}
+	if _, err := os.Stat(identityPendingPath(path)); !os.IsNotExist(err) {
+		t.Fatalf("retirement retry did not clear pending identity: %v", err)
+	}
+}
+
 func TestPersistStopTombstoneStopPersistsArchiveVariant(t *testing.T) {
 	for _, archive := range []bool{false, true} {
 		t.Run(fmt.Sprintf("archive_%v", archive), func(t *testing.T) {
