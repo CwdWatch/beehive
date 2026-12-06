@@ -954,6 +954,9 @@ func (e *AgentSessionEngine) SetTurnLifecycleHooks(start, done func(), markReply
 
 // MarkChildReply forwards a child's first reply to the parent-session notifier.
 func (e *AgentSessionEngine) MarkChildReply(activeSessionID string) {
+	if e.children != nil {
+		e.children.markReplied(activeSessionID)
+	}
 	e.wiringMu.RLock()
 	mark := e.markChildReply
 	e.wiringMu.RUnlock()

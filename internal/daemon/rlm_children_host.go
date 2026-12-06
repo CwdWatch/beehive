@@ -565,7 +565,9 @@ func (s *SupervisorChildSessions) Collect(targets []string, timeoutMS uint64) ([
 			out = append(out, child.deleted.CollectResult(uint64(time.Now().UnixMilli())))
 			continue
 		}
+		s.mu.RLock()
 		record := *child.record
+		s.mu.RUnlock()
 		if !record.State.FunnelFired() && timeoutMS > 0 {
 			remaining := time.Until(deadline)
 			if remaining > 0 {
@@ -577,7 +579,9 @@ func (s *SupervisorChildSessions) Collect(targets []string, timeoutMS uint64) ([
 			if busy && !live.State.IsRunning() {
 				s.armUsageWatch(live)
 			}
+			s.mu.RLock()
 			record = *live
+			s.mu.RUnlock()
 		}
 		out = append(out, record.CollectResult(uint64(time.Now().UnixMilli())))
 	}

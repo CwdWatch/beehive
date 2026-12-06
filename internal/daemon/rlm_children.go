@@ -378,8 +378,20 @@ func (s *rlmChildSessionsExtra) ReleaseSpawnName(name string) {
 	s.pendingSpawnNamesMu.Unlock()
 }
 
-// MarkReplied records that the child sent a reply since its admitted task.
-func (r *ChildRecord) MarkReplied() { r.repliedSinceTask = true }
+// markReplied records a reply from a tracked child, addressed by its active session ID.
+func (s *SupervisorChildSessions) markReplied(activeSessionID string) {
+	if activeSessionID == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, record := range s.records {
+		if record.ActiveSessionID == activeSessionID {
+			record.repliedSinceTask = true
+			return
+		}
+	}
+}
 
 // AnyRunning reports children whose settle funnel has not completed.
 func (s *SupervisorChildSessions) AnyRunning() bool {
@@ -391,10 +403,13 @@ func (s *SupervisorChildSessions) AnyRunning() bool {
 	return false
 }
 
-// AnyAwaitingReply reports running, admitted tasks that have not replied yet.
+// AnyAwaitingReply holds parent continuation until child settlement and any owed no-reply notice.
 func (s *SupervisorChildSessions) AnyAwaitingReply() bool {
 	for _, r := range s.List() {
-		if r.State.IsRunning() && r.promptAdmitted && !r.repliedSinceTask {
+		if !r.State.FunnelFired() {
+			return true
+		}
+		if verdict, ok := r.State.Verdict(); ok && verdict.Kind == "done" && r.promptAdmitted && !r.factory && !r.repliedSinceTask && !r.noticeDelivered {
 			return true
 		}
 	}

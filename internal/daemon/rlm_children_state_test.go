@@ -23,6 +23,52 @@ func TestRunStateVerdictCancelAndSettle(t *testing.T) {
 		t.Fatal("settled state changed")
 	}
 }
+func TestGoalContinuationWaitsForChildSettleAndNoReplyNotice(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		state RunState
+		flags rlmChildRecordExtra
+		want  bool
+	}{
+		{name: "running already replied", state: RunningRunState(), flags: rlmChildRecordExtra{repliedSinceTask: true}, want: true},
+		{name: "failed before settlement", state: RunState{phase: phaseVerdict, result: RunVerdict{Kind: "error"}}, want: true},
+		{name: "settled with notice pending", state: ReseededRunState(RunVerdict{Kind: "done"}), flags: rlmChildRecordExtra{promptAdmitted: true}, want: true},
+		{name: "settled notice sent", state: ReseededRunState(RunVerdict{Kind: "done"}), flags: rlmChildRecordExtra{promptAdmitted: true, noticeDelivered: true}},
+		{name: "settled reply sent", state: ReseededRunState(RunVerdict{Kind: "done"}), flags: rlmChildRecordExtra{promptAdmitted: true, repliedSinceTask: true}},
+		{name: "settled factory child", state: ReseededRunState(RunVerdict{Kind: "done"}), flags: rlmChildRecordExtra{promptAdmitted: true, factory: true}},
+		{name: "settled error", state: ReseededRunState(RunVerdict{Kind: "error"}), flags: rlmChildRecordExtra{promptAdmitted: true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			children := NewSupervisorChildSessions(nil, "", "", "")
+			children.Register(ChildRecord{ChildID: "child", State: tc.state, rlmChildRecordExtra: tc.flags})
+			if got := children.AnyAwaitingReply(); got != tc.want {
+				t.Errorf("awaiting child reply = %v, want %v", got, tc.want)
+			}
+			engine := &AgentSessionEngine{children: children}
+			if got := engine.refreshGoalContinuationWork(); got != tc.want {
+				t.Errorf("goal waits for child = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestEngineMarksTheActiveChildReplyInGoalProbe(t *testing.T) {
+	children := NewSupervisorChildSessions(nil, "", "", "")
+	children.Register(ChildRecord{
+		ChildID: "child", ActiveSessionID: "active", State: ReseededRunState(RunVerdict{Kind: "done"}),
+		rlmChildRecordExtra: rlmChildRecordExtra{promptAdmitted: true},
+	})
+	engine := &AgentSessionEngine{children: children}
+	engine.MarkChildReply("unrelated")
+	if !engine.refreshGoalContinuationWork() {
+		t.Fatal("an unrelated sender released the child gate")
+	}
+	engine.MarkChildReply("active")
+	if engine.refreshGoalContinuationWork() {
+		t.Fatal("the tracked child's reply did not release the child gate")
+	}
+}
+
 func TestRetirementClaimsFinishStepsOnce(t *testing.T) {
 	r := LiveRetirement()
 	if !r.Apply(RetirementEvent{Kind: "begin_delete"}) || !r.Retiring() {

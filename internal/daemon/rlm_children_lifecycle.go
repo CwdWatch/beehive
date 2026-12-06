@@ -539,17 +539,21 @@ func (s *SupervisorChildSessions) completeChildDisplay(r *ChildRecord) {
 }
 
 func (s *SupervisorChildSessions) deliverSettleNotice(r *ChildRecord) {
-	if r == nil || r.noticeDelivered || r.repliedSinceTask {
+	s.mu.Lock()
+	if r == nil || s.records[r.ChildID] != r || r.noticeDelivered || r.repliedSinceTask {
+		s.mu.Unlock()
 		return
 	}
 	r.noticeDelivered = true
+	record := *r
+	s.mu.Unlock()
 	var message types.CustomMessage
-	if verdict, ok := r.State.Verdict(); ok && verdict.Kind == "error" && verdict.Text != nil {
-		message = core.CreateRlmChildFailureMessage(r.ChildID, r.SessionName, *verdict.Text, uint64(time.Now().UnixMilli()))
+	if verdict, ok := record.State.Verdict(); ok && verdict.Kind == "error" && verdict.Text != nil {
+		message = core.CreateRlmChildFailureMessage(record.ChildID, record.SessionName, *verdict.Text, uint64(time.Now().UnixMilli()))
 	} else {
-		message = core.CreateRlmChildTerminalNotice(core.RlmChildTerminalNotice{Kind: core.RlmChildCompletedWithoutReply, ChildID: r.ChildID, SessionName: r.SessionName, LastAssistantTextPreview: r.AnswerPreview}, uint64(time.Now().UnixMilli()))
+		message = core.CreateRlmChildTerminalNotice(core.RlmChildTerminalNotice{Kind: core.RlmChildCompletedWithoutReply, ChildID: record.ChildID, SessionName: record.SessionName, LastAssistantTextPreview: record.AnswerPreview}, uint64(time.Now().UnixMilli()))
 	}
-	s.deliverTerminalNotice(r, message)
+	s.deliverTerminalNotice(&record, message)
 }
 
 func (s *SupervisorChildSessions) deliverTerminalNotice(r *ChildRecord, message types.CustomMessage) {
