@@ -83,6 +83,9 @@ func (e *AgentSessionEngine) buildCoreSession(ctx context.Context, model types.M
 		usageStore = store
 	}
 	callbacks := e.WorkerCallbacks()
+	if callbacks.PersistModelUsage != nil {
+		usageStore = workerModelUsageStore{RlmChildUsageStore: core.NewSessionUsageStore(manager), persist: callbacks.PersistModelUsage}
+	}
 	var lateAgentMessage core.LateSentAgentMessageHandler
 	if callbacks.LateAgentMessage != nil {
 		lateAgentMessage = func(callID string, message core.KernelSentAgentMessage) {

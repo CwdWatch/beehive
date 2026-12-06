@@ -27,6 +27,7 @@ type EngineCallbacks struct {
 	BashConsumed         func(core.BashConsumedNotice)
 	ProgressNote         func(string, uint64)
 	PersistQuotaEntry    func(string, string, json.RawMessage) error
+	PersistModelUsage    func(string, core.ModelUsage) error
 }
 
 // EngineWiring contains the worker-owned operations captured by engine callbacks.
@@ -48,6 +49,7 @@ type EngineWiring struct {
 	WithdrawBashNotice   func(core.BashConsumedNotice)
 	ProgressNote         func(string, uint64)
 	PersistQuotaEntry    func(string, string, json.RawMessage) error
+	PersistModelUsage    func(string, core.ModelUsage) error
 }
 
 // WireAgentEngine installs the worker-owned routing seams on a newly built engine.
@@ -69,6 +71,7 @@ func WireAgentEngine(engine workerCallbackRegistrar, wiring EngineWiring) {
 		RefinementCompletion: wiring.RefinementCompletion,
 		ProgressNote:         wiring.ProgressNote,
 		PersistQuotaEntry:    wiring.PersistQuotaEntry,
+		PersistModelUsage:    wiring.PersistModelUsage,
 	}
 	callbacks.KernelNotice = func(notice core.KernelNotice) {
 		if wiring.SessionClosed != nil && wiring.SessionClosed() {
@@ -117,6 +120,29 @@ func (w *Worker) workerEngineWiring(engine *AgentSessionEngine) EngineWiring {
 	workerRef := weak.Make(w)
 	refineCore := &RefinementCore{}
 	return EngineWiring{
+		PersistModelUsage: func(sessionID string, usage core.ModelUsage) error {
+			worker := workerRef.Value()
+			if worker == nil {
+				return errors.New("worker is unavailable while recording model usage")
+			}
+			data, err := json.Marshal(usage)
+			if err != nil {
+				return err
+			}
+			worker.Mu.Lock()
+			defer worker.Mu.Unlock()
+			if worker.Core == nil || worker.Core.Store == nil {
+				return errors.New("session store not created")
+			}
+			store := worker.Core.Store
+			if store.Path != "" && store.SessionID() != sessionID {
+				return errors.New("session changed while recording model usage")
+			}
+			_, err = store.persistEntryOrdered("custom", map[string]json.RawMessage{
+				"customType": mustJSON(core.ModelUsageCustomType), "data": data,
+			}, []string{"customType", "data"}, NowISO())
+			return err
+		},
 		PersistQuotaEntry: func(path, kind string, data json.RawMessage) error {
 			worker := workerRef.Value()
 			if worker == nil {

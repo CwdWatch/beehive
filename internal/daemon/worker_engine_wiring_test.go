@@ -1,10 +1,50 @@
 package daemon
 
 import (
+	"context"
+	"encoding/json"
+	"path/filepath"
 	"testing"
 
 	"github.com/csmoke66/beehive/internal/core"
 )
+
+func TestWorkerModelUsageUsesDurableSessionWriter(t *testing.T) {
+	dir := t.TempDir()
+	store := NewSessionFile(dir, nil, 0)
+	store.Path = filepath.Join(dir, "session.jsonl")
+	if err := store.Rewrite(); err != nil {
+		t.Fatal(err)
+	}
+	worker := NewWorker(WorkerConfig{AgentDir: dir}, nil)
+	worker.Core.Store = store
+	engine := &AgentSessionEngine{}
+	WireAgentEngine(engine, worker.workerEngineWiring(engine))
+	persist := engine.WorkerCallbacks().PersistModelUsage
+	if persist == nil {
+		t.Fatal("worker did not provide a durable model usage sink")
+	}
+	sink := workerModelUsageStore{persist: persist}
+	usage := core.ModelUsage{Source: "refine_review", Provider: "local", ModelID: "fixture", Usage: core.ModelTokenUsage{InputTokens: 4, OutputTokens: 3, TotalTokens: 7}}
+	if err := sink.AppendModelUsage(context.Background(), "stale-session", usage); err == nil {
+		t.Fatal("persisted usage from the previous session")
+	}
+	if err := sink.AppendModelUsage(context.Background(), store.SessionID(), usage); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := OpenSessionFile(store.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reopened == nil || len(reopened.Entries) != 1 {
+		t.Fatalf("expected one durable usage row: %+v", reopened)
+	}
+	entry := reopened.Entries[0]
+	var got core.ModelUsage
+	if entry.Type != "custom" || rawStringValue(entry.Fields["customType"]) != core.ModelUsageCustomType || json.Unmarshal(entry.Fields["data"], &got) != nil || got != usage {
+		t.Fatalf("unexpected model usage row: %+v", entry)
+	}
+}
 
 func TestWireAgentEngineFallsBackWhenInboxAdmissionRejects(t *testing.T) {
 	engine := &WiredAgentEngine{}
