@@ -64,7 +64,7 @@ class GoAssetPromotion(unittest.TestCase):
             (folder / "binaries.json").write_text(json.dumps({"version": self.version, "binaries": [entry]}))
             self.entries.append(entry)
 
-    def write_archive(self, archive, binary, *, include_runtime=True, version=None):
+    def write_archive(self, archive, binary, *, include_runtime=True, version=None, model_catalog=b"{}"):
         with tarfile.open(archive, "w:gz") as tar:
             for folder in ("beehive-runtime", "beehive-runtime/src", "beehive-runtime/src/rlm",
                            "skills", "workflows", "plugins"):
@@ -76,7 +76,7 @@ class GoAssetPromotion(unittest.TestCase):
                 "package.json": json.dumps({"version": version or self.version[1:], "bin": {"beehive": "beehive"}}).encode(),
                 "LICENSE": b"fixture",
                 "README.md": b"fixture",
-                "models.bundled.json": b"{}",
+                "models.bundled.json": model_catalog,
                 "mcp-services.bundled.json": b"{}",
                 "beehive-runtime/pyproject.toml": b"[project]",
             }
@@ -104,6 +104,18 @@ class GoAssetPromotion(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, message):
                     collect(self.incoming, output, self.version)
                 self.assertFalse(output.exists())
+
+    def test_rejects_different_catalog_on_one_platform(self):
+        entry = self.entries[-1]
+        folder = self.incoming / f"artifacts-{entry['platform']}"
+        name = entry["file"]
+        binary = f"fixture for {entry['target']}".encode()
+        digest = self.write_archive(folder / name, binary, model_catalog=b'{"models": []}')
+        (folder / f"{name}.sha256").write_text(f"{digest}  {name}\n")
+        (folder / "binaries.json").write_text(json.dumps({"version": self.version, "binaries": [{**entry, "sha256": digest}]}))
+        with self.assertRaisesRegex(ValueError, f"{entry['platform']}: models.bundled.json differs"):
+            collect(self.incoming, self.output, self.version)
+        self.assertFalse(self.output.exists())
 
     def test_promotes_complete_matrix_without_changing_tag(self):
         collect(self.incoming, self.output, self.version)

@@ -16,6 +16,9 @@ GO_TARGETS = {
 }
 
 
+CATALOG_FILES = ("models.bundled.json", "mcp-services.bundled.json")
+
+
 # Required assets after staging (TS validateBinaryAssets + the bundled
 # catalog assets the catalog spec §3.2 layer 2 requires): the kernel sidecar
 # must carry its manifest and the REPL entry point, and the bundled catalog
@@ -25,14 +28,14 @@ REQUIRED_FILES = (
     "package.json",
     "README.md",
     "LICENSE",
-    "models.bundled.json",
-    "mcp-services.bundled.json",
+    *CATALOG_FILES,
     "beehive-runtime/pyproject.toml",
     "beehive-runtime/src/rlm/repl.py",
 )
 REQUIRED_DIRS = ("beehive-runtime/src/rlm", "skills", "workflows", "plugins")
 
-def verify_payload(archive: Path, version: str) -> str:
+
+def verify_payload(archive: Path, version: str) -> dict[str, str]:
     """Check the same installed layout as the packager without extracting files."""
     required = set(REQUIRED_FILES) | set(REQUIRED_DIRS)
     with tarfile.open(archive, "r:gz") as tar:
@@ -57,8 +60,11 @@ def verify_payload(archive: Path, version: str) -> str:
         executable = members["beehive"]
         if not executable.mode & 0o111:
             raise ValueError(f"{archive.name}: beehive is not executable")
-        with tar.extractfile(executable) as stream:
-            return hashlib.file_digest(stream, "sha256").hexdigest()
+        digests = {}
+        for name in sorted(("beehive", *CATALOG_FILES), key=lambda name: members[name].offset):
+            with tar.extractfile(members[name]) as stream:
+                digests[name] = hashlib.file_digest(stream, "sha256").hexdigest()
+        return digests
 
 
 def collect(incoming: Path, output: Path, version: str) -> None:
@@ -73,6 +79,7 @@ def collect(incoming: Path, output: Path, version: str) -> None:
         )
 
     binaries, files, checksums = [], [], []
+    catalog_digests = {}
     for platform, target in GO_TARGETS.items():
         folder = incoming / f"artifacts-{platform}"
         manifest = json.loads((folder / "binaries.json").read_text(encoding="utf-8"))
@@ -93,8 +100,13 @@ def collect(incoming: Path, output: Path, version: str) -> None:
         checksum = f"{digest}  {name}\n"
         if entry.get("sha256") != digest or sidecar.read_bytes() != checksum.encode("ascii"):
             raise ValueError(f"{platform}: archive checksum mismatch")
-        if entry.get("executableSha256") != verify_payload(archive, version[1:]):
+        payload_digests = verify_payload(archive, version[1:])
+        if entry.get("executableSha256") != payload_digests["beehive"]:
             raise ValueError(f"{platform}: executable checksum mismatch")
+        for catalog in CATALOG_FILES:
+            digest = payload_digests[catalog]
+            if catalog_digests.setdefault(catalog, digest) != digest:
+                raise ValueError(f"{platform}: {catalog} differs from the other release platforms")
         binaries.append(entry)
         files.extend((archive, sidecar))
         checksums.append(checksum)
