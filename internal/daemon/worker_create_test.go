@@ -49,6 +49,29 @@ func TestWorkerCreateRecordsBusyOnceWithoutRequiringJournal(t *testing.T) {
 	}
 }
 
+func TestWorkerCreateReturnsStructuredLeaseConflict(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "saved.jsonl")
+	lease, err := AcquireRuntimeSessionLease(path, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lease.Release()
+	payload, err := json.Marshal(map[string]string{"sessionPath": path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker := NewWorker(WorkerConfig{AgentDir: dir}, reopenFixtureEngine{})
+	reply := worker.HandleCreate(context.Background(), payload)
+	var wire types.DaemonResponse
+	if err := json.Unmarshal(marshalDaemonResponse(reply), &wire); err != nil {
+		t.Fatal(err)
+	}
+	if wire.Success || wire.Command != "create" || wire.ErrorInfo == nil || wire.ErrorInfo.Code != "session_already_active" || wire.ErrorInfo.SessionPath == nil || *wire.ErrorInfo.SessionPath != CanonicalSessionPath(path) {
+		t.Fatalf("create response = %+v", wire)
+	}
+}
+
 func TestWorkerCreateValidatesResourceListsBeforeOpening(t *testing.T) {
 	for _, field := range []string{`"skills":null`, `"appendSystemPrompt":[null]`, `"promptTemplates":false`} {
 		worker := NewWorker(WorkerConfig{AgentDir: t.TempDir(), ActiveSessionID: "resources"}, reopenFixtureEngine{})

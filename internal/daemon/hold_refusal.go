@@ -11,6 +11,8 @@ import (
 	"runtime"
 	"strings"
 	"unicode"
+
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 type HoldIdentity struct {
@@ -157,15 +159,14 @@ func refusalForFlavor(flavor HolderFlavor, hold HoldIdentity, path, exe string) 
 // createFailureResponse preserves the typed session-already-active information
 // used by clients to distinguish a lease conflict from other create errors.
 func createFailureResponse(err error) DaemonResponse {
-	message := err.Error()
-	data := map[string]any{"command": "create"}
+	response := responseFailure(nil, "create", err.Error(), nil)
 	var active *SessionAlreadyActiveError
 	if errors.As(err, &active) {
-		hold := HoldIdentity{PID: active.HolderPID, ActiveSessionID: active.ActiveSessionID}
-		message = RefusalMessage(hold, active.SessionPath)
-		data["errorInfo"] = map[string]any{"sessionAlreadyActive": map[string]any{"sessionPath": active.SessionPath, "activeSessionId": active.ActiveSessionID}}
+		message := RefusalMessage(HoldIdentity{PID: active.HolderPID, ActiveSessionID: active.ActiveSessionID}, active.SessionPath)
+		response.Error = &message
+		response.ErrorInfo = &types.DaemonErrorInfo{Code: "session_already_active", SessionPath: &active.SessionPath, ActiveSessionID: active.ActiveSessionID}
 	}
-	return DaemonResponse{Type: "response", Success: false, Error: &message, Data: data}
+	return response
 }
 func CreateFailureResponse(err error) DaemonResponse { return createFailureResponse(err) }
 

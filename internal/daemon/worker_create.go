@@ -243,7 +243,7 @@ func (w *Worker) HandleCreate(ctx context.Context, payload json.RawMessage) Daem
 		}
 		lease, err = AcquireRuntimeSessionLease(path, w.Config.AgentDir)
 		if err != nil {
-			return responseFailure(nil, command, err.Error(), nil)
+			return createFailureResponse(err)
 		}
 	}
 	if engine, ok := w.Engine.(*AgentSessionEngine); ok {

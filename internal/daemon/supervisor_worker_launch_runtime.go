@@ -183,6 +183,9 @@ func (operations supervisorWorkerLaunchOperations) CreateOnWorker(ctx context.Co
 		if response.Error != nil {
 			message = *response.Error
 		}
+		if response.ErrorInfo != nil {
+			return nil, TypedCreateRejection{Message: message, ErrorInfo: *response.ErrorInfo}
+		}
 		return nil, fmt.Errorf("create session on worker: %s", message)
 	}
 	if response.Data == nil {
