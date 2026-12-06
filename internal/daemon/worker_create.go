@@ -252,7 +252,10 @@ func (w *Worker) HandleCreate(ctx context.Context, payload json.RawMessage) Daem
 	var store *SessionFile
 	opened := false
 	if request.SessionPath != nil && !request.NoSession {
-		if _, err := os.Stat(*request.SessionPath); err == nil {
+		if info, err := os.Stat(*request.SessionPath); err == nil {
+			if !info.Mode().IsRegular() {
+				return responseFailure(nil, command, fmt.Sprintf("Saved session path is not a regular file: %s", *request.SessionPath), nil)
+			}
 			core.RepairSessionJSONLDamage(*request.SessionPath)
 			store, err = OpenSessionFileWindowed(*request.SessionPath)
 			if err != nil {
