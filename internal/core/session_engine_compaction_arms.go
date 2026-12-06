@@ -116,7 +116,7 @@ func liveContextTokens(messages []AgentMessage) (uint64, bool) {
 }
 
 func (s *AgentSession) CheckAutoCompaction(messages []SessionAgentMessage, model types.Model, thinking agent.ThinkingLevel) bool {
-	settings := s.Compaction
+	settings := s.CompactionSettings()
 	if !settings.Enabled || model.ContextWindow == 0 || s.Plugins == nil {
 		return false
 	}
@@ -233,7 +233,7 @@ func (s *AgentSession) Compact(customInstructions *string, model types.Model, ap
 		}
 		remote = &RemoteCompactionInputs{SystemPrompt: state.SystemPrompt, Tools: tools}
 	}
-	options := CompactOptions{Model: model, APIKey: apiKey, CustomInstructions: customInstructions, Settings: s.Compaction, Abort: abort, Auxiliary: s.AuxiliaryModel, SummaryDelta: summaryDelta, SemanticEdges: s.SemanticEdges, Remote: remote}
+	options := CompactOptions{Model: model, APIKey: apiKey, CustomInstructions: customInstructions, Settings: s.CompactionSettings(), Abort: abort, Auxiliary: s.AuxiliaryModel, SummaryDelta: summaryDelta, SemanticEdges: s.SemanticEdges, Remote: remote}
 	if s.CompactionFlight != nil {
 		s.CompactionFlight.Lock()
 		defer s.CompactionFlight.Unlock()
