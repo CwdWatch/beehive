@@ -158,7 +158,9 @@ func (a *AuthStorageData) Remove(provider string) {
 	delete(a.Values, provider)
 	for i, key := range a.OrderedObject.Keys {
 		if key == provider {
-			a.OrderedObject.Keys = append(a.OrderedObject.Keys[:i], a.OrderedObject.Keys[i+1:]...)
+			last := len(a.OrderedObject.Keys) - 1
+			a.OrderedObject.Keys[i] = a.OrderedObject.Keys[last]
+			a.OrderedObject.Keys = a.OrderedObject.Keys[:last]
 			break
 		}
 	}

@@ -79,3 +79,19 @@ func TestAuthCredentialTaggedFormats(t *testing.T) {
 		}
 	}
 }
+
+func TestAuthStorageRemovalUsesRustSwapOrder(t *testing.T) {
+	content := `{"first":1,"second":2,"third":3,"fourth":4}`
+	data, err := ParseStorageData(&content)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data.Remove("second")
+	encoded, err := json.Marshal(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := string(encoded), `{"first":1,"fourth":4,"third":3}`; got != want {
+		t.Fatalf("got %s, want %s", got, want)
+	}
+}
