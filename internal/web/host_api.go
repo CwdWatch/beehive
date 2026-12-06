@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -12,10 +13,23 @@ func (s *appState) hostAPI(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Path {
 	case "/api/auth/providers":
 		mode := AuthLogin
-		if raw := r.URL.Query().Get("mode"); raw != "" {
-			mode = AuthMode(raw)
+		seen := false
+		for _, pair := range queryPairs(r.URL.RawQuery) {
+			if pair[0] != "mode" {
+				continue
+			}
+			if seen {
+				w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = fmt.Fprint(w, "Failed to deserialize query string: duplicate field `mode`")
+				return
+			}
+			seen = true
+			mode = AuthMode(pair[1])
 			if mode != AuthLogin && mode != AuthLogout {
-				http.Error(w, "invalid auth mode", 400)
+				w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = fmt.Fprintf(w, "Failed to deserialize query string: unknown variant `%s`, expected `login` or `logout`", pair[1])
 				return
 			}
 		}
