@@ -66,6 +66,19 @@ jobs:
         run: |
           python3 -B scripts/package_release.py --go-binary --version "${RELEASE_VERSION#v}" \
             --platform '${{ matrix.alias }}' --binary dist/beehive --out-dir dist
+      - name: Verify packaged Python on the native runner
+        if: github.ref_type == 'tag' && matrix.alias == 'linux-x64'
+        run: |
+          set -euo pipefail
+          scratch=$(mktemp -d)
+          trap 'rm -rf "$scratch"' EXIT
+          tar -xzf dist/*.tar.gz -C "$scratch"
+          if ! command -v uv >/dev/null; then
+            python3 -m venv "$scratch/uv"
+            "$scratch/uv/bin/python" -m pip install 'uv==0.12.23'
+            export PATH="$scratch/uv/bin:$PATH"
+          fi
+          python3 -B scripts/release/verify_packaged_kernel.py "$scratch/beehive"
       - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
         if: github.ref_type == 'tag'
         with:
