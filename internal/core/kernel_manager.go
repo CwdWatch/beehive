@@ -172,15 +172,16 @@ func (m *ReplKernelManager) bashActivity(action string, activityID *string, line
 	select {
 	case result := <-reply:
 		var status struct {
-			Status string `json:"status"`
-			Reason string `json:"reason"`
+			Status string          `json:"status"`
+			Reason json.RawMessage `json:"reason"`
 		}
 		_ = json.Unmarshal(result, &status)
 		if status.Status != "ok" {
-			if status.Reason == "" {
-				status.Reason = "Kernel bash activity failed"
+			var reason *string
+			if json.Unmarshal(status.Reason, &reason) != nil || reason == nil {
+				return nil, fmt.Errorf("Kernel bash activity failed")
 			}
-			return nil, fmt.Errorf("%s", status.Reason)
+			return nil, fmt.Errorf("%s", *reason)
 		}
 		return result, nil
 	case <-time.After(3 * time.Second):
