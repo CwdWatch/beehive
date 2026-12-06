@@ -40,17 +40,29 @@ export async function openSession(activeSessionId: string): Promise<void> {
   navigate({ name: "session", activeSessionId });
 }
 
+type ContinueLaunch = { config: Record<string, unknown>; prompt: CommandBody | null };
+let continueLaunch: Promise<ContinueLaunch> | undefined;
+
 /** Resume a saved session file (its recorded cwd) and open it. */
 export async function resumeSaved(saved: { path: string; cwd: string; launch?: boolean }): Promise<void> {
   const initialHash = location.hash;
   let id: string;
   try {
     const launch = saved.launch
-      ? await send<{ config: Record<string, unknown>; prompt: CommandBody | null }>("/initial-launch", { method: "POST" })
+      ? await (continueLaunch ??= send<ContinueLaunch>("/initial-launch", { method: "POST" }).catch(error => {
+          continueLaunch = undefined;
+          throw error;
+        }))
       : undefined;
     if (location.hash !== initialHash) return;
     id = await createSession({ cwd: saved.cwd, sessionPath: saved.path, launchConfig: launch?.config });
-    if (launch?.prompt && location.hash === initialHash) await wire.call({ ...launch.prompt, activeSessionId: id });
+    if (launch && location.hash === initialHash) {
+      // A failed response does not prove that the daemon missed the prompt.
+      const prompt = launch.prompt;
+      launch.prompt = null;
+      if (prompt) await wire.call({ ...prompt, activeSessionId: id });
+      continueLaunch = undefined;
+    }
   } catch (error) {
     if (location.hash !== initialHash) return;
     throw error;

@@ -7,17 +7,21 @@ vi.mock("../wire", async (importOriginal) => ({
   wire: { call: vi.fn() },
 }));
 
-it("claims launch settings only when confirming a saved session", async () => {
+it("reuses claimed launch settings after a failed create", async () => {
   const location = { hash: "#/sessions?continue=recent&launch=1" };
   vi.stubGlobal("location", location);
   const fetch = vi.fn(async () => new Response(JSON.stringify({ config: { model: "example" }, prompt: { type: "prompt", message: "private fixture" } })));
   vi.stubGlobal("fetch", fetch);
-  vi.mocked(wire.call).mockResolvedValueOnce({ activeSessionId: "resumed" }).mockResolvedValueOnce({});
+  vi.mocked(wire.call).mockRejectedValueOnce(new Error("create refused"))
+    .mockResolvedValueOnce({ activeSessionId: "resumed" }).mockResolvedValueOnce({});
   try {
-    await resumeSaved({ path: "/saved.jsonl", cwd: "/project", launch: true });
+    const saved = { path: "/saved.jsonl", cwd: "/project", launch: true };
+    await expect(resumeSaved(saved)).rejects.toThrow("create refused");
+    await resumeSaved(saved);
+    expect(fetch).toHaveBeenCalledTimes(1);
     expect(fetch).toHaveBeenCalledWith("/api/initial-launch", { method: "POST", credentials: "same-origin" });
-    expect(wire.call).toHaveBeenNthCalledWith(1, { type: "create", sessionPath: "/saved.jsonl", name: undefined, config: { cwd: "/project", executionMode: "interactive", model: "example" } });
-    expect(wire.call).toHaveBeenNthCalledWith(2, { type: "prompt", activeSessionId: "resumed", message: "private fixture" });
+    expect(wire.call).toHaveBeenNthCalledWith(2, { type: "create", sessionPath: "/saved.jsonl", name: undefined, config: { cwd: "/project", executionMode: "interactive", model: "example" } });
+    expect(wire.call).toHaveBeenNthCalledWith(3, { type: "prompt", activeSessionId: "resumed", message: "private fixture" });
     expect(location.hash).toBe("#/session/resumed");
   } finally {
     vi.mocked(wire.call).mockReset();
