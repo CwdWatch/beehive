@@ -252,8 +252,14 @@ func (e *AgentSessionEngine) mintGoalContinuation(ctx context.Context, trigger c
 	}
 	decision := handles.AutonomousBoundary.Session.ConsultGoalContinuation(trigger, blockers)
 	if decision.Message == nil {
+		if decision.BackoffWakeAt != nil {
+			if _, ok := e.ScheduleGoalBackoffWake(*decision.BackoffWakeAt); !ok {
+				log.Printf("beehive: could not schedule goal backoff wake")
+			}
+		}
 		return nil, nil
 	}
+	e.CancelGoalBackoffWake()
 	if late := e.refreshGoalContinuationWork(); late.InputQueued || (trigger == core.ContinuationTriggerOwedRetry && e.SessionIsClosed()) {
 		if err := handles.AutonomousBoundary.Session.RollbackGoalContinuation(decision); err != nil {
 			log.Printf("beehive: goal mint rollback persist failed: %v", err)

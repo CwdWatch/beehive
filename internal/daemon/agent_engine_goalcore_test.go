@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/csmoke66/beehive/internal/agent"
 	"github.com/csmoke66/beehive/internal/core"
 	"github.com/csmoke66/beehive/internal/types"
 )
@@ -104,6 +105,59 @@ func TestBuiltHandlesGoalPublicationIgnoresElapsedAge(t *testing.T) {
 	goal.TokensUsed = 1
 	if handles.publishGoal(&goal) == nil {
 		t.Fatal("semantic goal change should publish")
+	}
+}
+
+func TestRefusedGoalMintSchedulesBackoffWake(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		trigger core.ContinuationTrigger
+	}{
+		{"natural", core.ContinuationTriggerTurnEnd},
+		{"owed", core.ContinuationTriggerOwedRetry},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			manager := core.Persisted(dir, dir)
+			loop := agent.NewAgent(agent.AgentOptions{})
+			session := &core.SessionEngine{Session: core.NewAgentSession(loop, manager, nil), GoalDriver: core.NewGoalDriver()}
+			seeded, err := session.SeedInitialGoal("finish the task", nil)
+			if err != nil || !seeded {
+				t.Fatalf("seed goal = %v, %v", seeded, err)
+			}
+			loop.SetMessages([]agent.AgentMessage{{Role: "assistant", Assistant: &agent.AssistantMessage{StopReason: agent.StopReasonStop, Timestamp: int64(core.NowMillis()) + 1}}})
+			store := core.NewAgentCronJobStore(filepath.Join(dir, "jobs.json"))
+			engine := &AgentSessionEngine{
+				config:                 AgentEngineConfig{SupervisorLink: &SupervisorLinkConfig{ActiveSessionID: "active-1"}, CronStore: &KernelCronWiring{Store: store}},
+				lifecycle:              NewEngineLifecycle(dir),
+				autonomousContinuation: &AutonomousContinuationGate{},
+			}
+			engine.AdoptHandles(session)
+			path := manager.SessionFile()
+			engine.SetSessionFile(&path)
+			if tc.trigger == core.ContinuationTriggerOwedRetry {
+				session.ConsultGoalContinuation(core.ContinuationTriggerTurnEnd, core.GoalContinuationBlockers{WorkUnsettled: true})
+			}
+			if row, err := engine.mintGoalContinuation(context.Background(), tc.trigger, core.GoalContinuationBlockers{}); row != nil || err != nil {
+				t.Fatalf("empty turn minted a continuation: %v, %v", row, err)
+			}
+			wake := session.GoalBackoffWakeAt()
+			jobs, err := store.List()
+			if wake == nil || err != nil || len(jobs) != 1 || jobs[0].Schedule.Expression != "at "+ISOFromUnixMS(*wake) || jobs[0].Prompt != core.GoalBackoffWakeMarkerText {
+				t.Fatalf("no scheduled backoff retry: wake=%v, jobs=%+v, err=%v", wake, jobs, err)
+			}
+			loop.SetMessages([]agent.AgentMessage{{Role: "assistant", Assistant: &agent.AssistantMessage{
+				StopReason: agent.StopReasonStop, Timestamp: int64(*wake),
+				Content: []agent.AssistantContent{{Text: &agent.TextContent{Text: "made progress"}}},
+			}}})
+			if row, err := engine.mintGoalContinuation(context.Background(), tc.trigger, core.GoalContinuationBlockers{}); row == nil || err != nil {
+				t.Fatalf("productive turn did not mint: %v, %v", row, err)
+			}
+			jobs, err = store.List()
+			if err != nil || len(jobs) != 1 || jobs[0].Status == core.JobStatusActive {
+				t.Fatalf("successful mint left the old wake active: jobs=%+v, err=%v", jobs, err)
+			}
+		})
 	}
 }
 

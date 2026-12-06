@@ -20,6 +20,7 @@ type GoalContinuationDecision struct {
 	Kind           string
 	Message        *types.CustomMessage
 	DropFailedPair bool
+	BackoffWakeAt  *uint64
 	mint           *goalContinuationMint
 }
 
@@ -78,7 +79,9 @@ func ConsultGoalContinuation(runtime *SessionRuntime, session *SessionManager, l
 	}
 	if err == nil {
 		if message == nil {
-			return GoalNotMinted(dropFailedPair)
+			decision := GoalNotMinted(dropFailedPair)
+			decision.BackoffWakeAt = driver.BackoffWakeAt()
+			return decision
 		}
 		return GoalContinuationDecision{
 			Kind: "minted", Message: message, DropFailedPair: dropFailedPair,
