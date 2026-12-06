@@ -12,6 +12,31 @@ func viewTestMessage(role string, content any) json.RawMessage {
 	b, _ := json.Marshal(map[string]any{"role": role, "content": content, "timestamp": uint64(1)})
 	return b
 }
+func TestSessionNameUsesLatestSessionWideUpdateAfterBranchSwitch(t *testing.T) {
+	store := NewSessionFile(t.TempDir(), nil, 0)
+	const stamp = "2026-01-01T00:00:00Z"
+	root := store.AppendMessage(viewTestMessage("user", "root"), stamp)
+	store.AppendSessionInfo("first")
+	store.LeafID = root
+	store.AppendMessage(viewTestMessage("user", "other branch"), stamp)
+	for _, windowed := range []bool{false, true} {
+		if windowed {
+			store.SetWindowView(SessionWindowView{LoadedEntries: len(store.Entries), Name: store.SessionName()})
+		}
+		if got := store.SessionName(); got == nil || *got != "first" {
+			t.Fatalf("windowed=%v: name = %v", windowed, got)
+		}
+	}
+	store.AppendSessionInfo("second")
+	if got := store.SessionName(); got == nil || *got != "second" {
+		t.Fatalf("appended name = %v", got)
+	}
+	store.AppendSessionInfo("")
+	if got := store.SessionName(); got != nil {
+		t.Fatalf("cleared name = %v", *got)
+	}
+}
+
 func TestSessionMessagesKeepsOlderAssistantWithStaleRunningCall(t *testing.T) {
 	store := NewSessionFile(t.TempDir(), nil, 0)
 	const stamp = "2026-01-01T00:00:00Z"

@@ -95,20 +95,19 @@ func (s *SessionFile) BranchBridged() []SessionStoreEntry {
 	return out
 }
 
-// SessionName reads the latest nonblank session_info name on the active branch.
+// SessionName reads the latest session_info name across the entire session.
 func (s *SessionFile) SessionName() *string {
-	if w, ok := s.windowView(); ok && w.Name != nil {
-		return w.Name
-	}
-	branch := s.BranchView()
-	for i := len(branch) - 1; i >= 0; i-- {
-		if branch[i].Type == "session_info" {
-			name := strings.TrimSpace(rawStringValue(branch[i].Fields["name"]))
+	for i := len(s.Entries) - 1; i >= 0; i-- {
+		if s.Entries[i].Type == "session_info" {
+			name := strings.TrimSpace(rawStringValue(s.Entries[i].Fields["name"]))
 			if name != "" {
 				return &name
 			}
 			return nil
 		}
+	}
+	if w, ok := s.windowView(); ok {
+		return w.Name
 	}
 	return nil
 }
