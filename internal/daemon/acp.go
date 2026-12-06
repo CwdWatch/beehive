@@ -3,7 +3,6 @@ package daemon
 import (
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/csmoke66/beehive/internal/ai"
 	"github.com/csmoke66/beehive/internal/core"
@@ -52,7 +51,7 @@ func AcpTurnFailureError(id any, failure, details string) map[string]any {
 	if contextOverflow {
 		kind = "context_limit"
 		category = kind
-	} else if isAcpModelTransport(failure, c) {
+	} else if c.IsModelTransport() {
 		kind = "model_transport"
 	}
 	if kind == "" || kind == "unknown" {
@@ -62,19 +61,4 @@ func AcpTurnFailureError(id any, failure, details string) map[string]any {
 		category = "other"
 	}
 	return ErrorResponse(id, INTERNAL_ERROR, "Internal error", map[string]any{"details": details, "kind": kind, "category": category, "retryable": kind == "model_transport"})
-}
-func isAcpModelTransport(message string, c core.ErrorClassification) bool {
-	if c.HTTPStatus != nil {
-		return false
-	}
-	if c.Subtype == "timeout" || c.Subtype == "network_error" {
-		return true
-	}
-	low := strings.ToLower(message)
-	for _, signature := range []string{"econnreset", "connection reset", "stream_drop", "stream drop", "connection error", "unable to connect", "fetch failed", "request timed out"} {
-		if strings.Contains(low, signature) {
-			return true
-		}
-	}
-	return false
 }
