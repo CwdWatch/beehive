@@ -660,7 +660,7 @@ func (e *AgentSessionEngine) ResolveRequestAuth(model types.Model) core.Resolved
 
 // RefreshRejectedRequestAuth refreshes the rejected provider's stored OAuth credential.
 func (e *AgentSessionEngine) RefreshRejectedRequestAuth(provider string) error {
-	return e.requestAuthStore().RefreshOAuth(provider)
+	return e.requestAuthStore().RefreshRejectedOAuth(provider)
 }
 
 // ResolveRequestTarget returns the live model and credential for an out-of-turn model call.
