@@ -495,8 +495,8 @@ func (w *Worker) HandleQueue(payload json.RawMessage, lane Lane) DaemonResponse 
 		command = "follow_up"
 	}
 	failure := func(message string) DaemonResponse { return responseFailure(nil, command, message, nil) }
-	if w == nil || w.Core == nil {
-		return failure("Session is still initializing")
+	if err := w.requireCreated(command); err != nil {
+		return failure(err.Error())
 	}
 	var fields map[string]json.RawMessage
 	if json.Unmarshal(payload, &fields) != nil {
@@ -513,6 +513,10 @@ func (w *Worker) HandleQueue(payload json.RawMessage, lane Lane) DaemonResponse 
 		_ = json.Unmarshal(fields["rlmNoticeNonce"], &nonce)
 		if !ConsumeChildStatusNoticeCapability(nonce) {
 			return failure(ReservedIntakeError())
+		}
+		if w.routeChildStatusNotice(custom, lane) {
+			w.resumeQueuedInput()
+			return responseSuccess(nil, command, map[string]any{"queued": true})
 		}
 	}
 	if isInboxNoticeCustomType(custom) {
@@ -539,6 +543,27 @@ func (w *Worker) HandleQueue(payload json.RawMessage, lane Lane) DaemonResponse 
 	default:
 	}
 	return responseSuccess(nil, command, map[string]any{"queued": true})
+}
+
+func (w *Worker) routeChildStatusNotice(custom json.RawMessage, lane Lane) bool {
+	engine, ok := w.Engine.(*AgentSessionEngine)
+	if !ok || !inbox_enabled(engine.config.CWD, w.Config.AgentDir) {
+		return false
+	}
+	inbox := engine.Inbox()
+	if inbox == nil {
+		return false
+	}
+	notice, ok := core.ChildStatusNoticeFields(custom)
+	if !ok {
+		return false
+	}
+	_, err := w.AdmitInboxNotice(inbox, engine, notice, lane, engine.SessionIsClosed)
+	if err != nil {
+		return false
+	}
+	w.emitActionUpdateFresh()
+	return true
 }
 
 // HandleAbort cancels the active turn and parks queue-visible inputs.

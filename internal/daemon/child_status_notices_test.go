@@ -1,6 +1,42 @@
 package daemon
 
-import "testing"
+import (
+	"encoding/json"
+	"testing"
+
+	"github.com/csmoke66/beehive/internal/core"
+)
+
+func TestAuthorizedChildStatusRoutesToDurableInbox(t *testing.T) {
+	dir := t.TempDir()
+	engine := &AgentSessionEngine{config: AgentEngineConfig{CWD: dir, AgentDir: dir}}
+	w := NewWorker(WorkerConfig{AgentDir: dir}, engine)
+	w.Core.Created = true
+	w.Core.QueuedInputSuspended = true
+	inbox := core.OpenSessionInbox(dir)
+	engine.SetInbox(inbox)
+	custom := map[string]any{"role": "custom", "customType": RLMChildTerminalNoticeCustomType, "content": "Child finished", "display": true, "details": map[string]any{"sessionName": "fixture-child"}}
+	payload, err := json.Marshal(map[string]any{"customMessage": custom, "rlmNoticeNonce": MintChildStatusNoticeCapability()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reply := w.HandleQueue(payload, LaneFollowUp); !reply.Success {
+		t.Fatal(responseError(reply))
+	}
+	if reply := w.HandleQueue(payload, LaneFollowUp); reply.Success {
+		t.Fatal("reused capability admitted")
+	}
+	if w.Core.QueuedInputSuspended {
+		t.Fatal("accepted follow-up did not resume the queue")
+	}
+	waiting := core.OpenSessionInbox(dir).WaitingMessages()
+	if len(waiting) != 1 || waiting[0].Class != core.InboxClassChildExited || waiting[0].Text != "Child finished" || waiting[0].Sender == nil || *waiting[0].Sender != "fixture-child" {
+		t.Fatalf("reopened inbox = %+v", waiting)
+	}
+	if len(w.Core.FollowUp) != 1 || w.Core.FollowUp[0].QueueKey == nil || *w.Core.FollowUp[0].QueueKey != "inbox:arrival" || len(w.Core.Steering) != 0 {
+		t.Fatalf("expected exactly one inbox wake on follow-up lane, got %+v / %+v", w.Core.FollowUp, w.Core.Steering)
+	}
+}
 
 func TestChildStatusNoticeCapabilityIsSingleUse(t *testing.T) {
 	capability := MintChildStatusNoticeCapability()
