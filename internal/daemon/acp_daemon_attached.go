@@ -1051,17 +1051,22 @@ func RunDaemonAttachedACPMode(options DaemonAcpOptions) (int, error) {
 	}
 	refreshStopped := events.stopRefreshing()
 	AcpWaitForSessionClose(state)
-	handlers.Wait()
-	if refreshStopped {
-		events.refreshWG.Wait()
-	}
 	state.mu.Lock()
 	binding := state.Binding
 	state.mu.Unlock()
+	if !binding.ClientOwned {
+		handlers.Wait()
+		if refreshStopped {
+			events.refreshWG.Wait()
+		}
+	}
+	// An owned worker can be blocking a config request. Complete it while the
+	// link is still open, then join handlers before closing the output sink.
 	teardownErr := AcpTeardownDaemon(state, binding, backend)
 	_ = link.Close()
 	<-eventDone
 	events.refreshWG.Wait()
+	handlers.Wait()
 	promptHandlers.Wait()
 	close(sink)
 	writerErr := <-writerDone

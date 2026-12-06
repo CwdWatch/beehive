@@ -4,11 +4,121 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"io"
 	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/csmoke66/beehive/internal/types"
 )
+
+func TestOwnedAcpEOFStopsWorkerBeforeWaitingForConfig(t *testing.T) {
+	if socket := os.Getenv("BEEHIVE_TEST_OWNED_ACP_SOCKET"); socket != "" {
+		_, err := RunDaemonAttachedACPMode(DaemonAcpOptions{SocketPath: socket,
+			ActualCwd: "/fixture", ClientOwned: true, CreateCommand: map[string]any{"type": "create"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	if runtime.GOOS == "windows" {
+		t.Skip("the fixture uses a Unix domain socket")
+	}
+	socket := filepath.Join(t.TempDir(), "a.sock")
+	listener, err := types.BindTransport(socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	stopAccept := context.AfterFunc(ctx, func() { _ = listener.Close() })
+	defer stopAccept()
+	command := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestOwnedAcpEOFStopsWorkerBeforeWaitingForConfig$")
+	command.Env = append(os.Environ(), "BEEHIVE_TEST_OWNED_ACP_SOCKET="+socket)
+	input, err := command.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	command.Stdout, command.Stderr = io.Discard, os.Stderr
+	if err := command.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		cancel()
+		if command.ProcessState == nil {
+			_ = command.Wait()
+		}
+	})
+	conn, err := listener.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	deadline, _ := ctx.Deadline()
+	if err := conn.SetDeadline(deadline); err != nil {
+		t.Fatal(err)
+	}
+	enc, dec := json.NewEncoder(conn), json.NewDecoder(conn)
+	if err := enc.Encode(map[string]any{"type": "daemon_hello"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.WriteString(input, `{"jsonrpc":"2.0","id":1,"method":"session/new","params":{"cwd":"/fixture","mcpServers":[]}}`+"\n"+
+		`{"jsonrpc":"2.0","id":2,"method":"session/set_config_option","params":{"sessionId":"saved","configId":"model","value":"fixture"}}`+"\n"); err != nil {
+		t.Fatal(err)
+	}
+	var heldConfigID string
+	sessionReady := false
+	for _, want := range []string{"create", "attach", "get_available_models", "get_connection_state", "get_rlm_children", "get_connection_state", "replace_acp_mcp_servers", "complete_owned_session"} {
+		var req struct {
+			ID      string `json:"id"`
+			Command struct {
+				Type string `json:"type"`
+			} `json:"command"`
+		}
+		if err := dec.Decode(&req); err != nil {
+			t.Fatalf("waiting for %s with config held: %v", want, err)
+		}
+		if req.Command.Type != want {
+			t.Fatalf("command = %s, want %s", req.Command.Type, want)
+		}
+		var data any
+		switch want {
+		case "create":
+			data = map[string]any{"activeSessionId": "active", "sessionId": "saved"}
+		case "get_available_models":
+			data = map[string]any{"models": []any{}}
+		case "get_connection_state":
+			data = map[string]any{}
+		case "get_rlm_children":
+			data = map[string]any{"children": []any{}}
+		}
+		if want == "get_connection_state" && sessionReady {
+			heldConfigID = req.ID
+			if err := input.Close(); err != nil {
+				t.Fatal(err)
+			}
+			continue
+		}
+		if want == "get_rlm_children" {
+			sessionReady = true
+		}
+		if err := enc.Encode(map[string]any{"type": "response", "id": req.ID, "success": true, "data": data}); err != nil {
+			t.Fatal(err)
+		}
+		if want == "complete_owned_session" {
+			_ = enc.Encode(map[string]any{"type": "response", "id": heldConfigID, "success": false, "error": "owned worker completed"})
+		}
+	}
+	if err := command.Wait(); err != nil {
+		t.Fatal(err)
+	}
+}
 
 func TestAttachedAcpSkipsBlankInputLines(t *testing.T) {
 	state := NewAcpDaemonState(AcpDaemonBinding{})
