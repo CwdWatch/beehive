@@ -48,7 +48,13 @@ func parseWebCommandArgs(args []string) (webCommandArgs, error) {
 			}
 			n, err := strconv.ParseUint(text, 10, 16)
 			if err != nil {
-				return parsed, fmt.Errorf("--port expects a number")
+				reason := "invalid digit found in string"
+				if text == "" {
+					reason = "cannot parse integer from empty string"
+				} else if errors.Is(err, strconv.ErrRange) {
+					reason = "number too large to fit in target type"
+				}
+				return parsed, fmt.Errorf("--port expects a number: %s", reason)
 			}
 			port := uint16(n)
 			parsed.port = &port
@@ -59,7 +65,7 @@ func parseWebCommandArgs(args []string) (webCommandArgs, error) {
 			}
 			host := net.ParseIP(text)
 			if host == nil {
-				return parsed, fmt.Errorf("--host expects an IP address")
+				return parsed, fmt.Errorf("--host expects an IP address: invalid IP address syntax")
 			}
 			parsed.host = host
 		case "--daemon-socket":
