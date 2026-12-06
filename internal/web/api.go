@@ -2,6 +2,7 @@ package web
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"unicode/utf8"
 
 	"github.com/csmoke66/beehive"
@@ -185,6 +187,19 @@ func validID(id string) bool {
 
 var uploadSeq atomic.Uint64
 
+func writeFileError(w http.ResponseWriter, err error) {
+	var errno syscall.Errno
+	message := err.Error()
+	if errors.As(err, &errno) {
+		message = errno.Error()
+		message = strings.ToUpper(message[:1]) + message[1:]
+		message = fmt.Sprintf("%s (os error %d)", message, errno)
+	}
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.WriteHeader(http.StatusNotFound)
+	_, _ = io.WriteString(w, message)
+}
+
 func (s *appState) files(w http.ResponseWriter, r *http.Request) {
 	params := r.URL.Query()
 	for _, key := range []string{"cwd", "prefix", "search"} {
@@ -224,7 +239,7 @@ func (s *appState) files(w http.ResponseWriter, r *http.Request) {
 	}
 	entries, e := os.ReadDir(dir)
 	if e != nil {
-		http.Error(w, e.Error(), 404)
+		writeFileError(w, e)
 		return
 	}
 	directories, files := []map[string]any{}, []map[string]any{}
@@ -293,8 +308,14 @@ func (s *appState) download(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	path := filepath.Join(s.scratch, "exports", n)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		writeFileError(w, err)
+		return
+	}
 	w.Header().Set("Content-Disposition", `attachment; filename="`+strings.ReplaceAll(n, `"`, "")+`"`)
-	http.ServeFile(w, r, path)
+	w.Header().Set("Content-Type", "application/octet-stream")
+	_, _ = w.Write(data)
 }
 func (s *appState) changelog(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]string{"markdown": beehive.Changelog})
@@ -318,11 +339,13 @@ func (s *appState) logs(w http.ResponseWriter, r *http.Request) {
 		}
 		b, err := os.ReadFile(filepath.Join(dir, n))
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusNotFound)
+			writeFileError(w, err)
 			return
 		}
 		if !utf8.Valid(b) {
-			http.Error(w, "stream did not contain valid UTF-8", http.StatusNotFound)
+			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = io.WriteString(w, "stream did not contain valid UTF-8")
 			return
 		}
 		text := string(b)

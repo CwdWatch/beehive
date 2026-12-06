@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -186,6 +187,42 @@ func TestGroupUpdateRequiresLabel(t *testing.T) {
 		if err != nil || string(got) != "existing" {
 			t.Fatalf("body %s changed group: %q, %v", body, got, err)
 		}
+	}
+}
+
+func TestReadOnlyFileErrorsMatchRustResponses(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("expected error strings are from Linux")
+	}
+	dir := t.TempDir()
+	s := &appState{options: WebOptions{Cwd: filepath.Join(dir, "missing"), AgentDir: dir}, scratch: dir}
+	if err := os.MkdirAll(filepath.Join(dir, "exports", "directory"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "logs"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "logs", "invalid"), []byte{0xff}, 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		target  string
+		handler http.HandlerFunc
+		body    string
+	}{
+		{"/api/files", s.files, "No such file or directory (os error 2)"},
+		{"/api/download/missing", s.download, "No such file or directory (os error 2)"},
+		{"/api/download/directory", s.download, "Is a directory (os error 21)"},
+		{"/api/logs/missing", s.logs, "No such file or directory (os error 2)"},
+		{"/api/logs/invalid", s.logs, "stream did not contain valid UTF-8"},
+	} {
+		t.Run(tc.target, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			tc.handler(w, httptest.NewRequest(http.MethodGet, tc.target, nil))
+			if w.Code != http.StatusNotFound || w.Body.String() != tc.body || w.Header().Get("Content-Type") != "text/plain; charset=utf-8" || w.Header().Get("Content-Disposition") != "" {
+				t.Fatalf("status %d, headers %v, body %q", w.Code, w.Header(), w.Body.String())
+			}
+		})
 	}
 }
 
