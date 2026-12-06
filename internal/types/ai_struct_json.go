@@ -369,20 +369,24 @@ func (v Model) MarshalJSON() ([]byte, error) {
 			v any
 		}{"maxTokensExplicit", true})
 	}
-	fields = append(fields, struct {
-		k string
-		v any
-	}{"featured", v.Featured})
+	if v.Featured != nil {
+		fields = append(fields, struct {
+			k string
+			v any
+		}{"featured", v.Featured})
+	}
 	if v.Headers != nil {
 		fields = append(fields, struct {
 			k string
 			v any
 		}{"headers", v.Headers})
 	}
-	fields = append(fields, struct {
-		k string
-		v any
-	}{"compat", v.Compat})
+	if v.Compat != nil {
+		fields = append(fields, struct {
+			k string
+			v any
+		}{"compat", v.Compat})
+	}
 	return encodeOrdered(fields, NewOrderedObject())
 }
 
