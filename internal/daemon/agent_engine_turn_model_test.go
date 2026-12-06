@@ -83,7 +83,12 @@ func TestProductionPromptResumesQuotaParkAfterSuccess(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer engine.Close()
+			defer func() {
+				engine.Close()
+				if handles := engine.BuiltHandles(); handles != nil && handles.Session != nil && handles.Session.Provisioner != nil {
+					handles.Session.Provisioner.KillAndWait()
+				}
+			}()
 			ctx := context.Background()
 			model, err := engine.ResolveModel()
 			if err != nil {
