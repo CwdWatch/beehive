@@ -292,6 +292,17 @@ func validSnapshotFields(data []byte) bool {
 			return false
 		}
 	}
+	if value := snapshot["tier"]; len(value) != 0 && !bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
+		var tier types.ServiceTier
+		if json.Unmarshal(value, &tier) != nil {
+			return false
+		}
+		switch tier {
+		case types.ServiceTierAuto, types.ServiceTierDefault, types.ServiceTierFlex, types.ServiceTierScale, types.ServiceTierPriority:
+		default:
+			return false
+		}
+	}
 	for _, name := range []string{"model", "boundary_model"} {
 		value := snapshot[name]
 		if len(value) == 0 || bytes.Equal(bytes.TrimSpace(value), []byte("null")) {

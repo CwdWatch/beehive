@@ -38,6 +38,7 @@ func TestWindowSnapshotRejectsMalformedSidecar(t *testing.T) {
 			delete(g, "ino")
 			m["generation"], _ = json.Marshal(g)
 		},
+		"unknown tier":          func(m map[string]json.RawMessage) { m["tier"] = json.RawMessage(`"unknown"`) },
 		"short model tuple":     func(m map[string]json.RawMessage) { m["model"] = json.RawMessage(`["provider"]`) },
 		"null required boolean": func(m map[string]json.RawMessage) { m["thinking_present"] = json.RawMessage(`null`) },
 	}
