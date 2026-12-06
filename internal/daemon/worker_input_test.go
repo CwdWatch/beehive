@@ -283,6 +283,31 @@ func TestParseAgentDeliveryInputValidationAndSenderPrecedence(t *testing.T) {
 	}
 }
 
+func TestAgentDeliveryUsesFirstStringSenderLabel(t *testing.T) {
+	for _, tc := range []struct{ name, sender, label, promptLabel string }{
+		{"null falls through", `{"sessionName":null,"sessionId":"durable","activeSessionId":"active"}`, "durable", "durable"},
+		{"empty stops fallback", `{"sessionName":"","sessionId":"durable"}`, "", "unknown"},
+		{"name wins", `{"sessionName":"named","sessionId":"durable"}`, "named", "named"},
+		{"no string", `{"sessionName":null,"sessionId":12}`, "unknown", "unknown"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			payload := json.RawMessage(`{"message":"hello","sender":` + tc.sender + `}`)
+			input, err := ParseAgentDeliveryInput(payload, false, false)
+			if err != nil || input.SenderName != tc.label {
+				t.Errorf("sender label = %q, %v; want %q", input.SenderName, err, tc.label)
+			}
+			worker := NewWorker(WorkerConfig{ActiveSessionID: "target"}, nil)
+			worker.Core.Created = true
+			if reply := worker.HandleWorkerDeliverMessage(payload); !reply.Success {
+				t.Fatalf("delivery rejected: %+v", reply)
+			}
+			if got := worker.Core.Steering[0].Message; got != "[agent-message from "+tc.promptLabel+"]\n\nhello" {
+				t.Errorf("queued prompt = %q", got)
+			}
+		})
+	}
+}
+
 func TestDirectAgentDeliveryCountsOrdinaryPromptsTowardCapacity(t *testing.T) {
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "s1"}, nil)
 	worker.Core.Created = true

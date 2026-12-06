@@ -64,15 +64,12 @@ func ParseAgentDeliveryInput(payload json.RawMessage, paused, suspended bool) (A
 	}
 	var sender map[string]json.RawMessage
 	_ = json.Unmarshal(result.Sender, &sender)
+	result.SenderName = "unknown"
 	for _, key := range []string{"sessionName", "sessionId", "activeSessionId", "clientId"} {
-		var name string
-		if json.Unmarshal(sender[key], &name) == nil {
+		if name, ok := rawJSONString(sender[key]); ok {
 			result.SenderName = name
 			break
 		}
-	}
-	if result.SenderName == "" {
-		result.SenderName = "unknown"
 	}
 	return result, nil
 }
