@@ -229,7 +229,10 @@ func (operations supervisorWorkerLaunchOperations) RecordCreatedWorker(_ context
 	}
 	if err := resident.UpdateDescriptor(func(descriptor *WorkerDescriptor) error {
 		descriptor.RootSessionID = result.SessionID
-		descriptor.SessionFile = result.SessionFile
+		if result.SessionFile != "" {
+			descriptor.SessionFile = result.SessionFile
+			descriptor.CreateCommand.SessionPath = &result.SessionFile
+		}
 		descriptor.Lifecycle = "ready"
 		return nil
 	}, PersistWorker); err != nil {

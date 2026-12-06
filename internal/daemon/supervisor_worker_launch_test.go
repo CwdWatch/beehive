@@ -12,6 +12,33 @@ import (
 	"time"
 )
 
+func TestRecordCreatedWorkerPersistsSessionPathForReplay(t *testing.T) {
+	dir := t.TempDir()
+	descriptorPath := filepath.Join(dir, "worker.json")
+	sessionFile := filepath.Join(dir, "created.jsonl")
+	worker := NewResidentWorker("worker", WorkerDescriptor{}, descriptorPath)
+	summary, err := json.Marshal(map[string]string{"sessionId": "created", "sessionFile": sessionFile})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ops := supervisorWorkerLaunchOperations{supervisor: &Supervisor{}}
+	if err := ops.RecordCreatedWorker(t.Context(), worker, summary); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(descriptorPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var persisted WorkerDescriptor
+	if err := json.Unmarshal(raw, &persisted); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{"type": "create", "sessionPath": sessionFile}
+	if got := CreateCommandPayload(persisted.CreateCommand); !reflect.DeepEqual(got, want) {
+		t.Fatalf("replay payload = %v, want %v", got, want)
+	}
+}
+
 func TestWorkerLaunchEnvironmentOverlayAndDepthRemoval(t *testing.T) {
 	got := WorkerLaunchEnvironment(map[string]string{"base": "inherited", "replace": "base", "RLM_DEPTH": "7"}, map[string]string{"client": "yes", "replace": "client"}, map[string]string{"identity": "internal", "replace": "internal"})
 	want := map[string]string{"base": "inherited", "client": "yes", "identity": "internal", "replace": "internal"}
