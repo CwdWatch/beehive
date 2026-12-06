@@ -291,16 +291,24 @@ func SummarizeAttempt(attempt CompactionAttempt, options CompactOptions, bill *S
 	} else {
 		request := BuildSummarizationRequest(attempt.History, options.CustomInstructions, attempt.PreviousSummary, attempt.RecentStateAnchor)
 		history, err = SummaryCallWithRetry(attempt.SemanticCompaction, bill, model, attempt.SessionID, apiKey, headers, historyMax, request, options.SummaryDelta, options.Abort, "Summarization failed")
-		if err != nil {
-			return PreparedCompaction{}, err
-		}
 	}
 	if turnCh != nil {
-		result := <-turnCh
-		if result.err != nil {
-			return PreparedCompaction{}, result.err
+		var aborted <-chan struct{}
+		if options.Abort != nil {
+			aborted = options.Abort.Aborted()
 		}
-		turnPrefix = &result.slice
+		select {
+		case result := <-turnCh:
+			if err == nil && result.err != nil {
+				err = result.err
+			}
+			turnPrefix = &result.slice
+		case <-aborted:
+			return PreparedCompaction{}, agent.AbortedErrorValue()
+		}
+	}
+	if err != nil {
+		return PreparedCompaction{}, err
 	}
 	if err := agent.ThrowIfAbortedSignal(options.Abort); err != nil {
 		return PreparedCompaction{}, err
