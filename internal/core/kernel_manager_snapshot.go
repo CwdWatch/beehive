@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -127,7 +128,7 @@ func (i *Inner) freshCapture(pruneOversized bool) *SnapshotResult {
 	if !valid {
 		return nil
 	}
-	result := memo.result
+	result := cloneSnapshotResult(memo.result)
 	result.Pruned = nil
 	return &result
 }
@@ -155,8 +156,17 @@ func (i *Inner) recordCaptureFreshness(cfg KernelSnapshotConfig, result Snapshot
 	i.guardedMu.Lock()
 	defer i.guardedMu.Unlock()
 	if payload != nil && manifest != nil && i.guarded.freshnessEpoch == epoch && i.guarded.captureSequence == sequence {
-		i.guarded.captureFreshness = &CaptureFreshness{userExecutions: users, epoch: epoch, payloadStat: payload, manifestStat: manifest, result: result, liveOverCap: liveOverCap}
+		i.guarded.captureFreshness = &CaptureFreshness{userExecutions: users, epoch: epoch, payloadStat: payload, manifestStat: manifest, result: cloneSnapshotResult(result), liveOverCap: liveOverCap}
 	}
+}
+func cloneSnapshotResult(result SnapshotResult) SnapshotResult {
+	result.Saved = slices.Clone(result.Saved)
+	result.Skipped = slices.Clone(result.Skipped)
+	if result.Pruned != nil {
+		pruned := slices.Clone(*result.Pruned)
+		result.Pruned = &pruned
+	}
+	return result
 }
 func (i *Inner) performRestore(protocolRepair bool) *RestoreResult {
 	if i.options.Snapshot == nil {
