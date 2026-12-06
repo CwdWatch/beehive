@@ -172,9 +172,10 @@ func buildSessionContext(entries []types.FileEntry, leafID *string) SessionConte
 				}
 			}
 			if !summaryYieldsSnapshot {
-				for _, key := range []string{"harnessDigest", "harnessStateFingerprint"} {
-					if raw := compaction.Fields.Values[key]; len(raw) > 0 && string(raw) != "null" {
-						fields[key] = json.RawMessage(raw)
+				if digest := compaction.Fields.Values["harnessDigest"]; len(digest) > 0 && string(digest) != "null" {
+					fields["harnessDigest"] = json.RawMessage(digest)
+					if fingerprint := compaction.Fields.Values["harnessStateFingerprint"]; len(fingerprint) > 0 && string(fingerprint) != "null" {
+						fields["harnessStateFingerprint"] = json.RawMessage(fingerprint)
 					}
 				}
 			}

@@ -7,6 +7,19 @@ import (
 	"github.com/csmoke66/beehive/internal/types"
 )
 
+func TestBuildSessionContextOmitsFingerprintWithoutDigest(t *testing.T) {
+	entries := ParseSessionEntries(`{"type":"compaction","id":"c","parentId":null,"timestamp":"2024-01-01T00:00:00Z","summary":"Résumé","firstKeptEntryId":"","tokensBefore":42,"harnessStateFingerprint":"orphan"}`)
+	context := BuildSessionContext(entries, nil)
+	got, err := json.Marshal(context.Messages)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `[{"role":"compactionSummary","summary":"Résumé","tokensBefore":42,"retainedMessageCount":0,"timestamp":1704067200000}]`
+	if string(got) != want {
+		t.Fatalf("messages = %s, want %s", got, want)
+	}
+}
+
 func TestBuildSessionContextKeepsNewestKernelNotice(t *testing.T) {
 	oldID, newID := "old-kernel", "new-kernel"
 	entry := func(id, content string, parent *string) types.FileEntry {
