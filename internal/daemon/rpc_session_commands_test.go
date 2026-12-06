@@ -12,6 +12,56 @@ import (
 	"github.com/csmoke66/beehive/internal/types"
 )
 
+// These response fixtures follow Rust rpc/session_commands.rs: assistant text is
+// concatenated, while rename trims its input and returns no data field.
+func TestRPCSessionStringResponses(t *testing.T) {
+	manager := core.NewSessionManager(t.TempDir())
+	instance := agent.NewAgent(agent.AgentOptions{})
+	engine := &core.SessionEngine{Session: &core.AgentSession{Agent: instance, Session: manager}}
+	writer := NewLineWriter(&bytes.Buffer{})
+	defer writer.Close()
+	session := NewRPCSession(&RPCEngineHandle{Engine: engine}, nil, writer)
+	defer session.FireShutdown()
+	state := &RPCState{Session: session}
+	cases := []struct{ request, response string }{
+		{`{"type":"get_last_assistant_text","id":"a"}`, `{"type":"response","command":"get_last_assistant_text","id":"a","success":true,"data":{"text":null}}`},
+		{`{"type":"set_session_name","id":"b"}`, `{"type":"response","command":"set_session_name","id":"b","success":false,"error":"set_session_name requires a name"}`},
+		{`{"type":"set_session_name","name":"   "}`, `{"type":"response","command":"set_session_name","success":false,"error":"Session name cannot be empty"}`},
+		{`{"type":"set_session_name","name":"  my session  "}`, `{"type":"response","command":"set_session_name","success":true}`},
+	}
+	for _, tc := range cases {
+		parsed := RPCParseLine(tc.request)
+		if parsed.Command == nil {
+			t.Fatalf("parse %s: %#v", tc.request, parsed.ParseError)
+		}
+		got, handled := rpcSessionCommand(context.Background(), state, *parsed.Command)
+		var want map[string]any
+		if err := json.Unmarshal([]byte(tc.response), &want); err != nil {
+			t.Fatal(err)
+		}
+		raw, err := json.Marshal(got)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var normalized map[string]any
+		if err := json.Unmarshal(raw, &normalized); err != nil {
+			t.Fatal(err)
+		}
+		if !handled || !reflect.DeepEqual(normalized, want) {
+			t.Errorf("%s: got %s, want %s", tc.request, raw, tc.response)
+		}
+	}
+	if name := manager.GetSessionName(); name == nil || *name != "my session" {
+		t.Fatalf("session name = %v", name)
+	}
+	instance.SetMessages([]agent.AgentMessage{{Role: "assistant", Content: json.RawMessage(`[{"type":"text","text":"hello "},{"type":"thinking","thinking":"hidden"},{"type":"text","text":"world"}]`)}})
+	got, handled := rpcSessionCommand(context.Background(), state, RPCCommand{Command: "get_last_assistant_text"})
+	want := map[string]any{"type": "response", "command": "get_last_assistant_text", "success": true, "data": map[string]any{"text": "hello world"}}
+	if !handled || !reflect.DeepEqual(got, want) {
+		t.Fatalf("assistant text response = %#v", got)
+	}
+}
+
 func TestRPCUserEntryTextJoinsTextBlocks(t *testing.T) {
 	message := json.RawMessage(`{"role":"user","content":[{"type":"text","text":"first"},{"type":"image","data":"ignored","mimeType":"image/png"},{"type":"text","text":"second"}],"timestamp":1}`)
 	text, user := rpcUserEntryText(message)
