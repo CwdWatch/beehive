@@ -13,6 +13,42 @@ import (
 	"github.com/csmoke66/beehive/internal/core"
 )
 
+func TestWorkerPromptSegmentEditUpdatesLiveAndPersistedPrompt(t *testing.T) {
+	artifacts := t.TempDir()
+	base := "base prompt"
+	segments, err := core.OpenSessionPrompt(core.SystemPromptBreakdown{Assembled: base}, artifacts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	loop := agent.NewAgent(agent.AgentOptions{InitialState: agent.AgentInitialState{SystemPrompt: &base}})
+	built := &core.SessionEngine{Session: &core.AgentSession{Agent: loop, PromptSegments: segments}}
+	engine := &AgentSessionEngine{coreState: CoreSessionState{state: coreBuilt, handles: BuiltHandlesOf(built)}}
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "active"}, engine)
+	worker.Core.Created = true
+
+	response := worker.DispatchCommand(context.Background(), "session_prompt_segments", json.RawMessage(`{"edit":{"op":"add","name":"fixture","body":"new prompt"}}`))
+	if !response.Success {
+		t.Fatalf("edit failed: %v", response.Error)
+	}
+	raw, err := json.Marshal(response.Data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(raw) != `[{"name":"fixture","body":"new prompt","state":"added"}]` {
+		t.Fatalf("response = %s", raw)
+	}
+	if got := loop.State().SystemPrompt; got != "new prompt" {
+		t.Fatalf("live prompt = %q, want new prompt", got)
+	}
+	reopened, err := core.OpenSessionPrompt(core.SystemPromptBreakdown{Assembled: base}, artifacts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := reopened.Effective(); got != "new prompt" {
+		t.Fatalf("reopened prompt = %q, want new prompt", got)
+	}
+}
+
 func TestWorkerAbortBashCancelsCurrentRun(t *testing.T) {
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
 	worker.Core.Created = true

@@ -446,20 +446,23 @@ func (w *Worker) workerStateGetters() StateGetterCallbacks {
 			if built == nil || built.Session == nil || built.Session.Session == nil || built.Session.Session.PromptSegments == nil {
 				return nil, fmt.Errorf("prompt segments unavailable")
 			}
+			var segmentEdit *core.PromptSegmentEdit
 			if len(edit) > 0 && string(edit) != "null" {
-				var request struct {
-					Kind string `json:"kind"`
-					Name string `json:"name"`
-					Body string `json:"body"`
-				}
+				var request types.PromptSegmentEdit
 				if err := json.Unmarshal(edit, &request); err != nil {
 					return nil, err
 				}
-				if err := built.Session.Session.PromptSegments.Edit(core.PromptSegmentEdit{Kind: request.Kind, Name: request.Name, Body: request.Body}); err != nil {
-					return nil, err
-				}
+				segmentEdit = &core.PromptSegmentEdit{Kind: request.Op, Name: request.Name, Body: request.Body}
 			}
-			return json.Marshal(built.Session.Session.PromptSegments.List())
+			segments, err := built.Session.Session.EditPromptSegments(segmentEdit)
+			if err != nil {
+				return nil, err
+			}
+			rows := make([]types.SessionPromptSegment, 0, len(segments))
+			for _, segment := range segments {
+				rows = append(rows, types.SessionPromptSegment{Name: segment.Name, Body: segment.Body, State: types.PromptSegmentState(segment.State)})
+			}
+			return json.Marshal(rows)
 		},
 	}
 }
