@@ -147,12 +147,12 @@ of the historical local results substitutes for candidate or hosted verification
   harness state, scheduled jobs, worker records, recovery journals, auth store,
   inbox, and kernel state manifests, including unknown fields and ordering. The
   focused comparisons do not establish byte compatibility for all saved data.
-- [ ] Auth-store numeric values remain a confirmed difference. In an offline
-  synthetic comparison, the reference `serde_json` 1.0.154 rejected `1e400`,
-  serialized `1e-400` as `0.0`, and serialized `1e2` as `100.0`. The Go auth
-  store accepted all three and retained their original spellings. A fix needs
-  a Rust-derived fixture covering range, rounding, integer boundaries, and
-  ordering; converting through Go `float64` alone has not been verified.
+- [x] Auth-store numeric parsing and canonical output now match the 54-case
+  `internal/core/testdata/serde-json-numbers.jsonl` corpus captured from
+  `serde_json` 1.0.154. Offline differential checks matched 5,041 parser cases
+  and 199,890 finite float encodings. This does not establish general auth-store
+  byte parity; duplicate keys with an invalid overwritten value still need
+  separate verification.
 
 ### Protocols
 

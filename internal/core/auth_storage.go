@@ -341,6 +341,18 @@ func normalizeAuthValue(raw json.RawMessage) (json.RawMessage, error) {
 			return nil, err
 		}
 		return json.Marshal(value)
+	case '-', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9':
+		kind, integer, value, err := parseAuthNumber(string(raw))
+		if err != nil {
+			return nil, err
+		}
+		if kind == 'f' {
+			return json.RawMessage(formatAuthFloat(value)), nil
+		}
+		if kind == 'i' {
+			return json.RawMessage("-" + strconv.FormatUint(integer, 10)), nil
+		}
+		return json.RawMessage(strconv.FormatUint(integer, 10)), nil
 	default:
 		return raw, nil
 	}
