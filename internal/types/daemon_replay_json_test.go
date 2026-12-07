@@ -16,6 +16,18 @@ func TestDaemonReplayIgnoresCaseVariantFields(t *testing.T) {
 	}
 }
 
+func TestDaemonResumeCursorIgnoresCaseVariantFields(t *testing.T) {
+	var cursor DaemonResumeCursor
+	raw := `{"generation":"g","sequence":3,"Sequence":9,"ActiveSessionId":"unknown"}`
+	if err := json.Unmarshal([]byte(raw), &cursor); err != nil {
+		t.Fatal(err)
+	}
+	out, err := json.Marshal(cursor)
+	if err != nil || string(out) != `{"generation":"g","sequence":3}` {
+		t.Fatalf("resume cursor: %s, %v", out, err)
+	}
+}
+
 func TestDaemonReplayInfoWire(t *testing.T) {
 	valid := `{"status":"unavailable","fromSequence":1,"toSequence":5,"fromCursor":{"generation":"g","sequence":1},"toCursor":{"generation":"g","sequence":5},"reason":"event_replay_not_available"}`
 	var info DaemonReplayInfo

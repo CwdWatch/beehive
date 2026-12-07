@@ -47,6 +47,34 @@ func (v *DaemonReplayInfo) UnmarshalJSON(raw []byte) error {
 	return nil
 }
 
+func (v *DaemonResumeCursor) UnmarshalJSON(raw []byte) error {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return err
+	}
+	if fields == nil {
+		return fmt.Errorf("expected resume cursor object")
+	}
+	for key := range fields {
+		switch key {
+		case "activeSessionId", "generation", "sequence", "eventSequence":
+		default:
+			delete(fields, key)
+		}
+	}
+	filtered, err := json.Marshal(fields)
+	if err != nil {
+		return err
+	}
+	type alias DaemonResumeCursor
+	var decoded alias
+	if err := json.Unmarshal(filtered, &decoded); err != nil {
+		return err
+	}
+	*v = DaemonResumeCursor(decoded)
+	return nil
+}
+
 func (v *DaemonEventCursor) UnmarshalJSON(raw []byte) error {
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &fields); err != nil {
