@@ -249,7 +249,7 @@ func BuildAutonomousGateFailureContinuation(failure AgentAutonomousGateFailure, 
 	if failure.Output != "" {
 		output = "\nOutput:\n" + failure.Output + "\n"
 	}
-	return "[autonomous-continuation: gate-failed]\n\nAutonomous quality gate failed (attempt " + fmt.Sprint(failure.Attempt) + "/" + fmt.Sprint(maxRetries) + "): `" + failure.Command + "` " + failure.ExitText + ".\n" + output + "\nContinue working. Fix the failure, then produce terminal evidence. Timestamp: " + FormatISO(int64(timestamp)) + "."
+	return "[autonomous-continuation: gate-failed]\n\nAutonomous quality gate failed (attempt " + fmt.Sprint(failure.Attempt) + "/" + fmt.Sprint(maxRetries) + "): `" + failure.Command + "` " + failure.ExitText + ".\n" + output + "\n\nContinue working. Fix the failure, then produce terminal evidence. Timestamp: " + FormatISO(int64(timestamp)) + "."
 }
 
 func AutonomousContinuationText(state *AutonomousRuntimeState) string {

@@ -61,3 +61,19 @@ func TestAutonomousStateDefaultsAndEnableReset(t *testing.T) {
 		t.Fatalf("enable %#v", s)
 	}
 }
+
+func TestGateFailureContinuationMatchesRust(t *testing.T) {
+	for _, tc := range []struct {
+		name, output, want string
+	}{
+		{"with output", "boom\nsecond line", "[autonomous-continuation: gate-failed]\n\nAutonomous quality gate failed (attempt 2/3): `make check` exited with code 1.\n\nOutput:\nboom\nsecond line\n\n\nContinue working. Fix the failure, then produce terminal evidence. Timestamp: 1970-01-01T00:00:00.000Z."},
+		{"without output", "", "[autonomous-continuation: gate-failed]\n\nAutonomous quality gate failed (attempt 2/3): `make check` exited with code 1.\n\n\nContinue working. Fix the failure, then produce terminal evidence. Timestamp: 1970-01-01T00:00:00.000Z."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			failure := AgentAutonomousGateFailure{Command: "make check", Attempt: 2, ExitText: "exited with code 1", Output: tc.output}
+			if got := BuildAutonomousGateFailureContinuation(failure, 3, 0); got != tc.want {
+				t.Fatalf("continuation bytes mismatch\ngot:  %q\nwant: %q", got, tc.want)
+			}
+		})
+	}
+}
