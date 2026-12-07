@@ -219,6 +219,20 @@ func TestRPCLiveSessionStatsInMemorySession(t *testing.T) {
 	}
 }
 
+func TestRPCLiveSessionStatsContextUsageFloatWire(t *testing.T) {
+	manager := core.NewSessionManager(t.TempDir())
+	messages := []json.RawMessage{json.RawMessage(`{"role":"user","content":"x"}`)}
+	stats := rpcLiveSessionStats(manager, messages, 2_000_000)
+	raw, err := json.Marshal(stats.ContextUsage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"tokens":1,"contextWindow":2000000,"percent":0.000049999999999999996}`
+	if string(raw) != want {
+		t.Fatalf("context usage = %s, want %s", raw, want)
+	}
+}
+
 func TestRPCSessionStatsTypedWire(t *testing.T) {
 	cost, percent := json.Number("1.0"), json.Number("50.0")
 	stats := rpcSessionStats{SessionID: "id", Tokens: rpcStatsTokens{Input: 2, Total: 2}, Cost: &cost, ContextUsage: &rpcStatsContextUsage{Tokens: 2, ContextWindow: 4, Percent: &percent}}

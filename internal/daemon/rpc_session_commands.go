@@ -476,11 +476,7 @@ func rpcLiveSessionStats(manager *core.SessionManager, messages []json.RawMessag
 		percent := float64(tokens) / float64(contextWindow) * 100
 		var encoded *json.Number
 		if !math.IsInf(percent, 0) && !math.IsNaN(percent) {
-			value := strconv.FormatFloat(percent, 'g', -1, 64)
-			if !strings.ContainsAny(value, ".eE") {
-				value += ".0"
-			}
-			number := json.Number(value)
+			number := json.Number(types.FormatSerdeJSONFloat(percent))
 			encoded = &number
 		}
 		result.ContextUsage = &rpcStatsContextUsage{Tokens: tokens, ContextWindow: contextWindow, Percent: encoded}
