@@ -48,6 +48,82 @@ func TestWorkerProcessIdentityGoneRequiresPositiveEvidence(t *testing.T) {
 	}
 }
 
+func TestRegisteredAdoptionPreservesOpaqueFieldsDuringIdentityRepair(t *testing.T) {
+	dir := t.TempDir()
+	socket := filepath.Join(dir, "daemon.sock")
+	supervisor, err := NewSupervisor(SupervisorOptions{AgentDir: dir, SocketPath: socket})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(supervisor.descriptorDir, "worker.json")
+	descriptor := WorkerDescriptor{
+		Version: 2, WorkerID: "worker", PID: uint64(os.Getpid()),
+		SocketPath: filepath.Join(dir, "missing.sock"), SupervisorSocketPath: socket,
+		AuthenticationToken: "token", RootActiveSessionID: "worker", Lifecycle: "ready",
+		Rest: map[string]json.RawMessage{"futureField": json.RawMessage(`{"nested":[1,true]}`)},
+	}
+	if err := PersistWorker(path, descriptor); err != nil {
+		t.Fatal(err)
+	}
+	moved := filepath.Join(dir, "moved.jsonl")
+	if err := WriteIdentityPending(path, "moved", moved, "9999-12-04T00:00:01.000Z"); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, _ = supervisor.adoptRegisteredWorker(ctx, WorkerRegistration{ActiveSessionID: "worker", PID: os.Getpid()}, "token")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var persisted map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &persisted); err != nil {
+		t.Fatal(err)
+	}
+	var future struct {
+		Nested []any `json:"nested"`
+	}
+	if string(persisted["sessionFile"]) != `"`+moved+`"` || json.Unmarshal(persisted["futureField"], &future) != nil || len(future.Nested) != 2 || future.Nested[0] != float64(1) || future.Nested[1] != true {
+		t.Fatalf("identity repair lost descriptor data: %s", raw)
+	}
+}
+
+func TestLoadedWorkerPreservesOpaqueFieldsDuringLifecycleMutation(t *testing.T) {
+	dir := t.TempDir()
+	socket := filepath.Join(dir, "daemon.sock")
+	path := filepath.Join(dir, "worker.json")
+	descriptor := WorkerDescriptor{
+		Version: 2, WorkerID: "worker", PID: uint64(os.Getpid()), SocketPath: filepath.Join(dir, "worker.sock"),
+		SupervisorSocketPath: socket, AuthenticationToken: "token", RootActiveSessionID: "worker", Lifecycle: "ready",
+		Rest: map[string]json.RawMessage{"futureField": json.RawMessage(`{"nested":[1,true]}`)},
+	}
+	if err := PersistWorker(path, descriptor); err != nil {
+		t.Fatal(err)
+	}
+	descriptors, err := LoadDescriptors(dir, socket)
+	if err != nil || len(descriptors) != 1 {
+		t.Fatalf("load descriptors: %v, %v", descriptors, err)
+	}
+	resident := NewResidentWorker("worker", descriptors[0], path)
+	if err := resident.UpdateDescriptor(func(d *WorkerDescriptor) error { d.Lifecycle = "recovering"; return nil }, PersistWorker); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got WorkerProcessDescriptor
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	var future struct {
+		Nested []any `json:"nested"`
+	}
+	if got.Lifecycle != "recovering" || json.Unmarshal(got.Rest.Values["futureField"], &future) != nil || len(future.Nested) != 2 || future.Nested[0] != float64(1) || future.Nested[1] != true {
+		t.Fatalf("lifecycle update lost descriptor data: %s", raw)
+	}
+}
+
 func TestAdoptionChecksArchiveStateOfRepairedIdentity(t *testing.T) {
 	dir := t.TempDir()
 	socket := filepath.Join(dir, "daemon.sock")
