@@ -189,6 +189,14 @@ extracted tree with cached Go dependencies and a private pre-seeded Python
 runtime. This did not test packaged binaries, first-time Python bootstrap,
 the installer, or hosted targets.
 
+At `28b17ffb8`, local `make package` built the Linux x86-64 `1.2.3` binary
+archive with SHA-256 `81bd3f2e525b5a57f20aac217f80acc2925e668b84916f071f9a9c9a66aa72d3`.
+The archive and executable hashes matched `binaries.json`. All 24 packaged
+runtime files, 12 notices, both catalogs, and the root license and README
+matched the checkout byte for byte. The extracted binary reported `1.2.3`
+in a private environment. This did not verify worker startup, Python
+bootstrap, browser behavior, the installer, or hosted release jobs.
+
 At `19f04076554574d6578e81b75cd822420f65fbf6`, the Linux x86-64 `1.2.3`
 binary archive built with `make package` and verified as
 `58d9a1e25d9ef06f7af16e7902569f806f52796af4e1f1337ff7d2bc24e720d2`.
