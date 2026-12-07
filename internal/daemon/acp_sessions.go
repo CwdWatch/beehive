@@ -3,6 +3,7 @@ package daemon
 import (
 	"encoding/json"
 	"math"
+	"strconv"
 	"strings"
 )
 
@@ -42,6 +43,11 @@ func number(v any) float64 {
 		}
 	case uint64:
 		return float64(n)
+	case json.Number:
+		value, err := strconv.ParseUint(string(n), 10, 64)
+		if err == nil {
+			return float64(value)
+		}
 	}
 	return 0
 }
