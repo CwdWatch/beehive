@@ -34,10 +34,14 @@ func (s *appState) info(w http.ResponseWriter, r *http.Request) {
 		ExportDir  string `json:"exportDir"`
 		UploadDir  string `json:"uploadDir"`
 	}{s.options.Version, s.options.Cwd, s.options.AgentDir, s.options.SocketPath, filepath.Join(s.scratch, "exports"), filepath.Join(s.scratch, "uploads")}
+	writeSerdeJSON(w, info)
+}
+
+func writeSerdeJSON(w http.ResponseWriter, value any) {
 	var body bytes.Buffer
 	encoder := json.NewEncoder(&body)
 	encoder.SetEscapeHTML(false)
-	if err := encoder.Encode(info); err != nil {
+	if err := encoder.Encode(value); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
@@ -233,7 +237,7 @@ func (s *appState) groups(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
 		entries, e := os.ReadDir(dir)
 		if os.IsNotExist(e) {
-			writeJSON(w, map[string]string{})
+			writeSerdeJSON(w, map[string]string{})
 			return
 		}
 		if e != nil {
@@ -261,7 +265,7 @@ func (s *appState) groups(w http.ResponseWriter, r *http.Request) {
 				m[id] = string(b)
 			}
 		}
-		writeJSON(w, m)
+		writeSerdeJSON(w, m)
 		return
 	}
 	var q struct {
