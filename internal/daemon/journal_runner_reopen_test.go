@@ -1,0 +1,109 @@
+package daemon
+
+import (
+	"context"
+	"encoding/json"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+type recoverySettledEngine struct {
+	*ScriptedEngine
+	emitted chan struct{}
+	release chan struct{}
+}
+
+func (e *recoverySettledEngine) RunPrompt(ctx context.Context, request PromptRequest, emit func(EngineEvent) bool) error {
+	payload, _ := json.Marshal(map[string]any{"message": map[string]any{"role": "user", "content": request.Message, "timestamp": 1}})
+	emit(EngineEvent{Type: "user_message", Payload: payload})
+	close(e.emitted)
+	select {
+	case <-e.release:
+	case <-ctx.Done():
+	}
+	return nil
+}
+
+func TestJoinedRunnerRecoveryReopensSettledTurnAndPendingQueue(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "recovery.jsonl")
+	store := NewSessionFile(dir, nil, 0)
+	store.Path = filepath.Join(dir, "session.jsonl")
+	if err := store.Rewrite(); err != nil {
+		t.Fatal(err)
+	}
+	base, err := NewScriptedEngine(json.RawMessage(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine := &recoverySettledEngine{ScriptedEngine: base, emitted: make(chan struct{}), release: make(chan struct{})}
+	w := NewWorker(WorkerConfig{ActiveSessionID: "active", RecoveryJournalPath: path, AgentDir: dir}, engine)
+	w.Core.Created, w.Core.Store = true, store
+	w.recoveryMu.Lock()
+	_, err = w.recoveryJournalLocked()
+	w.recoveryMu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := w.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer w.Stop()
+	done := make(chan TurnSettle, 1)
+	if err := w.Enqueue(LaneFollowUp, QueuedItem{Message: "settled user", Policy: TurnDirect, Done: done}); err != nil {
+		t.Fatal(err)
+	}
+	w.checkpointQueueRecovery(QueueCheckpoint{Admitted: true, Operation: "follow_up_queued"})
+	select {
+	case <-engine.emitted:
+	case <-ctx.Done():
+		t.Fatal("turn did not emit")
+	}
+	w.Mu.Lock()
+	w.Core.QueuedInputSuspended = true
+	w.Core.FollowUp = append(w.Core.FollowUp, QueuedItem{Message: "pending user", Policy: TurnDirect, Priority: PriorityHuman})
+	w.Mu.Unlock()
+	w.checkpointQueueRecovery(QueueCheckpoint{Admitted: true, Operation: "follow_up_queued"})
+	close(engine.release)
+	select {
+	case turn := <-done:
+		if turn.Kind != TurnCompleted || turn.acceptedRows != 1 {
+			t.Fatalf("settle: %+v", turn)
+		}
+	case <-ctx.Done():
+		t.Fatal("turn did not settle")
+	}
+	w.Stop()
+	if err := w.RecordShutdownRecovery(); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.closeRecoveryJournal(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := OpenSessionFile(store.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	count := 0
+	for _, raw := range reopened.Messages() {
+		var m struct{ Role, Content string }
+		if json.Unmarshal(raw, &m) == nil && m.Role == "user" && m.Content == "settled user" {
+			count++
+		}
+	}
+	if count != 1 {
+		t.Fatalf("reopened user turn count = %d, messages = %s", count, reopened.Messages())
+	}
+	journal, err := OpenWorkerRecoveryJournal(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer journal.Close()
+	steering, follow, suspended, err := restoreQueueSnapshot(journal, "active")
+	if err != nil || !suspended || len(steering) != 0 || len(follow) != 1 || follow[0].Message != "pending user" || follow[0].Priority != PriorityHuman || follow[0].Policy != TurnDirect {
+		t.Fatalf("reopened queue: steering=%+v follow=%+v suspended=%v err=%v", steering, follow, suspended, err)
+	}
+}
