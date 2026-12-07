@@ -146,6 +146,15 @@ omitted the two retained-output counters at creation and reported zero once
 settled. The decoded summaries matched after normalizing generated fields
 and `model.api`. This does not establish unnormalized byte parity.
 
+At `c77ea0f6c`, two checksum-verified Linux x86-64 packages were tested.
+The `1.2.3` package (`835fd21f7050c9c78788c6741566f78cf39d956ba82962b50a562accf0004fe3`)
+passed the extracted worker and seeded offline Python provenance verifiers.
+The `0.10.5` package (`1e693237381316b3ab7db26d668cca693ddf5ca8a3f86998e0668d936ba6b97a`)
+passed both packaged Chromium scripts: restart recovery, no-session cleanup,
+and direct and alternate saved-session continuation. These are local results
+from the same source commit, not checks of the same package bytes, a hosted
+native rehearsal, or an empty-cache bootstrap.
+
 ## Cutover checklist
 
 This checklist maps to PLAN.md's Compatibility requirements. A checked item records
