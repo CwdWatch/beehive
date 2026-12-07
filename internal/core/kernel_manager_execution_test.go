@@ -7,6 +7,47 @@ import (
 	"time"
 )
 
+func TestRepeatedExecutionSettlementReleasesBuffers(t *testing.T) {
+	i := NewInner(KernelManagerOptions{})
+	execution := &activeExecution{buffers: &ExecBuffers{}, started: time.Now()}
+	i.resolveExecution(execution, false)
+	i.resolveExecution(execution, false)
+	if !execution.buffersMu.TryLock() {
+		t.Fatal("repeated settlement left buffers locked")
+	}
+	execution.buffersMu.Unlock()
+}
+
+func TestRejectSettledExecutionDoesNotPublishAnotherOutcome(t *testing.T) {
+	i := NewInner(KernelManagerOptions{})
+	execution := &activeExecution{
+		buffers:  &ExecBuffers{},
+		started:  time.Now(),
+		resultTx: make(chan executionOutcome, 1),
+	}
+	i.resolveExecution(execution, false)
+	<-execution.resultTx
+	i.guarded.activeExecution = execution
+	i.rejectActiveExecution("rejected")
+	select {
+	case outcome := <-execution.resultTx:
+		t.Fatalf("rejection published a second outcome: %#v", outcome)
+	default:
+	}
+}
+
+func TestRejectExecutionClosesDone(t *testing.T) {
+	i := NewInner(KernelManagerOptions{})
+	execution := &activeExecution{buffers: &ExecBuffers{}, done: make(chan struct{})}
+	i.guarded.activeExecution = execution
+	i.rejectActiveExecution("rejected")
+	select {
+	case <-execution.done:
+	default:
+		t.Fatal("rejection did not close done")
+	}
+}
+
 func TestCellTimeoutIsNotUserCancellation(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		i := NewInner(KernelManagerOptions{})

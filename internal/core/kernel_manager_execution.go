@@ -110,16 +110,31 @@ func (i *Inner) rejectActiveExecution(message string) {
 	execution := i.guarded.activeExecution
 	i.guarded.activeExecution = nil
 	i.guardedMu.Unlock()
+	i.rejectDetachedExecution(execution, message)
+}
+func (i *Inner) rejectDetachedExecution(execution *activeExecution, message string) {
 	if execution == nil {
 		return
 	}
 	execution.buffersMu.Lock()
+	if execution.buffers.settled {
+		execution.buffersMu.Unlock()
+		i.notifyActiveExecutionIdle()
+		return
+	}
 	execution.buffers.settled = true
 	execution.buffersMu.Unlock()
 	if execution.resultTx != nil {
 		select {
 		case execution.resultTx <- executionOutcome{err: fmt.Errorf("%s", message)}:
 		default:
+		}
+	}
+	if execution.done != nil {
+		select {
+		case <-execution.done:
+		default:
+			close(execution.done)
 		}
 	}
 	i.notifyActiveExecutionIdle()
@@ -225,6 +240,8 @@ func (i *Inner) resolveExecution(execution *activeExecution, clearActive bool) {
 				close(execution.done)
 			}
 		}
+	} else {
+		execution.buffersMu.Unlock()
 	}
 	if didClear {
 		i.notifyActiveExecutionIdle()

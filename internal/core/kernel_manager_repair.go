@@ -24,12 +24,12 @@ func (i *Inner) currentGeneration() uint64 {
 	return i.guarded.lifecycle.generation()
 }
 func (i *Inner) failProtocolFrame(generation uint64, diagnostic string) {
-	if i.startStale(generation) {
-		return
-	}
-	i.appendDiagnostic(diagnostic)
 	message := "Kernel protocol error: " + diagnostic
 	i.guardedMu.Lock()
+	if i.guarded.lifecycle.generation() != generation {
+		i.guardedMu.Unlock()
+		return
+	}
 	starting := i.guarded.lifecycle.startingMut()
 	var ready chan ProtocolReadyResult
 	if starting != nil {
@@ -37,14 +37,17 @@ func (i *Inner) failProtocolFrame(generation uint64, diagnostic string) {
 		ready = starting.readyTx
 		starting.readyTx = nil
 	}
+	execution := i.guarded.activeExecution
+	i.guarded.activeExecution = nil
 	i.guardedMu.Unlock()
+	i.appendDiagnostic(diagnostic)
 	if ready != nil {
 		select {
 		case ready <- ProtocolReadyResult{err: fmt.Errorf("%s", message)}:
 		default:
 		}
 	}
-	i.rejectActiveExecution(message)
+	i.rejectDetachedExecution(execution, message)
 	i.repairMu.Lock()
 	i.guardedMu.Lock()
 	if i.shutdownMemo != nil || !i.guarded.lifecycle.isRunning() || i.guarded.lifecycle.generation() != generation {
