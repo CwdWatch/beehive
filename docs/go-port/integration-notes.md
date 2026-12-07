@@ -223,6 +223,15 @@ other's unmodified created file; the resulting bytes matched the same-origin
 cancellation without normalization. This did not exercise per-session
 artifacts, claims, scheduler dispatch, or concurrent writes.
 
+At Go `bf5077c89` and Rust `22079bbbf`, a follow-up fixture started both
+stores from identical copies of the Go-created job. At its fixed due time,
+both claimed it and persisted the same bytes except for the generated
+UUIDv4 dispatch ID. Each store settled a copy of the other store's claim
+at the same fixed time. Each result matched the corresponding same-origin
+settlement byte for byte without normalization: one recorded run, no
+pending claim. This exercised persisted claim and settlement, not the live
+scheduler, job execution, per-session artifacts, or concurrent writers.
+
 ## Cutover checklist
 
 This checklist maps to PLAN.md's Compatibility requirements. A checked item records
