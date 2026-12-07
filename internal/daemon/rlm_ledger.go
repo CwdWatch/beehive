@@ -431,6 +431,9 @@ func (l *RLMChildLedger) appendRecord(record map[string]any, wire any) error {
 			}
 		}
 		record["parent"], record["child"] = CanonicalSessionPath(parent), canonicalChild
+		if spawn, ok := wire.(*spawnLedgerRecord); ok {
+			spawn.Parent, spawn.Child = record["parent"].(string), canonicalChild
+		}
 	}
 	payload, err := json.Marshal(wire)
 	if err != nil {
@@ -883,12 +886,23 @@ func (l *RLMChildLedger) foldDeletedChildrenUncached(edges []ReplayLedgerEdge) (
 	return result, nil
 }
 
+type spawnLedgerRecord struct {
+	Version int            `json:"v"`
+	Op      string         `json:"op"`
+	At      string         `json:"at"`
+	ChildID string         `json:"childId"`
+	Parent  string         `json:"parent"`
+	Child   string         `json:"child"`
+	Depth   uint32         `json:"depth"`
+	Name    string         `json:"name"`
+	Factory *RlmFactoryTag `json:"factory,omitempty"`
+}
+
 func (l *RLMChildLedger) AppendSpawn(input RlmSpawnInput) error {
-	record := map[string]any{"op": "spawn", "at": NowISO(), "childId": input.ChildID, "parent": input.Parent, "child": input.Child, "depth": input.Depth, "name": input.Name}
-	if input.Factory != nil {
-		record["factory"] = input.Factory
-	}
-	return l.Append(record)
+	at := NowISO()
+	record := map[string]any{"op": "spawn", "at": at, "childId": input.ChildID, "parent": input.Parent, "child": input.Child, "depth": input.Depth, "name": input.Name}
+	wire := &spawnLedgerRecord{Version: 1, Op: "spawn", At: at, ChildID: input.ChildID, Parent: input.Parent, Child: input.Child, Depth: input.Depth, Name: input.Name, Factory: input.Factory}
+	return l.appendRecord(record, wire)
 }
 
 func (l *RLMChildLedger) AppendRename(childID, childFile, name string) error {
