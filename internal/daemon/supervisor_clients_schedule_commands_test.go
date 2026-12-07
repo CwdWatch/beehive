@@ -100,6 +100,88 @@ func TestCronCatalogListsAllWorkerSessionJobs(t *testing.T) {
 	}
 }
 
+func TestCronCancelFindsChildJobInWorkerCatalog(t *testing.T) {
+	dir := t.TempDir()
+	worker := NewResidentWorker("worker", WorkerDescriptor{Lifecycle: "ready", RootActiveSessionID: "root"}, "")
+	registry := NewSessionRegistry()
+	registry.Insert(worker)
+	supervisor := &Supervisor{registry: registry, options: SupervisorOptions{AgentDir: dir}, subscribers: NewSessionSubscribers()}
+	epoch := worker.BeginConnection()
+	server, client := net.Pipe()
+	t.Cleanup(func() { _ = server.Close(); _ = client.Close() })
+	t.Cleanup(func() { supervisor.NoteWorkerConnectionLost(context.Background(), worker, epoch) })
+	if err := supervisor.InstallAuthenticatedWorkerConnection(context.Background(), worker, epoch, server, types.NewPrivateFrameReader(server, types.DefaultPrivateFrameLimits), false); err != nil {
+		t.Fatal(err)
+	}
+	worker.Transition(SessionCreated)
+	workerResult := make(chan error, 1)
+	go func() {
+		reader := types.NewPrivateFrameReader(client, types.DefaultPrivateFrameLimits)
+		for i := 0; i < 2; i++ {
+			frame, ok, err := reader.ReadFrame()
+			if err != nil || !ok {
+				workerResult <- fmt.Errorf("read frame: %v", err)
+				return
+			}
+			var header struct {
+				RequestID   string `json:"requestId"`
+				CommandType string `json:"commandType"`
+			}
+			var payload map[string]any
+			if err = json.Unmarshal(frame.Header, &header); err == nil {
+				err = json.Unmarshal(frame.Payload, &payload)
+			}
+			if err != nil {
+				workerResult <- err
+				return
+			}
+			var data any
+			if i == 0 {
+				jobs := []core.AgentCronJob{}
+				if _, selected := payload["activeSessionId"]; !selected {
+					jobs = append(jobs, core.AgentCronJob{ID: "child-job", ActiveSessionID: "child", Status: core.JobStatusActive})
+				}
+				data = map[string]any{"jobs": jobs}
+			} else {
+				if header.CommandType != "cron_cancel" || payload["jobId"] != "child-job" {
+					workerResult <- fmt.Errorf("unexpected cancel: %s", frame.Payload)
+					return
+				}
+				data = map[string]any{"job": map[string]any{"id": "child-job"}}
+			}
+			responseHeader, _ := json.Marshal(map[string]any{"outboundType": "response", "requestId": header.RequestID, "ok": true})
+			responsePayload, _ := json.Marshal(map[string]any{"id": header.RequestID, "command": header.CommandType, "success": true, "data": data})
+			encoded, err := types.EncodePrivateFrame(responseHeader, responsePayload, types.DefaultPrivateFrameLimits)
+			if err == nil {
+				_, err = client.Write(encoded)
+			}
+			if err != nil {
+				workerResult <- err
+				return
+			}
+		}
+		workerResult <- nil
+	}()
+	request := clientCommandContext{ctx: context.Background(), envelope: ParsedDaemonCommand{ID: "request", Type: "cron_cancel", Command: json.RawMessage(`{"jobId":"child-job"}`)}}
+	result, handled := supervisor.executeScheduleClientCommand(request)
+	if !handled || len(result.Frames) != 1 {
+		t.Fatalf("result=%+v handled=%v", result, handled)
+	}
+	var response struct {
+		Success bool   `json:"success"`
+		Error   string `json:"error"`
+	}
+	if err := json.Unmarshal(result.Frames[0], &response); err != nil {
+		t.Fatal(err)
+	}
+	if !response.Success {
+		t.Fatalf("cancel failed: %s", response.Error)
+	}
+	if err := <-workerResult; err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestContextHealthThresholdMustBeFiniteAndNonnegative(t *testing.T) {
 	for _, value := range []float64{-1, math.Inf(1), math.Inf(-1), math.NaN()} {
 		if validContextHealthThreshold(&value) {

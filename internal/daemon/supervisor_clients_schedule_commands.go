@@ -196,7 +196,7 @@ func (s *Supervisor) executeScheduleClientCommand(request clientCommandContext) 
 		}
 		_ = json.Unmarshal(request.envelope.Command, &cancel)
 		for _, worker := range s.LiveWorkersInCreationOrder() {
-			listing, _ := json.Marshal(map[string]any{"type": "cron_list", "activeSessionId": worker.Descriptor.RootActiveSessionID, "includeInactive": true})
+			listing, _ := json.Marshal(map[string]any{"type": "cron_list", "includeInactive": true})
 			listReply, listErr := s.RouteCommandReady(request.ctx, worker, "cron_list", listing, 5*time.Second, ClientRequest)
 			if listErr != nil {
 				continue
