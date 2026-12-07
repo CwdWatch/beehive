@@ -20,6 +20,7 @@ func (i *Inner) startHostRequest(requestID string, data json.RawMessage) {
 		delete(i.handledHostRequestIDs, oldest)
 	}
 	i.hostRequests.Add(1)
+	writeReply := i.writeProtocolFrame
 	i.guardedMu.Unlock()
 	go func() {
 		defer i.hostRequests.Done()
@@ -36,11 +37,11 @@ func (i *Inner) startHostRequest(requestID string, data json.RawMessage) {
 			ID   string          `json:"id"`
 			Data json.RawMessage `json:"data"`
 		}{"host_reply", requestID, reply})
-		if i.writeProtocolFrame == nil {
+		if writeReply == nil {
 			i.appendDiagnostic(fmt.Sprintf("failed to send host request reply for %s: kernel writer unavailable", requestID))
 			return
 		}
-		if writeErr := i.writeProtocolFrame(frame); writeErr != nil {
+		if writeErr := writeReply(frame); writeErr != nil {
 			i.appendDiagnostic(fmt.Sprintf("failed to send host request reply for %s: %v", requestID, writeErr))
 		}
 	}()
