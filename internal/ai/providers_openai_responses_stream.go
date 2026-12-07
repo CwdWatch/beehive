@@ -439,15 +439,10 @@ func (p *ResponsesStreamProcessor) HandleEvent(event map[string]any) error {
 			if argsText == "" {
 				argsText = p.state.arguments[idx]
 			}
-			var args map[string]json.RawMessage
-			_ = json.Unmarshal([]byte(argsText), &args)
-			ordered := shared.NewOrderedObject()
-			for k, v := range args {
-				ordered.Set(k, v)
-			}
-			call := &shared.ToolCall{ID: responsesStringValue(item["call_id"]) + "|" + responsesStringValue(item["id"]), Name: responsesStringValue(item["name"]), Arguments: ordered}
+			call := &shared.ToolCall{ID: responsesStringValue(item["call_id"]) + "|" + responsesStringValue(item["id"]), Name: responsesStringValue(item["name"]), Arguments: shared.NewOrderedObject()}
 			p.output.Content = append(p.output.Content, shared.AssistantContentBlock{Type: "toolCall", ToolCall: call})
 			ci = len(p.output.Content) - 1
+			p.setToolArgs(ci, argsText)
 			p.push("toolcall_end", map[string]any{"contentIndex": uint64(ci), "toolCall": call, "partial": p.partial()})
 			break
 		}
@@ -487,7 +482,7 @@ func (p *ResponsesStreamProcessor) HandleEvent(event map[string]any) error {
 			if block.ToolCall == nil {
 				break
 			}
-			p.setToolArgs(ci, responsesStringValue(item["arguments"]))
+			p.setToolArgs(ci, p.state.arguments[idx])
 			p.push("toolcall_end", map[string]any{"contentIndex": uint64(ci), "toolCall": block.ToolCall, "partial": p.partial()})
 		}
 	case "response.completed", "response.incomplete", "response.done":
@@ -516,11 +511,11 @@ func (p *ResponsesStreamProcessor) setToolArgs(index int, raw string) {
 	if err != nil {
 		return
 	}
-	if json.Unmarshal(encoded, &ordered) != nil {
-		return
+	if json.Unmarshal(encoded, &ordered) == nil {
+		p.output.Content[index].ToolCall.Arguments = ordered
 	}
-	p.output.Content[index].ToolCall.Arguments = ordered
 }
+
 func (p *ResponsesStreamProcessor) settlePartialToolCalls() {
 	for outputIndex, raw := range p.state.arguments {
 		contentIndex, ok := p.state.outputContent[outputIndex]

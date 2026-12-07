@@ -166,3 +166,39 @@ data: {"type":"response.completed","response":{"status":"completed","usage":{"in
 		t.Fatalf("arguments = %s", args)
 	}
 }
+
+func TestResponsesToolArgumentsPreservePartialAndDone(t *testing.T) {
+	for _, standalone := range []bool{false, true} {
+		writer, _ := CreateAssistantMessageEventStream()
+		p := NewResponsesStreamProcessor(Model{Api: APIOpenAIResponses}, writer)
+		if !standalone {
+			for _, event := range []map[string]any{
+				{"type": "response.output_item.added", "output_index": 0, "item": map[string]any{"type": "function_call", "id": "f", "call_id": "c", "name": "lookup", "arguments": ""}},
+				{"type": "response.function_call_arguments.delta", "output_index": 0, "delta": `{"z":9007199254740993,"a":[{"y":2,"b":"x`},
+			} {
+				if err := p.HandleEvent(event); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got, _ := json.Marshal(p.output.Content[0].ToolCall.Arguments)
+			if string(got) != `{"a":[{"b":"x","y":2}],"z":9007199254740993}` {
+				t.Fatalf("partial = %s", got)
+			}
+		}
+		args := `{"z":9007199254740993,"a":1}`
+		if !standalone {
+			args = ""
+		}
+		if err := p.HandleEvent(map[string]any{"type": "response.output_item.done", "output_index": 0, "item": map[string]any{"type": "function_call", "id": "f", "call_id": "c", "name": "lookup", "arguments": args}}); err != nil {
+			t.Fatal(err)
+		}
+		got, _ := json.Marshal(p.output.Content[0].ToolCall.Arguments)
+		want := `{"z":9007199254740993,"a":1}`
+		if !standalone {
+			want = `{"a":[{"b":"x","y":2}],"z":9007199254740993}`
+		}
+		if string(got) != want {
+			t.Fatalf("standalone %v done = %s, want %s", standalone, got, want)
+		}
+	}
+}
