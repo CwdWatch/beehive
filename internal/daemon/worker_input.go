@@ -435,6 +435,10 @@ func (w *Worker) HandlePrompt(payload json.RawMessage, wait bool) DaemonResponse
 		w.Mu.Unlock()
 		return failure("Session is still initializing")
 	}
+	if w.Core.ShutdownRequested {
+		w.Mu.Unlock()
+		return failure("Session is shutting down")
+	}
 	if w.Core.QueuedInputSuspended && !w.Core.Busy {
 		var streamingBehavior *string
 		if err := json.Unmarshal(fields["streamingBehavior"], &streamingBehavior); err != nil || streamingBehavior == nil {
