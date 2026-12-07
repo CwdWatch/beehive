@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"unicode/utf8"
 )
 
 var ignoreFileNames = []string{".gitignore", ".ignore", ".fdignore"}
@@ -51,12 +52,39 @@ func (m *IgnoreMatcher) addPattern(line string) {
 	}
 	dirOnly := strings.HasSuffix(line, "/")
 	line = strings.TrimSuffix(line, "/")
-	matcher, ok := globRegexp(line)
+	matcher, ok := ignoreGlobRegexp(line)
 	var compiled *regexp.Regexp
 	if ok {
 		compiled = matcher
 	}
 	m.rules = append(m.rules, ignoreRule{compiled, strings.Contains(line, "/"), neg, dirOnly})
+}
+func ignoreGlobRegexp(pattern string) (*regexp.Regexp, bool) {
+	var expression strings.Builder
+	expression.WriteByte('^')
+	for len(pattern) > 0 {
+		i := strings.IndexByte(pattern, '\\')
+		if i < 0 {
+			i = len(pattern)
+		}
+		part, ok := globRegexp(pattern[:i])
+		if !ok {
+			return nil, false
+		}
+		expression.WriteString(strings.TrimSuffix(strings.TrimPrefix(part.String(), "^"), "$"))
+		pattern = pattern[i:]
+		if len(pattern) > 0 {
+			if len(pattern) == 1 {
+				return nil, false
+			}
+			_, width := utf8.DecodeRuneInString(pattern[1:])
+			expression.WriteString(regexp.QuoteMeta(pattern[1 : 1+width]))
+			pattern = pattern[1+width:]
+		}
+	}
+	expression.WriteByte('$')
+	compiled, err := regexp.Compile(expression.String())
+	return compiled, err == nil
 }
 func (m *IgnoreMatcher) ignores(rel string, isDir bool) bool {
 	p := strings.TrimSuffix(rel, "/")

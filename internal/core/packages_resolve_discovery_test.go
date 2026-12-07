@@ -36,6 +36,23 @@ func TestPackageResourceDiscoveryHonorsIgnoreRulesAndSkillBoundary(t *testing.T)
 	}
 }
 
+func TestPackageDiscoveryIgnoreEscapedGlob(t *testing.T) {
+	root := t.TempDir()
+	for name, content := range map[string]string{
+		".gitignore":       "literal\\*.md\n",
+		"literal*.md":      "",
+		"literal-other.md": "",
+	} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := []string{filepath.Join(root, "literal-other.md")}
+	if got := collectFiles(root, markdownFile); !reflect.DeepEqual(got, want) {
+		t.Fatalf("collectFiles() = %v, want %v", got, want)
+	}
+}
+
 func TestReadBeehiveManifestNullResourceArrays(t *testing.T) {
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "package.json"), []byte(`{"beehive":{"skills":null,"prompts":["a",null,42]}}`), 0600); err != nil {
