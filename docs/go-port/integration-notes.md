@@ -169,6 +169,17 @@ suite passed from the extracted archive using a private existing Python
 runtime and a loopback-only network namespace. A blocking uv shim recorded
 no invocations. This did not verify first-time bootstrap.
 
+At `f3c2d5c0c690aeecb0e80cb8f96decaaa8e34aa5`, a fresh `1.2.3` fixture-catalog
+source archive verified as `e9345c3cf7240c0f2b1e520fd779d8bf3ba1156c8c35468a41c1279a3f929624`.
+The extracted tree had no Rust build inputs. All 40 bundled runtime files
+matched the commit, whose runtime tree also matched the Rust reference.
+On Linux x86-64, `go vet ./...`, `go build ./cmd/beehive`, and the full Go test
+suite passed from that extraction using a private existing Python runtime
+and loopback-only networking. The first test run exposed two overlong Unix
+socket paths; shortening the private test temp path resolved both. The uv
+shim recorded no invocations. This was not a cold bootstrap, binary-package
+rehearsal, or hosted run.
+
 ## Cutover checklist
 
 This checklist maps to PLAN.md's Compatibility requirements. A checked item records
