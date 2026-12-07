@@ -450,12 +450,9 @@ func handleAnthropicEvent(event map[string]json.RawMessage, out *AssistantMessag
 		read("cache_read_input_tokens", &out.Usage.CacheRead)
 		read("cache_creation_input_tokens", &out.Usage.CacheWrite)
 		if cache != nil && state.cacheWriteCost != nil {
-			var creation struct {
-				Five uint64 `json:"ephemeral_5m_input_tokens"`
-				One  uint64 `json:"ephemeral_1h_input_tokens"`
-			}
-			if json.Unmarshal(usage["cache_creation"], &creation) == nil {
-				cost := GetAnthropicCacheWriteCost(float64(model.Cost.Input), AnthropicCacheDuration(cache.Duration()), &AnthropicCacheCreationUsage{Ephemeral5mInputTokens: creation.Five, Ephemeral1hInputTokens: creation.One})
+			var creation *AnthropicCacheCreationUsage
+			if json.Unmarshal(usage["cache_creation"], &creation) == nil && creation != nil {
+				cost := GetAnthropicCacheWriteCost(float64(model.Cost.Input), AnthropicCacheDuration(cache.Duration()), creation)
 				state.cacheWriteCost = &cost
 			}
 		}

@@ -44,6 +44,28 @@ func TestAnthropicUsageStartCacheCreationPricing(t *testing.T) {
 	}
 }
 
+func TestAnthropicUsageDeltaNullCacheCreationPreservesPricing(t *testing.T) {
+	model := Model{Cost: ModelCost{Input: 4, CacheWrite: 5}}
+	initial := 5.0
+	state := anthropicBlockState{cacheWriteCost: &initial}
+	out := AssistantMessage{}
+	writer, _ := CreateAssistantMessageEventStream()
+	var start, stop bool
+	for _, raw := range []string{
+		`{"type":"message_delta","usage":{"cache_creation_input_tokens":1000,"cache_creation":{"ephemeral_5m_input_tokens":500,"ephemeral_1h_input_tokens":500}}}`,
+		`{"type":"message_delta","usage":{"cache_creation":null}}`,
+	} {
+		var event map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(raw), &event); err != nil {
+			t.Fatal(err)
+		}
+		handleAnthropicEvent(event, &out, &state, writer, false, &Context{}, &model, &CacheControl{}, &start, &stop)
+	}
+	if got, want := float64(out.Usage.Cost.CacheWrite), 0.0065; got != want {
+		t.Fatalf("cache write cost = %v, want %v", got, want)
+	}
+}
+
 func TestParseAnthropicPartialJSON(t *testing.T) {
 	for _, raw := range []string{`{"nested":[1,2`, `{"text":"unfinished`, `{"value":1,`} {
 		got, ok := parseAnthropicPartialJSON(raw)
