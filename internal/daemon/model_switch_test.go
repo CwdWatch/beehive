@@ -3,17 +3,19 @@ package daemon
 import (
 	"encoding/json"
 	"testing"
+
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 func TestModelSwitchControllerPersistsAndNotifiesAfterSwitch(t *testing.T) {
 	var calls []string
 	controller := ModelSwitchController{
 		RequireCreated: func(command string) error { calls = append(calls, "created:"+command); return nil },
-		ResolveModel: func(provider, model string) (json.RawMessage, string, error) {
+		ResolveModel: func(provider, model string) (*types.Model, string, error) {
 			calls = append(calls, "resolve")
-			return json.RawMessage(`{"provider":"openai","id":"gpt"}`), "", nil
+			return &types.Model{Provider: "openai", ID: "gpt"}, "", nil
 		},
-		SwitchModel:          func(provider, model string) bool { calls = append(calls, "switch"); return true },
+		SwitchModel:          func(model types.Model) bool { calls = append(calls, "switch"); return true },
 		PersistModelChange:   func(provider, model string) error { calls = append(calls, "row"); return nil },
 		PersistModelDefaults: func(provider, model string) error { calls = append(calls, "settings"); return nil },
 		ClampServiceTier:     func() { calls = append(calls, "clamp") }, PushRoster: func() { calls = append(calls, "roster") },

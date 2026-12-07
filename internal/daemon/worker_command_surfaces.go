@@ -98,11 +98,15 @@ func (w *Worker) workerModelSwitch(e *AgentSessionEngine) *ModelSwitchController
 	settings := func() *core.SettingsManager {
 		return core.NewSettingsManager(core.NewFileSettingsStorage(w.Snapshot().CWD, w.Config.AgentDir))
 	}
+	var resolvedRegistry *core.ModelRegistry
 	return &ModelSwitchController{
 		Gate:           &w.replacementGate,
 		RequireCreated: w.requireCreated,
-		ResolveModel: func(provider, id string) (json.RawMessage, string, error) {
-			m, err := core.NewFileModelRegistry(core.NewFileAuthStorage(w.Config.AgentDir, nil), filepath.Join(w.Config.AgentDir, "models.json")).ResolveSetModelSelection(provider, id)
+		ResolveModel: func(provider, id string) (*types.Model, string, error) {
+			auth := e.requestAuthStore()
+			auth.Reload()
+			resolvedRegistry = core.NewFileModelRegistry(auth, filepath.Join(w.Config.AgentDir, "models.json"))
+			m, err := resolvedRegistry.ResolveSetModelSelection(provider, id)
 			if err != nil {
 				var selection *core.SetModelSelectionError
 				if errors.As(err, &selection) && selection.Unauthenticated {
@@ -110,8 +114,7 @@ func (w *Worker) workerModelSwitch(e *AgentSessionEngine) *ModelSwitchController
 				}
 				return nil, "", err
 			}
-			raw, err := json.Marshal(m)
-			return raw, "", err
+			return m, "", nil
 		},
 		RefuseModel: func(command, provider, id string) (string, bool) {
 			policy := e.modelSelectionPolicy()
@@ -129,8 +132,11 @@ func (w *Worker) workerModelSwitch(e *AgentSessionEngine) *ModelSwitchController
 			}
 			return err.Error(), true
 		},
-		SwitchModel: func(provider, id string) bool {
-			return e.SwitchModel(EngineModelSelection{Provider: &provider, Model: &id})
+		SwitchModel: func(model types.Model) bool {
+			if resolvedRegistry != nil {
+				e.SetModelRegistry(resolvedRegistry)
+			}
+			return e.switchResolvedModel(model)
 		},
 		PersistModelChange: func(provider, id string) error {
 			persistEntry("model_change", map[string]any{"provider": provider, "modelId": id})

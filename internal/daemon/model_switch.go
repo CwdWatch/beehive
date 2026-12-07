@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 var thinkingLevels = [...]string{"off", "minimal", "low", "medium", "high", "xhigh", "max"}
@@ -44,9 +46,9 @@ func ParseModelSelectionPayload(payload json.RawMessage) (ModelSelectionPayload,
 type ModelSwitchController struct {
 	Gate                   *sync.Mutex
 	RequireCreated         func(command string) error
-	ResolveModel           func(provider, modelID string) (json.RawMessage, string, error) // encoded model, refusal text
+	ResolveModel           func(provider, modelID string) (*types.Model, string, error) // model, refusal text
 	RefuseModel            func(command, provider, modelID string) (string, bool)
-	SwitchModel            func(provider, modelID string) bool
+	SwitchModel            func(model types.Model) bool
 	PersistModelChange     func(provider, modelID string) error
 	PersistModelDefaults   func(provider, modelID string) error
 	ClampServiceTier       func()
@@ -89,22 +91,25 @@ func (c *ModelSwitchController) SetModel(payload json.RawMessage) ModelSwitchRes
 		}
 		return result
 	}
-	result := c.applyModel("set_model", req, nil)
+	result := c.applyModel("set_model", *model, nil)
 	if result.Success {
-		result.Data = model
+		result.Data, err = json.Marshal(model)
+		if err != nil {
+			return ModelSwitchResult{Error: err.Error()}
+		}
 	}
 	return result
 }
 
 // applyModel switches an already resolved model with the worker's replacement gate held.
-func (c *ModelSwitchController) applyModel(command string, req ModelSelectionPayload, scopedThinking *string) ModelSwitchResult {
+func (c *ModelSwitchController) applyModel(command string, model types.Model, scopedThinking *string) ModelSwitchResult {
 	if c.RefuseModel != nil {
-		if message, refused := c.RefuseModel(command, req.Provider, req.ModelID); refused {
+		if message, refused := c.RefuseModel(command, model.Provider, model.ID); refused {
 			return ModelSwitchResult{Error: message}
 		}
 	}
 	const unsupported = "This session does not support model switching"
-	if c.SwitchModel == nil || !c.SwitchModel(req.Provider, req.ModelID) {
+	if c.SwitchModel == nil || !c.SwitchModel(model) {
 		return ModelSwitchResult{Error: unsupported}
 	}
 	if scopedThinking != nil {
@@ -118,10 +123,10 @@ func (c *ModelSwitchController) applyModel(command string, req ModelSelectionPay
 		}
 	}
 	if c.PersistModelChange != nil {
-		_ = c.PersistModelChange(req.Provider, req.ModelID)
+		_ = c.PersistModelChange(model.Provider, model.ID)
 	}
 	if c.PersistModelDefaults != nil {
-		_ = c.PersistModelDefaults(req.Provider, req.ModelID)
+		_ = c.PersistModelDefaults(model.Provider, model.ID)
 	}
 	if c.ClampServiceTier != nil {
 		c.ClampServiceTier()

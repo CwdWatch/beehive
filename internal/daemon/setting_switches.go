@@ -292,7 +292,7 @@ func (w *Worker) HandleCycleModel(payload json.RawMessage) DaemonResponse {
 	index := cycleModelIndex(currentIndex, len(selected), req.Direction)
 	nextCandidate := selected[index]
 	next := nextCandidate.model
-	result := w.workerModelSwitch(e).applyModel(command, ModelSelectionPayload{Provider: next.Provider, ModelID: next.ID}, nextCandidate.thinking)
+	result := w.workerModelSwitch(e).applyModel(command, next, nextCandidate.thinking)
 	if !result.Success {
 		return responseFailure(nil, command, result.Error, result.ErrorInfo)
 	}

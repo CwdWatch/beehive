@@ -37,6 +37,34 @@ func TestSetTransportAcceptsSerdeCachedWireName(t *testing.T) {
 	}
 }
 
+func TestSetModelUsesFreshCatalogForLiveSwitch(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "models.json")
+	before := `{"providers":{"local":{"api":"openai-completions","baseUrl":"http://127.0.0.1:9/v1","apiKey":"test-key","models":[{"id":"first","name":"First"}]}}}`
+	after := `{"providers":{"local":{"api":"openai-completions","baseUrl":"http://127.0.0.1:9/v1","apiKey":"test-key","models":[{"id":"first","name":"First"},{"id":"next","name":"Fresh","contextWindow":12345}]}}}`
+	if err := os.WriteFile(path, []byte(before), 0600); err != nil {
+		t.Fatal(err)
+	}
+	engine, err := NewAgentSessionEngine(AgentEngineConfig{CWD: dir, AgentDir: dir, Provider: new("local"), Model: new("first")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer engine.Close()
+	worker := NewWorker(WorkerConfig{AgentDir: dir}, engine)
+	worker.Core.Created, worker.Core.CWD = true, dir
+	if err := os.WriteFile(path, []byte(after), 0600); err != nil {
+		t.Fatal(err)
+	}
+	response := worker.HandleSetModel(json.RawMessage(`{"provider":"local","modelId":"next"}`))
+	if !response.Success {
+		t.Fatal(responseError(response))
+	}
+	model, err := engine.ResolveModel()
+	if err != nil || model.ID != "next" || model.Name != "Fresh" || model.ContextWindow != 12345 {
+		t.Fatalf("resolved model = %+v, %v", model, err)
+	}
+}
+
 func TestCycleScopedModelDoesNotPersistItsPinnedThinkingSeparately(t *testing.T) {
 	dir := t.TempDir()
 	for name, body := range map[string]string{

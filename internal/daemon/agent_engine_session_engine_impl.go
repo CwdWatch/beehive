@@ -867,6 +867,11 @@ func (e *AgentSessionEngine) SwitchModel(selection EngineModelSelection) bool {
 	if err != nil {
 		return false
 	}
+	return e.switchResolvedModel(model)
+}
+
+func (e *AgentSessionEngine) switchResolvedModel(model types.Model) bool {
+	e.ConfigureModel(EngineModelSelection{Provider: &model.Provider, Model: &model.ID})
 	handles := e.LiveHandles()
 	var loopModel agent.Model
 	if handles != nil && handles.TurnAgent != nil {
