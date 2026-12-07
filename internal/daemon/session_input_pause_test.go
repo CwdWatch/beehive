@@ -24,3 +24,17 @@ func TestInputPauseLeaseDedupeAndOwnership(t *testing.T) {
 		t.Fatalf("owned release: %v", got)
 	}
 }
+
+func TestDetachInternalNamedClientKeepsQueuedWorkPause(t *testing.T) {
+	var pauses InputPauseTable
+	guard := pauses.HoldQueuedWorkPause("navigation")
+	defer guard.Close()
+	pauses.Acquire("session", "internal", "client-lease")
+	if !pauses.ReleaseAllForOwner("internal") || !pauses.Paused() || pauses.Count() != 1 {
+		t.Fatal("detaching client removed the queued-work pause")
+	}
+	guard.Close()
+	if pauses.Paused() {
+		t.Fatal("closing queued-work pause did not lift gate")
+	}
+}

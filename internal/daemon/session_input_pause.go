@@ -58,7 +58,7 @@ func (t *InputPauseTable) HoldQueuedWorkPause(purpose string) *QueuedWorkPause {
 	return &QueuedWorkPause{table: t, pauseID: id}
 }
 
-const INTERNAL_PAUSE_OWNER = "internal"
+const INTERNAL_PAUSE_OWNER = "worker-internal"
 
 type QueuedWorkPause struct {
 	table   *InputPauseTable
