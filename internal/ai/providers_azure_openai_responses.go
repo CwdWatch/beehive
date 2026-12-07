@@ -265,7 +265,13 @@ func runAzureResponses(model Model, input Context, options StreamOptions, reason
 			continue
 		}
 		kind, _ := event["type"].(string)
-		if kind != "response.completed" && kind != "response.done" && kind != "response.incomplete" && kind != "response.failed" && kind != "error" {
+		if kind == "response.created" {
+			if resp, ok := event["response"].(map[string]any); ok {
+				if id, ok := resp["id"].(string); ok {
+					message.ResponseID = &id
+				}
+			}
+		} else if kind != "response.completed" && kind != "response.done" && kind != "response.incomplete" && kind != "response.failed" && kind != "error" {
 			if err := processor.HandleEvent(event); err != nil {
 				emitAzureFailure(writer, model, err.Error())
 				return

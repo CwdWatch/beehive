@@ -201,6 +201,33 @@ func TestAzureResponsesToolCallCompletion(t *testing.T) {
 	}
 }
 
+func TestAzureResponsesProjectsResponseIDWithoutResponseModel(t *testing.T) {
+	for _, tc := range []struct {
+		name, created, terminal string
+		wantID                  *string
+	}{
+		{"ordinary", `{"id":"created-id","model":"azure-model"}`, `{"id":"terminal-id","model":"azure-model","status":"completed"}`, stringPointer("terminal-id")},
+		{"created ID only", `{"id":"created-id","model":"azure-model"}`, `{"status":"completed"}`, stringPointer("created-id")},
+		{"missing ID", `{"model":"azure-model"}`, `{"status":"completed"}`, nil},
+		{"empty ID", `{"id":"","model":"azure-model"}`, `{"status":"completed"}`, stringPointer("")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			previous := http.DefaultClient
+			defer func() { http.DefaultClient = previous }()
+			fixture := `data: {"type":"response.created","response":` + tc.created + "}\n\n" + `data: {"type":"response.completed","response":` + tc.terminal + "}\n\n"
+			http.DefaultClient = &http.Client{Transport: azureRoundTripFunc(func(*http.Request) (*http.Response, error) {
+				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(fixture)), Header: make(http.Header)}, nil
+			})}
+			key := "offline-test"
+			model := Model{ID: "requested-model", Api: APIAzureOpenAIResponses, Provider: "azure-openai-responses", BaseURL: "https://example.invalid"}
+			_, message := streamEvents(t, (AzureOpenAIResponsesProvider{}).Stream(model, Context{}, &StreamOptions{APIKey: &key}))
+			if message == nil || !reflect.DeepEqual(message.ResponseID, tc.wantID) || message.ResponseModel != nil || message.Model != model.ID {
+				t.Fatalf("message = %#v; want response ID %#v, no response model, model %q", message, tc.wantID, model.ID)
+			}
+		})
+	}
+}
+
 func TestAzureResponsesOrdinaryTextEventOrder(t *testing.T) {
 	fixture := []string{
 		`{"type":"response.created","response":{"id":"resp-1"}}`,
