@@ -116,6 +116,12 @@ func rpcSessionCommand(ctx context.Context, state *RPCState, command RPCCommand)
 		if messages == nil {
 			return ok(RPCResponseData{Present: true, Value: map[string]any{"messages": []any{}}})
 		}
+		messages = append(messages[:0:0], messages...)
+		for i := range messages {
+			if messages[i].Role == "compactionSummary" && messages[i].Payload != nil {
+				messages[i].Content = nil
+			}
+		}
 		return ok(RPCResponseData{Present: true, Value: map[string]any{"messages": messages}})
 	case "get_last_assistant_text":
 		messages := handle.Engine.Session.Agent.State().Messages

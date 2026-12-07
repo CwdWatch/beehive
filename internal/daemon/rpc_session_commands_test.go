@@ -289,3 +289,42 @@ func TestRPCSessionStatsCostIsFloatOnWire(t *testing.T) {
 		t.Fatalf("cost = %s, want 0.0", stats["cost"])
 	}
 }
+
+func TestRPCSwitchRestoresCompactedMessagesWireShape(t *testing.T) {
+	makeHandle := func() *RPCEngineHandle {
+		loop := agent.NewAgent(agent.AgentOptions{})
+		session := core.NewAgentSession(loop, core.NewSessionManager(t.TempDir()), nil)
+		return &RPCEngineHandle{Engine: &core.SessionEngine{Session: session, Provisioner: core.NewIpythonKernelProvisioner(core.KernelProvisionerOptions{})}}
+	}
+	entries := core.ParseSessionEntries(`{"type":"compaction","id":"c","parentId":null,"timestamp":"2024-01-01T00:00:00Z","summary":"saved summary","firstKeptEntryId":"","tokensBefore":42}`)
+	writer := NewLineWriter(&bytes.Buffer{})
+	defer writer.Close()
+	session := NewRPCSession(makeHandle(), func(_ context.Context, request RPCEngineRequest) (*RPCEngineHandle, error) {
+		handle := makeHandle()
+		if err := handle.Engine.Session.RebuildBranchContext(entries); err != nil {
+			return nil, err
+		}
+		return handle, nil
+	}, writer)
+	defer session.FireShutdown()
+	state := &RPCState{Session: session}
+	switched := handleRPCCommand(context.Background(), state, RPCCommand{Command: "switch_session", Payload: map[string]any{"sessionPath": "saved.jsonl"}})
+	if switched["success"] != true {
+		t.Fatalf("switch = %#v", switched)
+	}
+	response := handleRPCCommand(context.Background(), state, RPCCommand{Command: "get_messages"})
+	raw, err := json.Marshal(response)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got, want any
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal([]byte(`{"type":"response","command":"get_messages","success":true,"data":{"messages":[{"role":"compactionSummary","summary":"saved summary","tokensBefore":42,"retainedMessageCount":0,"timestamp":1704067200000}]}}`), &want); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("response = %s", raw)
+	}
+}
