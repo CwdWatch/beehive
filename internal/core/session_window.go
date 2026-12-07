@@ -83,6 +83,33 @@ type windowEnvelope struct {
 	CustomType *string            `json:"customType"`
 	Timestamp  json.RawMessage    `json:"timestamp"`
 }
+
+func (e *windowEnvelope) UnmarshalJSON(data []byte) error {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return err
+	}
+	*e = windowEnvelope{}
+	for _, field := range []struct {
+		name string
+		dest any
+	}{
+		{"type", &e.Type},
+		{"id", &e.ID},
+		{"parentId", &e.ParentID},
+		{"message", &e.Message},
+		{"customType", &e.CustomType},
+		{"timestamp", &e.Timestamp},
+	} {
+		if raw, ok := fields[field.name]; ok {
+			if err := json.Unmarshal(raw, field.dest); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 type olderPathUsage struct {
 	input, output, cacheRead, cacheWrite uint64
 	cost                                 float64
