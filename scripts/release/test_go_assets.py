@@ -15,6 +15,23 @@ from pathlib import Path
 from scripts.release.go_assets import GO_TARGETS, collect
 
 
+class NativeReleaseRunner(unittest.TestCase):
+    def test_runner_matches_release_platform(self):
+        from scripts.release.verify_native_platform import matches
+
+        for alias, system, machine, expected in (
+            ("linux-x64", "Linux", "x86_64", True),
+            ("linux-arm64", "Linux", "aarch64", True),
+            ("darwin-x64", "Darwin", "x86_64", True),
+            ("darwin-arm64", "Darwin", "arm64", True),
+            ("darwin-arm64", "Darwin", "x86_64", False),
+            ("linux-arm64", "Darwin", "arm64", False),
+            ("linux-x64", "Linux", "unknown", False),
+        ):
+            with self.subTest(alias=alias, system=system, machine=machine):
+                self.assertEqual(matches(alias, system, machine), expected)
+
+
 class ReleaseTagValidation(unittest.TestCase):
     def test_workflow_matches_go_packager_versions(self):
         root = Path(__file__).resolve().parents[2]

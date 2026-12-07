@@ -102,6 +102,7 @@ jobs:
           PLATFORM: ${{ matrix.alias }}
         run: |
           set -euo pipefail
+          python3 -B scripts/release/verify_native_platform.py "$PLATFORM"
           archive="beehive-${RELEASE_VERSION#v}-${PLATFORM}.tar.gz"
           (cd incoming && shasum -a 256 -c "$archive.sha256")
           scratch=$(mktemp -d /tmp/bh-release.XXXXXX)
