@@ -83,18 +83,17 @@ func sessionMessageText(content any) string {
 	case string:
 		return v
 	case []any:
-		var b strings.Builder
+		var blocks []string
 		for _, x := range v {
 			if m, ok := x.(map[string]any); ok {
-				if t, ok := m["text"].(string); ok {
-					if b.Len() > 0 {
-						b.WriteByte(' ')
+				if kind, ok := m["type"].(string); ok && kind == "text" {
+					if text, ok := m["text"].(string); ok {
+						blocks = append(blocks, text)
 					}
-					b.WriteString(t)
 				}
 			}
 		}
-		return b.String()
+		return strings.Join(blocks, " ")
 	}
 	return ""
 }
