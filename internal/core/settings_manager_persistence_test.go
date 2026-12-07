@@ -10,6 +10,21 @@ import (
 	"github.com/csmoke66/beehive/internal/types"
 )
 
+func TestSettingsReloadAndReopenOverrideLifecycle(t *testing.T) {
+	disk, runtime := "disk", "runtime"
+	manager := NewInMemorySettingsManager(Settings{defaultProvider: &disk})
+	manager.ApplyOverrides(Settings{defaultProvider: &runtime})
+	if err := manager.Reload(); err != nil {
+		t.Fatal(err)
+	}
+	if got := manager.GetDefaultProvider(); got == nil || *got != disk {
+		t.Fatalf("reload default provider = %v, want %q", got, disk)
+	}
+	if got := manager.Reopen().GetDefaultProvider(); got == nil || *got != runtime {
+		t.Fatalf("reopen default provider = %v, want %q", got, runtime)
+	}
+}
+
 func TestSettingsPackageUpdatesNormalizeSerdeValues(t *testing.T) {
 	manager, storage := newInteractiveSettings(t, `{}`, `{}`)
 	packages := []json.RawMessage{json.RawMessage(`{"number":1e+01,"zero":-0,"duplicate":1,"duplicate":2}`)}

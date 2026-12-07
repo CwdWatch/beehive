@@ -86,7 +86,6 @@ func (m *SettingsManager) Reload() error {
 	m.globalRaw, m.projectRaw = rawDocuments[0], rawDocuments[1]
 	m.globalLoadError, m.projectLoadError = loadErrors[0], loadErrors[1]
 	m.merged = DeepMerge(m.global, m.project)
-	m.merged = DeepMerge(m.merged, m.runtimeOverrides)
 	return nil
 }
 func (m *SettingsManager) Settings() Settings        { return m.merged }
