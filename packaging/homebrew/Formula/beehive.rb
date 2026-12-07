@@ -1,11 +1,11 @@
-# Homebrew formula candidate for beehive v1.0.0 (the Rust port).
+# Unpublished Homebrew source formula candidate for beehive v1.0.0.
 #
 # Context: this supersedes Homebrew/homebrew-core#297372, the node-based
-# formula for the TypeScript product. The Rust port is distributed as a
+# formula for the TypeScript product. The Go build uses a
 # source tarball (beehive-<version>-src.tar.gz: the git tree at the tag
 # plus the bundled catalog assets at the archive root — see
 # scripts/release/assemble_source.py and the assemble step in
-# .github/workflows/release.yml), which this formula builds with cargo.
+# .github/workflows/release.yml). This formula builds it with Go.
 # The cask sketch next door (packaging/homebrew/Casks/beehive.rb) is
 # the vendor-tap alternative (prebuilt binaries) and stays untouched.
 #
@@ -25,17 +25,20 @@ class Beehive < Formula
     regex(/beehive-v?(\d+(?:\.\d+)+)-src\.tar\.gz/i)
   end
 
-  depends_on "rust" => :build
+  depends_on "go" => :build
   # The binary bootstraps its kernel venv through uv whenever one must be
   # created or refreshed, so it is a hard runtime dependency.
   depends_on "uv"
 
   def install
-    system "cargo", "build", "--release", "--locked"
+    ENV["GOFLAGS"] = "-mod=mod"
+    system "go", "build", "-trimpath", "-ldflags",
+      "-X github.com/csmoke66/beehive/internal/cli.Version=#{version}",
+      "-o", "beehive", "./cmd/beehive"
     # The shipped payload set (assemble_artifacts.py STAGED_ENTRIES): the
     # binary plus the kernel runtime, skills, and the bundled catalog
     # assets it resolves beside its executable.
-    libexec.install "target/release/beehive"
+    libexec.install "beehive"
     libexec.install "beehive-runtime", "skills", "workflows", "plugins"
     libexec.install "models.bundled.json", "mcp-services.bundled.json"
     libexec.install "LICENSE", "README.md"
