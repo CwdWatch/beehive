@@ -20,8 +20,9 @@ const (
 )
 
 type RlmFactoryTag struct {
-	SpecID string `json:"specId"`
-	RunID  string `json:"runId"`
+	RunID   string `json:"runId"`
+	SpecID  string `json:"specId"`
+	StateID string `json:"stateId"`
 }
 type RLMFactoryTag = RlmFactoryTag
 type RlmSpawnLedger = RLMChildLedger

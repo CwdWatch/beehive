@@ -619,14 +619,18 @@ func (s *Supervisor) recordRlmChildAdmission(ctx context.Context, command Daemon
 	if err != nil {
 		return err
 	}
-	record := map[string]any{"op": "spawn", "at": NowISO(), "childId": childID, "parent": parent, "child": child, "depth": depth, "name": name}
-	if factory := payload.RuntimeMetadata["factory"]; len(factory) > 0 {
-		var value any
-		if json.Unmarshal(factory, &value) == nil {
-			record["factory"] = value
+	var factory *RlmFactoryTag
+	if raw := payload.RuntimeMetadata["factory"]; len(raw) > 0 {
+		var fields struct {
+			RunID   *string `json:"runId"`
+			SpecID  *string `json:"specId"`
+			StateID *string `json:"stateId"`
+		}
+		if json.Unmarshal(raw, &fields) == nil && fields.RunID != nil && fields.SpecID != nil && fields.StateID != nil {
+			factory = &RlmFactoryTag{RunID: *fields.RunID, SpecID: *fields.SpecID, StateID: *fields.StateID}
 		}
 	}
-	if err := ledger.Append(record); err != nil {
+	if err := ledger.AppendSpawn(RlmSpawnInput{ChildID: childID, Parent: parent, Child: child, Depth: depth, Name: name, Factory: factory}); err != nil {
 		return fmt.Errorf("append RLM ledger spawn: %w", err)
 	}
 	display := RLMSubagentDisplayEntry{Type: "rlm_subagent", ChildID: childID, SessionName: name, SessionDir: sessionDir, SessionFile: child, Status: "running", CreatedAt: NowMillis()}
