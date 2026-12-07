@@ -137,6 +137,17 @@ func (s *SessionFile) AppendChildUsageOnce(rowID, targetID string, child Usage, 
 		parent := s.LeafID
 		entry.ParentID = &parent
 	}
+	if s.Path == "" {
+		s.pushChildUsageEntry(entry)
+		return ChildUsageAppendResult{Created: true, Usage: aggregate}, nil
+	}
+	if _, err := os.Stat(s.Path); os.IsNotExist(err) {
+		if err := s.Rewrite(); err != nil {
+			return ChildUsageAppendResult{}, err
+		}
+	} else if err != nil {
+		return ChildUsageAppendResult{}, err
+	}
 	receipt, err := s.newChildUsageReceipt(entry)
 	if err != nil {
 		return ChildUsageAppendResult{}, err
