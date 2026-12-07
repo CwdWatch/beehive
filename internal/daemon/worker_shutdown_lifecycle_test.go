@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -116,18 +117,30 @@ func TestStopJoinsTurnCheckpoint(t *testing.T) {
 	if err := w.WaitForSettled(ctx); err != nil {
 		t.Fatal(err)
 	}
-	stopped := make(chan struct{})
-	go func() { w.Stop(); close(stopped) }()
-	select {
-	case <-stopped:
-		t.Fatal("Stop returned while turn checkpoint was blocked")
-	case <-time.After(100 * time.Millisecond):
-	}
-	w.recoveryMu.Unlock()
-	locked = false
-	select {
-	case <-stopped:
-	case <-ctx.Done():
-		t.Fatal("Stop did not join turn runner")
-	}
+	// Mirror the real runner completion into a bubble-owned channel, so Wait can
+	// observe Stop blocked even though the runner is waiting on a mutex.
+	w.runnerMu.Lock()
+	runnerDone := w.runnerDone
+	synctest.Test(t, func(t *testing.T) {
+		done := make(chan struct{})
+		w.runnerDone = done
+		w.runnerMu.Unlock()
+		stopped := make(chan struct{})
+		go func() { w.Stop(); close(stopped) }()
+		synctest.Wait()
+		select {
+		case <-stopped:
+			t.Fatal("Stop returned while turn checkpoint was blocked")
+		default:
+		}
+		w.recoveryMu.Unlock()
+		locked = false
+		<-runnerDone
+		close(done)
+		select {
+		case <-stopped:
+		case <-ctx.Done():
+			t.Fatal("Stop did not join turn runner")
+		}
+	})
 }
