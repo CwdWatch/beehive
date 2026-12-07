@@ -233,8 +233,15 @@ func runAzureResponses(model Model, input Context, options StreamOptions, reason
 	processor := NewResponsesStreamProcessor(model, writer)
 	processor.output = &message
 	var accumulated strings.Builder
-	for scan.Scan() {
-		line := scan.Text()
+	for {
+		scanned := scan.Scan()
+		if !scanned && data.Len() == 0 {
+			break
+		}
+		line := ""
+		if scanned {
+			line = scan.Text()
+		}
 		if strings.HasPrefix(line, "data:") {
 			if data.Len() > 0 {
 				data.WriteByte('\n')

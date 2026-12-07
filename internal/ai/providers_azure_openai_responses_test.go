@@ -13,6 +13,20 @@ import (
 	shared "github.com/csmoke66/beehive/internal/types"
 )
 
+func TestAzureResponsesTerminalEventWithoutTrailingBlankLine(t *testing.T) {
+	previous := http.DefaultClient
+	defer func() { http.DefaultClient = previous }()
+	http.DefaultClient = &http.Client{Transport: azureRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`data: {"type":"response.completed","response":{"id":"resp-1","status":"completed","usage":{"input_tokens":7,"output_tokens":3,"total_tokens":10}}}`)), Header: make(http.Header)}, nil
+	})}
+	key := "offline-test"
+	model := Model{ID: "test", Api: APIAzureOpenAIResponses, Provider: "azure-openai-responses", BaseURL: "https://example.invalid"}
+	_, message := streamEvents(t, (AzureOpenAIResponsesProvider{}).Stream(model, Context{}, &StreamOptions{APIKey: &key}))
+	if message == nil || message.ResponseID == nil || *message.ResponseID != "resp-1" || message.Usage.TotalTokens != 10 || message.StopReason != shared.StopReasonStop {
+		t.Fatalf("terminal message = %#v", message)
+	}
+}
+
 func TestAzureResponsesStreamPreservesTerminalUsage(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
