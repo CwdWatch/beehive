@@ -3,12 +3,14 @@
 import os
 import platform
 import subprocess
+import sys
 import tarfile
 import tempfile
 import unittest
 from pathlib import Path
 
-INSTALLER = Path(__file__).resolve().parents[2] / "install-rust.sh"
+ROOT = Path(__file__).resolve().parents[2]
+INSTALLER = ROOT / "install-rust.sh"
 VERSION = "9.9.9"
 PLATFORMS = {
     ("Linux", "x86_64"): "linux-x64",
@@ -47,6 +49,36 @@ class InstallSeed(unittest.TestCase):
             env=env, capture_output=True, text=True, timeout=120,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_validated_go_archive_installs_dependency_notices(self) -> None:
+        root = ROOT
+        sys.path.insert(0, str(root / "scripts"))
+        from package_release import stage, write_tar
+        from release.go_assets import GO_LICENSE_FILES, verify_payload
+
+        with tempfile.TemporaryDirectory(prefix="install-notices-") as tmp:
+            base = Path(tmp)
+            home = base / "home"
+            home.mkdir()
+            source = base / "main.go"
+            source.write_text('package main\nimport ("fmt"; "os")\nfunc main() { if len(os.Args) > 1 && os.Args[1] == "--version" { fmt.Println("9.9.9") } }\n')
+            binary = base / "binary"
+            subprocess.run(["go", "build", "-o", str(binary), str(source)],
+                           check=True, cwd=root, env={**os.environ, "GOFLAGS": "-mod=mod"})
+            catalogs = base / "catalogs"
+            catalogs.mkdir()
+            for name in ("models.bundled.json", "mcp-services.bundled.json"):
+                (catalogs / name).write_text("{}")
+            staged = base / "staged"
+            stage(root, binary, VERSION, staged, catalogs, "beehive", build="Go")
+            target = PLATFORMS[(platform.system(), platform.machine())]
+            archive = base / f"beehive-{VERSION}-{target}.tar.gz"
+            write_tar(staged, archive)
+            verify_payload(archive, VERSION, target)
+            self.install(home, archive)
+            installed = home / "prefix" / "share" / "beehive"
+            for name in GO_LICENSE_FILES:
+                self.assertEqual((installed / name).read_bytes(), (root / name).read_bytes())
 
     def test_installs_create_update_untouched_and_keep_edited_files(self) -> None:
         with tempfile.TemporaryDirectory(prefix="install-seed-") as tmp:
