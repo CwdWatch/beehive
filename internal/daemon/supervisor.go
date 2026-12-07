@@ -211,16 +211,25 @@ func (s *Supervisor) Run(ctx context.Context) error {
 	}()
 	go s.InstallSignalDrain(ctx)
 	go ReapPredecessorWorkers(ctx, s.options.SocketPath, map[uint32]struct{}{})
-	go func() {
-		<-adopted
-		s.ReportDormantScheduledJobs(ctx)
-		s.SpawnPassiveCatalogWarmup(ctx)
-	}()
+	go runPostAdoptionTasks(ctx, adopted, s.ReportDormantScheduledJobs, s.SpawnPassiveCatalogWarmup)
 	return ServeAcceptLoop(acceptCtx, listener, func(conn net.Conn) {
 		if err := s.ServeClientConnection(acceptCtx, conn); err != nil && acceptCtx.Err() == nil {
 			s.logLine("client connection failed: " + err.Error())
 		}
 	})
+}
+
+func runPostAdoptionTasks(ctx context.Context, adopted <-chan struct{}, report, warmup func(context.Context)) {
+	select {
+	case <-ctx.Done():
+		return
+	case <-adopted:
+	}
+	if ctx.Err() != nil {
+		return
+	}
+	go report(ctx)
+	warmup(ctx)
 }
 
 func prepareSupervisorSocketPath(path string) error {
