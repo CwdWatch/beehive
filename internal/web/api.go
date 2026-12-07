@@ -18,6 +18,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/csmoke66/beehive"
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 func (s *appState) info(w http.ResponseWriter, r *http.Request) {
@@ -47,28 +48,28 @@ func writeJSON(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(v)
 }
-func readObject(path string) (map[string]json.RawMessage, error) {
+func readObject(path string) (types.OrderedObject, error) {
 	b, e := os.ReadFile(path)
 	if os.IsNotExist(e) {
-		return map[string]json.RawMessage{}, nil
+		return types.NewOrderedObject(), nil
 	}
 	if e != nil {
-		return nil, e
+		return types.OrderedObject{}, e
 	}
 	if !utf8.Valid(b) {
-		return nil, errors.New("stream did not contain valid UTF-8")
+		return types.OrderedObject{}, errors.New("stream did not contain valid UTF-8")
 	}
 	if strings.TrimSpace(string(b)) == "" {
-		return map[string]json.RawMessage{}, nil
+		return types.NewOrderedObject(), nil
 	}
 	var value json.RawMessage
 	if e = json.Unmarshal(b, &value); e != nil {
-		return nil, e
+		return types.OrderedObject{}, e
 	}
 	if value[0] != '{' {
-		return nil, fmt.Errorf("%s is not a JSON object", path)
+		return types.OrderedObject{}, fmt.Errorf("%s is not a JSON object", path)
 	}
-	var m map[string]json.RawMessage
+	var m types.OrderedObject
 	e = json.Unmarshal(value, &m)
 	return m, e
 }
@@ -89,8 +90,8 @@ func (s *appState) settings(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", 405)
 		return
 	}
-	var patch map[string]json.RawMessage
-	if json.NewDecoder(r.Body).Decode(&patch) != nil || patch == nil {
+	var patch types.OrderedObject
+	if json.NewDecoder(r.Body).Decode(&patch) != nil {
 		http.Error(w, "invalid JSON", 400)
 		return
 	}
@@ -101,11 +102,21 @@ func (s *appState) settings(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, e.Error(), 500)
 		return
 	}
-	for k, v := range patch {
+	for _, k := range patch.Keys {
+		v := patch.Values[k]
 		if string(v) == "null" {
-			delete(m, k)
+			if _, ok := m.Values[k]; ok {
+				delete(m.Values, k)
+				for i, key := range m.Keys {
+					if key == k {
+						m.Keys[i] = m.Keys[len(m.Keys)-1]
+						m.Keys = m.Keys[:len(m.Keys)-1]
+						break
+					}
+				}
+			}
 		} else {
-			m[k] = v
+			m.Set(k, v)
 		}
 	}
 	b, e := json.MarshalIndent(m, "", "  ")
