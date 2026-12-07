@@ -46,6 +46,8 @@ def isolated_environment(root: Path, *, uv_cache_dir: Path | None = None,
         "UV_CACHE_DIR": str(root / "uv-cache"),
         "UV_PYTHON_INSTALL_DIR": str(root / "uv-python"),
         "UV_SYSTEM_CERTS": "true",
+        # An untrimmed binary otherwise falls back to its build-time checkout.
+        "BEEHIVE_SOURCE_CHECKOUT": str(root / "no-source-checkout"),
         "BEEHIVE_CODING_AGENT_DIR": str(root / "agent"),
         "BEEHIVE_KERNEL_VENV": str(root / "kernel"),
         "DO_NOT_TRACK": "1",
