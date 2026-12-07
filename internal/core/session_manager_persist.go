@@ -129,9 +129,9 @@ func (m *SessionManager) buildIndex() {
 		if entry.Type == "session" {
 			continue
 		}
-		if entry.ID != "" {
-			m.byID[entry.ID] = index
-			m.setLeafID(&entry.ID)
+		if id := entry.EntryID(); id != nil {
+			m.byID[*id] = index
+			m.setLeafID(id)
 		}
 		if entry.Type == "label" {
 			target := rawString(entry.Fields.Values, "targetId")

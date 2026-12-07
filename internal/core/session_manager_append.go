@@ -20,9 +20,9 @@ func (m *SessionManager) indexPushedEntryRetained(id string) (string, error) {
 	if m.window != nil {
 		m.window.AppendEntry(entry)
 	}
-	if entry.ID != "" {
-		m.byID[entry.ID] = index
-		m.setLeafID(&entry.ID)
+	if entryID := entry.EntryID(); entryID != nil {
+		m.byID[*entryID] = index
+		m.setLeafID(entryID)
 	}
 	return id, writeErr
 }

@@ -150,12 +150,6 @@ func (m *SessionManager) getEntryByID(id string) *types.FileEntry {
 	if index, ok := m.byID[id]; ok && index >= 0 && index < len(m.fileEntries) {
 		return &m.fileEntries[index]
 	}
-	entries := m.currentEntries()
-	for i := range entries {
-		if entries[i].ID == id {
-			return &entries[i]
-		}
-	}
 	return nil
 }
 func (m *SessionManager) setLeafID(id *string) {
@@ -202,10 +196,9 @@ func (m *SessionManager) appendEntry(entry types.FileEntry) error {
 	if m.window != nil {
 		m.window.AppendEntry(entry)
 	}
-	if entry.ID != "" {
-		m.byID[entry.ID] = index
-		id := entry.ID
-		m.leafID = &id
+	if id := entry.EntryID(); id != nil {
+		m.byID[*id] = index
+		m.leafID = id
 	}
 	return nil
 }
