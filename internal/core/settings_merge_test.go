@@ -46,6 +46,29 @@ func TestRetryMigrationPreservesRustWritebackOrder(t *testing.T) {
 	}
 }
 
+func TestSettingsMigrationPreservesRustWritebackOrder(t *testing.T) {
+	for _, tc := range []struct {
+		name, input, want string
+	}{
+		{"websockets", `{"websockets":true,"a":1,"b":2}`, "{\n  \"b\": 2,\n  \"a\": 1,\n  \"transport\": \"websocket\",\n  \"defaultProvider\": \"probe\"\n}"},
+		{"telemetry", `{"telemetry":"bad","a":1,"b":2}`, "{\n  \"b\": 2,\n  \"a\": 1,\n  \"defaultProvider\": \"probe\"\n}"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			manager, storage := newInteractiveSettings(t, tc.input, `{}`)
+			if err := manager.SetDefaultProvider("probe"); err != nil {
+				t.Fatal(err)
+			}
+			got, err := storage.Read(SettingsScopeGlobal)
+			if err != nil || got == nil {
+				t.Fatalf("read settings: %v", err)
+			}
+			if *got != tc.want {
+				t.Fatalf("settings writeback = %s, want %s", *got, tc.want)
+			}
+		})
+	}
+}
+
 func TestSettingsLoadMigratesLegacyFields(t *testing.T) {
 	manager, _ := newInteractiveSettings(t, `{
 		"queueMode": "all",

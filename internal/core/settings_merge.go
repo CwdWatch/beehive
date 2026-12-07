@@ -55,7 +55,7 @@ func migrateSettingsDocument(document *types.OrderedObject) {
 	}
 	if _, exists := document.Values["transport"]; !exists {
 		if websockets, ok := document.Values["websockets"]; ok {
-			deleteSettingsField(document, "websockets")
+			swapRemoveSettingsField(document, "websockets")
 			var decoded any
 			if json.Unmarshal(websockets, &decoded) == nil {
 				if enabled, isBoolean := decoded.(bool); isBoolean {
@@ -146,7 +146,7 @@ func migrateSettingsDocument(document *types.OrderedObject) {
 			} else {
 				var object types.OrderedObject
 				if json.Unmarshal(telemetry, &object) != nil {
-					deleteSettingsField(document, "telemetry")
+					swapRemoveSettingsField(document, "telemetry")
 				}
 			}
 		}
@@ -164,6 +164,19 @@ func migrateSettingsDocument(document *types.OrderedObject) {
 				}
 			}
 			delete(document.Values, "markdown")
+		}
+	}
+}
+
+// serde_json's preserve_order Map::remove swaps in the last key.
+func swapRemoveSettingsField(object *types.OrderedObject, key string) {
+	delete(object.Values, key)
+	for i, current := range object.Keys {
+		if current == key {
+			last := len(object.Keys) - 1
+			object.Keys[i] = object.Keys[last]
+			object.Keys = object.Keys[:last]
+			return
 		}
 	}
 }
