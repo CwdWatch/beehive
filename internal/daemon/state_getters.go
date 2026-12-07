@@ -49,6 +49,9 @@ func assembleConnectionState(in ConnectionStateInputs) connectionState {
 	for key, value := range in.Values {
 		out[key] = value
 	}
+	if _, ok := out["leafId"]; !ok {
+		out["leafId"] = json.RawMessage("null")
+	}
 	put := func(key string, value any) {
 		if raw, err := json.Marshal(value); err == nil {
 			out[key] = raw

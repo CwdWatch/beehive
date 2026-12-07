@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
 	"slices"
 	"testing"
@@ -35,8 +36,25 @@ func TestAttachSnapshotConnectionStateWireOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := data.Snapshot.State.Keys
-	want := []string{"activeSessionId", "cwd", "thinkingLevel", "serviceTier", "availableThinkingLevels", "isStreaming", "isCompacting", "isBashRunning", "retryAttempt", "steeringMode", "followUpMode", "sessionId", "autoCompactionEnabled", "messageCount", "sessionActions", "compactionCount", "goal", "scopedModels", "activeToolNames"}
+	want := []string{"activeSessionId", "cwd", "thinkingLevel", "serviceTier", "availableThinkingLevels", "isStreaming", "isCompacting", "isBashRunning", "retryAttempt", "steeringMode", "followUpMode", "sessionId", "leafId", "autoCompactionEnabled", "messageCount", "sessionActions", "compactionCount", "goal", "scopedModels", "activeToolNames"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("state keys = %v, want %v", got, want)
+	}
+	getter := w.DispatchCommand(context.Background(), "get_connection_state", nil)
+	if !getter.Success {
+		t.Fatalf("get_connection_state failed: %#v", getter)
+	}
+	getterRaw, err := json.Marshal(getter.Data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var getterState map[string]json.RawMessage
+	if err := json.Unmarshal(getterRaw, &getterState); err != nil {
+		t.Fatal(err)
+	}
+	for name, leaf := range map[string]json.RawMessage{"attach": data.Snapshot.State.Values["leafId"], "getter": getterState["leafId"]} {
+		if string(leaf) != "null" {
+			t.Errorf("%s leafId = %q, want null", name, leaf)
+		}
 	}
 }
