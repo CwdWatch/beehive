@@ -181,6 +181,11 @@ configuration. These are evidence sources, not claims that any run passed:
 | Web bundle and browser lifecycle | `ci.yml`: `web`; `release.yml`: Linux x64 `verify-native` browser step | These cover the named browser scripts, not all web protocol variants. |
 | Four release archives and native checks | `release.yml`: each `build` and `verify-native` matrix job, then `promote` | Tag runs upload `artifacts-<platform>` with archive, checksum and `binaries.json`; verify the downloaded archive checksum and each native job log. `promote` publishes archive checksums and provenance attestations, but provenance alone does not prove tests passed. |
 
+A manual `release.yml` run at the candidate commit with a candidate version
+rehearses the same archive build and native checks without promotion. Its
+artifacts are separate from the archives rebuilt by a later tag run; inspect
+both runs rather than treating rehearsal checksums as published-asset evidence.
+
 CI does not establish the remaining Rust/Go differential parity or approve the
 source and release policy. Record those separately against the same candidate.
 

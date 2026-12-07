@@ -48,7 +48,8 @@ class ReleaseTagValidation(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             for tag, expected in cases.items():
                 with self.subTest(tag=tag):
-                    env = {**os.environ, "GITHUB_REF_TYPE": "tag", "GITHUB_REF_NAME": tag}
+                    env = {**os.environ, "GITHUB_EVENT_NAME": "push", "GITHUB_REF_TYPE": "tag",
+                           "GITHUB_REF_NAME": tag, "RELEASE_VERSION": tag}
                     checked = subprocess.run(["bash", "-c", script], cwd=root, env=env, capture_output=True)
                     self.assertEqual(checked.returncode == 0, expected)
                     if tag.startswith("v"):
@@ -59,6 +60,27 @@ class ReleaseTagValidation(unittest.TestCase):
                             capture_output=True, text=True,
                         )
                         self.assertEqual("binary not found" in packed.stderr, expected)
+
+
+class ReleaseRehearsal(unittest.TestCase):
+    def test_manual_run_verifies_without_publishing(self):
+        root = Path(__file__).resolve().parents[2]
+        workflow = (root / ".github/workflows/release.yml").read_text()
+        self.assertIn("  workflow_dispatch:\n", workflow)
+        self.assertIn("${{ github.event_name == 'workflow_dispatch' && inputs.version || github.ref_name }}", workflow)
+        before_promote, promote = workflow.split("  promote:\n", 1)
+        self.assertIn("if: github.event_name == 'push' && github.ref_type == 'tag'", promote)
+        self.assertNotIn(": write", before_promote)
+        verify = workflow.split("  verify-native:\n", 1)[1].split("\n  promote:\n", 1)[0]
+        self.assertIn("github.event_name == 'workflow_dispatch'", verify)
+        step = workflow.split("      - name: Validate release tag\n        run: |\n", 1)[1].split("\n\n", 1)[0]
+        for version, expected in [("v1.2.3", True), ("v1.2.3-beta.1", True),
+                                  ("main", False), ("v1.2.3; touch pwned", False)]:
+            with self.subTest(version=version):
+                env = {**os.environ, "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF_TYPE": "branch",
+                       "GITHUB_REF_NAME": "main", "RELEASE_VERSION": version}
+                checked = subprocess.run(["bash", "-c", textwrap.dedent(step)], cwd=root, env=env, capture_output=True)
+                self.assertEqual(checked.returncode == 0, expected)
 
 
 def fixture_binary(target):

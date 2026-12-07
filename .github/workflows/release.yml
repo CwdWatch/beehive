@@ -6,19 +6,25 @@ on:
     tags:
       - "v[0-9]+.[0-9]+.[0-9]+"
       - "v[0-9]+.[0-9]+.[0-9]+-beta*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Candidate version (for example, v1.2.3-beta1)
+        required: true
+        type: string
 
 permissions: {}
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: ${{ github.ref_type != 'tag' }}
 
 env:
-  RELEASE_VERSION: ${{ github.ref_name }}
+  RELEASE_VERSION: ${{ github.event_name == 'workflow_dispatch' && inputs.version || github.ref_name }}
   GOFLAGS: -mod=mod
 
 jobs:
   tag-check:
-    if: github.ref_type == 'tag'
+    if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     permissions: { contents: read }
     steps:
@@ -29,9 +35,9 @@ jobs:
       - name: Validate release tag
         run: |
           set -euo pipefail
-          tag_ver="${GITHUB_REF_NAME#v}"
+          tag_ver="${RELEASE_VERSION#v}"
           module_ver="$(sed -n 's/^module //p' go.mod)"
-          [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-beta[0-9A-Za-z.-]*)?$ ]] || exit 1
+          [[ ( "$GITHUB_EVENT_NAME" == workflow_dispatch || "$GITHUB_REF_TYPE" == tag ) && "$RELEASE_VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-beta[0-9A-Za-z.-]*)?$ ]] || exit 1
           echo "Building $module_ver at $tag_ver"
 
   build:
@@ -54,7 +60,7 @@ jobs:
       - uses: actions/setup-go@0a12ed9d6a96ab950c8f026ed9f722fe0da7ef32 # v5.0.2
         with: { go-version-file: go.mod, cache: true }
       - name: Audit dependencies
-        if: github.ref_type == 'tag'
+        if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
         run: |
           go run golang.org/x/vuln/cmd/govulncheck@latest ./...
       - name: Build
@@ -62,12 +68,12 @@ jobs:
           mkdir -p dist
           CGO_ENABLED=0 GOOS=${{ matrix.goos }} GOARCH=${{ matrix.goarch }} go build -trimpath -ldflags "-X github.com/csmoke66/beehive/internal/cli.Version=${RELEASE_VERSION#v}" -o dist/beehive ./cmd/beehive
       - name: Assemble installer-compatible archive
-        if: github.ref_type == 'tag'
+        if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
         run: |
           python3 -B scripts/package_release.py --go-binary --version "${RELEASE_VERSION#v}" \
             --platform '${{ matrix.alias }}' --binary dist/beehive --out-dir dist
       - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
-        if: github.ref_type == 'tag'
+        if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
         with:
           name: artifacts-${{ matrix.alias }}
           path: |
@@ -78,7 +84,7 @@ jobs:
 
   verify-native:
     needs: [build]
-    if: github.ref_type == 'tag'
+    if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
     runs-on: ${{ matrix.runner }}
     permissions: { contents: read }
     timeout-minutes: 20
@@ -165,7 +171,7 @@ jobs:
           node web/e2e/no-session.mjs
 
   promote:
-    if: github.ref_type == 'tag'
+    if: github.event_name == 'push' && github.ref_type == 'tag'
     needs: [build, verify-native]
     runs-on: ubuntu-24.04
     permissions:

@@ -16,6 +16,14 @@ attaches those files to the GitHub release for the original tag. Beta tags are
 prereleases; stable tags are not. This workflow does not publish to R2 or move
 a rolling `nightly` tag.
 
+A manual `release.yml` workflow run can rehearse the same build and native
+verification without promotion. Select the candidate commit as the workflow ref
+and supply a version such as `v1.2.3-beta1`. The run uploads its four archives
+as workflow artifacts, but cannot publish or attest a release, even if its ref
+is a tag. Inspect all native job logs and the artifact checksums. A later tag
+run rebuilds its own artifacts, so the rehearsal does not verify the exact bytes
+that the tag run will publish; the tag run verifies those separately.
+
 ## Installer handoff
 
 The supported `install-rust.sh` entry point keeps its historical name. It
