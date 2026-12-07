@@ -1,8 +1,11 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"os"
+	"strings"
+	"syscall"
 
 	"github.com/csmoke66/beehive/internal/core"
 )
@@ -16,7 +19,14 @@ func ExportSession(input string, output *string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return core.ExportSessionToHTML(data, input, output)
+	out, err := core.ExportSessionToHTML(data, input, output)
+	var pathErr *os.PathError
+	var errno syscall.Errno
+	if errors.As(err, &pathErr) && errors.As(pathErr.Err, &errno) {
+		message := errno.Error()
+		return "", fmt.Errorf("%s%s (os error %d)", strings.ToUpper(message[:1]), message[1:], errno)
+	}
+	return out, err
 }
 
 func RunSessionExport(args []string) int {

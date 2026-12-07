@@ -80,3 +80,15 @@ func TestExportSessionIncludesAllBranchesAndMetadata(t *testing.T) {
 		t.Fatalf("export data: %s", raw)
 	}
 }
+
+func TestExportSessionWriteErrorMatchesRust(t *testing.T) {
+	dir := t.TempDir()
+	input := filepath.Join(dir, "session.jsonl")
+	if err := os.WriteFile(input, []byte(`{"type":"session","version":3,"id":"s","timestamp":"2026-01-01T00:00:00.000Z","cwd":"/tmp"}`+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := ExportSession(input, &dir)
+	if err == nil || err.Error() != "Is a directory (os error 21)" {
+		t.Fatalf("write error: %v", err)
+	}
+}
