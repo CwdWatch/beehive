@@ -649,6 +649,14 @@ func emitCodexTextDelta(writer *AssistantMessageEventWriter, message shared.Assi
 	writer.Push(shared.AssistantMessageEvent{Type: "text_delta", Raw: raw})
 }
 func emitCodexDone(writer *AssistantMessageEventWriter, message shared.AssistantMessage) {
+	if message.StopReason == shared.StopReasonStop {
+		for _, block := range message.Content {
+			if block.Type == "toolCall" {
+				message.StopReason = shared.StopReasonToolUse
+				break
+			}
+		}
+	}
 	reason := "stop"
 	if message.StopReason == shared.StopReasonLength {
 		reason = "length"

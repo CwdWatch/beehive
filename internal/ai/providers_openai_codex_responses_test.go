@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/net/websocket"
+
 	"github.com/csmoke66/beehive/internal/types"
 )
 
@@ -134,6 +136,39 @@ func TestCodexFollowupToolCallIDsStayValidOnWire(t *testing.T) {
 				t.Fatalf("function_call_output item = %#v", functionOutput)
 			}
 		})
+	}
+}
+
+func TestCodexCompletedToolCallStopReason(t *testing.T) {
+	for _, transport := range []Transport{"sse", "websocket"} {
+		for _, tc := range []struct {
+			status string
+			want   types.StopReason
+		}{{"completed", types.StopReasonToolUse}, {"incomplete", types.StopReasonLength}} {
+			t.Run(string(transport)+"/"+tc.status, func(t *testing.T) {
+				response := `{"type":"response.completed","response":{"id":"resp_1","status":"` + tc.status + `","output":[{"type":"function_call","id":"fc_1","call_id":"call_1","name":"bash","arguments":"{}"}]}}`
+				ws := testCodexWebsocketHandler(func(conn *websocket.Conn) {
+					var request string
+					if websocket.Message.Receive(conn, &request) == nil {
+						_ = websocket.Message.Send(conn, response)
+					}
+				})
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if transport == "websocket" {
+						ws.ServeHTTP(w, r)
+						return
+					}
+					_, _ = io.WriteString(w, "data: "+response+"\n\n")
+				}))
+				defer server.Close()
+				token := openAICodexTestToken("acct")
+				model := Model{ID: "gpt-5.1-codex", Api: APIOpenAICodexResponses, Provider: "openai-codex", BaseURL: server.URL}
+				_, message := streamEvents(t, (OpenAICodexResponsesProvider{}).Stream(model, Context{}, &StreamOptions{APIKey: &token, Transport: &transport}))
+				if message == nil || message.StopReason != tc.want {
+					t.Fatalf("message = %#v, want stop reason %q", message, tc.want)
+				}
+			})
+		}
 	}
 }
 
