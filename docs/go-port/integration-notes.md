@@ -134,6 +134,18 @@ the copied cache. The earlier failing run selected uv 0.12.23, which could
 not see those cache entries. This was a seeded offline run, not an empty-cache
 bootstrap or a hosted native run.
 
+At `ee7253f09`, the Linux x86-64 package checksum verified
+(`a2747882b4cf5882dd68ed232f790d99ea0f4f1de3b6b1acca58ef07b0779e14`).
+Both extracted verifiers passed: the worker test and the real Python
+provenance probe using private CPython 3.11.16, uv 0.13.12 and the seeded
+offline cache. A disk-backed private temp directory avoided the cache-copy
+quota on `/dev/shm`. This was not an empty-cache bootstrap.
+
+The isolated live-list comparison at the same commit found both supervisors
+omitted the two retained-output counters at creation and reported zero once
+settled. The decoded summaries matched after normalizing generated fields
+and `model.api`. This does not establish unnormalized byte parity.
+
 ## Cutover checklist
 
 This checklist maps to PLAN.md's Compatibility requirements. A checked item records
