@@ -7,47 +7,43 @@ import (
 )
 
 func (b UserContentBlock) MarshalJSON() ([]byte, error) {
-	if len(b.Raw) > 0 {
-		switch b.Type {
-		case "text":
-			var object OrderedObject
-			if err := json.Unmarshal(b.Raw, &object); err != nil {
-				return nil, err
-			}
-			text, _ := json.Marshal(b.Text)
-			object.Set("text", text)
-			raw, err := json.Marshal(object)
-			if err != nil {
-				return nil, err
-			}
-			return reorderJSON(raw, []string{"type", "text", "textSignature"}), nil
-		case "image", "video":
-			var object OrderedObject
-			if err := json.Unmarshal(b.Raw, &object); err != nil {
-				return nil, err
-			}
-			data, _ := json.Marshal(b.Data)
-			mime, _ := json.Marshal(b.MimeType)
-			object.Set("data", data)
-			object.Set("mimeType", mime)
-			raw, err := json.Marshal(object)
-			if err != nil {
-				return nil, err
-			}
-			return reorderJSON(raw, []string{"type", "data", "mimeType"}), nil
-		default:
+	if b.Type != "text" && b.Type != "image" && b.Type != "video" {
+		if len(b.Raw) > 0 {
 			return b.Raw, nil
 		}
+		return json.Marshal(map[string]any{"type": b.Type})
 	}
-	m := map[string]any{"type": b.Type}
+
+	var source OrderedObject
+	if len(b.Raw) > 0 {
+		if err := json.Unmarshal(b.Raw, &source); err != nil {
+			return nil, err
+		}
+	}
+	object := NewOrderedObject()
 	if b.Type == "text" {
-		m["text"] = b.Text
+		text, _ := json.Marshal(b.Text)
+		object.Set("text", text)
+		if signature := source.Values["textSignature"]; len(signature) > 0 && string(signature) != "null" {
+			object.Set("textSignature", signature)
+		}
+	} else {
+		data, _ := json.Marshal(b.Data)
+		mime, _ := json.Marshal(b.MimeType)
+		object.Set("data", data)
+		object.Set("mimeType", mime)
 	}
-	if b.Type == "image" || b.Type == "video" {
-		m["data"] = b.Data
-		m["mimeType"] = b.MimeType
+	for _, key := range source.Keys {
+		if key == "type" || (b.Type == "text" && key == "textSignature") {
+			continue
+		}
+		if _, exists := object.Values[key]; !exists {
+			object.Set(key, source.Values[key])
+		}
 	}
-	return json.Marshal(m)
+	tag, _ := json.Marshal(b.Type)
+	object.Set("type", tag)
+	return json.Marshal(object)
 }
 func (b *UserContentBlock) UnmarshalJSON(raw []byte) error {
 	*b = UserContentBlock{}

@@ -26,6 +26,35 @@ func TestAIMessageTaggedAndUntaggedRoundTrip(t *testing.T) {
 		}
 	}
 }
+
+// Rust serializes known user blocks through serde_json::Value, appending the type
+// tag after the modeled and flattened fields; unknown values retain their order.
+func TestUserContentBlockRustSerializationOrder(t *testing.T) {
+	cases := []struct {
+		name, input, want string
+	}{
+		{"text", `{"type":"text","extra":1,"textSignature":"sig","text":"hi"}`, `{"text":"hi","textSignature":"sig","extra":1,"type":"text"}`},
+		{"image", `{"type":"image","extra":1,"mimeType":"image/png","data":"abc"}`, `{"data":"abc","mimeType":"image/png","extra":1,"type":"image"}`},
+		{"video", `{"type":"video","extra":1,"mimeType":"video/mp4","data":"abc"}`, `{"data":"abc","mimeType":"video/mp4","extra":1,"type":"video"}`},
+		{"unknown", `{"type":"future","z":1,"a":2}`, `{"type":"future","z":1,"a":2}`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var block UserContentBlock
+			if err := json.Unmarshal([]byte(tc.input), &block); err != nil {
+				t.Fatal(err)
+			}
+			got, err := json.Marshal(block)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(got) != tc.want {
+				t.Fatalf("got %s, want %s", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestUserContentAcceptsStringAndBlocks(t *testing.T) {
 	for _, s := range []string{`"hello"`, `[{"type":"text","text":"hello"},{"type":"future","v":1}]`} {
 		var c UserContent
