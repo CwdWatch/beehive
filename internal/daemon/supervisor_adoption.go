@@ -2,7 +2,6 @@ package daemon
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -340,8 +339,8 @@ func (s *Supervisor) adoptRegisteredWorker(ctx context.Context, registration Wor
 	if err != nil {
 		return nil, fmt.Errorf("descriptor read failed for %s: %w", registration.ActiveSessionID, err)
 	}
-	var descriptor WorkerDescriptor
-	if err := json.Unmarshal(raw, &descriptor); err != nil {
+	descriptor, err := decodeWorkerDescriptor(raw)
+	if err != nil {
 		return nil, fmt.Errorf("invalid descriptor %s: %w", path, err)
 	}
 	if err := ValidateDescriptor(descriptor, s.options.SocketPath); err != nil {

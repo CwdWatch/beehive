@@ -3,11 +3,108 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"net"
 	"os"
+
+	"github.com/csmoke66/beehive/internal/types"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
+func TestRegisteredWorkerPreservesOpaqueFieldsAfterLifecycleMutation(t *testing.T) {
+	dir := t.TempDir()
+	socket := filepath.Join(dir, "s")
+	workerSocket := filepath.Join(dir, "w")
+	listener, err := net.Listen("unix", workerSocket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	done := make(chan error, 1)
+	go func() {
+		conn, err := listener.Accept()
+		if err != nil {
+			done <- err
+			return
+		}
+		defer conn.Close()
+		hello, err := types.EncodePrivateFrame([]byte(`{"kind":"outbound","outboundType":"daemon_hello"}`), []byte(`{"type":"daemon_hello"}`), types.DefaultPrivateFrameLimits)
+		if err == nil {
+			_, err = conn.Write(hello)
+		}
+		if err != nil {
+			done <- err
+			return
+		}
+		reader := types.NewPrivateFrameReader(conn, types.DefaultPrivateFrameLimits)
+		for {
+			frame, ok, err := reader.ReadFrame()
+			if err != nil || !ok {
+				done <- err
+				return
+			}
+			var request struct {
+				RequestID   string `json:"requestId"`
+				CommandType string `json:"commandType"`
+			}
+			if err = json.Unmarshal(frame.Header, &request); err != nil {
+				done <- err
+				return
+			}
+			header, _ := json.Marshal(map[string]any{"kind": "outbound", "outboundType": "response", "requestId": request.RequestID, "ok": true})
+			payload, _ := json.Marshal(map[string]any{"id": request.RequestID, "command": request.CommandType, "success": true, "data": map[string]any{}})
+			reply, err := types.EncodePrivateFrame(header, payload, types.DefaultPrivateFrameLimits)
+			if err == nil {
+				_, err = conn.Write(reply)
+			}
+			if err != nil {
+				done <- err
+				return
+			}
+		}
+	}()
+	supervisor, err := NewSupervisor(SupervisorOptions{AgentDir: dir, SocketPath: socket})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(supervisor.descriptorDir, "worker.json")
+	descriptor := WorkerDescriptor{Version: 2, WorkerID: "worker", PID: uint64(os.Getpid()), SocketPath: workerSocket, SupervisorSocketPath: socket, AuthenticationToken: "token", RootActiveSessionID: "worker", Lifecycle: "ready", Rest: map[string]json.RawMessage{"futureField": json.RawMessage(`{"nested":[1,true]}`)}, CreateCommand: WorkerCreateCommand{Rest: map[string]json.RawMessage{"futureOption": json.RawMessage(`42`)}}}
+	if err := PersistWorker(path, descriptor); err != nil {
+		t.Fatal(err)
+	}
+	response := supervisor.HandleWorkerRegister(t.Context(), "1", "response", WorkerRegistration{ActiveSessionID: "worker", SocketPath: workerSocket, PID: os.Getpid()}, "token")
+	if !response.Success {
+		t.Fatalf("registration failed: %v", response.Error)
+	}
+	resident := supervisor.registry.Get("worker")
+	if resident == nil {
+		t.Fatal("no resident")
+	}
+	defer supervisor.NoteWorkerConnectionLost(context.Background(), resident, resident.connectionEpoch)
+	if err := resident.UpdateDescriptor(func(d *WorkerDescriptor) error { d.Lifecycle = "recovering"; return nil }, PersistWorker); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Lifecycle string                     `json:"lifecycle"`
+		Future    json.RawMessage            `json:"futureField"`
+		Create    map[string]json.RawMessage `json:"createCommand"`
+	}
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	var future struct {
+		Nested []any `json:"nested"`
+	}
+	if got.Lifecycle != "recovering" || json.Unmarshal(got.Future, &future) != nil || len(future.Nested) != 2 || future.Nested[0] != float64(1) || future.Nested[1] != true || string(got.Create["futureOption"]) != `42` {
+		t.Fatal(fmt.Sprintf("descriptor lost fields: %s", raw))
+	}
+}
 
 func TestWorkerProcessGoneDetectsDeadLedgerDeleteTarget(t *testing.T) {
 	if !WorkerProcessGone(context.Background(), 4_000_000_000, nil) {

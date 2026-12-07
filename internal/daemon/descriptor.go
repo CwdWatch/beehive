@@ -204,6 +204,33 @@ func (d *WorkerProcessDescriptor) UnmarshalJSON(data []byte) error {
 	}
 	return nil
 }
+func decodeWorkerDescriptor(data []byte) (WorkerDescriptor, error) {
+	var p WorkerProcessDescriptor
+	if err := json.Unmarshal(data, &p); err != nil {
+		return WorkerDescriptor{}, err
+	}
+	var cc WorkerCreateCommand
+	if len(p.CreateCommand) > 0 {
+		var create types.OrderedObject
+		if json.Unmarshal(p.CreateCommand, &create) == nil {
+			cc.Rest = map[string]json.RawMessage{}
+			for _, k := range create.Keys {
+				switch k {
+				case "sessionPath":
+					_ = json.Unmarshal(create.Values[k], &cc.SessionPath)
+				case "noSession":
+					_ = json.Unmarshal(create.Values[k], &cc.NoSession)
+				default:
+					cc.Rest[k] = create.Values[k]
+					cc.RestKeys = append(cc.RestKeys, k)
+				}
+			}
+		}
+	}
+	d := WorkerDescriptor{Version: p.Version, WorkerID: p.WorkerID, PID: p.PID, ProcessStartID: p.ProcessStartID, SocketPath: p.SocketPath, RecoveryJournalPath: p.RecoveryJournalPath, OrphanProcessJournalPath: p.OrphanProcessJournalPath, SupervisorSocketPath: p.SupervisorSocketPath, AuthenticationToken: p.AuthenticationToken, WorkerInstanceID: p.WorkerInstanceID, RootActiveSessionID: p.RootActiveSessionID, OwnerClientID: p.OwnerClientID, RootSessionID: p.RootSessionID, SessionFile: descriptorValueString(p.SessionFile), SessionDir: descriptorValueString(p.SessionDir), TelemetryDisabled: p.TelemetryDisabled, CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt, Lifecycle: p.Lifecycle, CreateCommand: cc, ConsecutiveFailures: p.ConsecutiveFailures, StopRequestedAt: p.StopRequestedAt, ArchiveOnStop: p.ArchiveOnStop, LastFailureAt: p.LastFailureAt, LastError: p.LastError, Rest: p.Rest.Values, RestKeys: p.Rest.Keys}
+	return d, nil
+}
+
 func LoadDescriptors(dir, socketPath string) ([]WorkerDescriptor, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -219,29 +246,10 @@ func LoadDescriptors(dir, socketPath string) ([]WorkerDescriptor, error) {
 		if e != nil {
 			continue
 		}
-		var p WorkerProcessDescriptor
-		if json.Unmarshal(data, &p) != nil {
+		d, err := decodeWorkerDescriptor(data)
+		if err != nil {
 			continue
 		}
-		var cc WorkerCreateCommand
-		if len(p.CreateCommand) > 0 {
-			var create types.OrderedObject
-			if json.Unmarshal(p.CreateCommand, &create) == nil {
-				cc.Rest = map[string]json.RawMessage{}
-				for _, k := range create.Keys {
-					switch k {
-					case "sessionPath":
-						_ = json.Unmarshal(create.Values[k], &cc.SessionPath)
-					case "noSession":
-						_ = json.Unmarshal(create.Values[k], &cc.NoSession)
-					default:
-						cc.Rest[k] = create.Values[k]
-						cc.RestKeys = append(cc.RestKeys, k)
-					}
-				}
-			}
-		}
-		d := WorkerDescriptor{Version: p.Version, WorkerID: p.WorkerID, PID: p.PID, ProcessStartID: p.ProcessStartID, SocketPath: p.SocketPath, RecoveryJournalPath: p.RecoveryJournalPath, OrphanProcessJournalPath: p.OrphanProcessJournalPath, SupervisorSocketPath: p.SupervisorSocketPath, AuthenticationToken: p.AuthenticationToken, WorkerInstanceID: p.WorkerInstanceID, RootActiveSessionID: p.RootActiveSessionID, OwnerClientID: p.OwnerClientID, RootSessionID: p.RootSessionID, SessionFile: descriptorValueString(p.SessionFile), SessionDir: descriptorValueString(p.SessionDir), TelemetryDisabled: p.TelemetryDisabled, CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt, Lifecycle: p.Lifecycle, CreateCommand: cc, ConsecutiveFailures: p.ConsecutiveFailures, StopRequestedAt: p.StopRequestedAt, ArchiveOnStop: p.ArchiveOnStop, LastFailureAt: p.LastFailureAt, LastError: p.LastError, Rest: p.Rest.Values, RestKeys: p.Rest.Keys}
 		if ValidateDescriptor(d, socketPath) != nil {
 			continue
 		}
