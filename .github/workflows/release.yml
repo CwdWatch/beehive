@@ -12,6 +12,11 @@ on:
         description: Candidate version (for example, v1.2.3-beta1)
         required: true
         type: string
+      skip_macos_arm64_runtime:
+        description: Skip macOS ARM64 runtime checks for this candidate rehearsal only
+        required: false
+        type: boolean
+        default: false
 
 permissions: {}
 concurrency:
@@ -104,6 +109,8 @@ jobs:
           name: artifacts-${{ matrix.alias }}
           path: incoming
       - name: Verify and run the release archive on its native platform
+        # Candidate rehearsals may skip macOS ARM64 runtime; tag releases still require it.
+        if: github.event_name != 'workflow_dispatch' || matrix.alias != 'darwin-arm64' || !inputs.skip_macos_arm64_runtime
         env:
           PLATFORM: ${{ matrix.alias }}
         run: |
