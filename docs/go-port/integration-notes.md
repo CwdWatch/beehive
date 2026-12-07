@@ -276,8 +276,15 @@ source and release policy. Record those separately against the same candidate.
   the prebuilt Rust supervisor and the Go supervisor. The active session ID
   and cursor generation stayed fixed, and the sequence advanced by one. This
   was an isolated Faux worker test, not a native cross-binary client test.
-- [ ] Verify the remaining RPC, MCP, provider HTTP, and web protocol variants,
-  including live list byte parity across supervisors and cross-binary attach.
+- [x] In private PID and network namespaces, the native Go ACP client built
+  from `25e45130b` loaded saved history through the prebuilt Rust supervisor.
+  The Rust ACP client initially returned `Unknown session` against the Go
+  supervisor with an explicit session directory. Reading the flattened create
+  scope fixed the reverse direction in the scratch build, and the Go handler
+  regression checks directory and CWD filtering. Neither run sent a prompt.
+- [ ] Verify remaining RPC, MCP, provider HTTP, and web protocol variants,
+  including live-list byte parity across supervisors and additional native ACP
+  operations beyond saved-session loading.
 
 ### Python runtime and web
 
