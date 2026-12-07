@@ -145,8 +145,8 @@ func (w *Worker) RebindWorkerCWD(cwd string) {
 // notices that are queued but not yet delivered.
 func (w *Worker) OutstandingBackgroundJobs() uint64 {
 	var live int
-	if engine, ok := w.Engine.(interface{ BuiltHandles() *BuiltHandles }); ok {
-		if handles := engine.BuiltHandles(); handles != nil && handles.BackgroundBashProbe != nil {
+	if engine, ok := w.Engine.(interface{ LiveHandles() *BuiltHandles }); ok {
+		if handles := engine.LiveHandles(); handles != nil && handles.BackgroundBashProbe != nil {
 			live = handles.BackgroundBashProbe()
 		}
 	}
