@@ -259,7 +259,7 @@ func (m *ReplKernelManager) executeInner(request Request, opts ExecuteOptions, s
 					i.guardedMu.Lock()
 					if i.guarded.activeExecution == execution {
 						execution.buffersMu.Lock()
-						execution.buffers.timedOutAfterMS = uint64Ptr(*opts.CellTimeoutMS)
+						execution.buffers.timedOutAfterMS = uint64Ptr(*timeoutMS)
 						execution.buffersMu.Unlock()
 					}
 					i.guardedMu.Unlock()

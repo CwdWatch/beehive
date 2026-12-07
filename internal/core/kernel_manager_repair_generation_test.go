@@ -3,6 +3,8 @@ package core
 import (
 	"encoding/json"
 	"testing"
+	"testing/synctest"
+	"time"
 )
 
 func TestRetiredBootstrapDoesNotAffectReplacement(t *testing.T) {
@@ -55,4 +57,43 @@ func TestCurrentGenerationDiscardReturnsToIdle(t *testing.T) {
 	if i.guarded.lifecycle.current().kind != lifecycleIdle || !i.guarded.pendingRebootstrap || !i.guarded.pendingRestore {
 		t.Fatal("current-generation discard did not leave an idle kernel pending reprovisioning")
 	}
+}
+
+func TestProtocolRepairBootstrapTimeoutUsesRequestTimeout(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		i := NewInner(KernelManagerOptions{})
+		i.guarded.lifecycle.transition(lifecycleStartingWith(NewMemoSlot()))
+		i.guarded.lifecycle.transition(lifecycleRunningValue())
+		observed := make(chan *uint64, 1)
+		i.writeProtocolFrame = func(raw json.RawMessage) error {
+			var frame struct {
+				Type string `json:"type"`
+			}
+			if err := json.Unmarshal(raw, &frame); err != nil {
+				return err
+			}
+			if frame.Type == "interrupt" {
+				i.guardedMu.Lock()
+				execution := i.guarded.activeExecution
+				i.guardedMu.Unlock()
+				execution.buffersMu.Lock()
+				observed <- execution.buffers.timedOutAfterMS
+				execution.buffersMu.Unlock()
+				i.forceAbort(execution)
+			}
+			return nil
+		}
+		timeout := uint64(1)
+		done := make(chan InternalExecuteResult, 1)
+		go func() {
+			result, _ := i.enqueueRequest(Request{Type: "execute"}, ExecuteOptions{Internal: true, ProtocolRepair: true}, &timeout)
+			done <- result
+		}()
+		time.Sleep(time.Millisecond)
+		<-done
+		got := <-observed
+		if got == nil || *got != timeout {
+			t.Fatalf("recorded timeout = %v, want %d", got, timeout)
+		}
+	})
 }
