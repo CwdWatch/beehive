@@ -596,6 +596,14 @@ func (s *Supervisor) routeClientCommand(request clientCommandContext) ClientDisp
 				return ClientDispatchResult{Frames: [][]byte{marshalClientFailure(envelope.ID, envelope.Type, "invalid worker response")}}
 			}
 			encodedData = encoded
+			if command.Type == "get_session_stats" && workerReply.Relayed != nil {
+				var raw struct {
+					Data json.RawMessage `json:"data"`
+				}
+				if json.Unmarshal(workerReply.Relayed.Payload, &raw) == nil {
+					encodedData = raw.Data
+				}
+			}
 		}
 		typed := struct {
 			Type      string                 `json:"type"`
