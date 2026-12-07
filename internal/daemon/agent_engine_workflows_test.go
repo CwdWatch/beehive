@@ -94,7 +94,7 @@ func TestWorkflowHostRunPreservesNumbers(t *testing.T) {
 	if !strings.Contains(prompt, `"value":9007199254740993`) || !strings.Contains(prompt, `"n":9007199254740995`) {
 		t.Fatalf("input lost precision in prompt: %s", prompt)
 	}
-	if string(result) != `{"output":{"nested":{"n":9007199254740995},"value":9007199254740993}}` {
+	if string(result) != `{"output":{"value":9007199254740993,"nested":{"n":9007199254740995}}}` {
 		t.Fatalf("output = %s", result)
 	}
 }
