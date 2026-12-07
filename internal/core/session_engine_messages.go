@@ -344,7 +344,10 @@ func summaryMessage(message AgentMessage) AgentMessage {
 
 // ConvertToLLM converts session-only rows into provider-visible messages.
 func ConvertToLLM(messages []AgentMessage) []AgentMessage {
-	mask := LoopReleaseMask(messages)
+	return projectModelMessages(messages, LoopReleaseMask(messages))
+}
+
+func projectModelMessages(messages []AgentMessage, mask []ReleaseEffect) []AgentMessage {
 	out := make([]AgentMessage, 0, len(messages))
 	for index, message := range messages {
 		action := releaseEffect(mask, index)

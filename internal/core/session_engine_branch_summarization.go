@@ -226,13 +226,8 @@ func prepareBranchEntries(entries []types.FileEntry, budget uint64, enabled bool
 		if json.Unmarshal(message.Raw, &live) != nil {
 			continue
 		}
-		effect := releaseEffect(releaseMask, i)
-		if effect == ReleaseEffectOmit {
+		if releaseEffect(releaseMask, i) != ReleaseEffectKeep {
 			continue
-		}
-		if effect == ReleaseEffectBody && live.ToolResult != nil {
-			projected := cloneWithReleasedBody(*live.ToolResult)
-			live.ToolResult = &projected
 		}
 		if !enabled {
 			filtered := WithoutRefinements([]agent.AgentMessage{live})
@@ -281,7 +276,8 @@ func BuildBranchSummaryRequestWithRefinements(entries []types.FileEntry, budget 
 			messages = append(messages, row)
 		}
 	}
-	conversation := SerializeSummaryConversation(ConvertToLLM(messages))
+	// Preparation already applied the release mask to the full branch.
+	conversation := SerializeSummaryConversation(projectModelMessages(messages, nil))
 	instructions := branchSummaryPrompt
 	if custom != nil {
 		if replace {
