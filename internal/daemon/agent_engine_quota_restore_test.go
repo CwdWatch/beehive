@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -94,6 +96,66 @@ func TestCancelledBuildClearsRestoredQuotaPark(t *testing.T) {
 	}
 	if park := manager.LatestQuotaPark(); park == nil || park.JobID == nil || *park.JobID != job.ID || !engine.QuotaWakeActive(job.ID) {
 		t.Fatalf("cancelled build changed durable park or wake: %+v", park)
+	}
+}
+
+func TestCancelledRestoreIsRecoveredOnceByNextBuild(t *testing.T) {
+	dir := t.TempDir()
+	manager := core.Persisted(dir, dir)
+	resumeAt := uint64(time.Now().Add(time.Hour).UnixMilli())
+	data, err := json.Marshal(map[string]any{"resumeAt": core.FormatISO(int64(resumeAt)), "parkCount": 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := manager.AppendCustomEntry(core.ProviderQuotaParkEntry, data); err != nil {
+		t.Fatal(err)
+	}
+	var assistant types.AgentMessage
+	if err := json.Unmarshal([]byte(`{"role":"assistant","content":[],"api":"test","provider":"test","model":"test","usage":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":0,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"stopReason":"stop","timestamp":0}`), &assistant); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := manager.AppendMessage(assistant); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.FlushNow(); err != nil {
+		t.Fatal(err)
+	}
+	path := manager.SessionFile()
+	store := core.NewAgentCronJobStore(filepath.Join(dir, "jobs.json"))
+	engine := &AgentSessionEngine{config: AgentEngineConfig{CWD: dir, SessionFile: &path, SupervisorLink: &SupervisorLinkConfig{ActiveSessionID: "active"}, CronStore: &KernelCronWiring{Store: store}}, lifecycle: NewEngineLifecycle(dir)}
+	engine.SetSessionFile(&path)
+	engine.SetWorkerCallbacks(EngineCallbacks{PersistQuotaEntry: func(path, kind string, data json.RawMessage) error {
+		writer := core.OpenSession(dir, dir, path)
+		_, err := writer.AppendCustomEntry(kind, data)
+		return err
+	}})
+	engine.SetCoreSessionFactory(nil, func(context.Context, types.Model) (any, error) {
+		builtManager := core.NewSessionManager(dir)
+		builtManager.SetSessionFile(path, nil)
+		return &BuiltHandles{Goal: GoalRuntimeHandles{Session: builtManager}}, nil
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	engine.SetSessionAdoptionHooks(nil, func(context.Context, any) error { cancel(); return nil })
+	if err := engine.EnsureCoreSessionAsync(ctx, types.Model{}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("first build: %v", err)
+	}
+	engine.SetSessionAdoptionHooks(nil, nil)
+	if err := engine.EnsureCoreSessionAsync(context.Background(), types.Model{}); err != nil {
+		t.Fatal(err)
+	}
+	jobs, err := store.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(jobs) != 1 || engine.QuotaPark() == nil || engine.QuotaPark().JobID == nil || *engine.QuotaPark().JobID != jobs[0].ID {
+		t.Fatalf("jobs=%+v park=%+v", jobs, engine.QuotaPark())
+	}
+	bytes, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if count := strings.Count(string(bytes), `"customType":"provider_quota_park"`); count != 2 {
+		t.Fatalf("got %d park entries, want initial and one recovery: %s", count, bytes)
 	}
 }
 
