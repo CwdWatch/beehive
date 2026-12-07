@@ -431,6 +431,10 @@ type operatingSystemWorker struct {
 	done    chan struct{}
 }
 
+func newOperatingSystemWorker(command *exec.Cmd, pid uint32) *operatingSystemWorker {
+	return &operatingSystemWorker{command: command, pid: pid, done: make(chan struct{})}
+}
+
 func (p *operatingSystemWorker) ID() uint32            { return p.pid }
 func (p *operatingSystemWorker) Done() <-chan struct{} { return p.done }
 func (p *operatingSystemWorker) Wait() error {
@@ -515,7 +519,7 @@ func SpawnWorkerProcess(ctx context.Context, ops WorkerSpawnOperations, resident
 	}
 	_ = stderr.Close()
 	pid := uint32(command.Process.Pid)
-	child := &operatingSystemWorker{command: command, pid: pid, done: make(chan struct{})}
+	child := newOperatingSystemWorker(command, pid)
 	path := snapshot.OrphanProcessJournalPath
 	descriptor := snapshot.Descriptor
 	descriptor.PID = uint64(pid)

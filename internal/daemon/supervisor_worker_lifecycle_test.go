@@ -72,7 +72,7 @@ func TestKillingSpawnedWorkerReapsItsOrphanJournal(t *testing.T) {
 	if err := command.Start(); err != nil {
 		t.Fatal(err)
 	}
-	child := &operatingSystemWorker{command: command, pid: uint32(command.Process.Pid)}
+	child := newOperatingSystemWorker(command, uint32(command.Process.Pid))
 	t.Cleanup(func() {
 		_ = command.Process.Kill()
 		_ = child.Wait()
@@ -99,7 +99,7 @@ func TestSpawnedWorkerCrashReapsItsOrphanJournal(t *testing.T) {
 	if err := command.Start(); err != nil {
 		t.Fatal(err)
 	}
-	child := &operatingSystemWorker{command: command, pid: uint32(command.Process.Pid)}
+	child := newOperatingSystemWorker(command, uint32(command.Process.Pid))
 	process := &SpawnedWorker{Child: child, Orphan: OrphanGenerationFromDescriptor(uint64(child.pid), &path)}
 	worker := NewResidentWorker("worker", WorkerDescriptor{PID: uint64(child.pid)}, "")
 	supervisor := &Supervisor{log: NewRotatingLog(filepath.Join(dir, "daemon.log"))}

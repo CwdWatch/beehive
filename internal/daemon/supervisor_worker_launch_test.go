@@ -17,7 +17,7 @@ import (
 )
 
 func TestWorkerWaitSignalsCompletionOnce(t *testing.T) {
-	worker := &operatingSystemWorker{command: &exec.Cmd{}, done: make(chan struct{})}
+	worker := newOperatingSystemWorker(&exec.Cmd{}, 0)
 	select {
 	case <-worker.Done():
 		t.Fatal("completion signaled before wait")
