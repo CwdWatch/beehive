@@ -49,7 +49,10 @@ class PackagedKernelEnvironmentTest(unittest.TestCase):
             skill = package / "skills/compact/src/compact/__init__.py"
             for layout in ("beehive-runtime", "dist/beehive-runtime"):
                 runtime = package / layout
-                runtime.mkdir(parents=True)
+                (runtime / "src/rlm").mkdir(parents=True)
+                (runtime / "pyproject.toml").write_text('[project]\nname = "beehive-runtime"\n')
+                for name in ("__init__.py", "repl.py"):
+                    (runtime / "src/rlm" / name).touch()
                 actual = {"runtime": runtime.as_uri(), "skill": str(skill)}
 
                 def run(command, *, env, **kwargs):
@@ -72,7 +75,33 @@ class PackagedKernelEnvironmentTest(unittest.TestCase):
                         with self.assertRaises(SystemExit):
                             verify(binary)
                         actual[key] = correct
-                runtime.rmdir()
+                import shutil
+                shutil.rmtree(runtime)
+
+    def test_incomplete_primary_runtime_uses_valid_dist_runtime(self):
+        import json
+
+        with tempfile.TemporaryDirectory() as directory:
+            package = Path(directory)
+            (package / "beehive-runtime").mkdir()
+            runtime = package / "dist/beehive-runtime"
+            (runtime / "src/rlm").mkdir(parents=True)
+            (runtime / "pyproject.toml").write_text('[project]\nname = "beehive-runtime"\n')
+            for name in ("__init__.py", "repl.py"):
+                (runtime / "src/rlm" / name).touch()
+
+            def run(command, *, env, **kwargs):
+                actual = {"runtime": runtime.as_uri(),
+                          "runtime_file": str(Path(env["BEEHIVE_KERNEL_VENV"]) / "lib/rlm/__init__.py"),
+                          "skill": str(package / "skills/compact/src/compact/__init__.py")}
+                message = {"toolCallId": "release-python", "role": "toolResult",
+                           "toolName": "python_repl", "isError": False,
+                           "content": [{"type": "text", "text": json.dumps(actual)}]}
+                return unittest.mock.Mock(returncode=0, stderr="", stdout=json.dumps(
+                    {"type": "message_end", "message": message}))
+
+            with patch("scripts.release.verify_packaged_kernel.subprocess.run", side_effect=run):
+                verify(package / "beehive")
 
     def test_cached_offline_bootstrap_is_opt_in(self):
         root = Path("/scratch/check")

@@ -8,6 +8,7 @@ import shutil
 from pathlib import Path
 import subprocess
 import tempfile
+import tomllib
 
 
 TOOL_ID = "release-python"
@@ -85,9 +86,20 @@ def verify(binary: Path, *, uv_cache_dir: Path | None = None,
         if frame.get("type") == "message_end" and message.get("toolCallId") == TOOL_ID:
             messages.append(message)
     package = binary.resolve().parent
-    runtime = package / "beehive-runtime"
-    if not runtime.is_dir():
-        runtime = package / "dist/beehive-runtime"
+    runtime = None
+    for candidate in (package / "beehive-runtime", package / "dist/beehive-runtime"):
+        try:
+            with (candidate / "pyproject.toml").open("rb") as manifest:
+                project = tomllib.load(manifest).get("project", {})
+            if (isinstance(project, dict) and project.get("name") == "beehive-runtime"
+                    and all((candidate / path).is_file() for path in
+                            ("src/rlm/__init__.py", "src/rlm/repl.py"))):
+                runtime = candidate
+                break
+        except (OSError, tomllib.TOMLDecodeError):
+            continue
+    if runtime is None:
+        raise SystemExit("Packaged Python check failed: no valid packaged runtime source")
     expected = {
         "runtime": runtime.resolve().as_uri(),
         "skill": str((package / "skills/compact/src/compact/__init__.py").resolve()),
