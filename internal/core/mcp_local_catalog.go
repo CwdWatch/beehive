@@ -2,6 +2,7 @@ package core
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -56,7 +57,9 @@ func LoadLocalServiceCatalog(path string, reserved map[string]string) (LocalCata
 		}
 	}
 	var doc localCatalogFile
-	if json.Unmarshal(data, &doc) != nil {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(&doc) != nil || doc.Entries == nil || decoder.Decode(new(any)) != io.EOF {
 		return LocalCatalogLoadResult{}, fmt.Errorf("Local service source %s is not valid JSON", path)
 	}
 	if doc.Version != 1 {
