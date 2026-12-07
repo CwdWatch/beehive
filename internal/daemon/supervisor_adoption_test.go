@@ -95,6 +95,24 @@ func TestAdoptionChecksArchiveStateOfRepairedIdentity(t *testing.T) {
 	}
 }
 
+func TestAdoptionTreatsUnreadableRecoveryJournalAsIdle(t *testing.T) {
+	dir := t.TempDir()
+	supervisor, err := NewSupervisor(SupervisorOptions{AgentDir: dir, SocketPath: filepath.Join(dir, "daemon.sock")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	descriptor := WorkerDescriptor{
+		WorkerID: "worker", PID: uint64(os.Getpid()), SocketPath: filepath.Join(dir, "missing.sock"),
+		RecoveryJournalPath: dir,
+	}
+	if got := supervisor.adoptPersistedWorker(t.Context(), filepath.Join(dir, "worker.json"), descriptor); got != AdoptionSkippedIdle {
+		t.Fatalf("adoption = %v, want idle for an unreadable recovery journal", got)
+	}
+	if supervisor.registry.Get(descriptor.WorkerID) != nil {
+		t.Fatal("worker with unreadable recovery journal was registered")
+	}
+}
+
 func TestAdoptionReadsBusyJournalWhileWriterLockIsHeld(t *testing.T) {
 	dir := t.TempDir()
 	journalPath := filepath.Join(dir, "worker.recovery.jsonl")

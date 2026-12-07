@@ -139,7 +139,7 @@ func (s *Supervisor) adoptPersistedWorker(ctx context.Context, path string, desc
 		records, readErr := ReadLatestWorkerRecords(descriptor.RecoveryJournalPath)
 		if readErr != nil {
 			s.logLine(fmt.Sprintf("could not read recovery journal for %s: %v", workerID, readErr))
-			return AdoptionFailed
+			return AdoptionSkippedIdle
 		}
 		interrupted := false
 		for _, record := range records {
