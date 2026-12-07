@@ -15,12 +15,23 @@ func ExtractCompactionItem(events []map[string]any) (json.RawMessage, bool) {
 		if event["type"] != "response.output_item.done" {
 			continue
 		}
-		item, ok := event["item"].(map[string]any)
-		if !ok || item["type"] != "compaction" {
+		var raw json.RawMessage
+		switch item := event["item"].(type) {
+		case json.RawMessage:
+			raw = item
+		case map[string]any:
+			var err error
+			raw, err = json.Marshal(item)
+			if err != nil {
+				continue
+			}
+		default:
 			continue
 		}
-		raw, err := json.Marshal(item)
-		if err == nil {
+		var item struct {
+			Type string `json:"type"`
+		}
+		if json.Unmarshal(raw, &item) == nil && item.Type == "compaction" {
 			return raw, true
 		}
 	}

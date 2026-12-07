@@ -2,6 +2,9 @@ package ai
 
 import (
 	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 )
 
@@ -36,5 +39,23 @@ func TestCompactionTokenUsageUsesLastPresentUsage(t *testing.T) {
 	input, output := CompactionTokenUsage(events)
 	if input != 0 || output != 0 {
 		t.Fatalf("usage = %d/%d, want 0/0", input, output)
+	}
+}
+
+func TestRemoteCompactionPreservesItemFieldOrder(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, `data: {"type":"response.output_item.done","item":{"type":"compaction","z":1,"nested":{"z":2,"a":3},"a":4}}`+"\n\n")
+	}))
+	defer server.Close()
+	model := &Model{ID: "gpt-5", Api: APIOpenAIResponses, Provider: "openai", BaseURL: server.URL}
+	key := "fixture"
+	output, err := CompactRemote(model, &Context{}, &StreamOptions{APIKey: &key}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `[{"type":"compaction","z":1,"nested":{"z":2,"a":3},"a":4}]`
+	if string(output.Payload) != want {
+		t.Fatalf("payload = %s, want %s", output.Payload, want)
 	}
 }

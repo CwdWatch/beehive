@@ -216,6 +216,12 @@ func postCompactionEvents(model *Model, url string, headers []Header, body any, 
 		jsonDecoder := json.NewDecoder(strings.NewReader(data))
 		jsonDecoder.UseNumber()
 		if jsonDecoder.Decode(&value) == nil {
+			var rawEvent struct {
+				Item json.RawMessage `json:"item"`
+			}
+			if json.Unmarshal([]byte(data), &rawEvent) == nil && rawEvent.Item != nil {
+				value["item"] = rawEvent.Item
+			}
 			events = append(events, value)
 		}
 	}
