@@ -132,10 +132,11 @@ func (r *TurnBoundaryRequests) RefinePending() bool {
 }
 func (r *TurnBoundaryRequests) RegisterModelInfoHandler(h *HostRequestHandlers, info ModelInfo) {
 	h.Register("model.info", func(HostRequestPayload) (json.RawMessage, error) {
+		current := info
 		if v := r.Bound(); v != nil {
-			info = v.ModelInfo
+			current = v.ModelInfo
 		}
-		return json.Marshal(map[string]any{"id": info.ID, "provider": info.Provider, "input": info.Input})
+		return json.Marshal(map[string]any{"id": current.ID, "provider": current.Provider, "input": current.Input})
 	})
 }
 func optionalString(data map[string]json.RawMessage, key string) (*string, error) {

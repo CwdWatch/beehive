@@ -2,8 +2,42 @@ package core
 
 import (
 	"path/filepath"
+	"sync"
 	"testing"
 )
+
+func TestModelInfoRequestsSeeCoherentModelDuringRebind(t *testing.T) {
+	boundary := NewTurnBoundaryRequests()
+	first := ModelInfo{ID: "one", Provider: "first"}
+	second := ModelInfo{ID: "two", Provider: "second"}
+	boundary.Bind(TurnBoundaryRuntime{ModelInfo: first})
+	var handlers HostRequestHandlers
+	boundary.RegisterModelInfoHandler(&handlers, first)
+	handler, ok := handlers.Get("model.info")
+	if !ok {
+		t.Fatal("missing model.info handler")
+	}
+	start := make(chan struct{})
+	var requests sync.WaitGroup
+	for range 4 {
+		requests.Go(func() {
+			<-start
+			for range 100 {
+				got, err := handler(HostRequestPayload{})
+				if err != nil || (string(got) != `{"id":"one","input":null,"provider":"first"}` && string(got) != `{"id":"two","input":null,"provider":"second"}`) {
+					t.Errorf("model.info returned inconsistent facts: %s (%v)", got, err)
+					return
+				}
+			}
+		})
+	}
+	close(start)
+	for range 100 {
+		boundary.RebindModelFacts(second, nil)
+		boundary.RebindModelFacts(first, nil)
+	}
+	requests.Wait()
+}
 
 func TestKernelProvisionerEnvironmentScopesSessionPaths(t *testing.T) {
 	agentDir := t.TempDir()
