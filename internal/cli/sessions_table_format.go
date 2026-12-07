@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"math/big"
 	"sort"
 	"strings"
 	"time"
@@ -139,7 +140,7 @@ func formatUsage(v any) string {
 	in := numberValue(u["inputTokens"])
 	out := numberValue(u["outputTokens"])
 	cost, _ := u["cost"].(float64)
-	return fmt.Sprintf("%s/%s $%.2f", formatUsageTokens(in), formatUsageTokens(out), cost)
+	return fmt.Sprintf("%s/%s $%s", formatUsageTokens(in), formatUsageTokens(out), formatSessionFixed(cost, 2))
 }
 func numberValue(v any) uint64 {
 	switch n := v.(type) {
@@ -164,7 +165,11 @@ func formatUsageTokens(n uint64) string {
 	} else if n >= 1_000_000 {
 		divisor, suffix = 1e6, "m"
 	}
-	return fmt.Sprintf("%.1f%s", math.Round(float64(n)/divisor*10)/10, suffix)
+	return formatSessionFixed(float64(n)/divisor, 1) + suffix
+}
+
+func formatSessionFixed(value float64, digits int) string {
+	return new(big.Rat).SetFloat64(math.Abs(value)).FloatString(digits)
 }
 func sessionRelativeTime(v any, nowMS int64) string {
 	s, ok := v.(string)

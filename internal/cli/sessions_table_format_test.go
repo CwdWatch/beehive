@@ -5,6 +5,14 @@ import (
 	"testing"
 )
 
+func TestFormatSessionsTableValuesRoundsUsageLikeRust(t *testing.T) {
+	rows := []map[string]any{{"id": "s", "usage": map[string]any{"inputTokens": float64(1250), "cost": 1.125}}}
+	got := FormatSessionsTableValues(rows, 0)
+	if !strings.Contains(got, "1.3k/0 $1.13") {
+		t.Fatalf("unexpected usage: %q", got)
+	}
+}
+
 func TestFormatSessionsTableValuesUsesOperatorColumnsAndPrioritizesFailures(t *testing.T) {
 	rows := []map[string]any{
 		{"id": "idle", "activeSessionId": "a", "activity": "idle", "sessionName": "idle"},
