@@ -216,9 +216,15 @@ source and release policy. Record those separately against the same candidate.
   prebuilt Rust supervisor and the Rust CLI paired with a Go supervisor built
   during the `bba00a0e2` batch. Both supervisors used throwaway state with the
   web listener disabled. Only the empty-list command was exercised.
-- [ ] Verify remaining RPC, MCP, provider HTTP, and web HTTP/WebSocket variants
-  against Rust, including cross-binary commands that attach to or manage
-  sessions. The empty-list check does not establish protocol-wide parity.
+- [x] Local Linux x86-64: using Go built from `84d75fe4d` and the same prebuilt
+  Rust reference, all four client/supervisor combinations returned equivalent
+  parsed JSON for `list --all --json` and `sessions --all --json` with a saved
+  version-3 session. `schedule list --json` also returned an empty job list
+  in all four combinations. No worker started.
+- [ ] Saved-session list JSON is not byte-identical: the Go supervisor sorts
+  row keys, and the Go CLI also sorts rows received from the Rust supervisor.
+  Verify that path and the remaining RPC, MCP, provider HTTP, and web protocol
+  variants, including cross-binary commands that attach to or manage sessions.
 
 ### Python runtime and web
 
