@@ -676,16 +676,20 @@ func (s *Supervisor) stopProcessAfterStop(ctx context.Context, w *ResidentWorker
 	}
 	if alive {
 		if d.ProcessStartID == nil || current == nil {
-			return false
-		}
-		target := ReapTarget{PID: uint32(pid), StartID: *d.ProcessStartID, WorkerSocket: d.SocketPath, Kind: ReapWorker}
-		switch StopReapTarget(ctx, target, reapTermGrace, reapKillVerify) {
-		case ReapAlreadyGone, ReapTerm, ReapKill:
+			if !s.stopOwnedWorkerWithoutStartID(ctx, w, d) {
+				return false
+			}
 			alive = false
-		case ReapSurvived:
-			return false
-		default:
-			return false
+		} else {
+			target := ReapTarget{PID: uint32(pid), StartID: *d.ProcessStartID, WorkerSocket: d.SocketPath, Kind: ReapWorker}
+			switch StopReapTarget(ctx, target, reapTermGrace, reapKillVerify) {
+			case ReapAlreadyGone, ReapTerm, ReapKill:
+				alive = false
+			case ReapSurvived:
+				return false
+			default:
+				return false
+			}
 		}
 	}
 	s.reapDeadWorkerOrphans(ctx, w)
