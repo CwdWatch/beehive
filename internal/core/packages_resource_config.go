@@ -311,7 +311,7 @@ func writePackageSettingsField(settings *SettingsManager, scope SettingsScope, k
 			encodeErr = err
 			return old
 		}
-		s := string(b)
+		s := settingsJSONUnescapeSerde(b)
 		return &s
 	})
 	if e != nil {

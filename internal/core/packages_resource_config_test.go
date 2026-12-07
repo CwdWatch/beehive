@@ -60,6 +60,22 @@ func TestTogglePackageStringMigrationPreservesSourceFirst(t *testing.T) {
 	}
 }
 
+func TestToggleResourceWritesSerdeUnicodeSeparators(t *testing.T) {
+	settings := settingsWithJSON(t, `{"future":"\u2028\u2029 \\u2028 \\u2029","skills":[]}`, `{}`)
+	item := ResourceItem{Path: "/agent/skills/a\u2028b\u2029/SKILL.md", Metadata: PathMetadata{Scope: ScopeUser, Origin: TopLevelOrigin, Source: AutoResourceSource}, ResourceType: SkillsResource}
+	if _, err := ToggleResource(settings, "/work", "/agent", item, false); err != nil {
+		t.Fatal(err)
+	}
+	got, err := settings.storage.Read(SettingsScopeGlobal)
+	if err != nil || got == nil {
+		t.Fatalf("read settings: %v", err)
+	}
+	want := "{\n  \"future\": \"\u2028\u2029 \\\\u2028 \\\\u2029\",\n  \"skills\": [\n    \"-skills/a\u2028b\u2029/SKILL.md\"\n  ]\n}"
+	if *got != want {
+		t.Fatalf("settings = %q, want %q", *got, want)
+	}
+}
+
 func TestTogglePackagePreservesOrderedUnrelatedSettings(t *testing.T) {
 	settings := settingsWithJSON(t, `{"z":{"second":"<keep>&","first":[3,2]},"packages":[{"source":"npm:demo","extra":{"b":1,"a":2},"skills":["+skills/demo/SKILL.md","other"]}],"a":true}`, `{}`)
 	item := ResourceItem{Path: "/pkg/skills/demo/SKILL.md", Metadata: PathMetadata{Scope: ScopeUser, Origin: PackageOrigin, Source: PackageResourceSource("npm:demo"), BaseDir: "/pkg"}, ResourceType: SkillsResource}
