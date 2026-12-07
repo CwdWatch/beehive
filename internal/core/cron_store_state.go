@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 func IsoFromMillis(ms uint64) string {
@@ -61,7 +62,7 @@ func removeJSONFieldAliases(fields map[string]json.RawMessage, canonicalNames ..
 func ReadJobsState(path string) CronJobsState {
 	empty := CronJobsState{Jobs: []AgentCronJob{}, Dispatches: []AgentCronDispatchRecord{}}
 	raw, err := os.ReadFile(path)
-	if err != nil {
+	if err != nil || !utf8.Valid(raw) {
 		return empty
 	}
 	var fields map[string]json.RawMessage

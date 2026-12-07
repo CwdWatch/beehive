@@ -9,6 +9,19 @@ import (
 	"testing"
 )
 
+func TestReadJobsStateRejectsInvalidUTF8(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "jobs.json")
+	fixture := append([]byte(`{"jobs":[],"dispatches":[{"id":"`), 0xff)
+	fixture = append(fixture, []byte(`","jobId":"job","claimedAt":"now","scheduledFor":"later"}]}`)...)
+	if err := os.WriteFile(path, fixture, 0600); err != nil {
+		t.Fatal(err)
+	}
+	want := CronJobsState{Jobs: []AgentCronJob{}, Dispatches: []AgentCronDispatchRecord{}}
+	if got := ReadJobsState(path); !reflect.DeepEqual(got, want) {
+		t.Fatalf("decoded state = %#v, want %#v", got, want)
+	}
+}
+
 func TestCronJobMetadataNullAndAbsent(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "jobs.json")
 	base := `"status":"active","activeSessionId":"live","sessionId":"session","sessionFile":"/session","cwd":"/","prompt":"run","schedule":{"kind":"once","expression":"in 1m","intervalMs":null},"createdAt":"now","updatedAt":"now"`
