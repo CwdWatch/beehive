@@ -159,3 +159,23 @@ func TestAttachSessionSummaryUsesStoreActivityAndInMemoryUsage(t *testing.T) {
 		t.Fatalf("usage = %#v", usage)
 	}
 }
+
+func TestAttachConnectionStateKeepsCapturedEngineGoal(t *testing.T) {
+	captured := attachInputSnapshot{
+		core:       SessionCore{ActiveSessionID: "active", Store: &SessionFile{}},
+		connection: capturedConnectionState{goal: json.RawMessage(`{"status":"active"}`)},
+	}
+	state, err := json.Marshal(attachConnectionState(captured))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded struct {
+		Goal json.RawMessage `json:"goal"`
+	}
+	if err := json.Unmarshal(state, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if string(decoded.Goal) != `{"status":"active"}` {
+		t.Fatalf("goal = %s, want captured engine goal", decoded.Goal)
+	}
+}

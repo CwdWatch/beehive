@@ -197,7 +197,6 @@ func attachConnectionState(captured attachInputSnapshot) any {
 		state.LeafID = core.Store.ActiveLeafID()
 		state.MessageCount = uint32(core.Store.MessageCount())
 		state.CompactionCount = uint32(core.Store.CompactionCount())
-		state.Goal = rawJSON(GoalStateInSessionStore(core.Store))
 		if core.Store.Path != "" {
 			state.SessionFile = &core.Store.Path
 			dir := filepath.Dir(core.Store.Path)
