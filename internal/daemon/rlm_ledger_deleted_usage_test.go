@@ -47,6 +47,38 @@ func TestReplayDeleteUsageRequiresFlatTotalsAndCompleteBreakdown(t *testing.T) {
 	}
 }
 
+func TestAppendDeleteUsageModelWireBytes(t *testing.T) {
+	dir := t.TempDir()
+	ledger := NewRLMChildLedger(filepath.Join(dir, "agent"), dir)
+	cases := []struct {
+		models []ModelUsageSummary
+		want   string
+	}{
+		{nil, `{"inputTokens":4,"outputTokens":5,"cost":1.0}`},
+		{[]ModelUsageSummary{}, `{"inputTokens":4,"outputTokens":5,"cost":1.0,"byModel":[]}`},
+		{[]ModelUsageSummary{{Provider: "faux", ID: "one", Input: 4, Output: 5, Cost: 1}}, `{"inputTokens":4,"outputTokens":5,"cost":1.0,"byModel":[{"provider":"faux","id":"one","input":4,"output":5,"cacheRead":0,"cacheWrite":0,"cost":1.0}]}`},
+	}
+	for _, tc := range cases {
+		if err := ledger.AppendDeleteWithUsage("child", filepath.Join(dir, "child.jsonl"), RlmLedgerDeleteUser, &SessionUsageSummary{InputTokens: 4, OutputTokens: 5, Cost: 1}, tc.models); err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(ledger.path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+		var record struct {
+			Usage json.RawMessage `json:"usage"`
+		}
+		if err := json.Unmarshal([]byte(lines[len(lines)-1]), &record); err != nil {
+			t.Fatal(err)
+		}
+		if string(record.Usage) != tc.want {
+			t.Errorf("usage = %s, want %s", record.Usage, tc.want)
+		}
+	}
+}
+
 func TestDeletedChildKnownEmptyModelUsageSurvivesCache(t *testing.T) {
 	dir := t.TempDir()
 	ledger := NewRLMChildLedger(filepath.Join(dir, "agent"), dir)
