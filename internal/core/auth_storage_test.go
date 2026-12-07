@@ -108,6 +108,34 @@ func TestParseStorageDataNormalizesNestedDuplicateKeys(t *testing.T) {
 	}
 }
 
+func TestAuthStorageSaveCanonicalizesUnknownStringsAndKeepsOrder(t *testing.T) {
+	content := `{"other":{"text":"\u0061","items":["\u0062"]},"provider":{"type":"oauth","access":"old","refresh":null,"expires":1}}`
+	backend := &InMemoryAuthStorageBackend{value: &content}
+	storage := NewAuthStorage(backend, NoOAuth{})
+	storage.Set("provider", AuthCredential{Type: "oauth", Access: "new", Expires: 2})
+	got, err := backend.Read()
+	if err != nil || got == nil {
+		t.Fatalf("read = %v, %v", got, err)
+	}
+	want := `{
+  "other": {
+    "text": "a",
+    "items": [
+      "b"
+    ]
+  },
+  "provider": {
+    "type": "oauth",
+    "access": "new",
+    "refresh": null,
+    "expires": 2
+  }
+}`
+	if *got != want {
+		t.Fatalf("got %s, want %s", *got, want)
+	}
+}
+
 func TestParseStorageDataRejectsInvalidUnicode(t *testing.T) {
 	content := `{"provider":"\ud800"}`
 	if _, err := ParseStorageData(&content); err == nil {

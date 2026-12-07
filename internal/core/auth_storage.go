@@ -335,6 +335,12 @@ func normalizeAuthValue(raw json.RawMessage) (json.RawMessage, error) {
 			}
 		}
 		return json.Marshal(values)
+	case '"':
+		var value string
+		if err := json.Unmarshal(raw, &value); err != nil {
+			return nil, err
+		}
+		return json.Marshal(value)
 	default:
 		return raw, nil
 	}
