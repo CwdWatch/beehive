@@ -160,6 +160,12 @@ func (g StateGetterCallbacks) ready(command string) error {
 	}
 	return g.RequireCreated(command)
 }
+func directConnectionState(in ConnectionStateInputs) connectionState {
+	state := assembleConnectionState(in)
+	state["heartbeat"] = json.RawMessage("null")
+	return state
+}
+
 func (g StateGetterCallbacks) GetConnectionState() StateGetterResponse {
 	const c = "get_connection_state"
 	if e := g.ready(c); e != nil {
@@ -172,7 +178,7 @@ func (g StateGetterCallbacks) GetConnectionState() StateGetterResponse {
 	if e != nil {
 		return getterResponse(c, nil, e)
 	}
-	return getterResponse(c, assembleConnectionState(inputs), nil)
+	return getterResponse(c, directConnectionState(inputs), nil)
 }
 func (g StateGetterCallbacks) GetRLMChildren(ctx context.Context, eventSequence uint64, parentID *string) StateGetterResponse {
 	const c = "get_rlm_children"

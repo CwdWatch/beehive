@@ -35,6 +35,9 @@ func TestAttachSnapshotConnectionStateWireOrder(t *testing.T) {
 	if err := json.Unmarshal(encoded, &data); err != nil {
 		t.Fatal(err)
 	}
+	if _, ok := data.Snapshot.State.Values["heartbeat"]; ok {
+		t.Fatal("attach state unexpectedly contains heartbeat")
+	}
 	got := data.Snapshot.State.Keys
 	want := []string{"activeSessionId", "cwd", "thinkingLevel", "serviceTier", "availableThinkingLevels", "isStreaming", "isCompacting", "isBashRunning", "retryAttempt", "steeringMode", "followUpMode", "sessionId", "leafId", "autoCompactionEnabled", "messageCount", "sessionActions", "compactionCount", "goal", "scopedModels", "activeToolNames"}
 	if !slices.Equal(got, want) {

@@ -90,7 +90,7 @@ func TestConnectionStateCaptureKeepsQueueProjectionAtCapture(t *testing.T) {
 	}
 }
 
-func TestHandleGetConnectionStateIncludesSessionAndOmitsAbsentHeartbeat(t *testing.T) {
+func TestHandleGetConnectionStateIncludesSessionAndNullHeartbeat(t *testing.T) {
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "active-session"}, nil)
 	worker.Core.Created = true
 	worker.Core.CWD = "/workspace"
@@ -122,7 +122,7 @@ func TestHandleGetConnectionStateIncludesSessionAndOmitsAbsentHeartbeat(t *testi
 	if err := json.Unmarshal(state["isBashRunning"], &bashRunning); err != nil {
 		t.Fatal(err)
 	}
-	if activeSessionID != "active-session" || cwd != "/workspace" || !bashRunning || state["heartbeat"] != nil {
+	if activeSessionID != "active-session" || cwd != "/workspace" || !bashRunning || string(state["heartbeat"]) != "null" {
 		t.Fatalf("unexpected connection state: %s", raw)
 	}
 }

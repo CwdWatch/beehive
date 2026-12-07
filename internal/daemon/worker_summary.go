@@ -69,7 +69,7 @@ func (w *Worker) HandleGetConnectionState() DaemonResponse {
 	if err := json.Unmarshal(rawJSON(state), &values); err != nil {
 		return responseFailure(nil, command, err.Error(), nil)
 	}
-	return responseSuccess(nil, command, assembleConnectionState(ConnectionStateInputs{
+	return responseSuccess(nil, command, directConnectionState(ConnectionStateInputs{
 		Values: values, Model: state.Model, ThinkingLevel: state.ThinkingLevel,
 		AvailableThinkingLevels: state.AvailableThinkingLevels, IsBashRunning: state.IsBashRunning,
 		Goal: state.Goal, ContextUsage: state.ContextUsage,
