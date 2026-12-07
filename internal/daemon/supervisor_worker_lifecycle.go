@@ -903,13 +903,14 @@ func (s *Supervisor) finishWorkerCreateReplay(w *ResidentWorker, response Daemon
 	if !noSession && sessionFile == "" {
 		return fmt.Errorf("session worker create replay returned no session file")
 	}
-	if sessionFile != "" {
-		var created struct {
-			ActiveSessionID string  `json:"activeSessionId"`
-			SessionID       *string `json:"sessionId"`
-		}
-		_ = json.Unmarshal(summary, &created)
-		if err := w.updateDescriptorLocked(func(current *WorkerDescriptor) error {
+	var created struct {
+		ActiveSessionID string  `json:"activeSessionId"`
+		SessionID       *string `json:"sessionId"`
+	}
+	_ = json.Unmarshal(summary, &created)
+	if err := w.updateDescriptorLocked(func(current *WorkerDescriptor) error {
+		current.Lifecycle = "ready"
+		if sessionFile != "" {
 			if created.ActiveSessionID != "" {
 				current.RootActiveSessionID = created.ActiveSessionID
 			}
@@ -917,12 +918,20 @@ func (s *Supervisor) finishWorkerCreateReplay(w *ResidentWorker, response Daemon
 			if created.SessionID != nil {
 				current.RootSessionID = created.SessionID
 			}
-			return nil
-		}, PersistWorker); err != nil {
-			return err
 		}
+		return nil
+	}, PersistWorker); err != nil {
+		return err
 	}
 	w.transitionLocked(SessionCreated)
+	if s.sessionBindings != nil {
+		var file *string
+		if w.Descriptor.SessionFile != "" {
+			value := w.Descriptor.SessionFile
+			file = &value
+		}
+		s.RecordSessionBinding(w.WorkerID, w.Descriptor.RootSessionID, file)
+	}
 	return nil
 }
 func (s *Supervisor) RelaunchWorker(ctx context.Context, w *ResidentWorker) (WorkerProcess, error) {

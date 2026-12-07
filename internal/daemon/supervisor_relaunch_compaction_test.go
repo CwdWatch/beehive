@@ -1,6 +1,8 @@
 package daemon
 
 import (
+	"encoding/json"
+	"os"
 	"path/filepath"
 	"testing"
 )
@@ -94,5 +96,32 @@ func TestGiveUpSettlesRecoveryEvidenceOnlyAfterOwnerDeathProof(t *testing.T) {
 	defer journal.Close()
 	if records := journal.GetLatest(); len(records) != 1 || records[0].Busy || records[0].Operation != "worker_gave_up" {
 		t.Fatalf("give-up did not settle recovery evidence: %#v", records)
+	}
+}
+
+func TestCreateReplayPersistsReadyLifecycle(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "worker.json")
+	id, file := "session", "replacement.jsonl"
+	worker := NewResidentWorker("worker", WorkerDescriptor{Lifecycle: "starting", SessionFile: file, RootSessionID: &id, ConsecutiveFailures: 3}, path)
+	s := &Supervisor{sessionBindings: newSessionBindingTable(), subscribers: NewSessionSubscribers()}
+	s.RecordSessionBinding("old", &id, &file)
+	response := DaemonResponse{Success: true, Data: map[string]any{"sessionFile": file}}
+	if err := s.finishWorkerCreateReplay(worker, response, ""); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var persisted WorkerDescriptor
+	if err := json.Unmarshal(data, &persisted); err != nil {
+		t.Fatal(err)
+	}
+	if persisted.Lifecycle != "ready" || persisted.ConsecutiveFailures != 3 {
+		t.Fatalf("unexpected persisted replacement: %#v", persisted)
+	}
+	binding := s.sessionBindings.bindingFor("old")
+	if binding == nil || binding.ActiveSessionID != "worker" {
+		t.Fatalf("old session binding did not retarget to replacement: %#v", binding)
 	}
 }
