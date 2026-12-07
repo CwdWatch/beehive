@@ -1,6 +1,27 @@
 package ai
 
-import "testing"
+import (
+	"net/http"
+	"net/http/httptest"
+	"testing"
+)
+
+func TestAzureResponsesStreamPreservesTerminalUsage(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"usage\":{\"input_tokens\":100,\"output_tokens\":20,\"total_tokens\":120}}}\n\n"))
+	}))
+	defer server.Close()
+	key := "offline-test"
+	model := Model{ID: "test", Api: APIAzureOpenAIResponses, Provider: "azure-openai-responses", BaseURL: server.URL}
+	_, message := streamEvents(t, (AzureOpenAIResponsesProvider{}).Stream(model, Context{}, &StreamOptions{APIKey: &key}))
+	if message == nil || message.ErrorMessage != nil {
+		t.Fatalf("stream failed: %#v", message)
+	}
+	if message.Usage.Input != 100 || message.Usage.Output != 20 || message.Usage.TotalTokens != 120 {
+		t.Fatalf("usage = %#v", message.Usage)
+	}
+}
 
 func TestResolveAzureResponsesURL(t *testing.T) {
 	got, err := ResolveAzureResponsesURL("", "", "acct", "2025-01-01-preview")
