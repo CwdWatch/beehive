@@ -252,6 +252,29 @@ func TestRPCSessionStatsWireOrder(t *testing.T) {
 	}
 }
 
+func TestRPCSessionStatsCostExponentWire(t *testing.T) {
+	for _, tc := range []struct {
+		cost float64
+		want string
+	}{{1e-6, "1e-6"}, {1e15, "1000000000000000.0"}} {
+		manager := core.NewSessionManager(t.TempDir())
+		if _, err := manager.AppendCompaction(types.CompactionEntry{Summary: "summary", Usage: &types.Usage{Cost: types.UsageCost{Total: types.JsNumber(tc.cost)}}}); err != nil {
+			t.Fatal(err)
+		}
+		raw, err := json.Marshal(rpcLiveSessionStats(manager, nil, 0))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var stats map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &stats); err != nil {
+			t.Fatal(err)
+		}
+		if got := string(stats["cost"]); got != tc.want {
+			t.Errorf("cost %g = %s, want %s", tc.cost, got, tc.want)
+		}
+	}
+}
+
 func TestRPCSessionStatsCostIsFloatOnWire(t *testing.T) {
 	manager := core.NewSessionManager(t.TempDir())
 	raw, err := json.Marshal(rpcLiveSessionStats(manager, nil, 0))

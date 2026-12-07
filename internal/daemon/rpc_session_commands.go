@@ -432,11 +432,16 @@ func rpcLiveSessionStats(manager *core.SessionManager, messages []json.RawMessag
 
 	var cost *json.Number
 	if !math.IsInf(spend.Cost.Total, 0) && !math.IsNaN(spend.Cost.Total) {
-		encoded, _ := json.Marshal(spend.Cost.Total)
-		value := string(encoded)
-		if math.Trunc(spend.Cost.Total) == spend.Cost.Total {
-			value = strconv.FormatFloat(spend.Cost.Total, 'g', -1, 64)
-			if !strings.ContainsAny(value, ".eE") {
+		amount := spend.Cost.Total
+		abs := math.Abs(amount)
+		var value string
+		if abs != 0 && (abs < 1e-5 || abs >= 1e16) {
+			value = strconv.FormatFloat(amount, 'e', -1, 64)
+			value = strings.Replace(value, "e-0", "e-", 1)
+			value = strings.Replace(value, "e+0", "e+", 1)
+		} else {
+			value = strconv.FormatFloat(amount, 'f', -1, 64)
+			if !strings.ContainsRune(value, '.') {
 				value += ".0"
 			}
 		}
