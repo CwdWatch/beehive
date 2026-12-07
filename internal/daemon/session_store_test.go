@@ -127,6 +127,14 @@ func TestSessionHeaderBoundedAndEntryLoad(t *testing.T) {
 	}
 }
 
+func TestSessionStoreEntryRejectsOverwrittenInvalidNumber(t *testing.T) {
+	var entry SessionStoreEntry
+	data := []byte(`{"type":"session_info","id":"row","timestamp":"t","name":{"invalid":1e999},"name":"saved"}`)
+	if err := json.Unmarshal(data, &entry); err == nil {
+		t.Fatal("accepted an invalid number overwritten by a duplicate field")
+	}
+}
+
 func TestSessionHeaderAndEntryPreserveUnknownFieldOrder(t *testing.T) {
 	header, err := decodeSessionHeader([]byte(`{"type":"session","id":"x","timestamp":"t","cwd":"/","futureB":2,"futureA":1}`))
 	if err != nil {

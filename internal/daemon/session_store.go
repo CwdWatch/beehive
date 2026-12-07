@@ -139,6 +139,9 @@ type SessionStoreEntry struct {
 }
 
 func (e *SessionStoreEntry) UnmarshalJSON(data []byte) error {
+	if err := types.ValidateSerdeJSONNumbers(data); err != nil {
+		return err
+	}
 	var fields types.OrderedObject
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return err
@@ -176,9 +179,6 @@ func (e *SessionStoreEntry) UnmarshalJSON(data []byte) error {
 			continue
 		}
 		raw := fields.Values[key]
-		if err := types.ValidateSerdeJSONNumbers(raw); err != nil {
-			return err
-		}
 		value, err := types.NormalizeSerdeJSONValue(raw)
 		if err != nil {
 			return err
