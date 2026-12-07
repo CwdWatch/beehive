@@ -921,9 +921,9 @@ func (l *RLMChildLedger) AppendDeleteWithUsage(childID, childFile string, reason
 	record := map[string]any{"op": "delete", "at": NowISO(), "childId": childID, "child": childFile, "reason": string(reason)}
 	if usage != nil && usage.Cost >= 0 && !math.Signbit(usage.Cost) && !math.IsNaN(usage.Cost) && !math.IsInf(usage.Cost, 0) {
 		snapshot := struct {
-			*SessionUsageSummary
+			sessionUsageJSON
 			ByModel *[]ModelUsageSummary `json:"byModel,omitempty"`
-		}{SessionUsageSummary: usage}
+		}{sessionUsageJSON: usage.jsonFields()}
 		if byModel != nil {
 			snapshot.ByModel = &byModel
 		}

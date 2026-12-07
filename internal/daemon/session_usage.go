@@ -30,17 +30,23 @@ type SessionUsageSummary struct {
 	CostBreakdown *UsageCost `json:"costBreakdown,omitempty"`
 }
 
-func (s SessionUsageSummary) MarshalJSON() ([]byte, error) {
-	var cost json.RawMessage = []byte("null")
+type sessionUsageJSON struct {
+	InputTokens   uint64          `json:"inputTokens"`
+	OutputTokens  uint64          `json:"outputTokens"`
+	Cost          json.RawMessage `json:"cost"`
+	CostBreakdown *UsageCost      `json:"costBreakdown,omitempty"`
+}
+
+func (s SessionUsageSummary) jsonFields() sessionUsageJSON {
+	cost := json.RawMessage("null")
 	if !math.IsNaN(s.Cost) && !math.IsInf(s.Cost, 0) {
 		cost = json.RawMessage(types.FormatSerdeJSONFloat(s.Cost))
 	}
-	return json.Marshal(struct {
-		InputTokens   uint64          `json:"inputTokens"`
-		OutputTokens  uint64          `json:"outputTokens"`
-		Cost          json.RawMessage `json:"cost"`
-		CostBreakdown *UsageCost      `json:"costBreakdown,omitempty"`
-	}{s.InputTokens, s.OutputTokens, cost, s.CostBreakdown})
+	return sessionUsageJSON{s.InputTokens, s.OutputTokens, cost, s.CostBreakdown}
+}
+
+func (s SessionUsageSummary) MarshalJSON() ([]byte, error) {
+	return json.Marshal(s.jsonFields())
 }
 
 func SessionUsageSummaryFrom(usage Usage) *SessionUsageSummary {
