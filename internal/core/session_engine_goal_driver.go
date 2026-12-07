@@ -81,6 +81,7 @@ func RestorePersistedGoalDriver(s types.GoalState) *GoalDriver {
 }
 func (d *GoalDriver) RestoreFromPersisted(s types.GoalState) {
 	d.state = NormalizeGoalState(s)
+	d.noProgressStreak = 0
 	if d.state.NoProgressStreak != nil {
 		d.noProgressStreak = *d.state.NoProgressStreak
 	}
