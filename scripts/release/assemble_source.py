@@ -195,7 +195,9 @@ def stage_catalog_assets(staging: Path, catalog_assets: Path) -> dict:
 def check_required_tree(staging: Path) -> None:
     missing = [name for name in REQUIRED_TREE_ENTRIES
                if not (staging / name).exists()]
-    missing.extend(name for name in ("beehive-runtime/src/rlm/repl.py", *GO_LICENSE_FILES)
+    missing.extend(name for name in ("beehive-runtime/pyproject.toml",
+                                     "beehive-runtime/src/rlm/__init__.py",
+                                     "beehive-runtime/src/rlm/repl.py", *GO_LICENSE_FILES)
                    if not (staging / name).is_file())
     if missing:
         fail(

@@ -358,6 +358,7 @@ class SourceTreeInputs(unittest.TestCase):
             for name in ("go.mod", "go.sum", "catalog_embed.go",
                          "changelog_embed.go", "CHANGELOG.md", "LICENSE", "README.md",
                          "catalog/models.json", "catalog/mcp-services.json", "catalog/model_prompts.json",
+                         "beehive-runtime/pyproject.toml", "beehive-runtime/src/rlm/__init__.py",
                          "beehive-runtime/src/rlm/repl.py"):
                 path = root / name
                 path.parent.mkdir(parents=True, exist_ok=True)
@@ -367,6 +368,13 @@ class SourceTreeInputs(unittest.TestCase):
                 notice.parent.mkdir(parents=True, exist_ok=True)
                 notice.touch()
             check_required_tree(root)
+            for name in ("beehive-runtime/pyproject.toml", "beehive-runtime/src/rlm/__init__.py"):
+                with self.subTest(missing=name):
+                    path = root / name
+                    path.unlink()
+                    with self.assertRaises(SystemExit):
+                        check_required_tree(root)
+                    path.touch()
             (root / "go.mod").unlink()
             with self.assertRaises(SystemExit):
                 check_required_tree(root)
