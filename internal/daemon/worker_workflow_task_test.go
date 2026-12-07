@@ -3,9 +3,13 @@ package daemon
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
+	"net"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/csmoke66/beehive/internal/types"
 
@@ -144,4 +148,80 @@ func TestWorkflowResultBlocksSessionReplacementDuringRebuild(t *testing.T) {
 	}
 	close(engine.release)
 	<-done
+}
+
+func TestStartWorkflowPreservesLargeIntegerInDispatchedPrompt(t *testing.T) {
+	t.Setenv("OPENAI_API_KEY", "fixture")
+	dir := t.TempDir()
+	listener, err := net.Listen("unix", filepath.Join(dir, "s"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	fields := core.Fields{"record": {Kind: core.FieldInteger, Required: true}, "nested": {Kind: core.FieldObject, Required: true}}
+	if err := core.CreateWorkflow(dir, "echo", core.Workflow{Version: 1, Model: "openai/gpt-4", Prompt: "Echo the input.", InputFields: fields, OutputFields: fields}); err != nil {
+		t.Fatal(err)
+	}
+	host := NewSupervisorChildSessions(NewSupervisorLink(listener.Addr().String()), dir, "parent", "")
+	parent := filepath.Join(dir, "parent.jsonl")
+	host.SetIdentity(ParentIdentity{CWD: &dir, SessionFile: &parent, RLMMaxDepth: 3})
+	worker := NewWorker(WorkerConfig{AgentDir: dir}, &AgentSessionEngine{children: host})
+	worker.Core.Created = true
+	worker.Core.CWD = dir
+	prompt := make(chan string, 1)
+	serverErr := make(chan error, 1)
+	go func() {
+		for range 3 {
+			conn, err := listener.Accept()
+			if err != nil {
+				serverErr <- err
+				return
+			}
+			fmt.Fprintln(conn, `{"type":"daemon_hello"}`)
+			var env struct {
+				Command struct {
+					Type        string `json:"type"`
+					SessionPath string `json:"sessionPath"`
+					Message     string `json:"message"`
+				} `json:"command"`
+			}
+			if err := json.NewDecoder(conn).Decode(&env); err != nil {
+				conn.Close()
+				serverErr <- err
+				return
+			}
+			switch env.Command.Type {
+			case "create":
+				reply, _ := json.Marshal(map[string]any{"id": "link-1", "success": true, "data": map[string]any{"activeSessionId": "worker", "sessionFile": env.Command.SessionPath}})
+				fmt.Fprintln(conn, string(reply))
+			case "prompt_and_wait":
+				prompt <- env.Command.Message
+				fmt.Fprintln(conn, `{"id":"link-1","success":false,"error":"fixture stops after prompt"}`)
+			case "kill":
+				fmt.Fprintln(conn, `{"id":"link-1","success":true}`)
+			default:
+				serverErr <- fmt.Errorf("unexpected command %s", env.Command.Type)
+				conn.Close()
+				return
+			}
+			conn.Close()
+		}
+	}()
+	response := worker.StartWorkflow(json.RawMessage(`{"name":"echo","input":{"record":9007199254740993,"nested":{"value":[9007199254740993]}}}`))
+	if !response.Success {
+		t.Fatalf("start workflow: %v", response.Error)
+	}
+	select {
+	case got := <-prompt:
+		if !strings.Contains(got, `"record":9007199254740993`) || !strings.Contains(got, `"value":[9007199254740993]`) {
+			t.Fatalf("precision lost in dispatched prompt: %s", got)
+		}
+	case err := <-serverErr:
+		t.Fatal(err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("workflow prompt not dispatched")
+	}
+	if err := host.cancelAndWaitWorkflows(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 }

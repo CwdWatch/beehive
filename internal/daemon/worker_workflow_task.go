@@ -246,7 +246,11 @@ func (w *Worker) StartWorkflow(payload json.RawMessage) DaemonResponse {
 		request.Input = json.RawMessage("null")
 	}
 	var input any
-	_ = json.Unmarshal(request.Input, &input)
+	decoder := json.NewDecoder(bytes.NewReader(request.Input))
+	decoder.UseNumber()
+	if err := decoder.Decode(&input); err != nil {
+		return responseFailure(nil, command, "invalid workflow input", nil)
+	}
 	var memoryApply *workflowMemoryApply
 	if definition.HarnessMemory != nil {
 		memoryApply, err = w.workflowMemoryTarget(*definition.HarnessMemory, input)
