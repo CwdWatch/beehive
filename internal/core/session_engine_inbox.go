@@ -40,10 +40,12 @@ type InboxMessage struct {
 	metaSnapshot []byte
 }
 type InboxNotice struct {
-	Class  string
-	Sender *string
-	Text   string
-	Meta   any
+	Class        string
+	Sender       *string
+	Text         string
+	Meta         any
+	metaRaw      json.RawMessage
+	metaSnapshot []byte
 }
 type InboxPriority uint8
 
@@ -142,7 +144,12 @@ func HeartbeatNoticeFields(jobID string, row CustomMessage) (InboxNotice, bool) 
 		decoder.UseNumber()
 		_ = decoder.Decode(&meta)
 	}
-	return InboxNotice{Class: InboxClassHeartbeat, Sender: &jobID, Text: row.Content.Text, Meta: meta}, true
+	var raw json.RawMessage
+	if len(row.Details) != 0 && json.Valid(row.Details) {
+		raw, _ = types.NormalizeSerdeJSONValue(bytes.TrimSpace(row.Details))
+	}
+	snapshot, _ := json.Marshal(meta)
+	return InboxNotice{Class: InboxClassHeartbeat, Sender: &jobID, Text: row.Content.Text, Meta: meta, metaRaw: raw, metaSnapshot: snapshot}, true
 }
 func ParseInboxPriority(s string) (InboxPriority, bool) {
 	switch s {
@@ -271,7 +278,7 @@ func (s *SessionInbox) Push(n InboxNotice, at uint64) InboxMessage {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.state.NextID++
-	m := InboxMessage{ID: fmt.Sprintf("inbox-%d", s.state.NextID), Class: n.Class, ArrivedAtMS: at, Sender: n.Sender, Text: n.Text, Meta: n.Meta}
+	m := InboxMessage{ID: fmt.Sprintf("inbox-%d", s.state.NextID), Class: n.Class, ArrivedAtMS: at, Sender: n.Sender, Text: n.Text, Meta: n.Meta, metaRaw: n.metaRaw, metaSnapshot: n.metaSnapshot}
 	s.append(inboxMessageRecord(m))
 	s.state.Messages = append(s.state.Messages, m)
 	return m
