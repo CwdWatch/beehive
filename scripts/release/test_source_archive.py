@@ -23,7 +23,9 @@ class SourceArchiveTest(unittest.TestCase):
             # Each required directory needs a committed file, not just an empty directory.
             for name in ("go.mod", "go.sum", "catalog_embed.go", "changelog_embed.go",
                          "CHANGELOG.md", "LICENSE", "README.md", "cmd/main.go",
-                         "internal/code.go", "catalog/models.json", "beehive-runtime/repl.py",
+                         "internal/code.go", "catalog/models.json", "beehive-runtime/pyproject.toml",
+                         "beehive-runtime/src/rlm/repl.py", "beehive-runtime/src/rlm/bash.py",
+                         "beehive-runtime/src/rlm/factory.py", "beehive-runtime/src/rlm/harness.py",
                          "skills/skill.md", "workflows/workflow.md", "plugins/plugin.py",
                          ".cargo/config.toml", "Cargo.toml", "Cargo.lock", "crates/lib.rs",
                          "deny.toml", "vendor/library.rs"):
@@ -80,6 +82,19 @@ class SourceArchiveTest(unittest.TestCase):
                     for name in ("models.bundled.json", "mcp-services.bundled.json"):
                         self.assertEqual(tar.extractfile(name).read(), (catalogs / name).read_bytes())
             self.assertEqual(archives[0], archives[1])
+
+            subprocess.run(["git", "-C", str(repo), "rm", "-q",
+                            "beehive-runtime/src/rlm/repl.py"], check=True)
+            subprocess.run(["git", "-C", str(repo), "-c", "user.name=Fixture",
+                            "-c", "user.email=fixture@example.invalid", "commit", "-qm", "missing repl"],
+                           check=True)
+            missing_repl = subprocess.run(
+                [sys.executable, str(RELEASE / "assemble_source.py"),
+                 "--repo-root", str(repo), "--version", "1.2.3",
+                 "--out-dir", str(root / "missing-repl"), "--catalog-assets", str(catalogs)],
+                capture_output=True, text=True)
+            self.assertNotEqual(missing_repl.returncode, 0)
+            self.assertIn("beehive-runtime/src/rlm/repl.py", missing_repl.stderr)
 
 
 if __name__ == "__main__":
