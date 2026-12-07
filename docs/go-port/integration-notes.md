@@ -182,9 +182,14 @@ of the historical local results substitutes for candidate or hosted verification
 - [x] Local Linux x86-64: focused Rust/Go comparisons exercised ACP; focused race
   tests passed at `4ef1ec1bb`. The packaged worker verifier passed at `f096d0b31`
   in the local Rust-free package rehearsal above.
-- [ ] Verify the daemon wire versions accepted by Rust and the remaining RPC, MCP,
-  provider HTTP, and web HTTP/WebSocket variants against their counterparts. The
-  worker and ACP checks are not coverage of every version, provider, or variant.
+- [x] At `bf50d6de6`, an in-process matrix verified that the public supervisor
+  accepts `beehive.daemon` version 7 and rejects versions 6 and 8 and invalid
+  envelopes. The private worker does not negotiate that version; the matrix
+  checked that it still requires the worker identity. This is not a cross-binary
+  integration run.
+- [ ] Verify remaining RPC, MCP, provider HTTP, and web HTTP/WebSocket variants
+  against their Rust counterparts, and exercise real cross-binary daemon
+  compatibility. Focused fixtures do not establish protocol-wide parity.
 
 ### Python runtime and web
 
