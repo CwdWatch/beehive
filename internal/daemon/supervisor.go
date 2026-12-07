@@ -32,6 +32,7 @@ type Supervisor struct {
 	clientConnections          map[string]string
 	shuttingDown               atomic.Bool
 	shutdownStarted            atomic.Bool
+	launchDrain                admissionDrain
 	acceptExit                 atomic.Bool
 	shutdownNotify             chan struct{}
 	openingFiles               map[string]*sync.Mutex

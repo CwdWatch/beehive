@@ -63,6 +63,10 @@ func workerCreateInputFromCommand(command *DaemonCommand) (WorkerCreateInput, er
 }
 
 func (s *Supervisor) launchWorker(ctx context.Context, command *DaemonCommand, ownerClientID *string, seedOwner RosterFamilySeedOwner) (*ResidentWorker, json.RawMessage, error) {
+	if !s.launchDrain.admit() {
+		return nil, nil, errors.New("supervisor is shutting down")
+	}
+	defer s.launchDrain.done()
 	input, err := workerCreateInputFromCommand(command)
 	if err != nil {
 		return nil, nil, err

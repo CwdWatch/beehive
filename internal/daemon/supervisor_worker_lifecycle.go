@@ -901,7 +901,12 @@ func consumePersistedCompactionDisclosure(journal *TerminalCompactionJournal, ac
 }
 
 func (s *Supervisor) relaunchWorker(ctx context.Context, w *ResidentWorker) (WorkerProcess, error) {
-	if w.RouteState().StopRequested() || s.shuttingDown.Load() {
+	if !s.launchDrain.admit() {
+		return nil, fmt.Errorf("worker relaunch interrupted by stop")
+	}
+	defer s.launchDrain.done()
+	state := w.RouteState()
+	if state.StopRequested() || state.Retired() || w.DescriptorSnapshot().StopRequestedAt != nil || s.shuttingDown.Load() {
 		return nil, fmt.Errorf("worker relaunch interrupted by stop")
 	}
 	w.Transition(SessionReplaying)

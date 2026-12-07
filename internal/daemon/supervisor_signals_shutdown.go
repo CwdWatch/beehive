@@ -91,6 +91,7 @@ func (s *Supervisor) ensureShutdownStarted() {
 
 func (s *Supervisor) beginShutdown() {
 	s.shuttingDown.Store(true)
+	s.launchDrain.closeAndWait()
 	controller := s.ShutdownController()
 	for _, resident := range controller.ShutdownResidents() {
 		resident.RetireStopped()

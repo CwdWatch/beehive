@@ -97,6 +97,10 @@ type persistedWorkerDescriptor struct {
 // adoptPersistedWorker serializes descriptor adoption against self-registration and either
 // connects the live socket, revives journal-proven interrupted work, or leaves idle workers down.
 func (s *Supervisor) adoptPersistedWorker(ctx context.Context, path string, descriptor WorkerDescriptor) AdoptionOutcome {
+	if !s.launchDrain.admit() {
+		return AdoptionFailed
+	}
+	defer s.launchDrain.done()
 	workerID := descriptor.WorkerID
 	guard := s.registry.AdoptionGuard(workerID)
 	defer guard()
