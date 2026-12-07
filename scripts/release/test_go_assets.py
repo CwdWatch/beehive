@@ -12,7 +12,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from scripts.release.go_assets import GO_TARGETS, collect
+from scripts.release.go_assets import GO_LICENSE_FILES, GO_TARGETS, collect
 
 
 class NativeReleaseRunner(unittest.TestCase):
@@ -88,15 +88,7 @@ class GoDependencyLicenses(unittest.TestCase):
             archive = base / "release.tar.gz"
             write_tar(staged, archive)
             with tarfile.open(archive) as tar:
-                for path in (
-                    "licenses/github.com/google/uuid/LICENSE",
-                    "licenses/github.com/pelletier/go-toml/v2/LICENSE",
-                    "licenses/golang.org/x/net/LICENSE", "licenses/golang.org/x/net/PATENTS",
-                    "licenses/golang.org/x/sys/LICENSE", "licenses/golang.org/x/sys/PATENTS",
-                    "licenses/golang.org/x/term/LICENSE", "licenses/golang.org/x/term/PATENTS",
-                    "licenses/golang.org/x/text/LICENSE", "licenses/golang.org/x/text/PATENTS",
-                    "licenses/gopkg.in/yaml.v3/LICENSE", "licenses/gopkg.in/yaml.v3/NOTICE",
-                ):
+                for path in GO_LICENSE_FILES:
                     self.assertEqual(tar.extractfile(path).read(), (root / path).read_bytes())
 
 
@@ -124,7 +116,7 @@ class GoAssetPromotion(unittest.TestCase):
             self.entries.append(entry)
 
     def write_archive(self, archive, binary, *, include_runtime=True, version=None,
-                      model_catalog=b"{}", mcp_catalog=b"{}", omit_module=None, omit_license=False):
+                      model_catalog=b"{}", mcp_catalog=b"{}", omit_module=None, omit_license=None):
         with tarfile.open(archive, "w:gz") as tar:
             for folder in ("beehive-runtime", "beehive-runtime/src", "beehive-runtime/src/rlm",
                            "skills", "workflows", "plugins"):
@@ -151,7 +143,7 @@ class GoAssetPromotion(unittest.TestCase):
             if omit_module:
                 del files[f"beehive-runtime/src/rlm/{omit_module}.py"]
             if omit_license:
-                del files["licenses/golang.org/x/net/LICENSE"]
+                del files[omit_license]
             if include_runtime:
                 files["beehive-runtime/src/rlm/repl.py"] = b"# fixture runtime"
             for name, data in files.items():
@@ -170,7 +162,7 @@ class GoAssetPromotion(unittest.TestCase):
                  ({"omit_module": "bash"}, "missing release file.*bash.py"),
                  ({"omit_module": "factory"}, "missing release file.*factory.py"),
                  ({"omit_module": "harness"}, "missing release file.*harness.py"),
-                 ({"omit_license": True}, "missing release file.*licenses/golang.org/x/net/LICENSE")]
+                 ({"omit_license": "licenses/golang.org/x/net/LICENSE"}, "missing release file.*licenses/golang.org/x/net/LICENSE")]
         for sequence, (changes, message) in enumerate(cases):
             with self.subTest(changes=changes):
                 output = self.output.with_name(f"invalid-{sequence}")
@@ -180,6 +172,19 @@ class GoAssetPromotion(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, message):
                     collect(self.incoming, output, self.version)
                 self.assertFalse(output.exists())
+
+    def test_rejects_each_missing_dependency_notice(self):
+        from scripts.release.go_assets import verify_payload
+
+        entry = self.entries[0]
+        archive = self.incoming / f"artifacts-{entry['platform']}" / entry["file"]
+        binary = fixture_binary(entry["target"])
+        for notice in GO_LICENSE_FILES:
+            with self.subTest(notice=notice):
+                self.write_archive(archive, binary, omit_license=notice)
+                with self.assertRaisesRegex(ValueError, "missing release file") as error:
+                    verify_payload(archive, self.version[1:], entry["platform"])
+                self.assertIn(notice, str(error.exception))
 
     def test_rejects_duplicate_non_required_member_with_matching_checksums(self):
         entry = self.entries[0]
