@@ -131,12 +131,12 @@ func ResolveLoopTailRelease(result *agent.ToolResultMessage, prefix []agent.Agen
 	if err != nil {
 		return
 	}
-	var details map[string]json.RawMessage
+	var details types.OrderedObject
 	if err := json.Unmarshal(rawDetails, &details); err != nil {
 		return
 	}
 	var directive map[string]json.RawMessage
-	if err := json.Unmarshal(details["releaseToolOutputs"], &directive); err != nil {
+	if err := json.Unmarshal(details.Values["releaseToolOutputs"], &directive); err != nil {
 		return
 	}
 	var tail any
@@ -157,7 +157,7 @@ func ResolveLoopTailRelease(result *agent.ToolResultMessage, prefix []agent.Agen
 	if err != nil {
 		return
 	}
-	details["releaseToolOutputs"] = encoded
+	details.Set("releaseToolOutputs", encoded)
 	result.Details = details
 }
 
