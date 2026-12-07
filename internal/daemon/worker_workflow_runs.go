@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 	"sync"
 )
@@ -31,7 +32,7 @@ func (r *WorkflowRunRegistry) Begin(generation, name string, input json.RawMessa
 	decoder := json.NewDecoder(strings.NewReader(string(input)))
 	decoder.UseNumber()
 	if json.Valid(input) && decoder.Decode(&value) == nil {
-		if encoded, err := json.Marshal(value); err == nil {
+		if encoded, err := json.Marshal(normalizeWorkflowNumbers(value)); err == nil {
 			canonical = string(encoded)
 		}
 	}
@@ -53,6 +54,33 @@ func (r *WorkflowRunRegistry) Begin(generation, name string, input json.RawMessa
 	r.runs[id] = &workflowRun{key: key, name: name, state: "queued"}
 	return id, false
 }
+
+// normalizeWorkflowNumbers preserves integer precision and the distinction between
+// JSON integers and floats while canonicalizing equivalent float spellings.
+func normalizeWorkflowNumbers(value any) any {
+	switch value := value.(type) {
+	case json.Number:
+		if strings.ContainsAny(string(value), ".eE") {
+			if number, err := strconv.ParseFloat(string(value), 64); err == nil {
+				text := strconv.FormatFloat(number, 'g', -1, 64)
+				if !strings.ContainsAny(text, ".eE") {
+					text += ".0"
+				}
+				return json.Number(text)
+			}
+		}
+	case []any:
+		for i, item := range value {
+			value[i] = normalizeWorkflowNumbers(item)
+		}
+	case map[string]any:
+		for key, item := range value {
+			value[key] = normalizeWorkflowNumbers(item)
+		}
+	}
+	return value
+}
+
 func (r *WorkflowRunRegistry) MarkRunning(id string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()

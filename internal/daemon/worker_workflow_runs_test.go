@@ -68,3 +68,19 @@ func TestWorkflowRunsCanonicalizeJSONInputForActiveDeduplication(t *testing.T) {
 		t.Fatalf("equivalent JSON did not coalesce: first=%q second=%q duplicate=%v", first, second, duplicate)
 	}
 }
+
+func TestWorkflowRunsCanonicalizeFloatSpellingsWithoutLosingIntegers(t *testing.T) {
+	registry := NewWorkflowRunRegistry()
+	first, _ := registry.Begin("g", "repair", json.RawMessage(`{"nested":[1.0]}`))
+	same, duplicate := registry.Begin("g", "repair", json.RawMessage(`{"nested":[1e0]}`))
+	if !duplicate || same != first {
+		t.Fatal("equivalent float spellings did not coalesce")
+	}
+	if _, duplicate := registry.Begin("g", "repair", json.RawMessage(`{"nested":[1]}`)); duplicate {
+		t.Fatal("integer and float incorrectly coalesced")
+	}
+	registry.Begin("g", "repair", json.RawMessage(`9007199254740992`))
+	if _, duplicate := registry.Begin("g", "repair", json.RawMessage(`9007199254740993`)); duplicate {
+		t.Fatal("distinct large integers incorrectly coalesced")
+	}
+}
