@@ -69,7 +69,8 @@ jobs:
               test "$reported" = "1.2.3"
             done
             env -i PATH="$PATH" HOME="$scratch/home" BEEHIVE_CODING_AGENT_DIR="$scratch/agent" DO_NOT_TRACK=1 \
-              "$scratch/extracted/beehive" skills --json | jq -e '.skills | length > 0'
+              "$scratch/extracted/beehive" skills --json | jq -e --arg root "$scratch/extracted/skills/" \
+                '.skills | length > 0 and all(.[]; .path | startswith($root))'
           )
           if ! command -v uv >/dev/null; then
             python3 -m venv "$scratch/uv"
@@ -83,7 +84,11 @@ jobs:
             UV_CACHE_DIR="$scratch/installer-uv-cache" UV_PYTHON_INSTALL_DIR="$scratch/installer-uv-python"
             DO_NOT_TRACK=1 BEEHIVE_OFFLINE=1)
           "${installer_env[@]}" sh ./install-rust.sh --archive "$scratch/package/"*.tar.gz --no-daemon
+          cmp "$scratch/extracted/beehive" "$scratch/prefix/share/beehive/beehive"
           test "$("${installer_env[@]}" "$scratch/prefix/bin/beehive" --version)" = "1.2.3"
+          (cd "$scratch" && "${installer_env[@]}" "$scratch/prefix/bin/beehive" skills --json) |
+            jq -e --arg root "$scratch/prefix/share/beehive/skills/" \
+              '.skills | length > 0 and all(.[]; .path | startswith($root))'
           TMPDIR=/tmp python3 -B scripts/release/verify_packaged_worker.py "$scratch/extracted/beehive"
           python3 -B scripts/release/verify_packaged_kernel.py "$scratch/extracted/beehive"
       - name: Vulnerability scan
