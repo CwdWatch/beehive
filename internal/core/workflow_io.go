@@ -103,7 +103,32 @@ func valueMatchesType(kind FieldType, v any) bool {
 	}
 	return false
 }
+func validateWorkflowNumbers(value any) error {
+	switch value := value.(type) {
+	case json.Number:
+		if _, err := value.Float64(); err != nil {
+			return fmt.Errorf("invalid JSON number %q: %w", value, err)
+		}
+	case []any:
+		for _, item := range value {
+			if err := validateWorkflowNumbers(item); err != nil {
+				return err
+			}
+		}
+	case map[string]any:
+		for _, item := range value {
+			if err := validateWorkflowNumbers(item); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 func ValidateFields(side string, fields Fields, obj map[string]any) error {
+	if err := validateWorkflowNumbers(obj); err != nil {
+		return fmt.Errorf("workflow %s contains %w", side, err)
+	}
 	for key, f := range fields {
 		v, ok := obj[key]
 		if !ok {

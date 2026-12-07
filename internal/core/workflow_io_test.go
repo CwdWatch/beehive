@@ -60,3 +60,15 @@ func TestWorkflowFieldValidationRejectsMissingNullAndExtra(t *testing.T) {
 		t.Fatal("trailing JSON accepted")
 	}
 }
+
+func TestWorkflowMemoryOutputRejectsOutOfRangeNestedNumber(t *testing.T) {
+	fields := Fields{
+		"assessment":      {Kind: FieldString, Required: true},
+		"changes":         {Kind: FieldArray, Required: true},
+		"cleanedMemories": {Kind: FieldArray, Required: true},
+	}
+	_, err := ParseWorkflowOutput(fields, `{"assessment":"ok","changes":[],"cleanedMemories":[{"version":1e400}]}`)
+	if err == nil {
+		t.Fatal("accepted a nested number outside the JSON value range")
+	}
+}
