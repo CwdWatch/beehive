@@ -938,15 +938,12 @@ func (e *AgentSessionEngine) ModelContextWindow() *uint64 {
 
 // RetainedToolOutput exposes the live session's accounting snapshot.
 func (e *AgentSessionEngine) RetainedToolOutput() *core.ToolOutputStats {
-	e.buildMu.Lock()
-	session := e.session
-	e.buildMu.Unlock()
-	engine, ok := session.(*core.SessionEngine)
-	if !ok || engine.ToolOutputStats == nil {
+	handles := e.BuiltHandles()
+	if handles == nil || handles.Session == nil || handles.Session.ToolOutputStats == nil {
 		return nil
 	}
-	copy := *engine.ToolOutputStats
-	return &copy
+	stats := handles.Session.RetainedToolOutput()
+	return &stats
 }
 
 // CreationModel returns the effective initial provider/model pair when available.
