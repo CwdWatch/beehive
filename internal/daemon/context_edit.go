@@ -360,6 +360,14 @@ func jsonEquivalent(a, b json.RawMessage) bool {
 			continue
 		}
 		switch message["role"] {
+		case "branchSummary":
+			for key := range message {
+				switch key {
+				case "role", "summary", "fromId", "timestamp":
+				default:
+					delete(message, key)
+				}
+			}
 		case "custom":
 			if message["details"] == nil {
 				delete(message, "details")
