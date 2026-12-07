@@ -27,6 +27,18 @@ func TestParsePluginsCatalogRequiresEnvelopeCountsAndEntries(t *testing.T) {
 	}
 }
 
+func TestParsePluginsCatalogAliasArrays(t *testing.T) {
+	if _, err := ParsePluginsCatalog([]byte(validCatalog)); err != nil {
+		t.Fatalf("empty aliases rejected: %v", err)
+	}
+	for _, replacement := range []string{`"aliases":null,`, `"aliases":[null],`, ""} {
+		payload := strings.Replace(validCatalog, `"aliases":[],`, replacement, 1)
+		if _, err := ParsePluginsCatalog([]byte(payload)); err == nil {
+			t.Errorf("accepted invalid aliases: %s", replacement)
+		}
+	}
+}
+
 func TestParsePluginsCatalogRequiresExplicitBooleans(t *testing.T) {
 	withField := strings.Replace(validCatalog, `"status":"ready","readiness"`, `"status":"ready","fields":[{"id":"key","label":"Key","required":false}],"readiness"`, 1)
 	for _, field := range []struct{ payload, key string }{

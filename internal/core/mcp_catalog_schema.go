@@ -79,7 +79,8 @@ func (e *McpServiceEntry) UnmarshalJSON(data []byte) error {
 	type entry McpServiceEntry
 	var value struct {
 		entry
-		LegacyBuiltin *bool `json:"legacyBuiltin"`
+		Aliases       *[]*string `json:"aliases"`
+		LegacyBuiltin *bool      `json:"legacyBuiltin"`
 	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
@@ -91,6 +92,15 @@ func (e *McpServiceEntry) UnmarshalJSON(data []byte) error {
 	}
 	*e = McpServiceEntry(value.entry)
 	e.LegacyBuiltin = *value.LegacyBuiltin
+	if value.Aliases != nil {
+		e.Aliases = make([]string, 0, len(*value.Aliases))
+		for _, alias := range *value.Aliases {
+			if alias == nil {
+				return fmt.Errorf("aliases must contain strings")
+			}
+			e.Aliases = append(e.Aliases, *alias)
+		}
+	}
 	return nil
 }
 
