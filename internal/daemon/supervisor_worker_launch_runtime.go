@@ -114,7 +114,7 @@ func (operations supervisorWorkerLaunchOperations) NewResident(plan WorkerCreate
 		WorkerInstanceID: &instanceID, RootActiveSessionID: workerID, OwnerClientID: owner,
 		SessionFile: valueOrEmpty(sessionPath), SessionDir: valueOrEmpty(sessionDir),
 		CreatedAt: createdAt, UpdatedAt: createdAt, Lifecycle: "starting",
-		CreateCommand: WorkerCreateCommand{SessionPath: sessionPath, NoSession: noSession, Rest: rest},
+		CreateCommand: WorkerCreateCommand{SessionPath: sessionPath, NoSession: noSession, Rest: rest, RestKeys: append([]string(nil), plan.DurableRestKeys...)},
 	}
 	if plan.TelemetryDisabled {
 		telemetryDisabled := true

@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 func TestRecordCreatedWorkerPersistsSessionPathForReplay(t *testing.T) {
@@ -36,6 +39,47 @@ func TestRecordCreatedWorkerPersistsSessionPathForReplay(t *testing.T) {
 	want := map[string]any{"type": "create", "sessionPath": sessionFile}
 	if got := CreateCommandPayload(persisted.CreateCommand); !reflect.DeepEqual(got, want) {
 		t.Fatalf("replay payload = %v, want %v", got, want)
+	}
+}
+
+func TestFreshWorkerDescriptorPreservesCreateFieldOrder(t *testing.T) {
+	dir := t.TempDir()
+	plan, err := PlanWorkerCreate(WorkerCreateInput{Config: map[string]json.RawMessage{
+		"model": json.RawMessage(`"m"`), "rlmDepth": json.RawMessage(`2`),
+	}, RuntimeMetadata: json.RawMessage(`{"rlmChildId":"child","z":1,"a":2}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ops := supervisorWorkerLaunchOperations{supervisor: &Supervisor{options: SupervisorOptions{SocketPath: filepath.Join(dir, "s")}, descriptorDir: dir}}
+	resident, err := ops.NewResident(plan, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ops.RecordCreatedWorker(t.Context(), resident, json.RawMessage(`{}`)); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(resident.DescriptorPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var persisted WorkerProcessDescriptor
+	if err := json.Unmarshal(raw, &persisted); err != nil {
+		t.Fatal(err)
+	}
+	var command types.OrderedObject
+	if err := json.Unmarshal(persisted.CreateCommand, &command); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"cwd", "model", "rlmDepth", "rlmChildId", "runtimeMetadata"}
+	if !reflect.DeepEqual(command.Keys, want) {
+		t.Fatalf("create extension order = %v, want %v", command.Keys, want)
+	}
+	var compact bytes.Buffer
+	if err := json.Compact(&compact, command.Values["runtimeMetadata"]); err != nil {
+		t.Fatal(err)
+	}
+	if got := compact.String(); got != `{"rlmChildId":"child","z":1,"a":2}` {
+		t.Fatalf("runtime metadata = %s", got)
 	}
 }
 

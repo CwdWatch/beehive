@@ -54,6 +54,7 @@ type WorkerCreatePlan struct {
 	SessionDir        *string
 	TelemetryDisabled bool
 	DurableRest       map[string]json.RawMessage
+	DurableRestKeys   []string
 	LaunchEnv         map[string]string
 }
 
@@ -147,11 +148,18 @@ func PlanWorkerCreate(input WorkerCreateInput) (WorkerCreatePlan, error) {
 		return WorkerCreatePlan{}, fmt.Errorf("continueRecent is not supported: pass sessionPath to reopen a session, or open one through the agents view")
 	}
 	rest := map[string]json.RawMessage{}
+	var restKeys []string
+	setRest := func(key string, value json.RawMessage) {
+		if _, exists := rest[key]; !exists {
+			restKeys = append(restKeys, key)
+		}
+		rest[key] = value
+	}
 	cwdJSON, _ := json.Marshal(cwd)
-	rest["cwd"] = cwdJSON
+	setRest("cwd", cwdJSON)
 	for _, key := range []string{"sessionDir", "name", "script", "provider", "model", "apiKey"} {
 		if _, ok := rawJSONString(config[key]); ok {
-			rest[key] = append(json.RawMessage(nil), config[key]...)
+			setRest(key, append(json.RawMessage(nil), config[key]...))
 		}
 	}
 	thinking, err := createThinkingLevel(config)
@@ -159,22 +167,12 @@ func PlanWorkerCreate(input WorkerCreateInput) (WorkerCreatePlan, error) {
 		return WorkerCreatePlan{}, err
 	}
 	if thinking != nil {
-		rest["thinking"] = append(json.RawMessage(nil), config["thinking"]...)
+		setRest("thinking", append(json.RawMessage(nil), config["thinking"]...))
 	}
 	for _, key := range durableCreateConfigKeys {
 		if v, ok := config[key]; ok {
-			rest[key] = append(json.RawMessage(nil), v...)
+			setRest(key, append(json.RawMessage(nil), v...))
 		}
-	}
-	if raw := input.RuntimeMetadata; len(raw) > 0 {
-		var metadata map[string]json.RawMessage
-		if err := json.Unmarshal(raw, &metadata); err != nil {
-			return WorkerCreatePlan{}, fmt.Errorf("invalid runtime metadata: %w", err)
-		}
-		if childID, ok := metadata["rlmChildId"]; ok {
-			rest["rlmChildId"] = append(json.RawMessage(nil), childID...)
-		}
-		rest["runtimeMetadata"] = append(json.RawMessage(nil), raw...)
 	}
 	var sessionDir *string
 	if raw, ok := config["sessionDir"]; ok {
@@ -198,8 +196,19 @@ func PlanWorkerCreate(input WorkerCreateInput) (WorkerCreatePlan, error) {
 		if err != nil {
 			return WorkerCreatePlan{}, err
 		}
-		rest["env"] = encoded
+		setRest("env", encoded)
 	}
+	if raw := input.RuntimeMetadata; len(raw) > 0 {
+		var metadata map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &metadata); err != nil {
+			return WorkerCreatePlan{}, fmt.Errorf("invalid runtime metadata: %w", err)
+		}
+		if childID, ok := metadata["rlmChildId"]; ok {
+			setRest("rlmChildId", append(json.RawMessage(nil), childID...))
+		}
+		setRest("runtimeMetadata", append(json.RawMessage(nil), raw...))
+	}
+	plan.DurableRestKeys = restKeys
 	plan.TelemetryDisabled = input.TelemetryDisabled != nil && *input.TelemetryDisabled
 	return plan, nil
 }
