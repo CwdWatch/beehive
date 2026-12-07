@@ -188,7 +188,7 @@ func updateSettingsField(document *types.OrderedObject, snapshot types.OrderedOb
 	if !nested {
 		value, ok := snapshot.Values[field]
 		if !ok || bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
-			delete(document.Values, field)
+			swapRemoveSettingsField(document, field)
 			return nil
 		}
 		document.Set(field, value)
@@ -211,7 +211,7 @@ func updateSettingsField(document *types.OrderedObject, snapshot types.OrderedOb
 	if value, ok := source.Values[child]; ok && !bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
 		target.Set(child, value)
 	} else {
-		delete(target.Values, child)
+		swapRemoveSettingsField(&target, child)
 	}
 	encoded, err := json.Marshal(target)
 	if err != nil {
