@@ -68,16 +68,21 @@ func InboxNoticeFields(notice KernelNotice) (InboxNotice, bool) {
 	if !ok || len(notice.Row.Content.Blocks) != 0 {
 		return InboxNotice{}, false
 	}
-	meta := map[string]any(nil)
+	var meta any
 	if len(notice.Row.Details) != 0 {
-		_ = json.Unmarshal(notice.Row.Details, &meta)
+		decoder := json.NewDecoder(bytes.NewReader(notice.Row.Details))
+		decoder.UseNumber()
+		_ = decoder.Decode(&meta)
 	}
-	if class == InboxClassBashDone && meta != nil {
-		if code, ok := meta["exitCode"].(float64); ok && math.Trunc(code) == code {
-			if code == 0 {
-				meta["exitClass"] = "success"
-			} else {
-				meta["exitClass"] = "failure"
+	fields, _ := meta.(map[string]any)
+	if class == InboxClassBashDone {
+		if number, ok := fields["exitCode"].(json.Number); ok {
+			if code, err := number.Int64(); err == nil {
+				if code == 0 {
+					fields["exitClass"] = "success"
+				} else {
+					fields["exitClass"] = "failure"
+				}
 			}
 		}
 	}
@@ -86,7 +91,7 @@ func InboxNoticeFields(notice KernelNotice) (InboxNotice, bool) {
 		senderKey = "runId"
 	}
 	var sender *string
-	if value, ok := meta[senderKey].(string); ok {
+	if value, ok := fields[senderKey].(string); ok {
 		sender = &value
 	}
 	return InboxNotice{Class: class, Sender: sender, Text: notice.Row.Content.Text, Meta: meta}, true
@@ -131,7 +136,9 @@ func HeartbeatNoticeFields(jobID string, row CustomMessage) (InboxNotice, bool) 
 	}
 	var meta any
 	if len(row.Details) != 0 {
-		_ = json.Unmarshal(row.Details, &meta)
+		decoder := json.NewDecoder(bytes.NewReader(row.Details))
+		decoder.UseNumber()
+		_ = decoder.Decode(&meta)
 	}
 	return InboxNotice{Class: InboxClassHeartbeat, Sender: &jobID, Text: row.Content.Text, Meta: meta}, true
 }
