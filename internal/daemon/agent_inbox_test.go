@@ -33,6 +33,23 @@ func TestLowInboxArrivalJoinsNextWake(t *testing.T) {
 	}
 }
 
+func TestReminderDoesNotFlushFullLowPriorityInbox(t *testing.T) {
+	engine := &AgentSessionEngine{}
+	inbox := core.NewMemorySessionInbox()
+	engine.SetInbox(inbox)
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "active", RecoveryJournalPath: t.TempDir() + "/recovery.jsonl"}, engine)
+	worker.recoveryJournalReady = true
+	t.Cleanup(func() { _ = worker.closeRecoveryJournal() })
+	for i := 0; i < core.DefaultAgentMessageMaxPendingPerSession; i++ {
+		inbox.Push(core.InboxNotice{Class: core.InboxClassAgentMessage, Text: "quiet", Meta: map[string]any{"priority": "low"}}, uint64(i))
+	}
+	worker.AdmitInboxReminder(inbox, engine)
+	count, _, _ := inbox.Count()
+	if count != core.DefaultAgentMessageMaxPendingPerSession || len(worker.Core.Steering) != 0 {
+		t.Fatalf("low priority inbox count=%d, steering=%#v; reminder must not deliver it", count, worker.Core.Steering)
+	}
+}
+
 func TestAgentInboxIdentityAndPushRetirement(t *testing.T) {
 	first := core.OpenSessionInbox(t.TempDir())
 	second := core.OpenSessionInbox(t.TempDir())

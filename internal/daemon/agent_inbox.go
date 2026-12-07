@@ -154,13 +154,13 @@ func (w *Worker) AdmitInboxReminder(inbox *core.SessionInbox, engine *AgentSessi
 	if engine.inbox != inbox || engine.SessionIsClosed() {
 		return
 	}
+	_, message, ok := core.UnreadInboxReminder(inbox.WaitingMessages())
+	if !ok {
+		return
+	}
 	if journal != nil && flushFullInbox(w, journal, inbox) {
 		engine.inboxArrivals = nil
 		w.notifyInboxWork()
-		return
-	}
-	_, message, ok := core.UnreadInboxReminder(inbox.WaitingMessages())
-	if !ok {
 		return
 	}
 	message = inbox.WithPersistenceErrorClause(message)
