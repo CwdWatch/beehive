@@ -58,7 +58,7 @@ ROOT = Path(__file__).resolve().parent.parent
 # code the assemble_artifacts.py pipeline packs with).
 sys.path.insert(0, str(ROOT / "scripts" / "release"))
 from bundle_catalog import BUNDLED_CATALOG_FILES, validate_bundled_catalog_dir  # noqa: E402
-from release.go_assets import GO_TARGETS, REQUIRED_DIRS, REQUIRED_FILES  # noqa: E402
+from release.go_assets import GO_LICENSE_FILES, GO_TARGETS, REQUIRED_DIRS, REQUIRED_FILES  # noqa: E402
 # The shipped-content policy (runtime dev-only files, user-facing docs) lives
 # with the CI payload producer so the local dry-run and the published
 # tarball carry identical content; this packer imports it instead of
@@ -214,6 +214,11 @@ def stage(root, binary, version, stage_dir, catalog_assets, binary_name, *, buil
     # The license ships with the binary (TS binaryAssets keeps LICENSE beside
     # it; the release pipeline packages it the same way).
     shutil.copy2(root / "LICENSE", stage_dir / "LICENSE")
+    if build == "Go":
+        for name in GO_LICENSE_FILES:
+            destination = stage_dir / name
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(root / name, destination)
     # The version manifest: the binary's runtime package.json (TS
     # setBinaryVersion stamps the version here; cargo embeds it, so the
     # manifest records the pin and the staged binary must agree with it).

@@ -18,6 +18,7 @@ GO_TARGETS = {
 
 
 CATALOG_FILES = ("models.bundled.json", "mcp-services.bundled.json")
+GO_LICENSE_FILES = ("licenses/golang.org/x/net/LICENSE", "licenses/golang.org/x/net/PATENTS")
 
 
 # Required assets after staging (TS validateBinaryAssets + the bundled
@@ -57,7 +58,8 @@ def matches_executable_target(header: bytes, platform: str) -> bool:
 
 def verify_payload(archive: Path, version: str, platform: str) -> dict[str, str]:
     """Check the same installed layout as the packager without extracting files."""
-    required = set(REQUIRED_FILES) | set(REQUIRED_DIRS)
+    required_files = (*REQUIRED_FILES, *GO_LICENSE_FILES)
+    required = set(required_files) | set(REQUIRED_DIRS)
     with tarfile.open(archive, "r:gz") as tar:
         members = {}
         seen = set()
@@ -67,7 +69,7 @@ def verify_payload(archive: Path, version: str, platform: str) -> dict[str, str]
             seen.add(member.name)
             if member.name in required:
                 members[member.name] = member
-        for name in REQUIRED_FILES:
+        for name in required_files:
             if name not in members or not members[name].isfile():
                 raise ValueError(f"{archive.name}: missing release file {name}")
         for name in REQUIRED_DIRS:

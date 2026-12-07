@@ -53,6 +53,29 @@ def fixture_binary(target):
     return (identity + struct.pack("<HHI", 2, machine, 1)).ljust(64, b"\0")
 
 
+class GoDependencyLicenses(unittest.TestCase):
+    def test_go_package_includes_x_net_license_and_patents(self):
+        root = Path(__file__).resolve().parents[2]
+        sys.path.insert(0, str(root / "scripts"))
+        from package_release import stage, write_tar
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            binary = base / "binary"
+            binary.write_bytes(b"binary")
+            catalogs = base / "catalogs"
+            catalogs.mkdir()
+            for name in ("models.bundled.json", "mcp-services.bundled.json"):
+                (catalogs / name).write_text("{}")
+            staged = base / "staged"
+            stage(root, binary, "1.2.3", staged, catalogs, "beehive", build="Go")
+            archive = base / "release.tar.gz"
+            write_tar(staged, archive)
+            with tarfile.open(archive) as tar:
+                for name in ("LICENSE", "PATENTS"):
+                    path = f"licenses/golang.org/x/net/{name}"
+                    self.assertEqual(tar.extractfile(path).read(), (root / path).read_bytes())
+
+
 class GoAssetPromotion(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
@@ -77,7 +100,7 @@ class GoAssetPromotion(unittest.TestCase):
             self.entries.append(entry)
 
     def write_archive(self, archive, binary, *, include_runtime=True, version=None,
-                      model_catalog=b"{}", mcp_catalog=b"{}", omit_module=None):
+                      model_catalog=b"{}", mcp_catalog=b"{}", omit_module=None, omit_license=False):
         with tarfile.open(archive, "w:gz") as tar:
             for folder in ("beehive-runtime", "beehive-runtime/src", "beehive-runtime/src/rlm",
                            "skills", "workflows", "plugins"):
@@ -88,6 +111,8 @@ class GoAssetPromotion(unittest.TestCase):
                 "beehive": binary,
                 "package.json": json.dumps({"version": version or self.version[1:], "bin": {"beehive": "beehive"}}).encode(),
                 "LICENSE": b"fixture",
+                "licenses/golang.org/x/net/LICENSE": b"license",
+                "licenses/golang.org/x/net/PATENTS": b"patents",
                 "README.md": b"fixture",
                 "models.bundled.json": model_catalog,
                 "mcp-services.bundled.json": mcp_catalog,
@@ -97,6 +122,8 @@ class GoAssetPromotion(unittest.TestCase):
             }
             if omit_module:
                 del files[f"beehive-runtime/src/rlm/{omit_module}.py"]
+            if omit_license:
+                del files["licenses/golang.org/x/net/LICENSE"]
             if include_runtime:
                 files["beehive-runtime/src/rlm/repl.py"] = b"# fixture runtime"
             for name, data in files.items():
@@ -113,7 +140,8 @@ class GoAssetPromotion(unittest.TestCase):
         cases = [({"include_runtime": False}, "missing release file.*repl.py"),
                  ({"version": "1.2.2"}, "package.json does not match"),
                  ({"omit_module": "bash"}, "missing release file.*bash.py"),
-                 ({"omit_module": "factory"}, "missing release file.*factory.py")]
+                 ({"omit_module": "factory"}, "missing release file.*factory.py"),
+                 ({"omit_license": True}, "missing release file.*licenses/golang.org/x/net/LICENSE")]
         for sequence, (changes, message) in enumerate(cases):
             with self.subTest(changes=changes):
                 output = self.output.with_name(f"invalid-{sequence}")
