@@ -1,6 +1,7 @@
 package core
 
 import (
+	"bytes"
 	"encoding/json"
 	"sort"
 
@@ -14,7 +15,9 @@ type harnessEntryJSONOrder struct {
 func (entry *HarnessEntry) UnmarshalJSON(data []byte) error {
 	type plain HarnessEntry
 	var decoded plain
-	if err := json.Unmarshal(data, &decoded); err != nil {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	if err := decoder.Decode(&decoded); err != nil {
 		return err
 	}
 	var order struct {

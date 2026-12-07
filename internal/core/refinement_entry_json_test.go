@@ -45,3 +45,29 @@ func TestHarnessEntryPreservesNestedJSONOrderOnUpdate(t *testing.T) {
 		}
 	}
 }
+
+func TestHarnessEntryPreservesNestedNumbersOnUpdate(t *testing.T) {
+	dir := t.TempDir()
+	fixture := `{"schema":1,"entries":{"memory":{"m1":{"id":"m1","kind":"memory","title":"Entry","content":"fact","path":"/h/m1","scope":"global","reference":{"nested":[18446744073709551615,-9223372036854775808,1.0]},"arguments":{"value":9007199254740993},"metadata":{"value":1e+20},"source":"test","created_at":"2024-01-01T00:00:00.000Z","updated_at":"2024-01-01T00:00:00.000Z","version":1}}},"refinements":[]}`
+	if err := os.WriteFile(GetHarnessStatePath(dir), []byte(fixture), 0600); err != nil {
+		t.Fatal(err)
+	}
+	_, path, err := UpdateHarnessState(dir, HarnessScopeGlobal, func(state *HarnessState) bool {
+		entry := state.Entries[RefinementKindMemory]["m1"]
+		entry.Title = "updated"
+		state.Entries[RefinementKindMemory]["m1"] = entry
+		return true
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"18446744073709551615", "-9223372036854775808", "1.0", "9007199254740993", "1e+20"} {
+		if !strings.Contains(string(data), want) {
+			t.Fatalf("missing number %s in %s", want, data)
+		}
+	}
+}
