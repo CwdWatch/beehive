@@ -107,6 +107,17 @@ func (s *Supervisor) routeAttachCommand(req clientCommandContext, selector strin
 	if err != nil {
 		return ClientDispatchResult{Frames: [][]byte{marshalClientFailure(req.envelope.ID, req.command.Type, err.Error())}}
 	}
+	if req.command.Type == "reattach" {
+		var response struct {
+			Success bool `json:"success"`
+			Data    struct {
+				ActiveSessionID string `json:"activeSessionId"`
+			} `json:"data"`
+		}
+		if json.Unmarshal(reply.RelayedPayload(), &response) == nil && response.Success && response.Data.ActiveSessionID != "" {
+			s.noteClientAttached(req.command.Type, resolved.Worker, req.connection.attached, response.Data.ActiveSessionID)
+		}
+	}
 	return ClientDispatchResult{Frames: [][]byte{stampClientResponse(reply.RelayedPayload(), req.envelope.ID, req.command.Type)}}
 }
 
