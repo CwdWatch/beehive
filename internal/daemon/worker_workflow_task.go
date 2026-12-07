@@ -352,7 +352,7 @@ func (t workflowTask) complete(value any, runErr error) {
 			}
 		}
 	}
-	w.Mu.Unlock()
+	// Keep the session identity stable until its branch has been installed.
 	if rebuild {
 		if rebuilder, ok := w.Engine.(branchContextRebuilder); ok {
 			if err := rebuilder.RebuildSessionContext(branch, core.GoalBranchReloadSameTimeline); err != nil {
@@ -360,6 +360,7 @@ func (t workflowTask) complete(value any, runErr error) {
 			}
 		}
 	}
+	w.Mu.Unlock()
 	if t.appliesState {
 		w.Mu.Lock()
 		if w.Core.Generation == t.session {

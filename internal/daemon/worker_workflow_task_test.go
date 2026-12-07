@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/csmoke66/beehive/internal/types"
+
 	"github.com/csmoke66/beehive/internal/core"
 )
 
@@ -105,4 +107,41 @@ func TestWorkflowResultDoesNotRewriteMemoryAfterSessionChange(t *testing.T) {
 	if string(after) != string(before) {
 		t.Fatal("stale workflow rewrote memory")
 	}
+}
+
+// workflowRebuildObserver pauses a workflow during branch installation.
+type workflowRebuildObserver struct {
+	*ScriptedEngine
+	started chan struct{}
+	release chan struct{}
+}
+
+func (e *workflowRebuildObserver) RebuildSessionContext(_ []types.FileEntry, _ core.GoalBranchReload) error {
+	close(e.started)
+	<-e.release
+	return nil
+}
+
+func TestWorkflowResultBlocksSessionReplacementDuringRebuild(t *testing.T) {
+	engine := &workflowRebuildObserver{ScriptedEngine: &ScriptedEngine{}, started: make(chan struct{}), release: make(chan struct{})}
+	worker := &Worker{Core: NewSessionCore("old"), Engine: engine}
+	worker.Core.Store = NewSessionFile(t.TempDir(), nil, 0)
+	worker.Core.Generation = "old"
+	registry := NewWorkflowRunRegistry()
+	id, _ := registry.Begin("old", "rewrite", json.RawMessage(`{}`))
+	task := workflowTask{w: worker, runs: registry, session: "old", runID: id, name: "rewrite", contextField: "summary"}
+	done := make(chan struct{})
+	go func() {
+		task.complete(map[string]any{"summary": "old context"}, nil)
+		close(done)
+	}()
+	<-engine.started
+	if worker.Mu.TryLock() {
+		worker.Mu.Unlock()
+		close(engine.release)
+		<-done
+		t.Fatal("session replacement could proceed during workflow branch rebuild")
+	}
+	close(engine.release)
+	<-done
 }
