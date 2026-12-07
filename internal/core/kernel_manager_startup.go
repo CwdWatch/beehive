@@ -369,7 +369,7 @@ func (i *Inner) readProtocol(reader io.Reader, generation uint64) {
 			i.failProtocolFrame(generation, err.Error())
 			continue
 		}
-		i.handleEvent(event)
+		i.handleEvent(event, generation)
 	}
 	if err := scanner.Err(); err != nil {
 		i.failProtocolFrame(generation, err.Error())

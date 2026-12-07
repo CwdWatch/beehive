@@ -24,7 +24,7 @@ func TestRestoreProtocolWire(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	i.handleEvent(ready)
+	i.handleEvent(ready, i.guarded.lifecycle.generation())
 	select {
 	case got := <-readyTx:
 		if got.err != nil || got.protocol != int64(REPLProtocolVersion) {
@@ -56,7 +56,7 @@ func TestRestoreProtocolWire(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		i.handleEvent(event)
+		i.handleEvent(event, i.guarded.lifecycle.generation())
 		return nil
 	}
 	got := i.performRestore(false)

@@ -153,7 +153,7 @@ func (i *Inner) kernelStderr() string {
 	defer i.diagnosticsMu.Unlock()
 	return i.diagnostics.String()
 }
-func (i *Inner) handleEvent(event Event) {
+func (i *Inner) handleEvent(event Event, generation uint64) {
 	switch event.Kind {
 	case "display":
 		obj := decodeJSONMap(event.Data)
@@ -166,7 +166,7 @@ func (i *Inner) handleEvent(event Event) {
 		i.guardedMu.Lock()
 		starting := i.guarded.lifecycle.startingMut()
 		var ready chan ProtocolReadyResult
-		if starting != nil {
+		if i.guarded.lifecycle.generation() == generation && starting != nil {
 			ready = starting.readyTx
 			starting.readyTx = nil
 		}
