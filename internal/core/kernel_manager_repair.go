@@ -187,13 +187,14 @@ func (i *Inner) ensureKernelRebootstrapped(signal *AbortSignal) error {
 	repair := i.guarded.protocolRepair != nil
 	running := i.guarded.lifecycle.isRunning()
 	i.guardedMu.Unlock()
-	i.repairMu.Lock()
-	shuttingDown := i.shutdownMemo != nil
-	i.repairMu.Unlock()
-	if (!needsRestore && !needsBootstrap) || repair || shuttingDown || !running {
+	if (!needsRestore && !needsBootstrap) || repair || !running {
 		return nil
 	}
 	i.repairMu.Lock()
+	if i.shutdownMemo != nil {
+		i.repairMu.Unlock()
+		return nil
+	}
 	slot := i.rebootstrapMemo
 	owner := slot == nil
 	if owner {
