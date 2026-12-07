@@ -37,7 +37,7 @@ func TestDescriptorPersistReloadPreservesUnknownFieldsAndCommand(t *testing.T) {
 }
 
 func TestDescriptorBootReloadFromRustFixture(t *testing.T) {
-	fixture, err := os.ReadFile("../../crates/bh-types/tests/data/worker-descriptor-cwd.json")
+	fixture, err := os.ReadFile("testdata/worker-descriptor-cwd.json")
 	if err != nil {
 		t.Fatal(err)
 	}
