@@ -10,10 +10,9 @@ func TestStreamingUtf8MatchesLossyWholeInputAcrossEverySplit(t *testing.T) {
 		{[]byte("a\xed\xa0\x80\xe0\x80\xafb"), "a������b"},
 		{[]byte("€😀"), "€😀"},
 		{[]byte("x\xe2\x82"), "x�"},
-		// Invalid lead bytes and invalid continuations must be replaced one
-		// byte at a time, even when a chunk boundary falls inside the sequence.
+		// An interrupted valid prefix becomes one replacement, even across chunks.
 		{[]byte("\xff\xc2A\xe2\x28\xa1"), "��A�(�"},
-		{[]byte("\xf0\x90\x80A"), "���A"},
+		{[]byte("\xf0\x90\x80A"), "�A"},
 	}
 	for _, tc := range cases {
 		for split := 0; split <= len(tc.input); split++ {

@@ -13,10 +13,17 @@ func (s *StreamingUtf8) DecodeChunk(data []byte) string {
 	var out strings.Builder
 	i := 0
 	for i < len(s.buffer) {
-		if !utf8.FullRune(s.buffer[i:]) {
+		rest := s.buffer[i:]
+		if !utf8.FullRune(rest) {
 			break
 		}
-		r, n := utf8.DecodeRune(s.buffer[i:])
+		r, n := utf8.DecodeRune(rest)
+		if r == utf8.RuneError && n == 1 {
+			// Consume the valid prefix of an interrupted sequence as one error.
+			for n < len(rest) && !utf8.FullRune(rest[:n+1]) {
+				n++
+			}
+		}
 		out.WriteRune(r)
 		i += n
 	}
@@ -25,7 +32,9 @@ func (s *StreamingUtf8) DecodeChunk(data []byte) string {
 }
 
 func (s *StreamingUtf8) Flush() string {
-	out := strings.ToValidUTF8(string(s.buffer), "�")
+	if len(s.buffer) == 0 {
+		return ""
+	}
 	s.buffer = nil
-	return out
+	return string(utf8.RuneError)
 }
