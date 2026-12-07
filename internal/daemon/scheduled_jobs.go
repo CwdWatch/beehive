@@ -118,11 +118,6 @@ const (
 	maxScheduledTimeoutMS   uint64 = 2_147_483_647
 )
 
-type scheduledJobLane struct {
-	mu    sync.Mutex
-	users int
-}
-
 // AgentCronScheduler recovers claims, atomically claims due jobs, and serializes
 // dispatches per active session while allowing unrelated sessions to run in parallel.
 type AgentCronScheduler struct {
@@ -135,14 +130,12 @@ type AgentCronScheduler struct {
 	generation uint64
 	cancel     context.CancelFunc
 	passMu     sync.Mutex
-	lanesMu    sync.Mutex
-	lanes      map[string]*scheduledJobLane
 	failuresMu sync.Mutex
 	failures   map[string]uint32
 }
 
 func NewAgentCronScheduler(store ScheduledJobStore, hooks ScheduledJobHooks) *AgentCronScheduler {
-	return &AgentCronScheduler{store: store, hooks: hooks, wakeCh: make(chan struct{}, 1), lanes: make(map[string]*scheduledJobLane), failures: make(map[string]uint32)}
+	return &AgentCronScheduler{store: store, hooks: hooks, wakeCh: make(chan struct{}, 1), failures: make(map[string]uint32)}
 }
 
 func (s *AgentCronScheduler) Start(ctx context.Context) {
@@ -266,16 +259,25 @@ func (s *AgentCronScheduler) RunDue(ctx context.Context, now uint64) (int, error
 	if err != nil {
 		return 0, err
 	}
+	type claimedDispatch struct {
+		dispatch core.AgentCronDispatch
+		end      func()
+	}
+	lanes := make(map[string][]claimedDispatch)
+	for _, dispatch := range dispatches {
+		session := dispatch.Job.ActiveSessionID
+		lanes[session] = append(lanes[session], claimedDispatch{dispatch, s.hooks.BeginDispatch(dispatch)})
+	}
 	var wg sync.WaitGroup
 	var ran atomic.Int64
-	for _, dispatch := range dispatches {
-		dispatch := dispatch
-		end := s.hooks.BeginDispatch(dispatch)
+	for _, lane := range lanes {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if s.runDispatch(ctx, dispatch, end) != ScheduledJobSkipped {
-				ran.Add(1)
+			for _, claim := range lane {
+				if s.runDispatch(ctx, claim.dispatch, claim.end) != ScheduledJobSkipped {
+					ran.Add(1)
+				}
 			}
 		}()
 	}
@@ -284,8 +286,6 @@ func (s *AgentCronScheduler) RunDue(ctx context.Context, now uint64) (int, error
 }
 
 func (s *AgentCronScheduler) runDispatch(ctx context.Context, dispatch core.AgentCronDispatch, end func()) ScheduledJobOutcome {
-	lane := s.acquireLane(dispatch.Job.ActiveSessionID)
-	defer s.releaseLane(dispatch.Job.ActiveSessionID, lane)
 	if end != nil {
 		defer end()
 	}
@@ -360,29 +360,6 @@ func (s *AgentCronScheduler) recordDispatch(dispatch core.AgentCronDispatch, out
 		log.Printf("failed to record scheduled dispatch result: %v", err)
 	}
 	return err
-}
-
-func (s *AgentCronScheduler) acquireLane(session string) *scheduledJobLane {
-	s.lanesMu.Lock()
-	lane := s.lanes[session]
-	if lane == nil {
-		lane = &scheduledJobLane{}
-		s.lanes[session] = lane
-	}
-	lane.users++
-	s.lanesMu.Unlock()
-	lane.mu.Lock()
-	return lane
-}
-
-func (s *AgentCronScheduler) releaseLane(session string, lane *scheduledJobLane) {
-	lane.mu.Unlock()
-	s.lanesMu.Lock()
-	lane.users--
-	if lane.users == 0 {
-		delete(s.lanes, session)
-	}
-	s.lanesMu.Unlock()
 }
 
 func (s *AgentCronScheduler) noteFailure(id string) uint32 {
