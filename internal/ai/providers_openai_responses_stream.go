@@ -72,7 +72,9 @@ func (s *ResponsesStreamState) HandleResponsesEvent(event map[string]any) error 
 	switch typ {
 	case "response.created":
 		if resp, ok := event["response"].(map[string]any); ok {
-			s.ResponseID, _ = resp["id"].(string)
+			if id, ok := resp["id"].(string); ok {
+				s.ResponseID = id
+			}
 		}
 	case "response.output_item.added":
 		item, _ := event["item"].(map[string]any)
@@ -362,7 +364,11 @@ func (p *ResponsesStreamProcessor) HandleEvent(event map[string]any) error {
 	item, _ := event["item"].(map[string]any)
 	switch typ {
 	case "response.created":
-		p.output.ResponseID = stringPointer(p.state.ResponseID)
+		if resp, ok := event["response"].(map[string]any); ok {
+			if id, ok := resp["id"].(string); ok {
+				p.output.ResponseID = stringPointer(id)
+			}
+		}
 	case "response.output_item.added":
 		if !has || item == nil {
 			break
