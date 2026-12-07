@@ -257,6 +257,14 @@ func ConnectWorker(ctx context.Context, ops WorkerConnectOperations, resident *R
 	return connectWorkerOnConn(ctx, ops, resident, spec, conn, connectDeadline, authFloor)
 }
 
+type workerHandshakeError struct {
+	message string
+	cause   error
+}
+
+func (e workerHandshakeError) Error() string { return e.message }
+func (e workerHandshakeError) Unwrap() error { return e.cause }
+
 // connectWorkerOnConn performs the worker greeting and authentication exchange
 // on an established stream. The greeting must be consumed before sending commands.
 func connectWorkerOnConn(ctx context.Context, ops WorkerConnectOperations, resident *ResidentWorker, spec WorkerConnectSpec, conn net.Conn, connectDeadline time.Time, authFloor bool) error {
@@ -292,7 +300,7 @@ func connectWorkerOnConn(ctx context.Context, ops WorkerConnectOperations, resid
 		default:
 			return fmt.Errorf("%s: %w", fallback, err)
 		}
-		return notReadyWorkerError(errors.New(message), ops.WorkerStderrLogPath(resident))
+		return notReadyWorkerError(workerHandshakeError{message: message, cause: err}, ops.WorkerStderrLogPath(resident))
 	}
 	reader := types.NewPrivateFrameReader(conn, types.DefaultPrivateFrameLimits)
 	stopCancel := context.AfterFunc(ctx, func() { _ = conn.SetDeadline(time.Now()) })

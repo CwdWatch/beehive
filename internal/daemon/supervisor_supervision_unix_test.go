@@ -5,6 +5,7 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -244,6 +245,12 @@ func TestConnectWorkerHandshakeDiagnostics(t *testing.T) {
 			want := tc.want + "\n\nsession worker stderr (" + logPath + "):\n  first line\n  second line"
 			if err == nil || err.Error() != want {
 				t.Fatalf("got %v, want %s", err, want)
+			}
+			if !tc.closeWorker {
+				var netErr net.Error
+				if !errors.As(err, &netErr) || !netErr.Timeout() || !errors.Is(err, os.ErrDeadlineExceeded) {
+					t.Fatalf("timeout classification lost: %v", err)
+				}
 			}
 			if ops.failed != 1 || ops.installed {
 				t.Fatalf("connection state: %+v", ops)
