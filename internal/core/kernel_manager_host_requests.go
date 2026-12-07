@@ -50,7 +50,7 @@ func (i *Inner) startHostRequest(requestID string, data json.RawMessage) {
 			i.appendDiagnostic(fmt.Sprintf("failed to encode host request reply for %s: %v", requestID, encodeErr))
 			return
 		}
-		frame := json.RawMessage(bytes.TrimSuffix(encoded.Bytes(), []byte("\n")))
+		frame := json.RawMessage(kernelSerdeJSONEscapes(bytes.TrimSuffix(encoded.Bytes(), []byte("\n"))))
 		if writeReply == nil {
 			i.appendDiagnostic(fmt.Sprintf("failed to send host request reply for %s: kernel writer unavailable", requestID))
 			return

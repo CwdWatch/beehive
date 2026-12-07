@@ -18,6 +18,11 @@ func kernelRequestFrame(request Request, id string) (json.RawMessage, error) {
 	frame = append(frame[:len(frame)-1], []byte(`,"id":`)...)
 	frame = append(frame, encodedID...)
 	frame = append(frame, '}')
+	return kernelSerdeJSONEscapes(frame), nil
+}
+
+// kernelSerdeJSONEscapes converts encoding/json escapes to serde_json's wire form.
+func kernelSerdeJSONEscapes(frame []byte) []byte {
 	var out bytes.Buffer
 	for i := 0; i < len(frame); i++ {
 		if frame[i] == '\\' && i+1 < len(frame) {
@@ -49,5 +54,5 @@ func kernelRequestFrame(request Request, id string) (json.RawMessage, error) {
 		}
 		out.WriteByte(frame[i])
 	}
-	return out.Bytes(), nil
+	return out.Bytes()
 }
