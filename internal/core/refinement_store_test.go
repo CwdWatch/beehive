@@ -280,6 +280,38 @@ func testStoreEntry(id string, scope *HarnessScope) HarnessEntry {
 	return HarnessEntry{ID: id, Kind: RefinementKindMemory, Title: id, Content: "content", Path: "general", Scope: scope, Reference: map[string]any{}, Arguments: map[string]any{}, Metadata: map[string]any{}, Version: 1}
 }
 
+func TestDeleteHarnessEntryPreservesDocumentFieldOrder(t *testing.T) {
+	dir := t.TempDir()
+	path := GetHarnessStatePath(dir)
+	before := `{"z_top":{"z":1,"a":2},"entries":{"z_kind":{"z":0,"a":1},"memory":{"z_id":{"kind":"memory","id":"z_id","title":"keep","content":"keep","z_extra":{"z":1,"a":2}},"selected":{"kind":"memory","id":"selected","title":"delete","content":"delete"},"a_id":{"kind":"memory","id":"a_id","title":"keep","content":"keep"}},"a_kind":{}},"schema":1,"refinements":[],"a_top":true}`
+	if err := os.WriteFile(path, []byte(before), 0600); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := ReadHarnessEntries(dir, HarnessScopeLocal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range rows {
+		if row["id"] == "selected" {
+			if err := DeleteHarnessEntryFromStore(dir, row); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var compact bytes.Buffer
+	if err := json.Compact(&compact, got); err != nil {
+		t.Fatal(err)
+	}
+	want := `{"z_top":{"z":1,"a":2},"entries":{"z_kind":{"z":0,"a":1},"memory":{"z_id":{"kind":"memory","id":"z_id","title":"keep","content":"keep","z_extra":{"z":1,"a":2}},"a_id":{"kind":"memory","id":"a_id","title":"keep","content":"keep"}},"a_kind":{}},"schema":1,"refinements":[],"a_top":true}`
+	if compact.String() != want {
+		t.Fatalf("unexpected delete:\n%s", compact.String())
+	}
+}
+
 func TestWorkflowMemoryRewritePreservesDocumentFieldOrder(t *testing.T) {
 	dir := t.TempDir()
 	path := GetHarnessStatePath(dir)

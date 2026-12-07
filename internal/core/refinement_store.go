@@ -436,19 +436,26 @@ func DeleteHarnessEntryFromStore(dir string, snapshot any) error {
 			}
 		}
 	}
-	delete(records, id)
-	entries[kind], err = json.Marshal(records)
+	updatedKind, err := rewriteWorkflowObject(kindRaw, func(object *types.OrderedObject) { delete(object.Values, id) })
 	if err != nil {
 		return err
 	}
-	document["entries"], err = json.Marshal(entries)
+	updatedEntries, err := rewriteWorkflowObject(document["entries"], func(object *types.OrderedObject) { object.Set(kind, updatedKind) })
+	if err != nil {
+		return err
+	}
+	original, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	updatedDocument, err := rewriteWorkflowObject(original, func(object *types.OrderedObject) { object.Set("entries", updatedEntries) })
 	if err != nil {
 		return err
 	}
 	if err := ensureHarnessStateLock(lock); err != nil {
 		return err
 	}
-	return writeHarnessStateFile(path, document)
+	return writeHarnessStateFile(path, updatedDocument)
 }
 
 // UpdateHarnessState performs a locked read-modify-write and returns the callback result.
