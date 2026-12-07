@@ -165,6 +165,11 @@ func settingsObject(current *string) (types.OrderedObject, error) {
 	if current == nil {
 		return document, nil
 	}
+	// Validate every value before duplicate keys are collapsed, as serde_json::Value does.
+	var value any
+	if err := json.Unmarshal([]byte(*current), &value); err != nil {
+		return types.OrderedObject{}, fmt.Errorf("parsing settings.json; settings not saved: %w", err)
+	}
 	if err := json.Unmarshal([]byte(*current), &document); err != nil {
 		return types.OrderedObject{}, fmt.Errorf("parsing settings.json; settings not saved: %w", err)
 	}

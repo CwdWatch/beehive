@@ -179,6 +179,45 @@ func TestSettingsManagerDoesNotOverwriteInvalidSettingsForFieldUpdates(t *testin
 	}
 }
 
+func TestSettingsConcurrentDuplicateValuesRespectSerdeParsing(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		current   string
+		wantError bool
+	}{
+		{"valid", `{"future":{"key":1,"key":2},"future":{"key":3,"key":4}}`, false},
+		{"invalid overwritten", `{"future":1e9999,"future":2}`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			manager, storage := newInteractiveSettings(t, `{}`, `{}`)
+			if err := storage.WithLock(SettingsScopeGlobal, func(*string) *string { return &tc.current }); err != nil {
+				t.Fatal(err)
+			}
+			err := manager.SetTransport(TransportSSE)
+			if (err != nil) != tc.wantError {
+				t.Fatalf("SetTransport error = %v, wantError %v", err, tc.wantError)
+			}
+			raw, err := storage.Read(SettingsScopeGlobal)
+			if err != nil || raw == nil {
+				t.Fatalf("read: %v", err)
+			}
+			if tc.wantError && *raw != tc.current {
+				t.Fatalf("invalid settings overwritten: %s", *raw)
+			}
+			if !tc.wantError {
+				var doc map[string]json.RawMessage
+				var future map[string]int
+				if err := json.Unmarshal([]byte(*raw), &doc); err != nil {
+					t.Fatal(err)
+				}
+				if err := json.Unmarshal(doc["future"], &future); err != nil || !reflect.DeepEqual(future, map[string]int{"key": 4}) {
+					t.Fatalf("duplicate retained value = %s (err %v)", *raw, err)
+				}
+			}
+		})
+	}
+}
+
 func TestSettingsSetterCreatesAbsentGlobalFile(t *testing.T) {
 	storage := NewFileSettingsStorage(t.TempDir(), t.TempDir())
 	manager := NewSettingsManager(storage)
