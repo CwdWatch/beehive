@@ -16,6 +16,7 @@ type KernelStartOptions struct {
 	OnBootstrapProgress func(string)
 	Python              *string
 	waitForOwner        bool
+	repairOwner         *RepairOwner
 }
 
 type ChildHandle struct {
@@ -37,7 +38,24 @@ func (m *ReplKernelManager) start(options KernelStartOptions) error {
 	if options.Signal != nil && options.Signal.IsAborted() {
 		return fmt.Errorf("Kernel startup aborted")
 	}
-	i.guardedMu.Lock()
+	for {
+		i.guardedMu.Lock()
+		handle := i.guarded.protocolRepair
+		if options.repairOwner != nil {
+			if handle == nil || handle.Owner != options.repairOwner || options.repairOwner.Superseded.Load() {
+				i.guardedMu.Unlock()
+				return fmt.Errorf("protocol repair superseded")
+			}
+			break
+		}
+		if handle == nil {
+			break
+		}
+		i.guardedMu.Unlock()
+		if err := handle.Slot.waitOrAbort(options.Signal, "Kernel startup aborted"); err != nil {
+			return err
+		}
+	}
 	state := i.guarded.lifecycle.current()
 	if starting := i.guarded.lifecycle.startingMut(); starting != nil {
 		slot := starting.start
