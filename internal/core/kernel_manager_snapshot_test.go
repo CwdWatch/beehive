@@ -89,6 +89,42 @@ func TestRestoreDisposalPreservesSnapshotOnFailure(t *testing.T) {
 	}
 }
 
+func TestSnapshotAndRestoreDefaultMissingOrNullFields(t *testing.T) {
+	for _, fields := range []string{
+		`{"status":"ok"}`,
+		`{"status":"ok","saved":null,"skipped":null,"pruned":null,"bytes":null,"restored":null,"failed":null}`,
+	} {
+		t.Run(fields, func(t *testing.T) {
+			dir := t.TempDir()
+			cfg := KernelSnapshotConfig{Path: filepath.Join(dir, "state"), ManifestPath: filepath.Join(dir, "manifest")}
+			i := NewInner(KernelManagerOptions{Snapshot: &cfg})
+			i.guarded.lifecycle.transition(lifecycleRunningValue())
+			i.writeProtocolFrame = func(frame json.RawMessage) error {
+				var req struct {
+					Type string `json:"type"`
+					ID   string `json:"id"`
+				}
+				if err := json.Unmarshal(frame, &req); err != nil {
+					return err
+				}
+				if req.Type != "snapshot" && req.Type != "restore" {
+					return fmt.Errorf("unexpected request %q", req.Type)
+				}
+				i.handleDone(req.ID, json.RawMessage(fields))
+				return nil
+			}
+			wantSnapshot := &SnapshotResult{Saved: []string{}, Skipped: []SnapshotSkip{}, Path: cfg.Path}
+			if got := i.captureSnapshot(nil, false); !reflect.DeepEqual(got, wantSnapshot) {
+				t.Errorf("snapshot = %#v, want %#v", got, wantSnapshot)
+			}
+			wantRestore := &RestoreResult{Restored: []string{}, Failed: []SnapshotSkip{}, Path: cfg.Path}
+			if got := i.performRestore(false); !reflect.DeepEqual(got, wantRestore) {
+				t.Errorf("restore = %#v, want %#v", got, wantRestore)
+			}
+		})
+	}
+}
+
 func TestFreshCaptureDoesNotShareResultSlices(t *testing.T) {
 	dir := t.TempDir()
 	cfg := KernelSnapshotConfig{Path: filepath.Join(dir, "state"), ManifestPath: filepath.Join(dir, "manifest")}
