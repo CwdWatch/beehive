@@ -230,6 +230,10 @@ source and release policy. Record those separately against the same candidate.
   Native and cross-binary `list` and `list --json` succeeded and matched on
   the same supervisor after state settled. The supervisors still differed in
   JSON field order, and no prompt or session attachment was exercised.
+- [x] A private wire client created, attached to, and detached from a Faux
+  worker on both the Rust reference and Go `1f8deec0e`. Both returned an empty
+  replay and reported one attached client. This was not a cross-binary client
+  test; delivery after attach and the client count after detach were not checked.
 - [ ] Verify the remaining RPC, MCP, provider HTTP, and web protocol variants,
   including live list byte parity across supervisors and cross-binary attach.
 
@@ -247,7 +251,17 @@ source and release policy. Record those separately against the same candidate.
   candidate; the later local pass is not release-candidate evidence.
 - [ ] Verify first-time Python runtime bootstrap on the release candidate in an
   isolated environment with no copied runtime or cache. The offline copied-runtime
-  checks above do not exercise bootstrap.
+  checks above do not exercise bootstrap. Against a checksum-verified extracted
+  native package, run `python3 -B scripts/release/verify_packaged_kernel.py
+  /absolute/path/to/extracted/beehive` without `--offline`, `--uv-cache-dir`, or
+  `--uv-python-install-dir`, with a short private `TMPDIR` and a usable `uv` on
+  `PATH`. The verifier creates private home, XDG, cache, managed-Python and kernel
+  paths and invokes the packaged binary with a Faux provider; it checks the runtime,
+  compact skill and virtual-environment provenance. Bootstrap requests managed
+  Python 3.11, seeds the venv and installs runtime dependencies, so an empty cache
+  needs network access. `BEEHIVE_OFFLINE=1` disables Beehive package-network
+  operations; it does not set `UV_OFFLINE`. Capture the result and package checksum for the actual
+  candidate; a seeded or failed run is not cold-bootstrap evidence.
 - [ ] Hosted native pending: confirm packaged worker and Python results on Linux
   ARM64, macOS ARM64, and macOS x86-64. The `go-native-worker` job in
   `.github/workflows/ci.yml` configures these runners; configuration is not a result.
@@ -266,8 +280,12 @@ source and release policy. Record those separately against the same candidate.
   These are configured gates, not verified hosted runs.
 - [ ] Hosted native pending: verify `verify-native` results for all four targets,
   including checksums, version, worker, Python, installer and launcher; Linux x64
-  additionally runs the packaged browser scripts. Require results for the actual
-  release candidate, not merely successful cross-builds.
+  additionally runs the packaged browser scripts. The tag matrix maps Linux x64 to
+  `ubuntu-24.04`, Linux ARM64 to `ubuntu-24.04-arm`, macOS ARM64 to `macos-15`,
+  and macOS x64 to `macos-15-intel`. The CI source archive is a separate fixture
+  build; the release matrix verifies downloaded binary artifacts, not that source
+  archive. Require results for the actual release candidate, not merely successful
+  cross-builds.
 - [ ] Decide whether the unpublished Go Homebrew source candidate belongs in the
   release; review legacy Rust source archive/packager mode and dependency notices
   for the release candidate. At `197342182`, all 12 bundled notice files matched
