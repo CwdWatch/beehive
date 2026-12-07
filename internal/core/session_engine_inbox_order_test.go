@@ -57,3 +57,24 @@ func TestInboxReopenPreservesNestedMetadataOrder(t *testing.T) {
 		t.Fatalf("compaction lost mutation: %s", got)
 	}
 }
+
+func TestInboxDrainPreservesReplayedMetadataOrderAndNumbers(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, InboxJournalFile)
+	lines := `{"kind":"message","id":"inbox-1","class":"agent-message","arrivedAtMs":1,"text":"hi","meta":{"z":[9007199254740993,{"b":2,"a":1}],"a":null}}` + "\n" + `{"kind":"message","id":"inbox-2","class":"heartbeat","arrivedAtMs":2,"text":"tick","meta":null}` + "\n"
+	if err := os.WriteFile(path, []byte(lines), 0600); err != nil {
+		t.Fatal(err)
+	}
+	inbox := OpenSessionInbox(dir)
+	var handlers HostRequestHandlers
+	RegisterInboxHostHandlers(inbox, &handlers)
+	read, _ := handlers.Get(InboxReadRequestType)
+	result, err := read(HostRequestPayload{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `"meta":{"z":[9007199254740993,{"b":2,"a":1}],"a":null}`
+	if !bytes.Contains(result, []byte(want)) || !bytes.Contains(result, []byte(`"meta":null`)) {
+		t.Fatalf("drain: %s", result)
+	}
+}

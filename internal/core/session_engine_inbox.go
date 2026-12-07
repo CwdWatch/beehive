@@ -400,14 +400,28 @@ type inboxReadRecord struct {
 	IDs  []string `json:"ids"`
 }
 
-func inboxMessageRecord(m InboxMessage) any {
-	meta := m.Meta
+func (m InboxMessage) serializedMeta() any {
 	if m.metaRaw != nil {
 		current, err := json.Marshal(m.Meta)
 		if err == nil && bytes.Equal(current, m.metaSnapshot) {
-			meta = m.metaRaw
+			return m.metaRaw
 		}
 	}
+	return m.Meta
+}
+
+func (m InboxMessage) MarshalJSON() ([]byte, error) {
+	return json.Marshal(struct {
+		ID          string  `json:"id"`
+		Class       string  `json:"class"`
+		ArrivedAtMS uint64  `json:"arrivedAtMs"`
+		Sender      *string `json:"sender,omitempty"`
+		Text        string  `json:"text"`
+		Meta        any     `json:"meta"`
+	}{m.ID, m.Class, m.ArrivedAtMS, m.Sender, m.Text, m.serializedMeta()})
+}
+
+func inboxMessageRecord(m InboxMessage) any {
 	return struct {
 		Kind        string  `json:"kind"`
 		ID          string  `json:"id"`
@@ -416,7 +430,7 @@ func inboxMessageRecord(m InboxMessage) any {
 		Sender      *string `json:"sender,omitempty"`
 		Text        string  `json:"text"`
 		Meta        any     `json:"meta"`
-	}{"message", m.ID, m.Class, m.ArrivedAtMS, m.Sender, m.Text, meta}
+	}{"message", m.ID, m.Class, m.ArrivedAtMS, m.Sender, m.Text, m.serializedMeta()}
 }
 
 func (s *SessionInbox) append(v any) {
