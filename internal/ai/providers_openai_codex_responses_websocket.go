@@ -486,12 +486,13 @@ func readWebsocketEvents(conn *codexWebsocketConn, events chan WorkerEvent, ctx 
 		if err := json.Unmarshal(payload, &event); err != nil {
 			return CodexStreamError{Protocol: ptr(CodexProtocolError{Message: "Invalid Codex WebSocket JSON: " + err.Error()})}
 		}
+		// The consumer may normalize the event once it has been sent.
+		typ, _ := event["type"].(string)
 		select {
 		case events <- WorkerEvent{Event: event}:
 		case <-ctx.Done():
 			return CodexStreamError{Aborted: true}
 		}
-		typ, _ := event["type"].(string)
 		if typ == "response.completed" || typ == "response.done" || typ == "response.incomplete" {
 			return CodexStreamError{}
 		}
