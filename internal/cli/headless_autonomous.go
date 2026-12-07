@@ -127,9 +127,10 @@ func (h *HeadlessAutonomous) ExitStderr() string {
 	if !status.Enabled {
 		return ""
 	}
-	reason := autonomousLimitReached(&h.state, time.Now().UnixMilli())
+	now := time.Now().UnixMilli()
+	reason := autonomousLimitReached(&h.state, now)
 	if status.LastGateFailure != nil && len(status.Gates.Commands) > 0 {
-		attempt := uint64(0)
+		attempt := status.LastGateFailure.Attempt
 		for _, n := range status.GateAttempts {
 			if n > attempt {
 				attempt = n
@@ -137,12 +138,12 @@ func (h *HeadlessAutonomous) ExitStderr() string {
 		}
 		limit := ""
 		if reason != "" {
-			limit = "; autonomous limit reached: " + describeAutonomousLimit(status, reason)
+			limit = "; autonomous limit reached: " + describeAutonomousLimit(status, reason, now)
 		}
 		return fmt.Sprintf("Autonomous quality gate still failing after attempt %d/%d: %s%s", attempt, status.Gates.MaxRetries, status.LastGateFailure.ExitText, limit)
 	}
 	if len(status.Gates.Commands) == 0 && reason != "" {
-		return "Autonomous run stopped before terminal evidence; " + describeAutonomousLimit(status, reason)
+		return "Autonomous run stopped before terminal evidence; " + describeAutonomousLimit(status, reason, now)
 	}
 	return ""
 }
@@ -161,16 +162,20 @@ func autonomousLimitReached(s *core.AutonomousRuntimeState, now int64) core.Auto
 	}
 	return ""
 }
-func describeAutonomousLimit(s core.AgentAutonomousStatus, reason core.AutonomousLimitReason) string {
+func describeAutonomousLimit(s core.AgentAutonomousStatus, reason core.AutonomousLimitReason, now int64) string {
 	switch reason {
 	case core.AutonomousMaxContinuations:
-		return fmt.Sprintf("maximum continuations reached (%d)", s.Limits.MaxContinuations)
+		return fmt.Sprintf("maxContinuations reached (%d/%d)", s.ContinuationsUsed, s.Limits.MaxContinuations)
 	case core.AutonomousMaxTurns:
-		return fmt.Sprintf("maximum turns reached (%d)", s.Limits.MaxTurns)
+		return fmt.Sprintf("maxTurns reached (%d/%d)", s.TurnsUsed, s.Limits.MaxTurns)
 	case core.AutonomousMaxTokens:
-		return fmt.Sprintf("maximum tokens reached (%d)", s.Limits.MaxTokens)
+		return fmt.Sprintf("maxTokens reached (%d/%d)", s.TokensUsed, s.Limits.MaxTokens)
 	case core.AutonomousTimeout:
-		return "time limit reached"
+		elapsed := uint64(0)
+		if s.StartedAt != nil && now >= 0 && uint64(now) >= *s.StartedAt {
+			elapsed = uint64(now) - *s.StartedAt
+		}
+		return fmt.Sprintf("timeoutMs reached (%d/%d)", elapsed, s.Limits.TimeoutMS)
 	}
 	return "autonomous limit reached"
 }

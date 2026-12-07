@@ -47,6 +47,20 @@ func TestHeadlessBuildRegistersSemanticEdge(t *testing.T) {
 	}
 }
 
+func TestAutonomousExitReportsFailedAttemptAndLimitUsage(t *testing.T) {
+	h := &HeadlessAutonomous{state: core.AutonomousRuntimeState{
+		Enabled: true, TurnsUsed: 12,
+		Limits:          core.AutonomousLimits{MaxContinuations: 20, MaxTurns: 10, MaxTokens: 1000},
+		Gates:           core.NormalizedGateConfig{Commands: []string{"check"}, MaxRetries: 3},
+		GateAttempts:    map[string]uint64{"check": 1},
+		LastGateFailure: &core.AgentAutonomousGateFailure{Command: "check", Attempt: 2, ExitText: "exited with code 1"},
+	}}
+	const want = "Autonomous quality gate still failing after attempt 2/3: exited with code 1; autonomous limit reached: maxTurns reached (12/10)"
+	if got := h.ExitStderr(); got != want {
+		t.Fatalf("stderr = %q, want %q", got, want)
+	}
+}
+
 func TestPrintGoalBoundaryReportsActualTurns(t *testing.T) {
 	t.Run("stale queued continuation", func(t *testing.T) {
 		surface := NewPrintGoalSurface(false, nil)
