@@ -178,3 +178,30 @@ func TestWorkerRegisterRetainsUnobservableProcessStartID(t *testing.T) {
 		t.Fatalf("process start ID = %v, want %q", got, startID)
 	}
 }
+
+func TestWorkerRegisterRejectsResidentWithPublishedStopIntent(t *testing.T) {
+	dir := t.TempDir()
+	supervisor, err := NewSupervisor(SupervisorOptions{AgentDir: dir, SocketPath: filepath.Join(dir, "daemon.sock")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stopAt := NowISO()
+	resident := NewResidentWorker("worker-1", WorkerDescriptor{
+		WorkerID: "worker-1", PID: uint64(os.Getpid()), SocketPath: "/worker.sock",
+		AuthenticationToken: "secret", StopRequestedAt: &stopAt, Lifecycle: "stopping",
+	}, "")
+	supervisor.registry.Insert(resident)
+	before := resident.DescriptorSnapshot()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	response := supervisor.HandleWorkerRegister(ctx, "register", "worker_register", WorkerRegistration{
+		ActiveSessionID: "worker-1", SocketPath: "/replacement.sock", PID: os.Getpid(),
+	}, "secret")
+	if response.Success || response.Error == nil || !isDefinitiveRegistrationRejection(*response.Error) {
+		t.Fatalf("expected terminal refusal, got %+v", response)
+	}
+	after := resident.DescriptorSnapshot()
+	if after.SocketPath != before.SocketPath || after.Lifecycle != before.Lifecycle {
+		t.Fatalf("registration changed stopping descriptor: before=%+v after=%+v", before, after)
+	}
+}

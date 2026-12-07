@@ -258,6 +258,10 @@ func (s *Supervisor) HandleWorkerRegister(ctx context.Context, commandID, typeNa
 		resident.mu.Unlock()
 		return fail("Session worker authentication failed")
 	}
+	if descriptor.StopRequestedAt != nil || resident.route.StopRequested() || resident.route.Retired() || resident.stopDescriptorRetired {
+		resident.mu.Unlock()
+		return fail(TombstonedRegistrationRefusal(registration.ActiveSessionID))
+	}
 	pidChanged := descriptor.PID != uint64(registration.PID)
 	previousInstance := descriptor.WorkerInstanceID
 	orphan := OrphanGenerationFromDescriptor(descriptor.PID, descriptor.OrphanProcessJournalPath)
