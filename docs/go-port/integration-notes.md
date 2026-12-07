@@ -223,6 +223,19 @@ in the offline namespace. The shutdown change fixes reproduced duplicate
 teardown; the cause of the earlier intermittent worker survival is still
 unconfirmed. Full Go tests and vet passed at this code commit.
 
+At `477ecfb51`, the Linux x86-64 `1.2.3` archive verified as
+`db27959d1c4ed54bd66b322d769f936092230c2ee12f646ad731aed4baa7d03d`.
+The same extraction passed the supervised-worker verifier, seeded Python
+(CPython 3.11.16), and both Chromium scripts. The executable hash and bundled
+assets matched the manifest or source, respectively. The Rust-free source
+archive verified as `abae32601fabcb4f8612a5e5ea565b237c3914bb53fd17ce4bf9a3a539645356`
+and built and passed vet offline after extraction. Full Go tests, vet, and
+focused shutdown and recovery race tests passed; Linux ARM64 and both macOS
+cross-builds passed compilation only. The owned Linux process-handle fix
+covers a reproduced missing-start-ID failure, not a confirmed cause of the
+earlier intermittent survivor. These checks do not establish native runtime
+behavior on the other platforms or empty-cache bootstrap.
+
 At `19f04076554574d6578e81b75cd822420f65fbf6`, the Linux x86-64 `1.2.3`
 binary archive built with `make package` and verified as
 `58d9a1e25d9ef06f7af16e7902569f806f52796af4e1f1337ff7d2bc24e720d2`.
