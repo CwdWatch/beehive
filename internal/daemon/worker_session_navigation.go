@@ -153,7 +153,13 @@ func (w *Worker) HandleSwitchSession(ctx context.Context, payload json.RawMessag
 	if err != nil {
 		return responseFailure(nil, command, err.Error(), nil)
 	}
-	target, err := n.prepareSwitchSessionPayload(decodeNavigationPayload(payload))
+	data := decodeNavigationPayload(payload)
+	path, _ := data["sessionPath"].(string)
+	var override *string
+	if cwd, ok := data["cwdOverride"].(string); ok {
+		override = &cwd
+	}
+	target, err := n.prepareSwitchSession(path, override)
 	if err != nil {
 		return replacementPreparationFailure(command, err)
 	}
