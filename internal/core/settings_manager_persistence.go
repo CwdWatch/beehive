@@ -98,7 +98,6 @@ func (m *SettingsManager) persistScopeField(scope SettingsScope, field string, v
 		return
 	}
 	var failure error
-	var saved *types.OrderedObject
 	err := m.storage.WithLock(scope, func(current *string) *string {
 		document, err := settingsObject(current)
 		if err != nil {
@@ -113,7 +112,6 @@ func (m *SettingsManager) persistScopeField(scope SettingsScope, field string, v
 			return nil
 		}
 		content := string(data)
-		saved = &document
 		return &content
 	})
 	if err != nil {
@@ -122,11 +120,6 @@ func (m *SettingsManager) persistScopeField(scope SettingsScope, field string, v
 	if failure != nil {
 		m.errors = append(m.errors, SettingsError{scope, failure.Error()})
 		return
-	}
-	if scope == SettingsScopeGlobal {
-		m.globalRaw = saved
-	} else {
-		m.projectRaw = saved
 	}
 }
 

@@ -120,3 +120,24 @@ func TestSettingsManagerDoesNotOverwriteInvalidSettingsForFieldUpdates(t *testin
 		t.Fatalf("field update did not report load and save warnings: %v", manager.Errors())
 	}
 }
+
+func TestResourcePersistenceDoesNotReplaceGlobalRawSnapshot(t *testing.T) {
+	manager, storage := newInteractiveSettings(t, `{"unknown":true}`, `{}`)
+	before := string(manager.GlobalRaw())
+	manager.SetGlobalResourceArray("prompts", []string{"notes"})
+	if got := string(manager.GlobalRaw()); got != before {
+		t.Fatalf("global raw snapshot changed: got %s, want %s", got, before)
+	}
+	raw, err := storage.Read(SettingsScopeGlobal)
+	if err != nil || raw == nil {
+		t.Fatalf("read settings: raw=%v err=%v", raw, err)
+	}
+	var document map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(*raw), &document); err != nil {
+		t.Fatal(err)
+	}
+	var prompts []string
+	if err := json.Unmarshal(document["prompts"], &prompts); err != nil || !reflect.DeepEqual(prompts, []string{"notes"}) {
+		t.Fatalf("prompts not persisted: %s", *raw)
+	}
+}
