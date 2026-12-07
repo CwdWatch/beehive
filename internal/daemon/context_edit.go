@@ -224,6 +224,20 @@ func applyEditedContext(store *SessionFile, messages []json.RawMessage, parsed [
 		if err := json.Unmarshal(message, &typed); err != nil {
 			return false, fmt.Errorf("Invalid assistant message: %w", err)
 		}
+		var object types.OrderedObject
+		if err := json.Unmarshal(message, &object); err != nil {
+			return false, err
+		}
+		// The block codec treats type as a discriminator. Here it is an extra field.
+		if _, present := object.Values["type"]; present {
+			extras := types.NewOrderedObject()
+			for _, key := range object.Keys {
+				if _, extra := typed.Assistant.Rest.Values[key]; extra || key == "type" {
+					extras.Set(key, object.Values[key])
+				}
+			}
+			typed.Assistant.Rest = extras
+		}
 		if typed.Assistant.StopReason == "tool_calls" {
 			typed.Assistant.StopReason = types.StopReasonToolUse
 		}
