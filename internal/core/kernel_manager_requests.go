@@ -180,7 +180,6 @@ func (m *ReplKernelManager) enqueueRequest(request Request, opts ExecuteOptions,
 		timeoutSignal = NewAbortSignal()
 		timeoutTimer = time.AfterFunc(time.Duration(*executionTimeoutMS)*time.Millisecond, timeoutSignal.Abort)
 	}
-	opts.Signal = mergeSignals(opts.Signal, timeoutSignal)
 	result, err := m.executeInner(request, opts, started, timeoutSignal, executionTimeoutMS)
 	if timeoutTimer != nil {
 		timeoutTimer.Stop()
@@ -198,7 +197,8 @@ func (m *ReplKernelManager) executeInner(request Request, opts ExecuteOptions, s
 		maxChars = *opts.MaxOutputChars
 	}
 	id := uuid.NewString()
-	if opts.Signal != nil && opts.Signal.IsAborted() {
+	signal := mergeSignals(opts.Signal, timeoutSignal)
+	if signal != nil && signal.IsAborted() {
 		return abortedExecuteResult(started), nil
 	}
 	i.guardedMu.Lock()
@@ -251,10 +251,10 @@ func (m *ReplKernelManager) executeInner(request Request, opts ExecuteOptions, s
 	}
 	writeDone := make(chan error, 1)
 	go func() { writeDone <- i.writeLine(frame) }()
-	if opts.Signal != nil {
+	if signal != nil {
 		go func() {
 			select {
-			case <-opts.Signal.Cancelled():
+			case <-signal.Cancelled():
 				if timeoutSignal != nil && timeoutSignal.IsAborted() {
 					i.guardedMu.Lock()
 					if i.guarded.activeExecution == execution {
