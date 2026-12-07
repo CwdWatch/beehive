@@ -142,9 +142,11 @@ func (s *SessionFile) AppendChildUsageOnce(rowID, targetID string, child Usage, 
 		return ChildUsageAppendResult{Created: true, Usage: aggregate}, nil
 	}
 	if _, err := os.Stat(s.Path); os.IsNotExist(err) {
-		if err := s.Rewrite(); err != nil {
+		if err := s.rewriteWithEntry(&entry); err != nil {
 			return ChildUsageAppendResult{}, err
 		}
+		s.pushChildUsageEntry(entry)
+		return ChildUsageAppendResult{Created: true, Usage: aggregate}, nil
 	} else if err != nil {
 		return ChildUsageAppendResult{}, err
 	}

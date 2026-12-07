@@ -2,7 +2,11 @@ package daemon
 
 import (
 	"encoding/json"
+	"os"
+	"os/exec"
+	"os/signal"
 	"path/filepath"
+	"syscall"
 	"testing"
 )
 
@@ -50,5 +54,62 @@ func TestChildUsageInMemoryRetry(t *testing.T) {
 	again, err := store.AppendChildUsageOnce("report", target, child, nil)
 	if err != nil || again.Created || again.Usage != want || len(store.Entries) != 2 {
 		t.Fatalf("retry = %+v, %v; entries=%d", again, err, len(store.Entries))
+	}
+}
+
+// Limit writes to a local fixture so the initial journal fits without the
+// attribution but not with it. A failed bootstrap must not publish a prefix.
+func TestChildUsageBootstrapFailureDoesNotPublishPrefix(t *testing.T) {
+	if os.Getenv("BEEHIVE_TEST_CHILD_USAGE_LIMIT") == "1" {
+		dir := os.Getenv("BEEHIVE_TEST_CHILD_USAGE_DIR")
+		store := NewSessionFile(dir, nil, 0)
+		store.Path = filepath.Join(dir, "session.jsonl")
+		target := store.AppendMessage(json.RawMessage(`{"role":"assistant","usage":{"input":5,"totalTokens":5}}`), "t")
+		header, err := SessionHeaderLine(store.Header)
+		if err != nil {
+			t.Fatal(err)
+		}
+		line, err := marshalSessionLine(store.Entries[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		var limit syscall.Rlimit
+		if err := syscall.Getrlimit(syscall.RLIMIT_FSIZE, &limit); err != nil {
+			t.Fatal(err)
+		}
+		original := limit
+		limit.Cur = uint64(len(header) + len(line) + 2)
+		signal.Ignore(syscall.SIGXFSZ)
+		if err := syscall.Setrlimit(syscall.RLIMIT_FSIZE, &limit); err != nil {
+			t.Fatal(err)
+		}
+		child := Usage{Input: 3, TotalTokens: 3}
+		_, err = store.AppendChildUsageOnce("report", target, child, nil)
+		if err == nil {
+			t.Fatal("expected fixture write failure")
+		}
+		if _, statErr := os.Stat(store.Path); !os.IsNotExist(statErr) {
+			t.Fatalf("partial bootstrap published: %v", statErr)
+		}
+		if len(store.Entries) != 1 {
+			t.Fatalf("failed bootstrap mutated entries: %d", len(store.Entries))
+		}
+		if err := syscall.Setrlimit(syscall.RLIMIT_FSIZE, &original); err != nil {
+			t.Fatal(err)
+		}
+		result, err := store.AppendChildUsageOnce("report", target, child, nil)
+		if err != nil || !result.Created {
+			t.Fatalf("retry: %+v, %v", result, err)
+		}
+		loaded, err := OpenSessionFile(store.Path)
+		if err != nil || len(loaded.Entries) != 2 {
+			t.Fatalf("reload: %+v, %v", loaded, err)
+		}
+		return
+	}
+	cmd := exec.Command(os.Args[0], "-test.run=^TestChildUsageBootstrapFailureDoesNotPublishPrefix$")
+	cmd.Env = append(os.Environ(), "BEEHIVE_TEST_CHILD_USAGE_LIMIT=1", "BEEHIVE_TEST_CHILD_USAGE_DIR="+t.TempDir())
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("fixture: %v\n%s", err, output)
 	}
 }

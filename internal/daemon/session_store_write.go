@@ -230,6 +230,10 @@ func (s *SessionFile) persistEntryOrdered(kind string, fields map[string]json.Ra
 
 // Rewrite atomically writes a complete session. A window omits older rows.
 func (s *SessionFile) Rewrite() error {
+	return s.rewriteWithEntry(nil)
+}
+
+func (s *SessionFile) rewriteWithEntry(extra *SessionStoreEntry) error {
 	if err := s.confirmChildUsageWrite(); err != nil {
 		return err
 	}
@@ -257,6 +261,13 @@ func (s *SessionFile) Rewrite() error {
 		}
 		var b []byte
 		b, err = marshalSessionLine(e)
+		if err == nil {
+			_, err = f.Write(append(b, '\n'))
+		}
+	}
+	if err == nil && extra != nil {
+		var b []byte
+		b, err = marshalSessionLine(*extra)
 		if err == nil {
 			_, err = f.Write(append(b, '\n'))
 		}
