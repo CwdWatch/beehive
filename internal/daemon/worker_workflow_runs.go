@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 type workflowRun struct {
@@ -28,11 +30,8 @@ func NewWorkflowRunRegistry() *WorkflowRunRegistry {
 }
 func (r *WorkflowRunRegistry) Begin(generation, name string, input json.RawMessage) (string, bool) {
 	canonical := strings.TrimSpace(string(input))
-	var value any
-	decoder := json.NewDecoder(strings.NewReader(string(input)))
-	decoder.UseNumber()
-	if json.Valid(input) && decoder.Decode(&value) == nil {
-		if encoded, err := json.Marshal(normalizeWorkflowNumbers(value)); err == nil {
+	if json.Valid(input) {
+		if encoded, err := canonicalWorkflowInput(input); err == nil {
 			canonical = string(encoded)
 		}
 	}
@@ -55,30 +54,54 @@ func (r *WorkflowRunRegistry) Begin(generation, name string, input json.RawMessa
 	return id, false
 }
 
-// normalizeWorkflowNumbers preserves integer precision and the distinction between
-// JSON integers and floats while canonicalizing equivalent float spellings.
-func normalizeWorkflowNumbers(value any) any {
-	switch value := value.(type) {
-	case json.Number:
-		if strings.ContainsAny(string(value), ".eE") {
-			if number, err := strconv.ParseFloat(string(value), 64); err == nil {
-				text := strconv.FormatFloat(number, 'g', -1, 64)
+// canonicalWorkflowInput matches the ordered serde_json Value used for admission.
+func canonicalWorkflowInput(input json.RawMessage) (json.RawMessage, error) {
+	input = json.RawMessage(strings.TrimSpace(string(input)))
+	switch input[0] {
+	case '{':
+		var object types.OrderedObject
+		if err := json.Unmarshal(input, &object); err != nil {
+			return nil, err
+		}
+		for _, key := range object.Keys {
+			value, err := canonicalWorkflowInput(object.Values[key])
+			if err != nil {
+				return nil, err
+			}
+			object.Set(key, value)
+		}
+		return json.Marshal(object)
+	case '[':
+		var array []json.RawMessage
+		if err := json.Unmarshal(input, &array); err != nil {
+			return nil, err
+		}
+		for i, item := range array {
+			value, err := canonicalWorkflowInput(item)
+			if err != nil {
+				return nil, err
+			}
+			array[i] = value
+		}
+		return json.Marshal(array)
+	default:
+		var value any
+		decoder := json.NewDecoder(strings.NewReader(string(input)))
+		decoder.UseNumber()
+		if err := decoder.Decode(&value); err != nil {
+			return nil, err
+		}
+		if number, ok := value.(json.Number); ok && strings.ContainsAny(string(number), ".eE") {
+			if parsed, err := strconv.ParseFloat(string(number), 64); err == nil {
+				text := strconv.FormatFloat(parsed, 'g', -1, 64)
 				if !strings.ContainsAny(text, ".eE") {
 					text += ".0"
 				}
-				return json.Number(text)
+				value = json.Number(text)
 			}
 		}
-	case []any:
-		for i, item := range value {
-			value[i] = normalizeWorkflowNumbers(item)
-		}
-	case map[string]any:
-		for key, item := range value {
-			value[key] = normalizeWorkflowNumbers(item)
-		}
+		return json.Marshal(value)
 	}
-	return value
 }
 
 func (r *WorkflowRunRegistry) MarkRunning(id string) {

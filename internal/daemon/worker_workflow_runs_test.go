@@ -57,15 +57,18 @@ func TestWorkflowRunStatusPreservesOutputNumbers(t *testing.T) {
 	}
 }
 
-func TestWorkflowRunsCanonicalizeJSONInputForActiveDeduplication(t *testing.T) {
+func TestWorkflowRunsPreserveObjectOrderForActiveDeduplication(t *testing.T) {
 	registry := NewWorkflowRunRegistry()
-	first, duplicate := registry.Begin("g", "repair", json.RawMessage(`{"b":2, "a":1}`))
+	first, duplicate := registry.Begin("g", "repair", json.RawMessage(`{"outer":[{"b":2, "a":1}]}`))
 	if duplicate {
 		t.Fatal("first run marked duplicate")
 	}
-	second, duplicate := registry.Begin("g", "repair", json.RawMessage(`{"a":1,"b":2}`))
-	if !duplicate || second != first {
-		t.Fatalf("equivalent JSON did not coalesce: first=%q second=%q duplicate=%v", first, second, duplicate)
+	same, duplicate := registry.Begin("g", "repair", json.RawMessage(`{ "outer" : [{"b":2,"a":1}] }`))
+	if !duplicate || same != first {
+		t.Fatal("same ordered JSON did not coalesce")
+	}
+	if _, duplicate := registry.Begin("g", "repair", json.RawMessage(`{"outer":[{"a":1,"b":2}]}`)); duplicate {
+		t.Fatal("different object order incorrectly coalesced")
 	}
 }
 
