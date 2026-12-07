@@ -298,7 +298,7 @@ class SourceTreeInputs(unittest.TestCase):
         release_dir = Path(__file__).resolve().parent
         sys.path.insert(0, str(release_dir))
         try:
-            from assemble_source import check_required_tree
+            from assemble_source import GO_LICENSE_FILES, check_required_tree
         finally:
             sys.path.pop(0)
         with tempfile.TemporaryDirectory() as directory:
@@ -309,6 +309,10 @@ class SourceTreeInputs(unittest.TestCase):
             for name in ("go.mod", "go.sum", "catalog_embed.go",
                          "changelog_embed.go", "CHANGELOG.md", "LICENSE", "README.md"):
                 (root / name).touch()
+            for name in GO_LICENSE_FILES:
+                notice = root / name
+                notice.parent.mkdir(parents=True, exist_ok=True)
+                notice.touch()
             check_required_tree(root)
             (root / "go.mod").unlink()
             with self.assertRaises(SystemExit):
