@@ -109,6 +109,7 @@ func rpcModelCommand(ctx context.Context, state *RPCState, command RPCCommand) (
 		currentLevel := types.ModelThinkingLevel(agentLoop.State().ThinkingLevel)
 		clamped := types.ClampThinkingLevel(&stateModel, currentLevel)
 		_ = engine.Session.SetModelAndThinkingLevel(&stateModel, selected.Provider, selected.ID, core.MapThinkingLevel(clamped))
+		engine.UpdateModelFacts(&stateModel)
 		handle.Model = stateModel
 		handle.APIKey = resolved.APIKey
 		if err := settings().SetDefaultModelAndProvider(selected.Provider, selected.ID); err != nil {

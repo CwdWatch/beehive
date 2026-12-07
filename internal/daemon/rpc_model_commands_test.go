@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 
 	"github.com/csmoke66/beehive/internal/agent"
@@ -34,6 +35,38 @@ func TestRPCModelSelectionAndThinkingCycle(t *testing.T) {
 	plain := types.Model{Reasoning: false}
 	if got := types.GetSupportedThinkingLevels(&plain); len(got) != 1 || got[0] != types.ThinkingLevelOff {
 		t.Fatalf("non-reasoning model levels = %v", got)
+	}
+}
+
+func TestRPCSetModelUpdatesTurnBoundaryFacts(t *testing.T) {
+	t.Setenv("BEEHIVE_RPC_FIXTURE_KEY", "fixture-key")
+	dir := t.TempDir()
+	const provider = "fixture-rpc"
+	const model = "fixture-model"
+	const catalog = `{"providers":{"fixture-rpc":{"baseUrl":"https://example.invalid","apiKey":"BEEHIVE_RPC_FIXTURE_KEY","api":"openai-completions","models":[{"id":"fixture-model","name":"Fixture Model","input":["text","image"],"contextWindow":10000,"maxTokens":1000}]}}}`
+	if err := os.WriteFile(filepath.Join(dir, "models.json"), []byte(catalog), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	boundary := core.NewTurnBoundaryRequests()
+	previousWindow := uint64(20000)
+	boundary.Bind(core.TurnBoundaryRuntime{ModelInfo: core.ModelInfo{ID: "old", Provider: "old"}, ContextWindow: &previousWindow})
+	engine := &core.SessionEngine{
+		Session:      &core.AgentSession{Agent: agent.NewAgent(agent.AgentOptions{}), Session: core.NewSessionManager(dir)},
+		TurnBoundary: boundary,
+	}
+	writer := NewLineWriter(&bytes.Buffer{})
+	defer writer.Close()
+	session := NewRPCSession(&RPCEngineHandle{Engine: engine, ProviderTarget: &core.ProviderTargetSlot{}}, nil, writer)
+	defer session.FireShutdown()
+	state := &RPCState{AgentDir: dir, CWD: dir, Session: session}
+	response, handled := rpcModelCommand(t.Context(), state, RPCCommand{Command: "set_model", Payload: map[string]any{"provider": provider, "modelId": model}})
+	if !handled || response["success"] != true {
+		t.Fatalf("set_model response = %#v, handled = %v", response, handled)
+	}
+	window := uint64(10000)
+	want := &core.TurnBoundaryRuntime{ModelInfo: core.ModelInfo{ID: model, Provider: provider, Input: []types.ModelInput{"text", "image"}}, ContextWindow: &window}
+	if got := boundary.Bound(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("turn boundary = %+v, want %+v", got, want)
 	}
 }
 
