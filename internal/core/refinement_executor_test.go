@@ -84,6 +84,27 @@ func TestRefinementConversationHonorsReleasedBody(t *testing.T) {
 	}
 }
 
+func TestParseAutoRefineReviewFieldTypes(t *testing.T) {
+	cases := []struct {
+		name  string
+		input string
+		want  AutoRefineReview
+	}{
+		{"null fields", `{"shouldRefine":null,"rationale":null,"instructions":null}`, AutoRefineReview{Rationale: "No rationale provided."}},
+		{"wrong field types", `{"shouldRefine":"true","rationale":42,"instructions":true}`, AutoRefineReview{Rationale: "No rationale provided."}},
+		{"missing fields", `{}`, AutoRefineReview{Rationale: "No rationale provided."}},
+		{"valid empty strings", `{"shouldRefine":true,"rationale":"","instructions":""}`, AutoRefineReview{ShouldRefine: true, Instructions: new(string)}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := parseAutoRefineReview(tc.input)
+			if err != nil || got.ShouldRefine != tc.want.ShouldRefine || got.Rationale != tc.want.Rationale || (got.Instructions == nil) != (tc.want.Instructions == nil) || (got.Instructions != nil && *got.Instructions != *tc.want.Instructions) {
+				t.Fatalf("got %+v, err %v; want %+v", got, err, tc.want)
+			}
+		})
+	}
+}
+
 func TestReviewAutoRefineParsesGateResponse(t *testing.T) {
 	model := types.Model{ContextWindow: 20_000, MaxTokens: 3_000}
 	state := EmptyHarnessState()

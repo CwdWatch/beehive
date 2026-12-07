@@ -357,12 +357,14 @@ func parseAutoRefineReview(text string) (AutoRefineReview, error) {
 	}
 	var review AutoRefineReview
 	_ = json.Unmarshal(fields["shouldRefine"], &review.ShouldRefine)
-	if raw, ok := fields["rationale"]; !ok || json.Unmarshal(raw, &review.Rationale) != nil {
+	var rationale *string
+	if err := json.Unmarshal(fields["rationale"], &rationale); err == nil && rationale != nil {
+		review.Rationale = *rationale
+	} else {
 		review.Rationale = "No rationale provided."
 	}
-	var instructions string
-	if err := json.Unmarshal(fields["instructions"], &instructions); err == nil {
-		review.Instructions = &instructions
+	if err := json.Unmarshal(fields["instructions"], &review.Instructions); err != nil {
+		review.Instructions = nil
 	}
 	return review, nil
 }
