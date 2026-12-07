@@ -2,8 +2,55 @@ package daemon
 
 import (
 	"encoding/json"
+	"path/filepath"
+	"reflect"
 	"testing"
 )
+
+func TestMixedQueueOrderingSurvivesWorkerCheckpoint(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "worker.jsonl")
+	journal, err := OpenWorkerRecoveryJournal(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
+	worker.recoveryJournal = journal
+	for _, entry := range []struct {
+		lane    Lane
+		message string
+	}{
+		{LaneFollowUp, "follow 1"}, {LaneSteering, "steer 1"},
+		{LaneFollowUp, "follow 2"}, {LaneSteering, "steer 2"},
+	} {
+		worker.Core.Enqueue(entry.lane, QueuedItem{Message: entry.message, Priority: PriorityHuman, Policy: TurnQueued})
+		worker.checkpointQueueRecovery(QueueCheckpoint{Admitted: true, Operation: "queued"})
+	}
+	if err := journal.Close(); err != nil {
+		t.Fatal(err)
+	}
+	journal, err = OpenWorkerRecoveryJournal(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer journal.Close()
+	steering, followUp, _, err := restoreQueueSnapshot(journal, "active")
+	if err != nil {
+		t.Fatal(err)
+	}
+	messages := func(items []QueuedItem) []string {
+		result := make([]string, 0, len(items))
+		for _, item := range items {
+			result = append(result, item.Message)
+		}
+		return result
+	}
+	if got, want := messages(steering), []string{"steer 1", "steer 2"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("steering = %v, want %v", got, want)
+	}
+	if got, want := messages(followUp), []string{"follow 1", "follow 2"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("follow-up = %v, want %v", got, want)
+	}
+}
 
 func TestQueueRestoreNullPriorityUsesLegacyDefaults(t *testing.T) {
 	for _, tc := range []struct {

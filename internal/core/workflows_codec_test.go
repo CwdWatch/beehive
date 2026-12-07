@@ -78,6 +78,42 @@ func TestReadWorkflowRequiresFields(t *testing.T) {
 	}
 }
 
+func TestWorkflowLegacyFieldWithoutChoicesRoundTrip(t *testing.T) {
+	dir := t.TempDir()
+	definition := `{"version":1,"model":"test/local","prompt":"Check","inputFields":{"item":{"type":"string","required":true}},"outputFields":{}}`
+	if err := os.WriteFile(filepath.Join(dir, "source.json"), []byte(definition), 0600); err != nil {
+		t.Fatal(err)
+	}
+	workflow, err := readWorkflowDir(dir, "source.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	workflow.Prompt = "Edited"
+	if err := CreateWorkflow(dir, "copy", *workflow); err != nil {
+		t.Fatal(err)
+	}
+	copy, err := readWorkflowDir(filepath.Join(dir, ".beehive", "workflows"), "copy.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(copy, workflow) {
+		t.Fatalf("round trip = %#v, want %#v", copy, workflow)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, ".beehive", "workflows", "copy.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var written struct {
+		InputFields map[string]map[string]json.RawMessage `json:"inputFields"`
+	}
+	if err := json.Unmarshal(data, &written); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := written.InputFields["item"]["choices"]; ok {
+		t.Fatal("absent choices must stay absent when written")
+	}
+}
+
 func TestWorkflowDefinitionPreservesLargeChoiceNumbers(t *testing.T) {
 	dir := t.TempDir()
 	definition := `{"version":1,"model":"test/local","prompt":"Check","inputFields":{"n":{"type":"integer","required":true,"choices":[9007199254740992,9007199254740993]},"nested":{"type":"object","required":false,"choices":[{"n":9007199254740993}]}},"outputFields":{}}`
