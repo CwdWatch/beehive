@@ -41,6 +41,7 @@ type WorkerDescriptor struct {
 	ArchiveOnStop                   *bool
 	LastFailureAt, LastError        *string
 	Rest                            map[string]json.RawMessage
+	RestKeys                        []string
 	SessionName                     string
 }
 

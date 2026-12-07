@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 func TestDescriptorPersistReloadPreservesUnknownFieldsAndCommand(t *testing.T) {
@@ -96,6 +98,39 @@ func TestDescriptorReloadPreservesCreateCommandExtensionOrder(t *testing.T) {
 	}
 	if want := `{"sessionPath":"/p","noSession":false,"z":1,"a":{"nested":true},"m":3}`; compact.String() != want {
 		t.Fatalf("create command = %s, want %s", compact.String(), want)
+	}
+}
+
+func TestDescriptorReopenRewritePreservesOpaqueFieldOrder(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "worker.json")
+	input := `{"version":2,"workerId":"w","pid":9,"socketPath":"/w.sock","recoveryJournalPath":"/j","orphanProcessJournalPath":"/o","supervisorSocketPath":"/s","authenticationToken":"t","rootActiveSessionId":"a","createdAt":"c","updatedAt":"u","lifecycle":"ready","createCommand":{"z":1,"sessionPath":"/p","a":{"nested":true},"noSession":false},"consecutiveFailures":0,"zFuture":1,"aFuture":{"z":1,"a":2}}`
+	if err := os.WriteFile(path, []byte(input), 0600); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := LoadDescriptors(dir, "/s")
+	if err != nil || len(loaded) != 1 {
+		t.Fatalf("loaded=%#v err=%v", loaded, err)
+	}
+	if err := PersistWorker(path, loaded[0]); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var object types.OrderedObject
+	if err := json.Unmarshal(data, &object); err != nil {
+		t.Fatal(err)
+	}
+	object.Set("updatedAt", json.RawMessage(`"u"`))
+	got, err := json.Marshal(object)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"version":2,"workerId":"w","pid":9,"socketPath":"/w.sock","recoveryJournalPath":"/j","orphanProcessJournalPath":"/o","supervisorSocketPath":"/s","authenticationToken":"t","rootActiveSessionId":"a","createdAt":"c","updatedAt":"u","lifecycle":"ready","createCommand":{"sessionPath":"/p","noSession":false,"z":1,"a":{"nested":true}},"consecutiveFailures":0,"zFuture":1,"aFuture":{"z":1,"a":2}}`
+	if string(got) != want {
+		t.Fatalf("rewrite = %s\nwant    = %s", got, want)
 	}
 }
 
