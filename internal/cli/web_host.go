@@ -146,17 +146,30 @@ func (h *CliWebHost) runFlow(ctx context.Context, req web.FlowRequest, ui web.Fl
 		}
 		result = RunWebProviderLogin(ctx, h.AgentDir, row.Name, req.Provider, panel, codexUI)
 	case "mcpPaste":
-		value, err := ui.Prompt(ctx, "Paste token", web.PromptInput{Masked: true})
+		auth := NewTerminalMcpAuth(h.AgentDir)
+		auth.CWD = h.CWD
+		var promptErr error
+		cancelled := false
+		auth.PastePrompt = func(ctx context.Context, prompt string, masked, allowEmpty bool) (string, error) {
+			value, err := ui.Prompt(ctx, prompt, web.PromptInput{Masked: masked, AllowEmpty: allowEmpty})
+			promptErr = err
+			if value == nil || *value == "" {
+				cancelled = true
+				return "", err
+			}
+			return *value, err
+		}
+		message, err := auth.PasteToken(ctx, req.Server)
+		if promptErr != nil {
+			return web.FlowOutcome{Kind: "error", Message: promptErr.Error()}
+		}
+		if cancelled {
+			return web.FlowOutcome{Kind: "cancelled"}
+		}
 		if err != nil {
 			return web.FlowOutcome{Kind: "error", Message: err.Error()}
 		}
-		if value == nil || *value == "" {
-			return web.FlowOutcome{Kind: "cancelled"}
-		}
-		if err := NewTerminalMcpAuth(h.AgentDir).SetCredential(req.Server, *value); err != nil {
-			return web.FlowOutcome{Kind: "error", Message: err.Error()}
-		}
-		return web.FlowOutcome{Kind: "status", Message: "Saved token for " + req.Server + "."}
+		return web.FlowOutcome{Kind: "status", Message: message}
 	case "mcpLogin":
 		cfg, err := h.mcpOAuthConfig(req.Server)
 		if err != nil {
