@@ -294,11 +294,22 @@ func (s *SessionFile) PersistAppended(start int) error {
 	if err := os.MkdirAll(filepath.Dir(s.Path), 0700); err != nil {
 		return fmt.Errorf("create session directory: %w", err)
 	}
-	file, err := os.OpenFile(s.Path, os.O_WRONLY|os.O_APPEND, 0600)
+	file, err := os.OpenFile(s.Path, os.O_RDWR|os.O_APPEND, 0600)
 	if err != nil {
 		return fmt.Errorf("append session: %w", err)
 	}
+	if info, statErr := file.Stat(); statErr != nil {
+		err = statErr
+	} else if info.Size() > 0 {
+		var last [1]byte
+		if _, err = file.ReadAt(last[:], info.Size()-1); err == nil && last[0] != '\n' {
+			_, err = file.Write([]byte{'\n'})
+		}
+	}
 	for _, entry := range s.Entries[start:] {
+		if err != nil {
+			break
+		}
 		line, marshalErr := marshalSessionLine(entry)
 		if marshalErr != nil {
 			err = marshalErr
