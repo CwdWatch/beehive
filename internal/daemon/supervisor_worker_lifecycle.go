@@ -789,7 +789,9 @@ func (s *Supervisor) WorkerSpawnSnapshot(ctx context.Context, w *ResidentWorker)
 	}
 	orphanPath := orphanJournalPath(s.descriptorDir, w.WorkerID+"-"+uuid.NewString())
 	d.OrphanProcessJournalPath = &orphanPath
-	return WorkerSpawnSnapshot{Descriptor: workerProcessDescriptor(d), DescriptorPath: w.DescriptorPath, WorkerSocketPath: d.SocketPath, OrphanProcessJournalPath: orphanPath, WorkingDirectory: cwd, AgentDirectory: s.options.AgentDir, InternalEnvironment: WorkerLaunchEnv(s.options.AgentDir, s.options.SocketPath, uuid.NewString(), d), ClientEnvironment: clientEnv, Arguments: []string{"worker"}}, nil
+	instanceID := uuid.NewString()
+	d.WorkerInstanceID = &instanceID
+	return WorkerSpawnSnapshot{Descriptor: workerProcessDescriptor(d), DescriptorPath: w.DescriptorPath, WorkerSocketPath: d.SocketPath, OrphanProcessJournalPath: orphanPath, WorkingDirectory: cwd, AgentDirectory: s.options.AgentDir, InternalEnvironment: WorkerLaunchEnv(s.options.AgentDir, s.options.SocketPath, instanceID, d), ClientEnvironment: clientEnv, Arguments: []string{"worker"}}, nil
 }
 func (s *Supervisor) PublishSpawnedWorkerDescriptor(ctx context.Context, w *ResidentWorker, d WorkerProcessDescriptor, durability WorkerSpawnDurability) error {
 	w.mu.Lock()
@@ -801,9 +803,12 @@ func (s *Supervisor) PublishSpawnedWorkerDescriptor(ctx context.Context, w *Resi
 		return fmt.Errorf("session worker %s is stopping or retired", w.WorkerID)
 	}
 	next := w.Descriptor
-	next.PID, next.ProcessStartID, next.OrphanProcessJournalPath, next.Lifecycle = d.PID, d.ProcessStartID, d.OrphanProcessJournalPath, d.Lifecycle
+	next.PID, next.ProcessStartID, next.OrphanProcessJournalPath, next.WorkerInstanceID, next.Lifecycle = d.PID, d.ProcessStartID, d.OrphanProcessJournalPath, d.WorkerInstanceID, d.Lifecycle
 	if err := PersistWorkerProcessDescriptor(w.DescriptorPath, workerProcessDescriptor(next), durability); err != nil {
 		return err
+	}
+	if next.WorkerInstanceID != nil && (w.Descriptor.WorkerInstanceID == nil || *next.WorkerInstanceID != *w.Descriptor.WorkerInstanceID) {
+		s.noteWorkerGeneration(w, next.WorkerInstanceID)
 	}
 	w.Descriptor = next
 	w.spawnedAtMillis = uint64(time.Now().UnixMilli())

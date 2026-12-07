@@ -15,6 +15,59 @@ import (
 	"github.com/csmoke66/beehive/internal/types"
 )
 
+func TestSpawnIdentityMatchesRegistration(t *testing.T) {
+	dir := t.TempDir()
+	supervisor, err := NewSupervisor(SupervisorOptions{AgentDir: dir, SocketPath: filepath.Join(dir, "daemon.sock")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := "old-instance"
+	const id, token = "worker", "secret"
+	resident := NewResidentWorker(id, WorkerDescriptor{WorkerID: id, RootActiveSessionID: id, SocketPath: "/worker.sock", AuthenticationToken: token, WorkerInstanceID: &old}, filepath.Join(dir, "worker.json"))
+	supervisor.registry.Insert(resident)
+	snapshot, err := supervisor.WorkerSpawnSnapshot(t.Context(), resident)
+	if err != nil {
+		t.Fatal(err)
+	}
+	instance := snapshot.InternalEnvironment[WorkerInstanceIDEnv]
+	if instance == "" || instance == old || snapshot.Descriptor.WorkerInstanceID == nil || *snapshot.Descriptor.WorkerInstanceID != instance {
+		t.Fatalf("snapshot instance mismatch: env=%q descriptor=%v", instance, snapshot.Descriptor.WorkerInstanceID)
+	}
+	snapshot.Descriptor.PID = uint64(os.Getpid())
+	snapshot.Descriptor.Lifecycle = "starting"
+	if err := supervisor.PublishSpawnedWorkerDescriptor(t.Context(), resident, snapshot.Descriptor, WorkerSpawnUnsynced); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(resident.DescriptorPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var persisted WorkerProcessDescriptor
+	if err := json.Unmarshal(raw, &persisted); err != nil {
+		t.Fatal(err)
+	}
+	current := resident.DescriptorSnapshot()
+	if persisted.WorkerInstanceID == nil || *persisted.WorkerInstanceID != instance || current.WorkerInstanceID == nil || *current.WorkerInstanceID != instance {
+		t.Fatalf("published instance mismatch: disk=%v resident=%v env=%q", persisted.WorkerInstanceID, current.WorkerInstanceID, instance)
+	}
+	supervisor.rosterMu.Lock()
+	generation := supervisor.roster.watermarks[id].instance
+	supervisor.rosterMu.Unlock()
+	if generation != instance {
+		t.Fatalf("roster generation = %q, want %q", generation, instance)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	response := supervisor.HandleWorkerRegister(ctx, "register", "worker_register", WorkerRegistration{ActiveSessionID: id, SocketPath: "/worker.sock", PID: os.Getpid(), WorkerInstanceID: &instance}, token)
+	if !response.Success {
+		t.Fatalf("registration failed: %+v", response)
+	}
+	current = resident.DescriptorSnapshot()
+	if current.WorkerInstanceID == nil || *current.WorkerInstanceID != instance {
+		t.Fatalf("registration instance mismatch: %v", current.WorkerInstanceID)
+	}
+}
+
 func TestRecordCreatedWorkerPersistsSessionPathForReplay(t *testing.T) {
 	dir := t.TempDir()
 	descriptorPath := filepath.Join(dir, "worker.json")
