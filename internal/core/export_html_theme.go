@@ -102,8 +102,12 @@ func ResolveExportTheme(raw string) (ExportTheme, error) {
 	if e != nil {
 		return ExportTheme{}, e
 	}
-	colors["refinementHeader"] = "#9575cd"
-	colors["refinementSummary"] = "#b7a1d6"
+	if _, ok := colors["refinementHeader"]; !ok {
+		colors["refinementHeader"] = "#9575cd"
+	}
+	if _, ok := colors["refinementSummary"]; !ok {
+		colors["refinementSummary"] = "#b7a1d6"
+	}
 	keys := make([]string, 0, len(colors))
 	for k := range colors {
 		keys = append(keys, k)

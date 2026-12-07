@@ -22,3 +22,15 @@ func TestResolveExportThemeAndRejectCycles(t *testing.T) {
 		t.Fatalf("cycle error: %v", err)
 	}
 }
+
+func TestResolveExportThemeHonorsRefinementColors(t *testing.T) {
+	raw := `{"vars":{"custom":"#123456"},"colors":{"refinementHeader":"custom","refinementSummary":"#abcdef"},"export":{"pageBg":"","cardBg":"","infoBg":""}}`
+	theme, err := ResolveExportTheme(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "--refinementHeader: #123456;\n      --refinementSummary: #abcdef;\n      --exportPageBg: #e5e5e7;\n      --exportCardBg: #e5e5e7;\n      --exportInfoBg: #e5e5e7;"
+	if theme.ThemeVars != want {
+		t.Fatalf("theme vars = %q, want %q", theme.ThemeVars, want)
+	}
+}
