@@ -42,7 +42,7 @@ func (w *Worker) HandleGetMCPConnections() DaemonResponse {
 	}
 	_ = manager.ReloadAuthStorage() // A read failure leaves the previous credentials available.
 	manager.RefreshCatalog()
-	roster := manager.ServiceCatalogConnectionViews(manager.GetAcpServers())
+	roster := manager.ConnectionRoster()
 	snapshot := MCPConnectionSnapshot{Connections: roster, Services: manager.ServiceCatalogViews(), Credentials: manager.APIKeyCredentialViews(), Diagnostics: manager.ServiceCatalogDiagnostics()}
 	return responseSuccess(nil, command, snapshot)
 }
