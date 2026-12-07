@@ -1,15 +1,33 @@
 package cli
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 )
 
 func TestFormatSessionsTableValuesRoundsUsageLikeRust(t *testing.T) {
-	rows := []map[string]any{{"id": "s", "usage": map[string]any{"inputTokens": float64(1250), "cost": 1.125}}}
+	rows := []map[string]any{{"id": "s", "usage": map[string]any{"inputTokens": uint64(1250), "cost": 1.125}}}
 	got := FormatSessionsTableValues(rows, 0)
 	if !strings.Contains(got, "1.3k/0 $1.13") {
 		t.Fatalf("unexpected usage: %q", got)
+	}
+}
+
+func TestFormatSessionsTableValuesJSONTokenNumbers(t *testing.T) {
+	decoder := json.NewDecoder(strings.NewReader(`[{"id":"s","usage":{"inputTokens":1.5,"outputTokens":1.0,"cost":1.25}},{"id":"large","usage":{"inputTokens":9007199254740993,"outputTokens":18446744073709551616}}]`))
+	decoder.UseNumber()
+	var rows []map[string]any
+	if err := decoder.Decode(&rows); err != nil {
+		t.Fatal(err)
+	}
+	got := FormatSessionsTableValues(rows, 0)
+	if !strings.Contains(got, "0/0 $1.25") || !strings.Contains(got, "9007199.3b/0 $0.00") {
+		t.Fatalf("unexpected usage: %q", got)
+	}
+	usage := rows[1]["usage"].(map[string]any)
+	if n := numberValue(usage["inputTokens"]); n != 9007199254740993 {
+		t.Fatalf("integer lost precision: %d", n)
 	}
 }
 

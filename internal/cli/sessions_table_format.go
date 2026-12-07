@@ -6,6 +6,7 @@ import (
 	"math"
 	"math/big"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -140,13 +141,19 @@ func formatUsage(v any) string {
 	in := numberValue(u["inputTokens"])
 	out := numberValue(u["outputTokens"])
 	cost, _ := u["cost"].(float64)
+	if n, ok := u["cost"].(json.Number); ok {
+		if value, err := n.Float64(); err == nil {
+			cost = value
+		}
+	}
 	return fmt.Sprintf("%s/%s $%s", formatUsageTokens(in), formatUsageTokens(out), formatSessionFixed(cost, 2))
 }
 func numberValue(v any) uint64 {
 	switch n := v.(type) {
-	case float64:
-		if n > 0 {
-			return uint64(n)
+	case json.Number:
+		value, err := strconv.ParseUint(string(n), 10, 64)
+		if err == nil {
+			return value
 		}
 	case uint64:
 		return n

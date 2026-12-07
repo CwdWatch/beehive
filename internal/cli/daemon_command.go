@@ -262,11 +262,21 @@ func runDaemonSessions(client *DaemonClient, args []string, jsonFlag bool) error
 		printJSON(data)
 		return nil
 	}
-	rows := make([]map[string]any, 0, len(sessions))
-	for _, s := range sessions {
-		if m, ok := s.(map[string]any); ok {
-			rows = append(rows, m)
+	var tableData struct {
+		Sessions []json.RawMessage `json:"sessions"`
+	}
+	if err := json.Unmarshal(r.Data, &tableData); err != nil {
+		return err
+	}
+	rows := make([]map[string]any, 0, len(tableData.Sessions))
+	for _, session := range tableData.Sessions {
+		var row map[string]any
+		decoder := json.NewDecoder(bytes.NewReader(session))
+		decoder.UseNumber()
+		if err := decoder.Decode(&row); err != nil {
+			return err
 		}
+		rows = append(rows, row)
 	}
 	fmt.Println(FormatSessionsTableValues(rows, time.Now().UnixMilli()))
 	return nil
