@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"sync"
+	"sync/atomic"
 	"testing"
 )
 
@@ -116,4 +118,31 @@ func TestFreshCaptureDoesNotShareResultSlices(t *testing.T) {
 	if (*i.guarded.captureFreshness.result.Pruned)[0] != "removed" {
 		t.Fatal("cached pruned names share caller slice")
 	}
+}
+
+func TestSnapshotStatProbeKeepsClaimUntilBlockedStatReturns(t *testing.T) {
+	var claim atomic.Bool
+	started := make(chan struct{})
+	release := make(chan struct{})
+	finished := make(chan struct{})
+	var once sync.Once
+	stat := func(string) *ManifestStat {
+		once.Do(func() { close(started); <-release })
+		return nil
+	}
+	go func() {
+		statsAfterCommit(&claim, KernelSnapshotConfig{}, stat)
+		close(finished)
+	}()
+	<-started
+	<-finished
+	if !claim.Load() {
+		close(release)
+		t.Fatal("timed-out stat released its claim while still running")
+	}
+	payload, manifest := statsAfterCommit(&claim, KernelSnapshotConfig{}, stat)
+	if payload != nil || manifest != nil {
+		t.Fatal("contended probe returned stats")
+	}
+	close(release)
 }

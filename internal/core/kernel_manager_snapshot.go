@@ -118,7 +118,7 @@ func (i *Inner) freshCapture(pruneOversized bool) *SnapshotResult {
 	if memo == nil || users != memo.userExecutions || pruneOversized && memo.liveOverCap || i.options.Snapshot == nil {
 		return nil
 	}
-	payload, manifest := statsAfterCommit(&i.freshnessStatClaim, *i.options.Snapshot)
+	payload, manifest := statsAfterCommit(&i.freshnessStatClaim, *i.options.Snapshot, manifestStatOf)
 	if payload == nil || manifest == nil || !sameManifestStat(payload, memo.payloadStat) || !sameManifestStat(manifest, memo.manifestStat) {
 		return nil
 	}
@@ -133,7 +133,7 @@ func (i *Inner) freshCapture(pruneOversized bool) *SnapshotResult {
 	return &result
 }
 func (i *Inner) recordCaptureFreshness(cfg KernelSnapshotConfig, result SnapshotResult, users, epoch, sequence uint64) {
-	payload, manifest := statsAfterCommit(&i.freshnessStatClaim, cfg)
+	payload, manifest := statsAfterCommit(&i.freshnessStatClaim, cfg, manifestStatOf)
 	liveOverCap := false
 	for _, skip := range result.Skipped {
 		if skip.Reason != overCapSkipReason {
@@ -356,13 +356,15 @@ func (i *Inner) runSnapshotFlushForDispose() {
 	timeout := SnapshotExecutionTimeoutMS
 	i.captureSnapshot(&timeout, false)
 }
-func statsAfterCommit(claim *atomic.Bool, cfg KernelSnapshotConfig) (*ManifestStat, *ManifestStat) {
+func statsAfterCommit(claim *atomic.Bool, cfg KernelSnapshotConfig, stat func(string) *ManifestStat) (*ManifestStat, *ManifestStat) {
 	if claim.Swap(true) {
 		return nil, nil
 	}
-	defer claim.Store(false)
 	result := make(chan [2]*ManifestStat, 1)
-	go func() { result <- [2]*ManifestStat{manifestStatOf(cfg.Path), manifestStatOf(cfg.ManifestPath)} }()
+	go func() {
+		defer claim.Store(false)
+		result <- [2]*ManifestStat{stat(cfg.Path), stat(cfg.ManifestPath)}
+	}()
 	timer := time.NewTimer(snapshotStatTimeout)
 	defer timer.Stop()
 	select {
