@@ -180,6 +180,17 @@ socket paths; shortening the private test temp path resolved both. The uv
 shim recorded no invocations. This was not a cold bootstrap, binary-package
 rehearsal, or hosted run.
 
+At `19f04076554574d6578e81b75cd822420f65fbf6`, the Linux x86-64 `1.2.3`
+binary archive built with `make package` and verified as
+`58d9a1e25d9ef06f7af16e7902569f806f52796af4e1f1337ff7d2bc24e720d2`.
+The supervised-worker and packaged Python checks passed from the same
+extraction in private environments with networking disabled. The first
+worker check, which also isolated the PID namespace, reported a PID still
+present after shutdown; a rerun without PID namespace isolation passed.
+The first result's cause was not established. The Python check used uv
+0.13.12, a seeded cache, and private CPython 3.11.16. This was not an
+empty-cache bootstrap, browser run, hosted native run, or published release.
+
 ## Cutover checklist
 
 This checklist maps to PLAN.md's Compatibility requirements. A checked item records
