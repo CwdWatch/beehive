@@ -222,6 +222,22 @@ func readWorkflowDir(dir, name string) (*Workflow, error) {
 		}
 		return nil, e
 	}
+	var required struct {
+		InputFields  *json.RawMessage `json:"inputFields"`
+		OutputFields *json.RawMessage `json:"outputFields"`
+		Context      *struct {
+			IncludeParentSession *bool `json:"includeParentSession"`
+		} `json:"context"`
+	}
+	if e = json.Unmarshal(b, &required); e != nil {
+		return nil, e
+	}
+	if required.InputFields == nil || required.OutputFields == nil {
+		return nil, fmt.Errorf("workflow requires inputFields and outputFields")
+	}
+	if required.Context != nil && required.Context.IncludeParentSession == nil {
+		return nil, fmt.Errorf("workflow context requires includeParentSession")
+	}
 	if e = w.validate(); e != nil {
 		return nil, e
 	}

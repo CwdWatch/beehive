@@ -53,3 +53,26 @@ func TestReadWorkflowRejectsTrailingJSON(t *testing.T) {
 		})
 	}
 }
+
+func TestReadWorkflowRequiresFields(t *testing.T) {
+	dir := t.TempDir()
+	for _, tc := range []struct {
+		name       string
+		definition string
+	}{
+		{"missing inputFields", `{"version":1,"model":"test/local","prompt":"Check","outputFields":{}}`},
+		{"null inputFields", `{"version":1,"model":"test/local","prompt":"Check","inputFields":null,"outputFields":{}}`},
+		{"missing outputFields", `{"version":1,"model":"test/local","prompt":"Check","inputFields":{}}`},
+		{"null outputFields", `{"version":1,"model":"test/local","prompt":"Check","inputFields":{},"outputFields":null}`},
+		{"missing context flag", `{"version":1,"model":"test/local","prompt":"Check","inputFields":{},"outputFields":{},"context":{}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := os.WriteFile(filepath.Join(dir, "test.json"), []byte(tc.definition), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := readWorkflowDir(dir, "test.json"); err == nil {
+				t.Fatal("expected missing or null required field to be rejected")
+			}
+		})
+	}
+}
