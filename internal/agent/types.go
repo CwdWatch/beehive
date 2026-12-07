@@ -441,8 +441,21 @@ func (m *AgentMessage) UnmarshalJSON(data []byte) error {
 	m.Content = append(m.Content[:0], fields["content"]...)
 	switch role {
 	case "assistant":
+		if raw, ok := fields["content"]; !ok || string(raw) == "null" {
+			return fmt.Errorf("assistant message requires content")
+		}
+		// encoding/json matches struct fields case-insensitively; serde does not.
+		for key := range fields {
+			if key != "content" && strings.EqualFold(key, "content") || key != "timestamp" && strings.EqualFold(key, "timestamp") {
+				delete(fields, key)
+			}
+		}
+		filtered, err := json.Marshal(fields)
+		if err != nil {
+			return err
+		}
 		var wire agentAssistantWire
-		if err := json.Unmarshal(data, &wire); err != nil {
+		if err := json.Unmarshal(filtered, &wire); err != nil {
 			return err
 		}
 		m.Assistant = &wire.AssistantMessage
