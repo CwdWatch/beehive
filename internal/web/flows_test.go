@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -22,6 +23,21 @@ func TestFlowEventSerdeShapes(t *testing.T) {
 		}
 	}
 }
+func TestFlowMissingReturnsReferenceError(t *testing.T) {
+	state := &appState{flows: map[string]*FlowShared{}}
+	for _, method := range []string{http.MethodGet, http.MethodDelete, http.MethodPost} {
+		path := "/api/auth/flows/123"
+		if method == http.MethodPost {
+			path += "/answer"
+		}
+		w := httptest.NewRecorder()
+		state.flowAPI(w, httptest.NewRequest(method, path, strings.NewReader(`{"value":null}`)))
+		if w.Code != http.StatusNotFound || w.Body.String() != "no such flow" {
+			t.Errorf("%s: status=%d body=%q", method, w.Code, w.Body.String())
+		}
+	}
+}
+
 func TestFlowPollRejectsRepeatedSince(t *testing.T) {
 	for _, query := range []string{"since=0&since=1", "since=0&%73ince=1"} {
 		t.Run(query, func(t *testing.T) {

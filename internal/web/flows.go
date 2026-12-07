@@ -236,7 +236,9 @@ func (s *appState) flowAPI(w http.ResponseWriter, r *http.Request) {
 	f := s.flows[id]
 	s.mu.Unlock()
 	if f == nil {
-		http.NotFound(w, r)
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = fmt.Fprint(w, "no such flow")
 		return
 	}
 	if len(parts) > 1 {
