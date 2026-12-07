@@ -115,8 +115,8 @@ func ParseDeepseek(body map[string]any) APIAccount {
 		info, _ = infos[0].(map[string]any)
 	}
 	if info != nil {
-		currency, _ := info["currency"].(string)
-		if currency == "" {
+		currency, ok := info["currency"].(string)
+		if !ok {
 			currency = "USD"
 		}
 		if n, ok := number(info["total_balance"]); ok {
