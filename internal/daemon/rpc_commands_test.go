@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"reflect"
 	"sync"
@@ -123,5 +124,50 @@ func TestRPCCompactionFrameIncludesInstructions(t *testing.T) {
 	frame := RPCCompactionFrame("compaction_start", &instructions, nil)
 	if frame["customInstructions"] != instructions {
 		t.Fatalf("customInstructions = %#v, want %q", frame["customInstructions"], instructions)
+	}
+}
+
+func TestRPCSettingsCommandsVisibleInGetState(t *testing.T) {
+	dir := t.TempDir()
+	model := types.Model{ID: "fixture", Provider: "fixture", Reasoning: true}
+	engine := &core.SessionEngine{Session: &core.AgentSession{Agent: agent.NewAgent(agent.AgentOptions{}), Session: core.NewSessionManager(dir)}, GoalDriver: core.NewGoalDriver()}
+	writer := NewLineWriter(&bytes.Buffer{})
+	defer writer.Close()
+	session := NewRPCSession(&RPCEngineHandle{Engine: engine, Model: model}, nil, writer)
+	defer session.FireShutdown()
+	state := &RPCState{Session: session, CWD: dir, AgentDir: dir}
+	for _, tc := range []struct {
+		command, field string
+		payload        map[string]any
+		want           any
+	}{
+		{"set_steering_mode", "steeringMode", map[string]any{"mode": "all"}, "all"},
+		{"set_follow_up_mode", "followUpMode", map[string]any{"mode": "one-at-a-time"}, "one-at-a-time"},
+		{"set_auto_compaction", "autoCompactionEnabled", map[string]any{"enabled": false}, false},
+	} {
+		response := handleRPCCommand(context.Background(), state, RPCCommand{Command: tc.command, Payload: tc.payload})
+		if response["success"] != true {
+			t.Fatalf("%s: %#v", tc.command, response)
+		}
+		data := handleRPCCommand(context.Background(), state, RPCCommand{Command: "get_state"})["data"].(map[string]any)
+		if data[tc.field] != tc.want {
+			t.Fatalf("after %s, %s = %#v, want %#v", tc.command, tc.field, data[tc.field], tc.want)
+		}
+	}
+	for _, tc := range []struct {
+		command RPCCommand
+		want    agent.ThinkingLevel
+	}{
+		{RPCCommand{Command: "set_thinking_level", Payload: map[string]any{"level": "low"}}, agent.ThinkingLevel("low")},
+		{RPCCommand{Command: "cycle_thinking_level"}, agent.ThinkingLevel("medium")},
+	} {
+		response := handleRPCCommand(context.Background(), state, tc.command)
+		if response["success"] != true {
+			t.Fatalf("%s: %#v", tc.command.Command, response)
+		}
+		data := handleRPCCommand(context.Background(), state, RPCCommand{Command: "get_state"})["data"].(map[string]any)
+		if data["thinkingLevel"] != tc.want {
+			t.Fatalf("after %s: %#v, want %s", tc.command.Command, data["thinkingLevel"], tc.want)
+		}
 	}
 }
