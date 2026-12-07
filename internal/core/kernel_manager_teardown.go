@@ -2,6 +2,9 @@ package core
 
 import (
 	"encoding/json"
+	"errors"
+	"os"
+	"syscall"
 	"time"
 
 	"github.com/google/uuid"
@@ -161,9 +164,15 @@ func (i *Inner) cleanupResources(killSignal Signal) {
 			_ = child.stdin.Close()
 		}
 		if child.pid > 0 {
-			signaled := KillPID(child.pid, killSignal)
-			if signaled {
-				RecordOrphanProcessState(child.pid, false)
+			if child.cmd != nil && child.cmd.Process != nil {
+				var signal os.Signal = os.Kill
+				if killSignal == SignalTerm {
+					signal = syscall.SIGTERM
+				}
+				err := child.cmd.Process.Signal(signal)
+				if err == nil || errors.Is(err, os.ErrProcessDone) {
+					RecordOrphanProcessState(child.pid, false)
+				}
 			}
 			ReapKernelOrphanProcesses(child.pid)
 		}

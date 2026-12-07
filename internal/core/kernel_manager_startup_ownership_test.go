@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"testing"
@@ -152,5 +153,31 @@ func TestShutdownPreventsLateKernelChildPublication(t *testing.T) {
 	manager.Kill()
 	if ready := inner.publishStartingChild(child); ready != nil || manager.processID() != nil {
 		t.Fatal("shutdown did not fence a late child from the old startup generation")
+	}
+}
+
+func TestKernelCleanupDoesNotSignalReusedPID(t *testing.T) {
+	t.Setenv(OrphanProcessJournalEnv, "")
+	reaped := exec.Command("/bin/true")
+	if err := reaped.Run(); err != nil {
+		t.Fatal(err)
+	}
+	other := exec.Command("/bin/cat")
+	stdin, err := other.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := other.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = other.Process.Kill(); _ = other.Wait() }()
+
+	// Model PID reuse without waiting for the operating system to recycle a PID.
+	i := NewInner(KernelManagerOptions{})
+	i.child = &ChildHandle{cmd: reaped, pid: other.Process.Pid}
+	i.cleanupResources(SignalKill)
+	_ = stdin.Close()
+	if err := other.Wait(); err != nil {
+		t.Fatalf("cleanup signaled a process that did not belong to the kernel: %v", err)
 	}
 }
