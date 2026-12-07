@@ -134,6 +134,12 @@ func CreateSession(ctx context.Context, config *SessionEngineConfig) (*SessionEn
 	if err != nil {
 		return nil, err
 	}
+	published := false
+	defer func() {
+		if !published {
+			kernel.Provisioner.Dispose(&KernelShutdownOptions{Snapshot: false})
+		}
+	}()
 	sessionPrompt, err := buildSessionPrompt(ctx, config, resources, kernel, mcp, modelInfo, conversationLogPath, host.SessionArtifactDir)
 	if err != nil {
 		return nil, err
@@ -171,6 +177,7 @@ func CreateSession(ctx context.Context, config *SessionEngineConfig) (*SessionEn
 		return nil, err
 	}
 	factory := NewFactoryHost(FactoryHostConfig{AgentDir: config.AgentDir, GlobalHarnessDir: GetGlobalHarnessStateDir(config.AgentDir), LocalHarnessDir: host.LocalHarnessDir, Group: group, SessionModel: &factoryModel, AllowedModels: snap.FactoryAllowedModels})
+	published = true
 	return &SessionEngine{Session: session, Skills: resources.Skills, SkillDiagnostics: resources.SkillDiagnostics, PromptTemplates: resources.Prompts, AgentsFiles: resources.AgentsFiles, SystemPrompt: systemPrompt, GoalDriver: goal, QueuedGoalContextPurge: config.QueuedGoalContextPurge, MCPManager: mcp.Manager, TurnBoundary: host.TurnBoundary, Telemetry: telemetry, RlmUsage: wiring.RlmUsage, FactoryHost: factory, RlmProgressNotes: wiring.Rlm.Notes, Provisioner: kernel.Provisioner, ToolOutputStats: toolStats}, nil
 }
 func activeToolNamesContain(values []string, want string) bool {
