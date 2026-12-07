@@ -110,7 +110,11 @@ func (m *PackageManager) configuredSources() []ConfiguredPackage {
 	var out []ConfiguredPackage
 	seen := make(map[string]int)
 	for _, scope := range []UserOrProject{Project, User} {
-		for _, raw := range m.PackagesForScope(scope) {
+		packages := m.settings.project.packages
+		if scope == User {
+			packages = m.settings.global.packages
+		}
+		for _, raw := range packages {
 			source, object := packageEntrySource(raw)
 			identity := m.packageIdentity(source, scope)
 			pkg := ConfiguredPackage{Source: source, Scope: scope, Filtered: object}
@@ -193,7 +197,11 @@ func (m *PackageManager) refreshTemporaryGitSource(source GitSource, sourceText 
 }
 
 func (m *PackageManager) packageFilter(pkg ConfiguredPackage) *PackageFilter {
-	for _, raw := range m.PackagesForScope(pkg.Scope) {
+	packages := m.settings.project.packages
+	if pkg.Scope == User {
+		packages = m.settings.global.packages
+	}
+	for _, raw := range packages {
 		source, _ := packageEntrySource(raw)
 		if source == pkg.Source {
 			return packageFilterForEntry(raw)
