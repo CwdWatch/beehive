@@ -137,3 +137,27 @@ func TestCustomEntryNullableFields(t *testing.T) {
 		t.Fatalf("got %s, err %v", got, err)
 	}
 }
+
+// Based on the user-message record in Rust's captured-shapes.jsonl (c9).
+func TestCapturedUserMessageRejectsInvalidContentAndTimestamp(t *testing.T) {
+	for _, tc := range []struct {
+		name, message string
+		unknown       bool
+	}{
+		{"captured", `{"role":"user","content":[{"type":"text","text":"see"},{"type":"image","data":"QQ==","mimeType":"image/png"}],"timestamp":1}`, false},
+		{"object content", `{"role":"user","content":{},"timestamp":1}`, true},
+		{"negative timestamp", `{"role":"user","content":"see","timestamp":-1}`, true},
+		{"fractional timestamp", `{"role":"user","content":"see","timestamp":1.5}`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var entry FileEntry
+			input := `{"type":"message","id":"c9","parentId":"p1","timestamp":"2026-01-01T00:00:00.000Z","message":` + tc.message + `}`
+			if err := json.Unmarshal([]byte(input), &entry); err != nil {
+				t.Fatal(err)
+			}
+			if entry.Unknown != tc.unknown {
+				t.Fatalf("Unknown = %v, want %v", entry.Unknown, tc.unknown)
+			}
+		})
+	}
+}

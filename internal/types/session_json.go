@@ -213,7 +213,7 @@ func validAgentMessage(role string, m map[string]json.RawMessage) bool {
 	}
 	switch role {
 	case "user":
-		return has("content") && isNumber("timestamp")
+		return validUserContent(m["content"]) && isUintObjectField(m, "timestamp")
 	case "assistant":
 		return validAssistantBlocks(m["content"]) && isString("api") && isString("provider") && isString("model") && validUsage(m["usage"]) && validStopReason(m["stopReason"]) && isNumber("timestamp")
 	case "toolResult":
