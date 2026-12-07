@@ -51,8 +51,9 @@ their source files. This is recorded local evidence, not a native hosted run.
 
 At clean `913cb142b`, `go test ./... -count=1 -timeout=4m`, `go vet ./...`,
 and focused race tests in `ai`, `core`, `web`, and `daemon` passed on Linux
-x86-64. This later integrated verification was not a packaged rehearsal and does
-not establish byte parity for the remaining formats and protocols below.
+x86-64. At `83115d80e`, the full Go suite, vet, and focused races passed using
+a private copied CPython runtime. First-time runtime bootstrap was not verified.
+Neither integrated run establishes byte parity for the formats and protocols below.
 
 ## Cutover checklist
 
@@ -60,6 +61,21 @@ This checklist maps to PLAN.md's Compatibility requirements. A checked item reco
 only the stated historical local evidence, not current-candidate approval or general
 byte parity. Unchecked items remain release decisions or verification work. The
 commit IDs identify the tested snapshots; later changes require a fresh run.
+
+### Remaining cutover matrix
+
+| Remaining work | Evidence status | Completion evidence |
+| --- | --- | --- |
+| CLI, environment, paths and permissions | Parity unknown beyond local vectors and smoke checks | Compare the remaining PLAN.md surface with Rust on the release candidate. |
+| Persisted formats | Parity unknown beyond focused local comparisons | Compare the remaining listed formats, including unknown fields and ordering, with Rust. |
+| Daemon, RPC, MCP, provider and web protocols | Parity unknown beyond focused local comparisons | Compare accepted versions and remaining variants with their counterparts. |
+| Python runtime bootstrap | Unknown; copied runtime used locally | Verify first-time bootstrap in isolation on the release candidate. |
+| Packaged worker, Python and browser checks | Local historical evidence only | Rerun the two packaged verifiers and two browser scripts on the release candidate. |
+| Native platform and release gates | Hosted results pending; workflow configuration is not evidence | Inspect successful native CI and release verification for the actual candidate and targets listed below. |
+| Source and release policy | Decision pending | Review Homebrew, legacy packaging and notices; explicitly approve cutover before removing Rust. |
+
+The checklist below records the scope and existing evidence for each row; none
+of the historical local results substitutes for candidate or hosted verification.
 
 ### CLI and environment
 
