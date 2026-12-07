@@ -108,6 +108,32 @@ func TestParseStorageDataNormalizesNestedDuplicateKeys(t *testing.T) {
 	}
 }
 
+func TestParseStorageDataDuplicateNumbers(t *testing.T) {
+	for _, input := range []string{
+		`{"first":1e400,"middle":0,"first":1}`,
+		`{"provider":{"first":1e400,"middle":0,"first":1}}`,
+		`{"first":1,"middle":0,"first":1e400}`,
+		`{"provider":{"first":1,"middle":0,"first":1e400}}`,
+	} {
+		if _, err := ParseStorageData(&input); err == nil {
+			t.Errorf("accepted out-of-range number in %s", input)
+		}
+	}
+	input := `{"first":{"a":1,"b":2,"a":3},"middle":0,"first":{"x":1,"y":2,"x":4}}`
+	data, err := ParseStorageData(&input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := json.Marshal(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"first":{"x":4,"y":2},"middle":0}`
+	if string(got) != want {
+		t.Fatalf("got %s, want %s", got, want)
+	}
+}
+
 func TestAuthStorageSaveCanonicalizesUnknownStringsAndKeepsOrder(t *testing.T) {
 	content := `{"other":{"text":"\u0061","items":["\u0062"]},"provider":{"type":"oauth","access":"old","refresh":null,"expires":1}}`
 	backend := &InMemoryAuthStorageBackend{value: &content}
