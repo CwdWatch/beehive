@@ -149,7 +149,7 @@ func BuildOpenAICompletionParams(model *Model, context *Context, options *OpenAI
 		for k, v := range OpenAICompletionReasoningParams(compat.ThinkingFormat, effort, opt.ReasoningEnabled, compat.SupportsReasoningEffort) {
 			p[k] = v
 		}
-		if opt.ReasoningEnabled != nil && !*opt.ReasoningEnabled && effort == "" {
+		if opt.ReasoningEnabled != nil && !*opt.ReasoningEnabled && effort == "" && (compat.ThinkingFormat == "openai" || compat.ThinkingFormat == "" || compat.ThinkingFormat == "openrouter") {
 			off, exists := model.ThinkingLevelMap[ThinkingLevelOff]
 			if !(exists && off == nil) {
 				value := "none"

@@ -41,6 +41,19 @@ func TestBuildOpenAICompletionParams(t *testing.T) {
 	}
 }
 
+func TestBuildOpenAICompletionParamsReasoningFormat(t *testing.T) {
+	model := &Model{ID: "m", Reasoning: true}
+	disabled := false
+	for _, format := range []string{"zai", "qwen", "qwen-chat-template", "deepseek"} {
+		t.Run(format, func(t *testing.T) {
+			params := BuildOpenAICompletionParams(model, &Context{}, &OpenAICompletionOptions{ReasoningEnabled: &disabled}, OpenAICompatSettings{ThinkingFormat: format, SupportsReasoningEffort: true}, CacheRetentionNone, nil)
+			if _, ok := params["reasoning_effort"]; ok {
+				t.Fatalf("unexpected reasoning_effort for disabled %s: %#v", format, params)
+			}
+		})
+	}
+}
+
 func TestBuildOpenAICompletionParamsAddsCacheControlToConvertedBlocks(t *testing.T) {
 	model := &Model{ID: "m", Provider: "openai"}
 	ctx := &Context{Messages: []types.Message{{
