@@ -321,6 +321,9 @@ func cloneRaw(data json.RawMessage) json.RawMessage {
 }
 
 func queueItemFromRecord(record WorkerQueueItemRecord) QueuedItem {
+	if string(record.CustomMessage) == "null" {
+		record.CustomMessage = nil
+	}
 	priority := PriorityHuman
 	hasPriority := len(record.Priority) != 0 && string(record.Priority) != "null"
 	if hasPriority {

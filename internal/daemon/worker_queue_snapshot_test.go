@@ -50,3 +50,22 @@ func TestQueueSnapshotRoundTripKeepsOrderAndRecoveryFields(t *testing.T) {
 		t.Fatalf("bad follow-up restore: %#v", followUp)
 	}
 }
+
+// Serde treats a null optional custom_message as None, so it remains batchable.
+func TestQueueRestoreNullCustomMessageBatchesAsPlainPrompt(t *testing.T) {
+	records := parseSnapshotLane(json.RawMessage(`[{"message":"first","priority":"human","custom_message":null},{"message":"second","priority":"human"}]`))
+	journal := &WorkerRecoveryJournal{queueSnapshots: map[string]WorkerQueueSnapshotRecord{
+		"active": {Steering: records},
+	}}
+	steering, _, _, err := restoreQueueSnapshot(journal, "active")
+	if err != nil {
+		t.Fatal(err)
+	}
+	core := NewSessionCore("active")
+	core.SteeringMode = "all"
+	core.Steering = steering
+	batch := gatherDeliveryBatch(core, LaneSteering)
+	if len(batch) != 2 || batch[0].Message != "first" || batch[1].Message != "second" {
+		t.Fatalf("restored plain prompts did not batch: %#v", batch)
+	}
+}
