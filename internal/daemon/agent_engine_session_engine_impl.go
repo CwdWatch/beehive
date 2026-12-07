@@ -478,6 +478,14 @@ func (e *AgentSessionEngine) runPromptInner(ctx context.Context, admission TurnA
 		}
 	}
 	emitRetry := func(event core.AutoRetryEvent) error {
+		if recorder := live.SemanticEdges; recorder != nil {
+			switch event.Kind {
+			case "start":
+				recorder.PrepareTurnRetry()
+			case "end":
+				recorder.ClearTurnRetry()
+			}
+		}
 		handles.Session.Telemetry.NoteAutoRetryEvent(event)
 		if trackedEmit == nil {
 			return nil
