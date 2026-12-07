@@ -372,9 +372,7 @@ func (s *Supervisor) HandleList(ctx context.Context, commandID, typeName string,
 	}
 	summaries := make([]any, 0)
 	if all == nil || !*all {
-		for _, resident := range s.registry.List() {
-			summaries = append(summaries, s.workerSummary(ctx, resident))
-		}
+		summaries = s.workerSummaries(ctx, s.registry.List())
 	} else {
 		infos := listSessions(dir)
 		if cwd != nil {
