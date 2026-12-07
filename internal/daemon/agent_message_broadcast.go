@@ -29,7 +29,7 @@ func (s *Supervisor) LiveWorkersInCreationOrder() []*ResidentWorker {
 			rows = append(rows, resident)
 		}
 	}
-	sort.SliceStable(rows, func(i, j int) bool { return rows[i].spawnedAtMillis < rows[j].spawnedAtMillis })
+	sort.SliceStable(rows, func(i, j int) bool { return rows[i].Descriptor.CreatedAt < rows[j].Descriptor.CreatedAt })
 	return rows
 }
 
