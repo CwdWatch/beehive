@@ -97,3 +97,18 @@ func TestLoadSkillsDiagnosticsFollowDiscoveryThenCollisionThenImportOrder(t *tes
 		t.Fatalf("unexpected diagnostics order: %#v", result.Diagnostics)
 	}
 }
+
+func TestLoadSkillWithDateDescription(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "date-skill")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(dir, "SKILL.md")
+	if err := os.WriteFile(file, []byte("---\nname: date-skill\ndescription: 2026-12-07\n---\nbody"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	result := LoadSkillsFromDir(dir, "user")
+	if len(result.Skills) != 1 || result.Skills[0].Description != "2026-12-07" || len(result.Diagnostics) != 0 {
+		t.Fatalf("date description was not discovered as a string: %#v", result)
+	}
+}

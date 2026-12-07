@@ -35,8 +35,24 @@ func ParseFrontmatter(s string) (map[string]any, string, error) {
 	if y == nil {
 		return map[string]any{}, b, nil
 	}
+	var node yaml.Node
+	if err := yaml.Unmarshal([]byte(*y), &node); err != nil {
+		return nil, b, fmt.Errorf("parse frontmatter: %w", err)
+	}
+	// serde_yaml leaves implicit timestamps as strings rather than resolving them
+	// to time values as yaml.v3 does.
+	var preserveTimestamps func(*yaml.Node)
+	preserveTimestamps = func(n *yaml.Node) {
+		if n.Kind == yaml.ScalarNode && n.Tag == "!!timestamp" && n.Style&yaml.TaggedStyle == 0 {
+			n.Tag = "!!str"
+		}
+		for _, child := range n.Content {
+			preserveTimestamps(child)
+		}
+	}
+	preserveTimestamps(&node)
 	var v any
-	if err := yaml.Unmarshal([]byte(*y), &v); err != nil {
+	if err := node.Decode(&v); err != nil {
 		return nil, b, fmt.Errorf("parse frontmatter: %w", err)
 	}
 	m, ok := v.(map[string]any)
