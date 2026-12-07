@@ -11,8 +11,8 @@ import (
 	"strings"
 )
 
-// Version 7 invalidates folds that retained depth from an earlier session header.
-const sessionInfoSidecarVersion = 7
+// Version 8 invalidates folds that accepted case-insensitive row type keys.
+const sessionInfoSidecarVersion = 8
 
 type sessionInfoSidecar struct {
 	Version uint32                  `json:"version"`

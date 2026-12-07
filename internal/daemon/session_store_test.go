@@ -519,3 +519,17 @@ func TestInfoSidecarRestoresCertifiedAccumulator(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestReadSessionInfoBilledTypeKeyIsCaseSensitive(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "billed-type.jsonl")
+	data := `{"type":"session","id":"billed","timestamp":"2026-01-01T00:00:00.000Z","cwd":"/work"}` + "\n" +
+		`{"Type":"compaction","id":"a","timestamp":"t","usage":{"input":100}}` + "\n" +
+		`{"type":"compaction","Type":123,"id":"b","timestamp":"t","usage":{"input":7}}` + "\n"
+	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	info, ok := ReadSessionInfo(path)
+	if !ok || info.Usage == nil || info.Usage.InputTokens != 7 {
+		t.Fatalf("info = %#v, want billed input 7", info)
+	}
+}

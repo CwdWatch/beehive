@@ -471,18 +471,24 @@ func validOptionalString(raw json.RawMessage) bool {
 }
 
 func foldSessionInfoLine(a *sessionInfoAccumulator, line []byte) bool {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(line, &fields) != nil {
+		return true
+	}
+	kind, ok := rawJSONString(fields["type"])
+	if !ok {
+		return true
+	}
 	var envelope struct {
-		Type      *string         `json:"type"`
 		ID        *string         `json:"id"`
 		Timestamp *string         `json:"timestamp"`
 		ParentID  json.RawMessage `json:"parentId"`
 		TargetID  json.RawMessage `json:"targetId"`
 	}
-	if json.Unmarshal(line, &envelope) != nil || envelope.Type == nil || envelope.ID == nil || envelope.Timestamp == nil || !validOptionalString(envelope.ParentID) || !validOptionalString(envelope.TargetID) {
+	if json.Unmarshal(line, &envelope) != nil || envelope.ID == nil || envelope.Timestamp == nil || !validOptionalString(envelope.ParentID) || !validOptionalString(envelope.TargetID) {
 		return true
 	}
 	var row struct {
-		Type           string          `json:"type"`
 		ID             string          `json:"id"`
 		Timestamp      string          `json:"timestamp"`
 		Cwd            json.RawMessage `json:"cwd"`
@@ -506,7 +512,7 @@ func foldSessionInfoLine(a *sessionInfoAccumulator, line []byte) bool {
 	if json.Unmarshal(line, &row) != nil {
 		return true
 	}
-	switch row.Type {
+	switch kind {
 	case "session":
 		h, err := decodeSessionHeader(line)
 		if err != nil {
@@ -623,7 +629,7 @@ func foldSessionInfoLine(a *sessionInfoAccumulator, line []byte) bool {
 		}
 		a.usageRows[i].usage = aggregate
 	case "compaction", "branch_summary", "custom":
-		if billed := core.BilledLine(row.Type, string(line)); billed != nil {
+		if billed := core.BilledLine(kind, string(line)); billed != nil {
 			addSessionUsage(&a.billed, billedCoreUsage(billed))
 		}
 	}
