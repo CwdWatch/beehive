@@ -55,3 +55,22 @@ func TestRebindConnectionPublishesDurableSessionIdentity(t *testing.T) {
 		t.Fatal("missing session binding")
 	}
 }
+
+func TestBindingTargetDoesNotRouteBackToSupersededResident(t *testing.T) {
+	id, file := "session", "/missing/session.jsonl"
+	s := &Supervisor{sessionBindings: newSessionBindingTable(), subscribers: NewSessionSubscribers(), registry: NewSessionRegistry()}
+	s.RecordSessionBinding("old", &id, &file)
+	s.RecordSessionBinding("replacement", &id, &file)
+	old := NewResidentWorker("old", WorkerDescriptor{SessionFile: file, RootSessionID: &id}, "")
+	old.route = WorkerRouteState{Connected: true, SessionReady: true}
+	s.registry.Insert(old)
+	if got := s.BindingTarget("old"); got != nil {
+		t.Fatalf("stale selector routed back to superseded resident %q", got.WorkerID)
+	}
+	replacement := NewResidentWorker("replacement-worker", WorkerDescriptor{RootActiveSessionID: "replacement", SessionFile: file, RootSessionID: &id}, "")
+	replacement.route = WorkerRouteState{Connected: true, SessionReady: true}
+	s.registry.Insert(replacement)
+	if got := s.BindingTarget("old"); got != replacement {
+		t.Fatalf("stale selector resolved to %v, want replacement", got)
+	}
+}

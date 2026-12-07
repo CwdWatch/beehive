@@ -585,12 +585,15 @@ func (s *Supervisor) BindingTarget(selector string) *ResidentWorker {
 	if binding == nil || binding.SessionID == nil || binding.SessionFile == nil {
 		return nil
 	}
-	resident := s.registry.FindBySessionFile(*binding.SessionFile)
-	if resident == nil {
-		return nil
+	var resident *ResidentWorker
+	for _, candidate := range s.registry.ListBySessionFile(*binding.SessionFile) {
+		descriptor := candidate.DescriptorSnapshot()
+		if (candidate.WorkerID == binding.ActiveSessionID || descriptor.RootActiveSessionID == binding.ActiveSessionID) && descriptor.RootSessionID != nil && *descriptor.RootSessionID == *binding.SessionID {
+			resident = candidate
+			break
+		}
 	}
-	descriptor := resident.DescriptorSnapshot()
-	if descriptor.RootSessionID == nil || *descriptor.RootSessionID != *binding.SessionID {
+	if resident == nil {
 		return nil
 	}
 	if resident.RouteState().End != WorkerLive {
