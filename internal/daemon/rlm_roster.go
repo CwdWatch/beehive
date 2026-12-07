@@ -1,6 +1,11 @@
 package daemon
 
-import "path/filepath"
+import (
+	"encoding/json"
+	"path/filepath"
+
+	"github.com/csmoke66/beehive/internal/types"
+)
 
 type RLMChildMetadata struct{ SpawnCode, RLMParentNodeID, ParentSessionID *string }
 type RosterWalkRoot struct {
@@ -108,10 +113,32 @@ func WalkPassiveRLMChildren(ledger *RLMChildLedger, roots []RosterWalkRoot) ([]P
 	return walked, nil
 }
 
-func PassiveChildSummary(child PassiveRLMChild) map[string]any {
+type passiveSummary map[string]any
+
+func (row passiveSummary) MarshalJSON() ([]byte, error) {
+	object := types.NewOrderedObject()
+	for _, key := range []string{"id", "lifecycle", "activity", "isSessionActive", "activeSessionId", "sessionId", "sessionFile", "sessionName", "cwd", "isStreaming", "isCompacting", "attachedClients", "messageCount", "sessionActions", "created", "modified", "lastActivityAt", "firstMessage", "runtimeKind", "parentSessionPath", "rlmDepth", "rlmChildId", "rlmParentNodeId", "parentActiveSessionId", "parentSessionId", "spawnCode", "thinkingLevel", "usage"} {
+		value, ok := row[key]
+		if !ok {
+			continue
+		}
+		raw, err := json.Marshal(value)
+		if err != nil {
+			return nil, err
+		}
+		object.Set(key, raw)
+	}
+	return json.Marshal(object)
+}
+
+func PassiveChildSummary(child PassiveRLMChild) passiveSummary {
 	info := child.Info
 	id := info["id"]
-	row := map[string]any{"id": id, "lifecycle": InactiveLifecycle(stringPtr(info["state"]), rosterIntValue(info["messageCount"])), "activity": "idle", "isSessionActive": false, "activeSessionId": id, "sessionId": id, "sessionFile": info["path"], "sessionName": info["name"], "cwd": info["cwd"], "isStreaming": false, "isCompacting": false, "attachedClients": 0, "messageCount": info["messageCount"], "sessionActions": map[string]any{"queuedCount": 0, "steering": []any{}, "followUps": []any{}}, "created": info["created"], "modified": info["modified"], "lastActivityAt": info["modified"], "firstMessage": info["firstMessage"], "runtimeKind": "subagent", "parentSessionPath": child.Edge.Parent, "rlmDepth": child.Edge.Depth, "rlmChildId": child.Edge.ChildID, "rlmParentNodeId": child.Edge.ChildID}
+	row := map[string]any{"id": id, "lifecycle": InactiveLifecycle(stringPtr(info["state"]), rosterIntValue(info["messageCount"])), "activity": "idle", "isSessionActive": false, "activeSessionId": id, "sessionId": id, "sessionFile": info["path"], "sessionName": info["name"], "cwd": info["cwd"], "isStreaming": false, "isCompacting": false, "attachedClients": 0, "messageCount": info["messageCount"], "sessionActions": struct {
+		QueuedCount int   `json:"queuedCount"`
+		Steering    []any `json:"steering"`
+		FollowUps   []any `json:"followUps"`
+	}{0, []any{}, []any{}}, "created": info["created"], "modified": info["modified"], "lastActivityAt": info["modified"], "firstMessage": info["firstMessage"], "runtimeKind": "subagent", "parentSessionPath": child.Edge.Parent, "rlmDepth": child.Edge.Depth, "rlmChildId": child.Edge.ChildID, "rlmParentNodeId": child.Edge.ChildID}
 	if child.ParentActiveSessionID != nil {
 		row["parentActiveSessionId"] = *child.ParentActiveSessionID
 	}
@@ -129,7 +156,7 @@ func PassiveChildSummary(child PassiveRLMChild) map[string]any {
 			row[field] = v
 		}
 	}
-	return row
+	return passiveSummary(row)
 }
 func rosterStringPointer(v any) *string {
 	s, ok := v.(string)
