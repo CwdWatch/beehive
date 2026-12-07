@@ -240,6 +240,11 @@ source and release policy. Record those separately against the same candidate.
   clients or replay of intervening events. Live-list outputs matched byte for
   byte for both clients on each supervisor, but the Go list included two zero
   context-health counters absent from the tested Rust snapshot.
+- [x] A follow-up private wire experiment reused the Go `52a2d65e9` fixture
+  binary and prebuilt Rust reference. A detached rename advanced the cursor from
+  0 to 1 on both; attach with the old cursor reported `event_replay_not_available`
+  and returned both saved messages and the new summary name. No intervening
+  event was replayed. This did not exercise native clients.
 - [ ] Verify the remaining RPC, MCP, provider HTTP, and web protocol variants,
   including live list byte parity across supervisors and cross-binary attach.
 
