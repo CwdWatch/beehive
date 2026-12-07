@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"bytes"
 	"encoding/json"
 	"reflect"
 	"testing"
@@ -39,7 +40,9 @@ func TestTurnEndWirePayload(t *testing.T) {
 			t.Fatalf("event=%+v ok=%v err=%v", event, ok, err)
 		}
 		var got map[string]any
-		if err := json.Unmarshal(event.Payload, &got); err != nil {
+		decoder := json.NewDecoder(bytes.NewReader(event.Payload))
+		decoder.UseNumber()
+		if err := decoder.Decode(&got); err != nil {
 			t.Fatal(err)
 		}
 		msg, err := sessionWireValue(message)
