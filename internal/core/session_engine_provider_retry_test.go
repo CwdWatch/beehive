@@ -18,6 +18,16 @@ func TestProviderRetryDelayHonorsRetryAfterAndCap(t *testing.T) {
 	}
 }
 
+func TestProviderFailureIntegerDetails(t *testing.T) {
+	message := &agent.AssistantMessage{Diagnostics: []agent.AssistantMessageDiagnostic{{Kind: "provider_stream_failure", Details: map[string]any{"kind": "overloaded", "status": 529, "retryAfterMs": 61000}}}}
+	if got := ProviderStreamFailureStatus(message); got != 529 {
+		t.Errorf("status = %d, want 529", got)
+	}
+	if got := ProviderStreamFailureRetryAfterMS(message); got != 61000 {
+		t.Errorf("retry-after = %d, want 61000", got)
+	}
+}
+
 func TestProviderRetryStopsForContextOverflow(t *testing.T) {
 	message := "prompt is too long"
 	failure := &agent.AssistantMessage{Content: []agent.AssistantContent{}, StopReason: agent.StopReasonError, ErrorMessage: &message,

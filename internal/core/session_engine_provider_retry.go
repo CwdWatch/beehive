@@ -96,6 +96,10 @@ func ProviderStreamFailureRetryAfterMS(m *agent.AssistantMessage) uint64 {
 			}
 		case uint64:
 			return v
+		case int:
+			if v >= 0 {
+				return uint64(v)
+			}
 		}
 	}
 	return 0
@@ -109,6 +113,10 @@ func ProviderStreamFailureStatus(m *agent.AssistantMessage) uint16 {
 			}
 		case uint64:
 			if v <= 65535 {
+				return uint16(v)
+			}
+		case int:
+			if v >= 0 && v <= 65535 {
 				return uint16(v)
 			}
 		}
