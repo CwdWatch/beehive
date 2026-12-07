@@ -140,6 +140,7 @@ func NewWorker(config WorkerConfig, engine SessionEngine) *Worker {
 		agentEngine.config.CronStore.Store.OnHeartbeatChange(func() { events.Send(HeartbeatsChangedFrame()) })
 		store := &workerCronJobStore{AgentCronJobStore: agentEngine.config.CronStore.Store}
 		jobs := NewScheduledJobs(store, hooks)
+		jobs.SetHeartbeatInboxRoute(w)
 		agentEngine.config.CronStore.Scheduled = jobs
 		previousMutationHook := agentEngine.config.CronStore.MutationHook
 		agentEngine.config.CronStore.MutationHook = func(mutation core.RlmHeartbeatMutation) {

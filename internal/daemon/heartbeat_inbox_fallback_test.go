@@ -1,0 +1,80 @@
+package daemon
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/csmoke66/beehive/internal/core"
+)
+
+type fallbackTestQueue struct {
+	calls []core.AgentCronJob
+	err   error
+}
+
+func (*fallbackTestQueue) Activity() core.HeartbeatSessionActivity {
+	return core.HeartbeatSessionActivity{}
+}
+func (*fallbackTestQueue) PersistedTargetGone(core.AgentCronJob) bool { return false }
+func (q *fallbackTestQueue) QueueScheduledFire(_ context.Context, job core.AgentCronJob) (ScheduledJobOutcome, error) {
+	q.calls = append(q.calls, job)
+	return ScheduledJobSkipped, q.err
+}
+func (*fallbackTestQueue) BeginDispatch(core.AgentCronDispatch) func()                  { return func() {} }
+func (*fallbackTestQueue) RemoveQueuedHeartbeat(core.AgentCronJob, HeartbeatInboxRoute) {}
+func (*fallbackTestQueue) OnScheduledJobError(core.AgentCronJob, error)                 {}
+func (*fallbackTestQueue) NowMillis() uint64                                            { return 0 }
+
+type fallbackTestRoute struct {
+	calls []core.AgentCronJob
+	admit bool
+}
+
+func (r *fallbackTestRoute) RouteHeartbeatFire(job core.AgentCronJob) bool {
+	r.calls = append(r.calls, job)
+	return r.admit
+}
+func (*fallbackTestRoute) WithdrawHeartbeat(string) bool { return false }
+
+func TestHeartbeatInboxFallbackAndPlainJobBypass(t *testing.T) {
+	source := "heartbeat"
+	heartbeat := core.AgentCronJob{ID: "heartbeat", Source: &source}
+	plain := core.AgentCronJob{ID: "plain"}
+	sentinel := errors.New("direct queue result")
+	for _, tc := range []struct {
+		name           string
+		job            core.AgentCronJob
+		route          *fallbackTestRoute
+		wantRouteCalls int
+		wantDirect     bool
+	}{
+		{"unavailable inbox", heartbeat, nil, 0, true},
+		{"disabled inbox", heartbeat, &fallbackTestRoute{}, 1, true},
+		{"admitted heartbeat", heartbeat, &fallbackTestRoute{admit: true}, 1, false},
+		{"plain job bypasses inbox", plain, &fallbackTestRoute{admit: true}, 0, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			queue := &fallbackTestQueue{err: sentinel}
+			hooks := NewQueueHooks(queue)
+			if tc.route != nil {
+				hooks.SetHeartbeatInboxRoute(tc.route)
+			}
+			outcome, err := hooks.QueueScheduledFire(context.Background(), tc.job)
+			routeCalls := 0
+			if tc.route != nil {
+				routeCalls = len(tc.route.calls)
+			}
+			if routeCalls != tc.wantRouteCalls {
+				t.Fatalf("route calls = %d, want %d", routeCalls, tc.wantRouteCalls)
+			}
+			if tc.wantDirect {
+				if len(queue.calls) != 1 || queue.calls[0].ID != tc.job.ID || outcome != ScheduledJobSkipped || !errors.Is(err, sentinel) {
+					t.Fatalf("direct calls = %v, outcome = %v, error = %v", queue.calls, outcome, err)
+				}
+			} else if len(queue.calls) != 0 || outcome != ScheduledJobRan || err != nil {
+				t.Fatalf("direct calls = %v, outcome = %v, error = %v", queue.calls, outcome, err)
+			}
+		})
+	}
+}
