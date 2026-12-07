@@ -227,3 +227,18 @@ func TestRPCLiveSessionStatsInMemorySession(t *testing.T) {
 		t.Fatalf("context window mismatch: %#v", contextUsage)
 	}
 }
+
+func TestRPCSessionStatsCostIsFloatOnWire(t *testing.T) {
+	manager := core.NewSessionManager(t.TempDir())
+	raw, err := json.Marshal(rpcLiveSessionStats(manager, nil, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stats map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &stats); err != nil {
+		t.Fatal(err)
+	}
+	if string(stats["cost"]) != "0.0" {
+		t.Fatalf("cost = %s, want 0.0", stats["cost"])
+	}
+}

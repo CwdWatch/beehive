@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/csmoke66/beehive/internal/core"
@@ -404,7 +406,17 @@ func rpcLiveSessionStats(manager *core.SessionManager, messages []json.RawMessag
 	if file := manager.GetSessionFile(); file != nil {
 		sessionFile = *file
 	}
-	result := map[string]any{"sessionFile": sessionFile, "sessionId": manager.GetSessionID(), "userMessages": counts["userMessages"], "assistantMessages": counts["assistantMessages"], "toolCalls": counts["toolCalls"], "toolResults": counts["toolResults"], "totalMessages": counts["userMessages"] + counts["assistantMessages"], "tokens": map[string]uint64{"input": spend.Input, "output": spend.Output, "cacheRead": spend.CacheRead, "cacheWrite": spend.CacheWrite, "total": spend.Input + spend.Output + spend.CacheRead + spend.CacheWrite}, "cost": spend.Cost.Total}
+	var cost any = spend.Cost.Total
+	if math.IsInf(spend.Cost.Total, 0) || math.IsNaN(spend.Cost.Total) {
+		cost = nil
+	} else if math.Trunc(spend.Cost.Total) == spend.Cost.Total {
+		encoded := strconv.FormatFloat(spend.Cost.Total, 'g', -1, 64)
+		if !strings.ContainsAny(encoded, ".eE") {
+			encoded += ".0"
+		}
+		cost = json.Number(encoded)
+	}
+	result := map[string]any{"sessionFile": sessionFile, "sessionId": manager.GetSessionID(), "userMessages": counts["userMessages"], "assistantMessages": counts["assistantMessages"], "toolCalls": counts["toolCalls"], "toolResults": counts["toolResults"], "totalMessages": counts["userMessages"] + counts["assistantMessages"], "tokens": map[string]uint64{"input": spend.Input, "output": spend.Output, "cacheRead": spend.CacheRead, "cacheWrite": spend.CacheWrite, "total": spend.Input + spend.Output + spend.CacheRead + spend.CacheWrite}, "cost": cost}
 	if contextWindow > 0 {
 		anchor := -1
 		var usage json.RawMessage
