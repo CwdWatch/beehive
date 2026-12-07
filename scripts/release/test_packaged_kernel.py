@@ -57,6 +57,7 @@ class PackagedKernelEnvironmentTest(unittest.TestCase):
 
                 def run(command, *, env, **kwargs):
                     actual["runtime_file"] = str(Path(env["BEEHIVE_KERNEL_VENV"]) / "lib/rlm/__init__.py")
+                    actual.setdefault("prefix", env["BEEHIVE_KERNEL_VENV"])
                     script = json.loads(env["BEEHIVE_FAUX_SCRIPT"])
                     self.assertEqual(script["responses"][0]["content"][0]["arguments"]["code"], PROBE)
                     message = {"toolCallId": "release-python", "role": "toolResult",
@@ -69,6 +70,10 @@ class PackagedKernelEnvironmentTest(unittest.TestCase):
                     "scripts.release.verify_packaged_kernel.subprocess.run", side_effect=run
                 ):
                     verify(binary)
+                    actual["prefix"] = "/outside/kernel"
+                    with self.assertRaises(SystemExit):
+                        verify(binary)
+                    del actual["prefix"]
                     for key in ("runtime", "skill"):
                         correct = actual[key]
                         actual[key] = "/outside/package"
@@ -92,6 +97,7 @@ class PackagedKernelEnvironmentTest(unittest.TestCase):
 
             def run(command, *, env, **kwargs):
                 actual = {"runtime": runtime.as_uri(),
+                          "prefix": env["BEEHIVE_KERNEL_VENV"],
                           "runtime_file": str(Path(env["BEEHIVE_KERNEL_VENV"]) / "lib/rlm/__init__.py"),
                           "skill": str(package / "skills/compact/src/compact/__init__.py")}
                 message = {"toolCallId": "release-python", "role": "toolResult",

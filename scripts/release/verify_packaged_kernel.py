@@ -13,10 +13,10 @@ import tomllib
 
 TOOL_ID = "release-python"
 PROBE = (
-    "import json, importlib.metadata, compact, rlm; "
+    "import json, importlib.metadata, sys, compact, rlm; "
     "print(json.dumps({'runtime': json.loads(importlib.metadata.distribution("
     "'beehive-runtime').read_text('direct_url.json'))['url'], "
-    "'runtime_file': rlm.__file__, 'skill': compact.__file__}))"
+    "'runtime_file': rlm.__file__, 'skill': compact.__file__, 'prefix': sys.prefix}))"
 )
 FAUX_SCRIPT = {
     "responses": [
@@ -118,6 +118,8 @@ def verify(binary: Path, *, uv_cache_dir: Path | None = None,
         and messages[0].get("isError") is False
         and isinstance(actual, dict)
         and {key: actual.get(key) for key in expected} == expected
+        and isinstance(actual.get("prefix"), str)
+        and Path(actual["prefix"]).resolve() == (root / "kernel").resolve()
         and isinstance(actual.get("runtime_file"), str)
         and Path(actual["runtime_file"]).resolve().is_relative_to((root / "kernel").resolve())
     ):
