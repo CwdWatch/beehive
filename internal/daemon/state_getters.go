@@ -4,6 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"sort"
+
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 // ConnectionStateInputs are captured under one worker-core snapshot and
@@ -18,8 +21,31 @@ type ConnectionStateInputs struct {
 	ContextUsage            json.RawMessage
 }
 
-func assembleConnectionState(in ConnectionStateInputs) map[string]json.RawMessage {
-	out := make(map[string]json.RawMessage, len(in.Values)+7)
+type connectionState map[string]json.RawMessage
+
+func (state connectionState) MarshalJSON() ([]byte, error) {
+	order := []string{"activeSessionId", "cwd", "model", "thinkingLevel", "serviceTier", "availableThinkingLevels", "isStreaming", "isCompacting", "isBashRunning", "retryAttempt", "steeringMode", "followUpMode", "sessionFile", "sessionId", "sessionName", "sessionDir", "leafId", "autoCompactionEnabled", "messageCount", "sessionActions", "compactionCount", "goal", "scopedModels", "activeToolNames", "contextUsage"}
+	object := types.NewOrderedObject()
+	for _, key := range order {
+		if value, ok := state[key]; ok {
+			object.Set(key, value)
+		}
+	}
+	var extra []string
+	for key := range state {
+		if _, ok := object.Values[key]; !ok {
+			extra = append(extra, key)
+		}
+	}
+	sort.Strings(extra)
+	for _, key := range extra {
+		object.Set(key, state[key])
+	}
+	return object.MarshalJSON()
+}
+
+func assembleConnectionState(in ConnectionStateInputs) connectionState {
+	out := make(connectionState, len(in.Values)+7)
 	for key, value := range in.Values {
 		out[key] = value
 	}
