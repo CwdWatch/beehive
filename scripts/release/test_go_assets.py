@@ -193,6 +193,49 @@ class GoAssetPromotion(unittest.TestCase):
 
 
 class SourceTreeInputs(unittest.TestCase):
+    def test_source_archive_excludes_rust_inputs_and_is_deterministic(self):
+        release_dir = Path(__file__).resolve().parent
+        sys.path.insert(0, str(release_dir))
+        try:
+            from assemble_source import export_tree, pack_source_tarball
+        finally:
+            sys.path.pop(0)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            repo = root / "repo"
+            repo.mkdir()
+            subprocess.run(["git", "init", "-q", str(repo)], check=True)
+            files = {
+                "go.mod": "module example\n",
+                "cmd/beehive/main.go": "package main\n",
+                ".cargo/config.toml": "rust config\n",
+                "Cargo.toml": "rust workspace\n",
+                "Cargo.lock": "rust lock\n",
+                "crates/example/src/lib.rs": "rust code\n",
+                "deny.toml": "rust policy\n",
+                "vendor/example/lib.rs": "rust vendor\n",
+            }
+            for name, contents in files.items():
+                path = repo / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(contents)
+            subprocess.run(["git", "-C", str(repo), "add", "."], check=True)
+            subprocess.run(["git", "-C", str(repo), "-c", "user.name=Test", "-c",
+                            "user.email=test@example.invalid", "commit", "-qm", "fixture"], check=True)
+            (repo / "go.mod").write_text("uncommitted change\n")
+            archives = []
+            for index in range(2):
+                staging = root / f"stage-{index}"
+                staging.mkdir()
+                export_tree(repo, staging)
+                archive = root / f"source-{index}.tar.gz"
+                pack_source_tarball(staging, archive)
+                archives.append(archive.read_bytes())
+            self.assertEqual(archives[0], archives[1])
+            with tarfile.open(fileobj=io.BytesIO(archives[0]), mode="r:gz") as archive:
+                self.assertEqual(archive.getnames(), ["cmd", "cmd/beehive", "cmd/beehive/main.go", "go.mod"])
+                self.assertEqual(archive.extractfile("go.mod").read(), b"module example\n")
+
     def test_go_source_tree_does_not_require_rust_workspace(self):
         release_dir = Path(__file__).resolve().parent
         sys.path.insert(0, str(release_dir))

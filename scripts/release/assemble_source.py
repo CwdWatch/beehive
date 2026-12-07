@@ -51,7 +51,8 @@ discipline as assemble_artifacts.pack_tarball, so two assemblies of the
 same commit produce byte-identical archives. The staged content is the
 committed tree (`git archive`), so a dirty worktree never leaks into the
 tarball, and the packed modes derive from the git tree's exec bits — a host
-umask (extraction or catalog-asset copy) cannot shift them.
+umask (extraction or catalog-asset copy) cannot shift them. Legacy Rust
+workspace inputs are excluded from the Go source archive.
 """
 
 from __future__ import annotations
@@ -84,6 +85,11 @@ from assemble_artifacts import (
 # suffix hard-fails here (the release workflow gates the assemble step to
 # stable tags; this validation keeps the script itself honest).
 BARE_VERSION_RE = re.compile(r"^\d+\.\d+\.\d+$")
+
+# Legacy Rust workspace inputs are not part of the Go source release.
+RUST_TREE_ENTRIES = frozenset(
+    (".cargo", "Cargo.toml", "Cargo.lock", "crates", "deny.toml", "vendor")
+)
 
 # The tagged tree must contain the Go module, its embedded assets, and the
 # shipped payload installed beside the binary. Rust workspace files are not
@@ -148,6 +154,8 @@ def export_tree(repo_root: Path, staging: Path) -> None:
         for member in archive.getmembers():
             if member.name.startswith("/") or ".." in Path(member.name).parts:
                 fail(f"git archive carries an escaping member {member.name!r}")
+            if Path(member.name).parts[0] in RUST_TREE_ENTRIES:
+                continue
             target = staging / member.name
             if member.isdir():
                 target.mkdir(parents=True, exist_ok=True)
