@@ -60,3 +60,17 @@ func TestParseKernelProtocolNullValues(t *testing.T) {
 		t.Fatalf("array error = %v", err)
 	}
 }
+
+func TestParseKernelErrorDefaultsToEmptyTraceback(t *testing.T) {
+	for _, line := range []string{
+		`{"event":"error"}`,
+		`{"event":"error","traceback":null}`,
+		`{"event":"error","traceback":[null,42]}`,
+	} {
+		got, err := ParseEvent(line)
+		want := Event{Kind: "error", Data: []byte("null"), Ename: "Error", Traceback: []string{}}
+		if err != nil || !reflect.DeepEqual(got, want) {
+			t.Errorf("ParseEvent(%s) = %#v, %v; want %#v", line, got, err, want)
+		}
+	}
+}

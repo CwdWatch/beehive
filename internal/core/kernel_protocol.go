@@ -143,6 +143,7 @@ func ParseEvent(line string) (Event, error) {
 			return Event{}, fmt.Errorf("host_request frame without id: %s", clipProtocol(line))
 		}
 	case "error":
+		e.Traceback = []string{}
 		e.Ename = readString("ename", "Error")
 		e.Evalue = readString("evalue", "")
 		var rawTraceback []json.RawMessage
