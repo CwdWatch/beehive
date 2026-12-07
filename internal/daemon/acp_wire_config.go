@@ -102,13 +102,13 @@ func AcpValidateThinkingChoice(value string, levels []string) error {
 }
 
 // AcpPublishConfigOptions emits only changed picker state and records it atomically.
-func AcpPublishConfigOptions(published *[]SessionConfigOption, options []SessionConfigOption, producer *AcpUpdateProducer, turn uint64) bool {
+func AcpPublishConfigOptions(published *[]SessionConfigOption, options []SessionConfigOption, producer *AcpUpdateProducer, _ uint64) bool {
 	if (len(*published) == 0 && len(options) == 0) || reflect.DeepEqual(*published, options) {
 		return false
 	}
 	*published = append([]SessionConfigOption{}, options...)
 	value := map[string]any{"sessionUpdate": "config_option_update", "configOptions": options}
-	return producer.Publish(value, turn, BeehiveEvent, nil)
+	return producer.Publish(value, 0, BeehiveEvent, nil)
 }
 
 // AcpConfigWire abstracts the worker requests used by the config picker.

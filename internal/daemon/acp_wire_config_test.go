@@ -94,6 +94,24 @@ func TestAcpWireConfigValidatesAvailableChoices(t *testing.T) {
 	}
 }
 
+func TestAcpConfigRefreshIsConnectionScoped(t *testing.T) {
+	sink := make(AcpFrameSink, 1)
+	producer := NewAcpUpdateProducer("saved", sink)
+	producer.CommitSessionNewResponse()
+	defer producer.Close()
+	wire := &acpConfigFixture{current: "old"}
+	if _, err := AcpRefreshWireConfig(wire, "active", &AcpHostedConfig{}, producer, 7); err != nil {
+		t.Fatal(err)
+	}
+	frame := <-sink
+	params := frame["params"].(map[string]any)
+	update := params["update"].(map[string]any)
+	meta := update["_meta"].(map[string]any)[BeehiveMetaNamespace].(map[string]any)
+	if got := meta["promptTurnId"]; got != float64(0) {
+		t.Fatalf("config update promptTurnId = %v, want 0", got)
+	}
+}
+
 func TestAcpPickerOptionsFromStateDiscardsMalformedThinkingLevels(t *testing.T) {
 	state := map[string]any{
 		"model":                   map[string]any{"id": "m", "name": "Model", "provider": "p"},
