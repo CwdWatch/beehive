@@ -40,6 +40,22 @@ func TestAcpHistoryReplayOrder(t *testing.T) {
 	}
 }
 
+func TestAcpHistoryCompletedToolTurn(t *testing.T) {
+	messages := []map[string]any{
+		{"role": "assistant", "content": []any{map[string]any{"type": "toolCall", "id": "call-1", "name": "python_repl", "arguments": map[string]any{"code": "1+1"}}}},
+		{"role": "toolResult", "toolCallId": "call-1", "toolName": "python_repl", "content": []any{map[string]any{"type": "text", "text": "2"}}, "isError": false},
+	}
+	got := AcpHistoryUpdates(messages, &AcpWireMappingState{})
+	encoded, err := json.Marshal(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = `[{"kind":"execute","rawInput":{"code":"1+1"},"sessionUpdate":"tool_call","status":"in_progress","title":"Python cell","toolCallId":"call-1"},{"content":[{"type":"content","content":{"type":"text","text":"2"}}],"sessionUpdate":"tool_call_update","status":"completed","toolCallId":"call-1"}]`
+	if string(encoded) != want {
+		t.Fatalf("got %s, want %s", encoded, want)
+	}
+}
+
 func TestAcpHistoryToolInputPreservesNullAndNonStringCode(t *testing.T) {
 	messages := []map[string]any{{"role": "assistant", "content": []any{
 		map[string]any{"type": "toolCall", "id": "a", "name": "bash"},
