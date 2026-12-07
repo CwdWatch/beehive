@@ -30,3 +30,36 @@ func TestPersistAppendedSeparatesUnterminatedSessionTail(t *testing.T) {
 		t.Fatalf("reopened branch = %+v, want root then %s", branch, id)
 	}
 }
+
+func TestWindowedSessionStateAfterAppendAndHydration(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "session.jsonl")
+	data := `{"type":"session","version":3,"id":"fixture","timestamp":"t","cwd":"/"}` + "\n" +
+		`{"type":"session_state","id":"root","parentId":null,"timestamp":"t","state":{"status":"archived"}}` + "\n" +
+		`{"type":"message","id":"msg","parentId":"root","timestamp":"t","message":{"role":"user","content":"hello","timestamp":1}}` + "\n"
+	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	store, err := OpenSessionFileWindowed(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(store.ClearWindowView)
+	window, ok := store.windowView()
+	if !ok {
+		t.Fatal("fixture did not open a window")
+	}
+	store.AppendSessionState("active")
+	if got := store.SessionState(); got == nil || *got != "active" {
+		t.Fatalf("windowed state = %v, want active", got)
+	}
+	full, err := OpenSessionFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	full.mergeWindowTail(store.Entries[window.LoadedEntries:])
+	store.Entries, store.byID, store.chain = full.Entries, full.byID, full.chain
+	store.ClearWindowView()
+	if got := store.SessionState(); got == nil || *got != "active" {
+		t.Fatalf("hydrated state = %v, want active", got)
+	}
+}

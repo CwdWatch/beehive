@@ -116,11 +116,12 @@ func (s *SessionFile) SessionName() *string {
 
 // SessionState reads the latest lifecycle status on the active branch.
 func (s *SessionFile) SessionState() *string {
-	if w, ok := s.windowView(); ok && w.State != nil {
-		return w.State
-	}
+	window, windowed := s.windowView()
 	branch := s.BranchView()
 	for i := len(branch) - 1; i >= 0; i-- {
+		if windowed && window.State != nil && s.byID[branch[i].ID] < window.LoadedEntries {
+			break
+		}
 		if branch[i].Type != "session_state" {
 			continue
 		}
@@ -131,6 +132,9 @@ func (s *SessionFile) SessionState() *string {
 		if status != "" {
 			return &status
 		}
+	}
+	if windowed {
+		return window.State
 	}
 	return nil
 }
