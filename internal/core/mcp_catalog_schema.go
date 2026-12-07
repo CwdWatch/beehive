@@ -400,14 +400,20 @@ func serverIDValid(s string) bool {
 }
 func ParsePluginsCatalog(data []byte) (PluginsCatalog, error) {
 	var out PluginsCatalog
+	var envelope struct {
+		Version uint8              `json:"version"`
+		Counts  *CatalogCounts     `json:"counts"`
+		Entries *[]McpServiceEntry `json:"entries"`
+	}
 	d := json.NewDecoder(bytes.NewReader(data))
 	d.DisallowUnknownFields()
-	if err := d.Decode(&out); err != nil {
+	if err := d.Decode(&envelope); err != nil || envelope.Counts == nil || envelope.Entries == nil {
 		return out, fmt.Errorf("catalog is not a valid catalog document")
 	}
 	if err := d.Decode(new(any)); err != io.EOF {
 		return out, fmt.Errorf("catalog is not a valid catalog document")
 	}
+	out = PluginsCatalog{Version: envelope.Version, Counts: *envelope.Counts, Entries: *envelope.Entries}
 	if out.Version != 1 && out.Version != 2 {
 		return out, fmt.Errorf("catalog has unsupported version %d", out.Version)
 	}

@@ -10,6 +10,22 @@ import (
 
 const validCatalog = `{"version":2,"counts":{},"entries":[{"server":"example","service":"example","label":"Example","url":"https://example.com/mcp","aliases":[],"transport":{"type":"http","url":"https://example.com/mcp"},"auth":{"strategy":"oauth","clientRegistration":"dynamic"},"setup":{"status":"ready","readiness":"prime-restricted"},"verification":{"status":"metadata-reviewed"},"legacyBuiltin":false,"provenance":[{"source":"prime"}]}]}`
 
+func TestParsePluginsCatalogRequiresEnvelopeCountsAndEntries(t *testing.T) {
+	for _, payload := range []string{
+		`{"version":2,"entries":[]}`,
+		`{"version":2,"counts":null,"entries":[]}`,
+		`{"version":2,"counts":{}}`,
+		`{"version":2,"counts":{},"entries":null}`,
+	} {
+		if _, err := ParsePluginsCatalog([]byte(payload)); err == nil {
+			t.Errorf("accepted incomplete envelope %s", payload)
+		}
+	}
+	if _, err := ParsePluginsCatalog([]byte(`{"version":2,"counts":{},"entries":[]}`)); err != nil {
+		t.Fatalf("valid empty catalog rejected: %v", err)
+	}
+}
+
 func TestParsePluginsCatalogAcceptsReadOnlyPrimeAliases(t *testing.T) {
 	catalog, err := ParsePluginsCatalog([]byte(validCatalog))
 	if err != nil {
