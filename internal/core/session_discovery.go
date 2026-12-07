@@ -64,10 +64,13 @@ func normalizeSessionID(s string) string {
 	return cases.Lower(language.Und).String(strings.ReplaceAll(s, "-", ""))
 }
 func ScanSessionHeaders(dir string) []SessionHeaderInfo {
-	entries, e := os.ReadDir(dir)
+	f, e := os.Open(dir)
 	if e != nil {
 		return nil
 	}
+	defer f.Close()
+	// File.ReadDir preserves directory order, as Rust's read_dir does.
+	entries, _ := f.ReadDir(-1)
 	out := []SessionHeaderInfo{}
 	for _, entry := range entries {
 		p := filepath.Join(dir, entry.Name())
