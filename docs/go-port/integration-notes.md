@@ -244,6 +244,18 @@ The same extraction passed the supervised-worker check, seeded Python
 passed at that commit. These checks did not use a live MCP service or test
 cold Python bootstrap.
 
+At `7c2cc0b34`, the Linux x86-64 `1.2.3` archive verified as
+`f51132ffd1fe70f9d5c97a2d4ecc440477b6ed633dcd6a27de9aa1ca0653395d`.
+The same archive passed the worker, seeded Python, and both browser checks.
+The private offline installer and its launcher passed, but the installer
+warned that it could not bootstrap managed Python from an empty cache.
+Linux ARM64 and both macOS targets cross-compiled, without native execution.
+The Rust-free source archive verified as
+`26707ec43e0c255a7568092d83607bc0a6298763a7e31a064acb964125ae6287`.
+Build and vet passed, and all 40 Python runtime files matched Rust and Go.
+The full extracted-source Go suite passed with outbound networking blocked,
+`uv` disabled (no invocations), and the pre-seeded Python mounted read-only.
+
 At `19f04076554574d6578e81b75cd822420f65fbf6`, the Linux x86-64 `1.2.3`
 binary archive built with `make package` and verified as
 `58d9a1e25d9ef06f7af16e7902569f806f52796af4e1f1337ff7d2bc24e720d2`.
