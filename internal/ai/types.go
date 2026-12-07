@@ -136,8 +136,17 @@ func UserBlockPayloadFor(block types.UserContentBlock) UserBlockPayload {
 	if block.Type == "text" {
 		return UserBlockPayload{Kind: "text", Text: block.Text}
 	}
-	if block.Type == "image" {
-		return UserBlockPayload{Kind: "image", Data: block.Data, MimeType: block.MimeType}
+	if block.Type != "image" && block.Type != "video" {
+		var fields map[string]json.RawMessage
+		if json.Unmarshal(block.Raw, &fields) == nil {
+			var text *string
+			if json.Unmarshal(fields["text"], &text) == nil && text != nil {
+				return UserBlockPayload{Kind: "text", Text: *text}
+			}
+		}
+	}
+	if data, mimeType, ok := block.ImageValue(); ok {
+		return UserBlockPayload{Kind: "image", Data: data, MimeType: mimeType}
 	}
 	if block.Type == "video" {
 		return UserBlockPayload{Kind: "video", Data: block.Data, MimeType: block.MimeType}

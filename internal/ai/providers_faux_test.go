@@ -22,6 +22,33 @@ func TestFauxUserBlockTextUsesCanonicalPayload(t *testing.T) {
 	}
 }
 
+func TestFauxMessageUserBlockTextUsesSharedPayload(t *testing.T) {
+	for _, tc := range []struct{ raw, want string }{
+		{`{"type":"other","text":"hello"}`, "hello"},
+		{`{"type":"other","data":"abc","mimeType":"image/png"}`, "[image:image/png:3]"},
+		{`{"type":"other","value":1}`, `{"type":"other","value":1}`},
+	} {
+		var block types.UserContentBlock
+		if err := json.Unmarshal([]byte(tc.raw), &block); err != nil {
+			t.Fatal(err)
+		}
+		if got := fauxMessageUserBlockText(block); got != tc.want {
+			t.Errorf("fauxMessageUserBlockText(%s) = %q, want %q", tc.raw, got, tc.want)
+		}
+	}
+	var block types.UserContentBlock
+	if err := json.Unmarshal([]byte(`{"type":"other","text":"hello"}`), &block); err != nil {
+		t.Fatal(err)
+	}
+	session := "session"
+	state := &fauxState{promptCache: map[string]string{}}
+	ctx := Context{Messages: []types.Message{{Role: "user", User: &types.UserMessage{Content: types.UserContent{Blocks: []types.UserContentBlock{block}}}}}}
+	estimateFauxUsage(types.AssistantMessage{}, ctx, &StreamOptions{SessionID: &session}, state)
+	if got := state.promptCache[session]; got != "\n\nuser:\nhello" {
+		t.Errorf("cached user prompt = %q", got)
+	}
+}
+
 func TestParseFauxScriptResponsesAndToolUseInference(t *testing.T) {
 	script, err := ParseFauxScript(json.RawMessage(`{"modelId":"fixture","responses":[{"content":[{"type":"thinking","thinking":"plan"},{"type":"toolCall","name":"lookup","arguments":{"q":"x"}}]}]}`))
 	if err != nil {

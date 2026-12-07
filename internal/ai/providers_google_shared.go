@@ -330,15 +330,14 @@ func convertGoogleMessages(model *Model, context *Context) []any {
 			texts := make([]string, 0, len(result.Content))
 			images := make([]any, 0)
 			for _, block := range result.Content {
-				payload := UserBlockPayloadFor(block)
-				switch payload.Kind {
+				switch block.Type {
 				case "text":
-					texts = append(texts, payload.Text)
+					texts = append(texts, block.Text)
 				case "video":
 					texts = append(texts, UnsupportedVideoPlaceholder)
 				case "image":
 					if SupportsImageInput(model) {
-						images = append(images, map[string]any{"inlineData": map[string]any{"mimeType": payload.MimeType, "data": payload.Data}})
+						images = append(images, map[string]any{"inlineData": map[string]any{"mimeType": block.MimeType, "data": block.Data}})
 					}
 				}
 			}

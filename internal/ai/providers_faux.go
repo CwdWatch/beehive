@@ -358,7 +358,7 @@ func estimateFauxUsage(m types.AssistantMessage, ctx Context, opts *StreamOption
 		if msg.User != nil {
 			prompt.WriteString(msg.User.Content.Text)
 			for _, b := range msg.User.Content.Blocks {
-				prompt.WriteString("\n" + fauxUserBlockText(b))
+				prompt.WriteString("\n" + fauxMessageUserBlockText(b))
 			}
 		} else if msg.Assistant != nil {
 			for _, b := range msg.Assistant.Content {
@@ -409,6 +409,18 @@ func estimateFauxUsage(m types.AssistantMessage, ctx Context, opts *StreamOption
 	m.Usage = types.Usage{Input: in, Output: out, CacheRead: cr, CacheWrite: cw, TotalTokens: in + out + cr + cw}
 	return m
 }
+func fauxMessageUserBlockText(b types.UserContentBlock) string {
+	payload := UserBlockPayloadFor(b)
+	switch payload.Kind {
+	case "text":
+		return payload.Text
+	case "image", "video":
+		return fmt.Sprintf("[%s:%s:%d]", payload.Kind, payload.MimeType, len(payload.Data))
+	default:
+		return payload.Opaque
+	}
+}
+
 func fauxUserBlockText(b types.UserContentBlock) string {
 	switch b.Type {
 	case "text":

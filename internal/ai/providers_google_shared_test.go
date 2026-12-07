@@ -16,7 +16,7 @@ func TestConvertGoogleMessagesPreservesValidSignaturesAndGroupsFunctionResponses
 	context := &Context{Messages: []types.Message{
 		{User: &types.UserMessage{Content: types.UserContent{Text: "hello"}}},
 		{Assistant: &types.AssistantMessage{Provider: APIGoogleGenerativeAI, Model: "gemini-3-pro", Content: []types.AssistantContentBlock{{Type: "thinking", Thinking: &types.ThinkingContent{Thinking: "plan", ThinkingSignature: &signature}}, {Type: "toolCall", ToolCall: &types.ToolCall{ID: "call-1", Name: "lookup", Arguments: args, ThoughtSignature: &signature}}, {Type: "toolCall", ToolCall: &types.ToolCall{ID: "call-2", Name: "lookup", Arguments: args}}}}},
-		{ToolResult: &types.ToolResultMessage{ToolCallID: "call-1", ToolName: "lookup", Content: []types.UserContentBlock{{Type: "text", Text: "first"}}}},
+		{ToolResult: &types.ToolResultMessage{ToolCallID: "call-1", ToolName: "lookup", Content: []types.UserContentBlock{{Type: "text", Text: "first"}, {Raw: json.RawMessage(`{"type":"unknown","text":"not tool output"}`)}}}},
 		{ToolResult: &types.ToolResultMessage{ToolCallID: "call-2", ToolName: "lookup", Content: []types.UserContentBlock{{Type: "text", Text: "second"}}}},
 	}}
 	got := convertGoogleMessages(model, context)

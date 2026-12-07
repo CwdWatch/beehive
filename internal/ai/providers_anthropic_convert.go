@@ -26,15 +26,16 @@ func normalizeToolCallID(id string) string {
 func convertAnthropicBlocksArray(content []UserContentBlock) []any {
 	blocks := make([]any, 0, len(content))
 	for _, b := range content {
-		switch b.Type {
+		payload := UserBlockPayloadFor(b)
+		switch payload.Kind {
 		case "text":
-			blocks = append(blocks, map[string]any{"type": "text", "text": SanitizeSurrogates(b.Text)})
+			blocks = append(blocks, map[string]any{"type": "text", "text": SanitizeSurrogates(payload.Text)})
 		case "image":
-			blocks = append(blocks, map[string]any{"type": "image", "source": map[string]any{"type": "base64", "media_type": b.MimeType, "data": b.Data}})
+			blocks = append(blocks, map[string]any{"type": "image", "source": map[string]any{"type": "base64", "media_type": payload.MimeType, "data": payload.Data}})
 		case "video":
 			blocks = append(blocks, map[string]any{"type": "text", "text": "(video omitted: this provider does not support video input)"})
 		default:
-			blocks = append(blocks, map[string]any{"type": "text", "text": SanitizeSurrogates(opaqueUserContentText(b.Raw))})
+			blocks = append(blocks, map[string]any{"type": "text", "text": SanitizeSurrogates(payload.Opaque)})
 		}
 	}
 	return blocks

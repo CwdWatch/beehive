@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"reflect"
 	"testing"
+
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 func TestAnthropicOpaqueContentCanonicalText(t *testing.T) {
@@ -20,6 +22,24 @@ func TestAnthropicOpaqueContentCanonicalText(t *testing.T) {
 	want := []any{wantBlock, map[string]any{"type": "image", "source": map[string]any{"type": "base64", "media_type": "image/png", "data": "AA=="}}}
 	if got := convertContentBlocks([]UserContentBlock{block, image}); !reflect.DeepEqual(got, want) {
 		t.Errorf("tool blocks = %#v, want %#v", got, want)
+	}
+}
+
+func TestAnthropicRawUserBlockProjection(t *testing.T) {
+	var blocks []UserContentBlock
+	err := json.Unmarshal([]byte(`[{"type":"custom","text":"hello","data":"ignored","mimeType":"image/png"},{"type":"custom","data":"AA==","mimeType":"image/png"},{"type":"custom","text":"  "},{"type":"custom","value":1}]`), &blocks)
+	if err != nil {
+		t.Fatal(err)
+	}
+	context := Context{Messages: []types.Message{{Role: "user", User: &types.UserMessage{Content: types.UserContent{Blocks: blocks}}}}}
+	got := ConvertMessages(&context, &Model{ID: "claude", Provider: "anthropic"}, false, nil)
+	want := []any{map[string]any{"role": "user", "content": []any{
+		map[string]any{"type": "text", "text": "hello"},
+		map[string]any{"type": "image", "source": map[string]any{"type": "base64", "media_type": "image/png", "data": "AA=="}},
+		map[string]any{"type": "text", "text": `{"type":"custom","value":1}`},
+	}}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %#v, want %#v", got, want)
 	}
 }
 
