@@ -1181,6 +1181,7 @@ func (e *AgentSessionEngine) ConfigureRLMIdentity(identity RlmSessionIdentity) e
 	e.wiringMu.Unlock()
 	if e.children != nil {
 		e.children.SetIdentity(ParentIdentity{RLMDepth: identity.RLMDepth, RLMMaxDepth: runtimeDepth, CWD: identity.CWD, SessionID: identity.SessionID, SessionFile: identity.SessionFile, Thinking: identity.Thinking, ChildScript: identity.ChildScript})
+		e.children.reopenWorkflows()
 	}
 	if identity.Thinking != nil {
 		e.modelSelection.Configure(EngineModelSelection{Thinking: identity.Thinking})

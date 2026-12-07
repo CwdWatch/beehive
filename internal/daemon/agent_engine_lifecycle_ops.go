@@ -97,6 +97,9 @@ func (e *AgentSessionEngine) CloseRlmChildren(reason string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
+	if err := e.children.cancelAndWaitWorkflows(ctx); err != nil {
+		return fmt.Errorf("wait for child workflow cleanup: %w", err)
+	}
 	var failures []error
 	for _, snapshot := range e.children.ChildSnapshots() {
 		e.children.mu.RLock()

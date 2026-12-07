@@ -11,6 +11,33 @@ import (
 	"github.com/csmoke66/beehive/internal/core"
 )
 
+func TestClosingParentWaitsForWorkflowCleanup(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		host := NewSupervisorChildSessions(nil, "", "parent", "")
+		engine := &AgentSessionEngine{children: host}
+		ctx, finish, err := host.registerWorkflow(t.Context(), "active")
+		if err != nil {
+			t.Fatal(err)
+		}
+		closed := make(chan error, 1)
+		go func() { closed <- engine.CloseRlmChildren(string(ChildCloseReplaced)) }()
+		synctest.Wait()
+		cancelled := errors.Is(ctx.Err(), context.Canceled)
+		returnedEarly := len(closed) != 0
+		_, finishLate, admissionErr := host.registerWorkflow(t.Context(), "late")
+		if finishLate != nil {
+			finishLate()
+		}
+		finish()
+		if err := <-closed; err != nil {
+			t.Fatal(err)
+		}
+		if !cancelled || returnedEarly || admissionErr == nil {
+			t.Fatalf("parent close: cancelled=%t, returned early=%t, late admission error=%v", cancelled, returnedEarly, admissionErr)
+		}
+	})
+}
+
 func TestCancelledWorkflowDoesNotDispatchChildPrompt(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
