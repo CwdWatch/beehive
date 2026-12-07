@@ -23,9 +23,15 @@ func TestAttemptRemoteIncludesPreviousSummary(t *testing.T) {
 	attempt := CompactionAttempt{PreviousCompaction: &types.CompactionEntry{Summary: "prior important context", HarnessDigest: &digest}}
 	options := CompactOptions{Model: types.Model{ID: "claude", Api: "anthropic-messages", Provider: "anthropic", BaseURL: server.URL, MaxTokens: 1024}, APIKey: &key, Remote: &RemoteCompactionInputs{}}
 	bill := &SummaryBill{}
-	got := AttemptRemote(attempt, options, bill)
-	if got == nil || got.Summary == nil || got.Summary.Summary != "new summary" || !strings.Contains(body, "prior important context") {
+	got, err := SummarizeAttempt(attempt, options, bill)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Entry.Summary != "new summary" || got.Entry.Remote == nil || !strings.Contains(body, "prior important context") {
 		t.Fatalf("result = %#v, request = %s", got, body)
+	}
+	if got.Entry.Usage == nil || got.Entry.Usage.Input != 5 || got.Entry.Usage.Output != 2 {
+		t.Fatalf("entry usage = %#v", got.Entry.Usage)
 	}
 	if strings.Contains(body, digest) {
 		t.Fatalf("request includes stale harness digest: %s", body)
