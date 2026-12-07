@@ -39,6 +39,16 @@ func TestAcpProducerDoesNotChangeCallerMetadata(t *testing.T) {
 	}
 }
 
+func TestAcpProducerRejectsUpdateWhenSinkIsClosed(t *testing.T) {
+	sink := make(AcpFrameSink, 1)
+	p := NewAcpUpdateProducer("s", sink)
+	p.CommitSessionNewResponse()
+	close(sink)
+	if p.Publish(map[string]any{"sessionUpdate": "agent_message_chunk"}, 1, BeehiveResponseBoundary, nil) {
+		t.Fatal("published boundary to closed sink")
+	}
+}
+
 func TestAcpProducerCloseFencesUpdates(t *testing.T) {
 	p := NewAcpUpdateProducer("s", make(AcpFrameSink, 1))
 	p.Close()

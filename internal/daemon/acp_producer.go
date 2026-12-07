@@ -76,8 +76,7 @@ func (p *AcpUpdateProducer) Publish(update map[string]any, turnID uint64, phase 
 		p.admission.held = append(p.admission.held, frame)
 		return true
 	case acpOpen:
-		p.send(frame)
-		return true
+		return p.send(frame)
 	case acpClosed:
 		return false
 	}
@@ -114,10 +113,11 @@ func (p *AcpUpdateProducer) correlate(update map[string]any, turn uint64, phase 
 	_ = json.Unmarshal(raw, &detached)
 	return map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{"sessionId": p.sessionID, "update": detached}}
 }
-func (p *AcpUpdateProducer) send(frame map[string]any) {
+func (p *AcpUpdateProducer) send(frame map[string]any) (sent bool) {
 	if p.sink == nil {
-		return
+		return false
 	}
 	defer func() { _ = recover() }()
 	p.sink <- frame
+	return true
 }
