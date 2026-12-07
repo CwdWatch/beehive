@@ -46,7 +46,7 @@ func writeSerdeJSON(w http.ResponseWriter, value any) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	_, _ = w.Write(bytes.TrimSuffix(body.Bytes(), []byte("\n")))
+	_, _ = w.Write(types.LiteralSerdeJSONEscapes(bytes.TrimSuffix(body.Bytes(), []byte("\n"))))
 }
 func writeJSON(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json")
