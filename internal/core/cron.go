@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 )
 
 const DefaultHeartbeatSchedule = "every 5m"
@@ -753,7 +754,8 @@ func consumeEveryOption(text string) (string, string, bool, error) {
 	if v, ok := strings.CutPrefix(rest, "="); ok {
 		rest = v
 	} else if len(rest) > 0 && unicode.IsSpace([]rune(rest)[0]) {
-		rest = strings.TrimLeftFunc(rest, unicode.IsSpace)
+		_, size := utf8.DecodeRuneInString(rest)
+		rest = rest[size:]
 	} else if rest != "" {
 		return "", text, false, nil
 	}

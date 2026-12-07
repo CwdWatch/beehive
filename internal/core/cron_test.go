@@ -69,6 +69,14 @@ func TestHeartbeatCommandOptions(t *testing.T) {
 		t.Fatal("expected missing-instruction error")
 	}
 }
+func TestHeartbeatEveryOptionRejectsExtraWhitespace(t *testing.T) {
+	_, err := ParseHeartbeatCommand("/heartbeat --every  5m check")
+	const want = "Usage: /heartbeat [--every <interval>] [--steer|--follow-up] <instruction>"
+	if err == nil || err.Error() != want {
+		t.Fatalf("error = %v, want %q", err, want)
+	}
+}
+
 func ptrMode(m DeliveryMode) *DeliveryMode { return &m }
 func TestDueCronJobFormatting(t *testing.T) {
 	job := AgentCronJob{ID: "job1", Status: JobStatusActive, Label: ptrString("sweep"), NextRunAt: ptrString("2000-01-01T00:00:00Z"), Schedule: AgentCronSchedule{Kind: ScheduleKindInterval, Expression: "every 5m"}, RunCount: 3, Prompt: "keep   working", LastError: ptrString("boom")}
