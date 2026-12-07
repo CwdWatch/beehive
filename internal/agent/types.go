@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -225,6 +227,14 @@ func (f costFloat) MarshalJSON() ([]byte, error) {
 	encoded, err := json.Marshal(float64(f))
 	if err != nil {
 		return nil, err
+	}
+	value := float64(f)
+	abs := math.Abs(value)
+	if abs != 0 && (abs < 1e-5 || abs >= 1e16) {
+		formatted := strconv.FormatFloat(value, 'e', -1, 64)
+		formatted = strings.Replace(formatted, "e-0", "e-", 1)
+		formatted = strings.Replace(formatted, "e+0", "e+", 1)
+		return []byte(formatted), nil
 	}
 	if !strings.ContainsAny(string(encoded), ".eE") {
 		encoded = append(encoded, '.', '0')

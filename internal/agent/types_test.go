@@ -5,6 +5,18 @@ import (
 	"testing"
 )
 
+func TestUsageCostFloatWireFormat(t *testing.T) {
+	cost := UsageCost{Input: 1e-6, Output: 1e16, CacheRead: 1e-5, CacheWrite: 1e15, Total: 1.25}
+	got, err := json.Marshal(cost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"input":1e-6,"output":1e+16,"cacheRead":0.00001,"cacheWrite":1000000000000000.0,"total":1.25}`
+	if string(got) != want {
+		t.Fatalf("got %s, want %s", got, want)
+	}
+}
+
 func TestAgentMessageUsesRustTaggedWireShape(t *testing.T) {
 	message := AgentMessage{Assistant: &AssistantMessage{
 		Content: []AssistantContent{}, API: "messages", Provider: "provider", Model: "model",
