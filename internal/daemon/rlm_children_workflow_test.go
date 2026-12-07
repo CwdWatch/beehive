@@ -2,12 +2,30 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/csmoke66/beehive/internal/core"
 )
+
+func TestCancelledWorkflowDoesNotDispatchChildPrompt(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		dispatched := make(chan struct{}, 1)
+		_, err := workflowCommand(ctx, func(any, time.Duration) (any, error) {
+			dispatched <- struct{}{}
+			return nil, nil
+		}, DaemonCommand{Type: "prompt_and_wait"}, time.Second)
+		synctest.Wait()
+		if !errors.Is(err, context.Canceled) || len(dispatched) != 0 {
+			t.Fatalf("workflow command returned %v and dispatched %d prompts, want cancellation without dispatch", err, len(dispatched))
+		}
+	})
+}
 
 func TestWorkflowEffortValidatesRequestedAndInherits(t *testing.T) {
 	low := "low"

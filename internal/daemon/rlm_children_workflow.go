@@ -382,10 +382,13 @@ type workflowCommandResult struct {
 	err   error
 }
 
-func (s *SupervisorChildSessions) workflowCommand(ctx context.Context, command DaemonCommand, timeout time.Duration) (any, error) {
+func workflowCommand(ctx context.Context, send func(any, time.Duration) (any, error), command DaemonCommand, timeout time.Duration) (any, error) {
 	result := make(chan workflowCommandResult, 1)
 	go func() {
-		value, err := s.Command(command, timeout)
+		if ctx.Err() != nil {
+			return
+		}
+		value, err := send(command, timeout)
 		result <- workflowCommandResult{value: value, err: err}
 	}()
 	select {
@@ -432,7 +435,7 @@ func (s *SupervisorChildSessions) RunWorkflow(ctx context.Context, name string, 
 		if err != nil {
 			return nil, err
 		}
-		_, err = s.workflowCommand(runCtx, DaemonCommand{Type: "prompt_and_wait", Payload: payload}, rlmChildStateTimeout)
+		_, err = workflowCommand(runCtx, s.Command, DaemonCommand{Type: "prompt_and_wait", Payload: payload}, rlmChildStateTimeout)
 		if err != nil {
 			return nil, WorkflowTurnError(err)
 		}
@@ -440,7 +443,7 @@ func (s *SupervisorChildSessions) RunWorkflow(ctx context.Context, name string, 
 		if err != nil {
 			return nil, err
 		}
-		_, err = s.workflowCommand(runCtx, DaemonCommand{Type: "wait_for_idle", Payload: waitPayload}, rlmChildStateTimeout)
+		_, err = workflowCommand(runCtx, s.Command, DaemonCommand{Type: "wait_for_idle", Payload: waitPayload}, rlmChildStateTimeout)
 		if err != nil {
 			return nil, fmt.Errorf("wait for workflow worker and descendants: %w", err)
 		}
