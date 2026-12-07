@@ -106,6 +106,15 @@ func TestInteractiveSettingsPreserveOptionalModelLists(t *testing.T) {
 	}
 }
 
+func TestIdleEvictionRejectsNonRustNumericSyntax(t *testing.T) {
+	settings, _ := newInteractiveSettings(t, `{}`, `{}`)
+	for _, value := range []string{"0x1p2", "1_0"} {
+		if err := settings.SetIdleEvictionMinutes(value); err == nil {
+			t.Errorf("accepted non-decimal idle eviction value %q", value)
+		}
+	}
+}
+
 func TestInteractiveSettingsIdleEvictionAndMermaidParity(t *testing.T) {
 	settings, storage := newInteractiveSettings(t, `{"idleEvictionMinutes":2.5,"markdown":{"mermaid":"invalid"}}`, `{}`)
 	if got := settings.GetIdleEvictionMinutes(); got != "2.5" {

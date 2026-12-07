@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"strconv"
+	"strings"
 )
 
 func (m *SettingsManager) GetQuietStartup() bool {
@@ -202,7 +203,7 @@ func (m *SettingsManager) SetIdleEvictionMinutes(value string) error {
 		raw = json.RawMessage(`"off"`)
 	} else {
 		number, err := strconv.ParseFloat(value, 64)
-		if err != nil || math.IsNaN(number) || math.IsInf(number, 0) || number <= 0 {
+		if err != nil || strings.ContainsAny(value, "xX_") || math.IsNaN(number) || math.IsInf(number, 0) || number <= 0 {
 			return fmt.Errorf("Idle eviction minutes must be a positive number or off")
 		}
 		encoded, err := json.Marshal(number)
