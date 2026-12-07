@@ -257,6 +257,11 @@ source and release policy. Record those separately against the same candidate.
   0 to 1 on both; attach with the old cursor reported `event_replay_not_available`
   and returned both saved messages and the new summary name. No intervening
   event was replayed. This did not exercise native clients.
+- [x] At `51e54d43d`, a private protocol-v7 wire client negotiated
+  `attach_snapshot,event_sequence` and observed one live rename event on both
+  the prebuilt Rust supervisor and the Go supervisor. The active session ID
+  and cursor generation stayed fixed, and the sequence advanced by one. This
+  was an isolated Faux worker test, not a native cross-binary client test.
 - [ ] Verify the remaining RPC, MCP, provider HTTP, and web protocol variants,
   including live list byte parity across supervisors and cross-binary attach.
 
