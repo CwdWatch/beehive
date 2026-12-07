@@ -302,6 +302,18 @@ func handleAnthropicEvent(event map[string]json.RawMessage, out *AssistantMessag
 		out.Usage.CacheRead = m.Usage["cache_read_input_tokens"]
 		out.Usage.CacheWrite = m.Usage["cache_creation_input_tokens"]
 		out.Usage.TotalTokens = UsageTotalTokens(&out.Usage)
+		if cache != nil && state.cacheWriteCost != nil {
+			var message struct {
+				Usage struct {
+					Creation *AnthropicCacheCreationUsage `json:"cache_creation"`
+				} `json:"usage"`
+			}
+			if json.Unmarshal(head.Message, &message) == nil && message.Usage.Creation != nil {
+				cost := GetAnthropicCacheWriteCost(float64(model.Cost.Input), AnthropicCacheDuration(cache.Duration()), message.Usage.Creation)
+				state.cacheWriteCost = &cost
+			}
+		}
+		CalculateCost(model, &out.Usage, &CostOverrides{CacheWrite: state.cacheWriteCost})
 	case "content_block_start":
 		var b struct {
 			Type  string              `json:"type"`
