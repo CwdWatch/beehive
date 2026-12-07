@@ -32,7 +32,10 @@ func SummarizerRequestTokens(request []AgentMessage) uint64 {
 				continue
 			}
 		}
-		chars += uint64(utf8.RuneCountInString(UserText(raw)))
+		var content any
+		if json.Unmarshal(raw, &content) == nil {
+			chars += uint64(utf8.RuneCountInString(loopUserText(content)))
+		}
 	}
 	return (chars + 3) / 4
 }
