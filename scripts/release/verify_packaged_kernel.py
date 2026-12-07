@@ -4,6 +4,7 @@
 import argparse
 import json
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import tempfile
@@ -27,8 +28,15 @@ FAUX_SCRIPT = {
 }
 
 
-def isolated_environment(root: Path) -> dict:
-    return {
+def isolated_environment(root: Path, *, uv_cache_dir: Path | None = None,
+                         uv_python_install_dir: Path | None = None,
+                         offline: bool = False) -> dict:
+    if uv_cache_dir:
+        shutil.copytree(uv_cache_dir, root / "uv-cache", symlinks=True)
+    if uv_python_install_dir:
+        # The bootstrap strips UV_PYTHON_INSTALL_DIR; seed uv's XDG default instead.
+        shutil.copytree(uv_python_install_dir, root / "data/uv/python", symlinks=True)
+    env = {
         "PATH": os.environ["PATH"],
         "HOME": str(root),
         "TMPDIR": str(root),
@@ -43,15 +51,21 @@ def isolated_environment(root: Path) -> dict:
         "DO_NOT_TRACK": "1",
         "BEEHIVE_OFFLINE": "1",
     }
+    if offline:
+        env["UV_OFFLINE"] = "1"
+    return env
 
 
-def verify(binary: Path) -> None:
+def verify(binary: Path, *, uv_cache_dir: Path | None = None,
+           uv_python_install_dir: Path | None = None, offline: bool = False) -> None:
     with tempfile.TemporaryDirectory(prefix="bh-release-kernel-") as directory:
         root = Path(directory)
         result = subprocess.run(
             [str(binary.resolve()), "--mode", "json", "--no-session", "Test packaged Python."],
             cwd=root,
-            env={**isolated_environment(root), "BEEHIVE_FAUX_SCRIPT": json.dumps(FAUX_SCRIPT)},
+            env={**isolated_environment(root, uv_cache_dir=uv_cache_dir,
+                                        uv_python_install_dir=uv_python_install_dir, offline=offline),
+                 "BEEHIVE_FAUX_SCRIPT": json.dumps(FAUX_SCRIPT)},
             capture_output=True,
             text=True,
         )
@@ -79,4 +93,9 @@ def verify(binary: Path) -> None:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path, help="path to the extracted Beehive executable")
-    verify(parser.parse_args().binary)
+    parser.add_argument("--uv-cache-dir", type=Path, help="explicit uv package cache for offline runs")
+    parser.add_argument("--uv-python-install-dir", type=Path, help="explicit uv managed Python directory")
+    parser.add_argument("--offline", action="store_true", help="disable uv network access")
+    args = parser.parse_args()
+    verify(args.binary, uv_cache_dir=args.uv_cache_dir,
+           uv_python_install_dir=args.uv_python_install_dir, offline=args.offline)
