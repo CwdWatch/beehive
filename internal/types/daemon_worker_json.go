@@ -74,6 +74,19 @@ func requireWorkerFields(obj map[string]json.RawMessage, fields ...string) error
 	return nil
 }
 
+func (v *DaemonResponse) UnmarshalJSON(raw []byte) error {
+	type alias DaemonResponse
+	var decoded alias
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		return err
+	}
+	if bytes.Equal(bytes.TrimSpace(decoded.Data), []byte("null")) {
+		decoded.Data = nil
+	}
+	*v = DaemonResponse(decoded)
+	return nil
+}
+
 func (v *DaemonWorkerPeerGrant) UnmarshalJSON(raw []byte) error {
 	type alias DaemonWorkerPeerGrant
 	var decoded alias

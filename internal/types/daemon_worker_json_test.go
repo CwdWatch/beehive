@@ -59,3 +59,17 @@ func TestDaemonWorkerDescriptorTypedRoundTrip(t *testing.T) {
 		t.Fatal("accepted null required string")
 	}
 }
+
+func TestDaemonResponseOmitsNullData(t *testing.T) {
+	var response DaemonResponse
+	if err := json.Unmarshal([]byte(`{"command":"get_state","success":true,"data":null}`), &response); err != nil {
+		t.Fatal(err)
+	}
+	got, err := json.Marshal(response)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != `{"command":"get_state","success":true}` {
+		t.Fatalf("got %s", got)
+	}
+}
