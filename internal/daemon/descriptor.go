@@ -127,15 +127,17 @@ func PersistWorker(path string, d WorkerDescriptor) error {
 	return WriteFileAtomic(path, data)
 }
 func workerProcessDescriptor(d WorkerDescriptor) WorkerProcessDescriptor {
-	ccMap := map[string]any{}
+	ccMap := types.NewOrderedObject()
 	if d.CreateCommand.SessionPath != nil {
-		ccMap["sessionPath"] = *d.CreateCommand.SessionPath
+		value, _ := json.Marshal(*d.CreateCommand.SessionPath)
+		ccMap.Set("sessionPath", value)
 	}
 	if d.CreateCommand.NoSession != nil {
-		ccMap["noSession"] = *d.CreateCommand.NoSession
+		value, _ := json.Marshal(*d.CreateCommand.NoSession)
+		ccMap.Set("noSession", value)
 	}
-	for k, v := range d.CreateCommand.Rest {
-		ccMap[k] = json.RawMessage(v)
+	for _, k := range orderedKeys(d.CreateCommand.Rest) {
+		ccMap.Set(k, d.CreateCommand.Rest[k])
 	}
 	cc, _ := json.Marshal(ccMap)
 	var sessFile, sessDir *string

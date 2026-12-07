@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -30,6 +31,38 @@ func TestDescriptorPersistReloadPreservesUnknownFieldsAndCommand(t *testing.T) {
 	}
 	if _, err := os.Stat(path); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestDescriptorCreateCommandUsesDurableFieldOrder(t *testing.T) {
+	dir := t.TempDir()
+	session := "/sessions/a.jsonl"
+	noSession := false
+	d := WorkerDescriptor{Version: 2, WorkerID: "worker", PID: 42, SocketPath: "/worker.sock", SupervisorSocketPath: "/daemon.sock", AuthenticationToken: "token", RootActiveSessionID: "root", Lifecycle: "ready", CreateCommand: WorkerCreateCommand{SessionPath: &session, NoSession: &noSession, Rest: map[string]json.RawMessage{"cwd": json.RawMessage(`"/work"`)}}}
+	path := filepath.Join(dir, "worker.json")
+	if err := PersistWorker(path, d); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var descriptor struct {
+		CreateCommand json.RawMessage `json:"createCommand"`
+	}
+	if err := json.Unmarshal(data, &descriptor); err != nil {
+		t.Fatal(err)
+	}
+	var compact bytes.Buffer
+	if err := json.Compact(&compact, descriptor.CreateCommand); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := compact.String(), `{"sessionPath":"/sessions/a.jsonl","noSession":false,"cwd":"/work"}`; got != want {
+		t.Fatalf("create command = %s, want %s", got, want)
+	}
+	loaded, err := LoadDescriptors(dir, "/daemon.sock")
+	if err != nil || len(loaded) != 1 || loaded[0].CreateCommand.SessionPath == nil || *loaded[0].CreateCommand.SessionPath != session {
+		t.Fatalf("loaded=%#v err=%v", loaded, err)
 	}
 }
 
