@@ -217,6 +217,40 @@ func applyEditedContext(store *SessionFile, messages []json.RawMessage, parsed [
 	}
 	rest = append([]json.RawMessage(nil), rest...)
 	for i, message := range rest {
+		if parsed[i].Role == "custom" {
+			var object types.OrderedObject
+			if err := json.Unmarshal(parsed[i].Raw, &object); err != nil {
+				return false, err
+			}
+			var content types.UserContent
+			if err := json.Unmarshal(object.Values["content"], &content); err != nil {
+				return false, err
+			}
+			encodedContent, err := json.Marshal(content)
+			if err != nil {
+				return false, err
+			}
+			object.Set("content", encodedContent)
+			ordered := types.NewOrderedObject()
+			for _, key := range []string{"role", "customType", "content", "display", "details", "timestamp"} {
+				if value, present := object.Values[key]; present && (key != "details" || string(value) != "null") {
+					ordered.Set(key, value)
+				}
+			}
+			for _, key := range object.Keys {
+				switch key {
+				case "role", "customType", "content", "display", "details", "timestamp":
+				default:
+					ordered.Set(key, object.Values[key])
+				}
+			}
+			encoded, err := json.Marshal(ordered)
+			if err != nil {
+				return false, err
+			}
+			rest[i] = encoded
+			continue
+		}
 		if parsed[i].Role == "branchSummary" {
 			var summary types.BranchSummaryMessage
 			if err := json.Unmarshal(message, &summary); err != nil {
@@ -326,6 +360,10 @@ func jsonEquivalent(a, b json.RawMessage) bool {
 			continue
 		}
 		switch message["role"] {
+		case "custom":
+			if message["details"] == nil {
+				delete(message, "details")
+			}
 		case "bashExecution":
 			if message["exitCode"] == nil {
 				delete(message, "exitCode")

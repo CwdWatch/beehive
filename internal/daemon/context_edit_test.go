@@ -9,8 +9,8 @@ import (
 
 func TestApplyEditedContextKeepsExactNumbersInMemory(t *testing.T) {
 	store := NewSessionFile(t.TempDir(), nil, 0)
-	current := json.RawMessage(`{"role":"custom","customType":"record","content":"sample","display":true,"timestamp":42,"details":{"recordId":9007199254740992}}`)
-	edited := json.RawMessage(`{"role":"custom","customType":"record","content":"sample","display":true,"timestamp":42,"details":{"recordId":9007199254740993}}`)
+	current := json.RawMessage(`{"role":"custom","customType":"record","content":"sample","display":true,"details":{"recordId":9007199254740992},"timestamp":42}`)
+	edited := json.RawMessage(`{"role":"custom","customType":"record","content":"sample","display":true,"details":{"recordId":9007199254740993},"timestamp":42}`)
 	store.AppendMessage(current, "2026-01-01T00:00:00.000Z")
 	changed, err := ApplyEditedContext(store, []json.RawMessage{edited}, []json.RawMessage{current}, time.UnixMilli(42), nil)
 	if err != nil || !changed {
