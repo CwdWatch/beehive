@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
+	"strings"
 	"testing"
 )
 
@@ -75,6 +77,41 @@ func TestReadWorkflowRequiresFields(t *testing.T) {
 				t.Fatal("expected missing or null required field to be rejected")
 			}
 		})
+	}
+}
+
+func TestWorkflowPublicLoadOptionalNullAndDefaults(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, ".beehive", "workflows")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	definition := `{"version":1,"model":"test/local","prompt":"Check","subagents":{"allowedModels":null},"inputFields":{"n":{"type":"number","required":false,"choices":[1,1.0]},"s":{"type":"string","required":false,"description":null,"choices":null}},"outputFields":{}}`
+	if err := os.WriteFile(filepath.Join(dir, "valid.json"), []byte(definition), 0600); err != nil {
+		t.Fatal(err)
+	}
+	invalid := strings.Replace(definition, `"version":1`, `"version":1,"overrideSubagentModels":null`, 1)
+	if err := os.WriteFile(filepath.Join(dir, "invalid.json"), []byte(invalid), 0600); err != nil {
+		t.Fatal(err)
+	}
+	names, err := ListWorkflows(root, filepath.Join(root, "agent"))
+	if err != nil || !slices.Contains(names, "invalid") || !slices.Contains(names, "valid") {
+		t.Fatalf("list = %v, error %v", names, err)
+	}
+	if _, err := LoadWorkflow(root, filepath.Join(root, "agent"), "invalid"); err == nil {
+		t.Fatal("null overrideSubagentModels must be rejected")
+	}
+	workflow, err := LoadWorkflow(root, filepath.Join(root, "agent"), "valid")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := json.Marshal(workflow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"version":1,"model":"test/local","subagents":{},"prompt":"Check","inputFields":{"n":{"type":"number","required":false,"choices":[1,1.0]},"s":{"type":"string","required":false}},"outputFields":{}}`
+	if string(got) != want {
+		t.Fatalf("serialized definition = %s, want %s", got, want)
 	}
 }
 

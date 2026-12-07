@@ -223,14 +223,18 @@ func readWorkflowDir(dir, name string) (*Workflow, error) {
 		return nil, e
 	}
 	var required struct {
-		InputFields  *json.RawMessage `json:"inputFields"`
-		OutputFields *json.RawMessage `json:"outputFields"`
-		Context      *struct {
+		OverrideSubagentModels json.RawMessage  `json:"overrideSubagentModels"`
+		InputFields            *json.RawMessage `json:"inputFields"`
+		OutputFields           *json.RawMessage `json:"outputFields"`
+		Context                *struct {
 			IncludeParentSession *bool `json:"includeParentSession"`
 		} `json:"context"`
 	}
 	if e = json.Unmarshal(b, &required); e != nil {
 		return nil, e
+	}
+	if string(required.OverrideSubagentModels) == "null" {
+		return nil, fmt.Errorf("overrideSubagentModels must be a boolean")
 	}
 	if required.InputFields == nil || required.OutputFields == nil {
 		return nil, fmt.Errorf("workflow requires inputFields and outputFields")
