@@ -1,6 +1,7 @@
 package core
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -49,7 +50,16 @@ func AppendSentAgentMessageToToolResult(row *agent.AgentMessage, toolCallID stri
 	}
 	details, _ := row.ToolResult.Details.(map[string]any)
 	if details == nil {
-		details = map[string]any{}
+		// Live tool results can carry raw JSON rather than a decoded object.
+		// Preserve their fields and exact numeric values when adding a receipt.
+		if encoded, err := json.Marshal(row.ToolResult.Details); err == nil {
+			decoder := json.NewDecoder(bytes.NewReader(encoded))
+			decoder.UseNumber()
+			_ = decoder.Decode(&details)
+		}
+		if details == nil {
+			details = map[string]any{}
+		}
 	}
 	var rows []any
 	if existing, ok := details["sentAgentMessages"].([]any); ok {
