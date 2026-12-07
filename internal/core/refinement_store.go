@@ -35,6 +35,9 @@ func readHarnessDocument(path string) (map[string]json.RawMessage, error) {
 	if err != nil {
 		return nil, fmt.Errorf("cannot read harness state at %s: %w", path, err)
 	}
+	if err := types.ValidateSerdeJSONNumbers(data); err != nil {
+		return nil, fmt.Errorf("malformed harness state at %s: %w", path, err)
+	}
 	var document map[string]json.RawMessage
 	if err := json.Unmarshal(data, &document); err != nil || document == nil {
 		if err == nil {

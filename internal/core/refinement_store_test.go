@@ -103,6 +103,30 @@ func TestWorkflowMemoryRewriteNormalizesNestedNumbersAndPreservesOrder(t *testin
 	}
 }
 
+func TestWorkflowRejectsUnrepresentableNumberBeforeRewrite(t *testing.T) {
+	dir := t.TempDir()
+	path := GetHarnessStatePath(dir)
+	original := []byte(`{"entries":{"memory":{"m":{"id":"m","kind":"memory","title":"old","scope":1e400,"content":"old","path":"old","version":1}}},"refinements":[]}`)
+	if err := os.WriteFile(path, original, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadHarnessEntries(dir, HarnessScopeLocal); err == nil {
+		t.Fatal("read accepted an unrepresentable number")
+	}
+	_, err := ApplyWorkflowMemories(dir, HarnessScopeLocal, []WorkflowMemory{{Scope: HarnessScopeLocal, ID: "m", Version: 1, Title: "new", Content: "new", Path: "new"}})
+	if err == nil {
+		t.Fatal("rewrite accepted an unrepresentable number")
+	}
+	got, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(got, original) {
+		t.Fatalf("state changed: %v", err)
+	}
+	files, err := os.ReadDir(dir)
+	if err != nil || len(files) != 1 {
+		t.Fatalf("unexpected backup or files: %v, %v", files, err)
+	}
+}
+
 func TestWorkflowMemoryReadAndVersionedRewrite(t *testing.T) {
 	dir := t.TempDir()
 	state := EmptyHarnessState()
