@@ -142,6 +142,26 @@ func TestQueueSnapshotLaneValidatesAndProjectsImages(t *testing.T) {
 	}
 }
 
+func TestQueueSnapshotCompactionNormalizesCustomMessage(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "worker.jsonl")
+	fixture := `{"type":"queue_snapshot","version":2,"active_session_id":"a","steering":[{"message":"one","custom_message":{"z":1e0,"a":{"x":1,"x":2}}},{"message":"two","custom_message":null}],"follow_up":[]}`
+	if err := os.WriteFile(path, []byte(fixture), 0600); err != nil {
+		t.Fatal(err)
+	}
+	journal, err := OpenWorkerRecoveryJournal(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer journal.Close()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(data, []byte(`"custom_message":{"z":1.0,"a":{"x":2}}`)) || bytes.Contains(data, []byte(`"custom_message":null`)) {
+		t.Fatalf("unexpected compacted custom messages: %s", data)
+	}
+}
+
 func TestQueueSnapshotCompactionNormalizesMissingLanes(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "worker.jsonl")
 	fixture := `{"type":"queue_snapshot","version":2,"active_session_id":"a","follow_up":null}`

@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	core "github.com/csmoke66/beehive/internal/core"
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 const RecoveryJournalSuffix = ".recovery.jsonl"
@@ -487,6 +488,15 @@ func parseSnapshotLane(raw json.RawMessage) []WorkerQueueItemRecord {
 			continue
 		}
 		_ = json.Unmarshal(decoded.SkipPromptTemplates, &item.SkipPromptTemplates)
+		if len(item.CustomMessage) > 0 && string(item.CustomMessage) != "null" {
+			var err error
+			item.CustomMessage, err = types.NormalizeSerdeJSONValue(item.CustomMessage)
+			if err != nil {
+				continue
+			}
+		} else {
+			item.CustomMessage = nil
+		}
 		if len(item.Priority) > 0 && string(item.Priority) != "null" {
 			var priority QueuePriority
 			if json.Unmarshal(item.Priority, &priority) != nil {
