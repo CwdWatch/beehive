@@ -448,7 +448,7 @@ func (s *SessionInbox) append(v any) {
 	encoder := json.NewEncoder(&encoded)
 	encoder.SetEscapeHTML(false)
 	e := encoder.Encode(v)
-	b := bytes.TrimSuffix(encoded.Bytes(), []byte{'\n'})
+	b := bytes.TrimSuffix(types.LiteralSerdeJSONEscapes(encoded.Bytes()), []byte{'\n'})
 	if e == nil {
 		f, er := os.OpenFile(s.journal, os.O_CREATE|os.O_APPEND|os.O_RDWR, 0600)
 		if er == nil {
@@ -608,13 +608,23 @@ func (s *SessionInbox) compact() {
 		s.persistErr = s.journal + ": " + err.Error()
 		return
 	}
-	encoder := json.NewEncoder(tmp)
+	var encoded bytes.Buffer
+	encoder := json.NewEncoder(&encoded)
 	encoder.SetEscapeHTML(false)
-	err = encoder.Encode(map[string]any{"kind": "counter", "nextId": s.state.NextID})
-	for _, message := range s.state.Messages {
-		if err == nil {
-			err = encoder.Encode(inboxMessageRecord(message))
+	writeRecord := func(record any) error {
+		encoded.Reset()
+		if err := encoder.Encode(record); err != nil {
+			return err
 		}
+		_, err := tmp.Write(types.LiteralSerdeJSONEscapes(encoded.Bytes()))
+		return err
+	}
+	err = writeRecord(map[string]any{"kind": "counter", "nextId": s.state.NextID})
+	for _, message := range s.state.Messages {
+		if err != nil {
+			break
+		}
+		err = writeRecord(inboxMessageRecord(message))
 	}
 	if err == nil {
 		err = tmp.Sync()
