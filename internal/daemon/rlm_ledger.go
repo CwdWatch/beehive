@@ -892,7 +892,15 @@ func (l *RLMChildLedger) AppendSpawn(input RlmSpawnInput) error {
 }
 
 func (l *RLMChildLedger) AppendRename(childID, childFile, name string) error {
-	return l.Append(map[string]any{"op": "rename", "at": NowISO(), "childId": childID, "child": childFile, "name": name})
+	record := struct {
+		Version int    `json:"v"`
+		Op      string `json:"op"`
+		At      string `json:"at"`
+		ChildID string `json:"childId"`
+		Child   string `json:"child"`
+		Name    string `json:"name"`
+	}{Version: 1, Op: "rename", At: NowISO(), ChildID: childID, Child: CanonicalSessionPath(childFile), Name: name}
+	return l.appendRecord(map[string]any{}, record)
 }
 
 func (l *RLMChildLedger) AppendRenameByChildPath(childFile, name string) error {
