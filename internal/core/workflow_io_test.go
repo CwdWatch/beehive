@@ -101,3 +101,24 @@ func TestWorkflowMemoryOutputRejectsOutOfRangeNestedNumber(t *testing.T) {
 		t.Fatal("accepted a nested number outside the JSON value range")
 	}
 }
+
+func TestWorkflowNumberChoicesPreserveNumericKind(t *testing.T) {
+	var field Field
+	if err := json.Unmarshal([]byte(`{"type":"number","required":true,"choices":[1.0]}`), &field); err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := json.Marshal(field)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(encoded) != `{"type":"number","required":true,"choices":[1.0]}` {
+		t.Fatalf("field = %s", encoded)
+	}
+	fields := Fields{"value": field}
+	if _, err := ParseWorkflowOutput(fields, `{"value":1e0}`); err != nil {
+		t.Fatalf("equivalent float rejected: %v", err)
+	}
+	if _, err := ParseWorkflowOutput(fields, `{"value":1}`); err == nil {
+		t.Fatal("integer matched float choice")
+	}
+}

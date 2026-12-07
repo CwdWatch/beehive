@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"reflect"
 	"strconv"
 	"strings"
 )
@@ -123,6 +124,55 @@ func validateWorkflowNumbers(value any) error {
 	return nil
 }
 
+// workflowComparableValue keeps integer and floating-point JSON numbers distinct,
+// while comparing different spellings of the same floating-point value equally.
+func workflowComparableValue(value any) any {
+	type number struct {
+		kind byte
+		i    int64
+		u    uint64
+		f    float64
+	}
+	switch value := value.(type) {
+	case json.Number:
+		if !strings.ContainsAny(string(value), ".eE") {
+			if i, err := value.Int64(); err == nil {
+				if i < 0 {
+					return number{kind: 'i', i: i}
+				}
+				return number{kind: 'u', u: uint64(i)}
+			}
+			if u, err := strconv.ParseUint(string(value), 10, 64); err == nil {
+				return number{kind: 'u', u: u}
+			}
+		}
+		f, _ := value.Float64()
+		return number{kind: 'f', f: f}
+	case float64:
+		return number{kind: 'f', f: value}
+	case int:
+		return workflowComparableValue(json.Number(strconv.FormatInt(int64(value), 10)))
+	case int64:
+		return workflowComparableValue(json.Number(strconv.FormatInt(value, 10)))
+	case uint64:
+		return number{kind: 'u', u: value}
+	case []any:
+		result := make([]any, len(value))
+		for i, item := range value {
+			result[i] = workflowComparableValue(item)
+		}
+		return result
+	case map[string]any:
+		result := make(map[string]any, len(value))
+		for key, item := range value {
+			result[key] = workflowComparableValue(item)
+		}
+		return result
+	default:
+		return value
+	}
+}
+
 func ValidateFields(side string, fields Fields, obj map[string]any) error {
 	if err := validateWorkflowNumbers(obj); err != nil {
 		return fmt.Errorf("workflow %s contains %w", side, err)
@@ -141,9 +191,7 @@ func ValidateFields(side string, fields Fields, obj map[string]any) error {
 		if f.Choices != nil {
 			found := false
 			for _, choice := range f.Choices {
-				a, _ := json.Marshal(choice)
-				b, _ := json.Marshal(v)
-				if string(a) == string(b) {
+				if reflect.DeepEqual(workflowComparableValue(choice), workflowComparableValue(v)) {
 					found = true
 					break
 				}
