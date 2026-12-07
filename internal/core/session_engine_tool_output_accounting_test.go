@@ -9,6 +9,22 @@ import (
 	"github.com/csmoke66/beehive/internal/types"
 )
 
+func TestToolOutputAccountingMixedImageAndText(t *testing.T) {
+	accounting := NewToolOutputAccounting()
+	result := agent.ToolResultMessage{
+		ToolCallID: "mixed",
+		ToolName:   "test",
+		Content: []agent.ToolResultContent{
+			{Type: "image", Image: &agent.ImageContent{}},
+			agent.ToolResultText("abcde"),
+		},
+	}
+	accounting.Landing(&result, nil, nil, agent.Model{})
+	if got, want := accounting.Stats.Tokens, uint64(1202); got != want {
+		t.Fatalf("mixed image and text tokens = %d, want %d", got, want)
+	}
+}
+
 func TestToolOutputAccountingTracksReleaseReceipts(t *testing.T) {
 	accounting := NewToolOutputAccounting()
 	prefix := []agent.AgentMessage{}

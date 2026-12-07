@@ -239,7 +239,7 @@ func resultTokens(result *agent.ToolResultMessage) uint64 {
 			}
 			chars += uint64(utf8.RuneCountInString(content.Text.Text))
 		case "image":
-			chars += 4800 * 4
+			chars += 4800
 		case "video":
 			chars += types.VideoEstimatedTokens * 4
 		}
