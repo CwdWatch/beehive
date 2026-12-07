@@ -270,7 +270,18 @@ func BuildBranchSummaryRequestWithRefinements(entries []types.FileEntry, budget 
 	if len(prep.Messages) == 0 {
 		return []types.AgentMessage{}, prep
 	}
-	conversation := SerializeConversation(prep.Messages)
+	messages := make([]AgentMessage, 0, len(prep.Messages))
+	for _, message := range prep.Messages {
+		var row AgentMessage
+		if json.Unmarshal(message.Raw, &row) == nil {
+			switch row.RoleName() {
+			case "branchSummary", "compactionSummary", "bashExecution":
+				row.Content = message.Raw
+			}
+			messages = append(messages, row)
+		}
+	}
+	conversation := SerializeSummaryConversation(ConvertToLLM(messages))
 	instructions := branchSummaryPrompt
 	if custom != nil {
 		if replace {

@@ -2,6 +2,7 @@ package core
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/csmoke66/beehive/internal/types"
@@ -35,3 +36,31 @@ func TestCollectEntriesForBranchSummaryUsesWireEntryFields(t *testing.T) {
 }
 
 func ptrBranchID(id string) *string { return &id }
+
+func TestBranchSummaryRequestIncludesPriorBranchSummary(t *testing.T) {
+	var entry types.FileEntry
+	if err := json.Unmarshal([]byte(`{"type":"branch_summary","id":"s","parentId":null,"timestamp":"2026-01-01T00:00:00Z","fromId":"old","summary":"prior exploration"}`), &entry); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := json.Marshal(entry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var canonical types.FileEntry
+	if err := json.Unmarshal(stored, &canonical); err != nil {
+		t.Fatal(err)
+	}
+	request, _ := BuildBranchSummaryRequest([]types.FileEntry{canonical}, 10000, nil, false)
+	if len(request) != 1 {
+		t.Fatalf("request = %#v; stored entry = %s", request, stored)
+	}
+	var message struct {
+		Content string `json:"content"`
+	}
+	if err := json.Unmarshal(request[0].Raw, &message); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(message.Content, "[User]: [branch-summary]") || !strings.Contains(message.Content, "prior exploration") {
+		t.Fatalf("prior branch summary missing from request: %q", message.Content)
+	}
+}
