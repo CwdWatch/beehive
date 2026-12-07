@@ -228,6 +228,7 @@ func ParseArgs(argv []string) Args {
 					setstr(&a.Goal, v)
 				}
 			case "--goal-token-budget":
+				a.GoalTokenBudget = nil
 				n := parsePositive(v, x, 32, &a.Diagnostics)
 				if n > 0 {
 					z := uint32(n)
@@ -243,34 +244,40 @@ func ParseArgs(argv []string) Args {
 					}
 					*a.AutonomousGates = append(*a.AutonomousGates, v)
 				case "--autonomous-gate-retries":
+					a.AutonomousGateRetries = nil
 					n := parsePositive(v, x, 32, &a.Diagnostics)
 					if n > 0 {
 						z := uint32(n)
 						a.AutonomousGateRetries = &z
 					}
 				case "--autonomous-gate-timeout-ms":
+					a.AutonomousGateTimeoutMs = nil
 					n := parsePositive(v, x, 64, &a.Diagnostics)
 					if n > 0 {
 						a.AutonomousGateTimeoutMs = &n
 					}
 				case "--autonomous-max-continuations":
+					a.AutonomousMaxContinuations = nil
 					n := parsePositive(v, x, 32, &a.Diagnostics)
 					if n > 0 {
 						z := uint32(n)
 						a.AutonomousMaxContinuations = &z
 					}
 				case "--autonomous-max-turns":
+					a.AutonomousMaxTurns = nil
 					n := parsePositive(v, x, 32, &a.Diagnostics)
 					if n > 0 {
 						z := uint32(n)
 						a.AutonomousMaxTurns = &z
 					}
 				case "--autonomous-max-tokens":
+					a.AutonomousMaxTokens = nil
 					n := parsePositive(v, x, 64, &a.Diagnostics)
 					if n > 0 {
 						a.AutonomousMaxTokens = &n
 					}
 				case "--autonomous-timeout-ms":
+					a.AutonomousTimeoutMs = nil
 					n := parsePositive(v, x, 64, &a.Diagnostics)
 					if n > 0 {
 						a.AutonomousTimeoutMs = &n

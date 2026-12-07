@@ -46,3 +46,30 @@ func TestParseArgsMissingAutonomousValueEnablesAutonomous(t *testing.T) {
 		t.Fatalf("unexpected parse: %#v", a)
 	}
 }
+
+func TestRepeatedNumericFlagInvalidValueClearsPreviousValue(t *testing.T) {
+	flags := []struct {
+		name    string
+		present func(Args) bool
+	}{
+		{"--goal-token-budget", func(a Args) bool { return a.GoalTokenBudget != nil }},
+		{"--autonomous-gate-retries", func(a Args) bool { return a.AutonomousGateRetries != nil }},
+		{"--autonomous-gate-timeout-ms", func(a Args) bool { return a.AutonomousGateTimeoutMs != nil }},
+		{"--autonomous-max-continuations", func(a Args) bool { return a.AutonomousMaxContinuations != nil }},
+		{"--autonomous-max-turns", func(a Args) bool { return a.AutonomousMaxTurns != nil }},
+		{"--autonomous-max-tokens", func(a Args) bool { return a.AutonomousMaxTokens != nil }},
+		{"--autonomous-timeout-ms", func(a Args) bool { return a.AutonomousTimeoutMs != nil }},
+	}
+	for _, flag := range flags {
+		t.Run(flag.name, func(t *testing.T) {
+			invalid := ParseArgs([]string{"--goal", "objective", flag.name, "3", flag.name, "0"})
+			if flag.present(invalid) || len(invalid.Diagnostics) != 1 {
+				t.Fatalf("invalid value: %#v", invalid)
+			}
+			missing := ParseArgs([]string{"--goal", "objective", flag.name, "3", flag.name})
+			if !flag.present(missing) || len(missing.Diagnostics) != 1 {
+				t.Fatalf("missing value: %#v", missing)
+			}
+		})
+	}
+}
