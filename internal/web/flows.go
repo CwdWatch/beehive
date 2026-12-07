@@ -88,6 +88,10 @@ func (f *FlowShared) AuthURL(u string, i *string) {
 }
 func (f *FlowShared) Prompt(ctx context.Context, p string, in PromptInput) (*string, error) {
 	f.mu.Lock()
+	if f.Cancelled() {
+		f.mu.Unlock()
+		return nil, nil
+	}
 	f.answer = make(chan *string, 1)
 	a := f.answer
 	f.events = append(f.events, FlowEvent{Type: "prompt", Prompt: p, Masked: in.Masked, AllowEmpty: in.AllowEmpty})
@@ -119,7 +123,12 @@ func (f *FlowShared) CancelledWait(ctx context.Context) error {
 		return ctx.Err()
 	}
 }
-func (f *FlowShared) Cancel()      { f.cancelOnce.Do(func() { close(f.cancelled) }) }
+func (f *FlowShared) Cancel() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.cancelOnce.Do(func() { close(f.cancelled) })
+	f.answer = nil
+}
 func (f *FlowShared) IsDone() bool { f.mu.Lock(); defer f.mu.Unlock(); return f.done }
 func (f *FlowShared) Answer(v *string) bool {
 	f.mu.Lock()

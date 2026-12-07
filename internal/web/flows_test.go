@@ -51,3 +51,28 @@ func TestFlowPollAndCancellationState(t *testing.T) {
 		t.Fatal("cancel signal not observed")
 	}
 }
+
+func TestFlowCancelClearsPendingAndSuppressesFuturePrompt(t *testing.T) {
+	flow := NewFlowShared()
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		_, _ = flow.Prompt(context.Background(), "first", PromptInput{})
+	}()
+	flow.Poll(context.Background(), 0)
+	flow.Cancel()
+	<-finished
+	value := "late"
+	if flow.Answer(&value) {
+		t.Fatal("cancelled prompt accepted an answer")
+	}
+	_, err := flow.Prompt(context.Background(), "second", PromptInput{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	flow.mu.Lock()
+	defer flow.mu.Unlock()
+	if len(flow.events) != 1 {
+		t.Fatalf("cancelled flow emitted another prompt: %+v", flow.events)
+	}
+}
