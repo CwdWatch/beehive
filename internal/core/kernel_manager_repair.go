@@ -46,22 +46,22 @@ func (i *Inner) failProtocolFrame(generation uint64, diagnostic string) {
 	}
 	i.rejectActiveExecution(message)
 	i.repairMu.Lock()
-	shuttingDown := i.shutdownMemo != nil
-	i.repairMu.Unlock()
 	i.guardedMu.Lock()
-	running := i.guarded.lifecycle.isRunning()
-	existing := i.guarded.protocolRepair
-	i.guardedMu.Unlock()
-	if shuttingDown || !running {
+	if i.shutdownMemo != nil || !i.guarded.lifecycle.isRunning() || i.guarded.lifecycle.generation() != generation {
+		i.guardedMu.Unlock()
+		i.repairMu.Unlock()
 		return
 	}
+	existing := i.guarded.protocolRepair
 	if existing != nil {
-		i.appendDiagnostic("replacement kernel corrupted during protocol repair; giving up")
 		existing.Owner.Superseded.Store(true)
+		i.guardedMu.Unlock()
+		i.repairMu.Unlock()
+		i.appendDiagnostic("replacement kernel corrupted during protocol repair; giving up")
 		i.guardedMu.Lock()
 		snapshotSuspect := i.guarded.pendingRestore
 		i.guardedMu.Unlock()
-		i.killChildToIdle()
+		i.killChildToIdleGeneration(generation, restorePending)
 		if snapshotSuspect {
 			i.guardedMu.Lock()
 			i.guarded.pendingRestore = false
@@ -72,9 +72,9 @@ func (i *Inner) failProtocolFrame(generation uint64, diagnostic string) {
 	}
 	owner := &RepairOwner{}
 	handle := &RepairHandle{Owner: owner, Slot: NewMemoSlot()}
-	i.guardedMu.Lock()
 	i.guarded.protocolRepair = handle
 	i.guardedMu.Unlock()
+	i.repairMu.Unlock()
 	go func() {
 		i.repairProtocolChild(generation, owner)
 		i.guardedMu.Lock()
@@ -102,7 +102,9 @@ func (i *Inner) repairProtocolChild(generation uint64, owner *RepairOwner) {
 	if shut {
 		return
 	}
-	i.killChildToIdle()
+	if !i.killChildToIdle(generation, owner) {
+		return
+	}
 	if e := (&ReplKernelManager{inner: i}).start(KernelStartOptions{repairOwner: owner}); e != nil {
 		i.finishFailedProtocolRepair(owner, e.Error())
 		return
@@ -265,8 +267,13 @@ func (i *Inner) reprovisionFreshKernel() bool {
 	}
 	return ok
 }
-func (i *Inner) killChildToIdle() {
+func (i *Inner) killChildToIdle(generation uint64, owner *RepairOwner) bool {
 	i.guardedMu.Lock()
+	if i.guarded.lifecycle.generation() != generation || !i.guarded.lifecycle.isRunning() ||
+		i.guarded.protocolRepair == nil || i.guarded.protocolRepair.Owner != owner || owner.Superseded.Load() {
+		i.guardedMu.Unlock()
+		return false
+	}
 	i.guarded.pendingRebootstrap = true
 	i.guarded.pendingRestore = true
 	i.guarded.lifecycle.transition(lifecycleDiscardingValue())
@@ -274,8 +281,11 @@ func (i *Inner) killChildToIdle() {
 	remove(i)
 	i.cleanupResources(SignalKill)
 	i.guardedMu.Lock()
-	i.guarded.lifecycle.transition(lifecycleIdleValue())
+	if i.guarded.lifecycle.generation() == generation+1 && i.guarded.lifecycle.current().kind == lifecycleDiscarding {
+		i.guarded.lifecycle.transition(lifecycleIdleValue())
+	}
 	i.guardedMu.Unlock()
+	return true
 }
 
 type restoreDisposition bool
@@ -310,27 +320,22 @@ func (i *Inner) finishFailedProtocolRepair(owner *RepairOwner, message string) {
 	if message != "" {
 		i.appendDiagnostic("protocol repair start failed: " + message)
 	}
-	if owner.Superseded.Load() || !i.repairOwnerIs(owner) {
-		return
-	}
 	i.guardedMu.Lock()
 	defer i.guardedMu.Unlock()
+	if owner.Superseded.Load() || i.guarded.protocolRepair == nil || i.guarded.protocolRepair.Owner != owner {
+		return
+	}
 	if i.guarded.lifecycle.isShutDown() {
 		i.guarded.lifecycle.transition(lifecycleIdleValue())
 	}
 }
-func (i *Inner) repairOwnerIs(owner *RepairOwner) bool {
-	i.guardedMu.Lock()
-	defer i.guardedMu.Unlock()
-	return i.guarded.protocolRepair != nil && i.guarded.protocolRepair.Owner == owner
-}
 func (i *Inner) supersedeProtocolRepair() {
 	i.guardedMu.Lock()
 	handle := i.guarded.protocolRepair
-	i.guardedMu.Unlock()
 	if handle != nil {
 		handle.Owner.Superseded.Store(true)
 	}
+	i.guardedMu.Unlock()
 }
 func (i *Inner) waitForProtocolRepair(signal *AbortSignal) error {
 	for {

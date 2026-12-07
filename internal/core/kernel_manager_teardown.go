@@ -36,6 +36,9 @@ func (i *Inner) performShutdown(opts KernelShutdownOptions) bool {
 	i.guardedMu.Lock()
 	if i.guarded.lifecycle.isShutDown() {
 		grace := i.guarded.lifecycle.gracefulShutdownInFlight()
+		if i.guarded.lifecycle.current().kind == lifecycleDiscarding {
+			i.guarded.lifecycle.transition(lifecycleDefunctValue())
+		}
 		i.guardedMu.Unlock()
 		remove(i)
 		if grace {

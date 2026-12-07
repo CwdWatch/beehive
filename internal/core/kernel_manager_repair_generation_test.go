@@ -103,6 +103,42 @@ func TestRetiredRestoreResultDoesNotAffectReplacement(t *testing.T) {
 	}
 }
 
+type blockingRepairClose struct {
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (b *blockingRepairClose) Write(p []byte) (int, error) { return len(p), nil }
+func (b *blockingRepairClose) Close() error {
+	close(b.entered)
+	<-b.release
+	return nil
+}
+
+func TestShutdownOwnsLifecycleDuringProtocolRepairDiscard(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		i := NewInner(KernelManagerOptions{})
+		i.guarded.lifecycle.transition(lifecycleRunningValue())
+		closer := &blockingRepairClose{entered: make(chan struct{}), release: make(chan struct{})}
+		i.child = &ChildHandle{stdin: closer}
+		owner := &RepairOwner{}
+		i.guarded.protocolRepair = &RepairHandle{Owner: owner, Slot: NewMemoSlot()}
+		generation := i.currentGeneration()
+		discarded := make(chan struct{})
+		go func() { i.killChildToIdle(generation, owner); close(discarded) }()
+		<-closer.entered
+		i.shutdown(KernelShutdownOptions{})
+		close(closer.release)
+		<-discarded
+		i.guardedMu.Lock()
+		kind := i.guarded.lifecycle.current().kind
+		i.guardedMu.Unlock()
+		if kind != lifecycleDefunct {
+			t.Fatalf("shutdown lost lifecycle ownership to repair: %v", kind)
+		}
+	})
+}
+
 func TestCurrentGenerationDiscardReturnsToIdle(t *testing.T) {
 	for _, disposition := range []restoreDisposition{restorePending, restoreFailed} {
 		i := NewInner(KernelManagerOptions{})
