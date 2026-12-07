@@ -214,6 +214,31 @@ func TestParseWorkflowSessionResultUsesFinalAnswerAndValidatesContract(t *testin
 	}
 }
 
+func TestWorkflowSessionResultNumericJSONParity(t *testing.T) {
+	fields := core.Fields{"value": {Kind: core.FieldNumber, Required: true}}
+	for _, tc := range []struct {
+		answer, want string
+		reject       bool
+	}{
+		{`{"value":1e400,"value":1}`, "", true},
+		{`{"value":-0}`, `{"value":-0.0}`, false},
+		{`{"value":18446744073709551616}`, `{"value":1.8446744073709552e+19}`, false},
+	} {
+		message, _ := json.Marshal(map[string]any{"type": "message", "message": map[string]any{"role": "assistant", "stopReason": "stop", "content": tc.answer}})
+		got, err := ParseWorkflowSessionResult(message, fields)
+		if tc.reject {
+			if err == nil {
+				t.Errorf("accepted %s", tc.answer)
+			}
+			continue
+		}
+		encoded, marshalErr := json.Marshal(got)
+		if err != nil || marshalErr != nil || string(encoded) != tc.want {
+			t.Errorf("%s: got %s, err %v, marshal %v; want %s", tc.answer, encoded, err, marshalErr, tc.want)
+		}
+	}
+}
+
 func TestWorkflowSessionResultPreservesOutputOrder(t *testing.T) {
 	fields := core.Fields{"z": {Kind: core.FieldObject, Required: true}, "a": {Kind: core.FieldNumber, Required: true}}
 	log := `{"type":"message","message":{"role":"assistant","stopReason":"stop","content":"{\"z\":{\"b\":2,\"a\":1},\"a\":3}"}}`

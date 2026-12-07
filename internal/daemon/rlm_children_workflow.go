@@ -16,6 +16,7 @@ import (
 	"sync"
 
 	"github.com/csmoke66/beehive/internal/core"
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 type WorkflowMemoryScope string
@@ -93,10 +94,21 @@ func ParseWorkflowSessionResult(log []byte, fields core.Fields) (any, error) {
 			switch message["stopReason"] {
 			case "stop":
 				text := workflowMessageText(message)
-				if _, err := core.ParseWorkflowOutput(fields, text); err != nil {
+				if err := types.ValidateSerdeJSONNumbers([]byte(text)); err != nil {
+					return nil, fmt.Errorf("workflow final answer is not JSON: %w", err)
+				}
+				raw := json.RawMessage(strings.TrimSpace(text))
+				if !json.Valid(raw) {
+					return nil, errors.New("workflow final answer is not JSON")
+				}
+				output, err := types.NormalizeSerdeJSONValue(raw)
+				if err != nil {
 					return nil, err
 				}
-				return canonicalWorkflowInput(json.RawMessage(text))
+				if _, err := core.ParseWorkflowOutput(fields, string(output)); err != nil {
+					return nil, err
+				}
+				return output, nil
 			case "error":
 				text, ok := message["errorMessage"].(string)
 				if !ok || text == "" {
