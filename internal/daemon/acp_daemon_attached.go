@@ -131,16 +131,11 @@ func (l *attachedDaemonLink) readLoop() {
 	reader := bufio.NewReader(l.conn)
 	for {
 		line, err := reader.ReadBytes('\n')
-		if len(bytes.TrimSpace(line)) > 0 {
+		if json.Valid(bytes.TrimSpace(line)) {
 			var frame map[string]any
-			if jsonErr := json.Unmarshal(bytes.TrimSpace(line), &frame); jsonErr == nil {
-				if frame["type"] == "daemon_hello" {
-					decoder := json.NewDecoder(bytes.NewReader(line))
-					decoder.UseNumber()
-					if err := decoder.Decode(&frame); err != nil {
-						continue
-					}
-				}
+			decoder := json.NewDecoder(bytes.NewReader(bytes.TrimSpace(line)))
+			decoder.UseNumber()
+			if err := decoder.Decode(&frame); err == nil {
 				l.handleFrame(frame)
 			}
 		}
@@ -184,7 +179,9 @@ func (l *attachedDaemonLink) handleFrame(frame map[string]any) {
 		}
 		var data any
 		if len(response.Data) != 0 && string(response.Data) != "null" {
-			if err := json.Unmarshal(response.Data, &data); err != nil {
+			decoder := json.NewDecoder(bytes.NewReader(response.Data))
+			decoder.UseNumber()
+			if err := decoder.Decode(&data); err != nil {
 				pending <- attachedDaemonResult{err: err}
 				return
 			}
