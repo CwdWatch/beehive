@@ -95,3 +95,44 @@ func TestScriptedEngineExposesGoalAndModelFixtures(t *testing.T) {
 		t.Fatalf("metadata %s", metadata)
 	}
 }
+
+func TestScriptedEngineProjectsMessagesThroughWorker(t *testing.T) {
+	e, err := NewScriptedEngine(json.RawMessage(`{"responses":[{"text":"done","toolCalls":[{"toolCallId":"c1","toolName":"bash","args":{},"result":"ok"}]}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := NewWorker(WorkerConfig{ActiveSessionID: "scripted"}, e)
+	events := w.Events.Subscribe()
+	sink := newWorkerTurnEventSink(w, nil, LaneSteering)
+	defer sink.coalescer.Close()
+	if err := e.RunPrompt(context.Background(), PromptRequest{Message: "hello", Batch: []PromptBatchRow{{Text: "also"}}}, sink.Emit); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for {
+		select {
+		case frame := <-events:
+			var envelope struct {
+				Event struct {
+					Type    string `json:"type"`
+					Message struct {
+						Role    string          `json:"role"`
+						Content json.RawMessage `json:"content"`
+					} `json:"message"`
+				} `json:"event"`
+			}
+			if err := json.Unmarshal(frame.Payload, &envelope); err != nil {
+				t.Fatal(err)
+			}
+			if envelope.Event.Type == "message_end" {
+				got = append(got, envelope.Event.Message.Role)
+			}
+		default:
+			want := []string{"user", "user", "assistant", "toolResult"}
+			if !reflect.DeepEqual(got, want) {
+				t.Fatalf("projected roles %v; want %v", got, want)
+			}
+			return
+		}
+	}
+}

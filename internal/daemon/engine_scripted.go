@@ -210,7 +210,7 @@ func (e *ScriptedEngine) RunPrompt(ctx context.Context, request PromptRequest, e
 		}
 		accepted, _ = json.Marshal(map[string]any{"role": "user", "content": content, "timestamp": now})
 	}
-	if !emit(EngineEvent{Type: kind, Payload: accepted}) {
+	if !emitScriptEvent(emit, kind, map[string]json.RawMessage{"message": accepted}) {
 		return context.Canceled
 	}
 	runMessages := []json.RawMessage{accepted}
@@ -228,7 +228,7 @@ func (e *ScriptedEngine) RunPrompt(ctx context.Context, request PromptRequest, e
 			content = blocks
 		}
 		payload, _ := json.Marshal(map[string]any{"role": "user", "content": content, "timestamp": now})
-		if !emit(EngineEvent{Type: "user_message", Payload: payload}) {
+		if !emitScriptEvent(emit, "user_message", map[string]json.RawMessage{"message": payload}) {
 			return context.Canceled
 		}
 		runMessages = append(runMessages, payload)
@@ -240,7 +240,7 @@ func (e *ScriptedEngine) RunPrompt(ctx context.Context, request PromptRequest, e
 	}
 	usage := scriptedUsage()
 	assistant := map[string]any{"role": "assistant", "content": "", "provider": "scripted", "model": "faux-1", "usage": usage, "timestamp": now}
-	if !emitScriptEvent(emit, "assistant_update", assistant) {
+	if !emitScriptEvent(emit, "assistant_update", map[string]any{"message": assistant, "streamEvent": map[string]any{"type": "start"}}) {
 		return context.Canceled
 	}
 	var toolCalls []json.RawMessage
@@ -260,7 +260,7 @@ func (e *ScriptedEngine) RunPrompt(ctx context.Context, request PromptRequest, e
 		finalContent = blocks
 	}
 	finalMessage, _ := json.Marshal(map[string]any{"role": "assistant", "content": finalContent, "provider": "scripted", "model": "faux-1", "usage": usage, "timestamp": now})
-	if !emit(EngineEvent{Type: "assistant_message", Payload: finalMessage}) {
+	if !emitScriptEvent(emit, "assistant_message", map[string]json.RawMessage{"message": finalMessage}) {
 		return context.Canceled
 	}
 	for _, raw := range toolCalls {
@@ -287,7 +287,7 @@ func (e *ScriptedEngine) RunPrompt(ctx context.Context, request PromptRequest, e
 			return context.Canceled
 		}
 		toolResult, _ := json.Marshal(map[string]any{"role": "toolResult", "toolCallId": id, "toolName": name, "content": []any{map[string]any{"type": "text", "text": call["result"]}}, "isError": isError, "timestamp": now})
-		if !emit(EngineEvent{Type: "tool_result_message", Payload: toolResult}) {
+		if !emitScriptEvent(emit, "tool_result_message", map[string]json.RawMessage{"message": toolResult}) {
 			return context.Canceled
 		}
 		toolResults = append(toolResults, toolResult)
