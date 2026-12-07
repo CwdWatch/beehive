@@ -215,6 +215,13 @@ func readWorkflowDir(dir, name string) (*Workflow, error) {
 	if e = d.Decode(&w); e != nil {
 		return nil, e
 	}
+	var extra json.RawMessage
+	if e = d.Decode(&extra); e != io.EOF {
+		if e == nil {
+			return nil, fmt.Errorf("workflow definition contains trailing JSON")
+		}
+		return nil, e
+	}
 	if e = w.validate(); e != nil {
 		return nil, e
 	}

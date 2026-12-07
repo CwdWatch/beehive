@@ -2,6 +2,8 @@ package core
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -22,6 +24,31 @@ func TestWorkflowSubagentsAllowedModelsSerialization(t *testing.T) {
 			}
 			if string(got) != tc.want {
 				t.Fatalf("got %s, want %s", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestReadWorkflowRejectsTrailingJSON(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "test.json")
+	definition := `{"version":1,"model":"test/local","prompt":"Check","inputFields":{},"outputFields":{}}`
+	for _, tc := range []struct {
+		name    string
+		suffix  string
+		wantErr bool
+	}{
+		{"whitespace", " \n\t", false},
+		{"second value", " {}", true},
+		{"garbage", " garbage", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := os.WriteFile(path, []byte(definition+tc.suffix), 0600); err != nil {
+				t.Fatal(err)
+			}
+			_, err := readWorkflowDir(dir, "test.json")
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("readWorkflowDir error = %v, want error = %v", err, tc.wantErr)
 			}
 		})
 	}
