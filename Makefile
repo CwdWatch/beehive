@@ -1,7 +1,7 @@
 GO ?= go
 GOFLAGS ?= -mod=mod
 VERSION ?= $(shell sed -n 's/^var Version = "\([^"]*\)".*/\1/p' internal/cli/config.go)
-GO_SOURCES := $(shell find cmd internal -type f -name '*.go' -not -path '*/vendor/*')
+GO_SOURCES := $(wildcard *.go) $(shell find cmd internal -type f -name '*.go' -not -path '*/vendor/*')
 
 check:
 	@unformatted="$$(gofmt -l $(GO_SOURCES))"; test -z "$$unformatted" || { echo "gofmt required:"; echo "$$unformatted"; exit 1; }
