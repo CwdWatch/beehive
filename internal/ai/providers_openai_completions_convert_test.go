@@ -2,6 +2,7 @@ package ai
 
 import (
 	"encoding/json"
+	"reflect"
 	"testing"
 
 	"github.com/csmoke66/beehive/internal/types"
@@ -123,6 +124,29 @@ func TestConvertOpenAICompletionMessagesPreservesOpaqueUserBlock(t *testing.T) {
 	blocks, ok := got[0]["content"].([]map[string]any)
 	if len(got) != 1 || !ok || len(blocks) != 1 || blocks[0]["text"] != `{"value":"x","type":"custom"}` {
 		t.Fatalf("opaque content was not serialized as text: %#v", got)
+	}
+}
+
+func TestConvertOpenAICompletionMessagesIgnoresUnknownToolResultBlocks(t *testing.T) {
+	call := types.ToolCall{ID: "call_1", Name: "lookup", Arguments: types.NewOrderedObject()}
+	model := &Model{Provider: "openai", Api: "openai-completions", ID: "m", Input: []types.ModelInput{types.ModelInputImage}}
+	ctx := &Context{Messages: []types.Message{
+		{Role: "assistant", Assistant: &types.AssistantMessage{Api: model.Api, Provider: model.Provider, Model: model.ID, Content: []types.AssistantContentBlock{{Type: "toolCall", ToolCall: &call}}}},
+		{Role: "toolResult", ToolResult: &types.ToolResultMessage{ToolCallID: call.ID, Content: []types.UserContentBlock{
+			{Raw: json.RawMessage(`{"type":"custom","text":"unknown text"}`)},
+			{Raw: json.RawMessage(`{"type":"custom","data":"UNKNOWN","mimeType":"image/png"}`)},
+			{Type: "text", Text: "typed text"},
+			{Type: "image", Data: "AAAA", MimeType: "image/png"},
+		}}},
+	}}
+	got := ConvertOpenAICompletionMessages(model, ctx, OpenAICompatSettings{})
+	want := []map[string]any{
+		{"role": "assistant", "content": nil, "tool_calls": []map[string]any{{"id": "call_1", "type": "function", "function": map[string]any{"name": "lookup", "arguments": "{}"}}}},
+		{"role": "tool", "content": "typed text", "tool_call_id": "call_1"},
+		{"role": "user", "content": []map[string]any{{"type": "text", "text": "Attached image(s) from tool result:"}, {"type": "image_url", "image_url": map[string]any{"url": "data:image/png;base64,AAAA"}}}},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("unexpected converted messages:\n got: %#v\nwant: %#v", got, want)
 	}
 }
 

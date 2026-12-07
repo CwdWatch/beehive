@@ -206,22 +206,28 @@ func ConvertOpenAICompletionMessages(model *Model, context *Context, compat Open
 				texts := []string{}
 				resultImages := []map[string]any{}
 				resultVideos := []map[string]any{}
+				hasImages, hasVideos := false, false
 				for _, b := range tr.Content {
-					if t, ok := b.TextValue(); ok {
-						texts = append(texts, t)
-					}
-					if d, mime, ok := b.ImageValue(); ok && SupportsImageInput(model) {
-						resultImages = append(resultImages, map[string]any{"type": "image_url", "image_url": map[string]any{"url": "data:" + mime + ";base64," + d}})
-					}
-					if b.Type == "video" && SupportsVideoInput(model) {
-						resultVideos = append(resultVideos, map[string]any{"type": "video_url", "video_url": map[string]any{"url": "data:" + b.MimeType + ";base64," + b.Data}})
+					switch b.Type {
+					case "text":
+						texts = append(texts, b.Text)
+					case "image":
+						hasImages = true
+						if SupportsImageInput(model) {
+							resultImages = append(resultImages, map[string]any{"type": "image_url", "image_url": map[string]any{"url": "data:" + b.MimeType + ";base64," + b.Data}})
+						}
+					case "video":
+						hasVideos = true
+						if SupportsVideoInput(model) {
+							resultVideos = append(resultVideos, map[string]any{"type": "video_url", "video_url": map[string]any{"url": "data:" + b.MimeType + ";base64," + b.Data}})
+						}
 					}
 				}
 				content := strings.Join(texts, "\n")
 				if content == "" {
-					if len(resultImages) > 0 {
+					if hasImages {
 						content = "(see attached image)"
-					} else if len(resultVideos) > 0 {
+					} else if hasVideos {
 						content = "(see attached video)"
 					}
 				}

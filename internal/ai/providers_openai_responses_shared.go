@@ -244,9 +244,9 @@ func ConvertResponsesMessagesForModel(model Model, input Context, allowedToolCal
 					textParts = append(textParts, p.Text)
 				} else if p.Type == "video" {
 					textParts = append(textParts, UnsupportedVideoPlaceholder)
-				} else if data, mime, ok := p.ImageValue(); ok {
+				} else if p.Type == "image" {
 					hasImage = true
-					images = append(images, map[string]any{"type": "input_image", "detail": "auto", "image_url": fmt.Sprintf("data:%s;base64,%s", mime, data)})
+					images = append(images, map[string]any{"type": "input_image", "detail": "auto", "image_url": fmt.Sprintf("data:%s;base64,%s", p.MimeType, p.Data)})
 				}
 			}
 			text := strings.Join(textParts, "\n")
