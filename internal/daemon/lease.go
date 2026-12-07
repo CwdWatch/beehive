@@ -399,7 +399,7 @@ func ReclaimDeadOwnerLeases(agentDir string) int {
 		if !entry.IsDir() {
 			continue
 		}
-		if strings.HasSuffix(entry.Name(), ".lock") {
+		if strings.EqualFold(filepath.Ext(entry.Name()), ".lock") {
 			result, guardErr := withLeaseGuard(path, fastGuard, func() (any, error) {
 				owner, e := readLeaseOwner(path)
 				if e != nil {
