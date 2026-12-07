@@ -127,10 +127,7 @@ func compactOpenAIRemote(model *Model, input *Context, options StreamOptions) (R
 	usage := types.Usage{Input: inputTokens, Output: outputTokens}
 	usage.TotalTokens = UsageTotalTokens(&usage)
 	CalculateCost(model, &usage, nil)
-	wrapped, err := json.Marshal([]json.RawMessage{payload})
-	if err != nil {
-		return RemoteCompactionOutput{}, err
-	}
+	wrapped := append(append(json.RawMessage{'['}, payload...), ']')
 	return RemoteCompactionOutput{Payload: wrapped, Usage: usage, RequestID: requestID}, nil
 }
 
@@ -188,10 +185,7 @@ func compactCodexRemote(model *Model, input *Context, options StreamOptions) (Re
 	usage := types.Usage{Input: inputTokens, Output: outputTokens}
 	usage.TotalTokens = UsageTotalTokens(&usage)
 	CalculateCost(model, &usage, nil)
-	wrapped, err := json.Marshal([]json.RawMessage{payload})
-	if err != nil {
-		return RemoteCompactionOutput{}, err
-	}
+	wrapped := append(append(json.RawMessage{'['}, payload...), ']')
 	return RemoteCompactionOutput{Payload: wrapped, Usage: usage, RequestID: requestID}, nil
 }
 
