@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 )
 
@@ -74,5 +75,32 @@ func TestReadWorkflowRequiresFields(t *testing.T) {
 				t.Fatal("expected missing or null required field to be rejected")
 			}
 		})
+	}
+}
+
+func TestWorkflowDefinitionPreservesLargeChoiceNumbers(t *testing.T) {
+	dir := t.TempDir()
+	definition := `{"version":1,"model":"test/local","prompt":"Check","inputFields":{"n":{"type":"integer","required":true,"choices":[9007199254740992,9007199254740993]},"nested":{"type":"object","required":false,"choices":[{"n":9007199254740993}]}},"outputFields":{}}`
+	if err := os.WriteFile(filepath.Join(dir, "source.json"), []byte(definition), 0600); err != nil {
+		t.Fatal(err)
+	}
+	workflow, err := readWorkflowDir(dir, "source.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := CreateWorkflow(dir, "copy", *workflow); err != nil {
+		t.Fatal(err)
+	}
+	copy, err := readWorkflowDir(filepath.Join(dir, ".beehive", "workflows"), "copy.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []any{json.Number("9007199254740992"), json.Number("9007199254740993")}
+	if !reflect.DeepEqual(copy.InputFields["n"].Choices, want) {
+		t.Fatalf("integer choices = %#v, want %#v", copy.InputFields["n"].Choices, want)
+	}
+	nested := []any{map[string]any{"n": json.Number("9007199254740993")}}
+	if !reflect.DeepEqual(copy.InputFields["nested"].Choices, nested) {
+		t.Fatalf("nested choices = %#v, want %#v", copy.InputFields["nested"].Choices, nested)
 	}
 }
