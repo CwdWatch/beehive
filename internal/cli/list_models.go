@@ -60,7 +60,7 @@ func RunListModels(search string) int {
 	if strings.TrimSpace(search) != "" {
 		models = fuzzyModels(models, search)
 		if len(models) == 0 {
-			fmt.Printf("No models matching %q\n", search)
+			fmt.Printf("No models matching \"%s\"\n", search)
 			return 0
 		}
 	}

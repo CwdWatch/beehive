@@ -3,6 +3,7 @@ package cli
 import (
 	"io"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/csmoke66/beehive/internal/types"
@@ -58,5 +59,31 @@ func TestFuzzyModelsUsesProviderAndIDWithBestMatchFirst(t *testing.T) {
 	got = fuzzyModels(models, "openai")
 	if len(got) != 2 || got[0].Provider != "openai" {
 		t.Fatalf("provider fuzzy result = %#v", got)
+	}
+}
+
+func TestListModelsNoMatchPreservesSearchText(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", dir)
+	models := `{"providers":{"synthetic":{"baseUrl":"http://localhost/v1","apiKey":"fake","api":"openai-completions","models":[{"id":"testmodel"}]}}}`
+	if err := os.WriteFile(filepath.Join(dir, "models.json"), []byte(models), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := os.Stdout
+	os.Stdout = w
+	code := RunListModels(`absent"query`)
+	os.Stdout = old
+	w.Close()
+	got, err := io.ReadAll(r)
+	r.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "No models matching \"absent\"query\"\n"; code != 0 || string(got) != want {
+		t.Fatalf("code=%d output=%q, want 0 and %q", code, got, want)
 	}
 }
