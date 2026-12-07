@@ -93,6 +93,27 @@ func TestParsePluginsCatalogAcceptsReadOnlyPrimeAliases(t *testing.T) {
 	}
 }
 
+func TestParsePluginsCatalogSetupFieldNames(t *testing.T) {
+	field := `{"id":"api-key","label":"API key","required":true,"kind":"api-key"}`
+	base := strings.Replace(validCatalog, `"status":"ready","readiness"`, `"status":"ready","fields":[`+field+`],"readiness"`, 1)
+	for _, tc := range []struct {
+		name, field string
+		valid       bool
+	}{
+		{"typed", field, true},
+		{"wrong case", strings.Replace(field, `"kind"`, `"Kind"`, 1), false},
+		{"duplicate", strings.Replace(field, `"kind":"api-key"`, `"kind":"api-key","kind":"url"`, 1), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			payload := strings.Replace(base, field, tc.field, 1)
+			_, err := ParsePluginsCatalog([]byte(payload))
+			if (err == nil) != tc.valid {
+				t.Fatalf("parse error = %v, valid = %v", err, tc.valid)
+			}
+		})
+	}
+}
+
 func TestMcpSetupStatusRequired(t *testing.T) {
 	for _, tc := range []struct {
 		input string

@@ -372,6 +372,35 @@ type McpSetupField struct {
 }
 
 func (f *McpSetupField) UnmarshalJSON(data []byte) error {
+	d := json.NewDecoder(bytes.NewReader(data))
+	token, err := d.Token()
+	if err != nil {
+		return err
+	}
+	if token != json.Delim('{') {
+		return fmt.Errorf("setup field must be an object")
+	}
+	seen := make(map[string]bool)
+	for d.More() {
+		token, err = d.Token()
+		if err != nil {
+			return err
+		}
+		key := token.(string)
+		switch key {
+		case "id", "label", "description", "required", "kind", "credentialSet":
+		default:
+			return fmt.Errorf("unknown setup field property %q", key)
+		}
+		if seen[key] {
+			return fmt.Errorf("duplicate setup field property %q", key)
+		}
+		seen[key] = true
+		var value json.RawMessage
+		if err := d.Decode(&value); err != nil {
+			return err
+		}
+	}
 	type field McpSetupField
 	var value struct {
 		field
