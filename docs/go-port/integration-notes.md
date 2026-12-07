@@ -104,6 +104,14 @@ no-session cleanup, and direct and alternate saved-session continuation. This
 was a local test using cached Chromium and a throwaway daemon, not a hosted
 native run or a packaged Python bootstrap check.
 
+At `a7b91af5d`, the Linux x86-64 package SHA-256 was
+`477d0dadb671d6d2f668f2f04be95865625ce57bab7d75abce888095dab8572f`. The extracted worker and both Chromium scripts passed, including
+restart recovery, no-session cleanup, and direct and alternate continuation.
+Browser setup initially hit a scratch filesystem quota; moving its dependencies
+to disk let both scripts pass against the same extracted package. The Go suite,
+vet and focused race tests passed on this commit. Packaged Python and native
+hosted targets were not exercised.
+
 ## Cutover checklist
 
 This checklist maps to PLAN.md's Compatibility requirements. A checked item records
