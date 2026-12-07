@@ -129,6 +129,30 @@ func PersistWorker(path string, d WorkerDescriptor) error {
 }
 
 func marshalWorkerDescriptorPretty(d WorkerProcessDescriptor) ([]byte, error) {
+	if len(bytes.TrimSpace(d.CreateCommand)) > 0 {
+		raw := bytes.TrimSpace(d.CreateCommand)
+		if !json.Valid(raw) {
+			return nil, errors.New("invalid create command")
+		}
+		value, err := types.NormalizeSerdeJSONValue(raw)
+		if err != nil {
+			return nil, err
+		}
+		d.CreateCommand = value
+	}
+	rest := types.NewOrderedObject()
+	for _, key := range d.Rest.Keys {
+		raw := bytes.TrimSpace(d.Rest.Values[key])
+		if !json.Valid(raw) {
+			return nil, fmt.Errorf("invalid descriptor field %q", key)
+		}
+		value, err := types.NormalizeSerdeJSONValue(raw)
+		if err != nil {
+			return nil, err
+		}
+		rest.Set(key, value)
+	}
+	d.Rest = rest
 	data, err := marshalSessionLine(d)
 	if err != nil {
 		return nil, err

@@ -1,11 +1,39 @@
 package daemon
 
 import (
+	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"regexp"
 	"testing"
 )
+
+func TestLaunchDescriptorNormalizesOpaqueNumbers(t *testing.T) {
+	input := WorkerCreateInput{Config: map[string]json.RawMessage{"models": json.RawMessage(`{"limit":1e2,"zero":-0}`)}}
+	plan, err := PlanWorkerCreate(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	supervisor := &Supervisor{options: SupervisorOptions{SocketPath: "/s"}, descriptorDir: t.TempDir()}
+	resident, err := (supervisorWorkerLaunchOperations{supervisor: supervisor}).NewResident(plan, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "worker.json")
+	if err := PersistWorkerProcessDescriptor(path, workerProcessDescriptor(resident.DescriptorSnapshot()), WorkerSpawnUnsynced); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"limit": 100.0`, `"zero": -0.0`} {
+		if !bytes.Contains(data, []byte(want)) {
+			t.Errorf("missing %s in %s", want, data)
+		}
+	}
+}
 
 func TestWorkerDescriptorWritersUseRustPrettyJSON(t *testing.T) {
 	input := `{"version":2,"workerId":"<worker>&","pid":9,"socketPath":"/w","recoveryJournalPath":"/j","supervisorSocketPath":"/s","authenticationToken":"t","rootActiveSessionId":"a","createdAt":"c","updatedAt":"u","lifecycle":"ready","createCommand":{"text":"<>&\u2028","nested":{"z":1,"a":2}},"consecutiveFailures":0,"future":{"text":"<>&\u2029"}}`
