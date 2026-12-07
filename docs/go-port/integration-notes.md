@@ -180,6 +180,15 @@ socket paths; shortening the private test temp path resolved both. The uv
 shim recorded no invocations. This was not a cold bootstrap, binary-package
 rehearsal, or hosted run.
 
+At `dcb85d393`, the local `1.2.3` fixture-catalog source archive verified as
+`2d81af88e051fadfd09b6f9949fead34d2edd5797fd0d6e44972cd14ee01aef9`.
+All six excluded Rust paths were absent and all 40 Python runtime files
+matched the Go commit and Rust `22079bbbf` byte for byte. On Linux x86-64,
+`go build ./...`, `go vet ./...`, and the full Go test suite passed from the
+extracted tree with cached Go dependencies and a private pre-seeded Python
+runtime. This did not test packaged binaries, first-time Python bootstrap,
+the installer, or hosted targets.
+
 At `19f04076554574d6578e81b75cd822420f65fbf6`, the Linux x86-64 `1.2.3`
 binary archive built with `make package` and verified as
 `58d9a1e25d9ef06f7af16e7902569f806f52796af4e1f1337ff7d2bc24e720d2`.
