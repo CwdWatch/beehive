@@ -144,7 +144,7 @@ func AcpToolResultText(v any) string {
 	if s, ok := v.(string); ok {
 		return s
 	}
-	return AcpContentText(v)
+	return ""
 }
 func AcpContentText(v any) string {
 	blocks, ok := v.([]any)

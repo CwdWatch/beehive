@@ -1,6 +1,9 @@
 package daemon
 
-import "testing"
+import (
+	"encoding/json"
+	"testing"
+)
 
 func TestAcpWireUpdatesCorrelateMessagesAndTools(t *testing.T) {
 	s := AcpWireMappingState{}
@@ -34,6 +37,31 @@ func TestAcpWireUpdatesReserveMessageIDForNonTextDeltas(t *testing.T) {
 	updates := AcpWireUpdates(map[string]any{"type": "message_update", "message": map[string]any{"role": "assistant"}, "assistantMessageEvent": map[string]any{"type": "text_delta", "delta": "hello"}}, &s)
 	if len(updates) != 1 || updates[0]["messageId"] != "beehive-assistant-2" {
 		t.Fatalf("updates = %#v, want second message ID", updates)
+	}
+}
+
+func TestAcpWireToolCompletionPayload(t *testing.T) {
+	cases := []struct {
+		name    string
+		result  any
+		isError any
+		want    string
+	}{
+		{"text", map[string]any{"content": []any{map[string]any{"type": "text", "text": ""}, map[string]any{"type": "text", "text": "ok"}}}, false, `{"content":[{"type":"content","content":{"type":"text","text":"ok"}}],"sessionUpdate":"tool_call_update","status":"completed","toolCallId":"t"}`},
+		{"empty output overrides content", map[string]any{"output": "", "content": []any{map[string]any{"type": "text", "text": "ignored"}}}, true, `{"sessionUpdate":"tool_call_update","status":"failed","toolCallId":"t"}`},
+		{"array is not a result object", []any{map[string]any{"type": "text", "text": "ignored"}}, "true", `{"sessionUpdate":"tool_call_update","status":"completed","toolCallId":"t"}`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			updates := AcpWireUpdates(map[string]any{"type": "tool_execution_end", "toolCallId": "t", "result": tc.result, "isError": tc.isError}, nil)
+			got, err := json.Marshal(updates[0])
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(got) != tc.want {
+				t.Fatalf("got %s, want %s", got, tc.want)
+			}
+		})
 	}
 }
 
