@@ -28,7 +28,7 @@ func AttemptRemote(attempt CompactionAttempt, options CompactOptions, bill *Summ
 	}
 	all := append([]AgentMessage(nil), attempt.History...)
 	if previous := attempt.PreviousCompaction; previous != nil {
-		prior := types.CompactionSummaryMessage{Summary: previous.Summary, TokensBefore: previous.TokensBefore, CustomInstructions: previous.CustomInstructions, HarnessDigest: previous.HarnessDigest, HarnessStateFingerprint: previous.HarnessStateFingerprint, Remote: previous.Remote}
+		prior := types.CompactionSummaryMessage{Summary: previous.Summary, TokensBefore: previous.TokensBefore, Remote: previous.Remote}
 		raw, _ := json.Marshal(prior)
 		all = append([]AgentMessage{{Role: "compactionSummary", Content: raw}}, all...)
 	}
@@ -37,12 +37,20 @@ func AttemptRemote(attempt CompactionAttempt, options CompactOptions, bill *Summ
 	for _, message := range LoopConvertToLLM(all).Messages {
 		switch message.RoleName() {
 		case "user":
-			if message.User == nil {
-				continue
-			}
-			raw, err := json.Marshal(message.User)
+			raw, err := json.Marshal(message)
 			if err != nil {
 				continue
+			}
+			if message.User == nil && message.Timestamp == 0 {
+				var fields map[string]json.RawMessage
+				if json.Unmarshal(raw, &fields) != nil {
+					continue
+				}
+				fields["timestamp"] = json.RawMessage("0")
+				raw, err = json.Marshal(fields)
+				if err != nil {
+					continue
+				}
 			}
 			var user types.UserMessage
 			if json.Unmarshal(raw, &user) == nil {
