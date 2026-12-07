@@ -778,23 +778,18 @@ func (s *Supervisor) savedListScope(cwd, sessionDir, activeSessionID *string) (s
 		return "", nil, err
 	}
 	var descriptor struct {
-		CreateCommand struct {
-			Rest map[string]json.RawMessage `json:"rest"`
-		} `json:"createCommand"`
+		CreateCommand map[string]json.RawMessage `json:"createCommand"`
 	}
 	if err := json.Unmarshal(content, &descriptor); err != nil {
 		return "", nil, fmt.Errorf("decode worker create scope: %w", err)
 	}
 	resolvedCWD := "/"
-	if raw := descriptor.CreateCommand.Rest["cwd"]; raw != nil {
+	if raw := descriptor.CreateCommand["cwd"]; raw != nil {
 		_ = json.Unmarshal(raw, &resolvedCWD)
 	}
 	var resolvedDir *string
-	if raw := descriptor.CreateCommand.Rest["sessionDir"]; raw != nil {
-		var value string
-		if json.Unmarshal(raw, &value) == nil {
-			resolvedDir = &value
-		}
+	if raw := descriptor.CreateCommand["sessionDir"]; raw != nil {
+		_ = json.Unmarshal(raw, &resolvedDir)
 	}
 	return resolvedCWD, resolvedDir, nil
 }

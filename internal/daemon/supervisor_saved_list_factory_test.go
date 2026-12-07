@@ -1,12 +1,40 @@
 package daemon
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/csmoke66/beehive/internal/core"
 )
+
+func TestSavedSessionListUsesResidentCreateScope(t *testing.T) {
+	agentDir := t.TempDir()
+	sessions := t.TempDir()
+	for _, row := range []struct{ id, cwd string }{{"matching", "/project"}, {"other", "/other"}} {
+		data := `{"type":"session","id":"` + row.id + `","timestamp":"2026-01-01T00:00:00.000Z","cwd":"` + row.cwd + `"}` + "\n"
+		if err := os.WriteFile(filepath.Join(sessions, row.id+".jsonl"), []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	descriptor := filepath.Join(agentDir, "descriptor.json")
+	data, err := json.Marshal(map[string]any{"createCommand": map[string]string{"cwd": "/project", "sessionDir": sessions}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(descriptor, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	registry := NewSessionRegistry()
+	registry.Insert(&ResidentWorker{WorkerID: "worker", DescriptorPath: descriptor})
+	s := &Supervisor{registry: registry, options: SupervisorOptions{AgentDir: agentDir}}
+	response := s.HandleSavedSessionList("list", DaemonCommand{Payload: json.RawMessage(`{"activeSessionId":"worker","scope":"current"}`)}, nil)
+	rows, ok := response.Data.(SavedSessionListResult)
+	if !response.Success || !ok || len(rows.Sessions) != 1 || rows.Sessions[0]["id"] != "matching" {
+		t.Fatalf("saved sessions = %#v, want only the matching scoped session", response)
+	}
+}
 
 func TestSavedSessionFactoryCountRespectsOptIn(t *testing.T) {
 	agentDir := t.TempDir()
