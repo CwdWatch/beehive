@@ -86,6 +86,44 @@ func TestShutdownClosesChildrenBeforeDisposingKernel(t *testing.T) {
 	}
 }
 
+type blockingShutdownEngine struct {
+	*ScriptedEngine
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (e *blockingShutdownEngine) CloseRlmChildren(string) error {
+	e.entered <- struct{}{}
+	<-e.release
+	return nil
+}
+
+func TestConcurrentShutdownSharesTeardown(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		base, err := NewScriptedEngine(json.RawMessage(`{}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		engine := &blockingShutdownEngine{base, make(chan struct{}, 2), make(chan struct{})}
+		w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, engine)
+		w.Core.Created = true
+		replies := make(chan DaemonResponse, 2)
+		go func() { replies <- w.HandleShutdown(context.Background(), nil) }()
+		<-engine.entered
+		go func() { replies <- w.HandleShutdown(context.Background(), nil) }()
+		synctest.Wait()
+		close(engine.release)
+		for range 2 {
+			if reply := <-replies; !reply.Success {
+				t.Errorf("shutdown failed: %+v", reply)
+			}
+		}
+		if len(engine.entered) != 0 {
+			t.Fatal("shutdown entered teardown twice")
+		}
+	})
+}
+
 func TestStopJoinsTurnCheckpoint(t *testing.T) {
 	base, err := NewScriptedEngine(json.RawMessage(`{}`))
 	if err != nil {

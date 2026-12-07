@@ -74,6 +74,8 @@ type Worker struct {
 	runnerDone              chan struct{}
 	turnCancel              context.CancelFunc
 	shutdownInterrupted     bool
+	shutdownAttempt         chan struct{}
+	shutdownComplete        bool
 	branchSummaryCancel     context.CancelFunc
 	stateChanged            chan struct{}
 	registration            *RegistrationHandle

@@ -893,12 +893,38 @@ func (w *Worker) HandleSetQueueMode(command string, payload json.RawMessage) Dae
 const restartContinuationPrompt = "The daemon restarted. Continue the interrupted task from the saved transcript and restored tool/kernel state. Inspect current state before retrying commands when needed."
 
 // HandleShutdown closes worker admission and settles the active turn before replying.
-func (w *Worker) HandleShutdown(ctx context.Context, payload json.RawMessage) DaemonResponse {
+func (w *Worker) HandleShutdown(ctx context.Context, payload json.RawMessage) (reply DaemonResponse) {
 	const command = "shutdown"
 	fail := func(text string) DaemonResponse { return responseFailure(nil, command, text, nil) }
 	if w == nil || w.Core == nil {
 		return fail("Session is still initializing")
 	}
+	for {
+		w.Mu.Lock()
+		if w.shutdownComplete {
+			w.Mu.Unlock()
+			return responseSuccess(nil, command, nil)
+		}
+		if running := w.shutdownAttempt; running != nil {
+			w.Mu.Unlock()
+			select {
+			case <-running:
+				continue
+			case <-ctx.Done():
+				return fail(ctx.Err().Error())
+			}
+		}
+		w.shutdownAttempt = make(chan struct{})
+		w.Mu.Unlock()
+		break
+	}
+	defer func() {
+		w.Mu.Lock()
+		w.shutdownComplete = reply.Success
+		close(w.shutdownAttempt)
+		w.shutdownAttempt = nil
+		w.Mu.Unlock()
+	}()
 	var request struct {
 		DaemonShutdown bool `json:"daemonShutdown"`
 	}
