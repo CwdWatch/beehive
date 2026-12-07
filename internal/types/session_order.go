@@ -88,6 +88,35 @@ func canonicalFileEntry(raw json.RawMessage) json.RawMessage {
 			}
 		}
 	}
+	if typ == "custom" {
+		// The flattened payload's rest map includes base fields; serde then emits
+		// the flattened base separately, including nulls for missing fields.
+		out := []byte(`{"type":"custom"`)
+		appendField := func(key string, value json.RawMessage) {
+			encodedKey, _ := json.Marshal(key)
+			out = append(out, ',')
+			out = append(out, encodedKey...)
+			out = append(out, ':')
+			out = append(out, value...)
+		}
+		appendField("customType", o.Values["customType"])
+		if data, exists := o.Values["data"]; exists && string(data) != "null" {
+			appendField("data", data)
+		}
+		for _, key := range o.Keys {
+			if key != "type" && key != "customType" && key != "data" {
+				appendField(key, o.Values[key])
+			}
+		}
+		for _, key := range []string{"id", "parentId", "timestamp"} {
+			value, exists := o.Values[key]
+			if !exists {
+				value = json.RawMessage("null")
+			}
+			appendField(key, value)
+		}
+		return append(out, '}')
+	}
 	if typ == "compaction" {
 		for _, key := range []string{"details", "fromHook", "customInstructions", "usage", "harnessDigest", "harnessStateFingerprint", "remote"} {
 			if string(o.Values[key]) == "null" {

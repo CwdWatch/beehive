@@ -176,3 +176,37 @@ func TestSessionInfoOptionalFieldsCanonicalize(t *testing.T) {
 		t.Fatalf("got %s, want %s", got, want)
 	}
 }
+
+func TestCustomEntryInvalidBaseStaysUnknown(t *testing.T) {
+	input := `{"type":"custom","customType":"note","id":42,"extra":1e+02}`
+	var entry FileEntry
+	if err := json.Unmarshal([]byte(input), &entry); err != nil {
+		t.Fatal(err)
+	}
+	if !entry.Unknown {
+		t.Fatal("invalid base was accepted")
+	}
+	got, err := json.Marshal(entry)
+	if err != nil || string(got) != input {
+		t.Fatalf("got %s, err %v", got, err)
+	}
+}
+
+func TestCustomEntryFlattenedRestRewrite(t *testing.T) {
+	input := `{"type":"custom","id":"e1","extra":{"x":1},"parentId":null,"timestamp":"t","customType":"note","data":null}`
+	var entry FileEntry
+	if err := json.Unmarshal([]byte(input), &entry); err != nil {
+		t.Fatal(err)
+	}
+	if entry.Unknown || entry.ID != "e1" {
+		t.Fatalf("unexpected entry: %+v", entry)
+	}
+	got, err := json.Marshal(entry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"type":"custom","customType":"note","id":"e1","extra":{"x":1},"parentId":null,"timestamp":"t","id":"e1","parentId":null,"timestamp":"t"}`
+	if string(got) != want {
+		t.Fatalf("got %s, want %s", got, want)
+	}
+}

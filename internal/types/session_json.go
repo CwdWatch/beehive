@@ -170,7 +170,7 @@ func validFileEntry(kind string, m map[string]json.RawMessage) bool {
 	case "branch_summary":
 		return isStringObjectField(m, "fromId") && isStringObjectField(m, "summary") && (len(m["usage"]) == 0 || string(m["usage"]) == "null" || validUsage(m["usage"]))
 	case "custom":
-		return isStringObjectField(m, "customType")
+		return isStringObjectField(m, "customType") && validOptionalString(m, "id") && validOptionalString(m, "parentId") && validOptionalString(m, "timestamp")
 	case "child_usage_attributed":
 		return isStringObjectField(m, "targetId") && validUsage(m["childUsage"]) && validUsage(m["aggregateUsage"])
 	case "label":
