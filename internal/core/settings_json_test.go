@@ -3,6 +3,7 @@ package core
 import (
 	"encoding/json"
 	"os"
+	"slices"
 	"testing"
 
 	"github.com/csmoke66/beehive/internal/types"
@@ -57,16 +58,10 @@ func TestSettingsFixtureRoundTripsUnknownKeysAndOrder(t *testing.T) {
 	if err := json.Unmarshal([]byte(*saved), &after); err != nil {
 		t.Fatal(err)
 	}
-	if len(after.Keys) != len(before.Keys)+1 {
-		t.Fatalf("keys after write: %v", after.Keys)
-	}
-	for i, key := range before.Keys {
-		if after.Keys[i] != key {
-			t.Fatalf("settings key order changed: before=%v after=%v", before.Keys, after.Keys)
-		}
-	}
-	if after.Keys[len(after.Keys)-1] != "quietStartup" {
-		t.Fatalf("new setting was not appended: %v", after.Keys)
+	// Rust swap-removes skills during migration and reinserts it before saving.
+	wantKeys := []string{"defaultProvider", "defaultModel", "recentModels", "terminal", "compaction", "harnessRefinements", "enabledModels", "npmCommand", "mcpCatalogSources", "futureSetting", "prompts", "skills", "quietStartup"}
+	if !slices.Equal(after.Keys, wantKeys) {
+		t.Fatalf("keys after write: got %v, want %v", after.Keys, wantKeys)
 	}
 	for _, key := range []string{"npmCommand", "mcpCatalogSources", "skills", "prompts"} {
 		if string(after.Values[key]) != "[]" {
