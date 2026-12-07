@@ -126,7 +126,14 @@ func (p AzureOpenAIResponsesProvider) StreamSimple(model Model, input Context, o
 	if options == nil {
 		return p.stream(model, input, nil, nil)
 	}
-	return p.stream(model, input, &options.Base, options.Reasoning)
+	var reasoning *ModelThinkingLevel
+	if options.Reasoning != nil {
+		level := ClampThinkingLevel(&model, *options.Reasoning)
+		if level != ThinkingLevelOff {
+			reasoning = &level
+		}
+	}
+	return p.stream(model, input, &options.Base, reasoning)
 }
 func (p AzureOpenAIResponsesProvider) stream(model Model, input Context, options *StreamOptions, reasoning *ModelThinkingLevel) *AssistantMessageEventStream {
 	writer, reader := CreateAssistantMessageEventStream()
@@ -184,7 +191,7 @@ func runAzureResponses(model Model, input Context, options StreamOptions, reason
 		return
 	}
 	messages := ConvertResponsesMessagesForModel(model, input, []string{"openai", "openai-codex", "opencode", "azure-openai-responses"}, true)
-	paramsOptions := azureParamsOptions(azure, effort, model.Reasoning)
+	paramsOptions := azureParamsOptions(azure, effort, &model)
 	if len(input.Tools) > 0 {
 		paramsOptions["tools"] = ConvertResponsesTools(input.Tools)
 	}
@@ -316,7 +323,7 @@ func runAzureResponses(model Model, input Context, options StreamOptions, reason
 	}
 	emitAzureDone(writer, message)
 }
-func azureParamsOptions(options AzureOpenAIResponsesOptions, effort *ModelThinkingLevel, supportsThinking bool) map[string]any {
+func azureParamsOptions(options AzureOpenAIResponsesOptions, effort *ModelThinkingLevel, model *Model) map[string]any {
 	out := map[string]any{}
 	if options.Base.SessionID != nil {
 		out["session_id"] = *options.Base.SessionID
@@ -330,14 +337,11 @@ func azureParamsOptions(options AzureOpenAIResponsesOptions, effort *ModelThinki
 	if options.Base.Temperature != nil {
 		out["temperature"] = *options.Base.Temperature
 	}
-	if supportsThinking {
+	if SupportsThinking(model) {
 		if effort != nil {
 			e := string(*effort)
-			if mapped, ok := options.Base.Metadata["thinkingLevelMap"]; ok {
-				var m map[string]*string
-				if json.Unmarshal(mapped, &m) == nil && m[e] != nil {
-					e = *m[e]
-				}
+			if mapped := model.ThinkingLevelMap[*effort]; mapped != nil {
+				e = *mapped
 			}
 			summary := "auto"
 			if raw, ok := options.Base.Metadata["reasoningSummary"]; ok {
@@ -349,16 +353,13 @@ func azureParamsOptions(options AzureOpenAIResponsesOptions, effort *ModelThinki
 			out["reasoning"] = map[string]any{"effort": e, "summary": summary}
 			out["include"] = []string{"reasoning.encrypted_content"}
 		} else {
-			offNull := false
-			if mapped, ok := options.Base.Metadata["thinkingLevelMap"]; ok {
-				var m map[string]*string
-				if json.Unmarshal(mapped, &m) == nil {
-					value, exists := m[string(shared.ThinkingLevelOff)]
-					offNull = exists && value == nil
+			mapped, exists := model.ThinkingLevelMap[shared.ThinkingLevelOff]
+			if !exists || mapped != nil {
+				off := "none"
+				if mapped != nil {
+					off = *mapped
 				}
-			}
-			if !offNull {
-				out["reasoning"] = map[string]any{"effort": "none"}
+				out["reasoning"] = map[string]any{"effort": off}
 			}
 		}
 	}

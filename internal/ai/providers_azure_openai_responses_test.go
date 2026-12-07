@@ -99,6 +99,43 @@ func TestAzureResponsesRequestUsesAPIKeyHeader(t *testing.T) {
 	}
 }
 
+func TestAzureResponsesReasoningLevelMapRequest(t *testing.T) {
+	mapped, off := "custom-high", "disabled"
+	high, low, disabled := ThinkingLevelHigh, ThinkingLevelLow, ThinkingLevelOff
+	for _, tc := range []struct {
+		name   string
+		levels map[ModelThinkingLevel]*string
+		level  *ModelThinkingLevel
+		want   any
+	}{
+		{"mapped effort without reasoning flag", map[ModelThinkingLevel]*string{ThinkingLevelOff: nil, ThinkingLevelHigh: &mapped}, &high, map[string]any{"effort": "custom-high", "summary": "auto"}},
+		{"clamped effort", map[ModelThinkingLevel]*string{ThinkingLevelOff: nil, ThinkingLevelLow: nil, ThinkingLevelMedium: nil, ThinkingLevelHigh: &mapped}, &low, map[string]any{"effort": "custom-high", "summary": "auto"}},
+		{"mapped off", map[ModelThinkingLevel]*string{ThinkingLevelOff: &off, ThinkingLevelHigh: &mapped}, &disabled, map[string]any{"effort": "disabled"}},
+		{"null off omitted", map[ModelThinkingLevel]*string{ThinkingLevelOff: nil, ThinkingLevelHigh: &mapped}, nil, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			previous := http.DefaultClient
+			defer func() { http.DefaultClient = previous }()
+			var body map[string]any
+			http.DefaultClient = &http.Client{Transport: azureRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+					t.Error(err)
+				}
+				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader("data: [DONE]\n\n")), Header: make(http.Header)}, nil
+			})}
+			key := "offline-test"
+			model := Model{ID: "test", Api: APIAzureOpenAIResponses, Provider: "azure-openai-responses", BaseURL: "https://res.openai.azure.com", ThinkingLevelMap: tc.levels}
+			_, message := streamEvents(t, (AzureOpenAIResponsesProvider{}).StreamSimple(model, Context{}, &SimpleStreamOptions{Base: StreamOptions{APIKey: &key}, Reasoning: tc.level}))
+			if message == nil || message.ErrorMessage != nil {
+				t.Fatalf("stream failed: %#v", message)
+			}
+			if !reflect.DeepEqual(body["reasoning"], tc.want) {
+				t.Errorf("reasoning = %#v, want %#v", body["reasoning"], tc.want)
+			}
+		})
+	}
+}
+
 func TestAzureResponsesURLRustFixtures(t *testing.T) {
 	for _, tc := range []struct{ base, resource, version, want string }{
 		{"https://res.openai.azure.com", "", "v1", "https://res.openai.azure.com/openai/v1/responses?api-version=v1"},
