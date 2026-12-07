@@ -90,17 +90,14 @@ jobs:
   verify-native:
     needs: [build]
     if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ fromJSON('{"linux-x64":"ubuntu-24.04","linux-arm64":"ubuntu-24.04-arm","darwin-arm64":"macos-15","darwin-x64":"macos-15-intel"}')[matrix.alias] }}
     permissions: { contents: read }
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { runner: ubuntu-24.04, alias: linux-x64 }
-          - { runner: ubuntu-24.04-arm, alias: linux-arm64 }
-          - { runner: macos-15, alias: darwin-arm64 }
-          - { runner: macos-15-intel, alias: darwin-x64 }
+        # Only an explicitly waived manual rehearsal uses the smaller matrix.
+        alias: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.skip_macos_arm64_runtime && '["linux-x64","linux-arm64","darwin-x64"]' || '["linux-x64","linux-arm64","darwin-arm64","darwin-x64"]') }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with: { persist-credentials: false }
@@ -109,8 +106,6 @@ jobs:
           name: artifacts-${{ matrix.alias }}
           path: incoming
       - name: Verify and run the release archive on its native platform
-        # Candidate rehearsals may skip macOS ARM64 runtime; tag releases still require it.
-        if: github.event_name != 'workflow_dispatch' || matrix.alias != 'darwin-arm64' || !inputs.skip_macos_arm64_runtime
         env:
           PLATFORM: ${{ matrix.alias }}
         run: |

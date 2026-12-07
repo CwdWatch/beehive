@@ -364,8 +364,9 @@ commit IDs identify the tested snapshots; later changes require a fresh run.
 macOS ARM64 runtime verification is waived for this cutover. The candidate
 cross-build passed; this is compile evidence only. The waiver does not apply
 to macOS x86-64 or Linux. For a manual, nonpublishing release rehearsal, set
-`skip_macos_arm64_runtime: true`. This skips only that runtime step; all four
-archives are still built. Tag-triggered releases retain all native checks.
+`skip_macos_arm64_runtime: true`. This removes the macOS ARM64 runner from
+that rehearsal; all four archives are still built. Tag-triggered releases
+retain all native checks.
 
 | Remaining work | Evidence status | Completion evidence |
 | --- | --- | --- |
