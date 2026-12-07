@@ -361,6 +361,11 @@ func (w *ResidentWorker) RouteState() WorkerRouteState {
 }
 func (w *ResidentWorker) Transition(t WorkerTransition) {
 	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.transitionLocked(t)
+}
+
+func (w *ResidentWorker) transitionLocked(t WorkerTransition) {
 	old := w.route
 	switch t {
 	case ConnectionInstalled:
@@ -399,7 +404,6 @@ func (w *ResidentWorker) Transition(t WorkerTransition) {
 			}
 		}
 	}
-	w.mu.Unlock()
 }
 func (w *ResidentWorker) BeginConnection() uint64 {
 	w.mu.Lock()
@@ -754,6 +758,10 @@ func (w *ResidentWorker) DescriptorSnapshot() WorkerDescriptor {
 func (w *ResidentWorker) UpdateDescriptor(update func(*WorkerDescriptor) error, persist func(string, WorkerDescriptor) error) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	return w.updateDescriptorLocked(update, persist)
+}
+
+func (w *ResidentWorker) updateDescriptorLocked(update func(*WorkerDescriptor) error, persist func(string, WorkerDescriptor) error) error {
 	next := cloneWorkerDescriptor(w.Descriptor)
 	if err := update(&next); err != nil {
 		return err

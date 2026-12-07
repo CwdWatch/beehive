@@ -5,6 +5,22 @@ import (
 	"testing"
 )
 
+func TestStoppedWorkerDoesNotPublishCreateReplay(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "worker.json")
+	worker := NewResidentWorker("worker", WorkerDescriptor{SessionFile: "old.jsonl"}, path)
+	s := &Supervisor{}
+	if err := s.PersistStopTombstone(t.Context(), worker); err != nil {
+		t.Fatal(err)
+	}
+	response := DaemonResponse{Success: true, Data: map[string]any{"sessionFile": "replacement.jsonl"}}
+	if err := s.finishWorkerCreateReplay(worker, response, ""); err == nil {
+		t.Fatal("create replay accepted after stop")
+	}
+	if worker.RouteState().SessionReady || worker.DescriptorSnapshot().SessionFile != "old.jsonl" {
+		t.Fatal("create replay changed the stopped session")
+	}
+}
+
 func TestRelaunchCompactionDisclosureConsumesOnlyAfterPersistence(t *testing.T) {
 	journal, err := OpenTerminalCompactionJournal(filepath.Join(t.TempDir(), "compactions.jsonl"))
 	if err != nil {

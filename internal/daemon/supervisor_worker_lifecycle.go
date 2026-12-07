@@ -865,12 +865,24 @@ func (s *Supervisor) relaunchWorker(ctx context.Context, w *ResidentWorker) (Wor
 	if err != nil {
 		return fail(fmt.Errorf("replay worker create: %w", err))
 	}
+	if err := s.finishWorkerCreateReplay(w, response, interruptedCompactionSession); err != nil {
+		return fail(err)
+	}
+	return child, nil
+}
+
+func (s *Supervisor) finishWorkerCreateReplay(w *ResidentWorker, response DaemonResponse, interruptedCompactionSession string) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if s.shuttingDown.Load() || w.route.End != WorkerLive || w.Descriptor.StopRequestedAt != nil || w.stopDescriptorRetired {
+		return fmt.Errorf("worker relaunch interrupted by stop")
+	}
 	if !response.Success {
 		message := "worker refused create replay"
 		if response.Error != nil {
 			message = *response.Error
 		}
-		return fail(fmt.Errorf("replay worker create: %s", message))
+		return fmt.Errorf("replay worker create: %s", message)
 	}
 	if interruptedCompactionSession != "" {
 		var replay struct {
@@ -883,13 +895,13 @@ func (s *Supervisor) relaunchWorker(ctx context.Context, w *ResidentWorker) (Wor
 	}
 	summary, err := json.Marshal(response.Data)
 	if err != nil {
-		return fail(fmt.Errorf("encode worker create replay summary: %w", err))
+		return fmt.Errorf("encode worker create replay summary: %w", err)
 	}
-	d := w.DescriptorSnapshot()
+	d := w.Descriptor
 	sessionFile := sessionFileFromSummary(summary)
 	noSession := d.CreateCommand.NoSession != nil && *d.CreateCommand.NoSession
 	if !noSession && sessionFile == "" {
-		return fail(fmt.Errorf("session worker create replay returned no session file"))
+		return fmt.Errorf("session worker create replay returned no session file")
 	}
 	if sessionFile != "" {
 		var created struct {
@@ -897,11 +909,9 @@ func (s *Supervisor) relaunchWorker(ctx context.Context, w *ResidentWorker) (Wor
 			SessionID       *string `json:"sessionId"`
 		}
 		_ = json.Unmarshal(summary, &created)
-		if err := w.UpdateDescriptor(func(current *WorkerDescriptor) error {
+		if err := w.updateDescriptorLocked(func(current *WorkerDescriptor) error {
 			if created.ActiveSessionID != "" {
 				current.RootActiveSessionID = created.ActiveSessionID
-			} else {
-				current.RootActiveSessionID = d.RootActiveSessionID
 			}
 			current.SessionFile = sessionFile
 			if created.SessionID != nil {
@@ -909,11 +919,11 @@ func (s *Supervisor) relaunchWorker(ctx context.Context, w *ResidentWorker) (Wor
 			}
 			return nil
 		}, PersistWorker); err != nil {
-			return fail(err)
+			return err
 		}
 	}
-	w.Transition(SessionCreated)
-	return child, nil
+	w.transitionLocked(SessionCreated)
+	return nil
 }
 func (s *Supervisor) RelaunchWorker(ctx context.Context, w *ResidentWorker) (WorkerProcess, error) {
 	return s.relaunchWorker(ctx, w)
