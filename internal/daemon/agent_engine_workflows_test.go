@@ -1,0 +1,100 @@
+package daemon
+
+import (
+	"encoding/json"
+	"fmt"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/csmoke66/beehive/internal/core"
+)
+
+func TestWorkflowHostRunPreservesNumbers(t *testing.T) {
+	t.Setenv("OPENAI_API_KEY", "fixture")
+	dir := t.TempDir()
+	listener, err := net.Listen("unix", filepath.Join(dir, "s"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	fields := core.Fields{"value": {Kind: core.FieldInteger, Required: true}, "nested": {Kind: core.FieldObject, Required: true}}
+	if err := core.CreateWorkflow(dir, "fixture", core.Workflow{Version: 1, Model: "openai/gpt-4", Prompt: "fixture", InputFields: fields, OutputFields: fields}); err != nil {
+		t.Fatal(err)
+	}
+	host := NewSupervisorChildSessions(NewSupervisorLink(listener.Addr().String()), dir, "parent", "")
+	parent := filepath.Join(dir, "parent.jsonl")
+	host.SetIdentity(ParentIdentity{CWD: &dir, SessionFile: &parent, RLMMaxDepth: 3})
+	engine := &AgentSessionEngine{children: host, lifecycle: NewEngineLifecycle(dir)}
+	var handlers core.HostRequestHandlers
+	engine.registerWorkflowHostHandlers(&handlers, "parent")
+	handler, ok := handlers.Get("rlm.workflows.run")
+	if !ok {
+		t.Fatal("missing handler")
+	}
+	prompts := make(chan string, 1)
+	serverErr := make(chan error, 1)
+	go func() {
+		sessionFile := ""
+		for range 4 {
+			conn, err := listener.Accept()
+			if err != nil {
+				serverErr <- err
+				return
+			}
+			fmt.Fprintln(conn, `{"type":"daemon_hello"}`)
+			var envelope struct {
+				Command struct {
+					Type        string `json:"type"`
+					SessionPath string `json:"sessionPath"`
+					Message     string `json:"message"`
+				} `json:"command"`
+			}
+			if err := json.NewDecoder(conn).Decode(&envelope); err != nil {
+				conn.Close()
+				serverErr <- err
+				return
+			}
+			switch envelope.Command.Type {
+			case "create":
+				sessionFile = envelope.Command.SessionPath
+				reply, _ := json.Marshal(map[string]any{"id": "link-1", "success": true, "data": map[string]any{"activeSessionId": "worker", "sessionFile": sessionFile}})
+				fmt.Fprintln(conn, string(reply))
+			case "prompt_and_wait":
+				prompts <- envelope.Command.Message
+				answer := `{"value":9007199254740993,"nested":{"n":9007199254740995}}`
+				log, _ := json.Marshal(map[string]any{"type": "message", "message": map[string]any{"role": "assistant", "stopReason": "stop", "content": answer}})
+				if err := os.WriteFile(sessionFile, append(log, '\n'), 0600); err != nil {
+					conn.Close()
+					serverErr <- err
+					return
+				}
+				fmt.Fprintln(conn, `{"id":"link-1","success":true}`)
+			case "wait_for_idle", "kill":
+				fmt.Fprintln(conn, `{"id":"link-1","success":true}`)
+			default:
+				conn.Close()
+				serverErr <- fmt.Errorf("unexpected command %s", envelope.Command.Type)
+				return
+			}
+			conn.Close()
+		}
+		serverErr <- nil
+	}()
+	result, err := handler(core.HostRequestPayload{Data: json.RawMessage(`{"name":"fixture","input":{"value":9007199254740993,"nested":{"n":9007199254740995}}}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := <-serverErr; err != nil {
+		t.Fatal(err)
+	}
+	prompt := <-prompts
+	if !strings.Contains(prompt, `"value":9007199254740993`) || !strings.Contains(prompt, `"n":9007199254740995`) {
+		t.Fatalf("input lost precision in prompt: %s", prompt)
+	}
+	if string(result) != `{"output":{"nested":{"n":9007199254740995},"value":9007199254740993}}` {
+		t.Fatalf("output = %s", result)
+	}
+}

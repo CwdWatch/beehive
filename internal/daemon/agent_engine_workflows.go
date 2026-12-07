@@ -1,10 +1,12 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"time"
 
 	"github.com/csmoke66/beehive/internal/core"
@@ -30,7 +32,15 @@ func (e *AgentSessionEngine) registerWorkflowHostHandlers(handlers *core.HostReq
 	link := e.link
 	handlers.Register("rlm.workflows.run", func(request core.HostRequestPayload) (json.RawMessage, error) {
 		var data map[string]any
-		if err := json.Unmarshal(request.Data, &data); err != nil {
+		decoder := json.NewDecoder(bytes.NewReader(request.Data))
+		decoder.UseNumber()
+		if err := decoder.Decode(&data); err != nil {
+			return nil, err
+		}
+		if err := decoder.Decode(new(any)); err != io.EOF {
+			if err == nil {
+				return nil, fmt.Errorf("workflow request contains trailing JSON value")
+			}
 			return nil, err
 		}
 		name, ok := data["name"].(string)
