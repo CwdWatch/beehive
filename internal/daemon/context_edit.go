@@ -213,6 +213,25 @@ func applyEditedContext(store *SessionFile, messages []json.RawMessage, parsed [
 		customInstructions, harnessDigest, harnessFingerprint = v.CustomInstructions, v.HarnessDigest, v.HarnessStateFingerprint
 		stamp = time.UnixMilli(int64(v.Timestamp)).UTC().Format("2006-01-02T15:04:05.000Z")
 		rest = messages[1:]
+		parsed = parsed[1:]
+	}
+	rest = append([]json.RawMessage(nil), rest...)
+	for i, message := range rest {
+		if parsed[i].Role != "assistant" {
+			continue
+		}
+		var typed types.Message
+		if err := json.Unmarshal(message, &typed); err != nil {
+			return false, fmt.Errorf("Invalid assistant message: %w", err)
+		}
+		if typed.Assistant.StopReason == "tool_calls" {
+			typed.Assistant.StopReason = types.StopReasonToolUse
+		}
+		encoded, err := json.Marshal(typed)
+		if err != nil {
+			return false, err
+		}
+		rest[i] = encoded
 	}
 	details, _ := json.Marshal(struct {
 		ReadFiles     []string `json:"readFiles"`
@@ -243,8 +262,7 @@ func applyEditedContext(store *SessionFile, messages []json.RawMessage, parsed [
 		return false, err
 	}
 	for _, message := range rest {
-		v, _ := json.Marshal(message)
-		entry := map[string]json.RawMessage{"message": v}
+		entry := map[string]json.RawMessage{"message": message}
 		if _, err := store.PersistEntry("message", entry, now.UTC().Format("2006-01-02T15:04:05.000Z")); err != nil {
 			return false, err
 		}
@@ -266,6 +284,13 @@ func jsonEquivalent(a, b json.RawMessage) bool {
 	var x, y any
 	if decode(a, &x) != nil || decode(b, &y) != nil {
 		return bytes.Equal(a, b)
+	}
+	for _, value := range []any{x, y} {
+		if message, ok := value.(map[string]any); ok && message["role"] == "bashExecution" {
+			if exitCode, exists := message["exitCode"]; exists && exitCode == nil {
+				delete(message, "exitCode")
+			}
+		}
 	}
 	return reflect.DeepEqual(x, y)
 }
