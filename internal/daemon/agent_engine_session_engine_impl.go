@@ -856,15 +856,28 @@ func (e *AgentSessionEngine) SwitchModel(selection EngineModelSelection) bool {
 	if err != nil {
 		return false
 	}
+	handles := e.LiveHandles()
+	var loopModel agent.Model
+	if handles != nil && handles.TurnAgent != nil {
+		var ok bool
+		loopModel, ok = core.JSONRoundTrip[types.Model, agent.Model](model)
+		if !ok {
+			return false
+		}
+	}
+	level := e.EffectiveThinkingLevel()
 	e.modelRegistryMu.RLock()
 	apply := e.modelApply
 	e.modelRegistryMu.RUnlock()
 	if apply != nil {
-		if err := apply(model, e.EffectiveThinkingLevel()); err != nil {
+		if err := apply(model, level); err != nil {
 			return false
 		}
 	}
-	if handles := e.LiveHandles(); handles != nil && handles.Session != nil && handles.Session.TurnBoundary != nil {
+	if handles != nil && handles.TurnAgent != nil {
+		handles.TurnAgent.SetModelAndThinkingLevel(loopModel, agent.ThinkingLevel(level))
+	}
+	if handles != nil && handles.Session != nil && handles.Session.TurnBoundary != nil {
 		handles.Session.UpdateModelFacts(&model)
 	}
 	if e.children != nil {

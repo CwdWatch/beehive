@@ -8,15 +8,18 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/csmoke66/beehive/internal/agent"
 	"github.com/csmoke66/beehive/internal/core"
 	"github.com/csmoke66/beehive/internal/types"
 )
 
-func TestDaemonSwitchModelRefreshesLiveBoundary(t *testing.T) {
+func TestDaemonSwitchModelRefreshesLiveAgentAndBoundary(t *testing.T) {
 	model := types.Model{ID: "next", Name: "Next", Provider: "fixture", Api: "openai-completions", ContextWindow: 12000}
 	boundary := core.NewTurnBoundaryRequests()
 	boundary.Bind(core.TurnBoundaryRuntime{ModelInfo: core.ModelInfo{ID: "previous"}})
-	built := &core.SessionEngine{TurnBoundary: boundary}
+	loop := agent.NewAgent(agent.AgentOptions{})
+	loop.SetModelAndThinkingLevel(agent.Model{ID: "previous"}, agent.ThinkingLevel("high"))
+	built := &core.SessionEngine{TurnBoundary: boundary, Session: &core.AgentSession{Agent: loop}}
 	engine := &AgentSessionEngine{
 		modelSelection: NewModelSelectionState(EngineModelSelection{}),
 		modelRegistry:  core.NewModelRegistry([]types.Model{model}, nil),
@@ -24,6 +27,10 @@ func TestDaemonSwitchModelRefreshesLiveBoundary(t *testing.T) {
 	}
 	if !engine.SwitchModel(EngineModelSelection{Provider: &model.Provider, Model: &model.ID}) {
 		t.Fatal("daemon rejected the replacement model")
+	}
+	live := loop.State()
+	if live.Model.ID != model.ID || live.Model.Provider != model.Provider || live.ThinkingLevel != agent.ThinkingLevel("off") {
+		t.Fatalf("live agent has model %s/%s and thinking %q, want %s/%s with thinking off", live.Model.Provider, live.Model.ID, live.ThinkingLevel, model.Provider, model.ID)
 	}
 	got := boundary.Bound()
 	if got.ModelInfo.ID != model.ID || got.ModelInfo.Provider != model.Provider || got.ContextWindow == nil || *got.ContextWindow != model.ContextWindow {
