@@ -179,3 +179,18 @@ func TestRecoveryJournalSerdeAndTornTail(t *testing.T) {
 		t.Fatalf("tail not healed: %q", data)
 	}
 }
+
+func TestWorkerRecoveryRecordIgnoresDifferentlyCasedFields(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "worker.jsonl")
+	fixture := `{"activeSessionId":"a","sessionId":"s","busy":true,"Busy":false,"operation":"prompt","recordedAt":"now"}` + "\n"
+	if err := os.WriteFile(path, []byte(fixture), 0600); err != nil {
+		t.Fatal(err)
+	}
+	records, err := ReadLatestWorkerRecords(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(records) != 1 || !records[0].Busy {
+		t.Fatalf("records = %+v, want Rust-compatible busy verdict", records)
+	}
+}

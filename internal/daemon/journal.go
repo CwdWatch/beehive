@@ -165,16 +165,25 @@ func parseWorkerRecords(path string) (map[string]WorkerRecoveryRecord, error) {
 		if json.Unmarshal(line, &fields) != nil {
 			continue
 		}
+		var record WorkerRecoveryRecord
 		valid := true
-		for _, name := range []string{"activeSessionId", "sessionId", "busy", "operation", "recordedAt"} {
+		for name, target := range map[string]any{
+			"activeSessionId": &record.ActiveSessionID,
+			"sessionId":       &record.SessionID,
+			"busy":            &record.Busy,
+			"operation":       &record.Operation,
+			"recordedAt":      &record.RecordedAt,
+		} {
 			value, ok := fields[name]
-			if !ok || bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
+			if !ok || bytes.Equal(bytes.TrimSpace(value), []byte("null")) || json.Unmarshal(value, target) != nil {
 				valid = false
 				break
 			}
 		}
-		var record WorkerRecoveryRecord
-		if valid && json.Unmarshal(line, &record) == nil {
+		if value, ok := fields["sessionFile"]; ok && json.Unmarshal(value, &record.SessionFile) != nil {
+			valid = false
+		}
+		if valid {
 			latest[record.ActiveSessionID] = record
 		}
 	}
