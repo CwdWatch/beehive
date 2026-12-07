@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 )
@@ -56,5 +57,45 @@ func TestWaitUntilQuiescentWaitsForChildSettleThenRechecksIdle(t *testing.T) {
 	close(children.settled)
 	if err := <-done; err != nil {
 		t.Fatalf("wait for quiescence: %v", err)
+	}
+}
+
+func TestAutomaticResumeCheckpointFailureCanBeRetried(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "recovery.jsonl")
+	w := NewWorker(WorkerConfig{ActiveSessionID: "active", RecoveryJournalPath: path}, nil)
+	w.Core.Created = true
+	w.Core.QueuedInputSuspended = true
+	w.Core.FollowUp = []QueuedItem{{Message: "pending", QueueVisible: true}}
+	journal, err := w.recoveryJournalLocked()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.closeRecoveryJournal()
+	w.checkpointQueueRecovery(QueueCheckpoint{Operation: "queue_suspended"})
+
+	// A directory cannot be opened for append, simulating a transient write failure.
+	journal.path = filepath.Dir(path)
+	w.resumeQueuedInput()
+	if !w.Core.QueuedInputSuspended || len(w.Core.FollowUp) != 1 {
+		t.Fatalf("failed checkpoint lost suspension or queued work: %+v", w.Core)
+	}
+	select {
+	case <-w.Work:
+		t.Fatal("failed checkpoint woke the queue")
+	default:
+	}
+	journal.path = path
+	response := w.HandleResumeQueue()
+	if !response.Success || w.Core.QueuedInputSuspended {
+		t.Fatalf("retry failed: response=%+v suspended=%v", response, w.Core.QueuedInputSuspended)
+	}
+	select {
+	case <-w.Work:
+	default:
+		t.Fatal("successful retry did not wake the queue")
+	}
+	_, follow, suspended, err := restoreQueueSnapshot(journal, "active")
+	if err != nil || suspended || len(follow) != 1 || follow[0].Message != "pending" {
+		t.Fatalf("replayed follow=%+v suspended=%v err=%v", follow, suspended, err)
 	}
 }
