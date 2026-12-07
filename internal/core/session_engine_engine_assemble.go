@@ -303,7 +303,11 @@ func buildStreamChain(c *SessionEngineConfig, s SettingsSnapshot, stream agent.S
 		c.SemanticEdges = nil
 	}
 	accounting := NewToolOutputAccounting()
-	wrapped := PluginNotesOnRequest(timed, plugins, func() ToolOutputStats { return *accounting.Stats })
+	wrapped := PluginNotesOnRequest(timed, plugins, func() ToolOutputStats {
+		accounting.Stats.mu.RLock()
+		defer accounting.Stats.mu.RUnlock()
+		return ToolOutputStats{Tokens: accounting.Stats.Tokens, ResultsSinceRelease: accounting.Stats.ResultsSinceRelease, LastRelease: accounting.Stats.LastRelease}
+	})
 	return AgentStreams{wrapped, accounting, timing}, SessionStreams{side, recorder, accounting.Stats}
 }
 func buildAgent(c *SessionEngineConfig, s SettingsSnapshot, id string, initial agent.AgentInitialState, streams AgentStreams) (*agent.Agent, error) {

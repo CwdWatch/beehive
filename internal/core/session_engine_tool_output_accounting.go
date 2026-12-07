@@ -46,16 +46,15 @@ func NewToolOutputAccounting() ToolOutputAccounting {
 	accounting.HistoryChanged = func(messages []agent.AgentMessage) {
 		state.mu.Lock()
 		state.rebuild(messages)
-		snapshot := state.snapshot()
+		publishToolOutputStats(stats, state.snapshot())
 		state.mu.Unlock()
-		publishToolOutputStats(stats, snapshot)
 	}
 	accounting.Landing = func(message *agent.ToolResultMessage, prefix []agent.AgentMessage, batchPrefix []agent.ToolResultMessage, _ agent.Model) {
 		ResolveLoopTailRelease(message, prefix)
 		state.mu.Lock()
 		snapshot := state.land(message, prefix, batchPrefix)
-		state.mu.Unlock()
 		publishToolOutputStats(stats, snapshot)
+		state.mu.Unlock()
 	}
 	return accounting
 }
