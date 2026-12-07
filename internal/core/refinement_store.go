@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 // WorkflowMemory is the versioned memory row a workflow may return for replacement.
@@ -204,6 +206,16 @@ func ensureHarnessStateLock(lock *LockDir) error {
 	return nil
 }
 
+// rewriteWorkflowObject keeps existing field positions and appends new fields in update order.
+func rewriteWorkflowObject(raw json.RawMessage, update func(*types.OrderedObject)) (json.RawMessage, error) {
+	var object types.OrderedObject
+	if err := json.Unmarshal(raw, &object); err != nil {
+		return nil, err
+	}
+	update(&object)
+	return object.MarshalJSON()
+}
+
 // ApplyWorkflowMemories replaces all memories after validating their scope, identity, and versions.
 // An empty returned path means there was no state file to back up or no rewrite was needed.
 func ApplyWorkflowMemories(dir string, scope HarnessScope, output any) (string, error) {
@@ -302,35 +314,46 @@ func ApplyWorkflowMemories(dir string, scope HarnessScope, output any) (string, 
 	if err := os.WriteFile(backup, original, 0600); err != nil {
 		return "", fmt.Errorf("cannot back up harness state to %s: %w", backup, err)
 	}
+	updatedRecords := make(map[string]json.RawMessage, len(rewrites))
 	for _, rewrite := range rewrites {
-		current, err := decodeHarnessObject(records[rewrite.ID])
+		title, _ := json.Marshal(rewrite.Title)
+		content, _ := json.Marshal(rewrite.Content)
+		path, _ := json.Marshal(rewrite.Path)
+		version := rewrite.Version
+		if version != ^uint64(0) {
+			version++
+		}
+		updated, err := rewriteWorkflowObject(records[rewrite.ID], func(object *types.OrderedObject) {
+			object.Set("title", title)
+			object.Set("content", content)
+			object.Set("path", path)
+			object.Set("version", json.RawMessage(strconv.FormatUint(version, 10)))
+		})
 		if err != nil {
 			return "", err
 		}
-		current["title"] = rewrite.Title
-		current["content"] = rewrite.Content
-		current["path"] = rewrite.Path
-		if rewrite.Version != ^uint64(0) {
-			current["version"] = rewrite.Version + 1
-		}
-		updated, err := json.Marshal(current)
-		if err != nil {
-			return "", err
-		}
-		records[rewrite.ID] = updated
+		updatedRecords[rewrite.ID] = updated
 	}
-	entries[string(RefinementKindMemory)], err = json.Marshal(records)
+	memory, err := rewriteWorkflowObject(memoryRaw, func(object *types.OrderedObject) {
+		for _, rewrite := range rewrites {
+			object.Set(rewrite.ID, updatedRecords[rewrite.ID])
+		}
+	})
 	if err != nil {
 		return "", err
 	}
-	document["entries"], err = json.Marshal(entries)
+	updatedEntries, err := rewriteWorkflowObject(document["entries"], func(object *types.OrderedObject) { object.Set("memory", memory) })
+	if err != nil {
+		return "", err
+	}
+	updatedDocument, err := rewriteWorkflowObject(original, func(object *types.OrderedObject) { object.Set("entries", updatedEntries) })
 	if err != nil {
 		return "", err
 	}
 	if err := ensureHarnessStateLock(lock); err != nil {
 		return "", err
 	}
-	if err := writeHarnessStateFile(statePath, document); err != nil {
+	if err := writeHarnessStateFile(statePath, updatedDocument); err != nil {
 		return "", err
 	}
 	return backup, nil

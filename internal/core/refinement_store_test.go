@@ -1,6 +1,7 @@
 package core
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"os"
@@ -277,4 +278,29 @@ func TestSaveHarnessStateUsesCamelCaseRefinementHistoryAndPrivateEmptyMaps(t *te
 
 func testStoreEntry(id string, scope *HarnessScope) HarnessEntry {
 	return HarnessEntry{ID: id, Kind: RefinementKindMemory, Title: id, Content: "content", Path: "general", Scope: scope, Reference: map[string]any{}, Arguments: map[string]any{}, Metadata: map[string]any{}, Version: 1}
+}
+
+func TestWorkflowMemoryRewritePreservesDocumentFieldOrder(t *testing.T) {
+	dir := t.TempDir()
+	path := GetHarnessStatePath(dir)
+	before := `{"z_top":{"z":1,"a":2},"entries":{"z_kind":{"z":0,"a":1},"memory":{"z_id":{"z_extra":{"z":1,"a":2},"id":"z_id","kind":"memory","title":"old","content":"old","path":"old","version":1,"a_extra":true}},"a_kind":{}},"schema":1,"refinements":[],"a_top":true}`
+	if err := os.WriteFile(path, []byte(before), 0600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := ApplyWorkflowMemories(dir, HarnessScopeLocal, []WorkflowMemory{{Scope: HarnessScopeLocal, ID: "z_id", Version: 1, Title: "new", Content: "new", Path: "new"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var compact bytes.Buffer
+	if err := json.Compact(&compact, got); err != nil {
+		t.Fatal(err)
+	}
+	want := `{"z_top":{"z":1,"a":2},"entries":{"z_kind":{"z":0,"a":1},"memory":{"z_id":{"z_extra":{"z":1,"a":2},"id":"z_id","kind":"memory","title":"new","content":"new","path":"new","version":2,"a_extra":true}},"a_kind":{}},"schema":1,"refinements":[],"a_top":true}`
+	if compact.String() != want {
+		t.Fatalf("unexpected rewrite:\n%s", compact.String())
+	}
 }
