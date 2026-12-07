@@ -97,3 +97,19 @@ func TestHTMLExportReadsCompleteWindowedHistory(t *testing.T) {
 		t.Fatalf("exported incomplete history or changed the resident window: %s", raw)
 	}
 }
+
+func TestJSONLExportHeaderPreservesLiteralCharacters(t *testing.T) {
+	dir := t.TempDir()
+	dest := filepath.Join(dir, "out.jsonl")
+	cwd := "project<&> name"
+	if _, err := writeJSONLExport(jsonlExportSnapshot{id: "id<&>"}, cwd, &dest); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(dest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `"id":"id<&>"`) || !strings.Contains(string(data), `"cwd":"project<&> name"`) {
+		t.Fatalf("header escaped characters unlike Rust: %s", data)
+	}
+}

@@ -116,7 +116,7 @@ func writeJSONLExport(snapshot jsonlExportSnapshot, cwd string, outputPath *stri
 			return "", fmt.Errorf("creating %s: %w", parent, err)
 		}
 	}
-	header, err := json.Marshal(struct {
+	header, err := marshalSessionLine(struct {
 		Type      string `json:"type"`
 		Version   uint32 `json:"version"`
 		ID        string `json:"id"`
