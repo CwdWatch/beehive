@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -9,6 +10,99 @@ import (
 
 	"github.com/csmoke66/beehive/internal/core"
 )
+
+func TestScheduledFirePayload(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "sessions", "session.jsonl")
+	store := writeWorkerSavedSession(t, path, "test")
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.WriteString(`{"type":"session_state","id":"state1","timestamp":"2026-01-01T00:00:00Z","state":{"status":"active"}}` + "\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, heartbeat := range []bool{false, true} {
+		name := "plain"
+		if heartbeat {
+			name = "heartbeat"
+		}
+		t.Run(name, func(t *testing.T) {
+			w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
+			w.Core.Created = true
+			w.Core.Store = store
+			job := core.AgentCronJob{ID: "job", Status: core.JobStatusActive, SessionID: store.Header.ID, SessionFile: path, Prompt: "check now", RunCount: 3, Schedule: core.AgentCronSchedule{Expression: "0 5 * * *"}}
+			if heartbeat {
+				source := "heartbeat"
+				job.Source = &source
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			result := make(chan error, 1)
+			go func() {
+				_, err := w.QueueScheduledFire(ctx, job)
+				result <- err
+			}()
+			select {
+			case <-w.Work:
+			case err := <-result:
+				t.Fatalf("fire returned before enqueue: %v", err)
+			case <-ctx.Done():
+				t.Fatal("fire did not enqueue")
+			}
+			w.Mu.Lock()
+			queue := w.Core.FollowUp
+			if heartbeat {
+				queue = w.Core.Steering
+			}
+			if len(queue) != 1 {
+				w.Mu.Unlock()
+				t.Fatalf("queue length = %d, want 1", len(queue))
+			}
+			item := queue[0]
+			w.Mu.Unlock()
+			if heartbeat {
+				var row core.CustomMessage
+				if err := json.Unmarshal(item.CustomMessage, &row); err != nil {
+					t.Fatal(err)
+				}
+				want := "[heartbeat: 0 5 * * * run#3]\n\ncheck now"
+				if row.CustomType != core.HEARTBEAT_PROMPT_CUSTOM_TYPE || row.Content.Text != want || item.Message != want || item.Preview == nil || *item.Preview != "Heartbeat prompt: "+want || item.QueueKey == nil || *item.QueueKey != "heartbeat:job" {
+					t.Errorf("heartbeat row = %#v, queued item = %#v", row, item)
+				}
+			} else if item.Message != job.Prompt || item.Preview != nil || len(item.CustomMessage) != 0 || item.QueueKey != nil {
+				t.Errorf("plain queued item = %#v", item)
+			}
+			if item.AdmissionID == nil || *item.AdmissionID == "" || *item.AdmissionID == job.ID {
+				t.Errorf("admission ID = %v", item.AdmissionID)
+			}
+			item.Done <- TurnSettle{Kind: TurnCompleted}
+			select {
+			case err := <-result:
+				if err != nil {
+					t.Fatal(err)
+				}
+			case <-ctx.Done():
+				t.Fatal("fire did not settle")
+			}
+		})
+	}
+	t.Run("inactive", func(t *testing.T) {
+		w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
+		w.Core.Created = true
+		w.Core.Store = store
+		job := core.AgentCronJob{ID: "job", Status: core.JobStatusCancelled, SessionID: store.Header.ID, SessionFile: path, Prompt: "check now"}
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		outcome, err := w.QueueScheduledFire(ctx, job)
+		if err != nil || outcome != ScheduledJobSkipped || len(w.Core.FollowUp) != 0 || len(w.Core.Steering) != 0 {
+			t.Fatalf("inactive fire: outcome=%v err=%v steering=%d follow-up=%d", outcome, err, len(w.Core.Steering), len(w.Core.FollowUp))
+		}
+	})
+}
 
 func TestScheduledWorkerActivityIncludesPausedQueue(t *testing.T) {
 	w := NewWorker(WorkerConfig{}, nil)
@@ -40,7 +134,7 @@ func TestScheduledWorkerFireSettleAndPolicy(t *testing.T) {
 	w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
 	w.Core.Created = true
 	w.Core.Store = store
-	job := core.AgentCronJob{ID: "job", SessionID: store.Header.ID, SessionFile: path, Prompt: "prompt"}
+	job := core.AgentCronJob{ID: "job", Status: core.JobStatusActive, SessionID: store.Header.ID, SessionFile: path, Prompt: "prompt"}
 	for _, tc := range []struct {
 		settle TurnSettle
 		want   ScheduledJobOutcome
@@ -111,7 +205,7 @@ func TestScheduledFireDeadlineLeavesQueueAndCoalescesHeartbeat(t *testing.T) {
 	w.Core.Created = true
 	w.Core.Store = store
 	source := "heartbeat"
-	job := core.AgentCronJob{ID: "job", SessionID: store.Header.ID, SessionFile: path, Source: &source, Prompt: "prompt"}
+	job := core.AgentCronJob{ID: "job", Status: core.JobStatusActive, SessionID: store.Header.ID, SessionFile: path, Source: &source, Prompt: "prompt"}
 	for i := 0; i < 2; i++ {
 		ctx := scheduledDeadlineContext{done: make(chan struct{})}
 		result := make(chan ScheduledJobOutcome, 1)
@@ -146,8 +240,9 @@ func TestScheduledFireDeadlineLeavesQueueAndCoalescesHeartbeat(t *testing.T) {
 	}()
 	<-w.Work
 	w.Mu.Lock()
+	admissionID := *w.Core.Steering[0].AdmissionID
 	w.Core.Steering = nil
-	w.Core.RunningAdmissionIDs[job.ID] = struct{}{}
+	w.Core.RunningAdmissionIDs[admissionID] = struct{}{}
 	cancelled := false
 	w.turnCancel = func() { cancelled = true }
 	w.Mu.Unlock()

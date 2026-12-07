@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"github.com/csmoke66/beehive/internal/core"
+	"github.com/google/uuid"
 )
 
 type workerCronJobStore struct {
@@ -212,37 +213,39 @@ func (w *Worker) QueueScheduledFire(ctx context.Context, job core.AgentCronJob) 
 	}
 	message := job.Prompt
 	var customMessage json.RawMessage
+	var preview, queueKey *string
 	lane := LaneFollowUp
+	jobID := job.ID
+	admissionID := "scheduled:" + uuid.NewString()
 	if core.IsHeartbeatCronJob(job) {
-		custom, err := json.Marshal(core.CreateHeartbeatPromptMessage(job, core.NowMillis()))
+		row := core.CreateHeartbeatPromptMessage(job, core.NowMillis())
+		custom, err := json.Marshal(row)
 		if err != nil {
 			return ScheduledJobSkipped, fmt.Errorf("encode heartbeat prompt: %w", err)
 		}
+		message = row.Content.Text
+		label := core.HEARTBEAT_PROMPT_PREVIEW_LABEL + ": " + message
+		preview = &label
+		key := "heartbeat:" + jobID
+		queueKey = &key
 		customMessage = custom
 		if job.DeliveryMode == nil || *job.DeliveryMode != core.DeliveryModeFollowUp {
 			lane = LaneSteering
 		}
 	}
-	jobID := job.ID
-	queueKey := jobID
-	if core.IsHeartbeatCronJob(job) {
-		queueKey = "heartbeat:" + jobID
-	}
 	item := QueuedItem{
 		Message:       message,
+		Preview:       preview,
 		Priority:      PriorityBackground,
 		CustomMessage: customMessage,
-		QueueKey:      &queueKey,
-		AdmissionID:   &jobID,
+		QueueKey:      queueKey,
+		AdmissionID:   &admissionID,
 		QueueVisible:  true,
 		Policy:        TurnInjected,
 		Done:          make(chan TurnSettle, 1),
 	}
-	if job.Label != nil {
-		item.Preview = job.Label
-	}
 	w.Mu.Lock()
-	if !w.Core.Created || w.Core.ShutdownRequested {
+	if !w.Core.Created || w.Core.ShutdownRequested || job.Status != core.JobStatusActive {
 		w.Mu.Unlock()
 		return ScheduledJobSkipped, nil
 	}
@@ -250,7 +253,7 @@ func (w *Worker) QueueScheduledFire(ctx context.Context, job core.AgentCronJob) 
 		remove := func(queue []QueuedItem) []QueuedItem {
 			kept := queue[:0]
 			for _, queued := range queue {
-				if queued.QueueKey != nil && *queued.QueueKey == queueKey {
+				if queued.QueueKey != nil && *queued.QueueKey == *queueKey {
 					if queued.Done != nil {
 						queued.Done <- TurnSettle{Kind: TurnWithdrawn, Text: QueuedPromptDeleted}
 						close(queued.Done)
@@ -288,11 +291,13 @@ func (w *Worker) QueueScheduledFire(ctx context.Context, job core.AgentCronJob) 
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			return ScheduledJobSkipped, nil
 		}
-		if w.withdrawScheduledItem(queueKey) {
+		if w.withdrawScheduledItem(func(item QueuedItem) bool {
+			return item.AdmissionID != nil && *item.AdmissionID == admissionID
+		}) {
 			return ScheduledJobSkipped, ctx.Err()
 		}
 		w.Mu.Lock()
-		_, running := w.Core.RunningAdmissionIDs[jobID]
+		_, running := w.Core.RunningAdmissionIDs[admissionID]
 		cancel := w.turnCancel
 		w.Mu.Unlock()
 		if running && cancel != nil {
@@ -303,13 +308,13 @@ func (w *Worker) QueueScheduledFire(ctx context.Context, job core.AgentCronJob) 
 	}
 }
 
-func (w *Worker) withdrawScheduledItem(jobID string) bool {
+func (w *Worker) withdrawScheduledItem(matches func(QueuedItem) bool) bool {
 	w.Mu.Lock()
 	removed := false
 	remove := func(queue []QueuedItem) []QueuedItem {
 		kept := queue[:0]
 		for _, item := range queue {
-			if item.QueueKey != nil && *item.QueueKey == jobID {
+			if matches(item) {
 				removed = true
 				if item.Done != nil {
 					item.Done <- TurnSettle{Kind: TurnWithdrawn, Text: QueuedPromptDeleted}
@@ -344,7 +349,10 @@ func (w *Worker) RemoveQueuedHeartbeat(job core.AgentCronJob, route HeartbeatInb
 	if route != nil {
 		route.WithdrawHeartbeat(job.ID)
 	}
-	if !w.withdrawScheduledItem("heartbeat:" + job.ID) {
+	key := "heartbeat:" + job.ID
+	if !w.withdrawScheduledItem(func(item QueuedItem) bool {
+		return item.QueueKey != nil && *item.QueueKey == key
+	}) {
 		return
 	}
 	w.checkpointQueueRecovery(QueueCheckpoint{Operation: "remove_queued_heartbeat"})
