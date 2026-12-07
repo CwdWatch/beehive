@@ -50,19 +50,46 @@ func TestRPCSetModelUpdatesTurnBoundaryFacts(t *testing.T) {
 	boundary := core.NewTurnBoundaryRequests()
 	previousWindow := uint64(20000)
 	boundary.Bind(core.TurnBoundaryRuntime{ModelInfo: core.ModelInfo{ID: "old", Provider: "old"}, ContextWindow: &previousWindow})
+	initial := agent.Model{ID: "old", Name: "Old", API: "openai-completions", Provider: "old", BaseURL: "https://old.invalid", ContextWindow: 20000}
 	engine := &core.SessionEngine{
-		Session:      &core.AgentSession{Agent: agent.NewAgent(agent.AgentOptions{}), Session: core.NewSessionManager(dir)},
+		Session:      &core.AgentSession{Agent: agent.NewAgent(agent.AgentOptions{InitialState: agent.AgentInitialState{Model: &initial}}), Session: core.NewSessionManager(dir)},
 		TurnBoundary: boundary,
+		GoalDriver:   core.NewGoalDriver(),
 	}
 	writer := NewLineWriter(&bytes.Buffer{})
 	defer writer.Close()
 	session := NewRPCSession(&RPCEngineHandle{Engine: engine, ProviderTarget: &core.ProviderTargetSlot{}}, nil, writer)
 	defer session.FireShutdown()
 	state := &RPCState{AgentDir: dir, CWD: dir, Session: session}
+	assertModel := func(wantProvider, wantID, wantBaseURL string) {
+		t.Helper()
+		response := rpcGetState(state, RPCCommand{Command: "get_state"})
+		wire, err := json.Marshal(response)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got struct {
+			Data struct {
+				Model struct {
+					Provider string `json:"provider"`
+					ID       string `json:"id"`
+					BaseURL  string `json:"base_url"`
+				} `json:"model"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(wire, &got); err != nil {
+			t.Fatal(err)
+		}
+		if got.Data.Model.Provider != wantProvider || got.Data.Model.ID != wantID || got.Data.Model.BaseURL != wantBaseURL {
+			t.Fatalf("get_state model = %+v, want %s/%s at %s", got.Data.Model, wantProvider, wantID, wantBaseURL)
+		}
+	}
+	assertModel("old", "old", "https://old.invalid")
 	response, handled := rpcModelCommand(t.Context(), state, RPCCommand{Command: "set_model", Payload: map[string]any{"provider": provider, "modelId": model}})
 	if !handled || response["success"] != true {
 		t.Fatalf("set_model response = %#v, handled = %v", response, handled)
 	}
+	assertModel(provider, model, "https://example.invalid")
 	window := uint64(10000)
 	want := &core.TurnBoundaryRuntime{ModelInfo: core.ModelInfo{ID: model, Provider: provider, Input: []types.ModelInput{"text", "image"}}, ContextWindow: &window}
 	if got := boundary.Bound(); !reflect.DeepEqual(got, want) {
