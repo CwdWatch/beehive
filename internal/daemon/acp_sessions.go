@@ -121,8 +121,8 @@ func acpContentText(value any) string {
 }
 
 // AcpSavedSessionBackend is the catalog/session portion of the daemon wire API.
-// OpenSavedSession resolves the catalog row by sessionID, uses its saved cwd,
-// and opens its saved path as a resident session. A nil createCommand means the
+// OpenSavedSession uses the selected catalog row's saved cwd and opens its
+// saved path as a resident session. A nil createCommand means the
 // backend must construct that default resident Create command from the saved
 // row (including the saved path and cwd); a non-nil value, when supplied by a
 // caller, is the Create command to use instead. Opening must reuse the worker
@@ -134,7 +134,7 @@ func acpContentText(value any) string {
 // binding after admission succeeds.
 type AcpSavedSessionBackend interface {
 	ListSavedSessions(activeSessionID string, limit uint64, cursor *string) (map[string]any, error)
-	OpenSavedSession(sessionID, cwd string, createCommand any) (AcpDaemonBinding, []map[string]any, error)
+	OpenSavedSession(row map[string]any, createCommand any) (AcpDaemonBinding, []map[string]any, error)
 }
 
 // AcpHandleSessionList builds a cursor page and applies ACP cwd filtering.
@@ -213,7 +213,7 @@ func AcpHandleSessionLoad(id any, params map[string]any, state *AcpDaemonState, 
 		sendAcpFrame(sink, ErrorResponse(id, INVALID_PARAMS, "Invalid params", map[string]any{"reason": err.Error()}))
 		return AcpDaemonBinding{}, nil, false
 	}
-	binding, history, err := backend.OpenSavedSession(sessionID, cwd, nil)
+	binding, history, err := backend.OpenSavedSession(selected, nil)
 	if err != nil {
 		state.AcpReleaseSessionReservation()
 		idFrame(sink, AcpInternalError(id, err.Error()))

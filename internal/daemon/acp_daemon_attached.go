@@ -583,28 +583,12 @@ func (b *attachedAcpBackend) ListSavedSessions(activeSessionID string, limit uin
 	return attachedResponseMap(data)
 }
 
-func (b *attachedAcpBackend) OpenSavedSession(sessionID, cwd string, createCommand any) (AcpDaemonBinding, []map[string]any, error) {
+func (b *attachedAcpBackend) OpenSavedSession(selected map[string]any, createCommand any) (AcpDaemonBinding, []map[string]any, error) {
 	b.state.mu.Lock()
 	bound := b.state.Binding
 	b.state.mu.Unlock()
-	catalog, err := b.ListSavedSessions(bound.ActiveSessionID, 0, nil)
-	if err != nil {
-		return AcpDaemonBinding{}, nil, err
-	}
-	var selected map[string]any
-	for _, row := range attachedMaps(catalog["sessions"]) {
-		if attachedString(row["id"]) == sessionID {
-			selected = row
-			break
-		}
-	}
-	if selected == nil {
-		return AcpDaemonBinding{}, nil, fmt.Errorf("unknown session: %s", sessionID)
-	}
+	sessionID := attachedString(selected["id"])
 	savedCwd := attachedString(selected["cwd"])
-	if savedCwd == "" {
-		savedCwd = cwd
-	}
 	commandValue := createCommand
 	if commandValue == nil {
 		commandValue = b.options.CreateCommand

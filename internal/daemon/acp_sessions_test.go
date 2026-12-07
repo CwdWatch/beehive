@@ -1,7 +1,9 @@
 package daemon
 
 import (
+	"bufio"
 	"encoding/json"
+	"net"
 	"path/filepath"
 	"reflect"
 	"testing"
@@ -70,7 +72,7 @@ type listTestBackend struct{ page map[string]any }
 func (b listTestBackend) ListSavedSessions(_ string, _ uint64, _ *string) (map[string]any, error) {
 	return b.page, nil
 }
-func (b listTestBackend) OpenSavedSession(_, _ string, _ any) (AcpDaemonBinding, []map[string]any, error) {
+func (b listTestBackend) OpenSavedSession(_ map[string]any, _ any) (AcpDaemonBinding, []map[string]any, error) {
 	panic("unexpected session open")
 }
 
@@ -85,5 +87,55 @@ func TestAcpSessionListCwdDoesNotCleanMissingPaths(t *testing.T) {
 	want := map[string]any{"jsonrpc": "2.0", "id": 1, "result": map[string]any{"sessions": []map[string]any{}, "nextCursor": "next"}}
 	if !reflect.DeepEqual(frame, want) {
 		t.Fatalf("got %#v, want %#v", frame, want)
+	}
+}
+
+func TestAcpLoadUsesSelectedCatalogRow(t *testing.T) {
+	client, server := net.Pipe()
+	link := newAttachedDaemonLink(client)
+	defer link.Close()
+	defer server.Close()
+	done := make(chan int, 1)
+	go func() {
+		scanner := bufio.NewScanner(server)
+		encoder := json.NewEncoder(server)
+		lists := 0
+		for scanner.Scan() {
+			var req map[string]any
+			if json.Unmarshal(scanner.Bytes(), &req) != nil {
+				break
+			}
+			cmd := req["command"].(map[string]any)
+			var data any
+			success := true
+			switch cmd["type"] {
+			case "list_saved_sessions":
+				lists++
+				if lists > 1 {
+					success = false
+				} else {
+					data = map[string]any{"sessions": []any{map[string]any{"id": "s", "cwd": "/work", "path": "/saved"}}}
+				}
+			case "create":
+				data = map[string]any{"activeSessionId": "old"}
+			case "get_messages":
+				data = map[string]any{"messages": []any{}}
+			}
+			if encoder.Encode(map[string]any{"type": "response", "id": req["id"], "success": success, "data": data}) != nil {
+				break
+			}
+			if cmd["type"] == "get_messages" || !success {
+				break
+			}
+		}
+		done <- lists
+	}()
+	state := NewAcpDaemonState(AcpDaemonBinding{ActiveSessionID: "old"})
+	backend := &attachedAcpBackend{link: link, state: state, options: DaemonAcpOptions{CreateCommand: map[string]any{"type": "create"}}}
+	sink := make(AcpFrameSink, 1)
+	_, _, ok := AcpHandleSessionLoad(1, map[string]any{"sessionId": "s"}, state, backend, sink)
+	lists := <-done
+	if !ok || lists != 1 {
+		t.Fatalf("load success=%v, catalog reads=%d", ok, lists)
 	}
 }
