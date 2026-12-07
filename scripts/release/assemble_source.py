@@ -78,6 +78,7 @@ from assemble_artifacts import (
     sha256_file,
     validate_bundled_catalog_dir,
 )
+from go_assets import GO_LICENSE_FILES
 
 # A BARE stable semver only. assemble_artifacts.VERSION_RE accepts the
 # prerelease/continuous suffixes the binary packer stamps (beta tags,
@@ -192,6 +193,8 @@ def stage_catalog_assets(staging: Path, catalog_assets: Path) -> dict:
 def check_required_tree(staging: Path) -> None:
     missing = [name for name in REQUIRED_TREE_ENTRIES
                if not (staging / name).exists()]
+    missing.extend(name for name in GO_LICENSE_FILES
+                   if not (staging / name).is_file())
     if missing:
         fail(
             "the tagged tree is missing the formula build/install inputs: "

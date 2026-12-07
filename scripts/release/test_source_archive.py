@@ -34,9 +34,24 @@ class SourceArchiveTest(unittest.TestCase):
             subprocess.run(["git", "-C", str(repo), "-c", "user.name=Fixture",
                             "-c", "user.email=fixture@example.invalid", "commit", "-qm", "fixture"],
                            check=True)
-            (repo / "go.mod").write_text("dirty change\n")
             subprocess.run([sys.executable, str(RELEASE / "bundle_catalog.py"), "generate",
                             "--fixture", "--out", str(catalogs)], check=True, capture_output=True)
+            missing = subprocess.run([sys.executable, str(RELEASE / "assemble_source.py"),
+                                      "--repo-root", str(repo), "--version", "1.2.3",
+                                      "--out-dir", str(root / "missing"), "--catalog-assets", str(catalogs)],
+                                     capture_output=True, text=True)
+            self.assertNotEqual(missing.returncode, 0)
+            self.assertIn("licenses/golang.org/x/net/LICENSE", missing.stderr)
+            self.assertIn("licenses/golang.org/x/net/PATENTS", missing.stderr)
+            for name in ("LICENSE", "PATENTS"):
+                path = repo / "licenses/golang.org/x/net" / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(f"committed {name}\n")
+            subprocess.run(["git", "-C", str(repo), "add", "licenses"], check=True)
+            subprocess.run(["git", "-C", str(repo), "-c", "user.name=Fixture",
+                            "-c", "user.email=fixture@example.invalid", "commit", "-qm", "notices"],
+                           check=True)
+            (repo / "go.mod").write_text("dirty change\n")
             archives = []
             for out in (root / "one", root / "two"):
                 subprocess.run([sys.executable, str(RELEASE / "assemble_source.py"),
@@ -54,6 +69,9 @@ class SourceArchiveTest(unittest.TestCase):
                     self.assertTrue({"go.mod", "cmd/main.go", "internal/code.go", "catalog/models.json"} <= names)
                     self.assertFalse({".cargo", "Cargo.toml", "Cargo.lock", "crates", "deny.toml", "vendor"} & names)
                     self.assertEqual(tar.extractfile("go.mod").read(), b"committed go.mod\n")
+                    for name in ("LICENSE", "PATENTS"):
+                        self.assertEqual(tar.extractfile(f"licenses/golang.org/x/net/{name}").read(),
+                                         f"committed {name}\n".encode())
                     for name in ("models.bundled.json", "mcp-services.bundled.json"):
                         self.assertEqual(tar.extractfile(name).read(), (catalogs / name).read_bytes())
             self.assertEqual(archives[0], archives[1])
