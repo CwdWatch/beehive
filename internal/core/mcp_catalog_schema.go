@@ -79,6 +79,7 @@ func (e *McpServiceEntry) UnmarshalJSON(data []byte) error {
 	type entry McpServiceEntry
 	var value struct {
 		entry
+		URL           *string    `json:"url"`
 		Aliases       *[]*string `json:"aliases"`
 		LegacyBuiltin *bool      `json:"legacyBuiltin"`
 	}
@@ -90,7 +91,11 @@ func (e *McpServiceEntry) UnmarshalJSON(data []byte) error {
 	if value.LegacyBuiltin == nil {
 		return fmt.Errorf("legacyBuiltin must be a boolean")
 	}
+	if value.URL == nil {
+		return fmt.Errorf("url must be a string")
+	}
 	*e = McpServiceEntry(value.entry)
+	e.URL = *value.URL
 	e.LegacyBuiltin = *value.LegacyBuiltin
 	if value.Aliases != nil {
 		e.Aliases = make([]string, 0, len(*value.Aliases))

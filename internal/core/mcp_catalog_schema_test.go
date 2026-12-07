@@ -27,6 +27,26 @@ func TestParsePluginsCatalogRequiresEnvelopeCountsAndEntries(t *testing.T) {
 	}
 }
 
+func TestParsePluginsCatalogStdioRequiresURLString(t *testing.T) {
+	base := strings.Replace(validCatalog, `"transport":{"type":"http","url":"https://example.com/mcp"}`, `"transport":{"type":"stdio","servers":[{"name":"example","command":"example"}]}`, 1)
+	for _, tc := range []struct {
+		name, field string
+		valid       bool
+	}{
+		{"empty", `"url":"",`, true},
+		{"missing", "", false},
+		{"null", `"url":null,`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			payload := strings.Replace(base, `"url":"https://example.com/mcp",`, tc.field, 1)
+			_, err := ParsePluginsCatalog([]byte(payload))
+			if (err == nil) != tc.valid {
+				t.Fatalf("parse error = %v, valid = %v", err, tc.valid)
+			}
+		})
+	}
+}
+
 func TestParsePluginsCatalogAliasArrays(t *testing.T) {
 	if _, err := ParsePluginsCatalog([]byte(validCatalog)); err != nil {
 		t.Fatalf("empty aliases rejected: %v", err)
