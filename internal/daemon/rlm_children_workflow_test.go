@@ -206,10 +206,43 @@ func TestParseWorkflowSessionResultUsesFinalAnswerAndValidatesContract(t *testin
 				}
 				return
 			}
-			if err != nil || got.(map[string]any)["ok"] != true {
-				t.Fatalf("result = %#v, %v", got, err)
+			encoded, marshalErr := json.Marshal(got)
+			if err != nil || marshalErr != nil || string(encoded) != `{"ok":true}` {
+				t.Fatalf("result = %s, %v, marshal: %v", encoded, err, marshalErr)
 			}
 		})
+	}
+}
+
+func TestWorkflowSessionResultPreservesOutputOrder(t *testing.T) {
+	fields := core.Fields{"z": {Kind: core.FieldObject, Required: true}, "a": {Kind: core.FieldNumber, Required: true}}
+	log := `{"type":"message","message":{"role":"assistant","stopReason":"stop","content":"{\"z\":{\"b\":2,\"a\":1},\"a\":3}"}}`
+	result, err := ParseWorkflowSessionResult([]byte(log), fields)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := json.Marshal(result)
+	if err != nil || string(encoded) != `{"z":{"b":2,"a":1},"a":3}` {
+		t.Fatalf("output = %s, err = %v", encoded, err)
+	}
+	worker := &Worker{Core: NewSessionCore("session")}
+	worker.Core.Generation = "session"
+	worker.Core.Store = NewSessionFile(t.TempDir(), nil, 0)
+	registry := NewWorkflowRunRegistry()
+	id, _ := registry.Begin("session", "fixture", json.RawMessage(`{}`))
+	workflowTask{w: worker, runs: registry, session: "session", runID: id, name: "fixture"}.complete(result, nil)
+	var details struct {
+		Output json.RawMessage `json:"output"`
+	}
+	if err := json.Unmarshal(worker.Core.Store.Entries[0].Fields["details"], &details); err != nil || string(details.Output) != string(encoded) {
+		t.Fatalf("persisted output = %s, err = %v", details.Output, err)
+	}
+	status, _ := registry.Status(id)
+	var envelope struct {
+		Output json.RawMessage `json:"output"`
+	}
+	if err := json.Unmarshal(status, &envelope); err != nil || string(envelope.Output) != string(encoded) {
+		t.Fatalf("status output = %s, err = %v", envelope.Output, err)
 	}
 }
 

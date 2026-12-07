@@ -92,7 +92,11 @@ func ParseWorkflowSessionResult(log []byte, fields core.Fields) (any, error) {
 			}
 			switch message["stopReason"] {
 			case "stop":
-				return core.ParseWorkflowOutput(fields, workflowMessageText(message))
+				text := workflowMessageText(message)
+				if _, err := core.ParseWorkflowOutput(fields, text); err != nil {
+					return nil, err
+				}
+				return canonicalWorkflowInput(json.RawMessage(text))
 			case "error":
 				text, ok := message["errorMessage"].(string)
 				if !ok || text == "" {
