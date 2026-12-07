@@ -18,7 +18,15 @@ GO_TARGETS = {
 
 
 CATALOG_FILES = ("models.bundled.json", "mcp-services.bundled.json")
-GO_LICENSE_FILES = ("licenses/golang.org/x/net/LICENSE", "licenses/golang.org/x/net/PATENTS")
+GO_LICENSE_FILES = (
+    "licenses/github.com/google/uuid/LICENSE",
+    "licenses/github.com/pelletier/go-toml/v2/LICENSE",
+    "licenses/golang.org/x/net/LICENSE", "licenses/golang.org/x/net/PATENTS",
+    "licenses/golang.org/x/sys/LICENSE", "licenses/golang.org/x/sys/PATENTS",
+    "licenses/golang.org/x/term/LICENSE", "licenses/golang.org/x/term/PATENTS",
+    "licenses/golang.org/x/text/LICENSE", "licenses/golang.org/x/text/PATENTS",
+    "licenses/gopkg.in/yaml.v3/LICENSE", "licenses/gopkg.in/yaml.v3/NOTICE",
+)
 
 
 # Required assets after staging (TS validateBinaryAssets + the bundled

@@ -43,10 +43,12 @@ class SourceArchiveTest(unittest.TestCase):
             self.assertNotEqual(missing.returncode, 0)
             self.assertIn("licenses/golang.org/x/net/LICENSE", missing.stderr)
             self.assertIn("licenses/golang.org/x/net/PATENTS", missing.stderr)
-            for name in ("LICENSE", "PATENTS"):
-                path = repo / "licenses/golang.org/x/net" / name
+            sys.path.insert(0, str(RELEASE))
+            from go_assets import GO_LICENSE_FILES
+            for name in GO_LICENSE_FILES:
+                path = repo / name
                 path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text(f"committed {name}\n")
+                path.write_text(f"committed {Path(name).name}\n")
             subprocess.run(["git", "-C", str(repo), "add", "licenses"], check=True)
             subprocess.run(["git", "-C", str(repo), "-c", "user.name=Fixture",
                             "-c", "user.email=fixture@example.invalid", "commit", "-qm", "notices"],

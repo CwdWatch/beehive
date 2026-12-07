@@ -68,10 +68,11 @@ class SyntheticRepo:
             (root / seeded).mkdir(parents=True)
             (root / seeded / f"{seeded}.txt").write_text("seed\n")
         (root / "LICENSE").write_text("license\n")
-        net_notices = root / "licenses" / "golang.org" / "x" / "net"
-        net_notices.mkdir(parents=True)
-        for name in ("LICENSE", "PATENTS"):
-            (net_notices / name).write_text("fixture notice\n")
+        from go_assets import GO_LICENSE_FILES
+        for name in GO_LICENSE_FILES:
+            notice = root / name
+            notice.parent.mkdir(parents=True, exist_ok=True)
+            notice.write_text("fixture notice\n")
         (root / "deny.toml").write_text('[licenses]\nallow = ["MIT"]\n')
         (root / "README.md").write_text("readme\n")
         runtime = root / "runtime"

@@ -71,7 +71,7 @@ def fixture_binary(target):
 
 
 class GoDependencyLicenses(unittest.TestCase):
-    def test_go_package_includes_x_net_license_and_patents(self):
+    def test_go_package_includes_dependency_licenses_and_notices(self):
         root = Path(__file__).resolve().parents[2]
         sys.path.insert(0, str(root / "scripts"))
         from package_release import stage, write_tar
@@ -88,8 +88,15 @@ class GoDependencyLicenses(unittest.TestCase):
             archive = base / "release.tar.gz"
             write_tar(staged, archive)
             with tarfile.open(archive) as tar:
-                for name in ("LICENSE", "PATENTS"):
-                    path = f"licenses/golang.org/x/net/{name}"
+                for path in (
+                    "licenses/github.com/google/uuid/LICENSE",
+                    "licenses/github.com/pelletier/go-toml/v2/LICENSE",
+                    "licenses/golang.org/x/net/LICENSE", "licenses/golang.org/x/net/PATENTS",
+                    "licenses/golang.org/x/sys/LICENSE", "licenses/golang.org/x/sys/PATENTS",
+                    "licenses/golang.org/x/term/LICENSE", "licenses/golang.org/x/term/PATENTS",
+                    "licenses/golang.org/x/text/LICENSE", "licenses/golang.org/x/text/PATENTS",
+                    "licenses/gopkg.in/yaml.v3/LICENSE", "licenses/gopkg.in/yaml.v3/NOTICE",
+                ):
                     self.assertEqual(tar.extractfile(path).read(), (root / path).read_bytes())
 
 
@@ -137,6 +144,9 @@ class GoAssetPromotion(unittest.TestCase):
                 "beehive-runtime/src/rlm/bash.py": b"# fixture bash",
                 "beehive-runtime/src/rlm/factory.py": b"# fixture factory",
             }
+            from scripts.release.go_assets import GO_LICENSE_FILES
+            for path in GO_LICENSE_FILES:
+                files.setdefault(path, b"notice")
             if omit_module:
                 del files[f"beehive-runtime/src/rlm/{omit_module}.py"]
             if omit_license:
