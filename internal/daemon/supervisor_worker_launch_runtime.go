@@ -44,7 +44,9 @@ func workerCreateInputFromCommand(command *DaemonCommand) (WorkerCreateInput, er
 	}
 	config := make(map[string]json.RawMessage, len(fields.Config)+1)
 	for key, value := range fields.Config {
-		config[key] = value
+		if key != "name" {
+			config[key] = value
+		}
 	}
 	if fields.Name != nil {
 		name, err := json.Marshal(*fields.Name)
