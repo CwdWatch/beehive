@@ -5,8 +5,30 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
+
+func TestReplayDeleteUsageRequiresFlatTotalsAndCompleteBreakdown(t *testing.T) {
+	const spawn = `{"v":1,"op":"spawn","at":"now","childId":"c","parent":"p.jsonl","child":"c.jsonl","depth":1,"name":"child"}`
+	const deletion = `{"v":1,"op":"delete","at":"now","childId":"c","child":"c.jsonl","reason":"user","usage":`
+	for _, usage := range []string{
+		`{"summary":{"inputTokens":4,"outputTokens":5,"cost":1}}`,
+		`{"inputTokens":4,"outputTokens":5,"cost":1,"costBreakdown":null}`,
+		`{"inputTokens":4,"outputTokens":5,"cost":1,"costBreakdown":{"total":1}}`,
+	} {
+		edges, errs := ReplayLedger([]byte(spawn + "\n" + deletion + usage + "}"))
+		if len(edges) != 1 || edges[0].Deleted || len(errs) != 1 || !strings.Contains(errs[0].Error(), "line 2: invalid delete usage") {
+			t.Errorf("usage %s: replay = %+v, errors = %v; want live edge and indexed error", usage, edges, errs)
+		}
+	}
+	const flat = `{"summary":{},"inputTokens":4,"outputTokens":5,"cost":1,"costBreakdown":{"input":1,"output":0,"cacheRead":0,"cacheWrite":0,"total":1}}`
+	edges, errs := ReplayLedger([]byte(spawn + "\n" + deletion + flat + "}"))
+	want := &SessionUsageSummary{InputTokens: 4, OutputTokens: 5, Cost: 1, CostBreakdown: &UsageCost{Input: 1, Total: 1}}
+	if len(errs) != 0 || len(edges) != 1 || !edges[0].Deleted || !reflect.DeepEqual(edges[0].Usage, want) {
+		t.Fatalf("valid flat usage: replay = %+v, errors = %v; want deleted edge with %+v", edges, errs, want)
+	}
+}
 
 func TestDeletedChildKnownEmptyModelUsageSurvivesCache(t *testing.T) {
 	dir := t.TempDir()

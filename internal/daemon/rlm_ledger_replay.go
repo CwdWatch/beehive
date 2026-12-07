@@ -17,7 +17,8 @@ type LedgerRecord struct {
 	Reason  string
 	At      string
 	Factory json.RawMessage
-	Usage   json.RawMessage
+	Usage   *SessionUsageSummary
+	ByModel []ModelUsageSummary
 }
 type ReplayLedgerEdge struct {
 	ChildID      string
@@ -57,7 +58,7 @@ func ParseLedgerLine(line string, index int) (*LedgerRecord, error) {
 	if op != "spawn" && op != "rename" && op != "delete" {
 		return nil, nil
 	}
-	rec := &LedgerRecord{Op: op, At: at, Factory: r["factory"], Usage: r["usage"]}
+	rec := &LedgerRecord{Op: op, At: at, Factory: r["factory"]}
 	rec.ChildID, _ = ledgerRawString(r, "childId")
 	rec.Child, _ = ledgerRawString(r, "child")
 	rec.Name, _ = ledgerRawString(r, "name")
@@ -79,24 +80,35 @@ func ParseLedgerLine(line string, index int) (*LedgerRecord, error) {
 	if op == "delete" && rec.Reason != "user" && rec.Reason != "parent-teardown" && rec.Reason != "revoked" && rec.Reason != "gc" {
 		return nil, fmt.Errorf("malformed RLM ledger line %d: invalid delete record", index+1)
 	}
-	if op == "delete" && len(rec.Usage) > 0 {
+	if op == "delete" && len(r["usage"]) > 0 {
 		var snapshot struct {
-			Summary       *SessionUsageSummary `json:"summary"`
-			InputTokens   *uint64              `json:"inputTokens"`
-			OutputTokens  *uint64              `json:"outputTokens"`
-			Cost          *float64             `json:"cost"`
-			CostBreakdown *UsageCost           `json:"costBreakdown"`
+			InputTokens   *uint64         `json:"inputTokens"`
+			OutputTokens  *uint64         `json:"outputTokens"`
+			Cost          *float64        `json:"cost"`
+			CostBreakdown json.RawMessage `json:"costBreakdown"`
+			ByModel       json.RawMessage `json:"byModel"`
 		}
-		if err := json.Unmarshal(rec.Usage, &snapshot); err != nil {
-			return nil, fmt.Errorf("malformed RLM ledger line %d: invalid delete usage", index+1)
+		invalid := fmt.Errorf("malformed RLM ledger line %d: invalid delete usage", index+1)
+		if err := json.Unmarshal(r["usage"], &snapshot); err != nil || snapshot.InputTokens == nil || snapshot.OutputTokens == nil || snapshot.Cost == nil || math.IsNaN(*snapshot.Cost) || math.Signbit(*snapshot.Cost) {
+			return nil, invalid
 		}
-		if snapshot.Summary != nil {
-			snapshot.InputTokens = &snapshot.Summary.InputTokens
-			snapshot.OutputTokens = &snapshot.Summary.OutputTokens
-			snapshot.Cost = &snapshot.Summary.Cost
+		rec.Usage = &SessionUsageSummary{InputTokens: *snapshot.InputTokens, OutputTokens: *snapshot.OutputTokens, Cost: *snapshot.Cost}
+		if len(snapshot.CostBreakdown) > 0 {
+			var cost struct {
+				Input      *float64 `json:"input"`
+				Output     *float64 `json:"output"`
+				CacheRead  *float64 `json:"cacheRead"`
+				CacheWrite *float64 `json:"cacheWrite"`
+				Total      *float64 `json:"total"`
+			}
+			if err := json.Unmarshal(snapshot.CostBreakdown, &cost); err != nil || cost.Input == nil || cost.Output == nil || cost.CacheRead == nil || cost.CacheWrite == nil || cost.Total == nil {
+				return nil, invalid
+			}
+			rec.Usage.CostBreakdown = &UsageCost{Input: *cost.Input, Output: *cost.Output, CacheRead: *cost.CacheRead, CacheWrite: *cost.CacheWrite, Total: *cost.Total}
 		}
-		if snapshot.InputTokens == nil || snapshot.OutputTokens == nil || snapshot.Cost == nil || math.IsNaN(*snapshot.Cost) || math.Signbit(*snapshot.Cost) {
-			return nil, fmt.Errorf("malformed RLM ledger line %d: invalid delete usage", index+1)
+		var models []ModelUsageSummary
+		if len(snapshot.ByModel) > 0 && json.Unmarshal(snapshot.ByModel, &models) == nil {
+			rec.ByModel = models
 		}
 	}
 	return rec, nil
@@ -152,29 +164,9 @@ func ReplayLedger(data []byte) ([]ReplayLedgerEdge, []error) {
 			case "delete":
 				edge.Deleted = true
 				edge.DeleteReason = rec.Reason
-				if len(rec.Usage) > 0 {
-					var snapshot struct {
-						Summary       *SessionUsageSummary `json:"summary"`
-						InputTokens   *uint64              `json:"inputTokens"`
-						OutputTokens  *uint64              `json:"outputTokens"`
-						Cost          *float64             `json:"cost"`
-						CostBreakdown *UsageCost           `json:"costBreakdown"`
-						ByModel       json.RawMessage      `json:"byModel"`
-					}
-					if json.Unmarshal(rec.Usage, &snapshot) == nil {
-						usage := snapshot.Summary
-						if usage == nil && snapshot.InputTokens != nil && snapshot.OutputTokens != nil && snapshot.Cost != nil {
-							usage = &SessionUsageSummary{InputTokens: *snapshot.InputTokens, OutputTokens: *snapshot.OutputTokens, Cost: *snapshot.Cost, CostBreakdown: snapshot.CostBreakdown}
-						}
-						if usage != nil {
-							edge.Usage = usage
-							edge.ByModel = nil
-							var models []ModelUsageSummary
-							if len(snapshot.ByModel) > 0 && json.Unmarshal(snapshot.ByModel, &models) == nil {
-								edge.ByModel = models
-							}
-						}
-					}
+				if rec.Usage != nil {
+					edge.Usage = rec.Usage
+					edge.ByModel = rec.ByModel
 				}
 			}
 			continue
