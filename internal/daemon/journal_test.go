@@ -43,6 +43,36 @@ func TestRecoveryJournalRustRecordReopenAndReencode(t *testing.T) {
 	}
 }
 
+func TestJournalQueueSerdeOrderingAndOptionalPriority(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "queue.jsonl")
+	j, err := OpenWorkerRecoveryJournal(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer j.Close()
+	items := []WorkerQueueItemRecord{
+		{Message: "none", Priority: json.RawMessage(`null`), QueueVisible: true, Policy: "queued"},
+		{Message: "unknown", Priority: json.RawMessage(`"future"`), QueueVisible: true, Policy: "queued"},
+	}
+	if err := j.RecordQueueSnapshot("a", items, nil, false); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		t.Fatal(err)
+	}
+	got := bytes.Replace(data, append([]byte(`,"recorded_at":`), fields["recorded_at"]...), nil, 1)
+	got = bytes.TrimSpace(got)
+	want := `{"version":2,"type":"queue_snapshot","active_session_id":"a","steering":[{"message":"none","queue_visible":true,"policy":"queued","forced_batch":false},{"message":"unknown","priority":"background","queue_visible":true,"policy":"queued","forced_batch":false}],"follow_up":[],"suspended":false}`
+	if string(got) != want {
+		t.Fatalf("queue = %s, want %s", got, want)
+	}
+}
+
 func TestRecoveryJournalRustUnicodeLineSeparators(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "worker.jsonl")
 	journal, err := OpenWorkerRecoveryJournal(path)

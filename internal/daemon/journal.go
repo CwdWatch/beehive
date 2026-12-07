@@ -589,6 +589,16 @@ func normalizeQueueSnapshotItems(steering, followUp []WorkerQueueItemRecord) ([]
 	steering, followUp = cloneQueueItems(steering), cloneQueueItems(followUp)
 	for _, lane := range [][]WorkerQueueItemRecord{steering, followUp} {
 		for i := range lane {
+			priority := bytes.TrimSpace(lane[i].Priority)
+			if len(priority) == 0 || string(priority) == "null" {
+				lane[i].Priority = nil
+			} else {
+				var value QueuePriority
+				if err := json.Unmarshal(priority, &value); err != nil {
+					return nil, nil, err
+				}
+				lane[i].Priority, _ = json.Marshal(value)
+			}
 			raw := bytes.TrimSpace(lane[i].CustomMessage)
 			if len(raw) == 0 || string(raw) == "null" {
 				lane[i].CustomMessage = nil
