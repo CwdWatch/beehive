@@ -1,10 +1,12 @@
 package core
 
 import (
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
 	"testing/synctest"
+	"time"
 )
 
 func TestKernelRequestReleasesExecutionQueueWhileWaitingForRepair(t *testing.T) {
@@ -34,6 +36,46 @@ func TestKernelRequestReleasesExecutionQueueWhileWaitingForRepair(t *testing.T) 
 		handle.Slot.finish(nil)
 		if err := <-completed; err == nil || err.Error() != "Kernel has been shut down" {
 			t.Fatalf("retried request = %v, want shutdown error", err)
+		}
+	})
+}
+
+func TestCancelledRequestForcesAbortWhenKernelIgnoresInterrupt(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := NewReplKernelManager(KernelManagerOptions{})
+		i := m.inner
+		i.guarded.lifecycle.transition(lifecycleRunningValue())
+		written := make(chan struct{})
+		i.writeProtocolFrame = func(raw json.RawMessage) error {
+			var frame struct {
+				Type string `json:"type"`
+			}
+			if err := json.Unmarshal(raw, &frame); err != nil {
+				return err
+			}
+			if frame.Type == "execute" {
+				close(written)
+			}
+			return nil
+		}
+		signal := NewAbortSignal()
+		result := make(chan InternalExecuteResult, 1)
+		go func() {
+			got, _ := m.executeInner(Request{Type: "execute"}, ExecuteOptions{Signal: signal}, time.Now(), nil, nil)
+			result <- got
+		}()
+		<-written
+		signal.Abort()
+		synctest.Wait()
+		time.Sleep(time.Duration(KernelAbortGraceMS) * time.Millisecond)
+		synctest.Wait()
+		select {
+		case got := <-result:
+			if got.ResultValue().Status != ExecuteStatusAborted {
+				t.Fatalf("status = %v, want aborted", got.ResultValue().Status)
+			}
+		default:
+			t.Fatal("request remained stuck after interrupt grace period")
 		}
 	})
 }

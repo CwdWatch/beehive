@@ -264,10 +264,13 @@ func (m *ReplKernelManager) executeInner(request Request, opts ExecuteOptions, s
 					}
 					i.guardedMu.Unlock()
 				}
-				timer := time.AfterFunc(time.Duration(KernelAbortGraceMS)*time.Millisecond, func() { i.forceAbort(execution) })
-				_ = i.interrupt(&id)
-				if !timer.Stop() {
+				timer := time.NewTimer(time.Duration(KernelAbortGraceMS) * time.Millisecond)
+				defer timer.Stop()
+				go func() { _ = i.interrupt(&id) }()
+				select {
+				case <-timer.C:
 					i.forceAbort(execution)
+				case <-execution.done:
 				}
 			case <-execution.done:
 			}
