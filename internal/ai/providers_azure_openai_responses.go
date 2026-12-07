@@ -199,7 +199,6 @@ func runAzureResponses(model Model, input Context, options StreamOptions, reason
 		emitAzureFailure(writer, model, err.Error())
 		return
 	}
-	request.Header.Set("Authorization", "Bearer "+apiKey)
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Accept", "text/event-stream")
 	for k, v := range model.Headers {
@@ -208,6 +207,7 @@ func runAzureResponses(model Model, input Context, options StreamOptions, reason
 	for k, v := range options.Headers {
 		request.Header.Set(k, v)
 	}
+	request.Header.Set("api-key", apiKey)
 	response, err := http.DefaultClient.Do(request)
 	if err != nil {
 		emitAzureFailure(writer, model, err.Error())

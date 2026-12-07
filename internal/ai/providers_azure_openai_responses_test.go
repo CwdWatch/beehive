@@ -2,10 +2,12 @@ package ai
 
 import (
 	"encoding/json"
+	"io"
 	"math"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strings"
 	"testing"
 
 	shared "github.com/csmoke66/beehive/internal/types"
@@ -70,6 +72,42 @@ func TestAzureResponsesStreamProjectsCachedUsageWithoutTierPricing(t *testing.T)
 	} {
 		if math.Abs(values[0]-values[1]) > 1e-9 {
 			t.Errorf("%s cost = %v, want %v", name, values[0], values[1])
+		}
+	}
+}
+
+type azureRoundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f azureRoundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestAzureResponsesRequestUsesAPIKeyHeader(t *testing.T) {
+	previous := http.DefaultClient
+	defer func() { http.DefaultClient = previous }()
+	var header http.Header
+	http.DefaultClient = &http.Client{Transport: azureRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+		header = r.Header.Clone()
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader("data: [DONE]\n\n")), Header: make(http.Header)}, nil
+	})}
+	key := "offline-test"
+	model := Model{ID: "test", Api: APIAzureOpenAIResponses, Provider: "azure-openai-responses", BaseURL: "https://res.openai.azure.com"}
+	_, message := streamEvents(t, (AzureOpenAIResponsesProvider{}).Stream(model, Context{}, &StreamOptions{APIKey: &key}))
+	if message == nil || message.ErrorMessage != nil {
+		t.Fatalf("stream failed: %#v", message)
+	}
+	if header.Get("api-key") != key || header.Get("Authorization") != "" {
+		t.Fatalf("headers = %#v; want api-key and no Authorization", header)
+	}
+}
+
+func TestAzureResponsesURLRustFixtures(t *testing.T) {
+	for _, tc := range []struct{ base, resource, version, want string }{
+		{"https://res.openai.azure.com", "", "v1", "https://res.openai.azure.com/openai/v1/responses?api-version=v1"},
+		{"https://res.openai.azure.com/openai/", "", "preview", "https://res.openai.azure.com/openai/v1/responses?api-version=preview"},
+		{"https://gateway.example.com/openai", "", "2025-04-01-preview", "https://gateway.example.com/openai/responses?api-version=2025-04-01-preview"},
+	} {
+		got, err := ResolveAzureResponsesURL("", tc.base, tc.resource, tc.version)
+		if err != nil || got != tc.want {
+			t.Errorf("got %q, %v; want %q", got, err, tc.want)
 		}
 	}
 }
