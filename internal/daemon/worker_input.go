@@ -1065,7 +1065,7 @@ func (w *Worker) HandleRename(command string, payload json.RawMessage) DaemonRes
 		}
 		notice = map[string]any{"customType": sessionRenamedCustomType, "content": content, "display": true}
 		if store := w.Core.Store; store != nil {
-			_, _ = store.PersistEntry("custom_message", sessionEntryFields(map[string]any{"customType": sessionRenamedCustomType, "content": content, "display": true, "details": nil}), NowISO())
+			_, _ = store.persistEntryOrdered("custom_message", sessionEntryFields(map[string]any{"customType": sessionRenamedCustomType, "content": content, "display": true, "details": nil}), []string{"customType", "content", "display", "details"}, NowISO())
 		}
 	}
 	if event, err := json.Marshal(map[string]any{"type": "session_info_changed", "name": name}); err == nil {
