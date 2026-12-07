@@ -4,11 +4,38 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/csmoke66/beehive/internal/types"
 )
+
+func TestInboxAcknowledgementJournalFieldOrder(t *testing.T) {
+	dir := t.TempDir()
+	inbox := OpenSessionInbox(dir)
+	inbox.Push(InboxNotice{Class: InboxClassAgentMessage, Text: "read"}, 1)
+	class := InboxClassAgentMessage
+	inbox.DrainMatching(InboxReadFilter{Class: &class})
+	inbox.Push(InboxNotice{Class: InboxClassHeartbeat, Text: "withdraw"}, 2)
+	inbox.WithdrawClass(InboxClassHeartbeat)
+	inbox.Drain()
+	data, err := os.ReadFile(filepath.Join(dir, InboxJournalFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+	var records []string
+	for _, line := range lines {
+		if strings.Contains(line, `"kind":"read"`) || strings.Contains(line, `"kind":"withdrawn"`) || strings.Contains(line, `"kind":"drained"`) {
+			records = append(records, line)
+		}
+	}
+	want := []string{`{"kind":"read","ids":["inbox-1"]}`, `{"kind":"withdrawn","id":"inbox-2"}`, `{"kind":"drained"}`}
+	if !slices.Equal(records, want) {
+		t.Fatalf("records = %q, want %q", records, want)
+	}
+}
 
 func TestSessionInboxJournalUsesSerdeTaggedMessageShape(t *testing.T) {
 	dir := t.TempDir()

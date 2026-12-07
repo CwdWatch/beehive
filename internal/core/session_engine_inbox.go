@@ -296,7 +296,7 @@ func (s *SessionInbox) WithdrawBashCompletion(pid uint32, command string) *Inbox
 		}
 		c, _ := meta["command"].(string)
 		if m.Class == InboxClassBashDone && metaPID == uint64(pid) && c == command {
-			s.append(map[string]any{"kind": "withdrawn", "id": m.ID})
+			s.append(inboxWithdrawnRecord{Kind: "withdrawn", ID: m.ID})
 			s.state.Messages = append(s.state.Messages[:i], s.state.Messages[i+1:]...)
 			return &m
 		}
@@ -329,7 +329,7 @@ func (s *SessionInbox) DrainMatching(f InboxReadFilter) []InboxMessage {
 		for _, m := range out {
 			ids = append(ids, m.ID)
 		}
-		s.append(map[string]any{"kind": "read", "ids": ids})
+		s.append(inboxReadRecord{Kind: "read", IDs: ids})
 	}
 	s.state.Messages = keep
 	s.mu.Unlock()
@@ -355,7 +355,7 @@ func (s *SessionInbox) withdraw(pred func(InboxMessage) bool) []InboxMessage {
 		}
 	}
 	for _, m := range out {
-		s.append(map[string]any{"kind": "withdrawn", "id": m.ID})
+		s.append(inboxWithdrawnRecord{Kind: "withdrawn", ID: m.ID})
 	}
 	s.state.Messages = keep
 	return out
@@ -388,6 +388,16 @@ func (s *SessionInbox) Count() (int, *uint64, map[string]uint64) {
 		oldest = &x
 	}
 	return len(s.state.Messages), oldest, classes
+}
+
+type inboxWithdrawnRecord struct {
+	Kind string `json:"kind"`
+	ID   string `json:"id"`
+}
+
+type inboxReadRecord struct {
+	Kind string   `json:"kind"`
+	IDs  []string `json:"ids"`
 }
 
 func inboxMessageRecord(m InboxMessage) any {

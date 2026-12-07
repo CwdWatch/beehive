@@ -133,7 +133,7 @@ func (s *SessionInbox) DeliverHighMessages(accept func(string) bool) bool {
 	for _, m := range high {
 		ids = append(ids, m.ID)
 	}
-	s.append(map[string]any{"kind": "read", "ids": ids})
+	s.append(inboxReadRecord{Kind: "read", IDs: ids})
 	set := map[string]bool{}
 	for _, id := range ids {
 		set[id] = true
