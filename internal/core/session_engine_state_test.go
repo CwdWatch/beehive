@@ -27,14 +27,14 @@ func TestCompactionBudgets(t *testing.T) {
 }
 func TestReleaseDirectiveValidation(t *testing.T) {
 	raw := json.RawMessage(`"all"`)
-	if got := ParseReleaseToolOutputs(raw, "python", false); got == nil || got.Kind != ReleaseToolOutputsAll {
+	if got := ParseReleaseToolOutputs(raw, "python_repl", false); got == nil || got.Kind != ReleaseToolOutputsAll {
 		t.Fatal("all should be accepted")
 	}
-	if ParseReleaseToolOutputs(raw, "python", true) != nil || ParseReleaseToolOutputs(raw, "bash", false) != nil {
+	if ParseReleaseToolOutputs(raw, "python_repl", true) != nil || ParseReleaseToolOutputs(raw, "bash", false) != nil {
 		t.Fatal("errors and non-python calls cannot release results")
 	}
 	raw = json.RawMessage(`[]`)
-	if ParseReleaseToolOutputs(raw, "python", false) != nil {
+	if ParseReleaseToolOutputs(raw, "python_repl", false) != nil {
 		t.Fatal("empty explicit IDs are invalid")
 	}
 }

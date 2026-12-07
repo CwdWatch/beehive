@@ -9,6 +9,26 @@ import (
 	"github.com/csmoke66/beehive/internal/types"
 )
 
+func TestReleaseDirectiveRequiresCanonicalToolName(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		want []ReleaseEffect
+	}{
+		{types.PythonToolName, []ReleaseEffect{ReleaseEffectBody, ReleaseEffectKeep}},
+		{"python", nil},
+		{"ipython", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			prior := agent.ToolResultMessage{ToolCallID: "prior", ToolName: "bash"}
+			release := agent.ToolResultMessage{ToolCallID: "release", ToolName: tc.name, Details: map[string]any{"releaseToolOutputs": "last"}}
+			messages := []agent.AgentMessage{{Role: "toolResult", ToolResult: &prior}, {Role: "toolResult", ToolResult: &release}}
+			if got := LoopReleaseMask(messages); !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("mask = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestReleaseExchangeRejectsNullScalarsInProjection(t *testing.T) {
 	for _, tc := range []struct {
 		name, id, exchange string

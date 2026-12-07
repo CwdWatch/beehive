@@ -52,7 +52,7 @@ type releaseResultKey struct {
 
 // ParseReleaseToolOutputs validates an agent-requested tool-result projection.
 func ParseReleaseToolOutputs(raw json.RawMessage, toolName string, isError bool) *ReleaseToolOutputs {
-	if isError || !types.IsPythonToolName(toolName) {
+	if isError || toolName != types.PythonToolName {
 		return nil
 	}
 	var value any
