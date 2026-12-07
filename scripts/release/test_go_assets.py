@@ -167,6 +167,7 @@ class GoAssetPromotion(unittest.TestCase):
                 "models.bundled.json": model_catalog,
                 "mcp-services.bundled.json": mcp_catalog,
                 "beehive-runtime/pyproject.toml": b"[project]",
+                "beehive-runtime/src/rlm/__init__.py": b"# fixture package",
                 "beehive-runtime/src/rlm/bash.py": b"# fixture bash",
                 "beehive-runtime/src/rlm/factory.py": b"# fixture factory",
                 "beehive-runtime/src/rlm/harness.py": b"# fixture harness",
@@ -193,6 +194,7 @@ class GoAssetPromotion(unittest.TestCase):
         binary = fixture_binary(entry["target"])
         cases = [({"include_runtime": False}, "missing release file.*repl.py"),
                  ({"version": "1.2.2"}, "package.json does not match"),
+                 ({"omit_module": "__init__"}, "missing release file.*__init__.py"),
                  ({"omit_module": "bash"}, "missing release file.*bash.py"),
                  ({"omit_module": "factory"}, "missing release file.*factory.py"),
                  ({"omit_module": "harness"}, "missing release file.*harness.py"),

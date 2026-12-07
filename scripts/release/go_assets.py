@@ -40,6 +40,7 @@ REQUIRED_FILES = (
     "LICENSE",
     *CATALOG_FILES,
     "beehive-runtime/pyproject.toml",
+    "beehive-runtime/src/rlm/__init__.py",
     "beehive-runtime/src/rlm/repl.py",
     "beehive-runtime/src/rlm/bash.py",
     "beehive-runtime/src/rlm/factory.py",
