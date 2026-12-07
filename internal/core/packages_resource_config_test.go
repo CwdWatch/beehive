@@ -59,3 +59,41 @@ func TestTogglePackageStringMigrationPreservesSourceFirst(t *testing.T) {
 		t.Fatalf("migrated package = %s, want %s", got, want)
 	}
 }
+
+func TestTogglePackagePreservesOrderedUnrelatedSettings(t *testing.T) {
+	settings := settingsWithJSON(t, `{"z":{"second":"<keep>&","first":[3,2]},"packages":[{"source":"npm:demo","extra":{"b":1,"a":2},"skills":["+skills/demo/SKILL.md","other"]}],"a":true}`, `{}`)
+	item := ResourceItem{Path: "/pkg/skills/demo/SKILL.md", Metadata: PathMetadata{Scope: ScopeUser, Origin: PackageOrigin, Source: PackageResourceSource("npm:demo"), BaseDir: "/pkg"}, ResourceType: SkillsResource}
+	if _, err := ToggleResource(settings, "/work", "/agent", item, false); err != nil {
+		t.Fatal(err)
+	}
+	got, err := settings.storage.Read(SettingsScopeGlobal)
+	if err != nil || got == nil {
+		t.Fatalf("read settings: %v", err)
+	}
+	want := `{
+  "z": {
+    "second": "<keep>&",
+    "first": [
+      3,
+      2
+    ]
+  },
+  "packages": [
+    {
+      "source": "npm:demo",
+      "extra": {
+        "b": 1,
+        "a": 2
+      },
+      "skills": [
+        "other",
+        "-skills/demo/SKILL.md"
+      ]
+    }
+  ],
+  "a": true
+}`
+	if *got != want {
+		t.Fatalf("settings = %s, want %s", *got, want)
+	}
+}

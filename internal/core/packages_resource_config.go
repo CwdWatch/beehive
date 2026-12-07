@@ -1,6 +1,7 @@
 package core
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"github.com/csmoke66/beehive/internal/types"
@@ -195,7 +196,7 @@ func ToggleResource(settings *SettingsManager, cwd, agentDir string, item Resour
 	next = append(next, written)
 	var raw []byte
 	var e error
-	raw, e = json.Marshal(next)
+	raw, e = marshalPackageResourceJSON(next)
 	if e != nil {
 		return "", e
 	}
@@ -235,7 +236,7 @@ func togglePackageResource(settings *SettingsManager, item ResourceItem, enabled
 			if str == source {
 				idx = i
 				entry = types.NewOrderedObject()
-				src, _ := json.Marshal(source)
+				src, _ := marshalPackageResourceJSON(source)
 				entry.Set("source", src)
 				break
 			}
@@ -277,13 +278,13 @@ func togglePackageResource(settings *SettingsManager, item ResourceItem, enabled
 			next = append(next, raw)
 		}
 	}
-	encoded, _ := json.Marshal(written)
+	encoded, _ := marshalPackageResourceJSON(written)
 	next = append(next, encoded)
-	encoded, _ = json.Marshal(next)
+	encoded, _ = marshalPackageResourceJSON(next)
 	entry.Set(key, encoded)
-	out, _ := json.Marshal(entry)
+	out, _ := marshalPackageResourceJSON(entry)
 	packages[idx] = out
-	packed, _ := json.Marshal(packages)
+	packed, _ := marshalPackageResourceJSON(packages)
 	if err := writePackageSettingsField(settings, storeScope, "packages", packed); err != nil {
 		return "", err
 	}
@@ -300,7 +301,12 @@ func writePackageSettingsField(settings *SettingsManager, scope SettingsScope, k
 			}
 		}
 		doc.Set(key, value)
-		b, err := json.MarshalIndent(doc, "", "  ")
+		raw, err := marshalPackageResourceJSON(doc)
+		var formatted bytes.Buffer
+		if err == nil {
+			err = json.Indent(&formatted, raw, "", "  ")
+		}
+		b := formatted.Bytes()
 		if err != nil {
 			encodeErr = err
 			return old
@@ -315,4 +321,14 @@ func writePackageSettingsField(settings *SettingsManager, scope SettingsScope, k
 		return encodeErr
 	}
 	return settings.Reload()
+}
+
+func marshalPackageResourceJSON(value any) ([]byte, error) {
+	var buf bytes.Buffer
+	encoder := json.NewEncoder(&buf)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(value); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(buf.Bytes(), []byte("\n")), nil
 }
