@@ -3,6 +3,8 @@ package core
 import (
 	"encoding/json"
 	"testing"
+	"testing/synctest"
+	"time"
 )
 
 func TestHostReplyStaysWithOriginalKernelAfterReplacement(t *testing.T) {
@@ -42,6 +44,36 @@ func TestHostReplyStaysWithOriginalKernelAfterReplacement(t *testing.T) {
 		t.Fatalf("replacement received stale reply: %s", frame)
 	default:
 	}
+}
+
+func TestShutdownDrainsHostRequestPastOneSecond(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		entered := make(chan struct{})
+		release := make(chan struct{})
+		var handlers HostRequestHandlers
+		handlers.Register("fake", func(HostRequestPayload) (json.RawMessage, error) {
+			close(entered)
+			<-release
+			return json.RawMessage(`null`), nil
+		})
+		i := NewInner(KernelManagerOptions{HostHandlers: handlers})
+		i.startHostRequest("request", json.RawMessage(`{"type":"fake"}`))
+		<-entered
+		done := make(chan bool, 1)
+		go func() { done <- i.performShutdown(KernelShutdownOptions{DrainHostRequests: true}) }()
+		time.Sleep(2 * time.Second)
+		synctest.Wait()
+		select {
+		case <-done:
+			close(release)
+			t.Fatal("shutdown stopped draining an in-flight host request before five seconds")
+		default:
+		}
+		close(release)
+		if !<-done {
+			t.Fatal("shutdown did not complete after the host request settled")
+		}
+	})
 }
 
 func TestHostReplySerialization(t *testing.T) {

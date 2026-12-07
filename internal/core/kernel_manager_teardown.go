@@ -11,7 +11,7 @@ import (
 )
 
 const kernelShutdownTimeoutMS uint64 = 5000
-const hostRequestShutdownTimeoutMS uint64 = 1000
+const hostRequestShutdownTimeoutMS uint64 = kernelShutdownTimeoutMS
 
 func (i *Inner) shutdown(opts KernelShutdownOptions) (bool, error) {
 	i.repairMu.Lock()
