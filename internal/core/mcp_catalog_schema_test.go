@@ -26,6 +26,29 @@ func TestParsePluginsCatalogRequiresEnvelopeCountsAndEntries(t *testing.T) {
 	}
 }
 
+func TestParsePluginsCatalogRequiresExplicitBooleans(t *testing.T) {
+	withField := strings.Replace(validCatalog, `"status":"ready","readiness"`, `"status":"ready","fields":[{"id":"key","label":"Key","required":false}],"readiness"`, 1)
+	for _, field := range []struct{ payload, key string }{
+		{validCatalog, `"legacyBuiltin":false`},
+		{withField, `"required":false`},
+	} {
+		for _, value := range []string{"true", "false"} {
+			payload := strings.Replace(field.payload, field.key, strings.Split(field.key, ":")[0]+":"+value, 1)
+			if _, err := ParsePluginsCatalog([]byte(payload)); err != nil {
+				t.Errorf("valid boolean %s: %v", payload, err)
+			}
+		}
+		for _, replacement := range []string{"", strings.Split(field.key, ":")[0] + ":null"} {
+			payload := strings.Replace(field.payload, field.key, replacement, 1)
+			payload = strings.ReplaceAll(payload, ",,", ",")
+			payload = strings.ReplaceAll(payload, ",}", "}")
+			if _, err := ParsePluginsCatalog([]byte(payload)); err == nil {
+				t.Errorf("accepted missing or null boolean: %s", payload)
+			}
+		}
+	}
+}
+
 func TestParsePluginsCatalogAcceptsReadOnlyPrimeAliases(t *testing.T) {
 	catalog, err := ParsePluginsCatalog([]byte(validCatalog))
 	if err != nil {

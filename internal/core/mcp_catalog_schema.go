@@ -74,6 +74,26 @@ type McpServiceEntry struct {
 	Provenance    []McpServiceProvenance `json:"provenance"`
 	OAuth         *McpServiceOauth       `json:"oauth,omitempty"`
 }
+
+func (e *McpServiceEntry) UnmarshalJSON(data []byte) error {
+	type entry McpServiceEntry
+	var value struct {
+		entry
+		LegacyBuiltin *bool `json:"legacyBuiltin"`
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&value); err != nil {
+		return err
+	}
+	if value.LegacyBuiltin == nil {
+		return fmt.Errorf("legacyBuiltin must be a boolean")
+	}
+	*e = McpServiceEntry(value.entry)
+	e.LegacyBuiltin = *value.LegacyBuiltin
+	return nil
+}
+
 type McpServiceTransport struct {
 	Type      string             `json:"type"`
 	URL       string             `json:"url,omitempty"`
@@ -165,6 +185,26 @@ type McpSetupField struct {
 	Kind          *SetupFieldKind `json:"kind,omitempty"`
 	CredentialSet *string         `json:"credentialSet,omitempty"`
 }
+
+func (f *McpSetupField) UnmarshalJSON(data []byte) error {
+	type field McpSetupField
+	var value struct {
+		field
+		Required *bool `json:"required"`
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&value); err != nil {
+		return err
+	}
+	if value.Required == nil {
+		return fmt.Errorf("required must be a boolean")
+	}
+	*f = McpSetupField(value.field)
+	f.Required = *value.Required
+	return nil
+}
+
 type SetupFieldKind string
 type McpServiceVerification struct {
 	Status VerificationStatus `json:"status"`
