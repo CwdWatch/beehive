@@ -987,7 +987,7 @@ func runPromptsAndEmit(ctx context.Context, engine *core.SessionEngine, model ty
 				break
 			}
 			if execution.ContinuationMessage != nil {
-				if err := goal.runQueuedTurn(ctx, engine, boundary, model, apiKey, execution.ContinuationMessage); err != nil {
+				if err := goal.runSessionCommandContinuation(ctx, engine, boundary, model, apiKey, execution.ContinuationMessage); err != nil {
 					runErr = err
 					break
 				}

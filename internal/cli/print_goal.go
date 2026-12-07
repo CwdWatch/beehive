@@ -313,6 +313,33 @@ func (s *PrintGoalSurface) DriveBoundary(ctx context.Context, engine *core.Sessi
 		ran = true
 	}
 }
+func (s *PrintGoalSurface) runSessionCommandContinuation(ctx context.Context, engine *core.SessionEngine, boundary *TurnBoundary, model types.Model, apiKey *string, row *types.CustomMessage) error {
+	label := compactGoalText(goalMessageText(*row), 160)
+	s.ArmRunningFrameAtTurnStart()
+	s.actionPhase("preparing", label)
+	s.actionPhase("committing", label)
+	if err := boundary.runPreTurn(ctx, engine, model, apiKey); err != nil {
+		return err
+	}
+	if _, err := engine.Session.PromptInjectedMessage(ctx, row); err != nil {
+		return err
+	}
+	if err := engine.Session.Agent.WaitForIdle(ctx); err != nil {
+		return err
+	}
+	if err := boundary.runAtSettledTurn(ctx, engine, model, apiKey); err != nil {
+		return err
+	}
+	if last := engine.LatestSettledAssistant(); last != nil && last.StopReason == agent.StopReasonError {
+		if err := engine.FailGoalForTerminalError(last.ErrorMessage, nil); err != nil {
+			return err
+		}
+		s.publishGoal(engine, false)
+	}
+	s.queueIdle()
+	return nil
+}
+
 func (s *PrintGoalSurface) runQueuedTurn(ctx context.Context, engine *core.SessionEngine, boundary *TurnBoundary, model types.Model, apiKey *string, row *types.CustomMessage) error {
 	engine.ClearPendingGoalContinuation()
 	label := compactGoalText(goalMessageText(*row), 160)
