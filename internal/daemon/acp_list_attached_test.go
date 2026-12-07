@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"net"
-	"reflect"
 	"sync"
 	"testing"
 	"time"
@@ -31,9 +30,9 @@ func TestAttachedAcpSessionListWire(t *testing.T) {
 		serverDone <- json.NewEncoder(server).Encode(map[string]any{
 			"type": "response", "id": request.ID, "success": true,
 			"data": map[string]any{"sessions": []any{
-				map[string]any{"id": "saved", "cwd": "/work", "name": "Project", "modified": "2026-01-02T03:04:05Z", "rlmDepth": 0, "messageCount": 2},
+				map[string]any{"id": "saved", "cwd": "/work", "name": "Project <&", "modified": "2026-01-02T03:04:05Z", "rlmDepth": 0, "messageCount": 2},
 				map[string]any{"id": "child", "cwd": "/work", "rlmDepth": 1, "messageCount": 2},
-			}, "nextCursor": "next"},
+			}, "nextCursor": nil},
 		})
 	}()
 	state := NewAcpDaemonState(AcpDaemonBinding{ActiveSessionID: "active"})
@@ -43,10 +42,11 @@ func TestAttachedAcpSessionListWire(t *testing.T) {
 	writerDone := startAttachedAcpWriter(frames, &output)
 	var handlers, prompts sync.WaitGroup
 	events := &attachedAcpEventLoop{sessionChange: make(chan struct{}, 1)}
-	if err := handleAttachedAcpInput(`{"jsonrpc":"2.0","id":7,"method":"session/list","params":{"cwd":"/work"}}`, state, backend, "", frames, &handlers, &prompts, events); err != nil {
+	if err := handleAttachedAcpInput(`{"jsonrpc":"2.0","id":9007199254740993,"method":"session/list","params":{"cwd":"/work"}}`, state, backend, "", frames, &handlers, &prompts, events); err != nil {
 		t.Fatal(err)
 	}
 	handlers.Wait()
+	frames <- AcpJSONRPCResponse("other", map[string]any{"sessions": []any{}, "nextCursor": nil})
 	close(frames)
 	if err := <-writerDone; err != nil {
 		t.Fatal(err)
@@ -54,15 +54,9 @@ func TestAttachedAcpSessionListWire(t *testing.T) {
 	if err := <-serverDone; err != nil {
 		t.Fatal(err)
 	}
-	const want = `{"jsonrpc":"2.0","id":7,"result":{"sessions":[{"sessionId":"saved","cwd":"/work","title":"Project","updatedAt":"2026-01-02T03:04:05Z"}],"nextCursor":"next"}}`
-	var gotValue, wantValue any
-	if err := json.Unmarshal(output.Bytes(), &gotValue); err != nil {
-		t.Fatal(err)
-	}
-	if err := json.Unmarshal([]byte(want), &wantValue); err != nil {
-		t.Fatal(err)
-	}
-	if !reflect.DeepEqual(gotValue, wantValue) {
-		t.Fatalf("got %s, want %s", output.String(), want)
+	const want = `{"jsonrpc":"2.0","id":9007199254740993,"result":{"sessions":[{"sessionId":"saved","cwd":"/work","title":"Project <&","updatedAt":"2026-01-02T03:04:05Z"}],"nextCursor":null}}
+{"id":"other","jsonrpc":"2.0","result":{"nextCursor":null,"sessions":[]}}`
+	if got := output.String(); got != want+"\n" {
+		t.Fatalf("got %q, want %q", got, want+"\n")
 	}
 }

@@ -112,7 +112,8 @@ func TestAcpSessionListCwdDoesNotCleanMissingPaths(t *testing.T) {
 	sink := make(AcpFrameSink, 1)
 	AcpHandleSessionList(1, map[string]any{"cwd": cwd}, &AcpDaemonState{}, listTestBackend{map[string]any{"sessions": []any{row}, "nextCursor": "next"}}, sink)
 	frame := <-sink
-	want := map[string]any{"jsonrpc": "2.0", "id": 1, "result": map[string]any{"sessions": []map[string]any{}, "nextCursor": "next"}}
+	next := any("next")
+	want := map[string]any{"jsonrpc": "2.0", "id": 1, "result": acpListResult{Sessions: []acpListSession{}, NextCursor: &next}}
 	if !reflect.DeepEqual(frame, want) {
 		t.Fatalf("got %#v, want %#v", frame, want)
 	}

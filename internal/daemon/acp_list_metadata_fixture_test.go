@@ -29,7 +29,7 @@ func TestAcpListSavedMetadataFixture(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const want = `{"id":7,"jsonrpc":"2.0","result":{"nextCursor":"next","sessions":[{"cwd":"/work","sessionId":"named","title":"Project","updatedAt":"2026-01-02T03:04:05Z"},{"cwd":"/work","sessionId":"unnamed","title":"first prompt"},{"cwd":"/work","sessionId":"invalid-depth"},{"cwd":"/work","sessionId":"fractional-depth"}]}}`
+	const want = `{"id":7,"jsonrpc":"2.0","result":{"sessions":[{"sessionId":"named","cwd":"/work","title":"Project","updatedAt":"2026-01-02T03:04:05Z"},{"sessionId":"unnamed","cwd":"/work","title":"first prompt"},{"sessionId":"invalid-depth","cwd":"/work"},{"sessionId":"fractional-depth","cwd":"/work"}],"nextCursor":"next"}}`
 	if string(got) != want {
 		t.Fatalf("got %s, want %s", got, want)
 	}

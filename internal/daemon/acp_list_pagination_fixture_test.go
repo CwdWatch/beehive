@@ -32,7 +32,9 @@ func TestAcpListPaginationFixture(t *testing.T) {
 	if backend.active != "active" || backend.limit != 100 || backend.cursor == nil || *backend.cursor != "page-2" {
 		t.Fatalf("backend request: active=%q limit=%d cursor=%v", backend.active, backend.limit, backend.cursor)
 	}
-	want := map[string]any{"jsonrpc": "2.0", "id": "request", "result": map[string]any{"sessions": []map[string]any{{"sessionId": "one", "cwd": "/work", "title": "", "updatedAt": "2026-01-01T00:00:00Z"}}, "nextCursor": "page-3"}}
+	title, updated := "", "2026-01-01T00:00:00Z"
+	next := any("page-3")
+	want := map[string]any{"jsonrpc": "2.0", "id": "request", "result": acpListResult{Sessions: []acpListSession{{SessionID: "one", Cwd: "/work", Title: &title, UpdatedAt: &updated}}, NextCursor: &next}}
 	if got := <-sink; !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %#v, want %#v", got, want)
 	}

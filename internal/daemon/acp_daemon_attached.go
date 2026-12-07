@@ -865,7 +865,24 @@ func startAttachedAcpWriter(frames <-chan map[string]any, output io.Writer) <-ch
 			if firstErr != nil {
 				continue
 			}
-			if err := encoder.Encode(frame); err != nil {
+			if result, ok := frame["result"].(acpListResult); ok {
+				ordered := struct {
+					JSONRPC any           `json:"jsonrpc"`
+					ID      any           `json:"id"`
+					Result  acpListResult `json:"result"`
+				}{JSONRPC: frame["jsonrpc"], ID: frame["id"], Result: result}
+				var encoded bytes.Buffer
+				listEncoder := json.NewEncoder(&encoded)
+				listEncoder.SetEscapeHTML(false)
+				if err := listEncoder.Encode(ordered); err != nil {
+					firstErr = err
+					continue
+				}
+				if _, err := writer.Write(types.LiteralSerdeJSONEscapes(encoded.Bytes())); err != nil {
+					firstErr = err
+					continue
+				}
+			} else if err := encoder.Encode(frame); err != nil {
 				firstErr = err
 				continue
 			}

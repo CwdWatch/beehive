@@ -159,6 +159,18 @@ type AcpSavedSessionBackend interface {
 	OpenSavedSession(row map[string]any, createCommand any) (AcpDaemonBinding, []map[string]any, error)
 }
 
+type acpListSession struct {
+	SessionID any     `json:"sessionId"`
+	Cwd       any     `json:"cwd"`
+	Title     *string `json:"title,omitempty"`
+	UpdatedAt *string `json:"updatedAt,omitempty"`
+}
+
+type acpListResult struct {
+	Sessions   []acpListSession `json:"sessions"`
+	NextCursor *any             `json:"nextCursor,omitempty"`
+}
+
 // AcpHandleSessionList builds a cursor page and applies ACP cwd filtering.
 func AcpHandleSessionList(id any, params map[string]any, state *AcpDaemonState, backend AcpSavedSessionBackend, sink AcpFrameSink) {
 	state.mu.Lock()
@@ -178,7 +190,7 @@ func AcpHandleSessionList(id any, params map[string]any, state *AcpDaemonState, 
 		cwd = &v
 	}
 	rows, _ := page["sessions"].([]any)
-	sessions := []map[string]any{}
+	sessions := []acpListSession{}
 	for _, raw := range rows {
 		row, ok := raw.(map[string]any)
 		if !ok {
@@ -191,12 +203,19 @@ func AcpHandleSessionList(id any, params map[string]any, state *AcpDaemonState, 
 			}
 		}
 		if info := AcpSessionInfo(row); info != nil {
-			sessions = append(sessions, info)
+			session := acpListSession{SessionID: info["sessionId"], Cwd: info["cwd"]}
+			if title, ok := info["title"].(string); ok {
+				session.Title = &title
+			}
+			if updated, ok := info["updatedAt"].(string); ok {
+				session.UpdatedAt = &updated
+			}
+			sessions = append(sessions, session)
 		}
 	}
-	result := map[string]any{"sessions": sessions}
+	result := acpListResult{Sessions: sessions}
 	if next, ok := page["nextCursor"]; ok {
-		result["nextCursor"] = next
+		result.NextCursor = &next
 	}
 	sendAcpFrame(sink, AcpJSONRPCResponse(id, result))
 }
