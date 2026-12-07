@@ -110,7 +110,7 @@ func filesFromPackageManifest(entries []string, root string, typ ResourceType) [
 		if st, e := os.Stat(p); e == nil {
 			if st.IsDir() {
 				out = append(out, collectResourceFiles(p, typ)...)
-			} else if (typ == SkillsResource && filepath.Ext(p) == ".md") || (typ == PromptsResource && filepath.Ext(p) == ".md") {
+			} else if st.Mode().IsRegular() {
 				out = append(out, p)
 			}
 		}

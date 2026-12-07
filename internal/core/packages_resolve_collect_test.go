@@ -40,3 +40,26 @@ func TestPackageCollectionAppliesUserFilterAsDisabledReason(t *testing.T) {
 		t.Fatalf("enabled state=%v", enabled)
 	}
 }
+
+func TestPackageManifestAcceptsExplicitNonMarkdownFiles(t *testing.T) {
+	root := t.TempDir()
+	for name, content := range map[string]string{
+		"package.json":          `{"beehive":{"skills":["tool.py"],"prompts":["templates/*.txt"]}}`,
+		"tool.py":               "print(1)",
+		"templates/message.txt": "hello",
+	} {
+		path := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	acc := ResourceAccumulator{}
+	collectPackageResources(root, &acc, nil, PathMetadata{})
+	if len(acc.Skills.entries) != 1 || acc.Skills.entries[0].path != filepath.Join(root, "tool.py") ||
+		len(acc.Prompts.entries) != 1 || acc.Prompts.entries[0].path != filepath.Join(root, "templates", "message.txt") {
+		t.Fatalf("manifest resources: skills=%v prompts=%v", acc.Skills.entries, acc.Prompts.entries)
+	}
+}
