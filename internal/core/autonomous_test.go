@@ -2,9 +2,19 @@ package core
 
 import (
 	"context"
+	"math"
 	"strings"
 	"testing"
+	"time"
 )
+
+func TestGateTimeoutBeyondDurationRangeDoesNotExpireImmediately(t *testing.T) {
+	const milliseconds = uint64(math.MaxInt64/int64(time.Millisecond)) + 1
+	result, err := RunGateCommand(t.Context(), "exit 0", t.TempDir(), milliseconds)
+	if err != nil || result.TimedOut || result.Status == nil || *result.Status != 0 {
+		t.Fatalf("gate with large timeout = %+v (%v), want successful exit", result, err)
+	}
+}
 
 func TestAutonomousDriverAccountsEachAssistantMessage(t *testing.T) {
 	state := CreateAutonomousRuntimeState(nil, nil)

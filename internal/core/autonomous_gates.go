@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -68,7 +69,9 @@ func RunGateCommand(ctx context.Context, command, cwd string, timeoutMS uint64) 
 	if err != nil {
 		return ChildProcessResult{}, err
 	}
-	ctx, cancel := context.WithTimeout(ctx, time.Duration(max(timeoutMS, uint64(1)))*time.Millisecond)
+	const maxDurationMS = uint64(math.MaxInt64 / int64(time.Millisecond))
+	timeout := time.Duration(min(max(timeoutMS, 1), maxDurationMS)) * time.Millisecond
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	args := append(append([]string(nil), shell.Args...), command)
 	cmd := exec.CommandContext(ctx, shell.Shell, args...)
