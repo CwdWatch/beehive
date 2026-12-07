@@ -20,6 +20,25 @@ func TestAcpProducerBuffersUntilSessionResponse(t *testing.T) {
 		t.Fatalf("%v", meta)
 	}
 }
+func TestAcpProducerDoesNotChangeCallerMetadata(t *testing.T) {
+	sink := make(AcpFrameSink, 1)
+	p := NewAcpUpdateProducer("s", sink)
+	payload := map[string]any{"existing": "kept", "outcome": "caller"}
+	meta := map[string]any{BeehiveMetaNamespace: payload}
+	update := map[string]any{"_meta": meta}
+	if !p.Publish(update, 1, BeehiveResponseBoundary, nil) {
+		t.Fatal("publish rejected")
+	}
+	if len(payload) != 2 || payload["existing"] != "kept" || payload["outcome"] != "caller" {
+		t.Fatalf("publish changed caller metadata: %v", payload)
+	}
+	p.CommitSessionNewResponse()
+	got := (<-sink)["params"].(map[string]any)["update"].(map[string]any)["_meta"].(map[string]any)[BeehiveMetaNamespace].(map[string]any)
+	if _, ok := got["outcome"]; ok {
+		t.Fatalf("boundary retained caller outcome: %v", got)
+	}
+}
+
 func TestAcpProducerCloseFencesUpdates(t *testing.T) {
 	p := NewAcpUpdateProducer("s", make(AcpFrameSink, 1))
 	p.Close()

@@ -88,16 +88,18 @@ func (p *AcpUpdateProducer) correlate(update map[string]any, turn uint64, phase 
 	for k, v := range update {
 		value[k] = v
 	}
-	meta, _ := value["_meta"].(map[string]any)
-	if meta == nil {
-		meta = map[string]any{}
-		value["_meta"] = meta
+	inputMeta, _ := value["_meta"].(map[string]any)
+	meta := make(map[string]any, len(inputMeta))
+	for k, v := range inputMeta {
+		meta[k] = v
 	}
-	payload, _ := meta[BeehiveMetaNamespace].(map[string]any)
-	if payload == nil {
-		payload = map[string]any{}
-		meta[BeehiveMetaNamespace] = payload
+	value["_meta"] = meta
+	inputPayload, _ := meta[BeehiveMetaNamespace].(map[string]any)
+	payload := make(map[string]any, len(inputPayload))
+	for k, v := range inputPayload {
+		payload[k] = v
 	}
+	meta[BeehiveMetaNamespace] = payload
 	payload["promptTurnId"] = turn
 	payload["eventSequence"] = sequence
 	payload["phase"] = phase
