@@ -241,6 +241,7 @@ func (e *AgentSessionEngine) Session(ctx context.Context, build func(context.Con
 	e.buildMu.Unlock()
 	if err != nil {
 		e.RetireHandles()
+		e.SetQuotaPark(nil)
 		if live, ok := session.(*core.SessionEngine); ok && live != nil {
 			if live.Session != nil {
 				live.Session.Close()

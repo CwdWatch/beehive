@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"path/filepath"
 	"reflect"
 	"testing"
 	"time"
 
 	"github.com/csmoke66/beehive/internal/core"
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 type quotaRestoreFixture struct {
@@ -54,6 +56,44 @@ func TestRestoreQuotaParkKeepsFuturePauseAfterWakeRecoveryFailure(t *testing.T) 
 				t.Fatalf("park=%+v writes=%d, want %+v and one write", got, fixture.writes, want)
 			}
 		})
+	}
+}
+
+func TestCancelledBuildClearsRestoredQuotaPark(t *testing.T) {
+	manager := core.InMemory(t.TempDir())
+	resumeAt := uint64(time.Now().Add(time.Hour).UnixMilli())
+	store := core.NewAgentCronJobStore(filepath.Join(t.TempDir(), "jobs.json"))
+	job, err := store.Create(core.CreateAgentCronJobInput{ActiveSessionID: "active", SessionID: "session", SessionFile: filepath.Join(t.TempDir(), "session.jsonl"), Cwd: t.TempDir(), Prompt: core.QuotaResumeMarkerText, ScheduleText: "at " + ISOFromUnixMS(resumeAt)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.Marshal(map[string]any{"resumeAt": core.FormatISO(int64(resumeAt)), "parkCount": 2, "jobId": job.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := manager.AppendCustomEntry(core.ProviderQuotaParkEntry, data); err != nil {
+		t.Fatal(err)
+	}
+	engine := &AgentSessionEngine{config: AgentEngineConfig{CronStore: &KernelCronWiring{Store: store}}}
+	handles := &BuiltHandles{Goal: GoalRuntimeHandles{Session: manager}}
+	engine.SetCoreSessionFactory(nil, func(context.Context, types.Model) (any, error) { return handles, nil })
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	engine.SetSessionAdoptionHooks(nil, func(context.Context, any) error {
+		if engine.QuotaPark() == nil {
+			t.Fatal("quota park was not restored before cancellation")
+		}
+		cancel()
+		return nil
+	})
+	if err := engine.EnsureCoreSessionAsync(ctx, types.Model{}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("build error = %v, want context.Canceled", err)
+	}
+	if got := engine.QuotaPark(); got != nil {
+		t.Fatalf("cancelled build left quota park: %+v", got)
+	}
+	if park := manager.LatestQuotaPark(); park == nil || park.JobID == nil || *park.JobID != job.ID || !engine.QuotaWakeActive(job.ID) {
+		t.Fatalf("cancelled build changed durable park or wake: %+v", park)
 	}
 }
 
