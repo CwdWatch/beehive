@@ -318,12 +318,14 @@ func (w *Worker) HandleWorkerDeliverMessage(payload json.RawMessage) DaemonRespo
 	queued := w.Core.Busy
 	activeSessionID := w.Core.ActiveSessionID
 	sessionID := activeSessionID
+	var sessionName *string
 	if w.Core.Store != nil {
 		sessionID = w.Core.Store.Header.ID
+		sessionName = w.Core.Store.SessionName()
 	}
 	runtimeKind := w.Core.RuntimeKind
 	w.Mu.Unlock()
-	target, _ := json.Marshal(receivingTarget(ReceivingSessionSummary{ActiveSessionID: &activeSessionID, SessionID: sessionID, RuntimeKind: &runtimeKind}))
+	target, _ := json.Marshal(receivingTarget(ReceivingSessionSummary{ActiveSessionID: &activeSessionID, SessionID: sessionID, RuntimeKind: &runtimeKind, SessionName: sessionName}))
 	id := core.CreateAgentSessionMessageID()
 	prompt := core.CreateAgentSessionMessagePrompt(core.AgentMessagePromptPayload{Message: delivery.Message, SenderName: delivery.SenderName, FromRelationship: relationship})
 	if inbox != nil {
