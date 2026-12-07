@@ -51,7 +51,7 @@ func TestSpawnPublicationCannotOverwriteStopTombstone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.PublishSpawnedWorkerDescriptor(t.Context(), worker, spawn, WorkerSpawnSynced); err == nil {
+	if err := s.PublishSpawnedWorkerDescriptor(t.Context(), worker, spawn, WorkerSpawnSynced, nil); err == nil {
 		t.Fatal("spawn publication accepted a stopped worker")
 	}
 	after, err := os.ReadFile(path)

@@ -707,11 +707,65 @@ func stopRetirementPolicyForShutdown(keepInterrupted bool) stopRetirementPolicy 
 	return retireGracefulStop
 }
 
+type ownedWorkerProcess struct {
+	child      *SpawnedWorker
+	descriptor WorkerDescriptor
+}
+
+func sameWorkerGeneration(a, b WorkerDescriptor) bool {
+	equal := func(a, b *string) bool {
+		return a == nil && b == nil || a != nil && b != nil && *a == *b
+	}
+	return a.PID == b.PID && equal(a.ProcessStartID, b.ProcessStartID) && equal(a.WorkerInstanceID, b.WorkerInstanceID)
+}
+
 func (s *Supervisor) retireWorkerAfterStop(ctx context.Context, w *ResidentWorker, policy stopRetirementPolicy) bool {
-	if !s.stopProcessAfterStop(ctx, w) {
+	return s.retireWorkerAfterStopWithProof(ctx, w, policy, s.stopProcessAfterStop)
+}
+
+func (s *Supervisor) retireWorkerAfterStopWithProof(ctx context.Context, w *ResidentWorker, policy stopRetirementPolicy, proveGone func(context.Context, *ResidentWorker) bool) bool {
+	descriptor := w.DescriptorSnapshot()
+	if !proveGone(ctx, w) {
 		return false
 	}
 	w.mu.Lock()
+	if !sameWorkerGeneration(descriptor, w.Descriptor) {
+		w.mu.Unlock()
+		return false
+	}
+	owned := w.ownedProcess
+	w.mu.Unlock()
+	if owned != nil {
+		if !sameWorkerGeneration(descriptor, owned.descriptor) || descriptor.PID == 0 || descriptor.PID > uint64(^uint32(0)) || uint64(owned.child.ID()) != descriptor.PID {
+			return false
+		}
+		waiter, ok := owned.child.Child.(interface {
+			Done() <-chan struct{}
+			Wait() error
+		})
+		if !ok {
+			return false
+		}
+		timer := time.NewTimer(reapKillVerify)
+		defer timer.Stop()
+		select {
+		case <-waiter.Done():
+			err := waiter.Wait()
+			var exitErr *exec.ExitError
+			if err != nil && !errors.As(err, &exitErr) {
+				return false
+			}
+		case <-ctx.Done():
+			return false
+		case <-timer.C:
+			return false
+		}
+	}
+	w.mu.Lock()
+	if !sameWorkerGeneration(descriptor, w.Descriptor) || owned != w.ownedProcess {
+		w.mu.Unlock()
+		return false
+	}
 	d := w.Descriptor
 	if d.ArchiveOnStop != nil && *d.ArchiveOnStop && policy != archiveCleanupComplete {
 		w.mu.Unlock()
@@ -730,7 +784,7 @@ func (s *Supervisor) retireWorkerAfterStop(ctx context.Context, w *ResidentWorke
 		}
 		return false
 	}
-	if d.PID <= uint64(^uint32(0)) {
+	if d.RecoveryJournalPath != "" && d.PID <= uint64(^uint32(0)) {
 		pid := uint32(d.PID)
 		alive, err := IsProcessAlive(pid)
 		current := GetProcessStartID(pid)
@@ -793,7 +847,7 @@ func (s *Supervisor) WorkerSpawnSnapshot(ctx context.Context, w *ResidentWorker)
 	d.WorkerInstanceID = &instanceID
 	return WorkerSpawnSnapshot{Descriptor: workerProcessDescriptor(d), DescriptorPath: w.DescriptorPath, WorkerSocketPath: d.SocketPath, OrphanProcessJournalPath: orphanPath, WorkingDirectory: cwd, AgentDirectory: s.options.AgentDir, InternalEnvironment: WorkerLaunchEnv(s.options.AgentDir, s.options.SocketPath, instanceID, d), ClientEnvironment: clientEnv, Arguments: []string{"worker"}}, nil
 }
-func (s *Supervisor) PublishSpawnedWorkerDescriptor(ctx context.Context, w *ResidentWorker, d WorkerProcessDescriptor, durability WorkerSpawnDurability) error {
+func (s *Supervisor) PublishSpawnedWorkerDescriptor(ctx context.Context, w *ResidentWorker, d WorkerProcessDescriptor, durability WorkerSpawnDurability, child *SpawnedWorker) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if err := ctx.Err(); err != nil {
@@ -811,6 +865,11 @@ func (s *Supervisor) PublishSpawnedWorkerDescriptor(ctx context.Context, w *Resi
 		s.noteWorkerGeneration(w, next.WorkerInstanceID)
 	}
 	w.Descriptor = next
+	if child == nil {
+		w.ownedProcess = nil
+	} else {
+		w.ownedProcess = &ownedWorkerProcess{child: child, descriptor: cloneWorkerDescriptor(next)}
+	}
 	w.spawnedAtMillis = uint64(time.Now().UnixMilli())
 	return nil
 }

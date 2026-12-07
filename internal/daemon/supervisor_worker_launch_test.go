@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -14,6 +15,27 @@ import (
 
 	"github.com/csmoke66/beehive/internal/types"
 )
+
+func TestWorkerWaitSignalsCompletionOnce(t *testing.T) {
+	worker := &operatingSystemWorker{command: &exec.Cmd{}, done: make(chan struct{})}
+	select {
+	case <-worker.Done():
+		t.Fatal("completion signaled before wait")
+	default:
+	}
+	first := worker.Wait()
+	if first == nil {
+		t.Fatal("unstarted command wait unexpectedly succeeded")
+	}
+	select {
+	case <-worker.Done():
+	default:
+		t.Fatal("wait did not signal completion")
+	}
+	if second := worker.Wait(); second != first {
+		t.Fatalf("repeated wait returned %v, want original %v", second, first)
+	}
+}
 
 func TestSpawnIdentityMatchesRegistration(t *testing.T) {
 	dir := t.TempDir()
@@ -35,7 +57,7 @@ func TestSpawnIdentityMatchesRegistration(t *testing.T) {
 	}
 	snapshot.Descriptor.PID = uint64(os.Getpid())
 	snapshot.Descriptor.Lifecycle = "starting"
-	if err := supervisor.PublishSpawnedWorkerDescriptor(t.Context(), resident, snapshot.Descriptor, WorkerSpawnUnsynced); err != nil {
+	if err := supervisor.PublishSpawnedWorkerDescriptor(t.Context(), resident, snapshot.Descriptor, WorkerSpawnUnsynced, nil); err != nil {
 		t.Fatal(err)
 	}
 	raw, err := os.ReadFile(resident.DescriptorPath)

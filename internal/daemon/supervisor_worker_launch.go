@@ -420,7 +420,7 @@ type WorkerSpawnSnapshot struct {
 }
 type WorkerSpawnOperations interface {
 	WorkerSpawnSnapshot(context.Context, *ResidentWorker) (WorkerSpawnSnapshot, error)
-	PublishSpawnedWorkerDescriptor(context.Context, *ResidentWorker, WorkerProcessDescriptor, WorkerSpawnDurability) error
+	PublishSpawnedWorkerDescriptor(context.Context, *ResidentWorker, WorkerProcessDescriptor, WorkerSpawnDurability, *SpawnedWorker) error
 }
 
 type operatingSystemWorker struct {
@@ -428,11 +428,16 @@ type operatingSystemWorker struct {
 	pid     uint32
 	once    sync.Once
 	waitErr error
+	done    chan struct{}
 }
 
-func (p *operatingSystemWorker) ID() uint32 { return p.pid }
+func (p *operatingSystemWorker) ID() uint32            { return p.pid }
+func (p *operatingSystemWorker) Done() <-chan struct{} { return p.done }
 func (p *operatingSystemWorker) Wait() error {
-	p.once.Do(func() { p.waitErr = p.command.Wait() })
+	p.once.Do(func() {
+		p.waitErr = p.command.Wait()
+		close(p.done)
+	})
 	return p.waitErr
 }
 func (p *operatingSystemWorker) Kill() error {
@@ -510,7 +515,7 @@ func SpawnWorkerProcess(ctx context.Context, ops WorkerSpawnOperations, resident
 	}
 	_ = stderr.Close()
 	pid := uint32(command.Process.Pid)
-	child := &operatingSystemWorker{command: command, pid: pid}
+	child := &operatingSystemWorker{command: command, pid: pid, done: make(chan struct{})}
 	path := snapshot.OrphanProcessJournalPath
 	descriptor := snapshot.Descriptor
 	descriptor.PID = uint64(pid)
@@ -518,12 +523,13 @@ func SpawnWorkerProcess(ctx context.Context, ops WorkerSpawnOperations, resident
 	descriptor.OrphanProcessJournalPath = &path
 	descriptor.Lifecycle = "starting"
 	worker := &SpawnedWorker{Child: child, Orphan: &OrphanGeneration{PID: pid, Path: path}, Reap: func(path string, pid uint32) { core.ReapWorkerOrphanProcesses(path, int(pid)) }}
-	if err := ops.PublishSpawnedWorkerDescriptor(ctx, resident, descriptor, durability); err != nil {
+	if err := ops.PublishSpawnedWorkerDescriptor(ctx, resident, descriptor, durability, worker); err != nil {
 		if killErr := worker.Kill(); killErr != nil {
 			err = errors.Join(err, killErr)
 		}
 		return nil, fmt.Errorf("publish spawned worker identity: %w", err)
 	}
+	go child.Wait()
 	if err := ProbeWorkerSocket(ctx, descriptor.WorkerID, snapshot.WorkerSocketPath, connectDeadline); err != nil {
 		_ = worker.Kill()
 		tailErr := notReadyWorkerError(err, stderrPath)

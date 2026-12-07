@@ -200,6 +200,7 @@ type ResidentWorker struct {
 	ownerCleanupGeneration                      uint64
 	compaction                                  CompactionSupervision
 	monitorGeneration                           WorkerMonitorGeneration
+	ownedProcess                                *ownedWorkerProcess
 }
 type SessionRegistry struct {
 	mu            sync.RWMutex
