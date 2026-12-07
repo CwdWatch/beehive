@@ -214,10 +214,10 @@ type StdioServerDef struct {
 
 func (s *StdioServerDef) UnmarshalJSON(data []byte) error {
 	var value struct {
-		Name    *string           `json:"name"`
-		Command *string           `json:"command"`
-		Args    []string          `json:"args"`
-		Env     map[string]string `json:"env"`
+		Name    *string            `json:"name"`
+		Command *string            `json:"command"`
+		Args    []*string          `json:"args"`
+		Env     map[string]*string `json:"env"`
 	}
 	d := json.NewDecoder(bytes.NewReader(data))
 	d.DisallowUnknownFields()
@@ -227,7 +227,26 @@ func (s *StdioServerDef) UnmarshalJSON(data []byte) error {
 	if value.Name == nil || value.Command == nil {
 		return fmt.Errorf("stdio server name and command are required")
 	}
-	*s = StdioServerDef{Name: *value.Name, Command: *value.Command, Args: value.Args, Env: value.Env}
+	result := StdioServerDef{Name: *value.Name, Command: *value.Command}
+	if value.Args != nil {
+		result.Args = make([]string, 0, len(value.Args))
+		for _, arg := range value.Args {
+			if arg == nil {
+				return fmt.Errorf("stdio server args must contain strings")
+			}
+			result.Args = append(result.Args, *arg)
+		}
+	}
+	if value.Env != nil {
+		result.Env = make(map[string]string, len(value.Env))
+		for key, val := range value.Env {
+			if val == nil {
+				return fmt.Errorf("stdio server env values must be strings")
+			}
+			result.Env[key] = *val
+		}
+	}
+	*s = result
 	return nil
 }
 

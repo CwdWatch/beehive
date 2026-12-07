@@ -165,3 +165,15 @@ func TestMcpServiceTransportVariantDecoding(t *testing.T) {
 		})
 	}
 }
+
+func TestMcpCatalogTransportRejectsNullStdioValues(t *testing.T) {
+	for _, payload := range []string{
+		`{"type":"stdio","servers":[{"name":"x","command":"x","args":[null]}]}`,
+		`{"type":"stdio","servers":[{"name":"x","command":"x","env":{"KEY":null}}]}`,
+	} {
+		var transport McpServiceTransport
+		if err := json.Unmarshal([]byte(payload), &transport); err == nil {
+			t.Errorf("accepted %s", payload)
+		}
+	}
+}
