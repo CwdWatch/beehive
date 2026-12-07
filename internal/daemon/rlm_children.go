@@ -470,13 +470,12 @@ func (r *ChildRecord) ReconcileObservation(observation childObservation, progres
 	return true
 }
 
-// SubscribeRunning returns a channel that receives the current running state and subsequent changes.
+// SubscribeRunning returns a channel that receives subsequent running state changes.
 func (s *rlmChildSessionsExtra) SubscribeRunning() <-chan bool {
 	s.init()
 	s.runningMu.Lock()
 	defer s.runningMu.Unlock()
 	ch := make(chan bool, 1)
-	ch <- s.running
 	s.runningSubscribers = append(s.runningSubscribers, ch)
 	return ch
 }
