@@ -3,6 +3,7 @@ package core
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"syscall"
 	"time"
@@ -84,35 +85,38 @@ func (i *Inner) performShutdown(opts KernelShutdownOptions) bool {
 			write := i.writeProtocolFrame
 			i.guardedMu.Unlock()
 			frame, _ := json.Marshal(map[string]any{"type": "shutdown", "id": id})
-			if write != nil {
-				timer := time.NewTimer(time.Duration(kernelShutdownTimeoutMS) * time.Millisecond)
+			sent := false
+			if write == nil {
+				i.appendDiagnostic("failed to send shutdown request: Kernel stdin is not connected")
+			} else {
 				writeResult := make(chan error, 1)
 				go func() { writeResult <- write(frame) }()
-				written := writeResult
-			waitForShutdown:
-				for {
+				select {
+				case err := <-writeResult:
+					if err != nil {
+						i.appendDiagnostic(fmt.Sprintf("failed to send shutdown request: %v", err))
+					} else {
+						sent = true
+					}
+				case <-time.After(time.Duration(kernelShutdownTimeoutMS) * time.Millisecond):
+					i.appendDiagnostic("timed out sending shutdown request")
+				}
+			}
+			if sent {
+				failed := false
+				select {
+				case <-done:
+				case <-child.exit:
+				case <-time.After(time.Duration(kernelShutdownTimeoutMS) * time.Millisecond):
+					failed = true
+					i.appendDiagnostic(fmt.Sprintf("graceful shutdown failed (killing instead): Kernel did not shut down within %dms", kernelShutdownTimeoutMS))
+				}
+				if !failed {
 					select {
-					case err := <-written:
-						if err != nil {
-							break waitForShutdown
-						}
-						written = nil
-					case <-done:
-						timer.Reset(time.Duration(kernelShutdownTimeoutMS) * time.Millisecond)
-						select {
-						case <-child.exit:
-						case <-timer.C:
-							i.appendDiagnostic("graceful shutdown failed (killing instead): kernel acknowledged shutdown but did not exit within timeout")
-						}
-						break waitForShutdown
 					case <-child.exit:
-						break waitForShutdown
-					case <-timer.C:
-						i.appendDiagnostic("graceful shutdown failed (killing instead): kernel did not shut down within timeout")
-						break waitForShutdown
+					case <-time.After(time.Duration(kernelShutdownTimeoutMS) * time.Millisecond):
 					}
 				}
-				timer.Stop()
 			}
 		}
 	}
