@@ -2,6 +2,7 @@ package core
 
 import (
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"sort"
 	"strings"
@@ -215,6 +216,16 @@ func (s *Settings) UnmarshalJSON(data []byte) error {
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return err
+	}
+	for _, key := range []string{"recentModels", "npmCommand", "mcpCatalogSources", "skills", "prompts", "enabledModels", "allowedModels"} {
+		var elements []json.RawMessage
+		if raw, ok := fields[key]; ok && json.Unmarshal(raw, &elements) == nil {
+			for _, element := range elements {
+				if string(element) == "null" {
+					return fmt.Errorf("%s: null is not a string", key)
+				}
+			}
+		}
 	}
 	if raw, ok := fields["mcpServers"]; ok {
 		var servers map[string]json.RawMessage
