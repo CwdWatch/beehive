@@ -34,6 +34,14 @@ func TestAcpMCPNameLengthAndHeaderValuesMatchNodeValidation(t *testing.T) {
 	}
 }
 
+func TestResolveAcpMcpServersPreservesHTTPURL(t *testing.T) {
+	server := map[string]any{"name": "demo", "type": "http", "url": "HTTPS://example.test/café", "headers": []any{}}
+	got, err := ResolveAcpMcpServers([]any{server}, "/")
+	if err != nil || len(got) != 1 || got[0].URL != "https://example.test/café" {
+		t.Fatalf("got %+v, error %v", got, err)
+	}
+}
+
 func TestResolveAcpMcpServersRejectsHTTPCredentialsAndBadHeaders(t *testing.T) {
 	server := map[string]any{"name": "h", "type": "http", "url": "https://user:secret@example.test/mcp", "headers": []any{}}
 	if _, err := ResolveAcpMcpServers([]any{server}, "/"); err == nil {

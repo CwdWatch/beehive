@@ -213,9 +213,8 @@ func ResolveAcpMcpServers(servers []any, cwd string) ([]core.AcpMcpServerConfig,
 			if err != nil {
 				return nil, err
 			}
-			u, _ := url.Parse(parsed.url)
-			u.Scheme = strings.ToLower(u.Scheme)
-			resolved = append(resolved, core.AcpMcpServerConfig{Type: "http", Name: parsed.name, URL: u.String(), Headers: headers})
+			scheme, rest, _ := strings.Cut(parsed.url, ":")
+			resolved = append(resolved, core.AcpMcpServerConfig{Type: "http", Name: parsed.name, URL: strings.ToLower(scheme) + ":" + rest, Headers: headers})
 		}
 	}
 	return resolved, nil
