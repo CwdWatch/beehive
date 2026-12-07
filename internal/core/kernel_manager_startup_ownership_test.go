@@ -73,6 +73,9 @@ func TestProvisionerDisposalWaitsForBootstrapOwner(t *testing.T) {
 	t.Setenv("PATH", dir)
 	t.Setenv("BEEHIVE_KERNEL_VENV", filepath.Join(dir, "venv"))
 	t.Setenv("BEEHIVE_KERNEL_PYTHON", "")
+	// The process-wide semaphore must not belong to this test's bubble.
+	acquireKernelBootPermit(nil)
+	releaseKernelBootPermit()
 	synctest.Test(t, func(t *testing.T) {
 		p := NewIpythonKernelProvisioner(KernelProvisionerOptions{CWD: t.TempDir()})
 		entered, release := make(chan struct{}), make(chan struct{})
