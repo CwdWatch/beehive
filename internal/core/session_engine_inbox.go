@@ -30,12 +30,14 @@ const (
 )
 
 type InboxMessage struct {
-	ID          string  `json:"id"`
-	Class       string  `json:"class"`
-	ArrivedAtMS uint64  `json:"arrivedAtMs"`
-	Sender      *string `json:"sender,omitempty"`
-	Text        string  `json:"text"`
-	Meta        any     `json:"meta"`
+	ID           string  `json:"id"`
+	Class        string  `json:"class"`
+	ArrivedAtMS  uint64  `json:"arrivedAtMs"`
+	Sender       *string `json:"sender,omitempty"`
+	Text         string  `json:"text"`
+	Meta         any     `json:"meta"`
+	metaRaw      json.RawMessage
+	metaSnapshot []byte
 }
 type InboxNotice struct {
 	Class  string
@@ -389,10 +391,22 @@ func (s *SessionInbox) Count() (int, *uint64, map[string]uint64) {
 }
 
 func inboxMessageRecord(m InboxMessage) any {
+	meta := m.Meta
+	if m.metaRaw != nil {
+		current, err := json.Marshal(m.Meta)
+		if err == nil && bytes.Equal(current, m.metaSnapshot) {
+			meta = m.metaRaw
+		}
+	}
 	return struct {
-		Kind string `json:"kind"`
-		InboxMessage
-	}{Kind: "message", InboxMessage: m}
+		Kind        string  `json:"kind"`
+		ID          string  `json:"id"`
+		Class       string  `json:"class"`
+		ArrivedAtMS uint64  `json:"arrivedAtMs"`
+		Sender      *string `json:"sender,omitempty"`
+		Text        string  `json:"text"`
+		Meta        any     `json:"meta"`
+	}{"message", m.ID, m.Class, m.ArrivedAtMS, m.Sender, m.Text, meta}
 }
 
 func (s *SessionInbox) append(v any) {
@@ -504,6 +518,10 @@ func (s *SessionInbox) replay() {
 			decoder.UseNumber()
 			if decoder.Decode(&message) != nil {
 				continue
+			}
+			if raw, ok := fields["meta"]; ok {
+				message.metaRaw = raw
+				message.metaSnapshot, _ = json.Marshal(message.Meta)
 			}
 			s.state.Messages = append(s.state.Messages, message)
 			id := message.ID
