@@ -101,11 +101,18 @@ func canonicalFileEntry(raw json.RawMessage) json.RawMessage {
 		}
 		appendField("customType", o.Values["customType"])
 		if data, exists := o.Values["data"]; exists && string(data) != "null" {
+			if normalized, err := NormalizeSerdeJSONValue(data); err == nil {
+				data = normalized
+			}
 			appendField("data", data)
 		}
 		for _, key := range o.Keys {
 			if key != "type" && key != "customType" && key != "data" {
-				appendField(key, o.Values[key])
+				value := o.Values[key]
+				if normalized, err := NormalizeSerdeJSONValue(value); err == nil {
+					value = normalized
+				}
+				appendField(key, value)
 			}
 		}
 		for _, key := range []string{"id", "parentId", "timestamp"} {
