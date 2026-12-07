@@ -24,6 +24,18 @@ func TestReadWorkerStderrTailDropsPartialLeadingLine(t *testing.T) {
 	}
 }
 
+func TestNotReadyWorkerErrorFormatsStderrLines(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "worker.log")
+	if err := os.WriteFile(path, []byte("first\r\nsecond\r\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	got := notReadyWorkerError(fmt.Errorf("not ready"), path).Error()
+	want := fmt.Sprintf("not ready\n\nsession worker stderr (%s):\n  first\n  second", path)
+	if got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
 func TestPruneRetainedPreservesFreshAndKeepsNewest64(t *testing.T) {
 	dir := t.TempDir()
 	base := time.Now().Add(-time.Hour)

@@ -592,7 +592,7 @@ func notReadyWorkerError(base error, logPath string) error {
 	}
 	var lines bytes.Buffer
 	for _, line := range strings.Split(tail, "\n") {
-		fmt.Fprintf(&lines, "  %s\n", line)
+		fmt.Fprintf(&lines, "  %s\n", strings.TrimSuffix(line, "\r"))
 	}
 	return fmt.Errorf("%w\n\nsession worker stderr (%s):\n%s", base, logPath, strings.TrimSuffix(lines.String(), "\n"))
 }
