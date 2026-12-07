@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 func TestUncreatedWorkerValidatesRecoveryJournalAtListenerStartup(t *testing.T) {
@@ -201,6 +203,78 @@ func TestWorkerDisconnectReleasesAttachmentAndWakesRunner(t *testing.T) {
 	case <-worker.Work:
 	default:
 		t.Fatal("disconnect did not wake the runner")
+	}
+}
+
+func TestWorkerPrivateResponseOverUnixTransport(t *testing.T) {
+	dir, err := os.MkdirTemp("", "bh-worker-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	path := filepath.Join(dir, "w.sock")
+	listener, err := types.BindTransport(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	worker := NewWorker(WorkerConfig{SocketPath: path, Token: "secret", WorkerInstanceID: "w1"}, nil)
+	done := make(chan error, 1)
+	go func() {
+		conn, err := listener.Accept()
+		if err == nil {
+			err = worker.HandleWorkerConnection(context.Background(), conn)
+		}
+		done <- err
+	}()
+	conn, err := net.Dial("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if err := conn.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readWorkerFrame(conn); err != nil {
+		t.Fatal(err)
+	}
+	header := []byte(`{"kind":"command","requestId":"req-1","commandType":"worker_auth"}`)
+	payload := []byte(`{"token":"secret","supervisorGeneration":"g1","supervisorPid":123,"supervisorSocketPath":"/dev/shm/s","workerInstanceId":"w1"}`)
+	if err := types.WriteFrame(conn, header, payload, types.DefaultPrivateFrameLimits); err != nil {
+		t.Fatal(err)
+	}
+	frame, err := readWorkerFrame(conn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var routing struct {
+		Kind         string `json:"kind"`
+		RequestID    string `json:"requestId"`
+		OutboundType string `json:"outboundType"`
+	}
+	if err := json.Unmarshal(frame.Header, &routing); err != nil {
+		t.Fatal(err)
+	}
+	if routing.Kind != "outbound" || routing.RequestID != "req-1" || routing.OutboundType != "response" {
+		t.Fatalf("routing = %s", frame.Header)
+	}
+	var response struct {
+		Type    string `json:"type"`
+		ID      string `json:"id"`
+		Command string `json:"command"`
+		Success bool   `json:"success"`
+	}
+	if err := json.Unmarshal(frame.Payload, &response); err != nil {
+		t.Fatal(err)
+	}
+	if response.Type != "response" || response.ID != "req-1" || response.Command != "worker_auth" || !response.Success {
+		t.Fatalf("response = %s", frame.Payload)
+	}
+	if err := conn.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
 	}
 }
 
