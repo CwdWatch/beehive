@@ -37,3 +37,26 @@ func TestCloseCancelsInFlightSessionBuild(t *testing.T) {
 		t.Fatalf("build error = %v, want canceled", err)
 	}
 }
+
+func TestCanceledBuildCannotAdoptOrPublishReturnedSession(t *testing.T) {
+	engine := &AgentSessionEngine{}
+	started := make(chan struct{})
+	adopted := false
+	engine.SetCoreSessionFactory(nil, func(ctx context.Context, _ types.Model) (any, error) {
+		close(started)
+		<-ctx.Done()
+		return &struct{}{}, nil
+	})
+	engine.SetCoreSessionAdopter(func(any) error { adopted = true; return nil })
+	ctx, cancel := context.WithCancel(context.Background())
+	result := make(chan error, 1)
+	go func() { result <- engine.EnsureCoreSessionAsync(ctx, types.Model{}) }()
+	<-started
+	cancel()
+	if err := <-result; err != context.Canceled {
+		t.Fatalf("build error = %v, want context.Canceled", err)
+	}
+	if adopted || engine.session != nil {
+		t.Fatalf("canceled build adopted = %v, session = %v", adopted, engine.session)
+	}
+}

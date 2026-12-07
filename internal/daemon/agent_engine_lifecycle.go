@@ -163,6 +163,9 @@ func (e *AgentSessionEngine) EnsureCoreSessionAsync(ctx context.Context, model t
 		if err != nil {
 			return nil, err
 		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if adopt != nil {
 			if err := adopt(built); err != nil {
 				e.RetireHandles()
