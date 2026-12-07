@@ -141,6 +141,9 @@ of the historical local results substitutes for candidate or hosted verification
   unmodified rerun.
 - [ ] Rerun both packaged verifiers and both browser scripts on the release
   candidate; the later local pass is not release-candidate evidence.
+- [ ] Verify first-time Python runtime bootstrap on the release candidate in an
+  isolated environment with no copied runtime or cache. The offline copied-runtime
+  checks above do not exercise bootstrap.
 - [ ] Hosted native pending: confirm packaged worker and Python results on Linux
   ARM64, macOS ARM64, and macOS x86-64. The `go-native-worker` job in
   `.github/workflows/ci.yml` configures these runners; configuration is not a result.
