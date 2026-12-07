@@ -50,3 +50,24 @@ func TestAcpHostConfigPreservesEmptyTransportValues(t *testing.T) {
 		}
 	}
 }
+
+func TestAcpMcpServerConfigMarshalMatchesRustVariants(t *testing.T) {
+	fixtures := []struct {
+		config AcpMcpServerConfig
+		want   string
+	}{
+		{AcpMcpServerConfig{Type: "stdio", Name: "server", Command: "run", Args: []string{"--flag"}, Cwd: "/session", Env: map[string]string{"KEY": "value"}, URL: "ignored", Headers: map[string]string{"ignored": "value"}}, `{"type":"stdio","name":"server","command":"run","args":["--flag"],"cwd":"/session","env":{"KEY":"value"}}`},
+		{AcpMcpServerConfig{Type: "http", Name: "server", URL: "https://example.invalid/mcp", Headers: map[string]string{"Authorization": "token"}, Command: "ignored", Args: []string{"ignored"}, Cwd: "ignored", Env: map[string]string{"ignored": "value"}}, `{"type":"http","name":"server","url":"https://example.invalid/mcp","headers":{"Authorization":"token"}}`},
+		{AcpMcpServerConfig{Type: "stdio"}, `{"type":"stdio","name":"","command":"","args":[],"cwd":"","env":{}}`},
+		{AcpMcpServerConfig{Type: "http"}, `{"type":"http","name":"","url":"","headers":{}}`},
+	}
+	for _, fixture := range fixtures {
+		got, err := json.Marshal(fixture.config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(got) != fixture.want {
+			t.Errorf("marshal = %s; want %s", got, fixture.want)
+		}
+	}
+}

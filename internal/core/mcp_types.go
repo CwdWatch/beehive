@@ -67,19 +67,24 @@ func (m AcpMcpServerConfig) MarshalJSON() ([]byte, error) {
 			env = map[string]string{}
 		}
 		return json.Marshal(struct {
-			plain
-			Args []string          `json:"args"`
-			Env  map[string]string `json:"env"`
-		}{plain: plain(m), Args: args, Env: env})
+			Type    string            `json:"type"`
+			Name    string            `json:"name"`
+			Command string            `json:"command"`
+			Args    []string          `json:"args"`
+			Cwd     string            `json:"cwd"`
+			Env     map[string]string `json:"env"`
+		}{m.Type, m.Name, m.Command, args, m.Cwd, env})
 	case "http":
 		headers := m.Headers
 		if headers == nil {
 			headers = map[string]string{}
 		}
 		return json.Marshal(struct {
-			plain
+			Type    string            `json:"type"`
+			Name    string            `json:"name"`
+			URL     string            `json:"url"`
 			Headers map[string]string `json:"headers"`
-		}{plain: plain(m), Headers: headers})
+		}{m.Type, m.Name, m.URL, headers})
 	default:
 		return json.Marshal(plain(m))
 	}
