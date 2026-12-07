@@ -244,7 +244,7 @@ func TestAttachSessionSummaryPathlessStore(t *testing.T) {
 	}
 }
 
-func TestAttachSessionSummaryUsesStoreActivityAndInMemoryUsage(t *testing.T) {
+func TestAttachSessionSummaryUsesStoreActivityAndFileUsage(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "session.jsonl")
 	if err := os.WriteFile(path, nil, 0o600); err != nil {
 		t.Fatal(err)
@@ -285,12 +285,38 @@ func TestAttachSessionSummaryUsesStoreActivityAndInMemoryUsage(t *testing.T) {
 	if summary.FirstMessage == nil || *summary.FirstMessage != "first message" {
 		t.Fatalf("first message = %v", summary.FirstMessage)
 	}
-	var usage SessionUsageSummary
-	if err := json.Unmarshal(summary.Usage, &usage); err != nil {
-		t.Fatalf("decode usage %q: %v", summary.Usage, err)
+	worker.Core.Created = true
+	response := worker.HandleAttach(json.RawMessage(`{}`))
+	if !response.Success {
+		t.Fatalf("attach failed: %#v", response)
 	}
-	if usage.InputTokens != 12 || usage.OutputTokens != 4 {
-		t.Fatalf("usage = %#v", usage)
+	encoded, err := json.Marshal(response.Data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var data struct {
+		Snapshot struct {
+			Summary map[string]json.RawMessage `json:"summary"`
+		} `json:"snapshot"`
+	}
+	if err := json.Unmarshal(encoded, &data); err != nil {
+		t.Fatal(err)
+	}
+	if usage, ok := data.Snapshot.Summary["usage"]; ok {
+		t.Fatalf("path-backed store with no file usage reported in-memory usage: %s", usage)
+	}
+	store.Path = ""
+	response = worker.HandleAttach(json.RawMessage(`{}`))
+	encoded, err = json.Marshal(response.Data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data.Snapshot.Summary = nil
+	if err := json.Unmarshal(encoded, &data); err != nil {
+		t.Fatal(err)
+	}
+	if got := string(data.Snapshot.Summary["usage"]); got != `{"inputTokens":12,"outputTokens":4,"cost":0.0,"costBreakdown":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}}` {
+		t.Fatalf("pathless store usage = %s", got)
 	}
 }
 

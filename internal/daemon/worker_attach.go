@@ -386,7 +386,7 @@ func captureSessionSummaryInputs(inputs *summaryInputSnapshot, store *SessionFil
 			stored.LastActivityAt = &headerTimestamp
 		}
 	}
-	if stored.Usage == nil {
+	if store.Path == "" {
 		entries := make([]SessionEntry, 0, len(store.Entries))
 		for _, row := range store.Entries {
 			fields := make(map[string]any, len(row.Fields))
