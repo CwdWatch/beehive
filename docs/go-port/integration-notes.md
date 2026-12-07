@@ -112,6 +112,14 @@ to disk let both scripts pass against the same extracted package. The Go suite,
 vet and focused race tests passed on this commit. Packaged Python and native
 hosted targets were not exercised.
 
+At `c007ad580`, the pinned Linux x86-64 package checksum verified
+(`19f71f9f251016b2b786925590f8d79987edd8211b622ad78db55c8ff37f9086`).
+The packaged Python verifier used a private copied CPython 3.11.16 and a
+bounded offline uv cache. The bootstrap located Python but stopped at
+`uv venv --managed-python --seed` because it could not resolve `pip` from
+that cache. The provenance probe did not run. All 58 release tests passed,
+including the mock provenance cases; those are not packaged runtime evidence.
+
 ## Cutover checklist
 
 This checklist maps to PLAN.md's Compatibility requirements. A checked item records
