@@ -238,11 +238,12 @@ func ReleasedExchangeKeys(records []json.RawMessage) []ReleasedExchangeKey {
 		if json.Unmarshal(record, &parts) != nil || len(parts) != 3 {
 			continue
 		}
-		var key ReleasedExchangeKey
-		if json.Unmarshal(parts[0], &key.ToolCallID) != nil || json.Unmarshal(parts[1], &key.AssistantTimestamp) != nil || json.Unmarshal(parts[2], &key.ResultTimestamp) != nil {
+		var id *string
+		var assistantTimestamp, resultTimestamp *uint64
+		if json.Unmarshal(parts[0], &id) != nil || json.Unmarshal(parts[1], &assistantTimestamp) != nil || json.Unmarshal(parts[2], &resultTimestamp) != nil || id == nil || assistantTimestamp == nil || resultTimestamp == nil {
 			continue
 		}
-		keys = append(keys, key)
+		keys = append(keys, ReleasedExchangeKey{ToolCallID: *id, AssistantTimestamp: *assistantTimestamp, ResultTimestamp: *resultTimestamp})
 	}
 	return keys
 }
