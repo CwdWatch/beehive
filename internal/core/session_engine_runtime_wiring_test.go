@@ -2,8 +2,10 @@ package core
 
 import (
 	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
+	"weak"
 )
 
 func TestModelInfoRequestsSeeCoherentModelDuringRebind(t *testing.T) {
@@ -37,6 +39,31 @@ func TestModelInfoRequestsSeeCoherentModelDuringRebind(t *testing.T) {
 		boundary.RebindModelFacts(first, nil)
 	}
 	requests.Wait()
+}
+
+func TestModelInfoHandlerDoesNotRetainBoundary(t *testing.T) {
+	var handlers HostRequestHandlers
+	fallback := ModelInfo{ID: "fallback", Provider: "original"}
+	ref := func() weak.Pointer[TurnBoundaryRequests] {
+		boundary := NewTurnBoundaryRequests()
+		boundary.Bind(TurnBoundaryRuntime{ModelInfo: ModelInfo{ID: "live", Provider: "current"}})
+		boundary.RegisterModelInfoHandler(&handlers, fallback)
+		handler, _ := handlers.Get("model.info")
+		got, err := handler(HostRequestPayload{})
+		if err != nil || string(got) != `{"id":"live","input":null,"provider":"current"}` {
+			t.Fatalf("live model.info = %s (%v)", got, err)
+		}
+		return weak.Make(boundary)
+	}()
+	runtime.GC()
+	if ref.Value() != nil {
+		t.Fatal("model.info handler retained the session boundary")
+	}
+	handler, _ := handlers.Get("model.info")
+	got, err := handler(HostRequestPayload{})
+	if err != nil || string(got) != `{"id":"fallback","input":null,"provider":"original"}` {
+		t.Fatalf("dropped model.info = %s (%v)", got, err)
+	}
 }
 
 func TestKernelProvisionerEnvironmentScopesSessionPaths(t *testing.T) {

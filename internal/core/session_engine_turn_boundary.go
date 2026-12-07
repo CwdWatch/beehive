@@ -131,10 +131,13 @@ func (r *TurnBoundaryRequests) RefinePending() bool {
 	return r.refine != nil
 }
 func (r *TurnBoundaryRequests) RegisterModelInfoHandler(h *HostRequestHandlers, info ModelInfo) {
+	ref := weak.Make(r)
 	h.Register("model.info", func(HostRequestPayload) (json.RawMessage, error) {
 		current := info
-		if v := r.Bound(); v != nil {
-			current = v.ModelInfo
+		if requests := ref.Value(); requests != nil {
+			if v := requests.Bound(); v != nil {
+				current = v.ModelInfo
+			}
 		}
 		return json.Marshal(map[string]any{"id": current.ID, "provider": current.Provider, "input": current.Input})
 	})
