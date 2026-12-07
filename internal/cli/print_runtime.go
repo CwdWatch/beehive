@@ -702,7 +702,7 @@ func headlessImageModelRouter(ctx context.Context, providerTarget, armedTarget *
 			state.Unlock()
 			if sessionModel.Provider == core.PluginProvider {
 				all := registry.GetAvailable()
-				policy := daemon.SessionModelOverride(settings.GetAllowedModels(), false)
+				policy := daemon.LoadModelAllowlist(cwd, agentDir)
 				available := make([]*types.Model, 0, len(all))
 				for i := range all {
 					if all[i].Provider == core.PluginProvider || !policy.AllowsModel(all[i].Provider, all[i].ID) {

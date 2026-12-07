@@ -237,3 +237,34 @@ func TestAgentEventJSONUsesSlimStreamingDelta(t *testing.T) {
 		t.Fatal("streaming delta contains the redundant partial message")
 	}
 }
+
+func TestHeadlessPluginRoutingUsesGlobalModelAllowlist(t *testing.T) {
+	dir := t.TempDir()
+	project := filepath.Join(dir, "project")
+	agentDir := filepath.Join(dir, "agent")
+	if err := os.MkdirAll(filepath.Join(project, ".beehive"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(agentDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for path, content := range map[string]string{
+		filepath.Join(agentDir, "settings.json"):            `{"allowedModels":"invalid"}`,
+		filepath.Join(project, ".beehive", "settings.json"): `{"allowedModels":["fixture/blocked"]}`,
+	} {
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	plugin := filepath.Join(dir, "plugin")
+	if err := os.WriteFile(plugin, []byte("#!/usr/bin/python3\nimport sys, json\nrequest = json.loads(sys.stdin.readline())\nprint(json.dumps({'id': request['id'], 'result': {'model': 'fixture/allowed'}}), flush=True)\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BEEHIVE_PLUGIN_PYTHON", plugin)
+	registry := core.NewModelRegistry([]types.Model{{Provider: "fixture", ID: "allowed"}, {Provider: "fixture", ID: "blocked"}}, []string{"fixture"})
+	router := headlessImageModelRouter(t.Context(), &core.ProviderTargetSlot{}, &core.ProviderTargetSlot{}, project, agentDir, types.Model{Provider: core.PluginProvider, ID: "router"}, registry, core.CreateSettingsManager(project, agentDir))
+	_, err := router.Decide(false, "off")
+	if err == nil || !strings.Contains(err.Error(), "not an available model") {
+		t.Fatalf("expected refusal for unreadable global allowlist, got %v", err)
+	}
+}
