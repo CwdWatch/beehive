@@ -32,10 +32,13 @@ func AssistantMessageEventJSON(e agent.AssistantMessageEvent) map[string]any {
 	case "toolCallEnd":
 		v["type"] = "toolcall_end"
 		if e.ToolCall != nil {
-			raw, _ := json.Marshal(e.ToolCall)
-			var c map[string]any
-			_ = json.Unmarshal(raw, &c)
-			c["type"] = "toolCall"
+			c := map[string]any{
+				"type": "toolCall", "id": e.ToolCall.ID, "name": e.ToolCall.Name,
+				"arguments": e.ToolCall.Arguments,
+			}
+			if e.ToolCall.ThoughtSignature != nil {
+				c["thoughtSignature"] = *e.ToolCall.ThoughtSignature
+			}
 			v["toolCall"] = c
 		}
 	default:
