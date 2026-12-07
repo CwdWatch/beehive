@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"os"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -20,6 +21,7 @@ type workerAuthConnectOps struct {
 	installed bool
 	failed    int
 	conn      net.Conn
+	logPath   string
 }
 
 func (o *workerAuthConnectOps) WorkerConnectSpec(context.Context, *ResidentWorker) (WorkerConnectSpec, error) {
@@ -192,4 +194,60 @@ func TestConnectWorkerReadsDaemonHelloBeforeAuth(t *testing.T) {
 		t.Fatalf("connection state: installed=%v failed=%d conn=%v", ops.installed, ops.failed, ops.conn)
 	}
 	_ = client.Close()
+}
+
+func (o *workerAuthConnectOps) WorkerStderrLogPath(*ResidentWorker) string { return o.logPath }
+
+func TestConnectWorkerHandshakeDiagnostics(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		closeWorker bool
+		want        string
+	}{
+		{"timeout", false, "session worker worker-1 did not come up in time"},
+		{"closed", true, "session worker worker-1 exited before its handshake finished"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			logPath := filepath.Join(t.TempDir(), "worker.stderr.log")
+			if err := os.WriteFile(logPath, []byte("first line\nsecond line\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			client, worker := net.Pipe()
+			done := make(chan error, 1)
+			go func() {
+				defer worker.Close()
+				hello, err := types.EncodePrivateFrame([]byte(`{"kind":"outbound","outboundType":"daemon_hello"}`), []byte(`{"type":"daemon_hello"}`), types.DefaultPrivateFrameLimits)
+				if err != nil {
+					done <- err
+					return
+				}
+				if _, err = worker.Write(hello); err != nil {
+					done <- err
+					return
+				}
+				_, _, err = types.NewPrivateFrameReader(worker, types.DefaultPrivateFrameLimits).ReadFrame()
+				if err != nil {
+					done <- err
+					return
+				}
+				if !tc.closeWorker {
+					var b [1]byte
+					_, _ = worker.Read(b[:])
+				}
+				done <- nil
+			}()
+			ops := &workerAuthConnectOps{logPath: logPath}
+			err := connectWorkerOnConn(context.Background(), ops, &ResidentWorker{WorkerID: "worker-1"}, WorkerConnectSpec{}, client, time.Now().Add(100*time.Millisecond), false)
+			if workerErr := <-done; workerErr != nil {
+				t.Fatal(workerErr)
+			}
+			want := tc.want + "\n\nsession worker stderr (" + logPath + "):\n  first line\n  second line"
+			if err == nil || err.Error() != want {
+				t.Fatalf("got %v, want %s", err, want)
+			}
+			if ops.failed != 1 || ops.installed {
+				t.Fatalf("connection state: %+v", ops)
+			}
+		})
+	}
 }

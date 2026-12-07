@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"strconv"
@@ -222,6 +223,11 @@ type WorkerConnectOperations interface {
 	BeginWorkerConnection(*ResidentWorker) uint64
 	InstallAuthenticatedWorkerConnection(context.Context, *ResidentWorker, uint64, net.Conn, *types.PrivateFrameReader, bool) error
 	WorkerConnectionFailed(context.Context, *ResidentWorker, uint64)
+	WorkerStderrLogPath(*ResidentWorker) string
+}
+
+func (s *Supervisor) WorkerStderrLogPath(resident *ResidentWorker) string {
+	return workerLogPath(s.options.AgentDir, resident.WorkerID)
 }
 
 // ConnectWorker dials the worker private socket, performs the worker_auth frame
@@ -272,17 +278,31 @@ func connectWorkerOnConn(ctx context.Context, ops WorkerConnectOperations, resid
 		return err
 	}
 	epoch := ops.BeginWorkerConnection(resident)
+	handshakeError := func(err error, fallback string) error {
+		ops.WorkerConnectionFailed(ctx, resident, epoch)
+		var netErr net.Error
+		var message string
+		switch {
+		case ctx.Err() != nil:
+			return fmt.Errorf("%s: %w", fallback, err)
+		case errors.As(err, &netErr) && netErr.Timeout():
+			message = fmt.Sprintf("session worker %s did not come up in time", resident.WorkerID)
+		case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF), errors.Is(err, io.ErrClosedPipe), errors.Is(err, net.ErrClosed):
+			message = fmt.Sprintf("session worker %s exited before its handshake finished", resident.WorkerID)
+		default:
+			return fmt.Errorf("%s: %w", fallback, err)
+		}
+		return notReadyWorkerError(errors.New(message), ops.WorkerStderrLogPath(resident))
+	}
 	reader := types.NewPrivateFrameReader(conn, types.DefaultPrivateFrameLimits)
 	stopCancel := context.AfterFunc(ctx, func() { _ = conn.SetDeadline(time.Now()) })
 	defer stopCancel()
 	hello, ok, err := reader.ReadFrame()
 	if err != nil {
-		ops.WorkerConnectionFailed(ctx, resident, epoch)
-		return fmt.Errorf("read worker hello: %w", err)
+		return handshakeError(err, "read worker hello")
 	}
 	if !ok {
-		ops.WorkerConnectionFailed(ctx, resident, epoch)
-		return errors.New("worker socket closed before daemon hello")
+		return handshakeError(io.EOF, "read worker hello")
 	}
 	var helloHeader WorkerFrameHeader
 	if err := json.Unmarshal(hello.Header, &helloHeader); err != nil {
@@ -323,19 +343,16 @@ func connectWorkerOnConn(ctx context.Context, ops WorkerConnectOperations, resid
 		return err
 	}
 	if _, err = conn.Write(frame); err != nil {
-		ops.WorkerConnectionFailed(ctx, resident, epoch)
-		return fmt.Errorf("send worker authentication: %w", err)
+		return handshakeError(err, "send worker authentication")
 	}
 	var responsePayload []byte
 	for {
 		received, ok, readErr := reader.ReadFrame()
 		if readErr != nil {
-			ops.WorkerConnectionFailed(ctx, resident, epoch)
-			return fmt.Errorf("read worker authentication: %w", readErr)
+			return handshakeError(readErr, "read worker authentication")
 		}
 		if !ok {
-			ops.WorkerConnectionFailed(ctx, resident, epoch)
-			return errors.New("worker socket closed during authentication")
+			return handshakeError(io.EOF, "read worker authentication")
 		}
 		var frameHeader WorkerFrameHeader
 		if json.Unmarshal(received.Header, &frameHeader) != nil {
