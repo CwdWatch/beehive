@@ -7,14 +7,19 @@ export function parseField(name: string, def: FieldDef, text: string): { value?:
   try {
     switch (def.type) {
       case "string":
-        if (text.trimStart().startsWith('"')) return { value: JSON.parse(text) as string };
+        if (text.trimStart().startsWith('"')) {
+          const value = JSON.parse(text);
+          return typeof value === "string" ? { value } : { error: `${name}: expected a string` };
+        }
         return text === "" && !def.required ? {} : { value: text };
       case "boolean":
         if (trimmed === "true" || trimmed === "false") return { value: trimmed === "true" };
         return { error: `${name}: expected true or false` };
       case "integer": {
-        const n = JSON.parse(trimmed);
-        return Number.isInteger(n) ? { value: n } : { error: `${name}: expected an integer` };
+        JSON.parse(trimmed);
+        if (!/^-?(0|[1-9]\d*)$/.test(trimmed)) return { error: `${name}: expected an integer` };
+        const n = BigInt(trimmed);
+        return n >= -9223372036854775808n && n <= 18446744073709551615n ? { value: n } : { error: `${name}: expected an integer` };
       }
       case "number": {
         const n = JSON.parse(trimmed);
@@ -36,13 +41,17 @@ export function parseField(name: string, def: FieldDef, text: string): { value?:
   }
 }
 
-export function buildInput(fields: Record<string, FieldDef>, texts: Record<string, string>): { input?: Record<string, unknown>; errors: string[] } {
-  const input: Record<string, unknown> = {};
+export function buildInput(fields: Record<string, FieldDef>, texts: Record<string, string>): { json?: string; errors: string[] } {
+  const entries: string[] = [];
   const errors: string[] = [];
   for (const [name, def] of Object.entries(fields)) {
     const result = parseField(name, def, texts[name] ?? "");
     if (result.error) errors.push(result.error);
-    else if ("value" in result) input[name] = result.value;
+    else if ("value" in result) {
+      const text = texts[name] ?? "";
+      const value = def.type === "string" ? JSON.stringify(result.value) : def.type === "null" ? "null" : text.trim();
+      entries.push(`${JSON.stringify(name)}:${value}`);
+    }
   }
-  return errors.length ? { errors } : { input, errors };
+  return errors.length ? { errors } : { json: `{${entries.join(",")}}`, errors };
 }

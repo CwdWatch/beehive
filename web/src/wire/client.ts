@@ -11,6 +11,11 @@ export type Frame = { type: string; [key: string]: any };
 export type DaemonResponse = { type: "response"; id?: string; success: boolean; data?: any; error?: string; [key: string]: any };
 export type CommandBody = { type: string; [key: string]: any };
 
+/** Validated JSON input from the workflow form, kept as text to preserve numeric tokens. */
+export class WorkflowInput {
+  constructor(readonly json: string) {}
+}
+
 export type ConnectionStatus = "connecting" | "ready" | "closed";
 
 export class WireError extends Error {
@@ -105,7 +110,13 @@ export class WireClient {
         reject(new WireError(`timed out after ${timeout}ms waiting for ${command.type}`));
       }, timeout);
       this.pending.set(id, { resolve, reject, timer });
-      socket.send(JSON.stringify(envelope));
+      if (command.type === "run_workflow" && command.input instanceof WorkflowInput) {
+        const commandJson = JSON.stringify({ ...command, input: undefined });
+        const envelopeJson = JSON.stringify({ ...envelope, command: undefined });
+        socket.send(`${envelopeJson.slice(0, -1)},"command":${commandJson.slice(0, -1)},"input":${command.input.json}}}`);
+      } else {
+        socket.send(JSON.stringify(envelope));
+      }
     });
   }
 

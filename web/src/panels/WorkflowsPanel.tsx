@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { wire } from "../wire";
+import { wire, WorkflowInput } from "../wire";
 import { Modal } from "./ui/Modal";
 import { Badge, ConfirmButton, Empty, ErrorLine, Spinner, Tabs, type Tone } from "./ui/bits";
 import { fmtDuration } from "./ui/format";
@@ -38,10 +38,10 @@ function RunTab({ activeSessionId, initial, onDone }: { activeSessionId: string;
     if (!def) return;
     const built = buildInput(def.inputFields, texts);
     setErrors(built.errors);
-    if (!built.input) return;
+    if (!built.json) return;
     setBusy(true);
     try {
-      const receipt = await wire.call({ type: "run_workflow", activeSessionId, name, input: built.input, interrupt: false, continueTurn: false });
+      const receipt = await wire.call({ type: "run_workflow", activeSessionId, name, input: new WorkflowInput(built.json), interrupt: false, continueTurn: false });
       toast.success(receipt?.deduplicated ? `Workflow ${name} is already queued or running` : `Workflow ${name} started`);
       onDone();
     } catch (reason) {
