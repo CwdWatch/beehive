@@ -58,13 +58,61 @@ func TestRetiredBootstrapDoesNotAffectReplacement(t *testing.T) {
 	}
 }
 
-func TestCurrentGenerationDiscardReturnsToIdle(t *testing.T) {
+func TestRetiredRepairRestoreFailureDoesNotAffectReplacement(t *testing.T) {
 	i := NewInner(KernelManagerOptions{})
 	i.guarded.lifecycle.transition(lifecycleStartingWith(NewMemoSlot()))
 	i.guarded.lifecycle.transition(lifecycleRunningValue())
-	i.killChildToIdleGeneration(i.currentGeneration())
-	if i.guarded.lifecycle.current().kind != lifecycleIdle || !i.guarded.pendingRebootstrap || !i.guarded.pendingRestore {
-		t.Fatal("current-generation discard did not leave an idle kernel pending reprovisioning")
+	generation := i.currentGeneration()
+	i.guarded.lifecycle.transition(lifecycleStartingWith(NewMemoSlot()))
+	i.guarded.lifecycle.transition(lifecycleRunningValue())
+	i.guarded.pendingRestore = true
+	i.killChildToIdleGeneration(generation, restoreFailed)
+	if !i.guarded.lifecycle.isRunning() || !i.guarded.pendingRestore || i.guarded.restoreIncomplete {
+		t.Fatal("retired restore failure changed replacement kernel")
+	}
+}
+
+func TestRetiredRestoreResultDoesNotAffectReplacement(t *testing.T) {
+	cfg := KernelSnapshotConfig{Path: "snapshot"}
+	i := NewInner(KernelManagerOptions{Snapshot: &cfg})
+	i.guarded.lifecycle.transition(lifecycleStartingWith(NewMemoSlot()))
+	i.guarded.lifecycle.transition(lifecycleRunningValue())
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	i.writeProtocolFrame = func(raw json.RawMessage) error {
+		close(entered)
+		<-release
+		return nil
+	}
+	done := make(chan struct{})
+	go func() { i.performRestore(true); close(done) }()
+	<-entered
+	i.guardedMu.Lock()
+	execution := i.guarded.activeExecution
+	i.guarded.lifecycle.transition(lifecycleStartingWith(NewMemoSlot()))
+	i.guarded.lifecycle.transition(lifecycleRunningValue())
+	i.guarded.pendingRestore = true
+	i.guarded.restoreIncomplete = false
+	i.guardedMu.Unlock()
+	execution.resultTx <- executionOutcome{result: InternalExecuteResult{result: ExecuteResult{Status: ExecuteStatusOK}}}
+	close(execution.done)
+	close(release)
+	<-done
+	if !i.guarded.pendingRestore || i.guarded.restoreIncomplete {
+		t.Fatal("retired restore result changed replacement state")
+	}
+}
+
+func TestCurrentGenerationDiscardReturnsToIdle(t *testing.T) {
+	for _, disposition := range []restoreDisposition{restorePending, restoreFailed} {
+		i := NewInner(KernelManagerOptions{})
+		i.guarded.lifecycle.transition(lifecycleStartingWith(NewMemoSlot()))
+		i.guarded.lifecycle.transition(lifecycleRunningValue())
+		i.killChildToIdleGeneration(i.currentGeneration(), disposition)
+		if i.guarded.lifecycle.current().kind != lifecycleIdle || !i.guarded.pendingRebootstrap ||
+			i.guarded.pendingRestore != (disposition == restorePending) || i.guarded.restoreIncomplete != (disposition == restoreFailed) {
+			t.Fatalf("current-generation discard with disposition %v left wrong state", disposition)
+		}
 	}
 }
 

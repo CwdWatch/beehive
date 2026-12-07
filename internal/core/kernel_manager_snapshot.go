@@ -172,12 +172,17 @@ func (i *Inner) performRestore(protocolRepair bool) *RestoreResult {
 	if i.options.Snapshot == nil {
 		return nil
 	}
+	i.guardedMu.Lock()
+	generation := i.guarded.lifecycle.generation()
+	i.guardedMu.Unlock()
 	cfg := *i.options.Snapshot
 	if !protocolRepair {
 		stat := manifestStatOf(cfg.ManifestPath)
 		i.guardedMu.Lock()
-		i.guarded.restoredManifestStat = stat
-		i.guarded.restoredManifestStatSet = true
+		if i.guarded.lifecycle.generation() == generation {
+			i.guarded.restoredManifestStat = stat
+			i.guarded.restoredManifestStatSet = true
+		}
 		i.guardedMu.Unlock()
 	}
 	maxBytes := DefaultSnapshotMaxBytes
@@ -196,13 +201,15 @@ func (i *Inner) performRestore(protocolRepair bool) *RestoreResult {
 	out, err := i.enqueueRequest(req, ExecuteOptions{Internal: true, ProtocolRepair: protocolRepair}, &timeout)
 	if !protocolRepair {
 		i.guardedMu.Lock()
-		hold := i.guarded.completedExecutions
-		i.guarded.restoreBootHold = &hold
+		if i.guarded.lifecycle.generation() == generation {
+			hold := i.guarded.completedExecutions
+			i.guarded.restoreBootHold = &hold
+		}
 		i.guardedMu.Unlock()
 	}
 	if err != nil {
 		i.appendDiagnostic("state restore error: " + err.Error())
-		i.setRestoreFailure(protocolRepair)
+		i.setRestoreFailure(protocolRepair, generation)
 		return nil
 	}
 	r := out.ResultValue()
@@ -212,33 +219,39 @@ func (i *Inner) performRestore(protocolRepair bool) *RestoreResult {
 			label = "timed out"
 		}
 		i.appendDiagnostic("state restore " + label + ": " + DescribeFailure(r))
-		i.setRestoreFailure(protocolRepair)
+		i.setRestoreFailure(protocolRepair, generation)
 		return nil
 	}
 	fields := out.DoneFields()
 	if len(fields) == 0 {
 		i.appendDiagnostic("state restore failed: no done fields")
 		i.guardedMu.Lock()
-		i.guarded.pendingRestore = false
-		i.guarded.restoreIncomplete = true
+		if i.guarded.lifecycle.generation() == generation {
+			i.guarded.pendingRestore = false
+			i.guarded.restoreIncomplete = true
+		}
 		i.guardedMu.Unlock()
 		return nil
 	}
 	failed := asReasonArray(fields, "failed")
 	restored := asStringArray(fields, "restored")
 	i.guardedMu.Lock()
-	i.guarded.pendingRestore = false
-	i.guarded.restoreIncomplete = len(failed) > 0
+	if i.guarded.lifecycle.generation() == generation {
+		i.guarded.pendingRestore = false
+		i.guarded.restoreIncomplete = len(failed) > 0
+	}
 	i.guardedMu.Unlock()
 	return &RestoreResult{Restored: restored, Failed: failed, Path: cfg.Path}
 }
-func (i *Inner) setRestoreFailure(protocolRepair bool) {
+func (i *Inner) setRestoreFailure(protocolRepair bool, generation uint64) {
 	if protocolRepair {
 		return
 	}
 	i.guardedMu.Lock()
-	i.guarded.pendingRestore = true
-	i.guarded.restoreIncomplete = true
+	if i.guarded.lifecycle.generation() == generation {
+		i.guarded.pendingRestore = true
+		i.guarded.restoreIncomplete = true
+	}
 	i.guardedMu.Unlock()
 }
 func (i *Inner) markRestoredNamespaceFresh() {

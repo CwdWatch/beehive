@@ -132,11 +132,7 @@ func (i *Inner) repairProtocolChild(generation uint64, owner *RepairOwner) {
 			return
 		}
 		i.appendDiagnostic("protocol repair restore failed; discarding replacement kernel")
-		i.killChildToIdle()
-		i.guardedMu.Lock()
-		i.guarded.pendingRestore = false
-		i.guarded.restoreIncomplete = true
-		i.guardedMu.Unlock()
+		i.killChildToIdleGeneration(generation, restoreFailed)
 		return
 	}
 	if i.options.BootstrapCode == nil {
@@ -147,7 +143,7 @@ func (i *Inner) repairProtocolChild(generation uint64, owner *RepairOwner) {
 			return
 		}
 		i.appendDiagnostic("protocol repair bootstrap failed; discarding replacement kernel")
-		i.killChildToIdleGeneration(generation)
+		i.killChildToIdleGeneration(generation, restorePending)
 	}
 }
 func (i *Inner) repairSuperseded(owner *RepairOwner) bool {
@@ -265,7 +261,7 @@ func (i *Inner) reprovisionFreshKernel() bool {
 	}
 	ok := i.bootstrapRepairedKernel(*i.options.BootstrapCode, generation)
 	if !ok {
-		i.killChildToIdleGeneration(generation)
+		i.killChildToIdleGeneration(generation, restorePending)
 	}
 	return ok
 }
@@ -281,14 +277,25 @@ func (i *Inner) killChildToIdle() {
 	i.guarded.lifecycle.transition(lifecycleIdleValue())
 	i.guardedMu.Unlock()
 }
-func (i *Inner) killChildToIdleGeneration(generation uint64) {
+
+type restoreDisposition bool
+
+const (
+	restorePending restoreDisposition = false
+	restoreFailed  restoreDisposition = true
+)
+
+func (i *Inner) killChildToIdleGeneration(generation uint64, disposition restoreDisposition) {
 	i.guardedMu.Lock()
 	if i.guarded.lifecycle.generation() != generation || !i.guarded.lifecycle.isRunning() {
 		i.guardedMu.Unlock()
 		return
 	}
 	i.guarded.pendingRebootstrap = true
-	i.guarded.pendingRestore = true
+	i.guarded.pendingRestore = disposition != restoreFailed
+	if disposition == restoreFailed {
+		i.guarded.restoreIncomplete = true
+	}
 	i.guarded.lifecycle.transition(lifecycleDiscardingValue())
 	i.guardedMu.Unlock()
 	remove(i)
