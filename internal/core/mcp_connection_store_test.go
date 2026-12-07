@@ -58,6 +58,18 @@ func TestMcpConnectionStoreRejectsMalformedFileBeforeFiltering(t *testing.T) {
 	}
 }
 
+func TestMcpConnectionStoreIgnoresCaseVariantRecordFields(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "connections.json")
+	document := `{"version":1,"connections":{"c1":{"connectionId":"c1","serviceId":"svc","endpoint":"https://example.test/mcp","label":"Example","Label":"Other","status":"pending","createdAt":1,"updatedAt":2}}}`
+	if err := os.WriteFile(path, []byte(document), 0600); err != nil {
+		t.Fatal(err)
+	}
+	record, ok := NewMcpConnectionStore(path).Get("c1")
+	if !ok || record.Label != "Example" {
+		t.Fatalf("record=%+v ok=%v", record, ok)
+	}
+}
+
 func TestMcpConnectionStorePersistsValidatedRecords(t *testing.T) {
 	path := t.TempDir() + "/mcp-connections.json"
 	s := NewMcpConnectionStore(path)

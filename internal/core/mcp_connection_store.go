@@ -86,7 +86,20 @@ func readMcpConnectionRecords(path string) map[string]McpConnectionRecord {
 	for id, raw := range entries {
 		var fields map[string]json.RawMessage
 		var record McpConnectionRecord
-		if json.Unmarshal(raw, &fields) != nil || fields == nil || json.Unmarshal(raw, &record) != nil {
+		if json.Unmarshal(raw, &fields) != nil || fields == nil {
+			return map[string]McpConnectionRecord{}
+		}
+		// Serde ignores unknown fields using exact names; encoding/json matches struct
+		// fields case-insensitively, so discard unknown names before decoding.
+		for key := range fields {
+			switch key {
+			case "connectionId", "serviceId", "endpoint", "label", "status", "createdAt", "updatedAt", "verifiedAt", "toolCount", "lastError", "attemptId":
+			default:
+				delete(fields, key)
+			}
+		}
+		filtered, err := json.Marshal(fields)
+		if err != nil || json.Unmarshal(filtered, &record) != nil {
 			return map[string]McpConnectionRecord{}
 		}
 		for _, key := range []string{"connectionId", "serviceId", "endpoint", "label", "status", "createdAt", "updatedAt"} {
