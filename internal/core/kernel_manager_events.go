@@ -36,6 +36,7 @@ type executionOutcome struct {
 type activeExecution struct {
 	buffersMu         sync.Mutex
 	requestID         string
+	writeFrame        func(json.RawMessage) error
 	buffers           *ExecBuffers
 	maxChars          int
 	opts              ExecuteOptions

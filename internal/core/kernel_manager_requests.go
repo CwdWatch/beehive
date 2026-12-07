@@ -225,8 +225,9 @@ func (m *ReplKernelManager) executeInner(request Request, opts ExecuteOptions, s
 		i.guardedMu.Unlock()
 		return InternalExecuteResult{}, fmt.Errorf("Kernel already has an active execution")
 	}
-	i.guarded.activeExecution = execution
 	writeFrame := i.writeProtocolFrame
+	execution.writeFrame = writeFrame
+	i.guarded.activeExecution = execution
 	i.guardedMu.Unlock()
 	frame, err := kernelRequestFrame(request, id)
 	if err != nil {
@@ -275,7 +276,7 @@ func (m *ReplKernelManager) executeInner(request Request, opts ExecuteOptions, s
 			}
 			timer := time.NewTimer(time.Duration(KernelAbortGraceMS) * time.Millisecond)
 			defer timer.Stop()
-			go func() { _ = i.interrupt(&id) }()
+			go func() { _ = execution.interrupt(&execution.requestID) }()
 			select {
 			case <-timer.C:
 				i.forceAbort(execution)

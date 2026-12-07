@@ -13,16 +13,19 @@ func (i *Inner) writeLine(frame json.RawMessage) error {
 	}
 	return i.writeProtocolFrame(frame)
 }
-func (i *Inner) interrupt(id *string) error {
+func (execution *activeExecution) interrupt(requestID *string) error {
 	frame := map[string]any{"type": "interrupt"}
-	if id != nil {
-		frame["id"] = *id
+	if requestID != nil {
+		frame["id"] = *requestID
 	}
-	data, e := json.Marshal(frame)
-	if e != nil {
-		return e
+	data, err := json.Marshal(frame)
+	if err != nil {
+		return err
 	}
-	return i.writeLine(data)
+	if execution.writeFrame == nil {
+		return fmt.Errorf("Kernel stdin is not connected")
+	}
+	return execution.writeFrame(data)
 }
 func (i *Inner) forceAbort(execution *activeExecution) {
 	i.guardedMu.Lock()
@@ -62,8 +65,7 @@ func (i *Inner) waitForActiveExecutionToClearForReuse(signal *AbortSignal) error
 		if wait > interval {
 			wait = interval
 		}
-		id := active.requestID
-		go func() { _ = i.interrupt(&id) }()
+		go func() { _ = active.interrupt(&active.requestID) }()
 		timer := time.NewTimer(wait)
 		select {
 		case <-notified:

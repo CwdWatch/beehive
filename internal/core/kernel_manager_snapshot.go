@@ -345,11 +345,11 @@ func (i *Inner) runSnapshotFlushForDispose() {
 		return
 	}
 	i.guarded.flushingSnapshotForDispose = true
-	active := i.guarded.activeExecution != nil
+	active := i.guarded.activeExecution
 	i.guardedMu.Unlock()
 	defer func() { i.guardedMu.Lock(); i.guarded.flushingSnapshotForDispose = false; i.guardedMu.Unlock() }()
-	if active {
-		_ = i.interrupt(nil)
+	if active != nil {
+		_ = active.interrupt(nil)
 	}
 	deadline := time.Now().Add(time.Duration(SnapshotExecutionTimeoutMS) * time.Millisecond)
 	for !i.executionQueue.TryLock() {
