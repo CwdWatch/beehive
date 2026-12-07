@@ -216,8 +216,22 @@ func (w *Worker) HandleCompaction(ctx context.Context, payload json.RawMessage) 
 		}
 		return responseSuccess(nil, command, map[string]any{"scheduled": engine.ScheduleBoundaryCompaction(customInstructions)})
 	}
+	w.recoveryMu.Lock()
 	w.Mu.Lock()
 	wasSuppressAbortedRow := w.Core.SuppressAbortedRow
+	if journal := w.recoveryJournal; journal != nil {
+		lanes := queueLanes(w.Core)
+		var sessionID string
+		var sessionFile *string
+		if w.Core.Store != nil {
+			sessionID, sessionFile = w.Core.Store.Header.ID, &w.Core.Store.Path
+		}
+		if err := journal.RecordQueueCheckpoint(w.Core.ActiveSessionID, sessionID, sessionFile, w.Core.Busy || len(lanes.Steering) != 0 || len(lanes.FollowUp) != 0, "queue_suspended", lanes.Steering, lanes.FollowUp, true); err != nil {
+			w.Mu.Unlock()
+			w.recoveryMu.Unlock()
+			return responseFailure(nil, command, "Could not persist queue suspension state", nil)
+		}
+	}
 	w.Core.QueuedInputSuspended = true
 	if busy {
 		w.Core.AbortRequested = true
@@ -225,6 +239,7 @@ func (w *Worker) HandleCompaction(ctx context.Context, payload json.RawMessage) 
 		w.Core.SuppressAbortedRow = true
 	}
 	w.Mu.Unlock()
+	w.recoveryMu.Unlock()
 	defer func() {
 		w.Mu.Lock()
 		w.Core.SuppressAbortedRow = wasSuppressAbortedRow

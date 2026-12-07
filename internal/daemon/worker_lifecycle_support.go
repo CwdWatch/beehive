@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log"
 	"time"
 
 	"github.com/csmoke66/beehive/internal/core"
@@ -271,9 +272,25 @@ func isActiveGoal(value any) bool {
 // resumeQueuedInput releases the compaction suspension and signals both the
 // queue pump and any owed autonomous continuation.
 func (w *Worker) resumeQueuedInput() {
+	w.recoveryMu.Lock()
 	w.Mu.Lock()
+	if journal := w.recoveryJournal; journal != nil && w.Core.QueuedInputSuspended {
+		lanes := queueLanes(w.Core)
+		var sessionID string
+		var sessionFile *string
+		if w.Core.Store != nil {
+			sessionID, sessionFile = w.Core.Store.Header.ID, &w.Core.Store.Path
+		}
+		if err := journal.RecordQueueCheckpoint(w.Core.ActiveSessionID, sessionID, sessionFile, w.Core.Busy || len(lanes.Steering) != 0 || len(lanes.FollowUp) != 0, "queue_resumed", lanes.Steering, lanes.FollowUp, false); err != nil {
+			w.Mu.Unlock()
+			w.recoveryMu.Unlock()
+			log.Printf("beehive: queue resume checkpoint failed: %v", err)
+			return
+		}
+	}
 	w.Core.QueuedInputSuspended = false
 	w.Mu.Unlock()
+	w.recoveryMu.Unlock()
 	w.wakeQueuedInput()
 }
 
