@@ -550,6 +550,7 @@ func windowFromSnapshot(path string, file *os.File, snapshot windowSnapshot, rea
 	}
 	var rawEntries []string
 	var entries []types.FileEntry
+	seen := make(map[string]bool)
 	reader := bufio.NewReader(file)
 	var readBytes uint64
 	for {
@@ -564,9 +565,10 @@ func windowFromSnapshot(path string, file *os.File, snapshot windowSnapshot, rea
 		trim := bytes.TrimSuffix(line, []byte{'\n'})
 		if len(trim) > 0 {
 			var entry types.FileEntry
-			if !utf8.Valid(trim) || json.Unmarshal(trim, &entry) != nil {
+			if !utf8.Valid(trim) || json.Unmarshal(trim, &entry) != nil || entry.ID == "" || seen[entry.ID] {
 				return nil, nil
 			}
+			seen[entry.ID] = true
 			entries = append(entries, entry)
 			rawEntries = append(rawEntries, string(trim))
 		}

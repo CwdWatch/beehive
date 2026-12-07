@@ -84,3 +84,28 @@ func TestWindowedContextByteIdenticalToColdParse(t *testing.T) {
 		t.Errorf("appended clock changed context\ngot: %s\nwant: %s", got, want)
 	}
 }
+
+func TestWindowSnapshotRejectsDuplicateRetainedID(t *testing.T) {
+	body := `{"type":"session","id":"s","version":3,"cwd":"/tmp","timestamp":"2026-01-01T00:00:00Z"}` + "\n" +
+		`{"type":"thinking_level_change","id":"settings","parentId":null,"thinkingLevel":"high"}` + "\n" +
+		`{"type":"message","id":"leaf","parentId":"settings","message":{"role":"user","content":"hi","timestamp":0}}` + "\n"
+	path := filepath.Join(t.TempDir(), "session.jsonl")
+	if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+		t.Fatal(err)
+	}
+	window, err := openWindow(path)
+	if err != nil || window == nil {
+		t.Fatalf("initial window: %v, %v", window, err)
+	}
+	appendRow := `{"type":"message","id":"settings","parentId":"leaf","message":{"role":"user","content":"duplicate","timestamp":0}}` + "\n"
+	if err := AppendCached(path, []byte(appendRow), SessionLeaseHeld); err != nil {
+		t.Fatal(err)
+	}
+	window, err = openWindow(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if window != nil {
+		t.Fatalf("duplicate IDs must fall back to full replay; got context %+v", window.Context())
+	}
+}
