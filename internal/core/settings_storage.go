@@ -115,10 +115,6 @@ func (s *FileSettingsStorage) WithLock(scope SettingsScope, update func(*string)
 	}
 	tmp := tmpFile.Name()
 	defer os.Remove(tmp)
-	if e = tmpFile.Chmod(0600); e != nil {
-		tmpFile.Close()
-		return e
-	}
 	if _, e = tmpFile.WriteString(*next); e != nil {
 		tmpFile.Close()
 		return e
