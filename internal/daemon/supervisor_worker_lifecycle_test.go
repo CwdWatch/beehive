@@ -16,6 +16,27 @@ import (
 	"github.com/csmoke66/beehive/internal/core"
 )
 
+func TestWorkerSpawnSnapshotUsesFreshGeneration(t *testing.T) {
+	oldJournal, oldInstance := "/old/journal", "old-instance"
+	d := WorkerDescriptor{WorkerID: "worker", SocketPath: "/worker.sock", AuthenticationToken: "token", RootActiveSessionID: "root", OrphanProcessJournalPath: &oldJournal, WorkerInstanceID: &oldInstance, CreateCommand: WorkerCreateCommand{Rest: map[string]json.RawMessage{"cwd": json.RawMessage(`"/work"`), "env": json.RawMessage(`{"HERDR_PANE_ID":"durable"}`)}}}
+	w := NewResidentWorker("worker", d, "/descriptors/worker.json")
+	s := &Supervisor{options: SupervisorOptions{AgentDir: "/agent", SocketPath: "/supervisor.sock"}, descriptorDir: "/descriptors"}
+	first, err := s.WorkerSpawnSnapshot(t.Context(), w)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := s.WorkerSpawnSnapshot(t.Context(), w)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.OrphanProcessJournalPath == "" || first.OrphanProcessJournalPath == oldJournal || first.OrphanProcessJournalPath == second.OrphanProcessJournalPath || first.InternalEnvironment[core.OrphanProcessJournalEnv] != first.OrphanProcessJournalPath {
+		t.Fatalf("orphan generation mismatch: %#v %#v", first, second)
+	}
+	if first.InternalEnvironment[WorkerInstanceIDEnv] == "" || first.InternalEnvironment[WorkerInstanceIDEnv] == oldInstance || first.InternalEnvironment[WorkerInstanceIDEnv] == second.InternalEnvironment[WorkerInstanceIDEnv] {
+		t.Fatalf("instance generation mismatch: %#v %#v", first.InternalEnvironment, second.InternalEnvironment)
+	}
+}
+
 func TestSpawnPublicationCannotOverwriteStopTombstone(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "worker.json")
 	worker := NewResidentWorker("worker", WorkerDescriptor{PID: 11, SessionFile: "saved.jsonl"}, path)

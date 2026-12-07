@@ -14,6 +14,7 @@ import (
 
 	core "github.com/csmoke66/beehive/internal/core"
 	"github.com/csmoke66/beehive/internal/types"
+	"github.com/google/uuid"
 )
 
 // RecoveryJournalOwnerIsGone applies the journal-owner proof used before retiring
@@ -786,11 +787,9 @@ func (s *Supervisor) WorkerSpawnSnapshot(ctx context.Context, w *ResidentWorker)
 	if len(clientEnv) == 0 && len(d.CreateCommand.Rest["env"]) > 0 {
 		_ = json.Unmarshal(d.CreateCommand.Rest["env"], &clientEnv)
 	}
-	orphanPath := ""
-	if d.OrphanProcessJournalPath != nil {
-		orphanPath = *d.OrphanProcessJournalPath
-	}
-	return WorkerSpawnSnapshot{Descriptor: workerProcessDescriptor(d), DescriptorPath: w.DescriptorPath, WorkerSocketPath: d.SocketPath, OrphanProcessJournalPath: orphanPath, WorkingDirectory: cwd, AgentDirectory: s.options.AgentDir, InternalEnvironment: WorkerLaunchEnv(s.options.AgentDir, s.options.SocketPath, valueOrEmpty(d.WorkerInstanceID), d), ClientEnvironment: clientEnv, Arguments: []string{"worker"}}, nil
+	orphanPath := orphanJournalPath(s.descriptorDir, w.WorkerID+"-"+uuid.NewString())
+	d.OrphanProcessJournalPath = &orphanPath
+	return WorkerSpawnSnapshot{Descriptor: workerProcessDescriptor(d), DescriptorPath: w.DescriptorPath, WorkerSocketPath: d.SocketPath, OrphanProcessJournalPath: orphanPath, WorkingDirectory: cwd, AgentDirectory: s.options.AgentDir, InternalEnvironment: WorkerLaunchEnv(s.options.AgentDir, s.options.SocketPath, uuid.NewString(), d), ClientEnvironment: clientEnv, Arguments: []string{"worker"}}, nil
 }
 func (s *Supervisor) PublishSpawnedWorkerDescriptor(ctx context.Context, w *ResidentWorker, d WorkerProcessDescriptor, durability WorkerSpawnDurability) error {
 	w.mu.Lock()
