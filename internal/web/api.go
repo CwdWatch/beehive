@@ -83,7 +83,17 @@ func (s *appState) settings(w http.ResponseWriter, r *http.Request) {
 			_, _ = io.WriteString(w, e.Error())
 			return
 		}
-		writeJSON(w, m)
+		if e = normalizeSettings(&m); e != nil {
+			http.Error(w, e.Error(), http.StatusInternalServerError)
+			return
+		}
+		b, e := json.Marshal(m)
+		if e != nil {
+			http.Error(w, e.Error(), http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(settingsLiteralJSON(b))
 		return
 	}
 	if r.Method != http.MethodPut {
@@ -100,6 +110,14 @@ func (s *appState) settings(w http.ResponseWriter, r *http.Request) {
 	m, e := readObject(p)
 	if e != nil {
 		http.Error(w, e.Error(), 500)
+		return
+	}
+	if e = normalizeSettings(&m); e != nil {
+		http.Error(w, e.Error(), http.StatusInternalServerError)
+		return
+	}
+	if e = normalizeSettings(&patch); e != nil {
+		http.Error(w, "invalid JSON", http.StatusBadRequest)
 		return
 	}
 	for _, k := range patch.Keys {
@@ -122,7 +140,7 @@ func (s *appState) settings(w http.ResponseWriter, r *http.Request) {
 	b, e := json.MarshalIndent(m, "", "  ")
 	if e == nil {
 		tmp := p + ".web-tmp"
-		e = os.WriteFile(tmp, b, 0600)
+		e = os.WriteFile(tmp, settingsLiteralJSON(b), 0600)
 		if e == nil {
 			e = os.Rename(tmp, p)
 		}
@@ -131,7 +149,62 @@ func (s *appState) settings(w http.ResponseWriter, r *http.Request) {
 		writeIOError(w, e, http.StatusInternalServerError)
 		return
 	}
-	writeJSON(w, m)
+	b, e = json.Marshal(m)
+	if e != nil {
+		http.Error(w, e.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = w.Write(settingsLiteralJSON(b))
+}
+
+func normalizeSettings(m *types.OrderedObject) error {
+	for _, key := range m.Keys {
+		value := m.Values[key]
+		if err := types.ValidateSerdeJSONNumbers(value); err != nil {
+			return err
+		}
+		normalized, err := types.NormalizeSerdeJSONValue(value)
+		if err != nil {
+			return err
+		}
+		m.Values[key] = normalized
+	}
+	return nil
+}
+
+// Go's JSON encoder escapes HTML and the Unicode line separators; serde_json does not.
+func settingsLiteralJSON(b []byte) []byte {
+	var out bytes.Buffer
+	for i := 0; i < len(b); i++ {
+		if b[i] == '\\' && i+1 < len(b) {
+			if i+6 <= len(b) {
+				switch string(b[i : i+6]) {
+				case `\u003c`:
+					out.WriteByte('<')
+				case `\u003e`:
+					out.WriteByte('>')
+				case `\u0026`:
+					out.WriteByte('&')
+				case `\u2028`:
+					out.WriteString("\u2028")
+				case `\u2029`:
+					out.WriteString("\u2029")
+				default:
+					out.Write(b[i : i+2])
+					i++
+					continue
+				}
+				i += 5
+				continue
+			}
+			out.Write(b[i : i+2])
+			i++
+			continue
+		}
+		out.WriteByte(b[i])
+	}
+	return out.Bytes()
 }
 func (s *appState) keybindings(w http.ResponseWriter, r *http.Request) {
 	m, e := readObject(filepath.Join(s.options.AgentDir, "keybindings.json"))

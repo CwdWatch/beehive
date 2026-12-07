@@ -30,3 +30,32 @@ func TestSettingsPutRetainsObjectOrder(t *testing.T) {
 		t.Fatalf("settings = %s, want %s", got, want)
 	}
 }
+
+func TestSettingsSerdeValues(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "settings.json")
+	if err := os.WriteFile(path, []byte(`{"remove":1,"retained":{"n":1e0,"text":"<>&\u2028"},"last":-0}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	state := &appState{options: WebOptions{AgentDir: dir}}
+	get := httptest.NewRecorder()
+	state.settings(get, httptest.NewRequest(http.MethodGet, "/api/settings", nil))
+	wantGet := "{\"remove\":1,\"retained\":{\"n\":1.0,\"text\":\"<>&\u2028\"},\"last\":-0.0}"
+	if get.Code != http.StatusOK || get.Body.String() != wantGet {
+		t.Fatalf("GET = %d %q, want %q", get.Code, get.Body.String(), wantGet)
+	}
+	w := httptest.NewRecorder()
+	state.settings(w, httptest.NewRequest(http.MethodPut, "/api/settings", strings.NewReader(`{"remove":null,"new":1e-7}`)))
+	want := "{\n  \"last\": -0.0,\n  \"retained\": {\n    \"n\": 1.0,\n    \"text\": \"<>& \"\n  },\n  \"new\": 1e-7\n}"
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != want {
+		t.Fatalf("disk = %s, want %s", got, want)
+	}
+	wantResponse := "{\"last\":-0.0,\"retained\":{\"n\":1.0,\"text\":\"<>& \"},\"new\":1e-7}"
+	if w.Code != http.StatusOK || w.Body.String() != wantResponse {
+		t.Fatalf("response = %d %q, want %q", w.Code, w.Body.String(), wantResponse)
+	}
+}
