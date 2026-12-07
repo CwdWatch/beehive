@@ -155,9 +155,6 @@ func (s *ResponsesStreamState) HandleResponsesEvent(event map[string]any) error 
 			s.ResponseID = id
 		}
 		s.StopReason = responsesStopReason(resp["status"])
-		if typ == "response.incomplete" {
-			s.StopReason = "length"
-		}
 		if usage, ok := resp["usage"].(map[string]any); ok {
 			s.Usage = usage
 		}
@@ -488,7 +485,26 @@ func (p *ResponsesStreamProcessor) HandleEvent(event map[string]any) error {
 	case "response.completed", "response.incomplete", "response.done":
 		p.complete(event)
 	case "response.failed", "error":
-		return fmt.Errorf("%s", p.state.Failure)
+		var code *string
+		if typ == "error" {
+			if value, ok := event["code"].(string); ok {
+				code = &value
+			}
+		} else if response, ok := event["response"].(map[string]any); ok {
+			if failure, ok := response["error"].(map[string]any); ok {
+				if value, ok := failure["code"].(string); ok {
+					code = &value
+				}
+			}
+			if code == nil {
+				if details, ok := response["incomplete_details"].(map[string]any); ok {
+					if value, ok := details["reason"].(string); ok {
+						code = &value
+					}
+				}
+			}
+		}
+		return &StreamFailureError{Message: p.state.Failure, Info: StreamFailureInfo{Kind: ClassifyStreamFailure(code, nil), ProviderErrorType: code}}
 	}
 	return nil
 }
@@ -572,9 +588,6 @@ func (p *ResponsesStreamProcessor) complete(event map[string]any) {
 	}
 	if p.model.Provider == "xai" {
 		p.restoreXAIReasoning(resp)
-	}
-	if event["type"] == "response.incomplete" {
-		p.output.StopReason = shared.StopReasonLength
 	}
 	if usage, ok := resp["usage"].(map[string]any); ok {
 		p.applyUsage(usage)

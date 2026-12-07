@@ -8,6 +8,28 @@ import (
 	"testing"
 )
 
+func TestResponsesTerminalStatusAndFailureMetadata(t *testing.T) {
+	writer, _ := CreateAssistantMessageEventStream()
+	processor := NewResponsesStreamProcessor(Model{Api: APIOpenAIResponses}, writer)
+	if err := processor.HandleEvent(map[string]any{"type": "response.incomplete", "response": map[string]any{"status": "completed"}}); err != nil {
+		t.Fatal(err)
+	}
+	if processor.output.StopReason != "stop" || processor.state.StopReason != "stop" {
+		t.Fatalf("incomplete status: output=%s state=%s", processor.output.StopReason, processor.state.StopReason)
+	}
+	for _, event := range []map[string]any{
+		{"type": "response.failed", "response": map[string]any{"error": map[string]any{"code": "rate_limit_exceeded", "message": "slow down"}}},
+		{"type": "error", "code": "rate_limit_exceeded", "message": "slow down"},
+		{"type": "response.failed", "response": map[string]any{"incomplete_details": map[string]any{"reason": "rate_limit_exceeded"}}},
+	} {
+		err := processor.HandleEvent(event)
+		failure, ok := err.(*StreamFailureError)
+		if !ok || failure.Info.ProviderErrorType == nil || *failure.Info.ProviderErrorType != "rate_limit_exceeded" || failure.Info.Kind != StreamFailureRateLimit {
+			t.Fatalf("event=%#v failure=%#v", event, err)
+		}
+	}
+}
+
 func TestResponsesStreamStateReconstructsOutputItemsAndArguments(t *testing.T) {
 	s := NewResponsesStreamState()
 	events := []map[string]any{
