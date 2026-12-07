@@ -59,3 +59,39 @@ func TestSettingsSerdeValues(t *testing.T) {
 		t.Fatalf("response = %d %q, want %q", w.Code, w.Body.String(), wantResponse)
 	}
 }
+
+func TestSettingsRejectsOverflowHiddenByDuplicateKey(t *testing.T) {
+	const invalid = `{"value":1e400,"value":1}`
+	for _, tc := range []struct {
+		name   string
+		method string
+		stored string
+		body   string
+		status int
+	}{
+		{"get stored", http.MethodGet, invalid, "", http.StatusInternalServerError},
+		{"put stored", http.MethodPut, invalid, `{}`, http.StatusInternalServerError},
+		{"put patch", http.MethodPut, `{}`, invalid, http.StatusBadRequest},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "settings.json")
+			if err := os.WriteFile(path, []byte(tc.stored), 0600); err != nil {
+				t.Fatal(err)
+			}
+			state := &appState{options: WebOptions{AgentDir: dir}}
+			w := httptest.NewRecorder()
+			state.settings(w, httptest.NewRequest(tc.method, "/api/settings", strings.NewReader(tc.body)))
+			if w.Code != tc.status {
+				t.Fatalf("status = %d, want %d: %s", w.Code, tc.status, w.Body.String())
+			}
+			got, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(got) != tc.stored {
+				t.Fatalf("stored = %s, want %s", got, tc.stored)
+			}
+		})
+	}
+}

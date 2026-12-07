@@ -69,6 +69,9 @@ func readObject(path string) (types.OrderedObject, error) {
 	if value[0] != '{' {
 		return types.OrderedObject{}, fmt.Errorf("%s is not a JSON object", path)
 	}
+	if e = types.ValidateSerdeJSONNumbers(value); e != nil {
+		return types.OrderedObject{}, e
+	}
 	var m types.OrderedObject
 	e = json.Unmarshal(value, &m)
 	return m, e
@@ -100,8 +103,10 @@ func (s *appState) settings(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", 405)
 		return
 	}
+	var rawPatch json.RawMessage
 	var patch types.OrderedObject
-	if json.NewDecoder(r.Body).Decode(&patch) != nil {
+	if json.NewDecoder(r.Body).Decode(&rawPatch) != nil ||
+		types.ValidateSerdeJSONNumbers(rawPatch) != nil || json.Unmarshal(rawPatch, &patch) != nil {
 		http.Error(w, "invalid JSON", 400)
 		return
 	}
@@ -161,9 +166,6 @@ func (s *appState) settings(w http.ResponseWriter, r *http.Request) {
 func normalizeSettings(m *types.OrderedObject) error {
 	for _, key := range m.Keys {
 		value := m.Values[key]
-		if err := types.ValidateSerdeJSONNumbers(value); err != nil {
-			return err
-		}
 		normalized, err := types.NormalizeSerdeJSONValue(value)
 		if err != nil {
 			return err
