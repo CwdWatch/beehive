@@ -492,25 +492,20 @@ func foldSessionInfoLine(a *sessionInfoAccumulator, line []byte) bool {
 		ID             string          `json:"id"`
 		Timestamp      string          `json:"timestamp"`
 		Cwd            json.RawMessage `json:"cwd"`
-		Name           json.RawMessage `json:"name"`
 		State          json.RawMessage `json:"state"`
-		Provider       json.RawMessage `json:"provider"`
-		ModelID        json.RawMessage `json:"modelId"`
 		ThinkingLevel  json.RawMessage `json:"thinkingLevel"`
 		TargetID       json.RawMessage `json:"targetId"`
 		ChildUsage     json.RawMessage `json:"childUsage"`
 		AggregateUsage json.RawMessage `json:"aggregateUsage"`
-		Message        struct {
-			Role      json.RawMessage `json:"role"`
-			Provider  json.RawMessage `json:"provider"`
-			Model     json.RawMessage `json:"model"`
-			Timestamp json.RawMessage `json:"timestamp"`
-			Content   json.RawMessage `json:"content"`
-			Usage     json.RawMessage `json:"usage"`
-		} `json:"message"`
 	}
 	if json.Unmarshal(line, &row) != nil {
 		return true
+	}
+	var message map[string]json.RawMessage
+	if raw := fields["message"]; len(raw) > 0 && !bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+		if json.Unmarshal(raw, &message) != nil {
+			return true
+		}
 	}
 	switch kind {
 	case "session":
@@ -531,7 +526,7 @@ func foldSessionInfoLine(a *sessionInfoAccumulator, line []byte) bool {
 			a.info.Cwd = cwd
 		}
 	case "session_info":
-		if name, ok := rawJSONString(row.Name); ok {
+		if name, ok := rawJSONString(fields["name"]); ok {
 			v := strings.TrimSpace(name)
 			if v != "" {
 				a.info.Name = &v
@@ -552,8 +547,8 @@ func foldSessionInfoLine(a *sessionInfoAccumulator, line []byte) bool {
 			}
 		}
 	case "model_change":
-		provider, providerOK := rawJSONString(row.Provider)
-		model, modelOK := rawJSONString(row.ModelID)
+		provider, providerOK := rawJSONString(fields["provider"])
+		model, modelOK := rawJSONString(fields["modelId"])
 		if !providerOK || !modelOK {
 			return false
 		}
@@ -568,18 +563,18 @@ func foldSessionInfoLine(a *sessionInfoAccumulator, line []byte) bool {
 		}
 	case "message":
 		var messageUsage *Usage
-		if len(row.Message.Usage) > 0 && !bytes.Equal(bytes.TrimSpace(row.Message.Usage), []byte("null")) {
+		if len(message["usage"]) > 0 && !bytes.Equal(bytes.TrimSpace(message["usage"]), []byte("null")) {
 			var parsed core.ScanUsage
-			if json.Unmarshal(row.Message.Usage, &parsed) != nil {
+			if json.Unmarshal(message["usage"], &parsed) != nil {
 				return true
 			}
 			usage := scanCoreUsage(parsed)
 			messageUsage = &usage
 		}
 		a.info.MessageCount++
-		role, _ := rawJSONString(row.Message.Role)
-		provider, providerOK := rawJSONString(row.Message.Provider)
-		model, modelOK := rawJSONString(row.Message.Model)
+		role, _ := rawJSONString(message["role"])
+		provider, providerOK := rawJSONString(message["provider"])
+		model, modelOK := rawJSONString(message["model"])
 		if role == "assistant" && providerOK && modelOK {
 			m := [2]string{provider, model}
 			a.info.Model = &m
@@ -593,13 +588,11 @@ func foldSessionInfoLine(a *sessionInfoAccumulator, line []byte) bool {
 			}
 		}
 		if role == "user" && a.info.FirstMessage == "" {
-			if text := rawMessageText(row.Message.Content); text != "" {
+			if text := rawMessageText(message["content"]); text != "" {
 				a.info.FirstMessage = text
 			}
 		}
-		message := rawObject(fields["message"])
-		activityRole, _ := rawJSONString(message["role"])
-		if activityRole == "user" || activityRole == "assistant" {
+		if role == "user" || role == "assistant" {
 			var ms uint64
 			if json.Unmarshal(message["timestamp"], &ms) == nil && ms > a.lastActivity {
 				a.lastActivity = ms

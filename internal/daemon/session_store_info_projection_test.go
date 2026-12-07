@@ -6,6 +6,34 @@ import (
 	"testing"
 )
 
+func TestSessionInfoTitleAndModelKeysAreCaseSensitive(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "session.jsonl")
+	rows := `{"type":"session","id":"s","timestamp":"2026-01-01T00:00:00.000Z","cwd":"/work"}` + "\n" +
+		`{"type":"session_info","id":"i","timestamp":"t","name":"correct","Name":"wrong"}` + "\n" +
+		`{"type":"model_change","id":"c","timestamp":"t","provider":"p","Provider":"wrong","modelId":"m","ModelId":"wrong"}` + "\n" +
+		`{"type":"message","id":"m","timestamp":"t","message":{"role":"assistant","Role":"user","provider":"next","Provider":"wrong","model":"next-model","Model":"wrong","timestamp":1,"content":"wrong title"}}` + "\n" +
+		`{"type":"message","id":"u","timestamp":"t","Message":{"role":"user","content":"wrong"}}` + "\n" +
+		`{"type":"message","id":"v","timestamp":"t","message":{"role":"user","content":"right","Content":"wrong"}}` + "\n"
+	if err := os.WriteFile(path, []byte(rows), 0600); err != nil {
+		t.Fatal(err)
+	}
+	got, ok := ReadSessionInfo(path)
+	wantModel := [2]string{"next", "next-model"}
+	if !ok || got.Name == nil || *got.Name != "correct" || got.Model == nil || *got.Model != wantModel || got.FirstMessage != "right" {
+		t.Fatalf("info = %#v, ok = %v", got, ok)
+	}
+}
+
+func TestSessionInfoModelChangeRequiresExactKeys(t *testing.T) {
+	var acc sessionInfoAccumulator
+	if foldSessionInfoLine(&acc, []byte(`{"type":"model_change","id":"m","timestamp":"t","Provider":"p","ModelId":"m"}`)) {
+		t.Fatal("accepted model change without exact provider and modelId")
+	}
+	if !foldSessionInfoLine(&acc, []byte(`{"type":"model_change","id":"m","timestamp":"t","provider":"p","Provider":"wrong","modelId":"m","ModelId":"wrong"}`)) || acc.info.Model == nil || *acc.info.Model != [2]string{"p", "m"} {
+		t.Fatalf("model = %v", acc.info.Model)
+	}
+}
+
 func TestSessionInfoIgnoresUnrelatedCustomType(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "session.jsonl")
 	rows := `{"type":"session","id":"s","timestamp":"2026-01-01T00:00:00.000Z","cwd":"/work"}` + "\n" +
