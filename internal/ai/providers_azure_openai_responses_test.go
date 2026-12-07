@@ -1,9 +1,11 @@
 package ai
 
 import (
+	"encoding/json"
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"testing"
 
 	shared "github.com/csmoke66/beehive/internal/types"
@@ -107,5 +109,57 @@ func TestAzureResponsesToolCallCompletion(t *testing.T) {
 	_, message := streamEvents(t, (AzureOpenAIResponsesProvider{}).Stream(model, Context{}, &StreamOptions{APIKey: &key}))
 	if message == nil || message.StopReason != shared.StopReasonToolUse || len(message.Content) != 1 || message.Content[0].ToolCall == nil || message.Content[0].ToolCall.Name != "lookup" {
 		t.Fatalf("unexpected message: %#v", message)
+	}
+}
+
+func TestAzureResponsesInterleavedTextAndTool(t *testing.T) {
+	fixture := []string{
+		`{"type":"response.output_item.added","output_index":0,"item":{"type":"message","id":"m1","content":[]}}`,
+		`{"type":"response.content_part.added","output_index":0,"part":{"type":"output_text","text":""}}`,
+		`{"type":"response.output_text.delta","output_index":0,"delta":"before"}`,
+		`{"type":"response.output_item.done","output_index":0,"item":{"type":"message","id":"m1","content":[{"type":"output_text","text":"before"}]}}`,
+		`{"type":"response.output_item.added","output_index":1,"item":{"type":"function_call","id":"i1","call_id":"c1","name":"lookup","arguments":""}}`,
+		`{"type":"response.function_call_arguments.delta","output_index":1,"delta":"{}"}`,
+		`{"type":"response.output_item.done","output_index":1,"item":{"type":"function_call","id":"i1","call_id":"c1","name":"lookup","arguments":"{}"}}`,
+		`{"type":"response.output_item.added","output_index":2,"item":{"type":"message","id":"m2","content":[]}}`,
+		`{"type":"response.content_part.added","output_index":2,"part":{"type":"output_text","text":""}}`,
+		`{"type":"response.output_text.delta","output_index":2,"delta":"after"}`,
+		`{"type":"response.output_item.done","output_index":2,"item":{"type":"message","id":"m2","content":[{"type":"output_text","text":"after"}]}}`,
+		`{"type":"response.completed","response":{"status":"completed"}}`,
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		for _, event := range fixture {
+			_, _ = w.Write([]byte("data: " + event + "\n\n"))
+		}
+	}))
+	defer server.Close()
+	key := "offline-test"
+	model := Model{ID: "test", Api: APIAzureOpenAIResponses, Provider: "azure-openai-responses", BaseURL: server.URL}
+	stream := (AzureOpenAIResponsesProvider{}).Stream(model, Context{}, &StreamOptions{APIKey: &key})
+	var deltas []string
+	for {
+		event, ok := stream.NextEvent()
+		if !ok {
+			t.Fatal("stream ended without a terminal event")
+		}
+		if event.Type == "text_delta" {
+			var v struct {
+				Delta string `json:"delta"`
+			}
+			if err := json.Unmarshal(event.Raw, &v); err != nil {
+				t.Fatal(err)
+			}
+			deltas = append(deltas, v.Delta)
+		}
+		if event.Type == "done" || event.Type == "error" {
+			break
+		}
+	}
+	message := stream.Result()
+	if message == nil || message.StopReason != shared.StopReasonToolUse || len(message.Content) != 3 || message.Content[0].Text == nil || message.Content[0].Text.Text != "before" || message.Content[1].ToolCall == nil || message.Content[1].ToolCall.Name != "lookup" || message.Content[2].Text == nil || message.Content[2].Text.Text != "after" {
+		t.Fatalf("unexpected message: %#v", message)
+	}
+	if !reflect.DeepEqual(deltas, []string{"before", "after"}) {
+		t.Fatalf("text deltas = %#v", deltas)
 	}
 }
