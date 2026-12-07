@@ -33,6 +33,18 @@ func TestDescriptorPersistReloadPreservesUnknownFieldsAndCommand(t *testing.T) {
 	}
 }
 
+func TestLoadDescriptorsRejectsUnknownLifecycle(t *testing.T) {
+	dir := t.TempDir()
+	descriptor := `{"version":2,"workerId":"w","pid":9,"socketPath":"/w.sock","recoveryJournalPath":"/j","supervisorSocketPath":"/s","authenticationToken":"t","rootActiveSessionId":"a","createdAt":"c","updatedAt":"u","lifecycle":"future","createCommand":{},"consecutiveFailures":0}`
+	if err := os.WriteFile(filepath.Join(dir, "worker.json"), []byte(descriptor), 0600); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := LoadDescriptors(dir, "/s")
+	if err != nil || len(loaded) != 0 {
+		t.Fatalf("loaded=%#v err=%v; unknown lifecycle must be rejected", loaded, err)
+	}
+}
+
 func TestNormalizeDescriptorPathTrimsOnlyTrailingSlashes(t *testing.T) {
 	if got := normalizeDescriptorPath("/tmp/../var//"); got != "/tmp/../var" {
 		t.Fatalf("normalized path = %q", got)

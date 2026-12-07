@@ -163,6 +163,11 @@ func (d *WorkerProcessDescriptor) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &parsed); err != nil {
 		return err
 	}
+	switch parsed.Lifecycle {
+	case "starting", "ready", "recovering", "failed":
+	default:
+		return fmt.Errorf("invalid worker lifecycle %q", parsed.Lifecycle)
+	}
 	*d = WorkerProcessDescriptor(parsed)
 	var object types.OrderedObject
 	if err := json.Unmarshal(data, &object); err != nil {
