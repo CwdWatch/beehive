@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/csmoke66/beehive/internal/core"
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 type MCPHTTPConfig struct {
@@ -74,28 +75,25 @@ func normalizeMCPURL(s string) (string, error) {
 	}
 	return u.String(), nil
 }
-func mcpSettings() (map[string]json.RawMessage, string, error) {
+func mcpSettings() (types.OrderedObject, string, error) {
 	p := filepath.Join(GetAgentDir(), "settings.json")
-	m := map[string]json.RawMessage{}
+	m := types.NewOrderedObject()
 	b, e := os.ReadFile(p)
 	if e == nil {
 		if json.Unmarshal(b, &m) != nil {
-			return nil, p, fmt.Errorf("invalid settings file: %s", p)
+			return m, p, fmt.Errorf("invalid settings file: %s", p)
 		}
 	} else if !os.IsNotExist(e) {
-		return nil, p, e
+		return m, p, e
 	}
 	return m, p, nil
 }
-func loadMCPServers(m map[string]json.RawMessage) (map[string]json.RawMessage, error) {
-	out := map[string]json.RawMessage{}
-	if b := m["mcpServers"]; len(b) > 0 {
+func loadMCPServers(m types.OrderedObject) (types.OrderedObject, error) {
+	out := types.NewOrderedObject()
+	if b := m.Values["mcpServers"]; len(b) > 0 && string(b) != "null" {
 		if e := json.Unmarshal(b, &out); e != nil {
-			return nil, fmt.Errorf("the mcpServers setting must be a JSON object")
+			return out, fmt.Errorf("the mcpServers setting must be a JSON object")
 		}
-	}
-	if out == nil {
-		out = map[string]json.RawMessage{}
 	}
 	return out, nil
 }
@@ -159,7 +157,7 @@ func validMCPServerListings(servers map[string]json.RawMessage) bool {
 	return true
 }
 
-func saveMCPSettings(m map[string]json.RawMessage, p string) error {
+func saveMCPSettings(m types.OrderedObject, p string) error {
 	b, e := json.MarshalIndent(m, "", "  ")
 	if e != nil {
 		return e
@@ -242,8 +240,8 @@ func runMCPManagementCommand(args []string) int {
 		fmt.Fprintln(os.Stderr, "Error:", e)
 		return 1
 	}
-	if readOnly && (e != nil || !validMCPServerListings(servers)) {
-		servers = nil
+	if readOnly && (e != nil || !validMCPServerListings(servers.Values)) {
+		servers = types.NewOrderedObject()
 	}
 	switch args[0] {
 	case "list":
@@ -251,8 +249,8 @@ func runMCPManagementCommand(args []string) int {
 			fmt.Fprintln(os.Stderr, "Error: Usage: mcp list")
 			return 1
 		}
-		keys := make([]string, 0, len(servers))
-		for k := range servers {
+		keys := make([]string, 0, len(servers.Values))
+		for k := range servers.Values {
 			keys = append(keys, k)
 		}
 		sort.Strings(keys)
@@ -264,7 +262,7 @@ func runMCPManagementCommand(args []string) int {
 			var v struct {
 				Type string `json:"type"`
 			}
-			_ = json.Unmarshal(servers[k], &v)
+			_ = json.Unmarshal(servers.Values[k], &v)
 			fmt.Printf("%s: %s\n", k, v.Type)
 		}
 		return 0
@@ -277,7 +275,7 @@ func runMCPManagementCommand(args []string) int {
 			fmt.Fprintln(os.Stderr, "Error: MCP server names must be 1-64 letters, numbers, underscores, or hyphens and start with a letter or number.")
 			return 1
 		}
-		b, ok := servers[args[1]]
+		b, ok := servers.Values[args[1]]
 		if !ok {
 			fmt.Fprintf(os.Stderr, "Error: MCP server %q was not found.\n", args[1])
 			return 1
@@ -297,13 +295,21 @@ func runMCPManagementCommand(args []string) int {
 			fmt.Fprintln(os.Stderr, "Error: MCP server names must be 1-64 letters, numbers, underscores, or hyphens and start with a letter or number.")
 			return 1
 		}
-		if _, ok := servers[args[1]]; !ok {
+		if _, ok := servers.Values[args[1]]; !ok {
 			fmt.Fprintf(os.Stderr, "Error: MCP server %q was not found.\n", args[1])
 			return 1
 		}
-		delete(servers, args[1])
+		delete(servers.Values, args[1])
+		// serde_json::Map::remove swaps the last entry into the removed slot.
+		for i, key := range servers.Keys {
+			if key == args[1] {
+				servers.Keys[i] = servers.Keys[len(servers.Keys)-1]
+				servers.Keys = servers.Keys[:len(servers.Keys)-1]
+				break
+			}
+		}
 		b, _ := json.Marshal(servers)
-		m["mcpServers"] = b
+		m.Set("mcpServers", b)
 		if e = saveMCPSettings(m, p); e == nil {
 			e = dropMCPCredentials(args[1])
 		}
@@ -320,7 +326,7 @@ func runMCPManagementCommand(args []string) int {
 		return 1
 	}
 }
-func addMCP(args []string, servers map[string]json.RawMessage, m map[string]json.RawMessage, p string) int {
+func addMCP(args []string, servers types.OrderedObject, m types.OrderedObject, p string) int {
 	fail := func(e string) int { fmt.Fprintln(os.Stderr, "Error:", e); return 1 }
 	if len(args) < 1 || !validMCPName(args[0]) {
 		return fail("MCP server names must be 1-64 letters, numbers, underscores, or hyphens and start with a letter or number.")
@@ -387,7 +393,7 @@ func addMCP(args []string, servers map[string]json.RawMessage, m map[string]json
 			return fail("Unknown MCP add option: " + a)
 		}
 	}
-	_, replaced := servers[name]
+	_, replaced := servers.Values[name]
 	if replaced && !force {
 		return fail(fmt.Sprintf("MCP server %q already exists. Use --force to replace it.", name))
 	}
@@ -421,9 +427,9 @@ func addMCP(args []string, servers map[string]json.RawMessage, m map[string]json
 	if e != nil {
 		return fail(e.Error())
 	}
-	servers[name] = raw
+	servers.Set(name, raw)
 	encoded, _ := json.Marshal(servers)
-	m["mcpServers"] = encoded
+	m.Set("mcpServers", encoded)
 	if e = saveMCPSettings(m, p); e == nil {
 		e = dropMCPCredentials(name)
 	}

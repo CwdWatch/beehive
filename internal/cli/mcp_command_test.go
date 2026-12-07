@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 func TestMCPAddUsesProvidedServerName(t *testing.T) {
@@ -160,6 +162,44 @@ func TestMCPManagementOutput(t *testing.T) {
 		errR.Close()
 		if code != tc.code || string(out) != tc.stdout || string(stderr) != tc.stderr {
 			t.Errorf("%q: got (%d, %q, %q), want (%d, %q, %q)", tc.args, code, out, stderr, tc.code, tc.stdout, tc.stderr)
+		}
+	}
+}
+
+func TestMCPMutationPreservesSettingsOrder(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv(EnvAgentDir, dir)
+	path := filepath.Join(dir, "settings.json")
+	initial := `{"z":1,"mcpServers":{"z":{"type":"http","url":"z"},"a":{"type":"http","url":"a"},"q":{"type":"http","url":"q"}},"a":{"z":1,"a":2}}`
+	if err := os.WriteFile(path, []byte(initial), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		args    []string
+		servers []string
+	}{
+		{[]string{"add", "new", "--url", "https://example.invalid"}, []string{"z", "a", "q", "new"}},
+		{[]string{"remove", "z"}, []string{"new", "a", "q"}},
+	} {
+		if code := RunMCPManagementCommand(tc.args); code != 0 {
+			t.Fatalf("%v returned %d", tc.args, code)
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var settings, servers, unrelated types.OrderedObject
+		if err := json.Unmarshal(data, &settings); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(settings.Values["mcpServers"], &servers); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(settings.Values["a"], &unrelated); err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(settings.Keys, []string{"z", "mcpServers", "a"}) || !reflect.DeepEqual(servers.Keys, tc.servers) || !reflect.DeepEqual(unrelated.Keys, []string{"z", "a"}) {
+			t.Fatalf("%v: root %v, servers %v, unrelated %v", tc.args, settings.Keys, servers.Keys, unrelated.Keys)
 		}
 	}
 }
