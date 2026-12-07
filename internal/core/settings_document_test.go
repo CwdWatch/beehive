@@ -5,6 +5,22 @@ import (
 	"testing"
 )
 
+// The persistence path edits the original document, retaining unrelated key order.
+func TestSettingsReadEditWritePreservesDocumentOrder(t *testing.T) {
+	manager, storage := newInteractiveSettings(t, `{"future":1,"transport":"auto","defaultProvider":"example"}`, `{}`)
+	if err := manager.SetTransport(TransportSSE); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := storage.Read(SettingsScopeGlobal)
+	if err != nil || raw == nil {
+		t.Fatalf("read settings: raw=%v err=%v", raw, err)
+	}
+	want := "{\n  \"future\": 1,\n  \"transport\": \"sse\",\n  \"defaultProvider\": \"example\"\n}"
+	if *raw != want {
+		t.Fatalf("settings bytes mismatch:\ngot  %s\nwant %s", *raw, want)
+	}
+}
+
 // Rust Settings uses Option<Vec<String>>; null elements invalidate the field.
 func TestSettingsStringListsRejectNullElements(t *testing.T) {
 	for _, key := range []string{"recentModels", "npmCommand", "mcpCatalogSources", "skills", "prompts", "enabledModels", "allowedModels"} {
