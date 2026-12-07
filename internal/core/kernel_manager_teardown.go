@@ -92,6 +92,12 @@ func (i *Inner) performShutdown(opts KernelShutdownOptions) bool {
 						}
 						written = nil
 					case <-done:
+						timer.Reset(time.Duration(kernelShutdownTimeoutMS) * time.Millisecond)
+						select {
+						case <-child.exit:
+						case <-timer.C:
+							i.appendDiagnostic("graceful shutdown failed (killing instead): kernel acknowledged shutdown but did not exit within timeout")
+						}
 						break waitForShutdown
 					case <-child.exit:
 						break waitForShutdown

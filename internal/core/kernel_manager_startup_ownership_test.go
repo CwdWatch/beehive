@@ -12,6 +12,32 @@ import (
 	"time"
 )
 
+func TestKernelShutdownWaitsForExitAfterAcknowledgement(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		i := NewInner(KernelManagerOptions{})
+		i.guarded.lifecycle.transition(lifecycleRunningValue())
+		exit := make(chan struct{})
+		i.child = &ChildHandle{exit: exit}
+		i.writeProtocolFrame = func(json.RawMessage) error {
+			i.guardedMu.Lock()
+			defer i.guardedMu.Unlock()
+			for _, done := range i.guarded.pendingDoneWaiters {
+				close(done)
+			}
+			return nil
+		}
+		result := make(chan bool, 1)
+		go func() { result <- i.performShutdown(KernelShutdownOptions{}) }()
+		synctest.Wait()
+		early := len(result) != 0
+		close(exit)
+		synctest.Wait()
+		if early || len(result) == 0 || !<-result {
+			t.Fatal("shutdown did not wait for kernel exit after acknowledgement")
+		}
+	})
+}
+
 func TestKernelShutdownTimesOutWhileWritingShutdownFrame(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		i := NewInner(KernelManagerOptions{})
