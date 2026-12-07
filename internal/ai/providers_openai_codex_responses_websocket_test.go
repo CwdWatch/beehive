@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/csmoke66/beehive/internal/types"
 	"golang.org/x/net/websocket"
 )
 
@@ -159,6 +160,39 @@ func TestAcquiredWebsocketSendsResponseCreateAndReadsCompletion(t *testing.T) {
 	}
 	if !seenEvent {
 		t.Fatal("completion event was not forwarded")
+	}
+}
+
+func TestCodexWebsocketUsagePreservesLargeCounters(t *testing.T) {
+	server := httptest.NewServer(testCodexWebsocketHandler(func(conn *websocket.Conn) {
+		var request string
+		if websocket.Message.Receive(conn, &request) == nil {
+			_ = websocket.Message.Send(conn, `{"type":"response.completed","response":{"status":"completed","output":[],"usage":{"input_tokens":9007199254740993,"output_tokens":9007199254740995,"total_tokens":18014398509481989,"input_tokens_details":{"cached_tokens":9007199254740991}}}}`)
+		}
+	}))
+	defer server.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	connection, err := AcquireWebsocket(ctx, "ws"+strings.TrimPrefix(server.URL, "http"), nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer connection.Close()
+	events, err := connection.SendRequest(ctx, json.RawMessage(`{"model":"gpt"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case event := <-events:
+		response, _ := event.Event["response"].(map[string]any)
+		usage, _ := response["usage"].(map[string]any)
+		got := codexProjectedUsage(usage, response, Model{}, nil)
+		want := types.Usage{Input: 2, Output: 9007199254740995, CacheRead: 9007199254740991, TotalTokens: 18014398509481989}
+		if got != want {
+			t.Fatalf("usage = %#v, want %#v", got, want)
+		}
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
 	}
 }
 

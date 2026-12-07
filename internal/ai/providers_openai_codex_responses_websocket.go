@@ -482,8 +482,14 @@ func readWebsocketEvents(conn *codexWebsocketConn, events chan WorkerEvent, ctx 
 		if failure != nil {
 			return CodexStreamError{Transport: failure}
 		}
+		var document json.RawMessage
+		if err := json.Unmarshal(payload, &document); err != nil {
+			return CodexStreamError{Protocol: ptr(CodexProtocolError{Message: "Invalid Codex WebSocket JSON: " + err.Error()})}
+		}
 		var event map[string]any
-		if err := json.Unmarshal(payload, &event); err != nil {
+		decoder := json.NewDecoder(strings.NewReader(string(document)))
+		decoder.UseNumber()
+		if err := decoder.Decode(&event); err != nil {
 			return CodexStreamError{Protocol: ptr(CodexProtocolError{Message: "Invalid Codex WebSocket JSON: " + err.Error()})}
 		}
 		// The consumer may normalize the event once it has been sent.
