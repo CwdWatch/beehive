@@ -418,7 +418,7 @@ func workerHandlerResponse(command string, result map[string]any) DaemonResponse
 func (w *Worker) DispatchCommand(ctx context.Context, command string, payload json.RawMessage) DaemonResponse {
 	handler, ok := RouteWorkerCommand(command)
 	if !ok {
-		return responseFailure(nil, command, "unknown worker command", nil)
+		return responseFailure(nil, command, fmt.Sprintf("Unknown worker command: %s", command), nil)
 	}
 	switch handler {
 	case WorkerHandlerHandleAttach:

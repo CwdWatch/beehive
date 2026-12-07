@@ -124,6 +124,17 @@ func TestWorkerGoalControlDispatchPreservesUpdateFields(t *testing.T) {
 	}
 }
 
+func TestWorkerUnsupportedReattachDiagnostic(t *testing.T) {
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
+	response := worker.DispatchCommand(context.Background(), "reattach", json.RawMessage(`{"type":"reattach"}`))
+	if response.Success || response.Type != "reattach" || response.Error == nil {
+		t.Fatalf("reattach response = %+v", response)
+	}
+	if *response.Error != "Unknown worker command: reattach" {
+		t.Fatalf("reattach error = %q", *response.Error)
+	}
+}
+
 func TestWorkerCommandRouting(t *testing.T) {
 	cases := map[string]WorkerCommandHandler{
 		"create":           WorkerHandlerHandleCreate,
