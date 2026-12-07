@@ -52,3 +52,43 @@ func TestReattachSubscribesToEventsAfterReplay(t *testing.T) {
 		t.Fatalf("live event after replay delivered to %d clients", outcome.Delivered)
 	}
 }
+
+func TestDetachStopsDeliveringSubscribedEvents(t *testing.T) {
+	worker := NewResidentWorker("active", WorkerDescriptor{WorkerID: "active", RootActiveSessionID: "active"}, "")
+	worker.route.Connected = true
+	worker.route.SessionReady = true
+	worker.commandChannel = newWorkerRequestQueue(1)
+	registry := NewSessionRegistry()
+	registry.Insert(worker)
+	subscribers := NewSessionSubscribers()
+	attached := NewClientSubscriptions("client", 4)
+	attached.Attach(subscribers, "active")
+	s := &Supervisor{registry: registry, sessionBindings: newSessionBindingTable(), subscribers: subscribers, inputPauses: &SupervisorPauseTable{}}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	connection := &clientConnection{id: "client", clientID: "client", attached: attached, pause: NewClientConnectionState()}
+	done := make(chan ClientDispatchResult, 1)
+	go func() {
+		done <- s.DispatchClientCommand(ctx, connection, `{"type":"command","id":"req","protocol":{"name":"beehive.daemon","version":7},"command":{"type":"detach","activeSessionId":"active"}}`)
+	}()
+	routed, err := worker.commandChannel.receive(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	success := true
+	reply := []byte(`{"type":"response","command":"detach","success":true}`)
+	if !worker.ResolvePending(routed.RequestID, WorkerReply{Relayed: &WorkerRelay{Success: &success, Payload: reply}}) {
+		t.Fatal("missing pending request")
+	}
+	select {
+	case result := <-done:
+		if !responseSuccessFrame(result.Frames[0]) {
+			t.Fatalf("response: %s", result.Frames[0])
+		}
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	if outcome := subscribers.Publish("active", json.RawMessage(`{"type":"event"}`)); outcome.Delivered != 0 {
+		t.Fatalf("event delivered to %d detached clients", outcome.Delivered)
+	}
+}

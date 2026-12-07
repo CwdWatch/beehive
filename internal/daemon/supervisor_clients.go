@@ -451,7 +451,13 @@ func (s *Supervisor) dispatchParsedClientCommand(ctx context.Context, connection
 		}
 	}
 
-	if selector, ok := ClientActiveSessionSelector(envelope.Command); ok {
+	return s.routeClientCommand(request)
+}
+
+func (s *Supervisor) routeClientCommand(request clientCommandContext) ClientDispatchResult {
+	ctx, envelope, command, connection, clientID := request.ctx, request.envelope, request.command, request.connection, request.clientID
+
+	if selector, ok := ClientActiveSessionSelector(envelope.Command); ok || command.Type == "detach" {
 		resolution := s.ResolveClientRouteTarget(ctx, envelope.Command, selector, connection.attached)
 		if resolution.Handled {
 			if len(resolution.Frames) > 0 {
@@ -460,6 +466,9 @@ func (s *Supervisor) dispatchParsedClientCommand(ctx context.Context, connection
 			return ClientDispatchResult{Frames: [][]byte{marshalClientResponse(envelope.ID, envelope.Type, true, nil, "")}}
 		}
 		if resolution.Error != "" {
+			if DetachShouldSucceed(command.Type, resolution.Error) {
+				return ClientDispatchResult{Frames: [][]byte{marshalClientResponse(envelope.ID, envelope.Type, true, nil, "")}}
+			}
 			return ClientDispatchResult{Frames: [][]byte{marshalClientFailure(envelope.ID, envelope.Type, resolution.Error)}}
 		}
 		if command.Type == "attach" || command.Type == "reattach" {
@@ -483,6 +492,9 @@ func (s *Supervisor) dispatchParsedClientCommand(ctx context.Context, connection
 			if json.Unmarshal(payload, &ordered) == nil {
 				active, _ := json.Marshal(resolution.ReboundTo)
 				ordered.Set("activeSessionId", active)
+				if typeName == "reattach" {
+					ordered.Set("type", json.RawMessage(`"attach"`))
+				}
 				payload, _ = json.Marshal(ordered)
 			}
 			if typeName == "reattach" {

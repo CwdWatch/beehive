@@ -43,7 +43,7 @@ func (s *Supervisor) executeAttachClientCommand(req clientCommandContext) (Clien
 			attached = req.connection.attached.SessionIDs()
 		}
 		marked := BeginDetachPauseBookkeeping(req.connection.pause, detachSelectorPointer(selector, hasSelector), attached)
-		result := s.routeAttachCommand(req, selector)
+		result := s.routeClientCommand(req)
 		if len(result.Frames) > 0 && responseSuccessFrame(result.Frames[0]) {
 			s.releaseClientPausesForSessions(req, marked)
 		}
@@ -56,7 +56,7 @@ func (s *Supervisor) executeAttachClientCommand(req clientCommandContext) (Clien
 		return s.releaseClientInputPause(req), true
 	}
 	if req.command.Type == "reattach" {
-		result := s.routeAttachCommand(req, selector)
+		result := s.routeClientCommand(req)
 		var fields map[string]json.RawMessage
 		_ = json.Unmarshal(command, &fields)
 		var cleared []string
@@ -75,7 +75,7 @@ func (s *Supervisor) executeAttachClientCommand(req clientCommandContext) (Clien
 		ClearDetachingAfterReattach(req.connection.pause, cleared)
 		return result, true
 	}
-	return s.routeAttachCommand(req, selector), true
+	return s.routeClientCommand(req), true
 }
 
 func detachSelectorPointer(value string, ok bool) *string {
@@ -83,42 +83,6 @@ func detachSelectorPointer(value string, ok bool) *string {
 		return nil
 	}
 	return &value
-}
-
-func (s *Supervisor) routeAttachCommand(req clientCommandContext, selector string) ClientDispatchResult {
-	resolved := s.ResolveClientRouteTarget(req.ctx, req.envelope.Command, selector, req.connection.attached)
-	if resolved.Handled {
-		if len(resolved.Frames) > 0 {
-			return ClientDispatchResult{Frames: [][]byte{stampClientResponse(resolved.Frames[0], req.envelope.ID, req.command.Type)}}
-		}
-		return ClientDispatchResult{Frames: [][]byte{marshalClientResponse(req.envelope.ID, req.command.Type, true, nil, "")}}
-	}
-	if resolved.Error != "" {
-		if DetachShouldSucceed(req.command.Type, resolved.Error) {
-			return ClientDispatchResult{Frames: [][]byte{marshalClientResponse(req.envelope.ID, req.command.Type, true, nil, "")}}
-		}
-		return ClientDispatchResult{Frames: [][]byte{marshalClientFailure(req.envelope.ID, req.command.Type, resolved.Error)}}
-	}
-	typeName, payload, err := ClientCommandPayload(req.envelope.Command, req.clientID)
-	if err != nil {
-		return ClientDispatchResult{Frames: [][]byte{marshalClientFailure(req.envelope.ID, req.command.Type, err.Error())}}
-	}
-	reply, err := s.RouteCommandReady(req.ctx, resolved.Worker, typeName, payload, time.Duration(ClientRouteTimeout(req.command))*time.Millisecond, ClientRequest)
-	if err != nil {
-		return ClientDispatchResult{Frames: [][]byte{marshalClientFailure(req.envelope.ID, req.command.Type, err.Error())}}
-	}
-	if req.command.Type == "reattach" {
-		var response struct {
-			Success bool `json:"success"`
-			Data    struct {
-				ActiveSessionID string `json:"activeSessionId"`
-			} `json:"data"`
-		}
-		if json.Unmarshal(reply.RelayedPayload(), &response) == nil && response.Success && response.Data.ActiveSessionID != "" {
-			s.noteClientAttached(req.command.Type, resolved.Worker, req.connection.attached, response.Data.ActiveSessionID)
-		}
-	}
-	return ClientDispatchResult{Frames: [][]byte{stampClientResponse(reply.RelayedPayload(), req.envelope.ID, req.command.Type)}}
 }
 
 func responseSuccessFrame(frame []byte) bool {
