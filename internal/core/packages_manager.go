@@ -175,6 +175,7 @@ func (m *PackageManager) SetPackagesForScope(scope UserOrProject, items []json.R
 				return old
 			}
 		}
+		migrateSettingsDocument(&doc)
 		doc.Set("packages", raw)
 		b, err := json.MarshalIndent(doc, "", "  ")
 		if err != nil {

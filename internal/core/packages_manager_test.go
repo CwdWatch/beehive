@@ -1,6 +1,7 @@
 package core
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -59,5 +60,32 @@ func TestPackageManagerProgressIncludesOperationMessage(t *testing.T) {
 	err := manager.Install("./missing", User)
 	if err == nil || len(events) != 2 || events[0].Kind != ProgressStart || events[0].Message == nil || *events[0].Message != "Installing ./missing..." || events[1].Kind != ProgressError {
 		t.Fatalf("events=%#v err=%v", events, err)
+	}
+}
+
+func TestPackageSettingsWriteMigratesLegacyFields(t *testing.T) {
+	for _, scope := range []UserOrProject{User, Project} {
+		t.Run(string(scope), func(t *testing.T) {
+			settings, storage := newInteractiveSettings(t, `{"queueMode":"all"}`, `{"queueMode":"all"}`)
+			manager := NewPackageManager(t.TempDir(), t.TempDir(), settings)
+			if added, err := manager.AddSourceToSettings("npm:example", scope); err != nil || !added {
+				t.Fatalf("add: added=%v err=%v", added, err)
+			}
+			target := SettingsScopeGlobal
+			if scope == Project {
+				target = SettingsScopeProject
+			}
+			raw, err := storage.Read(target)
+			if err != nil || raw == nil {
+				t.Fatalf("read: %v %v", raw, err)
+			}
+			var got map[string]json.RawMessage
+			if err := json.Unmarshal([]byte(*raw), &got); err != nil {
+				t.Fatal(err)
+			}
+			if _, ok := got["queueMode"]; ok || string(got["steeringMode"]) != `"all"` {
+				t.Fatalf("legacy field not migrated: %s", *raw)
+			}
+		})
 	}
 }
