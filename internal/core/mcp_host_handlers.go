@@ -155,6 +155,10 @@ func marshalMcpConfig(config any, source string) (json.RawMessage, error) {
 	}
 	if user, ok := config.(McpServerConfig); ok {
 		if user.Type == "stdio" {
+			object["command"], err = json.Marshal(user.Command)
+			if err != nil {
+				return nil, err
+			}
 			if user.Args != nil && len(user.Args) == 0 {
 				object["args"] = json.RawMessage(`[]`)
 			}
