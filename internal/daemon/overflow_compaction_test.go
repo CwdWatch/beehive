@@ -12,7 +12,7 @@ import (
 
 func TestOverflowGuardsRequireCurrentModelFreshBoundaryAndEnablement(t *testing.T) {
 	model := types.Model{Provider: "p", ID: "m", ContextWindow: 100}
-	errorMessage := "context too long"
+	errorMessage := "prompt is too long"
 	failure := &agent.AssistantMessage{Provider: "p", Model: "m", Timestamp: 20, StopReason: agent.StopReasonError, ErrorMessage: &errorMessage}
 	if !OverflowGuards(failure, model, nil, true, false) {
 		t.Fatal("current overflow with auto-compaction enabled should recover")
@@ -47,7 +47,7 @@ func TestOverflowRecoveryGuardDeduplicatesFailureAndResets(t *testing.T) {
 
 func TestOverflowRetryContinuesWithoutReadmittingUserPrompt(t *testing.T) {
 	dir := t.TempDir()
-	script := `{"responses":[{"stopReason":"error","errorMessage":"context too long"},"recovered"]}`
+	script := `{"responses":[{"stopReason":"error","errorMessage":"prompt is too long"},"recovered"]}`
 	engine, err := NewAgentSessionEngine(AgentEngineConfig{CWD: dir, AgentDir: dir, FauxScript: &script, TelemetryDisabled: new(true)})
 	if err != nil {
 		t.Fatal(err)
@@ -91,7 +91,7 @@ func TestRunPreTurnOverflowCompactionContinuesAfterFinishedRecovery(t *testing.T
 	engine.providerTargetModel = &model
 	engine.liveModelMu.Unlock()
 	engine.autoCompactionEnabled.Store(true)
-	message := "context too long"
+	message := "prompt is too long"
 	assistant := agent.AssistantMessage{
 		Provider:     "p",
 		Model:        "m",

@@ -60,7 +60,12 @@ func IsContextOverflowFailure(m *agent.AssistantMessage, window uint64) bool {
 	if m == nil {
 		return false
 	}
-	wire, ok := JSONRoundTrip[agent.AssistantMessage, types.AssistantMessage](*m)
+	message := *m
+	if message.Content == nil {
+		// Rust's assistant content is a Vec and serializes empty as [], not null.
+		message.Content = []agent.AssistantContent{}
+	}
+	wire, ok := JSONRoundTrip[agent.AssistantMessage, types.AssistantMessage](message)
 	if !ok {
 		return false
 	}

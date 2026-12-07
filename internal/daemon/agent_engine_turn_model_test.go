@@ -80,7 +80,7 @@ func checkPluginEpisodeOverflow(t *testing.T, priorOverflow bool) {
 	var calls atomic.Int32
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		if calls.Add(1) == 1 && !priorOverflow {
-			http.Error(w, "context too long", http.StatusBadRequest)
+			http.Error(w, "prompt is too long", http.StatusBadRequest)
 			return
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
@@ -127,7 +127,7 @@ func checkPluginEpisodeOverflow(t *testing.T, priorOverflow bool) {
 			t.Fatal(err)
 		}
 		engine.BuiltHandles().TurnAgent.SetMessages([]agent.AgentMessage{{Assistant: &agent.AssistantMessage{
-			Provider: target.Provider, Model: target.ID, StopReason: agent.StopReasonError, ErrorMessage: new("context too long"), Timestamp: time.Now().UnixMilli(),
+			Provider: target.Provider, Model: target.ID, StopReason: agent.StopReasonError, ErrorMessage: new("prompt is too long"), Timestamp: time.Now().UnixMilli(),
 		}}})
 	}
 	routes, rows := 0, 0
