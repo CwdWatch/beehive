@@ -1027,7 +1027,7 @@ func (w *Worker) HandleUpdateSnapshot() DaemonResponse {
 		}
 		return out
 	}
-	data := map[string]any{"activeSessionId": core.ActiveSessionID, "sessionId": sessionID, "sessionFile": sessionFile, "cwd": core.CWD, "generation": core.Generation, "runtimeMetadata": map[string]any{"kind": core.RuntimeKind, "rlmChildId": core.RLMChildID, "parentSessionId": core.ParentSessionID, "rlmDepth": core.RLMDepth}, "queue": map[string]any{"actions": core.LastActionSnapshot, "steering": messages(core.Steering), "followUps": messages(core.FollowUp)}, "busy": core.Busy, "compacting": core.Compacting}
+	data := map[string]any{"activeSessionId": core.ActiveSessionID, "sessionId": sessionID, "sessionFile": sessionFile, "cwd": core.CWD, "generation": core.Generation, "runtimeMetadata": map[string]any{"kind": core.RuntimeKind, "rlmChildId": core.RLMChildID, "parentSessionId": core.ParentSessionID, "rlmDepth": core.RLMDepth}, "queue": map[string]any{"actions": sessionSnapshot(&core), "steering": messages(core.Steering), "followUps": messages(core.FollowUp)}, "busy": core.Busy, "compacting": core.Compacting}
 	return responseSuccess(nil, command, data)
 }
 
