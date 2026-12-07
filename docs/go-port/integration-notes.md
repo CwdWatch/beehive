@@ -214,6 +214,15 @@ and incomplete UTF-8) repaired to identical full files. These checks did not
 start workers or exercise writes with generated timestamps, concurrent
 writers, or crash durability.
 
+At Go `715275051` and Rust `22079bbbf`, an offline fixture created and
+cancelled a five-minute job through each implementation's public cron store
+API. Both used the same fixed times and single-file store layout. The
+independently created and cancelled files matched after replacing only their
+validated UUIDv4 job IDs. Each implementation also opened and cancelled the
+other's unmodified created file; the resulting bytes matched the same-origin
+cancellation without normalization. This did not exercise per-session
+artifacts, claims, scheduler dispatch, or concurrent writes.
+
 ## Cutover checklist
 
 This checklist maps to PLAN.md's Compatibility requirements. A checked item records
