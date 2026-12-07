@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -35,9 +36,88 @@ func SavedSessionSummary(info SessionInfo) map[string]any {
 	return row
 }
 
+type savedSessionSummaryJSON map[string]any
+
+func (row savedSessionSummaryJSON) MarshalJSON() ([]byte, error) {
+	fields := make(map[string]any, len(row))
+	for key, value := range row {
+		fields[key] = value
+	}
+	if actions, ok := fields["sessionActions"].(map[string]any); ok {
+		ordered, err := orderedSessionFields(actions, []string{"queuedCount", "steering", "followUps"})
+		if err != nil {
+			return nil, err
+		}
+		fields["sessionActions"] = ordered
+	}
+	object, err := orderedSessionFields(fields, []string{"id", "lifecycle", "activity", "isSessionActive", "activeSessionId", "sessionId", "sessionFile", "sessionName", "cwd", "isStreaming", "isCompacting", "attachedClients", "messageCount", "sessionActions", "created", "modified", "firstMessage", "rlmDepth", "parentSessionPath", "thinkingLevel", "usage"})
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(object)
+}
+
 // OfflineSessionSummary is the recovering-row fallback for an unreachable worker.
 func OfflineSessionSummary(workerID string) map[string]any {
 	return map[string]any{"id": workerID, "lifecycle": "recovering", "activity": "idle", "isSessionActive": false, "sessionId": "", "cwd": "", "isStreaming": false, "isCompacting": false, "attachedClients": 0, "messageCount": 0, "sessionActions": map[string]any{"queuedCount": 0, "steering": []any{}, "followUps": []any{}}}
+}
+
+// savedSessionRowJSON preserves Rust's catalog key order without changing map access.
+type savedSessionRowJSON map[string]any
+
+func orderedSessionFields(fields map[string]any, keys []string) (types.OrderedObject, error) {
+	object := types.NewOrderedObject()
+	remaining := make(map[string]any, len(fields))
+	for key, value := range fields {
+		remaining[key] = value
+	}
+	for _, key := range keys {
+		value, ok := remaining[key]
+		if !ok {
+			continue
+		}
+		raw, err := json.Marshal(value)
+		if err != nil {
+			return object, err
+		}
+		object.Set(key, raw)
+		delete(remaining, key)
+	}
+	extra := make([]string, 0, len(remaining))
+	for key := range remaining {
+		extra = append(extra, key)
+	}
+	sort.Strings(extra)
+	for _, key := range extra {
+		raw, err := json.Marshal(remaining[key])
+		if err != nil {
+			return object, err
+		}
+		object.Set(key, raw)
+	}
+	return object, nil
+}
+
+func (row savedSessionRowJSON) MarshalJSON() ([]byte, error) {
+	if row == nil {
+		return []byte("null"), nil
+	}
+	fields := make(map[string]any, len(row))
+	for key, value := range row {
+		fields[key] = value
+	}
+	if model, ok := fields["model"].(map[string]any); ok && model != nil {
+		ordered, err := orderedSessionFields(model, []string{"provider", "modelId"})
+		if err != nil {
+			return nil, err
+		}
+		fields["model"] = ordered
+	}
+	object, err := orderedSessionFields(fields, []string{"path", "id", "cwd", "rlmDepth", "created", "modified", "messageCount", "firstMessage", "state", "name", "parentSessionPath", "model", "usage", "deletedDescendantUsage", "thinkingLevel", "persistentShells", "factorySpecs"})
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(object)
 }
 
 // SavedSessionRow builds the catalog row for a scanned session.
@@ -114,6 +194,9 @@ func (s *Supervisor) liveSessionFiles() map[string]struct{} {
 
 // SessionListItemFrame creates one streamed saved-session catalog item.
 func SessionListItemFrame(commandID string, row any, activeSessionID *string) map[string]any {
+	if fields, ok := row.(map[string]any); ok {
+		row = savedSessionRowJSON(fields)
+	}
 	frame := map[string]any{"id": commandID, "type": "session_list_item", "command": "list_saved_sessions", "session": row}
 	if activeSessionID != nil {
 		frame["activeSessionId"] = *activeSessionID
@@ -205,6 +288,21 @@ type SavedSessionListResult struct {
 	Sessions   []map[string]any `json:"sessions"`
 	Remaining  int              `json:"remaining"`
 	NextCursor *string          `json:"nextCursor,omitempty"`
+}
+
+func (result SavedSessionListResult) MarshalJSON() ([]byte, error) {
+	var rows []savedSessionRowJSON
+	if result.Sessions != nil {
+		rows = make([]savedSessionRowJSON, len(result.Sessions))
+	}
+	for i, row := range result.Sessions {
+		rows[i] = savedSessionRowJSON(row)
+	}
+	return json.Marshal(struct {
+		Sessions   []savedSessionRowJSON `json:"sessions"`
+		Remaining  int                   `json:"remaining"`
+		NextCursor *string               `json:"nextCursor,omitempty"`
+	}{rows, result.Remaining, result.NextCursor})
 }
 
 // ScanSavedSessions scans a stable saved-session page, emitting item/progress frames as rows
@@ -307,7 +405,7 @@ func (s *Supervisor) HandleList(ctx context.Context, commandID, typeName string,
 				used[found] = true
 				summaries = append(summaries, live[found])
 			} else {
-				summaries = append(summaries, SavedSessionSummary(info))
+				summaries = append(summaries, savedSessionSummaryJSON(SavedSessionSummary(info)))
 			}
 		}
 		ledger, ledgerErr := s.rlmSpawnLedgerFor(sessionDir)
