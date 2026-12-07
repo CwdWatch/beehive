@@ -34,6 +34,9 @@ func (s *appState) hostAPI(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		rows := s.host.ProviderRows(r.Context(), mode)
+		if rows == nil {
+			rows = []ProviderRow{}
+		}
 		writeJSON(w, map[string]any{"providers": rows})
 	case "/api/harness":
 		if r.Method == http.MethodGet {
@@ -58,6 +61,9 @@ func (s *appState) hostAPI(w http.ResponseWriter, r *http.Request) {
 				w.WriteHeader(http.StatusInternalServerError)
 				_, _ = fmt.Fprint(w, e.Error())
 				return
+			}
+			if rows == nil {
+				rows = []json.RawMessage{}
 			}
 			writeJSON(w, map[string]any{"entries": rows})
 			return
