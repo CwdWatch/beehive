@@ -13,7 +13,9 @@ func TestSettingsPutDoesNotCreateAgentDirectory(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "missing")
 	state := &appState{options: WebOptions{AgentDir: dir}}
 	w := httptest.NewRecorder()
-	state.settings(w, httptest.NewRequest(http.MethodPut, "/api/settings", strings.NewReader(`{"theme":"dark"}`)))
+	r := httptest.NewRequest(http.MethodPut, "/api/settings", strings.NewReader(`{"theme":"dark"}`))
+	r.Header.Set("Content-Type", "application/json")
+	state.settings(w, r)
 	if w.Code != http.StatusInternalServerError {
 		t.Fatalf("status = %d, want 500; body %q", w.Code, w.Body.String())
 	}

@@ -17,7 +17,9 @@ func TestSettingsPutRetainsObjectOrder(t *testing.T) {
 	}
 	state := &appState{options: WebOptions{AgentDir: dir}}
 	w := httptest.NewRecorder()
-	state.settings(w, httptest.NewRequest(http.MethodPut, "/api/settings", strings.NewReader(`{"new":3}`)))
+	r := httptest.NewRequest(http.MethodPut, "/api/settings", strings.NewReader(`{"new":3}`))
+	r.Header.Set("Content-Type", "application/json")
+	state.settings(w, r)
 	if w.Code != http.StatusOK {
 		t.Fatalf("status = %d: %s", w.Code, w.Body.String())
 	}
@@ -45,7 +47,9 @@ func TestSettingsSerdeValues(t *testing.T) {
 		t.Fatalf("GET = %d %q, want %q", get.Code, get.Body.String(), wantGet)
 	}
 	w := httptest.NewRecorder()
-	state.settings(w, httptest.NewRequest(http.MethodPut, "/api/settings", strings.NewReader(`{"remove":null,"new":1e-7}`)))
+	r := httptest.NewRequest(http.MethodPut, "/api/settings", strings.NewReader(`{"remove":null,"new":1e-7}`))
+	r.Header.Set("Content-Type", "application/json")
+	state.settings(w, r)
 	want := "{\n  \"last\": -0.0,\n  \"retained\": {\n    \"n\": 1.0,\n    \"text\": \"<>& \"\n  },\n  \"new\": 1e-7\n}"
 	got, err := os.ReadFile(path)
 	if err != nil {
@@ -81,7 +85,9 @@ func TestSettingsRejectsOverflowHiddenByDuplicateKey(t *testing.T) {
 			}
 			state := &appState{options: WebOptions{AgentDir: dir}}
 			w := httptest.NewRecorder()
-			state.settings(w, httptest.NewRequest(tc.method, "/api/settings", strings.NewReader(tc.body)))
+			r := httptest.NewRequest(tc.method, "/api/settings", strings.NewReader(tc.body))
+			r.Header.Set("Content-Type", "application/json")
+			state.settings(w, r)
 			if w.Code != tc.status {
 				t.Fatalf("status = %d, want %d: %s", w.Code, tc.status, w.Body.String())
 			}
@@ -93,5 +99,35 @@ func TestSettingsRejectsOverflowHiddenByDuplicateKey(t *testing.T) {
 				t.Fatalf("stored = %s, want %s", got, tc.stored)
 			}
 		})
+	}
+}
+
+func TestSettingsPutRequiresJSONContentType(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "settings.json")
+	const stored = `{"theme":"light"}`
+	if err := os.WriteFile(path, []byte(stored), 0600); err != nil {
+		t.Fatal(err)
+	}
+	state := &appState{options: WebOptions{AgentDir: dir}}
+	w := httptest.NewRecorder()
+	state.settings(w, httptest.NewRequest(http.MethodPut, "/api/settings", strings.NewReader(`{"theme":"dark"}`)))
+	const body = "Expected request with `Content-Type: application/json`"
+	if w.Code != http.StatusUnsupportedMediaType || w.Header().Get("Content-Type") != "text/plain; charset=utf-8" || w.Body.String() != body {
+		t.Fatalf("response = %d %q %q", w.Code, w.Header().Get("Content-Type"), w.Body.String())
+	}
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != stored {
+		t.Fatalf("stored = %q, want %q", got, stored)
+	}
+	r := httptest.NewRequest(http.MethodPut, "/api/settings", strings.NewReader(`{"theme":"dark"}`))
+	r.Header.Set("Content-Type", "application/vnd.beehive+json")
+	w = httptest.NewRecorder()
+	state.settings(w, r)
+	if w.Code != http.StatusOK || w.Body.String() != `{"theme":"dark"}` {
+		t.Fatalf("vendor JSON response = %d %q", w.Code, w.Body.String())
 	}
 }

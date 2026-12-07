@@ -196,7 +196,9 @@ func TestSettingsRejectsNullPatchWithoutChangingFile(t *testing.T) {
 	}
 	s := &appState{options: WebOptions{AgentDir: dir}}
 	w := httptest.NewRecorder()
-	s.settings(w, httptest.NewRequest(http.MethodPut, "/api/settings", strings.NewReader("null")))
+	r := httptest.NewRequest(http.MethodPut, "/api/settings", strings.NewReader("null"))
+	r.Header.Set("Content-Type", "application/json")
+	s.settings(w, r)
 	got, err := os.ReadFile(path)
 	if err != nil || w.Code != http.StatusBadRequest || string(got) != string(original) {
 		t.Fatalf("status %d, file %q, error %v", w.Code, got, err)

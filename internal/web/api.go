@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"net/url"
 	"os"
@@ -105,6 +106,14 @@ func (s *appState) settings(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method != http.MethodPut {
 		http.Error(w, "method not allowed", 405)
+		return
+	}
+	contentType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || !strings.HasPrefix(contentType, "application/") ||
+		(contentType != "application/json" && !strings.HasSuffix(contentType, "+json")) {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.WriteHeader(http.StatusUnsupportedMediaType)
+		_, _ = io.WriteString(w, "Expected request with `Content-Type: application/json`")
 		return
 	}
 	var rawPatch json.RawMessage
