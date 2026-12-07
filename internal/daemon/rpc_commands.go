@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"math"
 	"sync"
 	"sync/atomic"
 
@@ -139,6 +140,24 @@ func rpcNewSession(ctx context.Context, state *RPCState, command RPCCommand) map
 	return RPCSuccess(command.ID, command.HasID, command.Command, RPCResponseData{Present: true, Value: map[string]any{"cancelled": false}})
 }
 
+type rpcModelCost struct {
+	Input      rpcModelCostFloat `json:"input"`
+	Output     rpcModelCostFloat `json:"output"`
+	CacheRead  rpcModelCostFloat `json:"cacheRead"`
+	CacheWrite rpcModelCostFloat `json:"cacheWrite"`
+	Total      rpcModelCostFloat `json:"total"`
+}
+
+type rpcModelCostFloat float64
+
+func (n rpcModelCostFloat) MarshalJSON() ([]byte, error) {
+	value := float64(n)
+	if math.IsNaN(value) || math.IsInf(value, 0) {
+		return []byte("null"), nil
+	}
+	return []byte(types.FormatSerdeJSONFloat(value)), nil
+}
+
 func rpcGetState(state *RPCState, command RPCCommand) map[string]any {
 	handle, release := state.Session.HandleLease()
 	defer release()
@@ -151,17 +170,17 @@ func rpcGetState(state *RPCState, command RPCCommand) map[string]any {
 	// provider model's baseUrl wire field.
 	model := stateSnapshot.Model
 	data["model"] = struct {
-		ID                string          `json:"id"`
-		Name              string          `json:"name"`
-		API               string          `json:"api"`
-		Provider          string          `json:"provider"`
-		BaseURL           string          `json:"base_url"`
-		Reasoning         bool            `json:"reasoning"`
-		Cost              agent.UsageCost `json:"cost"`
-		ContextWindow     uint64          `json:"contextWindow"`
-		MaxTokens         uint64          `json:"maxTokens"`
-		MaxTokensExplicit bool            `json:"maxTokensExplicit,omitempty"`
-	}{model.ID, model.Name, model.API, model.Provider, model.BaseURL, model.Reasoning, model.Cost, model.ContextWindow, model.MaxTokens, model.MaxTokensExplicit}
+		ID                string       `json:"id"`
+		Name              string       `json:"name"`
+		API               string       `json:"api"`
+		Provider          string       `json:"provider"`
+		BaseURL           string       `json:"base_url"`
+		Reasoning         bool         `json:"reasoning"`
+		Cost              rpcModelCost `json:"cost"`
+		ContextWindow     uint64       `json:"contextWindow"`
+		MaxTokens         uint64       `json:"maxTokens"`
+		MaxTokensExplicit bool         `json:"maxTokensExplicit,omitempty"`
+	}{ID: model.ID, Name: model.Name, API: model.API, Provider: model.Provider, BaseURL: model.BaseURL, Reasoning: model.Reasoning, Cost: rpcModelCost{rpcModelCostFloat(model.Cost.Input), rpcModelCostFloat(model.Cost.Output), rpcModelCostFloat(model.Cost.CacheRead), rpcModelCostFloat(model.Cost.CacheWrite), rpcModelCostFloat(model.Cost.Total)}, ContextWindow: model.ContextWindow, MaxTokens: model.MaxTokens, MaxTokensExplicit: model.MaxTokensExplicit}
 	if file := manager.GetSessionFile(); file != nil {
 		data["sessionFile"] = *file
 	}

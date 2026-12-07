@@ -50,7 +50,7 @@ func TestRPCSetModelUpdatesTurnBoundaryFacts(t *testing.T) {
 	boundary := core.NewTurnBoundaryRequests()
 	previousWindow := uint64(20000)
 	boundary.Bind(core.TurnBoundaryRuntime{ModelInfo: core.ModelInfo{ID: "old", Provider: "old"}, ContextWindow: &previousWindow})
-	initial := agent.Model{ID: "old", Name: "Old", API: "openai-completions", Provider: "old", BaseURL: "https://old.invalid", ContextWindow: 20000}
+	initial := agent.Model{ID: "old", Name: "Old", API: "openai-completions", Provider: "old", BaseURL: "https://old.invalid", ContextWindow: 20000, Cost: agent.UsageCost{Input: 1, Output: 1e-6, CacheRead: 1e15, CacheWrite: 1e16}}
 	engine := &core.SessionEngine{
 		Session:      &core.AgentSession{Agent: agent.NewAgent(agent.AgentOptions{InitialState: agent.AgentInitialState{Model: &initial}}), Session: core.NewSessionManager(dir)},
 		TurnBoundary: boundary,
@@ -68,7 +68,7 @@ func TestRPCSetModelUpdatesTurnBoundaryFacts(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if wantID == "old" && !bytes.Contains(wire, []byte(`"cost":{"input":0.0,"output":0.0,"cacheRead":0.0,"cacheWrite":0.0,"total":0.0}`)) {
+		if wantID == "old" && !bytes.Contains(wire, []byte(`"cost":{"input":1.0,"output":1e-6,"cacheRead":1000000000000000.0,"cacheWrite":1e+16,"total":0.0}`)) {
 			t.Fatalf("get_state model cost wire = %s", wire)
 		}
 		var got struct {
