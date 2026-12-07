@@ -260,6 +260,10 @@ func (w *Worker) RemoveQueuedHeartbeat(job core.AgentCronJob, route HeartbeatInb
 	if !core.IsHeartbeatCronJob(job) {
 		return
 	}
+	if route == w {
+		w.withdrawHeartbeat(job.ID, withdrawAllHeartbeatRows)
+		return
+	}
 	if route != nil {
 		route.WithdrawHeartbeat(job.ID)
 	}
