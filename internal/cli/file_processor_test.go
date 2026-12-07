@@ -12,7 +12,19 @@ import (
 
 func TestProcessFileArgumentsDirectoryDiagnostic(t *testing.T) {
 	cwd := t.TempDir()
-	_, err := ProcessFileArguments([]string{cwd}, cwd, true)
+	// Rust skips paths with zero metadata length, including empty directories on
+	// some filesystems. A child gives this directory a nonzero length.
+	if err := os.WriteFile(filepath.Join(cwd, "child"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(cwd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Size() == 0 {
+		t.Fatal("directory fixture has zero metadata length")
+	}
+	_, err = ProcessFileArguments([]string{cwd}, cwd, true)
 	want := fmt.Sprintf("Error: Could not read file %s: Is a directory (os error %d)", cwd, syscall.EISDIR)
 	if err == nil || err.Error() != want {
 		t.Fatalf("error = %v, want %s", err, want)
