@@ -73,6 +73,38 @@ def fixture_binary(target):
 
 
 class GoDependencyLicenses(unittest.TestCase):
+    def test_homebrew_candidate_installs_dependency_notices(self):
+        import re
+
+        root = Path(__file__).resolve().parents[2]
+        sys.path.insert(0, str(root / "scripts/release"))
+        from assemble_source import REQUIRED_TREE_ENTRIES, check_required_tree
+
+        formula = (root / "packaging/homebrew/Formula/beehive.rb").read_text()
+        installs = re.findall(r'^\s*libexec\.install ([^\n]+)', formula, re.MULTILINE)
+        with tempfile.TemporaryDirectory() as directory:
+            staged = Path(directory)
+            for entry in REQUIRED_TREE_ENTRIES:
+                path = staged / entry
+                if "." in path.name:
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.touch()
+                else:
+                    path.mkdir(parents=True, exist_ok=True)
+            for entry in ("LICENSE", "beehive-runtime/pyproject.toml",
+                          "beehive-runtime/src/rlm/__init__.py",
+                          "beehive-runtime/src/rlm/repl.py"):
+                path = staged / entry
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.touch()
+            for line in installs:
+                for name in re.findall(r'"([^"]+)"', line):
+                    if name == "licenses":
+                        shutil.copytree(root / name, staged / name)
+            check_required_tree(staged)
+            for name in GO_LICENSE_FILES:
+                self.assertEqual((staged / name).read_bytes(), (root / name).read_bytes())
+
     def test_go_package_includes_dependency_licenses_and_notices(self):
         root = Path(__file__).resolve().parents[2]
         sys.path.insert(0, str(root / "scripts"))

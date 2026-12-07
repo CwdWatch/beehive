@@ -41,7 +41,7 @@ class Beehive < Formula
     libexec.install "beehive"
     libexec.install "beehive-runtime", "skills", "workflows", "plugins"
     libexec.install "models.bundled.json", "mcp-services.bundled.json"
-    libexec.install "LICENSE", "README.md"
+    libexec.install "LICENSE", "README.md", "licenses"
     bin.install_symlink libexec/"beehive"
   end
 
