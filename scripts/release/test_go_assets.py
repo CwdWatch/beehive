@@ -375,6 +375,12 @@ class SourceTreeInputs(unittest.TestCase):
                     with self.assertRaises(SystemExit):
                         check_required_tree(root)
                     path.touch()
+            (root / "LICENSE").unlink()
+            (root / "LICENSE").mkdir()
+            with self.assertRaises(SystemExit):
+                check_required_tree(root)
+            (root / "LICENSE").rmdir()
+            (root / "LICENSE").touch()
             (root / "go.mod").unlink()
             with self.assertRaises(SystemExit):
                 check_required_tree(root)
