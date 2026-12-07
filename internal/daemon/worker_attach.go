@@ -17,8 +17,8 @@ type attachInputSnapshot struct {
 	summary       summaryInputSnapshot
 	connection    capturedConnectionState
 	messages      []json.RawMessage
-	historyBefore any
-	lastUser      any
+	historyBefore *string
+	lastUser      *uint64
 }
 
 // attachInputsCapture resolves model metadata before taking the worker lock,
@@ -33,7 +33,8 @@ func (w *Worker) attachInputsCapture(clientCaps []string) attachInputSnapshot {
 		}
 		var core SessionCore
 		var messages []json.RawMessage
-		var historyBefore, lastUser any
+		var historyBefore *string
+		var lastUser *uint64
 		if w.Core != nil {
 			core = *w.Core
 			messages = []json.RawMessage{}

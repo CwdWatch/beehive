@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -74,6 +75,53 @@ func TestHandleAttachEmptyStoreMessagesAndReplay(t *testing.T) {
 	}
 	if string(data["replay"]) != `{"status":"complete","fromSequence":4,"toSequence":4,"fromCursor":{"generation":"generation","sequence":4},"toCursor":{"generation":"generation","sequence":4}}` {
 		t.Errorf("replay = %s", data["replay"])
+	}
+}
+
+func TestHandleAttachBoundedWindowOmitsAbsentPromptTime(t *testing.T) {
+	store := &SessionFile{Header: SessionHeader{ID: "session"}}
+	var previous *string
+	for i := 0; i < 513; i++ {
+		id := fmt.Sprintf("m%03d", i)
+		store.appendIndexedEntry(SessionStoreEntry{
+			Type: "message", ID: id, ParentID: previous,
+			Fields: map[string]json.RawMessage{"message": json.RawMessage(`{"role":"assistant","content":"reply"}`)},
+		})
+		previous = &id
+	}
+	store.LeafID = *previous
+	w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
+	w.Core.Created = true
+	w.Core.Store = store
+	w.Core.Generation = "generation"
+	w.Core.LastEventSequence = 4
+	response := w.HandleAttach(json.RawMessage(`{"capabilities":["windowed_snapshot","slim_attach"],"resumeCursor":{"generation":"generation","sequence":4}}`))
+	if !response.Success {
+		t.Fatalf("attach failed: %#v", response)
+	}
+	encoded, err := json.Marshal(response.Data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var data struct {
+		Snapshot map[string]json.RawMessage `json:"snapshot"`
+		Replay   json.RawMessage            `json:"replay"`
+	}
+	if err := json.Unmarshal(encoded, &data); err != nil {
+		t.Fatal(err)
+	}
+	if string(data.Snapshot["historyBeforeEntryId"]) != `"m001"` {
+		t.Errorf("history cursor = %s", data.Snapshot["historyBeforeEntryId"])
+	}
+	var messages []json.RawMessage
+	if err := json.Unmarshal(data.Snapshot["messages"], &messages); err != nil || len(messages) != 512 {
+		t.Errorf("window has %d messages, err %v", len(messages), err)
+	}
+	if _, present := data.Snapshot["lastUserPromptMs"]; present {
+		t.Errorf("absent prompt time serialized as %s", data.Snapshot["lastUserPromptMs"])
+	}
+	if string(data.Replay) != `{"status":"complete","fromSequence":4,"toSequence":4,"fromCursor":{"generation":"generation","sequence":4},"toCursor":{"generation":"generation","sequence":4}}` {
+		t.Errorf("replay = %s", data.Replay)
 	}
 }
 
