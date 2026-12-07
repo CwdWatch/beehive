@@ -349,6 +349,10 @@ func captureSessionSummaryInputs(inputs *summaryInputSnapshot, store *SessionFil
 	}
 	headerTimestamp := store.Header.Timestamp
 	stored.Created = &headerTimestamp
+	if store.Header.ParentSession != nil {
+		parent := *store.Header.ParentSession
+		stored.ParentSessionPath = &parent
+	}
 	path := store.Path
 	stored.SessionFile = &path
 	if timestamp := store.ScanMessageScalars().LastTimestampMS; timestamp != nil {
@@ -357,14 +361,6 @@ func captureSessionSummaryInputs(inputs *summaryInputSnapshot, store *SessionFil
 	}
 	if store.Path != "" {
 		if info, ok := ReadSessionInfo(path); ok {
-			if info.Created != "" {
-				created := info.Created
-				stored.Created = &created
-			}
-			if info.ParentSessionPath != nil {
-				parent := *info.ParentSessionPath
-				stored.ParentSessionPath = &parent
-			}
 			if info.Model != nil {
 				stored.PersistedModel = rawJSON(map[string]string{"provider": info.Model[0], "id": info.Model[1]})
 			}
