@@ -42,8 +42,14 @@ func RPCError(id any, hasID bool, command, message string) map[string]any {
 	return out
 }
 func RPCParseLine(line string) RPCParsedLine {
+	var rawLine json.RawMessage
+	if err := json.Unmarshal([]byte(strings.TrimSpace(line)), &rawLine); err != nil {
+		return RPCParsedLine{ParseError: RPCError(nil, false, "parse", fmt.Sprintf("Failed to parse command: %v", err))}
+	}
 	var decoded any
-	if err := json.Unmarshal([]byte(strings.TrimSpace(line)), &decoded); err != nil {
+	decoder := json.NewDecoder(strings.NewReader(string(rawLine)))
+	decoder.UseNumber()
+	if err := decoder.Decode(&decoded); err != nil {
 		return RPCParsedLine{ParseError: RPCError(nil, false, "parse", fmt.Sprintf("Failed to parse command: %v", err))}
 	}
 	payload, ok := decoded.(map[string]any)

@@ -16,6 +16,20 @@ func TestRPCParseLineUsesShapeErrorForValidNonObjectJSON(t *testing.T) {
 	}
 }
 
+func TestRPCParseLinePreservesPayloadNumbers(t *testing.T) {
+	parsed := RPCParseLine(`{"type":"mutate_queued_message","index":9007199254740993,"mutation":{"direction":-1,"values":[9007199254740995]}}`)
+	if parsed.Command == nil {
+		t.Fatalf("parse result = %#v", parsed)
+	}
+	want := map[string]any{
+		"type": "mutate_queued_message", "index": json.Number("9007199254740993"),
+		"mutation": map[string]any{"direction": json.Number("-1"), "values": []any{json.Number("9007199254740995")}},
+	}
+	if !reflect.DeepEqual(parsed.Command.Payload, want) {
+		t.Fatalf("payload = %#v, want %#v", parsed.Command.Payload, want)
+	}
+}
+
 func TestRPCResponseEchoesLargeNumericIDs(t *testing.T) {
 	parsed := RPCParseLine(`{"id":{"sequence":9007199254740993},"type":"test"}`)
 	if parsed.Command == nil {
