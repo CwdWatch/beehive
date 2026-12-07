@@ -260,9 +260,6 @@ func (s *Supervisor) executeSavedSessionClientCommand(request clientCommandConte
 			}
 			s.PushRosterUpdate(changed, removed)
 		}
-		if !result.OK {
-			return ClientDispatchResult{Frames: [][]byte{marshalClientFailure(id, kind, result.Error)}}, true
-		}
 		return ClientDispatchResult{Frames: [][]byte{marshalClientResponse(id, kind, true, result, "")}}, true
 	default:
 		return ClientDispatchResult{}, false
