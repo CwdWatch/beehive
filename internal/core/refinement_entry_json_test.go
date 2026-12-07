@@ -1,0 +1,47 @@
+package core
+
+import (
+	"os"
+	"strings"
+	"testing"
+)
+
+// Based on the Rust refinement state_round_trips_and_degrades_gracefully entry fixture.
+func TestHarnessEntryPreservesNestedJSONOrderOnUpdate(t *testing.T) {
+	dir := t.TempDir()
+	fixture := `{"schema":1,"entries":{"memory":{"m1":{"id":"m1","kind":"memory","title":"Entry m1","content":"a fact","path":"/h/m1","scope":"global","reference":{"z":1,"a":{"y":2,"b":3}},"arguments":{"z":[{"y":1,"a":2}],"a":0},"metadata":{"z":1,"a":2},"source":"test","created_at":"2024-01-01T00:00:00.000Z","updated_at":"2024-01-01T00:00:00.000Z","version":1}}},"refinements":[]}`
+	if err := os.WriteFile(GetHarnessStatePath(dir), []byte(fixture), 0600); err != nil {
+		t.Fatal(err)
+	}
+	_, path, err := UpdateHarnessState(dir, HarnessScopeGlobal, func(state *HarnessState) bool {
+		entry := state.Entries[RefinementKindMemory]["m1"]
+		entry.Title = "updated"
+		entry.Metadata["new"] = true
+		state.Entries[RefinementKindMemory]["m1"] = entry
+		return true
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(data)
+	for _, want := range []string{`"reference": {
+          "z": 1,
+          "a": {
+            "y": 2,
+            "b": 3`, `"arguments": {
+          "z": [
+            {
+              "y": 1,
+              "a": 2`, `"metadata": {
+          "z": 1,
+          "a": 2,
+          "new": true`} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("missing ordered fields %s in %s", want, text)
+		}
+	}
+}

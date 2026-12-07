@@ -63,6 +63,7 @@ type HarnessEntry struct {
 	CreatedAt string         `json:"created_at"`
 	UpdatedAt string         `json:"updated_at"`
 	Version   uint64         `json:"version"`
+	jsonOrder harnessEntryJSONOrder
 }
 type HarnessRefinementEvent struct {
 	ID        string   `json:"id"`
