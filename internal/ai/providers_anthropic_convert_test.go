@@ -1,6 +1,27 @@
 package ai
 
-import "testing"
+import (
+	"encoding/json"
+	"reflect"
+	"testing"
+)
+
+func TestAnthropicOpaqueContentCanonicalText(t *testing.T) {
+	block := UserContentBlock{Type: "custom", Raw: json.RawMessage(`{ "z": 1, "type": "custom", "a": "x" }`)}
+	wantText := `{"z":1,"type":"custom","a":"x"}`
+	wantBlock := map[string]any{"type": "text", "text": wantText}
+	if got := convertAnthropicBlocksArray([]UserContentBlock{block}); !reflect.DeepEqual(got, []any{wantBlock}) {
+		t.Errorf("user blocks = %#v, want %#v", got, []any{wantBlock})
+	}
+	if got := convertContentBlocks([]UserContentBlock{block}); got != wantText {
+		t.Errorf("tool text = %#v, want %q", got, wantText)
+	}
+	image := UserContentBlock{Type: "image", MimeType: "image/png", Data: "AA=="}
+	want := []any{wantBlock, map[string]any{"type": "image", "source": map[string]any{"type": "base64", "media_type": "image/png", "data": "AA=="}}}
+	if got := convertContentBlocks([]UserContentBlock{block, image}); !reflect.DeepEqual(got, want) {
+		t.Errorf("tool blocks = %#v, want %#v", got, want)
+	}
+}
 
 func TestNormalizeAnthropicToolCallID(t *testing.T) {
 	if got := normalizeToolCallID("abc:汉"); got != "abc__" {

@@ -121,7 +121,7 @@ func TestConvertOpenAICompletionMessagesPreservesOpaqueUserBlock(t *testing.T) {
 	}}}
 	got := ConvertOpenAICompletionMessages(model, ctx, OpenAICompatSettings{})
 	blocks, ok := got[0]["content"].([]map[string]any)
-	if len(got) != 1 || !ok || len(blocks) != 1 || blocks[0]["text"] != `{"type":"custom","value":"x"}` {
+	if len(got) != 1 || !ok || len(blocks) != 1 || blocks[0]["text"] != `{"value":"x","type":"custom"}` {
 		t.Fatalf("opaque content was not serialized as text: %#v", got)
 	}
 }

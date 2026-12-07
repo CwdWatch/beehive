@@ -419,7 +419,7 @@ func fauxUserBlockText(b types.UserContentBlock) string {
 		return fmt.Sprintf("[video:%s:%d]", b.MimeType, len(b.Data))
 	default:
 		if len(b.Raw) > 0 {
-			return string(b.Raw)
+			return opaqueUserContentText(b.Raw)
 		}
 		return ""
 	}

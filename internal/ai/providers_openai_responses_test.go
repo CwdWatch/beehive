@@ -131,7 +131,7 @@ func TestConvertResponsesMessagesCompactsOpaqueUserContent(t *testing.T) {
 	model := Model{ID: "m", Provider: "openai", Api: "openai-responses"}
 	context := Context{Messages: []types.Message{{
 		Role: "user",
-		User: &types.UserMessage{Content: types.UserContent{Blocks: []types.UserContentBlock{{Raw: json.RawMessage(`{ "value": "x", "type": "custom" }`)}}}},
+		User: &types.UserMessage{Content: types.UserContent{Blocks: []types.UserContentBlock{{Raw: json.RawMessage("{ \"z\": 1e+00, \"type\": \"custom\", \"label\": \"\u2028\", \"a\": 2 }")}}}},
 	}}}
 	got := ConvertResponsesMessagesForModel(model, context, []string{"openai"}, true)
 	if len(got) != 1 {
@@ -140,7 +140,7 @@ func TestConvertResponsesMessagesCompactsOpaqueUserContent(t *testing.T) {
 	message := got[0].(map[string]any)
 	content := message["content"].([]any)
 	block := content[0].(map[string]any)
-	if block["type"] != "input_text" || block["text"] != `{"type":"custom","value":"x"}` {
+	if block["type"] != "input_text" || block["text"] != "{\"z\":1.0,\"type\":\"custom\",\"label\":\"\u2028\",\"a\":2}" {
 		t.Fatalf("opaque block was not compacted: %#v", block)
 	}
 }

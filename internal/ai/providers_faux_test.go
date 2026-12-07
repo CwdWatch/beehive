@@ -8,6 +8,20 @@ import (
 	"github.com/csmoke66/beehive/internal/types"
 )
 
+func TestFauxUserBlockTextUsesCanonicalPayload(t *testing.T) {
+	for _, tc := range []struct{ raw, want string }{
+		{`{ "type": "other", "value": "<x>" }`, `{"type":"other","value":"<x>"}`},
+	} {
+		var block types.UserContentBlock
+		if err := json.Unmarshal([]byte(tc.raw), &block); err != nil {
+			t.Fatal(err)
+		}
+		if got := fauxUserBlockText(block); got != tc.want {
+			t.Errorf("fauxUserBlockText(%s) = %q, want %q", tc.raw, got, tc.want)
+		}
+	}
+}
+
 func TestParseFauxScriptResponsesAndToolUseInference(t *testing.T) {
 	script, err := ParseFauxScript(json.RawMessage(`{"modelId":"fixture","responses":[{"content":[{"type":"thinking","thinking":"plan"},{"type":"toolCall","name":"lookup","arguments":{"q":"x"}}]}]}`))
 	if err != nil {

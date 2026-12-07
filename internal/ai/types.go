@@ -146,5 +146,5 @@ func UserBlockPayloadFor(block types.UserContentBlock) UserBlockPayload {
 	if err != nil {
 		return UserBlockPayload{Kind: "opaque", Opaque: fmt.Sprintf("{\"serialize_error\": %q}", err.Error())}
 	}
-	return UserBlockPayload{Kind: "opaque", Opaque: string(raw)}
+	return UserBlockPayload{Kind: "opaque", Opaque: opaqueUserContentText(raw)}
 }

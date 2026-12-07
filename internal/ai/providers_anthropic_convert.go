@@ -34,7 +34,7 @@ func convertAnthropicBlocksArray(content []UserContentBlock) []any {
 		case "video":
 			blocks = append(blocks, map[string]any{"type": "text", "text": "(video omitted: this provider does not support video input)"})
 		default:
-			blocks = append(blocks, map[string]any{"type": "text", "text": SanitizeSurrogates(string(b.Raw))})
+			blocks = append(blocks, map[string]any{"type": "text", "text": SanitizeSurrogates(opaqueUserContentText(b.Raw))})
 		}
 	}
 	return blocks
@@ -59,7 +59,7 @@ func convertContentBlocks(content []UserContentBlock) any {
 			case "video":
 				parts = append(parts, "(video omitted: this provider does not support video input)")
 			default:
-				parts = append(parts, string(b.Raw))
+				parts = append(parts, opaqueUserContentText(b.Raw))
 			}
 		}
 		return SanitizeSurrogates(strings.Join(parts, "\n"))
@@ -77,7 +77,7 @@ func convertContentBlocks(content []UserContentBlock) any {
 			blocks = append(blocks, map[string]any{"type": "text", "text": "(video omitted: this provider does not support video input)"})
 			hasText = true
 		default:
-			blocks = append(blocks, map[string]any{"type": "text", "text": SanitizeSurrogates(string(b.Raw))})
+			blocks = append(blocks, map[string]any{"type": "text", "text": SanitizeSurrogates(opaqueUserContentText(b.Raw))})
 			hasText = true
 		}
 	}
