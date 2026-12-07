@@ -91,4 +91,31 @@ func TestRPCExportSessionUsesEditedSystemPrompt(t *testing.T) {
 	if exported.SystemPrompt == nil || *exported.SystemPrompt != "edited prompt" {
 		t.Fatalf("exported system prompt = %v, want edited prompt", exported.SystemPrompt)
 	}
+
+	// Sessions without prompt segments still export the engine's base prompt.
+	engine.Session.PromptSegments = nil
+	response, _ = rpcExportSession(context.Background(), &RPCState{Session: session}, RPCCommand{
+		Command: "export_html", Payload: map[string]any{"outputPath": outputPath},
+	})
+	if response["success"] != true {
+		t.Fatalf("export failed: %#v", response)
+	}
+	htmlBytes, err = os.ReadFile(exportedPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	html = string(htmlBytes)
+	start = strings.Index(html, marker) + len(marker)
+	end = strings.Index(html[start:], "</script>")
+	raw, err = base64.StdEncoding.DecodeString(strings.TrimSpace(html[start : start+end]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	exported = core.SessionExportData{}
+	if err := json.Unmarshal(raw, &exported); err != nil {
+		t.Fatal(err)
+	}
+	if exported.SystemPrompt == nil || *exported.SystemPrompt != stalePrompt {
+		t.Fatalf("exported system prompt = %v, want %q", exported.SystemPrompt, stalePrompt)
+	}
 }

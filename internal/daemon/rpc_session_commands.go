@@ -346,6 +346,9 @@ func rpcExportSession(ctx context.Context, state *RPCState, command RPCCommand) 
 	}
 	tools := handle.Engine.Session.ExportTools()
 	systemPrompt := handle.Engine.Session.TryEditedSystemPrompt()
+	if systemPrompt == nil {
+		systemPrompt = &handle.Engine.SystemPrompt
+	}
 	data := core.SessionExportData{Header: header, Entries: entries, LeafID: manager.GetLeafID(), SystemPrompt: systemPrompt, Tools: tools}
 	var outputPath *string
 	if output, ok := command.Payload["outputPath"].(string); ok {
