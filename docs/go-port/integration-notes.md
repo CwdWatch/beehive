@@ -97,6 +97,13 @@ the extracted binary reported `1.2.3` and passed the worker verifier. This
 run did not cover the packaged Python verifier, first-time bootstrap, browser
 checks, or hosted native targets.
 
+At `311910073`, the checksum-verified Linux x86-64 package
+(`06685fd883c3256d61695fbf232b7990c31a5a00096a1261b7f38387e4d740b0`) passed both
+packaged Chromium scripts: daemon restart and session recovery, browser-owned
+no-session cleanup, and direct and alternate saved-session continuation. This
+was a local test using cached Chromium and a throwaway daemon, not a hosted
+native run or a packaged Python bootstrap check.
+
 ## Cutover checklist
 
 This checklist maps to PLAN.md's Compatibility requirements. A checked item records
