@@ -140,12 +140,25 @@ func (e *AgentSessionEngine) EnsureCoreSessionAsync(ctx context.Context, model t
 		return errors.New("session engine is closed")
 	}
 	e.buildMu.Lock()
+	if e.closed.Load() {
+		e.buildMu.Unlock()
+		return errors.New("session engine is closed")
+	}
 	build, adopt := e.coreSessionBuilder, e.adoptCoreSession
-	e.buildMu.Unlock()
 	if build == nil {
+		e.buildMu.Unlock()
 		return errors.New("core session builder is not configured")
 	}
-	_, err := e.Session(ctx, func(ctx context.Context) (any, error) {
+	buildCtx, cancel := context.WithCancel(ctx)
+	e.buildCancel = cancel
+	e.buildMu.Unlock()
+	defer func() {
+		e.buildMu.Lock()
+		e.buildCancel = nil
+		e.buildMu.Unlock()
+		cancel()
+	}()
+	_, err := e.Session(buildCtx, func(ctx context.Context) (any, error) {
 		built, err := build(ctx, model)
 		if err != nil {
 			return nil, err

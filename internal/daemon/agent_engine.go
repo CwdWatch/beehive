@@ -41,6 +41,7 @@ type AgentSessionEngine struct {
 	sessionBuildMu          sync.Mutex
 	session                 any
 	building                *sessionBuild
+	buildCancel             context.CancelFunc
 	seats                   atomic.Uint64
 	closed                  atomic.Bool
 	quotaMu                 sync.Mutex
@@ -277,8 +278,13 @@ func (e *AgentSessionEngine) QuotaPark() *QuotaParkState {
 
 // Close prevents admission of new turn seats.
 func (e *AgentSessionEngine) Close() {
-	e.sessionBuildMu.Lock()
+	e.buildMu.Lock()
 	e.closed.Store(true)
+	if e.buildCancel != nil {
+		e.buildCancel()
+	}
+	e.buildMu.Unlock()
+	e.sessionBuildMu.Lock()
 	e.ClearInbox()
 	e.MarkSessionClosed()
 	e.AbortInFlightTurn()
