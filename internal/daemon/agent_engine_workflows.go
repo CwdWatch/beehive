@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/csmoke66/beehive/internal/core"
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 // LoadWorkflow resolves a workflow using the session's project and user scopes.
@@ -31,6 +32,9 @@ func (e *AgentSessionEngine) registerWorkflowHostHandlers(handlers *core.HostReq
 	}
 	link := e.link
 	handlers.Register("rlm.workflows.run", func(request core.HostRequestPayload) (json.RawMessage, error) {
+		if err := types.ValidateSerdeJSONNumbers(request.Data); err != nil {
+			return nil, fmt.Errorf("invalid workflow request number: %w", err)
+		}
 		var data map[string]any
 		decoder := json.NewDecoder(bytes.NewReader(request.Data))
 		decoder.UseNumber()

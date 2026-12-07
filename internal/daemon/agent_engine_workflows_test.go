@@ -152,3 +152,25 @@ func TestTargetedWorkflowHostPreservesOutputOrderAndNumbers(t *testing.T) {
 		t.Fatalf("output = %s", result)
 	}
 }
+
+func TestWorkflowHostRejectsOutOfRangeEnvelopeNumbers(t *testing.T) {
+	dir := t.TempDir()
+	link := NewSupervisorLink(filepath.Join(dir, "missing"))
+	host := NewSupervisorChildSessions(link, dir, "parent", "")
+	engine := &AgentSessionEngine{children: host, link: link, lifecycle: NewEngineLifecycle(dir)}
+	var handlers core.HostRequestHandlers
+	engine.registerWorkflowHostHandlers(&handlers, "parent")
+	handler, ok := handlers.Get("rlm.workflows.run")
+	if !ok {
+		t.Fatal("missing handler")
+	}
+	for _, target := range []string{"", `,"targetSession":"other"`} {
+		for _, metadata := range []string{`,"extra":{"n":1e400}`, `,"extra":1e400,"extra":1`} {
+			request := `{"name":"fixture","input":{}` + target + metadata + `}`
+			_, err := handler(core.HostRequestPayload{Data: json.RawMessage(request)})
+			if err == nil || !strings.Contains(err.Error(), "invalid workflow request number") {
+				t.Errorf("request %s: got %v", request, err)
+			}
+		}
+	}
+}
