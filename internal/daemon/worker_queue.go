@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"time"
@@ -220,6 +221,7 @@ func parsePromptImages(payload json.RawMessage) []PromptImage {
 }
 
 func parseCustomMessage(value json.RawMessage) (json.RawMessage, error) {
+	value = bytes.TrimSpace(value)
 	if len(value) == 0 || string(value) == "null" {
 		return nil, nil
 	}
@@ -230,7 +232,10 @@ func parseCustomMessage(value json.RawMessage) (json.RawMessage, error) {
 	if json.Unmarshal(value, &message) != nil || message.Role != "custom" || message.CustomType == "" {
 		return nil, fmt.Errorf("Invalid customMessage: expected a custom message object with a customType")
 	}
-	return append(json.RawMessage(nil), value...), nil
+	if err := types.ValidateSerdeJSONNumbers(value); err != nil {
+		return nil, err
+	}
+	return types.NormalizeSerdeJSONValue(value)
 }
 
 func gatherDeliveryBatch(core *SessionCore, lane Lane) []QueuedItem {
