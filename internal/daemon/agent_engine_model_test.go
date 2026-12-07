@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -24,6 +25,38 @@ func TestDaemonSwitchThinkingLevelUpdatesLiveAgent(t *testing.T) {
 	}
 	if !engine.SwitchThinkingLevel("low") || loop.State().ThinkingLevel != agent.ThinkingLevel("low") {
 		t.Fatalf("live thinking level = %q, want low", loop.State().ThinkingLevel)
+	}
+}
+
+func TestDaemonRejectedModelSwitchPreservesSelection(t *testing.T) {
+	for _, direct := range []bool{false, true} {
+		t.Run(fmt.Sprintf("resolved=%v", direct), func(t *testing.T) {
+			previous := types.Model{ID: "previous", Provider: "fixture", Api: "openai-completions", Reasoning: true}
+			next := types.Model{ID: "next", Provider: "fixture", Api: "openai-completions"}
+			engine := &AgentSessionEngine{
+				config:         AgentEngineConfig{CWD: t.TempDir(), AgentDir: t.TempDir()},
+				modelSelection: NewModelSelectionState(EngineModelSelection{Provider: &previous.Provider, Model: &previous.ID}),
+				modelRegistry:  core.NewModelRegistry([]types.Model{previous, next}, nil),
+				modelApply:     func(types.Model, string) error { return fmt.Errorf("installation rejected") },
+			}
+			engine.modelSelection.CacheEffectiveThinking("high")
+			var success bool
+			if direct {
+				success = engine.switchResolvedModel(next)
+			} else {
+				success = engine.SwitchModel(EngineModelSelection{Provider: &next.Provider, Model: &next.ID})
+			}
+			if success {
+				t.Fatal("switch succeeded despite rejected installation")
+			}
+			selection := engine.modelSelection.Current()
+			if *selection.Provider != previous.Provider || *selection.Model != previous.ID {
+				t.Fatalf("rejected switch changed selection: %+v", selection)
+			}
+			if level, ok := engine.modelSelection.EffectiveThinking(); !ok || level != "high" {
+				t.Fatalf("rejected switch changed cached thinking: %q, %v", level, ok)
+			}
+		})
 	}
 }
 

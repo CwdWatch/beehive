@@ -103,6 +103,16 @@ func mergeModelSelection(current *EngineModelSelection, update EngineModelSelect
 	}
 }
 
+func (s *ModelSelectionState) restoreSelection(selection EngineModelSelection, thinking string, cached bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.current = cloneModelSelection(selection)
+	s.effectiveThinking = nil
+	if cached {
+		s.effectiveThinking = &thinking
+	}
+}
+
 // Restore resets to the create-time fallback and invalidates model-specific thinking resolution.
 func (s *ModelSelectionState) Restore() {
 	s.mu.Lock()

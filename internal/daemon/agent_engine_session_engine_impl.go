@@ -861,7 +861,15 @@ func (e *AgentSessionEngine) SetModelApply(apply func(types.Model, string) error
 }
 
 // SwitchModel validates, installs the provider target, then updates the live session model.
-func (e *AgentSessionEngine) SwitchModel(selection EngineModelSelection) bool {
+func (e *AgentSessionEngine) SwitchModel(selection EngineModelSelection) (success bool) {
+	previous := e.modelSelection.Current()
+	thinking, cached := e.modelSelection.EffectiveThinking()
+	defer func() {
+		if !success {
+			e.modelSelection.restoreSelection(previous, thinking, cached)
+			e.syncChildModelPolicy()
+		}
+	}()
 	if selection.Provider != nil && selection.Model != nil {
 		e.modelRegistryMu.RLock()
 		registry := e.modelRegistry
@@ -878,7 +886,15 @@ func (e *AgentSessionEngine) SwitchModel(selection EngineModelSelection) bool {
 	return e.switchResolvedModel(model)
 }
 
-func (e *AgentSessionEngine) switchResolvedModel(model types.Model) bool {
+func (e *AgentSessionEngine) switchResolvedModel(model types.Model) (success bool) {
+	previous := e.modelSelection.Current()
+	thinking, cached := e.modelSelection.EffectiveThinking()
+	defer func() {
+		if !success {
+			e.modelSelection.restoreSelection(previous, thinking, cached)
+			e.syncChildModelPolicy()
+		}
+	}()
 	e.ConfigureModel(EngineModelSelection{Provider: &model.Provider, Model: &model.ID})
 	handles := e.LiveHandles()
 	var loopModel agent.Model
