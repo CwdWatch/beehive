@@ -187,9 +187,14 @@ of the historical local results substitutes for candidate or hosted verification
   envelopes. The private worker does not negotiate that version; the matrix
   checked that it still requires the worker identity. This is not a cross-binary
   integration run.
+- [x] Local Linux x86-64: `list --socket <private socket> --json` returned
+  an empty session list in both directions, with the Go CLI paired with a
+  prebuilt Rust supervisor and the Rust CLI paired with a Go supervisor built
+  during the `bba00a0e2` batch. Both supervisors used throwaway state with the
+  web listener disabled. Only the empty-list command was exercised.
 - [ ] Verify remaining RPC, MCP, provider HTTP, and web HTTP/WebSocket variants
-  against their Rust counterparts, and exercise real cross-binary daemon
-  compatibility. Focused fixtures do not establish protocol-wide parity.
+  against Rust, including cross-binary commands that attach to or manage
+  sessions. The empty-list check does not establish protocol-wide parity.
 
 ### Python runtime and web
 
