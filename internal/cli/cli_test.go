@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/csmoke66/beehive/internal/types"
@@ -21,6 +22,19 @@ func TestInitialMessageOrderAndConsumption(t *testing.T) {
 		t.Fatalf("remaining: %v", messages)
 	}
 }
+func TestPromptWordsDoNotBypassCwdValidation(t *testing.T) {
+	t.Setenv(EnvAgentDir, t.TempDir())
+	missing := filepath.Join(t.TempDir(), "missing")
+	for _, word := range []string{"version", "models"} {
+		t.Run(word, func(t *testing.T) {
+			_, err := mainImplWithRuntime([]string{word, "--cwd", missing}, nil)
+			if err == nil || !strings.HasPrefix(err.Error(), "Cannot use cwd "+missing+": ") {
+				t.Fatalf("error = %v, want cwd validation error", err)
+			}
+		})
+	}
+}
+
 func TestGlobalFlagCommandRotation(t *testing.T) {
 	got := RotateGlobalFlagsBeforeCommand([]string{"--cwd", "/work", "sessions", "--json"}, map[string]bool{"sessions": true}, nil)
 	want := []string{"sessions", "--json", "--cwd", "/work"}

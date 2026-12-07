@@ -57,17 +57,6 @@ func mainImplWithRuntime(args []string, runtime Runtime) (int, error) {
 		fmt.Printf("kernel python: %s\n", python)
 		return 0, nil
 	}
-	if len(args) > 0 && args[0] == "version" {
-		fmt.Println(version)
-		return 0, nil
-	}
-	if len(args) > 0 && args[0] == "models" {
-		search := ""
-		if len(args) > 1 {
-			search = args[len(args)-1]
-		}
-		return RunListModels(search), nil
-	}
 	publicCommand := handlePublicCommand(args)
 	if publicCommand.Handled {
 		if publicCommand.ExitCode != nil {
