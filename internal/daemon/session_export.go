@@ -12,7 +12,7 @@ import (
 )
 
 // exportHTMLSnapshot snapshots a persisted session for HTML export.
-func exportHTMLSnapshot(store *SessionFile, systemPrompt *string, tools []json.RawMessage, rendered any, outputPath *string) (string, error) {
+func exportHTMLSnapshot(store *SessionFile, leaf, systemPrompt *string, tools []json.RawMessage, rendered any, outputPath *string) (string, error) {
 	header, err := json.Marshal(store.Header)
 	if err != nil {
 		return "", err
@@ -51,10 +51,7 @@ func exportHTMLSnapshot(store *SessionFile, systemPrompt *string, tools []json.R
 		}
 		entries = append(entries, raw)
 	}
-	var leaf *string
-	if store.LeafID != "" {
-		leaf = &store.LeafID
-	}
+
 	return core.ExportSessionToHTML(core.SessionExportData{Header: header, Entries: entries, LeafID: leaf, SystemPrompt: systemPrompt, Tools: tools, RenderedTools: rendered}, store.Path, outputPath)
 }
 

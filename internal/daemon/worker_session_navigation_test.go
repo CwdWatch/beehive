@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"testing"
 )
@@ -27,5 +28,45 @@ func TestSwitchSessionRejectsEmptyCWDOverrideBeforeTeardown(t *testing.T) {
 	}
 	if worker.Core.Store != current || worker.Core.CWD != dir {
 		t.Fatal("failed preparation changed the active session")
+	}
+}
+
+func TestContextTreeWindowPreservesEmptyLeafSelection(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "session.jsonl")
+	data := `{"type":"session","id":"s","timestamp":"t","cwd":"/"}
+{"type":"message","id":"","timestamp":"t","message":{"role":"assistant","content":[],"usage":{"input":20,"totalTokens":20}}}
+`
+	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name  string
+		leaf  *string
+		input uint64
+	}{
+		{name: "cleared", input: 0},
+		{name: "empty ID", leaf: new(string), input: 20},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store, err := OpenSessionFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := store.BranchTo(tc.leaf); err != nil {
+				t.Fatal(err)
+			}
+			store.SetWindowView(SessionWindowView{LoadedEntries: 1})
+			worker := NewWorker(WorkerConfig{ActiveSessionID: "s"}, nil)
+			worker.Engine = &AgentSessionEngine{config: AgentEngineConfig{FauxScript: new(`{"responses":["ok"]}`)}, modelSelection: &ModelSelectionState{}}
+			worker.Core.Store, worker.Core.Created = store, true
+			response := worker.HandleGetContextTree()
+			if !response.Success {
+				t.Fatalf("context tree failed: %#v", response)
+			}
+			usage := response.Data.(map[string]any)["contextUsage"].(map[string]any)
+			if usage["tokens"] != tc.input {
+				t.Fatalf("context usage = %#v, want tokens %d", usage, tc.input)
+			}
+		})
 	}
 }

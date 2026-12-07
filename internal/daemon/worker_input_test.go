@@ -840,6 +840,33 @@ func TestWorkerGetMessagesPagesAcrossHistoryWindow(t *testing.T) {
 	}
 }
 
+func TestWorkerGetMessagesHydrationPreservesClearedLeaf(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "history.jsonl")
+	data := `{"type":"session","id":"history","timestamp":"t","cwd":"/"}` + "\n" +
+		`{"type":"message","id":"","timestamp":"t","message":{"role":"user","content":"hidden"}}` + "\n"
+	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	store, err := OpenSessionFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.SetWindowView(SessionWindowView{LoadedEntries: len(store.Entries), RetainedIDs: map[string]bool{"": true}})
+	t.Cleanup(store.ClearWindowView)
+	if err := store.BranchTo(nil); err != nil {
+		t.Fatal(err)
+	}
+	worker := NewWorker(WorkerConfig{}, nil)
+	worker.Core.Created, worker.Core.Store = true, store
+	response := worker.HandleGetMessages(json.RawMessage(`{"page":{"from":"start","limit":10}}`))
+	if !response.Success {
+		t.Fatal(responseError(response))
+	}
+	if messages := response.Data.(map[string]any)["messages"].([]json.RawMessage); len(messages) != 0 {
+		t.Fatalf("cleared branch exposed messages: %s", messages)
+	}
+}
+
 func TestWorkerGetMessagesElidesImagesOnRequest(t *testing.T) {
 	store := NewSessionFile(t.TempDir(), nil, 0)
 	store.AppendMessage(json.RawMessage(`{"role":"toolResult","content":[{"type":"image","data":"abc","mimeType":"image/png"}]}`), "2026-01-01T00:00:00.000Z")

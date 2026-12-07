@@ -341,9 +341,11 @@ func (w *Worker) HandleExportHTML(ctx context.Context, payload json.RawMessage) 
 	w.Mu.Lock()
 	store := w.Core.Store
 	var snapshot SessionFile
+	var leaf *string
 	var windowed bool
 	if store != nil {
 		snapshot = *store
+		leaf = store.ActiveLeafID()
 		var window SessionWindowView
 		window, windowed = store.windowView()
 		snapshot.Entries = append([]SessionStoreEntry(nil), store.Entries[window.LoadedEntries:]...)
@@ -381,7 +383,7 @@ func (w *Worker) HandleExportHTML(ctx context.Context, payload json.RawMessage) 
 			systemPrompt = session.TryEditedSystemPrompt()
 		}
 	}
-	path, err := exportHTMLSnapshot(&snapshot, systemPrompt, tools, rendered, request.OutputPath)
+	path, err := exportHTMLSnapshot(&snapshot, leaf, systemPrompt, tools, rendered, request.OutputPath)
 	if err != nil {
 		return responseFailure(nil, command, err.Error(), nil)
 	}
@@ -474,7 +476,7 @@ func (w *Worker) HandleGetContextTree() DaemonResponse {
 				return responseFailure(nil, command, err.Error(), nil)
 			}
 			full.mergeWindowTail(store.Entries)
-			full.LeafID = store.LeafID
+			full.LeafID, full.leafCleared = store.LeafID, store.leafCleared
 			store = full
 		}
 		if name := store.SessionName(); name != nil {

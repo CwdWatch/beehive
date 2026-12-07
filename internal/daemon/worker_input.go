@@ -1203,6 +1203,7 @@ func (w *Worker) HandleGetMessages(payload json.RawMessage) DaemonResponse {
 		if window, ok := store.windowView(); ok {
 			full.mergeWindowTail(store.Entries[window.LoadedEntries:])
 			full.LeafID = store.LeafID
+			full.leafCleared = store.leafCleared
 			store = full
 		}
 	}
@@ -1268,6 +1269,7 @@ func (w *Worker) HandleGetSessionMessages(payload json.RawMessage) DaemonRespons
 		if window, ok := store.windowView(); ok {
 			full.mergeWindowTail(store.Entries[window.LoadedEntries:])
 			full.LeafID = store.LeafID
+			full.leafCleared = store.leafCleared
 			messages = query.Read(full, w.Core.RunningToolCalls)
 		} else {
 			messages = query.Read(store, w.Core.RunningToolCalls)

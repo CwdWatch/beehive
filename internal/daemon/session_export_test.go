@@ -98,6 +98,47 @@ func TestHTMLExportReadsCompleteWindowedHistory(t *testing.T) {
 	}
 }
 
+func TestExportPreservesEmptyActiveLeaf(t *testing.T) {
+	dir := t.TempDir()
+	source := filepath.Join(dir, "source.jsonl")
+	data := `{"type":"session","version":3,"id":"s","timestamp":"2026-01-01T00:00:00.000Z","cwd":"/"}` + "\n" +
+		`{"type":"message","id":"","parentId":null,"timestamp":"2026-01-01T00:00:00.000Z","message":{"role":"user","content":"hello"}}` + "\n"
+	if err := os.WriteFile(source, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	store, err := OpenSessionFile(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker := NewWorker(WorkerConfig{}, nil)
+	worker.Core.Store = store
+	dest := filepath.Join(dir, "out.html")
+	request, _ := json.Marshal(map[string]string{"outputPath": dest})
+	if result := worker.HandleExportHTML(context.Background(), request); !result.Success {
+		t.Fatal(responseError(result))
+	}
+	html, err := os.ReadFile(dest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, tail, ok := strings.Cut(string(html), `<script id="session-data" type="application/json">`)
+	if !ok {
+		t.Fatal("missing viewer data")
+	}
+	payload, _, _ := strings.Cut(tail, "</script>")
+	raw, err := base64.StdEncoding.DecodeString(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var exported core.SessionExportData
+	if err := json.Unmarshal(raw, &exported); err != nil {
+		t.Fatal(err)
+	}
+	if exported.LeafID == nil || *exported.LeafID != "" {
+		t.Fatalf("empty active leaf lost: %s", raw)
+	}
+}
+
 func TestJSONLExportHeaderPreservesLiteralCharacters(t *testing.T) {
 	dir := t.TempDir()
 	dest := filepath.Join(dir, "out.jsonl")
