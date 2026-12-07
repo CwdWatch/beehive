@@ -73,9 +73,9 @@ func buildParams(model Model, context Context, isOAuth bool, options *AnthropicO
 		}
 	}
 	if raw, ok := base.Metadata["user_id"]; ok {
-		var userID string
-		if json.Unmarshal(raw, &userID) == nil {
-			params["metadata"] = map[string]any{"user_id": userID}
+		var userID *string
+		if json.Unmarshal(raw, &userID) == nil && userID != nil {
+			params["metadata"] = map[string]any{"user_id": *userID}
 		}
 	}
 	if options != nil && options.ToolChoice != nil {
