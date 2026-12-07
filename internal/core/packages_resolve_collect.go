@@ -68,7 +68,7 @@ func collectPackageResources(root string, a *ResourceAccumulator, filter *Packag
 			continue
 		}
 		dir := filepath.Join(root, resourceTypeDirName(typ))
-		if st, e := os.Stat(dir); e == nil && st.IsDir() {
+		if _, e := os.Stat(dir); e == nil {
 			has = true
 			for _, p := range collectResourceFiles(dir, typ) {
 				a.mapFor(typ).Add(p, meta, nil)

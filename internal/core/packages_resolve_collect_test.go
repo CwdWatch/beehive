@@ -63,3 +63,17 @@ func TestPackageManifestAcceptsExplicitNonMarkdownFiles(t *testing.T) {
 		t.Fatalf("manifest resources: skills=%v prompts=%v", acc.Skills.entries, acc.Prompts.entries)
 	}
 }
+
+func TestPackageConventionPathCountsWhenItIsAFile(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "prompts"), []byte("not a directory"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	acc := ResourceAccumulator{}
+	if !collectPackageResources(root, &acc, nil, PathMetadata{}) {
+		t.Fatal("existing convention path must count as a package contribution")
+	}
+	if len(acc.Prompts.entries) != 0 {
+		t.Fatalf("unexpected prompts: %v", acc.Prompts.entries)
+	}
+}
