@@ -148,6 +148,22 @@ commit IDs identify the tested snapshots; later changes require a fresh run.
 The checklist below records the scope and existing evidence for each row; none
 of the historical local results substitutes for candidate or hosted verification.
 
+### Where to inspect candidate evidence
+
+Use the workflow run for the exact candidate commit (and release tag where
+applicable); inspect each matrix job's conclusion and logs, not just the workflow
+configuration. These are evidence sources, not claims that any run passed:
+
+| Gate | Workflow evidence | Limit |
+| --- | --- | --- |
+| Rust-free source and Linux x64 package | `ci.yml`: `go`, especially “Build, test, and verify the Go release without the Rust tree” | Uses a fixture catalog and temporary source/package archives; these are not uploaded release assets. |
+| Packaged worker and Python on other native targets | `ci.yml`: each `go-native-worker` matrix job | Jobs build temporary native packages; check all three runner results. |
+| Web bundle and browser lifecycle | `ci.yml`: `web`; `release.yml`: Linux x64 `verify-native` browser step | These cover the named browser scripts, not all web protocol variants. |
+| Four release archives and native checks | `release.yml`: each `build` and `verify-native` matrix job, then `promote` | Tag runs upload `artifacts-<platform>` with archive, checksum and `binaries.json`; verify the downloaded archive checksum and each native job log. `promote` publishes archive checksums and provenance attestations, but provenance alone does not prove tests passed. |
+
+CI does not establish the remaining Rust/Go differential parity or approve the
+source and release policy. Record those separately against the same candidate.
+
 ### CLI and environment
 
 - [x] Batch101 compared 66 exact CLI vectors against prebuilt Rust and Go
