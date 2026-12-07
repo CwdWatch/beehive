@@ -11,8 +11,8 @@ import (
 	"strings"
 )
 
-// Version 6 invalidates folds that accepted null usage counts.
-const sessionInfoSidecarVersion = 6
+// Version 7 invalidates folds that retained depth from an earlier session header.
+const sessionInfoSidecarVersion = 7
 
 type sessionInfoSidecar struct {
 	Version uint32                  `json:"version"`

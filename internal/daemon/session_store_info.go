@@ -516,6 +516,7 @@ func foldSessionInfoLine(a *sessionInfoAccumulator, line []byte) bool {
 		a.info.Cwd = h.CWD
 		a.info.Created = h.Timestamp
 		a.info.ParentSessionPath = h.ParentSession
+		a.info.RLMDepth = 0
 		if h.RLMDepth != nil {
 			a.info.RLMDepth = uint32(*h.RLMDepth)
 		}
