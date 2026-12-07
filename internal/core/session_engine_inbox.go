@@ -388,12 +388,11 @@ func (s *SessionInbox) Count() (int, *uint64, map[string]uint64) {
 	return len(s.state.Messages), oldest, classes
 }
 
-func inboxMessageRecord(m InboxMessage) map[string]any {
-	record := map[string]any{"kind": "message", "id": m.ID, "class": m.Class, "arrivedAtMs": m.ArrivedAtMS, "text": m.Text, "meta": m.Meta}
-	if m.Sender != nil {
-		record["sender"] = *m.Sender
-	}
-	return record
+func inboxMessageRecord(m InboxMessage) any {
+	return struct {
+		Kind string `json:"kind"`
+		InboxMessage
+	}{Kind: "message", InboxMessage: m}
 }
 
 func (s *SessionInbox) append(v any) {
