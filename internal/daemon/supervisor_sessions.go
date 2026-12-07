@@ -431,6 +431,7 @@ func (s *Supervisor) HandleList(ctx context.Context, commandID, typeName string,
 				}
 			}
 			emitted := make(map[string]struct{})
+			metadataCache := make(map[string][]LegacyRLMSubagentEntry)
 			for pass := 0; pass < len(edges); pass++ {
 				changed := false
 				for _, edge := range edges {
@@ -459,7 +460,8 @@ func (s *Supervisor) HandleList(ctx context.Context, commandID, typeName string,
 					if parentID != "" {
 						activeID = &parentID
 					}
-					row := PassiveChildSummary(PassiveRLMChild{Edge: RLMChildLedgerEdge{ChildID: edge.ChildID, Parent: edge.Parent, Child: edge.Child, Depth: edge.Depth, Name: edge.Name}, Info: sessionInfoMap(info), ParentActiveSessionID: activeID})
+					edgeView := RLMChildLedgerEdge{ChildID: edge.ChildID, Parent: edge.Parent, Child: edge.Child, Depth: edge.Depth, Name: edge.Name}
+					row := PassiveChildSummary(PassiveRLMChild{Edge: edgeView, Info: sessionInfoMap(info), Metadata: RLMChildMetadataForEdge(edgeView, metadataCache), ParentActiveSessionID: activeID})
 					summaries = append(summaries, row)
 					emitted[child] = struct{}{}
 				}
