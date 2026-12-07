@@ -82,3 +82,14 @@ func TestKernelSpawnEnvRemovesPythonOverridesAfterMergingOptions(t *testing.T) {
 		t.Fatal("kernel owner PID was not set")
 	}
 }
+
+func TestProtocolEOFDoesNotDeliverUnterminatedReady(t *testing.T) {
+	i := NewInner(KernelManagerOptions{})
+	ready := make(chan ProtocolReadyResult, 1)
+	i.readProtocol(strings.NewReader(`{"event":"ready","protocol":3}`), i.currentGeneration(), ready)
+	select {
+	case result := <-ready:
+		t.Fatalf("unterminated ready delivered at EOF: %#v", result)
+	default:
+	}
+}

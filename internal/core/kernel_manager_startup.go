@@ -2,6 +2,7 @@ package core
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -348,6 +349,12 @@ func (i *Inner) readProtocol(reader io.Reader, generation uint64, ready chan<- P
 		defer closer.Close()
 	}
 	scanner := bufio.NewScanner(reader)
+	scanner.Split(func(data []byte, atEOF bool) (int, []byte, error) {
+		if bytes.IndexByte(data, '\n') < 0 && atEOF {
+			return len(data), nil, nil
+		}
+		return bufio.ScanLines(data, atEOF)
+	})
 	scanner.Buffer(make([]byte, 64*1024), maxProtocolLineBytes)
 	for scanner.Scan() {
 		line := scanner.Text()
