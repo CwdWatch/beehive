@@ -2,8 +2,9 @@ package core
 
 import (
 	"encoding/json"
-	"github.com/google/uuid"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 const kernelShutdownTimeoutMS uint64 = 5000
@@ -74,23 +75,32 @@ func (i *Inner) performShutdown(opts KernelShutdownOptions) bool {
 			i.guardedMu.Lock()
 			done := make(chan struct{})
 			i.guarded.pendingDoneWaiters[id] = done
+			write := i.writeProtocolFrame
 			i.guardedMu.Unlock()
 			frame, _ := json.Marshal(map[string]any{"type": "shutdown", "id": id})
-			timer := time.NewTimer(time.Duration(kernelShutdownTimeoutMS) * time.Millisecond)
-			sent := i.writeLine(frame) == nil
-			if sent {
-				select {
-				case <-done:
-				case <-child.exit:
-				case <-timer.C:
-					i.appendDiagnostic("graceful shutdown failed (killing instead): kernel did not shut down within timeout")
+			if write != nil {
+				timer := time.NewTimer(time.Duration(kernelShutdownTimeoutMS) * time.Millisecond)
+				writeResult := make(chan error, 1)
+				go func() { writeResult <- write(frame) }()
+				written := writeResult
+			waitForShutdown:
+				for {
+					select {
+					case err := <-written:
+						if err != nil {
+							break waitForShutdown
+						}
+						written = nil
+					case <-done:
+						break waitForShutdown
+					case <-child.exit:
+						break waitForShutdown
+					case <-timer.C:
+						i.appendDiagnostic("graceful shutdown failed (killing instead): kernel did not shut down within timeout")
+						break waitForShutdown
+					}
 				}
-			}
-			if !timer.Stop() {
-				select {
-				case <-timer.C:
-				default:
-				}
+				timer.Stop()
 			}
 		}
 	}

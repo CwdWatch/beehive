@@ -1,6 +1,7 @@
 package core
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -8,7 +9,32 @@ import (
 	"runtime"
 	"testing"
 	"testing/synctest"
+	"time"
 )
+
+func TestKernelShutdownTimesOutWhileWritingShutdownFrame(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		i := NewInner(KernelManagerOptions{})
+		i.guarded.lifecycle.transition(lifecycleRunningValue())
+		i.child = &ChildHandle{exit: make(chan struct{})}
+		entered, release := make(chan struct{}), make(chan struct{})
+		i.writeProtocolFrame = func(json.RawMessage) error {
+			close(entered)
+			<-release
+			return errors.New("stdin closed")
+		}
+		result := make(chan bool, 1)
+		go func() { result <- i.performShutdown(KernelShutdownOptions{}) }()
+		<-entered
+		time.Sleep(time.Duration(kernelShutdownTimeoutMS) * time.Millisecond)
+		synctest.Wait()
+		completed := len(result) != 0
+		close(release)
+		if !<-result || !completed || i.child != nil {
+			t.Fatal("shutdown did not clean up before the stdin write was released")
+		}
+	})
+}
 
 func TestProvisionerDisposalWaitsForBootstrapOwner(t *testing.T) {
 	if runtime.GOOS == "windows" {
