@@ -30,7 +30,8 @@ func TestParseGitURLPreservesRepositoryRefAndHost(t *testing.T) {
 		{"git:ssh://git@github.com/user/repo", "ssh://git@github.com/user/repo", "github.com", "user/repo", "", false},
 		{"https://github.com/user/repo@v1.2.3", "https://github.com/user/repo", "github.com", "user/repo", "v1.2.3", true},
 		{"https://github.com/user/repo@feature/branch", "https://github.com/user/repo", "github.com", "user/repo", "feature/branch", true},
-		{"https://www.gitlab.com/user/repo.git", "https://www.gitlab.com/user/repo.git", "gitlab.com", "user/repo", "", false},
+		{"https://www.gitlab.com/user/repo.git", "https://www.gitlab.com/user/repo.git", "www.gitlab.com", "user/repo", "", false},
+		{"https://github.com/user/repo#main", "https://github.com/user/repo#main", "github.com", "user/repo#main", "", false},
 		{"https://codeberg.org/user/repo.git", "https://codeberg.org/user/repo.git", "codeberg.org", "user/repo", "", false},
 		{"https://example.com/user/repo.git.git", "https://example.com/user/repo.git.git", "example.com", "user/repo", "", false},
 	}

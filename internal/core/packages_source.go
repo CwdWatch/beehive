@@ -119,7 +119,8 @@ func hostedFromURL(candidate string) *hostedInfo {
 	if !known {
 		return nil
 	}
-	user, project, found := strings.Cut(strings.TrimLeft(path, "/"), "/")
+	// Rust splits the leading slash too, so protocol URLs fall back to generic parsing.
+	user, project, found := strings.Cut(path, "/")
 	if !found || user == "" || project == "" {
 		return nil
 	}
