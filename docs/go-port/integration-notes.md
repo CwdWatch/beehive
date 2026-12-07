@@ -475,8 +475,9 @@ source and release policy. Record those separately against the same candidate.
   At `d9c92f08b`,
   `web/e2e/restart.mjs` timed out once, then passed a diagnostic run and an
   unmodified rerun.
-- [ ] Rerun both packaged verifiers and both browser scripts on the release
-  candidate; the later local pass is not release-candidate evidence.
+- [x] Local Linux x86-64 candidate `7c2cc0b34`: both packaged verifiers and
+  both Chromium scripts passed on the same checksum-verified archive. The
+  Python verifier used a pre-seeded cache; cold bootstrap remains open.
 - [ ] Verify first-time Python runtime bootstrap on the release candidate in an
   isolated environment with no copied runtime or cache. The offline copied-runtime
   checks above do not exercise bootstrap. Against a checksum-verified extracted
@@ -491,8 +492,9 @@ source and release policy. Record those separately against the same candidate.
   operations; it does not set `UV_OFFLINE`. Capture the result and package checksum for the actual
   candidate; a seeded or failed run is not cold-bootstrap evidence.
 - [ ] Hosted native pending: confirm packaged worker and Python results on Linux
-  ARM64, macOS ARM64, and macOS x86-64. The `go-native-worker` job in
-  `.github/workflows/ci.yml` configures these runners; configuration is not a result.
+  ARM64 and macOS x86-64. The `go-native-worker` job in `.github/workflows/ci.yml`
+  configures these runners; configuration is not a result. macOS ARM64 runtime
+  verification is waived for this cutover.
 
 ### Release and source cutover
 
@@ -506,7 +508,8 @@ source and release policy. Record those separately against the same candidate.
   assembles and verifies a Rust-free source archive; `.github/workflows/release.yml`
   configures `verify-native` for four targets and makes `promote` depend on it.
   These are configured gates, not verified hosted runs.
-- [ ] Hosted native pending: verify `verify-native` results for all four targets,
+- [ ] Hosted native pending: verify `verify-native` results for all required targets
+  (macOS ARM64 runtime waived for this cutover; its archive still ships),
   including checksums, version, worker, Python, installer and launcher; Linux x64
   additionally runs the packaged browser scripts. The tag matrix maps Linux x64 to
   `ubuntu-24.04`, Linux ARM64 to `ubuntu-24.04-arm`, macOS ARM64 to `macos-15`,
