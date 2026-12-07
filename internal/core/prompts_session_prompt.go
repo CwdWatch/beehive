@@ -183,18 +183,14 @@ func (s *SessionPrompt) Edit(e PromptSegmentEdit) error {
 		return fmt.Errorf("unknown prompt edit %s", e.Kind)
 	}
 	if s.path != "" {
-		if err := os.MkdirAll(filepath.Dir(s.path), 0700); err != nil {
-			return err
-		}
 		b, err := json.MarshalIndent(next, "", "  ")
 		if err != nil {
 			return err
 		}
-		tmp := s.path + ".tmp"
-		if err = os.WriteFile(tmp, types.LiteralSerdeJSONEscapes(b), 0600); err != nil {
+		if err := AtomicWrite(s.path, types.LiteralSerdeJSONEscapes(b)); err != nil {
 			return err
 		}
-		if err = os.Rename(tmp, s.path); err != nil {
+		if err := SyncDirectory(filepath.Dir(s.path)); err != nil {
 			return err
 		}
 	}
