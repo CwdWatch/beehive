@@ -67,3 +67,15 @@ func TestAcpWireUpdatesPreservePythonAndRichToolContract(t *testing.T) {
 		t.Fatalf("rich output metadata: %#v", meta)
 	}
 }
+
+func TestAcpWireBashEmptyRunIDCorrelatesOutput(t *testing.T) {
+	s := AcpWireMappingState{}
+	start := AcpWireUpdates(map[string]any{"type": "bash_start", "runId": "", "command": "echo hi"}, &s)
+	output := AcpWireUpdates(map[string]any{"type": "bash_output", "chunk": "hi"}, &s)
+	end := AcpWireUpdates(map[string]any{"type": "bash_end", "runId": "", "exitCode": float64(0)}, &s)
+	for _, update := range []AcpSessionUpdate{start[0], output[0], end[0]} {
+		if update["toolCallId"] != "beehive-bash-" {
+			t.Fatalf("uncorrelated update: %#v", update)
+		}
+	}
+}

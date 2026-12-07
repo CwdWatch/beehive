@@ -9,6 +9,7 @@ type AcpWireMappingState struct {
 	nextAssistantMessageSequence uint64
 	ActiveAssistantMessageID     string
 	ActiveBashRunID              string
+	hasActiveBashRunID           bool
 }
 
 func (s *AcpWireMappingState) startAssistantMessage() string {
@@ -96,17 +97,16 @@ func AcpWireUpdates(event map[string]any, state *AcpWireMappingState) []AcpSessi
 	case "bash_start":
 		command := strValue(event["command"])
 		id, has := event["runId"].(string)
-		state.ActiveBashRunID = ""
-		if has {
-			state.ActiveBashRunID = id
-		}
+		state.ActiveBashRunID = id
+		state.hasActiveBashRunID = has
 		return []AcpSessionUpdate{AcpUpdate("tool_call", map[string]any{"toolCallId": AcpBashToolCallID(id, has), "title": command, "kind": AcpToolExecute, "status": AcpToolInProgress, "rawInput": map[string]any{"command": command}})}
 	case "bash_output":
-		return []AcpSessionUpdate{AcpToolCallUpdate(AcpBashToolCallID(state.ActiveBashRunID, state.ActiveBashRunID != ""), ptrAcpStatus(AcpToolInProgress), []AcpToolCallContent{NewAcpToolCallContent(strValue(event["chunk"]))}, nil)}
+		return []AcpSessionUpdate{AcpToolCallUpdate(AcpBashToolCallID(state.ActiveBashRunID, state.hasActiveBashRunID), ptrAcpStatus(AcpToolInProgress), []AcpToolCallContent{NewAcpToolCallContent(strValue(event["chunk"]))}, nil)}
 	case "bash_end":
 		id, has := event["runId"].(string)
-		if state.ActiveBashRunID == id {
+		if state.hasActiveBashRunID == has && state.ActiveBashRunID == id {
 			state.ActiveBashRunID = ""
+			state.hasActiveBashRunID = false
 		}
 		status := AcpToolFailed
 		if event["exitCode"] == float64(0) || event["exitCode"] == int(0) {
