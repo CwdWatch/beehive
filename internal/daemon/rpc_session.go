@@ -177,7 +177,6 @@ func (s *RPCSession) ReplaceLocked(ctx context.Context, request RPCEngineRequest
 	var disposed chan struct{}
 	if request.Kind == "open" && live.SessionLease != nil && CanonicalSessionPath(request.SessionPath) == live.SessionLease.SessionPath {
 		adoptedLease = live.SessionLease
-		live.SessionLease = nil
 		request.ReuseLease = true
 		disposed = make(chan struct{})
 		gate := core.KernelReadyGate(func() <-chan struct{} { return disposed })
@@ -189,17 +188,15 @@ func (s *RPCSession) ReplaceLocked(ctx context.Context, request RPCEngineRequest
 	stop()
 	buildCancel()
 	if buildErr != nil || replacement == nil {
-		live.SessionLease = adoptedLease
 		if buildErr != nil {
 			return buildErr
 		}
 		return errors.New("engine factory returned no handle")
 	}
 	if replacement.Engine == nil || replacement.Engine.Session == nil || replacement.Engine.Session.Agent == nil {
-		if replacement.SessionLease != nil && replacement.SessionLease != adoptedLease {
+		if replacement.SessionLease != nil && replacement.SessionLease != live.SessionLease {
 			replacement.SessionLease.Release()
 		}
-		live.SessionLease = adoptedLease
 		return errors.New("engine factory returned an incomplete handle")
 	}
 	if agentLoop.State().IsStreaming {
@@ -223,10 +220,9 @@ func (s *RPCSession) ReplaceLocked(ctx context.Context, request RPCEngineRequest
 	disposeCancel()
 	if disposeErr != nil {
 		newSub.Unsubscribe()
-		if replacement.SessionLease != nil && replacement.SessionLease != adoptedLease {
+		if replacement.SessionLease != nil && replacement.SessionLease != live.SessionLease {
 			replacement.SessionLease.Release()
 		}
-		live.SessionLease = adoptedLease
 		return disposeErr
 	}
 	if disposed != nil {
@@ -234,6 +230,7 @@ func (s *RPCSession) ReplaceLocked(ctx context.Context, request RPCEngineRequest
 	}
 	if adoptedLease != nil {
 		replacement.SessionLease = adoptedLease
+		live.SessionLease = nil
 	} else if live.SessionLease != replacement.SessionLease {
 		releaseRPCEngineSessionLease(live)
 	}

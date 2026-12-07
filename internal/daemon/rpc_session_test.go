@@ -4,8 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"path/filepath"
 	"testing"
+
+	"github.com/csmoke66/beehive/internal/agent"
+	"github.com/csmoke66/beehive/internal/core"
 )
 
 func TestRPCSessionHandleLeaseBlocksReplacement(t *testing.T) {
@@ -20,6 +24,45 @@ func TestRPCSessionHandleLeaseBlocksReplacement(t *testing.T) {
 		t.Fatal("replacement lock remained blocked after releasing the handle lease")
 	}
 	session.mu.Unlock()
+}
+
+func TestRPCFailedReplacementKeepsLiveSessionLease(t *testing.T) {
+	for _, samePath := range []bool{false, true} {
+		root := t.TempDir()
+		path := filepath.Join(root, "current.jsonl")
+		target := filepath.Join(root, "replacement.jsonl")
+		if samePath {
+			target = path
+		}
+		lease, err := AcquireRuntimeSessionLease(path, root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(lease.Release)
+		live := &RPCEngineHandle{Engine: &core.SessionEngine{Session: &core.AgentSession{Agent: agent.NewAgent(agent.AgentOptions{})}, Provisioner: core.NewIpythonKernelProvisioner(core.KernelProvisionerOptions{})}, SessionLease: lease}
+		buildErr := errors.New("fixture build failed")
+		session := NewRPCSession(live, func(_ context.Context, request RPCEngineRequest) (*RPCEngineHandle, error) {
+			if request.ReuseLease != samePath {
+				t.Errorf("reuse lease = %t, want %t", request.ReuseLease, samePath)
+			}
+			return nil, buildErr
+		}, nil)
+		if err := session.ReplaceLocked(t.Context(), RPCEngineRequest{Kind: "open", SessionPath: target}); !errors.Is(err, buildErr) {
+			t.Fatalf("replace = %v, want factory failure", err)
+		}
+		handle, release := session.HandleLease()
+		retained := handle == live && handle.SessionLease == lease
+		release()
+		if !retained || LiveLeaseOwnerFor(root, path) == nil {
+			t.Fatal("failed replacement did not retain the live lease")
+		}
+		if err := session.Dispose(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if LiveLeaseOwnerFor(root, path) != nil {
+			t.Fatal("disposing the unchanged session did not release its lease")
+		}
+	}
 }
 
 func TestRPCSessionReleasesLeasesWhenHandlesRetire(t *testing.T) {
