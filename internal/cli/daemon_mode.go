@@ -10,10 +10,7 @@ import (
 
 // RunDaemonMode starts the JSONL supervisor used by daemon-backed CLI clients.
 func RunDaemonMode(socketPath *string) (int, error) {
-	socket := DefaultDaemonSocketPath()
-	if socketPath != nil && *socketPath != "" {
-		socket = ExpandTildePath(*socketPath)
-	}
+	socket := ResolveDaemonSocketPath(socketPath)
 	agentDir := GetAgentDir()
 	supervisor, err := daemon.NewSupervisor(daemon.SupervisorOptions{SocketPath: socket, AgentDir: agentDir})
 	if err != nil {
