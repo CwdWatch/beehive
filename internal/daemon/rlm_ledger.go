@@ -925,7 +925,7 @@ func (l *RLMChildLedger) AppendDelete(childID, childFile string, reason RlmLedge
 	if reason != RlmLedgerDeleteUser && reason != RlmLedgerDeleteParentTeardown && reason != RlmLedgerDeleteRevoked && reason != RlmLedgerDeleteGC {
 		return fmt.Errorf("invalid RLM ledger delete reason %q", reason)
 	}
-	record := deleteLedgerRecord{Version: 1, Op: "delete", At: NowISO(), ChildID: childID, Child: childFile, Reason: string(reason)}
+	record := deleteLedgerRecord{Version: 1, Op: "delete", At: NowISO(), ChildID: childID, Child: CanonicalSessionPath(childFile), Reason: string(reason)}
 	return l.appendRecord(map[string]any{}, record)
 }
 
@@ -933,7 +933,7 @@ func (l *RLMChildLedger) AppendDeleteWithUsage(childID, childFile string, reason
 	if reason != RlmLedgerDeleteUser && reason != RlmLedgerDeleteParentTeardown && reason != RlmLedgerDeleteRevoked && reason != RlmLedgerDeleteGC {
 		return fmt.Errorf("invalid RLM ledger delete reason %q", reason)
 	}
-	record := deleteLedgerRecord{Version: 1, Op: "delete", At: NowISO(), ChildID: childID, Child: childFile, Reason: string(reason)}
+	record := deleteLedgerRecord{Version: 1, Op: "delete", At: NowISO(), ChildID: childID, Child: CanonicalSessionPath(childFile), Reason: string(reason)}
 	if usage != nil && usage.Cost >= 0 && !math.Signbit(usage.Cost) && !math.IsNaN(usage.Cost) && !math.IsInf(usage.Cost, 0) {
 		type modelSnapshot struct {
 			Provider   string          `json:"provider"`

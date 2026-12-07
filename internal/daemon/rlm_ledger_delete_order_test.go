@@ -12,10 +12,17 @@ func TestAppendDeleteRecordWireOrder(t *testing.T) {
 	dir := t.TempDir()
 	ledger := NewRLMChildLedger(filepath.Join(dir, "agent"), dir)
 	child := filepath.Join(dir, "child.jsonl")
-	if err := ledger.AppendDelete("child", child, RlmLedgerDeleteUser); err != nil {
+	if err := os.WriteFile(child, nil, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := ledger.AppendDeleteWithUsage("child", child, RlmLedgerDeleteUser, &SessionUsageSummary{InputTokens: 4, OutputTokens: 5, Cost: 1}, nil); err != nil {
+	alias := filepath.Join(dir, "alias.jsonl")
+	if err := os.Symlink(child, alias); err != nil {
+		t.Fatal(err)
+	}
+	if err := ledger.AppendDelete("child", alias, RlmLedgerDeleteUser); err != nil {
+		t.Fatal(err)
+	}
+	if err := ledger.AppendDeleteWithUsage("child", alias, RlmLedgerDeleteUser, &SessionUsageSummary{InputTokens: 4, OutputTokens: 5, Cost: 1}, nil); err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(ledger.path)
