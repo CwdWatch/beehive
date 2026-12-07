@@ -45,6 +45,14 @@ func TestUsageScanRejectsMalformedAssistantUsage(t *testing.T) {
 	}
 }
 
+func TestSessionUsageSummaryCostBreakdownWire(t *testing.T) {
+	got, err := json.Marshal(SessionUsageSummary{InputTokens: 1, Cost: 1e-6, CostBreakdown: &UsageCost{Input: 1e-6, Output: 1e16, CacheRead: 1, CacheWrite: 0, Total: 1e-6}})
+	want := `{"inputTokens":1,"outputTokens":0,"cost":1e-6,"costBreakdown":{"input":1e-6,"output":1e+16,"cacheRead":1,"cacheWrite":0,"total":1e-6}}`
+	if err != nil || string(got) != want {
+		t.Fatalf("got %s, %v; want %s", got, err, want)
+	}
+}
+
 func TestSessionUsageSummaryCostJSON(t *testing.T) {
 	for _, tc := range []struct {
 		cost float64

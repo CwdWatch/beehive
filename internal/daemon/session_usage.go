@@ -31,10 +31,31 @@ type SessionUsageSummary struct {
 }
 
 type sessionUsageJSON struct {
-	InputTokens   uint64          `json:"inputTokens"`
-	OutputTokens  uint64          `json:"outputTokens"`
-	Cost          json.RawMessage `json:"cost"`
-	CostBreakdown *UsageCost      `json:"costBreakdown,omitempty"`
+	InputTokens   uint64                `json:"inputTokens"`
+	OutputTokens  uint64                `json:"outputTokens"`
+	Cost          json.RawMessage       `json:"cost"`
+	CostBreakdown *sessionUsageCostJSON `json:"costBreakdown,omitempty"`
+}
+
+type sessionUsageCostNumber float64
+
+func (n sessionUsageCostNumber) MarshalJSON() ([]byte, error) {
+	value := float64(n)
+	if math.IsNaN(value) || math.IsInf(value, 0) {
+		return []byte("null"), nil
+	}
+	if math.Trunc(value) == value && math.Abs(value) < 9_007_199_254_740_992 {
+		return json.Marshal(int64(value))
+	}
+	return []byte(types.FormatSerdeJSONFloat(value)), nil
+}
+
+type sessionUsageCostJSON struct {
+	Input      sessionUsageCostNumber `json:"input"`
+	Output     sessionUsageCostNumber `json:"output"`
+	CacheRead  sessionUsageCostNumber `json:"cacheRead"`
+	CacheWrite sessionUsageCostNumber `json:"cacheWrite"`
+	Total      sessionUsageCostNumber `json:"total"`
 }
 
 func (s SessionUsageSummary) jsonFields() sessionUsageJSON {
@@ -42,7 +63,11 @@ func (s SessionUsageSummary) jsonFields() sessionUsageJSON {
 	if !math.IsNaN(s.Cost) && !math.IsInf(s.Cost, 0) {
 		cost = json.RawMessage(types.FormatSerdeJSONFloat(s.Cost))
 	}
-	return sessionUsageJSON{s.InputTokens, s.OutputTokens, cost, s.CostBreakdown}
+	var breakdown *sessionUsageCostJSON
+	if c := s.CostBreakdown; c != nil {
+		breakdown = &sessionUsageCostJSON{sessionUsageCostNumber(c.Input), sessionUsageCostNumber(c.Output), sessionUsageCostNumber(c.CacheRead), sessionUsageCostNumber(c.CacheWrite), sessionUsageCostNumber(c.Total)}
+	}
+	return sessionUsageJSON{s.InputTokens, s.OutputTokens, cost, breakdown}
 }
 
 func (s SessionUsageSummary) MarshalJSON() ([]byte, error) {
