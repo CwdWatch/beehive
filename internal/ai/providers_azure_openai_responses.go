@@ -268,7 +268,8 @@ func runAzureResponses(model Model, input Context, options StreamOptions, reason
 					message.ResponseID = &id
 				}
 				if usage, ok := resp["usage"].(map[string]any); ok {
-					message.Usage = codexUsageFromMap(usage)
+					processor := ResponsesStreamProcessor{model: model, output: &message}
+					processor.applyUsage(usage)
 				}
 				if accumulated.Len() == 0 {
 					if text := codexResponseText(resp); text != "" {

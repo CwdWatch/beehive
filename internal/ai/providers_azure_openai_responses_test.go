@@ -1,6 +1,7 @@
 package ai
 
 import (
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -20,6 +21,35 @@ func TestAzureResponsesStreamPreservesTerminalUsage(t *testing.T) {
 	}
 	if message.Usage.Input != 100 || message.Usage.Output != 20 || message.Usage.TotalTokens != 120 {
 		t.Fatalf("usage = %#v", message.Usage)
+	}
+}
+
+func TestAzureResponsesStreamProjectsCachedUsageWithoutTierPricing(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte(`data: {"type":"response.completed","response":{"status":"completed","service_tier":"priority","usage":{"input_tokens":1000000,"output_tokens":100000,"total_tokens":1100000,"input_tokens_details":{"cached_tokens":200000,"cache_write_tokens":100000,"cache_write_tokens_details":{"ttl_12h_tokens":50000}}}}}` + "\n\n"))
+	}))
+	defer server.Close()
+	key := "offline-test"
+	model := Model{ID: "gpt-5", Api: APIAzureOpenAIResponses, Provider: "azure-openai-responses", BaseURL: server.URL, Cost: ModelCost{Input: 4, Output: 8, CacheRead: 1}}
+	_, message := streamEvents(t, (AzureOpenAIResponsesProvider{}).Stream(model, Context{}, &StreamOptions{APIKey: &key}))
+	if message == nil || message.ErrorMessage != nil {
+		t.Fatalf("stream failed: %#v", message)
+	}
+	want := Usage{Input: 700000, Output: 100000, CacheRead: 200000, CacheWrite: 100000, TotalTokens: 1100000}
+	cost := message.Usage.Cost
+	message.Usage.Cost = UsageCost{}
+	if message.Usage != want {
+		t.Fatalf("usage = %#v, want %#v", message.Usage, want)
+	}
+	for name, values := range map[string][2]float64{
+		"input": {float64(cost.Input), 2.8}, "output": {float64(cost.Output), 0.8},
+		"cache read": {float64(cost.CacheRead), 0.2}, "cache write": {float64(cost.CacheWrite), 0.75},
+		"total": {float64(cost.Total), 4.55},
+	} {
+		if math.Abs(values[0]-values[1]) > 1e-9 {
+			t.Errorf("%s cost = %v, want %v", name, values[0], values[1])
+		}
 	}
 }
 
