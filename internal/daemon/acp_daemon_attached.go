@@ -803,11 +803,9 @@ func (l *attachedAcpEventLoop) apply(frame map[string]any) bool {
 			l.state.mu.Unlock()
 			return true
 		}
-		if event["type"] == "message_end" {
+		if event["type"] == "message_end" && eventRole(event) == "assistant" {
 			message, _ := attachedMap(event["message"])
-			if reason := attachedString(message["stopReason"]); reason != "" {
-				hosted.AssistantStopReason = reason
-			}
+			hosted.AssistantStopReason = attachedString(message["stopReason"])
 		}
 		updates := AcpWireUpdates(event, &hosted.Mapping)
 		producer := hosted.Producer

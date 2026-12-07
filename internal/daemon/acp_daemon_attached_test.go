@@ -390,6 +390,25 @@ func TestAttachedHeartbeatChangeIsNotAttributedToActivePrompt(t *testing.T) {
 	}
 }
 
+func TestAttachedTracksOnlyLatestAssistantStop(t *testing.T) {
+	state := NewAcpDaemonState(AcpDaemonBinding{})
+	state.Session = &AcpHostedSession{DaemonActiveSessionID: "active"}
+	loop := newAttachedAcpEventLoop(nil, state, nil)
+	for _, message := range []map[string]any{
+		{"role": "assistant", "stopReason": "length"},
+		{"role": "user", "stopReason": "stop"},
+	} {
+		loop.apply(map[string]any{"type": "session_event", "activeSessionId": "active", "event": map[string]any{"type": "message_end", "message": message}})
+	}
+	if got := state.Session.AssistantStopReason; got != "length" {
+		t.Fatalf("stop reason after user event = %q", got)
+	}
+	loop.apply(map[string]any{"type": "session_event", "activeSessionId": "active", "event": map[string]any{"type": "message_end", "message": map[string]any{"role": "assistant"}}})
+	if got := state.Session.AssistantStopReason; got != "" {
+		t.Fatalf("stop reason after assistant event without reason = %q", got)
+	}
+}
+
 func TestAttachedFetchHistoryMissingMessagesIsEmpty(t *testing.T) {
 	for _, data := range []any{nil, map[string]any{}, map[string]any{"messages": "not an array"}} {
 		client, server := net.Pipe()

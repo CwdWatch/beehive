@@ -123,6 +123,9 @@ func acpRunPromptAdmitted(id any, params map[string]any, admissionID string, sta
 	}
 	state.mu.Unlock()
 	if producer == nil {
+		if state.AcpTurnCancelled(admissionID) {
+			return AcpCancelledResponse(id)
+		}
 		return AcpPromptFailure(id, "hosted session is unavailable", "hosted producer is unavailable", turnID, nil)
 	}
 	if state.AcpTurnCancelled(admissionID) {
@@ -140,17 +143,19 @@ func acpRunPromptAdmitted(id any, params map[string]any, admissionID string, sta
 			producer.FinishPrompt(turnID)
 			return AcpCancelledResponse(id)
 		}
-		if event["type"] == "message_end" {
+		if event["type"] == "message_end" && eventRole(event) == "assistant" {
 			message, _ := event["message"].(map[string]any)
-			if raw, ok := message["stopReason"].(string); ok {
+			raw, _ := message["stopReason"].(string)
+			assistantStop = nil
+			if raw != "" {
 				reason := types.StopReason(raw)
 				assistantStop = &reason
-				state.mu.Lock()
-				if state.Session != nil && state.Session.AcpSessionID == pp.SessionID {
-					state.Session.AssistantStopReason = raw
-				}
-				state.mu.Unlock()
 			}
+			state.mu.Lock()
+			if state.Session != nil && state.Session.AcpSessionID == pp.SessionID {
+				state.Session.AssistantStopReason = raw
+			}
+			state.mu.Unlock()
 		}
 		for _, update := range AcpWireUpdates(event, &mapping) {
 			if !producer.Publish(update, turnID, BeehiveEvent, nil) {

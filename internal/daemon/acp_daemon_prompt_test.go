@@ -35,7 +35,7 @@ type promptBackend struct{}
 
 func (promptBackend) Prompt(string, string, string, []AcpImageBlock) (<-chan map[string]any, AcpPromptResponse, error) {
 	events := make(chan map[string]any, 1)
-	events <- map[string]any{"type": "message_end", "message": map[string]any{"stopReason": "length"}}
+	events <- map[string]any{"type": "message_end", "message": map[string]any{"role": "assistant", "stopReason": "length"}}
 	close(events)
 	return events, AcpPromptResponse{Success: true}, nil
 }
@@ -86,7 +86,7 @@ type cancelDuringSettlement struct{ state *AcpDaemonState }
 
 func (b cancelDuringSettlement) Prompt(string, string, string, []AcpImageBlock) (<-chan map[string]any, AcpPromptResponse, error) {
 	events := make(chan map[string]any, 1)
-	events <- map[string]any{"type": "message_end", "message": map[string]any{"stopReason": "end_turn"}}
+	events <- map[string]any{"type": "message_end", "message": map[string]any{"role": "assistant", "stopReason": "end_turn"}}
 	close(events)
 	return events, AcpPromptResponse{Success: true}, nil
 }
@@ -158,6 +158,36 @@ func TestAcpPromptPublishesCompletionAndQuiescenceBeforeReply(t *testing.T) {
 	}
 	if s.AcpFinishPrompt("turn") {
 		t.Fatal("turn should have been released")
+	}
+}
+
+type promptStopEventsBackend struct{ promptBackend }
+
+func (promptStopEventsBackend) Prompt(string, string, string, []AcpImageBlock) (<-chan map[string]any, AcpPromptResponse, error) {
+	events := make(chan map[string]any, 3)
+	events <- map[string]any{"type": "message_end", "message": map[string]any{"role": "assistant", "stopReason": "length"}}
+	events <- map[string]any{"type": "message_end", "message": map[string]any{"role": "assistant"}}
+	events <- map[string]any{"type": "message_end", "message": map[string]any{"role": "user", "stopReason": "length"}}
+	close(events)
+	return events, AcpPromptResponse{Success: true}, nil
+}
+
+func TestAcpPromptUsesLatestAssistantStopReason(t *testing.T) {
+	producer := NewAcpUpdateProducer("s", make(AcpFrameSink, 8))
+	state := NewAcpDaemonState(AcpDaemonBinding{})
+	state.Session = &AcpHostedSession{AcpSessionID: "s", Producer: producer}
+	producer.CommitSessionNewResponse()
+	reply := AcpRunPrompt(1, map[string]any{"sessionId": "s", "prompt": []any{map[string]any{"type": "text", "text": "hello"}}}, "turn", state, promptStopEventsBackend{})
+	if got := reply["result"].(map[string]any)["stopReason"]; got != AcpStopEndTurn {
+		t.Fatalf("stopReason = %v, want end_turn", got)
+	}
+}
+
+func TestAcpAdmittedPromptAfterSessionCloseIsCancelled(t *testing.T) {
+	state := NewAcpDaemonState(AcpDaemonBinding{})
+	reply := acpRunPromptAdmitted(1, map[string]any{"sessionId": "s", "prompt": []any{map[string]any{"type": "text", "text": "hello"}}}, "turn", state, promptBackend{})
+	if got := reply["result"]; got == nil || got.(map[string]any)["stopReason"] != "cancelled" {
+		t.Fatalf("reply = %v, want cancelled", reply)
 	}
 }
 
