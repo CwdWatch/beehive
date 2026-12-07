@@ -9,6 +9,23 @@ import (
 	"testing"
 )
 
+func TestRemoteCompactionEmptyRequestIDTakesPrecedence(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("request-id", "")
+		w.Header().Set("x-request-id", "fallback")
+		_, _ = io.WriteString(w, `{}`)
+	}))
+	defer server.Close()
+
+	_, requestID, err := postCompactionJSON(&Model{}, server.URL, nil, map[string]any{}, StreamOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if requestID == nil || *requestID != "" {
+		t.Fatalf("request ID = %v, want present empty string", requestID)
+	}
+}
+
 func TestOpenAIRemoteCompactionRequestAndReply(t *testing.T) {
 	var got map[string]json.RawMessage
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

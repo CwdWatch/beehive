@@ -276,13 +276,13 @@ func postCompaction(model *Model, url string, headers []Header, body any, option
 		return nil, nil, err
 	}
 	defer response.Body.Close()
-	requestID := response.Header.Get("request-id")
-	if requestID == "" {
-		requestID = response.Header.Get("x-request-id")
+	requestIDs := response.Header.Values("request-id")
+	if len(requestIDs) == 0 {
+		requestIDs = response.Header.Values("x-request-id")
 	}
 	var requestIDPtr *string
-	if requestID != "" {
-		requestIDPtr = &requestID
+	if len(requestIDs) > 0 {
+		requestIDPtr = &requestIDs[0]
 	}
 	data, err := io.ReadAll(response.Body)
 	if err != nil {
