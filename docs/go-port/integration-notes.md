@@ -273,6 +273,19 @@ checks. The installer warned that it could not bootstrap Python offline.
 All 24 packaged runtime files and 13 notices matched committed files on Linux
 x86-64; no other target was executed and no assets were uploaded.
 
+At `ef0c1259e`, the typed reader gained support for older lifecycle error
+strings without rewriting stored history. The focused race tests, full Go
+suite, and vet passed. The Rust-free source archive
+(`6c91269de2a27d629e80641e4830ff46286ce6912d5275401591e79d6b276ff4`)
+passed the full extracted-source suite with outbound networking blocked and
+no `uv` calls. All four local binary archives passed `go_assets.py`. The
+Linux x86-64 archive
+(`3fd304b80ce42ba30889e8547d22c2863eb0424c593fd4f747d4381b457bfd00`)
+passed worker, seeded Python, Chromium, and private installer and launcher
+checks. The installer warned that it could not prepare Python offline.
+These results do not establish cold bootstrap or native runtime behavior on
+Linux ARM64 or macOS x86-64. No assets were uploaded.
+
 At `19f04076554574d6578e81b75cd822420f65fbf6`, the Linux x86-64 `1.2.3`
 binary archive built with `make package` and verified as
 `58d9a1e25d9ef06f7af16e7902569f806f52796af4e1f1337ff7d2bc24e720d2`.
