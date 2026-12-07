@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -35,10 +36,8 @@ func appendRecords(path string, records []any) error {
 	}
 	defer f.Close()
 	var b bytes.Buffer
-	enc := json.NewEncoder(&b)
-	enc.SetEscapeHTML(false)
 	for _, r := range records {
-		if e = enc.Encode(r); e != nil {
+		if e = encodeJournalRecord(&b, r); e != nil {
 			return e
 		}
 	}
@@ -46,6 +45,16 @@ func appendRecords(path string, records []any) error {
 		return e
 	}
 	return f.Sync()
+}
+
+// encodeJournalRecord retains serde_json's literal U+2028 and U+2029 encoding.
+func encodeJournalRecord(w io.Writer, record any) error {
+	data, err := marshalSessionLine(record)
+	if err != nil {
+		return err
+	}
+	_, err = w.Write(append(data, '\n'))
+	return err
 }
 
 // decodeJournalLines validates complete UTF-8 JSONL; an unterminated malformed trailing fragment is ignored.
@@ -89,10 +98,8 @@ func rewriteRecords(path string, records []any) error {
 	if e != nil {
 		return e
 	}
-	enc := json.NewEncoder(f)
-	enc.SetEscapeHTML(false)
 	for _, r := range records {
-		if e = enc.Encode(r); e != nil {
+		if e = encodeJournalRecord(f, r); e != nil {
 			f.Close()
 			os.Remove(tmp)
 			return e

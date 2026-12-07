@@ -43,6 +43,33 @@ func TestRecoveryJournalRustRecordReopenAndReencode(t *testing.T) {
 	}
 }
 
+func TestRecoveryJournalRustUnicodeLineSeparators(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "worker.jsonl")
+	journal, err := OpenWorkerRecoveryJournal(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer journal.Close()
+	operation := "prompt     literal \\u2028"
+	for _, busy := range []bool{true, false} {
+		if err := journal.Record("a", "s", nil, busy, operation); err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(bytes.TrimSpace(data), &fields); err != nil {
+			t.Fatal(err)
+		}
+		expected := `"prompt     literal \\u2028"`
+		if string(fields["operation"]) != expected {
+			t.Fatalf("busy=%v operation bytes = %s, want %s", busy, fields["operation"], expected)
+		}
+	}
+}
+
 func TestRecoveryJournalPersistsChangedSessionID(t *testing.T) {
 	for _, checkpoint := range []bool{false, true} {
 		t.Run(map[bool]string{false: "record", true: "checkpoint"}[checkpoint], func(t *testing.T) {
