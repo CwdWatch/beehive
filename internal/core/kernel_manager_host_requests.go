@@ -1,6 +1,7 @@
 package core
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"time"
@@ -25,18 +26,31 @@ func (i *Inner) startHostRequest(requestID string, data json.RawMessage) {
 	go func() {
 		defer i.hostRequests.Done()
 		result, err := i.handleHostRequest(data)
-		var reply json.RawMessage
+		var reply any
 		if err != nil {
 			i.appendDiagnostic(fmt.Sprintf("host request failed for %s: %v", requestID, err))
-			reply, _ = json.Marshal(map[string]any{"status": "error", "error": err.Error()})
+			reply = struct {
+				Status string `json:"status"`
+				Error  string `json:"error"`
+			}{"error", err.Error()}
 		} else {
-			reply, _ = json.Marshal(map[string]any{"status": "ok", "result": result})
+			reply = struct {
+				Status string          `json:"status"`
+				Result json.RawMessage `json:"result"`
+			}{"ok", result}
 		}
-		frame, _ := json.Marshal(struct {
-			Type string          `json:"type"`
-			ID   string          `json:"id"`
-			Data json.RawMessage `json:"data"`
-		}{"host_reply", requestID, reply})
+		var encoded bytes.Buffer
+		encoder := json.NewEncoder(&encoded)
+		encoder.SetEscapeHTML(false)
+		if encodeErr := encoder.Encode(struct {
+			Type string `json:"type"`
+			ID   string `json:"id"`
+			Data any    `json:"data"`
+		}{"host_reply", requestID, reply}); encodeErr != nil {
+			i.appendDiagnostic(fmt.Sprintf("failed to encode host request reply for %s: %v", requestID, encodeErr))
+			return
+		}
+		frame := json.RawMessage(bytes.TrimSuffix(encoded.Bytes(), []byte("\n")))
 		if writeReply == nil {
 			i.appendDiagnostic(fmt.Sprintf("failed to send host request reply for %s: kernel writer unavailable", requestID))
 			return

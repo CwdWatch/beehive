@@ -43,3 +43,36 @@ func TestHostReplyStaysWithOriginalKernelAfterReplacement(t *testing.T) {
 	default:
 	}
 }
+
+func TestHostReplySerialization(t *testing.T) {
+	var handlers HostRequestHandlers
+	handlers.Register("fake", func(HostRequestPayload) (json.RawMessage, error) {
+		return json.RawMessage(`{"z":"<value>&","a":1}`), nil
+	})
+	i := NewInner(KernelManagerOptions{HostHandlers: handlers})
+	frames := make(chan json.RawMessage, 2)
+	i.writeProtocolFrame = func(frame json.RawMessage) error { frames <- frame; return nil }
+	i.startHostRequest("success", json.RawMessage(`{"type":"fake"}`))
+	i.startHostRequest("failure", json.RawMessage(`{"type":"missing"}`))
+	i.hostRequests.Wait()
+	got := map[string]string{}
+	for range 2 {
+		frame := <-frames
+		var envelope struct {
+			ID string `json:"id"`
+		}
+		if err := json.Unmarshal(frame, &envelope); err != nil {
+			t.Fatal(err)
+		}
+		got[envelope.ID] = string(frame)
+	}
+	want := map[string]string{
+		"success": `{"type":"host_reply","id":"success","data":{"status":"ok","result":{"z":"<value>&","a":1}}}`,
+		"failure": `{"type":"host_reply","id":"failure","data":{"status":"error","error":"host request type \"missing\" is not available in this session"}}`,
+	}
+	for id, expected := range want {
+		if got[id] != expected {
+			t.Errorf("%s reply = %s, want %s", id, got[id], expected)
+		}
+	}
+}
