@@ -124,19 +124,25 @@ func MergeResourcePaths(primary, additional []string, cwd string) []string {
 func resolveSessionResourcePath(input, cwd string) string {
 	input = strings.TrimSpace(input)
 	home, _ := os.UserHomeDir()
+	join := func(base, path string) string {
+		if filepath.IsAbs(path) || base == "" {
+			return path
+		}
+		return strings.TrimRight(base, string(filepath.Separator)) + string(filepath.Separator) + path
+	}
+	if home == "" {
+		home = "."
+	}
 	if input == "~" {
 		return home
 	}
 	if strings.HasPrefix(input, "~/") {
-		return filepath.Join(home, input[2:])
+		return join(home, input[2:])
 	}
 	if strings.HasPrefix(input, "~") {
-		return filepath.Join(home, input[1:])
+		return join(home, input[1:])
 	}
-	if filepath.IsAbs(input) {
-		return filepath.Clean(input)
-	}
-	return filepath.Join(cwd, input)
+	return join(cwd, input)
 }
 
 // ResolveSessionResources builds session paths and provenance from package resolution output.
