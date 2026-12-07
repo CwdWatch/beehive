@@ -25,11 +25,16 @@ func TestHandleAttachFiltersRoutedClientCapabilities(t *testing.T) {
 	if !response.Success {
 		t.Fatalf("attach failed: %#v", response)
 	}
-	data := response.Data.(map[string]any)
-	client := data["client"].(map[string]any)
-	got, _ := json.Marshal(client)
-	if string(got) != `{"capabilities":["windowed_snapshot","custom"],"id":""}` {
-		t.Fatalf("client = %s", got)
+	encoded, err := json.Marshal(response.Data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var data map[string]json.RawMessage
+	if err := json.Unmarshal(encoded, &data); err != nil {
+		t.Fatal(err)
+	}
+	if string(data["client"]) != `{"id":"","capabilities":["windowed_snapshot","custom"]}` {
+		t.Fatalf("client = %s", data["client"])
 	}
 	if _, present := data["messages"]; present {
 		t.Fatal("slim attach duplicated messages")

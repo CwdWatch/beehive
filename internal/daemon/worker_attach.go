@@ -165,18 +165,37 @@ func (w *Worker) HandleAttach(payload json.RawMessage) DaemonResponse {
 		}
 	}
 	replay := CreateDaemonReplayInfo(resume, seq, core.Generation)
-	snap := map[string]any{"activeSessionId": core.ActiveSessionID, "summary": summary, "state": state, "messages": messages, "lastEventSequence": seq, "lastEventCursor": cursor, "children": []any{}}
-	if historyBefore != nil {
-		snap["historyBeforeEntryId"] = historyBefore
-		if lastUser != nil {
-			snap["lastUserPromptMs"] = lastUser
-		}
+	snap := struct {
+		ActiveSessionID string            `json:"activeSessionId"`
+		Summary         SessionSummary    `json:"summary"`
+		State           any               `json:"state"`
+		Messages        []json.RawMessage `json:"messages"`
+		LastSequence    uint64            `json:"lastEventSequence"`
+		LastCursor      any               `json:"lastEventCursor"`
+		Children        []any             `json:"children"`
+		HistoryBefore   *string           `json:"historyBeforeEntryId,omitempty"`
+		LastUser        *uint64           `json:"lastUserPromptMs,omitempty"`
+	}{core.ActiveSessionID, summary, state, messages, seq, cursor, []any{}, historyBefore, lastUser}
+	result := struct {
+		Protocol        any                `json:"protocol"`
+		ActiveSessionID string             `json:"activeSessionId"`
+		State           *SessionSummary    `json:"state,omitempty"`
+		Messages        *[]json.RawMessage `json:"messages,omitempty"`
+		Snapshot        any                `json:"snapshot"`
+		Replay          any                `json:"replay"`
+		LastSequence    uint64             `json:"lastEventSequence"`
+		LastCursor      any                `json:"lastEventCursor"`
+		Client          any                `json:"client"`
+	}{Protocol: map[string]any{"name": "beehive.daemon", "version": 7}, ActiveSessionID: core.ActiveSessionID,
+		Snapshot: snap, Replay: replay, LastSequence: seq, LastCursor: cursor,
+		Client: struct {
+			ID           string   `json:"id"`
+			Capabilities []string `json:"capabilities"`
+		}{clientID, clientCaps},
 	}
-	result := map[string]any{"protocol": map[string]any{"name": "beehive.daemon", "version": 7}, "activeSessionId": core.ActiveSessionID, "snapshot": snap, "replay": replay, "lastEventSequence": seq, "lastEventCursor": cursor, "client": map[string]any{"id": clientID, "capabilities": clientCaps}}
-	slim := containsString(caps, "slim_attach")
-	if !slim {
-		result["state"] = summary
-		result["messages"] = messages
+	if !containsString(caps, "slim_attach") {
+		result.State = &summary
+		result.Messages = &messages
 	}
 	return responseSuccess(nil, command, result)
 }
