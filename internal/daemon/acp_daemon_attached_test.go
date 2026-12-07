@@ -370,3 +370,22 @@ func TestAttachedDaemonLinkMultiplexesResponsesAndEvents(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestAttachedHeartbeatChangeIsNotAttributedToActivePrompt(t *testing.T) {
+	sink := make(AcpFrameSink, 1)
+	producer := NewAcpUpdateProducer("saved", sink)
+	producer.CommitSessionNewResponse()
+	producer.BeginPrompt()
+	state := NewAcpDaemonState(AcpDaemonBinding{})
+	state.Session = &AcpHostedSession{Producer: producer}
+	loop := newAttachedAcpEventLoop(nil, state, nil)
+	if !loop.apply(map[string]any{"type": "heartbeats_changed"}) {
+		t.Fatal("heartbeat event was not applied")
+	}
+	frame := <-sink
+	update := frame["params"].(map[string]any)["update"].(map[string]any)
+	meta := update["_meta"].(map[string]any)[BeehiveMetaNamespace].(map[string]any)
+	if meta["promptTurnId"] != float64(0) || meta["heartbeatsChanged"] != true {
+		t.Fatalf("heartbeat metadata = %#v, want turn 0 and heartbeatsChanged", meta)
+	}
+}

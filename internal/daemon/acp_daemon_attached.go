@@ -869,7 +869,7 @@ func (l *attachedAcpEventLoop) apply(frame map[string]any) bool {
 		l.state.mu.Unlock()
 		changed := true
 		update := AcpUpdate("session_info_update", map[string]any{"_meta": BeehiveMeta(BeehiveSessionMeta{HeartbeatsChanged: &changed})})
-		producer.Publish(update.ToBareValue(), producer.ActivePromptTurn(), BeehiveEvent, nil)
+		producer.Publish(update.ToBareValue(), 0, BeehiveEvent, nil)
 		return true
 	case "event":
 		if event, ok := attachedMap(frame["event"]); ok && (event["type"] == "heartbeats_changed" || event["type"] == "heartbeat_changed") {
