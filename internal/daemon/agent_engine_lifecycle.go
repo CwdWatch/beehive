@@ -289,7 +289,7 @@ type SessionBuildWiring struct {
 	RLMMaxDepth           uint32
 	FactoryChild          bool
 	ChildScript           *string
-	SemanticSpawn         *SemanticSpawnOrigin
+	SemanticEdges         *core.SemanticEdgeIdentity
 	Resources             CreateSessionResources
 	StartupScope          *StartupScope
 }
@@ -399,7 +399,7 @@ func (e *AgentSessionEngine) SetRLMProgressNoteEmit(emit core.RlmProgressNoteEmi
 func (e *AgentSessionEngine) BuildWiring() SessionBuildWiring {
 	e.wiringMu.Lock()
 	defer e.wiringMu.Unlock()
-	var semantic *SemanticSpawnOrigin
+	var semantic *core.SemanticEdgeIdentity
 	if e.semanticIdentity != nil {
 		copy := *e.semanticIdentity
 		semantic = &copy
@@ -411,7 +411,7 @@ func (e *AgentSessionEngine) BuildWiring() SessionBuildWiring {
 	}
 	resources := e.CreateResources()
 	scope := e.StartupScope()
-	return SessionBuildWiring{CompactionSummarySink: e.compactionSummarySink, RLMUsageStore: e.rlmUsageStore, ProgressNoteEmit: e.progressNoteEmit, RLMProgressNoteEmit: e.rlmProgressNoteEmit, HostRequestHandlers: e.ExtraHostHandlers(), RLMDepth: e.rlmDepth.Load(), RLMMaxDepth: e.rlmMaxDepth.Load(), FactoryChild: e.factoryChild.Load(), ChildScript: script, SemanticSpawn: semantic, Resources: resources, StartupScope: scope}
+	return SessionBuildWiring{CompactionSummarySink: e.compactionSummarySink, RLMUsageStore: e.rlmUsageStore, ProgressNoteEmit: e.progressNoteEmit, RLMProgressNoteEmit: e.rlmProgressNoteEmit, HostRequestHandlers: e.ExtraHostHandlers(), RLMDepth: e.rlmDepth.Load(), RLMMaxDepth: e.rlmMaxDepth.Load(), FactoryChild: e.factoryChild.Load(), ChildScript: script, SemanticEdges: semantic, Resources: resources, StartupScope: scope}
 }
 
 // SessionFile returns the current durable session path snapshot.

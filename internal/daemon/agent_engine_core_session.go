@@ -75,8 +75,8 @@ func (e *AgentSessionEngine) buildCoreSession(ctx context.Context, model types.M
 	thinking := core.ThinkingLevel(e.EffectiveThinkingLevel())
 	prewarmKernel := true
 	var childHost core.RlmSubagentHost
-	if host, ok := any(e.children).(core.RlmSubagentHost); ok {
-		childHost = host
+	if e.children != nil {
+		childHost = e.children
 	}
 	var usageStore core.RlmChildUsageStore
 	if store, ok := e.rlmUsageStore.(core.RlmChildUsageStore); ok {
@@ -137,6 +137,7 @@ func (e *AgentSessionEngine) buildCoreSession(ctx context.Context, model types.M
 		Daemonless:                false,
 		DeferInitialHarnessDigest: true,
 		Telemetry:                 e.sessionTelemetryWiring(resources),
+		SemanticEdges:             e.BuildWiring().SemanticEdges,
 	})
 }
 

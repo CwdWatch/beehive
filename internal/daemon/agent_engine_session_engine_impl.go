@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -1185,11 +1186,22 @@ func (e *AgentSessionEngine) ConfigureRLMIdentity(identity RlmSessionIdentity) e
 	}
 	e.wiringMu.Lock()
 	e.childScript = cloneString(identity.ChildScript)
-	if identity.SemanticSpawn != nil {
-		spawn := *identity.SemanticSpawn
-		e.semanticIdentity = &spawn
-	} else {
-		e.semanticIdentity = nil
+	e.semanticIdentity = nil
+	if identity.SessionID != nil && *identity.SessionID != "" {
+		semantic := core.SemanticEdgeIdentity{SessionID: *identity.SessionID}
+		var artifactDir, childDir *string
+		if identity.SessionFile != nil && *identity.SessionFile != "" {
+			artifactDir = core.SessionArtifactDirForLog(*identity.SessionFile)
+			if identity.SemanticSpawn != nil {
+				childDir = new(filepath.Dir(*identity.SessionFile))
+			}
+		}
+		if spawn := identity.SemanticSpawn; spawn != nil {
+			semantic.ParentSessionID = cloneString(spawn.ParentSessionID)
+			semantic.SpawnedByRequestID = cloneString(spawn.SpawnedByRequestID)
+		}
+		semantic.LedgerPath = core.SemanticEdgeLedgerPath(childDir, artifactDir)
+		e.semanticIdentity = &semantic
 	}
 	e.wiringMu.Unlock()
 	if e.children != nil {

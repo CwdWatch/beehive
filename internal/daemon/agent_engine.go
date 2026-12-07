@@ -104,7 +104,7 @@ type AgentSessionEngine struct {
 	rlmMaxDepth             atomic.Uint32
 	rlmMaxDepthSource       string
 	factoryChild            atomic.Bool
-	semanticIdentity        *SemanticSpawnOrigin
+	semanticIdentity        *core.SemanticEdgeIdentity
 	childScript             *string
 	pendingMaxDepthMu       sync.Mutex
 	pendingMaxDepth         *uint64

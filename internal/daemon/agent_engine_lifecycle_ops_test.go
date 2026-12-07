@@ -2,8 +2,49 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"reflect"
+
+	"github.com/csmoke66/beehive/internal/core"
+	"github.com/csmoke66/beehive/internal/types"
 	"testing"
 )
+
+func TestDaemonCoreBuildRegistersSpawnedSessionSemanticEdge(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("BEEHIVE_KERNEL_PYTHON", filepath.Join(dir, "unused-python"))
+	engine, err := NewAgentSessionEngine(AgentEngineConfig{CWD: dir, AgentDir: dir, TelemetryDisabled: new(true)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(engine.Close)
+	childDir := filepath.Join(dir, "children", "child")
+	if err := os.MkdirAll(childDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(childDir, "child.jsonl")
+	if err := engine.ConfigureRLMIdentity(RlmSessionIdentity{SessionID: new("durable-child"), SessionFile: &file, SemanticSpawn: &SemanticSpawnOrigin{ParentSessionID: new("parent"), SpawnedByRequestID: new("request")}}); err != nil {
+		t.Fatal(err)
+	}
+	model := types.Model{ID: "fixture", Provider: "fixture", Api: "openai-completions"}
+	if err := engine.EnsureCoreSessionAsync(t.Context(), model); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(childDir, core.SemanticEdgesLedgerFilename))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got core.SemanticEdgeLedgerEvent
+	if err := json.Unmarshal(data, &got); err != nil {
+		t.Fatal(err)
+	}
+	want := core.SemanticEdgeLedgerEvent{Type: "session_registered", SessionID: "durable-child", ParentSessionID: new("parent"), SpawnedByRequestID: new("request")}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("registration = %s, want %+v", data, want)
+	}
+}
 
 func TestReplacementIdentityClearsPreviousChildScript(t *testing.T) {
 	engine := &AgentSessionEngine{lifecycle: &EngineLifecycle{}, config: AgentEngineConfig{AgentDir: t.TempDir()}}
