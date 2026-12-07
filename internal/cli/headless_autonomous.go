@@ -71,9 +71,7 @@ func (h *HeadlessAutonomous) WireAccounting(a *agent.Agent) *agent.Subscription 
 		}
 		m := event.Message.Assistant
 		errored := m.StopReason == agent.StopReasonError
-		h.stateMu.Lock()
-		h.driver.AccountMessage(&h.state, m.Usage.Input, m.Usage.Output, errored)
-		h.stateMu.Unlock()
+		h.AccountMessage(m.Usage.Input+m.Usage.CacheWrite, m.Usage.Output, errored)
 		return nil
 	})
 }

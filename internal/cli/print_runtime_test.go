@@ -47,6 +47,28 @@ func TestHeadlessBuildRegistersSemanticEdge(t *testing.T) {
 	}
 }
 
+func TestHeadlessAutonomousChargesCacheWrites(t *testing.T) {
+	model := agent.Model{ID: "fixture", Provider: "fixture", API: "openai-completions"}
+	provider := agent.NewScriptedProvider(model)
+	steps := agent.TextTurnSteps(model, "fixture response")
+	usage := &steps[len(steps)-1].Event.Message.Usage
+	usage.Input, usage.Output, usage.CacheWrite, usage.CacheRead = 2, 3, 7, 13
+	provider.PushTurn(agent.ScriptedTurn{Steps: steps})
+	loop := agent.NewAgent(agent.AgentOptions{InitialState: agent.AgentInitialState{Model: &model}, StreamFn: provider.Stream})
+	h := newHeadlessAutonomous(core.CreateAutonomousRuntimeState(&core.AgentAutonomousConfig{Enabled: new(true), MaxTokens: new(uint64(12))}, nil), t.TempDir())
+	sub := h.WireAccounting(loop)
+	defer sub.Unsubscribe()
+	if err := loop.Prompt(t.Context(), agent.PromptText("fixture prompt")); err != nil {
+		t.Fatal(err)
+	}
+	if state := h.State(); state.TurnsUsed != 1 || state.TokensUsed != 12 {
+		t.Fatalf("accounted %d turns and %d tokens, want 1 turn and 12 tokens", state.TurnsUsed, state.TokensUsed)
+	}
+	if _, continued := h.FollowUp(t.Context(), string(agent.StopReasonStop)); continued {
+		t.Fatal("headless autonomous continued after reaching its token budget")
+	}
+}
+
 func TestAutonomousExitReportsFailedAttemptAndLimitUsage(t *testing.T) {
 	h := &HeadlessAutonomous{state: core.AutonomousRuntimeState{
 		Enabled: true, TurnsUsed: 12,
