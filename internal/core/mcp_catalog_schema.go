@@ -102,6 +102,65 @@ type McpServiceTransport struct {
 	Servers   []StdioServerDef   `json:"servers,omitempty"`
 }
 
+func (t *McpServiceTransport) UnmarshalJSON(data []byte) error {
+	var tag struct {
+		Type string `json:"type"`
+	}
+	if err := json.Unmarshal(data, &tag); err != nil {
+		return err
+	}
+	decode := func(dst any) error {
+		d := json.NewDecoder(bytes.NewReader(data))
+		d.DisallowUnknownFields()
+		return d.Decode(dst)
+	}
+	var result McpServiceTransport
+	result.Type = tag.Type
+	switch tag.Type {
+	case "http", "sse":
+		var v struct {
+			Type string  `json:"type"`
+			URL  *string `json:"url"`
+		}
+		if err := decode(&v); err != nil {
+			return err
+		}
+		if v.URL == nil {
+			return fmt.Errorf("transport url is required")
+		}
+		result.URL = *v.URL
+	case "http-template":
+		var v struct {
+			Type      string              `json:"type"`
+			Template  *string             `json:"template"`
+			Variables *[]TemplateVariable `json:"variables"`
+		}
+		if err := decode(&v); err != nil {
+			return err
+		}
+		if v.Template == nil || v.Variables == nil {
+			return fmt.Errorf("transport template and variables are required")
+		}
+		result.Template, result.Variables = *v.Template, *v.Variables
+	case "stdio":
+		var v struct {
+			Type    string            `json:"type"`
+			Servers *[]StdioServerDef `json:"servers"`
+		}
+		if err := decode(&v); err != nil {
+			return err
+		}
+		if v.Servers == nil {
+			return fmt.Errorf("transport servers are required")
+		}
+		result.Servers = *v.Servers
+	default:
+		return fmt.Errorf("invalid transport type")
+	}
+	*t = result
+	return nil
+}
+
 func (t McpServiceTransport) Endpoint() *string {
 	if t.Type == "http" || t.Type == "sse" {
 		return &t.URL
@@ -113,12 +172,50 @@ type TemplateVariable struct {
 	Name        string `json:"name"`
 	Description string `json:"description"`
 }
+
+func (v *TemplateVariable) UnmarshalJSON(data []byte) error {
+	var value struct {
+		Name        *string `json:"name"`
+		Description *string `json:"description"`
+	}
+	d := json.NewDecoder(bytes.NewReader(data))
+	d.DisallowUnknownFields()
+	if err := d.Decode(&value); err != nil {
+		return err
+	}
+	if value.Name == nil || value.Description == nil {
+		return fmt.Errorf("template variable name and description are required")
+	}
+	*v = TemplateVariable{Name: *value.Name, Description: *value.Description}
+	return nil
+}
+
 type StdioServerDef struct {
 	Name    string            `json:"name"`
 	Command string            `json:"command"`
 	Args    []string          `json:"args,omitempty"`
 	Env     map[string]string `json:"env,omitempty"`
 }
+
+func (s *StdioServerDef) UnmarshalJSON(data []byte) error {
+	var value struct {
+		Name    *string           `json:"name"`
+		Command *string           `json:"command"`
+		Args    []string          `json:"args"`
+		Env     map[string]string `json:"env"`
+	}
+	d := json.NewDecoder(bytes.NewReader(data))
+	d.DisallowUnknownFields()
+	if err := d.Decode(&value); err != nil {
+		return err
+	}
+	if value.Name == nil || value.Command == nil {
+		return fmt.Errorf("stdio server name and command are required")
+	}
+	*s = StdioServerDef{Name: *value.Name, Command: *value.Command, Args: value.Args, Env: value.Env}
+	return nil
+}
+
 type McpServiceAuth struct {
 	Strategy           AuthStrategy       `json:"strategy"`
 	ClientRegistration ClientRegistration `json:"clientRegistration"`

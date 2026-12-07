@@ -1,6 +1,7 @@
 package core
 
 import (
+	"encoding/json"
 	"os"
 	"strings"
 	"testing"
@@ -103,5 +104,32 @@ func TestParsePluginsCatalogAcceptsPrimeRestrictedCountAlias(t *testing.T) {
 	}
 	if catalog.Counts.ReadinessBeehiveRestricted == nil || *catalog.Counts.ReadinessBeehiveRestricted != 0 {
 		t.Fatalf("readiness count = %#v, want aliased zero", catalog.Counts.ReadinessBeehiveRestricted)
+	}
+}
+
+func TestMcpServiceTransportVariantDecoding(t *testing.T) {
+	for _, tc := range []struct {
+		name, payload string
+		valid         bool
+	}{
+		{"http", `{"type":"http","url":"https://example.com/mcp"}`, true},
+		{"sse", `{"type":"sse","url":"https://example.com/mcp"}`, true},
+		{"template", `{"type":"http-template","template":"https://example.com/{id}","variables":[{"name":"id","description":"Identifier"}]}`, true},
+		{"stdio", `{"type":"stdio","servers":[{"name":"example","command":"example","args":[],"env":{}}]}`, true},
+		{"http missing url", `{"type":"http"}`, false},
+		{"sse null url", `{"type":"sse","url":null}`, false},
+		{"http wrong variant field", `{"type":"http","url":"https://example.com","template":"unused"}`, false},
+		{"template missing variables", `{"type":"http-template","template":"example"}`, false},
+		{"template missing variable description", `{"type":"http-template","template":"example","variables":[{"name":"id"}]}`, false},
+		{"stdio missing server command", `{"type":"stdio","servers":[{"name":"example"}]}`, false},
+		{"stdio unknown server field", `{"type":"stdio","servers":[{"name":"example","command":"example","extra":true}]}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var transport McpServiceTransport
+			err := json.Unmarshal([]byte(tc.payload), &transport)
+			if (err == nil) != tc.valid {
+				t.Fatalf("unmarshal error = %v, valid = %v", err, tc.valid)
+			}
+		})
 	}
 }
