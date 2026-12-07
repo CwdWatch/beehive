@@ -223,32 +223,6 @@ func (w *Worker) recordInboxQueue(journal *WorkerRecoveryJournal, operation stri
 
 func inboxStringPtr(value string) *string { return &value }
 
-func (w *Worker) refreshInboxReminderRows(engine *AgentSessionEngine, inbox *core.SessionInbox) {
-	if w == nil || w.Core == nil || engine == nil || inbox == nil {
-		return
-	}
-	w.recoveryMu.Lock()
-	defer w.recoveryMu.Unlock()
-	var journal *WorkerRecoveryJournal
-	if w.recoveryJournalReady {
-		journal, _ = w.recoveryJournalLocked()
-	}
-	w.Mu.Lock()
-	if !engine.IsLiveInbox(inbox) {
-		w.Mu.Unlock()
-		return
-	}
-	changed := (workerAgentMessageInbox{engine: engine, inbox: inbox}).RefreshWakeRows(w.Core)
-	if changed && journal != nil {
-		_ = w.checkpointInboxQueue(journal, "steer_queued", false)
-	}
-	w.Mu.Unlock()
-	if changed {
-		w.notifyInboxWork()
-		w.signalStateChanged()
-	}
-}
-
 func rerenderInboxNotice(item *QueuedItem, text string) bool {
 	if item.Message == text {
 		return false

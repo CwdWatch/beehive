@@ -28,6 +28,34 @@ func TestAgentInboxIdentityAndPushRetirement(t *testing.T) {
 	}
 }
 
+func TestWorkerInboxReadReconcilesQueuedNotices(t *testing.T) {
+	engine := &AgentSessionEngine{config: AgentEngineConfig{AgentDir: t.TempDir()}}
+	inbox := core.NewMemorySessionInbox()
+	engine.SetInbox(inbox)
+	worker := NewWorker(WorkerConfig{}, engine)
+	worker.Core.IgnoredBackgroundWakes = 3
+	if err := worker.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(worker.Stop)
+	inbox.SetReadHook(engine.InboxReadHook())
+	inbox.Push(core.InboxNotice{Class: core.InboxClassHeartbeat, Text: "ping"}, 1)
+	var handlers core.HostRequestHandlers
+	core.RegisterInboxHostHandlers(inbox, &handlers)
+	read, ok := handlers.Get(core.InboxReadRequestType)
+	if !ok {
+		t.Fatal("missing inbox read handler")
+	}
+	if _, err := read(core.HostRequestPayload{}); err != nil {
+		t.Fatal(err)
+	}
+	worker.Mu.Lock()
+	defer worker.Mu.Unlock()
+	if !worker.Core.InboxReadSincePickup || worker.Core.IgnoredBackgroundWakes != 0 {
+		t.Fatalf("inbox read not reconciled: read=%t, ignored wakes=%d", worker.Core.InboxReadSincePickup, worker.Core.IgnoredBackgroundWakes)
+	}
+}
+
 func TestSessionInboxDrainRunsHookAfterUnlock(t *testing.T) {
 	inbox := core.NewMemorySessionInbox()
 	called := false
