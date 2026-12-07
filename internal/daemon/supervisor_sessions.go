@@ -58,8 +58,9 @@ func (row savedSessionSummaryJSON) MarshalJSON() ([]byte, error) {
 }
 
 // OfflineSessionSummary is the recovering-row fallback for an unreachable worker.
-func OfflineSessionSummary(workerID string) map[string]any {
-	return map[string]any{"id": workerID, "lifecycle": "recovering", "activity": "idle", "isSessionActive": false, "sessionId": "", "cwd": "", "isStreaming": false, "isCompacting": false, "attachedClients": 0, "messageCount": 0, "sessionActions": map[string]any{"queuedCount": 0, "steering": []any{}, "followUps": []any{}}}
+func OfflineSessionSummary(workerID string) json.RawMessage {
+	id, _ := json.Marshal(workerID)
+	return json.RawMessage(`{"id":` + string(id) + `,"lifecycle":"recovering","activity":"idle","isSessionActive":false,"sessionId":"","cwd":"","isStreaming":false,"isCompacting":false,"attachedClients":0,"messageCount":0,"sessionActions":{"queuedCount":0,"steering":[],"followUps":[]}}`)
 }
 
 // savedSessionRowJSON preserves Rust's catalog key order without changing map access.
@@ -819,9 +820,20 @@ func (s *Supervisor) workerSummaries(ctx context.Context, residents []*ResidentW
 }
 
 func (s *Supervisor) workerSummary(ctx context.Context, resident *ResidentWorker) any {
-	response, err := s.routeCommandTyped(ctx, resident, "get_state", json.RawMessage(`{}`), time.Duration(SummaryTimeoutMS)*time.Millisecond, SupervisorInternal)
-	if err == nil && response.Success && response.Data != nil {
-		return response.Data
+	reply, err := s.routeCommand(ctx, resident, "get_state", json.RawMessage(`{}`), time.Duration(SummaryTimeoutMS)*time.Millisecond, SupervisorInternal)
+	if err == nil {
+		response, decodeErr := reply.TypedResponse()
+		if decodeErr == nil && response.Success && response.Data != nil {
+			if reply.Relayed != nil {
+				var raw struct {
+					Data json.RawMessage `json:"data"`
+				}
+				if json.Unmarshal(reply.Relayed.Payload, &raw) == nil && len(raw.Data) > 0 {
+					return raw.Data
+				}
+			}
+			return response.Data
+		}
 	}
 	return OfflineSessionSummary(resident.WorkerID)
 }
