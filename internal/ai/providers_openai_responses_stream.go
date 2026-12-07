@@ -76,7 +76,7 @@ func (s *ResponsesStreamState) HandleResponsesEvent(event map[string]any) error 
 		}
 	case "response.output_item.added":
 		item, _ := event["item"].(map[string]any)
-		if hasIndex && item != nil {
+		if hasIndex && item != nil && (item["type"] == "reasoning" || item["type"] == "message" || item["type"] == "function_call") {
 			s.outputContent[idx] = len(s.Content)
 			s.Content = append(s.Content, map[string]any{"type": item["type"], "text": "", "item": item})
 			if args, ok := item["arguments"].(string); ok {
