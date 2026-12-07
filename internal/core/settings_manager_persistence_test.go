@@ -2,6 +2,7 @@ package core
 
 import (
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"testing"
 
@@ -155,4 +156,52 @@ func TestResourcePersistenceDoesNotReplaceGlobalRawSnapshot(t *testing.T) {
 	if err := json.Unmarshal(document["prompts"], &prompts); err != nil || !reflect.DeepEqual(prompts, []string{"notes"}) {
 		t.Fatalf("prompts not persisted: %s", *raw)
 	}
+}
+
+func TestFailedSetterDoesNotChangeMemoryOrLaterWrites(t *testing.T) {
+	storage := &failingSettingsStorage{InMemorySettingsStorage: &InMemorySettingsStorage{}}
+	manager := NewSettingsManager(storage)
+	if err := manager.SetDefaultProvider("original"); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.SetRetryEnabled(true); err != nil {
+		t.Fatal(err)
+	}
+	manager.RecordModelUse("provider", "model")
+	storage.fail = true
+	if err := manager.SetRetryEnabled(false); err == nil {
+		t.Fatal("nested setter succeeded")
+	}
+	if retry := manager.Settings().retry; retry == nil || retry.Enabled == nil || !*retry.Enabled {
+		t.Fatalf("retry after failed setter = %v", retry)
+	}
+	if err := manager.SetDefaultProvider("failed"); err == nil {
+		t.Fatal("setter succeeded")
+	}
+	if got := manager.GetDefaultProvider(); got == nil || *got != "original" {
+		t.Fatalf("provider after failed setter = %v", got)
+	}
+	storage.fail = false
+	if err := manager.SetTransport(TransportSSE); err != nil {
+		t.Fatal(err)
+	}
+	fresh := NewSettingsManager(storage)
+	if got := fresh.GetDefaultProvider(); got == nil || *got != "original" {
+		t.Fatalf("persisted provider = %v", got)
+	}
+	if got := fresh.GetRecentModels(); !reflect.DeepEqual(got, []string{"provider/model"}) {
+		t.Fatalf("recent models = %v", got)
+	}
+}
+
+type failingSettingsStorage struct {
+	*InMemorySettingsStorage
+	fail bool
+}
+
+func (s *failingSettingsStorage) WithLock(scope SettingsScope, fn func(*string) *string) error {
+	if s.fail {
+		return fmt.Errorf("write failed")
+	}
+	return s.InMemorySettingsStorage.WithLock(scope, fn)
 }

@@ -115,33 +115,38 @@ func (m *SettingsManager) ApplyOverrides(s Settings) {
 	m.runtimeOverrides = DeepMerge(m.runtimeOverrides, s)
 	m.merged = DeepMerge(m.merged, s)
 }
-func (m *SettingsManager) save(fields ...string) error {
-	m.refreshMerged()
-	if m.pendingGlobalFields == nil {
-		m.pendingGlobalFields = make(map[string]struct{})
+func (m *SettingsManager) save(before Settings, fields ...string) error {
+	pendingFields := make(map[string]struct{}, len(m.pendingGlobalFields)+len(fields))
+	for field := range m.pendingGlobalFields {
+		pendingFields[field] = struct{}{}
 	}
 	for _, field := range fields {
-		m.pendingGlobalFields[field] = struct{}{}
+		pendingFields[field] = struct{}{}
 	}
-	pending := make([]string, 0, len(m.pendingGlobalFields))
-	for field := range m.pendingGlobalFields {
+	pending := make([]string, 0, len(pendingFields))
+	for field := range pendingFields {
 		pending = append(pending, field)
 	}
 	sort.Strings(pending)
 	if err := m.persistGlobalFields(pending); err != nil {
+		m.global = before
+		m.refreshMerged()
 		return err
 	}
+	m.refreshMerged()
 	if m.globalLoadError == nil {
 		m.pendingGlobalFields = nil
 	}
 	return nil
 }
 func (m *SettingsManager) SetDefaultProvider(v string) error {
+	before := DeepMerge(Settings{}, m.global)
 	m.global.defaultProvider = &v
 	m.merged = DeepMerge(m.global, m.project)
-	return m.save("defaultProvider")
+	return m.save(before, "defaultProvider")
 }
 func (m *SettingsManager) SetDefaultModelAndProvider(provider, model string) error {
+	before := DeepMerge(Settings{}, m.global)
 	m.global.defaultProvider = &provider
 	m.global.defaultModel = &model
 	recent := []string{provider + "/" + model}
@@ -152,7 +157,7 @@ func (m *SettingsManager) SetDefaultModelAndProvider(provider, model string) err
 	}
 	m.global.recentModels = recent
 	m.merged = DeepMerge(m.global, m.project)
-	return m.save("defaultProvider", "defaultModel", "recentModels")
+	return m.save(before, "defaultProvider", "defaultModel", "recentModels")
 }
 func (m *SettingsManager) GetChatDetail() string {
 	if m.merged.chatDetail != nil && (*m.merged.chatDetail == "details" || *m.merged.chatDetail == "all") {
@@ -161,17 +166,19 @@ func (m *SettingsManager) GetChatDetail() string {
 	return "overview"
 }
 func (m *SettingsManager) SetChatDetail(v string) error {
+	before := DeepMerge(Settings{}, m.global)
 	m.global.chatDetail = &v
 	m.merged = DeepMerge(m.global, m.project)
-	return m.save("chatDetail")
+	return m.save(before, "chatDetail")
 }
 func (m *SettingsManager) GetHarnessRefinements() bool {
 	return m.global.harnessRefinements == nil || *m.global.harnessRefinements
 }
 func (m *SettingsManager) SetHarnessRefinements(v bool) error {
+	before := DeepMerge(Settings{}, m.global)
 	m.global.harnessRefinements = &v
 	m.merged = DeepMerge(m.global, m.project)
-	return m.save("harnessRefinements")
+	return m.save(before, "harnessRefinements")
 }
 func (m *SettingsManager) String() string {
 	return fmt.Sprintf("SettingsManager(%d errors)", len(m.errors))
@@ -221,17 +228,19 @@ func (m *SettingsManager) RecordModelUse(provider, model string) {
 	m.refreshMerged()
 }
 func (m *SettingsManager) SetDefaultServiceTier(tier string) error {
+	before := DeepMerge(Settings{}, m.global)
 	m.global.defaultServiceTier = &tier
 	m.merged = DeepMerge(m.global, m.project)
-	return m.save("defaultServiceTier")
+	return m.save(before, "defaultServiceTier")
 }
 func (m *SettingsManager) SetRetryEnabled(enabled bool) error {
+	before := DeepMerge(Settings{}, m.global)
 	if m.global.retry == nil {
 		m.global.retry = &RetrySettings{}
 	}
 	m.global.retry.Enabled = &enabled
 	m.merged = DeepMerge(m.global, m.project)
-	return m.save("retry.enabled")
+	return m.save(before, "retry.enabled")
 }
 func (m *SettingsManager) GetSteeringMode() QueueModeSetting {
 	if m.merged.steeringMode != nil {
