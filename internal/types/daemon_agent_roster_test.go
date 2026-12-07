@@ -48,3 +48,11 @@ func TestSessionActivityTaskStateAndUnsignedUnread(t *testing.T) {
 		}
 	}
 }
+
+// A Rust summary without a child ID falls back to the session ID.
+func TestRosterAgentIDForSummaryNullChildID(t *testing.T) {
+	summary := json.RawMessage(`{"sessionId":"s2","runtimeKind":"subagent","rlmChildId":null,"parentActiveSessionId":"a1"}`)
+	if got := RosterAgentIDForSummary(summary); got != "s2" {
+		t.Fatalf("roster id=%q, want s2", got)
+	}
+}

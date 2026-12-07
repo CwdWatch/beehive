@@ -50,11 +50,8 @@ func RosterAgentIDForSummary(raw json.RawMessage) string {
 	if runtime == "" {
 		runtime = "top-level"
 	}
-	childID := field("rlmChildId")
 	var child *string
-	if _, ok := summary["rlmChildId"]; ok {
-		child = &childID
-	}
+	_ = json.Unmarshal(summary["rlmChildId"], &child)
 	parentID := field("parentSessionPath")
 	if parentID == "" {
 		parentID = field("parentActiveSessionId")
