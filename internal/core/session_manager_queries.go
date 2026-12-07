@@ -274,14 +274,14 @@ func (m *SessionManager) EnsureFullHistory() error {
 	entries := append([]types.FileEntry(nil), window.entries...)
 	loaded := map[string]bool{}
 	for _, entry := range entries {
-		if entry.ID != "" {
-			loaded[entry.ID] = true
+		if id := entry.EntryID(); id != nil {
+			loaded[*id] = true
 		}
 	}
 	for _, entry := range m.fileEntries {
-		if entry.ID != "" && !loaded[entry.ID] {
+		if id := entry.EntryID(); id != nil && !loaded[*id] {
 			entries = append(entries, entry)
-			loaded[entry.ID] = true
+			loaded[*id] = true
 		}
 	}
 	leaf := m.leafID
