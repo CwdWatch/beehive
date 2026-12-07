@@ -21,7 +21,11 @@ func (s *AgentCronJobStore) RecordDispatchResult(dispatchID string, result Dispa
 
 // RecoverInterruptedDispatches settles dispatches left active by a prior process.
 func (s *AgentCronJobStore) RecoverInterruptedDispatches(now uint64) ([]AgentCronJob, error) {
-	return s.recoverInterruptedDispatches(now)
+	recovered, err := s.recoverInterruptedDispatches(now)
+	if err != nil {
+		return nil, err
+	}
+	return recovered, nil
 }
 
 // NextActiveRunAt returns the next scheduled run for an active job.
