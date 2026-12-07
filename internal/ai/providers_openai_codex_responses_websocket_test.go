@@ -19,6 +19,44 @@ import (
 	"golang.org/x/net/websocket"
 )
 
+func TestCachedContinuationPreservesRustKeyOrderOnWire(t *testing.T) {
+	requests := make(chan string, 1)
+	server := httptest.NewServer(testCodexWebsocketHandler(func(conn *websocket.Conn) {
+		var payload string
+		if websocket.Message.Receive(conn, &payload) == nil {
+			requests <- payload
+			_ = websocket.Message.Send(conn, `{"type":"response.completed"}`)
+		}
+	}))
+	defer server.Close()
+	state := ContinuationState{LastRequestBody: json.RawMessage(`{"z":1,"input":[{"z":2,"a":1}],"a":3}`), LastResponseID: "resp", ConnectionID: 7}
+	body := json.RawMessage(`{"z":1,"input":[{"z":2,"a":1}],"a":3}`)
+	got := BuildCachedWebsocketContinuationBody(body, &state, 7)
+	want := `{"z":1,"input":[],"a":3,"previous_response_id":"resp"}`
+	if string(got) != want {
+		t.Fatalf("continuation = %s, want %s", got, want)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	connection, err := AcquireWebsocket(ctx, "ws"+strings.TrimPrefix(server.URL, "http"), nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer connection.Close()
+	if _, err := connection.SendRequest(ctx, got); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case got := <-requests:
+		want := `{"z":1,"input":[],"a":3,"previous_response_id":"resp","type":"response.create"}`
+		if got != want {
+			t.Fatalf("wire = %s, want %s", got, want)
+		}
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+}
+
 func TestBuildCachedWebsocketContinuationBody(t *testing.T) {
 	base := json.RawMessage(`{"model":"gpt","input":[{"type":"a"}]}`)
 	continuation := ContinuationState{

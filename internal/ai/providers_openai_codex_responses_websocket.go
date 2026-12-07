@@ -20,6 +20,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 const SessionWebsocketCacheTTLMS uint64 = 300000
@@ -115,12 +117,14 @@ func BuildCachedWebsocketContinuationBody(body json.RawMessage, continuation *Co
 	if !ok {
 		return body
 	}
-	var request map[string]json.RawMessage
-	if json.Unmarshal(body, &request) != nil || request == nil {
+	var request types.OrderedObject
+	if json.Unmarshal(body, &request) != nil {
 		return body
 	}
-	request["previous_response_id"], _ = json.Marshal(continuation.LastResponseID)
-	request["input"], _ = json.Marshal(delta)
+	id, _ := json.Marshal(continuation.LastResponseID)
+	request.Set("previous_response_id", id)
+	input, _ := json.Marshal(delta)
+	request.Set("input", input)
 	out, err := json.Marshal(request)
 	if err != nil {
 		return body
@@ -425,12 +429,12 @@ func websocketWorker(conn *codexWebsocketConn, id uint64) *codexWebsocketWorker 
 				sendWebsocketTerminal(command.events, CodexStreamError{Aborted: true})
 				return
 			}
-			var request map[string]any
-			if json.Unmarshal(command.body, &request) != nil || request == nil {
+			var request types.OrderedObject
+			if json.Unmarshal(command.body, &request) != nil {
 				sendWebsocketTerminal(command.events, CodexStreamError{Protocol: ptr(CodexProtocolError{Message: "Invalid Codex WebSocket request JSON"})})
 				continue
 			}
-			request["type"] = "response.create"
+			request.Set("type", json.RawMessage(`"response.create"`))
 			encoded, err := json.Marshal(request)
 			if err != nil || conn.writeMessage(0x1, encoded) != nil {
 				failure := WebsocketCloseError(WebsocketCloseCodeAbnormal, WebsocketConnectionEndedReason)
