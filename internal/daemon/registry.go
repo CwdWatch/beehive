@@ -18,6 +18,7 @@ type WorkerCreateCommand struct {
 	SessionPath *string
 	NoSession   *bool
 	Rest        map[string]json.RawMessage
+	RestKeys    []string
 }
 type WorkerDescriptor struct {
 	Version                         uint32

@@ -66,6 +66,39 @@ func TestDescriptorCreateCommandUsesDurableFieldOrder(t *testing.T) {
 	}
 }
 
+func TestDescriptorReloadPreservesCreateCommandExtensionOrder(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "worker.json")
+	descriptor := `{"version":2,"workerId":"w","pid":9,"socketPath":"/w.sock","recoveryJournalPath":"/j","supervisorSocketPath":"/s","authenticationToken":"t","rootActiveSessionId":"a","createdAt":"c","updatedAt":"u","lifecycle":"ready","createCommand":{"z":1,"sessionPath":"/p","a":{"nested":true},"noSession":false,"m":3},"consecutiveFailures":0}`
+	if err := os.WriteFile(path, []byte(descriptor), 0600); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := LoadDescriptors(dir, "/s")
+	if err != nil || len(loaded) != 1 {
+		t.Fatalf("loaded=%#v err=%v", loaded, err)
+	}
+	if err := PersistWorker(path, loaded[0]); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		CreateCommand json.RawMessage `json:"createCommand"`
+	}
+	if err := json.Unmarshal(data, &got); err != nil {
+		t.Fatal(err)
+	}
+	var compact bytes.Buffer
+	if err := json.Compact(&compact, got.CreateCommand); err != nil {
+		t.Fatal(err)
+	}
+	if want := `{"sessionPath":"/p","noSession":false,"z":1,"a":{"nested":true},"m":3}`; compact.String() != want {
+		t.Fatalf("create command = %s, want %s", compact.String(), want)
+	}
+}
+
 func TestLoadDescriptorsRejectsUnknownLifecycle(t *testing.T) {
 	dir := t.TempDir()
 	descriptor := `{"version":2,"workerId":"w","pid":9,"socketPath":"/w.sock","recoveryJournalPath":"/j","supervisorSocketPath":"/s","authenticationToken":"t","rootActiveSessionId":"a","createdAt":"c","updatedAt":"u","lifecycle":"future","createCommand":{},"consecutiveFailures":0}`

@@ -136,8 +136,17 @@ func workerProcessDescriptor(d WorkerDescriptor) WorkerProcessDescriptor {
 		value, _ := json.Marshal(*d.CreateCommand.NoSession)
 		ccMap.Set("noSession", value)
 	}
+	seen := make(map[string]bool, len(d.CreateCommand.RestKeys))
+	for _, k := range d.CreateCommand.RestKeys {
+		if value, ok := d.CreateCommand.Rest[k]; ok {
+			ccMap.Set(k, value)
+			seen[k] = true
+		}
+	}
 	for _, k := range orderedKeys(d.CreateCommand.Rest) {
-		ccMap.Set(k, d.CreateCommand.Rest[k])
+		if !seen[k] {
+			ccMap.Set(k, d.CreateCommand.Rest[k])
+		}
 	}
 	cc, _ := json.Marshal(ccMap)
 	var sessFile, sessDir *string
@@ -216,6 +225,7 @@ func LoadDescriptors(dir, socketPath string) ([]WorkerDescriptor, error) {
 						_ = json.Unmarshal(create.Values[k], &cc.NoSession)
 					default:
 						cc.Rest[k] = create.Values[k]
+						cc.RestKeys = append(cc.RestKeys, k)
 					}
 				}
 			}
