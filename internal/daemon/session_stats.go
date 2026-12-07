@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"encoding/json"
+	"math"
 
 	"github.com/csmoke66/beehive/internal/core"
 	"github.com/csmoke66/beehive/internal/types"
@@ -96,6 +97,37 @@ func estimateContext(messages []json.RawMessage, anchor int) uint64 {
 		tokens += types.EstimateTokens(message)
 	}
 	return tokens
+}
+
+// sessionStatsWire preserves the worker response's serde_json field order and float representation.
+type sessionStatsWire map[string]any
+
+func (stats sessionStatsWire) MarshalJSON() ([]byte, error) {
+	var cost *json.Number
+	if value, ok := stats["cost"].(float64); ok && !math.IsInf(value, 0) && !math.IsNaN(value) {
+		number := json.Number(types.FormatSerdeJSONFloat(value))
+		cost = &number
+	}
+	tokens := stats["tokens"].(map[string]uint64)
+	type tokenFields struct {
+		Input      uint64 `json:"input"`
+		Output     uint64 `json:"output"`
+		CacheRead  uint64 `json:"cacheRead"`
+		CacheWrite uint64 `json:"cacheWrite"`
+		Total      uint64 `json:"total"`
+	}
+	return json.Marshal(struct {
+		SessionFile       any          `json:"sessionFile"`
+		SessionID         any          `json:"sessionId"`
+		UserMessages      any          `json:"userMessages"`
+		AssistantMessages any          `json:"assistantMessages"`
+		ToolCalls         any          `json:"toolCalls"`
+		ToolResults       any          `json:"toolResults"`
+		TotalMessages     any          `json:"totalMessages"`
+		Tokens            tokenFields  `json:"tokens"`
+		Cost              *json.Number `json:"cost"`
+		ContextUsage      any          `json:"contextUsage,omitempty"`
+	}{stats["sessionFile"], stats["sessionId"], stats["userMessages"], stats["assistantMessages"], stats["toolCalls"], stats["toolResults"], stats["totalMessages"], tokenFields{tokens["input"], tokens["output"], tokens["cacheRead"], tokens["cacheWrite"], tokens["total"]}, cost, stats["contextUsage"]})
 }
 
 // contextUsageWire preserves serde_json's field order and float representation at wire boundaries.

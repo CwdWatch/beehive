@@ -788,6 +788,41 @@ func TestWorkerGetSessionHeaderAndStats(t *testing.T) {
 	}
 }
 
+func TestWorkerSessionStatsWireOrderAndCost(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "stats.jsonl")
+	data := `{"type":"session","id":"stats-id","timestamp":"t","cwd":"/tmp"}
+{"type":"message","id":"u","timestamp":"t","message":{"role":"user","content":"12345678"}}
+{"type":"message","id":"a","parentId":"u","timestamp":"t","message":{"role":"assistant","content":[{"type":"toolCall","name":"x","arguments":{}}],"usage":{"input":20,"output":3,"cacheRead":5,"cacheWrite":2,"totalTokens":30,"cost":{"total":1.0}}}}
+{"type":"message","id":"tr","parentId":"a","timestamp":"t","message":{"role":"toolResult","content":"ok"}}
+`
+	if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store, err := OpenSessionFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
+	worker.Core.Created = true
+	worker.Core.Store = store
+	response := worker.DispatchCommand(context.Background(), "get_session_stats", nil)
+	if !response.Success {
+		t.Fatalf("stats: %+v", response)
+	}
+	raw, err := json.Marshal(response.Data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encodedPath, err := json.Marshal(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"sessionFile":` + string(encodedPath) + `,"sessionId":"stats-id","userMessages":1,"assistantMessages":1,"toolCalls":1,"toolResults":1,"totalMessages":3,"tokens":{"input":20,"output":3,"cacheRead":5,"cacheWrite":2,"total":30},"cost":1.0}`
+	if string(raw) != want {
+		t.Fatalf("stats wire = %s, want %s", raw, want)
+	}
+}
+
 func TestWorkerGetMessagesSupportsTranscriptPages(t *testing.T) {
 	store := &SessionFile{byID: map[string]int{}}
 	for _, message := range []string{`{"role":"user","content":"one"}`, `{"role":"assistant","content":"two"}`} {

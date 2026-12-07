@@ -1163,7 +1163,7 @@ func (w *Worker) HandleGetSessionStats() DaemonResponse {
 	if usage, ok := stats["contextUsage"].(map[string]any); ok {
 		stats["contextUsage"] = contextUsageWire(usage)
 	}
-	return responseSuccess(nil, command, stats)
+	return responseSuccess(nil, command, sessionStatsWire(stats))
 }
 
 // HandleGetMessages returns the persisted transcript or a bounded branch page.
