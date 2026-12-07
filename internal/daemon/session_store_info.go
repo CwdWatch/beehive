@@ -542,11 +542,9 @@ func foldSessionInfoLine(a *sessionInfoAccumulator, line []byte) bool {
 			a.info.Name = nil
 		}
 	case "session_state":
-		var x struct {
-			Status json.RawMessage `json:"status"`
-		}
-		if json.Unmarshal(row.State, &x) == nil {
-			if status, ok := rawJSONString(x.Status); ok && !bytes.Equal(bytes.TrimSpace(x.Status), []byte("null")) {
+		var state map[string]json.RawMessage
+		if json.Unmarshal(fields["state"], &state) == nil {
+			if status, ok := rawJSONString(state["status"]); ok {
 				if status == "hidden" || status == "sleep" {
 					status = "archived"
 				}
@@ -599,9 +597,11 @@ func foldSessionInfoLine(a *sessionInfoAccumulator, line []byte) bool {
 				a.info.FirstMessage = text
 			}
 		}
-		if role == "user" || role == "assistant" {
+		message := rawObject(fields["message"])
+		activityRole, _ := rawJSONString(message["role"])
+		if activityRole == "user" || activityRole == "assistant" {
 			var ms uint64
-			if json.Unmarshal(row.Message.Timestamp, &ms) == nil && ms > a.lastActivity {
+			if json.Unmarshal(message["timestamp"], &ms) == nil && ms > a.lastActivity {
 				a.lastActivity = ms
 				a.info.Modified = sessionISOFromUnixMilliseconds(ms)
 			}
