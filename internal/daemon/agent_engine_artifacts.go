@@ -63,7 +63,7 @@ func artifactRelativePath(cwd, filePath string) (string, bool) {
 			return "", false
 		}
 	}
-	return strings.Join(path[len(base):], "/"), true
+	return strings.ReplaceAll(strings.Join(path[len(base):], "/"), `\`, "/"), true
 }
 
 // NowMillis returns Unix epoch milliseconds, or zero for a pre-epoch clock.
