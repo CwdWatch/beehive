@@ -1,7 +1,9 @@
 package daemon
 
 import (
+	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 )
 
@@ -109,7 +111,7 @@ func AcpWireUpdates(event map[string]any, state *AcpWireMappingState) []AcpSessi
 			state.hasActiveBashRunID = false
 		}
 		status := AcpToolFailed
-		if event["exitCode"] == float64(0) || event["exitCode"] == int(0) {
+		if event["exitCode"] == float64(0) || event["exitCode"] == int(0) || event["exitCode"] == json.Number("0") {
 			if event["cancelled"] != true {
 				status = AcpToolCompleted
 			}
@@ -224,6 +226,10 @@ func acpWireStringPtr(v any) *string {
 }
 func acpWireUintPtr(v any) *uint64 {
 	switch n := v.(type) {
+	case json.Number:
+		if value, err := strconv.ParseUint(string(n), 10, 64); err == nil {
+			return u64(value)
+		}
 	case uint64:
 		return &n
 	case uint:
