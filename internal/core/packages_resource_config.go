@@ -229,14 +229,14 @@ func togglePackageResource(settings *SettingsManager, item ResourceItem, enabled
 	source := item.Metadata.Source.sourceLabel()
 	idx := -1
 	var entry types.OrderedObject
-	wasString := false
 	for i, raw := range packages {
 		var str string
 		if json.Unmarshal(raw, &str) == nil {
 			if str == source {
 				idx = i
-				wasString = true
 				entry = types.NewOrderedObject()
+				src, _ := json.Marshal(source)
+				entry.Set("source", src)
 				break
 			}
 			continue
@@ -281,16 +281,7 @@ func togglePackageResource(settings *SettingsManager, item ResourceItem, enabled
 	next = append(next, encoded)
 	encoded, _ = json.Marshal(next)
 	entry.Set(key, encoded)
-	if wasString {
-		src, _ := json.Marshal(source)
-		entry.Set("source", src)
-	}
-	var out json.RawMessage
-	if wasString {
-		out, _ = json.Marshal(entry)
-	} else {
-		out, _ = json.Marshal(entry)
-	}
+	out, _ := json.Marshal(entry)
 	packages[idx] = out
 	packed, _ := json.Marshal(packages)
 	if err := writePackageSettingsField(settings, storeScope, "packages", packed); err != nil {

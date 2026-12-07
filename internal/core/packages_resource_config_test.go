@@ -46,3 +46,16 @@ func TestToggleResourceAddsPackageFilter(t *testing.T) {
 		t.Fatalf("patterns=%v written=%q", patterns, written)
 	}
 }
+
+func TestTogglePackageStringMigrationPreservesSourceFirst(t *testing.T) {
+	settings := settingsWithJSON(t, `{"packages":["./local-package"]}`, `{}`)
+	item := ResourceItem{Path: "/pkg/skills/demo/SKILL.md", Metadata: PathMetadata{Scope: ScopeUser, Origin: PackageOrigin, Source: PackageResourceSource("./local-package"), BaseDir: "/pkg"}, ResourceType: SkillsResource}
+	if _, err := ToggleResource(settings, "/work", "/agent", item, false); err != nil {
+		t.Fatal(err)
+	}
+	got := string(settings.global.packages[0])
+	want := `{"source":"./local-package","skills":["-skills/demo/SKILL.md"]}`
+	if got != want {
+		t.Fatalf("migrated package = %s, want %s", got, want)
+	}
+}
