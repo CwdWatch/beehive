@@ -52,7 +52,7 @@ func TestRetiredInboxCannotWithdrawReplacementBashCompletion(t *testing.T) {
 }
 
 func TestWorkerInboxReadReconcilesQueuedNotices(t *testing.T) {
-	engine := &AgentSessionEngine{config: AgentEngineConfig{AgentDir: t.TempDir()}}
+	engine := &AgentSessionEngine{config: AgentEngineConfig{AgentDir: t.TempDir()}, goalContinuation: &GoalContinuationGate{}, autonomousContinuation: &AutonomousContinuationGate{}}
 	inbox := core.NewMemorySessionInbox()
 	engine.SetInbox(inbox)
 	worker := NewWorker(WorkerConfig{}, engine)
@@ -97,5 +97,69 @@ func TestSessionInboxDrainRunsHookAfterUnlock(t *testing.T) {
 	}
 	if _, err := read(core.HostRequestPayload{}); err != nil || !called {
 		t.Fatalf("read err=%v hook-called=%v", err, called)
+	}
+}
+
+func TestInboxReadPublishesReconciledQueue(t *testing.T) {
+	engine := &AgentSessionEngine{config: AgentEngineConfig{AgentDir: t.TempDir()}, goalContinuation: &GoalContinuationGate{}, autonomousContinuation: &AutonomousContinuationGate{}}
+	inbox := core.NewMemorySessionInbox()
+	engine.SetInbox(inbox)
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "active"}, engine)
+	worker.Core.Busy = true
+	worker.Core.QueuedInputSuspended = true
+	if err := worker.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(worker.Stop)
+	inbox.SetReadHook(engine.InboxReadHook())
+	engine.PushToLiveInbox(inbox, core.InboxNotice{Class: core.InboxClassHeartbeat, Text: "first"}, 1)
+	engine.PushToLiveInbox(inbox, core.InboxNotice{Class: core.InboxClassBashDone, Text: "second"}, 2)
+	worker.Mu.Lock()
+	worker.Core.Steering = []QueuedItem{{Message: "old", Preview: inboxStringPtr("old"), QueueKey: inboxStringPtr(InboxArrivalQueueKey), CustomMessage: inboxNoticeRow("old", "arrival", 1)}}
+	worker.Core.FollowUp = []QueuedItem{{Message: "old", QueueKey: inboxStringPtr(InboxReminderQueueKey), CustomMessage: inboxNoticeRow("old", "reminder", 1)}}
+	worker.Mu.Unlock()
+	events := worker.Events.Subscribe()
+	var handlers core.HostRequestHandlers
+	core.RegisterInboxHostHandlers(inbox, &handlers)
+	read, ok := handlers.Get(core.InboxReadRequestType)
+	if !ok {
+		t.Fatal("missing inbox read handler")
+	}
+	for _, step := range []struct {
+		filter string
+		count  uint32
+	}{{`{"class":"heartbeat"}`, 2}, {`{}`, 0}} {
+		if _, err := read(core.HostRequestPayload{Data: json.RawMessage(step.filter)}); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case frame := <-events:
+			var envelope struct {
+				Event struct {
+					Type    string                `json:"type"`
+					Actions SessionActionSnapshot `json:"actions"`
+				} `json:"event"`
+			}
+			if err := json.Unmarshal(frame.Payload, &envelope); err != nil {
+				t.Fatal(err)
+			}
+			if envelope.Event.Type != "session_action_update" || envelope.Event.Actions.QueuedCount != step.count {
+				t.Fatalf("event = %s", frame.Payload)
+			}
+		default:
+			t.Fatal("read did not publish action update")
+		}
+		worker.Mu.Lock()
+		for _, lane := range [][]QueuedItem{worker.Core.Steering, worker.Core.FollowUp} {
+			for _, item := range lane {
+				var row struct {
+					Content string `json:"content"`
+				}
+				if err := json.Unmarshal(item.CustomMessage, &row); err != nil || row.Content != item.Message || item.Message == "old" {
+					t.Errorf("row not refreshed: %#v %s", item, item.CustomMessage)
+				}
+			}
+		}
+		worker.Mu.Unlock()
 	}
 }

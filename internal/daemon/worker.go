@@ -193,7 +193,9 @@ func (w *Worker) Start(ctx context.Context) error {
 	go runner.Run(runCtx)
 	if engine, ok := w.Engine.(*AgentSessionEngine); ok {
 		engine.SetInboxReadHook(func(inbox *core.SessionInbox) {
-			w.WithdrawDrainedInboxNotice(engine, inbox)
+			if w.WithdrawDrainedInboxNotice(engine, inbox) {
+				w.emitActionUpdateFresh()
+			}
 		})
 		spawn_inbox_reminder(runCtx, engine, w)
 	}
