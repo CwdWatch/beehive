@@ -120,6 +120,12 @@ bounded offline uv cache. The bootstrap located Python but stopped at
 that cache. The provenance probe did not run. All 58 release tests passed,
 including the mock provenance cases; those are not packaged runtime evidence.
 
+At `243afbdd7`, a pinned Rust-free source archive with fixture catalogs
+verified as `d788f2284cf62a177f7cac11b50880c251ad6eafd196773db225e194132c5d3f`. The extracted tree contained no Rust build inputs,
+its bundled Python REPL matched the pinned tree byte-for-byte, and `go vet
+./...` and `go build -trimpath ./...` passed. This did not run Python bootstrap
+or produce native release evidence.
+
 ## Cutover checklist
 
 This checklist maps to PLAN.md's Compatibility requirements. A checked item records
