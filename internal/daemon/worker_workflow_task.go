@@ -267,15 +267,21 @@ func (w *Worker) StartWorkflow(payload json.RawMessage) DaemonResponse {
 		w.Core.Compacting = true
 	}
 	w.Mu.Unlock()
+	receipt := struct {
+		Started      bool   `json:"started"`
+		Queued       bool   `json:"queued"`
+		Deduplicated bool   `json:"deduplicated"`
+		RunID        string `json:"runId"`
+	}{!deduplicated, queued, deduplicated, runID}
 	if deduplicated {
-		return responseSuccess(nil, command, map[string]any{"started": false, "queued": queued, "deduplicated": true, "runId": runID})
+		return responseSuccess(nil, command, receipt)
 	}
 	if request.Interrupt {
 		w.requestAbort(false)
 	}
 	task := workflowTask{w: w, host: host, runs: runs, session: session, runID: runID, name: request.Name, input: request.Input, queuedForIdle: queued, appliesState: appliesState, continueTurn: request.ContinueTurn, contextField: contextField, memoryApply: memoryApply}
 	go task.run()
-	return responseSuccess(nil, command, map[string]any{"started": true, "queued": queued, "deduplicated": false, "runId": runID})
+	return responseSuccess(nil, command, receipt)
 }
 
 type workflowTask struct {
