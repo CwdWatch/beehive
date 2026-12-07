@@ -32,6 +32,27 @@ func TestSavedRenamePreservesRustJSONLStringEncoding(t *testing.T) {
 	}
 }
 
+func TestSavedRenameCanonicalizesCustomRowValues(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "fixture.jsonl")
+	const stamp = "2026-01-01T00:00:00.000Z"
+	header := `{"type":"session","version":3,"id":"fixture","timestamp":"` + stamp + `","cwd":"/work"}` + "\n"
+	row := `{"type":"custom","id":"row","parentId":null,"timestamp":"` + stamp + `","customType":"example","data":{"count":1e0,"nested":[-0,2.00]}}` + "\n"
+	if err := os.WriteFile(path, []byte(header+row), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := AppendSavedSessionName(path, "renamed"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantRow := `{"type":"custom","id":"row","parentId":null,"timestamp":"` + stamp + `","customType":"example","data":{"count":1.0,"nested":[-0.0,2.0]}}` + "\n"
+	if !bytes.HasPrefix(got, []byte(header+wantRow)) {
+		t.Fatalf("rewritten custom row = %s, want prefix %s", got, header+wantRow)
+	}
+}
+
 func TestReservationKeyCanonicalizesParentPath(t *testing.T) {
 	root := t.TempDir()
 	parent := filepath.Join(root, "parent")

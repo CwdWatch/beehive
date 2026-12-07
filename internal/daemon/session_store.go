@@ -175,7 +175,15 @@ func (e *SessionStoreEntry) UnmarshalJSON(data []byte) error {
 		case "type", "id", "timestamp", "parentId":
 			continue
 		}
-		e.Fields[key] = append(json.RawMessage(nil), fields.Values[key]...)
+		raw := fields.Values[key]
+		if err := types.ValidateSerdeJSONNumbers(raw); err != nil {
+			return err
+		}
+		value, err := types.NormalizeSerdeJSONValue(raw)
+		if err != nil {
+			return err
+		}
+		e.Fields[key] = value
 		e.fieldOrder = append(e.fieldOrder, key)
 	}
 	return nil
