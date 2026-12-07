@@ -192,7 +192,11 @@ func (m *PackageManager) SetPackagesForScope(scope UserOrProject, items []json.R
 func (m *PackageManager) ListConfiguredPackages() []ConfiguredPackage {
 	out := []ConfiguredPackage{}
 	for _, scope := range []UserOrProject{User, Project} {
-		for _, raw := range m.PackagesForScope(scope) {
+		packages := m.settings.global.packages
+		if scope == Project {
+			packages = m.settings.project.packages
+		}
+		for _, raw := range packages {
 			src, filtered := packageEntrySource(raw)
 			path := m.GetInstalledPath(src, scope)
 			out = append(out, ConfiguredPackage{Source: src, Scope: scope, Filtered: filtered, InstalledPath: path})
