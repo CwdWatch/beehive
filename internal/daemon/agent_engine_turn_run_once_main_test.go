@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 
 	"github.com/csmoke66/beehive/internal/agent"
 	"github.com/csmoke66/beehive/internal/core"
@@ -54,6 +55,49 @@ func TestCanceledDaemonPromptAccountsPartialAutonomousUsage(t *testing.T) {
 	if status := engine.AutonomousStatus(); status.TurnsUsed != 1 || status.TokensUsed != 12 {
 		t.Fatalf("canceled usage = %d turns and %d tokens, want 1 turn and 12 tokens", status.TurnsUsed, status.TokensUsed)
 	}
+}
+
+func TestCanceledQueuedDeliveryKeepsSeatUntilAssistantSettles(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		model := agent.Model{ID: "fixture", API: "openai-completions"}
+		provider := agent.NewScriptedProvider(model)
+		provider.PushStalledTurn("partial")
+		loop := agent.NewAgent(agent.AgentOptions{InitialState: agent.AgentInitialState{Model: &model}, StreamFn: provider.Stream})
+		loop.FollowUp(agent.AgentMessageBatch{Messages: []agent.AgentMessage{agent.User("queued")}})
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		settling, release := make(chan struct{}), make(chan struct{})
+		sub := loop.Subscribe(func(event agent.AgentEvent, _ agent.AbortSignal) error {
+			if event.Message != nil && event.Message.Assistant != nil {
+				switch event.Kind {
+				case "messageUpdate":
+					cancel()
+				case "messageEnd":
+					close(settling)
+					<-release
+				}
+			}
+			return nil
+		})
+		defer sub.Unsubscribe()
+		seats, drop := acquireRunOnceSeatState(loop)
+		defer drop()
+		defer seats.enter()()
+		var parked, ownsRun atomic.Bool
+		result := make(chan TurnOnceKind, 1)
+		go func() {
+			kind, _ := drainRunOnceQueuedDelivery(ctx, loop, seats, &parked, &ownsRun, nil)
+			result <- kind
+		}()
+		<-settling
+		synctest.Wait()
+		owned := ownsRun.Load()
+		returned := len(result) != 0
+		close(release)
+		if got := <-result; !owned || returned || got != TurnOnceAborted {
+			t.Fatalf("queued cancellation: owned=%t, returned before settlement=%t, result=%v", owned, returned, got)
+		}
+	})
 }
 
 func TestRunOnceParkedListenerDoesNotForwardEvents(t *testing.T) {

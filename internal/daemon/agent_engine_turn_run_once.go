@@ -435,13 +435,19 @@ func drainRunOnceQueuedDelivery(ctx context.Context, loop *agent.Agent, seats *r
 		setParked(false)
 		ownsRun.Store(!loop.State().IsStreaming && !loop.HasActiveRun())
 		err := loop.ContinueRun(ctx)
+		if isRunOnceAborted(aborted) || ctx.Err() != nil {
+			if ownsRun.Load() && !isBusyContinue(err) {
+				loop.Abort()
+				// Keep the listener attached until the canceled delivery settles.
+				_ = loop.WaitForIdle(context.WithoutCancel(ctx))
+			}
+			ownsRun.Store(false)
+			return TurnOnceAborted, nil
+		}
 		if err == nil {
 			return TurnOnceMessage, nil
 		}
 		ownsRun.Store(false)
-		if isRunOnceAborted(aborted) || ctx.Err() != nil {
-			return TurnOnceAborted, nil
-		}
 		if isNothingToContinue(err) {
 			return TurnOnceQueued, nil
 		}
