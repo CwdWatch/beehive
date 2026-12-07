@@ -174,13 +174,14 @@ func (s *Supervisor) retryLiveWorker(req clientCommandContext) ClientDispatchRes
 		worker.mu.Unlock()
 		return liveSessionFailure(req, err.Error())
 	}
+	var epoch uint64
 	if !connected {
-		worker.monitorGeneration.Claim()
+		epoch = worker.monitorGeneration.Claim()
 	}
 	worker.mu.Unlock()
 	if !connected {
 		s.CloseChildrenOfDeadParent(req.ctx, worker)
-		if err := s.RelaunchSupervised(req.ctx, worker); err != nil {
+		if err := s.RelaunchSupervised(req.ctx, worker, epoch); err != nil {
 			if lastError != nil {
 				return liveSessionFailure(req, *lastError)
 			}
@@ -188,6 +189,10 @@ func (s *Supervisor) retryLiveWorker(req clientCommandContext) ClientDispatchRes
 		}
 	}
 	worker.mu.Lock()
+	if !connected && !worker.monitorGeneration.IsCurrent(epoch) {
+		worker.mu.Unlock()
+		return liveSessionFailure(req, "Session worker retry was superseded")
+	}
 	worker.Descriptor.Lifecycle = "ready"
 	_ = PersistWorker(worker.DescriptorPath, worker.Descriptor)
 	worker.mu.Unlock()

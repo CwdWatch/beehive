@@ -931,17 +931,24 @@ func (s *Supervisor) RelaunchWorker(ctx context.Context, w *ResidentWorker) (Wor
 
 // RelaunchSupervised replaces a worker and makes sure every outcome has a monitor.
 // A failed replacement is handed to the crash path unless shutdown has begun.
-func (s *Supervisor) RelaunchSupervised(ctx context.Context, w *ResidentWorker) error {
+func (s *Supervisor) RelaunchSupervised(ctx context.Context, w *ResidentWorker, epoch uint64) error {
+	if !w.monitorGeneration.IsCurrent(epoch) {
+		return fmt.Errorf("worker relaunch superseded")
+	}
 	process, err := s.relaunchWorker(ctx, w)
 	if err == nil {
-		s.ArmWorkerMonitor(w, process)
+		s.ContinueWorkerMonitor(w, process, epoch)
 		return nil
 	}
 	if !s.isStopping(w) {
 		w.mu.Lock()
-		w.spawnedAtMillis = 0
-		w.mu.Unlock()
-		s.spawnMonitor(w, nil, 0, nil)
+		if w.monitorGeneration.IsCurrent(epoch) {
+			w.spawnedAtMillis = 0
+			w.mu.Unlock()
+			s.ContinueWorkerMonitor(w, nil, epoch)
+		} else {
+			w.mu.Unlock()
+		}
 	}
 	return err
 }

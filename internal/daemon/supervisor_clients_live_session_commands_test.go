@@ -25,16 +25,45 @@ func TestDisconnectedRetryRetiresPreviousMonitorBeforeRelaunch(t *testing.T) {
 		_ = s.retryLiveWorker(clientCommandContext{
 			ctx: ctx, command: DaemonCommand{Type: "retry_worker", Payload: json.RawMessage(`{"activeSessionId":"worker"}`)},
 		})
-		// Retry itself retires the predecessor, then the failed replacement
-		// arms a monitor for crash recovery. Fence that monitor before leaving.
+		// The failed replacement continues the retry's monitor generation.
+		// Fence that monitor before leaving.
 		got := worker.monitorGeneration.Claim()
 		s.shuttingDown.Store(true)
 		synctest.Wait()
 		time.Sleep(time.Millisecond) // Advance the simulated restart timer before exiting the bubble.
-		if want := epoch + 3; got != want {
+		if want := epoch + 2; got != want {
 			t.Fatalf("next epoch = %d, want %d after retry and failed-relaunch monitor", got, want)
 		}
 	})
+}
+
+type supersedeOnErrContext struct {
+	context.Context
+	supersede func()
+}
+
+func (c supersedeOnErrContext) Err() error {
+	c.supersede()
+	return context.Canceled
+}
+
+func TestSupersededManualRetryRelaunchDoesNotReclaimMonitor(t *testing.T) {
+	dir := t.TempDir()
+	s, err := NewSupervisor(SupervisorOptions{AgentDir: dir, SocketPath: filepath.Join(dir, "daemon.sock")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker := NewResidentWorker("worker", WorkerDescriptor{WorkerID: "worker"}, filepath.Join(dir, "worker.json"))
+	epoch := worker.monitorGeneration.Claim() // manual retry
+	var newOwner uint64
+	ctx := supersedeOnErrContext{Context: t.Context(), supersede: func() {
+		newOwner = worker.monitorGeneration.Claim()
+		worker.MarkSpawnedAt(123)
+	}}
+	_ = s.RelaunchSupervised(ctx, worker, epoch)
+	if newOwner == 0 || !worker.monitorGeneration.IsCurrent(newOwner) || worker.SpawnedAtMillis() != 123 {
+		t.Fatal("obsolete retry changed the newer owner's monitor or spawn time")
+	}
 }
 
 func TestAbortCompactionAcknowledgesBeforeWorkerReply(t *testing.T) {
