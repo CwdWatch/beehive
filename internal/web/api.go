@@ -216,7 +216,17 @@ func (s *appState) keybindings(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, e.Error())
 		return
 	}
-	writeJSON(w, m)
+	if e = normalizeSettings(&m); e != nil {
+		http.Error(w, e.Error(), http.StatusInternalServerError)
+		return
+	}
+	b, e := json.Marshal(m)
+	if e != nil {
+		http.Error(w, e.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = w.Write(settingsLiteralJSON(b))
 }
 func (s *appState) groups(w http.ResponseWriter, r *http.Request) {
 	dir := filepath.Join(s.options.AgentDir, "agents-view-groups")
