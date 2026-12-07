@@ -130,6 +130,34 @@ func TestHandleAttachBoundedWindowOmitsAbsentPromptTime(t *testing.T) {
 	}
 }
 
+func TestHandleAttachEmptyRetainedWindowOmitsPromptTime(t *testing.T) {
+	stamp := uint64(123)
+	store := &SessionFile{Header: SessionHeader{ID: "session"}}
+	store.SetWindowView(SessionWindowView{RetainedIDs: map[string]bool{}, LastUserPromptMS: &stamp})
+	w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
+	w.Core.Created = true
+	w.Core.Store = store
+	response := w.HandleAttach(json.RawMessage(`{"capabilities":["windowed_snapshot"]}`))
+	if !response.Success {
+		t.Fatalf("attach failed: %#v", response)
+	}
+	encoded, err := json.Marshal(response.Data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var data struct {
+		Snapshot map[string]json.RawMessage `json:"snapshot"`
+	}
+	if err := json.Unmarshal(encoded, &data); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"historyBeforeEntryId", "lastUserPromptMs"} {
+		if _, ok := data.Snapshot[key]; ok {
+			t.Errorf("empty retained window unexpectedly has %s: %s", key, data.Snapshot[key])
+		}
+	}
+}
+
 func TestConnectionReleaseDropsAllItsAttaches(t *testing.T) {
 	for _, token := range []string{"token", ""} {
 		w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)

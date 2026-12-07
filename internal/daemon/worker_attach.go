@@ -49,7 +49,7 @@ func (w *Worker) attachInputsCapture(clientCaps []string) attachInputSnapshot {
 			if core.Store != nil && WantsWindowed(clientCaps) {
 				page := core.Store.TranscriptPage(TranscriptPage{From: "end", Limit: attachTailMessageBudget})
 				messages = page.Messages
-				if page.More {
+				if page.More && page.FirstEntryID != nil {
 					historyBefore = page.FirstEntryID
 					lastUser = core.Store.LastUserPromptMS()
 				}
