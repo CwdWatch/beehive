@@ -1,6 +1,7 @@
 package core
 
 import (
+	"encoding/json"
 	"errors"
 	"testing"
 
@@ -10,10 +11,11 @@ import (
 func TestModelRegistryAuthFilteringAndSelection(t *testing.T) {
 	model := types.Model{Provider: "registry-test", ID: "model"}
 	registry := NewModelRegistry([]types.Model{model}, nil)
-	if got := registry.GetAvailable(); len(got) != 0 {
-		t.Fatalf("unauthenticated model was available: %+v", got)
+	encoded, err := json.Marshal(registry.RefreshAvailableModels())
+	if err != nil || string(encoded) != "[]" {
+		t.Fatalf("available models without credentials = %s (%v), want []", encoded, err)
 	}
-	_, err := registry.ResolveSetModelSelection(model.Provider, model.ID)
+	_, err = registry.ResolveSetModelSelection(model.Provider, model.ID)
 	var selectionError *SetModelSelectionError
 	if !errors.As(err, &selectionError) || !selectionError.Unauthenticated || selectionError.UnauthenticatedProvider() == nil {
 		t.Fatalf("expected typed sign-in refusal, got %v", err)

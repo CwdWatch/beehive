@@ -121,7 +121,7 @@ func (r *ModelRegistry) GetAll() []types.Model {
 func (r *ModelRegistry) GetAvailable() []types.Model {
 	models := r.GetAll()
 	availability := make(map[string]bool)
-	var available []types.Model
+	available := []types.Model{}
 	for i := range models {
 		provider := models[i].Provider
 		configured, ok := availability[provider]
