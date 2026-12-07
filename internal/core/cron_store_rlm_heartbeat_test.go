@@ -42,3 +42,30 @@ func TestRlmHeartbeatManagement(t *testing.T) {
 }
 
 func statusPtr(status RlmHeartbeatStatusUpdate) *RlmHeartbeatStatusUpdate { return &status }
+
+func TestRlmHeartbeatUpdateDuplicatePersistedIDs(t *testing.T) {
+	const now uint64 = 1_700_000_000_000
+	path := t.TempDir() + "/jobs.json"
+	store := NewAgentCronJobStore(path)
+	job, err := store.CreateRlmHeartbeat(CreateAgentCronJobInput{
+		ActiveSessionID: "live-1", SessionID: "session-1", SessionFile: "/work/session.jsonl", Cwd: "/work",
+		Prompt: "first", ScheduleText: "every 10m", Now: ptrUint64(now),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second := job
+	second.Prompt = "second"
+	if err := WriteJobsState(path, CronJobsState{Jobs: []AgentCronJob{job, second}}); err != nil {
+		t.Fatal(err)
+	}
+	updatedAt := now + 1
+	updated, err := store.UpdateRlmHeartbeat("live-1", job.ID, RlmHeartbeatUpdate{Status: statusPtr(RlmHeartbeatPause), Now: &updatedAt})
+	if err != nil || updated == nil || updated.Prompt != "second" || updated.Status != JobStatusPaused {
+		t.Fatalf("update: job=%+v err=%v", updated, err)
+	}
+	jobs := ReadJobsState(path).Jobs
+	if len(jobs) != 1 || jobs[0].Prompt != "second" || jobs[0].Status != JobStatusPaused {
+		t.Fatalf("persisted jobs: %+v", jobs)
+	}
+}

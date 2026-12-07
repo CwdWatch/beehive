@@ -93,7 +93,6 @@ func (s *AgentCronJobStore) UpdateRlmHeartbeat(activeSessionID, id string, updat
 		jobs[i] = next
 		copy := next
 		updated = &copy
-		break
 	}
 	if matched && updated == nil {
 		return nil, fmt.Errorf("RLM heartbeat update rejected (empty instruction or non-recurring schedule)")
