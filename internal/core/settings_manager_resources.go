@@ -34,6 +34,9 @@ func (m *SettingsManager) SetProjectPackages(packages []json.RawMessage) {
 }
 
 func (m *SettingsManager) SetGlobalResourceArray(field string, values []string) {
+	if values == nil {
+		values = []string{}
+	}
 	value, err := json.Marshal(values)
 	if err != nil {
 		m.errors = append(m.errors, SettingsError{SettingsScopeGlobal, err.Error()})
@@ -52,6 +55,9 @@ func (m *SettingsManager) SetGlobalResourceArray(field string, values []string) 
 }
 
 func (m *SettingsManager) SetProjectResourceArray(field string, values []string) {
+	if values == nil {
+		values = []string{}
+	}
 	value, err := json.Marshal(values)
 	if err != nil {
 		m.errors = append(m.errors, SettingsError{SettingsScopeProject, err.Error()})
