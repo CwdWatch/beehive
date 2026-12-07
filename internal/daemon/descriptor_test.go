@@ -255,3 +255,18 @@ func TestDescriptorConfigAndAtomicWrite(t *testing.T) {
 		t.Fatalf("content=%q err=%v", b, err)
 	}
 }
+
+func TestDescriptorAcceptsCaseDistinctExtensionFields(t *testing.T) {
+	input := `{"version":2,"workerId":"w","pid":9,"socketPath":"/w","recoveryJournalPath":"/j","supervisorSocketPath":"/s","authenticationToken":"t","rootActiveSessionId":"a","createdAt":"c","updatedAt":"u","lifecycle":"ready","createCommand":{"SessionPath":{"nested":123}},"consecutiveFailures":0,"Version":{"nested":456}}`
+	d, err := decodeWorkerDescriptor([]byte(input))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := json.Marshal(workerProcessDescriptor(d))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(got, []byte(`"SessionPath":{"nested":123}`)) || !bytes.Contains(got, []byte(`"Version":{"nested":456}`)) {
+		t.Fatalf("lost extensions: %s", got)
+	}
+}

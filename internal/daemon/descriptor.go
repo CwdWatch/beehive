@@ -180,9 +180,24 @@ func orderedKeys(m map[string]json.RawMessage) []string {
 	return keys
 }
 func (d *WorkerProcessDescriptor) UnmarshalJSON(data []byte) error {
+	var object types.OrderedObject
+	if err := json.Unmarshal(data, &object); err != nil {
+		return err
+	}
+	known := map[string]bool{"version": true, "workerId": true, "pid": true, "processStartId": true, "socketPath": true, "recoveryJournalPath": true, "orphanProcessJournalPath": true, "supervisorSocketPath": true, "authenticationToken": true, "workerInstanceId": true, "rootActiveSessionId": true, "ownerClientId": true, "rootSessionId": true, "sessionFile": true, "sessionDir": true, "telemetryDisabled": true, "createdAt": true, "updatedAt": true, "lifecycle": true, "createCommand": true, "consecutiveFailures": true, "stopRequestedAt": true, "archiveOnStop": true, "lastFailureAt": true, "lastError": true}
+	fields := types.NewOrderedObject()
+	for _, key := range object.Keys {
+		if known[key] {
+			fields.Set(key, object.Values[key])
+		}
+	}
+	filtered, err := json.Marshal(fields)
+	if err != nil {
+		return err
+	}
 	type plain WorkerProcessDescriptor
 	var parsed plain
-	if err := json.Unmarshal(data, &parsed); err != nil {
+	if err := json.Unmarshal(filtered, &parsed); err != nil {
 		return err
 	}
 	switch parsed.Lifecycle {
@@ -190,25 +205,26 @@ func (d *WorkerProcessDescriptor) UnmarshalJSON(data []byte) error {
 	default:
 		return fmt.Errorf("invalid worker lifecycle %q", parsed.Lifecycle)
 	}
-	var object types.OrderedObject
-	if err := json.Unmarshal(data, &object); err != nil {
-		return err
-	}
 	for _, key := range []string{"version", "workerId", "pid", "socketPath", "recoveryJournalPath", "supervisorSocketPath", "authenticationToken", "rootActiveSessionId", "createdAt", "updatedAt", "lifecycle", "createCommand", "consecutiveFailures"} {
 		value, ok := object.Values[key]
 		if !ok || string(value) == "null" {
 			return fmt.Errorf("missing or null worker descriptor field %q", key)
 		}
 	}
-	var create struct {
-		SessionPath *string `json:"sessionPath"`
-		NoSession   *bool   `json:"noSession"`
-	}
+	var create types.OrderedObject
 	if err := json.Unmarshal(parsed.CreateCommand, &create); err != nil {
 		return fmt.Errorf("invalid create command: %w", err)
 	}
+	var sessionPath *string
+	var noSession *bool
+	for key, target := range map[string]any{"sessionPath": &sessionPath, "noSession": &noSession} {
+		if value, ok := create.Values[key]; ok {
+			if err := json.Unmarshal(value, target); err != nil {
+				return fmt.Errorf("invalid create command: %w", err)
+			}
+		}
+	}
 	*d = WorkerProcessDescriptor(parsed)
-	known := map[string]bool{"version": true, "workerId": true, "pid": true, "processStartId": true, "socketPath": true, "recoveryJournalPath": true, "orphanProcessJournalPath": true, "supervisorSocketPath": true, "authenticationToken": true, "workerInstanceId": true, "rootActiveSessionId": true, "ownerClientId": true, "rootSessionId": true, "sessionFile": true, "sessionDir": true, "telemetryDisabled": true, "createdAt": true, "updatedAt": true, "lifecycle": true, "createCommand": true, "consecutiveFailures": true, "stopRequestedAt": true, "archiveOnStop": true, "lastFailureAt": true, "lastError": true}
 	d.Rest = types.NewOrderedObject()
 	for _, k := range object.Keys {
 		if !known[k] {
