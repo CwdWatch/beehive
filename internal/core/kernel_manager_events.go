@@ -58,6 +58,7 @@ type Guarded struct {
 	factoryActivityWaiters           map[string]chan json.RawMessage
 	mcpStatusWaiters                 map[string]chan json.RawMessage
 	pendingDoneWaiters               map[string]chan struct{}
+	shutdownCleanup                  chan struct{}
 	pendingBackgroundOutput          strings.Builder
 	pendingBackgroundOutputTruncated bool
 	pendingBackgroundOutputChars     int

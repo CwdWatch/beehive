@@ -22,7 +22,8 @@ func TestKernelShutdownWaitsForExitAfterAcknowledgement(t *testing.T) {
 		i.writeProtocolFrame = func(json.RawMessage) error {
 			i.guardedMu.Lock()
 			defer i.guardedMu.Unlock()
-			for _, done := range i.guarded.pendingDoneWaiters {
+			for id, done := range i.guarded.pendingDoneWaiters {
+				delete(i.guarded.pendingDoneWaiters, id)
 				close(done)
 			}
 			return nil

@@ -61,6 +61,10 @@ func (i *Inner) performShutdown(opts KernelShutdownOptions) bool {
 		}
 	}
 	i.guardedMu.Lock()
+	if i.guarded.lifecycle.generation() != generation || i.guarded.lifecycle.isShutDown() {
+		i.guardedMu.Unlock()
+		return false
+	}
 	i.guarded.lifecycle.transition(lifecycleShuttingDownWith(generation))
 	i.guardedMu.Unlock()
 	remove(i)
@@ -80,8 +84,14 @@ func (i *Inner) performShutdown(opts KernelShutdownOptions) bool {
 		if child != nil {
 			id = uuid.NewString()
 			i.guardedMu.Lock()
+			if i.guarded.lifecycle.generation() != generation || i.guarded.lifecycle.current().kind != lifecycleShuttingDown {
+				i.guardedMu.Unlock()
+				return false
+			}
 			done := make(chan struct{})
+			cleanup := make(chan struct{})
 			i.guarded.pendingDoneWaiters[id] = done
+			i.guarded.shutdownCleanup = cleanup
 			write := i.writeProtocolFrame
 			i.guardedMu.Unlock()
 			frame, _ := json.Marshal(map[string]any{"type": "shutdown", "id": id})
@@ -98,6 +108,7 @@ func (i *Inner) performShutdown(opts KernelShutdownOptions) bool {
 					} else {
 						sent = true
 					}
+				case <-cleanup:
 				case <-time.After(time.Duration(kernelShutdownTimeoutMS) * time.Millisecond):
 					i.appendDiagnostic("timed out sending shutdown request")
 				}
@@ -107,6 +118,8 @@ func (i *Inner) performShutdown(opts KernelShutdownOptions) bool {
 				select {
 				case <-done:
 				case <-child.exit:
+				case <-cleanup:
+					failed = true
 				case <-time.After(time.Duration(kernelShutdownTimeoutMS) * time.Millisecond):
 					failed = true
 					i.appendDiagnostic(fmt.Sprintf("graceful shutdown failed (killing instead): Kernel did not shut down within %dms", kernelShutdownTimeoutMS))
@@ -114,10 +127,16 @@ func (i *Inner) performShutdown(opts KernelShutdownOptions) bool {
 				if !failed {
 					select {
 					case <-child.exit:
+					case <-cleanup:
 					case <-time.After(time.Duration(kernelShutdownTimeoutMS) * time.Millisecond):
 					}
 				}
 			}
+			i.guardedMu.Lock()
+			if i.guarded.shutdownCleanup == cleanup {
+				i.guarded.shutdownCleanup = nil
+			}
+			i.guardedMu.Unlock()
 		}
 	}
 	if id != "" {
@@ -145,6 +164,13 @@ func (i *Inner) cleanupResources(killSignal Signal) {
 		i.snapshotTimer = nil
 	}
 	i.guarded.lateHandlers = nil
+	if i.guarded.shutdownCleanup != nil {
+		close(i.guarded.shutdownCleanup)
+		i.guarded.shutdownCleanup = nil
+	}
+	for _, waiter := range i.guarded.pendingDoneWaiters {
+		close(waiter)
+	}
 	i.guarded.pendingDoneWaiters = map[string]chan struct{}{}
 	// Dispatch removes a waiter under this lock before delivering its reply.
 	// Only channels still in the maps belong to cleanup and may be closed here.

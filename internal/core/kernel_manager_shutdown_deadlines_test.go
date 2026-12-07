@@ -14,11 +14,11 @@ func TestKernelShutdownGivesWriteAcknowledgementAndExitIndependentDeadlines(t *t
 		exit := make(chan struct{})
 		i.child = &ChildHandle{exit: exit}
 		releaseWrite := make(chan struct{})
-		acknowledgement := make(chan chan struct{}, 1)
+		acknowledgement := make(chan string, 1)
 		i.writeProtocolFrame = func(json.RawMessage) error {
 			i.guardedMu.Lock()
-			for _, done := range i.guarded.pendingDoneWaiters {
-				acknowledgement <- done
+			for id := range i.guarded.pendingDoneWaiters {
+				acknowledgement <- id
 			}
 			i.guardedMu.Unlock()
 			<-releaseWrite
@@ -26,7 +26,7 @@ func TestKernelShutdownGivesWriteAcknowledgementAndExitIndependentDeadlines(t *t
 		}
 		result := make(chan bool, 1)
 		go func() { result <- i.performShutdown(KernelShutdownOptions{}) }()
-		done := <-acknowledgement
+		id := <-acknowledgement
 		delay := time.Duration(kernelShutdownTimeoutMS) * time.Millisecond * 4 / 5
 		time.Sleep(delay)
 		close(releaseWrite)
@@ -38,7 +38,7 @@ func TestKernelShutdownGivesWriteAcknowledgementAndExitIndependentDeadlines(t *t
 			t.Fatal("shutdown timed out before the acknowledgement's independent deadline")
 		default:
 		}
-		close(done)
+		i.handleDone(id, json.RawMessage(`{"status":"ok"}`))
 		synctest.Wait()
 		time.Sleep(delay)
 		synctest.Wait()
