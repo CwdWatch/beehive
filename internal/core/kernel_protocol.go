@@ -107,7 +107,7 @@ func ParseEvent(line string) (Event, error) {
 		return Event{}, fmt.Errorf("unknown protocol event: %s", clipProtocol(line))
 	}
 	e := Event{Kind: kind, Data: json.RawMessage("null")}
-	if raw, ok := obj["id"]; ok {
+	if raw, ok := obj["id"]; ok && kind != "ready" {
 		var id *string
 		if json.Unmarshal(raw, &id) == nil {
 			e.ID = id

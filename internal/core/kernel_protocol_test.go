@@ -74,3 +74,11 @@ func TestParseKernelErrorDefaultsToEmptyTraceback(t *testing.T) {
 		}
 	}
 }
+
+func TestParseKernelReadyIgnoresUnrelatedID(t *testing.T) {
+	got, err := ParseEvent(`{"event":"ready","protocol":3,"id":"not-an-event-id"}`)
+	want := Event{Kind: "ready", Protocol: 3, Data: []byte("null")}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("ready = %#v, %v; want %#v", got, err, want)
+	}
+}
