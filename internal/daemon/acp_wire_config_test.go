@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"encoding/json"
 	"errors"
 	"reflect"
 	"testing"
@@ -107,7 +108,7 @@ func TestAcpConfigRefreshIsConnectionScoped(t *testing.T) {
 	params := frame["params"].(map[string]any)
 	update := params["update"].(map[string]any)
 	meta := update["_meta"].(map[string]any)[BeehiveMetaNamespace].(map[string]any)
-	if got := meta["promptTurnId"]; got != float64(0) {
+	if got := meta["promptTurnId"]; got != json.Number("0") {
 		t.Fatalf("config update promptTurnId = %v, want 0", got)
 	}
 }

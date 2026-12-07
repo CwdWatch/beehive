@@ -1,6 +1,10 @@
 package daemon
 
-import "testing"
+import (
+	"encoding/json"
+	"strconv"
+	"testing"
+)
 
 func TestAcpProducerBuffersUntilSessionResponse(t *testing.T) {
 	sink := make(AcpFrameSink, 2)
@@ -16,10 +20,25 @@ func TestAcpProducerBuffersUntilSessionResponse(t *testing.T) {
 	params := frame["params"].(map[string]any)
 	update := params["update"].(map[string]any)
 	meta := update["_meta"].(map[string]any)[BeehiveMetaNamespace].(map[string]any)
-	if meta["eventSequence"] != uint64(1) && meta["eventSequence"] != float64(1) {
+	if meta["eventSequence"] != json.Number("1") {
 		t.Fatalf("%v", meta)
 	}
 }
+func TestAcpProducerPreservesToolInputNumbers(t *testing.T) {
+	sink := make(AcpFrameSink, 1)
+	p := NewAcpUpdateProducer("s", sink)
+	input := map[string]any{"id": json.Number("9007199254740993"), "text": "<>&"}
+	if !p.Publish(map[string]any{"sessionUpdate": "tool_call", "rawInput": input}, 1, BeehiveEvent, nil) {
+		t.Fatal("publish rejected")
+	}
+	input["text"] = "changed"
+	p.CommitSessionNewResponse()
+	got := (<-sink)["params"].(map[string]any)["update"].(map[string]any)["rawInput"].(map[string]any)
+	if got["id"] != json.Number("9007199254740993") || got["text"] != "<>&" {
+		t.Fatalf("published input = %#v", got)
+	}
+}
+
 func TestAcpProducerDoesNotChangeCallerMetadata(t *testing.T) {
 	sink := make(AcpFrameSink, 1)
 	p := NewAcpUpdateProducer("s", sink)
@@ -81,10 +100,10 @@ func TestAcpProducerOrdersAndCorrelatesEvents(t *testing.T) {
 		params := frame["params"].(map[string]any)
 		gotUpdate := params["update"].(map[string]any)
 		meta := gotUpdate["_meta"].(map[string]any)[BeehiveMetaNamespace].(map[string]any)
-		if meta["eventSequence"] != uint64(sequence+1) && meta["eventSequence"] != float64(sequence+1) {
+		if meta["eventSequence"] != json.Number(strconv.Itoa(sequence+1)) {
 			t.Fatalf("sequence %d: %v", sequence+1, meta)
 		}
-		if meta["promptTurnId"] != uint64(turn) && meta["promptTurnId"] != float64(turn) {
+		if meta["promptTurnId"] != json.Number(strconv.FormatUint(turn, 10)) {
 			t.Fatalf("turn: %v", meta)
 		}
 		if meta["phase"] != string(wantPhase) {

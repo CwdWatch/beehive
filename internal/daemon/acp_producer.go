@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"bytes"
 	"encoding/json"
 	"sync"
 )
@@ -110,7 +111,9 @@ func (p *AcpUpdateProducer) correlate(update map[string]any, turn uint64, phase 
 	// Round-trip through JSON-compatible values to detach nested maps supplied by the caller.
 	raw, _ := json.Marshal(value)
 	var detached map[string]any
-	_ = json.Unmarshal(raw, &detached)
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	_ = decoder.Decode(&detached)
 	return map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{"sessionId": p.sessionID, "update": detached}}
 }
 func (p *AcpUpdateProducer) send(frame map[string]any) (sent bool) {

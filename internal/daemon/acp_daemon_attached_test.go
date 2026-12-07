@@ -385,7 +385,7 @@ func TestAttachedHeartbeatChangeIsNotAttributedToActivePrompt(t *testing.T) {
 	frame := <-sink
 	update := frame["params"].(map[string]any)["update"].(map[string]any)
 	meta := update["_meta"].(map[string]any)[BeehiveMetaNamespace].(map[string]any)
-	if meta["promptTurnId"] != float64(0) || meta["heartbeatsChanged"] != true {
+	if meta["promptTurnId"] != json.Number("0") || meta["heartbeatsChanged"] != true {
 		t.Fatalf("heartbeat metadata = %#v, want turn 0 and heartbeatsChanged", meta)
 	}
 }
