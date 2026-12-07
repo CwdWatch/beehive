@@ -207,6 +207,9 @@ func (e *AgentSessionEngine) Session(ctx context.Context, build func(context.Con
 		e.sessionInboxForDir(dir)
 	}
 	e.buildMu.Lock()
+	if err == nil {
+		err = ctx.Err()
+	}
 	if live, ok := session.(*core.SessionEngine); err == nil && ok {
 		if e.pendingBranch != nil {
 			err = live.RebuildBranchContext(e.pendingBranch.entries, e.pendingBranch.reload /*publishGoal*/, nil)
@@ -233,6 +236,17 @@ func (e *AgentSessionEngine) Session(ctx context.Context, build func(context.Con
 	e.building = nil
 	close(flight.done)
 	e.buildMu.Unlock()
+	if err != nil && session != nil {
+		e.RetireHandles()
+		if live, ok := session.(*core.SessionEngine); ok {
+			if live.Session != nil {
+				live.Session.Close()
+			}
+			if disposeErr := live.DisposeKernel(context.WithoutCancel(ctx)); disposeErr != nil {
+				err = errors.Join(err, disposeErr)
+			}
+		}
+	}
 	return session, err
 }
 

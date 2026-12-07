@@ -964,14 +964,14 @@ func (w *Worker) HandleShutdown(ctx context.Context, payload json.RawMessage) Da
 			slogDaemonError("close RLM children during shutdown", err)
 		}
 	}
+	if engine, ok := w.Engine.(*AgentSessionEngine); ok {
+		engine.EndTelemetry()
+		engine.Close()
+	}
 	if engine, ok := w.Engine.(interface{ DisposeKernel(context.Context) error }); ok {
 		if err := engine.DisposeKernel(ctx); err != nil {
 			slogDaemonError("dispose worker kernel during shutdown", err)
 		}
-	}
-	if engine, ok := w.Engine.(*AgentSessionEngine); ok {
-		engine.EndTelemetry()
-		engine.Close()
 	}
 	if w.sessionLease != nil {
 		w.sessionLease.Release()

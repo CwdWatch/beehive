@@ -164,16 +164,16 @@ func (e *AgentSessionEngine) EnsureCoreSessionAsync(ctx context.Context, model t
 			return nil, err
 		}
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return built, err
 		}
 		if adopt != nil {
 			if err := adopt(built); err != nil {
 				e.RetireHandles()
-				return nil, err
+				return built, err
 			}
 		} else if err := e.AdoptBuiltSession(ctx, built); err != nil {
 			e.RetireHandles()
-			return nil, err
+			return built, err
 		}
 		return built, nil
 	})

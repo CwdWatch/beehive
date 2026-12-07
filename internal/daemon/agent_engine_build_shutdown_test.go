@@ -60,3 +60,43 @@ func TestCanceledBuildCannotAdoptOrPublishReturnedSession(t *testing.T) {
 		t.Fatalf("canceled build adopted = %v, session = %v", adopted, engine.session)
 	}
 }
+
+func TestWorkerShutdownDoesNotPublishSessionDuringAdoption(t *testing.T) {
+	dir := t.TempDir()
+	engine, err := NewAgentSessionEngine(AgentEngineConfig{CWD: dir, AgentDir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	started := make(chan context.Context, 1)
+	adopting := make(chan struct{})
+	release := make(chan struct{})
+	engine.SetCoreSessionFactory(nil, func(ctx context.Context, _ types.Model) (any, error) {
+		started <- ctx
+		return &struct{}{}, nil
+	})
+	engine.SetCoreSessionAdopter(func(any) error { close(adopting); <-release; return nil })
+	result := make(chan error, 1)
+	go func() { result <- engine.EnsureCoreSessionAsync(context.Background(), types.Model{}) }()
+	buildCtx := <-started
+	<-adopting
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "active"}, engine)
+	worker.Core.Created = true
+	shutdown := make(chan DaemonResponse, 1)
+	go func() { shutdown <- worker.HandleShutdown(context.Background(), nil) }()
+	select {
+	case <-buildCtx.Done():
+	case <-time.After(time.Second):
+		close(release)
+		t.Fatal("shutdown did not cancel build")
+	}
+	close(release)
+	if response := <-shutdown; !response.Success {
+		t.Fatalf("shutdown: %+v", response)
+	}
+	if err := <-result; err == nil {
+		t.Fatal("canceled build succeeded")
+	}
+	if engine.session != nil {
+		t.Fatal("shutdown published a session after disposal")
+	}
+}
