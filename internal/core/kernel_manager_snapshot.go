@@ -112,6 +112,12 @@ func (i *Inner) captureSnapshot(executionTimeoutMS *uint64, pruneOversized bool)
 	return &committed
 }
 func (i *Inner) freshCapture(pruneOversized bool) *SnapshotResult {
+	// A running request may already have changed the namespace without settling.
+	// Hold the queue while checking freshness so no request can start meanwhile.
+	if !i.executionQueue.TryLock() {
+		return nil
+	}
+	defer i.executionQueue.Unlock()
 	i.guardedMu.Lock()
 	users, memo := i.guarded.userExecutions, i.guarded.captureFreshness
 	i.guardedMu.Unlock()

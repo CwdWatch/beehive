@@ -146,3 +146,20 @@ func TestSnapshotStatProbeKeepsClaimUntilBlockedStatReturns(t *testing.T) {
 	}
 	close(release)
 }
+
+func TestFreshCaptureDoesNotSkipQueuedExecution(t *testing.T) {
+	dir := t.TempDir()
+	cfg := KernelSnapshotConfig{Path: filepath.Join(dir, "state"), ManifestPath: filepath.Join(dir, "manifest")}
+	for _, path := range []string{cfg.Path, cfg.ManifestPath} {
+		if err := os.WriteFile(path, []byte("snapshot"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	i := NewInner(KernelManagerOptions{Snapshot: &cfg})
+	i.recordCaptureFreshness(cfg, SnapshotResult{Path: cfg.Path}, 0, 0, 0)
+	i.executionQueue.Lock()
+	defer i.executionQueue.Unlock()
+	if got := i.freshCapture(false); got != nil {
+		t.Fatalf("fresh capture skipped an in-flight execution: %#v", got)
+	}
+}
