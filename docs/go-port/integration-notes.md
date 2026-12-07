@@ -255,6 +255,12 @@ The Rust-free source archive verified as
 Build and vet passed, and all 40 Python runtime files matched Rust and Go.
 The full extracted-source Go suite passed with outbound networking blocked,
 `uv` disabled (no invocations), and the pre-seeded Python mounted read-only.
+The local four-platform archive set also passed `scripts/release/go_assets.py`:
+all archive and executable checksums, target architectures, required contents,
+and cross-platform catalog digests matched. An independent check matched all
+24 packaged Python runtime files in each archive to the commit. The Linux
+ARM64 and macOS x86-64 archives are ready for native verification; this check
+ran no target binaries and neither uploaded nor published any assets.
 
 At `19f04076554574d6578e81b75cd822420f65fbf6`, the Linux x86-64 `1.2.3`
 binary archive built with `make package` and verified as
