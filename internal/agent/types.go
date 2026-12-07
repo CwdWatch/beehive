@@ -100,44 +100,33 @@ func (c AssistantContent) MarshalJSON() ([]byte, error) {
 			typeName = "toolCall"
 		}
 	}
-	fields := map[string]any{"type": typeName}
 	switch typeName {
 	case "text":
-		if c.Text != nil {
-			fields["text"] = c.Text.Text
-			if c.Text.TextSignature != nil {
-				fields["textSignature"] = *c.Text.TextSignature
-			}
-		}
+		return json.Marshal(struct {
+			Type string `json:"type"`
+			*TextContent
+		}{typeName, c.Text})
 	case "thinking":
-		if c.Thinking != nil {
-			fields["thinking"] = c.Thinking.Thinking
-			if c.Thinking.ThinkingSignature != nil {
-				fields["thinkingSignature"] = *c.Thinking.ThinkingSignature
-			}
-			if c.Thinking.Redacted != nil {
-				fields["redacted"] = *c.Thinking.Redacted
-			}
-		}
+		return json.Marshal(struct {
+			Type string `json:"type"`
+			*ThinkingContent
+		}{typeName, c.Thinking})
 	case "toolCall":
-		if c.ToolCall != nil {
-			fields["id"] = c.ToolCall.ID
-			fields["name"] = c.ToolCall.Name
-			arguments := c.ToolCall.Arguments
-			if len(arguments) == 0 {
-				arguments = json.RawMessage("{}")
-			}
-			fields["arguments"] = arguments
-			if c.ToolCall.ThoughtSignature != nil {
-				fields["thoughtSignature"] = *c.ToolCall.ThoughtSignature
-			}
+		call := c.ToolCall
+		if call != nil && len(call.Arguments) == 0 {
+			copy := *call
+			copy.Arguments = json.RawMessage("{}")
+			call = &copy
 		}
+		return json.Marshal(struct {
+			Type string `json:"type"`
+			*ToolCall
+		}{typeName, call})
 	default:
 		return json.Marshal(struct {
 			Type string `json:"type"`
 		}{Type: typeName})
 	}
-	return json.Marshal(fields)
 }
 
 func (c *AssistantContent) UnmarshalJSON(data []byte) error {

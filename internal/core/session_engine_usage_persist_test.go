@@ -13,8 +13,12 @@ func TestPersistEventTypedAssistantUsage(t *testing.T) {
 	manager := Persisted("/work", t.TempDir())
 	session := &AgentSession{Session: manager}
 	message := agent.AgentMessage{Role: "assistant", Assistant: &agent.AssistantMessage{
-		Content: []agent.AssistantContent{{Type: "text", Text: &agent.TextContent{Text: "answer"}}},
-		API:     "openai-completions", Provider: "openai", Model: "model-a",
+		Content: []agent.AssistantContent{
+			{Type: "text", Text: &agent.TextContent{Text: "answer"}},
+			{Type: "thinking", Thinking: &agent.ThinkingContent{Thinking: "reason"}},
+			{Type: "toolCall", ToolCall: &agent.ToolCall{ID: "call-1", Name: "tool", Arguments: json.RawMessage(`{"x":1}`)}},
+		},
+		API: "openai-completions", Provider: "openai", Model: "model-a",
 		Usage: agent.Usage{Input: 10, Output: 2, CacheRead: 3, CacheWrite: 4, TotalTokens: 19,
 			Cost: agent.UsageCost{Input: 0.1, Output: 0.2, CacheRead: 0.3, CacheWrite: 0.4, Total: 1}},
 		StopReason: agent.StopReasonStop, Timestamp: 42,
@@ -27,11 +31,13 @@ func TestPersistEventTypedAssistantUsage(t *testing.T) {
 	defer file.Close()
 	scanner := bufio.NewScanner(file)
 	var usages []json.RawMessage
+	var contents []json.RawMessage
 	for scanner.Scan() {
 		var row struct {
 			Type    string `json:"type"`
 			Message struct {
-				Usage json.RawMessage `json:"usage"`
+				Usage   json.RawMessage `json:"usage"`
+				Content json.RawMessage `json:"content"`
 			} `json:"message"`
 		}
 		if err := json.Unmarshal(scanner.Bytes(), &row); err != nil {
@@ -39,10 +45,15 @@ func TestPersistEventTypedAssistantUsage(t *testing.T) {
 		}
 		if row.Type == "message" {
 			usages = append(usages, row.Message.Usage)
+			contents = append(contents, row.Message.Content)
 		}
 	}
 	if err := scanner.Err(); err != nil {
 		t.Fatal(err)
+	}
+	wantContent := `[{"type":"text","text":"answer"},{"type":"thinking","thinking":"reason"},{"type":"toolCall","id":"call-1","name":"tool","arguments":{"x":1}}]`
+	if len(contents) != 1 || string(contents[0]) != wantContent {
+		t.Fatalf("persisted contents = %s, want [%s]", contents, wantContent)
 	}
 	want := `{"input":10,"output":2,"cacheRead":3,"cacheWrite":4,"totalTokens":19,"cost":{"input":0.1,"output":0.2,"cacheRead":0.3,"cacheWrite":0.4,"total":1}}`
 	if len(usages) != 1 || string(usages[0]) != want {
