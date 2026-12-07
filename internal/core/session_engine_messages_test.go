@@ -77,6 +77,30 @@ func TestBashExecutionToTextFencesOutputAndReportsStatus(t *testing.T) {
 	}
 }
 
+func TestReloadedRemoteCompactionReplaysOpaqueState(t *testing.T) {
+	entries := ParseSessionEntries(`{"type":"compaction","id":"c","parentId":null,"timestamp":"2024-01-01T00:00:00Z","summary":"saved summary","firstKeptEntryId":"","tokensBefore":42,"remote":{"provider":"openai","model":"m","payload":{"opaque":"state"}}}`)
+	context := BuildSessionContext(entries, nil)
+	messages := ConvertToLLM(sessionContextMessagesToLoop(context.Messages))
+	if len(messages) != 1 {
+		t.Fatalf("converted messages = %#v", messages)
+	}
+	raw, err := json.Marshal(messages[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var message types.Message
+	if err := json.Unmarshal(raw, &message); err != nil || message.User == nil {
+		t.Fatalf("provider message = %s, err = %v", raw, err)
+	}
+	if !strings.Contains(string(raw), "saved summary") {
+		t.Fatalf("provider message lost summary: %s", raw)
+	}
+	replay := message.User.RemoteCompactionFor("openai", "m")
+	if replay == nil || string(replay.Remote.Payload) != `{"opaque":"state"}` {
+		t.Fatalf("remote replay = %#v", replay)
+	}
+}
+
 func TestConvertToLLMWrapsSummariesAndProjectsReleases(t *testing.T) {
 	digest := "persisted state"
 	custom, ok := SessionMessageToLoop(SessionAgentMessage{Custom: CustomMessage{

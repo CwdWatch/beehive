@@ -183,6 +183,9 @@ func sessionContextMessagesToLoop(messages []types.AgentMessage) []AgentMessage 
 	for _, message := range messages {
 		var converted AgentMessage
 		if len(message.Raw) != 0 && json.Unmarshal(message.Raw, &converted) == nil {
+			if message.Role == "compactionSummary" {
+				converted.Content = append(json.RawMessage(nil), message.Raw...)
+			}
 			loopMessages = append(loopMessages, converted)
 		}
 	}
