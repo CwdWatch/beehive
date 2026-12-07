@@ -95,7 +95,18 @@ func (m McpServerConfig) ServerType() string    { return m.Type }
 func (m McpServerConfig) IsEnabled() bool       { return m.Enabled == nil || *m.Enabled }
 func (m McpServerConfig) MarshalJSON() ([]byte, error) {
 	type plain McpServerConfig
-	var enabledTools, disabledTools *[]string
+	var enabledTools, disabledTools, args *[]string
+	var headers *map[string]string
+	var env *map[string]EnvRef
+	if m.Args != nil {
+		args = &m.Args
+	}
+	if m.Headers != nil {
+		headers = &m.Headers
+	}
+	if m.Env != nil {
+		env = &m.Env
+	}
 	if m.EnabledTools != nil {
 		enabledTools = &m.EnabledTools
 	}
@@ -104,9 +115,12 @@ func (m McpServerConfig) MarshalJSON() ([]byte, error) {
 	}
 	return json.Marshal(struct {
 		plain
-		EnabledTools  *[]string `json:"enabledTools,omitempty"`
-		DisabledTools *[]string `json:"disabledTools,omitempty"`
-	}{plain: plain(m), EnabledTools: enabledTools, DisabledTools: disabledTools})
+		EnabledTools  *[]string          `json:"enabledTools,omitempty"`
+		DisabledTools *[]string          `json:"disabledTools,omitempty"`
+		Args          *[]string          `json:"args,omitempty"`
+		Headers       *map[string]string `json:"headers,omitempty"`
+		Env           *map[string]EnvRef `json:"env,omitempty"`
+	}{plain: plain(m), EnabledTools: enabledTools, DisabledTools: disabledTools, Args: args, Headers: headers, Env: env})
 }
 func (m *McpServerConfig) UnmarshalJSON(data []byte) error {
 	type plain McpServerConfig
