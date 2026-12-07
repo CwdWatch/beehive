@@ -47,8 +47,9 @@ func (e *AgentSessionEngine) WriteGlobalRLMMaxDepth(maxDepth uint64) *string {
 	write := e.globalMaxDepthWriter
 	e.wiringMu.RUnlock()
 	if write == nil {
-		message := "global RLM max-depth settings are unavailable"
-		return &message
+		write = func(depth uint64) error {
+			return core.CreateSettingsManager(e.CWD(), e.config.AgentDir).SetRlmMaxDepth(depth)
+		}
 	}
 	if err := write(maxDepth); err != nil {
 		message := err.Error()
