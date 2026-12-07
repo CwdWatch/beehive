@@ -608,6 +608,7 @@ func (s *Supervisor) BindingTarget(selector string) *ResidentWorker {
 // RebindConnection retargets a stale selector and notifies clients that were attached to it.
 func (s *Supervisor) RebindConnection(selector string, resident *ResidentWorker, attached *ClientSubscriptions) string {
 	current := resident.WorkerID
+	s.noteDaemonEvent("session_rebound", "")
 	if !attached.Rebind(s.subscribers, selector, current) {
 		return current
 	}
