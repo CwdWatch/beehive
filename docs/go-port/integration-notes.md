@@ -37,13 +37,12 @@ assembly, and dependency notices separately.
 
 | Gate | Evidence | Before switching |
 | --- | --- | --- |
-| Linux x64 package | Extracted archive booted the supervisor and a separate worker, ran bundled Python, and passed a Chromium daemon-restart smoke. | CI runs worker, Python, and Chromium restart checks against extracted archives. |
-| Linux ARM64 and macOS | Cross-builds passed. Native worker and bundled Python checks are wired in CI for Linux ARM64 and both macOS architectures; hosted results are not yet verified. | Require green native runs on the candidate commit. Tag promotion requires both checks to pass against each exact release archive. |
-| Saved data and protocols | Focused Rust/Go comparisons covered saved sessions and restart, compaction, billing, and ACP; the Go suite and vet passed at `7c5ea429d`. | Treat these checks as coverage of those cases, not proof of every provider or wire variant. |
-| Rust source removal | The seven assets moved. CI now builds, tests, and packages an export without `crates/`, Cargo inputs, or `vendor/`. | Require a green export check and update any legacy release paths still in use. |
+| Linux x86-64 package | At `1199cbfcf`, the actual source assembler produced a checksum-verified Rust-free archive, and the binary package built from it passed the supervisor, worker, and bundled Python checks. At `c967d001d`, Chromium passed daemon restart, browser-owned `--no-session` cleanup, and direct and alternate saved-session continuation against an extracted package. | Require the package and browser checks on the eventual release candidate. |
+| Linux ARM64 and macOS | Cross-builds passed. Native checks are configured for Linux ARM64 and both macOS architectures, but no hosted results have been verified. | Run the configured checks on matching CI runners. Local Linux x86-64 results do not cover these targets. |
+| Saved data and protocols | Focused Rust/Go comparisons covered saved-session replay and restart, compaction, billing, and ACP. At `13ff396d2`, the full Go suite, vet, and focused race tests passed on Linux x86-64. | Treat the comparisons as evidence for the exercised cases, not for every provider or wire variant. |
+| Rust source removal | The seven assets moved. CI now builds, tests, and packages the output of the source assembler without `crates/`, Cargo inputs, or `vendor/`. The unpublished Homebrew candidate now builds with Go; the current release workflow does not publish that source archive. | Keep the Rust reference through cutover. Decide whether the Homebrew source candidate is part of the release before wiring publication. |
 
-Do not remove the Rust reference, publish a release, or mark the port complete
-based on the scratch rehearsal alone.
+Local verification does not authorize a push, release, or removal of the Rust reference.
 
 ## Suspected Rust bugs
 
