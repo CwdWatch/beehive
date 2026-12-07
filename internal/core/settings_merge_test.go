@@ -22,6 +22,30 @@ func TestProjectSettingsMergePreservesNullInReplacementObjects(t *testing.T) {
 	}
 }
 
+func TestRetryMigrationPreservesRustWritebackOrder(t *testing.T) {
+	manager, storage := newInteractiveSettings(t, `{"retry":{"maxDelayMs":500,"first":1,"last":2}}`, `{}`)
+	if err := manager.SetTransport(TransportSSE); err != nil {
+		t.Fatal(err)
+	}
+	got, err := storage.Read(SettingsScopeGlobal)
+	if err != nil || got == nil {
+		t.Fatalf("read settings: %v", err)
+	}
+	want := `{
+  "retry": {
+    "last": 2,
+    "first": 1,
+    "provider": {
+      "maxRetryDelayMs": 500
+    }
+  },
+  "transport": "sse"
+}`
+	if *got != want {
+		t.Fatalf("settings writeback = %s, want %s", *got, want)
+	}
+}
+
 func TestSettingsLoadMigratesLegacyFields(t *testing.T) {
 	manager, _ := newInteractiveSettings(t, `{
 		"queueMode": "all",

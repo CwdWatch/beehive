@@ -92,7 +92,16 @@ func migrateSettingsDocument(document *types.OrderedObject) {
 		var retryObject types.OrderedObject
 		if json.Unmarshal(retry, &retryObject) == nil {
 			if maxDelay, exists := retryObject.Values["maxDelayMs"]; exists {
-				deleteSettingsField(&retryObject, "maxDelayMs")
+				// serde_json's preserve_order Map::remove swaps in the last key.
+				for i, key := range retryObject.Keys {
+					if key == "maxDelayMs" {
+						last := len(retryObject.Keys) - 1
+						retryObject.Keys[i] = retryObject.Keys[last]
+						retryObject.Keys = retryObject.Keys[:last]
+						break
+					}
+				}
+				delete(retryObject.Values, "maxDelayMs")
 				var decoded any
 				if json.Unmarshal(maxDelay, &decoded) == nil {
 					if _, isNumber := decoded.(float64); isNumber {
