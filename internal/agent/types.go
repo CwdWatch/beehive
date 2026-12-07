@@ -230,6 +230,9 @@ func (f costFloat) MarshalJSON() ([]byte, error) {
 	}
 	value := float64(f)
 	abs := math.Abs(value)
+	if math.Trunc(value) == value && abs < 9_007_199_254_740_992 {
+		return strconv.AppendInt(nil, int64(value), 10), nil
+	}
 	if abs != 0 && (abs < 1e-5 || abs >= 1e16) {
 		formatted := strconv.FormatFloat(value, 'e', -1, 64)
 		formatted = strings.Replace(formatted, "e-0", "e-", 1)
@@ -242,7 +245,7 @@ func (f costFloat) MarshalJSON() ([]byte, error) {
 	return encoded, nil
 }
 
-// MarshalJSON preserves floating-point cost values in Rust's serde wire shape.
+// MarshalJSON preserves cost values in Rust JsNumber wire shape.
 func (c UsageCost) MarshalJSON() ([]byte, error) {
 	return json.Marshal(struct {
 		Input      costFloat `json:"input"`
