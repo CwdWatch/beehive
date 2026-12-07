@@ -155,6 +155,13 @@ and direct and alternate saved-session continuation. These are local results
 from the same source commit, not checks of the same package bytes, a hosted
 native rehearsal, or an empty-cache bootstrap.
 
+At `6814297b3`, the Rust-free source archive with fixture catalogs verified as
+`99f4e4ba6f2d0bbe9fa21c349263516368f88640e598a10b6fe48b711c530b53`.
+All 40 bundled runtime files matched the pinned Git tree byte-for-byte. Vet
+passed from the extracted tree, and the extracted `internal/types` tests
+passed with a short private temp directory. This did not run the full Go suite
+from the archive or exercise Python bootstrap.
+
 ## Cutover checklist
 
 This checklist maps to PLAN.md's Compatibility requirements. A checked item records
