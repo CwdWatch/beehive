@@ -149,11 +149,19 @@ func rpcGetState(state *RPCState, command RPCCommand) map[string]any {
 	data := map[string]any{"thinkingLevel": stateSnapshot.ThinkingLevel, "isStreaming": stateSnapshot.IsStreaming, "isCompacting": state.Compacting.Load() > 0, "steeringMode": mode, "followUpMode": followMode, "sessionId": manager.GetSessionID(), "autoCompactionEnabled": engine.Session.AutoCompactionEnabled(), "messageCount": len(stateSnapshot.Messages), "sessionActions": rpcSessionActionsSnapshot(instance, stateSnapshot), "goal": engine.GoalDriver.StateWithCreationElapsed()}
 	// bh-agent's Rust Model serializes this field as base_url, unlike the
 	// provider model's baseUrl wire field.
+	model := stateSnapshot.Model
 	data["model"] = struct {
-		agent.Model
-		BaseURL     string `json:"baseUrl,omitempty"`
-		RustBaseURL string `json:"base_url"`
-	}{Model: stateSnapshot.Model, RustBaseURL: stateSnapshot.Model.BaseURL}
+		ID                string          `json:"id"`
+		Name              string          `json:"name"`
+		API               string          `json:"api"`
+		Provider          string          `json:"provider"`
+		BaseURL           string          `json:"base_url"`
+		Reasoning         bool            `json:"reasoning"`
+		Cost              agent.UsageCost `json:"cost"`
+		ContextWindow     uint64          `json:"contextWindow"`
+		MaxTokens         uint64          `json:"maxTokens"`
+		MaxTokensExplicit bool            `json:"maxTokensExplicit,omitempty"`
+	}{model.ID, model.Name, model.API, model.Provider, model.BaseURL, model.Reasoning, model.Cost, model.ContextWindow, model.MaxTokens, model.MaxTokensExplicit}
 	if file := manager.GetSessionFile(); file != nil {
 		data["sessionFile"] = *file
 	}

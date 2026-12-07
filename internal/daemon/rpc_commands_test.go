@@ -43,6 +43,18 @@ func TestRPCGetStateUsesAgentSnapshotModel(t *testing.T) {
 	if err := json.Unmarshal(wire, &object); err != nil {
 		t.Fatal(err)
 	}
+	var raw struct {
+		Data struct {
+			Model json.RawMessage `json:"model"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(wire, &raw); err != nil {
+		t.Fatal(err)
+	}
+	want := `{"id":"snapshot","name":"Snapshot","api":"fixture","provider":"test","base_url":"https://fixture.invalid","reasoning":false,"cost":{"input":0.0,"output":0.0,"cacheRead":0.0,"cacheWrite":0.0,"total":0.0},"contextWindow":100,"maxTokens":0}`
+	if got := string(raw.Data.Model); got != want {
+		t.Fatalf("model wire = %s, want %s", got, want)
+	}
 	modelWire := object["data"].(map[string]any)["model"].(map[string]any)
 	if modelWire["base_url"] != model.BaseURL {
 		t.Fatalf("Rust model response requires base_url: %s", wire)
