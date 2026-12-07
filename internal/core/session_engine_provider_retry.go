@@ -2,11 +2,14 @@ package core
 
 import (
 	"context"
-	agent "github.com/csmoke66/beehive/internal/agent"
 	"math"
 	"math/rand"
 	"strings"
 	"time"
+
+	agent "github.com/csmoke66/beehive/internal/agent"
+	"github.com/csmoke66/beehive/internal/ai"
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 type ProviderRetryPolicy struct {
@@ -57,14 +60,14 @@ func IsContextOverflowFailure(m *agent.AssistantMessage, window uint64) bool {
 	if m == nil {
 		return false
 	}
-	if d := providerFailureDetails(m); d != nil && d["kind"] == "context_overflow" {
-		return true
+	wire, ok := JSONRoundTrip[agent.AssistantMessage, types.AssistantMessage](*m)
+	if !ok {
+		return false
 	}
-	e := ""
-	if m.ErrorMessage != nil {
-		e = strings.ToLower(*m.ErrorMessage)
+	if window == 0 {
+		return ai.IsContextOverflow(&wire, nil)
 	}
-	return window > 0 && strings.Contains(e, "context") && (strings.Contains(e, "too long") || strings.Contains(e, "token limit") || strings.Contains(e, "context length"))
+	return ai.IsContextOverflow(&wire, &window)
 }
 func IsUnsupportedToolFailure(m *agent.AssistantMessage) bool {
 	if m == nil || ProviderStreamFailureStatus(m) != 404 || m.ErrorMessage == nil {
