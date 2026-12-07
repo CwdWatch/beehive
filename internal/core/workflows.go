@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strings"
 	"unicode"
@@ -128,9 +129,7 @@ func validateWorkflowChoices(name string, f Field) error {
 			return fmt.Errorf("workflow field %q has a choice with the wrong type", name)
 		}
 		for _, prior := range f.Choices[:i] {
-			a, _ := json.Marshal(v)
-			b, _ := json.Marshal(prior)
-			if string(a) == string(b) {
+			if reflect.DeepEqual(workflowComparableValue(v), workflowComparableValue(prior)) {
 				return fmt.Errorf("workflow field %q choices must be unique", name)
 			}
 		}

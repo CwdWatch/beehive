@@ -115,6 +115,37 @@ func TestWorkflowPublicLoadOptionalNullAndDefaults(t *testing.T) {
 	}
 }
 
+func TestWorkflowLoadNumericChoiceUniqueness(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, ".beehive", "workflows")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, choices string
+		wantErr       bool
+	}{
+		{"equivalent-floats", `1.0,1e0`, true},
+		{"integer-and-float", `1,1.0`, false},
+		{"nested-equivalent-floats", `{"n":1.0},{"n":1e0}`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			kind := "number"
+			if strings.HasPrefix(tc.choices, "{") {
+				kind = "object"
+			}
+			definition := `{"version":1,"model":"test/local","prompt":"Check","inputFields":{"n":{"type":"` + kind + `","required":false,"choices":[` + tc.choices + `]}},"outputFields":{}}`
+			if err := os.WriteFile(filepath.Join(dir, "numeric.json"), []byte(definition), 0600); err != nil {
+				t.Fatal(err)
+			}
+			_, err := LoadWorkflow(root, filepath.Join(root, "agent"), "numeric")
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("LoadWorkflow error = %v, want error = %v", err, tc.wantErr)
+			}
+		})
+	}
+}
+
 func TestWorkflowLegacyFieldWithoutChoicesRoundTrip(t *testing.T) {
 	dir := t.TempDir()
 	definition := `{"version":1,"model":"test/local","prompt":"Check","inputFields":{"item":{"type":"string","required":true}},"outputFields":{}}`
