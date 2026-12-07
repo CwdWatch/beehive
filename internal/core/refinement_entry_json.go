@@ -108,6 +108,10 @@ func marshalHarnessOrderedValue(value any, original json.RawMessage) (json.RawMe
 		}
 		return json.Marshal(result)
 	default:
-		return json.Marshal(value)
+		encoded, err := json.Marshal(value)
+		if err != nil {
+			return nil, err
+		}
+		return normalizeSerdeJSONValue(encoded)
 	}
 }

@@ -71,3 +71,68 @@ func TestHarnessEntryPreservesNestedNumbersOnUpdate(t *testing.T) {
 		}
 	}
 }
+
+func TestHarnessEntryNormalizesNumbersOnUpdate(t *testing.T) {
+	dir := t.TempDir()
+	fixture := `{"schema":1,"entries":{"memory":{"m1":{"id":"m1","kind":"memory","title":"Entry","content":"fact","path":"/h/m1","scope":"global","reference":{"z":[1e+00,-0,18446744073709551615],"a":{"n":1.2300}},"arguments":{"n":-0.0},"metadata":{"n":1E-05},"source":"test","created_at":"2024-01-01T00:00:00.000Z","updated_at":"2024-01-01T00:00:00.000Z","version":1}}},"refinements":[]}`
+	if err := os.WriteFile(GetHarnessStatePath(dir), []byte(fixture), 0600); err != nil {
+		t.Fatal(err)
+	}
+	_, path, err := UpdateHarnessState(dir, HarnessScopeGlobal, func(state *HarnessState) bool {
+		entry := state.Entries[RefinementKindMemory]["m1"]
+		entry.Title = "updated"
+		state.Entries[RefinementKindMemory]["m1"] = entry
+		return true
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{
+  "schema": 1,
+  "entries": {
+    "prompt": {},
+    "memory": {
+      "m1": {
+        "id": "m1",
+        "kind": "memory",
+        "title": "updated",
+        "content": "fact",
+        "path": "/h/m1",
+        "scope": "global",
+        "reference": {
+          "z": [
+            1.0,
+            -0.0,
+            18446744073709551615
+          ],
+          "a": {
+            "n": 1.23
+          }
+        },
+        "arguments": {
+          "n": -0.0
+        },
+        "metadata": {
+          "n": 0.00001
+        },
+        "source": "test",
+        "created_at": "2024-01-01T00:00:00.000Z",
+        "updated_at": "2024-01-01T00:00:00.000Z",
+        "version": 1
+      }
+    },
+    "skill": {},
+    "subagent": {},
+    "factory": {}
+  },
+  "refinements": []
+}
+`
+	if string(data) != want {
+		t.Fatalf("got:\n%s\nwant:\n%s", data, want)
+	}
+}
