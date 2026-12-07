@@ -31,17 +31,30 @@ func TestWorkerRegisterReturnsTerminalRefusalForMissingOrStoppingWorker(t *testi
 				descriptor := WorkerDescriptor{
 					Version: 2, WorkerID: id, RootActiveSessionID: id, PID: pid,
 					SupervisorSocketPath: socket, SocketPath: workerSocket,
-					AuthenticationToken: token, StopRequestedAt: &stopAt,
+					AuthenticationToken: token, Lifecycle: "ready", StopRequestedAt: &stopAt,
 				}
-				if err := PersistWorker(filepath.Join(supervisor.descriptorDir, id+".json"), descriptor); err != nil {
+				path := filepath.Join(supervisor.descriptorDir, id+".json")
+				if err := PersistWorker(path, descriptor); err != nil {
 					t.Fatal(err)
+				}
+				raw, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				loaded, err := decodeWorkerDescriptor(raw)
+				if err != nil || loaded.Lifecycle != "ready" || loaded.StopRequestedAt == nil || *loaded.StopRequestedAt != stopAt {
+					t.Fatalf("invalid persisted stop fixture: descriptor=%+v error=%v", loaded, err)
 				}
 			}
 			response := supervisor.HandleWorkerRegister(t.Context(), "register", "worker_register", WorkerRegistration{
 				ActiveSessionID: id, SocketPath: workerSocket, PID: pid,
 			}, token)
-			if response.Success || response.Error == nil || !isDefinitiveRegistrationRejection(*response.Error) {
-				t.Fatalf("expected a terminal registration refusal: %+v", response)
+			want := UnknownSessionWorkerPrefix + ": " + id
+			if id == "stopping" {
+				want = TombstonedRegistrationRefusal(id)
+			}
+			if response.Success || response.Error == nil || *response.Error != want || !isDefinitiveRegistrationRejection(*response.Error) {
+				t.Fatalf("expected terminal refusal %q, got %+v", want, response)
 			}
 		})
 	}
@@ -188,7 +201,7 @@ func TestWorkerRegisterRejectsResidentWithPublishedStopIntent(t *testing.T) {
 	stopAt := NowISO()
 	resident := NewResidentWorker("worker-1", WorkerDescriptor{
 		WorkerID: "worker-1", PID: uint64(os.Getpid()), SocketPath: "/worker.sock",
-		AuthenticationToken: "secret", StopRequestedAt: &stopAt, Lifecycle: "stopping",
+		AuthenticationToken: "secret", StopRequestedAt: &stopAt, Lifecycle: "ready",
 	}, "")
 	supervisor.registry.Insert(resident)
 	before := resident.DescriptorSnapshot()

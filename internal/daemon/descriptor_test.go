@@ -36,6 +36,45 @@ func TestDescriptorPersistReloadPreservesUnknownFieldsAndCommand(t *testing.T) {
 	}
 }
 
+func TestDescriptorBootReloadFromRustFixture(t *testing.T) {
+	fixture, err := os.ReadFile("../../crates/bh-types/tests/data/worker-descriptor-cwd.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "X.json")
+	if err := os.WriteFile(path, fixture, 0600); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := LoadDescriptors(dir, "X")
+	if err != nil || len(loaded) != 0 {
+		t.Fatalf("zero-pid fixture must not pass boot validation: loaded=%#v err=%v", loaded, err)
+	}
+	// The Rust serialization fixture uses PID zero; boot validation requires a nonzero PID.
+	fixture = bytes.Replace(fixture, []byte(`"pid": 0`), []byte(`"pid": 42`), 1)
+	if err := os.WriteFile(path, fixture, 0600); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err = LoadDescriptors(dir, "X")
+	if err != nil || len(loaded) != 1 {
+		t.Fatalf("boot load: loaded=%#v err=%v", loaded, err)
+	}
+	if err := PersistWorker(path, loaded[0]); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err = LoadDescriptors(dir, "X")
+	if err != nil || len(loaded) != 1 {
+		t.Fatalf("boot reload: loaded=%#v err=%v", loaded, err)
+	}
+	d := loaded[0]
+	if d.CreateCommand.SessionPath == nil || *d.CreateCommand.SessionPath != "X" || string(d.CreateCommand.Rest["cwd"]) != `"X"` || string(d.CreateCommand.Rest["type"]) != `"create"` {
+		t.Fatalf("boot reload lost create command: %#v", d.CreateCommand)
+	}
+	if got := WorkerLaunchEnv(dir, "X", "instance", d)[WorkerCwdEnv]; got != "X" {
+		t.Fatalf("reloaded launch cwd = %q, want X", got)
+	}
+}
+
 func TestDescriptorCreateCommandUsesDurableFieldOrder(t *testing.T) {
 	dir := t.TempDir()
 	session := "/sessions/a.jsonl"
