@@ -85,17 +85,18 @@ from assemble_artifacts import (
 # stable tags; this validation keeps the script itself honest).
 BARE_VERSION_RE = re.compile(r"^\d+\.\d+\.\d+$")
 
-# The tagged tree must build the formula's install set: the workspace
-# (Cargo.toml/Cargo.lock/crates), the crossterm patch (vendor/), and the
-# shipped payload the formula installs beside the binary
-# (assemble_artifacts.STAGED_ENTRIES minus the binary itself, plus the
-# catalog assets staged below). A tree that lost any of these builds a
-# formula that cannot compile or install — fail the release, not the tap.
+# The tagged tree must contain the Go module, its embedded assets, and the
+# shipped payload installed beside the binary. Rust workspace files are not
+# build inputs for the Go release.
 REQUIRED_TREE_ENTRIES = (
-    "Cargo.toml",
-    "Cargo.lock",
-    "crates",
-    "vendor",
+    "go.mod",
+    "go.sum",
+    "cmd",
+    "internal",
+    "catalog",
+    "catalog_embed.go",
+    "changelog_embed.go",
+    "CHANGELOG.md",
     "beehive-runtime",
     "skills",
     "workflows",

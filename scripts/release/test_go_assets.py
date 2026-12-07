@@ -190,3 +190,25 @@ class GoAssetPromotion(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "does not match expected|checksum mismatch"):
                     collect(self.incoming, self.output, self.version)
                 self.assertFalse(self.output.exists())
+
+
+class SourceTreeInputs(unittest.TestCase):
+    def test_go_source_tree_does_not_require_rust_workspace(self):
+        release_dir = Path(__file__).resolve().parent
+        sys.path.insert(0, str(release_dir))
+        try:
+            from assemble_source import check_required_tree
+        finally:
+            sys.path.pop(0)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name in ("cmd", "internal", "catalog", "beehive-runtime",
+                         "skills", "workflows", "plugins"):
+                (root / name).mkdir()
+            for name in ("go.mod", "go.sum", "catalog_embed.go",
+                         "changelog_embed.go", "CHANGELOG.md", "LICENSE", "README.md"):
+                (root / name).touch()
+            check_required_tree(root)
+            (root / "go.mod").unlink()
+            with self.assertRaises(SystemExit):
+                check_required_tree(root)
