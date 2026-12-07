@@ -109,8 +109,8 @@ func TestSettingsManagerResourceAndProjectPackagePersistence(t *testing.T) {
 
 func TestSettingsManagerDoesNotOverwriteInvalidSettingsForFieldUpdates(t *testing.T) {
 	manager, storage := newInteractiveSettings(t, `{`, `{}`)
-	if err := manager.SetTransport(TransportSSE); err != nil {
-		t.Fatal(err)
+	if err := manager.SetTransport(TransportSSE); err == nil {
+		t.Fatal("setter succeeded after settings load failed")
 	}
 	raw, err := storage.Read(SettingsScopeGlobal)
 	if err != nil || raw == nil || *raw != `{` {
@@ -118,6 +118,21 @@ func TestSettingsManagerDoesNotOverwriteInvalidSettingsForFieldUpdates(t *testin
 	}
 	if len(manager.Errors()) < 2 {
 		t.Fatalf("field update did not report load and save warnings: %v", manager.Errors())
+	}
+}
+
+func TestSettingsSetterCreatesAbsentGlobalFile(t *testing.T) {
+	storage := NewFileSettingsStorage(t.TempDir(), t.TempDir())
+	manager := NewSettingsManager(storage)
+	if err := manager.SetTransport(TransportSSE); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := storage.Read(SettingsScopeGlobal)
+	if err != nil || raw == nil {
+		t.Fatalf("settings not created: raw=%v err=%v", raw, err)
+	}
+	if got := NewSettingsManager(storage).GetTransport(); got != TransportSSE {
+		t.Fatalf("transport = %v, want %v", got, TransportSSE)
 	}
 }
 

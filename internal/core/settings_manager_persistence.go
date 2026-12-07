@@ -36,8 +36,9 @@ func (m *SettingsManager) ProjectPackagesForRemoval() []json.RawMessage {
 
 func (m *SettingsManager) persistGlobalFields(fields []string) error {
 	if m.globalLoadError != nil {
-		m.errors = append(m.errors, SettingsError{SettingsScopeGlobal, fmt.Sprintf("Global settings not saved: settings file failed to load: %s", m.globalLoadError)})
-		return nil
+		err := fmt.Errorf("Global settings not saved: settings file failed to load: %w", m.globalLoadError)
+		m.errors = append(m.errors, SettingsError{SettingsScopeGlobal, err.Error()})
+		return err
 	}
 	if len(fields) == 0 {
 		return nil
