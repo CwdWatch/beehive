@@ -203,6 +203,17 @@ daemon restart recovery, browser-owned `--no-session` cleanup, and direct
 and alternate saved-session continuation. This combines local evidence on
 one archive, not empty-cache bootstrap, hosted native, or publication proof.
 
+At Go `46ddc1169` and Rust `22079bbbf`, private offline harnesses compiled
+unchanged recovery-journal source with the relevant platform and queue
+helpers. Both read the synthetic v1 and v2 fixtures with the same latest
+worker state, queue lanes and suspension. Each implementation also read the
+other's compacted output. Individual JSONL record bytes matched within each
+record group; whole-file order is not guaranteed because Rust iterates maps
+and Go sorts session IDs. Separate single-session torn-tail fixtures (ASCII
+and incomplete UTF-8) repaired to identical full files. These checks did not
+start workers or exercise writes with generated timestamps, concurrent
+writers, or crash durability.
+
 ## Cutover checklist
 
 This checklist maps to PLAN.md's Compatibility requirements. A checked item records
