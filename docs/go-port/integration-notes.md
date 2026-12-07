@@ -33,6 +33,23 @@ the legacy Rust source archive or its Homebrew formula, or establish native
 ARM64 or macOS execution. At cutover, review the legacy packager mode, source
 assembly, and dependency notices separately.
 
+## Recent local verification
+
+On Linux x86-64 at `1a8fcc90d`, a packaged rehearsal generated the fixture
+catalog (`bundle_catalog.py generate --fixture`), assembled the version `1.2.3`
+source archive, and verified source and binary archive checksums. The extracted
+source had no `Cargo.toml`, `crates/`, or `vendor/`; `make package VERSION=1.2.3`
+passed. The extracted binary reported its version and bundled skills; the packaged
+worker and Python kernel verifiers passed. Both `web/e2e/restart.mjs` and
+`web/e2e/no-session.mjs` passed with an offline npm cache and headless Chromium,
+including direct and alternate saved-session continuation and browser-owned worker
+cleanup. This was a local rehearsal, not a published release or hosted native run.
+
+At clean `913cb142b`, `go test ./... -count=1 -timeout=4m`, `go vet ./...`,
+and focused race tests in `ai`, `core`, `web`, and `daemon` passed on Linux
+x86-64. This later integrated verification was not a packaged rehearsal and does
+not establish byte parity for the remaining formats and protocols below.
+
 ## Cutover checklist
 
 This checklist maps to PLAN.md's Compatibility requirements. A checked item records
