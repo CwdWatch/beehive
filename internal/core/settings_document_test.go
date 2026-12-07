@@ -1,11 +1,60 @@
 package core
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 )
+
+func TestSettingsRoundTripPreservesOpaqueProviderOptions(t *testing.T) {
+	const input = `{"providerOptions":{"example":{"ordered":{"z":9007199254740993,"a":[18446744073709551615,0.125]},"enabled":true}},"mcpServers":{"example":{"options":{"limit":9007199254740993}}},"rlmMaxDepth":9007199254740993}`
+	var settings Settings
+	if err := json.Unmarshal([]byte(input), &settings); err != nil {
+		t.Fatal(err)
+	}
+	got, err := json.Marshal(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != input {
+		t.Fatalf("round trip = %s, want %s", got, input)
+	}
+	manager, storage := newInteractiveSettings(t, input, `{}`)
+	if err := manager.SetQuietStartup(true); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := storage.Read(SettingsScopeGlobal)
+	if err != nil || saved == nil {
+		t.Fatalf("read settings: %v", err)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(*saved), &fields); err != nil {
+		t.Fatal(err)
+	}
+	var original map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(input), &original); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"providerOptions", "mcpServers", "rlmMaxDepth"} {
+		var before, after any
+		beforeDecoder := json.NewDecoder(bytes.NewReader(original[key]))
+		beforeDecoder.UseNumber()
+		afterDecoder := json.NewDecoder(bytes.NewReader(fields[key]))
+		afterDecoder.UseNumber()
+		if err := beforeDecoder.Decode(&before); err != nil {
+			t.Fatal(err)
+		}
+		if err := afterDecoder.Decode(&after); err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(before, after) {
+			t.Errorf("%s changed: %s", key, fields[key])
+		}
+	}
+}
 
 // The persistence path edits the original document, retaining unrelated key order.
 func TestSettingsReadEditWritePreservesDocumentOrder(t *testing.T) {

@@ -646,6 +646,52 @@ func TestWorkerShutdownStopsAdmissionAndPreservesQueuedInputs(t *testing.T) {
 	}
 }
 
+func TestShutdownRecoveryFailureCanRetryWithoutLosingQueue(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "journal-dir")
+	if err := os.WriteFile(dir, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "recovery.jsonl")
+	w := NewWorker(WorkerConfig{ActiveSessionID: "active", RecoveryJournalPath: path}, nil)
+	w.Core.Created = true
+	w.Core.Busy = true
+	w.Core.Steering = []QueuedItem{{Message: "pending steering", QueueVisible: true}}
+	w.Core.FollowUp = []QueuedItem{{Message: "pending follow-up", QueueVisible: true}}
+	w.turnCancel = func() {
+		w.Mu.Lock()
+		w.Core.Busy = false
+		close(w.stateChanged)
+		w.stateChanged = make(chan struct{})
+		w.Mu.Unlock()
+	}
+	request := json.RawMessage(`{"daemonShutdown":true}`)
+	if response := w.HandleShutdown(context.Background(), request); response.Success {
+		t.Fatal("shutdown succeeded despite recovery persistence failure")
+	}
+	if err := os.Remove(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if response := w.HandleShutdown(context.Background(), request); !response.Success {
+		t.Fatalf("shutdown retry: %+v", response)
+	}
+	journal, err := OpenWorkerRecoveryJournal(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer journal.Close()
+	snapshots, err := journal.ReadQueueSnapshots()
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot := snapshots["active"]
+	if snapshot.Suspended || len(snapshot.Steering) != 2 || snapshot.Steering[0].Message != restartContinuationPrompt || snapshot.Steering[1].Message != "pending steering" || len(snapshot.FollowUp) != 1 || snapshot.FollowUp[0].Message != "pending follow-up" {
+		t.Fatalf("restart queue: %+v", snapshot)
+	}
+}
+
 func TestWorkerUpdateSnapshotPersistsQueueLanes(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "worker-journal.jsonl")
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "active", RecoveryJournalPath: path}, nil)
