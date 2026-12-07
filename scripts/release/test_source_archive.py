@@ -41,15 +41,17 @@ class SourceArchiveTest(unittest.TestCase):
                                       "--out-dir", str(root / "missing"), "--catalog-assets", str(catalogs)],
                                      capture_output=True, text=True)
             self.assertNotEqual(missing.returncode, 0)
+            self.assertIn("catalog/mcp-services.json", missing.stderr)
+            self.assertIn("catalog/model_prompts.json", missing.stderr)
             self.assertIn("licenses/golang.org/x/net/LICENSE", missing.stderr)
             self.assertIn("licenses/golang.org/x/net/PATENTS", missing.stderr)
             sys.path.insert(0, str(RELEASE))
             from go_assets import GO_LICENSE_FILES
-            for name in GO_LICENSE_FILES:
+            for name in ("catalog/mcp-services.json", "catalog/model_prompts.json", *GO_LICENSE_FILES):
                 path = repo / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(f"committed {Path(name).name}\n")
-            subprocess.run(["git", "-C", str(repo), "add", "licenses"], check=True)
+            subprocess.run(["git", "-C", str(repo), "add", "catalog", "licenses"], check=True)
             subprocess.run(["git", "-C", str(repo), "-c", "user.name=Fixture",
                             "-c", "user.email=fixture@example.invalid", "commit", "-qm", "notices"],
                            check=True)
@@ -68,7 +70,8 @@ class SourceArchiveTest(unittest.TestCase):
                                  {"version": "v1.2.3", "binaries": []})
                 with tarfile.open(archive) as tar:
                     names = set(tar.getnames())
-                    self.assertTrue({"go.mod", "cmd/main.go", "internal/code.go", "catalog/models.json"} <= names)
+                    self.assertTrue({"go.mod", "cmd/main.go", "internal/code.go", "catalog/models.json",
+                                     "catalog/mcp-services.json", "catalog/model_prompts.json"} <= names)
                     self.assertFalse({".cargo", "Cargo.toml", "Cargo.lock", "crates", "deny.toml", "vendor"} & names)
                     self.assertEqual(tar.extractfile("go.mod").read(), b"committed go.mod\n")
                     for name in ("LICENSE", "PATENTS"):
