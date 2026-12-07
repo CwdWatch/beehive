@@ -414,21 +414,38 @@ func latestContextNote(messages []AgentMessage) ([]AgentMessage, *string) {
 		if message.ToolResult == nil || message.ToolResult.IsError || message.ToolResult.ToolName != types.PythonToolName {
 			continue
 		}
-		details, ok := message.ToolResult.Details.(map[string]any)
-		if !ok {
-			continue
-		}
-		value, exists := details["contextNote"]
-		if !exists {
-			continue
-		}
 		result := *message.ToolResult
-		projectedDetails := make(map[string]any, len(details))
-		for key, value := range details {
-			projectedDetails[key] = value
+		var value any
+		switch details := result.Details.(type) {
+		case map[string]any:
+			var exists bool
+			value, exists = details["contextNote"]
+			if !exists {
+				continue
+			}
+			projected := make(map[string]any, len(details))
+			for key, entry := range details {
+				if key != "contextNote" {
+					projected[key] = entry
+				}
+			}
+			result.Details = projected
+		case types.OrderedObject:
+			raw, exists := details.Values["contextNote"]
+			if !exists {
+				continue
+			}
+			_ = json.Unmarshal(raw, &value)
+			projected := types.NewOrderedObject()
+			for _, key := range details.Keys {
+				if key != "contextNote" {
+					projected.Set(key, details.Values[key])
+				}
+			}
+			result.Details = projected
+		default:
+			continue
 		}
-		delete(projectedDetails, "contextNote")
-		result.Details = projectedDetails
 		out[index].ToolResult = &result
 		if note, ok := value.(string); ok {
 			if note == "" {
