@@ -157,8 +157,8 @@ func providerRetryMessage(m *agent.AssistantMessage) string {
 	return "unknown error"
 }
 func providerRetryFinalError(m *agent.AssistantMessage) string {
-	if e := providerRetryMessage(m); e != "" {
-		return e
+	if m.ErrorMessage != nil && *m.ErrorMessage != "" {
+		return *m.ErrorMessage
 	}
 	return "Unknown error"
 }

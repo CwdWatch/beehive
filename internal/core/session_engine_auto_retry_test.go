@@ -86,3 +86,28 @@ func TestAutoRetryParksOverCapBeforeBudgetExhaustion(t *testing.T) {
 		t.Fatalf("got=%+v err=%v parkCalls=%d events=%+v", got, err, parkCalls, events)
 	}
 }
+
+func TestAutoRetryHandsProviderOverflowToCompaction(t *testing.T) {
+	responses := []*agent.AssistantMessage{
+		{StopReason: agent.StopReasonError, Diagnostics: []agent.AssistantMessageDiagnostic{{Kind: "provider_stream_failure", Details: map[string]any{"kind": "network"}}}},
+		{StopReason: agent.StopReasonError, ErrorMessage: ptrString("request rejected"), Diagnostics: []agent.AssistantMessageDiagnostic{{Kind: "provider_stream_failure", Details: map[string]any{"kind": "network", "status": uint64(413)}}}},
+	}
+	calls := 0
+	var events []AutoRetryEvent
+	got, err := RunTurnWithAutoRetry(context.Background(), ProviderRetryPolicy{Enabled: true, MaxRetries: 2}, 1000,
+		func() (*agent.AssistantMessage, error) {
+			if calls >= len(responses) {
+				t.Fatal("retried overflow instead of handing it to compaction")
+			}
+			m := responses[calls]
+			calls++
+			return m, nil
+		},
+		func(event AutoRetryEvent) error { events = append(events, event); return nil },
+		func(context.Context, time.Duration) bool { return true }, nil, nil)
+	final := "request rejected"
+	want := []AutoRetryEvent{{Kind: "start", Attempt: 1, MaxAttempts: 2, ErrorMessage: "Unknown error", Reason: RetryStartReason{Quick: true}}, {Kind: "end", Attempt: 1, FinalError: &final}}
+	if err != nil || got != responses[1] || calls != 2 || !reflect.DeepEqual(events, want) {
+		t.Fatalf("got=%+v err=%v calls=%d events=%+v", got, err, calls, events)
+	}
+}
