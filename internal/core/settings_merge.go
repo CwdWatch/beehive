@@ -39,7 +39,16 @@ func mergeSettingsValue(base, override json.RawMessage) json.RawMessage {
 
 func migrateSettingsDocument(document *types.OrderedObject) {
 	if queueMode, ok := document.Values["queueMode"]; ok {
-		deleteSettingsField(document, "queueMode")
+		// serde_json's preserve_order Map::remove swaps in the last key.
+		for i, key := range document.Keys {
+			if key == "queueMode" {
+				last := len(document.Keys) - 1
+				document.Keys[i] = document.Keys[last]
+				document.Keys = document.Keys[:last]
+				break
+			}
+		}
+		delete(document.Values, "queueMode")
 		if _, exists := document.Values["steeringMode"]; !exists {
 			document.Set("steeringMode", queueMode)
 		}
