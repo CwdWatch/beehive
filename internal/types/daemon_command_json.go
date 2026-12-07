@@ -88,15 +88,21 @@ func (v *PromptSegmentEdit) UnmarshalJSON(raw []byte) error {
 	return nil
 }
 func (v PromptSegmentEdit) MarshalJSON() ([]byte, error) {
-	obj := map[string]any{"op": v.Op, "name": v.Name}
 	switch v.Op {
 	case "add", "replace":
-		obj["body"] = v.Body
+		return json.Marshal(struct {
+			Op   string `json:"op"`
+			Name string `json:"name"`
+			Body string `json:"body"`
+		}{v.Op, v.Name, v.Body})
 	case "remove", "reset":
+		return json.Marshal(struct {
+			Op   string `json:"op"`
+			Name string `json:"name"`
+		}{v.Op, v.Name})
 	default:
 		return nil, fmt.Errorf("unknown prompt segment operation %q", v.Op)
 	}
-	return json.Marshal(obj)
 }
 
 func (v *TranscriptPage) UnmarshalJSON(raw []byte) error {

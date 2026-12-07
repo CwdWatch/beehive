@@ -18,7 +18,8 @@ func TestPromptSegmentWireTypes(t *testing.T) {
 		t.Fatal(err)
 	}
 	encoded, err := json.Marshal(edit)
-	if err != nil || string(encoded) != `{"body":"next","name":"x","op":"replace"}` {
+	// Rust's internally tagged enum writes the tag before its named fields.
+	if err != nil || string(encoded) != `{"op":"replace","name":"x","body":"next"}` {
 		t.Fatalf("encoded=%s err=%v", encoded, err)
 	}
 }
