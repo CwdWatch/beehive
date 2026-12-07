@@ -281,7 +281,7 @@ func (s *Supervisor) cancelLivePromptAdmission(req clientCommandContext) ClientD
 		if worker == nil {
 			statusName = "cancelled"
 		} else {
-			reply, err := s.RouteCommandReady(req.ctx, worker, "cancel_prompt_admission", data, 5*time.Second, SupervisorInternal)
+			reply, err := s.RouteCommandReady(req.ctx, worker, "cancel_prompt_admission", data, time.Duration(RouteTimeoutMS)*time.Millisecond, SupervisorInternal)
 			if err != nil {
 				return liveSessionFailure(req, err.Error())
 			}

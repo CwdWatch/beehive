@@ -143,6 +143,49 @@ func TestClientPromptAdmissionOnlyReadsPromptInput(t *testing.T) {
 	}
 }
 
+func TestCancelPromptAdmissionAllowsSlowWorkerReply(t *testing.T) {
+	dir := t.TempDir()
+	s, err := NewSupervisor(SupervisorOptions{AgentDir: dir, SocketPath: filepath.Join(dir, "daemon.sock")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker := NewResidentWorker("worker", WorkerDescriptor{WorkerID: "worker", RootActiveSessionID: "worker"}, "")
+	requests := newWorkerRequestQueue(1)
+	worker.commandChannel = requests
+	worker.Transition(ConnectionInstalled)
+	worker.Transition(SessionCreated)
+	s.registry.Insert(worker)
+	connection := &clientConnection{pause: NewClientConnectionState()}
+	table := &connection.pause.PromptAdmissions
+	if err := table.Register("worker", "pending"); err != nil {
+		t.Fatal(err)
+	}
+	table.updateResolvedWorker(promptAdmissionKey("worker", "pending"), "worker")
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+		defer cancel()
+		result := make(chan ClientDispatchResult, 1)
+		go func() {
+			result <- s.cancelLivePromptAdmission(clientCommandContext{
+				ctx: ctx, connection: connection,
+				envelope: ParsedDaemonCommand{ID: "cancel", Type: "cancel_prompt_admission"},
+				command:  DaemonCommand{Type: "cancel_prompt_admission", Payload: json.RawMessage(`{"activeSessionId":"worker","admissionId":"pending"}`)},
+			})
+		}()
+		request, err := requests.receive(ctx)
+		if err != nil || request.CommandType != "cancel_prompt_admission" {
+			t.Fatalf("worker request = %+v, %v", request, err)
+		}
+		time.Sleep(6 * time.Second) // Advance simulated time past the former deadline.
+		worker.ResolvePending(request.RequestID, WorkerReply{Typed: &DaemonResponse{Success: true, Data: map[string]any{"status": "cancelled"}}})
+		reply := <-result
+		var response DaemonResponse
+		if len(reply.Frames) != 1 || json.Unmarshal(reply.Frames[0], &response) != nil || !response.Success {
+			t.Fatalf("cancellation relayed a failure: %s", reply.Frames)
+		}
+	})
+}
+
 func TestCancelWaitingPromptAdmissionBeforeWorkerRoute(t *testing.T) {
 	connection := &clientConnection{pause: NewClientConnectionState()}
 	if err := connection.pause.PromptAdmissions.Register("session-1", "admission-1"); err != nil {
