@@ -396,6 +396,7 @@ func (w *Worker) WithdrawBashCompletion(inbox *core.SessionInbox, engine *AgentS
 			rowsChanged = refreshAgentInboxRows(engine, inbox, w.Core)
 		}
 	}
+	w.clearWithdrawnProgressNoteLocked()
 	if (removed || rowsChanged) && journal != nil {
 		busy := w.Core.Busy || len(w.Core.Steering) != 0 || len(w.Core.FollowUp) != 0
 		_ = w.recordInboxQueue(journal, "queue_purged", busy, w.Core.Steering, w.Core.FollowUp)

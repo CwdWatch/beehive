@@ -9,6 +9,42 @@ import (
 	"github.com/csmoke66/beehive/internal/core"
 )
 
+func TestWithdrawBashCompletionClearsNoteOnlyWhenIdleQueueEmpties(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		busy        bool
+		otherQueued bool
+	}{
+		{name: "idle"},
+		{name: "busy", busy: true},
+		{name: "other queued work", otherQueued: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			notes := &core.RlmProgressNotes{}
+			notes.Note("waiting for background work", 100000)
+			engine := &AgentSessionEngine{session: &core.SessionEngine{RlmProgressNotes: notes}}
+			worker := NewWorker(WorkerConfig{}, engine)
+			worker.Core.Busy = tc.busy
+			notice := core.BashConsumedNotice{PID: 42, Command: "fixture"}
+			row, err := json.Marshal(map[string]any{"customType": core.ASYNC_BASH_COMPLETION_CUSTOM_TYPE, "details": map[string]any{"pid": notice.PID, "command": notice.Command}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			worker.Core.Enqueue(LaneFollowUp, QueuedItem{CustomMessage: row})
+			if tc.otherQueued {
+				worker.Core.Enqueue(LaneSteering, QueuedItem{Message: "next prompt"})
+			}
+			worker.WithdrawBashCompletion(nil, engine, notice)
+			if len(worker.Core.FollowUp) != 0 {
+				t.Fatal("completion was not withdrawn")
+			}
+			if got, want := notes.LatestNote() != nil, tc.busy || tc.otherQueued; got != want {
+				t.Fatalf("progress note present = %t, want %t", got, want)
+			}
+		})
+	}
+}
+
 func TestQueueMoveRequiresAnIntegerDirection(t *testing.T) {
 	for _, tc := range []struct{ direction, want string }{{"1.9", "first"}, {"1.0", "first"}, {"1e0", "first"}, {"1", "second"}} {
 		t.Run(tc.direction, func(t *testing.T) {
