@@ -346,7 +346,14 @@ func runCodexSSE(model Model, input Context, options StreamOptions, reasoning *M
 			break
 		}
 		var event map[string]any
-		if err := json.Unmarshal([]byte(raw), &event); err != nil {
+		var document json.RawMessage
+		if err := json.Unmarshal([]byte(raw), &document); err != nil {
+			emitCodexFailure(writer, model, "Invalid Codex SSE JSON: "+err.Error())
+			return
+		}
+		decoder := json.NewDecoder(strings.NewReader(string(document)))
+		decoder.UseNumber()
+		if err := decoder.Decode(&event); err != nil {
 			emitCodexFailure(writer, model, "Invalid Codex SSE JSON: "+err.Error())
 			return
 		}

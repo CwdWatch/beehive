@@ -172,6 +172,21 @@ func TestCodexCompletedToolCallStopReason(t *testing.T) {
 	}
 }
 
+func TestCodexSSEUsagePreservesLargeCounters(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, `data: {"type":"response.completed","response":{"status":"completed","output":[],"usage":{"input_tokens":9007199254740993,"output_tokens":9007199254740995,"total_tokens":18014398509481989,"input_tokens_details":{"cached_tokens":9007199254740991}}}}`+"\n\n")
+	}))
+	defer server.Close()
+	token := openAICodexTestToken("acct")
+	transport := Transport("sse")
+	model := Model{ID: "gpt-5.5", Api: APIOpenAICodexResponses, Provider: "openai-codex", BaseURL: server.URL}
+	_, message := streamEvents(t, (OpenAICodexResponsesProvider{}).Stream(model, Context{}, &StreamOptions{APIKey: &token, Transport: &transport}))
+	want := types.Usage{Input: 2, Output: 9007199254740995, CacheRead: 9007199254740991, TotalTokens: 18014398509481989}
+	if message == nil || message.Usage != want {
+		t.Fatalf("usage = %#v, want %#v", message, want)
+	}
+}
+
 func TestCodexSSEUsageAndTierPricing(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, `data: {"type":"response.completed","response":{"id":"resp_1","status":"completed","service_tier":"default","output":[],"usage":{"input_tokens":1000000,"output_tokens":1000000,"total_tokens":2000000,"input_tokens_details":{"cached_tokens":250000,"cache_write_tokens":49000}}}}`+"\n\n")
