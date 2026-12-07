@@ -150,8 +150,8 @@ func PlanWorkerCreate(input WorkerCreateInput) (WorkerCreatePlan, error) {
 	cwdJSON, _ := json.Marshal(cwd)
 	rest["cwd"] = cwdJSON
 	for _, key := range []string{"sessionDir", "name", "script", "provider", "model", "apiKey"} {
-		if v, ok := config[key]; ok {
-			rest[key] = append(json.RawMessage(nil), v...)
+		if _, ok := rawJSONString(config[key]); ok {
+			rest[key] = append(json.RawMessage(nil), config[key]...)
 		}
 	}
 	thinking, err := createThinkingLevel(config)

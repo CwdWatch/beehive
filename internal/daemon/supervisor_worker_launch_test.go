@@ -87,6 +87,22 @@ func TestPlanWorkerCreateUsesSavedCWDForNullOverride(t *testing.T) {
 	}
 }
 
+func TestPlanWorkerCreateOmitsNonStringLaunchConfig(t *testing.T) {
+	plan, err := PlanWorkerCreate(WorkerCreateInput{Config: map[string]json.RawMessage{
+		"sessionDir": json.RawMessage(`42`), "script": json.RawMessage(`false`),
+		"provider": json.RawMessage(`null`), "model": json.RawMessage(`{}`),
+		"apiKey": json.RawMessage(`[]`),
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"sessionDir", "script", "provider", "model", "apiKey"} {
+		if value, ok := plan.DurableRest[key]; ok {
+			t.Errorf("non-string %s persisted: %s", key, value)
+		}
+	}
+}
+
 func TestPlanWorkerCreateCarriesRespawnConfiguration(t *testing.T) {
 	input := WorkerCreateInput{Config: map[string]json.RawMessage{"cwd": json.RawMessage(`"/tmp"`), "model": json.RawMessage(`"m"`), "rlmDepth": json.RawMessage(`2`), "unknown": json.RawMessage(`true`)}}
 	plan, err := PlanWorkerCreate(input)
