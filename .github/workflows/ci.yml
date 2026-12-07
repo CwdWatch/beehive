@@ -122,7 +122,12 @@ jobs:
           scratch=$(mktemp -d)
           trap 'rm -rf "$scratch"' EXIT
           make package PACKAGE_OUT="$scratch/package"
-          (cd "$scratch/package" && shasum -a 256 -c SHA256SUMS)
+          (cd "$scratch/package"
+            if command -v sha256sum >/dev/null; then
+              sha256sum -c SHA256SUMS
+            else
+              shasum -a 256 -c SHA256SUMS
+            fi)
           mkdir "$scratch/extracted"
           tar -xzf "$scratch/package/"*.tar.gz -C "$scratch/extracted"
           TMPDIR=/tmp python3 -B scripts/release/verify_packaged_worker.py "$scratch/extracted/beehive"

@@ -117,7 +117,12 @@ jobs:
           set -euo pipefail
           python3 -B scripts/release/verify_native_platform.py "$PLATFORM"
           archive="beehive-${RELEASE_VERSION#v}-${PLATFORM}.tar.gz"
-          (cd incoming && shasum -a 256 -c "$archive.sha256")
+          (cd incoming
+            if command -v sha256sum >/dev/null; then
+              sha256sum -c "$archive.sha256"
+            else
+              shasum -a 256 -c "$archive.sha256"
+            fi)
           scratch=$(mktemp -d /tmp/bh-release.XXXXXX)
           trap 'rm -rf "$scratch"' EXIT
           tar -xzf "incoming/$archive" -C "$scratch"
@@ -170,7 +175,12 @@ jobs:
         run: |
           set -euo pipefail
           archive="beehive-${RELEASE_VERSION#v}-linux-x64.tar.gz"
-          (cd incoming && shasum -a 256 -c "$archive.sha256")
+          (cd incoming
+            if command -v sha256sum >/dev/null; then
+              sha256sum -c "$archive.sha256"
+            else
+              shasum -a 256 -c "$archive.sha256"
+            fi)
           scratch=$(mktemp -d)
           trap 'rm -rf "$scratch"' EXIT
           tar -xzf "incoming/$archive" -C "$scratch"
