@@ -167,7 +167,23 @@ func saveMCPSettings(m map[string]json.RawMessage, p string) error {
 	if e = os.MkdirAll(filepath.Dir(p), 0700); e != nil {
 		return e
 	}
-	return os.WriteFile(p, b, 0600)
+	tmp, e := os.CreateTemp(filepath.Dir(p), ".settings-*.tmp")
+	if e != nil {
+		return e
+	}
+	defer os.Remove(tmp.Name())
+	if _, e = tmp.Write(b); e != nil {
+		_ = tmp.Close()
+		return e
+	}
+	if e = tmp.Sync(); e != nil {
+		_ = tmp.Close()
+		return e
+	}
+	if e = tmp.Close(); e != nil {
+		return e
+	}
+	return os.Rename(tmp.Name(), p)
 }
 func dropMCPCredentials(name string) error {
 	if builtinMCP[name] {

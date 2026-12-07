@@ -31,6 +31,42 @@ func TestMCPAddUsesProvidedServerName(t *testing.T) {
 	}
 }
 
+func TestMCPAddReplacesSettingsWithPrivateFile(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv(EnvAgentDir, dir)
+	path := filepath.Join(dir, "settings.json")
+	if err := os.WriteFile(path, []byte(`{"other":{"value":1}}`), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0644); err != nil {
+		t.Fatal(err)
+	}
+	if code := RunMCPManagementCommand([]string{"add", "example", "--url", "https://example.com"}); code != 0 {
+		t.Fatalf("add returned %d", code)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := info.Mode().Perm(); got != 0600 {
+		t.Fatalf("settings mode = %04o, want 0600", got)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got, want any
+	if err := json.Unmarshal(data, &got); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal([]byte(`{"other":{"value":1},"mcpServers":{"example":{"type":"http","url":"https://example.com/"}}}`), &want); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("settings = %s", data)
+	}
+}
+
 func TestMCPAddNullServersPreservesExplicitEmptySettings(t *testing.T) {
 	d := t.TempDir()
 	t.Setenv(EnvAgentDir, d)
