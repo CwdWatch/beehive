@@ -178,3 +178,26 @@ func TestSDKHTTPRetryAfterReachesFailureDiagnostic(t *testing.T) {
 		})
 	}
 }
+
+func TestSDKHTTPFailureMetadataPrecedence(t *testing.T) {
+	status := uint16(429)
+	headers := map[string]string{
+		"x-request-id": "secondary",
+		"Request-Id": "primary",
+		"Retry-After-Ms": "invalid",
+		"Retry-After": "1.5",
+	}
+	failure := &ProviderError{Kind: "http", HTTP: &StreamFailureProviderHttpError{Status: &status, Headers: headers}}
+	for i := 0; i < 100; i++ {
+		info := ExtractStreamFailureInfo(failure)
+		if info.RequestID == nil || *info.RequestID != "primary" || info.RetryAfterMS == nil || *info.RetryAfterMS != 1500 {
+			t.Fatalf("unexpected metadata: %#v", info)
+		}
+	}
+	requestID, retry := "explicit", uint64(42)
+	failure.HTTP.RequestID, failure.HTTP.RetryAfterMS = &requestID, &retry
+	info := ExtractStreamFailureInfo(failure)
+	if info.RequestID == nil || *info.RequestID != requestID || info.RetryAfterMS == nil || *info.RetryAfterMS != retry {
+		t.Fatalf("explicit metadata not preferred: %#v", info)
+	}
+}

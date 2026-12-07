@@ -303,11 +303,10 @@ func extractHTTP(e *StreamFailureProviderHttpError) (StreamFailureInfo, *string)
 	}
 	rid := e.RequestID
 	if rid == nil {
-		for k, v := range e.Headers {
-			if strings.EqualFold(k, "request-id") || strings.EqualFold(k, "x-request-id") {
-				rid = &v
-				break
-			}
+		if value, ok := retryHeaderValue(e.Headers, "request-id"); ok {
+			rid = &value
+		} else if value, ok := retryHeaderValue(e.Headers, "x-request-id"); ok {
+			rid = &value
 		}
 	}
 	retry := e.RetryAfterMS
