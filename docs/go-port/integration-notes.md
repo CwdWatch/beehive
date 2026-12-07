@@ -49,6 +49,21 @@ A later Rust-free Linux x86-64 package built from `197342182` passed the
 packaged worker and Python checks. All 12 bundled dependency notice files matched
 their source files. This is recorded local evidence, not a native hosted run.
 
+At `8806ca6fc21cf6074fdf10cecd38f1880489b472`, a local Linux x86-64
+version `1.2.3` rehearsal used Go 1.27.4 and uv 0.12.23. A fixture catalog
+and checksum-verified source archive contained none of `.cargo`, `Cargo.toml`,
+`Cargo.lock`, `crates/`, `deny.toml`, or `vendor/`. The extracted source built
+a checksum-verified package with `GOPROXY=off`, `GOFLAGS=-mod=mod`, and
+`GOTOOLCHAIN=local`. The packaged worker verifier and Python kernel verifier
+passed; the latter used `--offline` with a private copied uv cache and CPython
+3.11.16, not a user environment. Source archive SHA-256:
+`65c2a625c07a3d7d10dd13b859bcae28de1c59625464d6ff12eb8d752007531b`;
+binary archive SHA-256:
+`688735d12d2ddae2191cf27f9bfea64aa317aad98c9a978e6fb1b719ce693364`.
+This run did not verify first-time network bootstrap, source vet or full tests,
+Chromium, or hosted native targets. Native gates remain separate, and this
+historical result does not establish the state of current HEAD.
+
 At clean `913cb142b`, `go test ./... -count=1 -timeout=4m`, `go vet ./...`,
 and focused race tests in `ai`, `core`, `web`, and `daemon` passed on Linux
 x86-64. At `83115d80e`, the full Go suite, vet, and focused races passed using
