@@ -143,6 +143,7 @@ class GoAssetPromotion(unittest.TestCase):
                 "beehive-runtime/pyproject.toml": b"[project]",
                 "beehive-runtime/src/rlm/bash.py": b"# fixture bash",
                 "beehive-runtime/src/rlm/factory.py": b"# fixture factory",
+                "beehive-runtime/src/rlm/harness.py": b"# fixture harness",
             }
             from scripts.release.go_assets import GO_LICENSE_FILES
             for path in GO_LICENSE_FILES:
@@ -168,6 +169,7 @@ class GoAssetPromotion(unittest.TestCase):
                  ({"version": "1.2.2"}, "package.json does not match"),
                  ({"omit_module": "bash"}, "missing release file.*bash.py"),
                  ({"omit_module": "factory"}, "missing release file.*factory.py"),
+                 ({"omit_module": "harness"}, "missing release file.*harness.py"),
                  ({"omit_license": True}, "missing release file.*licenses/golang.org/x/net/LICENSE")]
         for sequence, (changes, message) in enumerate(cases):
             with self.subTest(changes=changes):

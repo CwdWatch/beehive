@@ -43,6 +43,7 @@ REQUIRED_FILES = (
     "beehive-runtime/src/rlm/repl.py",
     "beehive-runtime/src/rlm/bash.py",
     "beehive-runtime/src/rlm/factory.py",
+    "beehive-runtime/src/rlm/harness.py",
 )
 REQUIRED_DIRS = ("beehive-runtime/src/rlm", "skills", "workflows", "plugins")
 
