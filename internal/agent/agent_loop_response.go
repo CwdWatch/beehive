@@ -11,7 +11,7 @@ func StreamAssistantResponse(ctx context.Context, current *AgentContext, config 
 	var partial *AssistantMessage
 	addedPartial := false
 	message, err := streamAssistantResponse(ctx, current, config, signal, emit, streamFn, &partial, &addedPartial)
-	if err != nil && signal != nil && signal.IsAborted() && IsAbortError(err) {
+	if err != nil && ((signal != nil && signal.IsAborted() && IsAbortError(err)) || (ctx.Err() != nil && errors.Is(err, ctx.Err()))) {
 		final := CreateAbortedAssistantMessage(*config, partial)
 		row := AgentMessage{Role: "assistant", Assistant: &final}
 		if addedPartial && len(current.Messages) > 0 {

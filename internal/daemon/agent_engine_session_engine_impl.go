@@ -295,14 +295,19 @@ func (e *AgentSessionEngine) runPromptInner(ctx context.Context, admission TurnA
 		if !ownsRun.Load() || parked.Load() {
 			return nil
 		}
+		var assistant *agent.AssistantMessage
+		if event.Kind == "messageEnd" && event.Message != nil {
+			assistant = event.Message.Assistant
+			if assistant != nil {
+				e.AccountAutonomousMessage(assistant.Usage.Input+assistant.Usage.CacheWrite, assistant.Usage.Output, assistant.StopReason == agent.StopReasonError)
+			}
+		}
 		if ctx.Err() != nil {
 			abortedAssistant.Store(true)
-			return ctx.Err()
+			return nil
 		}
 		var budgetSteer *types.CustomMessage
-		if event.Kind == "messageEnd" && event.Message != nil && event.Message.Assistant != nil {
-			assistant := event.Message.Assistant
-			e.AccountAutonomousMessage(assistant.Usage.Input+assistant.Usage.CacheWrite, assistant.Usage.Output, assistant.StopReason == agent.StopReasonError)
+		if assistant != nil {
 			settledAssistant.Store(assistant)
 			abortedAssistant.Store(assistant.StopReason == agent.StopReasonAborted)
 			terminalErrorAssistant.Store(assistant.StopReason == agent.StopReasonError)
@@ -427,6 +432,11 @@ func (e *AgentSessionEngine) runPromptInner(ctx context.Context, admission TurnA
 			outcome, err = live.PromptWithImages(promptCtx, request.Message, images, options)
 		}
 		if err != nil || outcome.Kind != core.PromptOutcomeQueued {
+			if ctx.Err() != nil && ownsRun.Load() {
+				handles.TurnAgent.Abort()
+				// Keep the owning listener until the canceled run settles its usage.
+				_ = handles.TurnAgent.WaitForIdle(context.WithoutCancel(ctx))
+			}
 			episode.attempted = settledAssistant.Load() != nil
 			ownsRun.Store(false)
 			return settledAssistant.Load(), err
