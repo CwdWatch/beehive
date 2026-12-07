@@ -290,7 +290,7 @@ func OwnUsageByModelOf(path string, summary SessionUsageSummary) ([]ModelUsageSu
 	if err != nil {
 		return nil, false
 	}
-	branch, _ := store.BranchPath(store.LeafID)
+	branch := store.BranchBridged()
 	entries := runtimeEntries(store.Entries)
 	branchEntries := runtimeEntries(branch)
 	own, _ := ComputeOwnAndTotalUsage(branchEntries, entries)

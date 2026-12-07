@@ -37,6 +37,29 @@ func TestUsageReadersAgreeOnModelUsageRows(t *testing.T) {
 	}
 }
 
+func TestSavedModelUsageBridgesMissingParent(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "usage.jsonl")
+	const records = `{"type":"session","version":3,"id":"fixture","cwd":"/","timestamp":"t"}
+{"type":"custom","id":"before","parentId":null,"timestamp":"t","customType":"model_usage","data":{"provider":"faux","modelId":"one","usage":{"input":3,"output":4,"totalTokens":7,"cost":{"total":0.5}}}}
+{"type":"custom","id":"after","parentId":"missing","timestamp":"t","customType":"model_usage","data":{"provider":"faux","modelId":"one","usage":{"input":5,"output":6,"totalTokens":11,"cost":{"total":0.25}}}}
+`
+	if err := os.WriteFile(path, []byte(records), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	totals := readSessionUsage(path)
+	if totals == nil {
+		t.Fatal("could not read saved usage")
+	}
+	summary := SessionUsageSummaryFrom(totals.Own)
+	if summary == nil {
+		t.Fatal("no saved usage")
+	}
+	want := []ModelUsageSummary{{Provider: "faux", ID: "one", Input: 8, Output: 10, Cost: 0.75}}
+	if got, ok := OwnUsageByModelOf(path, *summary); !ok || !reflect.DeepEqual(got, want) {
+		t.Fatalf("saved model usage = %+v (%t), want %+v", got, ok, want)
+	}
+}
+
 func TestWorkerTypedReplyPreservesUsageIntegers(t *testing.T) {
 	const data = `{"tokens":{"input":9007199254740993,"total":9007199254741000}}`
 	reply := WorkerReply{Relayed: &WorkerRelay{Payload: []byte(`{"type":"response","command":"get_session_stats","success":true,"data":` + data + `}`)}}
