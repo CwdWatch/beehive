@@ -356,7 +356,8 @@ class SourceTreeInputs(unittest.TestCase):
                          "skills", "workflows", "plugins"):
                 (root / name).mkdir()
             for name in ("go.mod", "go.sum", "catalog_embed.go",
-                         "changelog_embed.go", "CHANGELOG.md", "LICENSE", "README.md"):
+                         "changelog_embed.go", "CHANGELOG.md", "LICENSE", "README.md",
+                         "catalog/models.json", "catalog/mcp-services.json", "catalog/model_prompts.json"):
                 (root / name).touch()
             for name in GO_LICENSE_FILES:
                 notice = root / name
