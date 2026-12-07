@@ -200,6 +200,22 @@ func (s *SessionFile) appendIndexedEntry(entry SessionStoreEntry) {
 	if s.byID == nil || len(s.chain) != len(s.Entries) {
 		s.byID, s.chain = indexSessionEntries(s.Entries)
 	}
+	if entry.Type == "child_usage_attributed" {
+		var targetID string
+		aggregate := entry.Fields["aggregateUsage"]
+		if json.Unmarshal(entry.Fields["targetId"], &targetID) == nil && json.Valid(aggregate) && len(aggregate) > 0 && aggregate[0] == '{' {
+			if position, ok := s.byID[targetID]; ok {
+				target := &s.Entries[position]
+				var message map[string]json.RawMessage
+				if target.Type == "message" && json.Unmarshal(target.Fields["message"], &message) == nil && message != nil && string(message["role"]) == `"assistant"` {
+					message["usage"] = aggregate
+					if encoded, err := json.Marshal(message); err == nil {
+						target.Fields["message"] = encoded
+					}
+				}
+			}
+		}
+	}
 	s.chain = appendChainLink(s.chain, s.byID, entry)
 	if entry.ID != "" {
 		s.byID[entry.ID] = len(s.Entries)
