@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -15,6 +16,36 @@ import (
 
 	"github.com/csmoke66/beehive/internal/agent"
 )
+
+func TestHeadlessBuildRegistersSemanticEdge(t *testing.T) {
+	for _, kind := range []HeadlessEmbeddingKind{HeadlessEmbeddingRoot, HeadlessEmbeddingRPC} {
+		dir := t.TempDir()
+		t.Setenv("BEEHIVE_KERNEL_PYTHON", filepath.Join(dir, "unused-python"))
+		manager := core.Persisted(dir, filepath.Join(dir, "sessions"))
+		t.Setenv("BEEHIVE_SEMANTIC_FIXTURE_KEY", "fixture-key")
+		const models = `{"providers":{"fixture":{"baseUrl":"https://example.invalid","apiKey":"BEEHIVE_SEMANTIC_FIXTURE_KEY","api":"openai-completions","models":[{"id":"one","name":"Fixture","contextWindow":10000,"maxTokens":1000}]}}}`
+		if err := os.WriteFile(filepath.Join(dir, "models.json"), []byte(models), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		options := &RunOptions{Config: RuntimeConfig{Cwd: dir, AgentDir: dir, Provider: new("fixture"), Model: new("one"), TelemetryDisabled: true}}
+		headless, err := buildEngine(t.Context(), options, nil, manager, "print", HeadlessEmbedding{Kind: kind})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = headless.Engine.DisposeKernel(context.Background()) })
+		data, err := os.ReadFile(filepath.Join(*manager.GetSessionArtifactDir(), core.SemanticEdgesLedgerFilename))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got core.SemanticEdgeLedgerEvent
+		if err := json.Unmarshal(data, &got); err != nil {
+			t.Fatal(err)
+		}
+		if got.Type != "session_registered" || got.SessionID != manager.SessionID() || got.ParentSessionID != nil {
+			t.Fatalf("unexpected headless registration: %s", data)
+		}
+	}
+}
 
 func TestPrintGoalBoundaryReportsActualTurns(t *testing.T) {
 	t.Run("stale queued continuation", func(t *testing.T) {

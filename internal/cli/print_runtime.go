@@ -467,10 +467,28 @@ func printModeMain(ctx context.Context, options *RunOptions, lease **daemon.Sess
 }
 
 func buildEngine(ctx context.Context, options *RunOptions, faux map[string]any, manager *core.SessionManager, executionMode string, embedding HeadlessEmbedding) (*HeadlessEngine, error) {
+	if manager == nil {
+		manager = core.InMemory(options.Config.Cwd)
+	}
 	if faux != nil {
 		return buildFauxEngineWith(ctx, options, faux, manager, executionMode, embedding)
 	}
 	return buildHeadlessEngineWith(ctx, options, manager, executionMode, embedding)
+}
+
+func headlessSemanticIdentity(manager *core.SessionManager, embedding HeadlessEmbedding) *core.SemanticEdgeIdentity {
+	identity := &core.SemanticEdgeIdentity{SessionID: manager.SessionID()}
+	var childDir *string
+	if embedding.Kind == HeadlessEmbeddingChild && embedding.Child != nil {
+		child := embedding.Child
+		if child.Node != nil {
+			childDir = &child.Node.SessionDir
+		}
+		identity.ParentSessionID = child.SemanticParentSessionID
+		identity.SpawnedByRequestID = child.SpawnedByRequestID
+	}
+	identity.LedgerPath = core.SemanticEdgeLedgerPath(childDir, manager.GetSessionArtifactDir())
+	return identity
 }
 
 func buildHeadlessEngineWith(ctx context.Context, options *RunOptions, manager *core.SessionManager, executionMode string, embedding HeadlessEmbedding) (*HeadlessEngine, error) {
@@ -565,7 +583,7 @@ func buildHeadlessEngineWith(ctx context.Context, options *RunOptions, manager *
 		Telemetry: telemetry, SteeringMode: &steering, FollowUpMode: &followUp, BashNoticeWake: bashWake,
 		KernelReadyGate: fields.KernelReadyGate, OnLateSentAgentMessage: fields.OnLateSentAgentMessage,
 		AdditionalSkillPaths: options.Config.Skills, AdditionalPromptPaths: options.Config.PromptTemplates,
-		ImageModelRouter: imageRouter,
+		ImageModelRouter: imageRouter, SemanticEdges: headlessSemanticIdentity(manager, embedding),
 	})
 	if err != nil {
 		return nil, err

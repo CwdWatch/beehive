@@ -586,7 +586,7 @@ func (h *inlineHost) Spawn(request core.RlmSpawnRequest) (core.RlmSpawnHandle, e
 	childNode.setSessionName(&name)
 	childNode.setModelFacts(&selector, &thinking)
 	overrides := ChildEngineOverrides{Node: childNode, Lane: lane, Thinking: types.ModelThinkingLevel(thinking), SemanticParentSessionID: &node.SessionID, SpawnedByRequestID: request.SpawnedByRequestID, FactoryChild: request.Factory != nil}
-	headless, err := buildEngine(context.Background(), &recipe.Options, recipe.Faux, manager, "subagent", HeadlessEmbedding{Child: &overrides})
+	headless, err := buildEngine(context.Background(), &recipe.Options, recipe.Faux, manager, "subagent", HeadlessEmbedding{Kind: HeadlessEmbeddingChild, Child: &overrides})
 	if err != nil {
 		return core.RlmSpawnHandle{}, err
 	}
