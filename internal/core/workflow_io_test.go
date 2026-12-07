@@ -61,6 +61,16 @@ func TestWorkflowFieldValidationRejectsMissingNullAndExtra(t *testing.T) {
 	}
 }
 
+func TestWorkflowIntegerRejectsFloatingPointInput(t *testing.T) {
+	fields := Fields{"count": {Kind: FieldInteger, Required: true}}
+	if _, err := ParseWorkflowInput(map[string]any{"count": float64(1)}, fields, nil); err == nil {
+		t.Fatal("accepted floating-point input as integer")
+	}
+	if _, err := ParseWorkflowOutput(fields, `{"count":1.0}`); err == nil {
+		t.Fatal("accepted floating-point output as integer")
+	}
+}
+
 func TestWorkflowOutputPreservesLargeIntegers(t *testing.T) {
 	fields := Fields{
 		"count":  {Kind: FieldInteger, Required: true, Choices: []any{json.Number("9007199254740993")}},

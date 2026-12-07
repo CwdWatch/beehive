@@ -95,8 +95,6 @@ func valueMatchesType(kind FieldType, v any) bool {
 			}
 			_, err := strconv.ParseUint(string(n), 10, 64)
 			return err == nil
-		case float64:
-			return math.Trunc(n) == n
 		case int, int64, uint64:
 			return true
 		}
