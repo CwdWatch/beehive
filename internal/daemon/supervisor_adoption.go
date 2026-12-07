@@ -278,6 +278,16 @@ func (s *Supervisor) HandleWorkerRegister(ctx context.Context, commandID, typeNa
 	}
 	pidChanged := descriptor.PID != uint64(registration.PID)
 	previousInstance := descriptor.WorkerInstanceID
+	owned := resident.ownedProcess
+	if owned != nil && owned.child != nil && !pidChanged && descriptor.ProcessStartID == nil && startID != nil &&
+		previousInstance != nil && *previousInstance != "" && registration.WorkerInstanceID != nil &&
+		*previousInstance == *registration.WorkerInstanceID && sameWorkerGeneration(descriptor, owned.descriptor) &&
+		uint64(owned.child.ID()) == descriptor.PID {
+		enriched := cloneWorkerDescriptor(owned.descriptor)
+		enriched.ProcessStartID = startID
+		// Replace rather than mutate: stop retirement may hold the old pointer outside the lock.
+		resident.ownedProcess = &ownedWorkerProcess{child: owned.child, descriptor: enriched}
+	}
 	orphan := OrphanGenerationFromDescriptor(descriptor.PID, descriptor.OrphanProcessJournalPath)
 	if orphan != nil && uint64(orphan.PID) != uint64(registration.PID) {
 		orphan = nil
