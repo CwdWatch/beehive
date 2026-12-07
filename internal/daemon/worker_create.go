@@ -457,6 +457,7 @@ func (w *Worker) HandleCreate(ctx context.Context, payload json.RawMessage) Daem
 	activeMS, epoch := store.CompactionClockState()
 	w.Core.RestoreCompactionClock(activeMS, epoch)
 	w.Core.RLMDepth = valueOrZero(effectiveDepth)
+	w.Core.ChildScript = cloneString(request.ChildScript)
 	w.Core.RLMChildID, w.Core.ParentActiveSessionID, w.Core.ParentSessionID = childID, request.ParentActiveSessionID, request.ParentSessionID
 	if childID != nil {
 		w.Core.RuntimeKind = "subagent"

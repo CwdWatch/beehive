@@ -133,6 +133,34 @@ func TestWorkerCreateRepairsDamagedTranscriptBeforeOpening(t *testing.T) {
 	}
 }
 
+func TestWorkerReplacementRetainsConfiguredChildScript(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("BEEHIVE_KERNEL_PYTHON", filepath.Join(dir, "unused-python"))
+	engine, err := NewAgentSessionEngine(AgentEngineConfig{AgentDir: dir, CWD: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(engine.Close)
+	worker := NewWorker(WorkerConfig{AgentDir: dir, ActiveSessionID: "active"}, engine)
+	const script = "fixture-child-script"
+	payload, err := json.Marshal(map[string]any{"cwd": dir, "sessionDir": dir, "noSession": true, "childScript": script})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result := worker.HandleCreate(t.Context(), payload); !result.Success {
+		t.Fatal(responseError(result))
+	}
+	worker.Mu.Lock()
+	worker.Core.Store = NewSessionFile(dir, nil, 0)
+	worker.Mu.Unlock()
+	if err := worker.RefreshReplacedSessionState(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := engine.BuildWiring().ChildScript; got == nil || *got != script {
+		t.Fatalf("replacement did not retain configured child script: %v", got)
+	}
+}
+
 func TestWorkerCreatePublishesChildFamilyIdentity(t *testing.T) {
 	dir := t.TempDir()
 	engine, err := NewAgentSessionEngine(AgentEngineConfig{CWD: dir, AgentDir: dir})
