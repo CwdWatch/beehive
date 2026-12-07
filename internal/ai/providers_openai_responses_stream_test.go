@@ -132,3 +132,37 @@ func TestStreamResponsesRequestFeedsSSEProcessorAndCompletesWriter(t *testing.T)
 		t.Fatal("stream did not emit a done event")
 	}
 }
+
+func TestResponsesSSEPreservesUsageAndToolArguments(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte(`data: {"type":"response.output_item.added","output_index":0,"item":{"type":"function_call","id":"fc_1","call_id":"call_1","name":"lookup","arguments":""}}
+
+data: {"type":"response.function_call_arguments.delta","output_index":0,"delta":"{\"z\":9007199254740993,\"a\":1}"}
+
+data: {"type":"response.output_item.done","output_index":0,"item":{"type":"function_call","id":"fc_1","call_id":"call_1","name":"lookup","arguments":"{\"z\":9007199254740993,\"a\":1}"}}
+
+data: {"type":"response.completed","response":{"status":"completed","usage":{"input_tokens":100,"output_tokens":20,"total_tokens":120,"input_tokens_details":{"cached_tokens":30,"cache_write_tokens":10}}}}
+
+`))
+	}))
+	defer server.Close()
+	writer, _ := CreateAssistantMessageEventStream()
+	result, err := StreamResponsesRequest(Model{Api: APIOpenAIResponses, Provider: "openai"}, StreamOptions{}, ResponsesRequest{URL: server.URL, Params: map[string]any{"stream": true}}, writer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Usage.Input != 60 || result.Usage.Output != 20 || result.Usage.CacheRead != 30 || result.Usage.CacheWrite != 10 || result.Usage.TotalTokens != 120 {
+		t.Fatalf("usage = %#v", result.Usage)
+	}
+	if len(result.Content) != 1 || result.Content[0].ToolCall == nil {
+		t.Fatalf("content = %#v", result.Content)
+	}
+	args, err := json.Marshal(result.Content[0].ToolCall.Arguments)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(args) != `{"z":9007199254740993,"a":1}` {
+		t.Fatalf("arguments = %s", args)
+	}
+}

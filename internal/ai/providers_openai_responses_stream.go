@@ -502,6 +502,11 @@ func (p *ResponsesStreamProcessor) setToolArgs(index int, raw string) {
 	if p.output.Content[index].ToolCall == nil {
 		return
 	}
+	var ordered shared.OrderedObject
+	if json.Unmarshal([]byte(raw), &ordered) == nil {
+		p.output.Content[index].ToolCall.Arguments = ordered
+		return
+	}
 	parsed := ParseStreamingJSON(&raw)
 	values, ok := parsed.(map[string]any)
 	if !ok {
@@ -511,7 +516,6 @@ func (p *ResponsesStreamProcessor) setToolArgs(index int, raw string) {
 	if err != nil {
 		return
 	}
-	var ordered shared.OrderedObject
 	if json.Unmarshal(encoded, &ordered) != nil {
 		return
 	}
@@ -643,11 +647,19 @@ func (p *ResponsesStreamProcessor) applyUsage(usage map[string]any) {
 	CalculateCost(&p.model, &p.output.Usage, overrides)
 }
 func responseUint(v any) uint64 {
-	n, _ := v.(float64)
-	if n < 0 {
-		return 0
+	switch n := v.(type) {
+	case json.Number:
+		value, err := strconv.ParseUint(string(n), 10, 64)
+		if err != nil {
+			return 0
+		}
+		return value
+	case float64:
+		if n >= 0 && n < 18446744073709551616 && n == float64(uint64(n)) {
+			return uint64(n)
+		}
 	}
-	return uint64(n)
+	return 0
 }
 func (p *ResponsesStreamProcessor) Finish() error { return p.state.Finish(p.model.Provider) }
 func responsesMustJSON(v any) json.RawMessage     { b, _ := json.Marshal(v); return b }
