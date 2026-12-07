@@ -71,3 +71,33 @@ func TestMcpConnectionStorePersistsValidatedRecords(t *testing.T) {
 		t.Fatalf("reloaded record=%+v ok=%v", got, ok)
 	}
 }
+
+func TestMcpConnectionStoreWritesSerdeCompatibleText(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "connections.json")
+	store := NewMcpConnectionStore(path)
+	record := McpConnectionRecord{ConnectionID: "c1", ServiceID: "svc", Endpoint: "https://example.test/mcp?a=1&b=2", Label: "<Example>", Status: McpConnectionPending, CreatedAt: 1, UpdatedAt: 2}
+	if ok, err := store.ApplyVerifyResult(record, true); err != nil || !ok {
+		t.Fatalf("upsert: %v %v", ok, err)
+	}
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{
+  "version": 1,
+  "connections": {
+    "c1": {
+      "connectionId": "c1",
+      "serviceId": "svc",
+      "endpoint": "https://example.test/mcp?a=1&b=2",
+      "label": "<Example>",
+      "status": "pending",
+      "createdAt": 1,
+      "updatedAt": 2
+    }
+  }
+}`
+	if string(got) != want {
+		t.Fatalf("disk bytes:\n%s\nwant:\n%s", got, want)
+	}
+}

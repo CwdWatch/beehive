@@ -1,6 +1,7 @@
 package core
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -164,13 +165,17 @@ func (s *McpConnectionStore) mutate(fn func(map[string]McpConnectionRecord)) err
 		if e := os.MkdirAll(filepath.Dir(s.Path), 0700); e != nil {
 			return e
 		}
-		b, e := json.MarshalIndent(struct {
+		var encoded bytes.Buffer
+		encoder := json.NewEncoder(&encoded)
+		encoder.SetEscapeHTML(false)
+		encoder.SetIndent("", "  ")
+		if e := encoder.Encode(struct {
 			Version     uint8                          `json:"version"`
 			Connections map[string]McpConnectionRecord `json:"connections"`
-		}{1, next}, "", "  ")
-		if e != nil {
+		}{1, next}); e != nil {
 			return e
 		}
+		b := bytes.TrimSuffix(encoded.Bytes(), []byte("\n"))
 		tmp, e := os.CreateTemp(filepath.Dir(s.Path), ".mcp-connections-")
 		if e != nil {
 			return e
