@@ -146,6 +146,15 @@ func (i *Inner) cleanupResources(killSignal Signal) {
 	}
 	i.guarded.lateHandlers = nil
 	i.guarded.pendingDoneWaiters = map[string]chan struct{}{}
+	// Dispatch removes a waiter under this lock before delivering its reply.
+	// Only channels still in the maps belong to cleanup and may be closed here.
+	for _, waiters := range []map[string]chan json.RawMessage{
+		i.guarded.bashActivityWaiters, i.guarded.factoryActivityWaiters, i.guarded.mcpStatusWaiters,
+	} {
+		for _, waiter := range waiters {
+			close(waiter)
+		}
+	}
 	i.guarded.bashActivityWaiters = map[string]chan json.RawMessage{}
 	i.guarded.factoryActivityWaiters = map[string]chan json.RawMessage{}
 	i.guarded.mcpStatusWaiters = map[string]chan json.RawMessage{}

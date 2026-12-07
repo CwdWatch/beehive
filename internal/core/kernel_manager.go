@@ -200,7 +200,10 @@ func (m *ReplKernelManager) bashActivity(action string, activityID *string, line
 		return nil, err
 	}
 	select {
-	case result := <-reply:
+	case result, ok := <-reply:
+		if !ok {
+			return nil, fmt.Errorf("Kernel bash activity request did not settle")
+		}
 		var status struct {
 			Status string          `json:"status"`
 			Reason json.RawMessage `json:"reason"`
@@ -265,7 +268,10 @@ func (m *ReplKernelManager) factoryActivity(action string, runID, specID *string
 		bound += time.Duration(FACTIVITY_SETTLE_TIMEOUT_MS) * time.Millisecond
 	}
 	select {
-	case result := <-reply:
+	case result, ok := <-reply:
+		if !ok {
+			return nil, fmt.Errorf("Kernel factory activity request did not settle")
+		}
 		fields := rawObject(result)
 		status, ok := kernelRawString(fields, "status")
 		if !ok || status != "ok" {
@@ -344,7 +350,11 @@ func (m *ReplKernelManager) mcpToolListing(servers []string, perServerTimeoutMS 
 		return nil
 	}
 	select {
-	case result := <-reply:
+	case result, ok := <-reply:
+		if !ok {
+			m.inner.appendDiagnostic("mcp tool listing did not settle inside the per-server bound")
+			return nil
+		}
 		fields := rawObject(result)
 		status, ok := kernelRawString(fields, "status")
 		if !ok || status != "ok" {
@@ -363,6 +373,7 @@ func (m *ReplKernelManager) mcpToolListing(servers []string, perServerTimeoutMS 
 		m.inner.guardedMu.Lock()
 		delete(m.inner.guarded.mcpStatusWaiters, id)
 		m.inner.guardedMu.Unlock()
+		m.inner.appendDiagnostic("mcp tool listing did not settle inside the per-server bound")
 		return nil
 	}
 }
