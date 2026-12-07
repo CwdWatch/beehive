@@ -226,6 +226,7 @@ func (m *ReplKernelManager) executeInner(request Request, opts ExecuteOptions, s
 		return InternalExecuteResult{}, fmt.Errorf("Kernel already has an active execution")
 	}
 	i.guarded.activeExecution = execution
+	writeFrame := i.writeProtocolFrame
 	i.guardedMu.Unlock()
 	frame, err := kernelRequestFrame(request, id)
 	if err != nil {
@@ -235,7 +236,13 @@ func (m *ReplKernelManager) executeInner(request Request, opts ExecuteOptions, s
 		return InternalExecuteResult{}, err
 	}
 	writeDone := make(chan error, 1)
-	go func() { writeDone <- i.writeLine(frame) }()
+	go func() {
+		if writeFrame == nil {
+			writeDone <- fmt.Errorf("Kernel stdin is not connected")
+			return
+		}
+		writeDone <- writeFrame(frame)
+	}()
 	if signal != nil || (opts.CellTimeoutMS != nil && *opts.CellTimeoutMS > 0) {
 		go func() {
 			var cancelled <-chan struct{}
@@ -276,6 +283,8 @@ func (m *ReplKernelManager) executeInner(request Request, opts ExecuteOptions, s
 			}
 		}()
 	}
+	var outcome executionOutcome
+waitResult:
 	for {
 		select {
 		case err = <-writeDone:
@@ -288,56 +297,33 @@ func (m *ReplKernelManager) executeInner(request Request, opts ExecuteOptions, s
 				return InternalExecuteResult{}, err
 			}
 			writeDone = nil
-		case outcome := <-execution.resultTx:
-			if outcome.result.ResultValue().Status == ExecuteStatusAborted {
-				i.guardedMu.Lock()
-				i.guarded.lifecycle.transition(lifecycleDefunctValue())
-				i.guardedMu.Unlock()
-				remove(i)
-				i.cleanupResources(SignalKill)
-			} else if writeDone != nil {
-				if err := <-writeDone; err != nil {
-					return InternalExecuteResult{}, err
-				}
-			}
-			return outcome.result, outcome.err
+		case outcome = <-execution.resultTx:
+			break waitResult
 		case <-execution.done:
 			select {
-			case outcome := <-execution.resultTx:
-				if outcome.result.ResultValue().Status == ExecuteStatusAborted {
-					i.guardedMu.Lock()
-					i.guarded.lifecycle.transition(lifecycleDefunctValue())
-					i.guardedMu.Unlock()
-					remove(i)
-					i.cleanupResources(SignalKill)
-				} else if writeDone != nil {
-					if err := <-writeDone; err != nil {
-						return InternalExecuteResult{}, err
-					}
-				}
-				return outcome.result, outcome.err
+			case outcome = <-execution.resultTx:
+				break waitResult
 			default:
 				return InternalExecuteResult{}, fmt.Errorf("Kernel has been shut down")
 			}
 		}
-		if writeDone == nil {
-			select {
-			case outcome := <-execution.resultTx:
-				if outcome.result.ResultValue().Status == ExecuteStatusAborted {
-					i.guardedMu.Lock()
-					i.guarded.lifecycle.transition(lifecycleDefunctValue())
-					i.guardedMu.Unlock()
-					remove(i)
-					i.cleanupResources(SignalKill)
-				} else if writeDone != nil {
-					if err := <-writeDone; err != nil {
-						return InternalExecuteResult{}, err
-					}
-				}
-				return outcome.result, outcome.err
-			case <-execution.done:
-				continue
-			}
-		}
 	}
+	if writeDone != nil && outcome.result.ResultValue().Status == ExecuteStatusAborted {
+		select {
+		case err = <-writeDone:
+			writeDone = nil
+		default:
+			i.guardedMu.Lock()
+			i.guarded.lifecycle.transition(lifecycleDefunctValue())
+			i.guardedMu.Unlock()
+			remove(i)
+			i.cleanupResources(SignalKill)
+		}
+	} else if writeDone != nil {
+		err = <-writeDone
+	}
+	if err != nil {
+		return InternalExecuteResult{}, err
+	}
+	return outcome.result, outcome.err
 }
