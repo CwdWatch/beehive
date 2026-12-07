@@ -217,6 +217,21 @@ func applyEditedContext(store *SessionFile, messages []json.RawMessage, parsed [
 	}
 	rest = append([]json.RawMessage(nil), rest...)
 	for i, message := range rest {
+		if parsed[i].Role == "branchSummary" {
+			var summary types.BranchSummaryMessage
+			if err := json.Unmarshal(message, &summary); err != nil {
+				return false, fmt.Errorf("Invalid branchSummary message: %w", err)
+			}
+			encoded, err := json.Marshal(struct {
+				Role string `json:"role"`
+				types.BranchSummaryMessage
+			}{Role: "branchSummary", BranchSummaryMessage: summary})
+			if err != nil {
+				return false, err
+			}
+			rest[i] = encoded
+			continue
+		}
 		if parsed[i].Role != "assistant" && parsed[i].Role != "toolResult" {
 			continue
 		}
@@ -314,6 +329,13 @@ func jsonEquivalent(a, b json.RawMessage) bool {
 		case "bashExecution":
 			if message["exitCode"] == nil {
 				delete(message, "exitCode")
+			}
+		case "toolResult":
+			if message["toolName"] == "" {
+				delete(message, "toolName")
+			}
+			if message["details"] == nil {
+				delete(message, "details")
 			}
 		case "assistant":
 			if message["responseId"] == nil {
