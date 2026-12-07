@@ -2,10 +2,13 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"reflect"
 	"testing"
 	"time"
+
+	"github.com/csmoke66/beehive/internal/core"
 )
 
 type quotaRestoreFixture struct {
@@ -51,5 +54,27 @@ func TestRestoreQuotaParkKeepsFuturePauseAfterWakeRecoveryFailure(t *testing.T) 
 				t.Fatalf("park=%+v writes=%d, want %+v and one write", got, fixture.writes, want)
 			}
 		})
+	}
+}
+
+func TestAdoptBuiltSessionRestoresQuotaParkBeforePublishing(t *testing.T) {
+	manager := core.InMemory(t.TempDir())
+	resumeAt := uint64(time.Now().Add(time.Hour).UnixMilli())
+	data, err := json.Marshal(map[string]any{"resumeAt": core.FormatISO(int64(resumeAt)), "parkCount": 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := manager.AppendCustomEntry(core.ProviderQuotaParkEntry, data); err != nil {
+		t.Fatal(err)
+	}
+	engine := &AgentSessionEngine{}
+	engine.coreState.building = true
+	handles := &BuiltHandles{Goal: GoalRuntimeHandles{Session: manager}}
+	if err := engine.AdoptBuiltSession(context.Background(), handles); err != nil {
+		t.Fatal(err)
+	}
+	want := &QuotaParkState{ParkCount: 2, ResumeAtMS: resumeAt}
+	if got := engine.QuotaPark(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("park during adoption = %+v, want %+v", got, want)
 	}
 }

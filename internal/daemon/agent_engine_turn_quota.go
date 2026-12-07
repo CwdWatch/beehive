@@ -290,15 +290,6 @@ func (e *AgentSessionEngine) CreateQuotaWake(_ context.Context, resumeAt uint64)
 	return jobID, nil
 }
 
-// RestoreQuotaParkAfterAdoption restores a future durable park and its one-shot wake.
-func (e *AgentSessionEngine) RestoreQuotaParkAfterAdoption(ctx context.Context) error {
-	manager := e.quotaSessionManager()
-	if manager == nil {
-		return nil
-	}
-	return e.RestoreQuotaPark(ctx, quotaParkSession{manager: manager, engine: e}, e)
-}
-
 // ResumeQuotaParkAfterModelCall clears a recovered park. The returned marker is
 // non-empty only for an early success; callers should enqueue it as a continuation.
 func (e *AgentSessionEngine) ResumeQuotaParkAfterModelCall(wakeProbe bool) string {
