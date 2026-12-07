@@ -1,6 +1,7 @@
 package web
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -24,7 +25,23 @@ func (s *appState) info(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", 405)
 		return
 	}
-	writeJSON(w, map[string]any{"version": s.options.Version, "cwd": s.options.Cwd, "agentDir": s.options.AgentDir, "socketPath": s.options.SocketPath, "exportDir": filepath.Join(s.scratch, "exports"), "uploadDir": filepath.Join(s.scratch, "uploads")})
+	info := struct {
+		Version    string `json:"version"`
+		Cwd        string `json:"cwd"`
+		AgentDir   string `json:"agentDir"`
+		SocketPath string `json:"socketPath"`
+		ExportDir  string `json:"exportDir"`
+		UploadDir  string `json:"uploadDir"`
+	}{s.options.Version, s.options.Cwd, s.options.AgentDir, s.options.SocketPath, filepath.Join(s.scratch, "exports"), filepath.Join(s.scratch, "uploads")}
+	var body bytes.Buffer
+	encoder := json.NewEncoder(&body)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(info); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = w.Write(bytes.TrimSuffix(body.Bytes(), []byte("\n")))
 }
 func writeJSON(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json")
