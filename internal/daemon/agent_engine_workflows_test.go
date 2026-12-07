@@ -98,3 +98,52 @@ func TestWorkflowHostRunPreservesNumbers(t *testing.T) {
 		t.Fatalf("output = %s", result)
 	}
 }
+
+func TestTargetedWorkflowHostPreservesOutputOrderAndNumbers(t *testing.T) {
+	dir := t.TempDir()
+	listener, err := net.Listen("unix", filepath.Join(dir, "s"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	link := NewSupervisorLink(listener.Addr().String())
+	host := NewSupervisorChildSessions(link, dir, "parent", "")
+	engine := &AgentSessionEngine{children: host, link: link, lifecycle: NewEngineLifecycle(dir)}
+	var handlers core.HostRequestHandlers
+	engine.registerWorkflowHostHandlers(&handlers, "parent")
+	handler, _ := handlers.Get("rlm.workflows.run")
+	done := make(chan error, 1)
+	go func() {
+		for _, response := range []string{`{"id":"link-1","success":true,"data":{"runId":"r"}}`, `{"id":"link-1","success":true,"data":{"state":"completed","output":{"z":9007199254740993,"a":{"y":2,"b":1}}}}`} {
+			conn, err := listener.Accept()
+			if err != nil {
+				done <- err
+				return
+			}
+			_, err = fmt.Fprintln(conn, `{"type":"daemon_hello"}`)
+			if err == nil {
+				var v json.RawMessage
+				err = json.NewDecoder(conn).Decode(&v)
+			}
+			if err == nil {
+				_, err = fmt.Fprintln(conn, response)
+			}
+			conn.Close()
+			if err != nil {
+				done <- err
+				return
+			}
+		}
+		done <- nil
+	}()
+	result, err := handler(core.HostRequestPayload{Data: json.RawMessage(`{"name":"fixture","input":{},"targetSession":"other"}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if string(result) != `{"output":{"z":9007199254740993,"a":{"y":2,"b":1}}}` {
+		t.Fatalf("output = %s", result)
+	}
+}

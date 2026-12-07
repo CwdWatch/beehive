@@ -63,38 +63,52 @@ func (e *AgentSessionEngine) registerWorkflowHostHandlers(handlers *core.HostReq
 			}
 			output = value
 		} else {
-			receipt, err := link.RequestSuccess(map[string]any{"type": "run_workflow", "activeSessionId": target, "name": name, "input": input, "interrupt": interrupt, "continueTurn": continueTurn}, 30*time.Second)
+			var rawRequest map[string]json.RawMessage
+			if err := json.Unmarshal(request.Data, &rawRequest); err != nil {
+				return nil, err
+			}
+			receipt, err := link.RequestSuccessRaw(map[string]any{"type": "run_workflow", "activeSessionId": target, "name": name, "input": rawRequest["input"], "interrupt": interrupt, "continueTurn": continueTurn}, 30*time.Second)
 			if err != nil {
 				return nil, err
 			}
 			output = receipt
 			if wait {
-				fields, _ := receipt.(map[string]any)
-				runID, ok := fields["runId"].(string)
-				if !ok {
+				var fields struct {
+					RunID string `json:"runId"`
+				}
+				if err := json.Unmarshal(receipt, &fields); err != nil {
+					return nil, err
+				}
+				runID := fields.RunID
+				if runID == "" {
 					return nil, fmt.Errorf("workflow start returned no run id")
 				}
 				for {
-					reply, err := link.RequestSuccess(map[string]any{"type": "get_workflow_run", "activeSessionId": target, "runId": runID}, 30*time.Second)
+					reply, err := link.RequestSuccessRaw(map[string]any{"type": "get_workflow_run", "activeSessionId": target, "runId": runID}, 30*time.Second)
 					if err != nil {
 						return nil, err
 					}
-					status, _ := reply.(map[string]any)
-					state, _ := status["state"].(string)
+					var status struct {
+						State  string          `json:"state"`
+						Output json.RawMessage `json:"output"`
+						Error  *string         `json:"error"`
+					}
+					if err := json.Unmarshal(reply, &status); err != nil {
+						return nil, err
+					}
+					state := status.State
 					if state == "completed" {
-						value, ok := status["output"]
-						if !ok {
+						if status.Output == nil {
 							return nil, fmt.Errorf("completed workflow returned no output")
 						}
-						output = value
+						output = status.Output
 						break
 					}
 					if state == "failed" {
-						message, ok := status["error"].(string)
-						if !ok {
-							message = "workflow failed"
+						if status.Error == nil {
+							return nil, errors.New("workflow failed")
 						}
-						return nil, errors.New(message)
+						return nil, errors.New(*status.Error)
 					}
 					time.Sleep(500 * time.Millisecond)
 				}
@@ -115,11 +129,14 @@ func (e *AgentSessionEngine) registerWorkflowHostHandlers(handlers *core.HostReq
 		if !ok {
 			return nil, fmt.Errorf("target session must be a string")
 		}
-		reply, err := link.RequestSuccess(map[string]any{"type": "get_workflow_run", "activeSessionId": target, "runId": runID}, 30*time.Second)
+		reply, err := link.RequestSuccessRaw(map[string]any{"type": "get_workflow_run", "activeSessionId": target, "runId": runID}, 30*time.Second)
 		if err != nil {
 			return nil, err
 		}
-		return json.Marshal(reply)
+		if reply == nil {
+			return json.RawMessage("null"), nil
+		}
+		return reply, nil
 	})
 	cwd, agentDir := e.CWD(), e.config.AgentDir
 	handlers.Register("rlm.workflows.list", func(core.HostRequestPayload) (json.RawMessage, error) {

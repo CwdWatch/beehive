@@ -25,10 +25,11 @@ func (e LinkWriteFailed) Error() string {
 func (e LinkWriteFailed) Unwrap() error { return e.Err }
 
 type DaemonResponse struct {
-	Type      string                 `json:"type"`
-	ID        *string                `json:"id,omitempty"`
-	Success   bool                   `json:"success"`
-	Data      any                    `json:"data,omitempty"`
+	Type      string  `json:"type"`
+	ID        *string `json:"id,omitempty"`
+	Success   bool    `json:"success"`
+	Data      any     `json:"data,omitempty"`
+	dataRaw   json.RawMessage
 	Error     *string                `json:"error,omitempty"`
 	ErrorInfo *types.DaemonErrorInfo `json:"errorInfo,omitempty"`
 }
@@ -137,6 +138,7 @@ func (c *linkClient) request(ctx context.Context, command any) (DaemonResponse, 
 		if err = decoder.Decode(&response); err != nil {
 			return DaemonResponse{}, fmt.Errorf("invalid link response: %w", err)
 		}
+		response.dataRaw = value["data"]
 		return response, nil
 	}
 }
@@ -190,18 +192,32 @@ func (s *SupervisorLink) RequestSuccess(command any, timeout time.Duration) (any
 }
 
 func (s *SupervisorLink) RequestSuccessContext(ctx context.Context, command any, timeout time.Duration) (any, error) {
-	r, err := s.RequestContext(ctx, command, timeout)
+	r, err := s.requestSuccessful(ctx, command, timeout)
 	if err != nil {
 		return nil, err
 	}
+	return r.Data, nil
+}
+
+// RequestSuccessRaw retains the supervisor's JSON object ordering in successful data.
+func (s *SupervisorLink) RequestSuccessRaw(command any, timeout time.Duration) (json.RawMessage, error) {
+	r, err := s.requestSuccessful(context.Background(), command, timeout)
+	if err != nil {
+		return nil, err
+	}
+	return r.dataRaw, nil
+}
+
+func (s *SupervisorLink) requestSuccessful(ctx context.Context, command any, timeout time.Duration) (DaemonResponse, error) {
+	r, err := s.RequestContext(ctx, command, timeout)
+	if err != nil {
+		return DaemonResponse{}, err
+	}
 	if !r.Success {
 		if r.Error != nil {
-			return nil, errors.New(*r.Error)
+			return DaemonResponse{}, errors.New(*r.Error)
 		}
-		return nil, errors.New("request failed")
+		return DaemonResponse{}, errors.New("request failed")
 	}
-	if r.Data == nil {
-		return nil, nil
-	}
-	return r.Data, nil
+	return r, nil
 }
