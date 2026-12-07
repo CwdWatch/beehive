@@ -260,10 +260,17 @@ func responsesFailureMessage(event map[string]any) string {
 		return fmt.Sprintf("Error Code %s: %s", code, message)
 	}
 	if resp, ok := event["response"].(map[string]any); ok {
-		if errObj, ok := resp["error"].(map[string]any); ok {
-			code := responsesStringValue(errObj["code"])
-			message := responsesStringValue(errObj["message"])
-			return fmt.Sprintf("%s: %s", defaultString(code, "unknown"), defaultString(message, "no message"))
+		if rawError, present := resp["error"]; present {
+			errObj, _ := rawError.(map[string]any)
+			code, ok := errObj["code"].(string)
+			if !ok {
+				code = "unknown"
+			}
+			message, ok := errObj["message"].(string)
+			if !ok {
+				message = "no message"
+			}
+			return fmt.Sprintf("%s: %s", code, message)
 		}
 		if details, ok := resp["incomplete_details"].(map[string]any); ok {
 			if reason, ok := details["reason"].(string); ok {
@@ -271,21 +278,7 @@ func responsesFailureMessage(event map[string]any) string {
 			}
 		}
 	}
-	if errObj, ok := event["error"].(map[string]any); ok {
-		if msg, ok := errObj["message"].(string); ok && msg != "" {
-			return msg
-		}
-	}
-	if msg, ok := event["message"].(string); ok && msg != "" {
-		return msg
-	}
 	return "Unknown error (no error details in response)"
-}
-func defaultString(v, fallback string) string {
-	if v == "" {
-		return fallback
-	}
-	return v
 }
 
 // Finish enforces the xAI Responses protocol requirement for a terminal response event.
