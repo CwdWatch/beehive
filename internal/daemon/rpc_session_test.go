@@ -7,6 +7,7 @@ import (
 	"errors"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/csmoke66/beehive/internal/agent"
 	"github.com/csmoke66/beehive/internal/core"
@@ -62,6 +63,49 @@ func TestRPCFailedReplacementKeepsLiveSessionLease(t *testing.T) {
 		if LiveLeaseOwnerFor(root, path) != nil {
 			t.Fatal("disposing the unchanged session did not release its lease")
 		}
+	}
+}
+
+func TestRPCCanceledSamePathReplacementDisposesProvisionalKernel(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "current.jsonl")
+	lease, err := AcquireRuntimeSessionLease(path, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lease.Release()
+	live := &RPCEngineHandle{Engine: &core.SessionEngine{Session: &core.AgentSession{Agent: agent.NewAgent(agent.AgentOptions{})}, Provisioner: core.NewIpythonKernelProvisioner(core.KernelProvisionerOptions{})}, SessionLease: lease}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	started := make(chan struct{})
+	done := make(chan error, 1)
+	session := NewRPCSession(live, func(_ context.Context, request RPCEngineRequest) (*RPCEngineHandle, error) {
+		if request.ReadyGate == nil || !request.ReuseLease {
+			t.Fatal("same-path gate and lease reuse missing")
+		}
+		gate := core.KernelReadyGate(func() <-chan struct{} { close(started); return (*request.ReadyGate)() })
+		provisioner := core.NewIpythonKernelProvisioner(core.KernelProvisionerOptions{KernelReadyGate: &gate})
+		go func() { _, err := provisioner.Ensure(nil, nil); done <- err }()
+		<-started
+		cancel()
+		return &RPCEngineHandle{Engine: &core.SessionEngine{Session: &core.AgentSession{Agent: agent.NewAgent(agent.AgentOptions{})}, Provisioner: provisioner}}, nil
+	}, nil)
+	if err := session.Replace(ctx, RPCEngineRequest{Kind: "open", SessionPath: path}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("replace = %v, want cancellation", err)
+	}
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("provisional kernel unexpectedly started")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("provisional kernel remained blocked on readiness gate")
+	}
+	if session.Handle() != live || live.SessionLease != lease || LiveLeaseOwnerFor(root, path) == nil {
+		t.Fatal("canceled replacement lost live handle or lease")
+	}
+	if err := session.Dispose(t.Context()); err != nil {
+		t.Fatal(err)
 	}
 }
 

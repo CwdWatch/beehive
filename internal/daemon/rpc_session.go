@@ -187,6 +187,18 @@ func (s *RPCSession) ReplaceLocked(ctx context.Context, request RPCEngineRequest
 	replacement, buildErr := s.factory(buildCtx, request)
 	stop()
 	buildCancel()
+	published := false
+	defer func() {
+		if published || replacement == nil {
+			return
+		}
+		if replacement.Engine != nil && replacement.Engine.Provisioner != nil {
+			replacement.Engine.Provisioner.Dispose(nil)
+		}
+		if replacement.SessionLease != nil && replacement.SessionLease != live.SessionLease {
+			replacement.SessionLease.Release()
+		}
+	}()
 	if buildErr != nil || replacement == nil {
 		if buildErr != nil {
 			return buildErr
@@ -194,10 +206,13 @@ func (s *RPCSession) ReplaceLocked(ctx context.Context, request RPCEngineRequest
 		return errors.New("engine factory returned no handle")
 	}
 	if replacement.Engine == nil || replacement.Engine.Session == nil || replacement.Engine.Session.Agent == nil {
-		if replacement.SessionLease != nil && replacement.SessionLease != live.SessionLease {
-			replacement.SessionLease.Release()
-		}
 		return errors.New("engine factory returned an incomplete handle")
+	}
+	if s.shutdown.Err() != nil {
+		return errors.New("A signal exit is in progress")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	if agentLoop.State().IsStreaming {
 		agentLoop.Abort()
@@ -210,9 +225,6 @@ func (s *RPCSession) ReplaceLocked(ctx context.Context, request RPCEngineRequest
 		return nil
 	})
 	oldSub := s.sub
-	if oldSub != nil {
-		oldSub.Unsubscribe()
-	}
 	disposeCtx, disposeCancel := context.WithCancel(ctx)
 	stop = context.AfterFunc(s.shutdown, disposeCancel)
 	disposeErr := live.Engine.DisposeKernel(disposeCtx)
@@ -220,10 +232,10 @@ func (s *RPCSession) ReplaceLocked(ctx context.Context, request RPCEngineRequest
 	disposeCancel()
 	if disposeErr != nil {
 		newSub.Unsubscribe()
-		if replacement.SessionLease != nil && replacement.SessionLease != live.SessionLease {
-			replacement.SessionLease.Release()
-		}
 		return disposeErr
+	}
+	if oldSub != nil {
+		oldSub.Unsubscribe()
 	}
 	if disposed != nil {
 		close(disposed)
@@ -236,6 +248,7 @@ func (s *RPCSession) ReplaceLocked(ctx context.Context, request RPCEngineRequest
 	}
 	s.handle = replacement
 	s.sub = newSub
+	published = true
 	select {
 	case live.BashWake <- struct{}{}:
 	default:
