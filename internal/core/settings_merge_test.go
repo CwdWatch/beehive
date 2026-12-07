@@ -6,6 +6,14 @@ import (
 	"github.com/csmoke66/beehive/internal/types"
 )
 
+func TestProjectSettingsMergePreservesNestedObjectOrder(t *testing.T) {
+	manager, _ := newInteractiveSettings(t, `{"futureSetting":{"z":1,"a":2}}`, `{"futureSetting":{"z":3,"m":4}}`)
+	got := string(manager.Settings().Extra["futureSetting"])
+	if got != `{"z":3,"a":2,"m":4}` {
+		t.Fatalf("merged object = %s, want insertion order preserved", got)
+	}
+}
+
 func TestProjectSettingsMergePreservesNullInReplacementObjects(t *testing.T) {
 	manager, _ := newInteractiveSettings(t, `{"futureSetting": "old"}`, `{"futureSetting": {"nested": null}}`)
 	got := string(manager.Settings().Extra["futureSetting"])

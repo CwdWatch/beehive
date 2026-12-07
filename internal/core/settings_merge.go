@@ -11,43 +11,30 @@ import (
 func DeepMerge(base, overrides Settings) Settings {
 	a, _ := json.Marshal(base)
 	b, _ := json.Marshal(overrides)
-	var left, right any
-	leftDecoder := json.NewDecoder(bytes.NewReader(a))
-	leftDecoder.UseNumber()
-	_ = leftDecoder.Decode(&left)
-	rightDecoder := json.NewDecoder(bytes.NewReader(b))
-	rightDecoder.UseNumber()
-	_ = rightDecoder.Decode(&right)
-	merged := mergeSettingsValue(left, right)
-	data, _ := json.Marshal(merged)
-	return FromValueLenient(data)
+	return FromValueLenient(mergeSettingsValue(a, b))
 }
 
-func mergeSettingsValue(base, override any) any {
-	right, ok := override.(map[string]any)
-	if !ok {
-		if override == nil {
-			return base
-		}
+func mergeSettingsValue(base, override json.RawMessage) json.RawMessage {
+	if bytes.Equal(bytes.TrimSpace(override), []byte("null")) {
+		return base
+	}
+	var left, right types.OrderedObject
+	if json.Unmarshal(base, &left) != nil || json.Unmarshal(override, &right) != nil {
 		return override
 	}
-	left, ok := base.(map[string]any)
-	if !ok {
-		left = map[string]any{}
-	}
-	for key, value := range right {
-		if value == nil {
+	for _, key := range right.Keys {
+		value := right.Values[key]
+		if bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
 			continue
 		}
-		_, baseIsObject := left[key].(map[string]any)
-		_, overrideIsObject := value.(map[string]any)
-		if baseIsObject && overrideIsObject {
-			left[key] = mergeSettingsValue(left[key], value)
+		if existing, ok := left.Values[key]; ok {
+			left.Set(key, mergeSettingsValue(existing, value))
 		} else {
-			left[key] = value
+			left.Set(key, value)
 		}
 	}
-	return left
+	merged, _ := json.Marshal(left)
+	return merged
 }
 
 func migrateSettingsDocument(document *types.OrderedObject) {
