@@ -122,7 +122,12 @@ func snapshotSessionFiles(dir string, cursor *string) (string, []string, int) {
 	}
 	sort.Slice(keys, func(i, j int) bool {
 		if keys[i].modified.Equal(keys[j].modified) {
-			return filepath.Base(keys[i].path) < filepath.Base(keys[j].path)
+			left, right := filepath.Base(keys[i].path), filepath.Base(keys[j].path)
+			leftLossy, rightLossy := string([]rune(left)), string([]rune(right))
+			if leftLossy == rightLossy {
+				return keys[i].path < keys[j].path
+			}
+			return leftLossy < rightLossy
 		}
 		return keys[i].modified.After(keys[j].modified)
 	})

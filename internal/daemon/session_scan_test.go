@@ -56,3 +56,22 @@ func TestSavedSessionScanRejectsInvalidUTF8Header(t *testing.T) {
 		t.Fatalf("listed a session with a corrupted header: %#v", got)
 	}
 }
+
+func TestSnapshotOrdersNonUTF8NamesLikeLossyRustPaths(t *testing.T) {
+	dir := t.TempDir()
+	names := []string{"\x80.jsonl", "é.jsonl"}
+	stamp := time.Unix(1700000000, 0)
+	for _, name := range names {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(path, stamp, stamp); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, files, _ := snapshotSessionFiles(dir, nil)
+	if len(files) != 2 || filepath.Base(files[0]) != names[1] || filepath.Base(files[1]) != names[0] {
+		t.Fatalf("unexpected snapshot order: %q", files)
+	}
+}
