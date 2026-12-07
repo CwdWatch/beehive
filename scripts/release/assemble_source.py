@@ -5,11 +5,12 @@ Homebrew-core builds formulas from source, so the homebrew-core submission
 candidate pins a release source tarball rather than a prebuilt archive:
 `beehive-<version>-src.tar.gz`, assembled here from the repo tree at
 HEAD (`git archive`) with the two validated bundled catalog assets copied
-into the tarball root. The content contract mirrors the binary tarballs
-(assemble_artifacts.py): the shipped binary payloads stage
-models.bundled.json + mcp-services.bundled.json at the archive root, and
-the formula installs the same assets beside the built binary, so source
-and binary distributions carry one identical payload layout.
+into the tarball root. The source and Go binary archives use the same
+root paths for models.bundled.json and mcp-services.bundled.json, but
+otherwise have different payloads. Catalog contents can also differ:
+the source assembler takes caller-supplied catalogs, while the Go tag
+workflow packages the checked-in catalogs. The draft formula installs
+the source archive catalogs beside the built binary.
 
 Usage:
     python3 scripts/release/assemble_source.py \
