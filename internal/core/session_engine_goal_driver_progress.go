@@ -15,7 +15,18 @@ const GoalBackoffWakeMarkerText = "<goal_backoff_wake>\nThe goal continuation ba
 // TurnProducedNoOutput reports whether every content block is empty.
 func TurnProducedNoOutput(message *agent.AssistantMessage) bool {
 	for _, part := range message.Content {
-		switch part.Type {
+		typeName := part.Type
+		if typeName == "" {
+			switch {
+			case part.Text != nil:
+				typeName = "text"
+			case part.Thinking != nil:
+				typeName = "thinking"
+			case part.ToolCall != nil:
+				typeName = "toolCall"
+			}
+		}
+		switch typeName {
 		case "text":
 			if part.Text != nil && part.Text.Text != "" {
 				return false
