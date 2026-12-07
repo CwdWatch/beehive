@@ -2,8 +2,11 @@ package core
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 )
 
@@ -87,5 +90,52 @@ func TestPackageSettingsWriteMigratesLegacyFields(t *testing.T) {
 				t.Fatalf("legacy field not migrated: %s", *raw)
 			}
 		})
+	}
+}
+
+type failingPackageSettingsStorage struct {
+	*InMemorySettingsStorage
+}
+
+func (s *failingPackageSettingsStorage) WithLock(scope SettingsScope, update func(*string) *string) error {
+	old, err := s.Read(scope)
+	if err != nil {
+		return err
+	}
+	update(old)
+	return errors.New("synthetic write failure")
+}
+
+func TestPackageSettingsWriteFailureKeepsScopeUnchanged(t *testing.T) {
+	for _, scope := range []UserOrProject{User, Project} {
+		for _, remove := range []bool{false, true} {
+			t.Run(string(scope)+fmt.Sprint("/remove=", remove), func(t *testing.T) {
+				storage := &InMemorySettingsStorage{}
+				initial := `{"packages":["npm:existing"]}`
+				target := SettingsScopeGlobal
+				if scope == Project {
+					target = SettingsScopeProject
+				}
+				if err := storage.WithLock(target, func(*string) *string { return &initial }); err != nil {
+					t.Fatal(err)
+				}
+				settings := NewSettingsManager(&failingPackageSettingsStorage{storage})
+				manager := NewPackageManager(t.TempDir(), t.TempDir(), settings)
+				beforeGlobal, beforeProject := settings.global, settings.project
+				beforePackages := manager.PackagesForScope(scope)
+				var err error
+				if remove {
+					_, err = manager.RemoveSourceFromSettings("npm:existing", scope)
+				} else {
+					_, err = manager.AddSourceToSettings("npm:new", scope)
+				}
+				if err == nil {
+					t.Fatal("expected write failure")
+				}
+				if !reflect.DeepEqual(beforeGlobal, settings.global) || !reflect.DeepEqual(beforeProject, settings.project) || !reflect.DeepEqual(beforePackages, manager.PackagesForScope(scope)) {
+					t.Fatal("failed write changed in-memory package settings")
+				}
+			})
+		}
 	}
 }

@@ -160,12 +160,9 @@ func (m *PackageManager) SetPackagesForScope(scope UserOrProject, items []json.R
 		return e
 	}
 	target := SettingsScopeGlobal
-	settings := &m.settings.global
 	if scope == Project {
 		target = SettingsScopeProject
-		settings = &m.settings.project
 	}
-	settings.packages = append([]json.RawMessage(nil), items...)
 	var encodeErr error
 	if e = m.settings.storage.WithLock(target, func(old *string) *string {
 		doc := types.NewOrderedObject()
