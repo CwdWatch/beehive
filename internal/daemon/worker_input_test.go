@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"runtime"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -116,6 +117,36 @@ func TestWorkerInputPauseLeaseOwnershipAndCancellation(t *testing.T) {
 	case <-time.After(6 * time.Second):
 		t.Fatal("timed out waiting for roster delta")
 	}
+}
+
+func TestCancelOwnedQueuedPromptSettlesWaitingCaller(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		worker := NewWorker(WorkerConfig{ActiveSessionID: "fixture"}, nil)
+		worker.Core.Created, worker.Core.Busy = true, true
+		result := make(chan DaemonResponse, 1)
+		go func() {
+			result <- worker.HandlePrompt(json.RawMessage(`{"message":"queued","admissionId":"queued"}`), true)
+		}()
+		synctest.Wait()
+		if len(worker.Core.FollowUp) != 1 {
+			t.Fatal("prompt_and_wait did not queue behind the active turn")
+		}
+		done := worker.Core.FollowUp[0].Done
+		cancel := worker.HandleCancelPromptAdmission(json.RawMessage(`{"admissionId":"queued","cancelOwned":true}`))
+		synctest.Wait()
+		if len(result) == 0 {
+			// Release the stranded caller before failing the regression.
+			done <- TurnSettle{Kind: TurnWithdrawn}
+			<-result
+			t.Fatal("canceling the queued admission left prompt_and_wait blocked")
+		}
+		if reply := <-result; reply.Success || reply.Error == nil || *reply.Error != "Prompt did not complete" {
+			t.Fatalf("prompt_and_wait returned %+v, want cancellation failure", reply)
+		}
+		if !cancel.Success || len(worker.Core.FollowUp) != 0 || worker.Core.AbortRequested {
+			t.Fatalf("cancellation did not remove only the queued prompt: %+v", cancel)
+		}
+	})
 }
 
 func TestWithdrawnPromptAdmissionIsCleared(t *testing.T) {

@@ -221,6 +221,12 @@ func (w *Worker) HandleCancelPromptAdmission(payload json.RawMessage) DaemonResp
 			out := items[:0]
 			for _, item := range items {
 				if item.AdmissionID != nil && *item.AdmissionID == admissionID {
+					if item.Done != nil {
+						select {
+						case item.Done <- TurnSettle{Kind: TurnWithdrawn, Text: "Prompt did not complete"}:
+						default:
+						}
+					}
 					continue
 				}
 				out = append(out, item)
