@@ -54,6 +54,37 @@ type AcpMcpServerConfig struct {
 	Headers map[string]string `json:"headers,omitempty"`
 }
 
+func (m AcpMcpServerConfig) MarshalJSON() ([]byte, error) {
+	type plain AcpMcpServerConfig
+	switch m.Type {
+	case "stdio":
+		args := m.Args
+		if args == nil {
+			args = []string{}
+		}
+		env := m.Env
+		if env == nil {
+			env = map[string]string{}
+		}
+		return json.Marshal(struct {
+			plain
+			Args []string          `json:"args"`
+			Env  map[string]string `json:"env"`
+		}{plain: plain(m), Args: args, Env: env})
+	case "http":
+		headers := m.Headers
+		if headers == nil {
+			headers = map[string]string{}
+		}
+		return json.Marshal(struct {
+			plain
+			Headers map[string]string `json:"headers"`
+		}{plain: plain(m), Headers: headers})
+	default:
+		return json.Marshal(plain(m))
+	}
+}
+
 func (m AcpMcpServerConfig) ServerName() string { return m.Name }
 func (m McpServerConfig) ServerType() string    { return m.Type }
 func (m McpServerConfig) IsEnabled() bool       { return m.Enabled == nil || *m.Enabled }
