@@ -14,111 +14,25 @@ import (
 
 type workerCronJobStore struct {
 	*core.AgentCronJobStore
-	changeMu sync.RWMutex
-	onChange func()
+	changeMu   sync.RWMutex
+	onChange   func()
+	listenOnce sync.Once
 }
 
 func (s *workerCronJobStore) SetHeartbeatChangeHandler(handler func()) {
 	s.changeMu.Lock()
 	s.onChange = handler
 	s.changeMu.Unlock()
-}
-
-func (s *workerCronJobStore) notifyChanged() {
-	s.changeMu.RLock()
-	handler := s.onChange
-	s.changeMu.RUnlock()
-	if handler != nil {
-		handler()
-	}
-}
-
-func (s *workerCronJobStore) Create(input core.CreateAgentCronJobInput) (core.AgentCronJob, error) {
-	job, err := s.AgentCronJobStore.Create(input)
-	if err == nil {
-		s.notifyChanged()
-	}
-	return job, err
-}
-
-func (s *workerCronJobStore) Cancel(id string, now uint64) (*core.AgentCronJob, error) {
-	job, err := s.AgentCronJobStore.Cancel(id, now)
-	if err == nil && job != nil {
-		s.notifyChanged()
-	}
-	return job, err
-}
-
-func (s *workerCronJobStore) EditHeartbeat(activeSessionID, id string, edit core.HeartbeatEdit, now uint64) (*core.AgentCronJob, error) {
-	job, err := s.AgentCronJobStore.EditHeartbeat(activeSessionID, id, edit, now)
-	if err == nil && job != nil {
-		s.notifyChanged()
-	}
-	return job, err
-}
-
-func (s *workerCronJobStore) ManageHeartbeat(activeSessionID, id string, action core.HeartbeatManagementAction, now uint64) (*core.AgentCronJob, error) {
-	job, err := s.AgentCronJobStore.ManageHeartbeat(activeSessionID, id, action, now)
-	if err == nil && job != nil {
-		s.notifyChanged()
-	}
-	return job, err
-}
-
-func (s *workerCronJobStore) RebindSessionJobs(binding core.SessionBinding) ([]core.AgentCronJob, error) {
-	jobs, err := s.AgentCronJobStore.RebindSessionJobs(binding)
-	if err == nil && len(jobs) != 0 {
-		s.notifyChanged()
-	}
-	return jobs, err
-}
-
-func (s *workerCronJobStore) RecoverInterruptedDispatches(now uint64) ([]core.AgentCronJob, error) {
-	jobs, err := s.AgentCronJobStore.RecoverInterruptedDispatches(now)
-	if err == nil && len(jobs) != 0 {
-		s.notifyChanged()
-	}
-	return jobs, err
-}
-
-func (s *workerCronJobStore) ClaimDue(dueAt, claimedAt uint64) ([]core.AgentCronDispatch, error) {
-	dispatches, err := s.AgentCronJobStore.ClaimDue(dueAt, claimedAt)
-	if err == nil && len(dispatches) != 0 {
-		s.notifyChanged()
-	}
-	return dispatches, err
-}
-
-func (s *workerCronJobStore) RecordDispatchResult(dispatchID string, result core.DispatchResultOptions) (*core.AgentCronJob, error) {
-	job, err := s.AgentCronJobStore.RecordDispatchResult(dispatchID, result)
-	if err == nil && job != nil {
-		s.notifyChanged()
-	}
-	return job, err
-}
-
-func (s *workerCronJobStore) DeferNextRun(id string, until uint64) (*core.AgentCronJob, error) {
-	job, err := s.AgentCronJobStore.DeferNextRun(id, until)
-	if err == nil && job != nil {
-		s.notifyChanged()
-	}
-	return job, err
-}
-
-func (s *workerCronJobStore) CancelJobsForSession(filter core.CancelJobsFilter, now uint64) ([]core.AgentCronJob, error) {
-	jobs, err := s.AgentCronJobStore.CancelJobsForSession(filter, now)
-	if err == nil && len(jobs) != 0 {
-		s.notifyChanged()
-	}
-	return jobs, err
-}
-
-func (s *workerCronJobStore) CancelSessionRlmHeartbeats(activeSessionID string, now uint64) ([]core.AgentCronJob, error) {
-	jobs, err := s.AgentCronJobStore.CancelSessionRlmHeartbeats(activeSessionID, now)
-	if err == nil && len(jobs) != 0 {
-		s.notifyChanged()
-	}
-	return jobs, err
+	s.listenOnce.Do(func() {
+		s.AgentCronJobStore.OnHeartbeatChange(func() {
+			s.changeMu.RLock()
+			handler := s.onChange
+			s.changeMu.RUnlock()
+			if handler != nil {
+				handler()
+			}
+		})
+	})
 }
 
 type workerScheduledJobs struct {
