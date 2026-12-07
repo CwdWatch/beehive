@@ -175,9 +175,18 @@ func (n *sessionNavigation) openReplacementWithLease(path string, cwdOverride *s
 	var cwd *string
 	if cwdOverride != nil {
 		cwd = cwdOverride
-	} else if f.Header.CWD != "" {
-		v := f.Header.CWD
-		cwd = &v
+	} else {
+		storedCWD := f.Header.CWD
+		for _, entry := range f.Entries {
+			if entry.Type == "cwd_change" {
+				if value, ok := rawJSONString(entry.Fields["cwd"]); ok {
+					storedCWD = value
+				}
+			}
+		}
+		if storedCWD != "" {
+			cwd = &storedCWD
+		}
 	}
 	if cwd != nil {
 		st, e := os.Stat(*cwd)

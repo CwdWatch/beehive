@@ -114,6 +114,29 @@ func TestSessionNavigationPrepareNewAndSwitch(t *testing.T) {
 		t.Fatal("missing session accepted")
 	}
 }
+func TestSwitchSessionUsesLatestSavedCWD(t *testing.T) {
+	original, moved := t.TempDir(), t.TempDir()
+	file := NewSessionFile(original, nil, 0)
+	file.Path = filepath.Join(t.TempDir(), "session.jsonl")
+	if err := file.Rewrite(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := persistSessionCWD(file, moved, false, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(original); err != nil {
+		t.Fatal(err)
+	}
+	nav := sessionNavigation{CurrentCWD: moved}
+	target, err := nav.prepareSwitchSession(file.Path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if target.CWD == nil || *target.CWD != moved {
+		t.Fatalf("reopened cwd = %v, want %s", target.CWD, moved)
+	}
+}
+
 func TestSessionNavigationImportCopiesFile(t *testing.T) {
 	dir := t.TempDir()
 	cwd := t.TempDir()
