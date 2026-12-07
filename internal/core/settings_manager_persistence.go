@@ -174,7 +174,7 @@ func settingsObject(current *string) (types.OrderedObject, error) {
 		return types.OrderedObject{}, fmt.Errorf("parsing settings.json; settings not saved: %w", err)
 	}
 	for _, key := range document.Keys {
-		value, err := normalizeSerdeJSONValue(document.Values[key])
+		value, err := types.NormalizeSerdeJSONValue(document.Values[key])
 		if err != nil {
 			return types.OrderedObject{}, fmt.Errorf("parsing settings.json; settings not saved: %w", err)
 		}

@@ -1,4 +1,4 @@
-package core
+package types
 
 import (
 	"fmt"
@@ -6,7 +6,7 @@ import (
 )
 
 // serde_json uses the correctly rounded literal for each power, not math.Pow10.
-var authNumberPowersOfTen = [...]float64{
+var serdeJSONNumberPowersOfTen = [...]float64{
 	1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7,
 	1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15,
 	1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22, 1e23,
@@ -48,9 +48,9 @@ var authNumberPowersOfTen = [...]float64{
 	1e304, 1e305, 1e306, 1e307, 1e308,
 }
 
-// parseAuthNumber mirrors serde_json's default (non-float_roundtrip) number parser.
+// ParseSerdeJSONNumber mirrors serde_json's default (non-float_roundtrip) number parser.
 // text must already be a lexically valid JSON number.
-func parseAuthNumber(text string) (kind byte, integer uint64, value float64, err error) {
+func ParseSerdeJSONNumber(text string) (kind byte, integer uint64, value float64, err error) {
 	pos := 0
 	negative := text[0] == '-'
 	if negative {
@@ -141,9 +141,9 @@ func parseAuthNumber(text string) (kind byte, integer uint64, value float64, err
 	for {
 		if exponent >= -308 && exponent <= 308 {
 			if exponent >= 0 {
-				value *= authNumberPowersOfTen[exponent]
+				value *= serdeJSONNumberPowersOfTen[exponent]
 			} else {
-				value /= authNumberPowersOfTen[-exponent]
+				value /= serdeJSONNumberPowersOfTen[-exponent]
 			}
 			if math.IsInf(value, 0) {
 				return 0, 0, 0, fmt.Errorf("number out of range")

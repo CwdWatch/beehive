@@ -1,4 +1,4 @@
-package core
+package types
 
 import (
 	"math"
@@ -18,8 +18,8 @@ func TestFormatAuthFloat(t *testing.T) {
 		{1.2345678901234567, "1.2345678901234567"},
 	}
 	for _, tt := range tests {
-		if got := formatAuthFloat(tt.value); got != tt.want {
-			t.Errorf("formatAuthFloat(%g) = %q, want %q", tt.value, got, tt.want)
+		if got := formatSerdeJSONFloat(tt.value); got != tt.want {
+			t.Errorf("formatSerdeJSONFloat(%g) = %q, want %q", tt.value, got, tt.want)
 		}
 	}
 }

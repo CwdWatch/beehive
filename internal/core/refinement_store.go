@@ -311,7 +311,7 @@ func ApplyWorkflowMemories(dir string, scope HarnessScope, output any) (string, 
 	if err != nil {
 		return "", fmt.Errorf("cannot back up harness state to %s: %w", backup, err)
 	}
-	if _, err := normalizeSerdeJSONValue(bytes.TrimSpace(original)); err != nil {
+	if _, err := types.NormalizeSerdeJSONValue(bytes.TrimSpace(original)); err != nil {
 		return "", fmt.Errorf("malformed harness state at %s: %w", statePath, err)
 	}
 	if err := os.WriteFile(backup, original, 0600); err != nil {
@@ -353,7 +353,7 @@ func ApplyWorkflowMemories(dir string, scope HarnessScope, output any) (string, 
 	if err != nil {
 		return "", err
 	}
-	updatedDocument, err = normalizeSerdeJSONValue(updatedDocument)
+	updatedDocument, err = types.NormalizeSerdeJSONValue(updatedDocument)
 	if err != nil {
 		return "", err
 	}
@@ -459,7 +459,7 @@ func DeleteHarnessEntryFromStore(dir string, snapshot any) error {
 	if err != nil {
 		return err
 	}
-	updatedDocument, err = normalizeSerdeJSONValue(updatedDocument)
+	updatedDocument, err = types.NormalizeSerdeJSONValue(updatedDocument)
 	if err != nil {
 		return err
 	}

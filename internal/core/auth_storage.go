@@ -309,70 +309,17 @@ func ParseStorageData(content *string) (AuthStorageData, error) {
 			return AuthStorageData{}, err
 		}
 		if number, ok := token.(json.Number); ok {
-			if _, _, _, err := parseAuthNumber(string(number)); err != nil {
+			if _, _, _, err := types.ParseSerdeJSONNumber(string(number)); err != nil {
 				return AuthStorageData{}, err
 			}
 		}
 	}
 	for _, key := range out.Keys() {
-		value, err := normalizeSerdeJSONValue(out.Values[key])
+		value, err := types.NormalizeSerdeJSONValue(out.Values[key])
 		if err != nil {
 			return AuthStorageData{}, err
 		}
 		out.Values[key] = value
 	}
 	return out, nil
-}
-
-// serde_json parses nested objects too, retaining the first key position and
-// replacing its value when a key occurs again.
-func normalizeSerdeJSONValue(raw json.RawMessage) (json.RawMessage, error) {
-	switch raw[0] {
-	case '{':
-		var object types.OrderedObject
-		if err := json.Unmarshal(raw, &object); err != nil {
-			return nil, err
-		}
-		for _, key := range object.Keys {
-			value, err := normalizeSerdeJSONValue(object.Values[key])
-			if err != nil {
-				return nil, err
-			}
-			object.Values[key] = value
-		}
-		return json.Marshal(object)
-	case '[':
-		var values []json.RawMessage
-		if err := json.Unmarshal(raw, &values); err != nil {
-			return nil, err
-		}
-		for i, value := range values {
-			var err error
-			values[i], err = normalizeSerdeJSONValue(value)
-			if err != nil {
-				return nil, err
-			}
-		}
-		return json.Marshal(values)
-	case '"':
-		var value string
-		if err := json.Unmarshal(raw, &value); err != nil {
-			return nil, err
-		}
-		return json.Marshal(value)
-	case '-', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9':
-		kind, integer, value, err := parseAuthNumber(string(raw))
-		if err != nil {
-			return nil, err
-		}
-		if kind == 'f' {
-			return json.RawMessage(formatAuthFloat(value)), nil
-		}
-		if kind == 'i' {
-			return json.RawMessage("-" + strconv.FormatUint(integer, 10)), nil
-		}
-		return json.RawMessage(strconv.FormatUint(integer, 10)), nil
-	default:
-		return raw, nil
-	}
 }

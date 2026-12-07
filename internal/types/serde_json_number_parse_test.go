@@ -1,4 +1,4 @@
-package core
+package types
 
 import (
 	"math"
@@ -35,7 +35,7 @@ func TestParseAuthNumber(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.input, func(t *testing.T) {
-			kind, integer, value, err := parseAuthNumber(tc.input)
+			kind, integer, value, err := ParseSerdeJSONNumber(tc.input)
 			if tc.kind == 'e' {
 				if err == nil {
 					t.Fatal("expected out of range error")

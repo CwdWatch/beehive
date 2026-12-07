@@ -1,12 +1,12 @@
-package core
+package types
 
 import (
 	"strconv"
 	"strings"
 )
 
-// formatAuthFloat formats a finite float as serde_json does.
-func formatAuthFloat(value float64) string {
+// formatSerdeJSONFloat formats a finite float as serde_json does.
+func formatSerdeJSONFloat(value float64) string {
 	scientific := strconv.FormatFloat(value, 'e', -1, 64)
 	exponentAt := strings.LastIndexByte(scientific, 'e')
 	exponent, _ := strconv.Atoi(scientific[exponentAt+1:])

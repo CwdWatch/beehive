@@ -112,6 +112,6 @@ func marshalHarnessOrderedValue(value any, original json.RawMessage) (json.RawMe
 		if err != nil {
 			return nil, err
 		}
-		return normalizeSerdeJSONValue(encoded)
+		return types.NormalizeSerdeJSONValue(encoded)
 	}
 }
