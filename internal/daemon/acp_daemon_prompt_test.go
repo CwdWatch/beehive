@@ -2,7 +2,9 @@ package daemon
 
 import (
 	"errors"
+	"runtime"
 	"testing"
+	"time"
 
 	"github.com/csmoke66/beehive/internal/core"
 )
@@ -40,6 +42,44 @@ func (promptBackend) Prompt(string, string, string, []AcpImageBlock) (<-chan map
 func (promptBackend) PromptRlmChildren(string) ([]any, error) { return nil, nil }
 func (promptBackend) PromptAutonomousStatus(string, bool) (*core.AgentAutonomousStatus, uint64, error) {
 	return &core.AgentAutonomousStatus{}, 0, nil
+}
+
+type armCancelBackend struct {
+	promptBackend
+	state *AcpDaemonState
+	armed chan struct{}
+}
+
+func (b armCancelBackend) Prompt(sessionID, admissionID, text string, images []AcpImageBlock) (<-chan map[string]any, AcpPromptResponse, error) {
+	AcpArmCancel(b.state, "s")
+	close(b.armed)
+	return b.promptBackend.Prompt(sessionID, admissionID, text, images)
+}
+
+func TestAcpCancelledPromptWaitsForStopBeforeReply(t *testing.T) {
+	state := NewAcpDaemonState(AcpDaemonBinding{})
+	state.AcpReserveSessionSlot()
+	state.AcpAdmitHostedSession(&AcpHostedSession{AcpSessionID: "s", Producer: NewAcpUpdateProducer("s", nil)})
+	armed := make(chan struct{})
+	reply := make(chan map[string]any, 1)
+	go func() {
+		reply <- AcpRunPrompt(1, map[string]any{"sessionId": "s", "prompt": []any{map[string]any{"type": "text", "text": "hello"}}}, "turn", state, armCancelBackend{state: state, armed: armed})
+	}()
+	<-armed
+	// Wait until the prompt producer has sealed, without completing the stop.
+	for state.Session.Producer.ActivePromptTurn() != 0 {
+		runtime.Gosched()
+	}
+	select {
+	case got := <-reply:
+		t.Fatalf("prompt replied before stop completed: %v", got)
+	case <-time.After(50 * time.Millisecond):
+	}
+	finishAcpStop(state, "s", "", "", nil)
+	got := <-reply
+	if got["result"].(map[string]any)["stopReason"] != "cancelled" {
+		t.Fatalf("reply=%v", got)
+	}
 }
 
 type cancelDuringSettlement struct{ state *AcpDaemonState }
