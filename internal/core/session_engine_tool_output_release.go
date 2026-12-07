@@ -124,8 +124,7 @@ func LoopReleaseDirective(result *agent.ToolResultMessage) *ReleaseToolOutputs {
 
 // ResolveLoopTailRelease resolves relative batches before the result is persisted.
 func ResolveLoopTailRelease(result *agent.ToolResultMessage, prefix []agent.AgentMessage) {
-	directive := LoopReleaseDirective(result)
-	if directive == nil || directive.Kind != ReleaseToolOutputsTail {
+	if result == nil || result.IsError || result.ToolName != types.PythonToolName {
 		return
 	}
 	rawDetails, err := json.Marshal(result.Details)
@@ -136,7 +135,25 @@ func ResolveLoopTailRelease(result *agent.ToolResultMessage, prefix []agent.Agen
 	if err := json.Unmarshal(rawDetails, &details); err != nil {
 		return
 	}
-	encoded, err := json.Marshal(map[string]any{"exchanges": tailTargets(prefix, result.ToolCallID, directive.Batches)})
+	var directive map[string]json.RawMessage
+	if err := json.Unmarshal(details["releaseToolOutputs"], &directive); err != nil {
+		return
+	}
+	var tail any
+	decoder := json.NewDecoder(bytes.NewReader(directive["tail"]))
+	decoder.UseNumber()
+	if decoder.Decode(&tail) != nil {
+		return
+	}
+	count, ok := tail.(json.Number)
+	if !ok {
+		return
+	}
+	batches, err := strconv.ParseUint(count.String(), 10, 64)
+	if err != nil {
+		return
+	}
+	encoded, err := json.Marshal(map[string]any{"exchanges": tailTargets(prefix, result.ToolCallID, batches)})
 	if err != nil {
 		return
 	}
