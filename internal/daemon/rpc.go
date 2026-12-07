@@ -42,6 +42,26 @@ func NewLineWriter(output io.Writer) *LineWriter {
 
 // Write queues one JSON frame followed by LF framing.
 func (w *LineWriter) Write(frame any) {
+	if response, ok := frame.(map[string]any); ok && response["type"] == "response" {
+		ordered := struct {
+			ID      *any `json:"id,omitempty"`
+			Type    any  `json:"type"`
+			Command any  `json:"command"`
+			Success any  `json:"success"`
+			Data    *any `json:"data,omitempty"`
+			Error   *any `json:"error,omitempty"`
+		}{Type: response["type"], Command: response["command"], Success: response["success"]}
+		if value, present := response["id"]; present {
+			ordered.ID = &value
+		}
+		if value, present := response["data"]; present {
+			ordered.Data = &value
+		}
+		if value, present := response["error"]; present {
+			ordered.Error = &value
+		}
+		frame = ordered
+	}
 	line, err := json.Marshal(frame)
 	if err != nil {
 		w.mu.Lock()

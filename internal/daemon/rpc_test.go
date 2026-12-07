@@ -9,6 +9,17 @@ import (
 	"time"
 )
 
+func TestLineWriterRPCResponseOrder(t *testing.T) {
+	var output bytes.Buffer
+	writer := NewLineWriter(&output)
+	writer.Write(RPCSuccess("q1", true, "get_commands", RPCResponseData{Present: true, Value: map[string]any{"commands": []any{}}}))
+	writer.Close()
+	want := "{\"id\":\"q1\",\"type\":\"response\",\"command\":\"get_commands\",\"success\":true,\"data\":{\"commands\":[]}}\n"
+	if got := output.String(); got != want {
+		t.Fatalf("output = %q, want %q", got, want)
+	}
+}
+
 type rpcFailWriter struct{}
 
 func (rpcFailWriter) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
