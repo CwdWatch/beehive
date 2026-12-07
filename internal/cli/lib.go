@@ -153,8 +153,8 @@ func mainImplWithRuntime(args []string, runtime Runtime) (int, error) {
 	if agentDir == "" {
 		return 0, fmt.Errorf("cannot resolve agent directory")
 	}
-	telemetryDisabled := !StartupTelemetryEnabled(agentDir)
 	settings := core.NewSettingsManager(core.NewFileSettingsStorage(cwd, agentDir))
+	telemetryDisabled := TelemetryDisabled(settings)
 	sessionDir := parsed.SessionDir
 	if sessionDir != nil {
 		v := ExpandTildePath(*sessionDir)
