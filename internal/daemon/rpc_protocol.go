@@ -60,9 +60,13 @@ func RPCParseLine(line string) RPCParsedLine {
 	if err := json.Unmarshal([]byte(line), &raw); err != nil {
 		return RPCParsedLine{ParseError: RPCError(nil, false, "parse", fmt.Sprintf("Failed to parse command: %v", err))}
 	}
-	id, has := raw["id"]
-	if string(id) == "null" {
+	rawID, has := raw["id"]
+	if string(rawID) == "null" {
 		has = false
+	}
+	var id any = rawID
+	if stringID, ok := payload["id"].(string); ok {
+		id = stringID
 	}
 	return RPCParsedLine{Command: &RPCCommand{ID: id, HasID: has, Command: cmd, Payload: payload}}
 }

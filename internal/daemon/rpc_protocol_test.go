@@ -32,6 +32,22 @@ func TestRPCResponseEchoesLargeNumericIDs(t *testing.T) {
 	}
 }
 
+func TestRPCResponseNormalizesEscapedStringID(t *testing.T) {
+	parsed := RPCParseLine(`{"id":"\u0061","type":"test"}`)
+	if parsed.Command == nil {
+		t.Fatalf("parse result = %#v", parsed)
+	}
+	command := parsed.Command
+	response, err := json.Marshal(RPCSuccess(command.ID, command.HasID, command.Command, RPCResponseData{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"command":"test","id":"a","success":true,"type":"response"}`
+	if string(response) != want {
+		t.Fatalf("response = %s, want %s", response, want)
+	}
+}
+
 func TestRPCCommandImagesAndStreamingBehavior(t *testing.T) {
 	payload := map[string]any{"images": []any{
 		map[string]any{"type": "image", "data": "encoded", "mimeType": "image/png"},
