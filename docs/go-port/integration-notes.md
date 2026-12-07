@@ -213,6 +213,16 @@ seeded defaults; its Python bootstrap warned that the required managed Python
 was unavailable offline. These are local Linux checks, not cold bootstrap or
 hosted release evidence.
 
+At `627bb8f7c`, the rebuilt Linux x86-64 `1.2.3` archive verified as
+`838446dca71f3cbbf637b96c61abd3394263f4bee06b72af2ff47fbe5319cc85`.
+The same extraction passed the supervised-worker verifier, the seeded Python
+verifier (CPython 3.11.16), and both Chromium scripts. A separate private
+`--archive --no-daemon` install of that archive succeeded and its launcher
+reported `1.2.3`; its empty-cache bootstrap could not download managed Python
+in the offline namespace. The shutdown change fixes reproduced duplicate
+teardown; the cause of the earlier intermittent worker survival is still
+unconfirmed. Full Go tests and vet passed at this code commit.
+
 At `19f04076554574d6578e81b75cd822420f65fbf6`, the Linux x86-64 `1.2.3`
 binary archive built with `make package` and verified as
 `58d9a1e25d9ef06f7af16e7902569f806f52796af4e1f1337ff7d2bc24e720d2`.
