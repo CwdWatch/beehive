@@ -112,7 +112,7 @@ func NormalizeSerdeJSONValue(raw json.RawMessage) (json.RawMessage, error) {
 			return nil, err
 		}
 		if kind == 'f' {
-			return json.RawMessage(formatSerdeJSONFloat(value)), nil
+			return json.RawMessage(FormatSerdeJSONFloat(value)), nil
 		}
 		if kind == 'i' {
 			return json.RawMessage("-" + strconv.FormatUint(integer, 10)), nil

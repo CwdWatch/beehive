@@ -9,6 +9,7 @@ import (
 	"os"
 
 	"github.com/csmoke66/beehive/internal/core"
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 type UsageCost struct {
@@ -27,6 +28,19 @@ type SessionUsageSummary struct {
 	OutputTokens  uint64     `json:"outputTokens"`
 	Cost          float64    `json:"cost"`
 	CostBreakdown *UsageCost `json:"costBreakdown,omitempty"`
+}
+
+func (s SessionUsageSummary) MarshalJSON() ([]byte, error) {
+	var cost json.RawMessage = []byte("null")
+	if !math.IsNaN(s.Cost) && !math.IsInf(s.Cost, 0) {
+		cost = json.RawMessage(types.FormatSerdeJSONFloat(s.Cost))
+	}
+	return json.Marshal(struct {
+		InputTokens   uint64          `json:"inputTokens"`
+		OutputTokens  uint64          `json:"outputTokens"`
+		Cost          json.RawMessage `json:"cost"`
+		CostBreakdown *UsageCost      `json:"costBreakdown,omitempty"`
+	}{s.InputTokens, s.OutputTokens, cost, s.CostBreakdown})
 }
 
 func SessionUsageSummaryFrom(usage Usage) *SessionUsageSummary {

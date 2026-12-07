@@ -18,8 +18,8 @@ func TestFormatAuthFloat(t *testing.T) {
 		{1.2345678901234567, "1.2345678901234567"},
 	}
 	for _, tt := range tests {
-		if got := formatSerdeJSONFloat(tt.value); got != tt.want {
-			t.Errorf("formatSerdeJSONFloat(%g) = %q, want %q", tt.value, got, tt.want)
+		if got := FormatSerdeJSONFloat(tt.value); got != tt.want {
+			t.Errorf("FormatSerdeJSONFloat(%g) = %q, want %q", tt.value, got, tt.want)
 		}
 	}
 }

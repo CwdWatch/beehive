@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -41,5 +42,21 @@ func TestUsageScanRejectsMalformedAssistantUsage(t *testing.T) {
 	want := SessionUsageTotals{Own: Usage{Input: 10, CacheRead: 3}, Total: Usage{Input: 10, CacheRead: 3}}
 	if got := scan.totals(); got != want {
 		t.Fatalf("totals = %+v, want %+v", got, want)
+	}
+}
+
+func TestSessionUsageSummaryCostJSON(t *testing.T) {
+	for _, tc := range []struct {
+		cost float64
+		want string
+	}{
+		{0, `{"inputTokens":1,"outputTokens":0,"cost":0.0}`},
+		{1e-6, `{"inputTokens":1,"outputTokens":0,"cost":1e-6}`},
+		{1e16, `{"inputTokens":1,"outputTokens":0,"cost":1e+16}`},
+	} {
+		got, err := json.Marshal(SessionUsageSummary{InputTokens: 1, Cost: tc.cost})
+		if err != nil || string(got) != tc.want {
+			t.Errorf("cost %g: got %s, %v; want %s", tc.cost, got, err, tc.want)
+		}
 	}
 }

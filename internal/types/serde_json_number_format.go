@@ -5,8 +5,8 @@ import (
 	"strings"
 )
 
-// formatSerdeJSONFloat formats a finite float as serde_json does.
-func formatSerdeJSONFloat(value float64) string {
+// FormatSerdeJSONFloat formats a finite float as serde_json does.
+func FormatSerdeJSONFloat(value float64) string {
 	scientific := strconv.FormatFloat(value, 'e', -1, 64)
 	exponentAt := strings.LastIndexByte(scientific, 'e')
 	exponent, _ := strconv.Atoi(scientific[exponentAt+1:])
