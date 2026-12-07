@@ -1,7 +1,6 @@
 package core
 
 import (
-	"encoding/json"
 	"fmt"
 	"github.com/google/uuid"
 	"strings"
@@ -228,26 +227,11 @@ func (m *ReplKernelManager) executeInner(request Request, opts ExecuteOptions, s
 	}
 	i.guarded.activeExecution = execution
 	i.guardedMu.Unlock()
-	frame, err := request.ToJSON()
+	frame, err := kernelRequestFrame(request, id)
 	if err != nil {
 		i.guardedMu.Lock()
 		i.guarded.activeExecution = nil
 		i.guardedMu.Unlock()
-		return InternalExecuteResult{}, err
-	}
-	var object map[string]json.RawMessage
-	if err = json.Unmarshal(frame, &object); err != nil {
-		i.guardedMu.Lock()
-		if i.guarded.activeExecution == execution {
-			i.guarded.activeExecution = nil
-		}
-		i.guardedMu.Unlock()
-		return InternalExecuteResult{}, err
-	}
-	idJSON, _ := json.Marshal(id)
-	object["id"] = idJSON
-	frame, err = json.Marshal(object)
-	if err != nil {
 		return InternalExecuteResult{}, err
 	}
 	writeDone := make(chan error, 1)
