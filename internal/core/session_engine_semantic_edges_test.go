@@ -70,3 +70,15 @@ func TestSemanticEdgeRecorderDisablesOnCorruptInteriorLine(t *testing.T) {
 		t.Fatalf("disabled recorder minted id %q", *id)
 	}
 }
+
+func TestSemanticEdgeRecorderReplaysCompletedCompaction(t *testing.T) {
+	path := filepath.Join(t.TempDir(), SemanticEdgesLedgerFilename)
+	recorder := OpenSemanticEdgeRecorder(SemanticEdgeIdentity{SessionID: "session", LedgerPath: &path})
+	compaction := recorder.BeginCompaction()
+	compaction.Commit()
+
+	reopened := OpenSemanticEdgeRecorder(SemanticEdgeIdentity{SessionID: "session", LedgerPath: &path})
+	if reopened.state.epoch != 1 || len(reopened.state.openCompactions) != 0 {
+		t.Fatalf("replayed compaction: epoch = %d, open = %v; want epoch 1 and no open compactions", reopened.state.epoch, reopened.state.openCompactions)
+	}
+}

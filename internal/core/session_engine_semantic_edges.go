@@ -198,8 +198,8 @@ func (e *SemanticEdgeLedgerEvent) UnmarshalJSON(data []byte) error {
 			return err
 		}
 		var value struct {
-			CompactionID string
-			Status       CompactionStatus
+			CompactionID string           `json:"compaction_id"`
+			Status       CompactionStatus `json:"status"`
 		}
 		if err := json.Unmarshal(data, &value); err != nil {
 			return err
