@@ -152,3 +152,45 @@ func TestDisabledUserServerInventoryAndConfig(t *testing.T) {
 		t.Fatalf("disabled config = %s", raw)
 	}
 }
+
+func TestHostConfigFieldOrder(t *testing.T) {
+	for _, tc := range []struct {
+		name, input, want string
+		acp               bool
+	}{
+		{"stdio", `{"type":"stdio","command":"python3","args":["server.py"],"enabled":true}`, `{"type":"stdio","command":"python3","args":["server.py"],"enabled":true}`, false},
+		{"http", `{"type":"http","url":"https://example.test/mcp","headers":{"Accept":"application/json"},"enabled":true}`, `{"type":"http","url":"https://example.test/mcp","headers":{"Accept":"application/json"},"enabled":true}`, false},
+		{"acp", `{"type":"stdio","name":"fixture","command":"python3","args":[],"cwd":"/work","env":{}}`, `{"type":"stdio","name":"fixture","command":"python3","args":[],"cwd":"/work","env":{},"credentialSource":"acp"}`, true},
+		{"acp-http", `{"type":"http","name":"fixture","url":"https://example.test/mcp","headers":{}}`, `{"type":"http","name":"fixture","url":"https://example.test/mcp","headers":{},"credentialSource":"acp"}`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			manager := NewMCPManager(MCPManagerOptions{})
+			if tc.acp {
+				var config AcpMcpServerConfig
+				if err := json.Unmarshal([]byte(tc.input), &config); err != nil {
+					t.Fatal(err)
+				}
+				manager.SetAcpServers(map[string]AcpMcpServerConfig{"fixture": config})
+			} else {
+				config, err := ParseMcpServerConfig([]byte(tc.input))
+				if err != nil {
+					t.Fatal(err)
+				}
+				manager = NewMCPManager(MCPManagerOptions{GetUserServers: func() map[string]McpServerConfig { return map[string]McpServerConfig{"fixture": config} }})
+			}
+			var handlers HostRequestHandlers
+			manager.RegisterHostHandlers(&handlers)
+			handler, ok := handlers.Get("mcp.config")
+			if !ok {
+				t.Fatal("missing handler")
+			}
+			raw, err := handler(HostRequestPayload{Data: json.RawMessage(`{"server":"fixture"}`)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(raw) != tc.want {
+				t.Fatalf("got %s; want %s", raw, tc.want)
+			}
+		})
+	}
+}

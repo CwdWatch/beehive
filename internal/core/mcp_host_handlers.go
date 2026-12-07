@@ -4,8 +4,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 // RegisterHostHandlers registers the MCP credential and catalog-inventory host APIs.
@@ -176,7 +179,48 @@ func marshalMcpConfig(config any, source string) (json.RawMessage, error) {
 		}
 		object["credentialSource"] = value
 	}
-	return json.Marshal(object)
+	// Match the tagged Rust enum's top-level field order before adding the source marker.
+	var keys []string
+	switch c := config.(type) {
+	case McpServerConfig:
+		switch c.Type {
+		case "stdio":
+			keys = []string{"type", "command", "args", "cwd", "env", "enabled", "enabledTools", "disabledTools", "startupTimeoutMs", "callTimeoutMs"}
+		case "http":
+			keys = []string{"type", "url", "headers", "bearerTokenEnvVar", "oauth", "enabled", "enabledTools", "disabledTools", "startupTimeoutMs", "callTimeoutMs", "clientId", "callbackPort", "clientSecret", "scopes"}
+		}
+	case AcpMcpServerConfig:
+		switch c.Type {
+		case "stdio":
+			keys = []string{"type", "name", "command", "args", "cwd", "env"}
+		case "http":
+			keys = []string{"type", "name", "url", "headers"}
+		}
+	}
+	if len(keys) == 0 {
+		return json.Marshal(object)
+	}
+	ordered := types.NewOrderedObject()
+	for _, key := range keys {
+		if value, ok := object[key]; ok {
+			ordered.Set(key, value)
+			delete(object, key)
+		}
+	}
+	var extras []string
+	for key := range object {
+		if key != "credentialSource" {
+			extras = append(extras, key)
+		}
+	}
+	sort.Strings(extras)
+	for _, key := range extras {
+		ordered.Set(key, object[key])
+	}
+	if value, ok := object["credentialSource"]; ok {
+		ordered.Set("credentialSource", value)
+	}
+	return json.Marshal(ordered)
 }
 
 func hostRequestObject(data json.RawMessage) map[string]json.RawMessage {
