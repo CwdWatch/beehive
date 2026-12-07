@@ -8,6 +8,19 @@ import (
 	"time"
 )
 
+func TestAcpCancelWithoutStringSessionIDDoesNotWaitForClose(t *testing.T) {
+	state := NewAcpDaemonState(AcpDaemonBinding{})
+	state.AcpReserveSessionSlot()
+	state.AcpAdmitHostedSession(&AcpHostedSession{AcpSessionID: "s"})
+	AcpFrameOrderPrefix("session/close", 1, map[string]any{"sessionId": "s"}, state, "")
+	for _, params := range []map[string]any{{}, {"sessionId": nil}, {"sessionId": 42}} {
+		got := AcpFrameOrderPrefix("session/cancel", nil, params, state, "")
+		if cancel := got.Params.(AcpCancelState); cancel.Order != AcpCancelNone {
+			t.Fatalf("params %v: got cancel order %+v", params, cancel)
+		}
+	}
+}
+
 func TestAcpFrameOrderPrefixAdmitsAndRefusesPrompt(t *testing.T) {
 	state := NewAcpDaemonState(AcpDaemonBinding{})
 	state.AcpReserveSessionSlot()

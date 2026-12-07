@@ -96,6 +96,9 @@ func AcpFrameOrderPrefix(method string, id any, params map[string]any, state *Ac
 		}
 		return AcpOrderedFrame{Order: AcpFrameRefused, ID: id, Message: "Unknown ACP session: " + sessionID, SessionID: sessionID}
 	case "session/cancel":
+		if _, ok := params["sessionId"].(string); !ok {
+			return AcpOrderedFrame{Order: AcpFrameCancel, ID: id, Params: AcpCancelState{Order: AcpCancelNone}}
+		}
 		order := AcpArmCancel(state, sessionID)
 		return AcpOrderedFrame{Order: AcpFrameCancel, ID: id, Params: order, AdmissionID: order.AdmissionID, SessionID: sessionID}
 	default:
