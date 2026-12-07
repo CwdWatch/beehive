@@ -403,8 +403,11 @@ func readSessionInfoHandle(f *os.File, path string) (SessionInfo, bool) {
 	if snapshot.lastActivity == 0 {
 		if created, ok := ISOToUnixMS(result.Created); ok {
 			result.Modified = ISOFromUnixMS(created)
-		} else if stat, err := f.Stat(); err == nil {
-			result.Modified = stat.ModTime().UTC().Format("2006-01-02T15:04:05.000Z")
+		} else {
+			result.Modified = ""
+			if stat, err := f.Stat(); err == nil && !stat.ModTime().Before(time.Unix(0, 0)) {
+				result.Modified = stat.ModTime().UTC().Format("2006-01-02T15:04:05.000Z")
+			}
 		}
 	}
 	// Only cache a certified full-prefix state; an open message clock is the signal that this fold is complete.
