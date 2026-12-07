@@ -90,11 +90,18 @@ func MapCodexEvent(event map[string]any) (MappedCodexEvent, *CodexStreamError) {
 		if code != "" {
 			codePtr = &code
 		}
-		statusRaw, _ := event["status_code"].(float64)
 		var status *uint16
-		if statusRaw > 0 {
-			v := uint16(statusRaw)
-			status = &v
+		switch n := event["status_code"].(type) {
+		case json.Number:
+			if value, err := strconv.ParseUint(string(n), 10, 64); err == nil {
+				v := uint16(value)
+				status = &v
+			}
+		case float64:
+			if n > 0 {
+				v := uint16(n)
+				status = &v
+			}
 		}
 		friendly := "Codex error: " + message
 		if message == "" {
@@ -113,7 +120,12 @@ func MapCodexEvent(event map[string]any) (MappedCodexEvent, *CodexStreamError) {
 			}
 			plan, _ := nested["plan_type"].(string)
 			var resets *int64
-			if n, ok := nested["resets_at"].(float64); ok {
+			switch n := nested["resets_at"].(type) {
+			case json.Number:
+				if v, err := n.Int64(); err == nil {
+					resets = &v
+				}
+			case float64:
 				v := int64(n)
 				resets = &v
 			}
