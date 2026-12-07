@@ -252,6 +252,18 @@ func PrepareWorkflowAdmission(host *SupervisorChildSessions, name string, data a
 	if err != nil {
 		return WorkflowAdmission{}, err
 	}
+	var orderedData json.RawMessage
+	if raw, ok := data.(json.RawMessage); ok {
+		orderedData, err = canonicalWorkflowInput(raw)
+		if err != nil {
+			return WorkflowAdmission{}, err
+		}
+		decoder := json.NewDecoder(bytes.NewReader(orderedData))
+		decoder.UseNumber()
+		if err := decoder.Decode(&data); err != nil {
+			return WorkflowAdmission{}, err
+		}
+	}
 	input, err := core.ParseWorkflowInput(data, workflow.InputFields, workflow.OutputFields)
 	if err != nil {
 		return WorkflowAdmission{}, err
@@ -291,6 +303,17 @@ func PrepareWorkflowAdmission(host *SupervisorChildSessions, name string, data a
 	dataJSON, err := json.Marshal(input)
 	if err != nil {
 		return WorkflowAdmission{}, err
+	}
+	if orderedData != nil {
+		var object types.OrderedObject
+		if err := json.Unmarshal(dataJSON, &object); err != nil {
+			return WorkflowAdmission{}, err
+		}
+		object.Set("data", orderedData)
+		dataJSON, err = json.Marshal(object)
+		if err != nil {
+			return WorkflowAdmission{}, err
+		}
 	}
 	policy, err := host.childPolicy(identity)
 	if err != nil {

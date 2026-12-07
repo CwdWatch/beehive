@@ -15,7 +15,12 @@ import (
 func TestWorkflowHostRunPreservesNumbers(t *testing.T) {
 	t.Setenv("OPENAI_API_KEY", "fixture")
 	dir := t.TempDir()
-	listener, err := net.Listen("unix", filepath.Join(dir, "s"))
+	socketDir, err := os.MkdirTemp("/dev/shm", "wf-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(socketDir) })
+	listener, err := net.Listen("unix", filepath.Join(socketDir, "s"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +88,7 @@ func TestWorkflowHostRunPreservesNumbers(t *testing.T) {
 		}
 		serverErr <- nil
 	}()
-	result, err := handler(core.HostRequestPayload{Data: json.RawMessage(`{"name":"fixture","input":{"value":9007199254740993,"nested":{"n":9007199254740995}}}`)})
+	result, err := handler(core.HostRequestPayload{Data: json.RawMessage(`{"name":"fixture","input":{"nested":{"z":2,"a":1,"n":9007199254740995},"value":9007199254740993}}`)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +96,7 @@ func TestWorkflowHostRunPreservesNumbers(t *testing.T) {
 		t.Fatal(err)
 	}
 	prompt := <-prompts
-	if !strings.Contains(prompt, `"value":9007199254740993`) || !strings.Contains(prompt, `"n":9007199254740995`) {
+	if !strings.Contains(prompt, `"data":{"nested":{"z":2,"a":1,"n":9007199254740995},"value":9007199254740993}`) {
 		t.Fatalf("input lost precision in prompt: %s", prompt)
 	}
 	if string(result) != `{"output":{"value":9007199254740993,"nested":{"n":9007199254740995}}}` {

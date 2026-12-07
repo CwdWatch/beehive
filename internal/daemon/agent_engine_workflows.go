@@ -57,6 +57,15 @@ func (e *AgentSessionEngine) registerWorkflowHostHandlers(handlers *core.HostReq
 		}
 		var output any
 		if !hasTarget || target == active {
+			var rawRequest struct {
+				Input json.RawMessage `json:"input"`
+			}
+			if err := json.Unmarshal(request.Data, &rawRequest); err != nil {
+				return nil, err
+			}
+			if len(rawRequest.Input) != 0 {
+				input = rawRequest.Input
+			}
 			value, err := host.RunWorkflow(context.Background(), name, input)
 			if err != nil {
 				return nil, err
