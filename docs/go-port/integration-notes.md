@@ -162,6 +162,13 @@ passed from the extracted tree, and the extracted `internal/types` tests
 passed with a short private temp directory. This did not run the full Go suite
 from the archive or exercise Python bootstrap.
 
+At `44da01999`, the Rust-free source archive verified as
+`6c574762ff1abe837e6d28031a2ae067afda902f210ac29cb9c4af634dedc34d`, and all
+40 bundled Python runtime files matched the pinned tree. Vet and the full Go
+suite passed from the extracted archive using a private existing Python
+runtime and a loopback-only network namespace. A blocking uv shim recorded
+no invocations. This did not verify first-time bootstrap.
+
 ## Cutover checklist
 
 This checklist maps to PLAN.md's Compatibility requirements. A checked item records
