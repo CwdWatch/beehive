@@ -3,6 +3,7 @@ package daemon
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"net"
 	"path/filepath"
 	"reflect"
@@ -114,6 +115,29 @@ func TestAcpSessionListCwdDoesNotCleanMissingPaths(t *testing.T) {
 	want := map[string]any{"jsonrpc": "2.0", "id": 1, "result": map[string]any{"sessions": []map[string]any{}, "nextCursor": "next"}}
 	if !reflect.DeepEqual(frame, want) {
 		t.Fatalf("got %#v, want %#v", frame, want)
+	}
+}
+
+type loadStateFailureBackend struct{ inheritedPauseFixture }
+
+func (*loadStateFailureBackend) ConnectionState(string) (map[string]any, error) {
+	return nil, errors.New("state unavailable")
+}
+
+func TestAcpEmptyLoadWithUnavailableStateReturnsEmptyConfigOptions(t *testing.T) {
+	binding := AcpDaemonBinding{SessionID: "saved", ActiveSessionID: "active"}
+	state := NewAcpDaemonState(binding)
+	sink := make(AcpFrameSink, 1)
+	if !AcpAdmitSession(1, nil, binding, nil, true, state, &loadStateFailureBackend{}, sink) {
+		t.Fatal("empty load admission failed")
+	}
+	frame, err := json.Marshal(<-sink)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = `{"id":1,"jsonrpc":"2.0","result":{"configOptions":[]}}`
+	if string(frame) != want {
+		t.Fatalf("got %s, want %s", frame, want)
 	}
 }
 

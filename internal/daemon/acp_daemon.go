@@ -456,7 +456,7 @@ func AcpAdmitSession(id any, params map[string]any, binding AcpDaemonBinding, hi
 		modelList = nil
 	}
 	liveState, stateErr := backend.ConnectionState(binding.ActiveSessionID)
-	var options []SessionConfigOption
+	options := []SessionConfigOption{}
 	if stateErr == nil {
 		options = AcpPickerOptionsFromState(liveState, modelList)
 	}
