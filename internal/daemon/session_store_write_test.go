@@ -63,3 +63,25 @@ func TestWindowedSessionStateAfterAppendAndHydration(t *testing.T) {
 		t.Fatalf("hydrated state = %v, want active", got)
 	}
 }
+
+func TestRustSessionHeaderSurvivesRewrite(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "session.jsonl")
+	original := `{"type":"session","version":3,"id":"fixture","timestamp":"2026-01-01T00:00:00.000Z","cwd":"/work","parentSession":"parent","rlmDepth":1,"git":{"repoUrl":"https://example.com/repo","commit":"abc","branch":"main"},"model":{"provider":"openai","id":"example"},"custom":true}` + "\n"
+	if err := os.WriteFile(path, []byte(original), 0600); err != nil {
+		t.Fatal(err)
+	}
+	store, err := OpenSessionFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Rewrite(); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != original {
+		t.Fatalf("rewrite = %s, want %s", got, original)
+	}
+}
