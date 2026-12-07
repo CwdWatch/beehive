@@ -80,7 +80,7 @@ func mcpSettings() (types.OrderedObject, string, error) {
 	m := types.NewOrderedObject()
 	b, e := os.ReadFile(p)
 	if e == nil {
-		if json.Unmarshal(b, &m) != nil {
+		if json.Unmarshal(b, &m) != nil || types.ValidateSerdeJSONNumbers(b) != nil {
 			return m, p, fmt.Errorf("invalid settings file: %s", p)
 		}
 	} else if !os.IsNotExist(e) {
@@ -158,10 +158,18 @@ func validMCPServerListings(servers map[string]json.RawMessage) bool {
 }
 
 func saveMCPSettings(m types.OrderedObject, p string) error {
+	for _, key := range m.Keys {
+		value, err := types.NormalizeSerdeJSONValue(m.Values[key])
+		if err != nil {
+			return err
+		}
+		m.Values[key] = value
+	}
 	b, e := json.MarshalIndent(m, "", "  ")
 	if e != nil {
 		return e
 	}
+	b = types.LiteralSerdeJSONEscapes(b)
 	if e = os.MkdirAll(filepath.Dir(p), 0700); e != nil {
 		return e
 	}

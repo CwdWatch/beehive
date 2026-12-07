@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"encoding/json"
 	"io"
 	"os"
@@ -162,6 +163,36 @@ func TestMCPManagementOutput(t *testing.T) {
 		errR.Close()
 		if code != tc.code || string(out) != tc.stdout || string(stderr) != tc.stderr {
 			t.Errorf("%q: got (%d, %q, %q), want (%d, %q, %q)", tc.args, code, out, stderr, tc.code, tc.stdout, tc.stderr)
+		}
+	}
+}
+
+func TestMCPMutationCanonicalizesNestedSettings(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv(EnvAgentDir, dir)
+	path := filepath.Join(dir, "settings.json")
+	input := `{"other":{"values":[1e0,-0,1.2300,"\u003c\u0026\u003e","\u2028"],"dup":1,"dup":2},"mcpServers":{"old":{"type":"http","url":"https://example.invalid"}}}`
+	if err := os.WriteFile(path, []byte(input), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"add", "new", "--", "<server>"}, {"remove", "old"}} {
+		if code := RunMCPManagementCommand(args); code != 0 {
+			t.Fatalf("%v returned %d", args, code)
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var settings types.OrderedObject
+		if err := json.Unmarshal(data, &settings); err != nil {
+			t.Fatal(err)
+		}
+		want := "{\n    \"values\": [\n      1.0,\n      -0.0,\n      1.23,\n      \"<&>\",\n      \"\u2028\"\n    ],\n    \"dup\": 2\n  }"
+		if got := string(settings.Values["other"]); got != want {
+			t.Fatalf("%v: other = %s, want %s", args, got, want)
+		}
+		if !bytes.Contains(data, []byte(`"command": "<server>"`)) {
+			t.Fatalf("%v: command not serialized as serde_json: %s", args, data)
 		}
 	}
 }
