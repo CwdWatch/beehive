@@ -112,7 +112,7 @@ def verify(binary: Path):
                 except ProcessLookupError:
                     pass
                 else:
-                    raise RuntimeError(f"session worker {worker} survived shutdown")
+                    raise RuntimeError(f"session worker PID {worker} still exists after shutdown")
             except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError) as error:
                 log.seek(0)
                 raise SystemExit(f"Packaged worker check failed: {error}\n{log.read()[-4000:]}") from error
