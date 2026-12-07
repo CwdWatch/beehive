@@ -47,3 +47,71 @@ func TestHostRequestStringValueRejectsNull(t *testing.T) {
 		t.Fatalf("hostRequestStringValue(null) = %q, %t", value, ok)
 	}
 }
+
+func TestHostConfigPreservesEmptyToolAllowlist(t *testing.T) {
+	config, err := ParseMcpServerConfig([]byte(`{"type":"stdio","command":"fixture","enabledTools":[]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	manager := NewMCPManager(MCPManagerOptions{GetUserServers: func() map[string]McpServerConfig {
+		return map[string]McpServerConfig{"fixture": config}
+	}})
+	var handlers HostRequestHandlers
+	manager.RegisterHostHandlers(&handlers)
+	handler, ok := handlers.Get("mcp.config")
+	if !ok {
+		t.Fatal("mcp.config not registered")
+	}
+	raw, err := handler(HostRequestPayload{Data: json.RawMessage(`{"server":"fixture"}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var result map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &result); err != nil {
+		t.Fatal(err)
+	}
+	if string(result["enabledTools"]) != "[]" {
+		t.Fatalf("config = %s; empty allowlist must reach the runtime", raw)
+	}
+}
+
+func TestDisabledUserServerInventoryAndConfig(t *testing.T) {
+	disabled := false
+	manager := NewMCPManager(MCPManagerOptions{GetUserServers: func() map[string]McpServerConfig {
+		return map[string]McpServerConfig{"fixture": {Type: "stdio", Command: "fixture", Enabled: &disabled}}
+	}})
+	found := false
+	for _, row := range manager.ConnectionRoster() {
+		if row.Server == "fixture" {
+			found = true
+			if row.Connected || row.Generic {
+				t.Fatalf("disabled roster row = %+v", row)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("disabled server missing from roster")
+	}
+	for _, view := range manager.ServiceCatalogConnectionViews(nil) {
+		if view.ConnectionID == "fixture" {
+			t.Fatalf("unexpected connection view = %+v", view)
+		}
+	}
+	var handlers HostRequestHandlers
+	manager.RegisterHostHandlers(&handlers)
+	handler, ok := handlers.Get("mcp.config")
+	if !ok {
+		t.Fatal("mcp.config not registered")
+	}
+	raw, err := handler(HostRequestPayload{Data: json.RawMessage(`{"server":"fixture"}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var config McpServerConfig
+	if err := json.Unmarshal(raw, &config); err != nil {
+		t.Fatal(err)
+	}
+	if config.IsEnabled() {
+		t.Fatalf("disabled config = %s", raw)
+	}
+}

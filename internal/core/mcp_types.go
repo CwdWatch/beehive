@@ -57,6 +57,21 @@ type AcpMcpServerConfig struct {
 func (m AcpMcpServerConfig) ServerName() string { return m.Name }
 func (m McpServerConfig) ServerType() string    { return m.Type }
 func (m McpServerConfig) IsEnabled() bool       { return m.Enabled == nil || *m.Enabled }
+func (m McpServerConfig) MarshalJSON() ([]byte, error) {
+	type plain McpServerConfig
+	var enabledTools, disabledTools *[]string
+	if m.EnabledTools != nil {
+		enabledTools = &m.EnabledTools
+	}
+	if m.DisabledTools != nil {
+		disabledTools = &m.DisabledTools
+	}
+	return json.Marshal(struct {
+		plain
+		EnabledTools  *[]string `json:"enabledTools,omitempty"`
+		DisabledTools *[]string `json:"disabledTools,omitempty"`
+	}{plain: plain(m), EnabledTools: enabledTools, DisabledTools: disabledTools})
+}
 func (m *McpServerConfig) UnmarshalJSON(data []byte) error {
 	type plain McpServerConfig
 	var v struct {
