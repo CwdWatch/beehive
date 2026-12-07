@@ -161,8 +161,18 @@ func OpenSessionFile(path string) (*SessionFile, error) {
 			} else {
 				var entry SessionStoreEntry
 				if json.Unmarshal(trimmed, &entry) == nil && entry.ID != "" && entry.Type != "" {
-					store.appendIndexedEntry(entry)
-					store.LeafID = entry.ID
+					validTimestamp := true
+					// Go accepts JSON null for a string; Rust's String does not.
+					if entry.Timestamp == "" {
+						var envelope struct {
+							Timestamp *string `json:"timestamp"`
+						}
+						validTimestamp = json.Unmarshal(trimmed, &envelope) == nil && envelope.Timestamp != nil
+					}
+					if validTimestamp {
+						store.appendIndexedEntry(entry)
+						store.LeafID = entry.ID
+					}
 				}
 			}
 		}
