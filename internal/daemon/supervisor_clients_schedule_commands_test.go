@@ -16,6 +16,90 @@ import (
 	"github.com/csmoke66/beehive/internal/types"
 )
 
+func TestCronCatalogListsAllWorkerSessionJobs(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "jobs.json")
+	jobs := []core.AgentCronJob{
+		{ID: "root-job", Status: core.JobStatusActive, ActiveSessionID: "root", SessionID: "saved-root", SessionFile: "/root.jsonl", Cwd: "/root", Prompt: "root", Schedule: core.AgentCronSchedule{Kind: core.ScheduleKindOnce, Expression: "in 1m"}, CreatedAt: "2026-01-01T00:00:00Z", UpdatedAt: "2026-01-01T00:00:00Z"},
+		{ID: "child-job", Status: core.JobStatusPaused, ActiveSessionID: "child", SessionID: "saved-child", SessionFile: "/child.jsonl", Cwd: "/child", Prompt: "child", Schedule: core.AgentCronSchedule{Kind: core.ScheduleKindOnce, Expression: "in 1m"}, CreatedAt: "2026-01-01T00:00:00Z", UpdatedAt: "2026-01-01T00:00:00Z"},
+	}
+	if err := core.WriteJobsState(path, core.CronJobsState{Jobs: jobs}); err != nil {
+		t.Fatal(err)
+	}
+	worker := NewResidentWorker("worker", WorkerDescriptor{Lifecycle: "ready", RootActiveSessionID: "root"}, "")
+	registry := NewSessionRegistry()
+	registry.Insert(worker)
+	supervisor := &Supervisor{registry: registry, passiveCatalog: &PassiveCatalog{AgentDir: dir}, subscribers: NewSessionSubscribers()}
+	epoch := worker.BeginConnection()
+	server, client := net.Pipe()
+	t.Cleanup(func() { _ = server.Close(); _ = client.Close() })
+	t.Cleanup(func() { supervisor.NoteWorkerConnectionLost(context.Background(), worker, epoch) })
+	if err := supervisor.InstallAuthenticatedWorkerConnection(context.Background(), worker, epoch, server, types.NewPrivateFrameReader(server, types.DefaultPrivateFrameLimits), false); err != nil {
+		t.Fatal(err)
+	}
+	worker.Transition(SessionCreated)
+	workerResult := make(chan error, 1)
+	go func() {
+		frame, ok, err := types.NewPrivateFrameReader(client, types.DefaultPrivateFrameLimits).ReadFrame()
+		if err != nil || !ok {
+			workerResult <- fmt.Errorf("read frame: %v", err)
+			return
+		}
+		var header struct {
+			RequestID string `json:"requestId"`
+		}
+		var payload map[string]any
+		if err = json.Unmarshal(frame.Header, &header); err == nil {
+			err = json.Unmarshal(frame.Payload, &payload)
+		}
+		if err != nil {
+			workerResult <- err
+			return
+		}
+		var selector *string
+		if value, ok := payload["activeSessionId"].(string); ok {
+			selector = &value
+		}
+		saved, err := core.NewAgentCronJobStore(path).List()
+		if err != nil {
+			workerResult <- err
+			return
+		}
+		selected := make([]core.AgentCronJob, 0)
+		for _, job := range saved {
+			if scheduledJobSelected(job, true, selector) {
+				selected = append(selected, job)
+			}
+		}
+		responseHeader, _ := json.Marshal(map[string]any{"outboundType": "response", "requestId": header.RequestID, "ok": true})
+		responsePayload, _ := json.Marshal(map[string]any{"id": header.RequestID, "command": "cron_list", "success": true, "data": map[string]any{"jobs": selected}})
+		encoded, err := types.EncodePrivateFrame(responseHeader, responsePayload, types.DefaultPrivateFrameLimits)
+		if err == nil {
+			_, err = client.Write(encoded)
+		}
+		workerResult <- err
+	}()
+	request := clientCommandContext{ctx: context.Background(), envelope: ParsedDaemonCommand{ID: "request", Type: "cron_list", Command: json.RawMessage(`{}`)}}
+	result, handled := supervisor.executeScheduleClientCommand(request)
+	if !handled || len(result.Frames) != 1 {
+		t.Fatalf("result=%+v handled=%v", result, handled)
+	}
+	if err := <-workerResult; err != nil {
+		t.Fatal(err)
+	}
+	var response struct {
+		Data struct {
+			Jobs []core.AgentCronJob `json:"jobs"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(result.Frames[0], &response); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(response.Data.Jobs, jobs) {
+		t.Fatalf("jobs=%+v want %+v", response.Data.Jobs, jobs)
+	}
+}
+
 func TestContextHealthThresholdMustBeFiniteAndNonnegative(t *testing.T) {
 	for _, value := range []float64{-1, math.Inf(1), math.Inf(-1), math.NaN()} {
 		if validContextHealthThreshold(&value) {

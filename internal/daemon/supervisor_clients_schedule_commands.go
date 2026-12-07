@@ -74,7 +74,7 @@ func (s *Supervisor) executeScheduleClientCommand(request clientCommandContext) 
 				jobs = append(jobs, snapshot.Jobs...)
 				continue
 			}
-			payload, _ := json.Marshal(map[string]any{"type": "cron_list", "activeSessionId": worker.DescriptorSnapshot().RootActiveSessionID, "includeInactive": true})
+			payload, _ := json.Marshal(map[string]any{"type": "cron_list", "includeInactive": true})
 			reply, err := s.RouteCommandReady(request.ctx, worker, "cron_list", payload, 5*time.Second, ClientRequest)
 			if err != nil {
 				continue
