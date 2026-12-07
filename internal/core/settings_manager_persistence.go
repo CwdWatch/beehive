@@ -71,7 +71,7 @@ func (m *SettingsManager) persistGlobalFields(fields []string) error {
 			failure = err
 			return nil
 		}
-		content := settingsJSONUnescapeHTML(data)
+		content := settingsJSONUnescapeSerde(data)
 		saved = &document
 		return &content
 	})
@@ -111,7 +111,7 @@ func (m *SettingsManager) persistScopeField(scope SettingsScope, field string, v
 			failure = err
 			return nil
 		}
-		content := settingsJSONUnescapeHTML(data)
+		content := settingsJSONUnescapeSerde(data)
 		return &content
 	})
 	if err != nil {
@@ -123,8 +123,8 @@ func (m *SettingsManager) persistScopeField(scope SettingsScope, field string, v
 	}
 }
 
-// Go's JSON encoder escapes HTML characters, while serde_json writes them literally.
-func settingsJSONUnescapeHTML(data []byte) string {
+// Go escapes HTML characters and Unicode separators; serde_json writes them literally.
+func settingsJSONUnescapeSerde(data []byte) string {
 	var result strings.Builder
 	for i := 0; i < len(data); i++ {
 		if data[i] == '\\' && i+1 < len(data) {
@@ -140,6 +140,14 @@ func settingsJSONUnescapeHTML(data []byte) string {
 					continue
 				case `\u0026`:
 					result.WriteByte('&')
+					i += 5
+					continue
+				case `\u2028`:
+					result.WriteRune('\u2028')
+					i += 5
+					continue
+				case `\u2029`:
+					result.WriteRune('\u2029')
 					i += 5
 					continue
 				}

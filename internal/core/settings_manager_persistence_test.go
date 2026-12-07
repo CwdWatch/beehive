@@ -24,6 +24,21 @@ func TestSettingsPersistencePreservesUnicodeAndLiteralHTML(t *testing.T) {
 	}
 }
 
+func TestSettingsPersistenceUnicodeSeparatorsAndLiteralEscapes(t *testing.T) {
+	manager, storage := newInteractiveSettings(t, `{"future":"\u2028\u2029 \\u2028 \\u2029"}`, `{}`)
+	if err := manager.SetDefaultProvider("a\u2028b\u2029c"); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := storage.Read(SettingsScopeGlobal)
+	if err != nil || raw == nil {
+		t.Fatalf("read settings: raw=%v err=%v", raw, err)
+	}
+	want := "{\n  \"future\": \"\u2028\u2029 \\\\u2028 \\\\u2029\",\n  \"defaultProvider\": \"a\u2028b\u2029c\"\n}"
+	if *raw != want {
+		t.Fatalf("persisted settings = %q, want %q", *raw, want)
+	}
+}
+
 func TestSettingsSaveMovesExistingSkillsLikeRustMigration(t *testing.T) {
 	manager, storage := newInteractiveSettings(t, `{"first":1,"skills":["dir"],"middle":2,"last":3}`, `{}`)
 	if err := manager.SetTransport(TransportSSE); err != nil {
