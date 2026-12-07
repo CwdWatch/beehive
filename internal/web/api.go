@@ -108,19 +108,16 @@ func (s *appState) settings(w http.ResponseWriter, r *http.Request) {
 			m[k] = v
 		}
 	}
-	if e = os.MkdirAll(s.options.AgentDir, 0700); e == nil {
-		var b []byte
-		b, e = json.MarshalIndent(m, "", "  ")
+	b, e := json.MarshalIndent(m, "", "  ")
+	if e == nil {
+		tmp := p + ".web-tmp"
+		e = os.WriteFile(tmp, b, 0600)
 		if e == nil {
-			tmp := p + ".web-tmp"
-			e = os.WriteFile(tmp, b, 0600)
-			if e == nil {
-				e = os.Rename(tmp, p)
-			}
+			e = os.Rename(tmp, p)
 		}
 	}
 	if e != nil {
-		http.Error(w, e.Error(), 500)
+		writeIOError(w, e, http.StatusInternalServerError)
 		return
 	}
 	writeJSON(w, m)
