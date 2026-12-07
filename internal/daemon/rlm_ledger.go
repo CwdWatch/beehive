@@ -384,6 +384,10 @@ func (l *RLMChildLedger) FamilyEdges(roots []string) ([]RlmLedgerEdge, error) {
 
 // Append writes one v1 record as a single O_APPEND write.
 func (l *RLMChildLedger) Append(record map[string]any) error {
+	return l.appendRecord(record, record)
+}
+
+func (l *RLMChildLedger) appendRecord(record map[string]any, wire any) error {
 	l.seedOnce()
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -428,7 +432,7 @@ func (l *RLMChildLedger) Append(record map[string]any) error {
 		}
 		record["parent"], record["child"] = CanonicalSessionPath(parent), canonicalChild
 	}
-	payload, err := json.Marshal(record)
+	payload, err := json.Marshal(wire)
 	if err != nil {
 		return err
 	}
@@ -907,18 +911,29 @@ func (l *RLMChildLedger) AppendRenameByChildPath(childFile, name string) error {
 	return nil
 }
 
+type deleteLedgerRecord struct {
+	Version int    `json:"v"`
+	Op      string `json:"op"`
+	At      string `json:"at"`
+	ChildID string `json:"childId"`
+	Child   string `json:"child"`
+	Reason  string `json:"reason"`
+	Usage   any    `json:"usage,omitempty"`
+}
+
 func (l *RLMChildLedger) AppendDelete(childID, childFile string, reason RlmLedgerDeleteReason) error {
 	if reason != RlmLedgerDeleteUser && reason != RlmLedgerDeleteParentTeardown && reason != RlmLedgerDeleteRevoked && reason != RlmLedgerDeleteGC {
 		return fmt.Errorf("invalid RLM ledger delete reason %q", reason)
 	}
-	return l.Append(map[string]any{"op": "delete", "at": NowISO(), "childId": childID, "child": childFile, "reason": string(reason)})
+	record := deleteLedgerRecord{Version: 1, Op: "delete", At: NowISO(), ChildID: childID, Child: childFile, Reason: string(reason)}
+	return l.appendRecord(map[string]any{}, record)
 }
 
 func (l *RLMChildLedger) AppendDeleteWithUsage(childID, childFile string, reason RlmLedgerDeleteReason, usage *SessionUsageSummary, byModel []ModelUsageSummary) error {
 	if reason != RlmLedgerDeleteUser && reason != RlmLedgerDeleteParentTeardown && reason != RlmLedgerDeleteRevoked && reason != RlmLedgerDeleteGC {
 		return fmt.Errorf("invalid RLM ledger delete reason %q", reason)
 	}
-	record := map[string]any{"op": "delete", "at": NowISO(), "childId": childID, "child": childFile, "reason": string(reason)}
+	record := deleteLedgerRecord{Version: 1, Op: "delete", At: NowISO(), ChildID: childID, Child: childFile, Reason: string(reason)}
 	if usage != nil && usage.Cost >= 0 && !math.Signbit(usage.Cost) && !math.IsNaN(usage.Cost) && !math.IsInf(usage.Cost, 0) {
 		type modelSnapshot struct {
 			Provider   string          `json:"provider"`
@@ -941,9 +956,9 @@ func (l *RLMChildLedger) AppendDeleteWithUsage(childID, childFile string, reason
 			}
 			snapshot.ByModel = &models
 		}
-		record["usage"] = snapshot
+		record.Usage = snapshot
 	}
-	return l.Append(record)
+	return l.appendRecord(map[string]any{}, record)
 }
 
 func (l *RLMChildLedger) TombstoneChildPathWithUsage(path string, reason RlmLedgerDeleteReason, usage *SessionUsageSummary, byModel []ModelUsageSummary) (int, error) {
