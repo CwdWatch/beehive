@@ -33,3 +33,21 @@ func TestStreamFlatTreePreservesExactScalarNumbers(t *testing.T) {
 		t.Fatalf("streamed timestamp = %q", got)
 	}
 }
+
+func TestOpenPathToSkipsRowsWithoutLinkType(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "session.jsonl")
+	body := `{"type":"session","id":"session"}` + "\n" +
+		`{"id":"broken","parentId":null}` + "\n" +
+		`{"type":"message","id":"child","parentId":"broken","timestamp":"2026-01-01T00:00:00Z"}` + "\n"
+	if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+		t.Fatal(err)
+	}
+	store := &SessionFile{Path: path}
+	got, err := store.openPathTo("broken")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != nil {
+		t.Fatalf("invalid link row returned a path: %+v", got)
+	}
+}

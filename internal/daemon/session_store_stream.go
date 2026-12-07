@@ -18,6 +18,22 @@ type sessionRowLinks struct {
 	Type     string  `json:"type"`
 }
 
+func (row *sessionRowLinks) UnmarshalJSON(data []byte) error {
+	var links struct {
+		ID       *string `json:"id"`
+		ParentID *string `json:"parentId"`
+		Type     *string `json:"type"`
+	}
+	if err := json.Unmarshal(data, &links); err != nil {
+		return err
+	}
+	if links.ID == nil || links.Type == nil {
+		return fmt.Errorf("session row missing id or type")
+	}
+	row.ID, row.ParentID, row.Type = *links.ID, links.ParentID, *links.Type
+	return nil
+}
+
 func forEachSessionRow[T any](path string, visit func(T) error) error {
 	f, err := os.Open(path)
 	if err != nil {
