@@ -2,6 +2,8 @@ package core
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -50,5 +52,25 @@ func TestSettingsStringListsRejectNullElements(t *testing.T) {
 		if string(fields["future"]) != "true" {
 			t.Errorf("%s: lost unknown field: %s", key, out)
 		}
+	}
+}
+
+func TestSettingsNullMarkdownMigrationPersistsRustOrder(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "settings.json")
+	if err := os.WriteFile(path, []byte(`{"markdown":null,"transport":"auto","future":1}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	manager := CreateSettingsManager(dir, dir)
+	if err := manager.SetTransport(TransportSSE); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "{\n  \"future\": 1,\n  \"transport\": \"sse\"\n}"
+	if string(got) != want {
+		t.Fatalf("persisted settings = %s, want %s", got, want)
 	}
 }

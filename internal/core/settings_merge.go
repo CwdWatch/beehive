@@ -145,7 +145,16 @@ func migrateSettingsDocument(document *types.OrderedObject) {
 	if markdown, ok := document.Values["markdown"]; ok {
 		var object types.OrderedObject
 		if json.Unmarshal(markdown, &object) != nil {
-			deleteSettingsField(document, "markdown")
+			// serde_json Map::remove swaps the last key into the removed slot.
+			for i, key := range document.Keys {
+				if key == "markdown" {
+					last := len(document.Keys) - 1
+					document.Keys[i] = document.Keys[last]
+					document.Keys = document.Keys[:last]
+					break
+				}
+			}
+			delete(document.Values, "markdown")
 		}
 	}
 }
