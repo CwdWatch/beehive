@@ -329,8 +329,9 @@ func (p *IpythonKernelProvisioner) startKernel(boot *provisionerBoot) (*ReplKern
 		return nil, err
 	}
 	if result.Status != ExecuteStatusOK {
+		err := bootstrapFailure(result, p.disposeSignal.IsAborted())
 		p.shutdownFailedBoot(m, boot)
-		return nil, fmt.Errorf("Failed to initialize rlm runtime in the Python kernel: %s", result.Stderr)
+		return nil, err
 	}
 	if snapshotExists {
 		m.markRestoredNamespaceFresh()
@@ -344,6 +345,24 @@ func (p *IpythonKernelProvisioner) startKernel(boot *provisionerBoot) (*ReplKern
 	}
 	p.publishBootRestore(boot, snapshotExists, restore)
 	return m, nil
+}
+
+func bootstrapFailure(result ExecuteResult, disposed bool) error {
+	InvalidateRuntimeProbeCache()
+	details := []string{}
+	if result.Stderr != "" {
+		details = append(details, result.Stderr)
+	}
+	if result.Error != nil {
+		traceback := strings.Join(result.Error.Traceback, "\n")
+		if traceback != "" {
+			details = append(details, traceback)
+		}
+	}
+	if result.Status == ExecuteStatusAborted && !disposed {
+		return fmt.Errorf("Failed to initialize rlm runtime in the Python kernel: the runtime bootstrap did not finish within %dms:\n%s", BOOTSTRAP_EXECUTION_TIMEOUT_MS, strings.Join(details, "\n"))
+	}
+	return fmt.Errorf("Failed to initialize rlm runtime in the Python kernel:\n%s", strings.Join(details, "\n"))
 }
 
 // publishBootRestore reports the outcome only after a successful bootstrap.

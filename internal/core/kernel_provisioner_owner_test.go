@@ -1,12 +1,40 @@
 package core
 
 import (
+	"fmt"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 )
+
+func TestBootstrapFailureReportsTracebackAndInvalidatesProbe(t *testing.T) {
+	cacheFile := filepath.Join(t.TempDir(), "probe")
+	if err := os.WriteFile(cacheFile, []byte("cached"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	runtimeProbeMemo.Lock()
+	runtimeProbeMemo.paths["test"] = cacheFile
+	runtimeProbeMemo.Unlock()
+	err := bootstrapFailure(ExecuteResult{Status: ExecuteStatusError, Stderr: "stderr", Error: &KernelErrorInfo{Traceback: []string{"frame", "exception"}}}, false)
+	if got, want := err.Error(), "Failed to initialize rlm runtime in the Python kernel:\nstderr\nframe\nexception"; got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+	if _, err := os.Stat(cacheFile); !os.IsNotExist(err) {
+		t.Fatalf("probe cache file remains: %v", err)
+	}
+	err = bootstrapFailure(ExecuteResult{Status: ExecuteStatusAborted}, false)
+	if !strings.Contains(err.Error(), fmt.Sprintf("did not finish within %dms", BOOTSTRAP_EXECUTION_TIMEOUT_MS)) {
+		t.Fatalf("missing timeout explanation: %v", err)
+	}
+	err = bootstrapFailure(ExecuteResult{Status: ExecuteStatusAborted}, true)
+	if strings.Contains(err.Error(), "did not finish within") {
+		t.Fatalf("dispose was reported as timeout: %v", err)
+	}
+}
 
 func TestKernelBootConcurrencyOverride(t *testing.T) {
 	t.Setenv("BEEHIVE_MAX_CONCURRENT_KERNEL_BOOTS", "")
