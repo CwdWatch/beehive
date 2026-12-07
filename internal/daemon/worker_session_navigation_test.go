@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -63,9 +64,16 @@ func TestContextTreeWindowPreservesEmptyLeafSelection(t *testing.T) {
 			if !response.Success {
 				t.Fatalf("context tree failed: %#v", response)
 			}
-			usage := response.Data.(map[string]any)["contextUsage"].(map[string]any)
+			usage := response.Data.(map[string]any)["contextUsage"].(contextUsageWire)
 			if usage["tokens"] != tc.input {
 				t.Fatalf("context usage = %#v, want tokens %d", usage, tc.input)
+			}
+			if tc.name == "cleared" {
+				encoded := string(marshalDaemonResponse(response))
+				want := `"contextUsage":{"tokens":0,"contextWindow":128000,"percent":0.0}`
+				if !strings.Contains(encoded, want) {
+					t.Fatalf("context usage wire = %s, want %s", encoded, want)
+				}
 			}
 		})
 	}

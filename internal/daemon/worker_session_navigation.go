@@ -510,7 +510,7 @@ func (w *Worker) HandleGetContextTree() DaemonResponse {
 		}
 	}
 	if contextUsage != nil {
-		tree["contextUsage"] = contextUsage
+		tree["contextUsage"] = contextUsageWire(contextUsage)
 	}
 	if byModel != nil {
 		tree["ownUsageByModel"] = byModel

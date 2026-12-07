@@ -225,6 +225,8 @@ func cloneContextTreeValue(value any) any {
 	switch value := value.(type) {
 	case map[string]any:
 		return cloneContextNode(value)
+	case contextUsageWire:
+		return contextUsageWire(cloneContextNode(value))
 	case []any:
 		out := make([]any, len(value))
 		for i, item := range value {

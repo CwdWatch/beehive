@@ -218,8 +218,8 @@ func attachConnectionState(captured attachInputSnapshot) any {
 		ScopedModels: append([]json.RawMessage{}, core.ScopedModels...), ActiveToolNames: []string{},
 	}
 	if inputs.modelContextWindow != nil && core.Store != nil {
-		if usage := SessionStats(core.Store, inputs.modelContextWindow)["contextUsage"]; usage != nil {
-			state.ContextUsage = rawJSON(usage)
+		if usage := StoreContextUsage(core.Store, inputs.modelContextWindow); usage != nil {
+			state.ContextUsage = rawJSON(contextUsageWire(usage))
 		}
 	}
 	if core.Store != nil {

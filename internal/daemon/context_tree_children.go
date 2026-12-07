@@ -161,7 +161,7 @@ func loadContextTreeChildWithPath(artifactsRoot, childDir string, registry *core
 	if provider, model, ok := branchModel(branch); ok {
 		node["model"] = map[string]any{"provider": provider, "id": model}
 		if usage := StoreContextUsage(store, contextWindowOf(registry, provider, model)); usage != nil {
-			node["contextUsage"] = usage
+			node["contextUsage"] = contextUsageWire(usage)
 		}
 	}
 	if byModel != nil {

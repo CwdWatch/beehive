@@ -48,8 +48,8 @@ func (w *Worker) HandleGetConnectionState() DaemonResponse {
 		ActiveToolNames:         []string{},
 	}
 	if contextWindow != nil && core.Store != nil {
-		if usage := SessionStats(core.Store, contextWindow)["contextUsage"]; usage != nil {
-			state.ContextUsage = rawJSON(usage)
+		if usage := StoreContextUsage(core.Store, contextWindow); usage != nil {
+			state.ContextUsage = rawJSON(contextUsageWire(usage))
 		}
 	}
 	if core.Store != nil {

@@ -9,6 +9,19 @@ import (
 	"github.com/csmoke66/beehive/internal/core"
 )
 
+func TestContextUsageWire(t *testing.T) {
+	window := uint64(100)
+	branch := []SessionStoreEntry{{Type: "compaction"}}
+	usage := ContextUsage(branch, &window)
+	raw, err := json.Marshal(contextUsageWire(usage))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := string(raw), `{"tokens":null,"contextWindow":100,"percent":null}`; got != want {
+		t.Fatalf("context usage = %s, want %s", got, want)
+	}
+}
+
 func TestSessionStatsCountsAndContextUsage(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "stats.jsonl")
 	data := `{"type":"session","id":"stats-id","timestamp":"t","cwd":"/tmp"}

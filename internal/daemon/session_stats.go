@@ -98,6 +98,22 @@ func estimateContext(messages []json.RawMessage, anchor int) uint64 {
 	return tokens
 }
 
+// contextUsageWire preserves serde_json's field order and float representation at wire boundaries.
+type contextUsageWire map[string]any
+
+func (usage contextUsageWire) MarshalJSON() ([]byte, error) {
+	var percent *json.Number
+	if value, ok := usage["percent"].(float64); ok {
+		number := json.Number(types.FormatSerdeJSONFloat(value))
+		percent = &number
+	}
+	return json.Marshal(struct {
+		Tokens        any          `json:"tokens"`
+		ContextWindow any          `json:"contextWindow"`
+		Percent       *json.Number `json:"percent"`
+	}{usage["tokens"], usage["contextWindow"], percent})
+}
+
 // ContextUsage estimates the active branch context load; unknown windows omit it.
 func ContextUsage(branch []SessionStoreEntry, contextWindow *uint64) map[string]any {
 	if contextWindow == nil || *contextWindow == 0 {

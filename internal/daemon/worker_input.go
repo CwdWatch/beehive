@@ -1159,7 +1159,11 @@ func (w *Worker) HandleGetSessionStats() DaemonResponse {
 		return responseFailure(nil, command, "Session is still initializing", nil)
 	}
 
-	return responseSuccess(nil, command, SessionStats(w.Core.Store, window))
+	stats := SessionStats(w.Core.Store, window)
+	if usage, ok := stats["contextUsage"].(map[string]any); ok {
+		stats["contextUsage"] = contextUsageWire(usage)
+	}
+	return responseSuccess(nil, command, stats)
 }
 
 // HandleGetMessages returns the persisted transcript or a bounded branch page.
