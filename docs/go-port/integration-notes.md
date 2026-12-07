@@ -221,10 +221,13 @@ source and release policy. Record those separately against the same candidate.
   parsed JSON for `list --all --json` and `sessions --all --json` with a saved
   version-3 session. `schedule list --json` also returned an empty job list
   in all four combinations. No worker started.
-- [ ] Saved-session list JSON is not byte-identical: the Go supervisor sorts
-  row keys, and the Go CLI also sorts rows received from the Rust supervisor.
-  Verify that path and the remaining RPC, MCP, provider HTTP, and web protocol
-  variants, including cross-binary commands that attach to or manage sessions.
+- [x] At `9f6e2a711`, all eight `list --all --json` and `sessions --all --json`
+  runs across the four Rust/Go client and supervisor combinations produced
+  byte-identical stdout, empty stderr, and exit status 0 for one fixed saved
+  session. The prebuilt Rust binary was unchanged. This does not cover live or
+  attached sessions, or all JSON values.
+- [ ] Verify the remaining RPC, MCP, provider HTTP, and web protocol variants,
+  including cross-binary commands that attach to or manage sessions.
 
 ### Python runtime and web
 
