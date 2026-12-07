@@ -35,6 +35,48 @@ func TestHandleAttachFiltersRoutedClientCapabilities(t *testing.T) {
 	}
 }
 
+func TestHandleAttachEmptyStoreMessagesAndReplay(t *testing.T) {
+	w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
+	w.Core.Created = true
+	w.Core.Store = &SessionFile{}
+	w.Core.Generation = "generation"
+	w.Core.LastEventSequence = 4
+	response := w.HandleAttach(json.RawMessage(`{"capabilities":[],"resumeCursor":{"generation":"generation","sequence":4}}`))
+	if !response.Success {
+		t.Fatalf("attach failed: %#v", response)
+	}
+	encoded, err := json.Marshal(response.Data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var data map[string]json.RawMessage
+	if err := json.Unmarshal(encoded, &data); err != nil {
+		t.Fatal(err)
+	}
+	var snapshot map[string]json.RawMessage
+	if err := json.Unmarshal(data["snapshot"], &snapshot); err != nil {
+		t.Fatal(err)
+	}
+	for _, messages := range []json.RawMessage{data["messages"], snapshot["messages"]} {
+		if string(messages) != `[]` {
+			t.Errorf("empty messages = %s, want []", messages)
+		}
+	}
+	for _, cursor := range []json.RawMessage{data["lastEventCursor"], snapshot["lastEventCursor"]} {
+		if string(cursor) != `{"generation":"generation","sequence":4}` {
+			t.Errorf("cursor = %s", cursor)
+		}
+	}
+	for _, key := range []string{"historyBeforeEntryId", "lastUserPromptMs"} {
+		if _, present := snapshot[key]; present {
+			t.Errorf("empty window unexpectedly has %s", key)
+		}
+	}
+	if string(data["replay"]) != `{"status":"complete","fromSequence":4,"toSequence":4,"fromCursor":{"generation":"generation","sequence":4},"toCursor":{"generation":"generation","sequence":4}}` {
+		t.Errorf("replay = %s", data["replay"])
+	}
+}
+
 func TestConnectionReleaseDropsAllItsAttaches(t *testing.T) {
 	for _, token := range []string{"token", ""} {
 		w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)

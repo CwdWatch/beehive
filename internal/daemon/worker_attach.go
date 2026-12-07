@@ -46,6 +46,9 @@ func (w *Worker) attachInputsCapture(clientCaps []string) attachInputSnapshot {
 				}
 			} else if core.Store != nil {
 				messages = core.Store.Messages()
+				if messages == nil {
+					messages = []json.RawMessage{}
+				}
 			}
 		}
 		connection := details.capture(w.Engine, w.userBash)
