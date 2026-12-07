@@ -99,7 +99,7 @@ type RefinementResult struct {
 	HarnessStatePath string                  `json:"harnessStatePath"`
 	RollbackOf       *string                 `json:"rollbackOf,omitempty"`
 	Scope            *HarnessScope           `json:"scope,omitempty"`
-	CreatedAt        string                  `json:"createdAt"`
+	CreatedAt        string                  `json:"createdAt,omitempty"`
 }
 
 func EmptyHarnessState() HarnessState {
