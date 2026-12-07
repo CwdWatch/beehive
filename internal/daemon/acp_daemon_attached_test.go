@@ -389,3 +389,29 @@ func TestAttachedHeartbeatChangeIsNotAttributedToActivePrompt(t *testing.T) {
 		t.Fatalf("heartbeat metadata = %#v, want turn 0 and heartbeatsChanged", meta)
 	}
 }
+
+func TestAttachedFetchHistoryMissingMessagesIsEmpty(t *testing.T) {
+	for _, data := range []any{nil, map[string]any{}, map[string]any{"messages": "not an array"}} {
+		client, server := net.Pipe()
+		link := newAttachedDaemonLink(client)
+		done := make(chan error, 1)
+		go func() {
+			defer server.Close()
+			var request map[string]any
+			if err := json.NewDecoder(server).Decode(&request); err != nil {
+				done <- err
+				return
+			}
+			done <- json.NewEncoder(server).Encode(map[string]any{"type": "response", "id": request["id"], "success": true, "data": data})
+		}()
+		backend := &attachedAcpBackend{link: link}
+		history, err := backend.fetchHistory("active")
+		if err != nil || len(history) != 0 {
+			t.Errorf("data %#v: history = %#v, error = %v; want empty history", data, history, err)
+		}
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		_ = link.Close()
+	}
+}

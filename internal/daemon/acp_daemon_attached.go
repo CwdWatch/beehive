@@ -643,15 +643,8 @@ func (b *attachedAcpBackend) fetchHistory(activeSessionID string) ([]map[string]
 	if err != nil {
 		return nil, err
 	}
-	response, err := attachedResponseMap(data)
-	if err != nil {
-		return nil, err
-	}
-	rows, ok := response["messages"].([]any)
-	if !ok {
-		return nil, errors.New("daemon message response has no messages array")
-	}
-	return attachedMaps(rows), nil
+	response, _ := attachedMap(data)
+	return attachedMaps(response["messages"]), nil
 }
 
 func (b *attachedAcpBackend) Prompt(sessionID, admissionID, text string, images []AcpImageBlock) (<-chan map[string]any, AcpPromptResponse, error) {
