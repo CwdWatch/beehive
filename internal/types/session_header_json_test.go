@@ -53,6 +53,22 @@ func TestSessionHeaderReuseClearsOptionalFields(t *testing.T) {
 	}
 }
 
+func TestLabelUnknownMetadataUsesSerdeJSONNumberFormatting(t *testing.T) {
+	var entry FileEntry
+	input := `{"type":"label","targetId":"node","future":1e2}`
+	if err := json.Unmarshal([]byte(input), &entry); err != nil {
+		t.Fatal(err)
+	}
+	got, err := json.Marshal(entry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"type":"label","targetId":"node","id":null,"parentId":null,"timestamp":null,"future":100.0}`
+	if string(got) != want {
+		t.Fatalf("got %s, want %s", got, want)
+	}
+}
+
 func TestHeaderAndLabelFileEntryCanonicalization(t *testing.T) {
 	cases := []struct {
 		input, want string
