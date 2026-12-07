@@ -368,7 +368,7 @@ func (d WorkerProcessDescriptor) MarshalJSON() ([]byte, error) {
 // the synced replacement path.
 func PersistWorkerProcessDescriptor(path string, descriptor WorkerProcessDescriptor, durability WorkerSpawnDurability) error {
 	descriptor.UpdatedAt = time.Now().UTC().Format("2006-01-02T15:04:05.000Z")
-	content, err := json.MarshalIndent(descriptor, "", "  ")
+	content, err := marshalWorkerDescriptorPretty(descriptor)
 	if err != nil {
 		return fmt.Errorf("serialize worker descriptor: %w", err)
 	}

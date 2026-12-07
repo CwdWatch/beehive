@@ -121,15 +121,23 @@ func writeFileAtomic(path string, content []byte, syncMode TempSync) error {
 }
 func PersistWorker(path string, d WorkerDescriptor) error {
 	d.UpdatedAt = time.Now().UTC().Format("2006-01-02T15:04:05.000Z")
-	data, err := marshalSessionLine(workerProcessDescriptor(d))
+	data, err := marshalWorkerDescriptorPretty(workerProcessDescriptor(d))
 	if err != nil {
 		return err
 	}
+	return WriteFileAtomic(path, data)
+}
+
+func marshalWorkerDescriptorPretty(d WorkerProcessDescriptor) ([]byte, error) {
+	data, err := marshalSessionLine(d)
+	if err != nil {
+		return nil, err
+	}
 	var pretty bytes.Buffer
 	if err := json.Indent(&pretty, data, "", "  "); err != nil {
-		return err
+		return nil, err
 	}
-	return WriteFileAtomic(path, pretty.Bytes())
+	return pretty.Bytes(), nil
 }
 func workerProcessDescriptor(d WorkerDescriptor) WorkerProcessDescriptor {
 	ccMap := types.NewOrderedObject()
