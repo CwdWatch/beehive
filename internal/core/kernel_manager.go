@@ -238,7 +238,20 @@ func (m *ReplKernelManager) factoryActivity(action string, runID, specID *string
 	}
 	select {
 	case result := <-reply:
-		return result, nil
+		fields := rawObject(result)
+		status, ok := kernelRawString(fields, "status")
+		if !ok || status != "ok" {
+			reason, ok := kernelRawString(fields, "reason")
+			if !ok {
+				reason = "Kernel factory activity failed"
+			}
+			return nil, fmt.Errorf("%s", reason)
+		}
+		value, ok := fields["result"]
+		if !ok {
+			return nil, fmt.Errorf("Kernel factory activity reply carried no result")
+		}
+		return value, nil
 	case <-time.After(bound):
 		m.inner.guardedMu.Lock()
 		delete(m.inner.guarded.factoryActivityWaiters, id)
