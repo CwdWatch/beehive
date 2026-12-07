@@ -191,6 +191,18 @@ The first result's cause was not established. The Python check used uv
 0.13.12, a seeded cache, and private CPython 3.11.16. This was not an
 empty-cache bootstrap, browser run, hosted native run, or published release.
 
+At `a0d6a32e47ce7b8a99065e20be8668e5423d1425`, one local Linux x86-64 `1.2.3`
+archive built with `make package` verified as
+`7a4a149298124af461773cf04136532162b5602ab885e2b3d042810e70cdb956`.
+All 24 shipped Python runtime files and 12 dependency notices matched the
+pinned tree byte for byte. The supervised-worker and packaged Python checks
+passed from the same extraction in a private network namespace. Python used
+uv 0.13.12, a seeded cache, and private CPython 3.11.16. With only loopback
+enabled, both Chromium scripts passed against that same extracted binary:
+daemon restart recovery, browser-owned `--no-session` cleanup, and direct
+and alternate saved-session continuation. This combines local evidence on
+one archive, not empty-cache bootstrap, hosted native, or publication proof.
+
 ## Cutover checklist
 
 This checklist maps to PLAN.md's Compatibility requirements. A checked item records
