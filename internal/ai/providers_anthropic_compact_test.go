@@ -51,6 +51,25 @@ func TestParseAnthropicCompactionReplyIgnoresWronglyTypedFields(t *testing.T) {
 	}
 }
 
+func TestAnthropicCompactionReplayPreservesNestedProviderState(t *testing.T) {
+	const payload = `{"type":"compaction","content":"summary","state":{"z":9007199254740993,"a":1}}`
+	model := Model{ID: "claude-opus-4-6", Provider: "anthropic"}
+	replay, err := json.Marshal(types.RemoteCompactionReplay{Remote: types.RemoteCompaction{Provider: model.Provider, Model: model.ID, Payload: json.RawMessage(payload)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	context := Context{Messages: []types.Message{{Role: "user", User: &types.UserMessage{Content: types.UserContent{Text: "summary"}, Rest: types.OrderedObject{Values: map[string]json.RawMessage{types.RemoteCompactionKey: replay}}}}}}
+	messages := ConvertMessages(&context, &model, false, nil)
+	got, err := json.Marshal(messages)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `[{"content":[` + payload + `],"role":"assistant"}]`
+	if string(got) != want {
+		t.Fatalf("got %s, want %s", got, want)
+	}
+}
+
 func TestAnthropicStreamReplaysRemoteCompactionWithBeta(t *testing.T) {
 	const modelID = "claude-opus-4-6"
 	payload := json.RawMessage(`{"type":"compaction","signature":"sig"}`)

@@ -185,9 +185,7 @@ func ConvertMessages(context *Context, model *Model, isOAuth bool, cache *CacheC
 		msg := transformed[i]
 		if msg.User != nil {
 			if payload, extra, ok := remoteCompactionReplay(msg.User, model); ok {
-				var block any
-				_ = json.Unmarshal(payload, &block)
-				out = append(out, map[string]any{"role": "assistant", "content": []any{block}})
+				out = append(out, map[string]any{"role": "assistant", "content": []any{payload}})
 				if extra != nil {
 					out = append(out, map[string]any{"role": "user", "content": SanitizeSurrogates(*extra)})
 				}
