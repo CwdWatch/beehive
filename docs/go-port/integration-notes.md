@@ -59,7 +59,7 @@ commit IDs identify the tested snapshots; later changes require a fresh run.
 
 ### CLI and environment
 
-- [x] Local Linux x86-64: the extracted package at `c38b2569e` reported its
+- [x] Local Linux x86-64: the extracted package at `1a8fcc90d` reported its
   version and exposed bundled skills. The source-export rehearsal at `43be0a8d4`
   also built and packaged without Rust inputs (see Go-only source rehearsal above).
 - [ ] On the release candidate, verify the remaining PLAN.md CLI flags and
@@ -81,20 +81,19 @@ commit IDs identify the tested snapshots; later changes require a fresh run.
 
 - [x] Local Linux x86-64: focused Rust/Go comparisons exercised ACP; focused race
   tests passed at `4ef1ec1bb`. `scripts/release/verify_packaged_worker.py` passed
-  against the extracted package at `c38b2569e`.
+  against the extracted package at `1a8fcc90d`.
 - [ ] Verify the daemon wire versions accepted by Rust and the remaining RPC, MCP,
   provider HTTP, and web HTTP/WebSocket variants against their counterparts. The
   worker and ACP checks are not coverage of every version, provider, or variant.
 
 ### Python runtime and web
 
-- [x] Local Linux x86-64: `scripts/release/verify_packaged_kernel.py` passed against
-  the extracted archive at `c38b2569e`. Browser-owned `--no-session` and direct
-  and alternate saved-session continuation passed at `9c2281026` using
-  `web/e2e/no-session.mjs`. At `d9c92f08b`, `web/e2e/restart.mjs`
-  timed out once, then passed a diagnostic run and an unmodified rerun.
+- [x] Local Linux x86-64: both packaged verifiers and both browser scripts passed
+  at `1a8fcc90d`, including browser-owned `--no-session` and direct and alternate
+  saved-session continuation. At `d9c92f08b`, `web/e2e/restart.mjs` timed out once,
+  then passed a diagnostic run and an unmodified rerun.
 - [ ] Rerun both packaged verifiers and both browser scripts on the release
-  candidate; the historical browser retry is not an uninterrupted pass.
+  candidate; the later local pass is not release-candidate evidence.
 - [ ] Hosted native pending: confirm packaged worker and Python results on Linux
   ARM64, macOS ARM64, and macOS x86-64. The `go-native-worker` job in
   `.github/workflows/ci.yml` configures these runners; configuration is not a result.
@@ -102,8 +101,9 @@ commit IDs identify the tested snapshots; later changes require a fresh run.
 ### Release and source cutover
 
 - [x] Local Linux x86-64: at `c38b2569e`, the checksum-verified Rust-free source
-  archive passed vet, tests, and build; its package passed checksum and the smoke
-  checks above. Cross-builds passed, but are not native execution evidence.
+  archive passed vet, tests, and build. At `1a8fcc90d`, a checksum-verified
+  Rust-free source archive built a package that passed the smoke checks above.
+  Cross-builds passed, but are not native execution evidence.
 - [x] The seven asset moves listed above are applied. `.github/workflows/ci.yml`
   assembles and verifies a Rust-free source archive; `.github/workflows/release.yml`
   configures `verify-native` for four targets and makes `promote` depend on it.
