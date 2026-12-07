@@ -51,6 +51,18 @@ func TestParseGitURLPreservesRepositoryRefAndHost(t *testing.T) {
 	}
 }
 
+func TestLexicalResolveDropsExcessParentsForRelativeBase(t *testing.T) {
+	for _, test := range []struct{ base, input, want string }{
+		{"package", "../../target", "target"},
+		{"", "target", "target"},
+		{"package", "..", ""},
+	} {
+		if got := LexicalResolve(test.base, test.input); got != test.want {
+			t.Errorf("LexicalResolve(%q, %q) = %q, want %q", test.base, test.input, got, test.want)
+		}
+	}
+}
+
 func TestParseNpmSpecAndLexicalPathHelpers(t *testing.T) {
 	for _, test := range []struct{ spec, name, version string }{
 		{"@scope/pkg@1.2.3", "@scope/pkg", "1.2.3"}, {"pkg", "pkg", ""}, {"@scope/pkg", "@scope/pkg", ""},

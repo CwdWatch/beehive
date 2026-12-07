@@ -251,10 +251,27 @@ func ParsePackageSource(source string) ParsedSource {
 }
 
 func LexicalResolve(base, input string) string {
-	if !filepath.IsAbs(input) {
-		input = filepath.Join(base, input)
+	if !filepath.IsAbs(input) && base != "" {
+		input = base + "/" + input
 	}
-	return filepath.Clean(input)
+	absolute := filepath.IsAbs(input)
+	var components []string
+	for _, component := range strings.Split(input, "/") {
+		switch component {
+		case "", ".":
+		case "..":
+			if len(components) > 0 {
+				components = components[:len(components)-1]
+			}
+		default:
+			components = append(components, component)
+		}
+	}
+	resolved := strings.Join(components, "/")
+	if absolute {
+		return "/" + resolved
+	}
+	return resolved
 }
 
 func PathRelative(from, to string) string {
