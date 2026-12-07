@@ -585,8 +585,37 @@ func (j *WorkerRecoveryJournal) ReadQueueSnapshots() (map[string]WorkerQueueSnap
 	}
 	return result, nil
 }
+func normalizeQueueSnapshotItems(steering, followUp []WorkerQueueItemRecord) ([]WorkerQueueItemRecord, []WorkerQueueItemRecord, error) {
+	steering, followUp = cloneQueueItems(steering), cloneQueueItems(followUp)
+	for _, lane := range [][]WorkerQueueItemRecord{steering, followUp} {
+		for i := range lane {
+			raw := bytes.TrimSpace(lane[i].CustomMessage)
+			if len(raw) == 0 || string(raw) == "null" {
+				lane[i].CustomMessage = nil
+				continue
+			}
+			if !json.Valid(raw) {
+				return nil, nil, fmt.Errorf("invalid custom message JSON")
+			}
+			if err := types.ValidateSerdeJSONNumbers(raw); err != nil {
+				return nil, nil, err
+			}
+			value, err := types.NormalizeSerdeJSONValue(raw)
+			if err != nil {
+				return nil, nil, err
+			}
+			lane[i].CustomMessage = value
+		}
+	}
+	return steering, followUp, nil
+}
+
 func (j *WorkerRecoveryJournal) RecordQueueSnapshot(activeSessionID string, steering, followUp []WorkerQueueItemRecord, suspended bool) error {
-	record := WorkerQueueSnapshotRecord{Version: queueSnapshotVersion, Type: queueSnapshotRecordType, ActiveSessionID: activeSessionID, Steering: cloneQueueItems(steering), FollowUp: cloneQueueItems(followUp), Suspended: suspended, RecordedAt: NowISO()}
+	steering, followUp, err := normalizeQueueSnapshotItems(steering, followUp)
+	if err != nil {
+		return err
+	}
+	record := WorkerQueueSnapshotRecord{Version: queueSnapshotVersion, Type: queueSnapshotRecordType, ActiveSessionID: activeSessionID, Steering: steering, FollowUp: followUp, Suspended: suspended, RecordedAt: NowISO()}
 	if record.Steering == nil {
 		record.Steering = []WorkerQueueItemRecord{}
 	}
@@ -600,7 +629,11 @@ func (j *WorkerRecoveryJournal) RecordQueueSnapshot(activeSessionID string, stee
 	return nil
 }
 func (j *WorkerRecoveryJournal) RecordQueueCheckpoint(activeSessionID, sessionID string, sessionFile *string, busy bool, operation string, steering, followUp []WorkerQueueItemRecord, suspended bool) error {
-	item := WorkerQueueSnapshotRecord{Version: queueSnapshotVersion, Type: queueSnapshotRecordType, ActiveSessionID: activeSessionID, Steering: cloneQueueItems(steering), FollowUp: cloneQueueItems(followUp), Suspended: suspended, RecordedAt: NowISO()}
+	steering, followUp, err := normalizeQueueSnapshotItems(steering, followUp)
+	if err != nil {
+		return err
+	}
+	item := WorkerQueueSnapshotRecord{Version: queueSnapshotVersion, Type: queueSnapshotRecordType, ActiveSessionID: activeSessionID, Steering: steering, FollowUp: followUp, Suspended: suspended, RecordedAt: NowISO()}
 	if item.Steering == nil {
 		item.Steering = []WorkerQueueItemRecord{}
 	}

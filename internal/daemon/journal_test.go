@@ -162,6 +162,34 @@ func TestQueueSnapshotCompactionNormalizesCustomMessage(t *testing.T) {
 	}
 }
 
+func TestLiveQueueRecordsNormalizeCustomMessages(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "worker.jsonl")
+	journal, err := OpenWorkerRecoveryJournal(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer journal.Close()
+	original := json.RawMessage(`{"z":1e0,"a":{"x":1,"x":2}}`)
+	steering := []WorkerQueueItemRecord{{Message: "first", CustomMessage: original}}
+	followUp := []WorkerQueueItemRecord{{Message: "second", CustomMessage: json.RawMessage("null")}}
+	if err := journal.RecordQueueSnapshot("a", steering, followUp, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.RecordQueueCheckpoint("a", "s", nil, true, "test", steering, followUp, false); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Count(data, []byte(`"custom_message":{"z":1.0,"a":{"x":2}}`)) != 2 || bytes.Contains(data, []byte(`"custom_message":null`)) {
+		t.Fatalf("unexpected live queue records: %s", data)
+	}
+	if !bytes.Equal(steering[0].CustomMessage, original) || string(followUp[0].CustomMessage) != "null" {
+		t.Fatal("recording mutated caller-owned queue items")
+	}
+}
+
 func TestQueueSnapshotCompactionNormalizesMissingLanes(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "worker.jsonl")
 	fixture := `{"type":"queue_snapshot","version":2,"active_session_id":"a","follow_up":null}`
