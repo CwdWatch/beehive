@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 type PromptSegmentState string
@@ -189,7 +191,7 @@ func (s *SessionPrompt) Edit(e PromptSegmentEdit) error {
 			return err
 		}
 		tmp := s.path + ".tmp"
-		if err = os.WriteFile(tmp, b, 0600); err != nil {
+		if err = os.WriteFile(tmp, types.LiteralSerdeJSONEscapes(b), 0600); err != nil {
 			return err
 		}
 		if err = os.Rename(tmp, s.path); err != nil {
