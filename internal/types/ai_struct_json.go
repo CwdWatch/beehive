@@ -86,12 +86,20 @@ func (v *UsageCost) UnmarshalJSON(raw []byte) error {
 	if err := requireAIObject(raw, "usage cost", "input", "output", "cacheRead", "cacheWrite", "total"); err != nil {
 		return err
 	}
-	type alias UsageCost
-	var value alias
-	if err := json.Unmarshal(raw, &value); err != nil {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
 		return err
 	}
-	*v = UsageCost(value)
+	var value UsageCost
+	for key, target := range map[string]*JsNumber{
+		"input": &value.Input, "output": &value.Output, "cacheRead": &value.CacheRead,
+		"cacheWrite": &value.CacheWrite, "total": &value.Total,
+	} {
+		if err := json.Unmarshal(fields[key], target); err != nil {
+			return err
+		}
+	}
+	*v = value
 	return nil
 }
 func (v *Usage) UnmarshalJSON(raw []byte) error {

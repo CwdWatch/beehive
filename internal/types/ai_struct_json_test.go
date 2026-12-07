@@ -132,3 +132,15 @@ func TestAIUnmarshalReplacesPreviousVariantAndOptionals(t *testing.T) {
 		t.Fatal("stale responseModel survived decoding")
 	}
 }
+
+func TestAssistantUsageCostIgnoresCaseVariantFields(t *testing.T) {
+	raw := `{"role":"assistant","content":[],"api":"api","provider":"provider","model":"model","usage":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":0,"cost":{"input":1,"output":2,"cacheRead":3,"cacheWrite":4,"total":5,"Total":99}},"stopReason":"stop","timestamp":1}`
+	var message Message
+	if err := json.Unmarshal([]byte(raw), &message); err != nil {
+		t.Fatal(err)
+	}
+	want := UsageCost{Input: 1, Output: 2, CacheRead: 3, CacheWrite: 4, Total: 5}
+	if got := message.Assistant.Usage.Cost; got != want {
+		t.Fatalf("usage cost = %+v, want %+v", got, want)
+	}
+}
