@@ -13,6 +13,20 @@ import (
 	"github.com/csmoke66/beehive/internal/types"
 )
 
+func TestDaemonSwitchThinkingLevelUpdatesLiveAgent(t *testing.T) {
+	model := types.Model{ID: "reasoning", Provider: "fixture", Api: "openai-completions", Reasoning: true}
+	loop := agent.NewAgent(agent.AgentOptions{})
+	loop.SetThinkingLevel(agent.ThinkingLevel("high"))
+	engine := &AgentSessionEngine{
+		modelSelection: NewModelSelectionState(EngineModelSelection{Provider: &model.Provider, Model: &model.ID}),
+		modelRegistry:  core.NewModelRegistry([]types.Model{model}, nil),
+		coreState:      CoreSessionState{state: coreBuilt, handles: &BuiltHandles{TurnAgent: loop}},
+	}
+	if !engine.SwitchThinkingLevel("low") || loop.State().ThinkingLevel != agent.ThinkingLevel("low") {
+		t.Fatalf("live thinking level = %q, want low", loop.State().ThinkingLevel)
+	}
+}
+
 func TestDaemonSwitchModelRefreshesLiveAgentAndBoundary(t *testing.T) {
 	model := types.Model{ID: "next", Name: "Next", Provider: "fixture", Api: "openai-completions", ContextWindow: 12000}
 	boundary := core.NewTurnBoundaryRequests()
@@ -25,6 +39,7 @@ func TestDaemonSwitchModelRefreshesLiveAgentAndBoundary(t *testing.T) {
 		modelRegistry:  core.NewModelRegistry([]types.Model{model}, nil),
 		coreState:      CoreSessionState{state: coreBuilt, handles: BuiltHandlesOf(built)},
 	}
+	engine.modelSelection.CacheEffectiveThinking("high") // Computed for the previous model.
 	if !engine.SwitchModel(EngineModelSelection{Provider: &model.Provider, Model: &model.ID}) {
 		t.Fatal("daemon rejected the replacement model")
 	}

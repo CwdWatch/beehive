@@ -60,7 +60,7 @@ func (s *ModelSelectionState) Configure(update EngineModelSelection) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	mergeModelSelection(&s.current, update)
-	if update.Thinking != nil {
+	if update.Thinking != nil || update.Provider != nil || update.Model != nil {
 		s.effectiveThinking = nil
 	}
 }
@@ -688,7 +688,7 @@ func (e *AgentSessionEngine) RebuildRequestAuthRegistry() {
 	e.requestAuthStore().Reload()
 }
 
-// SwitchThinkingLevel changes the requested level; the next provider turn uses its clamped value.
+// SwitchThinkingLevel configures the requested level and applies its clamped value to the live agent.
 func (e *AgentSessionEngine) SwitchThinkingLevel(level string) bool {
 	if level == "" {
 		return false
@@ -702,6 +702,9 @@ func (e *AgentSessionEngine) SwitchThinkingLevel(level string) bool {
 		if apply != nil {
 			_ = apply(model, effective)
 		}
+	}
+	if handles := e.LiveHandles(); handles != nil && handles.TurnAgent != nil {
+		handles.TurnAgent.SetThinkingLevel(agent.ThinkingLevel(effective))
 	}
 	return true
 }
