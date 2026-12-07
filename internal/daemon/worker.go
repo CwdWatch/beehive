@@ -69,7 +69,9 @@ type Worker struct {
 	Engine                  SessionEngine
 	scheduled               *workerScheduledJobs
 	scheduledDispatches     sync.Map
+	runnerMu                sync.Mutex
 	cancel                  context.CancelFunc
+	runnerDone              chan struct{}
 	turnCancel              context.CancelFunc
 	branchSummaryCancel     context.CancelFunc
 	stateChanged            chan struct{}
@@ -156,7 +158,11 @@ func (w *Worker) Start(ctx context.Context) error {
 		return fmt.Errorf("worker core is unavailable")
 	}
 	runCtx, cancel := context.WithCancel(ctx)
+	w.runnerMu.Lock()
 	w.cancel = cancel
+	w.runnerDone = make(chan struct{})
+	done := w.runnerDone
+	w.runnerMu.Unlock()
 	w.rosterPushes = SpawnWorkerRosterPushQueue(w, runCtx.Done())
 	SpawnRosterActivityWatch(w.Events, w.rosterPushes, runCtx.Done())
 	if engine, ok := w.Engine.(*AgentSessionEngine); ok && engine.children != nil {
@@ -190,7 +196,10 @@ func (w *Worker) Start(ctx context.Context) error {
 	}, Execute: func(ctx context.Context, lane Lane, batch []QueuedItem) TurnSettle {
 		return w.executeTurn(ctx, lane, batch, &activeTurnSink)
 	}}
-	go runner.Run(runCtx)
+	go func() {
+		defer close(done)
+		runner.Run(runCtx)
+	}()
 	if engine, ok := w.Engine.(*AgentSessionEngine); ok {
 		engine.SetInboxReadHook(func(inbox *core.SessionInbox) {
 			if w.WithdrawDrainedInboxNotice(engine, inbox) {
@@ -259,8 +268,14 @@ func (w *Worker) executeTurn(ctx context.Context, lane Lane, batch []QueuedItem,
 }
 
 func (w *Worker) Stop() {
-	if w.cancel != nil {
-		w.cancel()
+	w.runnerMu.Lock()
+	cancel, done := w.cancel, w.runnerDone
+	w.runnerMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	if done != nil {
+		<-done
 	}
 }
 

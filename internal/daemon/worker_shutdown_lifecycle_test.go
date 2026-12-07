@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+	"time"
 )
 
 func TestShutdownPersistsInterruptedTurnForRestart(t *testing.T) {
@@ -81,5 +82,52 @@ func TestShutdownClosesChildrenBeforeDisposingKernel(t *testing.T) {
 	}
 	if want := []string{"children:shutdown", "kernel"}; !reflect.DeepEqual(engine.calls, want) {
 		t.Fatalf("shutdown order = %v, want %v", engine.calls, want)
+	}
+}
+
+func TestStopJoinsTurnCheckpoint(t *testing.T) {
+	base, err := NewScriptedEngine(json.RawMessage(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine := &shutdownAdmissionEngine{ScriptedEngine: base, called: make(chan struct{})}
+	w := NewWorker(WorkerConfig{ActiveSessionID: "active", AgentDir: t.TempDir()}, engine)
+	w.Core.Created = true
+	w.recoveryMu.Lock()
+	locked := true
+	defer func() {
+		if locked {
+			w.recoveryMu.Unlock()
+		}
+	}()
+	if err := w.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Enqueue(LaneFollowUp, QueuedItem{Message: "test", Priority: PriorityHuman, Policy: TurnDirect}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	select {
+	case <-engine.called:
+	case <-ctx.Done():
+		t.Fatal("turn did not start")
+	}
+	if err := w.WaitForSettled(ctx); err != nil {
+		t.Fatal(err)
+	}
+	stopped := make(chan struct{})
+	go func() { w.Stop(); close(stopped) }()
+	select {
+	case <-stopped:
+		t.Fatal("Stop returned while turn checkpoint was blocked")
+	case <-time.After(100 * time.Millisecond):
+	}
+	w.recoveryMu.Unlock()
+	locked = false
+	select {
+	case <-stopped:
+	case <-ctx.Done():
+		t.Fatal("Stop did not join turn runner")
 	}
 }

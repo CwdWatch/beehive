@@ -941,6 +941,7 @@ func (w *Worker) HandleShutdown(ctx context.Context, payload json.RawMessage) Da
 	if err := w.WaitForSettled(ctx); err != nil {
 		return fail(err.Error())
 	}
+	w.Stop()
 	if request.DaemonShutdown && interrupted {
 		w.Mu.Lock()
 		continueTurn := !w.Core.TurnCancelled && !w.Core.TurnCompleted

@@ -55,6 +55,7 @@ func (w *Worker) ServeConnections(ctx context.Context) error {
 	listener, err := types.BindTransport(w.Config.SocketPath)
 	if err != nil {
 		w.connectionLifecycleMu.Unlock()
+		w.Stop()
 		_ = w.closeRecoveryJournal()
 		return fmt.Errorf("bind worker socket %s: %w", w.Config.SocketPath, err)
 	}
@@ -75,6 +76,7 @@ func (w *Worker) ServeConnections(ctx context.Context) error {
 		w.connectionListenerClose = nil
 		w.connectionLifecycleMu.Unlock()
 		if !closing {
+			w.Stop()
 			if err := w.closeRecoveryJournal(); err != nil {
 				slogDaemonError("close worker recovery journal", err)
 			}

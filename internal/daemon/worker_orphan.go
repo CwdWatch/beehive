@@ -16,6 +16,7 @@ func (w *Worker) HasOngoingSessionWork() bool {
 }
 func (w *Worker) UserBashRunning() bool { return w.userBash != nil && w.userBash.IsRunning() }
 func (w *Worker) DisposeKernel(ctx context.Context) error {
+	w.Stop()
 	if engine, ok := w.Engine.(interface{ DisposeKernel(context.Context) error }); ok {
 		return engine.DisposeKernel(ctx)
 	}
