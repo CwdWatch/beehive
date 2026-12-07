@@ -3,8 +3,11 @@ package daemon
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
+	"path/filepath"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -12,6 +15,108 @@ import (
 
 	"github.com/csmoke66/beehive/internal/core"
 )
+
+func TestWorkflowCancellationDuringCreateRetainsCleanup(t *testing.T) {
+	t.Setenv("OPENAI_API_KEY", "fixture")
+	dir := t.TempDir()
+	listener, err := net.Listen("unix", filepath.Join(dir, "s"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	if err := core.CreateWorkflow(dir, "fixture", core.Workflow{Version: 1, Model: "openai/gpt-4", Prompt: "fixture", InputFields: core.Fields{}, OutputFields: core.Fields{}}); err != nil {
+		t.Fatal(err)
+	}
+	host := NewSupervisorChildSessions(NewSupervisorLink(listener.Addr().String()), dir, "parent", "")
+	parent := filepath.Join(dir, "parent.jsonl")
+	host.SetIdentity(ParentIdentity{CWD: &dir, SessionFile: &parent, RLMMaxDepth: 3})
+	created := make(chan struct{})
+	release := make(chan struct{})
+	defer func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	}()
+	commands := make(chan string, 2)
+	serverErr := make(chan error, 1)
+	go func() {
+		for range 2 {
+			conn, err := listener.Accept()
+			if err != nil {
+				serverErr <- err
+				return
+			}
+			fmt.Fprintln(conn, `{"type":"daemon_hello"}`)
+			var env struct {
+				Command struct {
+					Type        string `json:"type"`
+					SessionPath string `json:"sessionPath"`
+				} `json:"command"`
+			}
+			if err := json.NewDecoder(conn).Decode(&env); err != nil {
+				conn.Close()
+				serverErr <- err
+				return
+			}
+			commands <- env.Command.Type
+			if env.Command.Type == "create" {
+				close(created)
+				<-release
+				reply, _ := json.Marshal(map[string]any{"id": "link-1", "success": true, "data": map[string]any{"activeSessionId": "worker", "sessionFile": env.Command.SessionPath}})
+				fmt.Fprintln(conn, string(reply))
+			} else {
+				fmt.Fprintln(conn, `{"id":"link-1","success":true}`)
+			}
+			conn.Close()
+		}
+	}()
+	ctx, cancel := context.WithCancel(t.Context())
+	result := make(chan error, 1)
+	go func() { _, err := host.RunWorkflow(ctx, "fixture", map[string]any{}); result <- err }()
+	select {
+	case <-created:
+	case err := <-result:
+		t.Fatalf("admission failed: %v", err)
+	case <-time.After(3 * time.Second):
+		t.Fatal("create not sent")
+	}
+	cancel()
+	select {
+	case err := <-result:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("got %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("cancellation did not return while create was pending")
+	}
+	if !host.hasActiveWorkflows() {
+		t.Fatal("pending create lost cleanup ownership")
+	}
+	close(release)
+	select {
+	case cmd := <-commands:
+		if cmd != "create" {
+			t.Fatalf("first command %s", cmd)
+		}
+	case err := <-serverErr:
+		t.Fatal(err)
+	}
+	select {
+	case cmd := <-commands:
+		if cmd != "kill" {
+			t.Fatalf("after cancellation sent %s, want kill", cmd)
+		}
+	case err := <-serverErr:
+		t.Fatal(err)
+	case <-time.After(3 * time.Second):
+		t.Fatal("cleanup not sent")
+	}
+	if err := host.cancelAndWaitWorkflows(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+}
 
 func TestClosingParentWaitsForWorkflowCleanup(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {

@@ -381,66 +381,92 @@ func (s *SupervisorChildSessions) RunWorkflow(ctx context.Context, name string, 
 	if err != nil {
 		return nil, err
 	}
-	defer finish()
-	admission, err := PrepareWorkflowAdmission(s, name, data)
-	if err != nil {
-		return nil, err
+	type workflowResult struct {
+		value any
+		err   error
 	}
-	if err := runCtx.Err(); err != nil {
-		return nil, err
-	}
-	identity := admission.Identity
-	identity.ChildScript = nil
-	cwd := *identity.CWD
-	model := admission.Model
-	childName := fmt.Sprintf("%s (%s)", name, admission.ChildID)
-	child, err := s.createChild(context.Background(), admission.ChildID, &childName, nil, identity.RLMDepth+1, model, admission.Effort, cwd, admission.SessionDir, &admission.SessionFile, nil, nil, identity, createSessionLaunchEnv(model, os.LookupEnv, func(provider string) string {
-		keys := ai.FindEnvKeys(provider)
-		if len(keys) == 0 {
-			return ""
-		}
-		return keys[0]
-	}))
-	if err != nil {
-		return nil, err
-	}
-	result, runErr := func() (any, error) {
-		if child.sessionFile == nil || *child.sessionFile != admission.SessionFile {
-			return nil, fmt.Errorf("workflow worker did not open the policy-bound session file")
-		}
-		payload, err := json.Marshal(map[string]any{"activeSessionId": child.activeSessionID, "message": admission.Prompt, "expandPromptTemplates": false})
-		if err != nil {
-			return nil, err
-		}
-		_, err = s.CommandContext(runCtx, DaemonCommand{Type: "prompt_and_wait", Payload: payload}, rlmChildStateTimeout)
-		if err != nil {
-			return nil, WorkflowTurnError(err)
-		}
-		waitPayload, err := json.Marshal(map[string]any{"activeSessionId": child.activeSessionID, "waitForRlmQuiescence": true})
-		if err != nil {
-			return nil, err
-		}
-		_, err = s.CommandContext(runCtx, DaemonCommand{Type: "wait_for_idle", Payload: waitPayload}, rlmChildStateTimeout)
-		if err != nil {
-			return nil, fmt.Errorf("wait for workflow worker and descendants: %w", err)
-		}
-		log, err := os.ReadFile(admission.SessionFile)
-		if err != nil {
-			return nil, fmt.Errorf("read workflow session log: %w", err)
-		}
-		return ParseWorkflowSessionResult(log, admission.OutputFields)
+	resultCh := make(chan workflowResult, 1)
+	// Keep the run registered through teardown even if the caller stops waiting.
+	// A create already sent must return its worker ID before it can be killed.
+	go func() {
+		defer finish()
+		value, err := func() (any, error) {
+			admission, err := PrepareWorkflowAdmission(s, name, data)
+			if err != nil {
+				return nil, err
+			}
+			if err := runCtx.Err(); err != nil {
+				return nil, err
+			}
+			identity := admission.Identity
+			identity.ChildScript = nil
+			cwd := *identity.CWD
+			model := admission.Model
+			childName := fmt.Sprintf("%s (%s)", name, admission.ChildID)
+			child, err := s.createChild(context.Background(), admission.ChildID, &childName, nil, identity.RLMDepth+1, model, admission.Effort, cwd, admission.SessionDir, &admission.SessionFile, nil, nil, identity, createSessionLaunchEnv(model, os.LookupEnv, func(provider string) string {
+				keys := ai.FindEnvKeys(provider)
+				if len(keys) == 0 {
+					return ""
+				}
+				return keys[0]
+			}))
+			if err != nil {
+				return nil, err
+			}
+			result, runErr := func() (any, error) {
+				if child.sessionFile == nil || *child.sessionFile != admission.SessionFile {
+					return nil, fmt.Errorf("workflow worker did not open the policy-bound session file")
+				}
+				payload, err := json.Marshal(map[string]any{"activeSessionId": child.activeSessionID, "message": admission.Prompt, "expandPromptTemplates": false})
+				if err != nil {
+					return nil, err
+				}
+				_, err = s.CommandContext(runCtx, DaemonCommand{Type: "prompt_and_wait", Payload: payload}, rlmChildStateTimeout)
+				if err != nil {
+					return nil, WorkflowTurnError(err)
+				}
+				waitPayload, err := json.Marshal(map[string]any{"activeSessionId": child.activeSessionID, "waitForRlmQuiescence": true})
+				if err != nil {
+					return nil, err
+				}
+				_, err = s.CommandContext(runCtx, DaemonCommand{Type: "wait_for_idle", Payload: waitPayload}, rlmChildStateTimeout)
+				if err != nil {
+					return nil, fmt.Errorf("wait for workflow worker and descendants: %w", err)
+				}
+				log, err := os.ReadFile(admission.SessionFile)
+				if err != nil {
+					return nil, fmt.Errorf("read workflow session log: %w", err)
+				}
+				return ParseWorkflowSessionResult(log, admission.OutputFields)
+			}()
+			cleanupErr := s.killChild(context.Background(), child.activeSessionID, ChildCloseKilled)
+			if cleanupErr != nil && runCtx.Err() != nil && !IsUnknownActiveSession(cleanupErr.Error()) {
+				fmt.Fprintf(os.Stderr, "beehive: failed to stop workflow worker %s: %v\n", child.activeSessionID, cleanupErr)
+			}
+			if runErr == nil && cleanupErr != nil {
+				return nil, fmt.Errorf("stop completed workflow worker: %w", cleanupErr)
+			}
+			if runErr != nil {
+				if cleanupErr != nil && !IsUnknownActiveSession(cleanupErr.Error()) {
+					return nil, fmt.Errorf("%w (also failed to stop workflow worker: %v)", runErr, cleanupErr)
+				}
+				return nil, runErr
+			}
+			return result, nil
+		}()
+		resultCh <- workflowResult{value: value, err: err}
 	}()
-	cleanupErr := s.killChild(context.Background(), child.activeSessionID, ChildCloseKilled)
-	if runErr == nil && cleanupErr != nil {
-		return nil, fmt.Errorf("stop completed workflow worker: %w", cleanupErr)
-	}
-	if runErr != nil {
-		if cleanupErr != nil && !IsUnknownActiveSession(cleanupErr.Error()) {
-			return nil, fmt.Errorf("%w (also failed to stop workflow worker: %v)", runErr, cleanupErr)
+	select {
+	case <-runCtx.Done():
+		select {
+		case result := <-resultCh:
+			return result.value, result.err
+		default:
+			return nil, runCtx.Err()
 		}
-		return nil, runErr
+	case result := <-resultCh:
+		return result.value, result.err
 	}
-	return result, nil
 }
 
 // workflowParentContext reads the calling session's active context and keeps the newest
