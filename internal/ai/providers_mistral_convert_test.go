@@ -24,6 +24,42 @@ func TestBuildMistralChatPayloadPreservesSerdeObjectOrder(t *testing.T) {
 	}
 }
 
+func TestMistralToolNumbersKeepIntegerPrecision(t *testing.T) {
+	const numbers = `{"large":9007199254740993,"nested":{"max":18446744073709551615}}`
+	var arguments types.OrderedObject
+	if err := json.Unmarshal([]byte(numbers), &arguments); err != nil {
+		t.Fatal(err)
+	}
+	context := &Context{Tools: []types.Tool{{Name: "lookup", Parameters: json.RawMessage(numbers)}}}
+	messages := []types.Message{{Assistant: &types.AssistantMessage{Content: []types.AssistantContentBlock{{
+		Type: "toolCall", ToolCall: &types.ToolCall{ID: "call", Name: "lookup", Arguments: arguments},
+	}}}}}
+	got, err := json.Marshal(buildMistralChatPayload(&Model{ID: "m"}, context, messages, MistralOptions{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var payload struct {
+		Messages []struct {
+			ToolCalls []struct {
+				Function struct {
+					Arguments string `json:"arguments"`
+				} `json:"function"`
+			} `json:"tool_calls"`
+		} `json:"messages"`
+		Tools []struct {
+			Function struct {
+				Parameters json.RawMessage `json:"parameters"`
+			} `json:"function"`
+		} `json:"tools"`
+	}
+	if err := json.Unmarshal(got, &payload); err != nil {
+		t.Fatal(err)
+	}
+	if string(payload.Tools[0].Function.Parameters) != numbers || payload.Messages[0].ToolCalls[0].Function.Arguments != numbers {
+		t.Fatalf("tool numbers changed: %s", got)
+	}
+}
+
 func TestMistralUserBlocksUseSharedPayloadConversion(t *testing.T) {
 	messages := []types.Message{{User: &types.UserMessage{Content: types.UserContent{Blocks: []types.UserContentBlock{
 		{Type: "image", Data: "AAAA", MimeType: "image/png"},
