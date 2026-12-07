@@ -90,3 +90,15 @@ func TestInMemoryAuthStorageBackendReadModifyWrite(t *testing.T) {
 		t.Fatalf("read = %v, %v", got, err)
 	}
 }
+
+func TestParseStorageDataRejectsInvalidUnicode(t *testing.T) {
+	content := `{"provider":"\ud800"}`
+	if _, err := ParseStorageData(&content); err == nil {
+		t.Fatal("accepted an unpaired Unicode surrogate")
+	}
+	for _, valid := range []string{`{"provider":"\ud83d\ude00"}`, `{"provider":"\\ud800"}`} {
+		if _, err := ParseStorageData(&valid); err != nil {
+			t.Fatalf("rejected valid JSON %q: %v", valid, err)
+		}
+	}
+}

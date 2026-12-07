@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"syscall"
 	"time"
@@ -248,6 +249,43 @@ func ParseStorageData(content *string) (AuthStorageData, error) {
 	out := AuthStorageData{}
 	if content == nil || *content == "" {
 		return out, nil
+	}
+	// encoding/json replaces invalid UTF-8 and unpaired surrogates with U+FFFD,
+	// whereas serde_json rejects them instead of changing persisted data.
+	if !utf8.ValidString(*content) {
+		return out, fmt.Errorf("auth storage contains invalid UTF-8")
+	}
+	inString := false
+	for i := 0; i < len(*content); i++ {
+		switch (*content)[i] {
+		case '"':
+			inString = !inString
+		case '\\':
+			if !inString || i+1 >= len(*content) {
+				continue
+			}
+			i++
+			if (*content)[i] != 'u' || i+4 >= len(*content) {
+				continue
+			}
+			value, err := strconv.ParseUint((*content)[i+1:i+5], 16, 16)
+			if err != nil {
+				continue // json.Unmarshal reports malformed escapes.
+			}
+			i += 4
+			if value >= 0xd800 && value <= 0xdbff {
+				if i+6 >= len(*content) || (*content)[i+1:i+3] != `\u` {
+					return out, fmt.Errorf("auth storage contains unpaired Unicode surrogate")
+				}
+				low, err := strconv.ParseUint((*content)[i+3:i+7], 16, 16)
+				if err != nil || low < 0xdc00 || low > 0xdfff {
+					return out, fmt.Errorf("auth storage contains unpaired Unicode surrogate")
+				}
+				i += 6
+			} else if value >= 0xdc00 && value <= 0xdfff {
+				return out, fmt.Errorf("auth storage contains unpaired Unicode surrogate")
+			}
+		}
 	}
 	if e := json.Unmarshal([]byte(*content), &out); e != nil {
 		return AuthStorageData{}, e
