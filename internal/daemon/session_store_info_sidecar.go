@@ -12,7 +12,7 @@ import (
 )
 
 // Version 9 invalidates folds that accepted case-insensitive usage keys.
-const sessionInfoSidecarVersion = 12
+const sessionInfoSidecarVersion = 13
 
 type sessionInfoSidecar struct {
 	Version uint32                  `json:"version"`

@@ -21,3 +21,28 @@ func TestSessionInfoDuplicateTypedFields(t *testing.T) {
 		t.Fatalf("unexpected info: %#v", info)
 	}
 }
+
+func TestSessionInfoTypedUsageValidation(t *testing.T) {
+	for _, tc := range []struct {
+		name, field string
+		wantName    bool
+	}{
+		{"absent", "", true},
+		{"null", `,"childUsage":null`, true},
+		{"partial", `,"childUsage":{"input":1}`, true},
+		{"null count", `,"childUsage":{"input":null}`, false},
+		{"invalid aggregate", `,"aggregateUsage":{"output":"2"}`, false},
+		{"null cost", `,"childUsage":{"cost":null}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := sessionInfoAccumulator{}
+			row := `{"type":"session_info","id":"1","timestamp":"t","name":"kept"` + tc.field + `}`
+			if !foldSessionInfoLine(&a, []byte(row)) {
+				t.Fatal("failed fold")
+			}
+			if (a.info.Name != nil) != tc.wantName {
+				t.Fatalf("name = %v, want present %v", a.info.Name, tc.wantName)
+			}
+		})
+	}
+}

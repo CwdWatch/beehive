@@ -523,7 +523,8 @@ func validTypedSessionUsage(raw json.RawMessage) bool {
 	if cost := usage["cost"]; len(cost) > 0 && !typedSessionFields(cost, sessionUsageCostFields, nil) {
 		return false
 	}
-	return true
+	var decoded core.ScanUsage
+	return json.Unmarshal(raw, &decoded) == nil
 }
 
 func foldSessionInfoLine(a *sessionInfoAccumulator, line []byte) bool {
