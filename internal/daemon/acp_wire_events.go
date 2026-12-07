@@ -42,11 +42,12 @@ func AcpWireUpdates(event map[string]any, state *AcpWireMappingState) []AcpSessi
 			return nil
 		}
 		content := NewAcpTextBlock(text)
+		messageID := state.messageStarted()
 		switch delta["type"] {
 		case "text_delta":
-			return []AcpSessionUpdate{AcpAgentMessageChunk(state.messageStarted(), content)}
+			return []AcpSessionUpdate{AcpAgentMessageChunk(messageID, content)}
 		case "thinking_delta":
-			return []AcpSessionUpdate{AcpAgentThoughtChunk(state.messageStarted(), content)}
+			return []AcpSessionUpdate{AcpAgentThoughtChunk(messageID, content)}
 		}
 	case "message_end":
 		if eventRole(event) == "assistant" {

@@ -16,7 +16,7 @@ func TestAcpWireUpdatesCorrelateMessagesAndTools(t *testing.T) {
 }
 func TestAcpParsePromptBlocksPreservesEmptyResourceText(t *testing.T) {
 	text, images, err := AcpParsePromptBlocks([]any{map[string]any{
-		"type": "resource",
+		"type":     "resource",
 		"resource": map[string]any{"uri": "file:///empty", "text": ""},
 	}})
 	if err != nil {
@@ -24,6 +24,16 @@ func TestAcpParsePromptBlocksPreservesEmptyResourceText(t *testing.T) {
 	}
 	if text != "file:///empty\n" || len(images) != 0 {
 		t.Fatalf("text = %q, images = %#v", text, images)
+	}
+}
+
+func TestAcpWireUpdatesReserveMessageIDForNonTextDeltas(t *testing.T) {
+	s := AcpWireMappingState{}
+	AcpWireUpdates(map[string]any{"type": "message_update", "message": map[string]any{"role": "assistant"}, "assistantMessageEvent": map[string]any{"type": "toolcall_delta", "delta": "x"}}, &s)
+	AcpWireUpdates(map[string]any{"type": "message_end", "message": map[string]any{"role": "assistant"}}, &s)
+	updates := AcpWireUpdates(map[string]any{"type": "message_update", "message": map[string]any{"role": "assistant"}, "assistantMessageEvent": map[string]any{"type": "text_delta", "delta": "hello"}}, &s)
+	if len(updates) != 1 || updates[0]["messageId"] != "beehive-assistant-2" {
+		t.Fatalf("updates = %#v, want second message ID", updates)
 	}
 }
 
