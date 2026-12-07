@@ -218,6 +218,17 @@ func ApplyRefinementProposal(state *HarnessState, proposal RefinementProposal, o
 				scope = &value
 			}
 			after := HarnessEntry{ID: id, Kind: edit.Kind, Scope: scope, Source: "refine", UpdatedAt: nowRefinementISO()}
+			if before != nil {
+				if edit.Reference == nil {
+					after.jsonOrder.Reference = before.jsonOrder.Reference
+				}
+				if edit.Arguments == nil {
+					after.jsonOrder.Arguments = before.jsonOrder.Arguments
+				}
+				if edit.Metadata == nil {
+					after.jsonOrder.Metadata = before.jsonOrder.Metadata
+				}
+			}
 			if edit.Title != nil {
 				after.Title = *edit.Title
 			} else if before != nil {
