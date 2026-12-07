@@ -14,6 +14,13 @@ import (
 	"github.com/csmoke66/beehive/internal/types"
 )
 
+func TestWebPortAcceptsLeadingPlus(t *testing.T) {
+	parsed, err := parseWebCommandArgs([]string{"--port", "+7878"})
+	if err != nil || parsed.port == nil || *parsed.port != 7878 {
+		t.Fatalf("parseWebCommandArgs = %+v, %v; want port 7878", parsed, err)
+	}
+}
+
 func TestInteractiveLaunchSendsSessionPathOutsideConfig(t *testing.T) {
 	for _, name := range []string{"resume", "fork"} {
 		t.Run(name, func(t *testing.T) {

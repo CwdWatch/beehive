@@ -52,7 +52,7 @@ func parseWebCommandArgs(args []string) (webCommandArgs, error) {
 			if err != nil {
 				return parsed, err
 			}
-			n, err := strconv.ParseUint(text, 10, 16)
+			n, err := strconv.ParseUint(strings.TrimPrefix(text, "+"), 10, 16)
 			if err != nil {
 				reason := "invalid digit found in string"
 				if text == "" {
