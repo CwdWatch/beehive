@@ -28,6 +28,7 @@ type appState struct {
 	scratch    string
 	host       WebHost
 	fileWrites sync.Mutex
+	launchMu   sync.Mutex
 	mu         sync.Mutex
 	flows      map[string]*FlowShared
 	nextFlowID atomic.Uint64
@@ -47,16 +48,17 @@ func Router(options WebOptions, host WebHost) http.Handler {
 	register("/api/info", get, http.HandlerFunc(s.info))
 	if len(options.InitialLaunch) != 0 {
 		register("/api/initial-launch", post, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			s.mu.Lock()
-			launch := s.options.InitialLaunch
-			s.options.InitialLaunch = nil
-			s.mu.Unlock()
+			s.launchMu.Lock()
+			defer s.launchMu.Unlock()
 			w.Header().Set("Cache-Control", "no-store")
-			if len(launch) == 0 {
+			if len(s.options.InitialLaunch) == 0 {
 				http.Error(w, "This in-memory session launch has already been used", http.StatusGone)
 				return
 			}
-			writeJSON(w, launch)
+			w.Header().Set("Content-Type", "application/json")
+			if err := json.NewEncoder(w).Encode(s.options.InitialLaunch); err == nil {
+				s.options.InitialLaunch = nil
+			}
 		}))
 	}
 	register("/api/settings", getPut, http.HandlerFunc(s.settings))
