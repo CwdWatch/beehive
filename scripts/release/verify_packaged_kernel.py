@@ -4,6 +4,7 @@
 import argparse
 import json
 import os
+import re
 import shutil
 from pathlib import Path
 import subprocess
@@ -16,7 +17,8 @@ PROBE = (
     "import json, importlib.metadata, sys, compact, rlm; "
     "print(json.dumps({'runtime': json.loads(importlib.metadata.distribution("
     "'beehive-runtime').read_text('direct_url.json'))['url'], "
-    "'runtime_file': rlm.__file__, 'skill': compact.__file__, 'prefix': sys.prefix}))"
+    "'runtime_file': rlm.__file__, 'skill': compact.__file__, 'prefix': sys.prefix, "
+    "'python_version': '.'.join(map(str, sys.version_info[:3]))}))"
 )
 FAUX_SCRIPT = {
     "responses": [
@@ -121,6 +123,8 @@ def verify(binary: Path, *, uv_cache_dir: Path | None = None,
         and messages[0].get("isError") is False
         and isinstance(actual, dict)
         and {key: actual.get(key) for key in expected} == expected
+        and isinstance(actual.get("python_version"), str)
+        and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", actual["python_version"])
         and isinstance(actual.get("prefix"), str)
         and Path(actual["prefix"]).resolve() == (root / "kernel").resolve()
         and isinstance(actual.get("runtime_file"), str)
@@ -130,7 +134,7 @@ def verify(binary: Path, *, uv_cache_dir: Path | None = None,
             f"Packaged Python check failed (exit {result.returncode}): {messages!r}\n"
             f"{result.stderr[-4000:]}"
         )
-    print("Packaged Python check passed.")
+    print(f"Packaged Python check passed (Python {actual['python_version']}).")
 
 
 if __name__ == "__main__":

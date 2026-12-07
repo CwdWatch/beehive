@@ -1,5 +1,7 @@
 """Tests for the isolated packaged-kernel verifier environment."""
 
+from contextlib import redirect_stdout
+from io import StringIO
 from pathlib import Path
 import tempfile
 import unittest
@@ -55,7 +57,7 @@ class PackagedKernelEnvironmentTest(unittest.TestCase):
                 (runtime / "pyproject.toml").write_text('[project]\nname = "beehive-runtime"\n')
                 for name in ("__init__.py", "repl.py"):
                     (runtime / "src/rlm" / name).touch()
-                actual = {"runtime": runtime.as_uri(), "skill": str(skill)}
+                actual = {"runtime": runtime.as_uri(), "skill": str(skill), "python_version": "3.14.2"}
 
                 prefix_override = None
 
@@ -73,7 +75,14 @@ class PackagedKernelEnvironmentTest(unittest.TestCase):
                 with self.subTest(layout=layout), patch(
                     "scripts.release.verify_packaged_kernel.subprocess.run", side_effect=run
                 ):
-                    verify(binary)
+                    output = StringIO()
+                    with redirect_stdout(output):
+                        verify(binary)
+                    self.assertIn("Python 3.14.2", output.getvalue())
+                    del actual["python_version"]
+                    with self.assertRaises(SystemExit):
+                        verify(binary)
+                    actual["python_version"] = "3.14.2"
                     skill.unlink()
                     with self.assertRaises(SystemExit):
                         verify(binary)
@@ -108,6 +117,7 @@ class PackagedKernelEnvironmentTest(unittest.TestCase):
 
             def run(command, *, env, **kwargs):
                 actual = {"runtime": runtime.as_uri(),
+                          "python_version": "3.14.2",
                           "prefix": env["BEEHIVE_KERNEL_VENV"],
                           "runtime_file": str(Path(env["BEEHIVE_KERNEL_VENV"]) / "lib/rlm/__init__.py"),
                           "skill": str(package / "skills/compact/src/compact/__init__.py")}
