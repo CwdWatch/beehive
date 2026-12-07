@@ -60,9 +60,18 @@ func migrateSettingsDocument(document *types.OrderedObject) {
 		}
 	}
 	if skills, ok := document.Values["skills"]; ok {
+		// serde_json's preserve_order Map::remove swaps in the last key.
+		for i, key := range document.Keys {
+			if key == "skills" {
+				last := len(document.Keys) - 1
+				document.Keys[i] = document.Keys[last]
+				document.Keys = document.Keys[:last]
+				break
+			}
+		}
+		delete(document.Values, "skills")
 		var skillsObject types.OrderedObject
 		if json.Unmarshal(skills, &skillsObject) == nil {
-			deleteSettingsField(document, "skills")
 			if enabled, exists := skillsObject.Values["enableSkillCommands"]; exists {
 				deleteSettingsField(&skillsObject, "enableSkillCommands")
 				if _, topLevelExists := document.Values["enableSkillCommands"]; !topLevelExists {
@@ -75,6 +84,8 @@ func migrateSettingsDocument(document *types.OrderedObject) {
 					document.Set("skills", directories)
 				}
 			}
+		} else {
+			document.Set("skills", skills)
 		}
 	}
 	if retry, ok := document.Values["retry"]; ok {

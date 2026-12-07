@@ -2,8 +2,30 @@ package core
 
 import (
 	"encoding/json"
+	"reflect"
 	"testing"
+
+	"github.com/csmoke66/beehive/internal/types"
 )
+
+func TestSettingsSaveMovesExistingSkillsLikeRustMigration(t *testing.T) {
+	manager, storage := newInteractiveSettings(t, `{"first":1,"skills":["dir"],"middle":2,"last":3}`, `{}`)
+	if err := manager.SetTransport(TransportSSE); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := storage.Read(SettingsScopeGlobal)
+	if err != nil || raw == nil {
+		t.Fatalf("read settings: raw=%v err=%v", raw, err)
+	}
+	var document types.OrderedObject
+	if err := json.Unmarshal([]byte(*raw), &document); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"first", "last", "middle", "skills", "transport"}
+	if !reflect.DeepEqual(document.Keys, want) {
+		t.Fatalf("persisted field order = %v, want %v", document.Keys, want)
+	}
+}
 
 func TestSettingsManagerMergesChangedFieldsIntoFreshDocument(t *testing.T) {
 	manager, storage := newInteractiveSettings(t, `{
