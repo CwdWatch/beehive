@@ -315,7 +315,7 @@ func ParseStorageData(content *string) (AuthStorageData, error) {
 		}
 	}
 	for _, key := range out.Keys() {
-		value, err := normalizeAuthValue(out.Values[key])
+		value, err := normalizeSerdeJSONValue(out.Values[key])
 		if err != nil {
 			return AuthStorageData{}, err
 		}
@@ -326,7 +326,7 @@ func ParseStorageData(content *string) (AuthStorageData, error) {
 
 // serde_json parses nested objects too, retaining the first key position and
 // replacing its value when a key occurs again.
-func normalizeAuthValue(raw json.RawMessage) (json.RawMessage, error) {
+func normalizeSerdeJSONValue(raw json.RawMessage) (json.RawMessage, error) {
 	switch raw[0] {
 	case '{':
 		var object types.OrderedObject
@@ -334,7 +334,7 @@ func normalizeAuthValue(raw json.RawMessage) (json.RawMessage, error) {
 			return nil, err
 		}
 		for _, key := range object.Keys {
-			value, err := normalizeAuthValue(object.Values[key])
+			value, err := normalizeSerdeJSONValue(object.Values[key])
 			if err != nil {
 				return nil, err
 			}
@@ -348,7 +348,7 @@ func normalizeAuthValue(raw json.RawMessage) (json.RawMessage, error) {
 		}
 		for i, value := range values {
 			var err error
-			values[i], err = normalizeAuthValue(value)
+			values[i], err = normalizeSerdeJSONValue(value)
 			if err != nil {
 				return nil, err
 			}

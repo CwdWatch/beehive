@@ -78,6 +78,31 @@ func TestWorkflowMemoryRewriteRejectsMissingRequiredFields(t *testing.T) {
 	}
 }
 
+func TestWorkflowMemoryRewriteNormalizesNestedNumbersAndPreservesOrder(t *testing.T) {
+	dir := t.TempDir()
+	path := GetHarnessStatePath(dir)
+	original := `{"extra":{"z":1e2,"a":[-0,18446744073709551616,1.2300]},"entries":{"memory":{"m":{"id":"m","kind":"memory","title":"old","content":"old","path":"old","version":1,"unknown":{"z":3.000,"a":2}}}},"refinements":[]}`
+	if err := os.WriteFile(path, []byte(original), 0600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := ApplyWorkflowMemories(dir, HarnessScopeLocal, []WorkflowMemory{{Scope: HarnessScopeLocal, ID: "m", Version: 1, Title: "new", Content: "new", Path: "new"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var compact bytes.Buffer
+	if err := json.Compact(&compact, got); err != nil {
+		t.Fatal(err)
+	}
+	want := `{"extra":{"z":100.0,"a":[-0.0,1.8446744073709552e+19,1.23]},"entries":{"memory":{"m":{"id":"m","kind":"memory","title":"new","content":"new","path":"new","version":2,"unknown":{"z":3.0,"a":2}}}},"refinements":[]}`
+	if compact.String() != want {
+		t.Fatalf("got %s; want %s", compact.String(), want)
+	}
+}
+
 func TestWorkflowMemoryReadAndVersionedRewrite(t *testing.T) {
 	dir := t.TempDir()
 	state := EmptyHarnessState()
