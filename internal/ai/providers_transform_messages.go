@@ -21,6 +21,17 @@ func transformMessagesWithNormalizer(messages []types.Message, model *types.Mode
 		return append([]types.Message(nil), messages...)
 	}
 	aware := append([]types.Message(nil), messages...)
+	if !SupportsImageInput(model) || !SupportsVideoInput(model) {
+		for i := range aware {
+			if aware[i].User != nil {
+				user := *aware[i].User
+				aware[i].User = &user
+			} else if aware[i].ToolResult != nil {
+				result := *aware[i].ToolResult
+				aware[i].ToolResult = &result
+			}
+		}
+	}
 	if !SupportsImageInput(model) {
 		for i := range aware {
 			if u := aware[i].User; u != nil {
