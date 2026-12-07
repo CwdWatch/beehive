@@ -24,13 +24,17 @@ func ParseCodexModels(body []byte) ([]CatalogModel, error) {
 	if err := json.Unmarshal(body, &root); err != nil {
 		return nil, err
 	}
-	var rows []map[string]json.RawMessage
+	var rows []json.RawMessage
 	modelsJSON, ok := root["models"]
 	if !ok || string(modelsJSON) == "null" || json.Unmarshal(modelsJSON, &rows) != nil {
 		return nil, fmt.Errorf("invalid Codex model catalog")
 	}
 	out := make([]CatalogModel, 0, len(rows))
-	for _, row := range rows {
+	for _, raw := range rows {
+		var row map[string]json.RawMessage
+		if json.Unmarshal(raw, &row) != nil {
+			continue
+		}
 		var slug, visibility string
 		var search bool
 		if json.Unmarshal(row["slug"], &slug) != nil || slug == "" {
