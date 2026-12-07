@@ -140,7 +140,13 @@ func rpcGetState(state *RPCState, command RPCCommand) map[string]any {
 	mode, _ := rpcQueueModeWireName(instance.SteeringMode())
 	followMode, _ := rpcQueueModeWireName(instance.FollowUpMode())
 	data := map[string]any{"thinkingLevel": stateSnapshot.ThinkingLevel, "isStreaming": stateSnapshot.IsStreaming, "isCompacting": state.Compacting.Load() > 0, "steeringMode": mode, "followUpMode": followMode, "sessionId": manager.GetSessionID(), "autoCompactionEnabled": engine.Session.Compaction.Enabled, "messageCount": len(stateSnapshot.Messages), "sessionActions": rpcSessionActionsSnapshot(instance, stateSnapshot), "goal": engine.GoalDriver.StateWithCreationElapsed()}
-	data["model"] = stateSnapshot.Model
+	// bh-agent's Rust Model serializes this field as base_url, unlike the
+	// provider model's baseUrl wire field.
+	data["model"] = struct {
+		agent.Model
+		BaseURL     string `json:"baseUrl,omitempty"`
+		RustBaseURL string `json:"base_url"`
+	}{Model: stateSnapshot.Model, RustBaseURL: stateSnapshot.Model.BaseURL}
 	if file := manager.GetSessionFile(); file != nil {
 		data["sessionFile"] = *file
 	}

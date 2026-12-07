@@ -12,7 +12,7 @@ import (
 )
 
 func TestRPCGetStateUsesAgentSnapshotModel(t *testing.T) {
-	model := agent.Model{ID: "snapshot", Name: "Snapshot", API: "fixture", Provider: "test", ContextWindow: 100}
+	model := agent.Model{ID: "snapshot", Name: "Snapshot", API: "fixture", Provider: "test", BaseURL: "https://fixture.invalid", ContextWindow: 100}
 	instance := agent.NewAgent(agent.AgentOptions{InitialState: agent.AgentInitialState{Model: &model}})
 	manager := core.NewSessionManager(t.TempDir())
 	engine := &core.SessionEngine{Session: &core.AgentSession{Agent: instance, Session: manager}, GoalDriver: core.NewGoalDriver()}
@@ -33,8 +33,20 @@ func TestRPCGetStateUsesAgentSnapshotModel(t *testing.T) {
 	if err := json.Unmarshal(wire, &decoded); err != nil {
 		t.Fatal(err)
 	}
+	decoded.Data.Model.BaseURL = model.BaseURL // Rust spells this field base_url.
 	if decoded.Data.Model != model {
 		t.Fatalf("model = %#v, want %#v", decoded.Data.Model, model)
+	}
+	var object map[string]any
+	if err := json.Unmarshal(wire, &object); err != nil {
+		t.Fatal(err)
+	}
+	modelWire := object["data"].(map[string]any)["model"].(map[string]any)
+	if modelWire["base_url"] != model.BaseURL {
+		t.Fatalf("Rust model response requires base_url: %s", wire)
+	}
+	if _, ok := modelWire["baseUrl"]; ok {
+		t.Fatalf("Rust model response must not contain baseUrl: %s", wire)
 	}
 }
 
