@@ -3,7 +3,10 @@ package core
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
+	"reflect"
+	"runtime"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -130,5 +133,45 @@ func TestCronSchedulerStopDoesNotWaitForBlockedJob(t *testing.T) {
 	case <-stopped:
 	case <-time.After(time.Second):
 		t.Fatal("Stop waited for blocked job")
+	}
+}
+
+type orderedBacklogHooks struct {
+	now          uint64
+	claimed, ran []string
+}
+
+func (h *orderedBacklogHooks) Now() uint64 { return h.now }
+func (h *orderedBacklogHooks) BeginDispatch(d *AgentCronDispatch) func() {
+	h.claimed = append(h.claimed, d.Job.ID)
+	return nil
+}
+func (h *orderedBacklogHooks) RunJob(_ context.Context, job *AgentCronJob) (*string, error) {
+	h.ran = append(h.ran, job.ID)
+	return nil, nil
+}
+
+func TestCronRecoveredRecurringBacklogKeepsSessionClaimOrder(t *testing.T) {
+	old := runtime.GOMAXPROCS(1)
+	defer runtime.GOMAXPROCS(old)
+	const now uint64 = 1_700_000_000_000
+	createdAt := now - 180_000
+	store := NewAgentCronJobStore(filepath.Join(t.TempDir(), "jobs.json"))
+	for i := 0; i < 8; i++ {
+		_, err := store.Create(CreateAgentCronJobInput{ActiveSessionID: "live", SessionID: "session", SessionFile: "/work/session.jsonl", Cwd: "/work", Prompt: fmt.Sprint(i), ScheduleText: "every 1m", Now: &createdAt})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := store.ClaimDue(now-60_000, now-60_000); err != nil {
+		t.Fatal(err)
+	}
+	hooks := &orderedBacklogHooks{now: now}
+	ran, err := NewAgentCronScheduler(store, hooks).RunDue(context.Background())
+	if err != nil || ran != 8 {
+		t.Fatalf("RunDue = %d, %v", ran, err)
+	}
+	if !reflect.DeepEqual(hooks.ran, hooks.claimed) {
+		t.Fatalf("run order %v differs from claim order %v", hooks.ran, hooks.claimed)
 	}
 }

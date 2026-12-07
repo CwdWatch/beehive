@@ -147,22 +147,28 @@ func (c *SchedulerCore) runDueAt(ctx context.Context, now uint64) (int, error) {
 	var count atomic.Int64
 	var failureMu sync.Mutex
 	var failure error
+	groups := make(map[string][]pendingCronDispatch)
 	for _, entry := range pending {
-		entry := entry
+		key := entry.dispatch.Job.ActiveSessionID
+		groups[key] = append(groups[key], entry)
+	}
+	for _, entries := range groups {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			result, err := c.dispatchSafely(ctx, entry)
-			if err != nil {
-				failureMu.Lock()
-				if failure == nil {
-					failure = err
+			for _, entry := range entries {
+				result, err := c.dispatchSafely(ctx, entry)
+				if err != nil {
+					failureMu.Lock()
+					if failure == nil {
+						failure = err
+					}
+					failureMu.Unlock()
+					continue
 				}
-				failureMu.Unlock()
-				return
-			}
-			if result == nil || *result != "skipped" {
-				count.Add(1)
+				if result == nil || *result != "skipped" {
+					count.Add(1)
+				}
 			}
 		}()
 	}
