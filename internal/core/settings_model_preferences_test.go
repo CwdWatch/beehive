@@ -18,3 +18,14 @@ func TestModelPreferenceScopes(t *testing.T) {
 		t.Fatalf("blank global allowlist = %#v, want unrestricted", got)
 	}
 }
+
+func TestRecordModelUsePersistsWithNextSettingsChange(t *testing.T) {
+	settings, _ := newInteractiveSettings(t, `{"recentModels":["old/model"]}`, `{}`)
+	settings.RecordModelUse("new", "model")
+	if err := settings.SetDefaultProvider("new"); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := settings.Reopen().GetRecentModels(), []string{"new/model", "old/model"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("reopened recent models = %#v, want %#v", got, want)
+	}
+}

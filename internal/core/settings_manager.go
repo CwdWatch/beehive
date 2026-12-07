@@ -3,6 +3,7 @@ package core
 import (
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/csmoke66/beehive/internal/types"
@@ -20,6 +21,7 @@ type SettingsManager struct {
 	global, project, merged, runtimeOverrides Settings
 	globalRaw, projectRaw                     *types.OrderedObject
 	globalLoadError, projectLoadError         error
+	pendingGlobalFields                       map[string]struct{}
 	errors                                    []SettingsError
 }
 
@@ -80,6 +82,7 @@ func (m *SettingsManager) Reload() error {
 		}
 	}
 	m.global, m.project = loaded[0], loaded[1]
+	m.pendingGlobalFields = nil
 	m.globalRaw, m.projectRaw = rawDocuments[0], rawDocuments[1]
 	m.globalLoadError, m.projectLoadError = loadErrors[0], loadErrors[1]
 	m.merged = DeepMerge(m.global, m.project)
@@ -114,7 +117,24 @@ func (m *SettingsManager) ApplyOverrides(s Settings) {
 }
 func (m *SettingsManager) save(fields ...string) error {
 	m.refreshMerged()
-	return m.persistGlobalFields(fields)
+	if m.pendingGlobalFields == nil {
+		m.pendingGlobalFields = make(map[string]struct{})
+	}
+	for _, field := range fields {
+		m.pendingGlobalFields[field] = struct{}{}
+	}
+	pending := make([]string, 0, len(m.pendingGlobalFields))
+	for field := range m.pendingGlobalFields {
+		pending = append(pending, field)
+	}
+	sort.Strings(pending)
+	if err := m.persistGlobalFields(pending); err != nil {
+		return err
+	}
+	if m.globalLoadError == nil {
+		m.pendingGlobalFields = nil
+	}
+	return nil
 }
 func (m *SettingsManager) SetDefaultProvider(v string) error {
 	m.global.defaultProvider = &v
@@ -194,6 +214,10 @@ func (m *SettingsManager) RecordModelUse(provider, model string) {
 		}
 	}
 	m.global.recentModels = recent
+	if m.pendingGlobalFields == nil {
+		m.pendingGlobalFields = make(map[string]struct{})
+	}
+	m.pendingGlobalFields["recentModels"] = struct{}{}
 	m.refreshMerged()
 }
 func (m *SettingsManager) SetDefaultServiceTier(tier string) error {
