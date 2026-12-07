@@ -59,7 +59,8 @@ func (h *SessionHeader) UnmarshalJSON(data []byte) error {
 	if err := decode("rlmDepth", &h.RLMDepth); err != nil {
 		return err
 	}
-	if raw, ok := fields.Values["git"]; ok {
+	h.Git = nil
+	if raw, ok := fields.Values["git"]; ok && !bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
 		var git map[string]json.RawMessage
 		if err := json.Unmarshal(raw, &git); err != nil {
 			return err
