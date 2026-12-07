@@ -9,6 +9,13 @@ import (
 type Properties map[string]any
 
 func NewProperties() Properties { return Properties{} }
+
+func (p Properties) object() Properties {
+	if p == nil {
+		return NewProperties()
+	}
+	return p
+}
 func (p Properties) Set(key string, value any) {
 	if isPrimitive(value) {
 		p[key] = value

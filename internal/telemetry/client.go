@@ -470,7 +470,7 @@ func wireSizeEstimate(event TelemetryEvent) int {
 		Name       string     `json:"name"`
 		Timestamp  string     `json:"timestamp"`
 		Properties Properties `json:"properties"`
-	}{event.ID, event.Name, event.TimestampISO8601(), event.Properties}
+	}{event.ID, event.Name, event.TimestampISO8601(), event.Properties.object()}
 	var encoded bytes.Buffer
 	encoder := json.NewEncoder(&encoded)
 	encoder.SetEscapeHTML(false)

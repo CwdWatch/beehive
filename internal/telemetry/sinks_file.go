@@ -55,7 +55,7 @@ func (f *FileSink) Send(_ context.Context, installID string, events []TelemetryE
 			Timestamp  string     `json:"timestamp"`
 			Properties Properties `json:"properties"`
 			DistinctID string     `json:"distinct_id"`
-		}{event.ID, event.Name, event.TimestampISO8601(), event.Properties, installID}
+		}{event.ID, event.Name, event.TimestampISO8601(), event.Properties.object(), installID}
 		if err := encoder.Encode(value); err != nil {
 			file.Close()
 			return SinkOutcome{}, err

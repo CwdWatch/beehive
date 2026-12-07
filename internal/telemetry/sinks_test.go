@@ -9,6 +9,26 @@ import (
 	"testing"
 )
 
+func TestFileSinkZeroEventPropertiesSerializeAsObject(t *testing.T) {
+	sink := NewFileSink(t.TempDir())
+	if _, err := sink.Send(context.Background(), "install-1", []TelemetryEvent{{Name: "test"}}); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(sink.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded struct {
+		Properties json.RawMessage `json:"properties"`
+	}
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if string(decoded.Properties) != "{}" {
+		t.Fatalf("properties = %s, want {}", decoded.Properties)
+	}
+}
+
 func TestFileSinkWritesDistinctIDAndRotatesPrivately(t *testing.T) {
 	dir := t.TempDir()
 	sink := NewFileSink(dir)

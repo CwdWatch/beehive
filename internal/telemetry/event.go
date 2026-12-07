@@ -28,5 +28,6 @@ func NewEvent(name string, p Properties) TelemetryEvent {
 func (e TelemetryEvent) TimestampISO8601() string { return EpochMs(e.TimestampMS).ISO8601() }
 func (e TelemetryEvent) MarshalJSON() ([]byte, error) {
 	type alias TelemetryEvent
+	e.Properties = e.Properties.object()
 	return json.Marshal(alias(e))
 }

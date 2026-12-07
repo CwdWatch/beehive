@@ -9,6 +9,22 @@ import (
 	"testing"
 )
 
+func TestZeroEventPropertiesSerializeAsObject(t *testing.T) {
+	data, err := json.Marshal(TelemetryEvent{Name: "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded struct {
+		Properties json.RawMessage `json:"properties"`
+	}
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if string(decoded.Properties) != "{}" {
+		t.Fatalf("properties = %s, want {}", decoded.Properties)
+	}
+}
+
 func TestNewEventNilPropertiesSerializeAsObject(t *testing.T) {
 	event := NewEvent("test", nil)
 	data, err := json.Marshal(event)
