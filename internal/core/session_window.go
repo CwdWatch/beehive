@@ -391,8 +391,8 @@ func (w *backwardWalk) finalizeRows() {
 	reverseStrings(w.metadataEntries)
 	retainedIDs := map[string]bool{}
 	for _, entry := range w.retained {
-		if entry.ID != "" {
-			retainedIDs[entry.ID] = true
+		if id := entry.EntryID(); id != nil {
+			retainedIDs[*id] = true
 		}
 	}
 	latest := map[string]int{}
@@ -408,8 +408,8 @@ func (w *backwardWalk) finalizeRows() {
 		case "session_info", "session_state", "git_state":
 			latest[kind] = index
 		case "child_usage_attributed":
-			target := windowRawString(data, "targetId")
-			if retainedIDs[target] {
+			var target string
+			if raw, ok := data["targetId"]; ok && !bytes.Equal(bytes.TrimSpace(raw), []byte("null")) && json.Unmarshal(raw, &target) == nil && retainedIDs[target] {
 				latest["attribution:"+target] = index
 			}
 		case "custom":
@@ -706,8 +706,8 @@ func (w *WindowedSessionStore) AppendEntry(entry types.FileEntry) {
 	w.settings.ThinkingLevel = w.snapshot.Thinking
 	w.settings.ServiceTier = w.snapshot.Tier
 	w.settings.Model = w.snapshot.Model
-	if entry.ID != "" {
-		w.leafID = entry.ID
+	if id := entry.EntryID(); id != nil {
+		w.leafID = *id
 	}
 	if !w.detached {
 		w.entries = append(w.entries, entry)
