@@ -140,7 +140,7 @@ func TestInboxJournalRustBytesAndMalformedReplay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "{\"kind\":\"counter\",\"nextId\":0}\n{\"arrivedAtMs\":42,\"class\":\"agent-message\",\"id\":\"inbox-1\",\"kind\":\"message\",\"meta\":null,\"text\":\"<hello>\"}\n"
+	want := "{\"kind\":\"counter\",\"nextId\":0}\n{\"kind\":\"message\",\"id\":\"inbox-1\",\"class\":\"agent-message\",\"arrivedAtMs\":42,\"text\":\"<hello>\",\"meta\":null}\n"
 	if string(b) != want {
 		t.Fatalf("journal = %q, want %q", b, want)
 	}
