@@ -93,6 +93,36 @@ func TestParsePluginsCatalogAcceptsReadOnlyPrimeAliases(t *testing.T) {
 	}
 }
 
+func TestMcpSetupReadinessJSON(t *testing.T) {
+	for _, tc := range []struct {
+		input string
+		want  string
+		valid bool
+	}{
+		{`{"status":"ready"}`, `{"status":"ready"}`, true},
+		{`{"status":"ready","readiness":null}`, `{"status":"ready"}`, true},
+		{`{"status":"ready","readiness":"prime-restricted"}`, `{"status":"ready","readiness":"beehive-restricted"}`, true},
+		{`{"status":"ready","Readiness":"oauth-ready"}`, "", false},
+		{`{"status":"ready","readiness":"oauth-ready","readiness":"unknown"}`, "", false},
+		{`{"status":"ready","readiness":"bogus"}`, "", false},
+	} {
+		t.Run(tc.input, func(t *testing.T) {
+			var setup McpServiceSetup
+			err := json.Unmarshal([]byte(tc.input), &setup)
+			if (err == nil) != tc.valid {
+				t.Fatalf("unmarshal error = %v, valid = %v", err, tc.valid)
+			}
+			if !tc.valid {
+				return
+			}
+			got, err := json.Marshal(setup)
+			if err != nil || string(got) != tc.want {
+				t.Fatalf("marshal = %s, %v; want %s", got, err, tc.want)
+			}
+		})
+	}
+}
+
 func TestParsePluginsCatalogRejectsPrivateEndpointsWithoutEchoingURL(t *testing.T) {
 	payload := strings.ReplaceAll(validCatalog, "https://example.com/mcp", "https://user:pass@127.0.0.1/mcp?token=secret")
 	_, err := ParsePluginsCatalog([]byte(payload))

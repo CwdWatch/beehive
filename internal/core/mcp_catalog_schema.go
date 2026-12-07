@@ -285,6 +285,46 @@ type McpServiceSetup struct {
 	Readiness   *Readiness        `json:"readiness,omitempty"`
 	Requirement *SetupRequirement `json:"requirement,omitempty"`
 }
+
+func (s *McpServiceSetup) UnmarshalJSON(data []byte) error {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	token, err := decoder.Token()
+	if err != nil {
+		return err
+	}
+	if token != json.Delim('{') {
+		return fmt.Errorf("setup must be an object")
+	}
+	seen := make(map[string]bool)
+	for decoder.More() {
+		token, err = decoder.Token()
+		if err != nil {
+			return err
+		}
+		key := token.(string)
+		switch key {
+		case "status", "reason", "fields", "readiness", "requirement":
+		default:
+			return fmt.Errorf("unknown setup field %q", key)
+		}
+		if seen[key] {
+			return fmt.Errorf("duplicate setup field %q", key)
+		}
+		seen[key] = true
+		var value json.RawMessage
+		if err := decoder.Decode(&value); err != nil {
+			return err
+		}
+	}
+	type setup McpServiceSetup
+	var value setup
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*s = McpServiceSetup(value)
+	return nil
+}
+
 type SetupStatus string
 
 const (
@@ -301,6 +341,11 @@ func (r *Readiness) UnmarshalJSON(data []byte) error {
 	}
 	if value == "prime-restricted" {
 		value = string(ReadinessBeehiveRestricted)
+	}
+	switch Readiness(value) {
+	case ReadinessOAuthReady, ReadinessUserSetup, ReadinessBeehiveRestricted, ReadinessUnknown:
+	default:
+		return fmt.Errorf("invalid readiness %q", value)
 	}
 	*r = Readiness(value)
 	return nil
