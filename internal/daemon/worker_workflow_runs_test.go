@@ -30,6 +30,30 @@ func TestWorkflowRunsCoalesceOnlyWhileActive(t *testing.T) {
 	}
 }
 
+func TestWorkflowRunStatusWireOrder(t *testing.T) {
+	host := NewSupervisorChildSessions(nil, "", "", "")
+	host.init()
+	worker := &Worker{Engine: &AgentSessionEngine{children: host}}
+	id, _ := host.workflows.Begin("g", "repair", json.RawMessage(`{}`))
+	payload, _ := json.Marshal(map[string]string{"runId": id})
+	check := func(want string) {
+		t.Helper()
+		response := worker.HandleWorkflowRunStatus(payload)
+		got, err := json.Marshal(response.Data)
+		if err != nil || string(got) != want {
+			t.Fatalf("status = %s, want %s (error %v)", got, want, err)
+		}
+	}
+	prefix := `{"runId":"` + id + `","workflow":"repair","state":"`
+	check(prefix + `queued"}`)
+	host.workflows.Finish(id, json.RawMessage(`{"z":{"b":2,"a":1},"a":null}`), nil)
+	check(prefix + `completed","output":{"z":{"b":2,"a":1},"a":null}}`)
+	nullID, _ := host.workflows.Begin("g", "repair", json.RawMessage(`{}`))
+	host.workflows.Finish(nullID, json.RawMessage(`null`), nil)
+	payload, _ = json.Marshal(map[string]string{"runId": nullID})
+	check(`{"runId":"` + nullID + `","workflow":"repair","state":"completed","output":null}`)
+}
+
 func TestWorkflowRunStatusPreservesOutputNumbers(t *testing.T) {
 	host := NewSupervisorChildSessions(nil, "", "", "")
 	host.init()

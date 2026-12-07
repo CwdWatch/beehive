@@ -155,13 +155,13 @@ func (r *WorkflowRunRegistry) Status(id string) (json.RawMessage, bool) {
 	if run == nil {
 		return nil, false
 	}
-	value := map[string]any{"runId": id, "workflow": run.name, "state": run.state}
-	if run.output != nil {
-		value["output"] = run.output
-	}
-	if run.err != nil {
-		value["error"] = *run.err
-	}
+	value := struct {
+		RunID    string          `json:"runId"`
+		Workflow string          `json:"workflow"`
+		State    string          `json:"state"`
+		Output   json.RawMessage `json:"output,omitempty"`
+		Error    *string         `json:"error,omitempty"`
+	}{id, run.name, run.state, run.output, run.err}
 	raw, err := json.Marshal(value)
 	return raw, err == nil
 }
