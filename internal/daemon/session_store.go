@@ -159,6 +159,9 @@ func (e *SessionStoreEntry) UnmarshalJSON(data []byte) error {
 	if err := decode("id", &e.ID, true); err != nil {
 		return err
 	}
+	if bytes.Equal(bytes.TrimSpace(fields.Values["timestamp"]), []byte("null")) {
+		return fmt.Errorf("session entry timestamp must be a string")
+	}
 	if err := decode("timestamp", &e.Timestamp, true); err != nil {
 		return err
 	}
