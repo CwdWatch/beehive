@@ -270,3 +270,23 @@ func TestDescriptorAcceptsCaseDistinctExtensionFields(t *testing.T) {
 		t.Fatalf("lost extensions: %s", got)
 	}
 }
+
+func TestDescriptorRejectsDuplicateKnownFieldsButPreservesOpaqueDuplicates(t *testing.T) {
+	base := `{"version":2,"workerId":"w","pid":9,"socketPath":"/w","recoveryJournalPath":"/j","supervisorSocketPath":"/s","authenticationToken":"t","rootActiveSessionId":"a","createdAt":"c","updatedAt":"u","lifecycle":"ready","createCommand":{},"consecutiveFailures":0}`
+	for _, extra := range []string{`"version":2`, `"workerId":"w"`, `"sessionFile":null,"sessionFile":"/p"`, `"worker\u0049d":"w"`} {
+		t.Run(extra, func(t *testing.T) {
+			input := strings.TrimSuffix(base, "}") + "," + extra + "}"
+			if _, err := decodeWorkerDescriptor([]byte(input)); err == nil {
+				t.Fatalf("accepted duplicate known field: %s", input)
+			}
+		})
+	}
+	input := strings.TrimSuffix(base, "}") + `,"future":1,"Version":3,"future":2}`
+	d, err := decodeWorkerDescriptor([]byte(input))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(d.Rest["future"]) != "2" || string(d.Rest["Version"]) != "3" || strings.Join(d.RestKeys, ",") != "future,Version" {
+		t.Fatalf("opaque fields: %#v, order: %#v", d.Rest, d.RestKeys)
+	}
+}

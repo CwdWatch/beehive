@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -180,11 +181,34 @@ func orderedKeys(m map[string]json.RawMessage) []string {
 	return keys
 }
 func (d *WorkerProcessDescriptor) UnmarshalJSON(data []byte) error {
-	var object types.OrderedObject
-	if err := json.Unmarshal(data, &object); err != nil {
+	known := map[string]bool{"version": true, "workerId": true, "pid": true, "processStartId": true, "socketPath": true, "recoveryJournalPath": true, "orphanProcessJournalPath": true, "supervisorSocketPath": true, "authenticationToken": true, "workerInstanceId": true, "rootActiveSessionId": true, "ownerClientId": true, "rootSessionId": true, "sessionFile": true, "sessionDir": true, "telemetryDisabled": true, "createdAt": true, "updatedAt": true, "lifecycle": true, "createCommand": true, "consecutiveFailures": true, "stopRequestedAt": true, "archiveOnStop": true, "lastFailureAt": true, "lastError": true}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	token, err := decoder.Token()
+	if err != nil {
 		return err
 	}
-	known := map[string]bool{"version": true, "workerId": true, "pid": true, "processStartId": true, "socketPath": true, "recoveryJournalPath": true, "orphanProcessJournalPath": true, "supervisorSocketPath": true, "authenticationToken": true, "workerInstanceId": true, "rootActiveSessionId": true, "ownerClientId": true, "rootSessionId": true, "sessionFile": true, "sessionDir": true, "telemetryDisabled": true, "createdAt": true, "updatedAt": true, "lifecycle": true, "createCommand": true, "consecutiveFailures": true, "stopRequestedAt": true, "archiveOnStop": true, "lastFailureAt": true, "lastError": true}
+	if token != json.Delim('{') {
+		return errors.New("expected worker descriptor object")
+	}
+	object := types.NewOrderedObject()
+	for decoder.More() {
+		token, err := decoder.Token()
+		if err != nil {
+			return err
+		}
+		key := token.(string)
+		if _, exists := object.Values[key]; exists && known[key] {
+			return fmt.Errorf("duplicate worker descriptor field %q", key)
+		}
+		var value json.RawMessage
+		if err := decoder.Decode(&value); err != nil {
+			return err
+		}
+		object.Set(key, value)
+	}
+	if _, err := decoder.Token(); err != nil {
+		return err
+	}
 	fields := types.NewOrderedObject()
 	for _, key := range object.Keys {
 		if known[key] {
