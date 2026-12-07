@@ -101,6 +101,9 @@ func rpcModelCommand(ctx context.Context, state *RPCState, command RPCCommand) (
 			}
 			return fail("Model is not available: no credentials resolved")
 		}
+		if err := settings().SetDefaultModelAndProvider(selected.Provider, selected.ID); err != nil {
+			return fail(err.Error())
+		}
 		// Install target and update loop model while the RPC model-operation gate is held.
 		handle.ProviderTarget.Lock()
 		handle.ProviderTarget.Value = &core.ProviderTarget{APIKey: resolved.APIKey, Model: *selected, Headers: resolved.Headers}
@@ -112,9 +115,6 @@ func rpcModelCommand(ctx context.Context, state *RPCState, command RPCCommand) (
 		engine.UpdateModelFacts(&stateModel)
 		handle.Model = stateModel
 		handle.APIKey = resolved.APIKey
-		if err := settings().SetDefaultModelAndProvider(selected.Provider, selected.ID); err != nil {
-			return fail(err.Error())
-		}
 		if name == "set_model" {
 			return ok(RPCResponseData{Present: true, Value: *selected})
 		}
@@ -151,17 +151,16 @@ func rpcModelCommand(ctx context.Context, state *RPCState, command RPCCommand) (
 		}
 		next = types.ClampThinkingLevel(&model, next)
 		previous := agentLoop.State().ThinkingLevel
-		agentLoop.SetThinkingLevel(core.MapThinkingLevel(next))
-		wire := agentLoop.State().ThinkingLevel
-		changed := wire != previous
-		if changed {
-			if _, err := engine.Session.Session.AppendThinkingLevelChange(string(wire)); err != nil {
-				log.Printf("beehive: thinking level row not persisted: %v", err)
-			}
+		wire := core.MapThinkingLevel(next)
+		if wire != previous {
 			if model.Reasoning || next != types.ThinkingLevelOff {
 				if err := settings().SetDefaultThinkingLevel(core.ThinkingLevelSetting(next)); err != nil {
 					return fail(err.Error())
 				}
+			}
+			agentLoop.SetThinkingLevel(wire)
+			if _, err := engine.Session.Session.AppendThinkingLevelChange(string(wire)); err != nil {
+				log.Printf("beehive: thinking level row not persisted: %v", err)
 			}
 			state.Session.WriteConnectionOutput(map[string]any{"type": "thinking_level_changed", "level": wire})
 		}
@@ -187,15 +186,15 @@ func rpcModelCommand(ctx context.Context, state *RPCState, command RPCCommand) (
 			return fail(fmt.Sprintf("Invalid queue mode %q. Valid values: all, one-at-a-time", mode))
 		}
 		if name == "set_steering_mode" {
-			agentLoop.SetSteeringMode(queue)
 			if err := settings().SetSteeringMode(setting); err != nil {
 				return fail(err.Error())
 			}
+			agentLoop.SetSteeringMode(queue)
 		} else {
-			agentLoop.SetFollowUpMode(queue)
 			if err := settings().SetFollowUpMode(setting); err != nil {
 				return fail(err.Error())
 			}
+			agentLoop.SetFollowUpMode(queue)
 		}
 		return ok(RPCResponseData{})
 	}

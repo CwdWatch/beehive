@@ -151,3 +151,52 @@ func TestRPCModelSettingsPersistenceFixture(t *testing.T) {
 		t.Fatalf("persisted default model/provider = %#v / %#v", got["defaultModel"], got["defaultProvider"])
 	}
 }
+
+func TestRPCSettingsWriteFailureDoesNotChangeLiveState(t *testing.T) {
+	t.Setenv("BEEHIVE_RPC_FIXTURE_KEY", "fixture-key")
+	for _, tc := range []struct {
+		name    string
+		payload map[string]any
+	}{
+		{"set_model", map[string]any{"provider": "fixture-rpc", "modelId": "fixture-model"}},
+		{"set_thinking_level", map[string]any{"level": "high"}},
+		{"set_steering_mode", map[string]any{"mode": "all"}},
+		{"set_follow_up_mode", map[string]any{"mode": "all"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			catalog := `{"providers":{"fixture-rpc":{"baseUrl":"https://example.invalid","apiKey":"BEEHIVE_RPC_FIXTURE_KEY","api":"openai-completions","models":[{"id":"fixture-model","name":"Fixture Model","contextWindow":10000,"maxTokens":1000}]}}}`
+			if err := os.WriteFile(filepath.Join(dir, "models.json"), []byte(catalog), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "settings.json.lock"), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			initial := agent.Model{ID: "old", Provider: "old"}
+			loop := agent.NewAgent(agent.AgentOptions{InitialState: agent.AgentInitialState{Model: &initial}})
+			loop.SetSteeringMode(agent.QueueOneAtATime)
+			loop.SetFollowUpMode(agent.QueueOneAtATime)
+			engine := &core.SessionEngine{Session: &core.AgentSession{Agent: loop, Session: core.NewSessionManager(dir)}, TurnBoundary: core.NewTurnBoundaryRequests()}
+			writer := NewLineWriter(&bytes.Buffer{})
+			defer writer.Close()
+			handle := &RPCEngineHandle{Engine: engine, Model: types.Model{ID: "old", Provider: "old", Reasoning: true}, ProviderTarget: &core.ProviderTargetSlot{}}
+			session := NewRPCSession(handle, nil, writer)
+			defer session.FireShutdown()
+			state := &RPCState{AgentDir: dir, CWD: dir, Session: session}
+			before := loop.State()
+			response, handled := rpcModelCommand(t.Context(), state, RPCCommand{Command: tc.name, Payload: tc.payload})
+			if !handled || response["success"] != false {
+				t.Fatalf("response = %#v, handled = %v", response, handled)
+			}
+			if got := loop.State(); got.Model != before.Model || got.ThinkingLevel != before.ThinkingLevel {
+				t.Fatalf("live state changed: before=%+v after=%+v", before, got)
+			}
+			if loop.SteeringMode() != agent.QueueOneAtATime || loop.FollowUpMode() != agent.QueueOneAtATime {
+				t.Fatal("queue mode changed after failed write")
+			}
+			if handle.Model.ID != "old" || handle.ProviderTarget.Value != nil {
+				t.Fatal("model target changed after failed write")
+			}
+		})
+	}
+}
