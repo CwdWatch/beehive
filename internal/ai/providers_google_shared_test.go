@@ -2,6 +2,7 @@ package ai
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/csmoke66/beehive/internal/types"
@@ -59,5 +60,18 @@ func TestConvertGoogleToolsStripsUnsupportedOpenAPIMetadata(t *testing.T) {
 	props := schema["properties"].(map[string]any)
 	if _, ok := props["q"].(map[string]any)["$comment"]; ok {
 		t.Fatalf("property retained $comment: %#v", props)
+	}
+}
+
+func TestConvertGoogleToolsPreservesLargeIntegerSchemaValues(t *testing.T) {
+	tools := []Tool{{Name: "lookup", Parameters: json.RawMessage(`{"type":"object","properties":{"id":{"type":"integer","maximum":9007199254740993}}}`)}}
+	for _, useParameters := range []bool{false, true} {
+		got, err := json.Marshal(convertGoogleTools(tools, useParameters))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(got), `"maximum":9007199254740993`) {
+			t.Fatalf("useParameters=%v: schema integer changed: %s", useParameters, got)
+		}
 	}
 }

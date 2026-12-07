@@ -1,6 +1,7 @@
 package ai
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -424,7 +425,9 @@ func convertGoogleTools(tools []Tool, useParameters bool) []any {
 	for _, tool := range tools {
 		entry := map[string]any{"name": tool.Name, "description": tool.Description}
 		var schema any
-		if json.Unmarshal(tool.Parameters, &schema) != nil {
+		decoder := json.NewDecoder(bytes.NewReader(tool.Parameters))
+		decoder.UseNumber()
+		if !json.Valid(tool.Parameters) || decoder.Decode(&schema) != nil {
 			schema = map[string]any{}
 		}
 		if useParameters {
