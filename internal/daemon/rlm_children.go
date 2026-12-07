@@ -810,8 +810,7 @@ func (s *SupervisorChildSessions) ObserveLiveState(childID string, summary map[s
 	if v, ok := summary["workerInstanceId"].(string); ok && v != "" {
 		obs.workerInstanceID = &v
 	}
-	if v, ok := summary["rosterDeltaSequence"].(float64); ok && v >= 0 {
-		n := uint64(v)
+	if n, ok := numberUint(summary["rosterDeltaSequence"]); ok {
 		obs.sequence = &n
 	}
 	var note *string
@@ -819,8 +818,7 @@ func (s *SupervisorChildSessions) ObserveLiveState(childID string, summary map[s
 		note = &v
 	}
 	var count *uint64
-	if v, ok := summary["toolUseCount"].(float64); ok && v >= 0 {
-		n := uint64(v)
+	if n, ok := numberUint(summary["toolUseCount"]); ok {
 		count = &n
 	}
 	return r.ReconcileObservation(obs, note, count)

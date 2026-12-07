@@ -132,7 +132,9 @@ func (c *linkClient) request(ctx context.Context, command any) (DaemonResponse, 
 			continue
 		}
 		var response DaemonResponse
-		if err = json.Unmarshal(raw, &response); err != nil {
+		decoder := json.NewDecoder(bytes.NewReader(raw))
+		decoder.UseNumber()
+		if err = decoder.Decode(&response); err != nil {
 			return DaemonResponse{}, fmt.Errorf("invalid link response: %w", err)
 		}
 		return response, nil

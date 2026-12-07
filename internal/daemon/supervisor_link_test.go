@@ -3,6 +3,7 @@ package daemon
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -10,6 +11,57 @@ import (
 	"testing"
 	"time"
 )
+
+func TestSupervisorLinkPreservesWorkflowOutputIntegers(t *testing.T) {
+	listener, err := net.Listen("unix", t.TempDir()+"/s")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	done := make(chan error, 1)
+	go func() {
+		conn, err := listener.Accept()
+		if err != nil {
+			done <- err
+			return
+		}
+		defer conn.Close()
+		if _, err = fmt.Fprintln(conn, `{"type":"daemon_hello"}`); err == nil {
+			_, err = bufio.NewReader(conn).ReadString('\n')
+		}
+		if err == nil {
+			_, err = fmt.Fprintln(conn, `{"type":"response","id":"link-1","success":true,"data":{"output":{"count":9007199254740993}}}`)
+		}
+		done <- err
+	}()
+	data, err := NewSupervisorLink(listener.Addr().String()).RequestSuccess(map[string]any{"type": "get_workflow_run"}, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := json.Marshal(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(encoded) != `{"output":{"count":9007199254740993}}` {
+		t.Fatalf("workflow output = %s", encoded)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSupervisorChildObservationAcceptsLinkNumbers(t *testing.T) {
+	children := NewSupervisorChildSessions(nil, "", "", "")
+	children.Register(ChildRecord{ChildID: "child"})
+	summary := map[string]any{"rosterDeltaSequence": json.Number("9007199254740993"), "toolUseCount": json.Number("7")}
+	if !children.ObserveLiveState("child", summary, 1, childObservationRoster) {
+		t.Fatal("observation rejected")
+	}
+	record := children.Find("child")
+	if record.liveObservation.sequence == nil || *record.liveObservation.sequence != 9007199254740993 || record.toolUseCount == nil || *record.toolUseCount != 7 {
+		t.Fatalf("observation = %+v, tool count = %v", record.liveObservation, record.toolUseCount)
+	}
+}
 
 func TestSupervisorLinkSkipsWhitespaceAndBroadcasts(t *testing.T) {
 	client, server := net.Pipe()
