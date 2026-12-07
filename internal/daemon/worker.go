@@ -268,6 +268,10 @@ func (w *Worker) executeTurn(ctx context.Context, lane Lane, batch []QueuedItem,
 }
 
 func (w *Worker) Stop() {
+	_ = w.stop(context.Background())
+}
+
+func (w *Worker) stop(ctx context.Context) error {
 	w.runnerMu.Lock()
 	cancel, done := w.cancel, w.runnerDone
 	w.runnerMu.Unlock()
@@ -275,8 +279,13 @@ func (w *Worker) Stop() {
 		cancel()
 	}
 	if done != nil {
-		<-done
+		select {
+		case <-done:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
 	}
+	return nil
 }
 
 // SetRegistration installs the supervisor registration callback.
