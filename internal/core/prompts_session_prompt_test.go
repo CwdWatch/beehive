@@ -6,6 +6,33 @@ import (
 	"testing"
 )
 
+func TestTryEditedSystemPromptDuringEdit(t *testing.T) {
+	prompt, err := OpenSessionPrompt(SystemPromptBreakdown{}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	session := &AgentSession{PromptSegments: prompt}
+	session.promptMu.Lock()
+	got := session.TryEditedSystemPrompt()
+	session.promptMu.Unlock()
+	if got != nil {
+		t.Fatalf("try returned %q while prompt mutex held; want nil", *got)
+	}
+
+	start := make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		<-start
+		_, err := session.EditPromptSegments(&PromptSegmentEdit{Kind: "add", Name: "test", Body: "value"})
+		done <- err
+	}()
+	close(start)
+	session.TryEditedSystemPrompt()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestPromptAddCannotReusePersistedSegmentName(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "prompt-segments.json")

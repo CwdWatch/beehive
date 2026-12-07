@@ -36,6 +36,8 @@ func NewAgentSessionWithHarnessDigest(loop *agent.Agent, session *SessionManager
 
 // PromptSegments lists prompt segments or persists and applies one edit.
 func (session *AgentSession) EditPromptSegments(edit *PromptSegmentEdit) ([]SessionPromptSegment, error) {
+	session.promptMu.Lock()
+	defer session.promptMu.Unlock()
 	if session.PromptSegments == nil {
 		return nil, fmt.Errorf("this session has no editable system prompt")
 	}
@@ -55,6 +57,10 @@ func (session *AgentSession) EditPromptSegments(edit *PromptSegmentEdit) ([]Sess
 
 // TryEditedSystemPrompt reads the effective prompt without waiting on an edit.
 func (session *AgentSession) TryEditedSystemPrompt() *string {
+	if !session.promptMu.TryLock() {
+		return nil
+	}
+	defer session.promptMu.Unlock()
 	if session.PromptSegments == nil {
 		return nil
 	}
