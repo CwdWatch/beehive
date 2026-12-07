@@ -128,6 +128,12 @@ func (w *Worker) HandleNewSession(ctx context.Context, payload json.RawMessage) 
 }
 
 func replacementPreparationFailure(command string, err error) DaemonResponse {
+	var active *SessionAlreadyActiveError
+	if errors.As(err, &active) {
+		response := createFailureResponse(err)
+		response.Type = command
+		return response
+	}
 	response := responseFailure(nil, command, err.Error(), nil)
 	var missing missingSessionCWDError
 	if errors.As(err, &missing) {

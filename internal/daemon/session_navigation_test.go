@@ -44,6 +44,56 @@ func TestSwitchSessionReportsMissingStoredDirectory(t *testing.T) {
 	}
 }
 
+func TestNavigationReportsActiveSession(t *testing.T) {
+	t.Setenv(SessionLeasesEnabledEnv, "1")
+	t.Setenv(SessionLeaseOwnerIDEnv, "holder")
+	dir, agent := t.TempDir(), t.TempDir()
+	target := filepath.Join(dir, "target.jsonl")
+	if err := os.WriteFile(target, []byte("active"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	lease, err := AcquireRuntimeSessionLease(target, agent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(lease.Release)
+	input := filepath.Join(t.TempDir(), "target.jsonl")
+	if err := os.WriteFile(input, []byte("replacement"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	current := NewSessionFile(dir, nil, 0)
+	current.Path = filepath.Join(dir, "current.jsonl")
+	worker := NewWorker(WorkerConfig{AgentDir: agent}, nil)
+	worker.Core.Created, worker.Core.Store, worker.Core.CWD = true, current, dir
+	for _, tc := range []struct{ command, key, path string }{
+		{"switch_session", "sessionPath", target},
+		{"import_jsonl", "inputPath", input},
+	} {
+		t.Run(tc.command, func(t *testing.T) {
+			payload, err := json.Marshal(map[string]string{tc.key: tc.path})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var reply DaemonResponse
+			if tc.command == "switch_session" {
+				reply = worker.HandleSwitchSession(context.Background(), payload)
+			} else {
+				reply = worker.HandleImportJSONL(context.Background(), payload)
+			}
+			if reply.Success || reply.ErrorInfo == nil || reply.ErrorInfo.Code != "session_already_active" || reply.ErrorInfo.SessionPath == nil || *reply.ErrorInfo.SessionPath != CanonicalSessionPath(target) || reply.ErrorInfo.ActiveSessionID == nil || *reply.ErrorInfo.ActiveSessionID != "holder" {
+				t.Fatalf("response = %s", marshalDaemonResponse(reply))
+			}
+			if worker.Core.Store != current {
+				t.Fatal("failed navigation replaced current session")
+			}
+			got, err := os.ReadFile(target)
+			if err != nil || string(got) != "active" {
+				t.Fatalf("target changed: %q, %v", got, err)
+			}
+		})
+	}
+}
+
 func TestSessionNavigationPrepareNewAndSwitch(t *testing.T) {
 	dir := t.TempDir()
 	cwd := t.TempDir()
