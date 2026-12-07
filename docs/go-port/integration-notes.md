@@ -311,6 +311,10 @@ commit IDs identify the tested snapshots; later changes require a fresh run.
 
 ### Remaining cutover matrix
 
+macOS ARM64 runtime verification is waived for this cutover. The candidate
+cross-build passed; this is compile evidence only. The waiver does not apply
+to macOS x86-64 or Linux, and does not change the hosted workflow matrix.
+
 | Remaining work | Evidence status | Completion evidence |
 | --- | --- | --- |
 | CLI, environment, paths and permissions | Parity unknown beyond local vectors and smoke checks | Compare the remaining PLAN.md surface with Rust on the release candidate. |
