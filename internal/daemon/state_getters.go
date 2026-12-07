@@ -44,7 +44,6 @@ func assembleConnectionState(in ConnectionStateInputs) map[string]json.RawMessag
 	if len(in.ContextUsage) > 0 {
 		out["contextUsage"] = in.ContextUsage
 	}
-	out["heartbeat"] = json.RawMessage("null")
 	return out
 }
 
