@@ -1,6 +1,7 @@
 package core
 
 import (
+	"bytes"
 	"encoding/json"
 	agent "github.com/csmoke66/beehive/internal/agent"
 )
@@ -58,7 +59,9 @@ func AgentEventJSON(e agent.AgentEvent) map[string]any {
 			return nil
 		}
 		var value any
-		if json.Unmarshal(raw, &value) != nil {
+		decoder := json.NewDecoder(bytes.NewReader(raw))
+		decoder.UseNumber()
+		if decoder.Decode(&value) != nil {
 			return nil
 		}
 		return value
