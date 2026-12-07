@@ -615,7 +615,7 @@ func windowFromSnapshot(path string, file *os.File, snapshot windowSnapshot, rea
 		trim := bytes.TrimSuffix(line, []byte{'\n'})
 		if len(trim) > 0 {
 			var entry types.FileEntry
-			if !utf8.Valid(trim) || json.Unmarshal(trim, &entry) != nil || entry.ID == "" || seen[entry.ID] {
+			if !utf8.Valid(trim) || json.Unmarshal(trim, &entry) != nil || seen[entry.ID] {
 				return nil, nil
 			}
 			seen[entry.ID] = true
