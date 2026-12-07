@@ -86,6 +86,25 @@ type usageWire struct {
 	TotalTokens uint64        `json:"totalTokens"`
 	Cost        usageCostWire `json:"cost"`
 }
+
+func (u *usageWire) UnmarshalJSON(data []byte) error {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return err
+	}
+	cost, ok := fields["cost"]
+	if !ok || bytes.Equal(bytes.TrimSpace(cost), []byte("null")) {
+		return errors.New("sidecar usage missing cost")
+	}
+	type usageWireValue usageWire
+	var value usageWireValue
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*u = usageWire(value)
+	return nil
+}
+
 type usageCostWire struct {
 	Input      float64 `json:"input"`
 	Output     float64 `json:"output"`

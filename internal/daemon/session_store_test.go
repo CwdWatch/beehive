@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -481,6 +482,55 @@ func TestInfoSidecarResumesAppendedSessionAcrossCacheRestart(t *testing.T) {
 	}
 	if sessionInfoCache.states[path].offset <= oldOffset {
 		t.Fatal("append was not folded from persisted offset")
+	}
+}
+
+func TestInfoSidecarMissingUsageCostFallsBackToFullScan(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "missing-cost.jsonl")
+	data := `{"type":"session","id":"session","timestamp":"2026-01-01T00:00:00.000Z","cwd":"/work"}` + "\n" +
+		`{"type":"message","id":"m1","timestamp":"t","message":{"role":"assistant","timestamp":1767225600000,"usage":{"input":7,"cost":{"total":2}}}}` + "\n"
+	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cold, ok := ReadSessionInfo(path)
+	if !ok || cold.Usage == nil || cold.Usage.Cost != 2 {
+		t.Fatalf("cold info = %#v, ok=%v", cold, ok)
+	}
+	sidecarPath := sessionInfoSidecarPath(path)
+	raw, err := os.ReadFile(sidecarPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sidecar map[string]json.RawMessage
+	var state, acc, row, usage map[string]json.RawMessage
+	var rows []json.RawMessage
+	if json.Unmarshal(raw, &sidecar) != nil || json.Unmarshal(sidecar["state"], &state) != nil ||
+		json.Unmarshal(state["acc"], &acc) != nil || json.Unmarshal(acc["usageRows"], &rows) != nil ||
+		json.Unmarshal(rows[0], &row) != nil || json.Unmarshal(row["usage"], &usage) != nil {
+		t.Fatal("invalid sidecar")
+	}
+	delete(usage, "cost")
+	row["usage"], _ = json.Marshal(usage)
+	rows[0], _ = json.Marshal(row)
+	acc["usageRows"], _ = json.Marshal(rows)
+	state["acc"], _ = json.Marshal(acc)
+	sidecar["state"], _ = json.Marshal(state)
+	raw, err = json.Marshal(sidecar)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(sidecarPath, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	sessionInfoCache.Lock()
+	dropSessionInfoLocked(path)
+	sessionInfoCache.Unlock()
+	if LoadInfoSidecar(path) {
+		t.Fatal("sidecar with missing usage cost was accepted")
+	}
+	got, ok := ReadSessionInfo(path)
+	if !ok || got.Usage == nil || !reflect.DeepEqual(got.Usage, cold.Usage) {
+		t.Fatalf("fallback info = %#v, want %#v", got, cold)
 	}
 }
 
