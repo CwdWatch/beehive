@@ -3,9 +3,40 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"time"
 )
+
+// marshalSavedCatalogFrame preserves the insertion order of the Rust catalog frames.
+func marshalSavedCatalogFrame(frame map[string]any) ([]byte, error) {
+	base := struct {
+		ID      any `json:"id"`
+		Type    any `json:"type"`
+		Command any `json:"command"`
+	}{frame["id"], frame["type"], frame["command"]}
+	switch frame["type"] {
+	case "session_list_item":
+		return json.Marshal(struct {
+			ID              any `json:"id"`
+			Type            any `json:"type"`
+			Command         any `json:"command"`
+			Session         any `json:"session"`
+			ActiveSessionID any `json:"activeSessionId,omitempty"`
+		}{base.ID, base.Type, base.Command, frame["session"], frame["activeSessionId"]})
+	case "session_list_progress":
+		return json.Marshal(struct {
+			ID              any `json:"id"`
+			Type            any `json:"type"`
+			Command         any `json:"command"`
+			Loaded          any `json:"loaded"`
+			Total           any `json:"total"`
+			ActiveSessionID any `json:"activeSessionId,omitempty"`
+		}{base.ID, base.Type, base.Command, frame["loaded"], frame["total"], frame["activeSessionId"]})
+	default:
+		return nil, fmt.Errorf("unknown saved catalog frame type %v", frame["type"])
+	}
+}
 
 // isSavedSessionCommand reports whether this command belongs to this routing stage.
 func (s *Supervisor) invalidatePassiveCatalog() {
@@ -75,7 +106,7 @@ func (s *Supervisor) executeSavedSessionClientCommand(request clientCommandConte
 		}
 		frames := make([][]byte, 0)
 		response := s.HandleSavedSessionList(id, request.command, func(event map[string]any) bool {
-			frame, err := json.Marshal(event)
+			frame, err := marshalSavedCatalogFrame(event)
 			if err != nil {
 				return false
 			}
