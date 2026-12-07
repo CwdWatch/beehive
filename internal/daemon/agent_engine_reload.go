@@ -29,6 +29,9 @@ func (e *AgentSessionEngine) ReloadAuthStorage() error {
 }
 
 func (e *AgentSessionEngine) Refresh() {
+	if manager := e.ACPMCPManager(); manager != nil {
+		manager.RefreshCatalog()
+	}
 	e.modelRegistryMu.RLock()
 	registry := e.modelRegistry
 	e.modelRegistryMu.RUnlock()
