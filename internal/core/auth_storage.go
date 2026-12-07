@@ -11,6 +11,8 @@ import (
 	"syscall"
 	"time"
 	"unicode/utf8"
+
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 type AuthStorageBackend interface {
@@ -293,5 +295,47 @@ func ParseStorageData(content *string) (AuthStorageData, error) {
 	if out.Values == nil {
 		return AuthStorageData{}, fmt.Errorf("invalid auth storage: expected a JSON object")
 	}
+	for _, key := range out.Keys() {
+		value, err := normalizeAuthValue(out.Values[key])
+		if err != nil {
+			return AuthStorageData{}, err
+		}
+		out.Values[key] = value
+	}
 	return out, nil
+}
+
+// serde_json parses nested objects too, retaining the first key position and
+// replacing its value when a key occurs again.
+func normalizeAuthValue(raw json.RawMessage) (json.RawMessage, error) {
+	switch raw[0] {
+	case '{':
+		var object types.OrderedObject
+		if err := json.Unmarshal(raw, &object); err != nil {
+			return nil, err
+		}
+		for _, key := range object.Keys {
+			value, err := normalizeAuthValue(object.Values[key])
+			if err != nil {
+				return nil, err
+			}
+			object.Values[key] = value
+		}
+		return json.Marshal(object)
+	case '[':
+		var values []json.RawMessage
+		if err := json.Unmarshal(raw, &values); err != nil {
+			return nil, err
+		}
+		for i, value := range values {
+			var err error
+			values[i], err = normalizeAuthValue(value)
+			if err != nil {
+				return nil, err
+			}
+		}
+		return json.Marshal(values)
+	default:
+		return raw, nil
+	}
 }

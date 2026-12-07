@@ -1,6 +1,7 @@
 package core
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -88,6 +89,22 @@ func TestInMemoryAuthStorageBackendReadModifyWrite(t *testing.T) {
 	got, err := backend.Read()
 	if err != nil || got == nil || *got != "{}" {
 		t.Fatalf("read = %v, %v", got, err)
+	}
+}
+
+func TestParseStorageDataNormalizesNestedDuplicateKeys(t *testing.T) {
+	content := `{"provider":{"type":"api_key","key":"old","extra":{"b":1,"a":2,"b":3},"key":"new"}}`
+	data, err := ParseStorageData(&content)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := json.Marshal(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"provider":{"type":"api_key","key":"new","extra":{"b":3,"a":2}}}`
+	if string(got) != want {
+		t.Fatalf("got %s, want %s", got, want)
 	}
 }
 
