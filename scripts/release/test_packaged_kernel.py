@@ -130,6 +130,25 @@ class PackagedKernelEnvironmentTest(unittest.TestCase):
             with patch("scripts.release.verify_packaged_kernel.subprocess.run", side_effect=run):
                 verify(package / "beehive")
 
+    def test_bootstrap_failure_reports_stdout(self):
+        with tempfile.TemporaryDirectory() as directory:
+            package = Path(directory)
+            binary = package / "beehive"
+            binary.write_text('#!/bin/sh\nprintf "synthetic bootstrap failure on stdout\\n"\nexit 7\n')
+            binary.chmod(0o755)
+            runtime = package / "beehive-runtime"
+            (runtime / "src/rlm").mkdir(parents=True)
+            (runtime / "pyproject.toml").write_text('[project]\nname = "beehive-runtime"\n')
+            for name in ("__init__.py", "repl.py"):
+                (runtime / "src/rlm" / name).touch()
+            skill = package / "skills/compact/src/compact/__init__.py"
+            skill.parent.mkdir(parents=True)
+            skill.touch()
+            with self.assertRaises(SystemExit) as failure:
+                verify(binary)
+            self.assertIn("exit 7", str(failure.exception))
+            self.assertIn("synthetic bootstrap failure on stdout", str(failure.exception))
+
     def test_cached_offline_bootstrap_is_opt_in(self):
         root = Path("/scratch/check")
         default = isolated_environment(root)

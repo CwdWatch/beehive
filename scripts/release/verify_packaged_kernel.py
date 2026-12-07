@@ -132,7 +132,8 @@ def verify(binary: Path, *, uv_cache_dir: Path | None = None,
     ):
         raise SystemExit(
             f"Packaged Python check failed (exit {result.returncode}): {messages!r}\n"
-            f"{result.stderr[-4000:]}"
+            f"stdout (last 4000 characters):\n{result.stdout[-4000:]}\n"
+            f"stderr (last 4000 characters):\n{result.stderr[-4000:]}"
         )
     print(f"Packaged Python check passed (Python {actual['python_version']}).")
 
