@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 // marshalSavedCatalogFrame preserves the insertion order of the Rust catalog frames.
@@ -15,27 +17,33 @@ func marshalSavedCatalogFrame(frame map[string]any) ([]byte, error) {
 		Type    any `json:"type"`
 		Command any `json:"command"`
 	}{frame["id"], frame["type"], frame["command"]}
+	var value any
 	switch frame["type"] {
 	case "session_list_item":
-		return json.Marshal(struct {
+		value = struct {
 			ID              any `json:"id"`
 			Type            any `json:"type"`
 			Command         any `json:"command"`
 			Session         any `json:"session"`
 			ActiveSessionID any `json:"activeSessionId,omitempty"`
-		}{base.ID, base.Type, base.Command, frame["session"], frame["activeSessionId"]})
+		}{base.ID, base.Type, base.Command, frame["session"], frame["activeSessionId"]}
 	case "session_list_progress":
-		return json.Marshal(struct {
+		value = struct {
 			ID              any `json:"id"`
 			Type            any `json:"type"`
 			Command         any `json:"command"`
 			Loaded          any `json:"loaded"`
 			Total           any `json:"total"`
 			ActiveSessionID any `json:"activeSessionId,omitempty"`
-		}{base.ID, base.Type, base.Command, frame["loaded"], frame["total"], frame["activeSessionId"]})
+		}{base.ID, base.Type, base.Command, frame["loaded"], frame["total"], frame["activeSessionId"]}
 	default:
 		return nil, fmt.Errorf("unknown saved catalog frame type %v", frame["type"])
 	}
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		return nil, err
+	}
+	return types.LiteralSerdeJSONEscapes(encoded), nil
 }
 
 // isSavedSessionCommand reports whether this command belongs to this routing stage.
