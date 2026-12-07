@@ -41,6 +41,43 @@ func TestChildUsageBootstrapsMissingSessionAndReloads(t *testing.T) {
 	}
 }
 
+func TestChildUsageDurableAppendPreservesEmptyAndClearedLeaf(t *testing.T) {
+	for _, cleared := range []bool{false, true} {
+		name := "empty parent"
+		if cleared {
+			name = "cleared leaf"
+		}
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "session.jsonl")
+			data := `{"type":"session","id":"history","timestamp":"t","cwd":"/work"}` + "\n" +
+				`{"type":"message","id":"","timestamp":"t","message":{"role":"assistant","usage":{"input":5,"totalTokens":5}}}` + "\n"
+			if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+				t.Fatal(err)
+			}
+			store, err := OpenSessionFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cleared {
+				if err := store.BranchTo(nil); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := store.AppendChildUsageOnce("report", "", Usage{Input: 3, TotalTokens: 3}, nil); err != nil {
+				t.Fatal(err)
+			}
+			reopened, err := OpenSessionFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			entry, ok := reopened.Entry("report")
+			if !ok || (entry.ParentID == nil) != cleared || (!cleared && *entry.ParentID != "") {
+				t.Fatalf("reopened attribution parent = %v, cleared = %v", entry.ParentID, cleared)
+			}
+		})
+	}
+}
+
 func TestChildUsageInMemoryRetry(t *testing.T) {
 	store := NewSessionFile(t.TempDir(), nil, 0)
 	store.Path = ""

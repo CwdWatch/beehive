@@ -132,11 +132,7 @@ func (s *SessionFile) AppendChildUsageOnce(rowID, targetID string, child Usage, 
 			return ChildUsageAppendResult{}, err
 		}
 	}
-	entry := SessionStoreEntry{Type: "child_usage_attributed", ID: rowID, Timestamp: NowISO(), Fields: fields}
-	if s.LeafID != "" {
-		parent := s.LeafID
-		entry.ParentID = &parent
-	}
+	entry := SessionStoreEntry{Type: "child_usage_attributed", ID: rowID, ParentID: s.ActiveLeafID(), Timestamp: NowISO(), Fields: fields}
 	if s.Path == "" {
 		s.pushChildUsageEntry(entry)
 		return ChildUsageAppendResult{Created: true, Usage: aggregate}, nil
