@@ -70,7 +70,7 @@ func (m *MCPManager) registerCredentialHandlers(handlers *HostRequestHandlers) {
 		if _, builtin := GetCatalogEntry(server); builtin {
 			return hostJSON(map[string]any{})
 		}
-		return hostJSON(integration.Config)
+		return marshalMcpConfig(integration.Config, "")
 	})
 	if m.beginLogin != nil {
 		handlers.Register("mcp.begin_login", func(payload HostRequestPayload) (json.RawMessage, error) {
@@ -146,18 +146,32 @@ func (m *MCPManager) registerInventoryHandlers(handlers *HostRequestHandlers) {
 
 func marshalMcpConfig(config any, source string) (json.RawMessage, error) {
 	raw, err := json.Marshal(config)
-	if err != nil || source == "" {
-		return raw, err
+	if err != nil {
+		return nil, err
 	}
 	var object map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &object); err != nil {
 		return nil, err
 	}
-	value, err := json.Marshal(source)
-	if err != nil {
-		return nil, err
+	if user, ok := config.(McpServerConfig); ok {
+		if user.Type == "stdio" {
+			if user.Args != nil && len(user.Args) == 0 {
+				object["args"] = json.RawMessage(`[]`)
+			}
+			if user.Env != nil && len(user.Env) == 0 {
+				object["env"] = json.RawMessage(`{}`)
+			}
+		} else if user.Type == "http" && user.Headers != nil && len(user.Headers) == 0 {
+			object["headers"] = json.RawMessage(`{}`)
+		}
 	}
-	object["credentialSource"] = value
+	if source != "" {
+		value, err := json.Marshal(source)
+		if err != nil {
+			return nil, err
+		}
+		object["credentialSource"] = value
+	}
 	return json.Marshal(object)
 }
 

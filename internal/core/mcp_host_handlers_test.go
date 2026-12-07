@@ -2,6 +2,7 @@ package core
 
 import (
 	"encoding/json"
+	"reflect"
 	"testing"
 )
 
@@ -72,6 +73,42 @@ func TestHostConfigPreservesEmptyToolAllowlist(t *testing.T) {
 	}
 	if string(result["enabledTools"]) != "[]" {
 		t.Fatalf("config = %s; empty allowlist must reach the runtime", raw)
+	}
+}
+
+func TestHostConfigPreservesEmptyTransportValues(t *testing.T) {
+	fixtures := []string{
+		`{"type":"stdio","command":"fixture","args":[],"env":{}}`,
+		`{"type":"http","url":"https://example.invalid/mcp","headers":{}}`,
+	}
+	for _, fixture := range fixtures {
+		config, err := ParseMcpServerConfig([]byte(fixture))
+		if err != nil {
+			t.Fatal(err)
+		}
+		manager := NewMCPManager(MCPManagerOptions{GetUserServers: func() map[string]McpServerConfig {
+			return map[string]McpServerConfig{"fixture": config}
+		}})
+		var handlers HostRequestHandlers
+		manager.RegisterHostHandlers(&handlers)
+		handler, ok := handlers.Get("mcp.config")
+		if !ok {
+			t.Fatal("mcp.config not registered")
+		}
+		raw, err := handler(HostRequestPayload{Data: json.RawMessage(`{"server":"fixture"}`)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got, want map[string]any
+		if err := json.Unmarshal(raw, &got); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal([]byte(fixture), &want); err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("config = %s; want %s", raw, fixture)
+		}
 	}
 }
 
