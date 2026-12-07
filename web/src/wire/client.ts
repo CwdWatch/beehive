@@ -5,6 +5,7 @@
 // frame (session_event, roster_update, ...) delivered to subscribers.
 
 import { recoverSession, resolveSessionId, unknownSessionId } from "./sessionIds";
+import { decodeWorkflowCatalog } from "./workflowCatalog";
 
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 export type Frame = { type: string; [key: string]: any };
@@ -31,7 +32,7 @@ const PROTOCOL_NAME = "beehive.daemon";
 /** Commands that must never bring a forgotten session back to life. */
 const NEVER_RECOVER = new Set(["detach", "kill"]);
 
-type Pending = { resolve: (r: DaemonResponse) => void; reject: (e: Error) => void; timer: number };
+type Pending = { resolve: (r: DaemonResponse) => void; reject: (e: Error) => void; timer: number; commandType: string };
 
 export class WireClient {
   hello: Frame | null = null;
@@ -109,7 +110,7 @@ export class WireClient {
         this.pending.delete(id);
         reject(new WireError(`timed out after ${timeout}ms waiting for ${command.type}`));
       }, timeout);
-      this.pending.set(id, { resolve, reject, timer });
+      this.pending.set(id, { resolve, reject, timer, commandType: command.type });
       if (command.type === "run_workflow" && command.input instanceof WorkflowInput) {
         const commandJson = JSON.stringify({ ...command, input: undefined });
         const envelopeJson = JSON.stringify({ ...envelope, command: undefined });
@@ -146,7 +147,11 @@ export class WireClient {
       if (pending) {
         window.clearTimeout(pending.timer);
         this.pending.delete(frame.id);
-        pending.resolve(frame as DaemonResponse);
+        try {
+          pending.resolve((pending.commandType === "list_workflows" && frame.success ? decodeWorkflowCatalog(text) : frame) as DaemonResponse);
+        } catch (error) {
+          pending.reject(new WireError(`failed to decode workflow catalog: ${String(error)}`));
+        }
         return;
       }
     }

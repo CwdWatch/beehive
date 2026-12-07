@@ -71,7 +71,10 @@ function RunTab({ activeSessionId, initial, onDone }: { activeSessionId: string;
               {d.choices ? (
                 <select className="bh-input" value={texts[field] ?? ""} onChange={(e) => setTexts({ ...texts, [field]: e.target.value })}>
                   <option value="">—</option>
-                  {d.choices.map((c) => <option key={String(c)} value={JSON.stringify(c)}>{String(c)}</option>)}
+                  {d.choices.map((c, i) => {
+                    const value: unknown = JSON.parse(c);
+                    return <option key={i} value={c}>{typeof value === "string" ? value : c}</option>;
+                  })}
                 </select>
               ) : d.type === "boolean" ? (
                 <select className="bh-input" value={texts[field] ?? ""} onChange={(e) => setTexts({ ...texts, [field]: e.target.value })}><option value="">—</option><option>true</option><option>false</option></select>
