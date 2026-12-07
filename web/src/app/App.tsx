@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { wire, send, type CommandBody } from "../wire";
+import { wire } from "../wire";
+import { openInitialLaunch } from "./initialLaunch";
 import { errorText, toast } from "../panels/toasts";
 import { useConnectionStatus } from "../wire/useWire";
 import { useRoute, navigate } from "./router";
@@ -52,18 +53,7 @@ export function App() {
   useEffect(() => {
     if (status !== "ready" || location.hash !== "#/initial-launch" || initialLaunchStarted.current) return;
     initialLaunchStarted.current = true;
-    void (async () => {
-      try {
-        const launch = await send<{ config: Record<string, unknown>; prompt: CommandBody | null }>("/initial-launch", { method: "POST" });
-        const data = await wire.call({ type: "create", noSession: true, lifecycle: "client_owned", config: launch.config });
-        const activeSessionId = data?.activeSessionId;
-        if (!activeSessionId) throw new Error("The daemon did not report the in-memory session ID");
-        if (location.hash === "#/initial-launch") navigate({ name: "session", activeSessionId });
-        if (launch.prompt) await wire.call({ ...launch.prompt, activeSessionId });
-      } catch (error) {
-        toast.error(errorText(error));
-      }
-    })();
+    void openInitialLaunch().catch(error => toast.error(errorText(error)));
   }, [status]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
