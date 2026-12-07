@@ -255,14 +255,25 @@ func (s *Supervisor) HandleWorkerRegister(ctx context.Context, commandID, typeNa
 	}
 
 	startID := GetProcessStartID(uint32(registration.PID))
+	orphanDescriptor := WorkerDescriptor{WorkerID: registration.ActiveSessionID}
+	s.reserveUnusedOrphanJournal(&orphanDescriptor)
+	if !s.launchDrain.admit() {
+		return fail("Supervisor is shutting down")
+	}
+	if s.shuttingDown.Load() {
+		s.launchDrain.done()
+		return fail("Supervisor is shutting down")
+	}
 	resident.mu.Lock()
 	descriptor := cloneWorkerDescriptor(resident.Descriptor)
 	if descriptor.AuthenticationToken != token {
 		resident.mu.Unlock()
+		s.launchDrain.done()
 		return fail("Session worker authentication failed")
 	}
 	if descriptor.StopRequestedAt != nil || resident.route.StopRequested() || resident.route.Retired() || resident.stopDescriptorRetired {
 		resident.mu.Unlock()
+		s.launchDrain.done()
 		return fail(TombstonedRegistrationRefusal(registration.ActiveSessionID))
 	}
 	pidChanged := descriptor.PID != uint64(registration.PID)
@@ -272,7 +283,7 @@ func (s *Supervisor) HandleWorkerRegister(ctx context.Context, commandID, typeNa
 		orphan = nil
 	}
 	if pidChanged {
-		s.reserveUnusedOrphanJournal(&descriptor)
+		descriptor.OrphanProcessJournalPath = orphanDescriptor.OrphanProcessJournalPath
 	}
 	descriptor.PID = uint64(registration.PID)
 	if startID != nil {
@@ -309,6 +320,7 @@ func (s *Supervisor) HandleWorkerRegister(ctx context.Context, commandID, typeNa
 		s.spawnMonitor(resident, nil, uint64(registration.PID), orphan)
 	}
 	record := s.registry.RecordRegistration(registration, time.Now().UTC().Format(time.RFC3339Nano))
+	s.launchDrain.done()
 	verb := "registered"
 	if record.Epoch > 1 {
 		verb = "re-registered"
@@ -378,12 +390,27 @@ func (s *Supervisor) adoptRegisteredWorker(ctx context.Context, registration Wor
 	if err := s.connectWorker(ctx, resident, workerConnectDeadline()); err != nil {
 		return nil, err
 	}
-	if !s.refreshRosterEntry(ctx, resident) {
+	quarantined := !s.refreshRosterEntry(ctx, resident)
+	if quarantined {
 		resident.MarkIdentityQuarantined()
-		s.spawnIdentityReconciliationRetry(resident)
 	}
-	resident.Transition(SessionCreated)
-	s.registry.Insert(resident)
-	s.spawnMonitor(resident, nil, uint64(registration.PID), orphan)
-	return resident, nil
+	admitted := s.launchDrain.admit()
+	if admitted && !s.shuttingDown.Load() {
+		resident.Transition(SessionCreated)
+		s.registry.Insert(resident)
+		s.spawnMonitor(resident, nil, uint64(registration.PID), orphan)
+		s.launchDrain.done()
+		if quarantined {
+			s.spawnIdentityReconciliationRetry(resident)
+		}
+		return resident, nil
+	}
+	if admitted {
+		s.launchDrain.done()
+	}
+	resident.mu.Lock()
+	epoch := resident.connectionEpoch
+	resident.mu.Unlock()
+	s.NoteWorkerConnectionLost(ctx, resident, epoch)
+	return nil, errors.New("Supervisor is shutting down")
 }
