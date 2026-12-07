@@ -14,6 +14,15 @@ func TestFormatSessionsTableValuesRoundsUsageLikeRust(t *testing.T) {
 	}
 }
 
+func TestFormatSessionsTableValuesAbsentAndNullUsage(t *testing.T) {
+	rows := []map[string]any{{"id": "absent"}, {"id": "null", "usage": nil}, {"id": "zero", "usage": map[string]any{}}}
+	got := FormatSessionsTableValues(rows, 0)
+	lines := strings.Split(got, "\n")
+	if len(lines) != 4 || strings.Contains(lines[1], "0/0 $0.00") || !strings.Contains(lines[2], "0/0 $0.00") || !strings.Contains(lines[3], "0/0 $0.00") {
+		t.Fatalf("unexpected usage cells: %q", got)
+	}
+}
+
 func TestFormatSessionsTableValuesJSONTokenNumbers(t *testing.T) {
 	decoder := json.NewDecoder(strings.NewReader(`[{"id":"s","usage":{"inputTokens":1.5,"outputTokens":1.0,"cost":1.25}},{"id":"large","usage":{"inputTokens":9007199254740993,"outputTokens":18446744073709551616}}]`))
 	decoder.UseNumber()

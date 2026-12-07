@@ -42,7 +42,7 @@ func FormatSessionsTableValues(sessions []map[string]any, nowMS int64) string {
 		if stringAt(s, "statusLabel") == "failed" || stringAt(s, "workerState") == "failed" {
 			errText = "worker failed"
 		}
-		rows = append(rows, []string{truncateSessionCell(name), status, truncateSessionCell(activity), sessionAge(stringAt(s, "lastHeardFromAt"), nowMS), truncateSessionCell(errText), formatUsage(s["usage"])})
+		rows = append(rows, []string{truncateSessionCell(name), status, truncateSessionCell(activity), sessionAge(stringAt(s, "lastHeardFromAt"), nowMS), truncateSessionCell(errText), formatUsage(s)})
 	}
 	return formatSessionTable([]string{"name", "status", "activity", "last heard", "error", "usage"}, rows)
 }
@@ -133,11 +133,12 @@ func sessionAge(s string, nowMS int64) string {
 	}
 	return fmt.Sprintf("%dy", weeks/52)
 }
-func formatUsage(v any) string {
-	u, ok := v.(map[string]any)
-	if !ok {
+func formatUsage(s map[string]any) string {
+	v, present := s["usage"]
+	if !present {
 		return ""
 	}
+	u, _ := v.(map[string]any)
 	in := numberValue(u["inputTokens"])
 	out := numberValue(u["outputTokens"])
 	cost, _ := u["cost"].(float64)
