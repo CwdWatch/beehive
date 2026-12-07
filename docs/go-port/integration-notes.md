@@ -45,6 +45,10 @@ worker and Python kernel verifiers passed. Both `web/e2e/restart.mjs` and
 including direct and alternate saved-session continuation and browser-owned worker
 cleanup. This was a local rehearsal, not a published release or hosted native run.
 
+A later Rust-free Linux x86-64 package built from `197342182` passed the
+packaged worker and Python checks. All 12 bundled dependency notice files matched
+their source files. This is recorded local evidence, not a native hosted run.
+
 At clean `913cb142b`, `go test ./... -count=1 -timeout=4m`, `go vet ./...`,
 and focused race tests in `ai`, `core`, `web`, and `daemon` passed on Linux
 x86-64. This later integrated verification was not a packaged rehearsal and does
@@ -81,17 +85,18 @@ commit IDs identify the tested snapshots; later changes require a fresh run.
 
 - [x] Local Linux x86-64: focused Rust/Go comparisons exercised ACP; focused race
   tests passed at `4ef1ec1bb`. `scripts/release/verify_packaged_worker.py` passed
-  against the extracted package at `1a8fcc90d`.
+  against the extracted package at `197342182`.
 - [ ] Verify the daemon wire versions accepted by Rust and the remaining RPC, MCP,
   provider HTTP, and web HTTP/WebSocket variants against their counterparts. The
   worker and ACP checks are not coverage of every version, provider, or variant.
 
 ### Python runtime and web
 
-- [x] Local Linux x86-64: both packaged verifiers and both browser scripts passed
-  at `1a8fcc90d`, including browser-owned `--no-session` and direct and alternate
-  saved-session continuation. At `d9c92f08b`, `web/e2e/restart.mjs` timed out once,
-  then passed a diagnostic run and an unmodified rerun.
+- [x] Local Linux x86-64: both packaged verifiers passed at `197342182`. Both
+  browser scripts passed at `1a8fcc90d`, including browser-owned `--no-session`
+  and direct and alternate saved-session continuation. At `d9c92f08b`,
+  `web/e2e/restart.mjs` timed out once, then passed a diagnostic run and an
+  unmodified rerun.
 - [ ] Rerun both packaged verifiers and both browser scripts on the release
   candidate; the later local pass is not release-candidate evidence.
 - [ ] Hosted native pending: confirm packaged worker and Python results on Linux
@@ -113,8 +118,10 @@ commit IDs identify the tested snapshots; later changes require a fresh run.
   additionally runs the packaged browser scripts. Require results for the actual
   release candidate, not merely successful cross-builds.
 - [ ] Decide whether the unpublished Go Homebrew source candidate belongs in the
-  release; review legacy Rust source archive/packager mode and dependency notices.
-  The current release workflow does not publish that source archive.
+  release; review legacy Rust source archive/packager mode and dependency notices
+  for the release candidate. At `197342182`, all 12 bundled notice files matched
+  their source files locally. The current release workflow does not publish that
+  source archive.
 - [ ] Retain the Rust reference until cutover is explicitly approved. Local
   verification alone does not authorize a push, release, or reference removal.
 
