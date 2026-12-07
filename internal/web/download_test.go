@@ -24,3 +24,12 @@ func TestDownloadMetadataAndBytes(t *testing.T) {
 		t.Fatalf("status %d, headers %v, body %v", w.Code, w.Header(), w.Body.Bytes())
 	}
 }
+
+func TestDownloadInvalidFileName(t *testing.T) {
+	s := &appState{scratch: t.TempDir()}
+	w := httptest.NewRecorder()
+	s.download(w, httptest.NewRequest(http.MethodGet, "/api/download/..", nil))
+	if w.Code != http.StatusBadRequest || w.Header().Get("Content-Type") != "text/plain; charset=utf-8" || w.Body.String() != "invalid file name" {
+		t.Fatalf("status %d, headers %v, body %q", w.Code, w.Header(), w.Body.String())
+	}
+}

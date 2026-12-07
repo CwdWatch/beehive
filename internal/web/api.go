@@ -360,7 +360,9 @@ func plainName(n string) bool {
 func (s *appState) download(w http.ResponseWriter, r *http.Request) {
 	n := strings.TrimPrefix(r.URL.Path, "/api/download/")
 	if !plainName(n) {
-		http.Error(w, "invalid file name", 400)
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = io.WriteString(w, "invalid file name")
 		return
 	}
 	path := filepath.Join(s.scratch, "exports", n)
