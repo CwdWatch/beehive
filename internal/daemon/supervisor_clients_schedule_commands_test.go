@@ -3,13 +3,17 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"math"
+	"net"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 
 	"github.com/csmoke66/beehive/internal/core"
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 func TestContextHealthThresholdMustBeFiniteAndNonnegative(t *testing.T) {
@@ -163,6 +167,79 @@ func TestListAgentPeersRejectsNegativeThresholdOnCommandPath(t *testing.T) {
 	}
 	if response.Success || response.Error != "minToolPercent must be a finite nonnegative number" {
 		t.Fatalf("unexpected response: %+v", response)
+	}
+}
+
+func TestScheduleMutationForwardsReboundSavedSessionSuccess(t *testing.T) {
+	sessionID, sessionFile := "durable", filepath.Join(t.TempDir(), "session.jsonl")
+	bindings := newSessionBindingTable()
+	bindings.record("old-active", &sessionID, &sessionFile)
+	bindings.record("current-active", &sessionID, &sessionFile)
+	worker := NewResidentWorker("current-active", WorkerDescriptor{WorkerID: "current-active", RootActiveSessionID: "current-active", RootSessionID: &sessionID, SessionFile: sessionFile}, "")
+	registry := NewSessionRegistry()
+	registry.Insert(worker)
+	supervisor := &Supervisor{registry: registry, sessionBindings: bindings, subscribers: NewSessionSubscribers()}
+	epoch := worker.BeginConnection()
+	server, client := net.Pipe()
+	t.Cleanup(func() { _ = server.Close(); _ = client.Close() })
+	t.Cleanup(func() { supervisor.NoteWorkerConnectionLost(context.Background(), worker, epoch) })
+	if err := supervisor.InstallAuthenticatedWorkerConnection(context.Background(), worker, epoch, server, types.NewPrivateFrameReader(server, types.DefaultPrivateFrameLimits), false); err != nil {
+		t.Fatal(err)
+	}
+	worker.Transition(SessionCreated)
+	workerResult := make(chan error, 1)
+	go func() {
+		reader := types.NewPrivateFrameReader(client, types.DefaultPrivateFrameLimits)
+		frame, ok, err := reader.ReadFrame()
+		if err != nil {
+			workerResult <- err
+			return
+		}
+		if !ok {
+			workerResult <- fmt.Errorf("missing worker request")
+			return
+		}
+		var header struct {
+			RequestID   string `json:"requestId"`
+			CommandType string `json:"commandType"`
+		}
+		if err = json.Unmarshal(frame.Header, &header); err != nil {
+			workerResult <- err
+			return
+		}
+		var payload map[string]any
+		if err = json.Unmarshal(frame.Payload, &payload); err != nil {
+			workerResult <- err
+			return
+		}
+		if header.RequestID == "" || header.CommandType != "cron_add" || payload["activeSessionId"] != "current-active" || payload["prompt"] != "work" {
+			workerResult <- fmt.Errorf("unexpected worker request: %s %s", frame.Header, frame.Payload)
+			return
+		}
+		responseHeader, _ := json.Marshal(map[string]any{"outboundType": "response", "requestId": header.RequestID, "ok": true})
+		responsePayload, _ := json.Marshal(map[string]any{"id": header.RequestID, "command": "cron_add", "success": true, "data": map[string]any{"job": map[string]any{"id": "job-1"}}})
+		encoded, err := types.EncodePrivateFrame(responseHeader, responsePayload, types.DefaultPrivateFrameLimits)
+		if err == nil {
+			_, err = client.Write(encoded)
+		}
+		workerResult <- err
+	}()
+	payload := json.RawMessage(`{"type":"cron_add","activeSessionId":"old-active","prompt":"work","schedule":"every 5m"}`)
+	request := clientCommandContext{ctx: context.Background(), envelope: ParsedDaemonCommand{ID: "client-request", Type: "cron_add", Command: payload}, command: DaemonCommand{Type: "cron_add", Payload: payload}, connection: &clientConnection{attached: NewClientSubscriptions("client", 4)}, clientID: "client"}
+	result, handled := supervisor.executeScheduleClientCommand(request)
+	if !handled || len(result.Frames) != 1 {
+		t.Fatalf("result = %#v, handled = %v", result, handled)
+	}
+	var got map[string]any
+	if err := json.Unmarshal(result.Frames[0], &got); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{"type": "response", "id": "client-request", "command": "cron_add", "success": true, "data": map[string]any{"job": map[string]any{"id": "job-1"}}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("response = %#v, want %#v", got, want)
+	}
+	if err := <-workerResult; err != nil {
+		t.Fatal(err)
 	}
 }
 
