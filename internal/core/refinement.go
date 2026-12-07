@@ -6,9 +6,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 const (
@@ -254,8 +257,30 @@ func SaveHarnessState(dir string, state HarnessState) (string, error) {
 			normalized.Refinements[index].Changes = []string{}
 		}
 	}
+	// Rust orders these keys by enum declaration, not by their JSON names.
+	keys := append([]string(nil), REFINEMENT_KINDS...)
+	var extra []string
+	for kind := range normalized.Entries {
+		if !slices.Contains(REFINEMENT_KINDS, string(kind)) {
+			extra = append(extra, string(kind))
+		}
+	}
+	sort.Strings(extra)
+	entries := types.NewOrderedObject()
+	for _, kind := range append(keys, extra...) {
+		rows, err := json.Marshal(normalized.Entries[RefinementKind(kind)])
+		if err != nil {
+			return "", err
+		}
+		entries.Set(kind, rows)
+	}
+	document := struct {
+		Schema      uint64                   `json:"schema"`
+		Entries     types.OrderedObject      `json:"entries"`
+		Refinements []HarnessRefinementEvent `json:"refinements"`
+	}{normalized.Schema, entries, normalized.Refinements}
 	path := resolvedStateFile(GetHarnessStatePath(dir))
-	if err := writeHarnessStateFile(path, normalized); err != nil {
+	if err := writeHarnessStateFile(path, document); err != nil {
 		return "", err
 	}
 	return path, nil

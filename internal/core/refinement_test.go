@@ -6,6 +6,32 @@ import (
 	"testing"
 )
 
+func TestSaveHarnessStateWritesRustKindOrder(t *testing.T) {
+	path, err := SaveHarnessState(t.TempDir(), HarnessState{Schema: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = `{
+  "schema": 1,
+  "entries": {
+    "prompt": {},
+    "memory": {},
+    "skill": {},
+    "subagent": {},
+    "factory": {}
+  },
+  "refinements": []
+}
+`
+	if string(data) != want {
+		t.Fatalf("harness state = %s, want %s", data, want)
+	}
+}
+
 func TestRefinementHistoryPreservesOnlyStoredCreatedAt(t *testing.T) {
 	dir := t.TempDir()
 	rows := `{"id":"rust","summary":"summary","rationale":"reason","expectedOutcome":"outcome","appliedEdits":[],"harnessStatePath":"state"}` + "\n" + `{"id":"go","summary":"summary","rationale":"reason","expectedOutcome":"outcome","appliedEdits":[],"harnessStatePath":"state","createdAt":"2026-01-01T00:00:00Z"}` + "\n"
