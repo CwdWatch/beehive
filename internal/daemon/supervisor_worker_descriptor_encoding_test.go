@@ -94,3 +94,36 @@ func TestWorkerDescriptorWritersUseRustPrettyJSON(t *testing.T) {
 		})
 	}
 }
+
+func TestWorkerDescriptorWritersRejectOverflowHiddenByDuplicateKeys(t *testing.T) {
+	bad := json.RawMessage(`{"nested":{"value":1e400,"value":1}}`)
+	for _, field := range []string{"createCommand", "future"} {
+		t.Run(field, func(t *testing.T) {
+			d := WorkerDescriptor{CreateCommand: WorkerCreateCommand{Rest: map[string]json.RawMessage{}}}
+			if field == "createCommand" {
+				d.CreateCommand.Rest["opaque"] = bad
+			} else {
+				d.Rest = map[string]json.RawMessage{"future": bad}
+			}
+			for _, tc := range []struct {
+				name  string
+				write func(string) error
+			}{
+				{"resident", func(path string) error { return PersistWorker(path, d) }},
+				{"spawn", func(path string) error {
+					return PersistWorkerProcessDescriptor(path, workerProcessDescriptor(d), WorkerSpawnUnsynced)
+				}},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					path := filepath.Join(t.TempDir(), "worker.json")
+					if err := tc.write(path); err == nil {
+						t.Fatal("expected overflow error")
+					}
+					if _, err := os.Stat(path); !os.IsNotExist(err) {
+						t.Fatalf("descriptor should not be written: %v", err)
+					}
+				})
+			}
+		})
+	}
+}

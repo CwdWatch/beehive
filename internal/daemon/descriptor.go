@@ -134,6 +134,9 @@ func marshalWorkerDescriptorPretty(d WorkerProcessDescriptor) ([]byte, error) {
 		if !json.Valid(raw) {
 			return nil, errors.New("invalid create command")
 		}
+		if err := types.ValidateSerdeJSONNumbers(raw); err != nil {
+			return nil, err
+		}
 		value, err := types.NormalizeSerdeJSONValue(raw)
 		if err != nil {
 			return nil, err
@@ -145,6 +148,9 @@ func marshalWorkerDescriptorPretty(d WorkerProcessDescriptor) ([]byte, error) {
 		raw := bytes.TrimSpace(d.Rest.Values[key])
 		if !json.Valid(raw) {
 			return nil, fmt.Errorf("invalid descriptor field %q", key)
+		}
+		if err := types.ValidateSerdeJSONNumbers(raw); err != nil {
+			return nil, err
 		}
 		value, err := types.NormalizeSerdeJSONValue(raw)
 		if err != nil {
