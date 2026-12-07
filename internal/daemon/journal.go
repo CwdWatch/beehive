@@ -36,6 +36,7 @@ func appendRecords(path string, records []any) error {
 	defer f.Close()
 	var b bytes.Buffer
 	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
 	for _, r := range records {
 		if e = enc.Encode(r); e != nil {
 			return e
@@ -89,6 +90,7 @@ func rewriteRecords(path string, records []any) error {
 		return e
 	}
 	enc := json.NewEncoder(f)
+	enc.SetEscapeHTML(false)
 	for _, r := range records {
 		if e = enc.Encode(r); e != nil {
 			f.Close()

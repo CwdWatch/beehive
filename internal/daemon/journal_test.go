@@ -8,6 +8,41 @@ import (
 	"testing"
 )
 
+// Rust serializes WorkerRecoveryRecord through serde_json::to_value, which leaves HTML characters unescaped.
+func TestRecoveryJournalRustRecordReopenAndReencode(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "worker.recovery.jsonl")
+	fixture := `{"activeSessionId":"a","sessionId":"s","sessionFile":"/tmp/<session>&file","busy":true,"operation":"prompt <&>","recordedAt":"2026-01-02T03:04:05Z"}` + "\n"
+	if err := os.WriteFile(path, []byte(fixture), 0600); err != nil {
+		t.Fatal(err)
+	}
+	journal, err := OpenWorkerRecoveryJournal(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer journal.Close()
+	appendPath := filepath.Join(t.TempDir(), "append.jsonl")
+	if err := appendRecord(appendPath, journal.GetLatest()[0]); err != nil {
+		t.Fatal(err)
+	}
+	appended, err := os.ReadFile(appendPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(appended) != fixture {
+		t.Fatalf("appended journal = %s, want %s", appended, fixture)
+	}
+	if err := journal.compact(); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != fixture {
+		t.Fatalf("re-encoded journal = %s, want %s", got, fixture)
+	}
+}
+
 func TestRecoveryJournalPersistsChangedSessionID(t *testing.T) {
 	for _, checkpoint := range []bool{false, true} {
 		t.Run(map[bool]string{false: "record", true: "checkpoint"}[checkpoint], func(t *testing.T) {
