@@ -44,7 +44,7 @@ func TestFauxMessageUserBlockTextUsesSharedPayload(t *testing.T) {
 	state := &fauxState{promptCache: map[string]string{}}
 	ctx := Context{Messages: []types.Message{{Role: "user", User: &types.UserMessage{Content: types.UserContent{Blocks: []types.UserContentBlock{block}}}}}}
 	estimateFauxUsage(types.AssistantMessage{}, ctx, &StreamOptions{SessionID: &session}, state)
-	if got := state.promptCache[session]; got != "\n\nuser:\nhello" {
+	if got := state.promptCache[session]; got != "user:hello" {
 		t.Errorf("cached user prompt = %q", got)
 	}
 }

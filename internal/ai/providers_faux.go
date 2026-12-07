@@ -349,33 +349,42 @@ func fauxBlockText(b types.AssistantContentBlock) string {
 	return ""
 }
 func estimateFauxUsage(m types.AssistantMessage, ctx Context, opts *StreamOptions, state *fauxState) types.AssistantMessage {
-	var prompt strings.Builder
+	parts := make([]string, 0, len(ctx.Messages)+2)
 	if ctx.SystemPrompt != nil {
-		prompt.WriteString("system:" + *ctx.SystemPrompt)
+		parts = append(parts, "system:"+*ctx.SystemPrompt)
 	}
 	for _, msg := range ctx.Messages {
-		prompt.WriteString("\n\n" + msg.Role + ":")
+		var content string
 		if msg.User != nil {
-			prompt.WriteString(msg.User.Content.Text)
-			for _, b := range msg.User.Content.Blocks {
-				prompt.WriteString("\n" + fauxMessageUserBlockText(b))
+			if msg.User.Content.Blocks == nil {
+				content = msg.User.Content.Text
+			} else {
+				blocks := make([]string, 0, len(msg.User.Content.Blocks))
+				for _, b := range msg.User.Content.Blocks {
+					blocks = append(blocks, fauxMessageUserBlockText(b))
+				}
+				content = strings.Join(blocks, "\n")
 			}
 		} else if msg.Assistant != nil {
+			blocks := make([]string, 0, len(msg.Assistant.Content))
 			for _, b := range msg.Assistant.Content {
-				prompt.WriteString(fauxBlockText(b))
+				blocks = append(blocks, fauxBlockText(b))
 			}
+			content = strings.Join(blocks, "\n")
 		} else if msg.ToolResult != nil {
-			prompt.WriteString(msg.ToolResult.ToolName)
+			blocks := []string{msg.ToolResult.ToolName}
 			for _, b := range msg.ToolResult.Content {
-				prompt.WriteString("\n" + fauxUserBlockText(b))
+				blocks = append(blocks, fauxUserBlockText(b))
 			}
+			content = strings.Join(blocks, "\n")
 		}
+		parts = append(parts, msg.Role+":"+content)
 	}
 	if len(ctx.Tools) > 0 {
 		x, _ := json.Marshal(ctx.Tools)
-		prompt.WriteString("\n\ntools:" + string(x))
+		parts = append(parts, "tools:"+string(x))
 	}
-	promptText := prompt.String()
+	promptText := strings.Join(parts, "\n\n")
 	in := estimateFauxTokens(promptText)
 	outText := make([]string, 0, len(m.Content))
 	for _, b := range m.Content {
@@ -422,19 +431,7 @@ func fauxMessageUserBlockText(b types.UserContentBlock) string {
 }
 
 func fauxUserBlockText(b types.UserContentBlock) string {
-	switch b.Type {
-	case "text":
-		return b.Text
-	case "image":
-		return fmt.Sprintf("[image:%s:%d]", b.MimeType, len(b.Data))
-	case "video":
-		return fmt.Sprintf("[video:%s:%d]", b.MimeType, len(b.Data))
-	default:
-		if len(b.Raw) > 0 {
-			return opaqueUserContentText(b.Raw)
-		}
-		return ""
-	}
+	return fauxMessageUserBlockText(b)
 }
 func pushFauxEvent(w *AssistantMessageEventWriter, typ string, fields map[string]any) {
 	fields["type"] = typ
