@@ -1,6 +1,7 @@
 package core
 
 import (
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -83,10 +84,46 @@ func TestKernelSpawnEnvRemovesPythonOverridesAfterMergingOptions(t *testing.T) {
 	}
 }
 
+type protocolReaderFunc func([]byte) (int, error)
+
+func (f protocolReaderFunc) Read(p []byte) (int, error) { return f(p) }
+
+func TestMalformedProtocolFrameConsumesReadyBeforeSubsequentFrames(t *testing.T) {
+	i := NewInner(KernelManagerOptions{})
+	i.guarded.lifecycle.transition(lifecycleStartingWith(NewMemoSlot()))
+	ready := make(chan ProtocolReadyResult, 1)
+	i.guarded.lifecycle.startingMut().readyTx = ready
+	step := 0
+	reader := protocolReaderFunc(func(p []byte) (int, error) {
+		switch step {
+		case 0:
+			step++
+			return copy(p, "not json\n"), nil
+		case 1:
+			step++
+			result := <-ready
+			if result.err == nil {
+				t.Fatal("malformed frame did not fail startup")
+			}
+			return copy(p, "{\"event\":\"ready\",\"protocol\":3}\n"), nil
+		default:
+			return 0, io.EOF
+		}
+	})
+	i.readProtocol(reader, i.currentGeneration())
+	select {
+	case result := <-ready:
+		t.Fatalf("ready delivered after malformed frame: %#v", result)
+	default:
+	}
+}
+
 func TestProtocolEOFDoesNotDeliverUnterminatedReady(t *testing.T) {
 	i := NewInner(KernelManagerOptions{})
+	i.guarded.lifecycle.transition(lifecycleStartingWith(NewMemoSlot()))
 	ready := make(chan ProtocolReadyResult, 1)
-	i.readProtocol(strings.NewReader(`{"event":"ready","protocol":3}`), i.currentGeneration(), ready)
+	i.guarded.lifecycle.startingMut().readyTx = ready
+	i.readProtocol(strings.NewReader(`{"event":"ready","protocol":3}`), i.currentGeneration())
 	select {
 	case result := <-ready:
 		t.Fatalf("unterminated ready delivered at EOF: %#v", result)

@@ -131,7 +131,7 @@ func (i *Inner) doStart(options KernelStartOptions) error {
 		_ = cmd.Wait()
 		return fmt.Errorf("kernel start superseded")
 	}
-	go i.readProtocol(stdout, generation, ready)
+	go i.readProtocol(stdout, generation)
 	log := i.openStderrLog()
 	go i.readStderr(stderr, generation, child, log)
 	go i.watchChild(child)
@@ -344,7 +344,7 @@ func (i *Inner) stderrTail(limit int) string {
 	return string(runes)
 }
 
-func (i *Inner) readProtocol(reader io.Reader, generation uint64, ready chan<- ProtocolReadyResult) {
+func (i *Inner) readProtocol(reader io.Reader, generation uint64) {
 	if closer, ok := reader.(io.Closer); ok {
 		defer closer.Close()
 	}
@@ -367,13 +367,6 @@ func (i *Inner) readProtocol(reader io.Reader, generation uint64, ready chan<- P
 		event, err := ParseEvent(line)
 		if err != nil {
 			i.failProtocolFrame(generation, err.Error())
-			continue
-		}
-		if event.Kind == "ready" {
-			select {
-			case ready <- ProtocolReadyResult{protocol: event.Protocol}:
-			default:
-			}
 			continue
 		}
 		i.handleEvent(event)
