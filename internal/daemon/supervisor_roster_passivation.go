@@ -49,11 +49,11 @@ func PassivatedSummary(summary json.RawMessage) (json.RawMessage, error) {
 }
 
 func rawString(raw json.RawMessage) (string, bool) {
-	var value string
-	if json.Unmarshal(raw, &value) != nil {
+	var value *string
+	if json.Unmarshal(raw, &value) != nil || value == nil {
 		return "", false
 	}
-	return value, true
+	return *value, true
 }
 
 func normalizeDurableModel(object *types.JsonMap) {
@@ -146,9 +146,10 @@ func (s *Supervisor) PassivateRosterWorker(ctx context.Context, workerID string,
 		}
 		var fields map[string]json.RawMessage
 		_ = json.Unmarshal(row.Summary, &fields)
-		_, subagent := fields["rlmChildId"]
-		file := rawStringValue(fields["sessionFile"])
+		_, subagent := rawString(fields["rlmChildId"])
+		file, hasFile := rawString(fields["sessionFile"])
 		_, isAnchored := anchored[CanonicalSessionPath(file)]
+		isAnchored = hasFile && isAnchored
 		if !ephemeral && (row.QueuedChild == nil || !*row.QueuedChild) && (!subagent || isAnchored) {
 			summary, _ := PassivatedSummary(row.Summary)
 			changed = append(changed, s.roster.WriteSummary(summary, nil, nil))
@@ -165,10 +166,12 @@ func (s *Supervisor) PassivateRosterWorker(ctx context.Context, workerID string,
 			}
 			var fields map[string]json.RawMessage
 			_ = json.Unmarshal(row.Summary, &fields)
-			if _, subagent := fields["rlmChildId"]; !subagent {
+			if _, subagent := rawString(fields["rlmChildId"]); !subagent {
 				continue
 			}
-			if _, ok := anchored[CanonicalSessionPath(rawStringValue(fields["sessionFile"]))]; !ok {
+			file, hasFile := rawString(fields["sessionFile"])
+			_, isAnchored := anchored[CanonicalSessionPath(file)]
+			if !hasFile || !isAnchored {
 				s.roster.Delete(row.AgentID)
 				removed = append(removed, row.AgentID)
 			}

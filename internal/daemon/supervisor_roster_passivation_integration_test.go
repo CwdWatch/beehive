@@ -473,3 +473,19 @@ func deltaTestJSONNoT(value any) json.RawMessage {
 	encoded, _ := json.Marshal(value)
 	return encoded
 }
+
+func TestPassivateNullChildIDAsTopLevel(t *testing.T) {
+	s, _, _, _, _, rootFile, _ := newPassivationFixture(t)
+	summary := deltaTestJSON(t, map[string]any{
+		"id": "root-active", "sessionId": "root-persisted", "activeSessionId": "root-active",
+		"sessionFile": rootFile, "rlmChildId": nil, "isSessionActive": true,
+	})
+	row := addPassivationRow(t, s, summary, "w-child")
+	s.PassivateRosterWorker(context.Background(), "w-child", false)
+	s.rosterMu.Lock()
+	got := s.roster.Get(row.AgentID)
+	s.rosterMu.Unlock()
+	if got == nil || got.WorkerID != nil || got.Status != "inactive" {
+		t.Fatalf("null child ID must passivate as a top-level row: %#v", got)
+	}
+}
