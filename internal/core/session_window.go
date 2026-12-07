@@ -631,7 +631,11 @@ func windowFromSnapshot(path string, file *os.File, snapshot windowSnapshot, rea
 	}
 	reads.JSONLBytes += readBytes
 	reads.JSONLRanges = append(reads.JSONLRanges, [2]uint64{snapshot.Start, readBytes})
-	if len(entries) == 0 || entries[len(entries)-1].ID != snapshot.Leaf || !validGeneration(snapshot.Generation, file, path) {
+	if len(entries) == 0 {
+		return nil, nil
+	}
+	leafID := entries[len(entries)-1].EntryID()
+	if leafID == nil || *leafID != snapshot.Leaf || !validGeneration(snapshot.Generation, file, path) {
 		return nil, nil
 	}
 	entries = append([]types.FileEntry{canonical}, entries...)
