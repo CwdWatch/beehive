@@ -647,7 +647,7 @@ func (a *Agent) launchRun(ctx context.Context, run *agentRun, messages []AgentMe
 			stop = StopReasonAborted
 			message = ABORT_ERROR_MESSAGE
 		} else {
-			diagnostics = []AssistantMessageDiagnostic{{Kind: "agent_lifecycle_failure", Timestamp: NowMs(), Error: err.Error(), Details: map[string]any{"source": "run_with_lifecycle"}}}
+			diagnostics = []AssistantMessageDiagnostic{{Kind: "agent_lifecycle_failure", Timestamp: NowMs(), Error: map[string]any{"message": message}, Details: map[string]any{"source": "run_with_lifecycle"}}}
 		}
 		a.mu.Lock()
 		a.state.ErrorMessage = &message
