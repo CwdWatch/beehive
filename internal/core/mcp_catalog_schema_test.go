@@ -177,3 +177,15 @@ func TestMcpCatalogTransportRejectsNullStdioValues(t *testing.T) {
 		}
 	}
 }
+
+func TestCatalogCountsRejectsDuplicateAliasEvenWhenNull(t *testing.T) {
+	for _, counts := range []string{
+		`{"readinessPrimeRestricted":null,"readinessBeehiveRestricted":0}`,
+		`{"readinessBeehiveRestricted":null,"readinessPrimeRestricted":null}`,
+	} {
+		payload := strings.Replace(validCatalog, `"counts":{}`, `"counts":`+counts, 1)
+		if _, err := ParsePluginsCatalog([]byte(payload)); err == nil {
+			t.Errorf("accepted duplicate alias fields: %s", counts)
+		}
+	}
+}

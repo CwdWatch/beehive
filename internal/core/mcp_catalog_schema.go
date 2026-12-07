@@ -38,7 +38,13 @@ func (counts *CatalogCounts) UnmarshalJSON(data []byte) error {
 	if err := decoder.Decode(&value); err != nil {
 		return err
 	}
-	if value.ReadinessPrimeRestricted != nil && value.ReadinessBeehiveRestricted != nil {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return err
+	}
+	_, legacy := fields["readinessPrimeRestricted"]
+	_, current := fields["readinessBeehiveRestricted"]
+	if legacy && current {
 		return fmt.Errorf("duplicate readiness count")
 	}
 	*counts = CatalogCounts(value.canonical)
