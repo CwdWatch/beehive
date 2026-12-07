@@ -42,3 +42,10 @@ func TestBilledModelUsageRequiredFields(t *testing.T) {
 		})
 	}
 }
+
+func TestBilledFileEntryRequiresExactTypeField(t *testing.T) {
+	entry := json.RawMessage(`{"Type":"compaction","usage":{"input":100,"output":10,"cacheRead":20,"cacheWrite":30,"totalTokens":160,"cost":{"total":1.25}}}`)
+	if got := BilledFileEntry(entry); got != nil {
+		t.Fatalf("unknown Type field billed a row: %#v", got)
+	}
+}

@@ -165,11 +165,13 @@ func IsModelUsageRow(customType string) bool {
 
 // BilledFileEntry classifies a serialized session entry and reads its billing fields.
 func BilledFileEntry(entry json.RawMessage) *BilledRow {
-	var wrapper struct {
-		Type string `json:"type"`
-	}
+	var wrapper map[string]json.RawMessage
 	if json.Unmarshal(entry, &wrapper) != nil {
 		return nil
 	}
-	return BilledLine(wrapper.Type, string(entry))
+	var kind string
+	if json.Unmarshal(wrapper["type"], &kind) != nil {
+		return nil
+	}
+	return BilledLine(kind, string(entry))
 }
