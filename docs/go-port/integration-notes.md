@@ -64,6 +64,12 @@ This run did not verify first-time network bootstrap, source vet or full tests,
 Chromium, or hosted native targets. Native gates remain separate, and this
 historical result does not establish the state of current HEAD.
 
+At `f096d0b316e1b48f98956a2da2e4d06ca5f7155a`, a local Rust-free
+package rehearsal verified the source and binary archive checksums and passed the
+packaged worker verifier. It did not run the Python verifier; the offline Python
+evidence remains the earlier `8806ca6fc` rehearsal above. This is local evidence,
+not a hosted result or a claim of broader compatibility.
+
 At clean `913cb142b`, `go test ./... -count=1 -timeout=4m`, `go vet ./...`,
 and focused race tests in `ai`, `core`, `web`, and `daemon` passed on Linux
 x86-64. At `83115d80e`, the full Go suite, vet, and focused races passed using
@@ -117,17 +123,18 @@ of the historical local results substitutes for candidate or hosted verification
 ### Protocols
 
 - [x] Local Linux x86-64: focused Rust/Go comparisons exercised ACP; focused race
-  tests passed at `4ef1ec1bb`. `scripts/release/verify_packaged_worker.py` passed
-  against the extracted package at `197342182`.
+  tests passed at `4ef1ec1bb`. The packaged worker verifier passed at `f096d0b31`
+  in the local Rust-free package rehearsal above.
 - [ ] Verify the daemon wire versions accepted by Rust and the remaining RPC, MCP,
   provider HTTP, and web HTTP/WebSocket variants against their counterparts. The
   worker and ACP checks are not coverage of every version, provider, or variant.
 
 ### Python runtime and web
 
-- [x] Local Linux x86-64: both packaged verifiers passed at `197342182`. Both
-  browser scripts passed at `1a8fcc90d`, including browser-owned `--no-session`
-  and direct and alternate saved-session continuation. Chromium restart,
+- [x] Local Linux x86-64: both packaged verifiers passed at `8806ca6fc`, with
+  Python offline. The worker verifier passed at `f096d0b31`; Python was not run
+  in that rehearsal. Both browser scripts passed at `1a8fcc90d`, including
+  browser-owned `--no-session` and direct and alternate saved-session continuation. Chromium restart,
   no-session, direct, and alternate checks also passed at `ad1f7ef66`.
   At `d9c92f08b`,
   `web/e2e/restart.mjs` timed out once, then passed a diagnostic run and an
@@ -143,8 +150,9 @@ of the historical local results substitutes for candidate or hosted verification
 - [x] Local Linux x86-64: at `c38b2569e`, the checksum-verified Rust-free source
   archive passed vet, tests, and build. At `1a8fcc90d`, a checksum-verified
   Rust-free source archive built a package that passed the smoke checks above.
-  Cross-builds passed, but are not native execution evidence. A later Rust-free
-  package rehearsal was recorded at `ba1e10e53`.
+  Cross-builds passed, but are not native execution evidence. At `f096d0b31`,
+  a local Rust-free package rehearsal verified source and binary checksums and
+  passed the packaged worker verifier, without running Python.
 - [x] The seven asset moves listed above are applied. `.github/workflows/ci.yml`
   assembles and verifies a Rust-free source archive; `.github/workflows/release.yml`
   configures `verify-native` for four targets and makes `promote` depend on it.
