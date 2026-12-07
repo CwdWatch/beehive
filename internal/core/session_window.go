@@ -65,6 +65,16 @@ type windowMessageMeta struct {
 	Content   json.RawMessage `json:"content"`
 	Timestamp json.RawMessage `json:"timestamp"`
 }
+
+func (m *windowMessageMeta) UnmarshalJSON(data []byte) error {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return err
+	}
+	*m = windowMessageMeta{Role: fields["role"], Usage: fields["usage"], Content: fields["content"], Timestamp: fields["timestamp"]}
+	return nil
+}
+
 type windowEnvelope struct {
 	Type       string             `json:"type"`
 	ID         *string            `json:"id"`
