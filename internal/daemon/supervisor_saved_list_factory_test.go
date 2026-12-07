@@ -36,7 +36,11 @@ func TestSavedSessionFactoryCountRespectsOptIn(t *testing.T) {
 		var streamed []map[string]any
 		result, err := ScanSavedSessionsForAgent(sessions, agentDir, nil, nil, nil, "id", nil, func(frame map[string]any) bool {
 			if frame["type"] == "session_list_item" {
-				streamed = append(streamed, frame["session"].(map[string]any))
+				row, ok := frame["session"].(savedSessionRowJSON)
+				if !ok {
+					t.Fatalf("unexpected streamed row: %#v", frame["session"])
+				}
+				streamed = append(streamed, map[string]any(row))
 			}
 			return true
 		})
