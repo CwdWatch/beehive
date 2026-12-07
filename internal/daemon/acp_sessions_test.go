@@ -21,6 +21,17 @@ func TestAcpSessionInfoFiltersEmptyAndSubagentRows(t *testing.T) {
 		t.Fatalf("%v", row)
 	}
 }
+func TestAcpHistoryRejectsMalformedUserContent(t *testing.T) {
+	messages := []map[string]any{
+		{"role": "user", "content": []any{map[string]any{"type": "text", "text": "visible"}, map[string]any{"type": "image", "data": "bad"}}},
+		{"role": "user", "content": []any{map[string]any{"type": "text", "text": "visible"}, map[string]any{"type": "text", "text": 1}}},
+	}
+	got := AcpHistoryUpdates(messages, &AcpWireMappingState{})
+	if len(got) != 0 {
+		t.Fatalf("malformed user content replayed: %#v", got)
+	}
+}
+
 func TestAcpHistoryReplayOrder(t *testing.T) {
 	messages := []map[string]any{{"role": "user", "content": []any{map[string]any{"type": "text", "text": "x"}}}, {"role": "assistant", "content": []any{map[string]any{"type": "thinking", "thinking": "t"}, map[string]any{"type": "text", "text": "a"}, map[string]any{"type": "toolCall", "id": "c", "name": "bash", "arguments": map[string]any{}}}}, {"role": "toolResult", "toolCallId": "c"}}
 	got := AcpHistoryUpdates(messages, &AcpWireMappingState{})

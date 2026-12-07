@@ -110,11 +110,27 @@ func acpContentText(value any) string {
 	var texts []string
 	for _, raw := range blocks {
 		b, ok := raw.(map[string]any)
-		if !ok || b["type"] != "text" {
+		if !ok {
 			continue
 		}
-		if text, ok := b["text"].(string); ok {
+		switch b["type"] {
+		case "text":
+			text, ok := b["text"].(string)
+			if !ok {
+				return ""
+			}
+			if signature := b["textSignature"]; signature != nil {
+				if _, ok := signature.(string); !ok {
+					return ""
+				}
+			}
 			texts = append(texts, text)
+		case "image":
+			_, dataOK := b["data"].(string)
+			_, mimeOK := b["mimeType"].(string)
+			if !dataOK || !mimeOK {
+				return ""
+			}
 		}
 	}
 	return strings.Join(texts, " ")
