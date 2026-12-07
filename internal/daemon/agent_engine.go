@@ -228,13 +228,10 @@ func (e *AgentSessionEngine) Session(ctx context.Context, build func(context.Con
 			e.pendingBranch = nil
 		}
 	}
-	flight.session, flight.err = session, err
 	if err == nil {
 		e.adoptChildUsage(session)
 		e.session = session
 	}
-	e.building = nil
-	close(flight.done)
 	e.buildMu.Unlock()
 	if err != nil && session != nil {
 		e.RetireHandles()
@@ -247,6 +244,11 @@ func (e *AgentSessionEngine) Session(ctx context.Context, build func(context.Con
 			}
 		}
 	}
+	e.buildMu.Lock()
+	flight.session, flight.err = session, err
+	e.building = nil
+	close(flight.done)
+	e.buildMu.Unlock()
 	return session, err
 }
 
