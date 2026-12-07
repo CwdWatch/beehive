@@ -10,6 +10,7 @@ func TestEstimateTokensToolCallArguments(t *testing.T) {
 		name, message string
 		want          uint64
 	}{
+		{"large integer", `{"role":"assistant","content":[{"type":"toolCall","name":"go","arguments":{"count":9999999999999999}}]}`, 7},
 		{"html", `{"role":"assistant","content":[{"type":"toolCall","name":"x","arguments":{"s":"<"}}]}`, 3},
 		{"unicode separator", `{"role":"assistant","content":[{"type":"toolCall","name":"x","arguments":{"s":"\u2028"}}]}`, 3},
 		{"literal escape", `{"role":"assistant","content":[{"type":"toolCall","name":"x","arguments":{"s":"\\u2028"}}]}`, 4},

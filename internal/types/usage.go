@@ -1,8 +1,8 @@
 package types
 
 import (
-	"bytes"
 	"encoding/json"
+	"unicode/utf8"
 )
 
 func CalculateContextTokens(v json.RawMessage) uint64 {
@@ -37,53 +37,34 @@ func EstimateTokens(v json.RawMessage) uint64 {
 	_ = json.Unmarshal(v, &m)
 	var role string
 	_ = json.Unmarshal(m["role"], &role)
-	var content any
-	_ = json.Unmarshal(m["content"], &content)
+	var text string
 	chars := 0
-	if s, ok := content.(string); ok && (role == "user" || role == "custom" || role == "toolResult") {
-		chars = len([]rune(s))
+	if (role == "user" || role == "custom" || role == "toolResult") && json.Unmarshal(m["content"], &text) == nil {
+		chars = utf8.RuneCountInString(text)
 	}
-	if arr, ok := content.([]any); ok {
-		for _, x := range arr {
-			b, _ := json.Marshal(x)
-			var q map[string]any
-			_ = json.Unmarshal(b, &q)
-			typ, _ := q["type"].(string)
+	var blocks []json.RawMessage
+	if json.Unmarshal(m["content"], &blocks) == nil {
+		for _, block := range blocks {
+			var q map[string]json.RawMessage
+			_ = json.Unmarshal(block, &q)
+			var typ string
+			_ = json.Unmarshal(q["type"], &typ)
 			switch typ {
 			case "text":
-				if s, ok := q["text"].(string); ok {
-					chars += len([]rune(s))
-				}
+				var text string
+				_ = json.Unmarshal(q["text"], &text)
+				chars += utf8.RuneCountInString(text)
 			case "thinking":
-				if s, ok := q["thinking"].(string); ok {
-					chars += len([]rune(s))
-				}
+				var thinking string
+				_ = json.Unmarshal(q["thinking"], &thinking)
+				chars += utf8.RuneCountInString(thinking)
 			case "toolCall":
-				if s, ok := q["name"].(string); ok {
-					chars += len([]rune(s))
-				}
-				if a, ok := q["arguments"]; ok {
-					var buf bytes.Buffer
-					encoder := json.NewEncoder(&buf)
-					encoder.SetEscapeHTML(false)
-					_ = encoder.Encode(a)
-					z := bytes.TrimSuffix(buf.Bytes(), []byte("\n"))
-					// encoding/json escapes these two Unicode characters even with
-					// HTML escaping disabled; serde_json writes them as characters.
-					for i := 0; i < len(z); i++ {
-						if z[i] == '\\' && i+1 < len(z) {
-							if bytes.HasPrefix(z[i:], []byte(`\u2028`)) || bytes.HasPrefix(z[i:], []byte(`\u2029`)) {
-								chars++
-								i += 5
-								continue
-							}
-							chars += 2
-							i++
-							continue
-						}
-						if z[i]&0xc0 != 0x80 {
-							chars++
-						}
+				var name string
+				_ = json.Unmarshal(q["name"], &name)
+				chars += utf8.RuneCountInString(name)
+				if args := q["arguments"]; len(args) != 0 {
+					if encoded, err := NormalizeSerdeJSONValue(args); err == nil {
+						chars += utf8.RuneCount(LiteralSerdeJSONEscapes(encoded))
 					}
 				}
 			case "image":
