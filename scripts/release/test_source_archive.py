@@ -22,13 +22,14 @@ class SourceArchiveTest(unittest.TestCase):
             repo, catalogs = root / "repo", root / "catalogs"
             repo.mkdir()
             subprocess.run(["git", "init", "-q", str(repo)], check=True)
+            runtime_files = (
+                "beehive-runtime/pyproject.toml",
+                *(f"beehive-runtime/src/rlm/{name}.py" for name in ("__init__", "repl", "bash", "factory", "harness")),
+            )
             # Each required directory needs a committed file, not just an empty directory.
             for name in ("go.mod", "go.sum", "catalog_embed.go", "changelog_embed.go",
                          "CHANGELOG.md", "LICENSE", "README.md", "cmd/main.go",
-                         "internal/code.go", "catalog/models.json", "beehive-runtime/pyproject.toml",
-                         "beehive-runtime/src/rlm/__init__.py", "beehive-runtime/src/rlm/repl.py",
-                         "beehive-runtime/src/rlm/bash.py",
-                         "beehive-runtime/src/rlm/factory.py", "beehive-runtime/src/rlm/harness.py",
+                         "internal/code.go", "catalog/models.json", *runtime_files,
                          "skills/skill.md", "workflows/workflow.md", "plugins/plugin.py",
                          ".cargo/config.toml", "Cargo.toml", "Cargo.lock", "crates/lib.rs",
                          "deny.toml", "vendor/library.rs"):
@@ -94,6 +95,8 @@ class SourceArchiveTest(unittest.TestCase):
                                  {"version": "v1.2.3", "binaries": []})
                 with tarfile.open(archive) as tar:
                     names = set(tar.getnames())
+                    for name in runtime_files:
+                        self.assertEqual(tar.extractfile(name).read(), f"committed {name}\n".encode(), name)
                     self.assertTrue({"go.mod", "cmd/main.go", "internal/code.go", "catalog/models.json",
                                      "catalog/mcp-services.json", "catalog/model_prompts.json"} <= names)
                     self.assertFalse({".cargo", "Cargo.toml", "Cargo.lock", "crates", "deny.toml", "vendor"} & names)
