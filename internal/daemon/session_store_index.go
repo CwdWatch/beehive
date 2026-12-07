@@ -12,11 +12,7 @@ import (
 // AppendEntry adds an in-memory row to the active parent chain.
 func (s *SessionFile) AppendEntry(kind string, fields map[string]json.RawMessage, timestamp string) string {
 	id := s.nextEntryID()
-	var parent *string
-	if s.LeafID != "" {
-		p := s.LeafID
-		parent = &p
-	}
+	parent := s.ActiveLeafID()
 	e := SessionStoreEntry{Type: kind, ID: id, ParentID: parent, Timestamp: timestamp, Fields: fields}
 	s.appendIndexedEntry(e)
 	s.LeafID = id
@@ -57,7 +53,7 @@ func newSessionStoreEntryID(used map[string]int) string {
 
 // Branch returns the active ancestry in oldest-first order.
 func (s *SessionFile) Branch() []SessionStoreEntry {
-	if s.LeafID == "" {
+	if s.ActiveLeafID() == nil {
 		return nil
 	}
 	byID, chain := s.byID, s.chain
@@ -179,7 +175,7 @@ func indexSessionEntries(entries []SessionStoreEntry) (map[string]int, []session
 func (s *SessionFile) indexedAnchor(id string) (int, bool) {
 	leaf, hasLeaf := s.byID[s.LeafID]
 	anchor, hasAnchor := s.byID[id]
-	if s.LeafID == "" || !hasLeaf || !hasAnchor || s.chain[anchor].depth > s.chain[leaf].depth {
+	if s.ActiveLeafID() == nil || !hasLeaf || !hasAnchor || s.chain[anchor].depth > s.chain[leaf].depth {
 		return 0, false
 	}
 	return anchor, s.ancestorAt(leaf, s.chain[anchor].depth) == anchor
@@ -221,8 +217,6 @@ func (s *SessionFile) appendIndexedEntry(entry SessionStoreEntry) {
 		}
 	}
 	s.chain = appendChainLink(s.chain, s.byID, entry)
-	if entry.ID != "" {
-		s.byID[entry.ID] = len(s.Entries)
-	}
+	s.byID[entry.ID] = len(s.Entries)
 	s.Entries = append(s.Entries, entry)
 }

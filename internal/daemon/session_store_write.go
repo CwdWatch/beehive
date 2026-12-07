@@ -131,11 +131,7 @@ func (s *SessionFile) persistEntryOrdered(kind string, fields map[string]json.Ra
 		return "", err
 	}
 	id := s.nextEntryID()
-	var parent *string
-	if s.LeafID != "" {
-		p := s.LeafID
-		parent = &p
-	}
+	parent := s.ActiveLeafID()
 	e := SessionStoreEntry{Type: kind, ID: id, ParentID: parent, Timestamp: timestamp, Fields: fields, fieldOrder: order}
 	if s.Path == "" {
 		s.appendIndexedEntry(e)

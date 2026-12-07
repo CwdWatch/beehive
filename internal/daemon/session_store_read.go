@@ -160,7 +160,7 @@ func OpenSessionFile(path string) (*SessionFile, error) {
 				foundHeader = true
 			} else {
 				var entry SessionStoreEntry
-				if json.Unmarshal(trimmed, &entry) == nil && entry.ID != "" && entry.Type != "" {
+				if json.Unmarshal(trimmed, &entry) == nil && entry.Type != "" {
 					store.appendIndexedEntry(entry)
 					store.LeafID = entry.ID
 				}

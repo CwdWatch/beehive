@@ -178,6 +178,9 @@ func (e *SessionStoreEntry) UnmarshalJSON(data []byte) error {
 	if err := decode("type", &e.Type, true); err != nil {
 		return err
 	}
+	if bytes.Equal(bytes.TrimSpace(fields.Values["id"]), []byte("null")) {
+		return fmt.Errorf("session entry id must be a string")
+	}
 	if err := decode("id", &e.ID, true); err != nil {
 		return err
 	}
@@ -216,6 +219,7 @@ type SessionFile struct {
 	byID               map[string]int
 	chain              []sessionChainLink
 	LeafID             string
+	leafCleared        bool
 	childUsageRecovery ChildUsageRecovery
 }
 

@@ -7,6 +7,46 @@ import (
 	"testing"
 )
 
+func TestOpenAndAppendEmptyEntryID(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "history.jsonl")
+	data := `{"type":"session","id":"history","timestamp":"t","cwd":"/work"}` + "\n" +
+		`{"type":"message","id":null,"timestamp":"t"}` + "\n" +
+		`{"type":"message","timestamp":"t"}` + "\n" +
+		`{"type":"message","id":"","timestamp":"t"}` + "\n"
+	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	store, err := OpenSessionFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := store.Branch(); len(got) != 1 || got[0].ID != "" {
+		t.Fatalf("initial branch = %#v", got)
+	}
+	if err := store.BranchTo(nil); err != nil || store.ActiveLeafID() != nil || len(store.Branch()) != 0 {
+		t.Fatalf("cleared leaf still has a branch: %v", err)
+	}
+	empty := ""
+	if err := store.BranchTo(&empty); err != nil {
+		t.Fatal(err)
+	}
+	if leaf := store.ActiveLeafID(); leaf == nil || *leaf != "" {
+		t.Fatalf("explicit empty leaf = %v", leaf)
+	}
+	id, err := store.PersistEntry("message", nil, "t")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := OpenSessionFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := reopened.Branch()
+	if len(got) != 2 || got[0].ID != "" || got[1].ID != id || got[1].ParentID == nil || *got[1].ParentID != "" {
+		t.Fatalf("reopened branch = %#v", got)
+	}
+}
+
 func TestOpenSessionFileSkipsNullEntryTimestamp(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "history.jsonl")
 	data := `{"type":"session","id":"history","timestamp":"t","cwd":"/work"}` + "\n" +

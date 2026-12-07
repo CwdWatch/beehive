@@ -803,7 +803,9 @@ func (s *SessionFile) LookupEntry(id string) (SessionStoreEntry, bool) { return 
 // ActiveLeafID returns the currently selected leaf ID, or nil for an empty session.
 func (s *SessionFile) ActiveLeafID() *string {
 	if s.LeafID == "" {
-		return nil
+		if _, exists := s.byID[""]; s.leafCleared || !exists {
+			return nil
+		}
 	}
 	id := s.LeafID
 	return &id

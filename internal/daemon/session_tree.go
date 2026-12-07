@@ -36,11 +36,11 @@ func (s *LabelState) Record(e SessionStoreEntry) {
 	if e.Type != "label" {
 		return
 	}
-	var target string
-	_ = json.Unmarshal(e.Fields["targetId"], &target)
-	if target == "" {
+	var targetValue *string
+	if err := json.Unmarshal(e.Fields["targetId"], &targetValue); err != nil || targetValue == nil {
 		return
 	}
+	target := *targetValue
 	var label *string
 	if raw, ok := e.Fields["label"]; ok && string(raw) != "null" {
 		var x string
@@ -153,21 +153,24 @@ func UserEntryText(e SessionStoreEntry) (string, bool) {
 func (s *SessionFile) rebuildIndex() {
 	s.byID, s.chain = indexSessionEntries(s.Entries)
 	s.LeafID = ""
+	s.leafCleared = false
 	if len(s.Entries) > 0 {
 		s.LeafID = s.Entries[len(s.Entries)-1].ID
 	}
 }
 
-// BranchTo moves the append leaf to an existing row; an empty ID clears the leaf.
+// BranchTo moves the append leaf to an existing row; nil clears the leaf.
 func (s *SessionFile) BranchTo(id *string) error {
 	if id == nil {
 		s.LeafID = ""
+		s.leafCleared = true
 		return nil
 	}
 	if _, ok := s.Entry(*id); !ok {
 		return fmt.Errorf("Entry %s not found", *id)
 	}
 	s.LeafID = *id
+	s.leafCleared = false
 	return nil
 }
 
@@ -260,26 +263,25 @@ func (s *SessionFile) ReplaceWithBranch(leafID *string) error {
 	}
 	s.Entries = append([]SessionStoreEntry(nil), kept...)
 	s.rebuildIndex()
-	parent := s.LeafID
+	var parent *string
+	if len(kept) > 0 {
+		value := kept[len(kept)-1].ID
+		parent = &value
+	}
 	for _, e := range kept {
 		if label, ok := labels.Labels[e.ID]; ok {
 			fields := map[string]json.RawMessage{}
 			fields["targetId"], _ = json.Marshal(e.ID)
 			fields["label"], _ = json.Marshal(label)
 			id := newSessionStoreEntryID(s.byID)
-			p := parent
-			var pp *string
-			if p != "" {
-				pp = &p
-			}
 			ts, ok := labels.Timestamps[e.ID]
 			if !ok {
 				ts = NowISO()
 			}
-			row := SessionStoreEntry{Type: "label", ID: id, ParentID: pp, Timestamp: ts, Fields: fields, fieldOrder: []string{"targetId", "label"}}
+			row := SessionStoreEntry{Type: "label", ID: id, ParentID: parent, Timestamp: ts, Fields: fields, fieldOrder: []string{"targetId", "label"}}
 			s.appendIndexedEntry(row)
 			s.LeafID = id
-			parent = id
+			parent = &id
 		}
 	}
 	return nil
@@ -366,7 +368,11 @@ func (s *SessionFile) CreateBranchedFile(leafID, sessionDir string) (*SessionFil
 		forked.appendIndexedEntry(entry)
 		forked.LeafID = entry.ID
 	}
-	parent := forked.LeafID
+	var parent *string
+	if len(pathWithoutLabels) > 0 {
+		value := pathWithoutLabels[len(pathWithoutLabels)-1].ID
+		parent = &value
+	}
 	for _, targetID := range ids {
 		label, exists := labels.Labels[targetID]
 		if !exists {
@@ -376,19 +382,14 @@ func (s *SessionFile) CreateBranchedFile(leafID, sessionDir string) (*SessionFil
 		fields["targetId"], _ = json.Marshal(targetID)
 		fields["label"], _ = json.Marshal(label)
 		id := newSessionStoreEntryID(forked.byID)
-		var parentID *string
-		if parent != "" {
-			value := parent
-			parentID = &value
-		}
 		timestamp, ok := labels.Timestamps[targetID]
 		if !ok {
 			timestamp = NowISO()
 		}
-		entry := SessionStoreEntry{Type: "label", ID: id, ParentID: parentID, Timestamp: timestamp, Fields: fields, fieldOrder: []string{"targetId", "label"}}
+		entry := SessionStoreEntry{Type: "label", ID: id, ParentID: parent, Timestamp: timestamp, Fields: fields, fieldOrder: []string{"targetId", "label"}}
 		forked.appendIndexedEntry(entry)
 		forked.LeafID = id
-		parent = id
+		parent = &id
 	}
 	if err := forked.Rewrite(); err != nil {
 		return nil, fmt.Errorf("write forked session file: %w", err)
