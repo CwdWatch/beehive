@@ -74,3 +74,18 @@ func TestDaemonOutboundOptionalNullFieldsOmitted(t *testing.T) {
 		}
 	}
 }
+
+// Rust DaemonSessionSnapshot uses Value for summary/state and Option<Value> for
+// the optional fields; serde accepts null values and omits null options.
+func TestDaemonSessionSnapshotNullValues(t *testing.T) {
+	input := `{"activeSessionId":"s","summary":null,"state":null,"messages":[],"sessionContext":null,"sessionTree":null,"lastEventSequence":0,"parent":null,"children":null}`
+	want := `{"activeSessionId":"s","summary":null,"state":null,"messages":[],"lastEventSequence":0}`
+	var snapshot DaemonSessionSnapshot
+	if err := json.Unmarshal([]byte(input), &snapshot); err != nil {
+		t.Fatal(err)
+	}
+	got, err := json.Marshal(snapshot)
+	if err != nil || string(got) != want {
+		t.Fatalf("got %s, %v; want %s", got, err, want)
+	}
+}

@@ -73,8 +73,13 @@ func (v *DaemonSessionSnapshot) UnmarshalJSON(raw []byte) error {
 	if err := json.Unmarshal(raw, &fields); err != nil {
 		return err
 	}
-	if err := requiredOutboundFields(fields, "activeSessionId", "summary", "state", "messages", "lastEventSequence"); err != nil {
+	if err := requiredOutboundFields(fields, "activeSessionId", "messages", "lastEventSequence"); err != nil {
 		return err
+	}
+	for _, name := range []string{"summary", "state"} {
+		if _, ok := fields.Values[name]; !ok {
+			return fmt.Errorf("missing required daemon outbound field %s", name)
+		}
 	}
 	type alias DaemonSessionSnapshot
 	encoded, err := json.Marshal(fields)
@@ -84,6 +89,11 @@ func (v *DaemonSessionSnapshot) UnmarshalJSON(raw []byte) error {
 	var decoded alias
 	if err = json.Unmarshal(encoded, &decoded); err != nil {
 		return err
+	}
+	for _, value := range []*json.RawMessage{&decoded.SessionContext, &decoded.SessionTree, &decoded.Parent, &decoded.Children} {
+		if string(*value) == "null" {
+			*value = nil
+		}
 	}
 	known := map[string]bool{"activeSessionId": true, "summary": true, "state": true, "messages": true, "sessionContext": true, "sessionTree": true, "lastEventSequence": true, "lastEventCursor": true, "parent": true, "children": true}
 	decoded.Rest = NewOrderedObject()
