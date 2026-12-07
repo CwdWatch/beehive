@@ -159,11 +159,11 @@ func TestRPCSessionStatsCompactedResponse(t *testing.T) {
 	session := NewRPCSession(&RPCEngineHandle{Engine: engine, Model: types.Model{ContextWindow: 100}}, nil, writer)
 	defer session.FireShutdown()
 	got, handled := rpcSessionCommand(context.Background(), &RPCState{Session: session}, RPCCommand{Command: "get_session_stats"})
+	cost, percent := json.Number("0.25"), json.Number("3.0")
 	want := map[string]any{"type": "response", "command": "get_session_stats", "success": true, "data": rpcSessionStats{
-		"sessionFile": nil, "sessionId": manager.GetSessionID(), "userMessages": uint64(1), "assistantMessages": uint64(0),
-		"toolCalls": uint64(0), "toolResults": uint64(0), "totalMessages": uint64(1),
-		"tokens": map[string]uint64{"input": 17, "output": 3, "cacheRead": 0, "cacheWrite": 0, "total": 20}, "cost": 0.25,
-		"contextUsage": map[string]any{"tokens": uint64(3), "contextWindow": uint64(100), "percent": float64(3)},
+		SessionID: manager.GetSessionID(), UserMessages: 1, TotalMessages: 1,
+		Tokens: rpcStatsTokens{Input: 17, Output: 3, Total: 20}, Cost: &cost,
+		ContextUsage: &rpcStatsContextUsage{Tokens: 3, ContextWindow: 100, Percent: &percent},
 	}}
 	if !handled || !reflect.DeepEqual(got, want) {
 		t.Fatalf("compacted stats response = %#v, want %#v", got, want)
@@ -177,11 +177,11 @@ func TestRPCLiveSessionStatsCountsCompactionSpend(t *testing.T) {
 		t.Fatal(err)
 	}
 	stats := rpcLiveSessionStats(manager, nil, 0)
-	want := map[string]uint64{"input": 17, "output": 3, "cacheRead": 0, "cacheWrite": 0, "total": 20}
-	if !reflect.DeepEqual(stats["tokens"], want) || stats["cost"] != 0.25 {
-		t.Fatalf("compaction spend = %#v, cost = %#v", stats["tokens"], stats["cost"])
+	want := rpcStatsTokens{Input: 17, Output: 3, Total: 20}
+	if stats.Tokens != want || stats.Cost == nil || *stats.Cost != "0.25" {
+		t.Fatalf("compaction spend = %#v, cost = %#v", stats.Tokens, stats.Cost)
 	}
-	if _, ok := stats["contextUsage"]; ok {
+	if stats.ContextUsage != nil {
 		t.Fatal("contextUsage must be omitted when the model has no context window")
 	}
 }
@@ -208,23 +208,27 @@ func TestRPCLiveSessionStatsInMemorySession(t *testing.T) {
 		json.RawMessage(`{"role":"toolResult","toolCallId":"call-1","content":"ok","isError":false,"timestamp":3}`),
 	}
 	stats := rpcLiveSessionStats(manager, messages, 100)
-	if stats["sessionFile"] != nil {
-		t.Fatalf("in-memory session file should be null, got %#v", stats["sessionFile"])
+	if stats.SessionFile != nil || stats.SessionID != manager.GetSessionID() {
+		t.Fatalf("in-memory session identity = %#v", stats)
 	}
-	if stats["sessionId"] != manager.GetSessionID() {
-		t.Fatalf("session ID mismatch: %#v", stats["sessionId"])
+	if stats.UserMessages != 1 || stats.AssistantMessages != 1 || stats.ToolCalls != 1 || stats.ToolResults != 1 || stats.TotalMessages != 2 {
+		t.Fatalf("message counts = %#v", stats)
 	}
-	for key, want := range map[string]uint64{"userMessages": 1, "assistantMessages": 1, "toolCalls": 1, "toolResults": 1, "totalMessages": 2} {
-		if got := stats[key]; got != want {
-			t.Errorf("%s = %#v, want %d", key, got, want)
-		}
+	if stats.ContextUsage == nil || stats.ContextUsage.ContextWindow != 100 {
+		t.Fatalf("context usage = %#v", stats.ContextUsage)
 	}
-	contextUsage, ok := stats["contextUsage"].(map[string]any)
-	if !ok {
-		t.Fatalf("context usage missing: %#v", stats["contextUsage"])
+}
+
+func TestRPCSessionStatsTypedWire(t *testing.T) {
+	cost, percent := json.Number("1.0"), json.Number("50.0")
+	stats := rpcSessionStats{SessionID: "id", Tokens: rpcStatsTokens{Input: 2, Total: 2}, Cost: &cost, ContextUsage: &rpcStatsContextUsage{Tokens: 2, ContextWindow: 4, Percent: &percent}}
+	raw, err := json.Marshal(stats)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if contextUsage["contextWindow"] != uint64(100) {
-		t.Fatalf("context window mismatch: %#v", contextUsage)
+	want := `{"sessionFile":null,"sessionId":"id","userMessages":0,"assistantMessages":0,"toolCalls":0,"toolResults":0,"totalMessages":0,"tokens":{"input":2,"output":0,"cacheRead":0,"cacheWrite":0,"total":2},"cost":1.0,"contextUsage":{"tokens":2,"contextWindow":4,"percent":50.0}}`
+	if string(raw) != want {
+		t.Fatalf("stats = %s, want %s", raw, want)
 	}
 }
 

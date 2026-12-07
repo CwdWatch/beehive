@@ -366,51 +366,31 @@ func rpcExportSession(ctx context.Context, state *RPCState, command RPCCommand) 
 	return RPCSuccess(command.ID, command.HasID, command.Command, RPCResponseData{Present: true, Value: map[string]any{"path": path}}), true
 }
 
-type rpcSessionStats map[string]any
+type rpcStatsTokens struct {
+	Input      uint64 `json:"input"`
+	Output     uint64 `json:"output"`
+	CacheRead  uint64 `json:"cacheRead"`
+	CacheWrite uint64 `json:"cacheWrite"`
+	Total      uint64 `json:"total"`
+}
 
-func (stats rpcSessionStats) MarshalJSON() ([]byte, error) {
-	tokens := stats["tokens"].(map[string]uint64)
-	ordered := struct {
-		SessionFile       any `json:"sessionFile"`
-		SessionID         any `json:"sessionId"`
-		UserMessages      any `json:"userMessages"`
-		AssistantMessages any `json:"assistantMessages"`
-		ToolCalls         any `json:"toolCalls"`
-		ToolResults       any `json:"toolResults"`
-		TotalMessages     any `json:"totalMessages"`
-		Tokens            any `json:"tokens"`
-		Cost              any `json:"cost"`
-		ContextUsage      any `json:"contextUsage,omitempty"`
-	}{
-		SessionFile: stats["sessionFile"], SessionID: stats["sessionId"],
-		UserMessages: stats["userMessages"], AssistantMessages: stats["assistantMessages"],
-		ToolCalls: stats["toolCalls"], ToolResults: stats["toolResults"], TotalMessages: stats["totalMessages"],
-		Tokens: struct {
-			Input      uint64 `json:"input"`
-			Output     uint64 `json:"output"`
-			CacheRead  uint64 `json:"cacheRead"`
-			CacheWrite uint64 `json:"cacheWrite"`
-			Total      uint64 `json:"total"`
-		}{tokens["input"], tokens["output"], tokens["cacheRead"], tokens["cacheWrite"], tokens["total"]},
-		Cost: stats["cost"],
-	}
-	if usage, ok := stats["contextUsage"].(map[string]any); ok {
-		percent := usage["percent"].(float64)
-		var encoded any
-		if !math.IsInf(percent, 0) && !math.IsNaN(percent) {
-			value := strconv.FormatFloat(percent, 'g', -1, 64)
-			if !strings.ContainsAny(value, ".eE") {
-				value += ".0"
-			}
-			encoded = json.Number(value)
-		}
-		ordered.ContextUsage = struct {
-			Tokens        any `json:"tokens"`
-			ContextWindow any `json:"contextWindow"`
-			Percent       any `json:"percent"`
-		}{usage["tokens"], usage["contextWindow"], encoded}
-	}
-	return json.Marshal(ordered)
+type rpcStatsContextUsage struct {
+	Tokens        uint64       `json:"tokens"`
+	ContextWindow uint64       `json:"contextWindow"`
+	Percent       *json.Number `json:"percent"`
+}
+
+type rpcSessionStats struct {
+	SessionFile       *string               `json:"sessionFile"`
+	SessionID         string                `json:"sessionId"`
+	UserMessages      uint64                `json:"userMessages"`
+	AssistantMessages uint64                `json:"assistantMessages"`
+	ToolCalls         uint64                `json:"toolCalls"`
+	ToolResults       uint64                `json:"toolResults"`
+	TotalMessages     uint64                `json:"totalMessages"`
+	Tokens            rpcStatsTokens        `json:"tokens"`
+	Cost              *json.Number          `json:"cost"`
+	ContextUsage      *rpcStatsContextUsage `json:"contextUsage,omitempty"`
 }
 
 // rpcLiveSessionStats mirrors Rust's get_session_stats: role counts come from the
@@ -449,21 +429,21 @@ func rpcLiveSessionStats(manager *core.SessionManager, messages []json.RawMessag
 		all = rpcCoreEntries(manager.GetAllEntries())
 	}
 	_, spend := ComputeOwnAndTotalUsage(branch, all)
-	sessionFile := any(nil)
-	if file := manager.GetSessionFile(); file != nil {
-		sessionFile = *file
-	}
-	var cost any = spend.Cost.Total
-	if math.IsInf(spend.Cost.Total, 0) || math.IsNaN(spend.Cost.Total) {
-		cost = nil
-	} else if math.Trunc(spend.Cost.Total) == spend.Cost.Total {
-		encoded := strconv.FormatFloat(spend.Cost.Total, 'g', -1, 64)
-		if !strings.ContainsAny(encoded, ".eE") {
-			encoded += ".0"
+
+	var cost *json.Number
+	if !math.IsInf(spend.Cost.Total, 0) && !math.IsNaN(spend.Cost.Total) {
+		encoded, _ := json.Marshal(spend.Cost.Total)
+		value := string(encoded)
+		if math.Trunc(spend.Cost.Total) == spend.Cost.Total {
+			value = strconv.FormatFloat(spend.Cost.Total, 'g', -1, 64)
+			if !strings.ContainsAny(value, ".eE") {
+				value += ".0"
+			}
 		}
-		cost = json.Number(encoded)
+		number := json.Number(value)
+		cost = &number
 	}
-	result := rpcSessionStats{"sessionFile": sessionFile, "sessionId": manager.GetSessionID(), "userMessages": counts["userMessages"], "assistantMessages": counts["assistantMessages"], "toolCalls": counts["toolCalls"], "toolResults": counts["toolResults"], "totalMessages": counts["userMessages"] + counts["assistantMessages"], "tokens": map[string]uint64{"input": spend.Input, "output": spend.Output, "cacheRead": spend.CacheRead, "cacheWrite": spend.CacheWrite, "total": spend.Input + spend.Output + spend.CacheRead + spend.CacheWrite}, "cost": cost}
+	result := rpcSessionStats{SessionFile: manager.GetSessionFile(), SessionID: manager.GetSessionID(), UserMessages: counts["userMessages"], AssistantMessages: counts["assistantMessages"], ToolCalls: counts["toolCalls"], ToolResults: counts["toolResults"], TotalMessages: counts["userMessages"] + counts["assistantMessages"], Tokens: rpcStatsTokens{Input: spend.Input, Output: spend.Output, CacheRead: spend.CacheRead, CacheWrite: spend.CacheWrite, Total: spend.Input + spend.Output + spend.CacheRead + spend.CacheWrite}, Cost: cost}
 	if contextWindow > 0 {
 		anchor := -1
 		var usage json.RawMessage
@@ -482,7 +462,17 @@ func rpcLiveSessionStats(manager *core.SessionManager, messages []json.RawMessag
 		for _, raw := range messages[start:] {
 			tokens += types.EstimateTokens(raw)
 		}
-		result["contextUsage"] = map[string]any{"tokens": tokens, "contextWindow": contextWindow, "percent": float64(tokens) / float64(contextWindow) * 100}
+		percent := float64(tokens) / float64(contextWindow) * 100
+		var encoded *json.Number
+		if !math.IsInf(percent, 0) && !math.IsNaN(percent) {
+			value := strconv.FormatFloat(percent, 'g', -1, 64)
+			if !strings.ContainsAny(value, ".eE") {
+				value += ".0"
+			}
+			number := json.Number(value)
+			encoded = &number
+		}
+		result.ContextUsage = &rpcStatsContextUsage{Tokens: tokens, ContextWindow: contextWindow, Percent: encoded}
 	}
 	return result
 }
