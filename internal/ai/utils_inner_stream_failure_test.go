@@ -182,10 +182,10 @@ func TestSDKHTTPRetryAfterReachesFailureDiagnostic(t *testing.T) {
 func TestSDKHTTPFailureMetadataPrecedence(t *testing.T) {
 	status := uint16(429)
 	headers := map[string]string{
-		"x-request-id": "secondary",
-		"Request-Id": "primary",
+		"x-request-id":   "secondary",
+		"Request-Id":     "primary",
 		"Retry-After-Ms": "invalid",
-		"Retry-After": "1.5",
+		"Retry-After":    "1.5",
 	}
 	failure := &ProviderError{Kind: "http", HTTP: &StreamFailureProviderHttpError{Status: &status, Headers: headers}}
 	for i := 0; i < 100; i++ {
