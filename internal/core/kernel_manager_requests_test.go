@@ -80,6 +80,54 @@ func TestCancelledRequestForcesAbortWhenKernelIgnoresInterrupt(t *testing.T) {
 	})
 }
 
+func TestRequestTimeoutBeforeDispatchReturnsAborted(t *testing.T) {
+	m := NewReplKernelManager(KernelManagerOptions{})
+	timeout := NewAbortSignal()
+	timeout.Abort()
+	ms := uint64(1)
+	got, err := m.executeInner(Request{Type: "execute"}, ExecuteOptions{}, time.Now(), timeout, &ms)
+	if err != nil || got.ResultValue().Status != ExecuteStatusAborted {
+		t.Fatalf("result = %+v, error = %v, want aborted", got, err)
+	}
+}
+
+func TestRequestTimeoutAbortsWhenInterruptSettlesExecution(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := NewReplKernelManager(KernelManagerOptions{})
+		i := m.inner
+		i.guarded.lifecycle.transition(lifecycleRunningValue())
+		i.writeProtocolFrame = func(raw json.RawMessage) error {
+			var frame struct {
+				Type string `json:"type"`
+			}
+			if err := json.Unmarshal(raw, &frame); err != nil {
+				return err
+			}
+			if frame.Type == "interrupt" {
+				i.guardedMu.Lock()
+				execution := i.guarded.activeExecution
+				i.guardedMu.Unlock()
+				execution.buffersMu.Lock()
+				execution.buffers.status = ExecuteStatusError
+				execution.buffersMu.Unlock()
+				i.finishActiveExecution(execution)
+			}
+			return nil
+		}
+		timeout := uint64(1)
+		done := make(chan InternalExecuteResult, 1)
+		go func() {
+			result, _ := m.enqueueRequest(Request{Type: "execute"}, ExecuteOptions{Internal: true, ProtocolRepair: true}, &timeout)
+			done <- result
+		}()
+		time.Sleep(time.Millisecond)
+		got := <-done
+		if got.ResultValue().Status != ExecuteStatusAborted {
+			t.Fatalf("status = %v, want aborted", got.ResultValue().Status)
+		}
+	})
+}
+
 func TestHeadTailBufferKeepsHeadAndTail(t *testing.T) {
 	var b HeadTailBuffer
 	b.Push("0123456789", 8)

@@ -176,7 +176,7 @@ func (m *ReplKernelManager) enqueueRequest(request Request, opts ExecuteOptions,
 	}
 	var timeoutSignal *AbortSignal
 	var timeoutTimer *time.Timer
-	if executionTimeoutMS != nil && *executionTimeoutMS > 0 {
+	if executionTimeoutMS != nil {
 		timeoutSignal = NewAbortSignal()
 		timeoutTimer = time.AfterFunc(time.Duration(*executionTimeoutMS)*time.Millisecond, timeoutSignal.Abort)
 	}
@@ -198,6 +198,7 @@ func (m *ReplKernelManager) executeInner(request Request, opts ExecuteOptions, s
 	}
 	id := uuid.NewString()
 	signal := mergeSignals(opts.Signal, timeoutSignal)
+	opts.Signal = signal
 	if signal != nil && signal.IsAborted() {
 		return abortedExecuteResult(started), nil
 	}
@@ -251,10 +252,20 @@ func (m *ReplKernelManager) executeInner(request Request, opts ExecuteOptions, s
 	}
 	writeDone := make(chan error, 1)
 	go func() { writeDone <- i.writeLine(frame) }()
-	if signal != nil {
+	if signal != nil || (opts.CellTimeoutMS != nil && *opts.CellTimeoutMS > 0) {
 		go func() {
+			var cancelled <-chan struct{}
+			if signal != nil {
+				cancelled = signal.Cancelled()
+			}
+			var cellTimeout <-chan time.Time
+			if opts.CellTimeoutMS != nil && *opts.CellTimeoutMS > 0 {
+				timer := time.NewTimer(time.Duration(*opts.CellTimeoutMS) * time.Millisecond)
+				defer timer.Stop()
+				cellTimeout = timer.C
+			}
 			select {
-			case <-signal.Cancelled():
+			case <-cancelled:
 				if timeoutSignal != nil && timeoutSignal.IsAborted() {
 					i.guardedMu.Lock()
 					if i.guarded.activeExecution == execution {
@@ -264,14 +275,19 @@ func (m *ReplKernelManager) executeInner(request Request, opts ExecuteOptions, s
 					}
 					i.guardedMu.Unlock()
 				}
-				timer := time.NewTimer(time.Duration(KernelAbortGraceMS) * time.Millisecond)
-				defer timer.Stop()
-				go func() { _ = i.interrupt(&id) }()
-				select {
-				case <-timer.C:
-					i.forceAbort(execution)
-				case <-execution.done:
-				}
+			case <-cellTimeout:
+				execution.buffersMu.Lock()
+				execution.buffers.timedOutAfterMS = uint64Ptr(*opts.CellTimeoutMS)
+				execution.buffersMu.Unlock()
+			case <-execution.done:
+				return
+			}
+			timer := time.NewTimer(time.Duration(KernelAbortGraceMS) * time.Millisecond)
+			defer timer.Stop()
+			go func() { _ = i.interrupt(&id) }()
+			select {
+			case <-timer.C:
+				i.forceAbort(execution)
 			case <-execution.done:
 			}
 		}()

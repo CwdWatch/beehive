@@ -130,7 +130,7 @@ func (m *ReplKernelManager) processID() *int {
 }
 func (m *ReplKernelManager) kernelStderr() string { return m.inner.kernelStderr() }
 func (m *ReplKernelManager) Execute(code string, options ExecuteOptions) (ExecuteResult, error) {
-	return m.executeBounded(code, options, options.CellTimeoutMS)
+	return m.executeBounded(code, options, nil)
 }
 func (m *ReplKernelManager) kill() {
 	m.inner.supersedeProtocolRepair()

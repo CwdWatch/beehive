@@ -33,7 +33,7 @@ func TestCellTimeoutIsNotUserCancellation(t *testing.T) {
 		timeout := uint64(1)
 		done := make(chan InternalExecuteResult, 1)
 		go func() {
-			result, err := i.enqueueRequest(Request{Type: "execute"}, ExecuteOptions{ProtocolRepair: true}, &timeout)
+			result, err := i.enqueueRequest(Request{Type: "execute"}, ExecuteOptions{ProtocolRepair: true, CellTimeoutMS: &timeout}, nil)
 			if err != nil {
 				t.Errorf("enqueue: %v", err)
 			}
