@@ -210,6 +210,23 @@ func dropMCPCredentials(name string) error {
 	})
 }
 func RunMCPManagementCommand(args []string) int {
+	if len(args) > 0 && (args[0] == "add" || args[0] == "remove") {
+		storage := core.NewFileSettingsStorage("", GetAgentDir())
+		status := 1
+		err := storage.WithLock(core.SettingsScopeGlobal, func(*string) *string {
+			status = runMCPManagementCommand(args)
+			return nil
+		})
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "Error:", err)
+			return 1
+		}
+		return status
+	}
+	return runMCPManagementCommand(args)
+}
+
+func runMCPManagementCommand(args []string) int {
 	if len(args) == 0 {
 		fmt.Fprintln(os.Stderr, "Error: Usage: mcp <add|list|get|remove>.")
 		return 1
