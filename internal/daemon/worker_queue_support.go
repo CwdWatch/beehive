@@ -247,31 +247,34 @@ func (w *Worker) admitInboxNotice(engine *AgentSessionEngine, inbox *core.Sessio
 		engine.inboxMu.Unlock()
 		return false, fmt.Errorf("Target session is closed")
 	}
-	_, _, classes := inbox.Count()
-	count := int(classes[core.InboxClassAgentMessage])
-	if pendingAgentMessages(count, w.Core.Steering, w.Core.FollowUp) >= core.DefaultAgentMessageMaxPendingPerSession {
-		engine.inboxMu.Unlock()
-		if withoutWake || journal == nil || !flushFullInbox(w, journal, inbox) {
-			return false, core.AssertAgentMessageQueueCapacity(pendingAgentMessages(count, w.Core.Steering, w.Core.FollowUp), core.DefaultAgentMessageMaxPendingPerSession)
-		}
-		engine.inboxMu.Lock()
-		if engine.inbox != inbox {
-			engine.inboxMu.Unlock()
-			return false, fmt.Errorf("Target session is closed")
-		}
-		engine.inboxArrivals = nil
-		_, _, classes = inbox.Count()
-		count = int(classes[core.InboxClassAgentMessage])
+	agentMessage := notice.Class == core.InboxClassAgentMessage
+	if agentMessage {
+		_, _, classes := inbox.Count()
+		count := int(classes[core.InboxClassAgentMessage])
 		if pendingAgentMessages(count, w.Core.Steering, w.Core.FollowUp) >= core.DefaultAgentMessageMaxPendingPerSession {
 			engine.inboxMu.Unlock()
-			return false, core.AssertAgentMessageQueueCapacity(pendingAgentMessages(count, w.Core.Steering, w.Core.FollowUp), core.DefaultAgentMessageMaxPendingPerSession)
+			if withoutWake || journal == nil || !flushFullInbox(w, journal, inbox) {
+				return false, core.AssertAgentMessageQueueCapacity(pendingAgentMessages(count, w.Core.Steering, w.Core.FollowUp), core.DefaultAgentMessageMaxPendingPerSession)
+			}
+			engine.inboxMu.Lock()
+			if engine.inbox != inbox {
+				engine.inboxMu.Unlock()
+				return false, fmt.Errorf("Target session is closed")
+			}
+			engine.inboxArrivals = nil
+			_, _, classes = inbox.Count()
+			count = int(classes[core.InboxClassAgentMessage])
+			if pendingAgentMessages(count, w.Core.Steering, w.Core.FollowUp) >= core.DefaultAgentMessageMaxPendingPerSession {
+				engine.inboxMu.Unlock()
+				return false, core.AssertAgentMessageQueueCapacity(pendingAgentMessages(count, w.Core.Steering, w.Core.FollowUp), core.DefaultAgentMessageMaxPendingPerSession)
+			}
 		}
 	}
 	message := inbox.Push(notice, uint64(time.Now().UnixMilli()))
 	engine.inboxArrivals = append(engine.inboxArrivals, message)
 	engine.inboxMu.Unlock()
 	queued := w.Core.Busy
-	if journal != nil && !withoutWake {
+	if agentMessage && journal != nil && !withoutWake {
 		if flushFullInbox(w, journal, inbox) {
 			engine.setInboxArrivalBatch(inbox, nil)
 			w.notifyInboxWork()

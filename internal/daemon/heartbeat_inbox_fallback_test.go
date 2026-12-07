@@ -3,6 +3,8 @@ package daemon
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/csmoke66/beehive/internal/core"
@@ -36,6 +38,59 @@ func (r *fallbackTestRoute) RouteHeartbeatFire(job core.AgentCronJob) bool {
 	return r.admit
 }
 func (*fallbackTestRoute) WithdrawHeartbeat(string) bool { return false }
+
+func TestHeartbeatInboxWorkerFallback(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		disabled bool
+		closed   bool
+		inactive bool
+		fallback bool
+	}{
+		{name: "enabled control"},
+		{name: "settings disabled", disabled: true, fallback: true},
+		{name: "closed session", closed: true, fallback: true},
+		{name: "inactive job", inactive: true, fallback: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if tc.disabled {
+				if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(`{"agentInbox":{"enabled":false}}`), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			engine, err := NewAgentSessionEngine(AgentEngineConfig{CWD: dir, AgentDir: dir, TelemetryDisabled: new(true)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			inbox := core.NewMemorySessionInbox()
+			engine.SetInbox(inbox)
+			worker := NewWorker(WorkerConfig{ActiveSessionID: "active", AgentDir: dir}, engine)
+			worker.Core.Created = true
+			if tc.closed {
+				engine.MarkSessionClosed()
+			}
+			source := "heartbeat"
+			job := core.AgentCronJob{ID: "heartbeat", Source: &source, Status: core.JobStatusActive, Prompt: "prompt"}
+			if tc.inactive {
+				job.Status = core.JobStatusPaused
+			}
+			sentinel := errors.New("direct queue result")
+			queue := &fallbackTestQueue{err: sentinel}
+			hooks := NewQueueHooks(queue)
+			hooks.SetHeartbeatInboxRoute(worker)
+			outcome, err := hooks.QueueScheduledFire(context.Background(), job)
+			messages := inbox.WaitingMessages()
+			if tc.fallback {
+				if len(queue.calls) != 1 || queue.calls[0].ID != job.ID || outcome != ScheduledJobSkipped || !errors.Is(err, sentinel) || len(messages) != 0 {
+					t.Fatalf("direct=%v outcome=%v error=%v inbox=%v", queue.calls, outcome, err, messages)
+				}
+			} else if len(queue.calls) != 0 || outcome != ScheduledJobRan || err != nil || len(messages) != 1 {
+				t.Fatalf("direct=%v outcome=%v error=%v inbox=%v", queue.calls, outcome, err, messages)
+			}
+		})
+	}
+}
 
 func TestHeartbeatInboxFallbackAndPlainJobBypass(t *testing.T) {
 	source := "heartbeat"
