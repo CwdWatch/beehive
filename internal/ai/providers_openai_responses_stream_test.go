@@ -133,6 +133,44 @@ func TestStreamResponsesRequestFeedsSSEProcessorAndCompletesWriter(t *testing.T)
 	}
 }
 
+func TestResponsesToolCallCompletionReason(t *testing.T) {
+	writer, stream := CreateAssistantMessageEventStream()
+	processor := NewResponsesStreamProcessor(Model{Api: APIOpenAIResponses, Provider: "openai"}, writer)
+	events := []map[string]any{
+		{"type": "response.output_item.added", "output_index": 0, "item": map[string]any{"type": "function_call", "id": "fc_1", "call_id": "call_1", "name": "lookup", "arguments": ""}},
+		{"type": "response.function_call_arguments.delta", "output_index": 0, "delta": `{"q":"x"}`},
+		{"type": "response.output_item.done", "output_index": 0, "item": map[string]any{"type": "function_call", "id": "fc_1", "call_id": "call_1", "name": "lookup", "arguments": `{"q":"x"}`}},
+		{"type": "response.completed", "response": map[string]any{"status": "completed"}},
+	}
+	for _, event := range events {
+		if err := processor.HandleEvent(event); err != nil {
+			t.Fatal(err)
+		}
+	}
+	message := processor.finish(ResponsesStreamHooks{})
+	if message.StopReason != "toolUse" {
+		t.Fatalf("stop reason = %q", message.StopReason)
+	}
+	for {
+		event, ok := stream.NextEvent()
+		if !ok {
+			t.Fatal("missing done event")
+		}
+		if event.Type == "done" {
+			var done struct {
+				Reason string `json:"reason"`
+			}
+			if err := json.Unmarshal(event.Raw, &done); err != nil {
+				t.Fatal(err)
+			}
+			if done.Reason != "toolUse" {
+				t.Fatalf("done reason = %q; event = %s", done.Reason, event.Raw)
+			}
+			break
+		}
+	}
+}
+
 func TestResponsesSSEPreservesUsageAndToolArguments(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")

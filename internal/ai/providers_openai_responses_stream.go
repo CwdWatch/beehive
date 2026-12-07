@@ -855,7 +855,7 @@ func (p *ResponsesStreamProcessor) finish(hooks ResponsesStreamHooks) *shared.As
 			p.output.Usage.Cost.Total = shared.JsNumber(cost["total"])
 		}
 	}
-	p.writer.Push(shared.AssistantMessageEvent{Type: "done", Raw: responsesMustJSON(map[string]any{"type": "done", "message": p.output})})
+	p.writer.Push(shared.AssistantMessageEvent{Type: "done", Raw: responsesMustJSON(map[string]any{"type": "done", "reason": DoneReason(p.output.StopReason), "message": p.output})})
 	p.writer.End(p.output)
 	return p.output
 }
