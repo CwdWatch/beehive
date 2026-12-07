@@ -292,9 +292,7 @@ func (w *Worker) admitInboxNotice(engine *AgentSessionEngine, inbox *core.Sessio
 			break
 		}
 	}
-	if !coalescing && len(batch) == 1 { /* the just-arrived message begins a new wake batch */
-	}
-	if !coalescing && len(batch) > 1 && core.EffectiveInboxPriority(batch) != core.InboxPriorityLow {
+	if !coalescing && len(batch) > 1 && core.EffectiveInboxPriority(batch[:len(batch)-1]) != core.InboxPriorityLow {
 		batch = []core.InboxMessage{message}
 	}
 	engine.setInboxArrivalBatch(inbox, batch)

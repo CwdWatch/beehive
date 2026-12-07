@@ -7,6 +7,32 @@ import (
 	"github.com/csmoke66/beehive/internal/core"
 )
 
+func TestLowInboxArrivalJoinsNextWake(t *testing.T) {
+	engine := &AgentSessionEngine{}
+	inbox := core.NewMemorySessionInbox()
+	engine.SetInbox(inbox)
+	worker := NewWorker(WorkerConfig{}, engine)
+	for _, priority := range []string{"low", "medium"} {
+		notice := core.InboxNotice{Class: core.InboxClassAgentMessage, Text: priority, Meta: map[string]any{"priority": priority}}
+		if _, err := worker.AdmitInboxNotice(inbox, engine, notice, LaneSteering, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	batch, _ := engine.inboxArrivalBatch(inbox)
+	if len(batch) != 2 || batch[0].Text != "low" || batch[1].Text != "medium" {
+		t.Fatalf("arrival batch = %#v, want low followed by medium", batch)
+	}
+	if len(worker.Core.Steering) != 1 {
+		t.Fatalf("steering = %#v, want one coalesced wake", worker.Core.Steering)
+	}
+	preview, text := core.ArrivalNotice(batch, 2)
+	text = inbox.WithPersistenceErrorClause(core.AppendInboxPriorityDetails(text, batch))
+	item := worker.Core.Steering[0]
+	if item.Message != text || item.Preview == nil || *item.Preview != preview {
+		t.Fatalf("wake = %#v, want preview %q and message %q", item, preview, text)
+	}
+}
+
 func TestAgentInboxIdentityAndPushRetirement(t *testing.T) {
 	first := core.OpenSessionInbox(t.TempDir())
 	second := core.OpenSessionInbox(t.TempDir())
