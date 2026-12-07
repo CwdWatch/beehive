@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"net"
+	"os"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
@@ -39,7 +40,13 @@ func TestHerdrConfigAndWireHelpers(t *testing.T) {
 }
 
 func TestHerdrReporterPublishesLifecycleAndWorkerShutdownReleasesPane(t *testing.T) {
-	socket := filepath.Join(t.TempDir(), "herdr.sock")
+	// Keep the test name out of the path so it fits in sockaddr_un.
+	dir, err := os.MkdirTemp("", "bh-herdr-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	socket := filepath.Join(dir, "herdr.sock")
 	listener, err := net.Listen("unix", socket)
 	if err != nil {
 		t.Fatal(err)
