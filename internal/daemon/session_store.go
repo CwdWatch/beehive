@@ -61,19 +61,30 @@ func (h *SessionHeader) UnmarshalJSON(data []byte) error {
 	}
 	h.Git = nil
 	if raw, ok := fields.Values["git"]; ok && !bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
-		var git map[string]json.RawMessage
-		if err := json.Unmarshal(raw, &git); err != nil {
+		var git struct {
+			RepoURL *string `json:"repoUrl,omitempty"`
+			Commit  *string `json:"commit,omitempty"`
+			Branch  *string `json:"branch,omitempty"`
+		}
+		var object types.OrderedObject
+		if err := json.Unmarshal(raw, &object); err != nil {
 			return err
 		}
-		for _, key := range []string{"repoUrl", "commit", "branch"} {
-			if value, ok := git[key]; ok {
-				var field *string
-				if err := json.Unmarshal(value, &field); err != nil {
+		for _, field := range []struct {
+			key string
+			dst **string
+		}{{"repoUrl", &git.RepoURL}, {"commit", &git.Commit}, {"branch", &git.Branch}} {
+			if value, ok := object.Values[field.key]; ok {
+				if err := json.Unmarshal(value, field.dst); err != nil {
 					return err
 				}
 			}
 		}
-		h.Git = append(json.RawMessage(nil), raw...)
+		var err error
+		h.Git, err = json.Marshal(git)
+		if err != nil {
+			return err
+		}
 	}
 	h.Rest = types.NewOrderedObject()
 	for _, key := range fields.Keys {
