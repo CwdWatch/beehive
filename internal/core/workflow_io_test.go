@@ -61,6 +61,25 @@ func TestWorkflowFieldValidationRejectsMissingNullAndExtra(t *testing.T) {
 	}
 }
 
+func TestWorkflowOutputPreservesLargeIntegers(t *testing.T) {
+	fields := Fields{
+		"count":  {Kind: FieldInteger, Required: true, Choices: []any{json.Number("9007199254740993")}},
+		"nested": {Kind: FieldObject, Required: true},
+	}
+	got, err := ParseWorkflowOutput(fields, `{"count":9007199254740993,"nested":{"items":[18446744073709551615]}}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := json.Marshal(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"count":9007199254740993,"nested":{"items":[18446744073709551615]}}`
+	if string(encoded) != want {
+		t.Fatalf("output = %s, want %s", encoded, want)
+	}
+}
+
 func TestWorkflowMemoryOutputRejectsOutOfRangeNestedNumber(t *testing.T) {
 	fields := Fields{
 		"assessment":      {Kind: FieldString, Required: true},
