@@ -60,6 +60,22 @@ func (m *IgnoreMatcher) addPattern(line string) {
 	m.rules = append(m.rules, ignoreRule{compiled, strings.Contains(line, "/"), neg, dirOnly})
 }
 func ignoreGlobRegexp(pattern string) (*regexp.Regexp, bool) {
+	var normalized strings.Builder
+	for i := 0; i < len(pattern); i++ {
+		if pattern[i] == '\\' && i+1 < len(pattern) {
+			normalized.WriteString(pattern[i : i+2])
+			i++
+			continue
+		}
+		if pattern[i] == '*' && i+1 < len(pattern) && pattern[i+1] == '*' &&
+			(i > 0 && pattern[i-1] != '/' || i+2 < len(pattern) && pattern[i+2] != '/') {
+			normalized.WriteByte('*')
+			i++
+			continue
+		}
+		normalized.WriteByte(pattern[i])
+	}
+	pattern = normalized.String()
 	var expression strings.Builder
 	expression.WriteByte('^')
 	for len(pattern) > 0 {

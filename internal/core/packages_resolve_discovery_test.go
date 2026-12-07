@@ -53,6 +53,26 @@ func TestPackageDiscoveryIgnoreEscapedGlob(t *testing.T) {
 	}
 }
 
+func TestPackageDiscoveryDoubleStarWithinComponent(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"docs/foobar.md", "docs/foo/subbar.md"} {
+		path := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(root, ".gitignore"), []byte("docs/foo**bar.md\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{filepath.Join(root, "docs/foo/subbar.md")}
+	if got := collectFiles(root, markdownFile); !reflect.DeepEqual(got, want) {
+		t.Fatalf("collectFiles() = %v, want %v", got, want)
+	}
+}
+
 func TestReadBeehiveManifestNullResourceArrays(t *testing.T) {
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "package.json"), []byte(`{"beehive":{"skills":null,"prompts":["a",null,42]}}`), 0600); err != nil {
