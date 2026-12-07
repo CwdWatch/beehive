@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -914,11 +915,13 @@ func agentEventJSON(event agent.AgentEvent) (string, bool) {
 	default:
 		return "", false
 	}
-	encoded, err := json.Marshal(value)
-	if err != nil {
+	var encoded bytes.Buffer
+	encoder := json.NewEncoder(&encoded)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(value); err != nil {
 		return "", false
 	}
-	return string(encoded), true
+	return strings.TrimSuffix(encoded.String(), "\n"), true
 }
 
 func runPromptsAndEmit(ctx context.Context, engine *core.SessionEngine, model types.Model, apiKey *string, options *RunOptions, root *InlineSessionNode) (int, error) {

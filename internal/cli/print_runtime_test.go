@@ -268,3 +268,11 @@ func TestHeadlessPluginRoutingUsesGlobalModelAllowlist(t *testing.T) {
 		t.Fatalf("expected refusal for unreadable global allowlist, got %v", err)
 	}
 }
+
+func TestAgentEventJSONDoesNotEscapeHTMLText(t *testing.T) {
+	event := agent.AgentEvent{Kind: "toolExecutionStart", ToolCallID: "id", ToolName: "tool", Args: map[string]any{"text": "<a>&"}}
+	got, ok := agentEventJSON(event)
+	if !ok || !strings.Contains(got, `"text":"<a>&"`) {
+		t.Fatalf("event = %q, ok = %v; want literal HTML characters", got, ok)
+	}
+}
