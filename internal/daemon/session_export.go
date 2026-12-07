@@ -77,7 +77,7 @@ func snapshotJSONLExport(store *SessionFile) (jsonlExportSnapshot, error) {
 	if _, windowed := store.windowView(); windowed {
 		path := store.Path
 		snapshot.windowPath = &path
-		snapshot.leaf = optionalString(store.LeafID)
+		snapshot.leaf = store.ActiveLeafID()
 		return snapshot, nil
 	}
 	var previous *string

@@ -69,23 +69,23 @@ func (s *SessionFile) BranchContains(id string) bool {
 
 // BranchBridged bridges missing parent IDs to the preceding persisted row for accounting.
 func (s *SessionFile) BranchBridged() []SessionStoreEntry {
-	current := s.LeafID
+	current := s.ActiveLeafID()
 	seen := map[string]bool{}
 	out := []SessionStoreEntry{}
-	for current != "" && !seen[current] {
-		seen[current] = true
-		e, ok := s.Entry(current)
+	for current != nil && !seen[*current] {
+		seen[*current] = true
+		e, ok := s.Entry(*current)
 		if !ok {
 			break
 		}
 		out = append(out, e)
 		if e.ParentID != nil {
 			if _, ok := s.Entry(*e.ParentID); ok {
-				current = *e.ParentID
+				current = e.ParentID
 				continue
 			}
 			if i, ok := s.byID[e.ID]; ok && i > 0 {
-				current = s.Entries[i-1].ID
+				current = &s.Entries[i-1].ID
 				continue
 			}
 		}
@@ -438,20 +438,17 @@ func continuesTranscriptRun(message json.RawMessage) bool {
 
 // reversePageEntries returns a cursor over retained active ancestry, newest first.
 func (s *SessionFile) reversePageEntries(window SessionWindowView, windowed bool) func(func(SessionStoreEntry) bool) {
-	current := s.LeafID
+	current := s.ActiveLeafID()
 	seen := map[string]bool{}
 	return func(yield func(SessionStoreEntry) bool) {
-		for current != "" && !seen[current] {
-			pos, ok := s.byID[current]
-			if !ok || (windowed && pos < window.LoadedEntries && window.RetainedIDs != nil && !window.RetainedIDs[current]) {
+		for current != nil && !seen[*current] {
+			pos, ok := s.byID[*current]
+			if !ok || (windowed && pos < window.LoadedEntries && window.RetainedIDs != nil && !window.RetainedIDs[*current]) {
 				break
 			}
-			seen[current] = true
+			seen[*current] = true
 			entry := s.Entries[pos]
-			current = ""
-			if entry.ParentID != nil {
-				current = *entry.ParentID
-			}
+			current = entry.ParentID
 			if !yield(entry) {
 				return
 			}
@@ -615,7 +612,7 @@ func (s *SessionFile) indexedForwardPage(page TranscriptPage, floor int) *Transc
 		return position, display
 	}
 	leaf := -1
-	if position, ok := s.byID[s.LeafID]; s.LeafID != "" && ok && position >= floor {
+	if position, ok := s.byID[s.LeafID]; s.ActiveLeafID() != nil && ok && position >= floor {
 		leaf = position
 	}
 	last, untilOK := resolve(page.Until, leaf)
@@ -1246,7 +1243,7 @@ func (s *SessionFile) SessionMessagesWindowed(start int64, limit int, keepRole f
 	var kept []SessionStoreEntry
 	checkRunning := len(runningCalls) > 0
 	entries := s.reversePageEntries(window, windowed)
-	if position, ok := s.byID[s.LeafID]; ok && window.indexedFloor >= 0 && len(s.chain) == len(s.Entries) {
+	if position, ok := s.byID[s.LeafID]; s.ActiveLeafID() != nil && ok && window.indexedFloor >= 0 && len(s.chain) == len(s.Entries) {
 		entries = s.reverseIndexedEntries(position, window.indexedFloor)
 	}
 	for entry := range entries {

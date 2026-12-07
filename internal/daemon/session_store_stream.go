@@ -188,7 +188,7 @@ func StreamUserMessages(path string) ([]json.RawMessage, error) {
 
 func sessionPathIDs(parents map[string]*string, leaf string) map[string]bool {
 	ids := map[string]bool{}
-	for leaf != "" && !ids[leaf] {
+	for !ids[leaf] {
 		p, ok := parents[leaf]
 		if !ok {
 			break
@@ -252,19 +252,20 @@ func StreamBranchExport(source string, leafID *string, header json.RawMessage, o
 	if _, err = w.Write(append(header, '\n')); err != nil {
 		return err
 	}
-	prev := ""
+	var prev *string
 	err = forEachSessionRow[SessionStoreEntry](source, func(e SessionStoreEntry) error {
 		if !onBranch[e.ID] {
 			return nil
 		}
-		b, err := encodeExportRow(e, optionalString(prev))
+		b, err := encodeExportRow(e, prev)
 		if err != nil {
 			return err
 		}
 		if _, err = w.Write(append(b, '\n')); err != nil {
 			return err
 		}
-		prev = e.ID
+		id := e.ID
+		prev = &id
 		return nil
 	})
 	if err != nil {

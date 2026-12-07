@@ -277,16 +277,12 @@ func OpenSessionFileWindowed(path string) (*SessionFile, error) {
 		if json.Unmarshal([]byte(line), &entry) != nil {
 			return OpenSessionFile(path)
 		}
-		if entry.ID != "" {
-			retainedIDs[entry.ID] = true
-		}
+		retainedIDs[entry.ID] = true
 		appendEntry(entry)
 		updateNameState(entry)
 	}
 	foldChildUsageAttributions(store.Entries)
-	if window.LeafID() != "" {
-		store.LeafID = window.LeafID()
-	}
+	store.LeafID = window.LeafID()
 	settings := window.Context()
 	view := SessionWindowView{LoadedEntries: len(store.Entries), RetainedIDs: retainedIDs, MessageCount: int(window.MessageCount()), CompactionCount: int(window.CompactionCount()), HasThinkingLevel: window.HasThinkingLevel(), HasServiceTier: window.HasServiceTier(), Model: settings.Model, BoundaryModel: window.BoundaryModel(), ThinkingLevel: settings.ThinkingLevel, Name: storeWindowName, State: storeWindowState, AnthropicWarningShown: window.AnthropicWarningShown()}
 	if message := window.FirstUserMessage(); len(message) > 0 {
