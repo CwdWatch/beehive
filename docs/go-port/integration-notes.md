@@ -234,6 +234,12 @@ source and release policy. Record those separately against the same candidate.
   worker on both the Rust reference and Go `1f8deec0e`. Both returned an empty
   replay and reported one attached client. This was not a cross-binary client
   test; delivery after attach and the client count after detach were not checked.
+- [x] At `52a2d65e9`, a private wire client replayed two saved messages in order,
+  detached, and attached again with a matching typed cursor on both supervisors.
+  Both reported a complete replay. This did not exercise native cross-binary
+  clients or replay of intervening events. Live-list outputs matched byte for
+  byte for both clients on each supervisor, but the Go list included two zero
+  context-health counters absent from the tested Rust snapshot.
 - [ ] Verify the remaining RPC, MCP, provider HTTP, and web protocol variants,
   including live list byte parity across supervisors and cross-binary attach.
 
