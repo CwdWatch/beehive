@@ -73,3 +73,18 @@ func TestRepeatedNumericFlagInvalidValueClearsPreviousValue(t *testing.T) {
 		})
 	}
 }
+
+func TestInvalidOptionValuesPreserveLiteralQuotesInDiagnostics(t *testing.T) {
+	cases := []struct{ flag, want string }{
+		{"--mode", `Invalid --mode "bad"value". Valid values: text, json, rpc, acp, daemon`},
+		{"--thinking", `Invalid thinking level "bad"value". Valid values: off, minimal, low, medium, high, xhigh, max`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.flag, func(t *testing.T) {
+			a := ParseArgs([]string{tc.flag, `bad"value`})
+			if len(a.Diagnostics) != 1 || !a.Diagnostics[0].IsError || a.Diagnostics[0].Message != tc.want {
+				t.Fatalf("diagnostics: %#v", a.Diagnostics)
+			}
+		})
+	}
+}

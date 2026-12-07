@@ -185,7 +185,7 @@ func ParseArgs(argv []string) Args {
 				if ok {
 					a.Mode = &m
 				} else {
-					a.Diagnostics = append(a.Diagnostics, Diagnostic{true, fmt.Sprintf("Invalid --mode %q. Valid values: text, json, rpc, acp, daemon", v)})
+					a.Diagnostics = append(a.Diagnostics, Diagnostic{true, fmt.Sprintf("Invalid --mode \"%s\". Valid values: text, json, rpc, acp, daemon", v)})
 				}
 			case "--daemon-socket":
 				setstr(&a.DaemonSocket, v)
@@ -215,7 +215,7 @@ func ParseArgs(argv []string) Args {
 				if z, ok := ParseThinkingLevel(v); ok {
 					a.Thinking = &z
 				} else {
-					a.Diagnostics = append(a.Diagnostics, Diagnostic{true, "Invalid thinking level " + strconv.Quote(v) + ". Valid values: " + strings.Join(ThinkingLevels, ", ")})
+					a.Diagnostics = append(a.Diagnostics, Diagnostic{true, "Invalid thinking level \"" + v + "\". Valid values: " + strings.Join(ThinkingLevels, ", ")})
 				}
 			case "--skill":
 				a.Skills = append(a.Skills, v)
