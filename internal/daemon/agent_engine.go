@@ -195,6 +195,9 @@ func (e *AgentSessionEngine) Session(ctx context.Context, build func(context.Con
 	}
 	flight := &sessionBuild{done: make(chan struct{})}
 	e.building = flight
+	e.stateMu.Lock()
+	e.coreState.building = true
+	e.stateMu.Unlock()
 	e.buildMu.Unlock()
 	session, err := build(ctx)
 	if err == nil {
@@ -230,12 +233,15 @@ func (e *AgentSessionEngine) Session(ctx context.Context, build func(context.Con
 	}
 	if err == nil {
 		e.adoptChildUsage(session)
+		e.stateMu.Lock()
 		e.session = session
+		e.coreState.building = false
+		e.stateMu.Unlock()
 	}
 	e.buildMu.Unlock()
-	if err != nil && session != nil {
+	if err != nil {
 		e.RetireHandles()
-		if live, ok := session.(*core.SessionEngine); ok {
+		if live, ok := session.(*core.SessionEngine); ok && live != nil {
 			if live.Session != nil {
 				live.Session.Close()
 			}
@@ -245,6 +251,11 @@ func (e *AgentSessionEngine) Session(ctx context.Context, build func(context.Con
 		}
 	}
 	e.buildMu.Lock()
+	if err != nil {
+		e.stateMu.Lock()
+		e.coreState.building = false
+		e.stateMu.Unlock()
+	}
 	flight.session, flight.err = session, err
 	e.building = nil
 	close(flight.done)

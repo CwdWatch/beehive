@@ -82,8 +82,9 @@ func (h *BuiltHandles) publishGoal(goal *types.GoalState) json.RawMessage {
 
 // CoreSessionState tracks the built/closed state and the callbacks' copied handles.
 type CoreSessionState struct {
-	state   coreSessionState
-	handles *BuiltHandles
+	state    coreSessionState
+	handles  *BuiltHandles
+	building bool
 }
 type coreSessionState uint8
 
@@ -97,7 +98,7 @@ const (
 func (e *AgentSessionEngine) LiveHandles() *BuiltHandles {
 	e.stateMu.Lock()
 	defer e.stateMu.Unlock()
-	if e.coreState.state != coreBuilt {
+	if e.coreState.state != coreBuilt || e.coreState.building {
 		return nil
 	}
 	return e.coreState.handles
