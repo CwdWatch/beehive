@@ -141,6 +141,31 @@ func TestDescriptorReloadPreservesCreateCommandExtensionOrder(t *testing.T) {
 	}
 }
 
+func TestDescriptorOpaqueValuesMatchSerdeOnReopen(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "worker.json")
+	input := `{"version":2,"workerId":"w","pid":9,"socketPath":"/w","recoveryJournalPath":"/j","supervisorSocketPath":"/s","authenticationToken":"t","rootActiveSessionId":"a","createdAt":"c","updatedAt":"u","lifecycle":"ready","createCommand":{"extra":{"number":1e2,"text":"\u0061<&"}},"consecutiveFailures":0,"future":{"number":-0,"text":"\u0062<&"}}`
+	if err := os.WriteFile(path, []byte(input), 0600); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := LoadDescriptors(dir, "/s")
+	if err != nil || len(loaded) != 1 {
+		t.Fatalf("loaded=%#v err=%v", loaded, err)
+	}
+	if err := PersistWorker(path, loaded[0]); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"number": 100.0`, `"number": -0.0`, `"text": "a<&"`, `"text": "b<&"`} {
+		if !bytes.Contains(data, []byte(want)) {
+			t.Errorf("missing %s in %s", want, data)
+		}
+	}
+}
+
 func TestDescriptorReopenRewritePreservesOpaqueFieldOrder(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "worker.json")

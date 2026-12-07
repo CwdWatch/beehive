@@ -121,11 +121,15 @@ func writeFileAtomic(path string, content []byte, syncMode TempSync) error {
 }
 func PersistWorker(path string, d WorkerDescriptor) error {
 	d.UpdatedAt = time.Now().UTC().Format("2006-01-02T15:04:05.000Z")
-	data, err := json.MarshalIndent(workerProcessDescriptor(d), "", "  ")
+	data, err := marshalSessionLine(workerProcessDescriptor(d))
 	if err != nil {
 		return err
 	}
-	return WriteFileAtomic(path, data)
+	var pretty bytes.Buffer
+	if err := json.Indent(&pretty, data, "", "  "); err != nil {
+		return err
+	}
+	return WriteFileAtomic(path, pretty.Bytes())
 }
 func workerProcessDescriptor(d WorkerDescriptor) WorkerProcessDescriptor {
 	ccMap := types.NewOrderedObject()
@@ -203,6 +207,15 @@ func (d *WorkerProcessDescriptor) UnmarshalJSON(data []byte) error {
 		var value json.RawMessage
 		if err := decoder.Decode(&value); err != nil {
 			return err
+		}
+		if !known[key] || key == "createCommand" {
+			if err := types.ValidateSerdeJSONNumbers(value); err != nil {
+				return err
+			}
+			value, err = types.NormalizeSerdeJSONValue(value)
+			if err != nil {
+				return err
+			}
 		}
 		object.Set(key, value)
 	}
