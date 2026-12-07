@@ -9,6 +9,21 @@ import (
 	"github.com/csmoke66/beehive/internal/types"
 )
 
+func TestSettingsPersistencePreservesUnicodeAndLiteralHTML(t *testing.T) {
+	manager, storage := newInteractiveSettings(t, `{"theme":"夜 <b>&</b>","future":{"path":"~/雪<&>"}}`, `{}`)
+	if err := manager.SetDefaultProvider("提供者 <local>&"); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := storage.Read(SettingsScopeGlobal)
+	if err != nil || raw == nil {
+		t.Fatalf("read settings: raw=%v err=%v", raw, err)
+	}
+	want := "{\n  \"theme\": \"夜 <b>&</b>\",\n  \"future\": {\n    \"path\": \"~/雪<&>\"\n  },\n  \"defaultProvider\": \"提供者 <local>&\"\n}"
+	if *raw != want {
+		t.Fatalf("persisted settings = %s, want %s", *raw, want)
+	}
+}
+
 func TestSettingsSaveMovesExistingSkillsLikeRustMigration(t *testing.T) {
 	manager, storage := newInteractiveSettings(t, `{"first":1,"skills":["dir"],"middle":2,"last":3}`, `{}`)
 	if err := manager.SetTransport(TransportSSE); err != nil {

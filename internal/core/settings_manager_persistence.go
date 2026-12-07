@@ -71,7 +71,7 @@ func (m *SettingsManager) persistGlobalFields(fields []string) error {
 			failure = err
 			return nil
 		}
-		content := string(data)
+		content := settingsJSONUnescapeHTML(data)
 		saved = &document
 		return &content
 	})
@@ -111,7 +111,7 @@ func (m *SettingsManager) persistScopeField(scope SettingsScope, field string, v
 			failure = err
 			return nil
 		}
-		content := string(data)
+		content := settingsJSONUnescapeHTML(data)
 		return &content
 	})
 	if err != nil {
@@ -121,6 +121,35 @@ func (m *SettingsManager) persistScopeField(scope SettingsScope, field string, v
 		m.errors = append(m.errors, SettingsError{scope, failure.Error()})
 		return
 	}
+}
+
+// Go's JSON encoder escapes HTML characters, while serde_json writes them literally.
+func settingsJSONUnescapeHTML(data []byte) string {
+	var result strings.Builder
+	for i := 0; i < len(data); i++ {
+		if data[i] == '\\' && i+1 < len(data) {
+			if i+6 <= len(data) {
+				switch string(data[i : i+6]) {
+				case `\u003c`:
+					result.WriteByte('<')
+					i += 5
+					continue
+				case `\u003e`:
+					result.WriteByte('>')
+					i += 5
+					continue
+				case `\u0026`:
+					result.WriteByte('&')
+					i += 5
+					continue
+				}
+			}
+			result.WriteByte(data[i])
+			i++
+		}
+		result.WriteByte(data[i])
+	}
+	return result.String()
 }
 
 func settingsObject(current *string) (types.OrderedObject, error) {
