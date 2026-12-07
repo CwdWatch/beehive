@@ -3,6 +3,7 @@ package ai
 import (
 	"encoding/json"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -43,5 +44,29 @@ func TestStreamingJSONAccumulatorRefresh(t *testing.T) {
 	}
 	if _, ok := a.Flush(); ok {
 		t.Fatal("clean accumulator should not flush")
+	}
+}
+
+func TestRepairedPartialJSONPreservesRustNumberSemantics(t *testing.T) {
+	input := `{"n":18446744073709551615,"s":"\q`
+	want := map[string]any{"n": json.Number("1.8446744073709552e+19"), "s": `\q`}
+	for _, ordered := range []bool{false, true} {
+		got, err := parsePartialJSONMode(repairJSON(input), ordered)
+		if err != nil {
+			t.Fatal(err)
+		}
+		encoded, err := json.Marshal(got)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var semantic map[string]any
+		decoder := json.NewDecoder(strings.NewReader(string(encoded)))
+		decoder.UseNumber()
+		if err := decoder.Decode(&semantic); err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(semantic, want) {
+			t.Errorf("ordered=%v: got %#v, want %#v", ordered, semantic, want)
+		}
 	}
 }

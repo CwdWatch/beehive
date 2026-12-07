@@ -226,7 +226,20 @@ func (p *partialParser) number() (any, error) {
 	} else {
 		p.pos = start + len([]rune(raw))
 	}
-	return json.Number(candidate), nil
+	if !strings.ContainsAny(candidate, ".eE") {
+		if n, err := strconv.ParseInt(candidate, 10, 64); err == nil {
+			return json.Number(strconv.FormatInt(n, 10)), nil
+		}
+	}
+	n, err := strconv.ParseFloat(candidate, 64)
+	if err != nil {
+		return nil, ParseInvalid
+	}
+	formatted := strconv.FormatFloat(n, 'g', -1, 64)
+	if !strings.ContainsAny(formatted, ".eE") {
+		formatted += ".0"
+	}
+	return json.Number(formatted), nil
 }
 func validNumber(s string) bool {
 	var n json.Number
