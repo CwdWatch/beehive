@@ -328,9 +328,7 @@ func (t workflowTask) complete(value any, runErr error) {
 		})
 	}
 	description := describeWorkflowResult(t.name, output, runErr, t.contextField, memoryBackup)
-	var details any
-	_ = json.Unmarshal(description.Details, &details)
-	row := map[string]any{"role": "custom", "customType": types.SessionSlashCommandResultCustomType, "content": description.Text, "display": true, "timestamp": uint64(time.Now().UnixMilli()), "details": details}
+	row := map[string]any{"role": "custom", "customType": types.SessionSlashCommandResultCustomType, "content": description.Text, "display": true, "timestamp": uint64(time.Now().UnixMilli()), "details": description.Details}
 	var branch []types.FileEntry
 	rebuild := false
 	if store := w.Core.Store; store != nil {

@@ -81,6 +81,56 @@ func TestWorkflowResultCustomRowShape(t *testing.T) {
 	}
 }
 
+func TestWorkflowResultEnvelope(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		value       any
+		err         error
+		wantDetails string
+		wantState   string
+	}{
+		{"success", map[string]any{"record": json.Number("9007199254740993")}, nil, `{"workflow":"fixture","severity":"info","output":{"record":9007199254740993}}`, "completed"},
+		{"cancelled", nil, errors.New("context canceled"), `{"workflow":"fixture","severity":"error","error":"context canceled"}`, "failed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			worker := &Worker{Core: NewSessionCore("session")}
+			worker.Core.Generation = "session"
+			worker.Core.Store = NewSessionFile(t.TempDir(), nil, 0)
+			registry := NewWorkflowRunRegistry()
+			id, _ := registry.Begin("session", "fixture", json.RawMessage(`{}`))
+			workflowTask{w: worker, runs: registry, session: "session", runID: id, name: "fixture"}.complete(tc.value, tc.err)
+			entries := worker.Core.Store.Entries
+			if len(entries) != 1 {
+				t.Fatalf("entries: %+v", entries)
+			}
+			var got, want map[string]json.RawMessage
+			if err := json.Unmarshal(entries[0].Fields["details"], &got); err != nil {
+				t.Fatal(err)
+			}
+			if err := json.Unmarshal([]byte(tc.wantDetails), &want); err != nil {
+				t.Fatal(err)
+			}
+			for key, value := range want {
+				if string(got[key]) != string(value) {
+					t.Errorf("details %s = %s, want %s", key, got[key], value)
+				}
+			}
+			status, _ := registry.Status(id)
+			var envelope struct {
+				State  string          `json:"state"`
+				Output json.RawMessage `json:"output"`
+				Error  string          `json:"error"`
+			}
+			if err := json.Unmarshal(status, &envelope); err != nil {
+				t.Fatal(err)
+			}
+			if envelope.State != tc.wantState || (tc.err == nil && string(envelope.Output) != `{"record":9007199254740993}`) || (tc.err != nil && envelope.Error != tc.err.Error()) {
+				t.Fatalf("status: %s", status)
+			}
+		})
+	}
+}
+
 func TestWorkflowResultDoesNotRewriteMemoryAfterSessionChange(t *testing.T) {
 	dir := t.TempDir()
 	scope := core.HarnessScopeGlobal
