@@ -130,10 +130,11 @@ func workflowMessageText(message map[string]any) string {
 }
 
 type workflowRunSet struct {
-	mu      sync.Mutex
-	closed  bool
-	active  map[string]context.CancelFunc
-	changed chan struct{}
+	mu            sync.Mutex
+	closed        bool
+	active        map[string]context.CancelFunc
+	cleanupErrors []error
+	changed       chan struct{}
 }
 
 func workflowRunSetFor(host *SupervisorChildSessions) *workflowRunSet {
@@ -160,8 +161,10 @@ func (s *SupervisorChildSessions) cancelAndWaitWorkflows(ctx context.Context) er
 		set.mu.Lock()
 		set.closed = true
 		if len(set.active) == 0 {
+			err := errors.Join(set.cleanupErrors...)
+			set.cleanupErrors = nil
 			set.mu.Unlock()
-			return nil
+			return err
 		}
 		changed := set.changed
 		for _, cancel := range set.active {
@@ -441,7 +444,12 @@ func (s *SupervisorChildSessions) RunWorkflow(ctx context.Context, name string, 
 			}()
 			cleanupErr := s.killChild(context.Background(), child.activeSessionID, ChildCloseKilled)
 			if cleanupErr != nil && runCtx.Err() != nil && !IsUnknownActiveSession(cleanupErr.Error()) {
-				fmt.Fprintf(os.Stderr, "beehive: failed to stop workflow worker %s: %v\n", child.activeSessionID, cleanupErr)
+				cleanupErr = fmt.Errorf("stop workflow worker %s: %w", child.activeSessionID, cleanupErr)
+				set := workflowRunSetFor(s)
+				set.mu.Lock()
+				set.cleanupErrors = append(set.cleanupErrors, cleanupErr)
+				set.mu.Unlock()
+				fmt.Fprintf(os.Stderr, "beehive: %v\n", cleanupErr)
 			}
 			if runErr == nil && cleanupErr != nil {
 				return nil, fmt.Errorf("stop completed workflow worker: %w", cleanupErr)

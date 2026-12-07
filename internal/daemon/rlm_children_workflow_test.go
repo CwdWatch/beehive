@@ -17,6 +17,14 @@ import (
 )
 
 func TestWorkflowCancellationDuringCreateRetainsCleanup(t *testing.T) {
+	for _, failKill := range []bool{false, true} {
+		t.Run(fmt.Sprintf("killFailure=%t", failKill), func(t *testing.T) {
+			testWorkflowCancellationDuringCreate(t, failKill)
+		})
+	}
+}
+
+func testWorkflowCancellationDuringCreate(t *testing.T, failKill bool) {
 	t.Setenv("OPENAI_API_KEY", "fixture")
 	dir := t.TempDir()
 	listener, err := net.Listen("unix", filepath.Join(dir, "s"))
@@ -66,6 +74,8 @@ func TestWorkflowCancellationDuringCreateRetainsCleanup(t *testing.T) {
 				<-release
 				reply, _ := json.Marshal(map[string]any{"id": "link-1", "success": true, "data": map[string]any{"activeSessionId": "worker", "sessionFile": env.Command.SessionPath}})
 				fmt.Fprintln(conn, string(reply))
+			} else if failKill {
+				fmt.Fprintln(conn, `{"id":"link-1","success":false,"error":"kill refused"}`)
 			} else {
 				fmt.Fprintln(conn, `{"id":"link-1","success":true}`)
 			}
@@ -113,7 +123,11 @@ func TestWorkflowCancellationDuringCreateRetainsCleanup(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("cleanup not sent")
 	}
-	if err := host.cancelAndWaitWorkflows(t.Context()); err != nil {
+	err = host.cancelAndWaitWorkflows(t.Context())
+	if failKill && (err == nil || !strings.Contains(err.Error(), "kill refused")) {
+		t.Fatalf("cleanup error = %v, want kill failure", err)
+	}
+	if !failKill && err != nil {
 		t.Fatal(err)
 	}
 }
