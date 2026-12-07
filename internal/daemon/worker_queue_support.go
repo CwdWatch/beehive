@@ -78,13 +78,16 @@ func (w *Worker) WithdrawDrainedInboxNotice(engine *AgentSessionEngine, inbox *c
 		journal, _ = w.recoveryJournalLocked()
 	}
 	w.Mu.Lock()
-	if !engine.IsLiveInbox(inbox) {
+	engine.inboxMu.Lock()
+	if engine.inbox != inbox {
+		engine.inboxMu.Unlock()
 		w.Mu.Unlock()
 		return false
 	}
 	w.Core.IgnoredBackgroundWakes = 0
 	w.Core.InboxReadSincePickup = true
-	changed := refreshAgentInboxRows(engine, inbox, w.Core)
+	changed := refreshAgentInboxRowsLocked(engine, inbox, w.Core)
+	engine.inboxMu.Unlock()
 	w.clearWithdrawnProgressNoteLocked()
 	if changed && journal != nil {
 		busy := w.Core.Busy || len(w.Core.Steering) != 0 || len(w.Core.FollowUp) != 0
@@ -368,6 +371,14 @@ func (w *Worker) WithdrawBashCompletion(inbox *core.SessionInbox, engine *AgentS
 		journal, _ = w.recoveryJournalLocked()
 	}
 	w.Mu.Lock()
+	if inbox != nil && engine != nil {
+		engine.inboxMu.Lock()
+		if engine.inbox != inbox {
+			engine.inboxMu.Unlock()
+			w.Mu.Unlock()
+			return
+		}
+	}
 	removed := false
 	remove := func(items []QueuedItem) []QueuedItem {
 		keep := items[:0]
@@ -391,10 +402,11 @@ func (w *Worker) WithdrawBashCompletion(inbox *core.SessionInbox, engine *AgentS
 	w.Core.Steering = remove(w.Core.Steering)
 	w.Core.FollowUp = remove(w.Core.FollowUp)
 	rowsChanged := false
-	if inbox != nil && engine != nil && engine.IsLiveInbox(inbox) {
+	if inbox != nil && engine != nil {
 		if inbox.WithdrawBashCompletion(notice.PID, notice.Command) != nil {
-			rowsChanged = refreshAgentInboxRows(engine, inbox, w.Core)
+			rowsChanged = refreshAgentInboxRowsLocked(engine, inbox, w.Core)
 		}
+		engine.inboxMu.Unlock()
 	}
 	w.clearWithdrawnProgressNoteLocked()
 	if (removed || rowsChanged) && journal != nil {
@@ -405,10 +417,17 @@ func (w *Worker) WithdrawBashCompletion(inbox *core.SessionInbox, engine *AgentS
 }
 
 func refreshAgentInboxRows(engine *AgentSessionEngine, inbox *core.SessionInbox, state *SessionCore) bool {
-	batch, live := engine.inboxArrivalBatch(inbox)
-	if !live {
+	engine.inboxMu.Lock()
+	defer engine.inboxMu.Unlock()
+	if engine.inbox != inbox {
 		return false
 	}
+	return refreshAgentInboxRowsLocked(engine, inbox, state)
+}
+
+// refreshAgentInboxRowsLocked requires the worker and inbox locks and a live inbox.
+func refreshAgentInboxRowsLocked(engine *AgentSessionEngine, inbox *core.SessionInbox, state *SessionCore) bool {
+	batch := engine.inboxArrivals
 	waiting := map[string]bool{}
 	for _, id := range inbox.WaitingIDs() {
 		waiting[id] = true
@@ -425,7 +444,7 @@ func refreshAgentInboxRows(engine *AgentSessionEngine, inbox *core.SessionInbox,
 	if recovered && count > 0 {
 		batch = inbox.WaitingMessages()
 	}
-	engine.setInboxArrivalBatch(inbox, batch)
+	engine.inboxArrivals = batch
 	changed := false
 	if len(batch) == 0 || core.EffectiveInboxPriority(batch) == core.InboxPriorityLow {
 		before := len(state.Steering) + len(state.FollowUp)

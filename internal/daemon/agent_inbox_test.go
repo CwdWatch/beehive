@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/csmoke66/beehive/internal/core"
@@ -25,6 +26,28 @@ func TestAgentInboxIdentityAndPushRetirement(t *testing.T) {
 	}
 	if _, ok := engine.PushToLiveInbox(first, notice, 2); ok {
 		t.Fatal("cleared inbox accepted push")
+	}
+}
+
+func TestRetiredInboxCannotWithdrawReplacementBashCompletion(t *testing.T) {
+	engine := &AgentSessionEngine{}
+	retired, replacement := core.NewMemorySessionInbox(), core.NewMemorySessionInbox()
+	engine.SetInbox(retired)
+	engine.SetInbox(replacement)
+	worker := NewWorker(WorkerConfig{}, engine)
+	row, err := json.Marshal(map[string]any{"customType": core.ASYNC_BASH_COMPLETION_CUSTOM_TYPE, "details": map[string]any{"pid": 42, "command": "fixture"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker.Core.Enqueue(LaneFollowUp, QueuedItem{CustomMessage: row})
+	notice := core.BashConsumedNotice{PID: 42, Command: "fixture"}
+	worker.WithdrawBashCompletion(retired, engine, notice)
+	if len(worker.Core.FollowUp) != 1 {
+		t.Fatal("retired inbox removed the replacement's completion")
+	}
+	worker.WithdrawBashCompletion(replacement, engine, notice)
+	if len(worker.Core.FollowUp) != 0 {
+		t.Fatal("live inbox did not remove its completion")
 	}
 }
 
