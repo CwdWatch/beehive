@@ -7,11 +7,11 @@ import (
 	"unicode/utf8"
 )
 
-func (i *Inner) writeLine(frame json.RawMessage) error {
-	if i.writeProtocolFrame == nil {
+func writeCapturedFrame(writeFrame func(json.RawMessage) error, frame json.RawMessage) error {
+	if writeFrame == nil {
 		return fmt.Errorf("Kernel stdin is not connected")
 	}
-	return i.writeProtocolFrame(frame)
+	return writeFrame(frame)
 }
 func (execution *activeExecution) interrupt(requestID *string) error {
 	frame := map[string]any{"type": "interrupt"}

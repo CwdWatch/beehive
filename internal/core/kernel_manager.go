@@ -185,10 +185,15 @@ func (m *ReplKernelManager) bashActivity(action string, activityID *string, line
 	id := uuid.NewString()
 	reply := make(chan json.RawMessage, 1)
 	m.inner.guardedMu.Lock()
+	if !m.inner.guarded.lifecycle.isRunning() {
+		m.inner.guardedMu.Unlock()
+		return nil, fmt.Errorf("Kernel is not running")
+	}
 	m.inner.guarded.bashActivityWaiters[id] = reply
+	writeFrame := m.inner.writeProtocolFrame
 	m.inner.guardedMu.Unlock()
 	frame, _ := json.Marshal(map[string]any{"type": "bash_activity", "id": id, "action": action, "activityId": activityID, "lines": lines})
-	if err := m.inner.writeLine(frame); err != nil {
+	if err := writeCapturedFrame(writeFrame, frame); err != nil {
 		m.inner.guardedMu.Lock()
 		delete(m.inner.guarded.bashActivityWaiters, id)
 		m.inner.guardedMu.Unlock()
@@ -240,10 +245,15 @@ func (m *ReplKernelManager) factoryActivity(action string, runID, specID *string
 	id := uuid.NewString()
 	reply := make(chan json.RawMessage, 1)
 	m.inner.guardedMu.Lock()
+	if !m.inner.guarded.lifecycle.isRunning() {
+		m.inner.guardedMu.Unlock()
+		return nil, fmt.Errorf("Kernel is not running")
+	}
 	m.inner.guarded.factoryActivityWaiters[id] = reply
+	writeFrame := m.inner.writeProtocolFrame
 	m.inner.guardedMu.Unlock()
 	frame, _ := json.Marshal(map[string]any{"type": "factory_activity", "id": id, "action": action, "runId": runID, "specId": specID, "timeoutMs": timeout})
-	if err := m.inner.writeLine(frame); err != nil {
+	if err := writeCapturedFrame(writeFrame, frame); err != nil {
 		m.inner.guardedMu.Lock()
 		delete(m.inner.guarded.factoryActivityWaiters, id)
 		m.inner.guardedMu.Unlock()
@@ -318,10 +328,15 @@ func (m *ReplKernelManager) mcpToolListing(servers []string, perServerTimeoutMS 
 	id := uuid.NewString()
 	reply := make(chan json.RawMessage, 1)
 	m.inner.guardedMu.Lock()
+	if !m.inner.guarded.lifecycle.isRunning() {
+		m.inner.guardedMu.Unlock()
+		return nil
+	}
 	m.inner.guarded.mcpStatusWaiters[id] = reply
+	writeFrame := m.inner.writeProtocolFrame
 	m.inner.guardedMu.Unlock()
 	frame, _ := json.Marshal(map[string]any{"type": "mcp_status", "id": id, "servers": servers, "timeout_ms": perServerTimeoutMS})
-	if err := m.inner.writeLine(frame); err != nil {
+	if err := writeCapturedFrame(writeFrame, frame); err != nil {
 		m.inner.guardedMu.Lock()
 		delete(m.inner.guarded.mcpStatusWaiters, id)
 		m.inner.guardedMu.Unlock()
