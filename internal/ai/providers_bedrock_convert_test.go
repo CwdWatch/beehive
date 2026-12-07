@@ -1,6 +1,7 @@
 package ai
 
 import (
+	"bytes"
 	"encoding/json"
 	"reflect"
 	"testing"
@@ -66,5 +67,16 @@ func TestBedrockConversionPreservesEmptyTextAndCachePoints(t *testing.T) {
 	last := got[len(got)-1].(map[string]any)["content"].([]any)
 	if last[len(last)-1].(map[string]any)["cachePoint"].(map[string]any)["type"] != "default" {
 		t.Fatalf("last user content = %#v", last)
+	}
+}
+
+func TestBedrockToolConfigPreservesIntegerConstraints(t *testing.T) {
+	tools := []Tool{{Name: "test", Parameters: json.RawMessage(`{"type":"object","properties":{"count":{"type":"integer","minimum":9007199254740993}}}`)}}
+	got, err := json.Marshal(convertBedrockToolConfig(tools, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(got, []byte(`"minimum":9007199254740993`)) {
+		t.Fatalf("integer constraint lost: %s", got)
 	}
 }

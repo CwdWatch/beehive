@@ -273,7 +273,9 @@ func convertBedrockToolConfig(tools []Tool, toolChoice *BedrockToolChoice) map[s
 	for _, tool := range tools {
 		var parameters any
 		if len(tool.Parameters) > 0 {
-			if json.Unmarshal(tool.Parameters, &parameters) != nil {
+			if json.Valid(tool.Parameters) {
+				parameters = json.RawMessage(tool.Parameters)
+			} else {
 				parameters = map[string]any{}
 			}
 		}
