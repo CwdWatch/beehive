@@ -96,7 +96,11 @@ func (s *Supervisor) executeSavedSessionClientCommand(request clientCommandConte
 		if err != nil {
 			return fail(err), true
 		}
-		return ClientDispatchResult{Frames: [][]byte{marshalClientResponse(id, kind, true, map[string]any{"sessionIds": searchSessionContent(dir, input.Query)}, "")}}, true
+		sessionIDs := searchSessionContent(dir, input.Query)
+		if sessionIDs == nil {
+			sessionIDs = []string{}
+		}
+		return ClientDispatchResult{Frames: [][]byte{marshalClientResponse(id, kind, true, map[string]any{"sessionIds": sessionIDs}, "")}}, true
 	case "rename_saved_session":
 		var input struct {
 			SessionPath     string  `json:"sessionPath"`
