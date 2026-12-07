@@ -14,7 +14,7 @@ type npmUpdateTarget struct {
 func (m *PackageManager) UpdatePackages(source string) error {
 	var targets []ConfiguredPackage
 	for _, scope := range []UserOrProject{User, Project} {
-		for _, raw := range m.PackagesForScope(scope) {
+		for _, raw := range m.effectivePackagesForScope(scope) {
 			configuredSource, _ := packageEntrySource(raw)
 			targets = append(targets, ConfiguredPackage{Source: configuredSource, Scope: scope})
 		}

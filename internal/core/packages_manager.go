@@ -139,7 +139,14 @@ func (m *PackageManager) PackagesForScope(scope UserOrProject) []json.RawMessage
 	if scope == Project {
 		return m.settings.ProjectPackagesForRemoval()
 	}
-	return append([]json.RawMessage(nil), m.settings.global.packages...)
+	return append([]json.RawMessage(nil), m.effectivePackagesForScope(scope)...)
+}
+
+func (m *PackageManager) effectivePackagesForScope(scope UserOrProject) []json.RawMessage {
+	if scope == Project {
+		return m.settings.project.packages
+	}
+	return m.settings.global.packages
 }
 func packageEntrySource(raw json.RawMessage) (string, bool) {
 	var s string
@@ -192,11 +199,7 @@ func (m *PackageManager) SetPackagesForScope(scope UserOrProject, items []json.R
 func (m *PackageManager) ListConfiguredPackages() []ConfiguredPackage {
 	out := []ConfiguredPackage{}
 	for _, scope := range []UserOrProject{User, Project} {
-		packages := m.settings.global.packages
-		if scope == Project {
-			packages = m.settings.project.packages
-		}
-		for _, raw := range packages {
+		for _, raw := range m.effectivePackagesForScope(scope) {
 			src, filtered := packageEntrySource(raw)
 			path := m.GetInstalledPath(src, scope)
 			out = append(out, ConfiguredPackage{Source: src, Scope: scope, Filtered: filtered, InstalledPath: path})
