@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -157,14 +158,21 @@ func TestResponsesToolCallCompletionReason(t *testing.T) {
 			t.Fatal("missing done event")
 		}
 		if event.Type == "done" {
-			var done struct {
-				Reason string `json:"reason"`
+			if !strings.HasPrefix(string(event.Raw), `{"type":"done","reason":"toolUse","message":`) {
+				t.Fatalf("done event field order = %s", event.Raw)
 			}
-			if err := json.Unmarshal(event.Raw, &done); err != nil {
+			var decoded AssistantMessageEvent
+			if err := json.Unmarshal(event.Raw, &decoded); err != nil {
+				t.Fatalf("decode done event: %v", err)
+			}
+			var done struct {
+				Reason DoneStopReason `json:"reason"`
+			}
+			if err := json.Unmarshal(decoded.Raw, &done); err != nil {
 				t.Fatal(err)
 			}
 			if done.Reason != "toolUse" {
-				t.Fatalf("done reason = %q; event = %s", done.Reason, event.Raw)
+				t.Fatalf("done reason = %q; event = %s", done.Reason, decoded.Raw)
 			}
 			break
 		}
