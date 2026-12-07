@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -217,6 +218,31 @@ type UsageCost struct {
 	CacheWrite float64 `json:"cacheWrite"`
 	Total      float64 `json:"total"`
 }
+
+type costFloat float64
+
+func (f costFloat) MarshalJSON() ([]byte, error) {
+	encoded, err := json.Marshal(float64(f))
+	if err != nil {
+		return nil, err
+	}
+	if !strings.ContainsAny(string(encoded), ".eE") {
+		encoded = append(encoded, '.', '0')
+	}
+	return encoded, nil
+}
+
+// MarshalJSON preserves floating-point cost values in Rust's serde wire shape.
+func (c UsageCost) MarshalJSON() ([]byte, error) {
+	return json.Marshal(struct {
+		Input      costFloat `json:"input"`
+		Output     costFloat `json:"output"`
+		CacheRead  costFloat `json:"cacheRead"`
+		CacheWrite costFloat `json:"cacheWrite"`
+		Total      costFloat `json:"total"`
+	}{costFloat(c.Input), costFloat(c.Output), costFloat(c.CacheRead), costFloat(c.CacheWrite), costFloat(c.Total)})
+}
+
 type Usage struct {
 	Input       uint64    `json:"input"`
 	Output      uint64    `json:"output"`

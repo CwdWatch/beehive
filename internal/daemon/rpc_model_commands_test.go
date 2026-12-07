@@ -68,6 +68,9 @@ func TestRPCSetModelUpdatesTurnBoundaryFacts(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if wantID == "old" && !bytes.Contains(wire, []byte(`"cost":{"input":0.0,"output":0.0,"cacheRead":0.0,"cacheWrite":0.0,"total":0.0}`)) {
+			t.Fatalf("get_state model cost wire = %s", wire)
+		}
 		var got struct {
 			Data struct {
 				Model struct {
