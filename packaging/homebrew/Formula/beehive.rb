@@ -4,13 +4,13 @@
 # formula for the TypeScript product. The Go build uses a
 # source tarball (beehive-<version>-src.tar.gz: the git tree at the tag
 # plus the bundled catalog assets at the archive root — see
-# scripts/release/assemble_source.py and the assemble step in
-# .github/workflows/release.yml). This formula builds it with Go.
+# scripts/release/assemble_source.py). The current tag release workflow
+# does not assemble or publish that archive. This formula builds it with Go.
 # The cask sketch next door (packaging/homebrew/Casks/beehive.rb) is
 # the vendor-tap alternative (prebuilt binaries) and stays untouched.
 #
-# Submission note: the sha256 below is a placeholder, filled from the
-# v1.0.0 release's SHA256SUMS when the tag publishes.
+# Submission note: the sha256 below is a placeholder. A source archive
+# would need to be assembled and published before this formula can be used.
 class Beehive < Formula
   desc "Coding agent harness with a persistent Python control environment"
   homepage "https://github.com/csmoke66/beehive"
@@ -21,7 +21,7 @@ class Beehive < Formula
 
   livecheck do
     url "https://github.com/csmoke66/beehive/releases/latest"
-    # Stable releases only: the beta cuts (-beta.N) build no source tarball.
+    # Match stable source archive names only.
     regex(/beehive-v?(\d+(?:\.\d+)+)-src\.tar\.gz/i)
   end
 

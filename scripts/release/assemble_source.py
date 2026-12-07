@@ -21,28 +21,19 @@ assets (models.bundled.json + mcp-services.bundled.json); the packer
 hard-fails without VALIDATED assets (version gates + the transport-tuple
 and service minimums — see scripts/release/bundle_catalog.py, the catalog
 spec §3.2 no-cold-start layer 2), exactly like assemble_artifacts. The
-release workflow passes the build-gnu job's assets: the live catalog at the
-one beehive-catalog commit the run resolved. Offline runs use
-`bundle_catalog.py generate --fixture`.
+caller supplies the assets. Offline runs use `bundle_catalog.py generate
+--fixture`. The current tag release workflow does not run this assembler or
+publish its source archive.
 
-`--version` must be a BARE semver (no prerelease/continuous suffix). The
-homebrew-core candidate pins a stable release, the betas publish the
-nightly channel, and the release workflow gates this step to stable tags,
-so anything but `x.y.z` hard-fails.
+`--version` must be a BARE semver (no prerelease/continuous suffix), since
+the homebrew-core candidate targets a stable release.
 
 Also written into --out-dir:
   SHA256SUMS    the one-row checksum for the source tarball
-                ("<sha256>  beehive-<version>-src.tar.gz"), merging into
-                the promote job's combined SHA256SUMS like a build job's
-                rows;
+                ("<sha256>  beehive-<version>-src.tar.gz");
   manifest.json EXACTLY {"version": "v<x.y.z>", "binaries": []}. The
-                promote job's merge step reads every artifact dir's
-                manifest.json and extends its binaries list; the empty
-                list is a no-op there, and the src tarball must NOT appear
-                as a binaries row because the channel-manifest
-                completeness gate asserts the platform set of the update
-                channel (a source row would also fail its per-platform
-                file-name shape).
+                source archive is not a platform binary and therefore has
+                no binaries row.
 
 Determinism: the archive is packed through Python's tarfile with member
 metadata pinned (mtime 0, uid/gid 0, uname/gname root, dirs 0755, plain
@@ -83,8 +74,7 @@ from go_assets import GO_LICENSE_FILES
 # A BARE stable semver only. assemble_artifacts.VERSION_RE accepts the
 # prerelease/continuous suffixes the binary packer stamps (beta tags,
 # continuous builds); the source tarball pins a stable release, so any
-# suffix hard-fails here (the release workflow gates the assemble step to
-# stable tags; this validation keeps the script itself honest).
+# suffix hard-fails here regardless of how the script is invoked.
 BARE_VERSION_RE = re.compile(r"^\d+\.\d+\.\d+$")
 
 # Legacy Rust workspace inputs are not part of the Go source release.
@@ -280,9 +270,7 @@ def main() -> int:
 
     print(f"bundled catalog assets: {json.dumps(catalog_facts)}")
 
-    # The one-row checksum the promote job's merge collects alongside every
-    # build job's rows; the empty-binaries manifest keeps the src tarball
-    # out of the channel manifest's platform set (see the module docstring).
+    # The source archive has a checksum but is not a platform binary.
     (out_dir / "SHA256SUMS").write_text(
         f"{archive_sha256}  {archive_name}\n", encoding="utf-8")
     (out_dir / "manifest.json").write_text(
