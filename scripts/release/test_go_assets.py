@@ -19,17 +19,19 @@ class NativeReleaseRunner(unittest.TestCase):
     def test_runner_matches_release_platform(self):
         from scripts.release.verify_native_platform import matches
 
-        for alias, system, machine, expected in (
-            ("linux-x64", "Linux", "x86_64", True),
-            ("linux-arm64", "Linux", "aarch64", True),
-            ("darwin-x64", "Darwin", "x86_64", True),
-            ("darwin-arm64", "Darwin", "arm64", True),
-            ("darwin-arm64", "Darwin", "x86_64", False),
-            ("linux-arm64", "Darwin", "arm64", False),
-            ("linux-x64", "Linux", "unknown", False),
-        ):
-            with self.subTest(alias=alias, system=system, machine=machine):
-                self.assertEqual(matches(alias, system, machine), expected)
+        runners = {
+            "linux-x64": ("Linux", "x86_64"),
+            "linux-arm64": ("Linux", "aarch64"),
+            "darwin-x64": ("Darwin", "x86_64"),
+            "darwin-arm64": ("Darwin", "arm64"),
+        }
+        self.assertEqual(set(runners), set(GO_TARGETS))
+        for alias in runners:
+            for actual_alias, (system, machine) in runners.items():
+                with self.subTest(alias=alias, actual=actual_alias):
+                    self.assertEqual(matches(alias, system, machine), alias == actual_alias)
+        self.assertFalse(matches("linux-x64", "Linux", "unknown"))
+        self.assertFalse(matches("unknown", "Linux", "x86_64"))
 
 
 class ReleaseTagValidation(unittest.TestCase):
@@ -249,6 +251,19 @@ class GoAssetPromotion(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "executable does not match darwin-arm64"):
                     collect(self.incoming, output, self.version)
                 self.assertFalse(output.exists())
+
+    def test_each_platform_rejects_every_other_executable_target(self):
+        from scripts.release.go_assets import verify_payload
+
+        for entry in self.entries:
+            archive = self.incoming / f"artifacts-{entry['platform']}" / entry["file"]
+            for other_platform, other_target in GO_TARGETS.items():
+                if other_platform == entry["platform"]:
+                    continue
+                with self.subTest(platform=entry["platform"], executable=other_platform):
+                    self.write_archive(archive, fixture_binary(other_target))
+                    with self.assertRaisesRegex(ValueError, f"executable does not match {entry['platform']}"):
+                        verify_payload(archive, self.version[1:], entry["platform"])
 
     def test_promotes_complete_matrix_without_changing_tag(self):
         collect(self.incoming, self.output, self.version)
