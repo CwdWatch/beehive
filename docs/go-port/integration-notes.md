@@ -150,9 +150,10 @@ of the historical local results substitutes for candidate or hosted verification
 - [x] Auth-store numeric parsing and canonical output now match the 54-case
   `internal/core/testdata/serde-json-numbers.jsonl` corpus captured from
   `serde_json` 1.0.154. Offline differential checks matched 5,041 parser cases
-  and 199,890 finite float encodings. This does not establish general auth-store
-  byte parity; duplicate keys with an invalid overwritten value still need
-  separate verification.
+  and 199,890 finite float encodings. A separate regression verifies that an
+  invalid number is rejected even when its key is later overwritten, while valid
+  duplicates retain the last value at the first key position. These checks do
+  not establish general auth-store byte parity.
 
 ### Protocols
 
