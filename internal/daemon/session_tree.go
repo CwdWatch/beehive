@@ -36,11 +36,11 @@ func (s *LabelState) Record(e SessionStoreEntry) {
 	if e.Type != "label" {
 		return
 	}
-	var target string
-	_ = json.Unmarshal(e.Fields["targetId"], &target)
-	if target == "" {
+	var targetValue *string
+	if json.Unmarshal(e.Fields["targetId"], &targetValue) != nil || targetValue == nil {
 		return
 	}
+	target := *targetValue
 	var label *string
 	if raw, ok := e.Fields["label"]; ok && string(raw) != "null" {
 		var x string

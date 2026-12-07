@@ -2,9 +2,37 @@ package daemon
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
+
+func TestFlatTreeLabelsEmptyStringIDFromSavedSession(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "session.jsonl")
+	fixture := `{"type":"session","version":3,"id":"session","timestamp":"t","cwd":"/"}
+{"type":"message","id":"","parentId":null,"timestamp":"t","message":{"role":"user","content":"hello"}}
+{"type":"label","id":"label","parentId":"","timestamp":"label-time","targetId":"","label":"marked"}
+{"type":"label","id":"invalid","parentId":"label","timestamp":"later","targetId":null,"label":"ignored"}
+`
+	if err := os.WriteFile(path, []byte(fixture), 0600); err != nil {
+		t.Fatal(err)
+	}
+	store, err := OpenSessionFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var node struct {
+		Label     string `json:"label"`
+		Timestamp string `json:"labelTimestamp"`
+	}
+	if err := json.Unmarshal(store.FlatTree()[0], &node); err != nil {
+		t.Fatal(err)
+	}
+	if node.Label != "marked" || node.Timestamp != "label-time" {
+		t.Fatalf("node label = %#v, want marked at label-time", node)
+	}
+}
 
 func TestBranchCarriesLabelTimestampVerbatim(t *testing.T) {
 	root := "root"
