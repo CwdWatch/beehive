@@ -9,8 +9,12 @@ import (
 
 func main() {
 	args := os.Args[1:]
-	if len(args) == 0 || args[0] != "worker" {
-		_ = os.Unsetenv(daemon.WorkerRoleEnv)
-	}
+	prepareLaunchEnvironment(args)
 	os.Exit(cli.MainWithRuntime(args, cli.PrintRuntime{}))
+}
+
+func prepareLaunchEnvironment(args []string) {
+	if len(args) == 0 || args[0] != "worker" {
+		daemon.StripInheritedWorkerEnv()
+	}
 }
