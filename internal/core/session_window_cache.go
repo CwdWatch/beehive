@@ -15,8 +15,8 @@ import (
 	"github.com/csmoke66/beehive/internal/types"
 )
 
-// Version 10 changes older-path usage accounting, not the transcript format.
-const windowSnapshotVersion = 11
+// Version 12 invalidates summaries that may have counted rows with null timestamps.
+const windowSnapshotVersion = 12
 
 type generation struct {
 	Length  uint64 `json:"len"`

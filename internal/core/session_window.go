@@ -60,11 +60,12 @@ type windowContent struct {
 	Type string `json:"type"`
 }
 type windowMessageMeta struct {
-	Role     json.RawMessage `json:"role"`
-	Provider *string         `json:"provider"`
-	Model    *string         `json:"model"`
-	Usage    json.RawMessage `json:"usage"`
-	Content  json.RawMessage `json:"content"`
+	Role      json.RawMessage `json:"role"`
+	Provider  *string         `json:"provider"`
+	Model     *string         `json:"model"`
+	Usage     json.RawMessage `json:"usage"`
+	Content   json.RawMessage `json:"content"`
+	Timestamp json.RawMessage `json:"timestamp"`
 }
 type windowEnvelope struct {
 	Type       string             `json:"type"`
@@ -72,6 +73,7 @@ type windowEnvelope struct {
 	ParentID   *string            `json:"parentId"`
 	Message    *windowMessageMeta `json:"message"`
 	CustomType *string            `json:"customType"`
+	Timestamp  json.RawMessage    `json:"timestamp"`
 }
 type olderPathUsage struct {
 	input, output, cacheRead, cacheWrite uint64
@@ -281,6 +283,10 @@ func (w *backwardWalk) absorbPathEntry(entry *types.FileEntry) {
 func (w *backwardWalk) visit(line []byte, reader *reverseLines) (bool, bool, error) {
 	var meta windowEnvelope
 	if !utf8.Valid(line) || json.Unmarshal(line, &meta) != nil || meta.Type == "" {
+		return false, false, nil
+	}
+	if bytes.Equal(bytes.TrimSpace(meta.Timestamp), []byte("null")) ||
+		(meta.Type == "message" && meta.Message != nil && bytes.Equal(bytes.TrimSpace(meta.Message.Timestamp), []byte("null"))) {
 		return false, false, nil
 	}
 	if meta.Type == "session" {
