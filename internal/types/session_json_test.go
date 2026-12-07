@@ -161,3 +161,18 @@ func TestCapturedUserMessageRejectsInvalidContentAndTimestamp(t *testing.T) {
 		})
 	}
 }
+
+func TestSessionInfoOptionalFieldsCanonicalize(t *testing.T) {
+	var entry FileEntry
+	if err := json.Unmarshal([]byte(`{"type":"session_info","name":null}`), &entry); err != nil {
+		t.Fatal(err)
+	}
+	got, err := json.Marshal(entry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"type":"session_info","id":null,"parentId":null,"timestamp":null}`
+	if string(got) != want {
+		t.Fatalf("got %s, want %s", got, want)
+	}
+}

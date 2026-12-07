@@ -104,9 +104,13 @@ func canonicalFileEntry(raw json.RawMessage) json.RawMessage {
 			return reorderJSON(b, order)
 		}
 	}
-	if typ == "label" {
-		if string(o.Values["label"]) == "null" {
-			delete(o.Values, "label")
+	if typ == "label" || typ == "session_info" {
+		optional := "label"
+		if typ == "session_info" {
+			optional = "name"
+		}
+		if string(o.Values[optional]) == "null" {
+			delete(o.Values, optional)
 		}
 		for _, key := range []string{"id", "parentId", "timestamp"} {
 			if _, exists := o.Values[key]; !exists {
