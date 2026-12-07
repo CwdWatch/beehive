@@ -126,6 +126,14 @@ its bundled Python REPL matched the pinned tree byte-for-byte, and `go vet
 ./...` and `go build -trimpath ./...` passed. This did not run Python bootstrap
 or produce native release evidence.
 
+At `84d75fe4d`, the Linux x86-64 package checksum verified
+(`ee123dca3d546a9ca7ebdae8e247b3b85884e69cd946c39858e4f7ca31bdd770`), and the extracted packaged Python provenance verifier passed
+with a private copy of CPython 3.11.16 and a bounded offline cache. Restricting
+`PATH` to `/usr/bin:/bin` selected uv 0.13.12, whose cache namespaces match
+the copied cache. The earlier failing run selected uv 0.12.23, which could
+not see those cache entries. This was a seeded offline run, not an empty-cache
+bootstrap or a hosted native run.
+
 ## Cutover checklist
 
 This checklist maps to PLAN.md's Compatibility requirements. A checked item records
