@@ -142,12 +142,12 @@ func (i *Inner) repairProtocolChild(generation uint64, owner *RepairOwner) {
 	if i.options.BootstrapCode == nil {
 		return
 	}
-	if !i.bootstrapRepairedKernel(*i.options.BootstrapCode) {
+	if !i.bootstrapRepairedKernel(*i.options.BootstrapCode, generation) {
 		if i.repairSuperseded(owner) {
 			return
 		}
 		i.appendDiagnostic("protocol repair bootstrap failed; discarding replacement kernel")
-		i.killChildToIdle()
+		i.killChildToIdleGeneration(generation)
 	}
 }
 func (i *Inner) repairSuperseded(owner *RepairOwner) bool {
@@ -158,7 +158,7 @@ func (i *Inner) repairSuperseded(owner *RepairOwner) bool {
 	defer i.guardedMu.Unlock()
 	return i.guarded.protocolRepair == nil || i.guarded.protocolRepair.Owner != owner
 }
-func (i *Inner) bootstrapRepairedKernel(code string) bool {
+func (i *Inner) bootstrapRepairedKernel(code string, generation uint64) bool {
 	timeout := REPAIR_STEP_TIMEOUT_MS
 	result, err := i.enqueueRequest(Request{Type: "execute", Code: code}, ExecuteOptions{Internal: true, ProtocolRepair: true}, &timeout)
 	if err != nil {
@@ -168,9 +168,12 @@ func (i *Inner) bootstrapRepairedKernel(code string) bool {
 	r := result.ResultValue()
 	if r.Status == ExecuteStatusOK {
 		i.guardedMu.Lock()
-		i.guarded.pendingRebootstrap = false
+		current := i.guarded.lifecycle.generation() == generation && i.guarded.lifecycle.isRunning()
+		if current {
+			i.guarded.pendingRebootstrap = false
+		}
 		i.guardedMu.Unlock()
-		return true
+		return current
 	}
 	detail := r.Stderr
 	if r.Error != nil {
@@ -230,6 +233,7 @@ func (i *Inner) ensureKernelRebootstrapped(signal *AbortSignal) error {
 }
 func (i *Inner) reprovisionFreshKernel() bool {
 	i.guardedMu.Lock()
+	generation := i.guarded.lifecycle.generation()
 	needsRestore := i.options.Snapshot != nil && i.guarded.pendingRestore
 	i.guardedMu.Unlock()
 	if needsRestore {
@@ -237,9 +241,12 @@ func (i *Inner) reprovisionFreshKernel() bool {
 		i.guardedMu.Lock()
 		repair := i.guarded.protocolRepair != nil
 		running := i.guarded.lifecycle.isRunning()
-		i.guarded.pendingRestore = false
+		current := i.guarded.lifecycle.generation() == generation
+		if current {
+			i.guarded.pendingRestore = false
+		}
 		i.guardedMu.Unlock()
-		if repair || !running {
+		if repair || !running || !current {
 			return false
 		}
 	}
@@ -248,18 +255,17 @@ func (i *Inner) reprovisionFreshKernel() bool {
 	}
 	i.guardedMu.Lock()
 	needs := i.guarded.pendingRebootstrap
+	current := i.guarded.lifecycle.generation() == generation && i.guarded.lifecycle.isRunning()
 	i.guardedMu.Unlock()
+	if !current {
+		return false
+	}
 	if !needs {
 		return true
 	}
-	ok := i.bootstrapRepairedKernel(*i.options.BootstrapCode)
+	ok := i.bootstrapRepairedKernel(*i.options.BootstrapCode, generation)
 	if !ok {
-		i.guardedMu.Lock()
-		running := i.guarded.lifecycle.isRunning()
-		i.guardedMu.Unlock()
-		if running {
-			i.killChildToIdle()
-		}
+		i.killChildToIdleGeneration(generation)
 	}
 	return ok
 }
@@ -273,6 +279,24 @@ func (i *Inner) killChildToIdle() {
 	i.cleanupResources(SignalKill)
 	i.guardedMu.Lock()
 	i.guarded.lifecycle.transition(lifecycleIdleValue())
+	i.guardedMu.Unlock()
+}
+func (i *Inner) killChildToIdleGeneration(generation uint64) {
+	i.guardedMu.Lock()
+	if i.guarded.lifecycle.generation() != generation || !i.guarded.lifecycle.isRunning() {
+		i.guardedMu.Unlock()
+		return
+	}
+	i.guarded.pendingRebootstrap = true
+	i.guarded.pendingRestore = true
+	i.guarded.lifecycle.transition(lifecycleDiscardingValue())
+	i.guardedMu.Unlock()
+	remove(i)
+	i.cleanupResources(SignalKill)
+	i.guardedMu.Lock()
+	if i.guarded.lifecycle.generation() == generation+1 && i.guarded.lifecycle.current().kind == lifecycleDiscarding {
+		i.guarded.lifecycle.transition(lifecycleIdleValue())
+	}
 	i.guardedMu.Unlock()
 }
 func (i *Inner) finishFailedProtocolRepair(owner *RepairOwner, message string) {
