@@ -76,6 +76,15 @@ x86-64. At `83115d80e`, the full Go suite, vet, and focused races passed using
 a private copied CPython runtime. First-time runtime bootstrap was not verified.
 Neither integrated run establishes byte parity for the formats and protocols below.
 
+At `21609110b`, a pinned Git tree built a Linux x86-64 package locally with
+`make package VERSION=1.2.3 PLATFORM=linux-x64` and cached Go dependencies.
+The archive checksum
+`7d42272f58b41fc5d01be16a68908cbc5cbf9dfc0f8b4d22d36c072e73e5bc75`
+verified. The extracted binary reported `1.2.3`, and the packaged worker verifier
+passed against a throwaway daemon. All 54 release fixture tests passed on this
+snapshot. This package run did not test the Rust-free source assembler, the
+browser, Python bootstrap, or hosted native runners.
+
 ## Cutover checklist
 
 This checklist maps to PLAN.md's Compatibility requirements. A checked item records
