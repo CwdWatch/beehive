@@ -140,6 +140,14 @@ func canonicalFileEntry(raw json.RawMessage) json.RawMessage {
 			return reorderJSON(b, order)
 		}
 	}
+	if typ == "model_change" {
+		if _, exists := o.Values["parentId"]; !exists {
+			o.Set("parentId", json.RawMessage("null"))
+			if b, err := json.Marshal(o); err == nil {
+				return reorderJSON(b, order)
+			}
+		}
+	}
 	if typ == "label" || typ == "session_info" {
 		optional := "label"
 		if typ == "session_info" {
