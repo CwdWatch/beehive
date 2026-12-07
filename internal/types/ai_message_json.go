@@ -47,14 +47,16 @@ func (b UserContentBlock) MarshalJSON() ([]byte, error) {
 }
 func (b *UserContentBlock) UnmarshalJSON(raw []byte) error {
 	*b = UserContentBlock{}
+	if !json.Valid(raw) {
+		return fmt.Errorf("invalid content block JSON")
+	}
+	if trimmed := bytes.TrimSpace(raw); len(trimmed) == 0 || trimmed[0] != '{' {
+		b.Raw = append(b.Raw[:0], raw...)
+		return nil
+	}
 	var m map[string]json.RawMessage
 	if e := json.Unmarshal(raw, &m); e != nil {
 		return e
-	}
-	if m == nil {
-		b.Type = ""
-		b.Raw = append(b.Raw[:0], raw...)
-		return nil
 	}
 	_ = json.Unmarshal(m["type"], &b.Type)
 	switch b.Type {
@@ -62,6 +64,12 @@ func (b *UserContentBlock) UnmarshalJSON(raw []byte) error {
 		var text string
 		if !jsonStringValue(m["text"], &text) {
 			return fmt.Errorf("invalid text content block")
+		}
+		if signature := m["textSignature"]; len(signature) > 0 && string(signature) != "null" {
+			var value string
+			if !jsonStringValue(signature, &value) {
+				return fmt.Errorf("invalid text content block signature")
+			}
 		}
 		b.Text = text
 	case "image":
