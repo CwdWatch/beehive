@@ -92,3 +92,15 @@ func TestFlowCancelClearsPendingAndSuppressesFuturePrompt(t *testing.T) {
 		t.Fatalf("cancelled flow emitted another prompt: %+v", flow.events)
 	}
 }
+
+func TestFlowPollEmptyEventsAreJSONArray(t *testing.T) {
+	state := &appState{flows: map[string]*FlowShared{"1": NewFlowShared()}}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	r := httptest.NewRequest(http.MethodGet, "/api/auth/flows/1", nil).WithContext(ctx)
+	w := httptest.NewRecorder()
+	state.flowAPI(w, r)
+	if w.Code != http.StatusOK || strings.TrimSpace(w.Body.String()) != `{"events":[],"next":0}` {
+		t.Fatalf("status=%d body=%q", w.Code, w.Body.String())
+	}
+}

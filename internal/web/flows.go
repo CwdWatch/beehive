@@ -163,12 +163,12 @@ func (f *FlowShared) Poll(ctx context.Context, after int) ([]FlowEvent, int) {
 			f.mu.Lock()
 			next := len(f.events)
 			f.mu.Unlock()
-			return nil, next
+			return []FlowEvent{}, next
 		case <-ctx.Done():
 			f.mu.Lock()
 			next := len(f.events)
 			f.mu.Unlock()
-			return nil, next
+			return []FlowEvent{}, next
 		}
 	}
 }
