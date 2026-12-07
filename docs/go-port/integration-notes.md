@@ -197,6 +197,14 @@ matched the checkout byte for byte. The extracted binary reported `1.2.3`
 in a private environment. This did not verify worker startup, Python
 bootstrap, browser behavior, the installer, or hosted release jobs.
 
+At `b3f52ec2b`, a local Linux x86-64 `1.2.3` package built from a clean
+`git archive` verified as
+`b8294d6aa50b34ac4bc62ce3d1d920b3c85077fb088900fc33f57fbe4903d9c5`.
+An independent Git-tree comparison checked complete file membership and
+bytes for all 42 skills files, two workflow files, and three plugin files.
+The archive used mode `0644` for those files and `0755` for directories.
+This checked package contents, not runtime behavior or hosted release jobs.
+
 At `19f04076554574d6578e81b75cd822420f65fbf6`, the Linux x86-64 `1.2.3`
 binary archive built with `make package` and verified as
 `58d9a1e25d9ef06f7af16e7902569f806f52796af4e1f1337ff7d2bc24e720d2`.
