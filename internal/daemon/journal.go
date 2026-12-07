@@ -415,14 +415,16 @@ const queueSnapshotRecordType = "queue_snapshot"
 const queueSnapshotVersion = 2
 
 type WorkerQueueItemRecord struct {
-	Message             string            `json:"message"`
-	Priority            json.RawMessage   `json:"priority,omitempty"`
-	Preview             *string           `json:"preview,omitempty"`
-	CustomMessage       json.RawMessage   `json:"custom_message,omitempty"`
-	QueueKey            *string           `json:"queue_key,omitempty"`
-	QueueVisible        bool              `json:"queue_visible"`
-	Policy              string            `json:"policy"`
-	ForcedBatch         bool              `json:"forced_batch"`
+	Message       string          `json:"message"`
+	Priority      json.RawMessage `json:"priority,omitempty"`
+	Preview       *string         `json:"preview,omitempty"`
+	CustomMessage json.RawMessage `json:"custom_message,omitempty"`
+	QueueKey      *string         `json:"queue_key,omitempty"`
+	QueueVisible  bool            `json:"queue_visible"`
+	Policy        string          `json:"policy"`
+	ForcedBatch   bool            `json:"forced_batch"`
+	// Go persists expandPromptTemplates=false so recovered prompts retain their admission behavior.
+	// Rust has no equivalent field and ignores it when reading the journal.
 	SkipPromptTemplates bool              `json:"skip_prompt_templates,omitempty"`
 	Images              []json.RawMessage `json:"images,omitempty"`
 }
@@ -469,9 +471,15 @@ func parseSnapshotLane(raw json.RawMessage) []WorkerQueueItemRecord {
 			}
 		}
 		var item = WorkerQueueItemRecord{QueueVisible: true, Policy: queuePolicyDefault(), Images: []json.RawMessage{}}
-		if !valid || json.Unmarshal(entry, &item) != nil {
+		// Rust ignores this Go extension, including values other than booleans.
+		decoded := struct {
+			*WorkerQueueItemRecord
+			SkipPromptTemplates json.RawMessage `json:"skip_prompt_templates"`
+		}{WorkerQueueItemRecord: &item}
+		if !valid || json.Unmarshal(entry, &decoded) != nil {
 			continue
 		}
+		_ = json.Unmarshal(decoded.SkipPromptTemplates, &item.SkipPromptTemplates)
 		if len(item.Priority) > 0 && string(item.Priority) != "null" {
 			var priority QueuePriority
 			if json.Unmarshal(item.Priority, &priority) != nil {

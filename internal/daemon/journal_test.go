@@ -75,6 +75,27 @@ func TestRecoveryJournalPersistsChangedSessionID(t *testing.T) {
 	}
 }
 
+func TestQueueSnapshotRestoresTemplateExtensionAndIgnoresUnknownValue(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "worker.jsonl")
+	fixture := `{"type":"queue_snapshot","version":2,"active_session_id":"a","steering":[{"message":"preserved","skip_prompt_templates":true},{"message":"unknown","skip_prompt_templates":"future"}],"follow_up":[]}` + "\n"
+	if err := os.WriteFile(path, []byte(fixture), 0600); err != nil {
+		t.Fatal(err)
+	}
+	journal, err := OpenWorkerRecoveryJournal(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer journal.Close()
+	snapshots, err := journal.ReadQueueSnapshots()
+	if err != nil {
+		t.Fatal(err)
+	}
+	lane := snapshots["a"].Steering
+	if len(lane) != 2 || lane[0].Message != "preserved" || !lane[0].SkipPromptTemplates || lane[1].Message != "unknown" || lane[1].SkipPromptTemplates {
+		t.Fatalf("restored lane = %#v", lane)
+	}
+}
+
 func TestQueueSnapshotLaneSkipsNullEntries(t *testing.T) {
 	lane := parseSnapshotLane(json.RawMessage(`[null,"", "hello", null]`))
 	if len(lane) != 2 || lane[0].Message != "" || lane[1].Message != "hello" {
