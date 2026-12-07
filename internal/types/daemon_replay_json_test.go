@@ -5,6 +5,17 @@ import (
 	"testing"
 )
 
+func TestDaemonReplayIgnoresCaseVariantFields(t *testing.T) {
+	var info DaemonReplayInfo
+	raw := `{"status":"complete","toSequence":5,"ToSequence":9,"fromCursor":{"generation":"g","sequence":1,"Sequence":8}}`
+	if err := json.Unmarshal([]byte(raw), &info); err != nil {
+		t.Fatal(err)
+	}
+	if info.ToSequence != 5 || info.FromCursor == nil || info.FromCursor.Sequence != 1 {
+		t.Fatalf("case-variant unknown fields changed replay info: %+v", info)
+	}
+}
+
 func TestDaemonReplayInfoWire(t *testing.T) {
 	valid := `{"status":"unavailable","fromSequence":1,"toSequence":5,"fromCursor":{"generation":"g","sequence":1},"toCursor":{"generation":"g","sequence":5},"reason":"event_replay_not_available"}`
 	var info DaemonReplayInfo
