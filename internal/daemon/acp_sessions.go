@@ -199,7 +199,7 @@ func AcpHandleSessionList(id any, params map[string]any, state *AcpDaemonState, 
 // servers against the saved cwd, and returns the replayable conversation.
 func AcpHandleSessionLoad(id any, params map[string]any, state *AcpDaemonState, backend AcpSavedSessionBackend, sink AcpFrameSink) (AcpDaemonBinding, []map[string]any, bool) {
 	if !state.AcpReserveSessionSlot() {
-		sendAcpFrame(sink, ErrorResponse(id, INTERNAL_ERROR, "Internal error", map[string]any{"details": "beehive ACP mode hosts one session per connection"}))
+		sendAcpFrame(sink, ErrorResponse(id, INTERNAL_ERROR, "Internal error", map[string]any{"details": "beehive ACP mode hosts one session per connection; start another beehive process for a second session"}))
 		return AcpDaemonBinding{}, nil, false
 	}
 	sessionID, _ := params["sessionId"].(string)
