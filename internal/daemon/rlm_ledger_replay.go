@@ -34,9 +34,11 @@ type ReplayLedgerEdge struct {
 }
 
 func ledgerRawString(m map[string]json.RawMessage, key string) (string, bool) {
-	var v string
-	err := json.Unmarshal(m[key], &v)
-	return v, err == nil && v != ""
+	var v *string
+	if err := json.Unmarshal(m[key], &v); err != nil || v == nil {
+		return "", false
+	}
+	return *v, true
 }
 
 // ParseLedgerLine validates the v1 record grammar; unknown operations are ignored.
@@ -59,22 +61,23 @@ func ParseLedgerLine(line string, index int) (*LedgerRecord, error) {
 		return nil, nil
 	}
 	rec := &LedgerRecord{Op: op, At: at, Factory: r["factory"]}
-	rec.ChildID, _ = ledgerRawString(r, "childId")
-	rec.Child, _ = ledgerRawString(r, "child")
-	rec.Name, _ = ledgerRawString(r, "name")
-	rec.Parent, _ = ledgerRawString(r, "parent")
+	var childIDOK, childOK, nameOK, parentOK bool
+	rec.ChildID, childIDOK = ledgerRawString(r, "childId")
+	rec.Child, childOK = ledgerRawString(r, "child")
+	rec.Name, nameOK = ledgerRawString(r, "name")
+	rec.Parent, parentOK = ledgerRawString(r, "parent")
 	rec.Reason, _ = ledgerRawString(r, "reason")
 	if op == "spawn" {
 		var depth uint64
 		_ = json.Unmarshal(r["depth"], &depth)
-		if rec.ChildID == "" || rec.Parent == "" || rec.Child == "" || rec.Name == "" || depth == 0 || depth > uint64(^uint32(0)) {
+		if !childIDOK || !parentOK || !childOK || !nameOK || depth == 0 || depth > uint64(^uint32(0)) {
 			return nil, fmt.Errorf("malformed RLM ledger line %d: invalid spawn record", index+1)
 		}
 		rec.Depth = uint32(depth)
-	} else if rec.ChildID == "" || rec.Child == "" {
+	} else if !childIDOK || !childOK {
 		return nil, fmt.Errorf("malformed RLM ledger line %d: invalid %s record", index+1, op)
 	}
-	if op == "rename" && rec.Name == "" {
+	if op == "rename" && !nameOK {
 		return nil, fmt.Errorf("malformed RLM ledger line %d: invalid rename record", index+1)
 	}
 	if op == "delete" && rec.Reason != "user" && rec.Reason != "parent-teardown" && rec.Reason != "revoked" && rec.Reason != "gc" {
