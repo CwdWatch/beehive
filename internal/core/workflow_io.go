@@ -91,6 +91,9 @@ func valueMatchesType(kind FieldType, v any) bool {
 	case FieldInteger:
 		switch n := v.(type) {
 		case json.Number:
+			if n == "-0" {
+				return false
+			}
 			if _, err := n.Int64(); err == nil {
 				return true
 			}
@@ -135,7 +138,7 @@ func workflowComparableValue(value any) any {
 	}
 	switch value := value.(type) {
 	case json.Number:
-		if !strings.ContainsAny(string(value), ".eE") {
+		if value != "-0" && !strings.ContainsAny(string(value), ".eE") {
 			if i, err := value.Int64(); err == nil {
 				if i < 0 {
 					return number{kind: 'i', i: i}

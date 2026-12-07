@@ -122,3 +122,14 @@ func TestWorkflowNumberChoicesPreserveNumericKind(t *testing.T) {
 		t.Fatal("integer matched float choice")
 	}
 }
+
+func TestWorkflowNegativeZeroUsesFloatSemantics(t *testing.T) {
+	integer := Fields{"value": {Kind: FieldInteger, Required: true}}
+	if _, err := ParseWorkflowOutput(integer, `{"value":-0}`); err == nil {
+		t.Fatal("accepted negative zero as integer")
+	}
+	number := Fields{"value": {Kind: FieldNumber, Required: true, Choices: []any{json.Number("0.0")}}}
+	if _, err := ParseWorkflowOutput(number, `{"value":-0}`); err != nil {
+		t.Fatalf("negative zero did not match float zero: %v", err)
+	}
+}
