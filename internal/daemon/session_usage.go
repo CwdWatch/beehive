@@ -146,23 +146,26 @@ func (e scanEntry) foldInto(s *UsageScan, billed *billedRow) {
 	case "message":
 		var u *Usage
 		if len(e.Message.Usage) > 0 && string(e.Message.Usage) != "null" {
-			var parsed Usage
+			var parsed core.ScanUsage
 			if json.Unmarshal(e.Message.Usage, &parsed) == nil {
-				u = &parsed
+				usage := scanCoreUsage(parsed)
+				u = &usage
 			}
 		}
 		s.foldMessage(e.ID, e.Message.Role, u)
 	case "child_usage_attributed":
 		var child, aggregate *Usage
 		if len(e.ChildUsage) > 0 && string(e.ChildUsage) != "null" {
-			var u Usage
-			if json.Unmarshal(e.ChildUsage, &u) == nil {
+			var parsed core.ScanUsage
+			if json.Unmarshal(e.ChildUsage, &parsed) == nil {
+				u := scanCoreUsage(parsed)
 				child = &u
 			}
 		}
 		if len(e.AggregateUsage) > 0 && string(e.AggregateUsage) != "null" {
-			var u Usage
-			if json.Unmarshal(e.AggregateUsage, &u) == nil {
+			var parsed core.ScanUsage
+			if json.Unmarshal(e.AggregateUsage, &parsed) == nil {
+				u := scanCoreUsage(parsed)
 				aggregate = &u
 			}
 		}
@@ -171,11 +174,14 @@ func (e scanEntry) foldInto(s *UsageScan, billed *billedRow) {
 		s.foldBilledRow(billed)
 	}
 }
-func billedCoreUsage(row *core.BilledRow) Usage {
-	u := row.Usage
+func scanCoreUsage(u core.ScanUsage) Usage {
 	return Usage{Input: u.Input, Output: u.Output, CacheRead: u.CacheRead, CacheWrite: u.CacheWrite,
 		TotalTokens: u.TotalTokens, Cost: UsageCost{Input: float64(u.Cost.Input), Output: float64(u.Cost.Output),
 			CacheRead: float64(u.Cost.CacheRead), CacheWrite: float64(u.Cost.CacheWrite), Total: float64(u.Cost.Total)}}
+}
+
+func billedCoreUsage(row *core.BilledRow) Usage {
+	return scanCoreUsage(row.Usage)
 }
 
 func scanFile(path string) (*UsageScan, error) {
