@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Exercise the source assembler against a committed Go/Rust fixture tree."""
 
+import contextlib
 import hashlib
+import io
 import json
 from pathlib import Path
 import subprocess
@@ -49,8 +51,12 @@ class SourceArchiveTest(unittest.TestCase):
             self.assertIn("licenses/golang.org/x/net/LICENSE", missing.stderr)
             self.assertIn("licenses/golang.org/x/net/PATENTS", missing.stderr)
             sys.path.insert(0, str(RELEASE))
-            from go_assets import GO_LICENSE_FILES
-            for name in ("catalog/mcp-services.json", "catalog/model_prompts.json", *GO_LICENSE_FILES):
+            from assemble_source import check_required_tree, export_tree
+            project = RELEASE.parents[1]
+            notices = sorted(str(path.relative_to(project)) for path in (project / "licenses").rglob("*")
+                             if path.is_file())
+            self.assertTrue(notices)
+            for name in ("catalog/mcp-services.json", "catalog/model_prompts.json", *notices):
                 path = repo / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(f"committed {Path(name).name}\n")
@@ -58,6 +64,21 @@ class SourceArchiveTest(unittest.TestCase):
             subprocess.run(["git", "-C", str(repo), "-c", "user.name=Fixture",
                             "-c", "user.email=fixture@example.invalid", "commit", "-qm", "notices"],
                            check=True)
+            staging = root / "staging"
+            staging.mkdir()
+            export_tree(repo, staging)
+            for name in notices:
+                with self.subTest(missing_notice=name):
+                    path = staging / name
+                    data = path.read_bytes()
+                    path.unlink()
+                    try:
+                        with contextlib.redirect_stderr(io.StringIO()) as error:
+                            with self.assertRaises(SystemExit):
+                                check_required_tree(staging)
+                        self.assertIn(name, error.getvalue())
+                    finally:
+                        path.write_bytes(data)
             (repo / "go.mod").write_text("dirty change\n")
             archives = []
             for out in (root / "one", root / "two"):
@@ -77,9 +98,9 @@ class SourceArchiveTest(unittest.TestCase):
                                      "catalog/mcp-services.json", "catalog/model_prompts.json"} <= names)
                     self.assertFalse({".cargo", "Cargo.toml", "Cargo.lock", "crates", "deny.toml", "vendor"} & names)
                     self.assertEqual(tar.extractfile("go.mod").read(), b"committed go.mod\n")
-                    for name in ("LICENSE", "PATENTS"):
-                        self.assertEqual(tar.extractfile(f"licenses/golang.org/x/net/{name}").read(),
-                                         f"committed {name}\n".encode())
+                    for name in notices:
+                        self.assertEqual(tar.extractfile(name).read(),
+                                         f"committed {Path(name).name}\n".encode())
                     for name in ("models.bundled.json", "mcp-services.bundled.json"):
                         self.assertEqual(tar.extractfile(name).read(), (catalogs / name).read_bytes())
             self.assertEqual(archives[0], archives[1])
