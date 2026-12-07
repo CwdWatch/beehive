@@ -8,6 +8,38 @@ import (
 	"testing"
 )
 
+func TestRecoveryJournalPersistsChangedSessionID(t *testing.T) {
+	for _, checkpoint := range []bool{false, true} {
+		t.Run(map[bool]string{false: "record", true: "checkpoint"}[checkpoint], func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "worker.jsonl")
+			journal, err := OpenWorkerRecoveryJournal(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, id := range []string{"old", "new"} {
+				if checkpoint {
+					err = journal.RecordQueueCheckpoint("active", id, nil, true, "prompt", nil, nil, false)
+				} else {
+					err = journal.Record("active", id, nil, true, "prompt")
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := journal.Close(); err != nil {
+				t.Fatal(err)
+			}
+			records, err := ReadLatestWorkerRecords(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(records) != 1 || records[0].SessionID != "new" {
+				t.Fatalf("records: %+v", records)
+			}
+		})
+	}
+}
+
 func TestQueueSnapshotLaneSkipsNullEntries(t *testing.T) {
 	lane := parseSnapshotLane(json.RawMessage(`[null,"", "hello", null]`))
 	if len(lane) != 2 || lane[0].Message != "" || lane[1].Message != "hello" {

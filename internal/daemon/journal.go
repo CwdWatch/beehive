@@ -322,7 +322,7 @@ func (j *WorkerRecoveryJournal) GetLatest() []WorkerRecoveryRecord {
 	return out
 }
 func (j *WorkerRecoveryJournal) Record(activeSessionID, sessionID string, sessionFile *string, busy bool, operation string) error {
-	if prev, ok := j.latest[activeSessionID]; ok && prev.Busy == busy && prev.Operation == operation && sameString(prev.SessionFile, sessionFile) {
+	if prev, ok := j.latest[activeSessionID]; ok && prev.SessionID == sessionID && prev.Busy == busy && prev.Operation == operation && sameString(prev.SessionFile, sessionFile) {
 		return nil
 	}
 	recordedAt := NowISO()
@@ -572,7 +572,7 @@ func (j *WorkerRecoveryJournal) RecordQueueCheckpoint(activeSessionID, sessionID
 		item.FollowUp = []WorkerQueueItemRecord{}
 	}
 	var verdict *WorkerRecoveryRecord
-	if previous, ok := j.latest[activeSessionID]; !ok || previous.Busy != busy || previous.Operation != operation || !sameString(previous.SessionFile, sessionFile) {
+	if previous, ok := j.latest[activeSessionID]; !ok || previous.SessionID != sessionID || previous.Busy != busy || previous.Operation != operation || !sameString(previous.SessionFile, sessionFile) {
 		verdictRecordedAt := NowISO()
 		verdict = &WorkerRecoveryRecord{ActiveSessionID: activeSessionID, SessionID: sessionID, SessionFile: cloneString(sessionFile), Busy: busy, Operation: operation, RecordedAt: &verdictRecordedAt}
 	}
