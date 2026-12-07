@@ -280,8 +280,10 @@ source and release policy. Record those separately against the same candidate.
   from `25e45130b` loaded saved history through the prebuilt Rust supervisor.
   The Rust ACP client initially returned `Unknown session` against the Go
   supervisor with an explicit session directory. Reading the flattened create
-  scope fixed the reverse direction in the scratch build, and the Go handler
-  regression checks directory and CWD filtering. Neither run sent a prompt.
+  scope fixed the reverse direction. A retest built from committed Go
+  `b2becb75b` passed in both directions: each client loaded the saved session
+  and received the seeded history without replacing the supervisor. The Go
+  handler regression checks directory and CWD filtering. No prompts were sent.
 - [ ] Verify remaining RPC, MCP, provider HTTP, and web protocol variants,
   including live-list byte parity across supervisors and additional native ACP
   operations beyond saved-session loading.
