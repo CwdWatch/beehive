@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/csmoke66/beehive/internal/core"
 	"github.com/csmoke66/beehive/internal/types"
@@ -78,5 +79,35 @@ func TestRPCQueuePumpResumeClearsSuspension(t *testing.T) {
 func TestDrainRPCSessionContinuationWithoutContinuationIsNoop(t *testing.T) {
 	if err := drainRPCSessionContinuation(context.Background(), nil, nil, nil); err != nil {
 		t.Fatalf("nil continuation returned error: %v", err)
+	}
+}
+
+type refinementFrameWriter chan []byte
+
+func (w refinementFrameWriter) Write(data []byte) (int, error) {
+	w <- append([]byte(nil), data...)
+	return len(data), nil
+}
+
+func TestRPCRefinementClosedResultReportsFailure(t *testing.T) {
+	frames := make(refinementFrameWriter, 1)
+	writer := NewLineWriter(frames)
+	defer writer.Close()
+	engine := &core.SessionEngine{}
+	state := &RPCState{Session: NewRPCSession(&RPCEngineHandle{Engine: engine}, nil, writer)}
+	pending := make(chan core.RPCRefinementResult)
+	close(pending)
+	startRPCRefinementResult(state, engine, pending)
+	select {
+	case frame := <-frames:
+		var event map[string]any
+		if err := json.Unmarshal(frame, &event); err != nil {
+			t.Fatal(err)
+		}
+		if event["type"] != "refine_failed" || event["error"] == "" {
+			t.Fatalf("unexpected refinement event: %#v", event)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("closed refinement result did not emit a failure")
 	}
 }

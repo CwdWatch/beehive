@@ -174,7 +174,7 @@ func startRPCRefinementResult(state *RPCState, engine *core.SessionEngine, pendi
 	go func() {
 		result, ok := <-pending
 		if !ok {
-			return
+			result.Err = errors.New("refinement task ended without a result")
 		}
 		releaseAdmission := state.Session.AdmissionLease()
 		defer releaseAdmission()
