@@ -77,12 +77,9 @@ func buildSessionContext(entries []types.FileEntry, leafID *string) SessionConte
 			context.Model = &[2]string{rawString(entry.Fields.Values, "provider"), rawString(entry.Fields.Values, "modelId")}
 		case "message":
 			if entryRole(entry) == "assistant" {
-				var msg struct {
-					Provider string `json:"provider"`
-					Model    string `json:"model"`
-				}
+				var msg map[string]json.RawMessage
 				_ = json.Unmarshal(entry.Fields.Values["message"], &msg)
-				context.Model = &[2]string{msg.Provider, msg.Model}
+				context.Model = &[2]string{rawString(msg, "provider"), rawString(msg, "model")}
 			}
 		case "compaction":
 			compactionPos = pos
