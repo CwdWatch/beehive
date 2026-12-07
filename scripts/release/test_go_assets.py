@@ -357,8 +357,11 @@ class SourceTreeInputs(unittest.TestCase):
                 (root / name).mkdir()
             for name in ("go.mod", "go.sum", "catalog_embed.go",
                          "changelog_embed.go", "CHANGELOG.md", "LICENSE", "README.md",
-                         "catalog/models.json", "catalog/mcp-services.json", "catalog/model_prompts.json"):
-                (root / name).touch()
+                         "catalog/models.json", "catalog/mcp-services.json", "catalog/model_prompts.json",
+                         "beehive-runtime/src/rlm/repl.py"):
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.touch()
             for name in GO_LICENSE_FILES:
                 notice = root / name
                 notice.parent.mkdir(parents=True, exist_ok=True)
