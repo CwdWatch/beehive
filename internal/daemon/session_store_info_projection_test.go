@@ -32,3 +32,17 @@ func TestSessionInfoRejectsInvalidUTF8(t *testing.T) {
 		t.Fatalf("invalid UTF-8 accepted: %#v", info)
 	}
 }
+
+// Rust's ScanUsage rejects a null token count and skips the whole message row.
+func TestSessionInfoSkipsMessageWithNullUsageCount(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "session.jsonl")
+	rows := `{"type":"session","id":"s","timestamp":"2026-01-01T00:00:00.000Z","cwd":"/work"}` + "\n" +
+		`{"type":"message","id":"m","timestamp":"t","message":{"role":"assistant","provider":"p","model":"model","timestamp":1,"usage":{"input":null}}}` + "\n"
+	if err := os.WriteFile(path, []byte(rows), 0600); err != nil {
+		t.Fatal(err)
+	}
+	got, ok := ReadSessionInfo(path)
+	if !ok || got.MessageCount != 0 || got.Model != nil || got.Modified != "2026-01-01T00:00:00.000Z" || got.Usage != nil {
+		t.Fatalf("info = %#v, ok = %v", got, ok)
+	}
+}

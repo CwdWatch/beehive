@@ -11,8 +11,8 @@ import (
 	"strings"
 )
 
-// Version 5 certifies file identity without including access time.
-const sessionInfoSidecarVersion = 5
+// Version 6 invalidates folds that accepted null usage counts.
+const sessionInfoSidecarVersion = 6
 
 type sessionInfoSidecar struct {
 	Version uint32                  `json:"version"`
