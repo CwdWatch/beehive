@@ -119,6 +119,17 @@ func (s *ResponsesStreamState) HandleResponsesEvent(event map[string]any) error 
 			applied := true
 			if kind == "message" {
 				applied = appendPartText(slot["item"].(map[string]any), "content", typ, delta)
+			} else if typ == "response.reasoning_summary_text.delta" {
+				parts, _ := slot["item"].(map[string]any)["summary"].([]any)
+				applied = false
+				if len(parts) > 0 {
+					if part, ok := parts[len(parts)-1].(map[string]any); ok {
+						if text, ok := part["text"].(string); ok {
+							part["text"] = text + delta
+							applied = true
+						}
+					}
+				}
 			}
 			if applied {
 				slot[field] = responsesStringValue(slot[field]) + delta
@@ -380,7 +391,7 @@ func (p *ResponsesStreamProcessor) HandleEvent(event map[string]any) error {
 			p.push("toolcall_start", map[string]any{"contentIndex": uint64(ci), "partial": p.partial()})
 		}
 	case "response.reasoning_summary_text.delta", "response.reasoning_text.delta", "response.output_text.delta", "response.refusal.delta":
-		if !has {
+		if !has || !p.state.LastDeltaApplied {
 			break
 		}
 		ci, ok := p.state.outputContent[idx]
@@ -469,6 +480,9 @@ func (p *ResponsesStreamProcessor) HandleEvent(event map[string]any) error {
 				break
 			}
 			text := responsesReasoningText(item)
+			if text == "" {
+				text = block.Thinking.Thinking
+			}
 			block.Thinking.Thinking = text
 			raw, _ := json.Marshal(item)
 			signature := string(raw)
@@ -560,16 +574,15 @@ func responsesMessageText(item map[string]any) string {
 func responsesReasoningText(item map[string]any) string {
 	for _, key := range []string{"summary", "content"} {
 		parts, _ := item[key].([]any)
-		var b strings.Builder
+		var texts []string
 		for _, v := range parts {
 			m, _ := v.(map[string]any)
-			b.WriteString(responsesStringValue(m["text"]))
-			if b.Len() > 0 {
-				b.WriteString("\n\n")
+			if text, ok := m["text"].(string); ok {
+				texts = append(texts, text)
 			}
 		}
-		if b.Len() > 0 {
-			return strings.TrimSuffix(b.String(), "\n\n")
+		if text := strings.Join(texts, "\n\n"); text != "" {
+			return text
 		}
 	}
 	return ""
