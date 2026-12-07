@@ -112,16 +112,6 @@ func (w *Worker) HandleFactoryActivity(ctx context.Context, payload json.RawMess
 }
 
 func factoryActivityResultMap(result any) (map[string]any, error) {
-	if raw, ok := result.(json.RawMessage); ok {
-		var data map[string]any
-		if err := json.Unmarshal(raw, &data); err != nil {
-			return nil, fmt.Errorf("invalid factory activity response: %w", err)
-		}
-		if data == nil {
-			return map[string]any{}, nil
-		}
-		return data, nil
-	}
 	if data, ok := result.(map[string]any); ok {
 		copy := make(map[string]any, len(data))
 		for key, value := range data {
@@ -134,7 +124,9 @@ func factoryActivityResultMap(result any) (map[string]any, error) {
 		return nil, fmt.Errorf("invalid factory activity response: %w", err)
 	}
 	var data map[string]any
-	if err := json.Unmarshal(encoded, &data); err != nil {
+	decoder := json.NewDecoder(bytes.NewReader(encoded))
+	decoder.UseNumber()
+	if err := decoder.Decode(&data); err != nil {
 		return nil, fmt.Errorf("invalid factory activity response: %w", err)
 	}
 	if data == nil {
