@@ -71,6 +71,7 @@ func (s *SupervisorLink) connect(ctx context.Context) (*linkClient, error) {
 	if err != nil {
 		return nil, fmt.Errorf("connect supervisor %s: %w", s.socketPath, err)
 	}
+	context.AfterFunc(ctx, func() { _ = conn.Close() })
 	c := &linkClient{conn: conn, reader: bufio.NewReader(conn)}
 	if deadline, ok := ctx.Deadline(); ok {
 		_ = conn.SetDeadline(deadline)
@@ -92,6 +93,9 @@ func (s *SupervisorLink) connect(ctx context.Context) (*linkClient, error) {
 	return c, nil
 }
 func (c *linkClient) request(ctx context.Context, command any) (DaemonResponse, error) {
+	if err := ctx.Err(); err != nil {
+		return DaemonResponse{}, err
+	}
 	c.nextID++
 	id := fmt.Sprintf("link-%d", c.nextID)
 	envelope := map[string]any{"type": "command", "id": id, "protocol": map[string]any{"name": "beehive.daemon", "version": 7}, "command": command}
@@ -135,10 +139,17 @@ func (c *linkClient) request(ctx context.Context, command any) (DaemonResponse, 
 	}
 }
 func (s *SupervisorLink) Request(command any, timeout time.Duration) (DaemonResponse, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	return s.RequestContext(context.Background(), command, timeout)
+}
+
+func (s *SupervisorLink) RequestContext(parent context.Context, command any, timeout time.Duration) (DaemonResponse, error) {
+	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
 	c, err := s.connect(ctx)
 	if err != nil {
+		if parent.Err() != nil {
+			return DaemonResponse{}, parent.Err()
+		}
 		var netErr net.Error
 		if ctx.Err() != nil || (errors.As(err, &netErr) && netErr.Timeout()) {
 			return DaemonResponse{}, LinkTimeout{}
@@ -147,10 +158,16 @@ func (s *SupervisorLink) Request(command any, timeout time.Duration) (DaemonResp
 	}
 	defer c.conn.Close()
 	response, err := c.request(ctx, command)
+	if parent.Err() != nil {
+		return DaemonResponse{}, parent.Err()
+	}
 	var writeErr LinkWriteFailed
 	if errors.As(err, &writeErr) {
 		c2, e := s.connect(ctx)
 		if e != nil {
+			if parent.Err() != nil {
+				return DaemonResponse{}, parent.Err()
+			}
 			var netErr net.Error
 			if ctx.Err() != nil || (errors.As(e, &netErr) && netErr.Timeout()) {
 				return DaemonResponse{}, LinkTimeout{}
@@ -158,12 +175,20 @@ func (s *SupervisorLink) Request(command any, timeout time.Duration) (DaemonResp
 			return DaemonResponse{}, e
 		}
 		defer c2.conn.Close()
-		return c2.request(ctx, command)
+		response, err = c2.request(ctx, command)
+		if parent.Err() != nil {
+			return DaemonResponse{}, parent.Err()
+		}
+		return response, err
 	}
 	return response, err
 }
 func (s *SupervisorLink) RequestSuccess(command any, timeout time.Duration) (any, error) {
-	r, err := s.Request(command, timeout)
+	return s.RequestSuccessContext(context.Background(), command, timeout)
+}
+
+func (s *SupervisorLink) RequestSuccessContext(ctx context.Context, command any, timeout time.Duration) (any, error) {
+	r, err := s.RequestContext(ctx, command, timeout)
 	if err != nil {
 		return nil, err
 	}

@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -549,6 +550,10 @@ func (s *rlmChildSessionsExtra) ChildSessionDir(childID string) (string, error) 
 
 // Command routes one daemon command through the supervisor link with a bounded timeout.
 func (s *rlmChildSessionsExtra) Command(command any, timeout time.Duration) (any, error) {
+	return s.CommandContext(context.Background(), command, timeout)
+}
+
+func (s *rlmChildSessionsExtra) CommandContext(ctx context.Context, command any, timeout time.Duration) (any, error) {
 	if s.link == nil {
 		return nil, fmt.Errorf("supervisor link is unavailable")
 	}
@@ -565,7 +570,7 @@ func (s *rlmChildSessionsExtra) Command(command any, timeout time.Duration) (any
 		fields["type"], _ = json.Marshal(cmd.Type)
 		command = fields
 	}
-	return s.link.RequestSuccess(command, timeout)
+	return s.link.RequestSuccessContext(ctx, command, timeout)
 }
 
 // Entry builds the wire roster row for a retained child record.

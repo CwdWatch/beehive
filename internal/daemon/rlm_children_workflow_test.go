@@ -1,8 +1,10 @@
 package daemon
 
 import (
+	"bufio"
 	"context"
 	"errors"
+	"net"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -39,19 +41,16 @@ func TestClosingParentWaitsForWorkflowCleanup(t *testing.T) {
 }
 
 func TestCancelledWorkflowDoesNotDispatchChildPrompt(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		ctx, cancel := context.WithCancel(t.Context())
-		cancel()
-		dispatched := make(chan struct{}, 1)
-		_, err := workflowCommand(ctx, func(any, time.Duration) (any, error) {
-			dispatched <- struct{}{}
-			return nil, nil
-		}, DaemonCommand{Type: "prompt_and_wait"}, time.Second)
-		synctest.Wait()
-		if !errors.Is(err, context.Canceled) || len(dispatched) != 0 {
-			t.Fatalf("workflow command returned %v and dispatched %d prompts, want cancellation without dispatch", err, len(dispatched))
-		}
-	})
+	client, server := net.Pipe()
+	defer client.Close()
+	defer server.Close()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	link := linkClient{conn: client, reader: bufio.NewReader(client)}
+	_, err := link.request(ctx, DaemonCommand{Type: "prompt_and_wait"})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("workflow command error = %v, want cancellation", err)
+	}
 }
 
 func TestWorkflowEffortValidatesRequestedAndInherits(t *testing.T) {

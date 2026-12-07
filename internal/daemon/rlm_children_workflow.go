@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"time"
 
 	"github.com/csmoke66/beehive/internal/ai"
 	"github.com/google/uuid"
@@ -377,28 +376,6 @@ func checkWorkflowModel(registry *core.ModelRegistry, allowlist DaemonAllowlist,
 }
 
 // RunWorkflow starts a private worker, waits for its turn and descendants, validates its result, and always tears it down.
-type workflowCommandResult struct {
-	value any
-	err   error
-}
-
-func workflowCommand(ctx context.Context, send func(any, time.Duration) (any, error), command DaemonCommand, timeout time.Duration) (any, error) {
-	result := make(chan workflowCommandResult, 1)
-	go func() {
-		if ctx.Err() != nil {
-			return
-		}
-		value, err := send(command, timeout)
-		result <- workflowCommandResult{value: value, err: err}
-	}()
-	select {
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	case completed := <-result:
-		return completed.value, completed.err
-	}
-}
-
 func (s *SupervisorChildSessions) RunWorkflow(ctx context.Context, name string, data any) (any, error) {
 	runCtx, finish, err := s.registerWorkflow(ctx, uuid.NewString())
 	if err != nil {
@@ -435,7 +412,7 @@ func (s *SupervisorChildSessions) RunWorkflow(ctx context.Context, name string, 
 		if err != nil {
 			return nil, err
 		}
-		_, err = workflowCommand(runCtx, s.Command, DaemonCommand{Type: "prompt_and_wait", Payload: payload}, rlmChildStateTimeout)
+		_, err = s.CommandContext(runCtx, DaemonCommand{Type: "prompt_and_wait", Payload: payload}, rlmChildStateTimeout)
 		if err != nil {
 			return nil, WorkflowTurnError(err)
 		}
@@ -443,7 +420,7 @@ func (s *SupervisorChildSessions) RunWorkflow(ctx context.Context, name string, 
 		if err != nil {
 			return nil, err
 		}
-		_, err = workflowCommand(runCtx, s.Command, DaemonCommand{Type: "wait_for_idle", Payload: waitPayload}, rlmChildStateTimeout)
+		_, err = s.CommandContext(runCtx, DaemonCommand{Type: "wait_for_idle", Payload: waitPayload}, rlmChildStateTimeout)
 		if err != nil {
 			return nil, fmt.Errorf("wait for workflow worker and descendants: %w", err)
 		}
