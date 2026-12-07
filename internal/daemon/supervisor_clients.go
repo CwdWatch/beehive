@@ -45,6 +45,22 @@ func ClientCommandPayload(command json.RawMessage, clientID string) (string, jso
 	if kind == "" {
 		_ = json.Unmarshal(payload.Values["type"], &kind)
 	}
+	if kind == "steer" {
+		// Serde writes the tagged variant and declared fields before flattened extras.
+		var ordered types.OrderedObject
+		for _, key := range []string{"type", "id", "activeSessionId", "message", "content", "images", "streamingBehavior", "queueIfBusy", "expandPromptTemplates", "source", "agentMessageId", "customMessage", "queueKey", "prefixMessages", "admissionId", "rlmNoticeNonce"} {
+			if value, ok := payload.Values[key]; ok && string(value) != "null" {
+				ordered.Set(key, value)
+			}
+			delete(payload.Values, key)
+		}
+		for _, key := range payload.Keys {
+			if value, ok := payload.Values[key]; ok {
+				ordered.Set(key, value)
+			}
+		}
+		payload = ordered
+	}
 	client, _ := json.Marshal(clientID)
 	payload.Set("clientId", client)
 	if config, ok := payload.Values["config"]; ok {
