@@ -167,7 +167,11 @@ func runDaemonList(client *DaemonClient, args []string, jsonFlag bool) error {
 	}
 	data := daemonData(r)
 	if jsonFlag {
-		printJSON(data)
+		if len(r.Data) == 0 {
+			printJSON(nil)
+		} else {
+			printJSON(r.Data)
+		}
 		return nil
 	}
 	raw, ok := data.(map[string]any)
@@ -212,7 +216,11 @@ func runDaemonSessions(client *DaemonClient, args []string, jsonFlag bool) error
 	}
 	data := daemonData(r)
 	if jsonFlag {
-		printJSON(data)
+		if len(r.Data) == 0 {
+			printJSON(nil)
+		} else {
+			printJSON(r.Data)
+		}
 		return nil
 	}
 	raw, ok := data.(map[string]any)
