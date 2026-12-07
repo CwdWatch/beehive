@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/csmoke66/beehive/internal/types"
@@ -170,6 +171,28 @@ func TestDescriptorReopenRewritePreservesOpaqueFieldOrder(t *testing.T) {
 	want := `{"version":2,"workerId":"w","pid":9,"socketPath":"/w.sock","recoveryJournalPath":"/j","orphanProcessJournalPath":"/o","supervisorSocketPath":"/s","authenticationToken":"t","rootActiveSessionId":"a","createdAt":"c","updatedAt":"u","lifecycle":"ready","createCommand":{"sessionPath":"/p","noSession":false,"z":1,"a":{"nested":true}},"consecutiveFailures":0,"zFuture":1,"aFuture":{"z":1,"a":2}}`
 	if string(got) != want {
 		t.Fatalf("rewrite = %s\nwant    = %s", got, want)
+	}
+}
+
+func TestDescriptorBootRejectsInvalidDurableFields(t *testing.T) {
+	base := `{"version":2,"workerId":"w","pid":9,"socketPath":"/w","recoveryJournalPath":"/j","supervisorSocketPath":"/s","authenticationToken":"t","rootActiveSessionId":"a","createdAt":"c","updatedAt":"u","lifecycle":"ready","createCommand":{"sessionPath":"/p"},"consecutiveFailures":0}`
+	for _, tc := range []struct{ old, replacement string }{
+		{`"createdAt":"c",`, ``},
+		{`"consecutiveFailures":0`, `"consecutiveFailures":null`},
+		{`"createCommand":{"sessionPath":"/p"}`, `"createCommand":null`},
+		{`"sessionPath":"/p"`, `"sessionPath":42`},
+	} {
+		t.Run(tc.old, func(t *testing.T) {
+			dir := t.TempDir()
+			input := strings.Replace(base, tc.old, tc.replacement, 1)
+			if err := os.WriteFile(filepath.Join(dir, "w.json"), []byte(input), 0600); err != nil {
+				t.Fatal(err)
+			}
+			loaded, err := LoadDescriptors(dir, "/s")
+			if err != nil || len(loaded) != 0 {
+				t.Fatalf("loaded=%#v err=%v", loaded, err)
+			}
+		})
 	}
 }
 

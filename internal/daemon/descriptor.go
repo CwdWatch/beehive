@@ -190,11 +190,24 @@ func (d *WorkerProcessDescriptor) UnmarshalJSON(data []byte) error {
 	default:
 		return fmt.Errorf("invalid worker lifecycle %q", parsed.Lifecycle)
 	}
-	*d = WorkerProcessDescriptor(parsed)
 	var object types.OrderedObject
 	if err := json.Unmarshal(data, &object); err != nil {
 		return err
 	}
+	for _, key := range []string{"version", "workerId", "pid", "socketPath", "recoveryJournalPath", "supervisorSocketPath", "authenticationToken", "rootActiveSessionId", "createdAt", "updatedAt", "lifecycle", "createCommand", "consecutiveFailures"} {
+		value, ok := object.Values[key]
+		if !ok || string(value) == "null" {
+			return fmt.Errorf("missing or null worker descriptor field %q", key)
+		}
+	}
+	var create struct {
+		SessionPath *string `json:"sessionPath"`
+		NoSession   *bool   `json:"noSession"`
+	}
+	if err := json.Unmarshal(parsed.CreateCommand, &create); err != nil {
+		return fmt.Errorf("invalid create command: %w", err)
+	}
+	*d = WorkerProcessDescriptor(parsed)
 	known := map[string]bool{"version": true, "workerId": true, "pid": true, "processStartId": true, "socketPath": true, "recoveryJournalPath": true, "orphanProcessJournalPath": true, "supervisorSocketPath": true, "authenticationToken": true, "workerInstanceId": true, "rootActiveSessionId": true, "ownerClientId": true, "rootSessionId": true, "sessionFile": true, "sessionDir": true, "telemetryDisabled": true, "createdAt": true, "updatedAt": true, "lifecycle": true, "createCommand": true, "consecutiveFailures": true, "stopRequestedAt": true, "archiveOnStop": true, "lastFailureAt": true, "lastError": true}
 	d.Rest = types.NewOrderedObject()
 	for _, k := range object.Keys {
