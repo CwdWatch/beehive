@@ -502,17 +502,17 @@ func (p *ResponsesStreamProcessor) setToolArgs(index int, raw string) {
 		p.output.Content[index].ToolCall.Arguments = ordered
 		return
 	}
-	parsed := ParseStreamingJSON(&raw)
-	values, ok := parsed.(map[string]any)
-	if !ok {
-		return
-	}
-	encoded, err := json.Marshal(values)
+	parsed, err := parsePartialJSONMode(raw, true)
 	if err != nil {
-		return
+		parsed, err = parsePartialJSONMode(repairJSON(raw), true)
 	}
-	if json.Unmarshal(encoded, &ordered) == nil {
-		p.output.Content[index].ToolCall.Arguments = ordered
+	if err == nil {
+		if value, ok := parsed.(*shared.OrderedObject); ok {
+			p.output.Content[index].ToolCall.Arguments = *value
+			return
+		}
+	} else {
+		p.output.Content[index].ToolCall.Arguments = shared.NewOrderedObject()
 	}
 }
 

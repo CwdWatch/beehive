@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf16"
+
+	shared "github.com/csmoke66/beehive/internal/types"
 )
 
 var validJSONEscapes = map[rune]bool{'"': true, '\\': true, '/': true, 'b': true, 'f': true, 'n': true, 'r': true, 't': true}
@@ -122,8 +124,9 @@ const (
 func (e ParseError) Error() string { return string(e) }
 
 type partialParser struct {
-	chars []rune
-	pos   int
+	chars   []rune
+	pos     int
+	ordered bool
 }
 
 func (p *partialParser) peek() rune {
@@ -145,7 +148,10 @@ func (p *partialParser) skipWS() {
 	}
 }
 func parsePartialJSON(input string) (any, error) {
-	p := partialParser{chars: []rune(input)}
+	return parsePartialJSONMode(input, false)
+}
+func parsePartialJSONMode(input string, ordered bool) (any, error) {
+	p := partialParser{chars: []rune(input), ordered: ordered}
 	p.skipWS()
 	v, e := p.value()
 	if e != nil {
@@ -372,7 +378,12 @@ func (p *partialParser) array() (any, error) {
 }
 func (p *partialParser) object() (any, error) {
 	p.bump()
-	obj := map[string]any{}
+	values := map[string]any{}
+	ordered := shared.NewOrderedObject()
+	var obj any = values
+	if p.ordered {
+		obj = &ordered
+	}
 	for {
 		p.skipWS()
 		switch c := p.peek(); {
@@ -381,7 +392,7 @@ func (p *partialParser) object() (any, error) {
 		case c == '}':
 			p.bump()
 			return obj, nil
-		case c == ',' && len(obj) > 0:
+		case c == ',' && len(values) > 0:
 			p.bump()
 			p.skipWS()
 			if p.peek() < 0 {
@@ -418,7 +429,14 @@ func (p *partialParser) object() (any, error) {
 		if e != nil {
 			return nil, e
 		}
-		obj[key] = value
+		values[key] = value
+		if p.ordered {
+			raw, err := json.Marshal(value)
+			if err != nil {
+				return nil, err
+			}
+			ordered.Set(key, raw)
+		}
 		p.skipWS()
 		switch p.peek() {
 		case -1:

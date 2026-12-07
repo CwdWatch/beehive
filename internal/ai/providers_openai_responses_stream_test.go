@@ -181,7 +181,7 @@ func TestResponsesToolArgumentsPreservePartialAndDone(t *testing.T) {
 				}
 			}
 			got, _ := json.Marshal(p.output.Content[0].ToolCall.Arguments)
-			if string(got) != `{"a":[{"b":"x","y":2}],"z":9007199254740993}` {
+			if string(got) != `{"z":9007199254740993,"a":[{"y":2,"b":"x"}]}` {
 				t.Fatalf("partial = %s", got)
 			}
 		}
@@ -195,7 +195,7 @@ func TestResponsesToolArgumentsPreservePartialAndDone(t *testing.T) {
 		got, _ := json.Marshal(p.output.Content[0].ToolCall.Arguments)
 		want := `{"z":9007199254740993,"a":1}`
 		if !standalone {
-			want = `{"a":[{"b":"x","y":2}],"z":9007199254740993}`
+			want = `{"z":9007199254740993,"a":[{"y":2,"b":"x"}]}`
 		}
 		if string(got) != want {
 			t.Fatalf("standalone %v done = %s, want %s", standalone, got, want)
