@@ -370,7 +370,7 @@ func (d *GoalDriver) RecordFailedTurn(session *SessionManager, errorMessage, pro
 }
 func GoalContextMessage(s types.GoalState, kind GoalContextKind) types.CustomMessage {
 	b, _ := json.Marshal(GoalContextDetails{Kind: kind, GoalID: s.GoalID, Objective: valueOrEmpty(s.Objective), Status: s.Status, ContinuationsUsed: s.ContinuationsUsed})
-	return types.CustomMessage{CustomType: GoalContextCustomType, Content: types.UserContent{Text: string(b)}, Display: true, Timestamp: uint64(time.Now().UnixMilli())}
+	return types.CustomMessage{CustomType: GoalContextCustomType, Content: types.UserContent{Text: "[goal: " + GoalContextLabel(kind) + "]\n\n" + GoalContextPrompt(s, kind)}, Display: true, Details: b, Timestamp: uint64(time.Now().UnixMilli())}
 }
 func valueOrEmpty(p *string) string {
 	if p == nil {
