@@ -162,13 +162,17 @@ func ReplayLedger(data []byte) ([]ReplayLedgerEdge, []error) {
 						ByModel       json.RawMessage      `json:"byModel"`
 					}
 					if json.Unmarshal(rec.Usage, &snapshot) == nil {
-						edge.Usage = snapshot.Summary
-						if edge.Usage == nil && snapshot.InputTokens != nil && snapshot.OutputTokens != nil && snapshot.Cost != nil {
-							edge.Usage = &SessionUsageSummary{InputTokens: *snapshot.InputTokens, OutputTokens: *snapshot.OutputTokens, Cost: *snapshot.Cost, CostBreakdown: snapshot.CostBreakdown}
+						usage := snapshot.Summary
+						if usage == nil && snapshot.InputTokens != nil && snapshot.OutputTokens != nil && snapshot.Cost != nil {
+							usage = &SessionUsageSummary{InputTokens: *snapshot.InputTokens, OutputTokens: *snapshot.OutputTokens, Cost: *snapshot.Cost, CostBreakdown: snapshot.CostBreakdown}
 						}
-						var models []ModelUsageSummary
-						if len(snapshot.ByModel) > 0 && json.Unmarshal(snapshot.ByModel, &models) == nil {
-							edge.ByModel = models
+						if usage != nil {
+							edge.Usage = usage
+							edge.ByModel = nil
+							var models []ModelUsageSummary
+							if len(snapshot.ByModel) > 0 && json.Unmarshal(snapshot.ByModel, &models) == nil {
+								edge.ByModel = models
+							}
 						}
 					}
 				}

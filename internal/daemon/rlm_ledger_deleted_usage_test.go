@@ -7,6 +7,39 @@ import (
 	"testing"
 )
 
+func TestDeletedChildUsageAmendmentReplaysExactReplacement(t *testing.T) {
+	dir := t.TempDir()
+	ledger := NewRLMChildLedger(filepath.Join(dir, "agent"), dir)
+	child := filepath.Join(dir, "child.jsonl")
+	if err := ledger.Append(map[string]any{"op": "spawn", "at": "now", "childId": "child", "child": child, "parent": filepath.Join(dir, "parent.jsonl"), "depth": 1, "name": "child"}); err != nil {
+		t.Fatal(err)
+	}
+	const tokens = 9007199254740993
+	for _, tc := range []struct {
+		input  uint64
+		models []ModelUsageSummary
+	}{
+		{tokens, []ModelUsageSummary{{Provider: "faux", ID: "one", Input: tokens}}},
+		{tokens + 2, nil},
+		{0, []ModelUsageSummary{}},
+	} {
+		want := SessionUsageSummary{InputTokens: tc.input}
+		if err := ledger.AppendDeleteWithUsage("child", child, RlmLedgerDeleteUser, &want, tc.models); err != nil {
+			t.Fatal(err)
+		}
+		edges, _, err := ledger.Read()
+		if err != nil || len(edges) != 1 {
+			t.Fatalf("replay = %v (%v), want one edge", edges, err)
+		}
+		if got := edges[0].Usage; !reflect.DeepEqual(got, &want) {
+			t.Errorf("usage = %+v, want %+v", got, &want)
+		}
+		if got := edges[0].ByModel; !reflect.DeepEqual(got, tc.models) {
+			t.Errorf("model usage = %#v, want %#v", got, tc.models)
+		}
+	}
+}
+
 func TestDeletedChildUsageAmendmentSurvivesTranscriptRemoval(t *testing.T) {
 	dir := t.TempDir()
 	ledger := NewRLMChildLedger(filepath.Join(dir, "agent"), dir)

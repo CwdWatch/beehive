@@ -917,23 +917,15 @@ func (l *RLMChildLedger) AppendDeleteWithUsage(childID, childFile string, reason
 	if reason != RlmLedgerDeleteUser && reason != RlmLedgerDeleteParentTeardown && reason != RlmLedgerDeleteRevoked && reason != RlmLedgerDeleteGC {
 		return fmt.Errorf("invalid RLM ledger delete reason %q", reason)
 	}
-	var snapshot any
-	if usage != nil && usage.Cost >= 0 && !math.Signbit(usage.Cost) && !math.IsNaN(usage.Cost) && !math.IsInf(usage.Cost, 0) {
-		payload, err := json.Marshal(usage)
-		if err != nil {
-			return err
-		}
-		var fields map[string]any
-		if err := json.Unmarshal(payload, &fields); err != nil {
-			return err
-		}
-		if byModel != nil {
-			fields["byModel"] = byModel
-		}
-		snapshot = fields
-	}
 	record := map[string]any{"op": "delete", "at": NowISO(), "childId": childID, "child": childFile, "reason": string(reason)}
-	if snapshot != nil {
+	if usage != nil && usage.Cost >= 0 && !math.Signbit(usage.Cost) && !math.IsNaN(usage.Cost) && !math.IsInf(usage.Cost, 0) {
+		snapshot := struct {
+			*SessionUsageSummary
+			ByModel *[]ModelUsageSummary `json:"byModel,omitempty"`
+		}{SessionUsageSummary: usage}
+		if byModel != nil {
+			snapshot.ByModel = &byModel
+		}
 		record["usage"] = snapshot
 	}
 	return l.Append(record)
