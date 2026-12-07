@@ -168,6 +168,13 @@ func settingsObject(current *string) (types.OrderedObject, error) {
 	if err := json.Unmarshal([]byte(*current), &document); err != nil {
 		return types.OrderedObject{}, fmt.Errorf("parsing settings.json; settings not saved: %w", err)
 	}
+	for _, key := range document.Keys {
+		value, err := normalizeSerdeJSONValue(document.Values[key])
+		if err != nil {
+			return types.OrderedObject{}, fmt.Errorf("parsing settings.json; settings not saved: %w", err)
+		}
+		document.Values[key] = value
+	}
 	return document, nil
 }
 

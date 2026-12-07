@@ -9,6 +9,33 @@ import (
 	"github.com/csmoke66/beehive/internal/types"
 )
 
+func TestSettingsPersistenceNormalizesRetainedNumbers(t *testing.T) {
+	input := `{"future":{"values":[1e+01,1.2300,-0,18446744073709551615]}}`
+	manager, storage := newInteractiveSettings(t, input, input)
+	if err := manager.SetDefaultProvider("local"); err != nil {
+		t.Fatal(err)
+	}
+	manager.SetProjectResourceArray("prompts", []string{"notes"})
+	for _, scope := range []SettingsScope{SettingsScopeGlobal, SettingsScopeProject} {
+		raw, err := storage.Read(scope)
+		if err != nil || raw == nil {
+			t.Fatalf("read %v settings: raw=%v err=%v", scope, raw, err)
+		}
+		var document struct {
+			Future struct {
+				Values []json.RawMessage `json:"values"`
+			} `json:"future"`
+		}
+		if err := json.Unmarshal([]byte(*raw), &document); err != nil {
+			t.Fatal(err)
+		}
+		want := []json.RawMessage{json.RawMessage("10.0"), json.RawMessage("1.23"), json.RawMessage("-0.0"), json.RawMessage("18446744073709551615")}
+		if !reflect.DeepEqual(document.Future.Values, want) {
+			t.Fatalf("%v retained numbers = %s, want %s", scope, document.Future.Values, want)
+		}
+	}
+}
+
 func TestSettingsPersistencePreservesUnicodeAndLiteralHTML(t *testing.T) {
 	manager, storage := newInteractiveSettings(t, `{"theme":"夜 <b>&</b>","future":{"path":"~/雪<&>"}}`, `{}`)
 	if err := manager.SetDefaultProvider("提供者 <local>&"); err != nil {
