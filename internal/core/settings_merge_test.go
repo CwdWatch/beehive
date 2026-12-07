@@ -69,6 +69,24 @@ func TestSettingsMigrationPreservesRustWritebackOrder(t *testing.T) {
 	}
 }
 
+func TestWebSocketTransportMatchesRustStorage(t *testing.T) {
+	manager, storage := newInteractiveSettings(t, `{"transport":"web-socket"}`, `{}`)
+	if got := manager.GetTransport(); got != TransportWebSocket {
+		t.Errorf("loaded transport = %q, want %q", got, TransportWebSocket)
+	}
+	if err := manager.SetTransport(TransportWebSocket); err != nil {
+		t.Fatal(err)
+	}
+	got, err := storage.Read(SettingsScopeGlobal)
+	const want = "{\n  \"transport\": \"web-socket\"\n}"
+	if err != nil || got == nil {
+		t.Fatalf("read stored transport: %v", err)
+	}
+	if *got != want {
+		t.Fatalf("stored transport = %q, want %q", *got, want)
+	}
+}
+
 func TestSettingsLoadMigratesLegacyFields(t *testing.T) {
 	manager, _ := newInteractiveSettings(t, `{
 		"queueMode": "all",
@@ -82,8 +100,9 @@ func TestSettingsLoadMigratesLegacyFields(t *testing.T) {
 	if manager.global.steeringMode == nil || *manager.global.steeringMode != QueueModeAll {
 		t.Fatalf("legacy queue mode was not migrated: %v", manager.global.steeringMode)
 	}
-	if manager.global.transport == nil || *manager.global.transport != "websocket" {
-		t.Fatalf("legacy websockets setting was not migrated: %v", manager.global.transport)
+	// Like Rust, the raw migration writes "websocket", which the typed setting does not accept.
+	if got := manager.GetTransport(); got != TransportAuto {
+		t.Fatalf("legacy websockets setting resolved to %q, want %q", got, TransportAuto)
 	}
 	if manager.global.enableSkillCommands == nil || !*manager.global.enableSkillCommands {
 		t.Fatal("legacy enableSkillCommands setting was not migrated")
