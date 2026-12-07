@@ -159,7 +159,7 @@ func TestRPCSessionStatsCompactedResponse(t *testing.T) {
 	session := NewRPCSession(&RPCEngineHandle{Engine: engine, Model: types.Model{ContextWindow: 100}}, nil, writer)
 	defer session.FireShutdown()
 	got, handled := rpcSessionCommand(context.Background(), &RPCState{Session: session}, RPCCommand{Command: "get_session_stats"})
-	want := map[string]any{"type": "response", "command": "get_session_stats", "success": true, "data": map[string]any{
+	want := map[string]any{"type": "response", "command": "get_session_stats", "success": true, "data": rpcSessionStats{
 		"sessionFile": nil, "sessionId": manager.GetSessionID(), "userMessages": uint64(1), "assistantMessages": uint64(0),
 		"toolCalls": uint64(0), "toolResults": uint64(0), "totalMessages": uint64(1),
 		"tokens": map[string]uint64{"input": 17, "output": 3, "cacheRead": 0, "cacheWrite": 0, "total": 20}, "cost": 0.25,
@@ -225,6 +225,26 @@ func TestRPCLiveSessionStatsInMemorySession(t *testing.T) {
 	}
 	if contextUsage["contextWindow"] != uint64(100) {
 		t.Fatalf("context window mismatch: %#v", contextUsage)
+	}
+}
+
+func TestRPCSessionStatsWireOrder(t *testing.T) {
+	manager := core.NewSessionManager(t.TempDir())
+	instance := agent.NewAgent(agent.AgentOptions{})
+	engine := &core.SessionEngine{Session: &core.AgentSession{Agent: instance, Session: manager}}
+	var output bytes.Buffer
+	writer := NewLineWriter(&output)
+	session := NewRPCSession(&RPCEngineHandle{Engine: engine, Model: types.Model{ContextWindow: 100}}, nil, writer)
+	defer session.FireShutdown()
+	response, handled := rpcSessionCommand(context.Background(), &RPCState{Session: session}, RPCCommand{Command: "get_session_stats"})
+	if !handled {
+		t.Fatal("stats command not handled")
+	}
+	writer.Write(response)
+	writer.Close()
+	want := `{"type":"response","command":"get_session_stats","success":true,"data":{"sessionFile":null,"sessionId":"` + manager.GetSessionID() + `","userMessages":0,"assistantMessages":0,"toolCalls":0,"toolResults":0,"totalMessages":0,"tokens":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0},"cost":0.0,"contextUsage":{"tokens":0,"contextWindow":100,"percent":0.0}}}` + "\n"
+	if got := output.String(); got != want {
+		t.Fatalf("stats response = %s, want %s", got, want)
 	}
 }
 

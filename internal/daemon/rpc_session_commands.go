@@ -366,9 +366,56 @@ func rpcExportSession(ctx context.Context, state *RPCState, command RPCCommand) 
 	return RPCSuccess(command.ID, command.HasID, command.Command, RPCResponseData{Present: true, Value: map[string]any{"path": path}}), true
 }
 
+type rpcSessionStats map[string]any
+
+func (stats rpcSessionStats) MarshalJSON() ([]byte, error) {
+	tokens := stats["tokens"].(map[string]uint64)
+	ordered := struct {
+		SessionFile       any `json:"sessionFile"`
+		SessionID         any `json:"sessionId"`
+		UserMessages      any `json:"userMessages"`
+		AssistantMessages any `json:"assistantMessages"`
+		ToolCalls         any `json:"toolCalls"`
+		ToolResults       any `json:"toolResults"`
+		TotalMessages     any `json:"totalMessages"`
+		Tokens            any `json:"tokens"`
+		Cost              any `json:"cost"`
+		ContextUsage      any `json:"contextUsage,omitempty"`
+	}{
+		SessionFile: stats["sessionFile"], SessionID: stats["sessionId"],
+		UserMessages: stats["userMessages"], AssistantMessages: stats["assistantMessages"],
+		ToolCalls: stats["toolCalls"], ToolResults: stats["toolResults"], TotalMessages: stats["totalMessages"],
+		Tokens: struct {
+			Input      uint64 `json:"input"`
+			Output     uint64 `json:"output"`
+			CacheRead  uint64 `json:"cacheRead"`
+			CacheWrite uint64 `json:"cacheWrite"`
+			Total      uint64 `json:"total"`
+		}{tokens["input"], tokens["output"], tokens["cacheRead"], tokens["cacheWrite"], tokens["total"]},
+		Cost: stats["cost"],
+	}
+	if usage, ok := stats["contextUsage"].(map[string]any); ok {
+		percent := usage["percent"].(float64)
+		var encoded any
+		if !math.IsInf(percent, 0) && !math.IsNaN(percent) {
+			value := strconv.FormatFloat(percent, 'g', -1, 64)
+			if !strings.ContainsAny(value, ".eE") {
+				value += ".0"
+			}
+			encoded = json.Number(value)
+		}
+		ordered.ContextUsage = struct {
+			Tokens        any `json:"tokens"`
+			ContextWindow any `json:"contextWindow"`
+			Percent       any `json:"percent"`
+		}{usage["tokens"], usage["contextWindow"], encoded}
+	}
+	return json.Marshal(ordered)
+}
+
 // rpcLiveSessionStats mirrors Rust's get_session_stats: role counts come from the
 // current agent context, while token/cost totals come from the active persisted branch.
-func rpcLiveSessionStats(manager *core.SessionManager, messages []json.RawMessage, contextWindow uint64) map[string]any {
+func rpcLiveSessionStats(manager *core.SessionManager, messages []json.RawMessage, contextWindow uint64) rpcSessionStats {
 	counts := map[string]uint64{"userMessages": 0, "assistantMessages": 0, "toolCalls": 0, "toolResults": 0}
 	for _, raw := range messages {
 		var message map[string]json.RawMessage
@@ -416,7 +463,7 @@ func rpcLiveSessionStats(manager *core.SessionManager, messages []json.RawMessag
 		}
 		cost = json.Number(encoded)
 	}
-	result := map[string]any{"sessionFile": sessionFile, "sessionId": manager.GetSessionID(), "userMessages": counts["userMessages"], "assistantMessages": counts["assistantMessages"], "toolCalls": counts["toolCalls"], "toolResults": counts["toolResults"], "totalMessages": counts["userMessages"] + counts["assistantMessages"], "tokens": map[string]uint64{"input": spend.Input, "output": spend.Output, "cacheRead": spend.CacheRead, "cacheWrite": spend.CacheWrite, "total": spend.Input + spend.Output + spend.CacheRead + spend.CacheWrite}, "cost": cost}
+	result := rpcSessionStats{"sessionFile": sessionFile, "sessionId": manager.GetSessionID(), "userMessages": counts["userMessages"], "assistantMessages": counts["assistantMessages"], "toolCalls": counts["toolCalls"], "toolResults": counts["toolResults"], "totalMessages": counts["userMessages"] + counts["assistantMessages"], "tokens": map[string]uint64{"input": spend.Input, "output": spend.Output, "cacheRead": spend.CacheRead, "cacheWrite": spend.CacheWrite, "total": spend.Input + spend.Output + spend.CacheRead + spend.CacheWrite}, "cost": cost}
 	if contextWindow > 0 {
 		anchor := -1
 		var usage json.RawMessage
