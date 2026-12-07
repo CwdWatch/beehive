@@ -131,15 +131,27 @@ func (v *AssistantMessageDiagnostic) UnmarshalJSON(raw []byte) error {
 		return err
 	}
 	var value struct {
-		Type      string               `json:"type"`
-		Timestamp uint64               `json:"timestamp"`
-		Error     *DiagnosticErrorInfo `json:"error"`
-		Details   *OrderedObject       `json:"details"`
+		Type      string          `json:"type"`
+		Timestamp uint64          `json:"timestamp"`
+		Error     json.RawMessage `json:"error"`
+		Details   *OrderedObject  `json:"details"`
 	}
 	if err := json.Unmarshal(raw, &value); err != nil {
 		return err
 	}
-	v.Type, v.Timestamp, v.Error = value.Type, value.Timestamp, value.Error
+	var diagnosticError *DiagnosticErrorInfo
+	if len(value.Error) != 0 {
+		// Older lifecycle failures stored the error message as a JSON string.
+		if value.Type == "agent_lifecycle_failure" && value.Error[0] == '"' {
+			diagnosticError = &DiagnosticErrorInfo{}
+			if err := json.Unmarshal(value.Error, &diagnosticError.Message); err != nil {
+				return err
+			}
+		} else if err := json.Unmarshal(value.Error, &diagnosticError); err != nil {
+			return err
+		}
+	}
+	v.Type, v.Timestamp, v.Error = value.Type, value.Timestamp, diagnosticError
 	v.Details = NewOrderedObject()
 	v.DetailsPresent = value.Details != nil
 	if value.Details != nil {
