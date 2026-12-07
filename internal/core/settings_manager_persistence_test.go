@@ -1,6 +1,7 @@
 package core
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"reflect"
@@ -8,6 +9,33 @@ import (
 
 	"github.com/csmoke66/beehive/internal/types"
 )
+
+func TestSettingsPackageUpdatesNormalizeSerdeValues(t *testing.T) {
+	manager, storage := newInteractiveSettings(t, `{}`, `{}`)
+	packages := []json.RawMessage{json.RawMessage(`{"number":1e+01,"zero":-0,"duplicate":1,"duplicate":2}`)}
+	manager.SetPackages(packages)
+	manager.SetProjectPackages(packages)
+	for _, scope := range []SettingsScope{SettingsScopeGlobal, SettingsScopeProject} {
+		raw, err := storage.Read(scope)
+		if err != nil || raw == nil {
+			t.Fatalf("read %v: %v", scope, err)
+		}
+		var doc struct {
+			Packages []json.RawMessage `json:"packages"`
+		}
+		if err := json.Unmarshal([]byte(*raw), &doc); err != nil {
+			t.Fatal(err)
+		}
+		want := `{"number":10.0,"zero":-0.0,"duplicate":2}`
+		var compacted bytes.Buffer
+		if err := json.Compact(&compacted, doc.Packages[0]); err != nil {
+			t.Fatal(err)
+		}
+		if got := compacted.String(); got != want {
+			t.Fatalf("%v package = %s, want %s", scope, got, want)
+		}
+	}
+}
 
 func TestSettingsPersistenceNormalizesRetainedNumbers(t *testing.T) {
 	input := `{"future":{"values":[1e+01,1.2300,-0,18446744073709551615]}}`

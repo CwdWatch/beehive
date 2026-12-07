@@ -1,6 +1,7 @@
 package core
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 
@@ -13,7 +14,10 @@ func (m *SettingsManager) SetPackages(packages []json.RawMessage) {
 		m.errors = append(m.errors, SettingsError{SettingsScopeGlobal, err.Error()})
 		return
 	}
-	m.global.packages = append([]json.RawMessage{}, packages...)
+	if err := json.Unmarshal(value, &m.global.packages); err != nil {
+		m.errors = append(m.errors, SettingsError{SettingsScopeGlobal, err.Error()})
+		return
+	}
 	m.persistScopeField(SettingsScopeGlobal, "packages", value)
 	m.refreshMerged()
 }
@@ -76,13 +80,19 @@ func (m *SettingsManager) SetProjectResourceArray(field string, values []string)
 }
 
 func rawJSONArray(values []json.RawMessage) (json.RawMessage, error) {
+	normalized := make([]json.RawMessage, 0, len(values))
 	for _, value := range values {
 		if !json.Valid(value) {
 			return nil, fmt.Errorf("invalid package JSON value %q", value)
 		}
+		if err := types.ValidateSerdeJSONNumbers(value); err != nil {
+			return nil, err
+		}
+		item, err := types.NormalizeSerdeJSONValue(bytes.TrimSpace(value))
+		if err != nil {
+			return nil, err
+		}
+		normalized = append(normalized, item)
 	}
-	if values == nil {
-		values = []json.RawMessage{}
-	}
-	return json.Marshal(values)
+	return json.Marshal(normalized)
 }
