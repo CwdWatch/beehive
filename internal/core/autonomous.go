@@ -257,11 +257,9 @@ func AutonomousContinuationText(state *AutonomousRuntimeState) string {
 }
 
 func AutonomousContinuationLoopRow(text string, timestamp uint64) agent.AgentMessage {
-	row := agent.User(text)
+	row := UserPromptMessage(text, nil)
 	row.Timestamp = int64(timestamp)
-	if row.User != nil {
-		row.User.Timestamp = int64(timestamp)
-	}
+	row.User.Timestamp = int64(timestamp)
 	return row
 }
 

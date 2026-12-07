@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/csmoke66/beehive/internal/agent"
+	"github.com/csmoke66/beehive/internal/core"
 )
 
 // GoalContinuationKind identifies which goal arm owns the natural turn boundary.
@@ -72,5 +73,5 @@ func WirePrintAutonomousContinuation(a *agent.Agent, autonomous *HeadlessAutonom
 
 // AutonomousContinuationRow is the next user turn minted by autonomous policy.
 func AutonomousContinuationRow(text string) agent.AgentMessage {
-	return agent.AgentMessage{Role: "user", User: &agent.UserMessage{Content: text, Timestamp: time.Now().UnixMilli()}}
+	return core.AutonomousContinuationLoopRow(text, uint64(time.Now().UnixMilli()))
 }

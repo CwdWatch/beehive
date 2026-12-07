@@ -47,6 +47,25 @@ func TestHeadlessBuildRegistersSemanticEdge(t *testing.T) {
 	}
 }
 
+func TestAutonomousContinuationUsesTextParts(t *testing.T) {
+	row := AutonomousContinuationRow("continue working")
+	wire, err := json.Marshal(row)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Role      string
+		Content   json.RawMessage
+		Timestamp int64
+	}
+	if err := json.Unmarshal(wire, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Role != "user" || string(got.Content) != `[{"text":"continue working","type":"text"}]` || got.Timestamp <= 0 {
+		t.Fatalf("unexpected continuation row: %s", wire)
+	}
+}
+
 func TestHeadlessAutonomousChargesCacheWrites(t *testing.T) {
 	model := agent.Model{ID: "fixture", Provider: "fixture", API: "openai-completions"}
 	provider := agent.NewScriptedProvider(model)
