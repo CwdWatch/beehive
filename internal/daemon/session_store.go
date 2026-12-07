@@ -89,7 +89,15 @@ func (h *SessionHeader) UnmarshalJSON(data []byte) error {
 	h.Rest = types.NewOrderedObject()
 	for _, key := range fields.Keys {
 		if !known[key] {
-			h.Rest.Set(key, fields.Values[key])
+			raw := fields.Values[key]
+			if err := types.ValidateSerdeJSONNumbers(raw); err != nil {
+				return err
+			}
+			value, err := types.NormalizeSerdeJSONValue(raw)
+			if err != nil {
+				return err
+			}
+			h.Rest.Set(key, value)
 		}
 	}
 	return nil
