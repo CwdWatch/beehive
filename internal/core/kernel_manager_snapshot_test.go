@@ -11,6 +11,64 @@ import (
 	"testing"
 )
 
+func TestRestoreProtocolWire(t *testing.T) {
+	dir := t.TempDir()
+	maxBytes, maxVariable := uint64(1234), uint64(321)
+	cfg := KernelSnapshotConfig{Path: filepath.Join(dir, "state"), ManifestPath: filepath.Join(dir, "manifest"), MaxBytes: &maxBytes, MaxVariableBytes: &maxVariable}
+	i := NewInner(KernelManagerOptions{Snapshot: &cfg})
+	starting := lifecycleStartingWith(NewMemoSlot())
+	readyTx := make(chan ProtocolReadyResult, 1)
+	starting.start.readyTx = readyTx
+	i.guarded.lifecycle.transition(starting)
+	ready, err := ParseEvent(`{"event":"ready","protocol":3,"python":"3.11.16"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	i.handleEvent(ready)
+	select {
+	case got := <-readyTx:
+		if got.err != nil || got.protocol != int64(REPLProtocolVersion) {
+			t.Fatalf("ready = %#v", got)
+		}
+	default:
+		t.Fatal("ready event not delivered")
+	}
+	i.guarded.lifecycle.transition(lifecycleRunningValue())
+	var wireErr error
+	i.writeProtocolFrame = func(frame json.RawMessage) error {
+		var got map[string]any
+		if err := json.Unmarshal(frame, &got); err != nil {
+			return err
+		}
+		id, ok := got["id"].(string)
+		if !ok || id == "" {
+			return fmt.Errorf("missing request id: %s", frame)
+		}
+		want := map[string]any{"type": "restore", "id": id, "path": cfg.Path, "max_bytes": float64(maxBytes), "max_variable_bytes": float64(maxVariable)}
+		if !reflect.DeepEqual(got, want) {
+			wireErr = fmt.Errorf("request = %s, want %#v", frame, want)
+		}
+		response, err := json.Marshal(map[string]any{"event": "done", "id": id, "status": "ok", "restored": []string{"alpha"}, "failed": []map[string]string{{"name": "beta", "reason": "bad value"}}})
+		if err != nil {
+			return err
+		}
+		event, err := ParseEvent(string(response))
+		if err != nil {
+			return err
+		}
+		i.handleEvent(event)
+		return nil
+	}
+	got := i.performRestore(false)
+	if wireErr != nil {
+		t.Fatal(wireErr)
+	}
+	want := &RestoreResult{Restored: []string{"alpha"}, Failed: []SnapshotSkip{{Name: "beta", Reason: "bad value"}}, Path: cfg.Path}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("restore = %#v, want %#v", got, want)
+	}
+}
+
 func TestRestoreDisposalPreservesSnapshotOnFailure(t *testing.T) {
 	cases := []struct {
 		name          string
