@@ -106,12 +106,34 @@ func ParseLedgerLine(line string, index int) (*LedgerRecord, error) {
 			}
 			rec.Usage.CostBreakdown = &UsageCost{Input: *cost.Input, Output: *cost.Output, CacheRead: *cost.CacheRead, CacheWrite: *cost.CacheWrite, Total: *cost.Total}
 		}
-		var models []ModelUsageSummary
-		if len(snapshot.ByModel) > 0 && json.Unmarshal(snapshot.ByModel, &models) == nil {
-			rec.ByModel = models
-		}
+		rec.ByModel = decodeLedgerModelBreakdown(snapshot.ByModel)
 	}
 	return rec, nil
+}
+
+func decodeLedgerModelBreakdown(data json.RawMessage) []ModelUsageSummary {
+	var rows []map[string]json.RawMessage
+	if json.Unmarshal(data, &rows) != nil || rows == nil {
+		return nil
+	}
+	models := make([]ModelUsageSummary, len(rows))
+	for i, row := range rows {
+		m := &models[i]
+		for _, field := range []struct {
+			name  string
+			value any
+		}{
+			{"provider", &m.Provider}, {"id", &m.ID},
+			{"input", &m.Input}, {"output", &m.Output},
+			{"cacheRead", &m.CacheRead}, {"cacheWrite", &m.CacheWrite}, {"cost", &m.Cost},
+		} {
+			raw := row[field.name]
+			if string(raw) == "null" || json.Unmarshal(raw, field.value) != nil {
+				return nil
+			}
+		}
+	}
+	return models
 }
 
 // ReplayLedger applies valid records in order; one malformed row is returned as an indexed error.

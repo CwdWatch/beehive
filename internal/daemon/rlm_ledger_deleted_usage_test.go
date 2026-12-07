@@ -9,6 +9,23 @@ import (
 	"testing"
 )
 
+func TestReplayDeleteUsageDropsInvalidModelBreakdown(t *testing.T) {
+	const spawn = `{"v":1,"op":"spawn","at":"now","childId":"c","parent":"p.jsonl","child":"c.jsonl","depth":1,"name":"child"}`
+	const deletion = `{"v":1,"op":"delete","at":"now","childId":"c","child":"c.jsonl","reason":"user","usage":{"inputTokens":4,"outputTokens":5,"cost":1,"byModel":`
+	for _, breakdown := range []string{
+		`[null]`,
+		`[{"provider":"faux","id":"one","input":4,"output":5,"cacheRead":0,"cacheWrite":0}]`,
+		`[{"provider":"faux","id":"one","input":4,"output":5,"cacheRead":0,"cacheWrite":null,"cost":1}]`,
+		`[{"Provider":"faux","id":"one","input":4,"output":5,"cacheRead":0,"cacheWrite":0,"cost":1}]`,
+	} {
+		edges, errs := ReplayLedger([]byte(spawn + "\n" + deletion + breakdown + "}}"))
+		want := &SessionUsageSummary{InputTokens: 4, OutputTokens: 5, Cost: 1}
+		if len(errs) != 0 || len(edges) != 1 || !edges[0].Deleted || !reflect.DeepEqual(edges[0].Usage, want) || edges[0].ByModel != nil {
+			t.Errorf("breakdown %s: replay = %+v, errors = %v; want deleted edge with valid totals and unknown breakdown", breakdown, edges, errs)
+		}
+	}
+}
+
 func TestReplayDeleteUsageRequiresFlatTotalsAndCompleteBreakdown(t *testing.T) {
 	const spawn = `{"v":1,"op":"spawn","at":"now","childId":"c","parent":"p.jsonl","child":"c.jsonl","depth":1,"name":"child"}`
 	const deletion = `{"v":1,"op":"delete","at":"now","childId":"c","child":"c.jsonl","reason":"user","usage":`
