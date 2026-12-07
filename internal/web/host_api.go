@@ -108,7 +108,15 @@ func (s *appState) hostAPI(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, e.Error(), 400)
 			return
 		}
-		w.WriteHeader(204)
+		v, e := s.host.GlobalModels()
+		if e != nil {
+			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = fmt.Fprint(w, e.Error())
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(v)
 	case "/api/child-policy":
 		if r.Method == http.MethodGet {
 			session := ""
@@ -144,11 +152,9 @@ func (s *appState) hostAPI(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		var q struct {
-			SessionFile string      `json:"sessionFile"`
-			Models      *([]string) `json:"models"`
-			Effort      *string     `json:"effort"`
-			ClearModels bool        `json:"clearModels"`
-			ClearEffort bool        `json:"clearEffort"`
+			SessionFile string          `json:"sessionFile"`
+			Models      json.RawMessage `json:"models"`
+			Effort      json.RawMessage `json:"effort"`
 		}
 		if json.NewDecoder(r.Body).Decode(&q) != nil {
 			http.Error(w, "invalid request", 400)
@@ -157,22 +163,42 @@ func (s *appState) hostAPI(w http.ResponseWriter, r *http.Request) {
 		var m FieldUpdate[[]string]
 		var e FieldUpdate[string]
 		if q.Models != nil {
-			m = FieldUpdate[[]string]{Set: true, Value: *q.Models}
-		}
-		if q.ClearModels {
-			m = FieldUpdate[[]string]{Clear: true}
+			if string(q.Models) == "null" {
+				m = ClearField[[]string]()
+			} else {
+				var models []string
+				if err := json.Unmarshal(q.Models, &models); err != nil {
+					http.Error(w, err.Error(), http.StatusBadRequest)
+					return
+				}
+				m = SetField(models)
+			}
 		}
 		if q.Effort != nil {
-			e = FieldUpdate[string]{Set: true, Value: *q.Effort}
-		}
-		if q.ClearEffort {
-			e = FieldUpdate[string]{Clear: true}
+			if string(q.Effort) == "null" {
+				e = ClearField[string]()
+			} else {
+				var effort string
+				if err := json.Unmarshal(q.Effort, &effort); err != nil {
+					http.Error(w, err.Error(), http.StatusBadRequest)
+					return
+				}
+				e = SetField(effort)
+			}
 		}
 		if err := s.host.SetChildPolicy(q.SessionFile, m, e); err != nil {
 			http.Error(w, err.Error(), 400)
 			return
 		}
-		w.WriteHeader(204)
+		v, err := s.host.ChildPolicy(q.SessionFile)
+		if err != nil {
+			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = fmt.Fprint(w, err.Error())
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(v)
 	case "/api/share":
 		var q struct {
 			Path string `json:"path"`
