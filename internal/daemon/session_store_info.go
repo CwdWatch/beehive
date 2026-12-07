@@ -470,7 +470,66 @@ func validOptionalString(raw json.RawMessage) bool {
 	return ok
 }
 
+// typedSessionFields rejects duplicate fields as serde's struct decoder does.
+// A previous null in an optional field leaves it unset; unknown fields are ignored.
+func typedSessionFields(raw []byte, required, optional map[string]bool) bool {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	token, err := decoder.Token()
+	if err != nil || token != json.Delim('{') {
+		return false
+	}
+	seen := make(map[string]bool)
+	for decoder.More() {
+		token, err = decoder.Token()
+		if err != nil {
+			return false
+		}
+		key, ok := token.(string)
+		if !ok {
+			return false
+		}
+		var value json.RawMessage
+		if decoder.Decode(&value) != nil {
+			return false
+		}
+		if required[key] || optional[key] {
+			if seen[key] {
+				return false
+			}
+			seen[key] = required[key] || !bytes.Equal(bytes.TrimSpace(value), []byte("null"))
+		}
+	}
+	_, err = decoder.Token()
+	return err == nil
+}
+
+var sessionEntryRequired = map[string]bool{"type": true, "id": true, "timestamp": true}
+var sessionEntryOptional = map[string]bool{"parentId": true, "name": true, "state": true, "provider": true, "modelId": true, "thinkingLevel": true, "cwd": true, "message": true, "targetId": true, "childUsage": true, "aggregateUsage": true}
+var sessionMessageOptional = map[string]bool{"role": true, "provider": true, "model": true, "timestamp": true, "usage": true, "content": true}
+var sessionUsageFields = map[string]bool{"input": true, "output": true, "cacheRead": true, "cacheWrite": true, "totalTokens": true, "cost": true}
+var sessionUsageCostFields = map[string]bool{"input": true, "output": true, "cacheRead": true, "cacheWrite": true, "total": true}
+
+func validTypedSessionUsage(raw json.RawMessage) bool {
+	if len(raw) == 0 || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+		return true
+	}
+	if !typedSessionFields(raw, sessionUsageFields, nil) {
+		return false
+	}
+	var usage map[string]json.RawMessage
+	if json.Unmarshal(raw, &usage) != nil {
+		return false
+	}
+	if cost := usage["cost"]; len(cost) > 0 && !typedSessionFields(cost, sessionUsageCostFields, nil) {
+		return false
+	}
+	return true
+}
+
 func foldSessionInfoLine(a *sessionInfoAccumulator, line []byte) bool {
+	if !typedSessionFields(line, sessionEntryRequired, sessionEntryOptional) {
+		return true
+	}
 	var fields map[string]json.RawMessage
 	if json.Unmarshal(line, &fields) != nil {
 		return true
@@ -501,9 +560,12 @@ func foldSessionInfoLine(a *sessionInfoAccumulator, line []byte) bool {
 	if json.Unmarshal(line, &row) != nil {
 		return true
 	}
+	if !validTypedSessionUsage(fields["childUsage"]) || !validTypedSessionUsage(fields["aggregateUsage"]) {
+		return true
+	}
 	var message map[string]json.RawMessage
 	if raw := fields["message"]; len(raw) > 0 && !bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
-		if json.Unmarshal(raw, &message) != nil {
+		if !typedSessionFields(raw, nil, sessionMessageOptional) || json.Unmarshal(raw, &message) != nil || !validTypedSessionUsage(message["usage"]) {
 			return true
 		}
 	}
