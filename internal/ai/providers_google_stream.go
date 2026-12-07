@@ -1,6 +1,7 @@
 package ai
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"strconv"
@@ -172,9 +173,19 @@ func (state *GoogleStreamState) HandleChunk(chunk any, model *Model, output *Ass
 							id = fmt.Sprintf("%s_%d_%d", name, time.Now().UnixMilli(), state.toolCallCounter)
 						}
 						arguments := types.NewOrderedObject()
-						if args, ok := call["args"].(map[string]any); ok {
-							raw, _ := json.Marshal(args)
-							_ = json.Unmarshal(raw, &arguments)
+						args, ok := call["args"].(map[string]any)
+						if !ok {
+							args = map[string]any{}
+						}
+						var argumentJSON bytes.Buffer
+						encoder := json.NewEncoder(&argumentJSON)
+						encoder.SetEscapeHTML(false)
+						if err := encoder.Encode(args); err != nil {
+							return err
+						}
+						raw := bytes.TrimSuffix(argumentJSON.Bytes(), []byte("\n"))
+						if err := json.Unmarshal(raw, &arguments); err != nil {
+							return err
 						}
 						var signature *string
 						if value, ok := googleString(part, "thoughtSignature"); ok {
@@ -183,7 +194,6 @@ func (state *GoogleStreamState) HandleChunk(chunk any, model *Model, output *Ass
 						tool := &types.ToolCall{ID: id, Name: name, Arguments: arguments, ThoughtSignature: signature}
 						output.Content = append(output.Content, googleContent("toolCall", nil, nil, tool))
 						index := len(output.Content) - 1
-						raw, _ := json.Marshal(arguments)
 						googleStreamEvent(writer, "toolcall_start", map[string]any{"contentIndex": index, "partial": output})
 						googleStreamEvent(writer, "toolcall_delta", map[string]any{"contentIndex": index, "delta": string(raw), "partial": output})
 						googleStreamEvent(writer, "toolcall_end", map[string]any{"contentIndex": index, "toolCall": tool, "partial": output})

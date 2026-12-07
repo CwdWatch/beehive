@@ -50,3 +50,28 @@ func TestGoogleStreamRejectsOverflowingUsageCounts(t *testing.T) {
 		t.Fatalf("overflowing count must be ignored: %#v", output.Usage)
 	}
 }
+
+func TestGoogleStreamToolCallDeltaPreservesArgumentJSON(t *testing.T) {
+	writer, stream := NewAssistantMessageEventStream()
+	state := NewGoogleStreamState()
+	output := InitialAssistantMessage("google-generative-ai", "google", "gemini")
+	chunk, err := parseJSONWithRepair(`{"candidates":[{"content":{"parts":[{"functionCall":{"id":"call-1","name":"render","args":{"html":"<b>hello</b>"}}}]}}]}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := state.HandleChunk(chunk, &Model{}, &output, writer); err != nil {
+		t.Fatal(err)
+	}
+	writer.End(&output)
+	events := stream.Collect()
+	if len(events) != 3 {
+		t.Fatalf("events: %#v", events)
+	}
+	delta := (AssistantMessageEventExt{Event: events[1]}).Delta()
+	if delta == nil {
+		t.Fatal("missing tool call delta")
+	}
+	if *delta != `{"html":"<b>hello</b>"}` {
+		t.Fatalf("delta: %q", *delta)
+	}
+}
