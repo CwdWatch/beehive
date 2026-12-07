@@ -23,3 +23,15 @@ func TestCustomEntryCanonicalizesValueNumbers(t *testing.T) {
 		t.Fatalf("got %s, want %s", got, want)
 	}
 }
+
+func TestCustomEntryRejectsOutOfRangeNumbers(t *testing.T) {
+	for _, input := range []string{
+		`{"type":"custom","customType":"note","data":{"n":1e400}}`,
+		`{"type":"custom","customType":"note","data":{"n":1e400,"n":1}}`,
+	} {
+		var entry FileEntry
+		if err := json.Unmarshal([]byte(input), &entry); err == nil {
+			t.Errorf("accepted out-of-range JSON number: %s", input)
+		}
+	}
+}

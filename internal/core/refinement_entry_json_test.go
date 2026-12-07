@@ -7,6 +7,31 @@ import (
 	"testing"
 )
 
+func TestLoadHarnessStateRejectsOutOfRangeJSONNumbers(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		value     string
+		wantEntry bool
+	}{
+		{"large integer converts to float", `18446744073709551616`, true},
+		{"overflowing float", `1e400`, false},
+		{"overflow hidden by duplicate key", `1e400,"n":1`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			fixture := `{"entries":{"memory":{"m":{"id":"m","kind":"memory","title":"t","content":"c","path":"p","reference":{"z":0,"n":` + tc.value + `},"arguments":{},"metadata":{},"source":"test","created_at":"now","updated_at":"now","version":1}}}}`
+			if err := os.WriteFile(GetHarnessStatePath(dir), []byte(fixture), 0600); err != nil {
+				t.Fatal(err)
+			}
+			state := LoadHarnessState(dir, HarnessScopeLocal)
+			_, found := state.Entries[RefinementKindMemory]["m"]
+			if found != tc.wantEntry {
+				t.Fatalf("entry present = %v, want %v", found, tc.wantEntry)
+			}
+		})
+	}
+}
+
 func TestRefinementUpdatePreservesUnchangedEntryJSONOrder(t *testing.T) {
 	var entry HarnessEntry
 	if err := json.Unmarshal([]byte(`{"metadata":{"z":1,"a":{"y":2,"b":3}},"reference":{"z":1,"a":2},"arguments":{"z":1,"a":2}}`), &entry); err != nil {

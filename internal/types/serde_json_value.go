@@ -1,9 +1,32 @@
 package types
 
 import (
+	"bytes"
 	"encoding/json"
+	"io"
 	"strconv"
 )
+
+// ValidateSerdeJSONNumbers checks every number, even values hidden by duplicate keys.
+// The caller must separately check that the input contains exactly one JSON value.
+func ValidateSerdeJSONNumbers(data []byte) error {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	for {
+		token, err := decoder.Token()
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if number, ok := token.(json.Number); ok {
+			if _, _, _, err := ParseSerdeJSONNumber(string(number)); err != nil {
+				return err
+			}
+		}
+	}
+}
 
 // NormalizeSerdeJSONValue canonicalizes a valid, nonempty JSON value as serde_json
 // does, retaining the first position of duplicate keys and replacing their values.

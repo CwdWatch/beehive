@@ -146,6 +146,9 @@ func LoadHarnessState(dir string, scope HarnessScope) HarnessState {
 	if json.Unmarshal(data, &document) != nil || document == nil {
 		return state
 	}
+	if types.ValidateSerdeJSONNumbers(data) != nil {
+		return state
+	}
 	if raw, ok := document["schema"]; ok && !bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
 		var schema uint64
 		if json.Unmarshal(raw, &schema) == nil {

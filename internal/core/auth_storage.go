@@ -4,11 +4,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -297,22 +295,8 @@ func ParseStorageData(content *string) (AuthStorageData, error) {
 	if out.Values == nil {
 		return AuthStorageData{}, fmt.Errorf("invalid auth storage: expected a JSON object")
 	}
-	// Validate every number before duplicate keys discard earlier values.
-	decoder := json.NewDecoder(strings.NewReader(*content))
-	decoder.UseNumber()
-	for {
-		token, err := decoder.Token()
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			return AuthStorageData{}, err
-		}
-		if number, ok := token.(json.Number); ok {
-			if _, _, _, err := types.ParseSerdeJSONNumber(string(number)); err != nil {
-				return AuthStorageData{}, err
-			}
-		}
+	if err := types.ValidateSerdeJSONNumbers([]byte(*content)); err != nil {
+		return AuthStorageData{}, err
 	}
 	for _, key := range out.Keys() {
 		value, err := types.NormalizeSerdeJSONValue(out.Values[key])

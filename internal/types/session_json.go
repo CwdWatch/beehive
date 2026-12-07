@@ -10,6 +10,9 @@ import (
 var knownEntryTypes = map[string]bool{"message": true, "tool_started": true, "tool_progress": true, "thinking_level_change": true, "service_tier_change": true, "model_change": true, "compaction": true, "branch_summary": true, "custom": true, "child_usage_attributed": true, "label": true, "session_info": true, "session_state": true, "git_state": true, "custom_message": true, "session": true}
 
 func (f *FileEntry) UnmarshalJSON(b []byte) error {
+	if err := ValidateSerdeJSONNumbers(b); err != nil {
+		return err
+	}
 	var o OrderedObject
 	if e := json.Unmarshal(b, &o); e != nil {
 		return fmt.Errorf("session entry must be a JSON object: %w", e)
