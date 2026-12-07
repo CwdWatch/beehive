@@ -24,6 +24,21 @@ is a tag. Inspect all native job logs and the artifact checksums. A later tag
 run rebuilds its own artifacts, so the rehearsal does not verify the exact bytes
 that the tag run will publish; the tag run verifies those separately.
 
+## Manual-run evidence
+
+On the workflow run page, record the run URL, attempt, selected ref and resolved
+commit SHA. Inspect the conclusion and logs for each `verify-native` matrix job
+in that attempt. Download the four `artifacts-<platform>` artifacts from the
+same run and record the SHA-256 from each archive's sidecar; check each sidecar
+against its downloaded archive. The native job logs show whether the archive
+checksum and platform checks passed. Record failed, skipped, or missing jobs as
+such rather than treating an incomplete matrix as a successful rehearsal.
+
+These records support manual review, not independent provenance: the checksum
+sidecars are build artifacts, and there is no single durable record binding each
+native job's final conclusion to the digest it checked. A later tag run builds
+and verifies its own archives; the manual run does not verify those bytes.
+
 ## Installer handoff
 
 The supported `install-rust.sh` entry point keeps its historical name. It
