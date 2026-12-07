@@ -1,0 +1,63 @@
+#!/usr/bin/env python3
+"""Exercise the source assembler against a committed Go/Rust fixture tree."""
+
+import hashlib
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tarfile
+import tempfile
+import unittest
+
+RELEASE = Path(__file__).resolve().parent
+
+
+class SourceArchiveTest(unittest.TestCase):
+    def test_assembler_exports_committed_go_tree_without_rust(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            repo, catalogs = root / "repo", root / "catalogs"
+            repo.mkdir()
+            subprocess.run(["git", "init", "-q", str(repo)], check=True)
+            # Each required directory needs a committed file, not just an empty directory.
+            for name in ("go.mod", "go.sum", "catalog_embed.go", "changelog_embed.go",
+                         "CHANGELOG.md", "LICENSE", "README.md", "cmd/main.go",
+                         "internal/code.go", "catalog/models.json", "beehive-runtime/repl.py",
+                         "skills/skill.md", "workflows/workflow.md", "plugins/plugin.py",
+                         ".cargo/config.toml", "Cargo.toml", "Cargo.lock", "crates/lib.rs",
+                         "deny.toml", "vendor/library.rs"):
+                path = repo / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(f"committed {name}\n")
+            subprocess.run(["git", "-C", str(repo), "add", "."], check=True)
+            subprocess.run(["git", "-C", str(repo), "-c", "user.name=Fixture",
+                            "-c", "user.email=fixture@example.invalid", "commit", "-qm", "fixture"],
+                           check=True)
+            (repo / "go.mod").write_text("dirty change\n")
+            subprocess.run([sys.executable, str(RELEASE / "bundle_catalog.py"), "generate",
+                            "--fixture", "--out", str(catalogs)], check=True, capture_output=True)
+            archives = []
+            for out in (root / "one", root / "two"):
+                subprocess.run([sys.executable, str(RELEASE / "assemble_source.py"),
+                                "--repo-root", str(repo), "--version", "1.2.3",
+                                "--out-dir", str(out), "--catalog-assets", str(catalogs)],
+                               check=True, capture_output=True)
+                archive = out / "beehive-1.2.3-src.tar.gz"
+                archives.append(archive.read_bytes())
+                self.assertEqual((out / "SHA256SUMS").read_text(),
+                                 f"{hashlib.sha256(archives[-1]).hexdigest()}  {archive.name}\n")
+                self.assertEqual(json.loads((out / "manifest.json").read_text()),
+                                 {"version": "v1.2.3", "binaries": []})
+                with tarfile.open(archive) as tar:
+                    names = set(tar.getnames())
+                    self.assertTrue({"go.mod", "cmd/main.go", "internal/code.go", "catalog/models.json"} <= names)
+                    self.assertFalse({".cargo", "Cargo.toml", "Cargo.lock", "crates", "deny.toml", "vendor"} & names)
+                    self.assertEqual(tar.extractfile("go.mod").read(), b"committed go.mod\n")
+                    for name in ("models.bundled.json", "mcp-services.bundled.json"):
+                        self.assertEqual(tar.extractfile(name).read(), (catalogs / name).read_bytes())
+            self.assertEqual(archives[0], archives[1])
+
+
+if __name__ == "__main__":
+    unittest.main()
