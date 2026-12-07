@@ -329,17 +329,14 @@ func captureSessionSummaryInputs(inputs *summaryInputSnapshot, store *SessionFil
 		inputs.FirstMessage = &value
 	}
 	headerTimestamp := store.Header.Timestamp
-	if headerTimestamp != "" {
-		created, modified := headerTimestamp, headerTimestamp
-		stored.Created, stored.Modified = &created, &modified
-	}
+	stored.Created = &headerTimestamp
+	path := store.Path
+	stored.SessionFile = &path
 	if timestamp := store.ScanMessageScalars().LastTimestampMS; timestamp != nil {
 		lastActivity := sessionISOFromUnixMilliseconds(*timestamp)
 		stored.LastActivityAt = &lastActivity
 	}
 	if store.Path != "" {
-		path := store.Path
-		stored.SessionFile = &path
 		if info, ok := ReadSessionInfo(path); ok {
 			if info.Created != "" {
 				created := info.Created
@@ -366,6 +363,9 @@ func captureSessionSummaryInputs(inputs *summaryInputSnapshot, store *SessionFil
 	}
 	if stored.LastActivityAt == nil {
 		stored.LastActivityAt = stored.Modified
+		if stored.LastActivityAt == nil {
+			stored.LastActivityAt = &headerTimestamp
+		}
 	}
 	if stored.Usage == nil {
 		entries := make([]SessionEntry, 0, len(store.Entries))

@@ -200,6 +200,17 @@ func TestHandleDetachReleasesClientLeases(t *testing.T) {
 	}
 }
 
+func TestAttachSessionSummaryPathlessStore(t *testing.T) {
+	store := &SessionFile{Header: SessionHeader{ID: "session", Timestamp: "2023-01-02T03:04:05.000Z"}}
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
+	worker.Core.Store = store
+	captured := worker.attachInputsCapture(nil)
+	summary := attachSessionSummaryWithInputs(worker, captured.core, captured.summary)
+	if summary.SessionFile == nil || *summary.SessionFile != "" || summary.Modified != nil {
+		t.Fatalf("pathless summary: sessionFile=%v modified=%v", summary.SessionFile, summary.Modified)
+	}
+}
+
 func TestAttachSessionSummaryUsesStoreActivityAndInMemoryUsage(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "session.jsonl")
 	if err := os.WriteFile(path, nil, 0o600); err != nil {
