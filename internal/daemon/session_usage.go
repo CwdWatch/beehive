@@ -181,7 +181,10 @@ func scanCoreUsage(u core.ScanUsage) Usage {
 }
 
 func billedCoreUsage(row *core.BilledRow) Usage {
-	return scanCoreUsage(row.Usage)
+	u := row.Usage
+	return Usage{Input: u.Input, Output: u.Output, CacheRead: u.CacheRead, CacheWrite: u.CacheWrite,
+		TotalTokens: u.TotalTokens, Cost: UsageCost{Input: float64(u.Cost.Input), Output: float64(u.Cost.Output),
+			CacheRead: float64(u.Cost.CacheRead), CacheWrite: float64(u.Cost.CacheWrite), Total: float64(u.Cost.Total)}}
 }
 
 func scanFile(path string) (*UsageScan, error) {
