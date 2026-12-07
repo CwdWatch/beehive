@@ -1,11 +1,41 @@
 package daemon
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
 	"testing"
 )
+
+func TestDeletedChildKnownEmptyModelUsageSurvivesCache(t *testing.T) {
+	dir := t.TempDir()
+	ledger := NewRLMChildLedger(filepath.Join(dir, "agent"), dir)
+	parent, child := filepath.Join(dir, "parent.jsonl"), filepath.Join(dir, "child.jsonl")
+	if err := ledger.Append(map[string]any{"op": "spawn", "at": "now", "childId": "child", "child": child, "parent": parent, "depth": 1, "name": "child"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := ledger.AppendDeleteWithUsage("child", child, RlmLedgerDeleteUser, &SessionUsageSummary{Cost: 0.5}, []ModelUsageSummary{}); err != nil {
+		t.Fatal(err)
+	}
+	for read := range 2 {
+		edges, deleted, err := ledger.EdgesWithDeletedChildren()
+		if err != nil || len(edges) != 1 {
+			t.Fatalf("read %d: edges = %v (%v)", read, edges, err)
+		}
+		if edges[0].DeletedUsageByModel == nil {
+			t.Errorf("read %d: empty model breakdown became unknown", read)
+		}
+		nodes := (ContextLedger{Deleted: deleted}).DeletedNodes(parent)
+		if len(nodes) != 1 {
+			t.Fatalf("read %d: nodes = %v, want one", read, nodes)
+		}
+		models, err := json.Marshal(nodes[0].(map[string]any)["ownUsageByModel"])
+		if err != nil || string(models) != "[]" {
+			t.Errorf("read %d: model breakdown = %s (%v), want []", read, models, err)
+		}
+	}
+}
 
 func TestDeletedChildUsageAmendmentReplaysExactReplacement(t *testing.T) {
 	dir := t.TempDir()

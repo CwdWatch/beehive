@@ -7,6 +7,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -602,7 +603,7 @@ func cloneReplayEdges(edges []ReplayLedgerEdge) []ReplayLedgerEdge {
 			}
 			out[i].Usage = &usage
 		}
-		out[i].ByModel = append([]ModelUsageSummary(nil), edges[i].ByModel...)
+		out[i].ByModel = slices.Clone(edges[i].ByModel)
 	}
 	return out
 }
@@ -760,7 +761,7 @@ func cloneDeletedChildren(children map[string][]DeletedChildUsage) map[string][]
 				cost := *rows[i].Usage.CostBreakdown
 				cloned[i].Usage.CostBreakdown = &cost
 			}
-			cloned[i].ByModel = append([]DeletedModelUsage(nil), rows[i].ByModel...)
+			cloned[i].ByModel = slices.Clone(rows[i].ByModel)
 		}
 		out[parent] = cloned
 	}

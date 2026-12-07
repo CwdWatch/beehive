@@ -88,6 +88,7 @@ func (facts ContextLedger) DeletedNodes(parent string) []any {
 		input, cacheRead, cacheWrite := summary.InputTokens, uint64(0), uint64(0)
 		var buckets []any
 		if child.ByModel != nil {
+			buckets = make([]any, 0, len(child.ByModel))
 			input = 0
 			for _, model := range child.ByModel {
 				input += model.Input
