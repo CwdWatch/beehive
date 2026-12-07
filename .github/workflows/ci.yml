@@ -53,18 +53,21 @@ jobs:
           GOFLAGS=-mod=mod go vet ./...
           GOFLAGS=-mod=mod go test ./...
           GOFLAGS=-mod=mod go build ./...
-          make package PACKAGE_OUT="$scratch/package"
+          make package VERSION=1.2.3 PACKAGE_OUT="$scratch/package"
           (cd "$scratch/package" && sha256sum -c SHA256SUMS)
           mkdir "$scratch/extracted" "$scratch/home" "$scratch/agent"
           tar -xzf "$scratch/package/"*.tar.gz -C "$scratch/extracted"
           test -x "$scratch/extracted/beehive"
           test -f "$scratch/extracted/beehive-runtime/src/rlm/repl.py"
-          version=$(jq -er '.version' "$scratch/package/binaries.json")
+          test "$(jq -er '.version' "$scratch/package/binaries.json")" = "v1.2.3"
+          mkdir "$scratch/empty-package"
           (
             cd "$scratch"
-            reported=$(env -i PATH="$PATH" HOME="$scratch/home" BEEHIVE_CODING_AGENT_DIR="$scratch/agent" DO_NOT_TRACK=1 \
-              "$scratch/extracted/beehive" --version)
-            test "$reported" = "${version#v}"
+            for package_dir in "$scratch/extracted" "$scratch/empty-package"; do
+              reported=$(env -i PATH="$PATH" HOME="$scratch/home" BEEHIVE_CODING_AGENT_DIR="$scratch/agent" DO_NOT_TRACK=1 \
+                BEEHIVE_PACKAGE_DIR="$package_dir" "$scratch/extracted/beehive" --version)
+              test "$reported" = "1.2.3"
+            done
             env -i PATH="$PATH" HOME="$scratch/home" BEEHIVE_CODING_AGENT_DIR="$scratch/agent" DO_NOT_TRACK=1 \
               "$scratch/extracted/beehive" skills --json | jq -e '.skills | length > 0'
           )
@@ -73,6 +76,14 @@ jobs:
             "$scratch/uv/bin/python" -m pip install 'uv==0.12.23'
             export PATH="$scratch/uv/bin:$PATH"
           fi
+          mkdir "$scratch/installer-home"
+          installer_env=(env -i PATH="$PATH" HOME="$scratch/installer-home" TMPDIR="$scratch"
+            BEEHIVE_RUST_PREFIX="$scratch/prefix" BEEHIVE_CODING_AGENT_DIR="$scratch/installer-agent"
+            BEEHIVE_DAEMON_SOCKET="$scratch/install.sock" BEEHIVE_KERNEL_VENV="$scratch/installer-kernel"
+            UV_CACHE_DIR="$scratch/installer-uv-cache" UV_PYTHON_INSTALL_DIR="$scratch/installer-uv-python"
+            DO_NOT_TRACK=1 BEEHIVE_OFFLINE=1)
+          "${installer_env[@]}" sh ./install-rust.sh --archive "$scratch/package/"*.tar.gz --no-daemon
+          test "$("${installer_env[@]}" "$scratch/prefix/bin/beehive" --version)" = "1.2.3"
           TMPDIR=/tmp python3 -B scripts/release/verify_packaged_worker.py "$scratch/extracted/beehive"
           python3 -B scripts/release/verify_packaged_kernel.py "$scratch/extracted/beehive"
       - name: Vulnerability scan
