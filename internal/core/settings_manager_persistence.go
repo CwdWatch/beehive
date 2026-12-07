@@ -105,7 +105,6 @@ func (m *SettingsManager) persistScopeField(scope SettingsScope, field string, v
 			failure = err
 			return nil
 		}
-		migrateSettingsDocument(&document)
 		document.Set(field, value)
 		data, err := json.MarshalIndent(document, "", "  ")
 		if err != nil {
