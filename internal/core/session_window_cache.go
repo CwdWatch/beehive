@@ -16,7 +16,7 @@ import (
 )
 
 // Version 12 invalidates summaries that may have counted rows with null timestamps.
-const windowSnapshotVersion = 12
+const windowSnapshotVersion = 13
 
 type generation struct {
 	Length  uint64 `json:"len"`

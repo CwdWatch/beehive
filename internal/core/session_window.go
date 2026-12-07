@@ -61,8 +61,6 @@ type windowContent struct {
 }
 type windowMessageMeta struct {
 	Role      json.RawMessage `json:"role"`
-	Provider  *string         `json:"provider"`
-	Model     *string         `json:"model"`
 	Usage     json.RawMessage `json:"usage"`
 	Content   json.RawMessage `json:"content"`
 	Timestamp json.RawMessage `json:"timestamp"`
@@ -218,11 +216,20 @@ func (w *backwardWalk) recordOlderPath(meta windowEnvelope, id, text string) boo
 		}
 	}
 	w.expected = meta.ParentID
-	if meta.Message != nil && messageRole != nil && *messageRole == "assistant" && w.model == nil {
-		if meta.Message.Provider == nil || meta.Message.Model == nil {
+	if meta.Type == "message" && meta.Message != nil && messageRole != nil && *messageRole == "assistant" && w.model == nil {
+		var entry types.FileEntry
+		if json.Unmarshal([]byte(text), &entry) != nil {
 			return false
 		}
-		w.model = &[2]string{*meta.Message.Provider, *meta.Message.Model}
+		if !entry.Unknown {
+			var message map[string]json.RawMessage
+			var provider, model string
+			if json.Unmarshal(entry.Fields.Values["message"], &message) != nil ||
+				json.Unmarshal(message["provider"], &provider) != nil || json.Unmarshal(message["model"], &model) != nil {
+				return false
+			}
+			w.model = &[2]string{provider, model}
+		}
 	}
 	return true
 }
