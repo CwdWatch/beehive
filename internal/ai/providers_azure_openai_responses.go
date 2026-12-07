@@ -244,7 +244,9 @@ func runAzureResponses(model Model, input Context, options StreamOptions, reason
 			break
 		}
 		var event map[string]any
-		if json.Unmarshal([]byte(raw), &event) != nil {
+		decoder := json.NewDecoder(strings.NewReader(raw))
+		decoder.UseNumber()
+		if !json.Valid([]byte(raw)) || decoder.Decode(&event) != nil {
 			continue
 		}
 		kind, _ := event["type"].(string)

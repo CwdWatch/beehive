@@ -26,6 +26,23 @@ func TestAzureResponsesStreamPreservesTerminalUsage(t *testing.T) {
 	}
 }
 
+func TestAzureResponsesStreamPreservesLargeIntegerUsage(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte(`data: {"type":"response.completed","response":{"status":"completed","usage":{"input_tokens":9007199254740993,"output_tokens":1,"total_tokens":9007199254740994}}}` + "\n\n"))
+	}))
+	defer server.Close()
+	key := "offline-test"
+	model := Model{ID: "test", Api: APIAzureOpenAIResponses, Provider: "azure-openai-responses", BaseURL: server.URL}
+	_, message := streamEvents(t, (AzureOpenAIResponsesProvider{}).Stream(model, Context{}, &StreamOptions{APIKey: &key}))
+	if message == nil || message.ErrorMessage != nil {
+		t.Fatalf("stream failed: %#v", message)
+	}
+	if message.Usage.Input != 9007199254740993 || message.Usage.TotalTokens != 9007199254740994 {
+		t.Fatalf("usage = %#v", message.Usage)
+	}
+}
+
 func TestAzureResponsesStreamProjectsCachedUsageWithoutTierPricing(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
