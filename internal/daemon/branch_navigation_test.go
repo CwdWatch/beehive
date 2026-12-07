@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -11,6 +12,45 @@ import (
 	"github.com/csmoke66/beehive/internal/core"
 	"github.com/csmoke66/beehive/internal/types"
 )
+
+func TestNavigateEmptyAnchorAfterClearingLeaf(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "history.jsonl")
+	data := `{"type":"session","id":"history","timestamp":"t","cwd":"/work"}` + "\n" + `{"type":"message","id":"","timestamp":"t","message":{"role":"assistant","content":"root"}}` + "\n"
+	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, command := range []string{"worker", "helper"} {
+		t.Run(command, func(t *testing.T) {
+			store, err := OpenSessionFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = store.BranchTo(nil); err != nil {
+				t.Fatal(err)
+			}
+			if command == "worker" {
+				w := NewWorker(WorkerConfig{}, nil)
+				w.Core.Store = store
+				r := w.HandleNavigateTree(context.Background(), json.RawMessage(`{"targetId":""}`))
+				if !r.Success {
+					t.Fatal(responseError(r))
+				}
+				tree := w.HandleGetSessionTree()
+				data, err := json.Marshal(tree)
+				if err != nil || !strings.Contains(string(data), `"leafId":""`) {
+					t.Fatalf("tree lost selected leaf: %s (%v)", data, err)
+				}
+			} else {
+				if _, err := NavigateSessionTree(store, "", nil, "history", false, nil); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if leaf := store.ActiveLeafID(); leaf == nil || *leaf != "" {
+				t.Fatalf("empty anchor not selected: %v", leaf)
+			}
+		})
+	}
+}
 
 func TestPrepareSessionForkAtMessageAndBeforeMessage(t *testing.T) {
 	message := json.RawMessage(`{"role":"user","content":"continue from here"}`)

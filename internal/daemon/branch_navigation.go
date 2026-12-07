@@ -91,7 +91,7 @@ func NavigateSessionTree(store *SessionFile, targetID string, label *string, ses
 		return SessionNavigationResult{}, fmt.Errorf("Entry %s not found", targetID)
 	}
 	oldLeaf := store.LeafID
-	if oldLeaf == targetID {
+	if leaf := store.ActiveLeafID(); leaf != nil && *leaf == targetID {
 		return SessionNavigationResult{Cancelled: false}, nil
 	}
 	newLeaf, editorText := SessionNavigationPoint(target)
@@ -218,7 +218,7 @@ func (w *Worker) HandleGetSessionTree() DaemonResponse {
 		return responseFailure(nil, command, "Session is still initializing", nil)
 	}
 	store := w.Core.Store
-	leaf := optionalString(store.LeafID)
+	leaf := store.ActiveLeafID()
 	if _, windowed := store.windowView(); !windowed {
 		nodes := store.FlatTree()
 		w.Mu.Unlock()
@@ -347,7 +347,7 @@ func (w *Worker) HandleNavigateTree(ctx context.Context, payload json.RawMessage
 	}
 	oldLeaf := store.LeafID
 	sessionID := store.Header.ID
-	if oldLeaf == request.TargetID {
+	if leaf := store.ActiveLeafID(); leaf != nil && *leaf == request.TargetID {
 		w.Mu.Unlock()
 		return responseSuccess(nil, "navigate_tree", map[string]any{"cancelled": false})
 	}
