@@ -29,17 +29,9 @@ func describeWorkflowResult(name string, output json.RawMessage, runErr error, c
 		details["severity"] = "error"
 		details["error"] = runErr.Error()
 	} else {
-		var value any
-		decoder := json.NewDecoder(bytes.NewReader(output))
-		decoder.UseNumber()
-		if decoder.Decode(&value) == nil {
-			var pretty bytes.Buffer
-			encoder := json.NewEncoder(&pretty)
-			encoder.SetEscapeHTML(false)
-			encoder.SetIndent("", "  ")
-			if encoder.Encode(value) == nil {
-				output = bytes.TrimSpace(pretty.Bytes())
-			}
+		var pretty bytes.Buffer
+		if json.Indent(&pretty, output, "", "  ") == nil {
+			output = pretty.Bytes()
 		}
 		formatted := strings.TrimSpace(string(output))
 		text = fmt.Sprintf("Workflow %s\n%s", name, formatted)

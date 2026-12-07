@@ -46,9 +46,9 @@ func TestEnqueueWorkflowContinuationUsesBusyLane(t *testing.T) {
 	}
 }
 
-func TestWorkflowResultTextSortsObjectKeys(t *testing.T) {
+func TestWorkflowResultTextPreservesObjectOrder(t *testing.T) {
 	description := describeWorkflowResult("review", json.RawMessage(`{"z":{"b":2,"a":"<tag>"},"a":9007199254740993}`), nil, "", "")
-	want := "Workflow review\n{\n  \"a\": 9007199254740993,\n  \"z\": {\n    \"a\": \"<tag>\",\n    \"b\": 2\n  }\n}"
+	want := "Workflow review\n{\n  \"z\": {\n    \"b\": 2,\n    \"a\": \"<tag>\"\n  },\n  \"a\": 9007199254740993\n}"
 	if description.Text != want {
 		t.Fatalf("text = %q, want %q", description.Text, want)
 	}
@@ -88,9 +88,11 @@ func TestWorkflowResultEnvelope(t *testing.T) {
 		err         error
 		wantDetails string
 		wantState   string
+		wantOutput  string
 	}{
-		{"success", map[string]any{"record": json.Number("9007199254740993")}, nil, `{"workflow":"fixture","severity":"info","output":{"record":9007199254740993}}`, "completed"},
-		{"cancelled", nil, errors.New("context canceled"), `{"workflow":"fixture","severity":"error","error":"context canceled"}`, "failed"},
+		{"success", map[string]any{"record": json.Number("9007199254740993")}, nil, `{"workflow":"fixture","severity":"info","output":{"record":9007199254740993}}`, "completed", `{"record":9007199254740993}`},
+		{"ordered", json.RawMessage(`{"z":{"b":2,"a":1},"a":[{"y":4,"x":3}]}`), nil, `{"workflow":"fixture","severity":"info","output":{"z":{"b":2,"a":1},"a":[{"y":4,"x":3}]}}`, "completed", `{"z":{"b":2,"a":1},"a":[{"y":4,"x":3}]}`},
+		{"cancelled", nil, errors.New("context canceled"), `{"workflow":"fixture","severity":"error","error":"context canceled"}`, "failed", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			worker := &Worker{Core: NewSessionCore("session")}
@@ -124,7 +126,7 @@ func TestWorkflowResultEnvelope(t *testing.T) {
 			if err := json.Unmarshal(status, &envelope); err != nil {
 				t.Fatal(err)
 			}
-			if envelope.State != tc.wantState || (tc.err == nil && string(envelope.Output) != `{"record":9007199254740993}`) || (tc.err != nil && envelope.Error != tc.err.Error()) {
+			if envelope.State != tc.wantState || (tc.err == nil && string(envelope.Output) != tc.wantOutput) || (tc.err != nil && envelope.Error != tc.err.Error()) {
 				t.Fatalf("status: %s", status)
 			}
 		})
