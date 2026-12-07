@@ -85,14 +85,11 @@ func (s *AgentCronScheduler) Stop() {
 	s.timerMu.Lock()
 	cancel := s.cancel
 	s.cancel = nil
-	done := s.timerDone
 	s.timerDone = nil
 	s.timerMu.Unlock()
 	if cancel != nil {
+		// A hook may ignore cancellation; stopping the timer must not wait for it.
 		cancel()
-	}
-	if done != nil {
-		<-done
 	}
 }
 func (s *AgentCronScheduler) Wake() {

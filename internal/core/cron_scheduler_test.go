@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 type cronSchedulerTestHooks struct {
@@ -86,5 +87,48 @@ func TestAgentCronSchedulerRunsClaimedJobAndEndsDispatch(t *testing.T) {
 	}
 	if len(jobs) != 1 || jobs[0].ID != job.ID || jobs[0].Status != JobStatusCompleted || jobs[0].RunCount != 1 {
 		t.Fatalf("unexpected recorded job state: %+v", jobs)
+	}
+}
+
+type blockingCronHooks struct {
+	now     uint64
+	started chan struct{}
+	release chan struct{}
+}
+
+func (h *blockingCronHooks) Now() uint64 { return h.now }
+func (h *blockingCronHooks) RunJob(context.Context, *AgentCronJob) (*string, error) {
+	close(h.started)
+	<-h.release
+	return nil, nil
+}
+
+func TestCronSchedulerStopDoesNotWaitForBlockedJob(t *testing.T) {
+	const now uint64 = 1_700_000_000_000
+	createdAt := now - 60_000
+	store := NewAgentCronJobStore(filepath.Join(t.TempDir(), "jobs.json"))
+	_, err := store.Create(CreateAgentCronJobInput{
+		ActiveSessionID: "live-1", SessionID: "session-1", SessionFile: "/work/session.jsonl", Cwd: "/work",
+		Prompt: "tick", ScheduleText: "in 1m", Now: &createdAt,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hooks := &blockingCronHooks{now: now, started: make(chan struct{}), release: make(chan struct{})}
+	scheduler := NewAgentCronScheduler(store, hooks)
+	scheduler.Start()
+	done := scheduler.timerDone
+	defer func() { scheduler.Stop(); close(hooks.release); <-done }()
+	select {
+	case <-hooks.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("job did not start")
+	}
+	stopped := make(chan struct{})
+	go func() { scheduler.Stop(); close(stopped) }()
+	select {
+	case <-stopped:
+	case <-time.After(time.Second):
+		t.Fatal("Stop waited for blocked job")
 	}
 }
