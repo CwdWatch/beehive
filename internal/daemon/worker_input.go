@@ -910,7 +910,7 @@ func (w *Worker) HandleShutdown(ctx context.Context, payload json.RawMessage) Da
 	}
 	w.Mu.Lock()
 	core := w.Core
-	interrupted := core.Busy && !core.AbortRequested && !core.TurnCompleted
+	w.shutdownInterrupted = w.shutdownInterrupted || (core.Busy && !core.AbortRequested && !core.TurnCompleted)
 	core.ShutdownRequested = true
 	core.AbortRequested = true
 	cancel := w.turnCancel
@@ -948,9 +948,10 @@ func (w *Worker) HandleShutdown(ctx context.Context, payload json.RawMessage) Da
 	if err := w.stop(ctx); err != nil {
 		return fail(err.Error())
 	}
-	if request.DaemonShutdown && interrupted {
+	if request.DaemonShutdown {
 		w.Mu.Lock()
-		continueTurn := !w.Core.TurnCancelled && !w.Core.TurnCompleted
+		continueTurn := w.shutdownInterrupted && !w.Core.TurnCancelled && !w.Core.TurnCompleted
+		w.shutdownInterrupted = false
 		if continueTurn {
 			w.Core.Steering = append([]QueuedItem{{Message: restartContinuationPrompt, Priority: PriorityHuman, Policy: TurnDirect}}, w.Core.Steering...)
 		}
