@@ -240,8 +240,8 @@ func TestWorkerPrivateResponseUsesRustCommandField(t *testing.T) {
 	if err := json.Unmarshal(frame.Payload, &fields); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := fields["type"]; ok {
-		t.Fatalf("private response payload used type field: %s", frame.Payload)
+	if string(fields["type"]) != `"response"` {
+		t.Fatalf("private response payload missing response type: %s", frame.Payload)
 	}
 	var payload struct {
 		ID      string `json:"id"`
