@@ -41,6 +41,18 @@ func TestLoadHarnessStateSkipsInvalidRecordsIndependently(t *testing.T) {
 	}
 }
 
+func TestLoadHarnessStateSkipsRefinementsWithNullChanges(t *testing.T) {
+	dir := t.TempDir()
+	data := []byte(`{"refinements":[{"id":"bad","trigger":"test","changes":[null],"evidence":"","outcome":"","created_at":"now"},{"id":"good","trigger":"test","changes":["updated"],"evidence":"","outcome":"","created_at":"now"}]}`)
+	if err := os.WriteFile(GetHarnessStatePath(dir), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	got := LoadHarnessState(dir, HarnessScopeLocal).Refinements
+	if len(got) != 1 || got[0].ID != "good" {
+		t.Fatalf("expected only valid refinement, got %+v", got)
+	}
+}
+
 func TestWorkflowMemoryReadAndVersionedRewrite(t *testing.T) {
 	dir := t.TempDir()
 	state := EmptyHarnessState()

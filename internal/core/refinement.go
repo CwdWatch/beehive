@@ -180,7 +180,20 @@ func LoadHarnessState(dir string, scope HarnessScope) HarnessState {
 	if json.Unmarshal(document["refinements"], &refinements) == nil {
 		for _, raw := range refinements {
 			var event HarnessRefinementEvent
-			if harnessRequiredFields(raw, "id", "trigger", "changes", "evidence", "outcome", "created_at") && json.Unmarshal(raw, &event) == nil {
+			var fields struct {
+				Changes []json.RawMessage `json:"changes"`
+			}
+			if !harnessRequiredFields(raw, "id", "trigger", "changes", "evidence", "outcome", "created_at") || json.Unmarshal(raw, &event) != nil || json.Unmarshal(raw, &fields) != nil {
+				continue
+			}
+			valid := true
+			for _, change := range fields.Changes {
+				if bytes.Equal(bytes.TrimSpace(change), []byte("null")) {
+					valid = false
+					break
+				}
+			}
+			if valid {
 				state.Refinements = append(state.Refinements, event)
 			}
 		}
