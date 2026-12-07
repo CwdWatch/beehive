@@ -94,6 +94,9 @@ func loadMCPServers(m map[string]json.RawMessage) (map[string]json.RawMessage, e
 			return nil, fmt.Errorf("the mcpServers setting must be a JSON object")
 		}
 	}
+	if out == nil {
+		out = map[string]json.RawMessage{}
+	}
 	return out, nil
 }
 

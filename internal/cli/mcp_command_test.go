@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 )
 
@@ -27,6 +28,32 @@ func TestMCPAddUsesProvidedServerName(t *testing.T) {
 	want := map[string]MCPHTTPConfig{"example": {Type: "http", URL: "https://example.com/"}}
 	if len(settings.Servers) != 1 || settings.Servers["example"] != want["example"] {
 		t.Fatalf("servers = %#v, want %#v", settings.Servers, want)
+	}
+}
+
+func TestMCPAddNullServersPreservesExplicitEmptySettings(t *testing.T) {
+	d := t.TempDir()
+	t.Setenv(EnvAgentDir, d)
+	p := filepath.Join(d, "settings.json")
+	if e := os.WriteFile(p, []byte(`{"mcpServers":null,"other":{"empty":"","zero":0,"disabled":false,"list":[],"object":{}}}`), 0600); e != nil {
+		t.Fatal(e)
+	}
+	if code := RunMCPManagementCommand([]string{"add", "sample", "--", "server", ""}); code != 0 {
+		t.Fatalf("code %d", code)
+	}
+	b, e := os.ReadFile(p)
+	if e != nil {
+		t.Fatal(e)
+	}
+	var got, want any
+	if e = json.Unmarshal(b, &got); e != nil {
+		t.Fatal(e)
+	}
+	if e = json.Unmarshal([]byte(`{"mcpServers":{"sample":{"type":"stdio","command":"server","args":[""]}},"other":{"empty":"","zero":0,"disabled":false,"list":[],"object":{}}}`), &want); e != nil {
+		t.Fatal(e)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %s", b)
 	}
 }
 
