@@ -15,6 +15,8 @@ func TestBilledModelUsageRequiredFields(t *testing.T) {
 		name, kind, line string
 		want             *BilledRow
 	}{
+		{"unknown nested case variant", "custom", `{"customType":"model_usage","data":{"provider":"provider","modelId":"model","usage":{"input":2,"totalTokens":2},"Usage":"ignored"}}`, want},
+		{"unknown case variant", "compaction", `{"usage":{"input":2},"Usage":"ignored"}`, &BilledRow{Usage: types.Usage{Input: 2}}},
 		{"valid", "custom", `{"customType":"model_usage","data":{"provider":"provider","modelId":"model","usage":{"input":2,"totalTokens":2}}}`, want},
 		{"missing usage", "custom", `{"customType":"model_usage","data":{"provider":"provider","modelId":"model"}}`, nil},
 		{"null usage", "custom", `{"customType":"model_usage","data":{"provider":"provider","modelId":"model","usage":null}}`, nil},

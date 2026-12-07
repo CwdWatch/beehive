@@ -69,6 +69,47 @@ type billedFields struct {
 	} `json:"data"`
 }
 
+// UnmarshalJSON matches serde's case-sensitive field names, including in data.
+func (f *billedFields) UnmarshalJSON(data []byte) error {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return err
+	}
+	var value billedFields
+	for key, dst := range map[string]any{
+		"customType": &value.CustomType, "usage": &value.Usage,
+		"provider": &value.Provider, "modelId": &value.ModelID,
+	} {
+		if raw, ok := fields[key]; ok {
+			if err := json.Unmarshal(raw, dst); err != nil {
+				return err
+			}
+		}
+	}
+	if raw, ok := fields["data"]; ok && string(raw) != "null" {
+		var nested map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &nested); err != nil {
+			return err
+		}
+		value.Data = &struct {
+			Usage    *ScanUsage `json:"usage"`
+			Provider *string    `json:"provider"`
+			ModelID  *string    `json:"modelId"`
+		}{}
+		for key, dst := range map[string]any{
+			"usage": &value.Data.Usage, "provider": &value.Data.Provider, "modelId": &value.Data.ModelID,
+		} {
+			if field, ok := nested[key]; ok {
+				if err := json.Unmarshal(field, dst); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	*f = value
+	return nil
+}
+
 func makeBilledRow(u ScanUsage, provider, model string) *BilledRow {
 	row := &BilledRow{Usage: types.Usage{Input: u.Input, Output: u.Output, CacheRead: u.CacheRead, CacheWrite: u.CacheWrite, TotalTokens: u.TotalTokens, Cost: u.Cost}}
 	if provider != "" && model != "" {
