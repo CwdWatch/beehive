@@ -32,6 +32,8 @@ REQUIRED_FILES = (
     *CATALOG_FILES,
     "beehive-runtime/pyproject.toml",
     "beehive-runtime/src/rlm/repl.py",
+    "beehive-runtime/src/rlm/bash.py",
+    "beehive-runtime/src/rlm/factory.py",
 )
 REQUIRED_DIRS = ("beehive-runtime/src/rlm", "skills", "workflows", "plugins")
 

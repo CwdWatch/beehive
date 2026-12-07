@@ -77,7 +77,7 @@ class GoAssetPromotion(unittest.TestCase):
             self.entries.append(entry)
 
     def write_archive(self, archive, binary, *, include_runtime=True, version=None,
-                      model_catalog=b"{}", mcp_catalog=b"{}"):
+                      model_catalog=b"{}", mcp_catalog=b"{}", omit_module=None):
         with tarfile.open(archive, "w:gz") as tar:
             for folder in ("beehive-runtime", "beehive-runtime/src", "beehive-runtime/src/rlm",
                            "skills", "workflows", "plugins"):
@@ -92,7 +92,11 @@ class GoAssetPromotion(unittest.TestCase):
                 "models.bundled.json": model_catalog,
                 "mcp-services.bundled.json": mcp_catalog,
                 "beehive-runtime/pyproject.toml": b"[project]",
+                "beehive-runtime/src/rlm/bash.py": b"# fixture bash",
+                "beehive-runtime/src/rlm/factory.py": b"# fixture factory",
             }
+            if omit_module:
+                del files[f"beehive-runtime/src/rlm/{omit_module}.py"]
             if include_runtime:
                 files["beehive-runtime/src/rlm/repl.py"] = b"# fixture runtime"
             for name, data in files.items():
@@ -107,7 +111,9 @@ class GoAssetPromotion(unittest.TestCase):
         name = entry["file"]
         binary = fixture_binary(entry["target"])
         cases = [({"include_runtime": False}, "missing release file.*repl.py"),
-                 ({"version": "1.2.2"}, "package.json does not match")]
+                 ({"version": "1.2.2"}, "package.json does not match"),
+                 ({"omit_module": "bash"}, "missing release file.*bash.py"),
+                 ({"omit_module": "factory"}, "missing release file.*factory.py")]
         for sequence, (changes, message) in enumerate(cases):
             with self.subTest(changes=changes):
                 output = self.output.with_name(f"invalid-{sequence}")

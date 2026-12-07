@@ -80,6 +80,8 @@ class SyntheticRepo:
         (kernel / "src" / "rlm").mkdir(parents=True)
         (kernel / "pyproject.toml").write_text("[project]\nname='rlm'\n")
         (kernel / "src" / "rlm" / "repl.py").write_text("# repl\n")
+        for module in ("bash", "factory"):
+            (kernel / "src" / "rlm" / f"{module}.py").write_text("# fixture\n")
         printed = version if sha is None else f"{version}-continuous.{sha}"
         (runtime / "src" / "repl.py").write_text("# repl\n")
         source = root / "beehive.c"
