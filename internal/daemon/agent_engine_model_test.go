@@ -12,6 +12,25 @@ import (
 	"github.com/csmoke66/beehive/internal/types"
 )
 
+func TestDaemonSwitchModelRefreshesLiveBoundary(t *testing.T) {
+	model := types.Model{ID: "next", Name: "Next", Provider: "fixture", Api: "openai-completions", ContextWindow: 12000}
+	boundary := core.NewTurnBoundaryRequests()
+	boundary.Bind(core.TurnBoundaryRuntime{ModelInfo: core.ModelInfo{ID: "previous"}})
+	built := &core.SessionEngine{TurnBoundary: boundary}
+	engine := &AgentSessionEngine{
+		modelSelection: NewModelSelectionState(EngineModelSelection{}),
+		modelRegistry:  core.NewModelRegistry([]types.Model{model}, nil),
+		coreState:      CoreSessionState{state: coreBuilt, handles: BuiltHandlesOf(built)},
+	}
+	if !engine.SwitchModel(EngineModelSelection{Provider: &model.Provider, Model: &model.ID}) {
+		t.Fatal("daemon rejected the replacement model")
+	}
+	got := boundary.Bound()
+	if got.ModelInfo.ID != model.ID || got.ModelInfo.Provider != model.Provider || got.ContextWindow == nil || *got.ContextWindow != model.ContextWindow {
+		t.Fatalf("live boundary still has stale model facts: %+v", got)
+	}
+}
+
 func TestResolveModelAcceptsQualifiedSelectorWithExplicitProvider(t *testing.T) {
 	model := types.Model{ID: "example-v2", Name: "Example", Provider: "provider", Api: "openai-completions"}
 	engine := &AgentSessionEngine{

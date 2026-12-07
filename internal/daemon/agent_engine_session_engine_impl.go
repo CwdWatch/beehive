@@ -864,6 +864,9 @@ func (e *AgentSessionEngine) SwitchModel(selection EngineModelSelection) bool {
 			return false
 		}
 	}
+	if handles := e.LiveHandles(); handles != nil && handles.Session != nil && handles.Session.TurnBoundary != nil {
+		handles.Session.UpdateModelFacts(&model)
+	}
 	if e.children != nil {
 		e.children.SetModel(model.Provider + "/" + model.ID)
 	}
