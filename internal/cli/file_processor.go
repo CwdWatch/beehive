@@ -70,7 +70,7 @@ func ProcessFileArguments(args []string, cwd string, autoResize bool) (Processed
 			p.Images = append(p.Images, ImageContent{imageData, mime})
 			p.Text += fmt.Sprintf("<file name=\"%s\"></file>\n", path)
 		} else {
-			p.Text += fmt.Sprintf("<file name=\"%s\">\n%s\n</file>\n", path, strings.ToValidUTF8(string(b), "�"))
+			p.Text += fmt.Sprintf("<file name=\"%s\">\n%s\n</file>\n", path, rustLossyUTF8(b))
 		}
 	}
 	return p, nil

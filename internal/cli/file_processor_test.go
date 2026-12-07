@@ -67,3 +67,19 @@ func TestProcessFileArgumentsSniffsAndEncodesImages(t *testing.T) {
 		t.Fatalf("missing image file marker: %q", got.Text)
 	}
 }
+
+func TestProcessFileArgumentsLossyUTF8MatchesRust(t *testing.T) {
+	cwd := t.TempDir()
+	path := filepath.Join(cwd, "invalid.txt")
+	if err := os.WriteFile(path, []byte{'A', 0xff, 0xfe, 'B', 0xe2, 0x82, 'C', 0xe2, 0x82}, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := ProcessFileArguments([]string{path}, cwd, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := fmt.Sprintf("<file name=\"%s\">\nA��B�C�\n</file>\n", path)
+	if got.Text != want {
+		t.Fatalf("file text = %q, want %q", got.Text, want)
+	}
+}

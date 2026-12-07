@@ -88,6 +88,18 @@ loop:
 	if expired {
 		_, _ = io.WriteString(os.Stderr, "stdin did not close within "+strconv.FormatUint(idleTimeoutMs, 10)+"ms; continuing without waiting for more piped input\n")
 	}
+	s := strings.TrimSpace(rustLossyUTF8(data))
+	if s == "" {
+		return nil
+	}
+	return &s
+}
+
+// rustLossyUTF8 replaces each invalid UTF-8 sequence the way Rust does.
+func rustLossyUTF8(data []byte) string {
+	if utf8.Valid(data) {
+		return string(data)
+	}
 	var decoded strings.Builder
 	for len(data) > 0 {
 		r, size := utf8.DecodeRune(data)
@@ -110,9 +122,5 @@ loop:
 		decoded.WriteRune(r)
 		data = data[size:]
 	}
-	s := strings.TrimSpace(decoded.String())
-	if s == "" {
-		return nil
-	}
-	return &s
+	return decoded.String()
 }
