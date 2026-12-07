@@ -265,7 +265,7 @@ export function handleFrame(frame: Frame): void {
   }
   if (frameSession && frameSession !== resolveSessionId(activeSessionId)) return;
   if (attach === "attaching" || resyncing) {
-    if (frame.type === "session_event" || frame.type === "side_question_event") pendingFrames.push(frame);
+    if (frame.type === "session_event" || frame.type === "side_question_event" || frame.type === "session_closed" || frame.type === "session_detached") pendingFrames.push(frame);
     return;
   }
   switch (frame.type) {

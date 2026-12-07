@@ -9,6 +9,8 @@ vi.stubGlobal("history", { replaceState: vi.fn() });
 
 let known = new Set<string>();
 let releaseOlder: (() => void) | null = null;
+let holdAttach = false;
+let releaseAttach: (() => void) | null = null;
 const received: any[] = [];
 class FakeSocket {
   static OPEN = 1;
@@ -33,7 +35,9 @@ class FakeSocket {
     if (id_ && !known.has(id_)) return this.reply({ type: "response", id, success: false, error: `Unknown active session: ${id_}` });
     if (command.type === "attach") {
       const history = id_ === "paged-id" ? { historyBeforeEntryId: "e1", messages: [{ role: "user", content: "new" }] } : { messages: [] };
-      return ok({ snapshot: { state: { sessionFile: "/s/a.jsonl", cwd: "/work" }, ...history }, activeSessionId: id_ });
+      const reply = () => ok({ snapshot: { state: { sessionFile: "/s/a.jsonl", cwd: "/work" }, ...history }, activeSessionId: id_ });
+      if (holdAttach) { releaseAttach = reply; return; }
+      return reply();
     }
     if (command.type === "get_messages") {
       releaseOlder = () => ok({ messages: [{ role: "user", content: "old" }], more: false });
@@ -46,7 +50,7 @@ vi.stubGlobal("WebSocket", FakeSocket);
 
 import { wire } from "../wire";
 import { resolveSessionId } from "../wire/sessionIds";
-import { attachSession, loadOlder, reconnectSession, useChat } from "./store";
+import { attachSession, handleFrame, loadOlder, reconnectSession, useChat } from "./store";
 
 const creates = () => received.filter((c) => c.type === "create").map((c) => c.sessionPath);
 
@@ -121,6 +125,22 @@ describe("the wire and chat store under races", () => {
     expect(useChat.getState().data.messages).toBe(before);
     await pending;
     expect(useChat.getState()).toMatchObject({ attach: "ready", activeSessionId: "paged-id" });
+  });
+
+  it("keeps a session closure received during reconnect", async () => {
+    known = new Set(["paged-id"]);
+    await attachSession("paged-id");
+    const offFrame = wire.onFrame(handleFrame);
+    holdAttach = true;
+    const pending = reconnectSession("paged-id");
+    await vi.waitFor(() => expect(releaseAttach).not.toBeNull());
+    (wire as any).socket.reply({ type: "session_closed", activeSessionId: "paged-id", reason: "stopped" });
+    holdAttach = false;
+    releaseAttach!();
+    releaseAttach = null;
+    await pending;
+    offFrame();
+    expect(useChat.getState().attach).toBe("closed");
   });
 
   it("drops older messages that arrive after the page switched sessions", async () => {
