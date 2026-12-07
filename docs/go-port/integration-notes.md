@@ -63,6 +63,8 @@ commit IDs identify the tested snapshots; later changes require a fresh run.
 
 ### CLI and environment
 
+- [x] Batch101 compared 66 exact CLI vectors against prebuilt Rust and Go
+  0.10.5 binaries. This records the tested binaries, not release-candidate coverage.
 - [x] Local Linux x86-64: the extracted package at `1a8fcc90d` reported its
   version and exposed bundled skills. The source-export rehearsal at `43be0a8d4`
   also built and packaged without Rust inputs (see Go-only source rehearsal above).
@@ -94,7 +96,9 @@ commit IDs identify the tested snapshots; later changes require a fresh run.
 
 - [x] Local Linux x86-64: both packaged verifiers passed at `197342182`. Both
   browser scripts passed at `1a8fcc90d`, including browser-owned `--no-session`
-  and direct and alternate saved-session continuation. At `d9c92f08b`,
+  and direct and alternate saved-session continuation. Chromium restart,
+  no-session, direct, and alternate checks also passed at `ad1f7ef66`.
+  At `d9c92f08b`,
   `web/e2e/restart.mjs` timed out once, then passed a diagnostic run and an
   unmodified rerun.
 - [ ] Rerun both packaged verifiers and both browser scripts on the release
@@ -108,7 +112,8 @@ commit IDs identify the tested snapshots; later changes require a fresh run.
 - [x] Local Linux x86-64: at `c38b2569e`, the checksum-verified Rust-free source
   archive passed vet, tests, and build. At `1a8fcc90d`, a checksum-verified
   Rust-free source archive built a package that passed the smoke checks above.
-  Cross-builds passed, but are not native execution evidence.
+  Cross-builds passed, but are not native execution evidence. A later Rust-free
+  package rehearsal was recorded at `ba1e10e53`.
 - [x] The seven asset moves listed above are applied. `.github/workflows/ci.yml`
   assembles and verifies a Rust-free source archive; `.github/workflows/release.yml`
   configures `verify-native` for four targets and makes `promote` depend on it.
