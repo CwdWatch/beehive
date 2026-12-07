@@ -93,6 +93,25 @@ func TestParsePluginsCatalogAcceptsReadOnlyPrimeAliases(t *testing.T) {
 	}
 }
 
+func TestMcpSetupStatusRequired(t *testing.T) {
+	for _, tc := range []struct {
+		input string
+		valid bool
+	}{
+		{`{}`, false},
+		{`{"status":null}`, false},
+		{`{"status":"bogus"}`, false},
+		{`{"status":"ready"}`, true},
+		{`{"status":"requires-setup"}`, true},
+	} {
+		var setup McpServiceSetup
+		err := json.Unmarshal([]byte(tc.input), &setup)
+		if (err == nil) != tc.valid {
+			t.Errorf("unmarshal %s: error = %v, valid = %v", tc.input, err, tc.valid)
+		}
+	}
+}
+
 func TestMcpSetupReadinessJSON(t *testing.T) {
 	for _, tc := range []struct {
 		input string

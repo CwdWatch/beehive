@@ -321,6 +321,9 @@ func (s *McpServiceSetup) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &value); err != nil {
 		return err
 	}
+	if value.Status != SetupReady && value.Status != SetupRequiresSetup {
+		return fmt.Errorf("invalid or missing setup status %q", value.Status)
+	}
 	*s = McpServiceSetup(value)
 	return nil
 }
