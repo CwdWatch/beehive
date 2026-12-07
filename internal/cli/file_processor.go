@@ -2,9 +2,11 @@ package cli
 
 import (
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
+	"syscall"
 
 	"github.com/csmoke66/beehive/internal/core"
 )
@@ -50,7 +52,14 @@ func ProcessFileArguments(args []string, cwd string, autoResize bool) (Processed
 		}
 		b, e := os.ReadFile(path)
 		if e != nil {
-			return p, FileProcessingError{fmt.Sprintf("Error: Could not read file %s: %v", path, e)}
+			message := e.Error()
+			var errno syscall.Errno
+			if errors.As(e, &errno) {
+				message = errno.Error()
+				message = strings.ToUpper(message[:1]) + message[1:]
+				message = fmt.Sprintf("%s (os error %d)", message, errno)
+			}
+			return p, FileProcessingError{fmt.Sprintf("Error: Could not read file %s: %s", path, message)}
 		}
 		if mime := sniffImage(b); mime != "" {
 			imageData := base64.StdEncoding.EncodeToString(b)

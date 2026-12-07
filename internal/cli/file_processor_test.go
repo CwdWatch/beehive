@@ -6,8 +6,18 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 )
+
+func TestProcessFileArgumentsDirectoryDiagnostic(t *testing.T) {
+	cwd := t.TempDir()
+	_, err := ProcessFileArguments([]string{cwd}, cwd, true)
+	want := fmt.Sprintf("Error: Could not read file %s: Is a directory (os error %d)", cwd, syscall.EISDIR)
+	if err == nil || err.Error() != want {
+		t.Fatalf("error = %v, want %s", err, want)
+	}
+}
 
 func TestProcessFileArgumentsResolvesRelativeTextPaths(t *testing.T) {
 	cwd := t.TempDir()
