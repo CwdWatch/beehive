@@ -201,6 +201,31 @@ func TestAzureResponsesToolCallCompletion(t *testing.T) {
 	}
 }
 
+func TestAzureResponsesOrdinaryTextEventOrder(t *testing.T) {
+	fixture := []string{
+		`{"type":"response.created","response":{"id":"resp-1"}}`,
+		`{"type":"response.output_item.added","output_index":0,"item":{"type":"message","id":"m1","content":[]}}`,
+		`{"type":"response.content_part.added","output_index":0,"part":{"type":"output_text","text":""}}`,
+		`{"type":"response.output_text.delta","output_index":0,"delta":"hello"}`,
+		`{"type":"response.output_item.done","output_index":0,"item":{"type":"message","id":"m1","content":[{"type":"output_text","text":"hello"}]}}`,
+		`{"type":"response.completed","response":{"id":"resp-1","status":"completed"}}`,
+	}
+	previous := http.DefaultClient
+	defer func() { http.DefaultClient = previous }()
+	http.DefaultClient = &http.Client{Transport: azureRoundTripFunc(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader("data: " + strings.Join(fixture, "\n\ndata: ") + "\n\n")), Header: make(http.Header)}, nil
+	})}
+	key := "offline-test"
+	model := Model{ID: "test", Api: APIAzureOpenAIResponses, Provider: "azure-openai-responses", BaseURL: "https://example.invalid"}
+	events, message := streamEvents(t, (AzureOpenAIResponsesProvider{}).Stream(model, Context{}, &StreamOptions{APIKey: &key}))
+	if want := []string{"start", "text_start", "text_delta", "text_end"}; !reflect.DeepEqual(events, want) {
+		t.Fatalf("event order = %v, want %v", events, want)
+	}
+	if message == nil || len(message.Content) != 1 || message.Content[0].Text == nil || message.Content[0].Text.Text != "hello" {
+		t.Fatalf("message = %#v", message)
+	}
+}
+
 func TestAzureResponsesInterleavedTextAndTool(t *testing.T) {
 	fixture := []string{
 		`{"type":"response.output_item.added","output_index":0,"item":{"type":"message","id":"m1","content":[]}}`,

@@ -232,6 +232,7 @@ func runAzureResponses(model Model, input Context, options StreamOptions, reason
 	message := InitialAssistantMessage(APIAzureOpenAIResponses, model.Provider, model.ID)
 	processor := NewResponsesStreamProcessor(model, writer)
 	processor.output = &message
+	processor.Start()
 	var accumulated strings.Builder
 	for {
 		scanned := scan.Scan()
