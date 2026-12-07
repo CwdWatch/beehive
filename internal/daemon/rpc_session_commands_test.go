@@ -62,6 +62,30 @@ func TestRPCSessionStringResponses(t *testing.T) {
 	}
 }
 
+func TestRPCGetMessagesEmptyWireShape(t *testing.T) {
+	manager := core.NewSessionManager(t.TempDir())
+	engine := &core.SessionEngine{Session: &core.AgentSession{Agent: agent.NewAgent(agent.AgentOptions{}), Session: manager}}
+	writer := NewLineWriter(&bytes.Buffer{})
+	defer writer.Close()
+	session := NewRPCSession(&RPCEngineHandle{Engine: engine}, nil, writer)
+	defer session.FireShutdown()
+	response := handleRPCCommand(context.Background(), &RPCState{Session: session}, RPCCommand{Command: "get_messages"})
+	raw, err := json.Marshal(response)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got, want any
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal([]byte(`{"type":"response","command":"get_messages","success":true,"data":{"messages":[]}}`), &want); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("response = %s, want empty messages array", raw)
+	}
+}
+
 func TestRPCGetCommandsWireShape(t *testing.T) {
 	manager := core.NewSessionManager(t.TempDir())
 	engine := &core.SessionEngine{Session: &core.AgentSession{Agent: agent.NewAgent(agent.AgentOptions{}), Session: manager}}

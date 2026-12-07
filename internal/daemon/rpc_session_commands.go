@@ -111,6 +111,9 @@ func rpcSessionCommand(ctx context.Context, state *RPCState, command RPCCommand)
 		return ok(RPCResponseData{Present: true, Value: map[string]any{"messages": rows}})
 	case "get_messages":
 		messages := handle.Engine.Session.Agent.State().Messages
+		if messages == nil {
+			return ok(RPCResponseData{Present: true, Value: map[string]any{"messages": []any{}}})
+		}
 		return ok(RPCResponseData{Present: true, Value: map[string]any{"messages": messages}})
 	case "get_last_assistant_text":
 		messages := handle.Engine.Session.Agent.State().Messages
