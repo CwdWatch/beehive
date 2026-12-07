@@ -215,6 +215,15 @@ func ApplyWorkflowMemories(dir string, scope HarnessScope, output any) (string, 
 	if len(trimmed) == 0 || trimmed[0] != '[' {
 		return "", errors.New("workflow memory output must be an array of memory records")
 	}
+	var rawRewrites []json.RawMessage
+	if err := json.Unmarshal(data, &rawRewrites); err != nil {
+		return "", fmt.Errorf("workflow memory output must be an array of memory records: %w", err)
+	}
+	for _, raw := range rawRewrites {
+		if !harnessRequiredFields(raw, "scope", "id", "version", "title", "content", "path") {
+			return "", errors.New("workflow memory output must contain all required fields")
+		}
+	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
 	var rewrites []WorkflowMemory

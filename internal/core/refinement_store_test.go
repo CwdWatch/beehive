@@ -53,6 +53,30 @@ func TestLoadHarnessStateSkipsRefinementsWithNullChanges(t *testing.T) {
 	}
 }
 
+func TestWorkflowMemoryRewriteRejectsMissingRequiredFields(t *testing.T) {
+	dir := t.TempDir()
+	state := EmptyHarnessState()
+	entry := testStoreEntry("memory", nil)
+	entry.Version = 0
+	state.Entries[RefinementKindMemory][entry.ID] = entry
+	path, err := SaveHarnessState(dir, state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	output := []map[string]any{{"scope": "local", "id": "memory", "title": "changed", "content": "content", "path": "general"}}
+	if _, err := ApplyWorkflowMemories(dir, HarnessScopeLocal, output); err == nil {
+		t.Fatal("accepted rewrite missing version")
+	}
+	after, err := os.ReadFile(path)
+	if err != nil || string(after) != string(before) {
+		t.Fatalf("state changed: %v", err)
+	}
+}
+
 func TestWorkflowMemoryReadAndVersionedRewrite(t *testing.T) {
 	dir := t.TempDir()
 	state := EmptyHarnessState()
