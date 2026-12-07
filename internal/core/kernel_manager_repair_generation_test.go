@@ -17,7 +17,16 @@ func TestRetiredBootstrapDoesNotAffectReplacement(t *testing.T) {
 			i.guarded.pendingRebootstrap = true
 			entered := make(chan struct{})
 			release := make(chan struct{})
-			i.writeProtocolFrame = func(json.RawMessage) error {
+			i.writeProtocolFrame = func(raw json.RawMessage) error {
+				var frame struct {
+					Type string `json:"type"`
+				}
+				if err := json.Unmarshal(raw, &frame); err != nil {
+					return err
+				}
+				if frame.Type != "execute" {
+					return nil
+				}
 				close(entered)
 				<-release
 				return nil
