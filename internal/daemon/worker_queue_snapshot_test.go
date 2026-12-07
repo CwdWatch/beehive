@@ -5,6 +5,25 @@ import (
 	"testing"
 )
 
+func TestQueueRestoreNullPriorityUsesLegacyDefaults(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		custom json.RawMessage
+		want   QueuePriority
+	}{
+		{name: "plain", want: PriorityHuman},
+		{name: "custom", custom: json.RawMessage(`{"role":"custom","customType":"notice"}`), want: PriorityBackground},
+		{name: "null custom", custom: json.RawMessage(`null`), want: PriorityHuman},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			item := queueItemFromRecord(WorkerQueueItemRecord{Priority: json.RawMessage(`null`), CustomMessage: tc.custom})
+			if item.Priority != tc.want {
+				t.Fatalf("priority = %v, want %v", item.Priority, tc.want)
+			}
+		})
+	}
+}
+
 func TestQueueSnapshotRoundTripKeepsOrderAndRecoveryFields(t *testing.T) {
 	preview, key, admission := "label", "cron:1", "transient"
 	core := NewSessionCore("active")
