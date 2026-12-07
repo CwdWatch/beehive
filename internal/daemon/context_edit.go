@@ -217,28 +217,34 @@ func applyEditedContext(store *SessionFile, messages []json.RawMessage, parsed [
 	}
 	rest = append([]json.RawMessage(nil), rest...)
 	for i, message := range rest {
-		if parsed[i].Role != "assistant" {
+		if parsed[i].Role != "assistant" && parsed[i].Role != "toolResult" {
 			continue
 		}
 		var typed types.Message
 		if err := json.Unmarshal(message, &typed); err != nil {
-			return false, fmt.Errorf("Invalid assistant message: %w", err)
+			return false, fmt.Errorf("Invalid %s message: %w", parsed[i].Role, err)
 		}
 		var object types.OrderedObject
 		if err := json.Unmarshal(message, &object); err != nil {
 			return false, err
 		}
-		// The block codec treats type as a discriminator. Here it is an extra field.
+		// The flat codec treats type as a discriminator. Here it is an extra field.
+		var extraFields *types.OrderedObject
+		if typed.Assistant != nil {
+			extraFields = &typed.Assistant.Rest
+		} else {
+			extraFields = &typed.ToolResult.Rest
+		}
 		if _, present := object.Values["type"]; present {
 			extras := types.NewOrderedObject()
 			for _, key := range object.Keys {
-				if _, extra := typed.Assistant.Rest.Values[key]; extra || key == "type" {
+				if _, extra := extraFields.Values[key]; extra || key == "type" {
 					extras.Set(key, object.Values[key])
 				}
 			}
-			typed.Assistant.Rest = extras
+			*extraFields = extras
 		}
-		if typed.Assistant.StopReason == "tool_calls" {
+		if typed.Assistant != nil && typed.Assistant.StopReason == "tool_calls" {
 			typed.Assistant.StopReason = types.StopReasonToolUse
 		}
 		encoded, err := json.Marshal(typed)
