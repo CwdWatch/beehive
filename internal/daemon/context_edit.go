@@ -300,9 +300,21 @@ func jsonEquivalent(a, b json.RawMessage) bool {
 		return bytes.Equal(a, b)
 	}
 	for _, value := range []any{x, y} {
-		if message, ok := value.(map[string]any); ok && message["role"] == "bashExecution" {
-			if exitCode, exists := message["exitCode"]; exists && exitCode == nil {
+		message, ok := value.(map[string]any)
+		if !ok {
+			continue
+		}
+		switch message["role"] {
+		case "bashExecution":
+			if message["exitCode"] == nil {
 				delete(message, "exitCode")
+			}
+		case "assistant":
+			if message["responseId"] == nil {
+				delete(message, "responseId")
+			}
+			if message["stopReason"] == "tool_calls" {
+				message["stopReason"] = string(types.StopReasonToolUse)
 			}
 		}
 	}
