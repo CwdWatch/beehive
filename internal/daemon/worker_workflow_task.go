@@ -295,15 +295,25 @@ type workflowTask struct {
 }
 
 func (t workflowTask) run() {
-	w := t.w
 	if t.queuedForIdle && !t.awaitIdleAdmission() {
 		return
 	}
 	t.runs.MarkRunning(t.runID)
 	value, runErr := t.host.RunWorkflow(context.Background(), t.name, t.input)
+	t.complete(value, runErr)
+}
+
+func (t workflowTask) complete(value any, runErr error) {
+	w := t.w
 	var output json.RawMessage
 	if runErr == nil {
 		output, runErr = json.Marshal(value)
+	}
+	w.Mu.Lock()
+	if w.Core.Generation != t.session || w.Core.ShutdownRequested {
+		w.Mu.Unlock()
+		t.runs.Fail(t.runID, "target session changed or closed while workflow was running")
+		return
 	}
 	memoryBackup := ""
 	if runErr == nil && t.memoryApply != nil {
@@ -317,12 +327,6 @@ func (t workflowTask) run() {
 	var details any
 	_ = json.Unmarshal(description.Details, &details)
 	row := map[string]any{"role": "custom", "customType": types.SessionSlashCommandResultCustomType, "content": description.Text, "display": true, "timestamp": uint64(time.Now().UnixMilli()), "details": details}
-	w.Mu.Lock()
-	if w.Core.Generation != t.session {
-		w.Mu.Unlock()
-		t.runs.Fail(t.runID, "target session changed while workflow was running")
-		return
-	}
 	var branch []types.FileEntry
 	rebuild := false
 	if store := w.Core.Store; store != nil {

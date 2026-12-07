@@ -3,8 +3,11 @@ package daemon
 import (
 	"encoding/json"
 	"errors"
+	"os"
 	"strings"
 	"testing"
+
+	"github.com/csmoke66/beehive/internal/core"
 )
 
 func TestWorkflowMemoryRewriteRequiresAndAppliesOutputField(t *testing.T) {
@@ -69,5 +72,37 @@ func TestWorkflowResultCustomRowShape(t *testing.T) {
 	}
 	if err := json.Unmarshal(got["details"], &details); err != nil || details.Output.RecordID != 9007199254740993 {
 		t.Fatalf("persisted workflow output changed: %s (%v)", got["details"], err)
+	}
+}
+
+func TestWorkflowResultDoesNotRewriteMemoryAfterSessionChange(t *testing.T) {
+	dir := t.TempDir()
+	scope := core.HarnessScopeGlobal
+	state := core.EmptyHarnessState()
+	state.Entries[core.RefinementKindMemory]["one"] = core.HarnessEntry{ID: "one", Kind: core.RefinementKindMemory, Title: "before", Content: "text", Path: "general", Scope: &scope, Version: 1}
+	path, err := core.SaveHarnessState(dir, state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	memories, err := core.ReadWorkflowMemories(dir, scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	memories[0].Title = "after"
+	worker := &Worker{Core: NewSessionCore("new")}
+	registry := NewWorkflowRunRegistry()
+	id, _ := registry.Begin("old", "rewrite", json.RawMessage(`{}`))
+	task := workflowTask{w: worker, runs: registry, session: "old", runID: id, name: "rewrite", memoryApply: &workflowMemoryApply{field: "memories", dir: dir, scope: scope}}
+	task.complete(map[string]any{"memories": memories}, nil)
+	after, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(after) != string(before) {
+		t.Fatal("stale workflow rewrote memory")
 	}
 }
