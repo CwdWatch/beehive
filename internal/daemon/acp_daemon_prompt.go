@@ -133,6 +133,10 @@ func acpRunPromptAdmitted(id any, params map[string]any, admissionID string, sta
 		return AcpCancelledResponse(id)
 	}
 	events, response, err := backend.Prompt(sessionID, admissionID, text, images)
+	if state.AcpTurnCancelled(admissionID) {
+		producer.FinishPrompt(turnID)
+		return AcpCancelledResponse(id)
+	}
 	if err != nil {
 		return AcpPromptFailure(id, err.Error(), err.Error(), turnID, producer)
 	}
