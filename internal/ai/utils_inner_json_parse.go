@@ -124,9 +124,10 @@ const (
 func (e ParseError) Error() string { return string(e) }
 
 type partialParser struct {
-	chars   []rune
-	pos     int
-	ordered bool
+	chars            []rune
+	pos              int
+	ordered          bool
+	preserveUnsigned bool
 }
 
 func (p *partialParser) peek() rune {
@@ -229,6 +230,11 @@ func (p *partialParser) number() (any, error) {
 	if !strings.ContainsAny(candidate, ".eE") {
 		if n, err := strconv.ParseInt(candidate, 10, 64); err == nil {
 			return json.Number(strconv.FormatInt(n, 10)), nil
+		}
+		if p.preserveUnsigned {
+			if n, err := strconv.ParseUint(candidate, 10, 64); err == nil {
+				return json.Number(strconv.FormatUint(n, 10)), nil
+			}
 		}
 	}
 	n, err := strconv.ParseFloat(candidate, 64)

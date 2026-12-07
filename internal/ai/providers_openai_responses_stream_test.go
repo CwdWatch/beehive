@@ -202,3 +202,20 @@ func TestResponsesToolArgumentsPreservePartialAndDone(t *testing.T) {
 		}
 	}
 }
+
+func TestResponsesCompleteArgumentsNormalizeFloatsAndPreserveOrder(t *testing.T) {
+	writer, _ := CreateAssistantMessageEventStream()
+	p := NewResponsesStreamProcessor(Model{Api: APIOpenAIResponses}, writer)
+	event := map[string]any{"type": "response.output_item.done", "output_index": float64(0), "item": map[string]any{"type": "function_call", "id": "f", "call_id": "c", "name": "test", "arguments": `{"z":1e0,"big":18446744073709551615,"nested":[{"b":2.50,"a":-0.0}]}`}}
+	if err := p.HandleEvent(event); err != nil {
+		t.Fatal(err)
+	}
+	got, err := json.Marshal(p.output.Content[0].ToolCall.Arguments)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"z":1.0,"big":18446744073709551615,"nested":[{"b":2.5,"a":-0.0}]}`
+	if string(got) != want {
+		t.Fatalf("got %s, want %s", got, want)
+	}
+}

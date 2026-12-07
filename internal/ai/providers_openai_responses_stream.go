@@ -497,10 +497,15 @@ func (p *ResponsesStreamProcessor) setToolArgs(index int, raw string) {
 	if p.output.Content[index].ToolCall == nil {
 		return
 	}
-	var ordered shared.OrderedObject
-	if json.Unmarshal([]byte(raw), &ordered) == nil {
-		p.output.Content[index].ToolCall.Arguments = ordered
-		return
+	if json.Valid([]byte(raw)) {
+		parser := partialParser{chars: []rune(raw), ordered: true, preserveUnsigned: true}
+		parser.skipWS()
+		if parsed, err := parser.value(); err == nil {
+			if value, ok := parsed.(*shared.OrderedObject); ok {
+				p.output.Content[index].ToolCall.Arguments = *value
+				return
+			}
+		}
 	}
 	parsed, err := parsePartialJSONMode(raw, true)
 	if err != nil {
