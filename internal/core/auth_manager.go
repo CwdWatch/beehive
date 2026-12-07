@@ -497,8 +497,8 @@ func (s *AuthStorage) persist(provider string, c *AuthCredential) {
 		if e != nil {
 			return nil, e
 		}
-		// encoding/json escapes HTML even inside custom JSON marshalers. serde_json
-		// writes these characters literally; preserve escaped backslashes as data.
+		// encoding/json escapes HTML and Unicode line separators even inside custom
+		// JSON marshalers. serde_json writes them literally; preserve escaped backslashes.
 		var output strings.Builder
 		for i := 0; i < len(b); i++ {
 			if b[i] == '\\' && i+1 < len(b) {
@@ -514,6 +514,14 @@ func (s *AuthStorage) persist(provider string, c *AuthCredential) {
 						continue
 					case `\u0026`:
 						output.WriteByte('&')
+						i += 5
+						continue
+					case `\u2028`:
+						output.WriteRune('\u2028')
+						i += 5
+						continue
+					case `\u2029`:
+						output.WriteRune('\u2029')
 						i += 5
 						continue
 					}

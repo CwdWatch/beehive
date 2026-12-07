@@ -53,6 +53,20 @@ func (o *changingEnvOAuth) Refresh(string, AuthStorageData) (AuthCredential, err
 	return AuthCredential{}, fmt.Errorf("refresh failed")
 }
 
+func TestAuthStoragePersistsUnicodeSeparatorsLikeSerde(t *testing.T) {
+	backend := &InMemoryAuthStorageBackend{}
+	store := NewAuthStorage(backend, nil)
+	store.Set("provider", AuthCredential{Type: "api_key", Key: "before\u2028middle\u2029after\\u2028"})
+	got, err := backend.Read()
+	if err != nil || got == nil {
+		t.Fatalf("read: %v", err)
+	}
+	want := "{\n  \"provider\": {\n    \"type\": \"api_key\",\n    \"key\": \"before\u2028middle\u2029after\\\\u2028\"\n  }\n}"
+	if *got != want {
+		t.Fatalf("got %q, want %q", *got, want)
+	}
+}
+
 func TestFailedOAuthRefreshRechecksEnvironment(t *testing.T) {
 	oauth := &changingEnvOAuth{}
 	store := NewInMemoryAuthStorageWithoutEnv(AuthStorageData{}, oauth)
