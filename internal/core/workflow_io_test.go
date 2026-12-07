@@ -5,6 +5,27 @@ import (
 	"testing"
 )
 
+func TestWorkflowFieldSerializationPreservesEmptyChoices(t *testing.T) {
+	var field Field
+	if err := json.Unmarshal([]byte(`{"type":"string","required":false,"choices":[]}`), &field); err != nil {
+		t.Fatal(err)
+	}
+	got, err := json.Marshal(field)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != `{"type":"string","required":false,"choices":[]}` {
+		t.Fatalf("empty choices lost on serialization: %s", got)
+	}
+	var roundTrip Field
+	if err := json.Unmarshal(got, &roundTrip); err != nil {
+		t.Fatal(err)
+	}
+	if err := ValidateFields("input", Fields{"value": roundTrip}, map[string]any{"value": "anything"}); err == nil {
+		t.Fatal("empty choices must reject every value")
+	}
+}
+
 func TestWorkflowFieldSchemaRequiresValidTypeAndRequired(t *testing.T) {
 	for _, input := range []string{
 		`{"type":"string"}`,

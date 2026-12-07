@@ -25,7 +25,7 @@ type Field struct {
 	Kind        FieldType `json:"type"`
 	Required    bool      `json:"required"`
 	Description *string   `json:"description,omitempty"`
-	Choices     []any     `json:"choices,omitempty"`
+	Choices     []any     `json:"choices,omitzero"`
 }
 
 func (f *Field) UnmarshalJSON(data []byte) error {
