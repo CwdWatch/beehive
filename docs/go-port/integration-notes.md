@@ -85,6 +85,18 @@ passed against a throwaway daemon. All 54 release fixture tests passed on this
 snapshot. This package run did not test the Rust-free source assembler, the
 browser, Python bootstrap, or hosted native runners.
 
+At `e01b74951`, the source assembler exported a pinned tree with fixture
+catalogs. The source archive SHA-256 was
+`7313573dbb3fe5b8fa6941b3f61d4a36742f9fdcd1176ad71b4219e27d8dbabe`.
+The extracted tree contained none of `.cargo`, `Cargo.lock`, `Cargo.toml`,
+`crates`, `deny.toml`, or the root `vendor` directory. Vet and the full Go
+suite passed with a private copied Python runtime and a short `TMPDIR` for
+Unix socket tests. The Linux x86-64 package built from that tree verified as
+`04bdeefa8f4e975fc3be94a2fe5b6b24419455ac95dc9cc4d4af7ce33a86d700`;
+the extracted binary reported `1.2.3` and passed the worker verifier. This
+run did not cover the packaged Python verifier, first-time bootstrap, browser
+checks, or hosted native targets.
+
 ## Cutover checklist
 
 This checklist maps to PLAN.md's Compatibility requirements. A checked item records
