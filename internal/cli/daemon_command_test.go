@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"io"
 	"net"
@@ -72,10 +73,13 @@ func TestDaemonCommandJSONDoesNotNeedTTY(t *testing.T) {
 }
 
 func TestDaemonListAndSessionsJSONPreserveResponseOrder(t *testing.T) {
-	const payload = `{"sessions":[{"id":"abc","sessionId":"abc","cwd":"/tmp","lifecycle":"active","activity":"idle","isSessionActive":true,"isStreaming":false,"isCompacting":false,"attachedClients":0,"messageCount":0,"sessionActions":{"queuedCount":0,"steering":[],"followUps":[]},"extra":{"z":1,"a":2}}],"z":3,"a":4}`
+	const payload = `{"sessions":[{"name":"\u003c&é\u2028\u2029>","path":"\\u003c","extra":{"z":1,"a":2}}],"z":3,"a":4}`
+	const canonical = `{"sessions":[{"name":"<&é  >","path":"\\u003c","extra":{"z":1,"a":2}}],"z":3,"a":4}`
 	var wantBytes []byte
 	var err error
-	wantBytes, err = json.MarshalIndent(json.RawMessage(payload), "", "  ")
+	var pretty bytes.Buffer
+	err = json.Indent(&pretty, []byte(canonical), "", "  ")
+	wantBytes = pretty.Bytes()
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,12 +1,15 @@
 package cli
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"strings"
 	"time"
+
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 type ParsedDaemonCommand struct {
@@ -118,6 +121,20 @@ func daemonCommand(kind string, fields map[string]any) map[string]any {
 	return m
 }
 func printJSON(v any) {
+	if raw, ok := v.(json.RawMessage); ok {
+		normalized, err := types.NormalizeSerdeJSONValue(raw)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "Error:", err)
+			return
+		}
+		var pretty bytes.Buffer
+		if err := json.Indent(&pretty, types.LiteralSerdeJSONEscapes(normalized), "", "  "); err != nil {
+			fmt.Fprintln(os.Stderr, "Error:", err)
+			return
+		}
+		fmt.Println(pretty.String())
+		return
+	}
 	b, e := json.MarshalIndent(v, "", "  ")
 	if e != nil {
 		fmt.Fprintln(os.Stderr, "Error:", e)

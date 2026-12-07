@@ -54,7 +54,7 @@ func (row savedSessionSummaryJSON) MarshalJSON() ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return json.Marshal(object)
+	return marshalProtocolValue(object)
 }
 
 // OfflineSessionSummary is the recovering-row fallback for an unreachable worker.
@@ -76,7 +76,7 @@ func orderedSessionFields(fields map[string]any, keys []string) (types.OrderedOb
 		if !ok {
 			continue
 		}
-		raw, err := json.Marshal(value)
+		raw, err := marshalProtocolValue(value)
 		if err != nil {
 			return object, err
 		}

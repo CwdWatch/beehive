@@ -1,7 +1,6 @@
 package daemon
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -65,42 +64,7 @@ func marshalSessionLine(value any) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	first := bytes.IndexByte(data, '\\')
-	if first == -1 {
-		return data, nil
-	}
-	out := data[:first]
-	for i := first; i < len(data); {
-		if data[i] != '\\' {
-			out = append(out, data[i])
-			i++
-			continue
-		}
-		if i+6 <= len(data) {
-			var literal string
-			switch string(data[i : i+6]) {
-			case `\u003c`, `\u003C`:
-				literal = "<"
-			case `\u003e`, `\u003E`:
-				literal = ">"
-			case `\u0026`:
-				literal = "&"
-			case `\u2028`:
-				literal = "\u2028"
-			case `\u2029`:
-				literal = "\u2029"
-			}
-			if literal != "" {
-				out = append(out, literal...)
-				i += 6
-				continue
-			}
-		}
-		// Copy the complete escape so a literal backslash never starts a match.
-		out = append(out, data[i:i+2]...)
-		i += 2
-	}
-	return out, nil
+	return types.LiteralSerdeJSONEscapes(data), nil
 }
 
 // SessionHeaderLine encodes a session header with its discriminating type tag.

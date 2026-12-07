@@ -7,6 +7,47 @@ import (
 	"strconv"
 )
 
+// LiteralSerdeJSONEscapes restores literal HTML and Unicode separators in encoded JSON.
+// It modifies the supplied buffer and preserves escaped backslashes.
+func LiteralSerdeJSONEscapes(data []byte) []byte {
+	first := bytes.IndexByte(data, '\\')
+	if first == -1 {
+		return data
+	}
+	out := data[:first]
+	for i := first; i < len(data); {
+		if data[i] != '\\' {
+			out = append(out, data[i])
+			i++
+			continue
+		}
+		if i+6 <= len(data) {
+			var literal string
+			switch string(data[i : i+6]) {
+			case `\u003c`, `\u003C`:
+				literal = "<"
+			case `\u003e`, `\u003E`:
+				literal = ">"
+			case `\u0026`:
+				literal = "&"
+			case `\u2028`:
+				literal = "\u2028"
+			case `\u2029`:
+				literal = "\u2029"
+			}
+			if literal != "" {
+				out = append(out, literal...)
+				i += 6
+				continue
+			}
+		}
+		// Copy the complete escape so a literal backslash never starts a match.
+		out = append(out, data[i:i+2]...)
+		i += 2
+	}
+	return out
+}
+
 // ValidateSerdeJSONNumbers checks every number, even values hidden by duplicate keys.
 // The caller must separately check that the input contains exactly one JSON value.
 func ValidateSerdeJSONNumbers(data []byte) error {

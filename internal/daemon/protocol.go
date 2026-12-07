@@ -458,7 +458,7 @@ func ResponseLineBytes(response types.DaemonResponse) []byte {
 		}
 	}
 	out.WriteByte('}')
-	return out.Bytes()
+	return types.LiteralSerdeJSONEscapes(out.Bytes())
 }
 
 func marshalProtocolValue(value any) (json.RawMessage, error) {
