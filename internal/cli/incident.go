@@ -59,7 +59,7 @@ func ResolveIncidentWindow(o IncidentCommandOptions, now int64) (IncidentWindow,
 		}
 	}
 	if w.SinceMS >= w.UntilMS {
-		return w, IncidentUsageError{"--since must be before --until."}
+		return w, IncidentUsageError{"--until must be after --since."}
 	}
 	return w, nil
 }
@@ -202,14 +202,14 @@ func timeNowMS() int64 { return time.Now().UnixMilli() }
 func RunIncident(args []string) int {
 	o, e := ParseIncidentOptions(args)
 	if e != nil {
-		fmt.Fprintln(os.Stderr, e)
-		return 2
+		fmt.Fprintf(os.Stderr, "Error: %s\nRun \"beehive help incident\" for usage.\n", e)
+		return 1
 	}
 	now := timeNowMS()
 	w, e := ResolveIncidentWindow(o, now)
 	if e != nil {
-		fmt.Fprintln(os.Stderr, e)
-		return 2
+		fmt.Fprintf(os.Stderr, "Error: %s\nRun \"beehive help incident\" for usage.\n", e)
+		return 1
 	}
 	path := filepath.Join(GetAgentDir(), "logs", "agent.jsonl")
 	source := readIncidentLogEntries()
