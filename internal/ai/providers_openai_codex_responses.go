@@ -596,23 +596,6 @@ func codexTransportFailureMessage(failure *CodexStreamError) string {
 	return "WebSocket request failed"
 }
 
-func codexUsageFromMap(usage map[string]any) shared.Usage {
-	get := func(key string) uint64 {
-		if n, ok := usage[key].(float64); ok && n > 0 {
-			return uint64(n)
-		}
-		return 0
-	}
-	u := shared.Usage{Input: get("input_tokens"), Output: get("output_tokens")}
-	if details, ok := usage["input_tokens_details"].(map[string]any); ok {
-		if n, ok := details["cached_tokens"].(float64); ok && n > 0 {
-			u.CacheRead = uint64(n)
-		}
-	}
-	u.TotalTokens = u.Input + u.Output + u.CacheRead + u.CacheWrite
-	return u
-}
-
 func codexProjectedUsage(usage, response map[string]any, model Model, requestTier *ServiceTier) shared.Usage {
 	input := responseUint(usage["input_tokens"])
 	details, _ := usage["input_tokens_details"].(map[string]any)
