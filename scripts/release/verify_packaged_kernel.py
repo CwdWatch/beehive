@@ -100,9 +100,12 @@ def verify(binary: Path, *, uv_cache_dir: Path | None = None,
             continue
     if runtime is None:
         raise SystemExit("Packaged Python check failed: no valid packaged runtime source")
+    skill = package / "skills/compact/src/compact/__init__.py"
+    if not skill.is_file():
+        raise SystemExit("Packaged Python check failed: no packaged compact skill")
     expected = {
         "runtime": runtime.resolve().as_uri(),
-        "skill": str((package / "skills/compact/src/compact/__init__.py").resolve()),
+        "skill": str(skill.resolve()),
     }
     actual = None
     if len(messages) == 1:
