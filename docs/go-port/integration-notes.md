@@ -234,7 +234,15 @@ focused shutdown and recovery race tests passed; Linux ARM64 and both macOS
 cross-builds passed compilation only. The owned Linux process-handle fix
 covers a reproduced missing-start-ID failure, not a confirmed cause of the
 earlier intermittent survivor. These checks do not establish native runtime
-behavior on the other platforms or empty-cache bootstrap.
+behavior on the other platforms or empty-cache bootstrap. The full Go suite
+also passed from that extracted source archive with a private seeded Python.
+
+At `f6fd1b935`, a fresh Linux x86-64 `1.2.3` archive verified as
+`564ceb7b59b13f7e53e29c6c79b1e79453281c4688dfed993a117d1963d31cc3`.
+The same extraction passed the supervised-worker check, seeded Python
+(CPython 3.11.16), and both Chromium smoke scripts. Full Go tests and vet
+passed at that commit. These checks did not use a live MCP service or test
+cold Python bootstrap.
 
 At `19f04076554574d6578e81b75cd822420f65fbf6`, the Linux x86-64 `1.2.3`
 binary archive built with `make package` and verified as
