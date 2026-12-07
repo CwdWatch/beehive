@@ -89,11 +89,9 @@ func (s *Supervisor) liveReuseOperations() ReuseOperations {
 		Stopping:  s.isStopping,
 		EffectiveState: func(w *ResidentWorker) string {
 			w.mu.Lock()
-			defer w.mu.Unlock()
-			if w.route.Connected && w.route.SessionReady {
-				return "ready"
-			}
-			return w.Descriptor.Lifecycle
+			connected, lifecycle := w.route.Connected, w.Descriptor.Lifecycle
+			w.mu.Unlock()
+			return EffectiveWorkerState(connected, lifecycle, s.isStopping(w))
 		},
 		HolderAlive: func(w *ResidentWorker) (bool, error) { return w.RouteState().Connected, nil },
 		Waitable:    func(w *ResidentWorker) bool { return !s.isStopping(w) },

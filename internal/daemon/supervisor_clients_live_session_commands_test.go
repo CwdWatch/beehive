@@ -9,6 +9,24 @@ import (
 	"time"
 )
 
+func TestLiveReuseEffectiveState(t *testing.T) {
+	worker := NewResidentWorker("worker", WorkerDescriptor{Lifecycle: "ready"}, "")
+	s := &Supervisor{}
+	state := s.liveReuseOperations().EffectiveState
+	if got := state(worker); got != "recovering" {
+		t.Fatalf("disconnected ready worker state = %q, want recovering", got)
+	}
+	worker.Transition(ConnectionInstalled)
+	worker.Transition(SessionCreated)
+	if got := state(worker); got != "ready" {
+		t.Fatalf("connected ready worker state = %q, want ready", got)
+	}
+	s.shuttingDown.Store(true)
+	if got := state(worker); got != "stopping" {
+		t.Fatalf("stopping worker state = %q, want stopping", got)
+	}
+}
+
 func TestDisconnectedRetryRetiresPreviousMonitorBeforeRelaunch(t *testing.T) {
 	t.Setenv(RestartBackoffEnv, "1")
 	dir := t.TempDir()
