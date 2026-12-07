@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"reflect"
+	"sync"
 	"testing"
 
 	"github.com/csmoke66/beehive/internal/agent"
@@ -48,6 +49,32 @@ func TestRPCGetStateUsesAgentSnapshotModel(t *testing.T) {
 	if _, ok := modelWire["baseUrl"]; ok {
 		t.Fatalf("Rust model response must not contain baseUrl: %s", wire)
 	}
+}
+
+// Concurrent state reads and toggles share the session's compaction lock, as in Rust.
+func TestRPCAutoCompactionConcurrentState(t *testing.T) {
+	manager := core.NewSessionManager(t.TempDir())
+	engine := &core.SessionEngine{Session: &core.AgentSession{Agent: agent.NewAgent(agent.AgentOptions{}), Session: manager}, GoalDriver: core.NewGoalDriver()}
+	writer := NewLineWriter(&bytes.Buffer{})
+	defer writer.Close()
+	session := NewRPCSession(&RPCEngineHandle{Engine: engine}, nil, writer)
+	defer session.FireShutdown()
+	state := &RPCState{Session: session}
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 100; i++ {
+			rpcSetAutoCompaction(state, RPCCommand{Command: "set_auto_compaction", Payload: map[string]any{"enabled": i%2 == 0}})
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 100; i++ {
+			rpcGetState(state, RPCCommand{Command: "get_state"})
+		}
+	}()
+	wg.Wait()
 }
 
 func TestRPCCompactionFrameOmitsAbsentOptionals(t *testing.T) {

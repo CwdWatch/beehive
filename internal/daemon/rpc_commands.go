@@ -139,7 +139,7 @@ func rpcGetState(state *RPCState, command RPCCommand) map[string]any {
 	stateSnapshot := instance.State()
 	mode, _ := rpcQueueModeWireName(instance.SteeringMode())
 	followMode, _ := rpcQueueModeWireName(instance.FollowUpMode())
-	data := map[string]any{"thinkingLevel": stateSnapshot.ThinkingLevel, "isStreaming": stateSnapshot.IsStreaming, "isCompacting": state.Compacting.Load() > 0, "steeringMode": mode, "followUpMode": followMode, "sessionId": manager.GetSessionID(), "autoCompactionEnabled": engine.Session.Compaction.Enabled, "messageCount": len(stateSnapshot.Messages), "sessionActions": rpcSessionActionsSnapshot(instance, stateSnapshot), "goal": engine.GoalDriver.StateWithCreationElapsed()}
+	data := map[string]any{"thinkingLevel": stateSnapshot.ThinkingLevel, "isStreaming": stateSnapshot.IsStreaming, "isCompacting": state.Compacting.Load() > 0, "steeringMode": mode, "followUpMode": followMode, "sessionId": manager.GetSessionID(), "autoCompactionEnabled": engine.Session.AutoCompactionEnabled(), "messageCount": len(stateSnapshot.Messages), "sessionActions": rpcSessionActionsSnapshot(instance, stateSnapshot), "goal": engine.GoalDriver.StateWithCreationElapsed()}
 	// bh-agent's Rust Model serializes this field as base_url, unlike the
 	// provider model's baseUrl wire field.
 	data["model"] = struct {
@@ -220,7 +220,7 @@ func rpcSetAutoCompaction(state *RPCState, command RPCCommand) map[string]any {
 	if !ok {
 		return RPCError(command.ID, command.HasID, command.Command, "set_auto_compaction requires enabled")
 	}
-	handle.Engine.Session.Compaction.Enabled = enabled
+	handle.Engine.Session.SetAutoCompactionEnabled(enabled)
 	return RPCSuccess(command.ID, command.HasID, command.Command, RPCResponseData{})
 }
 
