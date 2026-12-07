@@ -37,6 +37,11 @@ func (w *Worker) HandleSetSessionContext(payload json.RawMessage) DaemonResponse
 		messages[i] = ContextMessageDefaults(messages[i], model, now)
 	}
 
+	parsed, err := parseEditedContext(messages)
+	if err != nil {
+		return responseFailure(nil, command, err.Error(), nil)
+	}
+
 	w.Mu.Lock()
 	if err := ContextEditUnavailableError(w.Core.Busy, w.Core.Compacting); err != nil {
 		w.Mu.Unlock()
@@ -57,7 +62,7 @@ func (w *Worker) HandleSetSessionContext(payload json.RawMessage) DaemonResponse
 		}
 		currentMessages = append(currentMessages, encoded)
 	}
-	changed, err := ApplyEditedContext(store, messages, currentMessages, time.Now(), nil)
+	changed, err := applyEditedContext(store, messages, parsed, currentMessages, time.Now(), nil)
 	if err != nil {
 		w.Mu.Unlock()
 		return responseFailure(nil, command, err.Error(), nil)

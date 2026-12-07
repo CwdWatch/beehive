@@ -33,3 +33,20 @@ func TestAgentSessionRebuildAdoptsBranchesBeforeAndAfterBuild(t *testing.T) {
 		}
 	}
 }
+
+func TestSetSessionContextValidatesBeforeUnavailable(t *testing.T) {
+	for _, state := range []struct {
+		name             string
+		busy, compacting bool
+	}{
+		{"busy", true, false}, {"compacting", false, true},
+	} {
+		t.Run(state.name, func(t *testing.T) {
+			worker := &Worker{Core: &SessionCore{Created: true, Busy: state.busy, Compacting: state.compacting}}
+			response := worker.HandleSetSessionContext(json.RawMessage(`{"messages":[{"role":"user","content":"ok"},{"role":"bogus"}]}`))
+			if response.Success || response.Error == nil || !strings.HasPrefix(*response.Error, "Invalid message 2:") {
+				t.Fatalf("expected invalid message before unavailable state, got %+v", response)
+			}
+		})
+	}
+}

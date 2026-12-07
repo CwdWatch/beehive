@@ -162,6 +162,24 @@ func ContextEditUnavailableError(busy, compacting bool) error {
 
 // ApplyEditedContext validates, appends a compaction cut and edited messages, then rebuilds the live context.
 func ApplyEditedContext(store *SessionFile, messages []json.RawMessage, current []json.RawMessage, now time.Time, rebuild func([]SessionStoreEntry) error) (bool, error) {
+	parsed, err := parseEditedContext(messages)
+	if err != nil {
+		return false, err
+	}
+	return applyEditedContext(store, messages, parsed, current, now, rebuild)
+}
+
+func parseEditedContext(messages []json.RawMessage) ([]types.AgentMessage, error) {
+	parsed := make([]types.AgentMessage, len(messages))
+	for i, raw := range messages {
+		if err := json.Unmarshal(raw, &parsed[i]); err != nil {
+			return nil, fmt.Errorf("Invalid message %d: %w", i+1, err)
+		}
+	}
+	return parsed, nil
+}
+
+func applyEditedContext(store *SessionFile, messages []json.RawMessage, parsed []types.AgentMessage, current []json.RawMessage, now time.Time, rebuild func([]SessionStoreEntry) error) (bool, error) {
 	if len(messages) == len(current) {
 		same := true
 		for i := range messages {
@@ -172,12 +190,6 @@ func ApplyEditedContext(store *SessionFile, messages []json.RawMessage, current 
 		}
 		if same {
 			return false, nil
-		}
-	}
-	parsed := make([]types.AgentMessage, len(messages))
-	for i, raw := range messages {
-		if err := json.Unmarshal(raw, &parsed[i]); err != nil {
-			return false, fmt.Errorf("Invalid message %d: %w", i+1, err)
 		}
 	}
 	summary := ""
