@@ -434,21 +434,11 @@ func (s *AgentCronJobStore) readJobs() []AgentCronJob {
 }
 func (s *AgentCronJobStore) readStates() []CronJobsState {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	paths := s.statePathsLocked()
+	s.mu.Unlock()
 	states := make([]CronJobsState, 0, len(paths))
-	err := s.withFileLocks(paths, func() error {
-		for _, path := range paths {
-			state, e := readCronState(path)
-			if e != nil {
-				return e
-			}
-			states = append(states, state)
-		}
-		return nil
-	})
-	if err != nil {
-		return make([]CronJobsState, 0)
+	for _, path := range paths {
+		states = append(states, ReadJobsState(path))
 	}
 	return states
 }
