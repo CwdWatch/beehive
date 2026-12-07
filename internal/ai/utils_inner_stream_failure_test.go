@@ -141,3 +141,40 @@ func TestTruncateRawPayloadKeepsUTF8Boundary(t *testing.T) {
 		t.Fatalf("unexpected truncation %q", got)
 	}
 }
+
+func TestSDKHTTPRetryAfterReachesFailureDiagnostic(t *testing.T) {
+	cases := []struct {
+		name    string
+		headers map[string]string
+		want    uint64
+	}{
+		{"milliseconds", map[string]string{"Retry-After-Ms": "1250", "Retry-After": "9"}, 1250},
+		{"seconds", map[string]string{"Retry-After": "1.5"}, 1500},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cause := openaiHTTPError(429, `{"error":{"type":"rate_limit_error","message":"slow"}}`, tc.headers)
+			writer, _ := NewAssistantMessageEventStream()
+			output := types.AssistantMessage{Rest: types.NewOrderedObject()}
+			failOpenAICompletionStream(writer, &output, &Model{}, cause, nil)
+			if len(output.Diagnostics) != 1 {
+				t.Fatalf("diagnostics: %#v", output.Diagnostics)
+			}
+			diagnostic := output.Diagnostics[0]
+			if diagnostic.Type != "provider_stream_failure" {
+				t.Fatalf("diagnostic type: %q", diagnostic.Type)
+			}
+			var info StreamFailureInfo
+			raw, err := json.Marshal(diagnostic.Details)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := json.Unmarshal(raw, &info); err != nil {
+				t.Fatal(err)
+			}
+			if info.Kind != StreamFailureRateLimit || info.RetryAfterMS == nil || *info.RetryAfterMS != tc.want {
+				t.Fatalf("failure info: %#v; want rate limit and %d ms", info, tc.want)
+			}
+		})
+	}
+}
