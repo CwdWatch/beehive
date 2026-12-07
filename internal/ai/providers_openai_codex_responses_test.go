@@ -172,6 +172,53 @@ func TestCodexCompletedToolCallStopReason(t *testing.T) {
 	}
 }
 
+func TestCodexStreamedToolCallSurvivesEmptyTerminalOutput(t *testing.T) {
+	for _, transport := range []Transport{"sse", "websocket"} {
+		for _, output := range []string{"", `,"output":[]`} {
+			t.Run(string(transport)+output, func(t *testing.T) {
+				events := []string{
+					`{"type":"response.output_item.added","output_index":0,"item":{"type":"function_call","id":"fc_1","call_id":"call_1","name":"bash","arguments":""}}`,
+					`{"type":"response.function_call_arguments.delta","output_index":0,"delta":"{\"cmd\":\"ls\"}"}`,
+					`{"type":"response.output_item.done","output_index":0,"item":{"type":"function_call","id":"fc_1","call_id":"call_1","name":"bash","arguments":"{\"cmd\":\"ls\"}"}}`,
+					`{"type":"response.completed","response":{"status":"completed"` + output + `}}`,
+				}
+				ws := testCodexWebsocketHandler(func(conn *websocket.Conn) {
+					var request string
+					if websocket.Message.Receive(conn, &request) == nil {
+						for _, event := range events {
+							_ = websocket.Message.Send(conn, event)
+						}
+					}
+				})
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if transport == "websocket" {
+						ws.ServeHTTP(w, r)
+						return
+					}
+					for _, event := range events {
+						_, _ = io.WriteString(w, "data: "+event+"\n\n")
+					}
+				}))
+				defer server.Close()
+				token := openAICodexTestToken("acct")
+				model := Model{ID: "gpt-5.1-codex", Api: APIOpenAICodexResponses, Provider: "openai-codex", BaseURL: server.URL}
+				_, message := streamEvents(t, (OpenAICodexResponsesProvider{}).Stream(model, Context{}, &StreamOptions{APIKey: &token, Transport: &transport}))
+				var args types.OrderedObject
+				_ = json.Unmarshal([]byte(`{"cmd":"ls"}`), &args)
+				want := []types.AssistantContentBlock{{Type: "toolCall", ToolCall: &types.ToolCall{ID: "call_1|fc_1", Name: "bash", Arguments: args}}}
+				if message == nil {
+					t.Fatal("missing message")
+				}
+				gotJSON, _ := json.Marshal(message.Content)
+				wantJSON, _ := json.Marshal(want)
+				if message.StopReason != types.StopReasonToolUse || string(gotJSON) != string(wantJSON) {
+					t.Fatalf("content = %s, stop reason = %q; want %s and toolUse", gotJSON, message.StopReason, wantJSON)
+				}
+			})
+		}
+	}
+}
+
 func TestCodexSSEUsagePreservesLargeCounters(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, `data: {"type":"response.completed","response":{"status":"completed","output":[],"usage":{"input_tokens":9007199254740993,"output_tokens":9007199254740995,"total_tokens":18014398509481989,"input_tokens_details":{"cached_tokens":9007199254740991}}}}`+"\n\n")

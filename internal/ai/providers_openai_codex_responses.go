@@ -326,8 +326,7 @@ func runCodexSSE(model Model, input Context, options StreamOptions, reasoning *M
 	startRaw, _ := json.Marshal(map[string]any{"type": "start", "partial": message})
 	writer.Push(shared.AssistantMessageEvent{Type: "start", Raw: startRaw})
 	var data strings.Builder
-	var accumulated strings.Builder
-	streamState := NewResponsesStreamState()
+	processor := NewResponsesStreamProcessor(model, writer)
 	for scanner.Scan() {
 		line := scanner.Text()
 		if strings.HasPrefix(line, "data:") {
@@ -365,19 +364,12 @@ func runCodexSSE(model Model, input Context, options StreamOptions, reasoning *M
 		if mapped.Event != nil {
 			event = mapped.Event
 		}
-		if err := streamState.HandleResponsesEvent(event); err != nil {
+		if err := processor.HandleEvent(event); err != nil {
 			emitCodexFailure(writer, model, err.Error())
 			return
 		}
+		message = processor.Message()
 		kind, _ := event["type"].(string)
-		if kind == "response.output_text.delta" {
-			delta, _ := event["delta"].(string)
-			if delta != "" {
-				accumulated.WriteString(delta)
-				message.Content = []shared.AssistantContentBlock{{Type: "text", Text: &shared.TextContent{Text: accumulated.String()}}}
-				emitCodexTextDelta(writer, message, delta)
-			}
-		}
 		if kind == "response.created" {
 			if resp, ok := event["response"].(map[string]any); ok {
 				if id, ok := resp["id"].(string); ok {
@@ -406,7 +398,7 @@ func runCodexSSE(model Model, input Context, options StreamOptions, reasoning *M
 				if usage, ok := resp["usage"].(map[string]any); ok {
 					message.Usage = codexProjectedUsage(usage, resp, model, options.ServiceTier)
 				}
-				if content := codexResponseContent(resp); len(content) > 0 {
+				if content := codexResponseContent(resp); len(message.Content) == 0 && len(content) > 0 {
 					message.Content = content
 				}
 				status, _ := resp["status"].(string)
@@ -488,9 +480,8 @@ func runCodexWebsocketAttempt(ctx context.Context, model Model, options StreamOp
 		return false
 	}
 	message := InitialAssistantMessage(APIOpenAICodexResponses, model.Provider, model.ID)
-	state := NewResponsesStreamState()
+	processor := NewResponsesStreamProcessor(model, writer)
 	visible := false
-	var text strings.Builder
 	var terminalEvent map[string]any
 	for item := range events {
 		if item.Terminal != nil {
@@ -540,20 +531,12 @@ func runCodexWebsocketAttempt(ctx context.Context, model Model, options StreamOp
 		if mapped.Event != nil {
 			event = mapped.Event
 		}
-		if err := state.HandleResponsesEvent(event); err != nil {
+		if err := processor.HandleEvent(event); err != nil {
 			ReleaseWebsocket(connection, false, nil)
 			emitCodexFailure(writer, model, err.Error())
 			return true
 		}
-		kind, _ := event["type"].(string)
-		if kind == "response.output_text.delta" {
-			delta, _ := event["delta"].(string)
-			if delta != "" {
-				text.WriteString(delta)
-				message.Content = []shared.AssistantContentBlock{{Type: "text", Text: &shared.TextContent{Text: text.String()}}}
-				emitCodexTextDelta(writer, message, delta)
-			}
-		}
+		message = processor.Message()
 		if mapped.Done {
 			terminalEvent = event
 			break
@@ -574,7 +557,7 @@ func runCodexWebsocketAttempt(ctx context.Context, model Model, options StreamOp
 	if status, _ := response["status"].(string); status == "incomplete" {
 		message.StopReason = shared.StopReasonLength
 	}
-	if content := codexResponseContent(response); len(content) > 0 {
+	if content := codexResponseContent(response); len(message.Content) == 0 && len(content) > 0 {
 		message.Content = content
 	}
 	var continuation *ContinuationState
@@ -633,10 +616,6 @@ func emitCodexFailure(writer *AssistantMessageEventWriter, model Model, message 
 	raw, _ := json.Marshal(map[string]any{"type": "error", "reason": reason, "error": out})
 	writer.Push(shared.AssistantMessageEvent{Type: "error", Raw: raw})
 	writer.End(&out)
-}
-func emitCodexTextDelta(writer *AssistantMessageEventWriter, message shared.AssistantMessage, delta string) {
-	raw, _ := json.Marshal(map[string]any{"type": "text_delta", "delta": delta, "contentIndex": 0, "partial": message})
-	writer.Push(shared.AssistantMessageEvent{Type: "text_delta", Raw: raw})
 }
 func emitCodexDone(writer *AssistantMessageEventWriter, message shared.AssistantMessage) {
 	if message.StopReason == shared.StopReasonStop {
