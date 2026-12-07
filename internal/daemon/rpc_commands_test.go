@@ -96,11 +96,11 @@ func TestRPCSessionActionsSnapshotAndQueueModeNames(t *testing.T) {
 	instance := agent.NewAgent(agent.AgentOptions{})
 	state := agent.AgentStateSnapshot{IsStreaming: true}
 	got := rpcSessionActionsSnapshot(instance, state)
-	want := map[string]any{
-		"queuedCount": 0,
-		"steering":    []string{},
-		"followUps":   []string{},
-		"active":      map[string]any{"kind": "turn", "phase": "running"},
+	want := rpcSessionActions{
+		QueuedCount: 0,
+		Steering:    []string{},
+		FollowUps:   []string{},
+		Active:      map[string]string{"kind": "turn", "phase": "running"},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("snapshot=%#v want=%#v", got, want)
@@ -116,6 +116,26 @@ func TestRPCSessionActionsSnapshotAndQueueModeNames(t *testing.T) {
 	}
 	if _, ok := rpcQueueModeWireName(agent.QueueMode(255)); ok {
 		t.Fatal("invalid queue mode was accepted")
+	}
+}
+
+func TestRPCGetStateSessionActionsWireOrder(t *testing.T) {
+	instance := agent.NewAgent(agent.AgentOptions{})
+	instance.Steer(agent.SingleAgentMessage(agent.User("steer")))
+	instance.FollowUp(agent.SingleAgentMessage(agent.User("follow")))
+	engine := &core.SessionEngine{Session: &core.AgentSession{Agent: instance, Session: core.NewSessionManager(t.TempDir())}, GoalDriver: core.NewGoalDriver()}
+	writer := NewLineWriter(&bytes.Buffer{})
+	defer writer.Close()
+	session := NewRPCSession(&RPCEngineHandle{Engine: engine}, nil, writer)
+	defer session.FireShutdown()
+	response := handleRPCCommand(context.Background(), &RPCState{Session: session}, RPCCommand{Command: "get_state"})
+	wire, err := json.Marshal(response)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `"sessionActions":{"queuedCount":2,"steering":["steer"],"followUps":["follow"]}`
+	if !bytes.Contains(wire, []byte(want)) {
+		t.Fatalf("sessionActions wire = %s, want %s", wire, want)
 	}
 }
 

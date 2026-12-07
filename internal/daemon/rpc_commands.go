@@ -27,14 +27,19 @@ type RPCState struct {
 	SessionOps    sync.Mutex
 }
 
-// RPCCompactionFrame builds the requested-compaction event, omitting optional
-// fields when their Rust RPC counterparts would omit them.
-func rpcSessionActionsSnapshot(instance *agent.Agent, state agent.AgentStateSnapshot) map[string]any {
+type rpcSessionActions struct {
+	QueuedCount int               `json:"queuedCount"`
+	Steering    []string          `json:"steering"`
+	FollowUps   []string          `json:"followUps"`
+	Active      map[string]string `json:"active,omitempty"`
+}
+
+func rpcSessionActionsSnapshot(instance *agent.Agent, state agent.AgentStateSnapshot) rpcSessionActions {
 	steering := instance.SteeringPreviews()
 	followUps := instance.FollowUpPreviews()
-	snapshot := map[string]any{"queuedCount": len(steering) + len(followUps), "steering": steering, "followUps": followUps}
+	snapshot := rpcSessionActions{QueuedCount: len(steering) + len(followUps), Steering: steering, FollowUps: followUps}
 	if state.IsStreaming {
-		snapshot["active"] = map[string]any{"kind": "turn", "phase": "running"}
+		snapshot.Active = map[string]string{"kind": "turn", "phase": "running"}
 	}
 	return snapshot
 }
@@ -50,6 +55,8 @@ func rpcQueueModeWireName(mode agent.QueueMode) (string, bool) {
 	}
 }
 
+// RPCCompactionFrame builds the requested-compaction event, omitting optional
+// fields when their Rust RPC counterparts would omit them.
 func RPCCompactionFrame(kind string, instructions *string, result any) map[string]any {
 	frame := map[string]any{"type": kind, "reason": "requested"}
 	if kind == "compaction_start" {
