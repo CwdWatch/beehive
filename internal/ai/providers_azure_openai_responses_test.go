@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	shared "github.com/csmoke66/beehive/internal/types"
 )
 
 func TestAzureResponsesStreamPreservesTerminalUsage(t *testing.T) {
@@ -74,5 +76,19 @@ func TestBuildAzureResponsesParamsPreservesPresentEmptySessionID(t *testing.T) {
 	params := BuildAzureResponsesParams("deployment", nil, map[string]any{"session_id": ""})
 	if value, ok := params["prompt_cache_key"]; !ok || value != "" {
 		t.Fatalf("prompt_cache_key = %#v, present = %t; want present empty string", value, ok)
+	}
+}
+
+func TestAzureResponsesToolCallCompletion(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte(`data: {"type":"response.output_item.added","output_index":0,"item":{"type":"function_call","id":"item1","call_id":"call1","name":"lookup","arguments":""}}` + "\n\n" + `data: {"type":"response.function_call_arguments.delta","output_index":0,"delta":"{\"q\":1}"}` + "\n\n" + `data: {"type":"response.output_item.done","output_index":0,"item":{"type":"function_call","id":"item1","call_id":"call1","name":"lookup","arguments":"{\"q\":1}"}}` + "\n\n" + `data: {"type":"response.completed","response":{"status":"completed"}}` + "\n\n"))
+	}))
+	defer server.Close()
+	key := "offline-test"
+	model := Model{ID: "test", Api: APIAzureOpenAIResponses, Provider: "azure-openai-responses", BaseURL: server.URL}
+	_, message := streamEvents(t, (AzureOpenAIResponsesProvider{}).Stream(model, Context{}, &StreamOptions{APIKey: &key}))
+	if message == nil || message.StopReason != shared.StopReasonToolUse || len(message.Content) != 1 || message.Content[0].ToolCall == nil || message.Content[0].ToolCall.Name != "lookup" {
+		t.Fatalf("unexpected message: %#v", message)
 	}
 }

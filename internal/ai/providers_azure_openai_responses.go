@@ -223,6 +223,8 @@ func runAzureResponses(model Model, input Context, options StreamOptions, reason
 	scan.Buffer(make([]byte, 4096), 2*1024*1024)
 	var data strings.Builder
 	message := InitialAssistantMessage(APIAzureOpenAIResponses, model.Provider, model.ID)
+	processor := NewResponsesStreamProcessor(model, writer)
+	processor.output = &message
 	var accumulated strings.Builder
 	for scan.Scan() {
 		line := scan.Text()
@@ -246,7 +248,13 @@ func runAzureResponses(model Model, input Context, options StreamOptions, reason
 			continue
 		}
 		kind, _ := event["type"].(string)
-		if kind == "response.output_text.delta" {
+		if kind != "response.completed" && kind != "response.done" && kind != "response.incomplete" && kind != "response.failed" && kind != "error" {
+			if err := processor.HandleEvent(event); err != nil {
+				emitAzureFailure(writer, model, err.Error())
+				return
+			}
+		}
+		if kind == "response.output_text.delta" && len(processor.state.Content) == 0 {
 			delta, _ := event["delta"].(string)
 			if delta != "" {
 				accumulated.Reset()
@@ -271,7 +279,7 @@ func runAzureResponses(model Model, input Context, options StreamOptions, reason
 					processor := ResponsesStreamProcessor{model: model, output: &message}
 					processor.applyUsage(usage)
 				}
-				if accumulated.Len() == 0 {
+				if accumulated.Len() == 0 && len(message.Content) == 0 {
 					if text := codexResponseText(resp); text != "" {
 						accumulated.WriteString(text)
 						message.Content = []shared.AssistantContentBlock{{Type: "text", Text: &shared.TextContent{Text: text}}}
@@ -288,6 +296,14 @@ func runAzureResponses(model Model, input Context, options StreamOptions, reason
 			}
 			if kind == "response.incomplete" {
 				message.StopReason = shared.StopReasonLength
+			}
+			if message.StopReason == shared.StopReasonStop {
+				for _, block := range message.Content {
+					if block.ToolCall != nil {
+						message.StopReason = shared.StopReasonToolUse
+						break
+					}
+				}
 			}
 			break
 		}
