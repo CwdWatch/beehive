@@ -459,6 +459,10 @@ func DeleteHarnessEntryFromStore(dir string, snapshot any) error {
 	if err != nil {
 		return err
 	}
+	updatedDocument, err = normalizeSerdeJSONValue(updatedDocument)
+	if err != nil {
+		return err
+	}
 	if err := ensureHarnessStateLock(lock); err != nil {
 		return err
 	}

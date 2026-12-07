@@ -217,6 +217,30 @@ func TestDeleteHarnessEntryChecksSnapshotAndPreservesOtherData(t *testing.T) {
 	}
 }
 
+func TestDeleteHarnessEntryNormalizesRemainingJSON(t *testing.T) {
+	dir := t.TempDir()
+	path := GetHarnessStatePath(dir)
+	input := `{"entries":{"memory":{"selected":{"kind":"memory","id":"selected","title":"selected","content":"content"}}},"extra":{"number":1e+00,"text":"\u00e9"}}`
+	if err := os.WriteFile(path, []byte(input), 0600); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := ReadHarnessEntries(dir, HarnessScopeLocal)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("read harness entries: rows=%v err=%v", rows, err)
+	}
+	if err := DeleteHarnessEntryFromStore(dir, rows[0]); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "{\n  \"entries\": {\n    \"memory\": {}\n  },\n  \"extra\": {\n    \"number\": 1.0,\n    \"text\": \"é\"\n  }\n}\n"
+	if string(data) != want {
+		t.Fatalf("unexpected state after deletion:\n%s\nwant:\n%s", data, want)
+	}
+}
+
 func TestUpdateHarnessStateAbortsAndWritesThroughStateSymlink(t *testing.T) {
 	targetDir := t.TempDir()
 	aliasDir := t.TempDir()
