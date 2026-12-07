@@ -40,3 +40,35 @@ func TestProviderFailoverSwitchesAfterPerProviderBudget(t *testing.T) {
 		t.Fatalf("events=%#v", events)
 	}
 }
+
+func TestFailoverRestoresBeforeParkingQuotaFailure(t *testing.T) {
+	var calls []string
+	attempts := 0
+	_, err := RunTurnWithProviderFailover(
+		context.Background(),
+		ProviderRetryPolicy{MaxRetryDelayMS: 100},
+		ProviderFailoverPolicy{Enabled: true, MaxRetries: 1, BaseDelayMS: 1, MaxDelayMS: 100},
+		[]agent.Model{{Provider: "backup", ID: "model"}}, 0,
+		func() (*agent.AssistantMessage, error) {
+			attempts++
+			details := map[string]any{"kind": "network"}
+			if attempts == 3 {
+				details = map[string]any{"kind": "rate_limit", "retryAfterMs": uint64(101)}
+			}
+			return &agent.AssistantMessage{StopReason: agent.StopReasonError, ErrorMessage: ptrString("failed"), Diagnostics: []agent.AssistantMessageDiagnostic{{Kind: "provider_stream_failure", Details: details}}}, nil
+		},
+		nil, func(context.Context, time.Duration) bool { return true },
+		func(agent.Model) error { calls = append(calls, "switch"); return nil },
+		func() (*string, error) { calls = append(calls, "restore"); return nil, nil },
+		ProviderFailoverHooks{Park: func(*agent.AssistantMessage, string) *ProviderParkOutcome {
+			calls = append(calls, "park")
+			return &ProviderParkOutcome{StatusMessage: "parked"}
+		}},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(calls) != 3 || calls[0] != "switch" || calls[1] != "restore" || calls[2] != "park" {
+		t.Fatalf("callback order = %v; want [switch restore park]", calls)
+	}
+}

@@ -53,7 +53,9 @@ func RunTurnWithProviderFailover(ctx context.Context, quick ProviderRetryPolicy,
 		return restore()
 	}
 	emitEnd := func(aborted, success bool, attempt uint32, final *string, restored *string) {
-		if emit != nil { emit(AutoRetryEvent{Kind: "end", Aborted: aborted, Success: success, Attempt: attempt, FinalError: final, RestoredModel: restored}) }
+		if emit != nil {
+			emit(AutoRetryEvent{Kind: "end", Aborted: aborted, Success: success, Attempt: attempt, FinalError: final, RestoredModel: restored})
+		}
 	}
 	fail := func(message *agent.AssistantMessage, attemptNo uint32, final string) (*agent.AssistantMessage, error) {
 		_, err := restoreIfSwitched()
@@ -139,8 +141,12 @@ func RunTurnWithProviderFailover(ctx context.Context, quick ProviderRetryPolicy,
 		retryAfter := ProviderStreamFailureRetryAfterMS(message)
 		delay := FailoverRetryDelay(retriesOnProvider, retryAfter, retryAfter > 0, failover, quick.MaxRetryDelayMS)
 		if delay.ExceedsCap {
+			if _, err := restoreIfSwitched(); err != nil {
+				return nil, err
+			}
 			final := providerWaitCapError(message, retryAfter, quick.MaxRetryDelayMS, h.Park)
-			return fail(message, total-1, final)
+			emitEnd(false, false, total-1, &final, nil)
+			return message, nil
 		}
 		ms := JitteredDelayMS(delay.DelayMS, RetryJitterRand01())
 		if emit != nil {
