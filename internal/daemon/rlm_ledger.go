@@ -834,7 +834,7 @@ func (l *RLMChildLedger) foldDeletedChildrenUncached(edges []ReplayLedgerEdge) (
 				value := deletedUsageContribution{}
 				if edge.Usage != nil {
 					value.usage = *edge.Usage
-					value.byModel = edge.ByModel
+					value.byModel = slices.Clone(edge.ByModel)
 					value.modelKnown = edge.ByModel != nil
 				} else if info, ok := ReadSessionInfo(current); ok && info.Usage != nil {
 					value.usage = *info.Usage

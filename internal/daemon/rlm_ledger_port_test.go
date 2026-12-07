@@ -3,6 +3,7 @@ package daemon
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 )
 
@@ -92,9 +93,14 @@ func TestDeletedDescendantModelAndCostBreakdownFold(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	_, deleted, err := ledger.EdgesWithDeletedChildren()
+	edges, deleted, err := ledger.EdgesWithDeletedChildren()
 	if err != nil {
 		t.Fatal(err)
+	}
+	for _, edge := range edges {
+		if edge.ChildID == "c" && !reflect.DeepEqual(edge.DeletedUsageByModel, modelA) {
+			t.Errorf("parent edge own model usage = %+v, want %+v", edge.DeletedUsageByModel, modelA)
+		}
 	}
 	rows := deleted[CanonicalSessionPath(parent)]
 	if len(rows) != 1 {
