@@ -254,7 +254,13 @@ func PrepareWorkflowAdmission(host *SupervisorChildSessions, name string, data a
 	}
 	var orderedData json.RawMessage
 	if raw, ok := data.(json.RawMessage); ok {
-		orderedData, err = canonicalWorkflowInput(raw)
+		if !json.Valid(raw) {
+			return WorkflowAdmission{}, fmt.Errorf("invalid workflow input JSON")
+		}
+		if err := types.ValidateSerdeJSONNumbers(raw); err != nil {
+			return WorkflowAdmission{}, fmt.Errorf("invalid workflow input number: %w", err)
+		}
+		orderedData, err = types.NormalizeSerdeJSONValue(bytes.TrimSpace(raw))
 		if err != nil {
 			return WorkflowAdmission{}, err
 		}

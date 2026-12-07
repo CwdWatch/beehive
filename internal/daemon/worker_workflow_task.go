@@ -237,6 +237,9 @@ func (w *Worker) StartWorkflow(payload json.RawMessage) DaemonResponse {
 	if len(request.Input) == 0 {
 		request.Input = json.RawMessage("null")
 	}
+	if err := types.ValidateSerdeJSONNumbers(request.Input); err != nil {
+		return responseFailure(nil, command, "invalid workflow input number", nil)
+	}
 	var input any
 	decoder := json.NewDecoder(bytes.NewReader(request.Input))
 	decoder.UseNumber()
@@ -270,7 +273,7 @@ func (w *Worker) StartWorkflow(payload json.RawMessage) DaemonResponse {
 	if request.Interrupt {
 		w.requestAbort(false)
 	}
-	task := workflowTask{w: w, host: host, runs: runs, session: session, runID: runID, name: request.Name, input: input, queuedForIdle: queued, appliesState: appliesState, continueTurn: request.ContinueTurn, contextField: contextField, memoryApply: memoryApply}
+	task := workflowTask{w: w, host: host, runs: runs, session: session, runID: runID, name: request.Name, input: request.Input, queuedForIdle: queued, appliesState: appliesState, continueTurn: request.ContinueTurn, contextField: contextField, memoryApply: memoryApply}
 	go task.run()
 	return responseSuccess(nil, command, map[string]any{"started": true, "queued": queued, "deduplicated": false, "runId": runID})
 }
