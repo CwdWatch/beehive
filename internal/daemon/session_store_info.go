@@ -571,17 +571,12 @@ func foldSessionInfoLine(a *sessionInfoAccumulator, line []byte) bool {
 	case "message":
 		var messageUsage *Usage
 		if len(row.Message.Usage) > 0 && !bytes.Equal(bytes.TrimSpace(row.Message.Usage), []byte("null")) {
-			var fields map[string]json.RawMessage
-			var parsed Usage
-			if json.Unmarshal(row.Message.Usage, &fields) != nil || json.Unmarshal(row.Message.Usage, &parsed) != nil {
+			var parsed core.ScanUsage
+			if json.Unmarshal(row.Message.Usage, &parsed) != nil {
 				return true
 			}
-			for _, key := range []string{"input", "output", "cacheRead", "cacheWrite", "totalTokens", "cost"} {
-				if bytes.Equal(bytes.TrimSpace(fields[key]), []byte("null")) {
-					return true
-				}
-			}
-			messageUsage = &parsed
+			usage := scanCoreUsage(parsed)
+			messageUsage = &usage
 		}
 		a.info.MessageCount++
 		role, _ := rawJSONString(row.Message.Role)

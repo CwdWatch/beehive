@@ -60,3 +60,25 @@ func TestSessionInfoLatestHeaderClearsOmittedDepth(t *testing.T) {
 		t.Fatalf("info = %#v, ok = %v", got, ok)
 	}
 }
+
+func TestSessionInfoUsageMatchesFullReadWithCaseSensitiveUsageKeys(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "session.jsonl")
+	rows := `{"type":"session","id":"s","timestamp":"2026-01-01T00:00:00.000Z","cwd":"/work"}` + "\n" +
+		`{"type":"message","id":"m","timestamp":"t","message":{"role":"assistant","timestamp":1,"usage":{"input":10,"Input":90,"cacheRead":3,"CacheWrite":40,"cost":{"total":1.5,"Total":9}}}}` + "\n"
+	if err := os.WriteFile(path, []byte(rows), 0600); err != nil {
+		t.Fatal(err)
+	}
+	store, err := OpenSessionFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	full := ownUsageSummaryOf(runtimeEntries(store.Entries))
+	want := &SessionUsageSummary{InputTokens: 13, Cost: 1.5, CostBreakdown: &UsageCost{Total: 1.5}}
+	if full == nil || full.InputTokens != want.InputTokens || full.OutputTokens != want.OutputTokens || full.Cost != want.Cost || *full.CostBreakdown != *want.CostBreakdown {
+		t.Fatalf("full read usage = %#v, want %#v", full, want)
+	}
+	info, ok := ReadSessionInfo(path)
+	if !ok || info.Usage == nil || info.Usage.InputTokens != full.InputTokens || info.Usage.OutputTokens != full.OutputTokens || info.Usage.Cost != full.Cost || *info.Usage.CostBreakdown != *full.CostBreakdown {
+		t.Fatalf("listing usage = %#v, full read = %#v", info.Usage, full)
+	}
+}

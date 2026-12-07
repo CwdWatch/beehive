@@ -11,8 +11,8 @@ import (
 	"strings"
 )
 
-// Version 8 invalidates folds that accepted case-insensitive row type keys.
-const sessionInfoSidecarVersion = 8
+// Version 9 invalidates folds that accepted case-insensitive usage keys.
+const sessionInfoSidecarVersion = 9
 
 type sessionInfoSidecar struct {
 	Version uint32                  `json:"version"`
