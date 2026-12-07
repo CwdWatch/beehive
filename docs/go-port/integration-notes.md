@@ -262,6 +262,17 @@ and cross-platform catalog digests matched. An independent check matched all
 ARM64 and macOS x86-64 archives are ready for native verification; this check
 ran no target binaries and neither uploaded nor published any assets.
 
+At `0dbf05997`, Go began preserving readable lifecycle-failure diagnostics
+without rewriting old transcripts. The full Go suite and vet passed. The
+Rust-free archive (`482958309e5e42a5aa37173fa0e11b1d41f4206a7b2815782d5ef631cc5c2142`)
+passed the full extracted-source suite with outbound network blocked and no
+`uv` calls. All four local binary archives passed `go_assets.py`. The same
+Linux x86-64 archive (`2e2dd52b091a2a24b273e801063e1f9740ea6b71cc851c913876710cbd76f507`)
+passed worker, seeded Python, Chromium, and private installer and launcher
+checks. The installer warned that it could not bootstrap Python offline.
+All 24 packaged runtime files and 13 notices matched committed files on Linux
+x86-64; no other target was executed and no assets were uploaded.
+
 At `19f04076554574d6578e81b75cd822420f65fbf6`, the Linux x86-64 `1.2.3`
 binary archive built with `make package` and verified as
 `58d9a1e25d9ef06f7af16e7902569f806f52796af4e1f1337ff7d2bc24e720d2`.
