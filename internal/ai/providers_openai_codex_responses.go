@@ -397,7 +397,7 @@ func runCodexSSE(model Model, input Context, options StreamOptions, reasoning *M
 					message.ResponseID = &id
 				}
 				if usage, ok := resp["usage"].(map[string]any); ok {
-					message.Usage = codexUsageFromMap(usage)
+					message.Usage = codexProjectedUsage(usage, resp, model, options.ServiceTier)
 				}
 				if content := codexResponseContent(resp); len(content) > 0 {
 					message.Content = content
@@ -562,7 +562,7 @@ func runCodexWebsocketAttempt(ctx context.Context, model Model, options StreamOp
 		message.ResponseID = &id
 	}
 	if usage, ok := response["usage"].(map[string]any); ok {
-		message.Usage = codexUsageFromMap(usage)
+		message.Usage = codexProjectedUsage(usage, response, model, options.ServiceTier)
 	}
 	if status, _ := response["status"].(string); status == "incomplete" {
 		message.StopReason = shared.StopReasonLength
@@ -610,6 +610,24 @@ func codexUsageFromMap(usage map[string]any) shared.Usage {
 		}
 	}
 	u.TotalTokens = u.Input + u.Output + u.CacheRead + u.CacheWrite
+	return u
+}
+
+func codexProjectedUsage(usage, response map[string]any, model Model, requestTier *ServiceTier) shared.Usage {
+	input := responseUint(usage["input_tokens"])
+	details, _ := usage["input_tokens_details"].(map[string]any)
+	cached := responseUint(details["cached_tokens"])
+	u := shared.Usage{Input: input - min(input, cached), Output: responseUint(usage["output_tokens"]), CacheRead: cached, TotalTokens: responseUint(usage["total_tokens"])}
+	CalculateCost(&model, &u, nil)
+	var responseTier, requested *string
+	if tier, ok := response["service_tier"].(string); ok {
+		responseTier = &tier
+	}
+	if requestTier != nil {
+		tier := string(*requestTier)
+		requested = &tier
+	}
+	ApplyCodexServiceTierPricing(&u, ResolveCodexServiceTier(responseTier, requested), model.ID)
 	return u
 }
 func emitCodexFailure(writer *AssistantMessageEventWriter, model Model, message string) {
