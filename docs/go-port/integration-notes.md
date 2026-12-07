@@ -35,14 +35,71 @@ assembly, and dependency notices separately.
 
 ## Cutover checklist
 
-| Gate | Evidence | Before switching |
-| --- | --- | --- |
-| Linux x86-64 package | At `c38b2569e`, the checksum-verified Rust-free source archive passed vet, tests, and build. The package built from it passed checksum, version, bundled skills, worker startup and cleanup, and Python execution. Browser-owned `--no-session` and direct and alternate saved-session continuation passed at `9c2281026`. At `d9c92f08b`, the Chromium restart test timed out once, then passed both a diagnostic run and an unmodified rerun. | Require the package and browser checks on the eventual release candidate. |
-| Linux ARM64 and macOS | Cross-builds passed. Native checks are configured for Linux ARM64 and both macOS architectures, but no hosted results have been verified. | Run the configured checks on matching CI runners. Local Linux x86-64 results do not cover these targets. |
-| Saved data and protocols | Focused Rust/Go comparisons covered saved-session replay and restart, compaction, billing, and ACP. At `4ef1ec1bb`, the full Go suite, vet, and focused race tests passed on Linux x86-64. | Treat the comparisons as evidence for the exercised cases, not for every provider or wire variant. |
-| Rust source removal | The seven assets moved. CI now builds, tests, and packages the output of the source assembler without `crates/`, Cargo inputs, or `vendor/`. The unpublished Homebrew candidate now builds with Go; the current release workflow does not publish that source archive. | Keep the Rust reference through cutover. Decide whether the Homebrew source candidate is part of the release before wiring publication. |
+This checklist maps to PLAN.md's Compatibility requirements. A checked item records
+only the stated historical local evidence, not current-candidate approval or general
+byte parity. Unchecked items remain release decisions or verification work. The
+commit IDs identify the tested snapshots; later changes require a fresh run.
 
-Local verification does not authorize a push, release, or removal of the Rust reference.
+### CLI and environment
+
+- [x] Local Linux x86-64: the extracted package at `c38b2569e` reported its
+  version and exposed bundled skills. The source-export rehearsal at `43be0a8d4`
+  also built and packaged without Rust inputs (see Go-only source rehearsal above).
+- [ ] On the release candidate, verify the remaining PLAN.md CLI flags and
+  subcommands, exit codes, environment variables, paths, and permissions against
+  Rust; the version and skills smoke checks do not cover that surface.
+
+### Persisted formats
+
+- [x] Local Linux x86-64: focused Rust/Go comparisons exercised saved-session
+  replay and restart, compaction, and billing; the full Go suite and vet passed at
+  `4ef1ec1bb`. `internal/types/testdata/captured-shapes.jsonl` is the relocated
+  captured-shapes fixture, not a complete format corpus.
+- [ ] Verify read/write compatibility for the remaining PLAN.md formats: settings,
+  harness state, scheduled jobs, worker records, recovery journals, auth store,
+  inbox, and kernel state manifests, including unknown fields and ordering. The
+  focused comparisons do not establish byte compatibility for all saved data.
+
+### Protocols
+
+- [x] Local Linux x86-64: focused Rust/Go comparisons exercised ACP; focused race
+  tests passed at `4ef1ec1bb`. `scripts/release/verify_packaged_worker.py` passed
+  against the extracted package at `c38b2569e`.
+- [ ] Verify the daemon wire versions accepted by Rust and the remaining RPC, MCP,
+  provider HTTP, and web HTTP/WebSocket variants against their counterparts. The
+  worker and ACP checks are not coverage of every version, provider, or variant.
+
+### Python runtime and web
+
+- [x] Local Linux x86-64: `scripts/release/verify_packaged_kernel.py` passed against
+  the extracted archive at `c38b2569e`. Browser-owned `--no-session` and direct
+  and alternate saved-session continuation passed at `9c2281026` using
+  `web/e2e/no-session.mjs`. At `d9c92f08b`, `web/e2e/restart.mjs`
+  timed out once, then passed a diagnostic run and an unmodified rerun.
+- [ ] Rerun both packaged verifiers and both browser scripts on the release
+  candidate; the historical browser retry is not an uninterrupted pass.
+- [ ] Hosted native pending: confirm packaged worker and Python results on Linux
+  ARM64, macOS ARM64, and macOS x86-64. The `go-native-worker` job in
+  `.github/workflows/ci.yml` configures these runners; configuration is not a result.
+
+### Release and source cutover
+
+- [x] Local Linux x86-64: at `c38b2569e`, the checksum-verified Rust-free source
+  archive passed vet, tests, and build; its package passed checksum and the smoke
+  checks above. Cross-builds passed, but are not native execution evidence.
+- [x] The seven asset moves listed above are applied. `.github/workflows/ci.yml`
+  assembles and verifies a Rust-free source archive; `.github/workflows/release.yml`
+  configures `verify-native` for four targets and makes `promote` depend on it.
+  These are configured gates, not verified hosted runs.
+- [ ] Hosted native pending: verify `verify-native` results for all four targets,
+  including checksums, version, worker, Python, installer and launcher; Linux x64
+  additionally runs the packaged browser scripts. Require results for the actual
+  release candidate, not merely successful cross-builds.
+- [ ] Decide whether the unpublished Go Homebrew source candidate belongs in the
+  release; review legacy Rust source archive/packager mode and dependency notices.
+  The current release workflow does not publish that source archive.
+- [ ] Retain the Rust reference until cutover is explicitly approved. Local
+  verification alone does not authorize a push, release, or reference removal.
 
 ## Suspected Rust bugs
 
