@@ -118,6 +118,30 @@ class GoAssetPromotion(unittest.TestCase):
                     collect(self.incoming, output, self.version)
                 self.assertFalse(output.exists())
 
+    def test_rejects_duplicate_non_required_member_with_matching_checksums(self):
+        entry = self.entries[0]
+        folder = self.incoming / f"artifacts-{entry['platform']}"
+        name = entry["file"]
+        archive = folder / name
+        with tarfile.open(archive, "r:gz") as source:
+            members = [(member, source.extractfile(member).read() if member.isfile() else None)
+                       for member in source]
+        with tarfile.open(archive, "w:gz") as output:
+            for member, data in members:
+                output.addfile(member, io.BytesIO(data) if data is not None else None)
+            for data in (b"first", b"second"):
+                member = tarfile.TarInfo("plugins/example.py")
+                member.size = len(data)
+                output.addfile(member, io.BytesIO(data))
+        digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+        (folder / f"{name}.sha256").write_text(f"{digest}  {name}\n")
+        (folder / "binaries.json").write_text(json.dumps({
+            "version": self.version, "binaries": [{**entry, "sha256": digest}],
+        }))
+        with self.assertRaisesRegex(ValueError, "duplicate release member plugins/example.py"):
+            collect(self.incoming, self.output, self.version)
+        self.assertFalse(self.output.exists())
+
     def test_rejects_different_catalog_on_one_platform(self):
         entry = self.entries[-1]
         folder = self.incoming / f"artifacts-{entry['platform']}"

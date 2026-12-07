@@ -58,12 +58,13 @@ def verify_payload(archive: Path, version: str, platform: str) -> dict[str, str]
     required = set(REQUIRED_FILES) | set(REQUIRED_DIRS)
     with tarfile.open(archive, "r:gz") as tar:
         members = {}
+        seen = set()
         for member in tar:
-            if member.name not in required:
-                continue
-            if member.name in members:
+            if member.name in seen:
                 raise ValueError(f"{archive.name}: duplicate release member {member.name}")
-            members[member.name] = member
+            seen.add(member.name)
+            if member.name in required:
+                members[member.name] = member
         for name in REQUIRED_FILES:
             if name not in members or not members[name].isfile():
                 raise ValueError(f"{archive.name}: missing release file {name}")
