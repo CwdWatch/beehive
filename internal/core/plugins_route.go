@@ -42,10 +42,7 @@ func ResolvePluginRoute(ctx context.Context, host *PluginHost, usage *PlanUsageS
 	if router.MaxTokens < m.MaxTokens {
 		m.MaxTokens = router.MaxTokens
 	}
-	level := turn.ThinkingLevel
-	if x, ok := m.ThinkingLevelMap[level]; ok && x == nil {
-		level = types.ThinkingLevelMedium
-	}
+	level := types.ClampThinkingLevel(&m, turn.ThinkingLevel)
 	tier := turn.ServiceTier
 	if tier != nil && *tier == types.ServiceTierPriority && !types.SupportsFastMode(&m) {
 		x := types.ServiceTierDefault
