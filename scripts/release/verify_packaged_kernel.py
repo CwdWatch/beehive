@@ -11,7 +11,12 @@ import tempfile
 
 
 TOOL_ID = "release-python"
-EXPECTED = "PACKAGED-PYTHON-42\n"
+PROBE = (
+    "import json, importlib.metadata, compact, rlm; "
+    "print(json.dumps({'runtime': json.loads(importlib.metadata.distribution("
+    "'beehive-runtime').read_text('direct_url.json'))['url'], "
+    "'runtime_file': rlm.__file__, 'skill': compact.__file__}))"
+)
 FAUX_SCRIPT = {
     "responses": [
         {
@@ -19,7 +24,7 @@ FAUX_SCRIPT = {
                 "type": "toolCall",
                 "id": TOOL_ID,
                 "name": "python_repl",
-                "arguments": {"code": 'print("PACKAGED-PYTHON-" + str(6 * 7))'},
+                "arguments": {"code": PROBE},
             }],
             "stopReason": "toolUse",
         },
@@ -79,11 +84,30 @@ def verify(binary: Path, *, uv_cache_dir: Path | None = None,
         message = frame.get("message", {})
         if frame.get("type") == "message_end" and message.get("toolCallId") == TOOL_ID:
             messages.append(message)
+    package = binary.resolve().parent
+    runtime = package / "beehive-runtime"
+    if not runtime.is_dir():
+        runtime = package / "dist/beehive-runtime"
+    expected = {
+        "runtime": runtime.resolve().as_uri(),
+        "skill": str((package / "skills/compact/src/compact/__init__.py").resolve()),
+    }
+    actual = None
+    if len(messages) == 1:
+        content = messages[0].get("content")
+        if isinstance(content, list) and len(content) == 1 and content[0].get("type") == "text":
+            try:
+                actual = json.loads(content[0].get("text", ""))
+            except (ValueError, TypeError):
+                pass
     if result.returncode or len(messages) != 1 or not (
         messages[0].get("role") == "toolResult"
         and messages[0].get("toolName") == "python_repl"
         and messages[0].get("isError") is False
-        and messages[0].get("content") == [{"type": "text", "text": EXPECTED}]
+        and isinstance(actual, dict)
+        and {key: actual.get(key) for key in expected} == expected
+        and isinstance(actual.get("runtime_file"), str)
+        and Path(actual["runtime_file"]).resolve().is_relative_to((root / "kernel").resolve())
     ):
         raise SystemExit(
             f"Packaged Python check failed (exit {result.returncode}): {messages!r}\n"
