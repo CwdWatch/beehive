@@ -448,12 +448,19 @@ func (m *AgentMessage) UnmarshalJSON(data []byte) error {
 		m.Assistant = &wire.AssistantMessage
 		m.Timestamp = wire.Timestamp
 	case "user":
-		var wire agentUserWire
-		if err := json.Unmarshal(data, &wire); err != nil {
-			return err
+		user := UserMessage{Content: ""}
+		if raw, ok := fields["content"]; ok {
+			if err := json.Unmarshal(raw, &user.Content); err != nil {
+				return err
+			}
 		}
-		m.User = &wire.UserMessage
-		m.Timestamp = wire.Timestamp
+		if raw, ok := fields["timestamp"]; ok {
+			if err := json.Unmarshal(raw, &user.Timestamp); err != nil {
+				return err
+			}
+		}
+		m.User = &user
+		m.Timestamp = user.Timestamp
 	case "toolResult":
 		var wire agentToolResultWire
 		if err := json.Unmarshal(data, &wire); err != nil {
