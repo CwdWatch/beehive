@@ -232,6 +232,20 @@ settlement byte for byte without normalization: one recorded run, no
 pending claim. This exercised persisted claim and settlement, not the live
 scheduler, job execution, per-session artifacts, or concurrent writers.
 
+At Go `933b8fdca` and Rust `22079bbbf`, each implementation created one
+fixed-time interval job in each of two registered session directories. Both
+fresh stores opened both implementations' artifacts without any format
+conversion. The two pairs of `scheduled-jobs.json` files matched byte for
+byte after replacing only the generated UUIDv4 job IDs.
+
+At the same commits, an independent single-file fixture recovered interrupted
+claims at a fixed time. The recovered job objects matched, and the persisted
+files matched byte for byte. The one-shot completed, the interval remained
+active, and both recorded the interruption without changing counters or next
+run times. The cancelled and untouched jobs were unchanged; all claims,
+including one for a missing job, were removed. These tests did not run jobs,
+exercise concurrent writers, or simulate interrupted multi-file writes.
+
 ## Cutover checklist
 
 This checklist maps to PLAN.md's Compatibility requirements. A checked item records
