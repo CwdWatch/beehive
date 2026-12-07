@@ -43,6 +43,36 @@ func TestWrapSemanticStreamFnAddsHeadersAndFinishesOnResult(t *testing.T) {
 	}
 }
 
+func TestSemanticStreamTerminalEventThenCloseFailsUnresolvedRequest(t *testing.T) {
+	path := filepath.Join(t.TempDir(), SemanticEdgesLedgerFilename)
+	recorder := OpenSemanticEdgeRecorder(SemanticEdgeIdentity{SessionID: "session", LedgerPath: &path})
+	message := agent.AssistantMessage{StopReason: agent.StopReasonStop}
+	inner := agent.NewEventStream()
+	inner.Push(agent.AssistantMessageEvent{Kind: "done", Message: &message})
+	wrapped := WrapSemanticStreamFn(recorder, func(context.Context, agent.Model, agent.LlmContext, agent.StreamRequestOptions) (agent.ModelStream, error) {
+		return inner, nil
+	})
+	stream, err := wrapped(context.Background(), agent.Model{ID: "model", Provider: "provider"}, agent.NewLlmContext(), agent.DefaultStreamRequestOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := stream.NextEvent(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	stream.Close()
+	rows, _, err := ReadSemanticEdgeLedger(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var last SemanticEdgeLedgerEvent
+	if err := json.Unmarshal(rows[len(rows)-1], &last); err != nil {
+		t.Fatal(err)
+	}
+	if last.Type != semanticEventRequestFailed {
+		t.Fatalf("last event type = %q, want %q", last.Type, semanticEventRequestFailed)
+	}
+}
+
 func TestWrapSemanticStreamFnFailsWhenProviderCallErrors(t *testing.T) {
 	path := filepath.Join(t.TempDir(), SemanticEdgesLedgerFilename)
 	recorder := OpenSemanticEdgeRecorder(SemanticEdgeIdentity{SessionID: "session", LedgerPath: &path})

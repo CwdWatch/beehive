@@ -118,11 +118,6 @@ func (stream *semanticEdgeModelStream) NextEvent(ctx context.Context) (*agent.As
 		stream.settleRequest(true)
 		return event, err
 	}
-	if event != nil {
-		if terminal := event.TerminalMessage(); terminal != nil {
-			stream.settleRequest(failedSemanticMessage(*terminal))
-		}
-	}
 	return event, nil
 }
 
