@@ -1167,11 +1167,8 @@ func (e *AgentSessionEngine) ConfigureRLMIdentity(identity RlmSessionIdentity) e
 	if identity.SessionFile != nil {
 		e.SetSessionFile(identity.SessionFile)
 	}
-	if identity.ChildScript != nil {
-		v := *identity.ChildScript
-		e.childScript = &v
-	}
 	e.wiringMu.Lock()
+	e.childScript = cloneString(identity.ChildScript)
 	if identity.SemanticSpawn != nil {
 		spawn := *identity.SemanticSpawn
 		e.semanticIdentity = &spawn

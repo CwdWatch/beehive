@@ -5,6 +5,23 @@ import (
 	"testing"
 )
 
+func TestReplacementIdentityClearsPreviousChildScript(t *testing.T) {
+	engine := &AgentSessionEngine{lifecycle: &EngineLifecycle{}, config: AgentEngineConfig{AgentDir: t.TempDir()}}
+	script := "fixture-script"
+	if err := engine.ConfigureRLMIdentity(RlmSessionIdentity{ChildScript: &script}); err != nil {
+		t.Fatal(err)
+	}
+	if got := engine.BuildWiring().ChildScript; got == nil || *got != script {
+		t.Fatalf("initial child script = %v", got)
+	}
+	if err := engine.ConfigureRLMIdentity(RlmSessionIdentity{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := engine.BuildWiring().ChildScript; got != nil {
+		t.Fatalf("scriptless replacement inherited %q", *got)
+	}
+}
+
 func TestAbortCompactionCancelsManualAndAutomaticRuns(t *testing.T) {
 	engine := &AgentSessionEngine{}
 	manualCtx, cancelManual := context.WithCancel(context.Background())
