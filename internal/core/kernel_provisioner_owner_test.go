@@ -36,6 +36,29 @@ func TestBootstrapFailureReportsTracebackAndInvalidatesProbe(t *testing.T) {
 	}
 }
 
+func TestProvisionerProjectsSessionEnvironment(t *testing.T) {
+	artifact := filepath.Join(t.TempDir(), "session-id")
+	for _, tc := range []struct {
+		name     string
+		artifact *string
+		want     map[string]string
+	}{
+		{"unsaved", nil, map[string]string{"BEEHIVE_CODING_AGENT_DIR": "/fixture/agent", "RLM_SESSION_ID": "", "SERPER_API_KEY": "fixture-key"}},
+		{"saved", &artifact, map[string]string{"BEEHIVE_CODING_AGENT_DIR": "/fixture/agent", "RLM_SESSION_ID": "session-id", "RLM_SESSION_DIR": artifact, "RLM_HARNESS_STATE_DIR": filepath.Join(artifact, HARNESS_STATE_DIR_NAME), "SERPER_API_KEY": "fixture-key"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("RLM_SESSION_ID", "inherited-id")
+			p := NewIpythonKernelProvisioner(KernelProvisionerOptions{AgentDir: "/fixture/agent", SessionArtifactDir: tc.artifact, WebsearchEnv: map[string]string{"SERPER_API_KEY": "fixture-key"}})
+			if !reflect.DeepEqual(p.options.Env, tc.want) {
+				t.Fatalf("environment = %#v, want %#v", p.options.Env, tc.want)
+			}
+			if got := kernelSpawnEnv(p.options.Env)["RLM_SESSION_ID"]; got != tc.want["RLM_SESSION_ID"] {
+				t.Fatalf("spawn session ID = %q, want %q", got, tc.want["RLM_SESSION_ID"])
+			}
+		})
+	}
+}
+
 func TestKernelBootConcurrencyOverride(t *testing.T) {
 	t.Setenv("BEEHIVE_MAX_CONCURRENT_KERNEL_BOOTS", "")
 	fallback := kernelBootConcurrency()
