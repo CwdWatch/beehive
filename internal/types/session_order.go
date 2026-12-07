@@ -148,18 +148,19 @@ func canonicalFileEntry(raw json.RawMessage) json.RawMessage {
 			}
 		}
 	}
-	if typ == "label" {
+	if typ == "label" || typ == "session_info" {
+		known := make(map[string]bool, len(order))
+		for _, key := range order {
+			known[key] = true
+		}
 		for _, key := range o.Keys {
-			switch key {
-			case "type", "targetId", "label", "id", "parentId", "timestamp":
+			if known[key] {
 				continue
 			}
 			if normalized, err := NormalizeSerdeJSONValue(o.Values[key]); err == nil {
 				o.Values[key] = normalized
 			}
 		}
-	}
-	if typ == "label" || typ == "session_info" {
 		optional := "label"
 		if typ == "session_info" {
 			optional = "name"
