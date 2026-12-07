@@ -115,6 +115,20 @@ func TestExpiredOAuthRefreshPersistsNewCredential(t *testing.T) {
 	}
 }
 
+func TestAuthPersistenceUsesLiteralHTMLCharacters(t *testing.T) {
+	backend := &InMemoryAuthStorageBackend{}
+	store := NewAuthStorage(backend, nil)
+	store.Set("provider<&>", AuthCredential{Type: "api_key", Key: `synthetic<&>\u003c`})
+	got, err := backend.Read()
+	if err != nil || got == nil {
+		t.Fatalf("read persisted auth: %v", err)
+	}
+	want := "{\n  \"provider<&>\": {\n    \"type\": \"api_key\",\n    \"key\": \"synthetic<&>\\\\u003c\"\n  }\n}"
+	if *got != want {
+		t.Fatalf("persisted auth = %q, want %q", *got, want)
+	}
+}
+
 func TestFailedOAuthRefreshRedactsSecrets(t *testing.T) {
 	oauth := &testAuthOAuth{fail: true}
 	old := AuthCredential{Type: "oauth", Access: "old-secret", Refresh: authStringPointer("refresh-secret"), Expires: time.Now().Add(-time.Hour).UnixMilli()}
