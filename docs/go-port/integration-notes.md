@@ -226,8 +226,12 @@ source and release policy. Record those separately against the same candidate.
   byte-identical stdout, empty stderr, and exit status 0 for one fixed saved
   session. The prebuilt Rust binary was unchanged. This does not cover live or
   attached sessions, or all JSON values.
+- [x] At `1f8deec0e`, both isolated supervisors created a live Faux worker.
+  Native and cross-binary `list` and `list --json` succeeded and matched on
+  the same supervisor after state settled. The supervisors still differed in
+  JSON field order, and no prompt or session attachment was exercised.
 - [ ] Verify the remaining RPC, MCP, provider HTTP, and web protocol variants,
-  including cross-binary commands that attach to or manage sessions.
+  including live list byte parity across supervisors and cross-binary attach.
 
 ### Python runtime and web
 
