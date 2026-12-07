@@ -148,9 +148,12 @@ func rpcSessionCommand(ctx context.Context, state *RPCState, command RPCCommand)
 		}
 		return ok(RPCResponseData{Present: true, Value: rpcLiveSessionStats(manager, messages, handle.Model.ContextWindow)})
 	case "get_commands":
+		sourceInfo := func(info core.SourceInfo) map[string]any {
+			return map[string]any{"path": info.Path, "source": info.Source, "scope": info.Scope, "origin": info.Origin, "baseDir": info.BaseDir}
+		}
 		entries := []any{}
 		for _, template := range engine.PromptTemplates {
-			item := map[string]any{"name": template.Name, "source": "prompt", "sourceInfo": template.SourceInfo}
+			item := map[string]any{"name": template.Name, "source": "prompt", "sourceInfo": sourceInfo(template.SourceInfo)}
 			if template.ArgumentHint != nil {
 				item["argumentHint"] = *template.ArgumentHint
 			}
@@ -160,7 +163,7 @@ func rpcSessionCommand(ctx context.Context, state *RPCState, command RPCCommand)
 			entries = append(entries, item)
 		}
 		for _, skill := range engine.Skills {
-			item := map[string]any{"name": "skill:" + skill.Name, "source": "skill", "sourceInfo": skill.SourceInfo}
+			item := map[string]any{"name": "skill:" + skill.Name, "source": "skill", "sourceInfo": sourceInfo(skill.SourceInfo)}
 			if skill.Description != "" {
 				item["description"] = skill.Description
 			}

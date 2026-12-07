@@ -62,6 +62,39 @@ func TestRPCSessionStringResponses(t *testing.T) {
 	}
 }
 
+func TestRPCGetCommandsWireShape(t *testing.T) {
+	manager := core.NewSessionManager(t.TempDir())
+	engine := &core.SessionEngine{Session: &core.AgentSession{Agent: agent.NewAgent(agent.AgentOptions{}), Session: manager}}
+	writer := NewLineWriter(&bytes.Buffer{})
+	defer writer.Close()
+	session := NewRPCSession(&RPCEngineHandle{Engine: engine}, nil, writer)
+	defer session.FireShutdown()
+	state := &RPCState{Session: session}
+	check := func(want string) {
+		t.Helper()
+		response := handleRPCCommand(context.Background(), state, RPCCommand{Command: "get_commands"})
+		raw, err := json.Marshal(response)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got, expected any
+		if err := json.Unmarshal(raw, &got); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal([]byte(want), &expected); err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(got, expected) {
+			t.Fatalf("response = %s, want %s", raw, want)
+		}
+	}
+	check(`{"type":"response","command":"get_commands","success":true,"data":{"commands":[]}}`)
+	hint, base := "<arg>", "/pkg"
+	engine.PromptTemplates = []core.PromptTemplate{{Name: "ask", Description: "Ask", ArgumentHint: &hint, SourceInfo: core.SourceInfo{Path: "/ask.md", Source: "local", Scope: core.ScopeProject, Origin: core.OriginTopLevel}}}
+	engine.Skills = []core.Skill{{Name: "review", SourceInfo: core.SourceInfo{Path: "/skill", Source: "package", Scope: core.ScopeUser, Origin: core.OriginPackage, BaseDir: &base}}}
+	check(`{"type":"response","command":"get_commands","success":true,"data":{"commands":[{"name":"ask","source":"prompt","sourceInfo":{"path":"/ask.md","source":"local","scope":"project","origin":"topLevel","baseDir":null},"argumentHint":"<arg>","description":"Ask"},{"name":"skill:review","source":"skill","sourceInfo":{"path":"/skill","source":"package","scope":"user","origin":"package","baseDir":"/pkg"}}]}}`)
+}
+
 func TestRPCUserEntryTextJoinsTextBlocks(t *testing.T) {
 	message := json.RawMessage(`{"role":"user","content":[{"type":"text","text":"first"},{"type":"image","data":"ignored","mimeType":"image/png"},{"type":"text","text":"second"}],"timestamp":1}`)
 	text, user := rpcUserEntryText(message)
