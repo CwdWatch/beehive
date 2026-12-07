@@ -114,12 +114,12 @@ func (s *UsageScan) foldChildAttribution(rowID string, targetID *string, child, 
 		return
 	}
 	s.entries[i].Usage = *aggregate
-	if rowID == "" || s.attributedIDs == nil {
-		if s.attributedIDs == nil {
-			s.attributedIDs = map[string]struct{}{}
-		}
+	if rowID == "" {
 		addSessionUsage(&s.attributed, *child)
 		return
+	}
+	if s.attributedIDs == nil {
+		s.attributedIDs = make(map[string]struct{})
 	}
 	if _, ok := s.attributedIDs[rowID]; !ok {
 		s.attributedIDs[rowID] = struct{}{}
