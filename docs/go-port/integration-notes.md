@@ -203,7 +203,15 @@ At `b3f52ec2b`, a local Linux x86-64 `1.2.3` package built from a clean
 An independent Git-tree comparison checked complete file membership and
 bytes for all 42 skills files, two workflow files, and three plugin files.
 The archive used mode `0644` for those files and `0755` for directories.
-This checked package contents, not runtime behavior or hosted release jobs.
+From the same archive, the packaged Python verifier passed with cached
+CPython 3.11.16 and both Chromium smoke scripts passed. The first worker
+verification found the worker alive after the supervisor exited successfully;
+two subsequent isolated reproductions passed. The original worker was cleaned
+up, but the intermittent shutdown failure remains unresolved. An isolated
+`--archive --no-daemon` installer run placed the payload and launcher and
+seeded defaults; its Python bootstrap warned that the required managed Python
+was unavailable offline. These are local Linux checks, not cold bootstrap or
+hosted release evidence.
 
 At `19f04076554574d6578e81b75cd822420f65fbf6`, the Linux x86-64 `1.2.3`
 binary archive built with `make package` and verified as
