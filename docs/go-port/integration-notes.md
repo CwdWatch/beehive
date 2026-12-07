@@ -286,6 +286,13 @@ checks. The installer warned that it could not prepare Python offline.
 These results do not establish cold bootstrap or native runtime behavior on
 Linux ARM64 or macOS x86-64. No assets were uploaded.
 
+At `6ee6e7d02`, `make check` passed both in the Go checkout and from the
+checksum-verified Rust-free source archive
+(`896d5b2be133caa1e57aabf69f6a8d61764613a133f23fca0045c3e109e61348`).
+Both checks covered formatting, vet, full Go tests, and build with outbound
+networking blocked and a private seeded Python runtime. Production Go code
+was unchanged from the verified `ef0c1259e` binary candidate.
+
 At `19f04076554574d6578e81b75cd822420f65fbf6`, the Linux x86-64 `1.2.3`
 binary archive built with `make package` and verified as
 `58d9a1e25d9ef06f7af16e7902569f806f52796af4e1f1337ff7d2bc24e720d2`.
