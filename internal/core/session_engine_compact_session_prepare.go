@@ -89,9 +89,6 @@ func messageFromEntry(entry FileEntry) *compactSessionMessage {
 		return &compactSessionMessage{Role: "custom", Loop: row}
 	case "branch_summary":
 		summary := rawString(entry.Fields.Values, "summary")
-		if summary == "" {
-			return nil
-		}
 		payload, _ := json.Marshal(map[string]any{"summary": summary, "fromId": rawString(entry.Fields.Values, "fromId")})
 		row := AgentMessage{Role: "branchSummary", Content: payload}
 		return &compactSessionMessage{Role: "branchSummary", TextBlocks: []string{summary}, Loop: row}

@@ -22,6 +22,17 @@ func TestBranchSummaryReachesCompactionHistory(t *testing.T) {
 	}
 }
 
+func TestEmptyBranchSummaryRemainsCompactionHistory(t *testing.T) {
+	entry := FileEntry{Type: "branch_summary", Fields: types.OrderedObject{Values: map[string]json.RawMessage{
+		"summary": json.RawMessage(`""`),
+		"fromId":  json.RawMessage(`"entry-1"`),
+	}}}
+	message := messageFromEntry(entry)
+	if message == nil || message.Role != "branchSummary" {
+		t.Fatalf("empty branch summary omitted from compaction: %#v", message)
+	}
+}
+
 func TestSessionContextMessagesToLoopReadsWireMessages(t *testing.T) {
 	wire := json.RawMessage(`{"role":"user","content":[{"type":"text","text":"hello"}],"timestamp":7}`)
 	messages := sessionContextMessagesToLoop([]types.AgentMessage{{Raw: wire}})
