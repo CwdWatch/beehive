@@ -189,9 +189,7 @@ func activeToolNamesContain(values []string, want string) bool {
 	return false
 }
 func (e *SessionEngine) RetainedToolOutput() ToolOutputStats {
-	e.ToolOutputStats.mu.RLock()
-	defer e.ToolOutputStats.mu.RUnlock()
-	return *e.ToolOutputStats
+	return e.ToolOutputStats.snapshot()
 }
 func (e *SessionEngine) UpdateModelFacts(model *types.Model) {
 	e.TurnBoundary.RebindModelFacts(ModelInfo{ID: model.ID, Provider: model.Provider, Input: model.Input}, positiveWindow(model.ContextWindow))

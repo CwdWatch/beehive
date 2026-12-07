@@ -39,11 +39,8 @@ func TestToolOutputAccountingTracksReleaseReceipts(t *testing.T) {
 		accounting.Landing(&result, prefix, nil, agent.Model{})
 		prefix = append(prefix, agent.AgentMessage{Role: "toolResult", ToolResult: &result})
 	}
-	read := func() ToolOutputStats {
-		accounting.Stats.mu.RLock()
-		defer accounting.Stats.mu.RUnlock()
-		return ToolOutputStats{Tokens: accounting.Stats.Tokens, ResultsSinceRelease: accounting.Stats.ResultsSinceRelease, LastRelease: accounting.Stats.LastRelease}
-	}
+	engine := SessionEngine{ToolOutputStats: accounting.Stats}
+	read := engine.RetainedToolOutput
 
 	land("first", "bash", nil, 40)
 	if got, want := read(), (ToolOutputStats{Tokens: 10, ResultsSinceRelease: 1}); !reflect.DeepEqual(got, want) {

@@ -59,6 +59,12 @@ func NewToolOutputAccounting() ToolOutputAccounting {
 	return accounting
 }
 
+func (s *ToolOutputStats) snapshot() ToolOutputStats {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return ToolOutputStats{Tokens: s.Tokens, ResultsSinceRelease: s.ResultsSinceRelease, LastRelease: s.LastRelease}
+}
+
 func publishToolOutputStats(destination *ToolOutputStats, snapshot ToolOutputStats) {
 	destination.mu.Lock()
 	destination.Tokens = snapshot.Tokens
