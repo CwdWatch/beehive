@@ -14,6 +14,13 @@ import (
 const snapshotStatTimeout = 250 * time.Millisecond
 const overCapSkipReason = "exceeds per-variable snapshot size cap"
 
+type snapshotFreshness uint8
+
+const (
+	reuseFreshSnapshot snapshotFreshness = iota
+	requireFreshSnapshot
+)
+
 type MemoSlot struct {
 	done chan struct{}
 	once sync.Once
@@ -48,7 +55,7 @@ func (m *MemoSlot) waitOrAbort(signal *AbortSignal, message string) error {
 		return fmt.Errorf("%s", message)
 	}
 }
-func (i *Inner) captureSnapshot(executionTimeoutMS *uint64, pruneOversized bool) *SnapshotResult {
+func (i *Inner) captureSnapshot(executionTimeoutMS *uint64, pruneOversized bool, freshness snapshotFreshness) *SnapshotResult {
 	if i.options.Snapshot == nil {
 		return nil
 	}
@@ -58,8 +65,12 @@ func (i *Inner) captureSnapshot(executionTimeoutMS *uint64, pruneOversized bool)
 	if !running {
 		return nil
 	}
-	if fresh := i.freshCapture(pruneOversized); fresh != nil {
-		return fresh
+	// Background Python work can mutate the namespace without another user cell.
+	// Durable checkpoints must not reuse a snapshot based only on cell counts.
+	if freshness == reuseFreshSnapshot {
+		if fresh := i.freshCapture(pruneOversized); fresh != nil {
+			return fresh
+		}
 	}
 	i.guardedMu.Lock()
 	before, epoch := i.guarded.userExecutions, i.guarded.freshnessEpoch
@@ -310,7 +321,7 @@ func (i *Inner) scheduleSnapshot() {
 			return
 		}
 		timeout := SnapshotExecutionTimeoutMS
-		inner.captureSnapshot(&timeout, false)
+		inner.captureSnapshot(&timeout, false, reuseFreshSnapshot)
 	})
 	i.snapshotTimerMu.Unlock()
 }
@@ -360,7 +371,7 @@ func (i *Inner) runSnapshotFlushForDispose() {
 	}
 	i.executionQueue.Unlock()
 	timeout := SnapshotExecutionTimeoutMS
-	i.captureSnapshot(&timeout, false)
+	i.captureSnapshot(&timeout, false, requireFreshSnapshot)
 }
 func statsAfterCommit(claim *atomic.Bool, cfg KernelSnapshotConfig, stat func(string) *ManifestStat) (*ManifestStat, *ManifestStat) {
 	if claim.Swap(true) {

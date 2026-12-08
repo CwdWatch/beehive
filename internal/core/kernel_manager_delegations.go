@@ -9,8 +9,8 @@ func (m *ReplKernelManager) scheduleSnapshot() {
 		go inner.scheduleSnapshot()
 	}
 }
-func (m *ReplKernelManager) captureSnapshot(timeout *uint64, prune bool) *SnapshotResult {
-	return m.inner.captureSnapshot(timeout, prune)
+func (m *ReplKernelManager) captureSnapshot(timeout *uint64, prune bool, freshness snapshotFreshness) *SnapshotResult {
+	return m.inner.captureSnapshot(timeout, prune, freshness)
 }
 func (m *ReplKernelManager) performRestore(protocolRepair bool) *RestoreResult {
 	return m.inner.performRestore(protocolRepair)

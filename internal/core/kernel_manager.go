@@ -147,10 +147,12 @@ func (m *ReplKernelManager) shutdown(options KernelShutdownOptions) (bool, error
 func (m *ReplKernelManager) Shutdown(options KernelShutdownOptions) (bool, error) {
 	return m.shutdown(options)
 }
-func (m *ReplKernelManager) snapshotState() *SnapshotResult { return m.captureSnapshot(nil, false) }
+func (m *ReplKernelManager) snapshotState() *SnapshotResult {
+	return m.captureSnapshot(nil, false, reuseFreshSnapshot)
+}
 func (m *ReplKernelManager) pruneOversizedVariables() *SnapshotResult {
 	timeout := SNAPSHOT_EXECUTION_TIMEOUT_MS
-	return m.captureSnapshot(&timeout, true)
+	return m.captureSnapshot(&timeout, true, requireFreshSnapshot)
 }
 func (m *ReplKernelManager) restoreState() *RestoreResult { return m.performRestore(false) }
 func (m *ReplKernelManager) markRestoredNamespaceFresh()  { m.inner.markRestoredNamespaceFresh() }

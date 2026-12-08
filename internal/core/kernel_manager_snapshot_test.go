@@ -172,7 +172,7 @@ func TestSnapshotAndRestoreDefaultMissingOrNullFields(t *testing.T) {
 				return nil
 			}
 			wantSnapshot := &SnapshotResult{Saved: []string{}, Skipped: []SnapshotSkip{}, Path: cfg.Path}
-			if got := i.captureSnapshot(nil, false); !reflect.DeepEqual(got, wantSnapshot) {
+			if got := i.captureSnapshot(nil, false, reuseFreshSnapshot); !reflect.DeepEqual(got, wantSnapshot) {
 				t.Errorf("snapshot = %#v, want %#v", got, wantSnapshot)
 			}
 			wantRestore := &RestoreResult{Restored: []string{}, Failed: []SnapshotSkip{}, Path: cfg.Path}
@@ -180,6 +180,57 @@ func TestSnapshotAndRestoreDefaultMissingOrNullFields(t *testing.T) {
 				t.Errorf("restore = %#v, want %#v", got, wantRestore)
 			}
 		})
+	}
+}
+
+func TestDurableSnapshotsCaptureBackgroundMutation(t *testing.T) {
+	dir := t.TempDir()
+	cfg := KernelSnapshotConfig{Path: filepath.Join(dir, "state"), ManifestPath: filepath.Join(dir, "manifest")}
+	m := NewReplKernelManager(KernelManagerOptions{Snapshot: &cfg})
+	m.inner.guarded.lifecycle.transition(lifecycleRunningValue())
+	value := "before"
+	m.inner.writeProtocolFrame = func(frame json.RawMessage) error {
+		var req struct {
+			Type string `json:"type"`
+			ID   string `json:"id"`
+		}
+		if err := json.Unmarshal(frame, &req); err != nil {
+			return err
+		}
+		if req.Type != "snapshot" {
+			return fmt.Errorf("unexpected request %q", req.Type)
+		}
+		if err := os.WriteFile(cfg.Path, []byte(value), 0600); err != nil {
+			return err
+		}
+		if err := os.WriteFile(cfg.ManifestPath, []byte("manifest"), 0600); err != nil {
+			return err
+		}
+		m.inner.handleDone(req.ID, json.RawMessage(`{"status":"ok","saved":["x"],"skipped":[]}`))
+		return nil
+	}
+	if m.snapshotState() == nil {
+		t.Fatal("initial capture failed")
+	}
+	value = "compaction"
+	if m.pruneOversizedVariables() == nil {
+		t.Fatal("compaction capture failed")
+	}
+	got, err := os.ReadFile(cfg.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != value {
+		t.Fatalf("compaction snapshot = %q, want %q", got, value)
+	}
+	value = "dispose"
+	m.inner.runSnapshotFlushForDispose()
+	got, err = os.ReadFile(cfg.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != value {
+		t.Fatalf("dispose snapshot = %q, want %q", got, value)
 	}
 }
 
