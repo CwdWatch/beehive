@@ -1,1 +1,1 @@
-- Enabled Go daemon workers so spawned sessions can handle prompts and `/goal`, show current activity, and list their agent family without scanning saved transcripts.
+- Enabled Go daemon workers so spawned sessions can handle prompts and `/goal`, show current activity, and list agent families and completed sub-agents.

@@ -423,7 +423,7 @@ func (s *SupervisorChildSessions) DeleteSubagent(target string) (core.RlmDeleteS
 		duration := elapsedMS(nowMS, deleted.startedAtMS)
 		activeSessionID := deleted.activeSessionID
 		startedAt := deleted.startedAtMS
-		entry := core.RlmSubagentEntry{RlmChildID: string(deleted.rlmChildID), ActiveSessionID: &activeSessionID, SessionID: deleted.sessionID, SessionName: deleted.sessionName, SessionDir: deleted.sessionDir, Status: deleted.status, DurationMS: &duration, AnswerPreview: deleted.answerPreview, LastActivityAt: &startedAt}
+		entry := core.RlmSubagentEntry{RlmChildID: string(deleted.rlmChildID), ActiveSessionID: &activeSessionID, SessionID: deleted.sessionID, SessionName: deleted.sessionName, SessionDir: deleted.sessionDir, Status: rosterStatus(deleted.status), DurationMS: &duration, AnswerPreview: deleted.answerPreview, LastActivityAt: &startedAt}
 		return core.RlmDeleteSubagentResult{Subagent: entry, Outcome: stringPointer("deleted")}, nil
 	}
 	if record.renameLock != nil {

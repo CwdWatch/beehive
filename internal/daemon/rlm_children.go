@@ -579,7 +579,7 @@ func (r ChildRecord) Entry(nowMS uint64) core.RlmSubagentEntry {
 	replied := r.repliedSinceTask
 	duration := elapsedMS(nowMS, r.StartedAtMS)
 	label := r.Label
-	entry := core.RlmSubagentEntry{RlmChildID: r.ChildID, ActiveSessionID: &active, SessionID: r.SessionID, SessionName: r.SessionName, SessionDir: r.SessionDir, Status: r.State.Status(), ToolUseCount: r.toolUseCount, DurationMS: &duration, AnswerPreview: r.AnswerPreview, RepliedSinceTask: &replied, ProgressNote: r.progressNote, LastActivityAt: &r.StartedAtMS}
+	entry := core.RlmSubagentEntry{RlmChildID: r.ChildID, ActiveSessionID: &active, SessionID: r.SessionID, SessionName: r.SessionName, SessionDir: r.SessionDir, Status: rosterStatus(r.State.Status()), ToolUseCount: r.toolUseCount, DurationMS: &duration, AnswerPreview: r.AnswerPreview, RepliedSinceTask: &replied, ProgressNote: r.progressNote, LastActivityAt: &r.StartedAtMS}
 	if running {
 		entry.Status = "running"
 		entry.Activity = &core.RlmSubagentActivity{Kind: "executing"}
@@ -588,6 +588,13 @@ func (r ChildRecord) Entry(nowMS uint64) core.RlmSubagentEntry {
 		entry.Label = &label
 	}
 	return entry
+}
+
+func rosterStatus(status string) string {
+	if status == "done" {
+		return "completed"
+	}
+	return status
 }
 
 // CollectResult builds the collect envelope for one tracked child.
