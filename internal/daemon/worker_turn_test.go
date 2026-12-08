@@ -74,6 +74,24 @@ func TestTurnRunnerDoesNotCountForegroundTurnAsIgnoredWake(t *testing.T) {
 	}
 }
 
+func TestSettleIdlePublishesFinalRosterState(t *testing.T) {
+	core := NewSessionCore("s")
+	core.Busy = true
+	queue := NewRosterPushQueue()
+	worker := &Worker{Core: core, rosterPushes: queue}
+	runner := TurnRunner{Core: core, Mu: &worker.Mu, Worker: worker}
+
+	// An earlier event-driven flush may already have observed the busy state.
+	queue.Push()
+	if !queue.Next(make(chan struct{})) {
+		t.Fatal("initial roster flush missing")
+	}
+	runner.settleIdle(LaneSteering, nil, TurnSettle{Kind: TurnCompleted})
+	if core.Busy || !queue.Pending() {
+		t.Fatalf("settled busy=%v roster pending=%v", core.Busy, queue.Pending())
+	}
+}
+
 func TestSettleIdleRequeuesUnacceptedShutdownTail(t *testing.T) {
 	core := NewSessionCore("s")
 	core.Busy = true

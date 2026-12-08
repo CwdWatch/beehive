@@ -253,6 +253,9 @@ func (r *TurnRunner) settleIdle(lane Lane, items []QueuedItem, settle TurnSettle
 	core.Busy = false
 	core.ActiveAction = nil
 	clear(core.RunningAdmissionIDs)
+	if r.Worker != nil {
+		r.Worker.rosterPushes.Push()
+	}
 	return moreQueued
 }
 
