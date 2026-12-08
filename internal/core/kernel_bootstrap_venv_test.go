@@ -137,3 +137,37 @@ func TestRunBootstrapCommandInheritsOutput(t *testing.T) {
 		t.Fatalf("bootstrap output = %q / %q", stdout, stderr)
 	}
 }
+
+func TestMissingManagedExtraDoesNotRebuildKernel(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fixture uses a POSIX executable")
+	}
+	root := t.TempDir()
+	t.Setenv("HOME", root)
+	t.Setenv("PATH", root)
+	venv := filepath.Join(root, "venv")
+	python := KernelVenvPython(venv)
+	if err := os.MkdirAll(filepath.Dir(python), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(python, []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	source, err := RequireRuntimeSourceDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity, err := HashRuntimeSource(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteBootstrapVersion(venv, identity, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ensureKernelVenv(EnsureKernelPythonOptions{}, nil, venv, root); err == nil {
+		t.Fatal("managed kernel reported ready with missing default packages")
+	}
+	if _, err := os.Stat(python); err != nil {
+		t.Fatalf("failed repair removed the existing kernel: %v", err)
+	}
+}

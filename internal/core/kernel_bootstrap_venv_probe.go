@@ -68,6 +68,23 @@ func InstalledPackageDir(venv, packageName string) string {
 	}
 	return ""
 }
+
+// missingManagedPythonExtras checks the package entry points installed by uv.
+// It does not import packages on the warm path or diagnose broken native dependencies.
+func missingManagedPythonExtras(venv string) []PythonExtraPackage {
+	var missing []PythonExtraPackage
+	for _, pkg := range DefaultRLMExtraPackages {
+		dir := InstalledPackageDir(venv, pkg.ImportName)
+		if dir != "" {
+			if info, err := os.Stat(filepath.Join(dir, "__init__.py")); err == nil && info.Mode().IsRegular() {
+				continue
+			}
+		}
+		missing = append(missing, pkg)
+	}
+	return missing
+}
+
 func hashPythonTree(dir string) (string, error) {
 	files := []string{}
 	if e := CollectPythonFiles(dir, &files); e != nil {

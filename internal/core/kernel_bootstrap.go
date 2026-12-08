@@ -126,7 +126,7 @@ func ensureKernelVenv(options EnsureKernelPythonOptions, skills []BootstrapPytho
 	if err != nil {
 		return "", formatBootstrapFailure(err)
 	}
-	if KernelReady(python, venv, identity, skills) {
+	if len(missingManagedPythonExtras(venv)) == 0 && KernelReady(python, venv, identity, skills) {
 		return python, nil
 	}
 	lock, err := AcquireBootstrapLock(venv)
@@ -138,7 +138,8 @@ func ensureKernelVenv(options EnsureKernelPythonOptions, skills []BootstrapPytho
 	}
 	var resultPath string
 	resultErr := func() error {
-		if KernelReady(python, venv, identity, skills) {
+		missing := missingManagedPythonExtras(venv)
+		if len(missing) == 0 && KernelReady(python, venv, identity, skills) {
 			resultPath = python
 			return nil
 		}
@@ -146,6 +147,18 @@ func ensureKernelVenv(options EnsureKernelPythonOptions, skills []BootstrapPytho
 			uv, e := EnsureUV(&project)
 			if e != nil {
 				return e
+			}
+			if len(missing) > 0 {
+				args := []string{"pip", "install", "--python", python}
+				for _, pkg := range missing {
+					args = append(args, "--reinstall-package", pkg.UVArg, pkg.UVArg)
+				}
+				if e = runBootstrapCommand(uv, args); e != nil {
+					return fmt.Errorf("repairing default Python packages: %w", e)
+				}
+				if remaining := missingManagedPythonExtras(venv); len(remaining) > 0 {
+					return fmt.Errorf("default Python package %s is still missing after repair", remaining[0].PromptLabel)
+				}
 			}
 			if e = SyncPythonSkills(uv, &project, venv, python, source, identity, skills, options); e != nil {
 				return e
@@ -178,6 +191,9 @@ func ensureKernelVenv(options EnsureKernelPythonOptions, skills []BootstrapPytho
 func unwritableKernelVenv(options EnsureKernelPythonOptions, python, venv, identity string, lockErr error) (string, error) {
 	if !KernelBaseReady(python, venv, identity) {
 		return "", fmt.Errorf("cannot set up the Python kernel runtime: the kernel venv at %s is not writable by this user and does not hold a current runtime. Set BEEHIVE_KERNEL_VENV to a writable directory, or set BEEHIVE_KERNEL_PYTHON to a Python with a current beehive-runtime and the default Python packages installed. (%v)", venv, lockErr)
+	}
+	if missing := missingManagedPythonExtras(venv); len(missing) > 0 {
+		return "", fmt.Errorf("cannot repair the default Python package %s: kernel venv %s is not writable (%v)", missing[0].PromptLabel, venv, lockErr)
 	}
 	missing := MissingPythonSkillImportLabels(python, options.PythonSkills)
 	if len(missing) > 0 {
