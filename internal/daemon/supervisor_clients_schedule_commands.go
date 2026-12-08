@@ -424,13 +424,48 @@ func (s *Supervisor) listAgentPeers(request clientCommandContext) (ClientDispatc
 		return ClientDispatchResult{Frames: [][]byte{marshalClientFailure(request.envelope.ID, request.envelope.Type, "Worker authentication failed")}}, true
 	}
 	contextHealth := cmd.View != nil && *cmd.View == "context_health"
-	if cmd.View != nil && !contextHealth || !contextHealth && (cmd.MinToolPercent != nil || cmd.MinActiveSeconds != nil) {
+	familyRoster := cmd.View != nil && *cmd.View == "family_roster"
+	if cmd.View != nil && !contextHealth && !familyRoster || !contextHealth && (cmd.MinToolPercent != nil || cmd.MinActiveSeconds != nil) {
 		return ClientDispatchResult{Frames: [][]byte{marshalClientFailure(request.envelope.ID, request.envelope.Type, "invalid list_agent_peers view or filters")}}, true
 	}
 	if !validContextHealthThreshold(cmd.MinToolPercent) {
 		return ClientDispatchResult{Frames: [][]byte{marshalClientFailure(request.envelope.ID, request.envelope.Type, "minToolPercent must be a finite nonnegative number")}}, true
 	}
 	requesterDescriptor := requester.DescriptorSnapshot()
+	if familyRoster {
+		s.rosterMu.Lock()
+		var entries []AgentRosterEntry
+		if s.roster != nil {
+			entries = s.roster.Entries()
+		}
+		s.rosterMu.Unlock()
+		rows := make([]any, 0, len(entries))
+		var identity *FamilyIdentity
+		for _, entry := range entries {
+			var row map[string]any
+			if json.Unmarshal(entry.Summary, &row) != nil {
+				continue
+			}
+			rows = append(rows, row)
+			if observeRowID(row) == requesterDescriptor.RootActiveSessionID && entry.WorkerID != nil && *entry.WorkerID == requester.WorkerID && sameWorkerInstanceExact(row, requesterDescriptor.WorkerInstanceID) {
+				id := FamilyIdentityFromSummary(row, requesterDescriptor.RootActiveSessionID)
+				identity = &id
+			}
+		}
+		if identity == nil {
+			return ClientDispatchResult{Frames: [][]byte{marshalClientFailure(request.envelope.ID, request.envelope.Type, "Agent observe state is not ready for this session yet")}}, true
+		}
+		depths := descendantDepths(rows, *identity)
+		family := make([]any, 0)
+		for _, value := range rows {
+			row := value.(map[string]any)
+			active := observeRowID(row)
+			if active == identity.ActiveSessionID || identity.relationshipToRow(row) != "" || depths[active] > 0 {
+				family = append(family, row)
+			}
+		}
+		return scheduleClientResponse(request, map[string]any{"sessions": family}), true
+	}
 	var caller *FamilyIdentity
 	if contextHealth {
 		s.rosterMu.Lock()

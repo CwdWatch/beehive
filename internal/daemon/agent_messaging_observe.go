@@ -42,7 +42,7 @@ func (c *LinkAgentObserveController) ownSummary() map[string]any {
 	return out
 }
 func (c *LinkAgentObserveController) rosterAndIdentity() ([]any, FamilyIdentity, error) {
-	data, err := c.Link.RequestSuccess(map[string]any{"type": "list", "all": true}, 30*time.Second)
+	data, err := c.Link.RequestSuccess(map[string]any{"type": "list_agent_peers", "workerToken": c.WorkerToken, "view": "family_roster"}, 5*time.Second)
 	if err != nil {
 		return nil, FamilyIdentity{}, err
 	}

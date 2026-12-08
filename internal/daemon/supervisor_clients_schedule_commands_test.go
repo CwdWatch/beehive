@@ -211,6 +211,43 @@ func TestPeerSnapshotMustMatchCurrentWorkerInstance(t *testing.T) {
 	}
 }
 
+func TestFamilyRosterUsesAuthoritativeRowsIncludingPassiveDescendants(t *testing.T) {
+	requester := NewResidentWorker("requester", WorkerDescriptor{AuthenticationToken: "request-token", RootActiveSessionID: "root-active"}, "")
+	supervisor := &Supervisor{registry: NewSessionRegistry(), roster: NewAgentRoster()}
+	supervisor.registry.Insert(requester)
+	workerID := "requester"
+	supervisor.roster.WriteSummary(json.RawMessage(`{"activeSessionId":"root-active","sessionId":"root","runtimeKind":"top-level"}`), &workerID, nil)
+	for _, row := range []string{
+		`{"id":"child","sessionId":"child-session","runtimeKind":"subagent","parentSessionId":"root"}`,
+		`{"id":"grandchild","sessionId":"grandchild-session","runtimeKind":"subagent","parentSessionId":"child-session"}`,
+		`{"id":"unrelated","sessionId":"unrelated-session","runtimeKind":"subagent","parentSessionId":"elsewhere"}`,
+	} {
+		supervisor.roster.WriteSummary(json.RawMessage(row), nil, nil)
+	}
+	request := clientCommandContext{ctx: context.Background(), envelope: ParsedDaemonCommand{ID: "id", Type: "list_agent_peers", Command: json.RawMessage(`{"workerToken":"request-token","view":"family_roster"}`)}}
+	result, handled := supervisor.listAgentPeers(request)
+	if !handled || len(result.Frames) != 1 {
+		t.Fatalf("unexpected response: %#v", result)
+	}
+	var response struct {
+		Success bool `json:"success"`
+		Data    struct {
+			Sessions []any `json:"sessions"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(result.Frames[0], &response); err != nil {
+		t.Fatal(err)
+	}
+	if !response.Success || len(response.Data.Sessions) != 3 {
+		t.Fatalf("unexpected family roster: %#v", response)
+	}
+	id := FamilyIdentityFromSummary(map[string]any{"sessionId": "root", "runtimeKind": "top-level"}, "root-active")
+	depths := descendantDepths(response.Data.Sessions, id)
+	if depths["child"] != 1 || depths["grandchild"] != 2 {
+		t.Fatalf("unexpected descendant depths: %#v", depths)
+	}
+}
+
 func TestListAgentPeersExcludesStaleWorkerInstanceSnapshot(t *testing.T) {
 	currentInstance := "peer-current"
 	requester := NewResidentWorker("requester", WorkerDescriptor{AuthenticationToken: "request-token", Lifecycle: "ready", RootActiveSessionID: "request-active"}, "")
