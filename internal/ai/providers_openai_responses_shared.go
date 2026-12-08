@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 type TextSignaturePhase string
@@ -135,7 +137,23 @@ func ConvertResponsesMessagesForModel(model Model, input Context, allowedToolCal
 		}
 		out = append(out, map[string]any{"role": role, "content": SanitizeSurrogates(*input.SystemPrompt)})
 	}
-	for i, msg := range input.Messages {
+	normalizeToolCallID := func(id string, _ *types.Model, source *types.AssistantMessage) *string {
+		if !containsString(allowedToolCallProviders, model.Provider) || !strings.Contains(id, "|") {
+			normalized := NormalizeResponsesIDPart(id)
+			return &normalized
+		}
+		parts := strings.SplitN(id, "|", 2)
+		itemID := NormalizeResponsesIDPart(parts[1])
+		if source.Provider != model.Provider || source.Api != model.Api {
+			itemID = buildForeignResponsesItemID(parts[1])
+		}
+		if !strings.HasPrefix(itemID, "fc_") {
+			itemID = NormalizeResponsesIDPart("fc_" + itemID)
+		}
+		normalized := NormalizeResponsesIDPart(parts[0]) + "|" + itemID
+		return &normalized
+	}
+	for i, msg := range transformMessagesWithNormalizer(input.Messages, &model, normalizeToolCallID) {
 		if msg.Role == "user" && msg.User != nil {
 			if replay := msg.User.RemoteCompactionFor(model.Provider, model.ID); replay != nil {
 				var items []any
@@ -205,24 +223,7 @@ func ConvertResponsesMessagesForModel(model Model, input Context, allowedToolCal
 					items = append(items, item)
 				}
 				if b.ToolCall != nil {
-					callID, itemID := b.ToolCall.ID, ""
-					if containsString(allowedToolCallProviders, model.Provider) && strings.Contains(callID, "|") {
-						parts := strings.SplitN(callID, "|", 2)
-						callID, itemID = parts[0], parts[1]
-						if !sameModel {
-							callID = NormalizeResponsesIDPart(callID)
-							if msg.Assistant.Provider != model.Provider || msg.Assistant.Api != model.Api {
-								itemID = buildForeignResponsesItemID(itemID)
-							} else {
-								itemID = NormalizeResponsesIDPart(itemID)
-								if !strings.HasPrefix(itemID, "fc_") {
-									itemID = NormalizeResponsesIDPart("fc_" + itemID)
-								}
-							}
-						}
-					} else if !sameModel {
-						callID = NormalizeResponsesIDPart(callID)
-					}
+					callID, itemID, _ := strings.Cut(b.ToolCall.ID, "|")
 					args, _ := json.Marshal(b.ToolCall.Arguments)
 					item := map[string]any{"type": "function_call", "call_id": callID, "name": b.ToolCall.Name, "arguments": string(args)}
 					if itemID != "" && !(different && strings.HasPrefix(itemID, "fc_")) {
@@ -265,12 +266,8 @@ func ConvertResponsesMessagesForModel(model Model, input Context, allowedToolCal
 			} else {
 				output = ""
 			}
-			callID := msg.ToolResult.ToolCallID
-			if containsString(allowedToolCallProviders, model.Provider) && strings.Contains(callID, "|") {
-				callID = strings.SplitN(callID, "|", 2)[0]
-			}
-			id := NormalizeResponsesIDPart(callID)
-			out = append(out, map[string]any{"type": "function_call_output", "call_id": id, "output": output})
+			callID, _, _ := strings.Cut(msg.ToolResult.ToolCallID, "|")
+			out = append(out, map[string]any{"type": "function_call_output", "call_id": callID, "output": output})
 		}
 	}
 	return out
