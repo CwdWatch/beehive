@@ -1939,6 +1939,11 @@ class ReplTest(unittest.TestCase):
                     time.sleep(0.2)
                 self.assertTrue(exited, "orphan kernel must exit after its owner dies")
             finally:
+                if owner.poll() is None:
+                    owner.kill()
+                owner.wait(timeout=10)
+                if owner.stdout is not None:
+                    owner.stdout.close()
                 os.close(write_fd)
                 os.close(read_fd)
 
