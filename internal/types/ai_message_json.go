@@ -206,6 +206,7 @@ func (m *Message) UnmarshalJSON(raw []byte) error {
 		return e
 	}
 	m.Raw = append(m.Raw[:0], raw...)
+	m.Role = h.Role
 	switch h.Role {
 	case "user":
 		m.User = new(UserMessage)

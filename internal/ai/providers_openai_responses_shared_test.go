@@ -96,3 +96,16 @@ func TestConvertResponsesToolResultVideoUsesPlaceholder(t *testing.T) {
 		t.Fatalf("video tool result was not replaced with placeholder: %#v", result)
 	}
 }
+
+func TestConvertResponsesMessagesKeepsDecodedHistory(t *testing.T) {
+	var messages []shared.Message
+	raw := `[{"role":"user","content":"hi","timestamp":1},{"role":"assistant","content":[{"type":"text","text":"hello"}],"api":"anthropic-messages","provider":"anthropic","model":"claude","usage":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":0,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"stopReason":"stop","timestamp":2}]`
+	if err := json.Unmarshal([]byte(raw), &messages); err != nil {
+		t.Fatal(err)
+	}
+	model := Model{ID: "gpt-5.5", Provider: "openai-codex", Api: APIOpenAICodexResponses}
+	items := ConvertResponsesMessagesForModel(model, Context{Messages: messages}, openAIResponsesToolCallProviders(), false)
+	if len(items) != 2 {
+		t.Fatalf("items = %#v, want the user and assistant messages", items)
+	}
+}
