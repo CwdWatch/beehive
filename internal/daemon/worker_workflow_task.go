@@ -4,9 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"github.com/csmoke66/beehive/internal/types"
-	"os"
 	"strings"
 	"time"
 
@@ -328,38 +328,45 @@ func (t workflowTask) complete(value any, runErr error) {
 			return core.ApplyWorkflowMemories(t.memoryApply.dir, t.memoryApply.scope, decoded)
 		})
 	}
+	if runErr == nil && t.contextField != "" {
+		var fields map[string]json.RawMessage
+		var summary string
+		if json.Unmarshal(output, &fields) != nil || json.Unmarshal(fields[t.contextField], &summary) != nil || strings.TrimSpace(summary) == "" {
+			runErr = fmt.Errorf("context rewrite failed: output field %q is empty or invalid", t.contextField)
+		}
+	}
 	description := describeWorkflowResult(t.name, output, runErr, t.contextField, memoryBackup)
+	if runErr == nil && description.Summary != nil {
+		store := w.Core.Store
+		rebuilder, canRebuild := w.Engine.(branchContextRebuilder)
+		if store == nil {
+			runErr = errors.New("context rewrite failed: session is not saved")
+		} else if !canRebuild {
+			runErr = errors.New("context rewrite failed: session context cannot be rebuilt")
+		} else {
+			var compaction map[string]json.RawMessage
+			if err := json.Unmarshal(workflowContextCompaction(*description.Summary, t.name), &compaction); err != nil {
+				runErr = fmt.Errorf("context rewrite failed: %w", err)
+			} else if _, err := store.PersistEntry("compaction", compaction, NowISO()); err != nil {
+				runErr = fmt.Errorf("persist context rewrite: %w", err)
+			} else if err := rebuilder.RebuildSessionContext(store.BranchFileEntries(), core.GoalBranchReloadSameTimeline); err != nil {
+				runErr = fmt.Errorf("rebuild context after rewrite: %w", err)
+			}
+		}
+	}
+	description = describeWorkflowResult(t.name, output, runErr, t.contextField, memoryBackup)
 	row := map[string]any{"role": "custom", "customType": types.SessionSlashCommandResultCustomType, "content": description.Text, "display": true, "timestamp": uint64(time.Now().UnixMilli()), "details": description.Details}
-	var branch []types.FileEntry
-	rebuild := false
 	if store := w.Core.Store; store != nil {
 		fields := make(map[string]json.RawMessage, 4)
 		for _, key := range []string{"customType", "content", "display", "details"} {
 			fields[key], _ = json.Marshal(row[key])
 		}
 		_, _ = store.PersistEntry("custom_message", fields, NowISO())
-		if description.Summary != nil {
-			var compaction map[string]json.RawMessage
-			if json.Unmarshal(workflowContextCompaction(*description.Summary, t.name), &compaction) == nil {
-				if _, err := store.PersistEntry("compaction", compaction, NowISO()); err == nil {
-					branch = store.BranchFileEntries()
-					rebuild = true
-				}
-			}
-		}
 	}
 	for _, eventType := range []string{"message_start", "message_end"} {
 		if event, err := json.Marshal(map[string]any{"type": eventType, "message": row}); err == nil {
 			if payload, err := w.Core.SessionEventPayload(event); err == nil && w.Events != nil {
 				w.Events.Send(OutboundFrame{Payload: payload, OutboundType: "session_event"})
-			}
-		}
-	}
-	// Keep the session identity stable until its branch has been installed.
-	if rebuild {
-		if rebuilder, ok := w.Engine.(branchContextRebuilder); ok {
-			if err := rebuilder.RebuildSessionContext(branch, core.GoalBranchReloadSameTimeline); err != nil {
-				fmt.Fprintf(os.Stderr, "bh-daemon: workflow context rebuild failed: %v\n", err)
 			}
 		}
 	}

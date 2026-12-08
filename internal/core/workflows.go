@@ -205,10 +205,16 @@ func readWorkflowDir(dir, name string) (*Workflow, error) {
 	if e != nil {
 		return nil, fmt.Errorf("read workflow definition: %w", e)
 	}
+	return DecodeWorkflow(b)
+}
+
+// DecodeWorkflow parses and validates a workflow definition using the registry schema.
+func DecodeWorkflow(b []byte) (*Workflow, error) {
 	if len(b) > workflowMaxBytes {
 		return nil, fmt.Errorf("workflow definition exceeds %d bytes", workflowMaxBytes)
 	}
 	var w Workflow
+	var e error
 	d := json.NewDecoder(strings.NewReader(string(b)))
 	d.DisallowUnknownFields()
 	if e = d.Decode(&w); e != nil {

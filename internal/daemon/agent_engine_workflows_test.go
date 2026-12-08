@@ -12,6 +12,35 @@ import (
 	"github.com/csmoke66/beehive/internal/core"
 )
 
+func TestWorkflowHostCreateRequiresLoadableDefinition(t *testing.T) {
+	dir := t.TempDir()
+	engine := &AgentSessionEngine{children: NewSupervisorChildSessions(nil, dir, "parent", ""), lifecycle: NewEngineLifecycle(dir)}
+	var handlers core.HostRequestHandlers
+	engine.registerWorkflowHostHandlers(&handlers, "parent")
+	create, _ := handlers.Get("rlm.workflows.create")
+	describe, _ := handlers.Get("rlm.workflows.describe")
+	for _, tc := range []struct{ name, definition string }{
+		{"missing", `{"version":1,"model":"test/local","prompt":"Check","outputFields":{}}`},
+		{"null-fields", `{"version":1,"model":"test/local","prompt":"Check","inputFields":null,"outputFields":{}}`},
+		{"unknown", `{"version":1,"model":"test/local","prompt":"Check","inputFields":{},"outputFields":{},"unexpected":true}`},
+		{"context", `{"version":1,"model":"test/local","prompt":"Check","inputFields":{},"outputFields":{},"context":{}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			request := fmt.Sprintf(`{"name":%q,"definition":%s}`, tc.name, tc.definition)
+			if _, err := create(core.HostRequestPayload{Data: json.RawMessage(request)}); err == nil {
+				t.Fatal("expected invalid definition to be rejected")
+			}
+		})
+	}
+	request := `{"name":"valid","definition":{"version":1,"model":"test/local","prompt":"Check","inputFields":{},"outputFields":{}}}`
+	if _, err := create(core.HostRequestPayload{Data: json.RawMessage(request)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := describe(core.HostRequestPayload{Data: json.RawMessage(`{"name":"valid"}`)}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestWorkflowHostRunPreservesNumbers(t *testing.T) {
 	t.Setenv("OPENAI_API_KEY", "fixture")
 	dir := t.TempDir()

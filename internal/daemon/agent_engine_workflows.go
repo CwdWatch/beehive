@@ -185,14 +185,14 @@ func (e *AgentSessionEngine) registerWorkflowHostHandlers(handlers *core.HostReq
 		if err := json.Unmarshal(request.Data, &data); err != nil {
 			return nil, err
 		}
-		var definition core.Workflow
-		if err := json.Unmarshal(data.Definition, &definition); err != nil {
+		definition, err := core.DecodeWorkflow(data.Definition)
+		if err != nil {
 			return nil, err
 		}
 		if data.Name == nil {
 			return nil, fmt.Errorf("workflow name must be a string")
 		}
-		if err := core.CreateWorkflow(cwd, *data.Name, definition); err != nil {
+		if err := core.CreateWorkflow(cwd, *data.Name, *definition); err != nil {
 			return nil, err
 		}
 		return json.RawMessage("{}"), nil

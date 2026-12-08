@@ -1,1 +1,1 @@
-- Fixed Go daemon goal persistence, agent activity and family lists, completed sub-agent status, and explicit Default service-tier selection.
+- Fixed Go daemon goal persistence, agent activity, roster and service-tier selection, plus Python kernel checkpoints, startup diagnostics, skill dependencies, workflows, and heartbeat creation.

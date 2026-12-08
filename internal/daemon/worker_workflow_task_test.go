@@ -133,6 +133,30 @@ func TestWorkflowResultEnvelope(t *testing.T) {
 	}
 }
 
+func TestWorkflowContextRewriteFailureDoesNotContinue(t *testing.T) {
+	worker := &Worker{Core: NewSessionCore("session")}
+	worker.Core.Generation = "session"
+	worker.Core.Store = NewSessionFile(t.TempDir(), nil, 0)
+	registry := NewWorkflowRunRegistry()
+	id, _ := registry.Begin("session", "rewrite", json.RawMessage(`{}`))
+	task := workflowTask{w: worker, runs: registry, session: "session", runID: id, name: "rewrite", contextField: "summary", continueTurn: true}
+	task.complete(map[string]any{"summary": "  "}, nil)
+	status, _ := registry.Status(id)
+	var result struct {
+		State string `json:"state"`
+		Error string `json:"error"`
+	}
+	if err := json.Unmarshal(status, &result); err != nil {
+		t.Fatal(err)
+	}
+	if result.State != "failed" || result.Error == "" {
+		t.Fatalf("status: %s", status)
+	}
+	if len(worker.Core.Steering) != 0 || len(worker.Core.FollowUp) != 0 {
+		t.Fatal("continued after context rewrite failed")
+	}
+}
+
 func TestWorkflowResultDoesNotRewriteMemoryAfterSessionChange(t *testing.T) {
 	dir := t.TempDir()
 	scope := core.HarnessScopeGlobal
@@ -162,6 +186,66 @@ func TestWorkflowResultDoesNotRewriteMemoryAfterSessionChange(t *testing.T) {
 	}
 	if string(after) != string(before) {
 		t.Fatal("stale workflow rewrote memory")
+	}
+}
+
+type workflowFailingRebuilder struct{ *ScriptedEngine }
+
+func (e *workflowFailingRebuilder) RebuildSessionContext(_ []types.FileEntry, _ core.GoalBranchReload) error {
+	return errors.New("rebuild failed")
+}
+
+func TestWorkflowContextRebuildFailureDoesNotContinue(t *testing.T) {
+	worker := &Worker{Core: NewSessionCore("session"), Engine: &workflowFailingRebuilder{&ScriptedEngine{}}}
+	worker.Core.Generation = "session"
+	worker.Core.Store = NewSessionFile(t.TempDir(), nil, 0)
+	registry := NewWorkflowRunRegistry()
+	id, _ := registry.Begin("session", "rewrite", json.RawMessage(`{}`))
+	task := workflowTask{w: worker, runs: registry, session: "session", runID: id, name: "rewrite", contextField: "summary", continueTurn: true}
+	task.complete(map[string]any{"summary": "context"}, nil)
+	status, _ := registry.Status(id)
+	var result struct {
+		State string `json:"state"`
+		Error string `json:"error"`
+	}
+	if err := json.Unmarshal(status, &result); err != nil {
+		t.Fatal(err)
+	}
+	if result.State != "failed" || !strings.Contains(result.Error, "rebuild failed") {
+		t.Fatalf("status: %s", status)
+	}
+	if len(worker.Core.Steering) != 0 || len(worker.Core.FollowUp) != 0 {
+		t.Fatal("continued after context rebuild failed")
+	}
+	entries := worker.Core.Store.Entries
+	var details map[string]any
+	if err := json.Unmarshal(entries[len(entries)-1].Fields["details"], &details); err != nil || details["severity"] != "error" {
+		t.Fatalf("last entry: %+v, %v", entries[len(entries)-1], err)
+	}
+}
+
+func TestWorkflowContextPersistenceFailureDoesNotContinue(t *testing.T) {
+	worker := &Worker{Core: NewSessionCore("session"), Engine: &workflowFailingRebuilder{&ScriptedEngine{}}}
+	worker.Core.Generation = "session"
+	worker.Core.Store = NewSessionFile(t.TempDir(), nil, 0)
+	worker.Core.Store.Path = t.TempDir()
+	registry := NewWorkflowRunRegistry()
+	id, _ := registry.Begin("session", "rewrite", json.RawMessage(`{}`))
+	task := workflowTask{w: worker, runs: registry, session: "session", runID: id, name: "rewrite", contextField: "summary", continueTurn: true}
+	task.complete(map[string]any{"summary": "context"}, nil)
+	status, _ := registry.Status(id)
+	var result struct {
+		State string `json:"state"`
+		Error string `json:"error"`
+	}
+	if err := json.Unmarshal(status, &result); err != nil {
+		t.Fatal(err)
+	}
+	if result.State != "failed" || !strings.Contains(result.Error, "persist context rewrite") {
+		t.Fatalf("status: %s", status)
+	}
+	if len(worker.Core.Steering) != 0 || len(worker.Core.FollowUp) != 0 {
+		t.Fatal("continued after context persistence failed")
 	}
 }
 
