@@ -46,7 +46,20 @@ func ReadPythonSkillProjectName(skill BootstrapPythonSkill) string {
 	return strings.ReplaceAll(skill.ImportName, "_", "-")
 }
 func normalizeProjectName(name string) string {
-	return strings.ToLower(strings.ReplaceAll(name, "_", "-"))
+	var result strings.Builder
+	separator := false
+	for _, r := range strings.ToLower(name) {
+		if r == '-' || r == '_' || r == '.' {
+			if !separator {
+				result.WriteByte('-')
+			}
+			separator = true
+		} else {
+			result.WriteRune(r)
+			separator = false
+		}
+	}
+	return result.String()
 }
 func parseDependencyPackageName(dependency string) (string, bool) {
 	x := strings.TrimSpace(strings.SplitN(dependency, ";", 2)[0])

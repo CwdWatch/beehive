@@ -7,6 +7,32 @@ import (
 	"testing"
 )
 
+func TestNormalizePythonSkillsCanonicalizesSiblingProjectNames(t *testing.T) {
+	dir := t.TempDir()
+	mainDir := filepath.Join(dir, "main")
+	sharedDir := filepath.Join(dir, "shared")
+	for _, d := range []string{mainDir, sharedDir} {
+		if err := os.MkdirAll(d, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mainProject := filepath.Join(mainDir, "pyproject.toml")
+	sharedProject := filepath.Join(sharedDir, "pyproject.toml")
+	if err := os.WriteFile(mainProject, []byte("[project]\nname = \"main\"\ndependencies = [\"shared-lib>=1\"]\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(sharedProject, []byte("[project]\nname = \"shared..lib\"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	main := KernelPythonSkill{ImportName: "main", PackagePath: mainDir, PyprojectPath: mainProject}
+	shared := KernelPythonSkill{ImportName: "shared", PackagePath: sharedDir, PyprojectPath: sharedProject}
+	got := NormalizePythonSkills([]KernelPythonSkill{main})
+	want := []BootstrapPythonSkill{toBootstrapSkill(main), toBootstrapSkill(shared)}
+	if !slices.Equal(got, want) {
+		t.Fatalf("skills = %#v, want %#v", got, want)
+	}
+}
+
 func TestNormalizePythonSkillsIncludesSiblingDependencies(t *testing.T) {
 	dir := t.TempDir()
 	writeSkill := func(name, project, dep string) KernelPythonSkill {

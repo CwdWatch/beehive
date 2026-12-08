@@ -8,6 +8,25 @@ import (
 	"testing"
 )
 
+func TestBootstrapFailureDoesNotReportReady(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("HOME", root)
+	t.Setenv("PATH", root)
+	var messages []string
+	options := EnsureKernelPythonOptions{OnProgress: func(message string) {
+		messages = append(messages, message)
+	}}
+	_, err := ensureKernelVenv(options, nil, filepath.Join(root, "venv"), root)
+	if err == nil {
+		t.Fatal("expected bootstrap failure without uv")
+	}
+	for _, message := range messages {
+		if message == "✓ ready" {
+			t.Fatalf("reported ready after bootstrap failure: %v", messages)
+		}
+	}
+}
+
 func TestRuntimeHashIncludesSymlinkedDirectories(t *testing.T) {
 	root := t.TempDir()
 	rlm := filepath.Join(root, "src", "rlm")

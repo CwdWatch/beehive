@@ -169,10 +169,10 @@ func ensureKernelVenv(options EnsureKernelPythonOptions, skills []BootstrapPytho
 		return nil
 	}()
 	_ = lock.Close()
-	options.Report("✓ ready")
 	if resultErr != nil {
 		return "", formatBootstrapFailure(resultErr)
 	}
+	options.Report("✓ ready")
 	return resultPath, nil
 }
 func unwritableKernelVenv(options EnsureKernelPythonOptions, python, venv, identity string, lockErr error) (string, error) {
