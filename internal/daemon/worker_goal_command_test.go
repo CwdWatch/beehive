@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/csmoke66/beehive/internal/agent"
@@ -74,4 +75,11 @@ func TestAssembledWorkerGoal(t *testing.T) {
 	if got := core.LatestPersistedGoalState(reopened); got.Objective == nil || *got.Objective != "synthetic objective" {
 		t.Fatalf("persisted = %+v", got)
 	}
+	for _, message := range reopened.ActiveContext().Messages {
+		var custom types.CustomMessage
+		if json.Unmarshal(message.Raw, &custom) == nil && custom.CustomType == core.GoalContextCustomType && strings.Contains(custom.Content.Text, "synthetic objective") {
+			return
+		}
+	}
+	t.Fatal("the goal prompt is missing from the reopened transcript")
 }

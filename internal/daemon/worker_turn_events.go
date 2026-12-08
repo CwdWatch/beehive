@@ -477,14 +477,15 @@ func persistProjectedEvent(c *SessionCore, e engineEventProjection, agentDir str
 	case "custom_message":
 		if c.Store != nil {
 			fields := rawObject(e.Message)
-			if rawStringValue(fields["customType"]) == core.IPYTHON_STATE_CUSTOM_TYPE {
+			switch rawStringValue(fields["customType"]) {
+			case core.IPYTHON_STATE_CUSTOM_TYPE, core.GoalContextCustomType:
 				delete(fields, "timestamp")
 				delete(fields, "role")
 				if _, ok := fields["details"]; !ok {
 					fields["details"] = mustJSON(nil)
 				}
 				_, _ = c.Store.persistEntryOrdered("custom_message", fields, []string{"customType", "content", "display", "details"}, NowISO())
-			} else {
+			default:
 				_, _ = c.Store.PersistEntry("custom", fields, NowISO())
 			}
 		}
