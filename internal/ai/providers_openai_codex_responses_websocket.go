@@ -425,31 +425,14 @@ func websocketWorker(conn *codexWebsocketConn, id uint64) *codexWebsocketWorker 
 				return
 			case command = <-worker.commands:
 			}
-			if command.ctx.Err() != nil {
-				sendWebsocketTerminal(command.events, CodexStreamError{Aborted: true})
-				return
+			terminal := exchangeWebsocketCommand(conn, command)
+			// Terminal events are not optional: a full buffer applies backpressure.
+			select {
+			case command.events <- WorkerEvent{Terminal: &terminal}:
+			case <-command.ctx.Done():
+			case <-worker.stop:
 			}
-			var request types.OrderedObject
-			if json.Unmarshal(command.body, &request) != nil {
-				sendWebsocketTerminal(command.events, CodexStreamError{Protocol: ptr(CodexProtocolError{Message: "Invalid Codex WebSocket request JSON"})})
-				continue
-			}
-			request.Set("type", json.RawMessage(`"response.create"`))
-			encoded, err := json.Marshal(request)
-			if err != nil || conn.writeMessage(0x1, encoded) != nil {
-				failure := WebsocketCloseError(WebsocketCloseCodeAbnormal, WebsocketConnectionEndedReason)
-				sendWebsocketTerminal(command.events, CodexStreamError{Transport: &failure})
-				return
-			}
-			stopCancellation := context.AfterFunc(command.ctx, func() { _ = conn.SetReadDeadline(time.Now()) })
-			terminal := readWebsocketEvents(conn, command.events, command.ctx)
-			stopCancellation()
-			if command.ctx.Err() != nil {
-				terminal = CodexStreamError{Aborted: true}
-			} else {
-				_ = conn.SetReadDeadline(time.Time{})
-			}
-			sendWebsocketTerminal(command.events, terminal)
+			close(command.events)
 			if terminal.Transport != nil || terminal.Protocol != nil || terminal.Aborted {
 				return
 			}
@@ -468,12 +451,28 @@ func (worker *codexWebsocketWorker) Close() {
 	})
 }
 
-func sendWebsocketTerminal(events chan WorkerEvent, terminal CodexStreamError) {
-	copy := terminal
-	select {
-	case events <- WorkerEvent{Terminal: &copy}:
-	default:
+func exchangeWebsocketCommand(conn *codexWebsocketConn, command websocketCommand) CodexStreamError {
+	if command.ctx.Err() != nil {
+		return CodexStreamError{Aborted: true}
 	}
+	var request types.OrderedObject
+	if json.Unmarshal(command.body, &request) != nil {
+		return CodexStreamError{Protocol: ptr(CodexProtocolError{Message: "Invalid Codex WebSocket request JSON"})}
+	}
+	request.Set("type", json.RawMessage(`"response.create"`))
+	stopCancellation := context.AfterFunc(command.ctx, func() { _ = conn.SetDeadline(time.Now()) })
+	encoded, err := json.Marshal(request)
+	var terminal CodexStreamError
+	if err != nil || conn.writeMessage(0x1, encoded) != nil {
+		failure := WebsocketCloseError(WebsocketCloseCodeAbnormal, WebsocketConnectionEndedReason)
+		terminal.Transport = &failure
+	} else {
+		terminal = readWebsocketEvents(conn, command.events, command.ctx)
+	}
+	if !stopCancellation() || command.ctx.Err() != nil {
+		return CodexStreamError{Aborted: true}
+	}
+	return terminal
 }
 
 func readWebsocketEvents(conn *codexWebsocketConn, events chan WorkerEvent, ctx context.Context) CodexStreamError {

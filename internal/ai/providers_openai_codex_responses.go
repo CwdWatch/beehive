@@ -539,7 +539,12 @@ func runCodexWebsocketAttempt(ctx context.Context, model Model, options StreamOp
 			break
 		}
 	}
-	if !visible {
+	if terminalEvent == nil && ctx.Err() != nil {
+		ReleaseWebsocket(connection, false, nil)
+		emitCodexFailure(writer, model, "Request was aborted")
+		return true
+	}
+	if !visible || terminalEvent == nil {
 		ReleaseWebsocket(connection, false, nil)
 		emitCodexFailure(writer, model, "Codex WebSocket stream ended without a response")
 		return true
